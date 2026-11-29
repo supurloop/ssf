@@ -1065,7 +1065,7 @@ R9. Key generation                                              (a) DONE; (b)-(d
         primes. Only the accepted primes pay all the rounds, so lowering it saves about 1%.
         Leave it.
 
-R10. Smaller items (estimates, not prototyped)                                       OPEN
+R10. Smaller items       ConvertOut DONE (variant C); rest OPEN
     - SSFBNMontConvertOut via a dedicated reduction (REDC only) instead of MontMul by 1:
       about -2.5% of verify, ~+100 B.
     - MontSquare: fuse the doubling pass and the diagonal pass: about -1% of RSA.
@@ -1256,3 +1256,176 @@ R9(a) DECISIONS (user, 2026-11-29)
     the accepted prime; the base-2 pretest only rejects composites earlier and can never
     reject a prime (as in BPSW-style tests); SSFBNIsProbablePrime itself is unchanged.
   - FIPS: fine as is, no switch.
+
+R6 MEASUREMENT: p / q contexts only (2026-11-29, code at 23c3549)
+------------------------------------------------------------------
+Question: share only the Montgomery contexts for p and q inside _SSFRSAPrivateOpCRT (the n
+contexts and their stack cost left alone). Today p's is built 3 times (SSFBNMod via
+_SSFBNModMont, SSFBNModExpHalf, SSFBNModMulCTOdd for h) and q's twice (SSFBNMod,
+SSFBNModExpHalf): 5 SSFBNMontInit calls on 1024-bit moduli per RSA-2048 sign.
+  - Hold both contexts: 5 -> 2 builds (3 saved), +1 half-size context on the stack at
+    the ModExpHalf peak (512 B at the 4096-bit configuration).
+  - Reuse one context, built per prime (p, q, then p again for h): 5 -> 3 (2 saved), no
+    stack change.
+The saving cannot exceed the setups removed, so this bounds it without a prototype.
+Instructions under qemu, -Os, RSA-2048 PKCS#1 v1.5 sign and one SSFBNMontInit on a
+1024-bit prime, start-up subtracted:
+  Build        Sign        MontInit(1024)   2 saved   3 saved
+  gcc   M0+    293.48 M    510.5 K          -0.35%    -0.52%
+  clang M0+    233.46 M    376.5 K          -0.32%    -0.48%
+  gcc   M4      48.67 M    106.5 K          -0.44%    -0.66%
+  clang M4      49.28 M    105.5 K          -0.43%    -0.64%
+Result: at most -0.3% to -0.7% of sign, for three context-taking internal variants
+(_SSFBNModMont, _SSFBNModMulCTMont, the half-size ModExp) and a longer life for the
+contexts holding the secret primes. R5 made setup cheap (5 squarings plus about len
+doublings), which is why little is left. Not worth doing; R6 stays OPEN, not recommended.
+
+R10 MEASUREMENT: SSFBNMontConvertOut as a reduction only (2026-11-29, code at 23c3549)
+----------------------------------------------------------------------------------------
+Today SSFBNMontConvertOut is SSFBNMontMul(aR, 1): each of the n rows runs "t += a[i] * b"
+(a full row multiply by the constant 1) and then the reduction row. Prototype (scratch):
+the same reduction rows and constant-time final subtract, without the multiply rows.
+Results are bit-identical (same RSA-2048 signature, verify passes, same conversion output).
+Instructions under qemu, -Os, start-up subtracted; verify = (sign + verify) - sign:
+  Build        ConvertOut (2048-bit)      RSA-2048 verify             RSA-2048 sign
+  gcc   M0+    424.0 K -> 213.3 K -49.7%   8.460 M -> 8.248 M -2.50%   -0.24%
+  clang M0+    335.8 K -> 168.1 K -49.9%   6.572 M -> 6.404 M -2.55%   -0.22%
+  gcc   M4      56.0 K ->  28.9 K -48.3%   1.286 M -> 1.260 M -2.08%   -0.15%
+  clang M4      59.0 K ->  30.0 K -49.1%   1.324 M -> 1.295 M -2.19%   -0.18%
+Callers: all in ssfbn (the ModExp core, ModExpPub, the odd-modulus SSFBNMod). ECC does not
+use it, so ECC is unchanged.
+Code: the prototype copies MontMul's final subtract: ssfbn.o +266 B (gcc M0+), +206 B
+(gcc M4), +266 B (clang M0+), +238 B (clang M4). Sharing the reduction row and the final
+subtract with SSFBNMontMul (one static helper) should bring it near the +100 B estimate.
+Constant time: the same fixed sequence of rows and the masked final subtract as
+MontMul, so no new data-dependent step (to confirm with ctcheck if adopted).
+Shared vs not shared (same bench, outputs identical in all 24 build x op cases):
+  A no-share     : ConvertOut has its own reduction rows and final subtract.
+  B row + final  : one static reduction-row helper and one final-subtract helper, both
+                   called by SSFBNMontMul and SSFBNMontConvertOut.
+  C final only   : the final-subtract helper shared; the rows inline in each.
+  Build      Var  ssfbn.o   MontMul(2048)  ConvertOut  verify    sign
+  gcc   M0+  A    +266 B    +0.00%         -49.7%      -2.50%    -0.24%
+             B     +56 B    +0.05%         -49.7%      -2.48%    -0.20%
+             C    +168 B    -0.04%         -49.7%      -2.49%    -0.24%
+  clang M0+  A    +266 B    +0.00%         -49.9%      -2.55%    -0.22%
+             B     +46 B    +0.14%         -49.6%      -2.52%    -0.15%
+             C    +218 B    +0.05%         -49.8%      -2.54%    -0.19%
+  gcc   M4   A    +206 B    +0.01%         -48.3%      -2.08%    -0.15%
+             B     +64 B    +0.81%         -47.0%      -1.98%    +0.12%
+             C    +114 B    -0.22%         -48.7%      -2.14%    -0.25%
+  clang M4   A    +238 B    +0.00%         -49.1%      -2.19%    -0.18%
+             B     +56 B    +0.44%         -47.7%      -2.09%    -0.02%
+             C    +182 B    +0.25%         -49.4%      -2.18%    -0.08%
+  B is smallest (+46 to +64 B) because the row helper is called, not inlined, from the
+  MontMul loop: the multiply gets up to 0.8% slower (gcc M4), enough to make sign 0.12%
+  slower there. C keeps MontMul within +-0.25% and every sign faster or level, for
+  +114 to +218 B. A is fastest by a hair and largest. Verify gains are -2.0% to -2.6% in
+  all three.
+
+R10 CONVERTOUT IMPLEMENTATION PLAN (variant B; user, 2026-11-29)
+----------------------------------------------------------------
+Goal: SSFBNMontConvertOut runs only the Montgomery reduction (n reduction rows and the
+constant-time final subtract), not SSFBNMontMul(aR, 1). Same results bit for bit, same
+constant-time structure. Variant B: the code is shared with SSFBNMontMul (smallest:
+measured +46 to +64 B; multiply up to +0.8% on gcc M4, sign -0.20% to +0.12%).
+
+Design (ssfbn.c):
+  a. static _SSFBNMontRedcRow(t, ctx, n): one reduction row, t = (t + (t[0] * mp) * m) /
+     2^32 over the n + 2 word accumulator (MontMul's current second half of the loop
+     body, unchanged). It counts its n - 1 row products in _SSFBNMontMulIters.
+  b. static _SSFBNMontFinish(r, t, ctx, n): copy t to r, the unconditional subtract and
+     masked add-back (MontMul's current tail, unchanged), then wipe t.
+  c. SSFBNMontMul: per row, the a[i] * b row as now, then _SSFBNMontRedcRow; then
+     _SSFBNMontFinish. Its iteration count stays 2n^2 - n.
+  d. SSFBNMontConvertOut: t = aR zero-extended to n + 2 words, n x _SSFBNMontRedcRow,
+     _SSFBNMontFinish. The `one` local goes (a t of the same width replaces it, so stack
+     about unchanged). Valid for any aR < R, as now (result < 2m before the subtract).
+  The helpers are left to the compiler (not forced inline); that is what B measured.
+
+Steps (TDD):
+  1. Red: ssfbn_ut.c
+     - SSFBNMontConvertOut equals SSFBNMontMul(aR, Mont one = 1) at n = 1, 2, 3, 8, 32 and
+       SSF_BN_MAX_MOD_LIMBS, for aR = 0, 1, m - 1, m - 2, all ones below m, random below
+       m, and aliasing (a == aR). (Passes today: ConvertOut is that multiply.)
+     - The work: one ConvertOut adds exactly n * (n - 1) to _SSFBNMontMulIters (the
+       reduction rows only); SSFBNMontMul still adds 2n^2 - n. Red today: ConvertOut
+       counts 2n^2 - n.
+     - A round trip: ConvertOut(ConvertIn(x)) == x for the same shapes.
+     ctcheck already covers SSFBNMontConvertOut (secret aR); no new case.
+  2. Green: a-d. Existing ssfbn / ssfrsa / ssfec / ssfecdsa tests unchanged.
+  3. Verify: ctcheck 20 builds, M0+ unit tests (gcc / clang), host and qemu-arm suites,
+     build-arm.sh.
+  4. Measure on the real code (M0+ and M4, gcc and clang, -Os): one ConvertOut and one
+     MontMul at 2048 bits, RSA-2048 verify and sign, ssfbn.o size, ConvertOut's stack.
+  5. Docs: ssfbn.md's SSFBNMontConvertOut text ("multiplies by 1") becomes a Montgomery
+     reduction; deferred with C3 / C4 / R9(a) unless asked.
+
+R10 CONVERTOUT STEP 1 RESULTS (red, code at 23c3549)
+----------------------------------------------------
+ssfbn_ut.c "R10" block: for n = 1, 2, 3, 8, 32 and SSF_BN_MAX_MOD_LIMBS (odd modulus, top
+bit set) and aR = 0, 1, m - 1, m - 2, all ones below m, random below m:
+SSFBNMontConvertOut equals SSFBNMontMul(aR, 1), also in place; ConvertOut(ConvertIn(v)) ==
+v. Then the work: one ConvertOut adds n * (n - 1) to _SSFBNMontMulIters, one MontMul adds
+2n^2 - n. Red: host build 0 warnings; ssfbn stops at the ConvertOut count
+(ssfbn_ut.c:6010, n = 1: today it counts 2n^2 - n = 1, expected 0). The value checks
+before it pass (they hold today by construction).
+
+R10 CONVERTOUT STEP 2 RESULTS (green, variant B)
+------------------------------------------------
+  - ssfbn.c: _SSFBNMontRedcRow and _SSFBNMontFinish (moved out of SSFBNMontMul,
+    unchanged); SSFBNMontMul calls both; SSFBNMontConvertOut = t = aR, n reduction
+    rows, the final subtract. The row helper counts its n - 1 products.
+  - Host build 0 warnings; ssfbn (R10 block included), ssfrsa, ssfec, ssfecdsa pass.
+  - ctcheck: 39 cases x 20 builds, 780 ok, 0 FAIL (SSFBNMontConvertOut, MontMul, ModExp,
+    RSA sign included).
+
+R10 CONVERTOUT STEP 4 (measure) - and a correction to the variant comparison
+---------------------------------------------------------------------------
+The variant numbers above were measured in a bench tree with SSF_CONFIG_BN_UNIT_TEST = 1,
+so the unit-test counters were compiled into the MontMul loop. Re-measured with every unit
+test off (a production build), head = 23c3549, all outputs identical to head:
+  Build      Var             ssfbn.o  MontMul   ConvertOut  verify   sign
+  gcc   M0+  A no-share      +268 B   +0.00%    -49.6%      -2.50%   -0.24%
+             B (this code)    +70 B   +0.03%    -49.6%      -2.48%   -0.20%
+             C final only    +182 B   -0.06%    -49.6%      -2.49%   -0.24%
+  clang M0+  A               +264 B   +0.00%    -49.8%      -2.54%   -0.22%
+             B                +84 B   +0.33%    -49.4%      -2.49%   -0.07%
+             C               +220 B   +0.12%    -49.7%      -2.53%   -0.16%
+  gcc   M4   A               +200 B   +0.01%    -47.7%      -2.04%   -0.15%
+             B                +86 B   +1.41%    -46.4%      -1.88%   +0.34%
+             C               +108 B   -0.21%    -48.1%      -2.10%   -0.24%
+  clang M4   A               +236 B   +0.00%    -48.2%      -2.14%   -0.18%
+             B               +126 B   +1.56%    -46.8%      -1.94%   +0.41%
+             C               +184 B   +0.58%    -48.6%      -2.10%   +0.04%
+  With production settings B costs more than measured before: the per-row helper call
+  makes MontMul 1.4-1.6% slower on M4 and RSA-2048 sign 0.34-0.41% slower there (one sign
+  is about 37 verifies, so the sign loss is larger in absolute terms than the verify
+  gain). B is +70 to +126 B, not +46 to +64. C is within 22 B of B on gcc M4 and makes
+  sign faster or level everywhere except +0.04% (clang M4). To decide: keep B, or switch
+  to C (prototype exists).
+
+R10 CONVERTOUT: B vs C, same work, same bench (2026-11-29)
+----------------------------------------------------------
+Both implemented as production code (C: SSFBNMontMul keeps its inline reduction row and
+shares only _SSFBNMontFinish; ConvertOut has its own copy of the row). Same checks, both:
+host build 0 warnings; ssfbn (R10 block), ssfrsa, ssfec, ssfecdsa pass; ctcheck 780 ok,
+0 FAIL; M0+ unit tests 10 / 10 gcc and clang; build-arm.sh 0 warnings; armhf build
+0 warnings. (Host and qemu-arm full suites: to run on the one chosen.)
+Measured together, every unit test off, -Os, outputs identical to head (23c3549):
+  Build      Var  ssfbn.o  MontMul  ConvertOut  verify             sign
+  gcc   M0+  B     +71 B   +0.03%   -49.6%      -2.48% (-210 K)    -0.20% (-592 K)
+             C    +191 B   -0.06%   -49.6%      -2.49% (-211 K)    -0.24% (-705 K)
+  clang M0+  B     +85 B   +0.33%   -49.4%      -2.49% (-163 K)    -0.07% (-161 K)
+             C    +233 B   +0.12%   -49.7%      -2.53% (-166 K)    -0.16% (-374 K)
+  gcc   M4   B     +87 B   +1.41%   -46.4%      -1.88% (-24 K)     +0.34% (+160 K)
+             C    +117 B   -0.21%   -48.1%      -2.10% (-27 K)     -0.24% (-113 K)
+  clang M4   B    +127 B   +1.56%   -46.8%      -1.94% (-25 K)     +0.41% (+192 K)
+             C    +213 B   +0.58%   -48.6%      -2.10% (-28 K)     +0.04% (+21 K)
+Stack (gcc M4, -fstack-usage, frame + deepest new callee): head MontMul 584 B,
+ConvertOut 536 B + MontMul 584 B = 1,120 B. B: MontMul 568 + 32, ConvertOut 544 + 32.
+C: MontMul 584 + 24, ConvertOut 576 + 24. Both cut ConvertOut's peak by about 520 B
+(it no longer calls MontMul); MontMul's peak within +24 B of head.
+Decision (user, 2026-11-29): variant C (replaces the plan's B). Docs deferred with C3 / C4
+/ R9(a): ssfbn.md's SSFBNMontConvertOut text ("multiplies by 1") becomes a Montgomery
+reduction.

@@ -26,7 +26,8 @@ Status     : G01 done (commit 9041eba, 2026-11-26). G02 done (commit d510ab3, 20
              M06 done (commit 8cf1ffb, 2026-11-27). M07 done (commit e5c9c24, 2026-11-27).
              M08 done (commit 657b056, 2026-11-27).
              M09 done (commit 9d0ceea, 2026-11-27).
-             M10 done (2026-11-27).
+             M10 done (commit 2c2473f, 2026-11-27).
+             G14 done (2026-11-28).
              Everything else is plan only.
 
 Layout
@@ -848,14 +849,173 @@ AWSPROV-G14  ssfmqttc: fails with SSF_CONFIG_ENABLE_THREAD_SUPPORT 0 (bare metal
            ssfawsprov's state machine tests fail the same way in that build.
   Reproduce: compile every source in build-linux.ninja with
            -DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0 and link a main() that calls SSFMQTTCUnitTest.
-  Change : To be planned. Likely the pump must finish with the frame (consume, then post),
-           or post its events in a way that defers them until it returns; check every
-           pump-posted event and every callback the handlers make. Also add a host build or a
-           features.sh row with thread support 0 so it stays tested (ssfmqttc, ssfawsprov,
-           ssfsm users).
   Done   : ssfmqttc and ssfawsprov unit tests pass with thread support 0 and 1. Needs
            approval (ssfmqttc). Blocks any bare-metal use of ssfmqttc / ssfawsprov (V03 on a
            target, field devices).
+
+  Found in the code (2026-11-28; reproduced, then each fix tried in a scratch copy)
+    - ssfsm with thread support 0: SSFSMPutEventData handles the event at once when no
+      handler is running and the queue is empty, else queues it. _SSFSMProcessEvent does not
+      drain the queue; queued events wait for SSFSMTask. So inside SSFMQTTCTask (not a
+      handler) every post runs its handler synchronously, and so does any post from an app
+      callback the pump makes (rxPublishFn, a QoS 0 txPublishFn, the RX_PUBLISH_DROPPED
+      event). Posts from inside a handler still queue.
+    - Failure 1 (the one G14 names): _SSFMQTTCRxFrameProcess posts CONNACK / SUBACK / PUBACK /
+      PINGRESP, then consumes the packet. A refused CONNACK runs _SSFMQTTCFail at once; its
+      teardown zeroes rxLen, and the consume asserts. Consuming before the post fixes it
+      (the event data is already decoded into a local).
+    - Failure 2 (behind it): after that teardown the rx loop calls recv() on the closed
+      transport. The loop must stop when the link is no longer OPEN.
+    - With those two, ssfmqttc's unit test passes with thread support 0 (and still with 1).
+    - Not covered by any test, found by reading: an app that calls SSFMQTTCStop from
+      rxPublishFn. With thread support 0 STOPPING's ENTRY runs inside the callback and queues
+      DISCONNECT; the pump then queues that PUBLISH's PUBACK behind the DISCONNECT (MQTT
+      3.1.1 3.14.4: nothing may be sent after DISCONNECT) and goes on offering the queued
+      PUBLISHes in STOPPING (it checks the state only on entry). With thread support 1 the
+      STOP waits, so the PUBACK goes first, as today.
+    - The send loop needs no change: nothing its posts or callbacks run closes the link
+      without the loop leaving (LinkFail and ShutdownPoll already goto done).
+    - Order: with thread support 0 a SUBACK and a PUBLISH behind it in one read reach the
+      app in wire order (READY, then the PUBLISH). With thread support 1 the PUBLISH is
+      offered first (the pump delivers before SSFSMTask handles the SUBACK). Both are
+      allowed; ssfmqttc keeps both.
+    - ssfawsprov then fails one test (_SSFAWSProvUTSmLate, RESUB with an aged token): READY
+      is queued ahead of the RegisterThing answer, ssfawsprov stores the answer, handles
+      READY, finds the token old, and _SSFAWSProvSetStep(CSR) drops the stored answer. The
+      run then gets a second certificate and registers again. M07 chose that drop on
+      purpose (its test "A response stored for RegisterThing whose event is still queued
+      ..." expects csrCount 2, regCount 2, and its comment names thread support 0). But
+      AWS has already activated the first certificate and created the thing, so the drop
+      leaves an active certificate nobody holds. BACKOFF's TO_BACKOFF can hit the same case.
+    - ssfawsprov's "No DeInit while a STOP is still queued" test assumes Stop queues; with
+      thread support 0 Stop is handled at once, so DeInit is then allowed.
+    - With the fixes below the whole suite passes 64/64 built with thread support 0, both at
+      -O1 and with the build-linux.ninja flags (-O3, every warning, 0 warnings).
+    - features.sh maps a macro to its header by prefix; SSF_CONFIG_ENABLE_THREAD_SUPPORT is in
+      ssfport.h as "#define SSF_CONFIG_ENABLE_THREAD_SUPPORT (1u)" (under #ifndef), so a row
+      can rewrite it once SSF_CONFIG_* maps to ssfport.h. build-arm.sh already builds with
+      thread support 0 but runs no tests.
+
+  Decisions (need approval)
+    D1 ssfmqttc fix.
+       A (recommended) local fixes in ssfmqttc.c: consume before posting; the rx loop stops
+         when the link is not OPEN; _SSFMQTTCRxPublishService checks the state on every
+         loop pass, and once a callback has moved the client out of SUBSCRIBING/CONNECTED it
+         frees that PUBLISH and its PUBACK block without queuing the PUBACK, and returns.
+         Thread support 1 behaviour is unchanged.
+       B ssfsm: with thread support 0 always queue (SSFSMTask handles everything). Smallest
+         ssfmqttc diff, but it changes ssfsm's documented behaviour for every user.
+       C ssfsm: a defer API that SSFMQTTCTask brackets itself with. New ssfsm API for one user.
+    D2 ssfawsprov, a stored response when a try starts.
+       A (recommended) _SSFAWSProvTry acts on a stored response first (_SSFAWSProvOnResponse)
+         instead of sending; its RESPONSE event then finds nothing and is ignored, as now.
+         Reverses the M07 drop: an accepted RegisterThing answer completes the run.
+       B keep the M07 drop; the RESUB test accepts csrCount/regCount 2 with thread support 0.
+    D3 Keeping it tested.
+       A (recommended) features.sh row "thread0" (SSF_CONFIG_ENABLE_THREAD_SUPPORT=0;
+         SSF_CONFIG_* maps to ssfport.h) running the usual tests plus SSFMQTTPkt, SSFMQTTC
+         and SSFSM. One full ./ssf run with thread support 0 in this task's audit.
+       B a second Linux ninja file with thread support 0 that runs the full suite every time.
+
+  Change, as D1-D3 A
+    - _net/ssfmqttc.c:
+        _SSFMQTTCRxControlPost consumes the packet just before each post (the decode reads
+          the frame first); _SSFMQTTCRxFrameProcess no longer consumes a control packet.
+        SSFMQTTCTask rx loop: break when _mqttc.link != SSF_MQTTC_LINK_OPEN after
+          _SSFMQTTCRxFrameProcess.
+        _SSFMQTTCRxPublishService: the SUBSCRIBING/CONNECTED check moves into the loop; after
+          rxPublishFn returns true in another state, the block and the PUBACK block are freed
+          and nothing is queued.
+    - _net/ssfawsprov.c: _SSFAWSProvTry starts with "a stored response is acted on first";
+      the _SSFAWSProvSetStep comment loses "a stored response belongs to the old step"
+      where it no longer happens that way (the clear stays, for the CSR-accepted path).
+    - _net/ssfmqttc_ut.c: a test whose rxPublishFn calls SSFMQTTCStop with two QoS 1
+      PUBLISHes queued: nothing is sent after DISCONNECT (both modes); with thread support 0
+      the second is not offered and no PUBACK is sent, with 1 both are offered and their
+      PUBACKs precede the DISCONNECT (today's behaviour, pinned).
+    - _net/ssfawsprov_ut.c: the M07 stored-response test expects the answer taken (csrCount
+      1, regCount 1); the same set-up in BACKOFF (TO_BACKOFF first); "No DeInit while a STOP
+      is still queued" under thread support 1, and with 0 a check that Stop leaves IDLE at
+      once; the "ssfmqttc does not run there yet" comment goes.
+    - tools/config-matrix/features.sh: the thread0 row and the SSF_CONFIG_* mapping.
+    - Docs: ssfawsprov.md (status note, Bare metal limitation, and the stored-response rule
+      if it states one), _net/README.md (the G14 note), ssfmqttc.md (with thread support 0 a
+      Stop or other call from a pump callback is handled at once; the two delivery orders).
+      awsprov_plan.txt: G14 result, section 6, the module doc items that name G14.
+
+  Test
+    - TDD: each new test fails first (the rxPublishFn-Stop test in the thread-0 build).
+    - Mutants against the thread-0 harness (consume order, the link check, each state check
+      in RxPublishService, the PUBACK drop) and the thread-1 build (the Try change).
+    - ./ssf 64/64 with thread support 1 and 0; features.sh all rows; gcov on ssfmqttc.c and
+      ssfawsprov.c; ASan; build-arm.sh / XC32 / XC16 builds; independent fresh-agent review.
+  Approved: D1-D3 option A, as planned, TDD, then a correctness and security audit, 2026-11-28.
+
+  Amendment (2026-11-28, from the independent review; added to G14 at the user's request)
+    Found: SSFMQTTCTask lowers *nextTimeoutOpt to 0 / returns true only for transport work it
+      can see (a partial send, bytes still to frame, an owed PUBACK, a freed hold slot). Work
+      it creates for the next loop pass is not reported: an ssfsm event it posted or that an
+      app callback it made posted (thread support 1 always; 0 from inside a handler or behind
+      a queued event), and a packet queued after its send loop (a SUBSCRIBE from a CONNACK
+      handled at once, a PUBACK, a DISCONNECT, a TxPublish from rxPublish). The documented
+      loop (SSFSMTask; SSFMQTTCTask; wait on the transport or "to") then sleeps with work
+      waiting. Measured with one loop pass after a CONNACK: more 0, "to" the remaining timer,
+      SUBSCRIBE unsent (thread support 0) or the CONNACK event still queued (1). With thread
+      support 0 the subscribe timer then fires before the SUBSCRIBE is sent: the connection
+      never becomes READY. With 1 READY waits up to the connect timeout unless the app's wait
+      also watches ssfsm's wake semaphore. The unit tests pump in a tight loop, which hides it.
+    Change (ssfmqttc.c only, no ssfsm API):
+      - The pump records, per call, whether it posted an ssfsm event or called an app
+        callback (rxPublishFn, eventFn through a drop report, a QoS 0 txPublishFn); at the
+        end of the call that means more work.
+      - It also means more work when the tx queue holds a packet, the link is OPEN, and no
+        send in this call returned WANT_WRITE (so a blocked transport can't make it spin).
+      - ssfmqttc.md: SSFMQTTCTask's nextTimeout / return text says so.
+    Test: a "settle" helper runs the documented loop pass by pass and stops when "to" > 0 (the
+      app would sleep). After a CONNACK, a SUBACK, a Stop() and a TxPublish from rxPublish, the
+      expected packets are sent and the expected state is reached before it settles, in both
+      thread support settings; with the transport refusing writes the pump settles (more 0).
+    Approved: as planned, 2026-11-28.
+
+  Result (2026-11-28)
+    - ssfmqttc.c: control packets consumed before their post; the rx loop stops when the link
+      is not OPEN; _SSFMQTTCRxPublishService re-checks the state before every offer and
+      after rxPublish, and never queues a PUBACK behind a queued DISCONNECT; the pump wake
+      (_SSFMQTTCPost and isTaskWork, the tx-queue check, isTxBlocked), the flag reported and
+      cleared at SSFMQTTCTask's return so a Start()/Stop() the app makes between the two
+      tasks is reported too (found by the second review).
+    - ssfawsprov.c: _SSFAWSProvTry acts on a stored response first (D2 A).
+    - Tests: Stop from rxPublish and from a drop report; the settle loop (the documented app
+      loop, pass by pass) through Start, CONNACK, SUBACK, a TxPublish and a Stop from
+      rxPublish, a Stop between the two tasks, a deferred rxPublish, STOPPING with writes
+      refused, a blocked transport, no event callback (PUBACK still sent), and events that
+      callbacks post to a second state machine; ssfawsprov: the stored answer taken after
+      READY and after BACKOFF, the guarded queued-STOP test, and a whole run driven by the
+      documented loop that must never need its sleep.
+    - TDD: each new test failed first (thread support 0, 1 or both, as it targets).
+    - features.sh: new row thread0 (SSF_CONFIG_* maps to ssfport.h): 25/25 rows build with 0
+      warnings and pass; ./ssf 64/64 with thread support 1 and the whole suite 64/64 built
+      with thread support 0 (the thread0 row's -O3 build).
+    - Mutants (thread-0 and thread-1 builds, ssfmqttc and ssfawsprov tests): 21. Killed in
+      the setting where they change behaviour: all but two. consume-after-post, the link
+      check, the state re-checks, the PUBACK drop, the callback/post flags and the clear at
+      entry are equivalent in one setting (thread support 1 for the thread-0 fixes; 0 for
+      the flags, where a post outside a handler runs at once) and killed in the other.
+      Surviving in both, equivalent: the redundant clear in _SSFAWSProvSetStep (nothing is
+      stored when it runs) and the link test in the tx-queue check (the queue is never
+      non-empty with the link closed; kept as a spin guard).
+    - gcov (thread support 1): ssfmqttc.c 98.66%, ssfawsprov.c 99.67%; the one new line not
+      run there (the PUBACK block freed after a Stop from rxPublish) runs in a thread-0 gcov
+      build. ASan + UBSan: the ssfmqttc and ssfawsprov tests pass with thread support 0 and 1.
+    - Cross: build-arm.sh (M4, M0+, thread support 0) 0 warnings (the 3 socket files that
+      need host headers fail as before); XC32 v6.00 warnings-only check of the changed files
+      0; XC16 v2.10 the same 3 ssfmqttc_ut.c warnings as at HEAD.
+    - doccheck: ssfawsprov.md passes; ssfmqttc.md fails as at HEAD (no include markers; no C
+      block changed).
+    - Two independent reviews (fresh agents). The first found no bug, flagged the pump-wake
+      gap (now fixed) and the nits applied (stale comments). The second found no bug or
+      spin, and the clear-at-entry gap, now fixed. Not done: a test where the queue is
+      non-empty when the thread-0 Stop() test runs (deterministic today).
 
 No gap for ssftlsc: TLS 1.3, mutual TLS, SNI and ALPN already cover AWS (1.2).
 No gap for ssfmqttc routing: its rx and event callbacks are bound at SSFMQTTCInit, and
@@ -2182,5 +2342,6 @@ AWSPROV-V03  End-to-end with ssfawsprov
   G08 is independent; best before field deployment of G02. G13 (ssfec, approved) after G08.
   G09 is independent; best before M03 puts device data into CSR subjects.
   G10 (if V02 needs it) after G09.  G11, G12 optional, after G09, not needed for ssfawsprov.
-  G14 (ssfmqttc, thread support 0) is independent of the M tasks; it must land before any
-  bare-metal use of ssfmqttc or ssfawsprov.
+  G14 (ssfmqttc, thread support 0, and the task-pump wake) done 2026-11-28; it was
+  independent of the M tasks and had to land before any bare-metal use of ssfmqttc or
+  ssfawsprov.

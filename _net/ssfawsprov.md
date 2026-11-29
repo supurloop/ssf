@@ -11,8 +11,7 @@ private key, kept as one blob, and from then on connects with that identity.
 > **Status: not yet validated against a live AWS account.** The module is unit tested against a
 > scripted mock broker and OpenSSL-made fixtures. The live checks (plan tasks V01 to V03: TLS
 > policy, real response sizes, the ownership token length, the claim policy, an empty CSR subject)
-> are open. Known limitation: ssfmqttc, and so this module, does not yet work with
-> `SSF_CONFIG_ENABLE_THREAD_SUPPORT` 0 (plan task G14); see [Known Limitations](#known-limitations).
+> are open. See [Known Limitations](#known-limitations).
 
 The private key never leaves the device: AWS sees only a PKCS#10 CSR. The module runs on
 [ssfmqttc](ssfmqttc.md) and [ssftlsc](README.md#ssftlsc-tls-13-client), uses the
@@ -100,7 +99,10 @@ publishes on other topics are ignored.
   doesn't cut the backoff short.
 - **Token age.** The ownership token expires after one hour, and AWS deletes a certificate that is
   never registered. If the RegisterThing request is about to be sent with a token older than
-  `tokenLifetime`, the run goes back to CreateCertificateFromCsr with the same CSR.
+  `tokenLifetime`, the run goes back to CreateCertificateFromCsr with the same CSR. An answer
+  already received is acted on first, even one that arrives with the token aged out: an accepted
+  RegisterThing completes the run (AWS has activated that certificate), so it is never thrown
+  away for a new one.
 - **Retries cost certificates.** Each CreateCertificateFromCsr request AWS accepts issues a new
   certificate, so a retry after a lost or late answer can leave extra ones in PENDING_ACTIVATION
   (AWS deletes them after the token's hour). The same holds for a run that ends with BUILD on the
@@ -472,7 +474,9 @@ Notes on the example:
   format only, not against the certificate. A CRC protects the blob against corruption, not
   against deliberate change.
 - **Threads.** Every call and callback runs on the one thread that runs `SSFSMTask()` and
-  `SSFMQTTCTask()`.
+  `SSFMQTTCTask()`. Both `SSF_CONFIG_ENABLE_THREAD_SUPPORT` settings work and are tested; with 0
+  (bare metal) events are handled sooner, see
+  [ssfmqttc's design notes](ssfmqttc.md#design).
 
 <a id="configuration"></a>
 
@@ -744,10 +748,6 @@ bool SSFAWSProvIsRetryable(uint16_t statusCode);
 - **Not yet validated against a live AWS account** (plan tasks V01 to V03): the endpoint TLS policy
   and key-exchange group, real response sizes and the ownership token length (the defaults are
   estimates), the claim policy above, and whether AWS accepts an empty CSR subject.
-- **Bare metal.** With `SSF_CONFIG_ENABLE_THREAD_SUPPORT` 0, ssfsm handles an event at once when no
-  handler is running; ssfmqttc's task pump then changes its receive buffer under itself and
-  asserts (`ssfmqttc.c`, `_SSFMQTTCRxFrameConsume`). ssfmqttc's own unit test fails the same way.
-  Until plan task G14 fixes ssfmqttc, use thread support 1.
 - One run at a time (ssfmqttc is a single client).
 - JSON payloads only; no CBOR.
 - P-256 and P-384 device keys only; no RSA device keys.

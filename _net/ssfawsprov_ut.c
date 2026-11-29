@@ -2830,6 +2830,34 @@ static void _SSFAWSProvUTDoneRestart(void *ctx, bool isDone, const SSFAWSProvRes
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* A run driven like the documented application loop (AWSPROV-G14): a pass of SSFSMTask and      */
+/* SSFMQTTCTask, then a sleep on "to" that only the socket turning readable cuts short. The      */
+/* broker answers at once, so the run must never need that sleep: each pass that would sleep     */
+/* leaves a request the broker answers. Work left queued with nothing readable would stall it.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFAWSProvUTSmNoSleep(void)
+{
+    SSFPortTick_t to;
+    uint32_t pass;
+
+    _SSFAWSProvUTSmBegin(SSF_AWSPROV_UT_TX_BLOCK);
+    SSFAWSProvStart(&_utWork, &_utOpts, _SSFAWSProvUTDoneFn, &_utDone, NULL, NULL);
+    for (pass = 0; (pass < 200u) && (_utDone.count == 0); pass++)
+    {
+        to = SSF_MAX_NEXT_TIMEOUT;
+        (void)SSFSMTask(&to);
+        (void)SSFMQTTCTask(&to);
+        if (to == 0) continue;                      /* More work now: no sleep */
+        _SSFAWSProvUTBkRun();                       /* The network, while the app sleeps */
+        SSF_ASSERT(_utBk.rxPos < _utBk.rxLen);      /* Readable, so the sleep ends at once */
+    }
+    SSF_ASSERT((_utDone.count == 1u) && _utDone.isDone);
+    SSF_ASSERT((_utBk.csrCount == 1u) && (_utBk.regCount == 1u));
+    _SSFAWSProvUTPumpUntilStopped();
+    _SSFAWSProvUTSmEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Late answers, stale responses across a step change, and the token-age loop bound.            */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAWSProvUTSmLate(void)
@@ -2872,19 +2900,39 @@ static void _SSFAWSProvUTSmLate(void)
     SSF_ASSERT((_utBk.csrCount == 2u) && (_utBk.regCount == 2u));
     _SSFAWSProvUTSmEnd();
 
-    /* A response stored for RegisterThing whose event is still queued when an old token sends */
-    /* the run back to the CSR step: dropped with the step change (thread support 0 can queue */
-    /* READY ahead of it; ssfmqttc does not run there yet, so the state is set up directly) */
+    /* A RegisterThing answer stored when READY starts a try with the token aged out (thread */
+    /* support 0 queues READY ahead of the answer's event, in wire order): the answer is taken, */
+    /* not dropped by a return to the CSR step, so no second certificate (AWSPROV-G14). The */
+    /* answer is stored directly (no event), so both thread support settings run it; a RESPONSE */
+    /* event with nothing stored is tested below. */
     _SSFAWSProvUTSmBegin(SSF_AWSPROV_UT_TX_BLOCK);
     _utBk.regScript[0] = SSF_AWSPROV_UT_R_DROP;
     _utOpts.tokenLifetime = 10u;
     SSFAWSProvStart(&_utWork, &_utOpts, _SSFAWSProvUTDoneFn, &_utDone, NULL, NULL);
     while (_utBk.regCount < 1u) _SSFAWSProvUTPump();
     SSF_ASSERT((_utWork.step == 1u) && (_utWork.response == 0));
-    _utWork.response = 1u;                       /* ACCEPTED, for the old step */
+    _utWork.response = 1u;                       /* ACCEPTED */
+    strcpy(_utWork.thingName, "t1");
     _SSFAWSProvUTPumpUntilStopped();
-    SSF_ASSERT((_utDone.count == 1u) && _utDone.isDone);
-    SSF_ASSERT((_utBk.csrCount == 2u) && (_utBk.regCount == 2u));
+    SSF_ASSERT((_utDone.count == 1u) && _utDone.isDone && (strcmp(_utDone.thingName, "t1") == 0));
+    SSF_ASSERT((_utBk.csrCount == 1u) && (_utBk.regCount == 1u));
+    _SSFAWSProvUTSmEnd();
+
+    /* Same when the backoff ends first: taken, not a new try */
+    _SSFAWSProvUTSmBegin(SSF_AWSPROV_UT_TX_BLOCK);
+    _utBk.regScript[0] = SSF_AWSPROV_UT_R_REJ429;
+    _utOpts.tokenLifetime = 10u;
+    _utOpts.retryMinWait = 100u;
+    _utOpts.retryMaxWait = 100u;
+    SSFAWSProvStart(&_utWork, &_utOpts, _SSFAWSProvUTDoneFn, &_utDone, NULL, NULL);
+    while (_utBk.regCount < 1u) _SSFAWSProvUTPump();
+    _SSFAWSProvUTPump();
+    SSF_ASSERT((_utWork.step == 1u) && (_utWork.response == 0) && (_utWork.lastFail != 0));
+    _utWork.response = 1u;                       /* ACCEPTED */
+    strcpy(_utWork.thingName, "t1");
+    _SSFAWSProvUTPumpUntilStopped();
+    SSF_ASSERT((_utDone.count == 1u) && _utDone.isDone && (strcmp(_utDone.thingName, "t1") == 0));
+    SSF_ASSERT((_utBk.csrCount == 1u) && (_utBk.regCount == 1u));
     _SSFAWSProvUTSmEnd();
 
     /* A RESPONSE event with nothing stored (its response dropped that way): ignored */
@@ -2941,13 +2989,19 @@ static void _SSFAWSProvUTSmLate(void)
     _SSFAWSProvUTPumpUntilStopped();
     SSF_ASSERT((_utDone.count == 1u) && _utDone.isDone);
 
-    /* No DeInit while a STOP is still queued */
+    /* No DeInit while a STOP is still queued (thread support 1; with 0 Stop() handles it) */
     memset(&_utDone, 0, sizeof(_utDone));
     _utBk.connAckCode = 0xFFu;
     SSFAWSProvStart(&_utWork, &_utOpts, _SSFAWSProvUTDoneFn, &_utDone, NULL, NULL);
     _SSFAWSProvUTPump();
     SSFAWSProvStop();
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_ASSERT_TEST(SSFAWSProvDeInit());
+#else
+    /* With thread support 0 the STOP is handled inside Stop(), so the run is already IDLE */
+    SSFAWSProvDeInit();
+    SSFAWSProvInit();
+#endif
     _SSFAWSProvUTPumpUntilStopped();
     SSF_ASSERT(_utDone.count == 0);
     _SSFAWSProvUTSmEnd();
@@ -3690,6 +3744,7 @@ static void _SSFAWSProvUTStateMachine(void)
     _SSFAWSProvUTSmLink();
     _SSFAWSProvUTSmBuild();
     _SSFAWSProvUTSmLate();
+    _SSFAWSProvUTSmNoSleep();
     for (i = 0; i < SSF_AWSPROV_UT_STOP_COUNT; i++) _SSFAWSProvUTSmStopAt(i);
     _SSFAWSProvUTSmDbc();
     _SSFAWSProvUTCred();

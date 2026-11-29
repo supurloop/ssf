@@ -84,6 +84,15 @@ the application run in `SSFMQTTCTask()`. Both are driven from one application lo
   completion, and drop reports. Application callbacks may therefore fire from either
   `SSFSMTask()` or `SSFMQTTCTask()`. `SSFMQTTCStop()` and `SSFMQTTCTxPublish()` may be called
   from inside any callback.
+- **Thread support 0 (bare metal).** With `SSF_CONFIG_ENABLE_THREAD_SUPPORT` 0, ssfsm handles an
+  event at once when no handler is running, so events the pump raises are handled inside
+  `SSFMQTTCTask()`, and so is a `SSFMQTTCStop()` from a callback the pump makes (rxPublish, a
+  QoS 0 completion, a drop report): no further PUBLISH is offered after it, and the PUBLISH just
+  taken is not acknowledged, because DISCONNECT is already queued (see below). With thread
+  support 1 the stop waits for `SSFSMTask()`, so PUBLISHes already queued are still offered and
+  their PUBACKs go before the DISCONNECT. The order of a SUBACK and a PUBLISH read together also
+  differs: with 0 the application sees READY first (wire order), with 1 the PUBLISH is offered
+  first. Both settings are tested (`tools/config-matrix/features.sh`, row `thread0`).
 - **Back-pressure for QoS 1.** A QoS 1 PUBLISH that finds the rx queue full is held at the front
   of the framing buffer and the transport is not read until the application frees a slot, so TCP
   flow control holds the broker back and no QoS 1 message is lost to a brief burst. A hold lasts
@@ -585,10 +594,14 @@ the application. Call it on every iteration of the application loop, after `SSFS
 `SSF_MAX_NEXT_TIMEOUT`, and the call only ever lowers it. It is lowered to the time of the next
 inbound publish retry when one is pending, to [`SSF_MQTTC_CONFIG_OPEN_POLL_TICKS`](#opt-openpoll)
 while the transport is still opening (there is no socket to wait on during name resolution), and
-to 0 when more transport work is immediately available (unsent bytes accepted by the transport, or
-inbound bytes still to frame).
+to 0 when more work is immediately available: unsent bytes the transport will take, inbound bytes
+still to frame, or work this call created for the next loop pass (an event it posted, an event a
+callback it made may have posted, such as ssfawsprov's, or a packet it queued). So the loop below
+may sleep for `to` without leaving work waiting, with either `SSF_CONFIG_ENABLE_THREAD_SUPPORT`
+setting. A transport that refuses writes (`WANT_WRITE`) does not count, so it can't make the loop
+spin; wait for the socket to become writable instead.
 
-**Returns:** `true` when more transport work is immediately available, `false` otherwise.
+**Returns:** `true` when more work is immediately available, `false` otherwise.
 
 <a id="ex-task"></a>
 

@@ -33,6 +33,11 @@
 #                no inbound topic is too long, so the too-long-topic tests are skipped)
 #   mqttctopic64k topic 65535, the largest at which an inbound topic can still be too long
 #
+# Bare metal (SSF_CONFIG_ENABLE_THREAD_SUPPORT in ssfport.h), also runs the MQTT and ssfsm tests:
+#
+#   thread0      SSF_CONFIG_ENABLE_THREAD_SUPPORT 0 (ssfsm handles an event at once when no
+#                handler is running; build-arm.sh builds this way but runs no tests)
+#
 # The curve / RSA-size combinations and crypto profiles of run.sh (which needs MSBuild on
 # Windows and runs the full suite), here with the targeted tests:
 #
@@ -47,7 +52,7 @@
 # Each variant is exported from the working tree (including uncommitted edits and new
 # untracked files) into its own directory under build-cov/variants/, so the working tree is
 # never modified. Only the RSA/EC-dependent, JSON and ssfawsprov unit tests run (and the MQTT
-# tests in the mqttc rows), one process each, so a full sweep takes a few minutes on a multi-core host.
+# tests in the mqttc and thread0 rows), one process each, so a full sweep takes a few minutes on a multi-core host.
 #
 # Usage:  ./tools/config-matrix/features.sh [variant ...]   (default: all)
 #
@@ -85,6 +90,7 @@ jsonbig|SSF_JSON_CONFIG_MAX_IN_LEN=65534
 jsondepth4|SSF_JSON_CONFIG_MAX_IN_DEPTH=4
 mqttcsmall|SSF_AWSPROV_CONFIG_THING_NAME_SIZE=64 SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE=64 SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE=128 SSF_MQTTC_CONFIG_MAX_HOST_SIZE=64 SSF_MQTTC_CONFIG_MAX_USERNAME_SIZE=64 SSF_MQTTC_CONFIG_MAX_PASSWORD_LEN=64
 mqttctopic64k|SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE=65535
+thread0|SSF_CONFIG_ENABLE_THREAD_SUPPORT=0
 mqttcbig|SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE=65536 SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE=65536 SSF_MQTTC_CONFIG_MAX_USERNAME_SIZE=65536 SSF_MQTTC_CONFIG_MAX_PASSWORD_LEN=65535
 ecc-both|$RSA_OFF
 ecc-p256|$RSA_OFF SSF_EC_CONFIG_ENABLE_P384=0
@@ -107,6 +113,7 @@ _opt_header() {
         SSF_JSON_CONFIG_*)  echo _opt/ssfjson_opt.h ;;
         SSF_MQTTC_CONFIG_*) echo _opt/ssfmqttc_opt.h ;;
         SSF_AWSPROV_CONFIG_*) echo _opt/ssfawsprov_opt.h ;;
+        SSF_CONFIG_*)       echo ssfport.h ;;
         *)                  echo "" ;;
     esac
 }
@@ -146,7 +153,10 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
     fi
     [ "$warns" -ne 0 ] && fail=1
     vt=$TESTS
-    case "$name" in mqttc*) vt="$TESTS $MQTTC_TESTS" ;; esac
+    case "$name" in
+        mqttc*)  vt="$TESTS $MQTTC_TESTS" ;;
+        thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest" ;;
+    esac
     # One-test-per-process harness linked against the variant's own objects
     {
         echo '#include <stdio.h>'

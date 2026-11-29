@@ -1067,6 +1067,7 @@ static void _SSFAWSProvStateSent(SSFSMEventId_t eid, const SSFSMData_t *data,
                                  SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 static void _SSFAWSProvStateBackoff(SSFSMEventId_t eid, const SSFSMData_t *data,
                                     SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
+static void _SSFAWSProvOnResponse(void);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Calls the done callback with the outcome, then wipes the work set and stops ssfmqttc.         */
@@ -1133,7 +1134,8 @@ static bool _SSFAWSProvIsOutOfTries(const SSFAWSProvWork_t *w)
 /* --------------------------------------------------------------------------------------------- */
 /* Moves to step with a fresh backoff. Each step's try count runs for the whole run, so going    */
 /* back to the CSR step on an old token can't reset them: every lap costs both steps a try.      */
-/* A stored response belongs to the old step, so it is dropped.                                  */
+/* Nothing is stored here (a try acts on a stored response before it can change the step); the   */
+/* clear keeps it that way.                                                                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAWSProvSetStep(SSFAWSProvWork_t *w, uint8_t step)
 {
@@ -1233,7 +1235,17 @@ static void _SSFAWSProvTry(void)
 
     SSF_REQUIRE(w != NULL);
 
-    /* Is the link down? */
+    /* Is an answer stored with its event still queued (READY or the backoff's end got there */
+    /* first; with thread support 0 READY comes before an answer read with its SUBACK)? */
+    if (w->response != SSF_AWSPROV_RSP_NONE)
+    {
+        /* Yes, it answers this step: act on it rather than send again, so an old token can't */
+        /* drop an accepted RegisterThing (AWS has activated that certificate). Its event then */
+        /* finds nothing stored and is ignored. */
+        _SSFAWSProvOnResponse();
+        return;
+    }
+    /* No, is the link down? */
     if (SSFMQTTCIsReady() == false)
     {
         /* Yes, the next READY resends */
@@ -1281,7 +1293,7 @@ static void _SSFAWSProvOnResponse(void)
 
     rsp = w->response;
     w->response = SSF_AWSPROV_RSP_NONE;
-    /* Was it dropped by a step change after its event was queued? */
+    /* Was it already acted on (a try took it before its event got here)? */
     if (rsp == SSF_AWSPROV_RSP_NONE) return;
     /* No, accepted? */
     if (rsp == SSF_AWSPROV_RSP_ACCEPTED)

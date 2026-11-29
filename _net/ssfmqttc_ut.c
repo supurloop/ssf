@@ -354,6 +354,35 @@ static uint32_t _utRxPublishCount;
 static char _utRxTaken[64];                   /* First topic byte of each accepted PUBLISH */
 static uint32_t _utRxTakenCount;
 static bool _utRxAccept;                      /* What the rxPublish callback returns */
+static bool _utRxStop;                        /* rxPublish calls SSFMQTTCStop, once */
+static bool _utRxTxPublish;                   /* rxPublish publishes "x" to a/b, once */
+#if SSF_CONFIG_SM_UNIT_TEST == 1
+static bool _utRxPeerPost;                    /* The rxPublish callback posts to the peer, once */
+static SSFMQTTCEvent_t _utEventPeerOn;        /* The event callback posts to the peer on it, once */
+static bool _utTxDonePeerPost;                /* The txPublish callback posts to the peer, once */
+static uint32_t _utPeerEvents;                /* Events the peer state machine has handled */
+
+/* --------------------------------------------------------------------------------------------- */
+/* A second state machine the callbacks post to, as an app (or ssfawsprov) does.                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTPeerState(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                 SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
+{
+    (void)data;
+    (void)dataLen;
+    (void)superHandler;
+    if (eid == SSF_SM_EVENT_UTX_1) _utPeerEvents++;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Posts one event to the peer state machine.                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTPeerPost(void)
+{
+    SSFSMPutEvent(SSF_SM_UNIT_TEST_4, SSF_SM_EVENT_UTX_1);
+}
+#endif /* SSF_CONFIG_SM_UNIT_TEST */
+static SSFMQTTCEvent_t _utEventStopOn;        /* The event callback Stops on it, once */
 static uint32_t _utRxPublishCtx;
 
 static uint32_t _utTxDoneCount;
@@ -372,6 +401,15 @@ static void _SSFMQTTCUTRecordReset(void)
     memset(_utRxTaken, 0, sizeof(_utRxTaken));
     _utRxTakenCount = 0;
     _utRxAccept = true;
+    _utRxStop = false;
+    _utRxTxPublish = false;
+#if SSF_CONFIG_SM_UNIT_TEST == 1
+    _utRxPeerPost = false;
+    _utEventPeerOn = SSF_MQTTC_EVENT_MIN;
+    _utTxDonePeerPost = false;
+    _utPeerEvents = 0;
+#endif
+    _utEventStopOn = SSF_MQTTC_EVENT_MIN;
     _utTxDoneCount = 0;
     _utTxDoneTrueCount = 0;
     _utTxDoneLastCtx = NULL;
@@ -398,6 +436,16 @@ static bool _SSFMQTTCUTRxPublish(void *ctx, const SSFMQTTCRxPublish_t *rxPublish
     _utRx.payload = _utRxPayload;
     if (_utRxAccept && (_utRxTakenCount < (sizeof(_utRxTaken) - 1u)))
     { _utRxTaken[_utRxTakenCount++] = rxPublish->topic[0]; }
+    if (_utRxStop) { _utRxStop = false; SSFMQTTCStop(); }
+#if SSF_CONFIG_SM_UNIT_TEST == 1
+    if (_utRxPeerPost) { _utRxPeerPost = false; _SSFMQTTCUTPeerPost(); }
+#endif
+    if (_utRxTxPublish)
+    {
+        _utRxTxPublish = false;
+        SSF_ASSERT(SSFMQTTCTxPublish("a/b", (const uint8_t *)"x", 1, SSF_MQTTC_QOS_0, false, NULL,
+                                     NULL));
+    }
     return _utRxAccept;
 }
 
@@ -414,6 +462,10 @@ static void _SSFMQTTCUTEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t 
     _utEvents[_utEventCount].event = event;
     _utEvents[_utEventCount].reason = reason;
     _utEventCount++;
+    if (event == _utEventStopOn) { _utEventStopOn = SSF_MQTTC_EVENT_MIN; SSFMQTTCStop(); }
+#if SSF_CONFIG_SM_UNIT_TEST == 1
+    if (event == _utEventPeerOn) { _utEventPeerOn = SSF_MQTTC_EVENT_MIN; _SSFMQTTCUTPeerPost(); }
+#endif
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -424,6 +476,9 @@ static void _SSFMQTTCUTTxDone(void *ctx, bool isPublished)
     _utTxDoneCount++;
     if (isPublished) _utTxDoneTrueCount++;
     _utTxDoneLastCtx = ctx;
+#if SSF_CONFIG_SM_UNIT_TEST == 1
+    if (_utTxDonePeerPost) { _utTxDonePeerPost = false; _SSFMQTTCUTPeerPost(); }
+#endif
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3690,6 +3745,255 @@ static void _SSFMQTTCUTScenarioStopPaths(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests Stop called from a callback the pump makes (AWSPROV-G14): nothing follows DISCONNECT.   */
+/* With thread support 0 the STOP is handled inside the callback, so no further PUBLISH is       */
+/* offered and the taken one's PUBACK is not queued; with 1 it waits for SSFSMTask, so the       */
+/* queued PUBLISHes are still offered and their PUBACKs go first.                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioStopFromCallback(void)
+{
+    static const uint8_t inT[] = { 0x32, 0x06, 0x00, 0x01, 't', 0x01, 0x01, 'p' };  /* QoS 1 */
+    static const uint8_t inV[] = { 0x32, 0x06, 0x00, 0x01, 'v', 0x02, 0x02, 'q' };  /* QoS 1 */
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    static const uint8_t acksDisc[] = { 0x40, 0x02, 0x01, 0x01, 0x40, 0x02, 0x02, 0x02,
+                                        0xE0, 0x00 };
+#endif
+    static const uint8_t ackDisc[] = { 0x40, 0x02, 0x01, 0x01, 0xE0, 0x00 };
+    static const SSFMQTTCUTEventRec_t dropStopped[] =
+    { { SSF_MQTTC_EVENT_RX_PUBLISH_DROPPED, SSF_MQTTC_REASON_RX_PUBLISH_TIMEOUT },
+      { SSF_MQTTC_EVENT_STOPPED, SSF_MQTTC_REASON_NONE } };
+    SSFMQTTCOpts_t opts;
+    SSFPortTick_t end;
+
+    /* From rxPublish, with a second QoS 1 PUBLISH queued behind the first */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _utRxStop = true;
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(inT));
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(inV));
+    _SSFMQTTCUTPumpUntilState(SSF_MQTTC_STATE_STOPPED, SSF_MQTTC_UT_LOAD_TICKS);
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    SSF_ASSERT((_utRxPublishCount == 2u) && (strcmp(_utRxTaken, "tv") == 0));
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(acksDisc));
+#else
+    SSF_ASSERT((_utRxPublishCount == 1u) && (strcmp(_utRxTaken, "t") == 0));
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktDisconnect));
+#endif
+    _SSFMQTTCUTEnd();
+
+    /* From the event callback on a timed-out drop, with a second PUBLISH queued behind it */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _utRxAccept = false;
+    _utEventStopOn = SSF_MQTTC_EVENT_RX_PUBLISH_DROPPED;
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(inT));
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(inV));
+    end = SSFPortGetTick64() + SSF_MQTTC_CONFIG_RX_PUBLISH_MAX_TICKS +
+          (4u * SSF_MQTTC_UT_LOAD_TICKS);
+    while ((SSFMQTTCGetState() != SSF_MQTTC_STATE_STOPPED) && (SSFPortGetTick64() < end))
+    { _SSFMQTTCUTPump(); }
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPED);
+    _SSFMQTTCUTExpectEvents(dropStopped, 2);
+    SSF_ASSERT(_utRxTakenCount == 0);
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    SSF_ASSERT(strcmp(_utRxTopic, "v") == 0);       /* Offered (and deferred) before the STOP */
+#else
+    SSF_ASSERT(strcmp(_utRxTopic, "t") == 0);       /* Never offered after the STOP */
+#endif
+    /* The drop's PUBACK was queued before the STOP, so it goes first in both modes */
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(ackDisc));
+    _SSFMQTTCUTEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs the documented application loop (SSFSMTask, SSFMQTTCTask, then sleep for "to") pass by   */
+/* pass, without sleeping, until a pass would sleep: the work the tasks reported is done.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTSettle(void)
+{
+    SSFPortTick_t to;
+    uint32_t pass;
+
+    for (pass = 0; pass < SSF_MQTTC_UT_PUMP_ITERATIONS; pass++)
+    {
+        to = SSF_MAX_NEXT_TIMEOUT;
+        (void)SSFSMTask(&to);
+        (void)SSFMQTTCTask(&to);
+        if (to > 0) return;
+    }
+    SSF_ASSERT(false);                              /* Never settled: the pump spins */
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests that SSFMQTTCTask reports the work it creates for the next loop pass (AWSPROV-G14): an  */
+/* app that sleeps on "to" between passes still sends and handles everything promptly.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioPumpWake(void)
+{
+    static const uint8_t in0[] = { 0x30, 0x03, 0x00, 0x01, 'u' };                   /* QoS 0 */
+    static const uint8_t pubX[] = { 0x30, 0x06, 0x00, 0x03, 'a', '/', 'b', 'x' };
+    static const SSFMQTTCUTEventRec_t ready[] =
+    { { SSF_MQTTC_EVENT_CONNECTED, SSF_MQTTC_REASON_NONE },
+      { SSF_MQTTC_EVENT_READY, SSF_MQTTC_REASON_NONE } };
+    static const SSFMQTTCUTEventRec_t stopped[] =
+    { { SSF_MQTTC_EVENT_STOPPED, SSF_MQTTC_REASON_NONE } };
+    SSFMQTTCOpts_t opts;
+    SSFPortTick_t to;
+
+    /* Start, CONNACK, SUBACK: each answered before the loop would sleep */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    SSFMQTTCStart(&opts);
+    _SSFMQTTCUTSettle();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTING);
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktConnect));
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktConnAckOk));
+    _SSFMQTTCUTSettle();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_SUBSCRIBING);
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktSubscribe1));
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktSubAckOk1));
+    _SSFMQTTCUTSettle();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED);
+    _SSFMQTTCUTExpectEvents(ready, 2);
+
+    /* A publish from inside rxPublish is sent before the loop would sleep */
+    _utRxTxPublish = true;
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(in0));
+    _SSFMQTTCUTSettle();
+    SSF_ASSERT(_utRxTakenCount == 1u);
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(pubX));
+
+    /* So is a Stop() from inside rxPublish, through to STOPPED */
+    _utRxStop = true;
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(in0));
+    _SSFMQTTCUTSettle();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPED);
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktDisconnect));
+    _SSFMQTTCUTExpectEvents(stopped, 1);
+    _SSFMQTTCUTEnd();
+
+    /* A Stop() the app makes between the two tasks is reported, not left for a timer */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    to = SSF_MAX_NEXT_TIMEOUT;
+    (void)SSFSMTask(&to);
+    SSFMQTTCStop();
+    SSF_ASSERT(SSFMQTTCTask(&to) && (to == 0));
+    _SSFMQTTCUTSettle();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPED);
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktDisconnect));
+    _SSFMQTTCUTEnd();
+
+    /* A deferred rxPublish settles between retries (no spin) and is taken on a later pass */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _utRxAccept = false;
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(in0));
+    _SSFMQTTCUTSettle();
+    SSF_ASSERT((_utRxPublishCount == 1u) && (_utRxTakenCount == 0));
+    _SSFMQTTCUTSettle();
+    SSF_ASSERT(_utRxPublishCount == 1u);            /* Not re-offered before its retry time */
+    _utRxAccept = true;
+    _SSFMQTTCUTEnd();
+
+    /* Stop() with the transport refusing writes: STOPPING settles until the flush limit */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _utMock.sendResult = SSF_NET_IO_WANT_WRITE;
+    SSFMQTTCStop();
+    _SSFMQTTCUTSettle();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPING);
+    _SSFMQTTCUTSettle();
+    _SSFMQTTCUTPumpUntilState(SSF_MQTTC_STATE_STOPPED,
+                              SSF_MQTTC_UT_SHORT_TICKS + SSF_MQTTC_UT_SLACK_TICKS);
+    _utMock.sendResult = SSF_NET_IO_SUCCESS;
+    _SSFMQTTCUTEnd();
+
+    /* A transport that refuses writes doesn't make the pump spin */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _utMock.sendResult = SSF_NET_IO_WANT_WRITE;
+    SSF_ASSERT(SSFMQTTCTxPublish("a/b", (const uint8_t *)"x", 1, SSF_MQTTC_QOS_0, false, NULL,
+                                 NULL));
+    _SSFMQTTCUTSettle();
+    to = SSF_MAX_NEXT_TIMEOUT;
+    (void)SSFSMTask(&to);
+    SSF_ASSERT((SSFMQTTCTask(&to) == false) && (to > 0));
+    _utMock.sendResult = SSF_NET_IO_SUCCESS;
+    _SSFMQTTCUTSettle();
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(pubX));
+    _SSFMQTTCUTEnd();
+
+    /* Without an event callback, a PUBACK the pump queues for an oversized QoS 1 PUBLISH (no */
+    /* event, no callback in that pass) is still sent before the loop sleeps */
+    SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
+    _SSFMQTTCUTMockReset();
+    _SSFMQTTCUTRecordReset();
+    SSFMQTTCInit(&_utMock.transport, SSF_MQTTC_UT_TX_BLOCKS, SSF_MQTTC_UT_TX_BLOCK_SIZE,
+                 SSF_MQTTC_UT_RX_BLOCK_SIZE, _SSFMQTTCUTRxPublish, &_utRxPublishCtx, NULL, NULL);
+    _SSFMQTTCUTOptsInit(&opts);
+    SSFMQTTCStart(&opts);
+    _SSFMQTTCUTSettle();
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktConnAckOk));
+    _SSFMQTTCUTSettle();
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktSubAckOk1));
+    _SSFMQTTCUTSettle();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED);
+    _utMock.txLen = 0;
+    {
+        static const uint8_t ackBig[] = { 0x40, 0x02, 0x12, 0x34 };
+        uint8_t big[256];
+        size_t hdrLen;
+        size_t len = _SSFMQTTCUTBuildPublish(big, sizeof(big), 0x32, 1, 0x1234u, 200, 200,
+                                             &hdrLen);
+
+        _SSFMQTTCUTInject(big, len);
+        _SSFMQTTCUTSettle();
+        _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(ackBig));
+    }
+    SSF_ASSERT((_utRxPublishCount == 0) && (_utEventCount == 0));
+    _SSFMQTTCUTEnd();
+
+#if SSF_CONFIG_SM_UNIT_TEST == 1
+    /* An event a callback posts to another state machine is handled before the loop sleeps: */
+    /* from rxPublish, from a QoS 0 completion, and from a drop report (an oversized PUBLISH, */
+    /* so nothing is offered in that pass) */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    SSFSMInitHandler(SSF_SM_UNIT_TEST_4, _SSFMQTTCUTPeerState);
+    _utRxPeerPost = true;
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(in0));
+    _SSFMQTTCUTSettle();
+    SSF_ASSERT((_utRxTakenCount == 1u) && (_utPeerEvents == 1u));
+    _utTxDonePeerPost = true;
+    SSF_ASSERT(SSFMQTTCTxPublish("a/b", (const uint8_t *)"x", 1, SSF_MQTTC_QOS_0, false,
+                                 _SSFMQTTCUTTxDone, NULL));
+    _SSFMQTTCUTSettle();
+    SSF_ASSERT((_utTxDoneTrueCount == 1u) && (_utPeerEvents == 2u));
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(pubX));
+    _utEventPeerOn = SSF_MQTTC_EVENT_RX_PUBLISH_DROPPED;
+    {
+        uint8_t big[256];
+        size_t hdrLen;
+        size_t len = _SSFMQTTCUTBuildPublish(big, sizeof(big), 0x30, 1, 0, 200, 200, &hdrLen);
+
+        _SSFMQTTCUTInject(big, len);
+    }
+    _SSFMQTTCUTSettle();
+    SSF_ASSERT((_utPeerEvents == 3u) && (_utRxTakenCount == 1u));
+    SSFSMDeInitHandler(SSF_SM_UNIT_TEST_4);
+    _SSFMQTTCUTEnd();
+#endif /* SSF_CONFIG_SM_UNIT_TEST */
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Tests that Stop delivers DISCONNECT through shutdown() before close(), and its limits.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioGracefulClose(void)
@@ -4346,6 +4650,8 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTScenarioSubRetry();
     _SSFMQTTCUTScenarioWill();
     _SSFMQTTCUTScenarioStopPaths();
+    _SSFMQTTCUTScenarioStopFromCallback();
+    _SSFMQTTCUTScenarioPumpWake();
     _SSFMQTTCUTScenarioGracefulClose();
     _SSFMQTTCUTScenarioStringLimits();
 #if (SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE >= 129u) && (SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE >= 257u)

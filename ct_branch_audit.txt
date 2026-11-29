@@ -3,11 +3,12 @@ SSF CONSTANT-TIME HELPERS: SECRET-DEPENDENT BRANCHES IN COMPILED CODE (ARMv6-M)
 Audit date : 2026-11-27
 Scope      : constant-time select / swap helpers in _crypto, as compiled (not as written).
              Code at commit c0d17b7 (branch mqtt). arm-none-eabi-gcc 15.2, -mthumb -Os.
-Status     : C1 OPEN (found during RSA-PERF R4 step 0; tracked here, separately from R4).
+Status     : C1 FIXED, C2 FIXED (results below), C3 OPEN (C1 found during RSA-PERF R4 step 0; C2 found by the C1 step 1
+             check). Step 1 of the C1 plan is done; see STEP 1 RESULTS.
 
 FINDING
 -------
-C1. Mask-select helpers compile to a branch on the secret flag on Cortex-M0 / M0+ / M23 OPEN
+C1. Mask-select helpers compile to a branch on the secret flag on Cortex-M0 / M0+ / M23 FIXED
     The C is correct mask arithmetic:
       SSFBNCondCopy    dst = (src & mask) | (dst & ~mask),  mask = -(sel != 0)
       SSFBNCondSwap    d = (a ^ b) & mask; a ^= d; b ^= d
@@ -60,3 +61,492 @@ C1. Mask-select helpers compile to a branch on the secret flag on Cortex-M0 / M0
          outside its loop control. TDD: the script is red on c0d17b7 for M0+.
       4. Measure the cost: a barrier can stop some instruction scheduling; expect a small
          effect, in instructions only.
+
+C1 IMPLEMENTATION PLAN
+----------------------
+Goal: no constant-time function in _crypto takes a branch, or runs a different
+instruction sequence, depending on secret data, on any supported ARM core, as compiled.
+A check that runs in CI-style scripts enforces this, so a compiler change cannot bring the
+bug back unnoticed.
+
+Inventory (step 0 confirms and completes it; functions the .md files call constant time,
+plus every mask idiom found by grep):
+  ssfbn       SSFBNCondCopy, SSFBNCondSwap, SSFBNCmp, SSFBNIsZero / IsOne / IsEven,
+              SSFBNAdd / Sub, SSFBNModAdd / ModSub, SSFBNModMulCT / CTOdd, SSFBNMontMul /
+              MontSquare (final conditional subtract), MontConvertIn / Out,
+              _SSFBNModExpMontCore (window decode and _SSFBNModExpSelect),
+              _SSFBNModInvCTCore (divsteps, conditional negate), SSFBNModMulNISTPrime
+  ssffe25519  SSFFE25519CSwap, SSFFE25519Reduce (mask select, :153), ToBytes, Mul / Sqr /
+              Inv (straight-line, check anyway)
+  ssfx25519   the Montgomery ladder (:227-256)
+  ssfed25519  _SSFEd25519GeCSwap and its ladder (:479-508), the mask at :98, the zero
+              test at :210, scalar reduction mod L
+  ssfec       comb select (:1181-1210). ":1208 maskIsZero = (mask == 0u) ? 1u : 0u" is a
+              ternary on secret scalar bits IN THE SOURCE, not only as compiled. Also the
+              point-add fix-ups (:334-348, :447-461) and the scalar multiplies.
+  ssfecdsa    the conditional subtract at :607
+  ssfpoly1305 the final h - p select (:235-243)
+  ssfcrypt    SSFCryptCTMemEq (MAC tag, signature and digest compares)
+  ssfrsa      :1099 (keygen); the PKCS#1 / PSS compares go through SSFCryptCTMemEq
+Out of scope, noted for later (C2+):
+  - Secret-indexed memory addresses (table lookups such as AES S-boxes): a cache-timing
+    question, and none of the listed M0 / M0+ / M23 parts has a data cache. The check
+    below sees control flow, not addresses.
+  - libgcc helpers with variable time on secrets: __aeabi_uidivmod in keygen's trial
+    division of secret candidates on cores without UDIV. The check does trace through
+    libgcc calls, so any CT function that calls a variable-time helper does show up.
+  - (Clang: covered. The user chose to add it; see step 1.)
+
+Step 1. The check (red first): a scratch tool, not committed (user's choice). It lives in
+the session scratchpad; this file records its method and results.
+  Method: trace equality. A driver calls each listed function several times with inputs
+  that differ only in the secret (sel / swap 0 and 1 and other nonzero values, window
+  values 0..2^K-1, all-zero / all-ones / random scalars and residues, equal and unequal
+  compare buffers) and identical public parameters (lengths, curve, modulus). Each call
+  runs under qemu-arm -d exec,nochain, and the check records the sequence of executed
+  translation-block PCs between two marker calls. Every call of one function must give
+  the same sequence (compared by length and hash; the first difference is printed).
+  Compilers: arm-none-eabi-gcc 15.2 and clang (--target=thumbv6m / thumbv7m / thumbv7em /
+    thumbv8m.base / thumbv8m.main -none-eabi, matching -mcpu), so armclang (clang) code
+    is covered too.
+  Builds: the code under test and the driver are compiled with each compiler for
+    -mcpu=cortex-m0plus, cortex-m23 (v8-M Baseline), cortex-m3, cortex-m4, cortex-m33, each
+    at -Os and -O2. They are linked bare-metal with newlib's semihosting runtime
+    (--specs=rdimon.specs) and run under qemu-arm user mode on the matching CPU model:
+    -cpu cortex-m0 (M0+), cortex-m3, cortex-m4, cortex-m33 (M33, and M23: qemu has no
+    M23 model, and M33 runs a superset of v8-M Baseline). The CPU model also enforces the
+    core's instruction set, so a stray Thumb-2 instruction in an M0+ build traps.
+  Host only, no containers: arm-none-eabi-gcc 15.2 (newlib), clang 23.1.6 and ld.lld
+  (--sysroot=/usr/arm-none-eabi, linked with arm-none-eabi-gcc's newlib), qemu-arm 11.1.3.
+  Verified: an M0+ semihosted program built with each compiler runs under -cpu cortex-m0
+  and traces (-d exec,nochain: one line per executed block, with its PC). -cpu max does not
+  work here (it handles semihosting differently). Run: scratchpad ctcheck/run.sh
+  [core ...]; exit 1 on any divergence. Report: function, core, -O level, the input pair, the first diverging PC
+  mapped to a source line (addr2line).
+  Red: on c0d17b7 it must fail SSFBNCondCopy, SSFBNCondSwap and SSFFE25519CSwap on
+    cortex-m0plus, and pass them on cortex-m4. Those are already-known positives that show
+    the check works. Then record everything else it finds.
+  Limits, stated in the report: control flow only; only the inputs tried; qemu is not a
+    cycle model (instruction timing that depends on operand values is outside it; M3's
+    UMULL / UMLAL early termination is known and is a separate question).
+
+Step 2. The barrier.
+  ssfport.h, beside SSF_OPTIMIZER_BARRIER:
+    SSF_CT_VALUE_BARRIER(x): GCC / Clang  __asm__("" : "+r"(x)),  which hides x's value so
+    the optimizer cannot prove a mask is 0 or all ones and turn the select into a branch.
+    Other compilers: a volatile round-trip of x.
+  Apply it where each mask is made (one line per helper), and replace the ssfec :1208
+  ternary with arithmetic (maskIsZero = 1 - ((mask | -mask) >> 31)) plus the barrier.
+  Unit tests: the existing results tests must pass unchanged. The ctcheck run is the
+  test of the fix: red to green per function and core.
+
+Step 3. Green: ctcheck passes every function, core and -O level, plus:
+  - full unit suite on the host and via tools/cross-test armhf;
+  - ARM warning builds (build-arm.sh) clean;
+  - cost: armv7-a instruction counts (RSA-2048 sign, P-256 sign / verify, X25519,
+    Ed25519 sign / verify) and the M0+ code under test. Expect a small effect; the barrier
+    blocks some scheduling around each mask only;
+  - client image size (M4, M0+; LTO on / off).
+
+Step 4. Docs:
+  - ssfport (the macro);
+  - ssfbn.md / ssffe25519.md (the CondCopy / CondSwap / CSwap guarantee, now checked);
+  - _crypto/README.md: a constant-time section that says what ctcheck covers and does not;
+  - (no tool README: the check is not committed; its method is recorded above).
+  Close C1 here with the results; open C2+ for the out-of-scope items as they are confirmed.
+
+Step 5. Only if asked: full suites, commit.
+
+Decisions (user, 2026-11-27): the check stays a scratch tool, not committed; clang is
+covered alongside GCC. The user installed clang, lld and qemu-user on the host, so no
+container image is needed.
+
+
+STEP 1 RESULTS (2026-11-27, code at fc6a14f)
+--------------------------------------------
+The check: a scratch tool (session scratchpad, ctcheck/), not committed.
+  - driver.c: 32 cases, each called 3-5 times between ct_begin() / ct_end() markers, with
+    inputs that differ only in the secret.
+  - run.sh / all.sh: build every compiler x core x -O.
+  - cmpstream.py: streams the qemu -d exec,nochain trace. Each call gets a rolling hash of
+    its PC sequence and a per-PC count. A case fails if its calls' hashes differ; the PCs
+    whose counts differ are mapped to source lines with addr2line.
+  The driver is built at -O0 (one call site per case), the code under test at the level
+  under test. The whole matrix (20 builds) takes about 50 s on 24 cores.
+  Public-data allowances: the trace is not compared inside SSFEd25519Verify or
+  SSFECDSAVerify (verify-after-sign runs on the public signature), from their entry to
+  their bl return site. ECDSA sign keys are picked outside the measured region so that
+  every signature has the same DER shape (the encoding of the public r and s).
+  Cases:
+    ssfbn: CondCopy, CondSwap, Cmp, Add, Sub, ModAdd, ModSub, IsZero, IsOne, MontMul,
+           MontSquare, MontConvertIn / Out, ModMulCTOdd, ModMulSmall, ModMulNISTPrime,
+           ModInvCT, ModInvSmall (8-limb P-256 prime), ModExp (secret exponent, 4 limbs)
+    ssffe25519: CSwap, Reduce, ToBytes, Mul, Inv
+    SSFCryptCTMemEq, SSFPoly1305Mac (secret key), SSFX25519ComputeSecret,
+    SSFEd25519PubKeyFromSeed / Sign, SSFECDHComputeSecret / SSFECDSAPubKeyFromPrivKey /
+    SSFECDSASign (P-256; the last two use the fixed-base comb)
+  Red as expected: SSFBNCondCopy, SSFBNCondSwap and SSFFE25519CSwap fail on M0+ with GCC
+  -Os and pass on M4, the known positives.
+
+Result by core (both compilers, -Os and -O2):
+  Cortex-M3 / M4 / M33: all 32 cases pass (gcc and clang, -Os and -O2).
+  Cortex-M0+ / M23: 21-22 of 32 fail with each compiler. Root causes:
+
+  C1 (compiled branches in our code), compiler by compiler:
+    SSFBNCondCopy                   gcc and clang, -Os and -O2
+    SSFBNCondSwap                   gcc and clang, -Os and -O2
+    SSFFE25519CSwap                 gcc -Os / -O2, clang -Os
+    _SSFBNRawCmp (ssfbn.c:220-221, "a[i] > b[i]" compares)          clang
+    SSFBNMontMul (:3282) / MontSquare (:3402), final conditional
+      subtract "(borrow != 0u) & (t[n] == 0u)"                       clang
+    _SSFBNS30AddIfNeg (:2234, safegcd)                               clang
+    _SSFBNModMulNISTFast (:2692, final masked select)                clang -Os
+    _SSFBNModExpSelect (R4's new select)                             clang -O2
+  The R4 select is branch-free with GCC (checked in R4) but not with clang -O2, so R4's
+  "fixes the RSA case" holds for GCC only, until C1's barrier is in.
+  Every one is the same pattern: a 0 / all-ones mask (or a 0 / 1 compare) that the
+  optimizer can see, which a core without IT / conditional moves turns into a branch.
+
+C2. libgcc __muldi3 (64-bit multiply) is variable time on ARMv6-M / v8-M Baseline  FIXED
+    Cortex-M0 / M0+ / M23 have no 32x32 -> 64 multiply instruction. Every
+    (uint64_t)a * b in the code, with GCC and with clang (both link libgcc here), becomes
+    a call to __aeabi_lmul -> __muldi3. That builds the product from 16-bit halves with
+    the generic C of longlong.h, whose carry fix-up is a branch (libgcc2.c:532,
+    "if (x1 < x2) x3 += B"). So every big-number and curve25519 multiply is variable time
+    on these cores: MontMul / MontSquare (the row kernel), FE25519 Mul / Inv, and
+    everything above them (RSA, ECDH, ECDSA, X25519, Ed25519). It is a cause in 18 of the 21
+    failing cases with gcc -Os on M0+ (17 of 22 with clang). It is not in SSF's source, so C1's barrier cannot fix it.
+    Fix options (not started):
+      (a) A constant-time 32x32 -> 64 helper for targets without UMULL (__ARM_ARCH_6M__,
+          __ARM_ARCH_8M_BASE__): four MULS on 16-bit halves, with carries done
+          arithmetically. Use it in the row kernel (the R2 macro's C branch) and in
+          ssffe25519 / ssfed25519 / ssfpoly1305 wherever a 64-bit product is formed.
+          Speed: about the same as __aeabi_lmul (R1 measured a 16-bit-halves C kernel
+          at -12.1% on M0+ RSA sign), so likely no cost, possibly a gain.
+      (b) R7 (an ARMv6-M assembly row kernel) covers BN only and would need (a) for the
+          field code anyway.
+    Not checked: other libgcc helpers that the crypto code may call on these cores
+    (64-bit shifts are inline; the 64-bit divide is only used in public paths).
+
+Not affected by either: SSFCryptCTMemEq, SSFPoly1305Mac, SSFBNAdd / Sub / ModAdd / ModSub
+/ IsZero / IsOne, SSFFE25519Reduce / ToBytes pass on every core and both compilers. (The
+ssfec.c:1208 ternary compiles branch-free on every M3 / M4 / M33 build; on M0+ / M23 the
+comb cases fail through C1 / C2 anyway, and the source fix stays in the plan.)
+
+Limits: control flow only; only the inputs tried; qemu is not a cycle model (operand-
+dependent instruction timing, such as the M3's UMULL / UMLAL early termination, is not
+seen).
+
+STEPS 2-4 RESULTS (C1 FIXED)
+----------------------------
+Change:
+  - ssfport.h: SSF_CT_VALUE_BARRIER(x). GCC / clang: __asm__("" : "+r"(x)), no instruction
+    emitted. Others: a volatile round trip.
+  - ssfcrypt.h: SSFCryptCTNonZero / IsZero / Eq / Lt (static inline, uint32_t, return 1 or
+    0). No comparison operator, with a barrier on the intermediate whose top bit is the
+    answer and another on the returned bit.
+  - Every masked select in the constant-time paths builds its mask through a barrier:
+      ssfbn: CondCopy, CondSwap, _SSFBNRawCmp (compares -> SSFCryptCTLt, a barriered
+        "live" mask), ModAdd, ModSub, ModMulCT (shift-subtract), MontMul / MontSquare final
+        subtract, _SSFBNS30AddIfNeg, the divsteps masks, ModMulNIST P-256 / P-384 final
+        select, _SSFBNModExpSelect
+      ssffe25519 Reduce and CSwap, ssfed25519 FeSub, ssfecdsa reduce-mod-n,
+      ssfpoly1305 final select, ssfrsa _SSFRSAMod65537
+      ssfec comb: "sel = (i == mask)" -> SSFCryptCTEq, and the source-level ternary
+        "(mask == 0u) ? 1u : 0u" -> SSFCryptCTIsZero
+How it went (each round re-run on all 20 builds):
+  1. Barrier on each finished mask: GCC all green, but clang M0+ / M23 still branched in
+     CondCopy / CondSwap / MontMul. Clang computes the mask itself with a branch, before
+     the barrier, by matching "(x | -x) >> 31" to "x != 0".
+  2. Barrier moved inside the predicates, on the intermediate: CondCopy / CondSwap pass;
+     ModAdd newly fails on clang, which turned "1 ^ (t >> 31)" into "t >= 0" and branched.
+  3. Barrier also on each predicate's returned bit: 0 failures.
+  4. Cost tuning: a barrier on a finished mask stops Thumb-2 folding the shift into the and
+     ("and r, p, t, asr #31"). In the ModExp select that cost +278 K instructions on RSA-2048
+     sign. Moving the barrier to just before the shift (select, divsteps) keeps the folding:
+     +69 K. Re-checked: still 0 failures.
+Check (scratch tool, 20 builds), final code:
+  gcc and clang, -Os and -O2:
+    Cortex-M3 / M4 / M33: 32 / 32 ok.
+    Cortex-M0+ / M23:     14 ok, 18 diverge only inside libgcc __muldi3 (C2), 0 FAIL.
+  Host suite 64 / 64; full suite under qemu-arm (armv7-a Thumb-2 -O2) 64 / 64.
+  build-arm.sh 0 warnings (the usual 3 POSIX-only files fail).
+  doccheck: the same 4 pre-existing failing blocks as HEAD (ssfport.md, ssfcrypt.md,
+  ssfbn.md, ssffe25519.md), none of them in edited text.
+Cost, ARMv7-A Thumb-2 -Os instructions (qemu-arm), before = HEAD (fc6a14f), same outputs:
+    Operation                Before          After          Delta
+    RSA-2048 sign PKCS#1    49,500,387      49,569,307       +68,920   +0.14%
+    P-256 ECDSA sign         3,893,458       3,850,097       -43,361   -1.11%
+    P-256 pubkey derive      3,688,814       3,641,028       -47,786   -1.30%
+    P-256 ECDSA verify *    15,636,951      15,633,598        -3,353   -0.02%
+    X25519 shared secret     4,220,675       4,203,036       -17,639   -0.42%
+    Ed25519 sign             23,602,037      23,529,901       -72,136   -0.31%
+    * sign + pubkey + verify minus sign and pubkey.
+  RSA's remaining cost: the per-function profile of the first round showed the select,
+  the safegcd inverse (+23.6 K) and RawCmp / ModAdd (+5 K). The ECC and 25519 gains were not
+  profiled; the likely cause is the arithmetic predicates replacing compare sequences.
+  Code, client image (text + data):
+    M4  -Os  103,807 -> 103,903 (+96)    LTO  83,044 ->  83,220 (+176)
+    M0+ -Os  113,355 -> 113,463 (+108)   LTO  88,536 ->  88,624 (+88)
+  RAM: none.
+Docs: ssfport.md (SSF_CT_VALUE_BARRIER), ssfcrypt.md (the predicates), ssfbn.md (CondCopy
+  / CondSwap), ssffe25519.md (CSwap, and the C2 caveat), _crypto/README.md (new
+  "Constant time" section: what is checked, results per core, the open C2 gap on
+  M0 / M0+ / M23, and what the check does not cover).
+
+C2 IMPLEMENTATION PLAN
+----------------------
+Goal: on cores without a 32 x 32 -> 64 multiply (ARMv6-M: Cortex-M0 / M0+; ARMv8-M
+Baseline: M23), no constant-time path calls libgcc's variable-time __aeabi_lmul / __muldi3.
+Every other target must compile to the code it does today (byte-identical objects), so the
+change costs nothing there.
+
+Inventory: 64-bit products in _crypto, with whether their operands are secret.
+  ssfbn       the row kernel (_SSF_BN_MAC's C branch: every Montgomery / schoolbook
+              product), MontSquare's diagonal, the remaining (SSFBNDLimb_t)a * b sites
+              (17 hits), and safegcd's int64 x int64 matrix products (_SSFBNS30UpdateFG /
+              UpdateDE: int32-range operands, typed int64)                         secret
+  ssffe25519  Mul (:61), the x38 fold (:72), bit x 19 (:127, :137)                  secret
+  ssfx25519   :93 (2p x borrow, borrow 0 / 1), :112 (a x small constant)           secret
+  ssfed25519  :62 (carry x 38); scalar arithmetic mod L in int64 byte limbs: the
+              fold "(16 * x[i]) * L[j]" (:581), "q * L[j]" (:594), "carry * L[j]"
+              (:600), the schoolbook "a[i] * b[j]" (:706)                          secret
+  ssfpoly1305 the h x r block multiply (26-bit limbs, 15 hits)                     secret
+  ssfaesgcm   GHASH's masked integer multiply (:110-117), on the hash key H and the
+              data                                                                 secret
+  ssfrsa      _SSFRSAMulMod65537 (:1109), :1155: keygen on secret prime candidates  secret
+  ssfasn1, ssfaesccm, ssfsha1: lengths and encodings                               public
+  Not multiplies, also seen as libgcc calls on M0+ (noted, not C2):
+    __aeabi_llsl in _SSFBNToS30 / ModInvCT core: 64-bit shifts by public amounts.
+    __aeabi_uidivmod / __aeabi_uldivmod in SSFBNGenPrime / SSFBNModUint32: trial division
+      of SECRET prime candidates by small public primes. libgcc's divide is variable time;
+      on M0+ / M23 (no UDIV) this leaks residues of the accepted primes. Open it as C3 and
+      leave it out of C2.
+
+Design:
+  ssfcrypt.h, next to the C1 predicates:
+    SSF_CT_MUL32(a, b)  -> uint64_t, unsigned 32 x 32 -> 64
+    SSF_CT_SMUL32(a, b) -> int64_t, signed 32 x 32 -> 64
+  On targets with a widening multiply (everything except __ARM_ARCH_6M__ /
+  __ARM_ARCH_8M_BASE__), these expand to the plain C product, ((uint64_t)a * (uint64_t)b),
+  so the generated code is unchanged. On ARMv6-M / v8-M Baseline they call static inline
+  helpers:
+    SSFCryptCTMul32(a, b): four 32-bit MULS on 16-bit halves, assembled without any carry
+      compare. Let lo = al*bl, m1 = al*bh, m2 = ah*bl, hi = ah*bh. Then
+      t = (lo >> 16) + (m1 & 0xFFFF) + (m2 & 0xFFFF), which is < 3 * 2^16 and cannot
+      overflow, and
+        result_lo = (lo & 0xFFFF) | (t << 16)
+        result_hi = hi + (m1 >> 16) + (m2 >> 16) + (t >> 16)
+      No branch, so nothing for a compiler to turn into one. About 4 MULS + 12 ALU against
+      __aeabi_lmul's call and its 64 x 64 work (R7 measured a 16-bit-halves C kernel at
+      -12.1% on M0+ RSA sign, so likely a speed gain).
+    SSFCryptCTSMul32(a, b): the unsigned product minus (b if a < 0) << 32 and minus
+      (a if b < 0) << 32, with sign masks from arithmetic shifts through
+      SSF_CT_VALUE_BARRIER (C1's rule).
+  Every inventory site gets the macro. Additions of the products stay 64-bit C: on ARMv6-M
+  those compile to adds / adcs, inline and constant time.
+  Sites whose operands are typed int64 but are bounded to int32 (safegcd matrix x limb,
+  Ed25519 byte-limb scalar arithmetic) get a range comment and, under unit test, an
+  assert that the operand fits. Each bound is worked out from the code before converting,
+  and recorded here. Any site that cannot be bounded is reported, not guessed.
+  Constant multipliers (x 19, x 38, x 65537, x 2p): use the macro too. Step 1 checks
+  whether GCC / clang already inline these on ARMv6-M; converting them anyway costs nothing
+  where they already do.
+
+Steps (TDD):
+  1. Red:
+     a. A static check: build the constant-time modules (bn, fe25519, x25519, ed25519,
+        poly1305, aesgcm, ec, ecdsa, rsa) for cortex-m0plus and cortex-m23, gcc and clang,
+        -Os and -O2. Fail if an object references __aeabi_lmul / __muldi3 from a function
+        on a secret path. Allowlist, by function, only the public ones (ssfasn1 lengths,
+        any public-only ssfbn helper, each named after checking). Red at f1edc01.
+     b. ctcheck: add AES-GCM (secret key and data, fixed lengths) and an RSA keygen
+        helper case (_SSFRSAMod65537 / MulMod65537 through a test hook). Red: the 18 C2
+        divergences (more with the new cases).
+     c. Unit tests for SSFCryptCTMul32 / SMul32. These are built on every target (the
+        portable helper is always compiled under unit test, whether or not the macro uses
+        it), against the native 64-bit product. Cases: every pair from {0, 1, 0xFFFF,
+        0x10000, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF} plus random pairs; signed: the same
+        set reinterpreted, INT32_MIN x INT32_MIN, -1 x -1. Red: the helpers do not exist.
+  2. Green: the helpers, the macros and the call-site conversion, module by module (bn,
+     fe25519, x25519, ed25519, poly1305, aesgcm, rsa). After each module: host suite, the
+     static check for that object, and ctcheck.
+  3. Verify:
+     - ctcheck: all cases ok on all 20 builds (0 C2-only), plus the new cases;
+     - the static check: clean on M0+ / M23, both compilers;
+     - byte-identical .text for every converted object on cortex-m3 / m4 / m33 (gcc and
+       clang) and on the armv7-a and host builds (objdump compare against HEAD). That
+       proves zero cost there; anything not identical is explained or fixed;
+     - correctness on the real ARMv6-M code: the crypto unit tests (ssfbn, ssffe25519,
+       ssfx25519, ssfed25519, ssfpoly1305, ssfaesgcm, ssfec, ssfecdsa; ssfrsa if time
+       allows), built for cortex-m0plus and run under qemu -cpu cortex-m0 with semihosting.
+       The unit-test entry points are called from a small driver with OpenSSL off. If a UT
+       cannot run bare-metal (POSIX use), say which;
+     - host and qemu-arm (armv7-a) suites 64 / 64; build-arm.sh 0 warnings.
+  4. Measure on ARMv6-M (qemu -cpu cortex-m0, instruction counts with -d in_asm,exec):
+     RSA-2048 sign, P-256 sign / verify, X25519, Ed25519 sign, Poly1305 (1 KB), AES-GCM
+     (1 KB). Before = f1edc01, after = C2. M0+ client image size (LTO on / off). M4 must
+     show no change in size or counts.
+  5. Docs: _crypto/README.md "Constant time" (M0 / M0+ / M23 now covered, or what is
+     left), ssfcrypt.md (the macros), the C2 caveat in ssffe25519.md. Results here. Open
+     C3 for the trial-division divide.
+  6. Only if asked: full suites, commit.
+
+Relation to RSA-PERF R7 (an ARMv6-M assembly row kernel): C2's C helper comes first and
+makes R7's goal partly moot for correctness. R7 can still replace the row kernel later for
+speed; the ctcheck and static check then cover it the same way.
+
+Decision (user, 2026-11-28): fix C3 too, after C2. Step 1's red checks include a C3 case.
+
+C3. Trial division of secret prime candidates uses a variable-time divide            OPEN
+    SSFBNGenPrime's trial division (SSFBNModUint32 and the 16-bit-step remainder) runs
+    "%" / "/" on the secret candidate. On Cortex-M0 / M0+ / M23 (no divide instruction)
+    that is libgcc's __aeabi_uidivmod / __aeabi_uldivmod, which loops and branches on the
+    operands. Rejected candidates are discarded, but the accepted primes p and q pass
+    through it too, and their residues mod the small primes are what leaks. Cortex-M3 / M4
+    / M33 have UDIV, whose cycle count also depends on the operands (early termination);
+    qemu cannot see that.
+    Fix direction (planned after C2): a remainder with no divide at all. For each small
+    public prime d, a precomputed reciprocal and a multiply-shift with one masked
+    correction; with C2's SSF_CT_MUL32 on ARMv6-M. That fixes every core, UDIV ones
+    included.
+
+C2 STEP 1 RESULTS (red baseline, code at f1edc01)
+-------------------------------------------------
+a. Static check (scratch lmulcheck.sh): M0+ / M23, gcc / clang, -Os / -O2, the constant-time
+   modules. Functions calling a libgcc multiply or divide (number of the 8 configs):
+     ssfbn       _SSFBNMulAddRow 6, SSFBNMontMul 8, SSFBNMontSquare 8, _SSFBNMulCore 8,
+                 _SSFBNSchoolbookMulRaw 2, SSFBNSquare 8, SSFBNMulUint32 8,
+                 _SSFBNModInvCTCore 8 (__aeabi_lmul) and 4 (__aeabi_uidiv: to check, probably
+                 the public batch count), SSFBNModUint32 8 (__aeabi_uldivmod, C3),
+                 SSFBNGenPrime 4 (__aeabi_uidivmod, C3)
+     ssffe25519  SSFFE25519Mul 8
+     ssfx25519   _SSFX25519FeAdd 8, _SSFX25519FeSub 6, _SSFX25519ScalarMul 8
+     ssfed25519  _SSFEd25519FeAdd 6, GeAdd 4, GeDouble 4, ScModL 8, ScMulAdd 8, Verify 4
+                 (public)
+     ssfpoly1305 _SSFPoly1305MulR 8
+     ssfaesgcm   _SSFAESGCMAbsorb 4, _SSFAESGCMCarryless32Mult 2, _SSFAESGCMMulH 2
+     ssfrsa      SSFRSAKeyGen 8, _SSFRSAMulMod65537 2
+   (ssfec / ssfecdsa: none; they reach the multiplies through ssfbn.)
+b. ctcheck with three new cases: SSFAESGCMEncrypt (secret key and plaintext),
+   SSFBNModUint32 (secret value, divisor 1613: C3), _SSFRSAInvE65537 (secret lambda, via
+   the existing RSA unit-test hook; the check tree builds ssfrsa with
+   SSF_CONFIG_RSA_UNIT_TEST 1 for it). 35 cases, 20 builds:
+     144 C2-only divergences (libgcc __muldi3), M0+ / M23 as before.
+     SSFBNModUint32 FAIL on M0+ (gcc and clang, -Os / -O2): __udivmoddi4 / __clzdi2 (C3).
+       It passes on M23, which has UDIV (still operand-dependent in cycles; qemu cannot
+       see it).
+     _SSFRSAInvE65537 FAIL on clang M0+ / M23 inside _SSFRSAMod65537 (ssfrsa.c:1100). This
+       is a C1 leftover: C1's edit put the barrier after "1 ^ ((r - 65537) >> 31)", which
+       clang rewrites into a compare (the pattern SSFCryptCTLt exists for). No earlier case
+       reached it. Fix with the C2 changes (C1 follow-up).
+     SSFAESGCMEncrypt passes on M0+ despite calling __aeabi_lmul: GHASH masks its operands
+       to every 4th bit, so __muldi3's carry branch never fires for them. Converted anyway
+       (the static check flags it, and conversion costs nothing).
+c. Unit tests for SSFCryptCTMul32 / SSFCryptCTSMul32 and SSF_CT_MUL32 / SMUL32 in
+   ssfcrypt_ut.c (11 x 11 edge pairs and 100,000 random pairs, unsigned and signed, against
+   the native product). Red: the build fails, the helpers do not exist.
+
+C2 STEP 2 RESULTS (green)
+-------------------------
+Change:
+  - ssfcrypt.h: SSFCryptCTMul32 (four 16-bit-half MULS, the middle sum in 16-bit pieces, no
+    carry compare; value barriers on the four partial products) and SSFCryptCTSMul32 (the
+    unsigned product minus the barriered sign corrections). SSF_CT_MUL32 / SSF_CT_SMUL32
+    pick them on __ARM_ARCH_6M__ / __ARM_ARCH_8M_BASE__, else the plain C product.
+  - Call sites converted:
+      ssfbn: the row-kernel macro's C branch, _SSFBNMulCore, MulUint32, Square (cross and
+        diagonal), MontMul word 0, MontSquare diagonal, and the safegcd matrix products in
+        UpdateFG / UpdateDE (operands stored as int32; only the accumulators are int64)
+      ssffe25519: Mul (the product, the x38 fold, the two carry x38 folds), Reduce (bit x 19)
+      ssfx25519: FeAdd / MulSmall x38, MulSmall a x c; FeSub's "2p x borrow" became a
+        barriered mask, as ssfed25519 already does
+      ssfed25519: FeAdd x38; the scalar arithmetic mod L (fold, q x L, carry x L,
+        ScMulAdd's byte products). The int64 operands are bounded by interval arithmetic
+        over the code (|16 x[i]| <= 33,427,456 = 2^25 from ScMulAdd's limb bound
+        32 * 255^2 + 255; q <= 9; carry 0 / -1). Asserted under SSF_CONFIG_ED25519_UNIT_TEST
+        (_SSF_ED_FITS32); the host Ed25519 suite passes with the asserts on.
+      ssfpoly1305: all 25 h x r products; ssfaesgcm: the 16 GHASH products
+      ssfrsa: _SSFRSAMulMod65537, _SSFRSAInvE65537's q x 65537
+  - C1 follow-up: _SSFRSAMod65537 builds "r >= 65537" with SSFCryptCTLt.
+Two rounds needed:
+  1. With the helpers as first written, clang M0+ / M23 still called __aeabi_lmul in
+     _SSFX25519ScalarMul (MulSmall by 121665, inlined). Clang recognized the 16-bit-half
+     decomposition as one 64-bit multiply and turned it back into the libgcc call. GCC
+     M0+ still had two carry x 38 folds in SSFFE25519Mul that the first pass missed.
+  2. Barriers on the four partial products, and the two folds converted: clean.
+Results:
+  - Static check (M0+ / M23, gcc / clang, -Os / -O2): no __aeabi_lmul / __muldi3 in any
+    constant-time module. Left: C3's SSFBNModUint32 / SSFBNGenPrime divides, and
+    _SSFBNModInvCTCore's __aeabi_uidiv, which is _SSFBNS30Steps "(49 bits + 57) / 17" and
+    the batch bound "/ 30": functions of m->len, public.
+  - ctcheck (35 cases, 20 builds): 0 C2-only divergences (was 144); 696 ok. Only
+    SSFBNModUint32 fails, on M0+ (C3).
+  - Host suite 64 / 64 (ssfcrypt_ut's new multiply tests included).
+  - M3 / M4 / M33 objects compared with HEAD (.text): identical for ssfpoly1305,
+    ssfaesgcm, ssfec, ssfecdsa (and ssfbn with clang). Different, all explained:
+      ssfrsa: the C1 follow-up (+23 B gcc, +75 B clang, M4 -Os)
+      ssfx25519: the borrow mask
+      ssffe25519 / ssfed25519 / ssfbn (gcc, safegcd): operands typed 64-bit but bounded
+        are now cast to 32 bits, so one native umull / smull replaces a 64 x 64 sequence
+        (ed25519 -42 B gcc M4)
+    ARMv7-A instructions, C1 (f1edc01) -> C2, same outputs: RSA-2048 sign, P-256 sign /
+    pubkey / verify unchanged (identical counts); X25519 -14,280 (-0.34%); Ed25519 sign
+    -15,880 (-0.07%).
+  - M0+ -Os .text deltas: gcc bn -153, fe25519 +3, x25519 +47, ed25519 +26, rsa +23,
+    poly1305 -41, aesgcm -13; clang bn +1,867, fe25519 +191, x25519 +59, ed25519 +275,
+    rsa +83, poly1305 +1,059, aesgcm -2,741 (clang inlines the helper; speed in step 4).
+
+C2 STEP 3 RESULTS (verify)
+--------------------------
+Correctness on real ARMv6-M code: the unit tests of the ten affected modules (ssfcrypt,
+ssffe25519, ssfx25519, ssfed25519, ssfpoly1305, ssfaesgcm, ssfec, ssfecdsa, ssfbn, ssfrsa;
+OpenSSL cross-checks off, Wycheproof vectors on), built for cortex-m0plus at -Os with
+newlib semihosting and run under qemu-arm -cpu cortex-m0. The driver supplies the
+SSF_ASSERT_TEST longjmp marks, SSFPortAssert and a deterministic SSFPortGetEntropy, in
+place of the POSIX ssfport.c. One qemu process per module (scratch m0ut/).
+  gcc 15.2 -Os:  10 / 10 pass (ssfbn 396 s, ssfec 206 s, ssfrsa 99 s, the rest < 60 s)
+  clang 23 -Os:  10 / 10 pass (ssfbn 192 s, ssfec 125 s, ssfrsa 44 s)
+  No shipped crypto object calls __aeabi_lmul / __muldi3. The one unit-test build
+  reference is _SSFBNS30IsPos, a test-only helper (not converted, by design).
+build-arm.sh: 0 warnings (the usual 3 POSIX-only files fail). Full suite under qemu-arm
+(armv7-a Thumb-2 -O2) 64 / 64; host 64 / 64.
+
+C2 STEP 4 RESULTS (measure, Cortex-M0+)
+---------------------------------------
+Method: a semihosted bare-metal benchmark (scratch m0bench/) built for cortex-m0plus -Os
+and run under qemu-arm -cpu cortex-m0 -d in_asm,exec,nochain; executed instructions,
+start-up (op 0) subtracted. Before = HEAD (f1edc01, C1), after = C2. The output hashes are
+identical for every operation, tree and compiler. The RSA and P-256 hashes also equal the
+ARMv7-A reference.
+  Operation             gcc before   gcc after     delta    clang before  clang after   delta
+  RSA-2048 sign         354,410,723  288,794,561  -18.51%   309,491,965   227,059,807  -26.63%
+  P-256 sign              9,580,991    8,778,960   -8.37%     6,372,979     6,360,543   -0.20%
+  P-256 sign + verify    60,662,902   55,336,849   -8.78%    38,710,520    38,973,004   +0.68%
+  X25519                 16,293,494   13,781,057  -15.42%    14,122,282    11,887,569  -15.82%
+  Ed25519 sign           89,360,736   77,035,648  -13.79%    76,826,475    66,579,873  -13.34%
+  Poly1305 1 KB              83,586       63,042  -24.58%        82,889        61,577  -25.71%
+  AES-GCM 1 KB              631,066      509,386  -19.28%       626,717       535,782  -14.51%
+Helper tuning, measured here: barriers on the four partial products (step 2's form) gave
+clang P-256 sign +4.34% / sign + verify +5.63%. In _SSFBNMulCore the inline helper
+(3.38 M) cost more than the old body plus __muldi3 (1.15 M + 2.18 M), from spills on
+ARMv6-M's 8 low registers. Alternatives tried, all lmul-free in the static check:
+  barriers on the 16-bit halves (chosen):    RSA -26.6%, P-256 sign -0.2%, X25519 -15.8%
+  barriers on the two middle products only:  RSA -23.4%, P-256 sign  0.0%, X25519 -18.6%
+gcc's code is the same under all three. With the chosen form, re-checked: host 64 / 64,
+static check clean, ctcheck 0 C2-only (only C3's SSFBNModUint32 fails, on M0+), and the M0+
+unit tests 10 / 10 with gcc and with clang.
+Code, client image (gcc -Os, text + data), before -> after:
+  M0+       113,463 -> 113,347 (-116)    LTO  88,624 -> 88,249 (-375)    ssfbn.o 20,380 -> 20,224
+  M4        103,903 -> 103,871 (-32)     LTO  83,220 -> 83,172 (-48)     ssfbn.o unchanged
+  (The M4 change is ssfed25519: bounded 64-bit-typed operands now use one umull / smull.)
+RAM: none. ARMv7-A instruction counts (step 2): RSA and P-256 unchanged, X25519 -0.34%,
+Ed25519 sign -0.07%.
+
+C2 STEP 5 (docs)
+----------------
+_crypto/README.md "Constant time": M0 / M0+ / M23 now pass every case except trial
+division; the cases list adds AES-GCM and RSA keygen's 65537^-1 mod lambda; C3 is listed
+as the open item on every core. ssfcrypt.md: SSF_CT_MUL32 / SSF_CT_SMUL32 and the helpers.
+ssffe25519.md: the __muldi3 caveat replaced. doccheck: only the pre-existing failing
+blocks (same as HEAD).

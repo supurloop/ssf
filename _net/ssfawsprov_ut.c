@@ -1152,18 +1152,23 @@ static void _SSFAWSProvUTRejected(void)
         "{\"statusCode\":500,\"errorCode\":\"abc\",\"errorMessage\":\"x\"}", 3u, 5u, 0u, NULL,
         NULL));
 
-    /* Bytes outside 0x20..0x7E become '?' */
+    /* Bytes outside 0x20..0x7E become '?': U+00E9 is two UTF-8 bytes; the message stops at */
+    /* \u0000, which ssfjson refuses (AWSPROV-G10)                                          */
     SSF_ASSERT(_SSFAWSProvUTRej(
         "{\"statusCode\":403,\"errorCode\":\"a\\tb\",\"errorMessage\":\"c\\u00e9d\\u0000e\"}",
-        64u, 64u, 403u, "a?b", "c??d??e"));
+        64u, 64u, 403u, "a?b", "c??d"));
 
     /* Sanitizer edges: 0x1F and 0x7F replaced, 0x20 and 0x7E kept; an escape cut at the end */
     SSF_ASSERT(_SSFAWSProvUTRej(
         "{\"statusCode\":403,\"errorCode\":\"a\",\"errorMessage\":\" ~\\u001f\\u007f\"}",
-        64u, 64u, 403u, "a", " ~????"));
+        64u, 64u, 403u, "a", " ~??"));
+    /* A character whose UTF-8 bytes do not fit is left out whole */
     SSF_ASSERT(_SSFAWSProvUTRej(
         "{\"statusCode\":403,\"errorCode\":\"a\",\"errorMessage\":\"ab\\u00e9\"}", 64u, 4u,
-        403u, "a", "ab?"));
+        403u, "a", "ab"));
+    SSF_ASSERT(_SSFAWSProvUTRej(
+        "{\"statusCode\":403,\"errorCode\":\"a\",\"errorMessage\":\"ab\\u00e9\"}", 64u, 5u,
+        403u, "a", "ab??"));
 
     /* Refused: status out of range or not an integer, required members missing or mistyped */
     SSF_ASSERT(_SSFAWSProvUTRej("{\"statusCode\":99,\"errorCode\":\"a\"}", 64u, 64u, 0u, NULL,

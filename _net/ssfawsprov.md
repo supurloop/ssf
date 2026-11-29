@@ -145,7 +145,9 @@ which is zeroed after every parse.
   template's device configuration can hold objects or arrays eight levels deep; deeper makes the
   response unparseable (the run ends with BAD_RESPONSE).
 - **Rejected:** `statusCode` exactly three digits 100..599; `errorCode` required and under 64
-  characters, `errorMessage` optional and cut to fit; both reduced to printable ASCII. A reject that
+  characters, `errorMessage` optional and cut to fit (an escaped character is left out whole, and the text
+  stops at an escape ssfjson refuses, such as `\u0000`); both reduced to printable ASCII, each
+  byte outside 0x20..0x7E, so each byte of a non-ASCII character, becoming `?`. A reject that
   fails these checks counts as unparseable, not as REJECTED: it is retried, and a run whose last
   answer was one ends with BAD_RESPONSE even if AWS meant a fatal error.
 
@@ -155,8 +157,9 @@ which is zeroed after every parse.
 
 **Provisioning template.** Create a fleet provisioning template whose name is 1 to 36 characters of
 `[0-9A-Za-z_-]`. Its parameters are what the device sends as `SSFAWSProvOpts_t.paramsOpt`: names
-and values must be ASCII (bytes below 0x80; control bytes are escaped). Non-ASCII UTF-8 is refused,
-because ssfjson would escape each byte separately and AWS would read different characters.
+and values must be ASCII (bytes below 0x80; control bytes are escaped). Non-ASCII UTF-8 is refused;
+AWS template parameters are ASCII in practice. (ssfjson writes UTF-8 correctly since AWSPROV-G10,
+so this rule could be lifted with its own tests.)
 
 **Claim certificate policy.** The AWS documentation's example policy names
 `$aws/certificates/create/*`, which does **not** match the CreateCertificateFromCsr topics this

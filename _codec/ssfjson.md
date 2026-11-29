@@ -19,6 +19,7 @@ nesting depth, not message size. The generator uses a chained-callback pattern w
   [`ssfgobj`](ssfgobj.md)
 - [`_opt/ssfjson_opt.h`](../_opt/ssfjson_opt.h) (aggregated through `ssfoptions.h`)
 - [`ssfgobj.h`](ssfgobj.h) — only when `SSF_JSON_GOBJ_ENABLE == 1`
+- [`ssfutf8.h`](ssfutf8.md) — `\uXXXX` decoding and the UTF-8 check of generated strings
 
 <a id="notes"></a>
 
@@ -42,7 +43,23 @@ nesting depth, not message size. The generator uses a chained-callback pattern w
   occurrence instead, so two components can read different values from the same document. If a
   document passes through another parser, for example a gateway or service that validates it,
   reject or normalise duplicate keys there, or do not rely on the two agreeing.
-- Only 8-bit ASCII-encoded strings are accepted; an embedded `\0` terminates input.
+- **Strings are UTF-8 (RFC 8259 8.1).** An embedded `\0` terminates input.
+  - Reading: [`SSFJsonGetString()`](#ssfjsongetstring) and the gobj conversion decode each
+    escape: the short ones (`\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`), and `\uXXXX` as the
+    UTF-8 of that code point (1 to 3 bytes); a high surrogate followed by `\u` and a low
+    surrogate is one 4-byte character (RFC 8259 7). A lone, reversed or unpaired surrogate,
+    and `\u0000` (a NUL would cut the C string short), make the call return `false`. Raw
+    bytes are copied as they are: the parser does not check that raw text is UTF-8, nor that
+    it holds no unescaped control byte.
+  - Writing: [`SSFJsonPrintString()`](#ssfjsonprintstring), `SSFJsonPrintLabel()` and
+    `SSFJsonPrintCString()` take UTF-8 text. `"` and `\` are escaped, `\b \f \n \r \t` use
+    their short forms, other controls and DEL become `\u00XX`. Non-ASCII characters are
+    copied as they are, or, with [`SSF_JSON_CONFIG_ASCII_OUTPUT`](#configuration) `1`, written
+    as `\uXXXX` (a surrogate pair above U+FFFF) so the output is 7-bit ASCII. Text that is not
+    well-formed UTF-8 (RFC 3629) makes the call return `false`, so the output is always valid
+    JSON and reads back as the input.
+  - Decoding never grows a string: 6 bytes of `\uXXXX` become at most 3, and 12 bytes of a
+    pair become 4.
 - Generator print functions return `false` when the output buffer is too small; no partial output
   is guaranteed.
 - The `commaOpt` pointer passed to generator functions may be `NULL` to suppress automatic comma
@@ -62,10 +79,12 @@ Options live in [`_opt/ssfjson_opt.h`](../_opt/ssfjson_opt.h) (aggregated into t
 | `SSF_JSON_CONFIG_MAX_IN_LEN` | `4095` | Maximum JSON string length accepted by the parser in bytes, `1` to `SIZE_MAX / 2` and at most `2^31 - 1` (so at most `32767` where `size_t` is 16 bits). Input one byte longer is invalid. Overridable (see below). |
 | `SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE` | `0` | `1` to compile `SSFJsonGetDouble()`; `0` to omit floating-point parsing |
 | `SSF_JSON_CONFIG_ENABLE_FLOAT_GEN` | `1` | `1` to compile `SSFJsonPrintDouble()`; `0` to omit floating-point generation |
+| `SSF_JSON_CONFIG_ASCII_OUTPUT` | `0` | `0` to write non-ASCII UTF-8 text as is; `1` to write each non-ASCII character as `\uXXXX` (a surrogate pair above U+FFFF), so generated JSON is 7-bit ASCII. Reading is the same either way. Overridable like the two limits above. |
 | `SSF_JSON_GOBJ_ENABLE` | `1` | `1` to enable `SSFJsonGObjCreate()` and `SSFJsonGObjPrint()` JSON/gobj conversion functions; `0` to exclude them and remove the `ssfgobj` dependency |
 | `SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE` | `256` | Maximum length in bytes of any object key or string value during JSON/gobj conversion |
 
-`SSF_JSON_CONFIG_MAX_IN_DEPTH` and `SSF_JSON_CONFIG_MAX_IN_LEN` can be set per build without
+`SSF_JSON_CONFIG_MAX_IN_DEPTH`, `SSF_JSON_CONFIG_MAX_IN_LEN` and `SSF_JSON_CONFIG_ASCII_OUTPUT`
+can be set per build without
 editing the options file, e.g. `-DSSF_JSON_CONFIG_MAX_IN_LEN=65534`, or a `#define` seen before
 `ssfoptions.h`; a value out of range is a compile-time `#error`.
 
@@ -219,7 +238,10 @@ Finds the JSON string value at `path` and copies it unescaped (without surroundi
 | `outSize` | in | `size_t` | Allocated size of `out` in bytes. |
 | `outLen` | out | `size_t *` | If not `NULL`, receives the length of the extracted string (excluding null terminator). |
 
-**Returns:** `true` if a string value was found at `path` and copied into `out`; `false` otherwise.
+**Returns:** `true` if a string value was found at `path` and copied into `out`; `false`
+otherwise, including when an escape is a lone or reversed surrogate or `\u0000`, or when a
+decoded character (1 to 4 UTF-8 bytes, see [Notes](#notes)) and the terminator do not fit. On
+`false`, `out` and `*outLen` may hold a partial result, not necessarily null-terminated.
 
 <a id="ex-getstring"></a>
 
@@ -566,7 +588,7 @@ bool SSFJsonPrintString(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *en
 ```
 
 Appends a JSON string value (quoted and escaped) to the output buffer. Optionally prepends a
-comma separator.
+comma separator. `inStr` is UTF-8 text; see [Notes](#notes) for what is escaped.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -574,10 +596,11 @@ comma separator.
 | `jsSize` | in | `size_t` | Total allocated size of `js`. |
 | `start` | in | `size_t` | Current write offset. |
 | `end` | out | `size_t *` | Receives the new write offset. Must not be `NULL`. |
-| `inStr` | in | `const char *` | Null-terminated string value to append. Must not be `NULL`. |
+| `inStr` | in | `const char *` | Null-terminated UTF-8 string value to append. Must not be `NULL`. |
 | `commaOpt` | in-out | `bool *` | Comma control (same as [`SSFJsonPrintLabel()`](#ssfjsonprintlabel)). |
 
-**Returns:** `true` if the value was appended; `false` if the buffer is too small.
+**Returns:** `true` if the value was appended; `false` if the buffer is too small or `inStr` is
+not well-formed UTF-8.
 
 <a id="ex-printstring"></a>
 
@@ -878,7 +901,8 @@ The resulting tree maps JSON types to gobj types as follows:
 | `[ ... ]` | `SSF_OBJ_TYPE_ARRAY` with ordered children |
 
 JSON escape sequences in strings (`\"`, `\\`, `\n`, `\t`, `\uXXXX`, etc.) are unescaped into
-the stored string value.
+the stored string value, keys included, as for [`SSFJsonGetString()`](#ssfjsongetstring): UTF-8,
+with a lone surrogate or `\u0000` failing the conversion.
 
 Depth: the conversion counts every value, leaves included, while `SSFJsonIsValid()` counts
 container levels. A value can be nested inside at most `SSF_JSON_CONFIG_MAX_IN_DEPTH - 1`

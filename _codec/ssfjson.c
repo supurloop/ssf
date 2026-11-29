@@ -34,6 +34,7 @@
 #include "ssfjson.h"
 #include "ssfbase64.h"
 #include "ssfhex.h"
+#include "ssfutf8.h"
 #include "ssfdec.h"
 #if SSF_JSON_GOBJ_ENABLE == 1
 #include "ssfgobj.h"
@@ -55,9 +56,6 @@
     if (((c) && (*(c))) && (!_SSFJsonPrintUnescChar(js, jsSize, start, &start, ','))) \
     { return false; } \
     if (c) *(c) = true; } while (0)
-#define SSF_JSON_ADD_ESC(e) out[index] = (e); start++; len--; index++; \
-                            if (outLen != NULL) (*outLen)++; \
-                            continue;
 
 /* --------------------------------------------------------------------------------------------- */
 /* Local prototypes                                                                              */
@@ -495,6 +493,76 @@ SSFJsonType_t SSFJsonGetType(SSFCStrIn_t jsStr, const SSFGPath_t *path)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads the 4 hex digits at p as a UTF-16 code unit; returns false if one is not hex.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFJsonHex4(const char *p, uint16_t *cuOut)
+{
+    uint8_t hi;
+    uint8_t lo;
+
+    SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(cuOut != NULL);
+
+    if ((SSFHexByteToBin(p, &hi) == false) || (SSFHexByteToBin(&p[2], &lo) == false))
+    {
+        return false;
+    }
+    *cuOut = (uint16_t)(((uint16_t)hi << 8) | lo);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Decodes the escape whose letter is p[0] (the byte after the backslash), with left bytes of    */
+/* string content from p on, into u8 as UTF-8 (RFC 8259 7): a short escape, \uXXXX, or a high  */
+/* and low surrogate written as two \uXXXX. Returns false for a lone or reversed surrogate,     */
+/* \u0000 (the output is a C string), or a malformed escape; else sets *u8LenOut and *usedOut  */
+/* (bytes of p consumed).                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFJsonUnescape(const char *p, size_t left, uint8_t u8[4], size_t *u8LenOut,
+                             size_t *usedOut)
+{
+    uint16_t hiCu;
+    uint16_t loCu;
+    uint32_t cp;
+
+    SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(u8LenOut != NULL);
+    SSF_REQUIRE(usedOut != NULL);
+
+    if (left == 0) return false;
+    *usedOut = 1;
+    *u8LenOut = 1;
+    switch (p[0])
+    {
+    case '"':
+    case '\\':
+    case '/': u8[0] = (uint8_t)p[0]; return true;
+    case 'n': u8[0] = 0x0Au; return true;
+    case 'r': u8[0] = 0x0Du; return true;
+    case 't': u8[0] = 0x09u; return true;
+    case 'f': u8[0] = 0x0Cu; return true;
+    case 'b': u8[0] = 0x08u; return true;
+    case 'u': break;
+    default: return false;
+    }
+    if ((left < 5u) || (_SSFJsonHex4(&p[1], &hiCu) == false)) return false;
+    *usedOut = 5;
+    cp = hiCu;
+    /* Is it a high surrogate? */
+    if ((hiCu >= 0xD800u) && (hiCu <= 0xDBFFu))
+    {
+        /* Yes, it must be followed by \u and a low surrogate */
+        if ((left < 11u) || (p[5] != '\\') || (p[6] != 'u') ||
+            (_SSFJsonHex4(&p[7], &loCu) == false) ||
+            (SSFUTF8FromUTF16Pair(hiCu, loCu, &cp) == false)) return false;
+        *usedOut = 11;
+    }
+    /* U+0000 is refused; SSFUTF8EncodeCP refuses a lone low surrogate */
+    else if (hiCu == 0u) return false;
+    return SSFUTF8EncodeCP(cp, u8, 4, u8LenOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if found and is unescaped completely into buffer w/NULL term., else false.       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFJsonGetString(SSFCStrIn_t jsStr, const SSFGPath_t *path, char *out, size_t outSize,
@@ -523,36 +591,34 @@ bool SSFJsonGetString(SSFCStrIn_t jsStr, const SSFGPath_t *path, char *out, size
     /* Is there input left and room for another character and the terminator? */
     while ((len != 0) && (index < (outSize - 1)))
     {
-        /* Yes, unescape the next character */
+        /* Yes, is it an escape? */
         if (jsStr[start] == '\\')
         {
-            start++; len--;
-            if (len == 0) return false;
-            /* Is it an escaped quote, backslash or solidus? */
-            if ((jsStr[start] == '"') || (jsStr[start] == '\\') || (jsStr[start] == '/'))
-            {
-                /* Yes, copy it as is */
-                SSF_JSON_ADD_ESC(jsStr[start])
-            }
-            else if (jsStr[start] == 'n') { SSF_JSON_ADD_ESC('\x0a') }
-            else if (jsStr[start] == 'r') { SSF_JSON_ADD_ESC('\x0d') }
-            else if (jsStr[start] == 't') { SSF_JSON_ADD_ESC('\x09') }
-            else if (jsStr[start] == 'f') { SSF_JSON_ADD_ESC('\x0c') }
-            else if (jsStr[start] == 'b') { SSF_JSON_ADD_ESC('\x08') }
-            else if (jsStr[start] != 'u') return false;
+            /* Yes, decode it to UTF-8, which must fit with the terminator */
+            uint8_t u8[4];
+            size_t u8Len;
+            size_t used;
 
-            if (outLen != NULL) (*outLen)++;
-            start++; len--;
-            if (len < 4) return false;
-            if ((index + 2) >= outSize) return false;
-            if (!SSFHexByteToBin(&jsStr[start], (uint8_t *)&out[index])) return false;
-            index++;
-            if (!SSFHexByteToBin(&jsStr[start + 2], (uint8_t *)&out[index])) return false;
-            start += 3; len -= 3;
+            if (_SSFJsonUnescape(&jsStr[start + 1u], len - 1u, u8, &u8Len, &used) == false)
+            {
+                return false;
+            }
+            if ((index + u8Len) >= outSize) return false;
+            memcpy(&out[index], u8, u8Len);
+            index += u8Len;
+            start += 1u + used;
+            len -= 1u + used;
+            if (outLen != NULL) *outLen += u8Len;
         }
-        else { out[index] = jsStr[start]; }
-        if (outLen != NULL) (*outLen)++;
-        start++; index++; len--;
+        else
+        {
+            /* No, copy it as is */
+            out[index] = jsStr[start];
+            index++;
+            start++;
+            len--;
+            if (outLen != NULL) (*outLen)++;
+        }
     }
     if (index < outSize) out[index] = 0;
     return len == 0;
@@ -710,6 +776,19 @@ static bool _SSFJsonPrintUnescChar(SSFCStrOut_t js, size_t jsSize, size_t start,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Writes \uXXXX for the code unit cu into the 6 bytes at js (upper case hex).                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFJsonPrintU(char *js, uint16_t cu)
+{
+    SSF_REQUIRE(js != NULL);
+
+    js[0] = '\\';
+    js[1] = 'u';
+    SSF_ASSERT(SSFHexBinToByte((uint8_t)(cu >> 8), &js[2], 2, SSF_HEX_CASE_UPPER));
+    SSF_ASSERT(SSFHexBinToByte((uint8_t)(cu & 0xFFu), &js[4], 2, SSF_HEX_CASE_UPPER));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if inStr added successfully as escaped string, else false.                       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFJsonPrintCString(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
@@ -735,16 +814,45 @@ bool SSFJsonPrintCString(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *e
             /* Yes, copy it as is */
             js[start] = *inStr;
         }
+        /* Is it a control character or DEL? */
+        else if ((uint8_t)*inStr < 0x80u)
+        {
+            /* Yes, escape it as \u00XX */
+            if ((start + 6) >= jsSize) return false;
+            _SSFJsonPrintU(&js[start], (uint16_t)(uint8_t)*inStr);
+            start += 5;
+        }
         else
         {
-            /* No, escape it as \u00XX */
-            if ((start + 6) >= jsSize) return false;
-            js[start] = '\\'; start++;
-            js[start] = 'u'; start++;
-            js[start] = '0'; start++;
-            js[start] = '0'; start++;
-            SSF_ASSERT(SSFHexBinToByte(*inStr, &js[start], 2, SSF_HEX_CASE_UPPER));
-            start++;
+            /* No, it starts a UTF-8 sequence, which must be well formed (RFC 8259 8.1) */
+            uint32_t cp;
+            size_t n;
+            size_t avail = 1;
+
+            while ((avail < 4u) && (inStr[avail] != 0)) avail++;
+            if (SSFUTF8DecodeNext((const uint8_t *)inStr, avail, &cp, &n) == false) return false;
+#if SSF_JSON_CONFIG_ASCII_OUTPUT == 0
+            /* Copy it as is */
+            if ((start + n) >= jsSize) return false;
+            memcpy(&js[start], inStr, n);
+            start += n - 1u;
+#else
+            /* Write it as \uXXXX, or a surrogate pair above U+FFFF */
+            if (cp <= 0xFFFFu)
+            {
+                if ((start + 6) >= jsSize) return false;
+                _SSFJsonPrintU(&js[start], (uint16_t)cp);
+                start += 5;
+            }
+            else
+            {
+                if ((start + 12) >= jsSize) return false;
+                _SSFJsonPrintU(&js[start], (uint16_t)(0xD800u + ((cp - 0x10000u) >> 10)));
+                _SSFJsonPrintU(&js[start + 6u], (uint16_t)(0xDC00u + ((cp - 0x10000u) & 0x3FFu)));
+                start += 11;
+            }
+#endif /* SSF_JSON_CONFIG_ASCII_OUTPUT */
+            inStr += n - 1u;
         }
         if (*inStr == 0)
         {*end = start; return true; }
@@ -986,39 +1094,24 @@ static bool _SSFJsonGObjUnescStr(SSFCStrIn_t jsStr, size_t strStart, size_t strE
 
     while (s <= strEnd)
     {
+        /* Is it an escape? */
         if (jsStr[s] == '\\')
         {
+            /* Yes, decode it to UTF-8, which must fit with the terminator */
+            uint8_t u8[4];
+            size_t u8Len;
+            size_t used;
+
             s++;
             if (s > strEnd) return false;
-            /* Is it an escaped quote, backslash or solidus? */
-            if ((jsStr[s] == '"') || (jsStr[s] == '\\') || (jsStr[s] == '/'))
+            if (_SSFJsonUnescape(&jsStr[s], (strEnd - s) + 1u, u8, &u8Len, &used) == false)
             {
-                /* Yes, copy it as is */
-                if (o >= (outSize - 1)) return false;
-                out[o++] = jsStr[s++];
+                return false;
             }
-            else if (jsStr[s] == 'n')
-            { if (o >= (outSize - 1)) return false; out[o++] = '\x0a'; s++; }
-            else if (jsStr[s] == 'r')
-            { if (o >= (outSize - 1)) return false; out[o++] = '\x0d'; s++; }
-            else if (jsStr[s] == 't')
-            { if (o >= (outSize - 1)) return false; out[o++] = '\x09'; s++; }
-            else if (jsStr[s] == 'f')
-            { if (o >= (outSize - 1)) return false; out[o++] = '\x0c'; s++; }
-            else if (jsStr[s] == 'b')
-            { if (o >= (outSize - 1)) return false; out[o++] = '\x08'; s++; }
-            else if (jsStr[s] == 'u')
-            {
-                s++;
-                if (((strEnd - s) + 1) < 4) return false;
-                if ((o + 2) >= outSize) return false;
-                if (SSFHexByteToBin(&jsStr[s], (uint8_t *)&out[o]) == false) return false;
-                o++;
-                if (SSFHexByteToBin(&jsStr[s + 2], (uint8_t *)&out[o]) == false) return false;
-                o++;
-                s += 4;
-            }
-            else return false;
+            if ((o + u8Len) >= outSize) return false;
+            memcpy(&out[o], u8, u8Len);
+            o += u8Len;
+            s += used;
         }
         else
         {

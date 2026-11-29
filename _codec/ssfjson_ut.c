@@ -447,6 +447,242 @@ bool p3fn(char *js, size_t size, size_t start, size_t *end, void *in)
 /* Performs unit test on ssfjson's external interface.                                           */
 /* --------------------------------------------------------------------------------------------- */
 /* --------------------------------------------------------------------------------------------- */
+/* AWSPROV-G10: \uXXXX decodes to UTF-8 (RFC 8259 7); UTF-8 is written as is, or as \uXXXX.      */
+/* --------------------------------------------------------------------------------------------- */
+typedef struct
+{
+    const char *esc;            /* JSON string content as written */
+    const char *utf8;           /* What it decodes to */
+} SSFJsonUTUtf8_t;
+
+static const SSFJsonUTUtf8_t _jtsUtf8[] =
+{
+    { "\\u0041", "A" },
+    { "\\u007f", "\x7f" },
+    { "\\u0080", "\xc2\x80" },
+    { "\\u00e9", "\xc3\xa9" },
+    { "\\u00E9", "\xc3\xa9" },
+    { "\\u07FF", "\xdf\xbf" },
+    { "\\u0800", "\xe0\xa0\x80" },
+    { "\\u4e2D", "\xe4\xb8\xad" },
+    { "\\uD7FF", "\xed\x9f\xbf" },
+    { "\\uE000", "\xee\x80\x80" },
+    { "\\uFFFF", "\xef\xbf\xbf" },
+    { "\\uD800\\uDC00", "\xf0\x90\x80\x80" },
+    { "\\ud83d\\ude00", "\xf0\x9f\x98\x80" },
+    { "\\uDBFF\\uDFFF", "\xf4\x8f\xbf\xbf" },
+    { "caf\\u00e9!", "caf\xc3\xa9!" },
+    { "a\\nb\\u00e9\\t\\uD83D\\uDE00\\\\z", "a\nb\xc3\xa9\t\xf0\x9f\x98\x80\\z" },
+    { "\\u003d\\u003c\\u003E\\u0026\\u0027", "=<>&'" },      /* Gson's default escapes */
+    { "raw \xc3\xa9 and \\u00e9", "raw \xc3\xa9 and \xc3\xa9" },
+};
+
+static const char *_jtsUtf8Bad[] =
+{
+    "\\uD800", "\\uDBFF", "a\\uD83D", "\\uD83Dz", "\\uD83D\\n", "\\uD83D\\u0041",
+    "\\uD83Dxude00", "\\uD83D\\nde00",          /* a low surrogate's digits, not after \\u */
+    "\\uD83D\\uD83D", "\\uDC00", "\\uDFFF", "\\uDE00\\uD83D", "\\u0000", "a\\u0000b",
+};
+
+/* Builds {"k":"<content>"} in js. */
+static void _SSFJsonUTWrapK(char *js, size_t jsSize, const char *content)
+{
+    SSF_REQUIRE(js != NULL);
+    SSF_REQUIRE(content != NULL);
+
+    SSF_ASSERT((size_t)snprintf(js, jsSize, "{\"k\":\"%s\"}", content) < jsSize);
+}
+
+/* Writes inStr with SSFJsonPrintString into js, checks it against expOpt (NULL: must fail). */
+static void _SSFJsonUTPrintExpect(const char *inStr, const char *expOpt)
+{
+    char js[128];
+    size_t end = 99;
+    size_t n;
+
+    SSF_REQUIRE(inStr != NULL);
+
+    memset(js, 0x55, sizeof(js));
+    if (expOpt == NULL)
+    {
+        SSF_ASSERT(SSFJsonPrintString(js, sizeof(js), 0, &end, inStr, NULL) == false);
+        return;
+    }
+    SSF_ASSERT(SSFJsonPrintString(js, sizeof(js), 0, &end, inStr, NULL));
+    n = strlen(expOpt);
+    SSF_ASSERT((end == n) && (memcmp(js, expOpt, n) == 0));
+    /* Every smaller size fails and the output length fits (no NUL is written); nothing is */
+    /* written past the size given: the bytes after it are a canary                        */
+    {
+        size_t z;
+        size_t c;
+
+        for (z = 1; z <= n; z++)
+        {
+            memset(js, 0xA5, sizeof(js));
+            SSF_ASSERT(SSFJsonPrintString(js, z, 0, &end, inStr, NULL) == (z == n));
+            for (c = z; c < sizeof(js); c++) SSF_ASSERT((uint8_t)js[c] == 0xA5u);
+        }
+        SSF_ASSERT((end == n) && (memcmp(js, expOpt, n) == 0));
+    }
+}
+
+static void _SSFJsonUTUtf8(void)
+{
+    SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
+    static char js[512];
+    char out[64];
+    size_t outLen;
+    size_t i;
+    size_t n;
+
+    memset((void *)path, 0, sizeof(path));
+    SSF_GPATH_SET_KEY(path[0], "k");
+
+    /* ---- Decode: every UTF-8 length, pairs, mixed escapes; exact size and one short ---- */
+    for (i = 0; i < (sizeof(_jtsUtf8) / sizeof(_jtsUtf8[0])); i++)
+    {
+        n = strlen(_jtsUtf8[i].utf8);
+        _SSFJsonUTWrapK(js, sizeof(js), _jtsUtf8[i].esc);
+        SSF_ASSERT(SSFJsonIsValid(js));
+        memset(out, 0x55, sizeof(out));
+        outLen = 99;
+        SSF_ASSERT(SSFJsonGetString(js, path, out, sizeof(out), &outLen));
+        SSF_ASSERT((outLen == n) && (memcmp(out, _jtsUtf8[i].utf8, n + 1u) == 0));
+        SSF_ASSERT(SSFJsonGetString(js, path, out, n + 1u, &outLen));
+        SSF_ASSERT(memcmp(out, _jtsUtf8[i].utf8, n + 1u) == 0);
+        SSF_ASSERT(SSFJsonGetString(js, path, out, n, &outLen) == false);
+        SSF_ASSERT(SSFJsonGetString(js, path, out, sizeof(out), NULL));
+    }
+
+    /* ---- Decode: lone, reversed or unpaired surrogates and U+0000 are refused ---- */
+    for (i = 0; i < (sizeof(_jtsUtf8Bad) / sizeof(_jtsUtf8Bad[0])); i++)
+    {
+        _SSFJsonUTWrapK(js, sizeof(js), _jtsUtf8Bad[i]);
+        SSF_ASSERT(SSFJsonIsValid(js));                  /* Syntax is fine; the value is not */
+        SSF_ASSERT(SSFJsonGetString(js, path, out, sizeof(out), &outLen) == false);
+    }
+
+    /* ---- Encode: UTF-8 as is (or \uXXXX with SSF_JSON_CONFIG_ASCII_OUTPUT 1) ---- */
+#if SSF_JSON_CONFIG_ASCII_OUTPUT == 0
+    _SSFJsonUTPrintExpect("caf\xc3\xa9", "\"caf\xc3\xa9\"");
+    _SSFJsonUTPrintExpect("\xe4\xb8\xad", "\"\xe4\xb8\xad\"");
+    _SSFJsonUTPrintExpect("\xf0\x9f\x98\x80", "\"\xf0\x9f\x98\x80\"");
+    _SSFJsonUTPrintExpect("\xc2\x80\xef\xbf\xbf", "\"\xc2\x80\xef\xbf\xbf\"");
+#else
+    _SSFJsonUTPrintExpect("caf\xc3\xa9", "\"caf\\u00E9\"");
+    _SSFJsonUTPrintExpect("\xe4\xb8\xad", "\"\\u4E2D\"");
+    _SSFJsonUTPrintExpect("\xf0\x9f\x98\x80", "\"\\uD83D\\uDE00\"");
+    _SSFJsonUTPrintExpect("\xc2\x80\xef\xbf\xbf", "\"\\u0080\\uFFFF\"");
+    _SSFJsonUTPrintExpect("\xf4\x8f\xbf\xbf", "\"\\uDBFF\\uDFFF\"");
+#endif
+    _SSFJsonUTPrintExpect("a\x01\x1f\x7f\n", "\"a\\u0001\\u001F\\u007F\\n\"");
+    _SSFJsonUTPrintExpect("q\"\\/", "\"q\\\"\\\\/\"");
+
+    /* ---- Encode: input that is not well-formed UTF-8 is refused ---- */
+    {
+        static const char *bad[] =
+        {
+            "\x80", "a\xbf", "\xc3", "ab\xe4\xb8", "\xf0\x9f\x98", "\xc0\xaf", "\xc1\xbf",
+            "\xe0\x80\xaf", "\xed\xa0\x80", "\xed\xbf\xbf", "\xf4\x90\x80\x80", "\xf5\x80\x80\x80",
+            "\xff", "\xc3\x28", "\xe4\x28\xad",
+        };
+
+        for (i = 0; i < (sizeof(bad) / sizeof(bad[0])); i++) _SSFJsonUTPrintExpect(bad[i], NULL);
+    }
+
+    /* ---- Round trip: PrintString then GetString gives the input back ---- */
+    for (i = 0; i <= (sizeof(_jtsUtf8) / sizeof(_jtsUtf8[0])); i++)
+    {
+        char in[130];
+        size_t end;
+        bool comma = false;
+
+        if (i < (sizeof(_jtsUtf8) / sizeof(_jtsUtf8[0]))) strcpy(in, _jtsUtf8[i].utf8);
+        else
+        {
+            /* Every ASCII byte but NUL */
+            for (n = 1; n < 128u; n++) in[n - 1u] = (char)n;
+            in[127] = 0;
+        }
+        n = 0;
+        js[n++] = '{';
+        SSF_ASSERT(SSFJsonPrintLabel(js, sizeof(js), n, &end, "k", &comma));
+        SSF_ASSERT(SSFJsonPrintString(js, sizeof(js), end, &end, in, NULL));
+        js[end++] = '}';
+        js[end] = 0;
+        SSF_ASSERT(SSFJsonIsValid(js));
+        SSF_ASSERT(SSFJsonGetString(js, path, out, sizeof(out), &outLen) ||
+                   (strlen(in) >= sizeof(out)));
+        if (strlen(in) < sizeof(out))
+        {
+            SSF_ASSERT((outLen == strlen(in)) && (strcmp(out, in) == 0));
+        }
+        else
+        {
+            static char big[256];
+            SSF_ASSERT(SSFJsonGetString(js, path, big, sizeof(big), &outLen));
+            SSF_ASSERT((outLen == strlen(in)) && (strcmp(big, in) == 0));
+        }
+    }
+
+#if SSF_JSON_GOBJ_ENABLE == 1
+    /* ---- gobj: keys and values decode the same way; a bad escape fails the conversion ---- */
+    {
+        SSFGPath_t gpath[SSF_GOBJ_CONFIG_MAX_IN_DEPTH + 1];
+        SSFGObj_t *g = NULL;
+        SSFGObj_t *parent = NULL;
+        SSFGObj_t *child = NULL;
+        char val[64];
+
+        SSF_ASSERT(SSFJsonGObjCreate("{\"k\\u00e9\":\"\\uD83D\\uDE00 \\u4e2d\"}", &g, 8));
+        memset((void *)gpath, 0, sizeof(gpath));
+        SSF_GPATH_SET_KEY(gpath[0], "k\xc3\xa9");
+        SSF_ASSERT(SSFGObjFindPath(g, gpath, &parent, &child));
+        SSF_ASSERT(SSFGObjGetString(child, val, sizeof(val)));
+        SSF_ASSERT(strcmp(val, "\xf0\x9f\x98\x80 \xe4\xb8\xad") == 0);
+        /* And back out: the printed JSON reads back the same */
+        SSF_ASSERT(SSFJsonGObjPrint(g, js, sizeof(js), &n));
+        SSFGObjDeInit(&g);
+        _SSF_JSON_UT_GOBJ_BALANCED();
+        SSF_ASSERT(SSFJsonGObjCreate(js, &g, 8));
+        parent = NULL;
+        child = NULL;
+        SSF_ASSERT(SSFGObjFindPath(g, gpath, &parent, &child));
+        SSF_ASSERT(SSFGObjGetString(child, val, sizeof(val)));
+        SSF_ASSERT(strcmp(val, "\xf0\x9f\x98\x80 \xe4\xb8\xad") == 0);
+        SSFGObjDeInit(&g);
+        _SSF_JSON_UT_GOBJ_BALANCED();
+
+        /* A decoded value that fills the conversion buffer: 254 + 2 bytes fit, 255 + 2 do not */
+        for (n = 254u; n <= 255u; n++)
+        {
+            size_t k;
+
+            js[0] = 0;
+            strcat(js, "{\"k\":\"");
+            for (k = 0; k < n; k++) strcat(js, "a");
+            strcat(js, "\\u00e9\"}");
+            SSF_ASSERT(SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE == 256u);
+            SSF_ASSERT(SSFJsonGObjCreate(js, &g, 8) == (n == 254u));
+            if (g != NULL) SSFGObjDeInit(&g);
+            _SSF_JSON_UT_GOBJ_BALANCED();
+        }
+
+        for (i = 0; i < (sizeof(_jtsUtf8Bad) / sizeof(_jtsUtf8Bad[0])); i++)
+        {
+            _SSFJsonUTWrapK(js, sizeof(js), _jtsUtf8Bad[i]);
+            SSF_ASSERT(SSFJsonGObjCreate(js, &g, 8) == false);
+            _SSF_JSON_UT_GOBJ_BALANCED();
+            SSF_ASSERT(snprintf(js, sizeof(js), "{\"%s\":1}", _jtsUtf8Bad[i]) > 0);
+            SSF_ASSERT(SSFJsonGObjCreate(js, &g, 8) == false);
+            _SSF_JSON_UT_GOBJ_BALANCED();
+        }
+    }
+#endif /* SSF_JSON_GOBJ_ENABLE */
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Writes depth nested objects {"a":...{"a":1}...} into out; returns false if it does not fit.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFJsonUTNest(char *out, size_t outSize, uint32_t depth)
@@ -646,6 +882,7 @@ void SSFJsonUnitTest(void)
     /* ---- SSF_JSON_CONFIG_MAX_IN_LEN: exactly the limit, one over, an AWS-sized response ---- */
     _SSFJsonUTMaxLen();
     _SSFJsonUTAwsResponse();
+    _SSFJsonUTUtf8();
 
     /* ---- AUDIT JSON-2: object nesting counts toward SSF_JSON_CONFIG_MAX_IN_DEPTH ---- */
     /* Objects nested under a skipped member must still count toward the depth limit */
@@ -1903,17 +2140,18 @@ void SSFJsonUnitTest(void)
         memset((void *)path, 0, sizeof(path));
         SSF_GPATH_SET_KEY(path[0], "k");
 
-        /* \u1141 decodes to 2 bytes (0x11, 0x41), needs outSize=3 for data + null */
+        /* AWSPROV-G10: \u1141 is U+1141, 3 UTF-8 bytes; it needs outSize 4 for data + null */
         memset(strOut, 0x55, sizeof(strOut));
-        SSF_ASSERT(SSFJsonGetString("{\"k\":\"\\u1141\"}", path, strOut, 3, &strOutLen) == true);
-        SSF_ASSERT(strOutLen == 2);
-        SSF_ASSERT(strOut[0] == 0x11);
-        SSF_ASSERT(strOut[1] == 0x41);
-        SSF_ASSERT(strOut[2] == 0x00);
+        SSF_ASSERT(SSFJsonGetString("{\"k\":\"\\u1141\"}", path, strOut, 4, &strOutLen) == true);
+        SSF_ASSERT(strOutLen == 3);
+        SSF_ASSERT(memcmp(strOut, "\xe1\x85\x81", 4) == 0);
+        SSF_ASSERT(SSFJsonGetString("{\"k\":\"\\u1141\"}", path, strOut, 3, &strOutLen) == false);
 
-        /* outSize=2 must fail for \uXXXX (2 bytes + null doesn't fit) */
+        /* \u0041 is one byte, "A": outSize 2 fits it and the null, 1 does not */
         memset(strOut, 0x55, sizeof(strOut));
-        SSF_ASSERT(SSFJsonGetString("{\"k\":\"\\u0041\"}", path, strOut, 2, &strOutLen) == false);
+        SSF_ASSERT(SSFJsonGetString("{\"k\":\"\\u0041\"}", path, strOut, 2, &strOutLen) == true);
+        SSF_ASSERT((strOutLen == 1) && (strcmp(strOut, "A") == 0));
+        SSF_ASSERT(SSFJsonGetString("{\"k\":\"\\u0041\"}", path, strOut, 1, &strOutLen) == false);
     }
 
     /* SSFJsonGetString with outLen == NULL */
@@ -1975,12 +2213,11 @@ void SSFJsonUnitTest(void)
         comma = false;
         SSF_ASSERT(SSFJsonPrintCString(js, sizeof(js), 0, &end, "\x1F", &comma));
         SSF_ASSERT(memcmp(js, "\\u001F", 6) == 0);
+        /* AWSPROV-G10: a byte that is not part of well-formed UTF-8 is refused */
         comma = false;
-        SSF_ASSERT(SSFJsonPrintCString(js, sizeof(js), 0, &end, "\x80", &comma));
-        SSF_ASSERT(memcmp(js, "\\u0080", 6) == 0);
+        SSF_ASSERT(SSFJsonPrintCString(js, sizeof(js), 0, &end, "\x80", &comma) == false);
         comma = false;
-        SSF_ASSERT(SSFJsonPrintCString(js, sizeof(js), 0, &end, "\xFF", &comma));
-        SSF_ASSERT(memcmp(js, "\\u00FF", 6) == 0);
+        SSF_ASSERT(SSFJsonPrintCString(js, sizeof(js), 0, &end, "\xFF", &comma) == false);
     }
 
     /* SSFJsonIsValid with various malformed JSON inputs */
@@ -2469,9 +2706,10 @@ void SSFJsonUnitTest(void)
                                     cPath, sOut, sizeof(sOut), &lenOut) == true);
         SSF_ASSERT(strcmp(sOut, "a\nb\rc\td\fe\bf\\g\"h/i") == 0);
 
-        /* \uXXXX with 4 valid hex digits unescapes (exercises both byte-pair conversions). */
+        /* \uXXXX with 4 valid hex digits unescapes to UTF-8 (U+00FF is C3 BF) */
         SSF_ASSERT(SSFJsonGetString("{\"k\":\"\\u00FF\"}", cPath,
                                     sOut, sizeof(sOut), &lenOut) == true);
+        SSF_ASSERT((lenOut == 2u) && (memcmp(sOut, "\xc3\xbf", 3) == 0));
     }
 
     /* ---- Printer-side escape and buffer-overflow paths --------------------------------- */

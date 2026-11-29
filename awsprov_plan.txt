@@ -18,7 +18,7 @@ Sources    : AWS docs read on 2026-11-26. Each fact in section 1 names its page.
              (developerguide = https://docs.aws.amazon.com/iot/latest/developerguide/)
 Status     : G01 done (commit 9041eba, 2026-11-26). G02 done (commit d510ab3, 2026-11-26).
              G03 done (commit 0557f94, 2026-11-26). G04 done (commit 7900292, 2026-11-26).
-             G05 done (commit d4bcd2d, 2026-11-26). G06 skipped (2026-11-26), then requested.
+             G05 done (commit d4bcd2d, 2026-11-26). G06 done later (below).
              G08 done (commit 5030e65, 2026-11-27). G09 done (commit f16516a, 2026-11-27).
              G13 done (commit 7697f67, 2026-11-27). M01 done (commit bbd7bfa, 2026-11-27).
              M02 done (commit 43537e7, 2026-11-27). M03 done (commit 178f16f, 2026-11-27).
@@ -31,7 +31,8 @@ Status     : G01 done (commit 9041eba, 2026-11-26). G02 done (commit d510ab3, 20
              G07 done (commit 817cd4b, 2026-11-29).
              G06 done (commit 7d3d246, 2026-11-29).
              G11 done (commit 5badf29, 2026-11-29).
-             G12 done (2026-11-29).
+             G12 done (commit a155414, 2026-11-29).
+             G10 done (2026-11-29).
              Everything else is plan only.
 
 Layout
@@ -1018,6 +1019,147 @@ AWSPROV-G09  ssfutf8: new UTF-8 codec module; ssfx509 refuses Name strings that 
            invariant before each length step in IsValid and Count; u-suffixed initialisers.
            Unit test: one field per line (named Good / Bad row types), len -> strLen, nested
            ternary parenthesised, braced conditional. No behaviour change; all checks rerun.
+
+AWSPROV-G10  ssfjson: standard \uXXXX decoding to UTF-8, and UTF-8 text out
+  Why    : Placeholder until now (section 1, V02: needed if AWS sends \u escapes). Requested
+           2026-11-29 ahead of V02.
+
+  Found in the code (2026-11-29)
+    - Decoding: SSFJsonGetString (ssfjson.c:498) and the gobj conversion's
+      _SSFJsonGObjUnescStr (:971) turn \uXXXX into the two raw bytes of the 16-bit value:
+      "\u00e9" gives 00 E9 (a NUL, then a byte that is not UTF-8), "\u0041" gives 00 41,
+      "\uD83D\uDE00" gives D8 3D DE 00. The output is a C string, so any \u00XX truncates
+      it for a caller using strlen. The unit tests pin this (ssfjson_ut.c:1906 "\u1141 decodes
+      to 2 bytes (0x11, 0x41)"); ssfjson.md says only that escapes "are unescaped".
+    - Encoding: SSFJsonPrintCString / PrintString (:716) copy printable ASCII, use the short
+      escapes, and write every other byte, 0x80..0xFF included, as \u00XX. A UTF-8 "e-acute"
+      (C3 A9) goes out as "\u00C3\u00A9", which every standard reader takes as two
+      characters, "A-tilde" and the copyright sign. ssfawsprov.md (AWS setup) refuses
+      non-ASCII template parameters for exactly this reason.
+    - The validator (_SSFJsonString, :151, used by every getter and SSFJsonIsValid) checks that
+      an escape is \u plus 4 hex digits; it does not check surrogate pairing, raw control
+      bytes, or that raw bytes are UTF-8 (pre-existing leniency, not in this task).
+    - Why AWS matters: some JSON writers (Gson, for one) escape '=', '<', '>', '&' and '\''
+      as \u003d etc. by default; with the current decoder a "\u003d" in a value becomes 00 3D.
+      ssfawsprov reads certificatePem, errorCode and errorMessage with SSFJsonGetString, and
+      keeps the ownership token as raw JSON text (so the token is not affected either way).
+    - ssfutf8 (G09) has SSFUTF8EncodeCP (shortest form, refuses surrogates and values above
+      U+10FFFF) and SSFUTF8FromUTF16Pair (a lone or reversed surrogate is refused), written
+      for this. ssfjson does not depend on ssfutf8 yet.
+    - Output never grows: \uXXXX (6 bytes) becomes 1 to 3 bytes, a pair (12) becomes 4, so
+      the sizing rules for out stay as they are.
+    - Callers: ssfawsprov (above), the gobj conversion, the unit tests and the awsprov fuzz
+      harness (tools/fuzz/fuzz_awsprov.c).
+
+  Decisions (need approval)
+    D1 Decoding \uXXXX (GetString and the gobj conversion, one shared helper).
+       A (recommended) RFC 8259 7: the code point is written as UTF-8 (1 to 3 bytes); a high
+         surrogate followed by \u and a low surrogate is one 4-byte character; a lone, reversed
+         or unpaired surrogate makes the call return false.
+       B as A, but a lone surrogate becomes U+FFFD instead of a failure.
+    D2 \u0000: A (recommended) the call returns false: out is a C string, and a NUL inside it
+       would truncate the value for strlen users (a value could hide a tail after it);
+       B write the NUL and count it in outLen.
+    D3 Encoding (PrintCString / PrintString).
+       A (recommended) copy well-formed UTF-8 as is (RFC 8259 8.1); keep the short escapes and
+         \u00XX for the other controls (below 0x20) and DEL; input that is not well-formed
+         UTF-8 makes the call return false, so the output is always valid JSON text and
+         decodes back to the input.
+       B write non-ASCII as \uXXXX (surrogate pairs above U+FFFF): ASCII-only output, up to
+         3 times larger; ill-formed input refused as in A.
+       C leave the encoder as it is (bytes as \u00XX): it would then not round-trip with the
+         new decoder.
+    D4 ssfawsprov's ASCII-only template parameters.
+       A (recommended) keep the rule and only reword the ssfawsprov.md reason (the encoder is
+         now correct; AWS template parameters are ASCII in practice; lifting the rule is its
+         own change with its own tests).
+       B lift it now: UTF-8 parameter values accepted.
+    D5 (added 2026-11-29 at the user's question) a compile-time option
+       SSF_JSON_CONFIG_ASCII_OUTPUT, default 0: 0 writes UTF-8 as is (D3 A); 1 writes every
+       non-ASCII character as \uXXXX (a surrogate pair above U+FFFF), so the output is 7-bit
+       ASCII and still standard JSON. Ill-formed input is refused in both. The decoder is the
+       same in both. A features.sh row builds and tests 1.
+  Approved: D1-D4 option A and D5, TDD, then an audit, 2026-11-29.
+
+  Change (if D1-D4 A)
+    - _codec/ssfjson.c: one decoder for an escape at a position (short escapes, \uXXXX with
+      the pair rule, \u0000 refused) used by SSFJsonGetString and _SSFJsonGObjUnescStr; the
+      encoder copies well-formed UTF-8 sequences whole (SSFUTF8DecodeNext) and refuses the
+      rest. Include ssfutf8.h.
+    - _codec/ssfjson.md: the GetString and PrintString / PrintCString behaviour (UTF-8 in and
+      out, the refusals), the gobj note, ssfutf8 as a dependency; _net/ssfawsprov.md reason.
+    - Build lists: ssfjson users already have ssfutf8 (build-linux, asan, cross-test); check
+      the features.sh rows that drop modules.
+
+  Test (TDD: each new test fails before its fix)
+    - Decode: \u0041, \u00e9, \u07FF, \u0800, \uFFFF, \uD83D\uDE00, \uDBFF\uDFFF and
+      \uD800\uDC00 give their UTF-8 bytes and outLen; upper and lower case hex; mixed with
+      raw and short escapes; exact outSize and one short; a lone high (at the end, before
+      a raw character, before a short escape), a lone low, a reversed pair and \u0000 return
+      false. The same through SSFJsonToGObj (gobj string values and keys).
+    - Encode: e-acute, CJK and an emoji copied as is; every control byte and DEL as before;
+      each ill-formed class (stray continuation, truncated, overlong, surrogate, above
+      U+10FFFF) returns false; round trip PrintString -> GetString for every valid input of
+      the decode list and for all 128 ASCII bytes but NUL.
+    - The old byte-pair tests rewritten to the new meaning; ssfawsprov tests unchanged and
+      passing; the awsprov fuzz harness rebuilt and run briefly on its seeds.
+    - Mutants; tools/coverage _codec; ASan; ARM / XC32 (warnings only) / XC16; features.sh;
+      code size on Cortex-M4 -Os.
+
+  Result (2026-11-29)
+    - ssfjson.c: _SSFJsonUnescape decodes one escape to UTF-8 (short escapes; \uXXXX through
+      SSFUTF8EncodeCP; a high surrogate needs \u and a low one, joined by
+      SSFUTF8FromUTF16Pair; \u0000 refused; a lone low surrogate is refused by EncodeCP),
+      used by SSFJsonGetString and _SSFJsonGObjUnescStr. SSFJsonPrintCString copies a
+      well-formed UTF-8 sequence (SSFUTF8DecodeNext on up to 4 bytes of the C string) or, with
+      SSF_JSON_CONFIG_ASCII_OUTPUT 1, writes \uXXXX / a surrogate pair (_SSFJsonPrintU);
+      ill-formed input returns false. The SSF_JSON_ADD_ESC macro is gone.
+    - _opt/ssfjson_opt.h: SSF_JSON_CONFIG_ASCII_OUTPUT (0 or 1, overridable). features.sh row
+      jsonascii.
+    - Docs: ssfjson.md (UTF-8 strings note, the option, GetString / PrintString returns, gobj
+      note, ssfutf8 dependency; doccheck fails as at HEAD, never set up); ssfawsprov.md (the
+      ASCII parameter reason, the errorMessage sanitizing).
+    - Cost, Cortex-M4 -Os (M0+): ssfjson 6131 B -> 6133 B with option 0 (6555 -> 6631), 6201 B
+      with option 1 (6683), plus ssfutf8's EncodeCP, FromUTF16Pair and DecodeNext (about
+      370 B) in a build that does not link them yet.
+    - Tests (TDD: red at the first decode case, \u0041 gave 00 41; then green): 18 decode
+      vectors (every UTF-8 length, both pairs at the range ends, upper and lower case hex,
+      mixed with raw UTF-8 and short escapes, Gson's \u003d etc.) at exact size and one
+      short; 14 refusals (lone, reversed, unpaired surrogates, a low surrogate's digits after
+      x or \n, \u0000); encoder output in both option values, exact size, 15 ill-formed
+      inputs refused; PrintString -> GetString round trip for every vector and all ASCII
+      bytes; gobj keys and values, a value that just fills the conversion buffer, the
+      refusals, and print -> parse back.
+    - Changed expectations: the old byte-pair tests (\u1141, \u0041, \u00FF, PrintCString of
+      0x80 / 0xFF) and three ssfawsprov errorMessage sanitizing cases: "c\u00e9d\u0000e" now
+      gives "c??d" (two UTF-8 bytes for U+00E9; the message stops at \u0000), "ab\u00e9" in 4
+      bytes gives "ab" (and "ab??" in 5), " ~\u001f\u007f" gives " ~??". The plan said the
+      ssfawsprov tests would stay unchanged; these three follow from D1 and D2.
+    - Mutants: 27, in the option value they affect; 21 killed, 6 equivalent (two length
+      guards the validator makes unreachable, three room checks that only move a failure from
+      one check to the next without writing past the buffer, and the hex case of a control's
+      high byte, always 00). Two first-round survivors led to the "\uD83Dxude00" /
+      "\uD83D\nde00" cases and the buffer-filling gobj case; two showed the explicit lone-low
+      check was redundant with SSFUTF8EncodeCP, so it was removed.
+    - Coverage: ssfjson.c 95.87% of lines; the new lines not run are the two defensive returns
+      (a non-hex digit, an unknown escape letter) that the validator refuses first.
+    - XC32 v6.00, XC16 v2.10, ARM M4 / M0+: 0 warnings, as at HEAD.
+    - Independent review (fresh agent, code only, ASan + UBSan in both option values): no
+      correctness or memory bug. About 20 k cases each way per option value against Python's
+      json module (decode, and encode re-read by json.loads; option 1 output pure ASCII) and an
+      ASan sweep of every buffer size and start offset: no difference but the deliberate
+      refusals (lone surrogates, \u0000). Acted on its findings: the encoder test now tries
+      every buffer size with a canary after it (two overflow mutants of the encoder room
+      checks passed the old test; both are killed now, counted above); ssfawsprov.md says an
+      escaped character is left out whole (raw UTF-8 is copied byte by byte); ssfjson.md says a
+      false GetString may leave a partial, unterminated result (pre-existing).
+    - Behaviour change for callers: PrintString / PrintLabel / SSFJsonGObjPrint now refuse text
+      that is not UTF-8 (Latin-1, binary). In the repo only ssfawsprov calls them, with ASCII.
+    - ./ssf 64/64, ASan + UBSan suite 64/64, features.sh 26/26 rows (jsonascii added) with 0
+      warnings; tools/fuzz awsprov 61 s, 1.41 M inputs, no crash or oracle abort; after the
+      review's test change ./ssf 64/64 and jsonascii again.
+    - Not changed (documented): the parser still accepts raw bytes that are not UTF-8 and raw
+      control bytes in strings.
 
 AWSPROV-G11  (optional, not AWS) ssfmqttc: UTF-8 topics and inbound validation via ssfutf8
   Why    : MQTT 1.5.3: a receiver must close the connection on ill-formed UTF-8 or U+0000;

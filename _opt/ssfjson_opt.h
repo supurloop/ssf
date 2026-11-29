@@ -33,6 +33,15 @@ extern "C" {
 /* Allow generator to print floats. */
 #define SSF_JSON_CONFIG_ENABLE_FLOAT_GEN (1u)
 
+/* Generator string output (AWSPROV-G10): 0 writes UTF-8 text as is; 1 writes every non-ASCII   */
+/* character as \uXXXX (a surrogate pair above U+FFFF), so the output is 7-bit ASCII.          */
+#ifndef SSF_JSON_CONFIG_ASCII_OUTPUT
+#define SSF_JSON_CONFIG_ASCII_OUTPUT (0u)
+#endif
+#if (SSF_JSON_CONFIG_ASCII_OUTPUT != 0u) && (SSF_JSON_CONFIG_ASCII_OUTPUT != 1u)
+#error SSF_JSON_CONFIG_ASCII_OUTPUT must be 0 or 1.
+#endif
+
 /* 1 to enable JSON to/from gobj conversion interface, else 0. */
 #define SSF_JSON_GOBJ_ENABLE (1u)
 

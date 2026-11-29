@@ -3871,46 +3871,49 @@ uint32_t SSFBNModUint32(const SSFBN_t *a, uint32_t d)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns a mod d for d < 2^16 using only 32-bit remainders, two 16-bit steps per limb.         */
+/* One Barrett step: x mod d for x < d * 2^16, m = floor(2^32 / d). Constant time in x.          */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFBNModUint16(const SSFBN_t *a, uint32_t d)
+static inline uint32_t _SSFBNModSmallStep(uint32_t x, uint32_t d, uint32_t m)
 {
+    /* m <= 2^32 / d < m + 1 and x < 2^32, so q is x / d or one less, and r is in [0, 2d) */
+    uint32_t q = (uint32_t)(SSF_CT_MUL32(x, m) >> 32);
+    uint32_t r = x - (q * d);
+
+    /* One masked subtract of d when r >= d, built without a compare (C1) */
+    r -= d & (0u - (1u ^ SSFCryptCTLt(r, d)));
+    return r;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns a mod d for odd d in [3, 65535], constant time in a (run time set by a->len alone).   */
+/* --------------------------------------------------------------------------------------------- */
+/* Not inlined: the one divide (m from the public d) stays here, out of the callers' bodies */
+SSF_NOINLINE
+uint32_t SSFBNModSmallCT(const SSFBN_t *a, uint32_t d)
+{
+    uint32_t m;
     uint32_t r = 0u;
     uint16_t i;
 
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
-    SSF_REQUIRE((d != 0u) && (d <= 0xFFFFu));
+    SSF_REQUIRE((d >= 3u) && (d <= 0xFFFFu) && ((d & 1u) != 0u));
 
+    /* m = floor(2^32 / d), from the public d only (d odd, so 2^32 / d is not an integer and */
+    /* floor((2^32 - 1) / d) is the same value); the secret a never reaches a divide          */
+    m = 0xFFFFFFFFu / d;
+
+    /* Two 16-bit digits per limb, most significant first: r < d keeps (r << 16) | h < d * 2^16 */
     for (i = a->len; i > 0u; i--)
     {
-        r = ((r << 16) | (a->limbs[i - 1u] >> 16)) % d;
-        r = ((r << 16) | (a->limbs[i - 1u] & 0xFFFFu)) % d;
+        r = _SSFBNModSmallStep((r << 16) | (a->limbs[i - 1u] >> 16), d, m);
+        r = _SSFBNModSmallStep((r << 16) | (a->limbs[i - 1u] & 0xFFFFu), d, m);
     }
     return r;
 }
 
-/* Trial division: hosts with a native 64-bit divide keep SSFBNModUint32 (one divide per limb). */
-#if UINTPTR_MAX > 0xFFFFFFFFu
-#define _SSF_BN_TRIAL_MOD(a, d) SSFBNModUint32((a), (d))
-#else
-#define _SSF_BN_TRIAL_MOD(a, d) _SSFBNModUint16((a), (d))
-#endif
-
-#if SSF_CONFIG_BN_UNIT_TEST == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Test-only entry to _SSFBNModUint16, which hosts do not reach through SSFBNGenPrime.            */
-/* --------------------------------------------------------------------------------------------- */
-uint32_t _SSFBNModUint16Test(const SSFBN_t *a, uint32_t d)
-{
-    SSF_REQUIRE(a != NULL);
-
-    return _SSFBNModUint16(a, d);
-}
-#endif /* SSF_CONFIG_BN_UNIT_TEST */
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if no odd prime 3..1613 divides p, else false; variable-time.                    */
+/* Returns true if no odd prime 3..1613 divides p, else false; exits at the first divisor.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFBNTrialDivPass(const SSFBN_t *p)
 {
@@ -3922,9 +3925,11 @@ static bool _SSFBNTrialDivPass(const SSFBN_t *p)
 
     for (i = 0; i < SSF_BN_NUM_SMALL_PRIMES; i++)
     {
-        /* Does the next small prime divide p? */
+        /* Does the next small prime divide p? The remainder is constant time, so an accepted */
+        /* candidate (p or q: it runs all 254) leaks nothing; the early exit is taken only by  */
+        /* rejected candidates, which are discarded (each attempt draws a fresh one)          */
         d += 2u * (uint32_t)_ssfBNSmallPrimeHalfGaps[i];
-        if (_SSF_BN_TRIAL_MOD(p, d) == 0u)
+        if (SSFBNModSmallCT(p, d) == 0u)
         {
             /* Yes, fail */
             return false;

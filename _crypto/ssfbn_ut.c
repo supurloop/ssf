@@ -5728,37 +5728,60 @@ void SSFBNUnitTest(void)
         }
     }
 
-    /* ---- BN-13: 32-bit targets' trial-division remainder, every d < 2^16 ---- */
+    /* ---- CT-C3: SSFBNModSmallCT equals SSFBNModUint32 for odd d in [3, 65535] ---- */
     {
-        static SSFBNLimb_t tdL[SSF_BN_MAX_LIMBS];
-        SSFBN_t td = { tdL, 0u, SSF_BN_MAX_LIMBS };
-        uint32_t x = 0xD1B54A32u;
+        static SSFBNLimb_t scL[SSF_BN_MAX_LIMBS];
+        static const uint16_t lens[] = { 1u, 2u, 8u, 32u, 64u, SSF_BN_MAX_LIMBS };
+        SSFBN_t sc = { scL, 0u, SSF_BN_MAX_LIMBS };
+        uint32_t x = 0x8F1BBCDCu;
         uint32_t d;
+        uint16_t li;
         uint16_t k;
         uint8_t shape;
 
-        for (shape = 0u; shape < 6u; shape++)
+        for (li = 0u; li < (uint16_t)(sizeof(lens) / sizeof(lens[0])); li++)
         {
-            /* zero, one limb, all-ones full width, random of 2 / 33 / full limbs */
-            td.len = (shape == 0u) ? 1u : ((shape == 1u) ? 1u : ((shape == 3u) ? 2u :
-                     ((shape == 4u) ? 33u : SSF_BN_MAX_LIMBS)));
-            if (td.len > SSF_BN_MAX_LIMBS) td.len = SSF_BN_MAX_LIMBS;
-            for (k = 0u; k < td.len; k++)
+            if (lens[li] > SSF_BN_MAX_LIMBS) continue;
+            for (shape = 0u; shape < 3u; shape++)
             {
-                x ^= x << 13; x ^= x >> 17; x ^= x << 5;
-                td.limbs[k] = (shape == 2u) ? 0xFFFFFFFFu : x;
+                /* zero, all ones, random */
+                sc.len = lens[li];
+                for (k = 0u; k < sc.len; k++)
+                {
+                    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                    sc.limbs[k] = (shape == 0u) ? 0u : ((shape == 1u) ? 0xFFFFFFFFu : x);
+                }
+                /* Every odd d up to 1613 (the trial-division primes), then a stride to 2^16 */
+                for (d = 3u; d <= 0xFFFFu; d += ((d < 1613u) ? 2u : 254u))
+                {
+                    SSF_ASSERT(SSFBNModSmallCT(&sc, d) == SSFBNModUint32(&sc, d));
+                }
+                SSF_ASSERT(SSFBNModSmallCT(&sc, 65533u) == SSFBNModUint32(&sc, 65533u));
+                SSF_ASSERT(SSFBNModSmallCT(&sc, 65535u) == SSFBNModUint32(&sc, 65535u));
             }
-            if (shape == 0u) td.limbs[0] = 0u;
-            for (d = 1u; d <= 0xFFFFu; d += ((shape >= 4u) ? 7u : 1u))
-            {
-                SSF_ASSERT(_SSFBNModUint16Test(&td, d) == SSFBNModUint32(&td, d));
-            }
-            SSF_ASSERT(_SSFBNModUint16Test(&td, 0xFFFFu) == SSFBNModUint32(&td, 0xFFFFu));
         }
 
-        /* d must be 1 .. 65535 */
-        SSF_ASSERT_TEST(_SSFBNModUint16Test(&td, 0u));
-        SSF_ASSERT_TEST(_SSFBNModUint16Test(&td, 0x10000u));
+        /* a = d - 1, d, d + 1 and 2d - 1 in one limb: every quotient-estimate edge */
+        for (d = 3u; d <= 1613u; d += 2u)
+        {
+            sc.len = 1u;
+            for (k = 0u; k < 4u; k++)
+            {
+                static const uint32_t off[] = { 0u, 1u, 2u, 0u };
+                sc.limbs[0] = (k == 3u) ? ((2u * d) - 1u) : ((d - 1u) + off[k]);
+                SSF_ASSERT(SSFBNModSmallCT(&sc, d) == (sc.limbs[0] % d));
+            }
+        }
+
+        /* d must be odd and in [3, 65535]; a must be valid */
+        sc.len = 1u;
+        sc.limbs[0] = 12345u;
+        SSF_ASSERT_TEST(SSFBNModSmallCT(&sc, 0u));
+        SSF_ASSERT_TEST(SSFBNModSmallCT(&sc, 1u));
+        SSF_ASSERT_TEST(SSFBNModSmallCT(&sc, 2u));
+        SSF_ASSERT_TEST(SSFBNModSmallCT(&sc, 1614u));
+        SSF_ASSERT_TEST(SSFBNModSmallCT(&sc, 65537u));
+        SSF_ASSERT_TEST(SSFBNModSmallCT(NULL, 3u));
     }
 
     /* ---- BN-15: SSFBNModMulCTOdd equals SSFBNModMulCT / ModMul on odd moduli; odd only ---- */

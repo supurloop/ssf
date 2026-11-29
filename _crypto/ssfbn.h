@@ -298,6 +298,7 @@ void SSFBNZeroize(SSFBN_t *a);
 /* Primality and random                                                                          */
 /* --------------------------------------------------------------------------------------------- */
 uint32_t SSFBNModUint32(const SSFBN_t *a, uint32_t d);
+uint32_t SSFBNModSmallCT(const SSFBN_t *a, uint32_t d);
 void SSFBNRandom(SSFBN_t *a, uint16_t numLimbs, SSFPRNGContext_t *prng);
 bool SSFBNRandomBelow(SSFBN_t *a, const SSFBN_t *bound, SSFPRNGContext_t *prng);
 bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng);
@@ -324,9 +325,6 @@ extern uint32_t _SSFBNModCallCount;
 
 /* Test-only hook fired after each secret local is wiped. */
 extern void (*_SSFBNScrubTestHook)(const void *buf, size_t bufSize);
-
-/* Test-only: the 16-bit-step remainder 32-bit targets' trial division uses (d < 2^16). */
-uint32_t _SSFBNModUint16Test(const SSFBN_t *a, uint32_t d);
 
 /* Test-only: SSFBNGenPrime's trial division; true if no odd prime 3..1613 divides p. */
 bool _SSFBNTrialDivPassTest(const SSFBN_t *p);

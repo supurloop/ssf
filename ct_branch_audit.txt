@@ -3,7 +3,7 @@ SSF CONSTANT-TIME HELPERS: SECRET-DEPENDENT BRANCHES IN COMPILED CODE (ARMv6-M)
 Audit date : 2026-11-27
 Scope      : constant-time select / swap helpers in _crypto, as compiled (not as written).
              Code at commit c0d17b7 (branch mqtt). arm-none-eabi-gcc 15.2, -mthumb -Os.
-Status     : C1 FIXED, C2 FIXED (results below), C3 OPEN (C1 found during RSA-PERF R4 step 0; C2 found by the C1 step 1
+Status     : C1 FIXED, C2 FIXED, C3 FIXED (results below), C4 OPEN (C1 found during RSA-PERF R4 step 0; C2 found by the C1 step 1
              check). Step 1 of the C1 plan is done; see STEP 1 RESULTS.
 
 FINDING
@@ -398,7 +398,7 @@ speed; the ctcheck and static check then cover it the same way.
 
 Decision (user, 2026-11-28): fix C3 too, after C2. Step 1's red checks include a C3 case.
 
-C3. Trial division of secret prime candidates uses a variable-time divide            OPEN
+C3. Trial division of secret prime candidates uses a variable-time divide           FIXED
     SSFBNGenPrime's trial division (SSFBNModUint32 and the 16-bit-step remainder) runs
     "%" / "/" on the secret candidate. On Cortex-M0 / M0+ / M23 (no divide instruction)
     that is libgcc's __aeabi_uidivmod / __aeabi_uldivmod, which loops and branches on the
@@ -550,3 +550,236 @@ division; the cases list adds AES-GCM and RSA keygen's 65537^-1 mod lambda; C3 i
 as the open item on every core. ssfcrypt.md: SSF_CT_MUL32 / SSF_CT_SMUL32 and the helpers.
 ssffe25519.md: the __muldi3 caveat replaced. doccheck: only the pre-existing failing
 blocks (same as HEAD).
+
+C3 IMPLEMENTATION PLAN
+----------------------
+Goal: RSA key generation's trial division runs in time independent of the secret prime
+candidate on every core. Today the remainders use "%" / "/": libgcc's __aeabi_uidivmod /
+__aeabi_uldivmod on Cortex-M0 / M0+ (loops and branches on the operands), and the UDIV
+instruction on M3 / M4 / M23 / M33, whose cycle count depends on the operands.
+
+What leaks and what does not:
+  - The remainders of the ACCEPTED candidates p and q by the 254 odd primes 3..1613 leak
+    through the divide's timing. This is fixed.
+  - _SSFBNTrialDivPass returns at the first small prime that divides the candidate. That
+    exit is taken only by REJECTED candidates, which are discarded (each attempt draws a
+    fresh random candidate), and an accepted candidate always runs all 254 remainders. So
+    the early exit reveals nothing about p or q. It stays, for speed, with a comment saying
+    why.
+  - Out of scope; proposed as C4 (to confirm with the user): Miller-Rabin on the accepted
+    candidate (SSFBNIsProbablePrime) is variable time in the prime. SSFBNTrailingZeros
+    (p - 1) gives away s; each round exits early on x == 1 / n - 1, and the squaring loop
+    breaks when it reaches -1. The exponentiations themselves are constant time. BoringSSL
+    hardened its Miller-Rabin for this reason; OpenSSL's classic one is like ours.
+
+Design: a constant-time remainder by a small public divisor, with no divide.
+  New public API in ssfbn:
+    uint32_t SSFBNModSmallCT(const SSFBN_t *a, uint32_t d);
+    a mod d for odd d in [3, 65535] (SSF_REQUIRE), constant time in a. Run time depends
+    only on a->len.
+  Method: Barrett reduction over 16-bit digits, most significant first. With r < d and h
+  the next 16-bit digit, x = (r << 16) | h < 2^27.
+    m = floor(2^32 / d)               computed once per call from the public d (one
+                                      divide, of public values; on M0 / M0+ a libgcc call,
+                                      harmless since d is public)
+    q = high32(SSF_CT_MUL32(x, m))    is q_true or q_true - 1 (checked for every odd d from
+                                      3 to 1613, including edge digits, by script)
+    r = x - q * d                     in [0, 2d)
+    r -= d & (0 - (1 ^ SSFCryptCTLt(r, d)))   one masked correction, barriered (C1 rule)
+  Per limb: two digits, each 2 multiplies (one 32 x 32 -> 64 through C2's SSF_CT_MUL32), a
+  subtract and the masked correction. No branch, no divide.
+  Use: _SSFBNTrialDivPass calls SSFBNModSmallCT on every target. The 64-bit-host special
+  case (_SSF_BN_TRIAL_MOD -> SSFBNModUint32) and _SSFBNModUint16 / _SSFBNModUint16Test go
+  away. SSFBNModUint32 stays as public API, documented as variable time (public operands
+  only); nothing in the library calls it on secrets any more.
+  Speed: R9(c) measured trial division at 1.8 M instructions per full pass (ARMv7-A and
+  M0+, through __aeabi_uidivmod). Barrett with a native UMULL should be faster on ARMv7-A /
+  M4, and about the same on M0+ (the CT multiply helper against libgcc's divide). Measured
+  in step 4.
+
+Steps (TDD):
+  1. Red:
+     a. ssfbn_ut.c: SSFBNModSmallCT against a direct reference (SSFBNModUint32), for every
+        odd d from 3 to 1613 and the edges d = 3, 65535, 65533 (the largest odd prime below
+        2^16), over a = 0, 1, d - 1, d, all-ones, random, at 1 / 2 / 8 / 32 / 64 limbs; plus
+        SSF_REQUIRE tests (even d, d < 3, d > 65535, NULL). Build fails: the function does
+        not exist.
+     b. ctcheck: the C3 case moves from SSFBNModUint32 to SSFBNModSmallCT (secret a,
+        divisors 3 / 1613 / 65533). Red until the function exists; SSFBNModUint32 stays as
+        a documented variable-time case, excluded from the constant-time set.
+     c. Static check (lmulcheck): no __aeabi_uidivmod / __aeabi_uldivmod / __aeabi_uidiv
+        reachable from _SSFBNTrialDivPass. The only divide allowed is the one computing m
+        from d (allowlisted by function and line).
+  2. Green: SSFBNModSmallCT; _SSFBNTrialDivPass switched; the host special case and
+     _SSFBNModUint16 removed (their tests move to SSFBNModSmallCT). RSA keygen KATs and
+     the SSFBNGenPrime tests must pass unchanged (same seeds give the same primes; the
+     remainders are the same numbers).
+  3. Verify: ctcheck 20 builds all ok (35 cases, 0 FAIL); static check clean; host,
+     qemu-arm (armv7-a) and the M0+ crypto unit tests (gcc / clang) pass; build-arm.sh
+     0 warnings.
+  4. Measure: a trial-division pass (one candidate through all 254 primes) on ARMv7-A and
+     M0+, HEAD (ade22b5) against C3; the keygen cost model update (R9); M0+ / M4 image size.
+  5. Docs: ssfbn.md (SSFBNModSmallCT; SSFBNModUint32 variable time; GenPrime's trial
+     division constant time, with the early exit explained); _crypto/README.md "Constant
+     time" (C3 closed, C4 if opened); this file.
+  6. Only if asked: full suites, commit.
+
+C4. Miller-Rabin is variable time in the accepted prime                              OPEN
+    Opened 2026-11-28 (user), to fix after C3. SSFBNIsProbablePrime, on the candidate that
+    becomes p or q:
+      - SSFBNTrailingZeros(n - 1) and SSFBNShiftRight(d, s) give away s, the power of 2
+        that divides p - 1;
+      - each round exits early when x == 1 or x == n - 1 after the exponentiation;
+      - the squaring loop breaks at the first x == n - 1, so its iteration count depends
+        on the random base and on p;
+      - the base draw retries until a < n - 3 (rejection sampling; a is random, so
+        probably harmless, to confirm).
+    The exponentiations (SSFBNModExpMont) are constant time. To plan after C3: a fixed
+    s-step squaring loop with masked "seen n - 1" tracking (BoringSSL's approach), and a
+    constant-time trailing-zero count.
+
+C3 STEP 1 RESULTS (red, code at ade22b5)
+----------------------------------------
+a. ssfbn_ut.c "CT-C3": SSFBNModSmallCT against SSFBNModUint32 at 1 / 2 / 8 / 32 / 64 / max
+   limbs. Shapes: zero, all ones, random. Divisors: every odd d from 3 to 1613, a stride of
+   254 to 2^16, and 65533 / 65535. Also every odd d up to 1613 with a = d - 1, d, d + 1,
+   2d - 1 (the quotient-estimate edges), and SSF_REQUIRE cases (d = 0, 1, 2, 1614, 65537,
+   NULL). Red: the build fails, SSFBNModSmallCT does not exist.
+b. ctcheck: the C3 case is now SSFBNModSmallCT with secret 32-limb a (zero, all ones, two
+   random) and public d = 3, 1613, 65533. SSFBNModUint32 leaves the constant-time set (it
+   will be documented as variable time). Red: the driver does not build.
+c. divcheck.sh (scratch): divide helper calls and inline UDIV / SDIV in SSFBNGenPrime /
+   _SSFBNTrialDivPass / SSFBNModSmallCT. Builds: M0+ / M23 / M4, gcc and clang, -Os and
+   -O2. Allowed: only the public m = 2^32 / d inside SSFBNModSmallCT. Red:
+   __aeabi_uidivmod in SSFBNGenPrime (M0+, both compilers, both levels), and udiv in
+   SSFBNGenPrime (M23 and M4, both compilers, both levels; 2 to 14 per build).
+
+C3 STEP 2 RESULTS (green)
+-------------------------
+Change:
+  - ssfbn: new public SSFBNModSmallCT(a, d): a mod d for odd d in [3, 65535], constant time
+    in a. Barrett over 16-bit digits: m = floor(2^32 / d) from the public d (the only
+    divide; SSF_NOINLINE keeps it in this function), q = high32(SSF_CT_MUL32(x, m)) (q_true or
+    one less), r = x - q * d in [0, 2d), one masked subtract built with SSFCryptCTLt.
+  - _SSFBNTrialDivPass calls it on every target. The comment records why its early exit
+    is safe: only rejected, discarded candidates take it.
+  - Removed: _SSFBNModUint16, _SSFBNModUint16Test, the _SSF_BN_TRIAL_MOD host special case,
+    and the BN-13 test (its coverage, every d below 2^16 on several shapes, is in CT-C3:
+    every odd d to 1613, a stride to 2^16, 65533 / 65535, the quotient edges).
+  - SSFBNModUint32 is unchanged (public API, variable time; no secret caller left).
+Results:
+  - Host suite 64 / 64; ssfrsa keygen KATs unchanged (same primes for the same seeds).
+  - ctcheck: 37 cases x 20 builds, 740 ok, 0 FAIL, 0 C2-only. Every constant-time case
+    passes on every core, compiler and level.
+  - divcheck: no divide on the candidate in SSFBNGenPrime / _SSFBNTrialDivPass. Exactly
+    one public divide per build in SSFBNModSmallCT (__aeabi_uidiv on M0+, one udiv on M23 /
+    M4).
+  - lmulcheck: SSFBNGenPrime no longer calls __aeabi_uidivmod. Left: SSFBNModUint32
+    (public, variable time) and _SSFBNModInvCTCore's public batch-count divide.
+
+C3 STEP 3 RESULTS (verify)
+--------------------------
+  - M0+ crypto unit tests (qemu -cpu cortex-m0, semihosted): 10 / 10 with gcc -Os and with
+    clang -Os, including ssfbn's CT-C3 tests and RSA keygen.
+  - build-arm.sh: 0 warnings (the usual 3 POSIX-only files fail).
+  - Host suite 64 / 64. qemu-arm (armv7-a) full suite 64 / 64 (an earlier run under heavy
+    parallel load failed only ssfsm's wall-clock timing check; it passed when rerun idle).
+
+C3 STEP 4 RESULTS (measure)
+---------------------------
+One full trial-division pass: _SSFBNTrialDivPassTest on a fixed 1024-bit value (the RFC 2409
+group 2 prime) with no factor up to 1613, so all 254 remainders run. Instruction counts
+under qemu, start-up subtracted, before = ade22b5 (C2), after = C3; both return "pass".
+  Build           Before      After       Delta
+  gcc   M0+     1,740,067     999,511    -42.6%
+  clang M0+     1,732,704     773,708    -55.4%
+  gcc   M4        103,901     332,755   +220.3%
+  clang M4        103,145     260,371   +152.4%
+On M4 the old code used the UDIV instruction: 16,256 per pass (254 x 32 limbs x 2 digits).
+That is few instructions but 2-12 cycles each, depending on the operands, which is the
+leak. Cycle estimate for a full pass: before about 120 K-283 K cycles (87.6 K other
+instructions plus 16,256 UDIV), after about 333 K (single-cycle UMULL / MUL). So about
+1.2-2.8x more on M4.
+Effect on RSA-2048 keygen: only candidates that survive trial division (about 190 per keygen
+in the R9 run) pay a full pass; rejected ones exit after a few primes. About 190 x 230 K, or
+roughly 44 M instructions, against about 7 G per keygen: under 1% on M4. M0+ (and ARMv7-A
+without UDIV) get faster.
+Code: client image M0+ 113,347 -> 113,351 (+4), M4 103,871 -> 103,855 (-16); identical with
+LTO (the client image has no RSA keygen). ssfbn.o +94 B (M0+), +88 B (M4).
+
+C3 STEP 5 (docs): DEFERRED (user, 2026-11-28). To do later: ssfbn.md (SSFBNModSmallCT
+reference; SSFBNModUint32 marked variable time; SSFBNGenPrime's trial division constant
+time, with the early exit explained), and _crypto/README.md "Constant time" (the trial-
+division bullet becomes closed).
+
+C4 IMPLEMENTATION PLAN
+----------------------
+Goal: on a candidate that is prime (the path p and q take), SSFBNIsProbablePrime runs a
+sequence of operations that does not depend on the candidate's value beyond its public bit
+length and limb count. Composite candidates may still exit early: they are rejected and
+discarded, as C3 records for trial division.
+
+Leaks on the prime path today (ssfbn.c SSFBNIsProbablePrime, SSFBNTrailingZeros,
+SSFBNShiftRight):
+  1. s = SSFBNTrailingZeros(n - 1): a scan that breaks at the first nonzero limb, then a
+     bit loop. Variable time, and s is then used as a loop count.
+  2. SSFBNShiftRight(&d, s): a shift by the secret amount s.
+  3. Per round, "if (x == 1 || x == n - 1) continue" skips the squarings.
+  4. The squaring loop runs up to s - 1 times and breaks at the first x == n - 1. The
+     break point depends on the random base and on p.
+  5. Each squaring converts out of Montgomery form before comparing (more work, not a leak
+     by itself).
+Not leaks (checked in code): the base draw masks a to bitLen(n) - 1 bits. SSFBNGenPrime
+sets the two top bits of n, so a < n - 3 always and the rejection loop never repeats.
+SSFBNBitLen(n) and SSFBNMontInit's doubling count depend only on the public bit length.
+The exponentiation is constant time (ModExpMont, with C1's select).
+
+Design:
+  a. SSFBNTrailingZerosCT (internal static, or public if useful): one pass over every limb.
+     A barriered "found" mask accumulates the limb index of the lowest set bit, and the bit
+     position within a limb comes from a branch-free count (5 masked halving steps), so the
+     loop has no exit and no branch on a.
+  b. A constant-time right shift by a secret s < 32 * len: for each bit b of s, a masked
+     select between x and x >> 2^b (log2(32 * len) passes, about 11 at 1024 bits). No
+     data-dependent addressing: each pass reads every limb.
+  c. The round: x = a^d (CT). Then a fixed number of squarings, S_MAX, in Montgomery form,
+     comparing against precomputed Mont(1) and Mont(n - 1) with SSFBNCmp (already CT).
+     Masks track "x was +-1 at the start", "reached n - 1 at step j < s" and "reached 1
+     before n - 1", with step j counted against the secret s by SSFCryptCTLt. Only the
+     round's final verdict (prime-so-far or composite) is branched on, and a composite
+     exits.
+  d. The squaring bound. s can be up to bitLen - 1 in principle; random primes have
+     s <= k with probability 1 - 2^-k. Options (the user to choose):
+       (i)  S_MAX = 64 (public). Candidates with s > 64 (about a 2^-64 fraction) take an
+            exact, variable-time fallback loop, so results stay correct for every input
+            to this public API. Cost on the accepted primes: up to 64 squarings a round,
+            against about 1,000 for the exponentiation (+6% of those rounds).
+            Keygen-level estimate +0.3% (the accepted primes' rounds are about 5% of
+            keygen's Miller-Rabin work; composites still exit after round 1).
+       (ii) S_MAX = bitLen - 1: fully constant time for every n, but +100% on the
+            accepted primes' rounds (about +5% keygen).
+       (iii) BoringSSL-like: leak s (count it, then run exactly s - 1 squarings with no
+            early exit, masked tracking). Cheapest; s reveals about 2 bits of p - 1 on
+            average.
+     Recommendation: (i). DECIDED (user, 2026-11-28): (i), S_MAX = 64 with the exact
+     variable-time fallback for s > 64.
+  e. The composite early exits (an even candidate, n <= 3, a witness proving compositeness)
+     stay, with comments; the public small-value cases are unchanged.
+
+Steps (TDD):
+  1. Red:
+     a. ctcheck: SSFBNIsProbablePrime on 256-bit primes with different s (1, 2, 3, 5, 9)
+        and the same PRNG seed, so the "-1" step also differs. Every variant is prime and
+        must trace identically. Red today: the loop counts differ.
+     b. Unit tests: SSFBNTrailingZerosCT and the CT shift against the existing functions
+        (all bit positions, lengths 1 / 2 / 8 / 32 / max, zero excluded per the
+        contract). Miller-Rabin results unchanged on the existing corpus (small primes and
+        composites, Carmichael numbers, strong pseudoprimes to base 2, RSA-size primes),
+        plus primes with s = 33, 40 and 70 (the fallback, under option (i)).
+  2. Green: a, b, c, d(choice), e; existing ssfbn / ssfrsa tests and keygen KATs unchanged
+     (same seeds, same primes: the verdicts do not change).
+  3. Verify: ctcheck 20 builds all ok (with the new case), the M0+ unit tests (gcc /
+     clang), host and qemu-arm suites, build-arm.sh.
+  4. Measure: one SSFBNIsProbablePrime on an RSA-2048 prime (5 rounds) on ARMv7-A and M0+,
+     before / after; the keygen estimate; image size.
+  5. Docs: deferred with C3's, unless asked.

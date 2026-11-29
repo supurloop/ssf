@@ -1065,7 +1065,7 @@ R9. Key generation                                              (a) DONE; (b)-(d
         primes. Only the accepted primes pay all the rounds, so lowering it saves about 1%.
         Leave it.
 
-R10. Smaller items       ConvertOut DONE (variant C); rest OPEN
+R10. Smaller items       ConvertOut, raw add / sub DONE; rest OPEN
     - SSFBNMontConvertOut via a dedicated reduction (REDC only) instead of MontMul by 1:
       about -2.5% of verify, ~+100 B.
     - MontSquare: fuse the doubling pass and the diagonal pass: about -1% of RSA.
@@ -1429,3 +1429,83 @@ C: MontMul 584 + 24, ConvertOut 576 + 24. Both cut ConvertOut's peak by about 52
 Decision (user, 2026-11-29): variant C (replaces the plan's B). Docs deferred with C3 / C4
 / R9(a): ssfbn.md's SSFBNMontConvertOut text ("multiplies by 1") becomes a Montgomery
 reduction.
+
+R10 MEASUREMENT: _SSFBNRawAdd / _SSFBNRawSub (2026-11-29, code at 9749fdd)
+-------------------------------------------------------------------------
+Share today (instructions, every unit test off, -Os; innermost function via addr2line -i,
+so inlined copies count):
+  Build        RSA sign  RSA verify  P-256 pub+sign  P-256 verify  P-384 pub+sign  P-384 verify
+  gcc   M0+    1.2%      2.9%        26.2%           30.3%         21.3%           24.0%
+  clang M0+    0.8%      1.8%        18.6%           22.2%         14.4%           16.6%
+  gcc   M4     3.8%      9.2%        28.8%           35.8%         25.3%           30.4%
+  clang M4     3.2%      7.8%        31.0%           38.8%         28.3%           34.5%
+So this is an ECC item first (every field add / subtract and the NIST reductions), not RSA.
+Current loops: gcc M4 11 instructions per limb (uint16_t counter uxth, 64-bit carry);
+gcc M0+ 24 (the 64-bit carry spilled to the stack); clang M0+ 12; plus 4 SSF_REQUIREs per
+call (most ECC calls are 8 or 12 limbs).
+Prototypes (outputs identical everywhere), change against today:
+  Build      Variant                    ssfbn.o  RSA s / v      P-256 ps / v    P-384 ps / v
+  gcc   M0+  V1 32-bit carry, u32 count   -3 B   +0.0 / +0.0    -0.1 / -0.2     -0.2 / -0.2
+             V2 V1 without REQUIREs     -101 B   +0.2 / +0.4    +2.6 / +3.0     +2.5 / +2.8
+             V3 pure 32-bit, bit carry   -95 B   -0.6 / -1.3   -11.7 / -13.6    -9.6 / -10.9
+  clang M0+  V1                           -7 B   -0.0 / -0.1    -0.9 / -1.0     -0.8 / -0.9
+             V2                         +779 B   -0.1 / -0.1    -0.5 / -0.8     +0.2 / +0.2
+             V3                          +65 B   +0.1 / +0.4    +3.1 / +3.7     +2.7 / +3.2
+  gcc   M4   V1                           -7 B   -0.3 / -0.8    -2.3 / -2.8     -2.1 / -2.5
+             V2                         -195 B   -0.0 / -0.0    -1.2 / -1.5     -0.6 / -0.7
+             V3                           +1 B   +0.4 / +1.1    +3.2 / +3.9     +3.1 / +3.7
+  clang M4   V1                           -7 B   -0.1 / -0.3    -1.4 / -1.8     -1.5 / -1.9
+             V2                         +993 B   -0.2 / -0.5    -3.2 / -4.1     -1.8 / -2.2
+             V3                           +9 B   +0.9 / +2.0    +6.5 / +8.1     +6.1 / +7.4
+  (%, s = sign, v = verify, ps = public key + sign)
+  V1: s = a + b + c as one 64-bit sum, carry its top word (adds / adcs, no compare).
+  V3: s = a + b + c in 32 bits, carry = top bit of (a & b) | ((a | b) & ~s); borrow =
+      top bit of (~a & b) | (~(a ^ b) & d). gcc M0+ loop: 13 instructions, no spill.
+  V4 (rejected): 32-bit carries from compares (s < x): clang M0+ compiles them to
+      data-dependent branches (bcc / bcs) - not constant time.
+  V2 (rejected): dropping the REQUIREs lets clang inline the loops everywhere (+0.8 to
+      +1 KB) and makes gcc M0+ slower.
+No one C form is best everywhere: V1 on three builds, V3 on gcc M0+ (where it is large).
+Not yet run: ctcheck on V1 / V3, and Cortex-M23 / M3 / M33.
+Decision (user, 2026-11-29): option 1, V1 everywhere (no compiler-specific path).
+
+R10 RAW ADD / SUB IMPLEMENTATION PLAN (V1)
+------------------------------------------
+Change (ssfbn.c, _SSFBNRawAdd and _SSFBNRawSub only): 32-bit carry / borrow and a 32-bit
+loop counter; each limb is one 64-bit sum or difference, s = a[i] + b[i] + c (or
+d = a[i] - b[i] - borrow), the carry its top word (the borrow its bit 63). No compare, so
+no branch on values; the SSF_REQUIREs stay. Interfaces and results unchanged.
+Steps:
+  1. Characterization tests (a pure speed refactor has no failing behaviour to show; the
+     red criterion is the measurement): ssfbn_ut.c, through SSFBNAdd / SSFBNSub (they
+     call the raw loops), at 1, 2, 3, 8, 12, 32 and max limbs: carry chains through all
+     ones (all ones + 1, all ones + all ones), borrow chains (0 - 1, 0 - all ones),
+     a - a = 0, x + 0, random values against the 64-bit reference computed limb by limb
+     in the test, and the returned carry / borrow. Run on the current code first: pass.
+  2. Change; ssfbn / ssfec / ssfecdsa / ssfrsa tests pass.
+  3. Verify: ctcheck 20 builds (SSFBNAdd / Sub, ModAdd / Sub, the NIST reductions and
+     ECDSA / ECDH are covered), M0+ unit tests (gcc / clang), host and qemu-arm suites,
+     build-arm.sh.
+  4. Measure (unit tests off, -Os, M0+ / M4, gcc / clang): RSA-2048 sign / verify, P-256
+     and P-384 sign / verify, ssfbn.o size; expected about V1's prototype numbers.
+  5. Docs: nothing user-visible changes; no doc update needed beyond the audit.
+
+R10 RAW ADD / SUB RESULTS (V1)
+------------------------------
+Step 1: ssfbn_ut.c "R10" add / sub block (carry chains through all ones, borrow chains,
+a - a, x + 0, random, against a limb-by-limb 64-bit reference, carry / borrow out, at 1,
+2, 3, 8, 12, 32 and max limbs) passes on the old code (9749fdd).
+Step 2: _SSFBNRawAdd / _SSFBNRawSub with a 32-bit carry / borrow and counter (the V1
+prototype, comments added). Host build 0 warnings; ssfbn, ssfrsa, ssfec, ssfecdsa pass.
+Step 3: ctcheck 39 cases x 20 builds, 780 ok, 0 FAIL.
+Step 4 (unit tests off, -Os, outputs identical to 9749fdd), change in instructions:
+  Build        ssfbn.o  RSA sign  RSA verify  P-256 ps  P-256 v  P-384 ps  P-384 v
+  gcc   M0+     -28 B   +0.0%     +0.0%       -0.1%     -0.2%    -0.2%     -0.2%
+  clang M0+      -8 B   -0.0%     -0.1%       -0.9%     -1.0%    -0.8%     -0.9%
+  gcc   M4       +0 B   -0.3%     -0.8%       -2.3%     -2.8%    -2.1%     -2.5%
+  clang M4       +0 B   -0.1%     -0.3%       -1.4%     -1.8%    -1.5%     -1.9%
+  (ps = public key + sign, v = verify.) gcc M0+ still spills the 64-bit sum (24
+  instructions per limb); V3 would fix that build (-10 to -14% ECC) but was declined in
+  favour of one portable form.
+Step 3 (suites): host 64 / 64; qemu-arm (armv7-a) 64 / 64; M0+ unit tests 10 / 10 gcc and
+clang; build-arm.sh 0 warnings; armhf build 0 warnings.

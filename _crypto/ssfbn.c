@@ -165,21 +165,22 @@ static const uint8_t _ssfBNSmallPrimeHalfGaps[] = {
 static SSFBNLimb_t _SSFBNRawAdd(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFBNLimb_t *b,
                                 uint16_t n)
 {
-    SSFBNDLimb_t carry = 0;
-    uint16_t i;
+    SSFBNLimb_t carry = 0u;
+    uint32_t i; /* 32-bit counter: a uint16_t costs a zero-extend per limb */
 
     SSF_REQUIRE(r != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(n >= 1u);
 
-    for (i = 0; i < n; i++)
+    /* One 64-bit sum per limb, the carry its top word: add / add-with-carry, no compare */
+    for (i = 0u; i < (uint32_t)n; i++)
     {
-        carry += ((SSFBNDLimb_t)a[i] + (SSFBNDLimb_t)b[i]);
-        r[i] = (SSFBNLimb_t)carry;
-        carry >>= SSF_BN_LIMB_BITS;
+        SSFBNDLimb_t s = ((SSFBNDLimb_t)a[i] + (SSFBNDLimb_t)b[i]) + (SSFBNDLimb_t)carry;
+        r[i] = (SSFBNLimb_t)s;
+        carry = (SSFBNLimb_t)(s >> SSF_BN_LIMB_BITS);
     }
-    return (SSFBNLimb_t)carry;
+    return carry;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -188,21 +189,22 @@ static SSFBNLimb_t _SSFBNRawAdd(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFB
 static SSFBNLimb_t _SSFBNRawSub(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFBNLimb_t *b,
                                 uint16_t n)
 {
-    SSFBNDLimb_t borrow = 0;
-    uint16_t i;
+    SSFBNLimb_t borrow = 0u;
+    uint32_t i; /* 32-bit counter: a uint16_t costs a zero-extend per limb */
 
     SSF_REQUIRE(r != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(n >= 1u);
 
-    for (i = 0; i < n; i++)
+    /* One 64-bit difference per limb, the borrow its sign bit: no compare */
+    for (i = 0u; i < (uint32_t)n; i++)
     {
-        SSFBNDLimb_t diff = (((SSFBNDLimb_t)a[i] - (SSFBNDLimb_t)b[i]) - borrow);
-        r[i] = (SSFBNLimb_t)diff;
-        borrow = ((diff >> 63) & 1u);
+        SSFBNDLimb_t d = ((SSFBNDLimb_t)a[i] - (SSFBNDLimb_t)b[i]) - (SSFBNDLimb_t)borrow;
+        r[i] = (SSFBNLimb_t)d;
+        borrow = (SSFBNLimb_t)(d >> 63);
     }
-    return (SSFBNLimb_t)borrow;
+    return borrow;
 }
 
 /* --------------------------------------------------------------------------------------------- */

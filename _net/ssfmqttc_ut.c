@@ -777,15 +777,17 @@ static void _SSFMQTTCUTConstruction(void)
         bad = opts; bad.reconnectMinWait = 0;             SSF_ASSERT_TEST(SSFMQTTCStart(&bad));
         bad = opts; bad.reconnectMaxWait = opts.reconnectMinWait - 1;
                                                           SSF_ASSERT_TEST(SSFMQTTCStart(&bad));
-        /* Strings are printable ASCII; filters need valid wildcard placement */
+        /* Strings are UTF-8 without controls or noncharacters; filters need valid wildcards */
         bad = opts; bad.clientId = "dev\x01";             SSF_ASSERT_TEST(SSFMQTTCStart(&bad));
-        bad = opts; bad.clientId = "d\xc3\xa9v";          SSF_ASSERT_TEST(SSFMQTTCStart(&bad));
+        bad = opts; bad.clientId = "d\xc3";               SSF_ASSERT_TEST(SSFMQTTCStart(&bad));
+        bad = opts; bad.usernameOpt = "u\xc2\x9f";        SSF_ASSERT_TEST(SSFMQTTCStart(&bad));
         bad = opts; bad.usernameOpt = "u\x7f";            SSF_ASSERT_TEST(SSFMQTTCStart(&bad));
         {
             static const SSFMQTTCSub_t badSubs[][1] =
             {
                 { { "a/#/b", SSF_MQTTC_QOS_0 } }, { { "a+", SSF_MQTTC_QOS_0 } },
                 { { "#/", SSF_MQTTC_QOS_0 } }, { { "a\tb", SSF_MQTTC_QOS_0 } },
+                { { "\xc3/#", SSF_MQTTC_QOS_0 } }, { { "\xef\xbf\xbf", SSF_MQTTC_QOS_0 } },
             };
             static const SSFMQTTCWill_t badWill = { "w\x1f", NULL, 0, SSF_MQTTC_QOS_0, false };
             volatile uint32_t i;                          /* Survives SSF_ASSERT_TEST's longjmp */
@@ -929,9 +931,9 @@ static void _SSFMQTTCUTScenarioTxPublish(void)
     SSF_ASSERT(SSFMQTTCTxPublish("", (const uint8_t *)"hi", 2, SSF_MQTTC_QOS_0, false, NULL,
                                  NULL) == false);
     {
-        /* A wildcard, or a character outside printable ASCII, would make the broker disconnect */
+        /* A wildcard, ill-formed UTF-8 or a control would make the broker disconnect */
         static const char *badTopics[] =
-        { "a/+", "#", "a/b#", "+", "a\tb", "caf\xc3\xa9", "\x7f" };
+        { "a/+", "#", "a/b#", "+", "a\tb", "caf\xc3", "\x7f", "\xc2\x9f", "\xed\xa0\x80" };
         uint32_t i;
 
         for (i = 0; i < (sizeof(badTopics) / sizeof(badTopics[0])); i++)
@@ -1691,6 +1693,272 @@ static size_t _SSFMQTTCUTBuildPublish(uint8_t *buf, size_t size, uint8_t b0, siz
 
 static const uint8_t _utPktRxSmall0[] = { 0x30, 0x03, 0x00, 0x01, 'u' };    /* QoS 0, topic "u" */
 static const uint8_t _utPktRxSmall1[] = { 0x32, 0x05, 0x00, 0x01, 'v', 0x00, 0x07 }; /* QoS 1, 7 */
+
+/* --------------------------------------------------------------------------------------------- */
+/* AWSPROV-G11: returns true if the captured tx bytes contain needle.                            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFMQTTCUTTxHas(const uint8_t *needle, size_t needleLen)
+{
+    size_t i;
+
+    SSF_REQUIRE(needle != NULL);
+
+    for (i = 0; (i + needleLen) <= _utMock.txLen; i++)
+    {
+        if (memcmp(&_utMock.tx[i], needle, needleLen) == 0) return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* AWSPROV-G11: UTF-8 strings out; inbound topics checked on the decoded and streamed paths.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioUtf8(void)
+{
+    static const SSFMQTTCUTEventRec_t protocol[] =
+    { { SSF_MQTTC_EVENT_DISCONNECTED, SSF_MQTTC_REASON_PROTOCOL } };
+    static const SSFMQTTCUTEventRec_t dropped[] =
+    { { SSF_MQTTC_EVENT_RX_PUBLISH_DROPPED, SSF_MQTTC_REASON_RX_PUBLISH_TOO_LARGE } };
+    static const uint8_t ackBig[] = { 0x40, 0x02, 0x12, 0x34, 0x40, 0x02, 0x00, 0x07 };
+    static const char *seqs[] = { "\xc3\xa9", "\xe4\xb8\xad", "\xf0\x9f\x98\x80" };
+    /* Read sizes 1 to 3 split every sequence somewhere; 127 to 129 put a read boundary near */
+    /* the rx block edge; offsets put the sequence across those boundaries and at the end    */
+    static const size_t chunks[] = { 0, 1, 2, 3, 128, 129 };
+    static const size_t offs[] = { 0, 1, 2, 125, 126, 127, 128, 196 };
+    uint8_t pkt[512];
+    size_t len;
+    size_t hdrLen;
+    size_t si;
+    size_t ci;
+    size_t oi;
+    uint32_t i;
+    SSFMQTTCOpts_t opts;
+
+    /* ---- Outbound: UTF-8 client id, user name, will topic and filter go out as given ---- */
+    {
+        static const SSFMQTTCSub_t sub[1] = { { "\xe4\xb8\xad/+", SSF_MQTTC_QOS_1 } };
+        static const SSFMQTTCWill_t will = { "w/\xc3\xa9", NULL, 0, SSF_MQTTC_QOS_0, false };
+
+        _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+        _SSFMQTTCUTOptsInit(&opts);
+        opts.clientId = "d\xc3\xa9v";
+        opts.usernameOpt = "\xf0\x9f\x98\x80";
+        opts.subsOpt = sub;
+        opts.willOpt = &will;
+        SSFMQTTCStart(&opts);
+        _SSFMQTTCUTPump();
+        SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTING);
+        SSF_ASSERT(_SSFMQTTCUTTxHas((const uint8_t *)"\x00\x04" "d\xc3\xa9v", 6));
+        SSF_ASSERT(_SSFMQTTCUTTxHas((const uint8_t *)"\x00\x04" "w/\xc3\xa9", 6));
+        SSF_ASSERT(_SSFMQTTCUTTxHas((const uint8_t *)"\x00\x04\xf0\x9f\x98\x80", 6));
+        _utMock.txLen = 0;
+        _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktConnAckOk));
+        _SSFMQTTCUTPump();
+        SSF_ASSERT(_SSFMQTTCUTTxHas((const uint8_t *)"\x00\x05\xe4\xb8\xad/+\x01", 8));
+        _SSFMQTTCUTEnd();
+    }
+
+    /* ---- Outbound: TxPublish takes a UTF-8 topic; inbound: a UTF-8 topic is delivered ---- */
+    {
+        static const uint8_t rx[] = { 0x30, 0x08, 0x00, 0x05, 'c', 'a', 'f', 0xC3, 0xA9, 'p' };
+
+        _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+        _SSFMQTTCUTOptsInit(&opts);
+        _SSFMQTTCUTGoReady(&opts);
+        SSF_ASSERT(SSFMQTTCTxPublish("caf\xc3\xa9/\xf0\x9f\x98\x80", (const uint8_t *)"hi", 2,
+                                     SSF_MQTTC_QOS_0, false, NULL, NULL));
+        _SSFMQTTCUTPump();
+        SSF_ASSERT(_SSFMQTTCUTTxHas((const uint8_t *)"\x00\x0a" "caf\xc3\xa9/\xf0\x9f\x98\x80",
+                                    12));
+        _utMock.txLen = 0;
+        _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(rx));
+        _SSFMQTTCUTPump();
+        SSF_ASSERT(_utRxPublishCount == 1);
+        SSF_ASSERT(strcmp(_utRxTopic, "caf\xc3\xa9") == 0);
+        SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED);
+        _SSFMQTTCUTEnd();
+    }
+
+    /* ---- Inbound, decoded: ill-formed ends the link (1.5.3-1); controls are delivered ---- */
+    {
+        static const char *bad[] = { "\xc3", "a\x80", "\xed\xa0\x80", "\xc0\xaf", "\xf5\x80" };
+        static const char *good[] = { "\x01", "\xc2\x9f", "\xef\xbf\xbf" };
+
+        for (i = 0; i < 8u; i++)
+        {
+            bool isBad = (i < 5u);
+            const char *t = isBad ? bad[i] : good[i - 5u];
+            size_t n = strlen(t);
+
+            _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+            _SSFMQTTCUTOptsInit(&opts);
+            _SSFMQTTCUTGoReady(&opts);
+            pkt[0] = 0x30;
+            pkt[1] = (uint8_t)(2u + n + 1u);
+            pkt[2] = 0;
+            pkt[3] = (uint8_t)n;
+            memcpy(&pkt[4], t, n);
+            pkt[4u + n] = 'p';
+            _SSFMQTTCUTInject(pkt, 5u + n);
+            _SSFMQTTCUTPump();
+            if (isBad)
+            {
+                SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
+                SSF_ASSERT(_utRxPublishCount == 0);
+                _SSFMQTTCUTExpectEvents(protocol, 1);
+            }
+            else
+            {
+                SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED);
+                SSF_ASSERT((_utRxPublishCount == 1) && (strcmp(_utRxTopic, t) == 0));
+            }
+            _utMock.txLen = 0;
+            _SSFMQTTCUTEnd();
+        }
+    }
+
+    /* ---- Inbound, streamed (too big): a character split at any read boundary is fine ---- */
+    for (si = 0; si < (sizeof(seqs) / sizeof(seqs[0])); si++)
+    {
+        for (ci = 0; ci < (sizeof(chunks) / sizeof(chunks[0])); ci++)
+        {
+            for (oi = 0; oi < (sizeof(offs) / sizeof(offs[0])); oi++)
+            {
+                _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+                _SSFMQTTCUTOptsInit(&opts);
+                _SSFMQTTCUTGoReady(&opts);
+                _utMock.recvChunk = chunks[ci];
+                len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x32, 200, 0x1234, 5, 5,
+                                              &hdrLen);
+                memcpy(&pkt[hdrLen + 2u + offs[oi]], seqs[si], strlen(seqs[si]));
+                _SSFMQTTCUTInject(pkt, len);
+                _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktRxSmall1));
+                _SSFMQTTCUTPump();
+                SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED);
+                SSF_ASSERT((_utRxPublishCount == 1) && (strcmp(_utRxTopic, "v") == 0));
+                _SSFMQTTCUTExpectEvents(dropped, 1);
+                _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(ackBig));
+                _SSFMQTTCUTEnd();
+            }
+        }
+    }
+
+    /* ---- Inbound, streamed: the first and last character of each sequence length pass ---- */
+    {
+        static const char *edges[] =
+        { "\x7f", "\xc2\x80", "\xdf\xbf", "\xe0\xa0\x80", "\xef\xbf\xbf", "\xf0\x90\x80\x80",
+          "\xf4\x8f\xbf\xbf" };
+
+        for (si = 0; si < (sizeof(edges) / sizeof(edges[0])); si++)
+        {
+            /* Across the rx block edge, and as the last bytes of the topic */
+            for (oi = 126; oi <= 129u; oi++)
+            {
+                size_t at = (oi == 129u) ? (200u - strlen(edges[si])) : oi;
+
+                _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+                _SSFMQTTCUTOptsInit(&opts);
+                _SSFMQTTCUTGoReady(&opts);
+                _utMock.recvChunk = 1;
+                len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x32, 200, 0x1234, 5, 5,
+                                              &hdrLen);
+                memcpy(&pkt[hdrLen + 2u + at], edges[si], strlen(edges[si]));
+                _SSFMQTTCUTInject(pkt, len);
+                _SSFMQTTCUTPump();
+                SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED);
+                _SSFMQTTCUTExpectEvents(dropped, 1);
+                _utMock.txLen = 0;
+                _SSFMQTTCUTEnd();
+            }
+        }
+    }
+
+    /* ---- Inbound, streamed QoS 0: the topic ends right before a payload byte 0x80, so a ---- */
+    /* ---- check that read one byte past the topic would refuse it                        ---- */
+    for (si = 0; si < (sizeof(seqs) / sizeof(seqs[0])); si++)
+    {
+        for (ci = 0; ci < 3u; ci++)
+        {
+            static const size_t q0Chunks[] = { 0, 1, 129 };
+
+            _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+            _SSFMQTTCUTOptsInit(&opts);
+            _SSFMQTTCUTGoReady(&opts);
+            _utMock.recvChunk = q0Chunks[ci];
+            len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x30, 200, 0, 5, 5, &hdrLen);
+            memcpy(&pkt[hdrLen + 2u + 200u - strlen(seqs[si])], seqs[si], strlen(seqs[si]));
+            pkt[hdrLen + 2u + 200u] = 0x80u;
+            _SSFMQTTCUTInject(pkt, len);
+            _SSFMQTTCUTPump();
+            SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED);
+            _SSFMQTTCUTExpectEvents(dropped, 1);
+            _SSFMQTTCUTExpectTx(NULL, 0);
+            _SSFMQTTCUTEnd();
+        }
+    }
+
+    /* ---- Two oversized PUBLISHes back to back, read a byte at a time, a 4-byte character ---- */
+    /* ---- split across reads in the first: both are dropped and the link stays up         ---- */
+    {
+        static const SSFMQTTCUTEventRec_t twoDrops[] =
+        {
+            { SSF_MQTTC_EVENT_RX_PUBLISH_DROPPED, SSF_MQTTC_REASON_RX_PUBLISH_TOO_LARGE },
+            { SSF_MQTTC_EVENT_RX_PUBLISH_DROPPED, SSF_MQTTC_REASON_RX_PUBLISH_TOO_LARGE },
+        };
+
+        _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+        _SSFMQTTCUTOptsInit(&opts);
+        _SSFMQTTCUTGoReady(&opts);
+        _utMock.recvChunk = 1;
+        len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x30, 200, 0, 5, 5, &hdrLen);
+        memcpy(&pkt[hdrLen + 2u + 127u], "ð", 4u);
+        _SSFMQTTCUTInject(pkt, len);
+        len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x30, 200, 0, 5, 5, &hdrLen);
+        _SSFMQTTCUTInject(pkt, len);
+        _SSFMQTTCUTPump();
+        SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED);
+        _SSFMQTTCUTExpectEvents(twoDrops, 2);
+        _SSFMQTTCUTEnd();
+    }
+
+    /* ---- Inbound, streamed: ill-formed or truncated anywhere ends the link, no drop first ---- */
+    {
+        static const struct { const char *seq; size_t at; } bad[] =
+        {
+            { "\xc3", 0 }, { "\xc3", 127 }, { "\xc3", 128 },     /* lead, then 'x' */
+            { "\xa9", 0 }, { "\xa9", 128 },                      /* stray continuation */
+            { "\xed\xa0\x80", 126 }, { "\xe0\x80\xaf", 127 },    /* surrogate, overlong */
+            { "\xf4\x90\x80\x80", 125 }, { "\xff", 64 },         /* above U+10FFFF */
+            { "\xe4\xb8", 198 }, { "\xc3", 199 }, { "\xf0\x9f\x98", 197 }, /* cut off at the end */
+            { "\xc1\xbf", 127 }, { "\xf5\x80\x80\x80", 127 }, { "\xf8", 199 }, /* bad leads */
+            { "\x00", 199 }, { "\xe0\x9f\xbf", 1 }, { "\xf4\x90\x80", 196 },
+        };
+        static const size_t badChunks[] = { 0, 1, 2, 129 };
+
+        for (ci = 0; ci < (sizeof(badChunks) / sizeof(badChunks[0])); ci++)
+        {
+            for (i = 0; i < (sizeof(bad) / sizeof(bad[0])); i++)
+            {
+                _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+                _SSFMQTTCUTOptsInit(&opts);
+                _SSFMQTTCUTGoReady(&opts);
+                _utMock.recvChunk = badChunks[ci];
+                len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x32, 200, 0x1234, 5, 5,
+                                              &hdrLen);
+                /* An empty string stands for one NUL byte */
+                memcpy(&pkt[hdrLen + 2u + bad[i].at], bad[i].seq,
+                       (bad[i].seq[0] == 0) ? 1u : strlen(bad[i].seq));
+                _SSFMQTTCUTInject(pkt, len);
+                _SSFMQTTCUTPump();
+                SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
+                SSF_ASSERT(_utRxPublishCount == 0);
+                _SSFMQTTCUTExpectEvents(protocol, 1);
+                _utMock.txLen = 0;
+                _SSFMQTTCUTEnd();
+            }
+        }
+    }
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* Tests that a PUBLISH larger than the rx block is dropped and the stream stays in sync.        */
@@ -4629,6 +4897,7 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTScenarioRxTooLarge();
     _SSFMQTTCUTScenarioRxTopicTooLong();
     _SSFMQTTCUTScenarioRxTooLargeMalformed();
+    _SSFMQTTCUTScenarioUtf8();
     _SSFMQTTCUTScenarioRxTooLargeRetained();
     _SSFMQTTCUTScenarioRxPublishQoS2();
     _SSFMQTTCUTScenarioRxTooLargeLinkLoss();

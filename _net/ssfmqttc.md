@@ -23,6 +23,7 @@ the application run in `SSFMQTTCTask()`. Both are driven from one application lo
   ids in `SSFSMEventList_t`, both in [`_opt/ssfsm_opt.h`](../_opt/ssfsm_opt.h)
 - [`_struct/ssfmpool.h`](../_struct/ssfmpool.h), [`_struct/ssfll.h`](../_struct/ssfll.h) — packet pools and queues
 - [`_codec/ssfstr.h`](../_codec/ssfstr.h) — bounded string length checks
+- [`_codec/ssfutf8.h`](../_codec/ssfutf8.md) — UTF-8 validation of strings sent and topics received
 - [`ssfmqttpkt.h`](ssfmqttpkt.h) — packet codec; also defines `SSFMQTTCQoS_t` and `SSFMQTTPktSub_t`
 - [`ssfnet.h`](ssfnet.h) — transport interface; [`ssfnetsock.h`](ssfnetsock.h) is the hosted TCP implementation,
   [`ssftlsc.h`](ssftlsc.h) adds TLS, and [`ssfnetws.h`](ssfnetws.md) carries MQTT over WebSockets
@@ -36,15 +37,19 @@ the application run in `SSFMQTTCTask()`. Both are driven from one application lo
 - **One connection.** The client is a singleton. All calls come from the thread that runs
   `SSFSMTask()` and `SSFMQTTCTask()`.
 - **Clean session only.** Every CONNECT requests a clean session.
-- **Printable ASCII strings.** Topic names, filters, the client id and the user name may hold
-  only printable ASCII (0x20 to 0x7E). This is a limitation of this client, not an MQTT rule:
-  MQTT allows any UTF-8, but the client has no UTF-8 validator, and a broker closes the
-  connection on ill-formed UTF-8 (1.5.3). Restricting to ASCII means it can never send that, nor
-  a control character. Non-ASCII text (for example `café`) is refused. Topic names may not hold
-  the wildcards `+` or `#` (3.3.2.1), and filters must place them correctly (4.7.1). A bad topic
-  makes `TxPublish()` return `false`; a bad Start string asserts. The password is binary and
-  unrestricted. Inbound topics are only checked for NUL and wildcards; their UTF-8 is not
-  validated (see the `topic` field of `SSFMQTTCRxPublish_t`).
+- **UTF-8 strings.** Topic names, filters, the client id and the user name are UTF-8 (1.5.3).
+  What the client sends must be well-formed UTF-8 (RFC 3629, checked with
+  [`ssfutf8`](../_codec/ssfutf8.md)) without U+0000, the controls U+0001 to U+001F and U+007F to
+  U+009F, or a noncharacter (U+FDD0 to U+FDEF, U+xFFFE, U+xFFFF): a broker must close the
+  connection on the first two and may close on the others, so the client never sends any of
+  them. Any other text, `café`, `中文` or an emoji, is accepted; U+FEFF is data, never stripped
+  (1.5.3-3). Topic names may not hold the wildcards `+` or `#` (3.3.2.1), and filters must place
+  them correctly (4.7.1). A bad topic makes `TxPublish()` return `false`; a bad Start string
+  asserts. The password is binary and unrestricted. Every received topic is checked: ill-formed
+  UTF-8, U+0000 or a wildcard ends the connection with `PROTOCOL` (1.5.3-1, -2; wildcards are not
+  checked in an oversized PUBLISH, which is dropped), and the
+  controls and noncharacters, which a receiver may only choose to close on, are delivered as
+  sent (see the `topic` field of `SSFMQTTCRxPublish_t`).
 - **Last Will.** An optional will (`willOpt`) rides on every CONNECT. The broker publishes it
   when the connection ends without DISCONNECT. A connection the client ends because of an error
   is closed without DISCONNECT, so the will fires whatever the cause; only `SSFMQTTCStop()`
@@ -182,7 +187,7 @@ connection failed in, not RECONNECT_WAIT.
 | `SUBSCRIBE_DOWNGRADED` | Reported with READY, not a failure: SUBACK granted a lower QoS than requested for one or more filters, and refused none. |
 | `KEEPALIVE` | No PINGRESP within [`SSF_MQTTC_CONFIG_PINGRESP_TIMEOUT`](#opt-pingresp). |
 | `TX_PUBLISH_TIMEOUT` | A publish did not complete within `txPublishTimeout`. |
-| `PROTOCOL` | Malformed packet, or a packet type not valid at that point: for example a PUBLISH before CONNACK (3.2.0), a PINGRESP other than exactly `D0 00`, or an inbound topic holding `+` or `#` (3.3.2.1). |
+| `PROTOCOL` | Malformed packet, or a packet type not valid at that point: for example a PUBLISH before CONNACK (3.2.0), a PINGRESP other than exactly `D0 00`, an inbound topic holding `+` or `#` (3.3.2.1), or an inbound topic that is ill-formed UTF-8 or holds U+0000 (1.5.3). |
 | `RX_PUBLISH_QOS2` | The broker sent a QoS 2 PUBLISH, which no subscription allows; decided by the fixed header alone. A broker bug: it recurs on every reconnect. |
 | `RX_OVERFLOW` | Inbound packet other than PUBLISH larger than `rxBlockSize`. |
 | `RX_PUBLISH_TIMEOUT` | The application deferred an inbound PUBLISH past [`SSF_MQTTC_CONFIG_RX_PUBLISH_MAX_TICKS`](#opt-maxticks). |
@@ -264,7 +269,7 @@ brokers may deliver matching and retained packets ahead of SUBACK.
 
 | Field | Meaning |
 |-------|---------|
-| `topic`, `topicLen` | NUL terminated, shorter than the topic constant. Valid only during the callback. The bytes are as the broker sent them: never NUL, `+` or `#` (a topic holding one ends the connection with `PROTOCOL`), but not checked for UTF-8, so they may be non-ASCII, non-printable or ill-formed UTF-8. Validate them before treating them as text. |
+| `topic`, `topicLen` | NUL terminated, shorter than the topic constant. Valid only during the callback. The bytes are as the broker sent them, always well-formed UTF-8 without U+0000, `+` or `#` (a topic that is not ends the connection with `PROTOCOL`). They may hold controls (U+0001 to U+001F, U+007F to U+009F) or noncharacters, which MQTT only advises against; check for them before printing a topic or using it as a name. |
 | `payload`, `payloadLen` | Valid only during the callback. `payload` is NULL when the length is 0. |
 | `qos` | 0 or 1. |
 | `retain` | Set by the broker when delivering a retained message. |
@@ -335,17 +340,17 @@ copy the password; the application may zeroize it after STOPPED.
 |-------|------------|
 | `host` | Required. Shorter than `MAX_HOST_SIZE`. |
 | `port` | Non-zero. |
-| `clientId` | Required. At least one character, shorter than `MAX_CLIENT_ID_SIZE`, printable ASCII. Chosen by the application; the client never generates one. Brokers must accept 1 to 23 characters of `0-9`, `a-z` and `A-Z` (3.1.3.1) and may refuse anything else (longer, or other characters) with `CONNACK_CLIENT_ID`, which is retried at the backoff rate. Stay within that set for a client id every broker accepts. |
-| `usernameOpt` | NULL for none. Shorter than `MAX_USERNAME_SIZE`, printable ASCII. |
+| `clientId` | Required. At least one character, shorter than `MAX_CLIENT_ID_SIZE` bytes, UTF-8 as in [UTF-8 strings](#design). Chosen by the application; the client never generates one. Brokers must accept 1 to 23 characters of `0-9`, `a-z` and `A-Z` (3.1.3.1) and may refuse anything else (longer, or other characters) with `CONNACK_CLIENT_ID`, which is retried at the backoff rate. Stay within that set for a client id every broker accepts. |
+| `usernameOpt` | NULL for none. Shorter than `MAX_USERNAME_SIZE` bytes, UTF-8 as in [UTF-8 strings](#design). |
 | `passwordOpt`, `passwordLen` | NULL and 0 for none. Requires `usernameOpt`. `passwordLen` at most `MAX_PASSWORD_LEN`. |
-| `subsOpt`, `subCount` | Array of `SSFMQTTCSub_t` (filter and QoS 0 or 1). NULL and 0 for none. `subCount` at most `MAX_SUBSCRIPTIONS`; each filter shorter than `MAX_TOPIC_SIZE`, printable ASCII, with `#` only as the whole last level and `+` only as a whole level (4.7.1). |
+| `subsOpt`, `subCount` | Array of `SSFMQTTCSub_t` (filter and QoS 0 or 1). NULL and 0 for none. `subCount` at most `MAX_SUBSCRIPTIONS`; each filter shorter than `MAX_TOPIC_SIZE` bytes, UTF-8 as in [UTF-8 strings](#design), with `#` only as the whole last level and `+` only as a whole level (4.7.1). |
 | `keepAliveSec` | Advertised to the broker. Must be at least four times `PINGRESP_TIMEOUT` in seconds. |
 | `connectTimeout` | Ticks, greater than 0. Transport open through CONNACK accepted. |
 | `subscribeTimeout` | Ticks, greater than 0. SUBSCRIBE sent through SUBACK received. |
 | `txPublishTimeout` | Ticks, greater than 0. Publish call through completion. On expiry the connection is dropped with `TX_PUBLISH_TIMEOUT` and every pending publish callback fires `false`. |
 | `reconnectMinWait` | Ticks, greater than 0. First backoff; doubles per consecutive failure. |
 | `reconnectMaxWait` | Ticks, at least `reconnectMinWait`. Backoff cap. |
-| `willOpt` | `SSFMQTTCWill_t` (`topic`, `payloadOpt`, `payloadLen`, `qos`, `retain`), or NULL for none. `topic` is a topic name shorter than `MAX_TOPIC_SIZE`, printable ASCII, with no `+` or `#`; `qos` is 0 or 1; `payloadOpt` may be NULL only with `payloadLen` 0. The whole CONNECT must fit `txBlockSize`. A broker whose ACL does not allow the will topic may refuse every CONNECT (`CONNACK_NOT_AUTHORIZED`) or drop the will silently. The will is sent in every CONNECT, so it is as exposed on the wire as the credentials; use TLS if it matters. |
+| `willOpt` | `SSFMQTTCWill_t` (`topic`, `payloadOpt`, `payloadLen`, `qos`, `retain`), or NULL for none. `topic` is a topic name shorter than `MAX_TOPIC_SIZE` bytes, UTF-8 as in [UTF-8 strings](#design), with no `+` or `#`; `qos` is 0 or 1; `payloadOpt` may be NULL only with `payloadLen` 0. The whole CONNECT must fit `txBlockSize`. A broker whose ACL does not allow the will topic may refuse every CONNECT (`CONNACK_NOT_AUTHORIZED`) or drop the will silently. The will is sent in every CONNECT, so it is as exposed on the wire as the credentials; use TLS if it matters. |
 
 <a id="api-summary"></a>
 
@@ -638,7 +643,7 @@ Asserts if not initialized, `topicStr` is NULL, `payload` is NULL with a non-zer
 not 0 or 1, or a context is given without a callback.
 
 **Returns:** `false` if not READY; if `topicStr` is empty, not shorter than the topic constant,
-holds `+` or `#`, or holds a character outside printable ASCII (sending it would make the
+holds `+` or `#`, or is not UTF-8 as in [UTF-8 strings](#design) (sending it could make the
 broker disconnect); if the encoded packet would not fit a tx block; or if no tx block is free.
 Retry later, except for a bad topic, which never succeeds. `true` if queued.
 
@@ -773,14 +778,15 @@ static void OnEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason)
   packet still gets exactly one PUBACK. Mosquitto, EMQX and HiveMQ match a PUBACK to its message
   by packet id anywhere in the in-flight window (checked in their source), so this is harmless
   with them; AWS IoT Core and Azure IoT Hub do not document either way.
-- **ASCII only.** Topic names, filters, client ids and user names with non-ASCII UTF-8 (accented
-  letters, other scripts, emoji) cannot be sent, although MQTT allows them. Inbound topics are
-  not limited, so a wildcard subscription still receives them.
-- **Inbound UTF-8 is not validated.** MQTT 1.5.3 says a receiver must close the connection on
-  ill-formed UTF-8. The client does not check: it passes inbound topic bytes to the application
-  as received, so a broker that sends bad UTF-8 is not detected. The application must not assume
-  a received topic is valid UTF-8. An oversized PUBLISH, dropped as it arrives, has its topic
-  checked for nothing, since only its fixed header and length fields are read.
+- **No controls or noncharacters out.** The client refuses to send U+0001 to U+001F, U+007F to
+  U+009F and noncharacters, although MQTT only advises against them (1.5.3), so that no broker
+  can close the connection over them. Received topics may hold them.
+- **A bad topic ends the connection.** A received topic with ill-formed UTF-8, U+0000 or a
+  wildcard ends the connection with `PROTOCOL`, as MQTT requires (1.5.3, 3.3.2.1). A retained
+  message with such a topic would be sent again after every reconnect; brokers check topics
+  when they accept a PUBLISH, so it would take a broker bug. An oversized PUBLISH, dropped as it
+  arrives, has its topic checked for UTF-8 and U+0000 as it streams in (a character split across
+  reads included), but not for wildcards.
 - **IPv4 only.** SSF is not designed for an IPv6 stack ([`ssfnet.h`](ssfnet.h)): `host` is a
   DNS name or a dotted IPv4 address, names resolve to IPv4 addresses only, and an IPv6 literal
   fails every attempt with `TRANSPORT_ERROR`. A broker with no IPv4 address cannot be reached.

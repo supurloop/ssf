@@ -159,7 +159,8 @@ bool SSFMQTTPktDecodePubAck(const uint8_t *pkt, size_t pktLen, uint16_t *packetI
 bool SSFMQTTPktDecodePublish(const uint8_t *pkt, size_t pktLen, SSFMQTTPktPublish_t *pubOut);
 bool SSFMQTTPktDecodePingResp(const uint8_t *pkt, size_t pktLen);
 
-/* Outbound string validation: printable ASCII, 1..65535 bytes, wildcards placed per 4.7.1. */
+/* Outbound string validation: UTF-8 without U+0000..U+001F, U+007F..U+009F or noncharacters  */
+/* (1.5.3), 1..65535 bytes, wildcards placed per 4.7.1.                                         */
 bool SSFMQTTPktIsValidTopic(SSFCStrIn_t topicStr, size_t topicSize);
 bool SSFMQTTPktIsValidFilter(SSFCStrIn_t filterStr, size_t filterSize);
 

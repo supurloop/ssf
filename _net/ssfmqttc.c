@@ -42,6 +42,7 @@
 #include "ssfstr.h"
 #include "ssfnet.h"
 #include "ssfmqttpkt.h"
+#include "ssfutf8.h"
 #include "ssfmqttc.h"
 
 /* --------------------------------------------------------------------------------------------- */
@@ -107,7 +108,9 @@ typedef struct
     uint16_t topicLen;
     uint16_t packetId;                /* QoS 1 only */
     SSFMQTTCQoS_t qos;
-    bool isTopicNul;                  /* Topic holds U+0000: malformed (MQTT-1.5.3-2) */
+    uint8_t carry[3];                 /* Start of a UTF-8 sequence split across reads */
+    uint8_t carryLen;
+    bool isTopicBad;                  /* Ill-formed UTF-8 or U+0000 (MQTT-1.5.3-1, -2) */
 } SSFMQTTCRxSkip_t;
 
 #define SSF_MQTTC_TX_DATA(b) (((uint8_t *)(b)) + sizeof(SSFMQTTCTxBlock_t))
@@ -808,6 +811,54 @@ static void _SSFMQTTCRxSkipTakeU16(const uint8_t *p, size_t pLen, size_t at, uin
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns how many bytes to check together from lead: the sequence length for a valid lead.    */
+/* An invalid lead (80..C1, F5..FF) gets a length too, and SSFUTF8IsValid refuses that group.   */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFMQTTCUtf8SeqLen(uint8_t lead)
+{
+    if (lead < 0x80u) return 1;
+    if (lead < 0xE0u) return 2;
+    if (lead < 0xF0u) return 3;
+    return 4;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks the next n topic bytes p of a streamed PUBLISH as UTF-8 without U+0000, carrying a     */
+/* sequence split across reads; sets isTopicBad on the first fault.                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCRxSkipTopicCheck(const uint8_t *p, size_t n)
+{
+    SSFMQTTCRxSkip_t *s = &_mqttc.rxSkip;
+    uint8_t seq[4];
+    size_t need;
+    size_t take;
+    size_t i = 0;
+
+    SSF_REQUIRE(p != NULL);
+
+    while ((i < n) && (s->isTopicBad == false))
+    {
+        /* Complete the sequence carried from the last read, else start a new one */
+        need = _SSFMQTTCUtf8SeqLen((s->carryLen > 0u) ? s->carry[0] : p[i]);
+        SSF_ASSERT(s->carryLen < need);
+        take = need - s->carryLen;
+        /* Does this read end before the sequence does? */
+        if (take > (n - i))
+        {
+            /* Yes, carry what there is to the next read */
+            memcpy(&s->carry[s->carryLen], &p[i], n - i);
+            s->carryLen = (uint8_t)(s->carryLen + (n - i));
+            break;
+        }
+        memcpy(seq, s->carry, s->carryLen);
+        memcpy(&seq[s->carryLen], &p[i], take);
+        if (SSFUTF8IsValid(seq, need, false) == false) s->isTopicBad = true;
+        s->carryLen = 0;
+        i += take;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the skipped PUBLISH was well formed and dropped, else false if link failed.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMQTTCRxSkipFinish(void)
@@ -819,7 +870,7 @@ static bool _SSFMQTTCRxSkipFinish(void)
 
     /* Apply the field checks of SSFMQTTPktDecodePublish(); pos is now the packet length */
     need = s->tlOff + 2u + s->topicLen + ((s->qos == SSF_MQTTC_QOS_1) ? 2u : 0u);
-    if ((s->topicLen == 0) || (need > s->pos) || s->isTopicNul ||
+    if ((s->topicLen == 0) || (need > s->pos) || s->isTopicBad || (s->carryLen != 0) ||
         ((s->qos == SSF_MQTTC_QOS_1) && (s->packetId == 0)))
     { _SSFMQTTCLinkFail(SSF_MQTTC_REASON_PROTOCOL); return false; }
 
@@ -849,7 +900,7 @@ static bool _SSFMQTTCRxSkipConsume(void)
 
         if (lo < s->pos) lo = s->pos;
         if (hi > (s->pos + n)) hi = s->pos + n;
-        if ((lo < hi) && (memchr(&frame[lo - s->pos], 0, hi - lo) != NULL)) s->isTopicNul = true;
+        if (lo < hi) _SSFMQTTCRxSkipTopicCheck(&frame[lo - s->pos], hi - lo);
         if (s->qos == SSF_MQTTC_QOS_1)
         { _SSFMQTTCRxSkipTakeU16(frame, n, s->tlOff + 2u + s->topicLen, &s->packetId); }
     }

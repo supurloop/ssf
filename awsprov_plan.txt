@@ -29,7 +29,8 @@ Status     : G01 done (commit 9041eba, 2026-11-26). G02 done (commit d510ab3, 20
              M10 done (commit 2c2473f, 2026-11-27).
              G14 done (commit 7d1dae7, 2026-11-28).
              G07 done (commit 817cd4b, 2026-11-29).
-             G06 done (2026-11-29).
+             G06 done (commit 7d3d246, 2026-11-29).
+             G11 done (2026-11-29).
              Everything else is plan only.
 
 Layout
@@ -1025,6 +1026,131 @@ AWSPROV-G11  (optional, not AWS) ssfmqttc: UTF-8 topics and inbound validation v
   Change : Validate inbound topics with SSFUTF8IsValid(.., false) (close with PROTOCOL);
            accept non-ASCII UTF-8 in outbound topics, filters, client ids and user names.
   Done   : After G09. Needs approval (ssfmqttc). Not needed for ssfawsprov.
+
+  Found in the code (2026-11-29)
+    - All string rules live in ssfmqttpkt (_net/ssfmqttpkt.c), which ssfmqttc uses:
+        outbound: _SSFMQTTPktIsPrintable (0x20..0x7E) inside SSFMQTTPktIsValidTopic and
+          SSFMQTTPktIsValidFilter (public; TxPublish returns false, Start asserts) and the
+          client id / user name SSF_REQUIREs of SSFMQTTPktEncodeConnect / ConnectLen;
+        inbound: _SSFMQTTPktIsInboundTopicOk (length, no NUL, no '+' or '#') in
+          SSFMQTTPktDecodePublish; ssfmqttc ends the connection with PROTOCOL on a refusal.
+    - The PUBLISH that is too big for an rx block is not decoded: ssfmqttc streams and drops it
+      (_SSFMQTTCRxSkipConsume / Finish) and checks only its topic for NUL, chunk by chunk.
+      Its topic can span several reads, so a UTF-8 sequence can be split across chunks.
+      (ssfmqttc.md says that topic is "checked for nothing"; it is checked for NUL.)
+    - The PUBLISH with a topic too long for MAX_TOPIC_SIZE is decoded first, so it gets the
+      SSFMQTTPktDecodePublish checks.
+    - The only inbound strings in MQTT 3.1.1 client traffic are PUBLISH topic names.
+    - ssfutf8 (G09) has SSFUTF8IsValid(str, len, allowNul), strict RFC 3629 (no overlongs,
+      surrogates, values above U+10FFFF, stray or missing continuation bytes), and
+      SSFUTF8DecodeNext for walking code points. It is in every build list that has
+      ssfmqttpkt (build-linux, build-asan, cross-test).
+    - MQTT 3.1.1 1.5.3: well-formed UTF-8 and no U+0000 are MUSTs, and a receiver MUST close
+      the connection on either (1.5.3-1, -2). U+0001..U+001F, U+007F..U+009F and Unicode
+      noncharacters SHOULD NOT be sent, and a receiver MAY close on them. A BOM (U+FEFF) is
+      data and must not be stripped (1.5.3-3). The client id and user name are UTF-8 strings
+      too; brokers may refuse client id characters (3.1.3.1).
+    - Wildcard and level checks work byte by byte unchanged: '+', '#' and '/' never occur
+      inside a multi-byte UTF-8 sequence.
+
+  Decisions (need approval)
+    D1 Inbound check (topic of every PUBLISH, decoded or streamed).
+       A (recommended) refuse ill-formed UTF-8 and U+0000 (the MUSTs): SSFMQTTPktDecodePublish
+         returns false, and ssfmqttc ends the connection with PROTOCOL as it does for a
+         wildcard; deliver the SHOULD-NOT code points (controls, noncharacters) as they are, so
+         one odd publisher cannot cut every subscriber off. The app may still drop them.
+       B also close on the SHOULD-NOT code points.
+    D2 Outbound rule (topics, filters, client id, user name, will topic).
+       A (recommended) well-formed UTF-8 with none of U+0000, U+0001..U+001F, U+007F..U+009F
+         or a noncharacter (U+FDD0..U+FDEF and U+xFFFE / U+xFFFF), so the client never sends
+         anything a broker may close on. Printable ASCII stays valid; non-ASCII becomes valid.
+       B the MUSTs only (well-formed, no U+0000): control characters become sendable.
+    D3 The streamed (too big) PUBLISH.
+       A (recommended) check its topic too, with a small streaming check in ssfmqttc: carry
+         up to 3 bytes of a sequence split across reads and validate each complete sequence
+         with SSFUTF8IsValid; a split, ill-formed or truncated topic ends the connection with
+         PROTOCOL in _SSFMQTTCRxSkipFinish, as NUL does now.
+       B leave it to NUL only (it is dropped, never delivered) and document that.
+    D4 Reason: A (recommended) reuse PROTOCOL (a malformed packet), with the reasons table
+       updated; B a new SSF_MQTTC_REASON_RX_PUBLISH_BAD_UTF8 (an API addition; a retained
+       message with such a topic would recur on every reconnect either way).
+  Approved: D1-D4 option A, TDD, then an audit, 2026-11-29 (after a code and RAM estimate:
+  about 0.3 KB code and 4 B RAM on Cortex-M4, plus 0.27 KB if ssfutf8 is not linked yet).
+
+  Change (if D1-D4 A)
+    - _net/ssfmqttpkt.c: _SSFMQTTPktIsPrintable -> _SSFMQTTPktIsValidText (outbound, D2: walk
+      with SSFUTF8DecodeNext, refuse the listed code points); _SSFMQTTPktIsInboundTopicOk adds
+      SSFUTF8IsValid(.., false) (D1). Header comments of the validators.
+    - _net/ssfmqttc.c: the skip state gains the carry bytes and an "ill-formed" flag (D3).
+    - _net/ssfmqttc.md: the "Printable ASCII strings", "ASCII only" and "Inbound UTF-8 is not
+      validated" notes, the Start option rows (client id, user name, filters, will topic),
+      the TxPublish refusal text, the rxPublish topic field (now always valid UTF-8, no NUL),
+      the PROTOCOL reason row, the oversized-topic sentence; ssfutf8 as a dependency.
+      _net/README.md if it mentions the limit.
+
+  Test (TDD: each new test fails before its fix)
+    - ssfmqttpkt_ut: outbound accepts e-acute, CJK, emoji (4-byte), U+0080..U+00A0 boundary
+      (U+009F refused, U+00A0 accepted), U+FEFF; refuses each ill-formed class (stray
+      continuation, overlong C0/E0/F0, surrogate ED A0, F4 90, F5..FF, truncated at the end),
+      U+0000, U+0001, U+001F, U+007F, U+009F, U+FDD0, U+FDEF, U+FFFE, U+10FFFF; the same for
+      filters with wildcards around multi-byte levels, client id and user name (REQUIRE).
+      Inbound: each ill-formed class and U+0000 refused; controls and noncharacters accepted
+      (D1); the existing UTF-8 and wildcard cases unchanged.
+    - ssfmqttc_ut: a UTF-8 topic round trip (subscribe filter, TxPublish, delivery); an
+      ill-formed inbound topic ends the link with PROTOCOL; the streamed PUBLISH with a
+      2-, 3- and 4-byte character split at every chunk boundary (accepted) and with an
+      ill-formed or truncated sequence at a boundary (PROTOCOL); thread support 0 and 1.
+    - Mutants on every refusal and the carry logic; tools/coverage; ASan; ARM / XC32
+      (warnings only) / XC16; features.sh mqtt rows (mqttcsmall, mqttcbig, mqttctopic64k,
+      thread0).
+
+  Result (2026-11-29)
+    - ssfmqttpkt.c: _SSFMQTTPktIsPrintable -> _SSFMQTTPktIsValidText (walks code points with
+      SSFUTF8DecodeNext; refuses U+0000..U+001F, U+007F..U+009F, U+FDD0..U+FDEF, U+xFFFE /
+      U+xFFFF), used for topics, filters, client id and user name; _SSFMQTTPktIsInboundTopicOk
+      ends with SSFUTF8IsValid(.., false). ssfmqttpkt.h comment.
+    - ssfmqttc.c: the skip state carries up to 3 bytes of a split sequence; isTopicNul became
+      isTopicBad. _SSFMQTTCRxSkipTopicCheck groups the bytes of each sequence by its lead
+      byte (any lead gets a length; SSFUTF8IsValid refuses a bad group, which also covers
+      U+0000, so the old NUL scan is gone) and _SSFMQTTCRxSkipFinish refuses a bad topic or a
+      sequence still carried at the end. A first version mapped invalid leads to 0; the
+      mutants showed those ranges were redundant with SSFUTF8IsValid, so the function now
+      uses plain boundaries.
+    - ssfmqttc.md: the UTF-8 strings design note, the option rows, the TxPublish refusal, the
+      rxPublish topic field, the PROTOCOL reason, the two Known Trade-offs notes, ssfutf8 as a
+      dependency.
+    - Cost, Cortex-M4 -Os (M0+): ssfmqttpkt 2857 -> 2811 B (3267 -> 3209: one shared check
+      where the ASCII loop was inlined three times), ssfmqttc 7390 -> 7460 B (8130 -> 8244),
+      bss 376 -> 384 B. Net code +24 B (+56 B), plus ssfutf8's 268 B in a build that does not
+      link it yet (ssfawsprov already does, through ssfx509). Estimate was about 0.3 KB.
+    - Tests (TDD: red at ssfmqttpkt.c:400 and ssfmqttc.c:1666 on the UTF-8 strings, and on the
+      streamed ill-formed cases; then green): ssfmqttpkt outbound accept / refuse lists at
+      every class boundary for topics and filters, client id and user name; inbound
+      ill-formed refused, controls and noncharacters delivered. ssfmqttc: UTF-8 client id,
+      user name, will topic and filter on the wire; TxPublish and delivery of a UTF-8 topic;
+      decoded ill-formed -> PROTOCOL; streamed 2/3/4-byte characters at 8 offsets x 6 read
+      sizes, the first and last character of each length across the block edge and at the
+      topic end, and 18 ill-formed / truncated / NUL cases at 4 read sizes -> PROTOCOL with
+      no drop first. The ssfmqttc test takes 54 s (47 s before); it runs in parallel and is not
+      the longest module.
+    - Mutants: 23; 22 killed, 1 equivalent (inbound allowNul true: the NUL loop before it
+      already refuses U+0000). Three survivors of the first set led to the end-of-topic edge
+      cases, five to the simpler lead function.
+    - Independent review (fresh agent, code only): no correctness or security bug. It ran the
+      streaming check, copied verbatim, against SSFUTF8IsValid on 20 M random packets (boundary
+      bytes, read sizes 1 to 5, header, topic and trailing bytes mixed in a read): 0
+      mismatches, carry never above 3. Acted on its low findings: a QoS 0 streamed case whose
+      payload starts with 0x80 (a check reading one byte past the topic is now caught; the
+      mutant is killed), two oversized PUBLISHes back to back with a split character, and the
+      design note no longer says wildcards are checked on the streamed path.
+    - Coverage: ssfmqttpkt.c 99.44% lines, ssfmqttc.c 98.69%; every new line runs; the
+      untaken branches are assertion failures (and two old writer-overflow lines in ssfmqttpkt).
+    - XC32 v6.00, ARM M4 / M0+: 0 warnings. XC16 v2.10: the same 15 messages as HEAD (16-bit
+      size_t and int in the test files), lines shifted.
+    - ./ssf 64/64, ASan + UBSan suite 64/64, features.sh 25/25 with 0 warnings; after the review
+      additions ./ssf 64/64 again and mqttcsmall, mqttcbig, mqttctopic64k, thread0 pass.
+    - Not changed: the streamed PUBLISH is still not checked for wildcards (pre-existing,
+      documented).
 
 AWSPROV-G12  (optional, not AWS) ssfnetws: fail on a Close reason that is not UTF-8
   Why    : RFC 6455 7.1.7; ssfnetws.md "A Close reason is not checked for UTF-8".

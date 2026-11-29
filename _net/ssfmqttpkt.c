@@ -36,6 +36,7 @@
 #include "ssf.h"
 #include "ssfassert.h"
 #include "ssfstr.h"
+#include "ssfutf8.h"
 #include "ssfmqttpkt.h"
 
 /* --------------------------------------------------------------------------------------------- */
@@ -329,18 +330,25 @@ static bool _SSFMQTTPktIsTopicLenOk(size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the first strLen chars of str are all printable ASCII, else false.            */
+/* Returns true if the first strLen bytes of str are well-formed UTF-8 (MQTT 1.5.3) holding none */
+/* of the code points a receiver may close on: U+0000..U+001F, U+007F..U+009F, noncharacters.    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFMQTTPktIsPrintable(SSFCStrIn_t str, size_t strLen)
+static bool _SSFMQTTPktIsValidText(SSFCStrIn_t str, size_t strLen)
 {
-    size_t i;
+    const uint8_t *p = (const uint8_t *)str;
+    uint32_t cp;
+    size_t n;
 
     SSF_REQUIRE(str != NULL);
 
-    for (i = 0; i < strLen; i++)
+    while (strLen > 0)
     {
-        uint8_t c = (uint8_t)str[i];
-        if ((c < 0x20u) || (c > 0x7Eu)) return false;
+        if (SSFUTF8DecodeNext(p, strLen, &cp, &n) == false) return false;
+        /* A C0 or C1 control, DEL, or a noncharacter (U+FDD0..U+FDEF, U+xFFFE, U+xFFFF)? */
+        if ((cp < 0x20u) || ((cp >= 0x7Fu) && (cp <= 0x9Fu)) ||
+            ((cp >= 0xFDD0u) && (cp <= 0xFDEFu)) || ((cp & 0xFFFEu) == 0xFFFEu)) return false;
+        p += n;
+        strLen -= n;
     }
     return true;
 }
@@ -360,7 +368,8 @@ static bool _SSFMQTTPktIsInboundTopicOk(const uint8_t *topic, size_t topicLen)
         if (topic[i] == 0) return false;
         if ((topic[i] == (uint8_t)'+') || (topic[i] == (uint8_t)'#')) return false;
     }
-    return true;
+    /* Ill-formed UTF-8 must end the connection (1.5.3-1); other code points are delivered */
+    return SSFUTF8IsValid(topic, topicLen, false);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -397,10 +406,11 @@ static void _SSFMQTTPktConnectRequire(SSFCStrIn_t clientIdStr, size_t clientIdSi
                                       const uint8_t *passwordOpt, size_t passwordLen)
 {
     SSF_REQUIRE(clientIdStr != NULL);
-    SSF_REQUIRE(_SSFMQTTPktIsPrintable(clientIdStr, _SSFMQTTPktFieldLen(clientIdStr, clientIdSize)));
+    SSF_REQUIRE(_SSFMQTTPktIsValidText(clientIdStr,
+                                       _SSFMQTTPktFieldLen(clientIdStr, clientIdSize)));
     SSF_REQUIRE((usernameStrOpt == NULL) ||
-                _SSFMQTTPktIsPrintable(usernameStrOpt, _SSFMQTTPktFieldLen(usernameStrOpt,
-                                                                        usernameSize)));
+                _SSFMQTTPktIsValidText(usernameStrOpt, _SSFMQTTPktFieldLen(usernameStrOpt,
+                                                                         usernameSize)));
     SSF_REQUIRE((passwordOpt == NULL) || (usernameStrOpt != NULL));
     SSF_REQUIRE((passwordOpt != NULL) || (passwordLen == 0));
     SSF_REQUIRE(passwordLen <= SSF_MQTT_PKT_MAX_STRING_LEN);
@@ -794,8 +804,10 @@ bool SSFMQTTPktIsValidTopic(SSFCStrIn_t topicStr, size_t topicSize)
     SSF_REQUIRE(topicSize > 0);
 
     if (SSFStrLen(topicStr, topicSize, &len) == false) return false;
-    if ((_SSFMQTTPktIsTopicLenOk(len) == false) || (_SSFMQTTPktIsPrintable(topicStr, len) == false))
-    { return false; }
+    if ((_SSFMQTTPktIsTopicLenOk(len) == false) || (_SSFMQTTPktIsValidText(topicStr, len) == false))
+    {
+        return false;
+    }
     for (i = 0; i < len; i++)
     { if ((topicStr[i] == '+') || (topicStr[i] == '#')) return false; }
     return true;
@@ -814,8 +826,8 @@ bool SSFMQTTPktIsValidFilter(SSFCStrIn_t filterStr, size_t filterSize)
     SSF_REQUIRE(filterSize > 0);
 
     if (SSFStrLen(filterStr, filterSize, &len) == false) return false;
-    if ((_SSFMQTTPktIsTopicLenOk(len) == false) || (_SSFMQTTPktIsPrintable(filterStr, len) == false))
-    { return false; }
+    if ((_SSFMQTTPktIsTopicLenOk(len) == false) ||
+        (_SSFMQTTPktIsValidText(filterStr, len) == false)) return false;
     for (i = 0; i < len; i++)
     {
         if ((filterStr[i] == '#') && ((isLevelStart == false) || ((i + 1u) != len))) return false;

@@ -31,6 +31,7 @@
 /* --------------------------------------------------------------------------------------------- */
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 #include "ssfport.h"
 #include "ssf.h"
@@ -318,6 +319,12 @@ static void _SSFMQTTPktUTEncodeConnect(void)
     SSF_ASSERT_TEST(SSFMQTTPktConnectLen(id, sizeof(id), NULL, 0, "u\x01", 3, NULL, 0));
     {
         static const uint8_t binPass[] = { 0x00, 0x80, 0xFF };
+        /* AWSPROV-G11: UTF-8 client id and user name */
+        SSF_ASSERT(SSFMQTTPktConnectLen("d\xc3\xa9v", 6, NULL, 0, "\xe4\xb8\xad", 4, NULL, 0) ==
+                   (2u + 10u + 2u + 4u + 2u + 3u));
+        SSF_ASSERT_TEST(SSFMQTTPktConnectLen("d\xc2\x9f", 4, NULL, 0, NULL, 0, NULL, 0));
+        SSF_ASSERT_TEST(SSFMQTTPktConnectLen(id, sizeof(id), NULL, 0, "\xc3", 2, NULL, 0));
+        SSF_ASSERT_TEST(SSFMQTTPktConnectLen(id, sizeof(id), NULL, 0, "\xef\xbf\xbf", 4, NULL, 0));
         SSFMQTTPktEncodeConnect(_utBuf, sizeof(_utBuf), &_utLen, " ~", 3, NULL, 0, user,
                                 sizeof(user), binPass, sizeof(binPass), 60);
         SSF_ASSERT(_utLen == SSFMQTTPktConnectLen(" ~", 3, NULL, 0, user, sizeof(user), binPass,
@@ -685,6 +692,40 @@ static void _SSFMQTTPktUTDecodePublish(void)
     SSF_ASSERT(SSFMQTTPktDecodePublish(pubUtf8Topic, sizeof(pubUtf8Topic), &pub));
     SSF_ASSERT(pub.topicLen == 4);
 
+    /* AWSPROV-G11: an inbound topic must be well-formed UTF-8 (1.5.3-1); controls and */
+    /* noncharacters, which a receiver only MAY close on, are delivered                 */
+    {
+        static const char *bad[] =
+        {
+            "\xc3", "a\xc3", "\xe4\xb8", "\xf0\x9f\x98", "\xc3\x28", "\xa9", "a\x80" "b",
+            "\xc0\xaf", "\xe0\x80\xaf", "\xf0\x80\x80\xaf", "\xed\xa0\x80",
+            "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xff",
+        };
+        static const char *good[] =
+        { "a\x01", "\x1f", "\x7f", "\xc2\x80", "\xc2\x9f", "\xef\xb7\x90", "\xef\xbf\xbf",
+          "\xf4\x8f\xbf\xbf", "\xef\xbb\xbf", "\xf0\x9f\x98\x80" };
+        uint8_t pkt[16];
+        size_t i;
+        size_t n;
+
+        for (i = 0; i < ((sizeof(bad) / sizeof(bad[0])) + (sizeof(good) / sizeof(good[0])));
+             i++)
+        {
+            bool isBad = (i < (sizeof(bad) / sizeof(bad[0])));
+            const char *t = isBad ? bad[i] : good[i - (sizeof(bad) / sizeof(bad[0]))];
+
+            n = strlen(t);
+            pkt[0] = 0x30;
+            pkt[1] = (uint8_t)(2u + n + 1u);
+            pkt[2] = 0;
+            pkt[3] = (uint8_t)n;
+            memcpy(&pkt[4], t, n);
+            pkt[4u + n] = 'p';
+            SSF_ASSERT(SSFMQTTPktDecodePublish(pkt, 5u + n, &pub) == (isBad == false));
+            SSF_ASSERT(isBad || ((pub.topicLen == n) && (memcmp(pub.topic, t, n) == 0)));
+        }
+    }
+
     SSF_ASSERT_TEST((void)SSFMQTTPktDecodePublish(NULL, sizeof(pubRetain), &pub));
     SSF_ASSERT_TEST((void)SSFMQTTPktDecodePublish(pubRetain, 0, &pub));
     SSF_ASSERT_TEST((void)SSFMQTTPktDecodePublish(pubRetain, sizeof(pubRetain), NULL));
@@ -781,18 +822,66 @@ static void _SSFMQTTPktUTValidTopic(void)
     SSF_ASSERT_TEST((void)SSFMQTTPktIsValidFilter(NULL, 1));
     SSF_ASSERT_TEST((void)SSFMQTTPktIsValidFilter("a", 0));
 
-    /* Printable ASCII only, 0x20..0x7E: space and every punctuation mark, nothing else */
+    /* Printable ASCII: space and every punctuation mark */
     SSF_ASSERT(SSFMQTTPktIsValidTopic(" ", 2));
     SSF_ASSERT(SSFMQTTPktIsValidTopic("~", 2));
     SSF_ASSERT(SSFMQTTPktIsValidTopic("$aws/things/a b/!\"'()*,-.:;<=>?@[]^_`{|}", 64));
     SSF_ASSERT(SSFMQTTPktIsValidTopic("a\x1f" "b", 4) == false);
     SSF_ASSERT(SSFMQTTPktIsValidTopic("a\x7f", 3) == false);
     SSF_ASSERT(SSFMQTTPktIsValidTopic("a\tb", 4) == false);
-    SSF_ASSERT(SSFMQTTPktIsValidTopic("caf\xc3\xa9", 6) == false);             /* UTF-8 e-acute */
     SSF_ASSERT(SSFMQTTPktIsValidTopic("\x80", 2) == false);
     SSF_ASSERT(SSFMQTTPktIsValidTopic("\xff", 2) == false);
     SSF_ASSERT(SSFMQTTPktIsValidFilter("a\x01/#", 5) == false);
-    SSF_ASSERT(SSFMQTTPktIsValidFilter("\xc3\xa9/+", 5) == false);
+
+    /* AWSPROV-G11: well-formed UTF-8 (1.5.3) without the code points a broker may close on */
+    {
+        static const char *good[] =
+        {
+            "caf\xc3\xa9",                         /* U+00E9 e-acute */
+            "\xc2\xa0",                            /* U+00A0, first after the C1 controls */
+            "\xe4\xb8\xad/\xe6\x96\x87",           /* CJK, two levels */
+            "\xf0\x9f\x98\x80",                    /* U+1F600, 4 bytes */
+            "\xef\xbb\xbf" "bom",                   /* U+FEFF is data (1.5.3-3) */
+            "\xef\xb7\x8f",                         /* U+FDCF, just below the noncharacters */
+            "\xef\xb7\xb0",                         /* U+FDF0, just above */
+            "\xef\xbf\xbd",                         /* U+FFFD */
+            "\xf4\x8f\xbf\xbd",                    /* U+10FFFD */
+            "\xed\x9f\xbf",                         /* U+D7FF, below the surrogates */
+        };
+        static const char *bad[] =
+        {
+            "\xc2\x80", "\xc2\x9f",                  /* U+0080, U+009F: C1 controls */
+            "\xef\xb7\x90", "\xef\xb7\xaf",          /* U+FDD0, U+FDEF: noncharacters */
+            "\xef\xbf\xbe", "\xef\xbf\xbf",          /* U+FFFE, U+FFFF */
+            "\xf0\x9f\xbf\xbe", "\xf4\x8f\xbf\xbf",  /* U+1FFFE, U+10FFFF */
+            "\xc3", "a\xc3", "\xe4\xb8", "\xf0\x9f\x98", /* truncated */
+            "\xc3\x28", "\xe4\x28\xad",               /* lead without its continuation */
+            "\xa9", "a\x80" "b",                        /* stray continuation */
+            "\xc0\xaf", "\xc1\xbf", "\xe0\x80\xaf", "\xf0\x80\x80\xaf", /* overlong */
+            "\xed\xa0\x80", "\xed\xbf\xbf",          /* surrogates */
+            "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xfe", /* above U+10FFFF */
+        };
+        size_t i;
+        char f[32];
+
+        for (i = 0; i < (sizeof(good) / sizeof(good[0])); i++)
+        {
+            SSF_ASSERT(SSFMQTTPktIsValidTopic(good[i], 32));
+            snprintf(f, sizeof(f), "+/%s/#", good[i]);
+            SSF_ASSERT(SSFMQTTPktIsValidFilter(f, sizeof(f)));
+        }
+        for (i = 0; i < (sizeof(bad) / sizeof(bad[0])); i++)
+        {
+            SSF_ASSERT(SSFMQTTPktIsValidTopic(bad[i], 32) == false);
+            snprintf(f, sizeof(f), "+/%s/#", bad[i]);
+            SSF_ASSERT(SSFMQTTPktIsValidFilter(f, sizeof(f)) == false);
+        }
+        /* Wildcards next to a multi-byte level keep their rules */
+        SSF_ASSERT(SSFMQTTPktIsValidFilter("\xc3\xa9/+", 6));
+        SSF_ASSERT(SSFMQTTPktIsValidFilter("\xc3\xa9+", 5) == false);
+        SSF_ASSERT(SSFMQTTPktIsValidFilter("\xc3\xa9#", 5) == false);
+        SSF_ASSERT(SSFMQTTPktIsValidTopic("\xc3\xa9/#", 6) == false);
+    }
 
     /* A topic name holds no wildcard (3.3.2.1) */
     SSF_ASSERT(SSFMQTTPktIsValidTopic("a/+", 4) == false);

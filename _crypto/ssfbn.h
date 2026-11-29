@@ -223,6 +223,7 @@ int8_t SSFBNCmpUint32(const SSFBN_t *a, uint32_t val);
 /* --------------------------------------------------------------------------------------------- */
 uint32_t SSFBNBitLen(const SSFBN_t *a);
 uint32_t SSFBNTrailingZeros(const SSFBN_t *a);
+uint32_t SSFBNTrailingZerosCT(const SSFBN_t *a);
 #define SSFBNGetBit(a, pos) \
     ((((uint32_t)(pos) >> 5u) >= (uint32_t)(a)->len) ? (uint8_t)0u : \
      (uint8_t)(((a)->limbs[(uint32_t)(pos) >> 5u] >> ((uint32_t)(pos) & 0x1Fu)) & 1u))
@@ -236,6 +237,7 @@ void SSFBNShiftLeft1(SSFBN_t *a);
 void SSFBNShiftRight1(SSFBN_t *a);
 void SSFBNShiftLeft(SSFBN_t *a, uint32_t nBits);
 void SSFBNShiftRight(SSFBN_t *a, uint32_t nBits);
+void SSFBNShiftRightCT(SSFBN_t *a, uint32_t nBits);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Basic arithmetic                                                                              */
@@ -302,6 +304,8 @@ uint32_t SSFBNModSmallCT(const SSFBN_t *a, uint32_t d);
 void SSFBNRandom(SSFBN_t *a, uint16_t numLimbs, SSFPRNGContext_t *prng);
 bool SSFBNRandomBelow(SSFBN_t *a, const SSFBN_t *bound, SSFPRNGContext_t *prng);
 bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng);
+/* Test entry: SSFBNGenPrime's test, a base-2 pretest then the random-base rounds. */
+bool _SSFBNIsProbablePrimeB2(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng);
 bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng);
 
 /* --------------------------------------------------------------------------------------------- */
@@ -345,6 +349,9 @@ SSFBNLimb_t _SSFBNMulAddRowTest(SSFBNLimb_t *r, const SSFBNLimb_t *x, const SSFB
 
 /* Test-only count of SSFBNGenPrime candidates rejected by trial division. */
 extern uint32_t _SSFBNTrialDivRejects;
+
+/* Test-only count of candidates rejected by the base-2 pretest. */
+extern uint32_t _SSFBNB2Rejects;
 
 /* Test-only counters: Karatsuba propagation iterations, exporter scans. */
 extern uint32_t _SSFBNKaratsubaPropIters;

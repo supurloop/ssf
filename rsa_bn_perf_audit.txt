@@ -6,7 +6,7 @@ Scope      : run time of RSA sign / verify / keygen and the ssfbn code under the
              (branch mqtt). Nothing here is applied to the tree; all numbers are from
              prototypes in a scratch copy.
 Status     : R5 DONE (f8b3342); R1 DONE (cfccdaa); R3(a) DONE (0b3114d); R3(c) P1-P4, R2 and R4 (see the
-             git log); others OPEN.
+             git log); R9(a) DONE (below); others OPEN.
 
 SUMMARY
 -------
@@ -1037,7 +1037,7 @@ R8. Window size SSF_BN_MODEXP_WIN_K (configuration, no code change)             
     Keep 4. Document K = 3 as the RAM-saving setting and K = 5 as only worth it for
     4096-bit-heavy builds with RAM to spare.
 
-R9. Key generation                                                                    OPEN
+R9. Key generation                                              (a) DONE; (b)-(d) OPEN
     Breakdown (above): 91% Miller-Rabin exponentiations, 5.5% trial division. Cost model per
     exponentiation, measured: base 32.5 M, R0c 26.7 M (-17.9%), R0u 20.4 M (-37.1%).
     Keygen totals from the model: R0c -16%, R0u -34%.
@@ -1094,3 +1094,165 @@ NOT CHANGED / NOTES
     dbc_hot_audit.txt.
   - The full ./ssf and ./ssf-asan suites have not been run on any prototype (prototypes
     live outside the tree).
+
+R9(a) IMPLEMENTATION PLAN (2026-11-29, code at 31f342e: R1-R5, C1-C4 in)
+--------------------------------------------------------------------------
+Goal: reject most composite candidates in SSFBNGenPrime with a cheaper test than a
+random-base Miller-Rabin round, without weakening anything: the accepted prime still
+passes every required random-base round, and the run stays constant time on it.
+
+Why it is cheaper: a^d mod n with a random a needs the 4-bit window (per 4 exponent bits:
+4 squarings, 1 multiply, the 16-entry table select, plus a 14-multiply table build). With
+the base 2, "multiply by the base" is a modular doubling. Per bit: 1 Montgomery squaring,
+1 modular doubling (an add and a masked subtract), 1 masked select, no table. Prototype
+before R1/R2: 23.2 M vs 32.5 M per 1024-bit exponentiation (-28%). With the faster
+kernels the squarings shrink and the add / select share grows, so expect less (re-measure).
+
+Design:
+  a. Placement: inside ssfbn, GenPrime only. SSFBNIsProbablePrime's body becomes a static
+     core, _SSFBNMillerRabin(n, rounds, prng, base2). The public SSFBNIsProbablePrime calls
+     it with base2 = false and does not change: same verdicts, same PRNG use, same cost.
+     SSFBNGenPrime calls it with base2 = true. The setup (s, d, Montgomery context, Mont(1),
+     Mont(n - 1)) is shared, so the pretest adds no second context.
+  b. The pretest is round 0, before the random rounds: x = 2^d mod n in Montgomery form.
+     Start from Mont(1); for every bit of d from the top of the full width (32 * len bits,
+     public; leading zeros just square Mont(1)): x = x^2; t = x + x mod n (SSFBNModAdd,
+     constant time); x = t if the bit is 1 (SSFBNCondCopy). Then C4's tail: [x == 1] |
+     [x == n - 1], 63 masked squarings. One new local, t (wiped).
+  c. A composite that fails the pretest exits before any random draw. A prime always
+     passes (2 is a valid witness base), so the accepted prime runs the pretest plus all
+     `rounds` random rounds: one extra round (about 1/6 more on that candidate).
+  d. Constant time on the accepted prime: the pretest's operation sequence depends only on
+     len (fixed bit count, square / add / select every bit). ctcheck gets a case for it.
+  e. Same-seed output changes: a composite rejected by the pretest no longer draws a
+     witness, so the PRNG stream after it shifts and a given seed gives a different key than
+     before. The distribution of keys is unchanged. No test depends on a fixed keygen
+     output (the keygen tests check validity).
+  f. Compliance: the random-base rounds required by FIPS 186-5 B.3 / C.3 are unchanged; the
+     pretest only rejects earlier (as BPSW-style implementations do). To confirm with
+     whoever owns FIPS claims.
+  Cost: code about +200 B; stack +1 residue (t, SSF_BN_MAX_MOD_LIMBS words: 512 B at the
+  4096-bit configuration) in the Miller-Rabin frame.
+
+Steps (TDD):
+  1. Red:
+     a. Unit tests through a test entry, _SSFBNIsProbablePrimeB2(n, rounds, prng) (declared
+        in ssfbn.h like the other underscore test entries, not unit-test gated, so ctcheck
+        can call it):
+        - verdict equals SSFBNIsProbablePrime on the C4 corpus (primes with s = 1 to 70,
+          large-s composites, Carmichael numbers, small primes, every odd n in [5, 4001]);
+        - the strong pseudoprimes to base 2 below 2^32 used as fixtures (2047, 3277, 4033,
+          4681, 8321, 15841, 25326001, 3215031751) pass the pretest and are still rejected
+          by the random rounds; Carmichael numbers that are not base-2 strong pseudoprimes
+          (561, 1105, 1729) are rejected by the pretest (a unit-test counter,
+          _SSFBNB2Rejects);
+        - SSFBNGenPrime at 64 / 256 / 512 bits returns primes, and _SSFBNB2Rejects > 0.
+     b. ctcheck: _SSFBNIsProbablePrimeB2 on the C4 case's five 256-bit primes (s = 1, 2,
+        3, 5, 9), same seed; must trace identically.
+     Red: build fails (no test entry, no counter).
+  2. Green: a-d. Existing ssfbn / ssfrsa tests unchanged (keygen tests check validity).
+  3. Verify: ctcheck 20 builds, M0+ unit tests (gcc / clang), host and qemu-arm suites,
+     build-arm.sh.
+  4. Measure (M0+ and M4, gcc and clang, -Os, instructions under qemu):
+     - one 1024-bit pretest vs one random-base round, on a composite;
+     - SSFBNGenPrime at 512 bits, fully traced, before / after, several seeds (each seed's
+       candidate count differs, so report per-candidate cost and totals);
+     - RSA-2048 keygen from the cost model (host event counts x measured ARM costs);
+     - code size and peak stack.
+  5. Docs: ssfbn.md (GenPrime's pretest, cost), rsa_bn_perf_audit.txt results; or defer
+     with C3 / C4's.
+
+R9(a) STEP 1 RESULTS (red, code at 31f342e)
+-------------------------------------------
+a. ssfbn_ut.c:
+   - CT-C4 Miller-Rabin block: every SSFBNIsProbablePrime verdict is also checked through
+     _SSFBNIsProbablePrimeB2 (256-bit primes with s = 1 to 70, the s = 40 / 72 composites,
+     Carmichael numbers and strong pseudoprimes, small primes, every odd n in [5, 4001]).
+   - New R9a block: the strong pseudoprimes to base 2 (2047, 3277, 4033, 4681, 8321,
+     15841 - all of them below 20,000 - plus 25326001 and 3215031751) are composite with
+     no pretest reject counted; 561, 1105 and 1729 (not base-2 strong pseudoprimes) are
+     composite with one pretest reject each; 2^31 - 1 is prime with none; SSFBNGenPrime
+     at 64 / 256 / 512 bits returns primes of that size, and the pretest rejected at least
+     one candidate across the three.
+   Red: the build fails (_SSFBNIsProbablePrimeB2 and _SSFBNB2Rejects do not exist).
+b. ctcheck: new case _SSFBNIsProbablePrimeB2(n, 3 rounds) on the C4 case's five 256-bit
+   primes (s = 1, 2, 3, 5, 9), same seed. Red: the driver does not build.
+
+R9(a) STEP 2 RESULTS (green)
+----------------------------
+Change (ssfbn.c):
+  - SSFBNIsProbablePrime's body is now static _SSFBNMillerRabin(n, rounds, prng, base2).
+    SSFBNIsProbablePrime calls it with false: same verdicts, PRNG use and cost as before.
+    SSFBNGenPrime calls it with true. Test entry _SSFBNIsProbablePrimeB2 (true), declared
+    outside the unit-test block so ctcheck can reach it; counter _SSFBNB2Rejects (unit test).
+  - The round verdict (C4's 63 masked squarings, and the s > 64 fallback) moved into
+    _SSFBNMRRoundPasses(x, Mont(1), Mont(n - 1), s, ctx), shared by the pretest and the
+    random rounds.
+  - Pretest (base2): x = Mont(1); for each bit of d below bitLen(n) - 1 (public), top
+    down: MontSquare, x + x mod n (SSFBNModAdd), SSFBNCondCopy by the bit. Then
+    _SSFBNMRRoundPasses. A composite that fails is rejected before any random draw. The
+    witness buffer is the temporary, so no new local.
+Results:
+  - Host: build 0 warnings; ssfbn and ssfrsa unit tests pass (all R9a and C4 tests).
+  - ctcheck: 39 cases x 20 builds, 780 ok, 0 FAIL. The new case (pretest path, primes with
+    s = 1, 2, 3, 5, 9) traces identically everywhere; all five accepted.
+
+R9(a) STEP 3 RESULTS (verify)
+-----------------------------
+  - M0+ crypto unit tests (qemu -cpu cortex-m0): 10 / 10 with gcc -Os and clang -Os.
+  - build-arm.sh: 0 warnings, cortex-m4 and cortex-m0plus (the usual 3 POSIX-only files fail).
+  - armhf build: 0 warnings. Host suite 64 / 64; qemu-arm (armv7-a) suite 64 / 64.
+
+R9(a) STEP 4 RESULTS (measure)
+------------------------------
+Instructions under qemu, -Os, before = 31f342e (C4), after = R9(a).
+a. One test on a 1024-bit value (RSA-2048 prime size, no factor up to 1613), 5 rounds:
+     Build        composite (rejected)          prime (accepted)
+     gcc   M0+    125.58 M -> 96.79 M  -22.9%    624.9 M -> 720.9 M  +15.4%
+     clang M0+     99.12 M -> 74.98 M  -24.4%    493.3 M -> 567.8 M  +15.1%
+     gcc   M4      20.69 M -> 16.53 M  -20.1%    102.8 M -> 119.2 M  +15.9%
+     clang M4      21.09 M -> 16.58 M  -21.3%    104.8 M -> 121.3 M  +15.7%
+   The prime pays one extra round (the pretest), as planned.
+b. Same-seed output: a 1024-bit witness draw and a candidate draw take the same PRNG
+   chunks, so the new code uses as candidates the chunks the old one spent on witnesses.
+   Those are mostly rejected by trial division and the streams realign: in 22 of 24 seeds
+   (256 / 512 / 1024 bits) the same prime comes out. It differs when a former witness chunk
+   is itself prime. Plan item e ("a given seed gives a different key") was too strong.
+c. Because of b, a same-seed comparison is biased against the new code: on a seed where
+   both find the same prime, the new code tests the old witness chunks as candidates too.
+   Measured anyway: 512-bit GenPrime, 3 seeds, all four builds -3.6% to -12.9%; 1024-bit
+   GenPrime on M4, 3 seeds (gcc / clang): +5.5% / +5.0% (seed with 2 composites), -5.6% /
+   -7.0%, -9.9% / -11.2%.
+   In expectation both versions test the same number of candidates (each candidate is an
+   independent draw either way). Host, 200 seeds each, per 1024-bit prime: old 286.9 trial-
+   division rejects and 50.4 composites reaching Miller-Rabin, new 306.2 and 53.5 (equal
+   within sampling noise: the count is geometric, standard error about 7%).
+d. Model per 1024-bit prime: composites x composite cost + prime cost + candidates x
+   other cost. "Other" (draw, trial division) solved from the six traced M4 runs:
+   about 135 K (gcc) / 120 K (clang) per candidate, the same in old and new (consistent
+   fit). With 52 composites and 300 trial-division rejects per prime:
+     gcc   M4   1,226 M -> 1,027 M  -16.3%   (other 3.9% of the total)
+     clang M4   1,244 M -> 1,026 M  -17.5%
+     gcc   M0+  Miller-Rabin part 7,155 M -> 5,754 M  -19.6%
+     clang M0+  Miller-Rabin part 5,648 M -> 4,467 M  -20.9%
+   RSA-2048 keygen (two primes plus a small fixed part): about -16 to -18% on M4 and about
+   -18 to -20% on M0+ (its trial division costs more, so a little less than the MR part).
+   That more than undoes C4's +4.5%: about -12 to -14% against the pre-C4 code. The plan's
+   -24% came from the pre-R1 prototype, where the window's table and multiplies were a
+   larger share.
+e. Code: ssfbn.o +201 B (M0+, 20,973 -> 21,174) / +215 B (M4); _SSFBNMillerRabin is not
+   inlined into its three callers (one 696 B / 728 B copy plus the 150 B round helper).
+   Stack (M4 -fstack-usage): _SSFBNMillerRabin 4,816 B, the same as SSFBNIsProbablePrime
+   before; the wrappers are tail calls (0 B); _SSFBNMRRoundPasses 32 B, shallower than the
+   ModExp call it sits beside. Peak unchanged.
+
+R9(a) DECISIONS (user, 2026-11-29)
+----------------------------------
+  - Commit and push.
+  - Docs deferred with C3's and C4's. To do then: ssfbn.md SSFBNGenPrime gains the base-2
+    pretest (what it is, its cost: about -16 to -18% RSA-2048 keygen on M4, the accepted
+    prime pays one extra round, same-seed output usually unchanged), and a FIPS 186-5 note
+    (REQUIRED in that pass): the required random-base Miller-Rabin rounds still all run on
+    the accepted prime; the base-2 pretest only rejects composites earlier and can never
+    reject a prime (as in BPSW-style tests); SSFBNIsProbablePrime itself is unchanged.
+  - FIPS: fine as is, no switch.

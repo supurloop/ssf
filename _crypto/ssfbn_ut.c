@@ -2813,16 +2813,16 @@ void SSFBNUnitTest(void)
         _scrubDirty = 0u;
         _SSFBNScrubTestHook = _ScrubCheck;
 
-        /* Accept path: 7 locals from the final IsProbablePrime (GenPrime draws into p, BN-11) */
+        /* Accept path: 9 locals from the final IsProbablePrime (GenPrime draws into p, BN-11) */
         SSF_ASSERT(SSFBNGenPrime(&p, 256u, 5u, &prng) == true);
-        SSF_ASSERT(_scrubCalls >= 7u);
+        SSF_ASSERT(_scrubCalls >= 9u);
 
-        /* Composite 221 = 13 * 17: 7 MR locals + 4 per odd-modulus SSFBNMod (BN-09) */
+        /* Composite 221 = 13 * 17: 9 MR locals + 4 per odd-modulus SSFBNMod (BN-09) */
         calls = _scrubCalls;
         _SSFBNModCallCount = 0u;
         SSFBNSetUint32(&c, 221u, 8u);
         SSF_ASSERT(SSFBNIsProbablePrime(&c, 5u, &prng) == false);
-        SSF_ASSERT(_scrubCalls == ((calls + 7u) + (4u * _SSFBNModCallCount)));
+        SSF_ASSERT(_scrubCalls == ((calls + 9u) + (4u * _SSFBNModCallCount)));
 
         _SSFBNScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
@@ -5782,6 +5782,208 @@ void SSFBNUnitTest(void)
         SSF_ASSERT_TEST(SSFBNModSmallCT(&sc, 1614u));
         SSF_ASSERT_TEST(SSFBNModSmallCT(&sc, 65537u));
         SSF_ASSERT_TEST(SSFBNModSmallCT(NULL, 3u));
+    }
+
+    /* ---- CT-C4: SSFBNTrailingZerosCT / SSFBNShiftRightCT equal the variable-time versions ---- */
+    {
+        static SSFBNLimb_t tzL[SSF_BN_MAX_LIMBS];
+        static SSFBNLimb_t refL[SSF_BN_MAX_LIMBS];
+        static const uint16_t lens[] = { 1u, 2u, 3u, 8u, 32u, SSF_BN_MAX_LIMBS };
+        SSFBN_t tz = { tzL, 0u, SSF_BN_MAX_LIMBS };
+        SSFBN_t ref = { refL, 0u, SSF_BN_MAX_LIMBS };
+        uint32_t x = 0x3C6EF372u;
+        uint32_t bit;
+        uint16_t li;
+        uint16_t k;
+
+        for (li = 0u; li < (uint16_t)(sizeof(lens) / sizeof(lens[0])); li++)
+        {
+            uint32_t nBits = (uint32_t)lens[li] * SSF_BN_LIMB_BITS;
+
+            /* Lowest set bit at every position, random bits above it (and none below) */
+            tz.len = lens[li];
+            for (bit = 0u; bit < nBits; bit++)
+            {
+                for (k = 0u; k < tz.len; k++)
+                {
+                    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                    tz.limbs[k] = x;
+                }
+                for (k = 0u; k < (uint16_t)(bit / SSF_BN_LIMB_BITS); k++) tz.limbs[k] = 0u;
+                tz.limbs[bit / SSF_BN_LIMB_BITS] &= ~(((SSFBNLimb_t)1u << (bit % 32u)) - 1u);
+                SSFBNSetBit(&tz, bit);
+                SSF_ASSERT(SSFBNTrailingZerosCT(&tz) == bit);
+                SSF_ASSERT(SSFBNTrailingZerosCT(&tz) == SSFBNTrailingZeros(&tz));
+            }
+
+            /* Zero has no set bit: the count is every bit */
+            SSFBNSetZero(&tz, lens[li]);
+            SSF_ASSERT(SSFBNTrailingZerosCT(&tz) == nBits);
+
+            /* Every shift amount below the width, on random values */
+            for (bit = 0u; bit < nBits; bit++)
+            {
+                tz.len = lens[li];
+                for (k = 0u; k < tz.len; k++)
+                {
+                    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                    tz.limbs[k] = x;
+                }
+                SSFBNCopy(&ref, &tz);
+                SSFBNShiftRight(&ref, bit);
+                SSFBNShiftRightCT(&tz, bit);
+                SSF_ASSERT(SSFBNCmp(&tz, &ref) == 0);
+            }
+        }
+
+        /* The shift must stay below the width; a must be valid */
+        tz.len = 2u;
+        SSF_ASSERT_TEST(SSFBNShiftRightCT(&tz, 64u));
+        SSF_ASSERT_TEST(SSFBNTrailingZerosCT(NULL));
+        SSF_ASSERT_TEST(SSFBNShiftRightCT(NULL, 0u));
+    }
+
+    /* ---- CT-C4: SSFBNIsProbablePrime verdicts across s = v2(n - 1), incl. s > 64 fallback ---- */
+    {
+        /* 256-bit primes, top two bits set, with n - 1 = 2^s * odd */
+        static const uint32_t primes[][8] = {
+            /* s = 1 */ { 0x9B0CB52Bu, 0xB5E67DE8u, 0x7B690234u, 0xD6293123u,
+                          0x06536FDEu, 0xA2ACAD06u, 0x03B90A10u, 0xE5D832ACu },
+            /* s = 2 */ { 0xB3D1CA3Du, 0x2F1E3A2Eu, 0xF14FEBE7u, 0x7D740E2Bu,
+                          0xC8B1A6D7u, 0x083DB58Fu, 0x00594CD1u, 0xCB2A89E1u },
+            /* s = 3 */ { 0x62A0D089u, 0x495D73F6u, 0x25CC324Eu, 0x64835186u,
+                          0x3A591843u, 0xBA27ECC6u, 0x6D206A1Eu, 0xF063323Fu },
+            /* s = 5 */ { 0xFD4E7F21u, 0xECC7ACB2u, 0x60A6AC5Du, 0xE96C71B2u,
+                          0xC3F6259Bu, 0xC4091290u, 0x82654DF2u, 0xD57A3E3Eu },
+            /* s = 9 */ { 0xB0023A01u, 0x34D22DE8u, 0xA2576752u, 0xE893D8C7u,
+                          0x93C0896Bu, 0x9845BE72u, 0x74D1EBACu, 0xDAF3BD32u },
+            /* s = 33 */ { 0x00000001u, 0xE5CD740Eu, 0xFB62B71Fu, 0x4531FE5Eu,
+                           0x089374B3u, 0x1914001Cu, 0xDCF0D505u, 0xC3C720A1u },
+            /* s = 40 */ { 0x00000001u, 0x80F04F00u, 0xD96AA7DFu, 0x5397249Cu,
+                           0xE1C18EF4u, 0x14D938F7u, 0x4E185249u, 0xF7011014u },
+            /* s = 64 */ { 0x00000001u, 0x00000000u, 0xACA672D3u, 0xB96DBCFBu,
+                           0x27ACAD0Du, 0xC8B078F1u, 0xAE2343CEu, 0xE8980411u },
+            /* s = 65 */ { 0x00000001u, 0x00000000u, 0xEDB84BC6u, 0x81F00CD3u,
+                           0x5B8EFDD9u, 0x69A26C64u, 0x53F80F02u, 0xD89C3D62u },
+            /* s = 70 */ { 0x00000001u, 0x00000000u, 0xEA05C6C0u, 0xDCDBD58Fu,
+                           0x31325369u, 0x0F662CFFu, 0x4A115B31u, 0xC749826Fu } };
+        static const uint32_t primeS[] = { 1u, 2u, 3u, 5u, 9u, 33u, 40u, 64u, 65u, 70u };
+        /* Products of two 128-bit primes with s = 40 (masked path) and s = 72 (fallback) */
+        static const uint32_t composites[][8] = {
+            { 0x00000001u, 0x3F9AEB00u, 0xED5C1DC1u, 0xEB9A8BB6u,
+              0x5096F37Cu, 0xAF7161F7u, 0x326AE69Eu, 0x813BFA07u },
+            { 0x00000001u, 0x00000000u, 0xBF91FB00u, 0x9FCBD373u,
+              0x2E8F7EE7u, 0x2E702D40u, 0xC094F693u, 0x88462298u } };
+        /* Carmichael numbers and strong pseudoprimes to base 2 (2047, 3215031751: bases 2-7) */
+        static const uint32_t smallComposites[] = { 561u, 1105u, 1729u, 2465u, 2821u, 6601u,
+                                                    8911u, 41041u, 62745u, 825265u, 2047u,
+                                                    3277u, 25326001u, 3215031751u };
+        static const uint32_t smallPrimes[] = { 5u, 7u, 17u, 97u, 257u, 641u, 65537u,
+                                                2147483647u, 4294967291u };
+        SSFBN_DEFINE(n, SSF_BN_MAX_MOD_LIMBS);
+        SSFPRNGContext_t prng;
+        uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+        uint32_t c;
+        uint32_t f;
+        uint16_t i;
+        bool isPrime;
+
+        memset(seed, 0xC4u, sizeof(seed));
+        SSFPRNGInitContext(&prng, seed, sizeof(seed));
+
+        for (i = 0u; i < (uint16_t)(sizeof(primes) / sizeof(primes[0])); i++)
+        {
+            memcpy(n.limbs, primes[i], sizeof(primes[i]));
+            n.len = 8u;
+            (void)SSFBNSubUint32(&n, &n, 1u);
+            SSF_ASSERT(SSFBNTrailingZeros(&n) == primeS[i]);
+            memcpy(n.limbs, primes[i], sizeof(primes[i]));
+            SSF_ASSERT(SSFBNIsProbablePrime(&n, 5u, &prng) == true);
+            SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 5u, &prng) == true);
+        }
+        for (i = 0u; i < (uint16_t)(sizeof(composites) / sizeof(composites[0])); i++)
+        {
+            memcpy(n.limbs, composites[i], sizeof(composites[i]));
+            n.len = 8u;
+            SSF_ASSERT(SSFBNIsProbablePrime(&n, 5u, &prng) == false);
+            SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 5u, &prng) == false);
+        }
+        for (i = 0u; i < (uint16_t)(sizeof(smallComposites) / sizeof(smallComposites[0])); i++)
+        {
+            SSFBNSetUint32(&n, smallComposites[i], 2u);
+            SSF_ASSERT(SSFBNIsProbablePrime(&n, 10u, &prng) == false);
+            SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 10u, &prng) == false);
+        }
+        for (i = 0u; i < (uint16_t)(sizeof(smallPrimes) / sizeof(smallPrimes[0])); i++)
+        {
+            SSFBNSetUint32(&n, smallPrimes[i], 2u);
+            SSF_ASSERT(SSFBNIsProbablePrime(&n, 5u, &prng) == true);
+            SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 5u, &prng) == true);
+        }
+
+        /* Every odd n in [5, 4001] against trial division */
+        for (c = 5u; c <= 4001u; c += 2u)
+        {
+            isPrime = true;
+            for (f = 3u; (f * f) <= c; f += 2u)
+            {
+                if ((c % f) == 0u) { isPrime = false; break; }
+            }
+            SSFBNSetUint32(&n, c, 1u);
+            SSF_ASSERT(SSFBNIsProbablePrime(&n, 10u, &prng) == isPrime);
+            SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 10u, &prng) == isPrime);
+        }
+        SSFPRNGDeInitContext(&prng);
+    }
+
+    /* ---- R9a: GenPrime's base-2 pretest rejects early, never on a prime or a base-2 SPSP ---- */
+    {
+        /* Strong pseudoprimes to base 2: pass the pretest, the random rounds reject them */
+        static const uint32_t spsp2[] = { 2047u, 3277u, 4033u, 4681u, 8321u, 15841u,
+                                          25326001u, 3215031751u };
+        /* Carmichael numbers that are not base-2 strong pseudoprimes: the pretest rejects */
+        static const uint32_t notSpsp2[] = { 561u, 1105u, 1729u };
+        static const uint16_t genBits[] = { 64u, 256u, 512u };
+        SSFBN_DEFINE(n, SSF_BN_MAX_MOD_LIMBS);
+        SSFPRNGContext_t prng;
+        uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+        uint32_t rejects;
+        uint16_t i;
+
+        memset(seed, 0x9Au, sizeof(seed));
+        SSFPRNGInitContext(&prng, seed, sizeof(seed));
+
+        for (i = 0u; i < (uint16_t)(sizeof(spsp2) / sizeof(spsp2[0])); i++)
+        {
+            SSFBNSetUint32(&n, spsp2[i], 2u);
+            rejects = _SSFBNB2Rejects;
+            SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 10u, &prng) == false);
+            SSF_ASSERT(_SSFBNB2Rejects == rejects);
+        }
+        for (i = 0u; i < (uint16_t)(sizeof(notSpsp2) / sizeof(notSpsp2[0])); i++)
+        {
+            SSFBNSetUint32(&n, notSpsp2[i], 2u);
+            rejects = _SSFBNB2Rejects;
+            SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 10u, &prng) == false);
+            SSF_ASSERT(_SSFBNB2Rejects == (rejects + 1u));
+        }
+
+        /* A prime passes the pretest: no reject counted */
+        SSFBNSetUint32(&n, 2147483647u, 2u);
+        rejects = _SSFBNB2Rejects;
+        SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 5u, &prng) == true);
+        SSF_ASSERT(_SSFBNB2Rejects == rejects);
+
+        /* GenPrime uses the pretest and still returns primes of the requested size */
+        rejects = _SSFBNB2Rejects;
+        for (i = 0u; i < (uint16_t)(sizeof(genBits) / sizeof(genBits[0])); i++)
+        {
+            SSF_ASSERT(SSFBNGenPrime(&n, genBits[i], 5u, &prng) == true);
+            SSF_ASSERT(SSFBNBitLen(&n) == genBits[i]);
+            SSF_ASSERT(SSFBNIsProbablePrime(&n, 10u, &prng) == true);
+        }
+        SSF_ASSERT(_SSFBNB2Rejects > rejects);
+        SSFPRNGDeInitContext(&prng);
     }
 
     /* ---- BN-15: SSFBNModMulCTOdd equals SSFBNModMulCT / ModMul on odd moduli; odd only ---- */

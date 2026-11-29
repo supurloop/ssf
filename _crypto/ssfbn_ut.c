@@ -5899,22 +5899,26 @@ void SSFBNUnitTest(void)
             SSF_ASSERT(SSFBNTrailingZeros(&n) == primeS[i]);
             memcpy(n.limbs, primes[i], sizeof(primes[i]));
             SSF_ASSERT(SSFBNIsProbablePrime(&n, 5u, &prng) == true);
+            SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 5u, &prng) == true);
         }
         for (i = 0u; i < (uint16_t)(sizeof(composites) / sizeof(composites[0])); i++)
         {
             memcpy(n.limbs, composites[i], sizeof(composites[i]));
             n.len = 8u;
             SSF_ASSERT(SSFBNIsProbablePrime(&n, 5u, &prng) == false);
+            SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 5u, &prng) == false);
         }
         for (i = 0u; i < (uint16_t)(sizeof(smallComposites) / sizeof(smallComposites[0])); i++)
         {
             SSFBNSetUint32(&n, smallComposites[i], 2u);
             SSF_ASSERT(SSFBNIsProbablePrime(&n, 10u, &prng) == false);
+            SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 10u, &prng) == false);
         }
         for (i = 0u; i < (uint16_t)(sizeof(smallPrimes) / sizeof(smallPrimes[0])); i++)
         {
             SSFBNSetUint32(&n, smallPrimes[i], 2u);
             SSF_ASSERT(SSFBNIsProbablePrime(&n, 5u, &prng) == true);
+            SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 5u, &prng) == true);
         }
 
         /* Every odd n in [5, 4001] against trial division */
@@ -5927,7 +5931,58 @@ void SSFBNUnitTest(void)
             }
             SSFBNSetUint32(&n, c, 1u);
             SSF_ASSERT(SSFBNIsProbablePrime(&n, 10u, &prng) == isPrime);
+            SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 10u, &prng) == isPrime);
         }
+        SSFPRNGDeInitContext(&prng);
+    }
+
+    /* ---- R9a: GenPrime's base-2 pretest rejects early, never on a prime or a base-2 SPSP ---- */
+    {
+        /* Strong pseudoprimes to base 2: pass the pretest, the random rounds reject them */
+        static const uint32_t spsp2[] = { 2047u, 3277u, 4033u, 4681u, 8321u, 15841u,
+                                          25326001u, 3215031751u };
+        /* Carmichael numbers that are not base-2 strong pseudoprimes: the pretest rejects */
+        static const uint32_t notSpsp2[] = { 561u, 1105u, 1729u };
+        static const uint16_t genBits[] = { 64u, 256u, 512u };
+        SSFBN_DEFINE(n, SSF_BN_MAX_MOD_LIMBS);
+        SSFPRNGContext_t prng;
+        uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+        uint32_t rejects;
+        uint16_t i;
+
+        memset(seed, 0x9Au, sizeof(seed));
+        SSFPRNGInitContext(&prng, seed, sizeof(seed));
+
+        for (i = 0u; i < (uint16_t)(sizeof(spsp2) / sizeof(spsp2[0])); i++)
+        {
+            SSFBNSetUint32(&n, spsp2[i], 2u);
+            rejects = _SSFBNB2Rejects;
+            SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 10u, &prng) == false);
+            SSF_ASSERT(_SSFBNB2Rejects == rejects);
+        }
+        for (i = 0u; i < (uint16_t)(sizeof(notSpsp2) / sizeof(notSpsp2[0])); i++)
+        {
+            SSFBNSetUint32(&n, notSpsp2[i], 2u);
+            rejects = _SSFBNB2Rejects;
+            SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 10u, &prng) == false);
+            SSF_ASSERT(_SSFBNB2Rejects == (rejects + 1u));
+        }
+
+        /* A prime passes the pretest: no reject counted */
+        SSFBNSetUint32(&n, 2147483647u, 2u);
+        rejects = _SSFBNB2Rejects;
+        SSF_ASSERT(_SSFBNIsProbablePrimeB2(&n, 5u, &prng) == true);
+        SSF_ASSERT(_SSFBNB2Rejects == rejects);
+
+        /* GenPrime uses the pretest and still returns primes of the requested size */
+        rejects = _SSFBNB2Rejects;
+        for (i = 0u; i < (uint16_t)(sizeof(genBits) / sizeof(genBits[0])); i++)
+        {
+            SSF_ASSERT(SSFBNGenPrime(&n, genBits[i], 5u, &prng) == true);
+            SSF_ASSERT(SSFBNBitLen(&n) == genBits[i]);
+            SSF_ASSERT(SSFBNIsProbablePrime(&n, 10u, &prng) == true);
+        }
+        SSF_ASSERT(_SSFBNB2Rejects > rejects);
         SSFPRNGDeInitContext(&prng);
     }
 

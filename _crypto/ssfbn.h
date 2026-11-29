@@ -304,6 +304,8 @@ uint32_t SSFBNModSmallCT(const SSFBN_t *a, uint32_t d);
 void SSFBNRandom(SSFBN_t *a, uint16_t numLimbs, SSFPRNGContext_t *prng);
 bool SSFBNRandomBelow(SSFBN_t *a, const SSFBN_t *bound, SSFPRNGContext_t *prng);
 bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng);
+/* Test entry: SSFBNGenPrime's test, a base-2 pretest then the random-base rounds. */
+bool _SSFBNIsProbablePrimeB2(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng);
 bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng);
 
 /* --------------------------------------------------------------------------------------------- */
@@ -347,6 +349,9 @@ SSFBNLimb_t _SSFBNMulAddRowTest(SSFBNLimb_t *r, const SSFBNLimb_t *x, const SSFB
 
 /* Test-only count of SSFBNGenPrime candidates rejected by trial division. */
 extern uint32_t _SSFBNTrialDivRejects;
+
+/* Test-only count of candidates rejected by the base-2 pretest. */
+extern uint32_t _SSFBNB2Rejects;
 
 /* Test-only counters: Karatsuba propagation iterations, exporter scans. */
 extern uint32_t _SSFBNKaratsubaPropIters;

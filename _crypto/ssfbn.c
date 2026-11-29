@@ -62,6 +62,9 @@ uint32_t _SSFBNModCallCount = 0u;
 /* Test-only count of SSFBNGenPrime candidates rejected by trial division. */
 uint32_t _SSFBNTrialDivRejects = 0u;
 
+/* Test-only count of candidates rejected by the base-2 pretest. */
+uint32_t _SSFBNB2Rejects = 0u;
+
 /* Test-only hook fired after each secret local is wiped; NULL in production. */
 void (*_SSFBNScrubTestHook)(const void *buf, size_t bufSize) = NULL;
 #define _SSF_BN_SCRUB_HOOK(p, n) \
@@ -4157,9 +4160,63 @@ static uint32_t _SSFBNEqMask(const SSFBN_t *a, const SSFBN_t *b)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* If n passes all rounds of Miller-Rabin then returns true (n is probably prime), else false.   */
+/* Returns true if the round passes: xM = Mont(a^d), with n - 1 = 2^s * d (see the caller).      */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng)
+static bool _SSFBNMRRoundPasses(SSFBN_t *x, const SSFBN_t *mOne, const SSFBN_t *mNm1, uint32_t s,
+                                const SSFBNMont_t *mont)
+{
+    uint32_t r;
+    bool cont;
+
+    /* n passes this round iff x == 1, or x^(2^j) == n - 1 for some j in [0, s - 1]. Once */
+    /* x reaches 1 it stays 1 and never meets n - 1, so "1 before n - 1" needs no flag.   */
+    /* Is s small enough for the fixed squaring count? (s > 64 has probability 2^-64)     */
+    if (s <= _SSF_BN_MR_CT_SQUARINGS)
+    {
+        /* Yes, square a fixed 63 times; the comparisons count only while j < s */
+        uint32_t pass = _SSFBNEqMask(x, mOne) | _SSFBNEqMask(x, mNm1);
+
+        for (r = 1u; r < _SSF_BN_MR_CT_SQUARINGS; r++)
+        {
+            uint32_t live = 0u - SSFCryptCTLt(r, s);
+
+            SSF_CT_VALUE_BARRIER(live);
+            SSFBNMontSquare(x, x, mont);
+            pass |= live & _SSFBNEqMask(x, mNm1);
+        }
+        cont = (pass != 0u);
+    }
+    else
+    {
+        /* No, exact variable-time loop: s - 1 squarings, stopping at n - 1 or 1 */
+        cont = (_SSFBNEqMask(x, mOne) | _SSFBNEqMask(x, mNm1)) != 0u;
+        for (r = 1u; (r < s) && (cont == false); r++)
+        {
+            SSFBNMontSquare(x, x, mont);
+            /* Did squaring hit n - 1? */
+            if (_SSFBNEqMask(x, mNm1) != 0u)
+            {
+                /* Yes, witness inconclusive. */
+                cont = true;
+            }
+            /* Did squaring reach 1 without first passing through n - 1? */
+            else if (_SSFBNEqMask(x, mOne) != 0u)
+            {
+                /* Yes, definitive composite via non-trivial sqrt(1). */
+                break;
+            }
+            /* No, keep squaring */
+        }
+    }
+
+    return cont;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Miller-Rabin: true if n passes every round. base2 first runs a base-2 round (no PRNG draw).   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFBNMillerRabin(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng,
+                              bool base2)
 {
     SSFBN_DEFINE(nm1, SSF_BN_MAX_MOD_LIMBS);
     SSFBN_DEFINE(d, SSF_BN_MAX_MOD_LIMBS);
@@ -4202,11 +4259,35 @@ bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *p
     /* nm3 = n - 3 for the witness-range rejection check. */
     (void)SSFBNSubUint32(&nm3, n, 3u);
 
+    /* Run the base-2 pretest first? (SSFBNGenPrime: rejects most composites more cheaply) */
+    if (base2)
+    {
+        /* Yes, x = Mont(2^d): per bit of d, square, double mod n, keep the double if the bit */
+        /* is set. Every bit below bitLen(n) runs (d < 2^(bitLen(n) - 1); bitLen(n) public). */
+        uint32_t i;
+
+        SSFBNCopy(&x, &mOne);
+        for (i = SSFBNBitLen(n) - 1u; i > 0u; i--)
+        {
+            SSFBNMontSquare(&x, &x, &mont);
+            SSFBNModAdd(&a, &x, &x, n);
+            SSFBNCondCopy(&x, &a, (SSFBNLimb_t)SSFBNGetBit(&d, i - 1u));
+        }
+
+        /* Did base 2 prove n composite? (a prime always passes; no PRNG draw was made) */
+        if (!_SSFBNMRRoundPasses(&x, &mOne, &mNm1, s, &mont))
+        {
+            /* Yes, reject before the random rounds. */
+#if SSF_CONFIG_BN_UNIT_TEST == 1
+            _SSFBNB2Rejects++;
+#endif
+            goto cleanup;
+        }
+        /* No, continue with the random-base rounds. */
+    }
+
     for (round = 0; round < rounds; round++)
     {
-        uint32_t r;
-        bool cont = false;
-
         /* Pick random witness a in [2, n-2]. */
         {
             uint16_t attempts;
@@ -4245,49 +4326,8 @@ bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *p
         SSFBNModExpMont(&x, &a, &d, &mont);
         SSFBNMontConvertIn(&x, &x, &mont);
 
-        /* n passes this round iff x == 1, or x^(2^j) == n - 1 for some j in [0, s - 1]. Once */
-        /* x reaches 1 it stays 1 and never meets n - 1, so "1 before n - 1" needs no flag.   */
-        /* Is s small enough for the fixed squaring count? (s > 64 has probability 2^-64)     */
-        if (s <= _SSF_BN_MR_CT_SQUARINGS)
-        {
-            /* Yes, square a fixed 63 times; the comparisons count only while j < s */
-            uint32_t pass = _SSFBNEqMask(&x, &mOne) | _SSFBNEqMask(&x, &mNm1);
-
-            for (r = 1u; r < _SSF_BN_MR_CT_SQUARINGS; r++)
-            {
-                uint32_t live = 0u - SSFCryptCTLt(r, s);
-
-                SSF_CT_VALUE_BARRIER(live);
-                SSFBNMontSquare(&x, &x, &mont);
-                pass |= live & _SSFBNEqMask(&x, &mNm1);
-            }
-            cont = (pass != 0u);
-        }
-        else
-        {
-            /* No, exact variable-time loop: s - 1 squarings, stopping at n - 1 or 1 */
-            cont = (_SSFBNEqMask(&x, &mOne) | _SSFBNEqMask(&x, &mNm1)) != 0u;
-            for (r = 1u; (r < s) && (cont == false); r++)
-            {
-                SSFBNMontSquare(&x, &x, &mont);
-                /* Did squaring hit n - 1? */
-                if (_SSFBNEqMask(&x, &mNm1) != 0u)
-                {
-                    /* Yes, witness inconclusive. */
-                    cont = true;
-                }
-                /* Did squaring reach 1 without first passing through n - 1? */
-                else if (_SSFBNEqMask(&x, &mOne) != 0u)
-                {
-                    /* Yes, definitive composite via non-trivial sqrt(1). */
-                    break;
-                }
-                /* No, keep squaring */
-            }
-        }
-
         /* Did this witness prove n composite? (only the verdict is branched on) */
-        if (cont == false)
+        if (!_SSFBNMRRoundPasses(&x, &mOne, &mNm1, s, &mont))
         {
             /* Yes, reject; composites are discarded, so exiting early reveals nothing kept. */
             goto cleanup;
@@ -4318,6 +4358,22 @@ cleanup:
     SSFBNZeroize(&mont.rr);
     _SSF_BN_SCRUB_HOOK(mont.rr.limbs, (size_t)mont.rr.cap * sizeof(SSFBNLimb_t));
     return ok;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* If n passes all rounds of Miller-Rabin then returns true (n is probably prime), else false.   */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng)
+{
+    return _SSFBNMillerRabin(n, rounds, prng, false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Test entry: SSFBNGenPrime's primality test (base-2 pretest, then the random-base rounds).     */
+/* --------------------------------------------------------------------------------------------- */
+bool _SSFBNIsProbablePrimeB2(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng)
+{
+    return _SSFBNMillerRabin(n, rounds, prng, true);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4368,8 +4424,8 @@ bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_
             continue;
         }
 
-        /* Is the candidate a probable prime by Miller-Rabin? */
-        if (SSFBNIsProbablePrime(p, rounds, prng))
+        /* Is the candidate a probable prime (base-2 pretest, then the random-base rounds)? */
+        if (_SSFBNMillerRabin(p, rounds, prng, true))
         {
             /* Yes, accept */
             return true;

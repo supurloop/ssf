@@ -3,7 +3,7 @@ SSF CONSTANT-TIME HELPERS: SECRET-DEPENDENT BRANCHES IN COMPILED CODE (ARMv6-M)
 Audit date : 2026-11-27
 Scope      : constant-time select / swap helpers in _crypto, as compiled (not as written).
              Code at commit c0d17b7 (branch mqtt). arm-none-eabi-gcc 15.2, -mthumb -Os.
-Status     : C1 FIXED, C2 FIXED, C3 FIXED (results below), C4 OPEN (C1 found during RSA-PERF R4 step 0; C2 found by the C1 step 1
+Status     : C1 FIXED, C2 FIXED, C3 FIXED, C4 FIXED (results below) (C1 found during RSA-PERF R4 step 0; C2 found by the C1 step 1
              check). Step 1 of the C1 plan is done; see STEP 1 RESULTS.
 
 FINDING
@@ -624,7 +624,7 @@ Steps (TDD):
      time" (C3 closed, C4 if opened); this file.
   6. Only if asked: full suites, commit.
 
-C4. Miller-Rabin is variable time in the accepted prime                              OPEN
+C4. Miller-Rabin is variable time in the accepted prime                             FIXED
     Opened 2026-11-28 (user), to fix after C3. SSFBNIsProbablePrime, on the candidate that
     becomes p or q:
       - SSFBNTrailingZeros(n - 1) and SSFBNShiftRight(d, s) give away s, the power of 2
@@ -783,3 +783,113 @@ Steps (TDD):
   4. Measure: one SSFBNIsProbablePrime on an RSA-2048 prime (5 rounds) on ARMv7-A and M0+,
      before / after; the keygen estimate; image size.
   5. Docs: deferred with C3's, unless asked.
+
+C4 STEP 1 RESULTS (red, code at C3)
+-----------------------------------
+a. ctcheck: new case SSFBNIsProbablePrime(n, 3 rounds) on five 256-bit primes (top two
+   bits set, so the same public bit length) with s = 1, 2, 3, 5, 9, and the same PRNG seed
+   for each. All five return true. Red on gcc M4 -Os, the only failing case: variants 1-4
+   trace differently from variant 0 (316,743 blocks for s = 1, 318,555 for s = 2, 321,468
+   for s = 3). The differing counts are in the Montgomery squarings (_SSFBNMulAddRow) and
+   the comparisons (_SSFBNRawCmp, SSFCryptCTLt / NonZero), as expected from leaks 1-4. The
+   other 37 cases stay ok.
+   Harness note: ctcheck must build from a copy of the tree with unit tests off. Built from
+   the repo directly (SSF_CONFIG_*_UNIT_TEST = 1), test-only code is linked in (safegcd's
+   _SSFBNS30IsPos range check), and ModInvCT, ECDH and ECDSA appear to fail.
+b. ssfbn_ut.c, two CT-C4 blocks:
+   - SSFBNTrailingZerosCT against SSFBNTrailingZeros with the lowest set bit at every
+     position (random bits above it), lengths 1 / 2 / 3 / 8 / 32 / max; zero returns
+     32 * len. SSFBNShiftRightCT against SSFBNShiftRight for every shift below the width,
+     on random values at the same lengths. SSF_ASSERT_TEST: shift = width, NULL.
+   - SSFBNIsProbablePrime: 256-bit primes with s = 1, 2, 3, 5, 9, 33, 40, 64, 65, 70 (s is
+     checked) are prime. 256-bit products of two 128-bit primes with s = 40 (the masked path)
+     and s = 72 (the fallback) are composite. Carmichael numbers (561 ... 825265) and strong
+     pseudoprimes to base 2 (2047, 3277, 25326001, 3215031751) are composite (10 rounds).
+     Small primes (5 ... 2^32 - 5) are prime. Every odd n in [5, 4001] matches trial
+     division (10 rounds).
+   Red: the build fails, SSFBNTrailingZerosCT and SSFBNShiftRightCT do not exist.
+   (Public, like SSFBNModSmallCT, so the tests can reach them.)
+
+C4 STEP 2 RESULTS (green)
+-------------------------
+Change (ssfbn):
+  - New public SSFBNTrailingZerosCT(a): reads every limb; a barriered "found" mask keeps
+    only the lowest nonzero limb, and the bit index of its lowest set bit (limb & -limb)
+    comes from five masked tests (0xFFFF0000, 0xFF00FF00, 0xF0F0F0F0, 0xCCCCCCCC,
+    0xAAAAAAAA). Zero returns 32 * len, so no precondition on the value.
+  - New public SSFBNShiftRightCT(a, nBits), nBits < 32 * len (SSF_REQUIRE): one pass per
+    bit b of nBits while 2^b < width, each pass a masked select between a and a >> 2^b
+    over every limb. The pass count and all indexes depend only on len.
+  - SSFBNIsProbablePrime:
+      - s and d come from the two CT functions.
+      - Mont(1) and Mont(n - 1) are precomputed (two new locals, wiped like the others;
+        BN-11's scrub count goes 7 -> 9).
+      - Each round: x = a^d (CT), into Montgomery form. When s <= 64 (_SSF_BN_MR_CT_SQUARINGS):
+        pass = [x == 1] | [x == n - 1], then 63 squarings, each adding [x == n - 1] masked by
+        [j < s] (SSFCryptCTLt). No "reached 1" flag is needed: 1 squares to 1 and never
+        meets n - 1. Comparisons are a new _SSFBNEqMask (OR of XORs, SSFCryptCTIsZero).
+      - When s > 64 (probability 2^-64 for a random prime): the old exact loop, variable
+        time, comparing in Montgomery form. Only "s > 64" is branched on.
+      - Only the round's verdict is branched on; a composite still exits.
+  - The round's result is the same function of (n, a) as before, and the PRNG draws are
+    unchanged, so verdicts and generated primes are unchanged.
+Results:
+  - Host: ssfbn and ssfrsa unit tests pass (new CT-C4 tests included; built without -W
+    warnings under build-linux.ninja).
+  - Old vs new (HEAD ssfbn.c against this one, same driver): SSFBNGenPrime for 24 seeds at
+    256 / 512 / 1024 bits gives identical primes; SSFBNIsProbablePrime on 3,000 random odd
+    256-bit values (a third with many low zero bits) gives identical verdicts (28 primes).
+  - ctcheck: 38 cases x 20 builds, 760 ok, 0 FAIL. The C4 case (s = 1, 2, 3, 5, 9) traces
+    identically on every core, compiler and level; all five accepted as prime.
+
+C4 STEP 3 RESULTS (verify)
+--------------------------
+  - ctcheck: 760 ok, 0 FAIL (step 2; 38 cases x 20 builds).
+  - M0+ crypto unit tests (qemu -cpu cortex-m0, semihosted): 10 / 10 with gcc -Os and with
+    clang -Os, including ssfbn's CT-C4 tests (ssfbn 368 s gcc, 165 s clang).
+  - build-arm.sh: 0 warnings on cortex-m4 and cortex-m0plus (the usual 3 POSIX-only files
+    fail: ssfnetsock.c, ssfnetsock_ut.c, ssftlsc_ut.c).
+  - Host: build-linux 0 warnings; suite 64 / 64.
+  - qemu-arm (armv7-a, armhf, run alone): 0 build warnings; suite 64 / 64.
+
+C4 STEP 4 RESULTS (measure)
+---------------------------
+One SSFBNIsProbablePrime(n, 5 rounds) on 1024-bit values (RSA-2048 prime size) with no
+factor up to 1613, same PRNG seed. Instruction counts under qemu (-Os), start-up
+subtracted; before = b221e18 (C3), after = C4. Cortex-M4 stands in for ARMv7-A, as in C3.
+  Build          Input            Before         After        Delta
+  gcc   M0+      prime s = 1    597,020,816   624,905,019    +4.67%
+                 prime s = 2    597,327,084   624,905,019    +4.62%
+                 prime s = 5    601,293,677   624,905,019    +3.93%
+                 composite s=1  119,927,204   125,579,219    +4.71%
+                 composite s=2  120,123,448   125,579,219    +4.54%
+  clang M0+      prime s = 1    471,532,896   493,340,459    +4.62%
+                 prime s = 5    474,902,351   493,340,459    +3.88%
+                 composite s=1   94,697,957    99,118,651    +4.67%
+  gcc   M4       prime s = 1     98,290,791   102,826,873    +4.61%
+                 prime s = 5     98,955,966   102,826,873    +3.91%
+                 composite s=1   19,763,829    20,688,016    +4.68%
+  clang M4       prime s = 1    100,270,493   104,817,613    +4.53%
+                 prime s = 5    100,943,496   104,817,613    +3.84%
+                 composite s=1   20,158,349    21,084,083    +4.59%
+After C4 the count is the same for every prime (s = 1, 2, 5) and for every composite
+rejected in round 1 (s = 1, 2), on all four builds: a 1024-bit cross-check of ctcheck.
+Cost: 63 Montgomery squarings per round against about 1,300 Montgomery operations for
+the 1024-bit exponentiation, about +4.7%; less when s is larger (the old loop already
+squared s - 1 times).
+Keygen: the plan's +0.3% estimate was wrong. It assumed composites exit before the
+squarings, but a composite's round 1 also runs all 63 (x is neither 1 nor n - 1, so the
+verdict needs every step). Miller-Rabin work in RSA-2048 keygen is about 190 composite
+first rounds plus 2 x 5 prime rounds, all about +4.7%, and trial division and the rest are
+a few percent. So RSA keygen is about +4.5%, the same on M0+ and M4.
+If that is too much: S_MAX = 32 would halve it (about +2.3%), with the fallback (and its
+leak of "s > 32") taken by one prime in 2^32.
+Code: client image identical with LTO (M0+ 88,249, M4 83,172; the client image has no RSA
+keygen); without LTO M0+ 113,351 -> 113,359 (+8), M4 103,855 -> 103,855. ssfbn.o +574 B
+(M0+, 20,318 -> 20,892), +538 B (M4, 16,848 -> 17,386).
+Decision (user, 2026-11-29): keep S_MAX = 64.
+
+C4 STEP 5 (docs): DEFERRED with C3's. To do later: ssfbn.md (SSFBNTrailingZerosCT and
+SSFBNShiftRightCT references; SSFBNIsProbablePrime constant time on primes except the
+s > 64 fallback, composites exit early; the keygen cost), and _crypto/README.md
+"Constant time" (RSA keygen's Miller-Rabin added to the covered list).

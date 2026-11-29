@@ -663,6 +663,47 @@ uint32_t SSFBNTrailingZeros(const SSFBN_t *a)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the trailing zero bit count (32 * len when a is zero), constant time in a's value.    */
+/* --------------------------------------------------------------------------------------------- */
+uint32_t SSFBNTrailingZerosCT(const SSFBN_t *a)
+{
+    uint32_t found = 0u; /* all ones once a nonzero limb has been seen */
+    uint32_t result = 0u;
+    uint16_t i;
+
+    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(a->limbs != NULL);
+
+    /* Read every limb; only the lowest nonzero one contributes its position */
+    for (i = 0u; i < a->len; i++)
+    {
+        SSFBNLimb_t limb = a->limbs[i];
+        SSFBNLimb_t low = limb & (0u - limb); /* the lowest set bit alone (0 for 0) */
+        uint32_t nz = 0u - SSFCryptCTNonZero(limb);
+        uint32_t take;
+        uint32_t pos;
+
+        SSF_CT_VALUE_BARRIER(nz);
+        take = nz & ~found;
+        SSF_CT_VALUE_BARRIER(take);
+
+        /* The bit index of the single set bit in low, one masked test per index bit */
+        pos = (SSFCryptCTNonZero(low & 0xFFFF0000u) << 4) |
+              (SSFCryptCTNonZero(low & 0xFF00FF00u) << 3) |
+              (SSFCryptCTNonZero(low & 0xF0F0F0F0u) << 2) |
+              (SSFCryptCTNonZero(low & 0xCCCCCCCCu) << 1) |
+              SSFCryptCTNonZero(low & 0xAAAAAAAAu);
+
+        result |= take & (((uint32_t)i * SSF_BN_LIMB_BITS) + pos);
+        found |= nz;
+    }
+
+    /* No set bit: every bit is a trailing zero */
+    result |= ~found & ((uint32_t)a->len * SSF_BN_LIMB_BITS);
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Shifts a left by 1 bit in place.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 void SSFBNShiftLeft1(SSFBN_t *a)
@@ -817,6 +858,55 @@ void SSFBNShiftRight(SSFBN_t *a, uint32_t nBits)
             SSFBNLimb_t newCarry = (SSFBNLimb_t)(limb << (SSF_BN_LIMB_BITS - bitShift));
             a->limbs[i - 1u] = (SSFBNLimb_t)((limb >> bitShift) | carry);
             carry = newCarry;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Shifts a right by nBits (< 32 * len) in place, constant time in nBits and in a's value.       */
+/* --------------------------------------------------------------------------------------------- */
+void SSFBNShiftRightCT(SSFBN_t *a, uint32_t nBits)
+{
+    uint32_t width;
+    uint32_t sh;
+    uint32_t b;
+    uint16_t n;
+    uint16_t i;
+
+    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(a->limbs != NULL);
+    SSF_REQUIRE(nBits < ((uint32_t)a->len * SSF_BN_LIMB_BITS));
+
+    n = a->len;
+    width = (uint32_t)n * SSF_BN_LIMB_BITS;
+
+    /* One pass per bit b of nBits: shift by 2^b, keep the result only when bit b is set. */
+    /* The pass count and every index depend only on the public length.                    */
+    for (b = 0u, sh = 1u; sh < width; b++, sh <<= 1)
+    {
+        uint32_t m = 0u - ((nBits >> b) & 1u);
+
+        SSF_CT_VALUE_BARRIER(m);
+
+        /* Bottom-up: a[i] is rewritten only after every source above it has been read */
+        for (i = 0u; i < n; i++)
+        {
+            SSFBNLimb_t v;
+
+            /* Is this pass a shift within limbs? (public) */
+            if (sh < SSF_BN_LIMB_BITS)
+            {
+                /* Yes, combine this limb with the low bits of the next one */
+                SSFBNLimb_t hi = ((uint16_t)(i + 1u) < n) ? a->limbs[i + 1u] : 0u;
+                v = (a->limbs[i] >> sh) | (hi << (SSF_BN_LIMB_BITS - sh));
+            }
+            else
+            {
+                /* No, move whole limbs down by sh / 32 */
+                uint32_t src = (uint32_t)i + (sh / SSF_BN_LIMB_BITS);
+                v = (src < n) ? a->limbs[src] : 0u;
+            }
+            a->limbs[i] = (v & m) | (a->limbs[i] & ~m);
         }
     }
 }
@@ -4045,6 +4135,27 @@ bool SSFBNRandomBelow(SSFBN_t *a, const SSFBN_t *bound, SSFPRNGContext_t *prng)
     return false;
 }
 
+/* Squarings per Miller-Rabin round on the constant-time path: covers every s <= 64. */
+#define _SSF_BN_MR_CT_SQUARINGS (64u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns all ones when a == b (same len), else 0; reads every limb, no branch on the values.   */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFBNEqMask(const SSFBN_t *a, const SSFBN_t *b)
+{
+    SSFBNLimb_t diff = 0u;
+    uint32_t m;
+    uint16_t i;
+
+    for (i = 0u; i < a->len; i++)
+    {
+        diff |= a->limbs[i] ^ b->limbs[i];
+    }
+    m = 0u - SSFCryptCTIsZero(diff);
+    SSF_CT_VALUE_BARRIER(m);
+    return m;
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* If n passes all rounds of Miller-Rabin then returns true (n is probably prime), else false.   */
 /* --------------------------------------------------------------------------------------------- */
@@ -4055,6 +4166,8 @@ bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *p
     SSFBN_DEFINE(a, SSF_BN_MAX_MOD_LIMBS);
     SSFBN_DEFINE(x, SSF_BN_MAX_MOD_LIMBS);
     SSFBN_DEFINE(nm3, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(mOne, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(mNm1, SSF_BN_MAX_MOD_LIMBS);
     SSFBNMONT_DEFINE(mont, SSF_BN_MAX_MOD_LIMBS); /* candidate is a Montgomery modulus */
     uint32_t s = 0;
     uint16_t round;
@@ -4074,13 +4187,17 @@ bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *p
     /* nm1 = n - 1. */
     (void)SSFBNSubUint32(&nm1, n, 1u);
 
-    /* Write n-1 = 2^s * d; n-1 is even (n odd, n > 3), so TrailingZeros is defined. */
+    /* Write n-1 = 2^s * d; n-1 is even (n odd, n > 3), so 1 <= s < bitLen(n). s is secret: */
+    /* the count and the shift are constant time.                                           */
     SSFBNCopy(&d, &nm1);
-    s = SSFBNTrailingZeros(&d);
-    SSFBNShiftRight(&d, s);
+    s = SSFBNTrailingZerosCT(&d);
+    SSFBNShiftRightCT(&d, s);
 
-    /* Precompute Montgomery context for n. */
+    /* Precompute Montgomery context for n, and Mont(1) and Mont(n - 1) to compare against. */
     SSFBNMontInit(&mont, n);
+    SSFBNSetOne(&mOne, n->len);
+    SSFBNMontConvertIn(&mOne, &mOne, &mont);
+    SSFBNMontConvertIn(&mNm1, &nm1, &mont);
 
     /* nm3 = n - 3 for the witness-range rejection check. */
     (void)SSFBNSubUint32(&nm3, n, 3u);
@@ -4124,45 +4241,58 @@ bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *p
             (void)SSFBNAddUint32(&a, &a, 2u);
         }
 
-        /* x = a^d mod n. */
+        /* x = a^d mod n, then into Montgomery form for the squarings. */
         SSFBNModExpMont(&x, &a, &d, &mont);
-
-        /* Does x equal 1 or n-1? */
-        if ((SSFBNIsOne(&x)) || (SSFBNCmp(&x, &nm1) == 0))
-        {
-            /* Yes, this witness is inconclusive. Try another round. */
-            continue;
-        }
-
-        /* Square x in Montgomery form up to s-1 times, comparing each, converted out into a */
-        cont = false;
         SSFBNMontConvertIn(&x, &x, &mont);
-        for (r = 1; r < s; r++)
-        {
-            SSFBNMontSquare(&x, &x, &mont);
-            SSFBNMontConvertOut(&a, &x, &mont);
 
-            /* Did squaring hit n-1? */
-            if (SSFBNCmp(&a, &nm1) == 0)
+        /* n passes this round iff x == 1, or x^(2^j) == n - 1 for some j in [0, s - 1]. Once */
+        /* x reaches 1 it stays 1 and never meets n - 1, so "1 before n - 1" needs no flag.   */
+        /* Is s small enough for the fixed squaring count? (s > 64 has probability 2^-64)     */
+        if (s <= _SSF_BN_MR_CT_SQUARINGS)
+        {
+            /* Yes, square a fixed 63 times; the comparisons count only while j < s */
+            uint32_t pass = _SSFBNEqMask(&x, &mOne) | _SSFBNEqMask(&x, &mNm1);
+
+            for (r = 1u; r < _SSF_BN_MR_CT_SQUARINGS; r++)
             {
-                /* Yes, witness inconclusive. */
-                cont = true;
-                break;
+                uint32_t live = 0u - SSFCryptCTLt(r, s);
+
+                SSF_CT_VALUE_BARRIER(live);
+                SSFBNMontSquare(&x, &x, &mont);
+                pass |= live & _SSFBNEqMask(&x, &mNm1);
             }
-            /* Did squaring reach 1 without first passing through n-1? */
-            if (SSFBNIsOne(&a))
+            cont = (pass != 0u);
+        }
+        else
+        {
+            /* No, exact variable-time loop: s - 1 squarings, stopping at n - 1 or 1 */
+            cont = (_SSFBNEqMask(&x, &mOne) | _SSFBNEqMask(&x, &mNm1)) != 0u;
+            for (r = 1u; (r < s) && (cont == false); r++)
             {
-                /* Yes, definitive composite via non-trivial sqrt(1). */
-                goto cleanup;
+                SSFBNMontSquare(&x, &x, &mont);
+                /* Did squaring hit n - 1? */
+                if (_SSFBNEqMask(&x, &mNm1) != 0u)
+                {
+                    /* Yes, witness inconclusive. */
+                    cont = true;
+                }
+                /* Did squaring reach 1 without first passing through n - 1? */
+                else if (_SSFBNEqMask(&x, &mOne) != 0u)
+                {
+                    /* Yes, definitive composite via non-trivial sqrt(1). */
+                    break;
+                }
+                /* No, keep squaring */
             }
         }
 
-        /* Did we find a pass condition inside the inner loop? */
+        /* Did this witness prove n composite? (only the verdict is branched on) */
         if (cont == false)
         {
-            /* No, this witness proves n composite. */
+            /* Yes, reject; composites are discarded, so exiting early reveals nothing kept. */
             goto cleanup;
         }
+        /* No, n is still a probable prime. */
     }
 
     ok = true;
@@ -4179,6 +4309,10 @@ cleanup:
     _SSF_BN_SCRUB_HOOK(x.limbs, (size_t)x.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&nm3);
     _SSF_BN_SCRUB_HOOK(nm3.limbs, (size_t)nm3.cap * sizeof(SSFBNLimb_t));
+    SSFBNZeroize(&mOne);
+    _SSF_BN_SCRUB_HOOK(mOne.limbs, (size_t)mOne.cap * sizeof(SSFBNLimb_t));
+    SSFBNZeroize(&mNm1);
+    _SSF_BN_SCRUB_HOOK(mNm1.limbs, (size_t)mNm1.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&mont.mod);
     _SSF_BN_SCRUB_HOOK(mont.mod.limbs, (size_t)mont.mod.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&mont.rr);

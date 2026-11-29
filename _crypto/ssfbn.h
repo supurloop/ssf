@@ -223,6 +223,7 @@ int8_t SSFBNCmpUint32(const SSFBN_t *a, uint32_t val);
 /* --------------------------------------------------------------------------------------------- */
 uint32_t SSFBNBitLen(const SSFBN_t *a);
 uint32_t SSFBNTrailingZeros(const SSFBN_t *a);
+uint32_t SSFBNTrailingZerosCT(const SSFBN_t *a);
 #define SSFBNGetBit(a, pos) \
     ((((uint32_t)(pos) >> 5u) >= (uint32_t)(a)->len) ? (uint8_t)0u : \
      (uint8_t)(((a)->limbs[(uint32_t)(pos) >> 5u] >> ((uint32_t)(pos) & 0x1Fu)) & 1u))
@@ -236,6 +237,7 @@ void SSFBNShiftLeft1(SSFBN_t *a);
 void SSFBNShiftRight1(SSFBN_t *a);
 void SSFBNShiftLeft(SSFBN_t *a, uint32_t nBits);
 void SSFBNShiftRight(SSFBN_t *a, uint32_t nBits);
+void SSFBNShiftRightCT(SSFBN_t *a, uint32_t nBits);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Basic arithmetic                                                                              */

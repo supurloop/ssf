@@ -34,11 +34,14 @@
 #include "ssfport.h"
 #include "ssfassert.h"
 #include "ssfbase64.h"
+#include "ssfcrypt.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Local vars                                                                                    */
 /* --------------------------------------------------------------------------------------------- */
-static const uint8_t _b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
+#if SSF_CONFIG_BASE64_UNIT_TEST == 1
+void (*_ssfBase64UTScrubHook)(const uint8_t *b24, size_t b24Size) = NULL;
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Branch-free masks for a byte value x (0-255): all ones if lo <= x <= hi (or x == c), else 0.  */
@@ -46,6 +49,21 @@ static const uint8_t _b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvw
 #define _SSF_B64_IN(x, lo, hi) \
     ((uint32_t)0u - (((((uint32_t)(lo) - 1u) - (x)) & ((x) - ((uint32_t)(hi) + 1u))) >> 31))
 #define _SSF_B64_EQ(x, c) ((uint32_t)0u - ((((x) ^ (uint32_t)(c)) - 1u) >> 31))
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the character for a 6-bit value v (0-63) with no table index or branch on v.          */
+/* --------------------------------------------------------------------------------------------- */
+static char _SSFBase64EncChar(uint32_t v)
+{
+    uint32_t c;
+
+    /* Hide v's range from the optimizer so it cannot turn a term below into a select */
+    SSF_CT_VALUE_BARRIER(v);
+    /* 'A' + v, then +6 past 25 ('a'), -75 past 51 ('0'), -15 past 61 ('+'), +3 past 62 ('/') */
+    c = v + 'A' + (((25u - v) >> 8) & 6u) - (((51u - v) >> 8) & 75u) -
+        (((61u - v) >> 8) & 15u) + (((62u - v) >> 8) & 3u);
+    return (char)c;
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns constant-time encoding 0-63 for valid char, 64 for '=' pad, else 65 for invalid.      */
@@ -120,7 +138,7 @@ uint8_t SSFBase64Dec32To24(const char *b32, uint8_t *b24out, size_t b24outSize)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Encodes 24-bit input block as 32-bit output.                                                  */
+/* Encodes 24-bit input block as 32-bit output; constant time in the data, b24 copy wiped.      */
 /* --------------------------------------------------------------------------------------------- */
 void SSFBase64Enc24To32(const uint8_t *b24in, size_t b24inLen, char *b32out, size_t b32outSize)
 {
@@ -136,12 +154,22 @@ void SSFBase64Enc24To32(const uint8_t *b24in, size_t b24inLen, char *b32out, siz
     else b24[1] = 0;
     if (b24inLen >= 3) b24[2] = b24in[2];
     else b24[2] = 0;
-    *b32out = _b64[*b24 >> 2];
-    *(b32out + 1) = _b64[((*b24 << 4) & 0x3f) | (*(b24 + 1) >> 4)];
-    if (b24inLen >= 2) *(b32out + 2) = _b64[((*(b24 + 1) << 2) & 0x3f) | (*(b24 + 2) >> 6)];
+    b32out[0] = _SSFBase64EncChar((uint32_t)b24[0] >> 2);
+    b32out[1] = _SSFBase64EncChar((((uint32_t)b24[0] << 4) & 0x3fu) | ((uint32_t)b24[1] >> 4));
+    /* Padding depends only on the length */
+    if (b24inLen >= 2)
+    {
+        b32out[2] = _SSFBase64EncChar((((uint32_t)b24[1] << 2) & 0x3fu) |
+                                      ((uint32_t)b24[2] >> 6));
+    }
     else b32out[2] = '=';
-    if (b24inLen >= 3) *(b32out + 3) = _b64[*(b24 + 2) & 0x3f];
+    if (b24inLen >= 3) b32out[3] = _SSFBase64EncChar((uint32_t)b24[2] & 0x3fu);
     else b32out[3] = '=';
+    /* The copy may hold secret bytes: wipe it */
+    SSFCryptSecureZero(b24, sizeof(b24));
+#if SSF_CONFIG_BASE64_UNIT_TEST == 1
+    if (_ssfBase64UTScrubHook != NULL) _ssfBase64UTScrubHook(b24, sizeof(b24));
+#endif
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -160,8 +188,12 @@ bool SSFBase64Encode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, size_
     {
         /* Yes, encode the next block */
         SSFBase64Enc24To32(in, inLen, outStr, outSize);
-        in += 3;
-        if (inLen >= 3) inLen -= 3;
+        /* A short block is the last: stop without moving in past the end of its buffer */
+        if (inLen >= 3)
+        {
+            in += 3;
+            inLen -= 3;
+        }
         else inLen = 0;
         outStr += 4;
         outSize -= 4;

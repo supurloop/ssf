@@ -27,7 +27,8 @@ Status     : G01 done (commit 9041eba, 2026-11-26). G02 done (commit d510ab3, 20
              M08 done (commit 657b056, 2026-11-27).
              M09 done (commit 9d0ceea, 2026-11-27).
              M10 done (commit 2c2473f, 2026-11-27).
-             G14 done (2026-11-28).
+             G14 done (commit 7d1dae7, 2026-11-28).
+             G07 done (2026-11-29).
              Everything else is plan only.
 
 Layout
@@ -591,6 +592,121 @@ AWSPROV-G07  ssfbase64: constant-time encode, wipe the working copy
            and no data-dependent branch (objdump).
   Done   : ./ssf and ASan pass; tools/coverage 100% of the changed lines; ARM / XC32 no
            warnings; README Base64 size figure updated if it changes.
+
+  Found in the code (2026-11-29)
+    - SSFBase64Enc24To32 (ssfbase64.c:125) is as described: four _b64[] loads indexed by data
+      bits, and a b24[3] stack copy (zero-filled past b24inLen) that is never wiped. Padding
+      and the per-block loop in SSFBase64Encode branch only on lengths.
+    - The proposed mapping is correct: checked for all 64 values on the host. Built for
+      Cortex-M0+ with arm-none-eabi-gcc -Os it compiles to adds/subs/shifts/ands only, with no
+      load and no branch.
+    - Encode callers: ssfpem (SSFPEMEncode, the G06 path), ssfbase64url (SSFBase64URLEncode),
+      ssfjson / ssfubjson (PrintBase64, any app data), ssfnetws (the random Sec-WebSocket-Key
+      and the accept hash).
+    - Not in the G07 text: SSFBase64URLEncode converts the result with a per-character
+      branch on '+', '/' and '='. That undoes a constant-time base64 encode for URL output,
+      the encoding of JWK private keys, which ssfbase64url.md names as its reason to scrub.
+      SSFBase64URLDecode maps '-' and '_' the same way (ssfbase64url.md documents that
+      branch). Its validation loop also branches on '+', '/' and '=', but for valid input
+      those results depend only on where the padding is.
+    - Not in the G07 text: SSFBase64Encode does "in += 3" on its last block when inLen < 3,
+      which moves the pointer past one-past-the-end (undefined pointer arithmetic, though
+      it is never read). It is a one-line fix in the same loop.
+    - ssfbase64 depends only on ssfport.h today. SSFCryptSecureZero adds ssfcrypt, which
+      ssfpem and ssfbase64url in _codec already use.
+    - Dec32To24 keeps decoded 6-bit values only in scalars (no array), so it has nothing
+      comparable to wipe.
+
+  Decisions (need approval)
+    D1 Wiping the encoder's copy.
+       A (recommended) keep b24[3]; SSFCryptSecureZero it before return; a unit-test hook
+         _ssfBase64UTScrubHook (b24, size) under SSF_CONFIG_BASE64_UNIT_TEST, called after
+         the wipe, as in ssfpem. Adds the ssfcrypt dependency (documented).
+       B drop the array and read the three bytes into scalars. No dependency, but nothing
+         stops the compiler spilling them, and a test cannot check it.
+    D2 ssfbase64url.
+       A (recommended) in the same task: Encode maps '+'->'-' and '/'->'_' with masks
+         (_SSF_B64_EQ, already in ssfbase64.c, moved or copied) and takes the unpadded
+         length from inLen (4*floor(n/3) + {0,2,3}) instead of testing for '='. Decode maps
+         '-'/'_' with masks. Then drop the "still branches on the character" sentence.
+       B G07 as written; document that URL encoding still branches per character.
+    D3 The "in += 3" past the end: A (recommended) fix it here (advance by min(3, inLen));
+       B leave it.
+  Approved: D1-D3 option A, as recommended, TDD, then a correctness and security audit,
+  2026-11-29.
+
+  Change (if D1-D3 A)
+    - _codec/ssfbase64.c: the mask mapping, used for all four characters; b24 wiped with
+      SSFCryptSecureZero, then the hook; the in-pointer fix; _b64[] removed.
+    - _codec/ssfbase64.h: hook declaration under SSF_CONFIG_BASE64_UNIT_TEST.
+    - _codec/ssfbase64url.c: mask-based alphabet translation both ways; the unpadded length
+      from inLen.
+    - Docs: ssfbase64.md (encoding is constant-time per character; ssfcrypt dependency;
+      drop the "public data only" text), ssfpem.md (replace "Encode public data" with the
+      constant-time note; the body loop branches only on length), ssfbase64url.md (drop the
+      branching sentence), README sizes for Base64 and Base64URL if they change (measured on
+      Cortex-M4 -Os, as the table says).
+
+  Test (TDD: each new test fails before its fix)
+    - Exhaustive differential: every 1-, 2- and 3-byte input (256 + 65536 + 16.7 M blocks)
+      through SSFBase64Enc24To32 matches a reference table encoder kept in the unit test.
+      This covers all 64 values in every position. Time it; if it is too slow for ./ssf, run
+      all 2- and 1-byte inputs plus all 64 values per position in every third byte.
+    - The scrub hook sees b24 all zero after every block length (1, 2, 3), direct and via
+      SSFBase64Encode.
+    - Existing ssfbase64, ssfpem (OpenSSL byte-exact), ssfbase64url, ssfjson, ssfubjson,
+      ssfnetws vectors unchanged.
+    - ssfbase64url: differential against the old translation (in the unit test) for every
+      input of 0 to 3 bytes and random longer ones; decode round-trips.
+    - ASan with an exact-size heap input for the in-pointer fix (the old pointer arithmetic
+      is not detectable by ASan, so this only shows reads stay in bounds).
+    - objdump of the Cortex-M0+ and M4 -Os builds: Enc24To32 and the URL translation have
+      no table load and no branch that depends on data (only length branches remain).
+    - Mutants on the mapping constants, the wipe, the hook, the pointer fix and the URL masks.
+    - tools/coverage _codec: 100% of changed lines; ASan; ARM M4/M0+, XC32 (warnings only),
+      XC16; features.sh.
+
+  Result (2026-11-29)
+    - ssfbase64.c: _SSFBase64EncChar maps a 6-bit value to its character with the approved
+      formula, behind SSF_CT_VALUE_BARRIER (C1) on v; _b64[] removed. Enc24To32 wipes b24 with
+      SSFCryptSecureZero, then calls _ssfBase64UTScrubHook (unit-test builds). Encode advances
+      in only past a full block. ssfbase64.h declares the hook.
+    - ssfbase64url.c: masks built with SSFCryptCTEq (ssfcrypt.h, C1, with its value barriers)
+      instead of a copy of _SSF_B64_EQ. Encode swaps '+'/'/' and takes the unpadded length from
+      inLen. Decode validates with masks (bad char, data after '=', '=' count), branching only
+      on the verdict and the '=' count, and swaps '-'/'_' with masks.
+    - Docs: ssfbase64.md (encode and decode constant-time, as compiled; the wipe; ssfcrypt
+      dependency), ssfpem.md (the "Encode public data" caveat replaced), ssfbase64url.md.
+      README sizes kept: Cortex-M4 -Os ssfbase64 837 -> 781 B, ssfbase64url 496 -> 510 B,
+      Enc24To32 frame 16 -> 32 B; the ~700 B / ~64 B / ~1.1 KB figures still hold.
+    - Unit tests (TDD): the wipe test was red (no hook call), then green. The exhaustive
+      1/2/3-byte comparison against the old table encoder (16.8 M blocks, 0.13 s) and the
+      ssfbase64url differentials against the old functions (kept in the test file) passed
+      before and after: they pin the unchanged output byte for byte, buffers included.
+    - Compiled-code checks (scratch tools, not committed, as for C1): ctcheck-style qemu traces
+      of SSFBase64Encode/Decode, SSFBase64URLEncode/Decode and SSFPEMEncode at 4 lengths x 6
+      data variants, gcc and clang, -Os/-O2, M0+/M23/M3/M4/M33 (20 builds). Red before: the
+      URL encode and decode diverged in all 20. After: 400/400 identical. A relocation check (no
+      data reference but assert strings in the encode/decode functions, no alphabet in
+      .rodata) was red in all 20 builds before and passes in all 20 after. Without the barrier
+      the traces also pass with these compilers; it is kept as a guard.
+    - Mutants: 28; 26 killed. Equivalent: the old in += 3 (never dereferenced) and the barrier
+      (output unchanged; see the trace run above).
+    - Independent review (fresh agent, code only): no correctness or security bug; a 3 M-input
+      differential fuzz of the new functions against HEAD's under ASan + UBSan found no
+      difference. Acted on its low findings: the URL decode differential now also runs with
+      output buffers that are too small (the partial-output wipe), and a new test pins the
+      longest accepted input (MAX_ENCODED_LEN - 5; one more is refused), which kills a mutant
+      of the pre-existing length check. Every build file that compiles ssfbase64.c also
+      compiles ssfcrypt.c.
+    - Coverage (tools/coverage _codec): every changed line; ssfbase64.c 98.92% (the one line
+      missed is the old unreachable "else outSize = 0" in Decode), ssfbase64url.c 100%; the
+      only untaken branches are assert failures.
+    - ./ssf 64/64 (also after the review's test additions); the full ASan + UBSan suite 64/64;
+      tools/config-matrix/features.sh 25/25 rows, 0 warnings.
+      build-arm.sh 0 warnings (the 3 POSIX socket files fail as before). XC32 v6.00 and XC16
+      v2.10 compile the changed files with 0 warnings, as at HEAD. doccheck fails for the
+      three docs exactly as at HEAD (not set up; no C block changed).
 
 AWSPROV-G08  ssfecdsa: wipe d and the projective Q on every PubKeyFromPrivKey / KeyGen return
   Approved 2026-11-27 (ssfecdsa change).

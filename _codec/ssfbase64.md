@@ -12,6 +12,7 @@ alphabet (`A–Z`, `a–z`, `0–9`, `+`, `/`) with `=` padding.
 ## [↑](#ssfbase64--base64-encoderdecoder) Dependencies
 
 - [`ssfport.h`](../ssfport.h)
+- [`ssfcrypt`](../_crypto/ssfcrypt.md) — `SSFCryptSecureZero()` to wipe the encoder's block copy
 
 <a id="notes"></a>
 
@@ -29,13 +30,18 @@ alphabet (`A–Z`, `a–z`, `0–9`, `+`, `/`) with `=` padding.
   characters with `=`.
 - `outLenOpt` may be `NULL` for [`SSFBase64Encode()`](#ssfbase64encode) when the encoded length
   is not needed.
-- **Decoding is constant-time per character.** [`SSFBase64Decode()`](#ssfbase64decode) maps each
-  character to its value with mask arithmetic, with no branch or table index that depends on the
-  character, so decoding a PEM or JWK private key does not leak its text through timing. Only
-  whether the input is valid and where its padding falls affect the path taken.
-  [`SSFBase64Encode()`](#ssfbase64encode) still indexes the alphabet table by data; its in-tree
-  caller, the [`ssfpem`](ssfpem.md) encoder, is documented for public data (certificates and
-  CSRs) only.
+- **Encoding and decoding are constant-time per character.**
+  [`SSFBase64Decode()`](#ssfbase64decode) maps each character to its value, and
+  [`SSFBase64Encode()`](#ssfbase64encode) each 6-bit value to its character, with mask
+  arithmetic: no branch or table index depends on the data, so encoding or decoding a private
+  key does not leak it through timing or cache use. Only the lengths, whether the input is valid,
+  and where its padding falls affect the path taken. Checked as compiled (AWSPROV-G07) with
+  arm-none-eabi-gcc and clang at `-Os` and `-O2` for Cortex-M0+, M23, M3, M4 and M33: qemu
+  instruction traces are identical for different data of one length (the method of
+  `ct_branch_audit.txt`), and the object code references no table.
+- **The encoder leaves no copy behind.** [`SSFBase64Encode()`](#ssfbase64encode) copies each
+  1- to 3-byte input block to the stack to zero-fill a short last block, and wipes the copy with
+  `SSFCryptSecureZero()` before it returns. Decoded values are held only in scalars.
 
 <a id="configuration"></a>
 

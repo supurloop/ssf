@@ -46,7 +46,7 @@ bool SSFBase64URLEncode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, si
 {
     size_t b64Len;
     size_t i;
-    size_t writePos;
+    size_t urlLen;
 
     SSF_REQUIRE(in != NULL);
     SSF_REQUIRE(outStr != NULL);
@@ -64,17 +64,24 @@ bool SSFBase64URLEncode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, si
         return false;
     }
 
-    /* Yes, convert in place to the URL-safe alphabet and strip padding */
-    writePos = 0;
-    for (i = 0; i < b64Len; i++)
+    /* Yes, unpadded length from inLen alone: 4 per full group, then 2 or 3 for a partial one */
+    urlLen = (inLen / 3u) * 4u;
+    if ((inLen % 3u) != 0u) urlLen += (inLen % 3u) + 1u;
+    SSF_ASSERT(urlLen <= b64Len);
+
+    /* Convert in place to the URL-safe alphabet with masks, no branch on the character */
+    for (i = 0; i < urlLen; i++)
     {
-        if (outStr[i] == '+') outStr[writePos++] = '-';
-        else if (outStr[i] == '/') outStr[writePos++] = '_';
-        else if (outStr[i] != '=') outStr[writePos++] = outStr[i];
+        uint32_t c = (uint8_t)outStr[i];
+
+        c ^= (0u - SSFCryptCTEq(c, '+')) & (uint32_t)('+' ^ '-');
+        c ^= (0u - SSFCryptCTEq(c, '/')) & (uint32_t)('/' ^ '_');
+        outStr[i] = (char)c;
     }
-    SSF_ENSURE(writePos < outStrSize);
-    outStr[writePos] = '\0';
-    *outStrLen = writePos;
+    /* Strip the padding */
+    SSF_ENSURE(urlLen < outStrSize);
+    outStr[urlLen] = '\0';
+    *outStrLen = urlLen;
     return true;
 }
 
@@ -87,7 +94,9 @@ bool SSFBase64URLDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t
     char padded[SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN];
     size_t i;
     size_t paddedLen;
-    size_t padStart;
+    size_t padCount;
+    uint32_t isBad;
+    uint32_t isPadSeen;
     bool ok;
 
     SSF_REQUIRE(inStr != NULL);
@@ -103,45 +112,38 @@ bool SSFBase64URLDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t
         return false;
     }
 
-    /* Yes, validate before copying; padStart == inStrLen means no pad char seen yet */
-    padStart = inStrLen;
+    /* Yes, validate before copying, with masks: no branch on a character, only on the verdict */
+    isBad = 0;
+    isPadSeen = 0;
+    padCount = 0;
     for (i = 0; i < inStrLen; i++)
     {
-        /* Standard alphabet char that is not in the URL-safe alphabet? */
-        if ((inStr[i] == '+') || (inStr[i] == '/'))
-        {
-            /* Yes, reject per RFC 4648 Sec. 3.3 */
-            return false;
-        }
+        uint32_t c = (uint8_t)inStr[i];
+        uint32_t isPad = SSFCryptCTEq(c, '=');
 
-        /* Pad char? */
-        if (inStr[i] == '=')
-        {
-            /* Yes, remember where padding starts */
-            if (padStart == inStrLen) padStart = i;
-        }
-        /* No, data after padding started? */
-        else if (padStart != inStrLen)
-        {
-            /* Yes, padding is only valid at the end per RFC 4648 Sec. 3.3 */
-            return false;
-        }
+        /* '+' or '/' (RFC 4648 Sec. 3.3: not in the URL-safe alphabet), or data after a pad */
+        isBad |= SSFCryptCTEq(c, '+') | SSFCryptCTEq(c, '/') | (isPadSeen & (isPad ^ 1u));
+        isPadSeen |= isPad;
+        padCount += isPad;
     }
+    if (isBad != 0u) return false;
 
     /* Padding present? */
-    if (padStart != inStrLen)
+    if (padCount != 0u)
     {
         /* Yes, at most 2 pad chars and length already a multiple of 4 per RFC 4648 Sec. 3.2 */
-        if ((inStrLen - padStart) > 2u) return false;
+        if (padCount > 2u) return false;
         if ((inStrLen % 4u) != 0u) return false;
     }
 
-    /* Copy and map URL-safe chars to the standard alphabet */
+    /* Copy and map URL-safe chars to the standard alphabet with masks */
     for (i = 0; i < inStrLen; i++)
     {
-        if (inStr[i] == '-') padded[i] = '+';
-        else if (inStr[i] == '_') padded[i] = '/';
-        else padded[i] = inStr[i];
+        uint32_t c = (uint8_t)inStr[i];
+
+        c ^= (0u - SSFCryptCTEq(c, '-')) & (uint32_t)('-' ^ '+');
+        c ^= (0u - SSFCryptCTEq(c, '_')) & (uint32_t)('_' ^ '/');
+        padded[i] = (char)c;
     }
 
     /* Add padding to make length multiple of 4 */

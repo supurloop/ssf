@@ -53,6 +53,8 @@ bool SSFBase64Decode(SSFCStrIn_t inStr, size_t inLenLim, uint8_t *out, size_t ou
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_BASE64_UNIT_TEST == 1
 void SSFBase64UnitTest(void);
+/* Called after every SSFBase64Enc24To32() return with its b24 copy, which must be zero. */
+extern void (*_ssfBase64UTScrubHook)(const uint8_t *b24, size_t b24Size);
 #endif /* SSF_CONFIG_BASE64_UNIT_TEST */
 
 #ifdef __cplusplus

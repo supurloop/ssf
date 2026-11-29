@@ -15,7 +15,7 @@ the encoding used by JWS / JWT (RFC 7515) and other web token formats.
 - [`ssfport.h`](../ssfport.h)
 - [`ssfbase64`](ssfbase64.md) — the standard Base64 codec this module wraps
 - [`ssfcrypt`](../_crypto/ssfcrypt.md) — `SSFCryptSecureZero()` to scrub the decoder's stack
-  scratch buffer
+  scratch buffer, `SSFCryptCTEq()` for the alphabet translation
 
 <a id="notes"></a>
 
@@ -52,8 +52,11 @@ the encoding used by JWS / JWT (RFC 7515) and other web token formats.
 - **Stack scratch is scrubbed.** Base64URL is the encoding of JWK private keys and JWS / HMAC
   secrets, so the re-padded stack copy is cleared with `SSFCryptSecureZero()` before return on
   every path that writes it, and a failed encode clears its output buffer the same way. The
-  underlying [`ssfbase64`](ssfbase64.md) decode is constant-time per character. Translating
-  `-` / `_` to `+` / `/` before decoding still branches on the character.
+  underlying [`ssfbase64`](ssfbase64.md) codec is constant-time per character, and so are the
+  checks and translations here: `+` / `/` and `-` / `_` are swapped with masks, the input is
+  validated without a branch on any character (only on the verdict and the number of `=`), and
+  the encoder takes the unpadded length from `inLen`. Checked as compiled, as for
+  [`ssfbase64`](ssfbase64.md).
 
 <a id="configuration"></a>
 

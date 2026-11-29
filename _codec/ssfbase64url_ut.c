@@ -29,13 +29,225 @@
 /* NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED  */
 /* OF THE POSSIBILITY OF SUCH DAMAGE.                                                            */
 /* --------------------------------------------------------------------------------------------- */
+#include <string.h>
 #include "ssfbase64url.h"
+#include "ssfbase64.h"
 #include "ssfport.h"
 
 #if SSF_CONFIG_BASE64URL_UNIT_TEST == 1
 
+/* --------------------------------------------------------------------------------------------- */
+/* Reference encoder: SSFBase64URLEncode as it was before AWSPROV-G07 (per-character branches).  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFBase64URLUTRefEncode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr,
+                                     size_t outStrSize, size_t *outStrLen)
+{
+    size_t b64Len;
+    size_t i;
+    size_t writePos;
+
+    *outStrLen = 0;
+    if (!SSFBase64Encode(in, inLen, outStr, outStrSize, &b64Len))
+    {
+        memset(outStr, 0, outStrSize);
+        return false;
+    }
+    writePos = 0;
+    for (i = 0; i < b64Len; i++)
+    {
+        if (outStr[i] == '+') outStr[writePos++] = '-';
+        else if (outStr[i] == '/') outStr[writePos++] = '_';
+        else if (outStr[i] != '=') outStr[writePos++] = outStr[i];
+    }
+    outStr[writePos] = '\0';
+    *outStrLen = writePos;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reference decoder: SSFBase64URLDecode as it was before AWSPROV-G07 (per-character branches).  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFBase64URLUTRefDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out,
+                                     size_t outSize, size_t *outLen)
+{
+    char padded[SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN];
+    size_t i;
+    size_t paddedLen;
+    size_t padStart;
+    bool ok;
+
+    SSF_ASSERT(inStr != NULL);
+    SSF_ASSERT(out != NULL);
+    SSF_ASSERT(outLen != NULL);
+
+    *outLen = 0;
+
+    /* Input, up to 3 pad chars, and terminator fit in padded? */
+    if (inStrLen >= (sizeof(padded) - 4u))
+    {
+        /* No, input too long */
+        return false;
+    }
+
+    /* Yes, validate before copying; padStart == inStrLen means no pad char seen yet */
+    padStart = inStrLen;
+    for (i = 0; i < inStrLen; i++)
+    {
+        /* Standard alphabet char that is not in the URL-safe alphabet? */
+        if ((inStr[i] == '+') || (inStr[i] == '/'))
+        {
+            /* Yes, reject per RFC 4648 Sec. 3.3 */
+            return false;
+        }
+
+        /* Pad char? */
+        if (inStr[i] == '=')
+        {
+            /* Yes, remember where padding starts */
+            if (padStart == inStrLen) padStart = i;
+        }
+        /* No, data after padding started? */
+        else if (padStart != inStrLen)
+        {
+            /* Yes, padding is only valid at the end per RFC 4648 Sec. 3.3 */
+            return false;
+        }
+    }
+
+    /* Padding present? */
+    if (padStart != inStrLen)
+    {
+        /* Yes, at most 2 pad chars and length already a multiple of 4 per RFC 4648 Sec. 3.2 */
+        if ((inStrLen - padStart) > 2u) return false;
+        if ((inStrLen % 4u) != 0u) return false;
+    }
+
+    /* Copy and map URL-safe chars to the standard alphabet */
+    for (i = 0; i < inStrLen; i++)
+    {
+        if (inStr[i] == '-') padded[i] = '+';
+        else if (inStr[i] == '_') padded[i] = '/';
+        else padded[i] = inStr[i];
+    }
+
+    /* Add padding to make length multiple of 4 */
+    paddedLen = inStrLen;
+    while ((paddedLen % 4u) != 0u)
+    {
+        padded[paddedLen++] = '=';
+    }
+    padded[paddedLen] = '\0';
+
+    /* Standard Base64 decode succeeded? */
+    ok = SSFBase64Decode(padded, paddedLen, out, outSize, outLen);
+    if (!ok)
+    {
+        /* No, zero partial output: completed blocks plus up to 2 bytes of the rejected block */
+        memset(out, 0, SSF_MIN(*outLen + 2u, outSize));
+        *outLen = 0;
+    }
+    SSF_ASSERT(*outLen <= outSize);
+
+    /* Scrub the stack copy since Base64URL commonly carries key material */
+    memset(padded, 0, paddedLen + 1u);
+    return ok;
+}
+
+
 void SSFBase64URLUnitTest(void)
 {
+    /* ---- AWSPROV-G07: Encode matches the old branching encoder, output buffer byte for ---- */
+    /* ---- byte (every input of 0 to 2 bytes, then random lengths 3 to 100), sizes too. ---- */
+    {
+        uint8_t in[100];
+        char got[140];
+        char exp[140];
+        size_t gotLen;
+        size_t expLen;
+        size_t len;
+        size_t size;
+        uint32_t x;
+        uint32_t seed = 0x2545F491ul;
+        bool gotOk;
+        bool expOk;
+
+        for (x = 0; x < (1ul + 256ul + 65536ul); x++)
+        {
+            if (x == 0u) len = 0;
+            else if (x <= 256u) { len = 1; in[0] = (uint8_t)(x - 1u); }
+            else { len = 2; in[0] = (uint8_t)((x - 257u) >> 8); in[1] = (uint8_t)(x - 257u); }
+            memset(got, 0xA5, sizeof(got));
+            memset(exp, 0xA5, sizeof(exp));
+            gotOk = SSFBase64URLEncode(in, len, got, sizeof(got), &gotLen);
+            expOk = _SSFBase64URLUTRefEncode(in, len, exp, sizeof(exp), &expLen);
+            SSF_ASSERT((gotOk == expOk) && (gotLen == expLen));
+            SSF_ASSERT(memcmp(got, exp, sizeof(got)) == 0);
+        }
+        for (x = 0; x < 3000u; x++)
+        {
+            size_t i;
+
+            len = 3u + (x % 98u);
+            for (i = 0; i < len; i++)
+            {
+                seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+                in[i] = (uint8_t)seed;
+            }
+            /* Every third call gets an output buffer that may be too small */
+            size = ((x % 3u) == 0u) ? (1u + (seed % 140u)) : sizeof(got);
+            memset(got, 0xA5, sizeof(got));
+            memset(exp, 0xA5, sizeof(exp));
+            gotOk = SSFBase64URLEncode(in, len, got, size, &gotLen);
+            expOk = _SSFBase64URLUTRefEncode(in, len, exp, size, &expLen);
+            SSF_ASSERT((gotOk == expOk) && (gotLen == expLen));
+            SSF_ASSERT(memcmp(got, exp, sizeof(got)) == 0);
+        }
+    }
+
+    /* ---- AWSPROV-G07: Decode matches the old branching decoder for every byte value at ---- */
+    /* ---- every position of padded and unpadded inputs, output buffer byte for byte, ---- */
+    /* ---- with output buffers large enough and too small (the partial-output wipe). ---- */
+    {
+        static const size_t outSizes[] = { 12u, 1u, 2u, 4u, 5u };
+        size_t si;
+        static const char *bases[] = { "QUJD", "-_90", "zZaA", "AA==", "AAA=", "_w", "Yg",
+                                       "AAAAAAAA", "A-z_4ME", "YWJjZA", "YWI=" };
+        size_t bi;
+        size_t pos;
+        uint16_t v;
+
+        for (bi = 0; bi < (sizeof(bases) / sizeof(bases[0])); bi++)
+        {
+            size_t blen = strlen(bases[bi]);
+
+            for (pos = 0; pos < blen; pos++)
+            {
+                for (v = 0; v < 256u; v++)
+                {
+                    char q[16];
+                    uint8_t got[12];
+                    uint8_t exp[12];
+                    size_t gotLen = 99;
+                    size_t expLen = 99;
+                    bool gotOk;
+                    bool expOk;
+
+                    memcpy(q, bases[bi], blen);
+                    q[pos] = (char)v;
+                    for (si = 0; si < (sizeof(outSizes) / sizeof(outSizes[0])); si++)
+                    {
+                        memset(got, 0xA5, sizeof(got));
+                        memset(exp, 0xA5, sizeof(exp));
+                        gotOk = SSFBase64URLDecode(q, blen, got, outSizes[si], &gotLen);
+                        expOk = _SSFBase64URLUTRefDecode(q, blen, exp, outSizes[si], &expLen);
+                        SSF_ASSERT((gotOk == expOk) && (gotLen == expLen));
+                        SSF_ASSERT(memcmp(got, exp, sizeof(got)) == 0);
+                    }
+                }
+            }
+        }
+    }
+
     /* ---- Encode: known input ---- */
     {
         char out[64];
@@ -676,6 +888,22 @@ void SSFBase64URLUnitTest(void)
                                           &decodedLen) == true);
             SSF_ASSERT(decodedLen == 1u && decoded[0] == 0xFF);
         }
+    }
+
+    /* ---- Longest input: MAX_ENCODED_LEN - 5 characters decode, one more is refused. ---- */
+    {
+        static char longIn[SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN];
+        static uint8_t longOut[SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN];
+        size_t longLen = SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN - 5u;
+        size_t outLen;
+
+        memset(longIn, 'A', sizeof(longIn));
+        /* A length of 1 mod 4 is never valid, so step back to a decodable length first */
+        while ((longLen % 4u) == 1u) longLen--;
+        SSF_ASSERT(SSFBase64URLDecode(longIn, longLen, longOut, sizeof(longOut), &outLen));
+        SSF_ASSERT(SSFBase64URLDecode(longIn, SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN - 4u, longOut,
+                                      sizeof(longOut), &outLen) == false);
+        SSF_ASSERT(outLen == 0u);
     }
 
     /* ---- Embedded NUL: decoder honors inLen not strlen, NUL is not a Sec. 5 char. ---- */

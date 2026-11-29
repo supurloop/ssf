@@ -74,10 +74,10 @@ a file the application read, or provisioning.
 - **Encoder failure leaves nothing behind.** If `pemSize` is too small for the block and its
   NUL, `SSFPEMEncode()` returns `false` and zeroes all `pemSize` bytes; nothing past them is
   written. The size is checked before anything is written.
-- **Encode public data.** The encoder is meant for certificates and certificate signing
-  requests. It is not constant-time: [`ssfbase64`](ssfbase64.md) encodes by indexing its
-  alphabet table with the data, and leaves the last three input bytes in a stack copy. Do not
-  use it on a private key where timing or stack residue matter.
+- **Encoding is constant-time in the data.** [`ssfbase64`](ssfbase64.md) maps each 6-bit value
+  to its character without a table or a branch on the value, and wipes its stack copy of each
+  input block. The line loop depends only on `derLen`, so the encoder is safe for private keys
+  as well as certificates and certificate signing requests.
 - **`pemOpt` must not overlap `derOpt` or `labelStr`** (`SSF_REQUIRE`), even when `pemSize` is too
   small. The label is copied into both the BEGIN and END lines, so re-encoding a decoded block
   into the text it was decoded from (where the label lives) is refused rather than producing

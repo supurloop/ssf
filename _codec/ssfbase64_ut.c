@@ -32,6 +32,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "ssfbase64.h"
 #include "ssfassert.h"
 
@@ -134,6 +136,137 @@ static uint8_t _SSFBase64UTRefDec(const char *q, uint8_t *out)
     if (d == 64u) return 2;
     out[2] = (uint8_t)((c << 6) | d);
     return 3;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reference block encoder: the table encoder ssfbase64 used before AWSPROV-G07.                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFBase64UTRefEnc24(const uint8_t *in, size_t inLen, char out[4])
+{
+    static const char alphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    uint8_t b0;
+    uint8_t b1;
+    uint8_t b2;
+
+    SSF_REQUIRE(in != NULL);
+    SSF_REQUIRE((inLen >= 1u) && (inLen <= 3u));
+
+    b0 = in[0];
+    b1 = (inLen >= 2u) ? in[1] : 0u;
+    b2 = (inLen >= 3u) ? in[2] : 0u;
+    out[0] = alphabet[b0 >> 2];
+    out[1] = alphabet[((b0 << 4) & 0x3Fu) | (b1 >> 4)];
+    out[2] = (inLen >= 2u) ? alphabet[((b1 << 2) & 0x3Fu) | (b2 >> 6)] : '=';
+    out[3] = (inLen >= 3u) ? alphabet[b2 & 0x3Fu] : '=';
+}
+
+/* Scrub hook: counts calls and records whether the encoder's b24 copy was ever left non-zero */
+static uint32_t _utB64ScrubCalls;
+static bool _utB64ScrubDirty;
+static void _SSFBase64UTScrubHook(const uint8_t *b24, size_t b24Size)
+{
+    size_t i;
+
+    SSF_REQUIRE(b24 != NULL);
+    SSF_REQUIRE(b24Size == 3u);
+
+    _utB64ScrubCalls++;
+    for (i = 0; i < b24Size; i++)
+    {
+        /* Byte left non-zero? */
+        if (b24[i] != 0u)
+        {
+            /* Yes, record the leak */
+            _utB64ScrubDirty = true;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* AWSPROV-G07: constant-time encoder against the reference, the b24 wipe, short last blocks.   */
+/* Not inlined: the caller uses setjmp (SSF_ASSERT_TEST), which would clobber these locals.     */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static void _SSFBase64UTG07(void)
+{
+    char b32[4];
+    char encodedBigStr[128];
+    size_t outLen;
+
+    /* AWSPROV-G07: every 1-, 2- and 3-byte block encodes as the reference table encoder does */
+    {
+        uint32_t x;
+        uint8_t in[3];
+        char got[4];
+        char exp[4];
+
+        for (x = 0; x < 0x1000000ul; x++)
+        {
+            in[0] = (uint8_t)(x >> 16);
+            in[1] = (uint8_t)(x >> 8);
+            in[2] = (uint8_t)x;
+            /* 1-byte blocks: every value of in[0], once per in[0] */
+            if ((x & 0xFFFFul) == 0u)
+            {
+                memset(got, 0xA5, sizeof(got));
+                SSFBase64Enc24To32(in, 1, got, sizeof(got));
+                _SSFBase64UTRefEnc24(in, 1, exp);
+                SSF_ASSERT(memcmp(got, exp, sizeof(got)) == 0);
+            }
+            /* 2-byte blocks: every value of in[0..1], once per pair */
+            if ((x & 0xFFul) == 0u)
+            {
+                memset(got, 0xA5, sizeof(got));
+                SSFBase64Enc24To32(in, 2, got, sizeof(got));
+                _SSFBase64UTRefEnc24(in, 2, exp);
+                SSF_ASSERT(memcmp(got, exp, sizeof(got)) == 0);
+            }
+            SSFBase64Enc24To32(in, 3, got, sizeof(got));
+            _SSFBase64UTRefEnc24(in, 3, exp);
+            SSF_ASSERT(memcmp(got, exp, sizeof(got)) == 0);
+        }
+    }
+
+    /* AWSPROV-G07: the encoder wipes its b24 copy on every return, direct and via Encode */
+    {
+        static const uint8_t ones[7] = { 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu };
+        size_t len;
+
+        _utB64ScrubCalls = 0;
+        _utB64ScrubDirty = false;
+        _ssfBase64UTScrubHook = _SSFBase64UTScrubHook;
+        for (len = 1; len <= 3u; len++)
+        {
+            SSFBase64Enc24To32(ones, len, b32, sizeof(b32));
+        }
+        SSF_ASSERT(_utB64ScrubCalls == 3u);
+        /* 7 bytes are three blocks: 3, 3 and 1 */
+        SSF_ASSERT(SSFBase64Encode(ones, sizeof(ones), encodedBigStr, sizeof(encodedBigStr),
+                                   &outLen));
+        SSF_ASSERT(outLen == 12u);
+        SSF_ASSERT(memcmp(encodedBigStr, "/////////w==", 13) == 0);
+        SSF_ASSERT(_utB64ScrubCalls == 6u);
+        _ssfBase64UTScrubHook = NULL;
+        SSF_ASSERT(_utB64ScrubDirty == false);
+    }
+
+    /* AWSPROV-G07: a short last block reads only its own bytes (exact-size heap input in ASan) */
+    {
+        size_t len;
+
+        for (len = 1; len <= 5u; len++)
+        {
+            uint8_t *in = (uint8_t *)malloc(len);
+
+            SSF_ASSERT(in != NULL);
+            memset(in, 0x66, len);
+            SSF_ASSERT(SSFBase64Encode(in, len, encodedBigStr, sizeof(encodedBigStr), &outLen));
+            SSF_ASSERT(outLen == (4u * ((len + 2u) / 3u)));
+            free(in);
+        }
+        SSF_ASSERT(memcmp(encodedBigStr, "ZmZmZmY=", 9) == 0);
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -350,6 +483,8 @@ void SSFBase64UnitTest(void)
     outLen = 99;
     SSF_ASSERT(SSFBase64Decode("", 0, decodedBigBin, 0, &outLen) == true);
     SSF_ASSERT(outLen == 0);
+
+    _SSFBase64UTG07();
 }
 #endif /* SSF_CONFIG_BASE64_UNIT_TEST */
 

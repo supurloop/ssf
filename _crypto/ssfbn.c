@@ -3314,6 +3314,35 @@ static void _SSFBNWipeLimbs(SSFBNLimb_t *p, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* r = t mod m for the reduced accumulator t < 2m (t[n] its top word), constant time; wipes t.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFBNMontFinish(SSFBN_t *r, SSFBNLimb_t *t, const SSFBNMont_t *ctx, uint16_t n)
+{
+    SSFBNLimb_t borrow;
+    uint16_t i;
+
+    /* CT cond-sub: unconditional sub puts r in [-m, m); add m back iff (borrow && t[n]==0). */
+    r->len = n;
+    memcpy(r->limbs, t, (size_t)n * sizeof(SSFBNLimb_t));
+
+    borrow = _SSFBNRawSub(r->limbs, r->limbs, ctx->mod.limbs, n);
+    {
+        SSFBNLimb_t mask = (SSFBNLimb_t)(0u - (SSFCryptCTNonZero(borrow) & SSFCryptCTIsZero(t[n])));
+        SSFBNDLimb_t addCarry = 0;
+        SSF_CT_VALUE_BARRIER(mask);
+        for (i = 0; i < n; i++)
+        {
+            addCarry += ((SSFBNDLimb_t)r->limbs[i] + (SSFBNDLimb_t)(ctx->mod.limbs[i] & mask));
+            r->limbs[i] = (SSFBNLimb_t)addCarry;
+            addCarry >>= SSF_BN_LIMB_BITS;
+        }
+    }
+
+    /* t ends holding the unreduced result, secret whenever m or an operand is */
+    _SSFBNWipeLimbs(t, (size_t)n + 2u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* r = a * b * R^(-1) mod m. a and b must be in Montgomery form. CIOS algorithm.                 */
 /* --------------------------------------------------------------------------------------------- */
 void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMont_t *ctx)
@@ -3321,7 +3350,6 @@ void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMon
     SSFBNLimb_t t[SSF_BN_MAX_MOD_LIMBS + 2]; /* modulus width, not the BN cap */
     uint16_t n;
     uint16_t i;
-    SSFBNLimb_t borrow;
 
     SSF_REQUIRE(r != NULL);
     SSF_REQUIRE(r->limbs != NULL);
@@ -3381,25 +3409,8 @@ void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMon
         }
     }
 
-    /* CT cond-sub: unconditional sub puts r in [-m, m); add m back iff (borrow && t[n]==0). */
-    r->len = n;
-    memcpy(r->limbs, t, (size_t)n * sizeof(SSFBNLimb_t));
-
-    borrow = _SSFBNRawSub(r->limbs, r->limbs, ctx->mod.limbs, n);
-    {
-        SSFBNLimb_t mask = (SSFBNLimb_t)(0u - (SSFCryptCTNonZero(borrow) & SSFCryptCTIsZero(t[n])));
-        SSFBNDLimb_t addCarry = 0;
-        SSF_CT_VALUE_BARRIER(mask);
-        for (i = 0; i < n; i++)
-        {
-            addCarry += ((SSFBNDLimb_t)r->limbs[i] + (SSFBNDLimb_t)(ctx->mod.limbs[i] & mask));
-            r->limbs[i] = (SSFBNLimb_t)addCarry;
-            addCarry >>= SSF_BN_LIMB_BITS;
-        }
-    }
-
-    /* t ends holding the unreduced result, secret whenever m or an operand is */
-    _SSFBNWipeLimbs(t, (size_t)n + 2u);
+    /* r = t mod m (t < 2m), constant time; wipes t */
+    _SSFBNMontFinish(r, t, ctx, n);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3555,7 +3566,9 @@ void SSFBNMontConvertIn(SSFBN_t *aR, const SSFBN_t *a, const SSFBNMont_t *ctx)
 /* --------------------------------------------------------------------------------------------- */
 void SSFBNMontConvertOut(SSFBN_t *a, const SSFBN_t *aR, const SSFBNMont_t *ctx)
 {
-    SSFBN_DEFINE(one, SSF_BN_MAX_MOD_LIMBS); /* at ctx->len, never above it */
+    SSFBNLimb_t t[SSF_BN_MAX_MOD_LIMBS + 2]; /* modulus width, not the BN cap */
+    uint16_t n;
+    uint16_t i;
 
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
@@ -3564,12 +3577,43 @@ void SSFBNMontConvertOut(SSFBN_t *a, const SSFBN_t *aR, const SSFBNMont_t *ctx)
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->mod.limbs != NULL);
     SSF_REQUIRE(ctx->len >= 1u);
+    SSF_REQUIRE(ctx->len <= SSF_BN_MAX_MOD_LIMBS);
     SSF_REQUIRE(ctx->len <= a->cap);
     SSF_REQUIRE(aR->len == ctx->len);
 
-    /* a = MontMul(aR, 1) = aR * 1 * R^(-1) mod m = a */
-    SSFBNSetOne(&one, ctx->len);
-    SSFBNMontMul(a, aR, &one, ctx);
+    /* a = aR * R^(-1) mod m: MontMul(aR, 1) without its multiply rows (b = 1 adds aR once, */
+    /* so start from t = aR and run only the n reduction rows)                              */
+    n = ctx->len;
+    memcpy(t, aR->limbs, (size_t)n * sizeof(SSFBNLimb_t));
+    t[n] = 0u;
+    t[n + 1u] = 0u;
+    for (i = 0u; i < n; i++)
+    {
+        /* One reduction row, as in SSFBNMontMul: t = (t + u * m) / 2^32 */
+        SSFBNLimb_t u = t[0] * ctx->mp;
+        SSFBNLimb_t carry;
+        SSFBNDLimb_t sum;
+
+        carry = (SSFBNLimb_t)((SSF_CT_MUL32(u, ctx->mod.limbs[0]) + (SSFBNDLimb_t)t[0]) >>
+                              SSF_BN_LIMB_BITS);
+        carry = _SSFBNMulAddRow(t, &t[1], &ctx->mod.limbs[1], u, (uint32_t)n - 1u, carry);
+        _SSF_BN_COUNT_ADD(_SSFBNMontMulIters, (uint32_t)n - 1u);
+        sum = (SSFBNDLimb_t)t[n] + (SSFBNDLimb_t)carry;
+        t[n - 1u] = (SSFBNLimb_t)sum;
+/* Disable false positive Visual Studio Code Analysis warning */
+#ifdef _WIN32
+#pragma warning(push)
+#pragma warning(disable:6385)
+#endif
+        t[n] = t[n + 1u] + (SSFBNLimb_t)(sum >> SSF_BN_LIMB_BITS);
+        t[n + 1u] = 0;
+#ifdef _WIN32
+#pragma warning(pop)
+#endif
+    }
+
+    /* aR < R, so t < 2m here: one constant-time conditional subtract; wipes t */
+    _SSFBNMontFinish(a, t, ctx, n);
 }
 
 /* --------------------------------------------------------------------------------------------- */

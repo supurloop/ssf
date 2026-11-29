@@ -5936,6 +5936,84 @@ void SSFBNUnitTest(void)
         SSFPRNGDeInitContext(&prng);
     }
 
+    /* ---- R10: SSFBNMontConvertOut is a reduction only; equals MontMul(aR, 1) bit for bit ---- */
+    {
+        static const uint16_t lens[] = { 1u, 2u, 3u, 8u, 32u, SSF_BN_MAX_MOD_LIMBS };
+        SSFBNMONT_DEFINE(ctx, SSF_BN_MAX_MOD_LIMBS);
+        SSFBN_DEFINE(m, SSF_BN_MAX_MOD_LIMBS);
+        SSFBN_DEFINE(aR, SSF_BN_MAX_MOD_LIMBS);
+        SSFBN_DEFINE(one, SSF_BN_MAX_MOD_LIMBS);
+        SSFBN_DEFINE(ref, SSF_BN_MAX_MOD_LIMBS);
+        SSFBN_DEFINE(out, SSF_BN_MAX_MOD_LIMBS);
+        SSFBN_DEFINE(back, SSF_BN_MAX_MOD_LIMBS);
+        uint32_t x = 0x7F4A7C15u;
+        uint32_t iters;
+        uint16_t li;
+        uint16_t n;
+        uint16_t k;
+        uint8_t shape;
+
+        for (li = 0u; li < (uint16_t)(sizeof(lens) / sizeof(lens[0])); li++)
+        {
+            n = lens[li];
+
+            /* Odd modulus with the top bit set */
+            for (k = 0u; k < n; k++)
+            {
+                x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                m.limbs[k] = x;
+            }
+            m.len = n;
+            m.limbs[0] |= 1u;
+            m.limbs[n - 1u] |= 0x80000000u;
+            SSFBNMontInit(&ctx, &m);
+            SSFBNSetOne(&one, n);
+
+            for (shape = 0u; shape < 6u; shape++)
+            {
+                /* 0, 1, m - 1, m - 2, all ones below m, random below m */
+                aR.len = n;
+                if (shape == 0u) SSFBNSetZero(&aR, n);
+                else if (shape == 1u) SSFBNSetOne(&aR, n);
+                else if (shape == 2u) (void)SSFBNSubUint32(&aR, &m, 1u);
+                else if (shape == 3u) (void)SSFBNSubUint32(&aR, &m, 2u);
+                else
+                {
+                    for (k = 0u; k < n; k++)
+                    {
+                        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                        aR.limbs[k] = (shape == 4u) ? 0xFFFFFFFFu : x;
+                    }
+                    aR.limbs[n - 1u] = m.limbs[n - 1u] - 1u;
+                }
+
+                /* Same value as the multiply by 1 */
+                SSFBNMontMul(&ref, &aR, &one, &ctx);
+                SSFBNMontConvertOut(&out, &aR, &ctx);
+                SSF_ASSERT(SSFBNCmp(&out, &ref) == 0);
+
+                /* In place (a == aR) */
+                SSFBNCopy(&out, &aR);
+                SSFBNMontConvertOut(&out, &out, &ctx);
+                SSF_ASSERT(SSFBNCmp(&out, &ref) == 0);
+
+                /* Round trip: ConvertOut(ConvertIn(v)) == v for v < m */
+                SSFBNMontConvertIn(&back, &aR, &ctx);
+                SSFBNMontConvertOut(&back, &back, &ctx);
+                SSF_ASSERT(SSFBNCmp(&back, &aR) == 0);
+            }
+
+            /* The work: reduction rows only, n * (n - 1) row products; the multiply 2n^2 - n */
+            _SSFBNMontMulIters = 0u;
+            SSFBNMontConvertOut(&out, &aR, &ctx);
+            iters = _SSFBNMontMulIters;
+            SSF_ASSERT(iters == ((uint32_t)n * ((uint32_t)n - 1u)));
+            _SSFBNMontMulIters = 0u;
+            SSFBNMontMul(&ref, &aR, &one, &ctx);
+            SSF_ASSERT(_SSFBNMontMulIters == (((2u * (uint32_t)n) * (uint32_t)n) - (uint32_t)n));
+        }
+    }
+
     /* ---- R9a: GenPrime's base-2 pretest rejects early, never on a prime or a base-2 SPSP ---- */
     {
         /* Strong pseudoprimes to base 2: pass the pretest, the random rounds reject them */

@@ -26,7 +26,7 @@ ssfmqttc ──► ssfnetws ──► ssfnetsock                  ws://host:8080
 - [`ssfhttphdr.h`](ssfhttphdr.md) — builds the Upgrade request and parses the response
 - [`_crypto/ssfsha1.h`](../_crypto/ssfsha1.md), [`_codec/ssfbase64.h`](../_codec/ssfbase64.md) — `Sec-WebSocket-Key` / `Sec-WebSocket-Accept`
 - [`_crypto/ssfprng.h`](../_crypto/ssfprng.h) — frame mask keys; [`_crypto/ssfcrypt.h`](../_crypto/ssfcrypt.h) — buffer wiping
-- [`_codec/ssfstr.h`](../_codec/ssfstr.h)
+- [`_codec/ssfstr.h`](../_codec/ssfstr.h); [`_codec/ssfutf8.h`](../_codec/ssfutf8.md) — the Close reason check
 - [`_opt/ssfnetws_opt.h`](../_opt/ssfnetws_opt.h), [`_opt/ssfhttp_opt.h`](../_opt/ssfhttp_opt.h) (aggregated through `ssfoptions.h`)
 
 <a id="design"></a>
@@ -73,11 +73,14 @@ ssfmqttc ──► ssfnetws ──► ssfnetsock                  ws://host:8080
   - a continuation with no message open, or a new message inside one;
   - a 64-bit length with the top bit set;
   - a Close with a 1-byte payload, or a code an endpoint may not send (RFC 6455 7.4): anything
-    but 1000..1003, 1007..1014 and 3000..4999, so 1005, 1006 and 1015 included.
+    but 1000..1003, 1007..1014 and 3000..4999, so 1005, 1006 and 1015 included;
+  - a Close whose reason (the bytes after the code) is not valid UTF-8 (RFC 6455 5.5.1, 8.1).
+    U+0000 is allowed; RFC 6455 does not forbid it. The code is checked first.
 
   Payload already received in the same `recv()` is returned first, and the next call returns
-  `ERROR`. A protocol error is answered with one best-effort Close 1002 (RFC 6455 7.1.7); a
-  failure of the inner transport or the handshake sends nothing.
+  `ERROR`. A protocol error is answered with one best-effort Close 1002 (RFC 6455 7.1.7), and a
+  Close reason that is not UTF-8 with Close 1007 (invalid data, 7.4.1); a failure of the inner
+  transport or the handshake sends nothing.
 - **Ending.** `shutdown()` writes out any buffered frame, sends Close 1000, then shuts down the
   inner transport. After that, `send()` returns `ERROR`, but `recv()` still works until the
   server's Close. `close()` makes one best-effort attempt at the same Close, then closes the
@@ -201,8 +204,8 @@ SSFNetWSState_t SSFNetWSGetState(const SSFNetWSSession_t *ws);
   this). Credentials must be sent up front in `fieldsOpt`.
 - **The subprotocol is fixed at `mqtt`,** the name MQTT 3.1.1 requires. Using the transport for
   another protocol would need it made configurable.
-- **A Close reason is not checked for UTF-8.** RFC 6455 7.1.7 asks for a failure on invalid
-  UTF-8; the reason is ignored here, and only the code is echoed back.
+- **Only the code of a Close is echoed.** A valid reason is checked and then dropped; the
+  echo carries the 2-byte code alone, which RFC 6455 5.5.1 allows.
 - **Keep calling recv().** As with TLS records in `ssftlsc`, frame bytes can stay staged inside
   the transport after `recv()` returns, for example when the caller's buffer fills mid-frame. A
   caller must keep calling `recv()` rather than wait for socket readability. `recv()` also

@@ -37,6 +37,7 @@
 #include "ssf.h"
 #include "ssfassert.h"
 #include "ssfstr.h"
+#include "ssfutf8.h"
 #include "ssfsha1.h"
 #include "ssfbase64.h"
 #include "ssfcrypt.h"
@@ -54,6 +55,7 @@
 #define SSF_NETWS_FIELD_PREFIX       "sec-websocket-"
 #define SSF_NETWS_CLOSE_NORMAL       (1000u)
 #define SSF_NETWS_CLOSE_PROTOCOL     (1002u)
+#define SSF_NETWS_CLOSE_INVALID_DATA (1007u)
 #define SSF_NETWS_RECV_MAX_READS     (8u)   /* Inner reads per recv() that yield no payload */
 
 /* Frame header (RFC 6455 5.2) */
@@ -512,9 +514,9 @@ static bool _SSFNetWSRxHeaderByte(SSFNetWSSession_t *ws, uint8_t b, bool *isDone
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Acts on a complete control frame. Returns false on a protocol violation.                      */
+/* Acts on a complete control frame. Returns the Close code to fail with, or 0 if none.          */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFNetWSRxControlDone(SSFNetWSSession_t *ws)
+static uint16_t _SSFNetWSRxControlDone(SSFNetWSSession_t *ws)
 {
     SSF_REQUIRE(ws != NULL);
     SSF_REQUIRE(ws->rxCtlLen <= SSF_NETWS_CTL_MAX);
@@ -530,7 +532,7 @@ static bool _SSFNetWSRxControlDone(SSFNetWSSession_t *ws)
     else if (ws->rxOpcode == SSF_NETWS_OP_CLOSE)
     {
         /* No, it is a Close; owe a Close echoing a valid status code */
-        if (ws->rxCtlLen == 1u) return false;                   /* A code is 2 bytes (5.5.1) */
+        if (ws->rxCtlLen == 1u) return SSF_NETWS_CLOSE_PROTOCOL; /* A code is 2 bytes (5.5.1) */
         /* Does the Close carry a status code? */
         if (ws->rxCtlLen >= 2u)
         {
@@ -539,12 +541,15 @@ static bool _SSFNetWSRxControlDone(SSFNetWSSession_t *ws)
 
             if (!(((code >= 1000u) && (code <= 1003u)) || ((code >= 1007u) && (code <= 1014u)) ||
                   ((code >= 3000u) && (code <= 4999u))))
-            { return false; }
+            { return SSF_NETWS_CLOSE_PROTOCOL; }
+            /* The reason is UTF-8 (5.5.1); invalid UTF-8 fails the connection (8.1) */
+            if (SSFUTF8IsValid(&ws->rxCtl[2], ws->rxCtlLen - 2u, true) == false)
+            { return SSF_NETWS_CLOSE_INVALID_DATA; }
         }
         _SSFNetWSOweClose(ws, (ws->rxCtlLen >= 2u) ? ws->rxCtl : NULL);
         ws->isPeerClosed = true;
     }
-    return true;                                                /* A Pong needs nothing */
+    return 0;                                                   /* A Pong needs nothing */
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -562,18 +567,22 @@ static SSFNetIOResult_t _SSFNetWSRxFail(SSFNetWSSession_t *ws, SSFNetIOResult_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Fails recv() on a server protocol violation with a best-effort Close 1002 (RFC 6455 7.1.7).   */
+/* Fails recv() on a server violation with a best-effort Close of code (RFC 6455 7.1.7): 1002    */
+/* for a protocol error, 1007 for a Close reason that is not UTF-8.                              */
 /* --------------------------------------------------------------------------------------------- */
-static SSFNetIOResult_t _SSFNetWSRxProtocolFail(SSFNetWSSession_t *ws, size_t got, size_t *gotOut)
+static SSFNetIOResult_t _SSFNetWSRxProtocolFail(SSFNetWSSession_t *ws, uint16_t code, size_t got,
+                                                size_t *gotOut)
 {
-    static const uint8_t protocolError[2] = { (uint8_t)(SSF_NETWS_CLOSE_PROTOCOL >> 8),
-                                              (uint8_t)(SSF_NETWS_CLOSE_PROTOCOL & 0xFFu) };
+    uint8_t codeBytes[2];
 
     SSF_REQUIRE(ws != NULL);
+    SSF_REQUIRE((code == SSF_NETWS_CLOSE_PROTOCOL) || (code == SSF_NETWS_CLOSE_INVALID_DATA));
     SSF_REQUIRE(gotOut != NULL);
 
-    ws->isCloseOwed = false;                    /* A Close echo not yet built gives way to 1002 */
-    _SSFNetWSOweClose(ws, protocolError);
+    codeBytes[0] = (uint8_t)(code >> 8);
+    codeBytes[1] = (uint8_t)(code & 0xFFu);
+    ws->isCloseOwed = false;                    /* A Close echo not yet built gives way to this */
+    _SSFNetWSOweClose(ws, codeBytes);
     (void)_SSFNetWSFlushControl(ws);
     return _SSFNetWSRxFail(ws, SSF_NET_IO_ERROR, got, gotOut);
 }
@@ -742,7 +751,7 @@ static SSFNetIOResult_t _SSFNetWSRecv(SSFNetTransport_t *t, uint8_t *buf, size_t
             bool isDone;
 
             if (_SSFNetWSRxHeaderByte(ws, ws->hsBuf[ws->hsPos++], &isDone) == false)
-            { return _SSFNetWSRxProtocolFail(ws, got, gotOut); }
+            { return _SSFNetWSRxProtocolFail(ws, SSF_NETWS_CLOSE_PROTOCOL, got, gotOut); }
             if (isDone == false) continue;
             ws->rxIsPayload = true;
         }
@@ -773,8 +782,9 @@ static SSFNetIOResult_t _SSFNetWSRecv(SSFNetTransport_t *t, uint8_t *buf, size_t
         if (SSF_NETWS_OP_IS_CONTROL(ws->rxOpcode))
         {
             /* Yes, act on it */
-            if (_SSFNetWSRxControlDone(ws) == false)
-            { return _SSFNetWSRxProtocolFail(ws, got, gotOut); }
+            uint16_t failCode = _SSFNetWSRxControlDone(ws);
+
+            if (failCode != 0u) return _SSFNetWSRxProtocolFail(ws, failCode, got, gotOut);
             if (ws->isPeerClosed) break;
         }
     }

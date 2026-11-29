@@ -30,7 +30,8 @@ Status     : G01 done (commit 9041eba, 2026-11-26). G02 done (commit d510ab3, 20
              G14 done (commit 7d1dae7, 2026-11-28).
              G07 done (commit 817cd4b, 2026-11-29).
              G06 done (commit 7d3d246, 2026-11-29).
-             G11 done (2026-11-29).
+             G11 done (commit 5badf29, 2026-11-29).
+             G12 done (2026-11-29).
              Everything else is plan only.
 
 Layout
@@ -1156,6 +1157,80 @@ AWSPROV-G12  (optional, not AWS) ssfnetws: fail on a Close reason that is not UT
   Why    : RFC 6455 7.1.7; ssfnetws.md "A Close reason is not checked for UTF-8".
   Change : Check the reason with SSFUTF8IsValid(.., true); fail the connection (1007) if bad.
   Done   : After G09. Needs approval (ssfnetws). Not needed for ssfawsprov.
+
+  Found in the code (2026-11-29)
+    - The Close reason is the only UTF-8 a server can send: the client refuses text frames
+      (MQTT 6.0 needs binary), and Ping / Pong payloads are binary.
+    - _SSFNetWSRxControlDone (ssfnetws.c:517) handles a complete control frame: the whole
+      Close payload (at most 125 bytes) is already in rxCtl, so the reason never spans reads.
+      It checks the length and the code, then owes a Close echoing the 2-byte code and marks
+      the peer closed; recv() then returns CLOSED. The reason (rxCtl[2..]) is ignored.
+    - A violation returns false, and the caller (:776) runs _SSFNetWSRxProtocolFail, which
+      drops any echo not yet built, owes one Close 1002, flushes it best effort and fails the
+      connection; recv() returns ERROR (data already copied in that call comes first).
+    - RFC 6455 8.1: an endpoint that finds bytes it must read as UTF-8 are not valid UTF-8 MUST
+      fail the connection. 7.4.1: 1007 is the code for data inconsistent with its type
+      ("non-UTF-8 data within a text message"). 5.5.1: the reason is UTF-8 and need not be
+      readable; nothing forbids U+0000.
+    - ssfutf8 is in every build list with ssfnetws, and a WebSocket MQTT build links it already
+      through ssfmqttpkt (G11).
+
+  Decisions (need approval)
+    D1 Close code sent: A (recommended) 1007, the code for data of the wrong form; B 1002, as
+       for every other violation.
+    D2 What recv() returns: A (recommended) ERROR, as for every failed connection (ssfmqttc
+       then reports TRANSPORT_ERROR, not PEER_CLOSED); B CLOSED, as for a valid Close.
+    D3 U+0000 in the reason: A (recommended) allowed (SSFUTF8IsValid(.., true)): RFC 6455 does
+       not forbid it; B refused.
+  Approved: D1-D3 option A, TDD, then a correctness and security check, 2026-11-29.
+
+  Change (if D1-D3 A)
+    - _net/ssfnetws.c: _SSFNetWSRxControlDone returns the Close code to fail with (0 for none,
+      1002 or 1007) instead of a bool; _SSFNetWSRxProtocolFail takes that code. A Close with a
+      valid code but a reason that is not UTF-8 fails with 1007.
+    - _net/ssfnetws.md: the failure list gets the reason rule; the "A Close reason is not
+      checked for UTF-8" limitation goes; ssfutf8 as a dependency.
+
+  Test (TDD: each new test fails before its fix)
+    - A Close with a valid code and a reason of plain ASCII, multi-byte UTF-8, U+0000, the
+      longest (123 bytes) and an empty one is echoed and recv() returns CLOSED.
+    - Each ill-formed class in the reason (stray continuation, truncated at the end, overlong,
+      surrogate, above U+10FFFF, F5..FF) sends Close 1007 and recv() returns ERROR; data
+      already read in the same call is returned first; nothing follows the 1007.
+    - The existing code checks keep 1002 (a bad code with a bad reason fails with 1002: the
+      code is checked first).
+    - The frame read one byte at a time and whole.
+    - Mutants; tools/coverage; ASan; ARM / XC32 (warnings only) / XC16; code size on
+      Cortex-M4 -Os.
+
+  Result (2026-11-29)
+    - ssfnetws.c: _SSFNetWSRxControlDone returns the Close code to fail with (0, 1002 or
+      1007); after the length and code checks, a reason that fails SSFUTF8IsValid(.., true)
+      returns 1007. _SSFNetWSRxProtocolFail takes the code (both header-byte and control
+      failures pass theirs).
+    - ssfnetws.md: the failure list gets the reason rule and the 1007 answer; the "A Close
+      reason is not checked for UTF-8" limitation became "Only the code of a Close is echoed";
+      ssfutf8 as a dependency.
+    - Cost, Cortex-M4 -Os (M0+): ssfnetws 3792 -> 3751 B (4154 -> 4145; the static 1002 array
+      became two stores); no RAM. ssfutf8 is already linked with ssfmqttc (G11).
+    - Tests (TDD: red at the first bad reason, recv() returned CLOSED; then green): 11 valid
+      reasons (empty, ASCII, 2/3/4-byte, U+FFFF, U+10FFFF, U+D7FF, U+0000, the longest 123
+      bytes ending in a 4-byte character) echoed with CLOSED; 12 ill-formed reasons send
+      Close 1007 with ERROR, data before the Close returned first, nothing after the 1007;
+      read whole and a byte at a time; a forbidden code with a bad reason still fails with
+      1002.
+    - Mutants: 11; 9 killed, 2 equivalent (the high byte of the code, 0x03 for both 1002 and
+      1007; dropping an owed echo before the failure Close, which cannot be owed there).
+    - Coverage: ssfnetws.c 100% of lines.
+    - XC32 v6.00, ARM M4 / M0+: 0 warnings. XC16 v2.10: the same 7 as HEAD.
+    - Independent review (fresh agent, code only, ASan + UBSan build): no correctness or
+      security bug; its own 4 mutants of the check were all caught. Acted on its low
+      findings: a Ping right before a bad-reason Close (the 1007 goes out, no Pong after it),
+      a bad-reason Close after shutdown() (nothing more is sent, recv() returns ERROR), the
+      first read's result is now asserted, and a 100-column comment line. Not changed, as on
+      the 1002 path: a failure Close held back by a blocked inner transport is not retried.
+    - ./ssf 64/64, ASan + UBSan suite 64/64, features.sh 25/25 with 0 warnings; ./ssf 64/64
+      again after the review additions.
 
 AWSPROV-G13  ssfec: wipe the Z inverses in SSFECPointToAffine
   Approved 2026-11-27 (ssfec change).

@@ -1466,6 +1466,138 @@ static void _SSFNetWSUTScenarioPingPong(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* AWSPROV-G12: a Close reason must be UTF-8 (RFC 6455 5.5.1, 8.1); a bad one fails with 1007.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetWSUTScenarioCloseReason(void)
+{
+    static const char *good[] =
+    {
+        "", "bye", "caf\xc3\xa9", "\xe4\xb8\xad\xe6\x96\x87", "\xf0\x9f\x98\x80",
+        "\xef\xbf\xbf", "\xf4\x8f\xbf\xbf", "\xed\x9f\xbf",
+    };
+    static const char *bad[] =
+    {
+        "\xa9", "ok\x80", "\xc3", "bye\xe4\xb8", "\xf0\x9f\x98", "\xc0\xaf", "\xe0\x80\xaf",
+        "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xff", "\xc3\x28",
+    };
+    static const size_t chunks[] = { 0, 1 };
+    uint8_t frame[2 + 123];
+    uint8_t mask[4];
+    SSFNetIOResult_t r;
+    size_t pos;
+    size_t len;
+    size_t n;
+    size_t i;
+    size_t ci;
+    size_t count = (sizeof(good) / sizeof(good[0])) + (sizeof(bad) / sizeof(bad[0])) + 2u;
+
+    for (ci = 0; ci < (sizeof(chunks) / sizeof(chunks[0])); ci++)
+    {
+        for (i = 0; i < count; i++)
+        {
+            bool isGood;
+            size_t rl;
+
+            frame[0] = 0x03u;                                   /* 1000 */
+            frame[1] = 0xE8u;
+            if (i < (sizeof(good) / sizeof(good[0])))
+            {
+                isGood = true;
+                rl = strlen(good[i]);
+                memcpy(&frame[2], good[i], rl);
+            }
+            else if (i < (count - 2u))
+            {
+                isGood = false;
+                rl = strlen(bad[i - (sizeof(good) / sizeof(good[0]))]);
+                memcpy(&frame[2], bad[i - (sizeof(good) / sizeof(good[0]))], rl);
+            }
+            else if (i == (count - 2u))
+            {
+                /* U+0000 is data: allowed */
+                isGood = true;
+                rl = 3u;
+                memcpy(&frame[2], "a\0b", 3u);
+            }
+            else
+            {
+                /* The longest reason, 123 bytes, ending in a 4-byte character */
+                isGood = true;
+                rl = 123u;
+                memset(&frame[2], 'r', rl);
+                memcpy(&frame[2u + 119u], "\xf0\x9f\x98\x80", 4u);
+            }
+
+            _SSFNetWSUTGoOpen();
+            _utMock.rxChunk = chunks[ci];
+            _SSFNetWSUTFrame(true, SSF_NETWS_UT_OP_BIN, "ok", 2);
+            _SSFNetWSUTFrame(true, SSF_NETWS_UT_OP_CLOSE, frame, 2u + rl);
+            /* Data before the Close comes first, then CLOSED, or ERROR for a bad reason */
+            SSF_ASSERT(_SSFNetWSUTRead(1000, 1000, &r) == 2u);
+            SSF_ASSERT(memcmp(_utOut, "ok", 2) == 0);
+            /* The data came back first; the Close shows only from the next call */
+            SSF_ASSERT((r == SSF_NET_IO_SUCCESS) || (r == SSF_NET_IO_WANT_READ) ||
+                       (r == (isGood ? SSF_NET_IO_CLOSED : SSF_NET_IO_ERROR)));
+            n = 99;
+            while ((r = _utWS.transport.recv(&_utWS.transport, _utOut, 10, &n)) ==
+                   SSF_NET_IO_WANT_READ) { }
+            SSF_ASSERT(r == (isGood ? SSF_NET_IO_CLOSED : SSF_NET_IO_ERROR));
+            SSF_ASSERT(n == 0);
+            /* One Close sent: the code echoed, or 1007 */
+            pos = 0;
+            SSF_ASSERT(_SSFNetWSUTClientFrame(&pos, _utOut, sizeof(_utOut), &len, mask) ==
+                       SSF_NETWS_UT_OP_CLOSE);
+            SSF_ASSERT(len == 2u);
+            if (isGood) { SSF_ASSERT((_utOut[0] == 0x03u) && (_utOut[1] == 0xE8u)); }
+            else { SSF_ASSERT((_utOut[0] == 0x03u) && (_utOut[1] == 0xEFu)); }
+            SSF_ASSERT(pos == _utMock.txLen);                   /* Nothing after it */
+            _SSFNetWSUTEnd();
+            SSF_ASSERT(pos == _utMock.txLen);                   /* Not even from close() */
+        }
+    }
+
+    /* A Ping right before a bad-reason Close: the 1007 goes out, no Pong after it */
+    _SSFNetWSUTGoOpen();
+    _SSFNetWSUTFrame(true, SSF_NETWS_UT_OP_PING, "p", 1);
+    _SSFNetWSUTFrame(true, SSF_NETWS_UT_OP_CLOSE, "\x03\xE8\xc3", 3);
+    n = 99;
+    SSF_ASSERT(_utWS.transport.recv(&_utWS.transport, _utOut, 10, &n) == SSF_NET_IO_ERROR);
+    pos = 0;
+    SSF_ASSERT(_SSFNetWSUTClientFrame(&pos, _utOut, sizeof(_utOut), &len, mask) ==
+               SSF_NETWS_UT_OP_CLOSE);
+    SSF_ASSERT((len == 2u) && (_utOut[0] == 0x03u) && (_utOut[1] == 0xEFu));
+    SSF_ASSERT(pos == _utMock.txLen);
+    _SSFNetWSUTEnd();
+    SSF_ASSERT(pos == _utMock.txLen);
+
+    /* After shutdown() sent Close 1000, a bad-reason Close sends nothing more; recv() fails */
+    _SSFNetWSUTGoOpen();
+    SSF_ASSERT(_utWS.transport.shutdown(&_utWS.transport) == SSF_NET_IO_SUCCESS);
+    _SSFNetWSUTFrame(true, SSF_NETWS_UT_OP_CLOSE, "\x03\xE8\xc3", 3);
+    n = 99;
+    SSF_ASSERT(_utWS.transport.recv(&_utWS.transport, _utOut, 10, &n) == SSF_NET_IO_ERROR);
+    pos = 0;
+    SSF_ASSERT(_SSFNetWSUTClientFrame(&pos, _utOut, sizeof(_utOut), &len, mask) ==
+               SSF_NETWS_UT_OP_CLOSE);
+    SSF_ASSERT((len == 2u) && (_utOut[0] == 0x03u) && (_utOut[1] == 0xE8u));
+    SSF_ASSERT(pos == _utMock.txLen);
+    _SSFNetWSUTEnd();
+    SSF_ASSERT(pos == _utMock.txLen);
+
+    /* A code an endpoint may not send fails with 1002 whatever the reason: it is checked first */
+    _SSFNetWSUTGoOpen();
+    _SSFNetWSUTFrame(true, SSF_NETWS_UT_OP_CLOSE, "\x03\xED\xff", 3);    /* 1005, bad reason */
+    n = 99;
+    SSF_ASSERT(_utWS.transport.recv(&_utWS.transport, _utOut, 10, &n) == SSF_NET_IO_ERROR);
+    pos = 0;
+    SSF_ASSERT(_SSFNetWSUTClientFrame(&pos, _utOut, sizeof(_utOut), &len, mask) ==
+               SSF_NETWS_UT_OP_CLOSE);
+    SSF_ASSERT((len == 2u) && (_utOut[0] == 0x03u) && (_utOut[1] == 0xEAu));
+    SSF_ASSERT(pos == _utMock.txLen);
+    _SSFNetWSUTEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Tests the server's Close, shutdown() and close().                                             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNetWSUTScenarioClose(void)
@@ -1660,6 +1792,7 @@ void SSFNetWSUnitTest(void)
     _SSFNetWSUTScenarioRecvRefused();
     _SSFNetWSUTScenarioPingPong();
     _SSFNetWSUTScenarioClose();
+    _SSFNetWSUTScenarioCloseReason();
 }
 
 #endif /* SSF_CONFIG_NETWS_UNIT_TEST */

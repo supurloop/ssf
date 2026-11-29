@@ -43,6 +43,12 @@
 #if SSF_CONFIG_PKEY_UNIT_TEST == 1
 #include "ssfpkey_ut_fix.h"
 
+#if SSF_CONFIG_HAVE_OPENSSL == 1
+/* AWSPROV-G06: OpenSSL is the reference encoder for random keys */
+#include <openssl/evp.h>
+#include <openssl/x509.h>
+#endif /* SSF_CONFIG_HAVE_OPENSSL */
+
 /* OIDs, value bytes only */
 static const uint8_t _utOidRSA[] = { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01 };
 static const uint8_t _utOidEC[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01 };
@@ -546,6 +552,505 @@ static void _UTFromECPriv(void)
 #define _UT_K256 SSF_PKEY_TYPE_P256, _pkP256Priv, 32u, _pkP256Pub, 65u
 #define _UT_K384 SSF_PKEY_TYPE_P384, _pkP384Priv, 48u, _pkP384Pub, 97u
 
+/* ======================================================================================== */
+/* AWSPROV-G06: encoder tests                                                               */
+/* ======================================================================================== */
+
+/* PEM label for a format, as the encoder writes it */
+static const char *_UTEncLabel(SSFPKeyFormat_t format)
+{
+    if (format == SSF_PKEY_FORMAT_PKCS8) return "PRIVATE KEY";
+    if (format == SSF_PKEY_FORMAT_SEC1) return "EC PRIVATE KEY";
+    return "RSA PRIVATE KEY";
+}
+
+/* Decodes the first PEM block of pemStr into der; returns its length. */
+static size_t _UTPemToDer(const char *pemStr, uint8_t *der, size_t derSize)
+{
+    size_t pos = 0;
+    const char *label;
+    size_t labelLen;
+    size_t derLen;
+
+    SSF_REQUIRE(pemStr != NULL);
+    SSF_REQUIRE(der != NULL);
+
+    SSF_ASSERT(SSFPEMDecodeNext(pemStr, strlen(pemStr), &pos, &label, &labelLen, der, derSize,
+                                &derLen) == SSF_PEM_BLOCK);
+    return derLen;
+}
+
+/* Checks that two keys are the same key (RSA: the same PKCS#1 bytes). */
+static void _UTEncSameKey(const SSFPKey_t *a, const SSFPKey_t *b)
+{
+    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(b != NULL);
+
+    SSF_ASSERT(a->type == b->type);
+    SSF_ASSERT((a->privLen == b->privLen) && (memcmp(a->priv, b->priv, a->privLen) == 0));
+    SSF_ASSERT((a->pubLen == b->pubLen) && (memcmp(a->pub, b->pub, a->pubLen) == 0));
+    SSF_ASSERT(a->rsaDerLen == b->rsaDerLen);
+    SSF_ASSERT((a->rsaDerLen == 0u) || (memcmp(a->rsaDer, b->rsaDer, a->rsaDerLen) == 0));
+}
+
+/* Encodes key in format, as DER and PEM, and checks every contract against the expected bytes. */
+static void _UTEncExpect(const SSFPKey_t *key, SSFPKeyFormat_t format, const uint8_t *expDer,
+                         size_t expDerLen, const char *expPemOpt)
+{
+    static uint8_t der[4096];
+    static uint8_t derBuf[4096];
+    static char pem[8192];
+    SSFPKey_t back;
+    size_t len;
+    size_t pemLen;
+
+    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE(expDer != NULL);
+    SSF_REQUIRE((expDerLen >= 2u) && (expDerLen < sizeof(der)));
+
+    /* ---- DER: measure, exact size, nothing written past it ---- */
+    len = 99;
+    SSF_ASSERT(SSFPKeyEncodeDER(key, format, NULL, 0, &len) && (len == expDerLen));
+    memset(der, 0xA5, sizeof(der));
+    len = 99;
+    SSF_ASSERT(SSFPKeyEncodeDER(key, format, der, expDerLen, &len) && (len == expDerLen));
+    SSF_ASSERT(memcmp(der, expDer, expDerLen) == 0);
+    SSF_ASSERT(der[expDerLen] == 0xA5u);
+    /* ---- DER: one byte short fails, zeroes the buffer, still reports the length ---- */
+    memset(der, 0xA5, sizeof(der));
+    len = 99;
+    SSF_ASSERT(SSFPKeyEncodeDER(key, format, der, expDerLen - 1u, &len) == false);
+    SSF_ASSERT((len == expDerLen) && _UTAllZero(der, expDerLen - 1u) &&
+               (der[expDerLen - 1u] == 0xA5u));
+    /* ---- DER and PEM: a zero-size output fails without writing, length still reported ---- */
+    der[0] = 0xA5u;
+    len = 99;
+    SSF_ASSERT((SSFPKeyEncodeDER(key, format, der, 0, &len) == false) && (len == expDerLen));
+    SSF_ASSERT(der[0] == 0xA5u);
+    /* ---- DER: decodes back to the same key ---- */
+    SSF_ASSERT(SSFPKeyEncodeDER(key, format, der, sizeof(der), &len) && (len == expDerLen));
+    SSF_ASSERT(SSFPKeyDecodeDER(der, len, &back));
+    _UTEncSameKey(key, &back);
+
+    /* ---- PEM ---- */
+    if (expPemOpt == NULL) return;
+    pemLen = strlen(expPemOpt);
+    len = 99;
+    SSF_ASSERT(SSFPKeyEncodePEM(key, format, NULL, 0, NULL, 0, &len) && (len == pemLen));
+    /* Measuring with a derBuf given also leaves it zero */
+    memset(derBuf, 0xA5, sizeof(derBuf));
+    len = 99;
+    SSF_ASSERT(SSFPKeyEncodePEM(key, format, derBuf, sizeof(derBuf), NULL, 0, &len));
+    SSF_ASSERT((len == pemLen) && _UTAllZero(derBuf, sizeof(derBuf)));
+    memset(derBuf, 0xA5, sizeof(derBuf));
+    memset(pem, 0xA5, sizeof(pem));
+    SSF_ASSERT(SSFPKeyEncodePEM(key, format, derBuf, expDerLen, pem, pemLen + 1u, &len));
+    SSF_ASSERT((len == pemLen) && (memcmp(pem, expPemOpt, pemLen + 1u) == 0));
+    SSF_ASSERT(_UTAllZero(derBuf, expDerLen) && (derBuf[expDerLen] == 0xA5u));
+    /* The PEM decodes back to the same key */
+    SSF_ASSERT(SSFPKeyDecodePEM(pem, len, derBuf, sizeof(derBuf), &back));
+    if (key->type != SSF_PKEY_TYPE_RSA) _UTEncSameKey(key, &back);
+    else
+    {
+        SSF_ASSERT((back.rsaDerLen == key->rsaDerLen) &&
+                   (memcmp(back.rsaDer, key->rsaDer, key->rsaDerLen) == 0));
+    }
+    /* A zero-size PEM output fails without writing it */
+    pem[0] = (char)0xA5;
+    len = 99;
+    SSF_ASSERT((SSFPKeyEncodePEM(key, format, derBuf, sizeof(derBuf), pem, 0, &len) == false) &&
+               (len == pemLen) && (pem[0] == (char)0xA5));
+    /* PEM buffer one short: fails, both buffers zero, length reported */
+    memset(derBuf, 0xA5, sizeof(derBuf));
+    memset(pem, 0xA5, sizeof(pem));
+    len = 99;
+    SSF_ASSERT(SSFPKeyEncodePEM(key, format, derBuf, sizeof(derBuf), pem, pemLen, &len) == false);
+    SSF_ASSERT((len == pemLen) && _UTAllZero(pem, pemLen) && (pem[pemLen] == (char)0xA5));
+    SSF_ASSERT(_UTAllZero(derBuf, sizeof(derBuf)));
+    /* DER scratch one short: fails, both buffers zero, length reported */
+    memset(derBuf, 0xA5, sizeof(derBuf));
+    memset(pem, 0xA5, sizeof(pem));
+    len = 99;
+    SSF_ASSERT(SSFPKeyEncodePEM(key, format, derBuf, expDerLen - 1u, pem, sizeof(pem), &len) ==
+               false);
+    SSF_ASSERT((len == pemLen) && _UTAllZero(pem, sizeof(pem)));
+    SSF_ASSERT(_UTAllZero(derBuf, expDerLen - 1u) && (derBuf[expDerLen - 1u] == 0xA5u));
+}
+
+/* Expects key in format to be refused: false, length 0, both outputs zeroed. */
+static void _UTEncRefuse(const SSFPKey_t *key, SSFPKeyFormat_t format)
+{
+    static uint8_t der[512];
+    static char pem[1024];
+    size_t len;
+
+    SSF_REQUIRE(key != NULL);
+
+    len = 99;
+    SSF_ASSERT((SSFPKeyEncodeDER(key, format, NULL, 0, &len) == false) && (len == 0u));
+    memset(der, 0xA5, sizeof(der));
+    len = 99;
+    SSF_ASSERT((SSFPKeyEncodeDER(key, format, der, sizeof(der), &len) == false) && (len == 0u));
+    SSF_ASSERT(_UTAllZero(der, sizeof(der)));
+    len = 99;
+    SSF_ASSERT((SSFPKeyEncodePEM(key, format, NULL, 0, NULL, 0, &len) == false) && (len == 0u));
+    memset(der, 0xA5, sizeof(der));
+    memset(pem, 0xA5, sizeof(pem));
+    len = 99;
+    SSF_ASSERT((SSFPKeyEncodePEM(key, format, der, sizeof(der), pem, sizeof(pem), &len) ==
+                false) && (len == 0u));
+    SSF_ASSERT(_UTAllZero(der, sizeof(der)) && _UTAllZero(pem, sizeof(pem)));
+}
+
+/* Checks the structural checks on a copy of a good key. */
+static void _UTEncStructure(const SSFPKey_t *good, SSFPKeyFormat_t format)
+{
+    SSFPKey_t k;
+
+    SSF_REQUIRE(good != NULL);
+
+    if (good->type == SSF_PKEY_TYPE_RSA)
+    {
+        k = *good; k.rsaDer = NULL; _UTEncRefuse(&k, format);
+        k = *good; k.rsaDerLen = 0; _UTEncRefuse(&k, format);
+        k = *good; k.rsaDerLen = 0x10000u; _UTEncRefuse(&k, format);     /* over 64 KB */
+        k = *good; k.privLen = 1u; _UTEncRefuse(&k, format);
+        k = *good; k.pubLen = 1u; _UTEncRefuse(&k, format);
+        return;
+    }
+    k = *good; k.privLen--; _UTEncRefuse(&k, format);
+    k = *good; k.privLen++; _UTEncRefuse(&k, format);
+    k = *good; k.pubLen--; _UTEncRefuse(&k, format);
+    k = *good; k.pubLen++; _UTEncRefuse(&k, format);
+    k = *good; k.rsaDer = _pkRSAPKCS1Der; k.rsaDerLen = 1u; _UTEncRefuse(&k, format);
+    k = *good; k.rsaDer = _pkRSAPKCS1Der; _UTEncRefuse(&k, format);       /* length 0 */
+    k = *good; k.rsaDerLen = 1u; _UTEncRefuse(&k, format);              /* pointer NULL */
+    /* EC public key must be an uncompressed point */
+    if (good->type != SSF_PKEY_TYPE_ED25519)
+    {
+        k = *good; k.pub[0] = 0x02u; _UTEncRefuse(&k, format);
+    }
+}
+
+/* Contract violations: NULL pointers, no key, bad type or format, overlapping output. */
+static void _UTEncContract(const SSFPKey_t *good)
+{
+    static uint8_t der[512];
+    static char pem[1024];
+    SSFPKey_t k;
+    size_t len;
+
+    SSF_REQUIRE(good != NULL);
+
+    SSF_ASSERT_TEST(SSFPKeyEncodeDER(NULL, SSF_PKEY_FORMAT_PKCS8, der, sizeof(der), &len));
+    SSF_ASSERT_TEST(SSFPKeyEncodeDER(good, SSF_PKEY_FORMAT_PKCS8, der, sizeof(der), NULL));
+    SSF_ASSERT_TEST(SSFPKeyEncodeDER(good, SSF_PKEY_FORMAT_MIN, der, sizeof(der), &len));
+    SSF_ASSERT_TEST(SSFPKeyEncodeDER(good, SSF_PKEY_FORMAT_MAX, der, sizeof(der), &len));
+    SSFPKeyWipe(&k);
+    SSF_ASSERT_TEST(SSFPKeyEncodeDER(&k, SSF_PKEY_FORMAT_PKCS8, der, sizeof(der), &len));
+    k = *good; k.type = SSF_PKEY_TYPE_MIN;
+    SSF_ASSERT_TEST(SSFPKeyEncodeDER(&k, SSF_PKEY_FORMAT_PKCS8, der, sizeof(der), &len));
+    k = *good; k.type = SSF_PKEY_TYPE_MAX;
+    SSF_ASSERT_TEST(SSFPKeyEncodeDER(&k, SSF_PKEY_FORMAT_PKCS8, der, sizeof(der), &len));
+    k = *good;
+    SSF_ASSERT_TEST(SSFPKeyEncodeDER(&k, SSF_PKEY_FORMAT_PKCS8, (uint8_t *)&k, sizeof(k), &len));
+    SSF_ASSERT_TEST(SSFPKeyEncodeDER(&k, SSF_PKEY_FORMAT_PKCS8, ((uint8_t *)&k) + 8, 8u, &len));
+
+    SSF_ASSERT_TEST(SSFPKeyEncodePEM(NULL, SSF_PKEY_FORMAT_PKCS8, der, sizeof(der), pem,
+                                     sizeof(pem), &len));
+    SSF_ASSERT_TEST(SSFPKeyEncodePEM(good, SSF_PKEY_FORMAT_PKCS8, der, sizeof(der), pem,
+                                     sizeof(pem), NULL));
+    SSF_ASSERT_TEST(SSFPKeyEncodePEM(good, SSF_PKEY_FORMAT_MAX, der, sizeof(der), pem,
+                                     sizeof(pem), &len));
+    /* derBuf may be NULL only to measure */
+    SSF_ASSERT_TEST(SSFPKeyEncodePEM(good, SSF_PKEY_FORMAT_PKCS8, NULL, 0, pem, sizeof(pem),
+                                     &len));
+    SSF_ASSERT_TEST(SSFPKeyEncodePEM(good, SSF_PKEY_FORMAT_PKCS8, der, sizeof(der),
+                                     (char *)der + 16, 64u, &len));
+    k = *good;
+    SSF_ASSERT_TEST(SSFPKeyEncodePEM(&k, SSF_PKEY_FORMAT_PKCS8, der, sizeof(der), (char *)&k,
+                                     sizeof(k), &len));
+    SSF_ASSERT_TEST(SSFPKeyEncodePEM(&k, SSF_PKEY_FORMAT_PKCS8, (uint8_t *)&k, sizeof(k), pem,
+                                     sizeof(pem), &len));
+    SSFPKeyWipe(&k);
+    SSF_ASSERT_TEST(SSFPKeyEncodePEM(&k, SSF_PKEY_FORMAT_PKCS8, der, sizeof(der), pem,
+                                     sizeof(pem), &len));
+
+    /* Output right before or right after the key touches it but does not overlap: allowed */
+    {
+        static union { SSFPKey_t k[3]; uint8_t b[3u * sizeof(SSFPKey_t)]; } adj;
+
+        memset(&adj, 0, sizeof(adj));
+        adj.k[1] = *good;
+        SSF_ASSERT(SSFPKeyEncodeDER(&adj.k[1], SSF_PKEY_FORMAT_PKCS8, adj.b,
+                                    sizeof(SSFPKey_t), &len) || (len > sizeof(SSFPKey_t)));
+        SSF_ASSERT(SSFPKeyEncodeDER(&adj.k[1], SSF_PKEY_FORMAT_PKCS8,
+                                    &adj.b[2u * sizeof(SSFPKey_t)], sizeof(SSFPKey_t), &len) ||
+                   (len > sizeof(SSFPKey_t)));
+    }
+}
+
+#if SSF_CONFIG_HAVE_OPENSSL == 1
+/* Returns OpenSSL's DER of pk: PKCS#8 if isPKCS8, else its traditional form (SEC 1, PKCS#1). */
+static size_t _UTOsslDer(EVP_PKEY *pk, bool isPKCS8, uint8_t *out, size_t outSize)
+{
+    unsigned char *p = NULL;
+    int n;
+
+    SSF_REQUIRE(pk != NULL);
+    SSF_REQUIRE(out != NULL);
+
+    if (isPKCS8)
+    {
+        PKCS8_PRIV_KEY_INFO *p8 = EVP_PKEY2PKCS8(pk);
+        SSF_ASSERT(p8 != NULL);
+        n = i2d_PKCS8_PRIV_KEY_INFO(p8, &p);
+        PKCS8_PRIV_KEY_INFO_free(p8);
+    }
+    else n = i2d_PrivateKey(pk, &p);
+    SSF_ASSERT((n > 0) && ((size_t)n <= outSize));
+    memcpy(out, p, (size_t)n);
+    OPENSSL_free(p);
+    return (size_t)n;
+}
+
+/* SSF and OpenSSL encode key the same, in both formats, and OpenSSL reads SSF's back. */
+static void _UTEncOsslSame(const SSFPKey_t *key, EVP_PKEY *pkOpt)
+{
+    static uint8_t ours[4096];
+    static uint8_t theirs[4096];
+    size_t ourLen;
+    size_t theirLen;
+    const unsigned char *cp;
+    EVP_PKEY *pk = pkOpt;
+    SSFPKeyFormat_t trad = (key->type == SSF_PKEY_TYPE_RSA) ? SSF_PKEY_FORMAT_PKCS1 :
+                                                              SSF_PKEY_FORMAT_SEC1;
+    bool hasTrad = (key->type != SSF_PKEY_TYPE_ED25519);
+
+    SSF_REQUIRE(key != NULL);
+
+    SSF_ASSERT(SSFPKeyEncodeDER(key, SSF_PKEY_FORMAT_PKCS8, ours, sizeof(ours), &ourLen));
+    /* No OpenSSL key given: OpenSSL loads SSF's PKCS#8 */
+    if (pk == NULL)
+    {
+        cp = ours;
+        pk = d2i_AutoPrivateKey(NULL, &cp, (long)ourLen);
+        SSF_ASSERT((pk != NULL) && (cp == (ours + ourLen)));
+    }
+    theirLen = _UTOsslDer(pk, true, theirs, sizeof(theirs));
+    SSF_ASSERT((ourLen == theirLen) && (memcmp(ours, theirs, ourLen) == 0));
+    if (hasTrad)
+    {
+        SSF_ASSERT(SSFPKeyEncodeDER(key, trad, ours, sizeof(ours), &ourLen));
+        theirLen = _UTOsslDer(pk, false, theirs, sizeof(theirs));
+        SSF_ASSERT((ourLen == theirLen) && (memcmp(ours, theirs, ourLen) == 0));
+        /* OpenSSL also reads SSF's traditional form */
+        {
+            EVP_PKEY *pk2;
+            cp = ours;
+            pk2 = d2i_AutoPrivateKey(NULL, &cp, (long)ourLen);
+            SSF_ASSERT((pk2 != NULL) && (EVP_PKEY_eq(pk, pk2) == 1));
+            EVP_PKEY_free(pk2);
+        }
+    }
+    if (pkOpt == NULL) EVP_PKEY_free(pk);
+}
+
+/* Random keys from OpenSSL, and SSF keys with leading zero bytes, against OpenSSL. */
+static void _UTEncOpenSSL(void)
+{
+    static uint8_t der[4096];
+    SSFPKey_t key;
+    size_t len;
+    uint32_t i;
+    int c;
+
+    for (c = 0; c < 3; c++)
+    {
+        static const char *alg[] = { "EC", "EC", "ED25519" };
+        static const char *grp[] = { "P-256", "P-384", NULL };
+        bool built = (c == 0) ? _UT_P256 : ((c == 1) ? _UT_P384 : true);
+
+        if (!built) continue;
+        for (i = 0; i < 40u; i++)
+        {
+            EVP_PKEY *pk = (grp[c] != NULL) ? EVP_PKEY_Q_keygen(NULL, NULL, alg[c], grp[c]) :
+                                              EVP_PKEY_Q_keygen(NULL, NULL, alg[c]);
+            SSF_ASSERT(pk != NULL);
+            len = _UTOsslDer(pk, true, der, sizeof(der));
+            SSF_ASSERT(SSFPKeyDecodeDER(der, len, &key));
+            _UTEncOsslSame(&key, pk);
+            EVP_PKEY_free(pk);
+        }
+    }
+    /* Scalars with leading zero bytes: written at full size, as OpenSSL writes them */
+    for (c = 0; c < 2; c++)
+    {
+        SSFPKeyType_t type = (c == 0) ? SSF_PKEY_TYPE_P256 : SSF_PKEY_TYPE_P384;
+        size_t size = (c == 0) ? 32u : 48u;
+        uint8_t d[48];
+        size_t z;
+
+        if (!((c == 0) ? _UT_P256 : _UT_P384)) continue;
+        for (z = 1; z < size; z += 7u)
+        {
+            memset(d, 0, sizeof(d));
+            for (i = (uint32_t)z; i < size; i++) d[i] = (uint8_t)(0x11u * (i + 1u));
+            SSF_ASSERT(SSFPKeyFromECPriv(type, d, size, &key));
+            _UTEncOsslSame(&key, NULL);
+        }
+    }
+    /* One RSA key of each built size (RSA-4096 PKCS#8 is about 2.35 KB, long-form lengths) */
+    {
+        static const struct { size_t bits; bool built; } rsa[] = {
+            { 2048u, (SSF_RSA_CONFIG_ENABLE_2048 == 1) }, { 3072u, (SSF_RSA_CONFIG_ENABLE_3072 == 1) },
+            { 4096u, (SSF_RSA_CONFIG_ENABLE_4096 == 1) } };
+        size_t ri;
+
+        for (ri = 0; ri < (sizeof(rsa) / sizeof(rsa[0])); ri++)
+        {
+            EVP_PKEY *pk;
+
+            if (!rsa[ri].built) continue;
+            pk = EVP_PKEY_Q_keygen(NULL, NULL, "RSA", rsa[ri].bits);
+            SSF_ASSERT(pk != NULL);
+            len = _UTOsslDer(pk, false, der, sizeof(der));
+            SSF_ASSERT(SSFPKeyDecodeDER(der, len, &key));
+            _UTEncOsslSame(&key, pk);
+            EVP_PKEY_free(pk);
+        }
+    }
+}
+#endif /* SSF_CONFIG_HAVE_OPENSSL */
+
+/* Encoder: OpenSSL fixtures byte for byte, across formats, refusals, structure, contract. */
+static void _UTEncode(void)
+{
+    static uint8_t buf[2048];
+    static uint8_t fix[2048];
+    SSFPKey_t key;
+    size_t n;
+
+    SSF_ASSERT(SSF_PKEY_FORMAT_PKCS8 != SSF_PKEY_FORMAT_SEC1);
+    SSF_ASSERT(strcmp(_UTEncLabel(SSF_PKEY_FORMAT_PKCS1), "RSA PRIVATE KEY") == 0);
+
+#if SSF_EC_CONFIG_ENABLE_P256 == 1
+    /* ---- P-256: every source gives the fixture bytes in both formats ---- */
+    {
+        static const char *srcs[] = { _pkP256SEC1Pem, _pkP256PKCS8Pem, _pkP256SEC1NoPubPem,
+                                      _pkP256ParamsSEC1Pem };
+        size_t si;
+
+        for (si = 0; si < (sizeof(srcs) / sizeof(srcs[0])); si++)
+        {
+            SSF_ASSERT(SSFPKeyDecodePEM(srcs[si], strlen(srcs[si]), buf, sizeof(buf), &key));
+            _UTEncExpect(&key, SSF_PKEY_FORMAT_SEC1, _pkP256SEC1Der, sizeof(_pkP256SEC1Der),
+                         _pkP256SEC1Pem);
+            _UTEncExpect(&key, SSF_PKEY_FORMAT_PKCS8, _pkP256PKCS8Der, sizeof(_pkP256PKCS8Der),
+                         _pkP256PKCS8Pem);
+        }
+        SSF_ASSERT(SSFPKeyFromECPriv(SSF_PKEY_TYPE_P256, _pkP256Priv, 32u, &key));
+        _UTEncExpect(&key, SSF_PKEY_FORMAT_SEC1, _pkP256SEC1Der, sizeof(_pkP256SEC1Der),
+                     _pkP256SEC1Pem);
+        _UTEncExpect(&key, SSF_PKEY_FORMAT_PKCS8, _pkP256PKCS8Der, sizeof(_pkP256PKCS8Der),
+                     _pkP256PKCS8Pem);
+        _UTEncRefuse(&key, SSF_PKEY_FORMAT_PKCS1);
+        _UTEncStructure(&key, SSF_PKEY_FORMAT_SEC1);
+        _UTEncStructure(&key, SSF_PKEY_FORMAT_PKCS8);
+        _UTEncContract(&key);
+        /* A scalar with leading zero bytes is written at the full 32 bytes */
+        {
+            uint8_t d[32];
+            memset(d, 0, sizeof(d));
+            d[31] = 0x01u;
+            SSF_ASSERT(SSFPKeyFromECPriv(SSF_PKEY_TYPE_P256, d, sizeof(d), &key));
+            SSF_ASSERT(SSFPKeyEncodeDER(&key, SSF_PKEY_FORMAT_SEC1, buf, sizeof(buf), &n));
+            SSF_ASSERT((n == sizeof(_pkP256SEC1Der)) && (buf[5] == 0x04u) && (buf[6] == 32u));
+            SSF_ASSERT(memcmp(&buf[7], d, sizeof(d)) == 0);
+        }
+    }
+#endif /* SSF_EC_CONFIG_ENABLE_P256 */
+#if SSF_EC_CONFIG_ENABLE_P384 == 1
+    /* ---- P-384 ---- */
+    {
+        size_t pk8Len = _UTPemToDer(_pkP384PKCS8Pem, fix, sizeof(fix));
+
+        SSF_ASSERT(pk8Len == SSF_PKEY_EC_DER_MAX_SIZE);
+        SSF_ASSERT((strlen(_pkP384PKCS8Pem) + 1u) == SSF_PKEY_EC_PEM_MAX_SIZE);
+        SSF_ASSERT(SSFPKeyDecodePEM(_pkP384SEC1Pem, strlen(_pkP384SEC1Pem), buf, sizeof(buf),
+                                    &key));
+        _UTEncExpect(&key, SSF_PKEY_FORMAT_SEC1, _pkP384SEC1Der, sizeof(_pkP384SEC1Der),
+                     _pkP384SEC1Pem);
+        _UTEncExpect(&key, SSF_PKEY_FORMAT_PKCS8, fix, pk8Len, _pkP384PKCS8Pem);
+        SSF_ASSERT(SSFPKeyFromECPriv(SSF_PKEY_TYPE_P384, _pkP384Priv, 48u, &key));
+        _UTEncExpect(&key, SSF_PKEY_FORMAT_PKCS8, fix, pk8Len, _pkP384PKCS8Pem);
+        _UTEncRefuse(&key, SSF_PKEY_FORMAT_PKCS1);
+        _UTEncStructure(&key, SSF_PKEY_FORMAT_SEC1);
+        _UTEncStructure(&key, SSF_PKEY_FORMAT_PKCS8);
+    }
+#endif /* SSF_EC_CONFIG_ENABLE_P384 */
+    /* ---- A key on a compiled-out curve has no encoding (only a hand-built one exists) ---- */
+    {
+        static const struct { SSFPKeyType_t t; size_t priv; size_t pub; bool built; } off[] = {
+            { SSF_PKEY_TYPE_P256, 32u, 65u, _UT_P256 }, { SSF_PKEY_TYPE_P384, 48u, 97u, _UT_P384 } };
+        size_t oi;
+
+        for (oi = 0; oi < (sizeof(off) / sizeof(off[0])); oi++)
+        {
+            if (off[oi].built) continue;
+            SSFPKeyWipe(&key);
+            key.type = off[oi].t;
+            key.privLen = off[oi].priv;
+            key.pubLen = off[oi].pub;
+            memset(key.priv, 0x11, key.privLen);
+            memset(key.pub, 0x22, key.pubLen);
+            key.pub[0] = 0x04u;
+            _UTEncRefuse(&key, SSF_PKEY_FORMAT_PKCS8);
+            _UTEncRefuse(&key, SSF_PKEY_FORMAT_SEC1);
+        }
+    }
+    /* ---- Ed25519: PKCS#8 only ---- */
+    SSF_ASSERT(SSFPKeyDecodeDER(_pkEd25519PKCS8Der, sizeof(_pkEd25519PKCS8Der), &key));
+    _UTEncExpect(&key, SSF_PKEY_FORMAT_PKCS8, _pkEd25519PKCS8Der, sizeof(_pkEd25519PKCS8Der),
+                 _pkEd25519PKCS8Pem);
+    _UTEncRefuse(&key, SSF_PKEY_FORMAT_SEC1);
+    _UTEncRefuse(&key, SSF_PKEY_FORMAT_PKCS1);
+    _UTEncStructure(&key, SSF_PKEY_FORMAT_PKCS8);
+    _UTEncContract(&key);
+#if SSF_RSA_CONFIG_ENABLE_2048 == 1
+    /* ---- RSA: PKCS#1 <-> PKCS#8 ---- */
+    {
+        size_t pk8Len = _UTPemToDer(_pkRSAPKCS8Pem, fix, sizeof(fix));
+
+        SSF_ASSERT(pk8Len == (sizeof(_pkRSAPKCS1Der) + 26u));
+        SSF_ASSERT(SSFPKeyDecodeDER(_pkRSAPKCS1Der, sizeof(_pkRSAPKCS1Der), &key));
+        _UTEncExpect(&key, SSF_PKEY_FORMAT_PKCS1, _pkRSAPKCS1Der, sizeof(_pkRSAPKCS1Der),
+                     _pkRSAPKCS1Pem);
+        _UTEncExpect(&key, SSF_PKEY_FORMAT_PKCS8, fix, pk8Len, _pkRSAPKCS8Pem);
+        SSF_ASSERT(SSFPKeyDecodePEM(_pkRSAPKCS8Pem, strlen(_pkRSAPKCS8Pem), buf, sizeof(buf),
+                                    &key));
+        _UTEncExpect(&key, SSF_PKEY_FORMAT_PKCS1, _pkRSAPKCS1Der, sizeof(_pkRSAPKCS1Der),
+                     _pkRSAPKCS1Pem);
+        _UTEncRefuse(&key, SSF_PKEY_FORMAT_SEC1);
+        _UTEncStructure(&key, SSF_PKEY_FORMAT_PKCS1);
+        _UTEncStructure(&key, SSF_PKEY_FORMAT_PKCS8);
+        _UTEncContract(&key);
+        /* Output overlapping the PKCS#1 bytes the key points at */
+        memcpy(fix, _pkRSAPKCS1Der, sizeof(_pkRSAPKCS1Der));
+        SSF_ASSERT(SSFPKeyDecodeDER(fix, sizeof(_pkRSAPKCS1Der), &key));
+        SSF_ASSERT_TEST(SSFPKeyEncodeDER(&key, SSF_PKEY_FORMAT_PKCS1, fix + 100, 100u, &n));
+        SSF_ASSERT_TEST(SSFPKeyEncodePEM(&key, SSF_PKEY_FORMAT_PKCS1, buf, sizeof(buf),
+                                         (char *)fix, sizeof(fix), &n));
+        /* A PEM buffer too small to reach the DER encode: only the entry check sees it */
+        SSF_ASSERT_TEST(SSFPKeyEncodePEM(&key, SSF_PKEY_FORMAT_PKCS1, fix + 8, 64u, (char *)buf,
+                                         16u, &n));
+    }
+#endif /* SSF_RSA_CONFIG_ENABLE_2048 */
+#if SSF_CONFIG_HAVE_OPENSSL == 1
+    _UTEncOpenSSL();
+#endif /* SSF_CONFIG_HAVE_OPENSSL */
+}
+
 /* Runs the private key decoder unit tests. */
 void SSFPKeyUnitTest(void)
 {
@@ -812,5 +1317,8 @@ void SSFPKeyUnitTest(void)
 
     /* ======== SSFPKeyFromECPriv ======== */
     _UTFromECPriv();
+
+    /* ======== AWSPROV-G06: encoders ======== */
+    _UTEncode();
 }
 #endif /* SSF_CONFIG_PKEY_UNIT_TEST */

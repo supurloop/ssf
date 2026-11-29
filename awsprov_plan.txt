@@ -18,7 +18,7 @@ Sources    : AWS docs read on 2026-11-26. Each fact in section 1 names its page.
              (developerguide = https://docs.aws.amazon.com/iot/latest/developerguide/)
 Status     : G01 done (commit 9041eba, 2026-11-26). G02 done (commit d510ab3, 2026-11-26).
              G03 done (commit 0557f94, 2026-11-26). G04 done (commit 7900292, 2026-11-26).
-             G05 done (commit d4bcd2d, 2026-11-26). G06 skipped (2026-11-26).
+             G05 done (commit d4bcd2d, 2026-11-26). G06 skipped (2026-11-26), then requested.
              G08 done (commit 5030e65, 2026-11-27). G09 done (commit f16516a, 2026-11-27).
              G13 done (commit 7697f67, 2026-11-27). M01 done (commit bbd7bfa, 2026-11-27).
              M02 done (commit 43537e7, 2026-11-27). M03 done (commit 178f16f, 2026-11-27).
@@ -28,7 +28,8 @@ Status     : G01 done (commit 9041eba, 2026-11-26). G02 done (commit d510ab3, 20
              M09 done (commit 9d0ceea, 2026-11-27).
              M10 done (commit 2c2473f, 2026-11-27).
              G14 done (commit 7d1dae7, 2026-11-28).
-             G07 done (2026-11-29).
+             G07 done (commit 817cd4b, 2026-11-29).
+             G06 done (2026-11-29).
              Everything else is plan only.
 
 Layout
@@ -570,6 +571,147 @@ AWSPROV-G06  (optional) ssfpkey: encode an EC key as SEC1 / PKCS#8 DER
   Change : SSFPKeyEncodeDER(key, format, bufOpt, size, lenOut).
   Test   : Round trip through SSFPKeyDecodeDER; byte-exact against OpenSSL fixtures.
   Done   : ./ssf passes. Skip unless requested.
+
+  Found in the code (2026-11-29; requested after G07 landed)
+    - ssfpkey (_codec/ssfpkey.c) only decodes: PKCS#8 v1/v2, SEC 1 and PKCS#1 into SSFPKey_t
+      (EC and Ed25519 keys copied in, RSA as a pointer to its PKCS#1 DER). SSFPKeyFromECPriv
+      builds an EC key from a raw scalar. There is no encoder.
+    - ssfasn1 has measure-or-write encoders (SSFASN1EncTagLen, EncIntU64, EncOctetString,
+      EncBitString, EncOIDRaw, EncNull), so a key can be written straight into the caller's
+      buffer, with no stack copy of the key.
+    - G07 made SSFPEMEncode constant-time in the data and removed its "public data only" note,
+      so PEM output of a private key is now safe.
+    - ssfpkey_ut_fix.h already holds OpenSSL 4.0 fixtures of one P-256, one P-384, one
+      Ed25519 and one RSA-2048 key, in each format OpenSSL writes (SEC 1 and PKCS#8 for EC,
+      PKCS#8 for Ed25519, PKCS#1 and PKCS#8 for RSA), as PEM and some as DER.
+    - The OpenSSL layouts (asn1parse of the fixtures):
+        SEC 1    SEQ { INT 1, OCTET d (full curve size), [0] { curve OID }, [1] { BIT pub } }
+        PKCS#8 EC  SEQ { INT 0, SEQ { id-ecPublicKey, curve OID },
+                         OCTET { SEC 1 without [0], with [1] pub } }
+        PKCS#8 Ed25519  SEQ { INT 0, SEQ { id-Ed25519 }, OCTET { OCTET seed } }  (v1, no pub)
+        PKCS#8 RSA SEQ { INT 0, SEQ { rsaEncryption, NULL }, OCTET { PKCS#1 } }
+      The decoder accepts all of these, so every encoding round-trips.
+    - Sizes: the largest EC encoding is P-384 PKCS#8, 185 bytes (SEC 1: 167); PEM of it is 307
+      bytes with its NUL. RSA PKCS#8 is the PKCS#1 DER plus 26 bytes (2048 to 4096 bits).
+    - Callers that could use it: an application storing a generated key in a standard format
+      (ssfawsprov keeps the raw scalar, which is enough for it), or exporting one for tools.
+
+  Decisions (need approval)
+    D1 API.
+       A (recommended) two functions, in the ssfpkey style:
+           SSFPKeyEncodeDER(key, format, derOpt, derSize, derLenOut)
+           SSFPKeyEncodePEM(key, format, derBuf, derBufSize, pemOpt, pemSize, pemLenOut)
+         with SSFPKeyFormat_t { PKCS8, SEC1, PKCS1 }. EncodePEM writes the DER into the
+         caller's derBuf (as DecodePEM reads into one; an RSA-4096 key does not fit on a small
+         stack), then SSFPEMEncode with the format's label ("PRIVATE KEY", "EC PRIVATE KEY",
+         "RSA PRIVATE KEY"), and wipes derBuf on every return.
+       B DER only; the application calls SSFPEMEncode with the right label itself.
+    D2 Layout.
+       A (recommended) exactly what OpenSSL writes (above): PKCS#8 v1 with no public key, the
+         EC scalar always at full curve size (as OpenSSL pads it), SEC 1 with both [0] and
+         [1], and the PKCS#8 EC inner key without [0] but with [1]. Output is then byte for
+         byte what `openssl pkey` / `openssl ec` write for the same key.
+       B also offer PKCS#8 v2 (OneAsymmetricKey with the public key).
+    D3 What the encoder checks.
+       A (recommended) the structure only: type, privLen and pubLen agree with each other,
+         an EC pub starts with 0x04, and an RSA key has a non-NULL rsaDer with a length that
+         fits 32 bits. The key is not validated again (that costs one private-key operation),
+         so the docs say: encode keys made by SSFPKeyDecode* or SSFPKeyFromECPriv. A type of
+         NONE or out of range, or output overlapping the key, is SSF_REQUIRE (a programming
+         error). A format the type has no encoding in (SEC 1 for RSA or Ed25519, PKCS#1 for
+         EC or Ed25519) returns false.
+       B re-derive the public key (EC, Ed25519) or run SSFRSAPrivKeyIsValid (RSA) first.
+    D4 Failure output: A (recommended) as SSFPEMEncode does: NULL output only measures,
+       *lenOut is always the length needed (0 for an unsupported format), and any failure
+       zeroes the whole output buffer. B leave the buffer as it was.
+  Approved: D1-D4 option A, as recommended, TDD, then an audit, 2026-11-29.
+
+  Change (if D1-D4 A)
+    - _codec/ssfpkey.h: SSFPKeyFormat_t; the two functions; SSF_PKEY_EC_DER_MAX_SIZE (185) and
+      SSF_PKEY_EC_PEM_MAX_SIZE (307), which fit any EC or Ed25519 key in any format.
+    - _codec/ssfpkey.c: one writer per layout on the ssfasn1 encoders. Each measures its
+      content first, then writes the headers and content straight into the output (no scratch
+      copy of the key); the PKCS#8 EC inner key reuses the SEC 1 writer without [0].
+    - _codec/ssfpkey.md: renamed "Private Key Codec"; formats table gets an encode column;
+      the new functions, examples, sizes, secret handling. README and _codec/README rows;
+      code size re-measured on Cortex-M4 -Os.
+
+  Test (TDD: each new test fails before its code exists)
+    - Byte for byte against the OpenSSL fixtures: decode each fixture and encode it again in
+      its own format (DER and PEM text both identical); then across formats (SEC 1 in, PKCS#8
+      out equals the PKCS#8 fixture, and the reverse; PKCS#1 <-> PKCS#8 for RSA); the SEC 1
+      fixture without a public key encodes to the full SEC 1 fixture; SSFPKeyFromECPriv of the
+      fixture scalars gives the same bytes.
+    - With SSF_CONFIG_HAVE_OPENSSL: random P-256 / P-384 / Ed25519 keys (including scalars
+      with leading zero bytes) encoded by SSF and by OpenSSL (SEC 1 and PKCS#8) are equal
+      byte for byte, and OpenSSL loads every SSF encoding back to the same key.
+    - Round trip: every encoding decodes with SSFPKeyDecodeDER / DecodePEM to an equal key.
+    - Measure mode; exact-size buffers work and one byte short fails with the buffer zeroed
+      and *lenOut still set; unsupported format/type pairs return false with the buffer
+      zeroed; SSF_REQUIRE on NONE, an out-of-range type or format, NULL arguments and
+      overlap; derBuf is all zero after every EncodePEM return; inconsistent structures
+      (wrong privLen / pubLen, pub without 0x04, NULL rsaDer) return false.
+    - ctcheck-style qemu traces (the G07 scratch tool): SSFPKeyEncodeDER and EncodePEM for EC
+      and Ed25519 keys that differ only in the secret, gcc and clang, M0+ to M33, -Os/-O2:
+      identical traces.
+    - Mutants on every writer and check; tools/coverage _codec 100% of new lines; ASan;
+      ARM / XC32 (warnings only) / XC16; features.sh (the EC-curve and RSA-size rows exercise
+      the compiled-out paths).
+
+  Result (2026-11-29)
+    - ssfpkey.h: SSFPKeyFormat_t (PKCS8, SEC1, PKCS1), SSFPKeyEncodeDER, SSFPKeyEncodePEM,
+      SSF_PKEY_EC_DER_MAX_SIZE 185, SSF_PKEY_EC_PEM_MAX_SIZE 307.
+    - ssfpkey.c: a measure-or-write DER writer on the ssfasn1 encoders; each layout is
+      measured, the length checked against the buffer, then written straight into it (no copy
+      of the key). _SSFPKeyIsEncodable does the D3 structural checks. EncodePEM measures, then
+      encodes the DER into derBuf and calls SSFPEMEncode with the format's label; derBuf is
+      zeroed on every return, pemOpt on every failure. Overlap of derBuf with the key (or the
+      RSA DER) is checked on entry: the first version only checked it inside EncodeDER, which
+      an RSA key too big for the buffer never reached (found by the contract test).
+    - Two bugs caught by the first test run, fixed before anything else: the writer read n
+      before the encoder call that sets it (argument evaluation order), and its room check
+      also fired in measure mode.
+    - Docs: ssfpkey.md is now "Private Key Codec" (formats table with the encoder format,
+      Encoding / checks / output / sizes notes, cost, both function references, an example);
+      it now passes doccheck (include line added; the two existing fragment examples are
+      marked skip, the new example compiles as a body). README and _codec/README rows.
+      Cortex-M4 -Os: ssfpkey.c 1993 -> 3646 B (the encoder about 1.7 KB, much of it the
+      contract checks); encoder stack peak about 0.4 KB, EncodePEM included.
+    - Tests (TDD: red as a compile failure, then red on the first assertion with stubs, then
+      green): every OpenSSL fixture re-encodes byte for byte in its own format and across
+      formats (DER and PEM text); SEC 1 without a public key and SSFPKeyFromECPriv give the
+      same bytes; measure, exact, one-short and too-small-scratch cases with the buffers
+      zeroed; unsupported pairs; structural refusals; contract REQUIREs; hand-built keys on a
+      compiled-out curve. OpenSSL differential: 40 random keys each of P-256, P-384 and
+      Ed25519 and one RSA-2048 key encode exactly as OpenSSL does in PKCS#8 and SEC 1 / PKCS#1,
+      OpenSSL loads every SSF encoding back to an equal key, and SSF keys with 1 to 47
+      leading zero bytes match OpenSSL (scalar written at full size).
+    - Constant time (the G07 scratch trace tool): SSFPKeyEncodeDER and EncodePEM for P-256,
+      P-384 (PKCS#8 and SEC 1) and Ed25519, 6 secret variants each, gcc and clang, -Os/-O2,
+      M0+/M23/M3/M4/M33: 600/600 cases identical with the base64 cases. A planted branch on
+      the scalar's first byte fails all 8 EC cases, so the check sees this code.
+    - Mutants: 34; 32 killed at first. The two survivors led to a new test (EncodePEM wipes
+      derBuf when only measuring) and the removal of a redundant size check
+      (SSFPKeyEncodeDER already refuses a short derBuf). After the review: 36 mutants, all
+      killed.
+    - Independent review (fresh agent, code only): no correctness, memory-safety or secret
+      bug. Its harness compared 300 random keys each of P-256, P-384 and Ed25519 and 3 each of
+      RSA-2048/3072/4096 with OpenSSL (DER both formats, PEM), swept buffer sizes 0 to len+2 on
+      exact heap blocks, and passed sizes over 4 GB, under ASan + UBSan: all pass. Acted on its
+      low findings: _SSFPKeyIsApart compares by distance so a huge length cannot wrap the
+      overlap check; new tests for rsaDerLen over 64 KB, rsaDer set with length 0 (and the
+      reverse) on a non-RSA key, derBuf overlapping rsaDer with a PEM buffer too small to reach
+      the DER encode, outputs touching the key on either side (allowed), zero-size outputs;
+      the OpenSSL differential now covers one RSA key of each built size (3072 and 4096 too).
+      Not unit-tested: the clamp of a size over 4 GB to the 32-bit writer (needs a 4 GB
+      buffer; the review's harness exercised it).
+    - Coverage (tools/coverage _codec): ssfpkey.c 98.88% of lines; new lines all covered but
+      the compiled-out-curve return of _SSFPKeyCurveOid, which the p256off / p384off rows run.
+    - XC32 v6.00 and ARM M4 / M0+: 0 warnings. XC16 v2.10: the same 3 warnings as HEAD (the
+      decoder's derLen > 0xFFFFFFFF guards are always false with a 16-bit size_t).
+    - ./ssf 64/64 and the ASan + UBSan suite 64/64; features.sh 25/25 rows with 0 warnings, and
+      after the review fixes p256off, p384off, ecc-p256, ecc-p384, rsa2048/3072/4096 and
+      embmin again; ./ssf 64/64 on the final code.
 
 AWSPROV-G07  ssfbase64: constant-time encode, wipe the working copy
   Why    : Found in the G01 audit (pre-existing). SSFBase64Enc24To32() picks each output

@@ -1,4 +1,4 @@
-# ssfpkey — Private Key Decoder
+# ssfpkey — Private Key Codec
 
 [SSF](../README.md) | [Codecs](README.md)
 
@@ -9,32 +9,36 @@ scalar for [`SSFECDSASign()`](../_crypto/ssfecdsa.md), or a seed and public key 
 No filesystem access: the input is a buffer the caller supplies. A P-256 / P-384 key can also
 be rebuilt from its raw scalar alone with [`SSFPKeyFromECPriv()`](#ssfpkeyfromecpriv), so a
 device can store just the 32 or 48 bytes that [`SSFECDSAKeyGen()`](../_crypto/ssfecdsa.md)
-produced.
+produced. It also writes a key back out, as DER or PEM, in the layouts OpenSSL writes
+([`SSFPKeyEncodeDER()`](#ssfpkeyencodeder), [`SSFPKeyEncodePEM()`](#ssfpkeyencodepem)), so a
+key generated on the device can be stored in a standard format or exported for tools.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfpkey.h ssfecdsa.h ssfsha2.h ssfcrypt.h -->
+
 <a id="dependencies"></a>
 
-## [↑](#ssfpkey--private-key-decoder) Dependencies
+## [↑](#ssfpkey--private-key-codec) Dependencies
 
 - [`ssfport.h`](../ssfport.h)
 - [`ssfasn1`](ssfasn1.md) — DER parsing
-- [`ssfpem`](ssfpem.md) — PEM blocks (only `SSFPKeyDecodePEM()`)
+- [`ssfpem`](ssfpem.md) — PEM blocks (only `SSFPKeyDecodePEM()` and `SSFPKeyEncodePEM()`)
 - [`ssfecdsa`](../_crypto/ssfecdsa.md), [`ssfed25519`](../_crypto/ssfed25519.md),
   [`ssfrsa`](../_crypto/ssfrsa.md) — key validation and public-key derivation
 - [`ssfcrypt`](../_crypto/ssfcrypt.md) — `SSFCryptSecureZero()`
 
 <a id="notes"></a>
 
-## [↑](#ssfpkey--private-key-decoder) Notes
+## [↑](#ssfpkey--private-key-codec) Notes
 
 - **Formats.**
 
-  | Format | PEM label | Keys |
-  |---|---|---|
-  | PKCS#8 `PrivateKeyInfo` v1 / `OneAsymmetricKey` v2 (RFC 5208, RFC 5958) | `PRIVATE KEY` | RSA, P-256, P-384, Ed25519 (RFC 8410) |
-  | SEC 1 `ECPrivateKey` (RFC 5915) | `EC PRIVATE KEY` | P-256, P-384 |
-  | PKCS#1 `RSAPrivateKey` (RFC 8017) | `RSA PRIVATE KEY` | RSA 2048 to 4096 bits ([`ssfrsa`](../_crypto/ssfrsa.md)) |
+  | Format | PEM label | Keys | Encoder `SSFPKeyFormat_t` |
+  |---|---|---|---|
+  | PKCS#8 `PrivateKeyInfo` v1 / `OneAsymmetricKey` v2 (RFC 5208, RFC 5958) | `PRIVATE KEY` | RSA, P-256, P-384, Ed25519 (RFC 8410) | `SSF_PKEY_FORMAT_PKCS8` (writes v1) |
+  | SEC 1 `ECPrivateKey` (RFC 5915) | `EC PRIVATE KEY` | P-256, P-384 | `SSF_PKEY_FORMAT_SEC1` |
+  | PKCS#1 `RSAPrivateKey` (RFC 8017) | `RSA PRIVATE KEY` | RSA 2048 to 4096 bits ([`ssfrsa`](../_crypto/ssfrsa.md)) | `SSF_PKEY_FORMAT_PKCS1` |
 
   In PEM the label decides the format; a body that does not match its label is refused. In DER
   the format is recognised from the structure.
@@ -67,18 +71,48 @@ produced.
   zeroes all of `derBuf`. On success `derBuf` holds the key's DER; wipe it with
   `SSFCryptSecureZero()` when it is no longer needed, and the key with
   [`SSFPKeyWipe()`](#ssfpkeywipe). Key bytes are never traced.
-- **Cost (Cortex-M4, arm-none-eabi-gcc -Os).** Code: about 1.8 KB, plus 0.7 KB for
+- **Encoding.** The output is what OpenSSL writes for the same key (`openssl pkey`, `openssl
+  ec`, `openssl rsa -traditional`), byte for byte, and decodes back to an equal key:
+  - PKCS#8 v1 with no public key: EC as `id-ecPublicKey` with the named curve and the SEC 1
+    key inside without its curve but with its public key; Ed25519 as `id-Ed25519` with the
+    32-byte seed; RSA as `rsaEncryption` with NULL parameters and the PKCS#1 key inside.
+  - SEC 1 with both the curve (`[0]`) and the public key (`[1]`).
+  - PKCS#1: the key's own DER, copied.
+  - The EC scalar is always written at the curve size (32 or 48 bytes), leading zero bytes
+    kept, so the length of the output never depends on the key's value.
+- **What the encoder checks.** Only the structure: the lengths agree with `type` (an EC scalar
+  and an uncompressed point of the curve size, a 32-byte Ed25519 seed and public key, a
+  non-empty `rsaDer` of at most 64 KB) and no field of another key type is set. The key is not
+  validated again, so encode keys made by the decoders or
+  [`SSFPKeyFromECPriv()`](#ssfpkeyfromecpriv). A format the key type has no encoding in (SEC 1
+  for RSA or Ed25519, PKCS#1 for an EC or Ed25519 key) returns `false`; a key of type `NONE`, an
+  out-of-range type or format, and output overlapping the key are programming errors
+  (`SSF_REQUIRE`).
+- **Encoder output.** As [`SSFPEMEncode()`](ssfpem.md): a `NULL` output only measures;
+  `*derLenOut` / `*pemLenOut` is always the length needed, NUL not counted (0 when the format
+  has no encoding for the key); on any failure the whole output buffer is zeroed. The key is
+  written straight into the output, with no other copy. `SSFPKeyEncodePEM()` writes the DER into
+  the caller's `derBuf` first and zeroes all of it on every return. Both are constant-time in
+  the key's value: checked as compiled for EC and Ed25519 keys as for
+  [`ssfbase64`](ssfbase64.md).
+- **Encoder sizes.** [`SSF_PKEY_EC_DER_MAX_SIZE`](#api-summary) (185) and
+  `SSF_PKEY_EC_PEM_MAX_SIZE` (307, NUL included) fit any EC or Ed25519 key in any format (the
+  largest is P-384 PKCS#8). An RSA key's PKCS#8 DER is its PKCS#1 DER (`rsaDerLen`) plus 26
+  bytes for 2048 to 4096-bit keys; measure first to size a buffer exactly.
+- **Cost (Cortex-M4, arm-none-eabi-gcc -Os).** Code: about 1.8 KB for the decoder and 1.7 KB for
+  the encoder, plus 0.7 KB for
   [`ssfpem`](ssfpem.md). Stack (reachable call-graph peak, default configuration): about
   7.2 KB for an EC key (the public-key derivation), about 19.1 KB for an RSA key
   (`SSFRSAPrivKeyIsValid()` at the default RSA-4096 cap, below RSA signing's own peak), about
   1.5 KB for Ed25519. EC and RSA loading each cost one private-key-sized operation, a
   load-time cost, not a per-signature one. [`SSFPKeyFromECPriv()`](#ssfpkeyfromecpriv) costs
   the same as loading an EC key: one public-key derivation (a fixed-base scalar
-  multiplication, about the cost of one key generation), with the same stack peak.
+  multiplication, about the cost of one key generation), with the same stack peak. Encoding
+  needs no key operation; its stack peak is about 0.4 KB, `SSFPKeyEncodePEM()` included.
 
 <a id="configuration"></a>
 
-## [↑](#ssfpkey--private-key-decoder) Configuration
+## [↑](#ssfpkey--private-key-codec) Configuration
 
 No options file. The curves follow `SSF_EC_CONFIG_ENABLE_P256` / `_P384`
 ([`ssfec`](../_crypto/ssfec.md)); a key on a disabled curve is refused as unknown, and
@@ -89,7 +123,7 @@ unit-test entry point is gated by `SSF_CONFIG_PKEY_UNIT_TEST` in `ssfport.h`.
 
 <a id="api-summary"></a>
 
-## [↑](#ssfpkey--private-key-decoder) API Summary
+## [↑](#ssfpkey--private-key-codec) API Summary
 
 ### Definitions
 
@@ -97,6 +131,9 @@ unit-test entry point is gated by `SSF_CONFIG_PKEY_UNIT_TEST` in `ssfport.h`.
 |--------|------|-------------|
 | `SSF_PKEY_MAX_PRIV_SIZE` | Constant | `48`: the largest `priv` (P-384 scalar). |
 | `SSF_PKEY_MAX_PUB_SIZE` | Constant | `97`: the largest `pub` (P-384 uncompressed point). |
+| `SSF_PKEY_EC_DER_MAX_SIZE` | Constant | `185`: fits the DER of any EC or Ed25519 key in any format. |
+| `SSF_PKEY_EC_PEM_MAX_SIZE` | Constant | `307`: fits its PEM, NUL included. |
+| `SSFPKeyFormat_t` | Enum | `SSF_PKEY_FORMAT_PKCS8`, `_SEC1`, `_PKCS1`: the encodings the encoder writes. |
 | `SSFPKeyType_t` | Enum | `SSF_PKEY_TYPE_NONE` (`0`: no key; what a zeroed, wiped or failed-decode `SSFPKey_t` holds), `SSF_PKEY_TYPE_RSA`, `_P256`, `_P384`, `_ED25519`. |
 | `SSFPKey_t` | Struct | `type`; RSA: `rsaDer`, `rsaDerLen`; EC: `priv` / `privLen` (32 or 48-byte scalar), `pub` / `pubLen` (65 or 97-byte uncompressed point); Ed25519: `priv` (32-byte seed), `pub` (32 bytes). |
 
@@ -110,14 +147,16 @@ unit-test entry point is gated by `SSF_CONFIG_PKEY_UNIT_TEST` in `ssfport.h`.
 | | [`bool SSFPKeyDecodeDER(der, derLen, keyOut)`](#ssfpkeydecodeder) | Decode a DER private key |
 | [e.g.](#ex-fromecpriv) | [`bool SSFPKeyFromECPriv(type, priv, privLen, keyOut)`](#ssfpkeyfromecpriv) | Build a P-256 / P-384 key from its raw scalar |
 | | [`void SSFPKeyWipe(key)`](#ssfpkeywipe) | Zero a key |
+| | [`bool SSFPKeyEncodeDER(key, format, derOpt, derSize, derLenOut)`](#ssfpkeyencodeder) | Encode a key as DER |
+| [e.g.](#ex-encodepem) | [`bool SSFPKeyEncodePEM(key, format, derBuf, derBufSize, pemOpt, pemSize, pemLenOut)`](#ssfpkeyencodepem) | Encode a key as one PEM block |
 
 <a id="function-reference"></a>
 
-## [↑](#ssfpkey--private-key-decoder) Function Reference
+## [↑](#ssfpkey--private-key-codec) Function Reference
 
 <a id="ssfpkeydecodepem"></a>
 
-### [↑](#ssfpkey--private-key-decoder) [`bool SSFPKeyDecodePEM()`](#functions)
+### [↑](#ssfpkey--private-key-codec) [`bool SSFPKeyDecodePEM()`](#functions)
 
 ```c
 bool SSFPKeyDecodePEM(const char *pem, size_t pemLen, uint8_t *derBuf, size_t derBufSize,
@@ -137,6 +176,7 @@ bool SSFPKeyDecodePEM(const char *pem, size_t pemLen, uint8_t *derBuf, size_t de
 
 <a id="ex-pem"></a>
 
+<!-- doccheck: skip fragment: keyPem, keyPemLen, msg and msgLen come from the application -->
 ```c
 static uint8_t der[1300];
 SSFPKey_t key;
@@ -159,7 +199,7 @@ SSFCryptSecureZero(der, sizeof(der));
 
 <a id="ssfpkeydecodeder"></a>
 
-### [↑](#ssfpkey--private-key-decoder) [`bool SSFPKeyDecodeDER()`](#functions)
+### [↑](#ssfpkey--private-key-codec) [`bool SSFPKeyDecodeDER()`](#functions)
 
 ```c
 bool SSFPKeyDecodeDER(const uint8_t *der, size_t derLen, SSFPKey_t *keyOut);
@@ -175,7 +215,7 @@ as [`SSFPKeyDecodePEM()`](#ssfpkeydecodepem). `der` and `keyOut` must not be `NU
 
 <a id="ssfpkeyfromecpriv"></a>
 
-### [↑](#ssfpkey--private-key-decoder) [`bool SSFPKeyFromECPriv()`](#functions)
+### [↑](#ssfpkey--private-key-codec) [`bool SSFPKeyFromECPriv()`](#functions)
 
 ```c
 bool SSFPKeyFromECPriv(SSFPKeyType_t type, const uint8_t *priv, size_t privLen,
@@ -199,6 +239,7 @@ the curve is compiled out; `*keyOut` is then zeroed (`SSF_PKEY_TYPE_NONE`).
 
 <a id="ex-fromecpriv"></a>
 
+<!-- doccheck: skip fragment: session, chain and chainLens come from the application -->
 ```c
 /* Once, at provisioning: generate the key and store only its scalar */
 uint8_t scalar[32];
@@ -221,7 +262,7 @@ SSFCryptSecureZero(scalar, sizeof(scalar));
 
 <a id="ssfpkeywipe"></a>
 
-### [↑](#ssfpkey--private-key-decoder) [`void SSFPKeyWipe()`](#functions)
+### [↑](#ssfpkey--private-key-codec) [`void SSFPKeyWipe()`](#functions)
 
 ```c
 void SSFPKeyWipe(SSFPKey_t *key);
@@ -229,3 +270,75 @@ void SSFPKeyWipe(SSFPKey_t *key);
 
 Zeroes the whole structure with `SSFCryptSecureZero()`. For RSA it does not touch the DER that
 `rsaDer` points into; wipe that buffer separately.
+
+---
+
+<a id="ssfpkeyencodeder"></a>
+
+### [↑](#ssfpkey--private-key-codec) [`bool SSFPKeyEncodeDER()`](#functions)
+
+```c
+bool SSFPKeyEncodeDER(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derOpt,
+                      size_t derSize, size_t *derLenOut);
+```
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `key` | in | `const SSFPKey_t *` | The key. Must not be `NULL` or of type `SSF_PKEY_TYPE_NONE`. |
+| `format` | in | `SSFPKeyFormat_t` | `SSF_PKEY_FORMAT_PKCS8` (any key), `_SEC1` (P-256, P-384) or `_PKCS1` (RSA). |
+| `derOpt` | out | `uint8_t *` | Receives the DER, or `NULL` to measure only. Must not overlap `*key` or, for RSA, the DER `rsaDer` points at. |
+| `derSize` | in | `size_t` | Size of `derOpt`. |
+| `derLenOut` | out | `size_t *` | Receives the length the DER needs, even on failure; 0 if `format` has no encoding for the key. Must not be `NULL`. |
+
+**Returns:** `true` if the key was written (or, measuring, has an encoding in `format`). On
+`false` with `derOpt` given, all `derSize` bytes are zeroed.
+
+---
+
+<a id="ssfpkeyencodepem"></a>
+
+### [↑](#ssfpkey--private-key-codec) [`bool SSFPKeyEncodePEM()`](#functions)
+
+```c
+bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derBuf,
+                      size_t derBufSize, char *pemOpt, size_t pemSize, size_t *pemLenOut);
+```
+
+Encodes as [`SSFPKeyEncodeDER()`](#ssfpkeyencodeder), then writes one PEM block with the
+format's label, in the layout of [`SSFPEMEncode()`](ssfpem.md) (OpenSSL's), and a NUL.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `key`, `format` | in | | As for [`SSFPKeyEncodeDER()`](#ssfpkeyencodeder). |
+| `derBuf` | scratch | `uint8_t *` | Holds the DER while the PEM is written; zeroed on every return. Must fit the DER (`SSF_PKEY_EC_DER_MAX_SIZE` for any EC or Ed25519 key). May be `NULL` only when `pemOpt` is `NULL`. Must not overlap `pemOpt` or the key. |
+| `derBufSize` | in | `size_t` | Size of `derBuf`. |
+| `pemOpt` | out | `char *` | Receives the PEM text and its NUL, or `NULL` to measure only. Must not overlap the key. |
+| `pemSize` | in | `size_t` | Size of `pemOpt`. |
+| `pemLenOut` | out | `size_t *` | Receives the PEM length needed, NUL not counted, even on failure; 0 if `format` has no encoding for the key. Must not be `NULL`. |
+
+**Returns:** `true` if the block was written (or, measuring, the key has an encoding in
+`format`). On `false`, all of `pemOpt` and `derBuf` are zeroed.
+
+<a id="ex-encodepem"></a>
+
+<!-- doccheck: body -->
+```c
+/* Generate a P-256 key and store it as a PKCS#8 PEM file other tools can read */
+uint8_t scalar[32];
+uint8_t pub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+size_t pubLen;
+uint8_t der[SSF_PKEY_EC_DER_MAX_SIZE];
+char pem[SSF_PKEY_EC_PEM_MAX_SIZE];
+size_t pemLen;
+SSFPKey_t key;
+
+if (SSFECDSAKeyGen(SSF_EC_CURVE_P256, scalar, sizeof(scalar), pub, sizeof(pub), &pubLen) &&
+    SSFPKeyFromECPriv(SSF_PKEY_TYPE_P256, scalar, sizeof(scalar), &key) &&
+    SSFPKeyEncodePEM(&key, SSF_PKEY_FORMAT_PKCS8, der, sizeof(der), pem, sizeof(pem), &pemLen))
+{
+    /* ... write pem[0..pemLen) to storage ... */
+}
+SSFCryptSecureZero(scalar, sizeof(scalar));
+SSFCryptSecureZero(pem, sizeof(pem));
+SSFPKeyWipe(&key);
+```

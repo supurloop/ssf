@@ -45,6 +45,8 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_PKEY_MAX_PRIV_SIZE (48u) /* P-384 scalar; P-256 is 32, an Ed25519 seed 32 */
 #define SSF_PKEY_MAX_PUB_SIZE (97u) /* P-384 uncompressed point; P-256 is 65, Ed25519 32 */
+#define SSF_PKEY_EC_DER_MAX_SIZE (185u) /* Any EC or Ed25519 key, any format (P-384 PKCS#8) */
+#define SSF_PKEY_EC_PEM_MAX_SIZE (307u) /* Its PEM, NUL included                          */
 
 typedef enum
 {
@@ -56,6 +58,16 @@ typedef enum
     SSF_PKEY_TYPE_ED25519, /* priv: 32-byte seed; pub: 32-byte public key */
     SSF_PKEY_TYPE_MAX,
 } SSFPKeyType_t;
+
+/* Encodings SSFPKeyEncodeDER() / SSFPKeyEncodePEM() write. */
+typedef enum
+{
+    SSF_PKEY_FORMAT_MIN = -1,
+    SSF_PKEY_FORMAT_PKCS8, /* PrivateKeyInfo v1, "PRIVATE KEY": RSA, P-256, P-384, Ed25519 */
+    SSF_PKEY_FORMAT_SEC1, /* ECPrivateKey, "EC PRIVATE KEY": P-256, P-384 */
+    SSF_PKEY_FORMAT_PKCS1, /* RSAPrivateKey, "RSA PRIVATE KEY": RSA */
+    SSF_PKEY_FORMAT_MAX,
+} SSFPKeyFormat_t;
 
 /* A decoded private key in the form the SSF signing functions take. */
 typedef struct
@@ -86,6 +98,15 @@ bool SSFPKeyFromECPriv(SSFPKeyType_t type, const uint8_t *priv, size_t privLen,
 
 /* Zeroes the whole key structure. */
 void SSFPKeyWipe(SSFPKey_t *key);
+
+/* Encodes key as DER in format, as OpenSSL writes it; derOpt NULL only measures. */
+bool SSFPKeyEncodeDER(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derOpt,
+                      size_t derSize, size_t *derLenOut);
+
+/* Encodes key as one PEM block with a NUL, using derBuf as DER scratch (wiped); pemOpt NULL   */
+/* only measures, and derBuf may then be NULL.                                                 */
+bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derBuf,
+                      size_t derBufSize, char *pemOpt, size_t pemSize, size_t *pemLenOut);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

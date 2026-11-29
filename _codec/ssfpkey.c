@@ -457,3 +457,413 @@ void SSFPKeyWipe(SSFPKey_t *key)
 
     SSFCryptSecureZero(key, sizeof(*key));
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Encoder (AWSPROV-G06)                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+/* A DER writer: buf NULL only measures. Callers check the measured length fits before writing, */
+/* so the write pass cannot run out of room. Key bytes go straight into buf, never via a copy.   */
+typedef struct
+{
+    uint8_t *buf;
+    uint32_t size;
+    uint32_t len;
+} _SSFPKeyW_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns where w writes next, or NULL when w only measures.                                    */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t *_SSFPKeyWAt(const _SSFPKeyW_t *w)
+{
+    SSF_REQUIRE(w != NULL);
+
+    return ((w->buf == NULL) ? NULL : &w->buf[w->len]);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the room w has left (0 when it only measures).                                        */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFPKeyWRoom(const _SSFPKeyW_t *w)
+{
+    SSF_REQUIRE(w != NULL);
+    SSF_REQUIRE((w->buf == NULL) || (w->len <= w->size));
+
+    return ((w->buf == NULL) ? 0u : (w->size - w->len));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Adds n written (or measured) bytes to w.                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFPKeyWAdd(_SSFPKeyW_t *w, bool isOk, uint32_t n)
+{
+    SSF_REQUIRE(w != NULL);
+
+    SSF_ASSERT(isOk);
+    w->len += n;
+    SSF_ASSERT((w->buf == NULL) || (w->len <= w->size));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes a tag and length.                                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFPKeyWTL(_SSFPKeyW_t *w, uint16_t tag, uint32_t contentLen)
+{
+    uint32_t n;
+    bool isOk;
+
+    isOk = SSFASN1EncTagLen(_SSFPKeyWAt(w), _SSFPKeyWRoom(w), tag, contentLen, &n);
+    _SSFPKeyWAdd(w, isOk, n);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes a small INTEGER (a version).                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFPKeyWInt(_SSFPKeyW_t *w, uint64_t v)
+{
+    uint32_t n;
+    bool isOk;
+
+    isOk = SSFASN1EncIntU64(_SSFPKeyWAt(w), _SSFPKeyWRoom(w), v, &n);
+    _SSFPKeyWAdd(w, isOk, n);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes an OID from its value bytes.                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFPKeyWOID(_SSFPKeyW_t *w, const uint8_t *oid, size_t oidLen)
+{
+    uint32_t n;
+    bool isOk;
+
+    SSF_REQUIRE(oid != NULL);
+
+    isOk = SSFASN1EncOIDRaw(_SSFPKeyWAt(w), _SSFPKeyWRoom(w), oid, (uint32_t)oidLen, &n);
+    _SSFPKeyWAdd(w, isOk, n);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes an OCTET STRING of p[0..pLen).                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFPKeyWOctets(_SSFPKeyW_t *w, const uint8_t *p, size_t pLen)
+{
+    uint32_t n;
+    bool isOk;
+
+    SSF_REQUIRE(p != NULL);
+
+    isOk = SSFASN1EncOctetString(_SSFPKeyWAt(w), _SSFPKeyWRoom(w), p, (uint32_t)pLen, &n);
+    _SSFPKeyWAdd(w, isOk, n);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the OID of an EC key's curve.                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static const uint8_t *_SSFPKeyCurveOid(SSFPKeyType_t type, size_t *oidLenOut)
+{
+    SSF_REQUIRE(oidLenOut != NULL);
+
+#if SSF_EC_CONFIG_ENABLE_P256 == 1
+    if (type == SSF_PKEY_TYPE_P256)
+    {
+        *oidLenOut = sizeof(_ssfPKeyOidP256);
+        return _ssfPKeyOidP256;
+    }
+#endif
+#if SSF_EC_CONFIG_ENABLE_P384 == 1
+    if (type == SSF_PKEY_TYPE_P384)
+    {
+        *oidLenOut = sizeof(_ssfPKeyOidP384);
+        return _ssfPKeyOidP384;
+    }
+#endif
+    (void)type;
+    *oidLenOut = 0;
+    return NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes the contents of a SEC 1 ECPrivateKey: version 1, the scalar, [0] curve if isWithCurve, */
+/* [1] public key.                                                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFPKeyWSEC1Content(_SSFPKeyW_t *w, const SSFPKey_t *key, bool isWithCurve)
+{
+    const uint8_t *oid;
+    size_t oidLen;
+    uint32_t n;
+    bool isOk;
+    uint32_t bitLen;
+
+    SSF_REQUIRE(key != NULL);
+
+    _SSFPKeyWInt(w, 1u);
+    _SSFPKeyWOctets(w, key->priv, key->privLen);
+    /* Name the curve? */
+    if (isWithCurve)
+    {
+        /* Yes, parameters [0] EXPLICIT { namedCurve } */
+        oid = _SSFPKeyCurveOid(key->type, &oidLen);
+        SSF_ASSERT(oid != NULL);
+        _SSFPKeyWTL(w, SSF_PKEY_TAG_EC_CURVE, (uint32_t)(oidLen + 2u));
+        _SSFPKeyWOID(w, oid, oidLen);
+    }
+    /* publicKey [1] EXPLICIT BIT STRING, no unused bits */
+    SSF_ASSERT(SSFASN1EncBitString(NULL, 0, key->pub, (uint32_t)key->pubLen, 0u, &bitLen));
+    _SSFPKeyWTL(w, SSF_PKEY_TAG_EC_PUB, bitLen);
+    isOk = SSFASN1EncBitString(_SSFPKeyWAt(w), _SSFPKeyWRoom(w),
+                               key->pub, (uint32_t)key->pubLen, 0u, &n);
+    _SSFPKeyWAdd(w, isOk, n);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes a SEC 1 ECPrivateKey.                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFPKeyWSEC1(_SSFPKeyW_t *w, const SSFPKey_t *key, bool isWithCurve)
+{
+    _SSFPKeyW_t m = { NULL, 0, 0 };
+
+    _SSFPKeyWSEC1Content(&m, key, isWithCurve);
+    _SSFPKeyWTL(w, SSF_ASN1_TAG_SEQUENCE, m.len);
+    _SSFPKeyWSEC1Content(w, key, isWithCurve);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes the PKCS#8 AlgorithmIdentifier contents for key.                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFPKeyWAlgContent(_SSFPKeyW_t *w, const SSFPKey_t *key)
+{
+    const uint8_t *oid;
+    size_t oidLen;
+    uint32_t n;
+    bool isOk;
+
+    SSF_REQUIRE(key != NULL);
+
+    /* Is the key RSA? */
+    if (key->type == SSF_PKEY_TYPE_RSA)
+    {
+        /* Yes, rsaEncryption with NULL parameters (RFC 8017) */
+        _SSFPKeyWOID(w, _ssfPKeyOidRSA, sizeof(_ssfPKeyOidRSA));
+        isOk = SSFASN1EncNull(_SSFPKeyWAt(w), _SSFPKeyWRoom(w), &n);
+        _SSFPKeyWAdd(w, isOk, n);
+    }
+    /* Is the key Ed25519? */
+    else if (key->type == SSF_PKEY_TYPE_ED25519)
+    {
+        /* Yes, id-Ed25519 with parameters absent (RFC 8410) */
+        _SSFPKeyWOID(w, _ssfPKeyOidEd25519, sizeof(_ssfPKeyOidEd25519));
+    }
+    else
+    {
+        /* No, id-ecPublicKey with the named curve */
+        oid = _SSFPKeyCurveOid(key->type, &oidLen);
+        SSF_ASSERT(oid != NULL);
+        _SSFPKeyWOID(w, _ssfPKeyOidEC, sizeof(_ssfPKeyOidEC));
+        _SSFPKeyWOID(w, oid, oidLen);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes the PKCS#8 privateKey OCTET STRING contents: PKCS#1, SEC 1 without [0], or the seed.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFPKeyWInner(_SSFPKeyW_t *w, const SSFPKey_t *key)
+{
+    SSF_REQUIRE(key != NULL);
+
+    if (key->type == SSF_PKEY_TYPE_RSA)
+    {
+        _SSFPKeyWAdd(w, true, (uint32_t)key->rsaDerLen);
+        if (w->buf != NULL) memcpy(&w->buf[w->len - key->rsaDerLen], key->rsaDer, key->rsaDerLen);
+    }
+    else if (key->type == SSF_PKEY_TYPE_ED25519)
+    {
+        /* CurvePrivateKey ::= OCTET STRING (RFC 8410) */
+        _SSFPKeyWOctets(w, key->priv, key->privLen);
+    }
+    else _SSFPKeyWSEC1(w, key, false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes the PKCS#8 PrivateKeyInfo contents: version 0, AlgorithmIdentifier, privateKey.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFPKeyWPKCS8Content(_SSFPKeyW_t *w, const SSFPKey_t *key)
+{
+    _SSFPKeyW_t m = { NULL, 0, 0 };
+
+    _SSFPKeyWInt(w, 0u);
+    _SSFPKeyWAlgContent(&m, key);
+    _SSFPKeyWTL(w, SSF_ASN1_TAG_SEQUENCE, m.len);
+    _SSFPKeyWAlgContent(w, key);
+    m.len = 0;
+    _SSFPKeyWInner(&m, key);
+    _SSFPKeyWTL(w, SSF_ASN1_TAG_OCTET_STRING, m.len);
+    _SSFPKeyWInner(w, key);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes key in format.                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFPKeyWrite(_SSFPKeyW_t *w, const SSFPKey_t *key, SSFPKeyFormat_t format)
+{
+    _SSFPKeyW_t m = { NULL, 0, 0 };
+
+    SSF_REQUIRE(key != NULL);
+
+    if (format == SSF_PKEY_FORMAT_PKCS8)
+    {
+        _SSFPKeyWPKCS8Content(&m, key);
+        _SSFPKeyWTL(w, SSF_ASN1_TAG_SEQUENCE, m.len);
+        _SSFPKeyWPKCS8Content(w, key);
+    }
+    else if (format == SSF_PKEY_FORMAT_SEC1) _SSFPKeyWSEC1(w, key, true);
+    else _SSFPKeyWInner(w, key);                                 /* PKCS#1: the key's own DER */
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if key's fields agree with its type and format has an encoding for that type.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPKeyIsEncodable(const SSFPKey_t *key, SSFPKeyFormat_t format)
+{
+    size_t oidLen;
+
+    SSF_REQUIRE(key != NULL);
+
+    /* Is the key RSA? */
+    if (key->type == SSF_PKEY_TYPE_RSA)
+    {
+        /* Yes, a PKCS#1 DER (RSA-4096 is about 2.4 KB) and no EC fields */
+        return ((format != SSF_PKEY_FORMAT_SEC1) && (key->rsaDer != NULL) &&
+                (key->rsaDerLen > 0u) && (key->rsaDerLen <= 0xFFFFu) && (key->privLen == 0u) &&
+                (key->pubLen == 0u));
+    }
+    /* Not RSA: no RSA fields */
+    if ((key->rsaDer != NULL) || (key->rsaDerLen != 0u)) return false;
+    /* Is the key Ed25519? */
+    if (key->type == SSF_PKEY_TYPE_ED25519)
+    {
+        /* Yes, PKCS#8 only: a 32-byte seed and its 32-byte public key */
+        return ((format == SSF_PKEY_FORMAT_PKCS8) && (key->privLen == SSF_ED25519_SEED_SIZE) &&
+                (key->pubLen == SSF_ED25519_PUB_KEY_SIZE));
+    }
+    /* No, EC: a built curve, curve-size scalar and uncompressed point, and not PKCS#1 */
+    if ((format == SSF_PKEY_FORMAT_PKCS1) || (_SSFPKeyCurveOid(key->type, &oidLen) == NULL))
+    {
+        return false;
+    }
+    if (key->type == SSF_PKEY_TYPE_P256)
+    {
+        if ((key->privLen != 32u) || (key->pubLen != 65u)) return false;
+    }
+    else if ((key->privLen != 48u) || (key->pubLen != 97u)) return false;
+    return (key->pub[0] == 0x04u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if [a, a + aLen) and [b, b + bLen) do not overlap.                               */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPKeyIsApart(const void *a, size_t aLen, const void *b, size_t bLen)
+{
+    uintptr_t ua = (uintptr_t)a;
+    uintptr_t ub = (uintptr_t)b;
+
+    /* Compare by distance, so a huge length cannot wrap the address arithmetic */
+    if ((a == NULL) || (b == NULL) || (aLen == 0u) || (bLen == 0u)) return true;
+    if (ua < ub) return (aLen <= (ub - ua));
+    return (bLen <= (ua - ub));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Encodes key as DER in format; see ssfpkey.h.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFPKeyEncodeDER(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derOpt,
+                      size_t derSize, size_t *derLenOut)
+{
+    _SSFPKeyW_t w = { NULL, 0, 0 };
+    bool isOk;
+
+    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
+    SSF_REQUIRE((key->type > SSF_PKEY_TYPE_NONE) && (key->type < SSF_PKEY_TYPE_MAX));
+    SSF_REQUIRE((format > SSF_PKEY_FORMAT_MIN) && (format < SSF_PKEY_FORMAT_MAX));
+    SSF_REQUIRE((derOpt == NULL) || _SSFPKeyIsApart(derOpt, derSize, key, sizeof(*key)));
+    SSF_REQUIRE((derOpt == NULL) || (key->type != SSF_PKEY_TYPE_RSA) ||
+                _SSFPKeyIsApart(derOpt, derSize, key->rsaDer, key->rsaDerLen));
+
+    /* Measure; a key with no encoding in this format needs 0 bytes */
+    *derLenOut = 0;
+    isOk = _SSFPKeyIsEncodable(key, format);
+    if (isOk)
+    {
+        _SSFPKeyWrite(&w, key, format);
+        *derLenOut = w.len;
+    }
+    /* Is this only a measure? */
+    if (derOpt == NULL) return isOk;
+    /* Is there no encoding, or not enough room for it? */
+    if ((!isOk) || (derSize < w.len))
+    {
+        /* Yes, leave nothing behind */
+        if (derSize > 0u) SSFCryptSecureZero(derOpt, derSize);
+        return false;
+    }
+    w.buf = derOpt;
+    w.size = (uint32_t)SSF_MIN(derSize, (size_t)0xFFFFFFFFu);
+    w.len = 0;
+    _SSFPKeyWrite(&w, key, format);
+    SSF_ENSURE(w.len == *derLenOut);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Encodes key as one PEM block; see ssfpkey.h.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *derBuf,
+                      size_t derBufSize, char *pemOpt, size_t pemSize, size_t *pemLenOut)
+{
+    const char *label;
+    size_t derLen = 0;
+    size_t need = 0;
+    bool isOk;
+
+    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE(pemLenOut != NULL);
+    SSF_REQUIRE((format > SSF_PKEY_FORMAT_MIN) && (format < SSF_PKEY_FORMAT_MAX));
+    SSF_REQUIRE((pemOpt == NULL) || (derBuf != NULL));
+    SSF_REQUIRE((pemOpt == NULL) || _SSFPKeyIsApart(pemOpt, pemSize, derBuf, derBufSize));
+    SSF_REQUIRE((pemOpt == NULL) || _SSFPKeyIsApart(pemOpt, pemSize, key, sizeof(*key)));
+    SSF_REQUIRE((pemOpt == NULL) || (key->type != SSF_PKEY_TYPE_RSA) ||
+                _SSFPKeyIsApart(pemOpt, pemSize, key->rsaDer, key->rsaDerLen));
+    SSF_REQUIRE(_SSFPKeyIsApart(derBuf, derBufSize, key, sizeof(*key)));
+    SSF_REQUIRE((key->type != SSF_PKEY_TYPE_RSA) ||
+                _SSFPKeyIsApart(derBuf, derBufSize, key->rsaDer, key->rsaDerLen));
+
+    /* The label goes with the format */
+    if (format == SSF_PKEY_FORMAT_PKCS8) label = "PRIVATE KEY";
+    else if (format == SSF_PKEY_FORMAT_SEC1) label = "EC PRIVATE KEY";
+    else label = "RSA PRIVATE KEY";
+
+    /* Measure the DER, then the PEM of it */
+    isOk = SSFPKeyEncodeDER(key, format, NULL, 0, &derLen);
+    if (isOk) need = SSF_PEM_ENCODE_SIZE(strlen(label), derLen) - 1u;
+    *pemLenOut = need;
+    /* Is this only a measure? */
+    if (pemOpt == NULL)
+    {
+        if (derBuf != NULL) SSFCryptSecureZero(derBuf, derBufSize);
+        return isOk;
+    }
+    /* Is there an encoding with room for it, the DER in derBuf and the PEM with its NUL? */
+    isOk = (isOk) && (pemSize > need) &&
+           SSFPKeyEncodeDER(key, format, derBuf, derBufSize, &derLen) &&
+           SSFPEMEncode(label, derBuf, derLen, pemOpt, pemSize, pemLenOut);
+    SSF_ASSERT((!isOk) || (*pemLenOut == need));
+    *pemLenOut = need;
+    /* The DER scratch holds the key: wipe it on every return */
+    if (derBufSize > 0u) SSFCryptSecureZero(derBuf, derBufSize);
+    /* Did the encode fail? */
+    if ((!isOk) && (pemSize > 0u))
+    {
+        /* Yes, leave nothing behind */
+        SSFCryptSecureZero(pemOpt, pemSize);
+    }
+    return isOk;
+}

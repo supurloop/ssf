@@ -290,6 +290,12 @@ T17. Looked at, not worth doing
         but a multiply-subtract kernel and a long division; T10(c) gets most of it.
       - Decided before and unchanged: 32-bit exponent blinds, the half-width blinding
         inverse, a persistent blinding pair (rsa_bn_perf_audit.txt R3, R10).
+      - An explicit-carry row kernel for 32-bit MIPS (2026-11-30, PIC32MZ W1, XC32 4.45 and
+        6.00): -12% instructions against XC32 -O2, but only about 3% beyond building ssfbn.c
+        at -O1. Rejected: too little gain, and no more target-specific code in the repo.
+        Measured on the board, 4096-bit sign, ssfbn.c at -O1 / -O2 / -O3 / -Os: 3.23 / 3.56 /
+        3.31 / 3.40 s. What mattered on that target was the stack: linked in uncached kseg1
+        it was 7.2 s; on a cached (kseg0) stack about 3.3 s.
 
 T18. SSF_RSA_KEYGEN_STACK_SCRUB_BYTES is stale                           DONE (results below)
     Found while re-deriving the sign scrub. At the 4096 cap, K = 4, M4 GCC -Os, the deepest

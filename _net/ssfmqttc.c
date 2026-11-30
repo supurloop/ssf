@@ -187,6 +187,8 @@ typedef struct
     uint16_t pubAckOwed;              /* Packet id of a PUBACK no ctl block could take, or 0 */
     bool isTaskWork;                  /* An event was posted or an app callback made since the */
                                       /* last SSFMQTTCTask return: the next loop pass has work */
+    bool isInRxOffer;                 /* rxPublishFn is running (AWSPROV-G15) */
+    bool isStopDeferred;              /* Stop() came during it: posted once it returns */
 
     /* Queues of SSFMQTTCTxBlock_t (tx*) and SSFMQTTCRxBlock_t (rxQueue) */
     SSFLL_t txQueue;                  /* Waiting for the transport */
@@ -1033,9 +1035,25 @@ static bool _SSFMQTTCRxIsDeliverable(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Posts a STOP that SSFMQTTCStop() held during the rx callback just made (AWSPROV-G15).          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCRxStopIfDeferred(void)
+{
+    /* Did the app call Stop() from the rx callback just made? */
+    if (_mqttc.isStopDeferred)
+    {
+        /* Yes, post it now: the PUBLISH's PUBACK, if owed, is already queued ahead of the */
+        /* DISCONNECT that STOPPING queues (3.14.4: nothing may follow DISCONNECT)         */
+        _mqttc.isStopDeferred = false;
+        _SSFMQTTCPost(SSF_SM_EVENT_MQTTC_STOP, NULL, 0);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Offers queued inbound PUBLISH packets to the app while the client state allows delivery.      */
-/* The state is checked before every offer: with thread support 0 a Stop() from a callback made  */
-/* here is handled at once, and STOPPING has already queued DISCONNECT.                          */
+/* The state is checked before every offer: with thread support 0 a STOP posted here is handled  */
+/* at once (a Stop() from rxPublishFn after its PUBACK is queued, AWSPROV-G15; a Stop() from the */
+/* event callback of a drop right away), and STOPPING has then queued DISCONNECT.               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCRxPublishService(SSFPortTick_t *nextTimeoutOpt)
 {
@@ -1043,6 +1061,7 @@ static void _SSFMQTTCRxPublishService(SSFPortTick_t *nextTimeoutOpt)
     SSFMQTTCTxBlock_t *ack;
     SSFMQTTCRxPublish_t rx;
     SSFPortTick_t now;
+    bool isTaken;
 
     while (_SSFMQTTCRxIsDeliverable() &&
            ((b = _SSFMQTTCRxBlockOf(SSF_LL_TAIL(&_mqttc.rxQueue))) != NULL))
@@ -1093,21 +1112,27 @@ static void _SSFMQTTCRxPublishService(SSFPortTick_t *nextTimeoutOpt)
         rx.dup = b->dup;
         rx.offerCount = b->offerCount;
         _mqttc.isTaskWork = true;             /* The app may post or publish from it */
-        if (_mqttc.rxPublishFn(_mqttc.rxPublishFnCtx, &rx) == false)
+        _mqttc.isInRxOffer = true;            /* A Stop() from it waits for its return */
+        isTaken = _mqttc.rxPublishFn(_mqttc.rxPublishFnCtx, &rx);
+        _mqttc.isInRxOffer = false;
+        if (isTaken == false)
         {
             if (ack != NULL) _SSFMQTTCTxBlockFree(ack);
             b->lastOffer = now;
+            _SSFMQTTCRxStopIfDeferred();
             _SSFMQTTCNextTimeoutLower(nextTimeoutOpt, SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS);
             return;
         }
         SSF_LL_FIFO_POP(&_mqttc.rxQueue, &b);
         if (ack != NULL)
         {
-            /* Nothing may follow a queued DISCONNECT (3.14.4): stopped from the callback? */
+            /* Nothing may follow a queued DISCONNECT (3.14.4); a Stop() from the callback */
+            /* is held until here, so the client is still deliverable and the PUBACK goes   */
             if (_SSFMQTTCRxIsDeliverable()) _SSFMQTTCTxEnqueuePubAckBlock(ack, b->packetId);
             else _SSFMQTTCTxBlockFree(ack);
         }
         _SSFMQTTCRxBlockFree(b);
+        _SSFMQTTCRxStopIfDeferred();
     }
 }
 
@@ -1751,7 +1776,9 @@ void SSFMQTTCStop(void)
     SSF_REQUIRE(_mqttc.isStarted);
 
     _mqttc.isStarted = false;
-    _SSFMQTTCPost(SSF_SM_EVENT_MQTTC_STOP, NULL, 0);
+    /* From the rx callback: held until it returns and the PUBACK is queued (AWSPROV-G15) */
+    if (_mqttc.isInRxOffer) _mqttc.isStopDeferred = true;
+    else _SSFMQTTCPost(SSF_SM_EVENT_MQTTC_STOP, NULL, 0);
 }
 
 /* --------------------------------------------------------------------------------------------- */

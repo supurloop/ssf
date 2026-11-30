@@ -92,10 +92,11 @@ the application run in `SSFMQTTCTask()`. Both are driven from one application lo
 - **Thread support 0 (bare metal).** With `SSF_CONFIG_ENABLE_THREAD_SUPPORT` 0, ssfsm handles an
   event at once when no handler is running, so events the pump raises are handled inside
   `SSFMQTTCTask()`, and so is a `SSFMQTTCStop()` from a callback the pump makes (rxPublish, a
-  QoS 0 completion, a drop report): no further PUBLISH is offered after it, and the PUBLISH just
-  taken is not acknowledged, because DISCONNECT is already queued (see below). With thread
-  support 1 the stop waits for `SSFSMTask()`, so PUBLISHes already queued are still offered and
-  their PUBACKs go before the DISCONNECT. The order of a SUBACK and a PUBLISH read together also
+  QoS 0 completion, a drop report): no further PUBLISH is offered after it. A `Stop()` from
+  rxPublish is held until the callback returns, so the PUBLISH just taken has its PUBACK queued
+  before the DISCONNECT, as with thread support 1 (AWSPROV-G15). With thread support 1 the stop
+  waits for `SSFSMTask()`, so PUBLISHes already queued are still offered and their PUBACKs go
+  before the DISCONNECT. The order of a SUBACK and a PUBLISH read together also
   differs: with 0 the application sees READY first (wire order), with 1 the PUBLISH is offered
   first. Both settings are tested (`tools/config-matrix/features.sh`, row `thread0`).
 - **Back-pressure for QoS 1.** A QoS 1 PUBLISH that finds the rx queue full is held at the front
@@ -559,7 +560,8 @@ backoff immediately.
 
 Completion is asynchronous: STOPPED is reported from `SSFSMTask()`, never from inside `Stop()`.
 Pending publish callbacks fire `false`. Queued inbound publishes are discarded without further
-offers or events.
+offers or events. Called from the rxPublish callback, the stop starts once the callback returns:
+a QoS 1 PUBLISH the callback took is acknowledged first, then DISCONNECT is sent.
 
 Asserts if not started, including a second call for the same run.
 

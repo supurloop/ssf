@@ -33,7 +33,8 @@ Status     : G01 done (commit 9041eba, 2026-11-26). G02 done (commit d510ab3, 20
              G11 done (commit 5badf29, 2026-11-29).
              G12 done (commit a155414, 2026-11-29).
              G10 done (commit 412fd9d, 2026-11-29).
-             V00 done (2026-11-29).
+             V00 done (commit d2e8814, 2026-11-29).
+             G15 done (2026-11-29).
              Everything else is plan only.
 
 Layout
@@ -1619,6 +1620,93 @@ AWSPROV-G14  ssfmqttc: fails with SSF_CONFIG_ENABLE_THREAD_SUPPORT 0 (bare metal
       spin, and the clear-at-entry gap, now fixed. Not done: a test where the queue is
       non-empty when the thread-0 Stop() test runs (deterministic today).
 
+AWSPROV-G15  ssfmqttc: PUBACK before DISCONNECT when Stop() is called from the rx callback
+  Why    : Raised by AWSPROV-V00 (2026-11-29): with SSF_CONFIG_ENABLE_THREAD_SUPPORT 0 an app that
+           calls SSFMQTTCStop() from rxPublishFn never acknowledges that PUBLISH. (V00 first
+           reported it for ssfawsprov; that turned out to be a simulator bug, see the Result.)
+  Found in the code (2026-11-29)
+    - _SSFMQTTCRxPublishService (ssfmqttc.c:1040) offers a queued PUBLISH to rxPublishFn and,
+      if the app takes it, queues its PUBACK afterwards. ssfawsprov calls SSFMQTTCStop() from
+      that callback when the run ends (its final answer, accepted or a fatal rejection).
+    - SSFMQTTCStop() (:1748) posts STOP. With thread support 0 the pump is not a handler, so
+      the post runs the STOP handler at once: STOPPING's entry queues DISCONNECT before the
+      callback returns. G14 then made the service drop the PUBACK, since nothing may follow
+      DISCONNECT (MQTT 3.1.1 3.14.4). With thread support 1 STOP is queued, so the PUBACK goes
+      first, then DISCONNECT.
+    - The same holds for any application on thread support 0 that stops from its rx
+      callback, not only ssfawsprov. A Stop() from the event callback (a drop report) is not
+      affected: that PUBACK is queued before the report.
+    - Effect: with the clean session ssfmqttc always uses, AWS discards the unacknowledged
+      delivery at disconnect, so nothing is redelivered. It still falls short of the QoS 1
+      receiver's PUBACK for a message it has accepted (4.3.2).
+    - SSFMQTTCStart() requires STOPPED, so no Start() inside the callback can reorder a held
+      stop.
+    - Size, measured on a prototype (Cortex-M4 -Os, M0+): ssfmqttc.c 7460 -> 7617 B
+      (8244 -> 8441 B), +157 B (+197 B), the same with thread support 0 and 1; no RAM (two
+      bools fit the struct's padding: bss stays 384 B).
+
+  Decisions (need approval)
+    D1 Fix.
+       A (recommended) in ssfmqttc: while rxPublishFn runs, Stop() only notes the stop; once
+         the callback returns, a taken PUBLISH has its PUBACK queued and then the stop is
+         posted (also when the callback did not take the PUBLISH). Thread support 0 then sends
+         PUBACK then DISCONNECT, as thread support 1 does; G14's rule stays.
+       B in ssfawsprov: stop on the next SSFSMTask() pass (a 0-tick timer) instead of from the
+         callback. Smaller, but fixes only ssfawsprov.
+    D2 With thread support 1, A changes nothing on the wire (STOP was already queued behind
+       the PUBACK); the deliveries still queued behind the stopping one are, as now, offered
+       until SSFSMTask() handles STOP with thread support 1, and not offered with 0.
+       A (recommended) keep that difference and document it; B stop offering at once in both.
+  Approved: D1 and D2 option A, 2026-11-29 (TDD, then the audit as for the other items).
+
+  Change (if D1, D2 A)
+    - _net/ssfmqttc.c: isInRxOffer / isStopDeferred; SSFMQTTCStop() holds the stop during an
+      rx offer; _SSFMQTTCRxPublishService posts it after the PUBACK is queued (or after a
+      refused offer). The G14 comment and the "nothing after DISCONNECT" guard stay.
+    - _net/ssfmqttc.md: Stop() from the rx callback (both thread settings: PUBACK, then
+      DISCONNECT).
+    - _net/ssfawsprov_sim_ut.c: the unacknowledged-answer check becomes exact (0) with both
+      thread settings.
+
+  Test (TDD: each new test fails before its fix)
+    - ssfmqttc_ut: Stop() from rxPublishFn on a QoS 1 PUBLISH sends PUBACK then DISCONNECT,
+      byte for byte, with thread support 0 and 1; Stop() from rxPublishFn that defers (returns
+      false) still stops; QoS 0 (no PUBACK) still stops; the G14 Stop-from-callback scenarios
+      updated to the new wire order.
+    - ssfawsprov_sim_ut: unackedCount 0 after every run in both settings (red today with 0).
+    - Mutants on the hold and the post; tools/coverage; ASan; thread0 and the MQTT
+      features.sh rows; ARM / XC32 (warnings only) / XC16; size re-measured.
+
+  Result (2026-11-29)
+    - _net/ssfmqttc.c: isInRxOffer is set around the rxPublishFn call; SSFMQTTCStop() during it
+      sets isStopDeferred instead of posting STOP; _SSFMQTTCRxStopIfDeferred posts it after the
+      taken PUBLISH's PUBACK is queued (or after a refused offer) and clears the flag. With
+      thread support 0 the wire is now PUBACK then DISCONNECT, as with 1. The G14 guard stays.
+    - _net/ssfmqttc.md: the thread support 0 note and SSFMQTTCStop() (from the rx callback the
+      PUBACK goes first).
+    - Correction to V00: the simulator's close() discarded client bytes it had not handled, so
+      with thread support 0 (PUBACK, DISCONNECT and close in one SSFMQTTCTask call) it missed
+      the device's last PUBACK. ssfawsprov was never affected: it stops ssfmqttc from its own
+      state machine handler, so STOP is queued behind the PUBACK (traced: 24 of its 30 stops
+      come during an rx offer, all inside a handler). close() now handles pending input first;
+      a raw test that sent PINGREQ before CONNECT was fixed for it. Without the ssfmqttc fix the
+      simulator scenarios now pass with thread support 0; the red test for G15 is ssfmqttc's.
+    - Tests (TDD: red with thread support 0 at ssfmqttc_ut.c:332, PUBACK missing; green after):
+      the G14 Stop-from-rxPublish scenario now expects PUBACK then DISCONNECT with thread
+      support 0; new: Stop() from a callback that defers the PUBLISH (no PUBACK, still stops),
+      from a QoS 0 PUBLISH (DISCONNECT only), and a second run on the same Init after a held stop
+      takes a PUBLISH and stays connected. The simulator's acknowledgement check is exact with
+      both settings, except a duplicate answer arriving behind the final one with thread
+      support 0, which is never offered (STOPPING) and so is owed no PUBACK.
+    - Mutants (each run with thread support 1 and 0): 6, all killed; the first round's
+      survivor (the held flag not cleared) led to the second-run test.
+    - Size, Cortex-M4 -Os (M0+), both thread settings: ssfmqttc.c 7549 -> 7528 B (8333 ->
+      8344 B), -21 B (+11 B); bss unchanged (384 B). The plan's prototype measured +157 B
+      against an older base (7460 B; shared headers changed with the crypto merges since).
+    - Coverage: ssfmqttc.c 98.71% of lines, every new line run.
+    - ./ssf 64/64; ASan + UBSan suite 64/64; features.sh thread0, mqttcsmall, mqttcbig,
+      mqttctopic64k, awsprovmin, json2k: 0 warnings, all pass; XC32, XC16, ARM: 0 warnings.
+
 No gap for ssftlsc: TLS 1.3, mutual TLS, SNI and ALPN already cover AWS (1.2).
 No gap for ssfmqttc routing: its rx and event callbacks are bound at SSFMQTTCInit, and
 SSFMQTTCDeInit/Init are allowed in STOPPED, so the app Inits with ssfawsprov's callbacks for
@@ -3068,14 +3156,13 @@ AWSPROV-V00  Local AWS IoT simulator, run by ./ssf (requested 2026-11-29)
           compile-checked only).
       The scenarios now take 2.3 s (the two no-answer cases wait 1 s each).
     - Mutants after the review: 40; 39 killed, 1 equivalent (thing-active, above).
-    - Found by the new acknowledgement check (not fixed here; ssfmqttc): with thread support 0
-      the device never PUBACKs the last answer of a run. ssfawsprov calls SSFMQTTCStop()
-      inside the rx callback; with thread support 0 the stop runs at once and queues
-      DISCONNECT, and G14 made ssfmqttc queue nothing after DISCONNECT (3.14.4), so that
-      PUBACK is dropped (two with the duplicate-answer fault). With thread support 1 the stop
-      is queued and the PUBACK goes first. With a clean session AWS discards the unacknowledged
-      delivery, so no harm; it still falls short of the QoS 1 receiver's PUBACK. The check is
-      exact with thread support 1 and allows these with 0.
+    - The acknowledgement check reported that with thread support 0 the device never PUBACKs
+      the last answer of a run. CORRECTED in AWSPROV-G15: that was the simulator. With thread
+      support 0 ssfmqttc sends PUBACK, DISCONNECT and closes in one SSFMQTTCTask call, and the
+      simulator's close() discarded input it had not yet handled. ssfawsprov was never
+      affected: it stops ssfmqttc from its own state machine handler, so the STOP is queued
+      behind the PUBACK. The underlying ssfmqttc behaviour is real for an app that calls
+      SSFMQTTCStop() directly from rxPublishFn with thread support 0 (G15).
     - The first full ASan run also caught a strcpy of a subscription onto itself (UNSUBSCRIBE of
       the last entry); fixed.
     - Coverage of ssfawsprov_sim.c (final): 97.39% of lines; the rest are the simulator's own

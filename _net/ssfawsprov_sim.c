@@ -100,6 +100,8 @@ static uint8_t _simPkt[SSF_AWSPROV_SIM_ANS_MAX + 512u];
 static char _simPem[SSF_AWSPROV_SIM_REQ_MAX];
 static uint8_t _simDer[SSF_AWSPROV_CONFIG_CERT_DER_SIZE];
 
+void SSFAWSProvSimTask(void);
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the next value of the simulator's xorshift generator.                                 */
 /* --------------------------------------------------------------------------------------------- */
@@ -1004,6 +1006,10 @@ static SSFNetIOResult_t _SSFAWSProvSimShutdown(SSFNetTransport_t *t)
 static void _SSFAWSProvSimClose(SSFNetTransport_t *t)
 {
     SSF_REQUIRE(t == &_simT);
+
+    /* Bytes the client sent before closing reach the server, as on a real link (with thread */
+    /* support 0 ssfmqttc can send PUBACK, DISCONNECT and close in one SSFMQTTCTask call)    */
+    SSFAWSProvSimTask();
     _simIsOpen = false;
     _simIsConnected = false;
 }

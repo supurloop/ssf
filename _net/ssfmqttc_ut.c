@@ -4045,10 +4045,79 @@ static void _SSFMQTTCUTScenarioStopFromCallback(void)
     SSF_ASSERT((_utRxPublishCount == 2u) && (strcmp(_utRxTaken, "tv") == 0));
     _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(acksDisc));
 #else
+    /* AWSPROV-G15: the taken PUBLISH is acknowledged before DISCONNECT, then no more offers */
     SSF_ASSERT((_utRxPublishCount == 1u) && (strcmp(_utRxTaken, "t") == 0));
-    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktDisconnect));
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(ackDisc));
 #endif
     _SSFMQTTCUTEnd();
+
+    /* AWSPROV-G15: a held stop is done with: the next run on the same Init takes a PUBLISH */
+    /* and stays up                                                                         */
+    {
+        static const uint8_t ack1[] = { 0x40, 0x02, 0x01, 0x01 };
+
+        _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+        _SSFMQTTCUTOptsInit(&opts);
+        _SSFMQTTCUTGoReady(&opts);
+        _utRxStop = true;
+        _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(inT));
+        _SSFMQTTCUTPumpUntilState(SSF_MQTTC_STATE_STOPPED, SSF_MQTTC_UT_LOAD_TICKS);
+        _utMock.txLen = 0;
+        _utEventCount = 0;
+        /* Start again on the same Init (the SUBSCRIBE takes the next packet id) */
+        SSFMQTTCStart(&opts);
+        _SSFMQTTCUTPump();
+        _utMock.txLen = 0;
+        _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktConnAckOk));
+        _SSFMQTTCUTPump();
+        SSF_ASSERT((SSFMQTTCGetState() == SSF_MQTTC_STATE_SUBSCRIBING) && (_utMock.txLen > 4u) &&
+                   (_utMock.tx[0] == 0x82u));
+        {
+            uint8_t subAck[5] = { 0x90, 0x03, 0x00, 0x00, 0x01 };
+
+            subAck[2] = _utMock.tx[2];
+            subAck[3] = _utMock.tx[3];
+            _utMock.txLen = 0;
+            _SSFMQTTCUTInject(subAck, sizeof(subAck));
+        }
+        _SSFMQTTCUTPump();
+        SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED);
+        _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(inT));
+        _SSFMQTTCUTPumpFor(SSF_MQTTC_UT_LOAD_TICKS);
+        SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED);
+        _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(ack1));
+        SSFMQTTCStop();
+        _SSFMQTTCUTPumpUntilState(SSF_MQTTC_STATE_STOPPED, SSF_MQTTC_UT_LOAD_TICKS);
+        _utMock.txLen = 0;
+        _SSFMQTTCUTEnd();
+    }
+
+    /* AWSPROV-G15: from rxPublish that defers the PUBLISH: no PUBACK, still stops */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _utRxAccept = false;
+    _utRxStop = true;
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(inT));
+    _SSFMQTTCUTPumpUntilState(SSF_MQTTC_STATE_STOPPED, SSF_MQTTC_UT_LOAD_TICKS);
+    SSF_ASSERT(_utRxTakenCount == 0);
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktDisconnect));
+    _SSFMQTTCUTEnd();
+
+    /* AWSPROV-G15: from rxPublish on a QoS 0 PUBLISH: nothing owed, DISCONNECT only */
+    {
+        static const uint8_t in0[] = { 0x30, 0x04, 0x00, 0x01, 'w', 'r' };
+
+        _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+        _SSFMQTTCUTOptsInit(&opts);
+        _SSFMQTTCUTGoReady(&opts);
+        _utRxStop = true;
+        _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(in0));
+        _SSFMQTTCUTPumpUntilState(SSF_MQTTC_STATE_STOPPED, SSF_MQTTC_UT_LOAD_TICKS);
+        SSF_ASSERT(strcmp(_utRxTaken, "w") == 0);
+        _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktDisconnect));
+        _SSFMQTTCUTEnd();
+    }
 
     /* From the event callback on a timed-out drop, with a second PUBLISH queued behind it */
     _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);

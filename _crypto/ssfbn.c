@@ -1347,30 +1347,13 @@ void SSFBNSquare(SSFBN_t *r, const SSFBN_t *a)
     memset(r->limbs, 0, (size_t)rLen * sizeof(SSFBNLimb_t));
     r->len = rLen;
 
-    /* Step 1: accumulate strict upper triangle a[i]*a[j] (i<j); r[2n-1] stays 0 so step 2 fits. */
-    for (i = 0; (i + 1u) < n; i++)
+    /* Step 1: strict upper triangle a[i]*a[j] (i<j); one row-kernel call per row, as in      */
+    /* SSFBNMontSquare. r[2n-1] stays 0 so step 2 fits. No zero-limb skip.                     */
+    for (i = 0; (uint16_t)(i + 1u) < n; i++)
     {
-        SSFBNDLimb_t carry = 0;
-        uint16_t j;
-        SSFBNLimb_t ai = a->limbs[i];
-
-        /* No zero-limb skip -- see _SSFBNSchoolbookMulRaw for rationale. */
-        for (j = (uint16_t)(i + 1u); j < n; j++)
-        {
-            SSFBNDLimb_t prod = (SSF_CT_MUL32(ai, a->limbs[j]) +
-                                 (SSFBNDLimb_t)r->limbs[i + j]) + carry;
-            r->limbs[i + j] = (SSFBNLimb_t)prod;
-            carry = prod >> SSF_BN_LIMB_BITS;
-        }
-/* Disable false positive Visual Studio Code Analysis warning */
-#ifdef _WIN32
-#pragma warning(push)
-#pragma warning(disable:6385)
-#endif
-        r->limbs[i + n] += (SSFBNLimb_t)carry;
-#ifdef _WIN32
-#pragma warning(pop)
-#endif
+        r->limbs[i + n] += _SSFBNMulAddRow(&r->limbs[(2u * i) + 1u], &r->limbs[(2u * i) + 1u],
+                                           &a->limbs[i + 1u], a->limbs[i],
+                                           ((uint32_t)n - (uint32_t)i) - 1u, 0u);
     }
 
     /* Step 2: double the upper triangle via a single shift-left-by-1 across 2n limbs. */

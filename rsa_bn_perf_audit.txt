@@ -1620,3 +1620,21 @@ Item 2 is the larger win on M4 (the reduction was 35-47% there), item 1 on clang
 M0+ crypto unit tests on items 1 + 2: 10 / 10 with gcc -Os and clang -Os.
 Suites on items 1 + 2: host 64 / 64; qemu-arm (armv7-a) 64 / 64; build-arm.sh 0 warnings
 (the usual 3 POSIX-only files fail); armhf build 0 warnings. Decision (user): items 1 + 2.
+
+ECC ITEM 1b MEASUREMENT: row-kernel SSFBNSquare (2026-11-29, against 9d9a3d1)
+----------------------------------------------------------------------------
+After items 1 + 2, P-256 verify (call-attributed): a square cost about 0.75 (gcc M4) /
+0.82 (clang M4) of a general multiply, about 0.54-0.6 on M0+; the square's cross products
+ran in its own plain loop, not the R1 / R2 row kernel. Prototype (scratch): SSFBNSquare's
+step 1 makes one _SSFBNMulAddRow call per row, exactly as SSFBNMontSquare does; steps 2
+and 3 unchanged. No new assembly (on M4 the kernel is the existing R2 UMAAL path).
+Outputs identical. Instructions (unit tests off, -Os), change against 9d9a3d1:
+  Build        ssfbn.o  P-256 ps  P-256 v  P-384 ps  P-384 v  RSA s / v
+  gcc   M0+     -60 B   -1.5%     -2.1%    -2.2%     -3.1%    0 / 0
+  clang M0+    -180 B   -1.2%     -1.8%    -1.7%     -2.4%    0 / 0
+  gcc   M4      -48 B   -3.6%     -5.6%    -5.7%     -8.7%    0 / 0
+  clang M4      -30 B   -0.9%     -1.4%    -1.9%     -2.9%    0 / 0
+P-256 verify against 6621488 (before items 1 + 2): -32.4%, -28.9%, -34.1%, -30.6%.
+Not yet run: ctcheck, M0+ unit tests, suites.
+1b applied (user): matches the prototype. Existing SSFBNSquare tests (against SSFBNMul and OpenSSL) and the ECC tests pass; ctcheck 800 ok, 0 FAIL; M0+ unit
+tests 10 / 10 gcc and clang; build-arm.sh 0 warnings; armhf build 0 warnings; host 64 / 64; qemu-arm 64 / 64.

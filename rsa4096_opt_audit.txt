@@ -5,8 +5,8 @@ Scope      : SSFRSASignPKCS1 / SignPSS / VerifyPKCS1 / VerifyPSS at 4096 bits an
              under them: run time, code size, RAM / stack. Code at commit 2daa1e6 (branch mqtt),
              i.e. after everything in rsa_bn_perf_audit.txt (R1-R5, R3(c), R9(a), R10 parts).
 Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde). T10 DONE
-             (63d4ba7). T11 DONE (results at the end of file); T8(c) measured with it
-             and dropped.
+             (63d4ba7). T11 DONE (931d3ca); T8(c) measured with it and dropped. T7 DONE
+             (results at the end of file).
              T16: public half done with T6. T18 deferred. T19 to do. All other items OPEN.
              Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
@@ -181,7 +181,7 @@ T6. Verify entry points                                                 DONE (re
     Cons: SSFBNModExpMontPub gains "r must not alias e" (r == a stays fine). ssfrsa.md's
       verify-stack table changes. SSFRSAPubKeyIsValid has the same oversize (see T16).
 
-T7. Public exponent in 8 limbs                                          OPEN, estimate, decide
+T7. Public exponent in 8 limbs                                          DONE (results below)
     e is stored at full modulus width in sign (512 B) and verify (512 B after T6). FIPS 186-4
     requires e < 2^256; real keys use 65537. Holding it in 8 limbs saves 480 B per frame.
     Cons: a key with e >= 2^256 is refused where it is accepted today: a behaviour change to
@@ -983,3 +983,44 @@ Measured: instructions, GCC -Os, unit tests off, against 63d4ba7; every output i
 Since the start of this audit (2daa1e6), Cortex-M4, RSA-4096: verify 4,529,594 -> 2,944,466
 instructions (-35%), sign 282,361,498 -> 223,492,403 (-21%); peak stack verify 8,472 -> 4,880
 B, sign 20,408 -> 12,904 B.
+
+T7 RESULTS (2026-11-30, on 931d3ca)
+-----------------------------------
+Change (ssfrsa.c): SSF_RSA_E_LIMBS = 8. Both key decoders import e at that width, so an
+exponent of 257 bits or more makes them return false; e is an 8-limb local in
+SSFRSASignPKCS1, SSFRSASignPSS, SSFRSAVerifyPKCS1, SSFRSAVerifyPSS, SSFRSAPubKeyIsValid and
+SSFRSAPrivKeyIsValid. _SSFRSAValidatePubFields drops its "e < n" compare (always true now).
+Key generation is untouched (it builds e = 65537 itself, still in full-width buffers: T16).
+
+Behaviour change: every key-consuming function returns false for e >= 2^256, where it was
+accepted before. None of the X.509, TLS client or CMS code validates e's upper size before
+verifying (they require an odd e >= 3), so before this a modulus-wide e in a hostile
+certificate made one verify cost about as much as a private-key operation without the CRT.
+
+Tests (ssfrsa_ut.c), red first
+  A test helper rebuilds the 2048-bit fixture key pair for a chosen e (d = e^-1 mod
+  (p - 1)(q - 1), dp, dq; RSAPrivateKey and RSAPublicKey DER).
+  - e = the P-256 prime (256 bits, the widest accepted): both validators true; the raw-signed
+    EM verifies; SSFRSASignPKCS1 gives the same signature; a flipped one is refused; PSS
+    signs and verifies. Passes before and after.
+  - e = 2^256 + 1 (257 bits): a signature that is correct for it is refused by both verify
+    functions, both validators return false, both sign functions return false with sig and
+    *sigLen untouched. Red before the change (the correct signature verified).
+  - Mutations, each caught: width 288 bits (the 257-bit key is accepted), width 224 bits
+    (the 256-bit key is refused).
+  - Unit tests: host ssfrsa, ssfx509, ssftlsc, ssfcms.
+  Not run: target builds (no ssfbn change), the full ./ssf, ./ssf-asan and qemu-arm suites.
+
+Measured, Cortex-M4 GCC -Os, call graph (bytes), against 931d3ca; all outputs identical
+  Peak stack                 4096 cap            3072 cap           2048 cap
+  Sign v1.5              12,912 -> 12,432     9,864 -> 9,512     6,816 -> 6,592
+  Sign PSS               13,184 -> 12,704    10,136 -> 9,784     7,088 -> 6,864
+  Verify v1.5             4,888 ->  4,408     3,736 -> 3,384     2,584 -> 2,360
+  Verify PSS              5,160 ->  4,680     4,008 -> 3,656     2,856 -> 2,632
+  SSFRSAPubKeyIsValid     1,272 ->    792
+  SSFRSAPrivKeyIsValid   17,864 -> 16,864     (one of its 1,024 B bignums; the rest is T16)
+  Painted (4096 cap): sign 12,904 -> 12,424, verify 4,880 -> 4,400.
+  The sign scrub size is unchanged and still exact (it covers the stack below the entry
+  frame). TLS client pollOpen: 13,432 B at the 4096 cap, 10,512 B at 3072 (was 13,904 /
+  10,856 at T6, +8 from T11, less this).
+  Code: ssfrsa.o +3 B (M4), -11 B (M0+). Speed: unchanged (sign and verify within 0.04%).

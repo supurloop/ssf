@@ -61,6 +61,9 @@ void (*_SSFRSAStackScrubTestHook)(const void *buf, size_t len) = NULL;
 #define SSF_RSA_MAX_N_LIMBS        SSF_BN_BITS_TO_LIMBS(SSF_RSA_MAX_KEY_BITS)
 #define SSF_RSA_MAX_HALF_LIMBS     ((SSF_RSA_MAX_N_LIMBS + 1u) / 2u)
 
+/* Width of the public exponent e: 256 bits, the FIPS 186-4 upper bound (e < 2^256) */
+#define SSF_RSA_E_LIMBS            SSF_BN_BITS_TO_LIMBS(256u)
+
 /* The CRT primes fit SSFBNModExpHalf */
 typedef char _ssf_rsa_sa_half_fits_modexp_half[
     ((SSF_RSA_MAX_HALF_LIMBS) <= (SSF_BN_HALF_MOD_LIMBS)) ? 1 : -1];
@@ -382,7 +385,8 @@ static bool _SSFRSAPubKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *n, S
     el = eLen;
     /* Is there a leading zero byte left to strip? */
     while ((el > 0u) && (*eb == 0u)) { eb++; el--; }
-    if (!SSFBNFromBytes(e, eb, el, limbs)) return false;
+    /* An exponent wider than SSF_RSA_E_LIMBS is refused */
+    if (!SSFBNFromBytes(e, eb, el, SSF_RSA_E_LIMBS)) return false;
 
     *keyLimbs = limbs;
     return true;
@@ -556,8 +560,8 @@ static bool _SSFRSAPrivKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *n, 
     nl = (uint16_t)SSF_BN_BITS_TO_LIMBS(bufLen * 8u);
     if (!_SSFRSADecIntToBN(&next, n, nl, &next)) return false;
 
-    /* e, d are loaded at full key width; d is only width-checked when dOpt is NULL. */
-    if (!_SSFRSADecIntToBN(&next, e, nl, &next)) return false;
+    /* e: at most SSF_RSA_E_LIMBS wide. d: full key width, only width-checked if dOpt is NULL. */
+    if (!_SSFRSADecIntToBN(&next, e, SSF_RSA_E_LIMBS, &next)) return false;
     if (!_SSFRSADecIntToBN(&next, dOpt, nl, &next)) return false;
 
     /* p: peek to derive hl from the magnitude length. */
@@ -891,10 +895,10 @@ static bool _SSFRSAValidatePubFields(const SSFBN_t *n, const SSFBN_t *e)
     }
     if (nBits > SSF_BN_CONFIG_MAX_BITS) return false;
 
-    /* e: odd, >= 65537, < n (FIPS 186-4 Sec. B.3.1 rejects small-exponent classes). */
+    /* e: odd, >= 65537 (FIPS 186-4 Sec. B.3.1 rejects small-exponent classes); the decoders */
+    /* hold it to 256 bits, so it is below n at every supported key size                     */
     if (SSFBNIsEven(e)) return false;
     if (SSFBNBitLen(e) < 17u) return false; /* 65537 has bitLen 17 */
-    if (SSFBNCmp(e, n) >= 0) return false;
 
     return true;
 }
@@ -905,7 +909,7 @@ static bool _SSFRSAValidatePubFields(const SSFBN_t *n, const SSFBN_t *e)
 bool SSFRSAPubKeyIsValid(const uint8_t *pubKeyDer, size_t pubKeyDerLen)
 {
     SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(e, SSF_RSA_MAX_N_LIMBS);
+    SSFBN_DEFINE(e, SSF_RSA_E_LIMBS);
     uint16_t keyLimbs;
 
     SSF_REQUIRE(pubKeyDer != NULL);
@@ -921,7 +925,7 @@ bool SSFRSAPubKeyIsValid(const uint8_t *pubKeyDer, size_t pubKeyDerLen)
 bool SSFRSAPrivKeyIsValid(const uint8_t *privKeyDer, size_t privKeyDerLen)
 {
     SSFBN_DEFINE(n, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(e, SSF_BN_MAX_LIMBS);
+    SSFBN_DEFINE(e, SSF_RSA_E_LIMBS);
     SSFBN_DEFINE(d, SSF_BN_MAX_LIMBS);
     SSFBN_DEFINE(p, SSF_BN_MAX_LIMBS);
     SSFBN_DEFINE(q, SSF_BN_MAX_LIMBS);
@@ -1420,7 +1424,7 @@ bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash
                      size_t *sigLen)
 {
     SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(e, SSF_RSA_MAX_N_LIMBS);
+    SSFBN_DEFINE(e, SSF_RSA_E_LIMBS);
     SSFBN_DEFINE(p, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(q, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(dp, SSF_RSA_MAX_HALF_LIMBS);
@@ -1490,7 +1494,7 @@ bool SSFRSAVerifyPKCS1(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash
                        const uint8_t *hashVal, size_t hashLen, const uint8_t *sig, size_t sigLen)
 {
     SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS); /* the modulus; the expected EM */
-    SSFBN_DEFINE(e, SSF_RSA_MAX_N_LIMBS);
+    SSFBN_DEFINE(e, SSF_RSA_E_LIMBS);
     SSFBN_DEFINE(s, SSF_RSA_MAX_N_LIMBS); /* the signature; the recovered EM */
     uint16_t keyLimbs;
     size_t keyBytes;
@@ -1572,7 +1576,7 @@ bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t
                    size_t *sigLen)
 {
     SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(e, SSF_RSA_MAX_N_LIMBS);
+    SSFBN_DEFINE(e, SSF_RSA_E_LIMBS);
     SSFBN_DEFINE(p, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(q, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(dp, SSF_RSA_MAX_HALF_LIMBS);
@@ -1696,7 +1700,7 @@ bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t
                      const uint8_t *sig, size_t sigLen)
 {
     SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(e, SSF_RSA_MAX_N_LIMBS);
+    SSFBN_DEFINE(e, SSF_RSA_E_LIMBS);
     uint16_t keyLimbs;
     size_t keyBytes;
     size_t emBits;

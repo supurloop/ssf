@@ -933,6 +933,128 @@ static void _SSFRSAUTEmShape(uint8_t *em, size_t emLen, size_t lead, uint8_t bt,
     SSF_ASSERT(pos <= emLen);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* UT helper: appends bn as a minimal non-negative DER INTEGER at out[*pos].                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFRSAUTPutBnInt(uint8_t *out, size_t outSize, uint32_t *pos, const SSFBN_t *bn)
+{
+    static uint8_t mag[SSF_BN_MAX_BYTES];
+    size_t n;
+    size_t i = 0u;
+    size_t total;
+
+    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(pos != NULL);
+    SSF_REQUIRE(bn != NULL);
+
+    n = (size_t)bn->len * sizeof(SSFBNLimb_t);
+    SSF_ASSERT(SSFBNToBytes(bn, mag, n));
+    while ((i < (n - 1u)) && (mag[i] == 0u)) i++;
+    total = (n - i) + (((mag[i] & 0x80u) != 0u) ? 1u : 0u);
+    SSF_REQUIRE((((size_t)*pos + total) + 4u) <= outSize);
+
+    out[(*pos)++] = 0x02u;
+    /* Does the length need the long form? */
+    if (total >= 256u)
+    {
+        /* Yes, two length bytes */
+        out[(*pos)++] = 0x82u;
+        out[(*pos)++] = (uint8_t)(total >> 8);
+        out[(*pos)++] = (uint8_t)(total & 0xFFu);
+    }
+    else if (total >= 128u)
+    {
+        /* Yes, one length byte */
+        out[(*pos)++] = 0x81u;
+        out[(*pos)++] = (uint8_t)total;
+    }
+    else
+    {
+        /* No, the short form */
+        out[(*pos)++] = (uint8_t)total;
+    }
+    if ((mag[i] & 0x80u) != 0u) out[(*pos)++] = 0x00u;
+    memcpy(&out[*pos], &mag[i], n - i);
+    *pos += (uint32_t)(n - i);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* UT helper: builds the key pair with priv's n, p, q and public exponent e; false if no d.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFRSAUTRekey(const uint8_t *priv, size_t privLen, const SSFBN_t *e,
+                           uint8_t *privOut, size_t privOutSize, size_t *privOutLen,
+                           uint8_t *pubOut, size_t pubOutSize, size_t *pubOutLen)
+{
+    SSFBN_DEFINE(n, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(pp, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(qq, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(qInv, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(pm1, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(qm1, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(phi, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(eW, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(d, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(dp, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(dq, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(zero, 1u);
+    const uint8_t *val;
+    size_t valLen;
+    uint32_t pos;
+    uint16_t nl;
+    uint16_t hl;
+
+    SSF_REQUIRE(priv != NULL);
+    SSF_REQUIRE(e != NULL);
+    SSF_REQUIRE(privOut != NULL);
+    SSF_REQUIRE(privOutLen != NULL);
+    SSF_REQUIRE(pubOut != NULL);
+    SSF_REQUIRE(pubOutLen != NULL);
+
+    _SSFRSAUTGetInt(priv, privLen, 1u, &val, &valLen);
+    nl = (uint16_t)SSF_BN_BITS_TO_LIMBS(valLen * 8u);
+    hl = (uint16_t)(nl / 2u);
+    SSF_ASSERT(SSFBNFromBytes(&n, val, valLen, nl));
+    _SSFRSAUTGetInt(priv, privLen, 4u, &val, &valLen);
+    SSF_ASSERT(SSFBNFromBytes(&pp, val, valLen, hl));
+    _SSFRSAUTGetInt(priv, privLen, 5u, &val, &valLen);
+    SSF_ASSERT(SSFBNFromBytes(&qq, val, valLen, hl));
+    _SSFRSAUTGetInt(priv, privLen, 8u, &val, &valLen);
+    SSF_ASSERT(SSFBNFromBytes(&qInv, val, valLen, hl));
+
+    /* d = e^-1 mod (p - 1)(q - 1), dp = d mod (p - 1), dq = d mod (q - 1) */
+    (void)SSFBNSubUint32(&pm1, &pp, 1u);
+    (void)SSFBNSubUint32(&qm1, &qq, 1u);
+    SSFBNMul(&phi, &pm1, &qm1);
+    SSFBNSetZero(&eW, nl);
+    memcpy(eW.limbs, e->limbs, (size_t)e->len * sizeof(SSFBNLimb_t));
+    if (!SSFBNModInvExt(&d, &eW, &phi)) return false;
+    SSFBNMod(&dp, &d, &pm1);
+    SSFBNMod(&dq, &d, &qm1);
+
+    /* RSAPrivateKey: version 0, n, e, d, p, q, dp, dq, qInv */
+    SSFBNSetZero(&zero, 1u);
+    pos = 4u;
+    _SSFRSAUTPutBnInt(privOut, privOutSize, &pos, &zero);
+    _SSFRSAUTPutBnInt(privOut, privOutSize, &pos, &n);
+    _SSFRSAUTPutBnInt(privOut, privOutSize, &pos, e);
+    _SSFRSAUTPutBnInt(privOut, privOutSize, &pos, &d);
+    _SSFRSAUTPutBnInt(privOut, privOutSize, &pos, &pp);
+    _SSFRSAUTPutBnInt(privOut, privOutSize, &pos, &qq);
+    _SSFRSAUTPutBnInt(privOut, privOutSize, &pos, &dp);
+    _SSFRSAUTPutBnInt(privOut, privOutSize, &pos, &dq);
+    _SSFRSAUTPutBnInt(privOut, privOutSize, &pos, &qInv);
+    _SSFRSAUTCloseSeq(privOut, pos);
+    *privOutLen = pos;
+
+    /* RSAPublicKey: n, e */
+    pos = 4u;
+    _SSFRSAUTPutBnInt(pubOut, pubOutSize, &pos, &n);
+    _SSFRSAUTPutBnInt(pubOut, pubOutSize, &pos, e);
+    _SSFRSAUTCloseSeq(pubOut, pos);
+    *pubOutLen = pos;
+    return true;
+}
+
 /* DigestInfo prefixes written out again here, apart from the ones the module holds */
 static const uint8_t _utDi256[] = {
     0x30u, 0x31u, 0x30u, 0x0Du, 0x06u, 0x09u, 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u,
@@ -2715,6 +2837,72 @@ void SSFRSAUnitTest(void)
             SSF_ASSERT(SSFRSAVerifyPSS(foreignPub, sizeof(foreignPub), SSF_RSA_HASH_SHA256,
                        hashVal, sizeof(hashVal), sizeof(hashVal), sigR, kb) == false);
 #endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
+        }
+
+        /* ---- T7: the public exponent is held in 256 bits; a wider one is refused ---- */
+        {
+            static uint8_t privE[sizeof(foreignPriv) + 96u];
+            static uint8_t pubE[sizeof(foreignPub) + 48u];
+            static uint8_t em[sizeof(foreignSig)];
+            static uint8_t sigR[sizeof(foreignSig)];
+            SSFBN_DEFINE(eBig, 9u);
+            uint8_t sigE[SSF_RSA_MAX_SIG_SIZE];
+            const size_t kb = sizeof(foreignSig);
+            size_t privELen;
+            size_t pubELen;
+            size_t sigELen;
+            size_t i;
+
+            _SSFRSAUTEmShape(em, kb, 0u, 0x01u,
+                             (kb - 3u) - (sizeof(_utDi256) + sizeof(hashVal)), true, _utDi256,
+                             sizeof(_utDi256), hashVal, sizeof(hashVal));
+
+            /* A 256-bit exponent (the P-256 prime) is the widest accepted, everywhere */
+            SSFBNCopy(&eBig, &SSF_BN_NIST_P256);
+            SSF_ASSERT(_SSFRSAUTRekey(foreignPriv, sizeof(foreignPriv), &eBig, privE,
+                                      sizeof(privE), &privELen, pubE, sizeof(pubE), &pubELen));
+            SSF_ASSERT(SSFRSAPubKeyIsValid(pubE, pubELen) == true);
+            SSF_ASSERT(SSFRSAPrivKeyIsValid(privE, privELen) == true);
+            SSF_ASSERT(_SSFRSAUTRawSign(privE, privELen, em, kb, sigR));
+            SSF_ASSERT(SSFRSAVerifyPKCS1(pubE, pubELen, SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigR, kb) == true);
+            SSF_ASSERT(SSFRSASignPKCS1(privE, privELen, SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigE, sizeof(sigE), &sigELen) == true);
+            SSF_ASSERT((sigELen == kb) && (memcmp(sigE, sigR, kb) == 0));
+            sigE[7] ^= 0x04u;
+            SSF_ASSERT(SSFRSAVerifyPKCS1(pubE, pubELen, SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigE, sigELen) == false);
+#if SSF_RSA_CONFIG_ENABLE_PSS == 1
+            SSF_ASSERT(SSFRSASignPSS(privE, privELen, SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigE, sizeof(sigE), &sigELen) == true);
+            SSF_ASSERT(SSFRSAVerifyPSS(pubE, pubELen, SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sizeof(hashVal), sigE, sigELen) == true);
+#endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
+
+            /* A 257-bit exponent (2^256 + 1) is refused everywhere, even with a signature */
+            /* that is correct for it                                                      */
+            SSFBNSetZero(&eBig, 9u);
+            eBig.limbs[0] = 1u;
+            eBig.limbs[8] = 1u;
+            SSF_ASSERT(_SSFRSAUTRekey(foreignPriv, sizeof(foreignPriv), &eBig, privE,
+                                      sizeof(privE), &privELen, pubE, sizeof(pubE), &pubELen));
+            SSF_ASSERT(_SSFRSAUTRawSign(privE, privELen, em, kb, sigR));
+            SSF_ASSERT(SSFRSAVerifyPKCS1(pubE, pubELen, SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigR, kb) == false);
+            SSF_ASSERT(SSFRSAPubKeyIsValid(pubE, pubELen) == false);
+            SSF_ASSERT(SSFRSAPrivKeyIsValid(privE, privELen) == false);
+            memset(sigE, 0xA5, sizeof(sigE));
+            sigELen = 0x5A5Au;
+            SSF_ASSERT(SSFRSASignPKCS1(privE, privELen, SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigE, sizeof(sigE), &sigELen) == false);
+#if SSF_RSA_CONFIG_ENABLE_PSS == 1
+            SSF_ASSERT(SSFRSASignPSS(privE, privELen, SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigE, sizeof(sigE), &sigELen) == false);
+            SSF_ASSERT(SSFRSAVerifyPSS(pubE, pubELen, SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sizeof(hashVal), sigR, kb) == false);
+#endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
+            SSF_ASSERT(sigELen == 0x5A5Au);
+            for (i = 0; i < sizeof(sigE); i++) SSF_ASSERT(sigE[i] == 0xA5u);
         }
 
 #if SSF_RSA_CONFIG_ENABLE_PSS == 1

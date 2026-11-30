@@ -51,6 +51,12 @@ comparable security.
 - **Public exponent is fixed at `e = 65537` (F4).** There is no way to choose a different
   exponent. F4 is the universal modern choice; low-exponent attacks (e = 3 with short
   message, Coppersmith) are not reachable here.
+- **A key whose public exponent is wider than 256 bits is refused.** Keys from elsewhere may
+  carry another exponent, but the sign, verify and key-validation functions all return
+  `false` for `e >= 2^256` (FIPS 186-4 requires `e < 2^256`; real keys use 65537). The
+  exponent is held in 8 limbs whatever the key size, and the bound also caps what a hostile
+  key can make one verify cost: at most 255 squarings and multiplies, where a modulus-wide
+  exponent would cost as much as a private-key operation without the CRT.
 - **Supported key sizes are 2048, 3072, and 4096 bits.** 2048-bit keys are the current
   NIST floor for moderate-assurance signatures and interoperable TLS; 3072 is recommended
   for new systems targeting a 10-year lifetime; 4096 is reasonable for long-term or
@@ -68,9 +74,9 @@ comparable security.
 
   | Largest enabled size | Verify path stack |
   |---|---|
-  | 4096 (default) | ~5.2 KB |
-  | 3072 | ~4.0 KB |
-  | 2048 | ~2.8 KB |
+  | 4096 (default) | ~4.7 KB |
+  | 3072 | ~3.7 KB |
+  | 2048 | ~2.6 KB |
 
   Most public CA chains are RSA-2048 or RSA-4096, so a TLS client that must reach
   arbitrary servers keeps 4096 on; a device that talks only to its own infrastructure can
@@ -179,8 +185,8 @@ comparable security.
   and sign paths or trip a halting `SSF_REQUIRE` in `ssfbn`. As a result `SSFRSAPubKeyIsValid`,
   `SSFRSAPrivKeyIsValid`, and the verify and sign entry points return `false` on malformed or
   hostile key / DER input instead of aborting — safe to call on attacker-controlled bytes.
-  Note that the decoders enforce only these structural bounds; the exact-size and exponent
-  policy (bit length in the enabled set, `e >= 65537`) is applied by `SSFRSAPubKeyIsValid()`
+  Note that the decoders enforce only these structural bounds and `e < 2^256`; the exact-size
+  and exponent policy (bit length in the enabled set, `e >= 65537`) is applied by `SSFRSAPubKeyIsValid()`
   and `SSFRSAPrivKeyIsValid()`, not by the verify entry points. Certificate and CMS
   verification apply their own key-strength rule before calling them (modulus at least
   `SSF_X509_CONFIG_RSA_MIN_BITS`, default 2048, and an odd `e >= 3`; see

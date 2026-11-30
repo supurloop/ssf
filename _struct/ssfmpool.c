@@ -42,10 +42,6 @@
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_MPOOL_INIT_MAGIC (0x43130817ul)
 
-/* Aligned block header; block layout is [header][blockSize bytes][3-byte canary][owner] */
-#define SSF_MPOOL_HDR_SIZE ((((((uint32_t)sizeof(SSFLLItem_t)) + SSF_MPOOL_ALIGN) - 1u) / \
-                             SSF_MPOOL_ALIGN) * SSF_MPOOL_ALIGN)
-
 #if SSF_MPOOL_DEBUG == 1
 typedef struct SSFMPoolDebug
 {
@@ -59,7 +55,7 @@ typedef struct SSFMPoolDebug
 /* --------------------------------------------------------------------------------------------- */
 void SSFMPoolInit(SSFMPool_t *pool, uint32_t blocks, uint32_t blockSize)
 {
-    uint32_t memSize = (blockSize + SSF_MPOOL_HDR_SIZE) + ((uint32_t)sizeof(uint32_t));
+    uint32_t memSize;
     uint32_t i;
 #if SSF_MPOOL_DEBUG == 1
     SSFMPoolDebug_t *w;
@@ -68,8 +64,10 @@ void SSFMPoolInit(SSFMPool_t *pool, uint32_t blocks, uint32_t blockSize)
     SSF_REQUIRE(pool != NULL);
     SSF_REQUIRE(blocks > 0);
     SSF_REQUIRE(blockSize > 0);
+    SSF_REQUIRE(blockSize <= SSF_MPOOL_MAX_BLOCK_SIZE);
     SSF_ASSERT(pool->magic != SSF_MPOOL_INIT_MAGIC);
 
+    memSize = (blockSize + SSF_MPOOL_HDR_SIZE) + ((uint32_t)sizeof(uint32_t));
     SSFLLInit(&(pool->avail), blocks);
 #if SSF_MPOOL_DEBUG == 1
     SSFLLInit(&(pool->world), blocks);

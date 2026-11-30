@@ -1135,6 +1135,55 @@ typedef struct
 } _SSFECCombAffine_t;
 
 /* --------------------------------------------------------------------------------------------- */
+/* picked.x / .y = table[mask].x / .y, constant time: every entry and every word is read.        */
+/* --------------------------------------------------------------------------------------------- */
+/* Not inlined: inside _SSFECScalarMulComb the loop runs out of registers on ARMv6-M (each      */
+/* operand reloaded from the stack), and the mask array stays in this leaf frame, beside the    */
+/* comb's deeper multiply path rather than on top of it                                          */
+SSF_NOINLINE
+static void _SSFECCombSelect(SSFECPoint_t *picked, const _SSFECCombAffine_t *table, uint16_t n,
+                             uint32_t mask)
+{
+    SSFBNLimb_t m[_SSF_EC_COMB_NTABLE];
+    uint32_t i;
+    uint16_t j;
+
+    SSF_REQUIRE(picked != NULL);
+    SSF_REQUIRE(table != NULL);
+    SSF_REQUIRE(n <= picked->x.cap);
+    SSF_REQUIRE(n <= picked->y.cap);
+
+    /* One all-ones / zero mask per entry, built without a compare on the secret index */
+    for (i = 0u; i < _SSF_EC_COMB_NTABLE; i++)
+    {
+        SSFBNLimb_t mi = 0u - (SSFBNLimb_t)SSFCryptCTEq(i, mask);
+
+        SSF_CT_VALUE_BARRIER(mi);
+        m[i] = mi;
+    }
+
+    /* Word by word: OR in every entry's word under its mask; only table[mask] survives */
+    for (j = 0u; j < n; j++)
+    {
+        SSFBNLimb_t ax = 0u;
+        SSFBNLimb_t ay = 0u;
+
+        for (i = 0u; i < _SSF_EC_COMB_NTABLE; i++)
+        {
+            ax |= table[i].x.limbs[j] & m[i];
+            ay |= table[i].y.limbs[j] & m[i];
+        }
+        picked->x.limbs[j] = ax;
+        picked->y.limbs[j] = ay;
+    }
+    picked->x.len = n;
+    picked->y.len = n;
+
+    /* The masks encode the secret index */
+    SSFCryptSecureZero(m, sizeof(m));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Internal: constant-time comb scalar mul r = k * G over table with strip width dBits.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFECScalarMulComb(SSFECPoint_t *r, const SSFBN_t *k, const SSFECCurveParams_t *c,
@@ -1186,16 +1235,9 @@ static void _SSFECScalarMulComb(SSFECPoint_t *r, const SSFBN_t *k, const SSFECCu
             mask |= (uint8_t)((uint8_t)SSFBNGetBit(k, (uint32_t)j + ((uint32_t)i * dBits)) << i);
         }
 
-        /* Constant-time table lookup: scan only X and Y (Z is implicitly 1, set below). */
-        SSFBNSetZero(&picked.x, c->limbs);
-        SSFBNSetZero(&picked.y, c->limbs);
+        /* Constant-time table lookup: every entry's X and Y read once (Z is implicitly 1). */
         SSFBNSetOne(&picked.z, c->limbs);
-        for (i = 0; i < _SSF_EC_COMB_NTABLE; i++)
-        {
-            SSFBNLimb_t sel = (SSFBNLimb_t)SSFCryptCTEq(i, mask);
-            SSFBNCondCopy(&picked.x, &table[i].x, sel);
-            SSFBNCondCopy(&picked.y, &table[i].y, sel);
-        }
+        _SSFECCombSelect(&picked, table, c->limbs, mask);
 
         /* Save r so we can CT-restore it when mask == 0 (table[0] is a sentinel). */
         SSFBNCopy(&rSaved.x, &r->x);
@@ -1330,6 +1372,34 @@ void SSFECScalarMulBaseP384(SSFECPoint_t *r, const SSFBN_t *k)
 }
 
 #endif /* SSF_EC_CONFIG_FIXED_BASE_P384 */
+
+#if (SSF_CONFIG_EC_UNIT_TEST == 1) && \
+    ((SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1))
+/* --------------------------------------------------------------------------------------------- */
+/* Test-only: picked = the comb select of entry mask; expect = that entry read directly.         */
+/* --------------------------------------------------------------------------------------------- */
+void _SSFECCombSelectForTest(SSFECPoint_t *picked, SSFECPoint_t *expect, SSFECCurve_t curve,
+                             uint32_t mask)
+{
+    const _SSFECCombAffine_t *table = NULL;
+    const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
+
+    SSF_REQUIRE(picked != NULL);
+    SSF_REQUIRE(expect != NULL);
+    SSF_REQUIRE(mask < _SSF_EC_COMB_NTABLE);
+#if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
+    if (curve == SSF_EC_CURVE_P256) table = _ssfECP256CombTable;
+#endif
+#if SSF_EC_CONFIG_FIXED_BASE_P384 == 1
+    if (curve == SSF_EC_CURVE_P384) table = _ssfECP384CombTable;
+#endif
+    SSF_REQUIRE(table != NULL);
+
+    _SSFECCombSelect(picked, table, c->limbs, mask);
+    SSFBNCopy(&expect->x, &table[mask].x);
+    SSFBNCopy(&expect->y, &table[mask].y);
+}
+#endif
 
 #if (SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1)
 

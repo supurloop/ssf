@@ -1638,3 +1638,92 @@ P-256 verify against 6621488 (before items 1 + 2): -32.4%, -28.9%, -34.1%, -30.6
 Not yet run: ctcheck, M0+ unit tests, suites.
 1b applied (user): matches the prototype. Existing SSFBNSquare tests (against SSFBNMul and OpenSSL) and the ECC tests pass; ctcheck 800 ok, 0 FAIL; M0+ unit
 tests 10 / 10 gcc and clang; build-arm.sh 0 warnings; armhf build 0 warnings; host 64 / 64; qemu-arm 64 / 64.
+
+ECC ITEM 3 PLAN: fused comb-table select (2026-11-29, code at 032e183)
+---------------------------------------------------------------------
+Today (_SSFECScalarMulComb, default COMB_H = 6): per comb step (43 for P-256, 64 for
+P-384) the 64-entry table is scanned with 128 SSFBNCondCopy calls (x and y per entry,
+each with its own checks, mask and load / modify / store loop) after a CTEq per entry.
+Share now (call-attributed, unit tests off, -Os), public key + sign:
+  gcc M0+ 10.4% (P-256) / 8.2% (P-384); clang M0+ 11.2% / 8.7%;
+  gcc M4  21.9% / 19.2%;                 clang M4  22.0% / 20.2%.
+  (gcc M4: about 190 instructions per 8-limb CondCopy call, 6,020 calls per P-256 sign.)
+Verify uses the comb for the G part too (CondCopy 2-4% there).
+Change: one static ssfec helper _SSFECCombSelect(px, py, table, n, mask) that reads every
+entry (x and y) once with a barriered per-entry mask built from SSFCryptCTEq, as R4's
+_SSFBNModExpSelect does for ModExp: px[j] |= x_i[j] & m_i, py[j] |= y_i[j] & m_i. Same
+access pattern for every mask value (all 64 entries, all words), no branch on the mask.
+Two layouts to measure:
+  A. entry-outer: for each entry, its mask, then 2n words. Accumulators in px / py
+     (memory). No new RAM.
+  B. word-outer: 64 masks computed once into a local array, then for each word one
+     register accumulator over the 64 entries. +256 B stack (64 x 32-bit masks), fewer
+     loads / stores.
+The restore of r when mask == 0 (3 copies + 3 CondCopy per step) is left as is.
+Expected (estimates, not prototyped): the select's cost drops about 60-80%, so
+  public key / sign: about -5 to -9% on M0+, -11 to -17% on M4; verify -1 to -3%;
+  ECDH (ladder, no comb) unchanged; RSA unchanged.
+  Code: helper about +60 to +120 B, call loop removed; net about +40 to +100 B.
+  RAM: A none; B +256 B peak stack in the comb (sign / public key / verify paths).
+Steps:
+  1. Prototype A and B on the bench; measure perf / size / stack on the four builds; pick.
+  2. Tests: ssfec_ut.c - the select returns exactly table[mask] for every mask 0..63 on
+     P-256 and P-384 (through a test entry), and fixed-base [k]G against the generic
+     ladder for edge scalars (1, 2, n - 1, all-ones windows, single-bit) and random; the
+     ECDSA / ECDH known answers already in ssfec / ssfecdsa_ut.c.
+  3. ctcheck 20 builds (ECDSA sign / public key cases cover it; add a direct select case
+     with different masks), M0+ unit tests, build-arm.sh, host and qemu-arm suites.
+  4. Measure, commit on approval. Docs: none user-visible (ssfec.md mentions the scan only
+     in passing; deferred with the others if needed).
+
+ECC ITEM 3 PROTOTYPES (2026-11-29, against 032e183)
+--------------------------------------------------
+Outputs identical in every case (ECDSA signatures and verify results). Change in
+instructions (unit tests off, -Os), public key + sign (ps) and verify (v):
+  Build      Variant       ssfec.o  P-256 ps  P-256 v  P-384 ps  P-384 v
+  gcc   M0+  A inline       +52 B    -1.5%     -0.3%    -0.5%     -0.1%
+             A noinline     +49 B    -1.5%     -0.4%    -0.5%     -0.1%
+             B inline       +76 B    -1.9%     -0.4%    -0.8%     -0.2%
+             B noinline     +57 B    -3.0%     -0.7%    -1.8%     -0.4%
+  clang M0+  A inline      +108 B    -4.2%     -1.1%    -2.9%     -0.7%
+             A noinline    +143 B    -4.3%     -1.1%    -3.0%     -0.7%
+             B inline      +104 B    -3.9%     -1.0%    -2.5%     -0.6%
+             B noinline     +91 B    -3.8%     -1.0%    -2.4%     -0.6%
+  gcc   M4   A inline       +80 B    -3.8%     -1.0%    -2.1%     -0.5%
+             A noinline     +71 B    -7.7%     -2.0%    -5.7%     -1.5%
+             B inline       +80 B    -8.7%     -2.3%    -6.5%     -1.7%
+             B noinline     +65 B   -10.5%     -2.8%    -8.2%     -2.1%
+  clang M4   A inline       +62 B    -8.2%     -2.1%    -6.7%     -1.7%
+             A noinline     +77 B    -8.3%     -2.2%    -6.8%     -1.7%
+             B inline      +128 B    -7.8%     -2.0%    -6.1%     -1.6%
+             B noinline     +67 B    -7.8%     -2.0%    -6.1%     -1.6%
+Inlined into _SSFECScalarMulComb (gcc's choice), the select runs out of registers on M0+
+(nearly every operand reloaded from the stack, about 25 instructions per word); SSF_NOINLINE
+fixes that for gcc. Stack (-fstack-usage): with B inlined the comb frame grows 1,232 ->
+1,456 B (M0+); with B not inlined the mask array sits in the select's own leaf frame
+(288 / 296 B), shallower than the comb's existing deepest path (point double -> NIST
+multiply -> square: 552 B M4, 640 B M0+), so peak stack is unchanged. A not inlined: a
+48 B frame.
+Below the plan's estimate (-5 to -9% M0+, -11 to -17% M4 on sign): on M0+ the 1,024 word
+loads per select still dominate, and the old CondCopy was cheaper there than its M4 cost.
+
+ECC ITEM 3 RESULTS (variant B, not inlined; user, 2026-11-29)
+-------------------------------------------------------------
+ssfec.c: SSF_NOINLINE static _SSFECCombSelect (64 barriered masks from SSFCryptCTEq, then
+word by word, each word an OR over all 64 entries under their masks; masks wiped after),
+called from _SSFECScalarMulComb in place of the 128 SSFBNCondCopy calls. Test entry
+_SSFECCombSelectForTest (unit test): select result and the entry read directly.
+Tests: ssfec_ut.c "ECC item 3" (every mask 0..63 on P-256 and P-384, picked prefilled with
+garbage) red, then green; ssfec / ssfecdsa / ssfbn / ssfrsa pass (fixed-base [k]G against
+OpenSSL and the edge scalars are existing tests). ctcheck 800 ok, 0 FAIL (the comb runs
+with different secrets in the ECDSA public key / sign cases; the test entry is unit-test
+only, so no direct ctcheck case).
+Instructions (unit tests off, -Os), outputs identical:
+  Build      ssfec.o  vs 032e183: P-256 ps / v   P-384 ps / v   vs 6621488: P-256 ps / v
+  gcc   M0+   +96 B   -2.9% / -0.7%   -1.8% / -0.4%      -29.6% / -32.9%
+  clang M0+  +132 B   -3.8% / -1.0%   -2.4% / -0.6%      -25.9% / -29.6%
+  gcc   M4    +96 B  -10.4% / -2.8%   -8.2% / -2.1%      -34.9% / -35.9%
+  clang M4   +110 B   -7.8% / -2.0%   -6.1% / -1.6%      -30.8% / -32.0%
+  (About 40 B more than the prototype: the helper's four SSF_REQUIREs.)
+Suites on item 3: host 64 / 64; qemu-arm (armv7-a) 64 / 64; M0+ unit tests 10 / 10 gcc and clang;
+build-arm.sh 0 warnings; armhf build 0 warnings.

@@ -3,17 +3,20 @@
 gnutls-serv over loopback (and test.mosquitto.org with --public) and checks every row against its
 expected outcome. Normally started by run.sh, which builds the driver and the certificates.
 
-  interop.py BIN_DIR CERT_DIR [--public] [--only NAME] [--expect-fail SUBSTR]
+  interop.py BIN_DIR CERT_DIR [--public] [--aws] [--only NAME] [--expect-fail SUBSTR]
 
 BIN_DIR holds tlsc_interop (and tlsc_interop_ku3, the client rekeying every 3 records); CERT_DIR
 the output of gen-certs.sh. --expect-fail is the self-test: rows whose name contains SUBSTR must
-fail and all others pass.
+fail and all others pass. --aws adds the AWS IoT Core rows (AWSPROV-V01), using what
+aws-setup.sh left in .cache/aws/ (or $SSF_AWS_DIR); rows whose expected result is None only record
+what AWS did.
 """
-import os, re, socket, subprocess, sys, time
+import os, random, re, socket, ssl, subprocess, sys, threading, time
 
 BIN, CERTS = sys.argv[1], sys.argv[2]
 OPTS = sys.argv[3:]
 PUBLIC = '--public' in OPTS
+AWS = '--aws' in OPTS
 ONLY = OPTS[OPTS.index('--only') + 1] if '--only' in OPTS else None
 EXPECT_FAIL = OPTS[OPTS.index('--expect-fail') + 1] if '--expect-fail' in OPTS else None
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,8 +60,11 @@ def server(kind, port, cert, key, extra=(), stdin=False):
 
 
 def driver(args, binary='tlsc_interop', timeout=60):
-    out = subprocess.run([os.path.join(BIN, binary)] + args, capture_output=True, text=True, timeout=timeout,
-                         env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0')).stdout
+    try:
+        out = subprocess.run([os.path.join(BIN, binary)] + args, capture_output=True, text=True, timeout=timeout,
+                             env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0')).stdout
+    except subprocess.TimeoutExpired:
+        return {'error': 'timeout'}                     # Not str(e): it holds the argv (host names)
     m = re.search(r'^result (.*)$', out, re.M)
     return dict(kv.split('=', 1) for kv in m.group(1).split()) if m else {'error': out.strip()[-200:]}
 
@@ -211,6 +217,82 @@ ROWS.append(('record size: server records of at most 512 bytes', rs_server_frag,
 mtls_row('gnutls record_size_limit 512, RSA-4096 client flight split', 'gnutls', ['--recordsize=512'], 'rsa4k',
          dict(tls=1, scheme='0x0804', echo=23))
 
+# ---- MQTT CONNECT built by the driver, checked by a strict local stand-in ----
+class Closed(Exception):
+    pass
+
+
+def mqtt_server(port, want_id=None, want_ka=None, max_id=65535, ack=b'\x20\x02\x00'):
+    """Serves one TLS 1.3 connection on 127.0.0.1:port. Parses the CONNECT strictly (MQTT 3.1.1,
+    3.1: clean session, no will, user name or password; the remaining length minimally encoded)
+    and closes without CONNACK on any error or
+    on a client id / keepAlive other than want_id / want_ka; answers CONNACK 2 for a client id
+    longer than max_id bytes, else CONNACK 0; ack is the CONNACK's first three bytes."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.load_cert_chain(C('leaf.pem'), C('leaf.key'))
+    ls = socket.socket()
+    ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    ls.bind(('127.0.0.1', port)); ls.listen(1); ls.settimeout(30)
+
+    def serve():
+        try:
+            c, _ = ls.accept()
+            with ctx.wrap_socket(c, server_side=True) as t:
+                t.settimeout(10)
+
+                def rd(n):
+                    b = b''
+                    while len(b) < n:
+                        x = t.recv(n - len(b))
+                        if not x: raise Closed()
+                        b += x
+                    return b
+                if rd(1) != b'\x10': return
+                rl = 0
+                for i in range(4):
+                    d = rd(1)[0]; rl += (d & 0x7f) << (7 * i)
+                    if not d & 0x80: break
+                else:
+                    return
+                if i > 0 and d == 0: return                    # Not the minimal encoding
+                body = rd(rl)
+                if body[:7] != b'\x00\x04MQTT\x04' or body[7] != 0x02: return
+                ka = int.from_bytes(body[8:10], 'big'); idl = int.from_bytes(body[10:12], 'big')
+                cid = body[12:12 + idl]
+                if len(cid) != idl or 12 + idl != rl: return
+                if want_id is not None and cid != want_id.encode(): return
+                if want_ka is not None and ka != want_ka: return
+                t.sendall(ack + bytes([0x02 if idl > max_id else 0x00]))
+                try: rd(1)
+                except Exception: pass
+        except Exception:
+            pass
+        finally:
+            ls.close()
+    threading.Thread(target=serve, daemon=True).start()
+
+
+def mqtt_row(name, args, want, **server):
+    def run():
+        p = free_port(); mqtt_server(p, **server)
+        return driver(['--host', 'localhost', '--port', str(p), '--ca', C('ca.pem'), '--mqtt'] + args)
+    ROWS.append(('mqtt ' + name, run, want))
+ID128 = 'ssf-v01-' + 'x' * 120
+mqtt_row('default CONNECT', [], dict(tls=1, mqtt=1, connack=0), want_id='ssf-tlsc-interop', want_ka=60)
+mqtt_row('128-byte client id, keepAlive 120', ['--client-id', ID128, '--keepalive', '120'],
+         dict(tls=1, mqtt=1, connack=0), want_id=ID128, want_ka=120, max_id=128)
+mqtt_row('129-byte client id refused', ['--client-id', ID128 + 'y'], dict(tls=1, mqtt=0, connack=2),
+         want_id=ID128 + 'y', max_id=128)
+mqtt_row('keepAlive 1300', ['--keepalive', '1300'], dict(tls=1, mqtt=1, connack=0), want_ka=1300)
+mqtt_row('1-byte client id, keepAlive 0', ['--client-id', 'a', '--keepalive', '0'], dict(tls=1, connack=0),
+         want_id='a', want_ka=0)
+mqtt_row('closed without CONNACK', [], dict(tls=1, mqtt=0, connack=-1), want_ka=61)
+mqtt_row('20000-byte client id (3-byte remaining length)', ['--client-id', 'z' * 20000], dict(tls=1, mqtt=1, connack=0),
+         want_id='z' * 20000)
+mqtt_row('CONNACK with session present refused', [], dict(tls=1, mqtt=0, connack=0, ackflags=1), ack=b'\x20\x02\x01')
+mqtt_row('keepAlive not a number', ['--keepalive', '12x'], dict(error='mqtt-args'))
+
 # ---- Public: test.mosquitto.org ----
 if PUBLIC:
     MCA = os.path.join(CACHE, 'mosquitto.org.crt')
@@ -228,15 +310,56 @@ if PUBLIC:
     ROWS.append(('public 8884 client certificate from another CA',
                  pub(8884, ['--unauth', '--cert', C('p256.pem'), '--key', C('p256.key')]), dict(tls=1, mqtt=0, rcvd=48)))
 
+# ---- AWS IoT Core (AWSPROV-V01): needs aws-setup.sh first; nothing here is committed ----
+if AWS:
+    AD = os.environ.get('SSF_AWS_DIR', os.path.join(CACHE, 'aws'))
+    with open(os.path.join(AD, 'endpoint.txt')) as f: EP = f.read().strip()
+    A = lambda n: os.path.join(AD, n)
+    RID = 'ssf-v01-%08x' % random.getrandbits(32)          # The policy allows ssf-v01-* only
+
+    def aws(port, args, cas=('AmazonRootCA1.pem', 'AmazonRootCA3.pem'), cert=True):
+        a = ['--host', EP, '--port', str(port), '--mqtt'] + sum((['--ca', A(c)] for c in cas), [])
+        if cert: a += ['--cert', A('device.pem'), '--key', A('device.key')]
+        return lambda: driver(a + args, timeout=90)
+    def roots():
+        one = aws(8883, ['--client-id', RID + '-r1'], cas=('AmazonRootCA1.pem',))()
+        three = aws(8883, ['--client-id', RID + '-r3'], cas=('AmazonRootCA3.pem',))()
+        return dict(roots='%s%s' % (one.get('tls', '0'), three.get('tls', '0')), ca1=one.get('tls'),
+                    ca3=three.get('tls'), suite=one.get('suite'), verify1=one.get('verify'),
+                    verify3=three.get('verify'))
+    KA = ['--keepalive', '120']
+    ROWS.append(('aws 8883 TLS 1.3, MQTT CONNACK', aws(8883, ['--client-id', RID + '-a'] + KA),
+                 dict(tls=1, connack=0)))
+    ROWS.append(('aws 443 ALPN x-amzn-mqtt-ca, MQTT CONNACK',
+                 aws(443, ['--alpn', 'x-amzn-mqtt-ca', '--client-id', RID + '-b'] + KA),
+                 dict(tls=1, alpn='x-amzn-mqtt-ca', connack=0)))
+    ROWS.append(('aws 443 without ALPN', aws(443, ['--client-id', RID + '-c'] + KA), None))
+    ROWS.append(('aws 8883 128-byte client id', aws(8883, ['--client-id', (RID + '-').ljust(128, 'x')] + KA),
+                 dict(tls=1, connack=0)))
+    ROWS.append(('aws 8883 129-byte client id', aws(8883, ['--client-id', (RID + '-').ljust(129, 'x')] + KA), None))
+    ROWS.append(('aws 8883 keepAlive 10', aws(8883, ['--client-id', RID + '-k10', '--keepalive', '10']), None))
+    ROWS.append(('aws 8883 keepAlive 1300', aws(8883, ['--client-id', RID + '-k1300', '--keepalive', '1300']), None))
+    ROWS.append(('aws 8883 no client certificate', aws(8883, ['--client-id', RID + '-n'] + KA, cert=False), None))
+    ROWS.append(('aws 8883 exactly one Amazon root verifies the chain', roots,
+                 dict(roots=re.compile('10|01'))))
+
 
 def main():
-    passed = failed = 0
+    passed = failed = seen = 0
     unexpected = []
     for name, run, want in ROWS:
         if ONLY and ONLY not in name: continue
         try: got = run()
         except Exception as e: got = {'error': str(e)}
-        ok = check(got, want)
+        if name.startswith('aws '):
+            print('%s %s: %s' % ('SEEN' if want is None else 'AWS ', name, ' '.join(
+                '%s=%s' % (k, got[k]) for k in ('tls', 'suite', 'group', 'hrr', 'alpn', 'mqtt', 'connack', 'sent',
+                                                'rcvd', 'verify', 'roots', 'ca1', 'ca3', 'verify1', 'verify3', 'error')
+                if k in got)))
+        if want is None:                    # Recorded only: passes unless the row itself broke
+            ok = 'error' not in got; seen += ok
+        else:
+            ok = check(got, want)
         if EXPECT_FAIL:
             should = EXPECT_FAIL not in name
             if ok != should: unexpected.append(name); print('UNEXPECTED %s: %s' % ('pass' if ok else 'failure', name))
@@ -250,7 +373,9 @@ def main():
     if EXPECT_FAIL:
         print('self-test: %d rows failed, %d passed; %s' % (failed, passed, 'OK' if not unexpected else 'NOT OK'))
         return 0 if (not unexpected and failed > 0) else 1
-    print('interop: %d passed, %d failed of %d%s' % (passed, failed, passed + failed, '' if SYSTEM else ' (no system CA bundle: trust rows skipped)'))
+    print('interop: %d passed, %d failed of %d%s%s' % (passed, failed, passed + failed,
+          ' (%d of the passes only recorded what the server did)' % seen if seen else '',
+          '' if SYSTEM else ' (no system CA bundle: trust rows skipped)'))
     return 0 if failed == 0 else 1
 
 

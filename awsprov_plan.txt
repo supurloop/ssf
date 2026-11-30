@@ -34,7 +34,8 @@ Status     : G01 done (commit 9041eba, 2026-11-26). G02 done (commit d510ab3, 20
              G12 done (commit a155414, 2026-11-29).
              G10 done (commit 412fd9d, 2026-11-29).
              V00 done (commit d2e8814, 2026-11-29).
-             G15 done (2026-11-29).
+             G15 done (commit 1b80092, 2026-11-29).
+             S01 done (2026-11-30).
              Everything else is plan only.
 
 Layout
@@ -1706,6 +1707,63 @@ AWSPROV-G15  ssfmqttc: PUBACK before DISCONNECT when Stop() is called from the r
     - Coverage: ssfmqttc.c 98.71% of lines, every new line run.
     - ./ssf 64/64; ASan + UBSan suite 64/64; features.sh thread0, mqttcsmall, mqttcbig,
       mqttctopic64k, awsprovmin, json2k: 0 warnings, all pass; XC32, XC16, ARM: 0 warnings.
+
+AWSPROV-S01  ssfmqttc: conform to claude.ssf (requested 2026-11-30)
+  Why    : ssfmqttc grew through G11-G15; the user asked for the claude.ssf rules to be applied
+           to that module only.
+  Found  : ssfmqttc.c: 5 function headers over one line; 4 multi-line inline comments, 2 padded
+           before the close; 4 task references (AWSPROV-G15); 52 of 62 non-trivial
+           conditionals (a braced block or a compound test) have no question comment; static
+           helpers without parameter or invariant checks; a nested ternary without parentheses;
+           _SSFMQTTCRxSkipTopicCheck's length is named n. SSFMQTTCInit does not guard
+           txBlockSize / rxBlockSize + header against overflow; SSFMQTTCGetSubResult checks
+           the index only while CONNECTED; SSFMQTTCTask may be re-entered from rxPublishFn.
+           ssfmqttc_ut.c: line 1914 holds double-encoded UTF-8, so the 4-byte character test
+           copies two 2-byte characters; task references in comments.
+           Already conforming: naming, one declaration per line, no tabs, init tracking.
+  D1     : Scope. A (recommended): every rule on ssfmqttc.c/.h/.md; in ssfmqttc_ut.c only hard
+           violations (the non-ASCII bytes, task references). B: all rules on the test file too.
+  D2     : SSFMQTTCTask returns bool and writes nextTimeoutOpt. A (recommended): keep, as
+           SSFSMTask does; note it in the .md. B: change the API.
+  D3     : DBC. A (recommended): checks on every function, exempting only per-sequence inner
+           helpers whose callers validate, listed in the .md. B: no exemptions.
+  D4     : Comments: one line each; caller-relevant detail moves to ssfmqttc.md; task IDs and
+           audit or design notes leave the source.
+  D5     : No wire or API change. New public contract checks get a failing SSF_ASSERT_TEST
+           first (TDD); static-helper checks are covered by mutants and review.
+  Test   : ./ssf, ASan, thread0 and MQTT features.sh rows, XC32 / XC16 / ARM, mutants on the
+           new checks, an independent review, size.
+  Approved: D1-D5 option A, 2026-11-30 (TDD, then the audit).
+
+  Result (2026-11-30)
+    - ssfmqttc.c: every non-trivial conditional has a question and Yes/No clause comments
+      (compound one-line guards became braced blocks); function headers and inline comments
+      are one line; task references and multi-line rationale removed; nested ternary
+      parenthesized; _SSFMQTTCRxSkipTopicCheck's length is pLen; _SSFMQTTCPost's data is
+      dataOpt and its checks mirror SSFSMPutEventData; SSFMQTTCTxPublish's payload is
+      payloadOpt (.c, .h, .md; no ABI change). Parameter and state checks added to the static
+      helpers; Start() checks each filter and the will's fields itself. No logic changed: the
+      reordered receive-loop test (ok, then held) and the nested send-completion branches are
+      equivalent, confirmed by an independent review against HEAD.
+    - New public contracts (TDD, each red first): SSFMQTTCInit caps txBlocks so the tx queue
+      count cannot overflow and both block sizes at the largest MQTT packet (268,435,460 B;
+      the review found a cap of UINT32_MAX - header still let SSFMPoolInit's own overhead
+      wrap); SSFMQTTCGetSubResult asserts index >= MAX_SUBSCRIPTIONS in every state;
+      SSFMQTTCTask asserts if called from rxPublishFn.
+    - ssfmqttc.md: the new contracts; a DBC bullet naming the helpers without checks and why;
+      SSFMQTTCTask's bool-plus-output shape (D2); the last task reference removed.
+    - ssfmqttc_ut.c: the 4-byte UTF-8 test held double-encoded bytes (it split two 2-byte
+      characters); it now splits U+1F600 across reads. Task references and a stale scenario
+      header (from before G15) fixed. New tests from the mutants: a valid PUBLISH read in the
+      same chunk as a fatal one is never offered (thread support 1 gap); the stop limit sends
+      DISCONNECT best effort, once, when the transport takes it again.
+    - Mutants (both thread settings): 15, 13 killed; 2 equivalent (the Task re-entry check is
+      also caught by the RxPublishService invariant; the Post data check mirrors ssfsm's).
+    - Size, -Os, both thread settings: Cortex-M4 7617 -> 7896 B (+279), M0+ 8433 -> 8860 B
+      (+427), bss unchanged (384 B); asserts are always compiled in SSF, so this is the cost
+      of the added checks.
+    - Coverage: ssfmqttc.c 98.67% of 980 lines. ./ssf 64/64; ASan + UBSan 64/64; ARM and XC32
+      0 warnings; XC16 0 on ssfmqttc.c, 3 on ssfmqttc_ut.c, the same 3 as at HEAD.
 
 No gap for ssftlsc: TLS 1.3, mutual TLS, SNI and ALPN already cover AWS (1.2).
 No gap for ssfmqttc routing: its rx and event callbacks are bound at SSFMQTTCInit, and

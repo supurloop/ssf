@@ -88,13 +88,13 @@ the application run in `SSFMQTTCTask()`. Both are driven from one application lo
   owns transport I/O, rxPublish delivery (offer, retry, timeout drop, PUBACK), QoS 0 publish
   completion, and drop reports. Application callbacks may therefore fire from either
   `SSFSMTask()` or `SSFMQTTCTask()`. `SSFMQTTCStop()` and `SSFMQTTCTxPublish()` may be called
-  from inside any callback.
+  from inside any callback; `SSFMQTTCTask()` may not be called from rxPublish, and asserts.
 - **Thread support 0 (bare metal).** With `SSF_CONFIG_ENABLE_THREAD_SUPPORT` 0, ssfsm handles an
   event at once when no handler is running, so events the pump raises are handled inside
   `SSFMQTTCTask()`, and so is a `SSFMQTTCStop()` from a callback the pump makes (rxPublish, a
   QoS 0 completion, a drop report): no further PUBLISH is offered after it. A `Stop()` from
   rxPublish is held until the callback returns, so the PUBLISH just taken has its PUBACK queued
-  before the DISCONNECT, as with thread support 1 (AWSPROV-G15). With thread support 1 the stop
+  before the DISCONNECT, as with thread support 1. With thread support 1 the stop
   waits for `SSFSMTask()`, so PUBLISHes already queued are still offered and their PUBACKs go
   before the DISCONNECT. The order of a SUBACK and a PUBLISH read together also
   differs: with 0 the application sees READY first (wire order), with 1 the PUBLISH is offered
@@ -132,6 +132,14 @@ the application run in `SSFMQTTCTask()`. Both are driven from one application lo
   as soon as the fixed header is complete, so an oversized packet can be rejected before all of
   it arrives. Strings are NUL terminated and validated with a bounded scan against their size
   argument, which includes the NUL, so a string must be strictly shorter than its size.
+- **Contract checks (DBC).** Functions check their arguments, and the client state they rely
+  on where one applies. Two inner helpers run once per framed PUBLISH or per UTF-8 sequence of a
+  skipped topic and accept every argument value, so they carry no checks: `_SSFMQTTCRxIsQoS2()`
+  and `_SSFMQTTCUtf8SeqLen()`. Nor do helpers whose every argument value is valid:
+  `_SSFMQTTCIsCtlType()`, `_SSFMQTTCTransportClose()`, `_SSFMQTTCConnectionTeardown()` and
+  `_SSFMQTTCNextTimeoutLower()`, or those that take no arguments and rely on no particular
+  state, such as `_SSFMQTTCNextPacketId()`. `SSFMQTTCTask()` returns `bool` and also lowers
+  `nextTimeoutOpt`, following `SSFSMTask()`, so a loop can drive both the same way.
 
 <a id="lifecycle"></a>
 
@@ -302,7 +310,7 @@ from `ssfport.h`, which must be included first (`ssfoptions.h` does this).
 | `SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE` | `129` | Client identifier, 2..65536. Brokers must accept 1 to 23 characters and may accept longer; AWS IoT Core and Azure IoT Hub accept 128. Override with `-D`. |
 | `SSF_MQTTC_CONFIG_MAX_USERNAME_SIZE` | `257` | User name, 2..65536. The default fits the Azure IoT Hub user name form. Override with `-D`. |
 | `SSF_MQTTC_CONFIG_MAX_PASSWORD_LEN` | `512` | Password bytes, 1..65535. Binary, not NUL terminated. The default fits SAS tokens and typical JWTs. Override with `-D`. |
-| `SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS` | `8` | Maximum entries in the subscription set, 1..16. All filters are sent in one SUBSCRIBE, so the tx block size must hold them. |
+| <a id="opt-maxsubs"></a>`SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS` | `8` | Maximum entries in the subscription set, 1..16. All filters are sent in one SUBSCRIBE, so the tx block size must hold them. |
 | <a id="opt-subretry"></a>`SSF_MQTTC_CONFIG_SUB_RETRY_TICKS` | 5 minutes (500 ms in the ssfmqttc unit test build) | Interval at which refused filters are subscribed again, measured from READY and from each refused retry. At least 60 s outside the unit test build (`#error`). Override with `-D`. |
 | <a id="opt-depth"></a>`SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH` | `4` | Inbound PUBLISH packets held for the application, at least 1. Sizes the rx pool (depth plus one framing block) and the PUBACK capacity of the control pool. |
 | <a id="opt-retry"></a>`SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS` | 1 s | Re-offer interval for a deferred inbound PUBLISH, at least 1 tick. |
@@ -399,8 +407,9 @@ client with ssfsm, which must already be initialized. The transport must outlive
 client is STOPPED on return and no event is reported for that initial state.
 
 Asserts if already initialized, if the transport or any of its six operations is NULL, if
-`txBlocks` is 0, if either block size is below 4, if `rxPublishFn` is NULL, or if an event
-context is given without an event callback.
+`txBlocks` is 0 or so large that the tx queue count would overflow `uint32_t`, if either block
+size is below 4 or above the largest MQTT packet (268,435,460 bytes), if `rxPublishFn` is NULL, or
+if an event context is given without an event callback.
 
 **Returns:** Nothing.
 
@@ -608,6 +617,8 @@ may sleep for `to` without leaving work waiting, with either `SSF_CONFIG_ENABLE_
 setting. A transport that refuses writes (`WANT_WRITE`) does not count, so it can't make the loop
 spin; wait for the socket to become writable instead.
 
+Asserts if not initialized, or if called from inside the rxPublish callback.
+
 **Returns:** `true` when more work is immediately available, `false` otherwise.
 
 <a id="ex-task"></a>
@@ -632,7 +643,7 @@ for (;;)
 ### [↑](#functions) [`bool SSFMQTTCTxPublish()`](#functions)
 
 ```c
-bool SSFMQTTCTxPublish(SSFCStrIn_t topicStr, const uint8_t *payload, size_t payloadLen,
+bool SSFMQTTCTxPublish(SSFCStrIn_t topicStr, const uint8_t *payloadOpt, size_t payloadLen,
                        SSFMQTTCQoS_t qos, bool retain, SSFMQTTCTxPublishFn_t txPublishFnOpt,
                        void *txPublishFnCtxOpt);
 ```
@@ -641,7 +652,7 @@ Queues a PUBLISH. Valid only when `SSFMQTTCIsReady()` is true. On `true` the com
 if given, is guaranteed to fire exactly once within `txPublishTimeout` with the context as its
 first argument; the tx block is held until then.
 
-Asserts if not initialized, `topicStr` is NULL, `payload` is NULL with a non-zero length, `qos` is
+Asserts if not initialized, `topicStr` is NULL, `payloadOpt` is NULL with a non-zero length, `qos` is
 not 0 or 1, or a context is given without a callback.
 
 **Returns:** `false` if not READY; if `topicStr` is empty, not shorter than the topic constant,
@@ -707,7 +718,9 @@ While CONNECTED, sets `*resultOut` to the result for `subsOpt[index]`: the QoS t
 granted (0 or 1), or `SSF_MQTTC_SUB_REFUSED`. The results change only when a retry grants a
 filter, which `SUBSCRIPTION_CHANGED` reports.
 
-Asserts if `resultOut` is NULL, or, while CONNECTED, if `index` is not less than `subCount`.
+Asserts if `resultOut` is NULL, if `index` is not less than
+[`SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS`](#opt-maxsubs), or, while CONNECTED, if `index` is not less
+than `subCount`.
 
 **Returns:** `true` with the result while CONNECTED; `false` in any other state.
 

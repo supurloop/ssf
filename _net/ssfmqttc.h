@@ -186,7 +186,7 @@ void SSFMQTTCStop(void);
 bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutOpt);
 
 /* Queues a PUBLISH while READY; returns true if queued. */
-bool SSFMQTTCTxPublish(SSFCStrIn_t topicStr, const uint8_t *payload, size_t payloadLen,
+bool SSFMQTTCTxPublish(SSFCStrIn_t topicStr, const uint8_t *payloadOpt, size_t payloadLen,
                        SSFMQTTCQoS_t qos, bool retain, SSFMQTTCTxPublishFn_t txPublishFnOpt,
                        void *txPublishFnCtxOpt);
 

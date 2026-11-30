@@ -356,6 +356,7 @@ static uint32_t _utRxTakenCount;
 static bool _utRxAccept;                      /* What the rxPublish callback returns */
 static bool _utRxStop;                        /* rxPublish calls SSFMQTTCStop, once */
 static bool _utRxTxPublish;                   /* rxPublish publishes "x" to a/b, once */
+static bool _utRxTask;                        /* rxPublish calls SSFMQTTCTask, which asserts */
 #if SSF_CONFIG_SM_UNIT_TEST == 1
 static bool _utRxPeerPost;                    /* The rxPublish callback posts to the peer, once */
 static SSFMQTTCEvent_t _utEventPeerOn;        /* The event callback posts to the peer on it, once */
@@ -403,6 +404,7 @@ static void _SSFMQTTCUTRecordReset(void)
     _utRxAccept = true;
     _utRxStop = false;
     _utRxTxPublish = false;
+    _utRxTask = false;
 #if SSF_CONFIG_SM_UNIT_TEST == 1
     _utRxPeerPost = false;
     _utEventPeerOn = SSF_MQTTC_EVENT_MIN;
@@ -437,6 +439,7 @@ static bool _SSFMQTTCUTRxPublish(void *ctx, const SSFMQTTCRxPublish_t *rxPublish
     if (_utRxAccept && (_utRxTakenCount < (sizeof(_utRxTaken) - 1u)))
     { _utRxTaken[_utRxTakenCount++] = rxPublish->topic[0]; }
     if (_utRxStop) { _utRxStop = false; SSFMQTTCStop(); }
+    if (_utRxTask) { _utRxTask = false; SSF_ASSERT_TEST(SSFMQTTCTask(NULL)); }
 #if SSF_CONFIG_SM_UNIT_TEST == 1
     if (_utRxPeerPost) { _utRxPeerPost = false; _SSFMQTTCUTPeerPost(); }
 #endif
@@ -700,6 +703,24 @@ static void _SSFMQTTCUTConstruction(void)
                                  &_utRxPublishCtx, _SSFMQTTCUTEvent, &_utEventCtx));
     SSF_ASSERT_TEST(SSFMQTTCInit(&_utSock.transport, SSF_MQTTC_UT_TX_BLOCKS,
                                  SSF_MQTTC_UT_TX_BLOCK_SIZE, 3, _SSFMQTTCUTRxPublish,
+                                 &_utRxPublishCtx, _SSFMQTTCUTEvent, &_utEventCtx));
+    SSF_ASSERT_TEST(SSFMQTTCInit(&_utSock.transport, SSF_MQTTC_UT_TX_BLOCKS,
+                                 SSF_MQTT_PKT_MAX_REMAINING_LEN + SSF_MQTT_PKT_MAX_FIXED_HDR_LEN + 1u,
+                                 SSF_MQTTC_UT_RX_BLOCK_SIZE, _SSFMQTTCUTRxPublish,
+                                 &_utRxPublishCtx, _SSFMQTTCUTEvent, &_utEventCtx));
+    SSF_ASSERT_TEST(SSFMQTTCInit(&_utSock.transport, SSF_MQTTC_UT_TX_BLOCKS,
+                                 SSF_MQTTC_UT_TX_BLOCK_SIZE,
+                                 SSF_MQTT_PKT_MAX_REMAINING_LEN + SSF_MQTT_PKT_MAX_FIXED_HDR_LEN + 1u,
+                                 _SSFMQTTCUTRxPublish, &_utRxPublishCtx, _SSFMQTTCUTEvent,
+                                 &_utEventCtx));
+    SSF_ASSERT_TEST(SSFMQTTCInit(&_utSock.transport, UINT32_MAX, SSF_MQTTC_UT_TX_BLOCK_SIZE,
+                                 SSF_MQTTC_UT_RX_BLOCK_SIZE, _SSFMQTTCUTRxPublish,
+                                 &_utRxPublishCtx, _SSFMQTTCUTEvent, &_utEventCtx));
+    SSF_ASSERT_TEST(SSFMQTTCInit(&_utSock.transport, SSF_MQTTC_UT_TX_BLOCKS, UINT32_MAX,
+                                 SSF_MQTTC_UT_RX_BLOCK_SIZE, _SSFMQTTCUTRxPublish,
+                                 &_utRxPublishCtx, _SSFMQTTCUTEvent, &_utEventCtx));
+    SSF_ASSERT_TEST(SSFMQTTCInit(&_utSock.transport, SSF_MQTTC_UT_TX_BLOCKS,
+                                 SSF_MQTTC_UT_TX_BLOCK_SIZE, UINT32_MAX, _SSFMQTTCUTRxPublish,
                                  &_utRxPublishCtx, _SSFMQTTCUTEvent, &_utEventCtx));
     SSF_ASSERT_TEST(SSFMQTTCInit(&_utSock.transport, SSF_MQTTC_UT_TX_BLOCKS,
                                  SSF_MQTTC_UT_TX_BLOCK_SIZE, SSF_MQTTC_UT_RX_BLOCK_SIZE, NULL,
@@ -1695,7 +1716,7 @@ static const uint8_t _utPktRxSmall0[] = { 0x30, 0x03, 0x00, 0x01, 'u' };    /* Q
 static const uint8_t _utPktRxSmall1[] = { 0x32, 0x05, 0x00, 0x01, 'v', 0x00, 0x07 }; /* QoS 1, 7 */
 
 /* --------------------------------------------------------------------------------------------- */
-/* AWSPROV-G11: returns true if the captured tx bytes contain needle.                            */
+/* Returns true if the captured tx bytes contain needle.                                         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMQTTCUTTxHas(const uint8_t *needle, size_t needleLen)
 {
@@ -1711,7 +1732,7 @@ static bool _SSFMQTTCUTTxHas(const uint8_t *needle, size_t needleLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* AWSPROV-G11: UTF-8 strings out; inbound topics checked on the decoded and streamed paths.     */
+/* Tests UTF-8 strings out, and inbound topics checked on the decoded and streamed paths.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioUtf8(void)
 {
@@ -1911,7 +1932,7 @@ static void _SSFMQTTCUTScenarioUtf8(void)
         _SSFMQTTCUTGoReady(&opts);
         _utMock.recvChunk = 1;
         len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x30, 200, 0, 5, 5, &hdrLen);
-        memcpy(&pkt[hdrLen + 2u + 127u], "ð", 4u);
+        memcpy(&pkt[hdrLen + 2u + 127u], "\xf0\x9f\x98\x80", 4u);
         _SSFMQTTCUTInject(pkt, len);
         len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x30, 200, 0, 5, 5, &hdrLen);
         _SSFMQTTCUTInject(pkt, len);
@@ -2159,6 +2180,7 @@ static void _SSFMQTTCUTScenarioRxPublishQoS2(void)
     static const uint8_t smallDup[] = { 0x3C, 0x06, 0x00, 0x01, 'z', 0x00, 0x02, 'p' };
     static const uint8_t smallBadId[] = { 0x34, 0x05, 0x00, 0x01, 'z', 0x00, 0x00 };
     static const uint8_t smallNoTopic[] = { 0x34, 0x04, 0x00, 0x00, 0x00, 0x01 };
+    static const uint8_t trail[] = { 0x30, 0x04, 0x00, 0x01, 'w', 'r' };     /* Valid, QoS 0 */
     static const SSFMQTTCUTEventRec_t lost[] =
     { { SSF_MQTTC_EVENT_DISCONNECTED, SSF_MQTTC_REASON_RX_PUBLISH_QOS2 } };
     static const SSFMQTTCUTEventRec_t failed[] =
@@ -2186,6 +2208,7 @@ static void _SSFMQTTCUTScenarioRxPublishQoS2(void)
         _SSFMQTTCUTOptsInit(&opts);
         _SSFMQTTCUTGoReady(&opts);
         _SSFMQTTCUTInject(pkts[i], lens[i]);
+        _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(trail));   /* Read with it, never offered */
         _SSFMQTTCUTPump();
         SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
         SSF_ASSERT(_utRxPublishCount == 0);
@@ -3687,6 +3710,7 @@ static void _SSFMQTTCUTScenarioSubRetry(void)
     /* Results: false outside CONNECTED; a bad index or NULL output asserts */
     _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
     SSF_ASSERT(SSFMQTTCGetSubResult(0, &r) == false);
+    SSF_ASSERT_TEST(SSFMQTTCGetSubResult(SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS, &r));
     _SSFMQTTCUTEnd();
 
     /* The first retry, one interval after READY, grants "a/b" and grants "d" at a lower QoS */
@@ -4013,10 +4037,7 @@ static void _SSFMQTTCUTScenarioStopPaths(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Tests Stop called from a callback the pump makes (AWSPROV-G14): nothing follows DISCONNECT.   */
-/* With thread support 0 the STOP is handled inside the callback, so no further PUBLISH is       */
-/* offered and the taken one's PUBACK is not queued; with 1 it waits for SSFSMTask, so the       */
-/* queued PUBLISHes are still offered and their PUBACKs go first.                                */
+/* Tests Stop called from a callback the pump makes: no packet follows DISCONNECT.               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioStopFromCallback(void)
 {
@@ -4045,14 +4066,13 @@ static void _SSFMQTTCUTScenarioStopFromCallback(void)
     SSF_ASSERT((_utRxPublishCount == 2u) && (strcmp(_utRxTaken, "tv") == 0));
     _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(acksDisc));
 #else
-    /* AWSPROV-G15: the taken PUBLISH is acknowledged before DISCONNECT, then no more offers */
+    /* The taken PUBLISH is acknowledged before DISCONNECT, then nothing more is offered */
     SSF_ASSERT((_utRxPublishCount == 1u) && (strcmp(_utRxTaken, "t") == 0));
     _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(ackDisc));
 #endif
     _SSFMQTTCUTEnd();
 
-    /* AWSPROV-G15: a held stop is done with: the next run on the same Init takes a PUBLISH */
-    /* and stays up                                                                         */
+    /* A held stop is spent: the next run on the same Init takes a PUBLISH and stays up */
     {
         static const uint8_t ack1[] = { 0x40, 0x02, 0x01, 0x01 };
 
@@ -4092,7 +4112,25 @@ static void _SSFMQTTCUTScenarioStopFromCallback(void)
         _SSFMQTTCUTEnd();
     }
 
-    /* AWSPROV-G15: from rxPublish that defers the PUBLISH: no PUBACK, still stops */
+    /* SSFMQTTCTask may not be called from rxPublish; the PUBLISH is still taken and acked */
+    {
+        static const uint8_t ack1[] = { 0x40, 0x02, 0x01, 0x01 };
+
+        _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+        _SSFMQTTCUTOptsInit(&opts);
+        _SSFMQTTCUTGoReady(&opts);
+        _utRxTask = true;
+        _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(inT));
+        _SSFMQTTCUTPumpFor(SSF_MQTTC_UT_LOAD_TICKS);
+        SSF_ASSERT((_utRxTask == false) && (_utRxPublishCount == 1u));
+        _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(ack1));
+        SSFMQTTCStop();
+        _SSFMQTTCUTPumpUntilState(SSF_MQTTC_STATE_STOPPED, SSF_MQTTC_UT_LOAD_TICKS);
+        _utMock.txLen = 0;
+        _SSFMQTTCUTEnd();
+    }
+
+    /* From rxPublish that defers the PUBLISH: no PUBACK, still stops */
     _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
     _SSFMQTTCUTOptsInit(&opts);
     _SSFMQTTCUTGoReady(&opts);
@@ -4104,7 +4142,7 @@ static void _SSFMQTTCUTScenarioStopFromCallback(void)
     _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktDisconnect));
     _SSFMQTTCUTEnd();
 
-    /* AWSPROV-G15: from rxPublish on a QoS 0 PUBLISH: nothing owed, DISCONNECT only */
+    /* From rxPublish on a QoS 0 PUBLISH: nothing owed, DISCONNECT only */
     {
         static const uint8_t in0[] = { 0x30, 0x04, 0x00, 0x01, 'w', 'r' };
 
@@ -4164,8 +4202,7 @@ static void _SSFMQTTCUTSettle(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Tests that SSFMQTTCTask reports the work it creates for the next loop pass (AWSPROV-G14): an  */
-/* app that sleeps on "to" between passes still sends and handles everything promptly.           */
+/* Tests that SSFMQTTCTask reports the work it creates for the next loop pass.                   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioPumpWake(void)
 {
@@ -4393,6 +4430,29 @@ static void _SSFMQTTCUTScenarioGracefulClose(void)
     _SSFMQTTCUTPump();
     SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPED);
     SSF_ASSERT(_utMock.shutdownCount == 1);
+    SSF_ASSERT(_utMock.closeCount == 1);
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktDisconnect));
+    _SSFMQTTCUTExpectEvents(stopped, 1);
+    _SSFMQTTCUTEnd();
+
+    /* The stop limit with DISCONNECT still queued unsent: sent best effort, once, then close() */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _utMock.sendResult = SSF_NET_IO_WANT_WRITE;
+    SSFMQTTCStop();
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPING);
+    _SSFMQTTCUTExpectTx(NULL, 0);
+    {
+        SSFPortTick_t until = SSFPortGetTick64() + SSF_MQTTC_UT_SHORT_TICKS +
+                              SSF_MQTTC_UT_SLACK_TICKS;
+
+        while (SSFPortGetTick64() < until) { }
+    }
+    _utMock.sendResult = SSF_NET_IO_SUCCESS;
+    (void)SSFSMTask(NULL);                          /* Handles the limit; the pump has not run */
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPED);
     SSF_ASSERT(_utMock.closeCount == 1);
     _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktDisconnect));
     _SSFMQTTCUTExpectEvents(stopped, 1);

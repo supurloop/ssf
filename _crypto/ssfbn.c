@@ -2605,6 +2605,8 @@ static bool _SSFBNModInvCTCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m, i
 /* If gcd(a, m) == 1 writes r = a^(-1) mod m (odd m > 1, a < 2^(32 * m->len)), returns true;   */
 /* false for even m.                                                                             */
 /* --------------------------------------------------------------------------------------------- */
+/* Not inlined so LTO keeps its frame off the RSA private operation's frame (the stack peak) */
+SSF_NOINLINE
 bool SSFBNModInvCT(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
 {
     int32_t f[_SSF_BN_S30_MAX_LIMBS];

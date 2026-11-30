@@ -796,10 +796,11 @@ static void _SSFRSAUTBumpInt(uint8_t *der, size_t derLen, uint8_t idx)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* UT helper: copy a 30 82 LL LL DER SEQUENCE with INTEGER number idx replaced by 0 (SAFE-06).   */
+/* UT helper: copy a 30 82 LL LL DER SEQUENCE with INTEGER number idx replaced by the TLV repl.  */
 /* --------------------------------------------------------------------------------------------- */
-static size_t _SSFRSAUTZeroInt(const uint8_t *der, size_t derLen, uint8_t idx, uint8_t *out,
-                               size_t outSize)
+static size_t _SSFRSAUTReplaceInt(const uint8_t *der, size_t derLen, uint8_t idx,
+                                  const uint8_t *repl, size_t replLen, uint8_t *out,
+                                  size_t outSize)
 {
     size_t pos = 4u;
     size_t start;
@@ -809,9 +810,10 @@ static size_t _SSFRSAUTZeroInt(const uint8_t *der, size_t derLen, uint8_t idx, u
     uint8_t k;
 
     SSF_REQUIRE(der != NULL);
+    SSF_REQUIRE(repl != NULL);
     SSF_REQUIRE(out != NULL);
     SSF_REQUIRE(derLen > 4u);
-    SSF_REQUIRE(outSize >= derLen);
+    SSF_REQUIRE(outSize >= 4u);
     SSF_REQUIRE((der[0] == 0x30u) && (der[1] == 0x82u));
 
     for (i = 0; pos < derLen; i++)
@@ -839,14 +841,15 @@ static size_t _SSFRSAUTZeroInt(const uint8_t *der, size_t derLen, uint8_t idx, u
         /* Is this the INTEGER to replace? */
         if (i == idx)
         {
-            /* Yes, write INTEGER 0 */
-            out[outPos++] = 0x02u;
-            out[outPos++] = 0x01u;
-            out[outPos++] = 0x00u;
+            /* Yes, write the replacement TLV */
+            SSF_REQUIRE(((size_t)outPos + replLen) <= outSize);
+            memcpy(&out[outPos], repl, replLen);
+            outPos += (uint32_t)replLen;
         }
         else
         {
             /* No, copy it unchanged */
+            SSF_REQUIRE(((size_t)outPos + (pos - start)) <= outSize);
             memcpy(&out[outPos], &der[start], pos - start);
             outPos += (uint32_t)(pos - start);
         }
@@ -854,6 +857,21 @@ static size_t _SSFRSAUTZeroInt(const uint8_t *der, size_t derLen, uint8_t idx, u
     SSF_REQUIRE(i > idx);
     _SSFRSAUTCloseSeq(out, outPos);
     return outPos;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* UT helper: copy a 30 82 LL LL DER SEQUENCE with INTEGER number idx replaced by 0 (SAFE-06).   */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFRSAUTZeroInt(const uint8_t *der, size_t derLen, uint8_t idx, uint8_t *out,
+                               size_t outSize)
+{
+    static const uint8_t zeroInt[] = { 0x02u, 0x01u, 0x00u };
+
+    SSF_REQUIRE(der != NULL);
+    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(outSize >= derLen);
+
+    return _SSFRSAUTReplaceInt(der, derLen, idx, zeroInt, sizeof(zeroInt), out, outSize);
 }
 #endif /* PKCS1_V15 && 2048 */
 
@@ -986,17 +1004,17 @@ void SSFRSAUnitTest(void)
     /* Derived sizes match the static call-graph depth per RSA cap; re-measure if a frame changes */
 #if (SSF_BN_MODEXP_WIN_K == 4u) && (SSF_RSA_CONFIG_STACK_SCRUB_MARGIN == 0u)
 #if SSF_BN_MAX_MOD_LIMBS == 128u
-    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 14792u);
+    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 9416u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 14352u);
 #endif
 #elif SSF_BN_MAX_MOD_LIMBS == 96u
-    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 11272u);
+    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 7200u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 10896u);
 #endif
 #elif SSF_BN_MAX_MOD_LIMBS == 64u
-    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 7752u);
+    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 4984u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 7440u);
 #endif
@@ -1474,6 +1492,30 @@ void SSFRSAUnitTest(void)
         sig[100] ^= 0x01u;
         SSF_ASSERT(SSFRSAVerifyPSS(rsa2049Pub, sizeof(rsa2049Pub), SSF_RSA_HASH_SHA256, hash,
                                    sizeof(hash), sizeof(hash), sig, sigLen) == false);
+
+#if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1
+        /* T3: 65 limbs is an odd limb count, so h * q is one limb longer than n (hl = 33) */
+        sigLen = 0u;
+        SSF_ASSERT(SSFRSASignPKCS1(rsa2049Priv, sizeof(rsa2049Priv), SSF_RSA_HASH_SHA256, hash,
+                                   sizeof(hash), sig, sizeof(sig), &sigLen) == true);
+        SSF_ASSERT(sigLen == 257u);
+        SSF_ASSERT(SSFRSAVerifyPKCS1(rsa2049Pub, sizeof(rsa2049Pub), SSF_RSA_HASH_SHA256, hash,
+                                     sizeof(hash), sig, sigLen) == true);
+#if SSF_RSA_OSSL_VERIFY == 1
+        {
+            EVP_PKEY *pkey = _OSSLLoadPubKey(rsa2049Pub, sizeof(rsa2049Pub));
+
+            SSF_ASSERT(pkey != NULL);
+            SSF_ASSERT(_OSSLVerifyPKCS1(pkey, EVP_sha256(),
+                                        (const uint8_t *)"COV-7 2049-bit PSS", 18u, sig,
+                                        sigLen) == true);
+            EVP_PKEY_free(pkey);
+        }
+#endif /* SSF_RSA_OSSL_VERIFY */
+        sig[100] ^= 0x01u;
+        SSF_ASSERT(SSFRSAVerifyPKCS1(rsa2049Pub, sizeof(rsa2049Pub), SSF_RSA_HASH_SHA256, hash,
+                                     sizeof(hash), sig, sigLen) == false);
+#endif /* SSF_RSA_CONFIG_ENABLE_PKCS1_V15 */
     }
 #endif /* SSF_RSA_CONFIG_ENABLE_PSS && SSF_RSA_MAX_KEY_BYTES >= 257 */
 
@@ -2182,6 +2224,108 @@ void SSFRSAUnitTest(void)
             SSF_ASSERT(SSFRSASignPKCS1(bad, sizeof(bad),
                        SSF_RSA_HASH_SHA256, hashFault, sizeof(hashFault),
                        sigFault, sizeof(sigFault), &sigFaultLen) == false);
+        }
+
+        /* ---- T3 / T4: CRT buffers reused, d not imported, EM built in the sig buffer ---- */
+        {
+            static const uint8_t shortDer[] = { 0x30u, 0x00u };
+            static uint8_t bad[sizeof(foreignPriv) + 8u];
+            static uint8_t wideD[4u + 257u];
+            uint8_t sigT[SSF_RSA_MAX_SIG_SIZE + 8u];
+            const size_t keyBytes = sizeof(foreignSig);
+            size_t sigTLen;
+            size_t badLen;
+            size_t i;
+            uint8_t idx;
+
+            /* A wrong d that is still in range: the CRT does not use d, the signature is right */
+            memcpy(bad, foreignPriv, sizeof(foreignPriv));
+            _SSFRSAUTBumpInt(bad, sizeof(foreignPriv), 3u);
+            sigTLen = 0u;
+            SSF_ASSERT(SSFRSASignPKCS1(bad, sizeof(foreignPriv), SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigT, sizeof(sigT), &sigTLen) == true);
+            SSF_ASSERT(sigTLen == keyBytes);
+            SSF_ASSERT(memcmp(sigT, foreignSig, keyBytes) == 0);
+#if SSF_RSA_CONFIG_ENABLE_PSS == 1
+            SSF_ASSERT(SSFRSASignPSS(bad, sizeof(foreignPriv), SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigT, sizeof(sigT), &sigTLen) == true);
+            SSF_ASSERT(SSFRSAVerifyPSS(foreignPub, sizeof(foreignPub), SSF_RSA_HASH_SHA256,
+                       hashVal, sizeof(hashVal), sizeof(hashVal), sigT, sigTLen) == true);
+#endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
+
+            /* hashVal may lie inside the sig buffer (EM is built there before signing) */
+            memcpy(sigT, hashVal, sizeof(hashVal));
+            SSF_ASSERT(SSFRSASignPKCS1(foreignPriv, sizeof(foreignPriv), SSF_RSA_HASH_SHA256,
+                       sigT, sizeof(hashVal), sigT, sizeof(sigT), &sigTLen) == true);
+            SSF_ASSERT(sigTLen == keyBytes);
+            SSF_ASSERT(memcmp(sigT, foreignSig, keyBytes) == 0);
+#if SSF_RSA_CONFIG_ENABLE_PSS == 1
+            memcpy(&sigT[keyBytes - sizeof(hashVal)], hashVal, sizeof(hashVal));
+            SSF_ASSERT(SSFRSASignPSS(foreignPriv, sizeof(foreignPriv), SSF_RSA_HASH_SHA256,
+                       &sigT[keyBytes - sizeof(hashVal)], sizeof(hashVal), sigT, sizeof(sigT),
+                       &sigTLen) == true);
+            SSF_ASSERT(SSFRSAVerifyPSS(foreignPub, sizeof(foreignPub), SSF_RSA_HASH_SHA256,
+                       hashVal, sizeof(hashVal), sizeof(hashVal), sigT, sigTLen) == true);
+#endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
+
+            /* A d one byte wider than n is refused before sig is written */
+            wideD[0] = 0x02u; wideD[1] = 0x82u; wideD[2] = 0x01u; wideD[3] = 0x01u;
+            wideD[4] = 0x01u;
+            memset(&wideD[5], 0x55, sizeof(wideD) - 5u);
+            badLen = _SSFRSAUTReplaceInt(foreignPriv, sizeof(foreignPriv), 3u, wideD,
+                                         sizeof(wideD), bad, sizeof(bad));
+            memset(sigT, 0xA5, sizeof(sigT));
+            sigTLen = 0x5A5Au;
+            SSF_ASSERT(SSFRSASignPKCS1(bad, badLen, SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigT, sizeof(sigT), &sigTLen) == false);
+#if SSF_RSA_CONFIG_ENABLE_PSS == 1
+            SSF_ASSERT(SSFRSASignPSS(bad, badLen, SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigT, sizeof(sigT), &sigTLen) == false);
+#endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
+            SSF_ASSERT(sigTLen == 0x5A5Au);
+            for (i = 0; i < sizeof(sigT); i++) SSF_ASSERT(sigT[i] == 0xA5u);
+
+            /* Failures before EM is built leave sig alone: bad DER, sig buffer one byte short */
+            SSF_ASSERT(SSFRSASignPKCS1(shortDer, sizeof(shortDer), SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigT, sizeof(sigT), &sigTLen) == false);
+            SSF_ASSERT(SSFRSASignPKCS1(foreignPriv, sizeof(foreignPriv), SSF_RSA_HASH_SHA256,
+                       hashVal, sizeof(hashVal), sigT, keyBytes - 1u, &sigTLen) == false);
+#if SSF_RSA_CONFIG_ENABLE_PSS == 1
+            SSF_ASSERT(SSFRSASignPSS(shortDer, sizeof(shortDer), SSF_RSA_HASH_SHA256, hashVal,
+                       sizeof(hashVal), sigT, sizeof(sigT), &sigTLen) == false);
+            SSF_ASSERT(SSFRSASignPSS(foreignPriv, sizeof(foreignPriv), SSF_RSA_HASH_SHA256,
+                       hashVal, sizeof(hashVal), sigT, keyBytes - 1u, &sigTLen) == false);
+#endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
+            SSF_ASSERT(sigTLen == 0x5A5Au);
+            for (i = 0; i < sizeof(sigT); i++) SSF_ASSERT(sigT[i] == 0xA5u);
+
+            /* A fault in any CRT field (INTEGER 4..8: p, q, dp, dq, qInv) fails verify-after- */
+            /* sign; EM was built in sig by then, so sig[0 .. keyBytes) is wiped, no more       */
+            for (idx = 4u; idx <= 8u; idx++)
+            {
+                memcpy(bad, foreignPriv, sizeof(foreignPriv));
+                _SSFRSAUTBumpInt(bad, sizeof(foreignPriv), idx);
+                /* Is this p or q? */
+                if (idx <= 5u)
+                {
+                    /* Yes, bump again so it stays odd (an even prime is refused at decode) */
+                    _SSFRSAUTBumpInt(bad, sizeof(foreignPriv), idx);
+                }
+                memset(sigT, 0xA5, sizeof(sigT));
+                SSF_ASSERT(SSFRSASignPKCS1(bad, sizeof(foreignPriv), SSF_RSA_HASH_SHA256,
+                           hashVal, sizeof(hashVal), sigT, sizeof(sigT), &sigTLen) == false);
+                SSF_ASSERT(sigTLen == 0x5A5Au);
+                for (i = 0; i < keyBytes; i++) SSF_ASSERT(sigT[i] == 0u);
+                for (; i < sizeof(sigT); i++) SSF_ASSERT(sigT[i] == 0xA5u);
+#if SSF_RSA_CONFIG_ENABLE_PSS == 1
+                memset(sigT, 0xA5, sizeof(sigT));
+                SSF_ASSERT(SSFRSASignPSS(bad, sizeof(foreignPriv), SSF_RSA_HASH_SHA256,
+                           hashVal, sizeof(hashVal), sigT, sizeof(sigT), &sigTLen) == false);
+                SSF_ASSERT(sigTLen == 0x5A5Au);
+                for (i = 0; i < keyBytes; i++) SSF_ASSERT(sigT[i] == 0u);
+                for (; i < sizeof(sigT); i++) SSF_ASSERT(sigT[i] == 0xA5u);
+#endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
+            }
         }
 
 #if SSF_RSA_CONFIG_ENABLE_PSS == 1

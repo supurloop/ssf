@@ -65,6 +65,10 @@ void (*_SSFRSAStackScrubTestHook)(const void *buf, size_t len) = NULL;
 typedef char _ssf_rsa_sa_half_fits_modexp_half[
     ((SSF_RSA_MAX_HALF_LIMBS) <= (SSF_BN_HALF_MOD_LIMBS)) ? 1 : -1];
 
+/* Two half-width limb counts fit a modulus-width buffer (the CRT's h * q product) */
+typedef char _ssf_rsa_sa_two_halves_fit_n[
+    ((2u * (SSF_RSA_MAX_HALF_LIMBS)) <= (SSF_RSA_MAX_N_LIMBS)) ? 1 : -1];
+
 /* --------------------------------------------------------------------------------------------- */
 /* PKCS#1 v1.5 DigestInfo DER prefixes, without the hash bytes (RFC 8017 Section 9.2, Note 1).   */
 /* --------------------------------------------------------------------------------------------- */
@@ -156,16 +160,15 @@ static size_t _SSFRSANormalizeMag(uint8_t *intBuf, size_t magLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: read the next ASN.1 INTEGER under cursor and import it into bn at the requested w.  */
+/* Internal: read the next ASN.1 INTEGER under cursor; import it at limbs into bnOpt if given.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFRSADecIntToBN(const SSFASN1Cursor_t *cursor, SSFBN_t *bn, uint16_t limbs,
+static bool _SSFRSADecIntToBN(const SSFASN1Cursor_t *cursor, SSFBN_t *bnOpt, uint16_t limbs,
                               SSFASN1Cursor_t *next)
 {
     const uint8_t *buf;
     uint32_t bufLen;
 
     SSF_REQUIRE(cursor != NULL);
-    SSF_REQUIRE(bn != NULL);
     SSF_REQUIRE(next != NULL);
 
     /* Is the requested width out of range? */
@@ -178,7 +181,14 @@ static bool _SSFRSADecIntToBN(const SSFASN1Cursor_t *cursor, SSFBN_t *bn, uint16
     if (!SSFASN1DecGetUInt(cursor, &buf, &bufLen, next)) return false;
     /* Is there a leading zero byte left to strip? */
     while ((bufLen > 0u) && (*buf == 0u)) { buf++; bufLen--; }
-    return SSFBNFromBytes(bn, buf, bufLen, limbs);
+    /* Does the caller want the value? */
+    if (bnOpt == NULL)
+    {
+        /* No, only check that it fits the requested width */
+        return (bufLen <= ((uint32_t)limbs * (uint32_t)sizeof(SSFBNLimb_t)));
+    }
+    /* Yes, import it */
+    return SSFBNFromBytes(bnOpt, buf, bufLen, limbs);
 }
 
 /* Sign / verify helpers: unused when neither padding scheme is enabled */
@@ -492,7 +502,7 @@ static bool _SSFRSAPrivKeyEncode(const SSFBN_t *n, const SSFBN_t *e, const SSFBN
 /* Internal: DER-decode an RSA private key (PKCS#1 RSAPrivateKey) into n, d, p, q, dp, dq, qInv. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFRSAPrivKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *n, SSFBN_t *e,
-                                 SSFBN_t *d, SSFBN_t *p, SSFBN_t *q, SSFBN_t *dp, SSFBN_t *dq,
+                                 SSFBN_t *dOpt, SSFBN_t *p, SSFBN_t *q, SSFBN_t *dp, SSFBN_t *dq,
                                  SSFBN_t *qInv, uint16_t *nLimbs)
 {
     SSFASN1Cursor_t cursor;
@@ -509,7 +519,6 @@ static bool _SSFRSAPrivKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *n, 
     SSF_REQUIRE(der != NULL);
     SSF_REQUIRE(n != NULL);
     SSF_REQUIRE(e != NULL);
-    SSF_REQUIRE(d != NULL);
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(q != NULL);
     SSF_REQUIRE(dp != NULL);
@@ -547,9 +556,9 @@ static bool _SSFRSAPrivKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *n, 
     nl = (uint16_t)SSF_BN_BITS_TO_LIMBS(bufLen * 8u);
     if (!_SSFRSADecIntToBN(&next, n, nl, &next)) return false;
 
-    /* e, d are loaded at full key width. */
+    /* e, d are loaded at full key width; d is only width-checked when dOpt is NULL. */
     if (!_SSFRSADecIntToBN(&next, e, nl, &next)) return false;
-    if (!_SSFRSADecIntToBN(&next, d, nl, &next)) return false;
+    if (!_SSFRSADecIntToBN(&next, dOpt, nl, &next)) return false;
 
     /* p: peek to derive hl from the magnitude length. */
     peek = next;
@@ -623,6 +632,8 @@ void *_SSFRSASignBlindTestHookCtx = NULL;
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: form a blinded CRT exponent d' = d + rBlind * (prime - 1).                          */
 /* --------------------------------------------------------------------------------------------- */
+/* Not inlined so its product buffer stays off _SSFRSAPrivateOpCRT's frame (the stack peak) */
+SSF_NOINLINE
 static void _SSFRSABlindExp(SSFBN_t *out, const SSFBN_t *d, const SSFBN_t *rBlind,
                             const SSFBN_t *pm1, uint16_t hl)
 {
@@ -644,7 +655,7 @@ static void _SSFRSABlindExp(SSFBN_t *out, const SSFBN_t *d, const SSFBN_t *rBlin
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: RSA private-key operation using CRT, with message (base) and exponent blinding.     */
+/* Internal: blinded RSA-CRT private-key operation; true only if result^e mod n == c.            */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so LTO keeps its frame off the sign entry point's frame (the stack peak) */
 SSF_NOINLINE
@@ -653,26 +664,16 @@ static bool _SSFRSAPrivateOpCRT(const SSFBN_t *c, uint16_t nLimbs, const SSFBN_t
                                 const SSFBN_t *dp, const SSFBN_t *dq, const SSFBN_t *qInv,
                                 SSFBN_t *result)
 {
-    SSFBN_DEFINE(cp, SSF_RSA_MAX_HALF_LIMBS);
-    SSFBN_DEFINE(cq, SSF_RSA_MAX_HALF_LIMBS);
-    SSFBN_DEFINE(m1, SSF_RSA_MAX_HALF_LIMBS);
-    SSFBN_DEFINE(m2, SSF_RSA_MAX_HALF_LIMBS);
-    SSFBN_DEFINE(h, SSF_RSA_MAX_HALF_LIMBS);
-    SSFBN_DEFINE(m2Full, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(hFull, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(qFull, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(prod, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(mB, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(r, SSF_RSA_MAX_N_LIMBS);
+    /* Each buffer holds the values listed beside it, one after the other */
+    SSFBN_DEFINE(cp, SSF_RSA_MAX_HALF_LIMBS);       /* cB mod p; m1; m1 - m2; h */
+    SSFBN_DEFINE(cq, SSF_RSA_MAX_HALF_LIMBS);       /* cB mod q; m2 */
+    SSFBN_DEFINE(pm1, SSF_RSA_MAX_HALF_LIMBS);      /* p - 1; q - 1 */
+    SSFBN_DEFINE(prod, SSF_RSA_MAX_N_LIMBS);        /* r; h * q + m2 (the blinded result) */
     SSFBN_DEFINE(rInv, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(rE, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(cB, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(pm1, SSF_RSA_MAX_HALF_LIMBS);
-    SSFBN_DEFINE(qm1, SSF_RSA_MAX_HALF_LIMBS);
+    SSFBN_DEFINE(rE, SSF_RSA_MAX_N_LIMBS);          /* r^e; m2 zero-extended; result^e */
     SSFBN_DEFINE(eb1, 2u);
     SSFBN_DEFINE(eb2, 2u);
-    SSFBN_DEFINE(dpb, SSF_RSA_MAX_HALF_LIMBS + 2u);
-    SSFBN_DEFINE(dqb, SSF_RSA_MAX_HALF_LIMBS + 2u);
+    SSFBN_DEFINE(dpb, SSF_RSA_MAX_HALF_LIMBS + 2u); /* blinded dp; blinded dq */
     SSFPRNGContext_t prng;
     uint8_t entropy[SSF_PRNG_ENTROPY_SIZE];
     uint16_t hl;
@@ -689,6 +690,7 @@ static bool _SSFRSAPrivateOpCRT(const SSFBN_t *c, uint16_t nLimbs, const SSFBN_t
     SSF_REQUIRE(dq != NULL);
     SSF_REQUIRE(qInv != NULL);
     SSF_REQUIRE(result != NULL);
+    SSF_REQUIRE(result != c);
     SSF_REQUIRE(n->len == nLimbs);
 
     hl = p->len;
@@ -702,84 +704,76 @@ static bool _SSFRSAPrivateOpCRT(const SSFBN_t *c, uint16_t nLimbs, const SSFBN_t
     /* by the constant-time safegcd, so no step of signing depends on r's value in time   */
     for (attempts = 0u; attempts < 16u; attempts++)
     {
-        if (!SSFBNRandomBelow(&r, n, &prng)) continue;
-        if (SSFBNIsZero(&r)) continue;
+        if (!SSFBNRandomBelow(&prod, n, &prng)) continue;
+        if (SSFBNIsZero(&prod)) continue;
         /* Is r coprime to n (the inverse exists)? */
-        if (SSFBNModInvCT(&rInv, &r, n)) break;
+        if (SSFBNModInvCT(&rInv, &prod, n)) break;
     }
     if (attempts >= 16u) goto cleanup;
 
-    /* cB = c * r^e mod n (blinded input; e is the public exponent). */
-    SSFBNModExpPub(&rE, &r, e, n);
-    SSFBNModMulCTOdd(&cB, c, &rE, n);
+    /* cB = c * r^e mod n (blinded input; e is the public exponent), held in result. */
+    SSFBNModExpPub(&rE, &prod, e, n);
+    SSFBNModMulCTOdd(result, c, &rE, n);
 
     /* cp = cB mod p, cq = cB mod q */
-    SSFBNMod(&cp, &cB, p);
-    SSFBNMod(&cq, &cB, q);
+    SSFBNMod(&cp, result, p);
+    SSFBNMod(&cq, result, q);
 
-    /* Exponent blinding: dpb = dp + eb1*(p-1), dqb = dq + eb2*(q-1) with 64-bit eb1, eb2. */
-    (void)SSFBNSubUint32(&pm1, p, 1u);
-    (void)SSFBNSubUint32(&qm1, q, 1u);
+    /* Exponent blinds: 64-bit eb1, eb2, each forced into [2^63, 2^64) (full width, non-zero) */
     SSFBNRandom(&eb1, 2u, &prng);
     SSFBNRandom(&eb2, 2u, &prng);
-    /* Force each 64-bit blind into [2^63, 2^64) so it is full width and non-zero */
     eb1.limbs[1] |= 0x80000000u;
     eb2.limbs[1] |= 0x80000000u;
-    _SSFRSABlindExp(&dpb, dp, &eb1, &pm1, hl);
-    _SSFRSABlindExp(&dqb, dq, &eb2, &qm1, hl);
-
-    /* m1 = cp^dpb mod p, m2 = cq^dqb mod q (== cB^dp mod p, cB^dq mod q by Fermat). */
-    SSFBNModExpHalf(&m1, &cp, &dpb, p);
-    SSFBNModExpHalf(&m2, &cq, &dqb, q);
-
-    /* h = qInv * (m1 - m2) mod p, constant-time on the secret CRT intermediates. */
-    SSFBNModSub(&h, &m1, &m2, p);
-    SSFBNModMulCTOdd(&h, qInv, &h, p);
-
-    /* Recombine: mB = (h * q) + m2 in full n-width (still the blinded value c^d * r mod n). */
-    SSFBNSetZero(&m2Full, nLimbs);
-    memcpy(m2Full.limbs, m2.limbs, (size_t)hl * sizeof(SSFBNLimb_t));
-    SSFBNSetZero(&hFull, nLimbs);
-    memcpy(hFull.limbs, h.limbs, (size_t)hl * sizeof(SSFBNLimb_t));
-    SSFBNSetZero(&qFull, nLimbs);
-    memcpy(qFull.limbs, q->limbs, (size_t)hl * sizeof(SSFBNLimb_t));
-    SSFBNMul(&prod, &hFull, &qFull);
-    SSFBNSetZero(&mB, nLimbs);
-    memcpy(mB.limbs, prod.limbs, (size_t)nLimbs * sizeof(SSFBNLimb_t));
-    SSFBNAdd(&mB, &mB, &m2Full);
-
-    /* Unblind: result = mB * r^-1 mod n = c^d mod n. */
-    SSFBNModMulCTOdd(result, &mB, &rInv, n);
 
 #if SSF_CONFIG_RSA_UNIT_TEST == 1
     if (_SSFRSASignBlindTestHook != NULL)
     {
-        _SSFRSASignBlindTestHook(_SSFRSASignBlindTestHookCtx, &r, &rInv, &eb1, &eb2, c, &cB, n);
+        _SSFRSASignBlindTestHook(_SSFRSASignBlindTestHookCtx, &prod, &rInv, &eb1, &eb2, c,
+                                 result, n);
     }
 #endif
+
+    /* m1 = cp^(dp + eb1 * (p - 1)) mod p (== cB^dp mod p by Fermat), in place in cp. */
+    (void)SSFBNSubUint32(&pm1, p, 1u);
+    _SSFRSABlindExp(&dpb, dp, &eb1, &pm1, hl);
+    SSFBNModExpHalf(&cp, &cp, &dpb, p);
+
+    /* m2 = cq^(dq + eb2 * (q - 1)) mod q, in place in cq; pm1 and dpb are reused for q. */
+    (void)SSFBNSubUint32(&pm1, q, 1u);
+    _SSFRSABlindExp(&dpb, dq, &eb2, &pm1, hl);
+    SSFBNModExpHalf(&cq, &cq, &dpb, q);
+
+    /* h = qInv * (m1 - m2) mod p in cp, constant-time on the secret CRT intermediates. */
+    SSFBNModSub(&cp, &cp, &cq, p);
+    SSFBNModMulCTOdd(&cp, qInv, &cp, p);
+
+    /* Recombine: mB = (h * q) + m2 over 2 * hl limbs (still the blinded value c^d * r mod n). */
+    SSFBNMul(&prod, &cp, q);
+    SSFBNSetZero(&rE, prod.len);
+    memcpy(rE.limbs, cq.limbs, (size_t)hl * sizeof(SSFBNLimb_t));
+    (void)SSFBNAdd(&prod, &prod, &rE);
+
+    /* mB < n, so the extra limb an odd nLimbs gives the product (2 * hl = nLimbs + 1) is zero */
+    prod.len = nLimbs;
+
+    /* Unblind: result = mB * r^-1 mod n = c^d mod n. */
+    SSFBNModMulCTOdd(result, &prod, &rInv, n);
+
+    /* Verify-after-sign defends against the Boneh-DeMillo-Lipton CRT fault attack. */
+    SSFBNModExpPub(&rE, result, e, n);
+    if (SSFBNCmp(&rE, c) != 0) goto cleanup;
     ok = true;
 
 cleanup:
     SSFBNZeroize(&cp);
     SSFBNZeroize(&cq);
-    SSFBNZeroize(&m1);
-    SSFBNZeroize(&m2);
-    SSFBNZeroize(&h);
-    SSFBNZeroize(&m2Full);
-    SSFBNZeroize(&hFull);
-    SSFBNZeroize(&qFull);
+    SSFBNZeroize(&pm1);
     SSFBNZeroize(&prod);
-    SSFBNZeroize(&mB);
-    SSFBNZeroize(&r);
     SSFBNZeroize(&rInv);
     SSFBNZeroize(&rE);
-    SSFBNZeroize(&cB);
-    SSFBNZeroize(&pm1);
-    SSFBNZeroize(&qm1);
     SSFBNZeroize(&eb1);
     SSFBNZeroize(&eb2);
     SSFBNZeroize(&dpb);
-    SSFBNZeroize(&dqb);
     if (prngInited) SSFPRNGDeInitContext(&prng);
     _SSFRSASecureWipe(entropy, sizeof(entropy));
     return ok;
@@ -1373,7 +1367,6 @@ bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash
 {
     SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS);
     SSFBN_DEFINE(e, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(d, SSF_RSA_MAX_N_LIMBS);
     SSFBN_DEFINE(p, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(q, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(dp, SSF_RSA_MAX_HALF_LIMBS);
@@ -1381,12 +1374,12 @@ bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash
     SSFBN_DEFINE(qInv, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(m, SSF_RSA_MAX_N_LIMBS);
     SSFBN_DEFINE(s, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(mCheck, SSF_RSA_MAX_N_LIMBS);
     uint16_t nLimbs;
-    size_t keyBytes;
+    size_t keyBytes = 0u;
     size_t hLen;
     const uint8_t *diPrefix;
-    uint8_t em[SSF_RSA_MAX_KEY_BYTES];
+    uint8_t *em = sig; /* EM is built in sig, then replaced by the signature */
+    bool emBuilt = false;
     size_t tLen;
     size_t psLen;
     bool ok = false;
@@ -1401,7 +1394,8 @@ bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash
     hLen = _SSFRSAGetHashSize(hash);
     SSF_REQUIRE(hashLen == hLen);
 
-    if (!_SSFRSAPrivKeyDecode(privKeyDer, privKeyDerLen, &n, &e, &d,
+    /* d is not imported: the CRT private operation does not use it. */
+    if (!_SSFRSAPrivKeyDecode(privKeyDer, privKeyDerLen, &n, &e, NULL,
                               &p, &q, &dp, &dq, &qInv, &nLimbs)) goto cleanup;
 
     keyBytes = (SSFBNBitLen(&n) + 7u) / 8u;
@@ -1419,21 +1413,20 @@ bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash
     if (keyBytes < (tLen + 11u)) goto cleanup;
     psLen = (keyBytes - tLen) - 3u;
 
+    /* The hash goes in first, by memmove, so hashVal may lie inside the sig buffer. */
+    emBuilt = true;
+    memmove(&em[(3u + psLen) + SSF_RSA_DIGEST_INFO_PREFIX_LEN], hashVal, hLen);
+
     /* EM = 0x00 || 0x01 || PS(0xFF...) || 0x00 || T. */
     em[0] = 0x00u;
     em[1] = 0x01u;
     memset(&em[2], 0xFF, psLen);
     em[2u + psLen] = 0x00u;
     memcpy(&em[3u + psLen], diPrefix, SSF_RSA_DIGEST_INFO_PREFIX_LEN);
-    memcpy(&em[(3u + psLen) + SSF_RSA_DIGEST_INFO_PREFIX_LEN], hashVal, hLen);
 
-    /* Convert EM to integer and perform private-key operation. */
+    /* Convert EM to integer and perform private-key operation (it verifies its own result). */
     SSFBNFromBytes(&m, em, keyBytes, nLimbs);
     if (!_SSFRSAPrivateOpCRT(&m, nLimbs, &n, &e, &p, &q, &dp, &dq, &qInv, &s)) goto cleanup;
-
-    /* Verify-after-sign defends against the Boneh-DeMillo-Lipton CRT fault attack. */
-    if (!_SSFRSAPublicOp(&s, &e, &n, &mCheck)) goto cleanup;
-    if (SSFBNCmp(&mCheck, &m) != 0) goto cleanup;
 
     if (!SSFBNToBytes(&s, sig, keyBytes)) goto cleanup;
     *sigLen = keyBytes;
@@ -1441,7 +1434,6 @@ bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash
 
 cleanup:
     /* Wipe every BN local that touched the private key; scrub deeper-stack from CRT primitive. */
-    SSFBNZeroize(&d);
     SSFBNZeroize(&p);
     SSFBNZeroize(&q);
     SSFBNZeroize(&dp);
@@ -1449,8 +1441,12 @@ cleanup:
     SSFBNZeroize(&qInv);
     SSFBNZeroize(&m);
     SSFBNZeroize(&s);
-    SSFBNZeroize(&mCheck);
-    _SSFRSASecureWipe(em, sizeof(em));
+    /* Did the call fail after EM was built in sig? */
+    if ((!ok) && emBuilt)
+    {
+        /* Yes, wipe it from sig */
+        _SSFRSASecureWipe(sig, keyBytes);
+    }
     _SSFRSAStackScrub();
     return ok;
 }
@@ -1521,11 +1517,11 @@ bool SSFRSAVerifyPKCS1(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash
 #endif /* SSF_RSA_CONFIG_ENABLE_PKCS1_V15 */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: MGF1 mask generation function (RFC 8017 Appendix B.2.1).                            */
+/* Internal: XORs the MGF1 mask (RFC 8017 Appendix B.2.1) of seed into buf[0 .. bufLen).         */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_RSA_CONFIG_ENABLE_PSS == 1
-static void _SSFRSAMGF1(SSFRSAHash_t hash, const uint8_t *seed, size_t seedLen, uint8_t *mask,
-                        size_t maskLen)
+static void _SSFRSAMGF1Xor(SSFRSAHash_t hash, const uint8_t *seed, size_t seedLen, uint8_t *buf,
+                           size_t bufLen)
 {
     uint32_t counter = 0;
     size_t generated = 0;
@@ -1533,15 +1529,16 @@ static void _SSFRSAMGF1(SSFRSAHash_t hash, const uint8_t *seed, size_t seedLen, 
 
     SSF_REQUIRE((hash > SSF_RSA_HASH_MIN) && (hash < SSF_RSA_HASH_MAX));
     SSF_REQUIRE(seed != NULL);
-    SSF_REQUIRE(mask != NULL);
+    SSF_REQUIRE(buf != NULL);
 
     hLen = _SSFRSAGetHashSize(hash);
 
-    while (generated < maskLen)
+    while (generated < bufLen)
     {
         uint8_t hashOut[64];
         uint8_t cBuf[4];
         size_t toCopy;
+        size_t k;
 
         cBuf[0] = (uint8_t)((counter >> 24) & 0xFFu);
         cBuf[1] = (uint8_t)((counter >> 16) & 0xFFu);
@@ -1551,9 +1548,9 @@ static void _SSFRSAMGF1(SSFRSAHash_t hash, const uint8_t *seed, size_t seedLen, 
         /* Hash(seed || counter) */
         _SSFRSAHashBeginUpdateEnd(hash, seed, seedLen, cBuf, 4, hashOut, sizeof(hashOut));
 
-        toCopy = maskLen - generated;
+        toCopy = bufLen - generated;
         if (toCopy > hLen) toCopy = hLen;
-        memcpy(&mask[generated], hashOut, toCopy);
+        for (k = 0; k < toCopy; k++) buf[generated + k] ^= hashOut[k];
         generated += toCopy;
         counter++;
     }
@@ -1568,7 +1565,6 @@ bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t
 {
     SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS);
     SSFBN_DEFINE(e, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(d, SSF_RSA_MAX_N_LIMBS);
     SSFBN_DEFINE(p, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(q, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(dp, SSF_RSA_MAX_HALF_LIMBS);
@@ -1576,9 +1572,8 @@ bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t
     SSFBN_DEFINE(qInv, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(m, SSF_RSA_MAX_N_LIMBS);
     SSFBN_DEFINE(s, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(mCheck, SSF_RSA_MAX_N_LIMBS);
     uint16_t nLimbs;
-    size_t keyBytes;
+    size_t keyBytes = 0u;
     size_t emBits;
     size_t emLen;
     size_t hLen;
@@ -1587,9 +1582,8 @@ bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t
     uint8_t salt[64];
     uint8_t mPrime[8 + 64 + 64];
     uint8_t H[64];
-    uint8_t em[SSF_RSA_MAX_KEY_BYTES];
-    uint8_t dbMask[SSF_RSA_MAX_KEY_BYTES];
-    size_t i;
+    uint8_t *em = sig; /* EM is built in sig, then replaced by the signature */
+    bool emBuilt = false;
     bool ok = false;
 
     SSF_REQUIRE(privKeyDer != NULL);
@@ -1605,7 +1599,8 @@ bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t
     /* The salt is as long as the hash */
     sLen = hLen;
 
-    if (!_SSFRSAPrivKeyDecode(privKeyDer, privKeyDerLen, &n, &e, &d,
+    /* d is not imported: the CRT private operation does not use it. */
+    if (!_SSFRSAPrivKeyDecode(privKeyDer, privKeyDerLen, &n, &e, NULL,
                               &p, &q, &dp, &dq, &qInv, &nLimbs)) goto cleanup;
 
     emBits = SSFBNBitLen(&n) - 1u;
@@ -1629,15 +1624,13 @@ bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t
     _SSFRSAHashBeginUpdateEnd(hash, mPrime, (8u + hLen) + sLen, NULL, 0, H, sizeof(H));
 
     /* DB = PS || 0x01 || salt, where PS = emLen - hLen - sLen - 2 zero bytes */
+    emBuilt = true;
     memset(em, 0, dbLen);
     em[(dbLen - sLen) - 1u] = 0x01u;
     memcpy(&em[dbLen - sLen], salt, sLen);
 
-    /* dbMask = MGF1(H, dbLen) */
-    _SSFRSAMGF1(hash, H, hLen, dbMask, dbLen);
-
-    /* maskedDB = DB XOR dbMask */
-    for (i = 0; i < dbLen; i++) em[i] ^= dbMask[i];
+    /* maskedDB = DB XOR MGF1(H, dbLen), in place */
+    _SSFRSAMGF1Xor(hash, H, hLen, em, dbLen);
 
     /* Clear top bits: set the leftmost 8*emLen - emBits bits of maskedDB to zero */
     {
@@ -1657,20 +1650,15 @@ bool SSFRSASignPSS(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t
         memset(em, 0, keyBytes - emLen);
     }
 
-    /* Convert EM to integer and perform private-key operation */
+    /* Convert EM to integer and perform private-key operation (it verifies its own result). */
     SSFBNFromBytes(&m, em, keyBytes, nLimbs);
     if (!_SSFRSAPrivateOpCRT(&m, nLimbs, &n, &e, &p, &q, &dp, &dq, &qInv, &s)) goto cleanup;
-
-    /* Verify-after-sign: m' = s^e mod n must equal m. See SSFRSASignPKCS1 for rationale. */
-    if (!_SSFRSAPublicOp(&s, &e, &n, &mCheck)) goto cleanup;
-    if (SSFBNCmp(&mCheck, &m) != 0) goto cleanup;
 
     if (!SSFBNToBytes(&s, sig, keyBytes)) goto cleanup;
     *sigLen = keyBytes;
     ok = true;
 
 cleanup:
-    SSFBNZeroize(&d);
     SSFBNZeroize(&p);
     SSFBNZeroize(&q);
     SSFBNZeroize(&dp);
@@ -1678,13 +1666,16 @@ cleanup:
     SSFBNZeroize(&qInv);
     SSFBNZeroize(&m);
     SSFBNZeroize(&s);
-    SSFBNZeroize(&mCheck);
-    /* Wipe salt, mPrime (hash+salt), em, dbMask. */
+    /* Wipe salt, mPrime (hash+salt), H. */
     _SSFRSASecureWipe(salt, sizeof(salt));
     _SSFRSASecureWipe(mPrime, sizeof(mPrime));
     _SSFRSASecureWipe(H, sizeof(H));
-    _SSFRSASecureWipe(em, sizeof(em));
-    _SSFRSASecureWipe(dbMask, sizeof(dbMask));
+    /* Did the call fail after EM was built in sig? */
+    if ((!ok) && emBuilt)
+    {
+        /* Yes, wipe it from sig */
+        _SSFRSASecureWipe(sig, keyBytes);
+    }
     _SSFRSAStackScrub();
     return ok;
 }
@@ -1763,7 +1754,8 @@ bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t
 
     /* Extract H, derive the MGF1 mask, unmask DB -- all unconditional. */
     memcpy(H, &em[dbLen], hLen);
-    _SSFRSAMGF1(hash, H, hLen, dbMask, dbLen);
+    memset(dbMask, 0, dbLen);
+    _SSFRSAMGF1Xor(hash, H, hLen, dbMask, dbLen);
     for (i = 0; i < dbLen; i++) em[i] ^= dbMask[i];
     em[0] &= topMask;
 

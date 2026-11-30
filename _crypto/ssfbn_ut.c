@@ -5449,6 +5449,11 @@ void SSFBNUnitTest(void)
                 SSFBNModExp(&rRef, &a, &e, &m);
                 SSFBNModExpHalf(&rHalf, &a, &e, &m);
                 SSF_ASSERT((rHalf.len == rRef.len) && (SSFBNCmp(&rHalf, &rRef) == 0));
+
+                /* In place (r == a), as the RSA CRT calls it: a is read before r is written */
+                SSFBNCopy(&rHalf, &a);
+                SSFBNModExpHalf(&rHalf, &rHalf, &e, &m);
+                SSF_ASSERT((rHalf.len == rRef.len) && (SSFBNCmp(&rHalf, &rRef) == 0));
             }
         }
 

@@ -200,27 +200,30 @@ comparable security.
   than the private op).
 - **All sign / keygen entry points zeroize secrets and scrub the deeper stack region on
   every return path.** Failure paths get the same wipe as success paths; the CRT helper
-  zeroes its CRT intermediates (`cp`, `cq`, `m1`, `m2`, `h`, expanded full-width copies
-  and the `h*q` product) before returning. A `noinline` stack-scrub helper at the end of
+  zeroes its CRT intermediates (the buffers that hold `cp`, `cq`, `m1`, `m2` and `h` in
+  turn, the blinds, the blinded exponent and the `h*q` product) before returning. A `noinline` stack-scrub helper at the end of
   each entry point then zeroes the freed frames the underlying `ssfbn` calls left below it:
   their buffers are wiped by `ssfbn` itself, but register spills and saved registers (limbs
   of `p`, `q` and the CRT intermediates) are not. The scrub is sized to the depth those
   calls reach ([`SSF_RSA_SIGN_STACK_SCRUB_BYTES`](#ssf-rsa-stack-scrub-bytes) for signing,
   [`SSF_RSA_KEYGEN_STACK_SCRUB_BYTES`](#ssf-rsa-stack-scrub-bytes) for keygen), measured
   with Cortex-M4 GCC `-Os`, so it covers them without raising the peak stack.
-  Other compilers and flags can go slightly deeper (M4 `-O2`: 64–80 B, Cortex-M0+ `-Os`:
-  96–112 B); set [`SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`](#configuration) to `128u` there to
-  cover that too, at the cost of as much more peak stack.
+  Other compilers and flags can go deeper (signing, GCC: M4 `-O2` none, M4 `-Os -flto` 88 B,
+  Cortex-M0+ `-Os` 136 B, Cortex-M0+ `-O2` 208 B); set
+  [`SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`](#configuration) to at least that there to cover it
+  too, at the cost of as much more peak stack.
   The helpers these entry points call out of line (`_SSFRSAPrivateOpCRT`, the
-  `SSFRSAFips*` checks, `SSFBNDivMod`, `SSFBNModInv`) are `noinline`, so link-time
-  optimization (`-flto`) cannot merge their frames into the entry point's frame: an LTO
-  build's peak stack stays at or below the non-LTO peak instead of growing by ~9–11 KB.
-  Each scrub size is a linear model in `L` (`SSF_BN_MAX_MOD_LIMBS`, the modulus width in
-  limbs) and `T` (`2^SSF_BN_MODEXP_WIN_K`, the window entries): the window table (half-width
-  for the CRT exponentiations, full width for keygen's Miller-Rabin), `T` `SSFBN_t` headers,
-  and the other frames on the deepest secret-bearing chain. It is exact for `k = 2` to `7` at
-  each cap; signing floors `T` at 4, so it over-scrubs by 8–48 B at `k = 1` and `8`. The
-  model must be re-measured if a frame on that chain changes.
+  `SSFRSAFips*` checks, `SSFBNDivMod`, `SSFBNModInv`, `SSFBNModInvCT`) are `noinline`, so
+  link-time optimization (`-flto`) cannot merge their frames into the frame above them: an
+  LTO build's peak stack stays within about 0.1 KB of the non-LTO peak instead of growing by
+  several KB.
+  The scrub sizes are linear models in `L` (`SSF_BN_MAX_MOD_LIMBS`, the modulus width in
+  limbs) and `T` (`2^SSF_BN_MODEXP_WIN_K`, the window entries). Signing takes the larger of
+  two: the CRT exponentiation chain (the half-width window table, `T` `SSFBN_t` headers and
+  the frames around them) and the blinding-inverse chain (`SSFBNModInvCT`, no table), which
+  is the deeper one up to `k = 4`. It equals the call-graph depth for `k = 1` to `8` at each
+  cap. Keygen's model has the full-width window table of Miller-Rabin and is exact for
+  `k = 2` to `7`. A model must be re-measured if a frame on its chain changes.
 - **Keys are not parsed lazily on every call.** Each sign / verify / key-validate entry
   point re-parses the DER blob on entry. If you're signing many messages under the same
   key, this is a few hundred microseconds per call that could in principle be
@@ -245,7 +248,7 @@ need — each compiles its entry points out of the build, reclaiming flash.
 | `SSF_RSA_CONFIG_ENABLE_KEYGEN` | `1` | Enable `SSFRSAKeyGen`. Disabling removes ~3 KB of code (Miller-Rabin, prime generation, CRT parameter setup) and drops peak stack significantly — sign/verify are much lighter than keygen. |
 | `SSF_RSA_CONFIG_ENABLE_PKCS1_V15` | `1` | Enable `SSFRSASignPKCS1` / `SSFRSAVerifyPKCS1`. |
 | `SSF_RSA_CONFIG_ENABLE_PSS` | `1` | Enable `SSFRSASignPSS` / `SSFRSAVerifyPSS`. |
-| `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN` | `0` | Bytes added to the end-of-call stack scrub of the sign and keygen entry points (see [Notes](#notes)). The scrub sizes are measured for Cortex-M4 GCC `-Os`; set `128u` for other compilers or flags (M4 `-O2`, Cortex-M0+) to scrub their slightly deeper frames too. Each byte also adds a byte of peak stack. Can be set with `-D`. |
+| `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN` | `0` | Bytes added to the end-of-call stack scrub of the sign and keygen entry points (see [Notes](#notes)). The scrub sizes are measured for Cortex-M4 GCC `-Os`; other compilers or flags can have deeper frames (signing: 88 B with `-flto`, 136–208 B on Cortex-M0+), so set at least that there to scrub them too. Each byte also adds a byte of peak stack. Can be set with `-D`. |
 | `SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS` | `5` | Number of Miller-Rabin witnesses per prime candidate in keygen. Five rounds gives a false-positive probability ≤ 2⁻¹⁰⁰ for random inputs and meets the FIPS 186-4 Table C.3 minimum for every supported size (the required count falls as the primes grow, so RSA-2048's 1024-bit primes are the most demanding). Higher values slow keygen proportionally with marginal security gain. |
 
 Disabling unused sizes shrinks the public-key validator's accept set and lets the test
@@ -274,7 +277,7 @@ the hash of every signature scheme) and `SSFRSAUnitTest` (main.c references it u
 | <a id="ssf-rsa-max-sig-size"></a>`SSF_RSA_MAX_SIG_SIZE` | Constant | Same as `SSF_RSA_MAX_KEY_BYTES`. RSA signatures are always exactly `keyBytes` long. |
 | <a id="ssf-rsa-max-pub-key-der-size"></a>`SSF_RSA_MAX_PUB_KEY_DER_SIZE` | Constant | `SSF_RSA_MAX_KEY_BYTES + 40` — maximum DER size of a PKCS#1 `RSAPublicKey`. |
 | <a id="ssf-rsa-max-priv-key-der-size"></a>`SSF_RSA_MAX_PRIV_KEY_DER_SIZE` | Constant | `5 × SSF_RSA_MAX_KEY_BYTES + 200` — maximum DER size of a PKCS#1 `RSAPrivateKey` (holds `n, e, d, p, q, dp, dq, qInv`). |
-| <a id="ssf-rsa-stack-scrub-bytes"></a>`SSF_RSA_SIGN_STACK_SCRUB_BYTES`, `SSF_RSA_KEYGEN_STACK_SCRUB_BYTES` | Constant | Bytes of stack zeroed below the sign / keygen entry points' frames on return: the depth their `ssfbn` calls reach (Cortex-M4 GCC `-Os`), from `SSF_BN_MAX_MOD_LIMBS` and the window size `SSF_BN_MODEXP_WIN_K`, plus `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`. 14,792 / 14,352 at the RSA-4096 cap with the default window (11,272 / 10,896 at 3072, 7,752 / 7,440 at 2048). |
+| <a id="ssf-rsa-stack-scrub-bytes"></a>`SSF_RSA_SIGN_STACK_SCRUB_BYTES`, `SSF_RSA_KEYGEN_STACK_SCRUB_BYTES` | Constant | Bytes of stack zeroed below the sign / keygen entry points' frames on return: the depth their `ssfbn` calls reach (Cortex-M4 GCC `-Os`), from `SSF_BN_MAX_MOD_LIMBS` and the window size `SSF_BN_MODEXP_WIN_K`, plus `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`. 9,416 / 14,352 at the RSA-4096 cap with the default window (7,200 / 10,896 at 3072, 4,984 / 7,440 at 2048). |
 | <a id="ssfrsahash-t"></a>`SSFRSAHash_t` | Enum | Hash selector: `SSF_RSA_HASH_SHA256`, `SSF_RSA_HASH_SHA384`, `SSF_RSA_HASH_SHA512` (plus `MIN` / `MAX` sentinels). |
 
 <a id="functions"></a>
@@ -466,6 +469,14 @@ matching hash algorithm; the module wraps it in a `DigestInfo` ASN.1 structure a
 the `0x00 || 0x01 || 0xFF...FF || 0x00 || DigestInfo` padding before the RSA private
 operation.
 
+The encoded message is built in `sig` before it is signed, so `sig` is working storage for
+the call. A call that returns `false` either leaves `sig` unwritten (a failure found before
+the encoded message is built, such as a key that does not decode or a `sigSize` smaller than
+the key size) or zeroes `sig[0 .. keyBytes)` (any later failure, such as the
+verify-after-sign check). `*sigLen` is written only on success. `hashVal` may lie inside the
+`sig` buffer. The key's `d` field must be a well-formed INTEGER no wider than `n`, but its
+value is not used: signing uses the CRT fields.
+
 <a id="ssfrsaverifypkcs1"></a>
 ```c
 bool SSFRSAVerifyPKCS1(const uint8_t *pubKeyDer, size_t pubKeyDerLen,
@@ -525,6 +536,8 @@ platform entropy source (where `sLen == hashLen`), forms `mHash || salt`, hashes
 `H`, applies MGF1 masking with `H`, and wraps the whole thing with the standard PSS
 trailer before the RSA private operation. Returns `false` if entropy is unavailable.
 Non-deterministic: repeat calls produce different signatures that all verify.
+The `sig` buffer, `*sigLen`, an overlapping `hashVal` and the key's `d` field are treated as
+in [`SSFRSASignPKCS1`](#ssfrsasignpkcs1).
 
 <a id="ssfrsaverifypss"></a>
 ```c

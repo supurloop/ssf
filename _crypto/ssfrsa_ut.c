@@ -1268,6 +1268,51 @@ static void _StackScrubReset(void)
     _stackScrubSizes = 0u;
     _stackScrubDirty = 0u;
 }
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if lowercase hex text decodes into out, length to outLen, else false.            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFRSAUTHexToBytes(const char *hex, uint8_t *out, size_t outSize, size_t *outLen)
+{
+    size_t n = 0;
+    uint8_t nib[2];
+    uint8_t j;
+
+    SSF_REQUIRE(hex != NULL);
+    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(outLen != NULL);
+
+    while (hex[0] != '\0')
+    {
+        for (j = 0; j < 2u; j++)
+        {
+            char c = hex[j];
+
+            if ((c >= '0') && (c <= '9')) nib[j] = (uint8_t)(c - '0');
+            else if ((c >= 'a') && (c <= 'f')) nib[j] = (uint8_t)((c - 'a') + 10);
+            else return false;
+        }
+        if (n >= outSize) return false;
+        out[n] = (uint8_t)((nib[0] << 4) | nib[1]);
+        n++;
+        hex += 2;
+    }
+    *outLen = n;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if this build enables RSA keys of keyBits bits, else false.                      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFRSAUTWpKeyBitsEnabled(uint16_t keyBits)
+{
+    switch (keyBits)
+    {
+    case 2048u: return (SSF_RSA_CONFIG_ENABLE_2048 == 1);
+    case 3072u: return (SSF_RSA_CONFIG_ENABLE_3072 == 1);
+    case 4096u: return (SSF_RSA_CONFIG_ENABLE_4096 == 1);
+    default: return false;
+    }
+}
 #endif /* SSF_RSA_ANY_ENABLED == 1 */
 
 void SSFRSAUnitTest(void)
@@ -3401,6 +3446,103 @@ void SSFRSAUnitTest(void)
         SSF_ASSERT(_SSFBNModInvCTBatches == (197u * signs));
     }
 #endif /* SSF_CONFIG_BN_UNIT_TEST && SSF_RSA_CONFIG_ENABLE_2048 && KEYGEN */
+
+    /* === Wycheproof RSA PKCS#1 v1.5 and PSS verify vectors (counts mismatches, no abort) === */
+    {
+        #include "wycheproof_rsa.h"
+        static uint8_t wpKey[SSF_RSA_MAX_PUB_KEY_DER_SIZE];
+        static uint8_t wpMsg[64];
+        static uint8_t wpSig[SSF_RSA_MAX_KEY_BYTES + 8u];
+        static const uint8_t hashLens[] = { 32u, 48u, 64u };
+        uint8_t hashVal[64];
+        size_t keyLen;
+        size_t msgLen;
+        size_t sigLen;
+        uint16_t i;
+        uint16_t ran = 0;
+        uint16_t verified = 0;
+        uint16_t mismatches = 0;
+
+        SSF_UT_PRINTF("--- Wycheproof RSA verify (%u tests) ---\n",
+                      (unsigned)SSF_WYCHEPROOF_RSA_NTESTS);
+
+        /* Key validation takes every key except the small-exponent ones (verify takes those too) */
+        for (i = 0; i < (uint16_t)SSF_WYCHEPROOF_RSA_NKEYS; i++)
+        {
+            const _SSFWycheproofRsaKey_t *k = &_wp_rsa_keys[i];
+
+            /* Is this key size enabled in this build? */
+            if (!_SSFRSAUTWpKeyBitsEnabled(k->keyBits)) continue;
+            SSF_ASSERT(_SSFRSAUTHexToBytes(k->pubKeyDerHex, wpKey, sizeof(wpKey), &keyLen));
+            SSF_ASSERT(SSFRSAPubKeyIsValid(wpKey, keyLen) == (k->refused == false));
+        }
+
+        for (i = 0; i < (uint16_t)SSF_WYCHEPROOF_RSA_NTESTS; i++)
+        {
+            const _SSFWycheproofRsaTest_t *t = &_wp_rsa_tests[i];
+            const _SSFWycheproofRsaKey_t *k = &_wp_rsa_keys[t->key];
+            SSFRSAHash_t hash = (SSFRSAHash_t)((int)SSF_RSA_HASH_SHA256 + (int)t->hash);
+            size_t hLen = hashLens[t->hash];
+            bool got = false;
+
+            /* Can this build run the vector? */
+            if (!_SSFRSAUTWpKeyBitsEnabled(k->keyBits)) continue;
+#if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 0
+            if (t->pss == 0u) continue;
+#endif
+#if SSF_RSA_CONFIG_ENABLE_PSS == 0
+            if (t->pss != 0u) continue;
+#endif
+            SSF_ASSERT(_SSFRSAUTHexToBytes(k->pubKeyDerHex, wpKey, sizeof(wpKey), &keyLen));
+            SSF_ASSERT(_SSFRSAUTHexToBytes(t->msgHex, wpMsg, sizeof(wpMsg), &msgLen));
+            SSF_ASSERT(_SSFRSAUTHexToBytes(t->sigHex, wpSig, sizeof(wpSig), &sigLen));
+            switch (hash)
+            {
+            case SSF_RSA_HASH_SHA256: SSFSHA256(wpMsg, (uint32_t)msgLen, hashVal, 32u); break;
+            case SSF_RSA_HASH_SHA384: SSFSHA384(wpMsg, (uint32_t)msgLen, hashVal, 48u); break;
+            case SSF_RSA_HASH_SHA512: SSFSHA512(wpMsg, (uint32_t)msgLen, hashVal, 64u); break;
+            default: SSF_ASSERT(false); break;
+            }
+
+            /* Is this a PSS vector? */
+            if (t->pss != 0u)
+            {
+                /* Yes, verify with the group's salt length */
+#if SSF_RSA_CONFIG_ENABLE_PSS == 1
+                got = SSFRSAVerifyPSS(wpKey, keyLen, hash, hashVal, hLen, (size_t)t->saltLen,
+                                      wpSig, sigLen);
+#endif
+            }
+            else
+            {
+                /* No, PKCS#1 v1.5 */
+#if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1
+                got = SSFRSAVerifyPKCS1(wpKey, keyLen, hash, hashVal, hLen, wpSig, sigLen);
+#endif
+            }
+            ran++;
+            if (got) verified++;
+
+            /* Did verify disagree with the expected result? */
+            if (got != t->expectedValid)
+            {
+                /* Yes, count and report the mismatch */
+                mismatches++;
+                SSF_UT_PRINTF("  %s tcId %u: expected %s, got %s\n", _wp_rsa_files[t->file],
+                              (unsigned)t->tcId, t->expectedValid ? "valid" : "invalid",
+                              got ? "valid" : "invalid");
+            }
+        }
+        SSF_UT_PRINTF("--- Wycheproof RSA: %u run, %u verified, %u mismatches ---\n",
+                      (unsigned)ran, (unsigned)verified, (unsigned)mismatches);
+        SSF_ASSERT(mismatches == 0u);
+        SSF_ASSERT(verified > 0u);
+#if (SSF_RSA_CONFIG_ENABLE_2048 == 1) && (SSF_RSA_CONFIG_ENABLE_3072 == 1) && \
+    (SSF_RSA_CONFIG_ENABLE_4096 == 1) && (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) && \
+    (SSF_RSA_CONFIG_ENABLE_PSS == 1)
+        SSF_ASSERT(ran == (uint16_t)SSF_WYCHEPROOF_RSA_NTESTS);
+#endif
+    }
 #endif /* SSF_RSA_ANY_ENABLED */
 }
 #ifdef _WIN32

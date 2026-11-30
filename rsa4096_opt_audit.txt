@@ -7,7 +7,7 @@ Scope      : SSFRSASignPKCS1 / SignPSS / VerifyPKCS1 / VerifyPSS at 4096 bits an
 Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde). T10 DONE
              (63d4ba7). T11 DONE (931d3ca); T8(c) measured with it and dropped. T7 DONE
              (8bb40bf). T16, T18 DONE (a3920e4). T20 DONE (results at the end
-             of file). T19 to do. All other items OPEN.
+             of file). T19 DONE (results at the end of file). All other items OPEN.
              Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
 
@@ -32,7 +32,7 @@ SUMMARY
   T16  RAM    SSFRSAPrivKeyIsValid frame (adjacent)        13.5 KB -> about 5 KB     estimate
   T17  -      Considered, not worth doing (recorded so they are not looked at again)
   T18  RAM    Keygen stack scrub is 1,048 B short of keygen's depth (found in T5)     measured
-  T19  test   Wycheproof RSA signature vectors (v1.5 and PSS verify)                  to do
+  T19  test   Wycheproof RSA signature vectors (v1.5 and PSS verify)                  DONE 
   T20  RAM    Keygen: Miller-Rabin at prime width (half-size table and residues)     estimate
 
   Recommended order: T3-T6 (RAM, no speed or security cost), T1, T2 (if an M0+ port uses RSA),
@@ -301,7 +301,7 @@ T18. SSF_RSA_KEYGEN_STACK_SCRUB_BYTES is stale                           DONE (r
     first). The scrub would grow by about 1 KB, and so would keygen's peak only if the
     scrub frame becomes the deepest thing under SSFRSAKeyGen (it does not at this cap).
 
-T19. Wycheproof RSA signature vectors                                                    TO DO
+T19. Wycheproof RSA signature vectors                                   DONE (results below)
     Add the Wycheproof RSA signature sets (PKCS#1 v1.5 and PSS verify) to the RSA unit tests,
     as the tree already does for ECDSA / ECDH / EdDSA (tools/gen_wycheproof.py,
     tools/wycheproof_data). An independent oracle for verify, the key decoders and ssfasn1:
@@ -1147,3 +1147,56 @@ Measured, Cortex-M4 GCC -Os, against a3920e4
     it pulled in are no longer linked. An image that calls SSFBNGenPrime or
     SSFBNIsProbablePrime but not RSA keygen pays the growth.
   Sign, verify, private-key validation: unchanged.
+
+T19 RESULTS (2026-11-30, on 188ff54)
+------------------------------------
+What was added (test only; no library source changed)
+  tools/wycheproof_data/rsa_*.json   18 upstream files (C2SP/wycheproof testvectors_v1), 4.0 MB:
+    rsa_signature_{2048,3072,4096}_{sha256,sha384,sha512}; rsa_pss_2048_sha256_mgf1_{0,32},
+    rsa_pss_2048_sha384_mgf1_48, rsa_pss_3072_sha256_mgf1_32, rsa_pss_4096_sha256_mgf1_32,
+    rsa_pss_4096_sha384_mgf1_48, rsa_pss_4096_sha512_mgf1_{32,64}; rsa_pss_misc.
+  tools/gen_wycheproof_rsa.py        filters at generation time and writes one header.
+  _crypto/wycheproof_rsa.h           3,410 vectors, 15 keys, 2.9 MB (byte strings as hex text,
+                                     decoded by the test).
+  _crypto/ssfrsa_ut.c                one loop over the vectors; counts mismatches and reports
+                                     each by file and tcId before asserting there are none.
+
+Filter
+  Kept: 2048 / 3072 / 4096-bit keys; SHA-256 / SHA-384 / SHA-512; PSS with MGF1 over the
+    message hash and a salt no longer than the hash (0, 20, 28, 32, 48, 64 bytes occur).
+  Left out, counted in the header: 72 PSS vectors whose mask hash differs from the message
+    hash, 60 with SHA-1 or SHA-224, 3 with a salt longer than the hash. Files not fetched at
+    all: SHA-224, SHA-512/224, SHA-512/256, SHA-3 and SHAKE sets, the 8192-bit sets, the PSS
+    sets with a SHA-1 mask, and the PSS "_params" files (not examined; by their names they
+    carry the PSS parameters in the key encoding, which ssfrsa's PKCS#1 key format does not).
+  No vector has a public exponent of 2^256 or more, so none tests the T7 refusal.
+
+Expected results
+  valid -> verify true; invalid -> false; acceptable -> false. The 9 "acceptable" vectors are
+  all MissingNull (DigestInfo without the NULL parameter), which the exact encoding compare
+  rejects; the generator stops if an acceptable vector carries any other flag.
+
+Result: 3,410 run, 787 verify, 0 mismatches.
+  One wrong assumption of mine, corrected in the generator, not in ssfrsa: five valid vectors
+  use keys with e = 3, and I had expected verify to refuse them. Verify takes them by design
+  (documented: the e >= 65537 policy is SSFRSAPubKeyIsValid's, and X.509 / CMS apply their
+  own rule), so they are expected valid, and the test separately asserts that
+  SSFRSAPubKeyIsValid refuses those 5 keys and takes the other 10. They are the "small
+  signature" and "signature close to n" arithmetic edge cases.
+
+Do the vectors have teeth? Seven mutations of ssfrsa.c, run against the Wycheproof loop alone
+  (scratch build with the rest of the RSA unit test removed); each was reported:
+    signature >= n accepted               4 mismatches
+    PSS trailer byte unchecked           24
+    PSS top bits unchecked                2
+    PSS 0x01 separator unchecked         16
+    PSS padding zeros unchecked          40
+    PSS hash compare skips its last byte 16
+    PKCS#1 compare ignores the top limb   9
+
+Cost
+  RSA unit test on the host: the loop adds about 0.5 s to a test of about 9 s.
+  ssfrsa_ut.o: about 2.8 MB of read-only data (the hex text). A target unit-test build that
+    cannot carry it has no switch to leave it out; the ECDSA / ECDH sets are unconditional too.
+  build-arm.sh: 0 warnings.
+  Not run: the full ./ssf, ./ssf-asan and qemu-arm suites.

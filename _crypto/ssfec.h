@@ -163,6 +163,12 @@ void _SSFECPointAddMixedForTest(SSFECPoint_t *r, const SSFECPoint_t *p, const SS
 void _SSFECPointAddMixedNoDoubleForTest(SSFECPoint_t *r, const SSFECPoint_t *p,
                                         const SSFECPoint_t *q, SSFECCurve_t curve);
 
+#if (SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1)
+/* Test wrapper: picked = the comb-table select of entry mask; expect = that entry read directly */
+void _SSFECCombSelectForTest(SSFECPoint_t *picked, SSFECPoint_t *expect, SSFECCurve_t curve,
+                             uint32_t mask);
+#endif
+
 /* Test wrapper for the variable-time wNAF scalar mul (PUBLIC-INPUT ONLY). */
 void _SSFECScalarMulVTwNAFForTest(SSFECPoint_t *r, const SSFBN_t *k, const SSFECPoint_t *p,
                                   SSFECCurve_t curve);

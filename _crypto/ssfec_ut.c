@@ -829,6 +829,35 @@ void SSFECUnitTest(void)
         }
     }
 
+    /* ---- ECC item 3: the fused comb-table select returns exactly table[mask], every mask ---- */
+#if (SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1)
+    {
+        static const SSFECCurve_t curves[2] = { SSF_EC_CURVE_P256, SSF_EC_CURVE_P384 };
+        static const bool built[2] = { (SSF_EC_CONFIG_FIXED_BASE_P256 == 1),
+                                       (SSF_EC_CONFIG_FIXED_BASE_P384 == 1) };
+        SSFECPOINT_DEFINE(picked, SSF_EC_MAX_LIMBS);
+        SSFECPOINT_DEFINE(expect, SSF_EC_MAX_LIMBS);
+        uint32_t mask;
+        uint16_t ci;
+
+        for (ci = 0u; ci < 2u; ci++)
+        {
+            if (!built[ci]) continue;
+            for (mask = 0u; mask < 64u; mask++)
+            {
+                /* Fill picked with garbage first: the select must overwrite every word */
+                memset(picked.x.limbs, 0xA5, (size_t)picked.x.cap * sizeof(SSFBNLimb_t));
+                memset(picked.y.limbs, 0x5A, (size_t)picked.y.cap * sizeof(SSFBNLimb_t));
+                _SSFECCombSelectForTest(&picked, &expect, curves[ci], mask);
+                SSF_ASSERT(picked.x.len == expect.x.len);
+                SSF_ASSERT(picked.y.len == expect.y.len);
+                SSF_ASSERT(SSFBNCmp(&picked.x, &expect.x) == 0);
+                SSF_ASSERT(SSFBNCmp(&picked.y, &expect.y) == 0);
+            }
+        }
+    }
+#endif
+
     /* ---- ToAffine wipes zInv, zInv2, zInv3 on every return ---- */
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
     _ECUTToAffineAudit(SSF_EC_CURVE_P256);

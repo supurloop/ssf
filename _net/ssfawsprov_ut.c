@@ -39,6 +39,7 @@
 #include "ssfjson.h"
 #include "ssfpem.h"
 #include "ssfawsprov.h"
+#include "ssfawsprov_sim.h"
 
 #if SSF_CONFIG_AWSPROV_UNIT_TEST == 1
 #include "ssfawsprov_ut_fix.h"
@@ -3776,6 +3777,10 @@ void SSFAWSProvUnitTest(void)
 #if (SSF_ECDSA_CONFIG_ENABLE_SIGN == 1) && (SSF_EC_CONFIG_ENABLE_P256 == 1) && \
     (SSF_AWSPROV_UT_ACC_FULL == 1)
     _SSFAWSProvUTStateMachine();
+#endif
+#if SSF_AWSPROV_SIM_ENABLE == 1
+    /* AWSPROV-V00: the whole flow against the local AWS IoT simulator */
+    SSFAWSProvSimUnitTest();
 #endif
 }
 

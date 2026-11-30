@@ -9,7 +9,8 @@ registers itself as a thing (RegisterThing). It ends up with its own certificate
 private key, kept as one blob, and from then on connects with that identity.
 
 > **Status: not yet validated against a live AWS account.** The module is unit tested against a
-> scripted mock broker and OpenSSL-made fixtures. The live checks (plan tasks V01 to V03: TLS
+> scripted mock broker, OpenSSL-made fixtures and a [local AWS IoT simulator](#local-simulator)
+> that runs the whole flow. The live checks (plan tasks V01 to V03: TLS
 > policy, real response sizes, the ownership token length, the claim policy, an empty CSR subject)
 > are open. See [Known Limitations](#known-limitations).
 
@@ -18,7 +19,7 @@ The private key never leaves the device: AWS sees only a PKCS#10 CSR. The module
 [ssfsm](../_fsm/README.md) state machine for its timers, and allocates no memory: the caller owns
 the work set and the credentials.
 
-[Dependencies](#dependencies) | [Design](#design) | [AWS Setup](#aws-setup) | [Application Flow](#application-flow) | [Buffers and Memory](#buffers-and-memory) | [Security](#security) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Limitations](#known-limitations)
+[Dependencies](#dependencies) | [Design](#design) | [AWS Setup](#aws-setup) | [Application Flow](#application-flow) | [Buffers and Memory](#buffers-and-memory) | [Security](#security) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Local Simulator](#local-simulator) | [Known Limitations](#known-limitations)
 
 <!-- doccheck: include ssfawsprov.h ssfnetsock.h ssfsm.h ssfecdsa.h ssfrtc.h ssfpkey.h -->
 
@@ -743,6 +744,48 @@ bool SSFAWSProvIsRetryable(uint16_t statusCode);
   NUL. The token is kept raw; `SSFAWSProvBuildRegisterRequest()` puts it back as is and checks that
   it could not change the request's structure.
 - `SSFAWSProvIsRetryable()`: true for 429 and 500..599.
+
+<a id="local-simulator"></a>
+
+## [↑](#ssfawsprov--aws-iot-fleet-provisioning) Local Simulator
+
+The unit test (`./ssf`) runs the module against a local AWS IoT Core simulator
+(`_net/ssfawsprov_sim.c`, unit-test builds only, AWSPROV-V00; it needs the default-sized buffers,
+so the `awsprovmin` and `json2k` matrix rows leave it out). It stands where ssftlsc would be
+under ssfmqttc and answers as the AWS endpoint would after TLS:
+
+- an MQTT 3.1.1 server (CONNECT, SUBSCRIBE, UNSUBSCRIBE, PUBLISH at QoS 0 and 1 with every
+  delivery's PUBACK matched, PINGREQ, DISCONNECT), with AWS's client id and keepAlive limits;
+- CreateCertificateFromCsr: the CSR is parsed and its signature checked, and a real certificate
+  for its key is issued by the simulator's P-256 CA, with an AWS-style id (the SHA-256 of the
+  DER) and a random ownership token;
+- RegisterThing: the token must be one it issued and not expired, the template's required
+  parameters must be there, the thing is named from a template rule (refused if not a valid
+  thing name), and the certificate becomes ACTIVE;
+- authorization: the claim certificate may use only the provisioning topics of its template; a
+  provisioned certificate may connect only as its thing and use only that thing's topic. TLS is
+  not simulated: each test sets the identity TLS client authentication would have proved. For
+  the reconnect, that identity is taken from the credential blob the device stored, whose key
+  is checked against the certificate.
+
+The scenarios run the whole flow (provision, store the credentials, reconnect as the thing and
+publish and receive), a second device on the same account, the rejection kinds the docs
+describe (throttling, internal failure, bad CSR, expired token, missing parameter, unknown
+template, an invalid thing name, a template the claim policy does not allow, no client
+certificate; the error codes themselves are ASSUMED), faults at each step (no answer, duplicate
+answer, the answer before the PUBACK, the link dropped before or after a request is handled,
+one-byte reads, blocked writes, answers escaped as `\u003d` and `\/`), the longest ownership token
+the device keeps and one byte longer, and the client id and keepAlive limits, and check that the
+device acknowledges every answer. They use `SSF_AWSPROV_MIN_TX_BLOCK_SIZE` and
+`SSF_AWSPROV_MIN_RX_BLOCK_SIZE`, so they also show those minimums are enough.
+
+What only a real account can show is marked ASSUMED in `_net/ssfawsprov_sim.h`, with the task
+that is to confirm it: the error codes, the token lifetime and whether a token may be used
+twice, how AWS refuses a long client id, an unauthorized SUBSCRIBE (SUBACK 0x80, or the link
+closed: both are run) or PUBLISH, or a bad certificate, keepAlive clamping (not enforced), and
+how AWS handles a thing name outside its character set. The simulator lets a RegisterThing be
+repeated with the same token (a lost answer is asked for again); if AWS refuses that, a run that
+loses that answer would end with `REJECTED` (V03).
 
 <a id="known-limitations"></a>
 

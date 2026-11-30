@@ -32,7 +32,8 @@ Status     : G01 done (commit 9041eba, 2026-11-26). G02 done (commit d510ab3, 20
              G06 done (commit 7d3d246, 2026-11-29).
              G11 done (commit 5badf29, 2026-11-29).
              G12 done (commit a155414, 2026-11-29).
-             G10 done (2026-11-29).
+             G10 done (commit 412fd9d, 2026-11-29).
+             V00 done (2026-11-29).
              Everything else is plan only.
 
 Layout
@@ -2893,6 +2894,198 @@ AWSPROV-M10  Fuzz targets
 4. LIVE VALIDATION AGAINST AWS (needs an AWS test account; not part of ./ssf)
 =====================================================================================================
 
+AWSPROV-V00  Local AWS IoT simulator, run by ./ssf (requested 2026-11-29)
+  Why    : V01-V03 need an AWS account and confirm AWS's real behaviour. A simulator cannot do
+           that, but it can run the whole provisioning flow and its failure paths on every
+           build, with no account, and keep them tested. V01-V03 then confirm it, and their
+           captures replace its documented assumptions.
+
+  Found (2026-11-29)
+    - ssfawsprov_ut.c already has a scripted broker (_utBk, :1726): an in-memory
+      SSFNetTransport_t under ssfmqttc, decoding CONNECT / SUBSCRIBE / PUBLISH and answering
+      from a per-request script (accepted, 429, 400, bad payload, no reply, link drop, noise,
+      late, resubscribe). Its CreateCertificateFromCsr answer is one fixed certificate for the
+      fixed test key; its RegisterThing answer is a fixed thing. It is good at timing and fault
+      cases and stays.
+    - Missing for an AWS-like run: answers computed from the request (a certificate for the
+      CSR's key, a unique certificate id and ownership token, RegisterThing checking that token
+      and the template parameters, the thing name from the template), AWS's limits and
+      authorisation (the claim certificate may use only the provisioning topics), and the
+      second half of the flow: the device reconnecting with its new certificate as the thing.
+    - SSF can do the server side's crypto: SSFX509EncodeCert issues a certificate, ssfecdsa
+      signs it, ssfasn1 reads the CSR's public key, ssfx509 verifies the CSR signature.
+    - There is no TLS 1.3 server in SSF; ssftlsc_ut replays recorded server flights.
+    - ./ssf builds on Linux, macOS, Windows and the cross targets (XC16 is compile-checked), so
+      the simulator must be C, use no OS facilities, and keep static buffers under 32 KB.
+
+  Decisions (need approval)
+    D1 TLS.
+       A (recommended) the simulator is the transport under ssfmqttc, where ssftlsc would be.
+         The identity TLS client authentication would prove is set by the test ("connect as
+         the claim certificate" / "as certificate X"); the simulator enforces what that
+         identity may do. TLS against an AWS-like server stays in tools/tlsc-interop (mutual
+         TLS, ALPN x-amzn-mqtt-ca, RSA and ECC roots already) and in V01.
+       B write a test-only TLS 1.3 server in C (one suite, one group, mutual auth; about 1000
+         lines) so ./ssf runs ssftlsc in the loop too. It would be checked only against
+         ssftlsc itself, so a misunderstanding shared by both sides would pass.
+    D2 Placement.
+       A (recommended) a test-only module _net/ssfawsprov_sim.c / .h, compiled only with
+         SSF_CONFIG_AWSPROV_UNIT_TEST, with its scenarios in _net/ssfawsprov_sim_ut.c called
+         from SSFAWSProvUnitTest (no new ./ssf entry); added to every build list that has
+         ssfawsprov_ut.
+       B inside ssfawsprov_ut.c (already 3,800 lines).
+    D3 Where AWS behaviour comes from.
+       A (recommended) the AWS docs ([FPA], [PWC], [Q]) for payload layout, error codes,
+         limits and authorisation; each assumption is marked in ssfawsprov_sim.h with its
+         source and "confirm in V0n", so V01-V03 replace them with what AWS really does.
+       B wait for V02 captures before building it.
+    D4 Certificates and ids: A (recommended) the simulator issues a real certificate for the
+       CSR's key with SSFX509EncodeCert, signed by its own P-256 CA; the certificate id is the
+       hex SHA-256 of the DER (AWS ids are 64 hex characters); the ownership token is random,
+       of a configurable length; B a fixed certificate, as the scripted broker does.
+
+  Approved: D1-D4 option A, TDD, then an audit, 2026-11-29.
+
+  Change (if D1-D4 A)
+    - _net/ssfawsprov_sim.h / .c: SSFAWSProvSim_t, the account (CA key and certificate, the
+      claim certificate id, one template: name, required parameters, thing-name rule and
+      device configuration), the registry (issued certificates with status and token, things),
+      the connection (identity, MQTT session state), and a fault plan. A small MQTT 3.1.1
+      server codec (CONNECT, SUBSCRIBE, PUBLISH QoS 0/1, PUBACK, PINGREQ, DISCONNECT in;
+      CONNACK, SUBACK, PUBLISH, PUBACK, PINGRESP out). The SSFNetTransport_t callbacks with
+      read-size and write-blocking control. Behaviour:
+        CONNECT: client id 1..128 bytes, keepAlive 30..1200 (AWS limits; others refused as
+          AWS does, marked to confirm in V01); identity "claim" or an ACTIVE issued certificate.
+        Authorisation: the claim identity may subscribe and publish only to the
+          CreateCertificateFromCsr and RegisterThing topics of the configured template; a
+          provisioned thing only to its own test topic; anything else is refused the way the
+          docs say (SUBACK 0x80, or the connection closed for a PUBLISH).
+        CreateCertificateFromCsr: parse the CSR, check its signature, issue the certificate
+          (PENDING_ACTIVATION), answer {certificateId, certificatePem, certificateOwnershipToken};
+          a CSR that does not parse or verify gets the documented rejection.
+        RegisterThing: the token must belong to a certificate issued on this connection and not
+          be expired (simulator clock); the template's required parameters must be present; the
+          thing name comes from the rule (for example "dev-${SerialNumber}"); the certificate
+          becomes ACTIVE; answer {deviceConfiguration, thingName}; otherwise the documented
+          rejection.
+        Faults, per step: throttle (429) N times, a given rejection, no answer, a late or
+          duplicate answer, the link dropped after N bytes, an oversized answer, a token
+          longer than the device allows, Gson-style escapes in the answer (\u003d), slow reads
+          (1-byte chunks), a blocked write.
+    - _net/ssfawsprov_sim_ut.c: the scenarios below. build-linux.ninja, build-asan.ninja,
+      tools/cross-test, tools/config-matrix (rows already run SSFAWSProvUnitTest).
+    - _net/ssfawsprov.md: a short "Local simulator" section (what it covers, what only
+      V01-V03 can confirm); this plan's Result.
+
+  Scenarios (in ./ssf)
+    - The whole flow: connect as the claim certificate, provision, then reconnect with the
+      issued certificate as the thing and publish / receive on its topic. Checked: the
+      certificate the device keeps chains to the simulator CA and holds the device's public
+      key; the thing exists; the certificate is ACTIVE; the claim identity could not have
+      used the thing's topic.
+    - Each documented rejection on each step (bad CSR, unknown template, missing parameter,
+      wrong / expired / reused token, throttled), and the device's reaction (retry or stop).
+    - Faults at every point of the exchange: link drop before / after each request and
+      answer, late and duplicate answers, resubscribe, throttling bursts, slow reads, blocked
+      writes; run with thread support 1 and 0 (the thread0 matrix row).
+    - Limits: client id of 128 and 129 bytes, keepAlive at and past the bounds, the largest
+      answer that fits the device's buffers and one byte more.
+    - Repeatability: a fixed seed for the simulator's random values, so a failure replays.
+
+  Test of the simulator itself
+    - Its codec round-trips the client's packets (ssfmqttpkt) both ways; its issued certificate
+      parses with ssfx509 and verifies against its CA; mutants on its checks (authorisation,
+      token, parameters, limits) are killed by the scenarios; ASan; ARM / XC32 (warnings) /
+      XC16; ./ssf time added (target: under 5 s on the host).
+
+  Result (2026-11-29)
+    - _net/ssfawsprov_sim.h / .c (1,269 lines; scenarios 986) and
+      _net/ssfawsprov_sim_ut.c, built only with SSF_CONFIG_AWSPROV_UNIT_TEST and when P-256
+      and ECDSA signing are built (SSF_AWSPROV_SIM_ENABLE); SSFAWSProvUnitTest calls
+      SSFAWSProvSimUnitTest. Added to build-linux, build-asan, build.ninja, the cross-test
+      list, ssf.vcxproj and its filters. ssfawsprov.md: a "Local Simulator" section and the
+      status note.
+    - The simulator: MQTT 3.1.1 server; CreateCertificateFromCsr parses the CSR, checks its
+      signature, issues a certificate for its key from a P-256 CA derived from the seed (so a
+      run replays), id = hex SHA-256 of the DER, random token; RegisterThing checks the
+      template, the token (issued here, not expired), the required parameters, names the thing
+      from the template rule, activates the certificate; authorization per identity (claim:
+      the provisioning topics of its template; issued: connect only as its ACTIVE thing, only
+      that thing's topic); faults per request; read-size and write-blocking control;
+      counters of what happened. Every behaviour taken from the docs is marked ASSUMED with
+      the V task to confirm it.
+    - TDD: the scenarios were written first and ran red against a stub (open() refused), then
+      green against the simulator.
+    - Scenarios (0.5 s on the host): the whole flow and then the thing's own connection
+      (publish and receive), the claim certificate refused on the thing's topic (SUBACK 0x80,
+      then the link closed on its publish), the thing's certificate refused as another client
+      id, a second device on the same account; answers escaped as \u003d and \/; throttling,
+      internal failures, a refused CSR, an expired token, missing parameters, an unknown
+      template, a template the claim policy does not allow, no client certificate; no answer,
+      duplicate answers, the link dropped before and after each request; one-byte reads,
+      blocked writes; the longest token the device keeps and one byte longer; client id 127
+      to 200 bytes and keepAlive clamping on raw CONNECTs; raw self-tests of the simulator's
+      own refusals (bad CSR signature and label, an unknown token, missing parameters, the
+      registry full, an unauthorized publish, publish without a subscriber, the thing on
+      another thing's topic, protocol errors).
+    - Findings on the device side, all as documented: the run needs the documented
+      SSF_AWSPROV_MIN_TX_BLOCK_SIZE (a first draft of the scenarios used 2 KB tx blocks, and
+      the longest token then failed with TX_REFUSED); a lost CreateCertificateFromCsr answer
+      leaves an orphaned PENDING certificate on the account; a lost RegisterThing answer is
+      recovered only if AWS lets the token be used again (the simulator does; V03 to confirm).
+    - Mutants on the simulator's checks and fault effects, before the review: 29; 28 killed,
+      1 equivalent (the ACTIVE check on a thing's certificate: a PENDING certificate has no
+      thing name, so the name check refuses it too). The first round left 12 survivors, which
+      led to the raw self-tests and the fault-effect counters (answers, escapes, writes
+      blocked, largest read).
+    - Coverage of ssfawsprov_sim.c before the review: 98.84% of lines.
+    - XC32 v6.00, XC16 v2.10, ARM M4 / M0+: 0 warnings on the new files.
+    - Independent review (fresh agent, code only): no bug in ssfawsprov; real problems in the
+      simulator and its tests, all fixed:
+        * the awsprovmin and json2k matrix rows failed (the simulator's buffers and the longest
+          token need the default device sizes): SSF_AWSPROV_SIM_ENABLE now also needs
+          TOKEN_SIZE >= 1024, CERT_DER_SIZE >= 1024, RX_SIZE >= 4096 and the JSON input limit of
+          4095, as the other state-machine tests do;
+        * flakiness under load (1 in 20 runs failed with several runs on one CPU): the device
+          timeouts are now 5 s (response 1 s, only the no-answer scenarios wait for it), every
+          wait has a deadline; 48 runs 8 at a time and 24 runs 6 at a time on one CPU all pass;
+        * too lenient: the reconnect now takes its identity from the credential blob the device
+          stored (decoded, key checked against the certificate, id recomputed); PUBACKs must match
+          an outstanding delivery and every run checks none is left unacknowledged; deliveries go
+          at the granted QoS; an option sends the answer before the PUBACK; thing names are
+          checked ([a-zA-Z0-9:_-], ASSUMED) and a '"' in the serial is refused; packet id 0, a
+          password with no user name, will flags with no will are protocol errors; UNSUBSCRIBE
+          is handled; a full subscription table refuses; traffic past the simulator's buffers
+          closes the link (counted, kept at 0) instead of asserting; the remaining-length decoder
+          uses 32-bit arithmetic for 16-bit size_t;
+        * the unauthorized SUBSCRIBE answer (SUBACK 0x80) is now marked ASSUMED (V03), with an
+          option and a scenario for AWS closing the link instead (the device then ends with
+          ATTEMPTS after maxAttempts connections);
+        * docs: the Known Limitations anchor, V03 for token reuse everywhere, "the rejection kinds
+          the docs describe (codes ASSUMED)", the second device now has its own key and serial,
+          the default deviceConfiguration holds string values as AWS documents; the header says
+          the simulator's static buffers (about 70 KB) are for hosted builds (16-bit:
+          compile-checked only).
+      The scenarios now take 2.3 s (the two no-answer cases wait 1 s each).
+    - Mutants after the review: 40; 39 killed, 1 equivalent (thing-active, above).
+    - Found by the new acknowledgement check (not fixed here; ssfmqttc): with thread support 0
+      the device never PUBACKs the last answer of a run. ssfawsprov calls SSFMQTTCStop()
+      inside the rx callback; with thread support 0 the stop runs at once and queues
+      DISCONNECT, and G14 made ssfmqttc queue nothing after DISCONNECT (3.14.4), so that
+      PUBACK is dropped (two with the duplicate-answer fault). With thread support 1 the stop
+      is queued and the PUBACK goes first. With a clean session AWS discards the unacknowledged
+      delivery, so no harm; it still falls short of the QoS 1 receiver's PUBACK. The check is
+      exact with thread support 1 and allows these with 0.
+    - The first full ASan run also caught a strcpy of a subscription onto itself (UNSUBSCRIBE of
+      the last entry); fixed.
+    - Coverage of ssfawsprov_sim.c (final): 97.39% of lines; the rest are the simulator's own
+      limit paths (outstanding deliveries, oversized deliveries, a full input buffer) and one
+      UNSUBSCRIBE branch.
+    - ./ssf 64/64 (ssfawsprov 7 s); ASan + UBSan suite 64/64; features.sh 26/26 rows with 0
+      warnings (thread0, awsprovmin, json2k, p256off, signoff, embmin re-run on the final code);
+      tools/cross-test mips (big-endian, qemu) passes the whole suite; XC32, XC16, ARM M4 / M0+:
+      0 warnings on the new files.
+
 AWSPROV-V01  TLS and MQTT connectivity, before M07
   Do     : Extend tools/tlsc-interop (or a new tools/awsprov-interop) with an AWS row: read the
            endpoint's TLS policy with describe-domain-configuration; connect with ssftlsc to
@@ -2901,6 +3094,77 @@ AWSPROV-V01  TLS and MQTT connectivity, before M07
            MQTT CONNECT/CONNACK with keepAlive 120 and a 128-byte client ID.
   Done   : Both ports connect with TLS 1.3. If the account was on a TLS12_* policy, the update
            command in 1.1 fixed it and that is written in ssfawsprov.md.
+
+  Found (2026-11-29)
+    - tools/tlsc-interop/tlsc_interop.c already connects ssftlsc over ssfnetsock with trust
+      anchors (--ca), a client certificate and key (--cert/--key, read with
+      SSFPKeyDecodePEM), ALPN (--alpn), and prints "result tls suite group hrr alpn scheme
+      chain trust ... mqtt ...". Its --mqtt sends one fixed CONNECT (client id "ssf-tlsc-...",
+      16 bytes, keepAlive 60) and expects CONNACK 20 02 00 00. interop.py runs rows and checks
+      the fields; --public already talks to test.mosquitto.org.
+    - Nothing in the repo uses the AWS CLI, and it is not installed on this host. No AWS
+      account details are known here.
+    - What V01 needs in the account: the iot:Data-ATS endpoint name (describe-endpoint), its TLS
+      policy (describe-domain-configuration), a device certificate registered and ACTIVE, and
+      an IoT policy allowing iot:Connect for the test client ids, attached to it. A thing is
+      not needed to connect. Amazon Root CA 1 and CA 3 are public (amazontrust.com).
+    - AWS IoT Core limits that the rows can confirm: client id up to 128 bytes, keepAlive 30 to
+      1200 s; port 443 needs ALPN "x-amzn-mqtt-ca" for MQTT with a certificate.
+    - Cost: a few connections of seconds each; AWS IoT Core connectivity and messaging are
+      priced per million minutes / messages, so effectively nothing.
+    - The endpoint name holds the account's prefix; the certificate id is the account's. Neither
+      goes into the repo.
+
+  Decisions (need approval)
+    D1 Tool.
+       A (recommended) extend tlsc_interop: --client-id ID and --keepalive S build the CONNECT
+         (any length up to 65535, so 128 and 129 bytes can be tried), and the CONNACK return
+         code is printed; add an "aws" row set to interop.py (run.sh --aws), reading the
+         endpoint and file paths from environment variables. Reuses the TLS facts it prints.
+       B a new tools/awsprov-interop driver on the whole stack (ssfnetsock -> ssftlsc ->
+         ssfmqttc). More realistic, but that is V03's job.
+    D2 Who changes the AWS account.
+       A (recommended) I write tools/tlsc-interop/aws-setup.sh and aws-teardown.sh (AWS CLI v2):
+         setup generates a P-256 key and CSR with openssl in a git-ignored .cache/aws/, registers
+         the certificate with create-certificate-from-csr --set-as-active, creates and attaches
+         a policy limited to the test client ids, fetches Amazon Root CA 1 and 3, and prints the
+         endpoint and its TLS policy; teardown detaches, deactivates and deletes the certificate
+         and the policy. You run them (or tell me to), with your own credentials; nothing from
+         them is committed.
+       B you set the account up by hand from written steps.
+    D3 Device key: A (recommended) the key never leaves the host (CSR path, as ssfawsprov
+       does); B create-keys-and-certificate (AWS generates and returns the key).
+    D4 A TLS12_* policy on iot:Data-ATS: A (recommended) setup reports it and stops; the update
+       command (1.1) changes the endpoint for every device on the account, so it is yours to
+       run; B setup runs the update.
+
+  Rows (aws set; expected results are what V01 is to confirm)
+    - 8883, Amazon Root CA 1 + 3, P-256 device cert, client id "ssf-v01-<rand>", keepAlive 120:
+      TLS 1.3, CONNACK 0; record suite, group, HRR, the chain's root (CA 1 or 3).
+    - 443 with ALPN x-amzn-mqtt-ca: the same.
+    - 443 without ALPN: refused (the connection fails or closes); recorded as seen.
+    - 8883 with a 128-byte client id: CONNACK 0. With 129 bytes: refused; recorded as seen.
+    - 8883 without a client certificate: the handshake fails (certificate_required or close).
+    - 8883 trusting only CA 1, then only CA 3: exactly one of them verifies the chain served;
+      this pins which root the app must carry for each suite.
+
+  Change
+    - tools/tlsc-interop/tlsc_interop.c (--client-id, --keepalive, connack field), interop.py
+      (aws rows), run.sh (--aws), aws-setup.sh, aws-teardown.sh, README.md (the AWS section:
+      prerequisites, the environment variables, cost, teardown); .cache/ stays git-ignored.
+    - After the run: the results (suite, group, root per port, the limits seen) in ssfawsprov.md
+      AWS setup and in this Result, scrubbed of the endpoint prefix and ids.
+
+  Test
+    - The local interop set (158 rows) still passes with the driver change; a local row runs
+      the new options against s_server (a 128-byte client id CONNECT is well formed).
+    - aws-setup.sh / aws-teardown.sh checked with shellcheck if available and by a dry run that
+      prints the CLI calls without making them (--dry-run).
+    - Needs from you before the AWS rows can run: an AWS account (test or sandbox), AWS CLI v2
+      installed and configured (aws configure or a profile), a region, and IAM rights for
+      iot:DescribeEndpoint, iot:DescribeDomainConfiguration, iot:CreateCertificateFromCsr,
+      iot:CreatePolicy, iot:AttachPolicy, iot:DetachPolicy, iot:UpdateCertificate,
+      iot:DeleteCertificate, iot:DeletePolicy.
 
 AWSPROV-V02  Capture real provisioning responses, before finalizing M04/M05 fixtures
   Do     : Using the AWS CLI or SDK (not SSF), run CreateCertificateFromCsr and RegisterThing on

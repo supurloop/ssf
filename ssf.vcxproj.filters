@@ -117,6 +117,12 @@
     <ClCompile Include="_net\ssfawsprov_ut.c">
       <Filter>_net</Filter>
     </ClCompile>
+    <ClCompile Include="_net\ssfawsprov_sim.c">
+      <Filter>_net</Filter>
+    </ClCompile>
+    <ClCompile Include="_net\ssfawsprov_sim_ut.c">
+      <Filter>_net</Filter>
+    </ClCompile>
     <ClCompile Include="_net\ssfhttphdr.c">
       <Filter>_net</Filter>
     </ClCompile>
@@ -458,6 +464,9 @@
       <Filter>_net</Filter>
     </ClInclude>
     <ClInclude Include="_net\ssfawsprov_ut_fix.h">
+      <Filter>_net</Filter>
+    </ClInclude>
+    <ClInclude Include="_net\ssfawsprov_sim.h">
       <Filter>_net</Filter>
     </ClInclude>
     <ClInclude Include="_net\ssfhttphdr.h">

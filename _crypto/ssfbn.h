@@ -340,7 +340,7 @@ void _SSFBNModExpSelectTest(SSFBNLimb_t *dst, const SSFBNLimb_t *tbl, uint16_t c
 /* Test-only count of table limbs _SSFBNModExpSelect read (2^K * len per call). */
 extern uint32_t _SSFBNModExpSelectReads;
 
-/* Test-only: the _SSFBNMulAddRow body built: 0 portable C, 1 ARM UMAAL (SSF_BN_CONFIG_ASM). */
+/* Test-only: the _SSFBNMulAddRow body built: 0 C, 1 ARM UMAAL, 2 C with 16-bit halves. */
 uint32_t _SSFBNRowKernelId(void);
 
 /* Test-only: r[j] = low(a * b[j] + x[j] + carry) over n limbs; returns the carry out. */

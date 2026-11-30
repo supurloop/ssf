@@ -1019,8 +1019,9 @@ SSFBNLimb_t SSFBNSubUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b)
 /* --------------------------------------------------------------------------------------------- */
 /* One row-kernel limb: r = low(a * b + x + c), c = high(...); exact since the sum <= 2^64 - 1.  */
 /* ARM UMAAL (ARMv7E-M, v8-M Mainline with DSP, AArch32 A/R v6+) does it in one instruction     */
-/* with fixed timing; every other target, and SSF_BN_CONFIG_ASM 0, uses the C expression in the */
-/* caller's prod (one shared temporary keeps the C code byte-identical to the pre-asm helper).   */
+/* with fixed timing. Cores with no widening multiply (ARMv6-M, v8-M Baseline) build it from the */
+/* 16-bit halves of a and b in 32-bit arithmetic. Every other target, and SSF_BN_CONFIG_ASM 0   */
+/* on a UMAAL target, uses the 64-bit C expression in the caller's prod.                         */
 /* --------------------------------------------------------------------------------------------- */
 #if (SSF_BN_CONFIG_ASM == 1) && defined(__GNUC__) && defined(__ARM_ARCH) && \
     !defined(__aarch64__) && \
@@ -1028,14 +1029,30 @@ SSFBNLimb_t SSFBNSubUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b)
      ((__ARM_ARCH >= 6) && (__ARM_ARCH_PROFILE != 'M') && \
       (defined(__thumb2__) || !defined(__thumb__))))
 #define _SSF_BN_ROW_KERNEL_ID (1u)
+#define _SSF_BN_ROW_UNROLL (8u)
 #define _SSF_BN_MAC(r, x, b, a, c) \
     do { \
         SSFBNLimb_t _lo = (x); \
         __asm__("umaal %0, %1, %2, %3" : "+r"(_lo), "+r"(c) : "r"(a), "r"(b)); \
         (r) = _lo; \
     } while (0)
+#elif defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_8M_BASE__)
+#define _SSF_BN_ROW_KERNEL_ID (2u)
+#define _SSF_BN_ROW_UNROLL (4u)
+/* aLo, aHi are the caller's halves of a; each line is at most (2^16 - 1)^2 + 2 * (2^16 - 1) */
+#define _SSF_BN_MAC(r, x, b, a, c) \
+    do { \
+        SSFBNLimb_t _b = (b); \
+        SSFBNLimb_t _x = (x); \
+        SSFBNLimb_t _t0 = ((aLo * (_b & 0xFFFFu)) + (_x & 0xFFFFu)) + ((c) & 0xFFFFu); \
+        SSFBNLimb_t _t1 = ((aLo * (_b >> 16)) + (_t0 >> 16)) + (_x >> 16); \
+        SSFBNLimb_t _t2 = ((aHi * (_b & 0xFFFFu)) + (_t1 & 0xFFFFu)) + ((c) >> 16); \
+        (r) = (_t2 << 16) | (_t0 & 0xFFFFu); \
+        (c) = ((aHi * (_b >> 16)) + (_t1 >> 16)) + (_t2 >> 16); \
+    } while (0)
 #else
 #define _SSF_BN_ROW_KERNEL_ID (0u)
+#define _SSF_BN_ROW_UNROLL (8u)
 #define _SSF_BN_MAC(r, x, b, a, c) \
     do { \
         prod = (SSF_CT_MUL32((a), (b)) + (SSFBNDLimb_t)(x)) + \
@@ -1053,36 +1070,79 @@ static SSFBNLimb_t _SSFBNMulAddRow(SSFBNLimb_t *r, const SSFBNLimb_t *x, const S
 {
 #if _SSF_BN_ROW_KERNEL_ID == 0
     SSFBNDLimb_t prod;
+#elif _SSF_BN_ROW_KERNEL_ID == 2
+    const SSFBNLimb_t aLo = a & 0xFFFFu;
+    const SSFBNLimb_t aHi = a >> 16;
 #endif
 
     /* No argument checks by design: innermost hot loop, callers pass checked limb arrays. */
     /* See dbc_hot_audit.txt before adding any. a * b + x + carry <= 2^64 - 1, so it is exact. */
+    /* Each x[j] is read before r[j] is written, so r == x - 1 shifts the result down safely. */
 
     /* Is n odd? */
     if ((n & 1u) != 0u)
     {
-        /* Yes, do the odd limb first so the loop below runs in pairs */
+        /* Yes, do one limb */
         _SSF_BN_MAC(r[0], x[0], b[0], a, carry);
         r++;
         x++;
         b++;
     }
-
-    /* Each x[j] is read before r[j] is written, so r == x - 1 shifts the result down safely */
-    for (n >>= 1; n > 0u; n--)
+    /* Is a pair of limbs left over from the groups below? */
+    if ((n & 2u) != 0u)
     {
+        /* Yes, do two limbs */
         _SSF_BN_MAC(r[0], x[0], b[0], a, carry);
         _SSF_BN_MAC(r[1], x[1], b[1], a, carry);
         r += 2;
         x += 2;
         b += 2;
     }
+#if _SSF_BN_ROW_UNROLL == 8
+    /* Are four limbs left over from the groups of eight below? */
+    if ((n & 4u) != 0u)
+    {
+        /* Yes, do four limbs */
+        _SSF_BN_MAC(r[0], x[0], b[0], a, carry);
+        _SSF_BN_MAC(r[1], x[1], b[1], a, carry);
+        _SSF_BN_MAC(r[2], x[2], b[2], a, carry);
+        _SSF_BN_MAC(r[3], x[3], b[3], a, carry);
+        r += 4;
+        x += 4;
+        b += 4;
+    }
+#endif
+
+    /* Is there a whole group of limbs left? */
+    n &= ~(uint32_t)(_SSF_BN_ROW_UNROLL - 1u);
+    if (n != 0u)
+    {
+        /* Yes, the rest of the row runs one group per pass, with one branch per group */
+        const SSFBNLimb_t *bEnd = &b[n];
+
+        do
+        {
+            _SSF_BN_MAC(r[0], x[0], b[0], a, carry);
+            _SSF_BN_MAC(r[1], x[1], b[1], a, carry);
+            _SSF_BN_MAC(r[2], x[2], b[2], a, carry);
+            _SSF_BN_MAC(r[3], x[3], b[3], a, carry);
+#if _SSF_BN_ROW_UNROLL == 8
+            _SSF_BN_MAC(r[4], x[4], b[4], a, carry);
+            _SSF_BN_MAC(r[5], x[5], b[5], a, carry);
+            _SSF_BN_MAC(r[6], x[6], b[6], a, carry);
+            _SSF_BN_MAC(r[7], x[7], b[7], a, carry);
+#endif
+            r += _SSF_BN_ROW_UNROLL;
+            x += _SSF_BN_ROW_UNROLL;
+            b += _SSF_BN_ROW_UNROLL;
+        } while (b != bEnd);
+    }
     return carry;
 }
 
 #if SSF_CONFIG_BN_UNIT_TEST == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Test-only: the _SSFBNMulAddRow body built (0 portable C, 1 ARM UMAAL).                        */
+/* Test-only: the _SSFBNMulAddRow body built (0 C, 1 ARM UMAAL, 2 C with 16-bit halves).         */
 /* --------------------------------------------------------------------------------------------- */
 uint32_t _SSFBNRowKernelId(void)
 {

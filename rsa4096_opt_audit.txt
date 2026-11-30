@@ -4,8 +4,10 @@ Audit date : 2026-11-30
 Scope      : SSFRSASignPKCS1 / SignPSS / VerifyPKCS1 / VerifyPSS at 4096 bits and the ssfbn code
              under them: run time, code size, RAM / stack. Code at commit 2daa1e6 (branch mqtt),
              i.e. after everything in rsa_bn_perf_audit.txt (R1-R5, R3(c), R9(a), R10 parts).
-Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (results at the end of file). T16: public half done with T6. T18 deferred. T19 added (to
-             do). All other items OPEN. Item numbers are fixed; mark items done in place.
+Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (results at the
+             end of file). T16: public half done with T6.
+             T18 deferred. T19 to do. All other items OPEN. Item numbers are fixed; mark
+             items done in place.
 Preference : pure C. No item below needs new assembly.
 
 SUMMARY
@@ -82,7 +84,7 @@ ModExpMontPub 1,072, MontSquare 1,112.
 
 FINDINGS
 --------
-T1. Row kernel loop shape (_SSFBNMulAddRow)                                    OPEN, measured
+T1. Row kernel loop shape (_SSFBNMulAddRow)                             DONE (results below)
     Today GCC -Os compiles the pair loop to 12 instructions per 2 limbs on M4 (4 indexed
     loads, 2 UMAAL, 2 stores, add, and three branch instructions: b / cmp / bne). Change: a
     remainder loop for n mod 4 (or 8) single limbs, then
@@ -103,7 +105,7 @@ T1. Row kernel loop shape (_SSFBNMulAddRow)                                    O
       remainder loop: measure P-256 / P-384 before choosing 8 over 4. The row-kernel unit
       test covers n = 0..10; extend it past twice the unroll. ctcheck not run.
 
-T2. Cortex-M0+ / M23: 32-bit multiply-accumulate in the kernel                 OPEN, measured
+T2. Cortex-M0+ / M23: 32-bit multiply-accumulate in the kernel          DONE (results below)
     Today each limb product calls SSFCryptCTMul32 (about 25 instructions) and GCC spills the
     64-bit sums to the stack (about 25 more in the kernel). Change, for __ARM_ARCH_6M__ /
     __ARM_ARCH_8M_BASE__ only: a third _SSF_BN_MAC body with the multiplier's halves hoisted
@@ -749,3 +751,89 @@ Effect above ssfrsa (call graph, M4 -Os, _SSFBNKaratsubaMul excluded as unreacha
   - Side note for T15: with Karatsuba counted, the static graph puts its 2,120 B frame on
     the ECC verify chain too (12,088 B for X.509), although ECC operands never reach its
     threshold. A static stack analyser will report that number.
+
+T1 + T2 RESULTS (2026-11-30, on 1c50e9f)
+----------------------------------------
+One change to _SSFBNMulAddRow (ssfbn.c). No other function changed. T2 is the pure-C
+alternative to the ARMv6-M assembly kernel proposed as R7 in rsa_bn_perf_audit.txt; R7 stays
+open as the option if M0+ needs more.
+
+What was built (it differs from the T1 prototype)
+  - Remainder first, without a loop: one limb if n is odd, two if bit 1 of n is set, four if
+    bit 2 is set; then whole groups of eight in a do-while with one branch per group. The
+    prototype ran the remainder as a single-limb loop; measured, that made ECC slower with
+    groups of eight (P-256 verify +1.8% on M4), because ECC's short rows spent their time
+    there. The straight-line remainder makes ECC slightly faster instead and RSA faster
+    still.
+  - T2 body for ARMv6-M / ARMv8-M Baseline as planned (16-bit halves, no 64-bit value, the
+    multiplier's halves split once per row). That body uses groups of four: groups of eight
+    there cost +526 B more for 1.9% (M0+ RSA-4096 sign -29.7% instead of -27.8%).
+  - _SSFBNRowKernelId reports 2 for the halves body (0 C, 1 UMAAL).
+  Candidates measured before choosing (RSA-4096 sign M4 / M0+; P-256 verify M4; ssfbn.o M4 /
+  M0+): loop remainder, groups of 4: -9.2% / -27.6%, +0.3%, +24 / +254 B; loop remainder,
+  groups of 8: -15.3% / -29.2%, +1.8%, +82 / +510 B; straight remainder, groups of 4: -9.8% /
+  -27.8%, -0.7%, +53 / +373 B; straight remainder, groups of 8: -17.3% / -29.7%, -0.9%,
+  +161 / +899 B. Built: straight remainder, 8 on the 64-bit and UMAAL bodies, 4 on halves.
+
+Tests
+  - ssfbn_ut.c: the row-kernel oracle (against a reference loop; r apart, r == x, r == x - 1;
+    guard limbs; carry-in 0 / 1 / max; zero, all-ones and random operands) now runs n = 0 to
+    35 instead of 0 to 10, and a new block runs one limb with a, b, x and carry each at 11
+    half-boundary values (14,641 combinations). Both pass on the old kernel.
+  - Red, then green: the kernel-id expectation for ARMv6-M / v8-M Baseline (2). Shown red on
+    a host build with __ARM_ARCH_6M__ forced, which also runs the halves body and the
+    helper multiply through the host suites.
+  - Unit tests passing: host ssfbn, ssfec, ssfecdsa, ssfrsa (64-bit body); the same four
+    plus ssfcrypt with the v6-M paths forced (halves body; OpenSSL cross-checks included);
+    and ssfbn + ssfcrypt as real target builds under qemu: Cortex-M4 (UMAAL, id 1),
+    Cortex-M3 (64-bit C, id 0), Cortex-M0+ GCC and clang (halves, id 2).
+  - Mutations, each caught: a group of eight missing its last limb; the pair step advancing
+    one limb; the four-limb step never taken; the group mask wrong; and on the halves body
+    the carry's high half dropped, x's wrong half in t1, t2's high half missing from the
+    carry out.
+  - Constant-time control flow: the scratch ctcheck was rebuilt (smaller). 68 cases (SSFBNMul,
+    SSFBNSquare, SSFBNMontMul, SSFBNMontSquare, Montgomery convert in / out at 1, 2, 3, 5, 8,
+    12, 13, 31, 32 and 64 limbs; SSFBNModExp and SSFBNModExpHalf up to 13 limbs; the P-256 /
+    P-384 field multiply and square), each run with 5 secret inputs (all zero, all ones,
+    three random), the executed block trace between markers compared. 12 builds: GCC and
+    clang, Cortex-M0+ / M3 / M4, -Os and -O2. 816 ok, 0 fail. End-to-end ECDSA is not in it:
+    its traces differ with the key at HEAD too, in the DER encoding of the (public)
+    signature.
+  - build-arm.sh: 0 warnings (cortex-m4, cortex-m0plus).
+  Not run: the full ./ssf, ./ssf-asan and qemu-arm suites; keygen timing; hardware cycles.
+
+Measured: instructions, GCC 15.2 -Os, unit tests off, against 1c50e9f. Every output is
+identical (RSA signatures and verify results at 2048 / 3072 / 4096, ECDSA public keys,
+signatures and verify results at P-256 / P-384).
+  Operation              Cortex-M4 (UMAAL)                 Cortex-M0+
+  RSA-2048 sign          46,892,311 ->  40,479,251 -13.7%    288.3 M ->   214.2 M  -25.7%
+  RSA-2048 verify         1,243,897 ->   1,046,454 -15.9%     8.24 M ->    6.00 M  -27.2%
+  RSA-3072 sign         131,451,997 -> 110,524,222 -15.9%    882.9 M ->   643.9 M  -27.1%
+  RSA-3072 verify         2,631,338 ->   2,181,239 -17.1%    18.24 M ->   13.17 M  -27.8%
+  RSA-4096 sign         282,256,983 -> 233,506,925 -17.3%  1,990.1 M -> 1,437.2 M  -27.8%
+  RSA-4096 verify         4,530,812 ->   3,725,273 -17.8%    32.17 M ->   23.13 M  -28.1%
+  P-256 public key        2,262,594 ->   2,248,296  -0.6%     5.73 M ->    5.60 M   -2.3%
+  P-256 sign              2,466,668 ->   2,449,841  -0.7%     6.25 M ->    6.09 M   -2.6%
+  P-256 verify            9,565,371 ->   9,482,346  -0.9%    25.27 M ->   24.52 M   -3.0%
+  P-384 sign              5,900,551 ->   5,851,522  -0.8%    16.35 M ->   15.80 M   -3.4%
+  P-384 verify           23,211,491 ->  22,955,513  -1.1%    67.89 M ->   65.06 M   -4.2%
+  Code: ssfbn.o +159 B (M4, 17,953 -> 18,112), +377 B (M0+, 21,883 -> 22,260).
+  RAM: none static. Peak stack unchanged on M4 (sign 12,896, verify 4,872, P-256 sign
+  3,336); the kernel's own frame is 24 B on M4 as before and 80 -> 40 B on M0+. The sign
+  scrub model (T5) is still exact at the three caps.
+  Instruction counts are not cycles: on a real M4 the old loop took two taken branches per
+  two limbs and the new one takes one per eight, so cycles should gain more; M0+ cores built
+  with the 32-cycle multiplier gain less.
+
+Test fix found on the way (in T6's tests, b9ccb8a)
+  The PSS "top bit of EM set" check raw-signed EM with bit 7 of its first byte set and
+  asserted that the raw signature could be made. EM depends on the random salt, and when its
+  first byte was 0x5D or more the changed EM was not below n (first byte 0xDD), so the
+  assert fired: about 27% of runs. The test now signs until EM's first byte is below 0x5D.
+  9 of 9 runs pass. The library code was not involved.
+
+Follow-ups this opens
+  - T10(a) (the SSFBNMontInit retune) should be re-measured now: squarings got cheaper
+    relative to the modular doublings.
+  - Keygen (Miller-Rabin) runs the same kernel and should gain about what RSA sign does; not
+    measured.

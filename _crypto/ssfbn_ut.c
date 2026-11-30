@@ -1803,26 +1803,29 @@ static SSFBNLimb_t _SSFBNUTRefMulAddRow(SSFBNLimb_t *out, const SSFBNLimb_t *x,
     return carry;
 }
 
+/* Longest row the row-kernel tests use: past four passes of the widest unrolled loop */
+#define _SSF_BN_UT_ROW_MAX (35u)
+
 /* --------------------------------------------------------------------------------------------- */
 /* Checks _SSFBNMulAddRowTest for r apart from x, r == x and r == x - 1 against the reference.   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFBNUTCheckMulAddRow(const SSFBNLimb_t *x, const SSFBNLimb_t *b, SSFBNLimb_t a,
                                    uint32_t n, SSFBNLimb_t carry)
 {
-    SSFBNLimb_t ref[12];
-    SSFBNLimb_t buf[12];
+    SSFBNLimb_t ref[_SSF_BN_UT_ROW_MAX + 2u];
+    SSFBNLimb_t buf[_SSF_BN_UT_ROW_MAX + 2u];
     SSFBNLimb_t c;
     SSFBNLimb_t refC;
     uint32_t j;
 
     SSF_REQUIRE(x != NULL);
     SSF_REQUIRE(b != NULL);
-    SSF_REQUIRE(n <= 10u);
+    SSF_REQUIRE(n <= _SSF_BN_UT_ROW_MAX);
 
     refC = _SSFBNUTRefMulAddRow(ref, x, b, a, n, carry);
 
     /* r apart from x: r[0..n-1] written, the guard limbs around it untouched */
-    for (j = 0u; j < 12u; j++) buf[j] = 0xA5A5A5A5u;
+    for (j = 0u; j < (_SSF_BN_UT_ROW_MAX + 2u); j++) buf[j] = 0xA5A5A5A5u;
     c = _SSFBNMulAddRowTest(&buf[1], x, b, a, n, carry);
     SSF_ASSERT(c == refC);
     SSF_ASSERT(buf[0] == 0xA5A5A5A5u);
@@ -3812,7 +3815,7 @@ void SSFBNUnitTest(void)
 #undef _SSF_BN_UT_SEL_CAP
     }
 
-    /* ---- RSA-PERF R2: the row kernel body this target builds (0 C, 1 ARM UMAAL) ---- */
+    /* ---- The row kernel body this target builds (0 C, 1 ARM UMAAL, 2 C with 16-bit halves) ---- */
     {
         /* Named per architecture, not by the library's selection macro, so a wrong selection */
         /* (a silent C fallback, or UMAAL picked where it does not exist) fails here           */
@@ -3826,8 +3829,11 @@ void SSFBNUnitTest(void)
       defined(__ARM_FEATURE_DSP)))
         /* ARMv7E-M (M4 / M7), v8-M Mainline with DSP (M33 / M55), v7-A / R, AArch32 v8-A / R */
         SSF_ASSERT(_SSFBNRowKernelId() == 1u);
+#elif defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_8M_BASE__)
+        /* v6-M (M0 / M0+) and v8-M Baseline (M23) have no widening multiply: 16-bit halves */
+        SSF_ASSERT(_SSFBNRowKernelId() == 2u);
 #else
-        /* Host, AArch64, v6-M (M0 / M0+), v7-M (M3), v8-M Baseline (M23), SSF_BN_CONFIG_ASM 0 */
+        /* Host, AArch64, v7-M (M3), SSF_BN_CONFIG_ASM 0 on a UMAAL target */
         SSF_ASSERT(_SSFBNRowKernelId() == 0u);
 #endif
     }
@@ -3836,22 +3842,22 @@ void SSFBNUnitTest(void)
     {
         static const SSFBNLimb_t carries[] = { 0u, 1u, 0xFFFFFFFFu };
         static const SSFBNLimb_t multipliers[] = { 0u, 1u, 0x80000000u, 0xFFFFFFFFu };
-        SSFBNLimb_t x[10];
-        SSFBNLimb_t b[10];
-        SSFBNLimb_t ones[10];
-        SSFBNLimb_t zeros[10];
+        SSFBNLimb_t x[_SSF_BN_UT_ROW_MAX];
+        SSFBNLimb_t b[_SSF_BN_UT_ROW_MAX];
+        SSFBNLimb_t ones[_SSF_BN_UT_ROW_MAX];
+        SSFBNLimb_t zeros[_SSF_BN_UT_ROW_MAX];
         uint32_t seed = 12345u;
         uint32_t n;
         uint32_t ci;
         uint32_t ai;
         uint32_t j;
 
-        for (j = 0u; j < 10u; j++)
+        for (j = 0u; j < _SSF_BN_UT_ROW_MAX; j++)
         {
             ones[j] = 0xFFFFFFFFu;
             zeros[j] = 0u;
         }
-        for (n = 0u; n <= 10u; n++)
+        for (n = 0u; n <= _SSF_BN_UT_ROW_MAX; n++)
         {
             for (ci = 0u; ci < (sizeof(carries) / sizeof(carries[0])); ci++)
             {
@@ -3863,7 +3869,7 @@ void SSFBNUnitTest(void)
                     _SSFBNUTCheckMulAddRow(ones, zeros, multipliers[ai], n, carries[ci]);
 
                     /* Pseudo-random operands */
-                    for (j = 0u; j < 10u; j++)
+                    for (j = 0u; j < _SSF_BN_UT_ROW_MAX; j++)
                     {
                         seed = (seed * 1664525u) + 1013904223u;
                         x[j] = seed;
@@ -3877,9 +3883,36 @@ void SSFBNUnitTest(void)
         }
 
         /* Maximal row: (2^32-1)^2 + 2 * (2^32-1) == 2^64 - 1: every limb and carry is maximal */
-        SSF_ASSERT(_SSFBNMulAddRowTest(x, ones, ones, 0xFFFFFFFFu, 10u, 0xFFFFFFFFu) ==
-                   0xFFFFFFFFu);
-        for (j = 0u; j < 10u; j++) SSF_ASSERT(x[j] == 0xFFFFFFFFu);
+        SSF_ASSERT(_SSFBNMulAddRowTest(x, ones, ones, 0xFFFFFFFFu, _SSF_BN_UT_ROW_MAX,
+                                       0xFFFFFFFFu) == 0xFFFFFFFFu);
+        for (j = 0u; j < _SSF_BN_UT_ROW_MAX; j++) SSF_ASSERT(x[j] == 0xFFFFFFFFu);
+
+        /* One limb with a, b, x and carry each at every 16-bit-half boundary value */
+        {
+            static const SSFBNLimb_t edge[] = {
+                0u, 1u, 0xFFFFu, 0x10000u, 0x10001u, 0x7FFF8000u, 0x8000FFFFu, 0xFFFF0000u,
+                0xFFFF0001u, 0xFFFFFFFEu, 0xFFFFFFFFu
+            };
+            const uint32_t edgeN = (uint32_t)(sizeof(edge) / sizeof(edge[0]));
+            uint32_t ia;
+            uint32_t ib;
+            uint32_t ix;
+            uint32_t ic;
+
+            for (ia = 0u; ia < edgeN; ia++)
+            {
+                for (ib = 0u; ib < edgeN; ib++)
+                {
+                    for (ix = 0u; ix < edgeN; ix++)
+                    {
+                        for (ic = 0u; ic < edgeN; ic++)
+                        {
+                            _SSFBNUTCheckMulAddRow(&edge[ix], &edge[ib], edge[ia], 1u, edge[ic]);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /* ---- OPTIMIZE BN-O2 / BN-O3: MontMul / MontSquare exact; 2n^2 - n and 2n step counts ---- */

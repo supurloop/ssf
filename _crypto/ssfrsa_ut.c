@@ -2680,10 +2680,17 @@ void SSFRSAUnitTest(void)
 
 #if SSF_RSA_CONFIG_ENABLE_PSS == 1
             /* PSS: recover EM from a good signature, then every EM byte matters there too */
-            SSF_ASSERT(SSFRSASignPSS(foreignPriv, sizeof(foreignPriv), SSF_RSA_HASH_SHA256,
-                       hashVal, sizeof(hashVal), sigH, sizeof(sigH), &sigHLen) == true);
-            SSF_ASSERT(sigHLen == kb);
-            _SSFRSAUTRawPublic(foreignPriv, sizeof(foreignPriv), sigH, kb, em);
+            /* The salt is random: sign until EM's first byte leaves EM below n (first byte */
+            /* 0xDD) even with its top bit set, which the last check here needs              */
+            for (c = 0u; c < 200u; c++)
+            {
+                SSF_ASSERT(SSFRSASignPSS(foreignPriv, sizeof(foreignPriv), SSF_RSA_HASH_SHA256,
+                           hashVal, sizeof(hashVal), sigH, sizeof(sigH), &sigHLen) == true);
+                SSF_ASSERT(sigHLen == kb);
+                _SSFRSAUTRawPublic(foreignPriv, sizeof(foreignPriv), sigH, kb, em);
+                if (em[0] < 0x5Du) break;
+            }
+            SSF_ASSERT(c < 200u);
             SSF_ASSERT(_SSFRSAUTRawSign(foreignPriv, sizeof(foreignPriv), em, kb, sigR));
             SSF_ASSERT(memcmp(sigR, sigH, kb) == 0);
             SSF_ASSERT(SSFRSAVerifyPSS(foreignPub, sizeof(foreignPub), SSF_RSA_HASH_SHA256,

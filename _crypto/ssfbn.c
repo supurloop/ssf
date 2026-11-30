@@ -81,6 +81,10 @@ uint32_t _SSFBNToBytesScans = 0u;
 uint32_t _SSFBNMontInitDoublings = 0u;
 uint32_t _SSFBNMontInitSquarings = 0u;
 
+/* Test-only counts: SSFBNMontInit's limb shifts, and the add-backs they needed (0 to 2 each). */
+uint32_t _SSFBNMontInitShifts = 0u;
+uint32_t _SSFBNMontInitShiftAddBacks = 0u;
+
 /* Test-only counts: MontMul inner-loop and MontSquare carry-loop iterations. */
 uint32_t _SSFBNMontMulIters = 0u;
 uint32_t _SSFBNMontSqrCarryIters = 0u;
@@ -3301,7 +3305,102 @@ void SSFBNModMulSmall(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFB
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* r = r * 2^32 mod m for r < m and m with its top bit set, n >= 2 limbs; constant time.         */
+/* --------------------------------------------------------------------------------------------- */
+/* Not inlined so its frame stays off SSFBNMontInit's frame (on the RSA sign stack peak) */
+SSF_NOINLINE
+static void _SSFBNMontInitShiftLimb(SSFBNLimb_t *r, const SSFBNLimb_t *m, uint32_t n)
+{
+    SSFBNDLimb_t acc;
+    SSFBNLimb_t rem;
+    SSFBNLimb_t d;
+    SSFBNLimb_t lo;
+    SSFBNLimb_t q;
+    SSFBNLimb_t ge;
+    SSFBNLimb_t full;
+    SSFBNLimb_t prev;
+    SSFBNLimb_t cur;
+    SSFBNLimb_t mulCarry;
+    SSFBNLimb_t borrow;
+    SSFBNLimb_t top;
+    SSFBNLimb_t mask;
+    uint32_t i;
+    uint32_t j;
+
+    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(m != NULL);
+    SSF_REQUIRE(n >= 2u);
+    SSF_REQUIRE((m[n - 1u] >> (SSF_BN_LIMB_BITS - 1u)) != 0u);
+
+    /* Quotient estimate: r's top two limbs over m's top limb, capped at 2^32 - 1 (0 to 2 high) */
+    d = m[n - 1u];
+    lo = r[n - 2u];
+    full = 0u - (1u ^ SSFCryptCTLt(r[n - 1u], d));
+    SSF_CT_VALUE_BARRIER(full);
+    rem = r[n - 1u] & ~full;
+    q = 0u;
+    for (i = 0u; i < SSF_BN_LIMB_BITS; i++)
+    {
+        /* rem < d: shift in the next bit of lo; the bit shifted out counts as rem >= d */
+        ge = rem >> (SSF_BN_LIMB_BITS - 1u);
+        rem = (rem << 1) | ((lo >> ((SSF_BN_LIMB_BITS - 1u) - i)) & 1u);
+        ge |= 1u ^ SSFCryptCTLt(rem, d);
+        mask = 0u - ge;
+        SSF_CT_VALUE_BARRIER(mask);
+        rem -= d & mask;
+        q = (q << 1) | ge;
+    }
+    q |= full;
+
+    /* r = (r * 2^32) - (q * m) in one pass; top is the limb above r: 0, -1 or -2 */
+    prev = 0u;
+    mulCarry = 0u;
+    borrow = 0u;
+    for (j = 0u; j < n; j++)
+    {
+        acc = SSF_CT_MUL32(q, m[j]) + (SSFBNDLimb_t)mulCarry;
+        mulCarry = (SSFBNLimb_t)(acc >> SSF_BN_LIMB_BITS);
+        cur = r[j];
+        acc = ((SSFBNDLimb_t)prev - (SSFBNDLimb_t)(SSFBNLimb_t)acc) - (SSFBNDLimb_t)borrow;
+        r[j] = (SSFBNLimb_t)acc;
+        borrow = (SSFBNLimb_t)(acc >> 63);
+        prev = cur;
+    }
+    top = (prev - mulCarry) - borrow;
+
+    /* Add m back while the result is negative: always two masked passes */
+    for (i = 0u; i < 2u; i++)
+    {
+        mask = 0u - (top >> (SSF_BN_LIMB_BITS - 1u));
+        SSF_CT_VALUE_BARRIER(mask);
+        _SSF_BN_COUNT_ADD(_SSFBNMontInitShiftAddBacks, mask & 1u);
+        acc = 0u;
+        for (j = 0u; j < n; j++)
+        {
+            acc += ((SSFBNDLimb_t)r[j] + (SSFBNDLimb_t)(m[j] & mask));
+            r[j] = (SSFBNLimb_t)acc;
+            acc >>= SSF_BN_LIMB_BITS;
+        }
+        top += (SSFBNLimb_t)acc;
+    }
+}
+
+#if SSF_CONFIG_BN_UNIT_TEST == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Test-only entry to _SSFBNMontInitShiftLimb.                                                   */
+/* --------------------------------------------------------------------------------------------- */
+void _SSFBNMontInitShiftLimbTest(SSFBNLimb_t *r, const SSFBNLimb_t *m, uint32_t n)
+{
+    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(m != NULL);
+
+    _SSFBNMontInitShiftLimb(r, m, n);
+}
+#endif /* SSF_CONFIG_BN_UNIT_TEST */
+
+/* --------------------------------------------------------------------------------------------- */
 /* Initializes Montgomery context for the given odd modulus m.                                   */
+
 /* --------------------------------------------------------------------------------------------- */
 void SSFBNMontInit(SSFBNMont_t *ctx, const SSFBN_t *m)
 {
@@ -3352,30 +3451,61 @@ void SSFBNMontInit(SSFBNMont_t *ctx, const SSFBN_t *m)
         r2->limbs[(bitLen - 1u) / SSF_BN_LIMB_BITS] =
             (SSFBNLimb_t)((SSFBNLimb_t)1u << ((bitLen - 1u) % SSF_BN_LIMB_BITS));
 
-        /* Split w into its odd part j and power-of-two exponent s */
-        j = w;
-        s = 0u;
-        while ((j & 1u) == 0u)
+        /* Is the top bit of m's top limb set (RSA and NIST moduli), with at least 2 limbs? */
+        if ((bitLen == w) && (ctx->len >= 2u))
         {
-            j >>= 1;
-            s++;
-        }
+            /* Yes, split len into limb shifts j and squarings s: len = j * 2^s */
+            j = (uint32_t)ctx->len;
+            s = 0u;
+            while ((j & 1u) == 0u)
+            {
+                j >>= 1;
+                s++;
+            }
 
-        /* Move factors of two from s into j up to j = len: len doublings cost about a squaring */
-        while ((s > 0u) && ((j << 1) <= (uint32_t)ctx->len))
-        {
-            j <<= 1;
-            s--;
-        }
+            /* Move factors of two from s into j while j limb shifts cost less than a squaring */
+            while ((s > 0u) && ((j * 8u) <= (uint32_t)ctx->len))
+            {
+                j <<= 1;
+                s--;
+            }
 
-        /* Double to 2^(w + j) mod m, which is 2^j in Montgomery form */
-        for (k = 0u; k < (((w - bitLen) + 1u) + j); k++)
-        {
+            /* One doubling gives 2^w mod m (1 in Montgomery form); each shift adds 32 bits */
             SSFBNModAdd(r2, r2, r2, &ctx->mod);
             _SSF_BN_COUNT(_SSFBNMontInitDoublings);
+            for (k = 0u; k < j; k++)
+            {
+                _SSFBNMontInitShiftLimb(r2->limbs, ctx->mod.limbs, (uint32_t)ctx->len);
+                _SSF_BN_COUNT(_SSFBNMontInitShifts);
+            }
+        }
+        else
+        {
+            /* No, split w into its odd part j and power-of-two exponent s */
+            j = w;
+            s = 0u;
+            while ((j & 1u) == 0u)
+            {
+                j >>= 1;
+                s++;
+            }
+
+            /* Move factors of two from s into j up to j = len (len doublings ~ one squaring) */
+            while ((s > 0u) && ((j << 1) <= (uint32_t)ctx->len))
+            {
+                j <<= 1;
+                s--;
+            }
+
+            /* Double to 2^(w + j) mod m, which is 2^j in Montgomery form */
+            for (k = 0u; k < (((w - bitLen) + 1u) + j); k++)
+            {
+                SSFBNModAdd(r2, r2, r2, &ctx->mod);
+                _SSF_BN_COUNT(_SSFBNMontInitDoublings);
+            }
         }
 
-        /* Each Montgomery square doubles the offset: 2^(w + j) to 2^(w + j * 2^s) = 2^(2w) */
+        /* Each Montgomery square doubles the offset, ending at 2^(2w) = R^2 */
         for (k = 0u; k < s; k++)
         {
             SSFBNMontSquare(r2, r2, ctx);

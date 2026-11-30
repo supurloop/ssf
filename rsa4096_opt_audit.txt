@@ -4,10 +4,10 @@ Audit date : 2026-11-30
 Scope      : SSFRSASignPKCS1 / SignPSS / VerifyPKCS1 / VerifyPSS at 4096 bits and the ssfbn code
              under them: run time, code size, RAM / stack. Code at commit 2daa1e6 (branch mqtt),
              i.e. after everything in rsa_bn_perf_audit.txt (R1-R5, R3(c), R9(a), R10 parts).
-Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (results at the
-             end of file). T16: public half done with T6.
-             T18 deferred. T19 to do. All other items OPEN. Item numbers are fixed; mark
-             items done in place.
+Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde). T10 DONE,
+             option (c) (results at the end of file).
+             T16: public half done with T6. T18 deferred. T19 to do. All other items OPEN.
+             Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
 
 SUMMARY
@@ -211,7 +211,7 @@ T9. One Montgomery context for n inside _SSFRSAPrivateOpCRT                    O
     Cons: context-taking internal variants of ModExpPub and the constant-time modular
     multiply; about +100 to +150 B; a context for n alive across the CRT body (n is public).
 
-T10. SSFBNMontInit: cheaper R^2 mod m                              OPEN; (a) measured, rest est.
+T10. SSFBNMontInit: cheaper R^2 mod m                          DONE, option (c) (results below)
     29% of verify. Pick one of:
     (a) Retune R5's rule from 2j <= len to 4j <= len (65 doublings + 6 squarings at 4096).
         Measured: verify -2.1% (4096) / -1.7% (2048), sign -0.2%. One character; the unit
@@ -837,3 +837,80 @@ Follow-ups this opens
     relative to the modular doublings.
   - Keygen (Miller-Rabin) runs the same kernel and should gain about what RSA sign does; not
     measured.
+
+T10 RESULTS (2026-11-30, on 936fcde)
+------------------------------------
+Option (c), limb shifts, in SSFBNMontInit (ssfbn.c). Options (a) and (b) were measured first
+and dropped.
+
+Options measured (Cortex-M4, RSA-4096 verify, after T1)
+  (a) retune only                 not re-measured alone: (b) showed more doublings lose
+  (b) fused 2-pass doubling       the doubling came out at 27 instructions per limb, not the
+                                  16 estimated (3.5 K against 4.0 K per doubling at 4096
+                                  bits), so it saves under 2% of verify for +136 B. With
+                                  more doublings and fewer squarings it is slower than today
+                                  (+6% with 257 doublings). Dropped.
+  (c) limb shifts                 verify -19.8%, sign -2.0%, +385 B. Rule constants 4, 8, 16
+                                  (limb shifts taken while c * j <= len): 3,031,714 /
+                                  2,987,768 / 3,031,390 instructions; 8 is built.
+
+What was built
+  For a modulus with the top bit of its top limb set and at least 2 limbs: one modular
+  doubling (2^w mod m), then j limb shifts and s squarings with len = j * 2^s, j taking
+  factors of two from s while 8j <= len. 4096 bits: 1 doubling, 32 limb shifts, 2 squarings
+  (was 129 doublings, 5 squarings); 3072: 24 shifts; 2048: 16; P-256: 2 shifts, 2 squarings;
+  P-384: 3 shifts, 2 squarings. Any other modulus (top bit clear, or one limb) takes the old
+  doubling path, unchanged.
+  _SSFBNMontInitShiftLimb(r, m, n): r = r * 2^32 mod m, constant time, in place, no scratch.
+    - quotient estimate q from r's top two limbs over m's top limb: 32 masked restoring
+      steps in 32-bit arithmetic, capped at 2^32 - 1 when the top limbs are equal; 0 to 2
+      above the true quotient because m's top bit is set;
+    - r = r * 2^32 - q * m in one pass;
+    - two masked add-back passes, always both.
+  It is SSF_NOINLINE: inlined, it grew SSFBNMontInit's frame from 32 to 88 B on M4, and
+  SSFBNMontInit sits on the deepest sign chain, which would have left the T5 scrub 56 B
+  short. Out of line the frame is 32 B again and the scrub model is exact at all three caps
+  (checked at K = 1, 4, 5, 8).
+
+Tests
+  - Red first (link failure: no test entry, no counters), then green:
+    exact (doublings, limb shifts, squarings) for P-256, P-384, the P-256 order, 2- and
+    3-limb moduli, 2048 / 3072 / 4096-bit moduli, and the old path's counts for a top-bit-
+    clear, a padded and a one-limb modulus; the limb shift against SSFBNMod at 2, 3, 8, 12,
+    13 and the widest modulus, for four modulus shapes (random; smallest top limb over
+    all-ones limbs; smallest top limb over zeros; all ones) and r = 0, 1, m - 1, m - 2,
+    top limb equal to m's, top limb one below m's over all ones, and 200 random values each,
+    with guard limbs; and an assert that the estimate was exact, one high and two high at
+    least once. R^2 itself is checked against the independent doubling loop the suite
+    already had, for every shape.
+  - Mutations, each caught: no cap for equal top limbs; one add-back pass; top limb without
+    the borrow; quotient loop one step short; shifted-out bit not counted; one limb shift
+    too many; add-back carry not folded into the top limb.
+  - Unit tests: host ssfbn, ssfec, ssfecdsa, ssfrsa, ssfx509; ssfbn, ssfrsa, ssfecdsa on the
+    host build with the v6-M paths forced; ssfbn as target builds under qemu on Cortex-M4,
+    M3, M0+ (GCC) and M0+ (clang).
+  - Constant-time control flow (scratch check, 12 builds: GCC and clang, M0+ / M3 / M4, -Os
+    and -O2): 88 cases, 1,056 ok, 0 fail. New cases: SSFBNMontInit with a secret modulus,
+    top bit set (the limb-shift path) and top bit clear (the doubling path), at 10 lengths.
+  - build-arm.sh: 0 warnings.
+  Not run: the full ./ssf, ./ssf-asan and qemu-arm suites; hardware cycles.
+
+Measured: instructions, GCC -Os, unit tests off, against 936fcde; every output identical.
+  Operation              Cortex-M4                          Cortex-M0+
+  RSA-2048 verify          1,046,454 ->     852,388 -18.5%     6.00 M ->    5.14 M -14.4%
+  RSA-3072 verify          2,181,239 ->   1,759,570 -19.3%    13.17 M ->   11.26 M -14.5%
+  RSA-4096 verify          3,725,273 ->   2,988,830 -19.8%    23.13 M ->   19.75 M -14.6%
+  RSA-4096 verify (PSS)    3,800,449 ->   3,064,006 -19.4%    23.26 M ->   19.88 M -14.5%
+  RSA-2048 sign           40,479,251 ->  39,240,776  -3.1%    214.2 M ->   208.8 M  -2.5%
+  RSA-4096 sign          233,506,925 -> 228,854,380  -2.0%  1,437.2 M -> 1,416.0 M  -1.5%
+  P-256 sign / verify      -0.9% / -0.2%                       -1.2% / -0.2%
+  P-384 sign / verify      -0.7% / -0.1%                       -0.9% / -0.2%
+  Code: ssfbn.o +385 B (M4, 18,113 -> 18,498), +465 B (M0+, 22,261 -> 22,726). The estimate
+    given before starting was +260 to +340 B (M4) and +400 to +500 B (M0+): M4 came out 45 B
+    over it.
+  RAM: none static; peak stack unchanged on M4 (sign 12,896, verify 4,872). On M0+
+    SSFBNMontInit's own frame is 8 B larger (32 -> 40), inside the documented margin.
+
+Since the start of this audit (2daa1e6), Cortex-M4, RSA-4096: verify 4,529,594 -> 2,988,830
+instructions (-34%), sign 282,361,498 -> 228,854,380 (-19%); peak stack verify 8,472 -> 4,872
+B, sign 20,408 -> 12,896 B.

@@ -364,6 +364,13 @@ extern uint32_t _SSFBNToBytesScans;
 extern uint32_t _SSFBNMontInitDoublings;
 extern uint32_t _SSFBNMontInitSquarings;
 
+/* Test-only counts: SSFBNMontInit's limb shifts, and the add-backs they needed (0 to 2 each). */
+extern uint32_t _SSFBNMontInitShifts;
+extern uint32_t _SSFBNMontInitShiftAddBacks;
+
+/* Test-only: r = r * 2^32 mod m over n >= 2 limbs, for r < m and m with its top bit set. */
+void _SSFBNMontInitShiftLimbTest(SSFBNLimb_t *r, const SSFBNLimb_t *m, uint32_t n);
+
 /* Test-only counts: MontMul inner-loop and MontSquare carry-loop iterations. */
 extern uint32_t _SSFBNMontMulIters;
 extern uint32_t _SSFBNMontSqrCarryIters;

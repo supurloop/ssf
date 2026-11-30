@@ -1856,19 +1856,59 @@ static void _SSFBNUTCheckMulAddRow(const SSFBNLimb_t *x, const SSFBNLimb_t *b, S
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Asserts SSFBNMontInit(m) runs exactly dbl modular doublings and sqr Montgomery squarings.     */
+/* Asserts SSFBNMontInit(m) runs exactly dbl doublings, shf limb shifts and sqr squarings.       */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNUTCheckMontInitCounts(const SSFBN_t *m, uint32_t dbl, uint32_t sqr)
+static void _SSFBNUTCheckMontInitCounts(const SSFBN_t *m, uint32_t dbl, uint32_t shf,
+                                        uint32_t sqr)
 {
     SSFBNMONT_DEFINE(mont, SSF_BN_MAX_LIMBS);
 
     SSF_REQUIRE(m != NULL);
 
     _SSFBNMontInitDoublings = 0u;
+    _SSFBNMontInitShifts = 0u;
     _SSFBNMontInitSquarings = 0u;
     SSFBNMontInit(&mont, m);
     SSF_ASSERT(_SSFBNMontInitDoublings == dbl);
+    SSF_ASSERT(_SSFBNMontInitShifts == shf);
     SSF_ASSERT(_SSFBNMontInitSquarings == sqr);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks one limb shift, r * 2^32 mod m, against SSFBNMod; returns the add-backs it needed.     */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFBNUTCheckShiftLimb(const SSFBN_t *r, const SSFBN_t *m)
+{
+    SSFBN_DEFINE(wide, SSF_BN_MAX_LIMBS);
+    SSFBN_DEFINE(ref, SSF_BN_MAX_LIMBS);
+    SSFBNLimb_t got[SSF_BN_MAX_MOD_LIMBS + 2u];
+    uint16_t n;
+    uint16_t k;
+
+    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(m != NULL);
+    SSF_REQUIRE((m->len >= 2u) && (m->len <= SSF_BN_MAX_MOD_LIMBS));
+    SSF_REQUIRE(r->len == m->len);
+    SSF_REQUIRE(SSFBNCmp(r, m) < 0);
+
+    /* Reference: (r << 32) mod m */
+    n = m->len;
+    wide.len = (uint16_t)(n + 1u);
+    wide.limbs[0] = 0u;
+    for (k = 0u; k < n; k++) wide.limbs[k + 1u] = r->limbs[k];
+    SSFBNMod(&ref, &wide, m);
+
+    /* Guard limbs on both sides of the n limbs the shift may write */
+    got[0] = 0xA5A5A5A5u;
+    for (k = 0u; k < n; k++) got[k + 1u] = r->limbs[k];
+    got[n + 1u] = 0xA5A5A5A5u;
+    _SSFBNMontInitShiftAddBacks = 0u;
+    _SSFBNMontInitShiftLimbTest(&got[1], m->limbs, n);
+    SSF_ASSERT(got[0] == 0xA5A5A5A5u);
+    SSF_ASSERT(got[n + 1u] == 0xA5A5A5A5u);
+    for (k = 0u; k < n; k++) SSF_ASSERT(got[k + 1u] == ref.limbs[k]);
+    SSF_ASSERT(_SSFBNMontInitShiftAddBacks <= 2u);
+    return _SSFBNMontInitShiftAddBacks;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3667,24 +3707,34 @@ void SSFBNUnitTest(void)
 
         /* NIST field primes and the P-256 group order */
         _SSFBNUTCheckMontInitR2(&SSF_BN_NIST_P256);
-        _SSFBNUTCheckMontInitCounts(&SSF_BN_NIST_P256, 9u, 5u);
+        _SSFBNUTCheckMontInitCounts(&SSF_BN_NIST_P256, 1u, 2u, 2u);
 #if SSF_BN_CONFIG_MAX_BITS >= 768
         _SSFBNUTCheckMontInitR2(&SSF_BN_NIST_P384);
-        _SSFBNUTCheckMontInitCounts(&SSF_BN_NIST_P384, 13u, 5u);
+        _SSFBNUTCheckMontInitCounts(&SSF_BN_NIST_P384, 1u, 3u, 2u);
 #endif
         SSFBNSetZero(&m, 8u);
         m.limbs[0] = 0xFC632551u; m.limbs[1] = 0xF3B9CAC2u; m.limbs[2] = 0xA7179E84u;
         m.limbs[3] = 0xBCE6FAADu; m.limbs[4] = 0xFFFFFFFFu; m.limbs[5] = 0xFFFFFFFFu;
         m.limbs[6] = 0x00000000u; m.limbs[7] = 0xFFFFFFFFu;
         _SSFBNUTCheckMontInitR2(&m);
-        _SSFBNUTCheckMontInitCounts(&m, 9u, 5u);
+        _SSFBNUTCheckMontInitCounts(&m, 1u, 2u, 2u);
 
-        /* 3 limbs (w = 96 = 3 * 2^5) with the top bit set, then inside the top limb */
+        /* 3 limbs with the top bit set (limb shifts: 3, an odd count, so no squarings), then */
+        /* with the top bit inside the top limb (doublings: w = 96 = 3 * 2^5)                  */
         m.len = 3u;
         m.limbs[0] = 0x89ABCDEFu; m.limbs[1] = 0x01234567u; m.limbs[2] = 0x80000001u;
         _SSFBNUTCheckMontInitR2(&m);
-        _SSFBNUTCheckMontInitCounts(&m, 4u, 5u);
+        _SSFBNUTCheckMontInitCounts(&m, 1u, 3u, 0u);
         m.limbs[2] = 0x00012345u;
+        _SSFBNUTCheckMontInitR2(&m);
+        _SSFBNUTCheckMontInitCounts(&m, 19u, 0u, 5u);
+
+        /* 2 limbs, the shortest the limb shift takes: 1 shift, 1 squaring */
+        m.len = 2u;
+        m.limbs[0] = 0x89ABCDEFu; m.limbs[1] = 0x80000000u;
+        _SSFBNUTCheckMontInitR2(&m);
+        _SSFBNUTCheckMontInitCounts(&m, 1u, 1u, 1u);
+        m.limbs[1] = 0xFFFFFFFFu;
         _SSFBNUTCheckMontInitR2(&m);
 
         /* Padded: 4 limbs whose top limb is zero (bit length 37) */
@@ -3692,14 +3742,14 @@ void SSFBNUnitTest(void)
         m.limbs[0] = 0x2468ACE1u;
         m.limbs[1] = 0x00000017u;
         _SSFBNUTCheckMontInitR2(&m);
-        _SSFBNUTCheckMontInitCounts(&m, 96u, 5u);
+        _SSFBNUTCheckMontInitCounts(&m, 96u, 0u, 5u);
 
         /* One limb: smallest odd moduli above 1 and the full-width extreme */
         SSFBNSetUint32(&m, 3u, 1u);
         _SSFBNUTCheckMontInitR2(&m);
         SSFBNSetUint32(&m, 0xFFFFFFFFu, 1u);
         _SSFBNUTCheckMontInitR2(&m);
-        _SSFBNUTCheckMontInitCounts(&m, 2u, 5u);
+        _SSFBNUTCheckMontInitCounts(&m, 2u, 0u, 5u);
 
         /* m == 1: R^2 mod 1 is 0 */
         SSFBNSetUint32(&m, 1u, 1u);
@@ -3732,7 +3782,7 @@ void SSFBNUnitTest(void)
         _SSFBNUTCheckMontInitR2(&SSF_BN_NIST_P256);
 
 #if SSF_BN_CONFIG_MAX_BITS >= 4096
-        /* 2048-bit full-width modulus: R^2 matches with 65 doublings and 5 squarings */
+        /* 2048-bit full-width modulus: 1 doubling, 16 limb shifts, 2 squarings */
         m.len = 64u;
         for (k = 0u; k < 64u; k++)
         {
@@ -3741,10 +3791,10 @@ void SSFBNUnitTest(void)
         m.limbs[0] |= 1u;
         m.limbs[63] |= 0x80000000u;
         _SSFBNUTCheckMontInitR2(&m);
-        _SSFBNUTCheckMontInitCounts(&m, 65u, 5u);
+        _SSFBNUTCheckMontInitCounts(&m, 1u, 16u, 2u);
 #endif
 #if SSF_BN_CONFIG_MAX_BITS >= 6144
-        /* 3072-bit full-width modulus (w = 3 * 2^10): 97 doublings and 5 squarings */
+        /* 3072-bit full-width modulus (96 = 3 * 2^5 limbs): 1 doubling, 24 shifts, 2 squarings */
         m.len = 96u;
         for (k = 0u; k < 96u; k++)
         {
@@ -3753,10 +3803,10 @@ void SSFBNUnitTest(void)
         m.limbs[0] |= 1u;
         m.limbs[95] |= 0x80000000u;
         _SSFBNUTCheckMontInitR2(&m);
-        _SSFBNUTCheckMontInitCounts(&m, 97u, 5u);
+        _SSFBNUTCheckMontInitCounts(&m, 1u, 24u, 2u);
 #endif
 #if SSF_BN_CONFIG_MAX_BITS >= 8192
-        /* 4096-bit full-width modulus (w = 2^12): 129 doublings and 5 squarings */
+        /* 4096-bit full-width modulus: 1 doubling, 32 limb shifts, 2 squarings */
         m.len = 128u;
         for (k = 0u; k < 128u; k++)
         {
@@ -3765,8 +3815,78 @@ void SSFBNUnitTest(void)
         m.limbs[0] |= 1u;
         m.limbs[127] |= 0x80000000u;
         _SSFBNUTCheckMontInitR2(&m);
-        _SSFBNUTCheckMontInitCounts(&m, 129u, 5u);
+        _SSFBNUTCheckMontInitCounts(&m, 1u, 32u, 2u);
 #endif
+    }
+
+    /* ---- MontInit limb shift: r * 2^32 mod m against SSFBNMod; quotient estimate 0, 1, 2 high ---- */
+    {
+        static const uint16_t widths[] = { 2u, 3u, 8u, 12u, 13u, SSF_BN_MAX_MOD_LIMBS };
+        SSFBN_DEFINE(m, SSF_BN_MAX_MOD_LIMBS);
+        SSFBN_DEFINE(r, SSF_BN_MAX_MOD_LIMBS);
+        uint32_t x = 0x3C6EF372u;
+        uint32_t seen[3] = { 0u, 0u, 0u };
+        uint32_t shape;
+        uint32_t t;
+        uint16_t wi;
+        uint16_t n;
+        uint16_t k;
+
+        for (wi = 0u; wi < (uint16_t)(sizeof(widths) / sizeof(widths[0])); wi++)
+        {
+            n = widths[wi];
+            /* Modulus shapes: random; smallest top limb over all-ones limbs (the estimate's */
+            /* worst case); smallest top limb over zeros; all ones                            */
+            for (shape = 0u; shape < 4u; shape++)
+            {
+                m.len = n;
+                r.len = n;
+                for (k = 0u; k < n; k++)
+                {
+                    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                    m.limbs[k] = (shape == 0u) ? x : (((shape == 2u) ? 0u : 0xFFFFFFFFu));
+                }
+                if ((shape == 1u) || (shape == 2u)) m.limbs[n - 1u] = 0x80000000u;
+                m.limbs[n - 1u] |= 0x80000000u;
+                m.limbs[0] |= 1u;
+
+                /* r = 0, 1, m - 1, m - 2 */
+                SSFBNSetZero(&r, n);
+                seen[_SSFBNUTCheckShiftLimb(&r, &m)]++;
+                r.limbs[0] = 1u;
+                seen[_SSFBNUTCheckShiftLimb(&r, &m)]++;
+                SSFBNCopy(&r, &m);
+                r.limbs[0] -= 1u;
+                seen[_SSFBNUTCheckShiftLimb(&r, &m)]++;
+                (void)SSFBNSubUint32(&r, &m, 2u);
+                seen[_SSFBNUTCheckShiftLimb(&r, &m)]++;
+
+                /* Top limb equal to m's with the rest below it: the estimate is capped */
+                SSFBNSetZero(&r, n);
+                r.limbs[n - 1u] = m.limbs[n - 1u];
+                if (SSFBNCmp(&r, &m) < 0) seen[_SSFBNUTCheckShiftLimb(&r, &m)]++;
+
+                /* Top limb one below m's over all-ones limbs, and random values below m */
+                for (k = 0u; k < n; k++) r.limbs[k] = 0xFFFFFFFFu;
+                r.limbs[n - 1u] = m.limbs[n - 1u] - 1u;
+                seen[_SSFBNUTCheckShiftLimb(&r, &m)]++;
+                for (t = 0u; t < 200u; t++)
+                {
+                    for (k = 0u; k < n; k++)
+                    {
+                        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                        r.limbs[k] = x;
+                    }
+                    r.limbs[n - 1u] %= m.limbs[n - 1u];
+                    seen[_SSFBNUTCheckShiftLimb(&r, &m)]++;
+                }
+            }
+        }
+
+        /* The estimate was exact, one high and two high at least once each */
+        SSF_ASSERT(seen[0] > 0u);
+        SSF_ASSERT(seen[1] > 0u);
+        SSF_ASSERT(seen[2] > 0u);
     }
 
     /* ---- RSA-PERF R4: fused constant-time ModExp table select vs a direct copy ---- */

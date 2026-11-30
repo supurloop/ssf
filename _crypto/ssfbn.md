@@ -105,8 +105,8 @@ other big-integer libraries.
   (4 squares + 1 multiply per 4 bits) versus 2 per bit for a bit-by-bit ladder, after
   amortising the 14-MontMul precompute.
 - **Montgomery context reuse is an important optimisation.** Initializing a `SSFBNMont_t`
-  with [`SSFBNMontInit()`](#montinit) costs about six Montgomery squarings (it computes
-  `R² mod m`), as much as a short exponentiation. For
+  with [`SSFBNMontInit()`](#montinit) costs about three Montgomery squarings for a modulus
+  whose top bit is set, about six otherwise (it computes `R² mod m`). For
   repeated operations against the same modulus — RSA sign/verify loops, DH key rotation,
   Miller-Rabin witness rounds — initialise once and reuse the context across
   [`SSFBNModExpMont()`](#modexp) / [`SSFBNMontMul()`](#montmul) /
@@ -633,7 +633,7 @@ depends only on the parity and length of `m`, which are public:
   for the call gives `a × R = MontMul(hi × R, R²) + lo × R (mod m)`, and one conversion out
   returns `a mod m`. Every product is exact because each chunk is `< R` and `R² mod m < m`.
   The work depends only on `a->len`, `m->len` and the bit length of `m` (through
-  [`SSFBNMontInit`](#montinit)'s doubling count), never on the value of `a` or on `m`'s other
+  [`SSFBNMontInit`](#montinit)'s step counts), never on the value of `a` or on `m`'s other
   bits; the intermediates and the context are wiped. About 5.6× faster than
   shift-and-subtract at 2048 mod 1024 bits on x86-64 (7.3× on
   32-bit ARM), which also takes RSA's CRT split `cB mod p`, `cB mod q` off a
@@ -884,14 +884,26 @@ Initialise `ctx` for modulus `m`. Precomputes `rr = R² mod m` and `mp = -m⁻¹
 must be odd (every cryptographic modulus used with this module is). `ctx->len` and the
 embedded `mod`/`rr` lengths are set from `m->len`, which must not exceed
 [`SSF_BN_MAX_MOD_LIMBS`](#ssf-bn-max-mod-limbs). `R²` is built from `2^(L-1)`, where `L` is
-the bit length of `m`: `w - L + 1 + j` modular doublings reach `2^(w+j) mod m`, with
-`w = 32 × len = j × 2^s`, then `s` Montgomery squarings each double the exponent offset up to
-`2^(2w)`. `j` starts as the odd part of `w` and takes factors of two from `s` while
-`2j <= len`, because about `len` doublings cost as much as one squaring. A full-width
-2048-bit modulus takes 65 doublings and 5 squarings (P-256: 9 and 5). The doubling count
-depends only on `L` and `len`, which are public for RSA moduli and fixed by the key size for
-their primes. Every step is constant-time. `m` may carry leading zero limbs (it
-then takes more doublings), and `m == 1` gives `rr == 0`. `R²` is built in `ctx->rr` itself
+the bit length of `m` and `w = 32 × len`, in one of two ways.
+
+- **Top bit of the top limb set and `len >= 2`** (every RSA modulus and prime of a supported
+  size, and the NIST primes and orders): one modular doubling gives `2^w mod m`. Then `j`
+  limb shifts, each `r × 2^32 mod m`, reach `2^(w + 32j) mod m`, and `s` Montgomery squarings
+  each double the exponent offset up to `2^(2w)`, with `len = j × 2^s`. `j` starts as the odd
+  part of `len` and takes factors of two from `s` while `8j <= len`. A limb shift estimates
+  the quotient from the top two limbs of `r` and the top limb of `m` (32 masked
+  shift-and-subtract steps, at most 2 too high because `m`'s top bit is set), subtracts
+  `q × m` in one pass, and then always makes two masked add-back passes. A 2048-bit modulus
+  takes 1 doubling, 16 limb shifts and 2 squarings (3072: 24 shifts; 4096: 32; P-256: 2
+  shifts and 2 squarings).
+- **Any other modulus:** `w - L + 1 + j` modular doublings reach `2^(w+j) mod m`, with
+  `w = j × 2^s`, then `s` squarings. `j` starts as the odd part of `w` and takes factors of two
+  from `s` while `2j <= len`.
+
+Which way is taken and every count depend only on `L` and `len`, which are public for RSA
+moduli and fixed by the key size for their primes. Every step is constant-time. `m` may carry
+leading zero limbs (it then takes the doubling way, with more doublings), and `m == 1` gives
+`rr == 0`. `R²` is built in `ctx->rr` itself
 (Montgomery squaring reads `mod` and `mp`, never `rr`), so no key-derived copy is left on the
 stack and the frame is a few dozen bytes. After copying `m` into `ctx->mod` only that copy is read, so `m` may be
 `&ctx->rr` or `&ctx->mod`.
@@ -1000,7 +1012,7 @@ void SSFBNModExpHalf(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN
 The table-scan address pattern and per-window timing are independent of the secret
 exponent value, and the window count is fixed at `max(e->len, ctx->len) · 32 / 4` — which
 depends only on public storage lengths. `SSFBNModExp` also builds its context with
-[`SSFBNMontInit`](#montinit), whose doubling count depends on the bit length of `m`; that is
+[`SSFBNMontInit`](#montinit), whose step counts depend on the bit length of `m`; that is
 public for RSA moduli and fixed by the key size for their primes. Cost is ~1.25
 multiplications per bit (4 squares
 + 1 multiply per 4-bit window) versus 2 per bit for a bit-by-bit ladder, after

@@ -110,7 +110,6 @@ typedef enum
 /* Stack bytes scrubbed below each sign / keygen entry point's frame on return. */
 #define SSF_RSA_STACK_SCRUB_L      ((size_t)SSF_BN_MAX_MOD_LIMBS)
 #define SSF_RSA_STACK_SCRUB_T      ((size_t)1u << SSF_BN_MODEXP_WIN_K)
-#define SSF_RSA_STACK_SCRUB_ALIGN  ((SSF_RSA_STACK_SCRUB_T >= 32u) ? 8u : 0u)
 
 /* Signing: the deeper of the CRT exponentiation chain and the blinding inverse chain */
 #define SSF_RSA_SIGN_STACK_SCRUB_EXP \
@@ -122,9 +121,12 @@ typedef enum
     (((SSF_RSA_SIGN_STACK_SCRUB_EXP > SSF_RSA_SIGN_STACK_SCRUB_INV) ? \
       SSF_RSA_SIGN_STACK_SCRUB_EXP : SSF_RSA_SIGN_STACK_SCRUB_INV) + \
      (size_t)SSF_RSA_CONFIG_STACK_SCRUB_MARGIN)
+/* Key generation: the Miller-Rabin chain; the last three terms follow frame alignment */
 #define SSF_RSA_KEYGEN_STACK_SCRUB_BYTES \
-    ((SSF_RSA_STACK_SCRUB_L * (44u + (4u * SSF_RSA_STACK_SCRUB_T))) + 400u + \
-     (8u * SSF_RSA_STACK_SCRUB_T) + SSF_RSA_STACK_SCRUB_ALIGN + \
+    ((SSF_RSA_STACK_SCRUB_L * (52u + (4u * SSF_RSA_STACK_SCRUB_T))) + 424u + \
+     (8u * SSF_RSA_STACK_SCRUB_T) + ((SSF_RSA_STACK_SCRUB_T == 4u) ? 40u : 0u) + \
+     ((SSF_RSA_STACK_SCRUB_T >= 256u) ? 8u : 0u) + \
+     ((SSF_RSA_STACK_SCRUB_L >= 128u) ? 16u : 0u) + \
      (size_t)SSF_RSA_CONFIG_STACK_SCRUB_MARGIN)
 
 /* --------------------------------------------------------------------------------------------- */

@@ -228,8 +228,10 @@ comparable security.
   two: the CRT exponentiation chain (the half-width window table, `T` `SSFBN_t` headers and
   the frames around them) and the blinding-inverse chain (`SSFBNModInvCT`, no table), which
   is the deeper one up to `k = 4`. It equals the call-graph depth for `k = 1` to `8` at each
-  cap. Keygen's model has the full-width window table of Miller-Rabin and is exact for
-  `k = 2` to `7`. A model must be re-measured if a frame on its chain changes.
+  cap. Keygen's model follows the Miller-Rabin chain with its full-width window table; it
+  equals the call-graph depth for `k = 2` to `8` at each cap, apart from one point where it
+  is 8 B over, and is 8-16 B over at `k = 1`. A model must be re-measured if a frame on its
+  chain changes.
 - **Keys are not parsed lazily on every call.** Each sign / verify / key-validate entry
   point re-parses the DER blob on entry. If you're signing many messages under the same
   key, this is a few hundred microseconds per call that could in principle be
@@ -283,7 +285,7 @@ the hash of every signature scheme) and `SSFRSAUnitTest` (main.c references it u
 | <a id="ssf-rsa-max-sig-size"></a>`SSF_RSA_MAX_SIG_SIZE` | Constant | Same as `SSF_RSA_MAX_KEY_BYTES`. RSA signatures are always exactly `keyBytes` long. |
 | <a id="ssf-rsa-max-pub-key-der-size"></a>`SSF_RSA_MAX_PUB_KEY_DER_SIZE` | Constant | `SSF_RSA_MAX_KEY_BYTES + 40` — maximum DER size of a PKCS#1 `RSAPublicKey`. |
 | <a id="ssf-rsa-max-priv-key-der-size"></a>`SSF_RSA_MAX_PRIV_KEY_DER_SIZE` | Constant | `5 × SSF_RSA_MAX_KEY_BYTES + 200` — maximum DER size of a PKCS#1 `RSAPrivateKey` (holds `n, e, d, p, q, dp, dq, qInv`). |
-| <a id="ssf-rsa-stack-scrub-bytes"></a>`SSF_RSA_SIGN_STACK_SCRUB_BYTES`, `SSF_RSA_KEYGEN_STACK_SCRUB_BYTES` | Constant | Bytes of stack zeroed below the sign / keygen entry points' frames on return: the depth their `ssfbn` calls reach (Cortex-M4 GCC `-Os`), from `SSF_BN_MAX_MOD_LIMBS` and the window size `SSF_BN_MODEXP_WIN_K`, plus `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`. 9,424 / 14,352 at the RSA-4096 cap with the default window (7,208 / 10,896 at 3072, 4,992 / 7,440 at 2048). |
+| <a id="ssf-rsa-stack-scrub-bytes"></a>`SSF_RSA_SIGN_STACK_SCRUB_BYTES`, `SSF_RSA_KEYGEN_STACK_SCRUB_BYTES` | Constant | Bytes of stack zeroed below the sign / keygen entry points' frames on return: the depth their `ssfbn` calls reach (Cortex-M4 GCC `-Os`), from `SSF_BN_MAX_MOD_LIMBS` and the window size `SSF_BN_MODEXP_WIN_K`, plus `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`. 9,424 / 15,416 at the RSA-4096 cap with the default window (7,208 / 11,688 at 3072, 4,992 / 7,976 at 2048). |
 | <a id="ssfrsahash-t"></a>`SSFRSAHash_t` | Enum | Hash selector: `SSF_RSA_HASH_SHA256`, `SSF_RSA_HASH_SHA384`, `SSF_RSA_HASH_SHA512` (plus `MIN` / `MAX` sentinels). |
 
 <a id="functions"></a>

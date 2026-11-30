@@ -6,8 +6,8 @@ Scope      : SSFRSASignPKCS1 / SignPSS / VerifyPKCS1 / VerifyPSS at 4096 bits an
              i.e. after everything in rsa_bn_perf_audit.txt (R1-R5, R3(c), R9(a), R10 parts).
 Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde). T10 DONE
              (63d4ba7). T11 DONE (931d3ca); T8(c) measured with it and dropped. T7 DONE
-             (results at the end of file).
-             T16: public half done with T6. T18 deferred. T19 to do. All other items OPEN.
+             (8bb40bf). T16, T18 DONE (results at the end of file). T19 to do. T20 added
+             (open). All other items OPEN.
              Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
 
@@ -33,6 +33,7 @@ SUMMARY
   T17  -      Considered, not worth doing (recorded so they are not looked at again)
   T18  RAM    Keygen stack scrub is 1,048 B short of keygen's depth (found in T5)     measured
   T19  test   Wycheproof RSA signature vectors (v1.5 and PSS verify)                  to do
+  T20  RAM    Keygen: Miller-Rabin at prime width (half-size table and residues)     estimate
 
   Recommended order: T3-T6 (RAM, no speed or security cost), T1, T2 (if an M0+ port uses RSA),
   T10(a) or (c), T8, T9, T11. T7 and T15 change behaviour or public surface: decide first.
@@ -272,7 +273,7 @@ T15. Code a sign / verify image links but never runs                    OPEN, es
     (SSFBNModOdd); SSFBNMul gets about 25% slower for large equal-size operands (no hot
     caller in tree); the Karatsuba unit tests need a gate.
 
-T16. SSFRSAPrivKeyIsValid / SSFRSAPubKeyIsValid frames (adjacent)   public half DONE (with T6)
+T16. SSFRSAPrivKeyIsValid / SSFRSAPubKeyIsValid frames (adjacent)        DONE (results below)
     Not on the sign / verify path, but SSFRSAPrivKeyIsValid's frame is 13,496 B (13 bignums
     at SSF_BN_MAX_LIMBS) and can be the RSA stack peak of a system that validates keys.
     Sizing to modulus / half width and reusing check, eRed and prod: about 5 KB.
@@ -290,7 +291,7 @@ T17. Looked at, not worth doing
       - Decided before and unchanged: 32-bit exponent blinds, the half-width blinding
         inverse, a persistent blinding pair (rsa_bn_perf_audit.txt R3, R10).
 
-T18. SSF_RSA_KEYGEN_STACK_SCRUB_BYTES is stale              OPEN, deferred (user, 2026-11-30)
+T18. SSF_RSA_KEYGEN_STACK_SCRUB_BYTES is stale                           DONE (results below)
     Found while re-deriving the sign scrub. At the 4096 cap, K = 4, M4 GCC -Os, the deepest
     chain below SSFRSAKeyGen is SSFBNGenPrime 64 + _SSFBNMillerRabin 4,760 + SSFBNModExpMont
     9,248 + core 192 + SSFBNMontSquare 1,112 + 24 = 15,400 B; the keygen scrub is 14,352 B.
@@ -312,6 +313,17 @@ T19. Wycheproof RSA signature vectors                                           
     each "acceptable" flag (SSF's exact-match compare should reject legacy encodings).
     Cost: several JSON files and generated headers, a longer RSA unit test, and any findings
     it turns up are separate fixes.
+
+T20. Key generation: Miller-Rabin at prime width                                 OPEN, estimate
+    Found in T16. After T16 the keygen peak (20,248 B at the 4096 cap) is SSFRSAKeyGen 4,832
+    over SSFBNGenPrime -> _SSFBNMillerRabin 4,760 -> SSFBNModExpMont 9,248 -> ... 15,416 B,
+    all of it sized for a full-width modulus although an RSA prime is half that. A
+    prime-width entry (as SSFBNModExpHalf is to SSFBNModExp: half-size window table, and
+    Miller-Rabin's residues and context at SSF_BN_HALF_MOD_LIMBS) would take about 4.6 KB
+    off the table and about 2.3 KB off Miller-Rabin's frame: keygen peak to about 13 KB.
+    Estimate from frame arithmetic, not prototyped. Cost: a second, narrower Miller-Rabin
+    path in ssfbn (code size; SSFBNIsProbablePrime must still take full-width inputs), and
+    the keygen scrub model again. No speed change expected.
 
 NOTES
 -----
@@ -1024,3 +1036,52 @@ Measured, Cortex-M4 GCC -Os, call graph (bytes), against 931d3ca; all outputs id
   frame). TLS client pollOpen: 13,432 B at the 4096 cap, 10,512 B at 3072 (was 13,904 /
   10,856 at T6, +8 from T11, less this).
   Code: ssfrsa.o +3 B (M4), -11 B (M0+). Speed: unchanged (sign and verify within 0.04%).
+
+T16 + T18 RESULTS (2026-11-30, on 8bb40bf)
+------------------------------------------
+T16 was widened to key generation's frames in ssfrsa.c, which had the same oversized bignums;
+that is what T18's re-derivation then measures.
+
+T16 (ssfrsa.c)
+  - SSFRSAPrivKeyIsValid: its bignums at modulus width (n, d, p * q) and prime width (p, q,
+    dp, dq, qInv, p - 1, q - 1 and the two reduction results) instead of twice modulus width.
+  - Key generation: n = p * q is multiplied straight into n; p and q are swapped with
+    SSFBNCondSwap, no temporary; the derive step's eight bignums at prime or modulus width
+    (e in 8 limbs); the encoders' byte buffers sized for a modulus (or for e), with a
+    contract check that each field fits. _SSFRSAKeyGenEncode loses its nLimbs argument.
+  Not changed: SSFRSAFipsECoprimeOK, SSFRSAFipsPrimeDistanceOK (public, tested with
+  full-capacity operands; not on a peak), and ssfbn (see T20).
+
+T18 (ssfrsa.h)
+  SSF_RSA_KEYGEN_STACK_SCRUB_BYTES = L * (52 + 4 T) + 424 + 8 T, plus three small alignment
+  terms (40 at K = 2, 8 at K = 8, 16 at the 4096 cap). At K = 4: 15,416 / 11,688 / 7,976 at the
+  4096 / 3072 / 2048 caps (were 14,352 / 10,896 / 7,440). Against the call-graph depth below
+  SSFRSAKeyGen at L = 64 / 96 / 128 and K = 1..8: equal at 20 of 24 points, 8-16 B over at the
+  other four (K = 1 at each cap; K = 6 at 2048), never short. SSF_RSA_STACK_SCRUB_ALIGN is
+  gone (keygen was its only user). The sign model is untouched and still exact.
+
+Tests
+  - Red, then green: the frame and peak ceilings (SSFRSAPrivKeyIsValid peak <= 9,000,
+    SSFRSAKeyGen peak <= 21,000 at the 4096 cap; red at 16,864 / 26,120); the three SAFE-05
+    keygen scrub constants (red on the old formula).
+  - Existing tests are the oracle for the resizing: key generation at 2048 / 3072 / 4096 with
+    the OpenSSL cross-checks, SSFRSAPrivKeyIsValid on generated, foreign and tampered keys,
+    the wipe-hook counts (RSA-12), the stack scan for prime limbs after keygen, and the
+    unit-test fill of uninitialised bignum storage. All pass.
+  - Bench: key generation with fixed entropy produces the same key before and after.
+  - Stack map after a 2048-bit keygen (4096-cap build): before, non-zero words remained
+    below the scrubbed region down to the deepest point reached; after, everything from the
+    keygen frame down to the untouched stack is zero.
+  - Unit tests: host ssfrsa, ssfx509, ssftlsc, ssfcms. No new diagnostics in the 7 RSA
+    configurations; build-arm.sh 0 warnings.
+  Not run: target builds (no ssfbn change), the full ./ssf, ./ssf-asan and qemu-arm suites.
+
+Measured, Cortex-M4 GCC -Os, call graph (bytes), against 8bb40bf
+                               4096 cap             3072 cap     2048 cap
+  SSFRSAKeyGen frame         10,704 ->  4,832
+  SSFRSAKeyGen peak          26,120 -> 20,248        15,368       10,496
+  SSFRSAPrivKeyIsValid frame 12,496 ->  4,056
+  SSFRSAPrivKeyIsValid peak  16,864 ->  8,424
+  Painted (4096 cap): keygen 26,112 -> 20,240; private-key validation 16,832 -> 8,392.
+  Sign and verify: unchanged (12,424 / 4,400 painted; same signatures).
+  Code: ssfrsa.o 7,006 -> 6,818 B (-188 B, M4). Speed: not affected (no arithmetic changed).

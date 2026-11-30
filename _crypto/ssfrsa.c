@@ -266,8 +266,8 @@ static bool _SSFRSAPubKeyEncode(const SSFBN_t *n, const SSFBN_t *e, uint8_t *der
 {
     size_t nBytes;
     size_t eBytes;
-    uint8_t nBuf[SSF_BN_MAX_BYTES + 1u];
-    uint8_t eBuf[SSF_BN_MAX_BYTES + 1u];
+    uint8_t nBuf[SSF_RSA_MAX_KEY_BYTES + 1u];
+    uint8_t eBuf[(SSF_RSA_E_LIMBS * sizeof(SSFBNLimb_t)) + 1u];
     uint32_t nEncLen;
     uint32_t eEncLen;
     uint32_t contentLen;
@@ -281,6 +281,8 @@ static bool _SSFRSAPubKeyEncode(const SSFBN_t *n, const SSFBN_t *e, uint8_t *der
 
     nBytes = (size_t)n->len * sizeof(SSFBNLimb_t);
     eBytes = (size_t)e->len * sizeof(SSFBNLimb_t);
+    SSF_REQUIRE(nBytes < sizeof(nBuf));
+    SSF_REQUIRE(eBytes < sizeof(eBuf));
     if (!SSFBNToBytes(n, nBuf, nBytes)) return false;
     if (!SSFBNToBytes(e, eBuf, eBytes)) return false;
 
@@ -423,7 +425,7 @@ static bool _SSFRSAPrivKeyEncodeBuf(const SSFBN_t *n, const SSFBN_t *e, const SS
     SSF_REQUIRE(der != NULL);
     SSF_REQUIRE(derLen != NULL);
     SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(bufSize >= (SSF_BN_MAX_BYTES + 1u));
+    SSF_REQUIRE(bufSize >= (SSF_RSA_MAX_KEY_BYTES + 1u));
 
     /* Version = 0 */
     if (!SSFASN1EncIntU64(NULL, 0, 0, &encLens[0])) return false;
@@ -432,6 +434,7 @@ static bool _SSFRSAPrivKeyEncodeBuf(const SSFBN_t *n, const SSFBN_t *e, const SS
     for (i = 1; i < 9u; i++)
     {
         size_t magLen = (size_t)fields[i]->len * sizeof(SSFBNLimb_t);
+        SSF_REQUIRE(magLen < bufSize);
         if (!SSFBNToBytes(fields[i], buf, magLen)) return false;
         fieldBytes[i] = _SSFRSANormalizeMag(buf, magLen);
         if (!SSFASN1EncInt(NULL, 0, buf, (uint32_t)fieldBytes[i], &encLens[i])) return false;
@@ -478,7 +481,7 @@ static bool _SSFRSAPrivKeyEncode(const SSFBN_t *n, const SSFBN_t *e, const SSFBN
                                  const SSFBN_t *dq, const SSFBN_t *qInv, uint8_t *der,
                                  size_t derSize, size_t *derLen)
 {
-    uint8_t buf[SSF_BN_MAX_BYTES + 1u];
+    uint8_t buf[SSF_RSA_MAX_KEY_BYTES + 1u];
     bool ok;
 
     SSF_REQUIRE(n != NULL);
@@ -924,19 +927,19 @@ bool SSFRSAPubKeyIsValid(const uint8_t *pubKeyDer, size_t pubKeyDerLen)
 /* --------------------------------------------------------------------------------------------- */
 bool SSFRSAPrivKeyIsValid(const uint8_t *privKeyDer, size_t privKeyDerLen)
 {
-    SSFBN_DEFINE(n, SSF_BN_MAX_LIMBS);
+    SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS);
     SSFBN_DEFINE(e, SSF_RSA_E_LIMBS);
-    SSFBN_DEFINE(d, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(p, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(q, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(dp, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(dq, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(qInv, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(prod, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(pm1, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(qm1, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(check, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(eRed, SSF_BN_MAX_LIMBS);
+    SSFBN_DEFINE(d, SSF_RSA_MAX_N_LIMBS);
+    SSFBN_DEFINE(p, SSF_RSA_MAX_HALF_LIMBS);
+    SSFBN_DEFINE(q, SSF_RSA_MAX_HALF_LIMBS);
+    SSFBN_DEFINE(dp, SSF_RSA_MAX_HALF_LIMBS);
+    SSFBN_DEFINE(dq, SSF_RSA_MAX_HALF_LIMBS);
+    SSFBN_DEFINE(qInv, SSF_RSA_MAX_HALF_LIMBS);
+    SSFBN_DEFINE(prod, SSF_RSA_MAX_N_LIMBS);       /* p * q; then qInv * q mod p */
+    SSFBN_DEFINE(pm1, SSF_RSA_MAX_HALF_LIMBS);
+    SSFBN_DEFINE(qm1, SSF_RSA_MAX_HALF_LIMBS);
+    SSFBN_DEFINE(check, SSF_RSA_MAX_HALF_LIMBS);
+    SSFBN_DEFINE(eRed, SSF_RSA_MAX_HALF_LIMBS);
     uint16_t nLimbs;
     bool ok = false;
 
@@ -1035,8 +1038,6 @@ static bool _SSFRSAKeyGenPrimes(uint16_t bits, SSFBN_t *p, SSFBN_t *q, SSFBN_t *
     uint8_t entropy[SSF_PRNG_ENTROPY_SIZE];
     uint16_t halfBits;
     uint16_t nLimbs;
-    SSFBN_DEFINE(tmp, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(prod, SSF_BN_MAX_LIMBS);
     bool ok = false;
 
     SSF_REQUIRE(p != NULL);
@@ -1061,26 +1062,21 @@ static bool _SSFRSAKeyGenPrimes(uint16_t bits, SSFBN_t *p, SSFBN_t *q, SSFBN_t *
     /* Is p < q? */
     if (SSFBNCmp(p, q) < 0)
     {
-        /* Yes, swap so p > q for CRT; tmp briefly holds the original p */
-        SSFBNCopy(&tmp, p);
-        SSFBNCopy(p, q);
-        SSFBNCopy(q, &tmp);
+        /* Yes, swap so p > q for CRT */
+        SSFBNCondSwap(p, q, 1u);
     }
 
-    /* n = p * q */
-    SSFBNMul(&prod, p, q);
-    n->len = nLimbs;
-    memcpy(n->limbs, prod.limbs, (size_t)nLimbs * sizeof(SSFBNLimb_t));
+    /* n = p * q: two half-width primes give exactly nLimbs limbs */
+    SSFBNMul(n, p, q);
+    SSF_ENSURE(n->len == nLimbs);
 
     ok = true;
 
 cleanup_prng:
     SSFPRNGDeInitContext(&prng);
 cleanup:
-    /* Wipe the entropy buffer and scratch BNs that briefly held p, q, or p*q. */
+    /* Wipe the entropy buffer. */
     _SSFRSASecureWipe(entropy, sizeof(entropy));
-    SSFBNZeroize(&tmp);
-    SSFBNZeroize(&prod);
     return ok;
 }
 
@@ -1174,14 +1170,14 @@ void _SSFRSAInvE65537Test(SSFBN_t *d, const SSFBN_t *lambda, SSFBN_t *t, uint16_
 static bool _SSFRSAKeyGenDerive(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t *q, SSFBN_t *d,
                                 SSFBN_t *dp, SSFBN_t *dq, SSFBN_t *qInv)
 {
-    SSFBN_DEFINE(pm1, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(qm1, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(g, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(lambda, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(eFull, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(pm1Div, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(prod, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(rem, SSF_BN_MAX_LIMBS);
+    SSFBN_DEFINE(pm1, SSF_RSA_MAX_HALF_LIMBS);
+    SSFBN_DEFINE(qm1, SSF_RSA_MAX_HALF_LIMBS);
+    SSFBN_DEFINE(g, SSF_RSA_MAX_HALF_LIMBS);
+    SSFBN_DEFINE(lambda, SSF_RSA_MAX_N_LIMBS);
+    SSFBN_DEFINE(eFull, SSF_RSA_E_LIMBS);
+    SSFBN_DEFINE(pm1Div, SSF_RSA_MAX_HALF_LIMBS);
+    SSFBN_DEFINE(prod, SSF_RSA_MAX_N_LIMBS + 1u); /* lambda; then d's scratch, one limb more */
+    SSFBN_DEFINE(rem, SSF_RSA_MAX_HALF_LIMBS);
     bool ok = false;
 
     SSF_REQUIRE(p != NULL);
@@ -1197,7 +1193,7 @@ static bool _SSFRSAKeyGenDerive(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t
     (void)SSFBNSubUint32(&qm1, q, 1u);
 
     /* Explicit FIPS check: e _|_ (p-1) and e _|_ (q-1) (caller retries with fresh primes). */
-    SSFBNSetUint32(&eFull, 65537u, nLimbs);
+    SSFBNSetUint32(&eFull, 65537u, SSF_RSA_E_LIMBS);
     if (!SSFRSAFipsECoprimeOK(&eFull, &pm1, &qm1)) goto cleanup;
 
     /* g = gcd(pm1, qm1) */
@@ -1250,11 +1246,11 @@ cleanup:
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFRSAKeyGenEncode(const SSFBN_t *n, const SSFBN_t *d, const SSFBN_t *p,
                                 const SSFBN_t *q, const SSFBN_t *dp, const SSFBN_t *dq,
-                                const SSFBN_t *qInv, uint16_t nLimbs, uint8_t *privKeyDer,
+                                const SSFBN_t *qInv, uint8_t *privKeyDer,
                                 size_t privKeyDerSize, size_t *privKeyDerLen, uint8_t *pubKeyDer,
                                 size_t pubKeyDerSize, size_t *pubKeyDerLen)
 {
-    SSFBN_DEFINE(e, SSF_BN_MAX_LIMBS);
+    SSFBN_DEFINE(e, SSF_RSA_E_LIMBS);
 
     SSF_REQUIRE(n != NULL);
     SSF_REQUIRE(d != NULL);
@@ -1268,7 +1264,7 @@ static bool _SSFRSAKeyGenEncode(const SSFBN_t *n, const SSFBN_t *d, const SSFBN_
     SSF_REQUIRE(pubKeyDer != NULL);
     SSF_REQUIRE(pubKeyDerLen != NULL);
 
-    SSFBNSetUint32(&e, 65537u, nLimbs);
+    SSFBNSetUint32(&e, 65537u, SSF_RSA_E_LIMBS);
 
     if (!_SSFRSAPubKeyEncode(n, &e, pubKeyDer, pubKeyDerSize, pubKeyDerLen)) return false;
     if (!_SSFRSAPrivKeyEncode(n, &e, d, p, q, dp, dq, qInv,
@@ -1340,7 +1336,7 @@ bool SSFRSAKeyGen(uint16_t bits, uint8_t *privKeyDer, size_t privKeyDerSize, siz
     }
     if (!ok) goto cleanup;
 
-    if (!_SSFRSAKeyGenEncode(&n, &d, &p, &q, &dp, &dq, &qInv, nLimbs,
+    if (!_SSFRSAKeyGenEncode(&n, &d, &p, &q, &dp, &dq, &qInv,
                              privKeyDer, privKeyDerSize, privKeyDerLen,
                              pubKeyDer, pubKeyDerSize, pubKeyDerLen))
     {

@@ -62,6 +62,21 @@ typedef struct
 
 #define SSF_MPOOL_ALIGN ((uint32_t)offsetof(SSFMPoolAlignProbe_t, a))
 
+/* Aligned block header; block layout is [header][blockSize bytes][3-byte canary][owner] */
+#define SSF_MPOOL_HDR_SIZE ((((((uint32_t)sizeof(SSFLLItem_t)) + SSF_MPOOL_ALIGN) - 1u) / \
+                             SSF_MPOOL_ALIGN) * SSF_MPOOL_ALIGN)
+
+/* Largest single block allocation, header and canary included */
+#if SIZE_MAX < UINT32_MAX
+#define SSF_MPOOL_MAX_MEM_SIZE ((uint32_t)SIZE_MAX)
+#else
+#define SSF_MPOOL_MAX_MEM_SIZE (UINT32_MAX)
+#endif
+
+/* Largest blockSize SSFMPoolInit accepts */
+#define SSF_MPOOL_MAX_BLOCK_SIZE ((SSF_MPOOL_MAX_MEM_SIZE - SSF_MPOOL_HDR_SIZE) - \
+                                  ((uint32_t)sizeof(uint32_t)))
+
 typedef struct SSFMPool
 {
     SSFLL_t avail;

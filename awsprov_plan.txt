@@ -35,7 +35,9 @@ Status     : G01 done (commit 9041eba, 2026-11-26). G02 done (commit d510ab3, 20
              G10 done (commit 412fd9d, 2026-11-29).
              V00 done (commit d2e8814, 2026-11-29).
              G15 done (commit 1b80092, 2026-11-29).
-             S01 done (2026-11-30).
+             S01 done (commit bf9c7db, 2026-11-30).
+             G16 done (commit 1f3b09f, 2026-11-30).
+             V01 tool side done (2026-11-30); the AWS run waits for the account.
              Everything else is plan only.
 
 Layout
@@ -1765,6 +1767,73 @@ AWSPROV-S01  ssfmqttc: conform to claude.ssf (requested 2026-11-30)
     - Coverage: ssfmqttc.c 98.67% of 980 lines. ./ssf 64/64; ASan + UBSan 64/64; ARM and XC32
       0 warnings; XC16 0 on ssfmqttc.c, 3 on ssfmqttc_ut.c, the same 3 as at HEAD.
 
+AWSPROV-G16  ssfmpool: SSFMPoolInit asserts on a block size its arithmetic cannot hold
+  Why    : Found by the S01 review (2026-11-30). ssfmqttc caps its block sizes itself now, but
+           SSFMPoolInit is a public API and any other caller is exposed.
+  Found  : _struct/ssfmpool.c:62 computes memSize = blockSize + SSF_MPOOL_HDR_SIZE + 4 in
+           uint32_t; Init checks only blockSize > 0. Each block is
+           [aligned header][blockSize][3-byte canary][owner]; the header is 32 B on this x64
+           host (SSF_MPOOL_ALIGN 16), smaller on MCUs.
+           1. Wrap: blockSize > UINT32_MAX - header - 4 makes memSize a few bytes. malloc
+              succeeds, then the canary memcpy at mem + header + blockSize writes about 4 GB
+              away (64-bit) or just before the allocation (32-bit: heap metadata). The pool
+              records the huge blockSize, so SSFMPoolAlloc's size <= blockSize check passes
+              and callers write past a tiny block.
+           2. Narrow size_t: SSF_MALLOC is malloc(size_t). On XC16 and other 8/16-bit targets
+              size_t is 16 bits, so any memSize > 65535 is truncated silently: blockSize
+              65536 gives malloc(4) and memset then clears 65540 bytes. A block just over 64 KB
+              is a plausible configuration mistake; -Wconversion is off, so no warning.
+           Not reachable from the network: sizes are firmware configuration. Callers: ssfsm
+           (sizeof constants, safe), ssfmqttc (app sizes plus a header; S01's 268,435,460 B
+           cap closes case 1, not case 2 on XC16), and any app using the public API.
+           SSFMPoolDeInit repeats the arithmetic; it is safe once Init refuses such pools.
+  D1     : Form of the check.
+           A (recommended): ssfmpool.h gains SSF_MPOOL_HDR_SIZE (moved from the .c) and
+             SSF_MPOOL_MAX_BLOCK_SIZE = (the smaller of UINT32_MAX and SIZE_MAX) - header - 4,
+             chosen with #if SIZE_MAX < UINT32_MAX, so no comparison is always true
+             (-Wtype-limits). One SSF_REQUIRE(blockSize <= SSF_MPOOL_MAX_BLOCK_SIZE), before
+             memSize is computed. Callers and tests can name the limit, and the same test
+             checks the boundary on every target.
+           B: two private REQUIREs in ssfmpool.c (wrap, then SIZE_MAX), nothing public.
+  D2     : ssfmqttc. A (recommended): unchanged. Its MQTT cap states a protocol limit and is
+           tested; an XC16 build with a block over the pool limit now asserts in
+           SSFMPoolInit instead of corrupting the heap. B: also require
+           blockSize + its header <= SSF_MPOOL_MAX_BLOCK_SIZE in SSFMQTTCInit, for an assert
+           that names ssfmqttc.
+  Change : ssfmpool.h (two macros), ssfmpool.c (the REQUIRE; memSize computed after the
+           checks), ssfmpool.md (the parameter limit, the macro, the assert), ssfmpool_ut.c.
+           No change for any valid pool. Code: one compare in SSFMPoolInit, about 8-12 B.
+  Test   : TDD: SSF_ASSERT_TEST(SSFMPoolInit(&pool, 1, SSF_MPOOL_MAX_BLOCK_SIZE + 1)) and
+           with UINT32_MAX. Red before the fix is a crash on this host (the canary write lands
+           about 4 GB away), not a clean assert; green after. The SIZE_MAX branch is compiled
+           only for a narrower size_t: confirm with XC16 that it builds with 0 warnings and
+           that SSF_MPOOL_MAX_BLOCK_SIZE is below 65536 there (a static check in the UT).
+           Audit: mutants on the REQUIRE and the macro (off by one); ./ssf; ASan; features.sh
+           rows using ssfsm and ssfmqttc (thread0, mqttcsmall, mqttcbig); ARM, XC32 (warnings
+           only), XC16; size; an independent review.
+  Approved: D1 and D2 option A, 2026-11-30 (TDD, then the audit).
+
+  Result (2026-11-30)
+    - ssfmpool.h: SSF_MPOOL_HDR_SIZE (moved from the .c), SSF_MPOOL_MAX_MEM_SIZE (the
+      smaller of UINT32_MAX and SIZE_MAX, chosen with #if) and SSF_MPOOL_MAX_BLOCK_SIZE.
+      Every toolchain here defines SIZE_MAX as a plain constant (glibc, XC16 UINT16_MAX,
+      XC32 and arm __SIZE_MAX__). Limits: UINT32_MAX - 36 on this x64 host, 65,525 on XC16.
+    - ssfmpool.c: SSF_REQUIRE(blockSize <= SSF_MPOOL_MAX_BLOCK_SIZE); memSize is computed
+      after the checks. DeInit, Alloc and Free are safe once Init refuses such pools.
+    - ssfmpool.md: the limit in the blockSize row, the Returns line and a design bullet; the
+      four public constants in the Definitions table (the review noted they were missing).
+    - Tests (TDD): SSFMPoolInit(1, UINT32_MAX) crashed before (segfault: the canary write
+      landed about 4 GB away) and asserts after; SSF_MPOOL_MAX_BLOCK_SIZE + 1 asserts.
+      File-scope compile-time checks that the largest block plus header and canary fits
+      uint32_t and size_t; they compile on XC16 too.
+    - ssfmqttc unchanged (D2 A).
+    - Mutants: 4, 3 killed. The survivor rejects exactly SSF_MPOOL_MAX_BLOCK_SIZE; proving that
+      value is accepted needs a ~4 GB allocation on the host, so it is untested.
+    - Size, Cortex-M4 and M0+ -Os: ssfmpool.c 656 -> 668 B and 728 -> 740 B (+12 B); no RAM.
+    - ./ssf 64/64; ASan + UBSan 64/64; ARM, XC32, XC16 0 warnings on ssfmpool.c/_ut.c,
+      ssfsm.c and ssfmqttc.c. Independent review: no correctness issues; its doc findings
+      fixed.
+
 No gap for ssftlsc: TLS 1.3, mutual TLS, SNI and ALPN already cover AWS (1.2).
 No gap for ssfmqttc routing: its rx and event callbacks are bound at SSFMQTTCInit, and
 SSFMQTTCDeInit/Init are allowed in STOPPED, so the app Inits with ssfawsprov's callbacks for
@@ -3310,6 +3379,66 @@ AWSPROV-V01  TLS and MQTT connectivity, before M07
       iot:DescribeEndpoint, iot:DescribeDomainConfiguration, iot:CreateCertificateFromCsr,
       iot:CreatePolicy, iot:AttachPolicy, iot:DetachPolicy, iot:UpdateCertificate,
       iot:DeleteCertificate, iot:DeletePolicy.
+
+  Refresh (2026-11-30)
+    - Unchanged since 2026-11-29: tools/tlsc-interop has no new commits; the AWS CLI is still
+      not installed here; ssfmqttc's S01 and ssfmpool's G16 changes do not touch the driver,
+      which sends its own CONNECT.
+    - New since: the V00 simulator encodes three behaviours marked "ASSUMED (V01)" in
+      _net/ssfawsprov_sim.c, which V01's rows can settle:
+        :687  a client id outside 1..128 bytes gets CONNACK 2
+        :692  no or an unusable client certificate ends at CONNACK 5 (in the simulator; on the
+              wire the TLS handshake should refuse it first)
+        :717  a keepAlive outside 30..1200 s is clamped, not refused
+      Added rows: keepAlive 10 and 1300 s on 8883 (record the CONNACK code; AWS may accept and
+      clamp, or refuse); the 129-byte client id row records the CONNACK code, or a close.
+    - D5 (new) Simulator follow-up. A (recommended): where a row differs from an ASSUMED (V01)
+      behaviour, V01's commit corrects the simulator and its test, and the comment cites the
+      run date in place of ASSUMED; where it matches, only the comment changes. B: record the
+      differences only and change the simulator in a later item.
+    - The AWS facts in section 1 were read on 2026-11-26; aws-setup.sh prints the endpoint's
+      TLS policy and the run records what AWS actually did, so stale docs cannot change the
+      result, only the expectations.
+    - Size: the driver and scripts are host tools; no SSF module or target code changes, apart
+      from the simulator under D5.
+  Approved: D1-D5 option A, 2026-11-30 (TDD, then the audit). The AWS rows wait for the
+  account, CLI and credentials; the tool side is built and tested now.
+
+  Result, tool side (2026-11-30); the AWS run is still to do
+    - tlsc_interop.c: --client-id (0..65535 bytes) and --keepalive (checked numeric, 0..65535)
+      build the CONNECT (remaining length as a variable byte integer); new result fields connack
+      (return code, -1 if none) and ackflags; mqtt=1 now also needs flags 0 (clean session).
+    - interop.py: a strict local TLS 1.3 MQTT stand-in (minimal length encoding, exact field
+      layout, closes on any mismatch) and 9 mqtt rows; 9 aws rows behind --aws, 4 with expected
+      results, 5 that only record what AWS does (SEEN; they fail only if the row itself broke,
+      and the summary counts them apart); a driver timeout no longer echoes its argv.
+    - aws-setup.sh / aws-teardown.sh (D2 A, D3 A, D4 A): roots from the system trust bundle
+      (download with a warning only if absent) and before anything is created in AWS; key and
+      CSR here; every resource recorded in state.env before or as it is created; the policy
+      ARN from the certificate's partition, region and account; --region on every call; exit 3
+      on a TLS12_* endpoint policy and 4 if it cannot be read (unless --force), both before
+      anything is created; teardown drops each finished step from state.env, treats not-found
+      as done, retries DeleteConflict, and deletes only the files setup wrote. SSF_AWS_DIR may
+      not point into the repository outside .cache/. --dry-run on both.
+    - aws-selftest.sh: 54 checks against stub aws and curl (the stub signs the real CSR).
+    - run.sh: --aws; the object list now takes only build/*.o and build/_*/ (it had picked up
+      build/arm cross objects and failed to link); --self-test had silently stopped breaking
+      CCM since a437c2d removed the comment its sed matched: re-anchored on the case label.
+    - Tests (TDD): the mqtt rows failed first (unknown options, no connack field), then
+      passed; the selftest failed first (no scripts). Mutants on the CONNECT encoding (the
+      continuation bit, keepAlive byte order, the CONNACK code, the client id length): 4, all
+      killed by the mqtt rows.
+    - Local interop 167/167; --self-test exactly the 30 CCM rows fail; ASan driver 13/13 mqtt
+      rows; the aws rows against a closed local port: run, record, no harness errors.
+    - Independent review: no defects in the CONNECT encoding, CLI usage, policy or teardown
+      order; its 10 findings fixed (teardown could rm -rf any SSF_AWS_DIR; a certificate created
+      but not yet recorded; teardown that never converged; an unreadable endpoint policy that
+      went on; region/partition; roots trusted by name only; identifiers in output; SEEN rows
+      always passing; CONNACK flags; stand-in strictness).
+    - D5: the simulator's ASSUMED (V01) behaviours change only after the AWS run.
+    - Still to do (needs you): AWS CLI v2 installed and configured for a test account, then
+      aws-setup.sh, run.sh --aws --only aws, aws-teardown.sh; then the results go into
+      ssfawsprov.md and this entry, and the simulator per D5.
 
 AWSPROV-V02  Capture real provisioning responses, before finalizing M04/M05 fixtures
   Do     : Using the AWS CLI or SDK (not SSF), run CreateCertificateFromCsr and RegisterThing on

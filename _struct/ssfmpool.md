@@ -33,7 +33,11 @@ Each block is guarded by a canary value that detects buffer overruns at free tim
 - Every block is aligned to `SSF_MPOOL_ALIGN` bytes, the strictest alignment of the basic C
   types (as `malloc()` guarantees), so it can hold any struct, including ones with `uint64_t`,
   `double` or `long double` members. `SSF_MALLOC` must return memory aligned that strictly;
-  `SSFMPoolInit()` asserts if it does not. The per-block header is padded to keep the alignment.
+  `SSFMPoolInit()` asserts if it does not. The per-block header (`SSF_MPOOL_HDR_SIZE` bytes) is
+  padded to keep the alignment.
+- `blockSize` is at most `SSF_MPOOL_MAX_BLOCK_SIZE`, so that the header, the block and its
+  canary fit both `uint32_t` and the `size_t` that `malloc()` takes. Where `size_t` is 16 bits
+  (XC16 and other 8- and 16-bit targets) that is just under 64 KB.
 - When [`SSF_MPOOL_DEBUG`](#opt-mpool-debug) is `1`, each block records its `owner` tag to aid
   leak analysis.
 - All blocks are the same size; allocating a struct smaller than `blockSize` is allowed but
@@ -58,6 +62,10 @@ Options live in [`_opt/ssfmpool_opt.h`](../_opt/ssfmpool_opt.h) (aggregated into
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="type-ssfmpool-t"></a>`SSFMPool_t` | Struct | Pool instance; pass by pointer to all API functions. Do not access fields directly. |
+| `SSF_MPOOL_MAX_BLOCK_SIZE` | Constant | Largest `blockSize` that `SSFMPoolInit()` accepts: the smaller of `UINT32_MAX` and `SIZE_MAX`, less the header and canary. 65,525 on XC16. |
+| `SSF_MPOOL_MAX_MEM_SIZE` | Constant | Largest single block allocation, header and canary included: the smaller of `UINT32_MAX` and `SIZE_MAX`. |
+| `SSF_MPOOL_HDR_SIZE` | Constant | Bytes of aligned header in front of each block. |
+| `SSF_MPOOL_ALIGN` | Constant | Alignment of every block: the strictest of the basic C types. |
 
 <a id="functions"></a>
 
@@ -96,9 +104,10 @@ be initialized; asserting otherwise.
 |-----------|-----------|------|-------------|
 | `pool` | out | [`SSFMPool_t *`](#type-ssfmpool-t) | Pointer to the pool structure to initialize. Must not be `NULL`. Must not already be initialized. |
 | `blocks` | in | `uint32_t` | Number of blocks to allocate. Must be greater than `0`. |
-| `blockSize` | in | `uint32_t` | Size of each block in bytes. Must be greater than `0`. |
+| `blockSize` | in | `uint32_t` | Size of each block in bytes. Must be greater than `0` and at most `SSF_MPOOL_MAX_BLOCK_SIZE`. |
 
-**Returns:** Nothing. Asserts if `malloc` fails.
+**Returns:** Nothing. Asserts if `blockSize` is above `SSF_MPOOL_MAX_BLOCK_SIZE` or if `malloc`
+fails.
 
 <a id="ex-init"></a>
 

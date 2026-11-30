@@ -41,6 +41,12 @@
     #define SMP_TEST_BLOCK_SIZE (42UL)
     #define SMP_TEST_BLOCKS (10UL)
 
+/* The largest block, with its header and canary, fits both uint32_t and size_t */
+typedef char _SSFMPoolUTMaxFitsU32_t[((((uint64_t)SSF_MPOOL_MAX_BLOCK_SIZE) + SSF_MPOOL_HDR_SIZE +
+                                       sizeof(uint32_t)) <= UINT32_MAX) ? 1 : -1];
+typedef char _SSFMPoolUTMaxFitsSize_t[((((uint64_t)SSF_MPOOL_MAX_BLOCK_SIZE) + SSF_MPOOL_HDR_SIZE +
+                                        sizeof(uint32_t)) <= ((uint64_t)SIZE_MAX)) ? 1 : -1];
+
 SSFMPool_t smpTestPool;
 void *smpTestPtrs[SMP_TEST_BLOCKS];
 void *testPtr;
@@ -57,6 +63,8 @@ void SSFMPoolUnitTest(void)
     SSF_ASSERT_TEST(SSFMPoolInit(NULL, SMP_TEST_BLOCKS, SMP_TEST_BLOCK_SIZE));
     SSF_ASSERT_TEST(SSFMPoolInit(&smpTestPool, 0, SMP_TEST_BLOCK_SIZE));
     SSF_ASSERT_TEST(SSFMPoolInit(&smpTestPool, SMP_TEST_BLOCKS, 0));
+    SSF_ASSERT_TEST(SSFMPoolInit(&smpTestPool, 1, UINT32_MAX));
+    SSF_ASSERT_TEST(SSFMPoolInit(&smpTestPool, 1, SSF_MPOOL_MAX_BLOCK_SIZE + 1u));
     SSF_ASSERT_TEST(SSFMPoolAlloc(&smpTestPool, SMP_TEST_BLOCK_SIZE, 0));
     SSF_ASSERT_TEST(SSFMPoolFree(&smpTestPool, (void *)1));
     SSF_ASSERT_TEST(SSFMPoolBlockSize(&smpTestPool));

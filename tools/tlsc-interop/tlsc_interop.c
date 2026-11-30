@@ -7,7 +7,7 @@
 /* test build's objects (so the unauthenticated test opt-in exists).                            */
 /*                                                                                               */
 /*   tlsc_interop --host H --port P [--ca PEM]... [--unauth] [--alpn a,b] [--cert PEM --key PEM] */
-/*                [--echo | --lines N | --serve-lines | --mqtt]                                  */
+/*                [--echo | --lines N | --serve-lines | --mqtt [--client-id ID] [--keepalive S]] */
 /*                                                                                               */
 /*   --ca          PEM file(s) of trust anchors, joined and loaded with SSFTLSCTrustFromPEM()    */
 /*   --unauth      no trust anchors; the server is NOT authenticated (test opt-in)               */
@@ -15,10 +15,14 @@
 /*   --echo        send one 23-byte line, count the bytes echoed back (s_server -rev / --echo)   */
 /*   --lines N     send N lines, count the replies (echoed or reversed)                         */
 /*   --serve-lines answer each line received with "ack:<line>" until "END"                      */
-/*   --mqtt        send an MQTT 3.1.1 CONNECT, expect CONNACK 20 02 00 00                        */
+/*   --mqtt        send an MQTT 3.1.1 CONNECT (clean session), read the CONNACK                  */
+/*   --client-id   its client id, 0..65535 bytes (default ssf-tlsc-interop)                      */
+/*   --keepalive   its keepAlive in seconds, 0..65535 (default 60)                               */
 /*                                                                                               */
-/* Result fields: tls suite group hrr alpn scheme chain trust echo lines replies mqtt sent rcvd */
-/* verify emptycert kusent kurcvd hint (alerts: fatal descriptions; verify: chain error code;  */
+/* Result fields: tls suite group hrr alpn scheme chain trust echo lines replies mqtt connack    */
+/* ackflags sent rcvd verify emptycert kusent kurcvd hint (mqtt: CONNACK 0 with flags 0, as a    */
+/* clean session requires; connack, ackflags: its return code and flags byte, or -1 if none;     */
+/* alerts: fatal descriptions; verify: chain error code;                                         */
 /* hint: the client's explanation of a refused certificate, v1 / san / -).                       */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
@@ -136,9 +140,11 @@ static int _RecvLine(SSFNetTransport_t *t, char *line, size_t size, unsigned ms)
 int main(int argc, char **argv)
 {
     const char *host = "localhost", *alpn = NULL, *certPath = NULL, *keyPath = NULL;
-    const char *mode = "none";
+    const char *mode = "none", *clientId = "ssf-tlsc-interop";
     uint16_t port = 0;
-    int unauth = 0, i, tries, nLines = 0, lines = 0, replies = 0, mqtt = 0;
+    long keepAlive = 60;
+    int unauth = 0, i, tries, nLines = 0, lines = 0, replies = 0, mqtt = 0, connack = -1, ackFlags = -1;
+    char *numEnd;
     char *caPem = NULL;
     size_t caLen = 0, echo = 0;
     static const char *protos[8];
@@ -175,8 +181,17 @@ int main(int argc, char **argv)
         else if (strcmp(argv[i], "--echo") == 0) mode = "echo";
         else if (strcmp(argv[i], "--serve-lines") == 0) mode = "serve";
         else if (strcmp(argv[i], "--mqtt") == 0) mode = "mqtt";
+        else if ((strcmp(argv[i], "--client-id") == 0) && (i + 1 < argc)) clientId = argv[++i];
+        else if ((strcmp(argv[i], "--keepalive") == 0) && (i + 1 < argc))
+        {
+            keepAlive = strtol(argv[++i], &numEnd, 10);
+            if ((numEnd == argv[i]) || (*numEnd != 0)) { printf("result error=mqtt-args\n"); return 3; }
+        }
         else { printf("result error=usage:%s\n", argv[i]); return 3; }
     }
+
+    if ((strlen(clientId) > 65535u) || (keepAlive < 0) || (keepAlive > 65535))
+    { printf("result error=mqtt-args\n"); return 3; }
 
     SSFRTCInit();
     SSFRTCSet((uint64_t)time(NULL));
@@ -277,13 +292,20 @@ int main(int argc, char **argv)
         }
         else if (strcmp(mode, "mqtt") == 0)
         {
-            static const uint8_t connect[] = { 0x10, 0x1c, 0x00, 0x04, 'M', 'Q', 'T', 'T', 0x04, 0x02, 0x00,
-                                               0x3c, 0x00, 0x10, 's', 's', 'f', '-', 't', 'l', 's', 'c', '-',
-                                               'i', 'n', 't', 'e', 'r', 'o', 'p' };
+            static uint8_t connect[5u + 12u + 65535u];
+            size_t idLen = strlen(clientId), rl = 12u + idLen, n = 1u;
             uint8_t buf[64];
             size_t got = 0;
 
-            if (_SendAll(t, connect, sizeof(connect)))
+            /* CONNECT: fixed header with the remaining length as a variable byte integer, then */
+            /* protocol name and level 4, clean session, keepAlive, client id (MQTT 3.1.1, 3.1) */
+            connect[0] = 0x10;
+            do { connect[n++] = (uint8_t)((rl & 0x7fu) | ((rl > 0x7fu) ? 0x80u : 0u)); rl >>= 7; } while (rl > 0u);
+            memcpy(&connect[n], "\x00\x04MQTT\x04\x02", 8u); n += 8u;
+            connect[n++] = (uint8_t)(keepAlive >> 8); connect[n++] = (uint8_t)keepAlive;
+            connect[n++] = (uint8_t)(idLen >> 8); connect[n++] = (uint8_t)idLen;
+            memcpy(&connect[n], clientId, idLen); n += idLen;
+            if (_SendAll(t, connect, n))
             {
                 end = SSFPortGetTick64() + 10000u;
                 while ((got < 4u) && (SSFPortGetTick64() < end))
@@ -293,16 +315,17 @@ int main(int argc, char **argv)
                     if (rr == SSF_NET_IO_SUCCESS) got += g; else if (rr != SSF_NET_IO_WANT_READ) break;
                 }
             }
-            mqtt = (got >= 4u) && (buf[0] == 0x20) && (buf[1] == 0x02) && (buf[3] == 0x00);
+            if ((got >= 4u) && (buf[0] == 0x20) && (buf[1] == 0x02)) { ackFlags = buf[2]; connack = buf[3]; }
+            mqtt = (connack == 0) && (ackFlags == 0);
         }
     }
 
     chosen = (r == SSF_NET_IO_SUCCESS) ? SSFTLSCGetALPN(&_tls) : NULL;
     printf("result tls=%d suite=0x%04x group=0x%04x hrr=%u alpn=%s scheme=0x%04x chain=%u trust=%u echo=%zu "
-           "lines=%d replies=%d mqtt=%d sent=%u rcvd=%u verify=%u emptycert=%u kusent=%u kurcvd=%u hint=%s\n",
+           "lines=%d replies=%d mqtt=%d connack=%d ackflags=%d sent=%u rcvd=%u verify=%u emptycert=%u kusent=%u kurcvd=%u hint=%s\n",
            r == SSF_NET_IO_SUCCESS, (r == SSF_NET_IO_SUCCESS) ? _tls.cipherSuite : 0u, _group, _hrr,
            (chosen != NULL) ? chosen : "-", _tls.clientScheme, chainCount, trustCount, echo, lines, replies,
-           mqtt, _sent, _rcvd, _verify, _emptyCert, _kuSent, _kuRcvd, _hint);
+           mqtt, connack, ackFlags, _sent, _rcvd, _verify, _emptyCert, _kuSent, _kuRcvd, _hint);
     if (r == SSF_NET_IO_SUCCESS) (void)t->shutdown(t);
     t->close(t);
     SSFTLSCDeInit(&_tls);

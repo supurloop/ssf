@@ -5936,6 +5936,192 @@ void SSFBNUnitTest(void)
         SSFPRNGDeInitContext(&prng);
     }
 
+    /* ---- ECC item 2: the one-pass P-256 / P-384 reductions equal SSFBNMod on any product ---- */
+#if SSF_BN_CONFIG_MAX_BITS >= 768
+    {
+        const SSFBN_t *primes[2] = { &SSF_BN_NIST_P256, &SSF_BN_NIST_P384 };
+        SSFBN_DEFINE(t, 24u);
+        SSFBN_DEFINE(r, 12u);
+        SSFBN_DEFINE(ref, 12u);
+        SSFBN_DEFINE(pm1, 12u);
+        uint32_t x = 0x9E3779B9u;
+        uint16_t pi;
+        uint16_t k;
+        uint16_t shape;
+
+        for (pi = 0u; pi < 2u; pi++)
+        {
+            const SSFBN_t *p = primes[pi];
+            uint16_t n = p->len;
+            uint16_t tl = (uint16_t)(2u * n);
+
+            /* 0, all ones, (p - 1)^2, alternating words, one word set at each position, random */
+            for (shape = 0u; shape < (uint16_t)(5u + tl + 200u); shape++)
+            {
+                t.len = tl;
+                if (shape == 2u)
+                {
+                    (void)SSFBNSubUint32(&pm1, p, 1u);
+                    SSFBNMul(&t, &pm1, &pm1);
+                }
+                else
+                {
+                    for (k = 0u; k < tl; k++)
+                    {
+                        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                        if (shape == 0u) t.limbs[k] = 0u;
+                        else if (shape == 1u) t.limbs[k] = 0xFFFFFFFFu;
+                        else if (shape == 3u) t.limbs[k] = ((k & 1u) != 0u) ? 0xFFFFFFFFu : 0u;
+                        else if (shape == 4u) t.limbs[k] = ((k & 1u) != 0u) ? 0u : 0xFFFFFFFFu;
+                        else if (shape < (uint16_t)(5u + tl))
+                        {
+                            t.limbs[k] = (k == (uint16_t)(shape - 5u)) ? 0xFFFFFFFFu : 0u;
+                        }
+                        else t.limbs[k] = x;
+                    }
+                }
+                SSFBNMod(&ref, &t, p);
+                _SSFBNReduceNISTForTest(&r, &t, p);
+                SSF_ASSERT(SSFBNCmp(&r, &ref) == 0);
+            }
+        }
+    }
+#endif /* SSF_BN_CONFIG_MAX_BITS >= 768 */
+
+    /* ---- ECC item 1: the NIST field multiply squares when a == b; same value as ModMul ---- */
+#if SSF_BN_CONFIG_MAX_BITS >= 768
+    {
+        const SSFBN_t *primes[2] = { &SSF_BN_NIST_P256, &SSF_BN_NIST_P384 };
+        SSFBN_DEFINE(a, 12u);
+        SSFBN_DEFINE(a2, 12u);
+        SSFBN_DEFINE(r, 12u);
+        SSFBN_DEFINE(ref, 12u);
+        uint32_t x = 0x5851F42Du;
+        uint32_t sq;
+        uint16_t pi;
+        uint16_t k;
+        uint8_t shape;
+
+        for (pi = 0u; pi < 2u; pi++)
+        {
+            const SSFBN_t *p = primes[pi];
+            uint16_t n = p->len;
+
+            for (shape = 0u; shape < 7u; shape++)
+            {
+                /* 0, 1, 2, p - 1, p - 2, all ones below p, random below p */
+                if (shape <= 2u) SSFBNSetUint32(&a, (uint32_t)shape, n);
+                else if (shape == 3u) (void)SSFBNSubUint32(&a, p, 1u);
+                else if (shape == 4u) (void)SSFBNSubUint32(&a, p, 2u);
+                else
+                {
+                    a.len = n;
+                    for (k = 0u; k < n; k++)
+                    {
+                        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                        a.limbs[k] = (shape == 5u) ? 0xFFFFFFFFu : x;
+                    }
+                    a.limbs[n - 1u] = p->limbs[n - 1u] - 1u;
+                }
+
+                /* r = a * a through the square path, against the generic ModMul */
+                SSFBNModMul(&ref, &a, &a, p);
+                sq = _SSFBNNistSquares;
+                SSFBNModMulNISTPrime(&r, &a, &a, p);
+                SSF_ASSERT(_SSFBNNistSquares == (sq + 1u));
+                SSF_ASSERT(SSFBNCmp(&r, &ref) == 0);
+
+                /* In place, r == a == b */
+                SSFBNCopy(&r, &a);
+                SSFBNModMulNISTPrime(&r, &r, &r, p);
+                SSF_ASSERT(SSFBNCmp(&r, &ref) == 0);
+
+                /* Equal values in different objects take the multiply path, same result */
+                SSFBNCopy(&a2, &a);
+                sq = _SSFBNNistSquares;
+                SSFBNModMulNISTPrime(&r, &a, &a2, p);
+                SSF_ASSERT(_SSFBNNistSquares == sq);
+                SSF_ASSERT(SSFBNCmp(&r, &ref) == 0);
+            }
+        }
+    }
+#endif /* SSF_BN_CONFIG_MAX_BITS >= 768 */
+
+    /* ---- R10: SSFBNAdd / SSFBNSub (the raw limb loops) on carry and borrow chains ---- */
+    {
+        static const uint16_t lens[] = { 1u, 2u, 3u, 8u, 12u, 32u, SSF_BN_MAX_LIMBS };
+        static SSFBNLimb_t aL[SSF_BN_MAX_LIMBS];
+        static SSFBNLimb_t bL[SSF_BN_MAX_LIMBS];
+        static SSFBNLimb_t rL[SSF_BN_MAX_LIMBS];
+        static SSFBNLimb_t eL[SSF_BN_MAX_LIMBS];
+        SSFBN_t ra = { aL, 0u, SSF_BN_MAX_LIMBS };
+        SSFBN_t rb = { bL, 0u, SSF_BN_MAX_LIMBS };
+        SSFBN_t rr = { rL, 0u, SSF_BN_MAX_LIMBS };
+        uint32_t x = 0x2B992DDFu;
+        uint16_t li;
+        uint16_t n;
+        uint16_t k;
+        uint8_t shape;
+
+        for (li = 0u; li < (uint16_t)(sizeof(lens) / sizeof(lens[0])); li++)
+        {
+            n = lens[li];
+            ra.len = n;
+            rb.len = n;
+            for (shape = 0u; shape < 7u; shape++)
+            {
+                uint64_t c = 0u;
+                uint64_t bw = 0u;
+                SSFBNLimb_t carry;
+                SSFBNLimb_t borrow;
+
+                /* all ones + 1, all ones + all ones, 0 - 1, 0 - all ones, a - a, x + 0, random */
+                for (k = 0u; k < n; k++)
+                {
+                    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                    switch (shape)
+                    {
+                    case 0u: aL[k] = 0xFFFFFFFFu; bL[k] = (k == 0u) ? 1u : 0u; break;
+                    case 1u: aL[k] = 0xFFFFFFFFu; bL[k] = 0xFFFFFFFFu; break;
+                    case 2u: aL[k] = 0u; bL[k] = (k == 0u) ? 1u : 0u; break;
+                    case 3u: aL[k] = 0u; bL[k] = 0xFFFFFFFFu; break;
+                    case 4u: aL[k] = x; bL[k] = x; break;
+                    case 5u: aL[k] = x; bL[k] = 0u; break;
+                    default: aL[k] = x; x ^= x << 13; x ^= x >> 17; x ^= x << 5; bL[k] = x; break;
+                    }
+                }
+
+                /* Add against a limb-by-limb 64-bit reference, carry out included */
+                for (k = 0u; k < n; k++)
+                {
+                    c += (uint64_t)aL[k] + (uint64_t)bL[k];
+                    eL[k] = (SSFBNLimb_t)c;
+                    c >>= 32;
+                }
+                carry = SSFBNAdd(&rr, &ra, &rb);
+                SSF_ASSERT(carry == (SSFBNLimb_t)c);
+                SSF_ASSERT(memcmp(rL, eL, (size_t)n * sizeof(SSFBNLimb_t)) == 0);
+                /* all ones + 1 carries out of the top limb and leaves zero */
+                if (shape == 0u) SSF_ASSERT((carry == 1u) && SSFBNIsZero(&rr));
+
+                /* Subtract against the reference, borrow out included */
+                for (k = 0u; k < n; k++)
+                {
+                    uint64_t d = ((uint64_t)aL[k] - (uint64_t)bL[k]) - bw;
+                    eL[k] = (SSFBNLimb_t)d;
+                    bw = d >> 63;
+                }
+                borrow = SSFBNSub(&rr, &ra, &rb);
+                SSF_ASSERT(borrow == (SSFBNLimb_t)bw);
+                SSF_ASSERT(memcmp(rL, eL, (size_t)n * sizeof(SSFBNLimb_t)) == 0);
+
+                /* The chains end where they should */
+                if ((shape == 2u) || (shape == 3u)) SSF_ASSERT(borrow == 1u);
+                if (shape == 4u) SSF_ASSERT((borrow == 0u) && SSFBNIsZero(&rr));
+            }
+        }
+    }
+
     /* ---- R10: SSFBNMontConvertOut is a reduction only; equals MontMul(aR, 1) bit for bit ---- */
     {
         static const uint16_t lens[] = { 1u, 2u, 3u, 8u, 32u, SSF_BN_MAX_MOD_LIMBS };

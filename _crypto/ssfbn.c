@@ -65,6 +65,9 @@ uint32_t _SSFBNTrialDivRejects = 0u;
 /* Test-only count of candidates rejected by the base-2 pretest. */
 uint32_t _SSFBNB2Rejects = 0u;
 
+/* Test-only count of NIST field multiplies computed as squares. */
+uint32_t _SSFBNNistSquares = 0u;
+
 /* Test-only hook fired after each secret local is wiped; NULL in production. */
 void (*_SSFBNScrubTestHook)(const void *buf, size_t bufSize) = NULL;
 #define _SSF_BN_SCRUB_HOOK(p, n) \
@@ -165,21 +168,22 @@ static const uint8_t _ssfBNSmallPrimeHalfGaps[] = {
 static SSFBNLimb_t _SSFBNRawAdd(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFBNLimb_t *b,
                                 uint16_t n)
 {
-    SSFBNDLimb_t carry = 0;
-    uint16_t i;
+    SSFBNLimb_t carry = 0u;
+    uint32_t i; /* 32-bit counter: a uint16_t costs a zero-extend per limb */
 
     SSF_REQUIRE(r != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(n >= 1u);
 
-    for (i = 0; i < n; i++)
+    /* One 64-bit sum per limb, the carry its top word: add / add-with-carry, no compare */
+    for (i = 0u; i < (uint32_t)n; i++)
     {
-        carry += ((SSFBNDLimb_t)a[i] + (SSFBNDLimb_t)b[i]);
-        r[i] = (SSFBNLimb_t)carry;
-        carry >>= SSF_BN_LIMB_BITS;
+        SSFBNDLimb_t s = ((SSFBNDLimb_t)a[i] + (SSFBNDLimb_t)b[i]) + (SSFBNDLimb_t)carry;
+        r[i] = (SSFBNLimb_t)s;
+        carry = (SSFBNLimb_t)(s >> SSF_BN_LIMB_BITS);
     }
-    return (SSFBNLimb_t)carry;
+    return carry;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -188,21 +192,22 @@ static SSFBNLimb_t _SSFBNRawAdd(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFB
 static SSFBNLimb_t _SSFBNRawSub(SSFBNLimb_t *r, const SSFBNLimb_t *a, const SSFBNLimb_t *b,
                                 uint16_t n)
 {
-    SSFBNDLimb_t borrow = 0;
-    uint16_t i;
+    SSFBNLimb_t borrow = 0u;
+    uint32_t i; /* 32-bit counter: a uint16_t costs a zero-extend per limb */
 
     SSF_REQUIRE(r != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE(n >= 1u);
 
-    for (i = 0; i < n; i++)
+    /* One 64-bit difference per limb, the borrow its sign bit: no compare */
+    for (i = 0u; i < (uint32_t)n; i++)
     {
-        SSFBNDLimb_t diff = (((SSFBNDLimb_t)a[i] - (SSFBNDLimb_t)b[i]) - borrow);
-        r[i] = (SSFBNLimb_t)diff;
-        borrow = ((diff >> 63) & 1u);
+        SSFBNDLimb_t d = ((SSFBNDLimb_t)a[i] - (SSFBNDLimb_t)b[i]) - (SSFBNDLimb_t)borrow;
+        r[i] = (SSFBNLimb_t)d;
+        borrow = (SSFBNLimb_t)(d >> 63);
     }
-    return (SSFBNLimb_t)borrow;
+    return borrow;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1342,30 +1347,13 @@ void SSFBNSquare(SSFBN_t *r, const SSFBN_t *a)
     memset(r->limbs, 0, (size_t)rLen * sizeof(SSFBNLimb_t));
     r->len = rLen;
 
-    /* Step 1: accumulate strict upper triangle a[i]*a[j] (i<j); r[2n-1] stays 0 so step 2 fits. */
-    for (i = 0; (i + 1u) < n; i++)
+    /* Step 1: strict upper triangle a[i]*a[j] (i<j); one row-kernel call per row, as in      */
+    /* SSFBNMontSquare. r[2n-1] stays 0 so step 2 fits. No zero-limb skip.                     */
+    for (i = 0; (uint16_t)(i + 1u) < n; i++)
     {
-        SSFBNDLimb_t carry = 0;
-        uint16_t j;
-        SSFBNLimb_t ai = a->limbs[i];
-
-        /* No zero-limb skip -- see _SSFBNSchoolbookMulRaw for rationale. */
-        for (j = (uint16_t)(i + 1u); j < n; j++)
-        {
-            SSFBNDLimb_t prod = (SSF_CT_MUL32(ai, a->limbs[j]) +
-                                 (SSFBNDLimb_t)r->limbs[i + j]) + carry;
-            r->limbs[i + j] = (SSFBNLimb_t)prod;
-            carry = prod >> SSF_BN_LIMB_BITS;
-        }
-/* Disable false positive Visual Studio Code Analysis warning */
-#ifdef _WIN32
-#pragma warning(push)
-#pragma warning(disable:6385)
-#endif
-        r->limbs[i + n] += (SSFBNLimb_t)carry;
-#ifdef _WIN32
-#pragma warning(pop)
-#endif
+        r->limbs[i + n] += _SSFBNMulAddRow(&r->limbs[(2u * i) + 1u], &r->limbs[(2u * i) + 1u],
+                                           &a->limbs[i + 1u], a->limbs[i],
+                                           ((uint32_t)n - (uint32_t)i) - 1u, 0u);
     }
 
     /* Step 2: double the upper triangle via a single shift-left-by-1 across 2n limbs. */
@@ -2702,9 +2690,9 @@ static void _SSFBNReduceP256(SSFBN_t *r, const SSFBN_t *t)
 {
     /* Name the 32-bit words: t = (c15 c14 ... c1 c0) where c0 = t->limbs[0] etc. */
     const SSFBNLimb_t *c;
-    SSFBNLimb_t carry;
-    SSFBNLimb_t borrow;
-    SSFBN_DEFINE(s, 8u); /* P-256 width, not the BN cap */
+    const uint64_t bias = (uint64_t)1u << 35; /* keeps every column sum non-negative */
+    uint64_t w;
+    int32_t carry = 0;
     SSFBN_DEFINE(tmp, 8u);
 
     SSF_REQUIRE(r != NULL);
@@ -2716,63 +2704,61 @@ static void _SSFBNReduceP256(SSFBN_t *r, const SSFBN_t *t)
 
     c = t->limbs;
 
-    /* s1 = (c7, c6, c5, c4, c3, c2, c1, c0) -- the low half */
-    r->len = 8;
-    memcpy(r->limbs, c, 8u * sizeof(SSFBNLimb_t));
+    /* One pass: word j of the result is the signed sum, over the NIST SP 800-186 terms       */
+    /* (s1 + 2 s2 + ... - d1 - ...), of their words in column j, plus the carry from column   */
+    /* j - 1. w = sum + 2^35 + carry is never negative, so carry = (w >> 32) - 8 needs no      */
+    /* shift of a negative value; |carry| <= 8 throughout                                     */
+    r->len = 8u;
+    /* Column 0 */
+    w = ((uint64_t)c[0] + c[8] + c[9] + bias) -
+        ((uint64_t)c[11] + c[12] + c[13] + c[14]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[0] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 1 */
+    w = ((uint64_t)c[1] + c[9] + c[10] + bias) -
+        ((uint64_t)c[12] + c[13] + c[14] + c[15]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[1] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 2 */
+    w = ((uint64_t)c[2] + c[10] + c[11] + bias) -
+        ((uint64_t)c[13] + c[14] + c[15]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[2] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 3 */
+    w = ((uint64_t)c[3] + c[11] + c[11] + c[12] + c[12] + c[13] + bias) -
+        ((uint64_t)c[15] + c[8] + c[9]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[3] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 4 */
+    w = ((uint64_t)c[4] + c[12] + c[12] + c[13] + c[13] + c[14] + bias) -
+        ((uint64_t)c[9] + c[10]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[4] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 5 */
+    w = ((uint64_t)c[5] + c[13] + c[13] + c[14] + c[14] + c[15] + bias) -
+        ((uint64_t)c[10] + c[11]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[5] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 6 */
+    w = ((uint64_t)c[6] + c[14] + c[14] + c[15] + c[15] + c[14] + c[13] + bias) -
+        ((uint64_t)c[8] + c[9]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[6] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 7 */
+    w = ((uint64_t)c[7] + c[15] + c[15] + c[15] + c[8] + bias) -
+        ((uint64_t)c[10] + c[11] + c[12] + c[13]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[7] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
 
-    /* s2 = (c15, c14, c13, c12, c11, 0, 0, 0) */
-    s.len = 8;
-    s.limbs[0] = 0; s.limbs[1] = 0; s.limbs[2] = 0;
-    s.limbs[3] = c[11]; s.limbs[4] = c[12]; s.limbs[5] = c[13];
-    s.limbs[6] = c[14]; s.limbs[7] = c[15];
-    /* Add 2*s2 */
-    carry = _SSFBNRawAdd(r->limbs, r->limbs, s.limbs, 8);
-    carry += _SSFBNRawAdd(r->limbs, r->limbs, s.limbs, 8);
-
-    /* s3 = (0, c15, c14, c13, c12, 0, 0, 0) */
-    s.limbs[0] = 0; s.limbs[1] = 0; s.limbs[2] = 0;
-    s.limbs[3] = c[12]; s.limbs[4] = c[13]; s.limbs[5] = c[14];
-    s.limbs[6] = c[15]; s.limbs[7] = 0;
-    carry += _SSFBNRawAdd(r->limbs, r->limbs, s.limbs, 8);
-    carry += _SSFBNRawAdd(r->limbs, r->limbs, s.limbs, 8);
-
-    /* s4 = (c15, c14, 0, 0, 0, c10, c9, c8) */
-    s.limbs[0] = c[8]; s.limbs[1] = c[9]; s.limbs[2] = c[10];
-    s.limbs[3] = 0; s.limbs[4] = 0; s.limbs[5] = 0;
-    s.limbs[6] = c[14]; s.limbs[7] = c[15];
-    carry += _SSFBNRawAdd(r->limbs, r->limbs, s.limbs, 8);
-
-    /* s5 = (c8, c13, c15, c14, c13, c11, c10, c9) */
-    s.limbs[0] = c[9]; s.limbs[1] = c[10]; s.limbs[2] = c[11];
-    s.limbs[3] = c[13]; s.limbs[4] = c[14]; s.limbs[5] = c[15];
-    s.limbs[6] = c[13]; s.limbs[7] = c[8];
-    carry += _SSFBNRawAdd(r->limbs, r->limbs, s.limbs, 8);
-
-    /* Now subtract: d1 = (c10, c8, 0, 0, 0, c13, c12, c11) */
-    s.limbs[0] = c[11]; s.limbs[1] = c[12]; s.limbs[2] = c[13];
-    s.limbs[3] = 0; s.limbs[4] = 0; s.limbs[5] = 0;
-    s.limbs[6] = c[8]; s.limbs[7] = c[10];
-    borrow = _SSFBNRawSub(r->limbs, r->limbs, s.limbs, 8);
-
-    /* d2 = (c11, c9, 0, 0, c15, c14, c13, c12) */
-    s.limbs[0] = c[12]; s.limbs[1] = c[13]; s.limbs[2] = c[14];
-    s.limbs[3] = c[15]; s.limbs[4] = 0; s.limbs[5] = 0;
-    s.limbs[6] = c[9]; s.limbs[7] = c[11];
-    borrow += _SSFBNRawSub(r->limbs, r->limbs, s.limbs, 8);
-
-    /* d3 = (c12, 0, c10, c9, c8, c15, c14, c13) */
-    s.limbs[0] = c[13]; s.limbs[1] = c[14]; s.limbs[2] = c[15];
-    s.limbs[3] = c[8]; s.limbs[4] = c[9]; s.limbs[5] = c[10];
-    s.limbs[6] = 0; s.limbs[7] = c[12];
-    borrow += _SSFBNRawSub(r->limbs, r->limbs, s.limbs, 8);
-
-    /* d4 = (c13, 0, c11, c10, c9, 0, c15, c14) */
-    s.limbs[0] = c[14]; s.limbs[1] = c[15]; s.limbs[2] = 0;
-    s.limbs[3] = c[9]; s.limbs[4] = c[10]; s.limbs[5] = c[11];
-    s.limbs[6] = 0; s.limbs[7] = c[13];
-    borrow += _SSFBNRawSub(r->limbs, r->limbs, s.limbs, 8);
-
-    /* r + (carry - borrow) * 2^256 is the value, carry - borrow in [-4, 6]; 2^256 == k mod p */
+    /* r + carry * 2^256 is the value, carry in [-4, 6]; 2^256 == k mod p */
     {
         static const int8_t k256[8] = { 1, 0, 0, -1, 0, 0, -1, 1 };
         SSFBNLimb_t subBorrow;
@@ -2782,7 +2768,7 @@ static void _SSFBNReduceP256(SSFBN_t *r, const SSFBN_t *t)
 
         /* k = 2^224 - 2^192 - 2^96 + 1; |net * k| < 2^227, so e is -1, 0 or 1 */
         _SSF_BN_COUNT(_SSFBNNistCorrPasses);
-        e = _SSFBNNistFold(r->limbs, k256, 8u, (int32_t)carry - (int32_t)borrow);
+        e = _SSFBNNistFold(r->limbs, k256, 8u, carry);
 
         /* Folding e cannot carry again: r + e * k stays in [0, 2^256) */
         _SSF_BN_COUNT(_SSFBNNistCorrPasses);
@@ -2810,9 +2796,9 @@ static void _SSFBNReduceP256(SSFBN_t *r, const SSFBN_t *t)
 static void _SSFBNReduceP384(SSFBN_t *r, const SSFBN_t *t)
 {
     const SSFBNLimb_t *c;
-    SSFBNLimb_t carry = 0;
-    SSFBNLimb_t borrow = 0;
-    SSFBN_DEFINE(s, 12u); /* P-384 width, not the BN cap */
+    const uint64_t bias = (uint64_t)1u << 35; /* keeps every column sum non-negative */
+    uint64_t w;
+    int32_t carry = 0;
     SSFBN_DEFINE(tmp, 12u);
 
     SSF_REQUIRE(r != NULL);
@@ -2824,62 +2810,85 @@ static void _SSFBNReduceP384(SSFBN_t *r, const SSFBN_t *t)
 
     c = t->limbs;
 
-    /* s1 = (c11, c10, c9, c8, c7, c6, c5, c4, c3, c2, c1, c0) */
-    r->len = 12;
-    memcpy(r->limbs, c, 12u * sizeof(SSFBNLimb_t));
+    /* One pass: word j of the result is the signed sum, over the NIST SP 800-186 terms       */
+    /* (s1 + 2 s2 + ... - d1 - ...), of their words in column j, plus the carry from column   */
+    /* j - 1. w = sum + 2^35 + carry is never negative, so carry = (w >> 32) - 8 needs no      */
+    /* shift of a negative value; |carry| <= 8 throughout                                     */
+    r->len = 12u;
+    /* Column 0 */
+    w = ((uint64_t)c[0] + c[12] + c[21] + c[20] + bias) -
+        ((uint64_t)c[23]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[0] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 1 */
+    w = ((uint64_t)c[1] + c[13] + c[22] + c[23] + bias) -
+        ((uint64_t)c[12] + c[20]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[1] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 2 */
+    w = ((uint64_t)c[2] + c[14] + c[23] + bias) -
+        ((uint64_t)c[13] + c[21]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[2] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 3 */
+    w = ((uint64_t)c[3] + c[15] + c[12] + c[20] + c[21] + bias) -
+        ((uint64_t)c[14] + c[22] + c[23]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[3] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 4 */
+    w = ((uint64_t)c[4] + c[21] + c[21] + c[16] + c[13] + c[12] + c[20] + c[22] + bias) -
+        ((uint64_t)c[15] + c[23] + c[23]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[4] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 5 */
+    w = ((uint64_t)c[5] + c[22] + c[22] + c[17] + c[14] + c[13] + c[21] + c[23] + bias) -
+        ((uint64_t)c[16]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[5] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 6 */
+    w = ((uint64_t)c[6] + c[23] + c[23] + c[18] + c[15] + c[14] + c[22] + bias) -
+        ((uint64_t)c[17]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[6] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 7 */
+    w = ((uint64_t)c[7] + c[19] + c[16] + c[15] + c[23] + bias) -
+        ((uint64_t)c[18]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[7] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 8 */
+    w = ((uint64_t)c[8] + c[20] + c[17] + c[16] + bias) -
+        ((uint64_t)c[19]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[8] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 9 */
+    w = ((uint64_t)c[9] + c[21] + c[18] + c[17] + bias) -
+        ((uint64_t)c[20]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[9] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 10 */
+    w = ((uint64_t)c[10] + c[22] + c[19] + c[18] + bias) -
+        ((uint64_t)c[21]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[10] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
+    /* Column 11 */
+    w = ((uint64_t)c[11] + c[23] + c[20] + c[19] + bias) -
+        ((uint64_t)c[22]);
+    w += (uint64_t)(int64_t)carry;
+    r->limbs[11] = (SSFBNLimb_t)w;
+    carry = (int32_t)(w >> 32) - 8;
 
-    /* s2 = (0, 0, 0, 0, 0, c23, c22, c21, 0, 0, 0, 0) */
-    s.len = 12;
-    memset(s.limbs, 0, 12u * sizeof(SSFBNLimb_t));
-    s.limbs[4] = c[21]; s.limbs[5] = c[22]; s.limbs[6] = c[23];
-    carry += _SSFBNRawAdd(r->limbs, r->limbs, s.limbs, 12);
-    carry += _SSFBNRawAdd(r->limbs, r->limbs, s.limbs, 12);
-
-    /* s3 = (c23, c22, c21, c20, c19, c18, c17, c16, c15, c14, c13, c12) */
-    s.limbs[0]  = c[12]; s.limbs[1]  = c[13]; s.limbs[2]  = c[14]; s.limbs[3]  = c[15];
-    s.limbs[4]  = c[16]; s.limbs[5]  = c[17]; s.limbs[6]  = c[18]; s.limbs[7]  = c[19];
-    s.limbs[8]  = c[20]; s.limbs[9]  = c[21]; s.limbs[10] = c[22]; s.limbs[11] = c[23];
-    carry += _SSFBNRawAdd(r->limbs, r->limbs, s.limbs, 12);
-
-    /* s4 = (c20, c19, c18, c17, c16, c15, c14, c13, c12, c23, c22, c21) */
-    s.limbs[0]  = c[21]; s.limbs[1]  = c[22]; s.limbs[2]  = c[23]; s.limbs[3]  = c[12];
-    s.limbs[4]  = c[13]; s.limbs[5]  = c[14]; s.limbs[6]  = c[15]; s.limbs[7]  = c[16];
-    s.limbs[8]  = c[17]; s.limbs[9]  = c[18]; s.limbs[10] = c[19]; s.limbs[11] = c[20];
-    carry += _SSFBNRawAdd(r->limbs, r->limbs, s.limbs, 12);
-
-    /* s5 = (c19, c18, c17, c16, c15, c14, c13, c12, c20, 0, c23, 0) */
-    s.limbs[0]  = 0;     s.limbs[1]  = c[23]; s.limbs[2]  = 0;     s.limbs[3]  = c[20];
-    s.limbs[4]  = c[12]; s.limbs[5]  = c[13]; s.limbs[6]  = c[14]; s.limbs[7]  = c[15];
-    s.limbs[8]  = c[16]; s.limbs[9]  = c[17]; s.limbs[10] = c[18]; s.limbs[11] = c[19];
-    carry += _SSFBNRawAdd(r->limbs, r->limbs, s.limbs, 12);
-
-    /* s6 = (0, 0, 0, 0, c23, c22, c21, c20, 0, 0, 0, 0) */
-    memset(s.limbs, 0, 12u * sizeof(SSFBNLimb_t));
-    s.limbs[4] = c[20]; s.limbs[5] = c[21]; s.limbs[6] = c[22]; s.limbs[7] = c[23];
-    carry += _SSFBNRawAdd(r->limbs, r->limbs, s.limbs, 12);
-
-    /* s7 = (0, 0, 0, 0, 0, 0, c23, c22, c21, 0, 0, c20) */
-    memset(s.limbs, 0, 12u * sizeof(SSFBNLimb_t));
-    s.limbs[0] = c[20]; s.limbs[3] = c[21]; s.limbs[4] = c[22]; s.limbs[5] = c[23];
-    carry += _SSFBNRawAdd(r->limbs, r->limbs, s.limbs, 12);
-
-    /* d1 = (c22, c21, c20, c19, c18, c17, c16, c15, c14, c13, c12, c23) */
-    s.limbs[0]  = c[23]; s.limbs[1]  = c[12]; s.limbs[2]  = c[13]; s.limbs[3]  = c[14];
-    s.limbs[4]  = c[15]; s.limbs[5]  = c[16]; s.limbs[6]  = c[17]; s.limbs[7]  = c[18];
-    s.limbs[8]  = c[19]; s.limbs[9]  = c[20]; s.limbs[10] = c[21]; s.limbs[11] = c[22];
-    borrow += _SSFBNRawSub(r->limbs, r->limbs, s.limbs, 12);
-
-    /* d2 = (0, 0, 0, 0, 0, 0, 0, c23, c22, c21, c20, 0) */
-    memset(s.limbs, 0, 12u * sizeof(SSFBNLimb_t));
-    s.limbs[1] = c[20]; s.limbs[2] = c[21]; s.limbs[3] = c[22]; s.limbs[4] = c[23];
-    borrow += _SSFBNRawSub(r->limbs, r->limbs, s.limbs, 12);
-
-    /* d3 = (0, 0, 0, 0, 0, 0, 0, c23, c23, 0, 0, 0) */
-    memset(s.limbs, 0, 12u * sizeof(SSFBNLimb_t));
-    s.limbs[3] = c[23]; s.limbs[4] = c[23];
-    borrow += _SSFBNRawSub(r->limbs, r->limbs, s.limbs, 12);
-
-    /* r + (carry - borrow) * 2^384 is the value, carry - borrow in [-3, 7]; 2^384 == k mod p */
+    /* r + carry * 2^384 is the value, carry in [-3, 7]; 2^384 == k mod p */
     {
         static const int8_t k384[12] = { 1, -1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0 };
         SSFBNLimb_t subBorrow;
@@ -2889,7 +2898,7 @@ static void _SSFBNReduceP384(SSFBN_t *r, const SSFBN_t *t)
 
         /* k = 2^128 + 2^96 - 2^32 + 1; |net * k| < 2^132, so e is -1, 0 or 1 */
         _SSF_BN_COUNT(_SSFBNNistCorrPasses);
-        e = _SSFBNNistFold(r->limbs, k384, 12u, (int32_t)carry - (int32_t)borrow);
+        e = _SSFBNNistFold(r->limbs, k384, 12u, carry);
 
         /* Folding e cannot carry again: r + e * k stays in [0, 2^384) */
         _SSF_BN_COUNT(_SSFBNNistCorrPasses);
@@ -3002,7 +3011,20 @@ static void _SSFBNModMulNISTFast(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b,
     /* Only len <= cap is not yet established. See dbc_hot_audit.txt item B. */
     SSF_REQUIRE(a->len <= a->cap);
     SSF_REQUIRE(b->len <= b->cap);
-    _SSFBNMulCore(&prod, a, b);
+    /* Is this a square (the same object twice: a property of the call site, not a value)? */
+    if (a == b)
+    {
+        /* Yes, the dedicated square: about half the cross products of a general multiply */
+        SSFBNSquare(&prod, a);
+#if SSF_CONFIG_BN_UNIT_TEST == 1
+        _SSFBNNistSquares++;
+#endif
+    }
+    else
+    {
+        /* No */
+        _SSFBNMulCore(&prod, a, b);
+    }
 #if SSF_BN_CONFIG_MAX_BITS >= 768
     /* Is p the P-384 prime? */
     if (p == &SSF_BN_NIST_P384)

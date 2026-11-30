@@ -6,7 +6,7 @@ Scope      : run time of RSA sign / verify / keygen and the ssfbn code under the
              (branch mqtt). Nothing here is applied to the tree; all numbers are from
              prototypes in a scratch copy.
 Status     : R5 DONE (f8b3342); R1 DONE (cfccdaa); R3(a) DONE (0b3114d); R3(c) P1-P4, R2 and R4 (see the
-             git log); R9(a) DONE (below); others OPEN.
+             git log); R9(a) DONE (below); ECC items 1 + 2 DONE (below); others OPEN.
 
 SUMMARY
 -------
@@ -1509,3 +1509,114 @@ Step 4 (unit tests off, -Os, outputs identical to 9749fdd), change in instructio
   favour of one portable form.
 Step 3 (suites): host 64 / 64; qemu-arm (armv7-a) 64 / 64; M0+ unit tests 10 / 10 gcc and
 clang; build-arm.sh 0 warnings; armhf build 0 warnings.
+
+ECC BREAKDOWN (2026-11-29, code at 6621488)
+-------------------------------------------
+Method: qemu exec traces with a call-stack reconstruction (function entries push, returns
+pop) and addr2line -i, so each instruction is charged to its innermost function and its
+caller (inlined code to the function it sits in). Unit tests off, -Os. ps = public key +
+sign (one fixed-base comb each), v = verify.
+  Build      Op      multiply  NIST reduction  ModAdd/Sub  CondCopy  inversion  other
+  gcc   M0+  P-256 ps  48%*      30%             7%          8%        2%         ~5%
+             P-256 v   51%*      34%            10%          2%        0%         ~3%
+             P-384 v   ~62%*     26%             8%          1%        0%         ~3%
+  clang M0+  P-256 ps  51%       23%             5%          9%        4%         8%
+             P-256 v   59%       26%             8%          2%        1%         5%
+             P-384 v   68%       19%             6%          2%        0%         5%
+  gcc   M4   P-256 ps  31%       35%             7%         16%        2%         8%
+             P-256 v   37%       42%            11%          4%        0%         5%
+             P-384 v   46%       35%             9%          3%        0%         6%
+  clang M4   P-256 ps  22%       39%             9%         17%        2%        11%
+             P-256 v   27%       47%            14%          4%        0%         8%
+             P-384 v   34%       40%            12%          4%        0%        10%
+  (* gcc M0+ multiply includes SSFCryptCTMul32 called from _SSFBNMulCore, 17% of P-256 v;
+     the gcc M0+ multiply / other split is approximate, the helper moved over by hand.)
+  - multiply: _SSFBNMulCore under _SSFBNModMulNISTFast (the field multiply's product).
+  - NIST reduction: _SSFBNReduceP256 / P384 and the 9-10 full-width _SSFBNRawAdd /
+    _SSFBNRawSub passes inside it, plus _SSFBNNistFold. This is where most of the raw
+    add / sub time is (about 23-31% of P-256 v), not in the point formulas' ModAdd / Sub.
+  - CondCopy: the comb-table scan in _SSFECScalarMulComb (sign and public key only).
+Dynamic counts (host, ssfec calls routed through counters): squares are 43% of the field
+multiplies in public key / sign (351 of 821 for P-256) and 51-52% in verify (2,105 of
+4,085). Verify: 3,617 ModAdd, 2,682 ModSub; sign: 6,020 CondCopy (P-256).
+Squaring prototype: _SSFBNModMulNISTFast calls the existing SSFBNSquare when a == b (same
+object, a public property of the call site), else _SSFBNMulCore. Outputs identical:
+  Build        P-256 ps  P-256 v  P-384 ps  P-384 v
+  gcc   M0+    -7.4%     -9.9%    -10.3%    -13.5%
+  clang M0+    -9.7%    -13.6%    -12.7%    -17.1%
+  gcc   M4     -3.0%     -4.4%     -5.1%     -7.2%
+  clang M4     -1.5%     -2.2%     -3.0%     -4.4%
+  SSFBNSquare's inner loop is plain C, not the R1 / R2 row kernel _SSFBNMulCore uses, which
+  is why M4 gains less; a row-kernel square should do better there (not prototyped).
+
+ECC ITEM 1 PLAN: square in the NIST field multiply (2026-11-29)
+---------------------------------------------------------------
+Change: _SSFBNModMulNISTFast computes the product with SSFBNSquare when a == b (the same
+object: a public property of the call site, so the branch reveals nothing secret), else
+_SSFBNMulCore as now. The reduction is unchanged. SSFBNSquare is fixed-sequence (no zero-
+limb skip, products through SSF_CT_MUL32).
+Steps:
+  1. Red: ssfbn_ut.c - SSFBNModMulNISTPrime(r, a, a, p) equals SSFBNModMul(r, a, a, p) for
+     P-256 and P-384, a = 0, 1, 2, p - 1, p - 2, all ones below p, random (also in place,
+     r == a); and a unit-test counter _SSFBNNistSquares counts one square per a == b call,
+     none for a != b with equal values. Red: the counter does not exist.
+     ctcheck: SSFBNModMulNISTPrime(r, a, a, P-256) on secret a (new case).
+  2. Green; ssfbn / ssfec / ssfecdsa tests unchanged.
+  3. Verify: ctcheck 20 builds (incl. ECDSA sign, ECDH, the new case), M0+ unit tests.
+  4. Measure: P-256 / P-384 sign and verify, ssfbn.o size (unit tests off, 4 builds).
+
+ECC ITEM 2 PLAN: one-pass P-256 / P-384 reduction (2026-11-29)
+---------------------------------------------------------------
+Change: _SSFBNReduceP256 / P384 compute each result word as one signed column sum of the
+NIST SP 800-186 terms (P-256: s1 + 2 s2 + 2 s3 + s4 + s5 - d1 - d2 - d3 - d4; P-384: the
+s1..s7, d1..d3 set) instead of 9 / 10 full-width add / subtract passes. Per column j:
+w = (sum of the positive words) + 2^35 - (sum of the negative words) + carry, in uint64
+(the 2^35 bias keeps it non-negative, so only unsigned arithmetic, no shift of a negative
+value, no division); r[j] = low 32 bits, carry = (w >> 32) - 8. The net top carry then
+goes through the existing _SSFBNNistFold twice and the masked final subtract, unchanged.
+The column formulas are generated from the s / d definitions by a script and checked
+against big-integer arithmetic before use. Fixed operation sequence, no branch on values.
+Steps:
+  1. Red: test entries _SSFBNReduceP256Test / _SSFBNReduceP384Test (unit test) compared
+     with SSFBNMod for 512- / 768-bit t: all ones, zero, p^2 - 1, (p - 1)^2, single-word
+     patterns at every position, alternating words, random; and every SSFBNModMulNIST test
+     already in ssfbn_ut.c. Red: the entries do not exist.
+  2. Green; ssfbn / ssfec / ssfecdsa tests unchanged.
+  3. Verify: ctcheck 20 builds, M0+ unit tests.
+  4. Measure as item 1.
+Comparison (both on the same bench, unit tests off): head, item 1 alone, item 2 alone,
+items 1 + 2. Host and qemu-arm full suites on the chosen combination before any commit.
+
+ECC ITEMS 1 AND 2: RESULTS AND COMPARISON (2026-11-29, against 6621488)
+-----------------------------------------------------------------------
+Item 1 (square when a == b): ssfbn_ut.c "ECC item 1" block red (no _SSFBNNistSquares),
+then green; ctcheck 40 cases x 20 builds 800 ok (new case SSFBNModMulNISTPrime(r, a, a)).
+Item 2 (one-pass reductions): the column formulas were generated by a script from the
+s / d definitions and checked against big integers (20,000 products per curve, edge
+values included) before use. The "ECC item 2" tests use the existing
+_SSFBNReduceNISTForTest against SSFBNMod (0, all ones, (p - 1)^2, alternating words, one
+all-ones word at each position, 200 random per curve); they pass on the old code too (a
+behaviour-preserving change), and on the new. 20 full-width add / subtract calls removed.
+Items 1 + 2 together: host build 0 warnings; ssfbn, ssfrsa, ssfec, ssfecdsa pass; ctcheck
+800 ok, 0 FAIL.
+Instructions (unit tests off, -Os), all outputs identical to head:
+  Build      Variant       ssfbn.o  P-256 ps  P-256 v  P-384 ps  P-384 v  RSA s / v
+  gcc   M0+  item 1         +19 B    -7.4%     -9.9%   -10.3%    -13.5%   0 / 0
+             item 2        +613 B   -19.0%    -21.0%   -17.3%    -18.6%   0 / 0
+             items 1 + 2   +666 B   -26.3%    -30.9%   -27.4%    -32.0%   0 / 0
+  clang M0+  item 1         +39 B    -9.7%    -13.6%   -12.7%    -17.1%   0 / 0
+             item 2        +295 B   -12.3%    -14.0%   -12.1%    -13.3%   0 / 0
+             items 1 + 2   +292 B   -22.0%    -27.6%   -24.7%    -30.4%   0 / 0
+  gcc   M4   item 1         +19 B    -3.0%     -4.4%    -5.1%     -7.2%   0 / 0
+             item 2        +237 B   -21.7%    -25.8%   -21.3%    -24.6%   0 / 0
+             items 1 + 2   +254 B   -24.6%    -30.2%   -26.4%    -31.8%   0 / 0
+  clang M4   item 1         +13 B    -1.5%     -2.2%    -3.0%     -4.4%   0 / 0
+             item 2        +401 B   -22.8%    -27.4%   -23.8%    -27.8%   0 / 0
+             items 1 + 2   +414 B   -24.3%    -29.6%   -26.9%    -32.2%   0 / 0
+  (ps = public key + sign, v = verify; head P-256 verify: 38.2 M gcc M0+, 26.4 M clang
+  M0+, 15.2 M gcc M4, 12.5 M clang M4.)
+Item 2 is the larger win on M4 (the reduction was 35-47% there), item 1 on clang M0+
+(where the multiply dominates); together -22% to -32% on every build.
+M0+ crypto unit tests on items 1 + 2: 10 / 10 with gcc -Os and clang -Os.
+Suites on items 1 + 2: host 64 / 64; qemu-arm (armv7-a) 64 / 64; build-arm.sh 0 warnings
+(the usual 3 POSIX-only files fail); armhf build 0 warnings. Decision (user): items 1 + 2.

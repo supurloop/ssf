@@ -353,6 +353,9 @@ extern uint32_t _SSFBNTrialDivRejects;
 /* Test-only count of candidates rejected by the base-2 pretest. */
 extern uint32_t _SSFBNB2Rejects;
 
+/* Test-only count of NIST field multiplies computed as squares. */
+extern uint32_t _SSFBNNistSquares;
+
 /* Test-only counters: Karatsuba propagation iterations, exporter scans. */
 extern uint32_t _SSFBNKaratsubaPropIters;
 extern uint32_t _SSFBNToBytesScans;

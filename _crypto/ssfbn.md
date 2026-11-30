@@ -1015,6 +1015,8 @@ DH key exchange, and `SSFBNModInv` (via Fermat) rely on for side-channel resista
   algorithm and gives the same result, and also wipes its context, which holds `m`. RSA's CRT
   private operation uses it for both prime-width exponentiations. The
   exponent may be longer than the modulus (RSA's blinded CRT exponents are two limbs longer).
+  `r` may be the same object as `a` (the base is read before the result is written); it must
+  not be `e`.
 - All three share one implementation and wipe the table and working values before returning.
 
 `a` should satisfy `a < m`. `e` is processed window-by-window up to the fixed window

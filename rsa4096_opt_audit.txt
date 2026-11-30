@@ -4,8 +4,9 @@ Audit date : 2026-11-30
 Scope      : SSFRSASignPKCS1 / SignPSS / VerifyPKCS1 / VerifyPSS at 4096 bits and the ssfbn code
              under them: run time, code size, RAM / stack. Code at commit 2daa1e6 (branch mqtt),
              i.e. after everything in rsa_bn_perf_audit.txt (R1-R5, R3(c), R9(a), R10 parts).
-Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde). T10 DONE,
-             option (c) (results at the end of file).
+Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde). T10 DONE
+             (63d4ba7). T11 DONE (results at the end of file); T8(c) measured with it
+             and dropped.
              T16: public half done with T6. T18 deferred. T19 to do. All other items OPEN.
              Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
@@ -229,7 +230,7 @@ T10. SSFBNMontInit: cheaper R^2 mod m                          DONE, option (c) 
         bit set (fall back to doublings otherwise); the most review effort here. Prototype
         and gate on the measured MontInit cost before committing to it.
 
-T11. SSFBNMontSquare's passes around the kernel (9.2% of sign)                 OPEN, estimate
+T11. SSFBNMontSquare's passes around the kernel (9.2% of sign)         DONE (results below)
     (a) uint16_t loop counters cost a uxth per iteration on ARM (shift pass, add-back pass;
         also SSFBNModAdd / ModSub / _SSFBNMontFinish). uint32_t counters: about -0.3 to
         -0.5%, slightly smaller code. No downside.
@@ -914,3 +915,71 @@ Measured: instructions, GCC -Os, unit tests off, against 936fcde; every output i
 Since the start of this audit (2daa1e6), Cortex-M4, RSA-4096: verify 4,529,594 -> 2,988,830
 instructions (-34%), sign 282,361,498 -> 228,854,380 (-19%); peak stack verify 8,472 -> 4,872
 B, sign 20,408 -> 12,896 B.
+
+T11 RESULTS, AND T8(c) MEASURED AND DROPPED (2026-11-30, on 63d4ba7)
+--------------------------------------------------------------------
+Asked for together. Both were built and measured; only T11 is kept.
+
+  Variant (Cortex-M4, GCC -Os)      ssfbn.o    RSA-4096 sign   RSA-4096 verify   P-256 verify
+  T11 + T8(c)                       +154 B     -2.65%          -1.57%            -2.20%
+  T11 alone (kept)                  -141 B     -2.34%          -1.48%            -2.23%
+  T8(c) is therefore +295 B for another 0.3% of sign. It also gave no stack saving, against
+  what T8 says above and what was estimated before starting: a scratch shared by the
+  exponentiation has to be sized for the full modulus, so the half-width path does not
+  shrink, and at the default window the deepest sign chain is the blinding inverse, which
+  T8(c) does not touch. The estimates given before starting were +20 to +80 B and -4 to -5%
+  of sign for the pair; measured, the pair is +154 B and -2.65%.
+  T8(c) as built (kept as a scratch patch only): internal multiply / square / convert-out
+  bodies taking the caller's scratch, public functions as wrappers that own and wipe it, the
+  exponentiations wiping once. The cost is the wrapper / body split and five-argument calls.
+
+T11 as built (ssfbn.c)
+  - _SSFBNSquareDoubleAddDiag: one pass that doubles the triangle and adds the diagonal
+    a[i]^2, two limbs per step. It replaces the separate shift pass and diagonal pass in both
+    SSFBNMontSquare and SSFBNSquare (so ECC's field squaring gains too).
+  - _SSFBNMontFinish: the final conditional subtract of SSFBNMontMul, SSFBNMontSquare and
+    SSFBNMontConvertOut in one place (SSFBNMontSquare had its own copy). It subtracts
+    straight out of the scratch (no copy first) and no longer wipes; each caller wipes its
+    scratch as before.
+  - 32-bit loop counters in SSFBNMontMul, SSFBNMontSquare, SSFBNMontConvertOut, SSFBNSquare,
+    SSFBNModAdd and SSFBNModSub.
+  Not done: T11(d), the four-argument kernel entry (about +50 B for about 1%).
+  Tried and rejected: the subtract written inline in _SSFBNMontFinish instead of calling
+  _SSFBNRawSub (24 B less stack depth, but 0.7% slower on sign and larger).
+
+Tests
+  A behaviour-preserving change, so the existing exact tests are the oracle: SSFBNMontSquare
+  against SSFBNMontMul and SSFBNModMul over 1 to 33 limbs and the carry-extreme grids,
+  SSFBNSquare against SSFBNMul and OpenSSL, the fixed iteration counts (2n for the Montgomery
+  square, n for the plain square), the NIST field tests, and the RSA / ECDSA / X.509 suites.
+  - Mutations, each caught: the bit shifted between the two limbs of a step dropped; the bit
+    shifted between steps dropped; the carry between steps dropped; the finish reading the
+    wrong top word; the square finishing from the low half.
+  - Unit tests: host ssfbn, ssfec, ssfecdsa, ssfrsa; the same on the host build with the v6-M
+    paths forced; ssfbn as target builds under qemu on Cortex-M4, M3, M0+ (GCC) and M0+
+    (clang).
+  - Constant-time control flow: 88 cases x 12 builds, 1,056 ok, 0 fail.
+  - build-arm.sh: 0 warnings.
+  Not run: the full ./ssf, ./ssf-asan and qemu-arm suites; hardware cycles.
+
+Scrub size (T5 again)
+  The deepest sign chain is 8 B deeper: SSFBNMontSquare's frame is 16 B smaller, but its
+  final subtract is now one call lower. SSF_RSA_SIGN_STACK_SCRUB_BYTES is re-derived, test
+  constants first (red): 9,424 / 7,208 / 4,992 at the 4096 / 3072 / 2048 caps (were 9,416 /
+  7,200 / 4,984). The model equals the call-graph depth at all three caps for K = 1 to 8
+  again, with the same single exception (8 B over at the 3072 cap with K = 8).
+
+Measured: instructions, GCC -Os, unit tests off, against 63d4ba7; every output identical.
+  Operation              Cortex-M4                          Cortex-M0+
+  RSA-2048 sign           39,240,776 ->  37,813,271 -3.6%     208.8 M ->   206.2 M -1.2%
+  RSA-4096 sign          228,854,380 -> 223,492,403 -2.3%   1,416.0 M -> 1,406.4 M -0.7%
+  RSA-2048 verify            852,388 ->     830,080 -2.6%      5.14 M ->    5.10 M -0.7%
+  RSA-4096 verify          2,988,830 ->   2,944,466 -1.5%     19.75 M ->   19.68 M -0.3%
+  P-256 sign / verify     -1.5% / -2.2%                       -1.1% / -1.6%
+  P-384 sign / verify     -1.4% / -2.1%                       -0.9% / -1.3%
+  Code: ssfbn.o -141 B (M4, 18,498 -> 18,357), -273 B (M0+, 22,726 -> 22,453).
+  Stack: sign and verify peaks +8 B on M4 (12,896 -> 12,904, 4,872 -> 4,880 painted).
+
+Since the start of this audit (2daa1e6), Cortex-M4, RSA-4096: verify 4,529,594 -> 2,944,466
+instructions (-35%), sign 282,361,498 -> 223,492,403 (-21%); peak stack verify 8,472 -> 4,880
+B, sign 20,408 -> 12,904 B.

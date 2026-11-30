@@ -1385,15 +1385,45 @@ void SSFBNMulUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* t[0 .. 2n) = (2 * t) + a[i]^2 at limb 2i, i < n: completes a square from its upper triangle.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFBNSquareDoubleAddDiag(SSFBNLimb_t *t, const SSFBNLimb_t *a, uint32_t n)
+{
+    SSFBNDLimb_t sq;
+    SSFBNDLimb_t sum;
+    SSFBNLimb_t lo;
+    SSFBNLimb_t hi;
+    SSFBNLimb_t shiftCarry = 0u;
+    SSFBNLimb_t carry = 0u;
+    uint32_t i;
+
+    /* No argument checks by design: one fixed pass per squaring, callers pass checked arrays. */
+
+    for (i = 0u; i < n; i++)
+    {
+        /* Two limbs per step: shift them left one bit, add a[i]^2 and the running carry */
+        lo = t[2u * i];
+        hi = t[(2u * i) + 1u];
+        sq = SSF_CT_MUL32(a[i], a[i]);
+        sum = ((SSFBNDLimb_t)(SSFBNLimb_t)((lo << 1) | shiftCarry) +
+               (SSFBNDLimb_t)(SSFBNLimb_t)sq) + (SSFBNDLimb_t)carry;
+        t[2u * i] = (SSFBNLimb_t)sum;
+        sum = ((SSFBNDLimb_t)(SSFBNLimb_t)((hi << 1) | (lo >> (SSF_BN_LIMB_BITS - 1u))) +
+               (sq >> SSF_BN_LIMB_BITS)) + (sum >> SSF_BN_LIMB_BITS);
+        t[(2u * i) + 1u] = (SSFBNLimb_t)sum;
+        carry = (SSFBNLimb_t)(sum >> SSF_BN_LIMB_BITS);
+        shiftCarry = hi >> (SSF_BN_LIMB_BITS - 1u);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* r = a * a via triangular squaring (strict upper triangle, doubled, then diagonal added).      */
 /* --------------------------------------------------------------------------------------------- */
 void SSFBNSquare(SSFBN_t *r, const SSFBN_t *a)
 {
-    uint16_t n;
+    uint32_t n;
+    uint32_t i;
     uint16_t rLen;
-    uint16_t i;
-    uint16_t k;
-    SSFBNLimb_t shiftCarry;
 
     SSF_REQUIRE(r != NULL);
     SSF_REQUIRE(r->limbs != NULL);
@@ -1404,7 +1434,7 @@ void SSFBNSquare(SSFBN_t *r, const SSFBN_t *a)
     SSF_REQUIRE(a->len <= a->cap);
     SSF_REQUIRE(((uint32_t)a->len * 2u) <= (uint32_t)SSF_BN_MAX_LIMBS);
 
-    n = a->len;
+    n = (uint32_t)a->len;
     rLen = (uint16_t)(n * 2u);
     SSF_REQUIRE(rLen <= r->cap);
 
@@ -1413,42 +1443,15 @@ void SSFBNSquare(SSFBN_t *r, const SSFBN_t *a)
 
     /* Step 1: strict upper triangle a[i]*a[j] (i<j); one row-kernel call per row, as in      */
     /* SSFBNMontSquare. r[2n-1] stays 0 so step 2 fits. No zero-limb skip.                     */
-    for (i = 0; (uint16_t)(i + 1u) < n; i++)
+    for (i = 0u; (i + 1u) < n; i++)
     {
         r->limbs[i + n] += _SSFBNMulAddRow(&r->limbs[(2u * i) + 1u], &r->limbs[(2u * i) + 1u],
-                                           &a->limbs[i + 1u], a->limbs[i],
-                                           ((uint32_t)n - (uint32_t)i) - 1u, 0u);
+                                           &a->limbs[i + 1u], a->limbs[i], (n - i) - 1u, 0u);
     }
 
-    /* Step 2: double the upper triangle via a single shift-left-by-1 across 2n limbs. */
-    shiftCarry = 0;
-    for (k = 0; k < rLen; k++)
-    {
-        SSFBNLimb_t newCarry = r->limbs[k] >> (SSF_BN_LIMB_BITS - 1u);
-        r->limbs[k] = (SSFBNLimb_t)((r->limbs[k] << 1) | shiftCarry);
-        shiftCarry = newCarry;
-    }
-
-    /* Step 3: add diagonal a[i]*a[i] at 2i, one fixed pass with a running carry */
-    {
-        SSFBNLimb_t carry = 0u;
-
-        for (i = 0; i < n; i++)
-        {
-            SSFBNDLimb_t sq = SSF_CT_MUL32(a->limbs[i], a->limbs[i]);
-            SSFBNDLimb_t sum;
-
-            /* r[2i] += low(sq) + carry; r[2i + 1] += high(sq) + that carry (a^2 < 2^(64n)) */
-            sum = ((SSFBNDLimb_t)r->limbs[2u * i] + (SSFBNDLimb_t)(SSFBNLimb_t)sq) +
-                  (SSFBNDLimb_t)carry;
-            r->limbs[2u * i] = (SSFBNLimb_t)sum;
-            sum = ((SSFBNDLimb_t)r->limbs[(2u * i) + 1u] + (sq >> SSF_BN_LIMB_BITS)) +
-                  (sum >> SSF_BN_LIMB_BITS);
-            r->limbs[(2u * i) + 1u] = (SSFBNLimb_t)sum;
-            carry = (SSFBNLimb_t)(sum >> SSF_BN_LIMB_BITS);
-            _SSF_BN_COUNT(_SSFBNSquareCarryIters);
-        }
-    }
+    /* Steps 2 and 3: double the upper triangle and add the diagonal a[i]^2, in one fixed pass */
+    _SSFBNSquareDoubleAddDiag(r->limbs, a->limbs, n);
+    _SSF_BN_COUNT_ADD(_SSFBNSquareCarryIters, n);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1460,7 +1463,7 @@ void SSFBNModAdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *
     SSFBNLimb_t borrow;
     SSFBNLimb_t mask;
     SSFBNDLimb_t addCarry;
-    uint16_t i;
+    uint32_t i;
 
     SSF_REQUIRE(r != NULL);
     SSF_REQUIRE(r->limbs != NULL);
@@ -1520,7 +1523,7 @@ void SSFBNModSub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *
     {
         SSFBNLimb_t mask = (SSFBNLimb_t)(0u - SSFCryptCTNonZero(borrow));
         SSFBNDLimb_t carry = 0;
-        uint16_t i;
+        uint32_t i;
         SSF_CT_VALUE_BARRIER(mask);
         for (i = 0; i < m->len; i++)
         {
@@ -3528,32 +3531,30 @@ static void _SSFBNWipeLimbs(SSFBNLimb_t *p, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = t mod m for the reduced accumulator t < 2m (t[n] its top word), constant time; wipes t.   */
+/* r = t mod m for the reduced accumulator t < 2m (t[n] its top word), constant time.            */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFBNMontFinish(SSFBN_t *r, SSFBNLimb_t *t, const SSFBNMont_t *ctx, uint16_t n)
+static void _SSFBNMontFinish(SSFBN_t *r, const SSFBNLimb_t *t, const SSFBNMont_t *ctx, uint32_t n)
 {
+    SSFBNDLimb_t addCarry = 0u;
     SSFBNLimb_t borrow;
-    uint16_t i;
+    SSFBNLimb_t mask;
+    uint32_t i;
 
-    /* CT cond-sub: unconditional sub puts r in [-m, m); add m back iff (borrow && t[n]==0). */
-    r->len = n;
-    memcpy(r->limbs, t, (size_t)n * sizeof(SSFBNLimb_t));
+    /* No argument checks by design: the tail of every Montgomery multiply, square and reduction. */
 
-    borrow = _SSFBNRawSub(r->limbs, r->limbs, ctx->mod.limbs, n);
+    /* Unconditional subtract straight out of t puts r in [-m, m) */
+    r->len = (uint16_t)n;
+    borrow = _SSFBNRawSub(r->limbs, t, ctx->mod.limbs, (uint16_t)n);
+
+    /* Add m back iff it borrowed and t had no top word; constant-time via a value-masked add */
+    mask = (SSFBNLimb_t)(0u - (SSFCryptCTNonZero(borrow) & SSFCryptCTIsZero(t[n])));
+    SSF_CT_VALUE_BARRIER(mask);
+    for (i = 0u; i < n; i++)
     {
-        SSFBNLimb_t mask = (SSFBNLimb_t)(0u - (SSFCryptCTNonZero(borrow) & SSFCryptCTIsZero(t[n])));
-        SSFBNDLimb_t addCarry = 0;
-        SSF_CT_VALUE_BARRIER(mask);
-        for (i = 0; i < n; i++)
-        {
-            addCarry += ((SSFBNDLimb_t)r->limbs[i] + (SSFBNDLimb_t)(ctx->mod.limbs[i] & mask));
-            r->limbs[i] = (SSFBNLimb_t)addCarry;
-            addCarry >>= SSF_BN_LIMB_BITS;
-        }
+        addCarry += ((SSFBNDLimb_t)r->limbs[i] + (SSFBNDLimb_t)(ctx->mod.limbs[i] & mask));
+        r->limbs[i] = (SSFBNLimb_t)addCarry;
+        addCarry >>= SSF_BN_LIMB_BITS;
     }
-
-    /* t ends holding the unreduced result, secret whenever m or an operand is */
-    _SSFBNWipeLimbs(t, (size_t)n + 2u);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3562,8 +3563,11 @@ static void _SSFBNMontFinish(SSFBN_t *r, SSFBNLimb_t *t, const SSFBNMont_t *ctx,
 void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMont_t *ctx)
 {
     SSFBNLimb_t t[SSF_BN_MAX_MOD_LIMBS + 2]; /* modulus width, not the BN cap */
-    uint16_t n;
-    uint16_t i;
+    SSFBNDLimb_t sum;
+    SSFBNLimb_t carry;
+    SSFBNLimb_t u;
+    uint32_t n;
+    uint32_t i;
 
     SSF_REQUIRE(r != NULL);
     SSF_REQUIRE(r->limbs != NULL);
@@ -3581,15 +3585,11 @@ void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMon
     SSF_REQUIRE(a->len == ctx->len);
     SSF_REQUIRE(b->len == ctx->len);
 
-    n = ctx->len;
-    memset(t, 0, (size_t)(n + 2u) * sizeof(SSFBNLimb_t));
+    n = (uint32_t)ctx->len;
+    memset(t, 0, ((size_t)n + 2u) * sizeof(SSFBNLimb_t));
 
-    for (i = 0; i < n; i++)
+    for (i = 0u; i < n; i++)
     {
-        SSFBNLimb_t carry;
-        SSFBNLimb_t u;
-        SSFBNDLimb_t sum;
-
         /* t += a[i] * b */
         carry = _SSFBNMulAddRow(t, t, b->limbs, a->limbs[i], n, 0u);
         _SSF_BN_COUNT_ADD(_SSFBNMontMulIters, n);
@@ -3605,26 +3605,27 @@ void SSFBNMontMul(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBNMon
                               SSF_BN_LIMB_BITS);
 
         /* Words 1..n-1 land one limb down: t[j - 1] = low(u * m[j] + t[j] + carry) */
-        carry = _SSFBNMulAddRow(t, &t[1], &ctx->mod.limbs[1], u, (uint32_t)n - 1u, carry);
-        _SSF_BN_COUNT_ADD(_SSFBNMontMulIters, (uint32_t)n - 1u);
-        {
-            sum = (SSFBNDLimb_t)t[n] + (SSFBNDLimb_t)carry;
-            t[n - 1u] = (SSFBNLimb_t)sum;
+        carry = _SSFBNMulAddRow(t, &t[1], &ctx->mod.limbs[1], u, n - 1u, carry);
+        _SSF_BN_COUNT_ADD(_SSFBNMontMulIters, n - 1u);
+        sum = (SSFBNDLimb_t)t[n] + (SSFBNDLimb_t)carry;
+        t[n - 1u] = (SSFBNLimb_t)sum;
 /* Disable false positive Visual Studio Code Analysis warning */
 #ifdef _WIN32
 #pragma warning(push)
 #pragma warning(disable:6385)
 #endif
-            t[n] = t[n + 1u] + (SSFBNLimb_t)(sum >> SSF_BN_LIMB_BITS);
-            t[n + 1u] = 0;
+        t[n] = t[n + 1u] + (SSFBNLimb_t)(sum >> SSF_BN_LIMB_BITS);
+        t[n + 1u] = 0u;
 #ifdef _WIN32
 #pragma warning(pop)
 #endif
-        }
     }
 
-    /* r = t mod m (t < 2m), constant time; wipes t */
+    /* r = t mod m (t < 2m), constant time; a and b are not read past here, so r may be either */
     _SSFBNMontFinish(r, t, ctx, n);
+
+    /* t ends holding the unreduced result, secret whenever m or an operand is */
+    _SSFBNWipeLimbs(t, (size_t)n + 2u);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3634,10 +3635,12 @@ void SSFBNMontSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBNMont_t *ctx)
 {
     /* Local square: SSFBNSquare's rLen <= MAX_LIMBS requirement caps n at MAX_LIMBS / 2 */
     SSFBNLimb_t t[(2u * SSF_BN_MAX_MOD_LIMBS) + 1u]; /* modulus width */
-    uint16_t n;
-    uint16_t i;
-    SSFBNLimb_t shiftCarry;
-    SSFBNLimb_t borrow;
+    SSFBNDLimb_t sum;
+    SSFBNLimb_t carry;
+    SSFBNLimb_t hi = 0u;
+    SSFBNLimb_t u;
+    uint32_t n;
+    uint32_t i;
 
     SSF_REQUIRE(r != NULL);
     SSF_REQUIRE(r->limbs != NULL);
@@ -3646,103 +3649,45 @@ void SSFBNMontSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBNMont_t *ctx)
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->mod.limbs != NULL);
 
-    n = ctx->len;
+    n = (uint32_t)ctx->len;
     SSF_REQUIRE(n >= 1u);
     SSF_REQUIRE(n <= SSF_BN_MAX_MOD_LIMBS);
     SSF_REQUIRE(n <= r->cap);
     SSF_REQUIRE(n <= a->cap);
     SSF_REQUIRE(a->len == n);
 
-    memset(t, 0, (size_t)((2u * n) + 1u) * sizeof(SSFBNLimb_t));
+    memset(t, 0, ((2u * (size_t)n) + 1u) * sizeof(SSFBNLimb_t));
 
-    /* Triangular full square: t = a * a (2n limbs) */
-
-    /* Step 1: accumulate strict upper triangle a[i]*a[j] (i<j) without doubling. */
-    for (i = 0; (uint16_t)(i + 1u) < n; i++)
+    /* Strict upper triangle a[i] * a[j] (i < j): row i adds a[i] * a[i+1..n-1] at t[2i+1] */
+    for (i = 0u; (i + 1u) < n; i++)
     {
-        /* Row i adds a[i] * a[i+1..n-1] at t[2i+1]; no zero-limb skip (see the schoolbook mul) */
         t[i + n] += _SSFBNMulAddRow(&t[(2u * i) + 1u], &t[(2u * i) + 1u], &a->limbs[i + 1u],
-                                    a->limbs[i], ((uint32_t)n - (uint32_t)i) - 1u, 0u);
+                                    a->limbs[i], (n - i) - 1u, 0u);
     }
 
-    /* Step 2: double via shift-left-by-1 across 2n limbs; t[2n-1]'s top bit is 0 after step 1. */
-    shiftCarry = 0;
-    for (i = 0; i < (uint16_t)(2u * n); i++)
+    /* Double the triangle and add the squares a[i]^2: t = a * a over 2n limbs */
+    _SSFBNSquareDoubleAddDiag(t, a->limbs, n);
+    _SSF_BN_COUNT_ADD(_SSFBNMontSqrCarryIters, n);
+
+    /* SOS reduction to a * a * R^-1 (+ at most m) in the upper half; row carries deferred, fixed */
+    for (i = 0u; i < n; i++)
     {
-        SSFBNLimb_t newCarry = t[i] >> (SSF_BN_LIMB_BITS - 1u);
-        t[i] = (SSFBNLimb_t)((t[i] << 1) | shiftCarry);
-        shiftCarry = newCarry;
+        /* t[i..i+n-1] += u * m (low n limbs of the product). */
+        u = (SSFBNLimb_t)(t[i] * ctx->mp);
+        carry = _SSFBNMulAddRow(&t[i], &t[i], ctx->mod.limbs, u, n, 0u);
+
+        /* Add this row's carry and the previous row's deferred carry at t[i + n] */
+        sum = ((SSFBNDLimb_t)t[i + n] + (SSFBNDLimb_t)carry) + (SSFBNDLimb_t)hi;
+        t[i + n] = (SSFBNLimb_t)sum;
+        hi = (SSFBNLimb_t)(sum >> SSF_BN_LIMB_BITS);
+        _SSF_BN_COUNT(_SSFBNMontSqrCarryIters);
     }
 
-    /* Step 3: add the a[i]*a[i] diagonal with one running carry (fixed length) */
-    {
-        SSFBNLimb_t carry = 0;
+    /* The result is < 2m < 2R, so the last deferred carry is t[2n]'s only bit */
+    t[2u * n] = (SSFBNLimb_t)(t[2u * n] + hi);
 
-        for (i = 0; i < n; i++)
-        {
-            SSFBNDLimb_t sq = SSF_CT_MUL32(a->limbs[i], a->limbs[i]);
-            SSFBNDLimb_t sum;
-
-            sum = ((SSFBNDLimb_t)t[2u * i] + (SSFBNDLimb_t)(SSFBNLimb_t)sq) +
-                  (SSFBNDLimb_t)carry;
-            t[2u * i] = (SSFBNLimb_t)sum;
-/* Disable false positive Visual Studio Code Analysis warning */
-#ifdef _WIN32
-#pragma warning(push)
-#pragma warning(disable:6385)
-#endif
-            sum = ((SSFBNDLimb_t)t[(2u * i) + 1u] + (sq >> SSF_BN_LIMB_BITS)) +
-                  (sum >> SSF_BN_LIMB_BITS);
-#ifdef _WIN32
-#pragma warning(pop)
-#endif
-            t[(2u * i) + 1u] = (SSFBNLimb_t)sum;
-            carry = (SSFBNLimb_t)(sum >> SSF_BN_LIMB_BITS);
-            _SSF_BN_COUNT(_SSFBNMontSqrCarryIters);
-        }
-        /* a * a < R^2 fits in 2n limbs, so the final carry is 0 */
-    }
-
-    /* SOS reduction to a*a*R^-1 (+ at most m) in the upper half; row carries deferred, fixed */
-    {
-        SSFBNLimb_t hi = 0;
-
-        for (i = 0; i < n; i++)
-        {
-            SSFBNLimb_t u = (SSFBNLimb_t)(t[i] * ctx->mp);
-            SSFBNLimb_t carry;
-            SSFBNDLimb_t sum;
-
-            /* t[i..i+n-1] += u * m (low n limbs of the product). */
-            carry = _SSFBNMulAddRow(&t[i], &t[i], ctx->mod.limbs, u, n, 0u);
-            /* Add this row's carry and the previous row's deferred carry at t[i + n] */
-            sum = ((SSFBNDLimb_t)t[i + n] + (SSFBNDLimb_t)carry) + (SSFBNDLimb_t)hi;
-            t[i + n] = (SSFBNLimb_t)sum;
-            hi = (SSFBNLimb_t)(sum >> SSF_BN_LIMB_BITS);
-            _SSF_BN_COUNT(_SSFBNMontSqrCarryIters);
-        }
-        /* The result is < 2m < 2R, so the last deferred carry is t[2n]'s only bit */
-        t[2u * n] = (SSFBNLimb_t)(t[2u * n] + hi);
-    }
-
-    /* Final conditional subtraction to [0, m); a is not read past here, so r may alias a */
-    r->len = n;
-    memcpy(r->limbs, &t[n], (size_t)n * sizeof(SSFBNLimb_t));
-
-    borrow = _SSFBNRawSub(r->limbs, r->limbs, ctx->mod.limbs, n);
-    /* Cond-subtract m: needed iff !borrow OR t[2n]==1; constant-time via value-masked add. */
-    {
-        SSFBNLimb_t mask =
-            (SSFBNLimb_t)(0u - (SSFCryptCTNonZero(borrow) & SSFCryptCTIsZero(t[2u * n])));
-        SSFBNDLimb_t addCarry = 0;
-        SSF_CT_VALUE_BARRIER(mask);
-        for (i = 0; i < n; i++)
-        {
-            addCarry += ((SSFBNDLimb_t)r->limbs[i] + (SSFBNDLimb_t)(ctx->mod.limbs[i] & mask));
-            r->limbs[i] = (SSFBNLimb_t)addCarry;
-            addCarry >>= SSF_BN_LIMB_BITS;
-        }
-    }
+    /* r = t[n..] mod m, constant time; a is not read past here, so r may be a */
+    _SSFBNMontFinish(r, &t[n], ctx, n);
 
     /* t ends holding the unreduced result, secret whenever m or an operand is */
     _SSFBNWipeLimbs(t, (2u * (size_t)n) + 1u);
@@ -3781,8 +3726,8 @@ void SSFBNMontConvertIn(SSFBN_t *aR, const SSFBN_t *a, const SSFBNMont_t *ctx)
 void SSFBNMontConvertOut(SSFBN_t *a, const SSFBN_t *aR, const SSFBNMont_t *ctx)
 {
     SSFBNLimb_t t[SSF_BN_MAX_MOD_LIMBS + 2]; /* modulus width, not the BN cap */
-    uint16_t n;
-    uint16_t i;
+    uint32_t n;
+    uint32_t i;
 
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
@@ -3797,7 +3742,7 @@ void SSFBNMontConvertOut(SSFBN_t *a, const SSFBN_t *aR, const SSFBNMont_t *ctx)
 
     /* a = aR * R^(-1) mod m: MontMul(aR, 1) without its multiply rows (b = 1 adds aR once, */
     /* so start from t = aR and run only the n reduction rows)                              */
-    n = ctx->len;
+    n = (uint32_t)ctx->len;
     memcpy(t, aR->limbs, (size_t)n * sizeof(SSFBNLimb_t));
     t[n] = 0u;
     t[n + 1u] = 0u;
@@ -3810,8 +3755,8 @@ void SSFBNMontConvertOut(SSFBN_t *a, const SSFBN_t *aR, const SSFBNMont_t *ctx)
 
         carry = (SSFBNLimb_t)((SSF_CT_MUL32(u, ctx->mod.limbs[0]) + (SSFBNDLimb_t)t[0]) >>
                               SSF_BN_LIMB_BITS);
-        carry = _SSFBNMulAddRow(t, &t[1], &ctx->mod.limbs[1], u, (uint32_t)n - 1u, carry);
-        _SSF_BN_COUNT_ADD(_SSFBNMontMulIters, (uint32_t)n - 1u);
+        carry = _SSFBNMulAddRow(t, &t[1], &ctx->mod.limbs[1], u, n - 1u, carry);
+        _SSF_BN_COUNT_ADD(_SSFBNMontMulIters, n - 1u);
         sum = (SSFBNDLimb_t)t[n] + (SSFBNDLimb_t)carry;
         t[n - 1u] = (SSFBNLimb_t)sum;
 /* Disable false positive Visual Studio Code Analysis warning */
@@ -3826,8 +3771,11 @@ void SSFBNMontConvertOut(SSFBN_t *a, const SSFBN_t *aR, const SSFBNMont_t *ctx)
 #endif
     }
 
-    /* aR < R, so t < 2m here: one constant-time conditional subtract; wipes t */
+    /* aR < R, so t < 2m here: one constant-time conditional subtract */
     _SSFBNMontFinish(a, t, ctx, n);
+
+    /* t ends holding the unreduced result, secret whenever m or an operand is */
+    _SSFBNWipeLimbs(t, (size_t)n + 2u);
 }
 
 /* --------------------------------------------------------------------------------------------- */

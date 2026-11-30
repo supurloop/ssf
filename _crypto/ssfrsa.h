@@ -114,10 +114,10 @@ typedef enum
 
 /* Signing: the deeper of the CRT exponentiation chain and the blinding inverse chain */
 #define SSF_RSA_SIGN_STACK_SCRUB_EXP \
-    ((SSF_RSA_STACK_SCRUB_L * (36u + (2u * SSF_RSA_STACK_SCRUB_T))) + 496u + \
-     (8u * SSF_RSA_STACK_SCRUB_T))
+    ((SSF_RSA_STACK_SCRUB_L * (36u + (2u * SSF_RSA_STACK_SCRUB_T))) + 504u + \
+     (8u * SSF_RSA_STACK_SCRUB_T) + ((SSF_RSA_STACK_SCRUB_T >= 256u) ? 8u : 0u))
 #define SSF_RSA_SIGN_STACK_SCRUB_INV \
-    (((SSF_RSA_STACK_SCRUB_L * 277u) / 4u) + 552u)
+    (((SSF_RSA_STACK_SCRUB_L * 277u) / 4u) + 560u)
 #define SSF_RSA_SIGN_STACK_SCRUB_BYTES \
     (((SSF_RSA_SIGN_STACK_SCRUB_EXP > SSF_RSA_SIGN_STACK_SCRUB_INV) ? \
       SSF_RSA_SIGN_STACK_SCRUB_EXP : SSF_RSA_SIGN_STACK_SCRUB_INV) + \

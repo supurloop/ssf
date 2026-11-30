@@ -153,6 +153,10 @@ other big-integer libraries.
   asserts; every caller passes limb arrays and lengths it has already checked. It is also the
   only place ssfbn uses inline assembly (one ARM `UMAAL` per limb, see
   [`SSF_BN_CONFIG_ASM`](#ssf-bn-config-asm)).
+  `_SSFBNSquareDoubleAddDiag` (the double-and-add-diagonal pass of a square) and
+  `_SSFBNMontFinish` (the final conditional subtract of every Montgomery multiply, square and
+  conversion out) run once per multiply or square on the caller's checked arrays and carry no
+  parameter asserts.
   `_SSFBNModExpSelect` (the fused table select) runs once per exponent window on
   `_SSFBNModExpMontCore`'s own table storage and carries no parameter asserts.
   `_SSFBNS30Divsteps`, `_SSFBNS30UpdateFG` and `_SSFBNS30UpdateDE` run once per 30-divstep
@@ -932,11 +936,11 @@ void SSFBNMontSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBNMont_t *ctx);
 ```
 Semantically equivalent to `SSFBNMontMul(r, a, a, ctx)`, and the primitive the squaring
 sites inside `SSFBNModExpMont` call directly. Implemented as a dedicated square-optimised
-routine — a triangular full square (strict upper triangle accumulated once, doubled by a
-single shift-left, then the `a[i]·a[i]` diagonal added) followed by SOS Montgomery
-reduction — rather than a plain `MontMul(r, a, a, ctx)`. **Constant-time.** Neither carry
-fold uses a value-dependent `while (carry != 0)` loop: the diagonal add is one pass with a
-running carry, and each reduction row defers its carry out of `t[i + n]` (owed to
+routine — a triangular full square (strict upper triangle accumulated once, then doubled
+and the `a[i]·a[i]` diagonal added in one pass, shared with [`SSFBNSquare`](#ssfbnsquare))
+followed by SOS Montgomery reduction — rather than a plain `MontMul(r, a, a, ctx)`.
+**Constant-time.** Neither carry fold uses a value-dependent `while (carry != 0)` loop: the
+double-and-add-diagonal pass has one running carry, and each reduction row defers its carry out of `t[i + n]` (owed to
 `t[i + n + 1]`) to the next row, which adds it there together with its own carry. Both are
 fixed-length and O(n), so the squaring time
 depends only on `ctx->len`, never on the operand's limb values. This matches the

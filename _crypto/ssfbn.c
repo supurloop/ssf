@@ -3872,6 +3872,7 @@ void SSFBNModExpPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(e != NULL);
     SSF_REQUIRE(e->limbs != NULL);
+    SSF_REQUIRE(r != e);
     SSF_REQUIRE(m != NULL);
     SSF_REQUIRE(m->limbs != NULL);
     SSF_REQUIRE(m->len >= 1u);
@@ -3887,8 +3888,7 @@ void SSFBNModExpPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_
 /* --------------------------------------------------------------------------------------------- */
 void SSFBNModExpMontPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx)
 {
-    SSFBN_DEFINE(result, SSF_BN_MAX_MOD_LIMBS); /* residues: at ctx->len, never above it */
-    SSFBN_DEFINE(aM, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(aM, SSF_BN_MAX_MOD_LIMBS); /* a residue: at ctx->len, never above it */
     uint32_t eBits;
     uint32_t i;
 
@@ -3900,6 +3900,7 @@ void SSFBNModExpMontPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SS
     SSF_REQUIRE(a->limbs != NULL);
     SSF_REQUIRE(e != NULL);
     SSF_REQUIRE(e->limbs != NULL);
+    SSF_REQUIRE(r != e);
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->mod.limbs != NULL);
     SSF_REQUIRE(ctx->len >= 1u);
@@ -3923,25 +3924,25 @@ void SSFBNModExpMontPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SS
         return;
     }
 
-    /* Convert a to Montgomery form once; every subsequent MontMul keeps result in Mont form. */
+    /* Convert a to Montgomery form once; a is not read again, so r may be a from here on. */
     SSFBNMontConvertIn(&aM, a, ctx);
 
     /* The top bit of e is set, so start from aM and process the remaining bits */
-    SSFBNCopy(&result, &aM);
+    SSFBNCopy(r, &aM);
 
     /* Left-to-right square-and-multiply over bits eBits - 2 down to 0; leaks e's weight */
     for (i = eBits - 1u; i-- > 0u;)
     {
-        SSFBNMontSquare(&result, &result, ctx);
+        SSFBNMontSquare(r, r, ctx);
         /* Is bit i of e set? */
         if (SSFBNGetBit(e, i) != 0u)
         {
             /* Yes, multiply the running result by the base. */
-            SSFBNMontMul(&result, &result, &aM, ctx);
+            SSFBNMontMul(r, r, &aM, ctx);
         }
     }
 
-    SSFBNMontConvertOut(r, &result, ctx);
+    SSFBNMontConvertOut(r, r, ctx);
 }
 
 /* --------------------------------------------------------------------------------------------- */

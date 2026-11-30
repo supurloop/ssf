@@ -904,8 +904,8 @@ static bool _SSFRSAValidatePubFields(const SSFBN_t *n, const SSFBN_t *e)
 /* --------------------------------------------------------------------------------------------- */
 bool SSFRSAPubKeyIsValid(const uint8_t *pubKeyDer, size_t pubKeyDerLen)
 {
-    SSFBN_DEFINE(n, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(e, SSF_BN_MAX_LIMBS);
+    SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS);
+    SSFBN_DEFINE(e, SSF_RSA_MAX_N_LIMBS);
     uint16_t keyLimbs;
 
     SSF_REQUIRE(pubKeyDer != NULL);
@@ -1359,6 +1359,60 @@ cleanup:
 
 #if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1
 /* --------------------------------------------------------------------------------------------- */
+/* Internal: writes the EMSA-PKCS1-v1_5 encoding of hashVal to em[0 .. emLen); false if short.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFRSAEmsaPkcs1Encode(SSFRSAHash_t hash, const uint8_t *hashVal, size_t hashLen,
+                                   uint8_t *em, size_t emLen)
+{
+    const uint8_t *diPrefix;
+    size_t tLen;
+    size_t psLen;
+
+    SSF_REQUIRE((hash > SSF_RSA_HASH_MIN) && (hash < SSF_RSA_HASH_MAX));
+    SSF_REQUIRE(hashVal != NULL);
+    SSF_REQUIRE(hashLen == _SSFRSAGetHashSize(hash));
+    SSF_REQUIRE(em != NULL);
+
+    switch (hash)
+    {
+    case SSF_RSA_HASH_SHA256: diPrefix = _ssfRSADigestInfoSHA256; break;
+    case SSF_RSA_HASH_SHA384: diPrefix = _ssfRSADigestInfoSHA384; break;
+    case SSF_RSA_HASH_SHA512: diPrefix = _ssfRSADigestInfoSHA512; break;
+    default: return false;
+    }
+
+    /* PS must be at least 8 bytes (RFC 8017 Section 9.2). */
+    tLen = SSF_RSA_DIGEST_INFO_PREFIX_LEN + hashLen;
+    if (emLen < (tLen + 11u)) return false;
+    psLen = (emLen - tLen) - 3u;
+
+    /* The hash goes in first, by memmove, so hashVal may lie inside em. */
+    memmove(&em[(3u + psLen) + SSF_RSA_DIGEST_INFO_PREFIX_LEN], hashVal, hashLen);
+
+    /* EM = 0x00 || 0x01 || PS(0xFF...) || 0x00 || T. */
+    em[0] = 0x00u;
+    em[1] = 0x01u;
+    memset(&em[2], 0xFF, psLen);
+    em[2u + psLen] = 0x00u;
+    memcpy(&em[3u + psLen], diPrefix, SSF_RSA_DIGEST_INFO_PREFIX_LEN);
+    return true;
+}
+
+#if SSF_CONFIG_RSA_UNIT_TEST == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Test-only entry to _SSFRSAEmsaPkcs1Encode.                                                    */
+/* --------------------------------------------------------------------------------------------- */
+bool _SSFRSAEmsaPkcs1EncodeTest(SSFRSAHash_t hash, const uint8_t *hashVal, size_t hashLen,
+                                uint8_t *em, size_t emLen)
+{
+    SSF_REQUIRE(hashVal != NULL);
+    SSF_REQUIRE(em != NULL);
+
+    return _SSFRSAEmsaPkcs1Encode(hash, hashVal, hashLen, em, emLen);
+}
+#endif /* SSF_CONFIG_RSA_UNIT_TEST */
+
+/* --------------------------------------------------------------------------------------------- */
 /* If RSASSA-PKCS1-v1_5 sign succeeds, writes sig and sigLen, returns true, else false.          */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash_t hash,
@@ -1377,11 +1431,8 @@ bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash
     uint16_t nLimbs;
     size_t keyBytes = 0u;
     size_t hLen;
-    const uint8_t *diPrefix;
     uint8_t *em = sig; /* EM is built in sig, then replaced by the signature */
     bool emBuilt = false;
-    size_t tLen;
-    size_t psLen;
     bool ok = false;
 
     SSF_REQUIRE(privKeyDer != NULL);
@@ -1401,28 +1452,9 @@ bool SSFRSASignPKCS1(const uint8_t *privKeyDer, size_t privKeyDerLen, SSFRSAHash
     keyBytes = (SSFBNBitLen(&n) + 7u) / 8u;
     if (sigSize < keyBytes) goto cleanup;
 
-    switch (hash)
-    {
-    case SSF_RSA_HASH_SHA256: diPrefix = _ssfRSADigestInfoSHA256; break;
-    case SSF_RSA_HASH_SHA384: diPrefix = _ssfRSADigestInfoSHA384; break;
-    case SSF_RSA_HASH_SHA512: diPrefix = _ssfRSADigestInfoSHA512; break;
-    default: goto cleanup;
-    }
-
-    tLen = SSF_RSA_DIGEST_INFO_PREFIX_LEN + hLen;
-    if (keyBytes < (tLen + 11u)) goto cleanup;
-    psLen = (keyBytes - tLen) - 3u;
-
-    /* The hash goes in first, by memmove, so hashVal may lie inside the sig buffer. */
+    /* Build EM in sig (sigSize >= keyBytes); hashVal may lie inside the sig buffer. */
+    if (!_SSFRSAEmsaPkcs1Encode(hash, hashVal, hLen, em, keyBytes)) goto cleanup;
     emBuilt = true;
-    memmove(&em[(3u + psLen) + SSF_RSA_DIGEST_INFO_PREFIX_LEN], hashVal, hLen);
-
-    /* EM = 0x00 || 0x01 || PS(0xFF...) || 0x00 || T. */
-    em[0] = 0x00u;
-    em[1] = 0x01u;
-    memset(&em[2], 0xFF, psLen);
-    em[2u + psLen] = 0x00u;
-    memcpy(&em[3u + psLen], diPrefix, SSF_RSA_DIGEST_INFO_PREFIX_LEN);
 
     /* Convert EM to integer and perform private-key operation (it verifies its own result). */
     SSFBNFromBytes(&m, em, keyBytes, nLimbs);
@@ -1457,18 +1489,13 @@ cleanup:
 bool SSFRSAVerifyPKCS1(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t hash,
                        const uint8_t *hashVal, size_t hashLen, const uint8_t *sig, size_t sigLen)
 {
-    SSFBN_DEFINE(n, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(e, SSF_BN_MAX_LIMBS);
+    SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS); /* the modulus; the expected EM */
+    SSFBN_DEFINE(e, SSF_RSA_MAX_N_LIMBS);
+    SSFBN_DEFINE(s, SSF_RSA_MAX_N_LIMBS); /* the signature; the recovered EM */
     uint16_t keyLimbs;
     size_t keyBytes;
     size_t hLen;
-    const uint8_t *diPrefix;
     uint8_t em[SSF_RSA_MAX_KEY_BYTES];
-    uint8_t emExpected[SSF_RSA_MAX_KEY_BYTES];
-    size_t tLen;
-    size_t psLen;
-    SSFBN_DEFINE(s, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(m, SSF_BN_MAX_LIMBS);
 
     SSF_REQUIRE(pubKeyDer != NULL);
     SSF_REQUIRE(pubKeyDerLen > 0u);
@@ -1484,35 +1511,16 @@ bool SSFRSAVerifyPKCS1(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash
     keyBytes = (SSFBNBitLen(&n) + 7u) / 8u;
     if (sigLen != keyBytes) return false;
 
-    /* Import signature and perform public-key operation */
+    /* Import signature and perform public-key operation, in place */
     SSFBNFromBytes(&s, sig, sigLen, keyLimbs);
-    if (!_SSFRSAPublicOp(&s, &e, &n, &m)) return false;
+    if (!_SSFRSAPublicOp(&s, &e, &n, &s)) return false;
 
-    /* Export recovered EM */
-    if (!SSFBNToBytes(&m, em, keyBytes)) return false;
+    /* Build expected EM and import it over n, which is no longer needed */
+    if (!_SSFRSAEmsaPkcs1Encode(hash, hashVal, hLen, em, keyBytes)) return false;
+    if (!SSFBNFromBytes(&n, em, keyBytes, keyLimbs)) return false;
 
-    /* Build expected EM */
-    switch (hash)
-    {
-    case SSF_RSA_HASH_SHA256: diPrefix = _ssfRSADigestInfoSHA256; break;
-    case SSF_RSA_HASH_SHA384: diPrefix = _ssfRSADigestInfoSHA384; break;
-    case SSF_RSA_HASH_SHA512: diPrefix = _ssfRSADigestInfoSHA512; break;
-    default: return false;
-    }
-
-    tLen = SSF_RSA_DIGEST_INFO_PREFIX_LEN + hLen;
-    if (keyBytes < (tLen + 11u)) return false;
-    psLen = (keyBytes - tLen) - 3u;
-
-    emExpected[0] = 0x00u;
-    emExpected[1] = 0x01u;
-    memset(&emExpected[2], 0xFF, psLen);
-    emExpected[2u + psLen] = 0x00u;
-    memcpy(&emExpected[3u + psLen], diPrefix, SSF_RSA_DIGEST_INFO_PREFIX_LEN);
-    memcpy(&emExpected[(3u + psLen) + SSF_RSA_DIGEST_INFO_PREFIX_LEN], hashVal, hLen);
-
-    /* Compare recovered EM against expected EM in constant time. */
-    return SSFCryptCTMemEq(em, emExpected, keyBytes);
+    /* The whole recovered EM must equal the expected EM. */
+    return (SSFBNCmp(&s, &n) == 0);
 }
 #endif /* SSF_RSA_CONFIG_ENABLE_PKCS1_V15 */
 
@@ -1687,8 +1695,8 @@ bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t
                      const uint8_t *hashVal, size_t hashLen, size_t saltLen,
                      const uint8_t *sig, size_t sigLen)
 {
-    SSFBN_DEFINE(n, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(e, SSF_BN_MAX_LIMBS);
+    SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS);
+    SSFBN_DEFINE(e, SSF_RSA_MAX_N_LIMBS);
     uint16_t keyLimbs;
     size_t keyBytes;
     size_t emBits;
@@ -1696,14 +1704,13 @@ bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t
     size_t hLen;
     size_t sLen;
     size_t dbLen;
-    uint8_t em[SSF_RSA_MAX_KEY_BYTES];
-    uint8_t dbMask[SSF_RSA_MAX_KEY_BYTES];
+    uint8_t emFull[SSF_RSA_MAX_KEY_BYTES];
+    uint8_t *em;
     uint8_t H[64];
     uint8_t HPrime[64];
     uint8_t mPrime[8 + 64 + 64];
     size_t i;
-    SSFBN_DEFINE(s, SSF_BN_MAX_LIMBS);
-    SSFBN_DEFINE(m, SSF_BN_MAX_LIMBS);
+    SSFBN_DEFINE(s, SSF_RSA_MAX_N_LIMBS); /* the signature; the recovered EM */
     uint8_t topMask;
     uint8_t diff;
 
@@ -1730,20 +1737,17 @@ bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t
 
     dbLen = (emLen - hLen) - 1u;
 
-    /* Import signature and perform public-key operation */
+    /* Import signature and perform public-key operation, in place */
     SSFBNFromBytes(&s, sig, sigLen, keyLimbs);
-    if (!_SSFRSAPublicOp(&s, &e, &n, &m)) return false;
+    if (!_SSFRSAPublicOp(&s, &e, &n, &s)) return false;
 
     /* CT structural checks: fold every divergence into `diff`; run all stages unconditionally. */
     diff = 0u;
 
     /* Export EM; bytes ahead of the emLen window must be zero (RFC 8017) */
-    {
-        uint8_t emFull[SSF_RSA_MAX_KEY_BYTES];
-        if (!SSFBNToBytes(&m, emFull, keyBytes)) return false;
-        for (i = 0; i < (keyBytes - emLen); i++) diff |= emFull[i];
-        memcpy(em, &emFull[keyBytes - emLen], emLen);
-    }
+    if (!SSFBNToBytes(&s, emFull, keyBytes)) return false;
+    for (i = 0; i < (keyBytes - emLen); i++) diff |= emFull[i];
+    em = &emFull[keyBytes - emLen];
     topMask = (uint8_t)(0xFFu >> ((8u * emLen) - emBits));
 
     /* Trailer byte must be 0xBC. */
@@ -1754,9 +1758,7 @@ bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t
 
     /* Extract H, derive the MGF1 mask, unmask DB -- all unconditional. */
     memcpy(H, &em[dbLen], hLen);
-    memset(dbMask, 0, dbLen);
-    _SSFRSAMGF1Xor(hash, H, hLen, dbMask, dbLen);
-    for (i = 0; i < dbLen; i++) em[i] ^= dbMask[i];
+    _SSFRSAMGF1Xor(hash, H, hLen, em, dbLen);
     em[0] &= topMask;
 
     /* DB = PS(zeros) || 0x01 || salt; accumulate via XOR-into-diff (branchless). */

@@ -6773,6 +6773,14 @@ void SSFBNUnitTest(void)
                     SSFBNSetZero(&rPub, 1u);
                     SSFBNModExpMontPub(&rPub, &a, &e, &ctx);
                     SSF_ASSERT((rPub.len == n) && (SSFBNCmp(&rPub, &rRef) == 0));
+
+                    /* In place (r == a): the base is converted before r is written */
+                    SSFBNCopy(&rPub, &a);
+                    SSFBNModExpPub(&rPub, &rPub, &e, &m);
+                    SSF_ASSERT((rPub.len == n) && (SSFBNCmp(&rPub, &rRef) == 0));
+                    SSFBNCopy(&rPub, &a);
+                    SSFBNModExpMontPub(&rPub, &rPub, &e, &ctx);
+                    SSF_ASSERT((rPub.len == n) && (SSFBNCmp(&rPub, &rRef) == 0));
                 }
             }
         }
@@ -6791,6 +6799,14 @@ void SSFBNUnitTest(void)
         SSFBNSetZero(&e, 1u);
         SSFBNModExpPub(&rPub, &a, &e, &m);
         SSF_ASSERT((rPub.len == 1u) && SSFBNIsZero(&rPub));
+
+        /* r must not be e: e is read while r is being written */
+        SSFBNSetUint32(&m, 0xFFFFFFFBu, 1u);
+        SSFBNMontInit(&ctx, &m);
+        SSFBNSetUint32(&a, 5u, 1u);
+        SSFBNSetUint32(&e, 3u, 1u);
+        SSF_ASSERT_TEST(SSFBNModExpPub(&e, &a, &e, &m));
+        SSF_ASSERT_TEST(SSFBNModExpMontPub(&e, &a, &e, &ctx));
     }
 
     /* ---- AUDIT BN-7: MontInit's R^2 is exact for 1024+ limb moduli (MAX_BITS >= 32768) ---- */

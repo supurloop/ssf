@@ -4,9 +4,8 @@ Audit date : 2026-11-30
 Scope      : SSFRSASignPKCS1 / SignPSS / VerifyPKCS1 / VerifyPSS at 4096 bits and the ssfbn code
              under them: run time, code size, RAM / stack. Code at commit 2daa1e6 (branch mqtt),
              i.e. after everything in rsa_bn_perf_audit.txt (R1-R5, R3(c), R9(a), R10 parts).
-Status     : T3, T4, T5 DONE (results at the end of file). T18 found while doing T5 and
-             deferred. All other items OPEN. Item numbers are fixed; mark
-             items done in place.
+Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (results at the end of file). T16: public half done with T6. T18 deferred. T19 added (to
+             do). All other items OPEN. Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
 
 SUMMARY
@@ -30,6 +29,7 @@ SUMMARY
   T16  RAM    SSFRSAPrivKeyIsValid frame (adjacent)        13.5 KB -> about 5 KB     estimate
   T17  -      Considered, not worth doing (recorded so they are not looked at again)
   T18  RAM    Keygen stack scrub is 1,048 B short of keygen's depth (found in T5)     measured
+  T19  test   Wycheproof RSA signature vectors (v1.5 and PSS verify)                  to do
 
   Recommended order: T3-T6 (RAM, no speed or security cost), T1, T2 (if an M0+ port uses RSA),
   T10(a) or (c), T8, T9, T11. T7 and T15 change behaviour or public surface: decide first.
@@ -164,7 +164,7 @@ T5. Re-derive SSF_RSA_SIGN_STACK_SCRUB_BYTES                            DONE (re
     / 4096 and K. Any later change to a frame below sign (T8) means doing it again.
     T3 + T4 + T5 measured: sign 20,408 -> 13,888 B (-32%); PSS sign 21,184 -> 14,160 B.
 
-T6. Verify entry points                                                        OPEN, measured
+T6. Verify entry points                                                 DONE (results below)
       - n, e, s, m are SSF_BN_MAX_LIMBS (256 limbs, 1,024 B each); a modulus is at most
         SSF_RSA_MAX_N_LIMBS (128). The result can overwrite s, so three 512 B bignums.
       - v1.5: compare the recovered EM against the expected pattern on the fly (fold into one
@@ -269,7 +269,7 @@ T15. Code a sign / verify image links but never runs                    OPEN, es
     (SSFBNModOdd); SSFBNMul gets about 25% slower for large equal-size operands (no hot
     caller in tree); the Karatsuba unit tests need a gate.
 
-T16. SSFRSAPrivKeyIsValid / SSFRSAPubKeyIsValid frames (adjacent)              OPEN, estimate
+T16. SSFRSAPrivKeyIsValid / SSFRSAPubKeyIsValid frames (adjacent)   public half DONE (with T6)
     Not on the sign / verify path, but SSFRSAPrivKeyIsValid's frame is 13,496 B (13 bignums
     at SSF_BN_MAX_LIMBS) and can be the RSA stack peak of a system that validates keys.
     Sizing to modulus / half width and reusing check, eRed and prod: about 5 KB.
@@ -296,6 +296,19 @@ T18. SSF_RSA_KEYGEN_STACK_SCRUB_BYTES is stale              OPEN, deferred (user
     Fix: re-derive it the same way (call-graph depth at each cap and K, test constants
     first). The scrub would grow by about 1 KB, and so would keygen's peak only if the
     scrub frame becomes the deepest thing under SSFRSAKeyGen (it does not at this cap).
+
+T19. Wycheproof RSA signature vectors                                                    TO DO
+    Add the Wycheproof RSA signature sets (PKCS#1 v1.5 and PSS verify) to the RSA unit tests,
+    as the tree already does for ECDSA / ECDH / EdDSA (tools/gen_wycheproof.py,
+    tools/wycheproof_data). An independent oracle for verify, the key decoders and ssfasn1:
+    DigestInfo encoding variants, signatures with leading zeros or values >= n, PSS salt and
+    MGF cases. Not needed for T6 (its byte sweep covers the comparison that changed); it
+    guards every later change.
+    To do first: check that the generator handles the RSA JSON schema; filter to what SSF
+    supports (2048 / 3072 / 4096; SHA-256 / 384 / 512; MGF1 with the message hash); decide
+    each "acceptable" flag (SSF's exact-match compare should reject legacy encodings).
+    Cost: several JSON files and generated headers, a longer RSA unit test, and any findings
+    it turns up are separate fixes.
 
 NOTES
 -----
@@ -519,3 +532,220 @@ T5: the scrub model and what it found
   (the scrub is 16 B over), M4 -Os LTO 88 B, M0+ -Os 136 B, M0+ -O2 208 B. The doc used to
   say 128 covers M0+; it now gives these figures.
   Keygen's scrub has the same staleness: see T18.
+
+T6 IMPLEMENTATION PLAN (TDD, 2026-11-30, code at fc50b70)
+---------------------------------------------------------
+Goal: verify peak stack at the 4096 cap 8,480 -> about 4.9 KB (PSS 8,760 -> about 5.2 KB),
+Cortex-M4 GCC -Os call graph, with every accept / reject decision unchanged and no speed
+change. One commit. Baseline (call graph, bytes): v1.5 / PSS 8,480 / 8,760 at the 4096 cap,
+6,432 / 6,712 at 3072, 4,384 / 4,656 at 2048; M0+ 8,624 / 8,904 at 4096. Frames at 4096:
+SSFRSAVerifyPKCS1 5,208, SSFRSAVerifyPSS 5,488, SSFBNModExpPub 1,064, SSFBNModExpMontPub 1,072,
+SSFBNMontSquare 1,112.
+
+Decisions (defaults taken; say so if either should go the other way)
+  D1. v1.5 verify keeps "build the expected EM, compare all of it" but with one buffer: the
+      expected EM comes from the same builder SSFRSASignPKCS1 uses (one definition of the
+      format) and is compared byte by byte against the recovered integer, read straight from
+      its limbs. The prototype instead checked the recovered EM field by field with no
+      expected copy; that is a second, hand-written statement of the padding in the one
+      place a missed byte is a forgery, so it is not the default. Same stack either way.
+  D2. SSFRSAPubKeyIsValid's n and e are sized to the modulus as well (frame 2,088 -> about
+      1,060 B). It is the public half of T16 and the same two-line change; T16's private-key
+      half stays open.
+
+Design
+  ssfrsa.c
+    - static bool _SSFRSAEmsaPkcs1Encode(hash, hashVal, hLen, em, emLen): writes
+      0x00 || 0x01 || PS || 0x00 || DigestInfo || hash into em[0 .. emLen); false when emLen is
+      too short for 8 bytes of PS. The hash is placed first, by memmove, as sign does today.
+      SSFRSASignPKCS1 calls it (its inline copy and the DigestInfo switch go).
+    - static bool _SSFRSABNEqBytes(a, buf, bufLen): true when the big-endian buffer equals
+      a; every byte is read and folded into one difference word (no early exit), and limbs
+      of a above bufLen must be zero.
+    - SSFRSAVerifyPKCS1: n, e, s at SSF_RSA_MAX_N_LIMBS; s^e is written back into s;
+      one em[SSF_RSA_MAX_KEY_BYTES] holds the expected EM; return _SSFRSABNEqBytes(&s, em,
+      keyBytes). No recovered-EM export, no emExpected.
+    - SSFRSAVerifyPSS: n, e, s as above; one emFull[SSF_RSA_MAX_KEY_BYTES], with em pointing
+      keyBytes - emLen bytes into it (the bytes before it are still required to be zero);
+      _SSFRSAMGF1Xor unmasks DB in place. dbMask, the inner emFull copy and the temporary
+      memset left by T4 go.
+    - SSFRSAPubKeyIsValid: n, e at SSF_RSA_MAX_N_LIMBS (D2).
+    _SSFRSAPubKeyDecode already refuses a modulus wider than SSF_RSA_MAX_KEY_BYTES before any
+    import, and e is imported at the modulus width, so the smaller buffers cannot overflow.
+  ssfbn.c
+    - SSFBNModExpMontPub keeps its running value in r (no local result): a is converted
+      into aM first, so r may be a. New SSF_REQUIRE(r != e): e is read during the loop.
+      SSFBNModExpPub inherits both. The only in-tree callers are ssfrsa's three.
+
+Step 0. Tools (scratch, as for T3-T5)
+  - stackcheck gains verify ceilings at the 4096 cap: SSFRSAVerifyPKCS1 <= 2,300,
+    SSFRSAVerifyPSS <= 2,600, SSFBNModExpMontPub <= 700, SSFRSAPubKeyIsValid <= 1,200, and
+    call-graph peaks v1.5 <= 5,000, PSS <= 5,300. Red today (5,208 / 5,488 / 1,072 / 2,088;
+    8,480 / 8,760).
+  - Bench: verify ops for the 2048 / 3072 / 4096 keys, v1.5 and PSS, must return true on the
+    step 0 signatures and false on a flipped one; instruction counts recorded.
+
+Step 1. Characterization tests (pass on today's code; they are the safety net for D1)
+  The suite today rejects a flipped signature byte but never a well-signed wrong encoding,
+  which is the case a padding check exists for. A test helper raw-signs an arbitrary EM:
+  s = EM^d mod n with SSFBNModExp, n and d taken from the 2048-bit foreign key's DER.
+  ssfrsa_ut.c, v1.5:
+    a. The helper's signature of the correct EM equals the key's known signature and
+       verifies (checks the helper).
+    b. Sweep: for every byte position of EM (256), flip bit 0, raw-sign, verify is false;
+       again with bit 7. Covers the two leading bytes, every PS byte, the separator, every
+       DigestInfo byte and every hash byte.
+    c. Forgery shapes, each raw-signed, each false: PS shortened and the tail filled with
+       garbage after the hash (the e = 3 "BB06" shape); PS one byte short with the block
+       shifted and a trailing byte added; PS of 7 bytes; no 0x00 separator; DigestInfo with
+       the NULL parameters omitted; DigestInfo of SHA-384 with a 32-byte hash while the
+       call says SHA-256; block type 0x02; leading byte 0x01.
+    d. The right EM for SHA-256 does not verify as SHA-384 or SHA-512 (hash length differs,
+       so those calls take the matching hash buffer), and the reverse.
+    e. 2049-bit key (keyBytes 257, not a multiple of the limb size): good signature true,
+       flipped false (exists from T3); plus a raw-signed EM for it with a non-zero first
+       byte is false. Guards the limb-to-byte indexing at a partial top limb.
+  ssfrsa_ut.c, PSS:
+    f. Take an SSF PSS signature, recover EM with the public operation, then sweep as in b
+       (every byte, bit 0 and bit 7), raw-sign, verify false. Covers maskedDB (padding and
+       salt), H and the trailer.
+    g. Existing blocks that must pass unchanged: RSA-6 (the byte dropped when bitLen(n) =
+       1 mod 8), the saltLength 20 vector and salt-length mismatches, signature-length and
+       s >= n rejections, the OpenSSL cross-checks at all three sizes and three hashes.
+  ssfbn_ut.c:
+    h. SSFBNModExpPub and SSFBNModExpMontPub with r == a equal the r != a result at the
+       BN-02 widths, for e = 3, 65537, a full-width e and e = 0.
+  Optional, not in the default scope: Wycheproof rsa_signature_*_test vectors through
+  tools/gen_wycheproof.py (the tree has ECDSA / ECDH / EdDSA sets only). They would replace
+  most of c with an external oracle.
+
+Step 2. Red
+    i. ssfbn_ut.c: SSFBNModExpMontPub and SSFBNModExpPub with r == e trip a contract assert
+       (SSF_ASSERT_TEST). Red today: there is no such requirement.
+    j. stackcheck (step 0). Red today.
+    k. ssfrsa_ut.c: _SSFRSAEmsaPkcs1Encode through a test-only entry: output equals a
+       reference EM for each hash at 2048 / 3072 / 4096 and at 257 bytes, false at
+       emLen = tLen + 10, and unchanged when hashVal lies inside em. Red: no such function.
+
+Step 3. Green, in this order, tests after each
+    1. ssfbn.c: SSFBNModExpMontPub in place, the new requirement (h, i).
+    2. ssfrsa.c: the builder; SSFRSASignPKCS1 uses it (k; T3-T5's sign tests and the
+       byte-exact OpenSSL signature must still pass).
+    3. SSFRSAVerifyPKCS1 (a-e).
+    4. SSFRSAVerifyPSS (f, g).
+    5. SSFRSAPubKeyIsValid (D2).
+
+Step 4. Verify (spot checks only)
+  - Host ssfbn and ssfrsa unit-test drivers; ssfx509 and ssftlsc unit tests too, since both
+    call the verify functions (single-module drivers).
+  - The 7 RSA configuration builds and build-arm.sh, no new diagnostics.
+  - Mutations, each must fail a test: the comparer skips the last byte; skips the first;
+    ignores limbs above bufLen; the builder's PS length off by one; verify compares
+    keyBytes - 1 bytes; PSS em pointer not offset by keyBytes - emLen; r != e requirement
+    removed with r == e used.
+  - Sign is touched only through the shared builder and SSFBNModExpPub: bench signatures
+    must stay identical, and the sign scrub model (T5) must still be exact. ModExpMontPub's
+    frame shrinks but it is not on either of the two deepest sign chains, so the constants
+    should not move: confirm with the call-graph tool at the three caps.
+  - Full ./ssf, ./ssf-asan and the qemu-arm suite: only when asked.
+
+Step 5. Measure and record here
+  M4 and M0+, GCC -Os, unit tests off, against fc50b70: frames; call-graph and painted peak
+  for v1.5 and PSS verify at each cap, with and without LTO; instructions for verify at
+  2048 and 4096 (expected within 0.5%; the byte compare replaces an export and a memcmp);
+  ssfrsa.o / ssfbn.o size (expected smaller: one EM builder instead of two copies).
+  Expected peaks from frame arithmetic (28 L less): about 4.9 / 5.2 KB at 4096, 3.7 / 4.0 KB
+  at 3072, 2.6 / 2.9 KB at 2048.
+  Accept: v1.5 <= 5,000 B and PSS <= 5,300 B at the 4096 cap; nothing else worse.
+
+Step 6. Docs
+  - ssfrsa.md: the verify-path stack table (8.8 / 6.8 / 4.7 KB) and its call chain.
+  - _net/README.md (the TLS client's "about 8.8 KB at 4096, 4.7 KB at 2048").
+  - README.md footnote 48 (verify 8.5 / 8.8 KB, and 4.4 / 4.7 KB for 2048-only) and
+    footnote 58 (X.509 chain verification, "about 11.4 KB in all" over an RSA check).
+  - ssfbn.md: SSFBNModExpPub / SSFBNModExpMontPub: r may be a, r must not be e; any stack
+    figure quoted for them.
+  - This file: results under T6, status to DONE with the commit id; T16 reduced to its
+    private-key half.
+
+Risks
+  - The v1.5 comparison is where a mistake becomes a forgery. D1 keeps a full-length compare
+    against a builder that signing already exercises, and steps 1b / 1c test what the suite
+    did not: correctly signed wrong encodings.
+  - SSFBNModExpMontPub's new requirement is a contract change to a public ssfbn function.
+    Nothing in tree passes r == e, but an outside caller that did would now assert.
+
+T6 RESULTS (2026-11-30, on fc50b70)
+-----------------------------------
+Done as planned with D1 and D2, with one simplification: there is no byte-compare helper.
+SSFRSAVerifyPKCS1 builds the expected EM with the shared builder, imports it over n (no
+longer needed after the public operation) with SSFBNFromBytes, and returns
+SSFBNCmp(&s, &n) == 0. Existing ssfbn functions only; the frame is the same as planned.
+
+Changes
+  ssfrsa.c : _SSFRSAEmsaPkcs1Encode (used by SSFRSASignPKCS1 and SSFRSAVerifyPKCS1) and its
+             test entry; both verify functions hold n, e, s at modulus width and compute in
+             place; PSS verify uses one EM buffer and unmasks in place (dbMask and T4's
+             temporary memset are gone); SSFRSAPubKeyIsValid's n, e at modulus width.
+  ssfbn.c  : SSFBNModExpMontPub keeps its running value in r; SSFBNModExpPub and
+             SSFBNModExpMontPub require r != e.
+  Docs     : ssfrsa.md (verify stack table and chain), ssfbn.md (r may be a, must not be e),
+             README.md footnotes 48, 58, 60, _net/README.md.
+
+Tests
+  - Added, passing before and after (ssfrsa_ut.c): a raw private operation on an arbitrary EM
+    (s = EM^d mod n by SSFBNModExp). v1.5: the right EM gives the key's known signature;
+    every one of the 256 EM bytes with bit 0 flipped, then bit 7, is refused; eight forgery
+    shapes are refused (garbage after the hash, short PS, 7-byte PS behind leading zeros, no
+    separator, DigestInfo without NULL, SHA-384 DigestInfo on a 32-byte hash, block types 2
+    and 0); signatures do not verify under another hash, and SHA-384 / SHA-512 signatures
+    equal the raw-signed reference EM. PSS: EM recovered from a good signature, each byte
+    flipped in turn and re-signed, refused; top bit of EM set, refused. 2049-bit key (257
+    bytes): raw-signed right EM accepted; wrong first, second and last byte refused.
+    ssfbn_ut.c: SSFBNModExpPub / SSFBNModExpMontPub with r == a at every BN-02 point.
+  - Red, then green: r == e trips a contract assert (red: no assert fired); the builder
+    against a reference shape for each hash at 256 / 257 / 384 / 512 bytes, the 8-byte PS
+    limit, hashVal inside the buffer (red: no such function); verify frame ceilings (red
+    5,208 / 5,488 / 1,072 / 2,088).
+  - Mutations, each caught: builder PS one byte short; verify compares the low limb only;
+    verify ignores the top limb; PSS EM pointer not offset; PSS leading bytes unchecked; PSS
+    mask not applied; r != e requirement removed from SSFBNModExpMontPub. (Removing it from
+    SSFBNModExpPub alone is not seen: the inner function still asserts.)
+  - Host unit tests: ssfbn, ssfrsa, ssfx509, ssftlsc, ssfcms pass. No new diagnostics in the
+    7 RSA configurations; build-arm.sh 0 warnings (cortex-m4, cortex-m0plus). The RSA unit
+    test is about 10 s longer (768 raw private operations).
+  Not run: ctcheck, clang, the full ./ssf, ./ssf-asan and qemu-arm suites.
+
+Measured, Cortex-M4 GCC -Os, unit tests off, against fc50b70. Every verify result is the
+same (good signatures accepted, flipped ones refused, 2048 / 3072 / 4096, v1.5 and PSS, M4
+and M0+); sign signatures are unchanged.
+  Frames (4096 cap)             Before    After
+  SSFRSAVerifyPKCS1              5,208    2,128
+  SSFRSAVerifyPSS                5,488    2,400
+  SSFBNModExpMontPub             1,072      552
+  SSFRSAPubKeyIsValid            2,088    1,064
+  Peak stack (call graph)       Before    After
+  4096 cap, v1.5 / PSS     8,480 / 8,760   4,880 / 5,152   (-42% / -41%)
+  3072 cap, v1.5 / PSS     6,432 / 6,712   3,728 / 4,000
+  2048 cap, v1.5 / PSS     4,384 / 4,656   2,576 / 2,848
+  M0+, 4096 cap            8,624 / 8,904   5,024 / 5,304
+  Painted, 4096 cap        8,472 / 8,752   4,872 / 5,144   (LTO 4,880 / 5,160)
+  Instructions: verify 4096 4,529,594 -> 4,530,812 (+0.03%); PSS verify -0.09%; verify 2048
+    +0.05%; sign unchanged; M0+ verify +0.02%.
+  Code: ssfrsa.o 7,190 -> 7,001 B (M4), 7,786 -> 7,721 B (M0+); ssfbn.o +11 B / +19 B;
+    bench image text -200 B.
+  The sign scrub model (T5) is still exact at the three caps (checked at K = 1, 4, 5, 8 for
+  the 4096 cap): SSFBNModExpMontPub is not on either deepest sign chain.
+
+Effect above ssfrsa (call graph, M4 -Os, _SSFBNKaratsubaMul excluded as unreachable for ECC)
+  - X.509 chain verification at the 4096 cap: 10,880 -> 9,928 B. The ECDSA check is now the
+    deepest at every RSA cap; an RSA check is about 7.3 KB in all.
+  - CMS verify: 11,136 -> 10,184 B, the same at every RSA cap.
+  - TLS client pollOpen: unchanged by T6, and not what _net/README.md said. Its peak at the
+    3072 and 4096 caps is the client's own RSA-PSS signature (CertificateVerify): 13,904 B
+    at 4096, 10,856 B at 3072; 10,312 B at 2048, where chain verification (ECDSA) is the
+    deepest. The README said 12.4 KB with chain verification as the peak; before T3-T5 the
+    sign path would have been about 22 KB. The README now gives the measured figures.
+  - Side note for T15: with Karatsuba counted, the static graph puts its 2,120 B frame on
+    the ECC verify chain too (12,088 B for X.509), although ECC operands never reach its
+    threshold. A static stack analyser will report that number.

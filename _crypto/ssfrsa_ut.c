@@ -796,6 +796,162 @@ static void _SSFRSAUTBumpInt(uint8_t *der, size_t derLen, uint8_t idx)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* UT helper: returns the content of INTEGER number idx in a DER SEQUENCE, leading zeros removed. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFRSAUTGetInt(const uint8_t *der, size_t derLen, uint8_t idx, const uint8_t **val,
+                            size_t *valLen)
+{
+    size_t pos;
+    size_t len;
+    uint8_t i;
+    uint8_t k;
+
+    SSF_REQUIRE(der != NULL);
+    SSF_REQUIRE(val != NULL);
+    SSF_REQUIRE(valLen != NULL);
+    SSF_REQUIRE(derLen > 4u);
+    SSF_REQUIRE(der[0] == 0x30u);
+
+    pos = ((der[1] & 0x80u) != 0u) ? (2u + (size_t)(der[1] & 0x7Fu)) : 2u;
+    for (i = 0; ; i++)
+    {
+        SSF_REQUIRE((pos + 2u) < derLen);
+        SSF_REQUIRE(der[pos] == 0x02u);
+        pos++;
+        /* Is the length in long form? */
+        if ((der[pos] & 0x80u) != 0u)
+        {
+            /* Yes, read the k length bytes */
+            k = (uint8_t)(der[pos] & 0x7Fu);
+            pos++;
+            len = 0u;
+            while (k > 0u) { len = (len << 8) | der[pos]; pos++; k--; }
+        }
+        else
+        {
+            /* No, the byte is the length */
+            len = der[pos];
+            pos++;
+        }
+        SSF_REQUIRE((pos + len) <= derLen);
+        /* Is this the INTEGER asked for? */
+        if (i == idx)
+        {
+            /* Yes, return it without its leading zero bytes */
+            while ((len > 1u) && (der[pos] == 0u)) { pos++; len--; }
+            *val = &der[pos];
+            *valLen = len;
+            return;
+        }
+        pos += len;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* UT helper: sig = em^d mod n for an RSAPrivateKey DER (raw private op); false if em >= n.      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFRSAUTRawSign(const uint8_t *priv, size_t privLen, const uint8_t *em, size_t emLen,
+                             uint8_t *sig)
+{
+    SSFBN_DEFINE(n, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(d, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(m, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(s, SSF_BN_MAX_MOD_LIMBS);
+    const uint8_t *val;
+    size_t valLen;
+    uint16_t limbs;
+
+    SSF_REQUIRE(priv != NULL);
+    SSF_REQUIRE(em != NULL);
+    SSF_REQUIRE(sig != NULL);
+
+    _SSFRSAUTGetInt(priv, privLen, 1u, &val, &valLen);
+    limbs = (uint16_t)SSF_BN_BITS_TO_LIMBS(valLen * 8u);
+    SSF_ASSERT(SSFBNFromBytes(&n, val, valLen, limbs));
+    _SSFRSAUTGetInt(priv, privLen, 3u, &val, &valLen);
+    SSF_ASSERT(SSFBNFromBytes(&d, val, valLen, limbs));
+    SSF_ASSERT(SSFBNFromBytes(&m, em, emLen, limbs));
+    if (SSFBNCmp(&m, &n) >= 0) return false;
+    SSFBNModExp(&s, &m, &d, &n);
+    SSF_ASSERT(SSFBNToBytes(&s, sig, emLen));
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* UT helper: em = sig^65537 mod n for an RSAPrivateKey DER (raw public operation).              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFRSAUTRawPublic(const uint8_t *priv, size_t privLen, const uint8_t *sig,
+                               size_t sigLen, uint8_t *em)
+{
+    SSFBN_DEFINE(n, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(e, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(s, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(m, SSF_BN_MAX_MOD_LIMBS);
+    const uint8_t *val;
+    size_t valLen;
+    uint16_t limbs;
+
+    SSF_REQUIRE(priv != NULL);
+    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(em != NULL);
+
+    _SSFRSAUTGetInt(priv, privLen, 1u, &val, &valLen);
+    limbs = (uint16_t)SSF_BN_BITS_TO_LIMBS(valLen * 8u);
+    SSF_ASSERT(SSFBNFromBytes(&n, val, valLen, limbs));
+    SSF_ASSERT(SSFBNFromBytes(&s, sig, sigLen, limbs));
+    SSFBNSetUint32(&e, 65537u, limbs);
+    SSFBNModExp(&m, &s, &e, &n);
+    SSF_ASSERT(SSFBNToBytes(&m, em, sigLen));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* UT helper: lead zeros || 00 || bt || psLen FF || [00] || di || h; any tail is filled 0x5A.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFRSAUTEmShape(uint8_t *em, size_t emLen, size_t lead, uint8_t bt, size_t psLen,
+                             bool sep, const uint8_t *di, size_t diLen, const uint8_t *h,
+                             size_t hLen)
+{
+    size_t pos = 0u;
+
+    SSF_REQUIRE(em != NULL);
+    SSF_REQUIRE(di != NULL);
+    SSF_REQUIRE(h != NULL);
+    SSF_REQUIRE((((lead + 2u) + psLen) + ((diLen + hLen) + 1u)) <= (emLen + 1u));
+
+    memset(em, 0x5A, emLen);
+    memset(em, 0, lead);
+    pos = lead;
+    em[pos++] = 0x00u;
+    em[pos++] = bt;
+    memset(&em[pos], 0xFF, psLen);
+    pos += psLen;
+    if (sep) em[pos++] = 0x00u;
+    memcpy(&em[pos], di, diLen);
+    pos += diLen;
+    memcpy(&em[pos], h, hLen);
+    pos += hLen;
+    SSF_ASSERT(pos <= emLen);
+}
+
+/* DigestInfo prefixes written out again here, apart from the ones the module holds */
+static const uint8_t _utDi256[] = {
+    0x30u, 0x31u, 0x30u, 0x0Du, 0x06u, 0x09u, 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u,
+    0x02u, 0x01u, 0x05u, 0x00u, 0x04u, 0x20u
+};
+static const uint8_t _utDi384[] = {
+    0x30u, 0x41u, 0x30u, 0x0Du, 0x06u, 0x09u, 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u,
+    0x02u, 0x02u, 0x05u, 0x00u, 0x04u, 0x30u
+};
+static const uint8_t _utDi512[] = {
+    0x30u, 0x51u, 0x30u, 0x0Du, 0x06u, 0x09u, 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u,
+    0x02u, 0x03u, 0x05u, 0x00u, 0x04u, 0x40u
+};
+static const uint8_t _utDi256NoNull[] = {
+    0x30u, 0x2Fu, 0x30u, 0x0Bu, 0x06u, 0x09u, 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u,
+    0x02u, 0x01u, 0x04u, 0x20u
+};
+
+/* --------------------------------------------------------------------------------------------- */
 /* UT helper: copy a 30 82 LL LL DER SEQUENCE with INTEGER number idx replaced by the TLV repl.  */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFRSAUTReplaceInt(const uint8_t *der, size_t derLen, uint8_t idx,
@@ -1515,6 +1671,34 @@ void SSFRSAUnitTest(void)
         sig[100] ^= 0x01u;
         SSF_ASSERT(SSFRSAVerifyPKCS1(rsa2049Pub, sizeof(rsa2049Pub), SSF_RSA_HASH_SHA256, hash,
                                      sizeof(hash), sig, sigLen) == false);
+#if SSF_RSA_CONFIG_ENABLE_2048 == 1
+        {
+            /* T6: 257 bytes is not a whole number of limbs; raw-signed right and wrong EMs */
+            static uint8_t em[257];
+            static uint8_t sigR[257];
+            const size_t ps = (sizeof(em) - 3u) - (sizeof(_utDi256) + sizeof(hash));
+
+            _SSFRSAUTEmShape(em, sizeof(em), 0u, 0x01u, ps, true, _utDi256, sizeof(_utDi256),
+                             hash, sizeof(hash));
+            SSF_ASSERT(_SSFRSAUTRawSign(rsa2049Priv, sizeof(rsa2049Priv), em, sizeof(em), sigR));
+            SSF_ASSERT(SSFRSAVerifyPKCS1(rsa2049Pub, sizeof(rsa2049Pub), SSF_RSA_HASH_SHA256,
+                                         hash, sizeof(hash), sigR, sizeof(sigR)) == true);
+            em[0] = 0x01u;
+            SSF_ASSERT(_SSFRSAUTRawSign(rsa2049Priv, sizeof(rsa2049Priv), em, sizeof(em), sigR));
+            SSF_ASSERT(SSFRSAVerifyPKCS1(rsa2049Pub, sizeof(rsa2049Pub), SSF_RSA_HASH_SHA256,
+                                         hash, sizeof(hash), sigR, sizeof(sigR)) == false);
+            em[0] = 0x00u;
+            em[1] = 0x00u;
+            SSF_ASSERT(_SSFRSAUTRawSign(rsa2049Priv, sizeof(rsa2049Priv), em, sizeof(em), sigR));
+            SSF_ASSERT(SSFRSAVerifyPKCS1(rsa2049Pub, sizeof(rsa2049Pub), SSF_RSA_HASH_SHA256,
+                                         hash, sizeof(hash), sigR, sizeof(sigR)) == false);
+            em[1] = 0x01u;
+            em[256] ^= 0x01u;
+            SSF_ASSERT(_SSFRSAUTRawSign(rsa2049Priv, sizeof(rsa2049Priv), em, sizeof(em), sigR));
+            SSF_ASSERT(SSFRSAVerifyPKCS1(rsa2049Pub, sizeof(rsa2049Pub), SSF_RSA_HASH_SHA256,
+                                         hash, sizeof(hash), sigR, sizeof(sigR)) == false);
+        }
+#endif /* SSF_RSA_CONFIG_ENABLE_2048 */
 #endif /* SSF_RSA_CONFIG_ENABLE_PKCS1_V15 */
     }
 #endif /* SSF_RSA_CONFIG_ENABLE_PSS && SSF_RSA_MAX_KEY_BYTES >= 257 */
@@ -2326,6 +2510,204 @@ void SSFRSAUnitTest(void)
                 for (; i < sizeof(sigT); i++) SSF_ASSERT(sigT[i] == 0xA5u);
 #endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
             }
+        }
+
+        /* ---- T6: verify rejects correctly signed wrong encodings (raw private op on EM) ---- */
+        {
+            static uint8_t em[sizeof(foreignSig)];
+            static uint8_t em2[sizeof(foreignSig)];
+            static uint8_t sigR[sizeof(foreignSig)];
+            uint8_t hash48[48];
+            uint8_t hash64[64];
+            uint8_t sigH[SSF_RSA_MAX_SIG_SIZE];
+            const size_t kb = sizeof(foreignSig);
+            const size_t ps = (sizeof(foreignSig) - 3u) - (sizeof(_utDi256) + sizeof(hashVal));
+            size_t sigHLen;
+            size_t i;
+            uint8_t c;
+
+            memset(hash48, 0x48, sizeof(hash48));
+            memset(hash64, 0x64, sizeof(hash64));
+
+            /* The helper's signature of the right EM is the key's known signature */
+            _SSFRSAUTEmShape(em, kb, 0u, 0x01u, ps, true, _utDi256, sizeof(_utDi256), hashVal,
+                             sizeof(hashVal));
+            SSF_ASSERT(_SSFRSAUTRawSign(foreignPriv, sizeof(foreignPriv), em, kb, sigR));
+            SSF_ASSERT(memcmp(sigR, foreignSig, kb) == 0);
+            SSF_ASSERT(SSFRSAVerifyPKCS1(foreignPub, sizeof(foreignPub), SSF_RSA_HASH_SHA256,
+                       hashVal, sizeof(hashVal), sigR, kb) == true);
+
+            /* Every EM byte matters: flip bit 0, then bit 7, of each one in turn */
+            for (c = 0u; c < 2u; c++)
+            {
+                for (i = 0; i < kb; i++)
+                {
+                    memcpy(em2, em, kb);
+                    em2[i] ^= (uint8_t)((c == 0u) ? 0x01u : 0x80u);
+                    SSF_ASSERT(_SSFRSAUTRawSign(foreignPriv, sizeof(foreignPriv), em2, kb, sigR));
+                    SSF_ASSERT(SSFRSAVerifyPKCS1(foreignPub, sizeof(foreignPub),
+                               SSF_RSA_HASH_SHA256, hashVal, sizeof(hashVal), sigR, kb) ==
+                               false);
+                }
+            }
+
+            /* Forgery shapes, each correctly signed, each refused */
+            for (c = 0u; c < 8u; c++)
+            {
+                switch (c)
+                {
+                case 0u:
+                    /* 8 bytes of PS, then garbage after the hash */
+                    _SSFRSAUTEmShape(em2, kb, 0u, 0x01u, 8u, true, _utDi256, sizeof(_utDi256),
+                                     hashVal, sizeof(hashVal));
+                    break;
+                case 1u:
+                    /* PS one byte short, one trailing byte */
+                    _SSFRSAUTEmShape(em2, kb, 0u, 0x01u, ps - 1u, true, _utDi256,
+                                     sizeof(_utDi256), hashVal, sizeof(hashVal));
+                    break;
+                case 2u:
+                    /* Leading zeros and only 7 bytes of PS */
+                    _SSFRSAUTEmShape(em2, kb, ps - 7u, 0x01u, 7u, true, _utDi256,
+                                     sizeof(_utDi256), hashVal, sizeof(hashVal));
+                    break;
+                case 3u:
+                    /* No 0x00 separator after PS */
+                    _SSFRSAUTEmShape(em2, kb, 0u, 0x01u, ps + 1u, false, _utDi256,
+                                     sizeof(_utDi256), hashVal, sizeof(hashVal));
+                    break;
+                case 4u:
+                    /* DigestInfo without the NULL parameters */
+                    _SSFRSAUTEmShape(em2, kb, 0u, 0x01u, ps + 2u, true, _utDi256NoNull,
+                                     sizeof(_utDi256NoNull), hashVal, sizeof(hashVal));
+                    break;
+                case 5u:
+                    /* SHA-384 DigestInfo around a 32-byte hash */
+                    _SSFRSAUTEmShape(em2, kb, 0u, 0x01u, ps, true, _utDi384, sizeof(_utDi384),
+                                     hashVal, sizeof(hashVal));
+                    break;
+                case 6u:
+                    /* Block type 2 */
+                    _SSFRSAUTEmShape(em2, kb, 0u, 0x02u, ps, true, _utDi256, sizeof(_utDi256),
+                                     hashVal, sizeof(hashVal));
+                    break;
+                default:
+                    /* Block type 0 */
+                    _SSFRSAUTEmShape(em2, kb, 0u, 0x00u, ps, true, _utDi256, sizeof(_utDi256),
+                                     hashVal, sizeof(hashVal));
+                    break;
+                }
+                SSF_ASSERT(_SSFRSAUTRawSign(foreignPriv, sizeof(foreignPriv), em2, kb, sigR));
+                SSF_ASSERT(SSFRSAVerifyPKCS1(foreignPub, sizeof(foreignPub), SSF_RSA_HASH_SHA256,
+                           hashVal, sizeof(hashVal), sigR, kb) == false);
+            }
+
+            /* A signature made for one hash algorithm does not verify under another */
+            SSF_ASSERT(SSFRSAVerifyPKCS1(foreignPub, sizeof(foreignPub), SSF_RSA_HASH_SHA384,
+                       hash48, sizeof(hash48), foreignSig, kb) == false);
+            SSF_ASSERT(SSFRSAVerifyPKCS1(foreignPub, sizeof(foreignPub), SSF_RSA_HASH_SHA512,
+                       hash64, sizeof(hash64), foreignSig, kb) == false);
+            SSF_ASSERT(SSFRSASignPKCS1(foreignPriv, sizeof(foreignPriv), SSF_RSA_HASH_SHA384,
+                       hash48, sizeof(hash48), sigH, sizeof(sigH), &sigHLen) == true);
+            SSF_ASSERT(SSFRSAVerifyPKCS1(foreignPub, sizeof(foreignPub), SSF_RSA_HASH_SHA384,
+                       hash48, sizeof(hash48), sigH, sigHLen) == true);
+            SSF_ASSERT(SSFRSAVerifyPKCS1(foreignPub, sizeof(foreignPub), SSF_RSA_HASH_SHA256,
+                       hash48, 32u, sigH, sigHLen) == false);
+            SSF_ASSERT(SSFRSAVerifyPKCS1(foreignPub, sizeof(foreignPub), SSF_RSA_HASH_SHA512,
+                       hash64, sizeof(hash64), sigH, sigHLen) == false);
+            _SSFRSAUTEmShape(em2, kb, 0u, 0x01u, (kb - 3u) - (sizeof(_utDi384) + sizeof(hash48)),
+                             true, _utDi384, sizeof(_utDi384), hash48, sizeof(hash48));
+            SSF_ASSERT(_SSFRSAUTRawSign(foreignPriv, sizeof(foreignPriv), em2, kb, sigR));
+            SSF_ASSERT(memcmp(sigR, sigH, kb) == 0);
+            SSF_ASSERT(SSFRSASignPKCS1(foreignPriv, sizeof(foreignPriv), SSF_RSA_HASH_SHA512,
+                       hash64, sizeof(hash64), sigH, sizeof(sigH), &sigHLen) == true);
+            _SSFRSAUTEmShape(em2, kb, 0u, 0x01u, (kb - 3u) - (sizeof(_utDi512) + sizeof(hash64)),
+                             true, _utDi512, sizeof(_utDi512), hash64, sizeof(hash64));
+            SSF_ASSERT(_SSFRSAUTRawSign(foreignPriv, sizeof(foreignPriv), em2, kb, sigR));
+            SSF_ASSERT(memcmp(sigR, sigH, kb) == 0);
+            SSF_ASSERT(SSFRSAVerifyPKCS1(foreignPub, sizeof(foreignPub), SSF_RSA_HASH_SHA512,
+                       hash64, sizeof(hash64), sigH, sigHLen) == true);
+
+            /* The module's EM builder against the reference shape: each hash, several lengths */
+            {
+                static const size_t lens[] = { 256u, 257u, 384u, 512u };
+                static uint8_t emA[SSF_RSA_MAX_KEY_BYTES + 1u];
+                static uint8_t emB[SSF_RSA_MAX_KEY_BYTES + 1u];
+                size_t k;
+
+                for (k = 0; k < (sizeof(lens) / sizeof(lens[0])); k++)
+                {
+                    /* Is this length within the configured maximum? */
+                    if (lens[k] > (size_t)SSF_RSA_MAX_KEY_BYTES) continue;
+                    memset(emA, 0xA5, sizeof(emA));
+                    SSF_ASSERT(_SSFRSAEmsaPkcs1EncodeTest(SSF_RSA_HASH_SHA256, hashVal,
+                               sizeof(hashVal), emA, lens[k]) == true);
+                    _SSFRSAUTEmShape(emB, lens[k], 0u, 0x01u,
+                                     (lens[k] - 3u) - (sizeof(_utDi256) + sizeof(hashVal)), true,
+                                     _utDi256, sizeof(_utDi256), hashVal, sizeof(hashVal));
+                    SSF_ASSERT(memcmp(emA, emB, lens[k]) == 0);
+                    SSF_ASSERT(emA[lens[k]] == 0xA5u);
+                    SSF_ASSERT(_SSFRSAEmsaPkcs1EncodeTest(SSF_RSA_HASH_SHA384, hash48,
+                               sizeof(hash48), emA, lens[k]) == true);
+                    _SSFRSAUTEmShape(emB, lens[k], 0u, 0x01u,
+                                     (lens[k] - 3u) - (sizeof(_utDi384) + sizeof(hash48)), true,
+                                     _utDi384, sizeof(_utDi384), hash48, sizeof(hash48));
+                    SSF_ASSERT(memcmp(emA, emB, lens[k]) == 0);
+                    SSF_ASSERT(_SSFRSAEmsaPkcs1EncodeTest(SSF_RSA_HASH_SHA512, hash64,
+                               sizeof(hash64), emA, lens[k]) == true);
+                    _SSFRSAUTEmShape(emB, lens[k], 0u, 0x01u,
+                                     (lens[k] - 3u) - (sizeof(_utDi512) + sizeof(hash64)), true,
+                                     _utDi512, sizeof(_utDi512), hash64, sizeof(hash64));
+                    SSF_ASSERT(memcmp(emA, emB, lens[k]) == 0);
+                }
+
+                /* PS needs 8 bytes: one byte less room is refused, exactly enough is taken */
+                memset(emA, 0xA5, sizeof(emA));
+                SSF_ASSERT(_SSFRSAEmsaPkcs1EncodeTest(SSF_RSA_HASH_SHA256, hashVal,
+                           sizeof(hashVal), emA, sizeof(_utDi256) + sizeof(hashVal) + 10u) ==
+                           false);
+                SSF_ASSERT(emA[0] == 0xA5u);
+                SSF_ASSERT(_SSFRSAEmsaPkcs1EncodeTest(SSF_RSA_HASH_SHA256, hashVal,
+                           sizeof(hashVal), emA, sizeof(_utDi256) + sizeof(hashVal) + 11u) ==
+                           true);
+
+                /* hashVal inside the output buffer */
+                memcpy(emA, hashVal, sizeof(hashVal));
+                SSF_ASSERT(_SSFRSAEmsaPkcs1EncodeTest(SSF_RSA_HASH_SHA256, emA, sizeof(hashVal),
+                           emA, kb) == true);
+                SSF_ASSERT(memcmp(emA, em, kb) == 0);
+            }
+
+#if SSF_RSA_CONFIG_ENABLE_PSS == 1
+            /* PSS: recover EM from a good signature, then every EM byte matters there too */
+            SSF_ASSERT(SSFRSASignPSS(foreignPriv, sizeof(foreignPriv), SSF_RSA_HASH_SHA256,
+                       hashVal, sizeof(hashVal), sigH, sizeof(sigH), &sigHLen) == true);
+            SSF_ASSERT(sigHLen == kb);
+            _SSFRSAUTRawPublic(foreignPriv, sizeof(foreignPriv), sigH, kb, em);
+            SSF_ASSERT(_SSFRSAUTRawSign(foreignPriv, sizeof(foreignPriv), em, kb, sigR));
+            SSF_ASSERT(memcmp(sigR, sigH, kb) == 0);
+            SSF_ASSERT(SSFRSAVerifyPSS(foreignPub, sizeof(foreignPub), SSF_RSA_HASH_SHA256,
+                       hashVal, sizeof(hashVal), sizeof(hashVal), sigR, kb) == true);
+            for (i = 0; i < kb; i++)
+            {
+                memcpy(em2, em, kb);
+                em2[i] ^= (uint8_t)(((i & 1u) == 0u) ? 0x01u : 0x80u);
+                /* Is the changed EM still below n (it always is past the first byte)? */
+                if (_SSFRSAUTRawSign(foreignPriv, sizeof(foreignPriv), em2, kb, sigR))
+                {
+                    /* Yes, it is a signature of a wrong encoding */
+                    SSF_ASSERT(SSFRSAVerifyPSS(foreignPub, sizeof(foreignPub),
+                               SSF_RSA_HASH_SHA256, hashVal, sizeof(hashVal), sizeof(hashVal),
+                               sigR, kb) == false);
+                }
+            }
+            /* The top bit of EM must be clear (emBits = 2047) */
+            memcpy(em2, em, kb);
+            em2[0] ^= 0x80u;
+            SSF_ASSERT(_SSFRSAUTRawSign(foreignPriv, sizeof(foreignPriv), em2, kb, sigR));
+            SSF_ASSERT(SSFRSAVerifyPSS(foreignPub, sizeof(foreignPub), SSF_RSA_HASH_SHA256,
+                       hashVal, sizeof(hashVal), sizeof(hashVal), sigR, kb) == false);
+#endif /* SSF_RSA_CONFIG_ENABLE_PSS == 1 */
         }
 
 #if SSF_RSA_CONFIG_ENABLE_PSS == 1

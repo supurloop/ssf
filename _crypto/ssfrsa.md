@@ -63,14 +63,14 @@ comparable security.
   roughly with the cube of the key size, verify time (e = 65537) with its square. The largest
   enabled size sets the stack for every key size, so enable only the sizes your peers use.
   Measured stack on the signature-verify path (`SSFRSAVerifyPSS` → `SSFBNModExpPub` →
-  `SSFBNModExpMontPub` → `SSFBNMontConvertOut` → `SSFBNMontMul`; deepest call-graph path,
-  Cortex-M4, `-Os`):
+  `SSFBNModExpMontPub` → `SSFBNMontSquare`; deepest call-graph path, Cortex-M4, `-Os`;
+  `SSFRSAVerifyPKCS1` is about 0.3 KB less):
 
   | Largest enabled size | Verify path stack |
   |---|---|
-  | 4096 (default) | ~8.8 KB |
-  | 3072 | ~6.8 KB |
-  | 2048 | ~4.7 KB |
+  | 4096 (default) | ~5.2 KB |
+  | 3072 | ~4.0 KB |
+  | 2048 | ~2.8 KB |
 
   Most public CA chains are RSA-2048 or RSA-4096, so a TLS client that must reach
   arbitrary servers keeps 4096 on; a device that talks only to its own infrastructure can

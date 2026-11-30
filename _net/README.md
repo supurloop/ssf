@@ -99,12 +99,13 @@ ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
   application's latency budget for that call.
 - RSA keys are 2048 to 4096 bits ([ssfrsa.md](../_crypto/ssfrsa.md)): a server or CA key larger
   than 4096 bits fails the handshake. The largest size enabled in `ssfrsa_opt.h` sets the RSA
-  verify stack (about 8.8 KB at 4096, 4.7 KB at 2048 on Cortex-M4 -Os), whatever key size the
+  verify stack (about 5.2 KB at 4096, 2.8 KB at 2048 on Cortex-M4 -Os), whatever key size the
   server uses.
-- Stack: `pollOpen()` needs about 12.4 KB below its caller's frame (Cortex-M4, gcc -Os, static call
-  graph, `SSF_X509_CONFIG_MAX_CHAIN_DEPTH` 6). The peak is chain verification: the 2.1 KB
-  `SSFX509VerifyChainPurpose` frame (two parsed certificates) over an RSA signature check. Largest
-  enabled RSA size 3072: 11.0 KB; 2048: 10.4 KB (an ECDSA check is then the deepest). Not
+- Stack: `pollOpen()` needs about 13.9 KB below its caller's frame (Cortex-M4, gcc -Os, static call
+  graph, `SSF_X509_CONFIG_MAX_CHAIN_DEPTH` 6). The peak is the client's own RSA-PSS signature
+  (CertificateVerify, `SSFRSASignPSS`). Largest enabled RSA size 3072: 10.9 KB; 2048: 10.3 KB
+  (chain verification is then the deepest: the 2.1 KB `SSFX509VerifyChainPurpose` frame, two
+  parsed certificates, over an ECDSA signature check, which is deeper than an RSA one). Not
   included: the inner transport's functions, the trace callback, libc and the port layer. Key
   exchange and the other steps need less. Each chain entry adds 2 bytes. With an RSA client key
   the client CertificateVerify signature sets the peak instead: about 23.1 KB at the default

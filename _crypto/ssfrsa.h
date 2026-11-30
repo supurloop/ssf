@@ -190,6 +190,12 @@ extern void (*_SSFRSAScrubTestHook)(const void *buf, size_t len);
 /* Test-only hook fired with the stack-scrub buffer after each sign / keygen stack scrub. */
 extern void (*_SSFRSAStackScrubTestHook)(const void *buf, size_t len);
 
+#if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1
+/* Test-only: the EMSA-PKCS1-v1_5 encoding of hashVal, emLen bytes; false if emLen is too short. */
+bool _SSFRSAEmsaPkcs1EncodeTest(SSFRSAHash_t hash, const uint8_t *hashVal, size_t hashLen,
+                                uint8_t *em, size_t emLen);
+#endif /* SSF_RSA_CONFIG_ENABLE_PKCS1_V15 */
+
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
 /* Test-only: keygen's d = 65537^(-1) mod lambda (t: nLimbs + 1 limbs of scratch). */
 void _SSFRSAInvE65537Test(SSFBN_t *d, const SSFBN_t *lambda, SSFBN_t *t, uint16_t nLimbs);

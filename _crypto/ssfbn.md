@@ -1032,7 +1032,9 @@ Variable-time `r = aᵉ mod m` via left-to-right binary square-and-multiply; lik
 `SSFBNModExp`, `e == 0` gives `1 mod m` (`0` when `m == 1`). Every iteration
 squares; the multiply step runs only when the current bit of `e` is `1`. The top bit of `e`
 is always `1`, so the running value starts at `a` (in Montgomery form) and an `L`-bit
-exponent costs `L − 1` squares; the two working residues are modulus-width.
+exponent costs `L − 1` squares; the running value is kept in `r` and the one working
+residue is modulus-width. `r` may be the same object as `a`; it must not be `e`
+(`SSF_REQUIRE`), which is read throughout.
 Typical 2–3×
 faster than `SSFBNModExp` for low-Hamming-weight exponents (e.g., RSA's `e = 65537 =
 0x10001` has only two set bits out of 17). As with `SSFBNModExp`, `m->len` (or

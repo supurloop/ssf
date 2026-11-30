@@ -58,6 +58,8 @@
 #define SSF_MQTTC_RX_BLOCKS              (SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH + \
                                           1u)   /* + the framing block */
 #define SSF_MQTTC_MIN_BLOCK_SIZE         (4u)   /* Smallest packet worth a pool: CONNACK, PUBACK */
+#define SSF_MQTTC_MAX_BLOCK_SIZE         (SSF_MQTT_PKT_MAX_REMAINING_LEN + \
+                                          SSF_MQTT_PKT_MAX_FIXED_HDR_LEN)   /* Largest packet */
 #define SSF_MQTTC_KEEPALIVE_DIV          (4u)   /* PINGREQ interval = keepAliveSec / this */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -185,8 +187,9 @@ typedef struct
     bool isRxHoldEnded;               /* A hold ended since the PINGRESP deadline was armed */
     bool isRxConnAckSeen;             /* A CONNACK was framed on this connection (3.2.0: first) */
     uint16_t pubAckOwed;              /* Packet id of a PUBACK no ctl block could take, or 0 */
-    bool isTaskWork;                  /* An event was posted or an app callback made since the */
-                                      /* last SSFMQTTCTask return: the next loop pass has work */
+    bool isTaskWork;                  /* Work for the next loop pass since the last Task return */
+    bool isInRxOffer;                 /* rxPublishFn is running */
+    bool isStopDeferred;              /* Stop() was called from rxPublishFn; posted on its return */
 
     /* Queues of SSFMQTTCTxBlock_t (tx*) and SSFMQTTCRxBlock_t (rxQueue) */
     SSFLL_t txQueue;                  /* Waiting for the transport */
@@ -232,9 +235,11 @@ static void _SSFMQTTCReport(SSFMQTTCEvent_t event, SSFMQTTCReason_t reason)
     SSF_REQUIRE((event > SSF_MQTTC_EVENT_MIN) && (event < SSF_MQTTC_EVENT_MAX));
     SSF_REQUIRE((reason > SSF_MQTTC_REASON_MIN) && (reason < SSF_MQTTC_REASON_MAX));
 
+    /* Is an event callback installed? */
     if (_mqttc.eventFn != NULL)
     {
-        _mqttc.isTaskWork = true;             /* The app may post or publish from it */
+        /* Yes, report to it; the app may post or publish from it */
+        _mqttc.isTaskWork = true;
         _mqttc.eventFn(_mqttc.eventFnCtx, event, reason);
     }
 }
@@ -242,10 +247,13 @@ static void _SSFMQTTCReport(SSFMQTTCEvent_t event, SSFMQTTCReason_t reason)
 /* --------------------------------------------------------------------------------------------- */
 /* Posts an event to the client's state machine and notes the work for SSFMQTTCTask's result.    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMQTTCPost(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen)
+static void _SSFMQTTCPost(SSFSMEventId_t eid, const SSFSMData_t *dataOpt, SSFSMDataLen_t dataLen)
 {
+    SSF_REQUIRE((eid > SSF_SM_EVENT_SUPER) && (eid < SSF_SM_EVENT_MAX));
+    SSF_REQUIRE(((dataOpt == NULL) && (dataLen == 0)) || ((dataOpt != NULL) && (dataLen > 0)));
+
     _mqttc.isTaskWork = true;
-    SSFSMPutEventData(SSF_SM_MQTTC, eid, data, dataLen);
+    SSFSMPutEventData(SSF_SM_MQTTC, eid, dataOpt, dataLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -344,7 +352,13 @@ static SSFMQTTCTxBlock_t *_SSFMQTTCCtlAlloc(SSFMQTTPktType_t type, bool isReserv
     SSFMQTTCTxBlock_t *b;
 
     SSF_REQUIRE(_SSFMQTTCIsCtlType(type));
-    if ((isReserved == false) && (SSFMPoolLen(&_mqttc.ctlPool) <= SSF_MQTTC_CTL_RESERVE)) return NULL;
+
+    /* Would an unreserved block take one kept for PINGREQ and DISCONNECT? */
+    if ((isReserved == false) && (SSFMPoolLen(&_mqttc.ctlPool) <= SSF_MQTTC_CTL_RESERVE))
+    {
+        /* Yes, leave them for PINGREQ and DISCONNECT */
+        return NULL;
+    }
     b = (SSFMQTTCTxBlock_t *)_SSFMQTTCPoolAlloc(&_mqttc.ctlPool, sizeof(SSFMQTTCTxBlock_t));
     if (b != NULL) b->type = type;
     return b;
@@ -359,7 +373,12 @@ static void _SSFMQTTCRxFreeList(SSFLL_t *ll)
 
     SSF_REQUIRE(ll != NULL);
 
-    while (SSF_LL_FIFO_POP(ll, &b)) _SSFMQTTCRxBlockFree(b);
+    /* Is there another block in ll? */
+    while (SSF_LL_FIFO_POP(ll, &b))
+    {
+        /* Yes, free it */
+        _SSFMQTTCRxBlockFree(b);
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -395,6 +414,8 @@ static bool _SSFMQTTCIsTxQueued(SSFMQTTPktType_t type)
 {
     SSFLLItem_t *item;
 
+    SSF_REQUIRE(_SSFMQTTCIsCtlType(type));
+
     for (item = SSF_LL_HEAD(&_mqttc.txQueue); item != NULL; item = SSF_LL_NEXT_ITEM(item))
     { if (_SSFMQTTCTxBlockOf(item)->type == type) return true; }
     return false;
@@ -423,6 +444,7 @@ static void _SSFMQTTCTxEnqueueSimple(SSFMQTTPktType_t type)
 static void _SSFMQTTCTxEnqueuePubAckBlock(SSFMQTTCTxBlock_t *b, uint16_t packetId)
 {
     SSF_REQUIRE(b != NULL);
+    SSF_REQUIRE(b->type == SSF_MQTT_PKT_PUBACK);
     SSF_REQUIRE(packetId != 0);
 
     SSFMQTTPktEncodePubAck(SSF_MQTTC_TX_DATA(b), SSF_MQTTC_CTL_PKT_SIZE, &b->len, packetId);
@@ -454,9 +476,15 @@ static void _SSFMQTTCTxCompleteList(SSFLL_t *ll, bool isPublished)
 
     SSF_REQUIRE(ll != NULL);
 
+    /* Is there another block in ll? */
     while (SSF_LL_FIFO_POP(ll, &b))
     {
-        if (b->isTxPublish && (b->txFn != NULL)) b->txFn(b->txFnCtx, isPublished);
+        /* Yes, is it a txPublish with a callback? */
+        if (b->isTxPublish && (b->txFn != NULL))
+        {
+            /* Yes, complete it */
+            b->txFn(b->txFnCtx, isPublished);
+        }
         _SSFMQTTCTxBlockFree(b);
     }
 }
@@ -482,7 +510,13 @@ static bool _SSFMQTTCTxPublishMinDeadline(SSFPortTick_t *minOut)
         {
             b = _SSFMQTTCTxBlockOf(item);
             if (b->isTxPublish == false) continue;
-            if ((found == false) || (b->deadline < *minOut)) { *minOut = b->deadline; found = true; }
+            /* Is this the first txPublish or an earlier deadline? */
+            if ((found == false) || (b->deadline < *minOut))
+            {
+                /* Yes, it is the earliest so far */
+                *minOut = b->deadline;
+                found = true;
+            }
         }
     }
     return found;
@@ -495,6 +529,8 @@ static void _SSFMQTTCTxPublishArmTimer(void)
 {
     SSFPortTick_t min;
     SSFPortTick_t now = SSFPortGetTick64();
+
+    SSF_REQUIRE(_mqttc.state == SSF_MQTTC_STATE_CONNECTED);
 
     if (_SSFMQTTCTxPublishMinDeadline(&min))
     { SSFSMStartTimer(SSF_SM_EVENT_MQTTC_TO_TX_PUBLISH, (min > now) ? (min - now) : 1); }
@@ -510,14 +546,18 @@ static bool _SSFMQTTCTxInflightRemove(SSFMQTTPktType_t type, uint16_t packetId,
     SSFLLItem_t *item;
 
     SSF_REQUIRE((type == SSF_MQTT_PKT_PUBLISH) || (type == SSF_MQTT_PKT_SUBSCRIBE));
+    SSF_REQUIRE(packetId != 0);
     SSF_REQUIRE(fnOut != NULL);
     SSF_REQUIRE(fnCtxOut != NULL);
 
     for (item = SSF_LL_HEAD(&_mqttc.txInflight); item != NULL; item = SSF_LL_NEXT_ITEM(item))
     {
         SSFMQTTCTxBlock_t *b = _SSFMQTTCTxBlockOf(item);
+
+        /* Is this the block for type and packetId? */
         if ((b->type == type) && (b->packetId == packetId))
         {
+            /* Yes, remove it and return its callback */
             SSF_LL_GET(&_mqttc.txInflight, &b, b);
             *fnOut = b->txFn;
             *fnCtxOut = b->txFnCtx;
@@ -573,9 +613,13 @@ static void _SSFMQTTCRxPubAckOrOwe(uint16_t packetId)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMQTTCRxPubAckOwedFlush(void)
 {
+    /* Is a PUBACK owed and allowed, and does a free ctl block now take it? */
     if ((_mqttc.pubAckOwed != 0) && _SSFMQTTCIsRxAckAllowed() &&
         _SSFMQTTCTxEnqueuePubAck(_mqttc.pubAckOwed))
-    { _mqttc.pubAckOwed = 0; }
+    {
+        /* Yes, it is queued */
+        _mqttc.pubAckOwed = 0;
+    }
     return (_mqttc.pubAckOwed == 0);
 }
 
@@ -586,8 +630,14 @@ static void _SSFMQTTCRxPublishDrop(SSFMQTTCQoS_t qos, uint16_t packetId, SSFMQTT
 {
     SSF_REQUIRE((qos == SSF_MQTTC_QOS_0) || (qos == SSF_MQTTC_QOS_1));
     SSF_REQUIRE((qos == SSF_MQTTC_QOS_0) || (packetId != 0));
+    SSF_REQUIRE((reason > SSF_MQTTC_REASON_MIN) && (reason < SSF_MQTTC_REASON_MAX));
 
-    if ((qos == SSF_MQTTC_QOS_1) && _SSFMQTTCIsRxAckAllowed()) _SSFMQTTCRxPubAckOrOwe(packetId);
+    /* Is it a QoS 1 PUBLISH that may be acknowledged? */
+    if ((qos == SSF_MQTTC_QOS_1) && _SSFMQTTCIsRxAckAllowed())
+    {
+        /* Yes, acknowledge it, or owe the PUBACK */
+        _SSFMQTTCRxPubAckOrOwe(packetId);
+    }
     _SSFMQTTCReport(SSF_MQTTC_EVENT_RX_PUBLISH_DROPPED, reason);
 }
 
@@ -621,6 +671,7 @@ static bool _SSFMQTTCRxPublishQueue(const uint8_t *pkt, size_t pktLen, bool *isH
 
     SSF_REQUIRE(pkt != NULL);
     SSF_REQUIRE(pktLen > 0);
+    SSF_REQUIRE(pktLen <= _mqttc.rxBlockSize);
     SSF_REQUIRE(isHeldOut != NULL);
 
     *isHeldOut = false;
@@ -631,8 +682,10 @@ static bool _SSFMQTTCRxPublishQueue(const uint8_t *pkt, size_t pktLen, bool *isH
     if (SSFMQTTPktDecodePublish(pkt, pktLen, &pub) == false)
     { _SSFMQTTCLinkFail(SSF_MQTTC_REASON_PROTOCOL); return false; }
 #if SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE <= 65535u
+    /* Is the topic too long to deliver? */
     if (pub.topicLen >= SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE)
     {
+        /* Yes, drop it */
         _SSFMQTTCRxPublishDrop(pub.qos, pub.packetId, SSF_MQTTC_REASON_RX_PUBLISH_TOPIC_TOO_LONG);
         return true;
     }
@@ -647,13 +700,17 @@ static bool _SSFMQTTCRxPublishQueue(const uint8_t *pkt, size_t pktLen, bool *isH
             /* Yes, hold it until RX_HOLD_MAX_TICKS elapse, then drop it */
             SSFPortTick_t now = SSFPortGetTick64();
 
+            /* Does a hold begin now? */
             if (_mqttc.isRxHeld == false)
             {
+                /* Yes, note when */
                 _mqttc.isRxHeld = true;
                 _mqttc.rxHeldSince = now;
             }
+            /* Is the hold within RX_HOLD_MAX_TICKS? */
             if ((now - _mqttc.rxHeldSince) < SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS)
             {
+                /* Yes, keep holding */
                 *isHeldOut = true;
                 return true;
             }
@@ -685,15 +742,15 @@ static bool _SSFMQTTCRxPublishQueue(const uint8_t *pkt, size_t pktLen, bool *isH
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the control packet was decoded, consumed and posted, else false if the link   */
-/* failed. It is consumed before the post: with thread support 0 the handler runs inside the     */
-/* post and may tear the connection down, which empties the framing buffer.                      */
+/* Returns true if a control packet was decoded, consumed and posted, else false if link failed. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMQTTCRxControlPost(const uint8_t *pkt, size_t pktLen)
 {
     SSF_REQUIRE(pkt != NULL);
     SSF_REQUIRE(pktLen > 0);
+    SSF_REQUIRE(pktLen <= _mqttc.rxLen);
 
+    /* Each packet is consumed before its post, whose handler may empty the framing buffer */
     switch (SSF_MQTT_PKT_TYPE(pkt[0]))
     {
     case SSF_MQTT_PKT_CONNACK:
@@ -730,6 +787,7 @@ static bool _SSFMQTTCRxControlPost(const uint8_t *pkt, size_t pktLen)
         for (i = 0; (i < count) && (i < expected); i++)
         {
             idx = _mqttc.isSubRetryPending ? _mqttc.subRetryIndex[i] : i;
+            /* Was this filter refused, granted above or granted below the QoS requested? */
             if (codes[i] == SSF_MQTT_PKT_SUBACK_FAILURE)
             { _mqttc.subAckRefused |= (uint16_t)(1u << idx); }
             else if (codes[i] > (uint8_t)_mqttc.opts.subsOpt[idx].qos) ev.isQosExceeded = 1;
@@ -774,14 +832,20 @@ static bool _SSFMQTTCRxSkipStart(const uint8_t *frame, size_t pktLen)
     SSF_REQUIRE(frame != NULL);
     SSF_REQUIRE(pktLen > _mqttc.rxBlockSize);
     SSF_REQUIRE(SSF_MQTT_PKT_TYPE(frame[0]) == SSF_MQTT_PKT_PUBLISH);
+    SSF_REQUIRE(_mqttc.rxSkip.left == 0);
 
     /* Apply the fixed header flag rules of SSFMQTTPktDecodePublish() */
     if (_SSFMQTTCRxIsQoS2(frame[0]))
     { _SSFMQTTCLinkFail(SSF_MQTTC_REASON_RX_PUBLISH_QOS2); return false; }
     qosBits = (uint8_t)((frame[0] & 0x06u) >> 1);
+    /* Are the QoS bits invalid, or DUP set on QoS 0? */
     if ((qosBits >= (uint8_t)SSF_MQTTC_QOS_2) ||
         ((qosBits == (uint8_t)SSF_MQTTC_QOS_0) && ((frame[0] & 0x08u) != 0)))
-    { _SSFMQTTCLinkFail(SSF_MQTTC_REASON_PROTOCOL); return false; }
+    {
+        /* Yes, the PUBLISH is malformed */
+        _SSFMQTTCLinkFail(SSF_MQTTC_REASON_PROTOCOL);
+        return false;
+    }
 
     /* The fixed header ends at the first length byte without the continuation bit */
     while ((frame[hdrLen - 1] & 0x80u) != 0) hdrLen++;
@@ -802,17 +866,25 @@ static void _SSFMQTTCRxSkipTakeU16(const uint8_t *p, size_t pLen, size_t at, uin
     size_t pos = _mqttc.rxSkip.pos;
 
     SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(pLen > 0);
     SSF_REQUIRE(v != NULL);
 
+    /* Is the high byte in p? */
     if ((at >= pos) && ((at - pos) < pLen))
-    { *v = (uint16_t)((*v & 0x00FFu) | (((uint16_t)p[at - pos]) << 8)); }
+    {
+        /* Yes, take it */
+        *v = (uint16_t)((*v & 0x00FFu) | (((uint16_t)p[at - pos]) << 8));
+    }
+    /* Is the low byte in p? */
     if (((at + 1) >= pos) && ((at + 1 - pos) < pLen))
-    { *v = (uint16_t)((*v & 0xFF00u) | p[at + 1 - pos]); }
+    {
+        /* Yes, take it */
+        *v = (uint16_t)((*v & 0xFF00u) | p[at + 1 - pos]);
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns how many bytes to check together from lead: the sequence length for a valid lead.    */
-/* An invalid lead (80..C1, F5..FF) gets a length too, and SSFUTF8IsValid refuses that group.   */
+/* Returns the number of bytes to check together from a UTF-8 lead byte.                         */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFMQTTCUtf8SeqLen(uint8_t lead)
 {
@@ -823,10 +895,9 @@ static size_t _SSFMQTTCUtf8SeqLen(uint8_t lead)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Checks the next n topic bytes p of a streamed PUBLISH as UTF-8 without U+0000, carrying a     */
-/* sequence split across reads; sets isTopicBad on the first fault.                              */
+/* Checks streamed topic bytes as UTF-8 without U+0000, setting isTopicBad on the first fault.   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMQTTCRxSkipTopicCheck(const uint8_t *p, size_t n)
+static void _SSFMQTTCRxSkipTopicCheck(const uint8_t *p, size_t pLen)
 {
     SSFMQTTCRxSkip_t *s = &_mqttc.rxSkip;
     uint8_t seq[4];
@@ -835,19 +906,22 @@ static void _SSFMQTTCRxSkipTopicCheck(const uint8_t *p, size_t n)
     size_t i = 0;
 
     SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(pLen > 0);
+    SSF_REQUIRE(s->carryLen <= sizeof(s->carry));
 
-    while ((i < n) && (s->isTopicBad == false))
+    /* Are topic bytes left to check, with no fault found? */
+    while ((i < pLen) && (s->isTopicBad == false))
     {
-        /* Complete the sequence carried from the last read, else start a new one */
+        /* Yes, complete the sequence carried from the last read, else start a new one */
         need = _SSFMQTTCUtf8SeqLen((s->carryLen > 0u) ? s->carry[0] : p[i]);
         SSF_ASSERT(s->carryLen < need);
         take = need - s->carryLen;
         /* Does this read end before the sequence does? */
-        if (take > (n - i))
+        if (take > (pLen - i))
         {
             /* Yes, carry what there is to the next read */
-            memcpy(&s->carry[s->carryLen], &p[i], n - i);
-            s->carryLen = (uint8_t)(s->carryLen + (n - i));
+            memcpy(&s->carry[s->carryLen], &p[i], pLen - i);
+            s->carryLen = (uint8_t)(s->carryLen + (pLen - i));
             break;
         }
         memcpy(seq, s->carry, s->carryLen);
@@ -870,9 +944,14 @@ static bool _SSFMQTTCRxSkipFinish(void)
 
     /* Apply the field checks of SSFMQTTPktDecodePublish(); pos is now the packet length */
     need = s->tlOff + 2u + s->topicLen + ((s->qos == SSF_MQTTC_QOS_1) ? 2u : 0u);
+    /* Is the skipped PUBLISH malformed? */
     if ((s->topicLen == 0) || (need > s->pos) || s->isTopicBad || (s->carryLen != 0) ||
         ((s->qos == SSF_MQTTC_QOS_1) && (s->packetId == 0)))
-    { _SSFMQTTCLinkFail(SSF_MQTTC_REASON_PROTOCOL); return false; }
+    {
+        /* Yes, the link failed */
+        _SSFMQTTCLinkFail(SSF_MQTTC_REASON_PROTOCOL);
+        return false;
+    }
 
     _SSFMQTTCRxPublishDrop(s->qos, s->packetId, SSF_MQTTC_REASON_RX_PUBLISH_TOO_LARGE);
     memset(s, 0, sizeof(*s));
@@ -889,12 +968,14 @@ static bool _SSFMQTTCRxSkipConsume(void)
     size_t n;
 
     SSF_REQUIRE(s->left > 0);
+    SSF_REQUIRE(_mqttc.rxLen > 0);
 
     n = (_mqttc.rxLen < s->left) ? _mqttc.rxLen : s->left;
     _SSFMQTTCRxSkipTakeU16(frame, n, s->tlOff, &s->topicLen);
-    /* Topic and packet id offsets are final once both topic length bytes have been seen */
+    /* Have both topic length bytes been seen, so the topic and packet id offsets are final? */
     if ((s->pos + n) >= (s->tlOff + 2u))
     {
+        /* Yes, check the topic bytes in this chunk and take the packet id bytes */
         size_t lo = s->tlOff + 2u;              /* Topic bytes within this chunk: [lo, hi) */
         size_t hi = lo + s->topicLen;
 
@@ -921,14 +1002,19 @@ static bool _SSFMQTTCRxFrameProcess(void)
     SSFMQTTPktFrame_t fr;
     bool ok;
 
+    SSF_REQUIRE(_mqttc.link == SSF_MQTTC_LINK_OPEN);
+    SSF_REQUIRE(_mqttc.rxLen <= _mqttc.rxBlockSize);
+
+    /* Is there inbound data left to process? */
     while (_mqttc.rxLen > 0)
     {
-        /* Nothing further is processed while a PUBACK is owed */
+        /* Yes, but nothing further is processed while a PUBACK is owed */
         if (_mqttc.pubAckOwed != 0) return true;
 
-        /* An oversized PUBLISH is consumed before anything after it is framed */
+        /* Is an oversized PUBLISH being skipped? */
         if (_mqttc.rxSkip.left > 0)
         {
+            /* Yes, consume it before anything after it is framed */
             if (_SSFMQTTCRxSkipConsume() == false) return false;
             continue;
         }
@@ -939,7 +1025,11 @@ static bool _SSFMQTTCRxFrameProcess(void)
         /* Is this a non-QoS 2 PUBLISH framed before CONNACK (3.2.0)? */
         if ((SSF_MQTT_PKT_TYPE(frame[0]) == SSF_MQTT_PKT_PUBLISH) &&
             (_mqttc.isRxConnAckSeen == false) && (_SSFMQTTCRxIsQoS2(frame[0]) == false))
-        { _SSFMQTTCLinkFail(SSF_MQTTC_REASON_PROTOCOL); return false; }
+        {
+            /* Yes, only CONNACK may come first */
+            _SSFMQTTCLinkFail(SSF_MQTTC_REASON_PROTOCOL);
+            return false;
+        }
         /* Is the packet too large for the rx block? */
         if ((pktLen != 0) && (pktLen > _mqttc.rxBlockSize))
         {
@@ -951,17 +1041,22 @@ static bool _SSFMQTTCRxFrameProcess(void)
         }
         if (fr == SSF_MQTT_PKT_FRAME_INCOMPLETE) return true;
 
+        /* Is it a PUBLISH? */
         if (SSF_MQTT_PKT_TYPE(frame[0]) == SSF_MQTT_PKT_PUBLISH)
         {
+            /* Yes, queue it; a held PUBLISH stays in front and nothing behind it is read */
             bool isHeld;
 
             ok = _SSFMQTTCRxPublishQueue(frame, pktLen, &isHeld);
-            if (ok && isHeld) return true;          /* Stays in front; nothing behind is read */
             if (ok == false) return false;
+            if (isHeld) return true;
             _SSFMQTTCRxFrameConsume(pktLen);
         }
-        /* A control packet is consumed by its post */
-        else if (_SSFMQTTCRxControlPost(frame, pktLen) == false) return false;
+        else
+        {
+            /* No, a control packet is consumed by its post */
+            if (_SSFMQTTCRxControlPost(frame, pktLen) == false) return false;
+        }
     }
     return true;
 }
@@ -971,14 +1066,20 @@ static bool _SSFMQTTCRxFrameProcess(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCTransportClose(bool sendDisconnect)
 {
+    /* Is the link open with a best effort DISCONNECT requested? */
     if ((_mqttc.link == SSF_MQTTC_LINK_OPEN) && sendDisconnect)
     {
+        /* Yes, send one unless it would split a packet already partly sent */
         SSFMQTTCTxBlock_t *head = _SSFMQTTCTxBlockOf(SSF_LL_TAIL(&_mqttc.txQueue));
+
+        /* Is no packet partly sent? */
         if ((head == NULL) || (head->sent == 0))
         {
+            /* Yes, send DISCONNECT; the result does not matter, the transport closes next */
             uint8_t pkt[SSF_MQTTC_DISCONNECT_SIZE];
             size_t len;
             size_t sent;
+
             SSFMQTTPktEncodeDisconnect(pkt, sizeof(pkt), &len);
             (void)_mqttc.transport->send(_mqttc.transport, pkt, len, &sent);
         }
@@ -1020,7 +1121,12 @@ static void _SSFMQTTCFail(SSFMQTTCReason_t reason)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCNextTimeoutLower(SSFPortTick_t *nextTimeoutOpt, SSFPortTick_t ticks)
 {
-    if ((nextTimeoutOpt != NULL) && (*nextTimeoutOpt > ticks)) *nextTimeoutOpt = ticks;
+    /* Is there a next timeout later than ticks? */
+    if ((nextTimeoutOpt != NULL) && (*nextTimeoutOpt > ticks))
+    {
+        /* Yes, lower it */
+        *nextTimeoutOpt = ticks;
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1028,14 +1134,28 @@ static void _SSFMQTTCNextTimeoutLower(SSFPortTick_t *nextTimeoutOpt, SSFPortTick
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMQTTCRxIsDeliverable(void)
 {
-    return (_mqttc.state == SSF_MQTTC_STATE_SUBSCRIBING) ||
-           (_mqttc.state == SSF_MQTTC_STATE_CONNECTED);
+    return ((_mqttc.state == SSF_MQTTC_STATE_SUBSCRIBING) ||
+            (_mqttc.state == SSF_MQTTC_STATE_CONNECTED));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Posts the STOP that SSFMQTTCStop() held while rxPublishFn ran, if any.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCRxStopIfDeferred(void)
+{
+    SSF_REQUIRE(_mqttc.isInRxOffer == false);
+
+    /* Did the app call Stop() from the rx callback just made? */
+    if (_mqttc.isStopDeferred)
+    {
+        /* Yes, post it; any PUBACK is already queued ahead of DISCONNECT (3.14.4) */
+        _mqttc.isStopDeferred = false;
+        _SSFMQTTCPost(SSF_SM_EVENT_MQTTC_STOP, NULL, 0);
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Offers queued inbound PUBLISH packets to the app while the client state allows delivery.      */
-/* The state is checked before every offer: with thread support 0 a Stop() from a callback made  */
-/* here is handled at once, and STOPPING has already queued DISCONNECT.                          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCRxPublishService(SSFPortTick_t *nextTimeoutOpt)
 {
@@ -1043,41 +1163,54 @@ static void _SSFMQTTCRxPublishService(SSFPortTick_t *nextTimeoutOpt)
     SSFMQTTCTxBlock_t *ack;
     SSFMQTTCRxPublish_t rx;
     SSFPortTick_t now;
+    bool isTaken;
 
+    SSF_REQUIRE(_mqttc.isInRxOffer == false);
+    SSF_REQUIRE(_mqttc.isStopDeferred == false);
+
+    /* Is delivery allowed, with a PUBLISH queued? */
     while (_SSFMQTTCRxIsDeliverable() &&
            ((b = _SSFMQTTCRxBlockOf(SSF_LL_TAIL(&_mqttc.rxQueue))) != NULL))
     {
+        /* Yes, offer it unless it has timed out or waits for a retry */
         now = SSFPortGetTick64();
+        /* Has it been offered before? */
         if (b->firstOffer != 0)
         {
+            /* Yes, has it been offered for RX_PUBLISH_MAX_TICKS? */
             if ((now - b->firstOffer) >= SSF_MQTTC_CONFIG_RX_PUBLISH_MAX_TICKS)
             {
-                /* A QoS 1 drop owes its PUBACK; while another is owed it waits its turn */
+                /* Yes, is it QoS 1 with another PUBACK already owed? */
                 if ((b->qos == SSF_MQTTC_QOS_1) && (_mqttc.pubAckOwed != 0))
                 {
+                    /* Yes, its drop waits until that PUBACK is queued */
                     _SSFMQTTCNextTimeoutLower(nextTimeoutOpt,
                                               SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS);
                     return;
                 }
+                /* No, drop it, acknowledging QoS 1 */
                 SSF_LL_FIFO_POP(&_mqttc.rxQueue, &b);
                 if (b->qos == SSF_MQTTC_QOS_1) _SSFMQTTCRxPubAckOrOwe(b->packetId);
                 _SSFMQTTCRxBlockFree(b);
                 _SSFMQTTCReport(SSF_MQTTC_EVENT_RX_PUBLISH_DROPPED, SSF_MQTTC_REASON_RX_PUBLISH_TIMEOUT);
                 continue;
             }
+            /* No, is the retry interval still running? */
             if ((now - b->lastOffer) < SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS)
             {
+                /* Yes, wait for it */
                 _SSFMQTTCNextTimeoutLower(nextTimeoutOpt,
                                   SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS - (now - b->lastOffer));
                 return;
             }
         }
 
-        /* A QoS 1 delivery needs its PUBACK block and waits behind an owed PUBACK */
         ack = NULL;
+        /* Is it QoS 1, behind an owed PUBACK or with no PUBACK block free? */
         if ((b->qos == SSF_MQTTC_QOS_1) && ((_mqttc.pubAckOwed != 0) ||
             ((ack = _SSFMQTTCCtlAlloc(SSF_MQTT_PKT_PUBACK, false)) == NULL)))
         {
+            /* Yes, wait; its PUBACK must be queued when it is taken */
             _SSFMQTTCNextTimeoutLower(nextTimeoutOpt, SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS);
             return;
         }
@@ -1093,21 +1226,30 @@ static void _SSFMQTTCRxPublishService(SSFPortTick_t *nextTimeoutOpt)
         rx.dup = b->dup;
         rx.offerCount = b->offerCount;
         _mqttc.isTaskWork = true;             /* The app may post or publish from it */
-        if (_mqttc.rxPublishFn(_mqttc.rxPublishFnCtx, &rx) == false)
+        _mqttc.isInRxOffer = true;            /* A Stop() from it waits for its return */
+        isTaken = _mqttc.rxPublishFn(_mqttc.rxPublishFnCtx, &rx);
+        _mqttc.isInRxOffer = false;
+        /* Did the app defer it? */
+        if (isTaken == false)
         {
+            /* Yes, offer it again after the retry interval */
             if (ack != NULL) _SSFMQTTCTxBlockFree(ack);
             b->lastOffer = now;
+            _SSFMQTTCRxStopIfDeferred();
             _SSFMQTTCNextTimeoutLower(nextTimeoutOpt, SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS);
             return;
         }
+        /* No, it is taken */
         SSF_LL_FIFO_POP(&_mqttc.rxQueue, &b);
+        /* Was a PUBACK block reserved for it? */
         if (ack != NULL)
         {
-            /* Nothing may follow a queued DISCONNECT (3.14.4): stopped from the callback? */
+            /* Yes, queue the PUBACK while the session may still send it (3.14.4) */
             if (_SSFMQTTCRxIsDeliverable()) _SSFMQTTCTxEnqueuePubAckBlock(ack, b->packetId);
             else _SSFMQTTCTxBlockFree(ack);
         }
         _SSFMQTTCRxBlockFree(b);
+        _SSFMQTTCRxStopIfDeferred();
     }
 }
 
@@ -1118,10 +1260,17 @@ static SSFPortTick_t _SSFMQTTCNextBackoff(void)
 {
     SSFPortTick_t wait;
 
+    SSF_REQUIRE(_mqttc.opts.reconnectMinWait > 0);
+    SSF_REQUIRE(_mqttc.opts.reconnectMaxWait >= _mqttc.opts.reconnectMinWait);
+
     if (_mqttc.backoff == 0) wait = _mqttc.opts.reconnectMinWait;
     else wait = _mqttc.backoff << 1;
+    /* Is the wait above the maximum, or did doubling it overflow? */
     if ((wait > _mqttc.opts.reconnectMaxWait) || (wait < _mqttc.backoff))
-    { wait = _mqttc.opts.reconnectMaxWait; }
+    {
+        /* Yes, wait the maximum */
+        wait = _mqttc.opts.reconnectMaxWait;
+    }
     _mqttc.backoff = wait;
     return wait;
 }
@@ -1194,8 +1343,13 @@ static void _SSFMQTTCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
         SSFMQTTCEvConnAck_t ev;
 
         SSF_SM_EVENT_DATA_ALIGN(ev);
-        if ((ev.code == 0) && ev.sessionPresent)   /* Session Present must be 0: clean session */
-        { _SSFMQTTCFail(SSF_MQTTC_REASON_PROTOCOL); break; }
+        /* Was it accepted with Session Present set, which a clean session forbids? */
+        if ((ev.code == 0) && ev.sessionPresent)
+        {
+            /* Yes, the broker broke the protocol */
+            _SSFMQTTCFail(SSF_MQTTC_REASON_PROTOCOL);
+            break;
+        }
 
         switch (ev.code)
         {
@@ -1273,7 +1427,12 @@ static bool _SSFMQTTCSessionSubAckTake(const SSFMQTTCEvSubAck_t *ev, uint32_t co
     SSF_REQUIRE(count <= SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS);
 
     _mqttc.isSubAckStaged = false;
-    if ((ev->packetId != _mqttc.subscribePacketId) || (ev->count != count)) return false;
+    /* Does it answer another SUBSCRIBE, or a different number of filters? */
+    if ((ev->packetId != _mqttc.subscribePacketId) || (ev->count != count))
+    {
+        /* Yes, it is not the answer awaited */
+        return false;
+    }
     (void)_SSFMQTTCTxInflightRemove(SSF_MQTT_PKT_SUBSCRIBE, ev->packetId, &fn, &fnCtx);
     SSFSMStopTimer(SSF_SM_EVENT_MQTTC_TO_SUBSCRIBE);
     return true;
@@ -1285,6 +1444,7 @@ static bool _SSFMQTTCSessionSubAckTake(const SSFMQTTCEvSubAck_t *ev, uint32_t co
 static void _SSFMQTTCSessionRxSubAck(const SSFMQTTCEvSubAck_t *ev)
 {
     SSF_REQUIRE(ev != NULL);
+    SSF_REQUIRE(_mqttc.state == SSF_MQTTC_STATE_SUBSCRIBING);
 
     if (_SSFMQTTCSessionSubAckTake(ev, _mqttc.opts.subCount) == false)
     { _SSFMQTTCFail(SSF_MQTTC_REASON_PROTOCOL); return; }
@@ -1307,8 +1467,10 @@ static void _SSFMQTTCSessionSubRetry(void)
     SSF_REQUIRE(_mqttc.subRefused != 0);
     SSF_REQUIRE(_mqttc.isSubRetryPending == false);
 
+    /* Is no tx block free? */
     if ((b = _SSFMQTTCTxBlockAlloc(SSF_MQTT_PKT_SUBSCRIBE)) == NULL)
     {
+        /* Yes, try again after the retry interval */
         SSFSMStartTimer(SSF_SM_EVENT_MQTTC_TO_SUB_RETRY, SSF_MQTTC_CONFIG_SUB_RETRY_TICKS);
         return;
     }
@@ -1338,10 +1500,16 @@ static void _SSFMQTTCReadyRxSubAck(const SSFMQTTCEvSubAck_t *ev)
     uint16_t granted;
 
     SSF_REQUIRE(ev != NULL);
+    SSF_REQUIRE(_mqttc.state == SSF_MQTTC_STATE_CONNECTED);
 
+    /* Is no retry outstanding, or does the SUBACK not answer it? */
     if ((_mqttc.isSubRetryPending == false) ||
         (_SSFMQTTCSessionSubAckTake(ev, _mqttc.subRetryCount) == false))
-    { _SSFMQTTCFail(SSF_MQTTC_REASON_PROTOCOL); return; }
+    {
+        /* Yes, the broker broke the protocol */
+        _SSFMQTTCFail(SSF_MQTTC_REASON_PROTOCOL);
+        return;
+    }
     _mqttc.isSubRetryPending = false;
     if (ev->isQosExceeded != 0) { _SSFMQTTCFail(SSF_MQTTC_REASON_SUBSCRIBE_QOS_EXCEEDED); return; }
     /* Every refused filter was in the retry, so its SUBACK is the new refused set */
@@ -1350,8 +1518,10 @@ static void _SSFMQTTCReadyRxSubAck(const SSFMQTTCEvSubAck_t *ev)
     _mqttc.subDowngraded |= _mqttc.subAckDowngraded;
     if (_mqttc.subRefused != 0)
     { SSFSMStartTimer(SSF_SM_EVENT_MQTTC_TO_SUB_RETRY, SSF_MQTTC_CONFIG_SUB_RETRY_TICKS); }
+    /* Was any refused filter granted? */
     if (granted != 0)
     {
+        /* Yes, report the change */
         _SSFMQTTCReport(SSF_MQTTC_EVENT_SUBSCRIPTION_CHANGED, (_mqttc.subRefused != 0) ?
                         SSF_MQTTC_REASON_SUBSCRIBE_REFUSED : SSF_MQTTC_REASON_NONE);
     }
@@ -1367,8 +1537,12 @@ static void _SSFMQTTCSessionRxPubAck(const SSFMQTTCEvPubAck_t *ev)
 
     SSF_REQUIRE(ev != NULL);
 
+    /* Did it complete an in-flight txPublish that has a callback? */
     if (_SSFMQTTCTxInflightRemove(SSF_MQTT_PKT_PUBLISH, ev->packetId, &fn, &fnCtx) && (fn != NULL))
-    { fn(fnCtx, true); }
+    {
+        /* Yes, report it published */
+        fn(fnCtx, true);
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1409,6 +1583,7 @@ static void _SSFMQTTCSuperStateSession(SSFSMEventId_t eid, const SSFSMData_t *da
         /* Does this PINGRESP answer a PINGREQ already sent? */
         if (_mqttc.isPingPending && (_SSFMQTTCIsTxQueued(SSF_MQTT_PKT_PINGREQ) == false))
         {
+            /* Yes, the keep-alive exchange is complete */
             _mqttc.isPingPending = false;
             SSFSMStopTimer(SSF_SM_EVENT_MQTTC_TO_PINGRESP);
         }
@@ -1422,6 +1597,7 @@ static void _SSFMQTTCSuperStateSession(SSFSMEventId_t eid, const SSFSMData_t *da
         /* Is no PINGREQ pending, so its PINGRESP deadline is not restarted? */
         if (_mqttc.isPingPending == false)
         {
+            /* Yes, send a PINGREQ and start its PINGRESP deadline */
             _SSFMQTTCTxEnqueueSimple(SSF_MQTT_PKT_PINGREQ);
             _mqttc.isPingPending = true;
             _mqttc.isRxHoldEnded = false;           /* Only holds from here on extend it */
@@ -1517,8 +1693,8 @@ static void _SSFMQTTCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data, SSF
         { SSFSMStartTimer(SSF_SM_EVENT_MQTTC_TO_SUB_RETRY, SSF_MQTTC_CONFIG_SUB_RETRY_TICKS); }
         _SSFMQTTCReport(SSF_MQTTC_EVENT_READY,
                         (_mqttc.subRefused != 0) ? SSF_MQTTC_REASON_SUBSCRIBE_REFUSED :
-                        (_mqttc.subDowngraded != 0) ? SSF_MQTTC_REASON_SUBSCRIBE_DOWNGRADED :
-                        SSF_MQTTC_REASON_NONE);
+                        ((_mqttc.subDowngraded != 0) ? SSF_MQTTC_REASON_SUBSCRIBE_DOWNGRADED :
+                         SSF_MQTTC_REASON_NONE));
         break;
 
     case SSF_SM_EVENT_EXIT:
@@ -1527,8 +1703,14 @@ static void _SSFMQTTCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data, SSF
     case SSF_SM_EVENT_MQTTC_TO_TX_PUBLISH:
     {
         SSFPortTick_t min;
+
+        /* Has the earliest txPublish deadline passed? */
         if (_SSFMQTTCTxPublishMinDeadline(&min) && (min <= SSFPortGetTick64()))
-        { _SSFMQTTCFail(SSF_MQTTC_REASON_TX_PUBLISH_TIMEOUT); break; }
+        {
+            /* Yes, the connection failed */
+            _SSFMQTTCFail(SSF_MQTTC_REASON_TX_PUBLISH_TIMEOUT);
+            break;
+        }
         _SSFMQTTCTxPublishArmTimer();
         break;
     }
@@ -1638,8 +1820,11 @@ void SSFMQTTCInit(SSFNetTransport_t *transport, uint32_t txBlocks, uint32_t txBl
     SSF_REQUIRE(transport->shutdown != NULL);
     SSF_REQUIRE(transport->close != NULL);
     SSF_REQUIRE(txBlocks >= 1);
+    SSF_REQUIRE(txBlocks <= (UINT32_MAX - SSF_MQTTC_CTL_BLOCKS));
     SSF_REQUIRE(txBlockSize >= SSF_MQTTC_MIN_BLOCK_SIZE);
+    SSF_REQUIRE(txBlockSize <= SSF_MQTTC_MAX_BLOCK_SIZE);
     SSF_REQUIRE(rxBlockSize >= SSF_MQTTC_MIN_BLOCK_SIZE);
+    SSF_REQUIRE(rxBlockSize <= SSF_MQTTC_MAX_BLOCK_SIZE);
     SSF_REQUIRE(rxPublishFn != NULL);
     SSF_REQUIRE((eventFnOpt != NULL) || (eventFnCtxOpt == NULL));
 
@@ -1712,6 +1897,7 @@ void SSFMQTTCStart(const SSFMQTTCOpts_t *opts)
     SSF_REQUIRE(opts->subCount <= SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS);
     for (i = 0; i < opts->subCount; i++)
     {
+        SSF_REQUIRE(opts->subsOpt[i].filter != NULL);
         SSF_REQUIRE((opts->subsOpt[i].qos == SSF_MQTTC_QOS_0) ||
                     (opts->subsOpt[i].qos == SSF_MQTTC_QOS_1));
         SSF_REQUIRE(SSFMQTTPktIsValidFilter(opts->subsOpt[i].filter,
@@ -1730,6 +1916,16 @@ void SSFMQTTCStart(const SSFMQTTCOpts_t *opts)
     SSF_REQUIRE(opts->txPublishTimeout > 0);
     SSF_REQUIRE(opts->reconnectMinWait > 0);
     SSF_REQUIRE(opts->reconnectMaxWait >= opts->reconnectMinWait);
+    /* Is a will given? */
+    if (opts->willOpt != NULL)
+    {
+        /* Yes, check its fields */
+        SSF_REQUIRE(opts->willOpt->topic != NULL);
+        SSF_REQUIRE(SSFMQTTPktIsValidTopic(opts->willOpt->topic, SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE));
+        SSF_REQUIRE((opts->willOpt->qos == SSF_MQTTC_QOS_0) ||
+                    (opts->willOpt->qos == SSF_MQTTC_QOS_1));
+        SSF_REQUIRE((opts->willOpt->payloadOpt != NULL) || (opts->willOpt->payloadLen == 0));
+    }
     SSF_REQUIRE(SSFMQTTPktConnectLen(opts->clientId, SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE,
                                      opts->willOpt, SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE,
                                      opts->usernameOpt, SSF_MQTTC_CONFIG_MAX_USERNAME_SIZE,
@@ -1751,7 +1947,9 @@ void SSFMQTTCStop(void)
     SSF_REQUIRE(_mqttc.isStarted);
 
     _mqttc.isStarted = false;
-    _SSFMQTTCPost(SSF_SM_EVENT_MQTTC_STOP, NULL, 0);
+    /* Is it called from rxPublishFn? */
+    if (_mqttc.isInRxOffer) _mqttc.isStopDeferred = true;
+    else _SSFMQTTCPost(SSF_SM_EVENT_MQTTC_STOP, NULL, 0);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1764,21 +1962,27 @@ static void _SSFMQTTCShutdownPoll(void)
     SSF_REQUIRE(_mqttc.link == SSF_MQTTC_LINK_SHUTTING_DOWN);
 
     r = _mqttc.transport->shutdown(_mqttc.transport);
+    /* Did shutdown() deliver everything? */
     if (r == SSF_NET_IO_SUCCESS)
     {
+        /* Yes, STOPPING may close the transport */
         _mqttc.link = SSF_MQTTC_LINK_SHUT_DOWN;
         _SSFMQTTCPost(SSF_SM_EVENT_MQTTC_TX_DRAINED, NULL, 0);
     }
-    else if ((r != SSF_NET_IO_WANT_WRITE) && (r != SSF_NET_IO_WANT_READ))
+    else
     {
-        _SSFMQTTCLinkFail((r == SSF_NET_IO_CLOSED) ? SSF_MQTTC_REASON_PEER_CLOSED :
-                                                 SSF_MQTTC_REASON_TRANSPORT_ERROR);
+        /* No, did it fail rather than wait for the transport? */
+        if ((r != SSF_NET_IO_WANT_WRITE) && (r != SSF_NET_IO_WANT_READ))
+        {
+            /* Yes, the link failed */
+            _SSFMQTTCLinkFail((r == SSF_NET_IO_CLOSED) ? SSF_MQTTC_REASON_PEER_CLOSED :
+                                                     SSF_MQTTC_REASON_TRANSPORT_ERROR);
+        }
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if more work is immediately available (transport work, or an event or packet     */
-/* this call created for the next loop pass), else false.                                        */
+/* Pumps transport I/O and inbound delivery; returns true if more work is immediately available. */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutOpt)
 {
@@ -1787,14 +1991,16 @@ bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutOpt)
     SSFNetTransport_t *t;
 
     SSF_REQUIRE(_mqttc.magic == SSF_MQTTC_INIT_MAGIC);
+    SSF_REQUIRE(_mqttc.isInRxOffer == false);
     t = _mqttc.transport;
 
     /* Graceful end, resumed: deliver the accepted DISCONNECT before close() */
     if (_mqttc.link == SSF_MQTTC_LINK_SHUTTING_DOWN) { _SSFMQTTCShutdownPoll(); goto done; }
 
-    /* Transport opening */
+    /* Is the transport opening? */
     if (_mqttc.link == SSF_MQTTC_LINK_OPENING)
     {
+        /* Yes, poll it */
         switch (t->pollOpen(t))
         {
         case SSF_NET_IO_SUCCESS:
@@ -1823,8 +2029,10 @@ bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutOpt)
         if (b == NULL) break;
         r = t->send(t, SSF_MQTTC_TX_DATA(b) + b->sent, b->len - b->sent, &sent);
         if (r == SSF_NET_IO_WANT_WRITE) { isTxBlocked = true; break; }
+        /* Did send() fail? */
         if (r != SSF_NET_IO_SUCCESS)
         {
+            /* Yes, the link failed */
             _SSFMQTTCLinkFail((r == SSF_NET_IO_CLOSED) ? SSF_MQTTC_REASON_PEER_CLOSED :
                                                      SSF_MQTTC_REASON_TRANSPORT_ERROR);
             goto done;
@@ -1834,29 +2042,47 @@ bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutOpt)
 
         SSF_LL_FIFO_POP(&_mqttc.txQueue, &b);
         b->sent = 0;
+        /* Does the sent packet await an acknowledgement? */
         if ((b->type == SSF_MQTT_PKT_SUBSCRIBE) ||
             ((b->type == SSF_MQTT_PKT_PUBLISH) && (b->qos == SSF_MQTTC_QOS_1)))
-        { SSF_LL_FIFO_PUSH(&_mqttc.txInflight, b); }
-        else if (b->type == SSF_MQTT_PKT_PUBLISH)
         {
-            /* QoS 0: sent is published. Complete here; nothing is left for the state machine. */
-            SSFMQTTCTxPublishFn_t fn = b->txFn;
-            void *fnCtx = b->txFnCtx;
-            _SSFMQTTCTxBlockFree(b);
-            if (fn != NULL) { _mqttc.isTaskWork = true; fn(fnCtx, true); }
+            /* Yes, it is in flight until then */
+            SSF_LL_FIFO_PUSH(&_mqttc.txInflight, b);
         }
-        else _SSFMQTTCTxBlockFree(b);
+        else
+        {
+            /* No, is it a QoS 0 PUBLISH? */
+            if (b->type == SSF_MQTT_PKT_PUBLISH)
+            {
+                /* Yes, sent is published, so it completes here */
+                SSFMQTTCTxPublishFn_t fn = b->txFn;
+                void *fnCtx = b->txFnCtx;
+
+                _SSFMQTTCTxBlockFree(b);
+                if (fn != NULL) { _mqttc.isTaskWork = true; fn(fnCtx, true); }
+            }
+            else
+            {
+                /* No, its block is done once sent */
+                _SSFMQTTCTxBlockFree(b);
+            }
+        }
         /* Has STOPPING flushed its queue, so shutdown() can deliver the DISCONNECT? */
         if (SSFLLIsEmpty(&_mqttc.txQueue) && (_mqttc.state == SSF_MQTTC_STATE_STOPPING))
         {
+            /* Yes, shut the transport down */
             _mqttc.link = SSF_MQTTC_LINK_SHUTTING_DOWN;
             _SSFMQTTCShutdownPoll();
             goto done;
         }
     }
 
-    /* An owed PUBACK is queued as soon as a ctl block is free; the next call sends it */
-    if ((_mqttc.pubAckOwed != 0) && _SSFMQTTCRxPubAckOwedFlush()) more = true;
+    /* Was an owed PUBACK just queued, for the next call to send? */
+    if ((_mqttc.pubAckOwed != 0) && _SSFMQTTCRxPubAckOwedFlush())
+    {
+        /* Yes, the next pass sends it */
+        more = true;
+    }
 
     /* Receive, unless back-pressure has suspended reads */
     for (;;)
@@ -1869,7 +2095,12 @@ bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutOpt)
         if (_SSFMQTTCRxFrameProcess() == false) break;
         /* With thread support 0 a posted packet's handler may have closed the link */
         if (_mqttc.link != SSF_MQTTC_LINK_OPEN) break;
-        if (_mqttc.isRxHeld || (_mqttc.pubAckOwed != 0)) break;
+        /* Has a hold or an owed PUBACK suspended reads? */
+        if (_mqttc.isRxHeld || (_mqttc.pubAckOwed != 0))
+        {
+            /* Yes, stop reading */
+            break;
+        }
         space = _mqttc.rxBlockSize - _mqttc.rxLen;
         if (space == 0) { _SSFMQTTCLinkFail(SSF_MQTTC_REASON_RX_OVERFLOW); break; }
         r = t->recv(t, frame + _mqttc.rxLen, space, &got);
@@ -1882,9 +2113,10 @@ bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutOpt)
 
 done:
     _SSFMQTTCRxPublishService(nextTimeoutOpt);
+    /* Is a PUBLISH held for rx queue space, with no PUBACK owed, on an open link? */
     if (_mqttc.isRxHeld && (_mqttc.pubAckOwed == 0) && (_mqttc.link == SSF_MQTTC_LINK_OPEN))
     {
-        /* Retry the held packet at once if a slot just freed, else by the hold deadline */
+        /* Yes, retry it at once if a slot just freed, else by the hold deadline */
         SSFPortTick_t held = SSFPortGetTick64() - _mqttc.rxHeldSince;
 
         if (SSFMPoolLen(&_mqttc.rxPool) > 0) more = true;
@@ -1892,21 +2124,29 @@ done:
                                        (held >= SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS) ? 0 :
                                        (SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS - held));
     }
-    /* Work for the next pass: an event to handle (posted since the last return, here or by the */
-    /* app, or perhaps by a callback made here), or a packet queued after the send loop that the */
-    /* transport can take */
+    /* An event posted or a callback made since the last return is work for the next pass */
     if (_mqttc.isTaskWork) more = true;
     _mqttc.isTaskWork = false;
+    /* Is a packet queued that the open transport can take? */
     if ((_mqttc.link == SSF_MQTTC_LINK_OPEN) && (isTxBlocked == false) &&
-        (SSFLLIsEmpty(&_mqttc.txQueue) == false)) more = true;
-    if (more && (nextTimeoutOpt != NULL)) *nextTimeoutOpt = 0;
+        (SSFLLIsEmpty(&_mqttc.txQueue) == false))
+    {
+        /* Yes, the next pass sends it */
+        more = true;
+    }
+    /* Is there more work, and a next timeout to clear? */
+    if (more && (nextTimeoutOpt != NULL))
+    {
+        /* Yes, ask to be called again at once */
+        *nextTimeoutOpt = 0;
+    }
     return more;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the PUBLISH was queued, else false.                                           */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFMQTTCTxPublish(SSFCStrIn_t topicStr, const uint8_t *payload, size_t payloadLen,
+bool SSFMQTTCTxPublish(SSFCStrIn_t topicStr, const uint8_t *payloadOpt, size_t payloadLen,
                        SSFMQTTCQoS_t qos, bool retain, SSFMQTTCTxPublishFn_t txPublishFnOpt,
                        void *txPublishFnCtxOpt)
 {
@@ -1916,7 +2156,7 @@ bool SSFMQTTCTxPublish(SSFCStrIn_t topicStr, const uint8_t *payload, size_t payl
 
     SSF_REQUIRE(_mqttc.magic == SSF_MQTTC_INIT_MAGIC);
     SSF_REQUIRE(topicStr != NULL);
-    SSF_REQUIRE((payload != NULL) || (payloadLen == 0));
+    SSF_REQUIRE((payloadOpt != NULL) || (payloadLen == 0));
     SSF_REQUIRE((qos == SSF_MQTTC_QOS_0) || (qos == SSF_MQTTC_QOS_1));
     SSF_REQUIRE((txPublishFnOpt != NULL) || (txPublishFnCtxOpt == NULL));
 
@@ -1924,12 +2164,17 @@ bool SSFMQTTCTxPublish(SSFCStrIn_t topicStr, const uint8_t *payload, size_t payl
     if (SSFMQTTPktIsValidTopic(topicStr, SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE) == false) return false;
     (void)SSFStrLen(topicStr, SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE, &topicLen);   /* Valid above */
     pktLen = SSFMQTTPktPublishLen(topicLen, payloadLen, qos);
-    if ((pktLen == 0) || (pktLen > _mqttc.txBlockSize)) return false;   /* Too large for a block */
+    /* Is the packet too large for a tx block? */
+    if ((pktLen == 0) || (pktLen > _mqttc.txBlockSize))
+    {
+        /* Yes, refuse it */
+        return false;
+    }
     if ((b = _SSFMQTTCTxBlockAlloc(SSF_MQTT_PKT_PUBLISH)) == NULL) return false;
 
     b->packetId = (qos == SSF_MQTTC_QOS_1) ? _SSFMQTTCNextPacketId() : 0;
     SSFMQTTPktEncodePublish(SSF_MQTTC_TX_DATA(b), _mqttc.txBlockSize, &b->len, topicStr,
-                            SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE, payload, payloadLen, qos, retain,
+                            SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE, payloadOpt, payloadLen, qos, retain,
                             b->packetId);
 
     b->qos = qos;
@@ -1958,11 +2203,13 @@ bool SSFMQTTCGetSubResult(uint32_t index, uint8_t *resultOut)
     uint16_t bit;
 
     SSF_REQUIRE(_mqttc.magic == SSF_MQTTC_INIT_MAGIC);
+    SSF_REQUIRE(index < SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS);
     SSF_REQUIRE(resultOut != NULL);
 
     if (_mqttc.state != SSF_MQTTC_STATE_CONNECTED) return false;
     SSF_REQUIRE(index < _mqttc.opts.subCount);
     bit = (uint16_t)(1u << index);
+    /* Was the filter refused, downgraded or granted as requested? */
     if ((_mqttc.subRefused & bit) != 0) *resultOut = SSF_MQTTC_SUB_REFUSED;
     else if ((_mqttc.subDowngraded & bit) != 0) *resultOut = (uint8_t)SSF_MQTTC_QOS_0;
     else *resultOut = (uint8_t)_mqttc.opts.subsOpt[index].qos;

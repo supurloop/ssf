@@ -209,16 +209,21 @@ static void _SSFAWSProvSimUTRun(SSFAWSProvReason_t reason)
     SSF_ASSERT(_utDev.reason == reason);
     SSF_ASSERT(SSFAWSProvSimStats()->protocolErrorCount == 0u);
     SSF_ASSERT(SSFAWSProvSimStats()->simLimitCount == 0u);
-#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
-    /* Every answer the device took was acknowledged before it disconnected. With thread    */
-    /* support 0 the last one is not: ssfawsprov stops ssfmqttc inside the rx callback, the */
-    /* stop runs at once and queues DISCONNECT, and nothing may follow it (3.14.4), so that */
-    /* PUBACK is dropped. Harmless with a clean session; see AWSPROV-V00 Result.             */
-    SSF_ASSERT(SSFAWSProvSimStats()->unackedCount == 0u);
-#else
-    /* The final answer, plus its duplicate when the fault had already queued one */
-    SSF_ASSERT(SSFAWSProvSimStats()->unackedCount <= 2u);
+    /* Every answer the device took was acknowledged before it disconnected, with both     */
+    /* thread settings (AWSPROV-G15: a Stop() from the rx callback waits for the PUBACK).   */
+    /* With thread support 0 a duplicate that arrives behind the final answer is never     */
+    /* offered (the client is STOPPING), so it is not taken and no PUBACK is owed for it.   */
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 0
+    if (memchr(SSFAWSProvSimConfig()->regFaults, SSF_AWSPROV_SIM_F_DUPLICATE,
+               sizeof(SSFAWSProvSimConfig()->regFaults)) != NULL)
+    {
+        SSF_ASSERT(SSFAWSProvSimStats()->unackedCount <= 1u);
+    }
+    else
 #endif
+    {
+        SSF_ASSERT(SSFAWSProvSimStats()->unackedCount == 0u);
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1006,7 +1011,7 @@ static void _SSFAWSProvSimUTServer(void)
 
     /* ---- A blocked write takes nothing; the next one goes through ---- */
     SSFAWSProvSimConfig()->identity = SSF_AWSPROV_SIM_ID_CLAIM;
-    SSF_ASSERT(t->open(t, "sim.iot.local", 14u, 8883));
+    SSF_ASSERT(_SSFAWSProvSimUTRawConnect("raw-9") == 0u);
     SSFAWSProvSimConfig()->writeBlockCount = 2u;
     len = 99;
     SSF_ASSERT((t->send(t, (const uint8_t *)"\xC0\x00", 2u, &len) == SSF_NET_IO_WANT_WRITE) &&

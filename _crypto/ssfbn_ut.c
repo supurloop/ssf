@@ -3586,6 +3586,51 @@ void SSFBNUnitTest(void)
         SSFPRNGDeInitContext(&prng);
     }
 
+    /* ---- SSFBNGenPrimeHalf: the same primes as SSFBNGenPrime, at up to half the modulus width ---- */
+    {
+        static const uint16_t bitLens[] = { 16u, 33u, 64u, 127u, 192u, 256u };
+        SSFBN_DEFINE(p, SSF_BN_MAX_LIMBS);
+        SSFBN_DEFINE(pHalf, SSF_BN_MAX_LIMBS);
+        SSFPRNGContext_t prng;
+        SSFPRNGContext_t prngHalf;
+        uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+        uint16_t i;
+        uint16_t k;
+
+        for (i = 0; i < (uint16_t)(sizeof(bitLens) / sizeof(bitLens[0])); i++)
+        {
+            /* Is this size within the half width of this build? */
+            if (bitLens[i] > (SSF_BN_HALF_MOD_LIMBS * SSF_BN_LIMB_BITS)) continue;
+
+            /* The same seed must give the same prime and leave the generators in step */
+            for (k = 0; k < sizeof(seed); k++) seed[k] = (uint8_t)((0xC3u ^ k) + i);
+            SSFPRNGInitContext(&prng, seed, sizeof(seed));
+            SSFPRNGInitContext(&prngHalf, seed, sizeof(seed));
+            SSF_ASSERT(SSFBNGenPrime(&p, bitLens[i], 5u, &prng) == true);
+            SSF_ASSERT(SSFBNGenPrimeHalf(&pHalf, bitLens[i], 5u, &prngHalf) == true);
+            SSF_ASSERT((pHalf.len == p.len) && (SSFBNCmp(&pHalf, &p) == 0));
+            SSF_ASSERT(SSFBNBitLen(&pHalf) == (uint32_t)bitLens[i]);
+            SSFBNRandom(&p, 2u, &prng);
+            SSFBNRandom(&pHalf, 2u, &prngHalf);
+            SSF_ASSERT(SSFBNCmp(&pHalf, &p) == 0);
+            SSFPRNGDeInitContext(&prng);
+            SSFPRNGDeInitContext(&prngHalf);
+        }
+
+        /* The widest size it takes, and one bit more, which is a precondition violation */
+        for (k = 0; k < sizeof(seed); k++) seed[k] = (uint8_t)(0x3Cu ^ k);
+        SSFPRNGInitContext(&prng, seed, sizeof(seed));
+#if SSF_BN_HALF_MOD_LIMBS <= 16u
+        SSF_ASSERT(SSFBNGenPrimeHalf(&pHalf, (uint16_t)(SSF_BN_HALF_MOD_LIMBS * SSF_BN_LIMB_BITS),
+                                     5u, &prng) == true);
+        SSF_ASSERT(SSFBNIsProbablePrime(&pHalf, 5u, &prng) == true);
+#endif
+        SSF_ASSERT_TEST(SSFBNGenPrimeHalf(&pHalf, 15u, 5u, &prng));
+        SSF_ASSERT_TEST(SSFBNGenPrimeHalf(&pHalf,
+                        (uint16_t)((SSF_BN_HALF_MOD_LIMBS * SSF_BN_LIMB_BITS) + 1u), 5u, &prng));
+        SSFPRNGDeInitContext(&prng);
+    }
+
     /* ---- AUDIT BN-2: GenPrime yields exactly bitLen bits; bitLen range is a precondition ---- */
     {
         static const uint16_t bitLens[] = { 16u, 17u, 23u, 31u, 33u, 63u };

@@ -6,8 +6,8 @@ Scope      : SSFRSASignPKCS1 / SignPSS / VerifyPKCS1 / VerifyPSS at 4096 bits an
              i.e. after everything in rsa_bn_perf_audit.txt (R1-R5, R3(c), R9(a), R10 parts).
 Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde). T10 DONE
              (63d4ba7). T11 DONE (931d3ca); T8(c) measured with it and dropped. T7 DONE
-             (8bb40bf). T16, T18 DONE (results at the end of file). T19 to do. T20 added
-             (open). All other items OPEN.
+             (8bb40bf). T16, T18 DONE (a3920e4). T20 DONE (results at the end
+             of file). T19 to do. All other items OPEN.
              Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
 
@@ -314,7 +314,7 @@ T19. Wycheproof RSA signature vectors                                           
     Cost: several JSON files and generated headers, a longer RSA unit test, and any findings
     it turns up are separate fixes.
 
-T20. Key generation: Miller-Rabin at prime width                                 OPEN, estimate
+T20. Key generation: Miller-Rabin at prime width                        DONE (results below)
     Found in T16. After T16 the keygen peak (20,248 B at the 4096 cap) is SSFRSAKeyGen 4,832
     over SSFBNGenPrime -> _SSFBNMillerRabin 4,760 -> SSFBNModExpMont 9,248 -> ... 15,416 B,
     all of it sized for a full-width modulus although an RSA prime is half that. A
@@ -1085,3 +1085,65 @@ Measured, Cortex-M4 GCC -Os, call graph (bytes), against 8bb40bf
   Painted (4096 cap): keygen 26,112 -> 20,240; private-key validation 16,832 -> 8,392.
   Sign and verify: unchanged (12,424 / 4,400 painted; same signatures).
   Code: ssfrsa.o 7,006 -> 6,818 B (-188 B, M4). Speed: not affected (no arithmetic changed).
+
+T20 RESULTS (2026-11-30, on a3920e4)
+------------------------------------
+What was built
+  ssfbn.c
+    - _SSFBNMillerRabinCore(n, rounds, prng, base2, work, cap): the Miller-Rabin body over
+      the caller's zeroed work storage, cap limbs per value: seven residues, the Montgomery
+      context and the exponentiation's table, result and pick. It calls the exponentiation
+      core directly with that storage. No arithmetic changed.
+    - _SSFBNGenPrimeCore(..., work, cap): the prime search, handing the storage down.
+    - SSFBNGenPrime and SSFBNIsProbablePrime own full-width storage (public behaviour and
+      limits unchanged). New public SSFBNGenPrimeHalf owns prime-width storage and refuses a
+      bitLen above SSF_BN_HALF_MOD_LIMBS * 32. No flag selects a width at run time, so the
+      static call graph of each entry shows only its own storage.
+  ssfrsa.c
+    - Key generation calls SSFBNGenPrimeHalf.
+    - q^-1 mod p is taken with SSFBNModInvCT (safegcd), not SSFBNModInv (Fermat). Not in the
+      T20 estimate but needed for it: with Miller-Rabin at prime width, the Fermat inverse's
+      full-width exponentiation (12,200 B below SSFRSAKeyGen) would have been the new peak.
+      It is constant-time either way; SSFBNModInv now has no in-tree caller.
+  ssfrsa.h: SSF_RSA_KEYGEN_STACK_SCRUB_BYTES re-derived again (T18's model was for the
+    full-width chain): the larger of the prime-width Miller-Rabin chain,
+    L * (30 + 2 T) + 440 + 8 T (+ 8 at K = 8), and the q^-1 chain, 197 L / 4 + 312.
+    At K = 4: 8,504 / 6,520 / 4,536 at the 4096 / 3072 / 2048 caps (were 15,416 / 11,688 /
+    7,976). Equal to the call-graph depth at 23 of 24 points (L = 64 / 96 / 128, K = 1..8);
+    8 B over at the 3072 cap with K = 7. The sign model is untouched and still exact.
+
+Tests
+  - Red, then green: SSFBNGenPrimeHalf returns the same prime as SSFBNGenPrime from the same
+    generator state, and leaves the generator in the same state, at 16, 33, 64, 127, 192 and
+    256 bits; its bitLen limits are contract violations (red: no such function); the keygen
+    peak ceiling of 14,000 B (red at 20,248); the three keygen scrub constants.
+  - Existing tests as the oracle: the Miller-Rabin corpus (primes with s = 1 to 70, large-s
+    composites, Carmichael numbers, strong pseudoprimes, every odd n to 4001, through both
+    SSFBNIsProbablePrime and the base-2 entry), the wipe-hook counts, RSA key generation at
+    2048 / 3072 / 4096 with the OpenSSL cross-checks, SSFRSAPrivKeyIsValid on the result.
+  - Mutations, each caught: the exponentiation store overlapping R^2; two residues sharing
+    storage; the half entry passing the full width; the half path skipping the base-2
+    pretest.
+  - Unit tests: host ssfbn, ssfec, ssfecdsa, ssfrsa, ssfx509; ssfbn and ssfrsa on the host
+    build with the v6-M paths forced; ssfbn as target builds under qemu on Cortex-M4 and
+    Cortex-M0+.
+  - Constant-time control flow: 90 cases x 12 builds, 1,080 ok, 0 fail. New cases: Miller-
+    Rabin with the base-2 pretest on five different 256-bit and 512-bit primes.
+  - build-arm.sh: 0 warnings.
+  Not run: the full ./ssf, ./ssf-asan and qemu-arm suites.
+
+Measured, Cortex-M4 GCC -Os, against a3920e4
+  Keygen peak stack (call graph)   4096 cap: 20,248 -> 13,336 B   3072: 15,368 -> 10,200
+                                   2048: 10,496 -> 7,056
+  Painted, 2048-bit keygen in a 4096-cap build: 20,240 -> 13,328 B; everything from the
+    keygen frame down to the untouched stack is zero afterwards.
+  Same key generated from the same entropy. 2048-bit keygen: 579.0 M -> 563.4 M instructions
+    (-2.7%: the safegcd inverse, and one zero-fill of the storage per search instead of one
+    per exponentiation).
+  Frames: SSFBNGenPrimeHalf 6,944 B; SSFBNGenPrime 13,856 B and SSFBNIsProbablePrime 13,848 B
+    (their totals are as before: 15,416 / 15,336 B).
+  Code: ssfbn.o +332 B (M4), +420 B (M0+): the estimate was +100 to +200 B. A keygen image
+    is 384 B smaller on M4, because the Fermat inverse and the two exponentiation wrappers
+    it pulled in are no longer linked. An image that calls SSFBNGenPrime or
+    SSFBNIsProbablePrime but not RSA keygen pays the growth.
+  Sign, verify, private-key validation: unchanged.

@@ -307,6 +307,7 @@ bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *p
 /* Test entry: SSFBNGenPrime's test, a base-2 pretest then the random-base rounds. */
 bool _SSFBNIsProbablePrimeB2(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng);
 bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng);
+bool SSFBNGenPrimeHalf(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng);
 
 /* --------------------------------------------------------------------------------------------- */
 /* NIST curve prime constants                                                                    */

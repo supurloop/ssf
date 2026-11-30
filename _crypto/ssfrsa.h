@@ -121,12 +121,15 @@ typedef enum
     (((SSF_RSA_SIGN_STACK_SCRUB_EXP > SSF_RSA_SIGN_STACK_SCRUB_INV) ? \
       SSF_RSA_SIGN_STACK_SCRUB_EXP : SSF_RSA_SIGN_STACK_SCRUB_INV) + \
      (size_t)SSF_RSA_CONFIG_STACK_SCRUB_MARGIN)
-/* Key generation: the Miller-Rabin chain; the last three terms follow frame alignment */
+/* Key generation: the deeper of the prime-width Miller-Rabin chain and the q^-1 mod p chain */
+#define SSF_RSA_KEYGEN_STACK_SCRUB_MR \
+    ((SSF_RSA_STACK_SCRUB_L * (30u + (2u * SSF_RSA_STACK_SCRUB_T))) + 440u + \
+     (8u * SSF_RSA_STACK_SCRUB_T) + ((SSF_RSA_STACK_SCRUB_T >= 256u) ? 8u : 0u))
+#define SSF_RSA_KEYGEN_STACK_SCRUB_INV \
+    (((SSF_RSA_STACK_SCRUB_L * 197u) / 4u) + 312u)
 #define SSF_RSA_KEYGEN_STACK_SCRUB_BYTES \
-    ((SSF_RSA_STACK_SCRUB_L * (52u + (4u * SSF_RSA_STACK_SCRUB_T))) + 424u + \
-     (8u * SSF_RSA_STACK_SCRUB_T) + ((SSF_RSA_STACK_SCRUB_T == 4u) ? 40u : 0u) + \
-     ((SSF_RSA_STACK_SCRUB_T >= 256u) ? 8u : 0u) + \
-     ((SSF_RSA_STACK_SCRUB_L >= 128u) ? 16u : 0u) + \
+    (((SSF_RSA_KEYGEN_STACK_SCRUB_MR > SSF_RSA_KEYGEN_STACK_SCRUB_INV) ? \
+      SSF_RSA_KEYGEN_STACK_SCRUB_MR : SSF_RSA_KEYGEN_STACK_SCRUB_INV) + \
      (size_t)SSF_RSA_CONFIG_STACK_SCRUB_MARGIN)
 
 /* --------------------------------------------------------------------------------------------- */

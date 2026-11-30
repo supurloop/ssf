@@ -321,6 +321,7 @@ The `ssfrsa` and `ssfbn` modules sanity-check against this macro at compile time
 | | [`bool SSFBNRandomBelow(a, bound, prng)`](#ssfbnrandombelow) | Uniform random in `[0, bound)` via rejection sampling |
 | | [`bool SSFBNIsProbablePrime(n, rounds, prng)`](#ssfbnisprobableprime) | Miller-Rabin primality test with `rounds` random witnesses |
 | | [`bool SSFBNGenPrime(p, bitLen, rounds, prng)`](#ssfbngenprime) | Generate a random `bitLen`-bit prime |
+| | [`bool SSFBNGenPrimeHalf(p, bitLen, rounds, prng)`](#ssfbngenprime) | Same, for at most `SSF_BN_HALF_MOD_LIMBS × 32` bits, on about half the stack |
 
 **[Utility](#utility)**
 
@@ -766,8 +767,10 @@ bool SSFBNModInvOdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
   whenever `m` is a curve order, a field prime, or a Diffie-Hellman group order. `m->len`
   must not exceed [`SSF_BN_MAX_MOD_LIMBS`](#ssf-bn-max-mod-limbs). Its one working value
   (`m − 2`, then the check product) is held at that width and wiped before it returns from
-  either outcome of the check, since `m` can be secret (RSA keygen's `q⁻¹ mod p`). The frame is 544 B at the
-  RSA-4096 cap.
+  either outcome of the check, since `m` can be secret. The frame is 544 B at the
+  RSA-4096 cap. No in-tree module calls it (RSA key generation takes `q⁻¹ mod p` with
+  [`SSFBNModInvCT`](#modinvct)), so with `--gc-sections` it is linked only when an application
+  calls it.
 - [`SSFBNModInvExt`](#modinv) works for any coprime `a` and `m`. For odd `m` it is
   [`SSFBNModInvCT`](#modinvct) (constant-time; `a` reduced or not). For even `m` it runs
   extended Euclid, which is **variable-time** — do not use it on secrets with an even
@@ -1157,6 +1160,7 @@ candidate.
 <a id="ssfbngenprime"></a>
 ```c
 bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng);
+bool SSFBNGenPrimeHalf(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng);
 ```
 Generate a random prime of exactly `bitLen` bits (any `bitLen` in range, not just multiples
 of 8). Bits `bitLen − 1` and `bitLen − 2` are forced high and any higher bits cleared (so the
@@ -1166,8 +1170,16 @@ make the candidate odd, the candidate is trial-divided by the 254 odd primes 3 t
 `rounds` Miller-Rabin rounds. Returns `false` if no prime is found within an internal
 attempt cap (50000). Each candidate is drawn straight into `p`'s limbs with
 [`SSFBNRandom()`](#ssfbnrandom) and shaped there, so no stack copy of a candidate exists
-(a 56 B frame at the RSA-4096 cap); on the failure return `p`
+on the failure return `p`
 is zeroized. `p` must hold `⌈bitLen / 32⌉` limbs (`SSF_REQUIRE`).
+
+The function owns the Miller-Rabin work storage (seven residues, a Montgomery context and
+the exponentiation's window table) and hands it to the search, so it is the large frame:
+about 13.9 KB at the RSA-4096 cap. `SSFBNGenPrimeHalf` is the same search with that storage
+sized for a prime of at most [`SSF_BN_HALF_MOD_LIMBS`](#ssf-bn-half-mod-limbs) limbs, an RSA
+prime, in about 6.9 KB; `bitLen` above `SSF_BN_HALF_MOD_LIMBS × 32` is refused
+(`SSF_REQUIRE`). From the same generator state the two return the same prime. RSA key
+generation uses `SSFBNGenPrimeHalf`.
 
 `bitLen` must be `≥ 16`, `≤ SSF_BN_CONFIG_MAX_BITS / 2` and `≤ SSF_BN_MAX_MOD_LIMBS × 32`
 (enforced by `SSF_REQUIRE`; the two upper bounds match unless `SSF_BN_MAX_MOD_LIMBS` is

@@ -1053,8 +1053,14 @@ static bool _SSFRSAKeyGenPrimes(uint16_t bits, SSFBN_t *p, SSFBN_t *q, SSFBN_t *
     if (!SSFPortGetEntropy(entropy, (uint16_t)sizeof(entropy))) goto cleanup;
     SSFPRNGInitContext(&prng, entropy, sizeof(entropy));
 
-    if (!SSFBNGenPrime(p, halfBits, SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS, &prng)) goto cleanup_prng;
-    if (!SSFBNGenPrime(q, halfBits, SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS, &prng)) goto cleanup_prng;
+    if (!SSFBNGenPrimeHalf(p, halfBits, SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS, &prng))
+    {
+        goto cleanup_prng;
+    }
+    if (!SSFBNGenPrimeHalf(q, halfBits, SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS, &prng))
+    {
+        goto cleanup_prng;
+    }
 
     /* Ensure p != q */
     if (SSFBNCmp(p, q) == 0) goto cleanup_prng;
@@ -1222,8 +1228,8 @@ static bool _SSFRSAKeyGenDerive(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t
     SSFBNMod(dp, d, &pm1);
     SSFBNMod(dq, d, &qm1);
 
-    /* qInv = q^(-1) mod p (p is prime, so Fermat works). */
-    if (!SSFBNModInv(qInv, q, p)) goto cleanup;
+    /* qInv = q^(-1) mod p, by the constant-time safegcd (p is odd; q < p is coprime to it). */
+    if (!SSFBNModInvCT(qInv, q, p)) goto cleanup;
 
     ok = true;
 

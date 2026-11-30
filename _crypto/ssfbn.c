@@ -4420,27 +4420,67 @@ static bool _SSFBNMRRoundPasses(SSFBN_t *x, const SSFBN_t *mOne, const SSFBN_t *
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Miller-Rabin: true if n passes every round. base2 first runs a base-2 round (no PRNG draw).   */
+/* Limbs of zeroed work storage Miller-Rabin needs for a candidate of at most cap limbs: seven */
+/* residues, a Montgomery context and the exponentiation's table, result and pick            */
+#define _SSF_BN_MR_WORK_LIMBS(cap) ((9u + (SSF_BN_MODEXP_TBL_N + 2u)) * (cap))
+
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFBNMillerRabin(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng,
-                              bool base2)
+/* Miller-Rabin over the caller's zeroed work storage: true if n passes every round.             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng,
+                                  bool base2, SSFBNLimb_t *work, uint16_t cap)
 {
-    SSFBN_DEFINE(nm1, SSF_BN_MAX_MOD_LIMBS);
-    SSFBN_DEFINE(d, SSF_BN_MAX_MOD_LIMBS);
-    SSFBN_DEFINE(a, SSF_BN_MAX_MOD_LIMBS);
-    SSFBN_DEFINE(x, SSF_BN_MAX_MOD_LIMBS);
-    SSFBN_DEFINE(nm3, SSF_BN_MAX_MOD_LIMBS);
-    SSFBN_DEFINE(mOne, SSF_BN_MAX_MOD_LIMBS);
-    SSFBN_DEFINE(mNm1, SSF_BN_MAX_MOD_LIMBS);
-    SSFBNMONT_DEFINE(mont, SSF_BN_MAX_MOD_LIMBS); /* candidate is a Montgomery modulus */
+    SSFBN_t nm1;
+    SSFBN_t d;
+    SSFBN_t a;
+    SSFBN_t x;
+    SSFBN_t nm3;
+    SSFBN_t mOne;
+    SSFBN_t mNm1;
+    SSFBNMont_t mont; /* candidate is a Montgomery modulus */
+    SSFBNLimb_t *store;
     uint32_t s = 0;
     uint16_t round;
     bool ok = false;
 
     SSF_REQUIRE(n != NULL);
     SSF_REQUIRE(n->limbs != NULL);
-    SSF_REQUIRE(n->len <= SSF_BN_MAX_MOD_LIMBS);
+    SSF_REQUIRE(work != NULL);
+    SSF_REQUIRE(cap <= SSF_BN_MAX_MOD_LIMBS);
+    SSF_REQUIRE(n->len <= cap);
     SSF_REQUIRE(prng != NULL);
+
+    /* Wire the working values over the caller's storage, cap limbs each */
+    nm1.limbs = &work[0];
+    d.limbs = &work[(size_t)cap];
+    a.limbs = &work[2u * (size_t)cap];
+    x.limbs = &work[3u * (size_t)cap];
+    nm3.limbs = &work[4u * (size_t)cap];
+    mOne.limbs = &work[5u * (size_t)cap];
+    mNm1.limbs = &work[6u * (size_t)cap];
+    mont.mod.limbs = &work[7u * (size_t)cap];
+    mont.rr.limbs = &work[8u * (size_t)cap];
+    store = &work[9u * (size_t)cap];
+    nm1.len = 0u;
+    d.len = 0u;
+    a.len = 0u;
+    x.len = 0u;
+    nm3.len = 0u;
+    mOne.len = 0u;
+    mNm1.len = 0u;
+    mont.mod.len = 0u;
+    mont.rr.len = 0u;
+    nm1.cap = cap;
+    d.cap = cap;
+    a.cap = cap;
+    x.cap = cap;
+    nm3.cap = cap;
+    mOne.cap = cap;
+    mNm1.cap = cap;
+    mont.mod.cap = cap;
+    mont.rr.cap = cap;
+    mont.mp = 0u;
+    mont.len = 0u;
 
     /* Small cases: the witness range [2, n-2] is empty for n <= 3, so handle 0..3 directly */
     if (SSFBNCmpUint32(n, 1u) <= 0) return false;
@@ -4530,7 +4570,7 @@ static bool _SSFBNMillerRabin(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_
         }
 
         /* x = a^d mod n, then into Montgomery form for the squarings. */
-        SSFBNModExpMont(&x, &a, &d, &mont);
+        _SSFBNModExpMontCore(&x, &a, &d, &mont, store, cap);
         SSFBNMontConvertIn(&x, &x, &mont);
 
         /* Did this witness prove n composite? (only the verdict is branched on) */
@@ -4572,7 +4612,12 @@ cleanup:
 /* --------------------------------------------------------------------------------------------- */
 bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng)
 {
-    return _SSFBNMillerRabin(n, rounds, prng, false);
+    SSFBNLimb_t work[_SSF_BN_MR_WORK_LIMBS(SSF_BN_MAX_MOD_LIMBS)] = {0u};
+
+    SSF_REQUIRE(n != NULL);
+    SSF_REQUIRE(prng != NULL);
+
+    return _SSFBNMillerRabinCore(n, rounds, prng, false, work, SSF_BN_MAX_MOD_LIMBS);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4580,13 +4625,19 @@ bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *p
 /* --------------------------------------------------------------------------------------------- */
 bool _SSFBNIsProbablePrimeB2(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng)
 {
-    return _SSFBNMillerRabin(n, rounds, prng, true);
+    SSFBNLimb_t work[_SSF_BN_MR_WORK_LIMBS(SSF_BN_MAX_MOD_LIMBS)] = {0u};
+
+    SSF_REQUIRE(n != NULL);
+    SSF_REQUIRE(prng != NULL);
+
+    return _SSFBNMillerRabinCore(n, rounds, prng, true, work, SSF_BN_MAX_MOD_LIMBS);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* If a random bitLen-bit prime is found within the cap then writes p, returns true, else false. */
+/* Prime search over the caller's zeroed Miller-Rabin work storage for candidates of cap limbs.  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng)
+static bool _SSFBNGenPrimeCore(SSFBN_t *p, uint16_t bitLen, uint16_t rounds,
+                               SSFPRNGContext_t *prng, SSFBNLimb_t *work, uint16_t cap)
 {
     uint16_t limbs;
     uint16_t topBit;
@@ -4597,8 +4648,9 @@ bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_
     SSF_REQUIRE(p->limbs != NULL);
     SSF_REQUIRE(bitLen >= 16u);
     SSF_REQUIRE(bitLen <= (SSF_BN_CONFIG_MAX_BITS / 2u));
-    SSF_REQUIRE(bitLen <= (SSF_BN_MAX_MOD_LIMBS * SSF_BN_LIMB_BITS));
+    SSF_REQUIRE(bitLen <= ((uint32_t)cap * SSF_BN_LIMB_BITS));
     SSF_REQUIRE(prng != NULL);
+    SSF_REQUIRE(work != NULL);
 
     limbs = (uint16_t)SSF_BN_BITS_TO_LIMBS(bitLen);
     SSF_REQUIRE(limbs <= p->cap);
@@ -4632,7 +4684,7 @@ bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_
         }
 
         /* Is the candidate a probable prime (base-2 pretest, then the random-base rounds)? */
-        if (_SSFBNMillerRabin(p, rounds, prng, true))
+        if (_SSFBNMillerRabinCore(p, rounds, prng, true, work, cap))
         {
             /* Yes, accept */
             return true;
@@ -4643,5 +4695,31 @@ bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_
     /* No prime found: wipe the last candidate */
     SSFBNZeroize(p);
     return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* If a random bitLen-bit prime is found within the cap then writes p, returns true, else false. */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng)
+{
+    SSFBNLimb_t work[_SSF_BN_MR_WORK_LIMBS(SSF_BN_MAX_MOD_LIMBS)] = {0u};
+
+    SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(prng != NULL);
+
+    return _SSFBNGenPrimeCore(p, bitLen, rounds, prng, work, SSF_BN_MAX_MOD_LIMBS);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* SSFBNGenPrime for a prime of at most SSF_BN_HALF_MOD_LIMBS limbs, on about half the stack.    */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFBNGenPrimeHalf(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng)
+{
+    SSFBNLimb_t work[_SSF_BN_MR_WORK_LIMBS(SSF_BN_HALF_MOD_LIMBS)] = {0u};
+
+    SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(prng != NULL);
+
+    return _SSFBNGenPrimeCore(p, bitLen, rounds, prng, work, SSF_BN_HALF_MOD_LIMBS);
 }
 

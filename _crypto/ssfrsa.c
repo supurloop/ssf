@@ -1108,10 +1108,38 @@ cleanup:
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
 /* --------------------------------------------------------------------------------------------- */
-/* KeyGen stage 1: seed PRNG, generate two distinct primes p > q, compute n = p * q.             */
+/* If p and q differ, orders them so p > q and returns true, else returns false.                 */
+/* Not inlined: SSFRSAKeyGen itself must not read a limb. With LTO the compare and swap would   */
+/* run in it, and the limbs they leave in its callee-saved registers are below its frame once   */
+/* the stack scrub's own prologue has pushed them, where the scrub does not reach.              */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFRSAKeyGenPrimes(uint16_t bits, SSFBN_t *p, SSFBN_t *q, SSFBN_t *n,
-                                uint16_t *nLimbsOut)
+SSF_NOINLINE
+static bool _SSFRSAKeyGenOrderPrimes(SSFBN_t *p, SSFBN_t *q)
+{
+    int8_t cmp;
+
+    SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(q != NULL);
+
+    cmp = SSFBNCmp(p, q);
+
+    /* Are the primes the same? */
+    if (cmp == 0) return false;
+
+    /* Is p < q? */
+    if (cmp < 0)
+    {
+        /* Yes, swap so p > q for CRT */
+        SSFBNCondSwap(p, q, 1u);
+    }
+    /* No */
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* KeyGen stage 1: seed PRNG, generate two distinct primes p > q.                                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFRSAKeyGenPrimes(uint16_t bits, SSFBN_t *p, SSFBN_t *q, uint16_t *nLimbsOut)
 {
     SSFPRNGContext_t prng;
     uint8_t entropy[SSF_PRNG_ENTROPY_SIZE];
@@ -1121,7 +1149,6 @@ static bool _SSFRSAKeyGenPrimes(uint16_t bits, SSFBN_t *p, SSFBN_t *q, SSFBN_t *
 
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(q != NULL);
-    SSF_REQUIRE(n != NULL);
     SSF_REQUIRE(nLimbsOut != NULL);
     SSF_REQUIRE(bits > 0u);
 
@@ -1141,19 +1168,8 @@ static bool _SSFRSAKeyGenPrimes(uint16_t bits, SSFBN_t *p, SSFBN_t *q, SSFBN_t *
         goto cleanup_prng;
     }
 
-    /* Ensure p != q */
-    if (SSFBNCmp(p, q) == 0) goto cleanup_prng;
-
-    /* Is p < q? */
-    if (SSFBNCmp(p, q) < 0)
-    {
-        /* Yes, swap so p > q for CRT */
-        SSFBNCondSwap(p, q, 1u);
-    }
-
-    /* n = p * q: two half-width primes give exactly nLimbs limbs */
-    SSFBNMul(n, p, q);
-    SSF_ENSURE(n->len == nLimbs);
+    /* Ensure p != q, and p > q for CRT */
+    if (!_SSFRSAKeyGenOrderPrimes(p, q)) goto cleanup_prng;
 
     ok = true;
 
@@ -1326,17 +1342,22 @@ cleanup:
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* KeyGen stage 3: encode (n, e) and (n, e, d, p, q, dp, dq, qInv) as PKCS#1 DER.                */
+/* KeyGen stage 3: n = p * q, then encode (n, e) and (n, e, d, p, q, dp, dq, qInv) as DER.       */
+/* Not inlined: n and the encoders' locals stay off the frame the prime search, the derive       */
+/* stage and q^-1 run below. n is public. The multiply does not wipe its scratch (sums and       */
+/* products of halves of p and q): the caller's stack scrub, which runs after this, clears it.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFRSAKeyGenEncode(const SSFBN_t *n, const SSFBN_t *d, const SSFBN_t *p,
+SSF_NOINLINE
+static bool _SSFRSAKeyGenEncode(uint16_t nLimbs, const SSFBN_t *d, const SSFBN_t *p,
                                 const SSFBN_t *q, const SSFBN_t *dp, const SSFBN_t *dq,
                                 const SSFBN_t *qInv, uint8_t *privKeyDer,
                                 size_t privKeyDerSize, size_t *privKeyDerLen, uint8_t *pubKeyDer,
                                 size_t pubKeyDerSize, size_t *pubKeyDerLen)
 {
+    SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS);
     SSFBN_DEFINE(e, SSF_RSA_E_LIMBS);
 
-    SSF_REQUIRE(n != NULL);
+    SSF_REQUIRE(nLimbs > 0u);
     SSF_REQUIRE(d != NULL);
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(q != NULL);
@@ -1348,10 +1369,14 @@ static bool _SSFRSAKeyGenEncode(const SSFBN_t *n, const SSFBN_t *d, const SSFBN_
     SSF_REQUIRE(pubKeyDer != NULL);
     SSF_REQUIRE(pubKeyDerLen != NULL);
 
+    /* n = p * q: two half-width primes give exactly nLimbs limbs */
+    SSFBNMul(&n, p, q);
+    SSF_ENSURE(n.len == nLimbs);
+
     SSFBNSetUint32(&e, 65537u, SSF_RSA_E_LIMBS);
 
-    if (!_SSFRSAPubKeyEncode(n, &e, pubKeyDer, pubKeyDerSize, pubKeyDerLen)) return false;
-    if (!_SSFRSAPrivKeyEncode(n, &e, d, p, q, dp, dq, qInv,
+    if (!_SSFRSAPubKeyEncode(&n, &e, pubKeyDer, pubKeyDerSize, pubKeyDerLen)) return false;
+    if (!_SSFRSAPrivKeyEncode(&n, &e, d, p, q, dp, dq, qInv,
                               privKeyDer, privKeyDerSize, privKeyDerLen)) return false;
     return true;
 }
@@ -1367,7 +1392,6 @@ bool SSFRSAKeyGen(uint16_t bits, uint8_t *privKeyDer, size_t privKeyDerSize, siz
 {
     SSFBN_DEFINE(p, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(q, SSF_RSA_MAX_HALF_LIMBS);
-    SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS);
     SSFBN_DEFINE(d, SSF_RSA_MAX_N_LIMBS);
     SSFBN_DEFINE(dp, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(dq, SSF_RSA_MAX_HALF_LIMBS);
@@ -1404,7 +1428,7 @@ bool SSFRSAKeyGen(uint16_t bits, uint8_t *privKeyDer, size_t privKeyDerSize, siz
     for (attempts = 0u; attempts < SSF_RSA_KEYGEN_FIPS_MAX_ATTEMPTS; attempts++)
     {
         /* Hard failure (no entropy, etc.) -- don't retry. */
-        if (!_SSFRSAKeyGenPrimes(bits, &p, &q, &n, &nLimbs)) goto cleanup;
+        if (!_SSFRSAKeyGenPrimes(bits, &p, &q, &nLimbs)) goto cleanup;
 
         /* Sec. B.3.3 step 5.4: |p - q| > 2^(halfBits - 100). */
         if (!SSFRSAFipsPrimeDistanceOK(&p, &q, halfBits)) continue;
@@ -1425,7 +1449,7 @@ bool SSFRSAKeyGen(uint16_t bits, uint8_t *privKeyDer, size_t privKeyDerSize, siz
     }
     if (!ok) goto cleanup;
 
-    if (!_SSFRSAKeyGenEncode(&n, &d, &p, &q, &dp, &dq, &qInv,
+    if (!_SSFRSAKeyGenEncode(nLimbs, &d, &p, &q, &dp, &dq, &qInv,
                              privKeyDer, privKeyDerSize, privKeyDerLen,
                              pubKeyDer, pubKeyDerSize, pubKeyDerLen))
     {

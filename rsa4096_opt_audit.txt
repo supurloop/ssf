@@ -12,7 +12,8 @@ Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde)
              T8, T9, T11(d) and T12. T21, T23, T24, T26, T27 DONE (results at the end of file);
              the rest of T22-T30 OPEN.
              Third pass (code at dc37fa6, key generation stack) added T31-T36: see THIRD PASS
-             near the end of file. T31 DONE (results at the end of file); T32-T36 OPEN.
+             near the end of file. T31, T35 DONE (results at the end of file); T32-T34, T36
+             OPEN.
              Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
 
@@ -53,7 +54,7 @@ SUMMARY
   T32  RAM    Keygen: Miller-Rabin with a 3-bit window     prime search -2,048 B      estimate
   T33  RAM    Keygen: e coprime check as mod 65537         removes a 5,256 B chain    estimate
   T34  RAM    Miller-Rabin: four fewer working values      prime search -1,024 B      estimate
-  T35  RAM    Keygen: n = p * q made in the encode stage   keygen peak -1,150 B       estimate
+  T35  RAM    Keygen: n = p * q made in the encode stage   keygen peak -1,088 B (-9%) DONE
   T36  RAM    Keygen derive: reuse outputs, merge lambda   derive frame -1,280 B      estimate
 
   Recommended order: T3-T6 (RAM, no speed or security cost), T1, T2 (if an M0+ port uses RSA),
@@ -1966,10 +1967,16 @@ T34. Miller-Rabin: four fewer working values                               OPEN,
     Cons: the candidate is the modulus storage, so the cleanup must not wipe it; runs on
       the secret primes (trace check, review).
 
-T35. Key generation: n = p * q made in the encode stage                    OPEN, estimate
+T35. Key generation: n = p * q made in the encode stage                    DONE (below)
     n is needed only to encode the two keys. Made in an out-of-line encode stage it is not
     on SSFRSAKeyGen's frame during the prime search or the inverse.
     Estimate: -512 B on every path. Cons: the SSF_ENSURE on n's length moves with it.
+    Prototype (2026-12-01, on 6184fea, scratch copy, compile only, call graph): encode stage
+      SSF_NOINLINE alone: SSFRSAKeyGen frame 3,096 -> 2,528, peak 11,600 -> 11,032. With n
+      made in it as well: frame 2,000, peak 10,504 (-1,096 B, -9%) at the 4096 cap; 6,224 ->
+      5,632 at 2048. That is below PSS sign (10,880). ssfrsa.o +68 B (M4) as prototyped.
+      Alone, T32 and T34 each give 800 B (the derive chain, 7,704, is then the peak) and
+      T33 gives nothing, so T35 is the largest single step from here.
 
 T36. Key generation derive stage: reuse the outputs, one buffer for lambda OPEN, estimate
     g, pm1Div and rem are dead before dp, dq and qInv are written: use the caller's three
@@ -2090,4 +2097,94 @@ T31 AUDIT (2026-12-01)
     re-reads the buffer the scrub just zeroed. Coverage, the retry paths and the
     entropy-failure return were checked with the scratch harnesses above, not in the
     repository's tests.
+
+T35 RESULTS (2026-12-01, on 6184fea)
+------------------------------------
+What was built (ssfrsa.c)
+  - _SSFRSAKeyGenEncode is SSF_NOINLINE, takes nLimbs in place of n, holds n as a local,
+    makes it (SSFBNMul, then the SSF_ENSURE on its length) and encodes both keys as before.
+  - _SSFRSAKeyGenPrimes returns p and q only. SSFRSAKeyGen has no n.
+  n is made once, for the pair that passed every check, where it was made for every
+  attempt. It is public and is not wiped. The multiply's scratch is in freed stack below
+  the encode frame until SSFRSAKeyGen's scrub, which the encode stage always runs before.
+  The scrub model is unchanged: the encode chain (frame 1,256 + SSFBNMul 2,244 = 3,500 at
+  the 4096 cap) is far below the model at every cap and K.
+
+Tests
+  - Red, then green (scratch, call graph, production configuration): the encode stage has
+    its own frame; keygen peak <= 10,600 / 8,150 / 5,700 at the three caps (red at 11,600 /
+    8,912 / 6,224); the encode chain is not deeper than the scrub model; the model equals
+    the depth at L = 64 / 96 / 128, K = 1 to 8 (24 points, as before).
+  - Added, passing before and after (ssfrsa_ut.c): the generated private key DER carries
+    the same n as the public key DER. No in-repository test goes red for a stack-only
+    change; the existing key-generation tests are the oracle for behaviour.
+  - Same keys: byte-identical DER against the dc37fa6 baseline from the same entropy, 12
+    seeds at 2048, 3 at 3072, 2 at 4096 (host).
+  - Painted stack, qemu Cortex-M4 -Os, 4096-cap build: peak 11,624 -> 10,536 B (24 B of
+    harness), 2048-bit keygen (3 seeds) and 4096-bit (1); every byte below SSFRSAKeyGen's
+    frame zero afterwards; no run of p, q, d or qInv limbs. With -flto: 10,496 B.
+  - Mutations, each caught: n = p * p; a different n in each DER; one bit of n flipped; the
+    encode stage inlinable again (stack check); the scrub before the encode stage; the
+    prime order inverted (the last two by the tests added from the audit, below).
+  - Unit tests: host ssfrsa; ssfrsa under ASan + UBSan. No new diagnostics (GCC and clang);
+    build-arm.sh 0 warnings. Full suites after the audit fixes: ./ssf 64 of 64; ./ssf-asan
+    64 of 64, no sanitizer reports.
+
+Measured (call graph, Cortex-M4 GCC -Os, production configuration, bytes)
+  Keygen peak, K = 4     4096 cap: 11,600 -> 10,512 (-9%)   3072: 8,912 -> 8,080
+                         2048: 6,224 -> 5,640
+  From before T31:       4096 cap: 13,336 -> 10,512 (-21%)  3072: 10,200 -> 8,080
+                         2048: 7,056 -> 5,640
+  Frames (4096 cap): SSFRSAKeyGen 3,096 -> 2,008; _SSFRSAKeyGenEncode 1,256 (new).
+  Key generation is now below PSS sign (10,880) and v1.5 sign (10,608) at the 4096 cap.
+  Margins other builds need over the model are unchanged (M4 -O2 80 B, M0+ -Os 72 B, M0+
+  -O2 184 B at K = 4).
+  Code: ssfrsa.o +108 B (M4, 6,832 -> 6,940), +108 B (M0+, 7,628 -> 7,736), the audit's
+  ordering helper included; with T31, 0 B (M4) and +16 B (M0+). Speed: one multiply per
+  call where there was one per attempt.
+
+T35 AUDIT (2026-12-01)
+  Mine, and an independent one given the diff. No correctness defect; every figure above
+  reproduced. Its experiments: identical DER before against after for 400 seeds at 2048, 40
+  at 3072 and 16 at 4096 on the host (more at the 2048 and 3072 caps) and on M4 and M0+
+  under qemu; 35 fault-injection schedules on five builds, now with encode failures at four
+  points, identical before and after; paint-and-scan on 12 builds for the limbs of p, q, d,
+  dp, dq, qInv, p - 1, q - 1, lambda and the Karatsuba values of p * q (the half sums, the
+  middle term and the partial products): on M4 -Os zero non-zero bytes below SSFRSAKeyGen
+  and zero hits at all 9 (cap, K) points; no Karatsuba residue on any build; the call graph
+  at 24 points (model == depth) and on M4 -O2 / -O3 and M0+ -Os / -O2 (no margin moved);
+  160 compile pairs with the same warnings. The moved SSF_ENSURE cannot fire (SSFBNMul's
+  length is the sum of two equal prime lengths). Nothing in the loop depends on n.
+  Found, and what was done:
+  - M0+ GCC -Os -flto only: after a successful keygen in which p and q were swapped, the top
+    limb of q was left 4 B below SSFRSAKeyGen's frame (6 of 11 seeds). LTO inlines
+    SSFBNCondSwap into SSFRSAKeyGen, a callee-saved register keeps the limb, and the scrub
+    helper's own prologue pushes that register above the array it zeroes. The mechanism is
+    older than this change (the old code left the same limb on a failure path); the old
+    success path was clean only because the inlined encoders reused the register. The
+    margin does not help. Fix: the p != q check and the swap are in an SSF_NOINLINE helper,
+    _SSFRSAKeyGenOrderPrimes, so SSFRSAKeyGen itself reads no limb. I could not reproduce
+    the residue in my own painted-stack harness on that build, before or after (it found
+    the limbs with the scrub removed, so it can see them): the auditor's harness is the
+    oracle, and its re-check of the fix had not returned when this was committed. OPEN
+    until it does.
+  - The scrub is now the only thing that clears the multiply's scratch: SSFBNMul does not
+    wipe sumA, sumB and mid, which with n give p and q. With the scrub removed the new code
+    leaves all three and the old code left none (later work overwrote them). Covered on
+    every build with the scrub in place (encode chain at most 3,728 B against a scrub of at
+    least 7,704 B). The unit test now checks the order: the stack scrub's hook fires after
+    the encode stage's DER wipe hook. A mutant that scrubs before the encode stage passed
+    before and fails now. ssfrsa.md and the stage comment say what the scrub is for.
+  - ssfrsa.md said disabling key generation "drops peak stack significantly"; keygen is now
+    just below sign at every cap for K <= 4 (10,512 against 10,608 / 10,880). Reworded.
+  - Found on the way: no test pinned p > q; with the swap condition inverted the suite
+    passed. Each 2048-bit keygen in the unit test now checks it (5 sites).
+  Noted, not changed:
+  - The added same-n test catches nothing the validity and verify tests did not already.
+  - Wiping Karatsuba's scratch inside ssfbn would remove the dependency above, at a cost on
+    every SSFBNMul; not done.
+  - Margins, older than this change: M4 -O2 needs 88 B at K = 5 to 7 (documented 80); M4
+    -O3 and LTO keygen are not listed; M0+ at margin 0 leaves one limb past the model (72 /
+    184 B), gone with 224. 224 covers every build and K measured, except the -Os -flto case
+    above, which is not a margin matter.
 

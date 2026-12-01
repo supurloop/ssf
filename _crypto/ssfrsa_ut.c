@@ -167,6 +167,26 @@ static const uint8_t *_SSFRSAUTLocatePMag(const uint8_t *priv, size_t privLen)
     return cur;
 }
 
+/* Returns true if p > q in an emitted 2048-bit PKCS#1 RSAPrivateKey (key generation's order). */
+static bool _SSFRSAUTPIsAboveQ(const uint8_t *priv, size_t privLen)
+{
+    const uint8_t *pMag;
+    const uint8_t *qInt;
+
+    SSF_REQUIRE(priv != NULL);
+
+    pMag = _SSFRSAUTLocatePMag(priv, privLen);
+    if (pMag == NULL) return false;
+
+    /* Both primes have their top bit set: each is 02 81 81 00 then a 128-byte magnitude */
+    qInt = &pMag[128];
+    if ((qInt[0] != 0x02u) || (qInt[1] != 0x81u) || (qInt[2] != 0x81u) || (qInt[3] != 0x00u))
+    {
+        return false;
+    }
+    return (memcmp(pMag, &qInt[4], 128u) > 0);
+}
+
 #if SSF_RSA_OSSL_VERIFY == 1
 /* --------------------------------------------------------------------------------------------- */
 /* OpenSSL cross-check helpers and driver (keygen DER, PKCS#1 v1.5 and PSS interop).             */
@@ -1218,6 +1238,9 @@ static void _SSFRSAUTPutMidIntTLV(uint8_t *der, uint32_t *pos, uint32_t mag, uin
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _scrubCalls;
 static uint32_t _scrubDirty;
+static uint32_t _hookSeq;       /* Counts scrub-hook and stack-scrub-hook calls together */
+static uint32_t _scrubSeq;      /* _hookSeq at the last scrub-hook call */
+static uint32_t _stackScrubSeq; /* _hookSeq at the last stack-scrub-hook call */
 static void _ScrubCheck(const void *buf, size_t bufSize)
 {
     const uint8_t *b = (const uint8_t *)buf;
@@ -1226,6 +1249,8 @@ static void _ScrubCheck(const void *buf, size_t bufSize)
     SSF_REQUIRE(buf != NULL);
 
     _scrubCalls++;
+    _hookSeq++;
+    _scrubSeq = _hookSeq;
     for (i = 0; i < bufSize; i++)
     {
         if (b[i] != 0u)
@@ -1257,6 +1282,8 @@ static void _StackScrubCheck(const void *buf, size_t bufSize)
         _stackScrubSizes++;
     }
     _stackScrubCalls++;
+    _hookSeq++;
+    _stackScrubSeq = _hookSeq;
     _stackScrubLen = bufSize;
     for (i = 0; i < bufSize; i++)
     {
@@ -1511,11 +1538,15 @@ void SSFRSAUnitTest(void)
 
         _scrubCalls = 0u;
         _scrubDirty = 0u;
+        _hookSeq = 0u;
+        _scrubSeq = 0u;
+        _stackScrubSeq = 0u;
         _SSFRSAScrubTestHook = _ScrubCheck;
         _StackScrubReset();
         _SSFRSAStackScrubTestHook = _StackScrubCheck;
         SSF_ASSERT(SSFRSAKeyGen(2048u, privDer, sizeof(privDer), &privLen, pubDer, sizeof(pubDer),
                                 &pubLen) == true);
+        SSF_ASSERT(_SSFRSAUTPIsAboveQ(privDer, privLen) == true);
         _SSFRSAScrubTestHook = NULL;
         _SSFRSAStackScrubTestHook = NULL;
         SSF_ASSERT(_scrubCalls == 1u);
@@ -1526,6 +1557,10 @@ void SSFRSAUnitTest(void)
         SSF_ASSERT(_stackScrubSizes == 1u);
         SSF_ASSERT(_stackScrubLen == SSF_RSA_KEYGEN_STACK_SCRUB_BYTES);
         SSF_ASSERT(_stackScrubDirty == 0u);
+        /* The stack scrub runs after the encode stage (whose DER scratch wipe fired the other */
+        /* hook): n = p * q is made there and its multiply leaves key-equivalent scratch below */
+        SSF_ASSERT(_scrubSeq == 1u);
+        SSF_ASSERT(_stackScrubSeq == 2u);
         SSF_ASSERT(SSFRSAPrivKeyIsValid(privDer, privLen) == true);
     }
 #endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN && SSF_RSA_CONFIG_ENABLE_2048 */
@@ -2131,6 +2166,7 @@ void SSFRSAUnitTest(void)
         SSF_ASSERT(SSFRSAKeyGen(2048u,
                                 privKeyDer, sizeof(privKeyDer), &privKeyDerLen,
                                 pubKeyDer,  sizeof(pubKeyDer),  &pubKeyDerLen) == true);
+        SSF_ASSERT(_SSFRSAUTPIsAboveQ(privKeyDer, privKeyDerLen) == true);
 
         /* SignPKCS1 / SignPSS reject when the output buffer cannot hold a keyBytes-sized sig. */
 #if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1
@@ -2193,6 +2229,7 @@ void SSFRSAUnitTest(void)
         SSFSHA256((const uint8_t *)"blind-me", 8, hash, sizeof(hash));
         SSF_ASSERT(SSFRSAKeyGen(2048u, privKeyDer, sizeof(privKeyDer), &privLen,
                                 pubKeyDer, sizeof(pubKeyDer), &pubLen) == true);
+        SSF_ASSERT(_SSFRSAUTPIsAboveQ(privKeyDer, privLen) == true);
 
         memset(&audit, 0, sizeof(audit));
         _SSFRSASignBlindTestHookCtx = &audit;
@@ -3411,6 +3448,7 @@ void SSFRSAUnitTest(void)
         SSF_ASSERT(SSFRSAKeyGen(2048,
                    privKeyDer, sizeof(privKeyDer), &privKeyDerLen,
                    pubKeyDer, sizeof(pubKeyDer), &pubKeyDerLen) == true);
+        SSF_ASSERT(_SSFRSAUTPIsAboveQ(privKeyDer, privKeyDerLen) == true);
         SSF_ASSERT(privKeyDerLen > 0u);
         SSF_ASSERT(pubKeyDerLen > 0u);
 
@@ -3441,6 +3479,11 @@ void SSFRSAUnitTest(void)
             /* The leading sign byte is 0x00; the next byte (start of magnitude) has bit 7 set. */
             SSF_ASSERT(pubKeyDer[8] == 0x00u);
             SSF_ASSERT((pubKeyDer[9] & 0x80u) != 0u);
+            /* The private key carries the same n: version (3 bytes) then INTEGER n, whose  */
+            /* 256-byte magnitude starts at offset 12                                      */
+            SSF_ASSERT(privKeyDer[7] == 0x02u);
+            SSF_ASSERT(privKeyDer[11] == 0x00u);
+            SSF_ASSERT(memcmp(&privKeyDer[12], &pubKeyDer[9], 256u) == 0);
         }
 
 #if SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1
@@ -3760,6 +3803,7 @@ void SSFRSAUnitTest(void)
         SSFSHA256((const uint8_t *)"slow path", 9, hash, sizeof(hash));
         SSF_ASSERT(SSFRSAKeyGen(2048u, privKeyDer, sizeof(privKeyDer), &privKeyDerLen,
                                 pubKeyDer, sizeof(pubKeyDer), &pubKeyDerLen) == true);
+        SSF_ASSERT(_SSFRSAUTPIsAboveQ(privKeyDer, privKeyDerLen) == true);
         _SSFBNSlowPathCalls = 0u;
         _SSFBNModShiftCalls = 0u;
         _SSFBNModInvCTBatches = 0u;

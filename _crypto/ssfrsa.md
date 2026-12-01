@@ -214,8 +214,10 @@ comparable security.
   zeroes its CRT intermediates (the buffers that hold `cp`, `cq`, `m1`, `m2` and `h` in
   turn, the blinds, the blinded exponent and the `h*q` product) before returning. A `noinline` stack-scrub helper at the end of
   each entry point then zeroes the freed frames the underlying `ssfbn` calls left below it:
-  their buffers are wiped by `ssfbn` itself, but register spills and saved registers (limbs
-  of `p`, `q` and the CRT intermediates) are not. The scrub is sized to the depth those
+  most of their buffers are wiped by `ssfbn` itself, but register spills and saved registers
+  (limbs of `p`, `q` and the CRT intermediates) are not, and nor is the scratch of the plain
+  multiply `SSFBNMul` (key generation's `n = p × q` leaves sums and products of halves of `p`
+  and `q` there, so it is made before the scrub runs). The scrub is sized to the depth those
   calls reach ([`SSF_RSA_SIGN_STACK_SCRUB_BYTES`](#ssf-rsa-stack-scrub-bytes) for signing,
   [`SSF_RSA_KEYGEN_STACK_SCRUB_BYTES`](#ssf-rsa-stack-scrub-bytes) for keygen), measured
   with Cortex-M4 GCC `-Os`, so it covers them without raising the peak stack.
@@ -225,7 +227,7 @@ comparable security.
   [`SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`](#configuration) to at least that there to cover it
   too, at the cost of as much more peak stack.
   The helpers these entry points call out of line (`_SSFRSAPrivateOpCRT`, key generation's
-  derive stage, the `SSFRSAFips*` checks, `SSFBNDivMod`, `SSFBNModInv`, `SSFBNModInvCT`,
+  derive and encode stages, the `SSFRSAFips*` checks, `SSFBNDivMod`, `SSFBNModInv`, `SSFBNModInvCT`,
   `SSFBNGenPrimeHalf`) are `noinline`, so
   link-time optimization (`-flto`) cannot merge their frames into the frame above them: an
   LTO build's peak stack stays within about 0.1 KB of the non-LTO peak instead of growing by
@@ -266,7 +268,7 @@ need — each compiles its entry points out of the build, reclaiming flash.
 | `SSF_RSA_CONFIG_ENABLE_2048` | `1` | Accept and generate 2048-bit keys. Requires `SSF_BN_CONFIG_MAX_BITS ≥ 4096` (2 × 2048). |
 | `SSF_RSA_CONFIG_ENABLE_3072` | `1` | Accept and generate 3072-bit keys. Requires `SSF_BN_CONFIG_MAX_BITS ≥ 6144`. |
 | `SSF_RSA_CONFIG_ENABLE_4096` | `1` | Accept and generate 4096-bit keys. Requires `SSF_BN_CONFIG_MAX_BITS ≥ 8192`. |
-| `SSF_RSA_CONFIG_ENABLE_KEYGEN` | `1` | Enable `SSFRSAKeyGen`. Disabling removes ~3 KB of code (Miller-Rabin, prime generation, CRT parameter setup) and drops peak stack significantly — sign/verify are much lighter than keygen. |
+| `SSF_RSA_CONFIG_ENABLE_KEYGEN` | `1` | Enable `SSFRSAKeyGen`. Disabling removes ~3 KB of code (Miller-Rabin, prime generation, CRT parameter setup) and the keygen stack: at the default window size its peak is just below signing's (10.5 KB against 10.6 KB at the RSA-4096 cap), so the peak of a build that signs does not drop; verify alone is far lighter. |
 | `SSF_RSA_CONFIG_ENABLE_PKCS1_V15` | `1` | Enable `SSFRSASignPKCS1` / `SSFRSAVerifyPKCS1`. |
 | `SSF_RSA_CONFIG_ENABLE_PSS` | `1` | Enable `SSFRSASignPSS` / `SSFRSAVerifyPSS`. |
 | `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN` | `0` | Bytes added to the end-of-call stack scrub of the sign and keygen entry points (see [Notes](#notes)). The scrub sizes are measured for Cortex-M4 GCC `-Os`; other compilers or flags can have deeper frames (signing: 88 B with `-flto`, 136–208 B on Cortex-M0+; key generation: up to 216 B on Cortex-M0+ `-O2`), so set at least that there to scrub them too. Each byte also adds a byte of peak stack. Can be set with `-D`. |

@@ -214,6 +214,10 @@ void _SSFRSAInvE65537Test(SSFBN_t *d, const SSFBN_t *lambda, SSFBN_t *t, uint16_
 
 /* Test-only: keygen's e coprime check for e = 65537; true if x is not a multiple of 65537. */
 bool _SSFRSAECoprime65537Test(const SSFBN_t *x);
+
+/* Test-only: keygen's derive stage (d, dp, dq from p, q); false if e is not coprime to both. */
+bool _SSFRSAKeyGenDeriveTest(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t *q, SSFBN_t *d,
+                             SSFBN_t *dp, SSFBN_t *dq);
 #endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN */
 #endif /* SSF_CONFIG_RSA_UNIT_TEST */
 

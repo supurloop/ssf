@@ -2870,6 +2870,14 @@ void SSFBNUnitTest(void)
         /* The candidate is the Montgomery modulus storage and must come back untouched */
         SSF_ASSERT((c.len == 8u) && (SSFBNCmpUint32(&c, 221u) == 0));
 
+        /* Prime 13 through the base-2 pretest with no random rounds: the pretest's temporary */
+        /* is never overwritten by an exponentiation, and is wiped with the other five        */
+        calls = _scrubCalls;
+        _SSFBNModCallCount = 0u;
+        SSFBNSetUint32(&c, 13u, 8u);
+        SSF_ASSERT(_SSFBNIsProbablePrimeB2(&c, 0u, &prng) == true);
+        SSF_ASSERT(_scrubCalls == ((calls + 6u) + (4u * _SSFBNModCallCount)));
+
         _SSFBNScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
         SSFPRNGDeInitContext(&prng);
@@ -3619,7 +3627,9 @@ void SSFBNUnitTest(void)
     }
 
     /* ---- T34: known primes from known seeds, and the generator left where it was left before ---- */
-    /* Pins every draw Miller-Rabin makes (witness range and count), not only its verdict.        */
+    /* Pins every draw Miller-Rabin makes (witness range and count), not only its verdict. The    */
+    /* values are for a 32-byte seed (256-bit generator key) with the draws stored little-endian. */
+#if (SSF_PRNG_ENTROPY_SIZE == 32u) && (SSF_CONFIG_LITTLE_ENDIAN == 1u)
     {
         static const uint16_t katBits[] = { 33u, 64u, 127u, 256u };
         static const SSFBNLimb_t katPrime[4][8] =
@@ -3661,6 +3671,7 @@ void SSFBNUnitTest(void)
             SSFPRNGDeInitContext(&prng);
         }
     }
+#endif /* 32-byte seed, little-endian */
 
     /* ---- SSFBNGenPrimeHalf: the same primes as SSFBNGenPrime, at up to half the modulus width ---- */
     {

@@ -1295,8 +1295,7 @@ void _SSFRSAInvE65537Test(SSFBN_t *d, const SSFBN_t *lambda, SSFBN_t *t, uint16_
 /* --------------------------------------------------------------------------------------------- */
 /* KeyGen stage 2: given p, q, derive d (private exponent) and dp, dq (CRT exponents).           */
 /* Not inlined: its locals are dead during the prime search and q^-1, so they stay off the      */
-/* frame those run below. For K < 4 this stage and the e coprime check below it are the peak.    */
-/* The caller scrubs the stack this and the ssfbn calls below it used.                           */
+/* frame those run below. The caller scrubs the stack this and the ssfbn calls below it used.    */
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
 static bool _SSFRSAKeyGenDerive(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t *q, SSFBN_t *d,
@@ -1370,6 +1369,23 @@ cleanup:
     SSFBNZeroize(&rem);
     return ok;
 }
+
+#if SSF_CONFIG_RSA_UNIT_TEST == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Test-only entry to _SSFRSAKeyGenDerive.                                                       */
+/* --------------------------------------------------------------------------------------------- */
+bool _SSFRSAKeyGenDeriveTest(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t *q, SSFBN_t *d,
+                             SSFBN_t *dp, SSFBN_t *dq)
+{
+    SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(q != NULL);
+    SSF_REQUIRE(d != NULL);
+    SSF_REQUIRE(dp != NULL);
+    SSF_REQUIRE(dq != NULL);
+
+    return _SSFRSAKeyGenDerive(nLimbs, p, q, d, dp, dq);
+}
+#endif /* SSF_CONFIG_RSA_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
 /* KeyGen stage 3: n = p * q, then encode (n, e) and (n, e, d, p, q, dp, dq, qInv) as DER.       */

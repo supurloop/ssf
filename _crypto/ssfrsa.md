@@ -223,7 +223,9 @@ comparable security.
   with Cortex-M4 GCC `-Os`, so it covers them without raising the peak stack.
   Other compilers and flags can go deeper (signing, GCC: M4 `-O2` 16 B, M4 `-Os -flto` 88 B,
   Cortex-M0+ `-Os` 136 B, Cortex-M0+ `-O2` 208 B; key generation: M4 `-O2` 80 B, Cortex-M0+
-  `-Os` 96 B, Cortex-M0+ `-O2` 216 B); set
+  `-Os` 96 B, Cortex-M0+ `-O2` 216 B; key generation with `-flto` on Cortex-M0+: 208 B at
+  `-Os`, and 528 B at `-O2` with a window size of 1 to 3, where the inverse chain sets the
+  scrub and link-time optimization inlines more into it); set
   [`SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`](#configuration) to at least that there to cover it
   too, at the cost of as much more peak stack.
   The helpers these entry points call out of line (`_SSFRSAPrivateOpCRT`, key generation's
@@ -272,7 +274,7 @@ need — each compiles its entry points out of the build, reclaiming flash.
 | `SSF_RSA_CONFIG_ENABLE_KEYGEN` | `1` | Enable `SSFRSAKeyGen`. Disabling removes ~3 KB of code (Miller-Rabin, prime generation, CRT parameter setup) and the keygen stack: at the default window size its peak is below signing's (9.5 KB against 10.6 KB at the RSA-4096 cap), so the peak of a build that signs does not drop; verify alone is far lighter. |
 | `SSF_RSA_CONFIG_ENABLE_PKCS1_V15` | `1` | Enable `SSFRSASignPKCS1` / `SSFRSAVerifyPKCS1`. |
 | `SSF_RSA_CONFIG_ENABLE_PSS` | `1` | Enable `SSFRSASignPSS` / `SSFRSAVerifyPSS`. |
-| `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN` | `0` | Bytes added to the end-of-call stack scrub of the sign and keygen entry points (see [Notes](#notes)). The scrub sizes are measured for Cortex-M4 GCC `-Os`; other compilers or flags can have deeper frames (signing: 88 B with `-flto`, 136–208 B on Cortex-M0+; key generation: up to 216 B on Cortex-M0+ `-O2`), so set at least that there to scrub them too. Each byte also adds a byte of peak stack. Can be set with `-D`. |
+| `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN` | `0` | Bytes added to the end-of-call stack scrub of the sign and keygen entry points (see [Notes](#notes)). The scrub sizes are measured for Cortex-M4 GCC `-Os`; other compilers or flags can have deeper frames (signing: 88 B with `-flto`, 136–208 B on Cortex-M0+; key generation: up to 216 B on Cortex-M0+ `-O2`, and 528 B there with `-flto` at a window size of 1 to 3), so set at least that there to scrub them too. Each byte also adds a byte of peak stack. Can be set with `-D`. |
 | `SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS` | `5` | Number of Miller-Rabin witnesses per prime candidate in keygen. Five rounds gives a false-positive probability ≤ 2⁻¹⁰⁰ for random inputs and meets the FIPS 186-4 Table C.3 minimum for every supported size (the required count falls as the primes grow, so RSA-2048's 1024-bit primes are the most demanding). Higher values slow keygen proportionally with marginal security gain. |
 
 Disabling unused sizes shrinks the public-key validator's accept set and lets the test
@@ -455,8 +457,9 @@ bool SSFRSAFipsECoprimeOK(const SSFBN_t *e, const SSFBN_t *pMinus1, const SSFBN_
 ```
 
 The three post-condition checks from FIPS 186-4 §B.3 that
-[`SSFRSAKeyGen()`](#ssfrsakeygen) runs against each candidate `(p, q, d)` before accepting
-the key:
+[`SSFRSAKeyGen()`](#ssfrsakeygen) applies to each candidate `(p, q, d)` before accepting
+the key. It calls the first two; the third it applies without this function, since its `e` is
+the prime 65537: `e` is coprime to `p − 1` exactly when `p − 1` is not a multiple of it.
 
 - **`PrimeDistanceOK`** rejects `|p − q| ≤ 2^(halfBits − 100)` (B.3.3 step 5.4) — primes
   too close together let Fermat factorisation recover them in a single sqrt.

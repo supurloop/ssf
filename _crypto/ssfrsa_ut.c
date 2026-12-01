@@ -2360,8 +2360,62 @@ void SSFRSAUnitTest(void)
                 }
             }
         }
+        /* 5 + (2^32 - 5): the running sum plus a limb passes 2^32. It is 1 mod 65537; a sum */
+        /* that wraps at 32 bits makes it 0                                                   */
+        x.len = 2u;
+        x.limbs[0] = 5u;
+        x.limbs[1] = 0xFFFFFFFBu;
+        SSF_ASSERT(SSFRSAFipsECoprimeOK(&e, &x, &x) == true);
+        SSF_ASSERT(_SSFRSAECoprime65537Test(&x) == true);
         SSF_ASSERT_TEST(_SSFRSAECoprime65537Test(NULL));
     }
+
+#if SSF_RSA_CONFIG_ENABLE_2048 == 1
+    /* ---- T33: the derive stage refuses p or q with 65537 dividing p - 1 or q - 1 ---- */
+    /* It returns before any other work, so the values need not be prime.               */
+    {
+        SSFBN_DEFINE(bad, SSF_BN_MAX_LIMBS);
+        SSFBN_DEFINE(bad2, SSF_BN_MAX_LIMBS);
+        SSFBN_DEFINE(good, SSF_BN_MAX_LIMBS);
+        SSFBN_DEFINE(t, SSF_BN_MAX_LIMBS);
+        SSFBN_DEFINE(d, SSF_BN_MAX_LIMBS);
+        SSFBN_DEFINE(dp, SSF_BN_MAX_LIMBS);
+        SSFBN_DEFINE(dq, SSF_BN_MAX_LIMBS);
+        uint32_t rnd = 0x7F4A7C15u;
+        uint16_t k;
+
+        /* bad = 65537 * t + 1 and bad2 = 65537 * (t + 2) + 1, 32 limbs each, odd */
+        t.len = 32u;
+        for (k = 0u; k < 32u; k++)
+        {
+            rnd ^= rnd << 13; rnd ^= rnd >> 17; rnd ^= rnd << 5;
+            t.limbs[k] = rnd;
+        }
+        t.limbs[31] = (t.limbs[31] & 0x00003FFFu) | 0x00002000u;
+        t.limbs[0] &= ~(SSFBNLimb_t)1u;
+        SSFBNMulUint32(&bad, &t, 65537u);
+        bad.len = 32u;
+        (void)SSFBNAddUint32(&bad, &bad, 1u);
+        (void)SSFBNAddUint32(&t, &t, 2u);
+        SSFBNMulUint32(&bad2, &t, 65537u);
+        bad2.len = 32u;
+        (void)SSFBNAddUint32(&bad2, &bad2, 1u);
+        SSFBNCopy(&t, &bad);
+        (void)SSFBNSubUint32(&t, &t, 1u);
+        SSF_ASSERT(_SSFRSAECoprime65537Test(&t) == false);
+
+        /* good: odd, 32 limbs, good - 1 not a multiple of 65537 */
+        SSFBNCopy(&good, &bad);
+        (void)SSFBNAddUint32(&good, &good, 2u);
+        SSFBNCopy(&t, &good);
+        (void)SSFBNSubUint32(&t, &t, 1u);
+        SSF_ASSERT(_SSFRSAECoprime65537Test(&t) == true);
+
+        SSF_ASSERT(_SSFRSAKeyGenDeriveTest(64u, &bad, &good, &d, &dp, &dq) == false);
+        SSF_ASSERT(_SSFRSAKeyGenDeriveTest(64u, &good, &bad, &d, &dp, &dq) == false);
+        SSF_ASSERT(_SSFRSAKeyGenDeriveTest(64u, &bad, &bad2, &d, &dp, &dq) == false);
+    }
+#endif /* SSF_RSA_CONFIG_ENABLE_2048 */
 #endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN */
 
     /* ---- gcd(e, p-1) == 1 && gcd(e, q-1) == 1 (d = e^(-1) mod lambda(n) exists) ---- */

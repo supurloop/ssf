@@ -2264,9 +2264,7 @@ Tests
   - Unit tests: host ssfbn and ssfrsa; both built with K = 3 and K = 1; both under ASan +
     UBSan. Diagnostics the same as at c885fcc (GCC and clang); build-arm.sh 0 warnings.
     Full suites: ./ssf 64 of 64; ./ssf-asan 64 of 64, no sanitizer reports.
-  Independent audit: started, not back when this was committed. OPEN until it reports
-  (constant time as compiled for the changed Miller-Rabin core is among what it was asked
-  to check; I ran no trace check of my own on this change).
+  Independent audit: not back when 95ab9fa was committed; it is below.
 
 Measured (call graph, Cortex-M4 GCC -Os, production configuration, bytes)
   Keygen peak, K = 4     4096 cap: 10,512 -> 9,464 (-10%)   3072: 8,080 -> 7,288
@@ -2289,4 +2287,77 @@ Measured (call graph, Cortex-M4 GCC -Os, production configuration, bytes)
   Code: ssfbn.o -44 B (M4, 18,996 -> 18,952), -80 B (M0+); ssfrsa.o +24 B (M4, 6,940 ->
   6,964), +28 B (M0+). Speed: not measured; one pass less per Miller-Rabin candidate and a
   limb sum where a full-width gcd ran.
+
+T33 + T34 AUDIT (2026-12-01, on 95ab9fa; fixes in the commit after it)
+  Mine, and an independent one given the diff. The change is equivalent to the old code
+  everywhere it was tested and adds no secret-dependent control flow. Its experiments:
+  - Old and new Miller-Rabin cores linked in one binary, compared on verdict, PRNG state,
+    every exponentiation's base, exponent and context, every round's x, Mont(1), Mont(n - 1)
+    and s, the candidate and guards untouched, and the work storage zero on return: 0
+    mismatches in 11 builds (K = 1, 2, 3, 4, 5, 8; the three caps; unit-test and production
+    configuration; GCC and clang), each over every n from 0 to 20,000 at 1 to 3 limbs
+    (2.5 M runs), about 2,270 adversarial values (primes, Carmichael numbers, strong
+    pseudoprimes to base 2, semiprimes, 2^k +/- small, top limb 1, all ones, s up to 1,000;
+    n->cap below, at and above cap; rounds 0 / 1 / 5 / 64; base 2 on and off) and 2,200
+    GenPrime / GenPrimeHalf runs from 16 to 4,096 bits. Garbage-filled work storage gives
+    the same results. By reading: draw + 3 cannot carry and is exactly draw < n - 3; the
+    exponentiation consumes its base before it writes its result at every K; nothing
+    writes through the context's modulus.
+  - The e coprime check: _SSFRSAMod65537 right for all 2^32 inputs; 5,397 values of 1 to 128
+    limbs against Python and the gcd check; constructed 1,024-bit primes with 65537 | p - 1
+    refused by the derive stage exactly as before.
+  - Keys identical before and after: 400 seeds at 2048, 30 at 3072, 12 at 4096 on the host,
+    more at the other caps and at K = 1, 32 on M4 and M0+ under qemu; 135 fault-injection
+    schedules through the retry loop.
+  - Constant time as compiled: program-counter traces under qemu, GCC and clang, M0+ / M3 /
+    M4, -Os and -O2, six classes of six primes: 144 of 144 identical within a class, old
+    and new. The new check is two helper calls and two branches on a pair that is
+    discarded; it replaces a variable-time gcd.
+  - Call graph: model == depth at all 24 points; the peaks and frames above.
+  Found, and what was done:
+  - Off the reference build the keygen scrub is closer to the real depth at K = 1 to 3.
+    The old derive term set the scrub there and sat 1,088 B above the q^-1 chain (4096
+    cap), which hid that chain's growth on other builds. The scrub is now exactly the q^-1
+    term. Depth above the model, 4096 cap, K = 1 to 3, old -> new: M4 -O2 0 -> 40; M4 -O3
+    16 -> 72; M0+ -Os 40 -> 72; M0+ -O2 80 -> 112; M0+ -Os -flto about 56 -> 208; M0+ -O2
+    -flto about 140 -> 528. With margin 0 the M0+ builds now leave one limb of p (the
+    modulus of q^-1 mod p) past the scrub at K = 1 and 3, where they left only non-secret
+    residue; M4 leaves nothing, old or new. The documented margins (80 / 96 / 216 B, "set
+    224") still cover the three documented builds and M0+ -Os -flto. M0+ -O2 -flto at
+    K = 1 to 3 needs 528 B and was clean at 224 before. The reference build is unaffected.
+    Done: ssfrsa.md and ssfrsa_opt.h give the 208 and 528 B figures. The LTO figures are
+    the auditor's (LTO call graph for the new code, painted-stack estimates for the old).
+    The model itself is not padded.
+  - The known-answer primes test failed where the generator's seed is 16 bytes (RSA-4096 and
+    P-384 both off) and, by reading, on a big-endian target: the constants are for a
+    32-byte seed with draws stored little-endian. It is now compiled only then. Confirmed:
+    2048-only build with P-384 off, ssfbn and ssfrsa unit tests pass.
+  - Mutations no test caught: the derive stage testing only p - 1, taking q's sum from
+    p - 1, with the check removed, or with "and" for "or"; the limb sum without its
+    per-limb reduction (a 32-bit wrap); the pretest's temporary not wiped when there are
+    no random rounds. Tests added: the derive stage, through a new test-only entry,
+    refuses a bad p, a bad q and both (values of 65537 t + 1; it returns before any other
+    work, so they need not be prime); the value 5 + (2^32 - 5) * 2^32, which is 1 mod 65537
+    and 0 with a wrapping sum; the wipe count with zero rounds. All six fail now.
+  - Stale text: a comment in the derive stage and ssfrsa.md's account of which FIPS
+    helpers key generation calls.
+  Noted, not changed:
+  - eModP and eModQ (17 bits each of p - 1 and q - 1) are not wiped; they live in registers
+    and in callee pushes, which the scrub covers on the reference build.
+  - 4096 cap, K = 7: the scrub helper pushes two registers, so its frame is 8 B more than
+    its buffer and the peak is 39,048 against entry + model 39,040. New with this change.
+  - The Miller-Rabin term is 8 B above its chain at K = 1 (invisible: q^-1 is the larger).
+  - Older than this change: SSFBNGcd(p - 1, q - 1) and SSFBNDivMod in the derive stage are
+    variable time on secrets; standalone SSFBNIsProbablePrime / SSFBNGenPrime leave single
+    spilled limbs in dead frames (same set old and new on 540 pairs); with OpenSSL linked
+    the ssfbn unit test fails at 2048-only and 3072-max (a 4096-bit cross-check trips a
+    width requirement); _SSFBNIsProbablePrimeB2 is compiled into production builds.
+  - Not done by the audit: load / store address traces (a MemorySanitizer taint run stood
+    in, weakened by the value barrier); a big-endian run.
+  After the fixes: ./ssf 64 of 64; ./ssf-asan 64 of 64, no sanitizer reports. Production
+  code is the same as at 95ab9fa: ssfbn.o's text is byte-identical; ssfrsa.o's is the same
+  size and differs only in the source line numbers its assertions carry.
+  The 16 GB temporary volume filled during the audit: its qemu harness crashed and wrote
+  about 9.5 GB of core files. It cleaned those up and re-ran what was affected. The
+  earlier audits' scratch trees were deleted by me to make room, with the user's go-ahead.
 

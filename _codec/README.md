@@ -22,6 +22,7 @@ Encoding and decoding interfaces.
 | ssftlv | TLV encoder/decoder | ssftlv.c, ssftlv.h | [ssftlv.md](ssftlv.md) |
 | ssfubjson | UBJSON (Universal Binary JSON) parser/generator | ssfubjson.c, ssfubjson.h | [ssfubjson.md](ssfubjson.md) |
 | ssfutf8 | Strict UTF-8 (RFC 3629) validator, decoder and encoder | ssfutf8.c, ssfutf8.h | [ssfutf8.md](ssfutf8.md) |
+| ssfuri | Strict RFC 3986 URI parser, http(s) splitter, reference resolver and percent codec | ssfuri.c, ssfuri.h | [ssfuri.md](ssfuri.md) |
 | ssfx509 | X.509 v3 certificate parser (zero-copy), generator, PKCS#10 CSR generator, and RFC 5280 chain verifier | ssfx509.c, ssfx509.h | [ssfx509.md](ssfx509.md) |
 
 ## See Also

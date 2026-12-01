@@ -2,9 +2,10 @@
 
 Two libFuzzer harnesses compare SSF cryptographic primitives against
 OpenSSL's reference implementations on randomly-mutated inputs, a third
-checks the UTF-8 codec against itself (see `fuzz_utf8` below), and a fourth
+checks the UTF-8 codec against itself (see `fuzz_utf8` below), a fourth
 checks the AWS provisioning module's untrusted-input functions against the
-rules it documents (see `fuzz_awsprov` below). Any divergence
+rules it documents (see `fuzz_awsprov` below), and a fifth checks the RFC 3986
+URI module against itself and an independent reference (see `fuzz_uri` below). Any divergence
 (SSF accepts and OpenSSL rejects, or outputs differ on the same input) aborts
 immediately and writes the triggering input to disk for triage.
 
@@ -42,6 +43,23 @@ behavior either side hits on adversarial input also surfaces as an abort.
   "parameters":{"k":"v"}}` and valid JSON. Only contract-legal arguments are
   passed, so a failed SSF_REQUIRE is a finding too. Build with
   `-DFUZZ_AWSPROV_TRACE` to print each call's outcome when checking seeds.
+- `fuzz_uri` — self-consistency of the [`ssfuri`](../../_codec/ssfuri.md)
+  RFC 3986 module on arbitrary bytes, each in a heap block of exactly its
+  length. An accepted `SSFURIParse` recomposes (RFC 3986 5.3) to exactly the
+  input and is a URI exactly when it has a scheme; a refused one leaves the
+  record cleared. An accepted `SSFURIParseHTTP` gives a lower-case host of
+  unreserved characters, a port of 1..65535, a target starting with `/` with
+  no dot segments, and outputs `SSFHTTPHdrReqBegin` accepts; a refused one
+  clears every output. `SSFURIResolve` (the input as reference against a fixed
+  base, and as base for a fixed reference) yields absolute URIs that resolve to
+  themselves and hold no dot segments. `SSFURIRemoveDotSegments` matches a
+  reference written from RFC 3986 5.2.4 with separate buffers, never lengthens
+  and is idempotent. `SSFURIPctEncode` output is upper-case hex, decodes back
+  to the input and is a valid path; `SSFURIPctDecode` accepts exactly the
+  inputs whose every `%` starts a triplet and copies every other byte as it is.
+  The harness checks consistency, not the grammar itself: grammar rules (for
+  example one `::` in an IPv6 literal) are pinned by the unit tests' vectors.
+  Seeds in `seed_uri/` come from the unit-test RFC vectors.
 
 ## Running
 
@@ -53,6 +71,7 @@ Driver: `tools/fuzz/run.sh [<target>] [<seconds>]`
 ./tools/fuzz/run.sh ecdsa_verify 86400    # ECDSA-verify for 24 hr
 ./tools/fuzz/run.sh utf8 300              # UTF-8 codec for 5 min
 ./tools/fuzz/run.sh awsprov 1800          # AWS provisioning inputs for 30 min
+./tools/fuzz/run.sh uri 300               # URI module for 5 min
 ```
 
 Builds inside a `gcc:latest` Docker container (apt-installs clang +
@@ -97,11 +116,23 @@ or keeping it on failure, the rejected parser not sanitizing, the builder
 skipping its token check or keeping its output on failure) each abort on a seed
 that exercises it, and the unmodified code replays every seed clean.
 
+`fuzz_uri` (2026-12-01; x86-64 Linux, built directly with the host's clang 23,
+no container): 300 s, 7,676,746 inputs, 25,504 exec/s, 5,956 new units, 0
+aborts (peak RSS 586 MB). Its oracles were shown to fire first: seven
+deliberate breaks of ssfuri.c in a scratch copy (host not lowered, Resolve
+keeping dot segments, a fragment one byte short, lower-case encoder hex, '+'
+decoded as a space, remove_dot_segments not removing the last segment on
+"/..", port 0 accepted) each abort within 30 s, five of them on a seed; an
+IPv6 literal with two "::" is not a consistency violation and is left to the
+unit tests' vectors.
+
 ## Seed corpus
 
 `tools/fuzz/seed_aes_ctr/`, `tools/fuzz/seed_ecdsa_verify/`,
-`tools/fuzz/seed_utf8/` and `tools/fuzz/seed_awsprov/` hold seed inputs the
-fuzzer mutates from. The awsprov seeds (committed) were built from the
+`tools/fuzz/seed_utf8/`, `tools/fuzz/seed_awsprov/` and `tools/fuzz/seed_uri/`
+hold seed inputs the fuzzer mutates from. The uri seeds (committed) are RFC 3986,
+RFC 2732 and RFC 9110 examples from `_codec/ssfuri_ut.c`, plus a mixed
+percent-encoding input and one with an embedded NUL. The awsprov seeds (committed) were built from the
 `_net/ssfawsprov_ut_fix.h` fixtures: for each function its valid inputs and a
 few near misses (another key's certificate, a curve mismatch, an escaped or
 too-deep response, a token with a bare quote or a bad escape), each prefixed

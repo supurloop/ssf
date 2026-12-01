@@ -220,7 +220,8 @@ comparable security.
   [`SSF_RSA_KEYGEN_STACK_SCRUB_BYTES`](#ssf-rsa-stack-scrub-bytes) for keygen), measured
   with Cortex-M4 GCC `-Os`, so it covers them without raising the peak stack.
   Other compilers and flags can go deeper (signing, GCC: M4 `-O2` 8 B, M4 `-Os -flto` 88 B,
-  Cortex-M0+ `-Os` 136 B, Cortex-M0+ `-O2` 208 B); set
+  Cortex-M0+ `-Os` 136 B, Cortex-M0+ `-O2` 208 B; key generation: M4 `-O2` 72 B, Cortex-M0+
+  `-Os` 96 B, Cortex-M0+ `-O2` 216 B); set
   [`SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`](#configuration) to at least that there to cover it
   too, at the cost of as much more peak stack.
   The helpers these entry points call out of line (`_SSFRSAPrivateOpCRT`, the
@@ -233,10 +234,10 @@ comparable security.
   two: the CRT exponentiation chain (the half-width window table, `T` `SSFBN_t` headers and
   the frames around them) and the blinding-inverse chain (`SSFBNModInvCT`, no table), which
   is the deeper one up to `k = 4`. It equals the call-graph depth for `k = 1` to `8` at each
-  cap. Keygen takes the larger of the prime-width Miller-Rabin chain
+  cap (8 B over at the 3072 cap with `k = 8`). Keygen takes the larger of the prime-width Miller-Rabin chain
   ([`SSFBNGenPrimeHalf`](ssfbn.md#ssfbngenprime), with a half-width window table) and the
   `q⁻¹ mod p` chain (`SSFBNModInvCT`), which is the deeper one up to `k = 3`; it equals the
-  call-graph depth for `k = 1` to `8` at each cap (8 B over at the 3072 cap with `k = 7`). A
+  call-graph depth for `k = 1` to `8` at each cap. A
   model must be re-measured if a frame on its chain changes.
 - **Keys are not parsed lazily on every call.** Each sign / verify / key-validate entry
   point re-parses the DER blob on entry. (Signing checks the widths of `dp`, `dq` and `qInv`
@@ -264,7 +265,7 @@ need — each compiles its entry points out of the build, reclaiming flash.
 | `SSF_RSA_CONFIG_ENABLE_KEYGEN` | `1` | Enable `SSFRSAKeyGen`. Disabling removes ~3 KB of code (Miller-Rabin, prime generation, CRT parameter setup) and drops peak stack significantly — sign/verify are much lighter than keygen. |
 | `SSF_RSA_CONFIG_ENABLE_PKCS1_V15` | `1` | Enable `SSFRSASignPKCS1` / `SSFRSAVerifyPKCS1`. |
 | `SSF_RSA_CONFIG_ENABLE_PSS` | `1` | Enable `SSFRSASignPSS` / `SSFRSAVerifyPSS`. |
-| `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN` | `0` | Bytes added to the end-of-call stack scrub of the sign and keygen entry points (see [Notes](#notes)). The scrub sizes are measured for Cortex-M4 GCC `-Os`; other compilers or flags can have deeper frames (signing: 88 B with `-flto`, 136–208 B on Cortex-M0+), so set at least that there to scrub them too. Each byte also adds a byte of peak stack. Can be set with `-D`. |
+| `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN` | `0` | Bytes added to the end-of-call stack scrub of the sign and keygen entry points (see [Notes](#notes)). The scrub sizes are measured for Cortex-M4 GCC `-Os`; other compilers or flags can have deeper frames (signing: 88 B with `-flto`, 136–208 B on Cortex-M0+; key generation: up to 216 B on Cortex-M0+ `-O2`), so set at least that there to scrub them too. Each byte also adds a byte of peak stack. Can be set with `-D`. |
 | `SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS` | `5` | Number of Miller-Rabin witnesses per prime candidate in keygen. Five rounds gives a false-positive probability ≤ 2⁻¹⁰⁰ for random inputs and meets the FIPS 186-4 Table C.3 minimum for every supported size (the required count falls as the primes grow, so RSA-2048's 1024-bit primes are the most demanding). Higher values slow keygen proportionally with marginal security gain. |
 
 Disabling unused sizes shrinks the public-key validator's accept set and lets the test

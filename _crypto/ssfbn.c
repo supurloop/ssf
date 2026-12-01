@@ -3786,39 +3786,56 @@ void SSFBNMontConvertOut(SSFBN_t *a, const SSFBN_t *aR, const SSFBNMont_t *ctx)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* dst[j] = tbl[w * cap + j] for j < len: every one of the 2^K entries is read for every limb,  */
-/* in the same order whatever w is, and the mask is arithmetic (no compare to branch on).       */
+/* dst[j] = tbl[w * cap + j] for j < len (len >= 1): every one of the 2^K entries is read for    */
+/* every limb, in the same order whatever w is, and the masks are arithmetic (no compare to      */
+/* branch on). Two entries per pass over the limbs, each mask made once per pass.                */
 /* --------------------------------------------------------------------------------------------- */
+/* Not inlined: on its own (Thumb-2) the two table pointers, two masks and dst stay in registers */
+SSF_NOINLINE
 static void _SSFBNModExpSelect(SSFBNLimb_t *dst, const SSFBNLimb_t *tbl, uint16_t cap,
                                uint16_t len, uint32_t w)
 {
-    const SSFBNLimb_t *p;
-    SSFBNLimb_t acc;
+    const SSFBNLimb_t *p0;
+    const SSFBNLimb_t *p1;
+    SSFBNLimb_t *d;
+    SSFBNLimb_t *dEnd = &dst[len];
     SSFBNLimb_t m0;
     SSFBNLimb_t m1;
     uint32_t i;
-    uint16_t j;
 
     /* No argument checks by design: once per window, on _SSFBNModExpMontCore's own store. */
 
-    for (j = 0u; j < len; j++)
+    for (i = 0u; i < SSF_BN_MODEXP_TBL_N; i += 2u)
     {
-        p = &tbl[j];
-        acc = 0u;
-        /* Two entries per pass (2^K >= 2); (i ^ w) - 1 has its top bit set iff i == w */
-        for (i = 0u; i < SSF_BN_MODEXP_TBL_N; i += 2u)
+        p0 = &tbl[(size_t)i * cap];
+        p1 = &p0[cap];
+        /* (i ^ w) - 1 has its top bit set iff i == w; the masks are all ones or zero, and */
+        /* stay opaque to the optimizer                                                    */
+        m0 = 0u - (((i ^ w) - 1u) >> 31);
+        m1 = 0u - ((((i + 1u) ^ w) - 1u) >> 31);
+        SSF_CT_VALUE_BARRIER(m0);
+        SSF_CT_VALUE_BARRIER(m1);
+        d = dst;
+        /* Is this the first pair? */
+        if (i == 0u)
         {
-            /* The barrier sits before the shift: the mask stays opaque to the optimizer, and */
-            /* the shift still folds into the and (one instruction per term on Thumb-2)       */
-            m0 = (i ^ w) - 1u;
-            m1 = ((i + 1u) ^ w) - 1u;
-            SSF_CT_VALUE_BARRIER(m0);
-            SSF_CT_VALUE_BARRIER(m1);
-            acc |= (p[0] & (0u - (m0 >> 31))) | (p[cap] & (0u - (m1 >> 31)));
-            p += 2u * (uint32_t)cap;
-            _SSF_BN_COUNT_ADD(_SSFBNModExpSelectReads, 2u);
+            /* Yes, it overwrites dst */
+            do
+            {
+                *d = (*p0++ & m0) | (*p1++ & m1);
+                d++;
+            } while (d != dEnd);
         }
-        dst[j] = acc;
+        else
+        {
+            /* No, it is OR-ed in: at most one entry of all the passes is not masked to zero */
+            do
+            {
+                *d = (*d | (*p0++ & m0)) | (*p1++ & m1);
+                d++;
+            } while (d != dEnd);
+        }
+        _SSF_BN_COUNT_ADD(_SSFBNModExpSelectReads, 2u * (uint32_t)len);
     }
 }
 
@@ -3829,6 +3846,11 @@ static void _SSFBNModExpSelect(SSFBNLimb_t *dst, const SSFBNLimb_t *tbl, uint16_
 void _SSFBNModExpSelectTest(SSFBNLimb_t *dst, const SSFBNLimb_t *tbl, uint16_t cap, uint16_t len,
                             uint32_t w)
 {
+    SSF_REQUIRE(dst != NULL);
+    SSF_REQUIRE(tbl != NULL);
+    SSF_REQUIRE(len >= 1u);
+    SSF_REQUIRE(len <= cap);
+
     _SSFBNModExpSelect(dst, tbl, cap, len, w);
 }
 #endif /* SSF_CONFIG_BN_UNIT_TEST */
@@ -3914,7 +3936,7 @@ static void _SSFBNModExpMontCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
             w = (w << 1) | (uint32_t)SSFBNGetBit(e, bp);
         }
 
-        /* CT table lookup: one fused pass reads every entry; address/timing independent of w. */
+        /* CT table lookup: every limb of every entry is read; address/timing independent of w. */
         _SSFBNModExpSelect(picked.limbs, store, cap, ctx->len, w);
 
         /* result = result * picked (= aM^w). */

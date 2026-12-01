@@ -3980,6 +3980,64 @@ void SSFBNUnitTest(void)
 #undef _SSF_BN_UT_SEL_CAP
     }
 
+    /* ---- T26: the select at RSA widths, a stride wider than len, and extreme entries ---- */
+    {
+#define _SSF_BN_UT_SEL_CAP (70u)
+#define _SSF_BN_UT_SEL_N ((uint32_t)1u << SSF_BN_MODEXP_WIN_K)
+        static SSFBNLimb_t tbl[_SSF_BN_UT_SEL_N * _SSF_BN_UT_SEL_CAP];
+        static const uint16_t lens[] = { 1u, 4u, 13u, 31u, 32u, 33u, 64u, 67u, 70u };
+        SSFBNLimb_t dst[_SSF_BN_UT_SEL_CAP + 2u];
+        uint32_t seed = 0x7F4A7C15u;
+        uint32_t w;
+        uint32_t i;
+        uint32_t j;
+        uint16_t li;
+        uint8_t pat;
+
+        /* Patterns: 0 random entries; 1 the selected entry all ones, every other entry zero; */
+        /* 2 the selected entry zero, every other entry all ones (a stray OR shows at once)    */
+        for (pat = 0u; pat < 3u; pat++)
+        {
+            for (li = 0u; li < (uint16_t)(sizeof(lens) / sizeof(lens[0])); li++)
+            {
+                for (w = 0u; w < _SSF_BN_UT_SEL_N; w++)
+                {
+                    for (i = 0u; i < _SSF_BN_UT_SEL_N; i++)
+                    {
+                        for (j = 0u; j < _SSF_BN_UT_SEL_CAP; j++)
+                        {
+                            seed = (seed * 1664525u) + 1013904223u;
+                            if (pat == 0u) tbl[(i * _SSF_BN_UT_SEL_CAP) + j] = seed;
+                            else if (pat == 1u)
+                            {
+                                tbl[(i * _SSF_BN_UT_SEL_CAP) + j] = (i == w) ? 0xFFFFFFFFu : 0u;
+                            }
+                            else tbl[(i * _SSF_BN_UT_SEL_CAP) + j] = (i == w) ? 0u : 0xFFFFFFFFu;
+                        }
+                    }
+                    /* dst prefilled with garbage, with a guard limb on each side */
+                    for (j = 0u; j < (_SSF_BN_UT_SEL_CAP + 2u); j++) dst[j] = 0x5A5A5A5Au ^ j;
+                    _SSFBNModExpSelectReads = 0u;
+                    _SSFBNModExpSelectTest(&dst[1], tbl, (uint16_t)_SSF_BN_UT_SEL_CAP, lens[li],
+                                           w);
+                    SSF_ASSERT(dst[0] == 0x5A5A5A5Au);
+                    for (j = 0u; j < lens[li]; j++)
+                    {
+                        SSF_ASSERT(dst[j + 1u] == tbl[(w * _SSF_BN_UT_SEL_CAP) + j]);
+                    }
+                    for (j = (uint32_t)lens[li] + 1u; j < (_SSF_BN_UT_SEL_CAP + 2u); j++)
+                    {
+                        SSF_ASSERT(dst[j] == (0x5A5A5A5Au ^ j));
+                    }
+                    SSF_ASSERT(_SSFBNModExpSelectReads ==
+                               (_SSF_BN_UT_SEL_N * (uint32_t)lens[li]));
+                }
+            }
+        }
+#undef _SSF_BN_UT_SEL_N
+#undef _SSF_BN_UT_SEL_CAP
+    }
+
     /* ---- The row kernel body this target builds (0 C, 1 ARM UMAAL, 2 C with 16-bit halves) ---- */
     {
         /* Named per architecture, not by the library's selection macro, so a wrong selection */

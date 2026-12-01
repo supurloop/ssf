@@ -9,8 +9,8 @@ Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde)
              (8bb40bf). T16, T18 DONE (a3920e4). T20 DONE (results at the end
              of file). T19 DONE (results at the end of file). All other items OPEN.
              Second pass (code at a6dfdee) added T21-T30: see SECOND PASS, which also re-rates
-             T8, T9, T11(d) and T12. T21, T23, T24 DONE (results at the end of file); the rest
-             of T22-T30 OPEN.
+             T8, T9, T11(d) and T12. T21, T23, T24, T26 DONE (results at the end of file); the
+             rest of T22-T30 OPEN.
              Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
 
@@ -42,7 +42,7 @@ SUMMARY
   T23  speed  ModExpMontPub, e = 2^k + 1: no convert out   -0.08%      -2.9%         DONE
   T24  RAM    Verify owns the Montgomery context (+ T23)   none        stack -1,032 B DONE
   T25  RAM    Verify: EM bytes in bignum storage           none        stack -512 B  measured
-  T26  speed  Window select out of line, 2 entries a pass  -1.5%       none          measured
+  T26  speed  Window select out of line, 2 entries a pass  -1.6%       none          DONE
   T27  speed  Wipe, diagonal, finish, memset, byte import  -1.6%       -1.6%         measured
   T28  RAM    PSS: salt in place, M' hashed in pieces      -200 B PSS  -136 B PSS    estimate
   T29  RAM    SHA-512 block: 16-word schedule (adjacent)   PSS verify, small caps    estimate
@@ -1337,7 +1337,7 @@ T25. Verify: EM bytes kept in bignum storage                               OPEN,
       size is not a multiple of 32 bits (the 2049-bit test key) must be handled and tested.
       The lowest-value stack item of the three on verify: do T23 / T24 first.
 
-T26. Window select out of line, two table entries per pass                 OPEN, measured
+T26. Window select out of line, two table entries per pass                 DONE (below)
     _SSFBNModExpSelect is inlined into _SSFBNModExpMontCore and compiles to 15 instructions
     per two entries per limb (8 per entry-limb; the mask is recomputed for every limb and
     the registers are short). As its own function, entries outer, two per pass, limbs inner
@@ -1684,3 +1684,77 @@ T23 + T24 AUDIT (2026-11-30)
   a second struct over e's limbs is not caught; the verify functions do not apply the
   public-key rules themselves (a key with e = 1 verifies sig = EM), which is
   SSFRSAPubKeyIsValid's and the X.509 / CMS layers' job, as ssfrsa.md says.
+
+T26 RESULTS (2026-11-30, on 0062f85)
+------------------------------------
+What was built (ssfbn.c)
+  _SSFBNModExpSelect is SSF_NOINLINE and runs entries outer, two per pass, limbs inner in a
+  do-while with walking pointers; the two masks are made once per pass and go through the
+  value barrier. Unlike the T26 text, the first pass overwrites dst and the others OR into
+  it (no clearing pass): measured against the clear-first form it is 0.11% of an RSA-4096
+  sign faster for 10 B more. The loop needs len >= 1; _SSFBNModExpMontCore requires that
+  already, and the unit-test entry now checks it.
+
+Found on the way, fixed (ssfrsa.h)
+  With the select out of line, _SSFBNModExpMontCore's frame is 8 B larger at K = 5, 6, 7
+  (8 T + 80 where it was 8 T + 72; K = 8 was 8 T + 80 already; K = 2 is 40 B smaller). The
+  sign and keygen scrub models were therefore 8 B short at K = 5 to 7 at every cap. Not at
+  the default K = 4, where the frame did not change and the inverse chain is the deeper
+  one. The alignment term in SSF_RSA_SIGN_STACK_SCRUB_EXP and SSF_RSA_KEYGEN_STACK_SCRUB_MR
+  now applies from T >= 32 (was T >= 256). Both models equal the call-graph depth at L =
+  64 / 96 / 128 for K = 1 to 8, except sign at the 3072 cap with K = 8 (8 B over, as
+  before); keygen's old exception (3072, K = 7) is gone. The K = 4 constants are unchanged.
+
+Tests
+  - Red, then green: an instruction ceiling for an RSA sign on Cortex-M4 -Os (4096 <=
+    221.2 M, 2048 <= 37.3 M; red at 223.5 M / 37.8 M); the scrub models against the call
+    graph at all 48 points (red: 18 points 8 B short once the select was out of line).
+  - Added, passing before and after (ssfbn_ut.c): the select at lengths 1 to 70 with a
+    70-limb stride, every window value, guard limbs on both sides of dst, the read count,
+    and three table shapes (random; the selected entry all ones over zeros; the selected
+    entry zero under all ones). The existing select test and every exponentiation test are
+    the rest of the oracle.
+  - Mutations, each caught: a later pass assigning in place of OR-ing; both masks from one
+    index; the last pair skipped; the first pass OR-ing into what dst held; one limb too
+    many; half the read count; the second pointer at the wrong stride.
+  - Unit tests: host ssfbn, ssfrsa, ssfec, ssfecdsa; ssfbn and ssfrsa again built with
+    K = 1, 2, 3, 5, 6 and 8, and under ASan + UBSan at the default. No new diagnostics;
+    build-arm.sh 0 warnings.
+  - Constant-time control flow (scratch check, 12 builds: GCC and clang, M0+ / M3 / M4, -Os
+    and -O2; the exponent secret): 1,080 ok, 0 fail.
+  Not run: the full ./ssf, ./ssf-asan and qemu-arm suites.
+
+Measured: instructions, GCC -Os, unit tests off, against 0062f85; every output identical
+(RSA signatures, verify results, key validation, generated keys, ECDSA; M4 and M0+)
+  Operation              Cortex-M4                          Cortex-M0+
+  RSA-2048 sign           37,827,791 ->  36,961,739 -2.3%     206.2 M ->   205.2 M -0.5%
+  RSA-3072 sign          104,791,470 -> 102,826,666 -1.9%
+  RSA-4096 sign          223,520,369 -> 220,014,445 -1.6%   1,406.3 M -> 1,402.3 M -0.3%
+  RSA-2048 keygen        563,403,314 -> 559,327,774 -0.7%   2,834.7 M -> 2,830.1 M -0.2%
+  Verify, P-256 sign / verify: unchanged (they do not use the fixed-window core).
+  Code: ssfbn.o +34 B (M4), +64 B (M0+). Peak stack: unchanged (sign 10,600, keygen 13,328
+  painted); the select's own frame is 36 B and never on the deepest path.
+
+T26 AUDIT (2026-11-30)
+  Mine, and an independent one given the diff. No defect found. Its experiments: the select
+  on the host at K = 1 to 8, every window value, with guard limbs and a table compare,
+  under ASan + UBSan; exponentiations on M0+ / M3 / M4 (GCC and clang, -Os / -O2 / -O3,
+  K = 1 to 8) against a reference, 306 runs; and a per-instruction trace of the select under
+  qemu comparing the program-counter sequence and every load and store address across
+  window values: 0 divergences in 306 ARM runs (18 with GCC LTO) and 126 x86-64 runs, with a
+  negative control (skip a pass whose masks are zero) flagged on both. No compiler turned
+  the masked OR into a compare, hoisted a mask test, or skipped a pass; with both barriers
+  removed the code was still branch-free on the 18 builds it tried.
+  Fixed from it: two comments that no longer matched the code; the unit-test entry now
+  checks len >= 1 (a zero length would run the do-while off the end; unreachable from the
+  core, which requires at least one limb).
+  Also corrected, older than this change: the margin guidance. Key generation needs more
+  than signing on other builds (call graph, K = 4: M4 -O2 72 B, M0+ -Os 96 B, M0+ -O2
+  216 B), and ssfrsa_opt.h's "set 128" did not cover M0+ -O2. The comment and ssfrsa.md
+  now give both and say 224.
+  The trade-off, as stated before the work: dst is now written once per pass, zero until the
+  pass that holds entry w and that entry afterwards (the first pass writes it directly when
+  w is 0 or 1). Timing, control flow and the addresses read and written do not depend on w;
+  what a power or EM probe sees of those stores does, where before each limb was built in a
+  register and stored once. Not measured. On M0+ one mask is kept on the stack (Thumb-1 has
+  too few registers), inside the scrubbed region.

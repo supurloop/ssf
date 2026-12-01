@@ -157,7 +157,7 @@ other big-integer libraries.
   `_SSFBNMontFinish` (the final conditional subtract of every Montgomery multiply, square and
   conversion out) run once per multiply or square on the caller's checked arrays and carry no
   parameter asserts.
-  `_SSFBNModExpSelect` (the fused table select) runs once per exponent window on
+  `_SSFBNModExpSelect` (the constant-time table select) runs once per exponent window on
   `_SSFBNModExpMontCore`'s own table storage and carries no parameter asserts.
   `_SSFBNS30Divsteps`, `_SSFBNS30UpdateFG` and `_SSFBNS30UpdateDE` run once per 30-divstep
   batch of [`SSFBNModInvCT()`](#modinvct), on its own local arrays, and carry no parameter
@@ -1013,9 +1013,12 @@ void SSFBNModExpHalf(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN
    (converted in place), `table[i] = table[i-1] · table[1]` for `i = 2..15`. Besides the
    table, the only working values are the running result and the scan's `picked` entry.
 3. For each 4-bit window of `e` from MSB to LSB: square the running result four times,
-   decode the window value `w`, fetch `table[w]` with one fused pass that reads every
-   entry for every limb, keeping `table[w]`'s through an arithmetic mask (no comparison for
-   the compiler to turn into a branch), and multiply.
+   decode the window value `w`, fetch `table[w]` by reading every limb of every entry, two
+   entries per pass over the limbs, keeping `table[w]`'s through arithmetic masks made once
+   per pass (no comparison for the compiler to turn into a branch; the first pass overwrites
+   `picked`, the rest OR into it), and multiply. The fetch is a function of its own, not
+   inlined: there it has the registers for two table pointers, two masks and the
+   destination, which is worth 1.6% of an RSA-4096 sign on a Cortex-M4.
 4. Convert out of Montgomery form.
 
 The table-scan address pattern and per-window timing are independent of the secret
@@ -1217,7 +1220,7 @@ of the control input, so the branch direction does not leak via cache or timing.
 [`SSFCryptCTNonZero`](ssfcrypt.md#notes), so no build turns the selection into a branch (checked
 compiled, see [Constant time](README.md#constant-time)). `SSFBNCondCopy` is available for
 callers building their own constant-time point / scalar selection logic (ssfec uses it in
-point addition); [`SSFBNModExp`](#modexp)'s table select has its own fused loop. Both operands must have the same `len`.
+point addition); [`SSFBNModExp`](#modexp)'s table select has its own loop. Both operands must have the same `len`.
 
 <a id="ssfbnzeroize"></a>
 ```c

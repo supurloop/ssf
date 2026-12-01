@@ -114,7 +114,7 @@ typedef enum
 /* Signing: the deeper of the CRT exponentiation chain and the blinding inverse chain */
 #define SSF_RSA_SIGN_STACK_SCRUB_EXP \
     ((SSF_RSA_STACK_SCRUB_L * (36u + (2u * SSF_RSA_STACK_SCRUB_T))) + 488u + \
-     (8u * SSF_RSA_STACK_SCRUB_T) + ((SSF_RSA_STACK_SCRUB_T >= 256u) ? 8u : 0u))
+     (8u * SSF_RSA_STACK_SCRUB_T) + ((SSF_RSA_STACK_SCRUB_T >= 32u) ? 8u : 0u))
 #define SSF_RSA_SIGN_STACK_SCRUB_INV \
     (((SSF_RSA_STACK_SCRUB_L * 277u) / 4u) + 544u)
 #define SSF_RSA_SIGN_STACK_SCRUB_BYTES \
@@ -124,7 +124,7 @@ typedef enum
 /* Key generation: the deeper of the prime-width Miller-Rabin chain and the q^-1 mod p chain */
 #define SSF_RSA_KEYGEN_STACK_SCRUB_MR \
     ((SSF_RSA_STACK_SCRUB_L * (30u + (2u * SSF_RSA_STACK_SCRUB_T))) + 440u + \
-     (8u * SSF_RSA_STACK_SCRUB_T) + ((SSF_RSA_STACK_SCRUB_T >= 256u) ? 8u : 0u))
+     (8u * SSF_RSA_STACK_SCRUB_T) + ((SSF_RSA_STACK_SCRUB_T >= 32u) ? 8u : 0u))
 #define SSF_RSA_KEYGEN_STACK_SCRUB_INV \
     (((SSF_RSA_STACK_SCRUB_L * 197u) / 4u) + 312u)
 #define SSF_RSA_KEYGEN_STACK_SCRUB_BYTES \

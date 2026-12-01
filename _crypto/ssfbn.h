@@ -334,6 +334,9 @@ extern void (*_SSFBNScrubTestHook)(const void *buf, size_t bufSize);
 /* Test-only: SSFBNGenPrime's trial division; true if no odd prime 3..1613 divides p. */
 bool _SSFBNTrialDivPassTest(const SSFBN_t *p);
 
+/* Test-only: _SSFBNWipeLimbs, zeroes p[0 .. len). */
+void _SSFBNWipeLimbsTest(SSFBNLimb_t *p, size_t len);
+
 /* Test-only: dst[j] = tbl[w * cap + j] for j < len, the ModExp table select (all 2^K read). */
 void _SSFBNModExpSelectTest(SSFBNLimb_t *dst, const SSFBNLimb_t *tbl, uint16_t cap, uint16_t len,
                             uint32_t w);

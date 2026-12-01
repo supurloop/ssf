@@ -9,8 +9,8 @@ Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde)
              (8bb40bf). T16, T18 DONE (a3920e4). T20 DONE (results at the end
              of file). T19 DONE (results at the end of file). All other items OPEN.
              Second pass (code at a6dfdee) added T21-T30: see SECOND PASS, which also re-rates
-             T8, T9, T11(d) and T12. T21, T23, T24, T26 DONE (results at the end of file); the
-             rest of T22-T30 OPEN.
+             T8, T9, T11(d) and T12. T21, T23, T24, T26, T27 DONE (results at the end of file);
+             the rest of T22-T30 OPEN.
              Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
 
@@ -43,7 +43,7 @@ SUMMARY
   T24  RAM    Verify owns the Montgomery context (+ T23)   none        stack -1,032 B DONE
   T25  RAM    Verify: EM bytes in bignum storage           none        stack -512 B  measured
   T26  speed  Window select out of line, 2 entries a pass  -1.6%       none          DONE
-  T27  speed  Wipe, diagonal, finish, memset, byte import  -1.6%       -1.6%         measured
+  T27  speed  Wipe, diagonal, finish, memset, byte import  -2.0%       -1.8%         DONE
   T28  RAM    PSS: salt in place, M' hashed in pieces      -200 B PSS  -136 B PSS    estimate
   T29  RAM    SHA-512 block: 16-word schedule (adjacent)   PSS verify, small caps    estimate
   T30  -      Second pass: considered, not worth doing
@@ -1352,7 +1352,7 @@ T26. Window select out of line, two table entries per pass                 DONE 
       the window value either way; the difference is only what a power probe would see.
       This replaces T12.
 
-T27. Small fixed passes around the kernel                                  OPEN, measured
+T27. Small fixed passes around the kernel                                  DONE (below)
     Each alone, RSA-4096 sign / verify (RSA-2048 sign in brackets), M4:
     (a) _SSFBNWipeLimbs four limbs per pass: -0.59% / -0.35% (-0.86%). The inlined loop is
         5 instructions per limb today, run over 2n + 1 limbs after every squaring. +28 B.
@@ -1758,3 +1758,119 @@ T26 AUDIT (2026-11-30)
   what a power or EM probe sees of those stores does, where before each limb was built in a
   register and stored once. Not measured. On M0+ one mask is kept on the stack (Thumb-1 has
   too few registers), inside the scrubbed region.
+
+T27 RESULTS (2026-11-30, on d31cea3)
+------------------------------------
+What was built (ssfbn.c), all five parts
+  (a) _SSFBNWipeLimbs clears four limbs per pass through the volatile pointer, then the
+      remainder one at a time.
+  (b) _SSFBNSquareDoubleAddDiag does both limbs of a step with the row kernel's
+      _SSF_BN_MAC, where the T27 text had the first limb only: the low limb with a[i] as
+      both factors, the high limb with a zero multiplicand, which adds the carry word to the
+      shifted limb and leaves the carry out. See "Found on the way".
+  (c) _SSFBNMontFinish puts t back under the mask (rl[i] ^= (rl[i] ^ t[i]) & mask) where it
+      added m back with a carry chain. r is never t.
+  (d) SSFBNMontSquare clears t[0 .. n), t[2n - 1] and t[2n] (n + 2 limbs; the T27 text said
+      n + 3), and each triangle row assigns its carry to t[i + n] where it added it.
+  (e) SSFBNFromBytes takes whole limbs four bytes at a time from the end of data, then the
+      one to three bytes left as the top limb's low bytes, then zeroes the limbs above. No
+      memset; nothing is written when the data is too long, as before.
+
+Found on the way, fixed before it was committed
+  The first form of (b) used the kernel step for the low limb and a 64-bit sum (shifted high
+  limb + carry word, carry out from bit 32) for the high limb. clang for Cortex-M0+ at -Os
+  compiled that carry into a compare and a conditional branch on secret data. The
+  constant-time trace check caught it (failures on the clang M0+ -Os build only). With the
+  high limb through _SSF_BN_MAC the only conditional branch in the function is its loop, on
+  the six builds disassembled (clang and GCC M0+ -Os, clang and GCC M4 -Os, GCC M3 -Os;
+  inlined away on clang M0+ -O2), and the trace check passes.
+
+Tests
+  - Red, then green: instruction ceilings on Cortex-M4 -Os for RSA sign (4096 <= 217.2 M,
+    2048 <= 36.3 M) and verify (4096 <= 2.825 M, 2048 <= 797 k); red at 220.0 M / 37.0 M /
+    2.858 M / 806 k.
+  - Added, passing before and after (ssfbn_ut.c, "T27"; 0.3 s more on the host): the wipe at
+    every length 0 to 21 with guard limbs, through a new test-only entry
+    _SSFBNWipeLimbsTest; SSFBNFromBytes for every data length into 1 to 10 limbs against a
+    byte-wise reference, one byte too many refused with a untouched, limbs above numLimbs
+    not written; SSFBNSquare against SSFBNMul, and SSFBNMontSquare / SSFBNMontMul against
+    long division (r < m and r * R == a * b mod m, no Montgomery code in the reference) at
+    15 widths from 1 to 40 limbs, three modulus shapes and six operand shapes, r apart and
+    r == a, with the stack filled with 0xA5 before each call.
+  - Mutations, 15, each caught: wipe (no remainder loop; step of 3), diagonal (a[i] as the
+    high limb's multiplicand; no shift carry between steps; no shift carry into the low
+    limb; no bit carried from the low limb to the high), finish (mask inverted; last limb
+    skipped; the top word ignored), square (t[2n - 1] not cleared; one limb short of n
+    cleared; t[2n] not cleared), import (bytes of a limb swapped; upper limbs not zeroed;
+    the partial limb reversed). The two uncleared-limb ones were first caught only by an
+    older test that depends on what the stack held; the 0xA5 fill was added so the new test
+    catches them every time.
+  - Unit tests: host ssfbn, ssfec, ssfecdsa, ssfrsa, ssfx509; the same four again on a host
+    build with the ARMv6-M kernel body forced; ssfbn and ssfcrypt as target builds under
+    qemu on M4 (UMAAL body), M4 with SSF_BN_CONFIG_ASM = 0 (generic body), M3, and M0+
+    built with GCC and with clang; ssfbn, ssfec, ssfecdsa and ssfrsa under ASan + UBSan. No new diagnostics (GCC and clang;
+    ssfbn_ut.c has the same 2 as before); build-arm.sh 0 warnings.
+  - Constant-time control flow (scratch check, 12 builds: GCC and clang, M0+ / M3 / M4, -Os
+    and -O2): 1,080 ok, 0 fail, after the fix above.
+
+Measured: instructions, GCC -Os, unit tests off, against d31cea3; every output identical
+(RSA signatures, verify results, key validation, generated keys, ECDSA; M4 and M0+)
+  Operation              Cortex-M4                          Cortex-M0+
+  RSA-2048 sign           36,961,739 ->  35,826,063 -3.1%     205.2 M ->   201.1 M -2.0%
+  RSA-3072 sign          102,826,666 -> 100,347,490 -2.4%
+  RSA-4096 sign          220,014,445 -> 215,675,673 -2.0%   1,402.3 M -> 1,386.6 M -1.1%
+  RSA-2048 verify            805,716 ->     780,178 -3.2%      4.95 M ->    4.87 M -1.5%
+  RSA-3072 verify          1,675,514 ->   1,637,136 -2.3%
+  RSA-4096 verify          2,857,918 ->   2,806,700 -1.8%     19.09 M ->   18.94 M -0.8%
+  RSA-2048 keygen        559,327,774 -> 541,404,852 -3.2%   2,830.1 M -> 2,764.5 M -2.3%
+  P-256 sign / verify      -0.9% / -1.3%                      -1.3% / -1.8%
+  P-384 sign / verify      -0.8% / -1.2%
+  Code: ssfbn.o -44 B on M0+ in the bench configuration (23,161 -> 23,117); the M4 figure
+  from that run was lost. Rebuilt in the repository's default configuration with the unit
+  tests off: +100 B (M4, 22,051 -> 22,151), +16 B (M0+, 26,431 -> 26,447).
+  Stack (M4 GCC -Os, call graph): frames changed and cancel on the deepest leaf chain
+  (SSFBNMontSquare > _SSFBNMontFinish > _SSFBNRawSub): SSFBNMontSquare +8 B (1,096 -> 1,104
+  at the 4096 cap, +8 at every cap), _SSFBNMontFinish -8 B (24 -> 16). Also
+  _SSFBNSquareDoubleAddDiag 28 -> 24, SSFBNFromBytes 24 -> 32, and _SSFBNWipeLimbs is now out
+  of line with an 8 B frame; none is on a deepest path. Depth below the sign and keygen
+  entry points is unchanged at L = 64 / 96 / 128 for K = 1 to 8, and both scrub models still
+  equal it except sign at the 3072 cap with K = 8 (8 B over, as before). That the +8 and -8
+  land on the same chain is a coincidence: re-check the models if either function changes.
+  Not run: the full ./ssf, ./ssf-asan and qemu-arm suites.
+
+T27 AUDIT (2026-12-01)
+  Mine, and an independent one given the diff. No correctness, constant-time or memory-safety
+  defect found. Its experiments: a harness calling the changed statics directly against
+  OpenSSL BN and a schoolbook / REDC reference, n = 1 to 200 limbs on the host and 1 to 132
+  on ARM (773,422 and 519,646 checks), every kernel body, GCC and clang, -Os / -O2 / -O3,
+  with r aliasing an operand and the adversarial moduli and operands; the finish at t == m,
+  m - 1, m + 1, 2m - 1 and with a top word; the read / write claim of (d) by proof and by
+  index simulation for n = 1 to 399, with the stack pre-filled and under MemorySanitizer in
+  the production configuration; the byte import at every length for 1 to 12 limbs under
+  ASan + UBSan; and a program-counter trace under qemu across 8 classes of secret operands
+  at 14 lengths: identical on 24 ARM builds and on x86-64. It rebuilt the first form of (b)
+  and reproduced the cmp / bcc on clang M0+ at -Os, -O2 and -O3 with diverging traces, so
+  the check detects what it is for. Every wipe store is still a separate volatile store at
+  -O2 / -O3; no result residue found on the stack after the Montgomery calls.
+  Fixed from it: the M4 -O2 scrub margin in ssfrsa_opt.h and ssfrsa.md is now 16 / 80 B
+  (sign / keygen; was 8 / 72: at -O2 SSFBNMontSquare's 8 B is not given back by the
+  finish); the comment on _SSFBNModExpSelectTest in ssfbn.h had been split from its
+  declaration by the new test entry; the T27 test's "m - 2" operand was built without a
+  borrow and so was above m for the 2^(32n-1) + 1 modulus (it now uses SSFBNSubUint32); the
+  stack paragraph above.
+  Noted, not changed:
+  - clang for M3 / M4 merges the four byte loads in SSFBNFromBytes into one unaligned word
+    load and a byte reverse. Legal on ARMv7-M by default; it faults only where
+    CCR.UNALIGN_TRP is set and the build lacks -mno-unaligned-access. GCC and all M0+
+    builds read bytes.
+  - The "64-bit sum, carry from bit 32" form that clang M0+ branched on in (b) is used
+    throughout ssfbn.c (raw add / subtract, the Montgomery carry folds, ModAdd, Karatsuba).
+    None compiles to a data-dependent branch on any build traced, here or in the reviewer's
+    wider trace of the untouched secret-path functions, but the source does not prevent it
+    under another compiler version. The trace check is what guards it.
+  - Its M0+ call-graph margins (GCC, sign / keygen: -Os 56 / 72 B, -O2 120 / 184 B) are
+    below the documented 136 / 96 and 208 / 216 B, and it reports the 136 / 208 B sign
+    figures above the call graph at d31cea3 too. The documented figures are left as they
+    are (they err high) until re-measured with the method that produced them.
+  - The T27 test block does not cover SSFBNMontConvertOut, widths above 40 limbs or t == m
+    by construction; the reviewer's harness did, and older tests cover convert-out.

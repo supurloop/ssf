@@ -24,8 +24,8 @@ extern "C" {
 
 /* Bytes added to the stack scrub at the end of each sign / keygen entry point. The            */
 /* scrub is sized to the stack the ssfbn calls below the entry point use, as measured with      */
-/* Cortex-M4 GCC -Os; other compilers and flags can use more (GCC, sign / keygen: M4 -O2 8 /   */
-/* 72 B, M0+ -Os 136 / 96 B, M0+ -O2 208 / 216 B), so set 224u there to scrub it all, at the   */
+/* Cortex-M4 GCC -Os; other compilers and flags can use more (GCC, sign / keygen: M4 -O2 16 /  */
+/* 80 B, M0+ -Os 136 / 96 B, M0+ -O2 208 / 216 B), so set 224u there to scrub it all, at the   */
 /* cost of that much more peak stack.                                                           */
 #ifndef SSF_RSA_CONFIG_STACK_SCRUB_MARGIN
 #define SSF_RSA_CONFIG_STACK_SCRUB_MARGIN    (0u)

@@ -305,8 +305,12 @@ void SSFBNCopy(SSFBN_t *dst, const SSFBN_t *src)
 /* --------------------------------------------------------------------------------------------- */
 bool SSFBNFromBytes(SSFBN_t *a, const uint8_t *data, size_t dataLen, uint16_t numLimbs)
 {
+    SSFBNLimb_t *l;
+    SSFBNLimb_t *lEnd;
+    SSFBNLimb_t v;
     size_t maxBytes;
     size_t i;
+    size_t k;
 
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->limbs != NULL);
@@ -318,18 +322,29 @@ bool SSFBNFromBytes(SSFBN_t *a, const uint8_t *data, size_t dataLen, uint16_t nu
     maxBytes = (size_t)numLimbs * sizeof(SSFBNLimb_t);
     if (dataLen > maxBytes) return false;
 
-    memset(a->limbs, 0, maxBytes);
     a->len = numLimbs;
+    l = a->limbs;
+    lEnd = &a->limbs[numLimbs];
 
-    /* data[dataLen-1] is the least significant byte -> goes into limbs[0] low byte. */
-    for (i = 0; i < dataLen; i++)
+    /* data[dataLen - 1] is the least significant byte: whole limbs are taken four bytes at a */
+    /* time from the end of data, most significant byte of each first                        */
+    for (i = dataLen; i >= sizeof(SSFBNLimb_t); i -= sizeof(SSFBNLimb_t))
     {
-        size_t bytePos = (dataLen - 1u) - i;
-        uint16_t limbIdx = (uint16_t)(i / sizeof(SSFBNLimb_t));
-        uint16_t byteIdx = (uint16_t)(i % sizeof(SSFBNLimb_t));
-
-        a->limbs[limbIdx] |= (((SSFBNLimb_t)data[bytePos]) << (byteIdx * 8u));
+        *l++ = ((SSFBNLimb_t)data[i - 4u] << 24) | ((SSFBNLimb_t)data[i - 3u] << 16) |
+               ((SSFBNLimb_t)data[i - 2u] << 8) | (SSFBNLimb_t)data[i - 1u];
     }
+    /* Are one to three bytes left at the front of data? */
+    if (i > 0u)
+    {
+        /* Yes, they are the top limb's low bytes */
+        v = 0u;
+        for (k = 0u; k < i; k++) v = (v << 8) | (SSFBNLimb_t)data[k];
+        *l++ = v;
+    }
+    /* No */
+
+    /* The limbs above the data are zero */
+    while (l != lEnd) *l++ = 0u;
 
     return true;
 }
@@ -1389,8 +1404,7 @@ void SSFBNMulUint32(SSFBN_t *r, const SSFBN_t *a, uint32_t b)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFBNSquareDoubleAddDiag(SSFBNLimb_t *t, const SSFBNLimb_t *a, uint32_t n)
 {
-    SSFBNDLimb_t sq;
-    SSFBNDLimb_t sum;
+    const SSFBNLimb_t zero = 0u;
     SSFBNLimb_t lo;
     SSFBNLimb_t hi;
     SSFBNLimb_t shiftCarry = 0u;
@@ -1401,17 +1415,25 @@ static void _SSFBNSquareDoubleAddDiag(SSFBNLimb_t *t, const SSFBNLimb_t *a, uint
 
     for (i = 0u; i < n; i++)
     {
-        /* Two limbs per step: shift them left one bit, add a[i]^2 and the running carry */
+        /* The row kernel's step squares a[i]; each body needs its own working names */
+        const SSFBNLimb_t ai = a[i];
+#if _SSF_BN_ROW_KERNEL_ID == 0
+        SSFBNDLimb_t prod;
+#elif _SSF_BN_ROW_KERNEL_ID == 2
+        const SSFBNLimb_t aLo = ai & 0xFFFFu;
+        const SSFBNLimb_t aHi = ai >> 16;
+#endif
+
+        /* Two limbs per step: shift them left one bit, add a[i]^2 and the running carry. */
+        /* Low limb: low(a[i]^2 + shifted + carry), exact as in the row kernel; carry takes */
+        /* the high word. High limb: the same step with a zero multiplicand adds that word  */
+        /* to the shifted high limb and leaves the carry out (0 or 1). Written as a 64-bit   */
+        /* sum of the two, clang for ARMv6-M tests the carry with a compare and a branch.    */
         lo = t[2u * i];
         hi = t[(2u * i) + 1u];
-        sq = SSF_CT_MUL32(a[i], a[i]);
-        sum = ((SSFBNDLimb_t)(SSFBNLimb_t)((lo << 1) | shiftCarry) +
-               (SSFBNDLimb_t)(SSFBNLimb_t)sq) + (SSFBNDLimb_t)carry;
-        t[2u * i] = (SSFBNLimb_t)sum;
-        sum = ((SSFBNDLimb_t)(SSFBNLimb_t)((hi << 1) | (lo >> (SSF_BN_LIMB_BITS - 1u))) +
-               (sq >> SSF_BN_LIMB_BITS)) + (sum >> SSF_BN_LIMB_BITS);
-        t[(2u * i) + 1u] = (SSFBNLimb_t)sum;
-        carry = (SSFBNLimb_t)(sum >> SSF_BN_LIMB_BITS);
+        _SSF_BN_MAC(t[2u * i], (SSFBNLimb_t)((lo << 1) | shiftCarry), ai, ai, carry);
+        _SSF_BN_MAC(t[(2u * i) + 1u],
+                    (SSFBNLimb_t)((hi << 1) | (lo >> (SSF_BN_LIMB_BITS - 1u))), zero, ai, carry);
         shiftCarry = hi >> (SSF_BN_LIMB_BITS - 1u);
     }
 }
@@ -3534,33 +3556,55 @@ static void _SSFBNWipeLimbs(SSFBNLimb_t *p, size_t len)
 
     SSF_REQUIRE(p != NULL);
 
+    /* Four limbs per pass: this runs over the whole scratch after every multiply and square */
+    while (len >= 4u)
+    {
+        v[0] = 0u;
+        v[1] = 0u;
+        v[2] = 0u;
+        v[3] = 0u;
+        v += 4;
+        len -= 4u;
+    }
     while (len > 0u) { *v++ = 0u; len--; }
 }
+
+#if SSF_CONFIG_BN_UNIT_TEST == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Test-only entry to _SSFBNWipeLimbs.                                                           */
+/* --------------------------------------------------------------------------------------------- */
+void _SSFBNWipeLimbsTest(SSFBNLimb_t *p, size_t len)
+{
+    SSF_REQUIRE(p != NULL);
+
+    _SSFBNWipeLimbs(p, len);
+}
+#endif /* SSF_CONFIG_BN_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
 /* r = t mod m for the reduced accumulator t < 2m (t[n] its top word), constant time.            */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFBNMontFinish(SSFBN_t *r, const SSFBNLimb_t *t, const SSFBNMont_t *ctx, uint32_t n)
 {
-    SSFBNDLimb_t addCarry = 0u;
+    SSFBNLimb_t *rl;
     SSFBNLimb_t borrow;
     SSFBNLimb_t mask;
     uint32_t i;
 
     /* No argument checks by design: the tail of every Montgomery multiply, square and reduction. */
 
-    /* Unconditional subtract straight out of t puts r in [-m, m) */
+    /* Unconditional subtract straight out of t puts r in [-m, m); r is never t */
     r->len = (uint16_t)n;
-    borrow = _SSFBNRawSub(r->limbs, t, ctx->mod.limbs, (uint16_t)n);
+    rl = r->limbs;
+    borrow = _SSFBNRawSub(rl, t, ctx->mod.limbs, (uint16_t)n);
 
-    /* Add m back iff it borrowed and t had no top word; constant-time via a value-masked add */
+    /* If it borrowed and t had no top word then t < m: put t back. Constant time: every limb */
+    /* is read and rewritten, and the mask (not a branch) picks t's limb or the difference's. */
     mask = (SSFBNLimb_t)(0u - (SSFCryptCTNonZero(borrow) & SSFCryptCTIsZero(t[n])));
     SSF_CT_VALUE_BARRIER(mask);
     for (i = 0u; i < n; i++)
     {
-        addCarry += ((SSFBNDLimb_t)r->limbs[i] + (SSFBNDLimb_t)(ctx->mod.limbs[i] & mask));
-        r->limbs[i] = (SSFBNLimb_t)addCarry;
-        addCarry >>= SSF_BN_LIMB_BITS;
+        rl[i] ^= (rl[i] ^ t[i]) & mask;
     }
 }
 
@@ -3663,13 +3707,18 @@ void SSFBNMontSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBNMont_t *ctx)
     SSF_REQUIRE(n <= a->cap);
     SSF_REQUIRE(a->len == n);
 
-    memset(t, 0, ((2u * (size_t)n) + 1u) * sizeof(SSFBNLimb_t));
+    /* Only t[0 .. n) has to start at zero: row i reads t[2i+1 .. n+i), and what it reads at */
+    /* n and above are earlier rows' carries. The rows leave t[2n-1] and t[2n] unwritten.   */
+    memset(t, 0, (size_t)n * sizeof(SSFBNLimb_t));
+    t[(2u * n) - 1u] = 0u;
+    t[2u * n] = 0u;
 
-    /* Strict upper triangle a[i] * a[j] (i < j): row i adds a[i] * a[i+1..n-1] at t[2i+1] */
+    /* Strict upper triangle a[i] * a[j] (i < j): row i adds a[i] * a[i+1..n-1] at t[2i+1], */
+    /* and its carry is the first value written at t[i + n]                                 */
     for (i = 0u; (i + 1u) < n; i++)
     {
-        t[i + n] += _SSFBNMulAddRow(&t[(2u * i) + 1u], &t[(2u * i) + 1u], &a->limbs[i + 1u],
-                                    a->limbs[i], (n - i) - 1u, 0u);
+        t[i + n] = _SSFBNMulAddRow(&t[(2u * i) + 1u], &t[(2u * i) + 1u], &a->limbs[i + 1u],
+                                   a->limbs[i], (n - i) - 1u, 0u);
     }
 
     /* Double the triangle and add the squares a[i]^2: t = a * a over 2n limbs */

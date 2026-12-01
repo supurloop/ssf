@@ -219,8 +219,8 @@ comparable security.
   calls reach ([`SSF_RSA_SIGN_STACK_SCRUB_BYTES`](#ssf-rsa-stack-scrub-bytes) for signing,
   [`SSF_RSA_KEYGEN_STACK_SCRUB_BYTES`](#ssf-rsa-stack-scrub-bytes) for keygen), measured
   with Cortex-M4 GCC `-Os`, so it covers them without raising the peak stack.
-  Other compilers and flags can go deeper (signing, GCC: M4 `-O2` 8 B, M4 `-Os -flto` 88 B,
-  Cortex-M0+ `-Os` 136 B, Cortex-M0+ `-O2` 208 B; key generation: M4 `-O2` 72 B, Cortex-M0+
+  Other compilers and flags can go deeper (signing, GCC: M4 `-O2` 16 B, M4 `-Os -flto` 88 B,
+  Cortex-M0+ `-Os` 136 B, Cortex-M0+ `-O2` 208 B; key generation: M4 `-O2` 80 B, Cortex-M0+
   `-Os` 96 B, Cortex-M0+ `-O2` 216 B); set
   [`SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`](#configuration) to at least that there to cover it
   too, at the cost of as much more peak stack.

@@ -7065,6 +7065,189 @@ void SSFBNUnitTest(void)
         SSF_ASSERT_TEST(SSFBNModExpMontPub(&e, &a, &e, &ctx));
     }
 
+    /* ---- T27: scratch wipe, byte import, squaring and the Montgomery final subtract ---- */
+    {
+        static const uint16_t widths[] = { 1u, 2u, 3u, 4u, 5u, 7u, 8u, 9u, 12u, 16u, 17u, 31u,
+                                           32u, 33u, 40u };
+        SSFBN_DEFINE(m, 40u);
+        SSFBN_DEFINE(a, 40u);
+        SSFBN_DEFINE(b, 40u);
+        SSFBN_DEFINE(r, 40u);
+        SSFBN_DEFINE(wide, 80u);
+        SSFBN_DEFINE(wide2, 80u);
+        SSFBN_DEFINE(q, 80u);
+        SSFBN_DEFINE(rem1, 80u);
+        SSFBN_DEFINE(rem2, 80u);
+        SSFBNMONT_DEFINE(ctx, 40u);
+        SSFBNLimb_t wbuf[24];
+        uint8_t bytes[42];
+        uint32_t x = 0x85EBCA6Bu;
+        uint32_t ref;
+        size_t len;
+        size_t i;
+        uint16_t w;
+        uint16_t n;
+        uint16_t k;
+        uint16_t nl;
+        uint8_t mp;
+        uint8_t pat;
+        uint8_t op;
+
+        /* (a) _SSFBNWipeLimbs zeroes exactly len limbs, for every len around its groups of 4 */
+        for (len = 0u; len <= 21u; len++)
+        {
+            for (i = 0u; i < 24u; i++) wbuf[i] = 0xC3C3C3C3u ^ (uint32_t)i;
+            _SSFBNWipeLimbsTest(&wbuf[1], len);
+            SSF_ASSERT(wbuf[0] == 0xC3C3C3C3u);
+            for (i = 0u; i < len; i++) SSF_ASSERT(wbuf[i + 1u] == 0u);
+            for (i = len + 1u; i < 24u; i++) SSF_ASSERT(wbuf[i] == (0xC3C3C3C3u ^ (uint32_t)i));
+        }
+
+        /* (e) SSFBNFromBytes for every data length into 1 to 10 limbs, against a byte-wise */
+        /* reference; one byte too many is refused and leaves a alone                        */
+        for (nl = 1u; nl <= 10u; nl++)
+        {
+            for (len = 0u; len <= (((size_t)nl * 4u) + 1u); len++)
+            {
+                for (i = 0u; i < sizeof(bytes); i++)
+                {
+                    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                    bytes[i] = (uint8_t)(x >> 9);
+                }
+                for (k = 0u; k < 40u; k++) a.limbs[k] = 0xA5A5A5A5u;
+                a.len = 40u;
+                /* Is the data longer than nl limbs? */
+                if (len > ((size_t)nl * 4u))
+                {
+                    /* Yes, refused, a untouched */
+                    SSF_ASSERT(SSFBNFromBytes(&a, bytes, len, nl) == false);
+                    SSF_ASSERT(a.len == 40u);
+                    for (k = 0u; k < 40u; k++) SSF_ASSERT(a.limbs[k] == 0xA5A5A5A5u);
+                    continue;
+                }
+                /* No */
+                SSF_ASSERT(SSFBNFromBytes(&a, (len == 0u) ? NULL : bytes, len, nl) == true);
+                SSF_ASSERT(a.len == nl);
+                for (k = 0u; k < nl; k++)
+                {
+                    ref = 0u;
+                    for (i = 0u; i < 4u; i++)
+                    {
+                        /* Byte i of limb k is data[len - 1 - (4k + i)] when that exists */
+                        if ((((size_t)k * 4u) + i) < len)
+                        {
+                            ref |= (uint32_t)bytes[(len - 1u) - (((size_t)k * 4u) + i)] << (8u * i);
+                        }
+                    }
+                    SSF_ASSERT(a.limbs[k] == ref);
+                }
+                /* Limbs above nl are not written */
+                for (k = nl; k < 40u; k++) SSF_ASSERT(a.limbs[k] == 0xA5A5A5A5u);
+            }
+        }
+
+        /* (b) (c) (d) Square against Mul, and MontMul / MontSquare against long division: */
+        /* r < m and r * R == a * b (mod m), with no Montgomery code in the reference       */
+        for (w = 0u; w < (uint16_t)(sizeof(widths) / sizeof(widths[0])); w++)
+        {
+            n = widths[w];
+            if ((2u * (uint32_t)n) > (uint32_t)SSF_BN_MAX_LIMBS) continue;
+            if (n > SSF_BN_MAX_MOD_LIMBS) continue;
+
+            /* Moduli: random; all ones; the smallest with its top bit set (2^(32n-1) + 1) */
+            for (mp = 0u; mp < 3u; mp++)
+            {
+                m.len = n;
+                for (k = 0u; k < n; k++)
+                {
+                    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                    m.limbs[k] = (mp == 0u) ? x : ((mp == 1u) ? 0xFFFFFFFFu : 0u);
+                }
+                m.limbs[0] |= 1u;
+                m.limbs[n - 1u] |= 0x80000000u;
+                SSFBNMontInit(&ctx, &m);
+
+                /* Operands: zero, all ones, alternating limbs, top bits only, m - 1, random */
+                for (pat = 0u; pat < 6u; pat++)
+                {
+                    wide.len = n;
+                    for (k = 0u; k < n; k++)
+                    {
+                        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                        wide.limbs[k] = (pat == 0u) ? 0u : (pat == 1u) ? 0xFFFFFFFFu :
+                                        (pat == 2u) ? (((k & 1u) == 0u) ? 0xFFFFFFFFu : 0u) :
+                                        (pat == 3u) ? 0x80000000u :
+                                        (pat == 4u) ? m.limbs[k] : x;
+                    }
+                    if (pat == 4u) wide.limbs[0] -= 1u;
+
+                    /* Square == Mul on the raw pattern (not reduced) */
+                    a.len = n;
+                    for (k = 0u; k < n; k++) a.limbs[k] = wide.limbs[k];
+                    SSFBNSquare(&wide2, &a);
+                    SSFBNMul(&rem1, &a, &a);
+                    SSF_ASSERT((wide2.len == (uint16_t)(2u * n)) && (SSFBNCmp(&wide2, &rem1) == 0));
+
+                    /* Above 9 limbs the long-division reference runs for the patterns that */
+                    /* drive the final subtract hardest only, to bound the run time          */
+                    if ((n > 9u) && ((mp == 2u) || ((pat != 1u) && (pat != 4u) && (pat != 5u))))
+                    {
+                        continue;
+                    }
+
+                    /* a = pattern mod m, b = another value below m: random mod m, or m - 2 */
+                    SSFBNDivMod(&q, &rem1, &wide, &m);
+                    for (k = 0u; k < n; k++) a.limbs[k] = rem1.limbs[k];
+                    b.len = n;
+                    for (k = 0u; k < n; k++)
+                    {
+                        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                        b.limbs[k] = x;
+                    }
+                    if ((pat & 1u) != 0u)
+                    {
+                        /* m is odd with its top bit set, so m - 2 does not go below zero */
+                        for (k = 0u; k < n; k++) b.limbs[k] = m.limbs[k];
+                        SSF_ASSERT(SSFBNSubUint32(&b, &b, 2u) == 0u);
+                    }
+                    else
+                    {
+                        wide.len = n;
+                        for (k = 0u; k < n; k++) wide.limbs[k] = b.limbs[k];
+                        SSFBNDivMod(&q, &rem1, &wide, &m);
+                        for (k = 0u; k < n; k++) b.limbs[k] = rem1.limbs[k];
+                    }
+
+                    for (op = 0u; op < 2u; op++)
+                    {
+                        /* The square, then the multiply; both with r apart and r == a. The */
+                        /* stack is filled first, so scratch they fail to clear is not zero   */
+                        _SSFBNUTPolluteStack();
+                        if (op == 0u) SSFBNMontSquare(&r, &a, &ctx);
+                        else SSFBNMontMul(&r, &a, &b, &ctx);
+                        SSF_ASSERT((r.len == n) && (SSFBNCmp(&r, &m) < 0));
+
+                        /* r * R mod m */
+                        SSFBNSetZero(&wide, (uint16_t)(2u * n));
+                        for (k = 0u; k < n; k++) wide.limbs[n + k] = r.limbs[k];
+                        SSFBNDivMod(&q, &rem1, &wide, &m);
+                        /* a * a or a * b mod m */
+                        SSFBNMul(&wide2, &a, (op == 0u) ? &a : &b);
+                        SSFBNDivMod(&q, &rem2, &wide2, &m);
+                        for (k = 0u; k < n; k++) SSF_ASSERT(rem1.limbs[k] == rem2.limbs[k]);
+
+                        /* In place gives the same value */
+                        SSFBNCopy(&wide2, &a);
+                        wide2.len = n;
+                        if (op == 0u) SSFBNMontSquare(&wide2, &wide2, &ctx);
+                        else SSFBNMontMul(&wide2, &wide2, &b, &ctx);
+                        SSF_ASSERT(SSFBNCmp(&wide2, &r) == 0);
+                    }
+                }
+            }
+        }
+    }
+
     /* ---- T23 / T24: SSFBNModExpMontPub for e = 2^k + 1, r in ctx->rr, m in ctx->mod ---- */
     {
         SSFBN_DEFINE(m, SSF_BN_MAX_MOD_LIMBS);

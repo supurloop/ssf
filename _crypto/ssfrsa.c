@@ -685,11 +685,12 @@ void *_SSFRSASignBlindTestHookCtx = NULL;
 #if (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1)
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: form a blinded CRT exponent d' = d + rBlind * (prime - 1), d read from the key DER. */
+/* out also holds prime - 1 on the way, so the caller needs no buffer for it.                    */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined so its product buffer stays off _SSFRSAPrivateOpCRT's frame (the stack peak) */
 SSF_NOINLINE
 static void _SSFRSABlindExp(SSFBN_t *out, const _SSFRSAIntRef_t *d, const SSFBN_t *rBlind,
-                            const SSFBN_t *pm1)
+                            const SSFBN_t *prime)
 {
     SSFBN_DEFINE(prod, SSF_BN_MAX_MOD_LIMBS);
     bool fits;
@@ -698,10 +699,12 @@ static void _SSFRSABlindExp(SSFBN_t *out, const _SSFRSAIntRef_t *d, const SSFBN_
     SSF_REQUIRE(d != NULL);
     SSF_REQUIRE(d->buf != NULL);
     SSF_REQUIRE(rBlind != NULL);
-    SSF_REQUIRE(pm1 != NULL);
+    SSF_REQUIRE(prime != NULL);
 
-    /* d is at most pm1 wide (checked at decode), so it fits the product's width */
-    SSFBNMul(&prod, rBlind, pm1);
+    /* prime is odd, so prime - 1 does not borrow; d is at most prime wide (checked at */
+    /* decode), so it fits the product's width                                          */
+    (void)SSFBNSubUint32(out, prime, 1u);
+    SSFBNMul(&prod, rBlind, out);
     fits = SSFBNFromBytes(out, d->buf, (size_t)d->len, prod.len);
     SSF_ASSERT(fits);
     (void)SSFBNAdd(out, out, &prod);
@@ -720,16 +723,17 @@ static bool _SSFRSAPrivateOpCRT(uint8_t *io, size_t ioLen, uint16_t nLimbs, cons
                                 const _SSFRSAIntRef_t *dp, const _SSFRSAIntRef_t *dq,
                                 const _SSFRSAIntRef_t *qInv)
 {
-    /* Each buffer holds the values listed beside it, one after the other */
-    SSFBN_DEFINE(cp, SSF_RSA_MAX_HALF_LIMBS);       /* cB mod p; m1; m1 - m2; h */
-    SSFBN_DEFINE(cq, SSF_RSA_MAX_HALF_LIMBS);       /* cB mod q; m2 */
-    SSFBN_DEFINE(pm1, SSF_RSA_MAX_HALF_LIMBS);      /* p - 1; q - 1; m2 mod p; qInv */
-    SSFBN_DEFINE(prod, SSF_RSA_MAX_N_LIMBS);        /* r; c; h * q + m2 (blinded result); c */
-    SSFBN_DEFINE(rInv, SSF_RSA_MAX_N_LIMBS);        /* r^-1; the result c^d */
-    SSFBN_DEFINE(rE, SSF_RSA_MAX_N_LIMBS);          /* r^e; cB; m2 zero-extended; result^e */
+    /* Three modulus-width buffers; each holds the values listed beside it, one after the  */
+    /* other. cp and cq are the low and high halves of ta, in use from the reductions mod p */
+    /* and q until the recombination: nothing else may be in ta between those two points.   */
+    SSFBN_DEFINE(ta, SSF_RSA_MAX_N_LIMBS);   /* r; c; cp and cq; m2 zero-extended; result^e */
+    SSFBN_DEFINE(rInv, SSF_RSA_MAX_N_LIMBS); /* r^-1; the result c^d */
+    SSFBN_DEFINE(tb, SSF_RSA_MAX_N_LIMBS);   /* r^e; cB; blinded dp; blinded dq; m2 mod p; */
+                                             /* qInv; h * q + m2 (blinded result); c       */
     SSFBN_DEFINE(eb1, 2u);
     SSFBN_DEFINE(eb2, 2u);
-    SSFBN_DEFINE(dpb, SSF_RSA_MAX_HALF_LIMBS + 2u); /* blinded dp; blinded dq */
+    SSFBN_t cp;                              /* cB mod p; m1; m1 - m2; h */
+    SSFBN_t cq;                              /* cB mod q; m2 */
     SSFPRNGContext_t prng;
     uint8_t entropy[SSF_PRNG_ENTROPY_SIZE];
     uint16_t hl;
@@ -750,6 +754,15 @@ static bool _SSFRSAPrivateOpCRT(uint8_t *io, size_t ioLen, uint16_t nLimbs, cons
     SSF_REQUIRE(q->len == p->len);
 
     hl = p->len;
+    SSF_REQUIRE(hl <= SSF_RSA_MAX_HALF_LIMBS);
+
+    /* cp and cq: two half-width values side by side in ta (the two fit: asserted above) */
+    cp.limbs = ta.limbs;
+    cp.len = 0u;
+    cp.cap = (uint16_t)SSF_RSA_MAX_HALF_LIMBS;
+    cq.limbs = &ta.limbs[SSF_RSA_MAX_HALF_LIMBS];
+    cq.len = 0u;
+    cq.cap = (uint16_t)SSF_RSA_MAX_HALF_LIMBS;
 
     /* Seed a PRNG for the per-operation blinds (a fresh r, eb1, eb2 each call). */
     if (!SSFPortGetEntropy(entropy, (uint16_t)sizeof(entropy))) goto cleanup;
@@ -760,10 +773,10 @@ static bool _SSFRSAPrivateOpCRT(uint8_t *io, size_t ioLen, uint16_t nLimbs, cons
     /* by the constant-time safegcd, so no step of signing depends on r's value in time   */
     for (attempts = 0u; attempts < 16u; attempts++)
     {
-        if (!SSFBNRandomBelow(&prod, n, &prng)) continue;
-        if (SSFBNIsZero(&prod)) continue;
+        if (!SSFBNRandomBelow(&ta, n, &prng)) continue;
+        if (SSFBNIsZero(&ta)) continue;
         /* Is r coprime to n (the inverse exists)? */
-        if (SSFBNModInvCT(&rInv, &prod, n)) break;
+        if (SSFBNModInvCT(&rInv, &ta, n)) break;
     }
     if (attempts >= 16u) goto cleanup;
 
@@ -771,19 +784,15 @@ static bool _SSFRSAPrivateOpCRT(uint8_t *io, size_t ioLen, uint16_t nLimbs, cons
     /* First hook call: r and r^-1, while r is still in its buffer */
     if (_SSFRSASignBlindTestHook != NULL)
     {
-        _SSFRSASignBlindTestHook(_SSFRSASignBlindTestHookCtx, &prod, &rInv, NULL, NULL, NULL,
+        _SSFRSASignBlindTestHook(_SSFRSASignBlindTestHookCtx, &ta, &rInv, NULL, NULL, NULL,
                                  NULL, n);
     }
 #endif
 
-    /* cB = c * r^e mod n (blinded input; e is the public exponent), in rE; c replaces r. */
-    SSFBNModExpPub(&rE, &prod, e, n);
-    if (!SSFBNFromBytes(&prod, io, ioLen, nLimbs)) goto cleanup;
-    SSFBNModMulCTOdd(&rE, &prod, &rE, n);
-
-    /* cp = cB mod p, cq = cB mod q */
-    SSFBNMod(&cp, &rE, p);
-    SSFBNMod(&cq, &rE, q);
+    /* cB = c * r^e mod n (blinded input; e is the public exponent), in tb; c replaces r. */
+    SSFBNModExpPub(&tb, &ta, e, n);
+    if (!SSFBNFromBytes(&ta, io, ioLen, nLimbs)) goto cleanup;
+    SSFBNModMulCTOdd(&tb, &ta, &tb, n);
 
     /* Exponent blinds: 64-bit eb1, eb2, each forced into [2^63, 2^64) (full width, non-zero) */
     SSFBNRandom(&eb1, 2u, &prng);
@@ -792,65 +801,73 @@ static bool _SSFRSAPrivateOpCRT(uint8_t *io, size_t ioLen, uint16_t nLimbs, cons
     eb2.limbs[1] |= 0x80000000u;
 
 #if SSF_CONFIG_RSA_UNIT_TEST == 1
-    /* Second hook call: the exponent blinds, c and cB */
+    /* Second hook call: the exponent blinds, c and cB, while c is still in its buffer */
     if (_SSFRSASignBlindTestHook != NULL)
     {
-        _SSFRSASignBlindTestHook(_SSFRSASignBlindTestHookCtx, NULL, NULL, &eb1, &eb2, &prod,
-                                 &rE, n);
+        _SSFRSASignBlindTestHook(_SSFRSASignBlindTestHookCtx, NULL, NULL, &eb1, &eb2, &ta,
+                                 &tb, n);
     }
 #endif
 
-    /* m1 = cp^(dp + eb1 * (p - 1)) mod p (== cB^dp mod p by Fermat), in place in cp. */
-    (void)SSFBNSubUint32(&pm1, p, 1u);
-    _SSFRSABlindExp(&dpb, dp, &eb1, &pm1);
-    SSFBNModExpHalf(&cp, &cp, &dpb, p);
+    /* cp = cB mod p, cq = cB mod q, over c in ta: c is not needed again until the check */
+    /* at the end, which takes it from io                                                */
+    SSFBNMod(&cp, &tb, p);
+    SSFBNMod(&cq, &tb, q);
 
-    /* m2 = cq^(dq + eb2 * (q - 1)) mod q, in place in cq; pm1 and dpb are reused for q. */
-    (void)SSFBNSubUint32(&pm1, q, 1u);
-    _SSFRSABlindExp(&dpb, dq, &eb2, &pm1);
-    SSFBNModExpHalf(&cq, &cq, &dpb, q);
+    /* m1 = cp^(dp + eb1 * (p - 1)) mod p (== cB^dp mod p by Fermat), in place in cp. The */
+    /* blinded exponent goes over cB in tb, which is not needed again                     */
+    _SSFRSABlindExp(&tb, dp, &eb1, p);
+    SSFBNModExpHalf(&cp, &cp, &tb, p);
+
+    /* m2 = cq^(dq + eb2 * (q - 1)) mod q, in place in cq; tb is reused for q. */
+    _SSFRSABlindExp(&tb, dq, &eb2, q);
+    SSFBNModExpHalf(&cq, &cq, &tb, q);
 
     /* h = qInv * (m1 - m2) mod p in cp, constant-time on the secret CRT intermediates.   */
-    /* m2 < q, and q may exceed p, so m2 is reduced mod p first (in pm1, which is free     */
+    /* m2 < q, and q may exceed p, so m2 is reduced mod p first (in tb, which is free      */
     /* now): SSFBNModSub needs both operands below p. That leaves cp < p, so the multiply  */
-    /* is exact whatever qInv is; qInv is at most p wide (checked at decode), in pm1 next. */
-    SSFBNMod(&pm1, &cq, p);
-    SSFBNModSub(&cp, &cp, &pm1, p);
-    if (!SSFBNFromBytes(&pm1, qInv->buf, (size_t)qInv->len, hl)) goto cleanup;
-    SSFBNModMulCTOdd(&cp, &pm1, &cp, p);
+    /* is exact whatever qInv is; qInv is at most p wide (checked at decode), in tb next.  */
+    SSFBNMod(&tb, &cq, p);
+    SSFBNModSub(&cp, &cp, &tb, p);
+    if (!SSFBNFromBytes(&tb, qInv->buf, (size_t)qInv->len, hl)) goto cleanup;
+    SSFBNModMulCTOdd(&cp, &tb, &cp, p);
 
-    /* Recombine: mB = (h * q) + m2 over 2 * hl limbs (still the blinded value c^d * r mod n). */
-    SSFBNMul(&prod, &cp, q);
-    SSFBNSetZero(&rE, prod.len);
-    memcpy(rE.limbs, cq.limbs, (size_t)hl * sizeof(SSFBNLimb_t));
-    (void)SSFBNAdd(&prod, &prod, &rE);
+    /* Recombine: mB = (h * q) + m2 over 2 * hl limbs (still the blinded value c^d * r mod  */
+    /* n), in tb. h is done with once multiplied, so m2 then moves down from cq to the low  */
+    /* limbs of ta and is zero-extended there; the two ranges cannot overlap (hl is at most */
+    /* cq's offset in ta). After this ta is one modulus-width value again.                  */
+    SSFBNMul(&tb, &cp, q);
+    memcpy(ta.limbs, cq.limbs, (size_t)hl * sizeof(SSFBNLimb_t));
+    memset(&ta.limbs[hl], 0, (size_t)hl * sizeof(SSFBNLimb_t));
+    ta.len = tb.len;
+    (void)SSFBNAdd(&tb, &tb, &ta);
 
     /* mB < n, so the extra limb an odd nLimbs gives the product (2 * hl = nLimbs + 1) is zero */
-    prod.len = nLimbs;
+    tb.len = nLimbs;
 
     /* Unblind: mB * r^-1 mod n = c^d mod n, in place in rInv. */
-    SSFBNModMulCTOdd(&rInv, &prod, &rInv, n);
+    SSFBNModMulCTOdd(&rInv, &tb, &rInv, n);
 
     /* Verify-after-sign defends against the Boneh-DeMillo-Lipton CRT fault attack; c is */
     /* taken from io again, which still holds it                                          */
-    SSFBNModExpPub(&rE, &rInv, e, n);
-    if (!SSFBNFromBytes(&prod, io, ioLen, nLimbs)) goto cleanup;
-    if (SSFBNCmp(&rE, &prod) != 0) goto cleanup;
+    SSFBNModExpPub(&ta, &rInv, e, n);
+    if (!SSFBNFromBytes(&tb, io, ioLen, nLimbs)) goto cleanup;
+    if (SSFBNCmp(&ta, &tb) != 0) goto cleanup;
 
     /* The result is right: only now does it replace c in io */
     if (!SSFBNToBytes(&rInv, io, ioLen)) goto cleanup;
     ok = true;
 
 cleanup:
-    SSFBNZeroize(&cp);
-    SSFBNZeroize(&cq);
-    SSFBNZeroize(&pm1);
-    SSFBNZeroize(&prod);
+    /* cp and cq are wiped with ta: a key below the largest size leaves m2 above ta's length */
+    SSFBNZeroize(&ta);
+    _SSF_RSA_SCRUB_HOOK(ta.limbs, (size_t)ta.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&rInv);
-    SSFBNZeroize(&rE);
+    _SSF_RSA_SCRUB_HOOK(rInv.limbs, (size_t)rInv.cap * sizeof(SSFBNLimb_t));
+    SSFBNZeroize(&tb);
+    _SSF_RSA_SCRUB_HOOK(tb.limbs, (size_t)tb.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&eb1);
     SSFBNZeroize(&eb2);
-    SSFBNZeroize(&dpb);
     if (prngInited) SSFPRNGDeInitContext(&prng);
     _SSFRSASecureWipe(entropy, sizeof(entropy));
     return ok;

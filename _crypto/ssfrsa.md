@@ -221,11 +221,11 @@ comparable security.
   calls reach ([`SSF_RSA_SIGN_STACK_SCRUB_BYTES`](#ssf-rsa-stack-scrub-bytes) for signing,
   [`SSF_RSA_KEYGEN_STACK_SCRUB_BYTES`](#ssf-rsa-stack-scrub-bytes) for keygen), measured
   with Cortex-M4 GCC `-Os`, so it covers them without raising the peak stack.
-  Other compilers and flags can go deeper (signing, GCC: M4 `-O2` 16 B, Cortex-M0+ `-Os`
-  136 B, Cortex-M0+ `-O2` 208 B; key generation: M4 `-O2` 80 B, Cortex-M0+ `-Os` 96 B,
+  Other compilers and flags can go deeper (signing, GCC: M4 `-O3` 32 B, Cortex-M0+ `-Os`
+  56 B, Cortex-M0+ `-O2` 72 B, Cortex-M0+ `-O3` 96 B; key generation: M4 `-O2` 80 B, Cortex-M0+ `-Os` 96 B,
   Cortex-M0+ `-O2` 216 B). Link-time optimization inlines more into the deep chains and needs
-  more, and how much depends on what else the program calls (signing: M4 `-Os -flto` 152 B,
-  Cortex-M0+ `-Os -flto` 296 B, Cortex-M0+ `-O2 -flto` 672 B; key generation on Cortex-M0+ with
+  more, and how much depends on what else the program calls (signing: M4 `-Os -flto` 120 B and `-O3 -flto` 152 B,
+  Cortex-M0+ `-Os -flto` 272 B, `-O2 -flto` 632 B and `-O3 -flto` 648 B; key generation on Cortex-M0+ with
   a window size of 1 to 3: 232 B at `-Os -flto`, 576 B at `-O2 -flto`); set
   [`SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`](#configuration) to at least that there to cover it
   too, at the cost of as much more peak stack.
@@ -272,10 +272,10 @@ need — each compiles its entry points out of the build, reclaiming flash.
 | `SSF_RSA_CONFIG_ENABLE_2048` | `1` | Accept and generate 2048-bit keys. Requires `SSF_BN_CONFIG_MAX_BITS ≥ 4096` (2 × 2048). |
 | `SSF_RSA_CONFIG_ENABLE_3072` | `1` | Accept and generate 3072-bit keys. Requires `SSF_BN_CONFIG_MAX_BITS ≥ 6144`. |
 | `SSF_RSA_CONFIG_ENABLE_4096` | `1` | Accept and generate 4096-bit keys. Requires `SSF_BN_CONFIG_MAX_BITS ≥ 8192`. |
-| `SSF_RSA_CONFIG_ENABLE_KEYGEN` | `1` | Enable `SSFRSAKeyGen`. Disabling removes ~3 KB of code (Miller-Rabin, prime generation, CRT parameter setup) and the keygen stack: at the default window size its peak is below signing's (9.2 KB against 10.1 KB at the RSA-4096 cap), so the peak of a build that signs does not drop; verify alone is far lighter. |
+| `SSF_RSA_CONFIG_ENABLE_KEYGEN` | `1` | Enable `SSFRSAKeyGen`. Disabling removes ~3 KB of code (Miller-Rabin, prime generation, CRT parameter setup) and the keygen stack: at the default window size its peak is about signing's (9.2 KB against 9.1 KB for PKCS#1 v1.5 and 9.3 KB for PSS at the RSA-4096 cap), so the peak of a build that signs drops by 0.1 KB at most; verify alone is far lighter. |
 | `SSF_RSA_CONFIG_ENABLE_PKCS1_V15` | `1` | Enable `SSFRSASignPKCS1` / `SSFRSAVerifyPKCS1`. |
 | `SSF_RSA_CONFIG_ENABLE_PSS` | `1` | Enable `SSFRSASignPSS` / `SSFRSAVerifyPSS`. |
-| `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN` | `0` | Bytes added to the end-of-call stack scrub of the sign and keygen entry points (see [Notes](#notes)). The scrub sizes are measured for Cortex-M4 GCC `-Os`; other compilers or flags can have deeper frames (signing: 136–208 B on Cortex-M0+; key generation: up to 216 B on Cortex-M0+ `-O2`; with `-flto` up to 152 B on Cortex-M4 and up to 672 B on Cortex-M0+), so set at least that there to scrub them too. Each byte also adds a byte of peak stack. Can be set with `-D`. |
+| `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN` | `0` | Bytes added to the end-of-call stack scrub of the sign and keygen entry points (see [Notes](#notes)). The scrub sizes are measured for Cortex-M4 GCC `-Os`; other compilers or flags can have deeper frames (signing: up to 32 B on Cortex-M4 and 96 B on Cortex-M0+; key generation: up to 216 B on Cortex-M0+ `-O2`; with `-flto` up to 152 B on Cortex-M4 and up to 648 B on Cortex-M0+), so set at least that there to scrub them too. Each byte also adds a byte of peak stack. Can be set with `-D`. |
 | `SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS` | `5` | Number of Miller-Rabin witnesses per prime candidate in keygen. Five rounds gives a false-positive probability ≤ 2⁻¹⁰⁰ for random inputs and meets the FIPS 186-4 Table C.3 minimum for every supported size (the required count falls as the primes grow, so RSA-2048's 1024-bit primes are the most demanding). Higher values slow keygen proportionally with marginal security gain. |
 
 Disabling unused sizes shrinks the public-key validator's accept set and lets the test
@@ -304,7 +304,7 @@ the hash of every signature scheme) and `SSFRSAUnitTest` (main.c references it u
 | <a id="ssf-rsa-max-sig-size"></a>`SSF_RSA_MAX_SIG_SIZE` | Constant | Same as `SSF_RSA_MAX_KEY_BYTES`. RSA signatures are always exactly `keyBytes` long. |
 | <a id="ssf-rsa-max-pub-key-der-size"></a>`SSF_RSA_MAX_PUB_KEY_DER_SIZE` | Constant | `SSF_RSA_MAX_KEY_BYTES + 40` — maximum DER size of a PKCS#1 `RSAPublicKey`. |
 | <a id="ssf-rsa-max-priv-key-der-size"></a>`SSF_RSA_MAX_PRIV_KEY_DER_SIZE` | Constant | `5 × SSF_RSA_MAX_KEY_BYTES + 200` — maximum DER size of a PKCS#1 `RSAPrivateKey` (holds `n, e, d, p, q, dp, dq, qInv`). |
-| <a id="ssf-rsa-stack-scrub-bytes"></a>`SSF_RSA_SIGN_STACK_SCRUB_BYTES`, `SSF_RSA_KEYGEN_STACK_SCRUB_BYTES` | Constant | Bytes of stack zeroed below the sign / keygen entry points' frames on return: the depth their `ssfbn` calls reach (Cortex-M4 GCC `-Os`), from `SSF_BN_MAX_MOD_LIMBS` and the window size `SSF_BN_MODEXP_WIN_K`, plus `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`. 8,904 / 7,184 at the RSA-4096 cap with the default window (6,816 / 5,520 at 3072, 4,728 / 3,856 at 2048). |
+| <a id="ssf-rsa-stack-scrub-bytes"></a>`SSF_RSA_SIGN_STACK_SCRUB_BYTES`, `SSF_RSA_KEYGEN_STACK_SCRUB_BYTES` | Constant | Bytes of stack zeroed below the sign / keygen entry points' frames on return: the depth their `ssfbn` calls reach (Cortex-M4 GCC `-Os`), from `SSF_BN_MAX_MOD_LIMBS` and the window size `SSF_BN_MODEXP_WIN_K`, plus `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`. 7,864 / 7,184 at the RSA-4096 cap with the default window (6,032 / 5,520 at 3072, 4,200 / 3,856 at 2048). |
 | <a id="ssfrsahash-t"></a>`SSFRSAHash_t` | Enum | Hash selector: `SSF_RSA_HASH_SHA256`, `SSF_RSA_HASH_SHA384`, `SSF_RSA_HASH_SHA512` (plus `MIN` / `MAX` sentinels). |
 
 <a id="functions"></a>

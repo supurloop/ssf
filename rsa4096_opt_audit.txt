@@ -16,6 +16,8 @@ Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde)
              T36 OPEN.
              T8(b), T8(d) DONE for the sign path (results at the end of file); T8(a) OPEN,
              T8(c) dropped.
+             Fourth pass (code at a28bdac, the sign path's shared frames) added T37: see
+             FOURTH PASS near the end of file. T37 DONE (results at the end of file).
              Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
 
@@ -58,6 +60,7 @@ SUMMARY
   T34  RAM    Miller-Rabin: four fewer working values      } (-10%)                   DONE
   T35  RAM    Keygen: n = p * q made in the encode stage   keygen peak -1,088 B (-9%) DONE
   T36  RAM    Keygen derive: reuse outputs, merge lambda   derive frame -1,280 B      estimate
+  T37  RAM    Sign CRT: half-width values in dead buffers  sign peak -1,040 B (-10%)  DONE
 
   Recommended order: T3-T6 (RAM, no speed or security cost), T1, T2 (if an M0+ port uses RSA),
   T10(a) or (c), T8, T9, T11. T7 and T15 change behaviour or public surface: decide first.
@@ -2524,4 +2527,135 @@ T8(b) + T8(d) AUDIT (2026-12-01)
     caller's stack is not covered. The ssfbn unit test aborts in reduced configurations
     (with OpenSSL linked at 2048-only and 3072-max; ECC-only at ssfbn_ut.c:3986).
   - Not done by the audit: load / store address traces; a 32-bit host build.
+
+FOURTH PASS (2026-12-01, code at a28bdac): the frames both sign chains share
+==========================================================================
+After T8(b) and T8(d) the v1.5 sign peak (10,104 B at the 4096 cap, K = 4) is the entry
+frames (1,200), _SSFRSAPrivateOpCRT's frame (2,792) and the deeper of two chains under it:
+the blinding inverse (6,112) and the CRT exponentiation (6,000). They are 112 B apart, so
+no change to one chain alone (T22, T8(a)) is worth more than 112 B to sign. What is left is
+in the frames above both.
+
+T37. _SSFRSAPrivateOpCRT: the half-width values in the dead full-width buffers  DONE (below)
+    The frame holds three full-width buffers (prod, rInv, rE: 12 L bytes, L the limb cap)
+    and cp, cq, pm1 (6 L) and dpb (2 L + 8). They are never all live:
+      blinding inverse       prod (r), rInv                   everything else unused
+      CRT exponentiations    rInv, cp, cq, pm1, dpb           prod and rE dead
+      recombine, unblind     all three full-width             pm1, dpb dead
+    So: cp and cq are the two halves of prod's storage (c is dead once cB is formed; the
+    verify-after-sign reads c from io again); the blinded exponent is in rE's storage (cB
+    is dead once cp and cq are taken); p - 1 is formed inside _SSFRSABlindExp, in its
+    output, so pm1 is only needed after the exponentiations (m2 mod p, then qInv), again in
+    rE's storage; the recombination h * q + m2 goes to rE, with m2 moved down and zero-
+    extended in prod's storage for the add; result^e goes to prod and c to rE.
+    Estimate: frame 2,792 -> about 1,740 (8 L + about 40), v1.5 sign 10,104 -> about 9,050,
+    PSS 10,376 -> about 9,320; 2048 cap about -550, 3072 cap about -810. Key generation
+    (9,192) is unchanged and is then deeper than v1.5 sign. The inverse chain is the limit
+    again afterwards, so T22 is worth its 112 B at K = 4 on top and no more.
+    No change to the arithmetic, the order of the PRNG draws or any bignum contract: the
+    signatures must come out byte-identical for the same entropy.
+    Cons: views into shared storage, and the order of the steps is what keeps them apart
+    (each reuse point needs its argument written down, and a mutation test); the unit-test
+    blinding hook's second call (c and cB) must come before cp and cq are taken; the sign
+    scrub model's L coefficient changes (both terms) and is re-derived.
+
+T37 RESULTS (2026-12-01, on a28bdac)
+------------------------------------
+What was built (ssfrsa.c)
+  _SSFRSAPrivateOpCRT has three modulus-width buffers and nothing else of size:
+    ta    r; c; cp and cq (views on its low and high halves); m2 zero-extended; result^e
+    rInv  r^-1; the result
+    tb    r^e; cB; blinded dp; blinded dq; m2 mod p; qInv; h * q + m2; c
+  _SSFRSABlindExp takes the prime and forms prime - 1 in its output, so the caller holds no
+  p - 1 / q - 1. The unit-test hook's second call (c, cB) comes before cp and cq are taken;
+  the exponent blinds are drawn before it as before, so the PRNG draws are in the same order.
+  Cleanup wipes ta, rInv and tb over their whole capacity (a key below the largest size
+  leaves m2 above ta's length), each followed by the test-only scrub hook.
+  ssfrsa.h: sign EXP = L (24 + 2 T) + 456 + 8 T (+ 8 for 32 <= T < 256) (was 32 and 472);
+  sign INV = 229 L / 4 + 536 (was 261 L / 4 + 552). K = 4: 7,864 / 6,032 / 4,200 (were 8,904
+  / 6,816 / 4,728).
+
+Tests
+  - Red, then green (scratch, call graph, production configuration): v1.5 sign peak <= 9,100
+    / 7,000 / 4,900 at the three caps (red at 10,104 / 7,760 / 5,416). With the code in and
+    the old model the frame fell 1,040 B and no peak moved (the scrub frame was the peak).
+    With the new model: equal to the depth at 23 of 24 points (8 B over at the 3072 cap,
+    K = 7), never short. At the 2048 cap the scrub helper's own frame is 8 B over its buffer.
+  - Red, then green (ssfrsa_ut.c): the sign scrub constants at K = 4, 5 and 3.
+  - Added (ssfrsa_ut.c), passing before and after, each shown to fail on a mutant: the
+    blinding hook checks cB == c * r^e mod n and the test checks the c it was shown is
+    sig^e mod n (catches the hook, or anything else, reading c after cp and cq are over it);
+    the three buffers are wiped, on a good sign and on one whose result check fails (wrong
+    dp): three hook calls each, none dirty.
+  - Same results: key generation, three v1.5 and three PSS signatures, their verifies and
+    the entropy state afterwards byte-identical before against after from the same entropy:
+    40 runs at 2048, 6 at 3072, 3 at 4096 (host).
+  - Painted stack, qemu, 4096-cap build, 3 seeds: M4 -Os v1.5 sign 10,128 -> 9,088 B, PSS
+    10,400 -> 9,360, stack below the entry point zero afterwards; M4 -Os -flto 10,224 ->
+    9,168 and 10,680 -> 9,624; M0+ -Os 10,168 -> 9,128 and 10,456 -> 9,416; with LTO and on
+    M0+ the same residue as before (margin 0), no limb of p or q. Keygen unchanged.
+  - Mutations (22), each caught: cq one limb low or on top of cp; m2 not moved, moved short,
+    moved before the multiply, not zero-extended or extended one limb short; the hook after
+    the reductions; p in place of p - 1; the wrong prime for either exponent; the product
+    written over its operand; m2 not reduced mod p; the result check inverted or comparing
+    a buffer with itself; ta's length not set (the 2049-bit key); any of the three wipes
+    removed; no wipe on the failure path.
+  - Unit tests: host ssfrsa (and ssfbn); both at K = 3, 5 and 1; both in a 2048-only build
+    with P-384 off at K = 4, 5 and 3; both under ASan + UBSan. Diagnostics: 0 (GCC, clang);
+    build-arm.sh 0 warnings.
+
+Measured (call graph, Cortex-M4 GCC -Os, production configuration, bytes)
+  K = 4                   4096 cap             3072 cap           2048 cap
+  v1.5 sign peak          10,104 -> 9,064      7,760 -> 6,976     5,416 -> 4,896
+  PSS sign peak           10,376 -> 9,336      8,032 -> 7,248     5,688 -> 5,168
+  keygen peak              9,192 (unchanged)   7,080              4,960
+  Frames (4096 cap): _SSFRSAPrivateOpCRT 2,792 -> 1,752; _SSFRSABlindExp 536 -> 544 (not on
+  a peak). Chains below it unchanged (inverse 6,112, exponentiation 6,000). Verify (3,920 /
+  4,240) and private-key validation (8,440) unchanged.
+  Key generation (9,192) is now deeper than v1.5 sign and 144 B under PSS sign.
+  Code: ssfrsa.o -32 B (M4, 6,976 -> 6,944), -40 B (M0+, 7,768 -> 7,728). Speed: not
+  measured; no arithmetic changed (one half-width copy and clear added, three wipes fewer).
+  Margins other builds need over the sign model (call graph, worst of 3 caps x K 1 to 8),
+  old -> new: M4 -O2 0 -> 0; M4 -O3 32 -> 32; M0+ -Os 56 -> 56; M0+ -O2 96 -> 72.
+  Next for sign: the inverse chain is the limit by 112 B at K = 4 (T22 is worth that and no
+  more); beyond that only the entry frames (1,200 / 1,472 for PSS: T28) and the two chains
+  themselves are left.
+
+T37 AUDIT (2026-12-01)
+  Mine, and an independent one given the diff. No correctness or secret-hygiene defect in
+  the code; old and new byte-identical on every key tried. Its experiments:
+  - Lifetimes and aliasing read call by call against ssfbn.c: no routine reads an operand
+    another argument's storage overwrites; none writes past len into the neighbouring view;
+    odd limb counts (the 2049-bit key: 65 limbs, hl 33) and keys below the cap are right;
+    every goto cleanup reaches the three cap-wide wipes. Nothing secret lives longer than
+    before (blinded dq is now overwritten before the recombination; p - 1 exists only
+    inside _SSFRSABlindExp). No new secret-dependent branch or length (by reading; no trace
+    comparison this time).
+  - Old against new, same entropy: 267 keys (OpenSSL keys and their q > p forms; 512 to
+    4096 bits; odd limb counts; just under each cap; e = 3 and a 256-bit e; 33 malformed
+    variants on 7 bases), 12 signs each, at the 4096, 3072 and 2048 caps, -O2 and ASan +
+    UBSan, and entropy failure at four points: 2,430 output pairs (return value, whole sig
+    buffer, length, entropy position), 0 differences, 0 sanitizer reports. Every accepted
+    v1.5 signature equals EM^d mod n in Python (122); every PSS one verifies there (116).
+  - Painted stack, M4 -Os: the scrub is never short at 24 points; clean, no limb of p, q,
+    dp or dq, also for 12 foreign or malformed keys.
+  - 34 mutants x 3 caps x OpenSSL on / off.
+  Found and fixed:
+  - The new wrong-dp wipe test used a helper that asserts when the value's last byte is
+    0xFF: about 1 run in 200 on a fresh key. It now flips a bit instead.
+  - Documented sign margins were higher than the new code needs (none too low). ssfrsa.md
+    and ssfrsa_opt.h now carry the measured figures. Painted-stack need, worst of 3 caps x
+    K 1 to 8, HEAD -> new: M0+ -Os 48 -> 48; M0+ -O2 88 -> 64; M0+ -O3 120 -> 96; M4 -Os
+    -flto 136 -> 120; M4 -O2 -flto 168 -> 144; M4 -O3 -flto 192 -> 152; M0+ -Os -flto 288 ->
+    272; M0+ -O2 -flto 672 -> 632; M0+ -O3 -flto 696 -> 648. (At HEAD the documented "up to
+    152 on M4 / 672 on M0+ with LTO" were exceeded at -O2 / -O3 -flto; they hold again.)
+  Noted, not changed:
+  - Test gaps in a 2048-only build only: no odd-limb key there (ta.len / tb.len mutants
+    survive; a 63-limb modulus is reachable; the audit's differential run covered a 2016-bit
+    key at that cap), and the wipe test's key is at the cap (a wipe by len instead of cap
+    survives). The default and 3072-cap builds catch all of these.
+  - Earlier than this change: no hook on _SSFRSABlindExp's product wipe, the eb1 / eb2
+    wipes or the PRNG de-init; the hook does not see that the exponent blinds are used.
+  - Earlier than this change: with margin 0 on Cortex-M0+ the top limb of q is left 24 B
+    below the scrub after a sign; the documented margin removes it.
 

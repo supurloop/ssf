@@ -629,6 +629,10 @@ typedef struct
     bool rInvOk;      /* r * rInv == 1 mod n */
     bool baseBlinded; /* cBlind != cIn */
     bool expBlindsNZ; /* both exponent blinds non-zero */
+    bool cBlindOk;    /* cBlind == cIn * r^65537 mod n */
+    uint16_t len;     /* limbs in r and cIn */
+    SSFBNLimb_t r[SSF_BN_MAX_MOD_LIMBS];   /* r, as the first call gave it */
+    SSFBNLimb_t cIn[SSF_BN_MAX_MOD_LIMBS]; /* cIn, as the second call gave it */
 } _SSFRSABlindAudit_t;
 
 /* Blinding hook: records in ctx whether the private op's blinds are well formed. Called with */
@@ -657,6 +661,9 @@ static void _SSFRSABlindHook(void *ctx, const SSFBN_t *r, const SSFBN_t *rInv,
         SSFBNModMul(&chk, r, rInv, n); /* r * rInv mod n must be 1 */
         a->rInvOk = (SSFBNCmpUint32(&chk, 1u) == 0);
         SSFBNZeroize(&chk);
+        SSF_REQUIRE((r->len == n->len) && (r->len <= SSF_BN_MAX_MOD_LIMBS));
+        a->len = r->len;
+        memcpy(a->r, r->limbs, (size_t)r->len * sizeof(SSFBNLimb_t));
     }
     else
     {
@@ -670,6 +677,22 @@ static void _SSFRSABlindHook(void *ctx, const SSFBN_t *r, const SSFBN_t *rInv,
 
         a->fired = true;
         a->baseBlinded = (SSFBNCmp(cBlind, cIn) != 0); /* the base was actually blinded */
+
+        /* cIn is still whole when the hook sees it (kept for the caller to check against */
+        /* the signature), and cBlind is cIn * r^e mod n; the test key has e = 65537       */
+        SSF_REQUIRE((cIn->len == a->len) && (cBlind->len == a->len));
+        memcpy(a->cIn, cIn->limbs, (size_t)cIn->len * sizeof(SSFBNLimb_t));
+        {
+            SSFBN_DEFINE(rr, SSF_BN_MAX_MOD_LIMBS);
+            SSFBN_DEFINE(ee, SSF_BN_MAX_MOD_LIMBS);
+
+            SSFBNSetZero(&rr, a->len);
+            memcpy(rr.limbs, a->r, (size_t)a->len * sizeof(SSFBNLimb_t));
+            SSFBNSetUint32(&ee, 65537u, a->len);
+            SSFBNModExp(&chk, &rr, &ee, n);
+            SSFBNModMul(&chk, &chk, cIn, n);
+            a->cBlindOk = (SSFBNCmp(&chk, cBlind) == 0);
+        }
         a->expBlindsNZ = (SSFBNIsZero(expBlindP) == false) && (SSFBNIsZero(expBlindQ) == false);
     }
 }
@@ -1372,19 +1395,19 @@ void SSFRSAUnitTest(void)
     /* Derived sizes match the static call-graph depth per RSA cap; re-measure if a frame changes */
 #if (SSF_BN_MODEXP_WIN_K == 4u) && (SSF_RSA_CONFIG_STACK_SCRUB_MARGIN == 0u)
 #if SSF_BN_MAX_MOD_LIMBS == 128u
-    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 8904u);
+    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 7864u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 7184u);
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE == 5720u);
 #endif
 #elif SSF_BN_MAX_MOD_LIMBS == 96u
-    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 6816u);
+    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 6032u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 5520u);
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE == 4376u);
 #endif
 #elif SSF_BN_MAX_MOD_LIMBS == 64u
-    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 4728u);
+    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 4200u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 3856u);
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE == 3032u);
@@ -1396,17 +1419,17 @@ void SSFRSAUnitTest(void)
     /* at k = 3, where the two inverse terms do: together with k = 4 they pin every term       */
 #if (SSF_BN_MODEXP_WIN_K == 5u) && (SSF_RSA_CONFIG_STACK_SCRUB_MARGIN == 0u)
 #if SSF_BN_MAX_MOD_LIMBS == 128u
-    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 13024u);
+    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 11984u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 11416u);
 #endif
 #elif SSF_BN_MAX_MOD_LIMBS == 96u
-    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 9952u);
+    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 9168u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 8728u);
 #endif
 #elif SSF_BN_MAX_MOD_LIMBS == 64u
-    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 6880u);
+    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 6352u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 6040u);
 #endif
@@ -1414,17 +1437,17 @@ void SSFRSAUnitTest(void)
 #endif /* k = 5, no margin */
 #if (SSF_BN_MODEXP_WIN_K == 3u) && (SSF_RSA_CONFIG_STACK_SCRUB_MARGIN == 0u)
 #if SSF_BN_MAX_MOD_LIMBS == 128u
-    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 8904u);
+    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 7864u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 6112u);
 #endif
 #elif SSF_BN_MAX_MOD_LIMBS == 96u
-    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 6816u);
+    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 6032u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 4664u);
 #endif
 #elif SSF_BN_MAX_MOD_LIMBS == 64u
-    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 4728u);
+    SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 4200u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 3216u);
 #endif
@@ -2285,6 +2308,45 @@ void SSFRSAUnitTest(void)
         SSF_ASSERT(audit.rInvOk == true);
         SSF_ASSERT(audit.baseBlinded == true);
         SSF_ASSERT(audit.expBlindsNZ == true);
+        SSF_ASSERT(audit.cBlindOk == true);
+
+        /* The private operation wipes its three working buffers (they hold c^d * r, the */
+        /* CRT halves and the blinded exponents on the way), when it succeeds and when   */
+        /* its result check fails (a wrong dp)                                            */
+        {
+            uint8_t badKey[SSF_RSA_MAX_PRIV_KEY_DER_SIZE];
+            const uint8_t *dpVal;
+            size_t dpLen;
+
+            _scrubCalls = 0u;
+            _scrubDirty = 0u;
+            _SSFRSAScrubTestHook = _ScrubCheck;
+            SSF_ASSERT(SSFRSASignPKCS1(privKeyDer, privLen, SSF_RSA_HASH_SHA256,
+                                       hash, sizeof(hash), sig2, sizeof(sig2), &sig2Len) == true);
+            SSF_ASSERT(_scrubCalls == 3u);
+            memcpy(badKey, privKeyDer, privLen);
+            _SSFRSAUTGetInt(badKey, privLen, 6u, &dpVal, &dpLen);
+            badKey[(size_t)(dpVal - badKey) + (dpLen - 1u)] ^= 0x02u; /* any dp: no carry */
+            SSF_ASSERT(SSFRSASignPKCS1(badKey, privLen, SSF_RSA_HASH_SHA256,
+                                       hash, sizeof(hash), sig2, sizeof(sig2), &sig2Len) == false);
+            SSF_ASSERT(_scrubCalls == 6u);
+            _SSFRSAScrubTestHook = NULL;
+            SSF_ASSERT(_scrubDirty == 0u);
+        }
+
+        /* The c the hook was shown is the encoded message: sig^e mod n gives it back */
+        {
+            uint8_t em[SSF_RSA_MAX_KEY_BYTES];
+            uint8_t cInBytes[SSF_RSA_MAX_KEY_BYTES];
+            SSFBN_t cInBn;
+
+            cInBn.limbs = audit.cIn;
+            cInBn.len = audit.len;
+            cInBn.cap = (uint16_t)SSF_BN_MAX_MOD_LIMBS;
+            _SSFRSAUTRawPublic(privKeyDer, privLen, sig, sigLen, em);
+            SSF_ASSERT(SSFBNToBytes(&cInBn, cInBytes, sigLen));
+            SSF_ASSERT(memcmp(em, cInBytes, sigLen) == 0);
+        }
 
         /* Signature is valid, and repeated signing (fresh blinds each call) is correct + stable. */
         SSF_ASSERT(SSFRSAVerifyPKCS1(pubKeyDer, pubLen, SSF_RSA_HASH_SHA256,

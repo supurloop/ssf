@@ -1789,7 +1789,8 @@ static void _SSFBNModMulCTShift(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b,
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFBNModMulCTMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const SSFBN_t *m)
 {
-    SSFBNMONT_DEFINE(ctx, SSF_BN_MAX_MOD_LIMBS);
+    SSFBNLimb_t rrL[SSF_BN_MAX_MOD_LIMBS];
+    SSFBNMont_t ctx;
     SSFBN_DEFINE(t, SSF_BN_MAX_MOD_LIMBS);
 
     SSF_REQUIRE(r != NULL);
@@ -1799,16 +1800,26 @@ static void _SSFBNModMulCTMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, c
     SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
     SSF_REQUIRE((m->limbs[0] & 1u) != 0u);
 
+    /* The context's modulus is m itself, read where it lies; only R^2 is the context's own. */
+    /* r may still be m: r is written once, by the last SSFBNMontMul's final subtract, which */
+    /* reads each limb of m before it writes that limb of r. r may not overlap m otherwise.  */
+    ctx.mod.limbs = m->limbs;
+    ctx.mod.len = m->len;
+    ctx.mod.cap = m->cap;
+    ctx.rr.limbs = rrL;
+    ctx.rr.len = 0u;
+    ctx.rr.cap = SSF_BN_MAX_MOD_LIMBS;
+    ctx.mp = 0u;
+    ctx.len = 0u;
+
     /* a * b * R^-1, then times R^2 * R^-1: exact when a < m or b < m (the other < R) */
     SSFBNMontInit(&ctx, m);
     SSFBNMontMul(&t, a, b, &ctx);
     SSFBNMontMul(r, &t, &ctx.rr, &ctx);
 
-    /* Zeroize the intermediate, and the context in case m is a secret prime */
+    /* Zeroize the intermediate, and R^2 mod m in case m is a secret prime */
     SSFBNZeroize(&t);
     _SSF_BN_SCRUB_HOOK(t.limbs, (size_t)t.cap * sizeof(SSFBNLimb_t));
-    SSFBNZeroize(&ctx.mod);
-    _SSF_BN_SCRUB_HOOK(ctx.mod.limbs, (size_t)ctx.mod.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&ctx.rr);
     _SSF_BN_SCRUB_HOOK(ctx.rr.limbs, (size_t)ctx.rr.cap * sizeof(SSFBNLimb_t));
 }
@@ -3910,12 +3921,14 @@ void _SSFBNModExpSelectTest(SSFBNLimb_t *dst, const SSFBNLimb_t *tbl, uint16_t c
 
 /* --------------------------------------------------------------------------------------------- */
 /* r = a^e mod ctx->mod, constant-time fixed-window over caller storage that is wiped after.     */
+/* store holds the table and the pick, (SSF_BN_MODEXP_TBL_N + 1) * cap limbs. The running value */
+/* is kept in r, so r may be neither e nor the context's modulus, both read throughout. r may   */
+/* be a: the base is read before the running value is first written.                            */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFBNModExpMontCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
                                  const SSFBNMont_t *ctx, SSFBNLimb_t *store, uint16_t cap)
 {
     SSFBN_t table[SSF_BN_MODEXP_TBL_N];
-    SSFBN_t result;
     SSFBN_t picked;
     uint32_t nWindows;
     uint32_t winIdx;
@@ -3938,6 +3951,8 @@ static void _SSFBNModExpMontCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
     SSF_REQUIRE(ctx->len <= r->cap);
     SSF_REQUIRE(store != NULL);
     SSF_REQUIRE(ctx->len <= cap);
+    SSF_REQUIRE(r->limbs != e->limbs);
+    SSF_REQUIRE(r->limbs != ctx->mod.limbs);
 
     /* Wire up the table and working descriptors over the caller's storage. */
     for (w = 0u; w < SSF_BN_MODEXP_TBL_N; w++)
@@ -3946,10 +3961,7 @@ static void _SSFBNModExpMontCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
         table[w].len = 0u;
         table[w].cap = cap;
     }
-    result.limbs = &store[(size_t)SSF_BN_MODEXP_TBL_N * cap];
-    result.len = 0u;
-    result.cap = cap;
-    picked.limbs = &store[(size_t)(SSF_BN_MODEXP_TBL_N + 1u) * cap];
+    picked.limbs = &store[(size_t)SSF_BN_MODEXP_TBL_N * cap];
     picked.len = 0u;
     picked.cap = cap;
 
@@ -3962,8 +3974,8 @@ static void _SSFBNModExpMontCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
         SSFBNMontMul(&table[w], &table[w - 1u], &table[1], ctx);
     }
 
-    /* Init result = Mont(1); picked is fully overwritten by each window's select. */
-    SSFBNCopy(&result, &table[0]);
+    /* Running value = Mont(1); picked is fully overwritten by each window's select. */
+    SSFBNCopy(r, &table[0]);
     picked.len = ctx->len;
 
     /* nWindows = ceil(max(e->len, ctx->len) * 32 / k); bits past e->len read as 0 */
@@ -3977,7 +3989,7 @@ static void _SSFBNModExpMontCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
         /* Square k times. */
         for (k = 0u; k < SSF_BN_MODEXP_WIN_K; k++)
         {
-            SSFBNMontSquare(&result, &result, ctx);
+            SSFBNMontSquare(r, r, ctx);
         }
 
         /* Decode this window's k-bit value (MSB first). */
@@ -3992,15 +4004,14 @@ static void _SSFBNModExpMontCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
         /* CT table lookup: every limb of every entry is read; address/timing independent of w. */
         _SSFBNModExpSelect(picked.limbs, store, cap, ctx->len, w);
 
-        /* result = result * picked (= aM^w). */
-        SSFBNMontMul(&result, &result, &picked, ctx);
+        /* r = r * picked (= aM^w). */
+        SSFBNMontMul(r, r, &picked, ctx);
     }
 
-    /* Convert result out of Montgomery form. */
-    SSFBNMontConvertOut(r, &result, ctx);
+    /* Convert the running value out of Montgomery form, in place. */
+    SSFBNMontConvertOut(r, r, ctx);
 
-    /* Zeroize secret material. */
-    SSFBNZeroize(&result);
+    /* Zeroize secret material. Not r, which now holds the answer. */
     SSFBNZeroize(&picked);
     for (w = 0u; w < SSF_BN_MODEXP_TBL_N; w++)
     {
@@ -4038,14 +4049,26 @@ void SSFBNModExpMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN
 {
     /* Residues only -- never the 2N raw-mul intermediate. See ssfbn.md "MAX_MOD_LIMBS". */
     SSFBNLimb_t store[(SSF_BN_MODEXP_TBL_N + 2u) * SSF_BN_MAX_MOD_LIMBS] = {0u};
+    SSFBN_t res;
 
     SSF_REQUIRE(r != NULL);
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(e != NULL);
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->len <= SSF_BN_MAX_MOD_LIMBS);
+    SSF_REQUIRE(r->limbs != NULL);
+    SSF_REQUIRE(ctx->len <= r->cap);
 
-    _SSFBNModExpMontCore(r, a, e, ctx, store, SSF_BN_MAX_MOD_LIMBS);
+    /* The core keeps its running value in its result, which may then be neither e nor the  */
+    /* modulus. Here r may be either, as it always could: the core gets a result of its own */
+    /* in the last slot of the storage, copied out and wiped after.                         */
+    res.limbs = &store[(size_t)(SSF_BN_MODEXP_TBL_N + 1u) * SSF_BN_MAX_MOD_LIMBS];
+    res.len = 0u;
+    res.cap = SSF_BN_MAX_MOD_LIMBS;
+    _SSFBNModExpMontCore(&res, a, e, ctx, store, SSF_BN_MAX_MOD_LIMBS);
+    SSFBNCopy(r, &res);
+    SSFBNZeroize(&res);
+    _SSF_BN_SCRUB_HOOK(store, sizeof(store));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4053,8 +4076,9 @@ void SSFBNModExpMont(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN
 /* --------------------------------------------------------------------------------------------- */
 void SSFBNModExpHalf(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_t *m)
 {
-    SSFBNMONT_DEFINE(mont, SSF_BN_HALF_MOD_LIMBS);
-    SSFBNLimb_t store[(SSF_BN_MODEXP_TBL_N + 2u) * SSF_BN_HALF_MOD_LIMBS] = {0u};
+    SSFBNLimb_t rrL[SSF_BN_HALF_MOD_LIMBS];
+    SSFBNMont_t mont;
+    SSFBNLimb_t store[(SSF_BN_MODEXP_TBL_N + 1u) * SSF_BN_HALF_MOD_LIMBS] = {0u};
 
     SSF_REQUIRE(r != NULL);
     SSF_REQUIRE(r->limbs != NULL);
@@ -4068,13 +4092,23 @@ void SSFBNModExpHalf(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN
     SSF_REQUIRE(m->len <= r->cap);
     SSF_REQUIRE(m->len <= SSF_BN_HALF_MOD_LIMBS);
 
+    /* The context's modulus is m itself, read where it lies (SSFBNMontInit takes a modulus */
+    /* already in place); only R^2 is the context's own. r may then be neither m nor e: the  */
+    /* core, which keeps the running value in r, checks both.                               */
+    mont.mod.limbs = m->limbs;
+    mont.mod.len = m->len;
+    mont.mod.cap = m->cap;
+    mont.rr.limbs = rrL;
+    mont.rr.len = 0u;
+    mont.rr.cap = SSF_BN_HALF_MOD_LIMBS;
+    mont.mp = 0u;
+    mont.len = 0u;
     SSFBNMontInit(&mont, m);
+
     _SSFBNModExpMontCore(r, a, e, &mont, store, SSF_BN_HALF_MOD_LIMBS);
     _SSF_BN_SCRUB_HOOK(store, sizeof(store));
 
-    /* The context holds m (an RSA prime) and R^2 mod m: wipe them too */
-    SSFBNZeroize(&mont.mod);
-    _SSF_BN_SCRUB_HOOK(mont.mod.limbs, (size_t)mont.mod.cap * sizeof(SSFBNLimb_t));
+    /* The context holds R^2 mod m (m an RSA prime): wipe it too */
     SSFBNZeroize(&mont.rr);
     _SSF_BN_SCRUB_HOOK(mont.rr.limbs, (size_t)mont.rr.cap * sizeof(SSFBNLimb_t));
 }
@@ -4553,8 +4587,8 @@ static bool _SSFBNMRRoundPasses(SSFBN_t *x, const SSFBN_t *mOne, const SSFBN_t *
 /* --------------------------------------------------------------------------------------------- */
 /* Limbs of zeroed work storage Miller-Rabin needs for a candidate of at most cap limbs: four  */
 /* residues, R^2 for the Montgomery context (its modulus is the candidate, where it lies) and  */
-/* the exponentiation's table, result and pick                                                */
-#define _SSF_BN_MR_WORK_LIMBS(cap) ((5u + (SSF_BN_MODEXP_TBL_N + 2u)) * (cap))
+/* the exponentiation's table and pick (its running value is kept in x)                       */
+#define _SSF_BN_MR_WORK_LIMBS(cap) ((5u + (SSF_BN_MODEXP_TBL_N + 1u)) * (cap))
 
 /* --------------------------------------------------------------------------------------------- */
 /* Miller-Rabin over the caller's zeroed work storage: true if n passes every round.             */
@@ -4582,7 +4616,7 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
 
     /* Wire the working values over the caller's storage, cap limbs each. The context's modulus */
     /* is the candidate itself (SSFBNMontInit takes a modulus already in place); it is read     */
-    /* only. tmp, the base-2 pretest's temporary, is the exponentiation's result slot, which   */
+    /* only. tmp, the base-2 pretest's temporary, is the exponentiation's pick slot, which     */
     /* the exponentiation overwrites before it reads it.                                       */
     d.limbs = &work[0];
     x.limbs = &work[(size_t)cap];

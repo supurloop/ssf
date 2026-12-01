@@ -4764,14 +4764,16 @@ void SSFBNUnitTest(void)
         _scrubCalls = 0u;
         _scrubDirty = 0u;
         _SSFBNScrubTestHook = _ScrubCheck;
-        /* ModMulCT: t, ctx.mod, ctx.rr (MontInit keeps no copy, BN-09) */
+        /* ModMulCT: t, ctx.rr (the context's modulus is m itself, read where it lies, T8(d)) */
         SSFBNModMulCT(&r, &a, &b, &m);
-        SSF_ASSERT(_scrubCalls == 3u);
+        SSF_ASSERT(_scrubCalls == 2u);
+        SSF_ASSERT(SSFBNCmp(&m, &SSF_BN_NIST_P256) == 0);
         /* ModInvExt (odd m, the safegcd): f, g, d, e, m's copy; the a * r check (ModMulCTOdd's */
-        /* three, its product) and the candidate inverse                                        */
+        /* two, its product) and the candidate inverse                                          */
         _scrubCalls = 0u;
         SSF_ASSERT(SSFBNModInvExt(&r, &a, &m) == true);
-        SSF_ASSERT(_scrubCalls == 10u);
+        SSF_ASSERT(_scrubCalls == 9u);
+        SSF_ASSERT(SSFBNCmp(&m, &SSF_BN_NIST_P256) == 0);
         _SSFBNScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
     }
@@ -5186,14 +5188,15 @@ void SSFBNUnitTest(void)
         }
 
         /* Every working array is wiped (BN-11 scrub hook): f, g, d, e, m's copy; the a * r   */
-        /* check (ModMulCTOdd's three, its product) and the candidate inverse                */
+        /* check (ModMulCTOdd's two, its product) and the candidate inverse                  */
         SSFBNCopy(&m, &SSF_BN_NIST_P256);
         _SSFBNUTFillBelow(&a, &m, 77u);
         _scrubCalls = 0u;
         _scrubDirty = 0u;
         _SSFBNScrubTestHook = _ScrubCheck;
         SSF_ASSERT(SSFBNModInvCT(&r, &a, &m) == true);
-        SSF_ASSERT(_scrubCalls == 10u);
+        SSF_ASSERT(_scrubCalls == 9u);
+        SSF_ASSERT(SSFBNCmp(&m, &SSF_BN_NIST_P256) == 0);
         _SSFBNScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
 
@@ -5822,7 +5825,8 @@ void SSFBNUnitTest(void)
         SSFBNModExp(&rRef, &a, &e, &m);
         SSF_ASSERT((rHalf.len == 1u) && (SSFBNCmp(&rHalf, &rRef) == 0) && SSFBNIsZero(&rHalf));
 
-        /* Window table, residues and the context holding m (storage, mod, rr) are wiped (BN-09) */
+        /* Window table and residues (one storage block) and the context's R^2 are wiped (BN-09). */
+        /* The context's modulus is m itself, read where it lies (T8(d)): it comes back untouched */
         n = SSF_BN_HALF_MOD_LIMBS;
         SSFBNSetZero(&m, n);
         for (k = 0u; k < n; k++) m.limbs[k] = 0xA5A5A5A5u ^ k;
@@ -5832,10 +5836,39 @@ void SSFBNUnitTest(void)
         _scrubCalls = 0u;
         _scrubDirty = 0u;
         _SSFBNScrubTestHook = _ScrubCheck;
+        SSFBNCopy(&rRef, &m);
         SSFBNModExpHalf(&rHalf, &a, &e, &m);
         _SSFBNScrubTestHook = NULL;
-        SSF_ASSERT(_scrubCalls == 3u);
+        SSF_ASSERT(_scrubCalls == 2u);
         SSF_ASSERT(_scrubDirty == 0u);
+        SSF_ASSERT((m.len == n) && (SSFBNCmp(&m, &rRef) == 0));
+
+        /* The running value is kept in r (T8(b)): what r held before does not matter, r may be  */
+        /* a, and r may not be e (read throughout) or m (read throughout, no longer copied)      */
+        SSFBNModExp(&rRef, &a, &e, &m);
+        for (k = 0u; k < rHalf.cap; k++) rHalf.limbs[k] = 0xDEADBEEFu;
+        rHalf.len = rHalf.cap;
+        SSFBNModExpHalf(&rHalf, &a, &e, &m);
+        SSF_ASSERT((rHalf.len == n) && (SSFBNCmp(&rHalf, &rRef) == 0));
+        SSFBNCopy(&rHalf, &a);
+        SSFBNModExpHalf(&rHalf, &rHalf, &e, &m);
+        SSF_ASSERT((rHalf.len == n) && (SSFBNCmp(&rHalf, &rRef) == 0));
+        SSF_ASSERT_TEST(SSFBNModExpHalf(&e, &a, &e, &m));
+        SSF_ASSERT_TEST(SSFBNModExpHalf(&m, &a, &e, &m));
+
+        /* The full-width functions give the core a result of their own, so r may still be e;  */
+        /* that result, the table and the pick are one storage block, wiped before return      */
+        _scrubCalls = 0u;
+        _scrubDirty = 0u;
+        _SSFBNScrubTestHook = _ScrubCheck;
+        SSFBNModExp(&rHalf, &a, &e, &m);
+        _SSFBNScrubTestHook = NULL;
+        SSF_ASSERT(_scrubCalls >= 1u);
+        SSF_ASSERT(_scrubDirty == 0u);
+        SSF_ASSERT((rHalf.len == n) && (SSFBNCmp(&rHalf, &rRef) == 0));
+        SSFBNCopy(&rHalf, &e);
+        SSFBNModExp(&rHalf, &a, &rHalf, &m);
+        SSF_ASSERT((rHalf.len == n) && (SSFBNCmp(&rHalf, &rRef) == 0));
 
         /* One limb wider than SSF_BN_HALF_MOD_LIMBS is a precondition violation */
         n = (uint16_t)(SSF_BN_HALF_MOD_LIMBS + 1u);
@@ -6666,6 +6699,49 @@ void SSFBNUnitTest(void)
         SSFBNSetUint32(&b, 998u, n);
         SSFBNModMulCT(&rCT, &a, &b, &m);
         SSF_ASSERT((rCT.len == n) && (rCT.limbs[0] == 2u) && (rCT.limbs[1] == 0u));
+
+        /* T8(d): the modulus is read where it lies. r may be a or b, and m comes back        */
+        /* untouched. r may also be m itself, as it could when m was copied: the product is   */
+        /* written once, limb by limb, each limb of m read before it is overwritten           */
+        SSFBNSetUint32(&m, 1001u, n);
+        SSFBNSetUint32(&a, 999u, n);
+        SSFBNSetUint32(&b, 998u, n);
+        SSFBNModMulCTOdd(&rOdd, &a, &b, &m);
+        SSF_ASSERT((rOdd.len == n) && (rOdd.limbs[0] == 6u) && (rOdd.limbs[1] == 0u));
+        SSF_ASSERT((m.len == n) && (m.limbs[0] == 1001u) && (m.limbs[1] == 0u));
+        SSFBNCopy(&rOdd, &a);
+        SSFBNModMulCTOdd(&rOdd, &rOdd, &b, &m);
+        SSF_ASSERT((rOdd.len == n) && (rOdd.limbs[0] == 6u) && (rOdd.limbs[1] == 0u));
+        SSFBNCopy(&rOdd, &b);
+        SSFBNModMulCTOdd(&rOdd, &a, &rOdd, &m);
+        SSF_ASSERT((rOdd.len == n) && (rOdd.limbs[0] == 6u) && (rOdd.limbs[1] == 0u));
+        SSFBNCopy(&rCT, &a);
+        SSFBNModMulCT(&rCT, &rCT, &b, &m);
+        SSF_ASSERT((rCT.len == n) && (rCT.limbs[0] == 6u) && (rCT.limbs[1] == 0u));
+        SSF_ASSERT((m.len == n) && (m.limbs[0] == 1001u) && (m.limbs[1] == 0u));
+        SSFBNModMulCTOdd(&m, &a, &b, &m);
+        SSF_ASSERT((m.len == n) && (m.limbs[0] == 6u) && (m.limbs[1] == 0u));
+        SSFBNSetUint32(&m, 1001u, n);
+        SSFBNModMulCT(&m, &a, &b, &m);
+        SSF_ASSERT((m.len == n) && (m.limbs[0] == 6u) && (m.limbs[1] == 0u));
+
+        /* The same at the widest modulus, against the product taken with r apart */
+        n = SSF_BN_MAX_MOD_LIMBS;
+        SSFBNSetZero(&m, n);
+        SSFBNSetZero(&a, n);
+        SSFBNSetZero(&b, n);
+        for (k = 0u; k < n; k++)
+        {
+            m.limbs[k] = 0xC2B2AE35u ^ ((uint32_t)k * 0x9E3779B9u);
+            a.limbs[k] = 0x27D4EB2Fu + ((uint32_t)k * 0x85EBCA6Bu);
+            b.limbs[k] = 0x165667B1u ^ ((uint32_t)k * 0xC2B2AE3Du);
+        }
+        m.limbs[0] |= 1u;
+        m.limbs[n - 1u] |= 0x80000000u;
+        a.limbs[n - 1u] &= 0x7FFFFFFFu;
+        SSFBNModMulCTOdd(&rOdd, &a, &b, &m);
+        SSFBNModMulCTOdd(&m, &a, &b, &m);
+        SSF_ASSERT((m.len == n) && (SSFBNCmp(&m, &rOdd) == 0));
     }
 
     /* ---- BN-12: SSFBNGcd under many swaps, full width, shared twos, r aliasing a or b ---- */

@@ -685,7 +685,9 @@ parity of `m`, which is public:
 
 - **Odd `m`**: `MontMul(MontMul(a, b), R²)` through a Montgomery context built for the call,
   exact because `a × b < m × R` when one operand is `< m` (about 7× faster than the even-`m`
-  path at 2048 bits). Its intermediate and context are wiped.
+  path at 2048 bits). The context reads `m` where it lies and holds only `R²`; that and the
+  intermediate are wiped. `r` may be `a`, `b` or `m` itself, but must not otherwise overlap
+  `m`'s limbs (a view into the same array), which are read while `r` is written.
 - **Even `m`**: schoolbook multiply (already CT) followed by a fixed-iteration
   shift-and-subtract reduction with branchless mask-conditional commits; the iteration count
   and per-iteration work depend only on the limb count of `m`.
@@ -822,7 +824,7 @@ Cost (ARMv7-A Thumb-2 `-Os` instructions; the old inverses for comparison):
 
 The working arrays (`f`, `g`, `d`, `e` and the modulus, each `⌈(32 · n + 2) / 30⌉` limbs) and
 the candidate inverse and check product are sized for `SSF_BN_MAX_MOD_LIMBS`. On Cortex-M4
-`-Os` at the RSA-4096 cap the frame is 3.8 KB, and the whole call about 5.4 KB with the check
+`-Os` at the RSA-4096 cap the frame is 3.8 KB, and the whole call about 6.1 KB with the check
 multiply. `f`, `g`, `d`, `e`, the copy of `m`, the batch matrix, the candidate and the
 product are wiped before it returns (`m` may be a secret prime). Requires two's complement
 integers, arithmetic right shifts of negative values and modular narrowing to `int32_t`; a
@@ -839,7 +841,7 @@ builds narrower than that). Their working storage is sized by that constant rath
 `SSF_BN_CONFIG_MAX_BITS`, so in a build that also enables RSA they need a small fraction of the
 stack of the full-width routines: on Cortex-M4 `-Os` the `SSFBNModInvSmall` frame is 424 B plus
 144 B for the shared safegcd core, against 3.8 KB for `SSFBNModInvCT` at the RSA-4096 cap and
-about 16.8 KB under `SSFBNModInv` → `SSFBNModExp` → `SSFBNModExpMont`. ssfec and ssfecdsa use them for every inverse and mod-n
+about 12.2 KB under `SSFBNModInv` → `SSFBNModExp` → `SSFBNModExpMont`. ssfec and ssfecdsa use them for every inverse and mod-n
 product.
 
 - `SSFBNModInvSmall` runs the constant-time safegcd of [`SSFBNModInvCT`](#modinvct) on
@@ -1038,13 +1040,15 @@ DH key exchange, and `SSFBNModInv` (via Fermat) rely on for side-channel resista
   DH key refresh, the Miller-Rabin witness rounds).
 - [`SSFBNModExpHalf`](#modexp) is `SSFBNModExp` for a modulus of at most
   [`SSF_BN_HALF_MOD_LIMBS`](#ssf-bn-half-mod-limbs) limbs (`SSF_REQUIRE`), with its table,
-  working values and context sized at that width: about half the stack (5.9 KB instead of
+  working values and context sized at that width: about half the stack (6.0 KB instead of
   11.6 KB on Cortex-M4 -Os at the RSA-4096 cap, counting the shared core). It runs the same
-  algorithm and gives the same result, and also wipes its context, which holds `m`. RSA's CRT
+  algorithm and gives the same result. It keeps its running value in `r` and reads `m` where
+  it lies (its context holds only `R²`, which it wipes), so nothing of `m` is copied. RSA's CRT
   private operation uses it for both prime-width exponentiations. The
   exponent may be longer than the modulus (RSA's blinded CRT exponents are two limbs longer).
   `r` may be the same object as `a` (the base is read before the result is written); it must
-  not be `e`.
+  not be `e` or `m` (`SSF_REQUIRE`), nor overlap their limbs, which are read while `r` is
+  being written.
 - All three share one implementation and wipe the table and working values before returning.
 
 `a` should satisfy `a < m`. `e` is processed window-by-window up to the fixed window
@@ -1190,11 +1194,11 @@ on the failure return `p`
 is zeroized. `p` must hold `⌈bitLen / 32⌉` limbs (`SSF_REQUIRE`).
 
 The function owns the Miller-Rabin work storage (four residues, `R²` for the Montgomery
-context and the exponentiation's window table; the context's modulus is the candidate
+context and the exponentiation's window table and pick; the context's modulus is the candidate
 itself, read where it lies in `p`) and hands it to the search, so it is the large frame:
-about 11.8 KB at the RSA-4096 cap. `SSFBNGenPrimeHalf` is the same search with that storage
+about 11.3 KB at the RSA-4096 cap. `SSFBNGenPrimeHalf` is the same search with that storage
 sized for a prime of at most [`SSF_BN_HALF_MOD_LIMBS`](#ssf-bn-half-mod-limbs) limbs, an RSA
-prime, in about 5.9 KB; `bitLen` above `SSF_BN_HALF_MOD_LIMBS × 32` is refused
+prime, in about 5.7 KB; `bitLen` above `SSF_BN_HALF_MOD_LIMBS × 32` is refused
 (`SSF_REQUIRE`). From the same generator state the two return the same prime. RSA key
 generation uses `SSFBNGenPrimeHalf`.
 

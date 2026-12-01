@@ -14,6 +14,8 @@ Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde)
              Third pass (code at dc37fa6, key generation stack) added T31-T36: see THIRD PASS
              near the end of file. T31, T33, T34, T35 DONE (results at the end of file); T32,
              T36 OPEN.
+             T8(b), T8(d) DONE for the sign path (results at the end of file); T8(a) OPEN,
+             T8(c) dropped.
              Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
 
@@ -210,7 +212,7 @@ T7. Public exponent in 8 limbs                                          DONE (re
     Cons: a key with e >= 2^256 is refused where it is accepted today: a behaviour change to
     document and test, in SSFRSAPubKeyIsValid / PrivKeyIsValid too. Not prototyped.
 
-T8. The path below _SSFRSAPrivateOpCRT (6.6 KB)                                OPEN, estimate
+T8. The path below _SSFRSAPrivateOpCRT (6.6 KB)          (b), (d) DONE; (a) OPEN; (c) dropped
     (a) Blinding inverse without SSFBNModInvCT's a * x == 1 check (an internal entry; the
         public function keeps it). A faulted inverse gives a wrong signature, which verify-
         after-sign already rejects. Sign -0.6% (the check cost +2.45 M when it was added);
@@ -1427,6 +1429,17 @@ EARLIER OPEN ITEMS, RE-RATED
   T8(d)  Internal contexts borrow the caller's modulus. Measured: SSFBNModExpHalf -248 B,
          _SSFBNModMulCTMont 1,584 -> 1,080, SSFBNModExpPub 1,064 -> 560. Exp chain to 6,008,
          inverse chain to 5,096. Verify no longer needs it (T24).
+  T8(b), T8(d) re-prototyped 2026-12-01 on ed79fcf (scratch copies, compile only, M4 GCC -Os,
+         production configuration; depth below the sign entry point is 9,408 today):
+           T8(b) alone: exp chain 6,528 -> 6,256; sign unchanged (the inverse chain, 6,616,
+             is the deeper). ssfbn.o -24 B (M4), -20 B (M0+).
+           T8(d) alone: inverse chain 6,112, exp chain 6,272; sign below 9,064 (-344 B).
+             ssfbn.o -4 B (M4), +8 B (M0+).
+           Both: inverse 6,112, exp 6,000; sign below 8,904 (-504 B). ssfbn.o -28 B (M4),
+             -12 B (M0+).
+           Adding T22 (inverse to about 5,096) leaves the exp chain the deeper: sign below
+             about 8,792 (-616 B), for T22's +35 B. So T22 is worth about 112 B to sign once
+             T8(b) and T8(d) are in, not the other way round.
   T9     One context for n across the CRT body: now about -0.9% of sign (was -1.4 to -1.8%;
          T10 made each build 2.6 times cheaper), plus -0.15% for p and q. Still costs a
          context on the peak. Low value.
@@ -2360,4 +2373,155 @@ T33 + T34 AUDIT (2026-12-01, on 95ab9fa; fixes in the commit after it)
   The 16 GB temporary volume filled during the audit: its qemu harness crashed and wrote
   about 9.5 GB of core files. It cleaned those up and re-ran what was affected. The
   earlier audits' scratch trees were deleted by me to make room, with the user's go-ahead.
+
+T8(b) + T8(d) RESULTS (2026-12-01, on ed79fcf)
+----------------------------------------------
+What was built (ssfbn.c)
+  T8(b) _SSFBNModExpMontCore keeps its running value in its result r: no result slot in its
+    storage, which is (T + 1) cap limbs (table, pick). r may then be neither e nor the
+    context's modulus (SSF_REQUIRE); r may be a, as before.
+    - SSFBNModExpHalf and Miller-Rabin pass their own r (the CRT buffers; x).
+    - SSFBNModExpMont (and SSFBNModExp through it) keeps its contract, r == e included: it
+      gives the core a result of its own in the last slot of its (T + 2)-slot storage,
+      copies it out and wipes it. Its frame is unchanged; it is on no peak.
+    - Miller-Rabin's base-2 temporary is now the pick slot (the result slot is gone); its
+      work storage is (5 + T + 1) cap.
+  T8(d) SSFBNModExpHalf and _SSFBNModMulCTMont (behind SSFBNModMulCT for odd m and
+    SSFBNModMulCTOdd) read the modulus where it lies: the context's modulus is the caller's
+    m, SSFBNMontInit finds it in place, and only R^2 is local. They no longer hold or wipe
+    a copy of m. For SSFBNModExpHalf r may not be m (SSF_REQUIRE; new). The multiply still
+    takes r == m (see the audit). Not done: SSFBNModExpPub, SSFBNModExp and _SSFBNModMont
+    (on no peak).
+  ssfrsa.h: sign EXP = L (32 + 2 T) + 472 + 8 T (+ 8 for 32 <= T < 256) (was 36 and 488);
+    sign INV = 261 L / 4 + 552 (was 277 L / 4 + 544); keygen MR = L (20 + 2 T) + 400 + 8 T
+    (+ 8 for T >= 32) (was 22 and 416); keygen INV = 181 L / 4 + 320 (was 197 L / 4 + 312).
+    K = 4: sign 8,904 / 6,816 / 4,728 (were 9,408 / 7,192 / 4,976); keygen 7,184 / 5,520 /
+    3,856 (were 7,456 / 5,728 / 4,000).
+
+Tests
+  - Red, then green (ssfbn_ut.c): the wipe counts (SSFBNModMulCT 2, was 3; SSFBNModInvExt
+    and SSFBNModInvCT 9, were 10; SSFBNModExpHalf 2, was 3), each with "m comes back
+    untouched"; SSFBNModExpHalf with r == e and with r == m are contract violations; the
+    multiply with r == m gives the product (after the audit; first written as a contract
+    violation); the full-width exponentiation wipes its storage with
+    its own result in it (a hook added for this) and still takes r == e.
+  - Added, passing before and after: SSFBNModExpHalf with r full of garbage and with
+    r == a against SSFBNModExp; the multiply with r == a and r == b.
+  - Red, then green (ssfrsa_ut.c): the six scrub constants.
+  - Red, then green (scratch, call graph, production configuration): v1.5 sign peak <=
+    10,150 / 7,800 / 5,450 and keygen peak <= 9,250 / 7,150 / 5,000 at the three caps (red
+    at 10,608 / 8,136 / 5,664 and 9,464 / 7,288 / 5,104). With the code in and the old
+    models the depth fell but no peak moved (the scrub frame was the peak). With the new
+    models: equal to the depth at 23 of 24 points for sign (8 B over at the 3072 cap,
+    K = 7) and at all 24 for keygen; never short.
+  - Same results: key generation, three v1.5 and three PSS signatures, their verifies, and
+    the entropy state afterwards, byte-identical before against after from the same
+    entropy: 40 runs at 2048, 6 at 3072, 3 at 4096 (host).
+  - Painted stack, qemu, 4096-cap build, M4 -Os: v1.5 sign 10,632 -> 10,128 B, PSS 10,904 ->
+    10,400, keygen 9,488 -> 9,216 (24 B of harness); 3 seeds at 2048 and 1 at 4096; stack
+    below each entry point zero afterwards, no limb of p or q. M4 -Os -flto and M0+ -Os
+    (margin 0): the same residue as before the change (sign: 58 / 99 non-zero bytes with
+    LTO, 28 on M0+, no limb of p or q; keygen on M0+: the one limb of the documented margin
+    case).
+  - Mutations, each caught: either new alias check in the core removed; the multiply's
+    removed (while it had one); the convert-out skipped; the running value started from the wrong table
+    entry; the full-width result not wiped (by the test added for it; it passed before);
+    the borrowed modulus wiped in the exponentiation or in the multiply; the pick over the
+    last table entry; the full-width result made r itself; the half-width storage or the
+    Miller-Rabin work array one slot short (those two under ASan).
+  - Unit tests: host ssfbn and ssfrsa; both built with K = 3, 5 and 1; both in a 2048-only
+    build with P-384 off at K = 4, 5 and 3; both under ASan + UBSan. Diagnostics unchanged (GCC and clang);
+    build-arm.sh 0 warnings.
+
+Measured (call graph, Cortex-M4 GCC -Os, production configuration, bytes)
+  K = 4                   4096 cap             3072 cap           2048 cap
+  v1.5 sign peak          10,608 -> 10,104     8,136 -> 7,760     5,664 -> 5,416
+  PSS sign peak           10,880 -> 10,376     8,408 -> 8,032     5,936 -> 5,688
+  keygen peak              9,464 ->  9,192     7,288 -> 7,080     5,104 -> 4,960
+  Chains below _SSFRSAPrivateOpCRT (4096 cap): inverse 6,616 -> 6,112; exponentiation
+  6,528 -> 6,000. Keygen prime search 7,456 -> 7,184; q^-1 6,616 -> 6,112.
+  Frames (4096 cap): SSFBNModExpHalf 5,184 -> 4,672; _SSFBNModExpMontCore 200 -> 184;
+  _SSFBNModMulCTMont 1,584 -> 1,080; SSFBNGenPrimeHalf 5,920 -> 5,664; SSFBNGenPrime 11,808
+  -> 11,296. Verify (3,920 / 4,240) and private-key validation (8,440) unchanged.
+  Margins other builds need over the model, 4096 cap, K = 4 (K = 2), old -> new:
+    sign:   M4 -O2 16 -> 0 (16 -> 0); M4 -O3 48 -> 32; M0+ -Os 56 -> 56; M0+ -O2 120 -> 96
+    keygen: M4 -O2 64 -> 56 (40 -> 24); M4 -O3 below the model (72 -> 56); M0+ -Os 80 -> 88
+            (72 -> 72); M0+ -O2 152 -> 144 (112 -> 88)
+  Code: ssfbn.o +56 B (M4, 18,952 -> 19,008), +52 B (M0+, 23,052 -> 23,104), with the audit's
+  changes. The compile-only prototype had -28 / -12 B: the difference is the alias and
+  result checks and keeping r == e for the full-width functions. A first form with the checks at every layer was +148 B;
+  one with the core taking the running value's storage as an argument was +76 B.
+  ssfrsa.o +12 B (the scrub sizes). Speed: not measured; two modulus copies and their wipes
+  fewer per CRT exponentiation and per constant-time multiply.
+  T22 is now worth about 112 B to sign at K = 4 (the exponentiation chain, 6,000, is the
+  limit once the inverse chain is under it) and about 1 KB to keygen at K = 1 to 3.
+
+T8(b) + T8(d) AUDIT (2026-12-01)
+  Mine, and an independent one given the diff. No wrong result, leak or short scrub model on
+  any path an in-tree caller can reach; equivalent to ed79fcf for keys, signatures, verdicts
+  and PRNG draws everywhere it was tested. Its experiments:
+  - Old and new linked in one binary, 4.73 M cases over 13 host configurations (GCC and
+    clang; K = 1 to 8; three caps): SSFBNModExp, ModExpMont, ModExpHalf, ModMulCT,
+    ModMulCTOdd, ModInvCT, ModInvExt, ModInv; 1 to 128 limbs; ten modulus shapes; bases 0,
+    1, m - 1, unreduced, shorter, longer; exponents 0, 1, 2, all ones, two limbs longer
+    than the modulus, twice its length; r at its least capacity and above, with garbage in
+    it. Identical apart from the contract changes below; operands never modified; nothing
+    written past r's capacity; every result right against Python. ASan + UBSan clean on
+    724 K cases.
+  - Miller-Rabin: 10 configurations, 2.52 M small n each, about 90 K adversarial values,
+    2,200 prime generations: 0 mismatches in verdict, PRNG state or work storage left.
+  - RSA end to end from the same entropy, 16 build configurations (host, and M4 / M0+ under
+    qemu): 356 key generations with v1.5 and PSS signatures and verifies, identical; 297
+    sign fault-injection pairs identical; OpenSSL verifies the new code's signatures.
+  - Every in-tree caller of the changed functions listed (ssfrsa.c and ssfbn.c only; ECC
+    uses none of them): each r is apart from e, m and the context's modulus.
+  - Constant time as compiled: 48 builds (GCC and clang, M0+ / M3 / M4, -Os / -O2, K = 4 and
+    2, old and new), 1,536 program-counter trace comparisons, all identical within a class;
+    a full-size SSFBNModExpHalf (2048-bit modulus, 66-limb exponent, r == a) on three
+    builds identical. The Montgomery primitives are instruction for instruction the same.
+  - Painted stack, 432 old / new pairs (12 builds, two caps, K = 1, 3, 4, margin 0 and 224,
+    both signs and keygen), up to 73 secrets searched: nothing left by new that old did not
+    leave. Call graph: the peaks, frames and models above.
+  Found, and what was done:
+  - The multiply's new "r must not be m" check was not needed: r is written once, by the
+    last SSFBNMontMul's final subtract, which reads each limb of m before writing that limb
+    of r, so r == m gave the right product before and still does (2,738 cases). The check
+    is removed and the unit test now requires the right product with r == m, also at the
+    widest modulus. SSFBNModMulCT is the same for both parities of m again.
+  - SSFBNModExpHalf: r == e and r == m gave the right result before and are refused now.
+    Both checks are needed (r is live throughout). r == e was documented as not allowed;
+    r == m is the real contract change. No in-tree caller is affected. Kept, documented.
+  - An r that overlaps m's limbs without being m (a view one limb into the same array) was
+    right before, when m was copied, and is silently wrong now (3,309 of 6,702
+    SSFBNModExpHalf cases; a few percent for the multiply). ssfbn.md now says r must not
+    overlap m's (or e's) limbs.
+  - SSFBNModExpMont checked the caller's r only when it copied the result out, after the
+    exponentiation, with the result still in the storage. It checks r first now.
+  - The scrub models were pinned in the unit test only at K = 4: a 100 B error in the sign
+    exponentiation term or the keygen inverse term passed. The unit test now has the sizes
+    at K = 5 and K = 3 for the three caps, which with K = 4 reach every term.
+  - Stale text, some of it older: README footnote 38 (SSFBNModExpHalf's frame, 4.7 KB; the
+    K = 3 and K = 5 deltas, which are 1.1 KB / none lower and 4.2 / 4.1 KB higher);
+    ssfbn.md's SSFBNModInvCT whole-call figure (6.1 KB) and SSFBNModInv chain (12.2 KB).
+  - LTO margins, older than this change and documented too low: signing M4 -Os -flto 152 B
+    (was given as 88); M0+ -Os -flto 296 B and M0+ -O2 -flto 672 B (not listed); keygen on
+    M0+ with K = 1 to 3: 232 B at -Os -flto and 576 B at -O2 -flto (were 208 and 528). 224
+    does not cover M0+ with LTO. ssfrsa.md and ssfrsa_opt.h now give these and say an LTO
+    build wants measuring: the depth depends on what else the program calls.
+  Noted, not changed:
+  - SSFBNModExpHalf builds R^2 before the core's alias checks, so an alias assertion leaves
+    R^2 unwiped; an assertion is fatal either way.
+  - Depth above the model on other builds moved by tens of bytes: GCC M0+ -Os keygen 80 ->
+    88 (documented 96), sign at K >= 5 24 -> 40..48; clang M4 -O2 keygen at K = 4 48 -> 96;
+    clang M0+ -Os keygen 36 -> 52. No secret found in the extra bytes. The documented
+    non-LTO margins still cover GCC (now: M4 -O2 0 / 56, M0+ -Os 56 / 88, M0+ -O2 96 / 144).
+  - A storage array one slot short is caught by ASan, and by a crash in a plain build, not
+    by an assertion.
+  - Older than this change: SSFBNModInv (Fermat) with r == a can return true with a wrong
+    inverse for a composite m (a = 0x31, m = 0x41 gives 0x40): its check multiplies r by
+    itself. The context's mp (which fixes the low limb of the modulus) is never wiped by
+    the functions that build a context; the RSA entry scrub covers it, a direct ssfbn
+    caller's stack is not covered. The ssfbn unit test aborts in reduced configurations
+    (with OpenSSL linked at 2048-only and 3072-max; ECC-only at ssfbn_ut.c:3986).
+  - Not done by the audit: load / store address traces; a 32-bit host build.
 

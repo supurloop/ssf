@@ -113,10 +113,11 @@ typedef enum
 
 /* Signing: the deeper of the CRT exponentiation chain and the blinding inverse chain */
 #define SSF_RSA_SIGN_STACK_SCRUB_EXP \
-    ((SSF_RSA_STACK_SCRUB_L * (36u + (2u * SSF_RSA_STACK_SCRUB_T))) + 488u + \
-     (8u * SSF_RSA_STACK_SCRUB_T) + ((SSF_RSA_STACK_SCRUB_T >= 32u) ? 8u : 0u))
+    ((SSF_RSA_STACK_SCRUB_L * (32u + (2u * SSF_RSA_STACK_SCRUB_T))) + 472u + \
+     (8u * SSF_RSA_STACK_SCRUB_T) + \
+     (((SSF_RSA_STACK_SCRUB_T >= 32u) && (SSF_RSA_STACK_SCRUB_T < 256u)) ? 8u : 0u))
 #define SSF_RSA_SIGN_STACK_SCRUB_INV \
-    (((SSF_RSA_STACK_SCRUB_L * 277u) / 4u) + 544u)
+    (((SSF_RSA_STACK_SCRUB_L * 261u) / 4u) + 552u)
 #define SSF_RSA_SIGN_STACK_SCRUB_BYTES \
     (((SSF_RSA_SIGN_STACK_SCRUB_EXP > SSF_RSA_SIGN_STACK_SCRUB_INV) ? \
       SSF_RSA_SIGN_STACK_SCRUB_EXP : SSF_RSA_SIGN_STACK_SCRUB_INV) + \
@@ -125,10 +126,10 @@ typedef enum
 /* deepest for K < 4) and the derive stage (its own frame and the SSFBNMod below it; never the  */
 /* deepest of the three, kept so a change to that stage cannot leave the scrub short unseen)    */
 #define SSF_RSA_KEYGEN_STACK_SCRUB_MR \
-    ((SSF_RSA_STACK_SCRUB_L * (22u + (2u * SSF_RSA_STACK_SCRUB_T))) + 416u + \
+    ((SSF_RSA_STACK_SCRUB_L * (20u + (2u * SSF_RSA_STACK_SCRUB_T))) + 400u + \
      (8u * SSF_RSA_STACK_SCRUB_T) + ((SSF_RSA_STACK_SCRUB_T >= 32u) ? 8u : 0u))
 #define SSF_RSA_KEYGEN_STACK_SCRUB_INV \
-    (((SSF_RSA_STACK_SCRUB_L * 197u) / 4u) + 312u)
+    (((SSF_RSA_STACK_SCRUB_L * 181u) / 4u) + 320u)
 #define SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE \
     ((SSF_RSA_STACK_SCRUB_L * 42u) + 344u)
 #define SSF_RSA_KEYGEN_STACK_SCRUB_MAX2(a, b) (((a) > (b)) ? (a) : (b))

@@ -41,7 +41,7 @@ cores=${*:-cortex-m4 cortex-m0plus}
 warn="-Wall -Wextra -pedantic -Wcast-align -Wno-parentheses -Wdisabled-optimization \
 -fdiagnostics-show-option -Wstrict-overflow=5 -Wformat=2 -Wlogical-op"
 includes="-I. -I_time -I_codec -I_crypto -I_ecc -I_edc -I_fsm -I_debug -I_storage -I_struct \
--I_ui -I_osal -I_opt"
+-I_ui -I_osal -I_opt -I_net"
 defs="-DSSF_CONFIG_HAVE_OPENSSL=0 -DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0"
 
 # Source list comes from build-linux.ninja so the two builds never drift apart.

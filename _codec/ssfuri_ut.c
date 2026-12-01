@@ -847,6 +847,158 @@ static void _SSFURIUTParseHTTP(void)
     _SSFURIUTHTTPIsCleared(isTLS, host, port, target);
 }
 
+/* Expected SSFURIResolve() results; out NULL means the call fails */
+typedef struct
+{
+    const char *base;
+    const char *ref;
+    const char *out;
+} SSFURIUTResolve_t;
+
+#define SSF_URI_UT_BASE "http://a/b/c/d;p?q"
+
+static const SSFURIUTResolve_t _ssfURIUTResolve[] =
+{
+    /* RFC 3986 5.4.1 normal examples */
+    { SSF_URI_UT_BASE, "g:h", "g:h" },
+    { SSF_URI_UT_BASE, "g", "http://a/b/c/g" },
+    { SSF_URI_UT_BASE, "./g", "http://a/b/c/g" },
+    { SSF_URI_UT_BASE, "g/", "http://a/b/c/g/" },
+    { SSF_URI_UT_BASE, "/g", "http://a/g" },
+    { SSF_URI_UT_BASE, "//g", "http://g" },
+    { SSF_URI_UT_BASE, "?y", "http://a/b/c/d;p?y" },
+    { SSF_URI_UT_BASE, "g?y", "http://a/b/c/g?y" },
+    { SSF_URI_UT_BASE, "#s", "http://a/b/c/d;p?q#s" },
+    { SSF_URI_UT_BASE, "g#s", "http://a/b/c/g#s" },
+    { SSF_URI_UT_BASE, "g?y#s", "http://a/b/c/g?y#s" },
+    { SSF_URI_UT_BASE, ";x", "http://a/b/c/;x" },
+    { SSF_URI_UT_BASE, "g;x", "http://a/b/c/g;x" },
+    { SSF_URI_UT_BASE, "g;x?y#s", "http://a/b/c/g;x?y#s" },
+    { SSF_URI_UT_BASE, "", "http://a/b/c/d;p?q" },
+    { SSF_URI_UT_BASE, ".", "http://a/b/c/" },
+    { SSF_URI_UT_BASE, "./", "http://a/b/c/" },
+    { SSF_URI_UT_BASE, "..", "http://a/b/" },
+    { SSF_URI_UT_BASE, "../", "http://a/b/" },
+    { SSF_URI_UT_BASE, "../g", "http://a/b/g" },
+    { SSF_URI_UT_BASE, "../..", "http://a/" },
+    { SSF_URI_UT_BASE, "../../", "http://a/" },
+    { SSF_URI_UT_BASE, "../../g", "http://a/g" },
+
+    /* RFC 3986 5.4.2 abnormal examples (strict parser: "http:g" keeps its scheme) */
+    { SSF_URI_UT_BASE, "../../../g", "http://a/g" },
+    { SSF_URI_UT_BASE, "../../../../g", "http://a/g" },
+    { SSF_URI_UT_BASE, "/./g", "http://a/g" },
+    { SSF_URI_UT_BASE, "/../g", "http://a/g" },
+    { SSF_URI_UT_BASE, "g.", "http://a/b/c/g." },
+    { SSF_URI_UT_BASE, ".g", "http://a/b/c/.g" },
+    { SSF_URI_UT_BASE, "g..", "http://a/b/c/g.." },
+    { SSF_URI_UT_BASE, "..g", "http://a/b/c/..g" },
+    { SSF_URI_UT_BASE, "./../g", "http://a/b/g" },
+    { SSF_URI_UT_BASE, "./g/.", "http://a/b/c/g/" },
+    { SSF_URI_UT_BASE, "g/./h", "http://a/b/c/g/h" },
+    { SSF_URI_UT_BASE, "g/../h", "http://a/b/c/h" },
+    { SSF_URI_UT_BASE, "g;x=1/./y", "http://a/b/c/g;x=1/y" },
+    { SSF_URI_UT_BASE, "g;x=1/../y", "http://a/b/c/y" },
+    { SSF_URI_UT_BASE, "g?y/./x", "http://a/b/c/g?y/./x" },
+    { SSF_URI_UT_BASE, "g?y/../x", "http://a/b/c/g?y/../x" },
+    { SSF_URI_UT_BASE, "g#s/./x", "http://a/b/c/g#s/./x" },
+    { SSF_URI_UT_BASE, "g#s/../x", "http://a/b/c/g#s/../x" },
+    { SSF_URI_UT_BASE, "http:g", "http:g" },
+
+    /* RFC 3986 5.2.2 / 5.2.3 branches not reached by the examples above */
+    { SSF_URI_UT_BASE, "?", "http://a/b/c/d;p?" },
+    { SSF_URI_UT_BASE, "#", "http://a/b/c/d;p?q#" },
+    { SSF_URI_UT_BASE, "s://h/a/../b?q#f", "s://h/b?q#f" },
+    { SSF_URI_UT_BASE, "//h:1/x/../y?q#f", "http://h:1/y?q#f" },
+    { SSF_URI_UT_BASE, "//u@[::1]:8/p", "http://u@[::1]:8/p" },
+    { SSF_URI_UT_BASE, "//[v1.x]", "http://[v1.x]" },
+    { "http://a", "g", "http://a/g" },
+    { "http://a", "", "http://a" },
+    { "http://a?q", "?y", "http://a?y" },
+    { "http://u@[::1]:8/a/b", "c", "http://u@[::1]:8/a/c" },
+    { "s:a/b", "c", "s:a/c" },
+    { "s:a", "c", "s:c" },
+    { "s:", "../c", "s:c" },
+    { "s:/a/b", "../../../c", "s:/c" },
+    { "http://a/b#f", "", "http://a/b" },
+    { "http://a/b#f", "#g", "http://a/b#g" },
+    { "HTTP://A/%7e/b", "c", "HTTP://A/%7e/c" },
+
+    /* Failures: base not absolute or not valid, reference not valid */
+    { "/a/b", "c", NULL },
+    { "//a/b", "c", NULL },
+    { "http://a/ b", "c", NULL },
+    { SSF_URI_UT_BASE, "a b", NULL },
+    { SSF_URI_UT_BASE, "1a:b", NULL },
+    /* A result whose path would start "//" with no authority is not the URI it denotes */
+    { "s:/a/b", "..//c", NULL },
+    { "s:/a/b", "/.//c", NULL },
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFURIResolve() on vectors, output sizes and the properties of every result.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTResolveVectors(void)
+{
+    char out[128];
+    char again[128];
+    SSFURIRef_t ref;
+    size_t i;
+    size_t len;
+    size_t againLen;
+    size_t size;
+
+    for (i = 0; i < (sizeof(_ssfURIUTResolve) / sizeof(_ssfURIUTResolve[0])); i++)
+    {
+        const SSFURIUTResolve_t *v = &_ssfURIUTResolve[i];
+        size_t baseSize = strlen(v->base) + 1u;
+        size_t refSize = strlen(v->ref) + 1u;
+        size_t minSize = 0;
+
+        memset(out, 'x', sizeof(out));
+        len = 99u;
+        /* Does the vector expect a failure? */
+        if (v->out == NULL)
+        {
+            /* Yes, with the output cleared */
+            SSF_ASSERT(SSFURIResolve(v->base, baseSize, v->ref, refSize, out, sizeof(out),
+                                     &len) == false);
+            SSF_ASSERT((out[0] == '\0') && (len == 0u));
+            continue;
+        }
+        SSF_ASSERT(SSFURIResolve(v->base, baseSize, v->ref, refSize, out, sizeof(out), &len));
+        SSF_ASSERT((len == strlen(v->out)) && (strcmp(out, v->out) == 0));
+
+        /* The result is an absolute URI, and resolving it again changes nothing */
+        SSF_ASSERT(SSFURIParse(out, len + 1u, false, &ref));
+        SSF_ASSERT(SSFURIResolve(v->base, baseSize, out, len + 1u, again, sizeof(again),
+                                 &againLen));
+        SSF_ASSERT((againLen == len) && (strcmp(again, out) == 0));
+
+        /* Success from one size up, with the same result; failure, cleared, below it */
+        for (size = 1u; size <= (len + 32u); size++)
+        {
+            size_t sizedLen = 99u;
+            bool isOk;
+
+            memset(again, 'x', sizeof(again));
+            isOk = SSFURIResolve(v->base, baseSize, v->ref, refSize, again, size, &sizedLen);
+            if (isOk && (minSize == 0u)) minSize = size;
+            SSF_ASSERT(isOk == ((minSize != 0u) && (size >= minSize)));
+            if (isOk) SSF_ASSERT((sizedLen == len) && (strcmp(again, out) == 0));
+            else SSF_ASSERT((again[0] == '\0') && (sizedLen == 0u));
+        }
+        SSF_ASSERT(minSize >= (len + 1u));
+
+        /* Sizes that cut off either NUL are not strings */
+        SSF_ASSERT(SSFURIResolve(v->base, baseSize - 1u, v->ref, refSize, out, sizeof(out),
+                                 &len) == false);
+        SSF_ASSERT(SSFURIResolve(v->base, baseSize, v->ref, refSize - 1u, out, sizeof(out),
+                                 &len) == false);
+        SSF_ASSERT((out[0] == '\0') && (len == 0u));
+    }
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Checks that every SSF_REQUIRE of every function asserts.                                      */
 /* --------------------------------------------------------------------------------------------- */
@@ -952,5 +1104,6 @@ void SSFURIUnitTest(void)
     _SSFURIUTParseLimits();
     _SSFURIUTRemoveDots();
     _SSFURIUTParseHTTP();
+    _SSFURIUTResolveVectors();
 }
 #endif /* SSF_CONFIG_URI_UNIT_TEST */

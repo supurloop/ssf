@@ -485,6 +485,176 @@ static bool _SSFURIPortValue(SSFCStrIn_t s, size_t off, size_t len, uint16_t *po
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Sets *offOut and *lenOut to the authority of a parsed reference, without the "//".            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIAuthority(const SSFURIRef_t *ref, size_t *offOut, size_t *lenOut)
+{
+    size_t start;
+    size_t end;
+    size_t bracket;
+
+    SSF_REQUIRE(ref != NULL);
+    SSF_REQUIRE(ref->hasAuthority);
+    SSF_REQUIRE(offOut != NULL);
+    SSF_REQUIRE(lenOut != NULL);
+
+    /* An IP-literal's offsets exclude its brackets */
+    bracket = ((ref->hostType == SSF_URI_HOST_IPV6) ||
+               (ref->hostType == SSF_URI_HOST_IPVFUTURE)) ? 1u : 0u;
+    start = ref->hasUserinfo ? ref->userinfoOff : (ref->hostOff - bracket);
+    end = ref->hasPort ? (size_t)(ref->portOff + ref->portLen) :
+                         (size_t)(ref->hostOff + ref->hostLen + bracket);
+    *offOut = start;
+    *lenOut = end - start;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with srcLen bytes of src appended at outStr[*lenInOut] if they fit with a NUL.   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIPut(SSFCStrOut_t outStr, size_t outStrSize, size_t *lenInOut, const char *src,
+                       size_t srcLen)
+{
+    SSF_REQUIRE(outStr != NULL);
+    SSF_REQUIRE(lenInOut != NULL);
+    SSF_REQUIRE(*lenInOut < outStrSize);
+    SSF_REQUIRE(src != NULL);
+
+    if (srcLen >= (outStrSize - *lenInOut)) return false;
+    memcpy(&outStr[*lenInOut], src, srcLen);
+    *lenInOut += srcLen;
+    outStr[*lenInOut] = '\0';
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the target URI of RFC 3986 5.2.2 to 5.3 built in outStr, else false.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIResolve(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStrIn_t refStr,
+                           const SSFURIRef_t *ref, SSFCStrOut_t outStr, size_t outStrSize,
+                           size_t *outStrLenOut)
+{
+    const SSFURIRef_t *auth;
+    SSFCStrIn_t authStr;
+    const SSFURIRef_t *query;
+    SSFCStrIn_t queryStr;
+    size_t len = 0;
+    size_t pathStart;
+    size_t off;
+    size_t n;
+    bool isDotsRemoved = true;
+
+    SSF_REQUIRE(baseStr != NULL);
+    SSF_REQUIRE(base != NULL);
+    SSF_REQUIRE(refStr != NULL);
+    SSF_REQUIRE(ref != NULL);
+    SSF_REQUIRE(outStr != NULL);
+    SSF_REQUIRE(outStrSize > 0u);
+    SSF_REQUIRE(outStrLenOut != NULL);
+
+    outStr[0] = '\0';
+
+    /* Does the reference have a scheme (5.2.2)? */
+    if (ref->schemeLen > 0u)
+    {
+        /* Yes, it is taken whole, with its dot segments removed */
+        if ((_SSFURIPut(outStr, outStrSize, &len, &refStr[ref->schemeOff], ref->schemeLen) ==
+             false) || (_SSFURIPut(outStr, outStrSize, &len, ":", 1u) == false))
+        { return false; }
+        auth = ref;
+        authStr = refStr;
+    }
+    else
+    {
+        /* No, the scheme is the base's */
+        if ((_SSFURIPut(outStr, outStrSize, &len, &baseStr[base->schemeOff], base->schemeLen) ==
+             false) || (_SSFURIPut(outStr, outStrSize, &len, ":", 1u) == false))
+        { return false; }
+        auth = ref->hasAuthority ? ref : base;
+        authStr = ref->hasAuthority ? refStr : baseStr;
+    }
+
+    /* Is there an authority? */
+    if (auth->hasAuthority)
+    {
+        /* Yes, "//" and the authority as written */
+        _SSFURIAuthority(auth, &off, &n);
+        if ((_SSFURIPut(outStr, outStrSize, &len, "//", 2u) == false) ||
+            (_SSFURIPut(outStr, outStrSize, &len, &authStr[off], n) == false))
+        { return false; }
+    }
+
+    /* The path and query (5.2.2), with the path merged when it is relative (5.2.3) */
+    pathStart = len;
+    query = ref;
+    queryStr = refStr;
+    if ((ref->schemeLen > 0u) || ref->hasAuthority ||
+        ((ref->pathLen > 0u) && (refStr[ref->pathOff] == '/')))
+    {
+        /* The reference's own path */
+        if (_SSFURIPut(outStr, outStrSize, &len, &refStr[ref->pathOff], ref->pathLen) == false)
+        { return false; }
+    }
+    else if (ref->pathLen == 0u)
+    {
+        /* The base's path, unchanged; the base's query unless the reference has one */
+        if (_SSFURIPut(outStr, outStrSize, &len, &baseStr[base->pathOff], base->pathLen) == false)
+        { return false; }
+        isDotsRemoved = false;
+        if (ref->hasQuery == false)
+        {
+            query = base;
+            queryStr = baseStr;
+        }
+    }
+    else
+    {
+        /* Merged: the base path through its last '/', or "/" for an empty path with authority */
+        n = base->pathLen;
+        while ((n > 0u) && (baseStr[base->pathOff + n - 1u] != '/')) n--;
+        if (base->hasAuthority && (base->pathLen == 0u))
+        {
+            if (_SSFURIPut(outStr, outStrSize, &len, "/", 1u) == false) return false;
+        }
+        else if (_SSFURIPut(outStr, outStrSize, &len, &baseStr[base->pathOff], n) == false)
+        {
+            return false;
+        }
+        else { /* The base path's directory is written */ }
+        if (_SSFURIPut(outStr, outStrSize, &len, &refStr[ref->pathOff], ref->pathLen) == false)
+        { return false; }
+    }
+    if (isDotsRemoved)
+    {
+        len = pathStart + SSFURIRemoveDotSegments(&outStr[pathStart], outStrSize - pathStart);
+    }
+
+    /* Without an authority the path may not start with "//" (RFC 3986 3.3) */
+    if ((auth->hasAuthority == false) && ((len - pathStart) >= 2u) &&
+        (outStr[pathStart] == '/') && (outStr[pathStart + 1u] == '/'))
+    {
+        return false;
+    }
+
+    /* Then the query and the reference's fragment (5.3) */
+    if (query->hasQuery)
+    {
+        if ((_SSFURIPut(outStr, outStrSize, &len, "?", 1u) == false) ||
+            (_SSFURIPut(outStr, outStrSize, &len, &queryStr[query->queryOff], query->queryLen) ==
+             false))
+        { return false; }
+    }
+    if (ref->hasFragment)
+    {
+        if ((_SSFURIPut(outStr, outStrSize, &len, "#", 1u) == false) ||
+            (_SSFURIPut(outStr, outStrSize, &len, &refStr[ref->fragmentOff], ref->fragmentLen) ==
+             false))
+        { return false; }
+    }
+    *outStrLenOut = len;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if [a, a + aLen) and [b, b + bLen) do not overlap.                               */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFURIIsApart(const void *a, size_t aLen, const void *b, size_t bLen)
@@ -641,6 +811,9 @@ bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriSize, bool *isTLSOut,
 bool SSFURIResolve(SSFCStrIn_t baseStr, size_t baseSize, SSFCStrIn_t refStr, size_t refSize,
                    SSFCStrOut_t outStr, size_t outStrSize, size_t *outStrLenOut)
 {
+    SSFURIRef_t base;
+    SSFURIRef_t ref;
+
     SSF_REQUIRE(baseStr != NULL);
     SSF_REQUIRE(refStr != NULL);
     SSF_REQUIRE(outStr != NULL);
@@ -649,6 +822,18 @@ bool SSFURIResolve(SSFCStrIn_t baseStr, size_t baseSize, SSFCStrIn_t refStr, siz
     SSF_REQUIRE(_SSFURIIsApart(baseStr, baseSize, outStr, outStrSize));
     SSF_REQUIRE(_SSFURIIsApart(refStr, refSize, outStr, outStrSize));
 
+    *outStrLenOut = 0;
+
+    /* Is the base an absolute URI, the reference a URI-reference, and the result built? */
+    if (SSFURIParse(baseStr, baseSize, false, &base) && SSFURIParse(refStr, refSize, true, &ref) &&
+        _SSFURIResolve(baseStr, &base, refStr, &ref, outStr, outStrSize, outStrLenOut))
+    {
+        /* Yes, and it is itself an absolute URI */
+        SSF_ENSURE(SSFURIParse(outStr, outStrSize, false, &ref));
+        return true;
+    }
+
+    /* No, report nothing */
     outStr[0] = '\0';
     *outStrLenOut = 0;
     return false;

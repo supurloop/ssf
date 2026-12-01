@@ -911,6 +911,10 @@ size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStr, size_t pathStrSize)
 bool SSFURIPctEncode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, size_t outStrSize,
                      size_t *outStrLenOut)
 {
+    size_t i;
+    size_t len = 0;
+    size_t need = 1;
+
     SSF_REQUIRE(in != NULL);
     SSF_REQUIRE(outStr != NULL);
     SSF_REQUIRE(outStrSize > 0u);
@@ -919,7 +923,36 @@ bool SSFURIPctEncode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, size_
 
     outStr[0] = '\0';
     *outStrLenOut = 0;
-    return false;
+
+    /* Measure first, NUL included, stopping at outStrSize so the sum cannot wrap */
+    for (i = 0; i < inLen; i++)
+    {
+        need += (_SSFURICharClass(in[i]) == _SSF_URI_CC_UNRESERVED) ? 1u : 3u;
+        if (need > outStrSize) return false;
+    }
+
+    /* Unreserved bytes as they are, all others as "%XX" in upper case (RFC 3986 2.1, 2.3) */
+    for (i = 0; i < inLen; i++)
+    {
+        /* Is the byte unreserved? */
+        if (_SSFURICharClass(in[i]) == _SSF_URI_CC_UNRESERVED)
+        {
+            /* Yes */
+            outStr[len] = (char)in[i];
+            len++;
+        }
+        else
+        {
+            /* No, escape it */
+            outStr[len] = '%';
+            SSF_ENSURE(SSFHexBinToByte(in[i], &outStr[len + 1u], 2u, SSF_HEX_CASE_UPPER));
+            len += 3u;
+        }
+    }
+    outStr[len] = '\0';
+    SSF_ENSURE((len + 1u) == need);
+    *outStrLenOut = len;
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -928,6 +961,11 @@ bool SSFURIPctEncode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, size_
 bool SSFURIPctDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t outSize,
                      size_t *outLenOut)
 {
+    size_t r;
+    size_t w = 0;
+    size_t len = 0;
+    uint8_t b;
+
     SSF_REQUIRE(inStr != NULL);
     SSF_REQUIRE(out != NULL);
     SSF_REQUIRE(outLenOut != NULL);
@@ -935,5 +973,36 @@ bool SSFURIPctDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t ou
                 _SSFURIIsApart(inStr, inStrLen, out, outSize));
 
     *outLenOut = 0;
-    return false;
+
+    /* Validate and measure first, so a failure writes nothing (RFC 3986 2.1) */
+    for (r = 0; r < inStrLen; r++)
+    {
+        /* Is it a '%' not followed by two hex digits? */
+        if ((inStr[r] == '%') &&
+            (((r + 2u) >= inStrLen) || (SSFHexByteToBin(&inStr[r + 1u], &b) == false)))
+        {
+            /* Yes */
+            return false;
+        }
+        if (inStr[r] == '%') r += 2u;
+        len++;
+    }
+    if (len > outSize) return false;
+
+    /* Decode; the write index never passes the read index, so out may be inStr */
+    for (r = 0; r < inStrLen; r++)
+    {
+        /* Is it an escape? */
+        if (inStr[r] == '%')
+        {
+            /* Yes */
+            SSF_ENSURE(SSFHexByteToBin(&inStr[r + 1u], &out[w]));
+            r += 2u;
+        }
+        else { out[w] = (uint8_t)inStr[r]; }
+        w++;
+    }
+    SSF_ENSURE(w == len);
+    *outLenOut = len;
+    return true;
 }

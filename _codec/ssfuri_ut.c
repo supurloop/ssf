@@ -29,6 +29,7 @@
 /* NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED  */
 /* OF THE POSSIBILITY OF SUCH DAMAGE.                                                            */
 /* --------------------------------------------------------------------------------------------- */
+#include <stdio.h>
 #include <string.h>
 #include "ssfassert.h"
 #include "ssfport.h"
@@ -999,6 +1000,148 @@ static void _SSFURIUTResolveVectors(void)
     }
 }
 
+/* Percent-encoding pairs: raw bytes and their encoding */
+typedef struct
+{
+    const char *raw;
+    size_t rawLen;
+    const char *enc;
+} SSFURIUTPct_t;
+
+static const SSFURIUTPct_t _ssfURIUTPct[] =
+{
+    /* RFC 3986 2.1: SP is "%20" */
+    { " ", 1u, "%20" },
+    /* RFC 3986 2.5: U+00C0 and U+30A2 as UTF-8 octets */
+    { "A\xc3\x80", 3u, "A%C3%80" },
+    { "\xe3\x82\xa2", 3u, "%E3%82%A2" },
+    /* RFC 3986 2.3: unreserved characters are never encoded */
+    { SSF_URI_UT_UNRESERVED, sizeof(SSF_URI_UT_UNRESERVED) - 1u, SSF_URI_UT_UNRESERVED },
+    /* RFC 3986 2.2: reserved characters are encoded as data */
+    { ":/?#[]@!$&'()*+,;=", 18u, "%3A%2F%3F%23%5B%5D%40%21%24%26%27%28%29%2A%2B%2C%3B%3D" },
+    /* NUL, '%' and the empty string */
+    { "a\0b", 3u, "a%00b" },
+    { "%", 1u, "%25" },
+    { "", 0u, "" },
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFURIPctEncode() and SSFURIPctDecode() on vectors, every byte and sizes.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTPct(void)
+{
+    char enc[256];
+    char expected[8];
+    uint8_t raw[256];
+    uint8_t buf[256];
+    size_t len;
+    size_t i;
+    uint32_t c;
+
+    for (i = 0; i < (sizeof(_ssfURIUTPct) / sizeof(_ssfURIUTPct[0])); i++)
+    {
+        const SSFURIUTPct_t *v = &_ssfURIUTPct[i];
+        size_t encLen = strlen(v->enc);
+
+        /* Encode, exact fit and one short */
+        SSF_ASSERT(SSFURIPctEncode((const uint8_t *)v->raw, v->rawLen, enc, encLen + 1u, &len));
+        SSF_ASSERT((len == encLen) && (strcmp(enc, v->enc) == 0));
+        if (encLen > 0u)
+        {
+            SSF_ASSERT(SSFURIPctEncode((const uint8_t *)v->raw, v->rawLen, enc, encLen, &len) ==
+                       false);
+            SSF_ASSERT((len == 0u) && (enc[0] == '\0'));
+        }
+
+        /* Decode, exact fit and one short; a failed decode leaves the output untouched */
+        memset(raw, 0xa5, sizeof(raw));
+        SSF_ASSERT(SSFURIPctDecode(v->enc, encLen, raw, v->rawLen, &len));
+        SSF_ASSERT((len == v->rawLen) && (memcmp(raw, v->raw, len) == 0));
+        if (v->rawLen > 0u)
+        {
+            memset(raw, 0xa5, sizeof(raw));
+            len = 99u;
+            SSF_ASSERT(SSFURIPctDecode(v->enc, encLen, raw, v->rawLen - 1u, &len) == false);
+            SSF_ASSERT((len == 0u) && (raw[0] == 0xa5u));
+        }
+    }
+
+    /* Lower case hex digits decode too (RFC 3986 2.1); '+' is not a space */
+    SSF_ASSERT(SSFURIPctDecode("%c3%80+%7e", 10u, raw, sizeof(raw), &len));
+    SSF_ASSERT((len == 4u) && (memcmp(raw, "\xc3\x80+~", 4u) == 0));
+
+    /* Every single byte: unreserved as itself, anything else as "%XX" in upper case */
+    for (c = 0; c < 256u; c++)
+    {
+        uint8_t b = (uint8_t)c;
+
+        if ((c != 0u) && (strchr(SSF_URI_UT_UNRESERVED, (int)c) != NULL))
+        {
+            expected[0] = (char)c;
+            expected[1] = '\0';
+        }
+        else (void)snprintf(expected, sizeof(expected), "%%%02X", (unsigned int)c);
+        SSF_ASSERT(SSFURIPctEncode(&b, 1u, enc, sizeof(enc), &len));
+        SSF_ASSERT((len == strlen(expected)) && (strcmp(enc, expected) == 0));
+        SSF_ASSERT(SSFURIPctDecode(enc, len, raw, sizeof(raw), &len));
+        SSF_ASSERT((len == 1u) && (raw[0] == b));
+    }
+
+    /* Every two-byte string round trips, and its encoding is a valid path segment */
+    for (c = 0; c < 65536u; c++)
+    {
+        uint8_t two[2];
+        SSFURIRef_t ref;
+
+        two[0] = (uint8_t)(c >> 8);
+        two[1] = (uint8_t)c;
+        memcpy(enc, "s:", 2u);
+        SSF_ASSERT(SSFURIPctEncode(two, 2u, &enc[2], sizeof(enc) - 2u, &len));
+        SSF_ASSERT(SSFURIParse(enc, sizeof(enc), false, &ref));
+        SSF_ASSERT((ref.pathLen == len) && (ref.hasQuery == false) && (ref.hasFragment == false));
+        SSF_ASSERT(SSFURIPctDecode(&enc[2], len, raw, 2u, &len));
+        SSF_ASSERT((len == 2u) && (memcmp(raw, two, 2u) == 0));
+    }
+
+    /* Strict decoding: '%' must be followed by two hex digits */
+    {
+        static const char *bad[] = { "%", "%4", "%4G", "%G4", "a%", "%%41", "%x0", "ab%2" };
+
+        for (i = 0; i < (sizeof(bad) / sizeof(bad[0])); i++)
+        {
+            memset(raw, 0xa5, sizeof(raw));
+            len = 99u;
+            SSF_ASSERT(SSFURIPctDecode(bad[i], strlen(bad[i]), raw, sizeof(raw), &len) == false);
+            SSF_ASSERT((len == 0u) && (raw[0] == 0xa5u));
+        }
+    }
+    for (c = 0; c < 256u; c++)
+    {
+        char in[3];
+        bool isHex = ((c != 0u) && (strchr(SSF_URI_UT_DIGIT "ABCDEFabcdef", (int)c) != NULL));
+
+        in[0] = '%';
+        in[1] = (char)c;
+        in[2] = '0';
+        SSF_ASSERT(SSFURIPctDecode(in, 3u, raw, sizeof(raw), &len) == isHex);
+        in[1] = '0';
+        in[2] = (char)c;
+        SSF_ASSERT(SSFURIPctDecode(in, 3u, raw, sizeof(raw), &len) == isHex);
+    }
+
+    /* Decoding in place, and the length counts bytes, not a C string */
+    memcpy(buf, "a%20b%00c", 9u);
+    SSF_ASSERT(SSFURIPctDecode((const char *)buf, 9u, buf, sizeof(buf), &len));
+    SSF_ASSERT((len == 5u) && (memcmp(buf, "a b\0c", 5u) == 0));
+
+    /* Empty inputs: an empty string, and nothing decoded into no room */
+    SSF_ASSERT(SSFURIPctEncode(raw, 0u, enc, 1u, &len));
+    SSF_ASSERT((len == 0u) && (enc[0] == '\0'));
+    SSF_ASSERT(SSFURIPctDecode("", 0u, raw, 0u, &len));
+    SSF_ASSERT(len == 0u);
+    SSF_ASSERT(SSFURIPctDecode("a", 1u, raw, 0u, &len) == false);
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Checks that every SSF_REQUIRE of every function asserts.                                      */
 /* --------------------------------------------------------------------------------------------- */
@@ -1105,5 +1248,6 @@ void SSFURIUnitTest(void)
     _SSFURIUTRemoveDots();
     _SSFURIUTParseHTTP();
     _SSFURIUTResolveVectors();
+    _SSFURIUTPct();
 }
 #endif /* SSF_CONFIG_URI_UNIT_TEST */

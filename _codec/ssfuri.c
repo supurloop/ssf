@@ -61,7 +61,7 @@
 #define _SSF_URI_IPV6_PIECES (8u)
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the character classes of c, 0 if it belongs to none.                                */
+/* Returns the character classes of c, 0 if it belongs to none.                                  */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFURICharClass(uint8_t c)
 {
@@ -445,6 +445,46 @@ static bool _SSFURIParseRef(SSFCStrIn_t uriStr, size_t len, bool isRelativeAllow
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if s[off..off + len) equals the lower case lowerStr, ignoring ASCII case.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIIsEqualCI(SSFCStrIn_t s, size_t off, size_t len, SSFCStrIn_t lowerStr)
+{
+    size_t i;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(lowerStr != NULL);
+
+    if (len != strlen(lowerStr)) return false;
+    for (i = 0; i < len; i++)
+    {
+        if (SSFStrCharToLower(s[off + i]) != lowerStr[i]) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with *portOut set from the decimal s[off..off + len) if it is 1..65535.          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIPortValue(SSFCStrIn_t s, size_t off, size_t len, uint16_t *portOut)
+{
+    uint32_t value = 0;
+    size_t i;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(portOut != NULL);
+
+    for (i = 0; i < len; i++)
+    {
+        /* The parser has checked the digits; stop as soon as the value is out of range */
+        value = (value * 10u) + (uint32_t)(s[off + i] - '0');
+        if (value > 65535u) return false;
+    }
+    if (value == 0u) return false;
+    *portOut = (uint16_t)value;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if [a, a + aLen) and [b, b + bLen) do not overlap.                               */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFURIIsApart(const void *a, size_t aLen, const void *b, size_t bLen)
@@ -497,6 +537,13 @@ bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriSize, bool *isTLSOut,
                      SSFCStrOut_t hostStrOut, size_t hostStrOutSize, uint16_t *portOut,
                      SSFCStrOut_t targetStrOut, size_t targetStrOutSize)
 {
+    SSFURIRef_t ref;
+    size_t i;
+    size_t targetLen;
+    size_t need;
+    uint16_t port = 0;
+    bool isTLS;
+
     SSF_REQUIRE(uriStr != NULL);
     SSF_REQUIRE(isTLSOut != NULL);
     SSF_REQUIRE(hostStrOut != NULL);
@@ -512,7 +559,80 @@ bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriSize, bool *isTLSOut,
     *portOut = 0;
     hostStrOut[0] = '\0';
     targetStrOut[0] = '\0';
-    return false;
+
+    /* Is it an absolute URI with a scheme of http or https (RFC 9110 4.2.1, 4.2.2)? */
+    if ((SSFURIParse(uriStr, uriSize, false, &ref) == false) ||
+        ((_SSFURIIsEqualCI(uriStr, ref.schemeOff, ref.schemeLen, "http") == false) &&
+         (_SSFURIIsEqualCI(uriStr, ref.schemeOff, ref.schemeLen, "https") == false)))
+    {
+        /* No */
+        return false;
+    }
+    /* Yes, is there a non-empty IPv4 or DNS host and no userinfo (RFC 9110 4.2.1, 4.2.4)? */
+    if ((ref.hostLen == 0u) || ref.hasUserinfo ||
+        ((ref.hostType != SSF_URI_HOST_REG_NAME) && (ref.hostType != SSF_URI_HOST_IPV4)))
+    {
+        /* No */
+        return false;
+    }
+    /* Yes, a DNS name holds only unreserved characters, without pct-encoding */
+    for (i = 0; i < ref.hostLen; i++)
+    {
+        if (_SSFURICharClass((uint8_t)uriStr[ref.hostOff + i]) != _SSF_URI_CC_UNRESERVED)
+        { return false; }
+    }
+    isTLS = (ref.schemeLen == 5u);
+
+    /* Is the port absent or empty (RFC 3986 3.2.3)? */
+    if (ref.portLen == 0u)
+    {
+        /* Yes, use the scheme's default */
+        port = isTLS ? 443u : 80u;
+    }
+    else if (_SSFURIPortValue(uriStr, ref.portOff, ref.portLen, &port) == false)
+    {
+        /* No, and it is not 1..65535 */
+        return false;
+    }
+    else { /* No, a valid port */ }
+
+    /* Is the host, or the path as written, too long for its output? */
+    if ((ref.hostLen >= hostStrOutSize) || (ref.pathLen >= targetStrOutSize)) return false;
+
+    /* No, the target is the path without dot segments, "/" if empty (RFC 9112 3.2.1) */
+    memcpy(targetStrOut, &uriStr[ref.pathOff], ref.pathLen);
+    targetStrOut[ref.pathLen] = '\0';
+    targetLen = SSFURIRemoveDotSegments(targetStrOut, targetStrOutSize);
+    if (targetLen == 0u)
+    {
+        targetStrOut[0] = '/';
+        targetLen = 1u;
+    }
+
+    /* Then the query, kept even when empty (RFC 3986 6.2.3); the fragment is never sent */
+    need = targetLen + 1u;
+    if (ref.hasQuery) need += 1u + ref.queryLen;
+    if (need > targetStrOutSize)
+    {
+        /* Too long with the query: clear the partial target */
+        targetStrOut[0] = '\0';
+        return false;
+    }
+    if (ref.hasQuery)
+    {
+        targetStrOut[targetLen] = '?';
+        memcpy(&targetStrOut[targetLen + 1u], &uriStr[ref.queryOff], ref.queryLen);
+        targetLen += 1u + ref.queryLen;
+    }
+    targetStrOut[targetLen] = '\0';
+
+    /* Host names are case-insensitive; lower case is the normal form (RFC 3986 6.2.2.1) */
+    memcpy(hostStrOut, &uriStr[ref.hostOff], ref.hostLen);
+    hostStrOut[ref.hostLen] = '\0';
+    SSF_ENSURE(SSFStrToCase(hostStrOut, hostStrOutSize, SSF_STR_CASE_LOWER));
+    *isTLSOut = isTLS;
+    *portOut = port;
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -540,12 +660,64 @@ bool SSFURIResolve(SSFCStrIn_t baseStr, size_t baseSize, SSFCStrIn_t refStr, siz
 size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStr, size_t pathStrSize)
 {
     size_t pathLen = 0;
+    size_t r = 0;
+    size_t w = 0;
 
     SSF_REQUIRE(pathStr != NULL);
     SSF_REQUIRE(pathStrSize > 0u);
     SSF_REQUIRE(SSFStrLen(pathStr, pathStrSize, &pathLen));
 
-    return pathLen;
+    /* RFC 3986 5.2.4, in place: the output end w never passes the input start r */
+    while (r < pathLen)
+    {
+        size_t rest = pathLen - r;
+        const char *in = &pathStr[r];
+
+        /* A: does the input start with "../" or "./"? */
+        if ((rest >= 3u) && (memcmp(in, "../", 3) == 0)) r += 3u;
+        else if ((rest >= 2u) && (memcmp(in, "./", 2) == 0)) r += 2u;
+        /* B: does it start with "/./", or is it "/."? */
+        else if ((rest >= 3u) && (memcmp(in, "/./", 3) == 0)) r += 2u;
+        else if ((rest == 2u) && (memcmp(in, "/.", 2) == 0))
+        {
+            /* Yes, it becomes "/"; the byte rewritten is input not yet read */
+            r += 1u;
+            pathStr[r] = '/';
+        }
+        /* C: does it start with "/../", or is it "/.."? */
+        else if (((rest >= 4u) && (memcmp(in, "/../", 4) == 0)) ||
+                 ((rest == 3u) && (memcmp(in, "/..", 3) == 0)))
+        {
+            /* Yes, it becomes "/" and the last output segment and its '/' are removed */
+            if (rest == 3u)
+            {
+                r += 2u;
+                pathStr[r] = '/';
+            }
+            else { r += 3u; }
+            while ((w > 0u) && (pathStr[w - 1u] != '/')) w--;
+            if (w > 0u) w--;
+        }
+        /* D: is it "." or ".."? */
+        else if (((rest == 1u) && (in[0] == '.')) || ((rest == 2u) && (memcmp(in, "..", 2) == 0)))
+        {
+            /* Yes, it is removed */
+            r = pathLen;
+        }
+        else
+        {
+            /* E: no, move the first segment, with its leading '/', to the output */
+            do
+            {
+                pathStr[w] = pathStr[r];
+                w++;
+                r++;
+            } while ((r < pathLen) && (pathStr[r] != '/'));
+        }
+    }
+    pathStr[w] = '\0';
+    SSF_ENSURE(w <= pathLen);
+    return w;
 }
 
 /* --------------------------------------------------------------------------------------------- */

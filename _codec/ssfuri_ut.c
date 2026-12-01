@@ -33,6 +33,7 @@
 #include "ssfassert.h"
 #include "ssfport.h"
 #include "ssfuri.h"
+#include "ssfhttphdr.h"
 
 #if SSF_CONFIG_URI_UNIT_TEST == 1
 
@@ -594,6 +595,258 @@ static void _SSFURIUTParseLimits(void)
     _SSFURIUTIsCleared(&ref);
 }
 
+/* Expected SSFURIRemoveDotSegments() results */
+typedef struct
+{
+    const char *in;
+    const char *out;
+} SSFURIUTDots_t;
+
+static const SSFURIUTDots_t _ssfURIUTDots[] =
+{
+    /* RFC 3986 5.2.4 examples */
+    { "/a/b/c/./../../g", "/a/g" }, { "mid/content=5/../6", "mid/6" },
+    /* One case per step of the 5.2.4 algorithm */
+    { "../a", "a" }, { "./a", "a" }, { "/./a", "/a" }, { "/.", "/" }, { "/../a", "/a" },
+    { "/..", "/" }, { ".", "" }, { "..", "" }, { "", "" }, { "/", "/" }, { "a", "a" },
+    { "a/..", "/" }, { "/a/b/..", "/a/" }, { "/a/b/../..", "/" }, { "/a/./b/./c", "/a/b/c" },
+    { "...", "..." }, { "/a/..b", "/a/..b" }, { "/a/b./", "/a/b./" }, { "/%2E/a", "/%2E/a" },
+    { "//a/../b", "//b" }, { "../../..", "" }, { "/../../a/", "/a/" },
+};
+
+/* Expected SSFURIParseHTTP() results */
+typedef struct
+{
+    const char *uri;
+    bool isTLS;
+    const char *host;
+    uint16_t port;
+    const char *target;
+} SSFURIUTHTTP_t;
+
+static const SSFURIUTHTTP_t _ssfURIUTHTTPOk[] =
+{
+    /* RFC 9110 4.2.3 (and RFC 3986 6.2.3): one resource, three spellings */
+    { "http://example.com:80/~smith/home.html", false, "example.com", 80u, "/~smith/home.html" },
+    { "http://EXAMPLE.com/%7Esmith/home.html", false, "example.com", 80u, "/%7Esmith/home.html" },
+    { "http://EXAMPLE.com:/%7esmith/home.html", false, "example.com", 80u,
+      "/%7esmith/home.html" },
+    /* Schemes and default ports (RFC 9110 4.2.1, 4.2.2) */
+    { "https://example.com/", true, "example.com", 443u, "/" },
+    { "HTTPS://h:/", true, "h", 443u, "/" },
+    { "HtTp://h", false, "h", 80u, "/" },
+    /* Ports */
+    { "http://h:1/", false, "h", 1u, "/" },
+    { "http://h:65535/", false, "h", 65535u, "/" },
+    { "https://h:000080/", true, "h", 80u, "/" },
+    { "http://h:443/", false, "h", 443u, "/" },
+    /* Hosts */
+    { "http://192.0.2.16:8080/x", false, "192.0.2.16", 8080u, "/x" },
+    { "http://1.2.3.04/", false, "1.2.3.04", 80u, "/" },
+    { "http://a~b_c-d.E9/", false, "a~b_c-d.e9", 80u, "/" },
+    { "http://ExAmPle.COM", false, "example.com", 80u, "/" },
+    /* Targets (RFC 9112 3.2.1; RFC 3986 5.2.2, 6.2.3) */
+    { "http://h?", false, "h", 80u, "/?" },
+    { "http://h?q", false, "h", 80u, "/?q" },
+    { "http://h#f", false, "h", 80u, "/" },
+    { "http://h/p?q#f", false, "h", 80u, "/p?q" },
+    { "http://h/a/./b/../c", false, "h", 80u, "/a/c" },
+    { "http://h/..", false, "h", 80u, "/" },
+    { "http://h/a/..?x=/../y", false, "h", 80u, "/?x=/../y" },
+    { "http://h/%2E%2E/a", false, "h", 80u, "/%2E%2E/a" },
+    { "http://h/a:b@c;d=e,f/!$&'()*+", false, "h", 80u, "/a:b@c;d=e,f/!$&'()*+" },
+    { "http://h/?/?:@", false, "h", 80u, "/?/?:@" },
+};
+
+static const char *_ssfURIUTHTTPBad[] =
+{
+    /* Not http or https (RFC 9110 4.2) */
+    "ftp://h/", "httpx://h/", "htt://h/", "http+s://h/", "shttp://h/",
+    /* No authority or an empty host (RFC 9110 4.2.1) */
+    "http:/p", "http:p", "http:", "http:///p", "http://:80/", "http://?q", "http://#f",
+    "http://",
+    /* Userinfo (RFC 9110 4.2.4) */
+    "http://u@h/", "http://@h/", "http://u:p@h/",
+    /* IPv6 and IPvFuture hosts: SSF is IPv4 only */
+    "http://[::1]/", "http://[v1.x]/",
+    /* reg-names that are not DNS names */
+    "http://%41/", "http://a!b/", "http://a,b/", "http://a=b/",
+    /* Ports */
+    "http://h:0/", "http://h:00000/", "http://h:65536/", "http://h:99999999999999999999/",
+    /* Not a URI at all */
+    "http://h/a b", "/p", "",
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reference remove_dot_segments written from RFC 3986 5.2.4 with separate buffers.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTRefDots(const char *inStr, char *outStr, size_t outSize)
+{
+    char in[64];
+    size_t inLen = strlen(inStr);
+    size_t outLen = 0;
+
+    SSF_ASSERT((inLen < sizeof(in)) && (inLen < outSize));
+    memcpy(in, inStr, inLen + 1u);
+    while (inLen > 0u)
+    {
+        if (strncmp(in, "../", 3) == 0) { memmove(in, &in[3], inLen - 2u); inLen -= 3u; }
+        else if (strncmp(in, "./", 2) == 0) { memmove(in, &in[2], inLen - 1u); inLen -= 2u; }
+        else if (strncmp(in, "/./", 3) == 0) { memmove(in, &in[2], inLen - 1u); inLen -= 2u; }
+        else if (strcmp(in, "/.") == 0) { in[1] = '\0'; inLen = 1u; }
+        else if ((strncmp(in, "/../", 4) == 0) || (strcmp(in, "/..") == 0))
+        {
+            if (inLen == 3u) { in[1] = '\0'; inLen = 1u; }
+            else { memmove(in, &in[3], inLen - 2u); inLen -= 3u; }
+            while ((outLen > 0u) && (outStr[outLen - 1u] != '/')) outLen--;
+            if (outLen > 0u) outLen--;
+        }
+        else if ((strcmp(in, ".") == 0) || (strcmp(in, "..") == 0)) { in[0] = '\0'; inLen = 0; }
+        else
+        {
+            size_t n = (in[0] == '/') ? 1u : 0u;
+
+            while ((n < inLen) && (in[n] != '/')) n++;
+            memcpy(&outStr[outLen], in, n);
+            outLen += n;
+            memmove(in, &in[n], inLen - n + 1u);
+            inLen -= n;
+        }
+    }
+    outStr[outLen] = '\0';
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFURIRemoveDotSegments() on vectors and on every short path over "/.a".               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTRemoveDots(void)
+{
+    char path[32];
+    char expected[32];
+    size_t i;
+    size_t len;
+    uint32_t n;
+
+    for (i = 0; i < (sizeof(_ssfURIUTDots) / sizeof(_ssfURIUTDots[0])); i++)
+    {
+        len = strlen(_ssfURIUTDots[i].in);
+        memset(path, 'x', sizeof(path));
+        memcpy(path, _ssfURIUTDots[i].in, len + 1u);
+        SSF_ASSERT(SSFURIRemoveDotSegments(path, len + 1u) == strlen(_ssfURIUTDots[i].out));
+        SSF_ASSERT(strcmp(path, _ssfURIUTDots[i].out) == 0);
+        _SSFURIUTRefDots(_ssfURIUTDots[i].in, expected, sizeof(expected));
+        SSF_ASSERT(strcmp(expected, _ssfURIUTDots[i].out) == 0);
+    }
+
+    /* Every string of length 0..8 over '/', '.', 'a' against the reference */
+    for (len = 0; len <= 8u; len++)
+    {
+        uint32_t count = 1;
+
+        for (i = 0; i < len; i++) count *= 3u;
+        for (n = 0; n < count; n++)
+        {
+            uint32_t v = n;
+            size_t outLen;
+
+            for (i = 0; i < len; i++)
+            {
+                path[i] = "/.a"[v % 3u];
+                v /= 3u;
+            }
+            path[len] = '\0';
+            _SSFURIUTRefDots(path, expected, sizeof(expected));
+            outLen = SSFURIRemoveDotSegments(path, sizeof(path));
+            SSF_ASSERT((outLen == strlen(expected)) && (strcmp(path, expected) == 0));
+            SSF_ASSERT(outLen <= len);
+            /* Idempotent */
+            SSF_ASSERT(SSFURIRemoveDotSegments(path, sizeof(path)) == outLen);
+            SSF_ASSERT(strcmp(path, expected) == 0);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks that a failed SSFURIParseHTTP() cleared every output.                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTHTTPIsCleared(bool isTLS, const char *host, uint16_t port,
+                                   const char *target)
+{
+    SSF_ASSERT((isTLS == false) && (port == 0u) && (host[0] == '\0') && (target[0] == '\0'));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFURIParseHTTP() on vectors, output sizes and the ssfhttphdr contract.                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTParseHTTP(void)
+{
+    char host[64];
+    char target[64];
+    uint8_t req[256];
+    size_t reqLen;
+    bool isTLS;
+    uint16_t port;
+    size_t i;
+
+    for (i = 0; i < (sizeof(_ssfURIUTHTTPOk) / sizeof(_ssfURIUTHTTPOk[0])); i++)
+    {
+        const SSFURIUTHTTP_t *v = &_ssfURIUTHTTPOk[i];
+        size_t size = strlen(v->uri) + 1u;
+        size_t hostSize = strlen(v->host) + 1u;
+        size_t targetSize = strlen(v->target) + 1u;
+        SSFURIRef_t ref;
+
+        /* The target buffer must also hold the path as written, before dot removal */
+        SSF_ASSERT(SSFURIParse(v->uri, size, false, &ref));
+        if ((ref.pathLen + 1u) > targetSize) targetSize = ref.pathLen + 1u;
+
+        memset(host, 'x', sizeof(host));
+        memset(target, 'x', sizeof(target));
+        SSF_ASSERT(SSFURIParseHTTP(v->uri, size, &isTLS, host, sizeof(host), &port, target,
+                                   sizeof(target)));
+        SSF_ASSERT((isTLS == v->isTLS) && (port == v->port));
+        SSF_ASSERT((strcmp(host, v->host) == 0) && (strcmp(target, v->target) == 0));
+
+        /* The outputs build a request head ssfhttphdr accepts */
+        SSF_ASSERT(SSFHTTPHdrReqBegin(req, sizeof(req), &reqLen, "GET", target, host, port));
+
+        /* Exact-fit outputs succeed; one byte short fails with every output cleared */
+        SSF_ASSERT(SSFURIParseHTTP(v->uri, size, &isTLS, host, hostSize, &port, target,
+                                   targetSize));
+        SSF_ASSERT((strcmp(host, v->host) == 0) && (strcmp(target, v->target) == 0));
+        SSF_ASSERT(SSFURIParseHTTP(v->uri, size, &isTLS, host, hostSize - 1u, &port, target,
+                                   targetSize) == false);
+        _SSFURIUTHTTPIsCleared(isTLS, host, port, target);
+        SSF_ASSERT(SSFURIParseHTTP(v->uri, size, &isTLS, host, hostSize, &port, target,
+                                   targetSize - 1u) == false);
+        _SSFURIUTHTTPIsCleared(isTLS, host, port, target);
+
+        /* A size that cuts off the NUL is not a string */
+        SSF_ASSERT(SSFURIParseHTTP(v->uri, size - 1u, &isTLS, host, sizeof(host), &port, target,
+                                   sizeof(target)) == false);
+        _SSFURIUTHTTPIsCleared(isTLS, host, port, target);
+    }
+
+    for (i = 0; i < (sizeof(_ssfURIUTHTTPBad) / sizeof(_ssfURIUTHTTPBad[0])); i++)
+    {
+        memset(host, 'x', sizeof(host));
+        memset(target, 'x', sizeof(target));
+        isTLS = true;
+        port = 1u;
+        SSF_ASSERT(SSFURIParseHTTP(_ssfURIUTHTTPBad[i], strlen(_ssfURIUTHTTPBad[i]) + 1u, &isTLS,
+                                   host, sizeof(host), &port, target, sizeof(target)) == false);
+        _SSFURIUTHTTPIsCleared(isTLS, host, port, target);
+    }
+
+    /* The target buffer must hold the path as written, before dot segments are removed */
+    SSF_ASSERT(SSFURIParseHTTP("http://h/a/../b", 16u, &isTLS, host, sizeof(host), &port, target,
+                               8u));
+    SSF_ASSERT(strcmp(target, "/b") == 0);
+    SSF_ASSERT(SSFURIParseHTTP("http://h/a/../b", 16u, &isTLS, host, sizeof(host), &port, target,
+                               7u) == false);
+    _SSFURIUTHTTPIsCleared(isTLS, host, port, target);
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Checks that every SSF_REQUIRE of every function asserts.                                      */
 /* --------------------------------------------------------------------------------------------- */
@@ -697,5 +950,7 @@ void SSFURIUnitTest(void)
     _SSFURIUTParseBytes();
     _SSFURIUTParseHexAlpha();
     _SSFURIUTParseLimits();
+    _SSFURIUTRemoveDots();
+    _SSFURIUTParseHTTP();
 }
 #endif /* SSF_CONFIG_URI_UNIT_TEST */

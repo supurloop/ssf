@@ -1348,19 +1348,33 @@ void SSFRSAUnitTest(void)
     SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 9408u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 8504u);
+    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE == 7704u);
 #endif
 #elif SSF_BN_MAX_MOD_LIMBS == 96u
     SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 7192u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 6520u);
+    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE == 5848u);
 #endif
 #elif SSF_BN_MAX_MOD_LIMBS == 64u
     SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 4976u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
     SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 4536u);
+    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE == 3992u);
 #endif
 #endif /* SSF_BN_MAX_MOD_LIMBS */
 #endif /* k = 4, no margin */
+
+#if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
+    /* The keygen scrub covers each of its three chains at every window size; the derive stage */
+    /* is the deepest of them for k < 4, so build with k = 1 to 3 for this to pin its term      */
+    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES >= (SSF_RSA_KEYGEN_STACK_SCRUB_MR +
+                                                    SSF_RSA_CONFIG_STACK_SCRUB_MARGIN));
+    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES >= (SSF_RSA_KEYGEN_STACK_SCRUB_INV +
+                                                    SSF_RSA_CONFIG_STACK_SCRUB_MARGIN));
+    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES >= (SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE +
+                                                    SSF_RSA_CONFIG_STACK_SCRUB_MARGIN));
+#endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN */
 
     /* ---- SAFE-05: a failed sign still scrubs, once, at the sign size ---- */
     {
@@ -1506,8 +1520,9 @@ void SSFRSAUnitTest(void)
         _SSFRSAStackScrubTestHook = NULL;
         SSF_ASSERT(_scrubCalls == 1u);
         SSF_ASSERT(_scrubDirty == 0u);
-        /* SAFE-05: the derive step and KeyGen each scrub, at the keygen size */
-        SSF_ASSERT(_stackScrubCalls == 2u);
+        /* SAFE-05: KeyGen scrubs once, on its way out, at the keygen size: that covers the */
+        /* derive step's freed frame and everything the prime search and q^-1 ran below it */
+        SSF_ASSERT(_stackScrubCalls == 1u);
         SSF_ASSERT(_stackScrubSizes == 1u);
         SSF_ASSERT(_stackScrubLen == SSF_RSA_KEYGEN_STACK_SCRUB_BYTES);
         SSF_ASSERT(_stackScrubDirty == 0u);

@@ -224,8 +224,9 @@ comparable security.
   `-Os` 96 B, Cortex-M0+ `-O2` 216 B); set
   [`SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`](#configuration) to at least that there to cover it
   too, at the cost of as much more peak stack.
-  The helpers these entry points call out of line (`_SSFRSAPrivateOpCRT`, the
-  `SSFRSAFips*` checks, `SSFBNDivMod`, `SSFBNModInv`, `SSFBNModInvCT`) are `noinline`, so
+  The helpers these entry points call out of line (`_SSFRSAPrivateOpCRT`, key generation's
+  derive stage, the `SSFRSAFips*` checks, `SSFBNDivMod`, `SSFBNModInv`, `SSFBNModInvCT`,
+  `SSFBNGenPrimeHalf`) are `noinline`, so
   link-time optimization (`-flto`) cannot merge their frames into the frame above them: an
   LTO build's peak stack stays within about 0.1 KB of the non-LTO peak instead of growing by
   several KB.
@@ -234,10 +235,13 @@ comparable security.
   two: the CRT exponentiation chain (the half-width window table, `T` `SSFBN_t` headers and
   the frames around them) and the blinding-inverse chain (`SSFBNModInvCT`, no table), which
   is the deeper one up to `k = 4`. It equals the call-graph depth for `k = 1` to `8` at each
-  cap (8 B over at the 3072 cap with `k = 8`). Keygen takes the larger of the prime-width Miller-Rabin chain
-  ([`SSFBNGenPrimeHalf`](ssfbn.md#ssfbngenprime), with a half-width window table) and the
-  `q⁻¹ mod p` chain (`SSFBNModInvCT`), which is the deeper one up to `k = 3`; it equals the
-  call-graph depth for `k = 1` to `8` at each cap. A
+  cap (8 B over at the 3072 cap with `k = 8`). Keygen takes the largest of three: the prime-width Miller-Rabin chain
+  ([`SSFBNGenPrimeHalf`](ssfbn.md#ssfbngenprime), with a half-width window table), the
+  `q⁻¹ mod p` chain (`SSFBNModInvCT`) and the derive stage (its own frame, which holds
+  `p − 1`, `q − 1` and `λ(n)`, and the `e` coprime check below it), which is the deepest up
+  to `k = 3`; it equals the call-graph depth for `k = 1` to `8` at each cap. Key generation
+  scrubs once, on its way out: the derive stage's frame is freed by then and lies inside the
+  scrubbed region. A
   model must be re-measured if a frame on its chain changes.
 - **Keys are not parsed lazily on every call.** Each sign / verify / key-validate entry
   point re-parses the DER blob on entry. (Signing checks the widths of `dp`, `dq` and `qInv`

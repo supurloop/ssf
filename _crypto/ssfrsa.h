@@ -121,15 +121,20 @@ typedef enum
     (((SSF_RSA_SIGN_STACK_SCRUB_EXP > SSF_RSA_SIGN_STACK_SCRUB_INV) ? \
       SSF_RSA_SIGN_STACK_SCRUB_EXP : SSF_RSA_SIGN_STACK_SCRUB_INV) + \
      (size_t)SSF_RSA_CONFIG_STACK_SCRUB_MARGIN)
-/* Key generation: the deeper of the prime-width Miller-Rabin chain and the q^-1 mod p chain */
+/* Key generation: the deepest of the prime-width Miller-Rabin chain, the q^-1 mod p chain and */
+/* the derive stage (its own frame and the e coprime check below it; the deepest for K < 4)    */
 #define SSF_RSA_KEYGEN_STACK_SCRUB_MR \
     ((SSF_RSA_STACK_SCRUB_L * (30u + (2u * SSF_RSA_STACK_SCRUB_T))) + 440u + \
      (8u * SSF_RSA_STACK_SCRUB_T) + ((SSF_RSA_STACK_SCRUB_T >= 32u) ? 8u : 0u))
 #define SSF_RSA_KEYGEN_STACK_SCRUB_INV \
     (((SSF_RSA_STACK_SCRUB_L * 197u) / 4u) + 312u)
+#define SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE \
+    ((SSF_RSA_STACK_SCRUB_L * 58u) + 280u)
+#define SSF_RSA_KEYGEN_STACK_SCRUB_MAX2(a, b) (((a) > (b)) ? (a) : (b))
 #define SSF_RSA_KEYGEN_STACK_SCRUB_BYTES \
-    (((SSF_RSA_KEYGEN_STACK_SCRUB_MR > SSF_RSA_KEYGEN_STACK_SCRUB_INV) ? \
-      SSF_RSA_KEYGEN_STACK_SCRUB_MR : SSF_RSA_KEYGEN_STACK_SCRUB_INV) + \
+    (SSF_RSA_KEYGEN_STACK_SCRUB_MAX2(SSF_RSA_KEYGEN_STACK_SCRUB_MR, \
+        SSF_RSA_KEYGEN_STACK_SCRUB_MAX2(SSF_RSA_KEYGEN_STACK_SCRUB_INV, \
+                                        SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE)) + \
      (size_t)SSF_RSA_CONFIG_STACK_SCRUB_MARGIN)
 
 /* --------------------------------------------------------------------------------------------- */

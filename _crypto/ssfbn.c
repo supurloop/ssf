@@ -4839,7 +4839,9 @@ bool SSFBNGenPrime(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_
 
 /* --------------------------------------------------------------------------------------------- */
 /* SSFBNGenPrime for a prime of at most SSF_BN_HALF_MOD_LIMBS limbs, on about half the stack.    */
+/* Not inlined so LTO keeps its work storage off the caller's frame (RSA key generation's peak). */
 /* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
 bool SSFBNGenPrimeHalf(SSFBN_t *p, uint16_t bitLen, uint16_t rounds, SSFPRNGContext_t *prng)
 {
     SSFBNLimb_t work[_SSF_BN_MR_WORK_LIMBS(SSF_BN_HALF_MOD_LIMBS)] = {0u};

@@ -1250,10 +1250,14 @@ void _SSFRSAInvE65537Test(SSFBN_t *d, const SSFBN_t *lambda, SSFBN_t *t, uint16_
 #endif /* SSF_CONFIG_RSA_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
-/* KeyGen stage 2: given p, q, derive d (private exponent) and dp, dq, qInv (CRT parameters).    */
+/* KeyGen stage 2: given p, q, derive d (private exponent) and dp, dq (CRT exponents).           */
+/* Not inlined: its locals are dead during the prime search and q^-1, so they stay off the      */
+/* frame those run below. For K < 4 this stage and the e coprime check below it are the peak.    */
+/* The caller scrubs the stack this and the ssfbn calls below it used.                           */
 /* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
 static bool _SSFRSAKeyGenDerive(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t *q, SSFBN_t *d,
-                                SSFBN_t *dp, SSFBN_t *dq, SSFBN_t *qInv)
+                                SSFBN_t *dp, SSFBN_t *dq)
 {
     SSFBN_DEFINE(pm1, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(qm1, SSF_RSA_MAX_HALF_LIMBS);
@@ -1270,7 +1274,6 @@ static bool _SSFRSAKeyGenDerive(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t
     SSF_REQUIRE(d != NULL);
     SSF_REQUIRE(dp != NULL);
     SSF_REQUIRE(dq != NULL);
-    SSF_REQUIRE(qInv != NULL);
     SSF_REQUIRE(nLimbs > 0u);
 
     /* pm1 = p - 1, qm1 = q - 1 */
@@ -1303,17 +1306,14 @@ static bool _SSFRSAKeyGenDerive(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t
     /* d = 65537^(-1) mod lambda; e _|_ lambda by the FIPS check above */
     _SSFRSAInvE65537(d, &lambda, &prod, nLimbs);
 
-    /* CRT parameters. */
+    /* CRT exponents. */
     SSFBNMod(dp, d, &pm1);
     SSFBNMod(dq, d, &qm1);
-
-    /* qInv = q^(-1) mod p, by the constant-time safegcd (p is odd; q < p is coprime to it). */
-    if (!SSFBNModInvCT(qInv, q, p)) goto cleanup;
 
     ok = true;
 
 cleanup:
-    /* Wipe every secret-derived local; then scrub the deeper-stack region used by ssfbn. */
+    /* Wipe every secret-derived local; SSFRSAKeyGen scrubs the stack below on its way out */
     SSFBNZeroize(&pm1);
     SSFBNZeroize(&qm1);
     SSFBNZeroize(&g);
@@ -1322,7 +1322,6 @@ cleanup:
     SSFBNZeroize(&pm1Div);
     SSFBNZeroize(&prod);
     SSFBNZeroize(&rem);
-    _SSFRSAStackScrubKeyGen();
     return ok;
 }
 
@@ -1411,7 +1410,12 @@ bool SSFRSAKeyGen(uint16_t bits, uint8_t *privKeyDer, size_t privKeyDerSize, siz
         if (!SSFRSAFipsPrimeDistanceOK(&p, &q, halfBits)) continue;
 
         /* Soft failure inside Derive (retriable: fresh primes give a fresh lambda(n)). */
-        if (!_SSFRSAKeyGenDerive(nLimbs, &p, &q, &d, &dp, &dq, &qInv)) continue;
+        if (!_SSFRSAKeyGenDerive(nLimbs, &p, &q, &d, &dp, &dq)) continue;
+
+        /* qInv = q^(-1) mod p, by the constant-time safegcd (p is odd; q < p is coprime to */
+        /* it). Called from here, not from the derive stage, so it does not run below that  */
+        /* stage's frame.                                                                    */
+        if (!SSFBNModInvCT(&qInv, &q, &p)) continue;
 
         /* Sec. B.3.1: d > 2^halfBits, defending against Wiener. */
         if (!SSFRSAFipsDLowerBoundOK(&d, halfBits)) continue;

@@ -11,6 +11,8 @@ Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde)
              Second pass (code at a6dfdee) added T21-T30: see SECOND PASS, which also re-rates
              T8, T9, T11(d) and T12. T21, T23, T24, T26, T27 DONE (results at the end of file);
              the rest of T22-T30 OPEN.
+             Third pass (code at dc37fa6, key generation stack) added T31-T36: see THIRD PASS
+             near the end of file. T31 DONE (results at the end of file); T32-T36 OPEN.
              Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
 
@@ -47,6 +49,12 @@ SUMMARY
   T28  RAM    PSS: salt in place, M' hashed in pieces      -200 B PSS  -136 B PSS    estimate
   T29  RAM    SHA-512 block: 16-word schedule (adjacent)   PSS verify, small caps    estimate
   T30  -      Second pass: considered, not worth doing
+  T31  RAM    Keygen: derive stage out of line             keygen peak -1,736 B (-13%) DONE
+  T32  RAM    Keygen: Miller-Rabin with a 3-bit window     prime search -2,048 B      estimate
+  T33  RAM    Keygen: e coprime check as mod 65537         removes a 5,256 B chain    estimate
+  T34  RAM    Miller-Rabin: four fewer working values      prime search -1,024 B      estimate
+  T35  RAM    Keygen: n = p * q made in the encode stage   keygen peak -1,150 B       estimate
+  T36  RAM    Keygen derive: reuse outputs, merge lambda   derive frame -1,280 B      estimate
 
   Recommended order: T3-T6 (RAM, no speed or security cost), T1, T2 (if an M0+ port uses RSA),
   T10(a) or (c), T8, T9, T11. T7 and T15 change behaviour or public surface: decide first.
@@ -1826,8 +1834,9 @@ Measured: instructions, GCC -Os, unit tests off, against d31cea3; every output i
   P-256 sign / verify      -0.9% / -1.3%                      -1.3% / -1.8%
   P-384 sign / verify      -0.8% / -1.2%
   Code: ssfbn.o -44 B on M0+ in the bench configuration (23,161 -> 23,117); the M4 figure
-  from that run was lost. Rebuilt in the repository's default configuration with the unit
-  tests off: +100 B (M4, 22,051 -> 22,151), +16 B (M0+, 26,431 -> 26,447).
+  from that run was lost. Re-measured 2026-12-01, production configuration (unit tests off),
+  GCC -Os: +44 B (M4, 18,952 -> 18,996), -36 B (M0+, 23,136 -> 23,100). (An earlier version
+  of this line gave +100 / +16 B as "unit tests off"; that build had them on.)
   Stack (M4 GCC -Os, call graph): frames changed and cancel on the deepest leaf chain
   (SSFBNMontSquare > _SSFBNMontFinish > _SSFBNRawSub): SSFBNMontSquare +8 B (1,096 -> 1,104
   at the 4096 cap, +8 at every cap), _SSFBNMontFinish -8 B (24 -> 16). Also
@@ -1874,3 +1883,211 @@ T27 AUDIT (2026-12-01)
     are (they err high) until re-measured with the method that produced them.
   - The T27 test block does not cover SSFBNMontConvertOut, widths above 40 limbs or t == m
     by construction; the reviewer's harness did, and older tests cover convert-out.
+
+THIRD PASS (2026-12-01, code at dc37fa6: key generation stack)
+--------------------------------------------------------------
+Key generation is the deepest RSA entry point. Call graph, Cortex-M4 GCC -Os, production
+configuration, K = 4 (bytes; entry frame + depth below it):
+  Entry point          4096 cap   3072 cap   2048 cap
+  SSFRSAKeyGen          13,336     10,200      7,056
+  SSFRSASignPSS         10,880      8,408      5,936
+  SSFRSASignPKCS1       10,608      8,136      5,664
+Everything below is frame arithmetic from that call graph at the 4096 cap. Nothing is
+prototyped or measured.
+
+Where the stack goes (4096 cap)
+  SSFRSAKeyGen 4,832: _SSFRSAKeyGenPrimes, _SSFRSAKeyGenDerive and _SSFRSAKeyGenEncode are
+    inlined into it, so their locals are on its frame for the whole call: its own seven
+    bignums (p, q, n, d, dp, dq, qInv) 2,304; the derive stage's eight (pm1, qm1, g, lambda,
+    pm1Div, prod, rem, eFull) about 2,340, dead during the prime search; PRNG context,
+    entropy and descriptors about 190.
+  SSFBNGenPrimeHalf 6,944: one work array of 27 prime-width values (256 B each): the
+    16-entry window table 4,096; the exponentiation's result and pick 512; nine Miller-Rabin
+    values (n - 1, d, a, x, n - 3, Mont(1), Mont(n - 1), a copy of n, R^2) 2,304.
+  Chains below SSFRSAKeyGen:
+    prime search  8,504: SSFBNGenPrimeHalf 6,944 > _SSFBNGenPrimeCore 72 >
+                         _SSFBNMillerRabinCore 144 > _SSFBNModExpMontCore 200 >
+                         SSFBNMontSquare 1,104 > 40
+    inverse       6,616: SSFBNModInvCT 3,832 > ... (as on the sign path)
+    e coprime     5,256: SSFRSAFipsECoprimeOK 3,120 > SSFBNGcd 2,088 > 48
+    SSFBNMod 3,320; SSFBNMul 2,244; SSFBNGcd 2,136; SSFBNDivMod 1,120.
+  The scrub (_SSFRSAStackScrubKeyGen) is itself a frame of 8,504 B, equal to the depth.
+
+FINDINGS
+--------
+T31. Key generation: the derive stage out of line                          DONE (below)
+    _SSFRSAKeyGenDerive SSF_NOINLINE, with the q^-1 call (SSFBNModInvCT) left in
+    SSFRSAKeyGen so the inverse chain does not sit under the derive frame.
+    Estimate: SSFRSAKeyGen frame 4,832 -> about 2,470. Prime-search path 13,336 -> 10,974;
+      inverse path 11,448 -> 9,086; derive path (through the e coprime check) 12,424 ->
+      10,086. Peak 10,974 (-2,362 B, -18%). No arithmetic changes; no speed change.
+    Prototype (2026-12-01, scratch copy, compile only; the scrub not restructured): frames
+      SSFRSAKeyGen 4,840 -> 3,104 and _SSFRSAKeyGenDerive 2,464, so the top frame is about
+      630 B above the estimate: the inlined encode stage's locals shared stack slots with
+      the derive stage's and stay behind. Peak about 11,610 (-1,730 B, -13%) from T31 alone;
+      the other 630 B comes with the encode stage out of line (T35, then worth about
+      1,150 B). Code: ssfrsa.o -44 B (M4, 7,852 -> 7,808), -108 B (M0+, 8,664 -> 8,556).
+    Cons: the scrub is called from the derive stage too. A scrub frame sized for the prime
+      search under the derive frame (about 2,360 + 8,504) would be the new peak, so the
+      derive stage needs its own smaller scrub size or the caller scrubs once. The keygen
+      scrub model is re-derived either way.
+
+T32. Miller-Rabin's exponentiation with a 3-bit window                     OPEN, estimate
+    The random-base rounds use the fixed-window core with SSF_BN_MODEXP_WIN_K = 4: a
+    16-entry table, 4,096 B at prime width. With K = 3 for this caller only it is 2,048 B.
+    Sign keeps K = 4. The core takes the window size as an argument, or is compiled twice.
+    Estimate: prime-search chain 8,504 -> 6,456. Speed: each exponentiation about 6% slower
+      (1,024 squarings + 349 multiplies against 1,024 + 271); they are about 20 to 30% of a
+      key generation, so keygen about +2%. Run-to-run variation is far larger.
+    Cons: a second window size in one build (code, and the scrub models' T term differs
+      between sign and keygen); the trace check on the new core form.
+    Alternative, not recommended: no table at all (square-and-multiply-always, as the base-2
+      pretest does it): -4,096 B of the frame, keygen about +12 to 18%, and no lower peak
+      than K = 3 once the inverse path is the limit.
+
+T33. Key generation: e coprime to p - 1 and q - 1 without the gcd          OPEN, estimate
+    e is fixed at 65537, a prime, so e is coprime to p - 1 exactly when (p - 1) mod 65537 is
+    not zero: the limb sum already used by _SSFRSAInvE65537. Today the check goes through
+    SSFRSAFipsECoprimeOK (3,120 B frame) and SSFBNGcd (2,088 B).
+    Estimate: removes the 5,256 B chain under the derive stage; the deepest thing left
+      there is SSFBNMod at 3,320. Faster. SSFRSAFipsECoprimeOK stays for key validation.
+    Cons: the keygen path no longer exercises the public FIPS helper; test the two agree.
+
+T34. Miller-Rabin: four fewer working values                               OPEN, estimate
+    - n - 3: the witness range test a < n - 3 is a + 3 < n; then a - 1 is in [2, n - 2].
+    - n - 1: dead once d and Mont(n - 1) are made; form d in its storage.
+    - The context's copy of n: point mont.mod at the candidate (SSFBNMontInit allows
+      m == &ctx->mod since T24) and do not wipe it on the way out.
+    - a: draw the witness into x and exponentiate in place (the core reads its base before
+      it writes its result); the base-2 pretest's temporary moves to a free slot.
+    Estimate: work array 27 -> 23 values, -1,024 B at prime width (-2,048 B for the
+      full-width SSFBNGenPrime and SSFBNIsProbablePrime). The same primes from the same
+      entropy. Speed: one pass less per candidate.
+    Cons: the candidate is the modulus storage, so the cleanup must not wipe it; runs on
+      the secret primes (trace check, review).
+
+T35. Key generation: n = p * q made in the encode stage                    OPEN, estimate
+    n is needed only to encode the two keys. Made in an out-of-line encode stage it is not
+    on SSFRSAKeyGen's frame during the prime search or the inverse.
+    Estimate: -512 B on every path. Cons: the SSF_ENSURE on n's length moves with it.
+
+T36. Key generation derive stage: reuse the outputs, one buffer for lambda OPEN, estimate
+    g, pm1Div and rem are dead before dp, dq and qInv are written: use the caller's three
+    outputs for them. lambda and prod hold the same value: multiply straight into one.
+    Estimate: derive frame about 2,360 -> 1,080. Counts only once T31 and T33 are in.
+    Cons: outputs used as scratch (document; wipe on the failure paths).
+
+STACK, ALL TOGETHER (keygen, 4096 cap, estimate)
+  Step                   Prime search   Inverse   Derive    Peak
+  Today                     13,336       11,448   12,424   13,336
+  T31                       10,974        9,086   10,086   10,974
+  T31 + T32 + T33            8,926        9,086    8,150    9,086   (-32%)
+  + T22 + T34                7,902        8,070    8,150    8,150
+  + T35 + T36                7,390        7,558    6,358    7,558   (-43%)
+  After T31 to T33 the peak is the q^-1 inverse, so T22 is then worth 1,016 B to keygen;
+  today it is worth nothing there.
+  The T31 prototype puts every row before T35 about 630 B higher than shown (see T31).
+
+RECOMMENDED ORDER
+  T31 first (structural, no arithmetic). Then T33, T32. Then T22 with T34. T35 and T36 last.
+
+T31 RESULTS (2026-12-01, on dc37fa6)
+------------------------------------
+What was built
+  ssfrsa.c
+    - _SSFRSAKeyGenDerive is SSF_NOINLINE and makes d, dp and dq only.
+    - q^-1 mod p (SSFBNModInvCT) is called from SSFRSAKeyGen's retry loop, straight after
+      the derive stage, so the inverse chain does not run below the derive frame. Same
+      order of work and of the FIPS checks as before; a failed inverse retries as before.
+    - The derive stage no longer scrubs. SSFRSAKeyGen scrubs once, at its cleanup label, on
+      every return path: the derive frame is freed by then and lies inside the scrubbed
+      region, as does everything any stage ran below SSFRSAKeyGen.
+  ssfrsa.h: SSF_RSA_KEYGEN_STACK_SCRUB_BYTES is the largest of three terms. New:
+    SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE = 58 L + 280, the derive frame and the e coprime check
+    below it (SSFRSAFipsECoprimeOK > SSFBNGcd): 7,704 / 5,848 / 3,992 at the 4096 / 3072 /
+    2048 caps. It is the deepest chain for K = 1 to 3. At K = 4 the constants are unchanged
+    (8,504 / 6,520 / 4,536). It is above the q^-1 term at every L, so that term no longer
+    sets the size; it is kept because T33 removes the chain that makes DERIVE the larger.
+  ssfbn.c: SSFBNGenPrimeHalf is SSF_NOINLINE (from the audit, below).
+
+Tests
+  - Red, then green (ssfrsa_ut.c): key generation calls the stack scrub once (red: twice);
+    the DERIVE constants at each cap (red: no such macro).
+  - Red, then green (scratch, call graph, production configuration): the derive stage has
+    its own frame; keygen peak <= 11,700 / 8,950 / 6,250 at the three caps (red at 13,336 /
+    10,200 / 7,056; the 2048 ceiling was first guessed at 6,200 and moved when measured);
+    the model is never short of the depth at L = 64 / 96 / 128, K = 1 to 8. That last check
+    was red after the code change and before the new term: 528 / 808 / 1,088 B short at
+    K = 1 to 3 at the 2048 / 3072 / 4096 caps. With the term: equal at all 24 points.
+  - Same keys: byte-identical private and public DER, before against after, from the same
+    entropy: 12 seeds at 2048, 3 at 3072, 2 at 4096 (host).
+  - Painted stack, qemu Cortex-M4, 2048-bit keygen in a 4096-cap build, 3 seeds: peak 13,360
+    -> 11,624 B (24 B of harness above the entry point); every byte from the deepest touched
+    address up to SSFRSAKeyGen's frame is zero afterwards; no 12-byte run of p, q, d or
+    qInv limbs anywhere in it. With the final scrub removed the same harness finds 457
+    non-zero bytes.
+  - Mutations, each caught: no scrub in SSFRSAKeyGen; a second scrub back in the derive
+    stage; no q^-1 call; q^-1 with p and q swapped; the derive stage inlinable again.
+  - Unit tests: host ssfrsa and ssfbn; ssfrsa built with K = 3 and K = 1; ssfrsa under
+    ASan + UBSan. No new diagnostics (GCC and clang); build-arm.sh 0 warnings.
+  - Full suites, after the audit fixes: ./ssf 64 of 64; ./ssf-asan 64 of 64, no sanitizer
+    reports.
+  Not run: the rsa unit test on a target under qemu.
+
+Measured (call graph, Cortex-M4 GCC -Os, production configuration, bytes)
+  Keygen peak, K = 4     4096 cap: 13,336 -> 11,600 (-13%)   3072: 10,200 -> 8,912
+                         2048: 7,056 -> 6,224
+  Keygen peak, K = 1..3  4096 cap: 11,448 -> 10,800           3072: 8,720 -> 8,240
+                         2048: 5,984 -> 5,680
+  Frames (4096 cap): SSFRSAKeyGen 4,832 -> 3,096; _SSFRSAKeyGenDerive 2,448 (new).
+  Chains below SSFRSAKeyGen: prime search 8,504, derive 7,704, q^-1 6,616.
+  Margins other builds need over the model at K = 4 are unchanged (keygen: M4 -O2 80 B,
+  M0+ -Os 72 B, M0+ -O2 184 B; the documented 96 / 216 B for M0+ err high).
+  Code: ssfrsa.o -108 B (M4, 6,940 -> 6,832), -92 B (M0+, 7,720 -> 7,628). Speed: no
+  arithmetic changed; not measured.
+  Key generation is still above PSS sign (10,880) by 720 B at the 4096 cap.
+
+T31 AUDIT (2026-12-01)
+  Mine, and an independent one given the diff. No defect found in the change. Its
+  experiments: identical DER before against after for 400 seeds at 2048, 12 at 3072 and 8
+  at 4096 on the host and 67 on Cortex-M4 under qemu; 21 fault-injection schedules through
+  the retry loop (prime distance, e coprime, inverse, d lower bound, no entropy; single,
+  mixed, eight failures in a row, seven then success): same return value, outputs, entropy
+  draws and loop bound before and after; a paint-and-scan of the freed stack for the limbs
+  of p, q, d, dp, dq, qInv, p - 1, q - 1, p - q and lambda of every attempt: zero non-zero
+  bytes below SSFRSAKeyGen and zero hits on M4 GCC -Os at all three caps and K = 1, 3, 4,
+  every schedule included; the call graph at all 24 points (model == depth); 9
+  configurations x 5 compilers with the same warnings before and after. No path encodes
+  dp, dq or qInv from an earlier loop iteration. Nothing secret-dependent was introduced:
+  the new branch tests SSFBNModInvCT's result, as the old goto did.
+  Fixed from it:
+  - LTO, older than this change: SSFBNGenPrimeHalf was not noinline, so -flto merged its
+    work storage into SSFRSAKeyGen's frame and the keygen peak was about 18.0 KB (19.7 KB
+    before T31) where ssfrsa.md says an LTO build stays within 0.1 KB. It is SSF_NOINLINE
+    now: painted, M4 -Os -flto, 18,016 -> 11,616 B (non-LTO 11,624), stack below the entry
+    point zero afterwards. The new SSF_NOINLINE on the derive stage held under LTO already.
+  - The unit test's "scrub >= DERIVE" check sat inside the K = 4 block, where the
+    Miller-Rabin term is the larger and the check could not fail. It is outside now, for
+    all three terms; it pins the derive term in a K = 1 to 3 build (run at K = 3).
+  - A comment that said the stack peaks only in the prime search and q^-1.
+  Noted, not changed:
+  - Scrubbing once: between the derive stage's return and the end of the call, what that
+    stage and the FIPS checks left in freed stack (copies of p - 1, q - 1, |p - q| in the
+    checks' frames) stays there, where the old code scrubbed straight after the derive
+    stage. Nothing reads it; p, q and d are live in SSFRSAKeyGen's frame for the same
+    period. If an assertion fires in that window that residue is not scrubbed; neither
+    version wipes SSFRSAKeyGen's own frame on an assertion. No assertion is reachable
+    there with valid arguments.
+  - Older than this change, unchanged at K = 4: with the default margin of 0, GCC for
+    Cortex-M0+ leaves one 32-bit limb of the last attempt's p or q below the scrub (64 B
+    below at -Os, 176 B at -O2), also on failure returns. This is the documented margin
+    case: with SSF_RSA_CONFIG_STACK_SCRUB_MARGIN = 224 there is no residue on any build
+    tried (GCC and clang, M0+ and M4, -Os / -O2 / -O3, K = 1 and 4). At K = 1 to 3 the old
+    code left that limb and the new code does not.
+  - M4 -O2 at K = 5 to 7 needs 88 B, 8 B over the documented 80 (older than this change;
+    the documented figures are for the default K). 224 covers every build and K measured.
+  - The unit test pins the scrub's call count and size, not its coverage: its dirty check
+    re-reads the buffer the scrub just zeroed. Coverage, the retry paths and the
+    entropy-failure return were checked with the scratch harnesses above, not in the
+    repository's tests.
+

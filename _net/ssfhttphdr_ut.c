@@ -55,6 +55,153 @@ typedef struct
     uint64_t len;
 } SSFHTTPHdrUTCLValid_t;
 
+/* A chunked body, its verdict, the data it yields, and the bytes consumed when DONE */
+typedef struct
+{
+    const uint8_t *body;
+    size_t bodyLen;
+    SSFHTTPHdrChunk_t verdict;
+    const uint8_t *data;
+    size_t dataLen;
+    size_t used;
+} SSFHTTPHdrUTChunkVec_t;
+
+#define SSF_HTTPHDR_UT_DONE(b, d) \
+    { SSF_HTTPHDR_UT_CSTR(b), SSF_HTTP_HDR_CHUNK_DONE, SSF_HTTPHDR_UT_CSTR(d), sizeof(b) - 1u }
+#define SSF_HTTPHDR_UT_DONE_AT(b, d, u) \
+    { SSF_HTTPHDR_UT_CSTR(b), SSF_HTTP_HDR_CHUNK_DONE, SSF_HTTPHDR_UT_CSTR(d), (u) }
+#define SSF_HTTPHDR_UT_MORE(b, d) \
+    { SSF_HTTPHDR_UT_CSTR(b), SSF_HTTP_HDR_CHUNK_MORE, SSF_HTTPHDR_UT_CSTR(d), 0 }
+#define SSF_HTTPHDR_UT_BAD(b, d) \
+    { SSF_HTTPHDR_UT_CSTR(b), SSF_HTTP_HDR_CHUNK_MALFORMED, SSF_HTTPHDR_UT_CSTR(d), 0 }
+
+static const SSFHTTPHdrUTChunkVec_t _utChunkVecs[] =
+{
+    /* RFC 9112 7.1: an empty body; last-chunk = 1*("0") */
+    SSF_HTTPHDR_UT_DONE("0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_DONE("000\r\n\r\n", ""),
+
+    /* MDN, Transfer-Encoding, "Response with chunked encoding" example body */
+    SSF_HTTPHDR_UT_DONE("7\r\nWelcome\r\n1c\r\nto Mozilla Developer Network\r\n0\r\n\r\n",
+                        "Welcometo Mozilla Developer Network"),
+
+    /* Wikipedia, "Chunked transfer encoding", encoded data example */
+    SSF_HTTPHDR_UT_DONE("4\r\nWiki\r\n7\r\npedia i\r\nB\r\nn \r\nchunks.\r\n0\r\n\r\n",
+                        "Wikipedia in \r\nchunks."),
+
+    /* chunk-size: either case, leading zeros, 16 significant digits */
+    SSF_HTTPHDR_UT_DONE("a\r\n0123456789\r\n0\r\n\r\n", "0123456789"),
+    SSF_HTTPHDR_UT_DONE("A\r\n0123456789\r\n0\r\n\r\n", "0123456789"),
+    SSF_HTTPHDR_UT_DONE("0001\r\nx\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_DONE("000000000000000000000001\r\nx\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_MORE("FFFFFFFFFFFFFFFF\r\nabc", "abc"),
+    SSF_HTTPHDR_UT_MORE("0000FFFFFFFFFFFFFFFF\r\nabc", "abc"),
+
+    /* chunk-data is any octets, CR, LF and NUL included */
+    SSF_HTTPHDR_UT_DONE("3\r\n\r\n\0\r\n2\r\n0\n\r\n0\r\n\r\n", "\r\n\0" "0\n"),
+
+    /* What follows the body is not consumed */
+    SSF_HTTPHDR_UT_DONE_AT("0\r\n\r\nHTTP/1.1 200 OK\r\n", "", 5u),
+    SSF_HTTPHDR_UT_DONE_AT("1\r\nz\r\n0\r\n\r\n\r\n", "z", 11u),
+
+    /* Incomplete bodies */
+    SSF_HTTPHDR_UT_MORE("5\r\nab", "ab"),
+    SSF_HTTPHDR_UT_MORE("5\r\nabcde\r\n", "abcde"),
+    SSF_HTTPHDR_UT_MORE("0\r\n", ""),
+    SSF_HTTPHDR_UT_MORE("0\r\n\r", ""),
+    SSF_HTTPHDR_UT_MORE("12", ""),
+
+    /* Malformed chunk-size lines (signs, prefixes, whitespace, overflow) */
+    SSF_HTTPHDR_UT_BAD(" 1\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("+1\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("-1\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("0x1\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("g\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1 \r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1\t\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("10000000000000000\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("00010000000000000000\r\n", ""),
+
+    /* Bare LF or bare CR, and data of the wrong length */
+    SSF_HTTPHDR_UT_BAD("1\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1\r\rx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1\r\nx\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_BAD("1\r\nx\r\r0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_BAD("1\r\nxy\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_BAD("2\r\nx\r\n0\r\n\r\n", "x\r"),
+    SSF_HTTPHDR_UT_BAD("0\r\n\n", ""),
+    SSF_HTTPHDR_UT_BAD("0\r\n\r\r", ""),
+    SSF_HTTPHDR_UT_BAD("0\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("0\r\n\x01\r\n\r\n", ""),
+
+    /* RFC 9112 7.1.1: extensions are validated, then ignored */
+    SSF_HTTPHDR_UT_DONE("1;a\r\nx\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_DONE("1 ; a = b\r\nx\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_DONE("1\t;\ta\t=\tb\r\nx\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_DONE("1;a=\"x;y\\\"z\"\r\nx\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_DONE("1;a=b;c=\"\";d\r\nx\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_DONE("1;a=b ;c\r\nx\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_DONE("1;a=\"b\" ;c\r\nx\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_DONE("1;a ;b\r\nx\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_DONE("1;!#$%&'*+-.^_`|~=!#$%&'*+-.^_`|~\r\nx\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_DONE("1;a=\"\x80\\\x81\\\t\\ \"\r\nx\r\n0\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_DONE("0;a=b\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_DONE("0 ;a\r\n\r\n", ""),
+
+    /* Malformed extensions, including the bare-LF and quoting forms of published research */
+    SSF_HTTPHDR_UT_BAD("1;\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;=x\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a=\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a b\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a=b c\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a \r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a=b \r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a=\"b\" \r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a=\"b\"c\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;\"a\"=b\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a=\"x\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a=\"x\x01\"\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a=\"x\\\r\"\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a=\"\n\"\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a=b\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a=\"b\"\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1 ;\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a=b=c\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a,b\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("1;a=\x80\r\nx\r\n0\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("0;\r\n\r\n", ""),
+
+    /* RFC 9112 7.1.2: trailer fields are checked like head fields, then discarded */
+    SSF_HTTPHDR_UT_DONE("0\r\nA: b\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_DONE("0\r\nA: b\r\nC:\r\nExpires: Wed, 21 Oct 2015 07:28:00 GMT\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_DONE("1\r\nx\r\n0;e=1\r\nA:\t\x80 b \t\r\n\r\n", "x"),
+    SSF_HTTPHDR_UT_DONE_AT("0\r\nA: b\r\n\r\nHTTP", "", 11u),
+    SSF_HTTPHDR_UT_MORE("0\r\nA", ""),
+    SSF_HTTPHDR_UT_MORE("0\r\nA: b", ""),
+    SSF_HTTPHDR_UT_MORE("0\r\nA: b\r\n", ""),
+
+    /* Malformed trailers: obs-fold, whitespace before the colon, no name, CTLs, bare LF */
+    SSF_HTTPHDR_UT_BAD("0\r\nA: b\r\n c\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("0\r\n\tA: b\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("0\r\nA : b\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("0\r\n: b\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("0\r\nA b\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("0\r\nA\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("0\r\nA: b\x01\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("0\r\nA: b\x7f\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("0\r\nA: b\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("0\r\nA: b\r\r\n\r\n", ""),
+    SSF_HTTPHDR_UT_BAD("0\r\nA: b\r\n\n", ""),
+    SSF_HTTPHDR_UT_BAD("0\r\n(A): b\r\n\r\n", ""),
+};
+
+/* Characters written out from RFC 9110 5.6.2 and 5.5, independently of ssfhttphdr.c */
+#define SSF_HTTPHDR_UT_TCHAR "!#$%&'*+-.^_`|~0123456789" \
+                             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+#define SSF_HTTPHDR_UT_HEX "0123456789ABCDEFabcdef"
+
 static uint8_t _utBuf[SSF_HTTPHDR_UT_BUF_SIZE];
 static uint8_t _utBig[SSF_HTTP_HDR_MAX_HEAD_SIZE + 64u];
 static SSFHTTPHdrResponse_t _utResp;
@@ -988,6 +1135,550 @@ static void _SSFHTTPHdrUTTransferEncodingEdges(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Decodes body in pieces: first cut bytes, then at most step each; returns the verdict.         */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPHdrChunk_t _SSFHTTPHdrUTChunkedRunCut(const uint8_t *body, size_t bodyLen,
+                                                    size_t cut, size_t step, uint8_t *dataOut,
+                                                    size_t dataSize, size_t *dataLenOut,
+                                                    size_t *usedOut)
+{
+    SSFHTTPHdrChunked_t dec;
+    SSFHTTPHdrChunk_t r = SSF_HTTP_HDR_CHUNK_MORE;
+    size_t pos = 0;
+
+    SSF_REQUIRE((body != NULL) || (bodyLen == 0));
+    SSF_REQUIRE(step > 0u);
+    SSF_REQUIRE(dataOut != NULL);
+    SSF_REQUIRE(dataLenOut != NULL);
+    SSF_REQUIRE(usedOut != NULL);
+
+    SSFHTTPHdrChunkedInit(&dec);
+    *dataLenOut = 0;
+    while (r == SSF_HTTP_HDR_CHUNK_MORE)
+    {
+        size_t avail = bodyLen - pos;
+        size_t want = (pos == 0u) ? cut : step;
+        size_t piece = (avail < want) ? avail : want;
+        size_t done = 0;
+
+        /* Feed one piece until it is used up or the body ends */
+        while (r == SSF_HTTP_HDR_CHUNK_MORE)
+        {
+            const uint8_t *span;
+            size_t spanLen;
+            size_t used;
+
+            r = SSFHTTPHdrChunkedDecode(&dec, &body[pos + done], piece - done, &used, &span,
+                                        &spanLen);
+            SSF_ASSERT(used <= (piece - done));
+            /* A span lies inside the consumed bytes, at their tail */
+            if (spanLen > 0u)
+            {
+                SSF_ASSERT(r == SSF_HTTP_HDR_CHUNK_MORE);
+                SSF_ASSERT(span == &body[pos + done + used - spanLen]);
+                SSF_ASSERT((*dataLenOut + spanLen) <= dataSize);
+                memcpy(&dataOut[*dataLenOut], span, spanLen);
+                *dataLenOut += spanLen;
+            }
+            else SSF_ASSERT(span == NULL);
+            if (r != SSF_HTTP_HDR_CHUNK_MORE) SSF_ASSERT((r != SSF_HTTP_HDR_CHUNK_MALFORMED) ||
+                                                         (used == 0u));
+            done += used;
+            if (done == piece) break;
+            SSF_ASSERT((used > 0u) || (r != SSF_HTTP_HDR_CHUNK_MORE));
+        }
+        pos += done;
+        if ((r == SSF_HTTP_HDR_CHUNK_MORE) && (pos == bodyLen)) break;
+    }
+    *usedOut = pos;
+    return r;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Decodes body in pieces of at most step bytes; returns the verdict and the data.               */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPHdrChunk_t _SSFHTTPHdrUTChunkedRun(const uint8_t *body, size_t bodyLen, size_t step,
+                                                 uint8_t *dataOut, size_t dataSize,
+                                                 size_t *dataLenOut, size_t *usedOut)
+{
+    return _SSFHTTPHdrUTChunkedRunCut(body, bodyLen, step, step, dataOut, dataSize, dataLenOut,
+                                      usedOut);
+}
+
+/* Reference decoder state: a whole-buffer recursive descent, independent of the streaming one */
+typedef struct
+{
+    const uint8_t *b;
+    size_t len;
+    size_t pos;
+    size_t lineLen;                  /* Bytes of the current chunk-size line */
+    size_t trailerLen;               /* Bytes of trailer field lines */
+    bool isLine;                     /* Counting the chunk-size line */
+    bool isTrailer;                  /* Counting trailer field lines */
+    bool isMore;                     /* Ran out of input */
+    bool isBad;                      /* A grammar or limit violation */
+} SSFHTTPHdrUTRef_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if c is in setStr; NUL never is.                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrUTIn(int c, const char *setStr)
+{
+    return (c > 0) && (strchr(setStr, c) != NULL);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if c may appear in a field value (RFC 9110 5.5): HTAB, SP, VCHAR, obs-text.      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrUTIsValue(int c)
+{
+    return (c == '\t') || ((c >= 0x20) && (c <= 0xFF) && (c != 0x7F));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the next byte without taking it, or -1 at the end (noting that more input is needed). */
+/* --------------------------------------------------------------------------------------------- */
+static int _SSFHTTPHdrUTRefPeek(SSFHTTPHdrUTRef_t *r)
+{
+    if (r->isBad || r->isMore) return -1;
+    if (r->pos >= r->len)
+    {
+        r->isMore = true;
+        return -1;
+    }
+    return r->b[r->pos];
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Takes the next byte, counting it against the limit of the section it belongs to.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrUTRefTake(SSFHTTPHdrUTRef_t *r)
+{
+    if (r->isLine && (r->b[r->pos] != '\r'))
+    {
+        r->lineLen++;
+        if (r->lineLen > SSF_HTTP_CONFIG_MAX_CHUNK_LINE) r->isBad = true;
+    }
+    if (r->isTrailer)
+    {
+        r->trailerLen++;
+        if (r->trailerLen > SSF_HTTP_CONFIG_MAX_TRAILER_SIZE) r->isBad = true;
+    }
+    r->pos++;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Takes byte c if it is next; returns true if taken, else marks bad (unless out of input).      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrUTRefExpect(SSFHTTPHdrUTRef_t *r, int c)
+{
+    int n = _SSFHTTPHdrUTRefPeek(r);
+
+    if (n == c)
+    {
+        _SSFHTTPHdrUTRefTake(r);
+        return (r->isBad == false);
+    }
+    if (n >= 0) r->isBad = true;
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Takes any run of SP / HTAB (BWS); returns false if input ran out or a limit was passed.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrUTRefBws(SSFHTTPHdrUTRef_t *r)
+{
+    int n;
+
+    while (((n = _SSFHTTPHdrUTRefPeek(r)) == ' ') || (n == '\t')) _SSFHTTPHdrUTRefTake(r);
+    return (r->isBad == false) && (r->isMore == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Takes 1*tchar; returns false if there is none, input ran out, or a limit was passed.          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrUTRefToken(SSFHTTPHdrUTRef_t *r)
+{
+    size_t start = r->pos;
+    int n;
+
+    while (_SSFHTTPHdrUTIn(n = _SSFHTTPHdrUTRefPeek(r), SSF_HTTPHDR_UT_TCHAR))
+    {
+        _SSFHTTPHdrUTRefTake(r);
+    }
+    if ((r->pos == start) && (n >= 0)) r->isBad = true;
+    return (r->isBad == false) && (r->isMore == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Takes a quoted-string (RFC 9110 5.6.4); returns false on any failure.                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrUTRefQuoted(SSFHTTPHdrUTRef_t *r)
+{
+    int n;
+
+    if (_SSFHTTPHdrUTRefExpect(r, '"') == false) return false;
+    while ((n = _SSFHTTPHdrUTRefPeek(r)) != '"')
+    {
+        if (n < 0) return false;
+        if (n == '\\')
+        {
+            _SSFHTTPHdrUTRefTake(r);
+            n = _SSFHTTPHdrUTRefPeek(r);
+            if (n < 0) return false;
+        }
+        if (_SSFHTTPHdrUTIsValue(n) == false)
+        {
+            r->isBad = true;
+            return false;
+        }
+        _SSFHTTPHdrUTRefTake(r);
+    }
+    _SSFHTTPHdrUTRefTake(r);
+    return (r->isBad == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reference decode of body (RFC 9112 7.1, 7.1.1, 7.1.2, 7.1.3); returns the verdict and data.   */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPHdrChunk_t _SSFHTTPHdrUTChunkedRef(const uint8_t *body, size_t bodyLen,
+                                                 uint8_t *dataOut, size_t dataSize,
+                                                 size_t *dataLenOut, size_t *usedOut)
+{
+    SSFHTTPHdrUTRef_t r;
+    int n;
+
+    memset(&r, 0, sizeof(r));
+    r.b = body;
+    r.len = bodyLen;
+    *dataLenOut = 0;
+    *usedOut = 0;
+
+    while (true)
+    {
+        uint64_t size = 0;
+        size_t sig = 0;
+        size_t take;
+
+        /* chunk-size, with at most 16 significant hex digits */
+        r.isLine = true;
+        r.lineLen = 0;
+        if (_SSFHTTPHdrUTIn(_SSFHTTPHdrUTRefPeek(&r), SSF_HTTPHDR_UT_HEX) == false)
+        {
+            if (r.isMore == false) r.isBad = true;
+            goto end;
+        }
+        while (_SSFHTTPHdrUTIn(n = _SSFHTTPHdrUTRefPeek(&r), SSF_HTTPHDR_UT_HEX))
+        {
+            uint64_t d = (uint64_t)(strchr(SSF_HTTPHDR_UT_HEX, n) - SSF_HTTPHDR_UT_HEX);
+
+            if (d >= 16u) d -= 6u;
+            if ((sig > 0u) || (d != 0u)) sig++;
+            if (sig > 16u) { r.isBad = true; goto end; }
+            size = (size << 4) | d;
+            _SSFHTTPHdrUTRefTake(&r);
+            if (r.isBad) goto end;
+        }
+
+        /* chunk-ext = *( BWS ";" BWS name [ BWS "=" BWS value ] ) */
+        while ((n = _SSFHTTPHdrUTRefPeek(&r)) != '\r')
+        {
+            size_t save;
+
+            if (n < 0) goto end;
+            if (_SSFHTTPHdrUTRefBws(&r) == false) goto end;
+            if (_SSFHTTPHdrUTRefExpect(&r, ';') == false) goto end;
+            if (_SSFHTTPHdrUTRefBws(&r) == false) goto end;
+            if (_SSFHTTPHdrUTRefToken(&r) == false) goto end;
+            save = r.pos;
+            if (_SSFHTTPHdrUTRefBws(&r) == false) goto end;
+            if (_SSFHTTPHdrUTRefPeek(&r) == '=')
+            {
+                _SSFHTTPHdrUTRefTake(&r);
+                if (_SSFHTTPHdrUTRefBws(&r) == false) goto end;
+                n = _SSFHTTPHdrUTRefPeek(&r);
+                if (n == '"') { if (_SSFHTTPHdrUTRefQuoted(&r) == false) goto end; }
+                else if (_SSFHTTPHdrUTRefToken(&r) == false) goto end;
+            }
+            else
+            {
+                /* No value: the BWS belongs to the next ";" (a byte count is unchanged) */
+                r.lineLen -= (r.pos - save);
+                r.pos = save;
+            }
+        }
+        if ((_SSFHTTPHdrUTRefExpect(&r, '\r') == false) ||
+            (_SSFHTTPHdrUTRefExpect(&r, '\n') == false))
+        { goto end; }
+        r.isLine = false;
+        if (size == 0u) break;
+
+        /* chunk-data and its CRLF */
+        take = r.len - r.pos;
+        if ((uint64_t)take > size) take = (size_t)size;
+        SSF_ASSERT((*dataLenOut + take) <= dataSize);
+        memcpy(&dataOut[*dataLenOut], &r.b[r.pos], take);
+        *dataLenOut += take;
+        r.pos += take;
+        if ((uint64_t)take < size) { r.isMore = true; goto end; }
+        if ((_SSFHTTPHdrUTRefExpect(&r, '\r') == false) ||
+            (_SSFHTTPHdrUTRefExpect(&r, '\n') == false))
+        { goto end; }
+    }
+
+    /* trailer-section = *( field-line CRLF ), then the final CRLF */
+    while ((n = _SSFHTTPHdrUTRefPeek(&r)) != '\r')
+    {
+        if (n < 0) goto end;
+        r.isTrailer = true;
+        if (_SSFHTTPHdrUTRefToken(&r) == false) goto end;
+        if (_SSFHTTPHdrUTRefExpect(&r, ':') == false) goto end;
+        while (_SSFHTTPHdrUTIsValue(n = _SSFHTTPHdrUTRefPeek(&r)))
+        {
+            _SSFHTTPHdrUTRefTake(&r);
+            if (r.isBad) goto end;
+        }
+        if ((_SSFHTTPHdrUTRefExpect(&r, '\r') == false) ||
+            (_SSFHTTPHdrUTRefExpect(&r, '\n') == false))
+        { goto end; }
+        r.isTrailer = false;
+    }
+    if ((_SSFHTTPHdrUTRefExpect(&r, '\r') == false) || (_SSFHTTPHdrUTRefExpect(&r, '\n') == false))
+    { goto end; }
+    *usedOut = r.pos;
+    return SSF_HTTP_HDR_CHUNK_DONE;
+
+end:
+    if (r.isBad) return SSF_HTTP_HDR_CHUNK_MALFORMED;
+    *usedOut = bodyLen;
+    return SSF_HTTP_HDR_CHUNK_MORE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks one chunked vector at every two-way split and every piece size.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrUTChunkedVector(const SSFHTTPHdrUTChunkVec_t *v)
+{
+    static uint8_t data[512];
+    size_t dataLen;
+    size_t used;
+    size_t n;
+
+    SSF_REQUIRE(v != NULL);
+    SSF_REQUIRE(v->bodyLen > 0u);
+
+    /* The reference decoder agrees with the hand-written expectation */
+    SSF_ASSERT(_SSFHTTPHdrUTChunkedRef(v->body, v->bodyLen, data, sizeof(data), &dataLen,
+                                       &used) == v->verdict);
+    SSF_ASSERT((dataLen == v->dataLen) && (memcmp(data, v->data, dataLen) == 0));
+    if (v->verdict == SSF_HTTP_HDR_CHUNK_DONE) SSF_ASSERT(used == v->used);
+
+    for (n = 1; n <= v->bodyLen; n++)
+    {
+        uint32_t form;
+
+        /* form 0: first piece of n, then the rest; form 1: pieces of n */
+        for (form = 0; form < 2u; form++)
+        {
+            SSFHTTPHdrChunk_t r = (form == 0u) ?
+                _SSFHTTPHdrUTChunkedRunCut(v->body, v->bodyLen, n, v->bodyLen, data,
+                                           sizeof(data), &dataLen, &used) :
+                _SSFHTTPHdrUTChunkedRun(v->body, v->bodyLen, n, data, sizeof(data), &dataLen,
+                                        &used);
+
+            SSF_ASSERT(r == v->verdict);
+            SSF_ASSERT((dataLen == v->dataLen) && (memcmp(data, v->data, dataLen) == 0));
+            if (r == SSF_HTTP_HDR_CHUNK_DONE) SSF_ASSERT(used == v->used);
+            if (r == SSF_HTTP_HDR_CHUNK_MORE) SSF_ASSERT(used == v->bodyLen);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFHTTPHdrChunkedInit() and SSFHTTPHdrChunkedDecode() (RFC 9112 7.1).                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrUTChunked(void)
+{
+    SSFHTTPHdrChunked_t dec;
+    uint8_t data[64];
+    const uint8_t *span;
+    size_t spanLen;
+    size_t used;
+    size_t dataLen;
+
+    /* DBC */
+    SSF_ASSERT_TEST(SSFHTTPHdrChunkedInit(NULL));
+    memset(&dec, 0, sizeof(dec));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkedDecode(&dec, data, 1u, &used, &span, &spanLen));
+    SSFHTTPHdrChunkedInit(&dec);
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkedDecode(NULL, data, 1u, &used, &span, &spanLen));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkedDecode(&dec, NULL, 1u, &used, &span, &spanLen));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkedDecode(&dec, data, 1u, NULL, &span, &spanLen));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkedDecode(&dec, data, 1u, &used, NULL, &spanLen));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkedDecode(&dec, data, 1u, &used, &span, NULL));
+
+    /* No input is legal and consumes nothing */
+    SSF_ASSERT(SSFHTTPHdrChunkedDecode(&dec, NULL, 0u, &used, &span, &spanLen) ==
+               SSF_HTTP_HDR_CHUNK_MORE);
+    SSF_ASSERT((used == 0u) && (span == NULL) && (spanLen == 0u));
+
+    /* RFC 9112 7.1: an empty body is the last chunk and the final CRLF; 1*("0") */
+    SSF_ASSERT(_SSFHTTPHdrUTChunkedRun(SSF_HTTPHDR_UT_CSTR("0\r\n\r\n"), 64u, data, sizeof(data),
+                                       &dataLen, &used) == SSF_HTTP_HDR_CHUNK_DONE);
+    SSF_ASSERT((dataLen == 0u) && (used == 5u));
+    SSF_ASSERT(_SSFHTTPHdrUTChunkedRun(SSF_HTTPHDR_UT_CSTR("000\r\n\r\n"), 64u, data,
+                                       sizeof(data), &dataLen, &used) == SSF_HTTP_HDR_CHUNK_DONE);
+    SSF_ASSERT((dataLen == 0u) && (used == 7u));
+
+    /* Every vector, at every split */
+    {
+        size_t i;
+
+        for (i = 0; i < (sizeof(_utChunkVecs) / sizeof(_utChunkVecs[0])); i++)
+        {
+            _SSFHTTPHdrUTChunkedVector(&_utChunkVecs[i]);
+        }
+    }
+
+    /* SSF_HTTP_CONFIG_MAX_CHUNK_LINE bytes of size line, counting leading zeros and extensions */
+    {
+        static uint8_t body[SSF_HTTP_CONFIG_MAX_CHUNK_LINE + 32u];
+        uint32_t form;
+
+        for (form = 0; form < 2u; form++)
+        {
+            size_t n = 0;
+            size_t lineLen;
+
+            /* form 0: zeros then "1"; form 1: "1;" then an extension name */
+            for (lineLen = SSF_HTTP_CONFIG_MAX_CHUNK_LINE;
+                 lineLen <= (SSF_HTTP_CONFIG_MAX_CHUNK_LINE + 1u); lineLen++)
+            {
+                size_t k;
+
+                n = 0;
+                if (form == 0u)
+                {
+                    for (k = 1; k < lineLen; k++) body[n++] = '0';
+                    body[n++] = '1';
+                }
+                else
+                {
+                    body[n++] = '1';
+                    body[n++] = ';';
+                    for (k = 2; k < lineLen; k++) body[n++] = 'e';
+                }
+                memcpy(&body[n], "\r\nx\r\n0\r\n\r\n", 10u);
+                n += 10u;
+                SSF_ASSERT(_SSFHTTPHdrUTChunkedRun(body, n, n, data, sizeof(data), &dataLen,
+                                                   &used) ==
+                           ((lineLen <= SSF_HTTP_CONFIG_MAX_CHUNK_LINE) ?
+                            SSF_HTTP_HDR_CHUNK_DONE : SSF_HTTP_HDR_CHUNK_MALFORMED));
+                SSF_ASSERT(_SSFHTTPHdrUTChunkedRun(body, n, 1u, data, sizeof(data), &dataLen,
+                                                   &used) ==
+                           ((lineLen <= SSF_HTTP_CONFIG_MAX_CHUNK_LINE) ?
+                            SSF_HTTP_HDR_CHUNK_DONE : SSF_HTTP_HDR_CHUNK_MALFORMED));
+            }
+        }
+    }
+
+    /* SSF_HTTP_CONFIG_MAX_TRAILER_SIZE bytes of trailer field lines, CRLFs included */
+    {
+        static uint8_t body[SSF_HTTP_CONFIG_MAX_TRAILER_SIZE + 32u];
+        size_t trailerLen;
+
+        for (trailerLen = SSF_HTTP_CONFIG_MAX_TRAILER_SIZE;
+             trailerLen <= (SSF_HTTP_CONFIG_MAX_TRAILER_SIZE + 1u); trailerLen++)
+        {
+            size_t n = 0;
+            size_t k;
+            SSFHTTPHdrChunk_t expected = (trailerLen <= SSF_HTTP_CONFIG_MAX_TRAILER_SIZE) ?
+                                         SSF_HTTP_HDR_CHUNK_DONE : SSF_HTTP_HDR_CHUNK_MALFORMED;
+
+            /* "0" CRLF, one trailer line "A:vvv" CRLF of trailerLen bytes, the final CRLF */
+            if (trailerLen < 5u) continue;
+            memcpy(body, "0\r\nA:", 5u);
+            n = 5u;
+            for (k = 0; k < (trailerLen - 4u); k++) body[n++] = 'v';
+            memcpy(&body[n], "\r\n\r\n", 4u);
+            n += 4u;
+            SSF_ASSERT(_SSFHTTPHdrUTChunkedRun(body, n, n, data, sizeof(data), &dataLen,
+                                               &used) == expected);
+            SSF_ASSERT(_SSFHTTPHdrUTChunkedRun(body, n, 1u, data, sizeof(data), &dataLen,
+                                               &used) == expected);
+            SSF_ASSERT(_SSFHTTPHdrUTChunkedRef(body, n, data, sizeof(data), &dataLen,
+                                               &used) == expected);
+        }
+    }
+
+    /* Every byte value at each grammar position, against the reference decoder */
+    {
+        static const char *tmpl[] =
+        {
+            "X\r\nab\r\n0\r\n\r\n", "1X\r\na\r\n0\r\n\r\n", "1 X\r\na\r\n0\r\n\r\n",
+            "1;X\r\na\r\n0\r\n\r\n", "1;aX\r\na\r\n0\r\n\r\n", "1;a X\r\na\r\n0\r\n\r\n",
+            "1;a=X\r\na\r\n0\r\n\r\n", "1;a=bX\r\na\r\n0\r\n\r\n",
+            "1;a=\"X\"\r\na\r\n0\r\n\r\n", "1;a=\"\\X\"\r\na\r\n0\r\n\r\n",
+            "1;a=\"b\"X\r\na\r\n0\r\n\r\n", "1\rX\na\r\n0\r\n\r\n", "1\r\nX\r\n0\r\n\r\n",
+            "1\r\naX\n0\r\n\r\n", "1\r\na\rX0\r\n\r\n", "0\r\nX: b\r\n\r\n",
+            "0\r\nAX: b\r\n\r\n", "0\r\nA:X\r\n\r\n", "0\r\nA:b\rX\r\n", "0\r\n\rX",
+            "0\r\nA:b\r\nX\r\n",
+        };
+        uint8_t body[32];
+        uint8_t refData[32];
+        size_t refLen;
+        size_t refUsed;
+        size_t t;
+        uint32_t c;
+
+        for (t = 0; t < (sizeof(tmpl) / sizeof(tmpl[0])); t++)
+        {
+            size_t len = strlen(tmpl[t]);
+            size_t x = (size_t)(strchr(tmpl[t], 'X') - tmpl[t]);
+
+            SSF_ASSERT(len <= sizeof(body));
+            for (c = 0; c < 256u; c++)
+            {
+                SSFHTTPHdrChunk_t expected;
+                size_t step;
+
+                memcpy(body, tmpl[t], len);
+                body[x] = (uint8_t)c;
+                expected = _SSFHTTPHdrUTChunkedRef(body, len, refData, sizeof(refData), &refLen,
+                                                   &refUsed);
+                for (step = 1; step <= len; step += (len - 1u))
+                {
+                    SSF_ASSERT(_SSFHTTPHdrUTChunkedRun(body, len, step, data, sizeof(data),
+                                                       &dataLen, &used) == expected);
+                    SSF_ASSERT((dataLen == refLen) && (memcmp(data, refData, dataLen) == 0));
+                    if (expected != SSF_HTTP_HDR_CHUNK_MALFORMED) SSF_ASSERT(used == refUsed);
+                }
+            }
+        }
+    }
+
+    /* DONE and MALFORMED are sticky and consume nothing more */
+    SSFHTTPHdrChunkedInit(&dec);
+    SSF_ASSERT(SSFHTTPHdrChunkedDecode(&dec, SSF_HTTPHDR_UT_CSTR("0\r\n\r\n0\r\n"), &used,
+                                       &span, &spanLen) == SSF_HTTP_HDR_CHUNK_DONE);
+    SSF_ASSERT(used == 5u);
+    SSF_ASSERT(SSFHTTPHdrChunkedDecode(&dec, SSF_HTTPHDR_UT_CSTR("0\r\n\r\n"), &used, &span,
+                                       &spanLen) == SSF_HTTP_HDR_CHUNK_DONE);
+    SSF_ASSERT((used == 0u) && (span == NULL) && (spanLen == 0u));
+    SSFHTTPHdrChunkedInit(&dec);
+    SSF_ASSERT(SSFHTTPHdrChunkedDecode(&dec, SSF_HTTPHDR_UT_CSTR("1\r\nx\r\nz"), &used, &span,
+                                       &spanLen) == SSF_HTTP_HDR_CHUNK_MORE);
+    SSF_ASSERT(SSFHTTPHdrChunkedDecode(&dec, SSF_HTTPHDR_UT_CSTR("\r\nz"), &used, &span,
+                                       &spanLen) == SSF_HTTP_HDR_CHUNK_MALFORMED);
+    SSF_ASSERT(SSFHTTPHdrChunkedDecode(&dec, SSF_HTTPHDR_UT_CSTR("0\r\n\r\n"), &used, &span,
+                                       &spanLen) == SSF_HTTP_HDR_CHUNK_MALFORMED);
+    SSF_ASSERT((used == 0u) && (span == NULL) && (spanLen == 0u));
+    SSFHTTPHdrChunkedInit(&dec);
+    SSF_ASSERT(SSFHTTPHdrChunkedDecode(&dec, NULL, 0u, &used, &span, &spanLen) ==
+               SSF_HTTP_HDR_CHUNK_MORE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Checks SSFHTTPHdrFieldHasToken() on the list shapes the shared element walk handles.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPHdrUTListShapes(void)
@@ -1032,6 +1723,7 @@ void SSFHTTPHdrUnitTest(void)
     _SSFHTTPHdrUTListShapes();
     _SSFHTTPHdrUTTransferEncoding();
     _SSFHTTPHdrUTTransferEncodingEdges();
+    _SSFHTTPHdrUTChunked();
 }
 
 #endif /* SSF_CONFIG_HTTPHDR_UNIT_TEST */

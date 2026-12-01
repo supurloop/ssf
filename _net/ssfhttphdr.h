@@ -97,6 +97,28 @@ typedef enum
     SSF_HTTP_HDR_TE_INVALID          /* Not a valid Transfer-Encoding; framing unrecoverable */
 } SSFHTTPHdrTE_t;
 
+/* Significant hex digits of the largest chunk-size held, a uint64_t */
+#define SSF_HTTP_HDR_CHUNK_SIZE_MAX_DIGITS (2u * sizeof(uint64_t))
+
+typedef enum
+{
+    SSF_HTTP_HDR_CHUNK_MORE,         /* Progress made; call again with the rest, or more input */
+    SSF_HTTP_HDR_CHUNK_DONE,         /* Last chunk, trailers and final CRLF consumed */
+    SSF_HTTP_HDR_CHUNK_MALFORMED     /* Not a valid chunked body; the stream is unusable */
+} SSFHTTPHdrChunk_t;
+
+/* Chunked decoder state; caller owned, set up by SSFHTTPHdrChunkedInit(); fields are private */
+typedef struct
+{
+    uint8_t state;
+    uint8_t digitCount;              /* Significant chunk-size digits held */
+    char digits[SSF_HTTP_HDR_CHUNK_SIZE_MAX_DIGITS];
+    uint16_t lineLen;                /* chunk-size line bytes so far */
+    uint16_t trailerLen;             /* Trailer-section bytes so far */
+    uint64_t remain;                 /* chunk-data bytes left in this chunk */
+    uint32_t magic;
+} SSFHTTPHdrChunked_t;
+
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
@@ -137,6 +159,14 @@ SSFHTTPHdrCL_t SSFHTTPHdrContentLength(const uint8_t *buf, const SSFHTTPHdrRespo
 
 /* Classifies the Transfer-Encoding fields of a parsed head */
 SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp);
+
+/* Prepares dec to decode one chunked body */
+void SSFHTTPHdrChunkedInit(SSFHTTPHdrChunked_t *dec);
+
+/* Consumes chunked framing from in; returns at most one chunk-data span, pointing into in */
+SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_t *in,
+                                         size_t inLen, size_t *usedOut,
+                                         const uint8_t **dataOut, size_t *dataLenOut);
 
 #if SSF_CONFIG_HTTPHDR_UNIT_TEST == 1
 void SSFHTTPHdrUnitTest(void);

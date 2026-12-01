@@ -38,6 +38,7 @@
 #include "ssfstr.h"
 #include "ssfhttphdr.h"
 #include "ssfdec.h"
+#include "ssfhex.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines                                                                                       */
@@ -46,6 +47,7 @@
 #define SSF_HTTP_HDR_HOST_TEXT           "Host: "
 #define SSF_HTTP_HDR_STATUS_LINE_MIN     (12u)          /* "HTTP/x.y nnn" */
 #define SSF_HTTP_HDR_PORT_TEXT_MAX       (6u)           /* ":65535" */
+#define SSF_HTTP_HDR_CHUNKED_MAGIC       (0x43484e4bul)  /* "CHNK" */
 
 /* Response parser states */
 typedef enum
@@ -59,6 +61,33 @@ typedef enum
     SSF_HTTP_HDR_ST_LF,              /* CR seen; LF must follow */
     SSF_HTTP_HDR_ST_END_LF           /* CR of the empty line seen */
 } SSFHTTPHdrState_t;
+
+/* Chunked decoder states */
+typedef enum
+{
+    SSF_HTTP_HDR_CK_SIZE_FIRST,      /* First chunk-size byte: a hex digit */
+    SSF_HTTP_HDR_CK_SIZE,            /* More digits, an extension, or CR */
+    SSF_HTTP_HDR_CK_EXT_BWS,         /* BWS that must lead to ";" */
+    SSF_HTTP_HDR_CK_EXT_NAME_FIRST,  /* After ";": BWS, then the first chunk-ext-name byte */
+    SSF_HTTP_HDR_CK_EXT_NAME,        /* chunk-ext-name */
+    SSF_HTTP_HDR_CK_EXT_NAME_BWS,    /* BWS after a name: "=" or ";" must follow */
+    SSF_HTTP_HDR_CK_EXT_VAL_FIRST,   /* After "=": BWS, then a token or a quoted-string */
+    SSF_HTTP_HDR_CK_EXT_VAL_TOKEN,   /* Token chunk-ext-val */
+    SSF_HTTP_HDR_CK_EXT_VAL_QUOTED,  /* Inside a quoted-string chunk-ext-val */
+    SSF_HTTP_HDR_CK_EXT_VAL_QPAIR,   /* After "\\" in a quoted-string */
+    SSF_HTTP_HDR_CK_EXT_VAL_END,     /* After the closing quote */
+    SSF_HTTP_HDR_CK_SIZE_LF,         /* CR of the chunk-size line seen */
+    SSF_HTTP_HDR_CK_DATA,            /* chunk-data */
+    SSF_HTTP_HDR_CK_DATA_CR,         /* CR after chunk-data */
+    SSF_HTTP_HDR_CK_DATA_LF,         /* LF after chunk-data */
+    SSF_HTTP_HDR_CK_TRAILER_START,   /* After the last chunk: a trailer line or the final CR */
+    SSF_HTTP_HDR_CK_TRAILER_NAME,    /* Trailer field name */
+    SSF_HTTP_HDR_CK_TRAILER_VALUE,   /* Trailer field value */
+    SSF_HTTP_HDR_CK_TRAILER_LF,      /* CR of a trailer field line seen */
+    SSF_HTTP_HDR_CK_END_LF,          /* CR of the final CRLF seen */
+    SSF_HTTP_HDR_CK_DONE,
+    SSF_HTTP_HDR_CK_MALFORMED
+} SSFHTTPHdrChunkState_t;
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if c is a tchar (RFC 9110 5.6.2).                                                */
@@ -807,4 +836,322 @@ SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(const uint8_t *buf, const SSFHTTPHdrRe
 
     /* No, other codings last: a response is then delimited by close (RFC 9112 6.3) */
     return SSF_HTTP_HDR_TE_OTHER;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Takes one chunk-size digit c, counting the line and keeping it unless a leading zero.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrChunkDigit(SSFHTTPHdrChunked_t *dec, uint8_t c, uint8_t nextState)
+{
+    SSF_REQUIRE(dec != NULL);
+    SSF_REQUIRE(SSFIsHex(c));
+
+    /* Is the size above UINT64_MAX (RFC 9112 7.1)? */
+    if (dec->digitCount == SSF_HTTP_HDR_CHUNK_SIZE_MAX_DIGITS)
+    {
+        /* Yes */
+        dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+        return;
+    }
+    /* No, leading zeros do not change the size and are not kept */
+    if ((dec->digitCount > 0u) || (c != '0'))
+    {
+        dec->digits[dec->digitCount] = (char)c;
+        dec->digitCount++;
+    }
+    dec->state = nextState;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets dec->remain from the chunk-size digits held.                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrChunkSize(SSFHTTPHdrChunked_t *dec)
+{
+    char hex[SSF_HTTP_HDR_CHUNK_SIZE_MAX_DIGITS];
+    uint8_t bytes[sizeof(uint64_t)];
+    size_t hexLen = 0;
+    size_t byteLen;
+    size_t i;
+
+    SSF_REQUIRE(dec != NULL);
+    SSF_REQUIRE(dec->digitCount <= SSF_HTTP_HDR_CHUNK_SIZE_MAX_DIGITS);
+
+    /* ssfhex decodes digit pairs: an odd count gets a leading zero */
+    if ((dec->digitCount & 1u) != 0u) hex[hexLen++] = '0';
+    memcpy(&hex[hexLen], dec->digits, dec->digitCount);
+    hexLen += dec->digitCount;
+    SSF_ENSURE(SSFHexBytesToBin(hex, hexLen, bytes, sizeof(bytes), &byteLen, false));
+
+    /* The bytes are big-endian */
+    dec->remain = 0;
+    for (i = 0; i < byteLen; i++) dec->remain = (dec->remain << 8) | bytes[i];
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends the chunk-size line at its CR: the digits become the chunk length.                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrChunkLineEnd(SSFHTTPHdrChunked_t *dec)
+{
+    SSF_REQUIRE(dec != NULL);
+
+    _SSFHTTPHdrChunkSize(dec);
+    dec->state = SSF_HTTP_HDR_CK_SIZE_LF;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Steps the chunk-ext grammar (RFC 9112 7.1.1) with byte c, ending the line at CR.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrChunkExt(SSFHTTPHdrChunked_t *dec, uint8_t c)
+{
+    bool isBws = ((c == ' ') || (c == '\t'));
+    uint8_t next = SSF_HTTP_HDR_CK_MALFORMED;
+
+    SSF_REQUIRE(dec != NULL);
+
+    switch (dec->state)
+    {
+    case SSF_HTTP_HDR_CK_EXT_BWS:
+        /* BWS ";" */
+        if (isBws) next = SSF_HTTP_HDR_CK_EXT_BWS;
+        else if (c == ';') next = SSF_HTTP_HDR_CK_EXT_NAME_FIRST;
+        break;
+
+    case SSF_HTTP_HDR_CK_EXT_NAME_FIRST:
+        /* BWS chunk-ext-name */
+        if (isBws) next = SSF_HTTP_HDR_CK_EXT_NAME_FIRST;
+        else if (_SSFHTTPHdrIsTChar(c)) next = SSF_HTTP_HDR_CK_EXT_NAME;
+        break;
+
+    case SSF_HTTP_HDR_CK_EXT_NAME:
+        /* More name, "=", the next extension, BWS, or the end of the line */
+        if (_SSFHTTPHdrIsTChar(c)) next = SSF_HTTP_HDR_CK_EXT_NAME;
+        else if (c == '=') next = SSF_HTTP_HDR_CK_EXT_VAL_FIRST;
+        else if (c == ';') next = SSF_HTTP_HDR_CK_EXT_NAME_FIRST;
+        else if (isBws) next = SSF_HTTP_HDR_CK_EXT_NAME_BWS;
+        else if (c == '\r') next = SSF_HTTP_HDR_CK_SIZE_LF;
+        break;
+
+    case SSF_HTTP_HDR_CK_EXT_NAME_BWS:
+        /* BWS is allowed only before "=" or ";" */
+        if (isBws) next = SSF_HTTP_HDR_CK_EXT_NAME_BWS;
+        else if (c == '=') next = SSF_HTTP_HDR_CK_EXT_VAL_FIRST;
+        else if (c == ';') next = SSF_HTTP_HDR_CK_EXT_NAME_FIRST;
+        break;
+
+    case SSF_HTTP_HDR_CK_EXT_VAL_FIRST:
+        /* BWS, then a token or a quoted-string */
+        if (isBws) next = SSF_HTTP_HDR_CK_EXT_VAL_FIRST;
+        else if (c == '"') next = SSF_HTTP_HDR_CK_EXT_VAL_QUOTED;
+        else if (_SSFHTTPHdrIsTChar(c)) next = SSF_HTTP_HDR_CK_EXT_VAL_TOKEN;
+        break;
+
+    case SSF_HTTP_HDR_CK_EXT_VAL_TOKEN:
+        /* More token, the next extension, BWS before it, or the end of the line */
+        if (_SSFHTTPHdrIsTChar(c)) next = SSF_HTTP_HDR_CK_EXT_VAL_TOKEN;
+        else if (c == ';') next = SSF_HTTP_HDR_CK_EXT_NAME_FIRST;
+        else if (isBws) next = SSF_HTTP_HDR_CK_EXT_BWS;
+        else if (c == '\r') next = SSF_HTTP_HDR_CK_SIZE_LF;
+        break;
+
+    case SSF_HTTP_HDR_CK_EXT_VAL_QUOTED:
+        /* qdtext is any field value byte but DQUOTE and backslash (RFC 9110 5.6.4) */
+        if (c == '"') next = SSF_HTTP_HDR_CK_EXT_VAL_END;
+        else if (c == '\\') next = SSF_HTTP_HDR_CK_EXT_VAL_QPAIR;
+        else if (_SSFHTTPHdrIsValueChar(c)) next = SSF_HTTP_HDR_CK_EXT_VAL_QUOTED;
+        break;
+
+    case SSF_HTTP_HDR_CK_EXT_VAL_QPAIR:
+        /* quoted-pair = "\\" ( HTAB / SP / VCHAR / obs-text ) */
+        if (_SSFHTTPHdrIsValueChar(c)) next = SSF_HTTP_HDR_CK_EXT_VAL_QUOTED;
+        break;
+
+    case SSF_HTTP_HDR_CK_EXT_VAL_END:
+        /* The next extension, BWS before it, or the end of the line */
+        if (c == ';') next = SSF_HTTP_HDR_CK_EXT_NAME_FIRST;
+        else if (isBws) next = SSF_HTTP_HDR_CK_EXT_BWS;
+        else if (c == '\r') next = SSF_HTTP_HDR_CK_SIZE_LF;
+        break;
+
+    default:
+        SSF_ERROR();
+    }
+
+    /* Is it the end of the chunk-size line? */
+    if (next == SSF_HTTP_HDR_CK_SIZE_LF)
+    {
+        /* Yes */
+        _SSFHTTPHdrChunkLineEnd(dec);
+    }
+    else { dec->state = next; }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Prepares dec to decode one chunked body.                                                      */
+/* --------------------------------------------------------------------------------------------- */
+void SSFHTTPHdrChunkedInit(SSFHTTPHdrChunked_t *dec)
+{
+    SSF_REQUIRE(dec != NULL);
+
+    memset(dec, 0, sizeof(*dec));
+    dec->magic = SSF_HTTP_HDR_CHUNKED_MAGIC;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns MORE, DONE or MALFORMED, consuming chunked framing; yields at most one data span.     */
+/* --------------------------------------------------------------------------------------------- */
+SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_t *in,
+                                         size_t inLen, size_t *usedOut,
+                                         const uint8_t **dataOut, size_t *dataLenOut)
+{
+    size_t i;
+
+    SSF_REQUIRE(dec != NULL);
+    SSF_REQUIRE(dec->magic == SSF_HTTP_HDR_CHUNKED_MAGIC);
+    SSF_REQUIRE((in != NULL) || (inLen == 0));
+    SSF_REQUIRE(usedOut != NULL);
+    SSF_REQUIRE(dataOut != NULL);
+    SSF_REQUIRE(dataLenOut != NULL);
+
+    *usedOut = 0;
+    *dataOut = NULL;
+    *dataLenOut = 0;
+    if (dec->state == SSF_HTTP_HDR_CK_DONE) return SSF_HTTP_HDR_CHUNK_DONE;
+
+    for (i = 0; (i < inLen) && (dec->state != SSF_HTTP_HDR_CK_MALFORMED); i++)
+    {
+        uint8_t c = in[i];
+
+        /* Is it a byte of the chunk-size line, which is limited in length? */
+        if ((dec->state <= SSF_HTTP_HDR_CK_EXT_VAL_END) && (c != '\r'))
+        {
+            /* Yes */
+            dec->lineLen++;
+            if (dec->lineLen > SSF_HTTP_CONFIG_MAX_CHUNK_LINE)
+            {
+                dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+                break;
+            }
+        }
+        /* Is it a byte of a trailer field line, all of which are limited together? */
+        else if (((dec->state == SSF_HTTP_HDR_CK_TRAILER_START) && (c != '\r')) ||
+                 (dec->state == SSF_HTTP_HDR_CK_TRAILER_NAME) ||
+                 (dec->state == SSF_HTTP_HDR_CK_TRAILER_VALUE) ||
+                 (dec->state == SSF_HTTP_HDR_CK_TRAILER_LF))
+        {
+            /* Yes */
+            dec->trailerLen++;
+            if (dec->trailerLen > SSF_HTTP_CONFIG_MAX_TRAILER_SIZE)
+            {
+                dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+                break;
+            }
+        }
+        else { /* No, not limited */ }
+
+        switch (dec->state)
+        {
+        case SSF_HTTP_HDR_CK_SIZE_FIRST:
+            /* chunk-size = 1*HEXDIG (RFC 9112 7.1) */
+            if (SSFIsHex(c)) _SSFHTTPHdrChunkDigit(dec, c, SSF_HTTP_HDR_CK_SIZE);
+            else dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+            break;
+
+        case SSF_HTTP_HDR_CK_SIZE:
+            /* Another digit, an extension, or the end of the chunk-size line */
+            if (SSFIsHex(c)) _SSFHTTPHdrChunkDigit(dec, c, SSF_HTTP_HDR_CK_SIZE);
+            else if (c == '\r') _SSFHTTPHdrChunkLineEnd(dec);
+            else if (c == ';') dec->state = SSF_HTTP_HDR_CK_EXT_NAME_FIRST;
+            else if ((c == ' ') || (c == '\t')) dec->state = SSF_HTTP_HDR_CK_EXT_BWS;
+            else dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+            break;
+
+        case SSF_HTTP_HDR_CK_EXT_BWS:
+        case SSF_HTTP_HDR_CK_EXT_NAME_FIRST:
+        case SSF_HTTP_HDR_CK_EXT_NAME:
+        case SSF_HTTP_HDR_CK_EXT_NAME_BWS:
+        case SSF_HTTP_HDR_CK_EXT_VAL_FIRST:
+        case SSF_HTTP_HDR_CK_EXT_VAL_TOKEN:
+        case SSF_HTTP_HDR_CK_EXT_VAL_QUOTED:
+        case SSF_HTTP_HDR_CK_EXT_VAL_QPAIR:
+        case SSF_HTTP_HDR_CK_EXT_VAL_END:
+            _SSFHTTPHdrChunkExt(dec, c);
+            break;
+
+        case SSF_HTTP_HDR_CK_SIZE_LF:
+            /* chunk-size 0 is the last chunk; any other is followed by its data */
+            if (c != '\n') dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+            else if (dec->remain == 0u) dec->state = SSF_HTTP_HDR_CK_TRAILER_START;
+            else dec->state = SSF_HTTP_HDR_CK_DATA;
+            dec->lineLen = 0;
+            dec->digitCount = 0;
+            break;
+
+        case SSF_HTTP_HDR_CK_DATA:
+        {
+            /* As much of the chunk-data as is here, returned at once as the span */
+            size_t n = inLen - i;
+
+            if ((uint64_t)n > dec->remain) n = (size_t)dec->remain;
+            dec->remain -= (uint64_t)n;
+            if (dec->remain == 0u) dec->state = SSF_HTTP_HDR_CK_DATA_CR;
+            *dataOut = &in[i];
+            *dataLenOut = n;
+            *usedOut = i + n;
+            return SSF_HTTP_HDR_CHUNK_MORE;
+        }
+
+        case SSF_HTTP_HDR_CK_DATA_CR:
+            dec->state = (c == '\r') ? SSF_HTTP_HDR_CK_DATA_LF : SSF_HTTP_HDR_CK_MALFORMED;
+            break;
+
+        case SSF_HTTP_HDR_CK_DATA_LF:
+            dec->state = (c == '\n') ? SSF_HTTP_HDR_CK_SIZE_FIRST : SSF_HTTP_HDR_CK_MALFORMED;
+            break;
+
+        case SSF_HTTP_HDR_CK_TRAILER_START:
+            /* The final CRLF, or a trailer field name; a leading SP or HTAB is obs-fold */
+            if (c == '\r') dec->state = SSF_HTTP_HDR_CK_END_LF;
+            else if (_SSFHTTPHdrIsTChar(c)) dec->state = SSF_HTTP_HDR_CK_TRAILER_NAME;
+            else dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+            break;
+
+        case SSF_HTTP_HDR_CK_TRAILER_NAME:
+            /* field-name ":" with no whitespace between (RFC 9112 5.1) */
+            if (c == ':') dec->state = SSF_HTTP_HDR_CK_TRAILER_VALUE;
+            else if (_SSFHTTPHdrIsTChar(c) == false) dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+            else { /* More name */ }
+            break;
+
+        case SSF_HTTP_HDR_CK_TRAILER_VALUE:
+            /* Field value bytes up to CR; the field is discarded (RFC 9112 7.1.2) */
+            if (c == '\r') dec->state = SSF_HTTP_HDR_CK_TRAILER_LF;
+            else if (_SSFHTTPHdrIsValueChar(c) == false) dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+            else { /* More value */ }
+            break;
+
+        case SSF_HTTP_HDR_CK_TRAILER_LF:
+            dec->state = (c == '\n') ? SSF_HTTP_HDR_CK_TRAILER_START : SSF_HTTP_HDR_CK_MALFORMED;
+            break;
+
+        case SSF_HTTP_HDR_CK_END_LF:
+            /* Is this the LF that ends the body? */
+            if (c == '\n')
+            {
+                /* Yes, what follows is not part of it */
+                dec->state = SSF_HTTP_HDR_CK_DONE;
+                *usedOut = i + 1u;
+                return SSF_HTTP_HDR_CHUNK_DONE;
+            }
+            dec->state = SSF_HTTP_HDR_CK_MALFORMED;
+            break;
+
+        default:
+            SSF_ERROR();
+        }
+    }
+
+    /* A malformed stream reports nothing consumed: it is unusable */
+    if (dec->state == SSF_HTTP_HDR_CK_MALFORMED) return SSF_HTTP_HDR_CHUNK_MALFORMED;
+    *usedOut = inLen;
+    return SSF_HTTP_HDR_CHUNK_MORE;
 }

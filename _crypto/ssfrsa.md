@@ -129,7 +129,8 @@ comparable security.
 - **Private-key operations run via CRT, constant-time and blinded.** Signing performs
   `m^d mod n` by decomposing into `m^dp mod p` and `m^dq mod q` then recombining with the
   precomputed inverse `qInv = q⁻¹ mod p`. This is ~4× faster than direct exponentiation and
-  uses shorter intermediates. The recombination is **constant-time**: the `m1 − m2` step and
+  uses shorter intermediates. `q` may be larger than `p`: `m2` is reduced mod `p` before the
+  subtraction. The recombination is **constant-time**: the `m1 − m2` step and
   the `qInv * (m1 − m2)` multiply use branchless modular subtraction and a constant-time
   modular multiply, so no secret-dependent branch or variable-time multiply leaks the CRT
   intermediates through timing. Each private-key operation also applies **message (base) and
@@ -214,7 +215,7 @@ comparable security.
   calls reach ([`SSF_RSA_SIGN_STACK_SCRUB_BYTES`](#ssf-rsa-stack-scrub-bytes) for signing,
   [`SSF_RSA_KEYGEN_STACK_SCRUB_BYTES`](#ssf-rsa-stack-scrub-bytes) for keygen), measured
   with Cortex-M4 GCC `-Os`, so it covers them without raising the peak stack.
-  Other compilers and flags can go deeper (signing, GCC: M4 `-O2` none, M4 `-Os -flto` 88 B,
+  Other compilers and flags can go deeper (signing, GCC: M4 `-O2` 8 B, M4 `-Os -flto` 88 B,
   Cortex-M0+ `-Os` 136 B, Cortex-M0+ `-O2` 208 B); set
   [`SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`](#configuration) to at least that there to cover it
   too, at the cost of as much more peak stack.
@@ -234,7 +235,9 @@ comparable security.
   call-graph depth for `k = 1` to `8` at each cap (8 B over at the 3072 cap with `k = 7`). A
   model must be re-measured if a frame on its chain changes.
 - **Keys are not parsed lazily on every call.** Each sign / verify / key-validate entry
-  point re-parses the DER blob on entry. If you're signing many messages under the same
+  point re-parses the DER blob on entry. (Signing checks the widths of `dp`, `dq` and `qInv`
+  then and reads their values from the blob when the private operation needs them, so no
+  copy of them sits on the stack: see [`SSFRSASignPKCS1`](#ssfrsasignpkcs1).) If you're signing many messages under the same
   key, this is a few hundred microseconds per call that could in principle be
   amortised — at the moment the API does not expose a parsed-key handle.
 - **Code not reached by the unit tests, by construction.** The `p == 1` rejection in
@@ -286,7 +289,7 @@ the hash of every signature scheme) and `SSFRSAUnitTest` (main.c references it u
 | <a id="ssf-rsa-max-sig-size"></a>`SSF_RSA_MAX_SIG_SIZE` | Constant | Same as `SSF_RSA_MAX_KEY_BYTES`. RSA signatures are always exactly `keyBytes` long. |
 | <a id="ssf-rsa-max-pub-key-der-size"></a>`SSF_RSA_MAX_PUB_KEY_DER_SIZE` | Constant | `SSF_RSA_MAX_KEY_BYTES + 40` — maximum DER size of a PKCS#1 `RSAPublicKey`. |
 | <a id="ssf-rsa-max-priv-key-der-size"></a>`SSF_RSA_MAX_PRIV_KEY_DER_SIZE` | Constant | `5 × SSF_RSA_MAX_KEY_BYTES + 200` — maximum DER size of a PKCS#1 `RSAPrivateKey` (holds `n, e, d, p, q, dp, dq, qInv`). |
-| <a id="ssf-rsa-stack-scrub-bytes"></a>`SSF_RSA_SIGN_STACK_SCRUB_BYTES`, `SSF_RSA_KEYGEN_STACK_SCRUB_BYTES` | Constant | Bytes of stack zeroed below the sign / keygen entry points' frames on return: the depth their `ssfbn` calls reach (Cortex-M4 GCC `-Os`), from `SSF_BN_MAX_MOD_LIMBS` and the window size `SSF_BN_MODEXP_WIN_K`, plus `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`. 9,424 / 8,504 at the RSA-4096 cap with the default window (7,208 / 6,520 at 3072, 4,992 / 4,536 at 2048). |
+| <a id="ssf-rsa-stack-scrub-bytes"></a>`SSF_RSA_SIGN_STACK_SCRUB_BYTES`, `SSF_RSA_KEYGEN_STACK_SCRUB_BYTES` | Constant | Bytes of stack zeroed below the sign / keygen entry points' frames on return: the depth their `ssfbn` calls reach (Cortex-M4 GCC `-Os`), from `SSF_BN_MAX_MOD_LIMBS` and the window size `SSF_BN_MODEXP_WIN_K`, plus `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`. 9,408 / 8,504 at the RSA-4096 cap with the default window (7,192 / 6,520 at 3072, 4,976 / 4,536 at 2048). |
 | <a id="ssfrsahash-t"></a>`SSFRSAHash_t` | Enum | Hash selector: `SSF_RSA_HASH_SHA256`, `SSF_RSA_HASH_SHA384`, `SSF_RSA_HASH_SHA512` (plus `MIN` / `MAX` sentinels). |
 
 <a id="functions"></a>
@@ -415,8 +418,9 @@ bool SSFRSAPrivKeyIsValid(const uint8_t *privKeyDer, size_t privKeyDerLen);
 Parse the DER blob and return whether it is a well-formed PKCS#1 `RSAPrivateKey` (version
 0, all eight integers `n / e / d / p / q / dp / dq / qInv` present, `n = p · q`,
 `dp = d mod (p − 1)` and `dq = d mod (q − 1)`, `e · dp ≡ 1 (mod p − 1)` and
-`e · dq ≡ 1 (mod q − 1)` (together equivalent to `e · d ≡ 1 (mod λ(n))`), `qInv = q⁻¹ mod p`,
-modulus in the supported size range). Counterpart of
+`e · dq ≡ 1 (mod q − 1)` (together equivalent to `e · d ≡ 1 (mod λ(n))`), `qInv = q⁻¹ mod p`
+with `qInv < p` (a `qInv` that is right mod `p` but not reduced is refused),
+modulus in the supported size range). `p` and `q` may be in either order. Counterpart of
 [`SSFRSAPubKeyIsValid()`](#ssfrsapubkeyisvalid) for the private blob. Use this to reject
 malformed key material at ingestion time before passing it to the sign entry points.
 
@@ -486,6 +490,13 @@ verify-after-sign check). `*sigLen` is written only on success. `hashVal` may li
 `sig` buffer. The key's `d` field must be a well-formed INTEGER no wider than `n`, but its
 value is not used: signing uses the CRT fields.
 
+The key's `dp`, `dq` and `qInv` fields are width-checked when the key is decoded and then
+read from `privKeyDer` during the private operation, not copied first. `privKeyDer` must
+therefore stay unchanged for the whole call and must not overlap `sig`. If it does not, the
+call cannot write outside its buffers or release a wrong signature (the result is checked
+against the encoded message before it is written), but it returns `false` with
+`sig[0 .. keyBytes)` zeroed.
+
 <a id="ssfrsaverifypkcs1"></a>
 ```c
 bool SSFRSAVerifyPKCS1(const uint8_t *pubKeyDer, size_t pubKeyDerLen,
@@ -545,8 +556,9 @@ platform entropy source (where `sLen == hashLen`), forms `mHash || salt`, hashes
 `H`, applies MGF1 masking with `H`, and wraps the whole thing with the standard PSS
 trailer before the RSA private operation. Returns `false` if entropy is unavailable.
 Non-deterministic: repeat calls produce different signatures that all verify.
-The `sig` buffer, `*sigLen`, an overlapping `hashVal` and the key's `d` field are treated as
-in [`SSFRSASignPKCS1`](#ssfrsasignpkcs1).
+The `sig` buffer, `*sigLen`, an overlapping `hashVal`, the key's `d` field and the rule that
+`privKeyDer` stays unchanged and apart from `sig` are as in
+[`SSFRSASignPKCS1`](#ssfrsasignpkcs1).
 
 <a id="ssfrsaverifypss"></a>
 ```c

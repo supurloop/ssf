@@ -8,6 +8,8 @@ Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde)
              (63d4ba7). T11 DONE (931d3ca); T8(c) measured with it and dropped. T7 DONE
              (8bb40bf). T16, T18 DONE (a3920e4). T20 DONE (results at the end
              of file). T19 DONE (results at the end of file). All other items OPEN.
+             Second pass (code at a6dfdee) added T21-T30: see SECOND PASS, which also re-rates
+             T8, T9, T11(d) and T12. T21 DONE (results at the end of file); T22-T30 OPEN.
              Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
 
@@ -34,6 +36,16 @@ SUMMARY
   T18  RAM    Keygen stack scrub is 1,048 B short of keygen's depth (found in T5)     measured
   T19  test   Wycheproof RSA signature vectors (v1.5 and PSS verify)                  DONE 
   T20  RAM    Keygen: Miller-Rabin at prime width (half-size table and residues)     estimate
+  T21  RAM    Sign: no m, s, dp, dq, qInv bignums          stack -1,824 B (-15%)      DONE
+  T22  RAM    ModInvCT: x, t in the dead safegcd arrays    inverse chain -1,016 B     measured
+  T23  speed  ModExpMontPub, e = 2^k + 1: no convert out   -0.08%      -2.9%         measured
+  T24  RAM    Verify owns the Montgomery context (+ T23)   none        stack -1,048 B measured
+  T25  RAM    Verify: EM bytes in bignum storage           none        stack -512 B  measured
+  T26  speed  Window select out of line, 2 entries a pass  -1.5%       none          measured
+  T27  speed  Wipe, diagonal, finish, memset, byte import  -1.6%       -1.6%         measured
+  T28  RAM    PSS: salt in place, M' hashed in pieces      -200 B PSS  -136 B PSS    estimate
+  T29  RAM    SHA-512 block: 16-word schedule (adjacent)   PSS verify, small caps    estimate
+  T30  -      Second pass: considered, not worth doing
 
   Recommended order: T3-T6 (RAM, no speed or security cost), T1, T2 (if an M0+ port uses RSA),
   T10(a) or (c), T8, T9, T11. T7 and T15 change behaviour or public surface: decide first.
@@ -1206,3 +1218,375 @@ Cost
     cannot carry it has no switch to leave it out; the ECDSA / ECDH sets are unconditional too.
   build-arm.sh: 0 warnings.
   Not run: the full ./ssf, ./ssf-asan and qemu-arm suites.
+
+SECOND PASS (2026-11-30, code at a6dfdee: T1-T7, T10, T11, T16, T18-T20 in)
+---------------------------------------------------------------------------
+A fresh look at the sign and verify paths with the first pass's changes in. Same bench, same
+build and same counting as BASELINE above (arm-none-eabi-gcc 15.2.0 -Os, qemu-arm, RSA keys
+made by OpenSSL, SHA-256, xorshift entropy).
+
+Where things stand (Cortex-M4, 4096-bit key, 4096 cap)
+  Operation            Instructions     Peak stack (painted)
+  Sign PKCS#1 v1.5      223,490,607      12,424 B
+  Sign PSS              223,570,254      12,696 B
+  Verify PKCS#1 v1.5      2,943,478       4,400 B
+  Verify PSS              3,018,654       4,672 B
+  (RSA-2048: sign 37,812,451, verify 829,620. Cortex-M0+: sign 1,406.4 M, verify 19.68 M.)
+
+Where the time goes now
+  Sign, M4  : _SSFBNMulAddRow 79.7%; SSFBNMontSquare's own code 5.3%; _SSFBNModExpMontCore
+              (the window select) 4.0%; _SSFBNSquareDoubleAddDiag 2.7%; safegcd core 2.1%;
+              _SSFBNMontFinish 1.8%; _SSFBNRawSub 1.7%; SSFBNMontMul's own code 1.5%;
+              _SSFBNMontInitShiftLimb 0.5%; memset 0.4%.
+  Verify, M4: _SSFBNMulAddRow 84.9%; _SSFBNMontInitShiftLimb 5.7%; MontSquare 3.3%; diagonal
+              pass 1.7%; RawSub + MontFinish 2.1%; SSFBNFromBytes 0.7%.
+  M0+       : _SSFBNMulAddRow 91.9% of sign and 94.2% of verify. The halves body runs at
+              about 32 instructions per limb; counting its operations by hand gives about 29
+              as the least it could be. Nothing outside the kernel is above 1.7%.
+  The row kernel on M4 is 4.75 instructions per limb product against a floor of 4 (two
+  loads, UMAAL, store). The reduction rows are 62% of all limb products in a sign and cannot
+  be cut without Karatsuba (T17). So no large speed item is left in pure C: everything below
+  on speed is in the 20% (M4) or 8% (M0+) that is not the kernel.
+
+Where the stack goes now (call graph, M4, 4096 cap)
+  Sign  : SSFRSASignPKCS1 3,008 + _SSFRSAPrivateOpCRT 2,808 + the deeper of
+            inverse chain 6,616: SSFBNModInvCT 3,832 > _SSFBNModMulCTMont 1,584 > MontSquare
+            exp chain     6,528: SSFBNModExpHalf 5,184 > core 200 > MontSquare 1,096
+          The two chains are 88 B apart, so a change to one alone moves the peak by at most
+          88 B. The two RSA frames under both are 5,816 B, 47% of the peak.
+  Verify: SSFRSAVerifyPKCS1 1,648 + SSFBNModExpPub 1,064 + SSFBNModExpMontPub 552 +
+          SSFBNMontSquare 1,096 + 48.
+
+FINDINGS
+--------
+T21. Sign entry points: no m, no s, no dp / dq / qInv bignums        DONE (results below)
+    Today SSFRSASignPKCS1 holds nine bignums. Five need not exist:
+      - m (EM as an integer, 512 B). EM stays in the caller's sig buffer for the whole call
+        (T4), so _SSFRSAPrivateOpCRT can take the bytes: import them where c is first used,
+        and again into a dead buffer for the verify-after-sign compare.
+      - s (the result, 512 B). cB = c * r^e can be formed in rE in place, and the unblinded
+        result in rInv in place (SSFBNModMulCTOdd allows r == b); the CRT function then
+        writes the signature bytes to sig itself. Its three full-width buffers still suffice.
+      - dp, dq, qInv (768 B). Each is read once. The decoder checks each field's width as it
+        does today and hands back a pointer and length into the DER; dp and dq are imported
+        straight into the blinded-exponent buffer, qInv into pm1 (dead by then).
+    Measured (prototype): SSFRSASignPKCS1 frame 3,008 -> 1,192 B, SSFRSASignPSS 3,280 ->
+      1,464 B; painted peak 12,424 -> 10,608 B (PSS 12,696 -> 10,880). Signatures identical
+      at 2048 / 3072 / 4096, v1.5 and PSS, M4 and M0+. Speed +0.01% (two more imports).
+    Pros: the largest stack item left on sign; three fewer copies of key secrets in RAM and
+      three fewer wipes; the CRT function loses its "result must not be c" rule.
+    Cons: _SSFRSAPrivKeyDecode gets a by-reference form for three fields (SSFRSAPrivKeyIsValid
+      still wants them as bignums). The unit-test blind hook wants r, c and cB together, and
+      c now overwrites r: a test-only copy of r, or the hook moves. The scrub size is not
+      affected by this item alone (the frames below the entry point are the same).
+      The prototype's ssfrsa.o is +170 B because it carries two decoders; one decoder with
+      the three references should come out near zero.
+
+T22. SSFBNModInvCT: the candidate and the check product in the dead safegcd arrays
+                                                                           OPEN, measured
+    Its frame is five 138-word signed-limb arrays (2,760 B) plus x and t (1,024 B). The
+    arrays are dead and wiped before x is written and before the a * x == 1 check runs. Let
+    the core wipe f and g first, then write the result; x is a view over g's storage and t
+    one over f's. No change to what the function does or to its checks.
+    Measured: SSFBNModInvCT frame 3,832 -> 2,816 B; inverse chain 6,616 -> 5,600 B. Speed
+      unchanged. ssfbn.o +35 B.
+    On its own the sign peak moves 104 B (to the exp chain, 9,320 B below the entry point).
+    It is what lets T8(b) and T8(d) count: see the table under "Stack, all together".
+    Cons: int32_t storage read as uint32_t limbs (allowed aliasing, but it wants a comment
+      and a compile-time check that 138 words hold a modulus). Scrub model again (T5).
+      Keygen's q^-1 chain gets the same 1,016 B, so its model moves too.
+
+T23. SSFBNModExpMontPub for e = 2^k + 1: last multiply by the plain base   OPEN, measured
+    For e = 3, 17, 65537 the only multiply is the last one. Multiplying the Montgomery-form
+    running value by a itself, not by a * R, gives a^e already out of Montgomery form:
+    no SSFBNMontConvertOut (one reduction, n^2 limb products of about 32 n^2), no copy.
+    When r is not a, the squarings run in r and the function needs no local at all; the
+    general body (any other e, or r == a) moves to a static function that owns aM.
+    Measured: verify -2.87% (4096), -2.81% (2048); PSS verify -2.98%; sign -0.08% (its two
+      public exponentiations). ssfbn.o +165 B in the prototype (two bodies).
+    Pros: every real key takes the fast path; it is what removes the 552 B frame in T24.
+    Cons: two paths through a function with one today (test e = 3, 17, 65537, an e with a
+      middle bit, an even e, r == a, r == m). Exact because the running value is below m.
+      Variable-time as before: the function is for public exponents only.
+
+T24. Verify entry points own the Montgomery context                        OPEN, measured
+    Today n is decoded into a bignum, SSFBNModExpPub copies it into its own context (1,064 B
+    frame) and SSFBNModExpMontPub holds aM (552 B). Instead: decode n into ctx.mod of a
+    context on the verify frame, SSFBNMontInit(&ctx, &ctx.mod), and call SSFBNModExpMontPub
+    with r = &ctx.rr (R^2 is read once, as an operand, before r is written). s stays the
+    plain base, then takes the expected EM for the compare.
+    Measured with T23: painted verify 4,400 -> 3,352 B (-24%), PSS 4,672 -> 3,624 B. Frames:
+      SSFRSAVerifyPKCS1 1,648 -> 2,176, SSFBNModExpPub gone from the chain, SSFBNModExpMontPub
+      552 -> 40. Accepts and rejects unchanged (good and flipped signatures, three sizes).
+    A key whose e is not 2^k + 1 takes the general body: 3,904 B (call graph), still 504 B
+    under today. A static stack analyser reports that figure.
+    Cons: two new allowances in ssfbn to document and test: SSFBNMontInit with m ==
+      &ctx->mod (skip the copy), and SSFBNModExpMontPub with r == &ctx->rr. ssfrsa.o +50 B.
+      X.509, CMS and the TLS client's chain check all get the 1 KB.
+
+T25. Verify: EM bytes kept in bignum storage                               OPEN, measured
+    v1.5 builds the expected EM in em[512] and imports it; PSS exports the recovered EM to
+    emFull[512]. Both can use the limb storage itself as the byte buffer: two small static
+    helpers convert big-endian bytes to limbs and back in place, a pair of limbs at a time
+    from the two ends (portable, no endianness assumption). v1.5 still builds the whole
+    expected EM with the shared builder and compares all of it (T6's D1 holds).
+    Measured on top of T24: painted verify 3,352 -> 2,840 B, PSS 3,624 -> 3,120 B. From
+      today: -35% and -33%. ssfrsa.o +158 B.
+    Cons: a byte view of limb storage is unusual in this code; the pad bytes of a key whose
+      size is not a multiple of 32 bits (the 2049-bit test key) must be handled and tested.
+      The lowest-value stack item of the three on verify: do T23 / T24 first.
+
+T26. Window select out of line, two table entries per pass                 OPEN, measured
+    _SSFBNModExpSelect is inlined into _SSFBNModExpMontCore and compiles to 15 instructions
+    per two entries per limb (8 per entry-limb; the mask is recomputed for every limb and
+    the registers are short). As its own function, entries outer, two per pass, limbs inner
+    in a do-while with walking pointers, each mask made once per pass: 10 per two entries.
+    Measured: sign -1.46% (4096), -2.12% (2048). ssfbn.o +26 B. Stack: not on a peak (its
+      frame is live only between squarings). Only loop branches in it, on M4 and M0+.
+    Other forms measured, RSA-4096 sign: the same loop left inline and written naively
+      +1.19%; mask array (T12's proposal) -0.22% inline, -0.76% out of line; today's code
+      merely moved out of line -0.09%; four entries per pass -1.59% for +103 B.
+    Cons: dst is cleared and then OR-ed into across eight passes, where today each limb is
+      built in a register and stored once. Timing and the addresses read are independent of
+      the window value either way; the difference is only what a power probe would see.
+      This replaces T12.
+
+T27. Small fixed passes around the kernel                                  OPEN, measured
+    Each alone, RSA-4096 sign / verify (RSA-2048 sign in brackets), M4:
+    (a) _SSFBNWipeLimbs four limbs per pass: -0.59% / -0.35% (-0.86%). The inlined loop is
+        5 instructions per limb today, run over 2n + 1 limbs after every squaring. +28 B.
+    (b) _SSFBNSquareDoubleAddDiag's first limb through the row kernel's _SSF_BN_MAC (one
+        UMAAL in place of UMULL and two carry chains): -0.50% / -0.31% (-0.77%). 22 -> 18
+        instructions per step. -28 B. On M0+ it also replaces a call per limb.
+    (c) _SSFBNMontFinish: after the subtract, restore t under the mask (xor / and / xor)
+        where it now adds m back with a carry chain: -0.32% / -0.18% (-0.51%). -18 B.
+    (d) SSFBNMontSquare clears n + 3 limbs, not 2n + 1 (each t[i + n] is first written by
+        its row's carry): -0.15% / -0.10%. +18 B.
+    (e) SSFBNFromBytes a limb at a time: verify -0.64% (4096), -1.13% (2048); sign -0.01%.
+        It is 11 instructions per byte today. +21 B.
+    None changes an operation count that depends on data. ECC shares (a)-(d).
+    All five with T23 and T26, against HEAD (every output identical, RSA and ECDSA):
+      Operation          Cortex-M4                          Cortex-M0+
+      RSA-2048 sign       37,812,451 ->  36,049,573 -4.7%     206.2 M ->   200.9 M -2.6%
+      RSA-3072 sign      104,768,934 -> 100,841,968 -3.7%
+      RSA-4096 sign      223,490,607 -> 216,547,073 -3.1%   1,406.4 M -> 1,385.9 M -1.5%
+      RSA-2048 verify        829,620 ->     783,378 -5.6%      5.10 M ->    4.87 M -4.5%
+      RSA-4096 verify      2,943,478 ->   2,812,964 -4.4%     19.68 M ->   18.94 M -3.8%
+      P-256 sign / verify  -0.6% / -0.8%                     -1.4% / -2.0%
+      P-384 sign / verify  -0.5% / -0.7%
+      Code: ssfbn.o +153 B (M4), +133 B (M0+).
+
+T28. PSS: salt generated in place, M' hashed in pieces                     OPEN, estimate
+    SSFRSASignPSS holds salt[64], mPrime[136] and H[64]; SSFRSAVerifyPSS holds mPrime, H and
+    HPrime. The salt can be drawn straight into its place in DB (inside sig), and
+    Hash(00 x 8 || mHash || salt) taken as three updates, with no M' buffer. Sign PSS frame
+    about -200 B (it is 272 B over v1.5 today), verify PSS about -136 B. From buffer sizes;
+    not prototyped. Con: the hash helper takes three pieces, not two.
+
+T29. SHA-512 block function's 80-word schedule (adjacent, ssfsha2)         OPEN, estimate
+    _SSFSHA2_64Block's frame is 800 B (640 B of it W[80]); the SHA-256 one is 336 B. With
+    T23-T25 in, PSS verify with SHA-384 / SHA-512 at the 2048 and 3072 caps is deepest in
+    the MGF1 hash chain (entry + 128 + 248 + 160 + 800), not in the bignum code: 2,528 B at
+    the 2048 cap against 2,136 B for the bignum chain. A 16-word rolling schedule would take
+    about 512 B off that frame. Not prototyped; it trades stack for a few instructions per
+    round, and every SHA-384 / SHA-512 user gets both. Not on the path at the 4096 cap.
+
+T30. Second pass: considered, not worth doing
+      - Splitting _SSFRSAPrivateOpCRT into blind / exponentiate / check phases, each a
+        noinline frame holding only what its chain needs: 230 to 330 B by frame arithmetic,
+        for a rewrite of the function T3 just settled.
+      - The M0+ halves kernel: 32 instructions per limb against about 29 at best; the rest
+        is register pressure in Thumb-1. R7 (assembly) remains the only real M0+ lever.
+      - _SSFBNMontInitShiftLimb (5.7% of verify): its two add-back passes through the row
+        kernel with a 0 / 1 multiplier would be about -1.7% of verify on M4 and +0.7% on
+        M0+. They cannot be fused: the limb above r does not say whether one or two are due.
+      - The safegcd core (2.1% of sign, about 86 instructions per limb per batch for ten
+        signed products). Not prototyped; at best a quarter of it.
+      - A Montgomery context that carries R - m so the final subtract is a kernel row:
+        about -2% of sign, but one more residue in every context, on both stack chains.
+      - Not reopened: 64-bit exponent blinds, the half-width / per-prime blinding inverse,
+        a persistent blinding pair, Karatsuba squaring, K = 5 (T13, T17).
+
+EARLIER OPEN ITEMS, RE-RATED
+----------------------------
+  T8(a)  Drop the inverse's a * x == 1 check on the sign path. After T22 the inverse chain is
+         no longer the deepest, so this is speed only: about -0.3% of sign (estimate). Low value.
+  T8(b)  Core keeps its running value in r. Measured: SSFBNModExpHalf frame 5,184 -> 4,928,
+         core 200 -> 184: exp chain -272 B. Worth it once T22 is in.
+  T8(c)  Stays dropped.
+  T8(d)  Internal contexts borrow the caller's modulus. Measured: SSFBNModExpHalf -248 B,
+         _SSFBNModMulCTMont 1,584 -> 1,080, SSFBNModExpPub 1,064 -> 560. Exp chain to 6,008,
+         inverse chain to 5,096. Verify no longer needs it (T24).
+  T9     One context for n across the CRT body: now about -0.9% of sign (was -1.4 to -1.8%;
+         T10 made each build 2.6 times cheaper), plus -0.15% for p and q. Still costs a
+         context on the peak. Low value.
+  T11(d) Four-argument kernel entry: not re-measured; MontSquare spends 16 to 17
+         instructions per row outside the kernel, so about 1% at most.
+  T12    Replaced by T26.
+  T14, T15: unchanged.
+
+STACK, ALL TOGETHER (call graph, Cortex-M4 GCC -Os, bytes; scrub re-derived at each step)
+  Sign PKCS#1 v1.5, 4096 cap          Entry   Below it   Peak     Deepest chain below
+  Today                               3,008    9,424    12,432    inverse
+  T21                                 1,192    9,424    10,616    inverse
+  T21 + T22                           1,192    9,320    10,512    exponentiation
+  T21 + T22 + T8(b)                   1,192    9,048    10,240    exponentiation
+  T21 + T22 + T8(b) + T8(d)           1,192    8,800     9,992    exponentiation   (-20%)
+  PSS is 272 B more in every row (72 B with T28). 3072 cap: 9,512 -> 7,688. 2048 cap:
+  6,592 -> 5,384. T21 alone is painted (10,608); the other rows are call-graph depths with
+  the scrub buffer taken as equal to the depth below the entry point, as T5 keeps it.
+
+  Verify PKCS#1 v1.5, 4096 cap        e = 65537 (painted)    any e (call graph)
+  Today                               4,400                  4,408
+  T23 + T24                           3,352                  3,904
+  T23 + T24 + T25                     2,840                  3,392           (-35% / -23%)
+  PSS: 4,672 -> 3,624 -> 3,120. 2048 cap, any e: 2,360 -> 1,856; 3072 cap: 3,384 -> 2,624.
+
+RECOMMENDED ORDER
+  Stack: T21, T23 + T24, T22 with T8(b) and T8(d), then T25, T28. T29 only if SHA-512 PSS at
+  a small cap matters.
+  Speed: T26, T27(a) (b) (c) (e), T23 (it comes with T24). T27(d), T9, T11(d) only
+  opportunistically.
+
+NOTES ON THIS PASS
+  - Prototypes are scratch patches against a6dfdee, bench-tested only: identical v1.5 and
+    PSS signatures at 2048 / 3072 / 4096, verify accepts them and refuses a flipped byte,
+    key generation gives the same key, ECDSA P-256 / P-384 outputs identical, on M4 and (RSA
+    4096, P-256) M0+. No unit suite, ctcheck or ASan run on them, and none is in the tree.
+  - Instruction counts are not cycles. M0+ stack was not measured.
+  - T21, T22, T8(b) and T8(d) each change the depth below the sign entry point, so each needs
+    SSF_RSA_SIGN_STACK_SCRUB_BYTES re-derived (T5) with its test constants first.
+
+T21 RESULTS (2026-11-30, on a6dfdee)
+------------------------------------
+What was built (ssfrsa.c, ssfrsa.h)
+  - _SSFRSAIntRef_t: a pointer and length for an INTEGER's magnitude where it lies in the key
+    DER. _SSFRSAPrivKeyDecode (one decoder, as before) width-checks dp, dq and qInv exactly
+    as it did and returns references in place of bignums. Every key accepted before is
+    accepted now and the reverse.
+  - _SSFRSAPrivateOpCRT(io, ioLen, ...): takes EM as the bytes in the caller's sig buffer,
+    imports it where c is first used (over r, which is dead once r^e exists), forms cB in rE
+    in place, the unblinded result in rInv in place, imports c again for the verify-after-
+    sign compare, and writes the signature bytes over c only when that compare passes.
+    Returning false leaves io holding EM, which the entry point wipes as before.
+  - _SSFRSABlindExp imports dp / dq straight into the blinded-exponent buffer; qInv goes into
+    pm1, which is free by then. SSFRSAPrivKeyIsValid imports the three itself.
+  - SSFRSASignPKCS1 / SSFRSASignPSS hold n, e, p, q and three references.
+  - The unit-test blind hook fires twice: with r and r^-1 while r is in its buffer, then with
+    the exponent blinds, c and cB. No test-only storage (see the audit below).
+  - SSF_RSA_SIGN_STACK_SCRUB_BYTES re-derived (T5): the CRT frame is 16 B smaller, so both
+    chain constants drop by 16 (488 and 544). 9,408 / 7,192 / 4,976 at the 4096 / 3072 / 2048
+    caps. Equal to the call-graph depth at L = 64 / 96 / 128 for K = 1 to 8, with the same
+    single exception as before (8 B over at the 3072 cap with K = 8).
+  Behaviour change, documented in ssfrsa.md: privKeyDer is read during the private operation,
+  so it must stay unchanged for the call and must not overlap sig. A sig buffer laid over
+  the key's dp / dq / qInv fields used to give a signature (and destroy the caller's key
+  bytes); it now gives false with sig wiped.
+
+Tests (ssfrsa_ut.c), red first where there was something to fail
+  - Red, then green: a sig buffer over the key's CRT fields returns false, sig wiped, v1.5 and
+    PSS (red: it returned true); frame and peak ceilings at the 4096 cap, SSFRSASignPKCS1
+    frame <= 1,300 and peak <= 10,700, PSS <= 1,600 and <= 11,000 (red at 3,008 / 12,432 and
+    3,280 / 12,704); the three sign scrub constants (red on the old formula).
+  - Added, passing before and after: dp, dq or qInv one byte wider than a prime is refused
+    with sig and *sigLen untouched; dp, dq or qInv of zero gives false with sig wiped; after a
+    sign, the low 16 bytes of p, q, dp, dq and qInv (as they lie in limbs) are not on the
+    stack. Already there and still passing: a fault in each of p, q, dp, dq, qInv, the
+    2049-bit key (33-limb primes whose fields are 129 bytes: a partial top limb), the blind
+    hook audit, hashVal inside sig, SAFE-05, the OpenSSL cross-checks, Wycheproof.
+  - Mutations, each caught: width check two limbs loose (the wide-field test); width check
+    one byte tight; the entry point not wiping p (the stack scan); dp imported at the wrong
+    width; the hook given c for r; dq used for qInv; dp used for dq; the verify-after-sign
+    compare removed.
+  - Unit tests: host ssfrsa, ssfbn, ssfx509, ssftlsc, ssfcms; ssfrsa again under ASan + UBSan
+    (clean). No new diagnostics in the 7 RSA configurations; build-arm.sh 0 warnings
+    (cortex-m4, cortex-m0plus).
+  - Bench: identical signatures against a6dfdee at 2048 / 3072 / 4096, v1.5 and PSS (same
+    entropy), M4 and M0+; verify results, key validation and key generation unchanged. A
+    stack map after a sign shows zero from the entry frame down to the untouched stack, with
+    and without LTO.
+  Not run: ctcheck (no ssfbn change; the operation sequence is the same), clang, the full
+  ./ssf, ./ssf-asan and qemu-arm suites.
+
+Measured, Cortex-M4 GCC -Os, call graph (bytes), against a6dfdee
+  Frames (4096 cap)             Before    After
+  SSFRSASignPKCS1                3,008    1,200
+  SSFRSASignPSS                  3,280    1,472
+  _SSFRSAPrivateOpCRT            2,808    2,792
+  SSFRSAPrivKeyIsValid           4,056    4,072   (peak 8,424 -> 8,440)
+  Peak stack, v1.5 / PSS        Before             After
+  4096 cap                 12,432 / 12,704    10,608 / 10,880   (-15% / -14%)
+  3072 cap                  9,512 /  9,784     8,136 /  8,408
+  2048 cap                  6,592 /  6,864     5,664 /  5,936
+  Painted, 4096 cap: sign 12,424 -> 10,600; LTO 10,600.
+  TLS client pollOpen: 13,432 -> 11,608 at the 4096 cap; at the 3072 cap 10,512 -> 10,316,
+  where chain verification (ECDSA) is now the deepest, as it already was at 2048.
+  Speed: sign +0.09% (4096), +0.17% (2048), all of it the reduction of m2 mod p added by the
+  audit; verify unchanged. Code: ssfrsa.o 6,819 -> 6,809 B (M4), 7,627 -> 7,635 B (M0+).
+  Margin other builds need over the model (call graph, 4096 cap): M4 -O2 0 -> 8 B; M0+ -Os
+  80 B and M0+ -O2 152 B, both unchanged.
+
+T21 AUDIT (2026-11-30): security and correctness
+------------------------------------------------
+Two reads of the change: mine, line by line against each callee's contract, and an independent
+one given only the diff, which built old and new trees and ran its own harnesses.
+
+Found and fixed
+  A1. CRT recombination was wrong for a key with q > p. NOT new: at a6dfdee too.
+      h = qInv * (m1 - m2) mod p used SSFBNModSub(m1, m2, p), which adds p back once and so
+      needs m2 < p; m2 is only below q. With q > p and m2 > m1 + p the difference wrapped and
+      the signature was wrong. Verify-after-sign caught every one, so no wrong signature was
+      released, but a valid key failed to sign at random: about (q - p)^2 / (2pq) of calls,
+      18% for the test key (q = 1.8 p), up to about 4% for two random primes with their top
+      two bits set. SSFRSAPrivKeyIsValid called such a key valid. Keys from SSFRSAKeyGen and
+      OpenSSL have p > q and were never affected.
+      Also from it: with q > p, a key whose qInv was >= p (qInv + p is the same residue, and
+      SSFRSAPrivKeyIsValid accepts it) could hit SSFBNModMulCTOdd's "one operand below m"
+      contract and assert: an abort reachable from key bytes.
+      Fix: m2 is reduced mod p (SSFBNMod, constant time, into pm1, which is free) before the
+      subtract. cp is then always below p, so the multiply is exact for any qInv.
+  A2. New in T21, closed by the same fix. qInv is now read after EM is in sig, so a sig
+      buffer laid over the qInv field made qInv exceed p during the call, and with q > p that
+      reached the same assert where ssfrsa.md promised false.
+  A3. New in T21: the test-only copy of r made _SSFRSAPrivateOpCRT's frame 528 B deeper in
+      unit-test builds than in production, so an on-target test build no longer had the
+      production stack layout and its scrub fell short. Replaced by the two-call hook; the
+      test-build frame is 2,808 B against 2,792 B in production (the hook calls), as before.
+  Tests for A1 / A2, red first (ssfrsa_ut.c; a 2048-bit key with q = 1.8 p built offline and
+  checked with openssl rsa -check): 65 v1.5 signs all succeed with one value and verify, 64 PSS
+  signs verify (red: the first sign returned false); the key with qInv + p signs to the same
+  value (was an assert); sig over qInv returns false with sig wiped, 16 times.
+
+Checked and found sound
+  - Aliasing. The three in-place multiplies write r only in the second Montgomery multiply's
+    final subtract, after both operands are consumed. Every length and "below m" contract
+    holds for every key the decoder accepts, the 2049-bit key (65 / 33 limbs) included.
+  - Memory safety. A reference's length is taken once, at decode, and bounded by the prime
+    width; later reads use the stored length. A key DER that changes during the call changes
+    values only: no read or write out of bounds, no assert. The import-failure branches and
+    the assert in _SSFRSABlindExp cannot be reached.
+  - Secrets. Three fewer copies of key material than before. Every buffer that holds r, c,
+    cB, m1, m2, h, qInv, the blinded exponents or the result is wiped over its whole capacity
+    on every return. The result reaches sig only after the compare passes; returning true
+    with sig not a verified signature would need the export of a value below n to fail.
+  - Timing. SSFBNFromBytes on dp, dq, qInv shows the same thing it did in the old decoder
+    (the field's byte length). The two imports of c and the export are of public values. The
+    added SSFBNMod runs on every call, whatever the order of p and q.
+  - Verify-after-sign. As strong as before. c is now re-read from sig for the compare; a
+    fault in either import makes the compare fail, where a fault in the old single copy let
+    a correct signature of the wrong message out.
+  - Decoder. Same set of keys accepted and refused as before.
+  - ASan + UBSan: the RSA unit test is clean.
+
+Decisions (user, 2026-11-30)
+  D1. privKeyDer must not overlap sig and must not change during the call (it used to be
+      read only up front). Decided: no contract check; the call fails safe (false, sig
+      wiped), as documented in ssfrsa.md.
+  D2. The scrub model stays exact for Cortex-M4 GCC -Os. A Cortex-M4 -O2 build is now 8 B
+      deeper than it (it was covered, by chance, by 16 B of slack before); ssfrsa.md says so
+      and SSF_RSA_CONFIG_STACK_SCRUB_MARGIN covers it. M0+ -Os 80 B and -O2 152 B, unchanged.
+  D3. SSFRSAPrivKeyIsValid accepted a qInv that is right mod p but not below p. Decided:
+      the validator now refuses qInv >= p (one compare; test red first: the qInv + p key was
+      called valid). A behaviour change. The sign functions are unchanged and still sign such
+      a key correctly.
+  Not run: ctcheck, clang, the full ./ssf, ./ssf-asan and qemu-arm suites.

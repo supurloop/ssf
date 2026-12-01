@@ -101,15 +101,15 @@ ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
   than 4096 bits fails the handshake. The largest size enabled in `ssfrsa_opt.h` sets the RSA
   verify stack (about 4.7 KB at 4096, 2.6 KB at 2048 on Cortex-M4 -Os), whatever key size the
   server uses.
-- Stack: `pollOpen()` needs about 13.4 KB below its caller's frame (Cortex-M4, gcc -Os, static call
+- Stack: `pollOpen()` needs about 11.6 KB below its caller's frame (Cortex-M4, gcc -Os, static call
   graph, `SSF_X509_CONFIG_MAX_CHAIN_DEPTH` 6). The peak is the client's own RSA-PSS signature
-  (CertificateVerify, `SSFRSASignPSS`). Largest enabled RSA size 3072: 10.5 KB; 2048: 10.3 KB
+  (CertificateVerify, `SSFRSASignPSS`). Largest enabled RSA size 3072 or 2048: 10.3 KB
   (chain verification is then the deepest: the 2.1 KB `SSFX509VerifyChainPurpose` frame, two
   parsed certificates, over an ECDSA signature check, which is deeper than an RSA one). Not
   included: the inner transport's functions, the trace callback, libc and the port layer. Key
-  exchange and the other steps need less. Each chain entry adds 2 bytes. With an RSA client key
-  the client CertificateVerify signature sets the peak instead: about 23.1 KB at the default
-  RSA-4096 cap (RSA-PSS signing); P-256 / P-384 / Ed25519 signing stays below 10.4 KB.
+  exchange and the other steps need less. Each chain entry adds 2 bytes. The RSA figure is
+  reached only with an RSA client key (CertificateVerify); P-256 / P-384 / Ed25519 signing
+  stays below 10.4 KB.
 - Client mode, full handshake only (no PSK resumption or 0-RTT). One connection per session.
 - After the handshake, `recv()` parses handshake records: NewSessionTicket is checked only for its
   minimum length and skipped, its contents unparsed (no resumption, so no ticket is used);

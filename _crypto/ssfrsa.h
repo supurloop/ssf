@@ -113,10 +113,10 @@ typedef enum
 
 /* Signing: the deeper of the CRT exponentiation chain and the blinding inverse chain */
 #define SSF_RSA_SIGN_STACK_SCRUB_EXP \
-    ((SSF_RSA_STACK_SCRUB_L * (36u + (2u * SSF_RSA_STACK_SCRUB_T))) + 504u + \
+    ((SSF_RSA_STACK_SCRUB_L * (36u + (2u * SSF_RSA_STACK_SCRUB_T))) + 488u + \
      (8u * SSF_RSA_STACK_SCRUB_T) + ((SSF_RSA_STACK_SCRUB_T >= 256u) ? 8u : 0u))
 #define SSF_RSA_SIGN_STACK_SCRUB_INV \
-    (((SSF_RSA_STACK_SCRUB_L * 277u) / 4u) + 560u)
+    (((SSF_RSA_STACK_SCRUB_L * 277u) / 4u) + 544u)
 #define SSF_RSA_SIGN_STACK_SCRUB_BYTES \
     (((SSF_RSA_SIGN_STACK_SCRUB_EXP > SSF_RSA_SIGN_STACK_SCRUB_INV) ? \
       SSF_RSA_SIGN_STACK_SCRUB_EXP : SSF_RSA_SIGN_STACK_SCRUB_INV) + \
@@ -183,6 +183,7 @@ bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_RSA_UNIT_TEST == 1
 void SSFRSAUnitTest(void);
+/* Fired twice per private operation: with r and rInv (the rest NULL), then with the rest. */
 extern void (*_SSFRSASignBlindTestHook)(void *ctx, const SSFBN_t *r, const SSFBN_t *rInv,
                                         const SSFBN_t *expBlindP, const SSFBN_t *expBlindQ,
                                         const SSFBN_t *cIn, const SSFBN_t *cBlind,

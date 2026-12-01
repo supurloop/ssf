@@ -82,6 +82,13 @@ typedef enum
     SSF_HTTP_HDR_COMPLETE            /* A whole head starts the buffer; see headLen */
 } SSFHTTPHdrParse_t;
 
+typedef enum
+{
+    SSF_HTTP_HDR_CL_NONE,            /* No Content-Length field */
+    SSF_HTTP_HDR_CL_VALID,           /* One value, possibly repeated; see *lenOut */
+    SSF_HTTP_HDR_CL_INVALID          /* Not a valid Content-Length; framing is unrecoverable */
+} SSFHTTPHdrCL_t;
+
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
@@ -115,6 +122,10 @@ bool SSFHTTPHdrFieldIsOnly(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
 /* Returns true if a list element of any field named nameStr equals tokenStr case-insensitively */
 bool SSFHTTPHdrFieldHasToken(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
                              SSFCStrIn_t nameStr, SSFCStrIn_t tokenStr);
+
+/* Judges every Content-Length field of a parsed head; VALID sets *lenOut */
+SSFHTTPHdrCL_t SSFHTTPHdrContentLength(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
+                                       uint64_t *lenOut);
 
 #if SSF_CONFIG_HTTPHDR_UNIT_TEST == 1
 void SSFHTTPHdrUnitTest(void);

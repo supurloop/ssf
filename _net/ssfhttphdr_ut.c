@@ -31,11 +31,13 @@
 /* --------------------------------------------------------------------------------------------- */
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 #include "ssfport.h"
 #include "ssf.h"
 #include "ssfassert.h"
 #include "ssfhttphdr.h"
+#include "ssfdec.h"
 
 #if SSF_CONFIG_HTTPHDR_UNIT_TEST == 1
 
@@ -45,6 +47,13 @@
 #define SSF_HTTPHDR_UT_BUF_SIZE     (512u)
 #define SSF_HTTPHDR_UT_CANARY       (0xA5u)
 #define SSF_HTTPHDR_UT_CSTR(s)      ((const uint8_t *)(s)), (sizeof(s) - 1u)
+
+/* A Content-Length head and the length it must yield */
+typedef struct
+{
+    const char *fields;
+    uint64_t len;
+} SSFHTTPHdrUTCLValid_t;
 
 static uint8_t _utBuf[SSF_HTTPHDR_UT_BUF_SIZE];
 static uint8_t _utBig[SSF_HTTP_HDR_MAX_HEAD_SIZE + 64u];
@@ -507,12 +516,312 @@ static void _SSFHTTPHdrUTParseHead(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Parses a 200 head holding fields[0..fieldsLen) into _utBig; returns the parse result.         */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPHdrParse_t _SSFHTTPHdrUTCLHeadN(const char *fields, size_t fieldsLen)
+{
+    static const char start[] = "HTTP/1.1 200 OK\r\n";
+
+    SSF_REQUIRE(fields != NULL);
+
+    SSF_ASSERT((sizeof(start) - 1u + fieldsLen + 2u) <= sizeof(_utBig));
+    memcpy(_utBig, start, sizeof(start) - 1u);
+    memcpy(&_utBig[sizeof(start) - 1u], fields, fieldsLen);
+    memcpy(&_utBig[sizeof(start) - 1u + fieldsLen], "\r\n", 2u);
+    return SSFHTTPHdrParseResponse(_utBig, sizeof(start) - 1u + fieldsLen + 2u, &_utResp);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Parses a 200 head holding fieldsStr into _utBig; returns the parse result.                    */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPHdrParse_t _SSFHTTPHdrUTCLHead(const char *fieldsStr)
+{
+    SSF_REQUIRE(fieldsStr != NULL);
+
+    return _SSFHTTPHdrUTCLHeadN(fieldsStr, strlen(fieldsStr));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns SSFHTTPHdrContentLength() for a 200 head holding fieldsStr, which must parse.         */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPHdrCL_t _SSFHTTPHdrUTCL(const char *fieldsStr, uint64_t *lenOut)
+{
+    SSFHTTPHdrCL_t cl;
+
+    SSF_REQUIRE(fieldsStr != NULL);
+    SSF_REQUIRE(lenOut != NULL);
+
+    SSF_ASSERT(_SSFHTTPHdrUTCLHead(fieldsStr) == SSF_HTTP_HDR_COMPLETE);
+    *lenOut = 0xA5A5A5A5A5A5A5A5ull;
+    cl = SSFHTTPHdrContentLength(_utBig, &_utResp, lenOut);
+    /* *lenOut is meaningful only for VALID */
+    if (cl != SSF_HTTP_HDR_CL_VALID) SSF_ASSERT(*lenOut == 0u);
+    return cl;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFHTTPHdrContentLength() (RFC 9110 8.6, RFC 9112 6.3).                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrUTContentLength(void)
+{
+    uint64_t len;
+
+    /* DBC */
+    SSF_ASSERT(_SSFHTTPHdrUTCLHead("Content-Length: 1\r\n") == SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT_TEST((void)SSFHTTPHdrContentLength(NULL, &_utResp, &len));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrContentLength(_utBig, NULL, &len));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrContentLength(_utBig, &_utResp, NULL));
+    _utResp.fieldCount = SSF_HTTP_CONFIG_MAX_FIELDS + 1u;
+    SSF_ASSERT_TEST((void)SSFHTTPHdrContentLength(_utBig, &_utResp, &len));
+
+    /* RFC 9110 8.6: the same decimal value repeated as a list is that one value */
+    SSF_ASSERT(_SSFHTTPHdrUTCL("Content-Length: 42, 42\r\n", &len) == SSF_HTTP_HDR_CL_VALID);
+    SSF_ASSERT(len == 42u);
+
+    /* RFC 9110 8.6: the example field line */
+    SSF_ASSERT(_SSFHTTPHdrUTCL("Content-Length: 3495\r\n", &len) == SSF_HTTP_HDR_CL_VALID);
+    SSF_ASSERT(len == 3495u);
+
+    /* RFC 9112 6.3 #5: differing values, as two fields or as one list, are invalid */
+    SSF_ASSERT(_SSFHTTPHdrUTCL("Content-Length: 42\r\nContent-Length: 43\r\n", &len) ==
+               SSF_HTTP_HDR_CL_INVALID);
+    SSF_ASSERT(_SSFHTTPHdrUTCL("Content-Length: 42, 43\r\n", &len) == SSF_HTTP_HDR_CL_INVALID);
+
+    /* No Content-Length field; names that only look alike */
+    {
+        static const char *none[] =
+        {
+            "", "Content-Lengt: 5\r\n", "Content-Length-X: 5\r\n", "XContent-Length: 5\r\n",
+            "Content-Type: text/plain\r\nTransfer-Encoding: chunked\r\n",
+        };
+        size_t i;
+
+        for (i = 0; i < (sizeof(none) / sizeof(none[0])); i++)
+        {
+            SSF_ASSERT(_SSFHTTPHdrUTCL(none[i], &len) == SSF_HTTP_HDR_CL_NONE);
+        }
+    }
+
+    /* Valid values (RFC 9110 8.6: 1*DIGIT, any value >= 0; repeats of one value collapse) */
+    {
+        static const SSFHTTPHdrUTCLValid_t valid[] =
+        {
+            { "Content-Length: 0\r\n", 0u },
+            { "Content-Length: 1\r\n", 1u },
+            { "Content-Length: 007\r\n", 7u },
+            { "Content-Length: 00\r\n", 0u },
+            { "Content-Length: 18446744073709551615\r\n", 18446744073709551615ull },
+            { "content-length: 5\r\n", 5u },
+            { "CONTENT-LENGTH: 5\r\n", 5u },
+            { "Content-Length:5\r\n", 5u },
+            { "Content-Length: \t 5 \t\r\n", 5u },
+            { "Content-Length: 42,42\r\n", 42u },
+            { "Content-Length: 42 , 42\r\n", 42u },
+            { "Content-Length: 42\t,\t42\r\n", 42u },
+            { "Content-Length: 42, 042\r\n", 42u },
+            { "Content-Length: 0, 00, 000\r\n", 0u },
+            { "Content-Length: 5\r\nContent-Length: 5\r\nContent-Length: 5\r\n", 5u },
+            { "Content-Length: 5\r\nX: y\r\ncontent-length: 5, 5\r\n", 5u },
+        };
+        size_t i;
+
+        for (i = 0; i < (sizeof(valid) / sizeof(valid[0])); i++)
+        {
+            SSF_ASSERT(_SSFHTTPHdrUTCL(valid[i].fields, &len) == SSF_HTTP_HDR_CL_VALID);
+            SSF_ASSERT(len == valid[i].len);
+        }
+    }
+
+    /* Invalid values: not 1*DIGIT, empty elements, over UINT64_MAX, conflicting repeats */
+    {
+        static const char *invalid[] =
+        {
+            "Content-Length: 18446744073709551616\r\n", "Content-Length: 99999999999999999999\r\n",
+            "Content-Length: +1\r\n", "Content-Length: -1\r\n", "Content-Length: 0x10\r\n",
+            "Content-Length: 1.0\r\n", "Content-Length: 1.5\r\n", "Content-Length: 1e3\r\n",
+            "Content-Length: 3.7e2\r\n", "Content-Length: 4 2\r\n", "Content-Length: 42abc\r\n",
+            "Content-Length: 42 x\r\n", "Content-Length: x42\r\n", "Content-Length: \"42\"\r\n",
+            "Content-Length:\r\n", "Content-Length: \t \r\n", "Content-Length: ,\r\n",
+            "Content-Length: 42,\r\n", "Content-Length: ,42\r\n", "Content-Length: 42,,42\r\n",
+            "Content-Length: 42, ,42\r\n", "Content-Length: 42 ,\t\r\n",
+            "Content-Length: 42\r\nContent-Length:\r\n",
+            "Content-Length: 42\r\nContent-Length: x\r\n",
+            "Content-Length: 42\r\nContent-Length: 42, 43\r\n", "Content-Length: 4\x80\r\n",
+            "Content-Length: 42;q=1\r\n", "Content-Length: 42, 42, 43\r\n",
+        };
+        size_t i;
+
+        for (i = 0; i < (sizeof(invalid) / sizeof(invalid[0])); i++)
+        {
+            SSF_ASSERT(_SSFHTTPHdrUTCL(invalid[i], &len) == SSF_HTTP_HDR_CL_INVALID);
+        }
+    }
+
+    /* As many Content-Length fields as a head may hold */
+    {
+        static char fields[SSF_HTTP_CONFIG_MAX_FIELDS * 32u];
+        size_t n = 0;
+        uint32_t i;
+
+        for (i = 0; i < SSF_HTTP_CONFIG_MAX_FIELDS; i++)
+        {
+            memcpy(&fields[n], "Content-Length: 5\r\n", 19u);
+            n += 19u;
+        }
+        fields[n] = '\0';
+        SSF_ASSERT(_SSFHTTPHdrUTCL(fields, &len) == SSF_HTTP_HDR_CL_VALID);
+        SSF_ASSERT(len == 5u);
+        memcpy(&fields[n - 3u], "6\r\n", 3u);
+        SSF_ASSERT(_SSFHTTPHdrUTCL(fields, &len) == SSF_HTTP_HDR_CL_INVALID);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the head parser refuses byte c inside a field value (CTL other than HTAB).    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrUTIsValueCtl(uint32_t c)
+{
+    return ((c < 0x20u) && (c != '\t')) || (c == 0x7Fu);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFHTTPHdrContentLength() on every byte value and at the UINT64_MAX edge.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrUTContentLengthEdges(void)
+{
+    static char text[256];
+    uint64_t len;
+    uint32_t c;
+    size_t n;
+    size_t i;
+
+    /* Every byte as the whole value: only a digit is valid; the head parser refuses CTLs */
+    for (c = 0; c < 256u; c++)
+    {
+        SSFHTTPHdrParse_t r;
+
+        memcpy(text, "Content-Length: ", 16u);
+        text[16] = (char)c;
+        memcpy(&text[17], "\r\n", 2u);
+        r = _SSFHTTPHdrUTCLHeadN(text, 19u);
+        SSF_ASSERT((r == SSF_HTTP_HDR_COMPLETE) == (_SSFHTTPHdrUTIsValueCtl(c) == false));
+        if (r != SSF_HTTP_HDR_COMPLETE) continue;
+        len = 0xA5A5A5A5A5A5A5A5ull;
+        if ((c >= '0') && (c <= '9'))
+        {
+            SSF_ASSERT(SSFHTTPHdrContentLength(_utBig, &_utResp, &len) == SSF_HTTP_HDR_CL_VALID);
+            SSF_ASSERT(len == (uint64_t)(c - '0'));
+        }
+        else
+        {
+            SSF_ASSERT(SSFHTTPHdrContentLength(_utBig, &_utResp, &len) ==
+                       SSF_HTTP_HDR_CL_INVALID);
+            SSF_ASSERT(len == 0u);
+        }
+    }
+
+    /* Every byte between two digits: "4c2" is valid only for a digit c */
+    for (c = 0; c < 256u; c++)
+    {
+        SSFHTTPHdrParse_t r;
+
+        memcpy(text, "Content-Length: 4", 17u);
+        text[17] = (char)c;
+        memcpy(&text[18], "2\r\n", 3u);
+        r = _SSFHTTPHdrUTCLHeadN(text, 21u);
+        SSF_ASSERT((r == SSF_HTTP_HDR_COMPLETE) == (_SSFHTTPHdrUTIsValueCtl(c) == false));
+        if (r != SSF_HTTP_HDR_COMPLETE) continue;
+        len = 0xA5A5A5A5A5A5A5A5ull;
+        if ((c >= '0') && (c <= '9'))
+        {
+            SSF_ASSERT(SSFHTTPHdrContentLength(_utBig, &_utResp, &len) == SSF_HTTP_HDR_CL_VALID);
+            SSF_ASSERT(len == (402u + (10u * (uint64_t)(c - '0'))));
+        }
+        else
+        {
+            SSF_ASSERT(SSFHTTPHdrContentLength(_utBig, &_utResp, &len) ==
+                       SSF_HTTP_HDR_CL_INVALID);
+            SSF_ASSERT(len == 0u);
+        }
+    }
+
+    /* UINT64_MAX / 10 followed by each digit: valid through UINT64_MAX, invalid past it */
+    for (c = '0'; c <= '9'; c++)
+    {
+        n = (size_t)snprintf(text, sizeof(text), "Content-Length: 1844674407370955161%c\r\n",
+                             (char)c);
+        if (c <= '5')
+        {
+            SSF_ASSERT(_SSFHTTPHdrUTCL(text, &len) == SSF_HTTP_HDR_CL_VALID);
+            SSF_ASSERT(len == (18446744073709551610ull + (uint64_t)(c - '0')));
+        }
+        else SSF_ASSERT(_SSFHTTPHdrUTCL(text, &len) == SSF_HTTP_HDR_CL_INVALID);
+        SSF_ASSERT(n < sizeof(text));
+    }
+
+    /* Leading zeros are any number long and do not count against ssfdec's digit limit */
+    memcpy(text, "Content-Length: ", 16u);
+    n = 16u;
+    for (i = 0; i < 100u; i++) text[n++] = '0';
+    memcpy(&text[n], "\r\n", 3u);
+    SSF_ASSERT(_SSFHTTPHdrUTCL(text, &len) == SSF_HTTP_HDR_CL_VALID);
+    SSF_ASSERT(len == 0u);
+    memcpy(&text[n], "1\r\n", 4u);
+    SSF_ASSERT(_SSFHTTPHdrUTCL(text, &len) == SSF_HTTP_HDR_CL_VALID);
+    SSF_ASSERT(len == 1u);
+    n = 16u;
+    for (i = 0; i < 30u; i++) text[n++] = '0';
+    memcpy(&text[n], "18446744073709551615\r\n", 23u);
+    SSF_ASSERT(_SSFHTTPHdrUTCL(text, &len) == SSF_HTTP_HDR_CL_VALID);
+    SSF_ASSERT(len == 18446744073709551615ull);
+
+    /* SSF_DEC_MAX_STR_LEN significant digits fit ssfdec; one more is past UINT64_MAX */
+    for (i = 0; i <= 3u; i += 3u)
+    {
+        size_t z;
+
+        n = 16u;
+        for (z = 0; z < i; z++) text[n++] = '0';
+        text[n++] = '1';
+        for (z = 1; z < SSF_DEC_MAX_STR_LEN; z++) text[n++] = '0';
+        memcpy(&text[n], "\r\n", 3u);
+        SSF_ASSERT(_SSFHTTPHdrUTCL(text, &len) == SSF_HTTP_HDR_CL_VALID);
+        SSF_ASSERT(len == 10000000000000000000ull);
+        memcpy(&text[n], "0\r\n", 4u);
+        SSF_ASSERT(_SSFHTTPHdrUTCL(text, &len) == SSF_HTTP_HDR_CL_INVALID);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFHTTPHdrFieldHasToken() on the list shapes the shared element walk handles.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrUTListShapes(void)
+{
+    const uint8_t *b = _utBig;
+
+    SSF_ASSERT(_SSFHTTPHdrUTCLHead("A: x,\r\nB: ,x\r\nC: ,,x,,\r\nD: \t,\tx\t,\t\r\nE: ,\r\n"
+                                   "F: x y , z\r\nG:\r\n") == SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "a", "x"));
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "b", "x"));
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "c", "x"));
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "d", "x"));
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "e", "x") == false);
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "f", "x y"));
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "f", "z"));
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "f", "x") == false);
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "g", "x") == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on ssfhttphdr external interface.                                          */
 /* --------------------------------------------------------------------------------------------- */
 void SSFHTTPHdrUnitTest(void)
 {
     _SSFHTTPHdrUTBuild();
     _SSFHTTPHdrUTParseHead();
+    _SSFHTTPHdrUTContentLength();
+    _SSFHTTPHdrUTContentLengthEdges();
+    _SSFHTTPHdrUTListShapes();
 }
 
 #endif /* SSF_CONFIG_HTTPHDR_UNIT_TEST */

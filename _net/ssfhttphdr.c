@@ -37,6 +37,7 @@
 #include "ssfassert.h"
 #include "ssfstr.h"
 #include "ssfhttphdr.h"
+#include "ssfdec.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines                                                                                       */
@@ -560,6 +561,35 @@ bool SSFHTTPHdrFieldIsOnly(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true with the next list element of v, OWS trimmed, in [*startOut, *endOut).           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrNextElement(const uint8_t *v, size_t vLen, size_t *posInOut,
+                                   size_t *startOut, size_t *endOut)
+{
+    size_t i;
+    size_t start;
+    size_t end;
+
+    SSF_REQUIRE((v != NULL) || (vLen == 0));
+    SSF_REQUIRE(posInOut != NULL);
+    SSF_REQUIRE(startOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
+
+    /* n commas separate n + 1 elements, so an empty value or a trailing comma yields one */
+    if (*posInOut > vLen) return false;
+    i = *posInOut;
+    while ((i < vLen) && ((v[i] == ' ') || (v[i] == '\t'))) i++;
+    start = i;
+    while ((i < vLen) && (v[i] != ',')) i++;
+    end = i;
+    while ((end > start) && ((v[end - 1u] == ' ') || (v[end - 1u] == '\t'))) end--;
+    *startOut = start;
+    *endOut = end;
+    *posInOut = i + 1u;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if a list element of any field named nameStr equals tokenStr case-insensitively. */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFHTTPHdrFieldHasToken(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
@@ -577,23 +607,104 @@ bool SSFHTTPHdrFieldHasToken(const uint8_t *buf, const SSFHTTPHdrResponse_t *res
     if (tokenStr[0] == 0) return false;
     while (SSFHTTPHdrFindField(buf, resp, nameStr, &idx, &v, &vLen))
     {
-        size_t i = 0;
+        size_t pos = 0;
+        size_t start;
+        size_t end;
 
-        while (i < vLen)
+        /* Empty elements are skipped (RFC 9110 5.6.1) */
+        while (_SSFHTTPHdrNextElement(v, vLen, &pos, &start, &end))
         {
-            size_t start;
-            size_t end;
-
-            /* One element: skip OWS, take up to the comma, trim trailing OWS */
-            while ((i < vLen) && ((v[i] == ' ') || (v[i] == '\t'))) i++;
-            start = i;
-            while ((i < vLen) && (v[i] != ',')) i++;
-            end = i;
-            while ((end > start) && ((v[end - 1u] == ' ') || (v[end - 1u] == '\t'))) end--;
             if ((end > start) && _SSFHTTPHdrEquals(&v[start], end - start, tokenStr, true))
             { return true; }
-            i++;                                            /* Past the comma */
         }
     }
     return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with *valueOut set if s[0..len) is 1*DIGIT of at most UINT64_MAX, else false.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrCLValue(const uint8_t *s, size_t len, uint64_t *valueOut)
+{
+    char digits[SSF_DEC_MAX_STR_SIZE];
+    size_t i;
+
+    SSF_REQUIRE((s != NULL) || (len == 0));
+    SSF_REQUIRE(valueOut != NULL);
+
+    /* Only digits: ssfdec would also take spaces, a fraction, an exponent and trailing text */
+    if (len == 0) return false;
+    for (i = 0; i < len; i++)
+    {
+        if ((s[i] < '0') || (s[i] > '9')) return false;
+    }
+
+    /* Leading zeros do not change the value, and ssfdec counts them against its digit limit */
+    while ((len > 1u) && (s[0] == '0'))
+    {
+        s++;
+        len--;
+    }
+    if (len > SSF_DEC_MAX_STR_LEN) return false;
+
+    /* ssfdec takes a NUL-terminated string and checks for overflow */
+    memcpy(digits, s, len);
+    digits[len] = '\0';
+    return SSFDecStrToUInt(digits, valueOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns NONE, VALID with *lenOut set, or INVALID for the Content-Length fields of resp.       */
+/* --------------------------------------------------------------------------------------------- */
+SSFHTTPHdrCL_t SSFHTTPHdrContentLength(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
+                                       uint64_t *lenOut)
+{
+    uint16_t idx = 0;
+    const uint8_t *v;
+    size_t vLen;
+    uint64_t first = 0;
+    bool isSeen = false;
+
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(resp != NULL);
+    SSF_REQUIRE(resp->fieldCount <= SSF_HTTP_CONFIG_MAX_FIELDS);
+    SSF_REQUIRE(lenOut != NULL);
+
+    *lenOut = 0;
+
+    /* All Content-Length fields, in order, are read as one list */
+    while (SSFHTTPHdrFindField(buf, resp, "content-length", &idx, &v, &vLen))
+    {
+        size_t pos = 0;
+        size_t start;
+        size_t end;
+
+        while (_SSFHTTPHdrNextElement(v, vLen, &pos, &start, &end))
+        {
+            uint64_t value;
+
+            /* Is the element 1*DIGIT with a value of at most UINT64_MAX (RFC 9110 8.6)? */
+            if (_SSFHTTPHdrCLValue(&v[start], end - start, &value) == false)
+            {
+                /* No */
+                return SSF_HTTP_HDR_CL_INVALID;
+            }
+            /* Yes, is it the first value? */
+            if (isSeen == false)
+            {
+                /* Yes, every other must equal it */
+                first = value;
+                isSeen = true;
+            }
+            else if (value != first)
+            {
+                /* No, and it differs: the framing is ambiguous (RFC 9112 6.3) */
+                return SSF_HTTP_HDR_CL_INVALID;
+            }
+            else { /* No, a repeat of the same value, collapsed (RFC 9110 8.6) */ }
+        }
+    }
+    if (isSeen == false) return SSF_HTTP_HDR_CL_NONE;
+    *lenOut = first;
+    return SSF_HTTP_HDR_CL_VALID;
 }

@@ -2,13 +2,14 @@
 
 [SSF](../README.md) | [Network](README.md)
 
-Builds HTTP/1.1 request heads and parses response heads (RFC 9112), with no I/O, no state and no
-allocation. It is the head codec shared by SSF's HTTP users: the WebSocket handshake in
-[`ssfnetws`](ssfnetws.md) today, and a full HTTP/1.1 client later. Message bodies
-(`Content-Length`, chunked transfer coding) are deliberately not handled here; a body decoder
-will be a separate set of pure functions in this module.
+Builds HTTP/1.1 request heads, parses response heads (RFC 9112) and judges their body framing
+fields, with no I/O, no state and no allocation. It is the head codec shared by SSF's HTTP users:
+the WebSocket handshake in [`ssfnetws`](ssfnetws.md) today, and a full HTTP/1.1 client later.
+Message bodies themselves are read by the caller; this module tells it how a body is framed.
 
 [Dependencies](#dependencies) | [Design](#design) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
+
+<!-- doccheck: include ssfhttphdr.h -->
 
 <a id="dependencies"></a>
 
@@ -16,6 +17,7 @@ will be a separate set of pure functions in this module.
 
 - [`ssfport.h`](../ssfport.h), [`ssf.h`](../ssf.h), [`ssfassert.h`](../ssfassert.h)
 - [`_codec/ssfstr.h`](../_codec/ssfstr.h) — bounded string length checks
+- [`_codec/ssfdec.h`](../_codec/ssfdec.md) — decimal value and overflow check of `Content-Length`
 - [`_opt/ssfhttp_opt.h`](../_opt/ssfhttp_opt.h) (aggregated through `ssfoptions.h`)
 
 <a id="design"></a>
@@ -46,6 +48,10 @@ will be a separate set of pure functions in this module.
   `SSFHTTPHdrFindField()` can walk them and `SSFHTTPHdrFieldHasToken()` can search every
   comma-separated list.
 - A head is at most `SSF_HTTP_HDR_MAX_HEAD_SIZE` (65535) bytes, so offsets fit in 16 bits.
+- **Body framing.** [`SSFHTTPHdrContentLength()`](#ssfhttphdrcontentlength) judges the
+  `Content-Length` fields of a parsed head. Choosing which framing applies (RFC 9112 6.3: no body
+  for HEAD, 1xx, 204 and 304; Transfer-Encoding before Content-Length; read to close otherwise)
+  and reading the body are the caller's.
 
 <a id="configuration"></a>
 
@@ -71,6 +77,7 @@ will be a separate set of pure functions in this module.
 | | [`uint16_t SSFHTTPHdrFieldCount(buf, resp, nameStr)`](#ssfhttphdrfieldcount) | Count fields with a name |
 | [e.g.](#ex-parse) | [`bool SSFHTTPHdrFieldIsOnly(buf, resp, nameStr, valueStr, isCaseInsensitive)`](#ssfhttphdrfieldisonly) | Exactly one field, with this value |
 | [e.g.](#ex-parse) | [`bool SSFHTTPHdrFieldHasToken(buf, resp, nameStr, tokenStr)`](#ssfhttphdrfieldhastoken) | A list element equals a token |
+| [e.g.](#ex-cl) | [`SSFHTTPHdrCL_t SSFHTTPHdrContentLength(buf, resp, lenOut)`](#ssfhttphdrcontentlength) | Judge the `Content-Length` fields |
 
 <a id="function-reference"></a>
 
@@ -130,6 +137,7 @@ Appends the empty line that ends the head.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t req[256];
 size_t len;
@@ -220,6 +228,7 @@ trimmed of surrounding whitespace, and empty elements are skipped.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 static const char rx[] = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
                          "Connection: keep-alive, Upgrade\r\n\r\n";
@@ -232,6 +241,68 @@ if ((SSFHTTPHdrParseResponse(b, sizeof(rx) - 1, &resp) == SSF_HTTP_HDR_COMPLETE)
     SSFHTTPHdrFieldHasToken(b, &resp, "connection", "upgrade"))
 {
     /* upgraded */
+}
+```
+
+---
+
+<a id="ssfhttphdrcontentlength"></a>
+
+### [↑](#functions) [`SSFHTTPHdrCL_t SSFHTTPHdrContentLength()`](#functions)
+
+```c
+SSFHTTPHdrCL_t SSFHTTPHdrContentLength(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
+                                       uint64_t *lenOut);
+```
+
+Judges every field named `Content-Length` (case-insensitively) in a parsed head, read in order as
+one comma-separated list with optional spaces or tabs around each comma.
+
+- Each element must be `1*DIGIT` (RFC 9110 8.6): no sign, no `0x`, no space inside, no fraction,
+  not empty. Leading zeros are allowed in any number (`007` is 7).
+- The value must be at most `UINT64_MAX`. The decimal value and its overflow check come from
+  ssfdec's `SSFDecStrToUInt()`.
+- Every element must have the same value. RFC 9110 8.6 lets a recipient either reject a repeated
+  value such as `42, 42` or replace it with the single value; this function replaces it, so
+  `42, 42`, `42, 042` and two fields of `42` are all 42.
+- Anything else makes the framing unrecoverable: RFC 9112 6.3 requires a user agent to close the
+  connection and discard the response.
+
+| Result | Meaning |
+|--------|---------|
+| `SSF_HTTP_HDR_CL_NONE` | No `Content-Length` field. `*lenOut` is 0. |
+| `SSF_HTTP_HDR_CL_VALID` | One value, possibly repeated. `*lenOut` is the body length in octets. |
+| `SSF_HTTP_HDR_CL_INVALID` | Not a valid `Content-Length`. `*lenOut` is 0. |
+
+**Returns:** The result above. Asserts on a NULL pointer or a `resp->fieldCount` above
+`SSF_HTTP_CONFIG_MAX_FIELDS`. `buf` and `resp` are the buffer and result of a `COMPLETE`
+[`SSFHTTPHdrParseResponse()`](#ssfhttphdrparseresponse).
+
+<a id="ex-cl"></a>
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+static const char rx[] = "HTTP/1.1 200 OK\r\nContent-Length: 42, 42\r\n\r\n";
+SSFHTTPHdrResponse_t resp;
+const uint8_t *b = (const uint8_t *)rx;
+uint64_t bodyLen;
+
+if (SSFHTTPHdrParseResponse(b, sizeof(rx) - 1, &resp) == SSF_HTTP_HDR_COMPLETE)
+{
+    switch (SSFHTTPHdrContentLength(b, &resp, &bodyLen))
+    {
+    case SSF_HTTP_HDR_CL_VALID:
+        /* bodyLen == 42: read exactly that many octets after resp.headLen */
+        break;
+    case SSF_HTTP_HDR_CL_NONE:
+        /* Chunked if Transfer-Encoding says so, else the body runs to connection close */
+        break;
+    default:
+        /* Unrecoverable framing: close the connection, discard the response */
+        break;
+    }
 }
 ```
 
@@ -255,5 +326,11 @@ if ((SSFHTTPHdrParseResponse(b, sizeof(rx) - 1, &resp) == SSF_HTTP_HDR_COMPLETE)
   and parse the next head. ssfnetws needs exactly a 101, so this does not affect it.
 - **The target's form is not matched to the method.** `GET *` or `GET host:443` builds; the
   caller picks the form.
+- **Repeated Content-Length values are collapsed, empty ones refused.** Identical repeats are
+  accepted and compared by value (`42, 042` is 42), the "replace" choice RFC 9110 8.6 allows. An
+  empty element (`42, ,42`, a trailing comma, an empty field) makes the field invalid, although
+  generic list parsing (RFC 9110 5.6.1, and `SSFHTTPHdrFieldHasToken()`) skips empty elements:
+  `Content-Length` is `1*DIGIT`, not a list, and refusing odd forms leaves no room for a framing
+  disagreement with another parser. Values above `UINT64_MAX` are invalid.
 - **The reason phrase is returned raw,** including a leading tab or trailing whitespace.
   Clients should ignore it anyway (RFC 9112 4).

@@ -2166,8 +2166,26 @@ T35 AUDIT (2026-12-01)
     _SSFRSAKeyGenOrderPrimes, so SSFRSAKeyGen itself reads no limb. I could not reproduce
     the residue in my own painted-stack harness on that build, before or after (it found
     the limbs with the scrub removed, so it can see them): the auditor's harness is the
-    oracle, and its re-check of the fix had not returned when this was committed. OPEN
-    until it does.
+    oracle. Its re-check came back after f652ac2 was committed: CONFIRMED FIXED. M0+ -Os
+    -flto, 36 successful runs (2048 and 4096 caps, K = 1, 3, 4, swap and no-swap seeds) and
+    43 failure-path runs (10 schedules): no hit for any searched secret; the old code left
+    the q limb in 31 of those failure runs. Keys identical to the old code (318 on the
+    host, 14 on that build). Nothing regressed: M4 -Os call graph identical at all 24
+    points, LTO peaks within 0.1 KB (M0+ -Os 10,528, M0+ -O2 10,656, M4 -Os 10,464), other
+    builds' margins and residue as before. With LTO the library code still inlined into
+    SSFRSAKeyGen (the PRNG init / deinit calls, the entropy wipe, SSFBNZeroize at -O2)
+    reads no limb and no entropy byte.
+  - Residual of the same class, port code, not changed: if the file that defines
+    SSFPortGetEntropy is itself built with LTO, it is inlined into SSFRSAKeyGen and
+    whatever it leaves in that callee-saved register lands in the same unscrubbed slot
+    (shown with the auditor's test generator: the high word of its final state). For a
+    real entropy source that could be the last word read. Ways to close it, none tried:
+    the prime stage out of line (the Miller-Rabin term of the scrub model grows by its
+    frame); SSFRSAKeyGen as a thin wrapper round a noinline body; or a documented rule that
+    the entropy source is not LTO-inlined.
+  - In builds with key generation or the 2048 size off, the unit test's new helper and
+    sequence variables are unused (the project builds with -Wno-unused; an unused-function
+    warning for _SSFRSAUTLocatePMag was there already).
   - The scrub is now the only thing that clears the multiply's scratch: SSFBNMul does not
     wipe sumA, sumB and mid, which with n give p and q. With the scrub removed the new code
     leaves all three and the old code left none (later work overwrote them). Covered on

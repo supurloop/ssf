@@ -1109,9 +1109,9 @@ cleanup:
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
 /* --------------------------------------------------------------------------------------------- */
 /* If p and q differ, orders them so p > q and returns true, else returns false.                 */
-/* Not inlined: SSFRSAKeyGen itself must not read a limb. With LTO the compare and swap would   */
-/* run in it, and the limbs they leave in its callee-saved registers are below its frame once   */
-/* the stack scrub's own prologue has pushed them, where the scrub does not reach.              */
+/* Not inlined: SSFRSAKeyGen itself must not read a limb. With LTO the compare and swap would    */
+/* run in it, and the limbs they leave in its callee-saved registers are below its frame once    */
+/* the stack scrub's own prologue has pushed them, where the scrub does not reach.               */
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
 static bool _SSFRSAKeyGenOrderPrimes(SSFBN_t *p, SSFBN_t *q)

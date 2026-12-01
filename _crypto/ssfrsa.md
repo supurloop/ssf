@@ -227,7 +227,7 @@ comparable security.
   [`SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`](#configuration) to at least that there to cover it
   too, at the cost of as much more peak stack.
   The helpers these entry points call out of line (`_SSFRSAPrivateOpCRT`, key generation's
-  derive and encode stages, the `SSFRSAFips*` checks, `SSFBNDivMod`, `SSFBNModInv`, `SSFBNModInvCT`,
+  derive and encode stages and its prime-ordering helper, the `SSFRSAFips*` checks, `SSFBNDivMod`, `SSFBNModInv`, `SSFBNModInvCT`,
   `SSFBNGenPrimeHalf`) are `noinline`, so
   link-time optimization (`-flto`) cannot merge their frames into the frame above them: an
   LTO build's peak stack stays within about 0.1 KB of the non-LTO peak instead of growing by

@@ -569,6 +569,7 @@ static bool _SSFHTTPHdrNextElement(const uint8_t *v, size_t vLen, size_t *posInO
     size_t i;
     size_t start;
     size_t end;
+    bool isQuoted = false;
 
     SSF_REQUIRE((v != NULL) || (vLen == 0));
     SSF_REQUIRE(posInOut != NULL);
@@ -580,7 +581,24 @@ static bool _SSFHTTPHdrNextElement(const uint8_t *v, size_t vLen, size_t *posInO
     i = *posInOut;
     while ((i < vLen) && ((v[i] == ' ') || (v[i] == '\t'))) i++;
     start = i;
-    while ((i < vLen) && (v[i] != ',')) i++;
+
+    /* A comma inside a quoted-string is part of the element (RFC 9110 5.6.1, 5.6.4) */
+    while ((i < vLen) && (isQuoted || (v[i] != ',')))
+    {
+        /* Is it a quoted-pair, or a quote that opens or closes a quoted-string? */
+        if (isQuoted && (v[i] == '\\') && ((i + 1u) < vLen))
+        {
+            /* Yes, the escaped byte is taken as it is */
+            i++;
+        }
+        else if (v[i] == '"')
+        {
+            /* Yes */
+            isQuoted = (isQuoted == false);
+        }
+        else { /* No */ }
+        i++;
+    }
     end = i;
     while ((end > start) && ((v[end - 1u] == ' ') || (v[end - 1u] == '\t'))) end--;
     *startOut = start;
@@ -707,4 +725,86 @@ SSFHTTPHdrCL_t SSFHTTPHdrContentLength(const uint8_t *buf, const SSFHTTPHdrRespo
     if (isSeen == false) return SSF_HTTP_HDR_CL_NONE;
     *lenOut = first;
     return SSF_HTTP_HDR_CL_VALID;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the token length of transfer-coding e and whether parameters follow it.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrCoding(const uint8_t *e, size_t eLen, size_t *tokenLenOut,
+                              bool *isParamOut)
+{
+    size_t i = 0;
+
+    SSF_REQUIRE(e != NULL);
+    SSF_REQUIRE(tokenLenOut != NULL);
+    SSF_REQUIRE(isParamOut != NULL);
+
+    /* transfer-coding = token *( OWS ";" OWS transfer-parameter ) (RFC 9110 10.1.4) */
+    while ((i < eLen) && _SSFHTTPHdrIsTChar(e[i])) i++;
+    if (i == 0) return false;
+    *tokenLenOut = i;
+    while ((i < eLen) && ((e[i] == ' ') || (e[i] == '\t'))) i++;
+    *isParamOut = (i < eLen);
+    return ((i == eLen) || (e[i] == ';'));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns NONE, CHUNKED, OTHER or INVALID for the Transfer-Encoding fields of resp.             */
+/* --------------------------------------------------------------------------------------------- */
+SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp)
+{
+    uint16_t idx = 0;
+    const uint8_t *v;
+    size_t vLen;
+    uint32_t chunkedCount = 0;
+    bool isField = false;
+    bool isCoding = false;
+    bool isLastChunked = false;
+
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(resp != NULL);
+    SSF_REQUIRE(resp->fieldCount <= SSF_HTTP_CONFIG_MAX_FIELDS);
+
+    /* All Transfer-Encoding fields, in order, are one list of codings (RFC 9112 6.1) */
+    while (SSFHTTPHdrFindField(buf, resp, "transfer-encoding", &idx, &v, &vLen))
+    {
+        size_t pos = 0;
+        size_t start;
+        size_t end;
+
+        isField = true;
+        while (_SSFHTTPHdrNextElement(v, vLen, &pos, &start, &end))
+        {
+            size_t tokenLen;
+            bool isParam;
+
+            /* Empty elements are skipped (RFC 9110 5.6.1.2) */
+            if (end == start) continue;
+
+            /* Is the element a transfer-coding? */
+            if (_SSFHTTPHdrCoding(&v[start], end - start, &tokenLen, &isParam) == false)
+            {
+                /* No */
+                return SSF_HTTP_HDR_TE_INVALID;
+            }
+            isCoding = true;
+            isLastChunked = _SSFHTTPHdrEquals(&v[start], tokenLen, "chunked", true);
+
+            /* Is it chunked with a parameter, or chunked again (RFC 9112 6.1, 7.1)? */
+            if (isLastChunked && (isParam || (chunkedCount > 0u)))
+            {
+                /* Yes */
+                return SSF_HTTP_HDR_TE_INVALID;
+            }
+            if (isLastChunked) chunkedCount++;
+        }
+    }
+
+    /* Is there no field, a field naming no coding, or chunked as the final coding? */
+    if (isField == false) return SSF_HTTP_HDR_TE_NONE;
+    if (isCoding == false) return SSF_HTTP_HDR_TE_INVALID;
+    if (isLastChunked) return SSF_HTTP_HDR_TE_CHUNKED;
+
+    /* No, other codings last: a response is then delimited by close (RFC 9112 6.3) */
+    return SSF_HTTP_HDR_TE_OTHER;
 }

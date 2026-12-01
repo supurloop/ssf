@@ -48,10 +48,14 @@ Message bodies themselves are read by the caller; this module tells it how a bod
   `SSFHTTPHdrFindField()` can walk them and `SSFHTTPHdrFieldHasToken()` can search every
   comma-separated list.
 - A head is at most `SSF_HTTP_HDR_MAX_HEAD_SIZE` (65535) bytes, so offsets fit in 16 bits.
-- **Body framing.** [`SSFHTTPHdrContentLength()`](#ssfhttphdrcontentlength) judges the
-  `Content-Length` fields of a parsed head. Choosing which framing applies (RFC 9112 6.3: no body
-  for HEAD, 1xx, 204 and 304; Transfer-Encoding before Content-Length; read to close otherwise)
-  and reading the body are the caller's.
+- **Body framing.** [`SSFHTTPHdrTransferEncoding()`](#ssfhttphdrtransferencoding) and
+  [`SSFHTTPHdrContentLength()`](#ssfhttphdrcontentlength) judge the framing fields of a parsed
+  head, each on its own. Choosing which framing applies (RFC 9112 6.3: no body for HEAD, 1xx,
+  204 and 304; Transfer-Encoding before Content-Length, both together an error; read to close
+  otherwise) and reading the body are the caller's.
+- **Lists.** Comma-separated values (RFC 9110 5.6.1) are split on commas outside quoted-strings
+  (5.6.4); a quoted-pair (`\"`) does not end its string. Each element is trimmed of spaces and
+  tabs.
 
 <a id="configuration"></a>
 
@@ -78,6 +82,7 @@ Message bodies themselves are read by the caller; this module tells it how a bod
 | [e.g.](#ex-parse) | [`bool SSFHTTPHdrFieldIsOnly(buf, resp, nameStr, valueStr, isCaseInsensitive)`](#ssfhttphdrfieldisonly) | Exactly one field, with this value |
 | [e.g.](#ex-parse) | [`bool SSFHTTPHdrFieldHasToken(buf, resp, nameStr, tokenStr)`](#ssfhttphdrfieldhastoken) | A list element equals a token |
 | [e.g.](#ex-cl) | [`SSFHTTPHdrCL_t SSFHTTPHdrContentLength(buf, resp, lenOut)`](#ssfhttphdrcontentlength) | Judge the `Content-Length` fields |
+| [e.g.](#ex-te) | [`SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(buf, resp)`](#ssfhttphdrtransferencoding) | Classify the `Transfer-Encoding` fields |
 
 <a id="function-reference"></a>
 
@@ -220,7 +225,8 @@ bool SSFHTTPHdrFieldHasToken(const uint8_t *buf, const SSFHTTPHdrResponse_t *res
 ```
 
 Searches the comma-separated lists (RFC 9110 5.6.1) in every field named `nameStr`. Elements are
-trimmed of surrounding whitespace, and empty elements are skipped.
+trimmed of surrounding whitespace, empty elements are skipped, and a comma inside a quoted-string
+does not split an element.
 
 **Returns:** `true` if any element equals `tokenStr` case-insensitively; `false` for an empty token.
 
@@ -306,6 +312,68 @@ if (SSFHTTPHdrParseResponse(b, sizeof(rx) - 1, &resp) == SSF_HTTP_HDR_COMPLETE)
 }
 ```
 
+---
+
+<a id="ssfhttphdrtransferencoding"></a>
+
+### [↑](#functions) [`SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding()`](#functions)
+
+```c
+SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp);
+```
+
+Classifies every field named `Transfer-Encoding` (case-insensitively) in a parsed head, read in
+order as one list of transfer codings, in the order they were applied (RFC 9112 6.1).
+
+- Each non-empty element must be a coding: a token, optionally followed by `;` and parameters
+  (RFC 9110 10.1.4). Empty elements are skipped.
+- Only the exact token `chunked`, in any case (RFC 9112 7), is chunked: `xchunked` and `chunk`
+  are other codings.
+- `chunked` applied more than once is an error (RFC 9112 6.1), and so is `chunked` with a
+  parameter (RFC 9112 7.1: chunked defines none, and their presence ought to be an error).
+- `chunked` before another coding (`chunked, gzip`) is legal in a response: the body is then
+  delimited by the server closing the connection (RFC 9112 6.1, 6.3).
+- A `Transfer-Encoding` field that names no coding at all is an error.
+
+| Result | Meaning |
+|--------|---------|
+| `SSF_HTTP_HDR_TE_NONE` | No `Transfer-Encoding` field. |
+| `SSF_HTTP_HDR_TE_CHUNKED` | `chunked` is the final coding, applied once: the body is chunked. |
+| `SSF_HTTP_HDR_TE_OTHER` | Codings are present and `chunked` is not final: the body runs until the server closes, encoded with codings the caller must be able to decode. |
+| `SSF_HTTP_HDR_TE_INVALID` | Not a valid `Transfer-Encoding`; the framing is unrecoverable. |
+
+**Returns:** The result above. Asserts on a NULL pointer or a `resp->fieldCount` above
+`SSF_HTTP_CONFIG_MAX_FIELDS`. Parameters of codings other than `chunked` are not examined.
+
+<a id="ex-te"></a>
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+static const char rx[] = "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n";
+SSFHTTPHdrResponse_t resp;
+const uint8_t *b = (const uint8_t *)rx;
+uint64_t bodyLen;
+
+if (SSFHTTPHdrParseResponse(b, sizeof(rx) - 1, &resp) == SSF_HTTP_HDR_COMPLETE)
+{
+    /* Transfer-Encoding first, as RFC 9112 6.3 orders the rules */
+    switch (SSFHTTPHdrTransferEncoding(b, &resp))
+    {
+    case SSF_HTTP_HDR_TE_CHUNKED:
+        /* Here: decode chunks, then gzip; with a Content-Length too, refuse the response */
+        break;
+    case SSF_HTTP_HDR_TE_NONE:
+        (void)SSFHTTPHdrContentLength(b, &resp, &bodyLen);
+        break;
+    default:
+        /* OTHER: close-delimited and undecodable here; INVALID: close the connection */
+        break;
+    }
+}
+```
+
 <a id="known-trade-offs"></a>
 
 ## [↑](#ssfhttphdr--http11-message-head-codec) Known Trade-offs
@@ -332,5 +400,7 @@ if (SSFHTTPHdrParseResponse(b, sizeof(rx) - 1, &resp) == SSF_HTTP_HDR_COMPLETE)
   generic list parsing (RFC 9110 5.6.1, and `SSFHTTPHdrFieldHasToken()`) skips empty elements:
   `Content-Length` is `1*DIGIT`, not a list, and refusing odd forms leaves no room for a framing
   disagreement with another parser. Values above `UINT64_MAX` are invalid.
+- **Strict Transfer-Encoding.** `chunked` with any parameter and a `Transfer-Encoding` field
+  naming no coding are INVALID; codings the module does not know are OTHER, never INVALID.
 - **The reason phrase is returned raw,** including a leading tab or trailing whitespace.
   Clients should ignore it anyway (RFC 9112 4).

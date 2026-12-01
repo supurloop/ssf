@@ -89,6 +89,14 @@ typedef enum
     SSF_HTTP_HDR_CL_INVALID          /* Not a valid Content-Length; framing is unrecoverable */
 } SSFHTTPHdrCL_t;
 
+typedef enum
+{
+    SSF_HTTP_HDR_TE_NONE,            /* No Transfer-Encoding field */
+    SSF_HTTP_HDR_TE_CHUNKED,         /* chunked is the final coding, applied once */
+    SSF_HTTP_HDR_TE_OTHER,           /* Codings present, chunked not final: close-delimited */
+    SSF_HTTP_HDR_TE_INVALID          /* Not a valid Transfer-Encoding; framing unrecoverable */
+} SSFHTTPHdrTE_t;
+
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
@@ -126,6 +134,9 @@ bool SSFHTTPHdrFieldHasToken(const uint8_t *buf, const SSFHTTPHdrResponse_t *res
 /* Judges every Content-Length field of a parsed head; VALID sets *lenOut */
 SSFHTTPHdrCL_t SSFHTTPHdrContentLength(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
                                        uint64_t *lenOut);
+
+/* Classifies the Transfer-Encoding fields of a parsed head */
+SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp);
 
 #if SSF_CONFIG_HTTPHDR_UNIT_TEST == 1
 void SSFHTTPHdrUnitTest(void);

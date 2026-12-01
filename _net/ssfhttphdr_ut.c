@@ -793,6 +793,201 @@ static void _SSFHTTPHdrUTContentLengthEdges(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns SSFHTTPHdrTransferEncoding() for a 200 head holding fieldsStr, which must parse.      */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPHdrTE_t _SSFHTTPHdrUTTE(const char *fieldsStr)
+{
+    SSF_REQUIRE(fieldsStr != NULL);
+
+    SSF_ASSERT(_SSFHTTPHdrUTCLHead(fieldsStr) == SSF_HTTP_HDR_COMPLETE);
+    return SSFHTTPHdrTransferEncoding(_utBig, &_utResp);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFHTTPHdrTransferEncoding() (RFC 9112 6.1, 6.3, 7).                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrUTTransferEncoding(void)
+{
+    /* DBC */
+    SSF_ASSERT(_SSFHTTPHdrUTCLHead("Transfer-Encoding: chunked\r\n") == SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT_TEST((void)SSFHTTPHdrTransferEncoding(NULL, &_utResp));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrTransferEncoding(_utBig, NULL));
+    _utResp.fieldCount = SSF_HTTP_CONFIG_MAX_FIELDS + 1u;
+    SSF_ASSERT_TEST((void)SSFHTTPHdrTransferEncoding(_utBig, &_utResp));
+
+    /* RFC 9112 6.1: gzip applied, then chunked as the final coding */
+    SSF_ASSERT(_SSFHTTPHdrUTTE("Transfer-Encoding: gzip, chunked\r\n") ==
+               SSF_HTTP_HDR_TE_CHUNKED);
+
+    /* RFC 9112 6.3 #3: chunked final is chunked; chunked not final is close-delimited */
+    SSF_ASSERT(_SSFHTTPHdrUTTE("Transfer-Encoding: chunked\r\n") == SSF_HTTP_HDR_TE_CHUNKED);
+    SSF_ASSERT(_SSFHTTPHdrUTTE("Transfer-Encoding: chunked, gzip\r\n") == SSF_HTTP_HDR_TE_OTHER);
+
+    /* RFC 9112 6.1: chunked applied twice, in one list or across fields */
+    SSF_ASSERT(_SSFHTTPHdrUTTE("Transfer-Encoding: chunked, chunked\r\n") ==
+               SSF_HTTP_HDR_TE_INVALID);
+    SSF_ASSERT(_SSFHTTPHdrUTTE("Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n") ==
+               SSF_HTTP_HDR_TE_INVALID);
+
+    /* RFC 9112 7.1: chunked defines no parameters; their presence is an error */
+    SSF_ASSERT(_SSFHTTPHdrUTTE("Transfer-Encoding: chunked;q=1\r\n") == SSF_HTTP_HDR_TE_INVALID);
+
+    /* Hand vectors from the grammar and published Transfer-Encoding obfuscations */
+    {
+        static const char *none[] =
+        {
+            "", "Transfer-Encodings: chunked\r\n", "Transfer-Encodin: chunked\r\n",
+            "X-Transfer-Encoding: chunked\r\n", "Content-Length: 5\r\n",
+        };
+        static const char *chunked[] =
+        {
+            "Transfer-Encoding: Chunked\r\n", "Transfer-Encoding: CHUNKED\r\n",
+            "transfer-encoding: chunked\r\n", "Transfer-Encoding: chunked,\r\n",
+            "Transfer-Encoding: , chunked\r\n", "Transfer-Encoding: ,,chunked,,\r\n",
+            "Transfer-Encoding: gzip,chunked\r\n", "Transfer-Encoding: gzip , chunked\r\n",
+            "Transfer-Encoding: gzip\t,\tchunked\r\n",
+            "Transfer-Encoding: gzip;level=1, chunked\r\n",
+            "Transfer-Encoding: gzip ; level=1, chunked\r\n",
+            "Transfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n",
+            "Transfer-Encoding:\r\nTransfer-Encoding: chunked\r\n",
+            "Transfer-Encoding: chunked\r\nTransfer-Encoding: ,\r\n",
+            "Transfer-Encoding:  \t chunked \t \r\n",
+        };
+        static const char *other[] =
+        {
+            "Transfer-Encoding: gzip\r\n", "Transfer-Encoding: identity\r\n",
+            "Transfer-Encoding: xchunked\r\n", "Transfer-Encoding: chunked2\r\n",
+            "Transfer-Encoding: chunk\r\n", "Transfer-Encoding: chunked-x\r\n",
+            "Transfer-Encoding: chunked, identity\r\n",
+            "Transfer-Encoding: chunked\r\nTransfer-Encoding: gzip\r\n",
+            "Transfer-Encoding: gzip;q=\"x\"\r\n", "Transfer-Encoding: gzip;\r\n",
+            "Transfer-Encoding: gzip\t;level=1\r\n",
+            "Transfer-Encoding: x;y=\"a,b\"\r\n", "Transfer-Encoding: x;y=\"a\\\",chunked\"\r\n",
+        };
+        static const char *invalid[] =
+        {
+            "Transfer-Encoding: Chunked, CHUNKED\r\n",
+            "Transfer-Encoding: gzip, chunked, chunked\r\n",
+            "Transfer-Encoding: chunked, gzip, chunked\r\n",
+            "Transfer-Encoding: chunked ; x=y\r\n",
+            "Transfer-Encoding: chunked;\r\n", "Transfer-Encoding: chunked x\r\n",
+            "Transfer-Encoding: \"chunked\"\r\n", "Transfer-Encoding: chunked/1\r\n",
+            "Transfer-Encoding: chu nked\r\n", "Transfer-Encoding: [chunked]\r\n",
+            "Transfer-Encoding: =chunked\r\n", "Transfer-Encoding:\r\n",
+            "Transfer-Encoding: , ,\r\n", "Transfer-Encoding:\r\nTransfer-Encoding: ,\r\n",
+            "Transfer-Encoding: chunked\x80\r\n", "Transfer-Encoding: gzip, ;x=y\r\n",
+            "Transfer-Encoding: \"chunked\", chunked\r\n", "Transfer-Encoding: chunked\t;x=y\r\n",
+        };
+        size_t i;
+
+        for (i = 0; i < (sizeof(none) / sizeof(none[0])); i++)
+        { SSF_ASSERT(_SSFHTTPHdrUTTE(none[i]) == SSF_HTTP_HDR_TE_NONE); }
+        for (i = 0; i < (sizeof(chunked) / sizeof(chunked[0])); i++)
+        { SSF_ASSERT(_SSFHTTPHdrUTTE(chunked[i]) == SSF_HTTP_HDR_TE_CHUNKED); }
+        for (i = 0; i < (sizeof(other) / sizeof(other[0])); i++)
+        { SSF_ASSERT(_SSFHTTPHdrUTTE(other[i]) == SSF_HTTP_HDR_TE_OTHER); }
+        for (i = 0; i < (sizeof(invalid) / sizeof(invalid[0])); i++)
+        { SSF_ASSERT(_SSFHTTPHdrUTTE(invalid[i]) == SSF_HTTP_HDR_TE_INVALID); }
+    }
+
+    /* Field-name and folding tricks are refused by the head parser, never reaching this */
+    SSF_ASSERT(_SSFHTTPHdrUTCLHead("Transfer-Encoding : chunked\r\n") == SSF_HTTP_HDR_MALFORMED);
+    SSF_ASSERT(_SSFHTTPHdrUTCLHead("Transfer-Encoding:\x0b" "chunked\r\n") ==
+               SSF_HTTP_HDR_MALFORMED);
+    SSF_ASSERT(_SSFHTTPHdrUTCLHead("Transfer-Encoding: gzip\r\n chunked\r\n") ==
+               SSF_HTTP_HDR_MALFORMED);
+
+    /* Transfer-Encoding and Content-Length are judged independently; combining them is the
+       caller's (RFC 9112 6.3 #3) */
+    {
+        uint64_t len;
+
+        SSF_ASSERT(_SSFHTTPHdrUTTE("Transfer-Encoding: chunked\r\nContent-Length: 5\r\n") ==
+                   SSF_HTTP_HDR_TE_CHUNKED);
+        SSF_ASSERT(SSFHTTPHdrContentLength(_utBig, &_utResp, &len) == SSF_HTTP_HDR_CL_VALID);
+        SSF_ASSERT(len == 5u);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if c is a tchar, written out from RFC 9110 5.6.2 independently of ssfhttphdr.c.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPHdrUTIsTChar(uint32_t c)
+{
+    return (c != 0u) && (c < 0x80u) &&
+           (strchr("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+                   (int)c) != NULL);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFHTTPHdrTransferEncoding() on every byte next to "chunked" and at the field maximum. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrUTTransferEncodingEdges(void)
+{
+    static char fields[SSF_HTTP_CONFIG_MAX_FIELDS * 32u];
+    char text[40];
+    uint32_t c;
+    uint32_t form;
+    size_t n;
+    uint32_t i;
+
+    /* form 0: "chunked<c>", 1: "<c>chunked", 2: "<c>" alone */
+    for (form = 0; form < 3u; form++)
+    {
+        for (c = 0; c < 256u; c++)
+        {
+            SSFHTTPHdrParse_t r;
+            SSFHTTPHdrTE_t expected;
+            bool isOws = ((c == ' ') || (c == '\t'));
+
+            memcpy(text, "Transfer-Encoding: ", 19u);
+            n = 19u;
+            if (form == 1u) text[n++] = (char)c;
+            if (form != 2u)
+            {
+                memcpy(&text[n], "chunked", 7u);
+                n += 7u;
+            }
+            if (form != 1u) text[n++] = (char)c;
+            memcpy(&text[n], "\r\n", 2u);
+            n += 2u;
+            r = _SSFHTTPHdrUTCLHeadN(text, n);
+            SSF_ASSERT((r == SSF_HTTP_HDR_COMPLETE) == (_SSFHTTPHdrUTIsValueCtl(c) == false));
+            if (r != SSF_HTTP_HDR_COMPLETE) continue;
+
+            /* A tchar makes another coding; OWS and ',' leave chunked alone; else not a coding */
+            if (_SSFHTTPHdrUTIsTChar(c)) expected = SSF_HTTP_HDR_TE_OTHER;
+            else if ((isOws || (c == ',')) && (form != 2u)) expected = SSF_HTTP_HDR_TE_CHUNKED;
+            else expected = SSF_HTTP_HDR_TE_INVALID;
+            SSF_ASSERT(SSFHTTPHdrTransferEncoding(_utBig, &_utResp) == expected);
+        }
+    }
+
+    /* The field maximum: other codings in every field but the last, which is chunked */
+    n = 0;
+    for (i = 0; i < SSF_HTTP_CONFIG_MAX_FIELDS; i++)
+    {
+        bool isLast = ((i + 1u) == SSF_HTTP_CONFIG_MAX_FIELDS);
+        const char *f = isLast ? "Transfer-Encoding: chunked\r\n" : "Transfer-Encoding: gzip\r\n";
+
+        memcpy(&fields[n], f, strlen(f));
+        n += strlen(f);
+    }
+    fields[n] = '\0';
+    SSF_ASSERT(_SSFHTTPHdrUTTE(fields) == SSF_HTTP_HDR_TE_CHUNKED);
+
+    /* chunked in every field */
+    n = 0;
+    for (i = 0; i < SSF_HTTP_CONFIG_MAX_FIELDS; i++)
+    {
+        memcpy(&fields[n], "Transfer-Encoding: chunked\r\n", 28u);
+        n += 28u;
+    }
+    fields[n] = '\0';
+    SSF_ASSERT(_SSFHTTPHdrUTTE(fields) == SSF_HTTP_HDR_TE_INVALID);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Checks SSFHTTPHdrFieldHasToken() on the list shapes the shared element walk handles.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPHdrUTListShapes(void)
@@ -810,6 +1005,19 @@ static void _SSFHTTPHdrUTListShapes(void)
     SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "f", "z"));
     SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "f", "x") == false);
     SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "g", "x") == false);
+
+    /* Commas inside a quoted-string, escaped quotes, and an unterminated quote */
+    SSF_ASSERT(_SSFHTTPHdrUTCLHead("A: \"x,y\", z\r\nB: \"a\\\",b\", c\r\nC: \"a,b\r\n"
+                                   "D: \"a\\\r\n") == SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "a", "\"x,y\""));
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "a", "z"));
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "a", "y\"") == false);
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "b", "\"a\\\",b\""));
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "b", "c"));
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "b", "b\"") == false);
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "c", "\"a,b"));
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "c", "b") == false);
+    SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "d", "\"a\\"));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -822,6 +1030,8 @@ void SSFHTTPHdrUnitTest(void)
     _SSFHTTPHdrUTContentLength();
     _SSFHTTPHdrUTContentLengthEdges();
     _SSFHTTPHdrUTListShapes();
+    _SSFHTTPHdrUTTransferEncoding();
+    _SSFHTTPHdrUTTransferEncodingEdges();
 }
 
 #endif /* SSF_CONFIG_HTTPHDR_UNIT_TEST */

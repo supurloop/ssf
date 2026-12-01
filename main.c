@@ -97,6 +97,7 @@
 #include "ssfpem.h"
 #include "ssfpkey.h"
 #include "ssfutf8.h"
+#include "ssfuri.h"
 #include "ssfdtime.h"
 #include "ssfrtc.h"
 #include "ssfiso8601.h"
@@ -252,6 +253,9 @@ SSFUnitTest_t unitTests[] =
 #if SSF_CONFIG_UTF8_UNIT_TEST == 1
     { "ssfutf8", "UTF-8 Codec", SSFUTF8UnitTest },
 #endif /* SSF_CONFIG_UTF8_UNIT_TEST */
+#if SSF_CONFIG_URI_UNIT_TEST == 1
+    { "ssfuri", "URI Parser", SSFURIUnitTest },
+#endif /* SSF_CONFIG_URI_UNIT_TEST */
 
     /* _ecc */
 #if SSF_CONFIG_RS_UNIT_TEST == 1

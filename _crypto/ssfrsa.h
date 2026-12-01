@@ -121,15 +121,16 @@ typedef enum
     (((SSF_RSA_SIGN_STACK_SCRUB_EXP > SSF_RSA_SIGN_STACK_SCRUB_INV) ? \
       SSF_RSA_SIGN_STACK_SCRUB_EXP : SSF_RSA_SIGN_STACK_SCRUB_INV) + \
      (size_t)SSF_RSA_CONFIG_STACK_SCRUB_MARGIN)
-/* Key generation: the deepest of the prime-width Miller-Rabin chain, the q^-1 mod p chain and */
-/* the derive stage (its own frame and the e coprime check below it; the deepest for K < 4)    */
+/* Key generation: the deepest of the prime-width Miller-Rabin chain, the q^-1 mod p chain (the */
+/* deepest for K < 4) and the derive stage (its own frame and the SSFBNMod below it; never the  */
+/* deepest of the three, kept so a change to that stage cannot leave the scrub short unseen)    */
 #define SSF_RSA_KEYGEN_STACK_SCRUB_MR \
-    ((SSF_RSA_STACK_SCRUB_L * (30u + (2u * SSF_RSA_STACK_SCRUB_T))) + 440u + \
+    ((SSF_RSA_STACK_SCRUB_L * (22u + (2u * SSF_RSA_STACK_SCRUB_T))) + 416u + \
      (8u * SSF_RSA_STACK_SCRUB_T) + ((SSF_RSA_STACK_SCRUB_T >= 32u) ? 8u : 0u))
 #define SSF_RSA_KEYGEN_STACK_SCRUB_INV \
     (((SSF_RSA_STACK_SCRUB_L * 197u) / 4u) + 312u)
 #define SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE \
-    ((SSF_RSA_STACK_SCRUB_L * 58u) + 280u)
+    ((SSF_RSA_STACK_SCRUB_L * 42u) + 344u)
 #define SSF_RSA_KEYGEN_STACK_SCRUB_MAX2(a, b) (((a) > (b)) ? (a) : (b))
 #define SSF_RSA_KEYGEN_STACK_SCRUB_BYTES \
     (SSF_RSA_KEYGEN_STACK_SCRUB_MAX2(SSF_RSA_KEYGEN_STACK_SCRUB_MR, \
@@ -210,6 +211,9 @@ bool _SSFRSAEmsaPkcs1EncodeTest(SSFRSAHash_t hash, const uint8_t *hashVal, size_
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
 /* Test-only: keygen's d = 65537^(-1) mod lambda (t: nLimbs + 1 limbs of scratch). */
 void _SSFRSAInvE65537Test(SSFBN_t *d, const SSFBN_t *lambda, SSFBN_t *t, uint16_t nLimbs);
+
+/* Test-only: keygen's e coprime check for e = 65537; true if x is not a multiple of 65537. */
+bool _SSFRSAECoprime65537Test(const SSFBN_t *x);
 #endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN */
 #endif /* SSF_CONFIG_RSA_UNIT_TEST */
 

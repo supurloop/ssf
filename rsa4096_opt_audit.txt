@@ -12,8 +12,8 @@ Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde)
              T8, T9, T11(d) and T12. T21, T23, T24, T26, T27 DONE (results at the end of file);
              the rest of T22-T30 OPEN.
              Third pass (code at dc37fa6, key generation stack) added T31-T36: see THIRD PASS
-             near the end of file. T31, T35 DONE (results at the end of file); T32-T34, T36
-             OPEN.
+             near the end of file. T31, T33, T34, T35 DONE (results at the end of file); T32,
+             T36 OPEN.
              Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
 
@@ -52,8 +52,8 @@ SUMMARY
   T30  -      Second pass: considered, not worth doing
   T31  RAM    Keygen: derive stage out of line             keygen peak -1,736 B (-13%) DONE
   T32  RAM    Keygen: Miller-Rabin with a 3-bit window     prime search -2,048 B      estimate
-  T33  RAM    Keygen: e coprime check as mod 65537         removes a 5,256 B chain    estimate
-  T34  RAM    Miller-Rabin: four fewer working values      prime search -1,024 B      estimate
+  T33  RAM    Keygen: e coprime check as mod 65537         } keygen peak -1,048 B     DONE
+  T34  RAM    Miller-Rabin: four fewer working values      } (-10%)                   DONE
   T35  RAM    Keygen: n = p * q made in the encode stage   keygen peak -1,088 B (-9%) DONE
   T36  RAM    Keygen derive: reuse outputs, merge lambda   derive frame -1,280 B      estimate
 
@@ -1946,7 +1946,7 @@ T32. Miller-Rabin's exponentiation with a 3-bit window                     OPEN,
       pretest does it): -4,096 B of the frame, keygen about +12 to 18%, and no lower peak
       than K = 3 once the inverse path is the limit.
 
-T33. Key generation: e coprime to p - 1 and q - 1 without the gcd          OPEN, estimate
+T33. Key generation: e coprime to p - 1 and q - 1 without the gcd          DONE (below)
     e is fixed at 65537, a prime, so e is coprime to p - 1 exactly when (p - 1) mod 65537 is
     not zero: the limb sum already used by _SSFRSAInvE65537. Today the check goes through
     SSFRSAFipsECoprimeOK (3,120 B frame) and SSFBNGcd (2,088 B).
@@ -1954,7 +1954,7 @@ T33. Key generation: e coprime to p - 1 and q - 1 without the gcd          OPEN,
       there is SSFBNMod at 3,320. Faster. SSFRSAFipsECoprimeOK stays for key validation.
     Cons: the keygen path no longer exercises the public FIPS helper; test the two agree.
 
-T34. Miller-Rabin: four fewer working values                               OPEN, estimate
+T34. Miller-Rabin: four fewer working values                               DONE (below)
     - n - 3: the witness range test a < n - 3 is a + 3 < n; then a - 1 is in [2, n - 2].
     - n - 1: dead once d and Mont(n - 1) are made; form d in its storage.
     - The context's copy of n: point mont.mod at the candidate (SSFBNMontInit allows
@@ -2205,4 +2205,88 @@ T35 AUDIT (2026-12-01)
     -O3 and LTO keygen are not listed; M0+ at margin 0 leaves one limb past the model (72 /
     184 B), gone with 224. 224 covers every build and K measured, except the -Os -flto case
     above, which is not a margin matter.
+
+T33 + T34 RESULTS (2026-12-01, on c885fcc)
+------------------------------------------
+What was built
+  ssfrsa.c (T33)
+    - _SSFRSABNMod65537: a mod 65537 as the sum of a's limbs (2^32 == 1 mod 65537), constant
+      time. _SSFRSAInvE65537 uses it for lambda, as it did inline.
+    - _SSFRSAKeyGenDerive tests (p - 1) mod 65537 != 0 and (q - 1) mod 65537 != 0 where it
+      called SSFRSAFipsECoprimeOK: e is fixed at the prime 65537. Both sums are taken before
+      either is tested. eFull is gone. SSFRSAFipsECoprimeOK stays for key validation; its
+      full-width copies of p - 1 and q - 1, which it does not wipe, are no longer made
+      during key generation.
+  ssfbn.c (T34), _SSFBNMillerRabinCore: five working values where there were nine
+    - d = n - 1 is written straight into d; Mont(n - 1) is made from it; then d is shifted.
+    - The witness draw has 3 added, is accepted when the sum is below n (that is draw <
+      n - 3, as before), then 1 is taken back. No n - 3 is stored.
+    - The context's modulus is the candidate where it lies (SSFBNMontInit finds it in place
+      and does not copy). The cleanup does not wipe it.
+    - The witness is drawn into x and exponentiated in place. The base-2 pretest's
+      temporary is the exponentiation's result slot, wiped in the cleanup.
+    _SSF_BN_MR_WORK_LIMBS(cap) is (5 + T + 2) cap. Same verdicts and the same PRNG draws.
+  ssfrsa.h: the Miller-Rabin term is L (22 + 2 T) + 416 + 8 T (+ 8 for T >= 32) (was 30 and
+    440); the derive term is 42 L + 344 (was 58 L + 280) and is below the q^-1 term at every
+    L, so it never sets the size: kept so a change to that stage cannot leave the scrub
+    short unseen. K = 4: 7,456 / 5,728 / 4,000 (were 8,504 / 6,520 / 4,536). K = 1 to 3:
+    the q^-1 term, 6,616 / 5,040 / 3,464 (the derive term set it before: 7,704 / 5,848 /
+    3,992).
+
+Tests
+  - Red, then green (ssfbn_ut.c): Miller-Rabin wipes 6 values (red: 9) and leaves the
+    candidate untouched; the witness range, through a new test-only capture
+    (_SSFBNMRWitnessMin / Max): every witness in [2, n - 2] for seven one-limb primes over
+    200 rounds, both ends reached for 5 and 7 (red: no such symbols).
+  - Red, then green (ssfrsa_ut.c): the new check agrees with SSFRSAFipsECoprimeOK at 9
+    lengths from 1 to 64 limbs for zero, all ones, 65537 in the top limb, random values
+    and random multiples of 65537, each also one above and one below (red: no test entry);
+    the keygen scrub and derive constants at each cap (red on the old formulas).
+  - Added, passing before and after (ssfbn_ut.c): known primes from known seeds at 33, 64,
+    127 and 256 bits, with the generator's next output after SSFBNGenPrime and after a
+    further SSFBNIsProbablePrime. Captured from c885fcc; pins every draw, not only the
+    verdict.
+  - Red, then green (scratch, call graph, production configuration): keygen peak <= 9,550 /
+    7,350 / 5,150 at the three caps (red at 10,512 / 8,080 / 5,640). With the code in and
+    the old model the peak did not move: the scrub frame, 1,048 B deeper than the work,
+    was the peak. With the new model: equal to the depth at all 24 points.
+  - Same keys: byte-identical DER against the dc37fa6 baseline, 12 seeds at 2048, 3 at
+    3072, 2 at 4096 (host).
+  - Painted stack, qemu, 4096-cap build: M4 -Os 10,536 -> 9,488 B (24 B of harness), 3 seeds
+    at 2048 and 1 at 4096; M4 -Os -flto 9,440; M0+ -Os -flto 9,432. Stack below the entry
+    point zero afterwards; no limb of p or q anywhere in the touched region.
+  - Mutations, each caught. Miller-Rabin: 2 added in place of 3; the 1 not taken back; a
+    draw equal to n accepted; the temporary not wiped; the candidate wiped; Mont(n - 1) not
+    made; Mont(n - 1) made from the shifted d; the temporary over Mont(n - 1); the
+    exponentiation's base replaced; the work array one value short (caught under ASan; the
+    plain run crashes). e coprime check: last limb skipped; high halves of limbs ignored;
+    a remainder of 1 treated as a multiple.
+  - Unit tests: host ssfbn and ssfrsa; both built with K = 3 and K = 1; both under ASan +
+    UBSan. Diagnostics the same as at c885fcc (GCC and clang); build-arm.sh 0 warnings.
+    Full suites: ./ssf 64 of 64; ./ssf-asan 64 of 64, no sanitizer reports.
+  Independent audit: started, not back when this was committed. OPEN until it reports
+  (constant time as compiled for the changed Miller-Rabin core is among what it was asked
+  to check; I ran no trace check of my own on this change).
+
+Measured (call graph, Cortex-M4 GCC -Os, production configuration, bytes)
+  Keygen peak, K = 4     4096 cap: 10,512 -> 9,464 (-10%)   3072: 8,080 -> 7,288
+                         2048: 5,640 -> 5,104
+  Keygen peak, K = 1..3  4096 cap: 9,712 -> 8,624            3072: 7,408 -> 6,600
+                         2048: 5,096 -> 4,568
+  From before T31, K = 4: 13,336 -> 9,464 (-29%), 10,200 -> 7,288, 7,056 -> 5,104.
+  Chains below SSFRSAKeyGen (4096 cap): prime search 8,504 -> 7,456; q^-1 6,616; derive
+  7,704 -> 5,720 (its deepest callee is now SSFBNMod); encode 3,500.
+  Frames (4096 cap): SSFBNGenPrimeHalf 6,944 -> 5,920; SSFBNGenPrime 13,856 -> 11,808;
+  SSFBNIsProbablePrime 13,848 -> 11,800; _SSFBNMillerRabinCore 144 -> 120;
+  _SSFRSAKeyGenDerive 2,448 -> 2,400.
+  Key generation is 1,144 B below v1.5 sign (10,608) and 1,416 B below PSS sign (10,880).
+  Sign's depth and model are unchanged.
+  One point where the peak is not entry + model: 4096 cap, K = 7, the scrub helper's frame
+  is 8 B more than its buffer (37,040 against 37,032).
+  Margins other builds need over the model, K = 4 (K = 2): M4 -O2 64 (40), M0+ -Os 80 (72),
+  M0+ -O2 152 (112), M4 -O3 below the model (72). Before: 80, 72, 184 at K = 4. All within
+  the documented 80 / 96 / 216 B.
+  Code: ssfbn.o -44 B (M4, 18,996 -> 18,952), -80 B (M0+); ssfrsa.o +24 B (M4, 6,940 ->
+  6,964), +28 B (M0+). Speed: not measured; one pass less per Miller-Rabin candidate and a
+  limb sum where a full-width gcd ran.
 

@@ -357,6 +357,10 @@ extern uint32_t _SSFBNTrialDivRejects;
 /* Test-only count of candidates rejected by the base-2 pretest. */
 extern uint32_t _SSFBNB2Rejects;
 
+/* Test-only: least and greatest low limb of the Miller-Rabin witnesses used since last reset. */
+extern uint32_t _SSFBNMRWitnessMin;
+extern uint32_t _SSFBNMRWitnessMax;
+
 /* Test-only count of NIST field multiplies computed as squares. */
 extern uint32_t _SSFBNNistSquares;
 

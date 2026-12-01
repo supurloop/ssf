@@ -1189,11 +1189,12 @@ attempt cap (50000). Each candidate is drawn straight into `p`'s limbs with
 on the failure return `p`
 is zeroized. `p` must hold `⌈bitLen / 32⌉` limbs (`SSF_REQUIRE`).
 
-The function owns the Miller-Rabin work storage (seven residues, a Montgomery context and
-the exponentiation's window table) and hands it to the search, so it is the large frame:
-about 13.9 KB at the RSA-4096 cap. `SSFBNGenPrimeHalf` is the same search with that storage
+The function owns the Miller-Rabin work storage (four residues, `R²` for the Montgomery
+context and the exponentiation's window table; the context's modulus is the candidate
+itself, read where it lies in `p`) and hands it to the search, so it is the large frame:
+about 11.8 KB at the RSA-4096 cap. `SSFBNGenPrimeHalf` is the same search with that storage
 sized for a prime of at most [`SSF_BN_HALF_MOD_LIMBS`](#ssf-bn-half-mod-limbs) limbs, an RSA
-prime, in about 6.9 KB; `bitLen` above `SSF_BN_HALF_MOD_LIMBS × 32` is refused
+prime, in about 5.9 KB; `bitLen` above `SSF_BN_HALF_MOD_LIMBS × 32` is refused
 (`SSF_REQUIRE`). From the same generator state the two return the same prime. RSA key
 generation uses `SSFBNGenPrimeHalf`.
 

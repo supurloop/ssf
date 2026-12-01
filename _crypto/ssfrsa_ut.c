@@ -1374,20 +1374,20 @@ void SSFRSAUnitTest(void)
 #if SSF_BN_MAX_MOD_LIMBS == 128u
     SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 9408u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
-    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 8504u);
-    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE == 7704u);
+    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 7456u);
+    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE == 5720u);
 #endif
 #elif SSF_BN_MAX_MOD_LIMBS == 96u
     SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 7192u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
-    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 6520u);
-    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE == 5848u);
+    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 5728u);
+    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE == 4376u);
 #endif
 #elif SSF_BN_MAX_MOD_LIMBS == 64u
     SSF_ASSERT(SSF_RSA_SIGN_STACK_SCRUB_BYTES == 4976u);
 #if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
-    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 4536u);
-    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE == 3992u);
+    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_BYTES == 4000u);
+    SSF_ASSERT(SSF_RSA_KEYGEN_STACK_SCRUB_DERIVE == 3032u);
 #endif
 #endif /* SSF_BN_MAX_MOD_LIMBS */
 #endif /* k = 4, no margin */
@@ -2308,6 +2308,61 @@ void SSFRSAUnitTest(void)
         SSFBNSetBit(&d, 2047u);
         SSF_ASSERT(SSFRSAFipsDLowerBoundOK(&d, 1024u) == true);
     }
+
+#if SSF_RSA_CONFIG_ENABLE_KEYGEN == 1
+    /* ---- T33: keygen's e coprime check (x mod 65537 != 0) agrees with the gcd check ---- */
+    {
+        static const uint16_t lens[] = { 1u, 2u, 3u, 5u, 16u, 31u, 32u, 33u, 64u };
+        SSFBN_DEFINE(e, SSF_BN_MAX_LIMBS);
+        SSFBN_DEFINE(x, SSF_BN_MAX_LIMBS);
+        SSFBN_DEFINE(m, SSF_BN_MAX_LIMBS);
+        uint32_t rnd = 0x9E3779B9u;
+        uint16_t li;
+        uint16_t n;
+        uint16_t k;
+        uint8_t pat;
+        uint8_t adj;
+        bool want;
+
+        SSFBNSetUint32(&e, 65537u, SSF_BN_MAX_LIMBS);
+        for (li = 0; li < (uint16_t)(sizeof(lens) / sizeof(lens[0])); li++)
+        {
+            n = lens[li];
+            if (((uint32_t)n + 1u) > (uint32_t)SSF_BN_MAX_LIMBS) continue;
+
+            /* Values: zero, all ones (2^32 - 1 is a multiple of 65537), one limb of 65537, */
+            /* random, and random multiples of 65537; each also one below and one above     */
+            for (pat = 0u; pat < 8u; pat++)
+            {
+                x.len = n;
+                for (k = 0u; k < n; k++)
+                {
+                    rnd ^= rnd << 13; rnd ^= rnd >> 17; rnd ^= rnd << 5;
+                    x.limbs[k] = (pat == 0u) ? 0u : (pat == 1u) ? 0xFFFFFFFFu :
+                                 (pat == 2u) ? ((k == (uint16_t)(n - 1u)) ? 65537u : 0u) : rnd;
+                }
+                /* A multiple of 65537 that still fits n limbs? */
+                if (pat >= 5u)
+                {
+                    /* Yes, clear the top 17 bits first so the product cannot carry out */
+                    x.limbs[n - 1u] &= 0x00007FFFu;
+                    SSFBNCopy(&m, &x);
+                    SSFBNMulUint32(&x, &m, 65537u);
+                    x.len = n;
+                }
+                for (adj = 0u; adj < 3u; adj++)
+                {
+                    SSFBNCopy(&m, &x);
+                    if (adj == 1u) (void)SSFBNAddUint32(&m, &m, 1u);
+                    if (adj == 2u) (void)SSFBNSubUint32(&m, &m, 1u);
+                    want = SSFRSAFipsECoprimeOK(&e, &m, &m);
+                    SSF_ASSERT(_SSFRSAECoprime65537Test(&m) == want);
+                }
+            }
+        }
+        SSF_ASSERT_TEST(_SSFRSAECoprime65537Test(NULL));
+    }
+#endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN */
 
     /* ---- gcd(e, p-1) == 1 && gcd(e, q-1) == 1 (d = e^(-1) mod lambda(n) exists) ---- */
     {

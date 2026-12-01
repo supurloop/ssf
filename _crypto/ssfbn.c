@@ -65,6 +65,10 @@ uint32_t _SSFBNTrialDivRejects = 0u;
 /* Test-only count of candidates rejected by the base-2 pretest. */
 uint32_t _SSFBNB2Rejects = 0u;
 
+/* Test-only least and greatest low limb of the Miller-Rabin witnesses used since last reset. */
+uint32_t _SSFBNMRWitnessMin = 0xFFFFFFFFu;
+uint32_t _SSFBNMRWitnessMax = 0u;
+
 /* Test-only count of NIST field multiplies computed as squares. */
 uint32_t _SSFBNNistSquares = 0u;
 
@@ -4547,9 +4551,10 @@ static bool _SSFBNMRRoundPasses(SSFBN_t *x, const SSFBN_t *mOne, const SSFBN_t *
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Limbs of zeroed work storage Miller-Rabin needs for a candidate of at most cap limbs: seven */
-/* residues, a Montgomery context and the exponentiation's table, result and pick            */
-#define _SSF_BN_MR_WORK_LIMBS(cap) ((9u + (SSF_BN_MODEXP_TBL_N + 2u)) * (cap))
+/* Limbs of zeroed work storage Miller-Rabin needs for a candidate of at most cap limbs: four  */
+/* residues, R^2 for the Montgomery context (its modulus is the candidate, where it lies) and  */
+/* the exponentiation's table, result and pick                                                */
+#define _SSF_BN_MR_WORK_LIMBS(cap) ((5u + (SSF_BN_MODEXP_TBL_N + 2u)) * (cap))
 
 /* --------------------------------------------------------------------------------------------- */
 /* Miller-Rabin over the caller's zeroed work storage: true if n passes every round.             */
@@ -4557,13 +4562,11 @@ static bool _SSFBNMRRoundPasses(SSFBN_t *x, const SSFBN_t *mOne, const SSFBN_t *
 static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prng,
                                   bool base2, SSFBNLimb_t *work, uint16_t cap)
 {
-    SSFBN_t nm1;
     SSFBN_t d;
-    SSFBN_t a;
     SSFBN_t x;
-    SSFBN_t nm3;
     SSFBN_t mOne;
     SSFBN_t mNm1;
+    SSFBN_t tmp;
     SSFBNMont_t mont; /* candidate is a Montgomery modulus */
     SSFBNLimb_t *store;
     uint32_t s = 0;
@@ -4577,34 +4580,31 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
     SSF_REQUIRE(n->len <= cap);
     SSF_REQUIRE(prng != NULL);
 
-    /* Wire the working values over the caller's storage, cap limbs each */
-    nm1.limbs = &work[0];
-    d.limbs = &work[(size_t)cap];
-    a.limbs = &work[2u * (size_t)cap];
-    x.limbs = &work[3u * (size_t)cap];
-    nm3.limbs = &work[4u * (size_t)cap];
-    mOne.limbs = &work[5u * (size_t)cap];
-    mNm1.limbs = &work[6u * (size_t)cap];
-    mont.mod.limbs = &work[7u * (size_t)cap];
-    mont.rr.limbs = &work[8u * (size_t)cap];
-    store = &work[9u * (size_t)cap];
-    nm1.len = 0u;
+    /* Wire the working values over the caller's storage, cap limbs each. The context's modulus */
+    /* is the candidate itself (SSFBNMontInit takes a modulus already in place); it is read     */
+    /* only. tmp, the base-2 pretest's temporary, is the exponentiation's result slot, which   */
+    /* the exponentiation overwrites before it reads it.                                       */
+    d.limbs = &work[0];
+    x.limbs = &work[(size_t)cap];
+    mOne.limbs = &work[2u * (size_t)cap];
+    mNm1.limbs = &work[3u * (size_t)cap];
+    mont.rr.limbs = &work[4u * (size_t)cap];
+    store = &work[5u * (size_t)cap];
+    tmp.limbs = &store[(size_t)SSF_BN_MODEXP_TBL_N * (size_t)cap];
+    mont.mod.limbs = n->limbs;
     d.len = 0u;
-    a.len = 0u;
     x.len = 0u;
-    nm3.len = 0u;
     mOne.len = 0u;
     mNm1.len = 0u;
-    mont.mod.len = 0u;
+    tmp.len = 0u;
+    mont.mod.len = n->len;
     mont.rr.len = 0u;
-    nm1.cap = cap;
     d.cap = cap;
-    a.cap = cap;
     x.cap = cap;
-    nm3.cap = cap;
     mOne.cap = cap;
     mNm1.cap = cap;
-    mont.mod.cap = cap;
+    tmp.cap = cap;
+    mont.mod.cap = n->cap;
     mont.rr.cap = cap;
     mont.mp = 0u;
     mont.len = 0u;
@@ -4615,23 +4615,19 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
     if (SSFBNIsEven(n)) return false;
     /* From here n >= 5 and odd; the witness range [2, n-2] is non-empty. */
 
-    /* nm1 = n - 1. */
-    (void)SSFBNSubUint32(&nm1, n, 1u);
-
-    /* Write n-1 = 2^s * d; n-1 is even (n odd, n > 3), so 1 <= s < bitLen(n). s is secret: */
-    /* the count and the shift are constant time.                                           */
-    SSFBNCopy(&d, &nm1);
-    s = SSFBNTrailingZerosCT(&d);
-    SSFBNShiftRightCT(&d, s);
-
     /* Precompute Montgomery context for n, and Mont(1) and Mont(n - 1) to compare against. */
     SSFBNMontInit(&mont, n);
     SSFBNSetOne(&mOne, n->len);
     SSFBNMontConvertIn(&mOne, &mOne, &mont);
-    SSFBNMontConvertIn(&mNm1, &nm1, &mont);
 
-    /* nm3 = n - 3 for the witness-range rejection check. */
-    (void)SSFBNSubUint32(&nm3, n, 3u);
+    /* d = n - 1 for now. */
+    (void)SSFBNSubUint32(&d, n, 1u);
+    SSFBNMontConvertIn(&mNm1, &d, &mont);
+
+    /* Write n-1 = 2^s * d; n-1 is even (n odd, n > 3), so 1 <= s < bitLen(n). s is secret: */
+    /* the count and the shift are constant time.                                           */
+    s = SSFBNTrailingZerosCT(&d);
+    SSFBNShiftRightCT(&d, s);
 
     /* Run the base-2 pretest first? (SSFBNGenPrime: rejects most composites more cheaply) */
     if (base2)
@@ -4644,8 +4640,8 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
         for (i = SSFBNBitLen(n) - 1u; i > 0u; i--)
         {
             SSFBNMontSquare(&x, &x, &mont);
-            SSFBNModAdd(&a, &x, &x, n);
-            SSFBNCondCopy(&x, &a, (SSFBNLimb_t)SSFBNGetBit(&d, i - 1u));
+            SSFBNModAdd(&tmp, &x, &x, n);
+            SSFBNCondCopy(&x, &tmp, (SSFBNLimb_t)SSFBNGetBit(&d, i - 1u));
         }
 
         /* Did base 2 prove n composite? (a prime always passes; no PRNG draw was made) */
@@ -4662,29 +4658,32 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
 
     for (round = 0; round < rounds; round++)
     {
-        /* Pick random witness a in [2, n-2]. */
+        /* Pick random witness in [2, n-2], drawn into x. */
         {
             uint16_t attempts;
 
             for (attempts = 0; attempts < 100u; attempts++)
             {
-                SSFBNRandom(&a, n->len, prng);
+                SSFBNRandom(&x, n->len, prng);
 
-                /* Mask candidate to bitLen(n)-1 bits; clear limbs above topLimb so < n-3 holds. */
+                /* Mask candidate to bitLen(n)-1 bits; clear limbs above topLimb. */
                 {
                     uint32_t nBits = SSFBNBitLen(n);
                     uint16_t topLimb = (uint16_t)((nBits - 1u) / SSF_BN_LIMB_BITS);
                     uint16_t topBit = (uint16_t)((nBits - 1u) % SSF_BN_LIMB_BITS);
                     uint16_t k;
-                    a.limbs[topLimb] &= (((SSFBNLimb_t)1u << topBit) - 1u);
+                    x.limbs[topLimb] &= (((SSFBNLimb_t)1u << topBit) - 1u);
                     for (k = (uint16_t)(topLimb + 1u); k < n->len; k++)
                     {
-                        a.limbs[k] = 0u;
+                        x.limbs[k] = 0u;
                     }
                 }
 
-                /* Is the candidate already below n-3? */
-                if (SSFBNCmp(&a, &nm3) < 0)
+                /* Add 3: the draw is below 2^(bitLen(n) - 1), so the sum fits n's limbs. */
+                (void)SSFBNAddUint32(&x, &x, 3u);
+
+                /* Is the draw below n-3, that is, draw + 3 below n? */
+                if (SSFBNCmp(&x, n) < 0)
                 {
                     /* Yes, accept it. */
                     break;
@@ -4692,12 +4691,17 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
                 /* No, re-draw. */
             }
 
-            /* Shift to [2, n-2] by adding 2. */
-            (void)SSFBNAddUint32(&a, &a, 2u);
+            /* Take 1 back: the witness is the draw + 2, in [2, n-2]. */
+            (void)SSFBNSubUint32(&x, &x, 1u);
+#if SSF_CONFIG_BN_UNIT_TEST == 1
+            if (x.limbs[0] < _SSFBNMRWitnessMin) _SSFBNMRWitnessMin = x.limbs[0];
+            if (x.limbs[0] > _SSFBNMRWitnessMax) _SSFBNMRWitnessMax = x.limbs[0];
+#endif
         }
 
-        /* x = a^d mod n, then into Montgomery form for the squarings. */
-        _SSFBNModExpMontCore(&x, &a, &d, &mont, store, cap);
+        /* x = x^d mod n in place (the base is read before the result is written), then into */
+        /* Montgomery form for the squarings.                                                 */
+        _SSFBNModExpMontCore(&x, &x, &d, &mont, store, cap);
         SSFBNMontConvertIn(&x, &x, &mont);
 
         /* Did this witness prove n composite? (only the verdict is branched on) */
@@ -4712,25 +4716,19 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
     ok = true;
 
 cleanup:
-    /* Wipe every working value derived from the candidate */
-    SSFBNZeroize(&nm1);
-    _SSF_BN_SCRUB_HOOK(nm1.limbs, (size_t)nm1.cap * sizeof(SSFBNLimb_t));
+    /* Wipe every working value derived from the candidate. Not mont.mod: it is the candidate. */
     SSFBNZeroize(&d);
     _SSF_BN_SCRUB_HOOK(d.limbs, (size_t)d.cap * sizeof(SSFBNLimb_t));
-    SSFBNZeroize(&a);
-    _SSF_BN_SCRUB_HOOK(a.limbs, (size_t)a.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&x);
     _SSF_BN_SCRUB_HOOK(x.limbs, (size_t)x.cap * sizeof(SSFBNLimb_t));
-    SSFBNZeroize(&nm3);
-    _SSF_BN_SCRUB_HOOK(nm3.limbs, (size_t)nm3.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&mOne);
     _SSF_BN_SCRUB_HOOK(mOne.limbs, (size_t)mOne.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&mNm1);
     _SSF_BN_SCRUB_HOOK(mNm1.limbs, (size_t)mNm1.cap * sizeof(SSFBNLimb_t));
-    SSFBNZeroize(&mont.mod);
-    _SSF_BN_SCRUB_HOOK(mont.mod.limbs, (size_t)mont.mod.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&mont.rr);
     _SSF_BN_SCRUB_HOOK(mont.rr.limbs, (size_t)mont.rr.cap * sizeof(SSFBNLimb_t));
+    SSFBNZeroize(&tmp);
+    _SSF_BN_SCRUB_HOOK(tmp.limbs, (size_t)tmp.cap * sizeof(SSFBNLimb_t));
     return ok;
 }
 

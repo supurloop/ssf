@@ -2856,16 +2856,19 @@ void SSFBNUnitTest(void)
         _scrubDirty = 0u;
         _SSFBNScrubTestHook = _ScrubCheck;
 
-        /* Accept path: 9 locals from the final IsProbablePrime (GenPrime draws into p, BN-11) */
+        /* Accept path: 6 values from the final IsProbablePrime (GenPrime draws into p, BN-11) */
         SSF_ASSERT(SSFBNGenPrime(&p, 256u, 5u, &prng) == true);
-        SSF_ASSERT(_scrubCalls >= 9u);
+        SSF_ASSERT(_scrubCalls >= 6u);
 
-        /* Composite 221 = 13 * 17: 9 MR locals + 4 per odd-modulus SSFBNMod (BN-09) */
+        /* Composite 221 = 13 * 17: 6 MR values (d, x, Mont(1), Mont(n - 1), R^2 and the base-2 */
+        /* temporary; the modulus is the candidate itself) + 4 per odd-modulus SSFBNMod (BN-09)  */
         calls = _scrubCalls;
         _SSFBNModCallCount = 0u;
         SSFBNSetUint32(&c, 221u, 8u);
         SSF_ASSERT(SSFBNIsProbablePrime(&c, 5u, &prng) == false);
-        SSF_ASSERT(_scrubCalls == ((calls + 9u) + (4u * _SSFBNModCallCount)));
+        SSF_ASSERT(_scrubCalls == ((calls + 6u) + (4u * _SSFBNModCallCount)));
+        /* The candidate is the Montgomery modulus storage and must come back untouched */
+        SSF_ASSERT((c.len == 8u) && (SSFBNCmpUint32(&c, 221u) == 0));
 
         _SSFBNScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
@@ -3584,6 +3587,79 @@ void SSFBNUnitTest(void)
         SSF_ASSERT(SSFBNIsProbablePrime(&p, 5u, &prng) == true);
 
         SSFPRNGDeInitContext(&prng);
+    }
+
+    /* ---- T34: every Miller-Rabin witness is in [2, n - 2], and both ends are reached ---- */
+    {
+        static const uint32_t smallPrimes[] = { 5u, 7u, 11u, 13u, 251u, 65537u, 0xFFFFFFFBu };
+        SSFBN_DEFINE(n, SSF_BN_MAX_LIMBS);
+        SSFPRNGContext_t prng;
+        uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+        uint16_t i;
+
+        memset(seed, 0x71, sizeof(seed));
+        SSFPRNGInitContext(&prng, seed, sizeof(seed));
+        for (i = 0; i < (uint16_t)(sizeof(smallPrimes) / sizeof(smallPrimes[0])); i++)
+        {
+            SSFBNSetUint32(&n, smallPrimes[i], 1u);
+            _SSFBNMRWitnessMin = 0xFFFFFFFFu;
+            _SSFBNMRWitnessMax = 0u;
+            SSF_ASSERT(SSFBNIsProbablePrime(&n, 200u, &prng) == true);
+            SSF_ASSERT(_SSFBNMRWitnessMin >= 2u);
+            SSF_ASSERT(_SSFBNMRWitnessMax <= (smallPrimes[i] - 2u));
+
+            /* For 5 and 7 the draw covers the whole range: 200 rounds reach both ends */
+            if (smallPrimes[i] <= 7u)
+            {
+                SSF_ASSERT(_SSFBNMRWitnessMin == 2u);
+                SSF_ASSERT(_SSFBNMRWitnessMax == (smallPrimes[i] - 2u));
+            }
+        }
+        SSFPRNGDeInitContext(&prng);
+    }
+
+    /* ---- T34: known primes from known seeds, and the generator left where it was left before ---- */
+    /* Pins every draw Miller-Rabin makes (witness range and count), not only its verdict.        */
+    {
+        static const uint16_t katBits[] = { 33u, 64u, 127u, 256u };
+        static const SSFBNLimb_t katPrime[4][8] =
+        {
+            { 0xE1175A77u, 0x00000001u, 0u, 0u, 0u, 0u, 0u, 0u },
+            { 0x694922B1u, 0xEB2BDE13u, 0u, 0u, 0u, 0u, 0u, 0u },
+            { 0xF7F5280Fu, 0x7498CD4Eu, 0xCF5E8885u, 0x7070DEDEu, 0u, 0u, 0u, 0u },
+            { 0x0E9E29B7u, 0xCE4AF5A9u, 0xD8EA7B5Bu, 0xE84DE4F1u, 0x10FDA6D6u, 0x2C2D1E9Au,
+              0xB16241CEu, 0xEC717C80u }
+        };
+        static const SSFBNLimb_t katNext[4] = { 0x09ADBBB6u, 0x75373457u, 0x72C3453Bu,
+                                                0x092E03E5u };
+        static const SSFBNLimb_t katNext2[4] = { 0x243FC39Fu, 0x8DAE8E04u, 0x35678C7Bu,
+                                                 0xB79DEA99u };
+        SSFBN_DEFINE(p, SSF_BN_MAX_LIMBS);
+        SSFBN_DEFINE(pCopy, SSF_BN_MAX_LIMBS);
+        SSFBN_DEFINE(r, SSF_BN_MAX_LIMBS);
+        SSFPRNGContext_t prng;
+        uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+        uint16_t i;
+        uint16_t k;
+
+        for (i = 0; i < 4u; i++)
+        {
+            for (k = 0; k < sizeof(seed); k++) seed[k] = (uint8_t)((0x5Au ^ k) + (3u * i));
+            SSFPRNGInitContext(&prng, seed, sizeof(seed));
+            SSF_ASSERT(SSFBNGenPrime(&p, katBits[i], 5u, &prng) == true);
+            SSF_ASSERT(p.len == (uint16_t)SSF_BN_BITS_TO_LIMBS(katBits[i]));
+            for (k = 0; k < p.len; k++) SSF_ASSERT(p.limbs[k] == katPrime[i][k]);
+            SSFBNRandom(&r, 1u, &prng);
+            SSF_ASSERT(r.limbs[0] == katNext[i]);
+
+            /* The test alone: same verdict, same draws, and the candidate is not written */
+            SSFBNCopy(&pCopy, &p);
+            SSF_ASSERT(SSFBNIsProbablePrime(&p, 5u, &prng) == true);
+            SSF_ASSERT((p.len == pCopy.len) && (SSFBNCmp(&p, &pCopy) == 0));
+            SSFBNRandom(&r, 1u, &prng);
+            SSF_ASSERT(r.limbs[0] == katNext2[i]);
+            SSFPRNGDeInitContext(&prng);
+        }
     }
 
     /* ---- SSFBNGenPrimeHalf: the same primes as SSFBNGenPrime, at up to half the modulus width ---- */

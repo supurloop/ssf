@@ -1210,11 +1210,38 @@ static uint32_t _SSFRSAMulMod65537(uint32_t a, uint32_t b)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns a mod 65537 in constant time: 2^32 == 1 mod 65537, so it is the sum of a's limbs.     */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFRSABNMod65537(const SSFBN_t *a)
+{
+    uint32_t s = 0u;
+    uint16_t i;
+
+    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(a->limbs != NULL);
+
+    for (i = 0u; i < a->len; i++) s = _SSFRSAMod65537(s + _SSFRSAMod65537(a->limbs[i]));
+    return s;
+}
+
+#if SSF_CONFIG_RSA_UNIT_TEST == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Test-only entry to keygen's e coprime check: true if x is not a multiple of 65537.            */
+/* --------------------------------------------------------------------------------------------- */
+bool _SSFRSAECoprime65537Test(const SSFBN_t *x)
+{
+    SSF_REQUIRE(x != NULL);
+
+    return (_SSFRSABNMod65537(x) != 0u);
+}
+#endif /* SSF_CONFIG_RSA_UNIT_TEST */
+
+/* --------------------------------------------------------------------------------------------- */
 /* Computes d = 65537^(-1) mod lambda in constant time; t is scratch the caller must wipe.       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFRSAInvE65537(SSFBN_t *d, const SSFBN_t *lambda, SSFBN_t *t, uint16_t nLimbs)
 {
-    uint32_t s = 0u;
+    uint32_t s;
     uint32_t inv = 1u;
     uint32_t k;
     uint32_t c = 0u;
@@ -1227,8 +1254,8 @@ static void _SSFRSAInvE65537(SSFBN_t *d, const SSFBN_t *lambda, SSFBN_t *t, uint
     SSF_REQUIRE(t->cap > nLimbs);
     SSF_REQUIRE(d->cap >= nLimbs);
 
-    /* lambda mod 65537: 2^32 == 1, so it is the sum of the limbs mod 65537 */
-    for (i = 0u; i < nLimbs; i++) s = _SSFRSAMod65537(s + _SSFRSAMod65537(lambda->limbs[i]));
+    /* lambda mod 65537; not zero, as the caller checked e coprime to p - 1 and q - 1 */
+    s = _SSFRSABNMod65537(lambda);
     SSF_REQUIRE(s != 0u);
 
     /* inv = s^(65537 - 2) = s^0xFFFF mod 65537 (Fermat; 65537 is prime): 16 fixed steps */
@@ -1279,10 +1306,11 @@ static bool _SSFRSAKeyGenDerive(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t
     SSFBN_DEFINE(qm1, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(g, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(lambda, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(eFull, SSF_RSA_E_LIMBS);
     SSFBN_DEFINE(pm1Div, SSF_RSA_MAX_HALF_LIMBS);
     SSFBN_DEFINE(prod, SSF_RSA_MAX_N_LIMBS + 1u); /* lambda; then d's scratch, one limb more */
     SSFBN_DEFINE(rem, SSF_RSA_MAX_HALF_LIMBS);
+    uint32_t eModP;
+    uint32_t eModQ;
     bool ok = false;
 
     SSF_REQUIRE(p != NULL);
@@ -1297,8 +1325,11 @@ static bool _SSFRSAKeyGenDerive(uint16_t nLimbs, const SSFBN_t *p, const SSFBN_t
     (void)SSFBNSubUint32(&qm1, q, 1u);
 
     /* Explicit FIPS check: e _|_ (p-1) and e _|_ (q-1) (caller retries with fresh primes). */
-    SSFBNSetUint32(&eFull, 65537u, SSF_RSA_E_LIMBS);
-    if (!SSFRSAFipsECoprimeOK(&eFull, &pm1, &qm1)) goto cleanup;
+    /* e = 65537 is prime, so each holds exactly when the value is not a multiple of it; both */
+    /* sums are taken before either is tested.                                                */
+    eModP = _SSFRSABNMod65537(&pm1);
+    eModQ = _SSFRSABNMod65537(&qm1);
+    if ((eModP == 0u) || (eModQ == 0u)) goto cleanup;
 
     /* g = gcd(pm1, qm1) */
     SSFBNGcd(&g, &pm1, &qm1);
@@ -1334,7 +1365,6 @@ cleanup:
     SSFBNZeroize(&qm1);
     SSFBNZeroize(&g);
     SSFBNZeroize(&lambda);
-    SSFBNZeroize(&eFull);
     SSFBNZeroize(&pm1Div);
     SSFBNZeroize(&prod);
     SSFBNZeroize(&rem);

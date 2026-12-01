@@ -7007,6 +7007,163 @@ void SSFBNUnitTest(void)
         SSF_ASSERT_TEST(SSFBNModExpMontPub(&e, &a, &e, &ctx));
     }
 
+    /* ---- T23 / T24: SSFBNModExpMontPub for e = 2^k + 1, r in ctx->rr, m in ctx->mod ---- */
+    {
+        SSFBN_DEFINE(m, SSF_BN_MAX_MOD_LIMBS);
+        SSFBN_DEFINE(a, SSF_BN_MAX_MOD_LIMBS);
+        SSFBN_DEFINE(aRed, SSF_BN_MAX_MOD_LIMBS);
+        SSFBN_DEFINE(aShort, SSF_BN_MAX_MOD_LIMBS);
+        SSFBN_DEFINE(e, 3u);
+        SSFBN_DEFINE(rPub, SSF_BN_MAX_MOD_LIMBS);
+        SSFBN_DEFINE(rRef, SSF_BN_MAX_MOD_LIMBS);
+        SSFBNMONT_DEFINE(ctx, SSF_BN_MAX_MOD_LIMBS);
+        SSFBNMONT_DEFINE(ctx2, SSF_BN_MAX_MOD_LIMBS);
+        static const uint16_t widths[] = { 1u, 2u, 3u, 7u, SSF_BN_HALF_MOD_LIMBS,
+                                           SSF_BN_MAX_MOD_LIMBS };
+        /* One-limb exponents: 2^k + 1 forms, their neighbours, even values, middle bits set */
+        static const uint32_t exps[] = { 1u, 2u, 3u, 4u, 5u, 6u, 7u, 9u, 15u, 16u, 17u, 33u, 255u,
+                                         257u, 65535u, 65536u, 65537u, 65539u, 0x80000001u,
+                                         0x80000000u, 0xC0000001u };
+        uint32_t x = 0x1B873593u;
+        uint32_t before;
+        uint32_t nn;
+        uint16_t w;
+        uint16_t n;
+        uint16_t k;
+        uint16_t ex;
+        uint8_t base;
+
+        for (w = 0u; w < (uint16_t)(sizeof(widths) / sizeof(widths[0])); w++)
+        {
+            n = widths[w];
+            SSFBNSetZero(&m, n);
+            for (k = 0u; k < n; k++)
+            {
+                x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                m.limbs[k] = x;
+            }
+            m.limbs[0] |= 1u;
+            m.limbs[n - 1u] |= 0x80000000u;
+            SSFBNMontInit(&ctx, &m);
+
+            /* A context whose modulus is decoded straight into ctx->mod is the same context */
+            SSFBNCopy(&ctx2.mod, &m);
+            SSFBNMontInit(&ctx2, &ctx2.mod);
+            SSF_ASSERT((ctx2.len == ctx.len) && (ctx2.mp == ctx.mp));
+            SSF_ASSERT(SSFBNCmp(&ctx2.mod, &ctx.mod) == 0);
+            SSF_ASSERT(SSFBNCmp(&ctx2.rr, &ctx.rr) == 0);
+
+            /* Bases: 0, 1, m - 1, random below m, and one at or above m (all-ones top limb) */
+            for (base = 0u; base < 5u; base++)
+            {
+                if (base == 0u) SSFBNSetZero(&a, n);
+                else if (base == 1u) SSFBNSetOne(&a, n);
+                else if (base == 2u) { SSFBNCopy(&a, &m); a.limbs[0] -= 1u; }
+                else
+                {
+                    for (k = 0u; k < n; k++)
+                    {
+                        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                        a.limbs[k] = x;
+                    }
+                    a.len = n;
+                    if (base == 3u) a.limbs[n - 1u] &= 0x7FFFFFFFu;
+                    else a.limbs[n - 1u] = 0xFFFFFFFFu;
+                }
+                SSFBNMod(&aRed, &a, &m);
+
+                /* At the two widest moduli only the exponents RSA uses, to bound the run time */
+                for (ex = 0u; ex < (uint16_t)(sizeof(exps) / sizeof(exps[0])); ex++)
+                {
+                    if ((n > 7u) && (exps[ex] != 3u) && (exps[ex] != 65537u) &&
+                        (exps[ex] != 65539u) && (exps[ex] != 65536u)) continue;
+                    SSFBNSetUint32(&e, exps[ex], 1u);
+                    SSFBNModExpMont(&rRef, &aRed, &e, &ctx);
+
+                    /* r apart from a */
+                    SSFBNSetZero(&rPub, 1u);
+                    SSFBNModExpMontPub(&rPub, &a, &e, &ctx);
+                    SSF_ASSERT((rPub.len == n) && (SSFBNCmp(&rPub, &rRef) == 0));
+
+                    /* r == a */
+                    SSFBNCopy(&rPub, &a);
+                    SSFBNModExpMontPub(&rPub, &rPub, &e, &ctx);
+                    SSF_ASSERT((rPub.len == n) && (SSFBNCmp(&rPub, &rRef) == 0));
+
+                    /* r == &ctx->rr: R^2 is read as an operand before the result replaces it */
+                    SSFBNCopy(&ctx2.mod, &m);
+                    SSFBNMontInit(&ctx2, &ctx2.mod);
+                    SSFBNModExpMontPub(&ctx2.rr, &a, &e, &ctx2);
+                    SSF_ASSERT((ctx2.rr.len == n) && (SSFBNCmp(&ctx2.rr, &rRef) == 0));
+                    SSF_ASSERT(SSFBNCmp(&ctx2.mod, &m) == 0);
+
+                    /* A base shorter than the modulus (one limb) is zero-extended */
+                    if (n > 1u)
+                    {
+                        SSFBNSetUint32(&aShort, a.limbs[0], 1u);
+                        SSFBNSetUint32(&aRed, a.limbs[0], n);
+                        SSFBNModExpMont(&rRef, &aRed, &e, &ctx);
+                        SSFBNModExpMontPub(&rPub, &aShort, &e, &ctx);
+                        SSF_ASSERT((rPub.len == n) && (SSFBNCmp(&rPub, &rRef) == 0));
+                        SSFBNMod(&aRed, &a, &m);
+                    }
+                }
+
+                /* Exponents of two and three limbs: 2^32 + 1, 2^64 + 1 and 2^64 + 2^32 + 1 */
+                if (n <= 7u)
+                {
+                    for (ex = 0u; ex < 3u; ex++)
+                    {
+                        SSFBNSetUint32(&e, 1u, (ex == 0u) ? 2u : 3u);
+                        e.limbs[(ex == 0u) ? 1u : 2u] = 1u;
+                        if (ex == 2u) e.limbs[1] = 1u;
+                        SSFBNModExpMont(&rRef, &aRed, &e, &ctx);
+                        SSFBNModExpMontPub(&rPub, &a, &e, &ctx);
+                        SSF_ASSERT((rPub.len == n) && (SSFBNCmp(&rPub, &rRef) == 0));
+                    }
+                }
+            }
+        }
+
+        /* e = 2^k + 1 with r apart from a costs two Montgomery multiplies and k squarings: no */
+        /* conversion out. Any other case keeps its conversion in and out.                     */
+        n = 7u;
+        nn = (uint32_t)n;
+        SSFBNSetZero(&m, n);
+        for (k = 0u; k < n; k++) m.limbs[k] = 0x9E3779B9u + k;
+        m.limbs[0] |= 1u;
+        m.limbs[n - 1u] |= 0x80000000u;
+        SSFBNMontInit(&ctx, &m);
+        SSFBNSetUint32(&a, 0x12345u, n);
+        for (ex = 0u; ex < 4u; ex++)
+        {
+            static const uint32_t fermat[] = { 3u, 5u, 17u, 65537u };
+
+            SSFBNSetUint32(&e, fermat[ex], 1u);
+            before = _SSFBNMontMulIters;
+            SSFBNModExpMontPub(&rPub, &a, &e, &ctx);
+            SSF_ASSERT((_SSFBNMontMulIters - before) == (2u * (nn * ((2u * nn) - 1u))));
+
+            /* r == a: conversion in, one multiply, conversion out */
+            SSFBNCopy(&rRef, &a);
+            before = _SSFBNMontMulIters;
+            SSFBNModExpMontPub(&rRef, &rRef, &e, &ctx);
+            SSF_ASSERT((_SSFBNMontMulIters - before) ==
+                       ((2u * (nn * ((2u * nn) - 1u))) + (nn * (nn - 1u))));
+            SSF_ASSERT(SSFBNCmp(&rRef, &rPub) == 0);
+        }
+        /* e = 7 (a middle bit): conversion in, two multiplies, conversion out */
+        SSFBNSetUint32(&e, 7u, 1u);
+        before = _SSFBNMontMulIters;
+        SSFBNModExpMontPub(&rPub, &a, &e, &ctx);
+        SSF_ASSERT((_SSFBNMontMulIters - before) ==
+                   ((3u * (nn * ((2u * nn) - 1u))) + (nn * (nn - 1u))));
+
+        /* r must not be the context's modulus */
+        SSFBNSetUint32(&e, 3u, 1u);
+        SSF_ASSERT_TEST(SSFBNModExpMontPub(&ctx.mod, &a, &e, &ctx));
+    }
+
     /* ---- AUDIT BN-7: MontInit's R^2 is exact for 1024+ limb moduli (MAX_BITS >= 32768) ---- */
 #if SSF_BN_MAX_LIMBS >= 1024u
     {

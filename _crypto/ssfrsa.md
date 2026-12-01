@@ -68,15 +68,19 @@ comparable security.
   buffers and number temporaries are sized to the largest enabled key; private-key time grows
   roughly with the cube of the key size, verify time (e = 65537) with its square. The largest
   enabled size sets the stack for every key size, so enable only the sizes your peers use.
-  Measured stack on the signature-verify path (`SSFRSAVerifyPSS` → `SSFBNModExpPub` →
-  `SSFBNModExpMontPub` → `SSFBNMontSquare`; deepest call-graph path, Cortex-M4, `-Os`;
-  `SSFRSAVerifyPKCS1` is about 0.3 KB less):
+  Measured stack on the signature-verify path (`SSFRSAVerifyPSS` → `_SSFRSAPSSRecoverEM` →
+  `SSFBNModExpMontPub` → `SSFBNMontSquare`; Cortex-M4, `-Os`; `SSFRSAVerifyPKCS1` is about
+  0.3 KB less). The verify functions decode the modulus straight into the Montgomery context
+  they own, and a public exponent of the form `2^k + 1` (3, 17, 65537: every key in normal
+  use) needs no working residue. Any other exponent takes the general method, 0.55 KB
+  deeper at the 4096 cap; that is the deepest call-graph path, the figure a static stack
+  analyser reports:
 
-  | Largest enabled size | Verify path stack |
-  |---|---|
-  | 4096 (default) | ~4.7 KB |
-  | 3072 | ~3.7 KB |
-  | 2048 | ~2.6 KB |
+  | Largest enabled size | `e = 2^k + 1` | Any `e` (call graph) |
+  |---|---|---|
+  | 4096 (default) | ~3.7 KB | ~4.2 KB |
+  | 3072 | ~2.9 KB | ~3.4 KB |
+  | 2048 | ~2.2 KB | ~2.5 KB |
 
   Most public CA chains are RSA-2048 or RSA-4096, so a TLS client that must reach
   arbitrary servers keeps 4096 on; a device that talks only to its own infrastructure can

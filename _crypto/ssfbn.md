@@ -890,7 +890,9 @@ void SSFBNMontInit(SSFBNMont_t *ctx, const SSFBN_t *m);
 Initialise `ctx` for modulus `m`. Precomputes `rr = R² mod m` and `mp = -m⁻¹ mod 2³²`. `m`
 must be odd (every cryptographic modulus used with this module is). `ctx->len` and the
 embedded `mod`/`rr` lengths are set from `m->len`, which must not exceed
-[`SSF_BN_MAX_MOD_LIMBS`](#ssf-bn-max-mod-limbs). `R²` is built from `2^(L-1)`, where `L` is
+[`SSF_BN_MAX_MOD_LIMBS`](#ssf-bn-max-mod-limbs). `m` may be `&ctx->mod` itself: a caller
+that has already put the modulus in the context's own buffer (as RSA verify does when it
+decodes a key) passes it and nothing is copied. `R²` is built from `2^(L-1)`, where `L` is
 the bit length of `m` and `w = 32 × len`, in one of two ways.
 
 - **Top bit of the top limb set and `len >= 2`** (every RSA modulus and prime of a supported
@@ -1057,7 +1059,18 @@ squares; the multiply step runs only when the current bit of `e` is `1`. The top
 is always `1`, so the running value starts at `a` (in Montgomery form) and an `L`-bit
 exponent costs `L − 1` squares; the running value is kept in `r` and the one working
 residue is modulus-width. `r` may be the same object as `a`; it must not be `e`
-(`SSF_REQUIRE`), which is read throughout.
+(`SSF_REQUIRE`), which is read throughout. For `SSFBNModExpMontPub`, `r` may also be
+`&ctx->rr`: `R²` is read before the result is written, the result then replaces it, and the
+context must be initialised again before another use. `r` must not be the context's modulus
+(`SSF_REQUIRE`).
+
+**`e = 2^k + 1`** (3, 5, 17, 257, 65537: only the top bit and bit 0 set), with `r` apart from
+`a` and `a` at the modulus length, takes a shorter route: `a` is multiplied into Montgomery
+form in `r`, squared `k` times, and the one multiply the exponent needs is by `a` itself
+rather than by its Montgomery form, which leaves the result already converted out. That is
+two Montgomery multiplies and `k` squarings, with no conversion out and no working residue
+on the stack. Every other case (any other `e`, `r == a`, a shorter `a`) uses the general
+method, in a function of its own that holds the working residue.
 Typical 2–3×
 faster than `SSFBNModExp` for low-Hamming-weight exponents (e.g., RSA's `e = 65537 =
 0x10001` has only two set bits out of 17). As with `SSFBNModExp`, `m->len` (or

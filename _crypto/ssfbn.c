@@ -3426,7 +3426,14 @@ void SSFBNMontInit(SSFBNMont_t *ctx, const SSFBN_t *m)
     SSF_REQUIRE(m->len <= SSF_BN_MAX_MOD_LIMBS);
     SSF_REQUIRE((m->limbs[0] & 1u) != 0u);
 
-    SSFBNCopy(&ctx->mod, m);
+    /* Is m the context's own modulus buffer, already filled in by the caller? */
+    if (m->limbs != ctx->mod.limbs)
+    {
+        /* No, copy it in */
+        SSFBNCopy(&ctx->mod, m);
+    }
+    /* Yes, it is in place */
+    ctx->mod.len = m->len;
     ctx->len = m->len;
 
     /* mp = -m^(-1) mod 2^32 via Newton iteration; 5 iters reach 32-bit accuracy. */
@@ -4022,13 +4029,49 @@ void SSFBNModExpPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBN_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Variable-time ModExp with precomputed Montgomery context; left-to-right binary method.        */
+/* Variable-time ModExp, any exponent of eBits >= 1 bits: left-to-right binary method.           */
+/* --------------------------------------------------------------------------------------------- */
+/* Not inlined so its base buffer stays off SSFBNModExpMontPub's frame (the RSA verify path) */
+SSF_NOINLINE
+static void _SSFBNModExpMontPubAny(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e,
+                                   const SSFBNMont_t *ctx, uint32_t eBits)
+{
+    SSFBN_DEFINE(aM, SSF_BN_MAX_MOD_LIMBS); /* a residue: at ctx->len, never above it */
+    uint32_t i;
+
+    /* No argument checks by design: SSFBNModExpMontPub checks before calling. */
+
+    /* Convert a to Montgomery form once; a and ctx->rr are not read again, so r may be */
+    /* either from here on.                                                              */
+    SSFBNMontConvertIn(&aM, a, ctx);
+
+    /* The top bit of e is set, so start from aM and process the remaining bits */
+    SSFBNCopy(r, &aM);
+
+    /* Left-to-right square-and-multiply over bits eBits - 2 down to 0; leaks e's weight */
+    for (i = eBits - 1u; i-- > 0u;)
+    {
+        SSFBNMontSquare(r, r, ctx);
+        /* Is bit i of e set? */
+        if (SSFBNGetBit(e, i) != 0u)
+        {
+            /* Yes, multiply the running result by the base. */
+            SSFBNMontMul(r, r, &aM, ctx);
+        }
+    }
+
+    SSFBNMontConvertOut(r, r, ctx);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Variable-time ModExp with precomputed Montgomery context. r may be a or &ctx->rr (which then  */
+/* no longer holds R^2); r must not be e or the context's modulus.                               */
 /* --------------------------------------------------------------------------------------------- */
 void SSFBNModExpMontPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SSFBNMont_t *ctx)
 {
-    SSFBN_DEFINE(aM, SSF_BN_MAX_MOD_LIMBS); /* a residue: at ctx->len, never above it */
     uint32_t eBits;
     uint32_t i;
+    bool lastOnly;
 
     _SSF_BN_COUNT(_SSFBNFullWidthCalls);
 
@@ -4041,6 +4084,8 @@ void SSFBNModExpMontPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SS
     SSF_REQUIRE(r != e);
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->mod.limbs != NULL);
+    SSF_REQUIRE(ctx->rr.limbs != NULL);
+    SSF_REQUIRE(r->limbs != ctx->mod.limbs);
     SSF_REQUIRE(ctx->len >= 1u);
     SSF_REQUIRE(ctx->len <= r->cap);
     SSF_REQUIRE(ctx->len <= SSF_BN_MAX_MOD_LIMBS);
@@ -4062,25 +4107,36 @@ void SSFBNModExpMontPub(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *e, const SS
         return;
     }
 
-    /* Convert a to Montgomery form once; a is not read again, so r may be a from here on. */
-    SSFBNMontConvertIn(&aM, a, ctx);
+    SSF_REQUIRE(a->len <= ctx->len);
 
-    /* The top bit of e is set, so start from aM and process the remaining bits */
-    SSFBNCopy(r, &aM);
-
-    /* Left-to-right square-and-multiply over bits eBits - 2 down to 0; leaks e's weight */
-    for (i = eBits - 1u; i-- > 0u;)
+    /* Is e = 2^k + 1 (3, 17, 65537: the top bit and bit 0 its only set bits), with r apart */
+    /* from a and a at the modulus length? (e, the lengths and the aliasing are public)     */
+    lastOnly = (eBits >= 2u) && (SSFBNGetBit(e, 0u) != 0u) && (r != a) &&
+               (r->limbs != a->limbs) && (a->len == ctx->len);
+    for (i = 1u; lastOnly && ((i + 1u) < eBits); i++)
     {
-        SSFBNMontSquare(r, r, ctx);
-        /* Is bit i of e set? */
-        if (SSFBNGetBit(e, i) != 0u)
+        if (SSFBNGetBit(e, i) != 0u) lastOnly = false;
+    }
+    if (lastOnly)
+    {
+        /* Yes, the only multiply is the last one, and a stays intact for it. r = a * R: */
+        /* R^2 is read as an operand before r is written, so r may be &ctx->rr.           */
+        SSFBNMontMul(r, a, &ctx->rr, ctx);
+
+        /* k squarings: r = a^(2^k) * R */
+        for (i = eBits - 1u; i-- > 0u;)
         {
-            /* Yes, multiply the running result by the base. */
-            SSFBNMontMul(r, r, &aM, ctx);
+            SSFBNMontSquare(r, r, ctx);
         }
+
+        /* Multiply by a itself, not a * R: (a^(2^k) * R) * a * R^-1 = a^e, already out of */
+        /* Montgomery form. Exact, as r < m.                                               */
+        SSFBNMontMul(r, r, a, ctx);
+        return;
     }
 
-    SSFBNMontConvertOut(r, r, ctx);
+    /* No, the general method */
+    _SSFBNModExpMontPubAny(r, a, e, ctx, eBits);
 }
 
 /* --------------------------------------------------------------------------------------------- */

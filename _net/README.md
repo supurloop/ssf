@@ -99,7 +99,7 @@ ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
   application's latency budget for that call.
 - RSA keys are 2048 to 4096 bits ([ssfrsa.md](../_crypto/ssfrsa.md)): a server or CA key larger
   than 4096 bits fails the handshake. The largest size enabled in `ssfrsa_opt.h` sets the RSA
-  verify stack (about 4.7 KB at 4096, 2.6 KB at 2048 on Cortex-M4 -Os), whatever key size the
+  verify stack (about 4.2 KB at 4096, 2.5 KB at 2048 on Cortex-M4 -Os), whatever key size the
   server uses.
 - Stack: `pollOpen()` needs about 11.6 KB below its caller's frame (Cortex-M4, gcc -Os, static call
   graph, `SSF_X509_CONFIG_MAX_CHAIN_DEPTH` 6). The peak is the client's own RSA-PSS signature

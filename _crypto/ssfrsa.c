@@ -654,17 +654,20 @@ static bool _SSFRSAPrivKeyDecode(const uint8_t *der, size_t derLen, SSFBN_t *n, 
 
 #if (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1)
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: RSA public-key operation result = m^e mod n (variable-time; all operands public).   */
+/* Internal: RSA public-key operation on a context whose mod already holds n: ctx->rr =        */
+/* m^e mod n (variable-time; all operands public). False if m >= n. m is left intact.           */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFRSAPublicOp(const SSFBN_t *m, const SSFBN_t *e, const SSFBN_t *n, SSFBN_t *result)
+static bool _SSFRSAPublicOp(SSFBNMont_t *ctx, const SSFBN_t *m, const SSFBN_t *e)
 {
+    SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(m != NULL);
     SSF_REQUIRE(e != NULL);
-    SSF_REQUIRE(n != NULL);
-    SSF_REQUIRE(result != NULL);
 
-    if (SSFBNCmp(m, n) >= 0) return false;
-    SSFBNModExpPub(result, m, e, n);
+    if (SSFBNCmp(m, &ctx->mod) >= 0) return false;
+
+    /* n is in place in the context, so nothing is copied; the result replaces R^2 mod n */
+    SSFBNMontInit(ctx, &ctx->mod);
+    SSFBNModExpMontPub(&ctx->rr, m, e, ctx);
     return true;
 }
 #endif /* (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) || (SSF_RSA_CONFIG_ENABLE_PSS == 1) */
@@ -1562,9 +1565,9 @@ cleanup:
 bool SSFRSAVerifyPKCS1(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t hash,
                        const uint8_t *hashVal, size_t hashLen, const uint8_t *sig, size_t sigLen)
 {
-    SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS); /* the modulus; the expected EM */
+    SSFBNMONT_DEFINE(ctx, SSF_RSA_MAX_N_LIMBS); /* mod: the modulus; rr: the recovered EM */
     SSFBN_DEFINE(e, SSF_RSA_E_LIMBS);
-    SSFBN_DEFINE(s, SSF_RSA_MAX_N_LIMBS); /* the signature; the recovered EM */
+    SSFBN_DEFINE(s, SSF_RSA_MAX_N_LIMBS);       /* the signature; the expected EM */
     uint16_t keyLimbs;
     size_t keyBytes;
     size_t hLen;
@@ -1579,21 +1582,22 @@ bool SSFRSAVerifyPKCS1(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash
     hLen = _SSFRSAGetHashSize(hash);
     SSF_REQUIRE(hashLen == hLen);
 
-    if (!_SSFRSAPubKeyDecode(pubKeyDer, pubKeyDerLen, &n, &e, &keyLimbs)) return false;
+    /* The modulus is decoded straight into the Montgomery context */
+    if (!_SSFRSAPubKeyDecode(pubKeyDer, pubKeyDerLen, &ctx.mod, &e, &keyLimbs)) return false;
 
-    keyBytes = (SSFBNBitLen(&n) + 7u) / 8u;
+    keyBytes = (SSFBNBitLen(&ctx.mod) + 7u) / 8u;
     if (sigLen != keyBytes) return false;
 
-    /* Import signature and perform public-key operation, in place */
+    /* Import signature and perform public-key operation; the recovered EM is in ctx.rr */
     SSFBNFromBytes(&s, sig, sigLen, keyLimbs);
-    if (!_SSFRSAPublicOp(&s, &e, &n, &s)) return false;
+    if (!_SSFRSAPublicOp(&ctx, &s, &e)) return false;
 
-    /* Build expected EM and import it over n, which is no longer needed */
+    /* Build expected EM and import it over s, which is no longer needed */
     if (!_SSFRSAEmsaPkcs1Encode(hash, hashVal, hLen, em, keyBytes)) return false;
-    if (!SSFBNFromBytes(&n, em, keyBytes, keyLimbs)) return false;
+    if (!SSFBNFromBytes(&s, em, keyBytes, keyLimbs)) return false;
 
     /* The whole recovered EM must equal the expected EM. */
-    return (SSFBNCmp(&s, &n) == 0);
+    return (SSFBNCmp(&ctx.rr, &s) == 0);
 }
 #endif /* SSF_RSA_CONFIG_ENABLE_PKCS1_V15 */
 
@@ -1753,15 +1757,51 @@ cleanup:
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Internal: decodes the public key and writes sig^e mod n to em as *keyBytes big-endian bytes; */
+/* false if the key or sig is malformed or an emLenMin-byte EM cannot fit the modulus.           */
+/* --------------------------------------------------------------------------------------------- */
+/* Not inlined so the bignums are off SSFRSAVerifyPSS's frame while it hashes (MGF1, H') */
+SSF_NOINLINE
+static bool _SSFRSAPSSRecoverEM(const uint8_t *pubKeyDer, size_t pubKeyDerLen, const uint8_t *sig,
+                                size_t sigLen, size_t emLenMin, uint8_t *em, size_t *keyBytes,
+                                size_t *emBits)
+{
+    SSFBNMONT_DEFINE(ctx, SSF_RSA_MAX_N_LIMBS); /* mod: the modulus; rr: the recovered EM */
+    SSFBN_DEFINE(e, SSF_RSA_E_LIMBS);
+    SSFBN_DEFINE(s, SSF_RSA_MAX_N_LIMBS);       /* the signature */
+    uint16_t keyLimbs;
+
+    SSF_REQUIRE(pubKeyDer != NULL);
+    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(em != NULL);
+    SSF_REQUIRE(keyBytes != NULL);
+    SSF_REQUIRE(emBits != NULL);
+
+    /* Early failures below depend only on public values (pubKey contents, sigLen). */
+    /* The modulus is decoded straight into the Montgomery context */
+    if (!_SSFRSAPubKeyDecode(pubKeyDer, pubKeyDerLen, &ctx.mod, &e, &keyLimbs)) return false;
+
+    *emBits = (size_t)SSFBNBitLen(&ctx.mod) - 1u;
+    *keyBytes = ((size_t)SSFBNBitLen(&ctx.mod) + 7u) / 8u;
+
+    if (sigLen != *keyBytes) return false;
+    if (((*emBits + 7u) / 8u) < emLenMin) return false;
+
+    /* Import signature and perform public-key operation; the recovered EM is in ctx.rr */
+    SSFBNFromBytes(&s, sig, sigLen, keyLimbs);
+    if (!_SSFRSAPublicOp(&ctx, &s, &e)) return false;
+
+    /* Export EM: it is below n, so it fits keyBytes */
+    return SSFBNToBytes(&ctx.rr, em, *keyBytes);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* If RSASSA-PSS signature verifies returns true, else false.                                    */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t hash,
                      const uint8_t *hashVal, size_t hashLen, size_t saltLen,
                      const uint8_t *sig, size_t sigLen)
 {
-    SSFBN_DEFINE(n, SSF_RSA_MAX_N_LIMBS);
-    SSFBN_DEFINE(e, SSF_RSA_E_LIMBS);
-    uint16_t keyLimbs;
     size_t keyBytes;
     size_t emBits;
     size_t emLen;
@@ -1774,7 +1814,6 @@ bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t
     uint8_t HPrime[64];
     uint8_t mPrime[8 + 64 + 64];
     size_t i;
-    SSFBN_DEFINE(s, SSF_RSA_MAX_N_LIMBS); /* the signature; the recovered EM */
     uint8_t topMask;
     uint8_t diff;
 
@@ -1789,27 +1828,17 @@ bool SSFRSAVerifyPSS(const uint8_t *pubKeyDer, size_t pubKeyDerLen, SSFRSAHash_t
     SSF_REQUIRE(saltLen <= hLen);
     sLen = saltLen;
 
-    /* Early failures below depend only on public values (pubKey contents, sigLen). */
-    if (!_SSFRSAPubKeyDecode(pubKeyDer, pubKeyDerLen, &n, &e, &keyLimbs)) return false;
-
-    emBits = SSFBNBitLen(&n) - 1u;
+    /* Public-key operation: EM = sig^e mod n as keyBytes bytes in emFull. Its failures depend */
+    /* only on public values (pubKey contents, sigLen, the lengths).                           */
+    if (!_SSFRSAPSSRecoverEM(pubKeyDer, pubKeyDerLen, sig, sigLen, (hLen + sLen) + 2u, emFull,
+                             &keyBytes, &emBits)) return false;
     emLen = (emBits + 7u) / 8u;
-    keyBytes = (SSFBNBitLen(&n) + 7u) / 8u;
-
-    if (sigLen != keyBytes) return false;
-    if (emLen < ((hLen + sLen) + 2u)) return false;
-
     dbLen = (emLen - hLen) - 1u;
-
-    /* Import signature and perform public-key operation, in place */
-    SSFBNFromBytes(&s, sig, sigLen, keyLimbs);
-    if (!_SSFRSAPublicOp(&s, &e, &n, &s)) return false;
 
     /* CT structural checks: fold every divergence into `diff`; run all stages unconditionally. */
     diff = 0u;
 
-    /* Export EM; bytes ahead of the emLen window must be zero (RFC 8017) */
-    if (!SSFBNToBytes(&s, emFull, keyBytes)) return false;
+    /* Bytes ahead of the emLen window must be zero (RFC 8017) */
     for (i = 0; i < (keyBytes - emLen); i++) diff |= emFull[i];
     em = &emFull[keyBytes - emLen];
     topMask = (uint8_t)(0xFFu >> ((8u * emLen) - emBits));

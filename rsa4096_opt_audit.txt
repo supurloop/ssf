@@ -9,7 +9,8 @@ Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde)
              (8bb40bf). T16, T18 DONE (a3920e4). T20 DONE (results at the end
              of file). T19 DONE (results at the end of file). All other items OPEN.
              Second pass (code at a6dfdee) added T21-T30: see SECOND PASS, which also re-rates
-             T8, T9, T11(d) and T12. T21 DONE (results at the end of file); T22-T30 OPEN.
+             T8, T9, T11(d) and T12. T21, T23, T24 DONE (results at the end of file); the rest
+             of T22-T30 OPEN.
              Item numbers are fixed; mark items done in place.
 Preference : pure C. No item below needs new assembly.
 
@@ -38,8 +39,8 @@ SUMMARY
   T20  RAM    Keygen: Miller-Rabin at prime width (half-size table and residues)     estimate
   T21  RAM    Sign: no m, s, dp, dq, qInv bignums          stack -1,824 B (-15%)      DONE
   T22  RAM    ModInvCT: x, t in the dead safegcd arrays    inverse chain -1,016 B     measured
-  T23  speed  ModExpMontPub, e = 2^k + 1: no convert out   -0.08%      -2.9%         measured
-  T24  RAM    Verify owns the Montgomery context (+ T23)   none        stack -1,048 B measured
+  T23  speed  ModExpMontPub, e = 2^k + 1: no convert out   -0.08%      -2.9%         DONE
+  T24  RAM    Verify owns the Montgomery context (+ T23)   none        stack -1,032 B DONE
   T25  RAM    Verify: EM bytes in bignum storage           none        stack -512 B  measured
   T26  speed  Window select out of line, 2 entries a pass  -1.5%       none          measured
   T27  speed  Wipe, diagonal, finish, memset, byte import  -1.6%       -1.6%         measured
@@ -1296,7 +1297,7 @@ T22. SSFBNModInvCT: the candidate and the check product in the dead safegcd arra
       and a compile-time check that 138 words hold a modulus). Scrub model again (T5).
       Keygen's q^-1 chain gets the same 1,016 B, so its model moves too.
 
-T23. SSFBNModExpMontPub for e = 2^k + 1: last multiply by the plain base   OPEN, measured
+T23. SSFBNModExpMontPub for e = 2^k + 1: last multiply by the plain base   DONE (below)
     For e = 3, 17, 65537 the only multiply is the last one. Multiplying the Montgomery-form
     running value by a itself, not by a * R, gives a^e already out of Montgomery form:
     no SSFBNMontConvertOut (one reduction, n^2 limb products of about 32 n^2), no copy.
@@ -1309,7 +1310,7 @@ T23. SSFBNModExpMontPub for e = 2^k + 1: last multiply by the plain base   OPEN,
       middle bit, an even e, r == a, r == m). Exact because the running value is below m.
       Variable-time as before: the function is for public exponents only.
 
-T24. Verify entry points own the Montgomery context                        OPEN, measured
+T24. Verify entry points own the Montgomery context                        DONE (below)
     Today n is decoded into a bignum, SSFBNModExpPub copies it into its own context (1,064 B
     frame) and SSFBNModExpMontPub holds aM (552 B). Instead: decode n into ctx.mod of a
     context on the verify frame, SSFBNMontInit(&ctx, &ctx.mod), and call SSFBNModExpMontPub
@@ -1590,3 +1591,96 @@ Decisions (user, 2026-11-30)
       called valid). A behaviour change. The sign functions are unchanged and still sign such
       a key correctly.
   Not run: ctcheck, clang, the full ./ssf, ./ssf-asan and qemu-arm suites.
+
+T23 + T24 RESULTS (2026-11-30, on 576d341)
+------------------------------------------
+What was built
+  ssfbn.c
+    - SSFBNModExpMontPub: for e = 2^k + 1 (only the top bit and bit 0 set), r apart from a,
+      and a at the modulus length: r = MontMul(a, R^2), k squarings in r, then MontMul(r, a)
+      with the plain a, which leaves a^e already out of Montgomery form. No conversion out,
+      no local. Every other case calls _SSFBNModExpMontPubAny (static, noinline), the old
+      method with its working residue.
+    - New allowances, documented in ssfbn.md and tested: r may be &ctx->rr (R^2 is read
+      before the result is written and is then gone); SSFBNMontInit's m may be &ctx->mod
+      (nothing is copied). New requirement: r must not be the context's modulus.
+  ssfrsa.c
+    - SSFRSAVerifyPKCS1 owns a Montgomery context, decodes n into ctx.mod and takes the
+      recovered EM in ctx.rr; the expected EM is imported over s and the two compared at
+      full width, as before.
+    - SSFRSAVerifyPSS: the public operation is in _SSFRSAPSSRecoverEM (static, noinline),
+      which owns the context, e and s and exports EM to the caller's byte buffer. Not in the
+      T24 text; needed because of the regression below.
+  Found while measuring, fixed before it left the tree: with the context on
+  SSFRSAVerifyPSS's own frame the MGF1 hash chain (SHA-512 block, 800 B) hung under a larger
+  frame and became the deepest path at the 2048 cap: 2,632 -> 2,776 B, worse than before.
+  With the helper it is 2,448 B. This is the T29 interaction, met early.
+
+Tests, red first where there was something to fail
+  - Red, then green (ssfbn_ut.c): the cost of e = 3, 5, 17, 65537 with r apart from a is
+    two Montgomery multiplies' worth of row steps, no conversion out (red: one conversion
+    more); r == &ctx->mod is a contract violation (red: no assert). Stack ceilings: verify
+    call-graph peak <= 4,000 / PSS <= 4,250, SSFBNModExpMontPub frame <= 100, painted with
+    e = 65537 <= 3,400 / 3,700 (red at 4,408 / 4,680 / 552 / 4,400 / 4,672); and, for the
+    regression, the 2048 and 3072 cap peaks no higher than before (red: PSS 2,776 at 2048).
+  - Added, passing before and after: SSFBNModExpMontPub against SSFBNModExpMont at 6 widths
+    for 21 one-limb exponents (2^k + 1 forms, neighbours, even values, middle bits), three
+    multi-limb ones, bases 0, 1, m - 1, random below m and one at or above m, each with r
+    apart, r == a, r == &ctx->rr and a one-limb base; SSFBNMontInit with m == &ctx->mod
+    gives the same context. Existing oracles: BN-02, the Wycheproof RSA vectors (keys with
+    e = 3 and 65537), T6's raw-signed wrong encodings, T7's 256-bit e (the general method
+    with r == &ctx->rr), the OpenSSL cross-checks.
+  - Mutations, each caught: the short route taken with r == a; middle bits of e ignored;
+    bit 0 of e ignored; e = 1 taken as 2^k + 1; one squaring short; the modulus requirement
+    removed; verify's s < n check removed; v1.5 comparing a value with itself.
+  - Unit tests: host ssfbn, ssfrsa, ssfx509, ssftlsc, ssfcms; ssfrsa, ssfx509, ssfcms and
+    ssfbn under ASan + UBSan (clean). No new diagnostics in the 7 RSA configurations;
+    build-arm.sh 0 warnings.
+  Not run: ctcheck (the functions changed are public-exponent only), clang, the full ./ssf,
+  ./ssf-asan and qemu-arm suites.
+
+Measured, Cortex-M4 GCC -Os, against 576d341; every bench output identical (signatures,
+verify results incl. flipped signatures refused, key validation, keygen, ECDSA; M4 and M0+)
+  Verify peak stack            Before          e = 2^k + 1 (painted)    any e (call graph)
+  4096 cap, v1.5 / PSS    4,408 / 4,680        3,368 / 3,688            3,920 / 4,240
+  3072 cap                3,384 / 3,656        2,600 / 2,920            3,024 / 3,344
+  2048 cap                2,360 / 2,632        1,832 / 2,152            2,128 / 2,448
+  Frames (4096 cap): SSFRSAVerifyPKCS1 1,648 -> 2,176; SSFRSAVerifyPSS 1,920 -> 848 over
+    _SSFRSAPSSRecoverEM 1,648; SSFBNModExpPub (1,064) gone from the verify chain;
+    SSFBNModExpMontPub 552 -> 56, with _SSFBNModExpMontPubAny 544 under it for other e.
+  Instructions                 Cortex-M4                        Cortex-M0+
+  RSA-2048 verify              829,620 ->   805,718  -2.9%      5.10 M ->  4.95 M  -3.0%
+  RSA-3072 verify            1,725,510 -> 1,675,516  -2.9%
+  RSA-4096 verify            2,943,478 -> 2,857,920  -2.9%     19.68 M -> 19.09 M  -3.0%
+  RSA-4096 verify (PSS)      3,018,654 -> 2,933,119  -2.8%
+  RSA-4096 sign                                      -0.08%    (2048: -0.13%)
+  Code: ssfbn.o +224 B (M4), +216 B (M0+); ssfrsa.o +118 B (M4), +70 B (M0+). More than the
+    prototype's +215 B in all: the PSS helper and the fuller argument checks.
+  Sign: peak and scrub model unchanged (exact at the three caps, K = 1, 4, 5, 8).
+  Above ssfrsa: X.509 chain verification, CMS and TLS client peaks are unchanged, since the
+  ECDSA check is their deepest path. Through an RSA check the X.509 chain is 6,800 ->
+  6,368 B.
+
+T23 + T24 AUDIT (2026-11-30)
+  Two reads again: mine against each callee's contract, and an independent one that built
+  old and new trees. It found no defect. Its experiments: 792,150 exponentiations against
+  OpenSSL over moduli of 1 to 128 limbs (top bit set and clear, m = 1), bases at and above
+  m, 23 exponent shapes each with leading zero limbs, and eight aliasing arrangements, under
+  ASan + UBSan; 20,868 verify cases on 25 keys (1024 to 4096 bits, e from 3 to 256 bits,
+  valid, tampered and malformed), one process each, old against new: identical results, no
+  abort; the same corpus on a production-configuration build under MemorySanitizer: no
+  report; signatures identical old against new and accepted by OpenSSL.
+  Fixed from it: a length check I had put ahead of the zero-exponent return made
+  SSFBNModExpMontPub(e = 0) with an over-long base assert where it used to return 1. Moved
+  back; behaviour there is as before.
+  Sound: the 2^k + 1 classification for every e (0, 1, 2, even, multi-limb, zero-padded);
+  exactness of each Montgomery multiply, bases at or above m included; R^2 never read after
+  r == &ctx->rr is written; the skipped copy in SSFBNMontInit fires for no other caller;
+  the v1.5 compare is full width on every path and every early return is false; PSS lengths
+  and early-return order as before; no contract check newly reachable from key or signature
+  bytes; the short route's choice depends on e, lengths and pointer identity only, and the
+  blinding base in sign no longer leaves an unwiped Montgomery-form copy on the stack.
+  Noted, not changed (both older than this change): r != e is checked by struct pointer, so
+  a second struct over e's limbs is not caught; the verify functions do not apply the
+  public-key rules themselves (a key with e = 1 verifies sig = EM), which is
+  SSFRSAPubKeyIsValid's and the X.509 / CMS layers' job, as ssfrsa.md says.

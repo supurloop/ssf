@@ -514,6 +514,17 @@ void SSFSMPutEventData(SSFSMId_t smid, SSFSMEventId_t eid, const SSFSMData_t *da
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the id of the state machine whose handler is running.                                 */
+/* --------------------------------------------------------------------------------------------- */
+SSFSMId_t SSFSMGetActive(void)
+{
+    SSF_ASSERT(_ssfsmIsInited);
+    SSF_ASSERT((_ssfsmActive > SSF_SM_MIN) && (_ssfsmActive < SSF_SM_MAX));
+
+    return _ssfsmActive;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Record request for state transition.                                                          */
 /* --------------------------------------------------------------------------------------------- */
 void SSFSMTran(SSFSMHandler_t next)

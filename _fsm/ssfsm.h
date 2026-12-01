@@ -84,6 +84,7 @@ void SSFSMStartTimerData(SSFSMEventId_t eid, SSFSMTimeout_t interval, const SSFS
                          SSFSMDataLen_t dataLen);
 #define SSFSMStartTimer(eid, to) SSFSMStartTimerData(eid, to, NULL, 0)
 void SSFSMStopTimer(SSFSMEventId_t eid);
+SSFSMId_t SSFSMGetActive(void);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

@@ -622,6 +622,165 @@ static void UT1CapacityHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT == 0 */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Shared-handler test: two machines run one handler set and record SSFSMGetActive() each call.  */
+/* --------------------------------------------------------------------------------------------- */
+#define SSFSM_UT_SHARED_S (1u)
+#define SSFSM_UT_SHARED_A (2u)
+#define SSFSM_UT_SHARED_B (3u)
+#define SSFSM_UT_SHARED_MAX_LOG (24u)
+
+typedef struct
+{
+    uint8_t handler;
+    SSFSMEventId_t eid;
+} SSFSMUTSharedLog_t;
+
+static SSFSMUTSharedLog_t _utSharedLog[SSFSM_UT_NUM_SMS][SSFSM_UT_SHARED_MAX_LOG];
+static uint8_t _utSharedLogLen[SSFSM_UT_NUM_SMS];
+
+/* Expected calls per machine: init, an event passed to the super, a transition, a timer, deinit */
+static const SSFSMUTSharedLog_t _utSharedExpected[] =
+{
+    { SSFSM_UT_SHARED_A, SSF_SM_EVENT_SUPER }, { SSFSM_UT_SHARED_S, SSF_SM_EVENT_SUPER },
+    { SSFSM_UT_SHARED_S, SSF_SM_EVENT_ENTRY }, { SSFSM_UT_SHARED_A, SSF_SM_EVENT_ENTRY },
+    { SSFSM_UT_SHARED_A, SSF_SM_EVENT_UT1_1 }, { SSFSM_UT_SHARED_S, SSF_SM_EVENT_UT1_1 },
+    { SSFSM_UT_SHARED_A, SSF_SM_EVENT_UTX_1 }, { SSFSM_UT_SHARED_A, SSF_SM_EVENT_SUPER },
+    { SSFSM_UT_SHARED_B, SSF_SM_EVENT_SUPER }, { SSFSM_UT_SHARED_A, SSF_SM_EVENT_EXIT },
+    { SSFSM_UT_SHARED_S, SSF_SM_EVENT_EXIT }, { SSFSM_UT_SHARED_B, SSF_SM_EVENT_ENTRY },
+    { SSFSM_UT_SHARED_B, SSF_SM_EVENT_UTX_2 }, { SSFSM_UT_SHARED_B, SSF_SM_EVENT_SUPER },
+    { SSFSM_UT_SHARED_B, SSF_SM_EVENT_EXIT },
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Records a call of a shared handler under the machine SSFSMGetActive() reports.                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSMUTSharedLog(uint8_t handler, SSFSMEventId_t eid)
+{
+    SSFSMId_t smid = SSFSMGetActive();
+
+    SSF_ASSERT((smid == SSF_SM_UNIT_TEST_1) || (smid == SSF_SM_UNIT_TEST_2));
+    SSF_ASSERT(_utSharedLogLen[smid] < SSFSM_UT_SHARED_MAX_LOG);
+    _utSharedLog[smid][_utSharedLogLen[smid]].handler = handler;
+    _utSharedLog[smid][_utSharedLogLen[smid]].eid = eid;
+    _utSharedLogLen[smid]++;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Shared super state S: records every call.                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void UTSharedS(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen,
+                      SSFVoidFn_t *superHandler)
+{
+    SSF_REQUIRE((eid >= SSF_SM_EVENT_ENTRY) && (eid < SSF_SM_EVENT_MAX));
+    SSF_REQUIRE(dataLen == 0);
+    SSF_UNUSED_PTR(data);
+    SSF_REQUIRE(superHandler != NULL);
+
+    _SSFSMUTSharedLog(SSFSM_UT_SHARED_S, eid);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Shared state B, declared for A's transition.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void UTSharedB(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen,
+                      SSFVoidFn_t *superHandler);
+
+/* --------------------------------------------------------------------------------------------- */
+/* Shared state A under S: passes UT1_1 to S, and moves to B on UTX_1.                           */
+/* --------------------------------------------------------------------------------------------- */
+static void UTSharedA(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen,
+                      SSFVoidFn_t *superHandler)
+{
+    SSF_REQUIRE((eid >= SSF_SM_EVENT_ENTRY) && (eid < SSF_SM_EVENT_MAX));
+    SSF_REQUIRE(dataLen == 0);
+    SSF_UNUSED_PTR(data);
+    SSF_REQUIRE(superHandler != NULL);
+
+    _SSFSMUTSharedLog(SSFSM_UT_SHARED_A, eid);
+    /* Is S asked for, or does S handle this event too? */
+    if ((eid == SSF_SM_EVENT_SUPER) || (eid == SSF_SM_EVENT_UT1_1))
+    {
+        /* Yes */
+        SSF_SM_SUPER(UTSharedS);
+    }
+    else if (eid == SSF_SM_EVENT_UTX_1)
+    {
+        /* No, move to B, leaving S */
+        SSFSMTran(UTSharedB);
+    }
+    else { /* No, nothing more to do */ }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Shared state B, no super: starts a one-tick timer on entry.                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void UTSharedB(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen,
+                      SSFVoidFn_t *superHandler)
+{
+    SSF_REQUIRE((eid >= SSF_SM_EVENT_ENTRY) && (eid < SSF_SM_EVENT_MAX));
+    SSF_REQUIRE(dataLen == 0);
+    SSF_UNUSED_PTR(data);
+    SSF_REQUIRE(superHandler != NULL);
+
+    _SSFSMUTSharedLog(SSFSM_UT_SHARED_B, eid);
+    if (eid == SSF_SM_EVENT_ENTRY) SSFSMStartTimer(SSF_SM_EVENT_UTX_2, 1u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFSMGetActive() for two machines sharing handlers, and outside any handler.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSMUTGetActive(void)
+{
+    SSFPortTick_t deadline;
+    size_t expectedLen = sizeof(_utSharedExpected) / sizeof(_utSharedExpected[0]);
+    SSFSMId_t smid;
+    size_t i;
+
+    memset(_utSharedLog, 0, sizeof(_utSharedLog));
+    memset(_utSharedLogLen, 0, sizeof(_utSharedLogLen));
+    SSFSMInit(SSFSM_UT_MAX_EVENTS, SSFSM_UT_MAX_TIMERS);
+
+    /* Not inside a handler */
+    SSF_ASSERT_TEST(SSFSMGetActive());
+
+    /* Both machines on one handler set; their events interleaved */
+    SSFSMInitHandler(SSF_SM_UNIT_TEST_1, UTSharedA);
+    SSFSMInitHandler(SSF_SM_UNIT_TEST_2, UTSharedA);
+    SSFSMPutEvent(SSF_SM_UNIT_TEST_1, SSF_SM_EVENT_UT1_1);
+    SSFSMPutEvent(SSF_SM_UNIT_TEST_2, SSF_SM_EVENT_UT1_1);
+    SSFSMPutEvent(SSF_SM_UNIT_TEST_2, SSF_SM_EVENT_UTX_1);
+    SSFSMPutEvent(SSF_SM_UNIT_TEST_1, SSF_SM_EVENT_UTX_1);
+
+    /* Run until both one-tick timers have fired */
+    deadline = SSFPortGetTick64() + SSF_TICKS_PER_SEC;
+    while (((_utSharedLogLen[SSF_SM_UNIT_TEST_1] < (expectedLen - 2u)) ||
+            (_utSharedLogLen[SSF_SM_UNIT_TEST_2] < (expectedLen - 2u))) &&
+           (SSFPortGetTick64() < deadline))
+    {
+        (void)SSFSMTask(NULL);
+    }
+    SSF_ASSERT_TEST(SSFSMGetActive());
+    SSFSMDeInitHandler(SSF_SM_UNIT_TEST_1);
+    SSFSMDeInitHandler(SSF_SM_UNIT_TEST_2);
+    SSF_ASSERT_TEST(SSFSMGetActive());
+
+    /* Every call was recorded under its own machine, in the expected order */
+    for (smid = SSF_SM_UNIT_TEST_1; smid <= SSF_SM_UNIT_TEST_2; smid++)
+    {
+        SSF_ASSERT(_utSharedLogLen[smid] == expectedLen);
+        for (i = 0; i < expectedLen; i++)
+        {
+            SSF_ASSERT(_utSharedLog[smid][i].handler == _utSharedExpected[i].handler);
+            SSF_ASSERT(_utSharedLog[smid][i].eid == _utSharedExpected[i].eid);
+        }
+    }
+    SSFSMDeInit();
+
+    /* Not initialized */
+    SSF_ASSERT_TEST(SSFSMGetActive());
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on ssfsm's external interface.                                             */
 /* --------------------------------------------------------------------------------------------- */
 void SSFSMUnitTest(void)
@@ -1063,5 +1222,7 @@ void SSFSMUnitTest(void)
     /* End test */
     SSFSMDeInit();
     SSF_ASSERT_TEST(SSFSMDeInit());
+
+    _SSFSMUTGetActive();
 }
 #endif /* SSF_CONFIG_SM_UNIT_TEST */

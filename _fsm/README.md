@@ -31,8 +31,14 @@ with `SSF_SM_SUPER()` in its `default` case, and unhandled events are forwarded 
   (including ISRs) when `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1` and the OS primitives support
   it; otherwise they must be called from the same single-threaded context as the other functions.
 - `SSFSMTran()`, `SSFSMStartTimerData()`, `SSFSMStartTimer()`, `SSFSMStopTimer()`,
-  `SSF_SM_SUPER()`, and `SSF_SM_EVENT_DATA_ALIGN()` are only valid when called from within a
-  state handler during event processing.
+  `SSFSMGetActive()`, `SSF_SM_SUPER()`, and `SSF_SM_EVENT_DATA_ALIGN()` are only valid when
+  called from within a state handler during event processing.
+- Several state machines may share one set of state handlers, for a module that runs N
+  instances of the same machine: reserve a block of consecutive ids in `SSFSMList_t` and have
+  the handlers find their instance with `SSFSMGetActive()` (see its
+  [example](#ex-get-active)). Events are queued per id and timers belong to the id that started
+  them, so the instances do not disturb each other; the event and timer pools are shared and must
+  be sized for all of them.
 - `SSF_SM_SUPER()` must appear only in the `default` case of a child state handler; parent
   (super) state handlers must not name a further parent.
 - A timer is owned by the state handler whose code started it. Code in a parent (super) handler
@@ -145,6 +151,7 @@ a counting semaphore capped at 1:
 | [e.g.](#ex-start-timer-data) | [`void SSFSMStartTimerData(eid, interval, data, dataLen)`](#ssfsmstarttimerddata) | Start a timer that posts an event with data; valid only inside a state handler |
 | [e.g.](#ex-start-timer) | [`void SSFSMStartTimer(eid, to)`](#ssfsmstarttimer) | Start a timer without data (expands to `SSFSMStartTimerData` with `NULL`/`0`) |
 | [e.g.](#ex-stop-timer) | [`void SSFSMStopTimer(eid)`](#ssfsmstoptimer) | Cancel a running timer; valid only inside a state handler |
+| [e.g.](#ex-get-active) | [`SSFSMId_t SSFSMGetActive()`](#ssfsmgetactive) | Return the id of the state machine whose handler is running; valid only inside a state handler |
 | [e.g.](#ex-super) | [`void SSF_SM_SUPER(super)`](#ssf-sm-super) | Name the parent state handler; place in the `default` case of a child handler |
 | [e.g.](#ex-event-data-align) | [`void SSF_SM_EVENT_DATA_ALIGN(v)`](#ssf-sm-event-data-align) | Copy event data into a typed variable; valid only inside a state handler |
 
@@ -571,6 +578,70 @@ static void BlinkHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
         break;
     default:
         break;
+    }
+}
+```
+
+---
+
+<a id="ssfsmgetactive"></a>
+
+### [↑](#functions) [`SSFSMId_t SSFSMGetActive()`](#functions)
+
+```c
+SSFSMId_t SSFSMGetActive(void);
+```
+
+Returns the id of the state machine whose handler is running. Valid only when called from within
+a state handler, for any event, `SSF_SM_EVENT_ENTRY`, `SSF_SM_EVENT_EXIT` and
+`SSF_SM_EVENT_SUPER` included, whether the handler was reached from `SSFSMTask()`,
+`SSFSMPutEventData()`, `SSFSMInitHandler()` or `SSFSMDeInitHandler()`; anywhere else it
+asserts. It lets several state machines share one set of handlers: each handler maps the id to
+its own instance.
+
+**Returns:** The id of the active state machine, `SSF_SM_MIN < id < SSF_SM_MAX`.
+
+<a id="ex-get-active"></a>
+
+**Example:**
+
+```c
+/* ssfsm_opt.h: a block of consecutive ids, one per port */
+#define APP_PORT_COUNT (3u)
+typedef enum
+{
+    SSF_SM_MIN = -1,
+    SSF_SM_PORT,                                   /* Port 0 */
+    SSF_SM_PORT_LAST = SSF_SM_PORT + APP_PORT_COUNT - 1,
+    SSF_SM_MAX
+} SSFSMList_t;
+
+/* The application: one handler set, three instances */
+typedef struct { uint32_t rxCount; } AppPort_t;
+static AppPort_t _ports[APP_PORT_COUNT];
+
+static void PortIdleHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
+                            SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
+{
+    AppPort_t *port = &_ports[SSFSMGetActive() - SSF_SM_PORT];
+
+    switch (eid)
+    {
+    case SSF_SM_EVENT_RX_DATA:
+        port->rxCount++;
+        break;
+    default:
+        break;
+    }
+}
+
+void AppPortsInit(void)
+{
+    uint32_t i;
+
+    for (i = 0; i < APP_PORT_COUNT; i++)
+    {
+        SSFSMInitHandler((SSFSMId_t)(SSF_SM_PORT + i), PortIdleHandler);
     }
 }
 ```

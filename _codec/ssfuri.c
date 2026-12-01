@@ -35,7 +35,414 @@
 #include "ssfassert.h"
 #include "ssfport.h"
 #include "ssfstr.h"
+#include "ssfhex.h"
 #include "ssfuri.h"
+
+/* --------------------------------------------------------------------------------------------- */
+/* Defines                                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+/* Character classes (RFC 3986 2.2, 2.3) */
+#define _SSF_URI_CC_UNRESERVED (0x01u)
+#define _SSF_URI_CC_SUB_DELIM (0x02u)
+#define _SSF_URI_CC_COLON (0x04u)
+#define _SSF_URI_CC_AT (0x08u)
+#define _SSF_URI_CC_SLASH (0x10u)
+#define _SSF_URI_CC_QUESTION (0x20u)
+
+/* Characters each component allows besides pct-encoded (RFC 3986 3.2.1, 3.2.2, 3.3, 3.4, 3.5) */
+#define _SSF_URI_SET_REG_NAME (_SSF_URI_CC_UNRESERVED | _SSF_URI_CC_SUB_DELIM)
+#define _SSF_URI_SET_USERINFO (_SSF_URI_SET_REG_NAME | _SSF_URI_CC_COLON)
+#define _SSF_URI_SET_PCHAR (_SSF_URI_SET_USERINFO | _SSF_URI_CC_AT)
+#define _SSF_URI_SET_PATH (_SSF_URI_SET_PCHAR | _SSF_URI_CC_SLASH)
+#define _SSF_URI_SET_QUERY (_SSF_URI_SET_PATH | _SSF_URI_CC_QUESTION)
+
+#define _SSF_URI_IS_ALPHA(c) ((((c) >= 'a') && ((c) <= 'z')) || (((c) >= 'A') && ((c) <= 'Z')))
+#define _SSF_URI_IS_DIGIT(c) (((c) >= '0') && ((c) <= '9'))
+#define _SSF_URI_IPV6_PIECES (8u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the character classes of c, 0 if it belongs to none.                                */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFURICharClass(uint8_t c)
+{
+    if (_SSF_URI_IS_ALPHA(c) || _SSF_URI_IS_DIGIT(c)) return _SSF_URI_CC_UNRESERVED;
+    if (memchr("-._~", c, 4) != NULL) return _SSF_URI_CC_UNRESERVED;
+    if (memchr("!$&'()*+,;=", c, 11) != NULL) return _SSF_URI_CC_SUB_DELIM;
+    if (c == ':') return _SSF_URI_CC_COLON;
+    if (c == '@') return _SSF_URI_CC_AT;
+    if (c == '/') return _SSF_URI_CC_SLASH;
+    if (c == '?') return _SSF_URI_CC_QUESTION;
+    return 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if s[start..end) holds only set characters and well-formed pct-encoded triplets. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIIsRun(SSFCStrIn_t s, size_t start, size_t end, uint8_t set)
+{
+    size_t i;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(start <= end);
+    SSF_REQUIRE(set != 0u);
+
+    for (i = start; i < end; i++)
+    {
+        uint8_t c = (uint8_t)s[i];
+
+        /* Is it the start of a pct-encoded triplet (RFC 3986 2.1)? */
+        if (c == '%')
+        {
+            /* Yes, two hex digits must follow inside the run */
+            if (((i + 2u) >= end) || (SSFIsHex(s[i + 1u]) == false) ||
+                (SSFIsHex(s[i + 2u]) == false))
+            { return false; }
+            i += 2u;
+        }
+        else if ((_SSFURICharClass(c) & set) == 0u)
+        {
+            /* No, and the character is not in the set */
+            return false;
+        }
+        else { /* No, an allowed character */ }
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if s[0..len) is a scheme (RFC 3986 3.1).                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIIsScheme(SSFCStrIn_t s, size_t len)
+{
+    size_t i;
+
+    SSF_REQUIRE(s != NULL);
+
+    if ((len == 0u) || (_SSF_URI_IS_ALPHA(s[0]) == false)) return false;
+    for (i = 1; i < len; i++)
+    {
+        char c = s[i];
+
+        if ((_SSF_URI_IS_ALPHA(c) || _SSF_URI_IS_DIGIT(c) || (c == '+') || (c == '-') ||
+             (c == '.')) == false)
+        { return false; }
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if s[start..end) is an IPv4address with strict dec-octets (RFC 3986 3.2.2).      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIIsIPv4(SSFCStrIn_t s, size_t start, size_t end)
+{
+    size_t i = start;
+    uint8_t octet;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(start <= end);
+
+    for (octet = 0; octet < 4u; octet++)
+    {
+        size_t digits = 0;
+        uint16_t value = 0;
+
+        /* Is a '.' owed before this octet? */
+        if (octet > 0u)
+        {
+            /* Yes */
+            if ((i >= end) || (s[i] != '.')) return false;
+            i++;
+        }
+        while ((i < end) && (digits < 3u) && _SSF_URI_IS_DIGIT(s[i]))
+        {
+            value = (uint16_t)((value * 10u) + (uint16_t)(s[i] - '0'));
+            digits++;
+            i++;
+        }
+        /* No digits, a leading zero, or over 255? */
+        if ((digits == 0u) || ((digits > 1u) && (s[i - digits] == '0')) || (value > 255u))
+        {
+            /* Yes, not a dec-octet */
+            return false;
+        }
+    }
+    return (i == end);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if s[start..end) is an IPv6address (RFC 3986 3.2.2).                             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIIsIPv6(SSFCStrIn_t s, size_t start, size_t end)
+{
+    size_t i = start;
+    uint8_t pieces = 0;
+    bool isElided = false;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(start <= end);
+
+    /* Does it start with "::"? */
+    if (((end - start) >= 2u) && (s[start] == ':') && (s[start + 1u] == ':'))
+    {
+        /* Yes, the elision; "::" alone is the unspecified address */
+        isElided = true;
+        i += 2u;
+        if (i == end) return true;
+    }
+
+    while (true)
+    {
+        size_t pieceEnd = i;
+        size_t hexDigits = 0;
+
+        /* A piece needs a slot; one more than 8 with an elision is also too many */
+        if (pieces >= _SSF_URI_IPV6_PIECES) return false;
+        while ((pieceEnd < end) && (s[pieceEnd] != ':')) pieceEnd++;
+
+        /* Is this piece an IPv4address? */
+        if (memchr(&s[i], '.', pieceEnd - i) != NULL)
+        {
+            /* Yes, it is only allowed as the last piece and fills two 16-bit pieces */
+            if ((pieceEnd != end) || (_SSFURIIsIPv4(s, i, pieceEnd) == false)) return false;
+            pieces += 2u;
+            break;
+        }
+
+        /* No, an h16 of 1 to 4 hex digits */
+        while ((i < pieceEnd) && SSFIsHex(s[i]))
+        {
+            hexDigits++;
+            i++;
+        }
+        if ((hexDigits == 0u) || (hexDigits > 4u) || (i != pieceEnd)) return false;
+        pieces++;
+
+        /* Is this the end of the address? */
+        if (i == end)
+        {
+            /* Yes */
+            break;
+        }
+
+        /* No, a ':' follows; is it the start of "::"? */
+        i++;
+        if ((i < end) && (s[i] == ':'))
+        {
+            /* Yes, only one elision is allowed, and it may end the address */
+            if (isElided) return false;
+            isElided = true;
+            i++;
+            if (i == end) break;
+        }
+        else if (i == end)
+        {
+            /* No, and a single ':' may not end the address */
+            return false;
+        }
+        else { /* No, the next piece follows */ }
+    }
+
+    /* "::" stands for at least one zero piece; without it there must be exactly 8 */
+    if (isElided) return (pieces < _SSF_URI_IPV6_PIECES);
+    return (pieces == _SSF_URI_IPV6_PIECES);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if s[start..end) is an IPvFuture (RFC 3986 3.2.2).                               */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIIsIPvFuture(SSFCStrIn_t s, size_t start, size_t end)
+{
+    size_t i = start;
+    size_t hexDigits = 0;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(start <= end);
+
+    /* "v" is case-insensitive (RFC 5234 2.3) */
+    if ((i >= end) || ((s[i] != 'v') && (s[i] != 'V'))) return false;
+    i++;
+    while ((i < end) && SSFIsHex(s[i]))
+    {
+        hexDigits++;
+        i++;
+    }
+    if ((hexDigits == 0u) || (i >= end) || (s[i] != '.')) return false;
+    i++;
+    if (i >= end) return false;
+    for (; i < end; i++)
+    {
+        if ((_SSFURICharClass((uint8_t)s[i]) & _SSF_URI_SET_USERINFO) == 0u) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the host and port of the authority s[start..end) recorded in ref.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIParseHostPort(SSFCStrIn_t s, size_t start, size_t end, SSFURIRef_t *ref)
+{
+    size_t hostStart = start;
+    size_t hostEnd;
+    size_t portStart;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(start <= end);
+    SSF_REQUIRE(ref != NULL);
+
+    /* Is the host an IP-literal? */
+    if ((start < end) && (s[start] == '['))
+    {
+        const char *close = (const char *)memchr(&s[start], ']', end - start);
+
+        /* Yes, it ends at ']', and only a port may follow */
+        if (close == NULL) return false;
+        hostStart = start + 1u;
+        hostEnd = (size_t)(close - s);
+        portStart = hostEnd + 1u;
+        if ((portStart < end) && (s[portStart] != ':')) return false;
+        if (_SSFURIIsIPv6(s, hostStart, hostEnd)) ref->hostType = SSF_URI_HOST_IPV6;
+        else if (_SSFURIIsIPvFuture(s, hostStart, hostEnd))
+        { ref->hostType = SSF_URI_HOST_IPVFUTURE; }
+        else return false;
+    }
+    else
+    {
+        const char *colon = (const char *)memchr(&s[start], ':', end - start);
+
+        /* No, a reg-name or IPv4address ends at the first ':', which a reg-name cannot hold */
+        hostEnd = (colon == NULL) ? end : (size_t)(colon - s);
+        portStart = hostEnd;
+        if (_SSFURIIsIPv4(s, hostStart, hostEnd)) ref->hostType = SSF_URI_HOST_IPV4;
+        else if (_SSFURIIsRun(s, hostStart, hostEnd, _SSF_URI_SET_REG_NAME))
+        { ref->hostType = SSF_URI_HOST_REG_NAME; }
+        else return false;
+    }
+    ref->hostOff = (uint16_t)hostStart;
+    ref->hostLen = (uint16_t)(hostEnd - hostStart);
+
+    /* Is there a port? */
+    if (portStart < end)
+    {
+        size_t i;
+
+        /* Yes, *DIGIT after the ':', possibly empty (RFC 3986 3.2.3) */
+        for (i = portStart + 1u; i < end; i++)
+        {
+            if (_SSF_URI_IS_DIGIT(s[i]) == false) return false;
+        }
+        ref->hasPort = true;
+        ref->portOff = (uint16_t)(portStart + 1u);
+        ref->portLen = (uint16_t)(end - (portStart + 1u));
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the index of the first of the bytes in stopStr at or after start, else end.           */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFURIFind(SSFCStrIn_t s, size_t start, size_t end, SSFCStrIn_t stopStr)
+{
+    size_t i;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(start <= end);
+    SSF_REQUIRE(stopStr != NULL);
+
+    for (i = start; i < end; i++)
+    {
+        if (memchr(stopStr, s[i], strlen(stopStr)) != NULL) break;
+    }
+    return i;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with *ref filled if uriStr[0..len) is a URI-reference, else false.               */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIParseRef(SSFCStrIn_t uriStr, size_t len, bool isRelativeAllowed,
+                            SSFURIRef_t *ref)
+{
+    size_t pos = 0;
+    size_t end;
+
+    SSF_REQUIRE(uriStr != NULL);
+    SSF_REQUIRE(len <= SSF_URI_MAX_LEN);
+    SSF_REQUIRE(ref != NULL);
+
+    /* Does a ':' come before any of "/?#"? */
+    end = _SSFURIFind(uriStr, 0, len, ":/?#");
+    if ((end < len) && (uriStr[end] == ':'))
+    {
+        /* Yes, it must end a scheme: a relative path may not hold ':' in its first segment */
+        if (_SSFURIIsScheme(uriStr, end) == false) return false;
+        ref->schemeLen = (uint16_t)end;
+        pos = end + 1u;
+    }
+    else if (isRelativeAllowed == false)
+    {
+        /* No, and a relative reference is not allowed */
+        return false;
+    }
+    else { /* No, a relative reference */ }
+
+    /* Does an authority follow ("//", RFC 3986 3.2)? */
+    if (((len - pos) >= 2u) && (uriStr[pos] == '/') && (uriStr[pos + 1u] == '/'))
+    {
+        const char *at;
+
+        /* Yes, it runs to the next "/?#" */
+        pos += 2u;
+        end = _SSFURIFind(uriStr, pos, len, "/?#");
+        ref->hasAuthority = true;
+        at = (const char *)memchr(&uriStr[pos], '@', end - pos);
+
+        /* Is there a userinfo? */
+        if (at != NULL)
+        {
+            /* Yes, up to the first '@', which neither userinfo nor host may hold */
+            size_t atPos = (size_t)(at - uriStr);
+
+            if (_SSFURIIsRun(uriStr, pos, atPos, _SSF_URI_SET_USERINFO) == false) return false;
+            ref->hasUserinfo = true;
+            ref->userinfoOff = (uint16_t)pos;
+            ref->userinfoLen = (uint16_t)(atPos - pos);
+            pos = atPos + 1u;
+        }
+        if (_SSFURIParseHostPort(uriStr, pos, end, ref) == false) return false;
+        pos = end;
+    }
+
+    /* The path runs to '?' or '#'; after an authority it is empty or starts with '/' */
+    end = _SSFURIFind(uriStr, pos, len, "?#");
+    if (_SSFURIIsRun(uriStr, pos, end, _SSF_URI_SET_PATH) == false) return false;
+    ref->pathOff = (uint16_t)pos;
+    ref->pathLen = (uint16_t)(end - pos);
+    pos = end;
+
+    /* Is there a query? */
+    if ((pos < len) && (uriStr[pos] == '?'))
+    {
+        /* Yes, it runs to '#' */
+        pos++;
+        end = _SSFURIFind(uriStr, pos, len, "#");
+        if (_SSFURIIsRun(uriStr, pos, end, _SSF_URI_SET_QUERY) == false) return false;
+        ref->hasQuery = true;
+        ref->queryOff = (uint16_t)pos;
+        ref->queryLen = (uint16_t)(end - pos);
+        pos = end;
+    }
+
+    /* Is there a fragment? */
+    if (pos < len)
+    {
+        /* Yes, it runs to the end and may not hold another '#' */
+        pos++;
+        if (_SSFURIIsRun(uriStr, pos, len, _SSF_URI_SET_QUERY) == false) return false;
+        ref->hasFragment = true;
+        ref->fragmentOff = (uint16_t)pos;
+        ref->fragmentLen = (uint16_t)(len - pos);
+    }
+    return true;
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if [a, a + aLen) and [b, b + bLen) do not overlap.                               */
@@ -45,8 +452,11 @@ static bool _SSFURIIsApart(const void *a, size_t aLen, const void *b, size_t bLe
     uintptr_t ua = (uintptr_t)a;
     uintptr_t ub = (uintptr_t)b;
 
+    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(b != NULL);
+
     /* Compare by distance, so a huge length cannot wrap the address arithmetic */
-    if ((a == NULL) || (b == NULL) || (aLen == 0u) || (bLen == 0u)) return true;
+    if ((aLen == 0u) || (bLen == 0u)) return true;
     if (ua < ub) return (aLen <= (ub - ua));
     return (bLen <= (ua - ub));
 }
@@ -57,11 +467,24 @@ static bool _SSFURIIsApart(const void *a, size_t aLen, const void *b, size_t bLe
 bool SSFURIParse(SSFCStrIn_t uriStr, size_t uriSize, bool isRelativeAllowed,
                  SSFURIRef_t *refOut)
 {
+    size_t len = 0;
+
     SSF_REQUIRE(uriStr != NULL);
     SSF_REQUIRE(refOut != NULL);
 
-    (void)uriSize;
-    (void)isRelativeAllowed;
+    memset(refOut, 0, sizeof(*refOut));
+    refOut->hostType = SSF_URI_HOST_NONE;
+
+    /* Is the input a string no longer than SSF_URI_MAX_LEN that parses? */
+    if (SSFStrLen(uriStr, uriSize, &len) && (len <= SSF_URI_MAX_LEN) &&
+        _SSFURIParseRef(uriStr, len, isRelativeAllowed, refOut))
+    {
+        /* Yes */
+        SSF_ENSURE((refOut->pathOff + refOut->pathLen) <= len);
+        return true;
+    }
+
+    /* No, report nothing */
     memset(refOut, 0, sizeof(*refOut));
     refOut->hostType = SSF_URI_HOST_NONE;
     return false;

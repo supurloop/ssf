@@ -37,6 +37,564 @@
 #if SSF_CONFIG_URI_UNIT_TEST == 1
 
 /* --------------------------------------------------------------------------------------------- */
+/* Defines                                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+/* Character sets written out from RFC 3986 2.2, 2.3 and 3.1, independent of ssfuri.c */
+#define SSF_URI_UT_ALPHA "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+#define SSF_URI_UT_DIGIT "0123456789"
+#define SSF_URI_UT_UNRESERVED SSF_URI_UT_ALPHA SSF_URI_UT_DIGIT "-._~"
+#define SSF_URI_UT_SUB_DELIMS "!$&'()*+,;="
+#define SSF_URI_UT_SCHEME SSF_URI_UT_ALPHA SSF_URI_UT_DIGIT "+-."
+#define SSF_URI_UT_REG_NAME SSF_URI_UT_UNRESERVED SSF_URI_UT_SUB_DELIMS
+#define SSF_URI_UT_USERINFO SSF_URI_UT_REG_NAME ":"
+#define SSF_URI_UT_PCHAR SSF_URI_UT_USERINFO "@"
+#define SSF_URI_UT_PATH SSF_URI_UT_PCHAR "/"
+#define SSF_URI_UT_QUERY SSF_URI_UT_PATH "?"
+
+/* Expected components of a parsed reference; NULL means the component is absent */
+typedef struct
+{
+    const char *uri;
+    bool isRelativeAllowed;
+    const char *scheme;
+    const char *userinfo;
+    const char *host;
+    const char *port;
+    const char *path;
+    const char *query;
+    const char *fragment;
+    SSFURIHost_t hostType;
+} SSFURIUTParse_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Vectors                                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_URI_UT_REG SSF_URI_HOST_REG_NAME
+#define SSF_URI_UT_V4 SSF_URI_HOST_IPV4
+#define SSF_URI_UT_V6 SSF_URI_HOST_IPV6
+#define SSF_URI_UT_VF SSF_URI_HOST_IPVFUTURE
+#define SSF_URI_UT_NONE SSF_URI_HOST_NONE
+
+static const SSFURIUTParse_t _ssfURIUTParseOk[] =
+{
+    /* RFC 3986 1.1.2 examples */
+    { "ftp://ftp.is.co.za/rfc/rfc1808.txt", false,
+      "ftp", NULL, "ftp.is.co.za", NULL, "/rfc/rfc1808.txt", NULL, NULL, SSF_URI_UT_REG },
+    { "http://www.ietf.org/rfc/rfc2396.txt", false,
+      "http", NULL, "www.ietf.org", NULL, "/rfc/rfc2396.txt", NULL, NULL, SSF_URI_UT_REG },
+    { "ldap://[2001:db8::7]/c=GB?objectClass?one", false,
+      "ldap", NULL, "2001:db8::7", NULL, "/c=GB", "objectClass?one", NULL, SSF_URI_UT_V6 },
+    { "mailto:John.Doe@example.com", false,
+      "mailto", NULL, NULL, NULL, "John.Doe@example.com", NULL, NULL, SSF_URI_UT_NONE },
+    { "news:comp.infosystems.www.servers.unix", false,
+      "news", NULL, NULL, NULL, "comp.infosystems.www.servers.unix", NULL, NULL,
+      SSF_URI_UT_NONE },
+    { "tel:+1-816-555-1212", false,
+      "tel", NULL, NULL, NULL, "+1-816-555-1212", NULL, NULL, SSF_URI_UT_NONE },
+    { "telnet://192.0.2.16:80/", false,
+      "telnet", NULL, "192.0.2.16", "80", "/", NULL, NULL, SSF_URI_UT_V4 },
+    { "urn:oasis:names:specification:docbook:dtd:xml:4.1.2", false,
+      "urn", NULL, NULL, NULL, "oasis:names:specification:docbook:dtd:xml:4.1.2", NULL, NULL,
+      SSF_URI_UT_NONE },
+
+    /* RFC 3986 3 examples */
+    { "foo://example.com:8042/over/there?name=ferret#nose", false,
+      "foo", NULL, "example.com", "8042", "/over/there", "name=ferret", "nose", SSF_URI_UT_REG },
+    { "urn:example:animal:ferret:nose", false,
+      "urn", NULL, NULL, NULL, "example:animal:ferret:nose", NULL, NULL, SSF_URI_UT_NONE },
+
+    /* RFC 3986 Appendix B example */
+    { "http://www.ics.uci.edu/pub/ietf/uri/#Related", false,
+      "http", NULL, "www.ics.uci.edu", NULL, "/pub/ietf/uri/", NULL, "Related", SSF_URI_UT_REG },
+
+    /* RFC 3986 3.2.2: the empty reg-name of a "file" URI */
+    { "file:///etc/hosts", false,
+      "file", NULL, "", NULL, "/etc/hosts", NULL, NULL, SSF_URI_UT_REG },
+
+    /* RFC 3986 4.2: "./this:that" is a relative reference, "this:that" has a scheme */
+    { "./this:that", true, NULL, NULL, NULL, NULL, "./this:that", NULL, NULL, SSF_URI_UT_NONE },
+    { "this:that", true, "this", NULL, NULL, NULL, "that", NULL, NULL, SSF_URI_UT_NONE },
+
+    /* RFC 3986 5.4.1 references, base "http://a/b/c/d;p?q" */
+    { "g:h", true, "g", NULL, NULL, NULL, "h", NULL, NULL, SSF_URI_UT_NONE },
+    { "g", true, NULL, NULL, NULL, NULL, "g", NULL, NULL, SSF_URI_UT_NONE },
+    { "./g", true, NULL, NULL, NULL, NULL, "./g", NULL, NULL, SSF_URI_UT_NONE },
+    { "g/", true, NULL, NULL, NULL, NULL, "g/", NULL, NULL, SSF_URI_UT_NONE },
+    { "/g", true, NULL, NULL, NULL, NULL, "/g", NULL, NULL, SSF_URI_UT_NONE },
+    { "//g", true, NULL, NULL, "g", NULL, "", NULL, NULL, SSF_URI_UT_REG },
+    { "?y", true, NULL, NULL, NULL, NULL, "", "y", NULL, SSF_URI_UT_NONE },
+    { "g?y", true, NULL, NULL, NULL, NULL, "g", "y", NULL, SSF_URI_UT_NONE },
+    { "#s", true, NULL, NULL, NULL, NULL, "", NULL, "s", SSF_URI_UT_NONE },
+    { "g#s", true, NULL, NULL, NULL, NULL, "g", NULL, "s", SSF_URI_UT_NONE },
+    { "g?y#s", true, NULL, NULL, NULL, NULL, "g", "y", "s", SSF_URI_UT_NONE },
+    { ";x", true, NULL, NULL, NULL, NULL, ";x", NULL, NULL, SSF_URI_UT_NONE },
+    { "g;x", true, NULL, NULL, NULL, NULL, "g;x", NULL, NULL, SSF_URI_UT_NONE },
+    { "g;x?y#s", true, NULL, NULL, NULL, NULL, "g;x", "y", "s", SSF_URI_UT_NONE },
+    { "", true, NULL, NULL, NULL, NULL, "", NULL, NULL, SSF_URI_UT_NONE },
+    { ".", true, NULL, NULL, NULL, NULL, ".", NULL, NULL, SSF_URI_UT_NONE },
+    { "./", true, NULL, NULL, NULL, NULL, "./", NULL, NULL, SSF_URI_UT_NONE },
+    { "..", true, NULL, NULL, NULL, NULL, "..", NULL, NULL, SSF_URI_UT_NONE },
+    { "../", true, NULL, NULL, NULL, NULL, "../", NULL, NULL, SSF_URI_UT_NONE },
+    { "../g", true, NULL, NULL, NULL, NULL, "../g", NULL, NULL, SSF_URI_UT_NONE },
+    { "../..", true, NULL, NULL, NULL, NULL, "../..", NULL, NULL, SSF_URI_UT_NONE },
+    { "../../", true, NULL, NULL, NULL, NULL, "../../", NULL, NULL, SSF_URI_UT_NONE },
+    { "../../g", true, NULL, NULL, NULL, NULL, "../../g", NULL, NULL, SSF_URI_UT_NONE },
+
+    /* RFC 3986 5.4.2 references */
+    { "../../../g", true, NULL, NULL, NULL, NULL, "../../../g", NULL, NULL, SSF_URI_UT_NONE },
+    { "/./g", true, NULL, NULL, NULL, NULL, "/./g", NULL, NULL, SSF_URI_UT_NONE },
+    { "/../g", true, NULL, NULL, NULL, NULL, "/../g", NULL, NULL, SSF_URI_UT_NONE },
+    { "g.", true, NULL, NULL, NULL, NULL, "g.", NULL, NULL, SSF_URI_UT_NONE },
+    { ".g", true, NULL, NULL, NULL, NULL, ".g", NULL, NULL, SSF_URI_UT_NONE },
+    { "g..", true, NULL, NULL, NULL, NULL, "g..", NULL, NULL, SSF_URI_UT_NONE },
+    { "..g", true, NULL, NULL, NULL, NULL, "..g", NULL, NULL, SSF_URI_UT_NONE },
+    { "g;x=1/./y", true, NULL, NULL, NULL, NULL, "g;x=1/./y", NULL, NULL, SSF_URI_UT_NONE },
+    { "g?y/./x", true, NULL, NULL, NULL, NULL, "g", "y/./x", NULL, SSF_URI_UT_NONE },
+    { "g#s/../x", true, NULL, NULL, NULL, NULL, "g", NULL, "s/../x", SSF_URI_UT_NONE },
+    { "http:g", true, "http", NULL, NULL, NULL, "g", NULL, NULL, SSF_URI_UT_NONE },
+
+    /* RFC 2732 2 examples (IPv6 literals in URLs) */
+    { "http://[FEDC:BA98:7654:3210:FEDC:BA98:7654:3210]:80/index.html", false,
+      "http", NULL, "FEDC:BA98:7654:3210:FEDC:BA98:7654:3210", "80", "/index.html", NULL, NULL,
+      SSF_URI_UT_V6 },
+    { "http://[1080:0:0:0:8:800:200C:417A]/index.html", false,
+      "http", NULL, "1080:0:0:0:8:800:200C:417A", NULL, "/index.html", NULL, NULL,
+      SSF_URI_UT_V6 },
+    { "http://[3ffe:2a00:100:7031::1]", false,
+      "http", NULL, "3ffe:2a00:100:7031::1", NULL, "", NULL, NULL, SSF_URI_UT_V6 },
+    { "http://[1080::8:800:200C:417A]/foo", false,
+      "http", NULL, "1080::8:800:200C:417A", NULL, "/foo", NULL, NULL, SSF_URI_UT_V6 },
+    { "http://[::192.9.5.5]/ipng", false,
+      "http", NULL, "::192.9.5.5", NULL, "/ipng", NULL, NULL, SSF_URI_UT_V6 },
+    { "http://[::FFFF:129.144.52.38]:80/index.html", false,
+      "http", NULL, "::FFFF:129.144.52.38", "80", "/index.html", NULL, NULL, SSF_URI_UT_V6 },
+    { "http://[2010:836B:4179::836B:4179]", false,
+      "http", NULL, "2010:836B:4179::836B:4179", NULL, "", NULL, NULL, SSF_URI_UT_V6 },
+
+    /* RFC 3986 3.2.2 IPvFuture; "v" is case-insensitive (RFC 5234 2.3) */
+    { "s://[v1.fe80::a+en1]/", false,
+      "s", NULL, "v1.fe80::a+en1", NULL, "/", NULL, NULL, SSF_URI_UT_VF },
+    { "s://[VF.x]", false, "s", NULL, "VF.x", NULL, "", NULL, NULL, SSF_URI_UT_VF },
+
+    /* RFC 3986 3.2.1, 3.2.3: userinfo, empty port, empty authority */
+    { "s://u:p%41@h:/", false, "s", "u:p%41", "h", "", "/", NULL, NULL, SSF_URI_UT_REG },
+    { "s://@h", false, "s", "", "h", NULL, "", NULL, NULL, SSF_URI_UT_REG },
+    { "s://", false, "s", NULL, "", NULL, "", NULL, NULL, SSF_URI_UT_REG },
+    { "s://:", false, "s", NULL, "", "", "", NULL, NULL, SSF_URI_UT_REG },
+    { "s://h:0123456789/", false, "s", NULL, "h", "0123456789", "/", NULL, NULL,
+      SSF_URI_UT_REG },
+
+    /* RFC 3986 3.2.2: first match wins, so these numeric hosts are reg-names */
+    { "s://0.0.0.0", false, "s", NULL, "0.0.0.0", NULL, "", NULL, NULL, SSF_URI_UT_V4 },
+    { "s://255.255.255.255", false, "s", NULL, "255.255.255.255", NULL, "", NULL, NULL,
+      SSF_URI_UT_V4 },
+    { "s://9.10.99.100", false, "s", NULL, "9.10.99.100", NULL, "", NULL, NULL, SSF_URI_UT_V4 },
+    { "s://199.200.249.250", false, "s", NULL, "199.200.249.250", NULL, "", NULL, NULL,
+      SSF_URI_UT_V4 },
+    { "s://256.1.1.1", false, "s", NULL, "256.1.1.1", NULL, "", NULL, NULL, SSF_URI_UT_REG },
+    { "s://1.2.3.04", false, "s", NULL, "1.2.3.04", NULL, "", NULL, NULL, SSF_URI_UT_REG },
+    { "s://01.2.3.4", false, "s", NULL, "01.2.3.4", NULL, "", NULL, NULL, SSF_URI_UT_REG },
+    { "s://00.2.3.4", false, "s", NULL, "00.2.3.4", NULL, "", NULL, NULL, SSF_URI_UT_REG },
+    { "s://1.2.3", false, "s", NULL, "1.2.3", NULL, "", NULL, NULL, SSF_URI_UT_REG },
+    { "s://1.2.3.4.5", false, "s", NULL, "1.2.3.4.5", NULL, "", NULL, NULL, SSF_URI_UT_REG },
+    { "s://1.2.3.", false, "s", NULL, "1.2.3.", NULL, "", NULL, NULL, SSF_URI_UT_REG },
+    { "s://1..2.3", false, "s", NULL, "1..2.3", NULL, "", NULL, NULL, SSF_URI_UT_REG },
+    { "s://1234.1.1.1", false, "s", NULL, "1234.1.1.1", NULL, "", NULL, NULL, SSF_URI_UT_REG },
+    { "s://%41.b", false, "s", NULL, "%41.b", NULL, "", NULL, NULL, SSF_URI_UT_REG },
+
+    /* RFC 3986 3.3: path forms */
+    { "s:/a//b", false, "s", NULL, NULL, NULL, "/a//b", NULL, NULL, SSF_URI_UT_NONE },
+    { "s:", false, "s", NULL, NULL, NULL, "", NULL, NULL, SSF_URI_UT_NONE },
+    { "s:?", false, "s", NULL, NULL, NULL, "", "", NULL, SSF_URI_UT_NONE },
+    { "s:#", false, "s", NULL, NULL, NULL, "", NULL, "", SSF_URI_UT_NONE },
+    { "s:?#", false, "s", NULL, NULL, NULL, "", "", "", SSF_URI_UT_NONE },
+    { "s:a%2Fb%2f?q%20#f%7E", false, "s", NULL, NULL, NULL, "a%2Fb%2f", "q%20", "f%7E",
+      SSF_URI_UT_NONE },
+    { "s:/@:/?/?#/?", false, "s", NULL, NULL, NULL, "/@:/", "/?", "/?", SSF_URI_UT_NONE },
+    { "a+b-c.d1:x", false, "a+b-c.d1", NULL, NULL, NULL, "x", NULL, NULL, SSF_URI_UT_NONE },
+};
+
+/* Inputs that are not valid; the flag says whether a relative reference was allowed */
+typedef struct
+{
+    const char *uri;
+    bool isRelativeAllowed;
+} SSFURIUTParseBad_t;
+
+static const SSFURIUTParseBad_t _ssfURIUTParseBad[] =
+{
+    /* Relative references where a URI is required (RFC 3986 3, 4.3) */
+    { "g", false }, { "//g", false }, { "", false }, { "/a", false }, { "?q", false },
+    { "#f", false },
+    /* Bad scheme, or a ':' in the first segment of a relative path (RFC 3986 3.1, 4.2) */
+    { ":a", true }, { "1a:b", true }, { "a_b:c", true }, { "a%41:b", true },
+    { "this/is:ok?", false },
+    /* Bad percent-encoding (RFC 3986 2.1) */
+    { "s:%", false }, { "s:%4", false }, { "s:%G1", false }, { "s:%1G", false },
+    { "s:?%", false }, { "s:#%4", false }, { "s://%/", false }, { "s://u%@h", false },
+    /* Characters outside every component set (RFC 3986 2) */
+    { "s:a b", false }, { "s:a\"b", false }, { "s:a<b", false }, { "s:a>b", false },
+    { "s:a\\b", false }, { "s:a^b", false }, { "s:a`b", false }, { "s:a{b", false },
+    { "s:a|b", false }, { "s:a}b", false }, { "s:a\x7f", false }, { "s:\xc3\xa9", false },
+    { "s:a[b", false }, { "s:a]b", false }, { "s:#a#b", false }, { "s://h/a[", false },
+    /* Authority errors (RFC 3986 3.2) */
+    { "s://u@v@h", false }, { "s://h:8a", false }, { "s://h:-1", false }, { "s://h:8:9", false },
+    { "s://h[1]", false }, { "s://[::1", false }, { "s://[::1]x", false }, { "s://[]", false },
+    { "s://[::1]:8a", false }, { "s://::1/", false }, { "s://h]/", false },
+    /* IPvFuture errors (RFC 3986 3.2.2) */
+    { "s://[v.x]", false }, { "s://[v1x]", false }, { "s://[v1.]", false },
+    { "s://[vg.x]", false }, { "s://[v1.x%41]", false }, { "s://[v1.x/]", false },
+    { "s://[w1.x]", false }, { "s://[v1]", false }, { "s://[v]", false },
+};
+
+/* IPv6address (RFC 3986 3.2.2) text forms, valid and not, tested as "s://[...]/" */
+static const char *_ssfURIUTIPv6Ok[] =
+{
+    /* RFC 4291 2.2 */
+    "2001:DB8:0:0:8:800:200C:417A", "FF01:0:0:0:0:0:0:101", "0:0:0:0:0:0:0:1",
+    "0:0:0:0:0:0:0:0", "2001:DB8::8:800:200C:417A", "FF01::101", "::1", "::",
+    "0:0:0:0:0:0:13.1.68.3", "0:0:0:0:0:FFFF:129.144.52.38", "::13.1.68.3",
+    "::FFFF:129.144.52.38",
+    /* Each grammar alternative, and "::" at each position */
+    "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:1.2.3.4", "::2:3:4:5:6:7:8", "::3:4:5:6:7:1.2.3.4",
+    "1::3:4:5:6:7:8", "1::4:5:6:7:1.2.3.4", "1:2::4:5:6:7:8", "1:2:3::5:6:7:8",
+    "1:2:3:4::6:7:8", "1:2:3:4:5::7:8", "1:2:3:4:5:6::8", "1:2:3:4:5:6:7::", "1::",
+    "1::8", "1::1.2.3.4", "1:2:3:4:5::1.2.3.4", "abcd:ABCD:0:ffff::", "0000:00:0::",
+    "a::b:c", "::a:b", "a:b::",
+};
+
+static const char *_ssfURIUTIPv6Bad[] =
+{
+    "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7:8::", "::1:2:3:4:5:6:7:8",
+    "1::2::3", ":::", "::::", ":1::", "1::2:", ":1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7:8:",
+    "12345::", "g::", "1:2:3:4:5:6:7:1.2.3.4", "1.2.3.4::", "1.2.3.4:1::", "::1.2.3",
+    "::1.2.3.256", "::01.2.3.4", "::1.2.3.4:5", "::1.2.3.4.5", "1:2:3:4:5:6:7::1.2.3.4",
+    "::%41", "::1%25eth0", ":", "1", "1:", "::1.2.3.4x", "", "1:2:3:4:5:6:7:8:1.2.3.4",
+    "1::2:3:4:5:6:7:8", "::ffff:1.2.3.4:5",
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the component [off, off + len) equals expStr, or is absent when expStr NULL.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFURIUTCompIs(const char *uri, bool isPresent, uint16_t off, uint16_t len,
+                            const char *expStr)
+{
+    if (expStr == NULL) return ((isPresent == false) && (off == 0u) && (len == 0u));
+    return (isPresent && (strlen(expStr) == len) && (memcmp(&uri[off], expStr, len) == 0));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Rebuilds a reference from its parts (RFC 3986 5.3) and checks it equals the input.            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTRecompose(const char *uri, const SSFURIRef_t *ref)
+{
+    static char out[SSF_URI_MAX_LEN + 1u];
+    size_t n = 0;
+    bool isLiteral = (ref->hostType == SSF_URI_HOST_IPV6) ||
+                     (ref->hostType == SSF_URI_HOST_IPVFUTURE);
+
+#define SSF_URI_UT_PUT(p, l) { memcpy(&out[n], (p), (l)); n += (l); }
+    if (ref->schemeLen > 0u)
+    {
+        SSF_URI_UT_PUT(&uri[ref->schemeOff], ref->schemeLen);
+        SSF_URI_UT_PUT(":", 1u);
+    }
+    if (ref->hasAuthority)
+    {
+        SSF_URI_UT_PUT("//", 2u);
+        if (ref->hasUserinfo)
+        {
+            SSF_URI_UT_PUT(&uri[ref->userinfoOff], ref->userinfoLen);
+            SSF_URI_UT_PUT("@", 1u);
+        }
+        if (isLiteral) SSF_URI_UT_PUT("[", 1u);
+        SSF_URI_UT_PUT(&uri[ref->hostOff], ref->hostLen);
+        if (isLiteral) SSF_URI_UT_PUT("]", 1u);
+        if (ref->hasPort)
+        {
+            SSF_URI_UT_PUT(":", 1u);
+            SSF_URI_UT_PUT(&uri[ref->portOff], ref->portLen);
+        }
+    }
+    else
+    {
+        SSF_ASSERT(ref->hostType == SSF_URI_HOST_NONE);
+        SSF_ASSERT((ref->hasUserinfo == false) && (ref->hasPort == false));
+    }
+    SSF_URI_UT_PUT(&uri[ref->pathOff], ref->pathLen);
+    if (ref->hasQuery)
+    {
+        SSF_URI_UT_PUT("?", 1u);
+        SSF_URI_UT_PUT(&uri[ref->queryOff], ref->queryLen);
+    }
+    if (ref->hasFragment)
+    {
+        SSF_URI_UT_PUT("#", 1u);
+        SSF_URI_UT_PUT(&uri[ref->fragmentOff], ref->fragmentLen);
+    }
+#undef SSF_URI_UT_PUT
+    SSF_ASSERT(n == strlen(uri));
+    SSF_ASSERT(memcmp(out, uri, n) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks that a failed parse leaves *ref cleared.                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTIsCleared(const SSFURIRef_t *ref)
+{
+    SSFURIRef_t zero;
+
+    memset(&zero, 0, sizeof(zero));
+    zero.hostType = SSF_URI_HOST_NONE;
+    SSF_ASSERT(memcmp(ref, &zero, sizeof(zero)) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFURIParse() against the component vectors and the invalid inputs.                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTParseVectors(void)
+{
+    SSFURIRef_t ref;
+    size_t i;
+
+    for (i = 0; i < (sizeof(_ssfURIUTParseOk) / sizeof(_ssfURIUTParseOk[0])); i++)
+    {
+        const SSFURIUTParse_t *v = &_ssfURIUTParseOk[i];
+        size_t size = strlen(v->uri) + 1u;
+
+        memset(&ref, 0xa5, sizeof(ref));
+        SSF_ASSERT(SSFURIParse(v->uri, size, v->isRelativeAllowed, &ref));
+        SSF_ASSERT(_SSFURIUTCompIs(v->uri, (ref.schemeLen > 0u), ref.schemeOff, ref.schemeLen,
+                                   v->scheme));
+        SSF_ASSERT(_SSFURIUTCompIs(v->uri, ref.hasUserinfo, ref.userinfoOff, ref.userinfoLen,
+                                   v->userinfo));
+        SSF_ASSERT(_SSFURIUTCompIs(v->uri, ref.hasAuthority, ref.hostOff, ref.hostLen,
+                                   v->host));
+        SSF_ASSERT(_SSFURIUTCompIs(v->uri, ref.hasPort, ref.portOff, ref.portLen, v->port));
+        SSF_ASSERT(_SSFURIUTCompIs(v->uri, true, ref.pathOff, ref.pathLen, v->path));
+        SSF_ASSERT(_SSFURIUTCompIs(v->uri, ref.hasQuery, ref.queryOff, ref.queryLen, v->query));
+        SSF_ASSERT(_SSFURIUTCompIs(v->uri, ref.hasFragment, ref.fragmentOff, ref.fragmentLen,
+                                   v->fragment));
+        SSF_ASSERT(ref.hostType == v->hostType);
+        _SSFURIUTRecompose(v->uri, &ref);
+
+        /* A URI is also a valid URI-reference */
+        if (v->isRelativeAllowed == false)
+        {
+            SSF_ASSERT(SSFURIParse(v->uri, size, true, &ref));
+        }
+        /* A size that cuts off the NUL is not a string */
+        SSF_ASSERT(SSFURIParse(v->uri, size - 1u, true, &ref) == false);
+        _SSFURIUTIsCleared(&ref);
+    }
+
+    for (i = 0; i < (sizeof(_ssfURIUTParseBad) / sizeof(_ssfURIUTParseBad[0])); i++)
+    {
+        const SSFURIUTParseBad_t *v = &_ssfURIUTParseBad[i];
+
+        memset(&ref, 0xa5, sizeof(ref));
+        SSF_ASSERT(SSFURIParse(v->uri, strlen(v->uri) + 1u, v->isRelativeAllowed, &ref) == false);
+        _SSFURIUTIsCleared(&ref);
+    }
+
+    /* uriSize 0 holds no string */
+    SSF_ASSERT(SSFURIParse("s:", 0u, true, &ref) == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFURIParse() on the IPv6address forms.                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTParseIPv6(void)
+{
+    SSFURIRef_t ref;
+    char uri[64];
+    size_t i;
+    size_t len;
+
+    for (i = 0; i < (sizeof(_ssfURIUTIPv6Ok) / sizeof(_ssfURIUTIPv6Ok[0])); i++)
+    {
+        len = strlen(_ssfURIUTIPv6Ok[i]);
+        SSF_ASSERT((len + 8u) <= sizeof(uri));
+        memcpy(uri, "s://[", 5u);
+        memcpy(&uri[5], _ssfURIUTIPv6Ok[i], len);
+        memcpy(&uri[5u + len], "]/", 3u);
+        SSF_ASSERT(SSFURIParse(uri, sizeof(uri), false, &ref));
+        SSF_ASSERT(ref.hostType == SSF_URI_HOST_IPV6);
+        SSF_ASSERT((ref.hostOff == 5u) && (ref.hostLen == len));
+        _SSFURIUTRecompose(uri, &ref);
+    }
+    for (i = 0; i < (sizeof(_ssfURIUTIPv6Bad) / sizeof(_ssfURIUTIPv6Bad[0])); i++)
+    {
+        len = strlen(_ssfURIUTIPv6Bad[i]);
+        SSF_ASSERT((len + 8u) <= sizeof(uri));
+        memcpy(uri, "s://[", 5u);
+        memcpy(&uri[5], _ssfURIUTIPv6Bad[i], len);
+        memcpy(&uri[5u + len], "]/", 3u);
+        SSF_ASSERT(SSFURIParse(uri, sizeof(uri), false, &ref) == false);
+        _SSFURIUTIsCleared(&ref);
+    }
+}
+
+/* Templates for the exhaustive byte test: X marks the byte under test */
+typedef enum
+{
+    SSF_URI_UT_AT_SCHEME,
+    SSF_URI_UT_AT_USERINFO,
+    SSF_URI_UT_AT_HOST,
+    SSF_URI_UT_AT_PORT,
+    SSF_URI_UT_AT_PATH,
+    SSF_URI_UT_AT_FIRST_SEGMENT,
+    SSF_URI_UT_AT_QUERY,
+    SSF_URI_UT_AT_FRAGMENT,
+    SSF_URI_UT_AT_IPVFUTURE,
+    SSF_URI_UT_AT_MAX
+} SSFURIUTAt_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks every byte value at every component position against the RFC 3986 sets.                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTParseBytes(void)
+{
+    static const char *tmpl[SSF_URI_UT_AT_MAX] =
+    {
+        "aX:b", "s://X@h", "s://X/", "s://h:X/", "s:/aXb", "aXb", "s:?aX", "s:#aX", "s://[v1.X]/"
+    };
+    static const char *set[SSF_URI_UT_AT_MAX] =
+    {
+        SSF_URI_UT_SCHEME, SSF_URI_UT_USERINFO, SSF_URI_UT_REG_NAME, SSF_URI_UT_DIGIT,
+        SSF_URI_UT_PATH, SSF_URI_UT_PATH, SSF_URI_UT_QUERY, SSF_URI_UT_QUERY,
+        SSF_URI_UT_REG_NAME ":"
+    };
+    SSFURIRef_t ref;
+    char uri[16];
+    uint32_t at;
+    uint32_t c;
+
+    for (at = 0; at < SSF_URI_UT_AT_MAX; at++)
+    {
+        size_t x = (size_t)(strchr(tmpl[at], 'X') - tmpl[at]);
+        size_t size = strlen(tmpl[at]) + 1u;
+
+        for (c = 0; c < 256u; c++)
+        {
+            bool isParsed;
+            bool isMatch = false;
+            bool isExpected = ((c != 0u) && (strchr(set[at], (int)c) != NULL));
+
+            memcpy(uri, tmpl[at], size);
+            uri[x] = (char)c;
+            isParsed = SSFURIParse(uri, size, (at == SSF_URI_UT_AT_FIRST_SEGMENT), &ref);
+            /* Did the byte land, alone, in the component the template targets? */
+            if (isParsed)
+            {
+                switch (at)
+                {
+                case SSF_URI_UT_AT_SCHEME:
+                    isMatch = (ref.schemeLen == 2u);
+                    break;
+                case SSF_URI_UT_AT_USERINFO:
+                    isMatch = (ref.hasUserinfo && (ref.userinfoLen == 1u));
+                    break;
+                case SSF_URI_UT_AT_HOST:
+                    isMatch = ((ref.hostLen == 1u) && (ref.hostType == SSF_URI_HOST_REG_NAME));
+                    break;
+                case SSF_URI_UT_AT_PORT:
+                    isMatch = (ref.hasPort && (ref.portLen == 1u));
+                    break;
+                case SSF_URI_UT_AT_PATH:
+                    isMatch = ((ref.pathLen == 4u) && (ref.hasQuery == false) &&
+                               (ref.hasFragment == false));
+                    break;
+                case SSF_URI_UT_AT_FIRST_SEGMENT:
+                    isMatch = ((ref.schemeLen == 0u) && (ref.pathLen == 3u) &&
+                               (ref.hasQuery == false) && (ref.hasFragment == false));
+                    break;
+                case SSF_URI_UT_AT_QUERY:
+                    isMatch = (ref.hasQuery && (ref.queryLen == 2u) &&
+                               (ref.hasFragment == false));
+                    break;
+                case SSF_URI_UT_AT_FRAGMENT:
+                    isMatch = (ref.hasFragment && (ref.fragmentLen == 2u));
+                    break;
+                default:
+                    isMatch = ((ref.hostType == SSF_URI_HOST_IPVFUTURE) && (ref.hostLen == 4u));
+                    break;
+                }
+                _SSFURIUTRecompose(uri, &ref);
+            }
+            else
+            {
+                _SSFURIUTIsCleared(&ref);
+            }
+            /* ':' in the first segment of a relative path makes it a scheme instead */
+            if ((at == SSF_URI_UT_AT_FIRST_SEGMENT) && (c == ':')) isExpected = false;
+            SSF_ASSERT(isMatch == isExpected);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks every byte value where only a hex digit or a letter is allowed.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTParseHexAlpha(void)
+{
+    static const char *tmpl[] = { "s:%X0", "s:%0X", "s://[vX.a]/", "Xa:b" };
+    static const char *set[] =
+    {
+        SSF_URI_UT_DIGIT "ABCDEFabcdef", SSF_URI_UT_DIGIT "ABCDEFabcdef",
+        SSF_URI_UT_DIGIT "ABCDEFabcdef", SSF_URI_UT_ALPHA
+    };
+    SSFURIRef_t ref;
+    char uri[16];
+    size_t t;
+    uint32_t c;
+
+    for (t = 0; t < (sizeof(tmpl) / sizeof(tmpl[0])); t++)
+    {
+        size_t x = (size_t)(strchr(tmpl[t], 'X') - tmpl[t]);
+        size_t size = strlen(tmpl[t]) + 1u;
+
+        for (c = 0; c < 256u; c++)
+        {
+            bool isExpected = ((c != 0u) && (strchr(set[t], (int)c) != NULL));
+            bool isParsed;
+
+            memcpy(uri, tmpl[t], size);
+            uri[x] = (char)c;
+            isParsed = SSFURIParse(uri, size, false, &ref);
+            /* The scheme template also parses with a ':' in a path; it must hold the scheme */
+            if (isParsed && (t == 3u)) isParsed = (ref.schemeLen == 2u);
+            SSF_ASSERT(isParsed == isExpected);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFURIParse() at the SSF_URI_MAX_LEN limit.                                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFURIUTParseLimits(void)
+{
+    static char big[SSF_URI_MAX_LEN + 2u];
+    SSFURIRef_t ref;
+
+    /* SSF_URI_MAX_LEN characters, with the last component ending at offset 65535 */
+    memset(big, 'b', sizeof(big));
+    memcpy(big, "s:/", 3u);
+    big[SSF_URI_MAX_LEN - 2u] = '#';
+    big[SSF_URI_MAX_LEN] = '\0';
+    SSF_ASSERT(SSFURIParse(big, sizeof(big), false, &ref));
+    SSF_ASSERT((ref.pathOff == 2u) && (ref.pathLen == (SSF_URI_MAX_LEN - 4u)));
+    SSF_ASSERT((ref.fragmentOff == (SSF_URI_MAX_LEN - 1u)) && (ref.fragmentLen == 1u));
+    _SSFURIUTRecompose(big, &ref);
+
+    /* One character more */
+    big[SSF_URI_MAX_LEN] = 'b';
+    big[SSF_URI_MAX_LEN + 1u] = '\0';
+    SSF_ASSERT(SSFURIParse(big, sizeof(big), false, &ref) == false);
+    _SSFURIUTIsCleared(&ref);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Checks that every SSF_REQUIRE of every function asserts.                                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFURIUTContracts(void)
@@ -134,5 +692,10 @@ void SSFURIUnitTest(void)
 {
     _SSFURIUTContracts();
     _SSFURIUTDecodeAlias();
+    _SSFURIUTParseVectors();
+    _SSFURIUTParseIPv6();
+    _SSFURIUTParseBytes();
+    _SSFURIUTParseHexAlpha();
+    _SSFURIUTParseLimits();
 }
 #endif /* SSF_CONFIG_URI_UNIT_TEST */

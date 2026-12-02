@@ -186,6 +186,9 @@ typedef enum
     /* _net/ssfhttpc HTTP client (SSF_SM_HTTPC .. SSF_SM_HTTPC_LAST) */
     SSF_SM_EVENT_HTTPC_CLOSE,              /* API: SSFHTTPCClose() */
     SSF_SM_EVENT_HTTPC_REQUEST,            /* API: SSFHTTPCRequest() accepted a request */
+    SSF_SM_EVENT_HTTPC_TRANSPORT_OPEN,     /* Pump: pollOpen() succeeded */
+    SSF_SM_EVENT_HTTPC_LINK_FAIL,          /* Pump: the transport failed; data: the result */
+    SSF_SM_EVENT_HTTPC_TO_CONNECT,         /* Timer: connectTimeout expired */
     SSF_SM_EVENT_MAX
 } SSFSMEventList_t;
 

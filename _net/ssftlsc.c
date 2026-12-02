@@ -1713,6 +1713,7 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
                                             session->hsScratch.clientHello, session->hsScratchLen);
             if (r != SSF_TLS_IO_SUCCESS) return r;
             session->clientHelloSent = true;
+            session->hsState = SSF_TLSC_HS_RECV_SH;
             session->helperStep = 3;
             /* fall through */
         case 3:

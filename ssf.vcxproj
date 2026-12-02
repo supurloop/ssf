@@ -370,6 +370,7 @@
     <ClInclude Include="_net\ssfnetws.h" />
     <ClInclude Include="_net\ssftlsc.h" />
     <ClInclude Include="_net\ssftlsc_ut_client.h" />
+    <ClInclude Include="_net\ssftlsc_ut_rfc8448.h" />
     <ClInclude Include="_opt\ssfasn1_opt.h" />
     <ClInclude Include="_opt\ssfawsprov_opt.h" />
     <ClInclude Include="_opt\ssfbase64url_opt.h" />

@@ -8,7 +8,7 @@ Network protocol clients and the byte stream transport interface they run on.
 |--------|-------------|--------------|---------------|
 | ssfawsprov | AWS IoT Core Fleet Provisioning over MQTT (CreateCertificateFromCsr, RegisterThing); not yet validated against a live AWS account | ssfawsprov.c, ssfawsprov.h | [ssfawsprov.md](ssfawsprov.md) |
 | ssfhttphdr | HTTP/1.1 request head builder, strict response head parser (RFC 9112) and body framing checks (Transfer-Encoding, Content-Length) and a streaming chunked decoder and encoder; shared by HTTP users | ssfhttphdr.c, ssfhttphdr.h | [ssfhttphdr.md](ssfhttphdr.md) |
-| ssfhttpc | HTTP/1.1 client, several connections, plaintext or TLS; in development (connection slots, request acceptance so far) | ssfhttpc.c, ssfhttpc.h | [ssfhttpc.md](ssfhttpc.md) |
+| ssfhttpc | HTTP/1.1 client, several connections, plaintext or TLS; in development (connection slots, requests, connecting so far) | ssfhttpc.c, ssfhttpc.h | [ssfhttpc.md](ssfhttpc.md) |
 | ssfmqttc | MQTT 3.1.1 client, QoS 0 and 1, single connection | ssfmqttc.c, ssfmqttc.h | [ssfmqttc.md](ssfmqttc.md) |
 | ssfmqttpkt | MQTT 3.1.1 control packet framing, encoding and decoding | ssfmqttpkt.c, ssfmqttpkt.h | — |
 | ssfnet | Non-blocking byte stream transport interface | ssfnet.h | [below](#ssfnet-transport-interface) |
@@ -252,9 +252,12 @@ ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
   succeeded. Cleared when the connection closes and when `SSFTLSCSetALPN()` is called.
 - `SSFTLSCSetTrace(session, traceFnOpt, traceCtxOpt)` sets an optional per-connection trace
   callback; a NULL `traceFnOpt` disables tracing.
-- `SSFTLSCGetHandshakeState(session)` returns the current handshake state. The `_DERIVE_HS_KEYS`
-  (ECDH and the handshake key schedule), `_VERIFY_CHAIN`, `_VERIFY_SIG` and `_SIGN_CV` (the client
-  CertificateVerify signature) states are the inline crypto steps. `_RECV_FIN_SEND_FIN` also sends
+- `SSFTLSCGetHandshakeState(session)` returns the current handshake state. `_SEND_CH` lasts until
+  the inner transport is connected and the ClientHello is sent, `_RECV_SH` from then until the
+  ServerHello (a HelloRetryRequest and the second ClientHello included), so a failure in
+  `_SEND_CH` came before the server could answer. The `_DERIVE_HS_KEYS` (ECDH and the handshake
+  key schedule), `_VERIFY_CHAIN`, `_VERIFY_SIG` and `_SIGN_CV` (the client CertificateVerify
+  signature) states are the inline crypto steps. `_RECV_FIN_SEND_FIN` also sends
   the client Finished when there is no client authentication; with it, `_SEND_CLIENT_CERT` and
   `_SEND_CV_FIN` send the client flight.
 - `SSFTLSCIsPeerCloseNotify(session)` returns true if the server's close_notify ended this

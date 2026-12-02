@@ -72,8 +72,8 @@ typedef enum
 typedef enum
 {
     SSF_TLSC_HS_IDLE,
-    SSF_TLSC_HS_SEND_CH,
-    SSF_TLSC_HS_RECV_SH,
+    SSF_TLSC_HS_SEND_CH,             /* Inner transport connecting, ClientHello going out */
+    SSF_TLSC_HS_RECV_SH,             /* ClientHello sent; ServerHello (or HRR) awaited */
     SSF_TLSC_HS_DERIVE_HS_KEYS,      /* Crypto step: ECDH + handshake key schedule */
     SSF_TLSC_HS_RECV_EE_CERT,
     SSF_TLSC_HS_VERIFY_CHAIN,        /* Crypto step: certificate chain verification */

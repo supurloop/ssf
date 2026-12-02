@@ -204,6 +204,8 @@ struct SSFHTTPCConn
     SSFHTTPCReq_t req;                   /* Its callbacks and options; strings not kept */
     size_t txLen;                        /* Head and copied body in txBuf */
     uint8_t pending;                     /* Events posted to the slot's machine, not handled */
+    bool isTransportOpen;                /* open() succeeded and close() is still owed */
+    bool isOutcomePosted;                /* The pump posted how opening ended, not yet handled */
 };
 
 /* --------------------------------------------------------------------------------------------- */
@@ -241,6 +243,7 @@ void SSFHTTPCUnitTest(void);
 extern bool _SSFHTTPCAllocFailForTest;
 extern uint32_t _SSFHTTPCAllocCountForTest;
 extern uint32_t _SSFHTTPCFreeCountForTest;
+extern void (*_SSFHTTPCReleaseHookForTest)(const SSFHTTPCConn_t *conn);
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
 
 #ifdef __cplusplus

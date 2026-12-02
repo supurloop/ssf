@@ -36,46 +36,97 @@
 #include "ssfport.h"
 #include "ssfsm.h"
 #include "ssfhttpc.h"
+#include "ssftlsc_ut_client.h"
+#include "ssftlsc_ut_rfc8448.h"
 
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
 
 /* --------------------------------------------------------------------------------------------- */
-/* Mock TCP transport: no I/O in the M01 tests, but every operation is present.                  */
+/* Mock TCP transport: each one scripted and observed through its _utMock entry.                 */
 /* --------------------------------------------------------------------------------------------- */
+typedef struct
+{
+    bool isOpenRefused;                  /* open() returns false */
+    const SSFNetIOResult_t *pollSeqOpt;  /* pollOpen() results; NULL => WANT_READ; last repeats */
+    size_t pollSeqLen;
+    size_t pollPos;
+    uint32_t openCount;
+    uint32_t pollCount;
+    uint32_t closeCount;
+    char host[SSF_HTTPC_CONFIG_MAX_HOST_SIZE];
+    uint16_t port;
+    uint8_t out[1024];                   /* Everything sent */
+    size_t outLen;
+    uint8_t in[2048];                    /* What recv() delivers, then WANT_READ or CLOSED */
+    size_t inLen;
+    size_t inPos;
+    bool isInClosed;
+} SSFHTTPCUTMock_t;
+
+static SSFNetTransport_t _utTcp[SSF_HTTPC_CONFIG_MAX_CONNS + 1u];
+static SSFHTTPCUTMock_t _utMock[SSF_HTTPC_CONFIG_MAX_CONNS + 1u];
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the script of mock transport t.                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPCUTMock_t *_SSFHTTPCUTMockOf(const SSFNetTransport_t *t)
+{
+    size_t i = (size_t)(t - _utTcp);
+
+    SSF_ASSERT(i < (sizeof(_utTcp) / sizeof(_utTcp[0])));
+    return &_utMock[i];
+}
+
 static bool _SSFHTTPCUTOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostSize,
                             uint16_t port)
 {
-    (void)t;
-    (void)hostStr;
-    (void)hostSize;
-    (void)port;
-    return true;
+    SSFHTTPCUTMock_t *m = _SSFHTTPCUTMockOf(t);
+    size_t len = strlen(hostStr);
+
+    SSF_ASSERT((len < hostSize) && (len < sizeof(m->host)));
+    memcpy(m->host, hostStr, len + 1u);
+    m->port = port;
+    m->openCount++;
+    return (m->isOpenRefused == false);
 }
 
 static SSFNetIOResult_t _SSFHTTPCUTPollOpen(SSFNetTransport_t *t)
 {
-    (void)t;
-    return SSF_NET_IO_WANT_READ;
+    SSFHTTPCUTMock_t *m = _SSFHTTPCUTMockOf(t);
+    SSFNetIOResult_t r;
+
+    m->pollCount++;
+    if (m->pollSeqOpt == NULL) return SSF_NET_IO_WANT_READ;
+    r = m->pollSeqOpt[m->pollPos];
+    if ((m->pollPos + 1u) < m->pollSeqLen) m->pollPos++;
+    return r;
 }
 
 static SSFNetIOResult_t _SSFHTTPCUTSend(SSFNetTransport_t *t, const uint8_t *buf, size_t bufLen,
                                         size_t *sentOut)
 {
-    (void)t;
-    (void)buf;
-    (void)bufLen;
-    *sentOut = 0;
-    return SSF_NET_IO_WANT_WRITE;
+    SSFHTTPCUTMock_t *m = _SSFHTTPCUTMockOf(t);
+
+    SSF_ASSERT(bufLen <= (sizeof(m->out) - m->outLen));
+    memcpy(&m->out[m->outLen], buf, bufLen);
+    m->outLen += bufLen;
+    *sentOut = bufLen;
+    return SSF_NET_IO_SUCCESS;
 }
 
 static SSFNetIOResult_t _SSFHTTPCUTRecv(SSFNetTransport_t *t, uint8_t *buf, size_t bufSize,
                                         size_t *gotOut)
 {
-    (void)t;
-    (void)buf;
-    (void)bufSize;
+    SSFHTTPCUTMock_t *m = _SSFHTTPCUTMockOf(t);
+    size_t n = m->inLen - m->inPos;
+
     *gotOut = 0;
-    return SSF_NET_IO_WANT_READ;
+    if (n == 0u) return m->isInClosed ? SSF_NET_IO_CLOSED : SSF_NET_IO_WANT_READ;
+    if (n > bufSize) n = bufSize;
+    memcpy(buf, &m->in[m->inPos], n);
+    m->inPos += n;
+    *gotOut = n;
+    return SSF_NET_IO_SUCCESS;
 }
 
 static SSFNetIOResult_t _SSFHTTPCUTShutdown(SSFNetTransport_t *t)
@@ -86,10 +137,18 @@ static SSFNetIOResult_t _SSFHTTPCUTShutdown(SSFNetTransport_t *t)
 
 static void _SSFHTTPCUTClose(SSFNetTransport_t *t)
 {
-    (void)t;
+    _SSFHTTPCUTMockOf(t)->closeCount++;
 }
 
-static SSFNetTransport_t _utTcp[SSF_HTTPC_CONFIG_MAX_CONNS + 1u];
+/* --------------------------------------------------------------------------------------------- */
+/* Appends len bytes to what mock transport i delivers.                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTMockIn(uint32_t i, const void *bytes, size_t len)
+{
+    SSF_ASSERT(len <= (sizeof(_utMock[i].in) - _utMock[i].inLen));
+    memcpy(&_utMock[i].in[_utMock[i].inLen], bytes, len);
+    _utMock[i].inLen += len;
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* Sets *opts to valid plaintext options for host over mock transport i.                         */
@@ -105,6 +164,7 @@ static void _SSFHTTPCUTOpts(SSFHTTPCConnOpts_t *opts, SSFCStrIn_t hostStr, uint3
     _utTcp[i].recv = _SSFHTTPCUTRecv;
     _utTcp[i].shutdown = _SSFHTTPCUTShutdown;
     _utTcp[i].close = _SSFHTTPCUTClose;
+    memset(&_utMock[i], 0, sizeof(_utMock[i]));
     memset(opts, 0, sizeof(*opts));
     opts->host = hostStr;
     opts->tcp = &_utTcp[i];
@@ -121,7 +181,7 @@ static void _SSFHTTPCUTOpts(SSFHTTPCConnOpts_t *opts, SSFCStrIn_t hostStr, uint3
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCUTDrain(void)
 {
-    while (SSFSMTask(NULL)) { }
+    (void)SSFSMTask(NULL);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -792,6 +852,540 @@ static void _SSFHTTPCUTRequest(void)
     SSF_ASSERT(_utDoneResult == SSF_HTTPC_RESULT_CANCELLED);
 }
 
+/* What one connection's callbacks saw: C connected, F connect failed, X closed, D done */
+typedef struct
+{
+    char log[16];
+    size_t len;
+    SSFHTTPCResult_t result;
+    SSFHTTPCReason_t reason;
+    SSFHTTPCState_t stateAtDone;
+    bool isReRequest;                    /* doneFn requests again, once */
+} SSFHTTPCUTRec_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Appends c to rec's log.                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTLog(SSFHTTPCUTRec_t *rec, char c)
+{
+    SSF_ASSERT(rec->len < (sizeof(rec->log) - 1u));
+    rec->log[rec->len++] = c;
+    rec->log[rec->len] = '\0';
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* eventFn: logs the event and keeps its reason.                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTRecEvent(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCEvent_t event,
+                                SSFHTTPCReason_t reason)
+{
+    SSFHTTPCUTRec_t *rec = (SSFHTTPCUTRec_t *)ctx;
+
+    SSF_ASSERT(conn != NULL);
+    _SSFHTTPCUTLog(rec, (event == SSF_HTTPC_EVENT_CONNECTED) ? 'C' :
+                        ((event == SSF_HTTPC_EVENT_CONNECT_FAILED) ? 'F' : 'X'));
+    rec->reason = reason;
+}
+
+static void _SSFHTTPCUTGet(SSFHTTPCConn_t *conn, SSFHTTPCUTRec_t *rec);
+
+/* --------------------------------------------------------------------------------------------- */
+/* doneFn: logs the end of the request, its result and the state it left.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTRecDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result,
+                               uint16_t status)
+{
+    SSFHTTPCUTRec_t *rec = (SSFHTTPCUTRec_t *)ctx;
+
+    SSF_ASSERT(status == 0u);
+    _SSFHTTPCUTLog(rec, 'D');
+    rec->result = result;
+    rec->stateAtDone = conn->state;
+    if (rec->isReRequest)
+    {
+        rec->isReRequest = false;
+        _SSFHTTPCUTGet(conn, rec);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Requests GET / on conn with its callbacks logging to rec; the log is not cleared.             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTGet(SSFHTTPCConn_t *conn, SSFHTTPCUTRec_t *rec)
+{
+    SSFHTTPCReq_t req;
+
+    _SSFHTTPCUTReq(&req, "GET", "/");
+    req.doneFn = _SSFHTTPCUTRecDone;
+    req.ctxOpt = rec;
+    SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Clears rec and opens a connection over mock i whose events it logs.                           */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPCConn_t *_SSFHTTPCUTOpenRec(SSFHTTPCConnOpts_t *opts, SSFHTTPCUTRec_t *rec)
+{
+    SSFHTTPCConn_t *conn;
+
+    memset(rec, 0, sizeof(*rec));
+    opts->eventFnOpt = _SSFHTTPCUTRecEvent;
+    opts->eventCtxOpt = rec;
+    SSF_ASSERT(SSFHTTPCOpen(opts, &conn));
+    return conn;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Pumps ssfhttpc and ssfsm until rec's log ends with c, for at most 5 s.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTPumpUntil(const SSFHTTPCUTRec_t *rec, char c)
+{
+    SSFPortTick_t end = SSFPortGetTick64() + (5u * SSF_TICKS_PER_SEC);
+
+    while (((rec->len == 0u) || (rec->log[rec->len - 1u] != c)) && (SSFPortGetTick64() < end))
+    {
+        (void)SSFHTTPCTask(NULL);
+        _SSFHTTPCUTDrain();
+    }
+    SSF_ASSERT((rec->len > 0u) && (rec->log[rec->len - 1u] == c));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Pumps ssfhttpc, then ssfsm, once.                                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTPump(void)
+{
+    (void)SSFHTTPCTask(NULL);
+    _SSFHTTPCUTDrain();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks connecting over plain TCP: results, events, the poll cadence and the deadline.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTConnect(void)
+{
+    static const SSFNetIOResult_t wantsThenOk[] =
+    {
+        SSF_NET_IO_WANT_READ, SSF_NET_IO_WANT_WRITE, SSF_NET_IO_WANT_READ, SSF_NET_IO_SUCCESS
+    };
+    static const SSFNetIOResult_t fails[] = { SSF_NET_IO_ERROR, SSF_NET_IO_CLOSED };
+    static const SSFNetIOResult_t errThenOk[] = { SSF_NET_IO_ERROR, SSF_NET_IO_SUCCESS };
+    static const SSFNetIOResult_t ok[] = { SSF_NET_IO_SUCCESS };
+    SSFHTTPCUTRec_t recs[SSF_HTTPC_CONFIG_MAX_CONNS];
+    SSFHTTPCConn_t *conns[SSF_HTTPC_CONFIG_MAX_CONNS];
+    SSFHTTPCConnOpts_t opts;
+    SSFHTTPCUTRec_t rec;
+    SSFHTTPCConn_t *conn;
+    SSFPortTick_t to;
+    uint32_t i;
+    uint32_t k;
+
+    SSFHTTPCInit();
+
+    /* open() refused: CONNECT_FAILED, the event before doneFn, still IDLE, nothing to close */
+    _SSFHTTPCUTOpts(&opts, "example.com", 0);
+    conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+    _utMock[0].isOpenRefused = true;
+    _SSFHTTPCUTGet(conn, &rec);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT((strcmp(rec.log, "FD") == 0) && (rec.result == SSF_HTTPC_RESULT_CONNECT_FAILED));
+    SSF_ASSERT((rec.reason == SSF_HTTPC_REASON_CONNECT_FAILED) &&
+               (rec.stateAtDone == SSF_HTTPC_STATE_IDLE));
+    SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_IDLE);
+    SSF_ASSERT(SSFHTTPCIsBusy(conn) == false);
+    SSF_ASSERT((_utMock[0].openCount == 1u) && (_utMock[0].closeCount == 0u));
+    SSF_ASSERT((strcmp(_utMock[0].host, "example.com") == 0) && (_utMock[0].port == 80u));
+
+    /* Connected after three WANTs: each lowers the next timeout to the poll cadence (U38) */
+    _utMock[0].isOpenRefused = false;
+    _utMock[0].pollSeqOpt = wantsThenOk;
+    _utMock[0].pollSeqLen = sizeof(wantsThenOk) / sizeof(wantsThenOk[0]);
+    rec.len = 0;
+    _SSFHTTPCUTGet(conn, &rec);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT((SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_CONNECTING) && (rec.len == 0u));
+    SSF_ASSERT(_utMock[0].openCount == 2u);
+    to = SSF_MAX_NEXT_TIMEOUT;
+    SSF_ASSERT(SSFHTTPCTask(&to) == false);
+    SSF_ASSERT(to == SSF_HTTPC_CONFIG_OPEN_POLL_TICKS);
+    to = 1u;
+    SSF_ASSERT(SSFHTTPCTask(&to) == false);
+    SSF_ASSERT(to == 1u);
+    SSF_ASSERT(SSFHTTPCTask(NULL) == false);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT((SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_CONNECTING) && (rec.len == 0u));
+    to = SSF_MAX_NEXT_TIMEOUT;
+    (void)SSFHTTPCTask(&to);
+    SSF_ASSERT(to == SSF_MAX_NEXT_TIMEOUT);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT((strcmp(rec.log, "C") == 0) && (rec.reason == SSF_HTTPC_REASON_NONE));
+    SSF_ASSERT((SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_SENDING) && SSFHTTPCIsBusy(conn));
+    SSF_ASSERT(_utMock[0].pollCount == 4u);
+
+    /* Connected: not polled again; Close ends the request now and the connection on CLOSE */
+    _SSFHTTPCUTPump();
+    SSF_ASSERT(_utMock[0].pollCount == 4u);
+    SSFHTTPCClose(conn);
+    SSF_ASSERT(strncmp(rec.log, "CD", 2u) == 0);
+    SSF_ASSERT(rec.result == SSF_HTTPC_RESULT_CANCELLED);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT((strcmp(rec.log, "CDX") == 0) && (rec.reason == SSF_HTTPC_REASON_APP_CLOSE));
+    SSF_ASSERT((_utMock[0].closeCount == 1u) && (conn->magic == 0u));
+
+    /* ERROR or CLOSED while connecting: CONNECT_FAILED, the transport closed; then it connects */
+    for (i = 0; i < 2u; i++)
+    {
+        _SSFHTTPCUTOpts(&opts, "example.com", 0);
+        opts.portOpt = 8080u;
+        conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+        _utMock[0].pollSeqOpt = &fails[i];
+        _utMock[0].pollSeqLen = 1u;
+        _SSFHTTPCUTGet(conn, &rec);
+        _SSFHTTPCUTDrain();
+        _SSFHTTPCUTPump();
+        SSF_ASSERT((strcmp(rec.log, "FD") == 0) &&
+                   (rec.result == SSF_HTTPC_RESULT_CONNECT_FAILED));
+        SSF_ASSERT((rec.reason == SSF_HTTPC_REASON_CONNECT_FAILED) &&
+                   (rec.stateAtDone == SSF_HTTPC_STATE_IDLE));
+        SSF_ASSERT((_utMock[0].closeCount == 1u) && (_utMock[0].port == 8080u));
+        SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_IDLE);
+        _utMock[0].pollSeqOpt = ok;
+        rec.len = 0;
+        _SSFHTTPCUTGet(conn, &rec);
+        _SSFHTTPCUTDrain();
+        _SSFHTTPCUTPump();
+        SSF_ASSERT((strcmp(rec.log, "C") == 0) && (_utMock[0].openCount == 2u));
+        SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_SENDING);
+        SSFHTTPCClose(conn);
+        _SSFHTTPCUTDrain();
+        SSF_ASSERT((strcmp(rec.log, "CDX") == 0) && (_utMock[0].closeCount == 2u));
+    }
+
+    /* A request from doneFn after a failure connects again */
+    _SSFHTTPCUTOpts(&opts, "example.com", 0);
+    conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+    _utMock[0].pollSeqOpt = errThenOk;
+    _utMock[0].pollSeqLen = 2u;
+    rec.isReRequest = true;
+    _SSFHTTPCUTGet(conn, &rec);
+    _SSFHTTPCUTDrain();
+    _SSFHTTPCUTPumpUntil(&rec, 'C');
+    SSF_ASSERT(strcmp(rec.log, "FDC") == 0);
+    SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_SENDING);
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTDrain();
+
+    /* Closed while connecting: cancelled, then CLOSED (APP_CLOSE); no more polls */
+    _SSFHTTPCUTOpts(&opts, "example.com", 0);
+    conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+    _SSFHTTPCUTGet(conn, &rec);
+    _SSFHTTPCUTDrain();
+    SSFHTTPCClose(conn);
+    k = _utMock[0].pollCount;
+    (void)SSFHTTPCTask(NULL);
+    SSF_ASSERT(_utMock[0].pollCount == k);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT((strcmp(rec.log, "DX") == 0) && (rec.result == SSF_HTTPC_RESULT_CANCELLED));
+    SSF_ASSERT((rec.reason == SSF_HTTPC_REASON_APP_CLOSE) && (_utMock[0].closeCount == 1u));
+
+    /* Without an eventFn only doneFn is called */
+    _SSFHTTPCUTOpts(&opts, "example.com", 0);
+    conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+    conn->opts.eventFnOpt = NULL;
+    conn->opts.eventCtxOpt = NULL;
+    _utMock[0].isOpenRefused = true;
+    _SSFHTTPCUTGet(conn, &rec);
+    _SSFHTTPCUTDrain();
+    _utMock[0].isOpenRefused = false;
+    _utMock[0].pollSeqOpt = ok;
+    _utMock[0].pollSeqLen = 1u;
+    _SSFHTTPCUTGet(conn, &rec);
+    _SSFHTTPCUTDrain();
+    _SSFHTTPCUTPump();
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT(strcmp(rec.log, "DD") == 0);
+
+    /* The connect deadline: CONNECT_TIMEOUT, the transport closed */
+    _SSFHTTPCUTOpts(&opts, "example.com", 0);
+    opts.connectTimeout = 2u;
+    conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+    _SSFHTTPCUTGet(conn, &rec);
+    _SSFHTTPCUTDrain();
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((strcmp(rec.log, "FD") == 0) && (rec.result == SSF_HTTPC_RESULT_CONNECT_TIMEOUT));
+    SSF_ASSERT((rec.reason == SSF_HTTPC_REASON_CONNECT_TIMEOUT) && (_utMock[0].closeCount == 1u));
+    SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_IDLE);
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTDrain();
+
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    /* An outcome posted and not yet handled: DeInit waits; Close before it is handled wins */
+    for (i = 0; i < 2u; i++)
+    {
+        _SSFHTTPCUTOpts(&opts, "example.com", 0);
+        conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+        _utMock[0].pollSeqOpt = (i == 0u) ? ok : fails;
+        _utMock[0].pollSeqLen = 1u;
+        _SSFHTTPCUTGet(conn, &rec);
+        _SSFHTTPCUTDrain();
+        (void)SSFHTTPCTask(NULL);
+        (void)SSFHTTPCTask(NULL);
+        SSF_ASSERT(_utMock[0].pollCount == 1u);
+        SSF_ASSERT_TEST(SSFHTTPCDeInit());
+        SSFHTTPCClose(conn);
+        _SSFHTTPCUTDrain();
+        SSF_ASSERT((strcmp(rec.log, "DX") == 0) && (rec.result == SSF_HTTPC_RESULT_CANCELLED));
+        SSF_ASSERT(_utMock[0].closeCount == 1u);
+    }
+#endif
+
+    /* Every slot connecting at once, each on its own script */
+    for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
+    {
+        _SSFHTTPCUTOpts(&opts, "example.com", i);
+        conns[i] = _SSFHTTPCUTOpenRec(&opts, &recs[i]);
+        _utMock[i].pollSeqOpt = ((i % 2u) == 0u) ? wantsThenOk : fails;
+        _utMock[i].pollSeqLen = ((i % 2u) == 0u) ? 4u : 1u;
+        _SSFHTTPCUTGet(conns[i], &recs[i]);
+    }
+    _SSFHTTPCUTDrain();
+    for (k = 0; k < 4u; k++) _SSFHTTPCUTPump();
+    for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
+    {
+        SSF_ASSERT(strcmp(recs[i].log, ((i % 2u) == 0u) ? "C" : "FD") == 0);
+        SSF_ASSERT(_utMock[i].pollCount == (((i % 2u) == 0u) ? 4u : 1u));
+    }
+
+    /* DeInit: requests cancelled, open transports closed with CLOSED (APP_CLOSE) */
+    SSFHTTPCDeInit();
+    for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
+    {
+        SSF_ASSERT(strcmp(recs[i].log, ((i % 2u) == 0u) ? "CDX" : "FD") == 0);
+        SSF_ASSERT(_utMock[i].closeCount == 1u);
+    }
+    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+}
+
+/* Release hook state: the TLS session must be wiped before its block is freed */
+static uint32_t _utWipedCount;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Release hook: counts released https slots whose TLS session is all zero.                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTCheckWiped(const SSFHTTPCConn_t *conn)
+{
+    const uint8_t *b = (const uint8_t *)conn->tls;
+    size_t i;
+
+    if (conn->tls == NULL) return;
+    for (i = 0; i < sizeof(*conn->tls); i++) { if (b[i] != 0u) return; }
+    _utWipedCount++;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* TLS trace callback placeholder.                                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTTrace(SSFTLSTraceLevel_t level, SSFTLSTraceCategory_t category,
+                             const char *msg, void *userCtx)
+{
+    (void)level;
+    (void)category;
+    (void)msg;
+    (void)userCtx;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks https: the TLS session set up by Open() and wiped at release, and handshake failures.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTTls(void)
+{
+    static const uint8_t *anchors[1] = { _utClientRsaRootCert };
+    static const uint32_t anchorLens[1] = { (uint32_t)sizeof(_utClientRsaRootCert) };
+    static const uint8_t *const chain[1] = { _utClientP256Cert };
+    static const uint32_t chainLens[1] = { (uint32_t)sizeof(_utClientP256Cert) };
+    static const uint8_t *const other[1] = { _utClientOtherCert };
+    static const uint32_t otherLens[1] = { (uint32_t)sizeof(_utClientOtherCert) };
+    static const uint32_t zeroLens[1] = { 0 };
+    static const SSFNetIOResult_t fails[] = { SSF_NET_IO_ERROR };
+    static const SSFNetIOResult_t ok[] = { SSF_NET_IO_SUCCESS };
+    static const char notTls[] = "HTTP/1.1 400 Bad Request\r\n\r\n";
+    SSFTLSCTrustStore_t trust = { anchors, anchorLens, 1u };
+    SSFTLSCTrustStore_t noTrust = { NULL, NULL, 0u };
+    SSFHTTPCTLSOpts_t tls;
+    SSFHTTPCConnOpts_t opts;
+    SSFHTTPCUTRec_t rec;
+    SSFHTTPCConn_t *conn;
+    SSFHTTPCConn_t *slot0;
+    SSFPKey_t key;
+    uint32_t i;
+    uint32_t allocs;
+
+    SSF_ASSERT(SSFPKeyDecodeDER(_utClientP256Key, sizeof(_utClientP256Key), &key));
+    SSFHTTPCInit();
+    _SSFHTTPCReleaseHookForTest = _SSFHTTPCUTCheckWiped;
+    _utWipedCount = 0;
+
+    /* Open() sets up the session: inner TCP, trust, ALPN http/1.1 (RFC 7301), cert, trace */
+    memset(&tls, 0, sizeof(tls));
+    tls.trust = &trust;
+    tls.clientChainDerOpt = chain;
+    tls.clientChainLensOpt = chainLens;
+    tls.clientChainCount = 1u;
+    tls.clientKeyOpt = &key;
+    tls.traceFnOpt = _SSFHTTPCUTTrace;
+    tls.traceCtxOpt = &rec;
+    _SSFHTTPCUTOpts(&opts, "example.com", 0);
+    opts.tlsOpt = &tls;
+    conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+    slot0 = conn;
+    SSF_ASSERT((conn->tls != NULL) && (conn->tls->inner == &_utTcp[0]));
+    SSF_ASSERT(conn->tls->trust.count == 1u);
+    SSF_ASSERT(conn->tls->alpnCount == 1u);
+    SSF_ASSERT(strcmp(conn->tls->alpnProtos[0], "http/1.1") == 0);
+    SSF_ASSERT((conn->tls->clientChainCount == 1u) && (conn->tls->clientKey == &key));
+    SSF_ASSERT((conn->tls->trace.fn == _SSFHTTPCUTTrace) && (conn->tls->trace.userCtx == &rec));
+    SSF_ASSERT(SSFTLSCGetHandshakeState(conn->tls) == SSF_TLSC_HS_IDLE);
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT(_utWipedCount == 1u);
+
+    /* No client certificate, no trace */
+    tls.clientChainDerOpt = NULL;
+    tls.clientChainLensOpt = NULL;
+    tls.clientChainCount = 0;
+    tls.clientKeyOpt = NULL;
+    tls.traceFnOpt = NULL;
+    tls.traceCtxOpt = NULL;
+    conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+    SSF_ASSERT((conn->tls->clientChainCount == 0u) && (conn->tls->trace.fn == NULL));
+    SSF_ASSERT(conn->tls->alpnCount == 1u);
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT(_utWipedCount == 2u);
+
+    /* A client chain its key does not match, or a bad one: Open() false, nothing kept */
+    for (i = 0; i < 3u; i++)
+    {
+        tls.clientChainDerOpt = (i == 0u) ? other : chain;
+        tls.clientChainLensOpt = (i == 0u) ? otherLens : ((i == 1u) ? zeroLens : chainLens);
+        tls.clientChainCount = 1u;
+        tls.clientKeyOpt = (i == 2u) ? NULL : &key;
+        allocs = _SSFHTTPCAllocCountForTest;
+        SSF_ASSERT(SSFHTTPCOpen(&opts, &conn) == false);
+        SSF_ASSERT((_SSFHTTPCAllocCountForTest - allocs) == 1u);
+        SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+        SSF_ASSERT(slot0->magic == 0u);
+    }
+    tls.clientChainDerOpt = NULL;
+    tls.clientChainLensOpt = NULL;
+    tls.clientChainCount = 0;
+    tls.clientKeyOpt = NULL;
+
+    /* No trust anchors: the TLS open() refuses, CONNECT_FAILED, TCP never opened */
+    tls.trust = &noTrust;
+    conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+    _SSFHTTPCUTGet(conn, &rec);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT((strcmp(rec.log, "FD") == 0) && (rec.result == SSF_HTTPC_RESULT_CONNECT_FAILED));
+    SSF_ASSERT(_utMock[0].openCount == 0u);
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTDrain();
+    tls.trust = &trust;
+
+    /* TCP connect fails under TLS (SEND_CH): CONNECT_FAILED, the default port 443 */
+    _SSFHTTPCUTOpts(&opts, "example.com", 0);
+    opts.tlsOpt = &tls;
+    conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+    _utMock[0].pollSeqOpt = fails;
+    _utMock[0].pollSeqLen = 1u;
+    _SSFHTTPCUTGet(conn, &rec);
+    _SSFHTTPCUTDrain();
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((strcmp(rec.log, "FD") == 0) && (rec.result == SSF_HTTPC_RESULT_CONNECT_FAILED));
+    SSF_ASSERT((rec.reason == SSF_HTTPC_REASON_CONNECT_FAILED) && (_utMock[0].port == 443u));
+    SSF_ASSERT((_utMock[0].closeCount == 1u) && (_utMock[0].outLen == 0u));
+
+    /* The server answers the ClientHello with something else, or hangs up: TLS_FAILED */
+    for (i = 0; i < 2u; i++)
+    {
+        _utMock[0].pollSeqOpt = ok;
+        _utMock[0].outLen = 0;
+        _utMock[0].inLen = 0;
+        _utMock[0].inPos = 0;
+        _utMock[0].isInClosed = false;
+        rec.len = 0;
+        _SSFHTTPCUTGet(conn, &rec);
+        _SSFHTTPCUTDrain();
+        _SSFHTTPCUTPump();
+        SSF_ASSERT((_utMock[0].outLen > 5u) && (_utMock[0].out[0] == SSF_TLS_CT_HANDSHAKE));
+        SSF_ASSERT(SSFTLSCGetHandshakeState(conn->tls) == SSF_TLSC_HS_RECV_SH);
+        SSF_ASSERT(rec.len == 0u);
+        if (i == 0u) _SSFHTTPCUTMockIn(0, notTls, sizeof(notTls) - 1u);
+        else _utMock[0].isInClosed = true;
+        _SSFHTTPCUTPumpUntil(&rec, 'D');
+        SSF_ASSERT((strcmp(rec.log, "FD") == 0) && (rec.result == SSF_HTTPC_RESULT_TLS_FAILED));
+        SSF_ASSERT(rec.reason == SSF_HTTPC_REASON_TLS_FAILED);
+        SSF_ASSERT(_utMock[0].closeCount == (2u + i));
+        SSF_ASSERT(SSFTLSCGetHandshakeState(conn->tls) == SSF_TLSC_HS_IDLE);
+    }
+
+    /* The connect deadline during the handshake: CONNECT_TIMEOUT */
+    conn->opts.connectTimeout = 2u;
+    _utMock[0].isInClosed = false;
+    rec.len = 0;
+    _SSFHTTPCUTGet(conn, &rec);
+    _SSFHTTPCUTDrain();
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((strcmp(rec.log, "FD") == 0) && (rec.result == SSF_HTTPC_RESULT_CONNECT_TIMEOUT));
+    SSF_ASSERT(rec.reason == SSF_HTTPC_REASON_CONNECT_TIMEOUT);
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT(_utWipedCount == 4u);
+
+#if (SSF_CONFIG_TLSC_UNIT_TEST == 1) && (SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED == 1)
+    /* RFC 8448 3 replayed through ssfhttpc: CONNECTED, the client Finished byte for byte (U37) */
+    if (SSF_TLSC_UT_RECORD_FITS(sizeof(_utR8FlightRecord)))
+    {
+        size_t chRecLen = 5u + sizeof(_utR8ClientHello);
+        uint32_t k;
+
+        tls.trust = &noTrust;
+        _SSFHTTPCUTOpts(&opts, "server", 0);
+        opts.tlsOpt = &tls;
+        conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+        SSFTLSCSetUnauthenticated(conn->tls, true);
+        _utMock[0].pollSeqOpt = ok;
+        _utMock[0].pollSeqLen = 1u;
+        _SSFTLSCInjectClientHelloForTest(_utR8ClientHello, sizeof(_utR8ClientHello),
+                                         _utR8ClientPriv);
+        _SSFHTTPCUTGet(conn, &rec);
+        _SSFHTTPCUTDrain();
+        _SSFHTTPCUTPump();
+        _SSFTLSCInjectClientHelloForTest(NULL, 0u, NULL);
+        SSF_ASSERT((_utMock[0].outLen == (chRecLen + 6u)) &&
+                   (_utMock[0].out[0] == SSF_TLS_CT_HANDSHAKE));
+        SSF_ASSERT(memcmp(&_utMock[0].out[5], _utR8ClientHello, sizeof(_utR8ClientHello)) == 0);
+        SSF_ASSERT(_utMock[0].out[chRecLen] == SSF_TLS_CT_CHANGE_CIPHER);
+        _SSFHTTPCUTMockIn(0, _utR8ShRecord, sizeof(_utR8ShRecord));
+        _SSFHTTPCUTMockIn(0, _utR8FlightRecord, sizeof(_utR8FlightRecord));
+        for (k = 0; (k < 50u) && (rec.len == 0u); k++) _SSFHTTPCUTPump();
+        SSF_ASSERT((strcmp(rec.log, "C") == 0) && (rec.reason == SSF_HTTPC_REASON_NONE));
+        SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_SENDING);
+        SSF_ASSERT(_utMock[0].outLen == (chRecLen + 6u + sizeof(_utR8ClientFinRecord)));
+        SSF_ASSERT(memcmp(&_utMock[0].out[chRecLen + 6u], _utR8ClientFinRecord,
+                          sizeof(_utR8ClientFinRecord)) == 0);
+        SSFHTTPCClose(conn);
+        _SSFHTTPCUTDrain();
+        SSF_ASSERT((strcmp(rec.log, "CDX") == 0) && (_utMock[0].closeCount == 1u));
+        SSF_ASSERT(_utWipedCount == 5u);
+    }
+#endif
+    _SSFHTTPCReleaseHookForTest = NULL;
+    SSFHTTPCDeInit();
+    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfhttpc unit tests.                                                                 */
 /* --------------------------------------------------------------------------------------------- */
@@ -804,6 +1398,8 @@ void SSFHTTPCUnitTest(void)
     _SSFHTTPCUTValidate();
     _SSFHTTPCUTMemory();
     _SSFHTTPCUTRequest();
+    _SSFHTTPCUTConnect();
+    _SSFHTTPCUTTls();
     SSFSMDeInit();
 }
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */

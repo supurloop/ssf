@@ -65,10 +65,14 @@ static const char *const _ssfhttpcIdempotent[] =
     "GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE"
 };
 
+/* Offered with ALPN on every https connection (RFC 7301 6, RFC 9112) */
+static const char *const _ssfhttpcAlpn[] = { "http/1.1" };
+
 /* One state machine per slot, from the block reserved in ssfsm_opt.h */
 typedef char _SSFHTTPCSMBlockSize[((SSF_SM_HTTPC_LAST - SSF_SM_HTTPC + 1) ==
                                    (int)SSF_HTTPC_CONFIG_MAX_CONNS) ? 1 : -1];
 typedef char _SSFHTTPCSMIdRange[(SSF_SM_MAX <= 127) ? 1 : -1];
+typedef char _SSFHTTPCOpenPollTicks[(SSF_HTTPC_CONFIG_OPEN_POLL_TICKS > 0u) ? 1 : -1];
 
 /* --------------------------------------------------------------------------------------------- */
 /* Module variables                                                                              */
@@ -80,10 +84,15 @@ static SSFHTTPCConn_t _ssfhttpc[SSF_HTTPC_CONFIG_MAX_CONNS];
 bool _SSFHTTPCAllocFailForTest;
 uint32_t _SSFHTTPCAllocCountForTest;
 uint32_t _SSFHTTPCFreeCountForTest;
+void (*_SSFHTTPCReleaseHookForTest)(const SSFHTTPCConn_t *conn);
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
 
 static void _SSFHTTPCStateIdle(SSFSMEventId_t eid, const SSFSMData_t *data,
                                SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
+static void _SSFHTTPCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                     SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
+static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                  SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns a heap block of size bytes, or NULL.                                                  */
@@ -150,15 +159,88 @@ static SSFHTTPCConn_t *_SSFHTTPCActive(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Posts eid to conn's state machine, counting it until the machine handles it.                  */
+/* Returns the slot whose machine is running, counting a posted event eid as handled.            */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFHTTPCPost(SSFHTTPCConn_t *conn, SSFSMEventId_t eid)
+static SSFHTTPCConn_t *_SSFHTTPCTake(SSFSMEventId_t eid)
+{
+    SSFHTTPCConn_t *conn = _SSFHTTPCActive();
+
+    /* Was eid posted by an API call or the pump? */
+    if ((eid == SSF_SM_EVENT_HTTPC_CLOSE) || (eid == SSF_SM_EVENT_HTTPC_REQUEST) ||
+        (eid == SSF_SM_EVENT_HTTPC_TRANSPORT_OPEN) || (eid == SSF_SM_EVENT_HTTPC_LINK_FAIL))
+    {
+        /* Yes, it is handled now; an outcome of opening lets the pump poll again */
+        SSF_ASSERT(conn->pending > 0u);
+        conn->pending--;
+        if (eid != SSF_SM_EVENT_HTTPC_CLOSE) conn->isOutcomePosted = false;
+    }
+    return conn;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Posts eid with optional data to conn's machine, counting it until the machine handles it.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCPost(SSFHTTPCConn_t *conn, SSFSMEventId_t eid, const SSFSMData_t *dataOpt,
+                          SSFSMDataLen_t dataLen)
 {
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(conn->pending < UINT8_MAX);
 
     conn->pending++;
-    SSFSMPutEvent((SSFSMId_t)(SSF_SM_HTTPC + (int32_t)(conn - _ssfhttpc)), eid);
+    SSFSMPutEventData((SSFSMId_t)(SSF_SM_HTTPC + (int32_t)(conn - _ssfhttpc)), eid, dataOpt,
+                      dataLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the transport conn's requests travel over: the TLS session's, else the app's TCP.     */
+/* --------------------------------------------------------------------------------------------- */
+static SSFNetTransport_t *_SSFHTTPCTop(SSFHTTPCConn_t *conn)
+{
+    SSF_REQUIRE(conn != NULL);
+
+    return (conn->tls != NULL) ? &conn->tls->transport : conn->opts.tcp;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Calls the app's eventFn, if it has one.                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCEvent(SSFHTTPCConn_t *conn, SSFHTTPCEvent_t event, SSFHTTPCReason_t reason)
+{
+    SSF_REQUIRE(conn != NULL);
+
+    if (conn->opts.eventFnOpt != NULL)
+    {
+        conn->opts.eventFnOpt(conn->opts.eventCtxOpt, conn, event, reason);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Closes conn's transport if open() succeeded and it is not closed yet.                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCCloseTransport(SSFHTTPCConn_t *conn)
+{
+    SSFNetTransport_t *top;
+
+    SSF_REQUIRE(conn != NULL);
+
+    if (conn->isTransportOpen)
+    {
+        conn->isTransportOpen = false;
+        top = _SSFHTTPCTop(conn);
+        top->close(top);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Moves conn's machine to next when the handler returns; the state reads state from now.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCTran(SSFHTTPCConn_t *conn, SSFSMHandler_t next, SSFHTTPCState_t state)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(next != NULL);
+
+    conn->state = state;
+    SSFSMTran(next);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -176,6 +258,25 @@ static void _SSFHTTPCDone(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, uint16_
         conn->isBusy = false;
         conn->req.doneFn(conn->req.ctxOpt, conn, result, status);
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends a failed attempt to connect: transport closed, CONNECT_FAILED event, then doneFn (D13).   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCConnectFailed(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
+{
+    SSFHTTPCReason_t reason = SSF_HTTPC_REASON_CONNECT_FAILED;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE((result == SSF_HTTPC_RESULT_CONNECT_FAILED) ||
+                (result == SSF_HTTPC_RESULT_CONNECT_TIMEOUT) ||
+                (result == SSF_HTTPC_RESULT_TLS_FAILED));
+
+    if (result == SSF_HTTPC_RESULT_CONNECT_TIMEOUT) reason = SSF_HTTPC_REASON_CONNECT_TIMEOUT;
+    if (result == SSF_HTTPC_RESULT_TLS_FAILED) reason = SSF_HTTPC_REASON_TLS_FAILED;
+    _SSFHTTPCCloseTransport(conn);
+    _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CONNECT_FAILED, reason);
+    _SSFHTTPCDone(conn, result, 0);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -323,38 +424,142 @@ static void _SSFHTTPCRelease(SSFHTTPCConn_t *conn)
 {
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(conn->magic == SSF_HTTPC_CONN_MAGIC);
+    SSF_REQUIRE(conn->isTransportOpen == false);
 
+    /* The TLS session's keys and state are wiped before the memory goes back */
+    if (conn->tls != NULL) SSFTLSCDeInit(conn->tls);
+#if SSF_CONFIG_HTTPC_UNIT_TEST == 1
+    if (_SSFHTTPCReleaseHookForTest != NULL) _SSFHTTPCReleaseHookForTest(conn);
+#endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
     _SSFHTTPCFree(conn->block);
     memset(conn, 0, sizeof(*conn));
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* IDLE: open without a transport, or a free slot. CLOSE releases the slot.                      */
+/* Ends a closing conn: its transport closed, CLOSED (APP_CLOSE) if one was open, the slot freed. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCEnd(SSFHTTPCConn_t *conn)
+{
+    bool wasOpen;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->isClosing);
+
+    wasOpen = conn->isTransportOpen;
+    _SSFHTTPCCloseTransport(conn);
+    if (wasOpen) _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED, SSF_HTTPC_REASON_APP_CLOSE);
+    _SSFHTTPCRelease(conn);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks the arguments every state handler gets; only LINK_FAIL carries data (the result).      */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_HTTPC_STATE_REQUIRE() \
+    SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX)); \
+    SSF_REQUIRE((eid == SSF_SM_EVENT_HTTPC_LINK_FAIL) ? \
+                ((data != NULL) && (dataLen == 1u)) : (dataLen == 0u)); \
+    SSF_REQUIRE(superHandler != NULL)
+
+/* --------------------------------------------------------------------------------------------- */
+/* IDLE: open without a transport, or a free slot. REQUEST connects; CLOSE releases the slot.    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCStateIdle(SSFSMEventId_t eid, const SSFSMData_t *data,
                                SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
 {
     SSFHTTPCConn_t *conn;
+    SSFNetTransport_t *top;
 
-    SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
-    SSF_REQUIRE(dataLen == 0u);
-    SSF_REQUIRE(superHandler != NULL);
-    (void)data;
+    SSF_HTTPC_STATE_REQUIRE();
+    conn = _SSFHTTPCTake(eid);
 
-    /* Is it an event an API call posted? */
-    if ((eid == SSF_SM_EVENT_HTTPC_CLOSE) || (eid == SSF_SM_EVENT_HTTPC_REQUEST))
+    switch (eid)
     {
-        /* Yes, it is handled now */
-        conn = _SSFHTTPCActive();
-        SSF_ASSERT(conn->pending > 0u);
-        conn->pending--;
-
-        /* Is it the CLOSE of the slot's connection? */
-        if (eid == SSF_SM_EVENT_HTTPC_CLOSE)
+    case SSF_SM_EVENT_HTTPC_CLOSE:
+        _SSFHTTPCEnd(conn);
+        break;
+    case SSF_SM_EVENT_HTTPC_REQUEST:
+        /* Is the request still in progress (Close() ends it before its event is handled)? */
+        if (conn->isBusy)
         {
-            /* Yes, with no transport there is nothing to end: the slot is free again */
-            _SSFHTTPCRelease(conn);
+            /* Yes, did the attempt to connect start? */
+            top = _SSFHTTPCTop(conn);
+            if (top->open(top, conn->opts.host, strlen(conn->opts.host) + 1u, conn->port))
+            {
+                /* Yes, the pump polls it from CONNECTING */
+                conn->isTransportOpen = true;
+                _SSFHTTPCTran(conn, _SSFHTTPCStateConnecting, SSF_HTTPC_STATE_CONNECTING);
+            }
+            else _SSFHTTPCConnectFailed(conn, SSF_HTTPC_RESULT_CONNECT_FAILED);
         }
+        break;
+    default:
+        /* An outcome of opening left over from a closed attempt, or an ssfsm event */
+        break;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* CONNECTING: the transport opening (TCP connect, TLS handshake) under the connect deadline.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                     SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
+{
+    SSFHTTPCConn_t *conn;
+
+    SSF_HTTPC_STATE_REQUIRE();
+    conn = _SSFHTTPCTake(eid);
+
+    /* Is the app done with the connection? */
+    if (conn->isClosing && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
+    {
+        /* Yes, its CLOSE is queued; nothing else is reported */
+        return;
+    }
+
+    switch (eid)
+    {
+    case SSF_SM_EVENT_ENTRY:
+        /* The deadline timer belongs to this state and stops when it is left (U39) */
+        SSFSMStartTimer(SSF_SM_EVENT_HTTPC_TO_CONNECT, conn->opts.connectTimeout);
+        break;
+    case SSF_SM_EVENT_HTTPC_CLOSE:
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        _SSFHTTPCEnd(conn);
+        break;
+    case SSF_SM_EVENT_HTTPC_TRANSPORT_OPEN:
+        _SSFHTTPCTran(conn, _SSFHTTPCStateSending, SSF_HTTPC_STATE_SENDING);
+        _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CONNECTED, SSF_HTTPC_REASON_NONE);
+        break;
+    case SSF_SM_EVENT_HTTPC_LINK_FAIL:
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        _SSFHTTPCConnectFailed(conn, (SSFHTTPCResult_t)data[0]);
+        break;
+    case SSF_SM_EVENT_HTTPC_TO_CONNECT:
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        _SSFHTTPCConnectFailed(conn, SSF_HTTPC_RESULT_CONNECT_TIMEOUT);
+        break;
+    default:
+        break;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* SENDING: connected, the request going out (HTTPC-M03). CLOSE ends the connection.             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                  SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
+{
+    SSFHTTPCConn_t *conn;
+
+    SSF_HTTPC_STATE_REQUIRE();
+    conn = _SSFHTTPCTake(eid);
+
+    /* Is it the CLOSE of the slot's connection? */
+    if (eid == SSF_SM_EVENT_HTTPC_CLOSE)
+    {
+        /* Yes */
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        _SSFHTTPCEnd(conn);
     }
 }
 
@@ -402,10 +607,10 @@ void SSFHTTPCDeInit(void)
         /* Is the slot open? */
         if (_ssfhttpc[i].magic == SSF_HTTPC_CONN_MAGIC)
         {
-            /* Yes, its request ends cancelled; no API call may use it meanwhile */
+            /* Yes, its request ends cancelled, then the connection; no API call may use it */
             _ssfhttpc[i].isClosing = true;
             _SSFHTTPCDone(&_ssfhttpc[i], SSF_HTTPC_RESULT_CANCELLED, 0);
-            _SSFHTTPCRelease(&_ssfhttpc[i]);
+            _SSFHTTPCEnd(&_ssfhttpc[i]);
         }
         SSFSMDeInitHandler((SSFSMId_t)(SSF_SM_HTTPC + (int32_t)i));
     }
@@ -423,6 +628,7 @@ bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut)
     size_t blockSize = 0;
     size_t probeLen;
     uint8_t *block;
+    SSFTLSCSession_t *tls = NULL;
     uint16_t port;
     uint32_t i;
 
@@ -490,11 +696,28 @@ bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut)
         return false;
     }
 
-    /* Yes, the slot is in use from here */
+    /* Yes, an https session over the app's TCP: ALPN, trace, and a client chain that fits its key */
+    if (tlsSize > 0u)
+    {
+        tls = (SSFTLSCSession_t *)(void *)block;
+        SSFTLSCInit(tls, opts->tcp, opts->tlsOpt->trust);
+        SSFTLSCSetTrace(tls, opts->tlsOpt->traceFnOpt, opts->tlsOpt->traceCtxOpt);
+        SSF_ASSERT(SSFTLSCSetALPN(tls, _ssfhttpcAlpn, 1u));
+        if (SSFTLSCSetClientCert(tls, opts->tlsOpt->clientChainDerOpt,
+                                 opts->tlsOpt->clientChainLensOpt, opts->tlsOpt->clientChainCount,
+                                 opts->tlsOpt->clientKeyOpt) == false)
+        {
+            SSFTLSCDeInit(tls);
+            _SSFHTTPCFree(block);
+            return false;
+        }
+    }
+
+    /* The slot is in use from here */
     memset(conn, 0, sizeof(*conn));
     conn->opts = *opts;
     conn->block = block;
-    conn->tls = (tlsSize > 0u) ? (SSFTLSCSession_t *)(void *)block : NULL;
+    conn->tls = tls;
     conn->txBuf = &block[tlsSize];
     conn->rxBuf = &block[tlsSize + opts->txBufSize];
     conn->opts.host = (SSFCStrIn_t)&block[tlsSize + opts->txBufSize + opts->rxBufSize];
@@ -517,7 +740,7 @@ void SSFHTTPCClose(SSFHTTPCConn_t *conn)
     /* The pointer is dead now; a request ends cancelled; the machine frees the slot on CLOSE */
     conn->isClosing = true;
     _SSFHTTPCDone(conn, SSF_HTTPC_RESULT_CANCELLED, 0);
-    _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_CLOSE);
+    _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_CLOSE, NULL, 0);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -563,7 +786,7 @@ bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req)
         conn->req.isRetryAllowed = false;
     }
     conn->isBusy = true;
-    _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_REQUEST);
+    _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_REQUEST, NULL, 0);
     return true;
 }
 
@@ -596,8 +819,54 @@ bool SSFHTTPCIsBusy(const SSFHTTPCConn_t *conn)
 /* --------------------------------------------------------------------------------------------- */
 bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
 {
+    SSFHTTPCConn_t *conn;
+    SSFNetTransport_t *top;
+    SSFTLSCHandshakeState_t hs;
+    SSFNetIOResult_t r;
+    uint8_t result;
+    uint32_t i;
+
     SSF_REQUIRE(_ssfhttpcMagic == SSF_HTTPC_INIT_MAGIC);
 
-    (void)nextTimeoutOpt;
+    for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
+    {
+        conn = &_ssfhttpc[i];
+
+        /* Is it opening for the app, with no outcome waiting for its machine? */
+        if ((conn->magic != SSF_HTTPC_CONN_MAGIC) || conn->isClosing ||
+            (conn->state != SSF_HTTPC_STATE_CONNECTING) || conn->isOutcomePosted)
+        {
+            /* No */
+            continue;
+        }
+
+        /* Yes, a TLS failure before the ClientHello was sent is a failure to connect (U35) */
+        hs = (conn->tls != NULL) ? SSFTLSCGetHandshakeState(conn->tls) : SSF_TLSC_HS_SEND_CH;
+        top = _SSFHTTPCTop(conn);
+        r = top->pollOpen(top);
+        if ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE))
+        {
+            /* Still opening: poll again at the open cadence (U38) */
+            if ((nextTimeoutOpt != NULL) &&
+                (*nextTimeoutOpt > (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS))
+            {
+                *nextTimeoutOpt = (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS;
+            }
+            continue;
+        }
+
+        /* Opened or failed: the machine is told once; set first, it may be handled at once */
+        conn->isOutcomePosted = true;
+        if (r == SSF_NET_IO_SUCCESS)
+        {
+            _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_TRANSPORT_OPEN, NULL, 0);
+        }
+        else
+        {
+            result = (uint8_t)((hs == SSF_TLSC_HS_SEND_CH) ? SSF_HTTPC_RESULT_CONNECT_FAILED :
+                                                            SSF_HTTPC_RESULT_TLS_FAILED);
+            _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_LINK_FAIL, &result, sizeof(result));
+        }
+    }
     return false;
 }

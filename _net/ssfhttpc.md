@@ -3,9 +3,10 @@
 [SSF](../README.md) | [Network](README.md)
 
 **Status: in development.** This page describes what is implemented so far (tasks HTTPC-M01 and
-M02a of `httpc_plan.txt`): connection slots, their memory and state machines, and accepting a
-request (its head is built, nothing is sent yet). Connecting, sending, receiving and the rest of
-the client arrive in later tasks; the page grows with them.
+M02 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
+(its head is built), and connecting for it over TCP or TLS. A connected request waits in
+`SSF_HTTPC_STATE_SENDING`: sending, receiving and the rest of the client arrive in later tasks;
+the page grows with them.
 
 A non-blocking HTTP/1.1 client for up to `SSF_HTTPC_CONFIG_MAX_CONNS` simultaneous connections,
 each to its own origin, over plaintext TCP or TLS 1.3 (with or without a client certificate).
@@ -27,7 +28,8 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   `SSFSMList_t` and the `SSF_SM_EVENT_HTTPC_*` ids in `SSFSMEventList_t`, both in
   [`_opt/ssfsm_opt.h`](../_opt/ssfsm_opt.h)
 - [`ssfhttphdr.h`](ssfhttphdr.md) — request heads (and, later, response heads and body framing)
-- [`ssftlsc.h`](README.md#ssftlsc-tls-13-client) — the TLS session of an https connection
+- [`ssftlsc.h`](README.md#ssftlsc-tls-13-client) — the TLS session of an https connection,
+  layered over the app's TCP transport
 - [`_codec/ssfstr.h`](../_codec/ssfstr.md) — bounded string lengths and comparison
 - [`_codec/ssfmatch.h`](../_codec/ssfmatch.md) — case-insensitive field names
 - [`_codec/ssfdec.h`](../_codec/ssfdec.md) — Content-Length values
@@ -54,9 +56,9 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   the slot's machine; the slot is free again when that event has been handled. With
   `SSF_CONFIG_ENABLE_THREAD_SUPPORT` 0 that happens inside `Close()`; with 1 it happens at the next
   `SSFSMTask()`, and until then `Open()` does not take that slot. Each slot counts the events
-  `Close()` and `Request()` have posted to its machine and ssfsm has not handled yet;
-  `SSFHTTPCDeInit()` requires every count to be 0 (ssfsm cannot drop a queued event): run
-  `SSFSMTask()` after the last `Close()` or `Request()`.
+  `Close()`, `Request()` and `SSFHTTPCTask()` have posted to its machine and ssfsm has not
+  handled yet; `SSFHTTPCDeInit()` requires every count to be 0 (ssfsm cannot drop a queued
+  event): run `SSFSMTask()` after the last of those calls.
 - **Requests.** [`SSFHTTPCRequest()`](#ssfhttpcrequest) accepts one request at a time per
   connection (D05; a second is refused while the first is in progress). It builds the whole
   request head in the tx buffer and copies an in-memory body right behind it, so the method,
@@ -77,6 +79,36 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   string can inject a line.
 - **Retries.** `isRetryAllowed` is kept only for idempotent methods (GET, HEAD, PUT, DELETE,
   OPTIONS, TRACE; RFC 9110 9.2.2, methods are case-sensitive) and cleared for any other.
+- **Connecting.** A request on an `IDLE` connection opens its transport (the TLS session's for
+  https, else the app's TCP) and moves to `CONNECTING`. [`SSFHTTPCTask()`](#ssfhttpctask) then
+  calls `pollOpen()` for every connecting slot, and while it is still opening lowers
+  `*nextTimeoutOpt` to `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS`, so the app's loop comes back soon
+  enough. When the transport (and the TLS handshake) is up, the connection moves to `SENDING`
+  and `eventFn` gets `SSF_HTTPC_EVENT_CONNECTED`. The request's `connectTimeout` deadline, an
+  ssfsm timer, covers the TCP connect and the TLS handshake together.
+- **Connect failures.** The transport is closed, `eventFn` gets
+  `SSF_HTTPC_EVENT_CONNECT_FAILED` with the reason, then `doneFn` gets the result (the event
+  always comes first), and the connection is `IDLE` again, ready for another request (one may be
+  made from `doneFn`):
+
+  | Result | Reason | When |
+  |---|---|---|
+  | `SSF_HTTPC_RESULT_CONNECT_FAILED` | `SSF_HTTPC_REASON_CONNECT_FAILED` | `open()` refused (for https also with no trust anchors), or the TCP connect failed |
+  | `SSF_HTTPC_RESULT_TLS_FAILED` | `SSF_HTTPC_REASON_TLS_FAILED` | The handshake failed after the ClientHello was sent |
+  | `SSF_HTTPC_RESULT_CONNECT_TIMEOUT` | `SSF_HTTPC_REASON_CONNECT_TIMEOUT` | `connectTimeout` passed first |
+
+  TLS failures are told apart from TCP ones by `SSFTLSCGetHandshakeState()` before the failing
+  poll: `SSF_TLSC_HS_SEND_CH` means the ClientHello never got out.
+- **Closing a connected or connecting connection.** `Close()` (and `DeInit()`) end the request
+  with `SSF_HTTPC_RESULT_CANCELLED` first; when the close is handled the transport is closed and
+  `eventFn` gets `SSF_HTTPC_EVENT_CLOSED` with `SSF_HTTPC_REASON_APP_CLOSE`. No other event or
+  result is reported for a connection the app has closed. The `conn` passed with that last event
+  must not be used.
+- **TLS.** For https, `Open()` sets up the connection's TLS session over `tcp`: the trust store,
+  ALPN offering `http/1.1` (RFC 7301), the trace callback, and the client certificate chain and
+  key for mutual TLS, which must match (else `Open()` returns false). The server's certificate
+  is checked against `opts.host`. When the slot is released the session is closed and wiped
+  (`SSFTLSCDeInit()`) before its memory is freed.
 - **Memory.** `Open()` makes one heap allocation (`SSF_MALLOC`) per connection and the slot frees
   it when it is released: the `SSFTLSCSession_t` (https only), then the tx buffer
   (`txBufSize`), the rx buffer (`rxBufSize`) and a copy of the host name. Nothing else is
@@ -107,6 +139,7 @@ ssfhttpc is configured in [`_opt/ssfhttpc_opt.h`](../_opt/ssfhttpc_opt.h):
 | `SSF_HTTPC_CONFIG_MAX_HOST_SIZE` | `256` | Largest host name or address, NUL included, 2..256. |
 | `SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE` | `128` | Smallest `txBufSize` accepted. |
 | `SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE` | `256` | Smallest `rxBufSize` accepted. |
+| `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Longest wait between `pollOpen()` calls while connecting; `SSFHTTPCTask()` lowers `*nextTimeoutOpt` to it. |
 
 Each connection costs one `SSFHTTPCConn_t` in the static table plus, while open, one heap block
 of `txBufSize + rxBufSize + strlen(host) + 1` bytes, and `sizeof(SSFTLSCSession_t)` more for
@@ -127,7 +160,7 @@ https (about 26 KB with ssftlsc's default record sizes).
 | [e.g.](#ex-request) | [`bool SSFHTTPCRequest(conn, req)`](#ssfhttpcrequest) | Accept a request on a connection |
 | | [`SSFHTTPCState_t SSFHTTPCGetState(conn)`](#ssfhttpcgetstate) | The connection's state |
 | | [`bool SSFHTTPCIsBusy(conn)`](#ssfhttpcisbusy) | Whether a request is in progress |
-| | [`bool SSFHTTPCTask(nextTimeoutOpt)`](#ssfhttpctask) | Pump every connection |
+| [e.g.](#ex-connect) | [`bool SSFHTTPCTask(nextTimeoutOpt)`](#ssfhttpctask) | Pump every connection |
 
 <a id="function-reference"></a>
 
@@ -153,10 +186,12 @@ Registers every slot's state machine with ssfsm. Call it once, after `SSFSMInit(
 void SSFHTTPCDeInit(void);
 ```
 
-Frees every open connection and unregisters the slots. Not from a callback; every `Close()` must
-have been handled by ssfsm first.
+Ends every open connection (a request in progress gets `doneFn` with
+`SSF_HTTPC_RESULT_CANCELLED`, an open transport is closed with `SSF_HTTPC_EVENT_CLOSED`), frees
+it and unregisters the slots. Not from a callback; every event `Close()`, `Request()` and
+`SSFHTTPCTask()` posted must have been handled by ssfsm first.
 
-**Returns:** Nothing. Asserts if not initialized or if a slot is still closing.
+**Returns:** Nothing. Asserts if not initialized or if a posted event is still unhandled.
 
 <a id="ssfhttpcopen"></a>
 
@@ -173,15 +208,17 @@ Binds a free slot to the origin in `opts` and allocates its memory. No network I
 | `host` | Non-empty DNS name or IPv4 address; copied. Longer than the configured maximum, or refused by the head builder: `false`. |
 | `portOpt` | 0 for the scheme's default (80 / 443). |
 | `tcp` | App-owned TCP transport with all six operations; must outlive the connection. |
-| `tlsOpt` | NULL for http; for https its `trust` is required, and a `traceCtxOpt` needs a `traceFnOpt`. App owned. |
+| `tlsOpt` | NULL for http. For https: `trust` is required; `clientChainDerOpt`, `clientChainLensOpt`, `clientChainCount` and `clientKeyOpt` give a client certificate (all or none; a chain that does not match its key makes the call `false`); a `traceCtxOpt` needs a `traceFnOpt`. App owned, with everything it points to. |
 | `userAgentOpt` | Sent with each request (later tasks). |
 | `txBufSize`, `rxBufSize` | At least the configured minimums; the tx buffer must hold the shortest request head. |
-| `connectTimeout`, `responseTimeout`, `idleTimeout` | Above 0 (used by later tasks). |
+| `connectTimeout` | Above 0: the most a connection may take to open, TLS handshake included. |
+| `responseTimeout`, `idleTimeout` | Above 0 (used by later tasks). |
 | `keepAliveIdle` | 0 for no connection reuse (later tasks). |
 | `eventFnOpt`, `eventCtxOpt` | Optional connection events; a context needs a function. |
 
 **Returns:** `true` with `*connOut` set; `false`, with `*connOut` NULL, if no slot is free, the
-memory cannot be allocated, the host is too long or refused, or the tx buffer is too small.
+memory cannot be allocated, the host is too long or refused, the tx buffer is too small, or the
+client certificate chain does not match its key.
 
 <a id="ssfhttpcclose"></a>
 
@@ -288,7 +325,9 @@ void ExampleRequest(void)
 SSFHTTPCState_t SSFHTTPCGetState(const SSFHTTPCConn_t *conn);
 ```
 
-**Returns:** The connection's state; `SSF_HTTPC_STATE_IDLE` for a connection with no transport.
+**Returns:** The connection's state: `SSF_HTTPC_STATE_IDLE` with no transport,
+`SSF_HTTPC_STATE_CONNECTING` while it opens, `SSF_HTTPC_STATE_SENDING` once connected for a
+request.
 
 <a id="ssfhttpcisbusy"></a>
 
@@ -298,8 +337,7 @@ SSFHTTPCState_t SSFHTTPCGetState(const SSFHTTPCConn_t *conn);
 bool SSFHTTPCIsBusy(const SSFHTTPCConn_t *conn);
 ```
 
-**Returns:** `true` while a request is in progress; always `false` until requests are
-implemented.
+**Returns:** `true` from an accepted `SSFHTTPCRequest()` until its `doneFn` is called.
 
 <a id="ssfhttpctask"></a>
 
@@ -309,10 +347,76 @@ implemented.
 bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt);
 ```
 
-Pumps every connection's transport I/O. Until connecting is implemented there is nothing to pump.
+Pumps every connection's transport I/O: for now, `pollOpen()` on each connecting slot. How an
+attempt ends is posted to the slot's state machine, so call `SSFSMTask()` after it.
 
 **Returns:** `true` if more work is immediately available (always `false` for now);
-`*nextTimeoutOpt`, when given, is only ever lowered.
+`*nextTimeoutOpt`, when given, is only ever lowered: to `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` while
+a connection is opening.
+
+<a id="ex-connect"></a>
+
+**Example:**
+
+```c
+static SSFNetSock_t sock;
+static bool isConnected;
+
+static void OnEvent(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCEvent_t event,
+                    SSFHTTPCReason_t reason)
+{
+    (void)ctx; (void)conn; (void)reason;
+    if (event == SSF_HTTPC_EVENT_CONNECTED) isConnected = true;
+}
+
+static void OnDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, uint16_t status)
+{
+    (void)ctx; (void)conn; (void)result; (void)status;
+}
+
+void ExampleConnect(void)
+{
+    SSFHTTPCConnOpts_t opts = { 0 };
+    SSFHTTPCReq_t req = { 0 };
+    SSFHTTPCConn_t *conn;
+    SSFPortTick_t end;
+
+    SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
+    SSFNetSockInit(&sock);
+    SSFHTTPCInit();
+    opts.host = "api.example.com";
+    opts.tcp = &sock.transport;
+    opts.txBufSize = 512u;
+    opts.rxBufSize = 1024u;
+    opts.connectTimeout = 10u * SSF_TICKS_PER_SEC;
+    opts.responseTimeout = 10u * SSF_TICKS_PER_SEC;
+    opts.idleTimeout = 5u * SSF_TICKS_PER_SEC;
+    opts.keepAliveIdle = 30u * SSF_TICKS_PER_SEC;
+    opts.eventFnOpt = OnEvent;
+    if (SSFHTTPCOpen(&opts, &conn))
+    {
+        req.method = "GET";
+        req.target = "/status";
+        req.doneFn = OnDone;
+        (void)SSFHTTPCRequest(conn, &req);
+
+        /* The app's main loop: pump, let ssfsm run, then sleep until the next timeout */
+        end = SSFPortGetTick64() + (11u * SSF_TICKS_PER_SEC);
+        while ((isConnected == false) && SSFHTTPCIsBusy(conn) && (SSFPortGetTick64() < end))
+        {
+            SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
+
+            (void)SSFHTTPCTask(&to);
+            (void)SSFSMTask(&to);
+            /* Wait up to to ticks, e.g. in select() on the sockets */
+        }
+        /* isConnected: SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_SENDING */
+        SSFHTTPCClose(conn);
+        (void)SSFSMTask(NULL);
+    }
+    SSFHTTPCDeInit();
+}
+```
 
 <a id="ex-open"></a>
 
@@ -368,5 +472,12 @@ SSFHTTPCDeInit();                     /* Frees api too */
   connection; the contract checks cannot tell (they catch pointers outside the table, off a slot
   boundary, or to a free or closing slot).
 - **DeInit waits for no one.** It frees every connection at once, ending requests in progress as
-  cancelled, and requires that ssfsm has handled every event `Close()` and `Request()` posted
-  (ssfsm cannot drop an event already queued for a slot's machine).
+  cancelled and closing transports without waiting, and requires that ssfsm has handled every
+  event `Close()`, `Request()` and `SSFHTTPCTask()` posted (ssfsm cannot drop an event already
+  queued for a slot's machine).
+- **Opening is polled.** While a connection opens, `pollOpen()` runs at most every
+  `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` (if the app sleeps until `*nextTimeoutOpt`), and the TLS
+  handshake's crypto steps (key exchange, chain and signature checks) each return to the app
+  before the next step: a handshake takes a few poll intervals longer than its round trips.
+- **One deadline for opening.** `connectTimeout` covers the TCP connect and the TLS handshake
+  together; a slow handshake (an RSA chain on a small MCU) needs it set accordingly.

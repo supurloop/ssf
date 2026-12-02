@@ -3526,7 +3526,7 @@ fix then gets a unit test and a local interop row first, as in M13).
   S1 U77's fix (if any) with its tests; S2 driver options and the preflight; S3 rows; S4 README,
   --asan; commit.
 
-29.6 DECISIONS FOR THIS PLAN (pending)
+29.6 DECISIONS FOR THIS PLAN (U77..U79 approved 2026-12-02, each as recommended (a))
   U77 Response heads with more than 24 fields (Cloudflare sends 25 to 26).
       (a) Recommended: raise SSF_HTTP_CONFIG_MAX_FIELDS' default to 48 (a module change to
           ssfhttphdr's options: +192 bytes in each SSFHTTPHdrResponse_t, on ssfhttpc's and

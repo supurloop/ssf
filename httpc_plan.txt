@@ -2743,3 +2743,89 @@ events only.
           SSF_SM_MAX_ACTIVE_EVENTS >= 2 * SSF_HTTPC_CONFIG_MAX_CONNS + MAX_CONNS (one queued event
           per slot), a floor that catches a configuration that can never work.
       (b) Document it only.
+
+
+=====================================================================================================
+21. HTTPC-M07 DETAILED PLAN: persistent connections
+=====================================================================================================
+Supersedes the M07 entry of section 4.7. One commit, TDD. Changes ssfhttpc and its ssfsm events
+only.
+
+21.1 SCOPE
+  In : keeping a connection after a request completes when it is safe (RFC 9112 9.3), the READY
+       state that watches it, keepAliveIdle, the next request reusing it, and the CLOSED reasons
+       of a connection that ends with no request active.
+  Out, as already planned: retrying a request whose reused connection was closed under it (M08:
+       until then it fails PEER_CLOSED); a graceful shutdown() (U57).
+
+21.2 FINDINGS (commit 1260d2d)
+  - Section 1.2 already decides HTTP/1.0: an HTTP/1.0 response is not persistent (the client
+    never sends "Connection: keep-alive", so there is no HTTP/1.0 keep-alive to honor,
+    RFC 9112 9.3).
+  - "Connection: close" in either message ends the connection after the response [9112 9.3,
+    9.6]. The request carries it when keepAliveIdle is 0 (M02a). The response's is found with
+    SSFHTTPHdrFieldHasToken(buf, resp, "Connection", "close") (case-insensitive, any element).
+  - The response head is only available while its handler runs (17.2), so whether the response
+    allows reuse is decided there and kept per slot.
+  - A close-delimited body ends with the connection; bytes left after a message (U48) mean the
+    stream is out of step: neither can be reused.
+  - D13: a connection ending with no request active still gets SSF_HTTPC_EVENT_CLOSED:
+    KEEPALIVE_IDLE (keepAliveIdle passed), PEER_CLOSED (the server closed an idle connection),
+    PROTOCOL (bytes arrived with no request), TRANSPORT_ERROR, APP_CLOSE.
+  - The plan's M07 entry says keepAliveIdle expiry "closes gracefully", while M10 adds the
+    bounded shutdown() for Close() (U57).
+  - READY must not be a child of the request parent (M06b): a request entering SENDING from
+    READY enters the parent, which starts its own deadline.
+
+21.3 DESIGN
+  Per slot: isReusable, set from the final head: HTTP/1.1 or later, no "close" in the response's
+  Connection field, keepAliveIdle > 0 (else the request said close).
+  Completion: reusable when isReusable, the framing was not CLOSE, and no bytes follow the
+  message: the transport stays open, no CLOSED event, -> READY, then doneFn(OK, status). Else
+  as now: closed with NOT_PERSISTENT, or PROTOCOL when bytes follow, then doneFn.
+  READY (no parent): entry starts TO_KEEPALIVE (keepAliveIdle). The pump reads it, one recv() per
+  call: bytes -> LINK_FAIL(MALFORMED); CLOSED -> LINK_FAIL(PEER_CLOSED); ERROR ->
+  LINK_FAIL(TRANSPORT_ERROR); nothing -> nothing. The handler: LINK_FAIL -> close, CLOSED with
+  PROTOCOL / PEER_CLOSED / TRANSPORT_ERROR, -> IDLE (no doneFn: no request); TO_KEEPALIVE ->
+  close (U57), CLOSED (KEEPALIVE_IDLE), -> IDLE; REQUEST -> SENDING, entering the request
+  parent (its deadline starts; no open(), no CONNECTED event); CLOSE -> as in other states
+  (CLOSED, APP_CLOSE). A LINK_FAIL left over from READY that arrives after a REQUEST moved the
+  connection on is the M08 race and is handled where it lands.
+  New: SSF_SM_EVENT_HTTPC_TO_KEEPALIVE.
+
+21.4 TESTS
+  T1 Two GETs on one connection: one open(), the second request's bytes on the same transport,
+     one CONNECTED event; chunked, Content-Length, HEAD, 204 and Content-Length: 0 responses
+     all keep it.
+  T2 Not kept: the response's "Connection: close" (any case, in a list), HTTP/1.0, a
+     close-delimited body, bytes after the message (PROTOCOL), keepAliveIdle 0 (the request
+     said close): CLOSED before doneFn, the next request opens again.
+  T3 READY: the server closes (PEER_CLOSED), sends bytes (PROTOCOL), errors (TRANSPORT_ERROR),
+     keepAliveIdle passes (KEEPALIVE_IDLE): each a CLOSED event with no doneFn, -> IDLE, and the
+     next request opens again; eventFnOpt NULL is fine.
+  T4 Close() and DeInit() of a READY connection: CLOSED (APP_CLOSE), the transport closed once.
+  T5 A request made from doneFn reuses the connection; the reused request's totalTimeoutOpt
+     starts afresh; idleTimeout and responseTimeout work on a reused connection.
+  T6 TLS: two requests over one RFC 8448 session (the second request encrypted with the next
+     sequence number, checked by decrypting), then close_notify in READY -> PEER_CLOSED.
+  T7 Every slot READY at once, each expiring on its own keepAliveIdle.
+  Mutation check: reused after Connection: close / HTTP/1.0 / close-delimited / leftover bytes,
+  READY not read, no keepalive timer, a reused request opening again, CONNECTED sent on reuse,
+  doneFn before the CLOSED event, READY under the request parent (deadline carried over).
+
+21.5 CHECKS AND DOCS
+  As 15.5. ssfhttpc.md: persistence rules, READY, keepAliveIdle, the CLOSED reasons with no
+  request; the example making two requests, verified on real sockets against a keep-alive
+  server (one TCP connection seen).
+
+21.6 TDD SEQUENCE
+  S1 event, field, T1 red; S2 completion to READY and reuse; S3 not-reusable cases; S4 READY
+  monitoring and keepAliveIdle; S5 TLS; S6 gcov, mutation, both thread builds, ASan / UBSan,
+  docs, Linux and ARM builds, size; commit.
+
+21.7 DECISIONS FOR THIS PLAN (pending)
+  U57 How a READY connection is ended when keepAliveIdle passes (and when the app closes it).
+      (a) Recommended: closed at once, as every close is today; M10 adds the bounded graceful
+          shutdown() (SHUTDOWN_TICKS, a CLOSING state) once, for Close() and keepAliveIdle
+          together. The 4.7 M07 entry's "closes gracefully" moves to M10.
+      (b) M07 builds the graceful shutdown for keepAliveIdle now, and M10 extends it to Close().

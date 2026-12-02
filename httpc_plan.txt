@@ -2516,7 +2516,7 @@ Supersedes the M05 entry of section 4.7. One commit, TDD. Changes ssfhttpc only.
   S1 fields, the rule tests red; S2 rules 1, 6, 7 and completion; S3 TE rules and U49; S4 U48;
   S5 gcov, mutation, both thread builds, ASan / UBSan, docs, Linux and ARM builds, size; commit.
 
-18.7 DECISIONS FOR THIS PLAN (pending)
+18.7 DECISIONS FOR THIS PLAN (U46..U49 approved 2026-12-02, each as recommended (a))
   U46 A response with no body (HEAD, 204, 304, Content-Length: 0) before M06 delivers bodies.
       (a) Recommended: the request completes at once with doneFn(OK, status); it is complete,
           and M06 changes nothing about it.

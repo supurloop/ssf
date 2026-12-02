@@ -2992,7 +2992,7 @@ only.
   reading in SENDING and early responses; S6 timeouts, Close; S7 gcov, mutation, both thread
   builds, ASan / UBSan, docs, Linux and ARM builds, size; commit.
 
-23.7 DECISIONS FOR THIS PLAN (pending)
+23.7 DECISIONS FOR THIS PLAN (U60, U61 approved 2026-12-02, each as recommended (a))
   U60 Where body pieces are staged.
       (a) Recommended: the tx buffer after the head (D06 / D07 as approved); the head stays.
       (b) The whole tx buffer once the head is sent (streamed bodies are never retried, so the

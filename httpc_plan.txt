@@ -3444,3 +3444,102 @@ ssfhttpc unless a row finds a bug (each fix then gets a unit test first, as in M
       (a) Recommended: --self-test builds a client with chunked trailers mishandled and checks
           that exactly the chunked rows fail, as tlsc-interop does for CCM.
       (b) None; each row's failure is shown once by hand when it is written.
+
+
+=====================================================================================================
+29. HTTPC-V02 DETAILED PLAN: public interop
+=====================================================================================================
+Supersedes the V02 entry of section 5. One commit. Adds --public to tools/httpc-interop (rows in
+interop.py, endpoints and dates in its README); no change to ssfhttpc unless a row finds a bug (a
+fix then gets a unit test and a local interop row first, as in M13).
+
+29.1 SCOPE
+  In : the real client against public HTTPS and HTTP services over the internet, trusting the
+       system CA bundle: CL, chunked and close-delimited bodies from real servers and CDNs,
+       JSON, a POST, Basic auth (SSFHTTPCBasicAuth), keep-alive reuse, a 1 MB download, a
+       redirect left to the app (D08), a TLS-1.2-only server refused (1.5); opt-in only.
+  Out: mutual TLS against a public server (none found with TLS 1.3; covered locally by V01),
+       the configuration matrix and cross targets (V03), stack and size (V04).
+
+29.2 FINDINGS (probed by hand 2026-12-02, commit f2f960a; openssl s_client -tls1_3, curl, and
+     the V01 driver with its trust store enlarged to hold the system bundle)
+  - TLS 1.3 and HTTP/1.1: example.com, httpbin.org, httpbingo.org, postman-echo.com,
+    jsonplaceholder.typicode.com and speed.cloudflare.com (Cloudflare), api.github.com,
+    www.google.com, www.rfc-editor.org. No TLS 1.3: badssl.com and all its subdomains,
+    cdn.kernel.org. So badssl's negative rows (expired, wrong host) would fail for the wrong
+    reason; badssl.com itself serves as the TLS-1.2-only row.
+  - The client got OK from example.com (CL), httpbin.org, httpbingo.org /stream (chunked),
+    postman-echo.com, api.github.com, www.google.com (89 KB) and www.rfc-editor.org (110 KB);
+    TLS_FAILED from badssl.com, as expected.
+  - BUG FOUND: MALFORMED from jsonplaceholder.typicode.com and speed.cloudflare.com (26 and 25
+    response fields), and on one run from api.github.com (usually 23). The heads are valid: the
+    parser refuses a head with more than SSF_HTTP_CONFIG_MAX_FIELDS (24) fields
+    (ssfhttphdr.c:473), and ssfhttpc reports that as MALFORMED. Neither ssfhttpc.md nor
+    ssfhttphdr.md says so. Each field costs 8 bytes in SSFHTTPHdrResponse_t, which ssfhttpc
+    keeps on the stack in two places (ssfhttpc.c:1108, 2001) and ssfnetws uses too. (U77)
+  - The driver's trust store holds 64 anchors; the system bundle here has 118. --public raises
+    the driver's limits (255 anchors, 512 KB pool), as tlsc_interop has.
+  - The first probe run ended CONNECT_FAILED on every host within seconds, and never again (the
+    same build, rerun, connected). Probably the network, not the client; a public run must tell
+    the two apart. (U79)
+  - Content changes: static pages (example.com, rfc9112.txt) can change at any time; httpbingo's
+    /bytes/N?seed=S is deterministic (the same hash on every fetch); postman-echo echoes the
+    request as JSON.
+
+29.3 DESIGN
+  Driver: --save PATH (the last body, for JSON checks in interop.py); --basic USER:PASS (an
+  Authorization field from SSFHTTPCBasicAuth); "framing=" on each done line (conn->framing
+  when the head was accepted); the trust limits above. Requests carry only the generic
+  User-Agent "ssf-httpc-interop" and test values; nothing identifying the host or its user.
+  run.sh --public: the local rows, then the public ones (--only public runs just those). Trust:
+  the system bundle (the paths tlsc-interop knows); no bundle: public rows skipped.
+  Preflight (U79): before each public row, interop.py opens a TCP connection to the host with
+  Python; if that fails the row is SKIPPED, not failed, and the summary counts skips.
+  Checks (U78): result, status and framing always; for static content the body hash against
+  curl fetching the same URL in the same run; for echo and JSON services the fields parsed.
+  Rows (about 18, "public" set):
+    example.com http GET (port 80) and https GET: CL, hash = curl's
+    www.rfc-editor.org /rfc/rfc9112.txt: 110 KB, hash = curl's
+    httpbingo.org /bytes/102400?seed=7: hash = the recorded constant (deterministic), and again
+      with --hold 7 (back-pressure)
+    httpbingo.org /stream/20: framing CHUNKED, 20 JSON lines
+    httpbingo.org /status/204: no body; /redirect-to?...&status_code=302: status 302, OK,
+      not followed (D08)
+    httpbingo.org /basic-auth/ssf/test-pass: 200 with --basic ssf:test-pass, 401 with a
+      wrong password
+    postman-echo.com /get?ssf=1 (args.ssf == "1"); POST JSON {"ssf":1} (json.ssf == 1)
+    jsonplaceholder.typicode.com /todos/1: Cloudflare's 26 fields, JSON id == 1 (U77)
+    speed.cloudflare.com /__down?bytes=1000000: 1 MB, len checked
+    api.github.com /zen x3 with --keep 30: one connection (connects=1), all OK
+    www.google.com GET: many fields, a large chunked page
+    badssl.com: TLS_FAILED (TLS 1.2 only, 1.5)
+  README: the endpoints, the date each was verified, and that rows may drift as services
+  change (a failing row is first checked by hand with curl).
+
+29.4 TESTS
+  Every public row passes (or is skipped by the preflight, with the reason) on this host; the
+  local rows still pass; --asan --public passes; if U77 (a): a unit test in ssfhttphdr_ut.c
+  (exactly the new cap accepted, one more refused) and local rows with 25 and cap+1 fields,
+  each written red first against the current default.
+
+29.5 SEQUENCE
+  S1 U77's fix (if any) with its tests; S2 driver options and the preflight; S3 rows; S4 README,
+  --asan; commit.
+
+29.6 DECISIONS FOR THIS PLAN (pending)
+  U77 Response heads with more than 24 fields (Cloudflare sends 25 to 26).
+      (a) Recommended: raise SSF_HTTP_CONFIG_MAX_FIELDS' default to 48 (a module change to
+          ssfhttphdr's options: +192 bytes in each SSFHTTPHdrResponse_t, on ssfhttpc's and
+          ssfnetws's stacks), and document in ssfhttpc.md and ssfhttphdr.md that a head with
+          more fields fails MALFORMED; V04 measures the stack.
+      (b) Keep 24; document the limit and how to raise it; the Cloudflare rows expect MALFORMED.
+      (c) Raise it to 32 (+64 bytes): enough for today's CDNs with little margin.
+  U78 How rows check content that may change.
+      (a) Recommended: status, result and framing always; static bodies hashed against curl's
+          fetch in the same run; httpbingo's seeded bytes against a recorded hash; echo and
+          JSON services by their parsed fields.
+      (b) Status and result only.
+  U79 When the network or a service is unavailable.
+      (a) Recommended: a TCP preflight per row; on failure the row is SKIPPED with the reason
+          and the run ends with exit status 2 if anything was skipped (never a silent pass).
+      (b) No preflight: such a row fails.

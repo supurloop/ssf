@@ -183,7 +183,7 @@ machine handler, where the client may be called back safely.
   they are not passed to `headFn`. The final head must be HTTP/1.x. `headFn` gets it (`buf` is
   the rx buffer, `resp` its parse; both valid only during the call); returning false ends the
   request with `SSF_HTTPC_RESULT_ABORTED` and the status. The head is parsed once more for
-  `headFn` rather than kept per connection, which saves about 210 bytes of RAM per slot.
+  `headFn` rather than kept per connection, which saves about 400 bytes of RAM per slot.
 - **responseTimeout.** It starts when the last request byte is accepted (RFC 9110's sense of
   waiting for a response) and runs until a final head arrives. The request's
   `responseTimeoutOpt` overrides the connection's `responseTimeout` when non-zero.
@@ -345,7 +345,7 @@ opening) and is closed because of how the request ended, `eventFn` hears of it f
 | `SSF_HTTPC_RESULT_RESPONSE_TIMEOUT` | 0 | `CLOSED`, `TIMEOUT` | No final head within the response timeout |
 | `SSF_HTTPC_RESULT_IDLE_TIMEOUT` | Head's | `CLOSED`, `TIMEOUT` | No progress for `idleTimeout` while sending or receiving the body |
 | `SSF_HTTPC_RESULT_TOTAL_TIMEOUT` | Head's | `CONNECT_FAILED` or `CLOSED`, `TIMEOUT` | `totalTimeoutOpt` passed |
-| `SSF_HTTPC_RESULT_MALFORMED` | Head's | `CLOSED`, `PROTOCOL` | A bad head, a 101, too many interims, or bad chunked coding |
+| `SSF_HTTPC_RESULT_MALFORMED` | Head's | `CLOSED`, `PROTOCOL` | A bad head (or one with more fields than `SSF_HTTP_CONFIG_MAX_FIELDS`), a 101, too many interims, or bad chunked coding |
 | `SSF_HTTPC_RESULT_HEAD_TOO_LARGE` | 0 | `CLOSED`, `PROTOCOL` | The head did not fit `rxBufSize` |
 | `SSF_HTTPC_RESULT_BAD_FRAMING` | Final | `CLOSED`, `PROTOCOL` | Conflicting or invalid `Content-Length` / `Transfer-Encoding` |
 | `SSF_HTTPC_RESULT_UNSUPPORTED_CODING` | Final | `CLOSED`, `PROTOCOL` | A transfer coding other than a final `chunked` |
@@ -553,7 +553,10 @@ ssfhttpc is configured in [`_opt/ssfhttpc_opt.h`](../_opt/ssfhttpc_opt.h):
 | `SSF_HTTPC_CONFIG_SHUTDOWN_TICKS` | `SSF_TICKS_PER_SEC * 2` | Longest a graceful close may wait for `shutdown()` before it is cut off with `close()`. |
 | `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Longest wait between `pollOpen()` calls while connecting, and between `send()` calls while sending is blocked; `SSFHTTPCTask()` lowers `*nextTimeoutOpt` to it. |
 
-Sizing the buffers and ssfsm's pools is covered in [Buffers and Memory](#buffers-and-memory).
+The response head parser's limits are ssfhttphdr's, in [`_opt/ssfhttp_opt.h`](../_opt/ssfhttp_opt.h):
+`SSF_HTTP_CONFIG_MAX_FIELDS` (48 by default) fields at most, or the request fails
+`SSF_HTTPC_RESULT_MALFORMED`; see [ssfhttphdr](ssfhttphdr.md). Sizing the buffers and ssfsm's pools
+is covered in [Buffers and Memory](#buffers-and-memory).
 
 <a id="api-summary"></a>
 
@@ -1643,8 +1646,8 @@ bool ExampleOpenMTLS(SSFHTTPCConn_t **connOut)
   phase, failure and timeout, both ssfsm threading builds, the sanitizers), RFC 8448 TLS replays,
   a libFuzzer target (`tools/fuzz`), and an interop set over loopback sockets
   (`tools/httpc-interop`): scripted servers for every framing and failure, Python `http.server`,
-  OpenSSL `s_server` and `gnutls-serv`, TLS and mutual TLS, and these examples run live. Runs
-  against public servers are still to come.
+  OpenSSL `s_server` and `gnutls-serv`, TLS and mutual TLS, and these examples run live; with
+  `--public` also against public services (CDNs, echo and JSON APIs, Basic auth, a 1 MB download).
 - **HTTP/1.1 only, one request at a time.** No pipelining, no HTTP/2, no HTTP/1.0 keep-alive, and
   no `Expect: 100-continue` (a large upload a server refuses is still sent until its early
   response arrives).
@@ -1653,4 +1656,5 @@ bool ExampleOpenMTLS(SSFHTTPCConn_t **connOut)
   proxies are not handled; `headFn` sees every field, so the app can act on them.
 - **IPv4 only**, as SSF is.
 - **The head is parsed twice.** The final head is parsed again for `headFn` rather than kept per
-  connection, saving about 210 bytes of RAM per slot.
+  connection, saving about 400 bytes of RAM per slot (`SSFHTTPHdrResponse_t`, with the default
+  `SSF_HTTP_CONFIG_MAX_FIELDS`); each parse holds one on the stack instead.

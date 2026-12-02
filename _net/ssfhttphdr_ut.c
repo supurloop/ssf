@@ -563,6 +563,15 @@ static void _SSFHTTPHdrUTParseHead(void)
     SSF_ASSERT(SSFHTTPHdrParseResponse(_utBig, n + 4u, &_utResp) == SSF_HTTP_HDR_INCOMPLETE);
     SSF_ASSERT(SSFHTTPHdrParseResponse(_utBig, n + 6u, &_utResp) == SSF_HTTP_HDR_MALFORMED);
 
+    /* The default holds a CDN's head: Cloudflare sends 25 to 26 fields (HTTPC-V02, U77) */
+    n = (size_t)snprintf((char *)_utBig, sizeof(_utBig), "HTTP/1.1 200 OK\r\n");
+    for (i = 0; i < 48u; i++)
+    { n += (size_t)snprintf((char *)&_utBig[n], sizeof(_utBig) - n, "cf-f%u: %u\r\n", (unsigned)i,
+                            (unsigned)i); }
+    memcpy(&_utBig[n], "\r\n", 2);
+    SSF_ASSERT(SSFHTTPHdrParseResponse(_utBig, n + 2u, &_utResp) == SSF_HTTP_HDR_COMPLETE);
+    SSF_ASSERT(_utResp.fieldCount == 48u);
+
     /* Head size limit: the maximum is accepted, one more byte or no end past it is MALFORMED */
     for (n = 0; n <= 1u; n++)
     {

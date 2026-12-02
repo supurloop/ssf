@@ -5,18 +5,23 @@ bytes, delays, closes with or without close_notify, mutual TLS, and checks of wh
 sent), Python http.server, OpenSSL s_server -WWW and gnutls-serv --http. Every row states its
 expected outcome. Normally started by run.sh, which builds the drivers and the certificates.
 
-  interop.py BIN_DIR CERT_DIR [--only TEXT] [--verbose] [--expect-fail TEXT]
+  interop.py BIN_DIR CERT_DIR [--public] [--only TEXT] [--verbose] [--expect-fail TEXT]
+
+--public adds the rows against public services (HTTPC-V02): they need the internet, trust the
+system CA bundle, and are skipped (SKIP, exit status 2) when a TCP connection to the service
+cannot be made first, so network trouble is never mistaken for a pass or for a client bug.
 
 --verbose shows what every row saw, not only the failing ones.
 
 --expect-fail is the self-test: rows whose name contains TEXT must fail and all others pass.
 """
-import hashlib, os, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
+import hashlib, json, os, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
 
 BIN, CERTS = sys.argv[1], sys.argv[2]
 OPTS = sys.argv[3:]
 ONLY = OPTS[OPTS.index('--only') + 1] if '--only' in OPTS else None
 VERBOSE = '--verbose' in OPTS
+PUBLIC = '--public' in OPTS
 EXPECT_FAIL = OPTS[OPTS.index('--expect-fail') + 1] if '--expect-fail' in OPTS else None
 C = lambda n: os.path.join(CERTS, n)
 
@@ -202,6 +207,7 @@ def driver(args, binary='httpc_interop', timeout=150, env=None):
         kv = dict(x.split('=', 1) for x in w[1:] if '=' in x)
         if w[0] == 'done':
             got.update(result=kv['result'], status=kv['status'], len=kv['len'], sha256=kv['sha256'])
+            if 'framing' in kv: got['framing'] = kv['framing']
             results.append(kv['result']); statuses.append(kv['status'])
         elif w[0] == 'event':
             events.append('%s:%s' % (w[1], kv['reason']))
@@ -308,20 +314,21 @@ B5K = body(5000)
 
 # ---- plain: framing, interim responses, uploads, errors ----
 row('plain GET Content-Length', serve(lambda r, n, o: response(data=B5K), keep=False),
-    ['--target', '/a?b=c'], dict(OK_FIELDS, len=5000, sha256=sha(B5K), connects=1),
+    ['--target', '/a?b=c'], dict(OK_FIELDS, framing='LENGTH', len=5000, sha256=sha(B5K), connects=1),
     srv_want=dict(lines=lambda v: v == "['GET /a?b=c HTTP/1.1']", ua='ssf-httpc-interop',
                   host=re.compile(r'localhost:\d+'), ae='identity'))
 row('plain GET chunked with extensions and trailers', serve(lambda r, n, o: response(
         fields=['Transfer-Encoding: chunked'], data=chunked(B5K, (1, 700, 4096, 3), ';ext="v";x',
         ('X-Trailer: 1', 'Y: two')), length=False), keep=False),
-    [], dict(OK_FIELDS, len=5000, sha256=sha(B5K)))
+    [], dict(OK_FIELDS, framing='CHUNKED', len=5000, sha256=sha(B5K)))
 row('plain GET close-delimited', serve(lambda r, n, o: (response(data=B5K, length=False), True)),
-    ['--keep', '5'], dict(OK_FIELDS, len=5000, sha256=sha(B5K), events='CONNECTED:NONE,CLOSED:NOT_PERSISTENT'))
+    ['--keep', '5'], dict(OK_FIELDS, framing='CLOSE', len=5000, sha256=sha(B5K),
+                          events='CONNECTED:NONE,CLOSED:NOT_PERSISTENT'))
 row('plain HEAD, Content-Length and no body, kept', serve(lambda r, n, o: response(fields=['Content-Length: 5000'],
         length=False)), ['--method', 'HEAD', '--requests', '2', '--keep', '5'],
-    dict(results='OK,OK', statuses='200,200', len=0, connects=1), srv_want=dict(conns=1))
+    dict(results='OK,OK', statuses='200,200', framing='NONE', len=0, connects=1), srv_want=dict(conns=1))
 row('plain 204, kept', serve(lambda r, n, o: response(204, 'No Content', length=False)),
-    ['--requests', '2', '--keep', '5'], dict(results='OK,OK', statuses='204,204', len=0, connects=1))
+    ['--requests', '2', '--keep', '5'], dict(results='OK,OK', statuses='204,204', framing='NONE', len=0, connects=1))
 row('plain 304 with Content-Length, kept', serve(lambda r, n, o: response(304, 'Not Modified',
         fields=['Content-Length: 5000', 'ETag: "x"'], length=False)),
     ['--requests', '2', '--keep', '5', '--field', 'If-None-Match: "x"'],
@@ -368,6 +375,11 @@ row('plain slow drip, Content-Length', serve(lambda r, n, o: b'', after=lambda c
 row('plain slow drip, chunked with a trailer', serve(lambda r, n, o: b'', after=lambda c, o: c.drip(response(
         fields=['Transfer-Encoding: chunked'], data=chunked(body(150), (7, 64)), length=False)
         [:-2] + b'X-Sum: 9\r\n\r\n')), [], dict(OK_FIELDS, len=150, sha256=sha(body(150))))
+FIELDS = lambda k: ['cf-f%d: %d' % (i, i) for i in range(k - 1)]     # With Content-Length: k fields
+row('plain 48 response fields (Cloudflare sends 26)', serve(lambda r, n, o: response(fields=FIELDS(48), data=B5K)),
+    ['--rx', '4096'], dict(OK_FIELDS, len=5000, sha256=sha(B5K)))
+row('plain 49 response fields', serve(lambda r, n, o: response(fields=FIELDS(49), data=B5K)), ['--rx', '4096'],
+    dict(result='MALFORMED', len=0, events='CONNECTED:NONE,CLOSED:PROTOCOL'))
 row('plain oversized head', serve(lambda r, n, o: response(fields=['X-Big: ' + 'a' * 3000], data=b'x')),
     ['--rx', '1024'], dict(result='HEAD_TOO_LARGE', events='CONNECTED:NONE,CLOSED:PROTOCOL'))
 for name, resp, res in (
@@ -554,14 +566,105 @@ if os.path.exists(os.path.join(BIN, 'doc_open')):
     doc_row('ex-mtls (P-256 device certificate)', 'doc_mtls', 'leaf', client_ca='cca')
 
 
+# ---- public: services on the internet (--public; HTTPC-V02) ----
+SYSTEM = next((b for b in ('/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem', '/etc/ssl/certs/ca-certificates.crt',
+                           '/etc/ssl/cert.pem') if os.path.exists(b)), None)
+SAVE = os.path.join(BIN, 'body.out')
+PAGE = re.compile('LENGTH|CHUNKED')                     # A CDN may use either; never close-delimited
+# httpbingo's /bytes/102400?seed=7: the same bytes on every fetch (recorded 2026-12-02, curl agreed)
+SEEDED = 'da501515963223929c97f7fc7156b0ac52a88d5341cf3b307cf58926a6bf8dbb'
+
+
+def reachable(host, port):
+    try:
+        socket.create_connection((host, port), timeout=10).close(); return None
+    except OSError as e:
+        return '%s:%d unreachable (%s)' % (host, port, type(e).__name__)
+
+
+def curl(url):
+    """The body curl gets for url now (HTTP/1.1, identity), as a hash; None if curl failed."""
+    p = subprocess.run(['curl', '-s', '-f', '--http1.1', '-H', 'Accept-Encoding: identity', '-A', 'ssf-httpc-interop',
+                        url], capture_output=True, timeout=120)
+    return sha(p.stdout) if p.returncode == 0 else None
+
+
+def saved_json(got):
+    try:
+        with open(SAVE, 'rb') as f: return json.loads(f.read())
+    except (OSError, ValueError):
+        return None
+
+
+def pub(name, host, target, args, want, port=443, extra=None):
+    """A public row: preflight, the driver (https unless port 80), then extra(got) adds fields
+    computed from the saved body or a fresh curl fetch."""
+    def run():
+        why = reachable(host, port)
+        if why: return {'skip': why}
+        a = ['--host', host, '--port', str(port), '--target', target, '--save', SAVE] + args
+        if port != 80: a += ['--tls', '--ca', SYSTEM]
+        got = driver(a)
+        if extra: got.update(extra(got))
+        return got
+    ROWS.append(('public ' + name, run, want))
+
+
+if PUBLIC and SYSTEM:
+    def same_as_curl(url):
+        return lambda got: {'curl': 'same' if curl(url) == got.get('sha256') else 'differs'}
+    pub('example.com http GET', 'example.com', '/', [], dict(OK_FIELDS, framing=PAGE, curl='same'), port=80,
+        extra=same_as_curl('http://example.com/'))
+    pub('example.com https GET', 'example.com', '/', [], dict(OK_FIELDS, framing=PAGE, curl='same'),
+        extra=same_as_curl('https://example.com/'))
+    pub('www.rfc-editor.org RFC 9112 text (about 110 KB)', 'www.rfc-editor.org', '/rfc/rfc9112.txt', [],
+        dict(OK_FIELDS, framing=PAGE, len=lambda v: int(v) > 100000, curl='same'),
+        extra=same_as_curl('https://www.rfc-editor.org/rfc/rfc9112.txt'))
+    pub('httpbingo.org 100 KB of seeded bytes', 'httpbingo.org', '/bytes/102400?seed=7', [],
+        dict(OK_FIELDS, framing='LENGTH', len=102400, sha256=SEEDED))
+    pub('httpbingo.org seeded bytes, 7 bytes per bodyInFn call', 'httpbingo.org', '/bytes/102400?seed=7',
+        ['--hold', '7'], dict(OK_FIELDS, framing='LENGTH', len=102400, sha256=SEEDED))
+    pub('httpbingo.org chunked stream of 20 JSON lines', 'httpbingo.org', '/stream/20', [],
+        dict(OK_FIELDS, framing='CHUNKED', lines=20),
+        extra=lambda got: {'lines': str(sum(1 for ln in open(SAVE, 'rb').read().splitlines() if json.loads(ln)))})
+    pub('httpbingo.org 204', 'httpbingo.org', '/status/204', [], dict(result='OK', status=204, framing='NONE', len=0))
+    pub('httpbingo.org 302 left to the app (D08)', 'httpbingo.org', '/redirect-to?url=/get&status_code=302', [],
+        dict(result='OK', status=302, connects=1))
+    pub('httpbingo.org Basic auth (SSFHTTPCBasicAuth)', 'httpbingo.org', '/basic-auth/ssf/test-pass',
+        ['--basic', 'ssf:test-pass'], dict(OK_FIELDS, authorized='True', user='ssf'),
+        extra=lambda got: {k: str((saved_json(got) or {}).get(k)) for k in ('authorized', 'user')})
+    pub('httpbingo.org Basic auth, wrong password', 'httpbingo.org', '/basic-auth/ssf/test-pass',
+        ['--basic', 'ssf:wrong'], dict(result='OK', status=401))
+    pub('postman-echo.com GET with a query', 'postman-echo.com', '/get?ssf=1', [], dict(OK_FIELDS, arg='1', ua='ssf-httpc-interop'),
+        extra=lambda got: {'arg': str(((saved_json(got) or {}).get('args') or {}).get('ssf')),
+                           'ua': str(((saved_json(got) or {}).get('headers') or {}).get('user-agent'))})
+    pub('postman-echo.com POST JSON', 'postman-echo.com', '/post',
+        ['--method', 'POST', '--body', '{"ssf":1}', '--field', 'Content-Type: application/json'],
+        dict(OK_FIELDS, echoed='1'), extra=lambda got: {'echoed': str(((saved_json(got) or {}).get('json') or {}).get('ssf'))})
+    pub('jsonplaceholder.typicode.com JSON (Cloudflare: about 26 fields)', 'jsonplaceholder.typicode.com', '/todos/1', [],
+        dict(OK_FIELDS, id='1'), extra=lambda got: {'id': str((saved_json(got) or {}).get('id'))})
+    pub('speed.cloudflare.com 1 MB download', 'speed.cloudflare.com', '/__down?bytes=1000000', [],
+        dict(OK_FIELDS, len=1000000))
+    pub('api.github.com keep-alive, 3 requests on one connection', 'api.github.com', '/zen', ['--requests', '3',
+        '--keep', '30'], dict(results='OK,OK,OK', statuses='200,200,200', connects=1))
+    pub('www.google.com GET (a large page, many fields)', 'www.google.com', '/', [],
+        dict(OK_FIELDS, framing=PAGE, len=lambda v: int(v) > 10000))
+    pub('github.com http 301 left to the app (D08)', 'github.com', '/', [], dict(result='OK', status=301), port=80)
+    pub('badssl.com TLS 1.2 only: refused', 'badssl.com', '/', [],
+        dict(result='TLS_FAILED', events='CONNECT_FAILED:TLS_FAILED'))
+
+
 def main():
-    passed = failed = 0
+    passed = failed = skipped = 0
     unexpected = []
+    if PUBLIC and not SYSTEM: print('public: no system CA bundle found; public rows not run'); skipped += 1
     try:
         for name, run, want in ROWS:
             if ONLY and ONLY not in name: continue
             try: got = run()
             except Exception as e: got = {'error': '%s: %s' % (type(e).__name__, e)}
+            if 'skip' in got:
+                skipped += 1; print('SKIP %s: %s' % (name, got['skip'])); continue
             ok = check(got, want)
             if EXPECT_FAIL:
                 should = EXPECT_FAIL not in name
@@ -582,8 +685,9 @@ def main():
     if EXPECT_FAIL:
         print('self-test: %d rows failed, %d passed; %s' % (failed, passed, 'OK' if not unexpected else 'NOT OK'))
         return 0 if (not unexpected and failed > 0) else 1
-    print('interop: %d passed, %d failed of %d' % (passed, failed, passed + failed))
-    return 0 if failed == 0 else 1
+    print('interop: %d passed, %d failed of %d%s' % (passed, failed, passed + failed,
+          ', %d skipped' % skipped if skipped else ''))
+    return 1 if failed else (2 if skipped else 0)
 
 
 if __name__ == '__main__':

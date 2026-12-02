@@ -11,6 +11,7 @@
 /*                 [--body STR | --upload N [--chunked]] [--requests N] [--keep S] [--gap-ms N]  */
 /*                 [--linger-ms N] [--max-body N] [--retry] [--hold N] [--rx N] [--tx N]          */
 /*                 [--resp-ms N] [--idle-ms N] [--total-ms N] [--conns K [--port2 P [--host2 H]]] */
+/*                 [--basic USER:PASS] [--save PATH]                                              */
 /*                                                                                               */
 /*   --tls         https on --port; --ca the trust anchors (PEM bundle), --cert / --key the     */
 /*                 client chain (PEM, leaf first) and key for mutual TLS                         */
@@ -25,11 +26,14 @@
 /*   --retry       isRetryAllowed                                                                */
 /*   --hold N      bodyInFn takes at most N bytes per call (back-pressure)                       */
 /*   --rx / --tx   rxBufSize (default 2048) / txBufSize (default 1024)                           */
+/*   --basic       an Authorization field made with SSFHTTPCBasicAuth()                         */
+/*   --save PATH   write the last request's body to PATH                                       */
 /*   --conns K     K connections at once; with --port2 the odd ones are https on --host2 (default */
 /*                 --host):--port2                                                               */
 /*                                                                                               */
 /* Lines: "event CONNECTED reason=NONE conn=0",                                                 */
-/*        "done result=OK status=200 len=1234 sha256=<hex> conn=0 req=0",                       */
+/*        "done result=OK status=200 framing=LENGTH len=1234 sha256=<hex> conn=0 req=0" (framing: */
+/*        the body framing the client chose, conn->framing; NONE for no body or no head),        */
 /*        "end connects=1 closes=1 ok=1" (connects: CONNECTED events of all connections).        */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
@@ -75,6 +79,7 @@ static const char *_names[] = { "OK", "CONNECT_FAILED", "CONNECT_TIMEOUT", "TLS_
     "TRANSPORT_ERROR", "PEER_CLOSED", "TRUNCATED", "RESPONSE_TIMEOUT", "IDLE_TIMEOUT",
     "TOTAL_TIMEOUT", "MALFORMED", "HEAD_TOO_LARGE", "BAD_FRAMING", "UNSUPPORTED_CODING",
     "BODY_TOO_LARGE", "ABORTED", "CANCELLED" };
+static const char *_framings[] = { "NONE", "LENGTH", "CHUNKED", "CLOSE" };
 static const char *_events[] = { "CONNECTED", "CONNECT_FAILED", "CLOSED" };
 static const char *_reasons[] = { "NONE", "CONNECT_FAILED", "CONNECT_TIMEOUT", "TLS_FAILED",
     "KEEPALIVE_IDLE", "NOT_PERSISTENT", "PEER_CLOSED", "TRANSPORT_ERROR", "PROTOCOL", "CANCELLED",
@@ -98,6 +103,7 @@ static Run_t _runs[SSF_HTTPC_CONFIG_MAX_CONNS];
 static int _connects, _closes, _oks;
 static size_t _hold;
 static uint64_t _upload;
+static FILE *_save;
 
 static void _Event(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCEvent_t e, SSFHTTPCReason_t r)
 {
@@ -117,6 +123,7 @@ static bool _BodyIn(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *data, size_t
 
     (void)conn;
     if ((_hold > 0u) && (dataLen > _hold)) dataLen = _hold;
+    if (_save != NULL) (void)fwrite(data, 1, dataLen, _save);
     SSFSHA256Update(&run->sha, data, (uint32_t)dataLen);
     run->len += dataLen;
     *takenOut = dataLen;
@@ -143,12 +150,12 @@ static void _Done(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, uint
     char hex[65];
     int i;
 
-    (void)conn;
     SSFSHA256End(&run->sha, h, sizeof(h));
     for (i = 0; i < 32; i++) sprintf(&hex[i * 2], "%02x", h[i]);
     if (result == SSF_HTTPC_RESULT_OK) _oks++;
-    printf("done result=%s status=%u len=%llu sha256=%s conn=%d req=%d\n", _names[result], status,
-           (unsigned long long)run->len, hex, run->idx, run->reqNum - 1);
+    if (_save != NULL) fflush(_save);
+    printf("done result=%s status=%u framing=%s len=%llu sha256=%s conn=%d req=%d\n", _names[result],
+           status, _framings[conn->framing], (unsigned long long)run->len, hex, run->idx, run->reqNum - 1);
     fflush(stdout);
     run->isDone = 1;
 }
@@ -187,7 +194,7 @@ static void _Pump(void)
 int main(int argc, char **argv)
 {
     const char *host = "localhost", *host2 = NULL, *method = "GET", *target = "/", *body = NULL;
-    const char *caPath = NULL, *certPath = NULL, *keyPath = NULL;
+    const char *caPath = NULL, *certPath = NULL, *keyPath = NULL, *basic = NULL, *savePath = NULL;
     uint16_t port = 0, port2 = 0;
     int isTls = 0, isChunked = 0, isRetry = 0, requests = 1, conns = 1, i, k;
     unsigned keepS = 0, gapMs = 0, lingerMs = 0, respMs = 10000, idleMs = 5000, totalMs = 0;
@@ -198,9 +205,10 @@ int main(int argc, char **argv)
     uint32_t nFields = 0;
     static char *caPem;
     size_t caLen = 0, used;
-    static uint8_t caPool[64 * 1024];
-    static const uint8_t *caDers[64];
-    static uint32_t caLens[64];
+    static uint8_t caPool[512 * 1024];         /* Room for a system CA bundle */
+    static const uint8_t *caDers[255];
+    static uint32_t caLens[255];
+    static char auth[512];
     static SSFTLSCTrustStore_t trust;
     static uint8_t certPool[16384];
     static const uint8_t *chainDers[4];
@@ -243,6 +251,8 @@ int main(int argc, char **argv)
         else if (strcmp(a, "--idle-ms") == 0) idleMs = (unsigned)atoi(v);
         else if (strcmp(a, "--total-ms") == 0) totalMs = (unsigned)atoi(v);
         else if (strcmp(a, "--conns") == 0) conns = atoi(v);
+        else if (strcmp(a, "--basic") == 0) basic = v;
+        else if (strcmp(a, "--save") == 0) savePath = v;
         else if (strcmp(a, "--field") == 0)
         {
             char *colon;
@@ -261,13 +271,27 @@ int main(int argc, char **argv)
         i += isArg;
     }
     if ((conns < 1) || (conns > (int)SSF_HTTPC_CONFIG_MAX_CONNS)) { printf("error conns\n"); return 3; }
+    if (basic != NULL)
+    {
+        static char user[256];
+        char *colon;
+
+        snprintf(user, sizeof(user), "%s", basic);
+        colon = strchr(user, ':');
+        if ((colon == NULL) || (nFields >= MAX_FIELDS)) { printf("error basic\n"); return 3; }
+        *colon++ = 0;
+        if (!SSFHTTPCBasicAuth(user, colon, auth, sizeof(auth))) { printf("error basic\n"); return 3; }
+        fields[nFields].name = "Authorization";
+        fields[nFields].value = auth;
+        nFields++;
+    }
 
     SSFRTCInit();
     SSFRTCSet((uint64_t)time(NULL));
     if (caPath != NULL)
     {
         if (!_Append(&caPem, &caLen, caPath)) { printf("error ca-unreadable\n"); return 3; }
-        if (SSFTLSCTrustFromPEM(caPem, caLen, caPool, sizeof(caPool), caDers, caLens, 64u, &trust,
+        if (SSFTLSCTrustFromPEM(caPem, caLen, caPool, sizeof(caPool), caDers, caLens, 255u, &trust,
                                 &used, &count) != SSF_TLSC_TRUST_OK)
         { printf("error trust-load\n"); return 3; }
     }
@@ -357,6 +381,12 @@ int main(int argc, char **argv)
                 req.ctxOpt = run;
                 run->len = 0; run->upSent = 0; run->isDone = 0;
                 SSFSHA256Begin(&run->sha);
+                if (savePath != NULL)
+                {
+                    if (_save != NULL) fclose(_save);
+                    _save = fopen(savePath, "wb");
+                    if (_save == NULL) { printf("error save\n"); return 3; }
+                }
                 run->reqNum++;
                 if (!SSFHTTPCRequest(run->conn, &req))
                 { printf("refused conn=%d req=%d\n", k, run->reqNum - 1); run->isDone = 1; }
@@ -385,5 +415,6 @@ int main(int argc, char **argv)
     SSFHTTPCDeInit();
     for (k = 0; k < conns; k++) SSFNetSockDeInit(&_runs[k].sock);
     free(caPem);
+    if (_save != NULL) fclose(_save);
     return 0;
 }

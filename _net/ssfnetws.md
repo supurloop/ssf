@@ -103,7 +103,7 @@ Options live in [`_opt/ssfnetws_opt.h`](../_opt/ssfnetws_opt.h); each can be ove
 | `SSF_NETWS_CONFIG_MAX_HOST_SIZE` | `256` | Host names passed to `open()`, including the NUL, 2..256. A longer host makes `open()` return false. |
 | `SSF_NETWS_CONFIG_HS_BUF_SIZE` | `1024` | Holds the Upgrade request (path and extra fields included), then the response head, then serves as the receive staging buffer. 256..65535. A request that does not fit makes `open()` return false; a response head that does not fit fails the handshake. A long query string, such as an AWS SigV4 presigned path, may need more. |
 | `SSF_NETWS_CONFIG_TX_FRAME_SIZE` | `256` | Largest payload of one outbound frame, 1..65535. Each `send()` frames at most this many bytes; a larger write is split across calls. Overhead is 6 bytes per frame up to 125, else 8. |
-| `SSF_HTTP_CONFIG_MAX_FIELDS` | `24` | From [`ssfhttphdr`](ssfhttphdr.md): fields the response head may hold. |
+| `SSF_HTTP_CONFIG_MAX_FIELDS` | `48` | From [`ssfhttphdr`](ssfhttphdr.md): fields the response head may hold. |
 
 `SSFNetWSSession_t` is about `HS_BUF_SIZE + TX_FRAME_SIZE + MAX_HOST_SIZE + 400` bytes; with the
 defaults, about 2 KB.

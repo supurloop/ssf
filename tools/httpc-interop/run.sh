@@ -2,7 +2,9 @@
 # HTTP/1.1 client (ssfhttpc) interop regression set. Linux; needs openssl, gnutls-serv
 # (gnutls-utils), python3, gcc, ninja. Not part of the unit tests: it talks to real servers.
 #
-#   tools/httpc-interop/run.sh               every row, servers on loopback
+#   tools/httpc-interop/run.sh               every local row, servers on loopback
+#   tools/httpc-interop/run.sh --public      also public services (needs the internet and curl;
+#                                            unreachable ones are SKIPPED, exit status 2)
 #   tools/httpc-interop/run.sh --self-test   builds a client whose chunked decoder refuses trailer
 #                                            fields and checks that exactly the trailer rows fail
 #   tools/httpc-interop/run.sh --asan        build the drivers against the ASan / UBSan objects
@@ -10,15 +12,16 @@
 #   tools/httpc-interop/run.sh --verbose     show what every row saw
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd); cd "$ROOT"
-SELF=""; ASAN=""; ONLY=(); VERB=()
+SELF=""; ASAN=""; ONLY=(); VERB=(); PUBLIC=()
 while [ $# -gt 0 ]; do
   case $1 in
-    --self-test) SELF=1 ;; --asan) ASAN=1 ;;
+    --public) PUBLIC=(--public) ;; --self-test) SELF=1 ;; --asan) ASAN=1 ;;
     --only) ONLY=(--only "$2"); shift ;; --verbose) VERB=(--verbose) ;;
-    *) echo "usage: $0 [--self-test] [--asan] [--only TEXT] [--verbose]"; exit 2 ;;
+    *) echo "usage: $0 [--public] [--self-test] [--asan] [--only TEXT] [--verbose]"; exit 2 ;;
   esac; shift
 done
 for c in openssl gnutls-serv python3 gcc ninja; do command -v $c > /dev/null || { echo "missing: $c"; exit 2; }; done
+[ ${#PUBLIC[@]} -eq 0 ] || command -v curl > /dev/null || { echo "missing: curl"; exit 2; }
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 if [ -n "$ASAN" ]; then NJ=build-asan.ninja; OBJ=build-asan; F="-fsanitize=address,undefined"; else NJ=build.ninja; OBJ=build; F=""; fi
 ninja -f $NJ > /dev/null
@@ -44,4 +47,4 @@ link httpc_interop "$HERE/httpc_interop.c"
 python3 "$HERE/docex.py" _net/ssfhttpc.md "$WORK/certs" "$WORK"
 link doc_open "$WORK/doc_open.c"
 link doc_mtls "$WORK/doc_mtls.c"
-python3 "$HERE/interop.py" "$WORK" "$WORK/certs" "${ONLY[@]}" "${VERB[@]}"
+python3 "$HERE/interop.py" "$WORK" "$WORK/certs" "${PUBLIC[@]}" "${ONLY[@]}" "${VERB[@]}"

@@ -3177,3 +3177,81 @@ Supersedes the M11 entry of section 4.7. One commit, TDD. Changes ssfhttpc only.
           headFn then get it too. An app wanting more context makes SSFHTTPCBodyBuf_t the first
           member of its own struct.
       (b) A new SSFHTTPCReq_t field, bodyInCtxOpt, given to bodyInFn only (an API change).
+
+
+=====================================================================================================
+26. HTTPC-M12 DETAILED PLAN: the documentation pass
+=====================================================================================================
+Supersedes the M12 entry of section 4.7. One commit. Changes ssfhttpc.md, the _net/README.md
+row, ssfhttpc.c / _ut.c for U68 only, and this plan's 4.1 sketch.
+
+26.1 SCOPE
+  In : ssfhttpc.md restructured into ssfmqttc.md's layout with the planned examples; the
+       "in development" framing settled (U70); the open items from 25.2 (U68) and the 4.1
+       sketch brought in line with what was built.
+  Out: fuzzing (M13), Expect (M14), live validation (V01..V04).
+
+26.2 FINDINGS (commit a38f6fe)
+  - ssfmqttc.md's sections: Dependencies, Design, Lifecycle, Buffers, Callbacks (one subsection
+    per callback type), Configuration (with the options struct), API Summary (Functions,
+    Macros), Function Reference, Known Trade-offs. ssfhttpc.md today: Dependencies, Design (a
+    long list grown task by task), Configuration, API Summary, Function Reference, Known
+    Trade-offs; no Lifecycle, Buffers or Callbacks sections.
+  - 4.1 says "SSFHTTPCTask() may not be called from a callback (asserts)"; nothing checks it.
+    Calling it (or DeInit()) from a callback would re-enter the pump while a handler is part way
+    through a delivery. SSFSMGetActive() asserts outside a handler, so ssfsm offers no "inside a
+    handler" test; ssfhttpc can count its own callback depth around its five callback calls
+    (U68). Such a contract can be tested with SSF_ASSERT_TEST inside a test callback (the jump
+    stays within the callback).
+  - 4.1's sketch differs from the code: SSFHTTPCCancel() returns bool (U63);
+    SSFHTTPCGetState / IsBusy take const pointers; SSFHTTPCFraming_t, the per-slot fields and
+    the unit-test hooks are not in it.
+  - ssfjson parses NUL-terminated strings: the REST example reserves a byte after the body.
+  - ssfnetsock resolves names without blocking (getaddrinfo_a and kin) with
+    SSF_NETSOCK_CONFIG_MAX_LOOKUPS lookups at once across instances; a connection's
+    connectTimeout covers its lookup.
+  - Every example so far was compiled by doccheck and run on loopback sockets against a scripted
+    server; TLS examples need a TLS server (U69).
+
+26.3 DESIGN
+  ssfhttpc.md sections: Dependencies; Design (connections and slots, the state machines,
+  requests and the head, sending, receiving, framing, persistence and retry, cancel and
+  closing, TLS, timeouts, results and events tables); Lifecycle (an ASCII state diagram: IDLE,
+  CONNECTING, SENDING, RECV_HEAD, RECV_BODY under the request parent, READY, CLOSING, with the
+  events that move between them); Buffers and memory (tx / rx sizing rules with worked numbers,
+  the heap block, the TLS session, ssfsm pools, static RAM); Callbacks (doneFn, eventFn, headFn,
+  bodyInFn, bodyOutFn: when each runs, what it may call, ctx); Configuration; API Summary;
+  Function Reference; Known Trade-offs (gathered). Examples: REST GET parsed with ssfjson;
+  POST JSON with a Bearer token; download to storage resuming with Range (206 vs 200); mutual
+  TLS; two HTTP connections and ssfmqttc in one loop; the existing ones kept where they still
+  fit. A results table mapping every SSFHTTPCResult_t to when it happens and the CLOSED reason
+  that goes with it.
+  U68 (a): a static callback depth, raised around each app callback; SSFHTTPCTask() and
+  SSFHTTPCDeInit() require it to be 0.
+
+26.4 TESTS
+  doccheck passes; each new plaintext example run on loopback sockets against a scripted server
+  (U69); U68: SSF_ASSERT_TEST of SSFHTTPCTask() and SSFHTTPCDeInit() from doneFn, eventFn,
+  headFn, bodyInFn and bodyOutFn, and both still allowed outside callbacks; the full unit run
+  in both thread builds and under ASan / UBSan; the mutation check for U68 (the depth not
+  raised at one call site).
+
+26.5 TDD SEQUENCE
+  S1 U68 tests red, the depth counter; S2 the document rewritten section by section; S3
+  examples compiled and run; S4 plan 4.1 aligned; builds, size; commit.
+
+26.6 DECISIONS FOR THIS PLAN (pending)
+  U68 SSFHTTPCTask() (and SSFHTTPCDeInit()) called from an app callback.
+      (a) Recommended: a contract check (DBC assert), as 4.1 promised, through a callback depth
+          counted by ssfhttpc; no ssfsm change.
+      (b) Documented as a rule only.
+  U69 How the examples are verified.
+      (a) Recommended: every example compiled by doccheck; the plaintext ones also run on
+          loopback sockets against a scripted server, as so far; the TLS and mutual-TLS ones
+          run live in V01 (OpenSSL s_server), where the server side is set up anyway.
+      (b) Run the TLS and mutual-TLS examples live now, against OpenSSL s_server (part of V01).
+  U70 The page's "in development" status (and the README row's).
+      (a) Recommended: dropped: the client is complete per the plan, and what remains (fuzzing,
+          the optional Expect, live validation) does not change its interface; Known Trade-offs
+          says what is validated so far.
+      (b) Kept until V01..V04 pass.

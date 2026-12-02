@@ -3428,7 +3428,7 @@ ssfhttpc unless a row finds a bug (each fix then gets a unit test first, as in M
   S1 driver and the plain rows; S2 keep; S3 certificates, tls and mtls; S4 indep, multi, docs;
   S5 --asan, --self-test, README; commit.
 
-28.6 DECISIONS FOR THIS PLAN (pending)
+28.6 DECISIONS FOR THIS PLAN (U74..U76 approved 2026-12-02, each as recommended (a))
   U74 Which servers the rows run against.
       (a) Recommended: a Python server scripted per row (it can produce every edge case and
           check what the client sent) plus a few rows against independent implementations

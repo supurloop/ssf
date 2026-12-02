@@ -29,7 +29,10 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              seed fix f4de36a. G04 committed 9c2ef6c. G05 committed f301c20 (full ./ssf 65/65).
              All gap tasks G01..G07 done. M01 committed f75e8a3 (full ./ssf 66/66).
              M02a committed 9f93c52 (full ./ssf 66/66); M02b committed 3b57e1c (spot-checked; full ./ssf
-             not run; U40 applied to ssftlsc). M03 next.
+             not run; U40 applied to ssftlsc). M03 implemented 2026-12-02 (uncommitted;
+             spot-checked; U41, U42 approved).
+             G08 added 2026-12-02 from the audit of 3b57e1c (ssftlsc accessor, amends U35):
+             awaiting approval.
              Size correction (2026-12-01): the text deltas in the G01..G04 commit messages
              compared the old file built from a longer path, so its __FILE__ string was larger;
              measured from the same path they are (Cortex-M4 / M0+): G01 +399 / +403, G02
@@ -444,6 +447,48 @@ HTTPC-G07  ssfsm: getter for the active state machine id
            event, a timer event and EXIT; each sees its own id. Call outside a handler asserts.
   Done   : Tests pass; ssfsm doc lists it and the "shared handlers, reserved id block" pattern.
 
+HTTPC-G08  ssftlsc: report whether the ClientHello was sent, readable after a failure
+  Status : NOT APPROVED. Found 2026-12-02 by the audit of 3b57e1c (M02b / U40). Modifies ssftlsc
+           beyond G05 and U40, so it needs approval before work starts. Amends U35.
+  Why    : U35 / U40. ssfhttpc tells CONNECT_FAILED from TLS_FAILED by the handshake state
+           sampled BEFORE the failing pollOpen() (ssfhttpc.c:844), because _SSFTLSCFail()
+           overwrites the state with SSF_TLSC_HS_ERROR. But _SSFTLSCHandleSendCH() falls through
+           from sending the ClientHello (ssftlsc.c:1712-1717, where U40 sets RECV_SH) to sending
+           the CCS and reading the ServerHello in the same call. A failure there is reported as
+           CONNECT_FAILED although the server saw the ClientHello, since the sample was SEND_CH.
+           Triggers: a server that speaks first (https to an SSH / SMTP / MySQL banner port: the
+           banner is already buffered when the poll that sees the TCP connect sends the
+           ClientHello and reads); a reset or close right after accept, so the CCS send or the
+           first read fails in that poll; an inner transport whose pollOpen() succeeds on the
+           first poll, where the whole sequence always runs in one call.
+           Diagnostic only: no security decision depends on the state (alert protection,
+           user_canceled on close and the application-data gate use other flags).
+  API    : /* True once this connection's ClientHello was fully sent; kept after a failed */
+           /* handshake, reset by open() and close() */
+           bool SSFTLSCIsClientHelloSent(const SSFTLSCSession_t *session);
+  Change : ssftlsc: accessor over the existing clientHelloSent flag (ssftlsc.h:175), which
+           _SSFTLSCFail() already leaves set and _SSFTLSCReset() clears; beside
+           SSFTLSCIsPeerCloseNotify(). No state machine change; U40's RECV_SH stays.
+           ssfhttpc: SSFHTTPCTask() reads the accessor AFTER a failing pollOpen() and drops the
+           pre-poll SSFTLSCGetHandshakeState() sample; plaintext connections stay
+           CONNECT_FAILED.
+           Rejected: returning WANT_READ right after the ClientHello to force a poll boundary
+           (one SSF_HTTPC_CONFIG_OPEN_POLL_TICKS of latency on every handshake).
+           Not changed: a ClientHello partly written (WANT_WRITE) and then failed stays a
+           failure to connect, as clientHelloSent already treats it.
+  Test   : ssftlsc unit: false after init and after open(); true once the ClientHello is out
+           (RFC 8448 replay and loopback, beside the U40 asserts); still true after a failed
+           handshake; false after close() and after reopen; false when the inner open fails.
+           ssfhttpc unit, each red before the change: mock TCP that queues non-TLS bytes before
+           the connect completes -> TLS_FAILED; inner pollOpen() SUCCESS on the first poll, then
+           CLOSED on the first read -> TLS_FAILED; CCS send fails in the poll that sent the
+           ClientHello -> TLS_FAILED. Existing: TCP failure -> CONNECT_FAILED unchanged.
+  Docs   : ssfhttpc.md:100-101 ("SSF_TLSC_HS_SEND_CH means the ClientHello never got out") and
+           _net/README.md:255-258 ("a failure in _SEND_CH came before the server could answer":
+           true inside ssftlsc, not observable by a caller after the failure) corrected; the
+           accessor listed in the README ssftlsc section; U35 text in 15.8 amended.
+  Done   : Tests pass; docs corrected.
+
 Not gaps (checked, no change needed)
   - ssfhttphdr request building already refuses CR/LF/NUL and a field named Host, and omits the
     default port when passed 0.
@@ -836,6 +881,7 @@ HTTPC-V04  Stack and size
   G07 (ssfsm)                       -- independent; needed by M01
   G06 (ssfuri)                      -- independent; only needed by M12 examples and later
                                        redirect work
+  G08 (ssftlsc, ssfhttpc)           -- NOT APPROVED; independent of M03..M09; before V01
   M01 (needs G07) -> M02 -> M03 -> M04 -> M05 (needs G01, G02) -> M06 (needs G03) -> M06b -> M07 -> M08
       -> M09 (needs G04) -> M10 (needs G05) -> M11 -> M12 -> M13
   V01 after M10; V02, V03, V04 after M13. M14 any time after M09.

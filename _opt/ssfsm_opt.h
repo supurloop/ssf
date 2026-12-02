@@ -189,6 +189,7 @@ typedef enum
     SSF_SM_EVENT_HTTPC_TRANSPORT_OPEN,     /* Pump: pollOpen() succeeded */
     SSF_SM_EVENT_HTTPC_LINK_FAIL,          /* Pump: the transport failed; data: the result */
     SSF_SM_EVENT_HTTPC_TO_CONNECT,         /* Timer: connectTimeout expired */
+    SSF_SM_EVENT_HTTPC_SENT,               /* Pump: the last request byte was accepted */
     SSF_SM_EVENT_MAX
 } SSFSMEventList_t;
 

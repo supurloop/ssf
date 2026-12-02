@@ -8,7 +8,7 @@ Network protocol clients and the byte stream transport interface they run on.
 |--------|-------------|--------------|---------------|
 | ssfawsprov | AWS IoT Core Fleet Provisioning over MQTT (CreateCertificateFromCsr, RegisterThing); not yet validated against a live AWS account | ssfawsprov.c, ssfawsprov.h | [ssfawsprov.md](ssfawsprov.md) |
 | ssfhttphdr | HTTP/1.1 request head builder, strict response head parser (RFC 9112) and body framing checks (Transfer-Encoding, Content-Length) and a streaming chunked decoder and encoder; shared by HTTP users | ssfhttphdr.c, ssfhttphdr.h | [ssfhttphdr.md](ssfhttphdr.md) |
-| ssfhttpc | HTTP/1.1 client, several connections, plaintext or TLS; in development (connection slots, requests, connecting so far) | ssfhttpc.c, ssfhttpc.h | [ssfhttpc.md](ssfhttpc.md) |
+| ssfhttpc | HTTP/1.1 client, several connections, plaintext or TLS; in development (connection slots, requests, connecting, sending so far) | ssfhttpc.c, ssfhttpc.h | [ssfhttpc.md](ssfhttpc.md) |
 | ssfmqttc | MQTT 3.1.1 client, QoS 0 and 1, single connection | ssfmqttc.c, ssfmqttc.h | [ssfmqttc.md](ssfmqttc.md) |
 | ssfmqttpkt | MQTT 3.1.1 control packet framing, encoding and decoding | ssfmqttpkt.c, ssfmqttpkt.h | — |
 | ssfnet | Non-blocking byte stream transport interface | ssfnet.h | [below](#ssfnet-transport-interface) |

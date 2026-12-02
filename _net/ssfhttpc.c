@@ -93,6 +93,8 @@ static void _SSFHTTPCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
                                      SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
                                   SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
+static void _SSFHTTPCStateRecvHead(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                   SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns a heap block of size bytes, or NULL.                                                  */
@@ -167,9 +169,10 @@ static SSFHTTPCConn_t *_SSFHTTPCTake(SSFSMEventId_t eid)
 
     /* Was eid posted by an API call or the pump? */
     if ((eid == SSF_SM_EVENT_HTTPC_CLOSE) || (eid == SSF_SM_EVENT_HTTPC_REQUEST) ||
-        (eid == SSF_SM_EVENT_HTTPC_TRANSPORT_OPEN) || (eid == SSF_SM_EVENT_HTTPC_LINK_FAIL))
+        (eid == SSF_SM_EVENT_HTTPC_TRANSPORT_OPEN) || (eid == SSF_SM_EVENT_HTTPC_LINK_FAIL) ||
+        (eid == SSF_SM_EVENT_HTTPC_SENT))
     {
-        /* Yes, it is handled now; an outcome of opening lets the pump poll again */
+        /* Yes, it is handled now; an outcome of the pump's work lets it work on the slot again */
         SSF_ASSERT(conn->pending > 0u);
         conn->pending--;
         if (eid != SSF_SM_EVENT_HTTPC_CLOSE) conn->isOutcomePosted = false;
@@ -261,7 +264,7 @@ static void _SSFHTTPCDone(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, uint16_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends a failed attempt to connect: transport closed, CONNECT_FAILED event, then doneFn (D13).   */
+/* Ends a failed attempt to connect: transport closed, CONNECT_FAILED, then doneFn (D13).        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCConnectFailed(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
 {
@@ -276,6 +279,21 @@ static void _SSFHTTPCConnectFailed(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result
     if (result == SSF_HTTPC_RESULT_TLS_FAILED) reason = SSF_HTTPC_REASON_TLS_FAILED;
     _SSFHTTPCCloseTransport(conn);
     _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CONNECT_FAILED, reason);
+    _SSFHTTPCDone(conn, result, 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends a request whose connection failed: closed, CLOSED event, then doneFn (D13).              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCLinkFailed(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE((result == SSF_HTTPC_RESULT_PEER_CLOSED) ||
+                (result == SSF_HTTPC_RESULT_TRANSPORT_ERROR));
+
+    _SSFHTTPCCloseTransport(conn);
+    _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED, (result == SSF_HTTPC_RESULT_PEER_CLOSED) ?
+                   SSF_HTTPC_REASON_PEER_CLOSED : SSF_HTTPC_REASON_TRANSPORT_ERROR);
     _SSFHTTPCDone(conn, result, 0);
 }
 
@@ -436,7 +454,7 @@ static void _SSFHTTPCRelease(SSFHTTPCConn_t *conn)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends a closing conn: its transport closed, CLOSED (APP_CLOSE) if one was open, the slot freed. */
+/* Ends a closing conn: transport closed, CLOSED (APP_CLOSE) if it was open, slot freed.         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCEnd(SSFHTTPCConn_t *conn)
 {
@@ -544,10 +562,46 @@ static void _SSFHTTPCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* SENDING: connected, the request going out (HTTPC-M03). CLOSE ends the connection.             */
+/* SENDING: the pump sends the request; SENT moves on to the response, LINK_FAIL ends it.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
                                   SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
+{
+    SSFHTTPCConn_t *conn;
+
+    SSF_HTTPC_STATE_REQUIRE();
+    conn = _SSFHTTPCTake(eid);
+
+    /* Is the app done with the connection? */
+    if (conn->isClosing && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
+    {
+        /* Yes, its CLOSE is queued; nothing else is reported */
+        return;
+    }
+
+    switch (eid)
+    {
+    case SSF_SM_EVENT_HTTPC_CLOSE:
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        _SSFHTTPCEnd(conn);
+        break;
+    case SSF_SM_EVENT_HTTPC_SENT:
+        _SSFHTTPCTran(conn, _SSFHTTPCStateRecvHead, SSF_HTTPC_STATE_RECV_HEAD);
+        break;
+    case SSF_SM_EVENT_HTTPC_LINK_FAIL:
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        _SSFHTTPCLinkFailed(conn, (SSFHTTPCResult_t)data[0]);
+        break;
+    default:
+        break;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* RECV_HEAD: the request sent, the response awaited (HTTPC-M04). CLOSE ends the connection.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCStateRecvHead(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                   SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
 {
     SSFHTTPCConn_t *conn;
 
@@ -696,7 +750,7 @@ bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut)
         return false;
     }
 
-    /* Yes, an https session over the app's TCP: ALPN, trace, and a client chain that fits its key */
+    /* Yes, an https session over the app's TCP: ALPN, trace, a client chain that fits its key */
     if (tlsSize > 0u)
     {
         tls = (SSFTLSCSession_t *)(void *)block;
@@ -773,6 +827,7 @@ bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req)
     /* No, the body goes right behind the head; nothing of the app's is kept but callbacks */
     if (req->bodyLen > 0u) memcpy(&conn->txBuf[headLen], req->bodyOpt, req->bodyLen);
     conn->txLen = headLen + req->bodyLen;
+    conn->txSent = 0;
     conn->req = *req;
     conn->req.method = NULL;
     conn->req.target = NULL;
@@ -815,58 +870,139 @@ bool SSFHTTPCIsBusy(const SSFHTTPCConn_t *conn)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Lowers *nextTimeoutOpt, if given, to the poll cadence of opening and blocked sends.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCPollSoon(SSFPortTick_t *nextTimeoutOpt)
+{
+    if ((nextTimeoutOpt != NULL) &&
+        (*nextTimeoutOpt > (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS))
+    {
+        *nextTimeoutOpt = (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Polls an opening conn once, posting how it ended if it did.                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCPumpOpen(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOpt)
+{
+    SSFNetTransport_t *top;
+    SSFTLSCHandshakeState_t hs;
+    SSFNetIOResult_t r;
+    uint8_t result;
+
+    SSF_REQUIRE(conn != NULL);
+
+    /* A TLS failure before the ClientHello was sent is a failure to connect (U35) */
+    hs = (conn->tls != NULL) ? SSFTLSCGetHandshakeState(conn->tls) : SSF_TLSC_HS_SEND_CH;
+    top = _SSFHTTPCTop(conn);
+    r = top->pollOpen(top);
+
+    /* Still opening? */
+    if ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE))
+    {
+        /* Yes, poll again at the open cadence */
+        _SSFHTTPCPollSoon(nextTimeoutOpt);
+        return;
+    }
+
+    /* No, the machine is told once; set first, it may be handled at once */
+    conn->isOutcomePosted = true;
+    if (r == SSF_NET_IO_SUCCESS)
+    {
+        _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_TRANSPORT_OPEN, NULL, 0);
+    }
+    else
+    {
+        result = (uint8_t)((hs == SSF_TLSC_HS_SEND_CH) ? SSF_HTTPC_RESULT_CONNECT_FAILED :
+                                                        SSF_HTTPC_RESULT_TLS_FAILED);
+        _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_LINK_FAIL, &result, sizeof(result));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sends once from conn's tx buffer; returns true if bytes went and more remain.                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCPumpSend(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOpt)
+{
+    SSFNetTransport_t *top;
+    SSFNetIOResult_t r;
+    size_t left;
+    size_t sent = 0;
+    uint8_t result;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->txSent < conn->txLen);
+
+    left = conn->txLen - conn->txSent;
+    top = _SSFHTTPCTop(conn);
+    r = top->send(top, &conn->txBuf[conn->txSent], left, &sent);
+
+    /* Did the transport take bytes? */
+    if ((r == SSF_NET_IO_SUCCESS) && (sent > 0u))
+    {
+        /* Yes; the tx buffer is never changed, so a retry can send it again (D06) */
+        SSF_ASSERT(sent <= left);
+        conn->txSent += sent;
+
+        /* Is more of the request left, or is its body streamed (U41: waits for HTTPC-M09)? */
+        if (conn->txSent < conn->txLen) return true;
+        if (conn->req.bodyOutFnOpt != NULL) return false;
+
+        /* No, the whole request is sent; the machine is told once */
+        conn->isOutcomePosted = true;
+        _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_SENT, NULL, 0);
+    }
+    else if ((r == SSF_NET_IO_SUCCESS) || (r == SSF_NET_IO_WANT_WRITE) ||
+             (r == SSF_NET_IO_WANT_READ))
+    {
+        /* No, blocked: try again at the poll cadence (U42) */
+        _SSFHTTPCPollSoon(nextTimeoutOpt);
+    }
+    else
+    {
+        /* No, the connection failed */
+        result = (uint8_t)((r == SSF_NET_IO_CLOSED) ? SSF_HTTPC_RESULT_PEER_CLOSED :
+                                                     SSF_HTTPC_RESULT_TRANSPORT_ERROR);
+        conn->isOutcomePosted = true;
+        _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_LINK_FAIL, &result, sizeof(result));
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if more work is immediately available.                                           */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
 {
     SSFHTTPCConn_t *conn;
-    SSFNetTransport_t *top;
-    SSFTLSCHandshakeState_t hs;
-    SSFNetIOResult_t r;
-    uint8_t result;
+    bool isMore = false;
     uint32_t i;
 
     SSF_REQUIRE(_ssfhttpcMagic == SSF_HTTPC_INIT_MAGIC);
 
+    /* Every slot, one operation each (4.6) */
     for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
     {
         conn = &_ssfhttpc[i];
 
-        /* Is it opening for the app, with no outcome waiting for its machine? */
-        if ((conn->magic != SSF_HTTPC_CONN_MAGIC) || conn->isClosing ||
-            (conn->state != SSF_HTTPC_STATE_CONNECTING) || conn->isOutcomePosted)
+        /* Is it in use for the app, with no outcome waiting for its machine? */
+        if ((conn->magic != SSF_HTTPC_CONN_MAGIC) || conn->isClosing || conn->isOutcomePosted)
         {
             /* No */
             continue;
         }
 
-        /* Yes, a TLS failure before the ClientHello was sent is a failure to connect (U35) */
-        hs = (conn->tls != NULL) ? SSFTLSCGetHandshakeState(conn->tls) : SSF_TLSC_HS_SEND_CH;
-        top = _SSFHTTPCTop(conn);
-        r = top->pollOpen(top);
-        if ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE))
+        /* Yes, is it opening, or sending with bytes left? */
+        if (conn->state == SSF_HTTPC_STATE_CONNECTING)
         {
-            /* Still opening: poll again at the open cadence (U38) */
-            if ((nextTimeoutOpt != NULL) &&
-                (*nextTimeoutOpt > (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS))
-            {
-                *nextTimeoutOpt = (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS;
-            }
-            continue;
+            _SSFHTTPCPumpOpen(conn, nextTimeoutOpt);
         }
-
-        /* Opened or failed: the machine is told once; set first, it may be handled at once */
-        conn->isOutcomePosted = true;
-        if (r == SSF_NET_IO_SUCCESS)
+        else if ((conn->state == SSF_HTTPC_STATE_SENDING) && (conn->txSent < conn->txLen))
         {
-            _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_TRANSPORT_OPEN, NULL, 0);
+            if (_SSFHTTPCPumpSend(conn, nextTimeoutOpt)) isMore = true;
         }
-        else
-        {
-            result = (uint8_t)((hs == SSF_TLSC_HS_SEND_CH) ? SSF_HTTPC_RESULT_CONNECT_FAILED :
-                                                            SSF_HTTPC_RESULT_TLS_FAILED);
-            _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_LINK_FAIL, &result, sizeof(result));
-        }
+        else { /* Nothing to pump */ }
     }
-    return false;
+    return isMore;
 }

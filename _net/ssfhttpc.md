@@ -2,11 +2,12 @@
 
 [SSF](../README.md) | [Network](README.md)
 
-**Status: in development.** This page describes what is implemented so far (tasks HTTPC-M01 and
-M02 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
-(its head is built), and connecting for it over TCP or TLS. A connected request waits in
-`SSF_HTTPC_STATE_SENDING`: sending, receiving and the rest of the client arrive in later tasks;
-the page grows with them.
+**Status: in development.** This page describes what is implemented so far (tasks HTTPC-M01 to
+M03 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
+(its head is built), connecting for it over TCP or TLS, and sending it. A sent request waits in
+`SSF_HTTPC_STATE_RECV_HEAD`; a request with a streamed body (`bodyOutFnOpt`) sends its head and
+then waits in `SSF_HTTPC_STATE_SENDING`. Receiving responses, streamed bodies and the rest of the
+client arrive in later tasks; the page grows with them.
 
 A non-blocking HTTP/1.1 client for up to `SSF_HTTPC_CONFIG_MAX_CONNS` simultaneous connections,
 each to its own origin, over plaintext TCP or TLS 1.3 (with or without a client certificate).
@@ -99,6 +100,20 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
 
   TLS failures are told apart from TCP ones by `SSFTLSCGetHandshakeState()` before the failing
   poll: `SSF_TLSC_HS_SEND_CH` means the ClientHello never got out.
+- **Sending.** Once connected, [`SSFHTTPCTask()`](#ssfhttpctask) sends the request head and any
+  in-memory body from the tx buffer, one `send()` per connection per call, resuming where a
+  partial send stopped; it returns true while bytes remain. A blocked `send()` (`WANT_WRITE`,
+  `WANT_READ`, or nothing taken) lowers `*nextTimeoutOpt` to `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS`.
+  Sending never changes the tx buffer. When the last byte is accepted the connection moves to
+  `RECV_HEAD`.
+- **Send failures.** The transport is closed, `eventFn` gets `SSF_HTTPC_EVENT_CLOSED`, then
+  `doneFn` gets the result, and the connection is `IDLE` again:
+
+  | Result | Reason | When |
+  |---|---|---|
+  | `SSF_HTTPC_RESULT_PEER_CLOSED` | `SSF_HTTPC_REASON_PEER_CLOSED` | `send()` returned `CLOSED` |
+  | `SSF_HTTPC_RESULT_TRANSPORT_ERROR` | `SSF_HTTPC_REASON_TRANSPORT_ERROR` | `send()` returned `ERROR` |
+
 - **Closing a connected or connecting connection.** `Close()` (and `DeInit()`) end the request
   with `SSF_HTTPC_RESULT_CANCELLED` first; when the close is handled the transport is closed and
   `eventFn` gets `SSF_HTTPC_EVENT_CLOSED` with `SSF_HTTPC_REASON_APP_CLOSE`. No other event or
@@ -139,7 +154,7 @@ ssfhttpc is configured in [`_opt/ssfhttpc_opt.h`](../_opt/ssfhttpc_opt.h):
 | `SSF_HTTPC_CONFIG_MAX_HOST_SIZE` | `256` | Largest host name or address, NUL included, 2..256. |
 | `SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE` | `128` | Smallest `txBufSize` accepted. |
 | `SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE` | `256` | Smallest `rxBufSize` accepted. |
-| `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Longest wait between `pollOpen()` calls while connecting; `SSFHTTPCTask()` lowers `*nextTimeoutOpt` to it. |
+| `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Longest wait between `pollOpen()` calls while connecting, and between `send()` calls while sending is blocked; `SSFHTTPCTask()` lowers `*nextTimeoutOpt` to it. |
 
 Each connection costs one `SSFHTTPCConn_t` in the static table plus, while open, one heap block
 of `txBufSize + rxBufSize + strlen(host) + 1` bytes, and `sizeof(SSFTLSCSession_t)` more for
@@ -326,8 +341,8 @@ SSFHTTPCState_t SSFHTTPCGetState(const SSFHTTPCConn_t *conn);
 ```
 
 **Returns:** The connection's state: `SSF_HTTPC_STATE_IDLE` with no transport,
-`SSF_HTTPC_STATE_CONNECTING` while it opens, `SSF_HTTPC_STATE_SENDING` once connected for a
-request.
+`SSF_HTTPC_STATE_CONNECTING` while it opens, `SSF_HTTPC_STATE_SENDING` while the request goes
+out, `SSF_HTTPC_STATE_RECV_HEAD` once it is sent.
 
 <a id="ssfhttpcisbusy"></a>
 
@@ -347,12 +362,13 @@ bool SSFHTTPCIsBusy(const SSFHTTPCConn_t *conn);
 bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt);
 ```
 
-Pumps every connection's transport I/O: for now, `pollOpen()` on each connecting slot. How an
-attempt ends is posted to the slot's state machine, so call `SSFSMTask()` after it.
+Pumps every connection's transport I/O, one operation per connection: `pollOpen()` while it
+opens, `send()` while its request goes out. How an operation ends a phase is posted to the slot's
+state machine, so call `SSFSMTask()` after it.
 
-**Returns:** `true` if more work is immediately available (always `false` for now);
-`*nextTimeoutOpt`, when given, is only ever lowered: to `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` while
-a connection is opening.
+**Returns:** `true` if more work is immediately available (a send made progress and bytes
+remain); `*nextTimeoutOpt`, when given, is only ever lowered: to
+`SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` while a connection is opening or its send is blocked.
 
 <a id="ex-connect"></a>
 
@@ -402,15 +418,17 @@ void ExampleConnect(void)
 
         /* The app's main loop: pump, let ssfsm run, then sleep until the next timeout */
         end = SSFPortGetTick64() + (11u * SSF_TICKS_PER_SEC);
-        while ((isConnected == false) && SSFHTTPCIsBusy(conn) && (SSFPortGetTick64() < end))
+        while (SSFHTTPCIsBusy(conn) && (SSFHTTPCGetState(conn) != SSF_HTTPC_STATE_RECV_HEAD) &&
+               (SSFPortGetTick64() < end))
         {
             SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
 
-            (void)SSFHTTPCTask(&to);
+            /* Is there more to send right now? */
+            if (SSFHTTPCTask(&to)) to = 0;
             (void)SSFSMTask(&to);
             /* Wait up to to ticks, e.g. in select() on the sockets */
         }
-        /* isConnected: SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_SENDING */
+        /* isConnected, and "GET /status HTTP/1.1" ... sent: the state is RECV_HEAD */
         SSFHTTPCClose(conn);
         (void)SSFSMTask(NULL);
     }

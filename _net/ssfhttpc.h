@@ -203,6 +203,7 @@ struct SSFHTTPCConn
     bool isBusy;                         /* A request is accepted and not done */
     SSFHTTPCReq_t req;                   /* Its callbacks and options; strings not kept */
     size_t txLen;                        /* Head and copied body in txBuf */
+    size_t txSent;                       /* Bytes of txBuf the transport accepted */
     uint8_t pending;                     /* Events posted to the slot's machine, not handled */
     bool isTransportOpen;                /* open() succeeded and close() is still owed */
     bool isOutcomePosted;                /* The pump posted how opening ended, not yet handled */

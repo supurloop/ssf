@@ -1,0 +1,2021 @@
+SSF HTTP/1.1 CLIENT MODULE PLAN: ssfhttpc
+=========================================
+Plan date  : 2026-12-01
+Scope      : A non-blocking, multi-connection HTTP/1.1 client for RESTful web services and resource
+             downloads, over plaintext TCP or TLS 1.3 (server-authenticated or mutual). Built on
+             ssfnet / ssfnetsock (or any ssfnet TCP port such as ssfnettreck), ssftlsc,
+             ssfhttphdr, ssfsm, ssfstr, ssfbase64 and ssfdec. Code at commit b3a908a (branch mqtt).
+Sources    : [9110] RFC 9110 HTTP Semantics
+             [9112] RFC 9112 HTTP/1.1
+             [3986] RFC 3986 URI Generic Syntax
+             [7617] RFC 7617 Basic authentication
+             [6750] RFC 6750 Bearer token usage
+             [7301] RFC 7301 TLS ALPN
+             [8446] RFC 8446 TLS 1.3
+             [8449] RFC 8449 record_size_limit
+             Section numbers below are from these RFCs. RFC text was not re-fetched for this
+             draft: each citation is to be checked against the RFC when its task starts.
+Status     : Design decisions D01..D13 approved 2026-12-01
+             (section 2). G06 is a new module, _codec/ssfuri (approved 2026-12-01).
+             Approved 2026-12-01 to modify ONLY these existing modules, as their gap tasks
+             describe: ssfhttphdr (G01..G04), ssftlsc (G05), ssfsm (G07). Build/wiring files
+             touched by M01 (ssfoptions.h, _opt/ssfsm_opt.h, main.c, build files, vcxproj,
+             READMEs) are integration, not module changes. Any other module change needs new
+             approval.
+             G06a..G06e committed (8f78f8f, 07d5891, 63128aa, aca04de, ac30523).
+             G06f committed c515dcc (ARM include fix b4a17ae). G07 committed 6996ff9 (
+             full ./ssf 65/65 passed 2026-12-01). G01 committed db6050b. G02 committed 3acef4b.
+             G03a committed ec15379. G03b committed 098e554 (full ./ssf 65/65 2026-12-01),
+             seed fix f4de36a. G04 committed 9c2ef6c. G05 committed f301c20 (full ./ssf 65/65).
+             All gap tasks G01..G07 done; M01 next.
+             Size correction (2026-12-01): the text deltas in the G01..G04 commit messages
+             compared the old file built from a longer path, so its __FILE__ string was larger;
+             measured from the same path they are (Cortex-M4 / M0+): G01 +399 / +403, G02
+             +282 / +310, G03a +1236 / +1204, G04 +370 / +414 bytes (each about 94 B more).
+
+Layout
+  Section 1  Requirements and the RFC rules that shape the design.
+  Section 2  Design decisions (D01..). Recommendation given for each.
+  Section 3  Gaps in existing SSF modules. Tasks HTTPC-Gnn. Do these first.
+  Section 4  The new module: API sketch, states, buffers, behavior. Tasks HTTPC-Mnn.
+  Section 5  Validation: unit, fuzz, config matrix, live interop. Tasks HTTPC-Vnn.
+  Section 6  Out of scope / deferred.
+  Section 7  Suggested order and dependencies.
+  Section 8  HTTPC-G06 detailed plan (ssfuri).
+  Section 9  HTTPC-G01 detailed plan (ssfhttphdr Content-Length).
+  Section 10 HTTPC-G02 detailed plan (ssfhttphdr Transfer-Encoding).
+  Section 11 HTTPC-G03 detailed plan (ssfhttphdr chunked decoder).
+  Section 12 HTTPC-G04 detailed plan (ssfhttphdr chunked encoder).
+  Section 13 HTTPC-G05 detailed plan (ssftlsc close_notify accessor).
+  Section 14 HTTPC-M01 detailed plan (ssfhttpc skeleton).
+
+Every task lists Change, Test and Done-when. Each task is meant to be one commit that builds,
+passes ./ssf, and leaves every other module unchanged in behavior. Changes are made TDD.
+
+
+=====================================================================================================
+1. REQUIREMENTS AND RFC RULES
+=====================================================================================================
+
+1.1 REQUIREMENTS (from the request)
+  R1  HTTP/1.1 client, fully non-blocking, driven by a task pump like ssfmqttc.
+  R2  Not a singleton: up to SSF_HTTPC_CONFIG_MAX_CONNS simultaneous connections (compile time).
+  R3  Each connection is plaintext or TLS, and TLS may be mutual. Each connection has its own
+      parameters (host, port, trust store, client certificate, timeouts, buffer sizes).
+  R4  Uses the ssfnet socket-style transport interface and reuses SSF modules wherever possible.
+  R5  Use cases: REST calls (small JSON request/response) and downloads of large resources.
+  R6  Follows the applicable RFCs (list above).
+  R7  May allocate dynamically.
+  R8  ssfmqttc's interface is the reference, minus the singleton.
+
+1.2 MESSAGE FRAMING RULES THE CLIENT MUST IMPLEMENT
+  - Request line + Host [9112 3, 9110 7.2]. Host omits the port when it is the scheme default
+    (80 / 443) [9110 4.2.1, 4.2.2]. ssfhttphdr builds this already (portOpt 0 omits it).
+  - Response body length, in order [9112 6.3]:
+      1. HEAD response, any 1xx, 204, 304: no body, whatever the fields say [9110 6.4.1].
+      2. (2xx to CONNECT: tunnel. CONNECT is out of scope, section 6.)
+      3. Transfer-Encoding present and chunked is the final coding: chunked.
+         Transfer-Encoding with Content-Length too: "ought to be handled as an error" (6.3 #3).
+         Plan: fail the request (BAD_FRAMING) and close the connection.
+      4. Transfer-Encoding present, chunked not final: length is "until close". The client never
+         asks for a transfer coding (it sends no TE field), so such a body could not be decoded
+         anyway. Plan: fail (UNSUPPORTED_CODING) and close.
+      5. Content-Length invalid, or several differing values: framing invalid; the user agent
+         MUST close the connection and discard the response. "42, 42" (identical list) is valid
+         [9110 8.6].
+      6. Valid Content-Length: exactly that many bytes.
+      7. Otherwise: body runs until the server closes the connection (close-delimited).
+  - Chunked coding [9112 7.1]: hex chunk-size (no sign, no 0x), chunk extensions ignored
+    [7.1.1], last-chunk "0", trailer section [7.1.2] may be discarded [9110 6.5.1]. The decoder
+    must bound the size line, extension text and trailer length, and reject a size that
+    overflows 64 bits.
+  - Interim 1xx responses are skipped and the next head parsed [9110 15.2]. 101 without an
+    Upgrade request is an error. Cap the number of interim responses per request.
+  - Status line major version must be 1. An HTTP/1.0 response is not persistent.
+  - Content-Coding [9110 8.4, 12.5.3]: a request with no Accept-Encoding means any coding is
+    acceptable. SSF has no inflate, so the client sends "Accept-Encoding: identity" unless the
+    app supplies its own Accept-Encoding, and delivers the body as received (Content-Encoding is
+    visible to the app through the head).
+
+1.3 CONNECTION MANAGEMENT RULES
+  - Persistent by default in HTTP/1.1 [9112 9.3]. "Connection: close" in either message ends the
+    connection after the response. An HTTP/1.0 response ends it.
+  - No pipelining [9112 9.3.2]: one request in flight per connection.
+  - Retry [9112 9.3.1]: a user agent MUST NOT automatically retry a non-idempotent request.
+    Idempotent methods [9110 9.2.2]: GET, HEAD, PUT, DELETE, OPTIONS, TRACE. Plan: retry once,
+    only when a reused (keep-alive) connection closes before any byte of the response arrived.
+  - Idle connections: a client SHOULD close idle connections gracefully [9112 9.5]; servers
+    close them at any time, so a request on a reused connection can race the server's close
+    (the reason for the retry rule above).
+  - Early response: a client sending a body SHOULD watch for a response and stop sending if the
+    server rejects it and closes [9112 9.5]. Plan: read while sending; on a complete response head
+    before the body is sent, stop the body, deliver the response, then close.
+  - Chunked request bodies: a client MUST NOT send Transfer-Encoding unless it knows the server
+    handles HTTP/1.1 [9112 6.1], e.g. from configuration or a prior response's version.
+    DELIBERATE DEVIATION (D11): ssfhttpc assumes every server is HTTP/1.1.
+  - Tear-down [9112 9.6]; TLS closure [9112 9.8]: over TLS, a close without close_notify is an
+    "incomplete close". A response is complete only if all Content-Length bytes or the
+    zero-length last chunk arrived; a close-delimited body ended by an incomplete close is
+    truncated. Today ssftlsc returns SSF_NET_IO_CLOSED for both a close_notify and a bare TCP
+    FIN (ssftlsc.c:171, 200, 4002 all set peerClosed), so the client cannot tell them apart.
+    Gap HTTPC-G05.
+
+1.4 SECURITY RULES
+  - Strict head parsing (no bare LF, no obs-fold) defeats response splitting [9112 11.1];
+    ssfhttphdr already does this.
+  - Request smuggling [9112 11.2]: refuse TE + CL, invalid or conflicting CL (above).
+  - Header injection: ssfhttphdr refuses CR/LF/NUL in any app string. The client also refuses
+    app fields it owns: Host, Content-Length, Transfer-Encoding, Connection, TE, Upgrade,
+    Keep-Alive, Proxy-Connection, Expect (until HTTPC-M14).
+  - https identity [9110 4.3.4]: certificate verification and server name matching are done by
+    ssftlsc against the connection's trust store. Unauthenticated TLS only exists when
+    SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED is compiled in (tests).
+  - ALPN [7301]: offer "http/1.1" so servers that also speak h2 don't guess.
+  - Resource bounds: response head, interim count, chunk line, trailer section, and an optional
+    per-request body cap are all bounded; no input can make the client allocate.
+  - Basic auth [7617]: user-id must not contain ':'; credentials are UTF-8 then Base64.
+    Plaintext http with Basic sends the password in clear: documented, not prevented.
+
+1.5 LIMITS INHERITED FROM SSF
+  - IPv4 only (ssfnet). An IPv6 literal host fails Open-time validation.
+  - TLS 1.3 only (ssftlsc). A TLS-1.2-only server fails the handshake. Most public REST services
+    accept 1.3; the interop set (V02) checks the ones named.
+  - ssftlsc crypto steps (key exchange, chain verify, CertificateVerify) run inline inside
+    pollOpen(), each occupying the caller for the whole computation. With N connections
+    handshaking at once, SSFHTTPCTask() runs at most one such step per call (section 4.6).
+  - ssfnetsock: SSF_NETSOCK_CONFIG_MAX_LOOKUPS name lookups at once across ALL instances (default
+    2). With more connections resolving names at once, open() returns false and the request fails
+    CONNECT_FAILED. Documented sizing rule: MAX_LOOKUPS >= HTTPC MAX_CONNS (+1 per other client).
+
+
+=====================================================================================================
+2. DESIGN DECISIONS
+=====================================================================================================
+
+D01 Module name and files.                                           [APPROVED 2026-12-01]
+    ssfhttpc: _net/ssfhttpc.{h,c,md}, _net/ssfhttpc_ut.c, _opt/ssfhttpc_opt.h (its own options
+    file; ssfhttphdr keeps _opt/ssfhttp_opt.h). Unit test switch SSF_CONFIG_HTTPC_UNIT_TEST.
+    Function prefix SSFHTTPC / _SSFHTTPC.
+
+D02 Who owns the transports.                                         [APPROVED 2026-12-01]
+    Recommended: the app hands each connection its TCP transport (SSFNetTransport_t *, e.g.
+    &sock.transport from an SSFNetSock_t, or an ssfnettreck instance); ssfhttpc owns the TLS
+    layer, allocating an SSFTLSCSession_t per TLS connection and configuring it from the
+    connection's TLS options (trust store, client cert, ALPN, trace).
+    Why: ssfnettreck shows TCP is a port choice, so ssfhttpc must not instantiate SSFNetSock_t
+    itself (no target-specific code in SSF). TLS is portable and per-connection, and owning it
+    lets the client set ALPN, know the scheme, and read close_notify (G05).
+    Alternative A: app builds the whole stack and passes the top transport (exactly ssfmqttc).
+    Simplest, but every app repeats the TLS setup and holds a ~26 KB session per connection.
+    Alternative B: a transport factory callback (newFn / freeFn) registered at Init.
+    Most flexible; more API. Could be added later without breaking the D02 API.
+    Decision: recommended option approved (app supplies TCP; ssfhttpc owns TLS).
+
+D03 ssfsm, one state machine per connection slot, from a reserved block of consecutive ids.
+                                                                     [APPROVED 2026-12-01]
+    Decision: ssfmqttc work split (state machine: transitions + timers; pump: I/O, parsing,
+    delivery). Needs G07.
+    ssfsm_opt.h reserves SSF_HTTPC_CONFIG_MAX_CONNS consecutive ids starting at a base:
+        SSF_SM_HTTPC,                                                /* _net/ssfhttpc slot 0 */
+        SSF_SM_HTTPC_LAST = SSF_SM_HTTPC + SSF_HTTPC_CONFIG_MAX_CONNS - 1,
+    Slot i runs as SSF_SM_HTTPC + i. ssfhttpc_opt.h must be included before ssfsm_opt.h in
+    ssfoptions.h (it already sorts earlier). ssfhttpc.c checks at compile time that
+    SSF_SM_HTTPC_LAST - SSF_SM_HTTPC + 1 == SSF_HTTPC_CONFIG_MAX_CONNS and that SSF_SM_MAX still
+    fits SSFSMId_t (int8_t, so at most 127 ids in total).
+    All slots share one set of state handlers and one set of SSF_SM_EVENT_HTTPC_* event ids;
+    the target id tells the instances apart. What ssfsm already gives per instance (checked):
+      - events are queued per smid (SSFSMPutEventData(smid, ...));
+      - timers belong to the active smid and the handler that started them (ssfsm.c:115, 150),
+        so SSFSMStartTimer/StopTimer from a shared handler affect only that slot's timers;
+      - SSFSMTran() acts on the active smid.
+    What it lacks: a handler cannot tell which smid it is running for (the handler signature
+    has no smid, and ENTRY/EXIT/SUPER carry no data). Gap HTTPC-G07 adds a getter; the handlers
+    find their slot as _ssfhttpc[SSFSMGetActive() - SSF_SM_HTTPC].
+    Split of work, as in ssfmqttc: the state machine owns state transitions and timers (connect,
+    response, idle, keep-alive, shutdown); SSFHTTPCTask() owns transport I/O, head parsing, body
+    framing and delivery, and raises events (TRANSPORT_OPEN, HEAD_DONE, BODY_DONE, LINK_FAIL...).
+    Application callbacks may therefore fire from SSFSMTask() or SSFHTTPCTask(), with the same
+    thread-support 0 / 1 ordering notes ssfmqttc.md documents. SSFHTTPCTask() lowers
+    *nextTimeoutOpt like SSFMQTTCTask() (only for the open poll cadence; deadlines are ssfsm
+    timers, reported by SSFSMTask()).
+    Sizing: ssfsm's event and timer pools are shared by every state machine
+    (SSF_SM_MAX_ACTIVE_EVENTS 16, SSF_SM_MAX_ACTIVE_TIMERS 8 by default). Each slot holds at most
+    two timers at a time (a phase timer and the total-deadline timer, D12) and queues at most a
+    bounded number of events per Task pass; ssfhttpc.md gives the rule, e.g.
+    timers >= 2 x MAX_CONNS + other users,
+    events >= 2 x MAX_CONNS + other users, and V03 tests the minimum.
+    All MAX_CONNS handlers are registered by SSFHTTPCInit() (initial state FREE) and removed by
+    SSFHTTPCDeInit(); SSFSMInit() must come first.
+
+D04 Connection model: persistent, origin-bound connections.          [APPROVED 2026-12-01]
+    SSFHTTPCOpen(opts, &conn) binds a slot to one origin (scheme, host, port, TLS options) and
+    returns a pointer to that slot. No network I/O happens in Open (lazy); the transport connects
+    on the first request and reconnects on a later request if the server or keepAliveIdle closed
+    it; reconnecting is invisible to the app. Requests on a connection run one at a time.
+    Identity: a pointer to the module's slot struct, SSFHTTPCConn_t, declared in ssfhttpc.h (SSF
+    style, as SSFTLSCSession_t / SSFNetWSSession_t). The slot table itself
+    (_ssfhttpc[SSF_HTTPC_CONFIG_MAX_CONNS]) is static in ssfhttpc.c. Every API entry checks by
+    DBC that the pointer is inside the table, aligned to a slot, and the slot is in use (magic).
+    Trade-off accepted: a stale pointer kept after Close(), once its slot is reopened, refers to
+    the new connection and cannot be detected; ssfhttpc.md states that a pointer is dead after
+    Close() (and after the CANCELLED/doneFn of a Close).
+
+D05 One request in flight per connection; no client-side queue.      [APPROVED 2026-12-01]
+    SSFHTTPCRequest() returns false while the connection is busy. The app starts the next
+    request from doneFn, or opens more connections (to the same or different origins) for
+    parallelism. Keeps memory fixed and avoids pipelining [9112 9.3.2].
+
+D06 Request head and in-memory body are copied at Request() time.   [APPROVED 2026-12-01]
+    SSFHTTPCRequest() builds the whole request head (method, target, fields, Host, framing
+    fields) into the connection's tx buffer and copies bodyOpt right behind it. It returns false
+    if any string is invalid or head + bodyLen does not fit txBufSize. Afterwards only the
+    callback ctx must outlive the call (until doneFn); the app may pass stack strings and a
+    stack body. Bodies larger than the tx buffer space use bodyOutFn (D07), which stages each
+    piece in the space after the head.
+    The head (and a copied body) stay intact in the tx buffer until the first response byte, so
+    an M08 retry resends them as they are. txBufSize is therefore sized for the largest head +
+    in-memory body the connection will send.
+
+D07 Body in and out are streamed through callbacks, with back-pressure. [APPROVED 2026-12-01]
+    Response body (partial consume): bodyInFn(ctx, conn, data, dataLen, &takenOut) is offered
+    each decoded span from the rx buffer and sets *takenOut to 0..dataLen; returning false
+    aborts the request (ABORTED). While any of the span is untaken the client stops reading the
+    transport (TCP flow control holds the server) and re-offers the untaken tail, unchanged
+    and contiguous, on a later Task. This lets a download go straight to slow flash a page at a
+    time. A ready-made "collect into a buffer" bodyInFn is provided for REST (M11), so REST
+    callers need no streaming code. Waiting on the app is not idle time (idleTimeout only runs
+    while the client waits on the network); an app that never takes bytes is ended by Cancel().
+    Request body (pull): either bodyOpt (copied, D06) or bodyOutFn(ctx, conn, buf, bufSize,
+    &lenOut, &isEndOut), called when the tx buffer has room after the head. *lenOut 0 with
+    !*isEndOut means not ready: asked again on a later Task. Length declared up front in
+    bodyOutLen (Content-Length; the client checks the total matches and aborts if not) or
+    SSF_HTTPC_LEN_UNKNOWN (chunked, D11). Returning false aborts.
+
+D08 Redirects are reported, not followed.                            [APPROVED 2026-12-01]
+    A 3xx is a normal response; the app reads Location from the head. Automatic following needs
+    URI reference resolution (G06), possibly a different origin (a different connection and TLS
+    options), and method rewriting rules [9110 15.4]. Deferred (section 6), with G06 making it
+    straightforward later.
+
+D09 Memory.                                                          [APPROVED 2026-12-01]
+    Decision: allocate everything at Open(), free at Close(); allocation failure makes Open()
+    free any partial allocation, leave the slot free and return false.
+    Slot table: static array of SSF_HTTPC_CONFIG_MAX_CONNS SSFHTTPCConn_t structs (state, magic,
+    counters, options, pointers to the heap parts).
+    Heap, allocated by Open() and freed when the slot is released: host copy, tx buffer
+    (txBufSize), rx buffer (rxBufSize), and the SSFTLSCSession_t for a TLS connection. No
+    allocation anywhere else, so a request never fails for memory. Open() returns false on
+    allocation failure (unlike ssfmpool, which asserts) because connections are opened and closed
+    at run time and fragmentation is a run-time condition, not a programming error.
+    Sizes are per-connection options: a REST connection might use 1 KB tx / 2 KB rx, a download
+    4 KB rx. The rx buffer must hold the whole response head (bounded by its size; larger is
+    HEAD_TOO_LARGE). A TLS session is ~26 KB with default ssftlsc record sizes; smaller
+    SSF_TLSC_CONFIG_MAX_RECV_RECORD works with servers honoring record_size_limit [8449], which
+    ssftlsc always advertises.
+
+D10 Head parsing cost.                                               [APPROVED 2026-12-01]
+    ssfhttphdr is stateless and re-parses from the start. The client re-parses only when the
+    newly received bytes contain an LF (or the buffer is full), so cost is O(head * lines), not
+    O(head^2). No ssfhttphdr change needed.
+
+D11 Chunked request bodies are always allowed.                       [APPROVED 2026-12-01]
+    A bodyOutFn body with bodyOutLen SSF_HTTPC_LEN_UNKNOWN is sent with Transfer-Encoding:
+    chunked on any connection, including the first request to a server.
+    This deliberately deviates from [9112 6.1] ("A client MUST NOT send a request containing
+    Transfer-Encoding unless it knows the server will handle HTTP/1.1 requests"), and so from
+    claude.ssf's "follow all applicable RFCs"; approved as a project decision. Rationale:
+    HTTP/1.0-only servers are effectively extinct, and requiring knowledge first would force an
+    extra request or a config flag on every streaming upload. Recorded in ssfhttpc.md Known
+    Trade-offs; an app that may talk to an HTTP/1.0 server uses a known-length body instead.
+
+D12 Timeouts.                                                        [APPROVED 2026-12-01]
+    Per connection (ticks):
+      connectTimeout   > 0. Transport open + TLS handshake
+      responseTimeout  > 0. Last request byte sent -> response head complete
+      idleTimeout      > 0. No network progress while a request is active (waiting on the app
+                       to take body bytes does not count, D07)
+      keepAliveIdle    Close an idle persistent connection after this; 0 = close after each
+                       response. Should be shorter than the server's idle timeout.
+    Per request:
+      responseTimeoutOpt  0 = the connection's responseTimeout
+      totalTimeoutOpt     0 = none. Request() to doneFn, whatever the phase; result
+                          TOTAL_TIMEOUT. Covers connect, retry (M08), send, head and body, and
+                          time the app spends not taking body bytes.
+    A slot therefore runs at most two ssfsm timers at once: the phase timer (TO_CONNECT,
+    TO_RESPONSE, TO_IDLE, TO_KEEPALIVE or TO_SHUTDOWN) and TO_TOTAL (4.5).
+
+D13 Results and connection events.                                   [APPROVED 2026-12-01]
+    Requests: every accepted request ends with exactly one doneFn carrying a result code and the
+    final status (0 if no final head). The client closes the connection whenever the stream
+    state is not known to be clean (any error, cancel, abort, body the app left untaken then
+    cancelled, early response), and keeps it otherwise.
+    Connections: an optional per-connection eventFnOpt (in SSFHTTPCConnOpts_t) reports the
+    connection's own life, for logging and metrics; it does not change behavior:
+      CONNECTED       transport (and TLS handshake) up; reason NONE
+      CONNECT_FAILED  an attempt failed; reason CONNECT_FAILED, CONNECT_TIMEOUT or TLS_FAILED
+      CLOSED          an open connection ended; reason KEEPALIVE_IDLE, NOT_PERSISTENT
+                      (Connection: close / HTTP/1.0 / close-delimited body), PEER_CLOSED
+                      (incl. server closing an idle keep-alive), TRANSPORT_ERROR, PROTOCOL
+                      (bytes with no request, framing error), CANCELLED, APP_CLOSE
+      (reasons are a separate SSFHTTPCReason_t, as ssfmqttc separates events from reasons)
+    Events fire even with no request active (e.g. keep-alive expiry). When a request's
+    connection fails, the connection event fires first, then doneFn. Close() reports CLOSED
+    (APP_CLOSE) only if a connection was open; after that the pointer is dead (D04).
+
+
+=====================================================================================================
+3. GAPS IN EXISTING MODULES (DO FIRST; EACH NEEDS APPROVAL TO MODIFY)
+=====================================================================================================
+
+HTTPC-G01  ssfhttphdr: Content-Length field
+  Detailed plan: section 9 (supersedes the sketch below).
+  Why    : [9112 6.3 #5, #6], [9110 8.6]. Needed by the client; pure function fits ssfhttphdr.
+  API    : typedef enum { SSF_HTTP_HDR_CL_NONE, SSF_HTTP_HDR_CL_VALID, SSF_HTTP_HDR_CL_INVALID }
+             SSFHTTPHdrCL_t;
+           SSFHTTPHdrCL_t SSFHTTPHdrContentLength(const uint8_t *buf,
+                                                  const SSFHTTPHdrResponse_t *resp,
+                                                  uint64_t *lenOut);
+  Rules  : Every Content-Length field, every comma list element: 1*DIGIT, no sign, no spaces
+           inside, no overflow of uint64_t. All elements across all fields equal -> VALID.
+           Any empty element, non-digit, overflow or mismatch -> INVALID. None -> NONE.
+           Leading zeros accepted (value is decimal).
+  Test   : "0", "42", "42, 42", two fields "42"/"42", "42, 43", "+1", "-1", "", " , 42", "4 2",
+           "18446744073709551615", "18446744073709551616", "007". 8/16-bit build via config-matrix.
+  Done   : Tests pass; ssfhttphdr.md documents it; "Message bodies... not handled here" note
+           updated.
+
+HTTPC-G02  ssfhttphdr: Transfer-Encoding classification
+  Detailed plan: section 10 (supersedes the sketch below).
+  Why    : [9112 6.1, 6.3 #3, #4].
+  API    : typedef enum { SSF_HTTP_HDR_TE_NONE, SSF_HTTP_HDR_TE_CHUNKED, SSF_HTTP_HDR_TE_OTHER,
+                          SSF_HTTP_HDR_TE_INVALID } SSFHTTPHdrTE_t;
+           SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(const uint8_t *buf,
+                                                     const SSFHTTPHdrResponse_t *resp);
+  Rules  : Walk all Transfer-Encoding fields as one list in order (FindField, like
+           FieldHasToken). Last coding "chunked" (case-insensitive, parameters not allowed on
+           chunked) and chunked nowhere else -> CHUNKED. Chunked applied twice or not last ->
+           INVALID (a sender MUST NOT apply chunked more than once, 9112 6.1). Other codings only
+           -> OTHER. Empty list elements skipped; an all-empty field -> INVALID.
+  Test   : "chunked", "Chunked", "gzip, chunked", "chunked, gzip", "chunked, chunked", split over
+           two fields, "", "chunked;q=1".
+  Done   : Tests pass; documented.
+
+HTTPC-G03  ssfhttphdr: incremental chunked decoder
+  Detailed plan: section 11 (supersedes the sketch below).
+  Why    : [9112 7.1, 7.1.1, 7.1.2]. Pure, zero-copy, resumable across arbitrary byte splits.
+  API    : typedef struct { uint8_t state; uint64_t remain; uint16_t lineLen; uint32_t
+                            trailerLen; ... ; uint32_t magic; } SSFHTTPHdrChunked_t;
+           void SSFHTTPHdrChunkedInit(SSFHTTPHdrChunked_t *dec);
+           typedef enum { SSF_HTTP_HDR_CHUNK_MORE, SSF_HTTP_HDR_CHUNK_DONE,
+                          SSF_HTTP_HDR_CHUNK_MALFORMED } SSFHTTPHdrChunk_t;
+           /* Consumes from in; yields at most one data span per call, pointing into in */
+           SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec,
+                                                    const uint8_t *in, size_t inLen,
+                                                    size_t *usedOut, size_t *dataOffOut,
+                                                    size_t *dataLenOut);
+  Rules  : chunk-size = 1*HEXDIG, at most 16 significant digits (no overflow); optional BWS and
+           chunk-ext after it, ext bytes bounded by SSF_HTTP_CONFIG_MAX_CHUNK_LINE (new option,
+           default 256), validated as visible chars / SP / HTAB only; strict CRLF everywhere (no
+           bare LF, matching the head parser); CRLF after data required; last-chunk then trailer
+           field lines (syntax checked like head fields, total bounded by
+           SSF_HTTP_CONFIG_MAX_TRAILER_SIZE, default 1024) then CRLF -> DONE. Bytes after DONE
+           are not consumed (they belong to the next response, or are an error the caller
+           judges). Trailers are discarded.
+  Test   : Every byte split of a set of vectors (1-byte feeding), "0\r\n\r\n", extensions,
+           trailers, uppercase/lowercase hex, 16 vs 17 digits, missing CRLF after data, bare LF,
+           ext over limit, trailer over limit, garbage after DONE untouched, MALFORMED is sticky.
+  Done   : Tests pass; fuzz target added (V03); documented.
+
+HTTPC-G04  ssfhttphdr: chunk header encoder (request side)
+  Detailed plan: section 12 (supersedes the sketch below).
+  Why    : Chunked request upload (M09). Tiny, but belongs with the decoder.
+  API    : bool SSFHTTPHdrChunkHead(uint8_t *buf, size_t bufSize, size_t *lenOut,
+                                    size_t chunkLen);   /* "<HEX>\r\n"; chunkLen 0 = last chunk
+                                                           "0\r\n\r\n" with empty trailer */
+           Uses ssfhex for digits.
+  Test   : 0, 1, 0xF, 0x10, SIZE_MAX; no-fit returns false with *lenOut 0.
+  Done   : Tests pass; documented.
+
+HTTPC-G05  ssftlsc: report whether the peer ended with close_notify
+  Detailed plan: section 13 (supersedes the sketch below).
+  Why    : [9112 9.8], [8446 6.1]. Distinguishes a complete close-delimited body from truncation.
+           Both currently surface as SSF_NET_IO_CLOSED (ssftlsc.c:171, 200, 3479, 4002).
+  API    : /* True once the server ended the connection with close_notify; reset by open() */
+           bool SSFTLSCIsPeerCloseNotify(const SSFTLSCSession_t *session);
+  Change : Accessor over the existing peerCloseNotify flag; confirm the flag is set on the
+           application-data recv path (ssftlsc.c:3999-4003 sets peerClosed only; the alert path
+           at 516-521 sets peerCloseNotify) and is cleared on open(), not by _SSFTLSCFail().
+  Test   : Unit: close_notify record -> CLOSED and true; inner transport CLOSED (no alert) ->
+           CLOSED and false; fatal alert -> false; reopen -> false.
+  Done   : Tests pass; README ssftlsc section and the transport table note it.
+
+HTTPC-G06  New module _codec/ssfuri: RFC 3986 parsing helpers (new module, not a modification)
+  Detailed plan: section 8 (supersedes the sketch below).
+  Why    : Apps naturally hold URLs ("https://api.example.com:8443/v1/items?x=1"). Splitting
+           scheme/host/port/target and percent-encoding query values are needed by almost every
+           REST caller; no SSF module does either today. Also the base for redirects (section 6).
+  API    : bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriSize, bool *isTLSOut,
+                                char *hostOut, size_t hostSize, uint16_t *portOut,
+                                char *targetOut, size_t targetSize);
+             http/https only [9110 4.2.1, 4.2.2]; scheme and host case-insensitive and lowered
+             [3986 6.2.2.1]; default ports applied; empty path -> "/"; fragment dropped; userinfo
+             rejected [9110 4.2.4]; IPv6 literal rejected (SSF IPv4 only); port 1..65535.
+           bool SSFURIPctEncode(const uint8_t *in, size_t inLen, char *outStr, size_t outSize,
+                                size_t *outLenOut);
+             Encodes everything except unreserved [3986 2.3] with uppercase hex [3986 2.1].
+           bool SSFURIPctDecode(...)   /* optional; for reading Location / query values */
+  Test   : RFC 3986 section 1.1.2 examples, edge ports, case, no-path, query-only, fragment,
+           userinfo, IPv6 literal, overlong host, bad pct sequence.
+  Done   : Tests pass; _codec README row; ssfuri.md.
+  Decision: new module _codec/ssfuri.{h,c,md}, _codec/ssfuri_ut.c; prefix SSFURI; unit test
+           switch SSF_CONFIG_URI_UNIT_TEST; options (if any) in _opt/ssfuri_opt.h.
+                                                                     [APPROVED 2026-12-01]
+
+HTTPC-G07  ssfsm: getter for the active state machine id
+  Why    : D03. N instances share handlers; ENTRY/EXIT carry no data, so the handler must ask.
+  API    : /* Returns the id of the state machine whose handler is running */
+           SSFSMId_t SSFSMGetActive(void);
+  Rules  : SSF_REQUIRE that it is called from inside a handler (_ssfsmActive in range); returns
+           _ssfsmActive. No behavior change elsewhere.
+  Test   : Two unit-test machines sharing one handler record SSFSMGetActive() on ENTRY, a user
+           event, a timer event and EXIT; each sees its own id. Call outside a handler asserts.
+  Done   : Tests pass; ssfsm doc lists it and the "shared handlers, reserved id block" pattern.
+
+Not gaps (checked, no change needed)
+  - ssfhttphdr request building already refuses CR/LF/NUL and a field named Host, and omits the
+    default port when passed 0.
+  - ssftlsc already supports per-session trust store, client chain + key, ALPN, trace, reopen
+    after close, and is free of module statics (only test injection statics), so N sessions run
+    side by side.
+  - ssfbase64 SSFBase64Encode covers Basic auth; ssfdec covers decimal formatting of lengths.
+  - ssfnetsock lookup slot sharing is a sizing rule (1.5), documented in ssfhttpc.md.
+
+
+=====================================================================================================
+4. THE MODULE: _net/ssfhttpc.{h,c,md}, _net/ssfhttpc_ut.c, _opt/ssfhttpc_opt.h
+=====================================================================================================
+
+4.1 API SKETCH (names final, details refined per task)
+
+  Configuration (_opt/ssfhttpc_opt.h)
+    SSF_HTTPC_CONFIG_MAX_CONNS           (4u)    1..254
+    SSF_HTTPC_CONFIG_MAX_HOST_SIZE       (256u)  2..256, NUL included
+    SSF_HTTPC_CONFIG_MAX_INTERIM         (8u)    1xx heads skipped per request before failing
+    SSF_HTTPC_CONFIG_OPEN_POLL_TICKS     (SSF_TICKS_PER_SEC / 100u)  pollOpen cadence while WANT
+    (ssfsm_opt.h) SSF_SM_HTTPC .. SSF_SM_HTTPC_LAST, and SSF_SM_EVENT_HTTPC_* (D03)
+    SSF_HTTPC_CONFIG_SHUTDOWN_TICKS      (SSF_TICKS_PER_SEC * 2u)    bound on graceful shutdown
+    SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE     (128u)
+    SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE     (256u)
+
+  Types
+    typedef struct SSFHTTPCConn SSFHTTPCConn_t;  /* Declared in full in ssfhttpc.h (D04); the
+                                                    app only holds pointers to the module's slots */
+
+    typedef enum { SSF_HTTPC_STATE_FREE, SSF_HTTPC_STATE_IDLE,      /* opened, no transport */
+                   SSF_HTTPC_STATE_CONNECTING, SSF_HTTPC_STATE_READY,/* connected, no request */
+                   SSF_HTTPC_STATE_SENDING, SSF_HTTPC_STATE_RECV_HEAD,
+                   SSF_HTTPC_STATE_RECV_BODY, SSF_HTTPC_STATE_CLOSING } SSFHTTPCState_t;
+
+    typedef enum { SSF_HTTPC_RESULT_OK,                /* final response fully received */
+                   SSF_HTTPC_RESULT_CONNECT_FAILED,    /* open() false, or pollOpen failed */
+                   SSF_HTTPC_RESULT_CONNECT_TIMEOUT,
+                   SSF_HTTPC_RESULT_TLS_FAILED,        /* handshake failed (trace has detail) */
+                   SSF_HTTPC_RESULT_TRANSPORT_ERROR,
+                   SSF_HTTPC_RESULT_PEER_CLOSED,       /* closed before the response completed */
+                   SSF_HTTPC_RESULT_TRUNCATED,         /* close-delimited body, no close_notify */
+                   SSF_HTTPC_RESULT_RESPONSE_TIMEOUT,
+                   SSF_HTTPC_RESULT_TOTAL_TIMEOUT,     /* req totalTimeoutOpt elapsed (D12) */
+                   SSF_HTTPC_RESULT_IDLE_TIMEOUT,
+                   SSF_HTTPC_RESULT_MALFORMED,         /* head, chunk or interim limit */
+                   SSF_HTTPC_RESULT_HEAD_TOO_LARGE,    /* head did not fit rxBufSize */
+                   SSF_HTTPC_RESULT_BAD_FRAMING,       /* TE+CL, invalid CL, bad TE list */
+                   SSF_HTTPC_RESULT_UNSUPPORTED_CODING,/* TE other than final chunked */
+                   SSF_HTTPC_RESULT_BODY_TOO_LARGE,    /* exceeded req maxBodyLen */
+                   SSF_HTTPC_RESULT_ABORTED,           /* a callback returned abort */
+                   SSF_HTTPC_RESULT_CANCELLED          /* Cancel(), Close() or DeInit() */
+                 } SSFHTTPCResult_t;
+
+    typedef enum { SSF_HTTPC_EVENT_CONNECTED, SSF_HTTPC_EVENT_CONNECT_FAILED,
+                   SSF_HTTPC_EVENT_CLOSED } SSFHTTPCEvent_t;
+    typedef enum { SSF_HTTPC_REASON_NONE, SSF_HTTPC_REASON_CONNECT_FAILED,
+                   SSF_HTTPC_REASON_CONNECT_TIMEOUT, SSF_HTTPC_REASON_TLS_FAILED,
+                   SSF_HTTPC_REASON_KEEPALIVE_IDLE, SSF_HTTPC_REASON_NOT_PERSISTENT,
+                   SSF_HTTPC_REASON_PEER_CLOSED, SSF_HTTPC_REASON_TRANSPORT_ERROR,
+                   SSF_HTTPC_REASON_PROTOCOL, SSF_HTTPC_REASON_CANCELLED,
+                   SSF_HTTPC_REASON_APP_CLOSE } SSFHTTPCReason_t;
+    /* Connection life event (D13); informational only */
+    typedef void (*SSFHTTPCEventFn_t)(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCEvent_t event,
+                                      SSFHTTPCReason_t reason);
+
+    typedef struct {
+        const SSFTLSCTrustStore_t *trust;        /* Required; app owned, outlives the connection */
+        const uint8_t *const *clientChainDerOpt; /* Mutual TLS; NULL => none */
+        const uint32_t *clientChainLensOpt;
+        uint8_t clientChainCount;
+        const SSFPKey_t *clientKeyOpt;
+        SSFTLSTraceFn_t traceFnOpt;
+        void *traceCtxOpt;
+    } SSFHTTPCTLSOpts_t;
+
+    typedef struct {
+        SSFCStrIn_t host;                        /* DNS name or IPv4 literal; copied */
+        uint16_t portOpt;                        /* 0 => 80 or 443 */
+        SSFNetTransport_t *tcp;                  /* App owned TCP transport (D02) */
+        const SSFHTTPCTLSOpts_t *tlsOpt;         /* NULL => http; app owned */
+        SSFCStrIn_t userAgentOpt;                /* Copied into each request head */
+        uint32_t txBufSize;                      /* Request head + body staging */
+        uint32_t rxBufSize;                      /* Largest response head; body read size */
+        SSFPortTick_t connectTimeout;
+        SSFPortTick_t responseTimeout;
+        SSFPortTick_t idleTimeout;
+        SSFPortTick_t keepAliveIdle;             /* 0 => no reuse */
+        SSFHTTPCEventFn_t eventFnOpt;            /* Connection events (D13); NULL => none */
+        void *eventCtxOpt;
+    } SSFHTTPCConnOpts_t;
+
+    /* Head of the final response; buf/resp valid only during the callback. false aborts. */
+    typedef bool (*SSFHTTPCHeadFn_t)(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *buf,
+                                     const SSFHTTPHdrResponse_t *resp);
+    /* Body bytes; *takenOut 0..dataLen, the rest re-offered later. false aborts. */
+    typedef bool (*SSFHTTPCBodyInFn_t)(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *data,
+                                       size_t dataLen, size_t *takenOut);
+    /* Pull next request body bytes into buf; *lenOut 0 and !*isEndOut = not ready. false aborts */
+    typedef bool (*SSFHTTPCBodyOutFn_t)(void *ctx, SSFHTTPCConn_t *conn, uint8_t *buf,
+                                        size_t bufSize, size_t *lenOut, bool *isEndOut);
+    /* Exactly once per accepted request. status 0 if no final head arrived. */
+    typedef void (*SSFHTTPCDoneFn_t)(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result,
+                                     uint16_t status);
+
+    #define SSF_HTTPC_LEN_UNKNOWN (UINT64_MAX)    /* bodyOut length: send chunked (D11) */
+
+    typedef struct {
+        SSFCStrIn_t method;                      /* Token; copied */
+        SSFCStrIn_t target;                      /* Origin form "/p?q"; copied */
+        const SSFHTTPHdrField_t *fieldsOpt;      /* Copied; reserved names refused (1.4) */
+        uint32_t fieldCount;
+        const uint8_t *bodyOpt;                  /* Whole body; copied behind the head (D06) */
+        size_t bodyLen;
+        SSFHTTPCBodyOutFn_t bodyOutFnOpt;        /* Exclusive with bodyOpt */
+        uint64_t bodyOutLen;                     /* Or SSF_HTTPC_LEN_UNKNOWN */
+        bool isRetryAllowed;                     /* Default from method idempotency; app may
+                                                    clear it, may not set it for POST/PATCH */
+        uint64_t maxBodyLen;                     /* 0 => no cap */
+        SSFPortTick_t responseTimeoutOpt;        /* 0 => connection's */
+        SSFPortTick_t totalTimeoutOpt;           /* 0 => none; Request() to doneFn (D12) */
+        SSFHTTPCHeadFn_t headFnOpt;
+        SSFHTTPCBodyInFn_t bodyInFnOpt;          /* NULL => body discarded */
+        SSFHTTPCDoneFn_t doneFn;
+        void *ctxOpt;                            /* Passed to every callback above */
+    } SSFHTTPCReq_t;
+
+  Functions
+    void SSFHTTPCInit(void);
+    void SSFHTTPCDeInit(void);                   /* Cancels all; closes without waiting */
+    bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut);
+    void SSFHTTPCClose(SSFHTTPCConn_t *conn);      /* Cancels; graceful shutdown in background */
+    bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req);
+    void SSFHTTPCCancel(SSFHTTPCConn_t *conn);     /* done(CANCELLED) now; connection dropped */
+    SSFHTTPCState_t SSFHTTPCGetState(SSFHTTPCConn_t *conn);
+    bool SSFHTTPCIsBusy(SSFHTTPCConn_t *conn);
+    bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt);
+    bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t outStr,
+                           size_t outSize);      /* "Basic <b64>" for an Authorization field */
+    /* REST helper (M11): a bodyInFn + struct that appends into a caller buffer */
+    typedef struct { uint8_t *buf; size_t bufSize; size_t len; bool isOverflow; }
+        SSFHTTPCBodyBuf_t;
+    bool SSFHTTPCBodyToBuf(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *data, size_t dataLen,
+                           size_t *takenOut);
+
+  Callback rules (as ssfmqttc): from SSFSMTask() or SSFHTTPCTask() on the one app thread;
+  Request/Cancel/Close may be called from any callback, including starting the next request on
+  the same connection from doneFn; SSFHTTPCTask() may not be called from a callback (asserts).
+  Request/Cancel/Close post events to the slot's state machine (SSF_SM_EVENT_HTTPC_REQUEST,
+  _CANCEL, _CLOSE); Request() validates and builds the head synchronously so it can return
+  false, then posts the event.
+
+4.2 CONNECTION STATE MACHINE (one ssfsm instance per slot, D03; pump events drive it)
+    FREE --Open--> IDLE --Request--> CONNECTING --pollOpen SUCCESS--> SENDING
+    READY --Request--> SENDING (reuse)
+    SENDING --head sent, body sent--> RECV_HEAD --final head--> RECV_BODY --end--> READY or IDLE
+    SENDING --response head arrives early--> RECV_HEAD (body abandoned; close after)
+    any --error/cancel--> close transport --> IDLE (request ended)
+    READY --keepAliveIdle elapsed, or server closed--> IDLE
+    any --Close--> CLOSING (shutdown() bounded by SHUTDOWN_TICKS, then close()) --> FREE
+  In READY the transport is still read: bytes arriving with no request outstanding are a
+  protocol violation (close); CLOSED means the server ended the keep-alive (go IDLE quietly).
+
+4.3 SEND PATH
+  Request() builds the head into txBuf: ReqBegin (default port omitted), User-Agent, app fields
+  (reserved names refused), Accept-Encoding: identity unless the app set one, Content-Length or
+  Transfer-Encoding: chunked, Connection: close when keepAliveIdle is 0, ReqEnd. bodyOpt is
+  copied behind the head, so head + body go out from one buffer (D06). bodyOutFn bodies are
+  pulled into the txBuf space after the head (chunk head + data via G04 when chunked). send() partial writes resume; the transport is also read during SENDING (early
+  response). A Content-Length body that ends short or long is an app error: abort, close.
+
+4.4 RECEIVE PATH
+  RECV_HEAD: recv into rxBuf; reparse on new LF (D10); MALFORMED -> fail; INCOMPLETE with full
+  buffer -> HEAD_TOO_LARGE; COMPLETE with 1xx -> drop head, count, continue (101 -> MALFORMED);
+  final head -> check major version 1, compute framing (1.2) with G01/G02, call headFn, move any
+  bytes after headLen to the body stage.
+  RECV_BODY: deliver spans to bodyInFn: Content-Length (count down), chunked (G03 spans),
+  close-delimited (until CLOSED; TLS without close_notify (G05) -> TRUNCATED). An untaken
+  tail stops reading until a later Task re-offers it (D07). maxBodyLen enforced on bytes delivered.
+  End: persistent iff HTTP/1.1, no Connection: close either way, framing was CL or chunked, and
+  no leftover bytes beyond the message; else close. Then doneFn(OK, status).
+
+4.5 TIMERS
+  ssfsm timers, at most two per slot at a time:
+  - Phase timer, one of SSF_SM_EVENT_HTTPC_TO_CONNECT, _TO_RESPONSE, _TO_IDLE, _TO_KEEPALIVE,
+    _TO_SHUTDOWN, started on entry to the leaf state that owns it.
+  - SSF_SM_EVENT_HTTPC_TO_TOTAL, started by a REQUEST_ACTIVE superstate that is the parent of
+    CONNECTING, SENDING, RECV_HEAD and RECV_BODY. ssfsm stops a handler's timers when that
+    handler exits (ssfsm.c:107-125, owner match), so the superstate's timer survives moves
+    between its children and dies with the request.
+  The idle timer is restarted by the pump through an event when bytes move (rate-limited so a
+  fast download does not flood the event pool: the pump records the last-progress tick and the
+  TO_IDLE handler re-arms for the remainder instead of failing if progress happened since).
+  The open poll cadence stays in SSFHTTPCTask() via *nextTimeoutOpt, as in ssfmqttc.
+
+4.6 FAIRNESS
+  Task visits slots round-robin from where it last stopped, does a bounded amount per slot
+  (one pollOpen, one send, one recv, one body offer) and returns true if any slot can make
+  progress now. A TLS crypto step inside pollOpen counts as that slot's whole turn, so N
+  simultaneous handshakes cost the caller one step per Task call.
+
+4.7 TASKS
+
+HTTPC-M01  Skeleton, slots, Open/Close/DeInit, build wiring
+  Detailed plan: section 14 (supersedes the entry below).
+  Change : Header and opt file with the 4.1 types; slot table and slot magic; Open copies
+           host, validates opts (DBC for programming errors; false for heap failure or no free
+           slot); heap allocation of tx/rx/TLS; Close/DeInit free; Init tracking. Reserve the
+           SSF_SM_HTTPC id block and SSF_SM_EVENT_HTTPC_* in ssfsm_opt.h (needs G07);
+           Init registers MAX_CONNS handlers, DeInit removes them. Wire into
+           ssfoptions.h, main.c, build.ninja, build-linux.ninja, cross-test ninja template,
+           ssf.vcxproj(.filters), _net/README.md row.
+  Test   : Each slot's handlers see their own SSF_SM_HTTPC + i; fill all slots; Open beyond
+           fails; Close frees and reuses; pointer outside the table, misaligned or to a free slot
+           asserts; heap
+           failure via an SSF_MALLOC test hook returns false and leaks nothing; DeInit with open
+           connections.
+  Done   : ./ssf passes; module builds on Linux and in the cross-test set.
+
+HTTPC-M02  Connect: plaintext and TLS (incl. mutual)
+  Change : Lazy connect on Request; tcp->open(host, port); for TLS: SSFTLSCInit over tcp,
+           SetClientCert, SetALPN({"http/1.1"}), SetTrace; poll cadence; connectTimeout; failure
+           mapping to CONNECT_FAILED / TLS_FAILED / CONNECT_TIMEOUT; CONNECTED and
+           CONNECT_FAILED events (D13), event before doneFn.
+  Test   : Scripted mock TCP transport (pattern: ssfmqttc_ut.c:96 SSFMQTTCUTMock_t); TLS path
+           with a mock tlsc-compatible inner stream (reuse ssftlsc_ut_client.h fixtures where
+           possible) or limited to configuration checks here and covered live in V01.
+  Done   : Tests pass.
+
+HTTPC-M03  Request head build and send
+  Change : 4.3 head building, reserved-name refusal, default fields, partial send resume.
+  Test   : Exact byte comparison of heads for GET/HEAD/POST/PUT/DELETE, default vs explicit
+           port, UA present/absent, app Accept-Encoding present, reserved field rejected,
+           no-fit (head, or head + bodyOpt) returns false with the connection still idle;
+           app buffers overwritten after Request() returns do not change the wire bytes; 1-byte-at-a-time send.
+  Done   : Tests pass.
+
+HTTPC-M04  Response head, interim responses, head callback
+  Change : 4.4 RECV_HEAD incl. D10 reparse rule, 1xx skip with limit, 101 rejection, version
+           check, responseTimeout, headFn abort.
+  Test   : 100 + 200; 103 + 200; MAX_INTERIM+1 interims; 101; HTTP/2.0 status line; head split at
+           every byte; head exactly rxBufSize; one byte over; headFn returns false.
+  Done   : Tests pass.
+
+HTTPC-M05  Body framing selection [9112 6.3]
+  Change : Framing from method + status + G01 + G02, per 1.2.
+  Test   : One case per rule 1..8, including HEAD with Content-Length, 204/304 with a body
+           (extra bytes -> close, not delivered), TE+CL, CL list mismatch, TE gzip.
+  Done   : Tests pass; framing table in ssfhttpc.md.
+
+HTTPC-M06  Body delivery, back-pressure, completion
+  Change : RECV_BODY for CL / chunked / close-delimited; partial take pauses reads; maxBodyLen;
+           idleTimeout; doneFn exactly once on every path.
+  Test   : 1-byte feed; take 0 / part / all of a span, untaken tail re-offered unchanged and
+           contiguous (also across a chunk boundary); a pending tail holds reads (mock sees no
+           recv calls); abort; cap; *takenOut > dataLen asserts; waiting on the app does not
+           trip idleTimeout, a network stall does; done count == request count
+           across a randomized scenario run.
+  Done   : Tests pass.
+
+HTTPC-M06b Total request deadline (D12)
+  Change : REQUEST_ACTIVE superstate owning TO_TOTAL; TOTAL_TIMEOUT result; connection closed.
+  Test   : Expires in each child state (connecting, sending, head, body, app holding bytes,
+           during an M08 retry); survives child transitions without restarting; not started
+           when totalTimeoutOpt is 0; stopped on completion (no late event); two timers per slot
+           with all slots busy fit the documented pool minimum.
+  Done   : Tests pass.
+
+HTTPC-M07  Persistent connections
+  Change : Reuse rules (4.4 End), READY monitoring, keepAliveIdle, Connection: close both ways,
+           HTTP/1.0 response, leftover bytes.
+  Test   : Two requests on one connection see one open(); server "Connection: close" forces a
+           second open(); 1.0 response; unsolicited bytes in READY close the connection;
+           keepAliveIdle expiry closes gracefully; CLOSED event with each reason
+           (KEEPALIVE_IDLE, NOT_PERSISTENT, PEER_CLOSED, PROTOCOL), including with no request
+           active; eventFnOpt NULL is fine.
+  Done   : Tests pass.
+
+HTTPC-M08  Retry of idempotent requests on a stale connection [9112 9.3.1]
+  Change : On a reused connection closed (or reset) before any response byte: reconnect and
+           resend once if isRetryAllowed; a streamed bodyOutFn body is never retried (cannot be
+           rewound).
+  Test   : GET retried once and succeeds; second failure reported; POST not retried; fresh
+           (not reused) connection failure not retried; failure after a partial head not retried.
+  Done   : Tests pass.
+
+HTTPC-M09  Streamed request bodies and early responses
+  Change : bodyOutFn with known length (Content-Length) and unknown (chunked via G04, always
+           allowed, D11); read during SENDING; early final head stops the body and closes after.
+  Test   : Exact wire bytes for both modes; short/long app body vs declared length aborts;
+           unknown length sent chunked on the very first request; 413 arriving mid-upload.
+  Done   : Tests pass.
+
+HTTPC-M10  Cancel, Close, DeInit, TLS closure semantics
+  Change : Cancel ends the request at once (done CANCELLED) and drops the connection; Close does
+           that and a bounded graceful shutdown(); close-delimited body over TLS uses G05 for
+           OK vs TRUNCATED.
+  Test   : Cancel in every state; Cancel and Request from inside doneFn/headFn/bodyInFn; Close
+           while CONNECTING (lookup in progress); shutdown that never completes is cut at
+           SHUTDOWN_TICKS; TLS mock close_notify vs bare close; CLOSED reasons CANCELLED /
+           APP_CLOSE, none when Close() finds no open connection.
+  Done   : Tests pass.
+
+HTTPC-M11  Helpers: Basic auth, body-to-buffer
+  Change : SSFHTTPCBasicAuth [7617] (refuse ':' in user, size check, uses ssfbase64);
+           SSFHTTPCBodyToBuf (append; returns false with isOverflow on no room).
+  Test   : RFC 7617 section 2 example ("Aladdin" / "open sesame" -> "QWxhZGRpbjpvcGVuIHNlc2FtZQ==");
+           exact-fit and one-short buffers.
+  Done   : Tests pass.
+
+HTTPC-M12  Documentation
+  Change : _net/ssfhttpc.md in the ssfmqttc.md layout: Dependencies, Design, Lifecycle (state
+           diagram), Buffers and memory sizing (incl. TLS session size and netsock lookup rule),
+           Callbacks, Configuration, API Summary, Function Reference, Known Trade-offs.
+           Examples: REST GET JSON parsed with ssfjson; POST JSON with Bearer token; download to
+           storage with Range resume (app-sent Range field, 206 handling); mutual TLS; two
+           connections in one loop alongside ssfmqttc. DBC-exempt helpers listed.
+  Test   : tools/doccheck passes.
+  Done   : Doc reviewed.
+
+HTTPC-M13  Fuzz targets
+  Change : tools/fuzz/fuzz_httpc.c: mock transport fed fuzz bytes as the server stream for a
+           GET (covers head, interim, framing, chunked, close). fuzz_httpchunk.c for G03 alone.
+           Seeds from the unit vectors.
+  Done   : Runs clean under ASan/UBSan for the agreed time budget.
+
+HTTPC-M14  (Optional) Expect: 100-continue [9110 10.1.1]
+  Change : Request option to send Expect and wait up to a bound for 100 before the body.
+  Note   : Useful for large uploads to servers that may reject; can be deferred.
+
+
+=====================================================================================================
+5. VALIDATION
+=====================================================================================================
+
+HTTPC-V01  Local interop (tools/httpc-interop/, pattern: tools/tlsc-interop)
+  Rows   : Python server scripts over loopback, plaintext and TLS 1.3 (openssl/gnutls-generated
+           certs via the existing gen-certs.sh), with ssl CERT_REQUIRED rows for mutual TLS:
+           GET CL; GET chunked with extensions and trailers; close-delimited with and without
+           close_notify; keep-alive reuse; server idle close then retry; 100/103 interims;
+           POST CL; chunked upload; early 413; HEAD; 204; 304; slow-drip 1 byte/segment;
+           oversized head; bad framing set; 4 simultaneous connections mixed http/https.
+           Plus nginx rows if installed (real keep-alive and chunked behaviour).
+  Done   : All rows meet their expected outcome; ASan variant passes.
+
+HTTPC-V02  Public interop (opt-in --public)
+  Rows   : A small set of public HTTPS endpoints that support TLS 1.3, chosen and listed when the
+           task starts (each verified by hand first). Plain GET, JSON GET, chunked response,
+           a large download checked by hash.
+  Done   : Rows pass; endpoints and dates recorded in the README.
+
+HTTPC-V03  Config matrix, coverage, cross targets
+  Change : tools/config-matrix rows: MAX_CONNS 1 and a large MAX_CONNS (id block near the
+           SSFSMId_t limit), ssfsm pools at the documented minimum with all slots busy alongside
+           ssfmqttc, thread support 0 and 1, 16-bit size_t build of
+           ssfhttphdr additions; coverage report for ssfhttpc.c and the new ssfhttphdr code;
+           cross-test build including a big-endian target.
+  Done   : All rows pass; coverage gaps reviewed.
+
+HTTPC-V04  Stack and size
+  Change : Measure SSFHTTPCTask() stack excluding the inner tlsc pollOpen (which is documented,
+           ~11.6 KB) and code size on Cortex-M4 -Os, following the existing audit method.
+  Done   : Figures in ssfhttpc.md.
+
+
+=====================================================================================================
+6. OUT OF SCOPE / DEFERRED
+=====================================================================================================
+  - Automatic redirects (D08). Later: SSFURIResolve [3986 5.2] + same-origin follow on the same
+    connection, cross-origin via an app callback that chooses or opens one; 303 -> GET,
+    301/302 POST -> GET per [9110 15.4] notes; max hop count.
+  - Proxies (absolute-form requests, CONNECT tunnels).
+  - Cookies [RFC 6265]: app reads Set-Cookie, sends Cookie as an ordinary field.
+  - Caching [RFC 9111]: none; app may send conditional fields and handle 304.
+  - Content-Encoding decoding (gzip/deflate/br): no inflate in SSF.
+  - Digest auth [RFC 7616], OAuth flows: app supplies the Authorization field.
+  - HTTP/2, HTTP/3, WebSocket (ssfnetws already exists), server mode, request pipelining.
+  - TLS 1.2 servers (ssftlsc limitation), IPv6 (SSF limitation).
+  - Offloading TLS crypto to the low priority task queue (ssftlsc design question, not httpc).
+
+
+=====================================================================================================
+7. ORDER AND DEPENDENCIES
+=====================================================================================================
+  All decisions made and G01..G05, G07 approved (2026-12-01).
+
+  G01, G02, G03, G04 (ssfhttphdr)   -- independent of each other
+  G05 (ssftlsc)                     -- independent
+  G07 (ssfsm)                       -- independent; needed by M01
+  G06 (ssfuri)                      -- independent; only needed by M12 examples and later
+                                       redirect work
+  M01 (needs G07) -> M02 -> M03 -> M04 -> M05 (needs G01, G02) -> M06 (needs G03) -> M06b -> M07 -> M08
+      -> M09 (needs G04) -> M10 (needs G05) -> M11 -> M12 -> M13
+  V01 after M10; V02, V03, V04 after M13. M14 any time after M09.
+
+
+=====================================================================================================
+8. HTTPC-G06 DETAILED PLAN: NEW MODULE _codec/ssfuri (RFC 3986)
+=====================================================================================================
+Supersedes the G06 sketch in section 3 where they differ. Six commits, G06a..G06f, each TDD
+(failing tests first), each building and passing ./ssf with every other module unchanged.
+
+8.1 SCOPE
+  In : Strict RFC 3986 URI-reference parsing into components (zero copy); an http/https front
+       end that yields what ssfhttpc needs (TLS flag, host, port, request target); percent
+       encoding and decoding; remove_dot_segments and reference resolution (RFC 3986 5.2), so
+       Location values can be resolved when redirects come (D08 keeps following deferred, but
+       resolution is cheap here and has the best public vectors).
+  Out: IRIs (RFC 3987) and non-ASCII input (rejected); IDNA (hosts must already be A-labels,
+       "xn--..."); full RFC 3986 section 6 normalization beyond what 8.4 states;
+       application/x-www-form-urlencoded ('+' for space is not RFC 3986); WHATWG URL parsing
+       rules; IPv6 zone identifiers (RFC 6874; check its current status when G06b starts).
+
+8.2 FILES AND WIRING (integration only, no other module changes)
+  _codec/ssfuri.h, _codec/ssfuri.c, _codec/ssfuri.md, _codec/ssfuri_ut.c
+  No _opt file: the module has no configuration (like ssfhex). The md says so.
+  ssfport.h       SSF_CONFIG_URI_UNIT_TEST (1u), and the _codec entry in the "any unit test
+                  enabled" OR list (ssfport.h:151..)
+  main.c          #include "ssfuri.h"; { "ssfuri", "URI Parser", SSFURIUnitTest } entry
+  build.ninja, build-linux.ninja, tools/cross-test/build-cross.ninja.in: ssfuri.o, ssfuri_ut.o
+                  and the link lists (pattern: ssfbase64url, build.ninja:58, 203)
+  ssf.vcxproj, ssf.vcxproj.filters: ClCompile x2, ClInclude x1
+  _codec/README.md row; README.md module table row (sizes measured in G06f)
+
+8.3 DEPENDENCIES (reuse first, claude.ssf)
+  ssfport.h, ssf.h, ssfassert.h
+  _codec/ssfstr   SSFStrLen() for every bounded input scan; SSFStrToCase() to lower the host
+  _codec/ssfhex   SSFIsHex() for HEXDIG; SSFHexByteToBin() to decode %XX; SSFHexBinToByte()
+                  with SSF_HEX_CASE_UPPER and outSize 2 to encode %XX (RFC 3986 2.1: uppercase)
+  Not reused, with reason: ssfdec SSFDecStrToXInt() needs a NUL-terminated string, the port is a
+  substring; the 5-line overflow-checked accumulation is written in ssfuri. ssfhttphdr's static
+  _SSFHTTPHdrIsHost/_IsTarget are not exported (and may not be changed for this); ssfuri's own
+  char classes are a superset and G06f cross-checks that ssfuri output passes
+  SSFHTTPHdrReqBegin().
+
+8.4 API (_codec/ssfuri.h)
+
+  #define SSF_URI_MAX_LEN (65535u)     /* Longest reference parsed; offsets fit 16 bits */
+
+  typedef enum
+  {
+      SSF_URI_HOST_MIN = -1,
+      SSF_URI_HOST_NONE,               /* No authority */
+      SSF_URI_HOST_REG_NAME,           /* reg-name, possibly empty (3.2.2) */
+      SSF_URI_HOST_IPV4,               /* IPv4address, strict dec-octets */
+      SSF_URI_HOST_IPV6,               /* IP-literal holding IPv6address; brackets excluded */
+      SSF_URI_HOST_IPVFUTURE,          /* IP-literal holding IPvFuture; brackets excluded */
+      SSF_URI_HOST_MAX
+  } SSFURIHost_t;
+
+  /* Components of a parsed URI reference: offsets into the parsed string; delimiters excluded */
+  typedef struct
+  {
+      uint16_t schemeOff;
+      uint16_t schemeLen;              /* 0 => relative reference */
+      uint16_t userinfoOff;
+      uint16_t userinfoLen;
+      uint16_t hostOff;
+      uint16_t hostLen;
+      uint16_t portOff;
+      uint16_t portLen;                /* May be 0 with hasPort ("host:") */
+      uint16_t pathOff;
+      uint16_t pathLen;                /* May be 0 */
+      uint16_t queryOff;
+      uint16_t queryLen;
+      uint16_t fragmentOff;
+      uint16_t fragmentLen;
+      SSFURIHost_t hostType;
+      bool hasAuthority;               /* "//" present; distinguishes empty from absent (5.3) */
+      bool hasUserinfo;
+      bool hasPort;
+      bool hasQuery;
+      bool hasFragment;
+  } SSFURIRef_t;
+
+  /* Parses a URI (isRelativeAllowed false) or URI-reference; false if not valid RFC 3986. */
+  bool SSFURIParse(SSFCStrIn_t uriStr, size_t uriSize, bool isRelativeAllowed,
+                   SSFURIRef_t *refOut);
+
+  /* Parses an absolute http/https URI into what an HTTP client sends; false if unusable. */
+  bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriSize, bool *isTLSOut,
+                       SSFCStrOut_t hostStrOut, size_t hostStrOutSize, uint16_t *portOut,
+                       SSFCStrOut_t targetStrOut, size_t targetStrOutSize);
+
+  /* Resolves refStr against the absolute baseStr (RFC 3986 5.2, strict) into outStr. */
+  bool SSFURIResolve(SSFCStrIn_t baseStr, size_t baseSize, SSFCStrIn_t refStr, size_t refSize,
+                     SSFCStrOut_t outStr, size_t outStrSize, size_t *outStrLenOut);
+
+  /* Removes "." and ".." segments from pathStr in place (RFC 3986 5.2.4); returns new length. */
+  size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStr, size_t pathStrSize);
+
+  /* Percent-encodes every byte except unreserved (RFC 3986 2.3) into outStr. */
+  bool SSFURIPctEncode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, size_t outStrSize,
+                       size_t *outStrLenOut);
+
+  /* Decodes %XX escapes (strict) from inStr[0..inStrLen) into out; out may equal inStr. */
+  bool SSFURIPctDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t outSize,
+                       size_t *outLenOut);
+
+  #if SSF_CONFIG_URI_UNIT_TEST == 1
+  void SSFURIUnitTest(void);
+  #endif
+
+  Conventions shared by every function (matches ssfbase64url / ssfhex / ssfhttphdr):
+  - Str inputs are NUL terminated within their Size (bounded scan with SSFStrLen); a missing NUL
+    returns false, it is input, not a programming error. Longer than SSF_URI_MAX_LEN: false.
+  - On false every output string is "" (when its size >= 1) and every *LenOut is 0; outputs are
+    never left half written.
+  - SSF_REQUIRE (programming errors): NULL pointers; output sizes of 0; *Out buffers that
+    overlap inputs (except PctDecode's documented exact alias); hostType/enum range in tests.
+  - Every function is pure: no state, no allocation, no statics.
+
+8.5 BEHAVIOR
+
+  SSFURIParse (G06b)
+    Grammar is RFC 3986 section 3 / Appendix A exactly; no leniency:
+    - Every byte must be in the component's set; pct-encoded is "%" HEXDIG HEXDIG anywhere it is
+      allowed. Non-ASCII, SP, controls, '"', '<', '>', '\', '^', '`', '{', '|', '}' and a bare '%'
+      are rejected wherever they appear.
+    - scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ), recognized when a ':' comes before
+      any of "/?#" and the prefix is a valid scheme. Otherwise the input is a relative-ref; then
+      a ':' in the first path segment is invalid (path-noscheme, 4.2). isRelativeAllowed false
+      rejects any relative-ref (input must match "URI", 3).
+    - "//" right after the scheme (or at the start of a relative-ref) begins an authority that
+      runs to the next "/?#". The grammar allows '@' in neither userinfo nor host, so the
+      first '@' ends userinfo and a second '@' is invalid.
+    - host = IP-literal / IPv4address / reg-name, first match wins (3.2.2): "1.2.3.4" is IPV4,
+      "1.2.3.04" and "256.1.1.1" are valid reg-names (REG_NAME), as the RFC says.
+      IP-literal: "[" ( IPv6address / IPvFuture ) "]"; IPv6address is the full 3.2.2 grammar
+      (h16, ls32 with an embedded IPv4address, at most one "::", 8-group count rules);
+      IPvFuture = "v" 1*HEXDIG "." 1*( unreserved / sub-delims / ":" ).
+      reg-name may be empty (e.g. "file:///etc") and may hold pct-encoded and sub-delims.
+    - port = *DIGIT, possibly empty; Parse does not judge its value.
+    - path: path-abempty after an authority; else path-absolute ("/" not followed by "/"),
+      path-rootless, or empty (3.3).
+    - query and fragment = *( pchar / "/" / "?" ); query ends at '#'.
+    - Offsets exclude delimiters (':' after scheme, "//", '@', ':' before port, '[' ']', '?',
+      '#'). Absent components have Off 0, Len 0 and has* false.
+    Recomposition (5.3) from the struct reproduces the input byte for byte: G06b and the fuzz
+    target check this for every accepted input.
+
+  SSFURIParseHTTP (G06c)
+    Built on SSFURIParse(isRelativeAllowed false), then RFC 9110 4.2 rules:
+    - scheme "http" or "https", case-insensitively (3.1); *isTLSOut = https.
+    - authority required and host non-empty (9110 4.2.1: "MUST reject" an empty host).
+    - userinfo present: false (9110 4.2.4: treat as an error).
+    - hostType must be REG_NAME or IPV4. IPV6 / IPVFUTURE: false (SSF is IPv4 only).
+    - host bytes must be ALPHA / DIGIT / "-" / "." / "_" / "~" (the ssfhttphdr host set): a
+      reg-name with pct-encoded or sub-delims is valid RFC 3986 but not a DNS name: false.
+      Copied to hostStrOut and lowered (3.2.2, 6.2.2.1) with SSFStrToCase.
+    - port: absent or empty -> 80 / 443 (3.2.3, 6.2.3); else decimal, leading zeros allowed,
+      1..65535 (overflow-checked); 0 or larger: false.
+    - target = remove_dot_segments(path), "/" if that is empty (9112 3.2.1), then "?" query when
+      hasQuery (an empty query is kept, 6.2.3), fragment dropped (9112 3.2.1). Dot-segment
+      removal follows 5.2.2 (a reference with a scheme takes remove_dot_segments(R.path)).
+      Percent-encoding in path and query is passed through unchanged (no 6.2.2.2 rewrite, so
+      the server sees exactly what the app wrote); "%2E" is not a dot segment (5.2.4 works on
+      literal dots).
+    - Outputs too small: false (all outputs cleared). targetStrOut must hold the path as
+      written (dot segments are removed in place there), even when the final target is shorter.
+
+  SSFURIRemoveDotSegments (G06d)
+    The 5.2.4 algorithm, in place: output is never longer than input, so the write cursor stays
+    at or behind the read cursor. Rewrites the NUL at the new length. Cannot fail: the input is a
+    NUL-terminated string within pathStrSize (SSF_REQUIRE, since it is the caller's own path).
+
+  SSFURIResolve (G06d)
+    5.2.1 (base must parse as an absolute URI; a base with a fragment has it ignored), 5.2.2
+    strict (a reference scheme equal to the base's is NOT dropped: "http:g" -> "http:g"), 5.2.3
+    merge, 5.2.4 remove_dot_segments, 5.3 recomposition. A result with no authority whose path
+    would start "//" is refused (it would re-parse as an authority, RFC 3986 3.3). outStr must
+    hold the merged path before dot removal, as in ParseHTTP. Built directly in outStr: components are
+    appended, then the path region is merged and dot segments removed in place, so no scratch
+    buffer and stack stays small. The result is parsed again as an absolute URI before success
+    (an invariant: SSF_ENSURE in debug, and a test assertion).
+
+  SSFURIPctEncode / SSFURIPctDecode (G06e)
+    - Encode: unreserved (ALPHA DIGIT - . _ ~) copied, every other byte (including NUL and
+      bytes >= 0x80) as "%" + two uppercase hex digits via SSFHexBinToByte. Safe for any single
+      component, path segment or query value; the caller joins them with delimiters. Size is
+      checked before writing (output length known: inLen + 2 x escaped count).
+    - Decode: strict; '%' must be followed by two HEXDIG (either case) or false. Bytes other
+      than '%' are copied as they are (decode does not validate URI syntax; Parse does). '+'
+      stays '+'. Output is binary (may contain 0x00), so out is uint8_t with a length, no NUL.
+      out == inStr (exact alias) decodes in place; any other overlap is SSF_REQUIRE.
+
+8.6 STYLE CHECKLIST (claude.ssf, applied in every task)
+  - One-line function header comments; Yes/No question comments before non-trivial
+    conditionals; parenthesized compound expressions; one declaration per line; no tabs; no
+    non-printable characters; no change-history comments.
+  - Names: SSFURI* public, _SSFURI* private. Parameters end in Str / Opt / Size / Len / Out
+    as in the 8.4 signatures.
+  - DBC on every function. Exempt per-byte character-class helpers (_SSFURIIsUnreserved,
+    _SSFURIIsSubDelim, _SSFURIIsPChar, _SSFURIIsSchemeChar, _SSFURIIsHexAt): listed in
+    ssfuri.md, as ssfmqttc.md lists its exempt helpers.
+  - Endianness-free (byte strings only); 16-bit size_t safe (lengths checked against
+    SSF_URI_MAX_LEN before any uint16_t store; no size_t arithmetic that can wrap).
+
+8.7 TEST VECTORS (public sources first; each test table cites its source in a comment)
+  V-A  RFC 3986 1.1.2 examples, expected components for each:
+       ftp://ftp.is.co.za/rfc/rfc1808.txt; http://www.ietf.org/rfc/rfc2396.txt;
+       ldap://[2001:db8::7]/c=GB?objectClass?one; mailto:John.Doe@example.com;
+       news:comp.infosystems.www.servers.unix; tel:+1-816-555-1212; telnet://192.0.2.16:80/;
+       urn:oasis:names:specification:docbook:dtd:xml:4.1.2
+  V-B  RFC 3986 3 examples: foo://example.com:8042/over/there?name=ferret#nose and
+       urn:example:animal:ferret:nose (component split as drawn in the RFC).
+  V-C  RFC 3986 Appendix B: http://www.ics.uci.edu/pub/ietf/uri/#Related with the $2/$4/$5/$7/$9
+       values the RFC lists.
+  V-D  RFC 3986 5.2.4 remove_dot_segments examples: "/a/b/c/./../../g" -> "/a/g" and
+       "mid/content=5/../6" -> "mid/6".
+  V-E  RFC 3986 5.4.1 normal examples (23 references) and 5.4.2 abnormal examples (all, incl.
+       the strict "http:g" -> "http:g"), base "http://a/b/c/d;p?q", expected strings verbatim.
+  V-F  RFC 3986 6.2.2 / 6.2.3 / RFC 9110 4.2.3 equivalence examples through ParseHTTP:
+       "http://example.com:80/~smith/home.html", "http://EXAMPLE.com/%7Esmith/home.html",
+       "http://EXAMPLE.com:/%7esmith/home.html" -> host "example.com", port 80 for all three;
+       targets kept as written (documents that 6.2.2.2 is not applied).
+  V-G  IPv6 literal syntax: RFC 2732 section 2 URL examples (e.g.
+       http://[FEDC:BA98:7654:3210:FEDC:BA98:7654:3210]:80/index.html,
+       http://[1080::8:800:200C:417A]/foo, http://[::192.9.5.5]/ipng,
+       http://[::FFFF:129.144.52.38]:80/index.html) and the RFC 4291 2.2 text forms
+       (2001:DB8:0:0:8:800:200C:417A, 2001:DB8::8:800:200C:417A, FF01::101, ::1, ::,
+       ::13.1.68.3, ::FFFF:129.144.52.38): Parse accepts as IPV6, ParseHTTP rejects.
+  V-H  RFC 3986 2.1 / 2.5 percent-encoding examples: "%20"; U+00C0 as UTF-8 -> "%C3%80";
+       U+30A2 -> "%E3%82%A2".
+  V-I  Hand vectors where no public source exists, each derived from a grammar rule and
+       commented with the rule: every byte 0x00..0xFF at every component
+       position (exhaustive accept/reject against an independent table in the test), each
+       IPv6 shape (0..8 groups, "::" at each position, two "::", 9 groups, ls32 IPv4 at the end
+       only, h16 of 5 digits), dec-octet boundaries (0, 9, 10, 99, 100, 199, 200, 249, 250, 255,
+       256, 00, 01), port 0 / 1 / 65535 / 65536 / 000080 / 99999999999999999999, empty host
+       forms, "//" edge cases, path-noscheme colon, 65535 and 65536-byte inputs, no NUL within
+       uriSize, every output exact-fit and one-short.
+  Not used: WHATWG urltestdata.json (different, browser-compatible semantics: it accepts and
+  rewrites much that RFC 3986 rejects, so its expectations would be wrong for this module).
+  Considered for G06f only as a robustness corpus (no expectations, crash-freedom only).
+
+8.8 COVERAGE AND CHECKS
+  - Goal 100% line and branch coverage of ssfuri.c, measured with
+    tools/coverage/run.sh _codec. Any branch not reachable from the public API is either
+    removed or justified in the G06f commit message.
+  - Every SSF_REQUIRE has an SSF_ASSERT_TEST (pattern: ssfbase64url_ut.c:818).
+  - Exhaustive tests: all 256 bytes per character class; SSFURIPctEncode/Decode round trip of
+    every single byte and of all 65536 two-byte strings; ParseHTTP outputs fed to
+    SSFHTTPHdrReqBegin() must be accepted (cross-module contract).
+  - Property checks inside the unit tests: Parse recomposition == input; RemoveDotSegments is
+    idempotent and never lengthens; Resolve output parses as absolute and contains no "." or
+    ".." segment.
+
+8.9 TASKS
+
+HTTPC-G06a  Skeleton and wiring
+  Change : 8.2 files with the 8.4 header, stub bodies returning false / 0, the wiring list,
+           an empty SSFURIUnitTest registered in main.c.
+  Test   : DBC table for every function (SSF_ASSERT_TEST on each REQUIRE).
+  Done   : ./ssf passes on Linux; cross-test ninja builds; vcxproj lists the files.
+
+HTTPC-G06b  SSFURIParse
+  Change : 8.5 grammar, char-class helpers, IPv4 and IPv6 / IPvFuture recognizers.
+  Test   : V-A, V-B, V-C, V-G (Parse side), V-I parse rows; recomposition property on every
+           accepted vector; isRelativeAllowed both ways.
+  Done   : Tests pass; branch coverage of the parse code 100% or justified.
+
+HTTPC-G06c  SSFURIParseHTTP and SSFURIRemoveDotSegments
+  Change : 8.5 HTTP rules on top of Parse, and SSFURIRemoveDotSegments, which it needs
+           (moved here from G06d; G06d adds only Resolve).
+  Test   : V-F; V-G (rejection); scheme case; userinfo; empty host forms; ports; IPV4 vs
+           numeric reg-name; dot segments in path; empty / present / empty-query; fragment
+           dropped; exact-fit and one-short for hostStrOut and targetStrOut; outputs cleared on
+           every failure path; output accepted by SSFHTTPHdrReqBegin.
+  Done   : Tests pass.
+
+HTTPC-G06d  SSFURIRemoveDotSegments and SSFURIResolve
+  Change : 8.5 algorithms, in place in outStr.
+  Test   : V-D, V-E (every row), base with fragment, base not absolute (false), reference
+           invalid (false), result exact-fit and one-short, idempotence property.
+  Done   : Tests pass.
+
+HTTPC-G06e  SSFURIPctEncode and SSFURIPctDecode
+  Change : 8.5, built on ssfhex.
+  Test   : V-H; every byte; all two-byte strings round trip; bad escapes ("%", "%4", "%4G",
+           "%G4", trailing "%"); in-place decode; overlap REQUIRE; exact-fit / one-short.
+  Done   : Tests pass.
+
+HTTPC-G06f  Documentation, coverage, fuzz, sizes
+  Change : _codec/ssfuri.md in the ssfhex.md / ssfhttphdr.md layout (Dependencies, Design,
+           Configuration "none", API Summary with e.g. links, Function Reference with an example
+           per function, DBC-exempt helpers, Known Trade-offs: no IRI/IDNA, numeric reg-names
+           are not IPv4, no 6.2.2.2 normalization, IPv6 parsed but refused by ParseHTTP);
+           _codec/README.md and README.md rows; tools/fuzz/fuzz_uri.c + seeds from V-A..V-I
+           checking the 8.8 properties on arbitrary bytes (and optionally the WHATWG corpus
+           inputs for crash-freedom); coverage run recorded in the commit message.
+  Test   : tools/doccheck passes; fuzz target runs clean under ASan/UBSan for the agreed budget;
+           coverage 100% line / branch or each gap justified.
+  Done   : All of the above.
+
+8.10 DECISIONS MADE IN THIS PLAN (flag any you want changed before G06a)
+  U1  Offsets are uint16_t and input is capped at 65535 bytes (as ssfhttphdr).
+  U2  ParseHTTP removes dot segments (RFC 3986 5.2.2) but does not normalize percent-encoding.
+  U3  ParseHTTP accepts only hosts made of ALPHA DIGIT - . _ ~ (no pct-encoded or sub-delim
+      reg-names), matching ssfhttphdr and DNS.
+  U4  Resolve and RemoveDotSegments are in G06 (not deferred with redirects), because they are
+      small and have the RFC's own vectors.
+  U5  A missing NUL within the size is a false return, not an assertion.
+
+
+=====================================================================================================
+9. HTTPC-G01 DETAILED PLAN: ssfhttphdr Content-Length (RFC 9110 8.6, RFC 9112 6.3)
+=====================================================================================================
+Supersedes the G01 sketch in section 3 where they differ. One commit, done TDD (9.8). Changes
+only ssfhttphdr (approved 2026-12-01): ssfhttphdr.h, ssfhttphdr.c, ssfhttphdr_ut.c,
+ssfhttphdr.md. No wiring changes (the module and its unit test are already built and run).
+
+9.1 WHAT THE RFCs REQUIRE (to be re-read in the RFC text before step 1)
+  [9110 8.6] Content-Length = 1*DIGIT. "Any Content-Length field value greater than or equal to
+    zero is valid." "a recipient MUST anticipate potentially large decimal numerals and prevent
+    parsing errors due to integer conversion overflows or precision loss".
+  [9110 8.6] A Content-Length holding "the same decimal value repeated as a comma-separated list
+    (e.g, "Content-Length: 42, 42") ... the recipient MUST either reject the message as invalid
+    or replace that invalid field value with a single instance of the decimal value".
+  [9112 6.3 #5] Without Transfer-Encoding, "an invalid Content-Length header field" makes the
+    framing invalid; a user agent "MUST close the connection to the server and discard the
+    received response".
+  [9112 6.3 #6] A valid Content-Length gives the expected body length in octets.
+  [9112 6.3 #3] Transfer-Encoding overrides Content-Length (judged by the caller, M05, with G02).
+  [9110 5.6.1] List syntax: elements separated by "," with OWS (SP / HTAB) around them.
+  Not this function's job (the caller's, M05): which responses may carry a body (HEAD, 1xx,
+  204, 304 [9110 6.4.1]), and whether CL may appear at all with TE.
+
+9.2 API (_net/ssfhttphdr.h), following the module's existing shape
+  typedef enum
+  {
+      SSF_HTTP_HDR_CL_NONE,            /* No Content-Length field */
+      SSF_HTTP_HDR_CL_VALID,           /* One value, possibly repeated; see *lenOut */
+      SSF_HTTP_HDR_CL_INVALID          /* Not a valid Content-Length; framing is unrecoverable */
+  } SSFHTTPHdrCL_t;
+
+  /* Judges every Content-Length field of a parsed head; VALID sets *lenOut */
+  SSFHTTPHdrCL_t SSFHTTPHdrContentLength(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
+                                         uint64_t *lenOut);
+
+  Consistency with the module: takes (buf, resp) like FindField / FieldCount / FieldHasToken;
+  returns a three-way enum like SSFHTTPHdrParseResponse() (SSF_HTTP_HDR_* names without
+  MIN/MAX, as SSFHTTPHdrParse_t). *lenOut is 0 unless VALID, so a caller cannot use a stale
+  length. Field names compare case-insensitively (FindField already does).
+
+9.3 RULES
+  R1  No field named Content-Length: NONE.
+  R2  Every field named Content-Length is read as a comma-separated list (9110 5.6.1), all
+      fields in order as one list. OWS (SP, HTAB) around an element is skipped. The parser has
+      already trimmed OWS at the ends of each field value.
+  R3  Each element must be 1*DIGIT: no sign, no "0x", no inner space ("4 2"), no decimal point,
+      not empty. Any other element: INVALID. This also rejects an empty field value, a leading
+      or trailing comma, and ", ," (an empty element). Rejecting empty elements is the stricter
+      of the two choices 9110 8.6 allows (reject or replace), and leaves no room for a
+      smuggling differential.
+  R4  Value: decimal, leading zeros allowed ("007" is 7), any number of leading zeros. A value
+      above UINT64_MAX: INVALID (it cannot be represented, so "replace with a single instance"
+      is impossible). The value and the overflow check come from ssfdec (9.4).
+  R5  All elements across all fields must have the same numeric value ("42, 042" equals 42,
+      "42, 43" or fields "42" / "43": INVALID). Then VALID with that value. This is the
+      "replace" choice of 9110 8.6 for identical values.
+  R6  Works for any number of fields up to SSF_HTTP_CONFIG_MAX_FIELDS, and any element count.
+  R7  No allocation, no state, O(total value length); never reads outside the field values.
+
+9.4 IMPLEMENTATION (_net/ssfhttphdr.c, about 70 lines)
+  Reuse first (claude.ssf):
+  - SSFHTTPHdrFindField() walks every Content-Length field in order.
+  - The list walk (skip OWS, take to ',', trim OWS) already exists inline in
+    SSFHTTPHdrFieldHasToken(). Extract it into one private helper used by both:
+        /* Returns true with the next list element of v[*posInOut..vLen) in [*startOut, *endOut) */
+        static bool _SSFHTTPHdrNextElement(const uint8_t *v, size_t vLen, size_t *posInOut,
+                                           size_t *startOut, size_t *endOut);
+    FieldHasToken keeps its behavior exactly (it skips empty elements; Content-Length rejects
+    them); its existing tests guard the extraction. See decision U6.
+  - Value: ssfdec's SSFDecStrToUInt() (SSFDecStrToXInt() with an unsigned output), which gives
+    the value and an exact overflow check (UINT64_MAX accepted, one more refused). Checked in
+    ssfdec.c (_SSFDecStrToUInt, SSFDecStrToXInt): it is more permissive than Content-Length, so
+    the caller adds the restrictions, not a second parser:
+      - it skips leading SP / HTAB, accepts a fraction and an exponent ("3.7e2" is 370), and
+        stops at the first non-digit returning true ("42abc" is 42); so every element byte is
+        first checked to be a DIGIT (a character-class loop, no arithmetic);
+      - it refuses more than SSF_DEC_MAX_STR_LEN (ssfdec.h, 20) digits counting leading
+        zeros; RFC 9110 8.6 makes "000000000000000000001" a valid 1, so leading zeros are
+        skipped (keeping one digit) before the call; more than SSF_DEC_MAX_STR_LEN digits left
+        is above UINT64_MAX: INVALID without a call;
+      - it needs a NUL-terminated string and the head buffer must not be modified, so the at
+        most SSF_DEC_MAX_STR_LEN remaining digits are copied into a stack
+        char[SSF_DEC_MAX_STR_SIZE] (ssfdec.h, SSF_DEC_MAX_STR_LEN + 1) and NUL-terminated.
+      No new length constant is defined in ssfhttphdr; both limits come from ssfdec.h.
+    Adds ssfdec to ssfhttphdr's dependencies (ssfhttphdr.md, and the spot driver's link list;
+    the full builds already compile ssfdec).
+  Steps:
+    1. *lenOut = 0. For each field named "content-length" (FindField loop):
+    2.   For each element (helper): empty or any non-DIGIT byte -> INVALID; skip leading zeros
+         to the last digit; more than SSF_DEC_MAX_STR_LEN digits left -> INVALID; copy, NUL,
+         SSFDecStrToUInt()
+         false -> INVALID; first element seen -> remember value; otherwise value differs ->
+         INVALID.
+    3. No element seen -> NONE (no field at all; a field always yields at least one element,
+       possibly empty, which step 2 rejects).
+    4. VALID: *lenOut = value.
+  DBC: SSF_REQUIRE buf, resp, lenOut non-NULL and resp->fieldCount <= SSF_HTTP_CONFIG_MAX_FIELDS.
+  The helpers get SSF_REQUIREs on their pointers (they run once per element, not per byte, so
+  no DBC exemption is needed).
+  Style: question / Yes / No comments on each non-trivial conditional, parenthesized compound
+  expressions, one declaration per line, one-line function headers.
+
+9.5 TEST VECTORS (_net/ssfhttphdr_ut.c, new function _SSFHTTPHdrUTContentLength)
+  Each case is a full response head built as text, parsed with SSFHTTPHdrParseResponse() (must
+  be COMPLETE unless the case is about the head parser), then judged. Public sources first:
+  P1  RFC 9110 8.6: "Content-Length: 42, 42" -> VALID 42 (the RFC's own example).
+  P2  RFC 9110 8.6 example message value (e.g. "Content-Length: 3495" in its examples section;
+      to confirm in the RFC text) -> VALID.
+  P3  RFC 9112 6.3 #5 / RFC 9110 8.6: two differing values -> INVALID, as two fields
+      ("42" / "43") and as one list ("42, 43").
+  No RFC or official suite publishes further Content-Length vectors. The remaining cases are
+  written by hand from the grammar (each commented with its rule), including the forms used in
+  published request-smuggling research (signed, hex, spaced, duplicated):
+  H1  NONE: no field; a "Content-Length-X" field; a "Content-Lengt" field.
+  H2  VALID: "0", "1", "007" (= 7), "18446744073709551615" (UINT64_MAX), a value with 100
+      leading zeros then "1" (= 1, no digit-count limit), name in any case ("content-length",
+      "CONTENT-LENGTH"), "42,42", "42 , 42", "42\t,\t42", "42, 042" (= 42), three fields of
+      "5", SSF_HTTP_CONFIG_MAX_FIELDS fields of "5".
+  H3  INVALID: "18446744073709551616", "99999999999999999999", "+1", "-1", "0x10", "1.0",
+      "4 2", "1e3", "1.5", "3.7e2", "42abc", "42 x", "", ",", "42,", ",42", "42,,42", "42, ,42",
+      "42, 43", fields "42" / "",
+      fields "42" / "x", "42" then "42, 43", obs-text ("4\x80"), every non-digit VCHAR.
+  H4  Exhaustive single byte: for every byte b, a head with "Content-Length: <b>": when the head
+      parser accepts it (it rejects controls, and trims SP / HTAB to an empty value), the
+      result must be VALID with value b - '0' exactly when b is a digit, else INVALID; when the
+      parser rejects it, the function is never reached (asserted MALFORMED, documented).
+  H5  Exhaustive middle byte: "4<b>2" for every byte b, same rule (VALID 402..492 only for
+      digits; ',', SP and HTAB give "4,2" / "4 2" which are INVALID).
+  H6  Overflow edges: every 20-digit value from 18446744073709551610 to ...619 (VALID up to
+      ...615, INVALID above), UINT64_MAX / 10 followed by each digit, 21 digits without leading
+      zeros (INVALID, refused before the call), UINT64_MAX with 30 leading zeros (VALID), and
+      exactly SSF_DEC_MAX_STR_LEN and SSF_DEC_MAX_STR_LEN + 1 significant digits, with and
+      without leading zeros (the tests use the ssfdec.h constant too).
+  H7  *lenOut is 0 after NONE and INVALID (pre-set to a canary before each call).
+  H8  DBC: SSF_ASSERT_TEST for NULL buf, NULL resp, NULL lenOut, fieldCount over the maximum.
+  H9  FieldHasToken regression after the helper extraction: its existing tests unchanged, plus
+      the cases the shared helper now carries for both (empty elements, OWS around commas,
+      trailing comma) with FieldHasToken's skip-empty behavior.
+  Not used: llhttp / http-parser test suites. They test request parsing with a lenient mode and
+  their expectations are tied to their own state machines; the hand cases above cover the same
+  Content-Length shapes against the RFC rules directly.
+
+9.6 COVERAGE AND CHECKS
+  - gcov on ssfhttphdr.c with the ssfhttphdr-only spot driver: every line and branch of the new
+    function and both helpers, and of FieldHasToken after the extraction; untaken branches only
+    on SSF_REQUIRE lines (checked mechanically, as in G06e).
+  - Mutation check of the tests: in scratch copies, (a) drop the DIGIT-only check (lets
+    "1e3", "42abc" through ssfdec), (b) accept empty elements, (c) skip the leading-zero strip
+    (ssfdec then refuses long zero-padded values), (d) compare only the first value, (e) leave
+    *lenOut stale on INVALID, (f) allow SSF_DEC_MAX_STR_LEN + 1 digits into the call; each
+    must fail a test.
+  - Builds: ./build-linux.sh no warnings; ARM M4 / M0+ compile of ssfhttphdr.c and its test with
+    no warnings; ASan/UBSan spot run; tools/doccheck on ssfhttphdr.md.
+  - Size / stack: arm-none-eabi-gcc -Os text delta of ssfhttphdr.o and the new function's
+    call-graph peak, recorded in the commit message.
+  - Fuzz: deferred to G03, whose harness will exercise the head parser, ContentLength,
+    TransferEncoding and the chunked decoder together.
+  - Full ./ssf suite only when you ask (spot checks per step).
+
+9.7 DOCUMENTATION (_net/ssfhttphdr.md)
+  - Intro and Design: replace "Message bodies (Content-Length, chunked transfer coding) are
+    deliberately not handled here" with a "Body framing" bullet: the module judges framing
+    fields; the caller decides which framing applies (RFC 9112 6.3 order) and reads the body.
+  - API Summary row and a Function Reference entry for SSFHTTPHdrContentLength() with the
+    SSFHTTPHdrCL_t table, rules R1..R5 in short, and an example (parse a head, judge CL, act on
+    NONE / VALID / INVALID).
+  - Known Trade-offs: identical repeated values are accepted (the "replace" choice), compared
+    numerically; empty list elements are rejected (stricter than FieldHasToken, on purpose);
+    values above UINT64_MAX are INVALID.
+
+9.8 TDD SEQUENCE (one commit at the end; each step spot-checked with the ssfhttphdr driver)
+  S1  Header: add SSFHTTPHdrCL_t and the prototype. Tests: H8 (DBC) and P1 only. Stub returns
+      NONE with *lenOut 0. Confirm the tests fail (P1).
+  S2  Implement R1..R5 with the two helpers, FieldHasToken switched to the shared list helper.
+      Tests P1..P3, H1..H3, H7, H9. Green.
+  S3  Add H4..H6 (exhaustive and overflow edges). Green; gcov; close any branch gap with a
+      targeted case or by removing an unreachable condition.
+  S4  Mutation check (9.6); strengthen any test a mutant survives.
+  S5  Documentation (9.7), doccheck, ARM compile, ASan, size / stack. Commit.
+
+9.9 DECISIONS MADE IN THIS PLAN (flag any you want changed before S1)
+  U6  Extract the list-element walk from SSFHTTPHdrFieldHasToken() into a shared private helper
+      (reuse over duplication), with FieldHasToken's behavior unchanged and test-guarded.
+  U7  Identical repeated values are accepted and collapsed (9110 8.6 "replace"), compared by
+      numeric value, so "42, 042" is 42. Alternative: reject every repeat (also allowed).
+  U8  Empty list elements make Content-Length INVALID (stricter than generic list parsing).
+  U9  Value via ssfdec SSFDecStrToUInt() (decided 2026-12-01: reuse, no second parser), with
+      a DIGIT-only check before it and leading zeros skipped so any number of them is accepted;
+      overflow beyond UINT64_MAX is INVALID. Digit limit and copy buffer use ssfdec.h's
+      SSF_DEC_MAX_STR_LEN / SSF_DEC_MAX_STR_SIZE; no new constant (decided 2026-12-01).
+  U10 *lenOut is uint64_t on every target, 8/16-bit included (bodies over 4 GB are real;
+      SSF already uses uint64_t arithmetic, e.g. ssfdec).
+
+
+=====================================================================================================
+10. HTTPC-G02 DETAILED PLAN: ssfhttphdr Transfer-Encoding (RFC 9112 6.1, 6.3, 7)
+=====================================================================================================
+Supersedes the G02 sketch in section 3 (which wrongly made "chunked, gzip" INVALID; see R4).
+One commit, done TDD (10.8). Changes only ssfhttphdr (approved): .h, .c, _ut.c, .md, and the
+_net/README.md row.
+
+10.1 WHAT THE RFCs REQUIRE (to be checked against the RFC text at S2, as G01's 8.6 was)
+  [9112 6.1] Transfer-Encoding = #transfer-coding (a list). Codings are listed in the order
+    applied. "A sender MUST NOT apply the chunked transfer coding more than once to a message
+    body". For a response, a sender applying any other coding "MUST either apply chunked as the
+    final transfer coding or terminate the message by closing the connection".
+  [9110 10.1.4] transfer-coding = token *( OWS ";" OWS transfer-parameter ),
+    transfer-parameter = token BWS "=" BWS ( token / quoted-string ).
+  [9112 7] Transfer coding names are case-insensitive. chunked defines no parameters.
+  [9112 6.3 #3] Transfer-Encoding present and chunked the final coding: the body is chunked.
+    Present and chunked not final: in a response the body runs until the server closes.
+    Transfer-Encoding with Content-Length: TE overrides CL; "ought to be handled as an error"
+    (the caller's decision, M05: section 1.2 makes it BAD_FRAMING).
+  [9110 5.6.1.2] A recipient of a list ignores a reasonable number of empty elements.
+  Not this function's job (M05): whether TE may appear at all (1xx, 204, a response to an
+  HTTP/1.0 request), combining it with Content-Length, and refusing codings it cannot decode.
+
+10.2 API (_net/ssfhttphdr.h), shaped like G01's
+  typedef enum
+  {
+      SSF_HTTP_HDR_TE_NONE,            /* No Transfer-Encoding field */
+      SSF_HTTP_HDR_TE_CHUNKED,         /* chunked is the final coding, applied once */
+      SSF_HTTP_HDR_TE_OTHER,           /* Codings present, chunked not final: close-delimited */
+      SSF_HTTP_HDR_TE_INVALID          /* Not a valid Transfer-Encoding; framing unrecoverable */
+  } SSFHTTPHdrTE_t;
+
+  /* Classifies the Transfer-Encoding fields of a parsed head */
+  SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp);
+
+  No out parameter: CHUNKED already says the only thing the caller can act on (the client
+  decodes chunked only, and sends no TE request field, so any OTHER is undecodable for it).
+
+10.3 RULES
+  R1  No field named Transfer-Encoding: NONE.
+  R2  All Transfer-Encoding fields, in order, are one list (G01's _SSFHTTPHdrNextElement).
+      Empty elements are skipped (9110 5.6.1.2), so "chunked," and ", chunked" are chunked.
+  R3  Each non-empty element is a coding: a token (9110 5.6.2), optionally followed by OWS ";"
+      and parameters. An element that does not start with a token, or whose token is followed
+      by anything other than end of element or OWS ";", is INVALID ("chunked x", "\"chunked\"",
+      "chunked/1", "xchunked" is a token, see R5).
+  R4  chunked (case-insensitive) more than once: INVALID (9112 6.1 MUST NOT). chunked as the
+      last coding, once: CHUNKED. Otherwise OTHER: "gzip", "chunked, gzip" (chunked applied,
+      then gzip: legal for a response, close-delimited, 6.3 #3), "identity" (no longer a
+      registered coding; treated as any unknown coding).
+  R5  Only the exact token "chunked" counts: "xchunked", "chunked2", "chunk" are other codings.
+  R6  chunked with any parameter ("chunked;q=1", "chunked ; x=y"): INVALID (chunked defines
+      none, and a parameterized chunked is a published smuggling variant). Parameters on other
+      codings are not examined: the element is that coding, so the result is OTHER (or
+      INVALID by R4 if chunked appears twice elsewhere).
+  R7  Fields present but every element empty ("Transfer-Encoding:", "Transfer-Encoding: , ,"):
+      INVALID. The ABNF allows an empty list, but a TE field naming no coding has no framing
+      meaning, and parsers that ignore it disagree with ones that do not (a smuggling vector).
+  R8  Works for any number of fields up to SSF_HTTP_CONFIG_MAX_FIELDS; no allocation, no state.
+
+10.4 IMPLEMENTATION (_net/ssfhttphdr.c, about 60 lines)
+  Reuse: SSFHTTPHdrFindField() for the fields, _SSFHTTPHdrNextElement() (from G01) for the
+  list, _SSFHTTPHdrIsTChar() for the token, _SSFHTTPHdrEquals(..., "chunked", true) for the
+  name. No new parsing helpers beyond one private function:
+      /* Returns true with the coding token of element e[0..eLen) in [0, *tokenLenOut) and
+         whether parameters follow, false if the element is not token [OWS ";" ...] */
+      static bool _SSFHTTPHdrCoding(const uint8_t *e, size_t eLen, size_t *tokenLenOut,
+                                    bool *isParamOut);
+  Steps: count elements and chunked occurrences, remember whether the last non-empty coding is
+  a parameter-free chunked; any R3 / R6 violation returns INVALID at once; after the walk:
+  no field -> NONE; no non-empty element -> INVALID (R7); chunked count > 1 -> INVALID;
+  last is chunked -> CHUNKED; else OTHER.
+  DBC: SSF_REQUIRE buf, resp non-NULL, resp->fieldCount <= SSF_HTTP_CONFIG_MAX_FIELDS; the
+  helper REQUIREs its pointers (runs once per element).
+
+10.5 TEST VECTORS (_net/ssfhttphdr_ut.c, _SSFHTTPHdrUTTransferEncoding and ...Edges)
+  Public:
+  P1  RFC 9112 6.1 example "Transfer-Encoding: gzip, chunked" -> CHUNKED (to confirm the exact
+      example line in the RFC text at S2).
+  P2  RFC 9112 6.3 #3: chunked final -> CHUNKED; chunked not final ("chunked, gzip") -> OTHER.
+  P3  RFC 9112 6.1: chunked twice, in one list and across two fields -> INVALID.
+  No official vector suite exists. Hand cases from the grammar, including the Transfer-Encoding
+  obfuscations in published request-smuggling research (each commented with its rule):
+  H1  NONE: no field; "Transfer-Encodings", "Transfer-Encodin", "X-Transfer-Encoding".
+  H2  CHUNKED: "chunked", "Chunked", "CHUNKED", "chunked," , ", chunked", "gzip,chunked",
+      "gzip , chunked", "gzip;level=1, chunked" (parameter on the other coding), two fields
+      "gzip" / "chunked", empty field then "chunked".
+  H3  OTHER: "gzip", "identity", "xchunked", "chunked2", "chunk", "chunked, gzip",
+      "chunked, identity", two fields "chunked" / "gzip", "gzip;q=\"x\"".
+  H4  INVALID: "chunked, chunked", "Chunked, CHUNKED", two fields "chunked" / "chunked",
+      "chunked;q=1", "chunked ; x=y", "chunked;", "chunked x", "\"chunked\"", "chunked/1",
+      "chu nked", "[chunked]", "", ", ,", two empty fields, "gzip, chunked, chunked".
+  H5  Head-parser cases documented, not reached: " chunked" / "chunked\t" (trimmed, so
+      CHUNKED), "Transfer-Encoding : chunked", "\x0bchunked" and obs-fold (head MALFORMED).
+  H6  Exhaustive: every byte b in "chunked<b>" and "<b>chunked" (CHUNKED only for b in OWS
+      or ','; a tchar makes another coding, OTHER; ';' gives chunked with an empty parameter,
+      INVALID; CTLs are MALFORMED at the head parser), and every byte as a one-byte coding.
+  H7  The field maximum: SSF_HTTP_CONFIG_MAX_FIELDS fields of "gzip" then one "chunked" in
+      the last; and every field "chunked" (INVALID).
+  H8  DBC: SSF_ASSERT_TEST for NULL buf, NULL resp, fieldCount over the maximum.
+  H9  TE and CL together: both functions answer independently (CHUNKED and VALID); combining
+      them is M05's (a note in the test, so a future change to either does not couple them).
+
+10.6 COVERAGE AND CHECKS (as G01)
+  gcov: every new line and branch; untaken only on SSF_REQUIRE lines. Mutation check in scratch
+  copies: (a) chunked counted case-sensitively, (b) a second chunked accepted, (c) parameters on
+  chunked accepted, (d) prefix match ("xchunked" as chunked), (e) empty-only fields as NONE,
+  (f) "chunked, gzip" as CHUNKED (last coding not checked); each must fail a test. Builds:
+  ./build-linux.sh, ARM M4 / M0+, ASan/UBSan spot run, doccheck, size and stack delta.
+  Full ./ssf when you ask.
+
+10.7 DOCUMENTATION (_net/ssfhttphdr.md)
+  API row and Function Reference entry with the SSFHTTPHdrTE_t table and a verified example
+  (judge TE first, then CL, as RFC 9112 6.3 orders them); the Body framing design bullet gains
+  Transfer-Encoding; Known Trade-offs: parameterized chunked and empty TE fields are INVALID,
+  unknown codings are OTHER; the _net/README.md row names Transfer-Encoding.
+
+10.8 TDD SEQUENCE (one commit at the end)
+  S1  Header enum + prototype, stub returning NONE; tests H8 and P1; confirm P1 fails.
+  S2  Confirm the RFC 9112 6.1 example; implement R1..R8; tests P1..P3, H1..H5, H9. Green.
+  S3  H6, H7; gcov; close gaps.
+  S4  Mutation check.
+  S5  Docs, doccheck, verified example, builds, size / stack. Commit.
+
+10.9 DECISIONS MADE IN THIS PLAN (flag any you want changed before S1)
+  U11 "chunked" before another coding ("chunked, gzip") is OTHER, not INVALID: RFC 9112 6.1 and
+      6.3 #3 make it a legal close-delimited response. Only chunked twice is INVALID.
+  U12 Empty list elements are skipped (Transfer-Encoding is a real list, unlike Content-Length),
+      but a TE field with no coding at all is INVALID.
+  U13 chunked with any parameter is INVALID; parameters on other codings are not examined.
+  Found while implementing (2026-12-01): the shared list walk split on commas inside quoted
+  strings (Transfer-Encoding: x;y="a,b"). It now follows RFC 9110 5.6.1 / 5.6.4 (commas inside a
+  quoted-string, and quoted-pairs, do not split), which also corrects FieldHasToken for values
+  that hold quotes; Content-Length is unaffected (quotes are not digits).
+  U14 No out parameter naming the codings: the client decodes chunked only, so OTHER is all it
+      needs to refuse the response (UNSUPPORTED_CODING in section 4).
+
+
+=====================================================================================================
+11. HTTPC-G03 DETAILED PLAN: ssfhttphdr streaming chunked decoder (RFC 9112 7.1)
+=====================================================================================================
+Supersedes the G03 sketch in section 3. Done TDD (11.9) as two commits: G03a the decoder, G03b
+the fuzz harness that also covers G01 / G02 (whose fuzzing was deferred here). Changes only
+ssfhttphdr (approved) plus its option file and tools/fuzz.
+
+11.1 WHAT THE RFCs REQUIRE (to be checked against the RFC text at S2, as for G01 / G02)
+  [9112 7.1]   chunked-body = *chunk last-chunk trailer-section CRLF
+               chunk        = chunk-size [ chunk-ext ] CRLF chunk-data CRLF
+               chunk-size   = 1*HEXDIG
+               last-chunk   = 1*("0") [ chunk-ext ] CRLF
+               chunk-data   = 1*OCTET (chunk-size octets)
+               "Recipients MUST anticipate potentially large hexadecimal numerals and prevent
+               parsing errors due to integer conversion overflows or precision loss".
+  [9112 7.1.1] chunk-ext = *( BWS ";" BWS chunk-ext-name [ BWS "=" BWS chunk-ext-val ] ),
+               chunk-ext-name = token, chunk-ext-val = token / quoted-string. A recipient MUST
+               ignore unrecognized extensions; a limit on their length is expected.
+  [9112 7.1.2] trailer-section = *( field-line CRLF ); a recipient MAY discard trailer fields.
+  [9112 7.1.3] The decoding pseudo-code (used as the test oracle, 11.6).
+  [9112 2.2]   A recipient MAY accept a bare LF; ssfhttphdr does not (consistent with its head
+               parser: inconsistent terminators are a smuggling vector).
+  [9110 5.6.4] quoted-string, qdtext, quoted-pair (for chunk-ext-val).
+  [9110 5.6.3] BWS = OWS: SP / HTAB.
+
+11.2 API (_net/ssfhttphdr.h)
+  typedef enum
+  {
+      SSF_HTTP_HDR_CHUNK_MORE,         /* Progress made; call again with the rest, or more input */
+      SSF_HTTP_HDR_CHUNK_DONE,         /* Last chunk, trailers and final CRLF consumed */
+      SSF_HTTP_HDR_CHUNK_MALFORMED     /* Not a valid chunked body; the stream is unusable */
+  } SSFHTTPHdrChunk_t;
+
+  /* Chunked decoder state; caller owned, set up by SSFHTTPHdrChunkedInit() */
+  typedef struct
+  {
+      uint8_t state;                   /* Private: decoder state */
+      uint8_t digitCount;              /* Private: significant chunk-size digits held */
+      char digits[16];                 /* Private: chunk-size digits, leading zeros dropped */
+      uint16_t lineLen;                /* Private: chunk-size + chunk-ext bytes so far */
+      uint16_t trailerLen;             /* Private: trailer-section bytes so far */
+      uint64_t remain;                 /* Private: chunk-data bytes left in this chunk */
+      uint32_t magic;                  /* Private: initialization marker */
+  } SSFHTTPHdrChunked_t;
+
+  /* Prepares dec to decode one chunked body */
+  void SSFHTTPHdrChunkedInit(SSFHTTPHdrChunked_t *dec);
+
+  /* Consumes chunked framing from in; returns at most one chunk-data span, pointing into in */
+  SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_t *in,
+                                           size_t inLen, size_t *usedOut,
+                                           const uint8_t **dataOut, size_t *dataLenOut);
+
+  Contract:
+  - *usedOut bytes of in were consumed (0..inLen). When *dataLenOut > 0, *dataOut points to
+    chunk-data inside the consumed bytes, and it is always their tail: a call returns as soon
+    as a data span ends, so the caller can hand that span on before calling again. *dataOut is
+    NULL when *dataLenOut is 0.
+  - MORE with *usedOut < inLen: call again with in + *usedOut. MORE with *usedOut == inLen:
+    supply more input.
+  - DONE: the body is complete; bytes after *usedOut are not part of it (the next response, or
+    an error the caller judges). Further calls return DONE with nothing consumed.
+  - MALFORMED: further calls return MALFORMED with nothing consumed.
+  - The caller keeps no input between calls: the decoder carries every partial token in dec.
+  - Struct fields are public (SSF style, as SSFTLSCSession_t) but private by contract.
+  Naming / shape follows the module: enum results without MIN/MAX, pointer outputs as
+  SSFHTTPHdrFindField's valueOut, *Out suffixes, Init tracked with a magic as other SSF
+  contexts. No DeInit: the decoder holds no resources.
+
+11.3 CONFIGURATION (_opt/ssfhttp_opt.h)
+  SSF_HTTP_CONFIG_MAX_CHUNK_LINE   (256u)  1..65535. Bytes from the start of chunk-size to its
+                                           CR (digits, leading zeros included, and extensions).
+  SSF_HTTP_CONFIG_MAX_TRAILER_SIZE (1024u) 0..65535. Bytes of trailer field lines, their CRLFs
+                                           included, before the final CRLF; 0 refuses any trailer.
+  Over either limit: MALFORMED. Both bound work per byte and nothing else (no buffering).
+
+11.4 RULES
+  R1  chunk-size: 1*HEXDIG, either case. Leading zeros are skipped; more than 16 significant
+      digits (above UINT64_MAX) is MALFORMED. A size line that does not start with a hex digit
+      ("", " 1", "+1", "0x1", ";x") is MALFORMED.
+  R2  After the digits: CR, or chunk-ext. Whitespace is allowed only as BWS before ";" and
+      around "=" (7.1.1), so "1a \r\n" and "1a\t\r\n" are MALFORMED; "1a ;x\r\n" is valid.
+  R3  chunk-ext is validated to the 7.1.1 grammar and then ignored: names are tokens; a value
+      is a token or a quoted-string (qdtext, quoted-pair; no CR, LF or other CTL inside);
+      "1;", "1;=x", "1;a=", "1;a b", "1;a=\"x" (unterminated) are MALFORMED.
+  R4  Every line ends with CR LF; a bare CR or a bare LF anywhere is MALFORMED.
+  R5  A non-zero chunk-size is followed by exactly that many data octets (any byte values) and
+      then CR LF; anything else after the data is MALFORMED.
+  R6  chunk-size 0 is the last chunk. Then the trailer section: field lines checked like head
+      fields (token name, ":" with no whitespace before it, value of VCHAR / obs-text / SP /
+      HTAB, no obs-fold), then the final CR LF: DONE. Trailers are discarded.
+  R7  SSF_HTTP_CONFIG_MAX_CHUNK_LINE and SSF_HTTP_CONFIG_MAX_TRAILER_SIZE bound R1..R3 and R6.
+  R8  The result for any input is the same whatever the byte splits between calls.
+
+11.5 IMPLEMENTATION (_net/ssfhttphdr.c, about 250 lines)
+  Reuse (claude.ssf):
+  - chunk-size: no SSF function parses a hex numeral into an integer (ssfhex converts hex text
+    to bytes; ssfdec is decimal), and digits may arrive split over calls. So the significant
+    digits are kept in dec->digits (classified with ssfhex's SSFIsHex()), then at the size
+    line's end converted with SSFHexBytesToBin() (one leading '0' added when the count is odd,
+    rev false, so big-endian bytes) and the up to 8 bytes folded into dec->remain. No hex
+    arithmetic of its own. See U15.
+  - Tokens, values and trailer lines: the module's _SSFHTTPHdrIsTChar() and
+    _SSFHTTPHdrIsValueChar(), the same character rules the head parser uses. The head parser
+    itself is not refactored: its field-line states also record offsets, and trailers only
+    need accept / reject (U17).
+  States (uint8_t, private enum): SIZE_FIRST, SIZE, EXT_BWS (before ';'), EXT_NAME_FIRST,
+  EXT_NAME, EXT_NAME_BWS (after name, before '=' / ';' / CR), EXT_VAL_BWS, EXT_VAL_TOKEN,
+  EXT_VAL_QUOTED, EXT_VAL_QPAIR, EXT_VAL_END (after closing quote), SIZE_LF, DATA, DATA_CR,
+  DATA_LF, TRAILER_START, TRAILER_NAME, TRAILER_VALUE, TRAILER_LF, END_LF, DONE, MALFORMED.
+  One byte step per state, except DATA, which takes min(remain, bytes left) at once and
+  returns the span. Every state's question / Yes / No comments as in the style guide.
+  DBC: dec non-NULL and initialized (magic); in non-NULL or inLen 0; outputs non-NULL. No
+  per-byte helper carries DBC beyond the existing exempt char-class helpers.
+
+11.6 TEST VECTORS (_net/ssfhttphdr_ut.c, new functions _SSFHTTPHdrUTChunked*)
+  Oracle: a reference decoder written in the test straight from the RFC 9112 7.1.3 pseudo-code
+  over a whole buffer (separate code, not the streaming state machine), used to produce the
+  expected data and verdict for vectors that are not spelled out by hand.
+  Public:
+  P1  RFC 9112 7.1 grammar edge cases: "0\r\n\r\n" (empty body), "000\r\n\r\n" (1*("0")).
+  P2  MDN's Transfer-Encoding example body: "7\r\nMozilla\r\n11\r\nDeveloper Network\r\n0\r\n\r\n"
+      -> "MozillaDeveloper Network" (0x11 = 17 octets).
+  P3  Wikipedia's chunked encoding example: "4\r\nWiki\r\n7\r\npedia i\r\nB\r\nn \r\nchunks."
+      "\r\n0\r\n\r\n" -> "Wikipedia in \r\nchunks." (exact text to be copied from the source at S2
+      and cited in the test; dropped if it cannot be confirmed).
+  No official conformance suite exists. Hand cases from the grammar, including the forms used
+  in published chunk-size, chunk-extension and line-terminator smuggling research:
+  H1  Valid: upper / lower hex ("a", "A", "fF"); leading zeros ("0001"); 16 significant digits
+      ("FFFFFFFFFFFFFFFF", data then not fed in full); extensions ("1;a\r\n", "1 ; a = b\r\n",
+      "1;a=\"x;y\\\"z\"\r\n", several extensions, ext on the last chunk); trailers
+      ("0\r\nA: b\r\nC:\r\n\r\n"); binary data including CR, LF and NUL inside chunks.
+  H2  MALFORMED: 17 significant digits; "", " 1", "+1", "-1", "0x1", "1 \r\n", "1\t\r\n",
+      "1;\r\n", "1;=x", "1;a=", "1;a b", unterminated quote, CTL in a quoted value; bare LF
+      after the size, after the data, in an extension, in a trailer, at the end; bare CR; data
+      longer or shorter than chunk-size before CRLF; trailer with obs-fold, space before colon,
+      empty name, CTL in value; missing final CRLF then more bytes.
+  H3  Limits: size line of exactly SSF_HTTP_CONFIG_MAX_CHUNK_LINE bytes (valid) and one more
+      (MALFORMED), with leading zeros and with extensions; trailer section of exactly
+      SSF_HTTP_CONFIG_MAX_TRAILER_SIZE bytes and one more.
+  H4  Split invariance: every vector (valid and malformed) fed at every two-way split, and one
+      byte per call: same verdict, same concatenated data, data spans always inside the input
+      and at the tail of the consumed bytes, *usedOut never above inLen.
+  H5  Exhaustive bytes: every byte value at each grammar position of a small template (size
+      digit, after the size, extension name, extension value, quoted value, after data,
+      trailer name, trailer value), checked against independently written character sets.
+  H6  DONE and MALFORMED are sticky; bytes after DONE are not consumed (a following response
+      head stays in the buffer).
+  H7  DBC: SSF_ASSERT_TEST for NULL dec, uninitialized dec, NULL in with inLen > 0, NULL
+      outputs; inLen 0 is legal and consumes nothing.
+
+11.7 FUZZ (G03b: tools/fuzz/fuzz_httphdr.c, seeds in tools/fuzz/seed_httphdr/)
+  Input bytes are a response: the head goes to SSFHTTPHdrParseResponse() (each buffer an
+  exact-length heap block). When COMPLETE: SSFHTTPHdrContentLength() and
+  SSFHTTPHdrTransferEncoding() are called and checked against oracles re-derived in the
+  harness (VALID implies every Content-Length element is 1*DIGIT with one value; CHUNKED
+  implies the last coding token is "chunked" and appears once). The bytes after the head go to
+  the chunked decoder at split points taken from the input itself, compared with a one-shot
+  decode and with the 7.1.3 reference decoder (same verdict, same data). Oracle strength shown
+  first with deliberate breaks, as for fuzz_uri. Wired into run.sh and the fuzz README.
+
+11.8 COVERAGE, CHECKS, DOCS
+  gcov: every new line and branch; untaken only on SSF_REQUIRE lines. Mutation check in scratch
+  copies: (a) accept a bare LF, (b) accept BWS before CR, (c) skip the 16-digit check,
+  (d) drop the line limit, (e) accept obs-fold in trailers, (f) skip the CRLF after data,
+  (g) treat "0" with an extension as data, (h) consume bytes after DONE; each must fail a test.
+  Builds: ./build-linux.sh, ARM M4 / M0+, ASan/UBSan, doccheck, size and stack delta.
+  Docs (ssfhttphdr.md): Configuration rows for the two options, API rows, Function Reference
+  for Init and Decode with the contract above and a verified example (a loop over a buffer
+  that hands each span on), Body framing note, Known Trade-offs (strict terminators, no BWS
+  before CR, trailers discarded, extensions ignored after validation). _net/README.md row.
+
+11.9 TDD SEQUENCE
+  S1  Header types, prototypes, options; stub Init / Decode (Decode returns MALFORMED); tests
+      H7 and P1; confirm P1 fails.
+  S2  Confirm RFC 9112 7.1 / 7.1.1 / 7.1.2 / 7.1.3 text and the P2 / P3 sources; implement
+      size line, data and last chunk without extensions or trailers; P1..P3, H1 (no ext /
+      trailers), H4 for those. Green.
+  S3  Extensions (R2, R3); their H1 / H2 / H3 cases; H4 again. Green.
+  S4  Trailers (R6) and limits (R7); remaining H1..H3, H5, H6. Green; gcov; close gaps.
+  S5  Mutation check; docs; builds; size / stack. Commit G03a.
+  S6  fuzz_httphdr.c, seeds, oracle-break check, a campaign; run.sh / README. Commit G03b.
+
+11.10 DECISIONS MADE IN THIS PLAN (flag any you want changed before S1)
+  U15 chunk-size: digits kept in the decoder and converted with ssfhex SSFHexBytesToBin(),
+      then folded into a uint64_t; no hex arithmetic of its own, since SSF has no hex-numeral
+      parser and digits may arrive split over calls.
+  U16 Strict framing: no bare LF or bare CR; no whitespace after chunk-size unless an extension
+      follows; the full chunk-ext grammar is validated, then extensions are ignored.
+  U17 Trailer lines are validated with the head parser's character rules (not by refactoring
+      the head parser) and discarded; no API returns them.
+  U18 Two new limits, SSF_HTTP_CONFIG_MAX_CHUNK_LINE (256, the size line including leading
+      zeros and extensions) and SSF_HTTP_CONFIG_MAX_TRAILER_SIZE (1024); exceeding either is
+      MALFORMED.
+  U19 One data span per call, always the tail of the consumed bytes; DONE leaves following
+      bytes unconsumed; DONE and MALFORMED are sticky.
+  U20 The fuzz harness for G01 / G02 / G03 together is G03b, a second commit.
+
+
+=====================================================================================================
+12. HTTPC-G04 DETAILED PLAN: ssfhttphdr chunked encoder (RFC 9112 7.1, request side)
+=====================================================================================================
+Supersedes the G04 sketch in section 3. One commit, done TDD (12.8). Changes only ssfhttphdr
+(approved): .h, .c, _ut.c, .md, the _net/README.md row, and tools/fuzz/fuzz_httphdr.c.
+
+12.1 WHAT IT IS FOR
+  ssfhttpc's chunked uploads (M09, D11: bodyOutFn with unknown length). The client writes, per
+  piece of body: a chunk-size line, the data, the CRLF that ends the data; and at the end the
+  last chunk and the empty trailer section. No extensions and no trailers are sent.
+  RFC 9112 7.1: chunk = chunk-size [ chunk-ext ] CRLF chunk-data CRLF; last-chunk =
+  1*("0") [ chunk-ext ] CRLF; chunked-body ends with trailer-section CRLF. chunk-size =
+  1*HEXDIG, so leading zeros are valid (decided 2026-12-01: leading zeros are ok).
+
+12.2 API (_net/ssfhttphdr.h), mirroring the request head trio ReqBegin / ReqAddField / ReqEnd
+  /* Longest chunk-size line ChunkBegin writes: 16 hex digits and CRLF */
+  #define SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN (SSF_HTTP_HDR_CHUNK_SIZE_MAX_DIGITS + 2u)
+
+  /* Appends the chunk-size line "HEX CRLF" for chunkLen > 0 data octets */
+  bool SSFHTTPHdrChunkBegin(uint8_t *buf, size_t bufSize, size_t *lenInOut, uint64_t chunkLen);
+
+  /* Appends the CRLF that ends a chunk's data */
+  bool SSFHTTPHdrChunkEnd(uint8_t *buf, size_t bufSize, size_t *lenInOut);
+
+  /* Appends the last chunk and the empty trailer section: "0" CRLF CRLF */
+  bool SSFHTTPHdrChunkLast(uint8_t *buf, size_t bufSize, size_t *lenInOut);
+
+  Conventions, as SSFHTTPHdrReqAddField: append at buf[*lenInOut]; true with *lenInOut advanced;
+  false, with *lenInOut and buf unchanged, if the text does not fit (measured before writing).
+  SSF_REQUIRE: buf and lenInOut non-NULL, *lenInOut <= bufSize, and chunkLen > 0 for
+  ChunkBegin (size 0 is the last chunk, which only ChunkLast writes, so a body cannot be ended
+  by accident). chunkLen is uint64_t, matching the decoder's limit, on every target.
+  SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN lets a caller reserve room for the line ahead of data it
+  fills in place, then write the line once the length is known; it derives from the decoder's
+  SSF_HTTP_HDR_CHUNK_SIZE_MAX_DIGITS, so no new limit is introduced.
+
+12.3 RULES
+  R1  chunk-size is the big-endian bytes of chunkLen with leading zero bytes dropped (at least
+      one kept), written by ssfhex SSFHexBinToBytes() in upper case: 1 -> "01", 0xA -> "0A",
+      0x100 -> "0100", UINT64_MAX -> "FFFFFFFFFFFFFFFF". A leading zero nibble may remain
+      (1*HEXDIG allows it, and every recipient that follows RFC 9112 accepts it).
+  R2  No chunk extensions and no trailer fields are ever written.
+  R3  ChunkEnd writes exactly CRLF; ChunkLast writes exactly "0" CRLF CRLF.
+  R4  Every output decodes with SSFHTTPHdrChunkedDecode() to exactly the data written between
+      the lines (checked by the tests and the fuzz harness).
+
+12.4 IMPLEMENTATION (_net/ssfhttphdr.c, about 60 lines)
+  Reuse: ssfhex SSFHexBinToBytes() for the digits (it validates nothing here, only formats);
+  the module's _SSFHTTPHdrPut() for CRLF and the fixed texts. chunkLen is split into its 8
+  big-endian bytes by shifts (endian-free; SSF has no shared big-endian store helper, as the
+  decoder's fold), leading zero bytes skipped. SSFHexBinToBytes() writes a NUL after the
+  digits and wants room for it; that byte is where the line's CR goes next, so the fit check
+  is digits + CRLF and no extra byte is needed (an SSF_ENSURE checks its return and length).
+  DBC as 12.2; the helper that splits chunkLen REQUIREs its pointers.
+
+12.5 TEST VECTORS (_net/ssfhttphdr_ut.c, _SSFHTTPHdrUTChunkEncode)
+  Public: no RFC example shows an encoded body with these exact bytes; the MDN and Wikipedia
+  bodies are used as round trips instead (their data encoded chunk by chunk, then decoded to
+  the same text), with the exact expected bytes written out ("07\r\nWelcome\r\n1C\r\n...").
+  H1  Exact bytes for chunkLen 1, 9, 0xA, 0xF, 0x10, 0xFF, 0x100, 0xFFF, 0x1000, 0xFFFF,
+      0x10000, every 2^k and 2^k - 1 for k = 1..63, UINT64_MAX, checked against an expected
+      string formatted in the test with snprintf("%0*llX") at the byte-padded width.
+  H2  ChunkEnd and ChunkLast exact bytes.
+  H3  Fit: each function with exactly enough room, and one byte short (false, *lenInOut and
+      the buffer unchanged, checked with a canary fill), at *lenInOut 0 and mid-buffer.
+  H4  Round trip: content of 0..300 bytes cut into chunks by several patterns (1-byte, fixed
+      sizes, uneven), encoded with Begin / data / End per chunk and Last, decoded by the
+      streaming decoder and by the test's reference decoder: DONE, same content, all bytes
+      consumed; also with a following "HTTP/1.1" left unconsumed.
+  H5  DBC: SSF_ASSERT_TEST for NULL buf, NULL lenInOut, *lenInOut > bufSize, chunkLen 0.
+
+12.6 FUZZ (tools/fuzz/fuzz_httphdr.c, extended)
+  A new property on the raw input: the input bytes are cut into chunks by the seed, encoded
+  with ChunkBegin / End / Last into an exact-size heap buffer (sized from
+  SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN), then decoded one-shot and in seeded pieces: DONE, all bytes
+  consumed, data equal to the input. Deliberate breaks of the encoder (a byte dropped from the
+  size, the CRLF after the digits omitted) must abort, as for the decoder.
+
+12.7 COVERAGE, CHECKS, DOCS
+  gcov: every new line and branch; untaken only on SSF_REQUIRE / SSF_ENSURE lines. Mutation
+  check: (a) keep all leading zero bytes (wrong exact bytes), (b) drop one byte too many
+  (wrong value), (c) no CRLF after the digits, (d) ChunkLast without the final CRLF, (e) write
+  part of the text before failing on room; each must fail a test. Builds: ./build-linux.sh, ARM
+  M4 / M0+, ASan/UBSan, doccheck, size / stack. Docs (ssfhttphdr.md): API rows, a Function
+  Reference entry per function and one verified example that encodes a body in a buffer and
+  decodes it back; the intro and Body framing note mention encoding; _net/README.md row.
+
+12.8 TDD SEQUENCE (one commit)
+  S1  Header macro and prototypes; stubs returning false; tests H5 and one H1 vector; red.
+  S2  Implement; H1..H4. Green; gcov.
+  S3  Fuzz property; deliberate break; short campaign.
+  S4  Mutation check, docs, builds, size / stack. Commit.
+
+12.9 DECISIONS MADE IN THIS PLAN (flag any you want changed before S1)
+  U21 Three functions mirroring ReqBegin / ReqAddField / ReqEnd: ChunkBegin (chunkLen > 0
+      required), ChunkEnd, ChunkLast. The section 3 sketch had one function with 0 meaning
+      "last"; separate functions keep a zero length from ending a body by accident.
+  U22 Digits are whole bytes from SSFHexBinToBytes(), upper case: "07", "0A", "1C" (leading
+      zero nibble kept, as decided). No extensions, no trailers.
+  U23 chunkLen is uint64_t (the decoder's range); SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN is derived
+      from SSF_HTTP_HDR_CHUNK_SIZE_MAX_DIGITS.
+  U24 The encoder's fuzz property joins fuzz_httphdr in the same commit.
+
+
+=====================================================================================================
+13. HTTPC-G05 DETAILED PLAN: ssftlsc close_notify accessor (RFC 8446 6.1, RFC 9112 9.8)
+=====================================================================================================
+Supersedes the G05 sketch in section 3. One commit, done TDD (13.7). Changes only ssftlsc
+(approved): ssftlsc.h, ssftlsc.c, ssftlsc_ut.c, and the ssftlsc part of _net/README.md.
+
+13.1 WHY
+  [9112 9.8] Over TLS, a close without close_notify is an "incomplete close": a response is
+  complete only if all Content-Length octets or the zero-length last chunk arrived, so a
+  close-delimited body ended by an incomplete close is truncated (ssfhttpc M10: TRUNCATED).
+  [8446 6.1] close_notify announces that the sender will send no more data; a closure without
+  it can be a truncation attack. Today recv() returns SSF_NET_IO_CLOSED for both.
+
+13.2 FINDINGS IN THE CODE (commit 9c2ef6c)
+  - peerCloseNotify is set in _SSFTLSCRecvRecordOnce() (ssftlsc.c:516-521) when an alert record
+    carries close_notify; every received alert passes there, during and after the handshake.
+    peerClosed is also set there, and by an inner CLOSED (ssftlsc.c:171, 200, 1637, 4083).
+  - recv() of an alert record (ssftlsc.c:3999-4003) returns _SSFTLSCFail(), which answers a
+    close_notify with close_notify, wipes the keys, closes the inner transport and returns
+    CLOSED when peerClosed, else ERROR; it leaves peerCloseNotify set.
+  - _SSFTLSCReset() wipes all but the configuration and runs in open() and close(), so the flag
+    describes the current connection: it must be read after recv() reports CLOSED and before
+    close(). A fatal alert from the server gives ERROR (peerAlerted), an inner close gives CLOSED
+    with peerCloseNotify false.
+  No behavior changes: G05 only exposes the flag.
+
+13.3 API (_net/ssftlsc.h), next to SSFTLSCGetHandshakeState()
+  /* Returns true if the server's close_notify ended this connection; reset by open() / close() */
+  bool SSFTLSCIsPeerCloseNotify(const SSFTLSCSession_t *session);
+  SSF_REQUIRE: session non-NULL and initialized (magic). Cannot fail: returns the flag.
+  Contract for callers (documented): after a recv() of SSF_NET_IO_CLOSED, true means an orderly
+  TLS closure, false an incomplete close (the transport closed without close_notify). Read it
+  before close(), which resets it with the rest of the connection state.
+
+13.4 IMPLEMENTATION
+  Five lines in ssftlsc.c returning session->peerCloseNotify after the DBC. Nothing else.
+
+13.5 TESTS (_net/ssftlsc_ut.c)
+  Public vectors: the RFC 8448 replays already end with the server's close_notify record
+  (RFC 8448 section 3 "{server} send alert record", and sections 5, 6 and 7 through _UTR8Close()).
+  After their recv() returns CLOSED, SSFTLSCIsPeerCloseNotify() must be true; it is false
+  before that record and after close().
+  Fake-transport cases (the connected fake session with _UTSrvRecord() encrypting server
+  records):
+  T1  Application data "abc" then close_notify: recv() gives "abc" with the flag false, then
+      CLOSED with the flag true.
+  T2  Incomplete close: the inner transport reports CLOSED with no alert: recv() CLOSED, flag
+      false. Needs a test-only switch in the fake inner recv() (_utFakeRecvClosed) so it returns
+      SSF_NET_IO_CLOSED once its queued bytes are read; no change to ssftlsc.c.
+  T3  Fatal alert (level 2, handshake_failure) and user_canceled (level 1, 90): recv() ERROR,
+      flag false (only close_notify counts).
+  T4  Reset: after T1, close() makes the flag false; a new open() on the session starts false;
+      a freshly initialized session is false.
+  T5  DBC: SSF_ASSERT_TEST for NULL and for an uninitialized session.
+  Mutation check: (a) return peerClosed instead (T2 must fail), (b) return true after any
+  alert (T3 must fail), (c) flag kept across close() is not a mutation of this code (Reset owns
+  it) and is covered by T4 asserting false after close().
+
+13.6 DOCS AND CHECKS
+  _net/README.md, ssftlsc section: the accessor in the design bullets and API list, the
+  read-before-close rule, and a sentence in the ssfnet transport table note that for TLS a
+  CLOSED result can be split into orderly (close_notify) and incomplete with it. Builds:
+  ./build-linux.sh, ARM M4 / M0+ compile of ssftlsc.c and ssftlsc_ut.c, ASan/UBSan run of the
+  ssftlsc tests (an ssftlsc-only driver), gcov on the new function, doccheck if the README has
+  C blocks for it. Live interop (OpenSSL s_server ending with and without close_notify) is left
+  to HTTPC-V01, where ssfhttpc's TRUNCATED result exercises it end to end.
+
+13.7 TDD SEQUENCE (one commit)
+  S1  Prototype and a stub returning false; tests T5 and the RFC 8448 section 3 assertion; red.
+  S2  Implement; the fake-recv CLOSED switch; T1..T4 and the other RFC 8448 replays. Green.
+  S3  Mutation check, docs, builds, gcov. Commit.
+
+13.8 DECISIONS MADE IN THIS PLAN (flag any you want changed before S1)
+  U25 The flag describes the current connection and is reset by open() and close() (as all
+      connection state is today); callers read it after recv() CLOSED and before close().
+      Alternative: keep it across close() until the next open() (needs Reset to spare it).
+  U26 Name and shape: bool SSFTLSCIsPeerCloseNotify(const SSFTLSCSession_t *), beside
+      SSFTLSCGetHandshakeState(). Only close_notify counts; user_canceled and fatal alerts do not.
+  U27 The fake inner transport gains a test-only "report CLOSED when drained" switch in
+      ssftlsc_ut.c to model an incomplete close; ssftlsc.c changes only by the accessor.
+
+
+=====================================================================================================
+14. HTTPC-M01 DETAILED PLAN: ssfhttpc skeleton, slots, Open / Close / DeInit, wiring
+=====================================================================================================
+Supersedes the M01 entry in section 4.7 where they differ. One commit, done TDD (14.10). New
+module files plus integration wiring; no existing module's code changes.
+
+14.1 SCOPE
+  In : the public header with the stable API types of section 4.1 (as refined by D01..D13 and
+       14.3), _opt/ssfhttpc_opt.h, the static slot table, SSFHTTPCInit / DeInit / Open / Close /
+       GetState / IsBusy, the per-connection heap block, ssfsm registration of one state machine
+       per slot, the CLOSE event, build and test wiring, a first ssfhttpc.md.
+  Out: everything that touches the network or a request (M02 onward): SSFHTTPCRequest() and
+       SSFHTTPCCancel() exist as declared API only from the task that implements them; TLS
+       session configuration (SSFTLSCInit, client cert, ALPN, trace) is M02; graceful shutdown
+       on Close is M10 (in M01 no transport is ever open, so Close frees at once).
+
+14.2 FINDINGS THAT SHAPE THE DESIGN
+  - ssfmqttc registers its state machine in Init and requires SSFSMInit() first
+    (ssfmqttc.c SSFMQTTCInit); ssfhttpc does the same for its id block.
+  - SSFSMInitHandler() / SSFSMDeInitHandler() assert when called from inside a handler
+    (_ssfsmActive check, ssfsm.c), and Close() / Request() may be called from callbacks, which
+    run inside handlers. So handlers cannot be registered per Open / Close: all
+    SSF_HTTPC_CONFIG_MAX_CONNS are registered once by Init (D03) and stay registered.
+  - An event posted from outside a handler is handled at once with thread support 0 and on the
+    next SSFSMTask() with thread support 1. So a slot's in-use status must not depend on an
+    event being handled: Open marks the slot in use synchronously (data), and only the
+    connection life is modeled by the state machine.
+  - No SSF module tests allocation failure today; ssfmpool asserts on it. ssftlsc has the
+    precedent of unit-test-only seams compiled under its SSF_CONFIG_*_UNIT_TEST switch
+    (_SSFTLSCScrubTestHook, injected ClientHello).
+  - SSF_MALLOC / SSF_FREE are fixed macros in ssfport.h (not overridable), and stay so.
+
+14.3 DESIGN
+  Slots: static SSFHTTPCConn_t _ssfhttpc[SSF_HTTPC_CONFIG_MAX_CONNS]. A slot is free, open, or
+  closing. Open picks a free slot and marks it open (magic set) before returning; Close marks
+  it closing at once (the pointer is dead from that moment, D04) and posts
+  SSF_SM_EVENT_HTTPC_CLOSE to its state machine; the slot becomes free when the CLOSE handling
+  ends (in M01 at once; from M10 after the graceful shutdown). Open never takes a closing slot.
+  State machines: slot i is SSF_SM_HTTPC + i; every slot's machine starts in IDLE at Init and
+  returns to IDLE after a CLOSE; handlers find their slot with SSFSMGetActive() - SSF_SM_HTTPC
+  (G07). A free slot's machine idles harmlessly.
+  Heap: one block per connection, allocated by Open, freed when the slot becomes free (or by
+  DeInit): [SSFTLSCSession_t, only for a TLS connection][tx buffer][rx buffer][host + NUL].
+  The session comes first so the block's malloc alignment serves it; the rest are bytes.
+  Validation: Open checks its options by DBC (programming errors) and returns false for
+  run-time conditions: no free slot, allocation failure, a host the HTTP head builder refuses,
+  or a tx buffer too small for the shortest request head. The host and buffer check builds a
+  probe head "GET / HTTP/1.1" + Host into the new tx buffer with SSFHTTPHdrReqBegin(), reusing
+  its host rules (DNS name or IPv4, IPv6 refused) instead of writing a second validator.
+  Ports: portOpt 0 becomes 80 or 443 by tlsOpt (RFC 9110 4.2.1 / 4.2.2) and is stored.
+  Allocation seam: a private _SSFHTTPCAlloc() / _SSFHTTPCFree() pair wraps SSF_MALLOC / SSF_FREE;
+  under SSF_CONFIG_HTTPC_UNIT_TEST only, a test hook (declared in ssfhttpc.h inside the unit-test
+  block, like ssftlsc's hooks) makes the next allocation fail and counts allocations and frees
+  so tests can prove nothing leaks.
+  Compile-time checks (ssfhttpc.c): the id block size equals SSF_HTTPC_CONFIG_MAX_CONNS, and
+  SSF_SM_MAX fits SSFSMId_t (negative-array typedefs, as ssftlsc uses).
+
+14.4 API ADDED IN M01 (_net/ssfhttpc.h; types as section 4.1, refined)
+  typedef enum { SSF_HTTPC_STATE_MIN = -1, SSF_HTTPC_STATE_IDLE, SSF_HTTPC_STATE_CONNECTING,
+                 SSF_HTTPC_STATE_READY, SSF_HTTPC_STATE_SENDING, SSF_HTTPC_STATE_RECV_HEAD,
+                 SSF_HTTPC_STATE_RECV_BODY, SSF_HTTPC_STATE_CLOSING, SSF_HTTPC_STATE_MAX }
+      SSFHTTPCState_t;            /* No FREE: a freed connection has no valid pointer (D04) */
+  SSFHTTPCResult_t, SSFHTTPCEvent_t, SSFHTTPCReason_t, the callback typedefs,
+  SSFHTTPCTLSOpts_t, SSFHTTPCConnOpts_t and SSFHTTPCReq_t: declared now as in section 4.1, so
+  the header is stable; fields grow only inside SSFHTTPCConn_t.
+  struct SSFHTTPCConn: public (SSF style), private by contract: magic, slot state
+  (free / open / closing), state, opts (copied scalars; host points into the heap block),
+  tcp, tlsOpt, tls (session in the heap block or NULL), txBuf / txBufSize, rxBuf / rxBufSize,
+  port, eventFn / eventCtx, block (the heap block).
+  void SSFHTTPCInit(void);                    /* After SSFSMInit(); registers the slots */
+  void SSFHTTPCDeInit(void);                  /* Frees every connection; unregisters */
+  bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut);
+  void SSFHTTPCClose(SSFHTTPCConn_t *conn);   /* The pointer is dead on return */
+  SSFHTTPCState_t SSFHTTPCGetState(const SSFHTTPCConn_t *conn);
+  bool SSFHTTPCIsBusy(const SSFHTTPCConn_t *conn);   /* false in M01: no requests yet */
+  bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt);  /* M01: nothing to pump, returns false */
+  DBC on every entry: Init tracked by a module magic (Init twice, use before Init, DeInit
+  without Init assert); a connection pointer must lie inside the table, on a slot boundary,
+  with the slot open (magic); opts fields as section 4.1 (host non-NULL and shorter than
+  SSF_HTTPC_CONFIG_MAX_HOST_SIZE, tcp and its six functions non-NULL, buffer sizes at least the
+  minimums, connectTimeout / responseTimeout / idleTimeout > 0, a ctx only with its function).
+
+14.5 CONFIGURATION (_opt/ssfhttpc_opt.h; included before ssfsm_opt.h in ssfoptions.h)
+  SSF_HTTPC_CONFIG_MAX_CONNS        (4u)    1..64 (the id block must leave room in SSFSMId_t)
+  SSF_HTTPC_CONFIG_MAX_HOST_SIZE    (256u)  2..256, NUL included
+  SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE  (128u)  shortest tx buffer accepted
+  SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE  (256u)  shortest rx buffer accepted
+  Later options (MAX_INTERIM, OPEN_POLL_TICKS, SHUTDOWN_TICKS) arrive with the tasks that use
+  them.
+
+14.6 WIRING (integration, no module code)
+  _opt/ssfsm_opt.h: SSF_SM_HTTPC and SSF_SM_HTTPC_LAST = SSF_SM_HTTPC +
+    SSF_HTTPC_CONFIG_MAX_CONNS - 1 in SSFSMList_t; SSF_SM_EVENT_HTTPC_CLOSE in SSFSMEventList_t.
+    Later tasks add their events there.
+  ssfoptions.h: #include "ssfhttpc_opt.h" before "ssfsm_opt.h".
+  ssfport.h: SSF_CONFIG_HTTPC_UNIT_TEST and its place in the unit-test OR list.
+  main.c: include and { "ssfhttpc", "HTTP/1.1 Client", SSFHTTPCUnitTest }.
+  build.ninja, build-linux.ninja, build-asan.ninja, tools/cross-test/build-cross.ninja.in,
+  ssf.vcxproj, ssf.vcxproj.filters: ssfhttpc.c / ssfhttpc_ut.c / headers.
+  _net/README.md: an ssfhttpc row marked "in development; M01 skeleton".
+
+14.7 TESTS (_net/ssfhttpc_ut.c; a mock transport table with no I/O)
+  T1  DBC: every SSF_REQUIRE above (Init twice, DeInit / Open / Close without Init, NULL
+      opts / connOut, each opts field, a pointer outside the table, a pointer inside a slot
+      but off its start, a freed slot, a closing slot).
+  T2  Init asserts without SSFSMInit (ssfsm's own check, through SSFSMInitHandler).
+  T3  Slots: Open fills every slot with distinct pointers in IDLE; one more returns false;
+      Close frees a slot and the next Open reuses it; Close of slot 2 leaves 1 and 3 open
+      (each machine handled its own CLOSE through SSFSMGetActive()).
+  T4  Thread support: with 0 the slot is free when Close returns; with 1 it is closing until
+      SSFSMTask() runs, and Open does not take it meanwhile (both builds spot-run).
+  T5  Validation: hosts accepted (names, IPv4, the longest allowed) and refused (empty is DBC;
+      IPv6 literal, space, '/', one byte too long are false); a tx buffer one byte short of the
+      probe head is false; default ports 80 / 443 recorded; explicit port kept.
+  T6  Memory: plain and TLS blocks have the expected sizes (session only for TLS); the
+      allocation seam fails Open with the slot left free; allocation and free counts balance
+      after Close, after DeInit with connections open, and over a full fill / drain loop; Init
+      after DeInit works.
+  T7  SSFHTTPCTask() returns false and leaves *nextTimeoutOpt unchanged; IsBusy false.
+  Mutation check: (a) Open takes a closing slot, (b) Close frees the wrong slot (index from a
+  fixed id instead of SSFSMGetActive()), (c) no default port, (d) block not freed by DeInit,
+  (e) pointer check accepts an off-boundary pointer; each must fail a test.
+
+14.8 CHECKS
+  ./build-linux.sh no warnings; ARM M4 / M0+ compile of ssfhttpc.c (and of ssfhttpc_ut.c if it
+  stays free of BSD sockets, which the mock allows); ASan / UBSan with leak checking on an
+  ssfhttpc-only driver, thread support 1 and 0; gcov on ssfhttpc.c; tools/doccheck on
+  ssfhttpc.md; size and stack; full ./ssf when you ask.
+
+14.9 DOCUMENTATION (_net/ssfhttpc.md, first version)
+  The ssfmqttc.md layout: Dependencies, Design (slots, state machines and the id block,
+  heap block, validation, threading), Configuration, the M01 API with a verified example
+  (Init, Open a plain and a TLS connection over app TCP transports, Close, DeInit), sizing
+  (slot table, heap block formula, ssfsm pools), and "Status: in development" until M12.
+
+14.10 TDD SEQUENCE (one commit)
+  S1  Wiring, opt file, header, stubs (Open false, others empty); T1 subset and T3's first Open;
+      red.
+  S2  Slots, heap block, validation, Close through the state machine, DeInit; T1..T7. Green.
+  S3  gcov, mutation check, both thread-support builds, ASan leak run.
+  S4  Docs, builds, size / stack. Commit.
+
+14.11 DECISIONS MADE IN THIS PLAN (flag any you want changed before S1)
+  U28 Slot use is data set synchronously by Open / Close; the state machines model only the
+      connection, all registered by Init, idling in IDLE. Close makes the pointer dead at once
+      and the slot reusable when its CLOSE handling ends. SSFHTTPCState_t has no FREE.
+  U29 One heap block per connection (TLS session first, then tx, rx, host), one SSF_MALLOC and
+      one SSF_FREE.
+  U30 Allocation failure is tested through a unit-test-only seam in ssfhttpc.c (ssftlsc's
+      precedent); ssfport.h's SSF_MALLOC stays as it is.
+  U31 Open validates the host and the tx buffer by building a probe request head with
+      SSFHTTPHdrReqBegin() (reuse of the head builder's rules); a refused host or a too-small
+      tx buffer makes Open return false, not assert.
+  U32 ssfsm ids and events arrive task by task: M01 adds the id block and
+      SSF_SM_EVENT_HTTPC_CLOSE only.
+  U33 TLS session configuration waits for M02; M01 only reserves the session's memory.

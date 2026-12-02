@@ -3,13 +3,13 @@
 [SSF](../README.md) | [Network](README.md)
 
 **Status: in development.** This page describes what is implemented so far (tasks HTTPC-M01 to
-M04 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
-(its head is built), connecting for it over TCP or TLS, sending it, and receiving the response
-head. A request whose final head `headFn` accepted waits in `SSF_HTTPC_STATE_RECV_BODY`, with
-the head and any body bytes at the start of the rx buffer; a request with a streamed body
-(`bodyOutFnOpt`) sends its head and then waits in `SSF_HTTPC_STATE_SENDING`. Response bodies,
-streamed request bodies and the rest of the client arrive in later tasks; the page grows with
-them.
+M05 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
+(its head is built), connecting for it over TCP or TLS, sending it, receiving the response head
+and choosing how its body is framed. A response with no body completes the request; one with a
+body waits in `SSF_HTTPC_STATE_RECV_BODY`, with the head and any body bytes at the start of the
+rx buffer; a request with a streamed body (`bodyOutFnOpt`) sends its head and then waits in
+`SSF_HTTPC_STATE_SENDING`. Response bodies, connection reuse, streamed request bodies and the
+rest of the client arrive in later tasks; the page grows with them.
 
 A non-blocking HTTP/1.1 client for up to `SSF_HTTPC_CONFIG_MAX_CONNS` simultaneous connections,
 each to its own origin, over plaintext TCP or TLS 1.3 (with or without a client certificate).
@@ -139,6 +139,31 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   | `SSF_HTTPC_RESULT_RESPONSE_TIMEOUT` | `SSF_HTTPC_REASON_TIMEOUT` | `responseTimeout` passed first |
   | `SSF_HTTPC_RESULT_ABORTED` | `SSF_HTTPC_REASON_CANCELLED` | `headFn` returned false; `doneFn` gets the status |
 
+- **Body framing.** Once `headFn` accepts the final head, the body's framing is chosen in the
+  order of RFC 9112 6.3:
+
+  | Rule | Response | Outcome |
+  |---|---|---|
+  | 1 | To a `HEAD` request (exactly; methods are case-sensitive), or a 204 or 304 | No body, whatever the fields say: the request completes |
+  | U49 | HTTP/1.0 with any `Transfer-Encoding` (RFC 9112 6.1: faulty framing) | `SSF_HTTPC_RESULT_BAD_FRAMING` |
+  | 3 | `Transfer-Encoding` with `chunked` final, and a `Content-Length` too | `SSF_HTTPC_RESULT_BAD_FRAMING` |
+  | 3 | `Transfer-Encoding` with `chunked` final | Chunked body |
+  | 4 | `Transfer-Encoding` without `chunked` final (e.g. `gzip`): ssfhttpc sends no `TE`, so it cannot be decoded | `SSF_HTTPC_RESULT_UNSUPPORTED_CODING` |
+  | 3, 4 | An invalid `Transfer-Encoding` (`chunked` twice, no coding) | `SSF_HTTPC_RESULT_BAD_FRAMING` |
+  | 5 | An invalid `Content-Length`, or differing values (`42, 42` is valid, RFC 9110 8.6) | `SSF_HTTPC_RESULT_BAD_FRAMING` |
+  | 6 | A valid `Content-Length` of 0 | No body: the request completes |
+  | 6 | A valid `Content-Length` | That many body bytes |
+  | 7 | None of the above | A body until the server closes the connection |
+
+  A framing failure closes the connection with `SSF_HTTPC_EVENT_CLOSED` and reason
+  `SSF_HTTPC_REASON_PROTOCOL`, then `doneFn` gets the result and the head's status. A response
+  with a body waits in `RECV_BODY` until body delivery is implemented.
+- **Completion.** A request that completes gets `doneFn` with `SSF_HTTPC_RESULT_OK` and the
+  status. Until connection reuse is implemented the connection is then closed: `eventFn` gets
+  `SSF_HTTPC_EVENT_CLOSED` first, with `SSF_HTTPC_REASON_NOT_PERSISTENT`, or
+  `SSF_HTTPC_REASON_PROTOCOL` if bytes followed the response (they belong to no request and are
+  discarded; the request is still OK). The next request connects again, and may be made from
+  `doneFn`.
 - **Closing a connected or connecting connection.** `Close()` (and `DeInit()`) end the request
   with `SSF_HTTPC_RESULT_CANCELLED` first; when the close is handled the transport is closed and
   `eventFn` gets `SSF_HTTPC_EVENT_CLOSED` with `SSF_HTTPC_REASON_APP_CLOSE`. No other event or
@@ -372,7 +397,7 @@ SSFHTTPCState_t SSFHTTPCGetState(const SSFHTTPCConn_t *conn);
 **Returns:** The connection's state: `SSF_HTTPC_STATE_IDLE` with no transport,
 `SSF_HTTPC_STATE_CONNECTING` while it opens, `SSF_HTTPC_STATE_SENDING` while the request goes
 out, `SSF_HTTPC_STATE_RECV_HEAD` once it is sent, `SSF_HTTPC_STATE_RECV_BODY` once its final
-head is accepted.
+head is accepted and a body is to come; `SSF_HTTPC_STATE_IDLE` again once a request completes.
 
 <a id="ssfhttpcisbusy"></a>
 
@@ -424,9 +449,12 @@ static bool OnHead(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *buf,
     return true;            /* false would abort the request */
 }
 
+static SSFHTTPCResult_t doneResult = SSF_HTTPC_RESULT_MAX;
+
 static void OnDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, uint16_t status)
 {
-    (void)ctx; (void)conn; (void)result; (void)status;
+    (void)ctx; (void)conn; (void)status;
+    doneResult = result;
 }
 
 void ExampleConnect(void)
@@ -468,7 +496,8 @@ void ExampleConnect(void)
             (void)SSFSMTask(&to);
             /* Wait up to to ticks, e.g. in select() on the sockets */
         }
-        /* isConnected, the request sent, headStatus from the response: the state is RECV_BODY */
+        /* A 204 (or a HEAD request): doneResult is SSF_HTTPC_RESULT_OK and the request is done; */
+        /* a 200 with a body: the state is RECV_BODY until body delivery is implemented */
         SSFHTTPCClose(conn);
         (void)SSFSMTask(NULL);
     }

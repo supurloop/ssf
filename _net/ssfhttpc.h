@@ -116,6 +116,15 @@ typedef enum
 
 typedef struct SSFHTTPCConn SSFHTTPCConn_t;
 
+/* How the body of an accepted response is delimited (RFC 9112 6.3) */
+typedef enum
+{
+    SSF_HTTPC_FRAMING_NONE,              /* No body, or none chosen yet */
+    SSF_HTTPC_FRAMING_LENGTH,            /* Content-Length: bodyLeft bytes */
+    SSF_HTTPC_FRAMING_CHUNKED,           /* Transfer-Encoding: chunked */
+    SSF_HTTPC_FRAMING_CLOSE              /* Until the server closes the connection */
+} SSFHTTPCFraming_t;
+
 /* Head of the final response; buf and resp are valid only during the call. false aborts. */
 typedef bool (*SSFHTTPCHeadFn_t)(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *buf,
                                  const SSFHTTPHdrResponse_t *resp);
@@ -208,6 +217,9 @@ struct SSFHTTPCConn
     size_t rxLen;                        /* Bytes in rxBuf */
     size_t rxScanned;                    /* Bytes of rxBuf already searched for an LF (D10) */
     uint8_t interimCount;                /* 1xx heads skipped for this request */
+    bool isHeadRequest;                  /* The method was exactly HEAD: no response body */
+    SSFHTTPCFraming_t framing;           /* The body's framing, chosen from the final head */
+    uint64_t bodyLeft;                   /* SSF_HTTPC_FRAMING_LENGTH: body bytes still to come */
     uint8_t pending;                     /* Events posted to the slot's machine, not handled */
     bool isTransportOpen;                /* open() succeeded and close() is still owed */
     bool isOutcomePosted;                /* The pump posted how opening ended, not yet handled */

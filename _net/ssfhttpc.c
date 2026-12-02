@@ -65,6 +65,9 @@ static const char *const _ssfhttpcIdempotent[] =
     "GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE"
 };
 
+/* The one method whose responses never have a body (RFC 9110 9.3.2); methods are case-sensitive */
+static const char *const _ssfhttpcHeadMethod[] = { "HEAD" };
+
 /* Offered with ALPN on every https connection (RFC 7301 6, RFC 9112) */
 static const char *const _ssfhttpcAlpn[] = { "http/1.1" };
 
@@ -648,6 +651,91 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Completes conn's request with status: connection closed first (U47), then doneFn (D13).       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCComplete(SSFHTTPCConn_t *conn, uint16_t status, size_t messageLen)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(messageLen <= conn->rxLen);
+
+    /* Bytes past the response belong to no request (U48); else closed as not reused (U47) */
+    _SSFHTTPCCloseTransport(conn);
+    _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED, (conn->rxLen > messageLen) ?
+                   SSF_HTTPC_REASON_PROTOCOL : SSF_HTTPC_REASON_NOT_PERSISTENT);
+    _SSFHTTPCDone(conn, SSF_HTTPC_RESULT_OK, status);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Chooses the body framing of an accepted final head (RFC 9112 6.3), or ends the request.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCFrame(SSFHTTPCConn_t *conn, const SSFHTTPHdrResponse_t *resp)
+{
+    SSFHTTPHdrTE_t te;
+    SSFHTTPHdrCL_t cl;
+    uint64_t len = 0;
+    SSFHTTPCResult_t fail = SSF_HTTPC_RESULT_OK;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(resp != NULL);
+
+    /* 1. A response to HEAD, a 204 or a 304 has no body, whatever its fields say [9110 6.4.1] */
+    if (conn->isHeadRequest || (resp->status == 204u) || (resp->status == 304u))
+    {
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        _SSFHTTPCComplete(conn, resp->status, resp->headLen);
+        return;
+    }
+
+    te = SSFHTTPHdrTransferEncoding(conn->rxBuf, resp);
+    cl = SSFHTTPHdrContentLength(conn->rxBuf, resp, &len);
+
+    /* Transfer-Encoding in HTTP/1.0 is faulty framing [9112 6.1] (U49); chunked with */
+    /* Content-Length is an error [9112 6.3 #3]; codings other than final chunked cannot be */
+    /* decoded (the client sends no TE) [9112 6.3 #4]; Content-Length must be valid (#5) */
+    if ((te != SSF_HTTP_HDR_TE_NONE) && (resp->versionMinor == 0u))
+    {
+        fail = SSF_HTTPC_RESULT_BAD_FRAMING;
+    }
+    else if ((te == SSF_HTTP_HDR_TE_CHUNKED) && (cl != SSF_HTTP_HDR_CL_NONE))
+    {
+        fail = SSF_HTTPC_RESULT_BAD_FRAMING;
+    }
+    else if (te == SSF_HTTP_HDR_TE_OTHER) fail = SSF_HTTPC_RESULT_UNSUPPORTED_CODING;
+    else if (te == SSF_HTTP_HDR_TE_INVALID) fail = SSF_HTTPC_RESULT_BAD_FRAMING;
+    else if ((te == SSF_HTTP_HDR_TE_NONE) && (cl == SSF_HTTP_HDR_CL_INVALID))
+    {
+        fail = SSF_HTTPC_RESULT_BAD_FRAMING;
+    }
+    else { /* The framing is usable */ }
+
+    /* Is the framing unusable? */
+    if (fail != SSF_HTTPC_RESULT_OK)
+    {
+        /* Yes, the connection cannot be trusted past the head */
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        _SSFHTTPCFail(conn, fail, SSF_HTTPC_REASON_PROTOCOL, resp->status);
+    }
+    else if ((te == SSF_HTTP_HDR_TE_NONE) && (cl == SSF_HTTP_HDR_CL_VALID) && (len == 0u))
+    {
+        /* No, and the body is empty: complete now (U46) */
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        _SSFHTTPCComplete(conn, resp->status, resp->headLen);
+    }
+    else
+    {
+        /* No, 3. chunked, 6. Content-Length, or 7. until close; the body waits for HTTPC-M06 */
+        if (te == SSF_HTTP_HDR_TE_CHUNKED) conn->framing = SSF_HTTPC_FRAMING_CHUNKED;
+        else if (cl == SSF_HTTP_HDR_CL_VALID)
+        {
+            conn->framing = SSF_HTTPC_FRAMING_LENGTH;
+            conn->bodyLeft = len;
+        }
+        else conn->framing = SSF_HTTPC_FRAMING_CLOSE;
+        _SSFHTTPCTran(conn, _SSFHTTPCStateRecvBody, SSF_HTTPC_STATE_RECV_BODY);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* RECV_HEAD: the request sent, the pump reads the response head under responseTimeout.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCStateRecvHead(SSFSMEventId_t eid, const SSFSMData_t *data,
@@ -692,8 +780,8 @@ static void _SSFHTTPCStateRecvHead(SSFSMEventId_t eid, const SSFSMData_t *data,
         }
         else
         {
-            /* No, the head and any body bytes stay in the rx buffer for the body (U43) */
-            _SSFHTTPCTran(conn, _SSFHTTPCStateRecvBody, SSF_HTTPC_STATE_RECV_BODY);
+            /* No, how is its body framed? The head and any body bytes stay in the rx buffer */
+            _SSFHTTPCFrame(conn, &resp);
         }
         break;
     case SSF_SM_EVENT_HTTPC_LINK_FAIL:
@@ -943,6 +1031,9 @@ bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req)
     conn->rxLen = 0;
     conn->rxScanned = 0;
     conn->interimCount = 0;
+    conn->isHeadRequest = _SSFHTTPCIsOneOf(req->method, _ssfhttpcHeadMethod, 1u, false);
+    conn->framing = SSF_HTTPC_FRAMING_NONE;
+    conn->bodyLeft = 0;
     conn->req = *req;
     conn->req.method = NULL;
     conn->req.target = NULL;

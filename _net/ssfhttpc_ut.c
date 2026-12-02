@@ -1767,8 +1767,11 @@ static void _SSFHTTPCUTSending(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Opens over mock i with opts, requests GET / and pumps until it is sent (RECV_HEAD).           */
+/* Opens over mock i with opts, requests / and pumps until it is sent (RECV_HEAD).               */
 /* --------------------------------------------------------------------------------------------- */
+/* The method _SSFHTTPCUTAwaiting() requests */
+static const char *_utAwaitMethod = "GET";
+
 static SSFHTTPCConn_t *_SSFHTTPCUTAwaiting(SSFHTTPCConnOpts_t *opts, uint32_t i,
                                            SSFHTTPCUTRec_t *rec, SSFPortTick_t responseTimeoutOpt)
 {
@@ -1780,7 +1783,7 @@ static SSFHTTPCConn_t *_SSFHTTPCUTAwaiting(SSFHTTPCConnOpts_t *opts, uint32_t i,
     conn = _SSFHTTPCUTOpenRec(opts, rec);
     _utMock[i].pollSeqOpt = ok;
     _utMock[i].pollSeqLen = 1u;
-    _SSFHTTPCUTReq(&req, "GET", "/");
+    _SSFHTTPCUTReq(&req, _utAwaitMethod, "/");
     req.doneFn = _SSFHTTPCUTRecDone;
     req.headFnOpt = _SSFHTTPCUTRecHead;
     req.ctxOpt = rec;
@@ -1929,7 +1932,7 @@ static void _SSFHTTPCUTHead(void)
     _SSFHTTPCUTFeed("HTTP/1.1 103 Early Hints\r\nLink: </s.css>; rel=preload\r\n\r\n", 1u);
     SSF_ASSERT((rec.headCount == 0u) && (conn->rxLen == 0u));
     _SSFHTTPCUTFeed("HTTP/1.1 204 No Content\r\n\r\n", 1u);
-    SSF_ASSERT((strcmp(rec.log, "CH") == 0) && (rec.headStatus == 204u));
+    SSF_ASSERT((strcmp(rec.log, "CHXD") == 0) && (rec.headStatus == 204u));  /* No body: U46 */
     _SSFHTTPCUTEnd(conn);
 
     /* T3 MAX_INTERIM interims are skipped; one more, or a 101 alone, is MALFORMED */
@@ -2146,6 +2149,154 @@ static void _SSFHTTPCUTHead(void)
     SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
 }
 
+/* One framing case: the request method, the response, and what must follow */
+typedef struct
+{
+    const char *method;
+    const char *response;
+    char outcome;                        /* W waits for the body, O completes OK, F fails */
+    SSFHTTPCFraming_t framing;           /* W: the framing chosen */
+    uint64_t bodyLeft;                   /* W, LENGTH: the bytes to come */
+    SSFHTTPCResult_t result;             /* F: the result */
+    SSFHTTPCReason_t reason;             /* O, F: the CLOSED reason */
+} SSFHTTPCUTFrame_t;
+
+#define SSF_HTTPC_UT_W(m, r, f, n) \
+    { (m), (r), 'W', (f), (n), SSF_HTTPC_RESULT_OK, SSF_HTTPC_REASON_NONE }
+#define SSF_HTTPC_UT_O(m, r, why) \
+    { (m), (r), 'O', SSF_HTTPC_FRAMING_NONE, 0, SSF_HTTPC_RESULT_OK, (why) }
+#define SSF_HTTPC_UT_F(m, r, res) \
+    { (m), (r), 'F', SSF_HTTPC_FRAMING_NONE, 0, (res), SSF_HTTPC_REASON_PROTOCOL }
+
+/* RFC 9112 6.3, in its order (plan 1.2), with U46..U49 */
+static const SSFHTTPCUTFrame_t _utFrames[] =
+{
+    /* 1 No body: a HEAD request, 204, 304, whatever the fields say; extra bytes close (U48) */
+    SSF_HTTPC_UT_O("HEAD", "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n",
+                   SSF_HTTPC_REASON_NOT_PERSISTENT),
+    SSF_HTTPC_UT_O("HEAD", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+                   SSF_HTTPC_REASON_NOT_PERSISTENT),
+    SSF_HTTPC_UT_O("GET", "HTTP/1.1 204 No Content\r\nContent-Length: 5\r\n\r\n",
+                   SSF_HTTPC_REASON_NOT_PERSISTENT),
+    SSF_HTTPC_UT_O("GET", "HTTP/1.1 304 Not Modified\r\nTransfer-Encoding: chunked\r\n\r\n",
+                   SSF_HTTPC_REASON_NOT_PERSISTENT),
+    SSF_HTTPC_UT_O("GET", "HTTP/1.0 204 No Content\r\nTransfer-Encoding: chunked\r\n\r\n",
+                   SSF_HTTPC_REASON_NOT_PERSISTENT),
+    SSF_HTTPC_UT_O("GET", "HTTP/1.1 204 No Content\r\n\r\nabc", SSF_HTTPC_REASON_PROTOCOL),
+    SSF_HTTPC_UT_O("HEAD", "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc",
+                   SSF_HTTPC_REASON_PROTOCOL),
+    /* The method is case-sensitive: "head" is not HEAD */
+    SSF_HTTPC_UT_W("head", "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n",
+                   SSF_HTTPC_FRAMING_LENGTH, 100u),
+    /* U49 Transfer-Encoding in an HTTP/1.0 response: faulty framing */
+    SSF_HTTPC_UT_F("GET", "HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+                   SSF_HTTPC_RESULT_BAD_FRAMING),
+    SSF_HTTPC_UT_F("GET", "HTTP/1.0 200 OK\r\nTransfer-Encoding: gzip\r\n"
+                          "Content-Length: 5\r\n\r\n",
+                   SSF_HTTPC_RESULT_BAD_FRAMING),
+    /* 3 Chunked; with Content-Length too it is an error */
+    SSF_HTTPC_UT_W("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
+                   SSF_HTTPC_FRAMING_CHUNKED, 0),
+    SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+                          "Content-Length: 5\r\n\r\n",
+                   SSF_HTTPC_RESULT_BAD_FRAMING),
+    SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nContent-Length: x\r\n"
+                          "Transfer-Encoding: chunked\r\n\r\n",
+                   SSF_HTTPC_RESULT_BAD_FRAMING),
+    /* 4 Codings with chunked not final: not decodable; invalid codings */
+    SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n",
+                   SSF_HTTPC_RESULT_UNSUPPORTED_CODING),
+    SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked, gzip\r\n\r\n",
+                   SSF_HTTPC_RESULT_UNSUPPORTED_CODING),
+    SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, chunked\r\n\r\n",
+                   SSF_HTTPC_RESULT_BAD_FRAMING),
+    SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: \r\n\r\n",
+                   SSF_HTTPC_RESULT_BAD_FRAMING),
+    /* 5 Content-Length invalid or differing [9110 8.6] */
+    SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nContent-Length: 42, 43\r\n\r\n",
+                   SSF_HTTPC_RESULT_BAD_FRAMING),
+    SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nContent-Length: 4x\r\n\r\n",
+                   SSF_HTTPC_RESULT_BAD_FRAMING),
+    SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n",
+                   SSF_HTTPC_RESULT_BAD_FRAMING),
+    /* 6 A valid Content-Length; 0 completes now (U46), with extra bytes too (U48) */
+    SSF_HTTPC_UT_W("GET", "HTTP/1.1 200 OK\r\nContent-Length: 42, 42\r\n\r\n",
+                   SSF_HTTPC_FRAMING_LENGTH, 42u),
+    SSF_HTTPC_UT_W("GET", "HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551615\r\n\r\nab",
+                   SSF_HTTPC_FRAMING_LENGTH, UINT64_MAX),
+    SSF_HTTPC_UT_W("GET", "HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\n",
+                   SSF_HTTPC_FRAMING_LENGTH, 5u),
+    SSF_HTTPC_UT_O("GET", "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+                   SSF_HTTPC_REASON_NOT_PERSISTENT),
+    SSF_HTTPC_UT_O("GET", "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\nzz",
+                   SSF_HTTPC_REASON_PROTOCOL),
+    /* 7 Otherwise: until the server closes */
+    SSF_HTTPC_UT_W("GET", "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nab",
+                   SSF_HTTPC_FRAMING_CLOSE, 0),
+    SSF_HTTPC_UT_W("GET", "HTTP/1.0 200 OK\r\n\r\n", SSF_HTTPC_FRAMING_CLOSE, 0),
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks the body framing chosen for each RFC 9112 6.3 case, and completion without a body.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTFraming(void)
+{
+    static const char ok204[] = "HTTP/1.1 204 No Content\r\n\r\n";
+    SSFHTTPCUTRec_t rec;
+    SSFHTTPCConn_t *conn;
+    uint32_t i;
+    uint32_t k;
+
+    SSFHTTPCInit();
+    for (i = 0; i < (sizeof(_utFrames) / sizeof(_utFrames[0])); i++)
+    {
+        const SSFHTTPCUTFrame_t *f = &_utFrames[i];
+        size_t headEnd = (size_t)(strstr(f->response, "\r\n\r\n") - f->response) + 4u;
+
+        _utAwaitMethod = f->method;
+        conn = _SSFHTTPCUTAwait(&rec);
+        _utAwaitMethod = "GET";
+        _SSFHTTPCUTFeed(f->response, 1u);
+        SSF_ASSERT(rec.headCount == 1u);
+        if (f->outcome == 'W')
+        {
+            /* A body is to come: it waits in RECV_BODY with the bytes after the head (U43) */
+            SSF_ASSERT((strcmp(rec.log, "CH") == 0) && SSFHTTPCIsBusy(conn));
+            SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_RECV_BODY);
+            SSF_ASSERT((conn->framing == f->framing) && (conn->bodyLeft == f->bodyLeft));
+            SSF_ASSERT(conn->rxLen == strlen(f->response));
+            _SSFHTTPCUTEnd(conn);
+            SSF_ASSERT(strcmp(rec.log, "CHDX") == 0);
+        }
+        else
+        {
+            /* Done: closed (U47) with the reason, then doneFn with the head's status (D13) */
+            SSF_ASSERT((strcmp(rec.log, "CHXD") == 0) && (rec.reason == f->reason));
+            SSF_ASSERT(rec.result == ((f->outcome == 'O') ? SSF_HTTPC_RESULT_OK : f->result));
+            SSF_ASSERT((rec.status == rec.headStatus) &&
+                       (rec.stateAtDone == SSF_HTTPC_STATE_IDLE));
+            SSF_ASSERT((_utMock[0].closeCount == 1u) && (SSFHTTPCIsBusy(conn) == false));
+            SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_IDLE);
+            SSF_ASSERT((f->outcome == 'F') || (conn->rxLen >= headEnd));
+            _SSFHTTPCUTEnd(conn);
+        }
+    }
+
+    /* A request made from doneFn after a completed one connects and completes again */
+    conn = _SSFHTTPCUTAwait(&rec);
+    rec.isReRequest = true;
+    _SSFHTTPCUTFeed(ok204, 1u);
+    SSF_ASSERT((strcmp(rec.log, "CHXD") == 0) && (rec.result == SSF_HTTPC_RESULT_OK));
+    for (k = 0; (k < 5u) && (conn->state != SSF_HTTPC_STATE_RECV_HEAD); k++) _SSFHTTPCUTPump();
+    SSF_ASSERT((strcmp(rec.log, "CHXDC") == 0) && (_utMock[0].openCount == 2u));
+    _SSFHTTPCUTFeed(ok204, 1u);
+    SSF_ASSERT((strcmp(rec.log, "CHXDCHXD") == 0) && (rec.result == SSF_HTTPC_RESULT_OK));
+    SSF_ASSERT((rec.status == 204u) && (_utMock[0].closeCount == 2u));
+    _SSFHTTPCUTEnd(conn);
+    SSFHTTPCDeInit();
+    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfhttpc unit tests.                                                                 */
 /* --------------------------------------------------------------------------------------------- */
@@ -2162,6 +2313,7 @@ void SSFHTTPCUnitTest(void)
     _SSFHTTPCUTTls();
     _SSFHTTPCUTSending();
     _SSFHTTPCUTHead();
+    _SSFHTTPCUTFraming();
     SSFSMDeInit();
 }
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */

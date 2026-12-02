@@ -79,6 +79,7 @@ typedef char _SSFHTTPCSMBlockSize[((SSF_SM_HTTPC_LAST - SSF_SM_HTTPC + 1) ==
                                    (int)SSF_HTTPC_CONFIG_MAX_CONNS) ? 1 : -1];
 typedef char _SSFHTTPCSMIdRange[(SSF_SM_MAX <= 127) ? 1 : -1];
 typedef char _SSFHTTPCOpenPollTicks[(SSF_HTTPC_CONFIG_OPEN_POLL_TICKS > 0u) ? 1 : -1];
+typedef char _SSFHTTPCShutdownTicks[(SSF_HTTPC_CONFIG_SHUTDOWN_TICKS > 0u) ? 1 : -1];
 
 /* ssfsm pools (U56): a busy slot runs a phase timer and TO_TOTAL, each holding a timer and an */
 /* event, and may have one more event queued; other state machines need theirs on top */
@@ -116,6 +117,8 @@ static void _SSFHTTPCStateRecvBody(SSFSMEventId_t eid, const SSFSMData_t *data,
 static void _SSFHTTPCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
                                 SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 static void _SSFHTTPCHead(SSFHTTPCConn_t *conn);
+static void _SSFHTTPCStateClosing(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                  SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns a heap block of size bytes, or NULL.                                                  */
@@ -192,12 +195,16 @@ static SSFHTTPCConn_t *_SSFHTTPCTake(SSFSMEventId_t eid)
     if ((eid == SSF_SM_EVENT_HTTPC_CLOSE) || (eid == SSF_SM_EVENT_HTTPC_REQUEST) ||
         (eid == SSF_SM_EVENT_HTTPC_TRANSPORT_OPEN) || (eid == SSF_SM_EVENT_HTTPC_LINK_FAIL) ||
         (eid == SSF_SM_EVENT_HTTPC_SENT) || (eid == SSF_SM_EVENT_HTTPC_HEAD) ||
-        (eid == SSF_SM_EVENT_HTTPC_BODY) || (eid == SSF_SM_EVENT_HTTPC_BODY_OUT))
+        (eid == SSF_SM_EVENT_HTTPC_BODY) || (eid == SSF_SM_EVENT_HTTPC_BODY_OUT) ||
+        (eid == SSF_SM_EVENT_HTTPC_CANCEL) || (eid == SSF_SM_EVENT_HTTPC_SHUT_DONE))
     {
         /* Yes, it is handled now; an outcome of the pump's work lets it work on the slot again */
         SSF_ASSERT(conn->pending > 0u);
         conn->pending--;
-        if (eid != SSF_SM_EVENT_HTTPC_CLOSE) conn->isOutcomePosted = false;
+        if ((eid != SSF_SM_EVENT_HTTPC_CLOSE) && (eid != SSF_SM_EVENT_HTTPC_CANCEL))
+        {
+            conn->isOutcomePosted = false;
+        }
     }
     return conn;
 }
@@ -619,8 +626,8 @@ static bool _SSFHTTPCRetry(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
                    SSF_HTTPC_REASON_PEER_CLOSED : SSF_HTTPC_REASON_TRANSPORT_ERROR);
     _SSFHTTPCAttemptReset(conn);
 
-    /* Did the app close the connection from its eventFn? Its CLOSE is queued */
-    if (conn->isClosing)
+    /* Did the app close the connection, or cancel the request, from its eventFn? */
+    if (conn->isClosing || conn->isCancelling)
     {
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
     }
@@ -631,6 +638,29 @@ static bool _SSFHTTPCRetry(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
     }
     else { /* Connecting again */ }
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends conn's open connection with a bounded shutdown (CLOSING), reported with reason.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCShutdown(SSFHTTPCConn_t *conn, SSFHTTPCReason_t reason)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->isTransportOpen);
+
+    conn->closeReason = reason;
+    _SSFHTTPCTran(conn, _SSFHTTPCStateClosing, SSF_HTTPC_STATE_CLOSING);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Finishes a Cancel(): a request accepted since then starts now, from where the machine goes.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCCancelled(SSFHTTPCConn_t *conn)
+{
+    SSF_REQUIRE(conn != NULL);
+
+    conn->isCancelling = false;
+    if (conn->isBusy) _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_REQUEST, NULL, 0);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -650,8 +680,9 @@ static void _SSFHTTPCStateIdle(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFHTTPCEnd(conn);
         break;
     case SSF_SM_EVENT_HTTPC_REQUEST:
-        /* Is the request still in progress (Close() ends it before its event is handled)? */
-        if (conn->isBusy)
+        /* Is the request still in progress (Close() and Cancel() end it before its event is */
+        /* handled; a request made after a Cancel() follows the CANCEL)? */
+        if (conn->isBusy && (conn->isCancelling == false))
         {
             /* Yes, did the attempt to connect start? The pump polls it from CONNECTING */
             if (_SSFHTTPCOpenTransport(conn) == false)
@@ -659,6 +690,9 @@ static void _SSFHTTPCStateIdle(SSFSMEventId_t eid, const SSFSMData_t *data,
                 _SSFHTTPCConnectFailed(conn, SSF_HTTPC_RESULT_CONNECT_FAILED);
             }
         }
+        break;
+    case SSF_SM_EVENT_HTTPC_CANCEL:
+        _SSFHTTPCCancelled(conn);
         break;
     default:
         /* An outcome of opening left over from a closed attempt, or an ssfsm event */
@@ -688,6 +722,13 @@ static void _SSFHTTPCStateActive(SSFSMEventId_t eid, const SSFSMData_t *data,
         {
             SSFSMStartTimer(SSF_SM_EVENT_HTTPC_TO_TOTAL, conn->req.totalTimeoutOpt);
         }
+        break;
+    case SSF_SM_EVENT_HTTPC_CANCEL:
+        /* The request was cancelled mid-way: the stream is not in order, closed at once */
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        _SSFHTTPCCloseTransport(conn);
+        _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED, SSF_HTTPC_REASON_CANCELLED);
+        _SSFHTTPCCancelled(conn);
         break;
     case SSF_SM_EVENT_HTTPC_TO_TOTAL:
         /* Not connected yet: the attempt failed (U55); else the connection closes (U44) */
@@ -721,10 +762,12 @@ static void _SSFHTTPCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
 
-    /* Is the app done with the connection? ssfsm's own events still go through (20.2) */
-    if (conn->isClosing && (eid > SSF_SM_EVENT_SUPER) && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
+    /* Did the app close the connection or cancel the request? ssfsm's own events still go */
+    /* through (20.2); the CLOSE or CANCEL queued handles the rest */
+    if ((conn->isClosing || conn->isCancelling) && (eid > SSF_SM_EVENT_SUPER) &&
+        (eid != SSF_SM_EVENT_HTTPC_CLOSE) && (eid != SSF_SM_EVENT_HTTPC_CANCEL))
     {
-        /* Yes, its CLOSE is queued; nothing else is reported */
+        /* Yes, nothing else is reported */
         return;
     }
 
@@ -806,6 +849,7 @@ static void _SSFHTTPCPullBody(SSFHTTPCConn_t *conn)
     size_t end;
     bool isChunked;
     bool isEnd = false;
+    bool isGiven;
 
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(conn->req.bodyOutFnOpt != NULL);
@@ -818,19 +862,18 @@ static void _SSFHTTPCPullBody(SSFHTTPCConn_t *conn)
     if (isChunked) dataOff = SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN;
     dataRoom = room - dataOff - (isChunked ? (2u + 5u) : 0u);
 
-    /* Does the app end the request, or give a piece? */
-    if (conn->req.bodyOutFnOpt(conn->req.ctxOpt, conn, &area[dataOff], dataRoom, &len,
-                               &isEnd) == false)
+    /* Does the app end the request, give a piece, or close or cancel from its callback (its */
+    /* CLOSE or CANCEL is queued)? Nothing ready, an empty piece not ending it, stages nothing */
+    isGiven = conn->req.bodyOutFnOpt(conn->req.ctxOpt, conn, &area[dataOff], dataRoom, &len,
+                                     &isEnd);
+    if (conn->isClosing || conn->isCancelling) return;
+    if (isGiven == false)
     {
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCFail(conn, SSF_HTTPC_RESULT_ABORTED, SSF_HTTPC_REASON_CANCELLED, 0);
         return;
     }
     SSF_ASSERT(len <= dataRoom);
-
-    /* Did the app close the connection from its callback? Its CLOSE is queued. (Nothing */
-    /* ready, an empty piece that does not end the body, stages nothing below.) */
-    if (conn->isClosing) return;
 
     /* A declared length must be met exactly: no piece past it, no end before it (D07) */
     if ((isChunked == false) &&
@@ -880,10 +923,12 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
 
-    /* Is the app done with the connection? ssfsm's own events still go through (20.2) */
-    if (conn->isClosing && (eid > SSF_SM_EVENT_SUPER) && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
+    /* Did the app close the connection or cancel the request? ssfsm's own events still go */
+    /* through (20.2); the CLOSE or CANCEL queued handles the rest */
+    if ((conn->isClosing || conn->isCancelling) && (eid > SSF_SM_EVENT_SUPER) &&
+        (eid != SSF_SM_EVENT_HTTPC_CLOSE) && (eid != SSF_SM_EVENT_HTTPC_CANCEL))
     {
-        /* Yes, its CLOSE is queued; nothing else is reported */
+        /* Yes, nothing else is reported */
         return;
     }
 
@@ -901,8 +946,8 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
         }
         break;
     case SSF_SM_EVENT_HTTPC_CLOSE:
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
-        _SSFHTTPCEnd(conn);
+        /* An open connection ends with a bounded shutdown (U62) */
+        _SSFHTTPCShutdown(conn, SSF_HTTPC_REASON_APP_CLOSE);
         break;
     case SSF_SM_EVENT_HTTPC_SENT:
         _SSFHTTPCTran(conn, _SSFHTTPCStateRecvHead, SSF_HTTPC_STATE_RECV_HEAD);
@@ -1053,15 +1098,20 @@ static void _SSFHTTPCFrame(SSFHTTPCConn_t *conn, const SSFHTTPHdrResponse_t *res
 static void _SSFHTTPCHead(SSFHTTPCConn_t *conn)
 {
     SSFHTTPHdrResponse_t resp;
+    bool isAccepted;
 
     SSF_REQUIRE(conn != NULL);
 
     /* The pump found a final HTTP/1.x head; parsed again here rather than kept per slot */
     SSF_ASSERT(_SSFHTTPCParseHead(conn, &resp) == SSF_HTTP_HDR_COMPLETE);
 
-    /* Does the app refuse the response? */
-    if ((conn->req.headFnOpt != NULL) &&
-        (conn->req.headFnOpt(conn->req.ctxOpt, conn, conn->rxBuf, &resp) == false))
+    /* Does the app refuse the response, or close or cancel from headFn (handled by the */
+    /* CLOSE or CANCEL queued)? */
+    conn->status = resp.status;
+    isAccepted = (conn->req.headFnOpt == NULL) ||
+                 conn->req.headFnOpt(conn->req.ctxOpt, conn, conn->rxBuf, &resp);
+    if (conn->isClosing || conn->isCancelling) return;
+    if (isAccepted == false)
     {
         /* Yes, the request ends with the status it got */
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
@@ -1085,10 +1135,12 @@ static void _SSFHTTPCStateRecvHead(SSFSMEventId_t eid, const SSFSMData_t *data,
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
 
-    /* Is the app done with the connection? ssfsm's own events still go through (20.2) */
-    if (conn->isClosing && (eid > SSF_SM_EVENT_SUPER) && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
+    /* Did the app close the connection or cancel the request? ssfsm's own events still go */
+    /* through (20.2); the CLOSE or CANCEL queued handles the rest */
+    if ((conn->isClosing || conn->isCancelling) && (eid > SSF_SM_EVENT_SUPER) &&
+        (eid != SSF_SM_EVENT_HTTPC_CLOSE) && (eid != SSF_SM_EVENT_HTTPC_CANCEL))
     {
-        /* Yes, its CLOSE is queued; nothing else is reported */
+        /* Yes, nothing else is reported */
         return;
     }
 
@@ -1100,8 +1152,8 @@ static void _SSFHTTPCStateRecvHead(SSFSMEventId_t eid, const SSFSMData_t *data,
                         conn->req.responseTimeoutOpt : conn->opts.responseTimeout);
         break;
     case SSF_SM_EVENT_HTTPC_CLOSE:
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
-        _SSFHTTPCEnd(conn);
+        /* An open connection ends with a bounded shutdown (U62) */
+        _SSFHTTPCShutdown(conn, SSF_HTTPC_REASON_APP_CLOSE);
         break;
     case SSF_SM_EVENT_HTTPC_HEAD:
         _SSFHTTPCHead(conn);
@@ -1206,6 +1258,7 @@ static bool _SSFHTTPCIsBodyEnd(SSFHTTPCConn_t *conn)
 static void _SSFHTTPCDeliver(SSFHTTPCConn_t *conn)
 {
     size_t taken;
+    bool isTaken;
 
     SSF_REQUIRE(conn != NULL);
 
@@ -1257,16 +1310,17 @@ static void _SSFHTTPCDeliver(SSFHTTPCConn_t *conn)
         if (conn->req.bodyInFnOpt != NULL)
         {
             taken = 0;
-            if (conn->req.bodyInFnOpt(conn->req.ctxOpt, conn, conn->rxBuf, conn->spanLen,
-                                      &taken) == false)
+            isTaken = conn->req.bodyInFnOpt(conn->req.ctxOpt, conn, conn->rxBuf,
+                                            conn->spanLen, &taken);
+
+            /* Did the app close or cancel from its callback? Its CLOSE or CANCEL is queued */
+            if (conn->isClosing || conn->isCancelling) return;
+            if (isTaken == false)
             {
                 _SSFHTTPCBodyFail(conn, SSF_HTTPC_RESULT_ABORTED, SSF_HTTPC_REASON_CANCELLED);
                 return;
             }
             SSF_ASSERT(taken <= conn->spanLen);
-
-            /* Did the app close the connection from its callback? Its CLOSE is queued */
-            if (conn->isClosing) return;
         }
 
         /* The taken bytes are gone; the rest stays at the front, offered again later (D07) */
@@ -1290,10 +1344,12 @@ static void _SSFHTTPCStateRecvBody(SSFSMEventId_t eid, const SSFSMData_t *data,
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
 
-    /* Is the app done with the connection? ssfsm's own events still go through (20.2) */
-    if (conn->isClosing && (eid > SSF_SM_EVENT_SUPER) && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
+    /* Did the app close the connection or cancel the request? ssfsm's own events still go */
+    /* through (20.2); the CLOSE or CANCEL queued handles the rest */
+    if ((conn->isClosing || conn->isCancelling) && (eid > SSF_SM_EVENT_SUPER) &&
+        (eid != SSF_SM_EVENT_HTTPC_CLOSE) && (eid != SSF_SM_EVENT_HTTPC_CANCEL))
     {
-        /* Yes, its CLOSE is queued; nothing else is reported */
+        /* Yes, nothing else is reported */
         return;
     }
 
@@ -1303,8 +1359,8 @@ static void _SSFHTTPCStateRecvBody(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFHTTPCIdleArm(conn);
         break;
     case SSF_SM_EVENT_HTTPC_CLOSE:
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
-        _SSFHTTPCEnd(conn);
+        /* An open connection ends with a bounded shutdown (U62) */
+        _SSFHTTPCShutdown(conn, SSF_HTTPC_REASON_APP_CLOSE);
         break;
     case SSF_SM_EVENT_HTTPC_BODY:
         _SSFHTTPCDeliver(conn);
@@ -1326,6 +1382,54 @@ static void _SSFHTTPCStateRecvBody(SSFSMEventId_t eid, const SSFSMData_t *data,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* CLOSING: shutdown() until done or SHUTDOWN_TICKS, then close(); Close() frees the slot after. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCStateClosing(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                  SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
+{
+    SSFHTTPCConn_t *conn;
+
+    SSF_HTTPC_STATE_REQUIRE();
+    conn = _SSFHTTPCTake(eid);
+
+    switch (eid)
+    {
+    case SSF_SM_EVENT_ENTRY:
+        /* A peer that never takes the last bytes cannot hold the connection open (24.2) */
+        SSFSMStartTimer(SSF_SM_EVENT_HTTPC_TO_SHUTDOWN, SSF_HTTPC_CONFIG_SHUTDOWN_TICKS);
+        break;
+    case SSF_SM_EVENT_HTTPC_SHUT_DONE:
+    case SSF_SM_EVENT_HTTPC_TO_SHUTDOWN:
+        /* Done, failed, or cut off: closed; after Close() the slot is free again */
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        _SSFHTTPCCloseTransport(conn);
+        _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED,
+                       conn->isClosing ? SSF_HTTPC_REASON_APP_CLOSE : conn->closeReason);
+        if (conn->isClosing) _SSFHTTPCRelease(conn);
+        break;
+    case SSF_SM_EVENT_HTTPC_REQUEST:
+        /* A request while keepAliveIdle closes the connection: closed now, then connecting */
+        if (conn->isBusy && (conn->isCancelling == false))
+        {
+            _SSFHTTPCCloseTransport(conn);
+            _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED, conn->closeReason);
+            if (_SSFHTTPCOpenTransport(conn) == false)
+            {
+                _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+                _SSFHTTPCConnectFailed(conn, SSF_HTTPC_RESULT_CONNECT_FAILED);
+            }
+        }
+        break;
+    case SSF_SM_EVENT_HTTPC_CANCEL:
+        _SSFHTTPCCancelled(conn);
+        break;
+    default:
+        /* CLOSE (the app closed a connection keepAliveIdle was ending): released when done */
+        break;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* READY: connected, no request; the pump watches it until keepAliveIdle passes.                 */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
@@ -1337,10 +1441,11 @@ static void _SSFHTTPCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
 
-    /* Is the app done with the connection? */
-    if (conn->isClosing && (eid > SSF_SM_EVENT_SUPER) && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
+    /* Did the app close the connection or cancel the request? */
+    if ((conn->isClosing || conn->isCancelling) && (eid > SSF_SM_EVENT_SUPER) &&
+        (eid != SSF_SM_EVENT_HTTPC_CLOSE) && (eid != SSF_SM_EVENT_HTTPC_CANCEL))
     {
-        /* Yes, its CLOSE is queued; nothing else is reported */
+        /* Yes, nothing else is reported */
         return;
     }
 
@@ -1369,14 +1474,16 @@ static void _SSFHTTPCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
                         SSF_HTTPC_REASON_TRANSPORT_ERROR : SSF_HTTPC_REASON_PROTOCOL));
         break;
     case SSF_SM_EVENT_HTTPC_TO_KEEPALIVE:
-        /* Closed at once; a graceful shutdown comes with HTTPC-M10 (U57) */
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
-        _SSFHTTPCCloseTransport(conn);
-        _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED, SSF_HTTPC_REASON_KEEPALIVE_IDLE);
+        /* Unused for keepAliveIdle: ended with a bounded shutdown, the slot kept (U57, U62) */
+        _SSFHTTPCShutdown(conn, SSF_HTTPC_REASON_KEEPALIVE_IDLE);
+        break;
+    case SSF_SM_EVENT_HTTPC_CANCEL:
+        /* A request queued for this connection was cancelled before it started */
+        _SSFHTTPCCancelled(conn);
         break;
     case SSF_SM_EVENT_HTTPC_CLOSE:
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
-        _SSFHTTPCEnd(conn);
+        /* An open connection ends with a bounded shutdown (U62) */
+        _SSFHTTPCShutdown(conn, SSF_HTTPC_REASON_APP_CLOSE);
         break;
     default:
         break;
@@ -1615,7 +1722,28 @@ bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req)
         conn->req.isRetryAllowed = false;
     }
     conn->isBusy = true;
-    _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_REQUEST, NULL, 0);
+
+    /* After a Cancel() not yet handled, the CANCEL starts it (24.2); else its REQUEST does */
+    if (conn->isCancelling == false) _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_REQUEST, NULL, 0);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if conn's request in progress was ended cancelled, else false: there was none.   */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPCCancel(SSFHTTPCConn_t *conn)
+{
+    SSF_REQUIRE(_ssfhttpcMagic == SSF_HTTPC_INIT_MAGIC);
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(_SSFHTTPCIsOpen(conn));
+
+    /* Is a request in progress? Without one there is nothing to end (U63) */
+    if (conn->isBusy == false) return false;
+
+    /* Yes, it ends now; the connection is dropped when the machine handles the CANCEL */
+    conn->isCancelling = true;
+    _SSFHTTPCDone(conn, SSF_HTTPC_RESULT_CANCELLED, conn->status);
+    _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_CANCEL, NULL, 0);
     return true;
 }
 
@@ -1910,6 +2038,27 @@ static void _SSFHTTPCPumpReady(SSFHTTPCConn_t *conn)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Shuts a CLOSING conn's transport down once; posts SHUT_DONE when it is done or failed.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCPumpShutdown(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOpt)
+{
+    SSFNetTransport_t *top;
+    SSFNetIOResult_t r;
+
+    SSF_REQUIRE(conn != NULL);
+
+    top = _SSFHTTPCTop(conn);
+    r = top->shutdown(top);
+    if ((r == SSF_NET_IO_WANT_WRITE) || (r == SSF_NET_IO_WANT_READ))
+    {
+        _SSFHTTPCPollSoon(nextTimeoutOpt);
+        return;
+    }
+    conn->isOutcomePosted = true;
+    _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_SHUT_DONE, NULL, 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Pumps a SENDING conn: reads for an early response, then sends, or asks for the next piece.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPCPumpSending(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOpt)
@@ -1934,6 +2083,18 @@ static bool _SSFHTTPCPumpSending(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeou
     return isMore;
 }
 
+#if SSF_CONFIG_HTTPC_UNIT_TEST == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Returns slot i, open or not, for the unit test.                                               */
+/* --------------------------------------------------------------------------------------------- */
+SSFHTTPCConn_t *_SSFHTTPCSlotForTest(uint32_t i)
+{
+    SSF_REQUIRE(i < SSF_HTTPC_CONFIG_MAX_CONNS);
+
+    return &_ssfhttpc[i];
+}
+#endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if more work is immediately available.                                           */
 /* --------------------------------------------------------------------------------------------- */
@@ -1950,12 +2111,18 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
     {
         conn = &_ssfhttpc[i];
 
-        /* Is it in use for the app, with no outcome waiting for its machine? */
-        if ((conn->magic != SSF_HTTPC_CONN_MAGIC) || conn->isClosing || conn->isOutcomePosted)
+        /* Is it in use, with no outcome waiting for its machine? */
+        if ((conn->magic != SSF_HTTPC_CONN_MAGIC) || conn->isOutcomePosted) continue;
+
+        /* Is it shutting down (also after Close())? */
+        if (conn->state == SSF_HTTPC_STATE_CLOSING)
         {
-            /* No */
+            _SSFHTTPCPumpShutdown(conn, nextTimeoutOpt);
             continue;
         }
+
+        /* Closed or cancelled by the app: the machine handles it */
+        if (conn->isClosing || conn->isCancelling) continue;
 
         /* Yes, is it opening, sending, reading a response, or kept open and watched? */
         if (conn->state == SSF_HTTPC_STATE_CONNECTING)

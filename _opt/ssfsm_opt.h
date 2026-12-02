@@ -197,6 +197,9 @@ typedef enum
     SSF_SM_EVENT_HTTPC_TO_TOTAL,           /* Timer: the request's totalTimeoutOpt expired */
     SSF_SM_EVENT_HTTPC_TO_KEEPALIVE,       /* Timer: a READY connection idle for keepAliveIdle */
     SSF_SM_EVENT_HTTPC_BODY_OUT,           /* Pump: the next streamed body piece is wanted */
+    SSF_SM_EVENT_HTTPC_CANCEL,             /* API: SSFHTTPCCancel() ended the request */
+    SSF_SM_EVENT_HTTPC_SHUT_DONE,          /* Pump: shutdown() finished or failed */
+    SSF_SM_EVENT_HTTPC_TO_SHUTDOWN,        /* Timer: the shutdown took SHUTDOWN_TICKS */
     SSF_SM_EVENT_MAX
 } SSFSMEventList_t;
 

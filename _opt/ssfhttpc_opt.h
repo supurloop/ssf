@@ -40,6 +40,11 @@ extern "C" {
 #define SSF_HTTPC_CONFIG_MAX_INTERIM            (8u)
 #endif
 
+/* Most ticks a graceful close (shutdown() before close()) may take before it is cut off */
+#ifndef SSF_HTTPC_CONFIG_SHUTDOWN_TICKS
+#define SSF_HTTPC_CONFIG_SHUTDOWN_TICKS         (SSF_TICKS_PER_SEC * 2u)
+#endif
+
 #if (SSF_HTTPC_CONFIG_MAX_CONNS < 1) || (SSF_HTTPC_CONFIG_MAX_CONNS > 64)
 #error SSF_HTTPC_CONFIG_MAX_CONNS must be 1..64.
 #endif

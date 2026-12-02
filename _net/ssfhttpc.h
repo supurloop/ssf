@@ -218,6 +218,8 @@ struct SSFHTTPCConn
     uint64_t bodyOutTotal;               /* Streamed body bytes bodyOutFn gave */
     bool isBodyOutEnd;                   /* The streamed body is all staged */
     bool isEarly;                        /* The final head came before the request was all sent */
+    bool isCancelling;                   /* Cancel() ended the request; its CANCEL is queued */
+    SSFHTTPCReason_t closeReason;        /* CLOSING: the reason its CLOSED event will give */
     size_t rxLen;                        /* Bytes in rxBuf */
     size_t rxScanned;                    /* Bytes of rxBuf already searched for an LF (D10) */
     uint8_t interimCount;                /* 1xx heads skipped for this request */
@@ -255,6 +257,9 @@ void SSFHTTPCClose(SSFHTTPCConn_t *conn);
 /* Accepts a request on an idle connection; returns false if busy or the request is refused. */
 bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req);
 
+/* Ends the request in progress (doneFn CANCELLED) and drops the connection; false if none. */
+bool SSFHTTPCCancel(SSFHTTPCConn_t *conn);
+
 /* Returns the connection state. */
 SSFHTTPCState_t SSFHTTPCGetState(const SSFHTTPCConn_t *conn);
 
@@ -274,6 +279,7 @@ extern uint32_t _SSFHTTPCAllocCountForTest;
 extern uint32_t _SSFHTTPCFreeCountForTest;
 extern void (*_SSFHTTPCReleaseHookForTest)(const SSFHTTPCConn_t *conn);
 extern uint32_t _SSFHTTPCParseCountForTest;
+SSFHTTPCConn_t *_SSFHTTPCSlotForTest(uint32_t i);
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
 
 #ifdef __cplusplus

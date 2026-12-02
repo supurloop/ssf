@@ -3,12 +3,12 @@
 [SSF](../README.md) | [Network](README.md)
 
 **Status: in development.** This page describes what is implemented so far (tasks HTTPC-M01 to
-M09 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
+M10 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
 (its head is built), connecting for it over TCP or TLS, sending it (an in-memory or a streamed
 body), receiving the whole response, head and body (an early one too), keeping the connection
-for the next request, and retrying a request whose kept connection turned out stale. Graceful
-closing, the helpers and the rest of the client arrive in later tasks; the page grows with
-them.
+for the next request, retrying a request whose kept connection turned out stale, cancelling a
+request, and closing connections gracefully. The helpers and the rest of the client arrive in
+later tasks; the page grows with them.
 
 A non-blocking HTTP/1.1 client for up to `SSF_HTTPC_CONFIG_MAX_CONNS` simultaneous connections,
 each to its own origin, over plaintext TCP or TLS 1.3 (with or without a client certificate).
@@ -55,11 +55,12 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   slot with `SSFSMGetActive()`. Whether a slot is in use is plain data that `Open()` and
   `Close()` set at once; the machines model only the connection's life.
 - **Close is asynchronous.** `Close()` makes the pointer dead at once and posts a CLOSE event to
-  the slot's machine; the slot is free again when that event has been handled. With
-  `SSF_CONFIG_ENABLE_THREAD_SUPPORT` 0 that happens inside `Close()`; with 1 it happens at the next
-  `SSFSMTask()`, and until then `Open()` does not take that slot. Each slot counts the events
-  `Close()`, `Request()` and `SSFHTTPCTask()` have posted to its machine and ssfsm has not
-  handled yet; `SSFHTTPCDeInit()` requires every count to be 0 (ssfsm cannot drop a queued
+  the slot's machine. A slot with no open transport is free again when that event has been
+  handled (with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` 0 inside `Close()`, with 1 at the next
+  `SSFSMTask()`); one with an open transport is closed gracefully first (below), and is free
+  once that ends. Until then `Open()` does not take that slot. Each slot counts the events
+  `Close()`, `Cancel()`, `Request()` and `SSFHTTPCTask()` have posted to its machine and ssfsm
+  has not handled yet; `SSFHTTPCDeInit()` requires every count to be 0 (ssfsm cannot drop a queued
   event): run `SSFSMTask()` after the last of those calls.
 - **Requests.** [`SSFHTTPCRequest()`](#ssfhttpcrequest) accepts one request at a time per
   connection (D05; a second is refused while the first is in progress). It builds the whole
@@ -240,7 +241,7 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
 
   | Reason | When |
   |---|---|
-  | `SSF_HTTPC_REASON_KEEPALIVE_IDLE` | It stayed unused for `keepAliveIdle`; it is closed at once |
+  | `SSF_HTTPC_REASON_KEEPALIVE_IDLE` | It stayed unused for `keepAliveIdle`; it is closed gracefully (below) and the slot stays open |
   | `SSF_HTTPC_REASON_PEER_CLOSED` | The server closed it (TLS: with or without close_notify) |
   | `SSF_HTTPC_REASON_PROTOCOL` | Bytes arrived with no request |
   | `SSF_HTTPC_REASON_TRANSPORT_ERROR` | `recv()` returned `ERROR` |
@@ -259,10 +260,24 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   byte of the response (an interim head included), after a timeout (the server may still be
   working on it), or with `isRetryAllowed` false.
 - **Closing a connected or connecting connection.** `Close()` (and `DeInit()`) end the request
-  with `SSF_HTTPC_RESULT_CANCELLED` first; when the close is handled the transport is closed and
+  with `SSF_HTTPC_RESULT_CANCELLED` first; when the close is done the transport is closed and
   `eventFn` gets `SSF_HTTPC_EVENT_CLOSED` with `SSF_HTTPC_REASON_APP_CLOSE`. No other event or
   result is reported for a connection the app has closed. The `conn` passed with that last event
   must not be used.
+- **Graceful closing.** `Close()` of an open connection (a request on it is ended first) and
+  `keepAliveIdle` close it gracefully: the connection moves to `SSF_HTTPC_STATE_CLOSING`, the pump
+  calls the transport's `shutdown()` (over TLS, any data still pending and then close_notify go
+  out) until it is done or fails, but for no longer than `SSF_HTTPC_CONFIG_SHUTDOWN_TICKS`, and
+  then `close()`. A request made while `keepAliveIdle` closes a connection ends that at once and
+  connects again. Failures, timeouts, `Cancel()` and a connection still opening close at once:
+  the stream is broken or abandoned. `DeInit()` cannot wait: it closes at once.
+- **Cancel.** [`SSFHTTPCCancel()`](#ssfhttpccancel) ends the request in progress at once:
+  `doneFn` gets `SSF_HTTPC_RESULT_CANCELLED` (with the status, if a head was accepted) before
+  `Cancel()` returns; the connection, mid-request and so not reusable, is then closed at once
+  with `SSF_HTTPC_EVENT_CLOSED` and `SSF_HTTPC_REASON_CANCELLED` (none if it was not open), and
+  stays open for the next request. Events the pump had already found for the cancelled request
+  are ignored. A request may be made at once, even from `doneFn`: it starts once the cancel is
+  handled. `Cancel()` and `Close()` may be called from any callback; the client stops at once.
 - **TLS.** For https, `Open()` sets up the connection's TLS session over `tcp`: the trust store,
   ALPN offering `http/1.1` (RFC 7301), the trace callback, and the client certificate chain and
   key for mutual TLS, which must match (else `Open()` returns false). The server's certificate
@@ -299,6 +314,7 @@ ssfhttpc is configured in [`_opt/ssfhttpc_opt.h`](../_opt/ssfhttpc_opt.h):
 | `SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE` | `128` | Smallest `txBufSize` accepted. |
 | `SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE` | `256` | Smallest `rxBufSize` accepted. |
 | `SSF_HTTPC_CONFIG_MAX_INTERIM` | `8` | Interim (1xx) response heads skipped per request, 0..255; one more fails the request as malformed. |
+| `SSF_HTTPC_CONFIG_SHUTDOWN_TICKS` | `SSF_TICKS_PER_SEC * 2` | Longest a graceful close may wait for `shutdown()` before it is cut off with `close()`. |
 | `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Longest wait between `pollOpen()` calls while connecting, and between `send()` calls while sending is blocked; `SSFHTTPCTask()` lowers `*nextTimeoutOpt` to it. |
 
 Each connection costs one `SSFHTTPCConn_t` in the static table plus, while open, one heap block
@@ -326,6 +342,7 @@ pool runs out.
 | [e.g.](#ex-open) | [`bool SSFHTTPCOpen(opts, connOut)`](#ssfhttpcopen) | Open a connection slot for one origin |
 | [e.g.](#ex-open) | [`void SSFHTTPCClose(conn)`](#ssfhttpcclose) | Close a connection |
 | [e.g.](#ex-request) | [`bool SSFHTTPCRequest(conn, req)`](#ssfhttpcrequest) | Accept a request on a connection |
+| [e.g.](#ex-cancel) | [`bool SSFHTTPCCancel(conn)`](#ssfhttpccancel) | End the request in progress |
 | | [`SSFHTTPCState_t SSFHTTPCGetState(conn)`](#ssfhttpcgetstate) | The connection's state |
 | | [`bool SSFHTTPCIsBusy(conn)`](#ssfhttpcisbusy) | Whether a request is in progress |
 | [e.g.](#ex-connect) | [`bool SSFHTTPCTask(nextTimeoutOpt)`](#ssfhttpctask) | Pump every connection |
@@ -355,9 +372,10 @@ void SSFHTTPCDeInit(void);
 ```
 
 Ends every open connection (a request in progress gets `doneFn` with
-`SSF_HTTPC_RESULT_CANCELLED`, an open transport is closed with `SSF_HTTPC_EVENT_CLOSED`), frees
-it and unregisters the slots. Not from a callback; every event `Close()`, `Request()` and
-`SSFHTTPCTask()` posted must have been handled by ssfsm first.
+`SSF_HTTPC_RESULT_CANCELLED`, an open transport is closed at once with `SSF_HTTPC_EVENT_CLOSED`,
+a graceful close still running is cut short), frees it and unregisters the slots. Not from a
+callback; every event `Close()`, `Cancel()`, `Request()` and `SSFHTTPCTask()` posted must have
+been handled by ssfsm first.
 
 **Returns:** Nothing. Asserts if not initialized or if a posted event is still unhandled.
 
@@ -397,8 +415,9 @@ client certificate chain does not match its key.
 void SSFHTTPCClose(SSFHTTPCConn_t *conn);
 ```
 
-Closes the connection. `conn` is dead on return; the slot is reusable once ssfsm has handled the
-close (see [Design](#design)).
+Closes the connection: a request in progress ends with `SSF_HTTPC_RESULT_CANCELLED` before
+`Close()` returns, and an open transport is closed gracefully (see [Design](#design)). `conn` is
+dead on return; the slot is reusable once the close is done.
 
 **Returns:** Nothing. Asserts if `conn` is not an open connection.
 
@@ -565,6 +584,59 @@ void ExampleUpload(const uint8_t *data, size_t len)
 }
 ```
 
+<a id="ssfhttpccancel"></a>
+
+### [↑](#functions) [`bool SSFHTTPCCancel()`](#functions)
+
+```c
+bool SSFHTTPCCancel(SSFHTTPCConn_t *conn);
+```
+
+Ends the request in progress on an open connection: its `doneFn` runs with
+`SSF_HTTPC_RESULT_CANCELLED` before `Cancel()` returns, and its connection is closed at once
+(see [Design](#design)); the connection stays open for another request.
+
+**Returns:** `true` if a request was in progress and is now ended; `false` if there was none
+(nothing changes). Asserts if `conn` is not an open connection.
+
+<a id="ex-cancel"></a>
+
+**Example:**
+
+```c
+static bool isEnough;
+
+static bool OnChunk(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *data, size_t dataLen,
+                    size_t *takenOut)
+{
+    (void)ctx; (void)data;
+    *takenOut = dataLen;                 /* E.g. written to storage */
+    if (isEnough) (void)SSFHTTPCCancel(conn);   /* Stop the download from the callback */
+    return true;
+}
+
+static void OnCancelled(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result,
+                        uint16_t status)
+{
+    (void)ctx; (void)conn; (void)status;
+    /* result == SSF_HTTPC_RESULT_CANCELLED once isEnough was set */
+    (void)result;
+}
+
+void ExampleCancel(SSFHTTPCConn_t *conn)
+{
+    SSFHTTPCReq_t req = { 0 };
+
+    req.method = "GET";
+    req.target = "/firmware.bin";
+    req.bodyInFnOpt = OnChunk;
+    req.doneFn = OnCancelled;
+    (void)SSFHTTPCRequest(conn, &req);
+    /* ...pump; later, from anywhere (a button, a timer), instead of setting isEnough: */
+    (void)SSFHTTPCCancel(conn);          /* false if the download already ended */
+}
+```
+
 <a id="ssfhttpcgetstate"></a>
 
 ### [↑](#functions) [`SSFHTTPCState_t SSFHTTPCGetState()`](#functions)
@@ -577,7 +649,7 @@ SSFHTTPCState_t SSFHTTPCGetState(const SSFHTTPCConn_t *conn);
 `SSF_HTTPC_STATE_CONNECTING` while it opens, `SSF_HTTPC_STATE_SENDING` while the request goes
 out, `SSF_HTTPC_STATE_RECV_HEAD` once it is sent, `SSF_HTTPC_STATE_RECV_BODY` while its body
 arrives; `SSF_HTTPC_STATE_READY` once it ends on a kept connection, `SSF_HTTPC_STATE_IDLE` once
-it ends otherwise.
+it ends otherwise; `SSF_HTTPC_STATE_CLOSING` while `keepAliveIdle` closes it gracefully.
 
 <a id="ssfhttpcisbusy"></a>
 
@@ -766,9 +838,10 @@ SSFHTTPCDeInit();                     /* Frees api too */
   connection; the contract checks cannot tell (they catch pointers outside the table, off a slot
   boundary, or to a free or closing slot).
 - **DeInit waits for no one.** It frees every connection at once, ending requests in progress as
-  cancelled and closing transports without waiting, and requires that ssfsm has handled every
-  event `Close()`, `Request()` and `SSFHTTPCTask()` posted (ssfsm cannot drop an event already
-  queued for a slot's machine).
+  cancelled and closing transports without waiting (a graceful close still running is cut
+  short, so a TLS server may not get close_notify), and requires that ssfsm has handled every
+  event `Close()`, `Cancel()`, `Request()` and `SSFHTTPCTask()` posted (ssfsm cannot drop an
+  event already queued for a slot's machine).
 - **Opening is polled.** While a connection opens, `pollOpen()` runs at most every
   `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` (if the app sleeps until `*nextTimeoutOpt`), and the TLS
   handshake's crypto steps (key exchange, chain and signature checks) each return to the app

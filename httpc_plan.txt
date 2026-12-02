@@ -2636,7 +2636,7 @@ and options only.
   randomized run; S9 gcov, mutation, both thread builds, ASan / UBSan, docs, Linux and ARM
   builds, size; commit.
 
-19.7 DECISIONS FOR THIS PLAN (pending)
+19.7 DECISIONS FOR THIS PLAN (U50..U53 approved 2026-12-02, each as recommended (a))
   U50 A response body when the request has no bodyInFn.
       (a) Recommended: read and discarded, the request completes OK (a caller that wants only
           the status, e.g. a webhook, need not write a callback); maxBodyLen still applies.

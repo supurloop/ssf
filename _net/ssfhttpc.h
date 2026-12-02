@@ -125,6 +125,15 @@ typedef enum
     SSF_HTTPC_FRAMING_CLOSE              /* Until the server closes the connection */
 } SSFHTTPCFraming_t;
 
+/* SSFHTTPCBodyToBuf()'s context: the app's buffer; len and isOverflow start 0 and false */
+typedef struct
+{
+    uint8_t *buf;
+    size_t bufSize;
+    size_t len;                          /* Body bytes in buf */
+    bool isOverflow;                     /* The body did not fit; the request was aborted */
+} SSFHTTPCBodyBuf_t;
+
 /* Head of the final response; buf and resp are valid only during the call. false aborts. */
 typedef bool (*SSFHTTPCHeadFn_t)(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *buf,
                                  const SSFHTTPHdrResponse_t *resp);
@@ -256,6 +265,14 @@ void SSFHTTPCClose(SSFHTTPCConn_t *conn);
 
 /* Accepts a request on an idle connection; returns false if busy or the request is refused. */
 bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req);
+
+/* Writes "Basic <base64(user:pass)>" for an Authorization field (RFC 7617); false if refused. */
+bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t outStr,
+                       size_t outSize);
+
+/* bodyInFn collecting the body into the SSFHTTPCBodyBuf_t given as ctx; false on overflow. */
+bool SSFHTTPCBodyToBuf(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *data, size_t dataLen,
+                       size_t *takenOut);
 
 /* Ends the request in progress (doneFn CANCELLED) and drops the connection; false if none. */
 bool SSFHTTPCCancel(SSFHTTPCConn_t *conn);

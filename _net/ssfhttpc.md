@@ -3,12 +3,12 @@
 [SSF](../README.md) | [Network](README.md)
 
 **Status: in development.** This page describes what is implemented so far (tasks HTTPC-M01 to
-M10 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
+M11 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
 (its head is built), connecting for it over TCP or TLS, sending it (an in-memory or a streamed
 body), receiving the whole response, head and body (an early one too), keeping the connection
 for the next request, retrying a request whose kept connection turned out stale, cancelling a
-request, and closing connections gracefully. The helpers and the rest of the client arrive in
-later tasks; the page grows with them.
+request, closing connections gracefully, and two helpers (Basic auth, collecting a body into a
+buffer). The rest of the client arrives in later tasks; the page grows with it.
 
 A non-blocking HTTP/1.1 client for up to `SSF_HTTPC_CONFIG_MAX_CONNS` simultaneous connections,
 each to its own origin, over plaintext TCP or TLS 1.3 (with or without a client certificate).
@@ -343,6 +343,8 @@ pool runs out.
 | [e.g.](#ex-open) | [`void SSFHTTPCClose(conn)`](#ssfhttpcclose) | Close a connection |
 | [e.g.](#ex-request) | [`bool SSFHTTPCRequest(conn, req)`](#ssfhttpcrequest) | Accept a request on a connection |
 | [e.g.](#ex-cancel) | [`bool SSFHTTPCCancel(conn)`](#ssfhttpccancel) | End the request in progress |
+| [e.g.](#ex-rest) | [`bool SSFHTTPCBasicAuth(userStr, passStr, outStr, outSize)`](#ssfhttpcbasicauth) | Build a Basic `Authorization` value (RFC 7617) |
+| [e.g.](#ex-rest) | [`bool SSFHTTPCBodyToBuf(ctx, conn, data, dataLen, takenOut)`](#ssfhttpcbodytobuf) | A `bodyInFn` collecting the body into a buffer |
 | | [`SSFHTTPCState_t SSFHTTPCGetState(conn)`](#ssfhttpcgetstate) | The connection's state |
 | | [`bool SSFHTTPCIsBusy(conn)`](#ssfhttpcisbusy) | Whether a request is in progress |
 | [e.g.](#ex-connect) | [`bool SSFHTTPCTask(nextTimeoutOpt)`](#ssfhttpctask) | Pump every connection |
@@ -634,6 +636,129 @@ void ExampleCancel(SSFHTTPCConn_t *conn)
     (void)SSFHTTPCRequest(conn, &req);
     /* ...pump; later, from anywhere (a button, a timer), instead of setting isEnough: */
     (void)SSFHTTPCCancel(conn);          /* false if the download already ended */
+}
+```
+
+<a id="ssfhttpcbasicauth"></a>
+
+### [↑](#functions) [`bool SSFHTTPCBasicAuth()`](#functions)
+
+```c
+bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t outStr,
+                       size_t outSize);
+```
+
+Writes `"Basic "` followed by the base64 of `user ":" pass` (RFC 7617), the value of an
+`Authorization` (or `Proxy-Authorization`) request field; the app adds the field with
+`fieldsOpt`. The bytes are sent as given (UTF-8 is what servers expect, RFC 7617 2.1). Needs
+`outSize` of at least 7 + 4 x ceil((strlen(user) + 1 + strlen(pass)) / 3).
+
+**Returns:** `true` with `outStr` set; `false`, with `outStr` empty (if `outSize` > 0), when the
+user-id contains `:`, either string contains a control character (0x00..0x1F, 0x7F; RFC 7617 2),
+or the value does not fit. Asserts on a NULL argument.
+
+<a id="ssfhttpcbodytobuf"></a>
+
+### [↑](#functions) [`bool SSFHTTPCBodyToBuf()`](#functions)
+
+<!-- doccheck: skip the typedef from ssfhttpc.h, shown for reference -->
+```c
+typedef struct
+{
+    uint8_t *buf;
+    size_t bufSize;
+    size_t len;          /* Body bytes in buf */
+    bool isOverflow;     /* The body did not fit; the request was aborted */
+} SSFHTTPCBodyBuf_t;
+```
+
+```c
+bool SSFHTTPCBodyToBuf(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *data, size_t dataLen,
+                       size_t *takenOut);
+```
+
+A ready-made `bodyInFnOpt` for REST calls: it appends each span of the body to the
+`SSFHTTPCBodyBuf_t` given as the request's `ctxOpt` (so `headFn` and `doneFn` get it too; an app
+needing more context makes `SSFHTTPCBodyBuf_t` the first member of its own struct). Set `buf`
+and `bufSize`, and `len` 0 and `isOverflow` false, before the request. A body that does not fit
+keeps the bytes that did, sets `isOverflow`, and ends the request with
+`SSF_HTTPC_RESULT_ABORTED`; set `maxBodyLen` to `bufSize` too, and a `Content-Length` too large
+fails at once with `SSF_HTTPC_RESULT_BODY_TOO_LARGE`. The body is not NUL-terminated.
+
+**Returns:** `true` if the whole span fit; `false` (overflow) otherwise. Asserts on a NULL
+argument or `len` above `bufSize`.
+
+<a id="ex-rest"></a>
+
+**Example (REST GET with Basic auth, the body collected):**
+
+```c
+static SSFNetSock_t restSock;
+static uint8_t restBody[512];
+static SSFHTTPCBodyBuf_t restBuf;
+static uint16_t restStatus;
+static SSFHTTPCResult_t restResult = SSF_HTTPC_RESULT_MAX;
+
+static void OnRestDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result,
+                       uint16_t status)
+{
+    (void)ctx; (void)conn;
+    restResult = result;
+    restStatus = status;
+}
+
+void ExampleRest(void)
+{
+    static char auth[64];
+    SSFHTTPHdrField_t fields[2];
+    SSFHTTPCConnOpts_t opts = { 0 };
+    SSFHTTPCReq_t req = { 0 };
+    SSFHTTPCConn_t *conn;
+
+    SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
+    SSFNetSockInit(&restSock);
+    SSFHTTPCInit();
+    opts.host = "api.example.com";
+    opts.tcp = &restSock.transport;
+    opts.txBufSize = 512u;
+    opts.rxBufSize = 1024u;
+    opts.connectTimeout = 10u * SSF_TICKS_PER_SEC;
+    opts.responseTimeout = 10u * SSF_TICKS_PER_SEC;
+    opts.idleTimeout = 5u * SSF_TICKS_PER_SEC;
+    opts.keepAliveIdle = 30u * SSF_TICKS_PER_SEC;
+    if (SSFHTTPCOpen(&opts, &conn) && SSFHTTPCBasicAuth("Aladdin", "open sesame", auth,
+                                                        sizeof(auth)))
+    {
+        fields[0].name = "Authorization";
+        fields[0].value = auth;            /* "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==" */
+        fields[1].name = "Accept";
+        fields[1].value = "application/json";
+        restBuf.buf = restBody;
+        restBuf.bufSize = sizeof(restBody);
+        req.method = "GET";
+        req.target = "/v1/status";
+        req.fieldsOpt = fields;
+        req.fieldCount = 2u;
+        req.bodyInFnOpt = SSFHTTPCBodyToBuf;
+        req.ctxOpt = &restBuf;
+        req.maxBodyLen = sizeof(restBody);
+        req.doneFn = OnRestDone;
+        if (SSFHTTPCRequest(conn, &req))
+        {
+            while (SSFHTTPCIsBusy(conn))
+            {
+                SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
+
+                if (SSFHTTPCTask(&to)) to = 0;
+                (void)SSFSMTask(&to);
+                /* Wait up to to ticks */
+            }
+            /* restResult OK: restStatus, and restBuf.len bytes of JSON in restBody */
+        }
+        SSFHTTPCClose(conn);
+        (void)SSFSMTask(NULL);
+    }
+    SSFHTTPCDeInit();
 }
 ```
 

@@ -4485,6 +4485,168 @@ static void _SSFHTTPCUTCancel(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Checks SSFHTTPCBasicAuth() (RFC 7617) and SSFHTTPCBodyToBuf().                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTHelpers(void)
+{
+    static const struct
+    {
+        const char *user;
+        const char *pass;
+        const char *value;
+    } auths[] =
+    {
+        /* RFC 7617 2 and 2.1 (UTF-8 "123\xC2\xA3") */
+        { "Aladdin", "open sesame", "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==" },
+        { "test", "123\xC2\xA3", "Basic dGVzdDoxMjPCow==" },
+        /* user:pass of 1, 2, 3, 4 bytes (padding 2, 1, 0, 2), an empty user or password */
+        { "", "", "Basic Og==" },
+        { "a", "", "Basic YTo=" },
+        { "a", "b", "Basic YTpi" },
+        { "", "bc", "Basic OmJj" },
+        { "ab", "c", "Basic YWI6Yw==" },
+        /* ':' is allowed in the password; other bytes pass through */
+        { "u", "p:w", "Basic dTpwOnc=" },
+        { "\xFF", "~", "Basic /zp+" },
+    };
+    static const char *const ctls[] = { "\x01", "\x1F", "\x7F", "\t" };
+    static const SSFNetIOResult_t connectOk[] = { SSF_NET_IO_SUCCESS };
+    static uint8_t space[16];
+    SSFHTTPHdrField_t field;
+    SSFHTTPCBodyBuf_t bb;
+    SSFHTTPCUTRec_t rec;
+    SSFHTTPCConn_t *conn;
+    SSFHTTPCReq_t req;
+    char out[64];
+    char ctlStr[8];
+    size_t taken;
+    size_t need;
+    SSFPortTick_t end;
+    uint32_t i;
+
+    /* T1 Vectors */
+    for (i = 0; i < (sizeof(auths) / sizeof(auths[0])); i++)
+    {
+        memset(out, 'z', sizeof(out));
+        SSF_ASSERT(SSFHTTPCBasicAuth(auths[i].user, auths[i].pass, out, sizeof(out)));
+        SSF_ASSERT(strcmp(out, auths[i].value) == 0);
+
+        /* Exactly enough room, and one byte short (left an empty string) */
+        need = strlen(auths[i].value) + 1u;
+        SSF_ASSERT(SSFHTTPCBasicAuth(auths[i].user, auths[i].pass, out, need));
+        SSF_ASSERT(strcmp(out, auths[i].value) == 0);
+        SSF_ASSERT(SSFHTTPCBasicAuth(auths[i].user, auths[i].pass, out, need - 1u) == false);
+        SSF_ASSERT(out[0] == '\0');
+    }
+    SSF_ASSERT(SSFHTTPCBasicAuth("a", "b", out, 0) == false);
+
+    /* T2 Refused: ':' in the user-id, a control character in either (RFC 7617 2, U66) */
+    SSF_ASSERT(SSFHTTPCBasicAuth("a:b", "c", out, sizeof(out)) == false);
+    SSF_ASSERT(out[0] == '\0');
+    for (i = 0; i < (sizeof(ctls) / sizeof(ctls[0])); i++)
+    {
+        snprintf(ctlStr, sizeof(ctlStr), "x%sy", ctls[i]);
+        SSF_ASSERT(SSFHTTPCBasicAuth(ctlStr, "p", out, sizeof(out)) == false);
+        SSF_ASSERT(SSFHTTPCBasicAuth("u", ctlStr, out, sizeof(out)) == false);
+    }
+    SSF_ASSERT_TEST((void)SSFHTTPCBasicAuth(NULL, "p", out, sizeof(out)));
+    SSF_ASSERT_TEST((void)SSFHTTPCBasicAuth("u", NULL, out, sizeof(out)));
+    SSF_ASSERT_TEST((void)SSFHTTPCBasicAuth("u", "p", NULL, sizeof(out)));
+
+    /* T3 BodyToBuf directly: spans appended; exact fit; one byte over keeps what fits */
+    memset(&bb, 0, sizeof(bb));
+    bb.buf = space;
+    bb.bufSize = sizeof(space);
+    conn = _SSFHTTPCSlotForTest(0);
+    SSF_ASSERT(SSFHTTPCBodyToBuf(&bb, conn, (const uint8_t *)"hello ", 6u, &taken));
+    SSF_ASSERT((taken == 6u) && (bb.len == 6u));
+    SSF_ASSERT(SSFHTTPCBodyToBuf(&bb, conn, (const uint8_t *)"0123456789", 10u, &taken));
+    SSF_ASSERT((taken == 10u) && (bb.len == 16u) && (bb.isOverflow == false));
+    SSF_ASSERT(memcmp(space, "hello 0123456789", 16u) == 0);
+    bb.len = 14u;
+    SSF_ASSERT(SSFHTTPCBodyToBuf(&bb, conn, (const uint8_t *)"abc", 3u, &taken) == false);
+    SSF_ASSERT((taken == 2u) && (bb.len == 16u) && bb.isOverflow);
+    SSF_ASSERT(memcmp(&space[14], "ab", 2u) == 0);
+    bb.isOverflow = false;
+    SSF_ASSERT(SSFHTTPCBodyToBuf(&bb, conn, (const uint8_t *)"c", 1u, &taken) == false);
+    SSF_ASSERT((taken == 0u) && (bb.len == 16u) && bb.isOverflow);  /* Already full */
+    SSF_ASSERT_TEST((void)SSFHTTPCBodyToBuf(NULL, conn, space, 1u, &taken));
+    bb.len = bb.bufSize + 1u;
+    SSF_ASSERT_TEST((void)SSFHTTPCBodyToBuf(&bb, conn, space, 1u, &taken));
+    bb.len = 0;
+    bb.buf = NULL;
+    SSF_ASSERT_TEST((void)SSFHTTPCBodyToBuf(&bb, conn, space, 1u, &taken));
+
+    /* T3 On a request: the Authorization value on the wire, a chunked body collected, then */
+    /* one too large (ABORTED, isOverflow), and with maxBodyLen = bufSize a large */
+    /* Content-Length fails before any byte */
+    SSFHTTPCInit();
+    for (i = 0; i < 3u; i++)
+    {
+        static const char *const resp[3] =
+        {
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+            "4\r\n{\"a\"\r\n5\r\n:true\r\n1\r\n}\r\n0\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n01234567890123456789",
+            "HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n01234567890123456789",
+        };
+        SSFHTTPCConnOpts_t opts;
+
+        memset(&bb, 0, sizeof(bb));
+        bb.buf = space;
+        bb.bufSize = sizeof(space);
+        memset(space, 0, sizeof(space));
+        SSF_ASSERT(SSFHTTPCBasicAuth("Aladdin", "open sesame", out, sizeof(out)));
+        field.name = "Authorization";
+        field.value = out;
+        _SSFHTTPCUTOpts(&opts, "example.com", 0);
+        conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+        _utMock[0].pollSeqOpt = connectOk;
+        _utMock[0].pollSeqLen = 1u;
+        _SSFHTTPCUTReq(&req, "GET", "/api");
+        req.fieldsOpt = &field;
+        req.fieldCount = 1u;
+        req.bodyInFnOpt = SSFHTTPCBodyToBuf;
+        req.ctxOpt = &bb;
+        req.maxBodyLen = (i == 2u) ? sizeof(space) : 0u;
+        req.doneFn = _SSFHTTPCUTDone;
+        _utDoneCount = 0;
+        SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+        for (end = SSFPortGetTick64() + SSF_TICKS_PER_SEC;
+             (conn->state != SSF_HTTPC_STATE_RECV_HEAD) && (SSFPortGetTick64() < end); )
+        {
+            _SSFHTTPCUTPump();
+        }
+        _SSFHTTPCUTMockIn(0, resp[i], strlen(resp[i]));
+        for (end = SSFPortGetTick64() + SSF_TICKS_PER_SEC;
+             (_utDoneCount == 0u) && (SSFPortGetTick64() < end); )
+        {
+            _SSFHTTPCUTPump();
+        }
+        SSF_ASSERT(strstr((const char *)_utMock[0].out,
+                          "\r\nAuthorization: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==\r\n") != NULL);
+        SSF_ASSERT((_utDoneCount == 1u) && (_utDoneStatus == 200u));
+        if (i == 0u)
+        {
+            SSF_ASSERT((_utDoneResult == SSF_HTTPC_RESULT_OK) && (bb.len == 10u));
+            SSF_ASSERT((memcmp(space, "{\"a\":true}", 10u) == 0) && (bb.isOverflow == false));
+        }
+        else if (i == 1u)
+        {
+            SSF_ASSERT((_utDoneResult == SSF_HTTPC_RESULT_ABORTED) && bb.isOverflow);
+            SSF_ASSERT((bb.len == sizeof(space)) && (memcmp(space, "0123456789012345", 16u) == 0));
+        }
+        else
+        {
+            SSF_ASSERT((_utDoneResult == SSF_HTTPC_RESULT_BODY_TOO_LARGE) && (bb.len == 0u));
+        }
+        _SSFHTTPCUTEnd(conn);
+    }
+    SSFHTTPCDeInit();
+    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfhttpc unit tests.                                                                 */
 /* --------------------------------------------------------------------------------------------- */
 void SSFHTTPCUnitTest(void)
@@ -4507,6 +4669,7 @@ void SSFHTTPCUnitTest(void)
     _SSFHTTPCUTRetry();
     _SSFHTTPCUTStream();
     _SSFHTTPCUTCancel();
+    _SSFHTTPCUTHelpers();
     SSFSMDeInit();
 }
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */

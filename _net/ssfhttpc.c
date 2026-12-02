@@ -37,6 +37,7 @@
 #include "ssfstr.h"
 #include "ssfdec.h"
 #include "ssfmatch.h"
+#include "ssfbase64.h"
 #include "ssfsm.h"
 #include "ssfhttphdr.h"
 #include "ssfhttpc.h"
@@ -1725,6 +1726,105 @@ bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req)
 
     /* After a Cancel() not yet handled, the CANCEL starts it (24.2); else its REQUEST does */
     if (conn->isCancelling == false) _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_REQUEST, NULL, 0);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with "Basic <base64(user:pass)>" in outStr (RFC 7617), else false.               */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t outStr,
+                       size_t outSize)
+{
+    static const char prefix[] = "Basic ";
+    size_t userLen;
+    size_t passLen;
+    size_t joinLen;
+    size_t groups;
+    size_t at = sizeof(prefix) - 1u;
+    size_t i;
+    size_t j;
+    size_t n;
+    uint8_t group[3];
+
+    SSF_REQUIRE(userStr != NULL);
+    SSF_REQUIRE(passStr != NULL);
+    SSF_REQUIRE(outStr != NULL);
+
+    if (outSize > 0u) outStr[0] = '\0';
+    userLen = strlen(userStr);
+    passLen = strlen(passStr);
+
+    /* The user-id has no ':', and neither has a control character (RFC 7617 2, U66) */
+    for (i = 0; i < userLen; i++)
+    {
+        if ((userStr[i] == ':') || ((uint8_t)userStr[i] < 0x20u) ||
+            ((uint8_t)userStr[i] == 0x7Fu))
+        {
+            return false;
+        }
+    }
+    for (i = 0; i < passLen; i++)
+    {
+        if (((uint8_t)passStr[i] < 0x20u) || ((uint8_t)passStr[i] == 0x7Fu)) return false;
+    }
+
+    /* Does "Basic " + base64(user ":" pass) + NUL fit? */
+    joinLen = userLen + 1u + passLen;
+    groups = (joinLen / 3u) + (((joinLen % 3u) != 0u) ? 1u : 0u);
+    if ((passLen > (SIZE_MAX / 2u)) || (userLen > (SIZE_MAX / 2u)) ||
+        (groups > ((SIZE_MAX - sizeof(prefix)) / 4u)) ||
+        (((groups * 4u) + sizeof(prefix)) > outSize))
+    {
+        return false;
+    }
+
+    /* Yes, user ":" pass encoded three bytes at a time, with no buffer for the joined bytes */
+    memcpy(outStr, prefix, sizeof(prefix) - 1u);
+    for (i = 0; i < joinLen; i += n)
+    {
+        n = ((joinLen - i) < 3u) ? (joinLen - i) : 3u;
+        for (j = 0; j < n; j++)
+        {
+            size_t k = i + j;
+
+            group[j] = (uint8_t)((k < userLen) ? userStr[k] :
+                                 ((k == userLen) ? ':' : passStr[k - userLen - 1u]));
+        }
+        SSF_ASSERT(SSFBase64Encode(group, n, &outStr[at], outSize - at, NULL));
+        at += 4u;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the body span appended to the SSFHTTPCBodyBuf_t ctx, else false: overflow.  */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPCBodyToBuf(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *data, size_t dataLen,
+                       size_t *takenOut)
+{
+    SSFHTTPCBodyBuf_t *bb = (SSFHTTPCBodyBuf_t *)ctx;
+    size_t room;
+    size_t n;
+
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(data != NULL);
+    SSF_REQUIRE(takenOut != NULL);
+    SSF_REQUIRE((bb->buf != NULL) || (bb->bufSize == 0u));
+    SSF_REQUIRE(bb->len <= bb->bufSize);
+    (void)conn;
+
+    /* Take what fits; what does not aborts the request (D07) */
+    room = bb->bufSize - bb->len;
+    n = (dataLen < room) ? dataLen : room;
+    if (n > 0u) memcpy(&bb->buf[bb->len], data, n);
+    bb->len += n;
+    *takenOut = n;
+    if (n < dataLen)
+    {
+        bb->isOverflow = true;
+        return false;
+    }
     return true;
 }
 

@@ -2446,3 +2446,91 @@ and its options only.
       (a) Recommended: leave it to M09 as planned; M04 reads only in RECV_HEAD (early bytes wait
           in the transport until the request is sent).
       (b) Pull reading during SENDING into M04 (part of M09).
+
+
+=====================================================================================================
+18. HTTPC-M05 DETAILED PLAN: choosing the body framing
+=====================================================================================================
+Supersedes the M05 entry of section 4.7. One commit, TDD. Changes ssfhttpc only.
+
+18.1 SCOPE
+  In : when headFn accepts a final head, choose the body framing in the RFC 9112 6.3 order
+       (1.2): no body (HEAD request, 1xx, 204, 304), chunked, Transfer-Encoding errors,
+       Content-Length, close-delimited; fail BAD_FRAMING / UNSUPPORTED_CODING; end requests whose
+       response has no body (U46); the connection after a completed request (U47); bytes after
+       a no-body head (U48); Transfer-Encoding in an HTTP/1.0 response (U49).
+  Out, as already planned: delivering bodies, chunked decoding, maxBodyLen, idleTimeout (M06);
+       reuse of the connection, READY monitoring, leftover bytes after a body (M07).
+
+18.2 FINDINGS (commit fdd2ab5)
+  - SSFHTTPHdrContentLength() (G01) returns NONE, VALID (with the length; "42, 42" is VALID) or
+    INVALID (bad digits, differing values, overflow). SSFHTTPHdrTransferEncoding() (G02) returns
+    NONE, CHUNKED (chunked final, once), OTHER (codings, chunked not final) or INVALID.
+  - Request() drops the method string (only callbacks are kept, D06), so whether the request
+    was HEAD is not known when the head arrives: Request() must record it (isHeadRequest).
+  - RFC 9112 6.1: a client that receives an HTTP/1.0 message with Transfer-Encoding "MUST treat
+    the message as if the framing is faulty, even if a Content-Length is present, and close the
+    connection after processing the message" (U49).
+  - D13: whenever the client closes a connection, the connection event comes before doneFn.
+    SSF_HTTPC_REASON_NOT_PERSISTENT exists for a connection closed because it is not reused.
+  - The HEAD handler already parses the head on its stack (M04), so framing is chosen there at no
+    extra parse; the choice is kept per slot as a mode and, for Content-Length, the bytes left
+    (uint64_t), for M06.
+
+18.3 DESIGN
+  Per slot: isHeadRequest (set by Request(), method exactly "HEAD"); framing (NONE, LENGTH,
+  CHUNKED, CLOSE) and bodyLeft. In the HEAD handler, after headFn accepts:
+    1. isHeadRequest, or status 204 or 304 (1xx never get here): no body. Bytes after headLen:
+       per U48. The request completes (U46).
+    2. HTTP/1.0 with any Transfer-Encoding: per U49.
+    3. TE CHUNKED with any Content-Length field: fail BAD_FRAMING.
+    4. TE CHUNKED: framing CHUNKED.
+    5. TE OTHER: fail UNSUPPORTED_CODING. TE INVALID: fail BAD_FRAMING.
+    6. CL INVALID: fail BAD_FRAMING. CL VALID 0: the request completes (U46). CL VALID n: framing
+       LENGTH, bodyLeft n.
+    7. Otherwise: framing CLOSE.
+  "Fail" closes the transport, CLOSED (PROTOCOL) first, then doneFn(result, status), -> IDLE.
+  "Completes" closes or keeps the connection per U47, then doneFn(OK, status). A body to come
+  (LENGTH, CHUNKED, CLOSE) waits in RECV_BODY with the bytes after the head in place (U43).
+
+18.4 TESTS
+  One case per rule: HEAD request with Content-Length: 100 (no body, OK); 204 and 304 with
+  Content-Length and with Transfer-Encoding (no body); chunked (framing CHUNKED, waits);
+  chunked + Content-Length (BAD_FRAMING); "gzip" and "gzip, chunked, gzip" (UNSUPPORTED_CODING);
+  an invalid Transfer-Encoding (BAD_FRAMING); Content-Length "42, 42" (LENGTH 42), "42, 43" and
+  "4x" (BAD_FRAMING), 0 (completes), 2^64-1 (LENGTH); none of these (CLOSE); HTTP/1.0 with
+  Transfer-Encoding (U49) and with Content-Length (LENGTH). Bytes after a 204 head (U48). headFn
+  sees the head before any framing failure (status passed to doneFn). The method check is exact:
+  "head" is not HEAD. After completion, the connection per U47, and a request made from doneFn
+  connects and completes again. Thread support 1 and 0, ASan / UBSan, gcov.
+  Mutation check: each rule removed or reordered (rule 1 after 3; 3 dropped; TE OTHER treated as
+  CLOSE; CL INVALID ignored; CL 0 waiting), isHeadRequest never set, U48 / U49 behavior
+  inverted, doneFn before the CLOSED event.
+
+18.5 CHECKS AND DOCS
+  As 15.5. ssfhttpc.md: a framing table (rule, response, outcome), completion and the
+  connection after it, the new results; the example verified on real sockets with a 204 and
+  with a HEAD request.
+
+18.6 TDD SEQUENCE
+  S1 fields, the rule tests red; S2 rules 1, 6, 7 and completion; S3 TE rules and U49; S4 U48;
+  S5 gcov, mutation, both thread builds, ASan / UBSan, docs, Linux and ARM builds, size; commit.
+
+18.7 DECISIONS FOR THIS PLAN (pending)
+  U46 A response with no body (HEAD, 204, 304, Content-Length: 0) before M06 delivers bodies.
+      (a) Recommended: the request completes at once with doneFn(OK, status); it is complete,
+          and M06 changes nothing about it.
+      (b) It waits in RECV_BODY like a response with a body, until M06.
+  U47 The connection after a request completes, before M07 adds reuse.
+      (a) Recommended: closed, with CLOSED (NOT_PERSISTENT) before doneFn (D13); the next
+          request connects again. M07 then keeps eligible connections in READY.
+      (b) Kept open in READY with nothing reading it until M07: an unsolicited byte or the
+          server's close goes unseen, and the next request reuses it blindly.
+  U48 Bytes already buffered after the head of a response that has no body.
+      (a) Recommended: the request still completes OK (its response was whole and valid); the
+          bytes are discarded and the connection closed with reason PROTOCOL (they belong to no
+          request).
+      (b) The request fails MALFORMED.
+  U49 Transfer-Encoding in an HTTP/1.0 response (RFC 9112 6.1: framing faulty, close after).
+      (a) Recommended: fail BAD_FRAMING and close; the body is never delivered.
+      (b) Frame the body by the other rules (ignoring Transfer-Encoding) and close after it.

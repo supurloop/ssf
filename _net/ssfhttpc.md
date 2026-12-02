@@ -1641,8 +1641,10 @@ bool ExampleOpenMTLS(SSFHTTPCConn_t **connOut)
   together; a slow handshake (an RSA chain on a small MCU) needs it set accordingly.
 - **Validation so far.** The client is tested by its unit tests (a scripted transport for every
   phase, failure and timeout, both ssfsm threading builds, the sanitizers), RFC 8448 TLS replays,
-  and its examples run against servers on loopback sockets. Fuzzing and live runs against
-  public servers and OpenSSL `s_server` (TLS and mutual TLS) are still to come.
+  a libFuzzer target (`tools/fuzz`), and an interop set over loopback sockets
+  (`tools/httpc-interop`): scripted servers for every framing and failure, Python `http.server`,
+  OpenSSL `s_server` and `gnutls-serv`, TLS and mutual TLS, and these examples run live. Runs
+  against public servers are still to come.
 - **HTTP/1.1 only, one request at a time.** No pipelining, no HTTP/2, no HTTP/1.0 keep-alive, and
   no `Expect: 100-continue` (a large upload a server refuses is still sent until its early
   response arrives).

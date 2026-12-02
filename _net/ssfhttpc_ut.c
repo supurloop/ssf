@@ -975,6 +975,21 @@ typedef struct
     SSFPortTick_t eventTick;             /* When eventFn last ran */
 } SSFHTTPCUTRec_t;
 
+/* U68: each callback checks Task() and DeInit() refuse to run inside it; one bit per type */
+static bool _utIsReentryChecked;
+static uint32_t _utReentrySeen;
+
+/* --------------------------------------------------------------------------------------------- */
+/* In a callback (bit names its type): SSFHTTPCTask() and SSFHTTPCDeInit() must assert.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTNoReentry(uint32_t bit)
+{
+    if (_utIsReentryChecked == false) return;
+    SSF_ASSERT_TEST((void)SSFHTTPCTask(NULL));
+    SSF_ASSERT_TEST(SSFHTTPCDeInit());
+    _utReentrySeen |= bit;
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Appends c to rec's log.                                                                       */
 /* --------------------------------------------------------------------------------------------- */
@@ -994,6 +1009,7 @@ static void _SSFHTTPCUTRecEvent(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCEvent_t
     SSFHTTPCUTRec_t *rec = (SSFHTTPCUTRec_t *)ctx;
 
     SSF_ASSERT(conn != NULL);
+    _SSFHTTPCUTNoReentry(1u);
     _SSFHTTPCUTLog(rec, (event == SSF_HTTPC_EVENT_CONNECTED) ? 'C' :
                         ((event == SSF_HTTPC_EVENT_CONNECT_FAILED) ? 'F' : 'X'));
     rec->reason = reason;
@@ -1031,6 +1047,7 @@ static void _SSFHTTPCUTRecDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t
 {
     SSFHTTPCUTRec_t *rec = (SSFHTTPCUTRec_t *)ctx;
 
+    _SSFHTTPCUTNoReentry(2u);
     _SSFHTTPCUTLog(rec, 'D');
     rec->doneTick = SSFPortGetTick64();
     rec->result = result;
@@ -1054,6 +1071,7 @@ static bool _SSFHTTPCUTRecHead(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *b
     SSFHTTPCUTRec_t *rec = (SSFHTTPCUTRec_t *)ctx;
 
     SSF_ASSERT((conn != NULL) && (buf == conn->rxBuf) && (resp != NULL));
+    _SSFHTTPCUTNoReentry(4u);
     _SSFHTTPCUTLog(rec, 'H');
     rec->headCount++;
     rec->headStatus = resp->status;
@@ -1074,6 +1092,7 @@ static bool _SSFHTTPCUTRecBody(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *d
     size_t n = dataLen;
 
     SSF_ASSERT((conn != NULL) && (data != NULL) && (dataLen > 0u) && (takenOut != NULL));
+    _SSFHTTPCUTNoReentry(8u);
 
     /* A re-offer starts with exactly the bytes left untaken, unchanged (D07) */
     SSF_ASSERT((dataLen >= rec->pendLen) && (memcmp(data, rec->pend, rec->pendLen) == 0));
@@ -3760,6 +3779,7 @@ static bool _SSFHTTPCUTSrcOut(void *ctx, SSFHTTPCConn_t *conn, uint8_t *buf, siz
 
     (void)ctx;
     SSF_ASSERT((conn != NULL) && (buf != NULL) && (bufSize > 0u));
+    _SSFHTTPCUTNoReentry(16u);
     src->calls++;
     *lenOut = 0;
     *isEndOut = false;
@@ -4522,6 +4542,7 @@ static void _SSFHTTPCUTHelpers(void)
     size_t taken;
     size_t need;
     SSFPortTick_t end;
+    SSFHTTPCConnOpts_t opts0;
     uint32_t i;
 
     /* T1 Vectors */
@@ -4642,6 +4663,33 @@ static void _SSFHTTPCUTHelpers(void)
         }
         _SSFHTTPCUTEnd(conn);
     }
+
+    /* U68: from every callback type (eventFn, doneFn, headFn, bodyInFn, bodyOutFn), Task() and */
+    /* DeInit() assert; outside them both still run */
+    memset(&_utSrc, 0, sizeof(_utSrc));
+    _utSrc.data = (const uint8_t *)"hello";
+    _utSrc.len = 5u;
+    conn = _SSFHTTPCUTUpload(&rec, 5u);
+    _utIsReentryChecked = true;
+    _utReentrySeen = 0;
+    _SSFHTTPCUTUploadAll(conn, &rec);
+    _SSFHTTPCUTFeed("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", 3u);
+    _utIsReentryChecked = false;
+    SSF_ASSERT((strcmp(rec.log, "CHD") == 0) && (rec.result == SSF_HTTPC_RESULT_OK));
+    SSF_ASSERT(_utReentrySeen == (2u | 4u | 8u | 16u));
+    _SSFHTTPCUTEnd(conn);
+    _SSFHTTPCUTOpts(&opts0, "example.com", 0);
+    conn = _SSFHTTPCUTOpenRec(&opts0, &rec);
+    _utMock[0].pollSeqOpt = connectOk;
+    _utMock[0].pollSeqLen = 1u;
+    _utIsReentryChecked = true;
+    _SSFHTTPCUTGet(conn, &rec);
+    _SSFHTTPCUTDrain();
+    _SSFHTTPCUTPump();
+    _utIsReentryChecked = false;
+    SSF_ASSERT((strcmp(rec.log, "C") == 0) && ((_utReentrySeen & 1u) != 0u));
+    (void)SSFHTTPCTask(NULL);
+    _SSFHTTPCUTEnd(conn);
     SSFHTTPCDeInit();
     SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
 }

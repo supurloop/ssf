@@ -38,7 +38,8 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              committed cb71788 (spot-checked; full ./ssf not run). M09
              committed 5a0d4a4 (spot-checked; full ./ssf not run). M10
              committed 7796fc9 (spot-checked; full ./ssf not run). M11
-             committed 27496b1 (spot-checked; full ./ssf not run). M12 next.
+             committed 27496b1 (spot-checked; full ./ssf not run). M12 implemented 2026-12-02
+             (uncommitted; spot-checked; U68..U70 approved).
              G08 added 2026-12-02 from the audit of 3b57e1c (ssftlsc accessor, amends U35):
              awaiting approval.
              Size correction (2026-12-01): the text deltas in the G01..G04 commit messages
@@ -511,10 +512,10 @@ Not gaps (checked, no change needed)
 4. THE MODULE: _net/ssfhttpc.{h,c,md}, _net/ssfhttpc_ut.c, _opt/ssfhttpc_opt.h
 =====================================================================================================
 
-4.1 API SKETCH (names final, details refined per task)
+4.1 API SKETCH (aligned with the code at M12; ssfhttpc.h is authoritative)
 
   Configuration (_opt/ssfhttpc_opt.h)
-    SSF_HTTPC_CONFIG_MAX_CONNS           (4u)    1..254
+    SSF_HTTPC_CONFIG_MAX_CONNS           (4u)    1..64
     SSF_HTTPC_CONFIG_MAX_HOST_SIZE       (256u)  2..256, NUL included
     SSF_HTTPC_CONFIG_MAX_INTERIM         (8u)    1xx heads skipped per request before failing
     SSF_HTTPC_CONFIG_OPEN_POLL_TICKS     (SSF_TICKS_PER_SEC / 100u)  pollOpen cadence while WANT
@@ -527,10 +528,12 @@ Not gaps (checked, no change needed)
     typedef struct SSFHTTPCConn SSFHTTPCConn_t;  /* Declared in full in ssfhttpc.h (D04); the
                                                     app only holds pointers to the module's slots */
 
-    typedef enum { SSF_HTTPC_STATE_FREE, SSF_HTTPC_STATE_IDLE,      /* opened, no transport */
+    typedef enum { SSF_HTTPC_STATE_IDLE,                            /* opened, no transport */
                    SSF_HTTPC_STATE_CONNECTING, SSF_HTTPC_STATE_READY,/* connected, no request */
                    SSF_HTTPC_STATE_SENDING, SSF_HTTPC_STATE_RECV_HEAD,
                    SSF_HTTPC_STATE_RECV_BODY, SSF_HTTPC_STATE_CLOSING } SSFHTTPCState_t;
+                   /* Each enum also has _MIN = -1 and _MAX bounds; no FREE state: whether a
+                      slot is in use is data, not a state (M02a) */
 
     typedef enum { SSF_HTTPC_RESULT_OK,                /* final response fully received */
                    SSF_HTTPC_RESULT_CONNECT_FAILED,    /* open() false, or pollOpen failed */
@@ -558,7 +561,8 @@ Not gaps (checked, no change needed)
                    SSF_HTTPC_REASON_KEEPALIVE_IDLE, SSF_HTTPC_REASON_NOT_PERSISTENT,
                    SSF_HTTPC_REASON_PEER_CLOSED, SSF_HTTPC_REASON_TRANSPORT_ERROR,
                    SSF_HTTPC_REASON_PROTOCOL, SSF_HTTPC_REASON_CANCELLED,
-                   SSF_HTTPC_REASON_APP_CLOSE } SSFHTTPCReason_t;
+                   SSF_HTTPC_REASON_APP_CLOSE,
+                   SSF_HTTPC_REASON_TIMEOUT } SSFHTTPCReason_t;  /* a request timed out (M06) */
     /* Connection life event (D13); informational only */
     typedef void (*SSFHTTPCEventFn_t)(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCEvent_t event,
                                       SSFHTTPCReason_t reason);
@@ -613,8 +617,8 @@ Not gaps (checked, no change needed)
         size_t bodyLen;
         SSFHTTPCBodyOutFn_t bodyOutFnOpt;        /* Exclusive with bodyOpt */
         uint64_t bodyOutLen;                     /* Or SSF_HTTPC_LEN_UNKNOWN */
-        bool isRetryAllowed;                     /* Default from method idempotency; app may
-                                                    clear it, may not set it for POST/PATCH */
+        bool isRetryAllowed;                     /* App sets it; cleared for a non-idempotent
+                                                    method or a streamed body */
         uint64_t maxBodyLen;                     /* 0 => no cap */
         SSFPortTick_t responseTimeoutOpt;        /* 0 => connection's */
         SSFPortTick_t totalTimeoutOpt;           /* 0 => none; Request() to doneFn (D12) */
@@ -630,9 +634,10 @@ Not gaps (checked, no change needed)
     bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut);
     void SSFHTTPCClose(SSFHTTPCConn_t *conn);      /* Cancels; graceful shutdown in background */
     bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req);
-    void SSFHTTPCCancel(SSFHTTPCConn_t *conn);     /* done(CANCELLED) now; connection dropped */
-    SSFHTTPCState_t SSFHTTPCGetState(SSFHTTPCConn_t *conn);
-    bool SSFHTTPCIsBusy(SSFHTTPCConn_t *conn);
+    bool SSFHTTPCCancel(SSFHTTPCConn_t *conn);     /* done(CANCELLED) now; connection dropped;
+                                                    false if no request was in progress (U63) */
+    SSFHTTPCState_t SSFHTTPCGetState(const SSFHTTPCConn_t *conn);
+    bool SSFHTTPCIsBusy(const SSFHTTPCConn_t *conn);
     bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt);
     bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t outStr,
                            size_t outSize);      /* "Basic <b64>" for an Authorization field */
@@ -644,10 +649,13 @@ Not gaps (checked, no change needed)
 
   Callback rules (as ssfmqttc): from SSFSMTask() or SSFHTTPCTask() on the one app thread;
   Request/Cancel/Close may be called from any callback, including starting the next request on
-  the same connection from doneFn; SSFHTTPCTask() may not be called from a callback (asserts).
+  the same connection from doneFn; SSFHTTPCTask() and SSFHTTPCDeInit() may not be called from
+  a callback (they assert, through a callback depth ssfhttpc counts, U68).
   Request/Cancel/Close post events to the slot's state machine (SSF_SM_EVENT_HTTPC_REQUEST,
   _CANCEL, _CLOSE); Request() validates and builds the head synchronously so it can return
   false, then posts the event.
+  Also in ssfhttpc.h, not part of the API: SSFHTTPCFraming_t (the chosen body framing, kept per
+  slot), the slot struct's fields, and the unit-test hooks (_SSFHTTPC...ForTest).
 
 4.2 CONNECTION STATE MACHINE (one ssfsm instance per slot, D03; pump events drive it)
     FREE --Open--> IDLE --Request--> CONNECTING --pollOpen SUCCESS--> SENDING

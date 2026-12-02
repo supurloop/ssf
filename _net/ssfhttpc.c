@@ -93,6 +93,7 @@ typedef char _SSFHTTPCSMEvents[(SSF_SM_MAX_ACTIVE_EVENTS >= (3u * SSF_HTTPC_CONF
 /* Module variables                                                                              */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _ssfhttpcMagic;
+static uint32_t _ssfhttpcCallbackDepth;      /* App callbacks running now (U68) */
 static SSFHTTPCConn_t _ssfhttpc[SSF_HTTPC_CONFIG_MAX_CONNS];
 
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
@@ -243,7 +244,9 @@ static void _SSFHTTPCEvent(SSFHTTPCConn_t *conn, SSFHTTPCEvent_t event, SSFHTTPC
 
     if (conn->opts.eventFnOpt != NULL)
     {
+        _ssfhttpcCallbackDepth++;
         conn->opts.eventFnOpt(conn->opts.eventCtxOpt, conn, event, reason);
+        _ssfhttpcCallbackDepth--;
     }
 }
 
@@ -289,7 +292,9 @@ static void _SSFHTTPCDone(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, uint16_
     {
         /* Yes, it is over before its callback runs, which may start the next one */
         conn->isBusy = false;
+        _ssfhttpcCallbackDepth++;
         conn->req.doneFn(conn->req.ctxOpt, conn, result, status);
+        _ssfhttpcCallbackDepth--;
     }
 }
 
@@ -865,8 +870,10 @@ static void _SSFHTTPCPullBody(SSFHTTPCConn_t *conn)
 
     /* Does the app end the request, give a piece, or close or cancel from its callback (its */
     /* CLOSE or CANCEL is queued)? Nothing ready, an empty piece not ending it, stages nothing */
+    _ssfhttpcCallbackDepth++;
     isGiven = conn->req.bodyOutFnOpt(conn->req.ctxOpt, conn, &area[dataOff], dataRoom, &len,
                                      &isEnd);
+    _ssfhttpcCallbackDepth--;
     if (conn->isClosing || conn->isCancelling) return;
     if (isGiven == false)
     {
@@ -1109,8 +1116,10 @@ static void _SSFHTTPCHead(SSFHTTPCConn_t *conn)
     /* Does the app refuse the response, or close or cancel from headFn (handled by the */
     /* CLOSE or CANCEL queued)? */
     conn->status = resp.status;
+    _ssfhttpcCallbackDepth++;
     isAccepted = (conn->req.headFnOpt == NULL) ||
                  conn->req.headFnOpt(conn->req.ctxOpt, conn, conn->rxBuf, &resp);
+    _ssfhttpcCallbackDepth--;
     if (conn->isClosing || conn->isCancelling) return;
     if (isAccepted == false)
     {
@@ -1311,8 +1320,10 @@ static void _SSFHTTPCDeliver(SSFHTTPCConn_t *conn)
         if (conn->req.bodyInFnOpt != NULL)
         {
             taken = 0;
+            _ssfhttpcCallbackDepth++;
             isTaken = conn->req.bodyInFnOpt(conn->req.ctxOpt, conn, conn->rxBuf,
                                             conn->spanLen, &taken);
+            _ssfhttpcCallbackDepth--;
 
             /* Did the app close or cancel from its callback? Its CLOSE or CANCEL is queued */
             if (conn->isClosing || conn->isCancelling) return;
@@ -1528,6 +1539,7 @@ void SSFHTTPCDeInit(void)
     uint32_t i;
 
     SSF_REQUIRE(_ssfhttpcMagic == SSF_HTTPC_INIT_MAGIC);
+    SSF_REQUIRE(_ssfhttpcCallbackDepth == 0u);  /* Not from a callback (U68) */
     for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++) SSF_REQUIRE(_ssfhttpc[i].pending == 0u);
 
     for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
@@ -2205,6 +2217,7 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
     uint32_t i;
 
     SSF_REQUIRE(_ssfhttpcMagic == SSF_HTTPC_INIT_MAGIC);
+    SSF_REQUIRE(_ssfhttpcCallbackDepth == 0u);  /* Not from a callback: no re-entry (U68) */
 
     /* Every slot, one operation each (4.6) */
     for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)

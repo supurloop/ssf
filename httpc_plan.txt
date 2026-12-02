@@ -3102,3 +3102,77 @@ its options only.
       (a) Recommended: the shutdown is abandoned and the transport closed at once (DeInit frees
           everything and cannot wait); documented.
       (b) DeInit requires no connection to be shutting down (the app pumps until they end).
+
+
+=====================================================================================================
+25. HTTPC-M11 DETAILED PLAN: helpers (Basic auth, body-to-buffer)
+=====================================================================================================
+Supersedes the M11 entry of section 4.7. One commit, TDD. Changes ssfhttpc only.
+
+25.1 SCOPE
+  In : SSFHTTPCBasicAuth() building an Authorization value [RFC 7617]; SSFHTTPCBodyToBuf(), a
+       ready-made bodyInFn that collects the body into an app buffer (D07), and its context.
+  Out: anything else of 4.1's sketch not yet built is listed in 25.2 for M12 to settle.
+
+25.2 FINDINGS (commit a732ce0)
+  - 4.1 sketches: bool SSFHTTPCBasicAuth(userStr, passStr, outStr, outSize) giving
+    "Basic <b64>"; typedef struct { uint8_t *buf; size_t bufSize; size_t len; bool isOverflow; }
+    SSFHTTPCBodyBuf_t; bool SSFHTTPCBodyToBuf(ctx, conn, data, dataLen, takenOut).
+  - SSFBase64Encode(in, inLen, outStr, outSize, outLenOpt) writes padded base64 and a NUL, false
+    if it does not fit. Encoding "user:pass" needs the two strings joined; to need no buffer of
+    its own, BasicAuth encodes the joined bytes three at a time (each group, the last padded,
+    through SSFBase64Encode), straight into outStr.
+  - RFC 7617 2: the user-id cannot contain ":"; user-id and password MUST NOT contain control
+    characters (U66). The UTF-8 charset parameter only labels the server's expectation; the
+    client sends the app's bytes as they are.
+  - "Authorization" is not a reserved field (M02a), so the app adds the value with fieldsOpt;
+    SSFHTTPHdrReqAddField() already refuses CR / LF in a value.
+  - A bodyInFn gets the request's one ctxOpt, which doneFn and headFn also get (U67).
+  - 4.1 also says "SSFHTTPCTask() may not be called from a callback (asserts)"; nothing checks
+    it today. Left for M12 to settle (the docs say "not from a callback").
+
+25.3 DESIGN
+  bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t outStr,
+                         size_t outSize): DBC non-NULL strings and output; false when the user
+  contains ':', either contains a control character (U66), the lengths overflow, or
+  "Basic " + base64(user ":" pass) + NUL does not fit outSize (outStr then "" if outSize > 0).
+  SSFHTTPCBodyBuf_t as 4.1; SSFHTTPCBodyToBuf(): DBC ctx (an SSFHTTPCBodyBuf_t, U67) with buf
+  and bufSize consistent, len <= bufSize; takes min(dataLen, room) bytes, appends them; if any
+  did not fit: isOverflow true and returns false (the request ends ABORTED), else true. With
+  maxBodyLen set to bufSize a Content-Length body too large fails before any byte (U51).
+
+25.4 TESTS
+  T1 RFC 7617 2: "Aladdin" / "open sesame" -> "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=="; every
+     join length mod 3 (padding 0, 1, 2), empty user and empty password; a password with ':'
+     allowed; UTF-8 bytes passed through (RFC 7617 2.1's "test" / "123£" example ->
+     "dGVzdDoxMjPCow==").
+  T2 Refusals: ':' in the user; a control character (0x01, 0x1F, 0x7F, TAB) in user or password;
+     outSize exactly enough and one short, and 0; DBC on NULL arguments.
+  T3 BodyToBuf: a body in one span and many; exact fit; one byte over (isOverflow, ABORTED, the
+     bytes that fit kept); with maxBodyLen = bufSize a too-large Content-Length fails first;
+     DBC on a NULL ctx and len > bufSize; the value used as an Authorization field on the wire.
+  Mutation check: ':' allowed, control characters allowed, the "Basic " prefix or padding wrong,
+  the size check off by one, BodyToBuf not setting isOverflow or overwriting the buffer end.
+
+25.5 CHECKS AND DOCS
+  As 15.5. ssfhttpc.md: both helpers with examples (a REST GET with Basic auth collected into a
+  buffer), verified on real sockets against a server checking the Authorization field.
+
+25.6 TDD SEQUENCE
+  S1 prototypes, T1 red; S2 BasicAuth; S3 BodyToBuf; S4 gcov, mutation, both thread builds,
+  ASan / UBSan, docs, Linux and ARM builds, size; commit.
+
+25.7 DECISIONS FOR THIS PLAN (pending)
+  U65 What SSFHTTPCBasicAuth() writes.
+      (a) Recommended: the whole field value, "Basic <base64>" (4.1), ready for an
+          Authorization (or Proxy-Authorization) field.
+      (b) Only the base64 credentials; the app writes "Basic ".
+  U66 Which user-id and password bytes are refused (RFC 7617 2).
+      (a) Recommended: ':' in the user-id and any control character (0x00..0x1F, 0x7F) in either,
+          as RFC 7617 2 requires.
+      (b) Only ':' in the user-id; any other bytes passed through.
+  U67 SSFHTTPCBodyToBuf()'s context.
+      (a) Recommended: an SSFHTTPCBodyBuf_t passed as the request's ctxOpt (4.1); doneFn and
+          headFn then get it too. An app wanting more context makes SSFHTTPCBodyBuf_t the first
+          member of its own struct.
+      (b) A new SSFHTTPCReq_t field, bodyInCtxOpt, given to bodyInFn only (an API change).

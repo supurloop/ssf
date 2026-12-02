@@ -2390,13 +2390,15 @@ and its options only.
       of the rx buffer, with any body bytes after headLen, for M05.
     LINK_FAIL -> close the transport, CLOSED event (PROTOCOL, PEER_CLOSED or TRANSPORT_ERROR),
       then doneFn(result, 0); status 0 because no final head was accepted. -> IDLE.
-    TO_RESPONSE -> close, CLOSED event (reason per U44), doneFn(RESPONSE_TIMEOUT, 0), -> IDLE.
+    TO_RESPONSE -> close, CLOSED event (new SSF_HTTPC_REASON_TIMEOUT, U44), then
+      doneFn(RESPONSE_TIMEOUT, 0), -> IDLE.
     CLOSE and the closing guard as in SENDING.
   headFn aborting: closed, CLOSED with reason CANCELLED (the app ended it), doneFn(ABORTED,
   status) with the final status, since the head was received.
 
 17.4 TESTS
-  T1 200 head in one read: headFn sees status, version, fields; then per U43.
+  T1 200 head in one read: headFn sees status, version, fields; then RECV_BODY (U43), still
+     busy, the head and any body bytes at the front of the rx buffer.
   T2 The head split at every byte (one byte per recv()); also split around CRLFs; parses happen
      only after an LF arrives (count parser calls via a test hook or by checking reparses do
      not occur on LF-free reads: a head with a 200-byte field value fed 1 byte at a time).
@@ -2410,7 +2412,7 @@ and its options only.
      rx buffer.
   T7 headFn returns false -> ABORTED with the status, CLOSED (CANCELLED); headFnOpt NULL is fine.
   T8 responseTimeout: the connection's, and the request's override; expiry -> RESPONSE_TIMEOUT,
-     CLOSED (U44 reason); the timer does not run before the request is sent.
+     CLOSED (SSF_HTTPC_REASON_TIMEOUT, U44); the timer does not run before the request is sent.
   T9 Close in RECV_HEAD; thread support 1: HEAD or LINK_FAIL posted, then Close -> only
      CANCELLED and APP_CLOSE; every slot receiving at once, one recv() per slot per call.
   T10 TLS: after the RFC 8448 handshake and the request, the test encrypts a response head with
@@ -2427,7 +2429,7 @@ and its options only.
   responseTimeout, headFn; the example extended to print the status, verified on real sockets
   against a loopback server that answers with a fixed response.
 
-17.6 DECISIONS FOR THIS PLAN (pending)
+17.6 DECISIONS FOR THIS PLAN (U43..U45 approved 2026-12-02, each as recommended (a))
   U43 Where a request goes after its final head, before M05 / M06 handle bodies.
       (a) Recommended: it waits in RECV_BODY (an in-development gap, as U41; Close() ends it
           CANCELLED); M05 / M06 take it from there with the head and body bytes in place.

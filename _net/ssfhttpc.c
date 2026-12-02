@@ -77,6 +77,13 @@ typedef char _SSFHTTPCSMBlockSize[((SSF_SM_HTTPC_LAST - SSF_SM_HTTPC + 1) ==
 typedef char _SSFHTTPCSMIdRange[(SSF_SM_MAX <= 127) ? 1 : -1];
 typedef char _SSFHTTPCOpenPollTicks[(SSF_HTTPC_CONFIG_OPEN_POLL_TICKS > 0u) ? 1 : -1];
 
+/* ssfsm pools (U56): a busy slot runs a phase timer and TO_TOTAL, each holding a timer and an */
+/* event, and may have one more event queued; other state machines need theirs on top */
+typedef char _SSFHTTPCSMTimers[(SSF_SM_MAX_ACTIVE_TIMERS >= (2u * SSF_HTTPC_CONFIG_MAX_CONNS)) ?
+                               1 : -1];
+typedef char _SSFHTTPCSMEvents[(SSF_SM_MAX_ACTIVE_EVENTS >= (3u * SSF_HTTPC_CONFIG_MAX_CONNS)) ?
+                               1 : -1];
+
 /* --------------------------------------------------------------------------------------------- */
 /* Module variables                                                                              */
 /* --------------------------------------------------------------------------------------------- */
@@ -93,6 +100,8 @@ uint32_t _SSFHTTPCParseCountForTest;
 
 static void _SSFHTTPCStateIdle(SSFSMEventId_t eid, const SSFSMData_t *data,
                                SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
+static void _SSFHTTPCStateActive(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                 SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 static void _SSFHTTPCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data,
                                      SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
@@ -571,6 +580,50 @@ static void _SSFHTTPCStateIdle(SSFSMEventId_t eid, const SSFSMData_t *data,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* ACTIVE: the parent of the request's phases; it owns the total deadline (D12, U54).            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCStateActive(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                 SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
+{
+    SSFHTTPCConn_t *conn;
+    bool isOpening;
+
+    SSF_HTTPC_STATE_REQUIRE();
+
+    /* A child counted any posted event before passing it on; a closing child passes none */
+    conn = _SSFHTTPCActive();
+
+    switch (eid)
+    {
+    case SSF_SM_EVENT_ENTRY:
+        /* Kept across the phases, stopped by ssfsm when the request leaves them (4.5) */
+        if (conn->req.totalTimeoutOpt > 0u)
+        {
+            SSFSMStartTimer(SSF_SM_EVENT_HTTPC_TO_TOTAL, conn->req.totalTimeoutOpt);
+        }
+        break;
+    case SSF_SM_EVENT_HTTPC_TO_TOTAL:
+        /* Not connected yet: the attempt failed (U55); else the connection closes (U44) */
+        isOpening = (conn->state == SSF_HTTPC_STATE_CONNECTING);
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        if (isOpening)
+        {
+            _SSFHTTPCCloseTransport(conn);
+            _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CONNECT_FAILED, SSF_HTTPC_REASON_TIMEOUT);
+            _SSFHTTPCDone(conn, SSF_HTTPC_RESULT_TOTAL_TIMEOUT, 0);
+        }
+        else
+        {
+            _SSFHTTPCFail(conn, SSF_HTTPC_RESULT_TOTAL_TIMEOUT, SSF_HTTPC_REASON_TIMEOUT,
+                          conn->status);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* CONNECTING: the transport opening (TCP connect, TLS handshake) under the connect deadline.    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data,
@@ -581,8 +634,8 @@ static void _SSFHTTPCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
 
-    /* Is the app done with the connection? */
-    if (conn->isClosing && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
+    /* Is the app done with the connection? ssfsm's own events still go through (20.2) */
+    if (conn->isClosing && (eid > SSF_SM_EVENT_SUPER) && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
     {
         /* Yes, its CLOSE is queued; nothing else is reported */
         return;
@@ -611,6 +664,7 @@ static void _SSFHTTPCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
         _SSFHTTPCConnectFailed(conn, SSF_HTTPC_RESULT_CONNECT_TIMEOUT);
         break;
     default:
+        SSF_SM_SUPER(_SSFHTTPCStateActive);
         break;
     }
 }
@@ -660,8 +714,8 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
 
-    /* Is the app done with the connection? */
-    if (conn->isClosing && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
+    /* Is the app done with the connection? ssfsm's own events still go through (20.2) */
+    if (conn->isClosing && (eid > SSF_SM_EVENT_SUPER) && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
     {
         /* Yes, its CLOSE is queued; nothing else is reported */
         return;
@@ -692,6 +746,7 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFHTTPCLinkFailed(conn, (SSFHTTPCResult_t)data[0]);
         break;
     default:
+        SSF_SM_SUPER(_SSFHTTPCStateActive);
         break;
     }
 }
@@ -807,8 +862,8 @@ static void _SSFHTTPCStateRecvHead(SSFSMEventId_t eid, const SSFSMData_t *data,
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
 
-    /* Is the app done with the connection? */
-    if (conn->isClosing && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
+    /* Is the app done with the connection? ssfsm's own events still go through (20.2) */
+    if (conn->isClosing && (eid > SSF_SM_EVENT_SUPER) && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
     {
         /* Yes, its CLOSE is queued; nothing else is reported */
         return;
@@ -853,6 +908,7 @@ static void _SSFHTTPCStateRecvHead(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFHTTPCFail(conn, SSF_HTTPC_RESULT_RESPONSE_TIMEOUT, SSF_HTTPC_REASON_TIMEOUT, 0);
         break;
     default:
+        SSF_SM_SUPER(_SSFHTTPCStateActive);
         break;
     }
 }
@@ -1024,8 +1080,8 @@ static void _SSFHTTPCStateRecvBody(SSFSMEventId_t eid, const SSFSMData_t *data,
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
 
-    /* Is the app done with the connection? */
-    if (conn->isClosing && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
+    /* Is the app done with the connection? ssfsm's own events still go through (20.2) */
+    if (conn->isClosing && (eid > SSF_SM_EVENT_SUPER) && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
     {
         /* Yes, its CLOSE is queued; nothing else is reported */
         return;
@@ -1054,6 +1110,7 @@ static void _SSFHTTPCStateRecvBody(SSFSMEventId_t eid, const SSFSMData_t *data,
         }
         break;
     default:
+        SSF_SM_SUPER(_SSFHTTPCStateActive);
         break;
     }
 }

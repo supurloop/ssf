@@ -179,6 +179,13 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   (`SENDING`) or receives the body (`RECV_BODY`): `SSF_HTTPC_RESULT_IDLE_TIMEOUT`, reason
   `SSF_HTTPC_REASON_TIMEOUT`. Bytes moving either way, or the app taking body bytes, restart it;
   bytes held by the app stop it.
+- **totalTimeoutOpt** (non-zero) is one deadline for the whole request, from `SSFHTTPCRequest()`
+  to `doneFn`, whatever it is doing, the app holding body bytes included; the phase timeouts run
+  alongside it. When it passes, the request ends with `SSF_HTTPC_RESULT_TOTAL_TIMEOUT` and the
+  head's status if one was accepted: before the connection is open, `eventFn` gets
+  `SSF_HTTPC_EVENT_CONNECT_FAILED`, after it `SSF_HTTPC_EVENT_CLOSED`, both with
+  `SSF_HTTPC_REASON_TIMEOUT`. It is an ssfsm timer owned by a parent state of the request's
+  phases, so it does not restart as the request moves on and stops when the request ends.
 - **Body failures.** As for the head, the transport is closed and `eventFn` gets
   `SSF_HTTPC_EVENT_CLOSED` before `doneFn`, which gets the head's status:
 
@@ -191,6 +198,7 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   | `SSF_HTTPC_RESULT_BODY_TOO_LARGE` | `SSF_HTTPC_REASON_CANCELLED` | The body would pass `maxBodyLen` |
   | `SSF_HTTPC_RESULT_ABORTED` | `SSF_HTTPC_REASON_CANCELLED` | `bodyInFn` returned false |
   | `SSF_HTTPC_RESULT_IDLE_TIMEOUT` | `SSF_HTTPC_REASON_TIMEOUT` | No progress for `idleTimeout` (also while sending; status 0 then) |
+  | `SSF_HTTPC_RESULT_TOTAL_TIMEOUT` | `SSF_HTTPC_REASON_TIMEOUT` | `totalTimeoutOpt` passed (in any phase) |
 
 - **Completion.** A request that completes (its body, if any, all taken) gets `doneFn` with
   `SSF_HTTPC_RESULT_OK` and the status. Until connection reuse is implemented the connection is then closed: `eventFn` gets
@@ -244,6 +252,14 @@ ssfhttpc is configured in [`_opt/ssfhttpc_opt.h`](../_opt/ssfhttpc_opt.h):
 Each connection costs one `SSFHTTPCConn_t` in the static table plus, while open, one heap block
 of `txBufSize + rxBufSize + strlen(host) + 1` bytes, and `sizeof(SSFTLSCSession_t)` more for
 https (about 26 KB with ssftlsc's default record sizes).
+
+ssfsm's pools are shared by every state machine in the application. A busy connection runs two
+ssfsm timers (its phase timer and the total deadline), each holding one timer and one event from
+those pools, and may have one more event queued: so `SSFSMInit()` needs room for at least
+`2 * SSF_HTTPC_CONFIG_MAX_CONNS` timers and `3 * SSF_HTTPC_CONFIG_MAX_CONNS` events on top of what
+the application's other state machines use. ssfhttpc.c refuses to compile if
+`SSF_SM_MAX_ACTIVE_TIMERS` or `SSF_SM_MAX_ACTIVE_EVENTS` is below that floor; ssfsm asserts if a
+pool runs out.
 
 <a id="api-summary"></a>
 
@@ -353,7 +369,7 @@ Accepts a request on an open, idle connection and builds its head (see [Design](
 | `isRetryAllowed` | Allow one automatic retry; cleared for a method that is not idempotent. |
 | `responseTimeoutOpt` | 0 for the connection's `responseTimeout`, else this request's. |
 | `maxBodyLen` | 0 for no cap, else the most body bytes delivered. |
-| `totalTimeoutOpt` | Response limit (later tasks). |
+| `totalTimeoutOpt` | 0 for none, else the most the whole request may take, `Request()` to `doneFn`. |
 | `headFnOpt` | Called with the final response head; false aborts the request. |
 | `bodyInFnOpt` | Gets the response body in spans; takes some or all of each; false aborts. NULL discards the body. |
 | `doneFn`, `ctxOpt` | Required; called exactly once when the request ends. `ctxOpt` goes to every callback. |
@@ -534,6 +550,7 @@ void ExampleConnect(void)
         req.headFnOpt = OnHead;
         req.bodyInFnOpt = OnBody;
         req.maxBodyLen = sizeof(bodyBuf);
+        req.totalTimeoutOpt = 10u * SSF_TICKS_PER_SEC;
         req.doneFn = OnDone;
         (void)SSFHTTPCRequest(conn, &req);
 

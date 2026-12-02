@@ -2899,7 +2899,7 @@ Supersedes the M08 entry of section 4.7. One commit, TDD. Changes ssfhttpc only.
   S1 fields, T1 red; S2 retry path and attempt reset; S3 exclusions; S4 deadline, TLS, Close; S5
   gcov, mutation, both thread builds, ASan / UBSan, docs, Linux and ARM builds, size; commit.
 
-22.7 DECISIONS FOR THIS PLAN (pending)
+22.7 DECISIONS FOR THIS PLAN (U58, U59 approved 2026-12-02, each as recommended (a))
   U58 Which failures mean "the kept connection was stale" and so allow the retry.
       (a) Recommended: the transport closing or failing (send or recv CLOSED / ERROR) before
           any response byte. Not a response timeout: the server may be alive and processing,

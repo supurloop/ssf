@@ -100,6 +100,9 @@ typedef enum
 /* Significant hex digits of the largest chunk-size held, a uint64_t */
 #define SSF_HTTP_HDR_CHUNK_SIZE_MAX_DIGITS (2u * sizeof(uint64_t))
 
+/* Longest chunk-size line SSFHTTPHdrChunkBegin() writes: the digits and CRLF */
+#define SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN (SSF_HTTP_HDR_CHUNK_SIZE_MAX_DIGITS + 2u)
+
 typedef enum
 {
     SSF_HTTP_HDR_CHUNK_MORE,         /* Progress made; call again with the rest, or more input */
@@ -167,6 +170,15 @@ void SSFHTTPHdrChunkedInit(SSFHTTPHdrChunked_t *dec);
 SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_t *in,
                                          size_t inLen, size_t *usedOut,
                                          const uint8_t **dataOut, size_t *dataLenOut);
+
+/* Appends the chunk-size line "HEX CRLF" for chunkLen > 0 data octets */
+bool SSFHTTPHdrChunkBegin(uint8_t *buf, size_t bufSize, size_t *lenInOut, uint64_t chunkLen);
+
+/* Appends the CRLF that ends a chunk's data */
+bool SSFHTTPHdrChunkEnd(uint8_t *buf, size_t bufSize, size_t *lenInOut);
+
+/* Appends the last chunk and the empty trailer section: "0" CRLF CRLF */
+bool SSFHTTPHdrChunkLast(uint8_t *buf, size_t bufSize, size_t *lenInOut);
 
 #if SSF_CONFIG_HTTPHDR_UNIT_TEST == 1
 void SSFHTTPHdrUnitTest(void);

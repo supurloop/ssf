@@ -1155,3 +1155,68 @@ SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_
     *usedOut = inLen;
     return SSF_HTTP_HDR_CHUNK_MORE;
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the chunk-size line for chunkLen appended at buf[*lenInOut], else false.    */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPHdrChunkBegin(uint8_t *buf, size_t bufSize, size_t *lenInOut, uint64_t chunkLen)
+{
+    uint8_t be[sizeof(uint64_t)];
+    size_t first = 0;
+    size_t n;
+    size_t i;
+    size_t hexLen;
+
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(lenInOut != NULL);
+    SSF_REQUIRE(*lenInOut <= bufSize);
+    SSF_REQUIRE(chunkLen > 0u);
+
+    /* chunkLen as big-endian bytes, leading zero bytes dropped (RFC 9112 7.1: 1*HEXDIG) */
+    for (i = 0; i < sizeof(be); i++)
+    {
+        be[i] = (uint8_t)(chunkLen >> (8u * ((sizeof(be) - 1u) - i)));
+    }
+    while ((first < (sizeof(be) - 1u)) && (be[first] == 0u)) first++;
+    n = sizeof(be) - first;
+
+    /* Do two digits per byte and CRLF fit? */
+    if (((2u * n) + 2u) > (bufSize - *lenInOut)) return false;
+
+    /* Yes, ssfhex writes a NUL after the digits, where the CR goes next */
+    SSF_ENSURE(SSFHexBinToBytes(&be[first], n, (SSFCStrOut_t)&buf[*lenInOut], (2u * n) + 1u,
+                                &hexLen, false, SSF_HEX_CASE_UPPER));
+    SSF_ENSURE(hexLen == (2u * n));
+    *lenInOut += hexLen;
+    _SSFHTTPHdrPut(buf, lenInOut, "\r\n", 2u);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the CRLF ending a chunk's data appended at buf[*lenInOut], else false.      */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPHdrChunkEnd(uint8_t *buf, size_t bufSize, size_t *lenInOut)
+{
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(lenInOut != NULL);
+    SSF_REQUIRE(*lenInOut <= bufSize);
+
+    if ((bufSize - *lenInOut) < 2u) return false;
+    _SSFHTTPHdrPut(buf, lenInOut, "\r\n", 2u);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the last chunk and the final CRLF appended at buf[*lenInOut], else false.   */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFHTTPHdrChunkLast(uint8_t *buf, size_t bufSize, size_t *lenInOut)
+{
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(lenInOut != NULL);
+    SSF_REQUIRE(*lenInOut <= bufSize);
+
+    /* last-chunk, then an empty trailer section and the final CRLF (RFC 9112 7.1) */
+    if ((bufSize - *lenInOut) < 5u) return false;
+    _SSFHTTPHdrPut(buf, lenInOut, "0\r\n\r\n", 5u);
+    return true;
+}

@@ -13,7 +13,11 @@
  *   - SSFHTTPHdrChunkedDecode, fed the body (the bytes after a COMPLETE head, else the whole
  *     input) in pieces chosen by the seed, gives the same verdict, data and consumed count as a
  *     one-shot decode and as a whole-buffer reference decoder written from RFC 9112 7.1; every
- *     data span lies at the tail of the bytes a call consumed.
+ *     data span lies at the tail of the bytes a call consumed;
+ *   - SSFHTTPHdrChunkBegin / End / Last encode the raw input, cut into chunks by the seed, the
+ *     same into a buffer of exactly the encoded length as into a large one, and the encoding
+ *     decodes (one-shot, in seeded pieces, and by the reference) to DONE with every byte
+ *     consumed and the input as its data.
  * Only contract-legal arguments are passed, so a failed SSF_REQUIRE is a finding too.
  *
  * Run:
@@ -477,6 +481,74 @@ static void _FuzzHHChunked(const uint8_t *b, size_t len, uint32_t seed)
     free(d3);
 }
 
+/* Encodes in[0..inLen) cut into seeded chunks into buf; returns the encoded length, 0 if no fit */
+static size_t _FuzzHHEncode(const uint8_t *in, size_t inLen, uint32_t seed, uint8_t *buf,
+                            size_t bufSize)
+{
+    size_t pos = 0;
+    size_t len = 0;
+
+    while (pos < inLen)
+    {
+        size_t cl;
+
+        seed = (seed * 1103515245u) + 12345u;
+        cl = 1u + ((seed >> 16) % 300u);
+        if (cl > (inLen - pos)) cl = inLen - pos;
+        if (!SSFHTTPHdrChunkBegin(buf, bufSize, &len, cl)) return 0;
+        if ((bufSize - len) < cl) return 0;
+        memcpy(&buf[len], &in[pos], cl);
+        len += cl;
+        if (!SSFHTTPHdrChunkEnd(buf, bufSize, &len)) return 0;
+        pos += cl;
+    }
+    if (!SSFHTTPHdrChunkLast(buf, bufSize, &len)) return 0;
+    return len;
+}
+
+/* Checks that the chunked encoding of in[0..inLen) decodes back to it */
+static void _FuzzHHEncodeRoundTrip(const uint8_t *in, size_t inLen, uint32_t seed)
+{
+    size_t bigSize = (inLen * (SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN + 3u)) + 8u;
+    uint8_t *big = (uint8_t *)malloc(bigSize);
+    uint8_t *exact;
+    uint8_t *d1 = (uint8_t *)malloc(inLen + 1u);
+    uint8_t *d2 = (uint8_t *)malloc(inLen + 1u);
+    uint8_t *d3 = (uint8_t *)malloc(inLen + 1u);
+    size_t encLen;
+    size_t l1;
+    size_t l2;
+    size_t l3;
+    size_t u1;
+    size_t u2;
+    size_t u3;
+
+    if ((big == NULL) || (d1 == NULL) || (d2 == NULL) || (d3 == NULL)) abort();
+    encLen = _FuzzHHEncode(in, inLen, seed, big, bigSize);
+    if (encLen == 0u) abort();
+    exact = (uint8_t *)malloc(encLen);
+    if (exact == NULL) abort();
+    if (_FuzzHHEncode(in, inLen, seed, exact, encLen) != encLen) abort();
+    if (memcmp(exact, big, encLen) != 0) abort();
+
+    if (_FuzzHHRefDecode(exact, encLen, d1, &l1, &u1) != SSF_HTTP_HDR_CHUNK_DONE) abort();
+    if (_FuzzHHStream(exact, encLen, 0u, d2, &l2, &u2) != SSF_HTTP_HDR_CHUNK_DONE) abort();
+    if (_FuzzHHStream(exact, encLen, seed | 1u, d3, &l3, &u3) != SSF_HTTP_HDR_CHUNK_DONE) abort();
+    if ((u1 != encLen) || (u2 != encLen) || (u3 != encLen)) abort();
+    if ((l1 != inLen) || (l2 != inLen) || (l3 != inLen)) abort();
+    if ((inLen > 0u) &&
+        ((memcmp(d1, in, inLen) != 0) || (memcmp(d2, in, inLen) != 0) ||
+         (memcmp(d3, in, inLen) != 0)))
+    {
+        abort();
+    }
+    free(big);
+    free(exact);
+    free(d1);
+    free(d2);
+    free(d3);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     SSFHTTPHdrResponse_t resp;
@@ -507,6 +579,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     {
         _FuzzHHChunked(buf, len, seed);
     }
+    _FuzzHHEncodeRoundTrip(buf, len, seed);
     free(buf);
     return 0;
 }

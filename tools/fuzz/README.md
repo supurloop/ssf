@@ -72,8 +72,12 @@ behavior either side hits on adversarial input also surfaces as an abort.
   decoder one-shot and in seeded pieces of 1..16 bytes, and both must match a
   whole-buffer reference decoder written from RFC 9112 7.1 (verdict, data,
   consumed count), with every data span at the tail of the bytes a call
-  consumed. Seeds in `seed_httphdr/` are the MDN and Wikipedia chunked examples,
-  repeated and conflicting framing fields, quoted lists, extensions, trailers
+  consumed. The raw input is also cut into seeded chunks of 1..300 bytes,
+  encoded with `SSFHTTPHdrChunkBegin` / `End` / `Last` identically into a large
+  buffer and into one of exactly the encoded length, and decoded back by all
+  three decoders to the input with every byte consumed. Seeds in
+  `seed_httphdr/` are the MDN and Wikipedia chunked examples, repeated and
+  conflicting framing fields, quoted lists, extensions, trailers
   and malformed bodies.
 
 ## Running
@@ -154,6 +158,9 @@ quotes, or not checking the last coding; the chunked decoder taking a bare LF
 after data, whitespace before CR, obs-fold in trailers, bytes after DONE, or a
 size line one byte over its limit) each abort within 60 s. A clean 300 s run:
 39,341,682 inputs, 130,703 exec/s, 11,780 new units, 0 aborts (peak RSS 769 MB).
+The encoder round trip (HTTPC-G04) was added later: two deliberate breaks of
+the encoder (a significant size byte dropped, no CRLF after the digits) each
+abort within 60 s, and a clean 120 s run gave 6,580,124 inputs, 0 aborts.
 
 ## Seed corpus
 

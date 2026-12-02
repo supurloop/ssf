@@ -5,8 +5,8 @@
 Builds HTTP/1.1 request heads, parses response heads (RFC 9112) and judges their body framing
 fields, with no I/O, no state and no allocation. It is the head codec shared by SSF's HTTP users:
 the WebSocket handshake in [`ssfnetws`](ssfnetws.md) today, and a full HTTP/1.1 client later.
-Message bodies themselves are read by the caller; this module tells it how a body is framed and
-decodes the chunked transfer coding.
+Message bodies themselves are read and written by the caller; this module tells it how a body
+is framed, decodes the chunked transfer coding, and writes the framing of a chunked body.
 
 [Dependencies](#dependencies) | [Design](#design) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
 
@@ -57,7 +57,10 @@ decodes the chunked transfer coding.
   otherwise) and reading the body are the caller's. A chunked body is decoded with
   [`SSFHTTPHdrChunkedDecode()`](#ssfhttphdrchunkeddecode), a streaming decoder that keeps its
   state in a caller-owned `SSFHTTPHdrChunked_t`, copies nothing, and gives the same result
-  however the bytes are split between calls.
+  however the bytes are split between calls. A chunked body is written with
+  [`SSFHTTPHdrChunkBegin()`](#ssfhttphdrchunkbegin), the data,
+  [`SSFHTTPHdrChunkEnd()`](#ssfhttphdrchunkend) per chunk, then
+  [`SSFHTTPHdrChunkLast()`](#ssfhttphdrchunklast).
 - **Lists.** Comma-separated values (RFC 9110 5.6.1) are split on commas outside quoted-strings
   (5.6.4); a quoted-pair (`\"`) does not end its string. Each element is trimmed of spaces and
   tabs.
@@ -92,6 +95,9 @@ decodes the chunked transfer coding.
 | [e.g.](#ex-te) | [`SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(buf, resp)`](#ssfhttphdrtransferencoding) | Classify the `Transfer-Encoding` fields |
 | [e.g.](#ex-chunked) | [`void SSFHTTPHdrChunkedInit(dec)`](#ssfhttphdrchunkedinit) | Prepare a chunked decoder |
 | [e.g.](#ex-chunked) | [`SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(dec, in, inLen, usedOut, dataOut, dataLenOut)`](#ssfhttphdrchunkeddecode) | Decode chunked framing, yielding data spans |
+| [e.g.](#ex-chunk-encode) | [`bool SSFHTTPHdrChunkBegin(buf, bufSize, lenInOut, chunkLen)`](#ssfhttphdrchunkbegin) | Append a chunk-size line |
+| [e.g.](#ex-chunk-encode) | [`bool SSFHTTPHdrChunkEnd(buf, bufSize, lenInOut)`](#ssfhttphdrchunkend) | Append the CRLF that ends a chunk's data |
+| [e.g.](#ex-chunk-encode) | [`bool SSFHTTPHdrChunkLast(buf, bufSize, lenInOut)`](#ssfhttphdrchunklast) | Append the last chunk and the final CRLF |
 
 <a id="function-reference"></a>
 
@@ -466,6 +472,84 @@ while ((r == SSF_HTTP_HDR_CHUNK_MORE) && (inLen > 0u))
 /* r == SSF_HTTP_HDR_CHUNK_DONE, contentLen == 22, content == "Wikipedia in \r\nchunks." */
 ```
 
+---
+
+<a id="ssfhttphdrchunkbegin"></a>
+
+### [↑](#functions) [`bool SSFHTTPHdrChunkBegin()`](#functions)
+
+```c
+bool SSFHTTPHdrChunkBegin(uint8_t *buf, size_t bufSize, size_t *lenInOut, uint64_t chunkLen);
+```
+
+Appends the chunk-size line for `chunkLen` data octets at `buf[*lenInOut]`: hex digits and CRLF
+(RFC 9112 7.1). The digits are the big-endian bytes of `chunkLen` without leading zero bytes, in
+upper case, so a leading zero digit may remain (`chunkLen` 7 is `07`, 0x1C is `1C`, 0x100 is
+`0100`); `1*HEXDIG` allows it. No chunk extension is written. The line is at most
+`SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN` (18) bytes, which a caller can reserve ahead of data it fills
+in place.
+
+**Returns:** `true` with `*lenInOut` advanced; `false`, with `*lenInOut` and `buf` unchanged, if
+the line does not fit. Asserts on a NULL pointer, `*lenInOut > bufSize`, or `chunkLen` 0 (a
+chunk of size 0 is the last chunk, written by `SSFHTTPHdrChunkLast()` only).
+
+<a id="ssfhttphdrchunkend"></a>
+
+### [↑](#functions) [`bool SSFHTTPHdrChunkEnd()`](#functions)
+
+```c
+bool SSFHTTPHdrChunkEnd(uint8_t *buf, size_t bufSize, size_t *lenInOut);
+```
+
+Appends the CRLF that follows a chunk's data.
+
+**Returns:** `true` with `*lenInOut` advanced; `false`, with `*lenInOut` and `buf` unchanged, if
+2 bytes do not fit. Asserts on a NULL pointer or `*lenInOut > bufSize`.
+
+<a id="ssfhttphdrchunklast"></a>
+
+### [↑](#functions) [`bool SSFHTTPHdrChunkLast()`](#functions)
+
+```c
+bool SSFHTTPHdrChunkLast(uint8_t *buf, size_t bufSize, size_t *lenInOut);
+```
+
+Appends `0` CRLF CRLF: the last chunk, an empty trailer section and the final CRLF. No trailer
+field is written.
+
+**Returns:** `true` with `*lenInOut` advanced; `false`, with `*lenInOut` and `buf` unchanged, if
+5 bytes do not fit. Asserts on a NULL pointer or `*lenInOut > bufSize`.
+
+<a id="ex-chunk-encode"></a>
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+static const char *pieces[] = { "Welcome", "to Mozilla Developer Network" };
+uint8_t body[96];
+size_t bodyLen = 0;
+size_t i;
+bool ok = true;
+
+for (i = 0; i < 2u; i++)
+{
+    size_t n = strlen(pieces[i]);
+
+    ok = ok && SSFHTTPHdrChunkBegin(body, sizeof(body), &bodyLen, n) &&
+         ((sizeof(body) - bodyLen) >= n);
+    if (ok)
+    {
+        memcpy(&body[bodyLen], pieces[i], n);
+        bodyLen += n;
+    }
+    ok = ok && SSFHTTPHdrChunkEnd(body, sizeof(body), &bodyLen);
+}
+ok = ok && SSFHTTPHdrChunkLast(body, sizeof(body), &bodyLen);
+/* ok == true, bodyLen == 52:
+   "07\r\nWelcome\r\n1C\r\nto Mozilla Developer Network\r\n0\r\n\r\n" */
+```
+
 <a id="known-trade-offs"></a>
 
 ## [↑](#ssfhttphdr--http11-message-head-codec) Known Trade-offs
@@ -496,6 +580,9 @@ while ((r == SSF_HTTP_HDR_CHUNK_MORE) && (inLen > 0u))
   not, anywhere, as the head parser does not. Whitespace after a chunk-size is accepted only
   before an extension's `;`, and an extension must match its grammar even though it is then
   ignored: lenient handling of these is what published chunked smuggling relies on.
+- **Chunk sizes keep a leading zero digit.** The encoder writes whole bytes of hex (`07`,
+  `0A`); RFC 9112 allows leading zeros, and the decoder (like every conforming recipient)
+  accepts them. It never writes extensions or trailer fields.
 - **Trailers and extensions are not returned.** Trailer fields are validated and discarded, as
   RFC 9112 7.1.2 allows; extensions are validated and ignored (7.1.1).
 - **Strict Transfer-Encoding.** `chunked` with any parameter and a `Transfer-Encoding` field

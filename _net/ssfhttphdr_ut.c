@@ -1683,6 +1683,206 @@ static void _SSFHTTPHdrUTChunked(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Checks SSFHTTPHdrChunkBegin(), SSFHTTPHdrChunkEnd() and SSFHTTPHdrChunkLast().                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPHdrUTChunkEncode(void)
+{
+    uint8_t buf[64];
+    size_t len;
+
+    /* DBC */
+    len = 0;
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkBegin(NULL, sizeof(buf), &len, 1u));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkBegin(buf, sizeof(buf), NULL, 1u));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkBegin(buf, sizeof(buf), &len, 0u));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkEnd(NULL, sizeof(buf), &len));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkEnd(buf, sizeof(buf), NULL));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkLast(NULL, sizeof(buf), &len));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkLast(buf, sizeof(buf), NULL));
+    len = sizeof(buf) + 1u;
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkBegin(buf, sizeof(buf), &len, 1u));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkEnd(buf, sizeof(buf), &len));
+    SSF_ASSERT_TEST((void)SSFHTTPHdrChunkLast(buf, sizeof(buf), &len));
+
+    /* chunk-size as whole bytes of hex, upper case (RFC 9112 7.1: 1*HEXDIG) */
+    len = 0;
+    SSF_ASSERT(SSFHTTPHdrChunkBegin(buf, sizeof(buf), &len, 0x1Cu));
+    SSF_ASSERT((len == 4u) && (memcmp(buf, "1C\r\n", 4u) == 0));
+
+    /* Exact bytes at every byte-width boundary, formatted independently with snprintf */
+    {
+        uint64_t lens[7u + (3u * 63u)];
+        size_t count = 0;
+        size_t i;
+        uint32_t k;
+
+        lens[count++] = 1u;
+        lens[count++] = 9u;
+        lens[count++] = 0xAu;
+        lens[count++] = 0xFu;
+        lens[count++] = 0xFFFu;
+        lens[count++] = 0x1000u;
+        lens[count++] = 18446744073709551615ull;
+        for (k = 1; k < 64u; k++)
+        {
+            lens[count++] = (uint64_t)1u << k;
+            lens[count++] = ((uint64_t)1u << k) - 1u;
+            lens[count++] = ((uint64_t)1u << k) + 1u;
+        }
+        SSF_ASSERT(count == (sizeof(lens) / sizeof(lens[0])));
+        for (i = 0; i < count; i++)
+        {
+            char expected[32];
+            int width = 2;
+
+            while ((width < 16) && ((lens[i] >> (4 * width)) != 0u)) width += 2;
+            (void)snprintf(expected, sizeof(expected), "%0*llX\r\n", width,
+                           (unsigned long long)lens[i]);
+            len = 0;
+            SSF_ASSERT(SSFHTTPHdrChunkBegin(buf, sizeof(buf), &len, lens[i]));
+            SSF_ASSERT((len == strlen(expected)) && (memcmp(buf, expected, len) == 0));
+            SSF_ASSERT(len <= SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN);
+        }
+        len = 0;
+        SSF_ASSERT(SSFHTTPHdrChunkBegin(buf, sizeof(buf), &len, 18446744073709551615ull));
+        SSF_ASSERT(len == SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN);
+    }
+
+    /* The CRLF after data, and the last chunk with the empty trailer section */
+    len = 0;
+    SSF_ASSERT(SSFHTTPHdrChunkEnd(buf, sizeof(buf), &len));
+    SSF_ASSERT(SSFHTTPHdrChunkLast(buf, sizeof(buf), &len));
+    SSF_ASSERT((len == 7u) && (memcmp(buf, "\r\n0\r\n\r\n", 7u) == 0));
+
+    /* Exactly enough room, and one byte short: false with the length and buffer unchanged */
+    {
+        static const uint64_t fitLens[] = { 1u, 0x100u, 0x10000u, 18446744073709551615ull };
+        size_t off;
+
+        for (off = 0; off <= 7u; off += 7u)
+        {
+            size_t f;
+            uint32_t fn;
+
+            for (fn = 0; fn < (2u + (sizeof(fitLens) / sizeof(fitLens[0]))); fn++)
+            {
+                uint8_t canary[64];
+                size_t need;
+                bool ok;
+
+                if (fn == 0u) need = 2u;
+                else if (fn == 1u) need = 5u;
+                else
+                {
+                    len = 0;
+                    SSF_ASSERT(SSFHTTPHdrChunkBegin(buf, sizeof(buf), &len, fitLens[fn - 2u]));
+                    need = len;
+                }
+                for (f = 0; f < 2u; f++)
+                {
+                    size_t size = off + need - f;
+
+                    memset(buf, SSF_HTTPHDR_UT_CANARY, sizeof(buf));
+                    memcpy(canary, buf, sizeof(canary));
+                    len = off;
+                    if (fn == 0u) ok = SSFHTTPHdrChunkEnd(buf, size, &len);
+                    else if (fn == 1u) ok = SSFHTTPHdrChunkLast(buf, size, &len);
+                    else ok = SSFHTTPHdrChunkBegin(buf, size, &len, fitLens[fn - 2u]);
+                    SSF_ASSERT(ok == (f == 0u));
+                    if (ok) SSF_ASSERT(len == (off + need));
+                    else SSF_ASSERT((len == off) && (memcmp(buf, canary, sizeof(buf)) == 0));
+                }
+            }
+        }
+    }
+
+    /* The MDN and Wikipedia example bodies, re-encoded chunk by chunk, exact bytes */
+    {
+        static const char mdn[] = "07\r\nWelcome\r\n1C\r\nto Mozilla Developer Network\r\n"
+                                  "0\r\n\r\n";
+        static const char wiki[] = "04\r\nWiki\r\n07\r\npedia i\r\n0B\r\nn \r\nchunks.\r\n"
+                                   "0\r\n\r\n";
+        static const char *mdnChunks[] = { "Welcome", "to Mozilla Developer Network" };
+        static const char *wikiChunks[] = { "Wiki", "pedia i", "n \r\nchunks." };
+        uint8_t out[128];
+        uint32_t ex;
+
+        for (ex = 0; ex < 2u; ex++)
+        {
+            const char **chunks = (ex == 0u) ? mdnChunks : wikiChunks;
+            size_t chunkCount = (ex == 0u) ? 2u : 3u;
+            const char *expected = (ex == 0u) ? mdn : wiki;
+            size_t c;
+
+            len = 0;
+            for (c = 0; c < chunkCount; c++)
+            {
+                size_t cl = strlen(chunks[c]);
+
+                SSF_ASSERT(SSFHTTPHdrChunkBegin(out, sizeof(out), &len, cl));
+                memcpy(&out[len], chunks[c], cl);
+                len += cl;
+                SSF_ASSERT(SSFHTTPHdrChunkEnd(out, sizeof(out), &len));
+            }
+            SSF_ASSERT(SSFHTTPHdrChunkLast(out, sizeof(out), &len));
+            SSF_ASSERT((len == strlen(expected)) && (memcmp(out, expected, len) == 0));
+        }
+    }
+
+    /* Round trips: content cut into chunks, encoded, then decoded by both decoders */
+    {
+        static uint8_t content[300];
+        static uint8_t enc[4096];
+        static uint8_t dec[400];
+        static const size_t patterns[] = { 1u, 2u, 7u, 64u, 299u, 300u, 0u };
+        size_t contentLen;
+        size_t p;
+        size_t i;
+
+        for (i = 0; i < sizeof(content); i++) content[i] = (uint8_t)((i * 31u) + 7u);
+        for (contentLen = 0; contentLen <= sizeof(content); contentLen += 13u)
+        {
+            for (p = 0; p < (sizeof(patterns) / sizeof(patterns[0])); p++)
+            {
+                size_t pos = 0;
+                size_t piece = 1;
+                size_t encLen = 0;
+                size_t decLen;
+                size_t used;
+                size_t step;
+
+                /* Pattern 0 cuts uneven pieces of 1, 2, 3, ... bytes */
+                while (pos < contentLen)
+                {
+                    size_t cl = (patterns[p] != 0u) ? patterns[p] : piece++;
+
+                    if (cl > (contentLen - pos)) cl = contentLen - pos;
+                    SSF_ASSERT(SSFHTTPHdrChunkBegin(enc, sizeof(enc), &encLen, cl));
+                    memcpy(&enc[encLen], &content[pos], cl);
+                    encLen += cl;
+                    SSF_ASSERT(SSFHTTPHdrChunkEnd(enc, sizeof(enc), &encLen));
+                    pos += cl;
+                }
+                SSF_ASSERT(SSFHTTPHdrChunkLast(enc, sizeof(enc), &encLen));
+                memcpy(&enc[encLen], "HTTP/1.1", 8u);
+                for (step = 1; step <= (encLen + 8u); step += (encLen + 7u))
+                {
+                    SSF_ASSERT(_SSFHTTPHdrUTChunkedRun(enc, encLen + 8u, step, dec, sizeof(dec),
+                                                       &decLen, &used) ==
+                               SSF_HTTP_HDR_CHUNK_DONE);
+                    SSF_ASSERT((used == encLen) && (decLen == contentLen));
+                    SSF_ASSERT((contentLen == 0u) || (memcmp(dec, content, contentLen) == 0));
+                }
+                SSF_ASSERT(_SSFHTTPHdrUTChunkedRef(enc, encLen + 8u, dec, sizeof(dec), &decLen,
+                                                   &used) == SSF_HTTP_HDR_CHUNK_DONE);
+                SSF_ASSERT((used == encLen) && (decLen == contentLen));
+                SSF_ASSERT((contentLen == 0u) || (memcmp(dec, content, contentLen) == 0));
+            }
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Checks SSFHTTPHdrFieldHasToken() on the list shapes the shared element walk handles.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPHdrUTListShapes(void)
@@ -1728,6 +1928,7 @@ void SSFHTTPHdrUnitTest(void)
     _SSFHTTPHdrUTTransferEncoding();
     _SSFHTTPHdrUTTransferEncodingEdges();
     _SSFHTTPHdrUTChunked();
+    _SSFHTTPHdrUTChunkEncode();
 }
 
 #endif /* SSF_CONFIG_HTTPHDR_UNIT_TEST */

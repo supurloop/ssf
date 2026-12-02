@@ -2535,3 +2535,121 @@ Supersedes the M05 entry of section 4.7. One commit, TDD. Changes ssfhttpc only.
   U49 Transfer-Encoding in an HTTP/1.0 response (RFC 9112 6.1: framing faulty, close after).
       (a) Recommended: fail BAD_FRAMING and close; the body is never delivered.
       (b) Frame the body by the other rules (ignoring Transfer-Encoding) and close after it.
+
+
+=====================================================================================================
+19. HTTPC-M06 DETAILED PLAN: delivering the response body
+=====================================================================================================
+Supersedes the M06 entry of section 4.7. One commit, TDD. Changes ssfhttpc and its ssfsm events
+and options only.
+
+19.1 SCOPE
+  In : RECV_BODY for LENGTH, CHUNKED (G03 decoder) and CLOSE framing; bodyInFn with partial takes
+       and re-offers, reads held while bytes are untaken (D07); maxBodyLen (U51); idleTimeout
+       (D12, U53); completion with doneFn(OK, status) and the connection closed (U47); body
+       failures; a body with no bodyInFn (U50); TLS truncation of a close-delimited body (U52).
+  Out, as already planned: reuse and leftover-byte rules on a kept connection (M07), the total
+       deadline (M06b), retries (M08), Cancel() (M10).
+
+19.2 FINDINGS (commit 0edddfe)
+  - SSFHTTPCBodyInFn_t (ssfhttpc.h:133): (ctx, conn, data, dataLen, *takenOut); *takenOut
+    0..dataLen; the rest is offered again later; false aborts.
+  - SSFHTTPHdrChunkedDecode() (G03) consumes framing from a buffer and returns at most one data
+    span, always at the end of the bytes it consumed, pointing into the caller's buffer; partial
+    tokens live in the decoder, so the client never keeps framing bytes; DONE ends the body and
+    bytes after it are not the body's; MALFORMED is final. SSFHTTPHdrChunked_t is about 40 bytes.
+  - Callbacks so far run inside state handlers, where Close() and Request() only queue events. A
+    bodyInFn called from SSFHTTPCTask() itself would let Close() (with thread support 0)
+    release the slot, and free the rx buffer, while the pump still uses it. So the pump only
+    reads and posts SSF_SM_EVENT_HTTPC_BODY; the RECV_BODY handler offers the bytes.
+  - SSFTLSCIsPeerCloseNotify() (G05) tells an orderly TLS close from a truncation; RFC 9112 9.8
+    makes a close-delimited body ended without close_notify incomplete (U52).
+  - 4.5's idle timer: TO_IDLE re-arms for the remainder when there was progress since it was
+    started, so the pump records the last tick bytes moved instead of posting an event per read;
+    time the app spends not taking bytes does not count (D07).
+  - SENDING has no timer of its own (17.2); idleTimeout covers a send the server never drains
+    (U53).
+  - The final status is needed by doneFn on every path after the head: kept per slot.
+
+19.3 DESIGN
+  Per slot: status; rxOff (start of bytes not yet framed or offered), spanOff / spanLen (a
+  chunk-data or body span offered and not fully taken), bodyTotal (bytes taken, for maxBodyLen),
+  isBodyEnd (the framing says the body is complete), the chunk decoder, lastProgress (tick).
+  On choosing LENGTH / CHUNKED / CLOSE (M05): drop the head from the rx buffer (move the bytes
+  after it to the front); Content-Length above maxBodyLen (when non-zero) fails first (U51).
+  Pump, RECV_BODY, open for the app, no outcome posted:
+    if bytes are pending to offer (an untaken span, or unframed bytes, or the end reached) post
+    BODY without reading (reads held while the app holds bytes, D07); else recv() into the room
+    after rxLen: bytes -> lastProgress = now, post BODY; CLOSED -> post BODY with the closed flag
+    (it completes a CLOSE body, else fails PEER_CLOSED); ERROR -> TRANSPORT_ERROR; WANT / 0 ->
+    nothing.
+  BODY handler: frame and offer, in a loop bounded by the bytes buffered:
+    LENGTH: span = min(bytes, bodyLeft). CHUNKED: decode from rxOff for the next span; MALFORMED
+    fails MALFORMED; DONE ends. CLOSE: all bytes; the end is the server's close (over TLS only
+    with close_notify, else TRUNCATED, U52).
+    Offer the span: total above maxBodyLen -> BODY_TOO_LARGE; bodyInFn false -> ABORTED (reason
+    CANCELLED); *takenOut above the span asserts; a partial take keeps the rest as the pending
+    span and stops the loop (offered again on the next pump). No bodyInFn: taken whole (U50).
+    Consumed bytes are dropped by moving what remains to the front.
+    End reached and nothing pending: complete (U47): CLOSED (NOT_PERSISTENT, or PROTOCOL if
+    bytes follow the body), then doneFn(OK, status).
+  Failures after the head: CLOSED event first (PROTOCOL, PEER_CLOSED, TRANSPORT_ERROR, CANCELLED,
+  TIMEOUT), then doneFn(result, status) (D13), -> IDLE.
+  idleTimeout: TO_IDLE started on entry to SENDING and RECV_BODY (U53); when it fires: progress
+  since it was started, or bytes held by the app -> re-arm for the remainder; else IDLE_TIMEOUT
+  (reason TIMEOUT, U44).
+  New: SSF_SM_EVENT_HTTPC_BODY (data: 1 if the transport closed), SSF_SM_EVENT_HTTPC_TO_IDLE.
+
+19.4 TESTS
+  T1 Content-Length: body in the head's read, in later reads, one byte per read; exactly
+     bodyLeft delivered; bytes after the body close with PROTOCOL, request OK.
+  T2 Chunked: spans across reads, a chunk-size line split at every byte, extensions and
+     trailers, last chunk; MALFORMED mid-body; bytes after the last chunk.
+  T3 Close-delimited: plaintext CLOSED completes OK; over TLS (RFC 8448 keys) a close_notify
+     completes OK and a bare close gives TRUNCATED (U52).
+  T4 Back-pressure: take 0 / part / all; the untaken tail re-offered unchanged and contiguous,
+     also across a chunk boundary; no recv() while bytes are held; *takenOut > dataLen asserts;
+     bodyInFn false -> ABORTED with the status.
+  T5 maxBodyLen: a Content-Length above it fails at the head (U51); chunked and close-delimited
+     bodies fail when delivery would pass it; exactly the cap succeeds.
+  T6 No bodyInFn: the body is read and discarded, the request completes OK (U50).
+  T7 Failures: CLOSED / ERROR mid-body (LENGTH, CHUNKED) -> PEER_CLOSED / TRANSPORT_ERROR with
+     the status; Close() mid-body; queued BODY then Close() (thread support 1).
+  T8 idleTimeout: a network stall in RECV_BODY and in a blocked SENDING fails IDLE_TIMEOUT; slow
+     but steady progress does not; an app holding bytes for longer than idleTimeout does not.
+  T9 Randomized: a seeded run of many requests over every framing with random read splits,
+     random takes and random aborts / server failures: doneFn exactly once per request, the
+     bytes delivered equal the body sent, allocs == frees.
+  T10 Every slot receiving a body at once.
+  Mutation check: span offset after a partial take, reads not held, maxBodyLen off by one,
+  bodyLeft not decremented, chunk DONE ignored, TRUNCATED as OK, idle re-arm dropped, idle
+  counting app time, completion without dropping consumed bytes, doneFn before the event.
+
+19.5 CHECKS AND DOCS
+  As 15.5. ssfhttpc.md: bodies, back-pressure, maxBodyLen, idleTimeout, the new results; the
+  example extended to collect a body, verified on real sockets with Content-Length, chunked
+  and close-delimited responses.
+
+19.6 TDD SEQUENCE
+  S1 fields, events, mock additions, T1 red; S2 LENGTH and completion; S3 back-pressure; S4
+  CHUNKED; S5 CLOSE and TLS truncation; S6 maxBodyLen, no bodyInFn; S7 idleTimeout; S8
+  randomized run; S9 gcov, mutation, both thread builds, ASan / UBSan, docs, Linux and ARM
+  builds, size; commit.
+
+19.7 DECISIONS FOR THIS PLAN (pending)
+  U50 A response body when the request has no bodyInFn.
+      (a) Recommended: read and discarded, the request completes OK (a caller that wants only
+          the status, e.g. a webhook, need not write a callback); maxBodyLen still applies.
+      (b) Request() requires bodyInFn (DBC), so every body has a consumer.
+  U51 A Content-Length above maxBodyLen.
+      (a) Recommended: fail BODY_TOO_LARGE (with the status) as soon as the head arrives,
+          before any byte is delivered.
+      (b) Deliver up to maxBodyLen bytes, then fail, as for chunked and close-delimited bodies.
+  U52 A close-delimited body over TLS that ends without close_notify (RFC 9112 9.8).
+      (a) Recommended: in M06, TRUNCATED (an attacker's TCP reset must not look like a whole
+          body); M10 keeps the rest of the TLS closure work.
+      (b) As planned in M10: until then such a body completes OK.
+  U53 Where idleTimeout applies.
+      (a) Recommended: SENDING and RECV_BODY (RECV_HEAD has responseTimeout, CONNECTING
+          connectTimeout), so a blocked send also ends.
+      (b) RECV_BODY only; a blocked send waits for the total deadline (M06b).

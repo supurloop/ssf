@@ -2654,3 +2654,91 @@ and options only.
       (a) Recommended: SENDING and RECV_BODY (RECV_HEAD has responseTimeout, CONNECTING
           connectTimeout), so a blocked send also ends.
       (b) RECV_BODY only; a blocked send waits for the total deadline (M06b).
+
+
+=====================================================================================================
+20. HTTPC-M06b DETAILED PLAN: the total request deadline (D12)
+=====================================================================================================
+Supersedes the M06b entry of section 4.7. One commit, TDD. Changes ssfhttpc and its ssfsm
+events only.
+
+20.1 SCOPE
+  In : totalTimeoutOpt (already accepted by Request(), 0 = none): one deadline from Request() to
+       doneFn, across connecting, sending, the head and the body, including time the app holds
+       body bytes; expiry ends the request TOTAL_TIMEOUT and closes the connection.
+  Out: the M08 retry case is tested when M08 adds retries (the deadline already spans it by
+       construction).
+
+20.2 FINDINGS (commit 62fa0af)
+  - ssfsm (_fsm/README.md): a child names its parent with SSF_SM_SUPER() in its default case,
+    and unhandled events go on to the parent; ENTRY reaches the parent first when a transition
+    enters it, and the parent is not exited or re-entered on moves between its children; a timer
+    is owned by the handler whose code started it and stops when that handler exits. So a parent
+    of CONNECTING, SENDING, RECV_HEAD and RECV_BODY that starts TO_TOTAL on ENTRY keeps it
+    across those moves and loses it on the way back to IDLE (4.5).
+  - ssfsm learns a state's parent by sending it SSF_SM_EVENT_SUPER during transitions. The child
+    handlers' "app closing" guard returns early for every event but CLOSE; it would hide the
+    parent during the CLOSE transition, so the parent would not be exited and its TO_TOTAL would
+    outlive the request. The guard must let ssfsm's own events (ENTRY, EXIT, SUPER) through.
+  - Each running ssfsm timer holds one timer and one event from ssfsm's pools
+    (ssfsm.c:559-560), which assert when empty. With a phase timer and TO_TOTAL, a busy slot
+    holds 2 timers and 2 events: 8 of each for the default 4 slots, exactly the default
+    SSF_SM_MAX_ACTIVE_TIMERS (8), half of SSF_SM_MAX_ACTIVE_EVENTS (16), shared with every other
+    state machine (U56).
+  - The deadline can end a request before it is connected (no CLOSED then, D13: CONNECT_FAILED
+    is the attempt's event) or after (CLOSED); U55 picks the reason for the first case.
+
+20.3 DESIGN
+  New: _SSFHTTPCStateActive, the parent of CONNECTING, SENDING, RECV_HEAD and RECV_BODY (their
+  default cases name it; their closing guard passes ENTRY, EXIT and SUPER); SSF_SM_EVENT_HTTPC_
+  TO_TOTAL. The parent: ENTRY starts TO_TOTAL when totalTimeoutOpt > 0; TO_TOTAL (not closing):
+  -> IDLE; if the transport was still opening (CONNECTING): close it, CONNECT_FAILED with the
+  U55 reason; else close it, CLOSED with SSF_HTTPC_REASON_TIMEOUT (U44); then
+  doneFn(TOTAL_TIMEOUT, status) with the head's status if one was accepted, else 0. Events a
+  child does not handle reach the parent, which ignores all but TO_TOTAL (posted events are
+  counted by the child, never twice).
+
+20.4 TESTS
+  T1 Expiry in each phase, other timeouts long: CONNECTING (pollOpen never completes): the U55
+     event; SENDING (send blocked), RECV_HEAD (no reply), RECV_BODY (body stalls), and RECV_BODY
+     with the app holding bytes: CLOSED (TIMEOUT), TOTAL_TIMEOUT, status 0 or the head's.
+  T2 It does not restart across phases: connect, send, head and part of the body arrive at
+     intervals; the request ends at its deadline measured from Request(), not from any phase.
+  T3 totalTimeoutOpt 0: no deadline (a stalled body ends by idleTimeout only).
+  T4 No late expiry: a request completes before its deadline and the next request (made from
+     doneFn, without a deadline, kept busy past the first deadline) is not ended by it; the same
+     after Close() and after a failure.
+  T5 Close() and DeInit() while the deadline runs; thread support 1: TO_TOTAL queued behind
+     CLOSE ends nothing more.
+  T6 Every slot busy in RECV_BODY with idleTimeout and TO_TOTAL running (8 timers): fits the
+     default pools and each slot ends on its own deadline.
+  T7 The parent is exited on every way back to IDLE (completion, each failure, Close) - checked
+     through T4's no-late-expiry rule.
+  Mutation check: a child not naming the parent, the closing guard hiding SUPER, TO_TOTAL started
+  by a child (restarts per phase), the deadline started when 0, the connecting case reported as
+  CLOSED, the status dropped, doneFn before the event.
+
+20.5 CHECKS AND DOCS
+  As 15.5. ssfhttpc.md: totalTimeoutOpt, the results table row, the ssfsm pool needs; the
+  example given a total deadline, verified on real sockets against a server that stalls.
+
+20.6 TDD SEQUENCE
+  S1 event, tests red; S2 parent state, children re-parented, the guard; S3 expiry paths; S4
+  gcov, mutation, both thread builds, ASan / UBSan, docs, Linux and ARM builds, size; commit.
+
+20.7 DECISIONS FOR THIS PLAN (pending)
+  U54 How the deadline is held.
+      (a) Recommended: the planned ssfsm parent state owning TO_TOTAL (4.5); ssfsm keeps it
+          across phases and stops it on leaving, so no per-phase code is needed.
+      (b) A per-slot deadline tick, each phase arming its own timer for the earlier of its
+          phase limit and the deadline: one timer per slot, but every phase must get it right.
+  U55 The event when the deadline ends a request still connecting.
+      (a) Recommended: SSF_HTTPC_EVENT_CONNECT_FAILED with SSF_HTTPC_REASON_TIMEOUT (U44's
+          reason; the result TOTAL_TIMEOUT says which deadline).
+      (b) CONNECT_FAILED with SSF_HTTPC_REASON_CONNECT_TIMEOUT, as if connectTimeout passed.
+  U56 ssfsm's pools (2 timers and 2 events per busy slot, shared with other state machines).
+      (a) Recommended: document the need, and a compile-time check in ssfhttpc.c that
+          SSF_SM_MAX_ACTIVE_TIMERS >= 2 * SSF_HTTPC_CONFIG_MAX_CONNS and
+          SSF_SM_MAX_ACTIVE_EVENTS >= 2 * SSF_HTTPC_CONFIG_MAX_CONNS + MAX_CONNS (one queued event
+          per slot), a floor that catches a configuration that can never work.
+      (b) Document it only.

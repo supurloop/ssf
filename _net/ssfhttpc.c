@@ -176,7 +176,8 @@ static SSFHTTPCConn_t *_SSFHTTPCTake(SSFSMEventId_t eid)
     /* Was eid posted by an API call or the pump? */
     if ((eid == SSF_SM_EVENT_HTTPC_CLOSE) || (eid == SSF_SM_EVENT_HTTPC_REQUEST) ||
         (eid == SSF_SM_EVENT_HTTPC_TRANSPORT_OPEN) || (eid == SSF_SM_EVENT_HTTPC_LINK_FAIL) ||
-        (eid == SSF_SM_EVENT_HTTPC_SENT) || (eid == SSF_SM_EVENT_HTTPC_HEAD))
+        (eid == SSF_SM_EVENT_HTTPC_SENT) || (eid == SSF_SM_EVENT_HTTPC_HEAD) ||
+        (eid == SSF_SM_EVENT_HTTPC_BODY))
     {
         /* Yes, it is handled now; an outcome of the pump's work lets it work on the slot again */
         SSF_ASSERT(conn->pending > 0u);
@@ -615,6 +616,40 @@ static void _SSFHTTPCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Starts conn's idle window now: idleTimeout from the last progress (D12, U53).                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCIdleArm(SSFHTTPCConn_t *conn)
+{
+    SSF_REQUIRE(conn != NULL);
+
+    conn->lastProgress = SSFPortGetTick64();
+    SSFSMStartTimer(SSF_SM_EVENT_HTTPC_TO_IDLE, conn->opts.idleTimeout);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if conn's idle timer was re-armed: bytes moved, or the app holds body bytes.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCIdleRearm(SSFHTTPCConn_t *conn)
+{
+    SSFPortTick_t since;
+
+    SSF_REQUIRE(conn != NULL);
+
+    /* Is the app holding body bytes? Waiting on it is not idle time (D07) */
+    if (conn->spanLen > 0u)
+    {
+        _SSFHTTPCIdleArm(conn);
+        return true;
+    }
+
+    /* Did bytes move less than idleTimeout ago? Then wait out the rest */
+    since = SSFPortGetTick64() - conn->lastProgress;
+    if (since >= conn->opts.idleTimeout) return false;
+    SSFSMStartTimer(SSF_SM_EVENT_HTTPC_TO_IDLE, conn->opts.idleTimeout - since);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* SENDING: the pump sends the request; SENT moves on to the response, LINK_FAIL ends it.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
@@ -634,6 +669,17 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
 
     switch (eid)
     {
+    case SSF_SM_EVENT_ENTRY:
+        _SSFHTTPCIdleArm(conn);
+        break;
+    case SSF_SM_EVENT_HTTPC_TO_IDLE:
+        /* No progress for idleTimeout: a send the server never drains ends (U53) */
+        if (_SSFHTTPCIdleRearm(conn) == false)
+        {
+            _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+            _SSFHTTPCFail(conn, SSF_HTTPC_RESULT_IDLE_TIMEOUT, SSF_HTTPC_REASON_TIMEOUT, 0);
+        }
+        break;
     case SSF_SM_EVENT_HTTPC_CLOSE:
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCEnd(conn);
@@ -688,6 +734,7 @@ static void _SSFHTTPCFrame(SSFHTTPCConn_t *conn, const SSFHTTPHdrResponse_t *res
 
     te = SSFHTTPHdrTransferEncoding(conn->rxBuf, resp);
     cl = SSFHTTPHdrContentLength(conn->rxBuf, resp, &len);
+    conn->status = resp->status;
 
     /* Transfer-Encoding in HTTP/1.0 is faulty framing [9112 6.1] (U49); chunked with */
     /* Content-Length is an error [9112 6.3 #3]; codings other than final chunked cannot be */
@@ -706,14 +753,21 @@ static void _SSFHTTPCFrame(SSFHTTPCConn_t *conn, const SSFHTTPHdrResponse_t *res
     {
         fail = SSF_HTTPC_RESULT_BAD_FRAMING;
     }
+    else if ((te == SSF_HTTP_HDR_TE_NONE) && (cl == SSF_HTTP_HDR_CL_VALID) &&
+             (conn->req.maxBodyLen > 0u) && (len > conn->req.maxBodyLen))
+    {
+        /* Known too large before any byte of it is delivered (U51) */
+        fail = SSF_HTTPC_RESULT_BODY_TOO_LARGE;
+    }
     else { /* The framing is usable */ }
 
     /* Is the framing unusable? */
     if (fail != SSF_HTTPC_RESULT_OK)
     {
-        /* Yes, the connection cannot be trusted past the head */
+        /* Yes, the connection cannot be trusted past the head; the app's own cap is its doing */
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
-        _SSFHTTPCFail(conn, fail, SSF_HTTPC_REASON_PROTOCOL, resp->status);
+        _SSFHTTPCFail(conn, fail, (fail == SSF_HTTPC_RESULT_BODY_TOO_LARGE) ?
+                      SSF_HTTPC_REASON_CANCELLED : SSF_HTTPC_REASON_PROTOCOL, resp->status);
     }
     else if ((te == SSF_HTTP_HDR_TE_NONE) && (cl == SSF_HTTP_HDR_CL_VALID) && (len == 0u))
     {
@@ -723,8 +777,14 @@ static void _SSFHTTPCFrame(SSFHTTPCConn_t *conn, const SSFHTTPHdrResponse_t *res
     }
     else
     {
-        /* No, 3. chunked, 6. Content-Length, or 7. until close; the body waits for HTTPC-M06 */
-        if (te == SSF_HTTP_HDR_TE_CHUNKED) conn->framing = SSF_HTTPC_FRAMING_CHUNKED;
+        /* No, 3. chunked, 6. Content-Length, or 7. until close; the head is done with */
+        conn->rxLen -= resp->headLen;
+        memmove(conn->rxBuf, &conn->rxBuf[resp->headLen], conn->rxLen);
+        if (te == SSF_HTTP_HDR_TE_CHUNKED)
+        {
+            conn->framing = SSF_HTTPC_FRAMING_CHUNKED;
+            SSFHTTPHdrChunkedInit(&conn->chunked);
+        }
         else if (cl == SSF_HTTP_HDR_CL_VALID)
         {
             conn->framing = SSF_HTTPC_FRAMING_LENGTH;
@@ -798,7 +858,163 @@ static void _SSFHTTPCStateRecvHead(SSFSMEventId_t eid, const SSFSMData_t *data,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* RECV_BODY: the final head accepted; the body arrives in HTTPC-M05/M06. CLOSE ends it.         */
+/* Drops the first n bytes of conn's rx buffer.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCDrop(SSFHTTPCConn_t *conn, size_t n)
+{
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(n <= conn->rxLen);
+
+    conn->rxLen -= n;
+    memmove(conn->rxBuf, &conn->rxBuf[n], conn->rxLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends conn's request after its head failed with result, from RECV_BODY.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCBodyFail(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result,
+                              SSFHTTPCReason_t reason)
+{
+    SSF_REQUIRE(conn != NULL);
+
+    _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+    _SSFHTTPCFail(conn, result, reason, conn->status);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets conn's span to the next body bytes at the front of its rx buffer; false if malformed.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCNextSpan(SSFHTTPCConn_t *conn)
+{
+    const uint8_t *data = NULL;
+    size_t dataLen = 0;
+    size_t used = 0;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->spanLen == 0u);
+
+    /* Content-Length: the bytes buffered, up to what is left; until close: all of them */
+    if (conn->framing == SSF_HTTPC_FRAMING_LENGTH)
+    {
+        conn->spanLen = (conn->bodyLeft < conn->rxLen) ? (size_t)conn->bodyLeft : conn->rxLen;
+    }
+    else if (conn->framing == SSF_HTTPC_FRAMING_CLOSE) conn->spanLen = conn->rxLen;
+    else
+    {
+        /* Chunked: the decoder takes the framing; its data span is moved to the front */
+        if (SSFHTTPHdrChunkedDecode(&conn->chunked, conn->rxBuf, conn->rxLen, &used, &data,
+                                    &dataLen) == SSF_HTTP_HDR_CHUNK_MALFORMED)
+        {
+            return false;
+        }
+        _SSFHTTPCDrop(conn, (dataLen > 0u) ? (size_t)(data - conn->rxBuf) : used);
+        conn->spanLen = dataLen;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if conn's body has ended by its framing.                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCIsBodyEnd(SSFHTTPCConn_t *conn)
+{
+    uint8_t dummy = 0;
+    const uint8_t *data;
+    size_t dataLen;
+    size_t used;
+
+    SSF_REQUIRE(conn != NULL);
+
+    if (conn->framing == SSF_HTTPC_FRAMING_LENGTH) return (conn->bodyLeft == 0u);
+    if (conn->framing == SSF_HTTPC_FRAMING_CLOSE) return conn->isPeerClosed;
+
+    /* Chunked: the decoder reports DONE again, consuming nothing, once the body has ended */
+    return (SSFHTTPHdrChunkedDecode(&conn->chunked, &dummy, 0, &used, &data, &dataLen) ==
+            SSF_HTTP_HDR_CHUNK_DONE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Offers conn's buffered body bytes to bodyInFn until it holds some, they run out, or it ends.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCDeliver(SSFHTTPCConn_t *conn)
+{
+    size_t taken;
+
+    SSF_REQUIRE(conn != NULL);
+
+    for (;;)
+    {
+        /* Is there no span to offer? Frame the next one */
+        if ((conn->spanLen == 0u) && (_SSFHTTPCNextSpan(conn) == false))
+        {
+            _SSFHTTPCBodyFail(conn, SSF_HTTPC_RESULT_MALFORMED, SSF_HTTPC_REASON_PROTOCOL);
+            return;
+        }
+
+        /* Still none: has the body ended, or did the server close too soon? Else read more */
+        if (conn->spanLen == 0u)
+        {
+            if (_SSFHTTPCIsBodyEnd(conn))
+            {
+                /* Over TLS a body ended by the close needs close_notify [9112 9.8] (U52) */
+                if ((conn->framing == SSF_HTTPC_FRAMING_CLOSE) && (conn->tls != NULL) &&
+                    (SSFTLSCIsPeerCloseNotify(conn->tls) == false))
+                {
+                    _SSFHTTPCBodyFail(conn, SSF_HTTPC_RESULT_TRUNCATED,
+                                      SSF_HTTPC_REASON_PEER_CLOSED);
+                    return;
+                }
+
+                /* The body is whole; any bytes still buffered follow it (U48) */
+                _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+                _SSFHTTPCComplete(conn, conn->status, 0);
+            }
+            else if (conn->isPeerClosed)
+            {
+                _SSFHTTPCBodyFail(conn, SSF_HTTPC_RESULT_PEER_CLOSED,
+                                  SSF_HTTPC_REASON_PEER_CLOSED);
+            }
+            else { /* More bytes are needed */ }
+            return;
+        }
+
+        /* Would the body pass the request's cap? */
+        if ((conn->req.maxBodyLen > 0u) &&
+            (conn->spanLen > (conn->req.maxBodyLen - conn->bodyTotal)))
+        {
+            _SSFHTTPCBodyFail(conn, SSF_HTTPC_RESULT_BODY_TOO_LARGE, SSF_HTTPC_REASON_CANCELLED);
+            return;
+        }
+
+        /* Offer the span; without a bodyInFn the body is discarded (U50) */
+        taken = conn->spanLen;
+        if (conn->req.bodyInFnOpt != NULL)
+        {
+            taken = 0;
+            if (conn->req.bodyInFnOpt(conn->req.ctxOpt, conn, conn->rxBuf, conn->spanLen,
+                                      &taken) == false)
+            {
+                _SSFHTTPCBodyFail(conn, SSF_HTTPC_RESULT_ABORTED, SSF_HTTPC_REASON_CANCELLED);
+                return;
+            }
+            SSF_ASSERT(taken <= conn->spanLen);
+
+            /* Did the app close the connection from its callback? Its CLOSE is queued */
+            if (conn->isClosing) return;
+        }
+
+        /* The taken bytes are gone; the rest stays at the front, offered again later (D07) */
+        if (taken > 0u) conn->lastProgress = SSFPortGetTick64();
+        conn->bodyTotal += taken;
+        if (conn->framing == SSF_HTTPC_FRAMING_LENGTH) conn->bodyLeft -= taken;
+        conn->spanLen -= taken;
+        _SSFHTTPCDrop(conn, taken);
+        if (conn->spanLen > 0u) return;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* RECV_BODY: the pump reads, this handler frames and offers the body under idleTimeout.         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCStateRecvBody(SSFSMEventId_t eid, const SSFSMData_t *data,
                                    SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
@@ -808,12 +1024,37 @@ static void _SSFHTTPCStateRecvBody(SSFSMEventId_t eid, const SSFSMData_t *data,
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
 
-    /* Is it the CLOSE of the slot's connection? */
-    if (eid == SSF_SM_EVENT_HTTPC_CLOSE)
+    /* Is the app done with the connection? */
+    if (conn->isClosing && (eid != SSF_SM_EVENT_HTTPC_CLOSE))
     {
-        /* Yes */
+        /* Yes, its CLOSE is queued; nothing else is reported */
+        return;
+    }
+
+    switch (eid)
+    {
+    case SSF_SM_EVENT_ENTRY:
+        _SSFHTTPCIdleArm(conn);
+        break;
+    case SSF_SM_EVENT_HTTPC_CLOSE:
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCEnd(conn);
+        break;
+    case SSF_SM_EVENT_HTTPC_BODY:
+        _SSFHTTPCDeliver(conn);
+        break;
+    case SSF_SM_EVENT_HTTPC_LINK_FAIL:
+        _SSFHTTPCBodyFail(conn, (SSFHTTPCResult_t)data[0], SSF_HTTPC_REASON_TRANSPORT_ERROR);
+        break;
+    case SSF_SM_EVENT_HTTPC_TO_IDLE:
+        /* No progress for idleTimeout, the app holding no bytes: the body stalled (D12) */
+        if (_SSFHTTPCIdleRearm(conn) == false)
+        {
+            _SSFHTTPCBodyFail(conn, SSF_HTTPC_RESULT_IDLE_TIMEOUT, SSF_HTTPC_REASON_TIMEOUT);
+        }
+        break;
+    default:
+        break;
     }
 }
 
@@ -1034,6 +1275,10 @@ bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req)
     conn->isHeadRequest = _SSFHTTPCIsOneOf(req->method, _ssfhttpcHeadMethod, 1u, false);
     conn->framing = SSF_HTTPC_FRAMING_NONE;
     conn->bodyLeft = 0;
+    conn->bodyTotal = 0;
+    conn->spanLen = 0;
+    conn->status = 0;
+    conn->isPeerClosed = false;
     conn->req = *req;
     conn->req.method = NULL;
     conn->req.target = NULL;
@@ -1160,6 +1405,7 @@ static bool _SSFHTTPCPumpSend(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOp
         /* Yes; the tx buffer is never changed, so a retry can send it again (D06) */
         SSF_ASSERT(sent <= left);
         conn->txSent += sent;
+        conn->lastProgress = SSFPortGetTick64();
 
         /* Is more of the request left, or is its body streamed (U41: waits for HTTPC-M09)? */
         if (conn->txSent < conn->txLen) return true;
@@ -1270,6 +1516,50 @@ static bool _SSFHTTPCPumpRecv(SSFHTTPCConn_t *conn)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads body bytes for conn, or has buffered ones offered; returns true if bytes came.          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCPumpBody(SSFHTTPCConn_t *conn)
+{
+    SSFNetTransport_t *top;
+    SSFNetIOResult_t r;
+    size_t got = 0;
+    bool isRead = false;
+
+    SSF_REQUIRE(conn != NULL);
+
+    /* Are no bytes buffered (held by the app, or after the head)? A close is handled at once */
+    if (conn->rxLen == 0u)
+    {
+        /* No, read; reads are held while the app holds bytes (D07) */
+        top = _SSFHTTPCTop(conn);
+        r = top->recv(top, conn->rxBuf, conn->opts.rxBufSize, &got);
+        if ((r == SSF_NET_IO_SUCCESS) && (got > 0u))
+        {
+            SSF_ASSERT(got <= conn->opts.rxBufSize);
+            conn->rxLen = got;
+            conn->lastProgress = SSFPortGetTick64();
+            isRead = true;
+        }
+        else if (r == SSF_NET_IO_CLOSED) conn->isPeerClosed = true;
+        else if ((r != SSF_NET_IO_SUCCESS) && (r != SSF_NET_IO_WANT_READ) &&
+                 (r != SSF_NET_IO_WANT_WRITE))
+        {
+            _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_TRANSPORT_ERROR);
+            return false;
+        }
+        else { /* Nothing yet */ }
+    }
+
+    /* Anything for the machine to offer or end? */
+    if ((conn->rxLen > 0u) || conn->isPeerClosed)
+    {
+        conn->isOutcomePosted = true;
+        _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_BODY, NULL, 0);
+    }
+    return isRead;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if more work is immediately available.                                           */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
@@ -1292,7 +1582,7 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
             continue;
         }
 
-        /* Yes, is it opening, sending with bytes left, or reading a response head? */
+        /* Yes, is it opening, sending with bytes left, or reading a response head or body? */
         if (conn->state == SSF_HTTPC_STATE_CONNECTING)
         {
             _SSFHTTPCPumpOpen(conn, nextTimeoutOpt);
@@ -1304,6 +1594,10 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
         else if (conn->state == SSF_HTTPC_STATE_RECV_HEAD)
         {
             if (_SSFHTTPCPumpRecv(conn)) isMore = true;
+        }
+        else if (conn->state == SSF_HTTPC_STATE_RECV_BODY)
+        {
+            if (_SSFHTTPCPumpBody(conn)) isMore = true;
         }
         else { /* Nothing to pump */ }
     }

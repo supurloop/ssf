@@ -3,13 +3,12 @@
 [SSF](../README.md) | [Network](README.md)
 
 **Status: in development.** This page describes what is implemented so far (tasks HTTPC-M01 to
-M05 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
-(its head is built), connecting for it over TCP or TLS, sending it, receiving the response head
-and choosing how its body is framed. A response with no body completes the request; one with a
-body waits in `SSF_HTTPC_STATE_RECV_BODY`, with the head and any body bytes at the start of the
-rx buffer; a request with a streamed body (`bodyOutFnOpt`) sends its head and then waits in
-`SSF_HTTPC_STATE_SENDING`. Response bodies, connection reuse, streamed request bodies and the
-rest of the client arrive in later tasks; the page grows with them.
+M06 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
+(its head is built), connecting for it over TCP or TLS, sending it, and receiving the whole
+response, head and body. Each connection is closed after its response. A request with a streamed
+body (`bodyOutFnOpt`) sends its head and then waits in `SSF_HTTPC_STATE_SENDING` until
+`idleTimeout` ends it. Connection reuse, streamed request bodies and the rest of the client
+arrive in later tasks; the page grows with them.
 
 A non-blocking HTTP/1.1 client for up to `SSF_HTTPC_CONFIG_MAX_CONNS` simultaneous connections,
 each to its own origin, over plaintext TCP or TLS 1.3 (with or without a client certificate).
@@ -156,10 +155,45 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   | 7 | None of the above | A body until the server closes the connection |
 
   A framing failure closes the connection with `SSF_HTTPC_EVENT_CLOSED` and reason
-  `SSF_HTTPC_REASON_PROTOCOL`, then `doneFn` gets the result and the head's status. A response
-  with a body waits in `RECV_BODY` until body delivery is implemented.
-- **Completion.** A request that completes gets `doneFn` with `SSF_HTTPC_RESULT_OK` and the
-  status. Until connection reuse is implemented the connection is then closed: `eventFn` gets
+  `SSF_HTTPC_REASON_PROTOCOL`, then `doneFn` gets the result and the head's status. A
+  `Content-Length` above the request's `maxBodyLen` fails at once with
+  `SSF_HTTPC_RESULT_BODY_TOO_LARGE` (reason `SSF_HTTPC_REASON_CANCELLED`), before any byte of it.
+- **Receiving the body.** In `RECV_BODY` the pump reads into the rx buffer (the head is dropped
+  first; bytes that came with it are the body's start) and the state machine offers the body to
+  `bodyInFn`, so the callback runs where `Close()` only queues its event and is safe to call.
+  Content-Length bodies are counted down, chunked bodies decoded with
+  `SSFHTTPHdrChunkedDecode()` (extensions ignored, trailers discarded, RFC 9112 7.1), and a body
+  without either ends when the server closes the connection; over TLS that close must come with
+  close_notify, or the request ends `SSF_HTTPC_RESULT_TRUNCATED` (RFC 9112 9.8). Without a
+  `bodyInFn` the body is read and discarded. Nothing is copied: `bodyInFn` gets a span of the rx
+  buffer.
+- **Back-pressure.** `bodyInFn` sets `*takenOut` to the bytes it took, 0 to all of them. The
+  rest stays at the front of the rx buffer and is offered again, unchanged and contiguous, on a
+  later `SSFHTTPCTask()`; meanwhile the transport is not read, so TCP flow control holds the
+  server, and that time does not count as idle. A download can go to slow storage a page at a
+  time. Returning false ends the request `SSF_HTTPC_RESULT_ABORTED`.
+- **maxBodyLen** (non-zero) caps the body bytes delivered: a chunked or close-delimited body that
+  would pass it ends with `SSF_HTTPC_RESULT_BODY_TOO_LARGE` before the span that passes it is
+  offered.
+- **idleTimeout** ends a request whose connection makes no progress for that long while it sends
+  (`SENDING`) or receives the body (`RECV_BODY`): `SSF_HTTPC_RESULT_IDLE_TIMEOUT`, reason
+  `SSF_HTTPC_REASON_TIMEOUT`. Bytes moving either way, or the app taking body bytes, restart it;
+  bytes held by the app stop it.
+- **Body failures.** As for the head, the transport is closed and `eventFn` gets
+  `SSF_HTTPC_EVENT_CLOSED` before `doneFn`, which gets the head's status:
+
+  | Result | Reason | When |
+  |---|---|---|
+  | `SSF_HTTPC_RESULT_PEER_CLOSED` | `SSF_HTTPC_REASON_PEER_CLOSED` | The server closed before a Content-Length or chunked body ended |
+  | `SSF_HTTPC_RESULT_TRUNCATED` | `SSF_HTTPC_REASON_PEER_CLOSED` | A close-delimited body over TLS ended without close_notify |
+  | `SSF_HTTPC_RESULT_TRANSPORT_ERROR` | `SSF_HTTPC_REASON_TRANSPORT_ERROR` | `recv()` returned `ERROR` |
+  | `SSF_HTTPC_RESULT_MALFORMED` | `SSF_HTTPC_REASON_PROTOCOL` | The chunked coding is invalid |
+  | `SSF_HTTPC_RESULT_BODY_TOO_LARGE` | `SSF_HTTPC_REASON_CANCELLED` | The body would pass `maxBodyLen` |
+  | `SSF_HTTPC_RESULT_ABORTED` | `SSF_HTTPC_REASON_CANCELLED` | `bodyInFn` returned false |
+  | `SSF_HTTPC_RESULT_IDLE_TIMEOUT` | `SSF_HTTPC_REASON_TIMEOUT` | No progress for `idleTimeout` (also while sending; status 0 then) |
+
+- **Completion.** A request that completes (its body, if any, all taken) gets `doneFn` with
+  `SSF_HTTPC_RESULT_OK` and the status. Until connection reuse is implemented the connection is then closed: `eventFn` gets
   `SSF_HTTPC_EVENT_CLOSED` first, with `SSF_HTTPC_REASON_NOT_PERSISTENT`, or
   `SSF_HTTPC_REASON_PROTOCOL` if bytes followed the response (they belong to no request and are
   discarded; the request is still OK). The next request connects again, and may be made from
@@ -279,7 +313,7 @@ Binds a free slot to the origin in `opts` and allocates its memory. No network I
 | `txBufSize`, `rxBufSize` | At least the configured minimums; the tx buffer must hold the shortest request head. |
 | `connectTimeout` | Above 0: the most a connection may take to open, TLS handshake included. |
 | `responseTimeout` | Above 0: the most a request waits, once sent, for its final response head. |
-| `idleTimeout` | Above 0 (used by later tasks). |
+| `idleTimeout` | Above 0: the most a request may go without progress while it sends or receives its body. |
 | `keepAliveIdle` | 0 for no connection reuse (later tasks). |
 | `eventFnOpt`, `eventCtxOpt` | Optional connection events; a context needs a function. |
 
@@ -318,9 +352,10 @@ Accepts a request on an open, idle connection and builds its head (see [Design](
 | `bodyOutFnOpt`, `bodyOutLen` | A streamed body, both or neither; exclusive with `bodyOpt`. `bodyOutLen` is the length, or `SSF_HTTPC_LEN_UNKNOWN` to send it chunked. |
 | `isRetryAllowed` | Allow one automatic retry; cleared for a method that is not idempotent. |
 | `responseTimeoutOpt` | 0 for the connection's `responseTimeout`, else this request's. |
-| `maxBodyLen`, `totalTimeoutOpt` | Response limits (later tasks). |
+| `maxBodyLen` | 0 for no cap, else the most body bytes delivered. |
+| `totalTimeoutOpt` | Response limit (later tasks). |
 | `headFnOpt` | Called with the final response head; false aborts the request. |
-| `bodyInFnOpt` | Response body callback (later tasks). |
+| `bodyInFnOpt` | Gets the response body in spans; takes some or all of each; false aborts. NULL discards the body. |
 | `doneFn`, `ctxOpt` | Required; called exactly once when the request ends. `ctxOpt` goes to every callback. |
 
 **Returns:** `true` if accepted (the connection is busy until `doneFn`); `false` if the
@@ -396,8 +431,8 @@ SSFHTTPCState_t SSFHTTPCGetState(const SSFHTTPCConn_t *conn);
 
 **Returns:** The connection's state: `SSF_HTTPC_STATE_IDLE` with no transport,
 `SSF_HTTPC_STATE_CONNECTING` while it opens, `SSF_HTTPC_STATE_SENDING` while the request goes
-out, `SSF_HTTPC_STATE_RECV_HEAD` once it is sent, `SSF_HTTPC_STATE_RECV_BODY` once its final
-head is accepted and a body is to come; `SSF_HTTPC_STATE_IDLE` again once a request completes.
+out, `SSF_HTTPC_STATE_RECV_HEAD` once it is sent, `SSF_HTTPC_STATE_RECV_BODY` while its body
+arrives; `SSF_HTTPC_STATE_IDLE` again once the request ends.
 
 <a id="ssfhttpcisbusy"></a>
 
@@ -418,8 +453,9 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt);
 ```
 
 Pumps every connection's transport I/O, one operation per connection: `pollOpen()` while it
-opens, `send()` while its request goes out, `recv()` while it waits for the response head. How an
-operation ends a phase is posted to the slot's state machine, so call `SSFSMTask()` after it.
+opens, `send()` while its request goes out, `recv()` while it receives the response; body bytes
+the app has not taken are offered again instead of reading. What the pump finds is posted to the
+slot's state machine, which runs the app's callbacks, so call `SSFSMTask()` after it.
 
 **Returns:** `true` if more work is immediately available (a send or receive made progress and
 the phase goes on); `*nextTimeoutOpt`, when given, is only ever lowered: to
@@ -433,6 +469,8 @@ the phase goes on); `*nextTimeoutOpt`, when given, is only ever lowered: to
 static SSFNetSock_t sock;
 static bool isConnected;
 static uint16_t headStatus;
+static uint8_t bodyBuf[256];
+static size_t bodyLen;
 
 static void OnEvent(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCEvent_t event,
                     SSFHTTPCReason_t reason)
@@ -447,6 +485,19 @@ static bool OnHead(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *buf,
     (void)ctx; (void)conn; (void)buf;
     headStatus = resp->status;
     return true;            /* false would abort the request */
+}
+
+static bool OnBody(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *data, size_t dataLen,
+                   size_t *takenOut)
+{
+    size_t room = sizeof(bodyBuf) - bodyLen;
+
+    (void)ctx; (void)conn;
+    if (dataLen > room) dataLen = room;   /* Take what fits; the rest is offered again */
+    memcpy(&bodyBuf[bodyLen], data, dataLen);
+    bodyLen += dataLen;
+    *takenOut = dataLen;
+    return (room > 0u);                   /* A full buffer aborts (or use maxBodyLen) */
 }
 
 static SSFHTTPCResult_t doneResult = SSF_HTTPC_RESULT_MAX;
@@ -481,13 +532,14 @@ void ExampleConnect(void)
         req.method = "GET";
         req.target = "/status";
         req.headFnOpt = OnHead;
+        req.bodyInFnOpt = OnBody;
+        req.maxBodyLen = sizeof(bodyBuf);
         req.doneFn = OnDone;
         (void)SSFHTTPCRequest(conn, &req);
 
         /* The app's main loop: pump, let ssfsm run, then sleep until the next timeout */
         end = SSFPortGetTick64() + (11u * SSF_TICKS_PER_SEC);
-        while (SSFHTTPCIsBusy(conn) && (SSFHTTPCGetState(conn) != SSF_HTTPC_STATE_RECV_BODY) &&
-               (SSFPortGetTick64() < end))
+        while (SSFHTTPCIsBusy(conn) && (SSFPortGetTick64() < end))
         {
             SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
 
@@ -496,8 +548,7 @@ void ExampleConnect(void)
             (void)SSFSMTask(&to);
             /* Wait up to to ticks, e.g. in select() on the sockets */
         }
-        /* A 204 (or a HEAD request): doneResult is SSF_HTTPC_RESULT_OK and the request is done; */
-        /* a 200 with a body: the state is RECV_BODY until body delivery is implemented */
+        /* doneResult is SSF_HTTPC_RESULT_OK, headStatus the status, bodyBuf the body */
         SSFHTTPCClose(conn);
         (void)SSFSMTask(NULL);
     }

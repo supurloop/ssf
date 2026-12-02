@@ -220,6 +220,12 @@ struct SSFHTTPCConn
     bool isHeadRequest;                  /* The method was exactly HEAD: no response body */
     SSFHTTPCFraming_t framing;           /* The body's framing, chosen from the final head */
     uint64_t bodyLeft;                   /* SSF_HTTPC_FRAMING_LENGTH: body bytes still to come */
+    uint64_t bodyTotal;                  /* Body bytes the app has taken, for maxBodyLen */
+    size_t spanLen;                      /* Body bytes at the front of rxBuf offered, not taken */
+    SSFHTTPHdrChunked_t chunked;         /* SSF_HTTPC_FRAMING_CHUNKED: the decoder */
+    uint16_t status;                     /* The final response status, 0 before the head */
+    bool isPeerClosed;                   /* The transport reported CLOSED while reading the body */
+    SSFPortTick_t lastProgress;          /* Bytes moved, the app took some, or a phase began */
     uint8_t pending;                     /* Events posted to the slot's machine, not handled */
     bool isTransportOpen;                /* open() succeeded and close() is still owed */
     bool isOutcomePosted;                /* The pump posted how opening ended, not yet handled */

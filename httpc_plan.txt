@@ -30,7 +30,8 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              All gap tasks G01..G07 done. M01 committed f75e8a3 (full ./ssf 66/66).
              M02a committed 9f93c52 (full ./ssf 66/66); M02b committed 3b57e1c (spot-checked; full ./ssf
              not run; U40 applied to ssftlsc). M03 committed 0f1632c (spot-checked; full
-             ./ssf not run). M04 next.
+             ./ssf not run). M04 implemented 2026-12-02 (uncommitted; spot-checked;
+             U43..U45 approved).
              G08 added 2026-12-02 from the audit of 3b57e1c (ssftlsc accessor, amends U35):
              awaiting approval.
              Size correction (2026-12-01): the text deltas in the G01..G04 commit messages

@@ -3,11 +3,13 @@
 [SSF](../README.md) | [Network](README.md)
 
 **Status: in development.** This page describes what is implemented so far (tasks HTTPC-M01 to
-M03 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
-(its head is built), connecting for it over TCP or TLS, and sending it. A sent request waits in
-`SSF_HTTPC_STATE_RECV_HEAD`; a request with a streamed body (`bodyOutFnOpt`) sends its head and
-then waits in `SSF_HTTPC_STATE_SENDING`. Receiving responses, streamed bodies and the rest of the
-client arrive in later tasks; the page grows with them.
+M04 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
+(its head is built), connecting for it over TCP or TLS, sending it, and receiving the response
+head. A request whose final head `headFn` accepted waits in `SSF_HTTPC_STATE_RECV_BODY`, with
+the head and any body bytes at the start of the rx buffer; a request with a streamed body
+(`bodyOutFnOpt`) sends its head and then waits in `SSF_HTTPC_STATE_SENDING`. Response bodies,
+streamed request bodies and the rest of the client arrive in later tasks; the page grows with
+them.
 
 A non-blocking HTTP/1.1 client for up to `SSF_HTTPC_CONFIG_MAX_CONNS` simultaneous connections,
 each to its own origin, over plaintext TCP or TLS 1.3 (with or without a client certificate).
@@ -114,6 +116,29 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   | `SSF_HTTPC_RESULT_PEER_CLOSED` | `SSF_HTTPC_REASON_PEER_CLOSED` | `send()` returned `CLOSED` |
   | `SSF_HTTPC_RESULT_TRANSPORT_ERROR` | `SSF_HTTPC_REASON_TRANSPORT_ERROR` | `send()` returned `ERROR` |
 
+- **Receiving the response head.** In `RECV_HEAD` the pump reads into the rx buffer, one `recv()`
+  per connection per call, and parses with `SSFHTTPHdrParseResponse()` only when the new bytes
+  hold an LF, since a head cannot end without one. Interim (1xx) heads are dropped and whatever
+  follows them parsed at once, up to `SSF_HTTPC_CONFIG_MAX_INTERIM` per request (RFC 9110 15.2);
+  they are not passed to `headFn`. The final head must be HTTP/1.x. `headFn` gets it (`buf` is
+  the rx buffer, `resp` its parse; both valid only during the call); returning false ends the
+  request with `SSF_HTTPC_RESULT_ABORTED` and the status. The head is parsed once more for
+  `headFn` rather than kept per connection, which saves about 210 bytes of RAM per slot.
+- **responseTimeout.** It starts when the last request byte is accepted (RFC 9110's sense of
+  waiting for a response) and runs until a final head arrives. The request's
+  `responseTimeoutOpt` overrides the connection's `responseTimeout` when non-zero.
+- **Response failures.** As for send failures, the transport is closed, `eventFn` gets
+  `SSF_HTTPC_EVENT_CLOSED`, then `doneFn` (status 0 unless noted), and the connection is `IDLE`:
+
+  | Result | Reason | When |
+  |---|---|---|
+  | `SSF_HTTPC_RESULT_MALFORMED` | `SSF_HTTPC_REASON_PROTOCOL` | The head is invalid, not HTTP/1.x, a 101 (no upgrade was asked for), or more than `SSF_HTTPC_CONFIG_MAX_INTERIM` interims |
+  | `SSF_HTTPC_RESULT_HEAD_TOO_LARGE` | `SSF_HTTPC_REASON_PROTOCOL` | No complete head within `rxBufSize` bytes (or 65535, the parser's limit) |
+  | `SSF_HTTPC_RESULT_PEER_CLOSED` | `SSF_HTTPC_REASON_PEER_CLOSED` | `recv()` returned `CLOSED` before the head was complete |
+  | `SSF_HTTPC_RESULT_TRANSPORT_ERROR` | `SSF_HTTPC_REASON_TRANSPORT_ERROR` | `recv()` returned `ERROR` |
+  | `SSF_HTTPC_RESULT_RESPONSE_TIMEOUT` | `SSF_HTTPC_REASON_TIMEOUT` | `responseTimeout` passed first |
+  | `SSF_HTTPC_RESULT_ABORTED` | `SSF_HTTPC_REASON_CANCELLED` | `headFn` returned false; `doneFn` gets the status |
+
 - **Closing a connected or connecting connection.** `Close()` (and `DeInit()`) end the request
   with `SSF_HTTPC_RESULT_CANCELLED` first; when the close is handled the transport is closed and
   `eventFn` gets `SSF_HTTPC_EVENT_CLOSED` with `SSF_HTTPC_REASON_APP_CLOSE`. No other event or
@@ -154,6 +179,7 @@ ssfhttpc is configured in [`_opt/ssfhttpc_opt.h`](../_opt/ssfhttpc_opt.h):
 | `SSF_HTTPC_CONFIG_MAX_HOST_SIZE` | `256` | Largest host name or address, NUL included, 2..256. |
 | `SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE` | `128` | Smallest `txBufSize` accepted. |
 | `SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE` | `256` | Smallest `rxBufSize` accepted. |
+| `SSF_HTTPC_CONFIG_MAX_INTERIM` | `8` | Interim (1xx) response heads skipped per request, 0..255; one more fails the request as malformed. |
 | `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Longest wait between `pollOpen()` calls while connecting, and between `send()` calls while sending is blocked; `SSFHTTPCTask()` lowers `*nextTimeoutOpt` to it. |
 
 Each connection costs one `SSFHTTPCConn_t` in the static table plus, while open, one heap block
@@ -227,7 +253,8 @@ Binds a free slot to the origin in `opts` and allocates its memory. No network I
 | `userAgentOpt` | Sent with each request (later tasks). |
 | `txBufSize`, `rxBufSize` | At least the configured minimums; the tx buffer must hold the shortest request head. |
 | `connectTimeout` | Above 0: the most a connection may take to open, TLS handshake included. |
-| `responseTimeout`, `idleTimeout` | Above 0 (used by later tasks). |
+| `responseTimeout` | Above 0: the most a request waits, once sent, for its final response head. |
+| `idleTimeout` | Above 0 (used by later tasks). |
 | `keepAliveIdle` | 0 for no connection reuse (later tasks). |
 | `eventFnOpt`, `eventCtxOpt` | Optional connection events; a context needs a function. |
 
@@ -265,8 +292,10 @@ Accepts a request on an open, idle connection and builds its head (see [Design](
 | `bodyOpt`, `bodyLen` | An in-memory body (a non-NULL `bodyOpt` with `bodyLen` 0 sends `Content-Length: 0`). Copied behind the head; head and body must fit `txBufSize`, else `false`. |
 | `bodyOutFnOpt`, `bodyOutLen` | A streamed body, both or neither; exclusive with `bodyOpt`. `bodyOutLen` is the length, or `SSF_HTTPC_LEN_UNKNOWN` to send it chunked. |
 | `isRetryAllowed` | Allow one automatic retry; cleared for a method that is not idempotent. |
-| `maxBodyLen`, `responseTimeoutOpt`, `totalTimeoutOpt` | Response limits (later tasks). |
-| `headFnOpt`, `bodyInFnOpt` | Response callbacks (later tasks). |
+| `responseTimeoutOpt` | 0 for the connection's `responseTimeout`, else this request's. |
+| `maxBodyLen`, `totalTimeoutOpt` | Response limits (later tasks). |
+| `headFnOpt` | Called with the final response head; false aborts the request. |
+| `bodyInFnOpt` | Response body callback (later tasks). |
 | `doneFn`, `ctxOpt` | Required; called exactly once when the request ends. `ctxOpt` goes to every callback. |
 
 **Returns:** `true` if accepted (the connection is busy until `doneFn`); `false` if the
@@ -342,7 +371,8 @@ SSFHTTPCState_t SSFHTTPCGetState(const SSFHTTPCConn_t *conn);
 
 **Returns:** The connection's state: `SSF_HTTPC_STATE_IDLE` with no transport,
 `SSF_HTTPC_STATE_CONNECTING` while it opens, `SSF_HTTPC_STATE_SENDING` while the request goes
-out, `SSF_HTTPC_STATE_RECV_HEAD` once it is sent.
+out, `SSF_HTTPC_STATE_RECV_HEAD` once it is sent, `SSF_HTTPC_STATE_RECV_BODY` once its final
+head is accepted.
 
 <a id="ssfhttpcisbusy"></a>
 
@@ -363,11 +393,11 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt);
 ```
 
 Pumps every connection's transport I/O, one operation per connection: `pollOpen()` while it
-opens, `send()` while its request goes out. How an operation ends a phase is posted to the slot's
-state machine, so call `SSFSMTask()` after it.
+opens, `send()` while its request goes out, `recv()` while it waits for the response head. How an
+operation ends a phase is posted to the slot's state machine, so call `SSFSMTask()` after it.
 
-**Returns:** `true` if more work is immediately available (a send made progress and bytes
-remain); `*nextTimeoutOpt`, when given, is only ever lowered: to
+**Returns:** `true` if more work is immediately available (a send or receive made progress and
+the phase goes on); `*nextTimeoutOpt`, when given, is only ever lowered: to
 `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` while a connection is opening or its send is blocked.
 
 <a id="ex-connect"></a>
@@ -377,12 +407,21 @@ remain); `*nextTimeoutOpt`, when given, is only ever lowered: to
 ```c
 static SSFNetSock_t sock;
 static bool isConnected;
+static uint16_t headStatus;
 
 static void OnEvent(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCEvent_t event,
                     SSFHTTPCReason_t reason)
 {
     (void)ctx; (void)conn; (void)reason;
     if (event == SSF_HTTPC_EVENT_CONNECTED) isConnected = true;
+}
+
+static bool OnHead(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *buf,
+                   const SSFHTTPHdrResponse_t *resp)
+{
+    (void)ctx; (void)conn; (void)buf;
+    headStatus = resp->status;
+    return true;            /* false would abort the request */
 }
 
 static void OnDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, uint16_t status)
@@ -413,22 +452,23 @@ void ExampleConnect(void)
     {
         req.method = "GET";
         req.target = "/status";
+        req.headFnOpt = OnHead;
         req.doneFn = OnDone;
         (void)SSFHTTPCRequest(conn, &req);
 
         /* The app's main loop: pump, let ssfsm run, then sleep until the next timeout */
         end = SSFPortGetTick64() + (11u * SSF_TICKS_PER_SEC);
-        while (SSFHTTPCIsBusy(conn) && (SSFHTTPCGetState(conn) != SSF_HTTPC_STATE_RECV_HEAD) &&
+        while (SSFHTTPCIsBusy(conn) && (SSFHTTPCGetState(conn) != SSF_HTTPC_STATE_RECV_BODY) &&
                (SSFPortGetTick64() < end))
         {
             SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
 
-            /* Is there more to send right now? */
+            /* Is there more to do right now? */
             if (SSFHTTPCTask(&to)) to = 0;
             (void)SSFSMTask(&to);
             /* Wait up to to ticks, e.g. in select() on the sockets */
         }
-        /* isConnected, and "GET /status HTTP/1.1" ... sent: the state is RECV_HEAD */
+        /* isConnected, the request sent, headStatus from the response: the state is RECV_BODY */
         SSFHTTPCClose(conn);
         (void)SSFSMTask(NULL);
     }

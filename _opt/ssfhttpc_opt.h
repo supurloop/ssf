@@ -35,6 +35,11 @@ extern "C" {
 #define SSF_HTTPC_CONFIG_OPEN_POLL_TICKS        (SSF_TICKS_PER_SEC / 100u)
 #endif
 
+/* Interim (1xx) response heads skipped per request before it fails as malformed, 0..255 */
+#ifndef SSF_HTTPC_CONFIG_MAX_INTERIM
+#define SSF_HTTPC_CONFIG_MAX_INTERIM            (8u)
+#endif
+
 #if (SSF_HTTPC_CONFIG_MAX_CONNS < 1) || (SSF_HTTPC_CONFIG_MAX_CONNS > 64)
 #error SSF_HTTPC_CONFIG_MAX_CONNS must be 1..64.
 #endif
@@ -43,6 +48,9 @@ extern "C" {
 #endif
 #if (SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE < 64)
 #error SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE must be at least 64.
+#endif
+#if (SSF_HTTPC_CONFIG_MAX_INTERIM > 255)
+#error SSF_HTTPC_CONFIG_MAX_INTERIM must be 0..255.
 #endif
 #if (SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE < 64)
 #error SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE must be at least 64.

@@ -190,6 +190,8 @@ typedef enum
     SSF_SM_EVENT_HTTPC_LINK_FAIL,          /* Pump: the transport failed; data: the result */
     SSF_SM_EVENT_HTTPC_TO_CONNECT,         /* Timer: connectTimeout expired */
     SSF_SM_EVENT_HTTPC_SENT,               /* Pump: the last request byte was accepted */
+    SSF_SM_EVENT_HTTPC_HEAD,               /* Pump: a final response head is complete */
+    SSF_SM_EVENT_HTTPC_TO_RESPONSE,        /* Timer: responseTimeout expired */
     SSF_SM_EVENT_MAX
 } SSFSMEventList_t;
 

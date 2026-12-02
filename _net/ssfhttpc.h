@@ -110,6 +110,7 @@ typedef enum
     SSF_HTTPC_REASON_PROTOCOL,           /* Bytes with no request, or a framing error */
     SSF_HTTPC_REASON_CANCELLED,
     SSF_HTTPC_REASON_APP_CLOSE,          /* SSFHTTPCClose() */
+    SSF_HTTPC_REASON_TIMEOUT,            /* A request timed out; its result says which timeout */
     SSF_HTTPC_REASON_MAX
 } SSFHTTPCReason_t;
 
@@ -204,6 +205,9 @@ struct SSFHTTPCConn
     SSFHTTPCReq_t req;                   /* Its callbacks and options; strings not kept */
     size_t txLen;                        /* Head and copied body in txBuf */
     size_t txSent;                       /* Bytes of txBuf the transport accepted */
+    size_t rxLen;                        /* Bytes in rxBuf */
+    size_t rxScanned;                    /* Bytes of rxBuf already searched for an LF (D10) */
+    uint8_t interimCount;                /* 1xx heads skipped for this request */
     uint8_t pending;                     /* Events posted to the slot's machine, not handled */
     bool isTransportOpen;                /* open() succeeded and close() is still owed */
     bool isOutcomePosted;                /* The pump posted how opening ended, not yet handled */
@@ -245,6 +249,7 @@ extern bool _SSFHTTPCAllocFailForTest;
 extern uint32_t _SSFHTTPCAllocCountForTest;
 extern uint32_t _SSFHTTPCFreeCountForTest;
 extern void (*_SSFHTTPCReleaseHookForTest)(const SSFHTTPCConn_t *conn);
+extern uint32_t _SSFHTTPCParseCountForTest;
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
 
 #ifdef __cplusplus

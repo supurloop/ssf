@@ -36,7 +36,8 @@ Network protocol clients and the byte stream transport interface they run on.
   a name is resolved to IPv4 addresses only, and `open()` returns false for an IPv6 literal (any
   host containing `':'`). A host with no IPv4 address fails to open.
 - `CLOSED` is an orderly end by the peer or a reset; `ERROR` is anything else. Callers treat both
-  as fatal for the connection.
+  as fatal for the connection. Over ssftlsc, `SSFTLSCIsPeerCloseNotify()` tells an orderly TLS
+  closure (the server's close_notify) from an incomplete close (the connection ended without it).
 - All calls come from one thread.
 
 | Operation | Results |
@@ -255,6 +256,13 @@ ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
   CertificateVerify signature) states are the inline crypto steps. `_RECV_FIN_SEND_FIN` also sends
   the client Finished when there is no client authentication; with it, `_SEND_CLIENT_CERT` and
   `_SEND_CV_FIN` send the client flight.
+- `SSFTLSCIsPeerCloseNotify(session)` returns true if the server's close_notify ended this
+  connection (RFC 8446 6.1). After `recv()` returns `CLOSED`, true is an orderly closure and false
+  an incomplete close: the connection ended without close_notify, which RFC 8446 6.1 warns can be
+  a truncation attack, and after which RFC 9112 9.8 counts a response as complete only if its
+  Content-Length or final chunk arrived. Only close_notify counts: a fatal alert or user_canceled
+  makes `recv()` return `ERROR` and leaves it false. Read it before `close()`: like all connection
+  state it is reset by `close()` and by `open()`.
 
 ## See Also
 

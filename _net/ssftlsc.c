@@ -4408,3 +4408,14 @@ SSFTLSCHandshakeState_t SSFTLSCGetHandshakeState(const SSFTLSCSession_t *session
 
     return session->hsState;
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the server's close_notify ended this connection.                              */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFTLSCIsPeerCloseNotify(const SSFTLSCSession_t *session)
+{
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(session->magic == SSF_TLSC_MAGIC);
+
+    return session->peerCloseNotify;
+}

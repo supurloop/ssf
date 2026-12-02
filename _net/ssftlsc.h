@@ -317,6 +317,9 @@ void SSFTLSCSetTrace(SSFTLSCSession_t *session, SSFTLSTraceFn_t traceFnOpt, void
 /* Returns the current handshake state */
 SSFTLSCHandshakeState_t SSFTLSCGetHandshakeState(const SSFTLSCSession_t *session);
 
+/* Returns true if the server's close_notify ended this connection; reset by open() / close() */
+bool SSFTLSCIsPeerCloseNotify(const SSFTLSCSession_t *session);
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
 /* --------------------------------------------------------------------------------------------- */

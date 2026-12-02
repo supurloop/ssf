@@ -1781,6 +1781,8 @@ static SSFNetIOResult_t _UTFakeSend(SSFNetTransport_t *t, const uint8_t *b, size
     return SSF_NET_IO_SUCCESS;
 }
 
+/* When set, recv() reports the peer closed once the queued bytes are read */
+static bool _utFakeRecvClosed;
 /* When set, recv() gives at most this many bytes, and every other call has nothing to read */
 static size_t _utFakeRecvCap;
 static bool _utFakeRecvStall;
@@ -1795,7 +1797,11 @@ static SSFNetIOResult_t _UTFakeRecv(SSFNetTransport_t *t, uint8_t *b, size_t n, 
     SSF_REQUIRE(got != NULL);
 
     *got = 0;
-    if (_utFakeInPos >= _utFakeInLen) return SSF_NET_IO_WANT_READ;
+    /* Drained: the peer closed (an incomplete close for TLS), or nothing yet */
+    if (_utFakeInPos >= _utFakeInLen)
+    {
+        return _utFakeRecvClosed ? SSF_NET_IO_CLOSED : SSF_NET_IO_WANT_READ;
+    }
     /* Short, stalling reads? */
     if (_utFakeRecvCap != 0u)
     {
@@ -1890,6 +1896,7 @@ static void _UTAppSession(SSFTLSCSession_t *s)
     _utFakeInLen = 0;
     _utFakeInPos = 0;
     _utFakeOutLen = 0;
+    _utFakeRecvClosed = false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1924,6 +1931,83 @@ static uint8_t _UTCliRecord(size_t *off, uint8_t *pt, size_t ptSize, size_t *ptL
                                    (recLen - 5u), pt, ptSize, ptLen, &ct));
     *off += recLen;
     return ct;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* SSFTLSCIsPeerCloseNotify(): an orderly closure, an incomplete close, alerts, and resets.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCUTPeerCloseNotify(void)
+{
+    static const uint8_t closeNotify[] = { 1u, SSF_TLS_ALERT_CLOSE_NOTIFY };
+    static const uint8_t alerts[][2] =
+    {
+        { 2u, SSF_TLS_ALERT_HANDSHAKE_FAILURE }, { 1u, SSF_TLS_ALERT_USER_CANCELED }
+    };
+    SSFTLSCSession_t *s = &_utSession2;
+    SSFNetTransport_t *t = &s->transport;
+    uint8_t buf[16];
+    uint8_t pt[16];
+    size_t n;
+    size_t ptLen;
+    size_t off = 0;
+    size_t k;
+    uint32_t i;
+    SSFNetIOResult_t r = SSF_NET_IO_WANT_READ;
+
+    /* Data, then close_notify: the data first, then CLOSED as an orderly closure */
+    _UTAppSession(s);
+    SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
+    _UTSrvRecord(SSF_TLS_CT_APPLICATION, (const uint8_t *)"abc", 3u);
+    _UTSrvRecord(SSF_TLS_CT_ALERT, closeNotify, sizeof(closeNotify));
+    SSF_ASSERT((t->recv(t, buf, sizeof(buf), &n) == SSF_NET_IO_SUCCESS) && (n == 3u) &&
+               (memcmp(buf, "abc", 3u) == 0));
+    SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
+    SSF_ASSERT((t->recv(t, buf, sizeof(buf), &n) == SSF_NET_IO_CLOSED) && (n == 0u));
+    SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s));
+    /* It was answered with close_notify (RFC 8446 6.1) */
+    SSF_ASSERT(_UTCliRecord(&off, pt, sizeof(pt), &ptLen) == SSF_TLS_CT_ALERT);
+    SSF_ASSERT((ptLen == 2u) && (pt[1] == SSF_TLS_ALERT_CLOSE_NOTIFY));
+    /* close() resets it with the rest of the connection; so does a new open() */
+    t->close(t);
+    SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
+    SSFTLSCSetUnauthenticated(s, true);
+    SSF_ASSERT(t->open(t, "localhost", sizeof("localhost"), 443u));
+    SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
+    t->close(t);
+    SSFTLSCDeInit(s);
+    SSFTLSRecordStateDeInit(&_utSrvSend);
+    SSFTLSRecordStateDeInit(&_utSrvRecv);
+
+    /* Data, then the transport closes without close_notify: an incomplete close */
+    _UTAppSession(s);
+    _UTSrvRecord(SSF_TLS_CT_APPLICATION, (const uint8_t *)"abc", 3u);
+    _utFakeRecvClosed = true;
+    SSF_ASSERT((t->recv(t, buf, sizeof(buf), &n) == SSF_NET_IO_SUCCESS) && (n == 3u));
+    for (k = 0; k < 4u; k++)
+    {
+        r = t->recv(t, buf, sizeof(buf), &n);
+        if (r != SSF_NET_IO_WANT_READ) break;
+    }
+    SSF_ASSERT((r == SSF_NET_IO_CLOSED) && (n == 0u));
+    SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
+    t->close(t);
+    SSFTLSCDeInit(s);
+    SSFTLSRecordStateDeInit(&_utSrvSend);
+    SSFTLSRecordStateDeInit(&_utSrvRecv);
+    _utFakeRecvClosed = false;
+
+    /* A fatal alert, and user_canceled, are not close_notify */
+    for (i = 0; i < (sizeof(alerts) / sizeof(alerts[0])); i++)
+    {
+        _UTAppSession(s);
+        _UTSrvRecord(SSF_TLS_CT_ALERT, alerts[i], 2u);
+        SSF_ASSERT(t->recv(t, buf, sizeof(buf), &n) == SSF_NET_IO_ERROR);
+        SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
+        t->close(t);
+        SSFTLSCDeInit(s);
+        SSFTLSRecordStateDeInit(&_utSrvSend);
+        SSFTLSRecordStateDeInit(&_utSrvRecv);
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3113,12 +3197,23 @@ static void _SSFTLSCUTRfc8448Simple(void)
     SSF_ASSERT(_utFakeOutLen == sizeof(_utR8ClientAlertRecord));
     SSF_ASSERT(memcmp(_utFakeOut, _utR8ClientAlertRecord, sizeof(_utR8ClientAlertRecord)) == 0);
 
-    /* ---- The server's close_notify ends the connection ---- */
+    /* ---- The server's close_notify ends the connection, an orderly TLS closure ---- */
+    SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
     _UTQueueRecord(_utR8ServerAlertRecord, sizeof(_utR8ServerAlertRecord));
     r = t->recv(t, buf, sizeof(buf), &n);
     SSF_ASSERT((r == SSF_NET_IO_CLOSED) && (n == 0u));
+    SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s));
     t->close(t);
+    SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
     SSFTLSCDeInit(s);
+
+    /* ---- DBC ---- */
+    {
+        static SSFTLSCSession_t blank;
+
+        SSF_ASSERT_TEST((void)SSFTLSCIsPeerCloseNotify(NULL));
+        SSF_ASSERT_TEST((void)SSFTLSCIsPeerCloseNotify(&blank));
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3715,9 +3810,12 @@ static void _UTR8Close(SSFTLSCSession_t *s, const uint8_t *cAlert, const uint8_t
     SSF_ASSERT(t->shutdown(t) == SSF_NET_IO_SUCCESS);
 
     SSF_ASSERT((_utFakeOutLen == 24u) && (memcmp(_utFakeOut, cAlert, 24u) == 0));
+    SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
     _UTQueueRecord(sAlert, 24u);
     SSF_ASSERT((t->recv(t, buf, sizeof(buf), &n) == SSF_NET_IO_CLOSED) && (n == 0u));
+    SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s));
     t->close(t);
+    SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
     SSFTLSCDeInit(s);
 }
 
@@ -5583,6 +5681,7 @@ void SSFTLSCUnitTest(void)
     _SSFTLSCUTParseCertificateRequest();
     _SSFTLSCUTPostHandshake();
     _SSFTLSCUTAppData();
+    _SSFTLSCUTPeerCloseNotify();
     _SSFTLSCUTIPLiteral();
     _SSFTLSCUTSchemeMatchesKey();
     _SSFTLSCUTSaveLeafKey();

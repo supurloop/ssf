@@ -28,8 +28,8 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              G03a committed ec15379. G03b committed 098e554 (full ./ssf 65/65 2026-12-01),
              seed fix f4de36a. G04 committed 9c2ef6c. G05 committed f301c20 (full ./ssf 65/65).
              All gap tasks G01..G07 done. M01 committed f75e8a3 (full ./ssf 66/66).
-             M02a committed 9f93c52 (full ./ssf 66/66); M02b implemented 2026-12-02 (uncommitted;
-             spot-checked; U40 approved and applied to ssftlsc).
+             M02a committed 9f93c52 (full ./ssf 66/66); M02b committed 3b57e1c (spot-checked; full ./ssf
+             not run; U40 applied to ssftlsc). M03 next.
              Size correction (2026-12-01): the text deltas in the G01..G04 commit messages
              compared the old file built from a longer path, so its __FILE__ string was larger;
              measured from the same path they are (Cortex-M4 / M0+): G01 +399 / +403, G02

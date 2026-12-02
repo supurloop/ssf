@@ -200,6 +200,10 @@ struct SSFHTTPCConn
     uint8_t *txBuf;                      /* In block */
     uint8_t *rxBuf;                      /* In block */
     void *block;                         /* The connection's heap block */
+    bool isBusy;                         /* A request is accepted and not done */
+    SSFHTTPCReq_t req;                   /* Its callbacks and options; strings not kept */
+    size_t txLen;                        /* Head and copied body in txBuf */
+    uint8_t pending;                     /* Events posted to the slot's machine, not handled */
 };
 
 /* --------------------------------------------------------------------------------------------- */
@@ -216,6 +220,9 @@ bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut);
 
 /* Closes a connection; conn is no longer valid on return. */
 void SSFHTTPCClose(SSFHTTPCConn_t *conn);
+
+/* Accepts a request on an idle connection; returns false if busy or the request is refused. */
+bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req);
 
 /* Returns the connection state. */
 SSFHTTPCState_t SSFHTTPCGetState(const SSFHTTPCConn_t *conn);

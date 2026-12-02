@@ -2,9 +2,10 @@
 
 [SSF](../README.md) | [Network](README.md)
 
-**Status: in development.** This page describes what is implemented so far (task HTTPC-M01 of
-`httpc_plan.txt`): connection slots, their memory and their state machines. Requests, connecting
-and the rest of the client arrive in later tasks; the page grows with them.
+**Status: in development.** This page describes what is implemented so far (tasks HTTPC-M01 and
+M02a of `httpc_plan.txt`): connection slots, their memory and state machines, and accepting a
+request (its head is built, nothing is sent yet). Connecting, sending, receiving and the rest of
+the client arrive in later tasks; the page grows with them.
 
 A non-blocking HTTP/1.1 client for up to `SSF_HTTPC_CONFIG_MAX_CONNS` simultaneous connections,
 each to its own origin, over plaintext TCP or TLS 1.3 (with or without a client certificate).
@@ -27,7 +28,9 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   [`_opt/ssfsm_opt.h`](../_opt/ssfsm_opt.h)
 - [`ssfhttphdr.h`](ssfhttphdr.md) — request heads (and, later, response heads and body framing)
 - [`ssftlsc.h`](README.md#ssftlsc-tls-13-client) — the TLS session of an https connection
-- [`_codec/ssfstr.h`](../_codec/ssfstr.md) — bounded string lengths
+- [`_codec/ssfstr.h`](../_codec/ssfstr.md) — bounded string lengths and comparison
+- [`_codec/ssfmatch.h`](../_codec/ssfmatch.md) — case-insensitive field names
+- [`_codec/ssfdec.h`](../_codec/ssfdec.md) — Content-Length values
 - [`_opt/ssfhttpc_opt.h`](../_opt/ssfhttpc_opt.h) (aggregated through `ssfoptions.h`, before
   `ssfsm_opt.h`)
 
@@ -50,8 +53,30 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
 - **Close is asynchronous.** `Close()` makes the pointer dead at once and posts a CLOSE event to
   the slot's machine; the slot is free again when that event has been handled. With
   `SSF_CONFIG_ENABLE_THREAD_SUPPORT` 0 that happens inside `Close()`; with 1 it happens at the next
-  `SSFSMTask()`, and until then `Open()` does not take that slot. `SSFHTTPCDeInit()` requires
-  every `Close()` to have been handled: run `SSFSMTask()` after the last one.
+  `SSFSMTask()`, and until then `Open()` does not take that slot. Each slot counts the events
+  `Close()` and `Request()` have posted to its machine and ssfsm has not handled yet;
+  `SSFHTTPCDeInit()` requires every count to be 0 (ssfsm cannot drop a queued event): run
+  `SSFSMTask()` after the last `Close()` or `Request()`.
+- **Requests.** [`SSFHTTPCRequest()`](#ssfhttpcrequest) accepts one request at a time per
+  connection (D05; a second is refused while the first is in progress). It builds the whole
+  request head in the tx buffer and copies an in-memory body right behind it, so the method,
+  target, fields and body may be reused by the app as soon as it returns; only the callbacks
+  and their context must outlive the request. A request ends with exactly one `doneFn` call.
+  `Close()` and `DeInit()` end a request in progress with `SSF_HTTPC_RESULT_CANCELLED` before
+  they return; inside that `doneFn` the connection is already closing.
+- **The request head.** The request line and `Host` (the port only when it is not the scheme's
+  default, RFC 9110 7.2), `User-Agent` when configured, the app's fields in order,
+  `Accept-Encoding: identity` unless the app sent its own (a request without it accepts any
+  coding, RFC 9110 12.5.3, and ssfhttpc decodes none), then the framing: `Content-Length` for an
+  in-memory body (also `0` for POST, PUT and PATCH without one, RFC 9110 8.6), `Content-Length`
+  for a streamed body of known length, `Transfer-Encoding: chunked` for one of unknown length,
+  `Connection: close` when `keepAliveIdle` is 0, and the empty line. The app may not send the
+  fields ssfhttpc owns or that change framing or the connection: `Host`, `Content-Length`,
+  `Transfer-Encoding`, `Connection`, `TE`, `Upgrade`, `Keep-Alive`, `Proxy-Connection`,
+  `Expect` (in any case). Method, target, names and values are checked by ssfhttphdr, so no app
+  string can inject a line.
+- **Retries.** `isRetryAllowed` is kept only for idempotent methods (GET, HEAD, PUT, DELETE,
+  OPTIONS, TRACE; RFC 9110 9.2.2, methods are case-sensitive) and cleared for any other.
 - **Memory.** `Open()` makes one heap allocation (`SSF_MALLOC`) per connection and the slot frees
   it when it is released: the `SSFTLSCSession_t` (https only), then the tx buffer
   (`txBufSize`), the rx buffer (`rxBufSize`) and a copy of the host name. Nothing else is
@@ -99,6 +124,7 @@ https (about 26 KB with ssftlsc's default record sizes).
 | [e.g.](#ex-open) | [`void SSFHTTPCDeInit()`](#ssfhttpcdeinit) | Free every connection and unregister the slots |
 | [e.g.](#ex-open) | [`bool SSFHTTPCOpen(opts, connOut)`](#ssfhttpcopen) | Open a connection slot for one origin |
 | [e.g.](#ex-open) | [`void SSFHTTPCClose(conn)`](#ssfhttpcclose) | Close a connection |
+| [e.g.](#ex-request) | [`bool SSFHTTPCRequest(conn, req)`](#ssfhttpcrequest) | Accept a request on a connection |
 | | [`SSFHTTPCState_t SSFHTTPCGetState(conn)`](#ssfhttpcgetstate) | The connection's state |
 | | [`bool SSFHTTPCIsBusy(conn)`](#ssfhttpcisbusy) | Whether a request is in progress |
 | | [`bool SSFHTTPCTask(nextTimeoutOpt)`](#ssfhttpctask) | Pump every connection |
@@ -169,6 +195,90 @@ Closes the connection. `conn` is dead on return; the slot is reusable once ssfsm
 close (see [Design](#design)).
 
 **Returns:** Nothing. Asserts if `conn` is not an open connection.
+
+<a id="ssfhttpcrequest"></a>
+
+### [↑](#functions) [`bool SSFHTTPCRequest()`](#functions)
+
+```c
+bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req);
+```
+
+Accepts a request on an open, idle connection and builds its head (see [Design](#design)).
+
+| `SSFHTTPCReq_t` field | Contract |
+|---|---|
+| `method`, `target` | Required. A token, and an origin-form target such as `/p?q`; refused ones make the call `false`. Copied. |
+| `fieldsOpt`, `fieldCount` | Extra fields, both or neither; every name and value non-NULL. A reserved name, or a name or value ssfhttphdr refuses: `false`. Copied. |
+| `bodyOpt`, `bodyLen` | An in-memory body (a non-NULL `bodyOpt` with `bodyLen` 0 sends `Content-Length: 0`). Copied behind the head; head and body must fit `txBufSize`, else `false`. |
+| `bodyOutFnOpt`, `bodyOutLen` | A streamed body, both or neither; exclusive with `bodyOpt`. `bodyOutLen` is the length, or `SSF_HTTPC_LEN_UNKNOWN` to send it chunked. |
+| `isRetryAllowed` | Allow one automatic retry; cleared for a method that is not idempotent. |
+| `maxBodyLen`, `responseTimeoutOpt`, `totalTimeoutOpt` | Response limits (later tasks). |
+| `headFnOpt`, `bodyInFnOpt` | Response callbacks (later tasks). |
+| `doneFn`, `ctxOpt` | Required; called exactly once when the request ends. `ctxOpt` goes to every callback. |
+
+**Returns:** `true` if accepted (the connection is busy until `doneFn`); `false` if the
+connection is busy or the request is refused (nothing changes).
+
+<a id="ex-request"></a>
+
+**Example:**
+
+```c
+static SSFNetSock_t sock;
+static const SSFHTTPHdrField_t fields[] = { { "Accept", "application/json" } };
+static const char json[] = "{\"on\":true}";
+static SSFHTTPCResult_t lastResult;
+
+static void OnDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, uint16_t status)
+{
+    (void)ctx; (void)conn; (void)status;
+    lastResult = result;
+}
+
+void ExampleRequest(void)
+{
+    SSFHTTPCConnOpts_t opts = { 0 };
+    SSFHTTPCReq_t req = { 0 };
+    SSFHTTPCConn_t *conn;
+
+    SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
+    SSFNetSockInit(&sock);
+    SSFHTTPCInit();
+    opts.host = "api.example.com";
+    opts.tcp = &sock.transport;
+    opts.userAgentOpt = "ssf/0.6";
+    opts.txBufSize = 512u;
+    opts.rxBufSize = 1024u;
+    opts.connectTimeout = 10u * SSF_TICKS_PER_SEC;
+    opts.responseTimeout = 10u * SSF_TICKS_PER_SEC;
+    opts.idleTimeout = 5u * SSF_TICKS_PER_SEC;
+    opts.keepAliveIdle = 30u * SSF_TICKS_PER_SEC;
+    if (SSFHTTPCOpen(&opts, &conn))
+    {
+        req.method = "PUT";
+        req.target = "/lights/3";
+        req.fieldsOpt = fields;
+        req.fieldCount = 1u;
+        req.bodyOpt = (const uint8_t *)json;
+        req.bodyLen = sizeof(json) - 1u;
+        req.doneFn = OnDone;
+        if (SSFHTTPCRequest(conn, &req))
+        {
+            /* The tx buffer now holds:
+               PUT /lights/3 HTTP/1.1
+               Host: api.example.com
+               User-Agent: ssf/0.6
+               Accept: application/json
+               Accept-Encoding: identity
+               Content-Length: 11
+
+               {"on":true} */
+        }
+        SSFHTTPCClose(conn);     /* lastResult == SSF_HTTPC_RESULT_CANCELLED */
+    }
+}
+```
 
 <a id="ssfhttpcgetstate"></a>
 
@@ -257,5 +367,6 @@ SSFHTTPCDeInit();                     /* Frees api too */
   After `Close()`, if the slot is opened again, a pointer kept from before refers to the new
   connection; the contract checks cannot tell (they catch pointers outside the table, off a slot
   boundary, or to a free or closing slot).
-- **DeInit waits for no one.** It frees every connection at once and requires that ssfsm has
-  handled every `Close()` (ssfsm cannot drop an event already queued for a slot's machine).
+- **DeInit waits for no one.** It frees every connection at once, ending requests in progress as
+  cancelled, and requires that ssfsm has handled every event `Close()` and `Request()` posted
+  (ssfsm cannot drop an event already queued for a slot's machine).

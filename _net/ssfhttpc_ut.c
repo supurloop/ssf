@@ -435,6 +435,363 @@ static void _SSFHTTPCUTMemory(void)
                (2u + SSF_HTTPC_CONFIG_MAX_CONNS + (3u * SSF_HTTPC_CONFIG_MAX_CONNS)));
 }
 
+/* Records doneFn calls */
+static uint32_t _utDoneCount;
+static SSFHTTPCResult_t _utDoneResult;
+static uint16_t _utDoneStatus;
+
+/* --------------------------------------------------------------------------------------------- */
+/* doneFn: counts the calls and keeps the last result.                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result,
+                            uint16_t status)
+{
+    (void)ctx;
+    (void)conn;
+    _utDoneCount++;
+    _utDoneResult = result;
+    _utDoneStatus = status;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets *req to a GET of target with no body.                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTReq(SSFHTTPCReq_t *req, SSFCStrIn_t methodStr, SSFCStrIn_t targetStr)
+{
+    SSF_REQUIRE(req != NULL);
+
+    memset(req, 0, sizeof(*req));
+    req->method = methodStr;
+    req->target = targetStr;
+    req->doneFn = _SSFHTTPCUTDone;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the head of conn's request is exactly expectedStr.                            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCUTHeadIs(const SSFHTTPCConn_t *conn, const char *expectedStr)
+{
+    size_t n = strlen(expectedStr);
+
+    return (conn->txLen == n) && (memcmp(conn->txBuf, expectedStr, n) == 0);
+}
+
+/* An expected request head for one request shape */
+typedef struct
+{
+    const char *method;
+    const char *target;
+    const char *body;                    /* NULL => no bodyOpt */
+    uint64_t bodyOutLen;                 /* > 0 => streamed body of this length */
+    const char *head;                    /* Whole expected tx contents, head and body */
+} SSFHTTPCUTHead_t;
+
+#define SSF_HTTPC_UT_HOST "Host: example.com\r\n"
+#define SSF_HTTPC_UT_AE "Accept-Encoding: identity\r\n"
+
+static const SSFHTTPCUTHead_t _utHeads[] =
+{
+    { "GET", "/", NULL, 0, "GET / HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "\r\n" },
+    { "HEAD", "/x?y=1", NULL, 0,
+      "HEAD /x?y=1 HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "\r\n" },
+    { "DELETE", "/item/7", NULL, 0,
+      "DELETE /item/7 HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "\r\n" },
+    /* RFC 9110 8.6: Content-Length for a body, and 0 for an empty one where content is meant */
+    { "POST", "/p", "abc", 0,
+      "POST /p HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "Content-Length: 3\r\n\r\nabc" },
+    { "POST", "/p", "", 0,
+      "POST /p HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "Content-Length: 0\r\n\r\n" },
+    { "PUT", "/p", NULL, 0,
+      "PUT /p HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "Content-Length: 0\r\n\r\n" },
+    { "PATCH", "/p", NULL, 0,
+      "PATCH /p HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "Content-Length: 0\r\n\r\n" },
+    { "OPTIONS", "*", "{}", 0,
+      "OPTIONS * HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "Content-Length: 2\r\n\r\n{}" },
+    /* A streamed body: its length when known, chunked when not (RFC 9112 6.1, D11) */
+    { "PUT", "/f", NULL, 1234u,
+      "PUT /f HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "Content-Length: 1234\r\n\r\n" },
+    { "POST", "/f", NULL, SSF_HTTPC_LEN_UNKNOWN,
+      "POST /f HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE
+      "Transfer-Encoding: chunked\r\n\r\n" },
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* bodyOutFn placeholder: never called in M02a.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCUTBodyOut(void *ctx, SSFHTTPCConn_t *conn, uint8_t *buf, size_t bufSize,
+                               size_t *lenOut, bool *isEndOut)
+{
+    (void)ctx;
+    (void)conn;
+    (void)buf;
+    (void)bufSize;
+    *lenOut = 0;
+    *isEndOut = true;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Opens a connection over options opts and accepts req, then closes it; returns acceptance.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCUTTry(const SSFHTTPCConnOpts_t *opts, const SSFHTTPCReq_t *req,
+                           const char *expectedOpt)
+{
+    SSFHTTPCConn_t *conn;
+    bool ok;
+
+    SSF_ASSERT(SSFHTTPCOpen(opts, &conn));
+    ok = SSFHTTPCRequest(conn, req);
+    if (ok && (expectedOpt != NULL)) SSF_ASSERT(_SSFHTTPCUTHeadIs(conn, expectedOpt));
+    if (ok == false) SSF_ASSERT(SSFHTTPCIsBusy(conn) == false);
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTDrain();
+    return ok;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks SSFHTTPCRequest(): contracts, the head it builds, refusals, and cancel on Close.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTRequest(void)
+{
+    static const SSFTLSCTrustStore_t trust = { NULL, NULL, 0 };
+    static const char *reserved[] =
+    {
+        "Host", "content-length", "TRANSFER-ENCODING", "Connection", "te", "Upgrade",
+        "keep-alive", "Proxy-Connection", "eXpect"
+    };
+    SSFHTTPHdrField_t fields[3];
+    SSFHTTPCTLSOpts_t tls;
+    SSFHTTPCConnOpts_t opts;
+    SSFHTTPCConn_t *conn;
+    SSFHTTPCReq_t req;
+    uint8_t body[64];
+    char target[400];
+    volatile size_t i;
+
+    SSFHTTPCInit();
+    _SSFHTTPCUTOpts(&opts, "example.com", 0);
+    SSF_ASSERT(SSFHTTPCOpen(&opts, &conn));
+
+    /* DBC */
+    _SSFHTTPCUTReq(&req, "GET", "/");
+    SSF_ASSERT_TEST((void)SSFHTTPCRequest(NULL, &req));
+    SSF_ASSERT_TEST((void)SSFHTTPCRequest(conn, NULL));
+    for (i = 0; i < 11u; i++)
+    {
+        _SSFHTTPCUTReq(&req, "GET", "/");
+        fields[0].name = "A";
+        fields[0].value = "b";
+        switch (i)
+        {
+        case 0: req.method = NULL; break;
+        case 1: req.target = NULL; break;
+        case 2: req.doneFn = NULL; break;
+        case 3: req.fieldCount = 1u; break;
+        case 4: req.fieldsOpt = fields; break;
+        case 5: req.bodyLen = 1u; break;
+        case 6: req.bodyOpt = body; req.bodyLen = 1u; req.bodyOutFnOpt = _SSFHTTPCUTBodyOut;
+                req.bodyOutLen = 1u; break;
+        case 7: req.bodyOutLen = 5u; break;
+        case 8: req.bodyOutFnOpt = _SSFHTTPCUTBodyOut; break;
+        case 9: fields[0].name = NULL; req.fieldsOpt = fields; req.fieldCount = 1u; break;
+        default: fields[0].value = NULL; req.fieldsOpt = fields; req.fieldCount = 1u; break;
+        }
+        SSF_ASSERT_TEST((void)SSFHTTPCRequest(conn, &req));
+    }
+    SSF_ASSERT(_utDoneCount == 0u);
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTReq(&req, "GET", "/");
+    SSF_ASSERT_TEST((void)SSFHTTPCRequest(conn, &req));
+    _SSFHTTPCUTDrain();
+
+    /* Exact heads for each method and body shape */
+    for (i = 0; i < (sizeof(_utHeads) / sizeof(_utHeads[0])); i++)
+    {
+        _SSFHTTPCUTReq(&req, _utHeads[i].method, _utHeads[i].target);
+        if (_utHeads[i].body != NULL)
+        {
+            req.bodyOpt = (const uint8_t *)_utHeads[i].body;
+            req.bodyLen = strlen(_utHeads[i].body);
+        }
+        if (_utHeads[i].bodyOutLen > 0u)
+        {
+            req.bodyOutFnOpt = _SSFHTTPCUTBodyOut;
+            req.bodyOutLen = _utHeads[i].bodyOutLen;
+        }
+        SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, _utHeads[i].head));
+    }
+
+    /* Host: the scheme's default port left out (RFC 9110 7.2), any other written */
+    memset(&tls, 0, sizeof(tls));
+    tls.trust = &trust;
+    _SSFHTTPCUTReq(&req, "GET", "/");
+    opts.portOpt = 8080u;
+    SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, "GET / HTTP/1.1\r\nHost: example.com:8080\r\n"
+                                          SSF_HTTPC_UT_AE "\r\n"));
+    opts.portOpt = 443u;
+    SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, "GET / HTTP/1.1\r\nHost: example.com:443\r\n"
+                                          SSF_HTTPC_UT_AE "\r\n"));
+    opts.tlsOpt = &tls;
+    SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, "GET / HTTP/1.1\r\nHost: example.com\r\n"
+                                          SSF_HTTPC_UT_AE "\r\n"));
+    opts.portOpt = 80u;
+    SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, "GET / HTTP/1.1\r\nHost: example.com:80\r\n"
+                                          SSF_HTTPC_UT_AE "\r\n"));
+    opts.portOpt = 0;
+    opts.tlsOpt = NULL;
+
+    /* User-Agent, app fields in order, the app's own Accept-Encoding, Connection: close */
+    opts.userAgentOpt = "ssf/1";
+    fields[0].name = "Accept";
+    fields[0].value = "application/json";
+    fields[1].name = "accept-encoding";
+    fields[1].value = "gzip";
+    fields[2].name = "X-Empty";
+    fields[2].value = "";
+    _SSFHTTPCUTReq(&req, "GET", "/a");
+    req.fieldsOpt = fields;
+    req.fieldCount = 3u;
+    SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, "GET /a HTTP/1.1\r\n" SSF_HTTPC_UT_HOST
+                                          "User-Agent: ssf/1\r\nAccept: application/json\r\n"
+                                          "accept-encoding: gzip\r\nX-Empty: \r\n\r\n"));
+    opts.userAgentOpt = NULL;
+    opts.keepAliveIdle = 0;
+    _SSFHTTPCUTReq(&req, "GET", "/");
+    SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, "GET / HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE
+                                          "Connection: close\r\n\r\n"));
+    opts.keepAliveIdle = SSF_TICKS_PER_SEC;
+
+    /* Reserved field names, in any case, are refused */
+    for (i = 0; i < (sizeof(reserved) / sizeof(reserved[0])); i++)
+    {
+        fields[0].name = reserved[i];
+        fields[0].value = "x";
+        _SSFHTTPCUTReq(&req, "GET", "/");
+        req.fieldsOpt = fields;
+        req.fieldCount = 1u;
+        SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
+    }
+
+    /* What the head builder refuses: a bad name, value, method, target, or User-Agent */
+    fields[0].name = "A B";
+    fields[0].value = "x";
+    req.fieldsOpt = fields;
+    req.fieldCount = 1u;
+    SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
+    fields[0].name = "A";
+    fields[0].value = "x\r\nInjected: 1";
+    SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
+    _SSFHTTPCUTReq(&req, "G T", "/");
+    SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
+    _SSFHTTPCUTReq(&req, "GET", "/a b");
+    SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
+    _SSFHTTPCUTReq(&req, "GET", "/");
+    opts.userAgentOpt = "bad\r\nagent";
+    SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
+    opts.userAgentOpt = NULL;
+
+    /* A head too long for the tx buffer, at each place it can run out */
+    memset(target, 'a', sizeof(target));
+    target[0] = '/';
+    target[220] = '\0';
+    _SSFHTTPCUTReq(&req, "GET", target);
+    for (i = 0; i < 16u; i++)
+    {
+        opts.userAgentOpt = (i & 1u) ? "ssf/1" : NULL;
+        opts.keepAliveIdle = (i & 2u) ? 0 : SSF_TICKS_PER_SEC;
+        req.bodyOpt = ((i & 12u) == 4u) ? body : NULL;
+        req.bodyLen = 0;
+        req.bodyOutFnOpt = ((i & 8u) != 0u) ? _SSFHTTPCUTBodyOut : NULL;
+        req.bodyOutLen = ((i & 12u) == 8u) ? 99999u :
+                         (((i & 12u) == 12u) ? SSF_HTTPC_LEN_UNKNOWN : 0u);
+        opts.txBufSize = SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE + 160u;
+        while ((opts.txBufSize > SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE) &&
+               _SSFHTTPCUTTry(&opts, &req, NULL))
+        {
+            opts.txBufSize--;
+        }
+    }
+    opts.txBufSize = 512u;
+    opts.userAgentOpt = NULL;
+    opts.keepAliveIdle = SSF_TICKS_PER_SEC;
+    req.bodyOutFnOpt = NULL;
+    req.bodyOutLen = 0;
+
+    /* Head plus body exactly filling the tx buffer, and one byte over */
+    memset(body, 'z', sizeof(body));
+    _SSFHTTPCUTReq(&req, "POST", "/p");
+    req.bodyOpt = body;
+    req.bodyLen = sizeof(body);
+    opts.txBufSize = (uint32_t)(strlen("POST /p HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE
+                                       "Content-Length: 64\r\n\r\n") + sizeof(body));
+    SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL));
+    opts.txBufSize--;
+    SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
+    opts.txBufSize = 512u;
+
+    /* Busy: a second request is refused and the first is untouched; the app's copies are free */
+    SSF_ASSERT(SSFHTTPCOpen(&opts, &conn));
+    memcpy(body, "abc", 3u);
+    fields[0].name = "A";
+    fields[0].value = "b";
+    _SSFHTTPCUTReq(&req, "POST", "/p");
+    req.bodyOpt = body;
+    req.bodyLen = 3u;
+    req.fieldsOpt = fields;
+    req.fieldCount = 1u;
+    SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+    memcpy(body, "XYZ", 3u);
+    fields[0].name = "C";
+    fields[0].value = "d";
+    SSF_ASSERT(SSFHTTPCRequest(conn, &req) == false);
+    SSF_ASSERT(_SSFHTTPCUTHeadIs(conn, "POST /p HTTP/1.1\r\n" SSF_HTTPC_UT_HOST "A: b\r\n"
+                                       SSF_HTTPC_UT_AE "Content-Length: 3\r\n\r\nabc"));
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    /* An accepted request's event not yet handled keeps DeInit waiting */
+    SSF_ASSERT_TEST(SSFHTTPCDeInit());
+#endif
+    _SSFHTTPCUTDrain();
+
+    /* Close ends the request cancelled, once */
+    _utDoneCount = 0;
+    SSFHTTPCClose(conn);
+    SSF_ASSERT((_utDoneCount == 1u) && (_utDoneResult == SSF_HTTPC_RESULT_CANCELLED) &&
+               (_utDoneStatus == 0u));
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT(_utDoneCount == 1u);
+
+    /* Retry is kept only for idempotent methods (RFC 9110 9.2.2; methods are case-sensitive) */
+    {
+        static const char *methods[] = { "GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE",
+                                         "POST", "PATCH", "get", "CONNECTX" };
+        for (i = 0; i < (sizeof(methods) / sizeof(methods[0])); i++)
+        {
+            SSF_ASSERT(SSFHTTPCOpen(&opts, &conn));
+            _SSFHTTPCUTReq(&req, methods[i], "/");
+            req.isRetryAllowed = true;
+            SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+            SSF_ASSERT(conn->req.isRetryAllowed == (i < 6u));
+            SSF_ASSERT((conn->req.method == NULL) && (conn->req.target == NULL));
+            SSFHTTPCClose(conn);
+            _SSFHTTPCUTDrain();
+        }
+    }
+
+    /* DeInit ends every request cancelled, once each */
+    _utDoneCount = 0;
+    for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
+    {
+        _SSFHTTPCUTOpts(&opts, "example.com", (uint32_t)i);
+        SSF_ASSERT(SSFHTTPCOpen(&opts, &conn));
+        _SSFHTTPCUTReq(&req, "GET", "/");
+        if ((i & 1u) == 0u) SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+    }
+    _SSFHTTPCUTDrain();
+    SSFHTTPCDeInit();
+    SSF_ASSERT(_utDoneCount == ((SSF_HTTPC_CONFIG_MAX_CONNS + 1u) / 2u));
+    SSF_ASSERT(_utDoneResult == SSF_HTTPC_RESULT_CANCELLED);
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfhttpc unit tests.                                                                 */
 /* --------------------------------------------------------------------------------------------- */
@@ -446,6 +803,7 @@ void SSFHTTPCUnitTest(void)
     _SSFHTTPCUTSlots();
     _SSFHTTPCUTValidate();
     _SSFHTTPCUTMemory();
+    _SSFHTTPCUTRequest();
     SSFSMDeInit();
 }
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */

@@ -2829,3 +2829,84 @@ only.
           shutdown() (SHUTDOWN_TICKS, a CLOSING state) once, for Close() and keepAliveIdle
           together. The 4.7 M07 entry's "closes gracefully" moves to M10.
       (b) M07 builds the graceful shutdown for keepAliveIdle now, and M10 extends it to Close().
+
+
+=====================================================================================================
+22. HTTPC-M08 DETAILED PLAN: retrying a request on a stale kept connection
+=====================================================================================================
+Supersedes the M08 entry of section 4.7. One commit, TDD. Changes ssfhttpc only.
+
+22.1 SCOPE
+  In : a request sent on a reused connection (from READY) whose connection fails before any byte
+       of the response arrived is sent once more on a new connection when retry is allowed
+       [9112 9.3.1]; isRetryAllowed also cleared for a streamed body; the retry's events,
+       timers and limits.
+  Out: anything else is reported as before (no retry on a fresh connection, after a response
+       byte, for a non-idempotent method, or a second time).
+
+22.2 FINDINGS (commit 09fa41d)
+  - Request() already clears isRetryAllowed for a method that is not idempotent (RFC 9110 9.2.2,
+    M02a). A streamed body (bodyOutFn) cannot be rewound (4.7), so Request() must clear it for
+    one too.
+  - The tx buffer is never changed by sending (D06, M03), so a retry sends it again as is.
+  - A failure on a reused connection reaches the client as LINK_FAIL in SENDING (send CLOSED /
+    ERROR) or in RECV_HEAD (recv CLOSED / ERROR); "no byte of the response" is RECV_HEAD with
+    nothing received and no interim head skipped (rxLen and interimCount 0), or SENDING.
+  - The server closing a READY connection while a request is queued for it already reconnects
+    (M07: LINK_FAIL in READY, then REQUEST in IDLE); that is a first attempt on a new
+    connection, not a retry.
+  - The total deadline must span the retry (4.7 M06b): leaving the request parent for IDLE would
+    stop it. So the retry opens the transport from the failing phase and moves to CONNECTING,
+    staying under the parent; the phase timers (connect, idle, response) start afresh on entry
+    to their phases, as they would on any attempt.
+  - SSFHTTPCReq_t fields are kept per slot after Request() (callbacks, limits, isRetryAllowed);
+    the per-attempt state (txSent, rxLen, rxScanned, interimCount, framing, bodyLeft, bodyTotal,
+    spanLen, status, isPeerClosed) is reset by Request() today and must be reset per attempt.
+
+22.3 DESIGN
+  Per slot: isReused (the attempt started on a READY connection), isRetried (this request was
+  already retried once). LINK_FAIL in SENDING or RECV_HEAD-with-no-byte, when isReused,
+  isRetryAllowed, not isRetried, and the failure is one U58 counts: close the transport, CLOSED
+  event (U59), reset the attempt state, isRetried = true, open() again: success -> CONNECTING
+  (still under the parent); open() false -> CONNECT_FAILED event, doneFn(CONNECT_FAILED), IDLE.
+  Anything else fails as today. The shared open-and-connect step serves IDLE's REQUEST and the
+  retry.
+
+22.4 TESTS
+  T1 Kept connection; the server closes it as the next GET goes out (send CLOSED), or after it
+     is sent (recv CLOSED), or resets it (ERROR): one retry on a new connection succeeds, doneFn
+     once with OK; events CLOSED (U59) then CONNECTED; two open() calls; the bytes sent twice
+     are identical.
+  T2 The retry fails too: reported (PEER_CLOSED / TRANSPORT_ERROR / CONNECT_FAILED), no third
+     attempt.
+  T3 Not retried: POST (not idempotent), PATCH, a streamed PUT, a request on a fresh connection,
+     a failure after an interim head or part of a head, a response timeout (U58), a request with
+     isRetryAllowed false.
+  T4 totalTimeoutOpt spans the retry (measured from Request()); the retry's response timeout
+     starts afresh.
+  T5 TLS: the retry performs a new handshake (RFC 8448 replay twice over one slot).
+  T6 Close() during the retry's connect; thread support 1: a queued failure vs Close().
+  Mutation check: retry on a fresh connection, retry after a response byte, retry twice, retry
+  of POST, retry of a streamed body, the attempt state not reset (bytes appended to the old
+  rx / tx progress), the retry leaving the parent (deadline restarted), doneFn on the first
+  failure.
+
+22.5 CHECKS AND DOCS
+  As 15.5. ssfhttpc.md: retries (when, events, deadline); verified on real sockets with a server
+  that drops a kept connection on the second request.
+
+22.6 TDD SEQUENCE
+  S1 fields, T1 red; S2 retry path and attempt reset; S3 exclusions; S4 deadline, TLS, Close; S5
+  gcov, mutation, both thread builds, ASan / UBSan, docs, Linux and ARM builds, size; commit.
+
+22.7 DECISIONS FOR THIS PLAN (pending)
+  U58 Which failures mean "the kept connection was stale" and so allow the retry.
+      (a) Recommended: the transport closing or failing (send or recv CLOSED / ERROR) before
+          any response byte. Not a response timeout: the server may be alive and processing,
+          and a second request could do the work twice.
+      (b) Also a response timeout on a reused connection.
+  U59 What the app sees during a retry.
+      (a) Recommended: the truth, as D13 describes connections: CLOSED (PEER_CLOSED or
+          TRANSPORT_ERROR) for the stale connection, then CONNECTED (or CONNECT_FAILED) for
+          the new one; doneFn once, for the request's final outcome.
+      (b) Hidden: no events for the stale connection or the reconnect; only doneFn.

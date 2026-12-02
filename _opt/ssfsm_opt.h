@@ -124,6 +124,8 @@ typedef enum
 #endif /* SSF_CONFIG_SM_UNIT_TEST */
     SSF_SM_MQTTC,        /* _net/ssfmqttc MQTT client */
     SSF_SM_AWSPROV,      /* _net/ssfawsprov AWS IoT fleet provisioning */
+    SSF_SM_HTTPC,        /* _net/ssfhttpc HTTP client: one machine per connection slot */
+    SSF_SM_HTTPC_LAST = SSF_SM_HTTPC + SSF_HTTPC_CONFIG_MAX_CONNS - 1,
     SSF_SM_MAX
 } SSFSMList_t;
 
@@ -180,6 +182,9 @@ typedef enum
     SSF_SM_EVENT_AWSPROV_TO_RESPONSE,      /* Timer: response */
     SSF_SM_EVENT_AWSPROV_TO_BACKOFF,       /* Timer: retry backoff */
     SSF_SM_EVENT_AWSPROV_TO_DEADLINE,      /* Timer: overall deadline */
+
+    /* _net/ssfhttpc HTTP client (SSF_SM_HTTPC .. SSF_SM_HTTPC_LAST) */
+    SSF_SM_EVENT_HTTPC_CLOSE,              /* API: SSFHTTPCClose() */
     SSF_SM_EVENT_MAX
 } SSFSMEventList_t;
 

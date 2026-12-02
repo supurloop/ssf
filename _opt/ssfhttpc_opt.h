@@ -1,0 +1,50 @@
+/* --------------------------------------------------------------------------------------------- */
+/* Small System Framework -- ssfhttpc configuration                                              */
+/* --------------------------------------------------------------------------------------------- */
+#ifndef SSF_HTTPC_OPT_H_INCLUDE
+#define SSF_HTTPC_OPT_H_INCLUDE
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Sizes include the NUL terminator; see ssfhttpc.md */
+
+/* Simultaneous connections, 1..64; each is one ssfsm state machine (SSF_SM_HTTPC block) */
+#ifndef SSF_HTTPC_CONFIG_MAX_CONNS
+#define SSF_HTTPC_CONFIG_MAX_CONNS              (4u)
+#endif
+
+/* Maximum host name or address size, 2..256 */
+#ifndef SSF_HTTPC_CONFIG_MAX_HOST_SIZE
+#define SSF_HTTPC_CONFIG_MAX_HOST_SIZE          (256u)
+#endif
+
+/* Smallest tx buffer a connection may have, in bytes */
+#ifndef SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE
+#define SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE        (128u)
+#endif
+
+/* Smallest rx buffer a connection may have, in bytes */
+#ifndef SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE
+#define SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE        (256u)
+#endif
+
+#if (SSF_HTTPC_CONFIG_MAX_CONNS < 1) || (SSF_HTTPC_CONFIG_MAX_CONNS > 64)
+#error SSF_HTTPC_CONFIG_MAX_CONNS must be 1..64.
+#endif
+#if (SSF_HTTPC_CONFIG_MAX_HOST_SIZE < 2) || (SSF_HTTPC_CONFIG_MAX_HOST_SIZE > 256)
+#error SSF_HTTPC_CONFIG_MAX_HOST_SIZE must be 2..256.
+#endif
+#if (SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE < 64)
+#error SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE must be at least 64.
+#endif
+#if (SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE < 64)
+#error SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE must be at least 64.
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SSF_HTTPC_OPT_H_INCLUDE */

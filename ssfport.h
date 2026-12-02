@@ -141,6 +141,7 @@ extern "C" {
 /* _net */
 #define SSF_CONFIG_AWSPROV_UNIT_TEST (1u)
 #define SSF_CONFIG_HTTPHDR_UNIT_TEST (1u)
+#define SSF_CONFIG_HTTPC_UNIT_TEST   (1u)
 #define SSF_CONFIG_MQTTPKT_UNIT_TEST (1u)
 #define SSF_CONFIG_MQTTC_UNIT_TEST   (1u)
 #define SSF_CONFIG_NETSOCK_UNIT_TEST (1u)
@@ -202,6 +203,7 @@ extern "C" {
     /* _net */ \
     (SSF_CONFIG_AWSPROV_UNIT_TEST == 1) || \
     (SSF_CONFIG_HTTPHDR_UNIT_TEST == 1) || \
+    (SSF_CONFIG_HTTPC_UNIT_TEST == 1) || \
     (SSF_CONFIG_MQTTPKT_UNIT_TEST == 1) || \
     (SSF_CONFIG_MQTTC_UNIT_TEST == 1) || \
     (SSF_CONFIG_NETSOCK_UNIT_TEST == 1) || \

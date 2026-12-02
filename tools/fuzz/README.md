@@ -6,8 +6,9 @@ checks the UTF-8 codec against itself (see `fuzz_utf8` below), a fourth
 checks the AWS provisioning module's untrusted-input functions against the
 rules it documents (see `fuzz_awsprov` below), a fifth checks the RFC 3986
 URI module against itself and an independent reference (see `fuzz_uri` below),
-and a sixth checks the HTTP head codec against independent oracles (see
-`fuzz_httphdr` below). Any divergence
+a sixth checks the HTTP head codec against independent oracles (see
+`fuzz_httphdr` below), and a seventh drives the HTTP client with a hostile
+server (see `fuzz_httpc` below). Any divergence
 (SSF accepts and OpenSSL rejects, or outputs differ on the same input) aborts
 immediately and writes the triggering input to disk for triage.
 
@@ -79,6 +80,28 @@ behavior either side hits on adversarial input also surfaces as an abort.
   `seed_httphdr/` are the MDN and Wikipedia chunked examples, repeated and
   conflicting framing fields, quoted lists, extensions, trailers
   and malformed bodies.
+- `fuzz_httpc` — the [`ssfhttpc`](../../_net/ssfhttpc.md) client's receive
+  path. An input is a 6-byte control header, then the server's byte stream,
+  served over a mock transport to a real GET or HEAD (and, on a kept
+  connection, a second one). The header chooses how `recv()` splits the
+  stream, how much `bodyInFn` takes each time (back-pressure; never 0 twice in
+  a row), `rxBufSize`, `maxBodyLen`, keep-alive, a second request, idling in
+  READY first, a 1-byte-per-call `send()` (so a response can come early),
+  where the first connection closes (a retry continues the stream on a new
+  one), and whether the stream ends in CLOSED or ERROR. A connection gets no
+  bytes until its request is sent, as with a real server, and the first
+  `FF FE FD` in the stream (removed) holds what follows back until the second
+  request. Checked per request: `doneFn` exactly once, the result in range,
+  the status 0 or 200..599; failures closing an open connection report CLOSED
+  first, a kept connection is READY; the head `headFn` gets is the stream's
+  bytes at the front of the rx buffer; every re-offer starts with the bytes
+  left untaken; a Content-Length or close-delimited body equals the stream's
+  bytes after the head, a chunked one is no longer; an OK Content-Length body
+  has exactly that length; HEAD gets no body; `maxBodyLen` holds; the client
+  progresses (a bounded number of pump rounds); every allocation is freed after
+  `DeInit()`. Server bytes may not reach an SSF assertion. TLS and timeouts are
+  out of scope (ssfsm's timers run on real ticks; the unit tests cover them).
+  Build with `-DFUZZ_HTTPC_TRACE` to print each request's outcome.
 
 ## Running
 
@@ -92,6 +115,7 @@ Driver: `tools/fuzz/run.sh [<target>] [<seconds>]`
 ./tools/fuzz/run.sh awsprov 1800          # AWS provisioning inputs for 30 min
 ./tools/fuzz/run.sh uri 300               # URI module for 5 min
 ./tools/fuzz/run.sh httphdr 300           # HTTP head codec for 5 min
+./tools/fuzz/run.sh httpc 600             # HTTP client for 10 min
 ```
 
 Builds inside a `gcc:latest` Docker container (apt-installs clang +
@@ -162,12 +186,35 @@ The encoder round trip (HTTPC-G04) was added later: two deliberate breaks of
 the encoder (a significant size byte dropped, no CRLF after the digits) each
 abort within 60 s, and a clean 120 s run gave 6,580,124 inputs, 0 aborts.
 
+`fuzz_httpc` (2026-12-02; same host, clang 23 native): its first seed run
+aborted in `_SSFHTTPCRetry`, a real bug. A request made on a kept (READY)
+connection is queued for ssfsm; with thread support 1 an app loop runs
+`SSFHTTPCTask()` before `SSFSMTask()`, so the READY pump read bytes already
+waiting and posted a failure, which the request then got in SENDING: an
+assertion with a retry allowed, else a false `MALFORMED`. The READY pump now
+leaves a busy connection alone, and a unit test (KeepAlive T5) covers it. Six
+deliberate breaks of ssfhttpc.c were then tried for 60 s each: a Content-Length
+body delivered past its length, a re-offer missing a byte, the block leaked and
+HEAD given a body each abort; interim heads taken as final and a connection
+kept with bytes after the response do not (they change which valid outcome the
+client picks, which no generic oracle judges) and are caught by the unit tests.
+A clean 600 s run: 15,135,202 inputs, 25,183 exec/s, 8,504 new units, 0 aborts
+(peak RSS 510 MB). Through `run.sh` (podman, `gcc:latest`): 60 s, 1,532,524
+inputs, 0 aborts. Replaying the corpus reaches 70% of ssfhttpc.c's lines; the
+rest is outside the harness (TLS, timeouts, streamed uploads, cancel, the app
+closing mid-request, connect failures, blocked sends, the helpers), all unit
+tested.
+
 ## Seed corpus
 
 `tools/fuzz/seed_aes_ctr/`, `tools/fuzz/seed_ecdsa_verify/`,
-`tools/fuzz/seed_utf8/`, `tools/fuzz/seed_awsprov/`, `tools/fuzz/seed_uri/` and
-`tools/fuzz/seed_httphdr/` hold seed inputs the fuzzer mutates from. The httphdr
-seeds (committed) start with the split-seed byte, then a response. The uri seeds (committed) are RFC 3986,
+`tools/fuzz/seed_utf8/`, `tools/fuzz/seed_awsprov/`, `tools/fuzz/seed_uri/`,
+`tools/fuzz/seed_httphdr/` and `tools/fuzz/seed_httpc/` hold seed inputs the
+fuzzer mutates from. The httphdr seeds (committed) start with the split-seed
+byte, then a response. The httpc seeds (committed) are the unit tests' response
+vectors (each framing, interim heads, an early 413, trailers, bad framing, a
+stale kept connection, bytes after a response, idling in READY) and the httphdr
+seeds, each behind a control header. The uri seeds (committed) are RFC 3986,
 RFC 2732 and RFC 9110 examples from `_codec/ssfuri_ut.c`, plus a mixed
 percent-encoding input and one with an embedded NUL. The awsprov seeds (committed) were built from the
 `_net/ssfawsprov_ut_fix.h` fixtures: for each function its valid inputs and a

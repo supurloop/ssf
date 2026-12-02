@@ -2254,7 +2254,12 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
         {
             if (_SSFHTTPCPumpBody(conn)) isMore = true;
         }
-        else if (conn->state == SSF_HTTPC_STATE_READY) _SSFHTTPCPumpReady(conn);
+        else if ((conn->state == SSF_HTTPC_STATE_READY) && (conn->isBusy == false))
+        {
+            /* A busy READY conn has a request queued for ssfsm: what arrives now is its */
+            /* response, read once it is SENDING, not a failure of READY (HTTPC-M13) */
+            _SSFHTTPCPumpReady(conn);
+        }
         else { /* Nothing to pump */ }
     }
     return isMore;

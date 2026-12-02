@@ -3,12 +3,12 @@
 [SSF](../README.md) | [Network](README.md)
 
 **Status: in development.** This page describes what is implemented so far (tasks HTTPC-M01 to
-M07 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
+M08 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
 (its head is built), connecting for it over TCP or TLS, sending it, receiving the whole
-response, head and body, and keeping the connection for the next request. A request with a
-streamed body (`bodyOutFnOpt`) sends its head and then waits in `SSF_HTTPC_STATE_SENDING` until
-`idleTimeout` ends it. Retries, streamed request bodies and the rest of the client arrive in
-later tasks; the page grows with them.
+response, head and body, keeping the connection for the next request, and retrying a request
+whose kept connection turned out stale. A request with a streamed body (`bodyOutFnOpt`) sends
+its head and then waits in `SSF_HTTPC_STATE_SENDING` until `idleTimeout` ends it. Streamed
+request bodies and the rest of the client arrive in later tasks; the page grows with them.
 
 A non-blocking HTTP/1.1 client for up to `SSF_HTTPC_CONFIG_MAX_CONNS` simultaneous connections,
 each to its own origin, over plaintext TCP or TLS 1.3 (with or without a client certificate).
@@ -80,7 +80,8 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   `Expect` (in any case). Method, target, names and values are checked by ssfhttphdr, so no app
   string can inject a line.
 - **Retries.** `isRetryAllowed` is kept only for idempotent methods (GET, HEAD, PUT, DELETE,
-  OPTIONS, TRACE; RFC 9110 9.2.2, methods are case-sensitive) and cleared for any other.
+  OPTIONS, TRACE; RFC 9110 9.2.2, methods are case-sensitive) and without a streamed body
+  (`bodyOutFnOpt`, which cannot be sent twice); it is cleared otherwise.
 - **Connecting.** A request on an `IDLE` connection opens its transport (the TLS session's for
   https, else the app's TCP) and moves to `CONNECTING`. [`SSFHTTPCTask()`](#ssfhttpctask) then
   calls `pollOpen()` for every connecting slot, and while it is still opening lowers
@@ -225,9 +226,18 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   | `SSF_HTTPC_REASON_TRANSPORT_ERROR` | `recv()` returned `ERROR` |
   | `SSF_HTTPC_REASON_APP_CLOSE` | `SSFHTTPCClose()` or `SSFHTTPCDeInit()` |
 
-  Set `keepAliveIdle` below the server's own idle timeout, so the client closes first. A
-  request whose kept connection the server closes just as it is sent fails
-  (`SSF_HTTPC_RESULT_PEER_CLOSED`); automatic retry is a later task.
+  Set `keepAliveIdle` below the server's own idle timeout, so the client closes first.
+- **Retry on a stale kept connection** (RFC 9112 9.3.1). A server may close a kept connection
+  just as the next request goes out on it. When a request sent on a kept (`READY`) connection
+  allows a retry and its transport closes or fails (`CLOSED` or `ERROR` from `send()` or
+  `recv()`) before any byte of a response arrived, the request is sent once more, unchanged, on
+  a new connection. `eventFn` sees what happened: `SSF_HTTPC_EVENT_CLOSED` (`PEER_CLOSED` or
+  `TRANSPORT_ERROR`) for the stale connection, then `SSF_HTTPC_EVENT_CONNECTED` (or
+  `CONNECT_FAILED`) for the new one; `doneFn` runs once, with the final result. The retry is on a
+  new connection, so it is never retried again. `totalTimeoutOpt` spans both attempts; the other
+  timeouts start afresh with each phase. Never retried: a request on a new connection, after a
+  byte of the response (an interim head included), after a timeout (the server may still be
+  working on it), or with `isRetryAllowed` false.
 - **Closing a connected or connecting connection.** `Close()` (and `DeInit()`) end the request
   with `SSF_HTTPC_RESULT_CANCELLED` first; when the close is handled the transport is closed and
   `eventFn` gets `SSF_HTTPC_EVENT_CLOSED` with `SSF_HTTPC_REASON_APP_CLOSE`. No other event or
@@ -388,7 +398,7 @@ Accepts a request on an open, idle connection and builds its head (see [Design](
 | `fieldsOpt`, `fieldCount` | Extra fields, both or neither; every name and value non-NULL. A reserved name, or a name or value ssfhttphdr refuses: `false`. Copied. |
 | `bodyOpt`, `bodyLen` | An in-memory body (a non-NULL `bodyOpt` with `bodyLen` 0 sends `Content-Length: 0`). Copied behind the head; head and body must fit `txBufSize`, else `false`. |
 | `bodyOutFnOpt`, `bodyOutLen` | A streamed body, both or neither; exclusive with `bodyOpt`. `bodyOutLen` is the length, or `SSF_HTTPC_LEN_UNKNOWN` to send it chunked. |
-| `isRetryAllowed` | Allow one automatic retry; cleared for a method that is not idempotent. |
+| `isRetryAllowed` | Allow one retry if a kept connection turns out stale (see [Design](#design)); cleared for a method that is not idempotent and for a streamed body. |
 | `responseTimeoutOpt` | 0 for the connection's `responseTimeout`, else this request's. |
 | `maxBodyLen` | 0 for no cap, else the most body bytes delivered. |
 | `totalTimeoutOpt` | 0 for none, else the most the whole request may take, `Request()` to `doneFn`. |
@@ -578,6 +588,7 @@ void ExampleConnect(void)
             req.bodyInFnOpt = OnBody;
             req.maxBodyLen = sizeof(bodyBuf);
             req.totalTimeoutOpt = 10u * SSF_TICKS_PER_SEC;
+            req.isRetryAllowed = true;    /* Sent again if the kept connection went stale */
             req.doneFn = OnDone;
             bodyLen = 0;
             if (SSFHTTPCRequest(conn, &req) == false) break;

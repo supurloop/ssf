@@ -544,13 +544,95 @@ static void _SSFHTTPCEnd(SSFHTTPCConn_t *conn)
     SSF_REQUIRE(superHandler != NULL)
 
 /* --------------------------------------------------------------------------------------------- */
+/* Clears what one attempt at conn's request left: send progress, the response so far.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCAttemptReset(SSFHTTPCConn_t *conn)
+{
+    SSF_REQUIRE(conn != NULL);
+
+    conn->txSent = 0;
+    conn->rxLen = 0;
+    conn->rxScanned = 0;
+    conn->interimCount = 0;
+    conn->framing = SSF_HTTPC_FRAMING_NONE;
+    conn->bodyLeft = 0;
+    conn->bodyTotal = 0;
+    conn->spanLen = 0;
+    conn->status = 0;
+    conn->isPeerClosed = false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if opening conn's transport started (-> CONNECTING), else false: failed.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCOpenTransport(SSFHTTPCConn_t *conn)
+{
+    SSFNetTransport_t *top;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->isTransportOpen == false);
+
+    top = _SSFHTTPCTop(conn);
+    if (top->open(top, conn->opts.host, strlen(conn->opts.host) + 1u, conn->port) == false)
+    {
+        return false;
+    }
+    conn->isTransportOpen = true;
+    conn->isReused = false;
+    _SSFHTTPCTran(conn, _SSFHTTPCStateConnecting, SSF_HTTPC_STATE_CONNECTING);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if conn's request, failed with result, is being sent again on a new connection.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCRetry(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
+{
+    SSF_REQUIRE(conn != NULL);
+
+    /* Was it a reused connection's transport ending before any byte of the response, with */
+    /* the request allowed a retry [9112 9.3.1] (U58)? A retry is on a new connection, never */
+    /* reused, so there is at most one */
+    if ((conn->isReused == false) || (conn->req.isRetryAllowed == false) ||
+        (conn->rxLen > 0u) || (conn->interimCount > 0u))
+    {
+        /* No */
+        return false;
+    }
+
+    /* With no byte of a response, only the transport can have failed; timeouts never come */
+    /* here (U58) */
+    SSF_ASSERT((result == SSF_HTTPC_RESULT_PEER_CLOSED) ||
+               (result == SSF_HTTPC_RESULT_TRANSPORT_ERROR));
+
+    /* Yes, the stale connection ends as it did (U59); the request is sent again as it was */
+    /* (D06); under the request parent, so its total deadline runs on */
+    _SSFHTTPCCloseTransport(conn);
+    _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED, (result == SSF_HTTPC_RESULT_PEER_CLOSED) ?
+                   SSF_HTTPC_REASON_PEER_CLOSED : SSF_HTTPC_REASON_TRANSPORT_ERROR);
+    _SSFHTTPCAttemptReset(conn);
+
+    /* Did the app close the connection from its eventFn? Its CLOSE is queued */
+    if (conn->isClosing)
+    {
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+    }
+    else if (_SSFHTTPCOpenTransport(conn) == false)
+    {
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        _SSFHTTPCConnectFailed(conn, SSF_HTTPC_RESULT_CONNECT_FAILED);
+    }
+    else { /* Connecting again */ }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* IDLE: open without a transport, or a free slot. REQUEST connects; CLOSE releases the slot.    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCStateIdle(SSFSMEventId_t eid, const SSFSMData_t *data,
                                SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
 {
     SSFHTTPCConn_t *conn;
-    SSFNetTransport_t *top;
 
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
@@ -564,15 +646,11 @@ static void _SSFHTTPCStateIdle(SSFSMEventId_t eid, const SSFSMData_t *data,
         /* Is the request still in progress (Close() ends it before its event is handled)? */
         if (conn->isBusy)
         {
-            /* Yes, did the attempt to connect start? */
-            top = _SSFHTTPCTop(conn);
-            if (top->open(top, conn->opts.host, strlen(conn->opts.host) + 1u, conn->port))
+            /* Yes, did the attempt to connect start? The pump polls it from CONNECTING */
+            if (_SSFHTTPCOpenTransport(conn) == false)
             {
-                /* Yes, the pump polls it from CONNECTING */
-                conn->isTransportOpen = true;
-                _SSFHTTPCTran(conn, _SSFHTTPCStateConnecting, SSF_HTTPC_STATE_CONNECTING);
+                _SSFHTTPCConnectFailed(conn, SSF_HTTPC_RESULT_CONNECT_FAILED);
             }
-            else _SSFHTTPCConnectFailed(conn, SSF_HTTPC_RESULT_CONNECT_FAILED);
         }
         break;
     default:
@@ -744,8 +822,12 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFHTTPCTran(conn, _SSFHTTPCStateRecvHead, SSF_HTTPC_STATE_RECV_HEAD);
         break;
     case SSF_SM_EVENT_HTTPC_LINK_FAIL:
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
-        _SSFHTTPCLinkFailed(conn, (SSFHTTPCResult_t)data[0]);
+        /* A stale kept connection: sent once more on a new one (HTTPC-M08), else it fails */
+        if (_SSFHTTPCRetry(conn, (SSFHTTPCResult_t)data[0]) == false)
+        {
+            _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+            _SSFHTTPCLinkFailed(conn, (SSFHTTPCResult_t)data[0]);
+        }
         break;
     default:
         SSF_SM_SUPER(_SSFHTTPCStateActive);
@@ -919,8 +1001,12 @@ static void _SSFHTTPCStateRecvHead(SSFSMEventId_t eid, const SSFSMData_t *data,
         }
         break;
     case SSF_SM_EVENT_HTTPC_LINK_FAIL:
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
-        _SSFHTTPCLinkFailed(conn, (SSFHTTPCResult_t)data[0]);
+        /* A stale kept connection: sent once more on a new one (HTTPC-M08), else it fails */
+        if (_SSFHTTPCRetry(conn, (SSFHTTPCResult_t)data[0]) == false)
+        {
+            _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+            _SSFHTTPCLinkFailed(conn, (SSFHTTPCResult_t)data[0]);
+        }
         break;
     case SSF_SM_EVENT_HTTPC_TO_RESPONSE:
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
@@ -1162,6 +1248,7 @@ static void _SSFHTTPCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
         /* Only Close() ends a request early, and a closing connection stops at the guard; */
         /* the connection is up: straight to sending, no CONNECTED event */
         SSF_ASSERT(conn->isBusy);
+        conn->isReused = true;
         _SSFHTTPCTran(conn, _SSFHTTPCStateSending, SSF_HTTPC_STATE_SENDING);
         break;
     case SSF_SM_EVENT_HTTPC_LINK_FAIL:
@@ -1400,26 +1487,19 @@ bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req)
     /* No, the body goes right behind the head; nothing of the app's is kept but callbacks */
     if (req->bodyLen > 0u) memcpy(&conn->txBuf[headLen], req->bodyOpt, req->bodyLen);
     conn->txLen = headLen + req->bodyLen;
-    conn->txSent = 0;
-    conn->rxLen = 0;
-    conn->rxScanned = 0;
-    conn->interimCount = 0;
+    _SSFHTTPCAttemptReset(conn);
     conn->isHeadRequest = _SSFHTTPCIsOneOf(req->method, _ssfhttpcHeadMethod, 1u, false);
-    conn->framing = SSF_HTTPC_FRAMING_NONE;
-    conn->bodyLeft = 0;
-    conn->bodyTotal = 0;
-    conn->spanLen = 0;
-    conn->status = 0;
-    conn->isPeerClosed = false;
     conn->req = *req;
     conn->req.method = NULL;
     conn->req.target = NULL;
     conn->req.fieldsOpt = NULL;
     conn->req.fieldCount = 0;
     conn->req.bodyOpt = NULL;
-    if (_SSFHTTPCIsOneOf(req->method, _ssfhttpcIdempotent,
-                         sizeof(_ssfhttpcIdempotent) / sizeof(_ssfhttpcIdempotent[0]),
-                         false) == false)
+    /* Only idempotent methods are retried (RFC 9110 9.2.2), and not a streamed body, which */
+    /* cannot be sent again (HTTPC-M08) */
+    if ((_SSFHTTPCIsOneOf(req->method, _ssfhttpcIdempotent,
+                          sizeof(_ssfhttpcIdempotent) / sizeof(_ssfhttpcIdempotent[0]),
+                          false) == false) || (req->bodyOutFnOpt != NULL))
     {
         conn->req.isRetryAllowed = false;
     }

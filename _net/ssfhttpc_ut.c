@@ -925,6 +925,7 @@ typedef struct
     bool isOverTake;                     /* bodyInFn claims one byte more than offered */
     bool isCloseInBody;                  /* bodyInFn closes the connection, then takes all */
     bool isCloseInDone;                  /* doneFn closes the connection */
+    bool isCloseInEvent;                 /* eventFn closes the connection on CLOSED */
     uint8_t pend[1024];                  /* The untaken bytes a re-offer must start with */
     size_t pendLen;
     uint32_t offers;
@@ -955,9 +956,11 @@ static void _SSFHTTPCUTRecEvent(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCEvent_t
                         ((event == SSF_HTTPC_EVENT_CONNECT_FAILED) ? 'F' : 'X'));
     rec->reason = reason;
     rec->eventTick = SSFPortGetTick64();
+    if (rec->isCloseInEvent && (event == SSF_HTTPC_EVENT_CLOSED)) SSFHTTPCClose(conn);
 }
 
 static void _SSFHTTPCUTGet(SSFHTTPCConn_t *conn, SSFHTTPCUTRec_t *rec);
+static void _SSFHTTPCUTAgain(SSFHTTPCConn_t *conn, SSFHTTPCUTRec_t *rec, const char *methodStr);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Clears what rec saw, keeping it as the connection's eventFn context.                          */
@@ -969,6 +972,9 @@ static void _SSFHTTPCUTRecReset(SSFHTTPCUTRec_t *rec)
 
 /* The totalTimeoutOpt of requests the tests make */
 static SSFPortTick_t _utTotal;
+
+/* The isRetryAllowed of requests _SSFHTTPCUTAgain() makes */
+static bool _utRetry;
 
 /* --------------------------------------------------------------------------------------------- */
 /* doneFn: logs the end of the request, its result and the state it left.                        */
@@ -1486,8 +1492,9 @@ static void _SSFHTTPCUTTls(void)
 #if (SSF_CONFIG_TLSC_UNIT_TEST == 1) && (SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED == 1)
     /* RFC 8448 3 replayed through ssfhttpc: CONNECTED, the client Finished byte for byte (U37); */
     /* then a close-delimited body ended by close_notify (OK), and by a bare close (TRUNCATED); */
-    /* then (M07) two requests on one session, and the server's close_notify in READY */
-    for (i = 0; (i < 3u) && SSF_TLSC_UT_RECORD_FITS(sizeof(_utR8FlightRecord)); i++)
+    /* then (M07) two requests on one session, and the server's close_notify in READY; then */
+    /* (M08) the server drops the kept session under the next request: a new handshake, resent */
+    for (i = 0; (i < 4u) && SSF_TLSC_UT_RECORD_FITS(sizeof(_utR8FlightRecord)); i++)
     {
         static const char respHead[] = "HTTP/1.1 200 OK\r\n\r\nok";
         static const char respKept[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
@@ -1558,8 +1565,8 @@ static void _SSFHTTPCUTTls(void)
         SSFTLSRecordStateInit(&st, SSF_TLS_CS_AES_128_GCM_SHA256, key16, sizeof(key16), iv,
                               sizeof(iv));
         SSF_ASSERT(SSFTLSRecordEncrypt(&st, SSF_TLS_CT_APPLICATION,
-                                       (const uint8_t *)((i == 2u) ? respKept : respHead),
-                                       strlen((i == 2u) ? respKept : respHead), pt, sizeof(pt),
+                                       (const uint8_t *)((i >= 2u) ? respKept : respHead),
+                                       strlen((i >= 2u) ? respKept : respHead), pt, sizeof(pt),
                                        &recLen));
         _SSFHTTPCUTMockIn(0, pt, recLen);
         if (i == 0u)
@@ -1581,6 +1588,72 @@ static void _SSFHTTPCUTTls(void)
             SSF_ASSERT(rec.reason == ((i == 0u) ? SSF_HTTPC_REASON_NOT_PERSISTENT :
                                                  SSF_HTTPC_REASON_PEER_CLOSED));
             SSF_ASSERT(_utMock[0].closeCount == 1u);
+        }
+        else if (i == 3u)
+        {
+            size_t at3;
+            size_t recLen3;
+
+            /* The kept session drops (bare close) under the next GET, before any response */
+            SSF_ASSERT((strcmp(rec.log, "CHD") == 0) && (conn->state == SSF_HTTPC_STATE_READY));
+            _utRetry = true;
+            _SSFHTTPCUTAgain(conn, &rec, "GET");
+            _utRetry = false;
+            _SSFTLSCInjectClientHelloForTest(_utR8ClientHello, sizeof(_utR8ClientHello),
+                                             _utR8ClientPriv);
+            _utMock[0].isInClosed = true;
+            _SSFHTTPCUTPump();
+            SSF_ASSERT(strcmp(rec.log, "X") == 0);
+            SSF_ASSERT(rec.reason == SSF_HTTPC_REASON_PEER_CLOSED);
+            SSF_ASSERT((conn->state == SSF_HTTPC_STATE_CONNECTING) &&
+                       (_utMock[0].closeCount == 1u) && (_utMock[0].openCount == 2u));
+
+            /* A new handshake (the RFC's again), then the request sent once more */
+            _utMock[0].isInClosed = false;
+            _utMock[0].inLen = 0;
+            _utMock[0].inPos = 0;
+            at3 = _utMock[0].outLen;
+            for (k = 0; (k < 20u) && (_utMock[0].outLen == at3); k++) _SSFHTTPCUTPump();
+            _SSFTLSCInjectClientHelloForTest(NULL, 0u, NULL);
+            SSF_ASSERT(memcmp(&_utMock[0].out[at3 + 5u], _utR8ClientHello,
+                              sizeof(_utR8ClientHello)) == 0);
+            _SSFHTTPCUTMockIn(0, _utR8ShRecord, sizeof(_utR8ShRecord));
+            _SSFHTTPCUTMockIn(0, _utR8FlightRecord, sizeof(_utR8FlightRecord));
+            _SSFHTTPCUTPumpUntil(&rec, 'C');
+            for (k = 0; (k < 5u) && (conn->state != SSF_HTTPC_STATE_RECV_HEAD); k++)
+            {
+                _SSFHTTPCUTPump();
+            }
+            at3 += chRecLen + 6u + sizeof(_utR8ClientFinRecord);
+            recLen3 = ((size_t)_utMock[0].out[at3 + 3u] << 8) | _utMock[0].out[at3 + 4u];
+            SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, _utR8CApTraffic,
+                                    sizeof(_utR8CApTraffic), key16, sizeof(key16), iv,
+                                    sizeof(iv));
+            memset(&cst, 0, sizeof(cst));
+            SSFTLSRecordStateInit(&cst, SSF_TLS_CS_AES_128_GCM_SHA256, key16, sizeof(key16), iv,
+                                  sizeof(iv));
+            SSF_ASSERT(SSFTLSRecordDecrypt(&cst, &_utMock[0].out[at3], &_utMock[0].out[at3 + 5u],
+                                           recLen3, pt, sizeof(pt), &ptLen, &ct));
+            SSFTLSRecordStateDeInit(&cst);
+            SSF_ASSERT((ct == SSF_TLS_CT_APPLICATION) && (ptLen == conn->txLen) &&
+                       (memcmp(pt, conn->txBuf, ptLen) == 0));
+
+            /* The response, under the new session's first server keys */
+            SSFTLSRecordStateDeInit(&st);
+            SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, _utR8SApTraffic,
+                                    sizeof(_utR8SApTraffic), key16, sizeof(key16), iv,
+                                    sizeof(iv));
+            memset(&st, 0, sizeof(st));
+            SSFTLSRecordStateInit(&st, SSF_TLS_CS_AES_128_GCM_SHA256, key16, sizeof(key16), iv,
+                                  sizeof(iv));
+            SSF_ASSERT(SSFTLSRecordEncrypt(&st, SSF_TLS_CT_APPLICATION,
+                                           (const uint8_t *)respKept, sizeof(respKept) - 1u, pt,
+                                           sizeof(pt), &recLen3));
+            _SSFHTTPCUTMockIn(0, pt, recLen3);
+            _SSFHTTPCUTPumpUntil(&rec, 'D');
+            SSF_ASSERT((strcmp(rec.log, "XCHD") == 0) && (rec.result == SSF_HTTPC_RESULT_OK));
+            SSF_ASSERT((rec.bodyLen == 2u) && (memcmp(rec.body, "ok", 2u) == 0));
+            SSF_ASSERT(_utMock[0].openCount == 2u);
         }
         else
         {
@@ -3110,6 +3183,8 @@ static void _SSFHTTPCUTAgain(SSFHTTPCConn_t *conn, SSFHTTPCUTRec_t *rec, const c
 
     _SSFHTTPCUTRecReset(rec);
     _SSFHTTPCUTReq(&req, methodStr, "/");
+    req.isRetryAllowed = _utRetry;
+    req.totalTimeoutOpt = _utTotal;
     req.doneFn = _SSFHTTPCUTRecDone;
     req.headFnOpt = _SSFHTTPCUTRecHead;
     req.bodyInFnOpt = _SSFHTTPCUTRecBody;
@@ -3328,6 +3403,255 @@ static void _SSFHTTPCUTKeepAlive(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Keeps a connection over mock 0 (one request answered), then requests again with retry.        */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPCConn_t *_SSFHTTPCUTStale(SSFHTTPCUTRec_t *rec, const char *methodStr,
+                                        bool isRetryAllowed)
+{
+    static const char keep[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    SSFHTTPCConn_t *conn;
+
+    conn = _SSFHTTPCUTKept(0, rec, SSF_TICKS_PER_SEC);
+    _SSFHTTPCUTFeed(keep, 2u);
+    SSF_ASSERT((strcmp(rec->log, "CHD") == 0) && (conn->state == SSF_HTTPC_STATE_READY));
+    _utRetry = isRetryAllowed;
+    _SSFHTTPCUTAgain(conn, rec, methodStr);
+    _utRetry = false;
+    return conn;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks the retry of a request whose kept connection turned out stale [9112 9.3.1].           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTRetry(void)
+{
+    static const char ok[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    static const SSFHTTPCUTSendStep_t closedOnce[] =
+    {
+        { SSF_NET_IO_CLOSED, 0 }, { SSF_NET_IO_SUCCESS, SSF_HTTPC_UT_TAKE_ALL }
+    };
+    static const SSFHTTPCUTSendStep_t closedAlways[] = { { SSF_NET_IO_CLOSED, 0 } };
+    static const char *const notRetried[] = { "POST", "PATCH" };
+    SSFHTTPCUTRec_t rec;
+    SSFHTTPCConn_t *conn;
+    SSFHTTPCReq_t req;
+    SSFHTTPCConnOpts_t opts0;
+    SSFPortTick_t start;
+    size_t outLen;
+    size_t len;
+    uint32_t i;
+    uint32_t k;
+    static const SSFNetIOResult_t connectOk[] = { SSF_NET_IO_SUCCESS };
+
+    SSFHTTPCInit();
+
+    /* T1 The send fails on the stale connection: the stale CLOSED, CONNECTED, then OK once */
+    conn = _SSFHTTPCUTKept(0, &rec, SSF_TICKS_PER_SEC);
+    _SSFHTTPCUTFeed(ok, 2u);
+    _utMock[0].sendSeqOpt = closedOnce;
+    _utMock[0].sendSeqLen = 2u;
+    _utRetry = true;
+    _SSFHTTPCUTAgain(conn, &rec, "GET");
+    _utRetry = false;
+    SSF_ASSERT(strcmp(rec.log, "XC") == 0);  /* The stale CLOSED's reason: checked below */
+    SSF_ASSERT((_utMock[0].openCount == 2u) && (_utMock[0].closeCount == 1u));
+    _SSFHTTPCUTFeed(ok, 2u);
+    SSF_ASSERT((strcmp(rec.log, "XCHD") == 0) && (rec.result == SSF_HTTPC_RESULT_OK));
+    _SSFHTTPCUTEnd(conn);
+
+    /* T1 The request went out, then the connection closed or failed: the same bytes again */
+    for (i = 0; i < 2u; i++)
+    {
+        conn = _SSFHTTPCUTStale(&rec, (i == 0u) ? "GET" : "DELETE", true);
+        len = conn->txLen;
+        outLen = _utMock[0].outLen;
+        if (i == 0u) _utMock[0].isInClosed = true;
+        else _utMock[0].isInError = true;
+        _SSFHTTPCUTPump();
+        SSF_ASSERT((strcmp(rec.log, "X") == 0) && (conn->state == SSF_HTTPC_STATE_CONNECTING));
+        SSF_ASSERT(rec.reason == ((i == 0u) ? SSF_HTTPC_REASON_PEER_CLOSED :
+                                             SSF_HTTPC_REASON_TRANSPORT_ERROR));
+        _utMock[0].isInClosed = false;
+        _utMock[0].isInError = false;
+        for (k = 0; (k < 5u) && (conn->state != SSF_HTTPC_STATE_RECV_HEAD); k++)
+        {
+            _SSFHTTPCUTPump();
+        }
+        SSF_ASSERT((_utMock[0].outLen == (outLen + len)) &&
+                   (memcmp(&_utMock[0].out[outLen - len], &_utMock[0].out[outLen], len) == 0));
+        _SSFHTTPCUTFeed(ok, 2u);
+        SSF_ASSERT((strcmp(rec.log, "XCHD") == 0) && (rec.result == SSF_HTTPC_RESULT_OK));
+        SSF_ASSERT(_utMock[0].openCount == 2u);
+        _SSFHTTPCUTEnd(conn);
+    }
+
+    /* T2 The retry fails too: reported, no third attempt; or the retry cannot connect */
+    conn = _SSFHTTPCUTKept(0, &rec, SSF_TICKS_PER_SEC);
+    _SSFHTTPCUTFeed(ok, 2u);
+    _utMock[0].sendSeqOpt = closedAlways;
+    _utMock[0].sendSeqLen = 1u;
+    _utRetry = true;
+    _SSFHTTPCUTRecReset(&rec);
+    _SSFHTTPCUTReq(&req, "GET", "/");
+    req.isRetryAllowed = true;
+    req.doneFn = _SSFHTTPCUTRecDone;
+    req.ctxOpt = &rec;
+    SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+    _utRetry = false;
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((strcmp(rec.log, "XCXD") == 0) && (rec.result == SSF_HTTPC_RESULT_PEER_CLOSED));
+    SSF_ASSERT((_utMock[0].openCount == 2u) && (_utMock[0].closeCount == 2u));
+    _SSFHTTPCUTEnd(conn);
+    conn = _SSFHTTPCUTStale(&rec, "GET", true);
+    _utMock[0].isOpenRefused = true;
+    _utMock[0].isInClosed = true;
+    _SSFHTTPCUTPump();
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT((strcmp(rec.log, "XFD") == 0) && (rec.result == SSF_HTTPC_RESULT_CONNECT_FAILED));
+    SSF_ASSERT(conn->state == SSF_HTTPC_STATE_IDLE);
+    _SSFHTTPCUTEnd(conn);
+
+    /* T3 Not retried: methods that are not idempotent, isRetryAllowed false */
+    for (i = 0; i < 3u; i++)
+    {
+        conn = _SSFHTTPCUTStale(&rec, (i < 2u) ? notRetried[i] : "GET", (i < 2u));
+        _utMock[0].isInClosed = true;
+        _SSFHTTPCUTPump();
+        _SSFHTTPCUTDrain();
+        SSF_ASSERT((strcmp(rec.log, "XD") == 0) && (rec.result == SSF_HTTPC_RESULT_PEER_CLOSED));
+        SSF_ASSERT(_utMock[0].openCount == 1u);
+        _SSFHTTPCUTEnd(conn);
+    }
+
+    /* T3 A streamed body is never retried (it cannot be sent again) */
+    conn = _SSFHTTPCUTKept(0, &rec, SSF_TICKS_PER_SEC);
+    _SSFHTTPCUTFeed(ok, 2u);
+    _SSFHTTPCUTReq(&req, "PUT", "/f");
+    req.bodyOutFnOpt = _SSFHTTPCUTBodyOut;
+    req.bodyOutLen = 10u;
+    req.isRetryAllowed = true;
+    req.doneFn = _SSFHTTPCUTRecDone;
+    req.ctxOpt = &rec;
+    SSF_ASSERT(SSFHTTPCRequest(conn, &req) && (conn->req.isRetryAllowed == false));
+    _SSFHTTPCUTEnd(conn);
+
+    /* T3 A fresh connection is not retried */
+    _SSFHTTPCUTOpts(&opts0, "example.com", 0);
+    conn = _SSFHTTPCUTOpenRec(&opts0, &rec);
+    _utMock[0].pollSeqOpt = connectOk;
+    _utMock[0].pollSeqLen = 1u;
+    _utMock[0].sendSeqOpt = closedAlways;
+    _utMock[0].sendSeqLen = 1u;
+    _SSFHTTPCUTReq(&req, "GET", "/");
+    req.isRetryAllowed = true;
+    req.doneFn = _SSFHTTPCUTRecDone;
+    req.ctxOpt = &rec;
+    SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((strcmp(rec.log, "CXD") == 0) && (_utMock[0].openCount == 1u));
+    _SSFHTTPCUTEnd(conn);
+
+    /* T3 A malformed head on a reused connection: not retried (not a transport failure) */
+    conn = _SSFHTTPCUTStale(&rec, "GET", true);
+    _SSFHTTPCUTFeed("garbage\r\n", 1u);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT((strcmp(rec.log, "XD") == 0) && (rec.result == SSF_HTTPC_RESULT_MALFORMED));
+    SSF_ASSERT(_utMock[0].openCount == 1u);
+    _SSFHTTPCUTEnd(conn);
+
+    /* T3 After an interim head, or part of a head, or a response timeout: not retried */
+    for (i = 0; i < 3u; i++)
+    {
+        if (i < 2u)
+        {
+            conn = _SSFHTTPCUTStale(&rec, "GET", true);
+            _SSFHTTPCUTFeed((i == 0u) ? "HTTP/1.1 100 Continue\r\n\r\n" : "HTTP/1.1 200", 1u);
+            _utMock[0].isInClosed = true;
+        }
+        else
+        {
+            conn = _SSFHTTPCUTKept(0, &rec, SSF_TICKS_PER_SEC);
+            _SSFHTTPCUTFeed(ok, 2u);
+            conn->opts.responseTimeout = 2u;
+            _utRetry = true;
+            _SSFHTTPCUTAgain(conn, &rec, "GET");
+            _utRetry = false;
+        }
+        _SSFHTTPCUTPumpUntil(&rec, 'D');
+        SSF_ASSERT((strcmp(rec.log, "XD") == 0) && (_utMock[0].openCount == 1u));
+        SSF_ASSERT(rec.result == ((i < 2u) ? SSF_HTTPC_RESULT_PEER_CLOSED :
+                                             SSF_HTTPC_RESULT_RESPONSE_TIMEOUT));
+        _SSFHTTPCUTEnd(conn);
+    }
+
+    /* T4 totalTimeoutOpt spans the retry: the first attempt fails 25 ticks in, the reconnect */
+    /* hangs, and the request still ends 40 ticks after Request() */
+    conn = _SSFHTTPCUTKept(0, &rec, SSF_TICKS_PER_SEC);
+    _SSFHTTPCUTFeed(ok, 2u);
+    start = SSFPortGetTick64();
+    _utRetry = true;
+    _utTotal = 40u;
+    _SSFHTTPCUTAgain(conn, &rec, "GET");
+    _utRetry = false;
+    _utTotal = 0;
+    while ((SSFPortGetTick64() - start) < 25u) _SSFHTTPCUTPump();
+    _utMock[0].pollSeqOpt = NULL;
+    _utMock[0].isInClosed = true;
+    _SSFHTTPCUTPump();
+    _utMock[0].isInClosed = false;
+    SSF_ASSERT(conn->state == SSF_HTTPC_STATE_CONNECTING);
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((strcmp(rec.log, "XFD") == 0) && (rec.result == SSF_HTTPC_RESULT_TOTAL_TIMEOUT));
+    SSF_ASSERT(((rec.doneTick - start) >= 40u) && ((rec.doneTick - start) < 60u));
+    _SSFHTTPCUTEnd(conn);
+
+    /* T4 The retry's response timeout starts afresh */
+    conn = _SSFHTTPCUTStale(&rec, "GET", true);
+    conn->opts.responseTimeout = 30u;
+    start = SSFPortGetTick64();
+    for (k = 0; (SSFPortGetTick64() - start) < 20u; k++) _SSFHTTPCUTPump();
+    _utMock[0].isInClosed = true;
+    _SSFHTTPCUTPump();
+    _utMock[0].isInClosed = false;
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((strcmp(rec.log, "XCXD") == 0) &&
+               (rec.result == SSF_HTTPC_RESULT_RESPONSE_TIMEOUT));
+    SSF_ASSERT((rec.doneTick - start) >= 50u);
+    _SSFHTTPCUTEnd(conn);
+
+    /* T6 Close() while the retry connects: cancelled, CLOSED (APP_CLOSE) */
+    conn = _SSFHTTPCUTStale(&rec, "GET", true);
+    _utMock[0].pollSeqOpt = NULL;
+    _utMock[0].isInClosed = true;
+    _SSFHTTPCUTPump();
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT(conn->state == SSF_HTTPC_STATE_CONNECTING);
+    _SSFHTTPCUTEnd(conn);
+    SSF_ASSERT((strcmp(rec.log, "XDX") == 0) && (rec.result == SSF_HTTPC_RESULT_CANCELLED));
+    SSF_ASSERT(rec.reason == SSF_HTTPC_REASON_APP_CLOSE);
+
+    /* T6 eventFn closing the connection on the stale CLOSED: no reconnect */
+    conn = _SSFHTTPCUTStale(&rec, "GET", true);
+    rec.isCloseInEvent = true;
+    _utMock[0].isInClosed = true;
+    _SSFHTTPCUTPump();
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT((strcmp(rec.log, "XD") == 0) && (rec.result == SSF_HTTPC_RESULT_CANCELLED));
+    SSF_ASSERT((_utMock[0].openCount == 1u) && (_utMock[0].closeCount == 1u));
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    /* T6 A queued failure, then Close(): no retry */
+    conn = _SSFHTTPCUTStale(&rec, "GET", true);
+    _utMock[0].isInClosed = true;
+    (void)SSFHTTPCTask(NULL);
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT((strcmp(rec.log, "DX") == 0) && (_utMock[0].openCount == 1u));
+#endif
+    SSFHTTPCDeInit();
+    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfhttpc unit tests.                                                                 */
 /* --------------------------------------------------------------------------------------------- */
 void SSFHTTPCUnitTest(void)
@@ -3347,6 +3671,7 @@ void SSFHTTPCUnitTest(void)
     _SSFHTTPCUTBody();
     _SSFHTTPCUTTotal();
     _SSFHTTPCUTKeepAlive();
+    _SSFHTTPCUTRetry();
     SSFSMDeInit();
 }
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */

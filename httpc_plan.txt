@@ -41,7 +41,9 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              committed 27496b1 (spot-checked; full ./ssf not run). M12 committed a99d2a8
              (spot-checked; full ./ssf not run). M13
              committed 1215567 (the fuzzer found a READY-pump bug, fixed with a unit
-             test; full ./ssf not run). M14 (optional) or V01 next.
+             test; full ./ssf not run). V01 committed 38d1b00 (54 interop rows,
+             --asan and --self-test pass; no client change; full ./ssf not run).
+             M14 (optional) or V02 next.
              G08 added 2026-12-02 from the audit of 3b57e1c (ssftlsc accessor, amends U35):
              awaiting approval.
              Size correction (2026-12-01): the text deltas in the G01..G04 commit messages

@@ -2823,7 +2823,7 @@ only.
   monitoring and keepAliveIdle; S5 TLS; S6 gcov, mutation, both thread builds, ASan / UBSan,
   docs, Linux and ARM builds, size; commit.
 
-21.7 DECISIONS FOR THIS PLAN (pending)
+21.7 DECISIONS FOR THIS PLAN (U57 approved 2026-12-02, as recommended (a))
   U57 How a READY connection is ended when keepAliveIdle passes (and when the app closes it).
       (a) Recommended: closed at once, as every close is today; M10 adds the bounded graceful
           shutdown() (SHUTDOWN_TICKS, a CLOSING state) once, for Close() and keepAliveIdle

@@ -3346,3 +3346,99 @@ ssfhttpc unless the fuzzer finds a bug (each fix then gets a unit test first, as
       (a) Recommended: 10 minutes of native libFuzzer under ASan / UBSan with the seeds, plus a
           60 s run through run.sh (its default); the corpus is not committed.
       (b) 1 hour native.
+
+
+=====================================================================================================
+28. HTTPC-V01 DETAILED PLAN: local interop
+=====================================================================================================
+Supersedes the V01 entry of section 5. One commit. Adds tools/httpc-interop/ (run.sh,
+interop.py, httpc_interop.c, README.md); reuses tools/tlsc-interop/gen-certs.sh. No change to
+ssfhttpc unless a row finds a bug (each fix then gets a unit test first, as in M13).
+
+28.1 SCOPE
+  In : the real client, built from the unit-test objects, over real loopback sockets
+       (ssfnetsock), against real servers: plaintext, TLS 1.3, and mutual TLS; every row
+       states its expected outcome and is checked automatically; the TLS and mutual-TLS
+       examples of ssfhttpc.md run live (U69).
+  Out: public endpoints (V02), the configuration matrix and cross targets (V03), stack and size
+       (V04). Not part of ./ssf: it needs servers, as tlsc-interop does.
+
+28.2 FINDINGS (commit 8151a8f)
+  - tools/tlsc-interop: run.sh builds the unit-test objects with ninja, compiles a C driver
+    against them (optionally the ASan / UBSan objects, --asan), generates fresh certificates
+    with gen-certs.sh (P-256, P-384, Ed25519, RSA-2048 / 4096 leaves for localhost; a client CA
+    cca with P-256, P-384, Ed25519, RSA leaves and a chain with an intermediate), then
+    interop.py runs each row (server process, driver, expected result) and prints a table;
+    --only TEXT selects rows; --self-test builds a deliberately broken client and checks that
+    exactly the rows that depend on the break fail.
+  - On this host: OpenSSL 4.0.3 (s_server -WWW / -HTTP serve files over TLS 1.3), gnutls-serv
+    (--http), Python 3 with TLS 1.3 (ssl, backed by OpenSSL; unwrap() sends close_notify, a
+    raw close does not), curl (to cross-check a server row by hand). No nginx or lighttpd.
+  - ssfnetsock resolves "localhost" without blocking; the test leaves are issued for localhost,
+    so TLS rows check the host name for real.
+  - The retry row (RFC 9112 9.3.1) needs the client to send on a connection the server has
+    already closed: the driver must wait without pumping (so READY does not notice the close)
+    before it requests again.
+
+28.3 DESIGN
+  httpc_interop.c (driver): ssfsm + ssfhttpc + ssfnetsock (+ ssftlsc for https), one process per
+  row. Options: --host --port [--tls --ca PEM [--cert PEM --key PEM]] --method M --target T
+  [--field "N: V"]... [--body STR | --upload N [--chunked]] [--requests N] [--keep S]
+  [--gap-ms N] (no pumping between requests) [--max-body N] [--retry] [--conns K] (K
+  connections at once, alternating http / https ports with --port2) [--hold N] (bodyInFn takes
+  at most N bytes per call). It prints one line per request and per event, e.g.
+  "done result=OK status=200 len=1234 sha256=... conn=0" and "event CLOSED reason=PEER_CLOSED
+  conn=0", which interop.py matches against the row's expectation.
+  interop.py: rows grouped in sets; each starts its server, runs the driver, checks, prints
+  PASS / FAIL with the difference, and a summary; exit status 1 on any failure.
+  Servers (U74): a Python server scripted per row (asyncio over raw sockets, TLS through Python
+  ssl with TLS 1.3 only; it can send any bytes, delay, drip, close with or without
+  close_notify, require a client certificate, and check what the client sent); plus rows
+  against independent implementations: Python http.server (HTTP/1.1), s_server -WWW / -HTTP,
+  gnutls-serv --http.
+  Rows (about 45):
+   plain   GET Content-Length; GET chunked with extensions and trailers; close-delimited;
+           HEAD (Content-Length, no body); 204; 304; 100 and 103 before 200; POST in memory
+           (body checked by the server); chunked upload (the server checks the decoded body);
+           early 413 during a large upload; slow drip (1 byte per segment); oversized head
+           (HEAD_TOO_LARGE); bad framing set (TE + CL, two CLs, gzip, invalid chunk size);
+           maxBodyLen; back-pressure (--hold 7 over a 64 KB body, hash checked).
+   keep    keep-alive reuse (3 requests, one connect, one CONNECTED); Connection: close from
+           the server; HTTP/1.0 response not kept; the server's idle close then a retry
+           (--retry, --gap-ms) and the same without --retry (PEER_CLOSED); keepAliveIdle
+           closing first (KEEPALIVE_IDLE, graceful).
+   tls     TLS GET; close-delimited with close_notify (OK) and without (TRUNCATED); keep-alive
+           reuse over TLS (one handshake); server keys P-256, P-384, Ed25519, RSA-2048; wrong
+           host name (TLS_FAILED); an untrusted CA (TLS_FAILED); graceful close sends
+           close_notify (the server sees it).
+   mtls    client P-256, P-384, Ed25519, RSA-2048 and the chain with an intermediate accepted;
+           no client certificate when one is required (fails); a client from another CA (fails).
+   indep   Python http.server GET and keep-alive; s_server -WWW GET over TLS (HTTP/1.0,
+           close-delimited with close_notify); gnutls-serv --http GET over TLS.
+   multi   4 simultaneous connections, 2 http and 2 https, each a 64 KB body, hashes checked.
+   docs    (U75) the ex-mtls and ex-open https examples extracted from ssfhttpc.md (as
+           doccheck does), host and port rewritten, run against the mutual-TLS server.
+  run.sh options as tlsc-interop: --asan, --only TEXT, --self-test (U76).
+
+28.4 TESTS
+  Every row passes on this host; --asan passes; --self-test fails exactly its rows; a row
+  shown to fail when its expectation is changed (the harness can see failures).
+
+28.5 SEQUENCE
+  S1 driver and the plain rows; S2 keep; S3 certificates, tls and mtls; S4 indep, multi, docs;
+  S5 --asan, --self-test, README; commit.
+
+28.6 DECISIONS FOR THIS PLAN (pending)
+  U74 Which servers the rows run against.
+      (a) Recommended: a Python server scripted per row (it can produce every edge case and
+          check what the client sent) plus a few rows against independent implementations
+          already on the host: Python http.server, s_server -WWW, gnutls-serv --http.
+      (b) Python scripted servers only.
+  U75 The doc examples.
+      (a) Recommended: the https examples (ex-open's https part, ex-mtls) extracted from
+          ssfhttpc.md and run as rows, as planned in U69.
+      (b) The driver only; the examples stay compile-checked by doccheck.
+  U76 A self-test of the harness.
+      (a) Recommended: --self-test builds a client with chunked trailers mishandled and checks
+          that exactly the chunked rows fail, as tlsc-interop does for CCM.
+      (b) None; each row's failure is shown once by hand when it is written.

@@ -3329,7 +3329,7 @@ ssfhttpc unless the fuzzer finds a bug (each fix then gets a unit test first, as
   S1 harness and mock transport, seeds, trace check; S2 short runs, triage any finding (a unit
   test first, then the fix); S3 the full budget; run.sh and README; commit.
 
-27.6 DECISIONS FOR THIS PLAN (pending)
+27.6 DECISIONS FOR THIS PLAN (U71..U73 approved 2026-12-02, each as recommended (a))
   U71 How much of the input steers the run.
       (a) Recommended: a small control header (a few bytes) chooses the recv split pattern, the
           bodyInFn take pattern, GET or HEAD, rxBufSize, maxBodyLen, keep-alive, a second

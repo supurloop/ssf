@@ -3240,7 +3240,7 @@ row, ssfhttpc.c / _ut.c for U68 only, and this plan's 4.1 sketch.
   S1 U68 tests red, the depth counter; S2 the document rewritten section by section; S3
   examples compiled and run; S4 plan 4.1 aligned; builds, size; commit.
 
-26.6 DECISIONS FOR THIS PLAN (pending)
+26.6 DECISIONS FOR THIS PLAN (U68..U70 approved 2026-12-02, each as recommended (a))
   U68 SSFHTTPCTask() (and SSFHTTPCDeInit()) called from an app callback.
       (a) Recommended: a contract check (DBC assert), as 4.1 promised, through a callback depth
           counted by ssfhttpc; no ssfsm change.

@@ -2185,3 +2185,100 @@ ssfsm events, and (if U37 (b)) ssftlsc's unit-test fixtures.
       SEND_CH-era failure into CONNECT_FAILED. Also moved with the U37 fixtures:
       SSF_TLSC_UT_RECORD_FITS(). The mutual-TLS tests reuse the existing shared fixture
       _net/ssftlsc_ut_client.h (no change to it).
+
+
+=====================================================================================================
+16. HTTPC-M03 DETAILED PLAN: sending the request
+=====================================================================================================
+Supersedes the M03 entry of section 4.7, whose head building moved to M02a (U34). One commit,
+TDD. Changes ssfhttpc and its ssfsm events only.
+
+16.1 SCOPE
+  In : the head and any in-memory body go from the tx buffer to the transport in SENDING;
+       partial sends resume; a blocked send is paced through *nextTimeoutOpt; send failures end
+       the request; SENDING -> RECV_HEAD once the last byte is accepted; over TLS the request
+       travels as application data (checked against RFC 8448's client traffic keys).
+  Out, as already planned: streamed bodies (bodyOutFn), reading while sending and early
+       responses (M09); RECV_HEAD, responseTimeout (D12: started when the last request byte is
+       sent) and the response (M04); the total deadline (M06b); resending a request on a stale
+       connection (M08, which is why the tx buffer is never consumed, D06).
+
+16.2 FINDINGS (commit 0c98d67)
+  - ssfmqttc sends from its queue once per task call: WANT_WRITE stops for this call and lowers
+    *nextTimeoutOpt to SSF_MQTTC_CONFIG_OPEN_POLL_TICKS; a partial send sets "more" (the task
+    returns true); CLOSED fails the link as PEER_CLOSED, anything else as TRANSPORT_ERROR
+    (ssfmqttc.c:2011-2036). ssfhttpc follows the same rules.
+  - ssftlsc's send() returns SUCCESS with the bytes taken (whole records), WANT_WRITE, or ERROR /
+    CLOSED after failing the session (ssftlsc.c:3916-3945).
+  - SSFTLSDeriveTrafficKeys(), SSFTLSRecordStateInit() and SSFTLSRecordDecrypt() are public
+    (_crypto/ssftls.h). With RFC 8448's client application traffic secret (_utR8CApTraffic, in
+    _net/ssftlsc_ut_rfc8448.h) a test can decrypt what ssfhttpc sends after the replayed
+    handshake, as ssftlsc_ut.c's _UTStateFrom() does for handshake records.
+  - 4.6 asks for a round-robin start and a bounded amount of work per slot. SSFHTTPCTask() visits
+    every slot on every call and does one operation per slot, so no slot can be starved and a
+    round-robin start would change nothing; it is not added.
+
+16.3 DESIGN
+  New: SSF_SM_EVENT_HTTPC_SENT (pump: the last request byte was accepted); conn->txSent, the
+  bytes of txBuf already accepted (reset by Request(); the buffer itself is never changed).
+  Pump, for each slot in SENDING, open for the app, with no outcome posted and txSent < txLen
+  (one send() per slot per call):
+    SUCCESS with n > 0: txSent += n (n above what was offered asserts: a broken transport).
+      All sent: post SENT. Else the task returns true (more work now).
+    SUCCESS with n == 0, WANT_WRITE, WANT_READ: nothing taken; lower *nextTimeoutOpt (U42).
+    CLOSED: post LINK_FAIL with PEER_CLOSED. Anything else: LINK_FAIL with TRANSPORT_ERROR.
+  SENDING handler:
+    SENT -> RECV_HEAD (a state with CLOSE only until M04).
+    LINK_FAIL -> close the transport, CLOSED event with reason PEER_CLOSED or TRANSPORT_ERROR,
+      then doneFn(result, 0) (D13 order), -> IDLE. A request made from doneFn connects again.
+    CLOSE -> as in M02b. Anything else while closing is dropped (as CONNECTING does).
+  A streamed request (bodyOutFnOpt) has only its head in txBuf; see U41 for what follows it.
+
+16.4 TESTS
+  T1 Exact wire bytes: GET (head only), POST with a body, PUT with an empty body: the mock's
+     captured output equals txBuf[0, txLen); the state is RECV_HEAD; txBuf is unchanged (D06).
+  T2 Partial sends: the mock takes 1 byte per call: SSFHTTPCTask() returns true until the last
+     byte and sends exactly txLen times; also 7 bytes per call, and WANT_WRITE / WANT_READ /
+     SUCCESS-with-0 stalls between takes: each lowers *nextTimeoutOpt to the poll ticks and no
+     byte is lost or repeated.
+  T3 Failures: CLOSED and ERROR on the first send and mid-request: CLOSED event (PEER_CLOSED /
+     TRANSPORT_ERROR) before doneFn(PEER_CLOSED / TRANSPORT_ERROR, 0); the transport closed once;
+     IDLE. The next request connects again and sends from its first byte.
+  T4 Close part-way through: doneFn CANCELLED, CLOSED (APP_CLOSE), no send() after Close().
+     Thread support 1: SENT or LINK_FAIL posted, then Close(): only CANCELLED and APP_CLOSE.
+  T5 A streamed request: per U41.
+  T6 Every slot sending at once with different take sizes: each completes; each slot sees at
+     most one send() per SSFHTTPCTask() call.
+  T7 TLS: after the RFC 8448 replay reaches CONNECTED, the request goes out as application
+     data; decrypted with keys from RFC 8448's client application traffic secret it is exactly
+     the head; the state is RECV_HEAD.
+  T8 DBC: a transport reporting more bytes taken than offered asserts.
+  Mutation check: (a) txSent not advanced, (b) SENT before the last byte, (c) CLOSED reported as
+  TRANSPORT_ERROR, (d) doneFn before the CLOSED event, (e) *nextTimeoutOpt not lowered on a
+  stall, (f) two send() calls per slot per Task, (g) txSent not reset by a new request, (h) the
+  closing guard in SENDING removed (thread support 1), (i) Task false after a partial send.
+
+16.5 CHECKS AND DOCS
+  As 15.5. ssfhttpc.md: sending, the send failure results, RECV_HEAD in GetState(), the Task
+  return value; the connect example extended to send, verified on real sockets against a
+  loopback listener that prints the bytes it received.
+
+16.6 TDD SEQUENCE
+  S1 event, txSent, mock send scripting (take size, stalls, failures), T1 red; S2 sending and
+  SENT; S3 partial sends, pacing, Task return; S4 failures and Close; S5 TLS (T7); S6 gcov,
+  mutation, both thread builds, ASan / UBSan, docs, Linux and ARM builds, size; commit.
+
+16.7 DECISIONS FOR THIS PLAN (pending)
+  U41 A streamed request (bodyOutFn) before M09 adds streamed bodies.
+      (a) Recommended: its head is sent and the request then waits in SENDING until M09
+          fills in the body (an in-development gap, documented; Close() still ends it).
+      (b) Request() refuses bodyOutFn until M09: changes M02a's accepted shapes, tests and
+          docs, which M09 changes back.
+      (c) Pull M09 into M03: both framings, the length check, reading while sending and early
+          responses; a much larger task.
+  U42 Pacing a blocked send.
+      (a) Recommended: reuse SSF_HTTPC_CONFIG_OPEN_POLL_TICKS, as ssfmqttc paces its sends with
+          SSF_MQTTC_CONFIG_OPEN_POLL_TICKS; the option's description widens to "while opening
+          or blocked sending".
+      (b) A separate SSF_HTTPC_CONFIG_SEND_POLL_TICKS.
+      (c) Rename to SSF_HTTPC_CONFIG_IO_POLL_TICKS (the name is already pushed in M02b).

@@ -23,3 +23,6 @@ Dockerfile text eol=lf
 
 # NIST CAVS response files are reference data, kept byte for byte
 *.rsp -text
+
+# Fuzz seed corpora are raw protocol bytes (CRLF included), kept byte for byte
+tools/fuzz/seed_*/** -text

@@ -3084,7 +3084,7 @@ its options only.
   keepAliveIdle; S6 DeInit; S7 gcov, mutation, both thread builds, ASan / UBSan, docs, Linux
   and ARM builds, size; commit.
 
-24.7 DECISIONS FOR THIS PLAN (pending)
+24.7 DECISIONS FOR THIS PLAN (U62..U64 approved 2026-12-02, each as recommended (a))
   U62 Which closes are graceful (shutdown() before close(), bounded by SHUTDOWN_TICKS).
       (a) Recommended: the ones the app or the client chooses with the stream in order:
           Close() of a connection that is READY (or sending / receiving: its request is ended

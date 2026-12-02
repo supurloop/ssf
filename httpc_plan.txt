@@ -2329,3 +2329,117 @@ TDD. Changes ssfhttpc and its ssfsm events only.
           or blocked sending".
       (b) A separate SSF_HTTPC_CONFIG_SEND_POLL_TICKS.
       (c) Rename to SSF_HTTPC_CONFIG_IO_POLL_TICKS (the name is already pushed in M02b).
+
+
+=====================================================================================================
+17. HTTPC-M04 DETAILED PLAN: receiving the response head
+=====================================================================================================
+Supersedes the M04 entry of section 4.7. One commit, TDD. Changes ssfhttpc, its ssfsm events
+and its options only.
+
+17.1 SCOPE
+  In : in RECV_HEAD, read the transport into the rx buffer and parse the response head (D10);
+       skip interim 1xx heads up to SSF_HTTPC_CONFIG_MAX_INTERIM, refuse 101 [9110 15.2];
+       require major version 1; call headFn with the final head (false aborts); keep the bytes
+       after the head for the body stage; responseTimeout (D12); head errors and recv failures
+       end the request and close the connection.
+  Out, as already planned: body framing (M05) and delivery (M06), persistence (M07), retry on a
+       stale connection (M08), reading while sending (M09; see U45).
+
+17.2 FINDINGS (commit c29a891)
+  - SSFHTTPHdrParseResponse() is stateless: COMPLETE (headLen, status, versionMajor / Minor,
+    fields as offsets into the buffer), INCOMPLETE (valid so far) or MALFORMED. It examines at
+    most SSF_HTTP_HDR_MAX_HEAD_SIZE (65535) bytes and returns MALFORMED for a longer buffer with
+    no complete head; rxBufSize is a uint32_t, so ssfhttpc parses at most that many bytes and
+    reports a head that has not ended within min(rxBufSize, 65535) bytes as HEAD_TOO_LARGE,
+    not MALFORMED.
+  - SSFHTTPHdrResponse_t holds SSF_HTTP_CONFIG_MAX_FIELDS (24) field refs: about 210 bytes.
+    Keeping one per slot would cost about 840 bytes of static RAM with 4 slots, so it is not
+    kept: the pump parses on its stack to find a complete head, and the HEAD handler parses
+    the same bytes once more on its stack to call headFn (and, in M05, to choose the framing).
+  - SSFHTTPCHeadFn_t's contract (ssfhttpc.h:118): buf and resp are valid only during the call;
+    false aborts. Interim heads are not passed to it (4.4).
+  - SSFHTTPCReason_t has no reason for a connection the client closes because a request timed
+    out (U44). Head errors map to SSF_HTTPC_REASON_PROTOCOL; recv CLOSED / ERROR to PEER_CLOSED /
+    TRANSPORT_ERROR, as M03's send failures.
+  - SENDING has no timer, so a send the server never drains blocks until the total deadline
+    (M06b) or the idle timeout (M06); M04 does not change this (U45).
+
+17.3 DESIGN
+  New: SSF_SM_EVENT_HTTPC_HEAD (pump: a final head is complete), SSF_SM_EVENT_HTTPC_TO_RESPONSE
+  (timer); SSF_HTTPC_CONFIG_MAX_INTERIM (8u, 0..255); per slot rxLen (bytes buffered),
+  interimCount (reset by Request()), and the length scanned for an LF so far (D10).
+  RECV_HEAD entry starts TO_RESPONSE with responseTimeoutOpt, or the connection's
+  responseTimeout when it is 0 (D12: the last request byte has just been accepted).
+  Pump, for each slot in RECV_HEAD, open for the app, with no outcome posted (one recv() per slot
+  per call):
+    recv(&rxBuf[rxLen], rxBufSize - rxLen). SUCCESS with n > 0: rxLen += n (n above the room
+    asserts). If the new bytes hold an LF, parse at most min(rxLen, 65535) bytes:
+      COMPLETE, 1xx: 101 -> fail MALFORMED; past MAX_INTERIM -> fail MALFORMED; else drop the
+        head (move the rest to the front), count it, and parse again at once.
+      COMPLETE, final: major version not 1 -> fail MALFORMED; else post HEAD.
+      INCOMPLETE: if rxLen reached the limit above -> fail HEAD_TOO_LARGE.
+      MALFORMED: fail MALFORMED.
+    SUCCESS with 0, WANT_*: nothing (the server's reply arrives by itself; the app's loop
+      wakes on the socket or the response timer).
+    CLOSED -> fail PEER_CLOSED; anything else -> fail TRANSPORT_ERROR.
+    "fail" posts LINK_FAIL with the result, as in M03.
+  RECV_HEAD handler:
+    HEAD -> stop TO_RESPONSE's role (the head is in); parse again; headFn(ctx, conn, rxBuf,
+      &resp) if set; false -> abort (below), else per U43. The head's bytes stay at the front
+      of the rx buffer, with any body bytes after headLen, for M05.
+    LINK_FAIL -> close the transport, CLOSED event (PROTOCOL, PEER_CLOSED or TRANSPORT_ERROR),
+      then doneFn(result, 0); status 0 because no final head was accepted. -> IDLE.
+    TO_RESPONSE -> close, CLOSED event (reason per U44), doneFn(RESPONSE_TIMEOUT, 0), -> IDLE.
+    CLOSE and the closing guard as in SENDING.
+  headFn aborting: closed, CLOSED with reason CANCELLED (the app ended it), doneFn(ABORTED,
+  status) with the final status, since the head was received.
+
+17.4 TESTS
+  T1 200 head in one read: headFn sees status, version, fields; then per U43.
+  T2 The head split at every byte (one byte per recv()); also split around CRLFs; parses happen
+     only after an LF arrives (count parser calls via a test hook or by checking reparses do
+     not occur on LF-free reads: a head with a 200-byte field value fed 1 byte at a time).
+  T3 Interims: 100 then 200, 103 then 200 in one read and in two; MAX_INTERIM interims then a
+     200 succeed; MAX_INTERIM + 1 -> MALFORMED; 101 -> MALFORMED; headFn sees only the 200.
+  T4 Version: HTTP/2.0 and HTTP/0.9-style status lines -> MALFORMED; HTTP/1.0 accepted.
+  T5 Size: a head of exactly rxBufSize succeeds; one byte longer -> HEAD_TOO_LARGE; garbage ->
+     MALFORMED as soon as the parser rejects it.
+  T6 recv CLOSED / ERROR before any byte and mid-head -> PEER_CLOSED / TRANSPORT_ERROR, CLOSED
+     event first, status 0, transport closed once, IDLE; the next request starts with an empty
+     rx buffer.
+  T7 headFn returns false -> ABORTED with the status, CLOSED (CANCELLED); headFnOpt NULL is fine.
+  T8 responseTimeout: the connection's, and the request's override; expiry -> RESPONSE_TIMEOUT,
+     CLOSED (U44 reason); the timer does not run before the request is sent.
+  T9 Close in RECV_HEAD; thread support 1: HEAD or LINK_FAIL posted, then Close -> only
+     CANCELLED and APP_CLOSE; every slot receiving at once, one recv() per slot per call.
+  T10 TLS: after the RFC 8448 handshake and the request, the test encrypts a response head with
+     keys from RFC 8448's server application traffic secret (_utR8SApTraffic) and feeds it; the
+     head reaches headFn.
+  T11 DBC: a transport reporting more bytes than the room asserts.
+  Mutation check: (a) 1xx passed to headFn, (b) no interim cap, (c) 101 accepted, (d) version
+  not checked, (e) HEAD_TOO_LARGE reported as MALFORMED, (f) reparse on every read, (g) bytes
+  after an interim head lost, (h) no response timer, (i) request override ignored, (j) headFn
+  false ignored, (k) event after doneFn.
+
+17.5 CHECKS AND DOCS
+  As 15.5. ssfhttpc.md: receiving the head, interim responses, the new results and option,
+  responseTimeout, headFn; the example extended to print the status, verified on real sockets
+  against a loopback server that answers with a fixed response.
+
+17.6 DECISIONS FOR THIS PLAN (pending)
+  U43 Where a request goes after its final head, before M05 / M06 handle bodies.
+      (a) Recommended: it waits in RECV_BODY (an in-development gap, as U41; Close() ends it
+          CANCELLED); M05 / M06 take it from there with the head and body bytes in place.
+      (b) It ends at once with doneFn(OK, status) and the connection closes (the body unread,
+          so the stream is not clean, D13); M05 / M06 then change this to delivering the body.
+  U44 The CLOSED reason when the client closes a connection because a request timed out
+      (response now; idle in M06, total in M06b).
+      (a) Recommended: a new SSF_HTTPC_REASON_TIMEOUT; the result says which timeout.
+      (b) Reuse SSF_HTTPC_REASON_CANCELLED.
+      (c) One reason per timeout (RESPONSE_TIMEOUT, IDLE_TIMEOUT, TOTAL_TIMEOUT), mirroring the
+          results.
+  U45 Response bytes that arrive while the request is still being sent (an early response).
+      (a) Recommended: leave it to M09 as planned; M04 reads only in RECV_HEAD (early bytes wait
+          in the transport until the request is sent).
+      (b) Pull reading during SENDING into M04 (part of M09).

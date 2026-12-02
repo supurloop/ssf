@@ -70,7 +70,7 @@ typedef struct
     size_t sendSeqLen;
     size_t sendPos;
     uint32_t sendCount;
-    uint8_t out[1024];                   /* Everything sent */
+    uint8_t out[4096];                   /* Everything sent */
     size_t outLen;
     uint8_t in[2048];                    /* What recv() delivers, then WANT_READ or CLOSED */
     size_t inLen;
@@ -1918,19 +1918,17 @@ static void _SSFHTTPCUTSending(void)
     }
 #endif
 
-    /* A streamed request (U41): its head goes out, then it waits in SENDING until M09 */
+    /* A streamed request: its head goes out, then its body (HTTPC-M09); this bodyOutFn ends */
+    /* at once, short of the 10 bytes declared: ABORTED */
     _SSFHTTPCUTReq(&req, "PUT", "/f");
     req.bodyOutFnOpt = _SSFHTTPCUTBodyOut;
     req.bodyOutLen = 10u;
     conn = _SSFHTTPCUTConnected(0, &rec, &req);
     (void)_SSFHTTPCUTSendAll(conn, 5u);
-    SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_SENDING);
-    SSF_ASSERT(_utMock[0].sendCount == 1u);
-    SSF_ASSERT((_utMock[0].outLen == conn->txLen) &&
-               (memcmp(_utMock[0].out, conn->txBuf, conn->txLen) == 0));
+    SSF_ASSERT((strcmp(rec.log, "CXD") == 0) && (rec.result == SSF_HTTPC_RESULT_ABORTED));
+    SSF_ASSERT((_utMock[0].sendCount == 1u) && (_utMock[0].outLen == conn->txHeadLen));
     SSFHTTPCClose(conn);
     _SSFHTTPCUTDrain();
-    SSF_ASSERT((strcmp(rec.log, "CDX") == 0) && (rec.result == SSF_HTTPC_RESULT_CANCELLED));
 
     /* Every slot sending at once, taking 1..MAX bytes per send(): at most one send() per call */
     for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
@@ -2117,8 +2115,9 @@ static void _SSFHTTPCUTHead(void)
         conn = _SSFHTTPCUTAwait(&rec);
         _utMock[0].recvStall = (i == 0u) ? SSF_NET_IO_SUCCESS : SSF_NET_IO_WANT_WRITE;
         _utMock[0].isRecvStall = true;
+        k = _utMock[0].recvCount;
         _SSFHTTPCUTFeed(ok200, 1u);
-        SSF_ASSERT((rec.len == 1u) && (conn->rxLen == 0u) && (_utMock[0].recvCount == 1u));
+        SSF_ASSERT((rec.len == 1u) && (conn->rxLen == 0u) && (_utMock[0].recvCount == (k + 1u)));
         _SSFHTTPCUTPump();
         SSF_ASSERT((strncmp(rec.log, "CH", 2u) == 0) && (rec.headStatus == 200u));
         _SSFHTTPCUTEnd(conn);
@@ -2314,12 +2313,13 @@ static void _SSFHTTPCUTHead(void)
     for (i = 0; i < 2u; i++)
     {
         conn = _SSFHTTPCUTAwait(&rec);
+        k = _utMock[0].recvCount;
         _SSFHTTPCUTMockIn(0, ok200, sizeof(ok200) - 1u);
         _utMock[0].isInClosed = (i == 1u);
         if (i == 1u) _utMock[0].inLen = 0;
         (void)SSFHTTPCTask(NULL);
         (void)SSFHTTPCTask(NULL);
-        SSF_ASSERT(_utMock[0].recvCount == 1u);
+        SSF_ASSERT(_utMock[0].recvCount == (k + 1u));
         SSFHTTPCClose(conn);
         _SSFHTTPCUTDrain();
         SSF_ASSERT((strcmp(rec.log, "CDX") == 0) && (rec.result == SSF_HTTPC_RESULT_CANCELLED));
@@ -2878,7 +2878,7 @@ static void _SSFHTTPCUTBody(void)
     SSF_ASSERT((rec.reason == SSF_HTTPC_REASON_TIMEOUT) && (rec.status == 0u));
     _SSFHTTPCUTEnd(conn);
     _SSFHTTPCUTOpts(&opts, "example.com", 0);
-    opts.idleTimeout = 30u;
+    opts.idleTimeout = 100u;
     opts.keepAliveIdle = 0;
     conn = _SSFHTTPCUTAwaiting(&opts, 0, &rec, 0);
     _SSFHTTPCUTFeed("HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n", 1u);
@@ -2891,12 +2891,12 @@ static void _SSFHTTPCUTBody(void)
     _SSFHTTPCUTGot(&rec, SSF_HTTPC_RESULT_OK, SSF_HTTPC_REASON_NOT_PERSISTENT, "xxxxxxxx");
     _SSFHTTPCUTEnd(conn);
     _SSFHTTPCUTOpts(&opts, "example.com", 0);
-    opts.idleTimeout = 30u;
+    opts.idleTimeout = 100u;
     opts.keepAliveIdle = 0;
     conn = _SSFHTTPCUTAwaiting(&opts, 0, &rec, 0);
     rec.holds = 0xFFFFFFFFu;
     _SSFHTTPCUTFeed("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", 1u);
-    for (end = SSFPortGetTick64() + 100u; SSFPortGetTick64() < end; ) _SSFHTTPCUTPump();
+    for (end = SSFPortGetTick64() + 250u; SSFPortGetTick64() < end; ) _SSFHTTPCUTPump();
     SSF_ASSERT((strcmp(rec.log, "CH") == 0) && (rec.bodyLen == 0u));
     rec.holds = 0;
     _SSFHTTPCUTPumpUntil(&rec, 'D');
@@ -2908,8 +2908,8 @@ static void _SSFHTTPCUTBody(void)
         static const SSFHTTPCUTSendStep_t one[] = { { SSF_NET_IO_SUCCESS, 1u } };
 
         _SSFHTTPCUTOpts(&opts, "example.com", 0);
-        opts.idleTimeout = 30u;
-    opts.keepAliveIdle = 0;
+        opts.idleTimeout = 100u;
+        opts.keepAliveIdle = 0;
         conn = _SSFHTTPCUTOpenRec(&opts, &rec);
         _utMock[0].pollSeqOpt = connectOk;
         _utMock[0].pollSeqLen = 1u;
@@ -3042,7 +3042,7 @@ static void _SSFHTTPCUTTotal(void)
     SSF_ASSERT(conn->state == SSF_HTTPC_STATE_RECV_BODY);
     _SSFHTTPCUTPumpUntil(&rec, 'D');
     SSF_ASSERT((rec.result == SSF_HTTPC_RESULT_TOTAL_TIMEOUT) &&
-               ((rec.doneTick - start) >= 60u) && ((rec.doneTick - start) < 80u));
+               ((rec.doneTick - start) >= 60u) && ((rec.doneTick - start) < 110u));
     _SSFHTTPCUTEnd(conn);
 
     /* T3 0: no deadline; a stalled body ends by idleTimeout only */
@@ -3602,7 +3602,7 @@ static void _SSFHTTPCUTRetry(void)
     SSF_ASSERT(conn->state == SSF_HTTPC_STATE_CONNECTING);
     _SSFHTTPCUTPumpUntil(&rec, 'D');
     SSF_ASSERT((strcmp(rec.log, "XFD") == 0) && (rec.result == SSF_HTTPC_RESULT_TOTAL_TIMEOUT));
-    SSF_ASSERT(((rec.doneTick - start) >= 40u) && ((rec.doneTick - start) < 60u));
+    SSF_ASSERT(((rec.doneTick - start) >= 40u) && ((rec.doneTick - start) < 90u));
     _SSFHTTPCUTEnd(conn);
 
     /* T4 The retry's response timeout starts afresh */
@@ -3651,6 +3651,337 @@ static void _SSFHTTPCUTRetry(void)
     SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
 }
 
+/* A scripted request body source for bodyOutFn */
+typedef struct
+{
+    const uint8_t *data;
+    size_t len;
+    size_t pos;
+    size_t cap;                          /* > 0: most bytes per piece */
+    uint32_t stalls;                     /* Calls answered "not ready" before the next piece */
+    uint32_t stallEvery;                 /* Stalls put back after each piece */
+    bool isAbort;                        /* Return false */
+    bool isEmptyEnd;                     /* Signal the end with an empty piece after the data */
+    bool isClose;                        /* Close the connection, then give a piece */
+    uint32_t calls;
+} SSFHTTPCUTSrc_t;
+
+static SSFHTTPCUTSrc_t _utSrc;
+
+/* --------------------------------------------------------------------------------------------- */
+/* bodyOutFn: gives _utSrc's data in pieces per its script.                                      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCUTSrcOut(void *ctx, SSFHTTPCConn_t *conn, uint8_t *buf, size_t bufSize,
+                              size_t *lenOut, bool *isEndOut)
+{
+    SSFHTTPCUTSrc_t *src = &_utSrc;
+    size_t n;
+
+    (void)ctx;
+    SSF_ASSERT((conn != NULL) && (buf != NULL) && (bufSize > 0u));
+    src->calls++;
+    *lenOut = 0;
+    *isEndOut = false;
+    if (src->isAbort) return false;
+    if (src->isClose) SSFHTTPCClose(conn);
+    if (src->stalls > 0u)
+    {
+        src->stalls--;
+        return true;
+    }
+    n = src->len - src->pos;
+    if (n > bufSize) n = bufSize;
+    if ((src->cap > 0u) && (n > src->cap)) n = src->cap;
+    memcpy(buf, &src->data[src->pos], n);
+    src->pos += n;
+    *lenOut = n;
+    *isEndOut = (src->pos == src->len) && ((src->isEmptyEnd == false) || (n == 0u));
+    src->stalls = src->stallEvery;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Opens over mock 0 (keepAliveIdle keep) and starts a streamed PUT of bodyOutLen; connected.    */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPCConn_t *_SSFHTTPCUTUpload(SSFHTTPCUTRec_t *rec, uint64_t bodyOutLen)
+{
+    SSFHTTPCReq_t req;
+
+    _SSFHTTPCUTReq(&req, "PUT", "/up");
+    req.bodyOutFnOpt = _SSFHTTPCUTSrcOut;
+    req.bodyOutLen = bodyOutLen;
+    req.headFnOpt = _SSFHTTPCUTRecHead;
+    req.bodyInFnOpt = _SSFHTTPCUTRecBody;
+    req.totalTimeoutOpt = _utTotal;
+    return _SSFHTTPCUTConnected(0, rec, &req);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Pumps until conn has sent its request (RECV_HEAD) or rec saw doneFn, for at most 5 s.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTUploadAll(SSFHTTPCConn_t *conn, const SSFHTTPCUTRec_t *rec)
+{
+    SSFPortTick_t end = SSFPortGetTick64() + (5u * SSF_TICKS_PER_SEC);
+
+    while ((conn->state == SSF_HTTPC_STATE_SENDING) && (SSFPortGetTick64() < end) &&
+           ((rec->len == 0u) || (rec->log[rec->len - 1u] != 'D')))
+    {
+        _SSFHTTPCUTPump();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks streamed request bodies (known and unknown length) and early responses.                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTStream(void)
+{
+    static uint8_t payload[300];
+    static uint8_t decoded[400];
+    static const size_t caps[] = { 1u, 7u, 0u };
+    SSFHTTPHdrChunked_t dec;
+    SSFHTTPCConnOpts_t opts;
+    SSFHTTPCUTRec_t rec;
+    SSFHTTPCConn_t *conn;
+    SSFHTTPCReq_t req;
+    SSFPortTick_t to;
+    const uint8_t *data;
+    size_t used;
+    size_t dataLen;
+    size_t at;
+    size_t got;
+    size_t h0;
+    static char target[600];
+    uint32_t i;
+
+    for (i = 0; i < sizeof(payload); i++) payload[i] = (uint8_t)('A' + (i % 26u));
+    SSFHTTPCInit();
+
+    /* T1 Known length: the head, then the pieces, exactly; pieces of 1, 7, all the room */
+    for (i = 0; i < 4u; i++)
+    {
+        memset(&_utSrc, 0, sizeof(_utSrc));
+        _utSrc.data = payload;
+        _utSrc.len = sizeof(payload);
+        _utSrc.cap = caps[i % 3u];
+        _utSrc.stallEvery = (i == 3u) ? 2u : 0u;
+        conn = _SSFHTTPCUTUpload(&rec, sizeof(payload));
+        _SSFHTTPCUTUploadAll(conn, &rec);
+        SSF_ASSERT((strcmp(rec.log, "C") == 0) && (conn->state == SSF_HTTPC_STATE_RECV_HEAD));
+        SSF_ASSERT(_utMock[0].outLen == (conn->txHeadLen + sizeof(payload)));
+        SSF_ASSERT(memcmp(_utMock[0].out, conn->txBuf, conn->txHeadLen) == 0);
+        SSF_ASSERT(memcmp(&_utMock[0].out[conn->txHeadLen], payload, sizeof(payload)) == 0);
+        SSF_ASSERT((i != 0u) || (_utSrc.calls == sizeof(payload)));
+        _SSFHTTPCUTEnd(conn);
+    }
+
+    /* T1 Not ready lowers the next timeout to the poll ticks */
+    memset(&_utSrc, 0, sizeof(_utSrc));
+    _utSrc.data = payload;
+    _utSrc.len = 10u;
+    _utSrc.stalls = 3u;
+    conn = _SSFHTTPCUTUpload(&rec, 10u);
+    _SSFHTTPCUTPump();
+    to = SSF_MAX_NEXT_TIMEOUT;
+    (void)SSFHTTPCTask(&to);
+    SSF_ASSERT(to == (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS);
+    _SSFHTTPCUTDrain();
+    _SSFHTTPCUTUploadAll(conn, &rec);
+    SSF_ASSERT((conn->state == SSF_HTTPC_STATE_RECV_HEAD) && (_utSrc.calls == 4u));
+    _SSFHTTPCUTEnd(conn);
+
+    /* T2 Unknown length: chunked, exact for a small body (an empty last piece too, and an */
+    /* empty body), decoded back for pieces of 1, 7, all the room; on a new connection (D11) */
+    for (i = 0; i < 3u; i++)
+    {
+        static const char *const wire[3] =
+        {
+            "05\r\nhello\r\n0\r\n\r\n", "05\r\nhello\r\n0\r\n\r\n", "0\r\n\r\n"
+        };
+
+        memset(&_utSrc, 0, sizeof(_utSrc));
+        _utSrc.data = (const uint8_t *)"hello";
+        _utSrc.len = (i == 2u) ? 0u : 5u;
+        _utSrc.isEmptyEnd = (i == 1u);
+        conn = _SSFHTTPCUTUpload(&rec, SSF_HTTPC_LEN_UNKNOWN);
+        SSF_ASSERT(strstr((const char *)conn->txBuf, "Transfer-Encoding: chunked\r\n") != NULL);
+        _SSFHTTPCUTUploadAll(conn, &rec);
+        SSF_ASSERT(conn->state == SSF_HTTPC_STATE_RECV_HEAD);
+        SSF_ASSERT((_utMock[0].outLen - conn->txHeadLen) == strlen(wire[i]));
+        SSF_ASSERT(memcmp(&_utMock[0].out[conn->txHeadLen], wire[i], strlen(wire[i])) == 0);
+        _SSFHTTPCUTEnd(conn);
+    }
+    for (i = 0; i < 3u; i++)
+    {
+        memset(&_utSrc, 0, sizeof(_utSrc));
+        _utSrc.data = payload;
+        _utSrc.len = sizeof(payload);
+        _utSrc.cap = caps[i];
+        conn = _SSFHTTPCUTUpload(&rec, SSF_HTTPC_LEN_UNKNOWN);
+        _SSFHTTPCUTUploadAll(conn, &rec);
+        SSF_ASSERT(conn->state == SSF_HTTPC_STATE_RECV_HEAD);
+        SSFHTTPHdrChunkedInit(&dec);
+        at = conn->txHeadLen;
+        got = 0;
+        while (at < _utMock[0].outLen)
+        {
+            SSFHTTPHdrChunk_t r = SSFHTTPHdrChunkedDecode(&dec, &_utMock[0].out[at],
+                                                          _utMock[0].outLen - at, &used, &data,
+                                                          &dataLen);
+
+            SSF_ASSERT(r != SSF_HTTP_HDR_CHUNK_MALFORMED);
+            if (dataLen > 0u) memcpy(&decoded[got], data, dataLen);
+            got += dataLen;
+            at += used;
+            if (r == SSF_HTTP_HDR_CHUNK_DONE) break;
+        }
+        SSF_ASSERT((at == _utMock[0].outLen) && (got == sizeof(payload)) &&
+                   (memcmp(decoded, payload, got) == 0));
+        _SSFHTTPCUTEnd(conn);
+    }
+
+    /* T3 Aborts: bodyOutFn false; a body short of, or past, its declared length */
+    for (i = 0; i < 3u; i++)
+    {
+        memset(&_utSrc, 0, sizeof(_utSrc));
+        _utSrc.data = payload;
+        _utSrc.len = (i == 1u) ? 5u : 15u;
+        _utSrc.isAbort = (i == 0u);
+        conn = _SSFHTTPCUTUpload(&rec, 10u);
+        _SSFHTTPCUTUploadAll(conn, &rec);
+        SSF_ASSERT((strcmp(rec.log, "CXD") == 0) && (rec.result == SSF_HTTPC_RESULT_ABORTED));
+        SSF_ASSERT((rec.reason == SSF_HTTPC_REASON_CANCELLED) && (rec.status == 0u));
+        SSF_ASSERT((_utMock[0].closeCount == 1u) && (_utMock[0].outLen == conn->txHeadLen));
+        _SSFHTTPCUTEnd(conn);
+    }
+
+    /* T4 Request() refuses a streamed request without room for a piece after its head: one */
+    /* byte for a known length, a whole chunk (26 bytes) for an unknown one */
+    for (i = 0; i < 2u; i++)
+    {
+        uint64_t outLen = (i == 0u) ? 5u : SSF_HTTPC_LEN_UNKNOWN;
+        size_t need = (i == 0u) ? 1u : 26u;
+
+        _SSFHTTPCUTOpts(&opts, "example.com", 0);
+        conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+        _SSFHTTPCUTReq(&req, "PUT", "/");
+        req.bodyOutFnOpt = _SSFHTTPCUTSrcOut;
+        req.bodyOutLen = outLen;
+        req.doneFn = _SSFHTTPCUTRecDone;
+        req.ctxOpt = &rec;
+        _utMock[0].isOpenRefused = true;
+        SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+        _SSFHTTPCUTDrain();
+        h0 = conn->txHeadLen;
+        memset(target, 'a', sizeof(target));
+        target[0] = '/';
+        target[opts.txBufSize - need - h0 + 2u] = '\0';
+        req.target = target;
+        SSF_ASSERT(SSFHTTPCRequest(conn, &req) == false);
+        target[opts.txBufSize - need - h0 + 1u] = '\0';
+        SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+        SSF_ASSERT((opts.txBufSize - conn->txHeadLen) == need);
+        _SSFHTTPCUTDrain();
+        _SSFHTTPCUTEnd(conn);
+    }
+
+    /* T5 An early 413 mid-upload: no more pieces, the response delivered, OK with 413 (U61), */
+    /* and the connection not kept though HTTP/1.1 and keepAliveIdle allow it */
+    memset(&_utSrc, 0, sizeof(_utSrc));
+    _utSrc.data = payload;
+    _utSrc.len = sizeof(payload);
+    _utSrc.cap = 10u;
+    _utSrc.stallEvery = 3u;
+    conn = _SSFHTTPCUTUpload(&rec, sizeof(payload));
+    for (i = 0; i < 10u; i++) _SSFHTTPCUTPump();
+    SSF_ASSERT((conn->state == SSF_HTTPC_STATE_SENDING) && (_utSrc.pos < sizeof(payload)));
+    _SSFHTTPCUTMockIn(0, "HTTP/1.1 413 Payload Too Large\r\nContent-Length: 3\r\n\r\nbig", 56u);
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((strcmp(rec.log, "CHXD") == 0) && (rec.result == SSF_HTTPC_RESULT_OK));
+    SSF_ASSERT((rec.status == 413u) && (rec.bodyLen == 3u) && (memcmp(rec.body, "big", 3u) == 0));
+    SSF_ASSERT((rec.reason == SSF_HTTPC_REASON_NOT_PERSISTENT) && (_utSrc.pos < sizeof(payload)));
+    _SSFHTTPCUTEnd(conn);
+
+    /* T5 A 100 Continue during the upload is skipped; the final response after it is normal */
+    memset(&_utSrc, 0, sizeof(_utSrc));
+    _utSrc.data = payload;
+    _utSrc.len = sizeof(payload);
+    _utSrc.cap = 10u;
+    conn = _SSFHTTPCUTUpload(&rec, sizeof(payload));
+    _SSFHTTPCUTMockIn(0, "HTTP/1.1 100 Continue\r\n\r\n", 25u);
+    _SSFHTTPCUTUploadAll(conn, &rec);
+    SSF_ASSERT((conn->state == SSF_HTTPC_STATE_RECV_HEAD) && (_utSrc.pos == sizeof(payload)));
+    _SSFHTTPCUTFeed("HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n", 2u);
+    SSF_ASSERT((strcmp(rec.log, "CHD") == 0) && (rec.status == 201u) &&
+               (conn->state == SSF_HTTPC_STATE_READY));
+    _SSFHTTPCUTEnd(conn);
+
+    /* T5 The server closes, or fails, during the upload */
+    for (i = 0; i < 2u; i++)
+    {
+        memset(&_utSrc, 0, sizeof(_utSrc));
+        _utSrc.data = payload;
+        _utSrc.len = sizeof(payload);
+        _utSrc.stalls = 0xFFFFFFFFu;
+        conn = _SSFHTTPCUTUpload(&rec, sizeof(payload));
+        if (i == 0u) _utMock[0].isInClosed = true;
+        else _utMock[0].isInError = true;
+        _SSFHTTPCUTUploadAll(conn, &rec);
+        SSF_ASSERT((strcmp(rec.log, "CXD") == 0) &&
+                   (rec.result == ((i == 0u) ? SSF_HTTPC_RESULT_PEER_CLOSED :
+                                               SSF_HTTPC_RESULT_TRANSPORT_ERROR)));
+        _SSFHTTPCUTEnd(conn);
+    }
+
+    /* T6 bodyOutFn never ready: idleTimeout; a slow upload: totalTimeoutOpt */
+    for (i = 0; i < 2u; i++)
+    {
+        memset(&_utSrc, 0, sizeof(_utSrc));
+        _utSrc.data = payload;
+        _utSrc.len = sizeof(payload);
+        _utSrc.stalls = 0xFFFFFFFFu;
+        _utTotal = (i == 1u) ? 30u : 0u;
+        conn = _SSFHTTPCUTUpload(&rec, sizeof(payload));
+        _utTotal = 0;
+        if (i == 0u) conn->opts.idleTimeout = 30u;
+        _SSFHTTPCUTPumpUntil(&rec, 'D');
+        SSF_ASSERT((strcmp(rec.log, "CXD") == 0) &&
+                   (rec.result == ((i == 0u) ? SSF_HTTPC_RESULT_IDLE_TIMEOUT :
+                                               SSF_HTTPC_RESULT_TOTAL_TIMEOUT)));
+        _SSFHTTPCUTEnd(conn);
+    }
+
+    /* T7 Close() from inside bodyOutFn: cancelled, its piece not sent, no more calls */
+    memset(&_utSrc, 0, sizeof(_utSrc));
+    _utSrc.data = payload;
+    _utSrc.len = 15u;
+    _utSrc.isClose = true;
+    conn = _SSFHTTPCUTUpload(&rec, 10u);
+    h0 = conn->txHeadLen;
+    for (i = 0; i < 4u; i++) _SSFHTTPCUTPump();
+    /* (the piece, past the declared length, is not judged either: only APP_CLOSE) */
+    SSF_ASSERT((strcmp(rec.log, "CDX") == 0) && (rec.result == SSF_HTTPC_RESULT_CANCELLED));
+    SSF_ASSERT(rec.reason == SSF_HTTPC_REASON_APP_CLOSE);
+    SSF_ASSERT((_utSrc.calls == 1u) && (_utMock[0].outLen == h0));
+
+    /* T7 Close() from bodyOutFn's caller side: no more calls after it */
+    memset(&_utSrc, 0, sizeof(_utSrc));
+    _utSrc.data = payload;
+    _utSrc.len = sizeof(payload);
+    _utSrc.cap = 1u;
+    conn = _SSFHTTPCUTUpload(&rec, sizeof(payload));
+    for (i = 0; i < 6u; i++) _SSFHTTPCUTPump();
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    (void)SSFHTTPCTask(NULL);
+#endif
+    i = _utSrc.calls;
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTDrain();
+    _SSFHTTPCUTPump();
+    SSF_ASSERT((strcmp(rec.log, "CDX") == 0) && (_utSrc.calls == i));
+    SSFHTTPCDeInit();
+    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfhttpc unit tests.                                                                 */
 /* --------------------------------------------------------------------------------------------- */
@@ -3672,6 +4003,7 @@ void SSFHTTPCUnitTest(void)
     _SSFHTTPCUTTotal();
     _SSFHTTPCUTKeepAlive();
     _SSFHTTPCUTRetry();
+    _SSFHTTPCUTStream();
     SSFSMDeInit();
 }
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */

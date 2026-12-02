@@ -3,12 +3,12 @@
 [SSF](../README.md) | [Network](README.md)
 
 **Status: in development.** This page describes what is implemented so far (tasks HTTPC-M01 to
-M08 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
-(its head is built), connecting for it over TCP or TLS, sending it, receiving the whole
-response, head and body, keeping the connection for the next request, and retrying a request
-whose kept connection turned out stale. A request with a streamed body (`bodyOutFnOpt`) sends
-its head and then waits in `SSF_HTTPC_STATE_SENDING` until `idleTimeout` ends it. Streamed
-request bodies and the rest of the client arrive in later tasks; the page grows with them.
+M09 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
+(its head is built), connecting for it over TCP or TLS, sending it (an in-memory or a streamed
+body), receiving the whole response, head and body (an early one too), keeping the connection
+for the next request, and retrying a request whose kept connection turned out stale. Graceful
+closing, the helpers and the rest of the client arrive in later tasks; the page grows with
+them.
 
 A non-blocking HTTP/1.1 client for up to `SSF_HTTPC_CONFIG_MAX_CONNS` simultaneous connections,
 each to its own origin, over plaintext TCP or TLS 1.3 (with or without a client certificate).
@@ -107,7 +107,27 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   partial send stopped; it returns true while bytes remain. A blocked `send()` (`WANT_WRITE`,
   `WANT_READ`, or nothing taken) lowers `*nextTimeoutOpt` to `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS`.
   Sending never changes the tx buffer. When the last byte is accepted the connection moves to
-  `RECV_HEAD`.
+  `RECV_HEAD`. While sending, the pump also reads: a server may answer (or close) before the
+  request is all sent.
+- **Streamed request bodies.** With `bodyOutFnOpt`, the body is pulled piece by piece after the
+  head: `bodyOutFn(ctx, conn, buf, bufSize, &len, &isEnd)` fills `buf`, the tx buffer after the
+  head, with up to `bufSize` bytes; `len` 0 without `isEnd` means not ready yet (it is asked
+  again on a later `SSFHTTPCTask()`, which lowers `*nextTimeoutOpt` to the poll ticks, and the
+  wait counts toward `idleTimeout`); returning false ends the request
+  `SSF_HTTPC_RESULT_ABORTED`. With a known `bodyOutLen` (sent as `Content-Length`) the body ends
+  when that many bytes were given, and a piece past it or an end before it is
+  `SSF_HTTPC_RESULT_ABORTED` too (reason `SSF_HTTPC_REASON_CANCELLED`). With
+  `SSF_HTTPC_LEN_UNKNOWN` each piece is sent as a chunk (RFC 9112 7.1) and `isEnd` sends the last
+  chunk, on any connection, a new one included (ssfhttpc does not first check the server speaks
+  HTTP/1.1; use a known length for an HTTP/1.0 server). `bufSize` leaves room for the chunk's
+  framing. `Request()` refuses a streamed request whose head leaves less than 1 byte (known
+  length) or 26 bytes (chunked) of the tx buffer. A streamed body is never retried. See the
+  [upload example](#ex-upload).
+- **Early responses.** A final response that arrives before the request was all sent (a 413 or
+  401 during an upload) stops the request: nothing more is sent, and the response is received
+  as any other, ending in `doneFn` with `SSF_HTTPC_RESULT_OK` and its status. The connection is
+  then closed (`SSF_HTTPC_REASON_NOT_PERSISTENT`): the server did not get the whole request. An
+  interim `100 Continue` during the upload is skipped like any 1xx.
 - **Send failures.** The transport is closed, `eventFn` gets `SSF_HTTPC_EVENT_CLOSED`, then
   `doneFn` gets the result, and the connection is `IDLE` again:
 
@@ -397,7 +417,7 @@ Accepts a request on an open, idle connection and builds its head (see [Design](
 | `method`, `target` | Required. A token, and an origin-form target such as `/p?q`; refused ones make the call `false`. Copied. |
 | `fieldsOpt`, `fieldCount` | Extra fields, both or neither; every name and value non-NULL. A reserved name, or a name or value ssfhttphdr refuses: `false`. Copied. |
 | `bodyOpt`, `bodyLen` | An in-memory body (a non-NULL `bodyOpt` with `bodyLen` 0 sends `Content-Length: 0`). Copied behind the head; head and body must fit `txBufSize`, else `false`. |
-| `bodyOutFnOpt`, `bodyOutLen` | A streamed body, both or neither; exclusive with `bodyOpt`. `bodyOutLen` is the length, or `SSF_HTTPC_LEN_UNKNOWN` to send it chunked. |
+| `bodyOutFnOpt`, `bodyOutLen` | A streamed body, both or neither; exclusive with `bodyOpt`. `bodyOutLen` is the length, or `SSF_HTTPC_LEN_UNKNOWN` to send it chunked. The head must leave room for a piece (1 byte; 26 chunked), else `false`. |
 | `isRetryAllowed` | Allow one retry if a kept connection turns out stale (see [Design](#design)); cleared for a method that is not idempotent and for a streamed body. |
 | `responseTimeoutOpt` | 0 for the connection's `responseTimeout`, else this request's. |
 | `maxBodyLen` | 0 for no cap, else the most body bytes delivered. |
@@ -469,6 +489,82 @@ void ExampleRequest(void)
 }
 ```
 
+<a id="ex-upload"></a>
+
+**Example (streamed upload):**
+
+```c
+static SSFNetSock_t upSock;
+static const uint8_t *upData;   /* E.g. a log in flash */
+static size_t upLen;
+static size_t upPos;
+static uint16_t upStatus;
+
+static bool OnUpBody(void *ctx, SSFHTTPCConn_t *conn, uint8_t *buf, size_t bufSize,
+                     size_t *lenOut, bool *isEndOut)
+{
+    size_t n = upLen - upPos;
+
+    (void)ctx; (void)conn;
+    if (n > bufSize) n = bufSize;
+    memcpy(buf, &upData[upPos], n);   /* Or read the next page from storage */
+    upPos += n;
+    *lenOut = n;
+    *isEndOut = (upPos == upLen);     /* Unknown length: the last chunk follows */
+    return true;
+}
+
+static void OnUpDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, uint16_t status)
+{
+    (void)ctx; (void)conn; (void)result;
+    upStatus = status;                /* 413 if the server refused it early */
+}
+
+void ExampleUpload(const uint8_t *data, size_t len)
+{
+    SSFHTTPCConnOpts_t opts = { 0 };
+    SSFHTTPCReq_t req = { 0 };
+    SSFHTTPCConn_t *conn;
+
+    SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
+    SSFNetSockInit(&upSock);
+    SSFHTTPCInit();
+    opts.host = "logs.example.com";
+    opts.tcp = &upSock.transport;
+    opts.txBufSize = 1024u;
+    opts.rxBufSize = 512u;
+    opts.connectTimeout = 10u * SSF_TICKS_PER_SEC;
+    opts.responseTimeout = 10u * SSF_TICKS_PER_SEC;
+    opts.idleTimeout = 10u * SSF_TICKS_PER_SEC;
+    opts.keepAliveIdle = 0;
+    upData = data;
+    upLen = len;
+    upPos = 0;
+    if (SSFHTTPCOpen(&opts, &conn))
+    {
+        req.method = "POST";
+        req.target = "/upload";
+        req.bodyOutFnOpt = OnUpBody;
+        req.bodyOutLen = SSF_HTTPC_LEN_UNKNOWN;   /* Or len, sent as Content-Length */
+        req.doneFn = OnUpDone;
+        if (SSFHTTPCRequest(conn, &req))
+        {
+            while (SSFHTTPCIsBusy(conn))
+            {
+                SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
+
+                if (SSFHTTPCTask(&to)) to = 0;
+                (void)SSFSMTask(&to);
+                /* Wait up to to ticks */
+            }
+        }
+        SSFHTTPCClose(conn);
+        (void)SSFSMTask(NULL);
+    }
+    SSFHTTPCDeInit();
+}
+```
+
 <a id="ssfhttpcgetstate"></a>
 
 ### [↑](#functions) [`SSFHTTPCState_t SSFHTTPCGetState()`](#functions)
@@ -501,14 +597,16 @@ bool SSFHTTPCIsBusy(const SSFHTTPCConn_t *conn);
 bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt);
 ```
 
-Pumps every connection's transport I/O, one operation per connection: `pollOpen()` while it
-opens, `send()` while its request goes out, `recv()` while it receives the response; body bytes
-the app has not taken are offered again instead of reading. What the pump finds is posted to the
+Pumps every connection's transport I/O: `pollOpen()` while it opens, `recv()` and `send()` while
+its request goes out (asking `bodyOutFn` for the next piece when one is needed), `recv()` while
+it receives the response or waits in `READY`; body bytes the app has not taken are offered
+again instead of reading. What the pump finds is posted to the
 slot's state machine, which runs the app's callbacks, so call `SSFSMTask()` after it.
 
 **Returns:** `true` if more work is immediately available (a send or receive made progress and
 the phase goes on); `*nextTimeoutOpt`, when given, is only ever lowered: to
-`SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` while a connection is opening or its send is blocked.
+`SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` while a connection is opening, its send is blocked, or its
+`bodyOutFn` has nothing ready.
 
 <a id="ex-connect"></a>
 

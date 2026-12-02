@@ -214,6 +214,10 @@ struct SSFHTTPCConn
     SSFHTTPCReq_t req;                   /* Its callbacks and options; strings not kept */
     size_t txLen;                        /* Head and copied body in txBuf */
     size_t txSent;                       /* Bytes of txBuf the transport accepted */
+    size_t txHeadLen;                    /* The request head's length; streamed pieces follow it */
+    uint64_t bodyOutTotal;               /* Streamed body bytes bodyOutFn gave */
+    bool isBodyOutEnd;                   /* The streamed body is all staged */
+    bool isEarly;                        /* The final head came before the request was all sent */
     size_t rxLen;                        /* Bytes in rxBuf */
     size_t rxScanned;                    /* Bytes of rxBuf already searched for an LF (D10) */
     uint8_t interimCount;                /* 1xx heads skipped for this request */

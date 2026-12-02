@@ -4,8 +4,10 @@ Two libFuzzer harnesses compare SSF cryptographic primitives against
 OpenSSL's reference implementations on randomly-mutated inputs, a third
 checks the UTF-8 codec against itself (see `fuzz_utf8` below), a fourth
 checks the AWS provisioning module's untrusted-input functions against the
-rules it documents (see `fuzz_awsprov` below), and a fifth checks the RFC 3986
-URI module against itself and an independent reference (see `fuzz_uri` below). Any divergence
+rules it documents (see `fuzz_awsprov` below), a fifth checks the RFC 3986
+URI module against itself and an independent reference (see `fuzz_uri` below),
+and a sixth checks the HTTP head codec against independent oracles (see
+`fuzz_httphdr` below). Any divergence
 (SSF accepts and OpenSSL rejects, or outputs differ on the same input) aborts
 immediately and writes the triggering input to disk for triage.
 
@@ -60,6 +62,19 @@ behavior either side hits on adversarial input also surfaces as an abort.
   The harness checks consistency, not the grammar itself: grammar rules (for
   example one `::` in an IPv6 literal) are pinned by the unit tests' vectors.
   Seeds in `seed_uri/` come from the unit-test RFC vectors.
+- `fuzz_httphdr` — the [`ssfhttphdr`](../../_net/ssfhttphdr.md) head codec. Byte 0
+  seeds a split pattern; the rest is a response, in heap blocks of exactly their
+  length. A `COMPLETE` head must end in CRLF CRLF, hold a status of 100..599 and
+  only well-formed fields inside it, and be `INCOMPLETE` less its last byte.
+  `SSFHTTPHdrContentLength` and `SSFHTTPHdrTransferEncoding` must match oracles
+  written in the harness from RFC 9110 8.6 and RFC 9112 6.1 / 7. The body (the
+  bytes after a complete head, else the whole input) goes through the chunked
+  decoder one-shot and in seeded pieces of 1..16 bytes, and both must match a
+  whole-buffer reference decoder written from RFC 9112 7.1 (verdict, data,
+  consumed count), with every data span at the tail of the bytes a call
+  consumed. Seeds in `seed_httphdr/` are the MDN and Wikipedia chunked examples,
+  repeated and conflicting framing fields, quoted lists, extensions, trailers
+  and malformed bodies.
 
 ## Running
 
@@ -72,6 +87,7 @@ Driver: `tools/fuzz/run.sh [<target>] [<seconds>]`
 ./tools/fuzz/run.sh utf8 300              # UTF-8 codec for 5 min
 ./tools/fuzz/run.sh awsprov 1800          # AWS provisioning inputs for 30 min
 ./tools/fuzz/run.sh uri 300               # URI module for 5 min
+./tools/fuzz/run.sh httphdr 300           # HTTP head codec for 5 min
 ```
 
 Builds inside a `gcc:latest` Docker container (apt-installs clang +
@@ -126,11 +142,25 @@ decoded as a space, remove_dot_segments not removing the last segment on
 IPv6 literal with two "::" is not a consistency violation and is left to the
 unit tests' vectors.
 
+`fuzz_httphdr` (2026-12-01; same host): its first 60 s run aborted on a
+chunk-size line of exactly `SSF_HTTP_CONFIG_MAX_CHUNK_LINE` bytes. The decoder
+was right (the limit counts the bytes before the CRLF); the harness's reference
+decoder, and the one in `_net/ssfhttphdr_ut.c` it was copied from, also counted
+the LF. Both references were fixed and the unit test's limit check now runs the
+reference too. Then eleven deliberate breaks of ssfhttphdr.c (a DEL accepted in
+field values; Content-Length comparing only the first value or skipping its
+digit check; Transfer-Encoding matching "chunked" case-sensitively, ignoring
+quotes, or not checking the last coding; the chunked decoder taking a bare LF
+after data, whitespace before CR, obs-fold in trailers, bytes after DONE, or a
+size line one byte over its limit) each abort within 60 s. A clean 300 s run:
+39,341,682 inputs, 130,703 exec/s, 11,780 new units, 0 aborts (peak RSS 769 MB).
+
 ## Seed corpus
 
 `tools/fuzz/seed_aes_ctr/`, `tools/fuzz/seed_ecdsa_verify/`,
-`tools/fuzz/seed_utf8/`, `tools/fuzz/seed_awsprov/` and `tools/fuzz/seed_uri/`
-hold seed inputs the fuzzer mutates from. The uri seeds (committed) are RFC 3986,
+`tools/fuzz/seed_utf8/`, `tools/fuzz/seed_awsprov/`, `tools/fuzz/seed_uri/` and
+`tools/fuzz/seed_httphdr/` hold seed inputs the fuzzer mutates from. The httphdr
+seeds (committed) start with the split-seed byte, then a response. The uri seeds (committed) are RFC 3986,
 RFC 2732 and RFC 9110 examples from `_codec/ssfuri_ut.c`, plus a mixed
 percent-encoding input and one with an embedded NUL. The awsprov seeds (committed) were built from the
 `_net/ssfawsprov_ut_fix.h` fixtures: for each function its valid inputs and a

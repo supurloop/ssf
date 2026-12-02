@@ -2,14 +2,16 @@
 # Build + run libFuzzer harnesses: AES-CTR and ECDSA verify (differential against OpenSSL), the
 # UTF-8 codec (self-consistency: decode, validate, count and re-encode must agree), and the AWS
 # provisioning parsers, credentials decoder and RegisterThing builder (awsprov: no OpenSSL side;
-# each result is checked against the rules the module documents), and the RFC 3986 URI module
-# (uri: parse, HTTP split, resolution, dot removal and percent codec checked for consistency).
+# each result is checked against the rules the module documents), the RFC 3986 URI module
+# (uri: parse, HTTP split, resolution, dot removal and percent codec checked for consistency), and
+# the HTTP head codec (httphdr: response head parser, Content-Length and Transfer-Encoding against
+# independent oracles, chunked decoder against a reference at seeded splits).
 # Each harness compares SSF against OpenSSL on the same input; any divergence
 # (one accepts, the other rejects, or outputs differ) aborts. ASan + UBSan also
 # instrument both sides, so memory bugs and UB on adversarial inputs surface.
 #
 # Usage:  ./tools/fuzz/run.sh [<harness>] [<seconds>]
-#         <harness> ∈ aes_ctr | ecdsa_verify | utf8 | awsprov | uri | all   (default: all)
+#         <harness> ∈ aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | all (default: all)
 #         <seconds> — wall-clock budget per harness  (default: 60)
 #
 # Runs inside a gcc:latest Docker container with clang + libssl-dev installed
@@ -27,8 +29,9 @@ harness=${1:-all}
 seconds=${2:-60}
 
 if [ "$harness" != "all" ] && [ "$harness" != "aes_ctr" ] && [ "$harness" != "ecdsa_verify" ] &&
-   [ "$harness" != "utf8" ] && [ "$harness" != "awsprov" ] && [ "$harness" != "uri" ]; then
-    echo "usage: $0 [aes_ctr | ecdsa_verify | utf8 | awsprov | uri | all] [seconds]" >&2
+   [ "$harness" != "utf8" ] && [ "$harness" != "awsprov" ] && [ "$harness" != "uri" ] &&
+   [ "$harness" != "httphdr" ]; then
+    echo "usage: $0 [aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | all] [seconds]" >&2
     exit 64
 fi
 
@@ -36,7 +39,7 @@ script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$script_dir/../.." && pwd)
 cd "$repo_root"
 
-mkdir -p build/fuzz/aes_ctr build/fuzz/ecdsa_verify build/fuzz/utf8 build/fuzz/awsprov build/fuzz/uri
+mkdir -p build/fuzz/aes_ctr build/fuzz/ecdsa_verify build/fuzz/utf8 build/fuzz/awsprov build/fuzz/uri build/fuzz/httphdr
 mkdir -p tools/fuzz/seed_aes_ctr tools/fuzz/seed_ecdsa_verify tools/fuzz/seed_utf8
 
 # Fully qualified, so podman needn't ask which registry "gcc" means; FUZZ_IMAGE overrides
@@ -118,4 +121,8 @@ fi
 if [ "$harness" = "all" ] || [ "$harness" = "uri" ]; then
     # Seeds are committed in tools/fuzz/seed_uri/ (from the RFC vectors in ssfuri_ut.c)
     run_one uri
+fi
+if [ "$harness" = "all" ] || [ "$harness" = "httphdr" ]; then
+    # Seeds are committed in tools/fuzz/seed_httphdr/ (byte 0 seeds the split pattern)
+    run_one httphdr
 fi

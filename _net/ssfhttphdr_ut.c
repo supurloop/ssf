@@ -1407,10 +1407,10 @@ static SSFHTTPHdrChunk_t _SSFHTTPHdrUTChunkedRef(const uint8_t *body, size_t bod
                 r.pos = save;
             }
         }
-        if ((_SSFHTTPHdrUTRefExpect(&r, '\r') == false) ||
-            (_SSFHTTPHdrUTRefExpect(&r, '\n') == false))
-        { goto end; }
+        /* The size line's limit counts the bytes before its CRLF */
+        if (_SSFHTTPHdrUTRefExpect(&r, '\r') == false) goto end;
         r.isLine = false;
+        if (_SSFHTTPHdrUTRefExpect(&r, '\n') == false) goto end;
         if (size == 0u) break;
 
         /* chunk-data and its CRLF */
@@ -1575,6 +1575,10 @@ static void _SSFHTTPHdrUTChunked(void)
                            ((lineLen <= SSF_HTTP_CONFIG_MAX_CHUNK_LINE) ?
                             SSF_HTTP_HDR_CHUNK_DONE : SSF_HTTP_HDR_CHUNK_MALFORMED));
                 SSF_ASSERT(_SSFHTTPHdrUTChunkedRun(body, n, 1u, data, sizeof(data), &dataLen,
+                                                   &used) ==
+                           ((lineLen <= SSF_HTTP_CONFIG_MAX_CHUNK_LINE) ?
+                            SSF_HTTP_HDR_CHUNK_DONE : SSF_HTTP_HDR_CHUNK_MALFORMED));
+                SSF_ASSERT(_SSFHTTPHdrUTChunkedRef(body, n, data, sizeof(data), &dataLen,
                                                    &used) ==
                            ((lineLen <= SSF_HTTP_CONFIG_MAX_CHUNK_LINE) ?
                             SSF_HTTP_HDR_CHUNK_DONE : SSF_HTTP_HDR_CHUNK_MALFORMED));

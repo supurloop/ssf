@@ -3,12 +3,12 @@
 [SSF](../README.md) | [Network](README.md)
 
 **Status: in development.** This page describes what is implemented so far (tasks HTTPC-M01 to
-M06 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
-(its head is built), connecting for it over TCP or TLS, sending it, and receiving the whole
-response, head and body. Each connection is closed after its response. A request with a streamed
-body (`bodyOutFnOpt`) sends its head and then waits in `SSF_HTTPC_STATE_SENDING` until
-`idleTimeout` ends it. Connection reuse, streamed request bodies and the rest of the client
-arrive in later tasks; the page grows with them.
+M07 of `httpc_plan.txt`): connection slots, their memory and state machines, accepting a request
+(its head is built), connecting for it over TCP or TLS, sending it, receiving the whole
+response, head and body, and keeping the connection for the next request. A request with a
+streamed body (`bodyOutFnOpt`) sends its head and then waits in `SSF_HTTPC_STATE_SENDING` until
+`idleTimeout` ends it. Retries, streamed request bodies and the rest of the client arrive in
+later tasks; the page grows with them.
 
 A non-blocking HTTP/1.1 client for up to `SSF_HTTPC_CONFIG_MAX_CONNS` simultaneous connections,
 each to its own origin, over plaintext TCP or TLS 1.3 (with or without a client certificate).
@@ -201,11 +201,33 @@ The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h),
   | `SSF_HTTPC_RESULT_TOTAL_TIMEOUT` | `SSF_HTTPC_REASON_TIMEOUT` | `totalTimeoutOpt` passed (in any phase) |
 
 - **Completion.** A request that completes (its body, if any, all taken) gets `doneFn` with
-  `SSF_HTTPC_RESULT_OK` and the status. Until connection reuse is implemented the connection is then closed: `eventFn` gets
-  `SSF_HTTPC_EVENT_CLOSED` first, with `SSF_HTTPC_REASON_NOT_PERSISTENT`, or
+  `SSF_HTTPC_RESULT_OK` and the status. The connection is kept when it may carry another request
+  (below): it moves to `READY` before `doneFn`, with no event. Otherwise it is closed first:
+  `eventFn` gets `SSF_HTTPC_EVENT_CLOSED` with `SSF_HTTPC_REASON_NOT_PERSISTENT`, or
   `SSF_HTTPC_REASON_PROTOCOL` if bytes followed the response (they belong to no request and are
-  discarded; the request is still OK). The next request connects again, and may be made from
-  `doneFn`.
+  discarded; the request is still OK), and the next request connects again. Either way the next
+  request may be made from `doneFn`.
+- **Persistent connections** (RFC 9112 9.3). A connection is kept after a response when the
+  response is HTTP/1.1 or later, neither message says `Connection: close` (the request says it
+  when `keepAliveIdle` is 0), the body was not delimited by the server's close, and no bytes
+  follow the response. An HTTP/1.0 response is never kept: ssfhttpc does not offer HTTP/1.0
+  keep-alive. One request at a time per connection; no pipelining.
+- **READY.** A kept connection waits in `READY`, still read by the pump. The next request goes
+  straight to sending: no `open()`, no `SSF_HTTPC_EVENT_CONNECTED`, and its own
+  `totalTimeoutOpt`. With no request active, the connection ends with `SSF_HTTPC_EVENT_CLOSED`
+  (and no `doneFn`), back to `IDLE`, when:
+
+  | Reason | When |
+  |---|---|
+  | `SSF_HTTPC_REASON_KEEPALIVE_IDLE` | It stayed unused for `keepAliveIdle`; it is closed at once |
+  | `SSF_HTTPC_REASON_PEER_CLOSED` | The server closed it (TLS: with or without close_notify) |
+  | `SSF_HTTPC_REASON_PROTOCOL` | Bytes arrived with no request |
+  | `SSF_HTTPC_REASON_TRANSPORT_ERROR` | `recv()` returned `ERROR` |
+  | `SSF_HTTPC_REASON_APP_CLOSE` | `SSFHTTPCClose()` or `SSFHTTPCDeInit()` |
+
+  Set `keepAliveIdle` below the server's own idle timeout, so the client closes first. A
+  request whose kept connection the server closes just as it is sent fails
+  (`SSF_HTTPC_RESULT_PEER_CLOSED`); automatic retry is a later task.
 - **Closing a connected or connecting connection.** `Close()` (and `DeInit()`) end the request
   with `SSF_HTTPC_RESULT_CANCELLED` first; when the close is handled the transport is closed and
   `eventFn` gets `SSF_HTTPC_EVENT_CLOSED` with `SSF_HTTPC_REASON_APP_CLOSE`. No other event or
@@ -330,7 +352,7 @@ Binds a free slot to the origin in `opts` and allocates its memory. No network I
 | `connectTimeout` | Above 0: the most a connection may take to open, TLS handshake included. |
 | `responseTimeout` | Above 0: the most a request waits, once sent, for its final response head. |
 | `idleTimeout` | Above 0: the most a request may go without progress while it sends or receives its body. |
-| `keepAliveIdle` | 0 for no connection reuse (later tasks). |
+| `keepAliveIdle` | 0 to close after each response (the request says `Connection: close`); else how long a kept connection may wait unused in `READY`. |
 | `eventFnOpt`, `eventCtxOpt` | Optional connection events; a context needs a function. |
 
 **Returns:** `true` with `*connOut` set; `false`, with `*connOut` NULL, if no slot is free, the
@@ -448,7 +470,8 @@ SSFHTTPCState_t SSFHTTPCGetState(const SSFHTTPCConn_t *conn);
 **Returns:** The connection's state: `SSF_HTTPC_STATE_IDLE` with no transport,
 `SSF_HTTPC_STATE_CONNECTING` while it opens, `SSF_HTTPC_STATE_SENDING` while the request goes
 out, `SSF_HTTPC_STATE_RECV_HEAD` once it is sent, `SSF_HTTPC_STATE_RECV_BODY` while its body
-arrives; `SSF_HTTPC_STATE_IDLE` again once the request ends.
+arrives; `SSF_HTTPC_STATE_READY` once it ends on a kept connection, `SSF_HTTPC_STATE_IDLE` once
+it ends otherwise.
 
 <a id="ssfhttpcisbusy"></a>
 
@@ -530,6 +553,7 @@ void ExampleConnect(void)
     SSFHTTPCReq_t req = { 0 };
     SSFHTTPCConn_t *conn;
     SSFPortTick_t end;
+    uint32_t n;
 
     SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
     SSFNetSockInit(&sock);
@@ -545,27 +569,33 @@ void ExampleConnect(void)
     opts.eventFnOpt = OnEvent;
     if (SSFHTTPCOpen(&opts, &conn))
     {
-        req.method = "GET";
-        req.target = "/status";
-        req.headFnOpt = OnHead;
-        req.bodyInFnOpt = OnBody;
-        req.maxBodyLen = sizeof(bodyBuf);
-        req.totalTimeoutOpt = 10u * SSF_TICKS_PER_SEC;
-        req.doneFn = OnDone;
-        (void)SSFHTTPCRequest(conn, &req);
-
-        /* The app's main loop: pump, let ssfsm run, then sleep until the next timeout */
-        end = SSFPortGetTick64() + (11u * SSF_TICKS_PER_SEC);
-        while (SSFHTTPCIsBusy(conn) && (SSFPortGetTick64() < end))
+        /* Two requests; a kept connection carries the second (one connect, one CONNECTED) */
+        for (n = 0; n < 2u; n++)
         {
-            SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
+            req.method = "GET";
+            req.target = "/status";
+            req.headFnOpt = OnHead;
+            req.bodyInFnOpt = OnBody;
+            req.maxBodyLen = sizeof(bodyBuf);
+            req.totalTimeoutOpt = 10u * SSF_TICKS_PER_SEC;
+            req.doneFn = OnDone;
+            bodyLen = 0;
+            if (SSFHTTPCRequest(conn, &req) == false) break;
 
-            /* Is there more to do right now? */
-            if (SSFHTTPCTask(&to)) to = 0;
-            (void)SSFSMTask(&to);
-            /* Wait up to to ticks, e.g. in select() on the sockets */
+            /* The app's main loop: pump, let ssfsm run, then sleep until the next timeout */
+            end = SSFPortGetTick64() + (11u * SSF_TICKS_PER_SEC);
+            while (SSFHTTPCIsBusy(conn) && (SSFPortGetTick64() < end))
+            {
+                SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
+
+                /* Is there more to do right now? */
+                if (SSFHTTPCTask(&to)) to = 0;
+                (void)SSFSMTask(&to);
+                /* Wait up to to ticks, e.g. in select() on the sockets */
+            }
+            /* doneResult is SSF_HTTPC_RESULT_OK, headStatus the status, bodyBuf the body; */
+            /* the connection is READY for the next request unless the server ended it */
         }
-        /* doneResult is SSF_HTTPC_RESULT_OK, headStatus the status, bodyBuf the body */
         SSFHTTPCClose(conn);
         (void)SSFSMTask(NULL);
     }

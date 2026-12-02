@@ -195,6 +195,7 @@ typedef enum
     SSF_SM_EVENT_HTTPC_BODY,               /* Pump: body bytes, or the server's close, to handle */
     SSF_SM_EVENT_HTTPC_TO_IDLE,            /* Timer: idleTimeout check */
     SSF_SM_EVENT_HTTPC_TO_TOTAL,           /* Timer: the request's totalTimeoutOpt expired */
+    SSF_SM_EVENT_HTTPC_TO_KEEPALIVE,       /* Timer: a READY connection idle for keepAliveIdle */
     SSF_SM_EVENT_MAX
 } SSFSMEventList_t;
 

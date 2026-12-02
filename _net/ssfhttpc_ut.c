@@ -929,6 +929,7 @@ typedef struct
     size_t pendLen;
     uint32_t offers;
     SSFPortTick_t doneTick;              /* When doneFn ran */
+    SSFPortTick_t eventTick;             /* When eventFn last ran */
 } SSFHTTPCUTRec_t;
 
 /* --------------------------------------------------------------------------------------------- */
@@ -953,9 +954,18 @@ static void _SSFHTTPCUTRecEvent(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCEvent_t
     _SSFHTTPCUTLog(rec, (event == SSF_HTTPC_EVENT_CONNECTED) ? 'C' :
                         ((event == SSF_HTTPC_EVENT_CONNECT_FAILED) ? 'F' : 'X'));
     rec->reason = reason;
+    rec->eventTick = SSFPortGetTick64();
 }
 
 static void _SSFHTTPCUTGet(SSFHTTPCConn_t *conn, SSFHTTPCUTRec_t *rec);
+
+/* --------------------------------------------------------------------------------------------- */
+/* Clears what rec saw, keeping it as the connection's eventFn context.                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTRecReset(SSFHTTPCUTRec_t *rec)
+{
+    memset(rec, 0, sizeof(*rec));
+}
 
 /* The totalTimeoutOpt of requests the tests make */
 static SSFPortTick_t _utTotal;
@@ -1475,10 +1485,13 @@ static void _SSFHTTPCUTTls(void)
 
 #if (SSF_CONFIG_TLSC_UNIT_TEST == 1) && (SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED == 1)
     /* RFC 8448 3 replayed through ssfhttpc: CONNECTED, the client Finished byte for byte (U37); */
-    /* then a close-delimited body ended by close_notify (OK), and by a bare close (TRUNCATED) */
-    for (i = 0; (i < 2u) && SSF_TLSC_UT_RECORD_FITS(sizeof(_utR8FlightRecord)); i++)
+    /* then a close-delimited body ended by close_notify (OK), and by a bare close (TRUNCATED); */
+    /* then (M07) two requests on one session, and the server's close_notify in READY */
+    for (i = 0; (i < 3u) && SSF_TLSC_UT_RECORD_FITS(sizeof(_utR8FlightRecord)); i++)
     {
         static const char respHead[] = "HTTP/1.1 200 OK\r\n\r\nok";
+        static const char respKept[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+        SSFTLSRecordState_t cst;
         static const uint8_t closeNotify[] = { 1u, 0u };
         size_t chRecLen = 5u + sizeof(_utR8ClientHello);
         SSFTLSRecordState_t st;
@@ -1544,8 +1557,10 @@ static void _SSFHTTPCUTTls(void)
         memset(&st, 0, sizeof(st));
         SSFTLSRecordStateInit(&st, SSF_TLS_CS_AES_128_GCM_SHA256, key16, sizeof(key16), iv,
                               sizeof(iv));
-        SSF_ASSERT(SSFTLSRecordEncrypt(&st, SSF_TLS_CT_APPLICATION, (const uint8_t *)respHead,
-                                       sizeof(respHead) - 1u, pt, sizeof(pt), &recLen));
+        SSF_ASSERT(SSFTLSRecordEncrypt(&st, SSF_TLS_CT_APPLICATION,
+                                       (const uint8_t *)((i == 2u) ? respKept : respHead),
+                                       strlen((i == 2u) ? respKept : respHead), pt, sizeof(pt),
+                                       &recLen));
         _SSFHTTPCUTMockIn(0, pt, recLen);
         if (i == 0u)
         {
@@ -1553,15 +1568,71 @@ static void _SSFHTTPCUTTls(void)
                                            sizeof(closeNotify), pt, sizeof(pt), &recLen));
             _SSFHTTPCUTMockIn(0, pt, recLen);
         }
-        else _utMock[0].isInClosed = true;
-        SSFTLSRecordStateDeInit(&st);
+        else if (i == 1u) _utMock[0].isInClosed = true;
+        else { /* Kept: the session carries another request */ }
         _SSFHTTPCUTPumpUntil(&rec, 'D');
-        SSF_ASSERT((strcmp(rec.log, "CHXD") == 0) && (rec.headStatus == 200u));
+        SSF_ASSERT((rec.headStatus == 200u) && (rec.status == 200u));
         SSF_ASSERT((rec.bodyLen == 2u) && (memcmp(rec.body, "ok", 2u) == 0));
-        SSF_ASSERT(rec.result == ((i == 0u) ? SSF_HTTPC_RESULT_OK : SSF_HTTPC_RESULT_TRUNCATED));
-        SSF_ASSERT(rec.reason == ((i == 0u) ? SSF_HTTPC_REASON_NOT_PERSISTENT :
-                                             SSF_HTTPC_REASON_PEER_CLOSED));
-        SSF_ASSERT((rec.status == 200u) && (_utMock[0].closeCount == 1u));
+        if (i < 2u)
+        {
+            SSF_ASSERT(strcmp(rec.log, "CHXD") == 0);
+            SSF_ASSERT(rec.result == ((i == 0u) ? SSF_HTTPC_RESULT_OK :
+                                                 SSF_HTTPC_RESULT_TRUNCATED));
+            SSF_ASSERT(rec.reason == ((i == 0u) ? SSF_HTTPC_REASON_NOT_PERSISTENT :
+                                                 SSF_HTTPC_REASON_PEER_CLOSED));
+            SSF_ASSERT(_utMock[0].closeCount == 1u);
+        }
+        else
+        {
+            size_t at2 = _utMock[0].outLen;
+            size_t recLen2;
+
+            /* The second request goes out under the next client sequence number */
+            SSF_ASSERT((strcmp(rec.log, "CHD") == 0) && (rec.result == SSF_HTTPC_RESULT_OK));
+            SSF_ASSERT((conn->state == SSF_HTTPC_STATE_READY) && (_utMock[0].closeCount == 0u));
+            _SSFHTTPCUTRecReset(&rec);
+            _SSFHTTPCUTGet(conn, &rec);
+            _SSFHTTPCUTDrain();
+            for (k = 0; (k < 5u) && (conn->state != SSF_HTTPC_STATE_RECV_HEAD); k++)
+            {
+                _SSFHTTPCUTPump();
+            }
+            SSF_ASSERT((conn->state == SSF_HTTPC_STATE_RECV_HEAD) && (_utMock[0].openCount == 1u));
+            recLen2 = ((size_t)_utMock[0].out[at2 + 3u] << 8) | _utMock[0].out[at2 + 4u];
+            SSF_ASSERT(_utMock[0].outLen == (at2 + 5u + recLen2));
+            SSFTLSDeriveTrafficKeys(SSF_HMAC_HASH_SHA256, _utR8CApTraffic,
+                                    sizeof(_utR8CApTraffic), key16, sizeof(key16), iv,
+                                    sizeof(iv));
+            memset(&cst, 0, sizeof(cst));
+            SSFTLSRecordStateInit(&cst, SSF_TLS_CS_AES_128_GCM_SHA256, key16, sizeof(key16), iv,
+                                  sizeof(iv));
+            SSF_ASSERT(SSFTLSRecordDecrypt(&cst, &_utMock[0].out[at], &_utMock[0].out[at + 5u],
+                                           ((size_t)_utMock[0].out[at + 3u] << 8) |
+                                           _utMock[0].out[at + 4u], pt, sizeof(pt), &ptLen,
+                                           &ct));
+            SSF_ASSERT(SSFTLSRecordDecrypt(&cst, &_utMock[0].out[at2],
+                                           &_utMock[0].out[at2 + 5u], recLen2, pt, sizeof(pt),
+                                           &ptLen, &ct));
+            SSFTLSRecordStateDeInit(&cst);
+            SSF_ASSERT((ct == SSF_TLS_CT_APPLICATION) && (ptLen == conn->txLen) &&
+                       (memcmp(pt, conn->txBuf, ptLen) == 0));
+
+            /* Its response, then the server's close_notify while READY: PEER_CLOSED */
+            SSF_ASSERT(SSFTLSRecordEncrypt(&st, SSF_TLS_CT_APPLICATION,
+                                           (const uint8_t *)"HTTP/1.1 204 No Content\r\n\r\n",
+                                           27u, pt, sizeof(pt), &recLen2));
+            _SSFHTTPCUTMockIn(0, pt, recLen2);
+            _SSFHTTPCUTPumpUntil(&rec, 'D');
+            SSF_ASSERT((strcmp(rec.log, "HD") == 0) && (rec.status == 204u));
+            SSF_ASSERT(SSFTLSRecordEncrypt(&st, SSF_TLS_CT_ALERT, closeNotify,
+                                           sizeof(closeNotify), pt, sizeof(pt), &recLen2));
+            _SSFHTTPCUTMockIn(0, pt, recLen2);
+            _SSFHTTPCUTPumpUntil(&rec, 'X');
+            SSF_ASSERT(strcmp(rec.log, "HDX") == 0);
+            SSF_ASSERT(rec.reason == SSF_HTTPC_REASON_PEER_CLOSED);
+            SSF_ASSERT((conn->state == SSF_HTTPC_STATE_IDLE) && (_utMock[0].closeCount == 1u));
+        }
+        SSFTLSRecordStateDeInit(&st);
         SSFHTTPCClose(conn);
         _SSFHTTPCUTDrain();
         SSF_ASSERT(_utWipedCount == (5u + i));
@@ -1868,13 +1939,14 @@ static SSFHTTPCConn_t *_SSFHTTPCUTAwaiting(SSFHTTPCConnOpts_t *opts, uint32_t i,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Opens with the usual options over mock 0 and waits for the response, as above.               */
+/* Opens over mock 0, not kept after a response (keepAliveIdle 0), and waits for the response.  */
 /* --------------------------------------------------------------------------------------------- */
 static SSFHTTPCConn_t *_SSFHTTPCUTAwait(SSFHTTPCUTRec_t *rec)
 {
     SSFHTTPCConnOpts_t opts;
 
     _SSFHTTPCUTOpts(&opts, "example.com", 0);
+    opts.keepAliveIdle = 0;
     return _SSFHTTPCUTAwaiting(&opts, 0, rec, 0);
 }
 
@@ -2206,8 +2278,9 @@ static void _SSFHTTPCUTHead(void)
     }
     for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
     {
-        /* Each body, read 1..MAX bytes at a time, arrives whole (M06 T10) */
-        SSF_ASSERT((strcmp(recs[i].log, "CHXD") == 0) && (recs[i].headStatus == 200u));
+        /* Each body, read 1..MAX bytes at a time, arrives whole (M06 T10); kept (M07) */
+        SSF_ASSERT((strcmp(recs[i].log, "CHD") == 0) && (recs[i].headStatus == 200u));
+        SSF_ASSERT(SSFHTTPCGetState(conns[i]) == SSF_HTTPC_STATE_READY);
         SSF_ASSERT((recs[i].result == SSF_HTTPC_RESULT_OK) && (recs[i].bodyLen == 5u) &&
                    (memcmp(recs[i].body, "hello", 5u) == 0));
         SSFHTTPCClose(conns[i]);
@@ -2713,6 +2786,7 @@ static void _SSFHTTPCUTBody(void)
     /* holding bytes do not (D07, U53) */
     _SSFHTTPCUTOpts(&opts, "example.com", 0);
     opts.idleTimeout = 30u;
+    opts.keepAliveIdle = 0;
     conn = _SSFHTTPCUTAwaiting(&opts, 0, &rec, 0);
     _SSFHTTPCUTFeed(cl5, 1u);
     _SSFHTTPCUTFeed("he", 2u);
@@ -2732,6 +2806,7 @@ static void _SSFHTTPCUTBody(void)
     _SSFHTTPCUTEnd(conn);
     _SSFHTTPCUTOpts(&opts, "example.com", 0);
     opts.idleTimeout = 30u;
+    opts.keepAliveIdle = 0;
     conn = _SSFHTTPCUTAwaiting(&opts, 0, &rec, 0);
     _SSFHTTPCUTFeed("HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n", 1u);
     for (i = 0; i < 8u; i++)
@@ -2744,6 +2819,7 @@ static void _SSFHTTPCUTBody(void)
     _SSFHTTPCUTEnd(conn);
     _SSFHTTPCUTOpts(&opts, "example.com", 0);
     opts.idleTimeout = 30u;
+    opts.keepAliveIdle = 0;
     conn = _SSFHTTPCUTAwaiting(&opts, 0, &rec, 0);
     rec.holds = 0xFFFFFFFFu;
     _SSFHTTPCUTFeed("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", 1u);
@@ -2760,6 +2836,7 @@ static void _SSFHTTPCUTBody(void)
 
         _SSFHTTPCUTOpts(&opts, "example.com", 0);
         opts.idleTimeout = 30u;
+    opts.keepAliveIdle = 0;
         conn = _SSFHTTPCUTOpenRec(&opts, &rec);
         _utMock[0].pollSeqOpt = connectOk;
         _utMock[0].pollSeqLen = 1u;
@@ -2831,6 +2908,7 @@ static void _SSFHTTPCUTTotal(void)
     /* T1 Still connecting: CONNECT_FAILED with TIMEOUT (U55), then TOTAL_TIMEOUT, status 0 */
     _utTotal = 30u;
     _SSFHTTPCUTOpts(&opts, "example.com", 0);
+    opts.keepAliveIdle = 0;
     conn = _SSFHTTPCUTOpenRec(&opts, &rec);
     _SSFHTTPCUTGet(conn, &rec);
     _SSFHTTPCUTDrain();
@@ -2846,6 +2924,8 @@ static void _SSFHTTPCUTTotal(void)
         if (i == 0u)
         {
             _SSFHTTPCUTOpts(&opts, "example.com", 0);
+        opts.keepAliveIdle = 0;
+    opts.keepAliveIdle = 0;
             conn = _SSFHTTPCUTOpenRec(&opts, &rec);
             _utMock[0].pollSeqOpt = connectOk;
             _utMock[0].pollSeqLen = 1u;
@@ -2874,6 +2954,7 @@ static void _SSFHTTPCUTTotal(void)
     /* T2 Measured from Request(), not restarted by each phase */
     _utTotal = 60u;
     _SSFHTTPCUTOpts(&opts, "example.com", 0);
+    opts.keepAliveIdle = 0;
     conn = _SSFHTTPCUTOpenRec(&opts, &rec);
     start = SSFPortGetTick64();
     _SSFHTTPCUTGet(conn, &rec);
@@ -2894,6 +2975,7 @@ static void _SSFHTTPCUTTotal(void)
     /* T3 0: no deadline; a stalled body ends by idleTimeout only */
     _utTotal = 0;
     _SSFHTTPCUTOpts(&opts, "example.com", 0);
+    opts.keepAliveIdle = 0;
     opts.idleTimeout = 60u;
     conn = _SSFHTTPCUTAwaiting(&opts, 0, &rec, 0);
     _SSFHTTPCUTFeed(cl5, 1u);
@@ -2907,6 +2989,8 @@ static void _SSFHTTPCUTTotal(void)
     {
         _utTotal = 30u;
         _SSFHTTPCUTOpts(&opts, "example.com", 0);
+        opts.keepAliveIdle = 0;
+    opts.keepAliveIdle = 0;
         conn = _SSFHTTPCUTAwaiting(&opts, 0, &rec, 0);
         _utTotal = 0;
         if (i < 2u)
@@ -2947,6 +3031,8 @@ static void _SSFHTTPCUTTotal(void)
 
         _utTotal = 30u;
         _SSFHTTPCUTOpts(&opts, "example.com", 0);
+        opts.keepAliveIdle = 0;
+    opts.keepAliveIdle = 0;
         conn = _SSFHTTPCUTOpenRec(&opts, &rec);
         rec.isCloseInDone = true;
         _utMock[0].pollSeqOpt = (i == 0u) ? connectFail : connectOk;
@@ -3003,6 +3089,245 @@ static void _SSFHTTPCUTTotal(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Opens over mock i with keepAliveIdle ticks, requests GET / and pumps until it is sent.        */
+/* --------------------------------------------------------------------------------------------- */
+static SSFHTTPCConn_t *_SSFHTTPCUTKept(uint32_t i, SSFHTTPCUTRec_t *rec, SSFPortTick_t keep)
+{
+    SSFHTTPCConnOpts_t opts;
+
+    _SSFHTTPCUTOpts(&opts, "example.com", i);
+    opts.keepAliveIdle = keep;
+    return _SSFHTTPCUTAwaiting(&opts, i, rec, 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Requests GET / again on conn (mock 0) and pumps until it is sent.                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTAgain(SSFHTTPCConn_t *conn, SSFHTTPCUTRec_t *rec, const char *methodStr)
+{
+    SSFHTTPCReq_t req;
+    uint32_t k;
+
+    _SSFHTTPCUTRecReset(rec);
+    _SSFHTTPCUTReq(&req, methodStr, "/");
+    req.doneFn = _SSFHTTPCUTRecDone;
+    req.headFnOpt = _SSFHTTPCUTRecHead;
+    req.bodyInFnOpt = _SSFHTTPCUTRecBody;
+    req.ctxOpt = rec;
+    SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+    _SSFHTTPCUTDrain();
+    for (k = 0; (k < 5u) && (conn->state != SSF_HTTPC_STATE_RECV_HEAD); k++) _SSFHTTPCUTPump();
+    SSF_ASSERT(conn->state == SSF_HTTPC_STATE_RECV_HEAD);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks persistent connections: reuse, when not, READY monitoring and keepAliveIdle.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTKeepAlive(void)
+{
+    static const struct
+    {
+        const char *method;
+        const char *response;
+        uint16_t status;
+        const char *body;
+    } kept[] =
+    {
+        { "GET", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", 200u, "ok" },
+        { "GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
+          200u, "abc" },
+        { "HEAD", "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n", 200u, "" },
+        { "GET", "HTTP/1.1 204 No Content\r\n\r\n", 204u, "" },
+        { "GET", "HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n", 200u,
+          "" },
+    };
+    static const struct
+    {
+        const char *response;
+        SSFHTTPCReason_t reason;
+    } notKept[] =
+    {
+        { "HTTP/1.1 200 OK\r\nConnection: Keep-Alive, CLOSE\r\nContent-Length: 2\r\n\r\nok",
+          SSF_HTTPC_REASON_NOT_PERSISTENT },
+        { "HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok", SSF_HTTPC_REASON_NOT_PERSISTENT },
+        { "HTTP/1.1 200 OK\r\n\r\nok", SSF_HTTPC_REASON_NOT_PERSISTENT },
+        { "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokzz", SSF_HTTPC_REASON_PROTOCOL },
+    };
+    SSFHTTPCUTRec_t recs[SSF_HTTPC_CONFIG_MAX_CONNS];
+    SSFHTTPCConn_t *conns[SSF_HTTPC_CONFIG_MAX_CONNS];
+    SSFHTTPCUTRec_t rec;
+    SSFHTTPCConn_t *conn;
+    SSFPortTick_t start;
+    size_t outLen;
+    uint32_t i;
+
+    SSFHTTPCInit();
+
+    /* T1 Every reusable response keeps the connection: one open(), one CONNECTED */
+    conn = _SSFHTTPCUTKept(0, &rec, SSF_TICKS_PER_SEC);
+    for (i = 0; i < (sizeof(kept) / sizeof(kept[0])); i++)
+    {
+        if (i > 0u)
+        {
+            outLen = _utMock[0].outLen;
+            _SSFHTTPCUTAgain(conn, &rec, kept[i].method);
+            SSF_ASSERT((_utMock[0].outLen - outLen) == conn->txLen);
+            SSF_ASSERT(memcmp(&_utMock[0].out[outLen], conn->txBuf, conn->txLen) == 0);
+        }
+        _SSFHTTPCUTMockIn(0, kept[i].response, strlen(kept[i].response));
+        _SSFHTTPCUTPumpUntil(&rec, 'D');
+        SSF_ASSERT(strcmp(rec.log, (i == 0u) ? "CHD" : "HD") == 0);
+        SSF_ASSERT((rec.result == SSF_HTTPC_RESULT_OK) && (rec.status == kept[i].status));
+        SSF_ASSERT((rec.bodyLen == strlen(kept[i].body)) &&
+                   (memcmp(rec.body, kept[i].body, rec.bodyLen) == 0));
+        SSF_ASSERT((rec.stateAtDone == SSF_HTTPC_STATE_READY) &&
+                   (SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_READY));
+        SSF_ASSERT((_utMock[0].openCount == 1u) && (_utMock[0].closeCount == 0u));
+    }
+
+    /* T4 Close() of a READY connection: CLOSED (APP_CLOSE), closed once */
+    _SSFHTTPCUTEnd(conn);
+    SSF_ASSERT((strcmp(rec.log, "HDX") == 0) && (rec.reason == SSF_HTTPC_REASON_APP_CLOSE));
+    SSF_ASSERT(_utMock[0].closeCount == 1u);
+
+    /* T2 Not kept: Connection: close (any case, in a list), HTTP/1.0, close-delimited, bytes */
+    /* after the message; the next request opens again */
+    for (i = 0; i < (sizeof(notKept) / sizeof(notKept[0])); i++)
+    {
+        conn = _SSFHTTPCUTKept(0, &rec, SSF_TICKS_PER_SEC);
+        _utMock[0].isInClosed = (i == 2u);
+        _SSFHTTPCUTMockIn(0, notKept[i].response, strlen(notKept[i].response));
+        _SSFHTTPCUTPumpUntil(&rec, 'D');
+        SSF_ASSERT((strcmp(rec.log, "CHXD") == 0) && (rec.result == SSF_HTTPC_RESULT_OK));
+        SSF_ASSERT((rec.reason == notKept[i].reason) && (_utMock[0].closeCount == 1u));
+        SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_IDLE);
+        _utMock[0].isInClosed = false;
+        _SSFHTTPCUTAgain(conn, &rec, "GET");
+        SSF_ASSERT((strcmp(rec.log, "C") == 0) && (_utMock[0].openCount == 2u));
+        _SSFHTTPCUTEnd(conn);
+    }
+
+    /* T2 keepAliveIdle 0: the request says close, and the connection is not kept */
+    conn = _SSFHTTPCUTKept(0, &rec, 0);
+    SSF_ASSERT(strstr((const char *)_utMock[0].out, "\r\nConnection: close\r\n") != NULL);
+    _SSFHTTPCUTFeed(kept[0].response, 2u);
+    SSF_ASSERT((strcmp(rec.log, "CHXD") == 0) && (rec.reason == SSF_HTTPC_REASON_NOT_PERSISTENT));
+    _SSFHTTPCUTEnd(conn);
+
+    /* T3 READY ends: the server closes, sends bytes, fails, or keepAliveIdle passes; a CLOSED */
+    /* event with no doneFn, then the next request opens again */
+    for (i = 0; i < 4u; i++)
+    {
+        static const SSFHTTPCReason_t why[4] =
+        {
+            SSF_HTTPC_REASON_PEER_CLOSED, SSF_HTTPC_REASON_PROTOCOL,
+            SSF_HTTPC_REASON_TRANSPORT_ERROR, SSF_HTTPC_REASON_KEEPALIVE_IDLE
+        };
+
+        conn = _SSFHTTPCUTKept(0, &rec, (i == 3u) ? 20u : SSF_TICKS_PER_SEC);
+        _SSFHTTPCUTFeed(kept[0].response, 2u);
+        SSF_ASSERT((strcmp(rec.log, "CHD") == 0) && (conn->state == SSF_HTTPC_STATE_READY));
+        start = SSFPortGetTick64();
+        if (i == 0u) _utMock[0].isInClosed = true;
+        if (i == 1u) _SSFHTTPCUTMockIn(0, "x", 1u);
+        if (i == 2u) _utMock[0].isInError = true;
+        _SSFHTTPCUTPumpUntil(&rec, 'X');
+        SSF_ASSERT((strcmp(rec.log, "CHDX") == 0) && (rec.reason == why[i]));
+        SSF_ASSERT((conn->state == SSF_HTTPC_STATE_IDLE) && (_utMock[0].closeCount == 1u));
+        SSF_ASSERT((i != 3u) || ((rec.eventTick - start) >= 20u));
+        _utMock[0].isInClosed = false;
+        _utMock[0].isInError = false;
+        _SSFHTTPCUTAgain(conn, &rec, "GET");
+        SSF_ASSERT((strcmp(rec.log, "C") == 0) && (_utMock[0].openCount == 2u));
+        _SSFHTTPCUTEnd(conn);
+    }
+
+    /* T3 READY reads that take nothing (SUCCESS with 0, WANT_WRITE) change nothing */
+    conn = _SSFHTTPCUTKept(0, &rec, SSF_TICKS_PER_SEC);
+    _SSFHTTPCUTFeed(kept[0].response, 2u);
+    for (i = 0; i < 2u; i++)
+    {
+        _utMock[0].recvStall = (i == 0u) ? SSF_NET_IO_SUCCESS : SSF_NET_IO_WANT_WRITE;
+        _utMock[0].isRecvStall = true;
+        _SSFHTTPCUTPump();
+        SSF_ASSERT((strcmp(rec.log, "CHD") == 0) && (conn->state == SSF_HTTPC_STATE_READY));
+    }
+    _SSFHTTPCUTEnd(conn);
+
+    /* T4 doneFn closing the connection as it is kept: closed once, APP_CLOSE */
+    conn = _SSFHTTPCUTKept(0, &rec, SSF_TICKS_PER_SEC);
+    rec.isCloseInDone = true;
+    _SSFHTTPCUTFeed(kept[0].response, 2u);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT((strcmp(rec.log, "CHDX") == 0) && (rec.reason == SSF_HTTPC_REASON_APP_CLOSE));
+    SSF_ASSERT(_utMock[0].closeCount == 1u);
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    /* T4 The server's close posted, then Close() before it is handled: APP_CLOSE only */
+    conn = _SSFHTTPCUTKept(0, &rec, SSF_TICKS_PER_SEC);
+    _SSFHTTPCUTFeed(kept[0].response, 2u);
+    _utMock[0].isInClosed = true;
+    (void)SSFHTTPCTask(NULL);
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT((strcmp(rec.log, "CHDX") == 0) && (rec.reason == SSF_HTTPC_REASON_APP_CLOSE));
+#endif
+
+    /* T3 Without an eventFn a READY connection ends quietly */
+    conn = _SSFHTTPCUTKept(0, &rec, 20u);
+    _SSFHTTPCUTFeed(kept[0].response, 2u);
+    conn->opts.eventFnOpt = NULL;
+    conn->opts.eventCtxOpt = NULL;
+    for (start = SSFPortGetTick64(); (SSFPortGetTick64() - start) < 40u; ) _SSFHTTPCUTPump();
+    SSF_ASSERT((strcmp(rec.log, "CHD") == 0) && (conn->state == SSF_HTTPC_STATE_IDLE));
+    _SSFHTTPCUTEnd(conn);
+
+    /* T5 A request from doneFn reuses the connection; its own deadline and responseTimeout */
+    conn = _SSFHTTPCUTKept(0, &rec, SSF_TICKS_PER_SEC);
+    rec.isReRequest = true;
+    _utTotal = 30u;
+    _SSFHTTPCUTFeed(kept[0].response, 2u);
+    _utTotal = 0;
+    start = SSFPortGetTick64();
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT(strncmp(rec.log, "CHD", 3u) == 0);
+    _SSFHTTPCUTRecReset(&rec);
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((strcmp(rec.log, "XD") == 0) && (rec.result == SSF_HTTPC_RESULT_TOTAL_TIMEOUT));
+    SSF_ASSERT(((rec.doneTick - start) >= 30u) && (_utMock[0].openCount == 1u));
+    _SSFHTTPCUTEnd(conn);
+    conn = _SSFHTTPCUTKept(0, &rec, SSF_TICKS_PER_SEC);
+    _SSFHTTPCUTFeed(kept[0].response, 2u);
+    conn->opts.responseTimeout = 20u;
+    _SSFHTTPCUTAgain(conn, &rec, "GET");
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((strcmp(rec.log, "XD") == 0) && (rec.result == SSF_HTTPC_RESULT_RESPONSE_TIMEOUT));
+    _SSFHTTPCUTEnd(conn);
+
+    /* T7 Every slot READY at once, each closed by its own keepAliveIdle */
+    for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
+    {
+        conns[i] = _SSFHTTPCUTKept(i, &recs[i], 20u + (10u * i));
+        _SSFHTTPCUTMockIn(i, kept[0].response, strlen(kept[0].response));
+    }
+    _SSFHTTPCUTPumpUntil(&recs[SSF_HTTPC_CONFIG_MAX_CONNS - 1u], 'X');
+    for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
+    {
+        SSF_ASSERT((strcmp(recs[i].log, "CHDX") == 0) &&
+                   (recs[i].reason == SSF_HTTPC_REASON_KEEPALIVE_IDLE));
+        SSF_ASSERT((i == 0u) || (recs[i].eventTick >= recs[i - 1u].eventTick));
+        SSFHTTPCClose(conns[i]);
+    }
+    _SSFHTTPCUTDrain();
+
+    /* T4 DeInit with a READY connection: CLOSED (APP_CLOSE) */
+    conn = _SSFHTTPCUTKept(0, &rec, SSF_TICKS_PER_SEC);
+    _SSFHTTPCUTFeed(kept[0].response, 2u);
+    SSFHTTPCDeInit();
+    SSF_ASSERT((strcmp(rec.log, "CHDX") == 0) && (rec.reason == SSF_HTTPC_REASON_APP_CLOSE));
+    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfhttpc unit tests.                                                                 */
 /* --------------------------------------------------------------------------------------------- */
 void SSFHTTPCUnitTest(void)
@@ -3021,6 +3346,7 @@ void SSFHTTPCUnitTest(void)
     _SSFHTTPCUTFraming();
     _SSFHTTPCUTBody();
     _SSFHTTPCUTTotal();
+    _SSFHTTPCUTKeepAlive();
     SSFSMDeInit();
 }
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */

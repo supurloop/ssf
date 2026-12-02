@@ -225,6 +225,7 @@ struct SSFHTTPCConn
     SSFHTTPHdrChunked_t chunked;         /* SSF_HTTPC_FRAMING_CHUNKED: the decoder */
     uint16_t status;                     /* The final response status, 0 before the head */
     bool isPeerClosed;                   /* The transport reported CLOSED while reading the body */
+    bool isReusable;                     /* The final head allows another request [9112 9.3] */
     SSFPortTick_t lastProgress;          /* Bytes moved, the app took some, or a phase began */
     uint8_t pending;                     /* Events posted to the slot's machine, not handled */
     bool isTransportOpen;                /* open() succeeded and close() is still owed */

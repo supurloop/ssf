@@ -49,6 +49,7 @@ Layout
   Section 12 HTTPC-G04 detailed plan (ssfhttphdr chunked encoder).
   Section 13 HTTPC-G05 detailed plan (ssftlsc close_notify accessor).
   Section 14 HTTPC-M01 detailed plan (ssfhttpc skeleton).
+  Section 15 HTTPC-M02 detailed plan (requests accepted, connecting).
 
 Every task lists Change, Test and Done-when. Each task is meant to be one commit that builds,
 passes ./ssf, and leaves every other module unchanged in behavior. Changes are made TDD.
@@ -662,6 +663,7 @@ HTTPC-M01  Skeleton, slots, Open/Close/DeInit, build wiring
   Done   : ./ssf passes; module builds on Linux and in the cross-test set.
 
 HTTPC-M02  Connect: plaintext and TLS (incl. mutual)
+  Detailed plan: section 15 (supersedes the entry below; takes M03's head building).
   Change : Lazy connect on Request; tcp->open(host, port); for TLS: SSFTLSCInit over tcp,
            SetClientCert, SetALPN({"http/1.1"}), SetTrace; poll cadence; connectTimeout; failure
            mapping to CONNECT_FAILED / TLS_FAILED / CONNECT_TIMEOUT; CONNECTED and
@@ -2024,3 +2026,148 @@ module files plus integration wiring; no existing module's code changes.
   U32 ssfsm ids and events arrive task by task: M01 adds the id block and
       SSF_SM_EVENT_HTTPC_CLOSE only.
   U33 TLS session configuration waits for M02; M01 only reserves the session's memory.
+
+
+=====================================================================================================
+15. HTTPC-M02 DETAILED PLAN: requests accepted, connecting over TCP or TLS (incl. mutual)
+=====================================================================================================
+Supersedes the M02 entry of section 4.7 and moves part of M03 here (U34). Two commits, each TDD:
+M02a request acceptance and head building (no I/O), M02b connecting. Changes ssfhttpc, its
+ssfsm events, and (if U37 (b)) ssftlsc's unit-test fixtures.
+
+15.1 WHY THE SPLIT CHANGES
+  A connection opens only when a request needs it (D04), so connecting cannot be built or tested
+  without SSFHTTPCRequest(). And D06 builds the whole request head inside SSFHTTPCRequest(), so
+  accepting a request already is the head building that section 4.7 put in M03. M02 therefore
+  takes SSFHTTPCRequest() in full (validation, reserved names, head and body copy), and M03
+  keeps only the sending (writing head and body with partial writes, reading while sending).
+  To end an accepted request in M02's tests, Close() and DeInit() cancel it (doneFn CANCELLED,
+  CLOSED event with APP_CLOSE); M10 adds SSFHTTPCCancel() and the graceful shutdown.
+
+15.2 FINDINGS (commit 2087deb)
+  - ssftlsc open() opens the inner transport; pollOpen() drives the inner connect and then the
+    handshake. Its handshake state is SSF_TLSC_HS_SEND_CH from open() until the ClientHello has
+    gone out (the inner connect happens in that state), then later states, and
+    SSF_TLSC_HS_ERROR after any failure (ssftlsc.c:1620-1715, _SSFTLSCFail). So the last state
+    seen through SSFTLSCGetHandshakeState() before a failure tells a TCP / DNS failure
+    (SEND_CH) from a TLS failure (any later state), with public API only (U35).
+  - SSFTLSCSetClientCert() returns false when the chain is malformed or the leaf does not match
+    the key; SSFTLSCSetALPN(), SSFTLSCSetTrace() need an initialized, idle session;
+    SSFTLSCDeInit() closes and wipes the session.
+  - ssftlsc's unit tests drive full handshakes only as RFC 8448 replays over a fake transport,
+    using ssftlsc's unit-test hooks (_SSFTLSCInjectClientHelloForTest, injected ephemeral key)
+    and SSFTLSCSetUnauthenticated(); the RFC 8448 records live in ssftlsc_ut.c. There is no
+    in-process TLS server in SSF.
+  - ssfmqttc polls a connecting transport every SSF_MQTTC_CONFIG_OPEN_POLL_TICKS by lowering
+    *nextTimeoutOpt in its task; ssfhttpc does the same.
+
+15.3 M02a: REQUEST ACCEPTANCE AND HEAD BUILDING
+  API added:
+    bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req);
+  Rules (section 4.3 and D05, D06, D07, D11, D12):
+  - DBC: conn open; req non-NULL; method and target non-NULL; doneFn non-NULL; fieldsOpt only
+    with fieldCount > 0 (and the reverse); bodyOpt / bodyLen consistent; bodyOutFnOpt exclusive
+    with bodyOpt; a ctx only with callbacks.
+  - false (run-time): the connection is busy (D05); method not a token, target refused, a field
+    name not a token or value refused (all by ssfhttphdr); a reserved field name (Host,
+    Content-Length, Transfer-Encoding, Connection, TE, Upgrade, Keep-Alive, Proxy-Connection,
+    Expect; case-insensitive); head plus bodyOpt larger than the tx buffer.
+  - The head built into txBuf: SSFHTTPHdrReqBegin (port omitted when it is the scheme's default,
+    RFC 9110 7.2), User-Agent when userAgentOpt, the app fields, Accept-Encoding: identity
+    unless the app sent Accept-Encoding (section 1.2), framing: Content-Length for bodyOpt
+    (also 0 for an empty bodyOpt with a method that carries content: POST, PUT, PATCH),
+    Content-Length: bodyOutLen for a streamed body of known length, Transfer-Encoding: chunked
+    for SSF_HTTPC_LEN_UNKNOWN (D11); Connection: close when keepAliveIdle is 0; the empty line;
+    then bodyOpt copied behind it. Lengths are written with ssfdec. isRetryAllowed is
+    cleared for methods that are not idempotent (RFC 9110 9.2.2).
+  - Accepted: the request is copied into the slot, the connection is busy at once (data, as
+    U28), and SSF_SM_EVENT_HTTPC_REQUEST is posted; in M02a the IDLE state records it and
+    nothing is sent.
+  - Close() and DeInit() of a busy connection call doneFn(CANCELLED, 0) once, then report
+    CLOSED (APP_CLOSE) if a transport was open, then release.
+  Tests: exact head bytes for GET, HEAD, POST with body, PUT with empty body, DELETE, a streamed
+  known length, a streamed unknown length; default vs explicit port in Host; UA on / off; app
+  Accept-Encoding kept and identity not added; every reserved name refused in any case; field
+  name / value / method / target refused; busy refused; head + body one byte over the tx buffer
+  refused with the connection still idle and not busy; the app's buffers overwritten after
+  Request() returns leave txBuf unchanged; isRetryAllowed per method; doneFn CANCELLED exactly
+  once on Close and on DeInit; DBC for each rule.
+
+15.4 M02b: CONNECTING
+  States and events (U39): IDLE --REQUEST--> CONNECTING; on entry: top->open(host, port) where
+  top is the TLS session's transport for https, else the app's TCP transport; open() false ->
+  failure CONNECT_FAILED at once. The pump (SSFHTTPCTask) calls top->pollOpen() for every
+  CONNECTING slot, recording SSFTLSCGetHandshakeState() first for https: SUCCESS posts
+  TRANSPORT_OPEN; CLOSED / ERROR posts LINK_FAIL with CONNECT_FAILED, or TLS_FAILED when the
+  last handshake state was past SEND_CH (U35); WANT_* lowers *nextTimeoutOpt to now +
+  SSF_HTTPC_CONFIG_OPEN_POLL_TICKS (U38). TO_CONNECT (connectTimeout, ssfsm timer owned by
+  CONNECTING) -> CONNECT_TIMEOUT. TRANSPORT_OPEN -> SENDING, CONNECTED event (D13); M03 sends
+  from there. A failure: close the transport, CONNECT_FAILED event with the reason, then
+  doneFn(result, 0), back to IDLE (event before doneFn, D13).
+  TLS session (U36): Open() runs SSFTLSCInit(tls, tcp, trust), SSFTLSCSetClientCert() when a
+  chain is given (false makes Open() return false and free the block), SSFTLSCSetALPN() with
+  "http/1.1" (RFC 7301), SSFTLSCSetTrace() when traceFnOpt; release runs SSFTLSCDeInit().
+  New option: SSF_HTTPC_CONFIG_OPEN_POLL_TICKS (SSF_TICKS_PER_SEC / 100).
+  New events in ssfsm_opt.h: SSF_SM_EVENT_HTTPC_REQUEST, _TRANSPORT_OPEN, _LINK_FAIL (data: the
+  result), _TO_CONNECT.
+  Mock TCP (ssfhttpc_ut.c): scripted open() result, a pollOpen() result sequence, host / port
+  seen, close count, a send capture and a receive queue (for TLS replay).
+  Tests:
+  T1  Plaintext: open() false -> CONNECT_FAILED (event, then done); pollOpen WANT x3 then
+      SUCCESS -> CONNECTED, SENDING, nextTimeout lowered while connecting; ERROR and CLOSED ->
+      CONNECT_FAILED; connectTimeout -> CONNECT_TIMEOUT with the transport closed; host and
+      port passed to open() (default 80, explicit); a request after a failure connects again.
+  T2  TLS configuration: after Open the session is initialized, ALPN is "http/1.1", the client
+      chain and key are set when given, trace set when given; a mismatched chain / key makes
+      Open() false with nothing leaked; release de-initializes the session (keys wiped).
+  T3  TLS failures through the mock: the TCP connect fails (CONNECT_FAILED, last state SEND_CH);
+      the server answers the ClientHello with garbage or closes (TLS_FAILED); connectTimeout
+      during the handshake (CONNECT_TIMEOUT).
+  T4  TLS success (U37): see 15.6.
+  T5  Events: CONNECTED once; CONNECT_FAILED with each reason; no events without eventFnOpt;
+      CLOSED (APP_CLOSE) when a connected or connecting conn is closed; ordering event then
+      doneFn.
+  T6  Both thread-support builds; several slots connecting at once, each completing on its own.
+  Mutation check: (a) TLS failure reported as CONNECT_FAILED (U35 ignored), (b) no
+  connectTimeout timer, (c) ALPN not set, (d) doneFn before the event, (e) session not
+  de-initialized on release (keys not wiped), (f) nextTimeout not lowered while connecting.
+
+15.5 CHECKS AND DOCS (both commits)
+  gcov on ssfhttpc.c (untaken only on DBC lines and the justified overflow guard); ASan / UBSan
+  with leak checking, thread support 1 and 0; ./build-linux.sh, ARM M4 / M0+; doccheck; size
+  and stack; ssfhttpc.md grows SSFHTTPCRequest() (M02a) and connecting, TLS options, events
+  and timeouts (M02b), each with a verified example. Full ./ssf when you ask.
+
+15.6 TESTING THE TLS SUCCESS PATH (U37)
+  Options:
+  (a) Unit tests cover TLS configuration and failure paths only; the success path is left to
+      HTTPC-V01 (live OpenSSL s_server over loopback).
+  (b) Also replay RFC 8448 section 3 through ssfhttpc in its unit tests: the mock TCP delivers
+      the RFC's server records, the test injects the RFC's ClientHello and ephemeral key with
+      ssftlsc's hooks and opts the session into unauthenticated mode (the RFC's certificate
+      is not from a trust store), and ssfhttpc must reach CONNECTED with the client Finished
+      record on the wire byte-identical to the RFC. The RFC 8448 section 3 arrays move from
+      ssftlsc_ut.c into a shared test header (_net/ssftlsc_ut_rfc8448.h) used by both test
+      files; ssftlsc's own tests then include it, unchanged in behavior.
+  (c) Both (b) now and the live check in V01.
+  Recommended: (c), since (b) is deterministic and runs in ./ssf, and V01 still exercises real
+  servers.
+
+15.7 TDD SEQUENCE
+  M02a: S1 prototype, events, stub false, DBC and one head vector red; S2 rules and tests; S3
+  gcov, mutation, both thread builds, ASan; S4 docs, builds; commit.
+  M02b: S1 events, option, mock TCP, stub connect, T1 red; S2 plaintext connect; S3 TLS
+  configuration and failures; S4 TLS success (U37); S5 gcov, mutation, builds, docs; commit.
+
+15.8 DECISIONS MADE IN THIS PLAN (to be confirmed one at a time)
+  U34 SSFHTTPCRequest() acceptance and head building move from M03 into M02 (M02a), with
+      cancel-on-Close / DeInit; M03 keeps the sending. Alternative: a unit-test-only connect
+      trigger in M02, SSFHTTPCRequest() unchanged in M03.
+  U35 CONNECT_FAILED vs TLS_FAILED from the last SSFTLSCGetHandshakeState() seen before the
+      failure (SEND_CH = connect); no ssftlsc change.
+  U36 The TLS session is configured in Open() (init, client cert, ALPN "http/1.1", trace) and
+      de-initialized at release; a client chain that does not match its key makes Open() false.
+  U37 TLS success path tested by an RFC 8448 replay with shared fixtures (b) plus V01 (c).
+  U38 Poll cadence while connecting: SSF_HTTPC_CONFIG_OPEN_POLL_TICKS, as ssfmqttc.
+  U39 Events REQUEST, TRANSPORT_OPEN, LINK_FAIL, TO_CONNECT added in M02; the connect deadline
+      is an ssfsm timer owned by CONNECTING.

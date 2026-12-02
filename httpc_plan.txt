@@ -3003,3 +3003,101 @@ only.
           complete (a 413 is still OK with 413); the connection closes after it.
       (b) A failure result (ABORTED with the status) after the response, since the request was
           not completed.
+
+
+=====================================================================================================
+24. HTTPC-M10 DETAILED PLAN: Cancel, graceful closing
+=====================================================================================================
+Supersedes the M10 entry of section 4.7. One commit, TDD. Changes ssfhttpc, its ssfsm events and
+its options only.
+
+24.1 SCOPE
+  In : SSFHTTPCCancel(); a CLOSING state that ends a connection with a bounded shutdown() for
+       Close() and keepAliveIdle (U57, U63); DeInit and closing (U65); Cancel and Request from
+       inside callbacks.
+  Done already: OK vs TRUNCATED for a close-delimited body over TLS (U52, M06); "Close while
+       CONNECTING" (M02b).
+
+24.2 FINDINGS (commit cddefd1)
+  - ssfnet shutdown() (ssfnet.h): "Delivers every accepted byte and ends this side of the stream;
+    SUCCESS when done", WANT_* while in progress. ssfnetsock's returns SUCCESS at once when
+    connected (ssfnetsock.c:1001); ssftlsc's sends any pending data and close_notify, then the
+    inner shutdown, WANT_WRITE while blocked (ssftlsc.c:4048-4086). A shutdown that never
+    completes (a peer that stops reading) must be cut off: SSF_HTTPC_CONFIG_SHUTDOWN_TICKS (4.1:
+    SSF_TICKS_PER_SEC * 2).
+  - Close() ends the request at once (doneFn CANCELLED) and posts CLOSE (M01, M02b); the slot is
+    released when CLOSE is handled. With a graceful close the slot stays unavailable to Open()
+    until the shutdown finishes or is cut off; DeInit's "every posted event handled" rule is
+    unchanged, and a shutdown still running at DeInit is abandoned (U65).
+  - D13: Cancel's CLOSED reason is SSF_HTTPC_REASON_CANCELLED; Close's is APP_CLOSE; keepAliveIdle's
+    KEEPALIVE_IDLE.
+  - Callbacks run inside handlers. A Cancel() from headFn or bodyInFn ends the request while the
+    handler that called the callback is still running: like a Close() from a callback (M06), the
+    handler must stop at once. A request accepted after Cancel() (from doneFn, say) must not be
+    confused with events still queued for the cancelled one: events posted before the CANCEL are
+    ignored until it is handled (isCancelling), as events after a Close() are (isClosing).
+  - Cancel() of an open, idle connection (READY, IDLE) has no request to end (U64).
+
+24.3 DESIGN
+  New: bool SSFHTTPCCancel(SSFHTTPCConn_t *conn) (DBC: an open connection); events
+  SSF_SM_EVENT_HTTPC_CANCEL, _SHUT_DONE, _TO_SHUTDOWN; option SSF_HTTPC_CONFIG_SHUTDOWN_TICKS
+  (SSF_TICKS_PER_SEC * 2u, at least 1); per slot isCancelling, closeReason.
+  Cancel(): with a request in progress: doneFn(CANCELLED, status so far) at once, isCancelling,
+  post CANCEL, return true; else per U64. The CANCEL handler (any state): close the transport at
+  once (the stream is mid-request), CLOSED (CANCELLED) if one was open, -> IDLE, isCancelling
+  false. Until then the request states, and the pump, ignore the slot as for isClosing; Request()
+  is accepted meanwhile and its REQUEST follows the CANCEL.
+  CLOSING (no parent): entered from CLOSE (any state with an open transport, per U63) or
+  TO_KEEPALIVE. Entry starts TO_SHUTDOWN; the pump calls shutdown(): SUCCESS or a failure posts
+  SHUT_DONE, WANT_* lowers *nextTimeoutOpt to the poll ticks. SHUT_DONE or TO_SHUTDOWN: close(),
+  CLOSED (closeReason), then: for Close() release the slot; for keepAliveIdle -> IDLE. A
+  REQUEST in a keepAliveIdle CLOSING: close at once (CLOSED KEEPALIVE_IDLE), then connect for it.
+  A CLOSE in a keepAliveIdle CLOSING: the reason becomes APP_CLOSE and the slot is released when
+  done.
+  After every app callback a handler checks isClosing and isCancelling and stops if set.
+
+24.4 TESTS
+  T1 Cancel in each state (IDLE with REQUEST queued, CONNECTING, SENDING in-memory and
+     streamed, RECV_HEAD, RECV_BODY with bytes held, READY / IDLE with no request): doneFn
+     CANCELLED once with the status so far, CLOSED (CANCELLED) when a transport was open, IDLE,
+     the slot still open; a new request connects again.
+  T2 Cancel from inside headFn, bodyInFn, eventFn (CONNECTED) and doneFn (no-op, U64); Request
+     from doneFn after a Cancel; Request right after Cancel before the CANCEL is handled
+     (thread support 1), with a HEAD queued for the cancelled request ignored.
+  T3 Graceful Close: shutdown called until SUCCESS (WANT_WRITE several times), then close,
+     CLOSED (APP_CLOSE), the slot released only then (Open() fails meanwhile with every slot
+     in use); a shutdown that never completes is cut off at SHUTDOWN_TICKS; a failing shutdown
+     ends at once; over TLS close_notify goes out (decrypted with the RFC 8448 keys).
+  T4 keepAliveIdle: graceful, CLOSED (KEEPALIVE_IDLE), IDLE; a Request during it connects again;
+     Close during it releases the slot with APP_CLOSE.
+  T5 DeInit with a connection shutting down (U65), and with a cancel pending (thread support 1).
+  Mutation check: Cancel not closing the transport, isCancelling not guarding stale events,
+  the shutdown not bounded, Close releasing before the shutdown ends, the CLOSING reason
+  wrong, handlers continuing after a Cancel from a callback.
+
+24.5 CHECKS AND DOCS
+  As 15.5. ssfhttpc.md: Cancel, graceful closing, SHUTDOWN_TICKS, DeInit; an example
+  cancelling a long download, verified on real sockets (the server sees the connection end).
+
+24.6 TDD SEQUENCE
+  S1 API, events, option, T1 red; S2 Cancel; S3 callbacks; S4 CLOSING and shutdown; S5
+  keepAliveIdle; S6 DeInit; S7 gcov, mutation, both thread builds, ASan / UBSan, docs, Linux
+  and ARM builds, size; commit.
+
+24.7 DECISIONS FOR THIS PLAN (pending)
+  U63 Which closes are graceful (shutdown() before close(), bounded by SHUTDOWN_TICKS).
+      (a) Recommended: the ones the app or the client chooses with the stream in order:
+          Close() of a connection that is READY (or sending / receiving: its request is ended
+          first; over TLS close_notify still tells the server the client is done), and
+          keepAliveIdle. Failures, timeouts and Cancel close at once: the stream is broken or
+          abandoned and a shutdown would only add delay.
+      (b) Only connections with no request (READY, keepAliveIdle); a Close() mid-request closes
+          at once like Cancel.
+  U64 Cancel() with no request in progress (READY, IDLE).
+      (a) Recommended: returns false and changes nothing (the app may not know a request just
+          completed: doneFn may be queued, thread support 1).
+      (b) A contract violation (DBC assert).
+  U65 DeInit() while a connection is shutting down.
+      (a) Recommended: the shutdown is abandoned and the transport closed at once (DeInit frees
+          everything and cannot wait); documented.
+      (b) DeInit requires no connection to be shutting down (the app pumps until they end).

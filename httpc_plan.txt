@@ -3162,7 +3162,7 @@ Supersedes the M11 entry of section 4.7. One commit, TDD. Changes ssfhttpc only.
   S1 prototypes, T1 red; S2 BasicAuth; S3 BodyToBuf; S4 gcov, mutation, both thread builds,
   ASan / UBSan, docs, Linux and ARM builds, size; commit.
 
-25.7 DECISIONS FOR THIS PLAN (pending)
+25.7 DECISIONS FOR THIS PLAN (U65..U67 approved 2026-12-02, each as recommended (a))
   U65 What SSFHTTPCBasicAuth() writes.
       (a) Recommended: the whole field value, "Basic <base64>" (4.1), ready for an
           Authorization (or Proxy-Authorization) field.

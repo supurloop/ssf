@@ -38,8 +38,8 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              committed cb71788 (spot-checked; full ./ssf not run). M09
              committed 5a0d4a4 (spot-checked; full ./ssf not run). M10
              committed 7796fc9 (spot-checked; full ./ssf not run). M11
-             committed 27496b1 (spot-checked; full ./ssf not run). M12 implemented 2026-12-02
-             (uncommitted; spot-checked; U68..U70 approved).
+             committed 27496b1 (spot-checked; full ./ssf not run). M12 committed a99d2a8
+             (spot-checked; full ./ssf not run). M13 next.
              G08 added 2026-12-02 from the audit of 3b57e1c (ssftlsc accessor, amends U35):
              awaiting approval.
              Size correction (2026-12-01): the text deltas in the G01..G04 commit messages

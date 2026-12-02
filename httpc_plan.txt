@@ -2726,7 +2726,7 @@ events only.
   S1 event, tests red; S2 parent state, children re-parented, the guard; S3 expiry paths; S4
   gcov, mutation, both thread builds, ASan / UBSan, docs, Linux and ARM builds, size; commit.
 
-20.7 DECISIONS FOR THIS PLAN (pending)
+20.7 DECISIONS FOR THIS PLAN (U54..U56 approved 2026-12-02, each as recommended (a))
   U54 How the deadline is held.
       (a) Recommended: the planned ssfsm parent state owning TO_TOTAL (4.5); ssfsm keeps it
           across phases and stops it on leaving, so no per-phase code is needed.

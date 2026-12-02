@@ -3263,3 +3263,84 @@ row, ssfhttpc.c / _ut.c for U68 only, and this plan's 4.1 sketch.
           the optional Expect, live validation) does not change its interface; Known Trade-offs
           says what is validated so far.
       (b) Kept until V01..V04 pass.
+
+
+=====================================================================================================
+27. HTTPC-M13 DETAILED PLAN: fuzz targets
+=====================================================================================================
+Supersedes the M13 entry of section 4.7. One commit. Adds tools/fuzz/fuzz_httpc.c and
+tools/fuzz/seed_httpc/, wires them into tools/fuzz/run.sh and tools/fuzz/README.md. No change to
+ssfhttpc unless the fuzzer finds a bug (each fix then gets a unit test first, as usual).
+
+27.1 SCOPE
+  In : the whole client receive path driven by hostile server bytes: response head, interim
+       heads, framing choice, Content-Length / chunked / close-delimited bodies, back-pressure,
+       keep-alive with a second request on the kept connection (READY, stray bytes, retry on a
+       stale connection), early responses during a send, peer close and transport errors at any
+       point.
+  Out: TLS (the server stream is plaintext; ssftlsc has its own tests and V01 runs it live);
+       timeouts (ssfsm timers run on real ticks: the unit tests cover every timeout).
+
+27.2 FINDINGS (commit d8e95d5)
+  - tools/fuzz/run.sh builds each harness in a gcc:latest container with clang, compiling every
+    SSF .c but the _ut.c files, under -fsanitize=fuzzer,address,undefined, with a 60 s default
+    budget and committed seeds in tools/fuzz/seed_<name>/. clang 23 with libFuzzer also works
+    natively on this host, which makes the local runs quick.
+  - fuzz_httphdr already fuzzes SSFHTTPHdrChunkedDecode one-shot and at seeded splits against a
+    whole-buffer reference decoder from RFC 9112 7.1, plus the encoder round trip: the planned
+    fuzz_httpchunk.c (G03 alone) would duplicate it (U72).
+  - ssfhttpc runs on ssfsm with a real tick clock. Termination cannot rely on a timeout: the
+    mock transport ends every input with CLOSED, and the harness bounds its pump loop, then
+    cancels.
+  - The client asserts (DBC) only on app contract breaks, so any SSF_ASSERT reached from server
+    bytes is a finding: the harness's port assert aborts.
+
+27.3 DESIGN
+  One input = a control header (U71) followed by the server's byte stream. Per input:
+  SSFSMInit, SSFHTTPCInit, Open (host "fuzz.example", a mock transport, tx 256, rx from the
+  header: 256..2048, long timeouts), Request (GET or HEAD, maxBodyLen 0 or a header value,
+  keepAliveIdle on or off, isRetryAllowed on), then pump SSFHTTPCTask + SSFSMTask until doneFn,
+  at most a bounded number of rounds; then, if the connection is READY and the header asks, a
+  second GET on it, fed the rest of the stream; then Close, SSFSMTask, DeInit.
+  Mock transport: open succeeds (pollOpen at once); send takes everything, or (per header bit)
+  is held so the response arrives early; recv hands out the stream in pieces sized by the
+  header's split pattern (1..rx room); past the end it returns CLOSED, or ERROR per a header
+  bit; shutdown done at once. bodyInFn takes a header-patterned amount (0..all, never 0 twice in
+  a row, so the body always progresses) and checks every re-offer starts with the bytes left.
+  Checks per input:
+  - doneFn exactly once per request; result in range; status 0 or 200..599 (never 1xx); OK only
+    when the response's framing ended (the harness counts body bytes against Content-Length when
+    the head had a single valid one, and against maxBodyLen);
+  - a failure that closed an open connection had eventFn CLOSED (or CONNECT_FAILED) first;
+  - body bytes delivered are, for a Content-Length or close-delimited body, exactly the stream's
+    bytes after the head (at most Content-Length); for chunked, no more than the bytes after it;
+  - the state after doneFn is IDLE or READY, and IsBusy false;
+  - after DeInit, allocations equal frees (the UT hooks), no leak, no ASan / UBSan report.
+
+27.4 TESTS
+  Seeds in tools/fuzz/seed_httpc/ from the unit tests' response vectors (OK with each framing,
+  interim heads, early 413, chunked with trailers, bad framing, a stale kept connection, bytes
+  after a response) and the seed_httphdr heads, each behind a control header. The harness first
+  runs every seed with a trace build (-DFUZZ_HTTPC_TRACE) to confirm each reaches the path it
+  is meant for. Then a native libFuzzer run for the budget (U73), and one run through
+  ./tools/fuzz/run.sh httpc to prove the container path.
+
+27.5 TDD SEQUENCE
+  S1 harness and mock transport, seeds, trace check; S2 short runs, triage any finding (a unit
+  test first, then the fix); S3 the full budget; run.sh and README; commit.
+
+27.6 DECISIONS FOR THIS PLAN (pending)
+  U71 How much of the input steers the run.
+      (a) Recommended: a small control header (a few bytes) chooses the recv split pattern, the
+          bodyInFn take pattern, GET or HEAD, rxBufSize, maxBodyLen, keep-alive, a second
+          request, an early response and CLOSED vs ERROR at the end; the rest is the stream.
+      (b) The whole input is the stream; everything else fixed (simpler, much less coverage of
+          back-pressure, splits and keep-alive).
+  U72 fuzz_httpchunk.c (the chunked decoder alone).
+      (a) Recommended: dropped: fuzz_httphdr already fuzzes it against a reference decoder at
+          seeded splits; fuzz_httpc covers it again inside the client.
+      (b) Written anyway as a narrower, faster target.
+  U73 The time budget for M13's done run.
+      (a) Recommended: 10 minutes of native libFuzzer under ASan / UBSan with the seeds, plus a
+          60 s run through run.sh (its default); the corpus is not committed.
+      (b) 1 hour native.

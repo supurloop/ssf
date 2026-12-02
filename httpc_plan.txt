@@ -2246,7 +2246,8 @@ TDD. Changes ssfhttpc and its ssfsm events only.
      IDLE. The next request connects again and sends from its first byte.
   T4 Close part-way through: doneFn CANCELLED, CLOSED (APP_CLOSE), no send() after Close().
      Thread support 1: SENT or LINK_FAIL posted, then Close(): only CANCELLED and APP_CLOSE.
-  T5 A streamed request: per U41.
+  T5 A streamed request (U41): its head goes out, then it stays in SENDING with no more send()
+     calls and no SENT; Close() ends it CANCELLED with CLOSED (APP_CLOSE).
   T6 Every slot sending at once with different take sizes: each completes; each slot sees at
      most one send() per SSFHTTPCTask() call.
   T7 TLS: after the RFC 8448 replay reaches CONNECTED, the request goes out as application
@@ -2268,7 +2269,7 @@ TDD. Changes ssfhttpc and its ssfsm events only.
   SENT; S3 partial sends, pacing, Task return; S4 failures and Close; S5 TLS (T7); S6 gcov,
   mutation, both thread builds, ASan / UBSan, docs, Linux and ARM builds, size; commit.
 
-16.7 DECISIONS FOR THIS PLAN (pending)
+16.7 DECISIONS FOR THIS PLAN (U41, U42 approved 2026-12-02, each as recommended (a))
   U41 A streamed request (bodyOutFn) before M09 adds streamed bodies.
       (a) Recommended: its head is sent and the request then waits in SENDING until M09
           fills in the body (an in-development gap, documented; Close() still ends it).

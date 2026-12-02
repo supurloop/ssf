@@ -2911,3 +2911,94 @@ Supersedes the M08 entry of section 4.7. One commit, TDD. Changes ssfhttpc only.
           TRANSPORT_ERROR) for the stale connection, then CONNECTED (or CONNECT_FAILED) for
           the new one; doneFn once, for the request's final outcome.
       (b) Hidden: no events for the stale connection or the reconnect; only doneFn.
+
+
+=====================================================================================================
+23. HTTPC-M09 DETAILED PLAN: streamed request bodies and early responses
+=====================================================================================================
+Supersedes the M09 entry of section 4.7. One commit, TDD. Changes ssfhttpc and its ssfsm events
+only.
+
+23.1 SCOPE
+  In : bodyOutFn bodies of known length (Content-Length, the total checked) and unknown length
+       (chunked with the G04 encoder, D11), pulled piece by piece after the head; reading the
+       transport during SENDING (U45); an early final response stopping the body; ends the
+       U41 gap.
+  Out: Expect: 100-continue (M14); an interim 100 during an upload is skipped like any 1xx.
+
+23.2 FINDINGS (commit dfcf36c)
+  - SSFHTTPCBodyOutFn_t (ssfhttpc.h:137): (ctx, conn, buf, bufSize, *lenOut, *isEndOut); *lenOut
+    0 with !*isEndOut means not ready (asked again later, D07); false aborts.
+  - G04: SSFHTTPHdrChunkBegin() appends "HEX CRLF" (at most SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN, 18,
+    bytes), SSFHTTPHdrChunkEnd() "CRLF", SSFHTTPHdrChunkLast() "0 CRLF CRLF" (5).
+  - D06/D07 stage each piece in the tx buffer after the head (U60). A chunked piece needs room
+    for its size line, at least one data byte and the CRLF, and the last piece room for the last
+    chunk: 18 + 1 + 2 + 5 = 26 bytes. Request() checks the head plus that room (or 1 byte for a
+    known length) fits, else returns false, as for an in-memory body that does not fit.
+  - D07: "the client checks the total matches and aborts if not"; 4.3: "A Content-Length body
+    that ends short or long is an app error: abort, close". The result is ABORTED (reason
+    CANCELLED), as when bodyOutFn returns false.
+  - Callbacks run in state handlers (M06, 19.2), so the pump does not call bodyOutFn: it posts an
+    event and the SENDING handler pulls the piece.
+  - Streamed bodies are never retried (M08), so the pieces may overwrite each other.
+  - The response head scan of M04 (_SSFHTTPCScanHead) works on the rx buffer whatever the
+    state; reading in SENDING reuses it. A request whose body was not all sent leaves the
+    connection out of step: the connection cannot be reused after its response (D13: "early
+    response").
+
+23.3 DESIGN
+  Per slot: pieceOff / pieceLen (the piece staged in txBuf, framing included), bodyOutTotal,
+  isBodyOutEnd, isEarly. New event SSF_SM_EVENT_HTTPC_BODY_OUT.
+  Pump in SENDING: first one recv() into the rx buffer (bytes -> lastProgress, scan the head as
+  in RECV_HEAD: a final head posts HEAD; CLOSED / ERROR post LINK_FAIL); then one send(): the
+  head, then the staged piece; when the head and any piece are all sent and the body is not
+  ended, post BODY_OUT (each call until a piece comes; lowers *nextTimeoutOpt to the poll
+  ticks); when the body is ended and sent, post SENT.
+  SENDING handler, BODY_OUT: call bodyOutFn into the room after the head (for chunked, after the
+  space reserved for the size line, leaving room for the CRLF and the last chunk); false ->
+  ABORTED; known length: a piece past bodyOutLen, or the end before it -> ABORTED; the body ends
+  when bodyOutTotal reaches bodyOutLen; chunked: the size line written to end just before the
+  data, then CRLF, and on isEnd the last chunk (an empty piece with isEnd sends only it); "not
+  ready" stages nothing.
+  SENDING handler, HEAD (an early final response): the request's body stops; isEarly; then as
+  in RECV_HEAD (headFn, framing, body, completion), with the connection not kept at the end.
+  U61 decides the result.
+
+23.4 TESTS
+  T1 Known length: exact wire bytes (head, then the pieces) for pieces of 1, 7 and up to the room;
+     not-ready stalls between pieces (lowering *nextTimeoutOpt); bodyOutLen reached ends it.
+  T2 Unknown length: the chunked wire bytes, decoded back with G03 (and checked byte for byte
+     for a small case); an empty last piece; the very first request on a new connection (D11).
+  T3 Aborts: bodyOutFn false; a known-length body short (isEnd early) and long (a piece past
+     bodyOutLen): ABORTED (CANCELLED), the connection closed.
+  T4 Request() refuses a streamed request whose head leaves less than the room it needs.
+  T5 Early response: a 413 head (with a Content-Length body) arriving mid-upload: no more
+     pieces, the response delivered, the connection closed (NOT_PERSISTENT), result per U61; a
+     100 Continue during the upload is skipped; recv CLOSED / ERROR during the upload fail as in
+     SENDING (and a stale kept connection is still retried, M08, for an in-memory body).
+  T6 idleTimeout while bodyOutFn is not ready; totalTimeoutOpt over a slow upload.
+  T7 Thread support 1: BODY_OUT queued then Close().
+  Mutation check: the total not checked either way, the size line misplaced, CRLF or last chunk
+  missing, not-ready treated as end, reads not done while sending, an early head ignored, the
+  connection kept after an early response, bodyOutFn called from the pump.
+
+23.5 CHECKS AND DOCS
+  As 15.5. ssfhttpc.md: streamed bodies, early responses, the new limits; an upload example,
+  verified on real sockets against a server that reads a chunked body (and one that answers
+  413 early).
+
+23.6 TDD SEQUENCE
+  S1 fields, event, T1 red; S2 known length; S3 chunked; S4 aborts and the Request() check; S5
+  reading in SENDING and early responses; S6 timeouts, Close; S7 gcov, mutation, both thread
+  builds, ASan / UBSan, docs, Linux and ARM builds, size; commit.
+
+23.7 DECISIONS FOR THIS PLAN (pending)
+  U60 Where body pieces are staged.
+      (a) Recommended: the tx buffer after the head (D06 / D07 as approved); the head stays.
+      (b) The whole tx buffer once the head is sent (streamed bodies are never retried, so the
+          head is not needed again): more room per piece, a rule different from in-memory bodies.
+  U61 The result when a final response arrives before the request body was all sent.
+      (a) Recommended: the response is handled as any other: doneFn(OK, its status) once it is
+          complete (a 413 is still OK with 413); the connection closes after it.
+      (b) A failure result (ABORTED with the status) after the response, since the request was
+          not completed.

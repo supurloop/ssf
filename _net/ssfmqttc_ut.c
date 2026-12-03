@@ -127,6 +127,10 @@ typedef struct
     size_t rxPos;
     size_t rxPadPos;                  /* rx offset at which rxPadLeft filler bytes are served */
     size_t rxPadLeft;                 /* Filler bytes still to serve; models huge packets */
+    bool captureSend;                 /* Record the buffer of the next send(), once */
+    const uint8_t *sendBuf;           /* Client memory the captured send() came from */
+    bool captureRecv;                 /* Record the buffer of the next recv(), once */
+    const uint8_t *recvBuf;           /* Client memory the captured recv() wrote to */
 } SSFMQTTCUTMock_t;
 
 static SSFMQTTCUTMock_t _utMock;
@@ -198,6 +202,7 @@ static SSFNetIOResult_t _SSFMQTTCUTMockSend(SSFNetTransport_t *t, const uint8_t 
     SSF_REQUIRE(m->isOpen);
     SSF_ASSERT(m->isShutdown == false);           /* ssfnet.h: send() is not valid after it */
 
+    if (m->captureSend) { m->captureSend = false; m->sendBuf = buf; }
     *sentOut = 0;
     if (m->sendResult != SSF_NET_IO_SUCCESS) return m->sendResult;
     if ((m->sendChunk > 0) && (n > m->sendChunk)) n = m->sendChunk;
@@ -225,6 +230,7 @@ static SSFNetIOResult_t _SSFMQTTCUTMockRecv(SSFNetTransport_t *t, uint8_t *buf, 
 
     avail = m->rxLen - m->rxPos;
 
+    if (m->captureRecv) { m->captureRecv = false; m->recvBuf = buf; }
     m->recvCount++;
     *gotOut = 0;
     if ((m->recvChunk > 0) && (size > m->recvChunk)) size = m->recvChunk;
@@ -350,6 +356,7 @@ static uint32_t _utEventCount;
 static uint32_t _utEventCtx;
 
 static SSFMQTTCRxPublish_t _utRx;             /* Last offer; topic/payload copied below */
+static const uint8_t *_utRxPayloadAt;         /* Client memory the last offer's payload was in */
 static char _utRxTopic[SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE];
 static uint8_t _utRxPayload[SSF_MQTTC_UT_RX_BLOCK_SIZE];
 static uint32_t _utRxPublishCount;
@@ -451,6 +458,7 @@ static bool _SSFMQTTCUTRxPublish(void *ctx, const SSFMQTTCRxPublish_t *rxPublish
 
     _utRxPublishCount++;
     _utRx = *rxPublish;
+    _utRxPayloadAt = rxPublish->payload;
     memcpy(_utRxTopic, rxPublish->topic, rxPublish->topicLen + 1);
     if (rxPublish->payloadLen > 0) memcpy(_utRxPayload, rxPublish->payload, rxPublish->payloadLen);
     _utRx.topic = _utRxTopic;
@@ -1928,6 +1936,86 @@ static bool _SSFMQTTCUTTxHas(const uint8_t *needle, size_t needleLen)
         if (memcmp(&_utMock.tx[i], needle, needleLen) == 0) return true;
     }
     return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the n bytes at p contain needle.                                              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFMQTTCUTMemHas(const uint8_t *p, size_t n, const uint8_t *needle, size_t needleLen)
+{
+    size_t i;
+
+    SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(needle != NULL);
+    SSF_REQUIRE(needleLen > 0);
+
+    for (i = 0; (i + needleLen) <= n; i++)
+    {
+        if (memcmp(&p[i], needle, needleLen) == 0) return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests that freed pool memory keeps no credentials or payloads (C05).                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioWipe(void)
+{
+    static const uint8_t pw[] = { 'S', '3', 'C', 'R', 'E', 'T', 'P', 'W' };
+    static const uint8_t txSecret[] = { 'T', 'X', 'S', 'E', 'C', 'R', 'E', 'T' };
+    static const uint8_t rxPub[] = { 0x30, 0x0D, 0x00, 0x03, 'a', '/', 'b',
+                                     'R', 'X', 'S', 'E', 'C', 'R', 'E', 'T' };
+    static const uint8_t rxSecret[] = { 'R', 'X', 'S', 'E', 'C', 'R', 'E', 'T' };
+    const uint8_t *connectAt;
+    const uint8_t *publishAt;
+    const uint8_t *frameAt;
+    SSFMQTTCOpts_t opts;
+
+    /* The CONNECT's copy of the password, once sent */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    opts.usernameOpt = "u";
+    opts.passwordOpt = pw;
+    opts.passwordLen = sizeof(pw);
+    _utMock.captureSend = true;
+    SSFMQTTCStart(&opts);
+    _SSFMQTTCUTPump();
+    connectAt = _utMock.sendBuf;
+    SSF_ASSERT(connectAt != NULL);
+    SSF_ASSERT(_SSFMQTTCUTTxHas(SSF_MQTTC_UT_ARRAY(pw)));
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktConnAckOk));
+    _SSFMQTTCUTPump();
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktSubAckOk1));
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCIsReady());
+    SSF_ASSERT(_SSFMQTTCUTMemHas(connectAt, SSF_MQTTC_UT_TX_BLOCK_SIZE, SSF_MQTTC_UT_ARRAY(pw)) ==
+               false);
+
+    /* An application PUBLISH payload, once sent */
+    _utMock.captureSend = true;
+    SSF_ASSERT(SSFMQTTCTxPublish("a/b", txSecret, sizeof(txSecret), SSF_MQTTC_QOS_0, false, NULL,
+                                 NULL));
+    _SSFMQTTCUTPump();
+    publishAt = _utMock.sendBuf;
+    SSF_ASSERT((publishAt != NULL) && _SSFMQTTCUTTxHas(SSF_MQTTC_UT_ARRAY(txSecret)));
+    SSF_ASSERT(_SSFMQTTCUTMemHas(publishAt, SSF_MQTTC_UT_TX_BLOCK_SIZE,
+                                 SSF_MQTTC_UT_ARRAY(txSecret)) == false);
+
+    /* An inbound PUBLISH payload, once delivered; the framing buffer, once the link is down */
+    _utMock.captureRecv = true;
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(rxPub));
+    _SSFMQTTCUTPump();
+    frameAt = _utMock.recvBuf;
+    SSF_ASSERT((frameAt != NULL) && (_utRxPublishCount == 1));
+    SSF_ASSERT(_SSFMQTTCUTMemHas(_utRxPayloadAt, sizeof(rxSecret), SSF_MQTTC_UT_ARRAY(rxSecret)) ==
+               false);
+    _utMock.recvEmptyResult = SSF_NET_IO_CLOSED;
+    _SSFMQTTCUTPump();
+    _utMock.recvEmptyResult = SSF_NET_IO_WANT_READ;
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
+    SSF_ASSERT(_SSFMQTTCUTMemHas(frameAt, SSF_MQTTC_UT_RX_BLOCK_SIZE,
+                                 SSF_MQTTC_UT_ARRAY(rxSecret)) == false);
+    _SSFMQTTCUTEnd();
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -5354,6 +5442,7 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTScenarioStopPaths();
     _SSFMQTTCUTScenarioStopFromCallback();
     _SSFMQTTCUTScenarioStoppedCallback();
+    _SSFMQTTCUTScenarioWipe();
     _SSFMQTTCUTScenarioPumpWake();
     _SSFMQTTCUTScenarioGracefulClose();
     _SSFMQTTCUTScenarioStringLimits();

@@ -24,6 +24,8 @@ the application run in `SSFMQTTCTask()`. Both are driven from one application lo
 - [`_struct/ssfmpool.h`](../_struct/ssfmpool.h), [`_struct/ssfll.h`](../_struct/ssfll.h) — packet pools and queues
 - [`_codec/ssfstr.h`](../_codec/ssfstr.h) — bounded string length checks
 - [`_codec/ssfutf8.h`](../_codec/ssfutf8.md) — UTF-8 validation of strings sent and topics received
+- [`_crypto/ssfcrypt.h`](../_crypto/ssfcrypt.md) — `SSFCryptSecureZero()`: freed packet blocks and
+  the framing buffer are wiped (see [Buffers](#buffers))
 - [`ssfmqttpkt.h`](ssfmqttpkt.h) — packet codec; also defines `SSFMQTTCQoS_t` and `SSFMQTTPktSub_t`
 - [`ssfnet.h`](ssfnet.h) — transport interface; [`ssfnetsock.h`](ssfnetsock.h) is the hosted TCP implementation,
   [`ssftlsc.h`](ssftlsc.h) adds TLS, and [`ssfnetws.h`](ssfnetws.md) carries MQTT over WebSockets
@@ -215,6 +217,10 @@ connection failed in, not RECONNECT_WAIT.
 `SSFMQTTCInit()` builds three fixed-block pools from the heap. Nothing is allocated after init.
 Every packet occupies one block of its pool, and the pools are independent: a backlog in one
 direction cannot block the other, and application traffic cannot block the protocol's own packets.
+A block's packet bytes (a CONNECT's credentials, a PUBLISH's topic and payload, in either
+direction) are wiped with `SSFCryptSecureZero()` when the block is freed, and the inbound framing
+buffer is wiped when a connection ends and at `SSFMQTTCDeInit()`, so freed pool memory and the
+heap it returns to keep no copies.
 
 | Pool | Holds | Count | Block size |
 |------|-------|-------|------------|
@@ -348,8 +354,9 @@ The defaults in that header allow for this with margin for other state machines.
 ### Start options (`SSFMQTTCOpts_t`)
 
 All pointed-to memory is application owned and must remain valid and unchanged from
-`SSFMQTTCStart()` until the STOPPED event; it is re-read on every reconnect. The client does not
-copy the password; the application may zeroize it after STOPPED.
+`SSFMQTTCStart()` until the STOPPED event; it is re-read on every reconnect. Each CONNECT holds a
+copy of the user name and password, which the client wipes once the CONNECT is sent or discarded
+(see [Buffers](#buffers)); the application may zeroize its own copy after STOPPED.
 
 | Field | Constraint |
 |-------|------------|

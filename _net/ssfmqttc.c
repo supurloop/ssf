@@ -43,6 +43,7 @@
 #include "ssfnet.h"
 #include "ssfmqttpkt.h"
 #include "ssfutf8.h"
+#include "ssfcrypt.h"
 #include "ssfmqttc.h"
 
 /* --------------------------------------------------------------------------------------------- */
@@ -366,6 +367,9 @@ static SSFMQTTCTxBlock_t *_SSFMQTTCTxBlockAlloc(SSFMQTTPktType_t type)
 static void _SSFMQTTCTxBlockFree(SSFMQTTCTxBlock_t *b)
 {
     SSF_REQUIRE(b != NULL);
+
+    /* The encoded packet may hold credentials (CONNECT) or app data; wiped before reuse */
+    SSFCryptSecureZero(SSF_MQTTC_TX_DATA(b), b->len);
     SSFMPoolFree((_SSFMQTTCIsCtlType(b->type) ? (&_mqttc.ctlPool) : (&_mqttc.txPool)), b);
 }
 
@@ -383,6 +387,10 @@ static SSFMQTTCRxBlock_t *_SSFMQTTCRxBlockAlloc(void)
 static void _SSFMQTTCRxBlockFree(SSFMQTTCRxBlock_t *b)
 {
     SSF_REQUIRE(b != NULL);
+    SSF_REQUIRE(b != _mqttc.rxFrame);
+
+    /* The topic, its NUL and the payload are wiped before reuse */
+    SSFCryptSecureZero(SSF_MQTTC_RX_DATA(b), ((size_t)b->topicLen) + 1u + b->payloadLen);
     SSFMPoolFree(&_mqttc.rxPool, b);
 }
 
@@ -1147,6 +1155,7 @@ static void _SSFMQTTCConnectionTeardown(bool sendDisconnect)
     _SSFMQTTCTxCompleteList(&_mqttc.txInflight, false);
     _SSFMQTTCRxFreeList(&_mqttc.rxQueue);
     _SSFMQTTCRxFrameReset();
+    SSFCryptSecureZero(SSF_MQTTC_RX_DATA(_mqttc.rxFrame), _mqttc.rxBlockSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1930,7 +1939,8 @@ void SSFMQTTCDeInit(void)
     SSF_REQUIRE(_mqttc.isStarted == false);
 
     SSFSMDeInitHandler(SSF_SM_MQTTC);
-    _SSFMQTTCRxBlockFree(_mqttc.rxFrame);
+    SSFCryptSecureZero(SSF_MQTTC_RX_DATA(_mqttc.rxFrame), _mqttc.rxBlockSize);
+    SSFMPoolFree(&_mqttc.rxPool, _mqttc.rxFrame);
     SSFLLDeInit(&_mqttc.rxQueue);
     SSFLLDeInit(&_mqttc.txInflight);
     SSFLLDeInit(&_mqttc.txQueue);

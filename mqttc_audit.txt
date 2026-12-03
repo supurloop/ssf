@@ -24,7 +24,7 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              mqtt_rfc_audit.txt are not repeated. No library or test file in the repo was
              changed.
 Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
-             C13 lists what was checked and found sound. Fixed: C01, C03, C04, P01, P02.
+             C13 lists what was checked and found sound. Fixed: C01, C03, C04, C05, P01, P02.
 
 Summary
 -------
@@ -209,7 +209,7 @@ C04. DeInit() from the STOPPED callback asserts; the docs say it is safe        
              Checked: SSFMQTTC unit test, thread support 1 and the thread0 row; doccheck
              (only the C11 item 11 failure).
 
-C05. Password and user name left in freed tx blocks                                  LOW
+C05. Password and user name left in freed tx blocks                                  LOW  DONE
     Where  : ssfmqttc.c:1327-1337 (CONNECT encoded into a tx block), freed after sending
              (:2067); _SSFMQTTCTxBlockFree (:324-328) and SSFMPoolDeInit do not wipe;
              ssfmqttc.md:345-346
@@ -223,6 +223,23 @@ C05. Password and user name left in freed tx blocks                             
              or every tx block on free, with SSFCryptSecureZero (as ssfhttpc does since A08);
              then correct the doc. Optionally wipe rxFrame and rx blocks on free (inbound
              payloads).
+    Result : Fixed with (c), as ssfhttpc does. _SSFMQTTCTxBlockFree() wipes the block's
+             encoded packet (len bytes; headers are zeroed at alloc, so a block never encoded
+             wipes nothing) with SSFCryptSecureZero, covering CONNECT credentials, app PUBLISH
+             payloads and ctl packets on every free path. _SSFMQTTCRxBlockFree() wipes the
+             topic, NUL and payload, and now requires it is not the framing buffer. The framing
+             buffer (whose consumed bytes linger past rxLen) is wiped whole in
+             _SSFMQTTCConnectionTeardown(), which every link-down path takes, and at DeInit(),
+             which frees it to the pool directly. ssfmqttc.md: ssfcrypt added to Dependencies;
+             Buffers states what is wiped and when; the start-options note now says each
+             CONNECT copies the credentials and is wiped once sent or discarded. Test:
+             ScenarioWipe, reading freed pool memory through pointers the mock captured (valid
+             until DeInit): the password after READY, a QoS 0 payload after it completes, an
+             inbound payload after delivery, and the framing buffer after the peer closes. It
+             failed first at the password; with the rx-block wipe or the frame wipe removed it
+             fails at those checks. Checked: SSFMQTTC, SSFAWSProv unit tests; config rows
+             thread0, httpcmqttc, mqttcsmall, mqttctopic64k, mqttcbig; XC16 compile with no
+             warnings; doccheck (only the C11 item 11 failure).
 
 C06. Stop() can delay a publish completion to about twice txPublishTimeout           LOW
     Where  : ssfmqttc.c:1788 (TO_STOP armed for a full txPublishTimeout from Stop());
@@ -299,7 +316,7 @@ C11. Doc vs code mismatches                                                     
        DONE with C01.
     8. ssfmqttc.md:199: "a PINGRESP other than exactly D0 00" is PROTOCOL; D0 80 00 is
        accepted (P03).
-    9. ssfmqttc.md:345-346: "does not copy the password" (C05).
+    9. ssfmqttc.md:345-346: "does not copy the password" (C05). DONE with C05.
     10. mqtt_rfc_audit.txt MQTT-IOP-05 status text still says "printable ASCII"; code and
         docs now validate full UTF-8. Stale text, not a regression.
     11. ssfmqttc.md:249-250: the SSFMQTTCEventFn_t snippet fails doccheck (unknown types

@@ -25,6 +25,11 @@ extern "C" {
 #define SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS   (1000u)
 #endif
 
+/* Longest wait between pump calls while a query is resolving or awaiting its reply, ticks */
+#ifndef SSF_SNTPC_CONFIG_IO_POLL_TICKS
+#define SSF_SNTPC_CONFIG_IO_POLL_TICKS      (SSF_TICKS_PER_SEC / 100u)
+#endif
+
 /* Unix seconds where the NTP era window starts; it then spans 2^32 s (RFC 5905 section 6). */
 /* Not a date floor: every NTP time maps into the window. At most 2085978496 (2036-02-07).  */
 #ifndef SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX
@@ -39,6 +44,9 @@ extern "C" {
 #endif
 #if (SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS < 1) || (SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS > 16000)
 #error SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS must be 1..16000.
+#endif
+#if SSF_SNTPC_CONFIG_IO_POLL_TICKS < 1
+#error SSF_SNTPC_CONFIG_IO_POLL_TICKS must be at least 1.
 #endif
 #if SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX > 2085978496ull
 #error SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX must be at most 2085978496 (the end of NTP era 0).

@@ -207,6 +207,11 @@ typedef enum
     /* _net/ssfsntpc SNTP client (SSF_SM_SNTPC) */
     SSF_SM_EVENT_SNTPC_START,              /* API: SSFSNTPCStart() */
     SSF_SM_EVENT_SNTPC_STOP,               /* API: SSFSNTPCStop() */
+    SSF_SM_EVENT_SNTPC_TO_WAIT,            /* Timer: start delay, poll or retry wait over */
+    SSF_SM_EVENT_SNTPC_TO_QUERY,           /* Timer: resolve or reply timeout */
+    SSF_SM_EVENT_SNTPC_SENT,               /* Pump: the request was sent */
+    SSF_SM_EVENT_SNTPC_REPLY,              /* Pump: a reply from the server, checked */
+    SSF_SM_EVENT_SNTPC_IO_FAIL,            /* Pump: open, send or recv failed */
     SSF_SM_EVENT_MAX
 } SSFSMEventList_t;
 

@@ -117,11 +117,33 @@ typedef struct
     uint8_t refId[4];                /* Server's reference ID */
 } SSFSNTPCTime_t;
 
-/* New time callback; t is valid only during the call. Runs inside SSFSNTPCTask(). */
+/* New time callback; t is valid only during the call. Runs inside SSFSMTask(). */
 typedef void (*SSFSNTPCTimeFn_t)(void *ctx, const SSFSNTPCTime_t *t);
 
-/* Event callback; runs inside SSFSNTPCTask() or SSFSMTask(). */
+/* Event callback; runs inside SSFSMTask(). */
 typedef void (*SSFSNTPCEventFn_t)(void *ctx, SSFSNTPCEvent_t event, uint8_t serverIndex);
+
+/* NTP header size; requests are exactly this, replies at least this (RFC 5905 section 7.3) */
+#define SSF_SNTPC_PKT_SIZE              (48u)
+
+/* Reply parser result: the check that refused it, a Kiss-o'-Death, or OK (ssfsntpc.md). */
+typedef enum
+{
+    SSF_SNTPC_REPLY_MIN = -1,
+    SSF_SNTPC_REPLY_OK,
+    SSF_SNTPC_REPLY_KOD_DENY,
+    SSF_SNTPC_REPLY_KOD_RSTR,
+    SSF_SNTPC_REPLY_KOD_RATE,
+    SSF_SNTPC_REPLY_KOD_OTHER,
+    SSF_SNTPC_REPLY_BAD_LENGTH,           /* C2: shorter than SSF_SNTPC_PKT_SIZE */
+    SSF_SNTPC_REPLY_BAD_HEADER,           /* C3: not mode 4, or VN not 3 or 4 */
+    SSF_SNTPC_REPLY_BAD_ORIGIN,           /* C4: Origin Timestamp is not our nonce */
+    SSF_SNTPC_REPLY_BAD_UNSYNC,           /* C6: stratum 16 or more, or LI 3 */
+    SSF_SNTPC_REPLY_BAD_TIMESTAMP,        /* C7, U13: T2 or T3 zero, or T3 before T2 */
+    SSF_SNTPC_REPLY_BAD_DELAY,            /* C9: delay below zero past the tolerance */
+    SSF_SNTPC_REPLY_BAD_DISTANCE,         /* C8: root distance over the limit */
+    SSF_SNTPC_REPLY_MAX
+} SSFSNTPCReply_t;
 
 /* Client context: public for sizing and tests, private by contract. */
 typedef struct
@@ -148,30 +170,20 @@ typedef struct
     SSFPortTick_t replyTimeout;
     SSFPortTick_t startJitterMax;
     SSFSNTPCServerCtx_t servers[SSF_SNTPC_CONFIG_MAX_SERVERS];
+    uint8_t serverIndex;             /* The server being queried */
+    uint64_t nonce;                  /* The request's Transmit Timestamp */
+    SSFPortTick_t t1;                /* Local tick the request was sent */
+    uint8_t txBuf[SSF_SNTPC_PKT_SIZE];
+    uint8_t rxBuf[SSF_SNTPC_PKT_SIZE];
+    SSFSNTPCReply_t reply;           /* The pump's verdict on the reply, for the machine */
+    SSFSNTPCTime_t time;             /* Valid when reply is OK */
+    bool isTransportOpen;
+    bool isConnected;                /* pollOpen() succeeded; the request is built */
+    bool isSent;                     /* The request went; OPENING waits for SENT */
+    bool isOutcomePosted;            /* The pump told the machine; nothing more this state */
+    uint32_t callbackDepth;          /* App callbacks running now */
     uint32_t magic;
 } SSFSNTPC_t;
-
-/* NTP header size; requests are exactly this, replies at least this (RFC 5905 section 7.3) */
-#define SSF_SNTPC_PKT_SIZE              (48u)
-
-/* Reply parser result: the check that refused it, a Kiss-o'-Death, or OK (ssfsntpc.md). */
-typedef enum
-{
-    SSF_SNTPC_REPLY_MIN = -1,
-    SSF_SNTPC_REPLY_OK,
-    SSF_SNTPC_REPLY_KOD_DENY,
-    SSF_SNTPC_REPLY_KOD_RSTR,
-    SSF_SNTPC_REPLY_KOD_RATE,
-    SSF_SNTPC_REPLY_KOD_OTHER,
-    SSF_SNTPC_REPLY_BAD_LENGTH,           /* C2: shorter than SSF_SNTPC_PKT_SIZE */
-    SSF_SNTPC_REPLY_BAD_HEADER,           /* C3: not mode 4, or VN not 3 or 4 */
-    SSF_SNTPC_REPLY_BAD_ORIGIN,           /* C4: Origin Timestamp is not our nonce */
-    SSF_SNTPC_REPLY_BAD_UNSYNC,           /* C6: stratum 16 or more, or LI 3 */
-    SSF_SNTPC_REPLY_BAD_TIMESTAMP,        /* C7, U13: T2 or T3 zero, or T3 before T2 */
-    SSF_SNTPC_REPLY_BAD_DELAY,            /* C9: delay below zero past the tolerance */
-    SSF_SNTPC_REPLY_BAD_DISTANCE,         /* C8: root distance over the limit */
-    SSF_SNTPC_REPLY_MAX
-} SSFSNTPCReply_t;
 
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
@@ -206,6 +218,8 @@ SSFSNTPCReply_t _SSFSNTPCParseReplyForTest(const uint8_t *buf, size_t len, uint6
                                            SSFPortTick_t t1, SSFPortTick_t t4,
                                            SSFSNTPCTime_t *timeOut);
 SSFPortTick_t _SSFSNTPCNTPToUnixSysForTest(uint64_t ntp);
+SSFPortTick_t _SSFSNTPCPollWaitForTest(uint32_t pollSec);
+extern SSFPortTick_t _ssfSNTPCUTLastWait;      /* The last TO_WAIT interval started */
 void SSFSNTPCUnitTest(void);
 #endif
 

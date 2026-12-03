@@ -2,10 +2,10 @@
 
 [SSF](../README.md) | [Network](README.md)
 
-> **Status: in development.** Options are checked and copied, the client starts and stops, and
-> the packet codec (request, reply checks, time math) is in place, but the client does not query
-> a server yet. The queries, failover, Kiss-o'-Death handling and the time callback arrive in
-> later steps (see `sntpc_plan.txt`).
+> **Status: in development.** The client queries its first server, delivers each time and polls
+> again; a failed query is retried on the same server after about 64 s. Failover to the other
+> servers, the retry backoff and Kiss-o'-Death actions arrive in the next step (see
+> `sntpc_plan.txt`). Not yet run against a real server.
 
 A non-blocking SNTPv4 client (RFC 5905 section 14, with RFC 8633 and RFC 9109). Once started it
 runs on its own: it asks one of up to three configured NTP servers for the time, fails over to
@@ -52,8 +52,25 @@ from one application loop on one thread.
   `SSF_SNTPC_EVENT_STOPPED`, when ssfsm handles the stop: at once without thread support, at the
   next `SSFSMTask()` with it. Start and DeInit must wait until then.
 - **States.** STOPPED, WAIT_START (a random delay of up to `startJitterMax` before the first
-  query), OPENING, AWAIT_REPLY, WAIT_POLL, WAIT_RETRY and DISABLED (every server refused service
-  with a DENY or RSTR Kiss-o'-Death). In M01 the client only moves between STOPPED and WAIT_START.
+  query), OPENING (resolving the name; the request is sent when the transport is ready),
+  AWAIT_REPLY, WAIT_POLL, WAIT_RETRY and DISABLED (every server refused service with a DENY or
+  RSTR Kiss-o'-Death; not reached yet).
+- **One query.** Each query opens the transport (so a fresh source port and a fresh name
+  lookup), sends one request with a new random nonce, waits for the reply and closes the
+  transport, whatever the outcome. `resolveTimeout` bounds the lookup and send, `replyTimeout`
+  the wait for the reply. A datagram that is too short, not a server reply or not carrying the
+  request's nonce is discarded and the wait goes on, so a stray or forged packet cannot fail a
+  query. A reply from the server that fails a later check, or a Kiss-o'-Death, fails it.
+- **Waits.** After a time is delivered: `pollSec` ±10%, never under an hour. After a failed
+  query: about 64 s (±10%), for now on the same server.
+- **The loop.** State changes, timers and callbacks run in `SSFSMTask()`; `SSFSNTPCTask()` only
+  does transport I/O and tells the machine what it found. Run `SSFSMTask()`, then
+  `SSFSNTPCTask()`, then wait up to the lower of their next timeouts. While a query is resolving
+  or awaiting its reply, `SSFSNTPCTask()` lowers `*nextTimeoutOpt` to
+  `SSF_SNTPC_CONFIG_IO_POLL_TICKS`, as there is nothing to wait on before the socket exists.
+- **Callbacks.** `timeFn` and `eventFn` run inside `SSFSMTask()`. In either, `SSFSNTPCGetState()`
+  and `SSFSNTPCStop()` may be called; `SSFSNTPCStart()`, `SSFSNTPCDeInit()` and
+  `SSFSNTPCTask()` assert. The `SSFSNTPCTime_t` pointer is valid only during the call.
 - **IPv4 only.** A host is an IPv4 literal or a DNS name resolved to IPv4. A host holding `:`
   (an IPv6 literal) makes Start return `false`.
 - **No authentication.** Replies are matched to the request by a random 64-bit nonce in the
@@ -123,6 +140,7 @@ synchronized or Kiss-o'-Death checks.
 | `SSF_SNTPC_CONFIG_MAX_HOST_SIZE` | `64` | 2 to 256 | Host size including the NUL |
 | `SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS` | `1000` | 1 to 16000 | Largest root distance accepted in a reply |
 | `SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX` | `1767225600` | 0 to 2085978496 | Unix time where the 2^32 s NTP era window starts (2026-01-01) |
+| `SSF_SNTPC_CONFIG_IO_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | at least 1 | Longest wait between `SSFSNTPCTask()` calls a query in progress asks for |
 
 **ssfsm pools.** The client holds at most 1 ssfsm timer and 3 events at once (an API event, a
 timer event and a pump event): `SSF_SNTPC_SM_TIMERS` and `SSF_SNTPC_SM_EVENTS`. ssfsntpc.c refuses
@@ -141,7 +159,7 @@ connections and ssfsntpc together.
 | `void SSFSNTPCDeInit(void)` | Releases the client; only in STOPPED |
 | `bool SSFSNTPCStart(const SSFSNTPCOpts_t *opts)` | Starts with a copy of `opts`; `false`, nothing changed, if a value is refused |
 | `void SSFSNTPCStop(void)` | Stops the client; STOPPED is reported when ssfsm handles it |
-| `bool SSFSNTPCTask(SSFPortTick_t *nextTimeoutOpt)` | Pumps transport I/O; `true` if more work is ready at once. Nothing to pump in M01 |
+| `bool SSFSNTPCTask(SSFPortTick_t *nextTimeoutOpt)` | Pumps transport I/O; `true` if it found something (run the loop again at once). Lowers `*nextTimeoutOpt` while a query is in progress |
 | `SSFSNTPCState_t SSFSNTPCGetState(void)` | Returns the state |
 
 <a id="example"></a>
@@ -152,10 +170,16 @@ connections and ssfsntpc together.
 ```c
 static SSFNetSock_t _sock;
 
+static bool _isTimeKnown;
+
 static void _TimeFn(void *ctx, const SSFSNTPCTime_t *t)
 {
+    /* UTC now, in ticks: t->unixSys was true at local tick t->localTick */
+    SSFPortTick_t unixSysNow = t->unixSys + (SSFPortGetTick64() - t->localTick);
+
     (void)ctx;
-    (void)t;   /* Set the clock from t->unixSys, which was true at t->localTick */
+    (void)unixSysNow;   /* Set the clock here if wanted, e.g. with SSFRTCSet() */
+    _isTimeKnown = true;
 }
 
 static void _EventFn(void *ctx, SSFSNTPCEvent_t event, uint8_t serverIndex)
@@ -183,10 +207,16 @@ void SNTPExample(void)
     opts.serverCount = 2;
     SSF_ASSERT(SSFSNTPCStart(&opts));
 
-    /* The application loop; here it runs once */
-    (void)SSFSMTask(NULL);
-    (void)SSFSNTPCTask(NULL);
-    SSF_ASSERT(SSFSNTPCGetState() == SSF_SNTPC_STATE_WAIT_START);
+    /* The application loop; here it ends at the first time */
+    while (_isTimeKnown == false)
+    {
+        SSFPortTick_t next = SSF_SM_MAX_TIMEOUT;
+
+        (void)SSFSMTask(&next);
+        if (SSFSNTPCTask(&next)) continue;
+        /* Sleep or do other work for up to next ticks */
+    }
+    SSF_ASSERT(SSFSNTPCGetState() == SSF_SNTPC_STATE_WAIT_POLL);
 
     SSFSNTPCStop();
     (void)SSFSMTask(NULL);

@@ -748,8 +748,8 @@ static const SSFHTTPCUTHead_t _utHeads[] =
       "PUT /p HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "Content-Length: 0\r\n\r\n" },
     { "PATCH", "/p", NULL, 0,
       "PATCH /p HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "Content-Length: 0\r\n\r\n" },
-    { "OPTIONS", "*", "{}", 0,
-      "OPTIONS * HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "Content-Length: 2\r\n\r\n{}" },
+    { "OPTIONS", "/", "{}", 0,
+      "OPTIONS / HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "Content-Length: 2\r\n\r\n{}" },
     /* A streamed body: its length when known, chunked when not (RFC 9112 6.1, D11) */
     { "PUT", "/f", NULL, 1234u,
       "PUT /f HTTP/1.1\r\n" SSF_HTTPC_UT_HOST SSF_HTTPC_UT_AE "Content-Length: 1234\r\n\r\n" },
@@ -930,6 +930,26 @@ static void _SSFHTTPCUTRequest(void)
     SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
     _SSFHTTPCUTReq(&req, "GET", "/a b");
     SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
+
+    /* Only origin-form targets (RFC 9112 3.2.1): absolute-, authority- and asterisk-form and a */
+    /* target without the leading '/' are refused (A10) */
+    {
+        static const char *notOrigin[] = { "http://evil.example/x", "*", "evil.example:443",
+                                           "x@y", "?q", "" };
+        static const char *origin[] = { "/", "/p?q", "/a%20b" };
+        uint32_t j;
+
+        for (j = 0; j < (sizeof(notOrigin) / sizeof(notOrigin[0])); j++)
+        {
+            _SSFHTTPCUTReq(&req, "GET", notOrigin[j]);
+            SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
+        }
+        for (j = 0; j < (sizeof(origin) / sizeof(origin[0])); j++)
+        {
+            _SSFHTTPCUTReq(&req, "GET", origin[j]);
+            SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL));
+        }
+    }
     _SSFHTTPCUTReq(&req, "GET", "/");
     opts.userAgentOpt = "bad\r\nagent";
     SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);

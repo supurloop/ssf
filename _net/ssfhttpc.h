@@ -190,7 +190,7 @@ typedef struct
 typedef struct
 {
     SSFCStrIn_t method;                  /* Token */
-    SSFCStrIn_t target;                  /* Origin form, e.g. "/p?q" */
+    SSFCStrIn_t target;                  /* Origin form, e.g. "/p?q"; must start with '/' */
     const SSFHTTPHdrField_t *fieldsOpt;  /* Extra fields; reserved names refused */
     uint32_t fieldCount;
     const uint8_t *bodyOpt;              /* Whole body, copied behind the head */

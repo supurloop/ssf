@@ -1776,9 +1776,12 @@ bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req)
     SSF_REQUIRE((req->bodyOpt == NULL) || (req->bodyOutFnOpt == NULL));
     SSF_REQUIRE((req->bodyOutFnOpt != NULL) == (req->bodyOutLen > 0u));
 
-    /* Is the connection busy (D05), or the head refused or too large with the body, or */
-    /* without room after it for a streamed piece (one byte, or a whole chunk) (U60)? */
-    if (conn->isBusy || (_SSFHTTPCBuildHead(conn, req, &headLen) == false) ||
+    /* Is the connection busy (D05), or the target not origin-form (RFC 9112 3.2.1: an */
+    /* absolute-form target would override Host) (A10), or the head refused or too large with */
+    /* the body, or without room after it for a streamed piece (one byte, or a whole chunk) */
+    /* (U60)? */
+    if (conn->isBusy || (req->target[0] != '/') ||
+        (_SSFHTTPCBuildHead(conn, req, &headLen) == false) ||
         (req->bodyLen > (conn->opts.txBufSize - headLen)) ||
         ((req->bodyOutFnOpt != NULL) &&
          ((conn->opts.txBufSize - headLen) < ((req->bodyOutLen == SSF_HTTPC_LEN_UNKNOWN) ?

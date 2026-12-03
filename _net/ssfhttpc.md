@@ -741,7 +741,7 @@ Accepts a request on an open, idle connection and builds its head (see
 
 | `SSFHTTPCReq_t` field | Contract |
 |---|---|
-| `method`, `target` | Required. A token, and an origin-form target such as `/p?q`; refused ones make the call `false`. Copied. |
+| `method`, `target` | Required. A token, and an origin-form target such as `/p?q` (RFC 9112 3.2.1): it must start with `/`, so absolute-form (`http://host/p`, which a server takes over `Host`), authority-form and `OPTIONS *` are refused. Refused ones make the call `false`. Copied. |
 | `fieldsOpt`, `fieldCount` | Extra fields, both or neither; every name and value non-NULL. A reserved name, or a name or value ssfhttphdr refuses: `false`. Copied. |
 | `bodyOpt`, `bodyLen` | An in-memory body (a non-NULL `bodyOpt` with `bodyLen` 0 sends `Content-Length: 0`). Copied behind the head; head and body must fit `txBufSize`, else `false`. |
 | `bodyOutFnOpt`, `bodyOutLen` | A streamed body, both or neither; exclusive with `bodyOpt`. `bodyOutLen` is the length, or `SSF_HTTPC_LEN_UNKNOWN` to send it chunked. The head must leave room for a piece (1 byte; 26 chunked), else `false`. |

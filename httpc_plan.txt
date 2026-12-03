@@ -45,8 +45,8 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              --asan and --self-test pass; no client change; full ./ssf not run).
              V02 committed 1937329 (public rows; the response field cap raised to 48
              after Cloudflare heads failed, with tests; full ./ssf not run).
-             V03 done, uncommitted (matrix rows, _net coverage, XC16, 12 cross targets run
-             one at a time: 11 pass, m68k fails ssfmpool_ut.c:211, outside HTTPC; see 30.7).
+             V03 committed 905bd9b (matrix rows, _net coverage, XC16, 12 cross targets run
+             one at a time; see 30.7). The m68k ssfmpool test fixed in faeb564: all 12 pass.
              M14 (optional) or V04 next.
              G08 added 2026-12-02 from the audit of 3b57e1c (ssftlsc accessor, amends U35):
              awaiting approval.
@@ -3670,6 +3670,7 @@ changes only where a row fails: each such fix is red first in its row (or a unit
      riscv64 pass the whole suite; m68k fails _struct/ssfmpool_ut.c:211
      (SSF_MPOOL_ALIGN >= sizeof(void *)): m68k aligns every type to 2 bytes, so the test's
      assumption is wrong there. ssfmpool is outside HTTPC; not changed here.
+     Fixed after V03 in faeb564: the test checks alignment, not size; m68k then passes 66/66.
   Test hardening (asked for during S4): the ssfhttpc tests that wait for real time keep
      their timeouts far from any test's run (60 s) except where a timeout is the subject; those
      cases (idle T8, total T1/T2/T4/T6, keep-alive T3, retry T4) run in a soft mode that, when

@@ -264,6 +264,15 @@ static void _SSFHTTPHdrPut(uint8_t *buf, size_t *posInOut, const void *src, size
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the NUL-scan bound for a string that must fit in room bytes: room + 1, at most        */
+/* SIZE_MAX (H02).                                                                               */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFHTTPHdrScanMax(size_t room)
+{
+    return (room < SIZE_MAX) ? (room + 1u) : SIZE_MAX;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true with the request line and Host field written at buf[0], else false.              */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_t methodStr,
@@ -273,6 +282,7 @@ bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_
     size_t targetLen;
     size_t hostLen;
     size_t portLen = 0;
+    size_t scan;
     uint64_t need;
     size_t pos = 0;
     char portText[SSF_HTTP_HDR_PORT_TEXT_MAX];                  /* Not NUL terminated */
@@ -284,10 +294,12 @@ bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_
     SSF_REQUIRE(hostStr != NULL);
 
     *lenOut = 0;
-    /* Each NUL scan is bounded by the whole buffer: a longer string cannot fit anyway. */
-    if ((_SSFHTTPHdrLen(methodStr, bufSize + 1u, &methodLen) == false) ||
-        (_SSFHTTPHdrLen(targetStr, bufSize + 1u, &targetLen) == false) ||
-        (_SSFHTTPHdrLen(hostStr, bufSize + 1u, &hostLen) == false))
+    /* Each NUL scan is bounded by the whole buffer: a longer string cannot fit anyway. The */
+    /* bound is clamped so bufSize SIZE_MAX does not wrap it to 0 (H02). */
+    scan = _SSFHTTPHdrScanMax(bufSize);
+    if ((_SSFHTTPHdrLen(methodStr, scan, &methodLen) == false) ||
+        (_SSFHTTPHdrLen(targetStr, scan, &targetLen) == false) ||
+        (_SSFHTTPHdrLen(hostStr, scan, &hostLen) == false))
     { return false; }
     if ((_SSFHTTPHdrIsToken(methodStr, methodLen) == false) ||
         (_SSFHTTPHdrIsTarget(targetStr, targetLen) == false) ||
@@ -345,8 +357,8 @@ bool SSFHTTPHdrReqAddField(uint8_t *buf, size_t bufSize, size_t *lenInOut, SSFCS
     SSF_REQUIRE(valueStr != NULL);
 
     left = bufSize - *lenInOut;
-    if ((_SSFHTTPHdrLen(nameStr, left + 1u, &nameLen) == false) ||
-        (_SSFHTTPHdrLen(valueStr, left + 1u, &valueLen) == false))
+    if ((_SSFHTTPHdrLen(nameStr, _SSFHTTPHdrScanMax(left), &nameLen) == false) ||
+        (_SSFHTTPHdrLen(valueStr, _SSFHTTPHdrScanMax(left), &valueLen) == false))
     { return false; }
     if ((_SSFHTTPHdrIsToken(nameStr, nameLen) == false) ||
         (_SSFHTTPHdrIsValue(valueStr, valueLen) == false))

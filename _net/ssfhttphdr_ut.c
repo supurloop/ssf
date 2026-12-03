@@ -460,6 +460,14 @@ static void _SSFHTTPHdrUTBuild(void)
     SSF_ASSERT(SSFHTTPHdrReqAddField(_utWide, sizeof(_utWide), &len, _utLongStr, _utLongStr) ==
                false);
     SSF_ASSERT(len == 0u);
+
+    /* bufSize SIZE_MAX is usable: the NUL-scan bound does not wrap to 0 (H02). Only the short */
+    /* head is written, into the real buffer */
+    len = 0;
+    SSF_ASSERT(SSFHTTPHdrReqBegin(_utBuf, SIZE_MAX, &len, "GET", "/", "h", 0));
+    SSF_ASSERT((len == 25u) && (memcmp(_utBuf, "GET / HTTP/1.1\r\nHost: h\r\n", 25u) == 0));
+    SSF_ASSERT(SSFHTTPHdrReqAddField(_utBuf, SIZE_MAX, &len, "A", "b"));
+    SSF_ASSERT((len == 31u) && (memcmp(&_utBuf[25], "A: b\r\n", 6u) == 0));
 }
 
 /* --------------------------------------------------------------------------------------------- */

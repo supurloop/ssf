@@ -14,7 +14,7 @@ Method     : Three independent reviews (security, correctness, ssfhttphdr), each
              tree. Every finding below was then checked against the code; the ones marked
              PROVED were reproduced by rerunning the probe against unmodified library source.
              No library or test file in the repo was changed.
-Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A14, H01 FIXED.
+Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A14, H01, H02 FIXED.
 
 Summary
 -------
@@ -437,10 +437,16 @@ H01. 16-bit size_t: the request-head size sum can wrap                          
              (its assembler cannot encode a repeat count above 16383 for large memsets),
              before and after this change.
 
-H02. bufSize == SIZE_MAX is always refused                                            INFO
+H02. bufSize == SIZE_MAX is always refused                                      INFO FIXED
     ssfhttphdr.c:288-290, 345-346: the NUL-scan bound bufSize + 1u (left + 1u) wraps to 0, so
     the scan fails and the call returns false. Fail-safe; on a 16-bit target a 65535-byte
     buffer cannot be used. Optional fix: clamp the bound.
+    Result : 2026-12-03, option (a). _SSFHTTPHdrScanMax(room) gives room + 1, at most
+             SIZE_MAX; ReqBegin and AddField use it for every NUL-scan bound. Test: ssfhttphdr
+             Build, ReqBegin and AddField with bufSize SIZE_MAX build "GET / HTTP/1.1",
+             "Host: h" and "A: b" (only those bytes written). Red before the fix (ReqBegin
+             refused), green after; the ssfhttphdr, ssfhttpc and ssfnetws unit tests pass;
+             ssfhttphdr.c compiles for XC16 v2.10 (PIC24) with no warnings.
 
 H03. ssfhttphdr.md stale wording                                                      INFO
     Design says "a full HTTP/1.1 client later" and Known Trade-offs "a future HTTP client ...

@@ -45,7 +45,9 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              --asan and --self-test pass; no client change; full ./ssf not run).
              V02 committed 1937329 (public rows; the response field cap raised to 48
              after Cloudflare heads failed, with tests; full ./ssf not run).
-             M14 (optional), V03 or V04 next.
+             V03 done, uncommitted (matrix rows, _net coverage, XC16, 12 cross targets run
+             one at a time: 11 pass, m68k fails ssfmpool_ut.c:211, outside HTTPC; see 30.7).
+             M14 (optional) or V04 next.
              G08 added 2026-12-02 from the audit of 3b57e1c (ssftlsc accessor, amends U35):
              awaiting approval.
              Size correction (2026-12-01): the text deltas in the G01..G04 commit messages
@@ -3647,3 +3649,32 @@ changes only where a row fails: each such fix is red first in its row (or a unit
           SSFSMId_t (int8_t), so a large MAX_CONNS with other machines fails to build
           instead of wrapping; no ssfsm change.
       (b) None; document the limit in ssfhttpc.md only.
+
+30.7 RESULT (2026-12-03)
+  S1 features.sh: the 15 HTTP rows of 30.3 and thread0 build with 0 warnings and pass both HTTP
+     suites. Fixes: tests follow the options (U80); ssfhttpc.c compares the interim count in
+     32 bits (the INTERIM 0 -Wtype-limits warning); ssfhttphdr.c checks the chunk-line and
+     trailer counters before incrementing, so they cannot wrap at 65535 (chunkline64k).
+  S2 coverage (tools/coverage accepts _net; sources with no .gcno are skipped): ssfhttpc.c
+     99.90% of 1009 lines, ssfhttphdr.c 98.95% of 573. Uncovered: ssfhttpc.c:1618 (size_t
+     overflow guard, unreachable with a 64-bit size_t) and three default: SSF_ERROR() arms in
+     ssfhttphdr.c (501, 975, 1149). Every branch never taken is inside a DBC macro.
+  S3 U82 already met by f75e8a3 (ssfhttpc.c:81). XC16 v2.10 (24FJ256GA705): ssfhttpc.c,
+     ssfhttphdr.c and ssfhttpc_ut.c compile with 0 warnings at the default and MAX_CONNS 1;
+     ssfhttphdr_ut.c fails to assemble as at HEAD (30.2), documented in ssfhttphdr.md.
+  S4 Changed from U81: --docker all runs twelve emulated suites at once, and on this machine
+     the real-time tests of many modules (ssfsm, ssflptask, ssfnetsock, ssftlsc, ssfmqttc,
+     ssfawsprov, ssfhttpc) failed their deadlines on every target, while each target run alone
+     passed. So the targets were run one at a time (tools/cross-test/README.md now says so):
+     aarch64, armhf, i686, mips, mips64, mips64el, mipsel, mipsn32, mipsn32el, powerpc and
+     riscv64 pass the whole suite; m68k fails _struct/ssfmpool_ut.c:211
+     (SSF_MPOOL_ALIGN >= sizeof(void *)): m68k aligns every type to 2 bytes, so the test's
+     assumption is wrong there. ssfmpool is outside HTTPC; not changed here.
+  Test hardening (asked for during S4): the ssfhttpc tests that wait for real time keep
+     their timeouts far from any test's run (60 s) except where a timeout is the subject; those
+     cases (idle T8, total T1/T2/T4/T6, keep-alive T3, retry T4) run in a soft mode that, when
+     a check fails after a gap of 10 ms or more between two pumps, drains the connections and
+     runs the case again, up to 10 times; any other failure asserts at its own line. Under 2
+     CPU hogs pinned to its CPU 12/12 runs pass; under 3, 11/12 (the one failure stalled on
+     all 10 tries).
+  S5 ssfhttpc.md (validation and timing notes), ssfhttphdr.md (16-bit limits).

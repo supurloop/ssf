@@ -1024,13 +1024,14 @@ SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_
         /* Is it a byte of the chunk-size line, which is limited in length? */
         if ((dec->state <= SSF_HTTP_HDR_CK_EXT_VAL_END) && (c != '\r'))
         {
-            /* Yes */
-            dec->lineLen++;
-            if (dec->lineLen > SSF_HTTP_CONFIG_MAX_CHUNK_LINE)
+            /* Yes; the byte is counted in 32 bits before the 16-bit count takes it, so the */
+            /* count cannot wrap at a limit of 65535 (HTTPC-V03) */
+            if (((uint32_t)dec->lineLen + 1u) > SSF_HTTP_CONFIG_MAX_CHUNK_LINE)
             {
                 dec->state = SSF_HTTP_HDR_CK_MALFORMED;
                 break;
             }
+            dec->lineLen++;
         }
         /* Is it a byte of a trailer field line, all of which are limited together? */
         else if (((dec->state == SSF_HTTP_HDR_CK_TRAILER_START) && (c != '\r')) ||
@@ -1038,13 +1039,13 @@ SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_
                  (dec->state == SSF_HTTP_HDR_CK_TRAILER_VALUE) ||
                  (dec->state == SSF_HTTP_HDR_CK_TRAILER_LF))
         {
-            /* Yes */
-            dec->trailerLen++;
-            if (dec->trailerLen > SSF_HTTP_CONFIG_MAX_TRAILER_SIZE)
+            /* Yes; counted as above (the limit may be 0 or 65535) */
+            if (((uint32_t)dec->trailerLen + 1u) > SSF_HTTP_CONFIG_MAX_TRAILER_SIZE)
             {
                 dec->state = SSF_HTTP_HDR_CK_MALFORMED;
                 break;
             }
+            dec->trailerLen++;
         }
         else { /* No, not limited */ }
 

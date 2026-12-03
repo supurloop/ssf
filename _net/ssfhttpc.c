@@ -2010,9 +2010,11 @@ static void _SSFHTTPCScanHead(SSFHTTPCConn_t *conn)
     conn->rxScanned = conn->rxLen;
     p = isLF ? _SSFHTTPCParseHead(conn, &resp) : SSF_HTTP_HDR_INCOMPLETE;
 
-    /* Each interim head is dropped, and what follows it parsed at once [9110 15.2] */
+    /* Each interim head is dropped, and what follows it parsed at once [9110 15.2]; the count */
+    /* is compared in 32 bits so a limit of 0 does not make the test constant (HTTPC-V03) */
     while ((p == SSF_HTTP_HDR_COMPLETE) && (resp.versionMajor == 1u) && (resp.status < 200u) &&
-           (resp.status != 101u) && (conn->interimCount < SSF_HTTPC_CONFIG_MAX_INTERIM))
+           (resp.status != 101u) &&
+           (((uint32_t)conn->interimCount + 1u) <= SSF_HTTPC_CONFIG_MAX_INTERIM))
     {
         conn->interimCount++;
         conn->rxLen -= resp.headLen;

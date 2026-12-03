@@ -34,10 +34,26 @@
 #                no inbound topic is too long, so the too-long-topic tests are skipped)
 #   mqttctopic64k topic 65535, the largest at which an inbound topic can still be too long
 #
-# Bare metal (SSF_CONFIG_ENABLE_THREAD_SUPPORT in ssfport.h), also runs the MQTT and ssfsm tests:
+# Bare metal (SSF_CONFIG_ENABLE_THREAD_SUPPORT in ssfport.h), also runs the MQTT, ssfsm and HTTP
+# tests:
 #
 #   thread0      SSF_CONFIG_ENABLE_THREAD_SUPPORT 0 (ssfsm handles an event at once when no
 #                handler is running; build-arm.sh builds this way but runs no tests)
+#
+# HTTP client and parser options at their edges (HTTPC-V03); these rows run only the ssfhttphdr
+# and ssfhttpc tests (httpcmqttc also the MQTT ones), since the ssfsm pools may be too small for
+# the other suites:
+#
+#   httpc1       SSF_HTTPC_CONFIG_MAX_CONNS 1, ssfsm pools at its floor (2 timers, 3 events)
+#   httpc64      SSF_HTTPC_CONFIG_MAX_CONNS 64, pools at its floor (128 timers, 192 events)
+#   httpcfloor   the default 4 connections, pools exactly at the floor (8 timers, 12 events)
+#   httpcmqttc   the floor plus ssfmqttc's (4 timers; 5 events, 4 timer events and 3 packets)
+#   fields1, fields24, fields255   SSF_HTTP_CONFIG_MAX_FIELDS (24 was the default before V02)
+#   trailer0     SSF_HTTP_CONFIG_MAX_TRAILER_SIZE 0 (any trailer field refused)
+#   chunkline1, chunkline64k       SSF_HTTP_CONFIG_MAX_CHUNK_LINE 1 and 65535
+#   interim0, interim255           SSF_HTTPC_CONFIG_MAX_INTERIM
+#   host2        SSF_HTTPC_CONFIG_MAX_HOST_SIZE 2 (a one-character host)
+#   bufmin       SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE and _MIN_RX_BUF_SIZE 64, the lowest accepted
 #
 # The curve / RSA-size combinations and crypto profiles of run.sh (which needs MSBuild on
 # Windows and runs the full suite), here with the targeted tests:
@@ -67,6 +83,7 @@ R=$(cd -- "$script_dir/../.." && pwd)
 V=$R/build-cov/variants
 TESTS="SSFRSAUnitTest SSFECUnitTest SSFECDSAUnitTest SSFX509UnitTest SSFCMSUnitTest SSFTLSUnitTest SSFPKeyUnitTest SSFTLSCUnitTest SSFJsonUnitTest SSFGObjUnitTest SSFAWSProvUnitTest"
 MQTTC_TESTS="SSFMQTTPktUnitTest SSFMQTTCUnitTest"
+HTTP_TESTS="SSFHTTPHdrUnitTest SSFHTTPCUnitTest"
 
 case "$(uname -s)" in
     Linux)  ninja_file=build-linux.ninja ;;
@@ -103,6 +120,20 @@ rsa4096|SSF_RSA_CONFIG_ENABLE_2048=0 SSF_RSA_CONFIG_ENABLE_3072=0
 embmin|SSF_RSA_CONFIG_ENABLE_3072=0 SSF_RSA_CONFIG_ENABLE_4096=0 SSF_EC_CONFIG_ENABLE_P384=0
 prof-min|SSF_CRYPT_CONFIG_PROFILE=SSF_CRYPT_PROFILE_MIN_MEMORY
 prof-max|SSF_CRYPT_CONFIG_PROFILE=SSF_CRYPT_PROFILE_MAX_PERF
+httpc1|SSF_HTTPC_CONFIG_MAX_CONNS=1 SSF_SM_MAX_ACTIVE_TIMERS=2 SSF_SM_MAX_ACTIVE_EVENTS=3
+httpc64|SSF_HTTPC_CONFIG_MAX_CONNS=64 SSF_SM_MAX_ACTIVE_TIMERS=128 SSF_SM_MAX_ACTIVE_EVENTS=192
+httpcfloor|SSF_SM_MAX_ACTIVE_TIMERS=8 SSF_SM_MAX_ACTIVE_EVENTS=12
+httpcmqttc|SSF_SM_MAX_ACTIVE_TIMERS=12 SSF_SM_MAX_ACTIVE_EVENTS=24
+fields1|SSF_HTTP_CONFIG_MAX_FIELDS=1
+fields24|SSF_HTTP_CONFIG_MAX_FIELDS=24
+fields255|SSF_HTTP_CONFIG_MAX_FIELDS=255
+trailer0|SSF_HTTP_CONFIG_MAX_TRAILER_SIZE=0
+chunkline1|SSF_HTTP_CONFIG_MAX_CHUNK_LINE=1
+chunkline64k|SSF_HTTP_CONFIG_MAX_CHUNK_LINE=65535
+interim0|SSF_HTTPC_CONFIG_MAX_INTERIM=0
+interim255|SSF_HTTPC_CONFIG_MAX_INTERIM=255
+host2|SSF_HTTPC_CONFIG_MAX_HOST_SIZE=2
+bufmin|SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE=64 SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE=64
 "
 
 # Header that holds a macro's #define, from its prefix
@@ -115,6 +146,9 @@ _opt_header() {
         SSF_JSON_CONFIG_*)  echo _opt/ssfjson_opt.h ;;
         SSF_MQTTC_CONFIG_*) echo _opt/ssfmqttc_opt.h ;;
         SSF_AWSPROV_CONFIG_*) echo _opt/ssfawsprov_opt.h ;;
+        SSF_HTTPC_CONFIG_*) echo _opt/ssfhttpc_opt.h ;;
+        SSF_HTTP_CONFIG_*)  echo _opt/ssfhttp_opt.h ;;
+        SSF_SM_MAX_ACTIVE_*) echo _opt/ssfsm_opt.h ;;
         SSF_CONFIG_*)       echo ssfport.h ;;
         *)                  echo "" ;;
     esac
@@ -157,7 +191,9 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
     vt=$TESTS
     case "$name" in
         mqttc*)  vt="$TESTS $MQTTC_TESTS" ;;
-        thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest" ;;
+        thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest $HTTP_TESTS" ;;
+        httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;
+        httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin) vt="$HTTP_TESTS" ;;
     esac
     # One-test-per-process harness linked against the variant's own objects
     {

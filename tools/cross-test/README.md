@@ -48,6 +48,19 @@ In `all` mode each arch's ninja is invoked with `-j 2` by default to avoid
 oversubscribing CPUs (override via `SSF_NINJA_JOBS=N`). Single-arch
 invocations still use ninja's default (host CPU count).
 
+`all` only limits the builds: the twelve emulated unit suites still run at
+once, and on a typical dev machine (measured 2026-12-02) that starves the
+tests that check real time (ssfsm, ssflptask, ssfnetsock, ssftlsc, ssfmqttc,
+ssfawsprov and others fail their deadlines on most targets), while each
+target run alone passes. For a result to rely on, run the targets one at a
+time (about 10 minutes each):
+
+```sh
+for t in tools/cross-test/targets/*.env; do
+    ./tools/cross-test/run.sh --docker "$(basename "$t" .env)" || echo "FAIL $t"
+done
+```
+
 ## Layout
 
 ```

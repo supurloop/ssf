@@ -202,6 +202,16 @@ static const SSFHTTPHdrUTChunkVec_t _utChunkVecs[] =
                              "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 #define SSF_HTTPHDR_UT_HEX "0123456789ABCDEFabcdef"
 
+/* The most fields a detailed parsing case below holds; with SSF_HTTP_CONFIG_MAX_FIELDS below */
+/* it (features.sh rows), those cases are skipped and the field-count limit tests still run */
+#define SSF_HTTPHDR_UT_FIELDS (8u)
+#define SSF_HTTPHDR_UT_HAS_FIELDS (SSF_HTTP_CONFIG_MAX_FIELDS >= SSF_HTTPHDR_UT_FIELDS)
+
+/* The longest chunk-size line and trailer section the chunked vectors hold need at most these */
+/* limits; below them (features.sh rows) the vectors are skipped and the limit tests still run */
+#define SSF_HTTPHDR_UT_HAS_CHUNK_LIMITS ((SSF_HTTP_CONFIG_MAX_CHUNK_LINE >= 64u) && \
+                                         (SSF_HTTP_CONFIG_MAX_TRAILER_SIZE >= 64u))
+
 static uint8_t _utBuf[SSF_HTTPHDR_UT_BUF_SIZE];
 static uint8_t _utBig[SSF_HTTP_HDR_MAX_HEAD_SIZE + 64u];
 static SSFHTTPHdrResponse_t _utResp;
@@ -459,7 +469,8 @@ static void _SSFHTTPHdrUTParseHead(void)
         "HTTP/1.1 101 x\n\r\n", "HTTP/1.1 101 x\r\r\n\r\n", "HTTP/1.1 101 x\rX\r\n\r\n",
         "HTTP/1.1 101x\r\n\r\n", "HTTP/a.1 101 x\r\n\r\n", "HTTP/1.b 101 x\r\n\r\n",
         "HTTP/1.1 101 a\x7f\r\n\r\n", "HTTP/1.1\r\n\r\n",
-        "\r\n\r\n", "HTTP/1.1 101 x\r\n\n",
+        "\r\n\r\n", "HTTP/1.1 101 x\r\n\n", "HTTP/1.1 101 x\r\n\rX",
+        "HTTP/1.1 101 x\r\nA: b\r\n\r\r",    /* The empty line's CR, then not LF (V03) */
         /* Fields */
         "HTTP/1.1 101 x\r\nName : v\r\n\r\n", "HTTP/1.1 101 x\r\nName\t: v\r\n\r\n",
         "HTTP/1.1 101 x\r\n: v\r\n\r\n", "HTTP/1.1 101 x\r\nNa me: v\r\n\r\n",
@@ -517,26 +528,29 @@ static void _SSFHTTPHdrUTParseHead(void)
     SSF_ASSERT((_utResp.fieldCount == 1u) && (_utResp.fields[0].valueLen == 0));
     SSF_ASSERT(_utResp.fields[0].valueOff == 21u);
 
-    /* A typical upgrade response; bytes after the head are not examined */
-    memcpy(_utBuf, ws, wsLen);
-    memcpy(&_utBuf[wsLen], "\x82\x00\r\x01\n", 5);
-    SSF_ASSERT(SSFHTTPHdrParseResponse(_utBuf, wsLen + 5u, &_utResp) == SSF_HTTP_HDR_COMPLETE);
-    SSF_ASSERT(_utResp.headLen == wsLen);
-    SSF_ASSERT(_utResp.fieldCount == 6u);
-    SSF_ASSERT(_SSFHTTPHdrUTValueIs(_utBuf, "upgrade", "websocket"));
-    SSF_ASSERT(_SSFHTTPHdrUTValueIs(_utBuf, "CONNECTION", "Upgrade"));
-    SSF_ASSERT(_SSFHTTPHdrUTValueIs(_utBuf, "Sec-WebSocket-Accept",
-                                    "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="));
-    SSF_ASSERT(_SSFHTTPHdrUTValueIs(_utBuf, "X-Empty", ""));
-    SSF_ASSERT(_SSFHTTPHdrUTValueIs(_utBuf, "X-Obs", "\x80\xff"));
-    SSF_ASSERT(_SSFHTTPHdrUTValueIs(_utBuf, "X-Inner", "a  b\tc"));
-    SSF_ASSERT((_utResp.fields[0].nameOff == 34u) && (_utResp.fields[0].nameLen == 7u));
-    SSF_ASSERT((_utResp.fields[0].valueOff == 43u) && (_utResp.fields[0].valueLen == 9u));
-    SSF_ASSERT(_utResp.fields[3].valueLen == 0);                      /* X-Empty */
+    if (SSF_HTTPHDR_UT_HAS_FIELDS)
+    {
+        /* A typical upgrade response; bytes after the head are not examined */
+        memcpy(_utBuf, ws, wsLen);
+        memcpy(&_utBuf[wsLen], "\x82\x00\r\x01\n", 5);
+        SSF_ASSERT(SSFHTTPHdrParseResponse(_utBuf, wsLen + 5u, &_utResp) == SSF_HTTP_HDR_COMPLETE);
+        SSF_ASSERT(_utResp.headLen == wsLen);
+        SSF_ASSERT(_utResp.fieldCount == 6u);
+        SSF_ASSERT(_SSFHTTPHdrUTValueIs(_utBuf, "upgrade", "websocket"));
+        SSF_ASSERT(_SSFHTTPHdrUTValueIs(_utBuf, "CONNECTION", "Upgrade"));
+        SSF_ASSERT(_SSFHTTPHdrUTValueIs(_utBuf, "Sec-WebSocket-Accept",
+                                        "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="));
+        SSF_ASSERT(_SSFHTTPHdrUTValueIs(_utBuf, "X-Empty", ""));
+        SSF_ASSERT(_SSFHTTPHdrUTValueIs(_utBuf, "X-Obs", "\x80\xff"));
+        SSF_ASSERT(_SSFHTTPHdrUTValueIs(_utBuf, "X-Inner", "a  b\tc"));
+        SSF_ASSERT((_utResp.fields[0].nameOff == 34u) && (_utResp.fields[0].nameLen == 7u));
+        SSF_ASSERT((_utResp.fields[0].valueOff == 43u) && (_utResp.fields[0].valueLen == 9u));
+        SSF_ASSERT(_utResp.fields[3].valueLen == 0);                      /* X-Empty */
 
-    /* Every proper prefix is INCOMPLETE */
-    for (n = 0; n < wsLen; n++)
-    { SSF_ASSERT(SSFHTTPHdrParseResponse(_utBuf, n, &_utResp) == SSF_HTTP_HDR_INCOMPLETE); }
+        /* Every proper prefix is INCOMPLETE */
+        for (n = 0; n < wsLen; n++)
+        { SSF_ASSERT(SSFHTTPHdrParseResponse(_utBuf, n, &_utResp) == SSF_HTTP_HDR_INCOMPLETE); }
+    }
     for (i = 0; i < (sizeof(incomplete) / sizeof(incomplete[0])); i++)
     { SSF_ASSERT(_SSFHTTPHdrUTParse(incomplete[i]) == SSF_HTTP_HDR_INCOMPLETE); }
 
@@ -563,7 +577,9 @@ static void _SSFHTTPHdrUTParseHead(void)
     SSF_ASSERT(SSFHTTPHdrParseResponse(_utBig, n + 4u, &_utResp) == SSF_HTTP_HDR_INCOMPLETE);
     SSF_ASSERT(SSFHTTPHdrParseResponse(_utBig, n + 6u, &_utResp) == SSF_HTTP_HDR_MALFORMED);
 
-    /* The default holds a CDN's head: Cloudflare sends 25 to 26 fields (HTTPC-V02, U77) */
+    /* The default holds a CDN's head: Cloudflare sends 25 to 26 fields (HTTPC-V02, U77); */
+    /* a smaller cap (features.sh rows) refuses it, which the case above already tests */
+#if SSF_HTTP_CONFIG_MAX_FIELDS >= 48
     n = (size_t)snprintf((char *)_utBig, sizeof(_utBig), "HTTP/1.1 200 OK\r\n");
     for (i = 0; i < 48u; i++)
     { n += (size_t)snprintf((char *)&_utBig[n], sizeof(_utBig) - n, "cf-f%u: %u\r\n", (unsigned)i,
@@ -571,6 +587,7 @@ static void _SSFHTTPHdrUTParseHead(void)
     memcpy(&_utBig[n], "\r\n", 2);
     SSF_ASSERT(SSFHTTPHdrParseResponse(_utBig, n + 2u, &_utResp) == SSF_HTTP_HDR_COMPLETE);
     SSF_ASSERT(_utResp.fieldCount == 48u);
+#endif /* SSF_HTTP_CONFIG_MAX_FIELDS >= 48 */
 
     /* Head size limit: the maximum is accepted, one more byte or no end past it is MALFORMED */
     for (n = 0; n <= 1u; n++)
@@ -597,77 +614,81 @@ static void _SSFHTTPHdrUTParseHead(void)
     SSF_ASSERT(SSFHTTPHdrParseResponse(_utBig, SSF_HTTP_HDR_MAX_HEAD_SIZE + 1u, &_utResp) ==
                SSF_HTTP_HDR_MALFORMED);
 
-    /* Lookups: duplicates, case, tokens */
-    SSF_ASSERT(_SSFHTTPHdrUTParse("HTTP/1.1 101 x\r\nConnection: keep-alive, Upgrade\r\n"
-                                  "A: 1\r\nconnection: ,,\tclose\t,\r\nA: 2\r\nB: Upgrades\r\n"
-                                  "C: up grade\r\nD:\r\nE: Up\r\n\r\n") == SSF_HTTP_HDR_COMPLETE);
+    if (SSF_HTTPHDR_UT_HAS_FIELDS)
     {
-        const char *text = (const char *)"HTTP/1.1 101 x\r\nConnection: keep-alive, Upgrade\r\n"
-                           "A: 1\r\nconnection: ,,\tclose\t,\r\nA: 2\r\nB: Upgrades\r\n"
-                           "C: up grade\r\nD:\r\nE: Up\r\n\r\n";
-        const uint8_t *b = (const uint8_t *)text;
+        /* Lookups: duplicates, case, tokens */
+        SSF_ASSERT(_SSFHTTPHdrUTParse("HTTP/1.1 101 x\r\nConnection: keep-alive, Upgrade\r\n"
+                                      "A: 1\r\nconnection: ,,\tclose\t,\r\nA: 2\r\nB: Upgrades\r\n"
+                                      "C: up grade\r\nD:\r\nE: Up\r\n\r\n") ==
+                   SSF_HTTP_HDR_COMPLETE);
+        {
+            const char *text = (const char *)"HTTP/1.1 101 x\r\nConnection: keep-alive, Upgrade\r\n"
+                               "A: 1\r\nconnection: ,,\tclose\t,\r\nA: 2\r\nB: Upgrades\r\n"
+                               "C: up grade\r\nD:\r\nE: Up\r\n\r\n";
+            const uint8_t *b = (const uint8_t *)text;
 
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFieldCount(NULL, &_utResp, "A"));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFieldCount(b, NULL, "A"));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFieldCount(b, &_utResp, NULL));
-        idx = 0;
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFindField(NULL, &_utResp, "A", &idx, &v, &vLen));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFindField(b, NULL, "A", &idx, &v, &vLen));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFindField(b, &_utResp, NULL, &idx, &v, &vLen));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFindField(b, &_utResp, "A", NULL, &v, &vLen));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFindField(b, &_utResp, "A", &idx, NULL, &vLen));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFindField(b, &_utResp, "A", &idx, &v, NULL));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFieldIsOnly(NULL, &_utResp, "A", "1", true));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFieldIsOnly(b, NULL, "A", "1", true));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFieldIsOnly(b, &_utResp, NULL, "1", true));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFieldIsOnly(b, &_utResp, "A", NULL, true));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFieldHasToken(NULL, &_utResp, "A", "1"));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFieldHasToken(b, NULL, "A", "1"));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFieldHasToken(b, &_utResp, NULL, "1"));
-        SSF_ASSERT_TEST((void)SSFHTTPHdrFieldHasToken(b, &_utResp, "A", NULL));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFieldCount(NULL, &_utResp, "A"));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFieldCount(b, NULL, "A"));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFieldCount(b, &_utResp, NULL));
+            idx = 0;
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFindField(NULL, &_utResp, "A", &idx, &v, &vLen));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFindField(b, NULL, "A", &idx, &v, &vLen));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFindField(b, &_utResp, NULL, &idx, &v, &vLen));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFindField(b, &_utResp, "A", NULL, &v, &vLen));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFindField(b, &_utResp, "A", &idx, NULL, &vLen));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFindField(b, &_utResp, "A", &idx, &v, NULL));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFieldIsOnly(NULL, &_utResp, "A", "1", true));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFieldIsOnly(b, NULL, "A", "1", true));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFieldIsOnly(b, &_utResp, NULL, "1", true));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFieldIsOnly(b, &_utResp, "A", NULL, true));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFieldHasToken(NULL, &_utResp, "A", "1"));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFieldHasToken(b, NULL, "A", "1"));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFieldHasToken(b, &_utResp, NULL, "1"));
+            SSF_ASSERT_TEST((void)SSFHTTPHdrFieldHasToken(b, &_utResp, "A", NULL));
 
-        SSF_ASSERT(SSFHTTPHdrFieldCount(b, &_utResp, "a") == 2u);
-        SSF_ASSERT(SSFHTTPHdrFieldCount(b, &_utResp, "CONNECTION") == 2u);
-        SSF_ASSERT(SSFHTTPHdrFieldCount(b, &_utResp, "Z") == 0);
-        SSF_ASSERT(SSFHTTPHdrFieldCount(b, &_utResp, "") == 0);
-        SSF_ASSERT(SSFHTTPHdrFieldCount(b, &_utResp, "Connectio") == 0);
-        SSF_ASSERT(SSFHTTPHdrFieldCount(b, &_utResp, "Connections") == 0);
+            SSF_ASSERT(SSFHTTPHdrFieldCount(b, &_utResp, "a") == 2u);
+            SSF_ASSERT(SSFHTTPHdrFieldCount(b, &_utResp, "CONNECTION") == 2u);
+            SSF_ASSERT(SSFHTTPHdrFieldCount(b, &_utResp, "Z") == 0);
+            SSF_ASSERT(SSFHTTPHdrFieldCount(b, &_utResp, "") == 0);
+            SSF_ASSERT(SSFHTTPHdrFieldCount(b, &_utResp, "Connectio") == 0);
+            SSF_ASSERT(SSFHTTPHdrFieldCount(b, &_utResp, "Connections") == 0);
 
-        idx = 0;
-        SSF_ASSERT(SSFHTTPHdrFindField(b, &_utResp, "a", &idx, &v, &vLen));
-        SSF_ASSERT((idx == 2u) && (vLen == 1u) && (v[0] == '1'));
-        SSF_ASSERT(SSFHTTPHdrFindField(b, &_utResp, "a", &idx, &v, &vLen));
-        SSF_ASSERT((idx == 4u) && (vLen == 1u) && (v[0] == '2'));
-        SSF_ASSERT(SSFHTTPHdrFindField(b, &_utResp, "a", &idx, &v, &vLen) == false);
-        SSF_ASSERT(idx == 4u);
-        idx = 200;
-        SSF_ASSERT(SSFHTTPHdrFindField(b, &_utResp, "a", &idx, &v, &vLen) == false);
+            idx = 0;
+            SSF_ASSERT(SSFHTTPHdrFindField(b, &_utResp, "a", &idx, &v, &vLen));
+            SSF_ASSERT((idx == 2u) && (vLen == 1u) && (v[0] == '1'));
+            SSF_ASSERT(SSFHTTPHdrFindField(b, &_utResp, "a", &idx, &v, &vLen));
+            SSF_ASSERT((idx == 4u) && (vLen == 1u) && (v[0] == '2'));
+            SSF_ASSERT(SSFHTTPHdrFindField(b, &_utResp, "a", &idx, &v, &vLen) == false);
+            SSF_ASSERT(idx == 4u);
+            idx = 200;
+            SSF_ASSERT(SSFHTTPHdrFindField(b, &_utResp, "a", &idx, &v, &vLen) == false);
 
-        SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "b", "upgrades", true));
-        SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "b", "upgrades", false) == false);
-        SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "b", "Upgrades", false));
-        SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "b", "Upgrade", true) == false);
-        SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "b", "Upgradess", true) == false);
-        SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "a", "1", true) == false);   /* Two */
-        SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "z", "", true) == false);    /* None */
-        SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "d", "", false));
+            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "b", "upgrades", true));
+            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "b", "upgrades", false) == false);
+            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "b", "Upgrades", false));
+            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "b", "Upgrade", true) == false);
+            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "b", "Upgradess", true) == false);
+            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "a", "1", true) == false);   /* Two */
+            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "z", "", true) == false);    /* None */
+            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "d", "", false));
 
-        SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "connection", "upgrade"));
-        SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "connection", "KEEP-ALIVE"));
-        SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "connection", "close"));
-        SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "connection", "") == false);
-        SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "connection", "keep") == false);
-        SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "b", "upgrade") == false);
-        SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "c", "up") == false);
-        SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "c", "up grade"));
-        SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "d", "") == false);
-        SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "e", "upgrade") == false);
-        SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "e", "up"));
-        SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "z", "up") == false);
-        SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "E", "UP"));
-        SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "Connection", "Close"));
-        SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "e", "uP", true));
-        SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "e", "UZ", true) == false);
+            SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "connection", "upgrade"));
+            SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "connection", "KEEP-ALIVE"));
+            SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "connection", "close"));
+            SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "connection", "") == false);
+            SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "connection", "keep") == false);
+            SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "b", "upgrade") == false);
+            SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "c", "up") == false);
+            SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "c", "up grade"));
+            SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "d", "") == false);
+            SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "e", "upgrade") == false);
+            SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "e", "up"));
+            SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "z", "up") == false);
+            SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "E", "UP"));
+            SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "Connection", "Close"));
+            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "e", "uP", true));
+            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "e", "UZ", true) == false);
+        }
     }
 }
 
@@ -1536,10 +1557,13 @@ static void _SSFHTTPHdrUTChunked(void)
                                        &dataLen, &used) == SSF_HTTP_HDR_CHUNK_DONE);
     SSF_ASSERT((dataLen == 0u) && (used == 5u));
     SSF_ASSERT(_SSFHTTPHdrUTChunkedRun(SSF_HTTPHDR_UT_CSTR("000\r\n\r\n"), 64u, data,
-                                       sizeof(data), &dataLen, &used) == SSF_HTTP_HDR_CHUNK_DONE);
-    SSF_ASSERT((dataLen == 0u) && (used == 7u));
+                                       sizeof(data), &dataLen, &used) ==
+               ((SSF_HTTP_CONFIG_MAX_CHUNK_LINE >= 3u) ? SSF_HTTP_HDR_CHUNK_DONE :
+                                                         SSF_HTTP_HDR_CHUNK_MALFORMED));
+    SSF_ASSERT((SSF_HTTP_CONFIG_MAX_CHUNK_LINE < 3u) || ((dataLen == 0u) && (used == 7u)));
 
     /* Every vector, at every split */
+    if (SSF_HTTPHDR_UT_HAS_CHUNK_LIMITS)
     {
         size_t i;
 
@@ -1554,12 +1578,13 @@ static void _SSFHTTPHdrUTChunked(void)
         static uint8_t body[SSF_HTTP_CONFIG_MAX_CHUNK_LINE + 32u];
         uint32_t form;
 
-        for (form = 0; form < 2u; form++)
+        /* form 0: zeros then "1"; form 1: "1;" then an extension name, which needs a line of */
+        /* 3 bytes or more to be valid at all */
+        for (form = 0; form < ((SSF_HTTP_CONFIG_MAX_CHUNK_LINE >= 3u) ? 2u : 1u); form++)
         {
             size_t n = 0;
             size_t lineLen;
 
-            /* form 0: zeros then "1"; form 1: "1;" then an extension name */
             for (lineLen = SSF_HTTP_CONFIG_MAX_CHUNK_LINE;
                  lineLen <= (SSF_HTTP_CONFIG_MAX_CHUNK_LINE + 1u); lineLen++)
             {
@@ -1838,7 +1863,9 @@ static void _SSFHTTPHdrUTChunkEncode(void)
         }
     }
 
-    /* Round trips: content cut into chunks, encoded, then decoded by both decoders */
+    /* Round trips: content cut into chunks, encoded, then decoded by both decoders (the */
+    /* encoder writes two digits per byte, so the decoder's line limit must take them all) */
+    if (SSF_HTTP_CONFIG_MAX_CHUNK_LINE >= SSF_HTTP_HDR_CHUNK_SIZE_MAX_DIGITS)
     {
         static uint8_t content[300];
         static uint8_t enc[4096];
@@ -1931,11 +1958,15 @@ void SSFHTTPHdrUnitTest(void)
 {
     _SSFHTTPHdrUTBuild();
     _SSFHTTPHdrUTParseHead();
-    _SSFHTTPHdrUTContentLength();
-    _SSFHTTPHdrUTContentLengthEdges();
-    _SSFHTTPHdrUTListShapes();
-    _SSFHTTPHdrUTTransferEncoding();
-    _SSFHTTPHdrUTTransferEncodingEdges();
+    /* These build heads of several fields throughout (SSF_HTTPHDR_UT_FIELDS) */
+    if (SSF_HTTPHDR_UT_HAS_FIELDS)
+    {
+        _SSFHTTPHdrUTContentLength();
+        _SSFHTTPHdrUTContentLengthEdges();
+        _SSFHTTPHdrUTTransferEncoding();
+        _SSFHTTPHdrUTTransferEncodingEdges();
+        _SSFHTTPHdrUTListShapes();
+    }
     _SSFHTTPHdrUTChunked();
     _SSFHTTPHdrUTChunkEncode();
 }

@@ -9,7 +9,7 @@
 # Usage:  ./tools/coverage/run.sh [<module>]
 #         ./tools/coverage/run.sh --clean
 #
-#         <module>  one of _crypto _codec _ecc _edc _fsm _storage _struct
+#         <module>  one of _crypto _codec _ecc _edc _fsm _net _storage _struct
 #                   _time _ui _osal _debug   (default: _crypto)
 #
 #         COV_CFLAGS  optional extra compiler flags for a configuration variant, e.g.
@@ -43,7 +43,7 @@ fi
 
 module=${1:-_crypto}
 case "$module" in
-    _codec|_crypto|_debug|_ecc|_edc|_fsm|_osal|_storage|_struct|_time|_ui) ;;
+    _codec|_crypto|_debug|_ecc|_edc|_fsm|_net|_osal|_storage|_struct|_time|_ui) ;;
     *) echo "[coverage] unknown module: $module" >&2; exit 64 ;;
 esac
 
@@ -143,6 +143,9 @@ fi
     rm -f *.gcov 2>/dev/null
     for src in $srcs; do
         obj_dir="$cov_dir/$(dirname "$src")"
+        # A source the build does not compile (e.g. a local file outside the ninja) has no
+        # .gcno; gcov would fail on it and end the script under set -e
+        [ -f "$obj_dir/$(basename "${src%.c}").gcno" ] || continue
         "$gcov_bin" -b -o "$obj_dir" "$src" 2>/dev/null
     done
 ) > "$cov_dir/gcov/$module/raw.txt"

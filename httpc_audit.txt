@@ -14,7 +14,7 @@ Method     : Three independent reviews (security, correctness, ssfhttphdr), each
              tree. Every finding below was then checked against the code; the ones marked
              PROVED were reproduced by rerunning the probe against unmodified library source.
              No library or test file in the repo was changed.
-Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01 FIXED.
+Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01, A02 FIXED.
 
 Summary
 -------
@@ -69,8 +69,8 @@ A01. Close() from eventFn on CLOSED(KEEPALIVE_IDLE) hits SSF_ASSERT         HIGH
              opened again cleanly. Red before the fix (SSF Assertion ssfhttpc.c:206), green
              after; features row thread0 passes (0 warnings).
 
-A02. Cancel() in eventFn, then Request() in that doneFn: the new request gets the     MEDIUM
-     old request's result
+A02. Cancel() in eventFn, then Request() in that doneFn: the new request gets  MEDIUM FIXED
+     the old request's result
     Where  : The eventFn call followed directly by _SSFHTTPCDone in _SSFHTTPCConnectFailed
              (ssfhttpc.c:318-319), _SSFHTTPCFail (333-334), _SSFHTTPCComplete's not-kept path
              (1013-1016), ACTIVE TO_TOTAL while opening (750-751).
@@ -86,6 +86,16 @@ A02. Cancel() in eventFn, then Request() in that doneFn: the new request gets th
     Proof  : PROVED (CorP1, CorP1b, both builds; rerun reproduced them).
     Fix    : After raising the event, if conn->isCancelling || conn->isClosing, return without
              _SSFHTTPCDone: Cancel() / Close() already reported the request.
+    Result : 2026-12-03, option (a). _SSFHTTPCEventDone() raises the event, then calls
+             _SSFHTTPCDone only if the eventFn neither cancelled nor closed; used at all four
+             sites (ConnectFailed, Fail, Complete not kept, TO_TOTAL while connecting). The
+             stale-retry path already had this check. Test: cancel T2 "Cancel from eventFn as
+             a request ends, then a Request from that doneFn", one case per site: the first
+             request ends CANCELLED alone, the new one opens a second connection, is sent,
+             and ends OK / 200, two doneFn calls in all. Each case red alone before the fix
+             (first result overwritten), green after; features row thread0 passes (0
+             warnings). The mock gained isOpenRefusedOnce (the new request's open must
+             succeed).
 
 A03. SSFHTTPCTask()'s return value and *nextTimeoutOpt miss ready work               MEDIUM
     Where  : _SSFHTTPCPumpOpen success posts with no _SSFHTTPCPollSoon (ssfhttpc.c:1945-1949);

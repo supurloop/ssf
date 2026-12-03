@@ -301,6 +301,20 @@ static void _SSFHTTPCDone(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, uint16_
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Raises event, then ends the request with result, unless the eventFn cancelled it or closed    */
+/* the connection: that already ended it, and a request made since must not get this result.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCEventDone(SSFHTTPCConn_t *conn, SSFHTTPCEvent_t event,
+                               SSFHTTPCReason_t reason, SSFHTTPCResult_t result, uint16_t status)
+{
+    SSF_REQUIRE(conn != NULL);
+
+    _SSFHTTPCEvent(conn, event, reason);
+    if (conn->isCancelling || conn->isClosing) return;
+    _SSFHTTPCDone(conn, result, status);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Ends a failed attempt to connect: transport closed, CONNECT_FAILED, then doneFn (D13).        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCConnectFailed(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
@@ -315,8 +329,7 @@ static void _SSFHTTPCConnectFailed(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result
     if (result == SSF_HTTPC_RESULT_CONNECT_TIMEOUT) reason = SSF_HTTPC_REASON_CONNECT_TIMEOUT;
     if (result == SSF_HTTPC_RESULT_TLS_FAILED) reason = SSF_HTTPC_REASON_TLS_FAILED;
     _SSFHTTPCCloseTransport(conn);
-    _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CONNECT_FAILED, reason);
-    _SSFHTTPCDone(conn, result, 0);
+    _SSFHTTPCEventDone(conn, SSF_HTTPC_EVENT_CONNECT_FAILED, reason, result, 0);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -330,8 +343,7 @@ static void _SSFHTTPCFail(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, SSFHTTP
     SSF_REQUIRE((reason > SSF_HTTPC_REASON_NONE) && (reason < SSF_HTTPC_REASON_MAX));
 
     _SSFHTTPCCloseTransport(conn);
-    _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED, reason);
-    _SSFHTTPCDone(conn, result, status);
+    _SSFHTTPCEventDone(conn, SSF_HTTPC_EVENT_CLOSED, reason, result, status);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -747,8 +759,8 @@ static void _SSFHTTPCStateActive(SSFSMEventId_t eid, const SSFSMData_t *data,
         if (isOpening)
         {
             _SSFHTTPCCloseTransport(conn);
-            _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CONNECT_FAILED, SSF_HTTPC_REASON_TIMEOUT);
-            _SSFHTTPCDone(conn, SSF_HTTPC_RESULT_TOTAL_TIMEOUT, 0);
+            _SSFHTTPCEventDone(conn, SSF_HTTPC_EVENT_CONNECT_FAILED, SSF_HTTPC_REASON_TIMEOUT,
+                               SSF_HTTPC_RESULT_TOTAL_TIMEOUT, 0);
         }
         else
         {
@@ -1010,8 +1022,10 @@ static void _SSFHTTPCComplete(SSFHTTPCConn_t *conn, uint16_t status, size_t mess
         /* No */
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCCloseTransport(conn);
-        _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED, (conn->rxLen > messageLen) ?
-                       SSF_HTTPC_REASON_PROTOCOL : SSF_HTTPC_REASON_NOT_PERSISTENT);
+        _SSFHTTPCEventDone(conn, SSF_HTTPC_EVENT_CLOSED, (conn->rxLen > messageLen) ?
+                           SSF_HTTPC_REASON_PROTOCOL : SSF_HTTPC_REASON_NOT_PERSISTENT,
+                           SSF_HTTPC_RESULT_OK, status);
+        return;
     }
     _SSFHTTPCDone(conn, SSF_HTTPC_RESULT_OK, status);
 }

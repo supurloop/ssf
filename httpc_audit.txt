@@ -14,7 +14,7 @@ Method     : Three independent reviews (security, correctness, ssfhttphdr), each
              tree. Every finding below was then checked against the code; the ones marked
              PROVED were reproduced by rerunning the probe against unmodified library source.
              No library or test file in the repo was changed.
-Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. None fixed.
+Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01 FIXED.
 
 Summary
 -------
@@ -47,7 +47,7 @@ Summary
 SECTION 1. SSFHTTPC FINDINGS
 ===============================================================================
 
-A01. Close() from eventFn on CLOSED(KEEPALIVE_IDLE) hits SSF_ASSERT               HIGH
+A01. Close() from eventFn on CLOSED(KEEPALIVE_IDLE) hits SSF_ASSERT         HIGH FIXED
     Where  : ssfhttpc.c:1419-1427 (CLOSING, SHUT_DONE / TO_SHUTDOWN)
     Defect : The handler raises CLOSED and only then tests conn->isClosing. A Close() made
              inside that eventFn sets isClosing and queues a CLOSE, so the handler releases the
@@ -61,6 +61,13 @@ A01. Close() from eventFn on CLOSED(KEEPALIVE_IDLE) hits SSF_ASSERT             
     Proof  : PROVED (probe CorP2, both thread-support builds; rerun reproduced it).
     Fix    : Sample wasClosing = conn->isClosing before raising the event; release only if it
              was already set. A Close() made during the event is released by its own CLOSE.
+    Result : 2026-12-03, option (a). CLOSING samples isClosing before raising CLOSED and
+             releases only on that sample; a Close() from the eventFn is ended by its CLOSE
+             in IDLE (_SSFHTTPCEnd: no second CLOSED, the transport is already closed).
+             Test: keep-alive T4 "Close() from eventFn" (ssfhttpc_ut.c): CLOSED
+             (KEEPALIVE_IDLE) once, log "CHDX", one transport close, the slot freed and
+             opened again cleanly. Red before the fix (SSF Assertion ssfhttpc.c:206), green
+             after; features row thread0 passes (0 warnings).
 
 A02. Cancel() in eventFn, then Request() in that doneFn: the new request gets the     MEDIUM
      old request's result

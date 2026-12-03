@@ -1406,6 +1406,7 @@ static void _SSFHTTPCStateClosing(SSFSMEventId_t eid, const SSFSMData_t *data,
                                   SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
 {
     SSFHTTPCConn_t *conn;
+    bool isClosing;
 
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
@@ -1418,12 +1419,14 @@ static void _SSFHTTPCStateClosing(SSFSMEventId_t eid, const SSFSMData_t *data,
         break;
     case SSF_SM_EVENT_HTTPC_SHUT_DONE:
     case SSF_SM_EVENT_HTTPC_TO_SHUTDOWN:
-        /* Done, failed, or cut off: closed; after Close() the slot is free again */
+        /* Done, failed, or cut off: closed; after Close() the slot is free again. A Close() */
+        /* from this CLOSED's eventFn is ended by its own CLOSE in IDLE, not here (A01) */
+        isClosing = conn->isClosing;
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCCloseTransport(conn);
         _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED,
-                       conn->isClosing ? SSF_HTTPC_REASON_APP_CLOSE : conn->closeReason);
-        if (conn->isClosing) _SSFHTTPCRelease(conn);
+                       isClosing ? SSF_HTTPC_REASON_APP_CLOSE : conn->closeReason);
+        if (isClosing) _SSFHTTPCRelease(conn);
         break;
     case SSF_SM_EVENT_HTTPC_REQUEST:
         /* A request while keepAliveIdle closes the connection: closed now, then connecting */

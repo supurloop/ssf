@@ -4808,6 +4808,22 @@ static void _SSFHTTPCUTCancel(void)
     SSF_ASSERT((conn->state == SSF_HTTPC_STATE_IDLE) && (conn->magic != 0u));
     _SSFHTTPCUTEnd(conn);
 
+    /* T4 keepAliveIdle's CLOSED with Close() from eventFn: freed by its own CLOSE, once, with */
+    /* no second CLOSED; the slot opens again cleanly (A01) */
+    conn = _SSFHTTPCUTKept(0, &rec, 20u);
+    _SSFHTTPCUTFeed(kept, 2u);
+    rec.isCloseInEvent = true;
+    _SSFHTTPCUTPumpUntil(&rec, 'X');
+    SSF_ASSERT(rec.reason == SSF_HTTPC_REASON_KEEPALIVE_IDLE);
+    _SSFHTTPCUTUntilFree(conn);
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT((strcmp(rec.log, "CHDX") == 0) && (_utMock[0].closeCount == 1u));
+    conn = _SSFHTTPCUTKept(0, &rec, SSF_HTTPC_UT_LONG);
+    _SSFHTTPCUTFeed(kept, 2u);
+    SSF_ASSERT(strcmp(rec.log, "CHD") == 0);
+    _SSFHTTPCUTEnd(conn);
+    _SSFHTTPCUTUntilFree(conn);
+
     /* T4 A Request while keepAliveIdle shuts down: closed at once, connecting again */
     conn = _SSFHTTPCUTKept(0, &rec, 20u);
     _SSFHTTPCUTFeed(kept, 2u);

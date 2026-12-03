@@ -47,8 +47,8 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              after Cloudflare heads failed, with tests; full ./ssf not run).
              V03 committed 905bd9b (matrix rows, _net coverage, XC16, 12 cross targets run
              one at a time; see 30.7). The m68k ssfmpool test fixed in faeb564: all 12 pass.
-             V04 done, uncommitted (stack and size in ssfhttpc.md, SSF_HTTPC_CONFIG_ENABLE_TLS,
-             tools/stack-usage; see 31.8).
+             V04 committed 1207b75 (stack and size in ssfhttpc.md, SSF_HTTPC_CONFIG_ENABLE_TLS,
+             tools/stack-usage; see 31.8; full ./ssf not run).
              M14 (optional).
              G08 added 2026-12-02 from the audit of 3b57e1c (ssftlsc accessor, amends U35):
              awaiting approval.

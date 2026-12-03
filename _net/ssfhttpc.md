@@ -243,7 +243,10 @@ machine handler, where the client may be called back safely.
 - **idleTimeout** ends a request whose connection makes no progress for that long while it sends
   (`SENDING`) or receives the body (`RECV_BODY`): `SSF_HTTPC_RESULT_IDLE_TIMEOUT`, reason
   `SSF_HTTPC_REASON_TIMEOUT`. Bytes moving either way, or the app taking body bytes, restart it;
-  bytes held by the app stop it.
+  bytes held by the app stop it. It bounds silence, not duration: a peer that sends (or takes)
+  one byte just inside each `idleTimeout` is never idle and can hold the slot indefinitely
+  (`maxBodyLen` bounds bytes, not time). Set `totalTimeoutOpt` on a request to a server that is
+  not trusted.
 - **totalTimeoutOpt** (non-zero) is one deadline for the whole request, from `SSFHTTPCRequest()`
   to `doneFn`, whatever it is doing, the app holding body bytes included; the phase timeouts run
   alongside it. When it passes, the request ends with `SSF_HTTPC_RESULT_TOTAL_TIMEOUT` and the
@@ -748,7 +751,7 @@ Accepts a request on an open, idle connection and builds its head (see
 | `isRetryAllowed` | Allow one retry if a kept connection turns out stale (see [Design](#design)); cleared for a method that is not idempotent and for a streamed body. |
 | `responseTimeoutOpt` | 0 for the connection's `responseTimeout`, else this request's. |
 | `maxBodyLen` | 0 for no cap, else the most body bytes delivered. |
-| `totalTimeoutOpt` | 0 for none, else the most the whole request may take, `Request()` to `doneFn`. |
+| `totalTimeoutOpt` | 0 for none, else the most the whole request may take, `Request()` to `doneFn`. With 0, a server that trickles bytes can hold the request indefinitely (see [Receiving](#design-receiving)); set it for a server that is not trusted. |
 | `headFnOpt` | Called with the final response head; false aborts the request. |
 | `bodyInFnOpt` | Gets the response body in spans; takes some or all of each; false aborts. NULL discards the body. |
 | `doneFn`, `ctxOpt` | Required; called exactly once when the request ends. `ctxOpt` goes to every callback. |

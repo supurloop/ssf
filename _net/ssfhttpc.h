@@ -200,7 +200,7 @@ typedef struct
     bool isRetryAllowed;                 /* Idempotent methods may be retried once */
     uint64_t maxBodyLen;                 /* 0 => no cap */
     SSFPortTick_t responseTimeoutOpt;    /* 0 => the connection's */
-    SSFPortTick_t totalTimeoutOpt;       /* 0 => none */
+    SSFPortTick_t totalTimeoutOpt;       /* 0 => none; set it for an untrusted server */
     SSFHTTPCHeadFn_t headFnOpt;
     SSFHTTPCBodyInFn_t bodyInFnOpt;      /* NULL => body discarded */
     SSFHTTPCDoneFn_t doneFn;

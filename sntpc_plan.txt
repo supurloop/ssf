@@ -24,6 +24,7 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              M01 committed 0f8d3cb (spot-checked with an ssfsntpc-only driver; full ./ssf not
              run; see 9.12). G02 (ssfnettreck datagram mode) deferred 2026-12-03.
              M02 detailed plan (section 10) written 2026-12-03: U12..U14 approved 2026-12-03.
+             M02 committed 1764f2c (spot-checked as M01; see 10.11).
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -961,3 +962,22 @@ changes.
           reads as ~65536 s and fails C8.
       (b) Signed, negatives clamped to 0: accepts such servers but trusts a field the current
           RFC says cannot be negative.
+
+10.11 AS BUILT (1764f2c)
+  - As planned, plus: _SSFSNTPCNTPToUnixSysForTest() returns the ticks directly (no bool: the
+    conversion cannot fail). SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX gained an #error upper bound of
+    2085978496 (the end of era 0): a later pivot would put era-1 values below the window, so
+    "any" in 9.5 was wrong. The parser SSF_REQUIREs T4 - T1 <= INT64_MAX / 2 (callers pass at
+    most 60 s), and refuses a server interval 3 s or more past the round trip before the
+    multiply (BAD_DELAY), which keeps every product in range at 10^9 ticks per second.
+  - T17's huge-local-interval case gives BAD_DISTANCE, not BAD_DELAY: the delay is then huge
+    and positive, so C8 refuses it.
+  - Results: T1..T20 pass with thread support 1 and 0, each also under ASan/UBSan. gcov: every
+    line runs; untaken branches are REQUIRE false sides in static helpers.
+  - Mutations (a)..(e) and (g) each fail a test. Planned (f), C8 without the tick scale, cannot
+    be seen at 1000 ticks per second (ms and ticks coincide), so it was replaced by C8's
+    > -> >=, which fails T18. Extra mutations also caught: T3 < T2 check removed, the
+    precision cap removed, the stratum bound 16 -> 17, the tolerance +1 on the shifted path.
+  - ./build-linux.sh no warnings; Cortex-M4 / M0+ compile; doccheck on ssfsntpc.md passes.
+  - Until M03 calls them, the codec functions are used only by the unit-test wrappers; every
+    SSF build enables the unit tests, and the build flags carry -Wno-unused.

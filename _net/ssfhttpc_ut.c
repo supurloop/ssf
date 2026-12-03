@@ -5277,6 +5277,87 @@ static void _SSFHTTPCUTHelpers(void)
 /* Runs the ssfhttpc unit tests.                                                                 */
 /* --------------------------------------------------------------------------------------------- */
 /* --------------------------------------------------------------------------------------------- */
+/* Release hook: counts released slots whose whole heap block is zero (A08).                     */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _utBlockWipedCount;
+
+static void _SSFHTTPCUTCheckBlockWiped(const SSFHTTPCConn_t *conn)
+{
+    const uint8_t *b = (const uint8_t *)conn->block;
+    size_t n = (size_t)conn->opts.txBufSize + (size_t)conn->opts.rxBufSize +
+               sizeof(SSF_HTTPC_UT_HOSTNAME);
+    size_t i;
+
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
+    if (conn->tls != NULL) n += sizeof(*conn->tls);
+#endif
+    for (i = 0; i < n; i++) { if (b[i] != 0u) return; }
+    _utBlockWipedCount++;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks that a released slot's heap block is wiped: request head (credentials), body and the  */
+/* response, plain and https (A08).                                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTWipe(void)
+{
+    static const SSFNetIOResult_t ok[] = { SSF_NET_IO_SUCCESS };
+    static const SSFHTTPHdrField_t auth[] = { { "Authorization", "Basic dXNlcjpzZWNyZXQ=" } };
+    static const char answer[] = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsecret";
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
+    static const SSFTLSCTrustStore_t trust = { NULL, NULL, 0 };
+    SSFHTTPCTLSOpts_t tls;
+#endif
+    SSFHTTPCConnOpts_t opts;
+    SSFHTTPCUTRec_t rec;
+    SSFHTTPCConn_t *conn;
+    SSFHTTPCReq_t req;
+    uint32_t k;
+
+    SSFHTTPCInit();
+    _SSFHTTPCReleaseHookForTest = _SSFHTTPCUTCheckBlockWiped;
+    _utBlockWipedCount = 0;
+
+    /* Plain: a POST with credentials and a body, its response received, then closed */
+    _SSFHTTPCUTOpts(&opts, SSF_HTTPC_UT_HOSTNAME, 0);
+    conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+    _utMock[0].pollSeqOpt = ok;
+    _utMock[0].pollSeqLen = 1u;
+    _SSFHTTPCUTReq(&req, "POST", "/");
+    req.fieldsOpt = auth;
+    req.fieldCount = 1u;
+    req.bodyOpt = (const uint8_t *)"body-secret";
+    req.bodyLen = 11u;
+    req.doneFn = _SSFHTTPCUTRecDone;
+    req.bodyInFnOpt = _SSFHTTPCUTRecBody;
+    req.ctxOpt = &rec;
+    SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+    for (k = 0; (k < 100u) && (conn->state != SSF_HTTPC_STATE_RECV_HEAD); k++) _SSFHTTPCUTPump();
+    SSF_ASSERT(conn->state == SSF_HTTPC_STATE_RECV_HEAD);
+    _SSFHTTPCUTMockIn(0, answer, strlen(answer));
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((rec.result == SSF_HTTPC_RESULT_OK) && (rec.bodyLen == 6u));
+    _SSFHTTPCUTEnd(conn);
+    _SSFHTTPCUTUntilFree(conn);
+    SSF_ASSERT(_utBlockWipedCount == 1u);
+
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
+    /* https: the same request head written into the tx buffer, then closed */
+    memset(&tls, 0, sizeof(tls));
+    tls.trust = &trust;
+    _SSFHTTPCUTOpts(&opts, SSF_HTTPC_UT_HOSTNAME, 0);
+    opts.tlsOpt = &tls;
+    conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+    SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTUntilFree(conn);
+    SSF_ASSERT(_utBlockWipedCount == 2u);
+#endif
+    _SSFHTTPCReleaseHookForTest = NULL;
+    SSFHTTPCDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs the documented app loop (SSFSMTask(), then SSFHTTPCTask(), then a wait of exactly the    */
 /* next timeout) until conn's request ends or, if isToHead, its request is all sent; returns the */
 /* ticks it took. The cap is far below the phase timers, so a wait to one shows.                 */
@@ -5403,6 +5484,7 @@ void SSFHTTPCUnitTest(void)
     _SSFHTTPCUTStream();
     _SSFHTTPCUTCancel();
     _SSFHTTPCUTLoopCadence();
+    _SSFHTTPCUTWipe();
     _SSFHTTPCUTHelpers();
     SSFSMDeInit();
 }

@@ -32,6 +32,8 @@ machine handler, where the client may be called back safely.
 - [`_codec/ssfmatch.h`](../_codec/ssfmatch.md) — case-insensitive field names
 - [`_codec/ssfdec.h`](../_codec/ssfdec.md) — Content-Length values
 - [`_codec/ssfbase64.h`](../_codec/ssfbase64.md) — [`SSFHTTPCBasicAuth()`](#ssfhttpcbasicauth)
+- [`_crypto/ssfcrypt.h`](../_crypto/ssfcrypt.md) — `SSFCryptSecureZero()`: a released connection's
+  buffers (request head, body, response) and `SSFHTTPCBasicAuth()`'s scratch are wiped
 - [`_opt/ssfhttpc_opt.h`](../_opt/ssfhttpc_opt.h) (aggregated through `ssfoptions.h`, before
   `ssfsm_opt.h`)
 

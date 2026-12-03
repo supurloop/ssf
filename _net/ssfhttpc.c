@@ -38,6 +38,7 @@
 #include "ssfdec.h"
 #include "ssfmatch.h"
 #include "ssfbase64.h"
+#include "ssfcrypt.h"
 #include "ssfsm.h"
 #include "ssfhttphdr.h"
 #include "ssfhttpc.h"
@@ -538,14 +539,28 @@ static bool _SSFHTTPCBuildHead(const SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCRelease(SSFHTTPCConn_t *conn)
 {
+    size_t hostLen = 0;
+    size_t blockSize;
+
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(conn->magic == SSF_HTTPC_CONN_MAGIC);
     SSF_REQUIRE(conn->isTransportOpen == false);
 
+    /* The block's size, as Open() made it: [TLS session][tx buffer][rx buffer][host NUL] */
+    SSF_ASSERT(SSFStrLen(conn->opts.host, SSF_HTTPC_CONFIG_MAX_HOST_SIZE, &hostLen));
+    blockSize = (size_t)conn->opts.txBufSize + (size_t)conn->opts.rxBufSize + hostLen + 1u;
+
     /* The TLS session's keys and state are wiped before the memory goes back */
 #if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
-    if (conn->tls != NULL) SSFTLSCDeInit(conn->tls);
+    if (conn->tls != NULL)
+    {
+        SSFTLSCDeInit(conn->tls);
+        blockSize += sizeof(SSFTLSCSession_t);
+    }
 #endif
+
+    /* So are the request (credentials, body) and response bytes in the buffers (A08) */
+    SSFCryptSecureZero(conn->block, blockSize);
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
     if (_SSFHTTPCReleaseHookForTest != NULL) _SSFHTTPCReleaseHookForTest(conn);
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
@@ -1864,6 +1879,9 @@ bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t ou
         SSF_ASSERT(SSFBase64Encode(group, n, &outStr[at], outSize - at, NULL));
         at += 4u;
     }
+
+    /* No password bytes are left on the stack (A08) */
+    SSFCryptSecureZero(group, sizeof(group));
     return true;
 }
 

@@ -14,7 +14,7 @@ Method     : Three independent reviews (security, correctness, ssfhttphdr), each
              tree. Every finding below was then checked against the code; the ones marked
              PROVED were reproduced by rerunning the probe against unmodified library source.
              No library or test file in the repo was changed.
-Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A07 FIXED.
+Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A08 FIXED.
 
 Summary
 -------
@@ -232,7 +232,7 @@ A07. 16-bit size_t: txBufSize / rxBufSize >= 64 KiB overflow the heap block     
              XC16 v2.10 (PIC24FJ256GA705, thread support 0) with no warnings. ssfhttpc.md: the
              "Heap block size" note replaces the "branch not reachable on a 64-bit host" note.
 
-A08. tx / rx buffers go back to the heap unwiped; BasicAuth leaves password bytes      LOW
+A08. tx / rx buffers go back to the heap unwiped; BasicAuth leaves password bytes LOW FIXED
     Where  : ssfhttpc.c:525-540 (_SSFHTTPCRelease wipes only the TLS session), 1770 (group[3])
     Defect : The tx buffer holds the last request head (Authorization, cookies) and the rx
              buffer decrypted response data; both are freed as they are. SSFHTTPCBasicAuth
@@ -241,6 +241,17 @@ A08. tx / rx buffers go back to the heap unwiped; BasicAuth leaves password byte
     Fix    : Keep the block size in the slot and wipe the block before _SSFHTTPCFree; wipe
              group at the end of SSFHTTPCBasicAuth (use the SSF secure-zero helper so the
              compiler cannot drop it).
+    Result : 2026-12-03, option (a). _SSFHTTPCRelease() recomputes the block size from the
+             options (TLS session, tx, rx, host NUL) and wipes the whole block with
+             SSFCryptSecureZero() after the TLS session's DeInit, before the free;
+             SSFHTTPCBasicAuth() wipes group[3] before returning. New dependency _crypto/
+             ssfcrypt (two functions), listed in ssfhttpc.md. Test: _SSFHTTPCUTWipe with a
+             release hook requiring every byte of the block to be zero: a plain POST with an
+             Authorization field and a body, its response received; an https connection with
+             the same request head built. Red before the fix (the request head left in the tx
+             buffer), green after; features rows thread0 and tls0 pass (0 warnings). The
+             group[3] wipe is by code read only. Stack and Size tables in ssfhttpc.md not
+             re-measured (see the end of the fixes).
 
 A09. Bytes received while SENDING do not count as idle progress                       LOW
     Where  : _SSFHTTPCPumpRecv (ssfhttpc.c:2077-2083) never sets lastProgress; only sends

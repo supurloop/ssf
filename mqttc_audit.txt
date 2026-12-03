@@ -25,7 +25,7 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              changed.
 Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
              C13 lists what was checked and found sound.
-             Fixed: C01, C02, C03, C04, C05, C06, C07, C08, P01, P02.
+             Fixed: C01, C02, C03, C04, C05, C06, C07, C08, C09, P01, P02.
 
 Summary
 -------
@@ -321,7 +321,7 @@ C08. RX_PUBLISH_DROPPED is reported while STOPPING, contrary to the docs        
              SSFAWSProv unit tests (clean build); config rows thread0, httpcmqttc, mqttcsmall;
              XC16 compile with no warnings; doccheck (only the C11 item 11 failure).
 
-C09. Subscribe-retry mapping is not reset between connections                        INFO
+C09. Subscribe-retry mapping is not reset between connections                        INFO  DONE
     Where  : ssfmqttc.c:780-797; isSubRetryPending, subRetryCount and subRetryIndex[] are
              cleared on Session entry only, not on teardown
     Defect : With thread support 1, a SUBACK framed in the same read as CONNACK (before
@@ -335,6 +335,18 @@ C09. Subscribe-retry mapping is not reset between connections                   
     Note   : Since the C03 fix a SUBACK behind CONNACK is framed only after CONNACK is
              handled, so the SUBSCRIBING entry has already reset isSubRetryPending and the
              stale mapping is no longer used. By reading; recheck when C09 is taken up.
+    Result : Closed as fixed by C03, no library change. Rechecked: SUBACK staging reads the
+             retry fields when the pump frames it; with one control event outstanding, a SUBACK
+             behind CONNACK waits until CONNACK is handled, whose transition into the session
+             resets them first. A refused CONNACK's teardown discards the framing buffer; a
+             SUBACK before CONNACK fails CONNECTING with PROTOCOL; thread support 0 was never
+             affected. Regression test: ScenarioSubRetryAcrossLinks: a retry for "a/b" and "d"
+             outstanding (id 2) when the peer closes; on reconnect CONNACK and a SUBACK granting
+             all three filters (id 3) arrive in one read; READY with reason NONE and results {1,
+             0, 1}. It passes now; with C03's one-at-a-time gate removed (burst test skipped) it
+             fails with READY SUBSCRIBE_DOWNGRADED: the SUBACK read through the old retry
+             mapping. The teardown reset was not added, as no test could make it fail first
+             while C03 holds. Checked: SSFMQTTC unit test, thread support 1 and the thread0 row.
 
 C10. Minor ordering and timing nuances                                               INFO
     a) Thread support 1: a PUBLISH framed after CONNACK in the same read still sees

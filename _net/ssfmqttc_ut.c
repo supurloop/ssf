@@ -4012,6 +4012,48 @@ static void _SSFMQTTCUTGoReadyRefusedAD(SSFMQTTCOpts_t *opts)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests a SUBACK read with CONNACK is matched to the new SUBSCRIBE, not an old retry (C09).     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioSubRetryAcrossLinks(void)
+{
+    static const uint8_t retryAD2[] =
+    { 0x82, 0x0C, 0x00, 0x02, 0x00, 0x03, 'a', '/', 'b', 0x01, 0x00, 0x01, 'd', 0x01 };
+    static const uint8_t subAckAll3[] = { 0x90, 0x05, 0x00, 0x03, 0x01, 0x00, 0x01 };
+    static const SSFMQTTCUTEventRec_t lost[] =
+    { { SSF_MQTTC_EVENT_DISCONNECTED, SSF_MQTTC_REASON_PEER_CLOSED } };
+    static const SSFMQTTCUTEventRec_t ready[] =
+    {
+        { SSF_MQTTC_EVENT_CONNECTED, SSF_MQTTC_REASON_NONE },
+        { SSF_MQTTC_EVENT_READY, SSF_MQTTC_REASON_NONE },
+    };
+    static const uint8_t resultsAll[] = { 1, 0, 1 };
+    static SSFMQTTCOpts_t opts;
+
+    /* A retry for "a/b" and "d" is outstanding (id 2) when the link drops */
+    _SSFMQTTCUTSubOptsInit(&opts, _utThreeSubs, 3);
+    _SSFMQTTCUTGoReadyRefusedAD(&opts);
+    (void)_SSFMQTTCUTPumpUntilTx(sizeof(retryAD2),
+                                 SSF_MQTTC_CONFIG_SUB_RETRY_TICKS + SSF_MQTTC_UT_LOAD_TICKS);
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(retryAD2));
+    _utMock.recvEmptyResult = SSF_NET_IO_CLOSED;
+    _SSFMQTTCUTPump();
+    _utMock.recvEmptyResult = SSF_NET_IO_WANT_READ;
+    _SSFMQTTCUTExpectEvents(lost, 1);
+
+    /* On reconnect CONNACK and a SUBACK for all three filters (id 3) arrive in one read */
+    (void)_SSFMQTTCUTPumpUntilTx(sizeof(_utPktConnect),
+                                 (SSF_MQTTC_UT_BACKOFF_TICKS * 4u) + SSF_MQTTC_UT_LOAD_TICKS);
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktConnect));
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktConnAckOk));
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(subAckAll3));
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCIsReady());
+    _SSFMQTTCUTExpectEvents(ready, 2);
+    _SSFMQTTCUTExpectSubResults(resultsAll, 3);
+    _SSFMQTTCUTEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Tests refused filters are re-subscribed every SUB_RETRY_TICKS until granted.                  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioSubRetry(void)
@@ -5547,6 +5589,7 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTScenarioConnectFailures();
     _SSFMQTTCUTScenarioSessionTimeouts();
     _SSFMQTTCUTScenarioSubRetry();
+    _SSFMQTTCUTScenarioSubRetryAcrossLinks();
     _SSFMQTTCUTScenarioWill();
     _SSFMQTTCUTScenarioStopPaths();
     _SSFMQTTCUTScenarioStopFromCallback();

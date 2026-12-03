@@ -1457,7 +1457,14 @@ static void _SSFHTTPCStateClosing(SSFSMEventId_t eid, const SSFSMData_t *data,
         {
             _SSFHTTPCCloseTransport(conn);
             _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED, conn->closeReason);
-            if (_SSFHTTPCOpenTransport(conn) == false)
+
+            /* Did the app close the connection, or cancel the request, from its eventFn? Its */
+            /* CLOSE or CANCEL ends it in IDLE; nothing is opened (A04) */
+            if (conn->isClosing || conn->isCancelling)
+            {
+                _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+            }
+            else if (_SSFHTTPCOpenTransport(conn) == false)
             {
                 _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
                 _SSFHTTPCConnectFailed(conn, SSF_HTTPC_RESULT_CONNECT_FAILED);

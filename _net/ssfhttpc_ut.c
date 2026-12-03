@@ -4926,6 +4926,37 @@ static void _SSFHTTPCUTCancel(void)
     _SSFHTTPCUTEnd(conn);
     _SSFHTTPCUTUntilFree(conn);
 
+    /* T4 The same, with Close() (i 0) or Cancel() (i 1) from that CLOSED's eventFn: no new */
+    /* transport is opened; one CLOSED; closed: the slot freed, cancelled: left IDLE (A04) */
+    for (i = 0; i < 2u; i++)
+    {
+        conn = _SSFHTTPCUTKept(0, &rec, 20u);
+        _SSFHTTPCUTFeed(kept, 2u);
+        _utMock[0].shutSeqOpt = shutNever;
+        _utMock[0].shutSeqLen = 1u;
+        for (start = _SSFHTTPCUTNow(); conn->state != SSF_HTTPC_STATE_CLOSING; )
+        {
+            _SSFHTTPCUTPump();
+            SSF_ASSERT((_SSFHTTPCUTNow() - start) < 1000u);
+        }
+        _SSFHTTPCUTRecReset(&rec);
+        rec.isCloseInEvent = (i == 0u);
+        rec.isCancelInClosed = (i == 1u);
+        _SSFHTTPCUTGet(conn, &rec);
+        _SSFHTTPCUTDrain();
+        for (k = 0; k < 4u; k++) _SSFHTTPCUTPump();
+        SSF_ASSERT((strcmp(rec.log, "XD") == 0) && (rec.result == SSF_HTTPC_RESULT_CANCELLED));
+        SSF_ASSERT((rec.reason != SSF_HTTPC_REASON_APP_CLOSE) && (_utMock[0].openCount == 1u));
+        if (i == 0u) SSF_ASSERT(conn->magic == 0u);
+        else
+        {
+            SSF_ASSERT((conn->state == SSF_HTTPC_STATE_IDLE) && (SSFHTTPCIsBusy(conn) == false));
+            _SSFHTTPCUTEnd(conn);
+            _SSFHTTPCUTUntilFree(conn);
+            SSF_ASSERT(strcmp(rec.log, "XD") == 0);
+        }
+    }
+
     /* T4 While keepAliveIdle shuts down: a Request whose connect is refused; a Request then */
     /* Cancel() (and, thread support 1, another Request before the CANCEL is handled) */
     for (i = 0; i < 3u; i++)

@@ -14,7 +14,7 @@ Method     : Three independent reviews (security, correctness, ssfhttphdr), each
              tree. Every finding below was then checked against the code; the ones marked
              PROVED were reproduced by rerunning the probe against unmodified library source.
              No library or test file in the repo was changed.
-Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01, A02, A03 FIXED.
+Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A04 FIXED.
 
 Summary
 -------
@@ -139,7 +139,7 @@ A03. SSFHTTPCTask()'s return value and *nextTimeoutOpt miss ready work         M
              poll that connects; the send-count and not-ready stream expectations follow the
              new contract. doccheck passes for ssfhttpc.md.
 
-A04. Close() / Cancel() from eventFn on the CLOSED raised in CLOSING REQUEST still     LOW
+A04. Close() / Cancel() from eventFn on the CLOSED raised in CLOSING REQUEST  LOW FIXED
      opens a transport
     Where  : ssfhttpc.c:1428-1438
     Defect : After _SSFHTTPCEvent(CLOSED, closeReason) the handler calls
@@ -149,6 +149,14 @@ A04. Close() / Cancel() from eventFn on the CLOSED raised in CLOSING REQUEST sti
              reports a second CLOSED(APP_CLOSE).
     Proof  : PROVED by the reviewer (CorP6); code read confirms the missing check.
     Fix    : After the event, if isClosing || isCancelling, go to IDLE without opening.
+    Result : 2026-12-03, option (a). CLOSING's REQUEST case re-checks isClosing /
+             isCancelling after raising CLOSED and goes to IDLE without opening; the queued
+             CLOSE ends the slot there (no second CLOSED, the transport is already closed),
+             a queued CANCEL is handled there. Test: cancel T4 "the same, with Close() or
+             Cancel() from that CLOSED's eventFn": one CLOSED, one open in all, closed: slot
+             freed, cancelled: left IDLE. Red before the fix (Close: a second CLOSED, whose
+             Close() trips its own contract check at ssfhttpc.c:1715; Cancel: openCount 2),
+             green after; features row thread0 passes (0 warnings).
 
 A05. Every Cancel() posts a CANCEL, even with one already queued                      LOW
     Where  : ssfhttpc.c:1867-1869

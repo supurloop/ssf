@@ -26,6 +26,7 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              M02 detailed plan (section 10) written 2026-12-03: U12..U14 approved 2026-12-03.
              M02 committed 1764f2c (spot-checked as M01; see 10.11).
              M03 detailed plan (section 11) written 2026-12-03: U15..U18 approved 2026-12-03.
+             M03 committed 9c724d4 (spot-checked as M01; see 11.12).
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -1138,3 +1139,23 @@ ssfsntpc only, plus new ssfsm event ids (integration wiring, as M01).
           Short timeouts (resolve, reply, start delay) run on real ticks.
       (b) Add a tick-source hook to ssfport for tests; changes a shared module, and every
           module's timers would need to honor it.
+
+11.12 AS BUILT (9c724d4)
+  - As planned, plus: ssfsm refuses a transition during a state's entry, so when open()
+    refuses, OPENING's entry posts IO_FAIL to itself (as the pump would) instead of failing
+    the query there. A new isConnected flag keeps pollOpen() from being called again while a
+    send is blocked (WANT_WRITE retries resend the same request). OPENING's exit closes the
+    transport unless the request was sent; AWAIT_REPLY's exit always closes it.
+  - The fake transport became scripted with benign defaults, and the test options default to
+    a start delay of up to an hour, so M01 / M02 tests stay in WAIT_START (a draw under a few
+    ms is about 1 in 10^6).
+  - Results: T1..T29 pass with thread support 1 and 0, each also under ASan/UBSan. gcov: every
+    line runs; the one untaken branch outside REQUIRE / ASSERT sides is the redraw of a zero
+    nonce (probability 2^-64).
+  - Mutations: (a), (c), (d), (f), (g) failed a test at once, plus extras (Task while stopping,
+    5 reads per call, OPENING's exit always closing). (b) T4 before recv and (e) retry wait
+    without jitter survived the first tests; T23 now holds a reply 5 ticks and T26 draws 20
+    retry waits, and both fail.
+  - ./build-linux.sh no warnings; Cortex-M4 / M0+ compile; doccheck on ssfsntpc.md passes. The
+    doc example now loops until the first time; it was compiled, not run, as it would query
+    pool.ntp.org (public servers are V02).

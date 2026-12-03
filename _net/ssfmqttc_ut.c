@@ -4454,6 +4454,40 @@ static void _SSFMQTTCUTScenarioStopCompletionBound(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests that a PUBACK received while STOPPING completes its publish true (C07).                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioStopPubAck(void)
+{
+    static const uint8_t pub1[] = { 0x32, 0x09, 0x00, 0x03, 'a', '/', 'b', 0x00, 0x02, 'h', 'i' };
+    static const uint8_t pubAck2[] = { 0x40, 0x02, 0x00, 0x02 };
+    static uint8_t ctx;
+    SSFMQTTCOpts_t opts;
+
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    SSF_ASSERT(SSFMQTTCTxPublish("a/b", (const uint8_t *)"hi", 2, SSF_MQTTC_QOS_1, false,
+                                 _SSFMQTTCUTTxDone, &ctx));
+    _SSFMQTTCUTPump();
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(pub1));
+
+    /* DISCONNECT cannot be delivered yet, so the stop is still flushing when the PUBACK lands */
+    _utMock.sendResult = SSF_NET_IO_WANT_WRITE;
+    SSFMQTTCStop();
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(pubAck2));
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPING);
+    SSF_ASSERT((_utTxDoneCount == 1) && (_utTxDoneTrueCount == 1) && (_utTxDoneLastCtx == &ctx));
+
+    /* The stop then completes with nothing more to report */
+    _utMock.sendResult = SSF_NET_IO_SUCCESS;
+    _SSFMQTTCUTPumpUntilState(SSF_MQTTC_STATE_STOPPED, SSF_MQTTC_UT_LOAD_TICKS);
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktDisconnect));
+    SSF_ASSERT(_utTxDoneCount == 1);
+    _SSFMQTTCUTEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Tests Stop called from a callback the pump makes: no packet follows DISCONNECT.               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioStopFromCallback(void)
@@ -5477,6 +5511,7 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTScenarioStoppedCallback();
     _SSFMQTTCUTScenarioWipe();
     _SSFMQTTCUTScenarioStopCompletionBound();
+    _SSFMQTTCUTScenarioStopPubAck();
     _SSFMQTTCUTScenarioPumpWake();
     _SSFMQTTCUTScenarioGracefulClose();
     _SSFMQTTCUTScenarioStringLimits();

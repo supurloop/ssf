@@ -24,7 +24,8 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              mqtt_rfc_audit.txt are not repeated. No library or test file in the repo was
              changed.
 Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
-             C13 lists what was checked and found sound. Fixed: C01, C03, C04, C05, C06, P01, P02.
+             C13 lists what was checked and found sound.
+             Fixed: C01, C03, C04, C05, C06, C07, P01, P02.
 
 Summary
 -------
@@ -266,6 +267,7 @@ C06. Stop() can delay a publish completion to about twice txPublishTimeout      
              failure).
 
 C07. A PUBACK received while STOPPING is ignored: an acknowledged publish reports false LOW
+                                                                                     DONE
     Where  : ssfmqttc.c:1802-1803 (STOPPING's default case drops RX_PUBACK)
     Defect : A QoS 1 publish in flight when Stop() is called, whose PUBACK arrives before
              the DISCONNECT is flushed, completes false. The doc's "publish, then Stop()"
@@ -273,6 +275,16 @@ C07. A PUBACK received while STOPPING is ignored: an acknowledged publish report
     Proof  : PROVED (thread support 0 and 1). ProbePubAckInStopping: "txDone=1 true=0 (PUBACK
              for id 2 was received before DISCONNECT)".
     Fix    : Handle RX_PUBACK in STOPPING with the session's PUBACK handling.
+    Result : Fixed. STOPPING handles RX_PUBACK with _SSFMQTTCSessionRxPubAck(), which only
+             removes the matching in-flight block and completes it true (no READY timer or
+             state); a TxPublish() from that callback is refused (state STOPPING). A PUBACK
+             after the DISCONNECT is delivered is still lost with the connection. ssfmqttc.md's
+             Stop() text says such a publish fires true. Test: ScenarioStopPubAck: a QoS 1
+             publish in flight, sends stalled, Stop(), its PUBACK injected: the callback fires
+             once true with its context while STOPPING; the stop then sends DISCONNECT and
+             nothing more is reported. It failed before the fix (true count 0). Checked:
+             SSFMQTTC, SSFAWSProv unit tests; config rows thread0, httpcmqttc; XC16 compile
+             with no warnings; doccheck (only the C11 item 11 failure).
 
 C08. RX_PUBLISH_DROPPED is reported while STOPPING, contrary to the docs             LOW
     Where  : ssfmqttc.c:641, :722-725 (reached in STOPPING: the receive loop still runs

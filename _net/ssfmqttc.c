@@ -1871,8 +1871,17 @@ static void _SSFMQTTCStateStopping(SSFSMEventId_t eid, const SSFSMData_t *data, 
         SSFSMTran(_SSFMQTTCStateStopped);
         break;
 
+    case SSF_SM_EVENT_MQTTC_RX_PUBACK:
+    {
+        SSFMQTTCEvPubAck_t ev;
+
+        SSF_SM_EVENT_DATA_ALIGN(ev);
+        _SSFMQTTCSessionRxPubAck(&ev);  /* The broker has the message; report it published */
+        break;
+    }
+
     default:
-        break;        /* Inbound packets and drops are ignored */
+        break;        /* Other inbound packets and drops are ignored */
     }
 }
 

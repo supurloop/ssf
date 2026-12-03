@@ -591,9 +591,10 @@ while stopping, so a pending publish completes within this bound, which may be l
 the attempt or backoff immediately.
 
 Completion is asynchronous: STOPPED is reported from `SSFSMTask()`, never from inside `Stop()`.
-Pending publish callbacks fire `false`. Queued inbound publishes are discarded without further
-offers or events. Called from the rxPublish callback, the stop starts once the callback returns:
-a QoS 1 PUBLISH the callback took is acknowledged first, then DISCONNECT is sent.
+Pending publish callbacks fire `false`, except that a QoS 1 publish whose PUBACK arrives while the
+stop is still delivering its DISCONNECT fires `true`. Queued inbound publishes are discarded
+without further offers or events. Called from the rxPublish callback, the stop starts once the
+callback returns: a QoS 1 PUBLISH the callback took is acknowledged first, then DISCONNECT is sent.
 
 Asserts if not started, including a second call for the same run.
 

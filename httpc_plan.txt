@@ -47,7 +47,7 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              after Cloudflare heads failed, with tests; full ./ssf not run).
              V03 committed 905bd9b (matrix rows, _net coverage, XC16, 12 cross targets run
              one at a time; see 30.7). The m68k ssfmpool test fixed in faeb564: all 12 pass.
-             V04 plan (section 31) written 2026-12-03: U83..U85 awaiting approval.
+             V04 plan (section 31): U83..U85 approved 2026-12-03 as (a).
              M14 (optional).
              G08 added 2026-12-02 from the audit of 3b57e1c (ssftlsc accessor, amends U35):
              awaiting approval.
@@ -3767,7 +3767,7 @@ Cortex-M4 -Os and records them in ssfhttpc.md. Code changes only as decided belo
 31.6 SEQUENCE
   S1 U83 code (if (a)); S2 measurement (and U85 tool); S3 ssfhttpc.md, U84 docs; commit.
 
-31.7 DECISIONS FOR THIS PLAN (awaiting approval)
+31.7 DECISIONS FOR THIS PLAN (U83..U85 approved 2026-12-03, each as recommended (a))
   U83 Plain-TCP builds link the TLS stack (about 88 KB).
       (a) Recommended: SSF_HTTPC_CONFIG_ENABLE_TLS in ssfhttpc_opt.h, default 1 (no change).
           At 0 the TLS calls are compiled out and tlsOpt must be NULL (SSF_REQUIRE); tests

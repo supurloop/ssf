@@ -52,7 +52,7 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              M14 deferred 2026-12-03 (no current use case; see its section 4 entry).
              G08 added 2026-12-02 from the audit of 3b57e1c (ssftlsc accessor, amends U35),
              amended 2026-12-03 (kept after close(), for ssfmqttc / ssfnetws apps too):
-             awaiting approval.
+             approved 2026-12-03.
              Size correction (2026-12-01): the text deltas in the G01..G04 commit messages
              compared the old file built from a longer path, so its __FILE__ string was larger;
              measured from the same path they are (Cortex-M4 / M0+): G01 +399 / +403, G02
@@ -468,10 +468,10 @@ HTTPC-G07  ssfsm: getter for the active state machine id
   Done   : Tests pass; ssfsm doc lists it and the "shared handlers, reserved id block" pattern.
 
 HTTPC-G08  ssftlsc: report whether the ClientHello was sent, readable after a failure
-  Status : NOT APPROVED. Found 2026-12-02 by the audit of 3b57e1c (M02b / U40). Amended
-           2026-12-03 (the flag survives close(); the poll-boundary alternative re-examined
-           and dropped; see Amended). Modifies ssftlsc beyond G05 and U40, so it needs approval
-           before work starts. Amends U35.
+  Status : APPROVED 2026-12-03 (as amended). Found 2026-12-02 by the audit of 3b57e1c (M02b /
+           U40). Amended 2026-12-03 (the flag survives close(); the poll-boundary alternative
+           re-examined and dropped; see Amended). Modifies ssftlsc beyond G05 and U40 with this
+           approval. Amends U35.
   Why    : U35 / U40. ssfhttpc tells CONNECT_FAILED from TLS_FAILED by the handshake state
            sampled BEFORE the failing pollOpen() (ssfhttpc.c:1935), because _SSFTLSCFail()
            overwrites the state with SSF_TLSC_HS_ERROR. But _SSFTLSCHandleSendCH() falls through
@@ -944,7 +944,7 @@ HTTPC-V04  Stack and size
   G07 (ssfsm)                       -- independent; needed by M01
   G06 (ssfuri)                      -- independent; only needed by M12 examples and later
                                        redirect work
-  G08 (ssftlsc, ssfhttpc)           -- NOT APPROVED; independent of the M and V tasks (all done)
+  G08 (ssftlsc, ssfhttpc)           -- approved 2026-12-03; independent of the M and V tasks
   M01 (needs G07) -> M02 -> M03 -> M04 -> M05 (needs G01, G02) -> M06 (needs G03) -> M06b -> M07 -> M08
       -> M09 (needs G04) -> M10 (needs G05) -> M11 -> M12 -> M13
   V01 after M10; V02, V03, V04 after M13. M14 any time after M09.

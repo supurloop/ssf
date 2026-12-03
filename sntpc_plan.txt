@@ -34,6 +34,7 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              M06 detailed plan (section 14) written 2026-12-03: U27..U29 approved 2026-12-03.
              M06 committed d8ef151 (see 14.7).
              V01 detailed plan (section 15) written 2026-12-03: U30..U33 approved 2026-12-03.
+             V01 committed 445649f (see 15.7).
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -1636,4 +1637,26 @@ U33  Waits. (a) Rows cover only what happens without a poll or backoff wait (fir
      does, and the logic it would show is already unit-tested and fuzzed; what V01 adds is the
      real sockets and servers.
      APPROVED 2026-12-03: (a) no waits in the rows.
+
+15.7 AS BUILT (445649f)
+  - tools/sntpc-interop/: run.sh, sntpc_interop.c (driver), interop.py (rows, chronyd and the
+    scripted responder), docex.py (the ssfsntpc.md Example), README.md. 37 rows in 7 sets
+    (chrony 5, reply 8, refuse 10, discard 6, network 6, request 1, docs 1).
+  - Changes from 15.3 found while running it:
+    - chrony's rate limiting is lenient at short intervals (interval -4: 25 of 40 requests 10 ms
+      apart still got a time), and leak 0 is below its documented minimum of 1. The rate-limited
+      instance uses "ratelimit interval 3 burst 1 leak 4 kod 1" (one response per 8 s): of 40
+      rapid requests 4 got a time, 16 RATE, 20 nothing. The RATE row runs 24 Start / Stop cycles;
+      it misses RATE with probability about 2^-23.
+    - The time line carries ms since Start, and a row's events their ms, so the timing rows
+      check that ICMP unreachable fails at once (well under 200 ms against a 2 s reply timeout)
+      and a silent server only at the reply timeout.
+    - The docs row also checks ssfrtc after the Example: within 560 ms of the host clock
+      (U23's rounding: 500 ms plus the reply's uncertainty and loop latency).
+  - Results: all 37 rows pass; --asan passes; three repeated runs pass; --self-test builds a
+    client without C4 and exactly the two rows named *origin* fail (34 others pass; the docs row
+    is not built in that mode). chronyd's times were within about 2 ms of the host clock with a
+    1 to 2 ms delay (1 ms ticks).
+  - No finding in ssfsntpc; no change to it.
+  - ssfsntpc.md's Validation note updated: V02 and V03 remain.
 

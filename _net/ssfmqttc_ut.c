@@ -90,6 +90,7 @@
 #define SSF_MQTTC_UT_BACKOFF_TICKS   (200u)            /* Longer than any waited-out timeout */
 #define SSF_MQTTC_UT_SLACK_TICKS     (30u)
 #define SSF_MQTTC_UT_LOAD_TICKS      (500u)            /* Wait bound slack on a loaded host */
+#define SSF_MQTTC_UT_CTL_BURST       (SSF_SM_MAX_ACTIVE_EVENTS + SSF_SM_MAX_ACTIVE_TIMERS + 1u)
 
 #define SSF_MQTTC_UT_ARRAY(a) (a), sizeof(a)
 
@@ -1112,6 +1113,65 @@ static void _SSFMQTTCUTScenarioTxPoolFull(void)
     SSF_ASSERT(_utTxDoneTrueCount == 2);
     SSF_ASSERT(SSFMQTTCTxPublish("a/b", (const uint8_t *)"3", 1, SSF_MQTTC_QOS_0, false, NULL,
                                  NULL));
+    _SSFMQTTCUTEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests that a burst of control packets in one read never outruns the ssfsm event pool (C03).   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioCtlBurst(void)
+{
+    static const uint8_t pingResp[] = { 0xD0, 0x00 };
+    uint8_t pubAck[4] = { 0x40, 0x02, 0x00, 0x00 };
+    SSFMQTTCOpts_t opts;
+    uint32_t i;
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    uint32_t recvs;
+#endif
+
+    /* More unsolicited PINGRESPs in one read than the whole event pool holds: ignored */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    for (i = 0; i < SSF_MQTTC_UT_CTL_BURST; i++) _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(pingResp));
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    /* Until SSFSMTask() handles the one control packet posted, nothing more is read */
+    SSF_ASSERT(SSFMQTTCTask(NULL));
+    recvs = _utMock.recvCount;
+    (void)SSFMQTTCTask(NULL);
+    SSF_ASSERT(_utMock.recvCount == recvs);
+#endif
+    for (i = 0; i < SSF_MQTTC_UT_CTL_BURST; i++) _SSFMQTTCUTPump();
+    SSF_ASSERT(_utMock.rxPos == _utMock.rxLen);
+    SSF_ASSERT(SSFMQTTCIsReady() && _utMock.isOpen);
+    _SSFMQTTCUTExpectEvents(NULL, 0);
+    _SSFMQTTCUTEnd();
+
+    /* An honest broker acking that many QoS 1 publishes at once, across reads: all complete */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_CTL_BURST);
+    _SSFMQTTCUTOptsInit(&opts);
+    opts.txPublishTimeout = SSF_MQTTC_UT_LOAD_TICKS;
+    _SSFMQTTCUTGoReady(&opts);
+    for (i = 0; i < SSF_MQTTC_UT_CTL_BURST; i++)
+    {
+        SSF_ASSERT(SSFMQTTCTxPublish("a/b", (const uint8_t *)"hi", 2, SSF_MQTTC_QOS_1, false,
+                                     _SSFMQTTCUTTxDone, NULL));
+    }
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(_utMock.txLen == (SSF_MQTTC_UT_CTL_BURST * 11u));
+    _utMock.txLen = 0;
+    for (i = 0; i < SSF_MQTTC_UT_CTL_BURST; i++)
+    {
+        /* Packet ids 2 on (SUBSCRIBE took 1) */
+        pubAck[2] = (uint8_t)((i + 2u) >> 8);
+        pubAck[3] = (uint8_t)(i + 2u);
+        _SSFMQTTCUTInject(pubAck, sizeof(pubAck));
+    }
+    SSF_ASSERT((SSF_MQTTC_UT_CTL_BURST * sizeof(pubAck)) > SSF_MQTTC_UT_RX_BLOCK_SIZE);
+    for (i = 0; i < SSF_MQTTC_UT_CTL_BURST; i++) _SSFMQTTCUTPump();
+    SSF_ASSERT(_utTxDoneCount == SSF_MQTTC_UT_CTL_BURST);
+    SSF_ASSERT(_utTxDoneTrueCount == SSF_MQTTC_UT_CTL_BURST);
+    SSF_ASSERT(SSFMQTTCIsReady() && _utMock.isOpen);
     _SSFMQTTCUTEnd();
 }
 
@@ -5069,6 +5129,7 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTScenarioNoSubscriptions();
     _SSFMQTTCUTScenarioTxPublish();
     _SSFMQTTCUTScenarioTxPoolFull();
+    _SSFMQTTCUTScenarioCtlBurst();
     _SSFMQTTCUTScenarioRxPublish();
     _SSFMQTTCUTScenarioRxDefer();
     _SSFMQTTCUTScenarioRxQueueFull();

@@ -335,9 +335,12 @@ inbound topics of 128 to 256 bytes are delivered where they were dropped before.
 The ssfsm event and timer pools must be sized for the client: see `SSF_SM_MAX_ACTIVE_EVENTS` and
 `SSF_SM_MAX_ACTIVE_TIMERS` in [`_opt/ssfsm_opt.h`](../_opt/ssfsm_opt.h). The client alone can
 have outstanding at once: one each of TRANSPORT_OPEN, LINK_FAIL, TX_DRAINED, START and STOP, one
-event per running timer (up to four during a session), plus one decoded-packet event per control
-packet framed in a single `SSFMQTTCTask()` call. The defaults in that header allow for this with
-margin for other state machines.
+event per running timer (up to four during a session), and one decoded control packet (CONNACK,
+SUBACK, PUBACK or PINGRESP), at most 10 in all. Only one control packet is posted at a time: the
+pump still frames and delivers inbound PUBLISHes behind it, but leaves the next control packet in
+the framing buffer, and reads nothing more, until `SSFSMTask()` handles the posted one. A burst of
+acknowledgements therefore costs one loop pass each, never pool space, and cannot exhaust the pool.
+The defaults in that header allow for this with margin for other state machines.
 
 ### Start options (`SSFMQTTCOpts_t`)
 

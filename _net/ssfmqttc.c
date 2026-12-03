@@ -187,6 +187,7 @@ typedef struct
     bool isRxHoldEnded;               /* A hold ended since the PINGRESP deadline was armed */
     bool isRxConnAckSeen;             /* A CONNACK was framed on this connection (3.2.0: first) */
     uint16_t pubAckOwed;              /* Packet id of a PUBACK no ctl block could take, or 0 */
+    bool isRxCtlPosted;               /* A control packet is posted, not yet taken by the machine */
     bool isTaskWork;                  /* Work for the next loop pass since the last Task return */
     bool isInRxOffer;                 /* rxPublishFn is running */
     bool isStopDeferred;              /* Stop() was called from rxPublishFn; posted on its return */
@@ -254,6 +255,47 @@ static void _SSFMQTTCPost(SSFSMEventId_t eid, const SSFSMData_t *dataOpt, SSFSMD
 
     _mqttc.isTaskWork = true;
     SSFSMPutEventData(SSF_SM_MQTTC, eid, dataOpt, dataLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if eid is a decoded inbound control packet, else false.                          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFMQTTCIsRxCtlEvent(SSFSMEventId_t eid)
+{
+    SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
+
+    return ((eid == SSF_SM_EVENT_MQTTC_RX_CONNACK) || (eid == SSF_SM_EVENT_MQTTC_RX_SUBACK) ||
+            (eid == SSF_SM_EVENT_MQTTC_RX_PUBACK) || (eid == SSF_SM_EVENT_MQTTC_RX_PINGRESP));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Posts a decoded inbound control packet; the pump posts no other until the machine takes it.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCRxCtlPost(SSFSMEventId_t eid, const SSFSMData_t *dataOpt,
+                               SSFSMDataLen_t dataLen)
+{
+    SSF_REQUIRE(_SSFMQTTCIsRxCtlEvent(eid));
+    SSF_REQUIRE(_mqttc.isRxCtlPosted == false);
+
+    /* Set first: with thread support 0 the event is handled at once */
+    _mqttc.isRxCtlPosted = true;
+    _SSFMQTTCPost(eid, dataOpt, dataLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Notes that the state machine took eid, letting the pump frame again if it was a control one.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCTake(SSFSMEventId_t eid)
+{
+    SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
+
+    /* Is it the control packet the pump posted? */
+    if (_SSFMQTTCIsRxCtlEvent(eid))
+    {
+        /* Yes, the pump may frame the next packet */
+        SSF_ASSERT(_mqttc.isRxCtlPosted);
+        _mqttc.isRxCtlPosted = false;
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -762,7 +804,7 @@ static bool _SSFMQTTCRxControlPost(const uint8_t *pkt, size_t pktLen)
         _mqttc.isRxConnAckSeen = true;
         ev.sessionPresent = sessionPresent ? 1u : 0u;
         _SSFMQTTCRxFrameConsume(pktLen);
-        _SSFMQTTCPost(SSF_SM_EVENT_MQTTC_RX_CONNACK, (SSFSMData_t *)&ev, sizeof(ev));
+        _SSFMQTTCRxCtlPost(SSF_SM_EVENT_MQTTC_RX_CONNACK, (SSFSMData_t *)&ev, sizeof(ev));
         return true;
     }
     case SSF_MQTT_PKT_SUBACK:
@@ -796,7 +838,7 @@ static bool _SSFMQTTCRxControlPost(const uint8_t *pkt, size_t pktLen)
         }
         _mqttc.isSubAckStaged = true;
         _SSFMQTTCRxFrameConsume(pktLen);
-        _SSFMQTTCPost(SSF_SM_EVENT_MQTTC_RX_SUBACK, (SSFSMData_t *)&ev, sizeof(ev));
+        _SSFMQTTCRxCtlPost(SSF_SM_EVENT_MQTTC_RX_SUBACK, (SSFSMData_t *)&ev, sizeof(ev));
         return true;
     }
     case SSF_MQTT_PKT_PUBACK:
@@ -805,13 +847,13 @@ static bool _SSFMQTTCRxControlPost(const uint8_t *pkt, size_t pktLen)
 
         if (SSFMQTTPktDecodePubAck(pkt, pktLen, &ev.packetId) == false) break;
         _SSFMQTTCRxFrameConsume(pktLen);
-        _SSFMQTTCPost(SSF_SM_EVENT_MQTTC_RX_PUBACK, (SSFSMData_t *)&ev, sizeof(ev));
+        _SSFMQTTCRxCtlPost(SSF_SM_EVENT_MQTTC_RX_PUBACK, (SSFSMData_t *)&ev, sizeof(ev));
         return true;
     }
     case SSF_MQTT_PKT_PINGRESP:
         if (SSFMQTTPktDecodePingResp(pkt, pktLen) == false) break;
         _SSFMQTTCRxFrameConsume(pktLen);
-        _SSFMQTTCPost(SSF_SM_EVENT_MQTTC_RX_PINGRESP, NULL, 0);
+        _SSFMQTTCRxCtlPost(SSF_SM_EVENT_MQTTC_RX_PINGRESP, NULL, 0);
         return true;
     default:
         break;      /* Client-only types, QoS 2 flow, reserved: never valid from a broker */
@@ -1054,7 +1096,8 @@ static bool _SSFMQTTCRxFrameProcess(void)
         }
         else
         {
-            /* No, a control packet is consumed by its post */
+            /* No, a control packet waits while another is posted, else is consumed by its post */
+            if (_mqttc.isRxCtlPosted) return true;
             if (_SSFMQTTCRxControlPost(frame, pktLen) == false) return false;
         }
     }
@@ -1285,6 +1328,8 @@ static void _SSFMQTTCStateStopped(SSFSMEventId_t eid, const SSFSMData_t *data, S
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
     SSF_REQUIRE(superHandler != NULL);
 
+    _SSFMQTTCTake(eid);
+
     switch (eid)
     {
     case SSF_SM_EVENT_ENTRY:
@@ -1310,6 +1355,8 @@ static void _SSFMQTTCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
     SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
     SSF_REQUIRE(superHandler != NULL);
+
+    _SSFMQTTCTake(eid);
 
     switch (eid)
     {
@@ -1645,6 +1692,8 @@ static void _SSFMQTTCStateSubscribing(SSFSMEventId_t eid, const SSFSMData_t *dat
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
     SSF_REQUIRE(superHandler != NULL);
 
+    _SSFMQTTCTake(eid);
+
     switch (eid)
     {
     case SSF_SM_EVENT_ENTRY:
@@ -1682,6 +1731,8 @@ static void _SSFMQTTCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data, SSF
     SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
     SSF_REQUIRE(superHandler != NULL);
+
+    _SSFMQTTCTake(eid);
 
     switch (eid)
     {
@@ -1747,6 +1798,8 @@ static void _SSFMQTTCStateReconnectWait(SSFSMEventId_t eid, const SSFSMData_t *d
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
     SSF_REQUIRE(superHandler != NULL);
 
+    _SSFMQTTCTake(eid);
+
     switch (eid)
     {
     case SSF_SM_EVENT_ENTRY:
@@ -1776,6 +1829,8 @@ static void _SSFMQTTCStateStopping(SSFSMEventId_t eid, const SSFSMData_t *data, 
     SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
     SSF_REQUIRE(superHandler != NULL);
+
+    _SSFMQTTCTake(eid);
 
     switch (eid)
     {
@@ -2095,8 +2150,9 @@ bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutOpt)
         if (_SSFMQTTCRxFrameProcess() == false) break;
         /* With thread support 0 a posted packet's handler may have closed the link */
         if (_mqttc.link != SSF_MQTTC_LINK_OPEN) break;
-        /* Has a hold or an owed PUBACK suspended reads? */
-        if (_mqttc.isRxHeld || (_mqttc.pubAckOwed != 0))
+        /* Has a hold, an owed PUBACK or a control packet waiting on another suspended reads? */
+        if (_mqttc.isRxHeld || (_mqttc.pubAckOwed != 0) ||
+            (_mqttc.isRxCtlPosted && (_mqttc.rxLen > 0)))
         {
             /* Yes, stop reading */
             break;

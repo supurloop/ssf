@@ -1,0 +1,420 @@
+SSFMQTTC: SECURITY AND CORRECTNESS AUDIT
+===============================================================================
+Audit date : 2026-12-03
+Scope      : _net/ssfmqttc.c / .h and _opt/ssfmqttc_opt.h, against _net/ssfmqttc.md and MQTT
+             3.1.1; and _net/ssfmqttpkt.c / .h (the packet framer, decoders and encoders the
+             client depends on). Code at commit 6bdb4a6 (branch mqtt); the library files were
+             last changed in bf9c7db. Line numbers are at that commit.
+Threat     : The broker, and anything on the path when there is no TLS, is hostile: it controls
+             every byte received, its timing, and when the connection closes. Other clients
+             that may publish to a topic the device subscribes to control those payload bytes.
+             The app is trusted but can make mistakes. A contract check (SSF_REQUIRE /
+             SSF_ASSERT) halting on an app mistake is by design; it is a finding when the peer
+             can reach one, when a missing check lets an app mistake corrupt memory, or when an
+             app following the documentation hits one.
+Method     : Three independent reviews (packet codec; client security and re-entrancy; client
+             correctness against ssfmqttc.md), each reading the code end to end and proving
+             candidates with probe tests in scratch copies of the tree, under thread support 1
+             (default) and 0. The codec review also ran a libFuzzer + ASan/UBSan harness with
+             independent reference oracles (5.1M inputs, 151 s). Every finding below was then
+             checked against the code, and the ones marked PROVED were reproduced by rerunning
+             the probe against unmodified library source. Findings for 16-bit size_t are proved
+             by a model (the library's code compiled with a 16-bit size type); no 16-bit
+             toolchain run was possible. Spec-compliance items already decided in
+             mqtt_rfc_audit.txt are not repeated. No library or test file in the repo was
+             changed.
+Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
+             C13 lists what was checked and found sound. Fixed: C03.
+
+Summary
+-------
+  On 32/64-bit targets no peer-reachable memory corruption or out-of-bounds access was found:
+  the framer and decoders held under fuzzing, and the rx path never writes past a block. The
+  serious defects are:
+    - a peer-reachable halt (C03): a burst of small control packets in one read exhausts the
+      ssfsm event pool, before authentication, and an honest broker acking many QoS 1
+      publishes at once does the same;
+    - TxPublish() accepted while a failed connection is torn down (C01, C02): the publish goes
+      out before CONNECT, can halt with one tx block, is never completed after Stop(), and a
+      retry-on-false callback loops forever;
+    - on 16-bit size_t (XC16) the remaining length wraps (P01): four peer bytes reach an
+      assert, and any client allowed to publish to a subscribed topic can inject forged
+      packets, even over TLS.
+  The rest are documentation-led crashes, completion-timing breaks, credential residue and
+  doc vs code mismatches.
+
+  Id   Sev     Area             Short
+  C01  high    re-entrancy      TxPublish() accepted during teardown: sent before CONNECT,
+                                halts with txBlocks 1, never completed after Stop()
+  C02  high    re-entrancy      txFn(false) that republishes loops forever inside teardown
+  C03  high    resources        Control-packet burst exhausts the ssfsm event pool (thread
+                                support 1): peer-reachable assert, also by an honest broker
+  P01  high    16-bit size_t    Remaining length wraps: peer assert, forged packet injection
+  C04  medium  docs/contract    DeInit() from the STOPPED callback asserts; the docs say safe
+  P02  low     memory           Encoder length sums wrap: a bad length passes the size check
+                                and memcpy overruns (realistic on 16-bit size_t)
+  C05  low     data hygiene     Password and user name left in freed tx blocks
+  C06  low     timers           Stop() can delay a completion to ~2 x txPublishTimeout
+  C07  low     QoS 1            PUBACK received while STOPPING ignored: acked publish -> false
+  C08  low     events           RX_PUBLISH_DROPPED reported while STOPPING, contrary to docs
+  P03  info    framing          Non-minimal remaining-length encodings accepted
+  C09  info    state            Subscribe-retry mapping not reset between connections
+  C10  info    timing           Minor ordering/timing nuances vs docs
+  C11  info    docs             Doc vs code mismatches (list)
+  C12  info    tests            Coverage gaps, no fuzz harness
+  C13  info    reference        Checked and found sound
+
+===============================================================================
+SECTION 1. SSFMQTTC FINDINGS
+===============================================================================
+
+C01. TxPublish() is accepted while a failed connection is torn down                  HIGH
+    Where  : ssfmqttc.c:1106-1117 (_SSFMQTTCFail), :2163 (TxPublish state gate), :1327-1329
+             (CONNECT allocation), :1761-1763 (STOP in RECONNECT_WAIT)
+    Defect : _SSFMQTTCFail tears the connection down and runs the app callbacks (txFn(false)
+             for each pending publish, then CONNECT_FAILED / DISCONNECTED) while
+             _mqttc.state is still CONNECTED; the new state is set only in the
+             RECONNECT_WAIT entry. Inside those callbacks SSFMQTTCIsReady() is true and
+             TxPublish() returns true. The docs allow TxPublish() from any callback, and any
+             peer-caused link failure leads here. The block queued there survives into
+             RECONNECT_WAIT with no deadline (deadlines are checked only in READY). Outcomes:
+               a) txBlocks 1, QoS 1: the stale block is still held when the next attempt
+                  opens; CONNECTING / TRANSPORT_OPEN hits SSF_ASSERT(b != NULL) at :1329.
+               b) More blocks: the PUBLISH is queued ahead of CONNECT on the new connection.
+                  A broker drops a connection whose first packet is not CONNECT
+                  (MQTT-3.1.0-1); the attempt is wasted, the backoff doubles, and the
+                  publish may still be reported true.
+               c) Stop() in RECONNECT_WAIT: the block is never completed (the exactly-once
+                  contract breaks) and SSFMQTTCDeInit() then asserts (list not empty).
+    Case   : READY; peer closes; eventFn(DISCONNECTED) calls TxPublish() -> returns 1.
+    Proof  : PROVED (thread support 0 and 1).
+               ProbeDiscPublishAssert, txBlocks 1, QoS 1:
+                 "in DISCONNECTED cb: IsReady()=1", "TxPublish ... returned 1", then after
+                 the backoff "SSF Assertion: _net/ssfmqttc.c:1329".
+               ProbeDiscPublishBeforeConnect: first bytes on the new connection
+                 "30 06 00 03 61 2F 62 78 10 0E ..." (PUBLISH, then CONNECT).
+               ProbePubInDisconnectedStop: "after Stop: state=0 txDone=0 (callback owed 1)",
+                 then DeInit: "SSF Assertion: _struct/ssfll.c:60".
+    Fix    : (a) Gate TxPublish() on _mqttc.link == SSF_MQTTC_LINK_OPEN as well; the
+             transport is closed before any teardown callback runs, so this closes C01 and
+             C02 in one line. Or (b) mark the client as going down (state or flag) before
+             _SSFMQTTCConnectionTeardown. In either case also assert, or complete false, any
+             non-empty txQueue on RECONNECT_WAIT and STOPPED entry, and state in ssfmqttc.md
+             what TxPublish() returns from the failure callbacks.
+
+C02. A completion callback that republishes on false loops forever in teardown       HIGH
+    Where  : ssfmqttc.c:473-490 (_SSFMQTTCTxCompleteList)
+    Defect : The loop pops until the list is empty and calls txFn(false) before freeing the
+             popped block. A txFn that republishes on failure (a common retry pattern; with
+             C01 TxPublish() accepts) pushes onto the same txQueue being drained, and the
+             freed block is always available for it. The new block is popped, fails, is
+             republished: the client never leaves teardown.
+    Case   : A QoS 0 publish queued behind a stalled send; the peer closes; the app's txFn
+             does "if (!isPublished && SSFMQTTCIsReady()) SSFMQTTCTxPublish(...)".
+    Proof  : PROVED (thread support 0 and 1). ProbeTxRetryLivelock: "republish count during
+             one teardown: 1000 (capped at 1000 by probe)"; ProbeTxDoneRetryLoop: "retries
+             accepted inside one teardown: 100000 (cap 100000)". Uncapped, a hang.
+    Fix    : The C01 gate. Independently, detach the list to a local list (or free each block
+             before its callback) so a re-entrant push cannot be popped by the same loop.
+
+C03. A burst of control packets exhausts the ssfsm event pool (thread support 1)     HIGH  DONE
+    Where  : ssfmqttc.c:756-815 (_SSFMQTTCRxControlPost: one posted event per CONNACK,
+             SUBACK, PUBACK, PINGRESP), receive loop :2088-2112; halt in SSFMPoolAlloc,
+             _struct/ssfmpool.c:148. Doc ssfmqttc.md:335-340.
+    Defect : The receive loop reads and frames until the transport returns WANT_READ, and
+             posts one event per control packet, with no bound per SSFMQTTCTask() call. With
+             thread support 1 the events wait for SSFSMTask(). The default pool is
+             SSF_SM_MAX_ACTIVE_EVENTS + SSF_SM_MAX_ACTIVE_TIMERS = 27 + 13 blocks, shared with
+             running timers and other machines; when it is empty the allocation asserts.
+             PUBACKs with unknown ids and unsolicited PINGRESPs are accepted, and only SUBACK
+             has a duplicate guard, so nothing filters the burst. It is reachable in
+             CONNECTING, before CONNACK. An honest broker also reaches it: acking many QoS 1
+             publishes in one segment (the app sets txBlocks high enough to have them in
+             flight). The docs say the defaults "allow for this with margin"; the count is
+             bounded only by txBlocks for an honest broker and not at all for a hostile one.
+             Thread support 0 handles each event at once and is not affected.
+    Case   : After READY the broker (or anyone on a plaintext path) sends 40 x "D0 00" in one
+             80-byte segment.
+    Proof  : PROVED (thread support 1). ProbePingFlood (40 PINGRESP) and ProbePubAckFlood (40
+             PUBACK) -> "SSF Assertion: _struct/ssfmpool.c:148". ProbeBenignAckBurst (txBlocks
+             48, 40 QoS 1 publishes acked in one 160-byte segment) -> same assert; 30 acks
+             survive. Under thread support 0 the floods survive.
+    Fix    : (a) Cap the control posts per Task() call (e.g. 4): stop framing and reading at
+             the cap, leave the bytes in rxFrame, return true. (b) Handle PINGRESP and PUBACK
+             in the pump without posting (a flag; complete the in-flight block directly, or
+             post one coalesced "acks pending" event). (c) An ssfsm "pool has room" query and
+             PROTOCOL instead of the assert. Update the sizing paragraph in ssfmqttc.md.
+    Result : Fixed with (a) as one outstanding control event, after ssfhttpc's
+             isOutcomePosted. _SSFMQTTCRxCtlPost() sets isRxCtlPosted before posting CONNACK,
+             SUBACK, PUBACK or PINGRESP; _SSFMQTTCTake(), first in each of the six leaf state
+             handlers, clears it when the machine receives that event in any state, so events
+             left over from a dropped connection still count off. While it is set the pump
+             still frames and delivers PUBLISHes (the rx queue and holds bound those, not the
+             pool) but leaves the next control packet in rxFrame, and stops reading while
+             bytes remain unframed, so rxFrame cannot overflow. A first cut that stopped all
+             framing changed delivery order: a RegisterThing answer behind a SUBACK in one
+             read arrived after READY, and ssfawsprov resent the request (ssfawsprov_ut.c
+             :2888). The narrower gate keeps the old order unless two control packets share a
+             read. The client's own event use is now at most 10 (5 internal, 4 timers, 1
+             control); ssfmqttc.md's sizing paragraph says so. Thread support 0 is unchanged
+             (the flag rises and falls inside the post). Test: ScenarioCtlBurst, pool size + 1
+             unsolicited PINGRESPs in one read (and no read while one is posted), then as many
+             QoS 1 publishes acked across reads, all completing true; it failed with
+             ssfmpool.c:148 before the fix. Checked: SSFMQTTC, SSFAWSProv, SSFMQTTPkt unit
+             tests; config rows thread0, httpcmqttc, mqttcsmall, mqttctopic64k, mqttcbig;
+             XC16 compile. doccheck of ssfmqttc.md fails at :249 (SSFMQTTCEventFn_t snippet
+             lacks its types), as it does at HEAD; see C11.
+
+C04. DeInit() from the STOPPED callback asserts; the docs say it is safe             MEDIUM
+    Where  : ssfmqttc.c:1290-1294 (STOPPED reported from the STOPPED entry handler);
+             ssfmqttc.md:591 ("if (event == SSF_MQTTC_EVENT_STOPPED) { /* safe to DeInit or
+             Start again */ }" inside the event callback example)
+    Defect : The callback runs inside an ssfsm transition; SSFMQTTCDeInit() calls
+             SSFSMDeInitHandler, which requires that no handler is active (ssfsm.c:431). Even
+             without the assert it would clear _mqttc mid-dispatch. Start() from the same
+             callback works (it posts).
+    Proof  : PROVED (thread support 0 and 1). ProbeDeInitFromStopped: "calling
+             SSFMQTTCDeInit() from STOPPED cb" -> "SSF Assertion: _fsm/ssfsm.c:431".
+    Fix    : Correct the doc: Start() again from the callback; DeInit() only after
+             SSFSMTask() returns (e.g. set a flag in the callback). Optionally a contract
+             check in DeInit() with a clear message.
+
+C05. Password and user name left in freed tx blocks                                  LOW
+    Where  : ssfmqttc.c:1327-1337 (CONNECT encoded into a tx block), freed after sending
+             (:2067); _SSFMQTTCTxBlockFree (:324-328) and SSFMPoolDeInit do not wipe;
+             ssfmqttc.md:345-346
+    Defect : The docs say "The client does not copy the password; the application may
+             zeroize it after STOPPED". The encoded CONNECT is a copy of the password and
+             user name; it stays in the tx pool until a later packet overwrites those bytes,
+             and returns to the heap at DeInit. Each reconnect makes a new copy.
+    Proof  : PROVED. ProbePasswordResidue: "password still in freed CONNECT block while
+             READY: YES", "after STOPPED (state 0): YES".
+    Fix    : Wipe the data of CONNECT blocks on free (send path, teardown, TxCompleteList),
+             or every tx block on free, with SSFCryptSecureZero (as ssfhttpc does since A08);
+             then correct the doc. Optionally wipe rxFrame and rx blocks on free (inbound
+             payloads).
+
+C06. Stop() can delay a publish completion to about twice txPublishTimeout           LOW
+    Where  : ssfmqttc.c:1788 (TO_STOP armed for a full txPublishTimeout from Stop());
+             STOPPING checks no publish deadlines. ssfmqttc.md:261-262, :651-653.
+    Defect : The contract is "exactly once, no later than txPublishTimeout after the call".
+             A publish made shortly before Stop() on a stalled transport completes only when
+             TO_STOP fires.
+    Proof  : PROVED. ProbeStopDeadline: "txPublishTimeout=50 ticks; completion fired 95
+             ticks after TxPublish".
+    Fix    : Arm TO_STOP for min(txPublishTimeout, earliest pending deadline - now), or
+             document that Stop() extends the bound.
+
+C07. A PUBACK received while STOPPING is ignored: an acknowledged publish reports false LOW
+    Where  : ssfmqttc.c:1802-1803 (STOPPING's default case drops RX_PUBACK)
+    Defect : A QoS 1 publish in flight when Stop() is called, whose PUBACK arrives before
+             the DISCONNECT is flushed, completes false. The doc's "publish, then Stop()"
+             pattern can never report true for QoS 1 in that window.
+    Proof  : PROVED (thread support 0 and 1). ProbePubAckInStopping: "txDone=1 true=0 (PUBACK
+             for id 2 was received before DISCONNECT)".
+    Fix    : Handle RX_PUBACK in STOPPING with the session's PUBACK handling.
+
+C08. RX_PUBLISH_DROPPED is reported while STOPPING, contrary to the docs             LOW
+    Where  : ssfmqttc.c:641, :722-725 (reached in STOPPING: the receive loop still runs
+             until DISCONNECT is flushed); ssfmqttc.md:571, :179, :203
+    Defect : The docs say queued inbound publishes are "discarded without further offers or
+             events" after Stop(); that a dropped QoS 1 PUBLISH "is still acknowledged"; and
+             that QUEUE_FULL is for QoS 0. In STOPPING, PUBLISHes still arrive, fill the
+             queue, and are reported DROPPED / QUEUE_FULL, including QoS 1 ones that get no
+             PUBACK.
+    Proof  : PROVED. ProbeStoppingDrops: 4 x "event 5 reason 17 (state 5)" while STOPPING.
+             ProbeDropInStopping: a QoS 1 PUBLISH -> "event after Stop: 5 reason 17".
+    Fix    : Do not queue or report inbound PUBLISH in STOPPING, or document the behavior.
+
+C09. Subscribe-retry mapping is not reset between connections                        INFO
+    Where  : ssfmqttc.c:780-797; isSubRetryPending, subRetryCount and subRetryIndex[] are
+             cleared on Session entry only, not on teardown
+    Defect : With thread support 1, a SUBACK framed in the same read as CONNACK (before
+             SUBSCRIBE was sent) is staged with the previous connection's retry mapping, and
+             if its id matches the next sequential one its results are applied to the wrong
+             filters. Only a non-compliant broker can send it (it could lie in SUBACK anyway);
+             indices stay below subCount, so no memory risk.
+    Proof  : By reading.
+    Fix    : Reset these fields in _SSFMQTTCRxFrameReset / teardown, or treat a SUBACK framed
+             while CONNECTING as PROTOCOL.
+    Note   : Since the C03 fix a SUBACK behind CONNACK is framed only after CONNACK is
+             handled, so the SUBSCRIBING entry has already reset isSubRetryPending and the
+             stale mapping is no longer used. By reading; recheck when C09 is taken up.
+
+C10. Minor ordering and timing nuances                                               INFO
+    a) Thread support 1: a PUBLISH framed after CONNACK in the same read still sees
+       CONNECTING; with the rx queue full it is dropped without PUBACK (:636, :698).
+       Unreachable from a compliant broker with a clean session (no subscriptions yet).
+    b) subscribeTimeout starts when SUBSCRIBE is queued (:1415, :1492), not sent as
+       ssfmqttc.md:358 says.
+    c) CONNECTED is reported in the session entry before SUBSCRIBE is queued; ssfmqttc.md:173
+       says "SUBSCRIBE sent".
+    Proof  : By reading.
+    Fix    : Doc wording for b and c; a: none needed beyond a note.
+
+C11. Doc vs code mismatches                                                          INFO
+    1. ssfmqttc.md:591: "safe to DeInit" from the STOPPED callback (C04).
+    2. ssfmqttc.md:261-262, :651-653: "exactly once, within txPublishTimeout": broken by C01
+       (never fires after Stop(); may report true for a publish sent before CONNECT) and C06.
+    3. ssfmqttc.md:163, :389, ssfmqttc.h:205 (and the STATE_CONNECTED comment): "every / all
+       subscriptions granted". READY also follows refused filters (SUBSCRIBE_REFUSED, as
+       ssfmqttc.md:174 itself says).
+    4. ssfmqttc.md:282: "payload is NULL when the length is 0". The code always points past
+       the topic NUL (ssfmqttc.c:1222). PROVED: ProbeEmptyPayload "payloadLen=0
+       payload=0x39d21984". Harmless; fix the doc or set NULL.
+    5. ssfmqttc.md:571, :179, :203: drops after Stop() (C08).
+    6. ssfmqttc.md:335-340: "defaults allow for this with margin" (C03). DONE with C03.
+    7. ssfmqttc.md:651 ("valid only when IsReady()") with :181 (GetState() shows the failed
+       state inside DISCONNECTED): IsReady() is true there and TxPublish() accepts (C01).
+    8. ssfmqttc.md:199: "a PINGRESP other than exactly D0 00" is PROTOCOL; D0 80 00 is
+       accepted (P03).
+    9. ssfmqttc.md:345-346: "does not copy the password" (C05).
+    10. mqtt_rfc_audit.txt MQTT-IOP-05 status text still says "printable ASCII"; code and
+        docs now validate full UTF-8. Stale text, not a regression.
+    11. ssfmqttc.md:249-250: the SSFMQTTCEventFn_t snippet fails doccheck (unknown types
+        SSFMQTTCEvent_t, SSFMQTTCReason_t); it fails at 6bdb4a6 too. Found while fixing C03.
+
+C12. Test coverage gaps                                                              INFO
+    ssfmqttc_ut.c has no test for:
+      - TxPublish() or Stop() from the DISCONNECTED / CONNECT_FAILED callbacks, or from a
+        txFn(false) during teardown (C01, C02);
+      - DeInit() or Start() from the STOPPED callback (C04);
+      - a control-packet burst larger than the ssfsm event pool, thread support 1 (C03);
+      - PUBACK received in STOPPING; drops after Stop() (C07, C08);
+      - completion timing across Stop() (C06); TO_TX_PUBLISH re-arm with staggered deadlines
+        (only a single-publish timeout is tested);
+      - packet id wrap 65535 -> 1;
+      - backoff doubling up to reconnectMaxWait (only a second attempt is tested);
+      - CONNACK codes 1, 2, 3, 5 and reserved codes, and Session Present 1 with code 0 (only
+        code 4 is tested);
+      - the payload pointer for a zero-length inbound payload;
+      - credential residue in released blocks (C05).
+    ssfmqttpkt_ut.c has no test near size_t limits (P01, P02) or for non-minimal length
+    encodings (P03).
+    tools/fuzz has no harness for ssfmqttpkt or ssfmqttc. The codec review's scratch harness
+    (framer and every decoder against independent oracles, plus topic / filter validation
+    and an encode -> frame -> decode round trip) found nothing on 64-bit in 5.1M runs; it is
+    a candidate for tools/fuzz (scratch: $CLAUDE_JOB_DIR/tmp/rv_pkt/probe/fuzz_mqttpkt.c,
+    not durable).
+
+===============================================================================
+SECTION 2. SSFMQTTPKT FINDINGS
+===============================================================================
+
+P01. 16-bit size_t: the remaining length wraps; a peer reaches an assert or injects packets
+                                                     HIGH on 16-bit size_t, none on 32/64-bit
+    Where  : ssfmqttpkt.c:277 (remaining += ... * mult, in size_t), :285 and :392 (hdrLen +
+             remaining), :308; the client's use at ssfmqttc.c:1022-1059, SSF_REQUIRE(pktLen
+             > 0) at :673 and :744; rxSkip.left / .pos are size_t (ssfmqttc.c:107) and the
+             skip arithmetic at :946, :979-980 wraps the same way
+    Defect : The remaining length (up to 268,435,455) is summed in size_t, which is 16 bits
+             on XC16, and hdrLen + remaining is summed in size_t again. SSFMQTTPktFrame()
+             then reports COMPLETE with a wrong pktLen, which can be 0 or shorter than the
+             header. In the client:
+               - pktLen 0 with COMPLETE skips the "pktLen > rxBlockSize" check and reaches
+                 SSF_REQUIRE(pktLen > 0) in _SSFMQTTCRxPublishQueue or _SSFMQTTCRxControlPost:
+                 four peer bytes halt the device;
+               - a large PUBLISH is framed as a short packet and the rest of its payload is
+                 parsed as new packets. Any client allowed to publish to a topic the device
+                 subscribes to can inject forged PUBLISH (on topics it may not publish to,
+                 bypassing broker ACLs), PUBACK (false completions), SUBACK or CONNACK. TLS
+                 does not help: the bytes come from the broker legitimately;
+               - an honest PUBLISH over 64 KiB breaks the documented "oversized PUBLISH is
+                 skipped, stream stays in sync" behavior.
+             ssfhttpc handles 16-bit size_t (A07, H01), so XC16 is a target.
+    Case   : 16-bit model / 64-bit reference:
+               "D0 FC FF 03"          -> COMPLETE pktLen 0   / INCOMPLETE pktLen 65536
+               "D0 80 80 04" (65536)  -> COMPLETE pktLen 4, DecodePingResp true
+               "30 8C 80 04 ..."      -> COMPLETE pktLen 16; the next 9 payload bytes
+                                         ("30 07 00 03 c m d O N") frame as a new PUBLISH
+    Proof  : PROVED by model: the library's own lines (ssfmqttpkt.c:256-312, 379-394,
+             719-734) compiled with size_t replaced by an unsigned 16-bit _BitInt (no integer
+             promotion, so sums wrap at 2^16 as on XC16); outputs above reproduced. The
+             client-side assert follows by reading. Not run on a 16-bit toolchain.
+    Fix    : (a) Minimum: sum the remaining length and hdrLen + remaining in uint32_t and
+             return MALFORMED from SSFMQTTPktFrame() when the total exceeds SIZE_MAX; same in
+             _SSFMQTTPktCheckPacket. No assert, no injection; on 16-bit a packet over 64 KiB
+             fails the link (document it). (b) Better: make pktLenOut and the client's
+             rxSkip.left / .pos uint32_t so oversized PUBLISH skipping works on 16-bit too.
+             Also REQUIRE txBlockSize / rxBlockSize to fit in SSFMQTTCInit(). Add a unit test
+             with "D0 FC FF 03" using a test-only size limit, as ssfhttpc does
+             (_SSFHTTPCSizeMaxForTest).
+
+P02. Encoder length sums wrap: a bad length passes the size check and memcpy overruns  LOW
+                                                             (MEDIUM on 16-bit size_t)
+    Where  : ssfmqttpkt.c:148 ((w->len + dataLen) <= w->size), :522 (2u + topicLen +
+             payloadLen in SSFMQTTPktPublishLen), :496-507 (SSFMQTTPktConnectLen; the comment
+             at :508 assumes size_t of 32 bits or more); the client's fit check at
+             ssfmqttc.c:2166-2168
+    Defect : SSFMQTTPktPublishLen wraps first, so SSFMQTTCTxPublish's "pktLen <=
+             txBlockSize" passes; _SSFMQTTPktPutBytes then wraps its bounds check and copies
+             dataLen bytes. On 64-bit it needs an absurd payloadLen (an app bug such as
+             end - start with end < start). On 16-bit an ordinary large length does it: topic
+             3 bytes, payloadLen 65534 -> PublishLen 5, accepted, 65534 bytes copied into a
+             128-byte block. TxPublish is documented to return false for a packet that does
+             not fit. ConnectLen / EncodeConnect wrap the same way near 64 KiB; the client
+             bounds passwordLen, so that matters mostly to direct users of the codec.
+    Proof  : PROVED on 64-bit: PublishLen(5, SIZE_MAX-3, QoS 1) = 7; EncodePublish into a
+             64-byte buffer -> "AddressSanitizer: negative-size-param: (size=-4) ... in
+             SSFMQTTPktEncodePublish". 16-bit case PROVED by model (emu16b: "PublishLen
+             remaining=3 -> pktLen=5", "PutBytes fit check ... true, memcpy 65534 bytes").
+    Fix    : Write the writer check as dataLen <= (w->size - w->len) (and skip the copy once
+             overflowed); in PublishLen check payloadLen > MAX_REMAINING - 4 - topicLen
+             before adding (return 0, which TxPublish already refuses); bound each step of
+             ConnectLen.
+
+P03. Non-minimal remaining-length encodings are accepted                             INFO
+    Where  : ssfmqttpkt.c:274-283; header comment at :720 ("exactly a PINGRESP (D0 00)");
+             ssfmqttc.md:199
+    Defect : An over-long length encoding (a trailing 0x00 continuation) is accepted: D0 80
+             00 is a valid PINGRESP and 40 82 80 80 00 00 07 a valid PUBACK (id 7). MQTT
+             3.1.1 has no explicit MUST for the shortest form (MQTT 5 1.5.5 has); this is a
+             mismatch with the code's and docs' own contract, with no memory impact.
+    Proof  : PROVED. DecodePingResp(D0 80 00) = 1; DecodePubAck(40 82 80 80 00 00 07) = 1,
+             id 7.
+    Fix    : Return MALFORMED when a length byte after the first is 0x00 and ends the
+             encoding, or reword the docs.
+
+===============================================================================
+SECTION 3. CHECKED AND FOUND SOUND (C13)
+===============================================================================
+  Codec (64-bit; fuzzed with independent oracles):
+    - Reserved types 0 and 15 and a 5th length byte are MALFORMED; INCOMPLETE / pktLen match
+      the .h.
+    - CONNACK: remaining length exactly 2, flags 0, reserved bits rejected. SUBACK: flags 0,
+      length >= 3, count <= codesSize, id != 0, codes only {0, 1, 2, 0x80}. PUBACK and
+      PINGRESP: flags 0 and exact length; PUBACK id != 0.
+    - PUBLISH: QoS 3 and DUP with QoS 0 rejected; topic in bounds, 1+ bytes, no NUL, + or #,
+      strict UTF-8; QoS > 0 requires id != 0; payload always inside the packet.
+    - Encoders: bounded writer (apart from P02), minimal fixed-header lengths, id != 0 for
+      QoS 1 and SUBSCRIBE, SUBSCRIBE flags 0x2, CONNECT flags and field order per 3.1.3.
+    - IsValidTopic / IsValidFilter: bounded length, strict UTF-8, controls and noncharacters
+      refused, wildcard placement per 4.7.1. Byte order independent of the host.
+  Client:
+    - Rx memory: pktLen <= rxBlockSize checked before queueing; the normalized topic + NUL +
+      payload is smaller than the wire form; rxLen bounded by space; space 0 fails with
+      RX_OVERFLOW; the skip path's header walk and UTF-8 carry are bounded.
+    - Packet types per state: PUBLISH before CONNACK, SUBACK / PUBACK / PINGRESP in
+      CONNECTING, a second CONNACK, a second staged SUBACK, a SUBACK with the wrong id or
+      count, and undecoded types all fail the link; unknown PUBACK ids are ignored; an
+      unsolicited PINGRESP does not satisfy keep-alive; QoS 2 -> RX_PUBLISH_QOS2.
+    - Owed PUBACK: SSF_REQUIRE(pubAckOwed == 0) is not peer-reachable (every call site is
+      guarded). The ctl reserve keeps PINGREQ and DISCONNECT always allocatable.
+    - Deadlines against a stalling peer: connect, subscribe, PINGRESP and TO_STOP bound every
+      wait; hold re-arms of the PINGRESP deadline are bounded.
+    - Timers: super-state timers survive SUBSCRIBING -> READY; substate timers are stopped on
+      exit; ticks are 64-bit; the backoff doubling has an overflow guard.
+    - Packet ids never 0 and continue across reconnects; QoS 1 publishes move to in-flight
+      only when fully sent; SUBACK staging, id / count matching and retry mapping correct
+      within a connection.
+    - Inbound QoS 1: PUBACK exactly once on delivery, timeout drop, hold timeout and owed
+      paths, never after DISCONNECT (MQTT-IOP-04 and -06 still fixed). Keep-alive
+      (MQTT-IOP-03), PINGRESP exactness of length 0 (IOP-09) and no DISCONNECT on failure
+      (FEAT-02) still hold.
+    - Stop() re-entrancy: deferred from rxPublish; posted from eventFn / txFn and handled in
+      RECONNECT_WAIT / STOPPING; Task() from rxPublish asserts as documented; teardown frees
+      every block (DeInit after a normal STOPPED passes the pool leak checks).
+    - Task() return value and *nextTimeoutOpt: correct on every traced path (open poll,
+      partial send, held rx, owed PUBACK, deferred retry, events raised in the call); a
+      WANT_WRITE transport does not spin.
+    - Thread support 0 and 1 differ only as documented, apart from C03.

@@ -4,6 +4,8 @@
 #
 #   tools/sntpc-interop/run.sh               every row: a private chronyd and a scripted
 #                                            responder, both on 127.0.0.1
+#   tools/sntpc-interop/run.sh --public      also the rows against public NTP services (internet;
+#                                            a few queries per run: not to be run in a loop)
 #   tools/sntpc-interop/run.sh --self-test   builds a client without the origin check and checks
 #                                            that exactly the wrong-origin rows fail
 #   tools/sntpc-interop/run.sh --asan        build the driver against the ASan / UBSan objects
@@ -15,12 +17,12 @@
 # used or changed.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd); cd "$ROOT"
-SELF=""; ASAN=""; ONLY=(); VERB=()
+SELF=""; ASAN=""; ONLY=(); VERB=(); PUB=()
 while [ $# -gt 0 ]; do
   case $1 in
-    --self-test) SELF=1 ;; --asan) ASAN=1 ;;
+    --self-test) SELF=1 ;; --asan) ASAN=1 ;; --public) PUB=(--public) ;;
     --only) ONLY=(--only "$2"); shift ;; --verbose) VERB=(--verbose) ;;
-    *) echo "usage: $0 [--self-test] [--asan] [--only TEXT] [--verbose]"; exit 2 ;;
+    *) echo "usage: $0 [--self-test] [--asan] [--public] [--only TEXT] [--verbose]"; exit 2 ;;
   esac; shift
 done
 for c in chronyd python3 gcc ninja; do command -v $c > /dev/null || { echo "missing: $c"; exit 2; }; done
@@ -47,4 +49,4 @@ link sntpc_interop "$HERE/sntpc_interop.c"
 # The Example of ssfsntpc.md, extracted and pointed at the local chronyd (interop.py fills the port)
 python3 "$HERE/docex.py" _net/ssfsntpc.md "$WORK"
 link doc_example "$WORK/doc_example.c"
-python3 "$HERE/interop.py" "$WORK" "${ONLY[@]}" "${VERB[@]}"
+python3 "$HERE/interop.py" "$WORK" "${PUB[@]}" "${ONLY[@]}" "${VERB[@]}"

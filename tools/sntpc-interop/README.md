@@ -2,11 +2,13 @@
 
 Runs the [ssfsntpc](../../_net/ssfsntpc.md) client over real loopback UDP sockets
 ([ssfnetsock](../../_net/README.md#ssfnetsock-tcp-and-udp-transport) datagram mode) against a real
-NTP server and a scripted one, and checks every outcome. Linux only; needs `chronyd` (chrony),
-`python3`, `gcc` and `ninja`. Not part of `./ssf`: it needs servers.
+NTP server and a scripted one, and, with `--public`, against public NTP services; it checks
+every outcome. Linux only; needs `chronyd` (chrony), `python3`, `gcc` and `ninja`. Not part of
+`./ssf`: it needs servers.
 
 ```sh
 tools/sntpc-interop/run.sh               # every row
+tools/sntpc-interop/run.sh --public      # also the public rows (internet; see below)
 tools/sntpc-interop/run.sh --asan        # the driver built against the ASan / UBSan objects
 tools/sntpc-interop/run.sh --self-test   # a client without the origin check: exactly the
                                          # rows named *origin* must fail
@@ -43,11 +45,58 @@ tools/sntpc-interop/run.sh --verbose     # show what every row saw
 | request | Every request: 48 bytes, LI 0, VN 4, mode 3, all zero but a nonzero transmit timestamp; a fresh nonce and source port per query |
 | docs | The ssfsntpc.md Example against chronyd |
 
+## Public rows (`--public`)
+
+Five rows, each one run of the driver with a 2 s reply timeout and a 3 s resolve timeout:
+
+| Row | Servers | Expected |
+|-----|---------|----------|
+| public_pool | pool.ntp.org | a time from server 0, no event |
+| public_cloudflare | time.cloudflare.com | the same |
+| public_nist | time.nist.gov | the same |
+| public_google | time.google.com | the same |
+| public_failover | 192.0.2.1 (TEST-NET-1, never answers), time.cloudflare.com | NO_REPLY from 0 at the 2 s timeout, then a time from 1 |
+
+Each time must have stratum 1 to 15, leap 0 to 2, a year from 2026, and a delay and
+uncertainty under 1 s. When the host clock is synchronized (`timedatectl` NTPSynchronized=yes)
+the offset from it must be at most 50 ms plus the reply's uncertainty; otherwise the offset is
+shown but not judged.
+
+Network trouble is told apart from a client bug. A name that does not resolve skips its row. A
+row that fails is followed by one plain SNTP query from Python to the same name; if that gets
+no answer within 2 s either, the row is skipped (UDP 123 blocked, or the service down), and only
+otherwise does it fail. Skips are counted, and the exit status is 2 if any row was skipped.
+
+Traffic: a run sends one query to each name, plus a second to time.cloudflare.com (the failover
+row) at least 4.5 s after the first; a failing row adds one query from Python. That keeps to
+NIST's limit of one query per 4 s and the NTP Pool's request that tests stay modest. Please do
+not run the public set in a loop or from CI; products should use their own
+[NTP Pool vendor zone](https://www.ntppool.org/en/vendors.html) (see ssfsntpc.md
+"Configuration").
+
 The client's poll interval (at least an hour) and retry backoff (at least 64 s) are not waited
 for here; the unit tests and `fuzz_sntpc` cover them.
 
 ## Results
 
-2026-12-03, x86-64 Fedora, chrony 4.9: 37 rows pass, also with `--asan`, and on three repeated
-runs; `--self-test` fails exactly the two origin rows. chronyd's times were within about 2 ms of
-the host clock, with a 1 to 2 ms delay (the client measures in 1 ms ticks).
+2026-12-03, x86-64 Fedora, chrony 4.9: 37 local rows pass, also with `--asan`, and on three
+repeated runs; `--self-test` fails exactly the two origin rows. chronyd's times were within about
+2 ms of the host clock, with a 1 to 2 ms delay (the client measures in 1 ms ticks).
+
+2026-12-03, the same host, its clock synchronized by the system's chronyd: the 5 public rows
+pass, also with `--asan`. Offsets from the host clock were within 5 ms:
+
+| Server | Stratum | Delay | Uncertainty |
+|--------|---------|-------|-------------|
+| pool.ntp.org | 2 | 77 ms | 74 ms |
+| time.cloudflare.com | 3 | 26 ms | 19 ms |
+| time.nist.gov | 1 ("NIST") | 63 ms | 34 ms |
+| time.google.com | 1 ("GOOG") | 32 ms | 17 ms |
+
+The failover row got NO_REPLY from 192.0.2.1 at 2,001 ms and Cloudflare's time at 2,029 ms. Two
+hand runs checked the classification: a name that resolves but never answers NTP
+(example.com) was skipped, and a client that refuses every reply (its stratum check inverted)
+failed.
+
+Services change; a public row that fails is first checked by hand with another NTP client
+before ssfsntpc is suspected.

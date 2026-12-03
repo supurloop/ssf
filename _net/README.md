@@ -10,7 +10,7 @@ Network protocol clients and the byte stream transport interface they run on.
 | ssfhttphdr | HTTP/1.1 request head builder, strict response head parser (RFC 9112) and body framing checks (Transfer-Encoding, Content-Length) and a streaming chunked decoder and encoder; shared by HTTP users | ssfhttphdr.c, ssfhttphdr.h | [ssfhttphdr.md](ssfhttphdr.md) |
 | ssfhttpc | HTTP/1.1 client: several connections, plaintext, TLS or mutual TLS; keep-alive and retry, streamed uploads and downloads with back-pressure, cancel, Basic auth and body-to-buffer helpers | ssfhttpc.c, ssfhttpc.h | [ssfhttpc.md](ssfhttpc.md) |
 | ssfmqttc | MQTT 3.1.1 client, QoS 0 and 1, single connection | ssfmqttc.c, ssfmqttc.h | [ssfmqttc.md](ssfmqttc.md) |
-| ssfsntpc | SNTPv4 client (RFC 5905 section 14) over a UDP transport: up to 3 servers by IPv4 address or DNS name; sticky failover, retry backoff, Kiss-o'-Death; live interop pending | ssfsntpc.c, ssfsntpc.h | [ssfsntpc.md](ssfsntpc.md) |
+| ssfsntpc | SNTPv4 client (RFC 5905 section 14) over a UDP transport: up to 3 servers by IPv4 address or DNS name; sticky failover, retry backoff, Kiss-o'-Death; tested against chronyd and public servers | ssfsntpc.c, ssfsntpc.h | [ssfsntpc.md](ssfsntpc.md) |
 | ssfmqttpkt | MQTT 3.1.1 control packet framing, encoding and decoding | ssfmqttpkt.c, ssfmqttpkt.h | — |
 | ssfnet | Non-blocking byte stream transport interface | ssfnet.h | [below](#ssfnet-transport-interface) |
 | ssfnetsock | Plaintext TCP or UDP transport over BSD sockets or Winsock, with non-blocking name resolution | ssfnetsock.c, ssfnetsock.h | [below](#ssfnetsock-tcp-and-udp-transport) |

@@ -6,7 +6,14 @@ RATE, and a Python NTP responder scripted per row (any reply bytes, several data
 from another port, silence, and checks of every request the client sent). Every row states its
 expected outcome. Normally started by run.sh, which builds the driver.
 
-  interop.py BIN_DIR [--only TEXT] [--verbose] [--expect-fail TEXT]
+  interop.py BIN_DIR [--public] [--only TEXT] [--verbose] [--expect-fail TEXT]
+
+--public adds the rows against public NTP services (SNTPC-V02): one query to each of
+pool.ntp.org, time.cloudflare.com, time.nist.gov and time.google.com, and a failover row (a
+second Cloudflare query at least 4 s after the first). A row whose name does not resolve is
+skipped; a row that fails is checked with one plain SNTP query from Python to the same name,
+and skipped (SKIP, exit status 2) if that gets no answer either, so network trouble (UDP 123
+blocked) is never mistaken for a pass or for a client bug. Not to be run in a loop.
 
 --verbose shows what every row saw, not only the failing ones.
 
@@ -19,6 +26,7 @@ OPTS = sys.argv[2:]
 ONLY = OPTS[OPTS.index('--only') + 1] if '--only' in OPTS else None
 VERBOSE = '--verbose' in OPTS
 EXPECT_FAIL = OPTS[OPTS.index('--expect-fail') + 1] if '--expect-fail' in OPTS else None
+PUBLIC = '--public' in OPTS
 
 NTP_UNIX = 2208988800
 
@@ -305,17 +313,89 @@ ROWS.append(('docs_example', lambda: driver([], binary='doc_example', env={'DOC_
              dict(rtc_offset_ms=near(560), times=0)))
 
 
+# ---- public: real NTP services over the internet (--public; U34..U36) ----
+def host_synced():
+    """True if the host clock is NTP-synchronized (timedatectl), so offsets can be judged."""
+    try:
+        out = subprocess.run(['timedatectl', 'show', '-p', 'NTPSynchronized'], capture_output=True,
+                             text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return out.strip() == 'NTPSynchronized=yes'
+
+
+def sntp_answers(host):
+    """One plain SNTP query from Python (not the client): True if a mode-4 reply with our origin
+    comes back within 2 s."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(2)
+    try:
+        nonce = os.urandom(8)
+        s.sendto(bytes([0x23]) + bytes(39) + nonce, (host, 123))
+        while True:
+            r, _ = s.recvfrom(1024)
+            if len(r) >= 48 and (r[0] & 7) == 4 and r[24:32] == nonce: return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+LAST_QUERY = {}     # name: time.monotonic() of the last query a row sent it
+SYNCED = []         # [host_synced()], once per run
+
+
+def public_row(name, hosts, want):
+    """A row against public servers (hosts: names or addresses, in server order); the offset is
+    judged only when the host clock is synchronized (U35)."""
+    def run():
+        for h in hosts:
+            try: socket.getaddrinfo(h, 123, socket.AF_INET, socket.SOCK_DGRAM)
+            except OSError as e: return {'skip': '%s does not resolve (%s)' % (h, e)}
+        for h in hosts:     # NIST and the Pool: at least 4 s between queries to one name
+            wait = LAST_QUERY.get(h, -1e9) + 4.5 - time.monotonic()
+            if wait > 0: time.sleep(wait)
+        got = driver(sum((['--server', '%s:123' % h] for h in hosts), []) +
+                     ['--reply-ms', '2000', '--resolve-ms', '3000', '--total-ms', '10000'])
+        for h in hosts: LAST_QUERY[h] = time.monotonic()
+        if not SYNCED: SYNCED.append(host_synced())
+        if 'offset_ms' in got:
+            if SYNCED[0]: got['offset_ok'] = abs(got['offset_ms']) <= 50 + got['unc_ms']
+            else: got['offset_ok'] = 'unjudged'; got['note'] = 'host clock not synchronized'
+        if not check(got, want):
+            named = [h for h in hosts if not re.fullmatch(r'[\d.]+', h)]
+            if not any(sntp_answers(h) for h in named):
+                return {'skip': 'no SNTP answer to Python either from %s: the network' % ','.join(named)}
+        return got
+    w = dict(want, offset_ok=lambda v: v is True or v == 'unjudged', stratum=lambda v: 1 <= int(v) <= 15,
+             leap=lambda v: int(v) <= 2, year=lambda v: int(v) >= 2026, delay_ms=lambda v: 0 <= v < 1000,
+             unc_ms=lambda v: 0 <= v < 1000)
+    ROWS.append((name, run, w))
+
+
+PUBLIC_OK = dict(times=1, events='', states='WAIT_POLL', stopped=1, server=0)
+public_row('public_pool', ['pool.ntp.org'], PUBLIC_OK)
+public_row('public_cloudflare', ['time.cloudflare.com'], PUBLIC_OK)
+public_row('public_nist', ['time.nist.gov'], PUBLIC_OK)
+public_row('public_google', ['time.google.com'], PUBLIC_OK)
+# 192.0.2.1 is TEST-NET-1 (never answers): NO_REPLY at the 2 s reply timeout, then Cloudflare
+public_row('public_failover', ['192.0.2.1', 'time.cloudflare.com'],
+           dict(PUBLIC_OK, events='SERVER_NO_REPLY:0', server=1, time_ms=lambda v: 2000 <= int(v) < 5000))
+
+
 def main():
-    passed = failed = 0
+    passed = failed = skipped = 0
     unexpected = []
     CHRONY['chrony'] = Chrony()
     CHRONY['rate'] = Chrony('ratelimit interval 3 burst 1 leak 4 kod 1')
     try:
         for name, run, want in ROWS:
             if ONLY and ONLY not in name: continue
+            if name.startswith('public_') and not PUBLIC: continue
             if name == 'docs_example' and not os.path.exists(os.path.join(BIN, 'doc_example')): continue
             try: got = run()
             except Exception as e: got = {'error': '%s: %s' % (type(e).__name__, e)}
+            if 'skip' in got:
+                skipped += 1; print('SKIP %s: %s' % (name, got['skip'])); sys.stdout.flush(); continue
             ok = check(got, want)
             if EXPECT_FAIL:
                 should = EXPECT_FAIL not in name
@@ -336,8 +416,9 @@ def main():
     if EXPECT_FAIL:
         print('self-test: %d rows failed, %d passed; %s' % (failed, passed, 'OK' if not unexpected else 'NOT OK'))
         return 0 if (not unexpected and failed > 0) else 1
-    print('interop: %d passed, %d failed of %d' % (passed, failed, passed + failed))
-    return 1 if failed else 0
+    print('interop: %d passed, %d failed of %d%s' % (passed, failed, passed + failed,
+          ', %d skipped' % skipped if skipped else ''))
+    return 1 if failed else (2 if skipped else 0)
 
 
 if __name__ == '__main__':

@@ -27,6 +27,7 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              M02 committed 1764f2c (spot-checked as M01; see 10.11).
              M03 detailed plan (section 11) written 2026-12-03: U15..U18 approved 2026-12-03.
              M03 committed 9c724d4 (spot-checked as M01; see 11.12).
+             M04 detailed plan (section 12) written 2026-12-03: U19..U21 approved 2026-12-03.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -40,6 +41,7 @@ Layout
   Section 9  SNTPC-M01 detailed plan (ssfsntpc skeleton and wiring).
   Section 10 SNTPC-M02 detailed plan (packet codec, checks, era and time math).
   Section 11 SNTPC-M03 detailed plan (the query cycle).
+  Section 12 SNTPC-M04 detailed plan (failover, backoff, Kiss-o'-Death).
 
 Every task lists Change, Test and Done-when. Each task is meant to be one commit that builds,
 passes ./ssf, and leaves every other module unchanged in behavior. Changes are made TDD.
@@ -1159,3 +1161,117 @@ ssfsntpc only, plus new ssfsm event ids (integration wiring, as M01).
   - ./build-linux.sh no warnings; Cortex-M4 / M0+ compile; doccheck on ssfsntpc.md passes. The
     doc example now loops until the first time; it was compiled, not run, as it would query
     pool.ntp.org (public servers are V02).
+
+
+=====================================================================================================
+12. SNTPC-M04 DETAILED PLAN: failover, retry backoff, Kiss-o'-Death
+=====================================================================================================
+Supersedes the M04 entry in section 4.4 where they differ. One commit, done TDD (12.9).
+ssfsntpc only; no new options, events or ssfsm ids.
+
+12.1 SCOPE
+  In : what happens after each query outcome: the sticky server, rotation, the failed pass and
+       its backoff, DENY / RSTR / RATE, KoD with another code, DISABLED, the events of 4.1.
+       Replaces M03's interim retry (U16).
+  Out: documentation pass (M05), fuzzing (M06), real servers (V01, V02).
+
+12.2 FINDINGS THAT SHAPE THE DESIGN
+  - M03 already routes every outcome through one place in the machine (_SSFSNTPCQueryFailed and
+    AWAIT_REPLY's REPLY case), and the pump already returns KOD_DENY / _RSTR / _RATE / _OTHER
+    (M02). M04 changes only the machine.
+  - Each server already has pollSec (starts at the global one) and isDisabled (M01); the poll
+    wait after a success already uses the server's pollSec (M03).
+  - RFC 5905 7.4: on RATE the client MUST reduce its rate to that server; on DENY / RSTR it MUST
+    stop querying that server. Neither says to stop using other servers.
+  - D10.4 (approved): after a full failed pass, retry waits start at 64 s and double up to
+    pollSec, each +/-10%; a valid reply resets them. 1.9: no retry of a server sooner than 64 s.
+
+12.3 DESIGN
+  Client, added: failedInPass (bit per server: failed since the pass began), backoff (ticks,
+  64 s until the first failed pass).
+  After each outcome, in the machine (AWAIT_REPLY / OPENING handlers):
+    OK          -> timeFn; backoff = 64 s; failedInPass = 0; stay on this server (sticky);
+                   WAIT_POLL with this server's pollSec (as M03).
+    NO_REPLY (timeout, IO error, open refused) / BAD (any check) / KOD_OTHER
+                -> event SERVER_NO_REPLY or SERVER_BAD_REPLY; mark failed; NEXT.
+    KOD_DENY / KOD_RSTR -> event SERVER_KOD_DENY / _RSTR; isDisabled = true; NEXT.
+    KOD_RATE    -> event SERVER_KOD_RATE; pollSec = min(2 * pollSec, 604800); stay on this
+                   server and WAIT_POLL with its new pollSec (U20 (b)): no time this round, no
+                   failover; failedInPass = 0; backoff unchanged.
+  NEXT:
+    every server disabled -> event ALL_SERVERS_DISABLED -> DISABLED (no timer; only Stop leaves
+      it; Start after Stop re-enables every server, as all server state is rebuilt by Start).
+    else the next server after the current one, in order, wrapping, that is enabled and not
+      failed in this pass -> OPENING on it at once.
+    none left -> the pass failed: event ALL_SERVERS_FAILED (serverIndex = the last one tried),
+      WAIT_RETRY for jitter(backoff), then backoff = min(2 * backoff, pollSec * TPS);
+      failedInPass = 0; when the wait ends the new pass starts per U19.
+  "64 s" is SSF_SNTPC_RETRY_TICKS (M03); 1.9's "no retry sooner than 64 s" then holds for
+  each server, since a server is not tried twice in one pass.
+  Events carry the server's index; ALL_SERVERS_DISABLED carries the last one disabled.
+
+12.4 API CHANGES
+  None. The header's SSFSNTPC_t gains failedInPass and backoff. Unit-test block unchanged
+  (_ssfSNTPCUTLastWait serves).
+
+12.5 TESTS (the scripted fake gains a per-host behavior: open refused, no reply, a reply, or a
+  KoD with a given code, chosen by which server the open names)
+  T30  Sticky: 3 servers, server 0 answers: every poll queries server 0 only.
+  T31  Rotation: server 0 no reply -> server 1 at once (no wait) -> answers -> sticky on 1;
+       its next poll goes to 1, not back to 0.
+  T32  Failed pass: all three fail -> three NO_REPLY / BAD_REPLY events in order 0, 1, 2 (or
+       from the sticky server on), one ALL_SERVERS_FAILED, WAIT_RETRY ~64 s; next passes 128,
+       256 ... s, capped at pollSec (pollSec 3600: 64, 128, ..., 2048, 3600, 3600); each +/-10%.
+       A success resets: the next failed pass waits ~64 s again.
+  T33  DENY and RSTR: event, server never opened again until Stop / Start; rotation skips it.
+       All servers disabled: ALL_SERVERS_DISABLED once, DISABLED, no timer, no I/O; injecting
+       TO_WAIT does nothing; Stop -> STOPPED; Start again queries server 0.
+  T34  RATE (U20 (b)): event; no time; the client stays on that server and waits its doubled
+       pollSec (+/-10%); each further RATE doubles again up to 604800 and it stays so until
+       Start; other servers are not queried meanwhile; a RATE in mid-pass does not count as a
+       failure.
+  T35  KoD with another code (INIT, 0000): BAD_REPLY, rotation, the server stays enabled.
+  T36  Pass start (U19) after a backoff.
+  T37  Stop in DISABLED and in WAIT_RETRY between passes; Start resets disabled servers,
+       pollSec, backoff and the pass.
+  Mutation check, each must fail a test: (a) no rotation (retry the same server), (b) backoff
+  not doubled, (c) backoff not capped at pollSec, (d) success not resetting backoff, (e) DENY
+  not disabling, (f) RATE cap removed, (g) a disabled server still tried, (h) failedInPass not
+  cleared after a pass.
+
+12.6 CHECKS
+  As 11.8.
+
+12.7 DOCUMENTATION
+  ssfsntpc.md: failover, the backoff sequence, each KoD, DISABLED; status line updated (only
+  M05's documentation pass, M06 and V01..V03 remain).
+
+12.8 RISKS
+  - A fleet whose first server goes down moves to the second together: each device's queries
+    are already spread by the start delay and the +/-10% poll jitter, so the move is spread too.
+
+12.9 TDD SEQUENCE (one commit)
+  S1  Fake per-host behavior; T30..T37; red.
+  S2  Outcome handling, rotation, backoff, KoD, DISABLED; green.
+  S3  gcov, mutation check, both thread-support builds, ASan / UBSan.
+  S4  ssfsntpc.md, ARM compile, doccheck. Commit; then record it in the plan.
+
+12.10 DECISIONS MADE IN THIS PLAN (U19..U21 approved 2026-12-03)
+  U19 Which server a new pass starts with after a backoff. APPROVED 2026-12-03: (a).
+      (a) Recommended: the first enabled server in the configured order. The app lists
+          servers in order of preference, and a preferred server that came back is used again.
+      (b) The one after the last server tried (round robin): spreads retries, but can settle
+          on a less preferred server for good, since a success is sticky.
+  U20 What KoD RATE does besides doubling that server's poll interval. APPROVED 2026-12-03:
+      (b).
+      (a) Recommended: the server is also held (notBefore = now + its new pollSec, jittered)
+          and the query fails over to the next server at once. Other servers keep the time
+          coming; the limited server is not asked again before its interval. When it is the
+          only server left, the client waits for it.
+      (b) Simpler: stay on that server and wait its doubled interval (WAIT_POLL), with no
+          failover. No time until then even if other servers would answer.
+  U21 How often ALL_SERVERS_FAILED is reported. APPROVED 2026-12-03: (a).
+      (a) Recommended: at the end of every failed pass. With the backoff that is at most once
+          per 64 s at first, and the app can count passes or show "no time source".
+      (b) Only on the first failed pass after a success (or after Start); less noise, but the
+          app cannot tell one failed pass from a day of them.

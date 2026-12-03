@@ -14,8 +14,9 @@ optional event callback, and the options. The protocol logic and timers run on t
 from one application loop on one thread. No heap use, no floating point, no blocking calls.
 
 > **Validation.** Unit tested: every line, with and without thread support, under ASan and
-> UBSan. Still to do: a fuzz target for the reply parser, and runs against local and public NTP
-> servers (`sntpc_plan.txt`, M06 and V01 to V03).
+> UBSan. Fuzzed: the reply parser against an exact reference, and the client against hostile
+> reply sequences ([`fuzz_sntpc`](../tools/fuzz/README.md)). Still to do: runs against local and
+> public NTP servers and on cross targets (`sntpc_plan.txt`, V01 to V03).
 
 <!-- doccheck: include ssfsm.h ssfnetsock.h ssfsntpc.h ssfrtc.h -->
 

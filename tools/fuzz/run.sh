@@ -7,13 +7,15 @@
 # the HTTP head codec (httphdr: response head parser, Content-Length and Transfer-Encoding against
 # independent oracles, chunked decoder against a reference at seeded splits), and the HTTP client
 # (httpc: a GET driven by a hostile server over a mock transport, checked against the client's
-# documented behaviour).
+# documented behaviour), and the SNTP client (sntpc: the reply parser against an exact reference,
+# and the client driven by hostile datagram sequences over a mock transport).
 # Each harness compares SSF against OpenSSL on the same input; any divergence
 # (one accepts, the other rejects, or outputs differ) aborts. ASan + UBSan also
 # instrument both sides, so memory bugs and UB on adversarial inputs surface.
 #
 # Usage:  ./tools/fuzz/run.sh [<harness>] [<seconds>]
-#         <harness> ∈ aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | all
+#         <harness> ∈ aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | sntpc |
+#                     all
 #                     (default: all)
 #         <seconds> — wall-clock budget per harness  (default: 60)
 #
@@ -33,8 +35,9 @@ seconds=${2:-60}
 
 if [ "$harness" != "all" ] && [ "$harness" != "aes_ctr" ] && [ "$harness" != "ecdsa_verify" ] &&
    [ "$harness" != "utf8" ] && [ "$harness" != "awsprov" ] && [ "$harness" != "uri" ] &&
-   [ "$harness" != "httphdr" ] && [ "$harness" != "httpc" ]; then
-    echo "usage: $0 [aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | all]" \
+   [ "$harness" != "httphdr" ] && [ "$harness" != "httpc" ] && [ "$harness" != "sntpc" ]; then
+    echo "usage: $0 [aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | sntpc |" \
+         "all]" \
          "[seconds]" >&2
     exit 64
 fi
@@ -44,7 +47,7 @@ repo_root=$(cd -- "$script_dir/../.." && pwd)
 cd "$repo_root"
 
 mkdir -p build/fuzz/aes_ctr build/fuzz/ecdsa_verify build/fuzz/utf8 build/fuzz/awsprov build/fuzz/uri build/fuzz/httphdr \
-         build/fuzz/httpc
+         build/fuzz/httpc build/fuzz/sntpc
 mkdir -p tools/fuzz/seed_aes_ctr tools/fuzz/seed_ecdsa_verify tools/fuzz/seed_utf8
 
 # Fully qualified, so podman needn't ask which registry "gcc" means; FUZZ_IMAGE overrides
@@ -134,4 +137,8 @@ fi
 if [ "$harness" = "all" ] || [ "$harness" = "httpc" ]; then
     # Seeds are committed in tools/fuzz/seed_httpc/ (a 6-byte control header, then the stream)
     run_one httpc
+fi
+if [ "$harness" = "all" ] || [ "$harness" = "sntpc" ]; then
+    # Seeds are committed in tools/fuzz/seed_sntpc/ (p_*: parser, c_*: client; byte 0 = mode)
+    run_one sntpc
 fi

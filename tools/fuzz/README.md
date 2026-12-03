@@ -7,8 +7,10 @@ checks the AWS provisioning module's untrusted-input functions against the
 rules it documents (see `fuzz_awsprov` below), a fifth checks the RFC 3986
 URI module against itself and an independent reference (see `fuzz_uri` below),
 a sixth checks the HTTP head codec against independent oracles (see
-`fuzz_httphdr` below), and a seventh drives the HTTP client with a hostile
-server (see `fuzz_httpc` below). Any divergence
+`fuzz_httphdr` below), a seventh drives the HTTP client with a hostile
+server (see `fuzz_httpc` below), and an eighth checks the SNTP client's reply
+parser against an exact reference and drives the client with hostile replies
+(see `fuzz_sntpc` below). Any divergence
 (SSF accepts and OpenSSL rejects, or outputs differ on the same input) aborts
 immediately and writes the triggering input to disk for triage.
 
@@ -102,6 +104,29 @@ behavior either side hits on adversarial input also surfaces as an abort.
   `DeInit()`. Server bytes may not reach an SSF assertion. TLS and timeouts are
   out of scope (ssfsm's timers run on real ticks; the unit tests cover them).
   Build with `-DFUZZ_HTTPC_TRACE` to print each request's outcome.
+- `fuzz_sntpc` — the [`ssfsntpc`](../../_net/ssfsntpc.md) SNTP client. Bit 0 of
+  byte 0 picks the mode. Mode P: a reply datagram (in a heap block of exactly
+  its length), its send and receive ticks, and a nonce (or the packet's own
+  Origin Timestamp, so the origin check can pass) go to the reply parser, whose
+  verdict must equal a reference written in the harness from RFC 5905 in exact
+  128-bit arithmetic: exactly for the length, header, origin, Kiss-o'-Death,
+  synchronized and timestamp checks, and for the delay and root-distance
+  checks except within 2 ticks of a limit, where rounding to ticks may go
+  either way. A refused reply leaves the output untouched; an accepted one has
+  the packet's stratum, leap and reference ID, a delay within 1 tick, a root
+  distance within -1..+3 ticks and a time within 2 ticks of the exact values,
+  inside the era window. Mode C: the client, started on three servers over a
+  mock datagram transport, takes one record per query from the input (answer,
+  open refused, pollOpen or send ERROR; 0..7 datagrams; the request's nonce
+  written into them or not); each query ends in a transport ERROR and each wait
+  is ended by posting its timer event, so nothing sleeps. Checked: no SSF
+  assertion; each time delivered is what the parser alone returns for that
+  datagram; at most one time per query; each event in range and consistent
+  with the reply parsed; pollSec only doubles (RATE), capped; a server disabled
+  by DENY or RSTR is never opened again, nothing is opened after
+  ALL_SERVERS_DISABLED or after Stop; one open at a time, every one closed;
+  STOPPED exactly once. Build with `-DFUZZ_SNTPC_TRACE` to print what an input
+  reached.
 
 ## Running
 
@@ -116,6 +141,7 @@ Driver: `tools/fuzz/run.sh [<target>] [<seconds>]`
 ./tools/fuzz/run.sh uri 300               # URI module for 5 min
 ./tools/fuzz/run.sh httphdr 300           # HTTP head codec for 5 min
 ./tools/fuzz/run.sh httpc 600             # HTTP client for 10 min
+./tools/fuzz/run.sh sntpc 600             # SNTP client for 10 min
 ```
 
 Builds inside a `gcc:latest` Docker container (apt-installs clang +
@@ -244,3 +270,20 @@ When libFuzzer aborts, it writes the crashing input to
 The harness prints a `DIVERGENCE: ssf=… ossl=…` line before the abort.
 For ASan/UBSan aborts you'll get a stack trace pointing at the offending
 line in either SSF or OpenSSL.
+
+`fuzz_sntpc` (2026-12-03; same host, clang 23 native, plus one run through
+`run.sh`). Two harness faults came up first and were fixed in the harness: a
+wait ended by its timer event can complete a whole failed query inside one
+`SSFSMTask()` (so the state need not change), and a reply within 2 ticks of
+both the delay and the distance limits has three acceptable verdicts, not two.
+Sixteen deliberate breaks of ssfsntpc.c then each abort: thirteen in the parser
+(the length check one byte short, version 2 accepted, the origin check removed
+or moved after the Kiss-o'-Death check, RATE taken as DENY, stratum 16
+accepted, a zero T2 accepted, T3 before T2 accepted, the delay tolerance
+doubled, the distance limit 10 ticks higher, no era mapping, the time not
+halving the delay, root delay not halved), and three in the client (DENY not
+disabling, the RATE cap removed, a disabled server not skipped), all within a
+second on the seeds. The unmodified code replays every seed clean. A clean
+600 s native run: 3,961,221 inputs, 6,591 exec/s, 1,751 new units, 0 aborts
+(peak RSS 452 MB); `./tools/fuzz/run.sh sntpc 60` from a clean checkout:
+397,388 inputs, 0 aborts.

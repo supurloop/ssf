@@ -228,7 +228,10 @@ machine handler, where the client may be called back safely.
   Content-Length bodies are counted down, chunked bodies decoded with
   `SSFHTTPHdrChunkedDecode()` (extensions ignored, trailers discarded, RFC 9112 7.1), and a body
   without either ends when the server closes the connection; over TLS that close must come with
-  close_notify, or the request ends `SSF_HTTPC_RESULT_TRUNCATED` (RFC 9112 9.8). Without a
+  close_notify, or the request ends `SSF_HTTPC_RESULT_TRUNCATED` (RFC 9112 9.8). Over plain http
+  a cut connection cannot be told from the server's close, so such a body ends
+  `SSF_HTTPC_RESULT_OK` even if it was cut short: an app that needs the whole body uses https, or
+  checks it (an expected length or a hash in the content). Without a
   `bodyInFn` the body is read and discarded. Nothing is copied: `bodyInFn` gets a span of the rx
   buffer.
 - **Back-pressure.** `bodyInFn` sets `*takenOut` to the bytes it took, 0 to all of them. The
@@ -350,7 +353,7 @@ opening) and is closed because of how the request ended, `eventFn` hears of it f
 
 | Result | Status | Event and reason before `doneFn` | When |
 |---|---|---|---|
-| `SSF_HTTPC_RESULT_OK` | Final | None (kept: `READY`), or `CLOSED` with `NOT_PERSISTENT` or `PROTOCOL` | The response completed |
+| `SSF_HTTPC_RESULT_OK` | Final | None (kept: `READY`), or `CLOSED` with `NOT_PERSISTENT` or `PROTOCOL` | The response completed (over plain http, a body ended by the close may have been cut short: see [Receiving](#design-receiving)) |
 | `SSF_HTTPC_RESULT_CONNECT_FAILED` | 0 | `CONNECT_FAILED`, `CONNECT_FAILED` | `open()` refused, or the TCP connect failed |
 | `SSF_HTTPC_RESULT_CONNECT_TIMEOUT` | 0 | `CONNECT_FAILED`, `CONNECT_TIMEOUT` | `connectTimeout` passed |
 | `SSF_HTTPC_RESULT_TLS_FAILED` | 0 | `CONNECT_FAILED`, `TLS_FAILED` | The handshake failed |

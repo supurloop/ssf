@@ -3128,7 +3128,8 @@ static void _SSFHTTPCUTBody(void)
         _SSFHTTPCUTEnd(conn);
     }
 
-    /* T3 Close-delimited: the close ends it (plaintext); an error does not */
+    /* T3 Close-delimited: the close ends it (plaintext, OK: a cut connection looks the same, */
+    /* as ssfhttpc.md says, A12); an error does not */
     _SSFHTTPCUTOpts(&opts, SSF_HTTPC_UT_HOSTNAME, 0);
     conn = _SSFHTTPCUTAwait(&rec);
     _utMock[0].isInClosed = true;

@@ -49,7 +49,7 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              one at a time; see 30.7). The m68k ssfmpool test fixed in faeb564: all 12 pass.
              V04 committed 1207b75 (stack and size in ssfhttpc.md, SSF_HTTPC_CONFIG_ENABLE_TLS,
              tools/stack-usage; see 31.8; full ./ssf not run).
-             M14 (optional).
+             M14 deferred 2026-12-03 (no current use case; see its section 4 entry).
              G08 added 2026-12-02 from the audit of 3b57e1c (ssftlsc accessor, amends U35):
              awaiting approval.
              Size correction (2026-12-01): the text deltas in the G01..G04 commit messages
@@ -842,9 +842,14 @@ HTTPC-M13  Fuzz targets
            Seeds from the unit vectors.
   Done   : Runs clean under ASan/UBSan for the agreed time budget.
 
-HTTPC-M14  (Optional) Expect: 100-continue [9110 10.1.1]
+HTTPC-M14  (Optional) Expect: 100-continue [9110 10.1.1]                  DEFERRED 2026-12-03
   Change : Request option to send Expect and wait up to a bound for 100 before the body.
   Note   : Useful for large uploads to servers that may reject; can be deferred.
+  Status : Deferred (no current use case). M09's early-response handling already stops an
+           upload the server rejects mid-body; Expect stays a reserved field. Revisit for large
+           uploads over slow or metered links (firmware, dumps, logs) to servers that may
+           refuse them; it then needs a detailed plan (417 handling, the wait bound, closing
+           after a final response that came before the body).
 
 
 =====================================================================================================
@@ -885,6 +890,7 @@ HTTPC-V04  Stack and size
 =====================================================================================================
 6. OUT OF SCOPE / DEFERRED
 =====================================================================================================
+  - Expect: 100-continue (HTTPC-M14, deferred 2026-12-03; see its section 4 entry).
   - Automatic redirects (D08). Later: SSFURIResolve [3986 5.2] + same-origin follow on the same
     connection, cross-origin via an app callback that chooses or opens one; 303 -> GET,
     301/302 POST -> GET per [9110 15.4] notes; max hop count.

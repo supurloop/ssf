@@ -20,6 +20,7 @@ Sources    : [5905]  RFC 5905  NTPv4: Protocol and Algorithms (section 14 define
 Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 2026-12-03.
              G01 committed a549c4a (spot-checked with an ssfnetsock-only driver, ASan/UBSan,
              gcov; full ./ssf not run; Windows/macOS builds left to V03; see 8.9).
+             M01 detailed plan (section 9) written 2026-12-03: U06..U11 approved 2026-12-03.
              G02 (ssfnettreck datagram mode) deferred 2026-12-03. No code written.
 
 Layout
@@ -31,6 +32,7 @@ Layout
   Section 6  Out of scope / deferred.
   Section 7  Suggested order and dependencies.
   Section 8  SNTPC-G01 detailed plan (ssfnetsock datagram mode).
+  Section 9  SNTPC-M01 detailed plan (ssfsntpc skeleton and wiring).
 
 Every task lists Change, Test and Done-when. Each task is meant to be one commit that builds,
 passes ./ssf, and leaves every other module unchanged in behavior. Changes are made TDD.
@@ -196,6 +198,10 @@ D05  Request Transmit Timestamp: random nonce from ssfprng per [DMIN], not the l
      fails (no weak fallback seed). Following the other SSF users of SSFPortGetEntropy()
      (ssfnetws, ssftlsc, _crypto), which return false on failure, SSFSNTPCStart() returns bool
      rather than asserting.
+     AMENDED 2026-12-03 by U10 / U10a: ssfprng is seeded once in Init(), not in Start().
+     SSFPortGetEntropy() blocks until it has entropy, so it cannot fail on a real system;
+     Init() stays void and a false return is a platform fault reported by SSF_ASSERT. Start()
+     still returns bool, for configuration problems only.
 
 D06  Delivered time format: Unix time in SSF system ticks (SSFPortTick_t unixSys, the same units
      ssfdtime and ssfrtc use) plus the local tick it was valid at, plus quality data (server
@@ -340,7 +346,7 @@ SNTPC-G02  ssfnettreck datagram mode (same contract as G01).
   void SSFSNTPCInit(SSFNetTransport_t *dgramTransport, SSFSNTPCTimeFn_t timeFn,
                     void *timeCtxOpt, SSFSNTPCEventFn_t eventFnOpt, void *eventCtxOpt);
   void SSFSNTPCDeInit(void);                    /* Only in STOPPED */
-  bool SSFSNTPCStart(const SSFSNTPCOpts_t *opts);  /* false: no entropy (D05) */
+  bool SSFSNTPCStart(const SSFSNTPCOpts_t *opts);  /* false: bad configuration (D10, D11) */
   void SSFSNTPCStop(void);
   bool SSFSNTPCTask(SSFPortTick_t *nextTimeoutOpt);
   SSFSNTPCState_t SSFSNTPCGetState(void);
@@ -364,11 +370,11 @@ SNTPC-G02  ssfnettreck datagram mode (same contract as G01).
 4.4 TASKS
 SNTPC-M01  Skeleton: _opt/ssfsntpc_opt.h (MAX_SERVERS, MAX_HOST_SIZE, MAX_ROOT_DIST_MS,
            ERA_PIVOT_UNIX), ssfoptions.h / main.c / build / vcxproj wiring, SSF_SM_SNTPC and
-           its events in _opt/ssfsm_opt.h, and a check that SSF_SM_MAX_ACTIVE_TIMERS covers
-           mqttc + httpc + sntpc together (D08). Init / DeInit / Start / Stop / GetState with
-           DbC on arguments, empty Task. Start() returns false on: entropy failure / ssfprng
-           seed (D05), a name not fitting MAX_HOST_SIZE (D10.1), a host containing ':' (D11),
-           serverCount outside 1..MAX_SERVERS (D10.7), pollSec not 0 and outside
+           its events in _opt/ssfsm_opt.h, the ssfsm pool floor and raised defaults (D08,
+           U08). Init / DeInit / Start / Stop / GetState with DbC on arguments, empty Task.
+           Init() seeds ssfprng and asserts if entropy fails (D05 as amended). Start()
+           returns false on: a name not fitting MAX_HOST_SIZE (D10.1), a host containing ':'
+           (D11), serverCount outside 1..MAX_SERVERS (D10.7), pollSec not 0 and outside
            3600..604800 (D10.3), a timeout above 60 s (D10.5). Defaults applied for 0 values:
            port 123, pollSec 86400, resolve / reply timeouts 10 s, startJitterMax 10 s.
 SNTPC-M02  Packet codec (static functions, unit tested through a test hook): request build
@@ -613,3 +619,176 @@ add the argument and nothing else.
   - doccheck on the touched docs: every SSFNetSockInit block compiles; the two failures
     (ssfmqttc.md:249, ssfnetws.md:134, missing include markers) predate G01.
   - No MinGW toolchain here, so the Windows paths were not compiled; V03 covers them.
+
+
+=====================================================================================================
+9. SNTPC-M01 DETAILED PLAN: ssfsntpc skeleton, Init / DeInit / Start / Stop, wiring
+=====================================================================================================
+Supersedes the M01 entry in section 4.4 where they differ. One commit, done TDD (9.10). New
+module files plus integration wiring; no existing module's code changes.
+
+9.1 SCOPE
+  In : the public header with the stable API types of 4.1 (refined in 9.4); _opt/ssfsntpc_opt.h;
+       the singleton; SSFSNTPCInit / DeInit / Start / Stop / GetState and an empty Task; Start's
+       validation, defaults and copies (D05, D10.1..D10.7, D11); the ssfprng seed; ssfsm
+       registration with the START and STOP events; build and test wiring; a first ssfsntpc.md.
+  Out: anything that touches the transport or a packet (M02 onward): no timers, no open(), no
+       send; the start jitter timer and the query cycle are M03; failover and KoD are M04.
+
+9.2 FINDINGS THAT SHAPE THE DESIGN
+  - ssfmqttc (ssfmqttc.c:1810-1990): Init checks the transport's six functions by SSF_REQUIRE,
+    registers SSF_SM_MQTTC with SSFSMInitHandler() (so SSFSMInit() must come first), and installs
+    the event callback after entering STOPPED so the entry does not report it. Start / Stop set
+    an isStarted flag synchronously and post START / STOP; Stop is valid exactly once per Start.
+    Start requires every option by SSF_REQUIRE. DeInit requires STOPPED.
+  - D05, D10.x and D11 (approved) make range and size problems run-time: Start returns false.
+    This differs from ssfmqttc, which requires them. Pointers and callbacks stay SSF_REQUIRE (U06).
+  - ssfsm posts are handled at once without thread support and at the next SSFSMTask() with it
+    (httpc_plan 14.2), so started/stopped status is data set synchronously, as ssfmqttc does.
+  - ssfhttpc.c:84-95 refuses to compile if the shared ssfsm pools (SSF_SM_MAX_ACTIVE_TIMERS /
+    _EVENTS) are below its own floor, and ssfhttpc.md documents that combining modules needs the
+    sum. The defaults (8 timers, 16 events) already equal ssfhttpc's floor at 4 connections, so
+    "raise the default" (D08) would only move the problem; see U08.
+  - ssfnetws.c:618-620 seeds ssfprng from SSFPortGetEntropy(), then zeroes the seed
+    (SSFCryptSecureZero); ssfsntpc copies this. ssfprng needs ssfaes, already in every build.
+  - Precedent for a unit-test-only seam: ssfnetsock's _ssfNetSockUTNoCancel (ssfnetsock.c:186).
+
+9.3 DESIGN
+  Singleton _ssfsntpc: magic, transport, timeFn / timeCtx, eventFn / eventCtx, isStarted, state,
+  prng context, the copied options (serverCount, pollSec, resolveTimeout, replyTimeout,
+  startJitterMax, all with defaults applied) and a server table of SSF_SNTPC_CONFIG_MAX_SERVERS:
+  { char host[MAX_HOST_SIZE]; uint16_t port; uint32_t pollSec; bool isDisabled; }. Each server's
+  pollSec starts at the global one and is what KoD RATE doubles (M04).
+  Init: SSF_REQUIREs, memset, store, seed ssfprng from SSFPortGetEntropy() (SSF_ASSERT that it
+  succeeded, U10a) and zero the seed, register SSF_SM_SNTPC entering STOPPED, then install the
+  event callback (ssfmqttc's order).
+  Start: SSF_REQUIREs (U06), then the run-time checks in this order, returning false with nothing
+  changed: serverCount 1..MAX_SERVERS; each host non-empty, shorter than MAX_HOST_SIZE, no ':';
+  pollSec 0 or 3600..604800; each timeout 0 or <= 60 s. Then copy, apply defaults (port 123,
+  pollSec 86400, timeouts 10 s, jitter 10 s), set isStarted, post START. The PRNG continues
+  from Init's seed (U10). START moves STOPPED -> WAIT_START (M03 adds the jitter timer there).
+  Stop: SSF_REQUIRE isStarted; clear it; post STOP. STOP from any state -> STOPPED; entering
+  STOPPED after a STOP reports SSF_SNTPC_EVENT_STOPPED through eventFn (when set).
+  DeInit: SSF_REQUIRE STOPPED and not started; DeInitHandler; zero the PRNG and the singleton.
+  Task: M01 returns false and leaves *nextTimeoutOpt unchanged.
+  Compile-time checks (ssfsntpc.c): option ranges (also #error in the opt file), the ssfsm pool
+  floor (U08), SSF_SM_MAX fits SSFSMId_t (as ssfhttpc).
+
+9.4 API ADDED IN M01 (_net/ssfsntpc.h; 4.1 as refined)
+  typedef enum { SSF_SNTPC_STATE_MIN = -1, SSF_SNTPC_STATE_STOPPED, SSF_SNTPC_STATE_WAIT_START,
+                 SSF_SNTPC_STATE_OPENING, SSF_SNTPC_STATE_AWAIT_REPLY, SSF_SNTPC_STATE_WAIT_POLL,
+                 SSF_SNTPC_STATE_WAIT_RETRY, SSF_SNTPC_STATE_DISABLED, SSF_SNTPC_STATE_MAX }
+      SSFSNTPCState_t;                      /* DISABLED: every server sent DENY / RSTR */
+  typedef enum { SSF_SNTPC_EVENT_MIN = -1, ..._SERVER_KOD_DENY, ..._SERVER_KOD_RSTR,
+                 ..._SERVER_KOD_RATE, ..._SERVER_NO_REPLY, ..._SERVER_BAD_REPLY,
+                 ..._ALL_SERVERS_FAILED, ..._ALL_SERVERS_DISABLED, ..._STOPPED,
+                 SSF_SNTPC_EVENT_MAX } SSFSNTPCEvent_t;
+  SSFSNTPCServer_t, SSFSNTPCOpts_t, SSFSNTPCTime_t, SSFSNTPCTimeFn_t, SSFSNTPCEventFn_t: as 4.1.
+  void SSFSNTPCInit(SSFNetTransport_t *dgramTransport, SSFSNTPCTimeFn_t timeFn,
+                    void *timeCtxOpt, SSFSNTPCEventFn_t eventFnOpt, void *eventCtxOpt);
+  void SSFSNTPCDeInit(void);
+  bool SSFSNTPCStart(const SSFSNTPCOpts_t *opts);
+  void SSFSNTPCStop(void);
+  bool SSFSNTPCTask(SSFPortTick_t *nextTimeoutOpt);
+  SSFSNTPCState_t SSFSNTPCGetState(void);
+  Unit-test block: extern bool _ssfSNTPCUTEntropyFail (U09).
+
+9.5 CONFIGURATION (_opt/ssfsntpc_opt.h; included before ssfsm_opt.h in ssfoptions.h)
+  SSF_SNTPC_CONFIG_MAX_SERVERS       (3u)            1..3            (D10.7)
+  SSF_SNTPC_CONFIG_MAX_HOST_SIZE     (64u)           2..256, NUL in  (D10.1)
+  SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS  (1000u)         1..16000        (D10.8; used from M02)
+  SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX    (1767225600ull) any             (D10.9; used from M02)
+  Each with an #error range check.
+
+9.6 WIRING (integration, no module code)
+  _opt/ssfsm_opt.h: SSF_SM_SNTPC in SSFSMList_t; SSF_SM_EVENT_SNTPC_START and _STOP (U07);
+    SSF_SM_MAX_ACTIVE_TIMERS 8 -> 13 and SSF_SM_MAX_ACTIVE_EVENTS 16 -> 27 with a comment giving
+    the sum (U08). Docs that quote the old defaults follow: _fsm/README.md (the two option rows),
+    _net/ssfawsprov.md ("the default SSF_SM_MAX_ACTIVE_TIMERS (8) is enough"); ssfmqttc.md and
+    ssfhttpc.md state floors, not defaults, and stay. Config-matrix rows set the pools
+    explicitly, so they are unaffected.
+  ssfoptions.h: #include "ssfsntpc_opt.h" before "ssfsm_opt.h".
+  ssfport.h: SSF_CONFIG_SNTPC_UNIT_TEST and its place in the unit-test OR list.
+  main.c: include and { "ssfsntpc", "SNTP Client", SSFSNTPCUnitTest }.
+  build.ninja, build-linux.ninja, build-asan.ninja, tools/cross-test/build-cross.ninja.in,
+  ssf.vcxproj, ssf.vcxproj.filters: ssfsntpc.c / ssfsntpc_ut.c / headers.
+  _net/README.md: an ssfsntpc row marked "in development; M01 skeleton".
+  Not touched: tools/config-matrix/features.sh (rows come in V03; the file also has someone
+  else's uncommitted changes today).
+
+9.7 TESTS (_net/ssfsntpc_ut.c; a fake datagram transport whose functions assert if called)
+  T1  DBC: Init twice; DeInit / Start / Stop / GetState / Task before Init; NULL transport or any
+      of its six functions; NULL timeFn; a ctx without its function; Start NULL opts, NULL
+      servers, a NULL host; Start while started; Stop when not started; DeInit while started;
+      Init with entropy failing (U09 flag) asserts and leaves the module uninitialized.
+  T2  Init without SSFSMInit asserts (ssfsm's own check).
+  T3  Start refusals return false and change nothing (state STOPPED, not started, a following
+      valid Start succeeds): serverCount 0 and MAX + 1; empty host; a host of MAX_HOST_SIZE chars
+      (no room for NUL); "::1" and "2001:db8::1"; pollSec 1, 3599, 604801, UINT32_MAX;
+      resolveTimeout and replyTimeout 60 s + 1 tick.
+  T4  Start accepts edges: serverCount 1 and MAX; a host of MAX_HOST_SIZE - 1 chars; pollSec
+      3600 and 604800; timeouts of exactly 60 s; a literal IPv4 and a name.
+  T5  Defaults and copies: zero fields become port 123, pollSec 86400, timeouts and jitter 10 s;
+      explicit values kept; each server's pollSec equals the global one; the app's opts, server
+      array and host strings may be overwritten after Start without effect.
+  T6  States: Start -> WAIT_START; Stop -> STOPPED with one STOPPED event (none without
+      eventFn); Init alone reports no STOPPED event; Start / Stop / Start again works; DeInit
+      in STOPPED; Init after DeInit works.
+  T7  Thread support: with 1, GetState is STOPPED until SSFSMTask() runs after Start, and
+      Start-then-Stop before SSFSMTask() still ends STOPPED with one event; with 0, at once.
+      Both builds spot-run.
+  T8  Task returns false and leaves *nextTimeoutOpt unchanged; Task(NULL) allowed.
+  Mutation check, each must fail a test: (a) pollSec bound 3600 -> 3599, (b) ':' check removed,
+  (c) default pollSec 86400 -> 1024, (d) host length check off by one, (e) entropy result
+  ignored in Init, (f) STOPPED event also on Init.
+
+9.8 CHECKS
+  ./build-linux.sh no warnings; ARM M4 / M0+ compile of ssfsntpc.c and ssfsntpc_ut.c (no
+  sockets: the fake transport); an ssfsntpc-only driver run with thread support 1 and 0, and
+  under ASan / UBSan; gcov on ssfsntpc.c; tools/doccheck on ssfsntpc.md. Full ./ssf not run
+  unless asked.
+
+9.9 DOCUMENTATION (_net/ssfsntpc.md, first version)
+  The ssfmqttc.md layout: Dependencies (ssfnet transport, ssfsm, ssfprng, ssfstr), Design
+  (singleton, start / stop, the options and their defaults and limits), Configuration, the M01
+  API with a verified example (SSFSMInit, a UDP ssfnetsock, Init, Start with two servers, Stop,
+  DeInit), ssfsm pool sizing (U08), and "Status: in development" until M05.
+
+9.10 TDD SEQUENCE (one commit)
+  S1  Wiring, opt file, header, stubs (Start returns false, the rest empty). T1 subset, T4's
+      first Start; red.
+  S2  Init / DeInit / Start / Stop / GetState, validation, defaults, seeding, ssfsm states.
+      T1..T8 green.
+  S3  gcov, mutation check, both thread-support builds, ASan.
+  S4  ssfsntpc.md, README row, ARM compile, doccheck. Commit.
+
+9.11 DECISIONS MADE IN THIS PLAN (U06..U11 approved 2026-12-03)
+  U06 Which Start problems assert and which return false. APPROVED 2026-12-03: (a).
+      (a) Recommended: SSF_REQUIRE for programming errors that no configuration can fix: NULL
+          opts / servers / host, Start while started (as ssfmqttc). Return false for values,
+          per D10 / D11: counts, lengths, ':' hosts, ranges, and an empty host. (Entropy moved
+          to Init by U10, where it asserts.)
+      (b) Treat the empty host as SSF_REQUIRE too (it is never a valid configuration).
+  U07 APPROVED 2026-12-03. ssfsm ids and events arrive task by task: M01 adds SSF_SM_SNTPC
+      and the START / STOP events only (HTTPC U32 precedent).
+  U08 ssfsm pool sizing (refines D08's "raise the default if not"). APPROVED 2026-12-03: both
+      (a) and (b): the compile-time floor and sizing note of (a), and the defaults raised to
+      13 timers / 27 events (mqttc 4 / 8 + httpc at 4 connections 8 / 16 + sntpc 1 / 3; see
+      9.6).
+      (a) Recommended: as ssfhttpc, a compile-time floor in ssfsntpc.c (1 timer, 3 events: an
+          API event, a timer event and a pump event) and a sizing note in ssfsntpc.md telling the
+          app to add the floors of the modules it combines; _opt/ssfsm_opt.h defaults unchanged.
+      (b) Raise the defaults so mqttc + httpc + sntpc fit together (12 + 1 timers, 24 + 3
+          events): more RAM in every build that uses ssfsm, needed or not.
+  U09 APPROVED 2026-12-03. Entropy failure is tested through a unit-test-only flag in
+      ssfsntpc.c that makes the seed read fail (ssfnetsock's _ssfNetSockUTNoCancel precedent);
+      ssfport is not changed. After U10 the flag checks Init's SSF_ASSERT (SSF_ASSERT_TEST).
+  U10 When ssfprng is seeded. APPROVED 2026-12-03: (b) once, in Init(). The recommended (a),
+      at every Start(), was declined. Start / Stop cycles continue one sequence.
+  U10a Entropy failure in Init(). APPROVED 2026-12-03 (user): SSFPortGetEntropy() blocks until
+      it has entropy and cannot fail on a real system, so Init() stays void and asserts
+      (SSF_ASSERT) on a false return, a platform fault. Amends D05.
+  U11 APPROVED 2026-12-03: (a). M01's Start enters WAIT_START with no timer and stays there;
+      M03 adds the jitter timer.
+      Stop is synchronous data plus a posted STOP, so Stop() from a callback (M03) needs nothing
+      new.

@@ -1110,6 +1110,7 @@ static void _SSFHTTPCUTRecEvent(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCEvent_t
 }
 
 static void _SSFHTTPCUTGet(SSFHTTPCConn_t *conn, SSFHTTPCUTRec_t *rec);
+static void _SSFHTTPCUTUntilFree(const SSFHTTPCConn_t *conn);
 static void _SSFHTTPCUTAgain(SSFHTTPCConn_t *conn, SSFHTTPCUTRec_t *rec, const char *methodStr);
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3695,46 +3696,55 @@ static void _SSFHTTPCUTKeepAlive(void)
     SSF_ASSERT((strcmp(rec.log, "HDX") == 0) && (rec.reason == SSF_HTTPC_REASON_APP_CLOSE));
     SSF_ASSERT(_utMock[0].closeCount == 1u);
 
-    /* T5 Bytes waiting when a request is made on a READY connection, with SSFHTTPCTask() run */
-    /* before ssfsm handles the request (the app loop's order): they are that request's */
-    /* response, not a failure of READY handed to the request (found by fuzz_httpc) */
+    /* T5 Bytes waiting on a kept connection when a request is made, read before any byte of */
+    /* it was sent (SSFHTTPCTask() run before ssfsm handles the request, the old loop order): */
+    /* stale, not its response. The connection closes (PROTOCOL) and the request is sent once, */
+    /* on a new connection, whatever its method or isRetryAllowed; that connection's response */
+    /* is the one delivered (found by fuzz_httpc; A06). i: GET with retry, GET without, POST */
     no204 = "HTTP/1.1 204 No Content\r\n\r\n";
     ok2 = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
-    conn = _SSFHTTPCUTKept(0, &rec, SSF_HTTPC_UT_LONG);
-    _SSFHTTPCUTMockIn(0, no204, strlen(no204));
-    _SSFHTTPCUTPumpUntil(&rec, 'D');
-    SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_READY);
-    for (i = 0; i < 2u; i++)
+    for (i = 0; i < 3u; i++)
     {
+        static const char fresh[] = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nnew";
         SSFHTTPCReq_t req;
+        size_t outAt;
 
-        _utRetry = (i == 0u);
+        conn = _SSFHTTPCUTKept(0, &rec, SSF_HTTPC_UT_LONG);
+        _SSFHTTPCUTMockIn(0, no204, strlen(no204));
+        _SSFHTTPCUTPumpUntil(&rec, 'D');
+        SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_READY);
         _SSFHTTPCUTRecReset(&rec);
-        _SSFHTTPCUTReq(&req, "GET", "/");
-        req.isRetryAllowed = _utRetry;
+        _SSFHTTPCUTReq(&req, (i == 2u) ? "POST" : "GET", "/");
+        if (i == 2u)
+        {
+            req.bodyOpt = (const uint8_t *)"{}";
+            req.bodyLen = 2u;
+        }
+        req.isRetryAllowed = (i == 0u);
         req.doneFn = _SSFHTTPCUTRecDone;
         req.headFnOpt = _SSFHTTPCUTRecHead;
         req.bodyInFnOpt = _SSFHTTPCUTRecBody;
         req.ctxOpt = &rec;
         _SSFHTTPCUTMockIn(0, ok2, strlen(ok2));
+        outAt = _utMock[0].outLen;
         SSF_ASSERT(SSFHTTPCRequest(conn, &req));
         (void)SSFHTTPCTask(NULL);
+        for (start = _SSFHTTPCUTNow(); conn->state != SSF_HTTPC_STATE_RECV_HEAD; )
+        {
+            _SSFHTTPCUTPump();
+            SSF_ASSERT((_SSFHTTPCUTNow() - start) < 1000u);
+        }
+        SSF_ASSERT((strcmp(rec.log, "XC") == 0) && (rec.headCount == 0u));
+        SSF_ASSERT((_utMock[0].openCount == 2u) && (_utMock[0].inPos == _utMock[0].inLen));
+        SSF_ASSERT((_utMock[0].outLen - outAt) == conn->txLen);
+        SSF_ASSERT(memcmp(&_utMock[0].out[outAt], conn->txBuf, conn->txLen) == 0);
+        _SSFHTTPCUTMockIn(0, fresh, strlen(fresh));
         _SSFHTTPCUTPumpUntil(&rec, 'D');
         SSF_ASSERT((rec.result == SSF_HTTPC_RESULT_OK) && (rec.status == 200u));
-        SSF_ASSERT((rec.bodyLen == 2u) && (memcmp(rec.body, "ok", 2u) == 0));
-        SSF_ASSERT(_utMock[0].openCount == (1u + i));
-        if (i == 0u)
-        {
-            /* A response before the request was all sent: not kept (HTTPC-M09) */
-            SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_IDLE);
-            _SSFHTTPCUTAgain(conn, &rec, "GET");
-            _SSFHTTPCUTMockIn(0, no204, strlen(no204));
-            _SSFHTTPCUTPumpUntil(&rec, 'D');
-            SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_READY);
-        }
+        SSF_ASSERT((rec.bodyLen == 3u) && (memcmp(rec.body, "new", 3u) == 0));
+        _SSFHTTPCUTEnd(conn);
+        _SSFHTTPCUTUntilFree(conn);
     }
-    _utRetry = false;
-    _SSFHTTPCUTEnd(conn);
 
     /* T2 Not kept: Connection: close (any case, in a list), HTTP/1.0, close-delimited, bytes */
     /* after the message; the next request opens again */

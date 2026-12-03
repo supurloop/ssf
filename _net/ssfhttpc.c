@@ -623,6 +623,31 @@ static bool _SSFHTTPCOpenTransport(SSFHTTPCConn_t *conn)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Ends conn's reused connection (CLOSED with reason) and sends its request on a new one, under  */
+/* the request parent, so its total deadline runs on.                                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCReconnect(SSFHTTPCConn_t *conn, SSFHTTPCReason_t reason)
+{
+    SSF_REQUIRE(conn != NULL);
+
+    _SSFHTTPCCloseTransport(conn);
+    _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED, reason);
+    _SSFHTTPCAttemptReset(conn);
+
+    /* Did the app close the connection, or cancel the request, from its eventFn? */
+    if (conn->isClosing || conn->isCancelling)
+    {
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+    }
+    else if (_SSFHTTPCOpenTransport(conn) == false)
+    {
+        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        _SSFHTTPCConnectFailed(conn, SSF_HTTPC_RESULT_CONNECT_FAILED);
+    }
+    else { /* Connecting again */ }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if conn's request, failed with result, is being sent again on a new connection.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPCRetry(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
@@ -645,23 +670,9 @@ static bool _SSFHTTPCRetry(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
                (result == SSF_HTTPC_RESULT_TRANSPORT_ERROR));
 
     /* Yes, the stale connection ends as it did (U59); the request is sent again as it was */
-    /* (D06); under the request parent, so its total deadline runs on */
-    _SSFHTTPCCloseTransport(conn);
-    _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED, (result == SSF_HTTPC_RESULT_PEER_CLOSED) ?
-                   SSF_HTTPC_REASON_PEER_CLOSED : SSF_HTTPC_REASON_TRANSPORT_ERROR);
-    _SSFHTTPCAttemptReset(conn);
-
-    /* Did the app close the connection, or cancel the request, from its eventFn? */
-    if (conn->isClosing || conn->isCancelling)
-    {
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
-    }
-    else if (_SSFHTTPCOpenTransport(conn) == false)
-    {
-        _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
-        _SSFHTTPCConnectFailed(conn, SSF_HTTPC_RESULT_CONNECT_FAILED);
-    }
-    else { /* Connecting again */ }
+    /* (D06) */
+    _SSFHTTPCReconnect(conn, (result == SSF_HTTPC_RESULT_PEER_CLOSED) ?
+                       SSF_HTTPC_REASON_PEER_CLOSED : SSF_HTTPC_REASON_TRANSPORT_ERROR);
     return true;
 }
 
@@ -992,8 +1003,14 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFHTTPCHead(conn);
         break;
     case SSF_SM_EVENT_HTTPC_LINK_FAIL:
+        /* Bytes on a kept connection before any byte of the request was sent: stale, not its */
+        /* response. The request, unsent, goes on a new connection whatever its method (A06) */
+        if (conn->isReused && (conn->txSent == 0u) && (conn->rxLen > 0u))
+        {
+            _SSFHTTPCReconnect(conn, SSF_HTTPC_REASON_PROTOCOL);
+        }
         /* A stale kept connection: sent once more on a new one (HTTPC-M08), else it fails */
-        if (_SSFHTTPCRetry(conn, (SSFHTTPCResult_t)data[0]) == false)
+        else if (_SSFHTTPCRetry(conn, (SSFHTTPCResult_t)data[0]) == false)
         {
             _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
             _SSFHTTPCLinkFailed(conn, (SSFHTTPCResult_t)data[0]);
@@ -2237,6 +2254,38 @@ static void _SSFHTTPCPumpShutdown(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeo
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads a reused SENDING conn before any byte of its request was sent: any byte is stale, kept  */
+/* in the rx buffer for the machine to see (A06); returns true if bytes came.                    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFHTTPCPumpStale(SSFHTTPCConn_t *conn)
+{
+    SSFNetTransport_t *top;
+    SSFNetIOResult_t r;
+    size_t got = 0;
+
+    SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(conn->rxLen == 0u);
+
+    top = _SSFHTTPCTop(conn);
+    r = top->recv(top, conn->rxBuf, conn->opts.rxBufSize, &got);
+    if ((r == SSF_NET_IO_SUCCESS) && (got > 0u))
+    {
+        SSF_ASSERT(got <= conn->opts.rxBufSize);
+        conn->rxLen = got;
+        _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_MALFORMED);
+        return true;
+    }
+    if (r == SSF_NET_IO_CLOSED) _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_PEER_CLOSED);
+    else if ((r != SSF_NET_IO_SUCCESS) && (r != SSF_NET_IO_WANT_READ) &&
+             (r != SSF_NET_IO_WANT_WRITE))
+    {
+        _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_TRANSPORT_ERROR);
+    }
+    else { /* Nothing: the request goes out */ }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Pumps a SENDING conn: reads for an early response, then sends, or asks for the next piece.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPCPumpSending(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOpt)
@@ -2245,9 +2294,11 @@ static bool _SSFHTTPCPumpSending(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeou
 
     SSF_REQUIRE(conn != NULL);
 
-    /* The server may answer, or close, before the request is all sent (U45); what that posted */
+    /* The server may answer, or close, before the request is all sent (U45); but on a kept */
+    /* connection, bytes before any of the request was sent are stale (A06). What that posted */
     /* may have been handled already (thread support 0) and moved the connection on */
-    isMore = _SSFHTTPCPumpRecv(conn);
+    if (conn->isReused && (conn->txSent == 0u)) isMore = _SSFHTTPCPumpStale(conn);
+    else isMore = _SSFHTTPCPumpRecv(conn);
     if (conn->isOutcomePosted || (conn->state != SSF_HTTPC_STATE_SENDING)) return false;
 
     /* Is there a staged part of the request left to send? */

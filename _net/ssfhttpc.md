@@ -286,7 +286,7 @@ machine handler, where the client may be called back safely.
   |---|---|
   | `SSF_HTTPC_REASON_KEEPALIVE_IDLE` | It stayed unused for `keepAliveIdle`; it is closed gracefully (below) and the slot stays open |
   | `SSF_HTTPC_REASON_PEER_CLOSED` | The server closed it (TLS: with or without close_notify) |
-  | `SSF_HTTPC_REASON_PROTOCOL` | Bytes arrived with no request |
+  | `SSF_HTTPC_REASON_PROTOCOL` | Bytes arrived with no request (also before any byte of a request queued on it was sent; that request then goes on a new connection, below) |
   | `SSF_HTTPC_REASON_TRANSPORT_ERROR` | `recv()` returned `ERROR` |
   | `SSF_HTTPC_REASON_APP_CLOSE` | `SSFHTTPCClose()` or `SSFHTTPCDeInit()` |
 
@@ -302,6 +302,13 @@ machine handler, where the client may be called back safely.
   timeouts start afresh with each phase. Never retried: a request on a new connection, after a
   byte of the response (an interim head included), after a timeout (the server may still be
   working on it), or with `isRetryAllowed` false.
+- **Stale bytes on a kept connection.** Bytes that arrive on a kept connection before any byte
+  of the next request was sent (a `408` a server sends to an idle connection, or a body after a
+  `HEAD` or 304 from a faulty server) cannot be that request's response. The connection is
+  closed (`SSF_HTTPC_EVENT_CLOSED`, `SSF_HTTPC_REASON_PROTOCOL`), the bytes are dropped, and the
+  request is sent on a new connection (`SSF_HTTPC_EVENT_CONNECTED`), whatever its method or
+  `isRetryAllowed`: the server got none of it, so nothing is sent twice. Bytes after part of the
+  request was sent are an early response (above).
 
 <a id="design-closing"></a>
 
@@ -407,8 +414,8 @@ request is in; each phase owns its own timer (`connectTimeout` in `CONNECTING`, 
 in `SENDING` and `RECV_BODY`, the response timeout in `RECV_HEAD`, `keepAliveIdle` in `READY`,
 `SSF_HTTPC_CONFIG_SHUTDOWN_TICKS` in `CLOSING`), which stops when the phase ends. A response
 with no body (a `HEAD` request, 204, 304, `Content-Length: 0`) completes from `RECV_HEAD`. A
-request whose kept connection turns out stale goes from `SENDING` or `RECV_HEAD` back to
-`CONNECTING` once (see [Keeping Connections](#design-keeping)). A request made while
+request whose kept connection turns out stale (or brings stale bytes before the request is
+sent) goes from `SENDING` or `RECV_HEAD` back to `CONNECTING` once (see [Keeping Connections](#design-keeping)). A request made while
 `keepAliveIdle` closes a connection (`CLOSING`) ends that close at once and connects again.
 `Close()` frees a slot with no transport once its CLOSE event is handled; with one it closes
 the transport gracefully first.

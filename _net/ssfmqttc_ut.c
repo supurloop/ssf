@@ -386,6 +386,13 @@ static void _SSFMQTTCUTPeerPost(void)
 }
 #endif /* SSF_CONFIG_SM_UNIT_TEST */
 static SSFMQTTCEvent_t _utEventStopOn;        /* The event callback Stops on it, once */
+static SSFMQTTCEvent_t _utEventPubOn;         /* The event callback publishes on it, once */
+static bool _utEventPubReady;                 /* IsReady() inside that callback */
+static bool _utEventPubOk;                    /* What TxPublish() returned there */
+static uint32_t _utTxDoneRetries;             /* txFn(false) republishes this many times more */
+static uint32_t _utTxDoneRetryOk;             /* Republishes accepted */
+static bool _utTxDoneRetryReady;              /* IsReady() was true in a txFn(false) */
+static void _SSFMQTTCUTTxDone(void *ctx, bool isPublished);
 static uint32_t _utRxPublishCtx;
 
 static uint32_t _utTxDoneCount;
@@ -414,6 +421,12 @@ static void _SSFMQTTCUTRecordReset(void)
     _utPeerEvents = 0;
 #endif
     _utEventStopOn = SSF_MQTTC_EVENT_MIN;
+    _utEventPubOn = SSF_MQTTC_EVENT_MIN;
+    _utEventPubReady = false;
+    _utEventPubOk = false;
+    _utTxDoneRetries = 0;
+    _utTxDoneRetryOk = 0;
+    _utTxDoneRetryReady = false;
     _utTxDoneCount = 0;
     _utTxDoneTrueCount = 0;
     _utTxDoneLastCtx = NULL;
@@ -481,6 +494,13 @@ static void _SSFMQTTCUTEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t 
     { _utTlsHelloSentAtFail = SSFTLSCIsClientHelloSent(_utTlsProbe) ? 1 : 0; }
 #endif
     if (event == _utEventStopOn) { _utEventStopOn = SSF_MQTTC_EVENT_MIN; SSFMQTTCStop(); }
+    if (event == _utEventPubOn)
+    {
+        _utEventPubOn = SSF_MQTTC_EVENT_MIN;
+        _utEventPubReady = SSFMQTTCIsReady();
+        _utEventPubOk = SSFMQTTCTxPublish("a/b", (const uint8_t *)"hi", 2, SSF_MQTTC_QOS_1, false,
+                                          _SSFMQTTCUTTxDone, NULL);
+    }
 #if SSF_CONFIG_SM_UNIT_TEST == 1
     if (event == _utEventPeerOn) { _utEventPeerOn = SSF_MQTTC_EVENT_MIN; _SSFMQTTCUTPeerPost(); }
 #endif
@@ -494,6 +514,14 @@ static void _SSFMQTTCUTTxDone(void *ctx, bool isPublished)
     _utTxDoneCount++;
     if (isPublished) _utTxDoneTrueCount++;
     _utTxDoneLastCtx = ctx;
+    if ((isPublished == false) && (_utTxDoneRetries > 0))
+    {
+        /* A bounded retry-on-failure app, so a re-entrant loop ends */
+        _utTxDoneRetries--;
+        if (SSFMQTTCIsReady()) _utTxDoneRetryReady = true;
+        if (SSFMQTTCTxPublish("a/b", (const uint8_t *)"r", 1, SSF_MQTTC_QOS_0, false,
+                              _SSFMQTTCUTTxDone, NULL)) { _utTxDoneRetryOk++; }
+    }
 #if SSF_CONFIG_SM_UNIT_TEST == 1
     if (_utTxDonePeerPost) { _utTxDonePeerPost = false; _SSFMQTTCUTPeerPost(); }
 #endif
@@ -3575,6 +3603,66 @@ static void _SSFMQTTCUTScenarioPeerClosed(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests that teardown callbacks see the client not ready and cannot publish (C01, C02).         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioTeardownTxPublish(void)
+{
+    SSFMQTTCOpts_t opts;
+
+    /* DISCONNECTED publishes with the only tx block: refused, and the reconnect sends CONNECT */
+    _SSFMQTTCUTBegin(1);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _utEventPubOn = SSF_MQTTC_EVENT_DISCONNECTED;
+    _utMock.recvEmptyResult = SSF_NET_IO_CLOSED;
+    _SSFMQTTCUTPump();
+    _utMock.recvEmptyResult = SSF_NET_IO_WANT_READ;
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
+    SSF_ASSERT(_utEventPubOn == SSF_MQTTC_EVENT_MIN);
+    SSF_ASSERT(_utEventPubReady == false);
+    SSF_ASSERT(_utEventPubOk == false);
+    _utMock.txLen = 0;
+    _SSFMQTTCUTPumpFor(SSF_MQTTC_UT_BACKOFF_TICKS + SSF_MQTTC_UT_SLACK_TICKS);
+    SSF_ASSERT(_utMock.openCount == 2);
+    SSF_ASSERT(_utMock.txLen >= sizeof(_utPktConnect));
+    SSF_ASSERT(memcmp(_utMock.tx, _utPktConnect, sizeof(_utPktConnect)) == 0);
+    SSF_ASSERT(_utTxDoneCount == 0);
+    _SSFMQTTCUTEnd();
+
+    /* A txFn that republishes on false, failed by teardown: called once, nothing accepted */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _utMock.sendResult = SSF_NET_IO_WANT_WRITE;
+    SSF_ASSERT(SSFMQTTCTxPublish("a/b", (const uint8_t *)"hi", 2, SSF_MQTTC_QOS_0, false,
+                                 _SSFMQTTCUTTxDone, NULL));
+    _SSFMQTTCUTPump();
+    _utTxDoneRetries = 4;
+    _utMock.recvEmptyResult = SSF_NET_IO_CLOSED;
+    _SSFMQTTCUTPump();
+    _utMock.recvEmptyResult = SSF_NET_IO_WANT_READ;
+    _utMock.sendResult = SSF_NET_IO_SUCCESS;
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
+    SSF_ASSERT(_utTxDoneCount == 1);
+    SSF_ASSERT(_utTxDoneTrueCount == 0);
+    SSF_ASSERT(_utTxDoneRetryOk == 0);
+    SSF_ASSERT(_utTxDoneRetryReady == false);
+    _SSFMQTTCUTEnd();
+
+    /* Stop() from RECONNECT_WAIT after a DISCONNECTED publish: nothing owed, DeInit is clean */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _utEventPubOn = SSF_MQTTC_EVENT_DISCONNECTED;
+    _utMock.recvEmptyResult = SSF_NET_IO_CLOSED;
+    _SSFMQTTCUTPump();
+    _utMock.recvEmptyResult = SSF_NET_IO_WANT_READ;
+    SSF_ASSERT(_utEventPubOk == false);
+    _SSFMQTTCUTEnd();
+    SSF_ASSERT(_utTxDoneCount == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Tests a refused open and a connect timeout.                                                   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioConnectFailures(void)
@@ -5160,6 +5248,7 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTScenarioRxHoldEdges();
 #endif
     _SSFMQTTCUTScenarioPeerClosed();
+    _SSFMQTTCUTScenarioTeardownTxPublish();
     _SSFMQTTCUTScenarioConnectFailures();
     _SSFMQTTCUTScenarioSessionTimeouts();
     _SSFMQTTCUTScenarioSubRetry();

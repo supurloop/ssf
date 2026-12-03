@@ -381,6 +381,7 @@ copy the password; the application may zeroize it after STOPPED.
 | [e.g.](#ex-task) | [`bool SSFMQTTCTask(nextTimeoutOpt)`](#ssfmqttctask) | Pump transport I/O and deliver inbound publishes. Call every loop iteration. |
 | [e.g.](#ex-publish) | [`bool SSFMQTTCTxPublish(...)`](#ssfmqttctxpublish) | Queue a QoS 0 or 1 publish, optionally retained; completion reported by callback. |
 | | [`SSFMQTTCState_t SSFMQTTCGetState()`](#ssfmqttcgetstate) | Current client state. |
+| [e.g.](#ex-publish) | [`bool SSFMQTTCIsReady()`](#ssfmqttcisready) | CONNECTED with the link open: `TxPublish()` may be called. |
 | [e.g.](#ex-subresult) | [`bool SSFMQTTCGetSubResult(index, resultOut)`](#ssfmqttcgetsubresult) | While CONNECTED: one filter's granted QoS, or refused. |
 
 ### Macros
@@ -389,7 +390,6 @@ copy the password; the application may zeroize it after STOPPED.
 |-------|---------|
 | `SSFMQTTCIsStarted()` | Not STOPPED: the client is working to stay connected. |
 | `SSFMQTTCIsConnected()` | SUBSCRIBING or CONNECTED: a session is up. |
-| `SSFMQTTCIsReady()` | CONNECTED: all subscriptions granted; `TxPublish()` may be called. |
 
 <a id="function-reference"></a>
 
@@ -651,7 +651,8 @@ bool SSFMQTTCTxPublish(SSFCStrIn_t topicStr, const uint8_t *payloadOpt, size_t p
                        void *txPublishFnCtxOpt);
 ```
 
-Queues a PUBLISH. Valid only when `SSFMQTTCIsReady()` is true. On `true` the completion callback,
+Queues a PUBLISH. Valid only when `SSFMQTTCIsReady()` is true, and refused (`false`) otherwise,
+including from the callbacks a failed connection makes. On `true` the completion callback,
 if given, is guaranteed to fire exactly once within `txPublishTimeout` with the context as its
 first argument; the tx block is held until then.
 
@@ -703,8 +704,24 @@ if (SSFMQTTCIsReady())
 SSFMQTTCState_t SSFMQTTCGetState(void);
 ```
 
-**Returns:** The current client state. See [Lifecycle](#lifecycle). The three `SSFMQTTCIs*()`
-macros are shorthand over this.
+**Returns:** The current client state. See [Lifecycle](#lifecycle). The `SSFMQTTCIsStarted()`
+and `SSFMQTTCIsConnected()` macros are shorthand over this.
+
+---
+
+<a id="ssfmqttcisready"></a>
+
+### [↑](#functions) [`bool SSFMQTTCIsReady()`](#functions)
+
+```c
+bool SSFMQTTCIsReady(void);
+```
+
+**Returns:** `true` if the client is CONNECTED and its link is open, so `SSFMQTTCTxPublish()`
+may be called; else `false`. A failed connection's link is closed before the client reports it,
+so inside a `CONNECT_FAILED` or `DISCONNECTED` callback, and in a completion callback the
+teardown makes with `false`, it returns `false` though `SSFMQTTCGetState()` may still return
+CONNECTED. Asserts if not initialized.
 
 ---
 

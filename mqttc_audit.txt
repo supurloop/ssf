@@ -24,7 +24,7 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              mqtt_rfc_audit.txt are not repeated. No library or test file in the repo was
              changed.
 Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
-             C13 lists what was checked and found sound. Fixed: C03.
+             C13 lists what was checked and found sound. Fixed: C01, C03.
 
 Summary
 -------
@@ -68,7 +68,7 @@ Summary
 SECTION 1. SSFMQTTC FINDINGS
 ===============================================================================
 
-C01. TxPublish() is accepted while a failed connection is torn down                  HIGH
+C01. TxPublish() is accepted while a failed connection is torn down                  HIGH  DONE
     Where  : ssfmqttc.c:1106-1117 (_SSFMQTTCFail), :2163 (TxPublish state gate), :1327-1329
              (CONNECT allocation), :1761-1763 (STOP in RECONNECT_WAIT)
     Defect : _SSFMQTTCFail tears the connection down and runs the app callbacks (txFn(false)
@@ -101,6 +101,22 @@ C01. TxPublish() is accepted while a failed connection is torn down             
              _SSFMQTTCConnectionTeardown. In either case also assert, or complete false, any
              non-empty txQueue on RECONNECT_WAIT and STOPPED entry, and state in ssfmqttc.md
              what TxPublish() returns from the failure callbacks.
+    Result : Fixed with (a). SSFMQTTCIsReady() is now a function (was a macro on GetState())
+             returning CONNECTED && link open, and TxPublish() gates on it, so inside
+             CONNECT_FAILED / DISCONNECTED and the teardown's txFn(false) both report not
+             ready; GetState() still returns the failed state there, as documented. It also
+             refuses in the thread support 1 window between the pump's LinkFail and
+             SSFSMTask(). STOPPED and RECONNECT_WAIT entry now assert that txQueue and
+             txInflight are empty. ssfmqttc.md: IsReady() moved from the macro table to the
+             function table with its own entry; TxPublish() states it is refused from a failed
+             connection's callbacks. Test: ScenarioTeardownTxPublish: (1) txBlocks 1, a QoS 1
+             publish from DISCONNECTED is refused, IsReady() is false there, and the reconnect
+             sends CONNECT first; (2) a txFn that republishes on false is called once and no
+             republish is accepted; (3) Stop() and DeInit() from RECONNECT_WAIT after a
+             DISCONNECTED publish are clean. Case 1 failed before the fix (IsReady() true);
+             with the old gate and case 1 removed, case 2 failed (_utTxDoneCount not 1: the C02
+             loop). Checked: SSFMQTTC, SSFAWSProv unit tests; config rows thread0,
+             httpcmqttc, mqttcsmall; XC16 compile; doccheck unchanged (C11 item 11).
 
 C02. A completion callback that republishes on false loops forever in teardown       HIGH
     Where  : ssfmqttc.c:473-490 (_SSFMQTTCTxCompleteList)
@@ -116,6 +132,9 @@ C02. A completion callback that republishes on false loops forever in teardown  
              accepted inside one teardown: 100000 (cap 100000)". Uncapped, a hang.
     Fix    : The C01 gate. Independently, detach the list to a local list (or free each block
              before its callback) so a re-entrant push cannot be popped by the same loop.
+    Note   : Unreachable since the C01 fix (TxPublish() refuses once the link is closed, and
+             every teardown closes it first); ScenarioTeardownTxPublish case 2 covers it. The
+             defence-in-depth change above is still open.
 
 C03. A burst of control packets exhausts the ssfsm event pool (thread support 1)     HIGH  DONE
     Where  : ssfmqttc.c:756-815 (_SSFMQTTCRxControlPost: one posted event per CONNACK,
@@ -266,6 +285,7 @@ C11. Doc vs code mismatches                                                     
     6. ssfmqttc.md:335-340: "defaults allow for this with margin" (C03). DONE with C03.
     7. ssfmqttc.md:651 ("valid only when IsReady()") with :181 (GetState() shows the failed
        state inside DISCONNECTED): IsReady() is true there and TxPublish() accepts (C01).
+       DONE with C01.
     8. ssfmqttc.md:199: "a PINGRESP other than exactly D0 00" is PROTOCOL; D0 80 00 is
        accepted (P03).
     9. ssfmqttc.md:345-346: "does not copy the password" (C05).

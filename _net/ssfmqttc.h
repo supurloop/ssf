@@ -202,8 +202,8 @@ bool SSFMQTTCGetSubResult(uint32_t index, uint8_t *resultOut);
 /* SUBSCRIBING or CONNECTED: session is up */
 #define SSFMQTTCIsConnected() ((SSFMQTTCGetState() == SSF_MQTTC_STATE_SUBSCRIBING) || \
                                (SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED))
-/* CONNECTED: all subscriptions granted, possibly at a lower QoS; may txPublish */
-#define SSFMQTTCIsReady() (SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED)
+/* CONNECTED, link open: all subscriptions granted, possibly at a lower QoS; may txPublish */
+bool SSFMQTTCIsReady(void);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

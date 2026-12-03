@@ -1334,6 +1334,7 @@ static void _SSFMQTTCStateStopped(SSFSMEventId_t eid, const SSFSMData_t *data, S
     {
     case SSF_SM_EVENT_ENTRY:
         _mqttc.state = SSF_MQTTC_STATE_STOPPED;
+        SSF_ASSERT(SSFLLIsEmpty(&_mqttc.txQueue) && SSFLLIsEmpty(&_mqttc.txInflight));
         /* Silent at init: SSFMQTTCInit() enters this state before installing the callback */
         _SSFMQTTCReport(SSF_MQTTC_EVENT_STOPPED, SSF_MQTTC_REASON_NONE);
         break;
@@ -1804,6 +1805,7 @@ static void _SSFMQTTCStateReconnectWait(SSFSMEventId_t eid, const SSFSMData_t *d
     {
     case SSF_SM_EVENT_ENTRY:
         _mqttc.state = SSF_MQTTC_STATE_RECONNECT_WAIT;
+        SSF_ASSERT(SSFLLIsEmpty(&_mqttc.txQueue) && SSFLLIsEmpty(&_mqttc.txInflight));
         SSFSMStartTimer(SSF_SM_EVENT_MQTTC_TO_RECONNECT, _SSFMQTTCNextBackoff());
         break;
 
@@ -2216,7 +2218,7 @@ bool SSFMQTTCTxPublish(SSFCStrIn_t topicStr, const uint8_t *payloadOpt, size_t p
     SSF_REQUIRE((qos == SSF_MQTTC_QOS_0) || (qos == SSF_MQTTC_QOS_1));
     SSF_REQUIRE((txPublishFnOpt != NULL) || (txPublishFnCtxOpt == NULL));
 
-    if (_mqttc.state != SSF_MQTTC_STATE_CONNECTED) return false;
+    if (SSFMQTTCIsReady() == false) return false;
     if (SSFMQTTPktIsValidTopic(topicStr, SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE) == false) return false;
     (void)SSFStrLen(topicStr, SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE, &topicLen);   /* Valid above */
     pktLen = SSFMQTTPktPublishLen(topicLen, payloadLen, qos);
@@ -2249,6 +2251,17 @@ SSFMQTTCState_t SSFMQTTCGetState(void)
 {
     SSF_REQUIRE(_mqttc.magic == SSF_MQTTC_INIT_MAGIC);
     return _mqttc.state;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if CONNECTED with the link open, so TxPublish() may be called, else false.       */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFMQTTCIsReady(void)
+{
+    SSF_REQUIRE(_mqttc.magic == SSF_MQTTC_INIT_MAGIC);
+
+    /* The link is closed before any teardown callback runs, while the state is still CONNECTED */
+    return ((_mqttc.state == SSF_MQTTC_STATE_CONNECTED) && (_mqttc.link == SSF_MQTTC_LINK_OPEN));
 }
 
 /* --------------------------------------------------------------------------------------------- */

@@ -214,6 +214,8 @@ static const SSFHTTPHdrUTChunkVec_t _utChunkVecs[] =
 
 static uint8_t _utBuf[SSF_HTTPHDR_UT_BUF_SIZE];
 static uint8_t _utBig[SSF_HTTP_HDR_MAX_HEAD_SIZE + 64u];
+static char _utLongStr[32767];            /* 32766 'a's: sums past 64 KiB (H01) */
+static uint8_t _utWide[32767];           /* Room for >= 32766 bytes left (H01) */
 static SSFHTTPHdrResponse_t _utResp;
 
 /* --------------------------------------------------------------------------------------------- */
@@ -270,6 +272,7 @@ static void _SSFHTTPHdrUTBuild(void)
     static const char *const goodValues[] = { "", "a", "a b\tc", "\x80\xff", "Bearer ab+/==" };
     static const char *const badValues[] = { "\r", "a\nb", "a\rb", "\x01", "a\x7f", " a", "a ",
                                              "\ta", "a\t" };
+    const char *long21850;
     size_t len;
     size_t full;
     size_t size;
@@ -443,6 +446,20 @@ static void _SSFHTTPHdrUTBuild(void)
                false);
     SSF_ASSERT(SSFHTTPHdrReqBegin(_utBuf, sizeof(_utBuf), &len, "GET", "/", (const char *)_utBig,
                                   0) == false);
+
+    /* Lengths that each fit but whose sum passes 64 KiB are refused: with a 16-bit size_t the */
+    /* sum would wrap below the buffer size (H01). The request line and Host: 3 x 21850 + 21; */
+    /* a field: 32766 + 2 + 32766 + 2 */
+    memset(_utLongStr, 'a', sizeof(_utLongStr) - 1u);
+    _utLongStr[sizeof(_utLongStr) - 1u] = 0;
+    long21850 = &_utLongStr[sizeof(_utLongStr) - 1u - 21850u];
+    SSF_ASSERT(SSFHTTPHdrReqBegin(_utWide, 22000u, &len, long21850, long21850, long21850, 0) ==
+               false);
+    SSF_ASSERT(len == 0u);
+    len = 0;
+    SSF_ASSERT(SSFHTTPHdrReqAddField(_utWide, sizeof(_utWide), &len, _utLongStr, _utLongStr) ==
+               false);
+    SSF_ASSERT(len == 0u);
 }
 
 /* --------------------------------------------------------------------------------------------- */

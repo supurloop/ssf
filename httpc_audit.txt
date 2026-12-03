@@ -14,7 +14,7 @@ Method     : Three independent reviews (security, correctness, ssfhttphdr), each
              tree. Every finding below was then checked against the code; the ones marked
              PROVED were reproduced by rerunning the probe against unmodified library source.
              No library or test file in the repo was changed.
-Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A14 FIXED.
+Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A14, H01 FIXED.
 
 Summary
 -------
@@ -410,7 +410,7 @@ chunked decoder (5 M random bodies, each decoded whole and in random 0-3 byte pi
 verdict, data and consumption every time); about 75 targeted boundary cases;
 SSFHTTPHdrUnitTest passes.
 
-H01. 16-bit size_t: the request-head size sum can wrap                                LOW
+H01. 16-bit size_t: the request-head size sum can wrap                          LOW FIXED
     Where  : ssfhttphdr.c:310-312 (SSFHTTPHdrReqBegin), 352 (SSFHTTPHdrReqAddField)
     Defect : Each string length is capped only at bufSize (or left), and the lengths are
              summed with no wrap check. With a 16-bit size_t the sum can wrap below bufSize,
@@ -424,6 +424,18 @@ H01. 16-bit size_t: the request-head size sum can wrap                          
              overflow WRITE in _SSFHTTPHdrPut from SSFHTTPHdrReqBegin:316). AddField reasoned.
     Fix    : Check each length against the room left, one at a time (rem = bufSize - methodLen,
              and so on), so no sum can wrap.
+    Result : 2026-12-03, option (b): ReqBegin's need and AddField's fit test are summed in
+             uint64_t (each length is at most bufSize, so no wrap) and compared with bufSize /
+             left in 64 bits. Test: ssfhttphdr Build, ReqBegin with bufSize 22000 and three
+             21850-byte strings, AddField with 32767 bytes left and a 32766-byte name and
+             value: both refused, nothing written. On the 64-bit host the test passes either
+             way; red shown by the audit's emulation, the unfixed file with need (and the
+             AddField sum) narrowed to uint16_t: the wrapped sum passed and the builder wrote
+             past the buffer (SSF_ASSERT pos == need, ssfhttphdr.c:322). Green after; the
+             ssfhttphdr, ssfhttpc and ssfnetws unit tests pass; ssfhttphdr.c compiles for
+             XC16 v2.10 (PIC24) with no warnings. ssfhttphdr_ut.c does not build for XC16
+             (its assembler cannot encode a repeat count above 16383 for large memsets),
+             before and after this change.
 
 H02. bufSize == SIZE_MAX is always refused                                            INFO
     ssfhttphdr.c:288-290, 345-346: the NUL-scan bound bufSize + 1u (left + 1u) wraps to 0, so

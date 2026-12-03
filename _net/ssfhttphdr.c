@@ -273,7 +273,7 @@ bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_
     size_t targetLen;
     size_t hostLen;
     size_t portLen = 0;
-    size_t need;
+    uint64_t need;
     size_t pos = 0;
     char portText[SSF_HTTP_HDR_PORT_TEXT_MAX];                  /* Not NUL terminated */
 
@@ -307,9 +307,12 @@ bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_
         { portText[i] = (char)('0' + (p % 10u)); }
     }
 
-    need = (methodLen + 1u + targetLen + (sizeof(SSF_HTTP_HDR_VERSION_TEXT) - 1u) +
-            (sizeof(SSF_HTTP_HDR_HOST_TEXT) - 1u) + hostLen + portLen + 2u);
-    if (need > bufSize) return false;
+    /* Summed in 64 bits: each length fits bufSize, but with a 16-bit size_t their sum could */
+    /* wrap below it (H01) */
+    need = ((uint64_t)methodLen + 1u + (uint64_t)targetLen +
+            (sizeof(SSF_HTTP_HDR_VERSION_TEXT) - 1u) + (sizeof(SSF_HTTP_HDR_HOST_TEXT) - 1u) +
+            (uint64_t)hostLen + (uint64_t)portLen + 2u);
+    if (need > (uint64_t)bufSize) return false;
 
     _SSFHTTPHdrPut(buf, &pos, methodStr, methodLen);
     _SSFHTTPHdrPut(buf, &pos, " ", 1);
@@ -319,7 +322,7 @@ bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_
     _SSFHTTPHdrPut(buf, &pos, hostStr, hostLen);
     _SSFHTTPHdrPut(buf, &pos, portText, portLen);
     _SSFHTTPHdrPut(buf, &pos, "\r\n", 2);
-    SSF_ASSERT(pos == need);
+    SSF_ASSERT((uint64_t)pos == need);
     *lenOut = pos;
     return true;
 }
@@ -349,7 +352,7 @@ bool SSFHTTPHdrReqAddField(uint8_t *buf, size_t bufSize, size_t *lenInOut, SSFCS
         (_SSFHTTPHdrIsValue(valueStr, valueLen) == false))
     { return false; }
     if (_SSFHTTPHdrEquals((const uint8_t *)nameStr, nameLen, "host", true)) return false;
-    if ((nameLen + 2u + valueLen + 2u) > left) return false;
+    if (((uint64_t)nameLen + 2u + (uint64_t)valueLen + 2u) > (uint64_t)left) return false;
 
     pos = *lenInOut;
     _SSFHTTPHdrPut(buf, &pos, nameStr, nameLen);

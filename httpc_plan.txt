@@ -3545,3 +3545,105 @@ fix then gets a unit test and a local interop row first, as in M13).
       (a) Recommended: a TCP preflight per row; on failure the row is SKIPPED with the reason
           and the run ends with exit status 2 if anything was skipped (never a silent pass).
       (b) No preflight: such a row fails.
+
+
+=====================================================================================================
+30. HTTPC-V03 DETAILED PLAN: configuration matrix, coverage, cross targets
+=====================================================================================================
+Supersedes the V03 entry of section 5. One commit. Adds ssfhttpc / ssfhttphdr rows to
+tools/config-matrix/features.sh, _net to tools/coverage, and runs tools/cross-test. Code
+changes only where a row fails: each such fix is red first in its row (or a unit test).
+
+30.1 SCOPE
+  In : every ssfhttpc / ssfhttphdr option at its edges, built warning-free with both modules'
+       unit tests passing; ssfsm's pools at exactly the compile-time floor, alone and with
+       ssfmqttc; thread support 0 and 1; line and branch coverage of ssfhttpc.c and
+       ssfhttphdr.c with each gap tested or explained; the unit suite on big-endian and 32-bit
+       targets under QEMU; a 16-bit size_t compile (XC16).
+  Out: stack and size (V04); running the unit tests on a 16-bit target (30.2).
+
+30.2 FINDINGS (probed 2026-12-02 on commit 8e249a7, in scratch trees with the options edited)
+  - tools/config-matrix/features.sh copies the tree per row, edits #define lines in _opt
+    headers, builds with ninja (any warning fails the row) and runs a chosen list of unit
+    tests. It knows no SSF_HTTPC_ / SSF_HTTP_ / SSF_SM_ options and runs no HTTP tests; its
+    thread0 row runs ssfsm and MQTT tests only.
+  - Probes (ssfhttpc UT | ssfhttphdr UT):
+      SM_MAX_ACTIVE_EVENTS 12 (the floor 3 x 4) ........ pass | pass
+      HTTPC_MAX_CONNS 1 ................................ pass | -
+      HTTPC_MAX_CONNS 64, EVENTS 192, TIMERS 128 ....... pass, 0 warnings | -
+      HTTP_MAX_FIELDS 255 .............................. pass | pass
+      HTTP_MAX_FIELDS 24 ............................... pass | FAIL :572 (V02's 48-field test
+                                                         assumes the default)
+      HTTP_MAX_FIELDS 1 ................................ FAIL :2185 | FAIL :523
+      HTTP_MAX_TRAILER_SIZE 0 .......................... FAIL :2642 | FAIL :1480
+      HTTP_MAX_CHUNK_LINE 1 ............................ FAIL :2642 | FAIL :1538
+      HTTPC_MAX_INTERIM 0 .............................. FAIL :2244 | pass; and a -Wtype-limits
+                                                         warning in ssfhttpc.c:2015
+                                                         (interimCount < 0 is always false)
+    So the tests assume default limits in places, and one option edge warns in production code.
+  - SSFSMId_t is int8_t; SSF_SM_HTTPC_LAST is 69 at MAX_CONNS 64 (SSF_SM_MAX 70). Nothing checks
+    at compile time that the ids fit, should other machines grow the list. ssfsm_opt.h's pool
+    sizes have no #ifndef guard, so -D cannot override them (features.sh edits the file, so the
+    matrix is unaffected).
+  - tools/coverage/run.sh accepts _codec _crypto _debug _ecc _edc _fsm _osal _storage _struct
+    _time _ui, not _net. Earlier tasks measured ssfhttpc.c with a scratch script: every line
+    but the size-overflow guard at ssfhttpc.c:1618.
+  - tools/cross-test: 12 targets (aarch64, armhf, i686, m68k, mips, mips64, mips64el, mipsel,
+    mipsn32, mipsn32el, powerpc, riscv64; five big-endian), each running the whole unit suite
+    under QEMU in podman (images present); ssfhttpc, ssfhttphdr and ssfnetsock are in its
+    ninja template.
+  - XC16 v2.10 (PIC24FJ256GA705, 16-bit size_t): ssfhttpc.c, ssfhttphdr.c and ssfhttpc_ut.c
+    compile with no warnings. ssfhttphdr_ut.c does not assemble: its 65599-byte _utBig
+    (SSF_HTTP_HDR_MAX_HEAD_SIZE + 64) cannot exist with a 16-bit size_t; it fails the same way
+    at HEAD. The dsPIC33EP device adds "extended pointer" notes on every address taken; a PIC24
+    device has none.
+  - My scratch unit-test script piped the compiler through head, so a failed build reran the
+    previous binary (it showed one stale PASS while probing; fixed; the V02 thread 0 / 1 runs
+    were redone fresh and pass).
+
+30.3 DESIGN
+  features.sh: _opt_header learns SSF_HTTPC_CONFIG_ (ssfhttpc_opt.h), SSF_HTTP_CONFIG_
+  (ssfhttp_opt.h) and SSF_SM_MAX_ACTIVE_ (ssfsm_opt.h); HTTP_TESTS="SSFHTTPHdrUnitTest
+  SSFHTTPCUnitTest" run on the rows below and on thread0. Rows (U80):
+    httpc1       HTTPC_MAX_CONNS 1, SM pools at its floor (timers 2, events 3)
+    httpc64      HTTPC_MAX_CONNS 64, timers 128, events 192
+    httpcfloor   the default 4 connections with the pools exactly at the floor (8, 12)
+    httpcmqttc   the floor plus ssfmqttc's need (taken from ssfmqttc.md; its tests run too)
+    fields1, fields24, fields255   HTTP_MAX_FIELDS
+    trailer0     HTTP_MAX_TRAILER_SIZE 0 (any trailer refused)
+    chunkline1, chunkline64k       HTTP_MAX_CHUNK_LINE 1 and 65535
+    interim0, interim255           HTTPC_MAX_INTERIM
+    host2        HTTPC_MAX_HOST_SIZE 2 (a one-character host)
+    bufmin       HTTPC_MIN_TX_BUF_SIZE / MIN_RX_BUF_SIZE at their lowest accepted values
+  Each failing row is fixed in the tests (U80) or, for the INTERIM 0 warning, in ssfhttpc.c.
+  Coverage: tools/coverage accepts _net; ssfhttpc.c and ssfhttphdr.c are reported and every
+  uncovered line or branch is either covered by a new test or listed with its reason.
+  Cross targets (U81). XC16: ssfhttpc.c and ssfhttphdr.c compiled at the default and with
+  MAX_CONNS 1, no warnings; the test files' 16-bit limits documented (ssfhttphdr.md).
+  Id range (U82).
+
+30.4 TESTS
+  Every new features.sh row builds with 0 warnings and its tests pass; the existing rows still
+  pass; each test change is shown failing under its row before and passing after; coverage
+  reported; the cross targets pass; XC16 compiles clean.
+
+30.5 SEQUENCE
+  S1 features.sh rows and the fixes they need; S2 coverage; S3 XC16 and the id-range check;
+  S4 cross targets; S5 docs (ssfhttpc.md / ssfhttphdr.md test notes); commit.
+
+30.6 DECISIONS FOR THIS PLAN (pending)
+  U80 The unit tests under non-default options.
+      (a) Recommended: make each test that assumes a default follow the option (sizes derived
+          from it, or the case run only where the option allows it, with #if and a comment),
+          so every row above runs both HTTP test suites green; fix the INTERIM 0 warning.
+      (b) The rows only build the modules and run no HTTP tests.
+  U81 Which cross targets, and how much of the suite they run.
+      (a) Recommended: tools/cross-test --docker all once at the end (12 targets, the whole unit
+          suite on each under QEMU, about 10 minutes), as the section 5 entry asks.
+      (b) Only the HTTP and ssfsm tests, in a filtered binary, on mips and powerpc (big-endian)
+          and armhf and i686 (32-bit).
+  U82 The ssfsm id range.
+      (a) Recommended: a compile-time check in ssfhttpc.c that SSF_SM_HTTPC_LAST fits
+          SSFSMId_t (int8_t), so a large MAX_CONNS with other machines fails to build
+          instead of wrapping; no ssfsm change.
+      (b) None; document the limit in ssfhttpc.md only.

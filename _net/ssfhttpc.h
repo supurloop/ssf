@@ -93,7 +93,8 @@ typedef enum
     SSF_HTTPC_EVENT_MIN = -1,
     SSF_HTTPC_EVENT_CONNECTED,           /* Transport and TLS handshake up */
     SSF_HTTPC_EVENT_CONNECT_FAILED,      /* A connection attempt failed; reason valid */
-    SSF_HTTPC_EVENT_CLOSED,              /* An open connection ended; reason valid */
+    SSF_HTTPC_EVENT_CLOSED,              /* An open connection ended, or a connecting one was
+                                            cancelled or closed; reason valid */
     SSF_HTTPC_EVENT_MAX
 } SSFHTTPCEvent_t;
 
@@ -186,6 +187,12 @@ typedef struct
 } SSFHTTPCConnOpts_t;
 
 #define SSF_HTTPC_LEN_UNKNOWN (UINT64_MAX)   /* bodyOutLen: send the body chunked */
+
+/* ssfsm pool floor per connection slot (ssfhttpc.md, ssfsm pools). Its peak: two timers (each */
+/* holds an event), the event being handled, and REQUEST, CANCEL and CLOSE posted from the     */
+/* doneFn it calls: 2 timers and 4 events beyond the 2 the timers hold (A13) */
+#define SSF_HTTPC_SM_TIMERS_PER_CONN (2u)
+#define SSF_HTTPC_SM_EVENTS_PER_CONN (4u)
 
 /* One request; strings and bodyOpt are copied when it is accepted */
 typedef struct

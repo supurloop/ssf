@@ -85,11 +85,13 @@ typedef char _SSFHTTPCSMIdRange[(SSF_SM_MAX <= 127) ? 1 : -1];
 typedef char _SSFHTTPCOpenPollTicks[(SSF_HTTPC_CONFIG_OPEN_POLL_TICKS > 0u) ? 1 : -1];
 typedef char _SSFHTTPCShutdownTicks[(SSF_HTTPC_CONFIG_SHUTDOWN_TICKS > 0u) ? 1 : -1];
 
-/* ssfsm pools (U56): a busy slot runs a phase timer and TO_TOTAL, each holding a timer and an */
-/* event, and may have one more event queued; other state machines need theirs on top */
-typedef char _SSFHTTPCSMTimers[(SSF_SM_MAX_ACTIVE_TIMERS >= (2u * SSF_HTTPC_CONFIG_MAX_CONNS)) ?
+/* ssfsm pools (U56, A13): at most a phase timer and TO_TOTAL per slot, and the event being */
+/* handled plus REQUEST, CANCEL and CLOSE from its doneFn; other machines need theirs on top */
+typedef char _SSFHTTPCSMTimers[(SSF_SM_MAX_ACTIVE_TIMERS >=
+                                (SSF_HTTPC_SM_TIMERS_PER_CONN * SSF_HTTPC_CONFIG_MAX_CONNS)) ?
                                1 : -1];
-typedef char _SSFHTTPCSMEvents[(SSF_SM_MAX_ACTIVE_EVENTS >= (3u * SSF_HTTPC_CONFIG_MAX_CONNS)) ?
+typedef char _SSFHTTPCSMEvents[(SSF_SM_MAX_ACTIVE_EVENTS >=
+                                (SSF_HTTPC_SM_EVENTS_PER_CONN * SSF_HTTPC_CONFIG_MAX_CONNS)) ?
                                1 : -1];
 
 /* --------------------------------------------------------------------------------------------- */

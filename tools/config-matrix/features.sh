@@ -44,9 +44,9 @@
 # and ssfhttpc tests (httpcmqttc also the MQTT ones), since the ssfsm pools may be too small for
 # the other suites:
 #
-#   httpc1       SSF_HTTPC_CONFIG_MAX_CONNS 1, ssfsm pools at its floor (2 timers, 3 events)
-#   httpc64      SSF_HTTPC_CONFIG_MAX_CONNS 64, pools at its floor (128 timers, 192 events)
-#   httpcfloor   the default 4 connections, pools exactly at the floor (8 timers, 12 events)
+#   httpc1       SSF_HTTPC_CONFIG_MAX_CONNS 1, ssfsm pools at its floor (2 timers, 4 events)
+#   httpc64      SSF_HTTPC_CONFIG_MAX_CONNS 64, pools at its floor (128 timers, 256 events)
+#   httpcfloor   the default 4 connections, pools exactly at the floor (8 timers, 16 events)
 #   httpcmqttc   the floor plus ssfmqttc's (4 timers; 5 events, 4 timer events and 3 packets)
 #   fields1, fields24, fields255   SSF_HTTP_CONFIG_MAX_FIELDS (24 was the default before V02)
 #   trailer0     SSF_HTTP_CONFIG_MAX_TRAILER_SIZE 0 (any trailer field refused)
@@ -121,9 +121,9 @@ rsa4096|SSF_RSA_CONFIG_ENABLE_2048=0 SSF_RSA_CONFIG_ENABLE_3072=0
 embmin|SSF_RSA_CONFIG_ENABLE_3072=0 SSF_RSA_CONFIG_ENABLE_4096=0 SSF_EC_CONFIG_ENABLE_P384=0
 prof-min|SSF_CRYPT_CONFIG_PROFILE=SSF_CRYPT_PROFILE_MIN_MEMORY
 prof-max|SSF_CRYPT_CONFIG_PROFILE=SSF_CRYPT_PROFILE_MAX_PERF
-httpc1|SSF_HTTPC_CONFIG_MAX_CONNS=1 SSF_SM_MAX_ACTIVE_TIMERS=2 SSF_SM_MAX_ACTIVE_EVENTS=3
-httpc64|SSF_HTTPC_CONFIG_MAX_CONNS=64 SSF_SM_MAX_ACTIVE_TIMERS=128 SSF_SM_MAX_ACTIVE_EVENTS=192
-httpcfloor|SSF_SM_MAX_ACTIVE_TIMERS=8 SSF_SM_MAX_ACTIVE_EVENTS=12
+httpc1|SSF_HTTPC_CONFIG_MAX_CONNS=1 SSF_SM_MAX_ACTIVE_TIMERS=2 SSF_SM_MAX_ACTIVE_EVENTS=4
+httpc64|SSF_HTTPC_CONFIG_MAX_CONNS=64 SSF_SM_MAX_ACTIVE_TIMERS=128 SSF_SM_MAX_ACTIVE_EVENTS=256
+httpcfloor|SSF_SM_MAX_ACTIVE_TIMERS=8 SSF_SM_MAX_ACTIVE_EVENTS=16
 httpcmqttc|SSF_SM_MAX_ACTIVE_TIMERS=12 SSF_SM_MAX_ACTIVE_EVENTS=24
 fields1|SSF_HTTP_CONFIG_MAX_FIELDS=1
 fields24|SSF_HTTP_CONFIG_MAX_FIELDS=24

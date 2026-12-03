@@ -61,7 +61,8 @@ machine handler, where the client may be called back safely.
   `Close()` set at once; the machines model only the connection's life.
 - **Close is asynchronous.** `Close()` makes the pointer dead at once and posts a CLOSE event to
   the slot's machine. A slot with no open transport is free again when that event has been
-  handled (with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` 0 inside `Close()`, with 1 at the next
+  handled (with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` 0 inside `Close()` when ssfsm is idle, else,
+  as when it is called from a callback, at the next `SSFSMTask()`; with 1 at the next
   `SSFSMTask()`); one with an open transport is closed gracefully first (below), and is free
   once that ends. Until then `Open()` does not take that slot. Each slot counts the events
   `Close()`, `Cancel()`, `Request()` and `SSFHTTPCTask()` have posted to its machine and ssfsm
@@ -325,10 +326,15 @@ machine handler, where the client may be called back safely.
 ### [↑](#design) Cancel and Close
 
 - **Cancel.** [`SSFHTTPCCancel()`](#ssfhttpccancel) ends the request in progress at once:
-  `doneFn` gets `SSF_HTTPC_RESULT_CANCELLED` (with the status, if a head was accepted) before
-  `Cancel()` returns; the connection, mid-request and so not reusable, is then closed at once
-  with `SSF_HTTPC_EVENT_CLOSED` and `SSF_HTTPC_REASON_CANCELLED` (none if it was not open), and
-  stays open for the next request. Events the pump had already found for the cancelled request
+  `doneFn` gets `SSF_HTTPC_RESULT_CANCELLED` (with the status, if a head was received, also
+  when `Cancel()` is called from `headFn`) before `Cancel()` returns; the connection, mid-request
+  and so not reusable, is then closed at once with `SSF_HTTPC_EVENT_CLOSED` and
+  `SSF_HTTPC_REASON_CANCELLED` (also while it was still connecting; none if it was idle), and
+  stays open for the next request. A request accepted on a kept (`READY`) connection and
+  cancelled before it started: with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` 1 its REQUEST is not
+  handled yet, so the connection is kept and no event is raised; with 0 the request has already
+  started sending (`Request()` handles it at once), so the connection is closed as above,
+  though nothing of the request may have gone out. Events the pump had already found for the cancelled request
   are ignored. A request may be made at once, even from `doneFn`: it starts once the cancel is
   handled. `Cancel()` and `Close()` may be called from any callback; the client stops at once.
 - **Closing a connected or connecting connection.** `Close()` (and `DeInit()`) end the request
@@ -456,12 +462,14 @@ the transport gracefully first.
   `api.example.com` (15 characters) allocates 512 + 1024 + 16 = 1552 bytes while open; over
   https about 26 KB more for the TLS session (with ssftlsc's default record sizes). The slot
   table itself is static: about 1.3 KB for the default 4 slots on Cortex-M4.
-- **ssfsm pools.** They are shared by every state machine in the application. A busy
-  connection runs two ssfsm timers (its phase timer and the total deadline), each holding one
-  timer and one event from those pools, and may have one more event queued: so `SSFSMInit()`
-  needs room for at least `2 * SSF_HTTPC_CONFIG_MAX_CONNS` timers and
-  `3 * SSF_HTTPC_CONFIG_MAX_CONNS` events on top of what the application's other state machines
-  use. ssfhttpc.c refuses to compile if `SSF_SM_MAX_ACTIVE_TIMERS` or `SSF_SM_MAX_ACTIVE_EVENTS`
+- **ssfsm pools.** They are shared by every state machine in the application.
+  `SSFSMInit(maxEvents, maxTimers)` makes `maxTimers` timers and `maxEvents + maxTimers` events,
+  as each running timer holds one event. A connection runs at most two ssfsm timers (its phase
+  timer and the total deadline); at its peak, while one of its events is being handled, the
+  `doneFn` that handler calls may post a new request, its `Cancel()` and `Close()`: four events
+  beyond the timers' (`SSF_HTTPC_SM_EVENTS_PER_CONN`). So `SSFSMInit()` needs room for at least
+  `2 * SSF_HTTPC_CONFIG_MAX_CONNS` timers and `4 * SSF_HTTPC_CONFIG_MAX_CONNS` events on top of
+  what the application's other state machines use. ssfhttpc.c refuses to compile if `SSF_SM_MAX_ACTIVE_TIMERS` or `SSF_SM_MAX_ACTIVE_EVENTS`
   is below that floor; ssfsm asserts if a pool runs out.
 - **Name lookups.** With ssfnetsock, each connection's transport resolves its host name without
   blocking while it opens, and that time counts toward `connectTimeout`. At most
@@ -566,7 +574,8 @@ typedef void (*SSFHTTPCEventFn_t)(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCEvent
 
 `SSF_HTTPC_EVENT_CONNECTED` when a transport (and TLS handshake) is up,
 `SSF_HTTPC_EVENT_CONNECT_FAILED` when an attempt fails, and `SSF_HTTPC_EVENT_CLOSED` when an open
-connection ends, each with its reason ([table](#results)). For a request's failure the event
+connection ends, or a connecting one is ended by `Cancel()` or `Close()` (a timeout or failure
+while connecting raises `CONNECT_FAILED`), each with its reason ([table](#results)). For a request's failure the event
 comes before `doneFn`. After the `CLOSED` with `SSF_HTTPC_REASON_APP_CLOSE` the connection is gone
 and `conn` must not be used.
 

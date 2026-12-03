@@ -5347,6 +5347,81 @@ static void _SSFHTTPCUTCheckBlockWiped(const SSFHTTPCConn_t *conn)
     _utBlockWipedCount++;
 }
 
+/* Checks the ssfsm pool floor ssfhttpc.c checks at compile time (A13): one slot's peak is the  */
+/* event being handled, two timers, and REQUEST, CANCEL and CLOSE posted from its doneFn; the   */
+/* features row httpc1 (one slot, pools exactly at the floor) runs dry if the floor is short.  */
+/* The queued count (pending) peaks at four: a READY outcome, then Request(), Cancel() and     */
+/* Close() before ssfsm handles any of them, with one timer running.                           */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _utPeakDone;
+
+static void _SSFHTTPCUTPeakDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result,
+                                uint16_t status)
+{
+    SSFHTTPCReq_t req;
+
+    (void)ctx;
+    (void)status;
+    SSF_ASSERT(result == SSF_HTTPC_RESULT_PEER_CLOSED);
+    _utPeakDone++;
+    _SSFHTTPCUTReq(&req, "GET", "/");
+    SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+    SSF_ASSERT(SSFHTTPCCancel(conn));
+    SSFHTTPCClose(conn);
+}
+
+static void _SSFHTTPCUTPending(void)
+{
+    static const char ok[] = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+    SSFHTTPCUTRec_t rec;
+    SSFHTTPCConn_t *conn;
+    uint32_t k;
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    SSFHTTPCReq_t req;
+#endif
+
+    SSFHTTPCInit();
+
+    /* RECV_BODY with the idle timer and the total deadline running; the server closes, and */
+    /* doneFn requests again, cancels that and closes the connection */
+    _utTotal = SSF_HTTPC_UT_LONG;
+    conn = _SSFHTTPCUTAwait(&rec);
+    _utTotal = 0;
+    _SSFHTTPCUTFeed("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhe", 2u);
+    for (k = 0; (k < 10u) && (rec.bodyLen < 2u); k++) _SSFHTTPCUTPump();
+    SSF_ASSERT((conn->state == SSF_HTTPC_STATE_RECV_BODY) && (rec.bodyLen == 2u));
+    conn->req.doneFn = _SSFHTTPCUTPeakDone;
+    _utPeakDone = 0;
+    _utDoneCount = 0;
+    _utMock[0].isInClosed = true;
+    _SSFHTTPCUTUntilFree(conn);
+    SSF_ASSERT(_utPeakDone == 1u);
+    SSF_ASSERT(_utDoneCount == 1u);
+    _utDoneCount = 0;
+
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    /* A kept connection: SSFHTTPCTask() posts the server's close, then the app requests, */
+    /* cancels and closes before SSFSMTask() */
+    conn = _SSFHTTPCUTKept(0, &rec, SSF_HTTPC_UT_LONG);
+    _SSFHTTPCUTMockIn(0, ok, strlen(ok));
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((conn->state == SSF_HTTPC_STATE_READY) && (conn->pending == 0u));
+    _utMock[0].isInClosed = true;
+    (void)SSFHTTPCTask(NULL);
+    SSF_ASSERT(conn->pending == 1u);
+    _SSFHTTPCUTReq(&req, "GET", "/");
+    SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+    SSF_ASSERT(SSFHTTPCCancel(conn));
+    SSFHTTPCClose(conn);
+    SSF_ASSERT(conn->pending == 4u);
+    _SSFHTTPCUTUntilFree(conn);
+    _utDoneCount = 0;
+#else
+    (void)ok;
+#endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
+    SSFHTTPCDeInit();
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Checks that a released slot's heap block is wiped: request head (credentials), body and the  */
 /* response, plain and https (A08).                                                              */
@@ -5537,6 +5612,7 @@ void SSFHTTPCUnitTest(void)
     _SSFHTTPCUTCancel();
     _SSFHTTPCUTLoopCadence();
     _SSFHTTPCUTWipe();
+    _SSFHTTPCUTPending();
     _SSFHTTPCUTHelpers();
     SSFSMDeInit();
 }

@@ -28,6 +28,7 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              M03 detailed plan (section 11) written 2026-12-03: U15..U18 approved 2026-12-03.
              M03 committed 9c724d4 (spot-checked as M01; see 11.12).
              M04 detailed plan (section 12) written 2026-12-03: U19..U21 approved 2026-12-03.
+             M04 committed 9ec609b (spot-checked as M01; see 12.11).
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -1275,3 +1276,24 @@ ssfsntpc only; no new options, events or ssfsm ids.
           per 64 s at first, and the app can count passes or show "no time source".
       (b) Only on the first failed pass after a success (or after Start); less noise, but the
           app cannot tell one failed pass from a day of them.
+
+12.11 AS BUILT (9ec609b)
+  - As planned (with U20 (b)), plus query tags: each query gets a 1-byte sequence number
+    (querySeq); the pump's SENT / REPLY / IO_FAIL and the TO_QUERY timer carry it as ssfsm
+    event data (stored inline, no allocation), and handlers ignore any other value. Without it,
+    an outcome still queued when a query ended (e.g. IO_FAIL posted as TO_QUERY fired) would
+    fail the next server's query, now that failover starts that query at once. The tags also
+    let OPENING fail over in place: ssfsm forbids a transition to the current state, so the
+    next query begins inside OPENING (close, new tag, open) via _SSFSNTPCBeginQuery().
+  - Two M03 tests changed with the behavior: T25's KoD case uses INIT (DENY now disables the
+    only server), T26's retry waits now follow the doubling, and the jitter check moved to the
+    waits at the cap; the T29 callback stops only if still started, as a failed pass reports
+    two events in one handler.
+  - T38 added: stale, untagged and wrong-length outcomes in OPENING and AWAIT_REPLY are ignored;
+    a short send() fails the query.
+  - Results: T1..T38 pass with thread support 1 and 0, each also under ASan/UBSan. gcov: every
+    line runs; untaken branches are REQUIRE / ASSERT sides, the 2^-64 nonce redraw, and the
+    NULL-data-with-length case ssfsm cannot produce.
+  - Mutations (a)..(h) of 12.5 each fail (g and h through the module's own SSF_ASSERTs); extras
+    also fail: query tag not compared, rotation restarting at server 0.
+  - ./build-linux.sh no warnings; Cortex-M4 / M0+ compile; doccheck on ssfsntpc.md passes.

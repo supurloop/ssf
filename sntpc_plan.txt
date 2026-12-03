@@ -33,6 +33,7 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              U26 approved 2026-12-03. M05 committed 30ee474 (spot-checked as M01; see 13.7).
              M06 detailed plan (section 14) written 2026-12-03: U27..U29 approved 2026-12-03.
              M06 committed d8ef151 (see 14.7).
+             V01 detailed plan (section 15) written 2026-12-03: U30..U33 approved 2026-12-03.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -49,6 +50,7 @@ Layout
   Section 12 SNTPC-M04 detailed plan (failover, backoff, Kiss-o'-Death).
   Section 13 SNTPC-M05 detailed plan (documentation pass).
   Section 14 SNTPC-M06 detailed plan (fuzz target).
+  Section 15 SNTPC-V01 detailed plan (local interop).
 
 Every task lists Change, Test and Done-when. Each task is meant to be one commit that builds,
 passes ./ssf, and leaves every other module unchanged in behavior. Changes are made TDD.
@@ -1531,4 +1533,107 @@ U29  Budget for the done run. (a) 10 minutes native libFuzzer under ASan / UBSan
     _net/ssfnettreck.c (it needs the Treck stack's trsocket.h) breaks run.sh for every target in
     this working copy; a clean checkout is unaffected. Left as is.
   - ssfsntpc.md's Validation note updated: only V01..V03 remain.
+
+
+=====================================================================================================
+15. SNTPC-V01 DETAILED PLAN: local interop
+=====================================================================================================
+Supersedes the V01 entry of section 5. One commit. Adds tools/sntpc-interop/ (run.sh,
+interop.py, sntpc_interop.c, README.md). No change to ssfsntpc unless a row finds a bug (each
+fix then gets a unit test first). Not part of ./ssf: it needs servers.
+
+15.1 SCOPE
+  In : the real client (unit-test build objects) over real loopback UDP sockets (ssfnetsock
+       datagram mode, G01) against a real NTP server and a scripted one; every row states its
+       expected outcome and is checked automatically.
+  Out: public servers (V02); cross targets (V03); the retry backoff and poll intervals, which
+       need waits of 64 s to 7 days (U33).
+
+15.2 FINDINGS (commit 235c40a)
+  - chrony 4.9 is installed: an unprivileged private chronyd runs with -U (no root check) and -x
+    (never touches the clock) from a config with port 11123, bindaddress 127.0.0.1, cmdport 0,
+    "local stratum 8" (serves the host clock as stratum 8) and allow 127.0.0.1. The system
+    chronyd (not serving, port 323 only) is not touched.
+  - chrony sends KoD RATE with "ratelimit interval -4 burst 1 leak 0 kod 1": over the limit a
+    request gets RATE with probability 1/2, else no answer. It never sends DENY or RSTR.
+  - ntpd / ntpsec is not installed; Python 3.15 is (a scripted responder over raw UDP).
+  - tools/httpc-interop is the pattern: run.sh builds build.ninja's objects, links a C driver,
+    interop.py runs rows (server, driver, expected lines), --only, --asan, --self-test.
+  - The client's waits are long (start jitter can be 1 tick, but poll >= 1 h, backoff >= 64 s);
+    failover is immediate, so a row can see several servers within one run with a short
+    replyTimeout. Each Start begins afresh, so a row may Start / Stop several times.
+  - The connected UDP socket filters other sources (C1) and turns ICMP port unreachable into
+    an ERROR (D02.3): both can be shown only on real sockets.
+
+15.3 DESIGN
+  sntpc_interop.c (driver): ssfsm + ssfsntpc + ssfnetsock (UDP), one process per row. Options:
+  --server HOST:PORT (1..3, in order) [--reply-ms N] [--resolve-ms N] [--runs N] (Start / Stop
+  N times) [--until time|disabled|failed] (stop a run at the first time, ALL_SERVERS_DISABLED
+  or ALL_SERVERS_FAILED; default time) [--total-ms N] (a run's limit). It prints a line per
+  callback, e.g. "time server=0 stratum=8 leap=0 refid=7f7f0101 delay_ms=0.4 unc_ms=1.2
+  offset_ms=0.1 year=2026" (offset against CLOCK_REALTIME at the callback, year of unixSys)
+  and "event SERVER_KOD_DENY server=0", and "end run=0 state=WAIT_POLL ms=12".
+  responder.py: a UDP server scripted per row: per request it can answer with given fields
+  (LI, VN, mode, stratum, poll, precision, root delay / dispersion, refid, origin = the
+  request's transmit timestamp or another, T2 / T3 = now or set values, extra bytes), several
+  datagrams in order, from another socket (wrong source port), or not at all; it records each
+  request (checking the client's request: 48 bytes, LI 0, VN 4, mode 3, all zero but a
+  nonzero transmit timestamp that differs every request).
+  interop.py: rows grouped in sets, PASS / FAIL with the difference, a summary, exit 1 on any
+  failure; --only TEXT, --verbose.
+  Rows (about 30):
+   chrony  time from chronyd by 127.0.0.1 and by localhost (stratum 8, LI 0, |offset| < 50 ms,
+           delay and uncertainty < 50 ms); three servers with chronyd second after a silent one
+           (failover, time from 1); RATE from the rate-limited chronyd within 8 runs.
+   reply   good reply (fields copied, offset within 50 ms of the responder's clock); NTPv3;
+           extension bytes after the header; era 1 (T3 in 2040: year 2040); leap 1 and 2
+           passed on; the responder's clock 1 h ahead (offset 3600 s: the client follows the
+           server, not the host).
+   refuse  KoD DENY (event, then ALL_SERVERS_DISABLED with one server); RSTR; RATE (stays,
+           no time); another kiss code (BAD_REPLY); LI 3; stratum 16; T2 zero; T3 before T2;
+           root dispersion over 1 s (BAD_REPLY); a server interval longer than the round trip
+           by 2 s (BAD_REPLY).
+   discard a short datagram, a client-mode packet, a wrong origin and a reply from another port
+           before the real one (time, no event); only a wrong origin (NO_REPLY after the reply
+           timeout); duplicate replies (one time).
+   network ICMP unreachable (no server on the port: NO_REPLY well before the timeout); a silent
+           server (NO_REPLY at the timeout, not before); all three failing (three events, then
+           ALL_SERVERS_FAILED); DENY on all three (ALL_SERVERS_DISABLED); localhost name.
+   request every request checked by the responder (format, fresh nonce, a new source port per
+           query).
+   docs    (U31) the ssfsntpc.md Example run against chronyd.
+  run.sh options as httpc-interop: --asan, --only TEXT, --verbose, --self-test (U32).
+
+15.4 TESTS
+  Every row passes on this host; --asan passes; --self-test fails exactly its rows; one row
+  shown to fail when its expectation is changed.
+
+15.5 SEQUENCE
+  S1 driver, responder, chrony rows; S2 reply / refuse / discard / network / request rows;
+  S3 docs row, --asan, --self-test, README; commit; plan record.
+
+15.6 DECISIONS (U30..U33 approved 2026-12-03)
+U30  Servers. (a) A private unprivileged chronyd on loopback (the only independent NTP server
+     here), plus a Python responder scripted per row for every edge case; (b) also ntpsec in a
+     podman container as a second independent server (an image to choose and pull; more
+     setup, little the scripted responder cannot show); (c) the scripted responder only.
+     RECOMMEND (a).
+     APPROVED 2026-12-03: (a) private chronyd plus the scripted responder.
+U31  The doc example. (a) Extract SNTPExample from ssfsntpc.md, rewrite its server table to the
+     local chronyd and run it as a row (as HTTPC U75); (b) leave it compile-checked only.
+     RECOMMEND (a): it is the code people copy.
+     APPROVED 2026-12-03: (a) the example runs as a row against chronyd.
+U32  Self-test of the harness. (a) --self-test builds a client whose origin check is removed and
+     checks that exactly the wrong-origin rows fail (as httpc-interop); (b) none.
+     RECOMMEND (a).
+     APPROVED 2026-12-03: (a) --self-test with the origin check removed.
+U33  Waits. (a) Rows cover only what happens without a poll or backoff wait (first query,
+     immediate failover, KoD, discards, timeouts with a short replyTimeout, Start / Stop
+     repeated); the waits stay covered by the unit tests; (b) the driver ends waits early by
+     posting the client's TO_WAIT event (as the unit tests and fuzz_sntpc do), so rows can show
+     sticky servers, backoff passes and RATE doubling live.
+     RECOMMEND (a): (b) reaches into ssfsntpc's ssfsm events, which a real application never
+     does, and the logic it would show is already unit-tested and fuzzed; what V01 adds is the
+     real sockets and servers.
+     APPROVED 2026-12-03: (a) no waits in the rows.
 

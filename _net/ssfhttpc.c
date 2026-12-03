@@ -1925,17 +1925,11 @@ static void _SSFHTTPCPollSoon(SSFPortTick_t *nextTimeoutOpt)
 static void _SSFHTTPCPumpOpen(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOpt)
 {
     SSFNetTransport_t *top;
-    SSFTLSCHandshakeState_t hs;
     SSFNetIOResult_t r;
+    SSFHTTPCResult_t result;
 
     SSF_REQUIRE(conn != NULL);
 
-    /* A TLS failure before the ClientHello was sent is a failure to connect (U35) */
-#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
-    hs = (conn->tls != NULL) ? SSFTLSCGetHandshakeState(conn->tls) : SSF_TLSC_HS_SEND_CH;
-#else
-    hs = SSF_TLSC_HS_SEND_CH;
-#endif
     top = _SSFHTTPCTop(conn);
     r = top->pollOpen(top);
 
@@ -1955,8 +1949,13 @@ static void _SSFHTTPCPumpOpen(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOp
     }
     else
     {
-        _SSFHTTPCPostFail(conn, (hs == SSF_TLSC_HS_SEND_CH) ? SSF_HTTPC_RESULT_CONNECT_FAILED :
-                                                            SSF_HTTPC_RESULT_TLS_FAILED);
+        /* A failure before the server saw the ClientHello is a failure to connect (U35, G08) */
+        result = SSF_HTTPC_RESULT_CONNECT_FAILED;
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
+        if ((conn->tls != NULL) && SSFTLSCIsClientHelloSent(conn->tls))
+        { result = SSF_HTTPC_RESULT_TLS_FAILED; }
+#endif
+        _SSFHTTPCPostFail(conn, result);
     }
 }
 

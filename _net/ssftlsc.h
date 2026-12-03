@@ -320,6 +320,10 @@ SSFTLSCHandshakeState_t SSFTLSCGetHandshakeState(const SSFTLSCSession_t *session
 /* Returns true if the server's close_notify ended this connection; reset by open() / close() */
 bool SSFTLSCIsPeerCloseNotify(const SSFTLSCSession_t *session);
 
+/* Returns true if the last open()'s ClientHello was fully sent, so the server saw the handshake */
+/* begin; kept after a failed handshake and after close(), cleared by the next open() */
+bool SSFTLSCIsClientHelloSent(const SSFTLSCSession_t *session);
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
 /* --------------------------------------------------------------------------------------------- */

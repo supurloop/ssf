@@ -131,8 +131,8 @@ machine handler, where the client may be called back safely.
   | `SSF_HTTPC_RESULT_TLS_FAILED` | `SSF_HTTPC_REASON_TLS_FAILED` | The handshake failed after the ClientHello was sent |
   | `SSF_HTTPC_RESULT_CONNECT_TIMEOUT` | `SSF_HTTPC_REASON_CONNECT_TIMEOUT` | `connectTimeout` passed first |
 
-  TLS failures are told apart from TCP ones by `SSFTLSCGetHandshakeState()` before the failing
-  poll: `SSF_TLSC_HS_SEND_CH` means the ClientHello never got out.
+  TLS failures are told apart from TCP ones by `SSFTLSCIsClientHelloSent()` after the failing
+  poll: false means the ClientHello never fully got out.
 
 <a id="design-sending"></a>
 

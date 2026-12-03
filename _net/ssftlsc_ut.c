@@ -1728,8 +1728,13 @@ static size_t _utFakeInPos;
 static uint8_t _utFakeOut[4096];
 static size_t _utFakeOutLen;
 
+/* When set: open() refuses, pollOpen() fails to connect, send() fails */
+static bool _utFakeOpenFail;
+static bool _utFakeConnectFail;
+static bool _utFakeSendFail;
+
 /* --------------------------------------------------------------------------------------------- */
-/* Fake inner open(): always succeeds.                                                           */
+/* Fake inner open(): succeeds unless _utFakeOpenFail.                                           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _UTFakeOpen(SSFNetTransport_t *t, SSFCStrIn_t hStr, size_t hStrSize, uint16_t p)
 {
@@ -1738,17 +1743,17 @@ static bool _UTFakeOpen(SSFNetTransport_t *t, SSFCStrIn_t hStr, size_t hStrSize,
 
     (void)hStrSize;
     (void)p;
-    return true;
+    return (_utFakeOpenFail == false);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Fake inner pollOpen(): always connected.                                                      */
+/* Fake inner pollOpen(): connected unless _utFakeConnectFail.                                   */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _UTFakePollOpen(SSFNetTransport_t *t)
 {
     SSF_REQUIRE(t != NULL);
 
-    return SSF_NET_IO_SUCCESS;
+    return _utFakeConnectFail ? SSF_NET_IO_ERROR : SSF_NET_IO_SUCCESS;
 }
 
 /* When set, send() takes at most this many bytes, and every other call wants to write again */
@@ -1765,6 +1770,7 @@ static SSFNetIOResult_t _UTFakeSend(SSFNetTransport_t *t, const uint8_t *b, size
     SSF_REQUIRE(sent != NULL);
 
     *sent = 0;
+    if (_utFakeSendFail) return SSF_NET_IO_ERROR;
     /* Short, stalling writes? */
     if (_utFakeSendCap != 0u)
     {
@@ -2006,6 +2012,104 @@ static void _SSFTLSCUTPeerCloseNotify(void)
         SSFTLSCDeInit(s);
         SSFTLSRecordStateDeInit(&_utSrvSend);
         SSFTLSRecordStateDeInit(&_utSrvRecv);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* SSFTLSCIsClientHelloSent(): set once the ClientHello is fully out, kept after a failure and   */
+/* after close(), cleared by the next open() (HTTPC-G08).                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCUTClientHelloSent(void)
+{
+    static const char banner[] = "SSH-2.0-OpenSSH_9.6\r\n";   /* A server that speaks first */
+    SSFTLSCSession_t *s = &_utSession2;
+    SSFNetTransport_t *t = &s->transport;
+    SSFNetIOResult_t r = SSF_NET_IO_WANT_READ;
+    size_t outLen;
+    uint16_t k;
+
+    _utFakeInLen = 0;
+    _utFakeInPos = 0;
+    _utFakeOutLen = 0;
+    SSFTLSCInit(s, &_utFake, NULL);
+    SSFTLSCSetUnauthenticated(s, true);
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s) == false);
+    SSF_ASSERT(t->open(t, "server", sizeof("server"), 443u));
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s) == false);
+
+    /* ---- The banner is read in the poll that sends the ClientHello: true after the failure ---- */
+    memcpy(_utFakeIn, banner, sizeof(banner) - 1u);
+    _utFakeInLen = sizeof(banner) - 1u;
+    r = t->pollOpen(t);
+    SSF_ASSERT((r == SSF_NET_IO_ERROR) && (_utFakeOutLen > 0u));
+    SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_ERROR);
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
+
+    /* ---- Kept by close(); a second close() sends nothing ---- */
+    t->close(t);
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
+    outLen = _utFakeOutLen;
+    t->close(t);
+    SSF_ASSERT((_utFakeOutLen == outLen) && SSFTLSCIsClientHelloSent(s));
+
+    /* ---- Cleared by the next open(); set again once that ClientHello is out ---- */
+    _utFakeInLen = 0;
+    _utFakeInPos = 0;
+    _utFakeOutLen = 0;
+    SSF_ASSERT(t->open(t, "server", sizeof("server"), 443u));
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s) == false);
+    SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
+    t->close(t);                                    /* Abandoned once the server has seen it */
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
+
+    /* ---- The inner open() refuses: false ---- */
+    _utFakeOpenFail = true;
+    SSF_ASSERT(t->open(t, "server", sizeof("server"), 443u) == false);
+    _utFakeOpenFail = false;
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s) == false);
+    t->close(t);
+
+    /* ---- The inner connect fails: false ---- */
+    SSF_ASSERT(t->open(t, "server", sizeof("server"), 443u));
+    _utFakeConnectFail = true;
+    SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_ERROR);
+    _utFakeConnectFail = false;
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s) == false);
+    t->close(t);
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s) == false);
+
+    /* ---- The ClientHello partly written, then the send fails: false ---- */
+    _utFakeOutLen = 0;
+    _utFakeSendCap = 16u;
+    _utFakeSendStall = false;
+    SSF_ASSERT(t->open(t, "server", sizeof("server"), 443u));
+    r = SSF_NET_IO_WANT_READ;
+    for (k = 0; (k < 4u) && (r == SSF_NET_IO_WANT_WRITE || r == SSF_NET_IO_WANT_READ); k++)
+    { r = t->pollOpen(t); }
+    SSF_ASSERT((r == SSF_NET_IO_WANT_WRITE) && (_utFakeOutLen > 0u) &&
+               (_utFakeOutLen < (5u + s->hsScratchLen)));
+    _utFakeSendFail = true;
+    SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_ERROR);
+    _utFakeSendFail = false;
+    _utFakeSendCap = 0;
+    _utFakeSendStall = false;
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s) == false);
+    t->close(t);
+
+    /* ---- DeInit wipes it ---- */
+    SSF_ASSERT(t->open(t, "server", sizeof("server"), 443u));
+    SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
+    SSFTLSCDeInit(s);
+    SSF_ASSERT(s->clientHelloSent == false);
+
+    /* ---- DBC ---- */
+    {
+        static SSFTLSCSession_t blank;
+
+        SSF_ASSERT_TEST((void)SSFTLSCIsClientHelloSent(NULL));
+        SSF_ASSERT_TEST((void)SSFTLSCIsClientHelloSent(&blank));
     }
 }
 
@@ -2958,6 +3062,7 @@ static void _SSFTLSCUTRfc8448Simple(void)
     SSF_ASSERT(_utFakeOut[0] == SSF_TLS_CT_HANDSHAKE);
     SSF_ASSERT(memcmp(&_utFakeOut[5], _utR8ClientHello, sizeof(_utR8ClientHello)) == 0);
     SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_RECV_SH);
+    SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
 
     /* ---- ServerHello, then the protected flight: handshake secrets, then completion ---- */
     _UTQueueRecord(_utR8ShRecord, sizeof(_utR8ShRecord));
@@ -5494,6 +5599,7 @@ void SSFTLSCUnitTest(void)
     _SSFTLSCUTPostHandshake();
     _SSFTLSCUTAppData();
     _SSFTLSCUTPeerCloseNotify();
+    _SSFTLSCUTClientHelloSent();
     _SSFTLSCUTIPLiteral();
     _SSFTLSCUTSchemeMatchesKey();
     _SSFTLSCUTSaveLeafKey();

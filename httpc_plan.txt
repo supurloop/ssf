@@ -52,7 +52,7 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              M14 deferred 2026-12-03 (no current use case; see its section 4 entry).
              G08 added 2026-12-02 from the audit of 3b57e1c (ssftlsc accessor, amends U35),
              amended 2026-12-03 (kept after close(), for ssfmqttc / ssfnetws apps too):
-             approved 2026-12-03.
+             approved 2026-12-03; done (see its Result; full ./ssf 66/66).
              Size correction (2026-12-01): the text deltas in the G01..G04 commit messages
              compared the old file built from a longer path, so its __FILE__ string was larger;
              measured from the same path they are (Cortex-M4 / M0+): G01 +399 / +403, G02
@@ -537,6 +537,20 @@ HTTPC-G08  ssftlsc: report whether the ClientHello was sent, readable after a fa
            and ssfnetws users (read it in the link-failure handler; the transport is closed by
            then, the flag survives); U35 text in 15.8 amended.
   Done   : Tests pass; docs corrected.
+  Result : 2026-12-03. ssftlsc: SSFTLSCIsClientHelloSent(); close() keeps the flag across its
+           reset. The fake inner transport gained open / connect / send failure switches.
+           _SSFTLSCUTClientHelloSent first red at the "kept after close()" check (with the
+           accessor alone), then green; it also shows the banner case: the ClientHello goes
+           out and the handshake fails in one pollOpen(). RFC 8448 replay asserts it beside
+           U40. ssfhttpc: the pre-poll state sample replaced by the accessor after the failure;
+           the three trigger cases each red (CONNECT_FAILED) alone before, TLS_FAILED after.
+           ssfmqttc: _SSFMQTTCUTScenarioTlsHelloSent (ssfmqttc over ssftlsc over the mock): the
+           event handler reads true when the server closes after the ClientHello, false when
+           the TCP open is refused; red without close()'s change. Unit tests ssftlsc, ssftls,
+           ssfhttpc, ssfmqttc, ssfawsprov, ssfnetws pass; features rows thread0, tls0,
+           httpcmqttc pass with 0 warnings; ssftlsc.c, ssfhttpc.c and the httpc / mqttc tests
+           compile for Cortex-M4 with 0 warnings. Docs: ssfhttpc.md, _net/README.md, U35.
+           Full ./ssf 66/66 passed 2026-12-03 (0 build warnings).
 
 Not gaps (checked, no change needed)
   - ssfhttphdr request building already refuses CR/LF/NUL and a field named Host, and omits the
@@ -2161,6 +2175,9 @@ ssfsm events, and (if U37 (b)) ssftlsc's unit-test fixtures.
     SSF_TLSC_HS_ERROR after any failure (ssftlsc.c:1620-1715, _SSFTLSCFail). So the last state
     seen through SSFTLSCGetHandshakeState() before a failure tells a TCP / DNS failure
     (SEND_CH) from a TLS failure (any later state), with public API only (U35).
+    Amended by G08 (2026-12-03): the call that sends the ClientHello can also fail later in the
+    handshake, so the state seen before it is not enough; SSFTLSCIsClientHelloSent(), read
+    after the failure, decides.
   - SSFTLSCSetClientCert() returns false when the chain is malformed or the leaf does not match
     the key; SSFTLSCSetALPN(), SSFTLSCSetTrace() need an initialized, idle session;
     SSFTLSCDeInit() closes and wipes the session.

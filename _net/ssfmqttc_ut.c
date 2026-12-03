@@ -47,6 +47,7 @@
 #include "ssfnet.h"
 #include "ssfnetsock.h"
 #include "ssfnetws.h"
+#include "ssftlsc.h"
 #include "ssfmqttc.h"
 
 #if SSF_CONFIG_MQTTC_UNIT_TEST == 1
@@ -452,6 +453,13 @@ static bool _SSFMQTTCUTRxPublish(void *ctx, const SSFMQTTCRxPublish_t *rxPublish
     return _utRxAccept;
 }
 
+#if SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED == 1
+/* A TLS session under the client, read by the event handler on a transport error (HTTPC-G08) */
+static SSFTLSCSession_t _utTls;
+static const SSFTLSCSession_t *_utTlsProbe;
+static int8_t _utTlsHelloSentAtFail;           /* -1 none yet, else SSFTLSCIsClientHelloSent() */
+#endif
+
 /* --------------------------------------------------------------------------------------------- */
 /* Records an event and reason.                                                                  */
 /* --------------------------------------------------------------------------------------------- */
@@ -465,6 +473,12 @@ static void _SSFMQTTCUTEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t 
     _utEvents[_utEventCount].event = event;
     _utEvents[_utEventCount].reason = reason;
     _utEventCount++;
+#if SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED == 1
+    /* The app's view: the transport is closed by now, the flag survives close() */
+    if ((_utTlsProbe != NULL) && (reason == SSF_MQTTC_REASON_TRANSPORT_ERROR) &&
+        (_utTlsHelloSentAtFail < 0))
+    { _utTlsHelloSentAtFail = SSFTLSCIsClientHelloSent(_utTlsProbe) ? 1 : 0; }
+#endif
     if (event == _utEventStopOn) { _utEventStopOn = SSF_MQTTC_EVENT_MIN; SSFMQTTCStop(); }
 #if SSF_CONFIG_SM_UNIT_TEST == 1
     if (event == _utEventPeerOn) { _utEventPeerOn = SSF_MQTTC_EVENT_MIN; _SSFMQTTCUTPeerPost(); }
@@ -891,6 +905,45 @@ static void _SSFMQTTCUTScenarioSlowTransport(void)
     _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktConnect));
     _SSFMQTTCUTEnd();
 }
+
+#if SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Tests that an app running the client over ssftlsc can tell, in its event handler, whether a    */
+/* failed open got its ClientHello to the server (HTTPC-G08); no ssfmqttc code is involved.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioTlsHelloSent(void)
+{
+    SSFMQTTCOpts_t opts;
+    uint32_t i;
+
+    for (i = 0; i < 2u; i++)
+    {
+        SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
+        _SSFMQTTCUTMockReset();
+        _SSFMQTTCUTRecordReset();
+        SSFTLSCInit(&_utTls, &_utMock.transport, NULL);
+        SSFTLSCSetUnauthenticated(&_utTls, true);
+        SSFMQTTCInit(&_utTls.transport, SSF_MQTTC_UT_TX_BLOCKS, SSF_MQTTC_UT_TX_BLOCK_SIZE,
+                     SSF_MQTTC_UT_RX_BLOCK_SIZE, _SSFMQTTCUTRxPublish, &_utRxPublishCtx,
+                     _SSFMQTTCUTEvent, &_utEventCtx);
+        _SSFMQTTCUTOptsInit(&opts);
+        /* The server closes after the ClientHello, or the TCP open is refused */
+        if (i == 0u) _utMock.recvEmptyResult = SSF_NET_IO_CLOSED;
+        else _utMock.openResult = false;
+        _utTlsProbe = &_utTls;
+        _utTlsHelloSentAtFail = -1;
+
+        SSFMQTTCStart(&opts);
+        _SSFMQTTCUTPump();
+        SSF_ASSERT(_utTlsHelloSentAtFail == ((i == 0u) ? 1 : 0));
+        if (i == 0u) SSF_ASSERT((_utMock.txLen > 5u) && (_utMock.tx[0] == 0x16u));
+        else SSF_ASSERT(_utMock.txLen == 0u);
+        _utTlsProbe = NULL;
+        _SSFMQTTCUTEnd();
+        SSFTLSCDeInit(&_utTls);
+    }
+}
+#endif /* SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Tests that READY follows CONNACK directly with no subscriptions.                              */
@@ -5010,6 +5063,9 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTConstruction();
     _SSFMQTTCUTScenarioHappyPath();
     _SSFMQTTCUTScenarioSlowTransport();
+#if SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED == 1
+    _SSFMQTTCUTScenarioTlsHelloSent();
+#endif
     _SSFMQTTCUTScenarioNoSubscriptions();
     _SSFMQTTCUTScenarioTxPublish();
     _SSFMQTTCUTScenarioTxPoolFull();

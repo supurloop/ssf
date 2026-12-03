@@ -4093,8 +4093,10 @@ static void _SSFTLSCClose(SSFNetTransport_t *t)
 {
     SSFTLSCSession_t *s;
     bool isHandshaking;
+    bool isClientHelloSent;
 
     s = _SSFTLSCSelf(t);
+    isClientHelloSent = s->clientHelloSent;
     isHandshaking = ((s->hsState != SSF_TLSC_HS_IDLE) && (s->hsState != SSF_TLSC_HS_COMPLETE) &&
                      (s->hsState != SSF_TLSC_HS_ERROR));
 
@@ -4121,6 +4123,9 @@ static void _SSFTLSCClose(SSFNetTransport_t *t)
     if (s->innerOpen) s->inner->close(s->inner);
     s->innerOpen = false;
     _SSFTLSCReset(s);
+
+    /* Kept for the app after close(), to tell how far a failed open got; open() clears it */
+    s->clientHelloSent = isClientHelloSent;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4419,4 +4424,15 @@ bool SSFTLSCIsPeerCloseNotify(const SSFTLSCSession_t *session)
     SSF_REQUIRE(session->magic == SSF_TLSC_MAGIC);
 
     return session->peerCloseNotify;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the last open()'s ClientHello was fully sent; see ssftlsc.h.                  */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFTLSCIsClientHelloSent(const SSFTLSCSession_t *session)
+{
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(session->magic == SSF_TLSC_MAGIC);
+
+    return session->clientHelloSent;
 }

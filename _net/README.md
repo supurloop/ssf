@@ -29,6 +29,15 @@ Network protocol clients and the byte stream transport interface they run on.
   and reports `SUCCESS` or failure; `send()` and `recv()` are valid only after `SUCCESS`; `close()`
   is valid any time after `open()` and ends the connection unconditionally. After `close()` the
   transport may be opened again.
+- `SSFTLSCIsClientHelloSent(session)` returns true if the last `open()`'s ClientHello was fully
+  sent, so the server saw the handshake begin. After a failed open, false means the failure came
+  first (the inner transport refused or did not connect, or the ClientHello was only partly
+  written): a network or address problem. True means the server, or something on the path, did
+  not complete TLS: a port that does not speak TLS, a reset after the ClientHello, a handshake
+  failure. It is kept after the failure and after `close()`, and cleared by the next `open()`,
+  so an application under ssfmqttc, ssfawsprov or ssfnetws, which see only a transport error and
+  have closed the transport before they report it, reads it on its own session in its event
+  handler.
 - Graceful end: bytes `send()` accepted may still be buffered inside the transport (TLS holds a
   partly written record). `close()` never waits, so it may drop them. A caller that needs them
   delivered calls `shutdown()` until it stops returning `WANT_WRITE`, then `close()`. `shutdown()`
@@ -253,8 +262,10 @@ ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
   callback; a NULL `traceFnOpt` disables tracing.
 - `SSFTLSCGetHandshakeState(session)` returns the current handshake state. `_SEND_CH` lasts until
   the inner transport is connected and the ClientHello is sent, `_RECV_SH` from then until the
-  ServerHello (a HelloRetryRequest and the second ClientHello included), so a failure in
-  `_SEND_CH` came before the server could answer. The `_DERIVE_HS_KEYS` (ECDH and the handshake
+  ServerHello (a HelloRetryRequest and the second ClientHello included). A failure sets
+  `_ERROR`, and the call that sends the ClientHello may go on to read the ServerHello and fail
+  there, so the state seen before a failing call does not tell whether the server saw the
+  ClientHello: use `SSFTLSCIsClientHelloSent()`. The `_DERIVE_HS_KEYS` (ECDH and the handshake
   key schedule), `_VERIFY_CHAIN`, `_VERIFY_SIG` and `_SIGN_CV` (the client CertificateVerify
   signature) states are the inline crypto steps. `_RECV_FIN_SEND_FIN` also sends
   the client Finished when there is no client authentication; with it, `_SEND_CLIENT_CERT` and

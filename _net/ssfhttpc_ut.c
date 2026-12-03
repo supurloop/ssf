@@ -1685,6 +1685,39 @@ static void _SSFHTTPCUTTls(void)
         SSF_ASSERT(SSFTLSCGetHandshakeState(conn->tls) == SSF_TLSC_HS_IDLE);
     }
 
+    /* The same failures inside the poll that sends the ClientHello (the TCP connect is done at */
+    /* the first poll): bytes that were already waiting (a server that speaks first), a close */
+    /* right after accept, and the compatibility CCS failing to send: TLS_FAILED (HTTPC-G08) */
+    for (i = 0; i < 3u; i++)
+    {
+        static const SSFHTTPCUTSendStep_t chThenFail[] =
+        { { SSF_NET_IO_SUCCESS, 4096u }, { SSF_NET_IO_ERROR, 0u } };
+
+        _utMock[0].pollSeqOpt = ok;
+        _utMock[0].outLen = 0;
+        _utMock[0].inLen = 0;
+        _utMock[0].inPos = 0;
+        _utMock[0].isInClosed = (i == 1u);
+        if (i == 0u) _SSFHTTPCUTMockIn(0, notTls, sizeof(notTls) - 1u);
+        if (i == 2u)
+        {
+            _utMock[0].sendSeqOpt = chThenFail;
+            _utMock[0].sendSeqLen = 2u;
+            _utMock[0].sendPos = 0;
+        }
+        rec.len = 0;
+        _SSFHTTPCUTGet(conn, &rec);
+        _SSFHTTPCUTDrain();
+        _SSFHTTPCUTPumpUntil(&rec, 'D');
+        SSF_ASSERT((_utMock[0].outLen > 5u) && (_utMock[0].out[0] == SSF_TLS_CT_HANDSHAKE));
+        SSF_ASSERT((strcmp(rec.log, "FD") == 0) && (rec.result == SSF_HTTPC_RESULT_TLS_FAILED));
+        SSF_ASSERT(rec.reason == SSF_HTTPC_REASON_TLS_FAILED);
+        _utMock[0].sendSeqOpt = NULL;
+        _utMock[0].sendSeqLen = 0;
+    }
+    _utMock[0].inLen = 0;
+    _utMock[0].inPos = 0;
+
     /* The connect deadline during the handshake: CONNECT_TIMEOUT */
     conn->opts.connectTimeout = 2u;
     _utMock[0].isInClosed = false;

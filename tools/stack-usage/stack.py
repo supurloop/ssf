@@ -26,9 +26,10 @@ def load(cidir):
         text = open(path).read()
         for m in re.finditer(r'node: \{ title: "([^"]+)" label: "([^"]*)"', text):
             title, parts = m.group(1), m.group(2).split('\\n')
+            b = re.search(r'(\d+) bytes \((\w+)', m.group(2))
+            if title in frame and not b: continue     # A declaration seen after the definition
             name[title] = parts[0]
             fil[title] = parts[1] if len(parts) > 1 else ''
-            b = re.search(r'(\d+) bytes \((\w+)', m.group(2))
             if b:
                 frame[title] = int(b.group(1))
                 if b.group(2) != 'static':

@@ -18,7 +18,7 @@ Sources    : [5905]  RFC 5905  NTPv4: Protocol and Algorithms (section 14 define
              Section numbers below are from these documents. RFC text was not re-fetched for this
              draft: each citation is to be checked against the RFC when its task starts.
 Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 2026-12-03.
-             G01 (ssfnetsock datagram mode) is next; work starts on the user's go-ahead.
+             G01 detailed plan (section 8) written 2026-12-03: U01..U05 approved 2026-12-03.
              G02 (ssfnettreck datagram mode) deferred 2026-12-03. No code written.
 
 Layout
@@ -29,6 +29,7 @@ Layout
   Section 5  Validation: unit, fuzz, live interop. Tasks SNTPC-Vnn.
   Section 6  Out of scope / deferred.
   Section 7  Suggested order and dependencies.
+  Section 8  SNTPC-G01 detailed plan (ssfnetsock datagram mode).
 
 Every task lists Change, Test and Done-when. Each task is meant to be one commit that builds,
 passes ./ssf, and leaves every other module unchanged in behavior. Changes are made TDD.
@@ -168,7 +169,8 @@ D02  Datagram semantics on the existing table (documented in ssfnet.h, comment o
            => SSF_NET_IO_ERROR in datagram mode on all platforms; TCP mapping unchanged.
      D02.4 APPROVED 2026-12-03: (a) datagram mode uses the first resolved address only;
            variety comes from a fresh lookup per query. Address rotation in ssfnetsock may be
-           added later without an API change.
+           added later without an API change. Refined by U05: a UDP connect refused at once
+           (e.g. no route) moves to the next resolved address, as for TCP.
 
 D03  Instance model. Options: (a) singleton like ssfmqttc; (b) instance handles like ssfhttpc.
      RECOMMEND (a): a device has one time source, and a singleton keeps the API to
@@ -279,9 +281,10 @@ D12  No authentication. Symmetric-key MACs [5905 7.3] and NTS [8915] are out of 
 =====================================================================================================
 
 SNTPC-G01  ssfnetsock datagram mode.
-  Change : Add SSFNetSockInitDgram(SSFNetSock_t *s) (or a type argument; decided in the G01
-           detailed plan). Datagram instances follow D02: SOCK_DGRAM / IPPROTO_UDP, connect()
-           after resolution, single-datagram send / recv, no-op shutdown, ICMP errors => ERROR.
+  Change : SSFNetSockInit() gains a socket type argument (TCP / UDP), every SSF caller
+           updated (U01; detailed plan section 8). Datagram instances follow D02: SOCK_DGRAM /
+           IPPROTO_UDP, connect() after resolution, single-datagram send / recv, no-op
+           shutdown, ICMP errors => ERROR.
            Reuses the resolver slots, the platform shims and the instance struct (one new
            field for the socket type). ssfnet.h gets a comment describing datagram semantics;
            no type or prototype in ssfnet.h changes. TCP behavior unchanged.
@@ -424,3 +427,175 @@ SNTPC-V03  Cross targets: build plus the unit tests on the existing cross runner
   M01 and M02 do not need G01 (their tests use a fake transport) and could run in parallel
   with it; so could M03 / M04 (also fake transport). V01 onward needs G01 for live sockets.
   G02 deferred.
+
+
+=====================================================================================================
+8. SNTPC-G01 DETAILED PLAN: ssfnetsock datagram mode (D01, D02.1..D02.4)
+=====================================================================================================
+Supersedes the G01 sketch in section 3. One commit, done TDD (8.7). Changes ssfnetsock
+(approved): ssfnetsock.h, ssfnetsock.c, ssfnetsock_ut.c; a comment in ssfnet.h; the ssfnet and
+ssfnetsock parts of _net/README.md. Per U01 (approved 2026-12-03) SSFNetSockInit() gains a
+socket type argument, so every SSF caller is updated in the same commit (8.3a); those edits
+add the argument and nothing else.
+
+8.1 WHY
+  ssfsntpc needs a UDP transport (D01). ssfnetsock already has the non-blocking resolver (three
+  backends), lookup slots and platform shims; a datagram mode reuses all of them and adds no new
+  target-keyed code paths.
+
+8.2 FINDINGS IN THE CODE (commit afb2d3b; ssfnetsock last changed in d676906)
+  F1  _SSFNetSockConnectNext() (ssfnetsock.c:836) creates socket(AF_INET, SOCK_STREAM,
+      IPPROTO_TCP). This is the one place the socket type is chosen. A UDP connect() returns 0
+      at once, so the existing "rc == 0 => CONNECTED" branch (842-848) already fits; the
+      EINPROGRESS branch and pollOpen()'s select / SO_ERROR path (940-969) are never reached
+      for UDP. A synchronous UDP connect failure (e.g. ENETUNREACH, no route) falls through to
+      the next address in the existing loop (857).
+  F2  recv() maps rc == 0 to CLOSED (1033). On a UDP socket rc == 0 is an empty datagram, not
+      an end of stream: must change in datagram mode.
+  F3  _SSFNetSockMapIOError() (309-326) maps ECONNRESET / ECONNABORTED / ESHUTDOWN to CLOSED.
+      On Windows an ICMP port-unreachable on a connected UDP socket is WSAECONNRESET, so it
+      would read as CLOSED; on POSIX it is ECONNREFUSED, which is not in the list and already
+      maps to ERROR. D02.3 needs ERROR on all platforms: datagram mode skips the CLOSED branch.
+  F4  Windows recv() of a datagram larger than the buffer fails with WSAEMSGSIZE after filling
+      the buffer; POSIX returns bufSize silently. D02.2 needs SUCCESS with *gotOut = bufSize.
+      WSAEMSGSIZE is not handled today (would map to ERROR).
+  F5  _SSFNetSockRelease() (797-811) drains up to CLOSE_DRAIN_MAX unread bytes before closing
+      a CONNECTED socket so TCP ends with FIN, not RST. Meaningless for UDP.
+  F6  send() (975-996): a UDP send is all or nothing (EMSGSIZE if too big), so rc is bufLen or
+      an error; partial counts cannot occur. EAGAIN / EWOULDBLOCK => WANT_WRITE as today.
+  F7  shutdown() (1001-1009) returns SUCCESS when CONNECTED: already the D02 no-op. pollOpen()
+      returns SUCCESS when CONNECTED (924): already right. No change to either.
+  F8  Resolver hints request SOCK_STREAM / IPPROTO_TCP (GAIA 611-612; the Windows backend
+      similarly; DNS-SD has no socket type). The addresses returned are the same for UDP. See U02.
+  F9  Windows reports ICMP errors on UDP sockets by default (SIO_UDP_CONNRESET on); left as is,
+      which is what D02.3 wants.
+  F10 SSFNetSockInit() (1049-1079) memsets the instance, so a mode flag set by a datagram init
+      is cleared by DeInit and never leaks into a later TCP Init.
+
+8.3 API (_net/ssfnetsock.h)
+  typedef enum
+  {
+      SSF_NETSOCK_TYPE_MIN = -1,
+      SSF_NETSOCK_TYPE_TCP,            /* Byte stream */
+      SSF_NETSOCK_TYPE_UDP,            /* Datagrams; see ssfnet.h */
+      SSF_NETSOCK_TYPE_MAX
+  } SSFNetSockType_t;
+
+  /* Prepares the instance as a TCP or UDP transport. Pass &s->transport to the client. */
+  void SSFNetSockInit(SSFNetSock_t *s, SSFNetSockType_t type);
+  SSF_REQUIRE: as today, plus type > SSF_NETSOCK_TYPE_MIN and < SSF_NETSOCK_TYPE_MAX.
+  SSFNetSock_t gains   SSFNetSockType_t type;   /* Fixed by SSFNetSockInit() */
+  The type is fixed for the life of the instance. SSFNetSockDeInit() unchanged; serves both.
+  TCP behavior unchanged.
+
+8.3a CALLERS UPDATED (add SSF_NETSOCK_TYPE_TCP; nothing else changes in them)
+  Code : _net/ssfmqttc_ut.c (705, 4952, 4977, 5043, 5049), _net/ssftlsc_ut.c (5609),
+         tools/tlsc-interop/tlsc_interop.c (198), tools/httpc-interop/httpc_interop.c (319),
+         _net/ssfnetsock_ut.c (existing TCP tests).
+  Docs : _net/ssfmqttc.md (438), _net/ssfnetws.md (163), _net/ssfawsprov.md (309, 371),
+         _net/ssfhttpc.md (788, 863, 930, 1026, 1127, 1305, 1457, 1573-1575, 1624-1625, 1696),
+         _net/README.md (74 and the ssfnetsock section).
+  Line numbers as of afb2d3b; re-grep at S1. Any doc C block checked by tools/doccheck must
+  still pass.
+
+8.4 IMPLEMENTATION (ssfnetsock.c)
+  - SSFNetSockInit() stores type after its memset.
+  - ConnectNext: socket(AF_INET, UDP ? SOCK_DGRAM : SOCK_STREAM, UDP ? IPPROTO_UDP :
+    IPPROTO_TCP). Nothing else in open() / pollOpen().
+  - _SSFNetSockMapIOError() gains the instance's type: for UDP the reset-class errors return
+    ERROR instead of CLOSED. Would-block handling unchanged.
+  - recv() when UDP: rc > 0 => SUCCESS (*gotOut = rc, truncated to bufSize by the OS);
+    rc == 0 => per U03; Windows WSAEMSGSIZE => SUCCESS with *gotOut = bufSize (buffer already
+    filled); never CLOSED.
+  - send() when UDP: rc == bufLen => SUCCESS; any other rc >= 0 cannot happen and returns
+    ERROR (defensive, not an SSF_ASSERT); errors go through the mapper.
+  - _SSFNetSockRelease(): no drain when UDP (U04).
+  - File header line 5 and the ssfnetsock.h header line: "TCP or UDP".
+  - ssfnet.h: comment only, after the operation typedefs, stating the datagram semantics
+    (D02 table, the "bufSize = max + 1" oversize note of D02.2, and that CLOSED never occurs).
+
+8.5 TESTS (_net/ssfnetsock_ut.c; loopback only, no network)
+  New helper: a test-side UDP socket bound to 127.0.0.1:0 (ephemeral) with its port read back,
+  plus blocking-with-timeout recvfrom / sendto helpers using select(). Existing TCP tests
+  unchanged.
+  T1  Init: SSFNetSockInit(s, SSF_NETSOCK_TYPE_UDP) gives CLOSED, type UDP, no lookup;
+      pollOpen() before open => ERROR; shutdown() before open => ERROR; double init
+      SSF_ASSERT_TEST; type MIN and MAX SSF_ASSERT_TEST; DeInit then Init TCP gives type TCP
+      (F10).
+  T2  Rejected arguments identical to TCP: "", port 0, unterminated, too long, IPv6 literals.
+  T3  Literal open: open("127.0.0.1", peerPort) true; state CONNECTED at once (no RESOLVING, no
+      lookup); pollOpen() SUCCESS, again SUCCESS; shutdown() SUCCESS twice.
+  T4  Exchange: client send of 1, 48 and 512 bytes => SUCCESS, sent == len; the peer receives
+      exactly one datagram of that length each time; its source port is non-zero and not 123
+      [9109]. Peer replies to that source; client recv => SUCCESS with the same bytes.
+  T5  Boundaries: recv with nothing queued => WANT_READ, *gotOut 0. Two datagrams of 10 and 20
+      bytes are received as 10 then 20, never 30. A 100-byte datagram read with bufSize 48 =>
+      SUCCESS, *gotOut 48, bytes 0..47 match; the next recv => WANT_READ (the rest is gone,
+      D02.2).
+  T6  Source filter (D02.1, C1): a second test socket on another port sends to the client; the
+      client's recv => WANT_READ; the real peer's datagram sent next is received.
+  T7  Empty datagram: the peer sends 0 bytes; client recv behaves per U03, and a following
+      non-empty datagram is received normally.
+  T8  ICMP (D02.3): open to a UDP port with nothing bound (bind a test socket, read its port,
+      close it), send 48 bytes, then poll recv up to 5 s: the first non-WANT_READ result is
+      ERROR, never CLOSED. (send may itself return ERROR on a later call; either is accepted
+      as long as no call returns CLOSED.)
+  T9  Name: open("localhost", peerPort) => RESOLVING with a lookup slot; pollOpen() =>
+      SUCCESS; exchange as T4. close() mid-lookup leaks no slot (loop as the TCP test).
+      Lookup slots are shared between modes: MAX_LOOKUPS lookups split across datagram and TCP
+      instances, one more is refused, freeing one lets it through. Inside the existing
+      "#if defined(_WIN32) || defined(__APPLE__) || defined(__GLIBC__)" block; elsewhere a
+      name is refused as for TCP.
+  T10 close() / reopen: close() with datagrams still queued returns at once, state CLOSED,
+      sock invalid; reopen works and exchanges again.
+  Mutation checks (each must turn a test red):
+    (a) ConnectNext always SOCK_STREAM          => T3 / T4 fail (no TCP listener on the port).
+    (b) recv rc == 0 => CLOSED in datagram mode => T7 fails.
+    (c) MapIOError ignores the type             => T8 fails on Windows only (POSIX gives
+        ECONNREFUSED, already ERROR); recorded as covered by V03's Windows run.
+    (d) WSAEMSGSIZE not mapped                  => T5 fails on Windows only; same note.
+    (e) drain kept for datagram mode            => no functional failure (behavior-neutral);
+        checked by gcov showing the drain loop not entered from datagram tests.
+
+8.6 DOCS AND CHECKS
+  _net/README.md: ssfnet section gets a "Datagram transports" bullet and a datagram column or
+  footnote for the operation table (send = one datagram, recv = one datagram truncated to
+  bufSize, never CLOSED, shutdown a no-op); ssfnetsock section retitled "ssfnetsock TCP and UDP
+  Transport" with the type argument, the ICMP => ERROR rule, no close drain for UDP; the module
+  table row says TCP or UDP. Caller docs per 8.3a.
+  Checks: ./build-linux.sh; a scratch driver (scratchpad, not committed) that runs only
+  SSFNetSockUnitTest(), since ./ssf has no single-test mode; the same under ASan/UBSan; gcov
+  on the new lines. Full ./ssf not run unless asked. macOS / Windows builds and runs in V03.
+
+8.7 TDD SEQUENCE (one commit)
+  S1  Header: SSFNetSockType_t, the type argument and field; update every caller (8.3a) and
+      build all of them. Tests T1..T4; red at T3 (still a TCP socket against a UDP peer).
+  S2  ConnectNext socket type. T1..T6 green.
+  S3  recv datagram rules (U03, WSAEMSGSIZE), mapper type check, Release no drain (U04). T7, T8,
+      T10 written first, red, then green.
+  S4  T9 (names, shared slots). Mutation checks, docs, ASan, gcov. Commit.
+
+8.8 DECISIONS MADE IN THIS PLAN (U01..U05 approved 2026-12-03)
+  U01 API shape. APPROVED 2026-12-03 (user's choice, neither listed option): extend
+      SSFNetSockInit(s, type) with SSFNetSockType_t (TCP / UDP) and update every SSF caller
+      and doc example (8.3, 8.3a). The rejected options were a separate SSFNetSockInitDgram()
+      and an SSFNetSockInitType() beside an unchanged SSFNetSockInit().
+  U02 Resolver hints. APPROVED 2026-12-03: (a); a comment at the hints says they serve both.
+      (a) Recommended: leave all three backends asking for SOCK_STREAM / IPPROTO_TCP (F8); the
+          address list is the same for UDP, and no resolver code changes.
+      (b) Pass the socket type into LookupStart and set the hints per mode: touches the GAIA
+          and Windows backends for no observable difference.
+  U03 Empty (0-byte) datagram in recv(). APPROVED 2026-12-03: (a).
+      (a) Recommended: discard it and return WANT_READ with *gotOut 0, keeping the documented
+          rule that SUCCESS means *gotOut >= 1 for every transport.
+      (b) Return SUCCESS with *gotOut 0, so the caller sees it; breaks that rule for datagram
+          transports only and must be documented as an exception.
+  U04 close() drain. APPROVED 2026-12-03: (a).
+      (a) Recommended: skip the drain in datagram mode (F5); close() just closes.
+      (b) Keep it: harmless, but reads and discards up to CLOSE_DRAIN_MAX bytes for nothing.
+  U05 Synchronous connect failure on a multi-address name (F1). APPROVED 2026-12-03: (a);
+      refines D02.4 (first address is the normal case; an immediate refusal moves on).
+      (a) Recommended: keep the existing loop, so a UDP connect that fails at once (no route)
+          moves to the next resolved address. D02.4's "first address only" remains the normal
+          case, since a UDP connect normally succeeds.
+      (b) Stop after the first address in datagram mode: extra code to make behavior worse.

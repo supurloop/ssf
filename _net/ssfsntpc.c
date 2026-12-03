@@ -386,11 +386,12 @@ static void _SSFSNTPCPostOutcome(SSFSMEventId_t eid)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if a pump outcome or query timer event belongs to the current query.             */
+/* Returns true if a pump outcome or query timer event belongs to the current query and the      */
+/* client has not been stopped since (U26).                                                      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFSNTPCIsCurrent(const SSFSMData_t *data, SSFSMDataLen_t dataLen)
 {
-    return (data != NULL) && (dataLen == sizeof(_ssfsntpc.querySeq)) &&
+    return _ssfsntpc.isStarted && (data != NULL) && (dataLen == sizeof(_ssfsntpc.querySeq)) &&
            (data[0] == _ssfsntpc.querySeq);
 }
 
@@ -541,6 +542,9 @@ static void _SSFSNTPCFailover(void)
 
     _ssfsntpc.failedInPass |= (uint8_t)(1u << _ssfsntpc.serverIndex);
 
+    /* Stopped from the event callback? Then no new query: STOP is on its way (U26) */
+    if (_ssfsntpc.isStarted == false) { SSFSMTran(_SSFSNTPCStateWaitRetry); return; }
+
     /* Every server disabled? */
     for (i = 0; (i < _ssfsntpc.serverCount) && _ssfsntpc.servers[i].isDisabled; i++) { }
     if (i == _ssfsntpc.serverCount)
@@ -687,6 +691,7 @@ static void _SSFSNTPCStateWaitStart(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFSNTPCStartWait(_SSFSNTPCRandomUpTo(_ssfsntpc.startJitterMax));
         break;
     case SSF_SM_EVENT_SNTPC_TO_WAIT:
+        if (_ssfsntpc.isStarted == false) break;   /* Stopped: no new query (U26) */
         SSFSMTran(_SSFSNTPCStateOpening);
         break;
     default:
@@ -785,6 +790,7 @@ static void _SSFSNTPCStateWaitPoll(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFSNTPCStartWait(_SSFSNTPCPollWait(_ssfsntpc.servers[_ssfsntpc.serverIndex].pollSec));
         break;
     case SSF_SM_EVENT_SNTPC_TO_WAIT:
+        if (_ssfsntpc.isStarted == false) break;   /* Stopped: no new query (U26) */
         SSFSMTran(_SSFSNTPCStateOpening);
         break;
     default:
@@ -814,6 +820,7 @@ static void _SSFSNTPCStateWaitRetry(SSFSMEventId_t eid, const SSFSMData_t *data,
         { _ssfsntpc.backoff = (SSFPortTick_t)_ssfsntpc.pollSec * SSF_TICKS_PER_SEC; }
         break;
     case SSF_SM_EVENT_SNTPC_TO_WAIT:
+        if (_ssfsntpc.isStarted == false) break;   /* Stopped: no new query (U26) */
         /* A new pass, from the first enabled server (U19) */
         _ssfsntpc.failedInPass = 0;
         _ssfsntpc.serverIndex = _SSFSNTPCNextServer(0);

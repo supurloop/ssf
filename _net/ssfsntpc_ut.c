@@ -60,7 +60,9 @@ static uint8_t _utLastEventServer;
 #define SSF_SNTPC_UT_CB_NONE         (0u)
 #define SSF_SNTPC_UT_CB_IN_TIME      (1u)
 #define SSF_SNTPC_UT_CB_IN_EVENT     (2u)
+#define SSF_SNTPC_UT_CB_STOP         (3u)   /* Just Stop() in the event callback */
 static uint32_t _utCbMode;
+static uint32_t _utAfterStop;               /* Callbacks other than STOPPED after Stop() */
 static SSFSNTPCState_t _utCbState;
 static void _SSFSNTPCUTInCallback(void);
 
@@ -236,6 +238,7 @@ static void _SSFSNTPCUTTimeFn(void *ctx, const SSFSNTPCTime_t *t)
     SSF_ASSERT(ctx == &_utTimeCtx);
     SSF_ASSERT(t != NULL);
     _utTimeCount++;
+    if (_ssfSNTPCUT->isStarted == false) _utAfterStop++;
     memcpy(&_utLastTime, t, sizeof(_utLastTime));
     if (_utCbMode == SSF_SNTPC_UT_CB_IN_TIME) _SSFSNTPCUTInCallback();
 }
@@ -249,6 +252,8 @@ static void _SSFSNTPCUTEventFn(void *ctx, SSFSNTPCEvent_t event, uint8_t serverI
     SSF_ASSERT((event > SSF_SNTPC_EVENT_MIN) && (event < SSF_SNTPC_EVENT_MAX));
     _utEventCount[event]++;
     _utLastEventServer = serverIndex;
+    if ((_ssfSNTPCUT->isStarted == false) && (event != SSF_SNTPC_EVENT_STOPPED)) _utAfterStop++;
+    if ((_utCbMode == SSF_SNTPC_UT_CB_STOP) && _ssfSNTPCUT->isStarted) SSFSNTPCStop();
     if ((_utCbMode == SSF_SNTPC_UT_CB_IN_EVENT) && (event != SSF_SNTPC_EVENT_STOPPED))
     { _SSFSNTPCUTInCallback(); }
 }
@@ -1853,6 +1858,101 @@ static void _SSFSNTPCUTStale(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* T39 (U26): once Stop() is called, no callback but STOPPED and no new I/O.                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTStopQuiet(void)
+{
+    SSFSNTPCOpts_t opts;
+    SSFSNTPCServer_t servers[3];
+    uint8_t seq;
+
+    _SSFSNTPCUTInit();
+
+    /* Stop in the event callback of a failed query: no failover open, no ALL_SERVERS_FAILED */
+    _SSFSNTPCUTStart3(&opts, servers, 0);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    _utAfterStop = 0;
+    _utCbMode = SSF_SNTPC_UT_CB_STOP;
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_STOPPED);
+    _utCbMode = SSF_SNTPC_UT_CB_NONE;
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_NO_REPLY] == 1u);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_STOPPED] == 1u);
+    SSF_ASSERT((_utFake.openLogLen == 1u) && (_utFake.isOpen == false));
+    SSF_ASSERT(_utAfterStop == 0);
+
+    /* ... and in the one of a DENY: no failover open either */
+    _SSFSNTPCUTStart3(&opts, servers, 0);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_KOD, "DENY");
+    _utCbMode = SSF_SNTPC_UT_CB_STOP;
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_STOPPED);
+    _utCbMode = SSF_SNTPC_UT_CB_NONE;
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_KOD_DENY] == 1u);
+    SSF_ASSERT((_utFake.openLogLen == 1u) && (_utAfterStop == 0));
+
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    /* Outcomes already queued when Stop() is called are dropped (with thread support only can */
+    /* an outcome wait in the queue outside a handler) */
+
+    /* A reply: no time */
+    _SSFSNTPCUTStart3(&opts, servers, 0);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_AWAIT_REPLY);
+    _SSFSNTPCUTQueueReply();
+    SSF_ASSERT(SSFSNTPCTask(NULL));
+    SSFSNTPCStop();
+    _SSFSNTPCUTDrain();
+    SSF_ASSERT(SSFSNTPCGetState() == SSF_SNTPC_STATE_STOPPED);
+    SSF_ASSERT((_utTimeCount == 0) && (_utAfterStop == 0));
+
+    /* A query timeout: no event, no failover open */
+    _SSFSNTPCUTStart3(&opts, servers, 0);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_AWAIT_REPLY);
+    seq = _ssfSNTPCUT->querySeq;
+    SSFSMPutEventData(SSF_SM_SNTPC, SSF_SM_EVENT_SNTPC_TO_QUERY, &seq, sizeof(seq));
+    SSFSNTPCStop();
+    _SSFSNTPCUTDrain();
+    SSF_ASSERT(SSFSNTPCGetState() == SSF_SNTPC_STATE_STOPPED);
+    SSF_ASSERT((_utEventCount[SSF_SNTPC_EVENT_SERVER_NO_REPLY] == 0) && (_utAfterStop == 0));
+    SSF_ASSERT(_utFake.openLogLen == 1u);
+
+    /* A wait ending, in each wait state: no query */
+    for (seq = 0; seq < 3u; seq++)
+    {
+        static const uint32_t opens[] = { 0, 1u, 3u };
+        static const SSFSNTPCState_t waits[] = { SSF_SNTPC_STATE_WAIT_START,
+                                                 SSF_SNTPC_STATE_WAIT_POLL,
+                                                 SSF_SNTPC_STATE_WAIT_RETRY };
+
+        _SSFSNTPCUTStart3(&opts, servers, 0);
+        if (seq == 0) opts.startJitterMax = SSF_TICKS_PER_SEC * 60u;
+        if (seq == 2u)
+        {
+            _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_SILENT, NULL);
+            _SSFSNTPCUTSrv(1u, SSF_SNTPC_UT_SRV_SILENT, NULL);
+            _SSFSNTPCUTSrv(2u, SSF_SNTPC_UT_SRV_SILENT, NULL);
+        }
+        SSF_ASSERT(SSFSNTPCStart(&opts));
+        if (seq == 0) _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_WAIT_START);
+        else _SSFSNTPCUTRunOpens(opens[seq], waits[seq]);
+        SSF_ASSERT(SSFSNTPCGetState() == waits[seq]);
+        SSFSMPutEvent(SSF_SM_SNTPC, SSF_SM_EVENT_SNTPC_TO_WAIT);
+        SSFSNTPCStop();
+        _SSFSNTPCUTDrain();
+        SSF_ASSERT(SSFSNTPCGetState() == SSF_SNTPC_STATE_STOPPED);
+        SSF_ASSERT((_utFake.openLogLen == opens[seq]) && (_utAfterStop == 0));
+    }
+#else
+    (void)seq;
+#endif
+    SSFSNTPCDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfsntpc unit test.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 void SSFSNTPCUnitTest(void)
@@ -1878,6 +1978,7 @@ void SSFSNTPCUnitTest(void)
     _SSFSNTPCUTDisable();
     _SSFSNTPCUTRate();
     _SSFSNTPCUTStale();
+    _SSFSNTPCUTStopQuiet();
     SSFSMDeInit();
 }
 #endif /* SSF_CONFIG_SNTPC_UNIT_TEST */

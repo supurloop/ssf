@@ -117,10 +117,10 @@ typedef struct
     uint8_t refId[4];                /* Server's reference ID */
 } SSFSNTPCTime_t;
 
-/* New time callback; t is valid only during the call. Runs inside SSFSMTask(). */
+/* New time callback; t is valid only during the call. Runs in an ssfsm handler (ssfsntpc.md). */
 typedef void (*SSFSNTPCTimeFn_t)(void *ctx, const SSFSNTPCTime_t *t);
 
-/* Event callback; runs inside SSFSMTask(). */
+/* Event callback; runs in an ssfsm handler. After Stop() only STOPPED is reported. */
 typedef void (*SSFSNTPCEventFn_t)(void *ctx, SSFSNTPCEvent_t event, uint8_t serverIndex);
 
 /* NTP header size; requests are exactly this, replies at least this (RFC 5905 section 7.3) */

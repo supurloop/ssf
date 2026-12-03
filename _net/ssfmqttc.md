@@ -176,7 +176,7 @@ READY (then any SUBSCRIPTION_CHANGED), then eventually DISCONNECTED or STOPPED. 
 | `SUBSCRIPTION_CHANGED` | READY: a retry granted one or more refused filters. Read the results with `SSFMQTTCGetSubResult()`. | NONE once every filter is granted, else `SUBSCRIBE_REFUSED` |
 | `CONNECT_FAILED` | An attempt ended before READY. Reported at the point of failure; the client then enters RECONNECT_WAIT. | valid |
 | `DISCONNECTED` | A READY connection was lost. Reported at the point of failure; the client then enters RECONNECT_WAIT. | valid |
-| `STOPPED` | `Stop()` complete. The client is in STOPPED. | NONE |
+| `STOPPED` | `Stop()` complete. The client is in STOPPED. `Start()` may be called from this callback; `DeInit()` may not (see [`DeInit()`](#ssfmqttcdeinit)). | NONE |
 | `RX_PUBLISH_DROPPED` | An inbound PUBLISH was discarded; a QoS 1 one is still acknowledged. The connection is unaffected. | `RX_PUBLISH_TIMEOUT`, `RX_PUBLISH_HOLD_TIMEOUT`, `RX_PUBLISH_QUEUE_FULL`, `RX_PUBLISH_TOO_LARGE` or `RX_PUBLISH_TOPIC_TOO_LONG` |
 
 Inside a `CONNECT_FAILED` or `DISCONNECTED` callback, `SSFMQTTCGetState()` returns the state the
@@ -455,7 +455,10 @@ void SSFMQTTCDeInit(void);
 ```
 
 Unregisters from ssfsm and frees the pools. Asserts unless initialized, STOPPED, and not between
-`Start()` and the STOPPED event.
+`Start()` and the STOPPED event. It must not be called from the STOPPED callback, which runs
+inside `SSFSMTask()` while the client's state handler is active: ssfsm asserts. Set a flag there
+and call `DeInit()` from the application loop after `SSFSMTask()` returns (see the
+[example](#ex-stop)).
 
 **Returns:** Nothing.
 
@@ -586,6 +589,8 @@ Asserts if not started, including a second call for the same run.
 **Example:**
 
 ```c
+static bool isStopped;
+
 static void OnEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason)
 {
     if ((event == SSF_MQTTC_EVENT_CONNECT_FAILED) &&
@@ -593,7 +598,17 @@ static void OnEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason)
     {
         SSFMQTTCStop();     /* The client would otherwise retry at the backoff rate */
     }
-    if (event == SSF_MQTTC_EVENT_STOPPED) { /* safe to DeInit or Start again */ }
+    /* Start() may be called here; DeInit() may not, so defer it to the loop */
+    if (event == SSF_MQTTC_EVENT_STOPPED) { isStopped = true; }
+}
+
+static void AppLoopPass(void)
+{
+    SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
+
+    SSFSMTask(&to);
+    if (isStopped) { isStopped = false; SSFMQTTCDeInit(); return; }
+    SSFMQTTCTask(&to);
 }
 ```
 

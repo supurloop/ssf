@@ -24,7 +24,7 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              mqtt_rfc_audit.txt are not repeated. No library or test file in the repo was
              changed.
 Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
-             C13 lists what was checked and found sound. Fixed: C01, C03, P01.
+             C13 lists what was checked and found sound. Fixed: C01, C03, C04, P01.
 
 Summary
 -------
@@ -184,7 +184,7 @@ C03. A burst of control packets exhausts the ssfsm event pool (thread support 1)
              XC16 compile. doccheck of ssfmqttc.md fails at :249 (SSFMQTTCEventFn_t snippet
              lacks its types), as it does at HEAD; see C11.
 
-C04. DeInit() from the STOPPED callback asserts; the docs say it is safe             MEDIUM
+C04. DeInit() from the STOPPED callback asserts; the docs say it is safe             MEDIUM  DONE
     Where  : ssfmqttc.c:1290-1294 (STOPPED reported from the STOPPED entry handler);
              ssfmqttc.md:591 ("if (event == SSF_MQTTC_EVENT_STOPPED) { /* safe to DeInit or
              Start again */ }" inside the event callback example)
@@ -197,6 +197,17 @@ C04. DeInit() from the STOPPED callback asserts; the docs say it is safe        
     Fix    : Correct the doc: Start() again from the callback; DeInit() only after
              SSFSMTask() returns (e.g. set a flag in the callback). Optionally a contract
              check in DeInit() with a clear message.
+    Result : Fixed with (a), docs only; no library change and no contract check (it would
+             only change which assert fires). ssfmqttc.md: the STOPPED row says Start() may
+             be called from the callback and DeInit() may not; DeInit() explains why (it runs
+             inside SSFSMTask() with the client's handler active) and to defer it with a
+             flag; the Stop() example now sets isStopped in the callback and calls DeInit()
+             from an AppLoopPass() after SSFSMTask() (doccheck compiles it). Test:
+             ScenarioStoppedCallback: Start() from the STOPPED callback begins a new run
+             (CONNECTING, second open()); the flag pattern DeInits cleanly. Green from the
+             start, as the code already behaves this way; it pins the documented contract.
+             Checked: SSFMQTTC unit test, thread support 1 and the thread0 row; doccheck
+             (only the C11 item 11 failure).
 
 C05. Password and user name left in freed tx blocks                                  LOW
     Where  : ssfmqttc.c:1327-1337 (CONNECT encoded into a tx block), freed after sending
@@ -272,7 +283,7 @@ C10. Minor ordering and timing nuances                                          
     Fix    : Doc wording for b and c; a: none needed beyond a note.
 
 C11. Doc vs code mismatches                                                          INFO
-    1. ssfmqttc.md:591: "safe to DeInit" from the STOPPED callback (C04).
+    1. ssfmqttc.md:591: "safe to DeInit" from the STOPPED callback (C04). DONE with C04.
     2. ssfmqttc.md:261-262, :651-653: "exactly once, within txPublishTimeout": broken by C01
        (never fires after Stop(); may report true for a publish sent before CONNECT) and C06.
     3. ssfmqttc.md:163, :389, ssfmqttc.h:205 (and the STATE_CONNECTED comment): "every / all

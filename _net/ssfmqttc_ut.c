@@ -387,6 +387,8 @@ static void _SSFMQTTCUTPeerPost(void)
 #endif /* SSF_CONFIG_SM_UNIT_TEST */
 static SSFMQTTCEvent_t _utEventStopOn;        /* The event callback Stops on it, once */
 static SSFMQTTCEvent_t _utEventPubOn;         /* The event callback publishes on it, once */
+static const SSFMQTTCOpts_t *_utStoppedStartOpts;  /* STOPPED callback Starts with these, once */
+static bool _utStoppedSeen;                   /* STOPPED reported; the app loop may DeInit */
 static bool _utEventPubReady;                 /* IsReady() inside that callback */
 static bool _utEventPubOk;                    /* What TxPublish() returned there */
 static uint32_t _utTxDoneRetries;             /* txFn(false) republishes this many times more */
@@ -422,6 +424,8 @@ static void _SSFMQTTCUTRecordReset(void)
 #endif
     _utEventStopOn = SSF_MQTTC_EVENT_MIN;
     _utEventPubOn = SSF_MQTTC_EVENT_MIN;
+    _utStoppedStartOpts = NULL;
+    _utStoppedSeen = false;
     _utEventPubReady = false;
     _utEventPubOk = false;
     _utTxDoneRetries = 0;
@@ -494,6 +498,17 @@ static void _SSFMQTTCUTEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t 
     { _utTlsHelloSentAtFail = SSFTLSCIsClientHelloSent(_utTlsProbe) ? 1 : 0; }
 #endif
     if (event == _utEventStopOn) { _utEventStopOn = SSF_MQTTC_EVENT_MIN; SSFMQTTCStop(); }
+    if (event == SSF_MQTTC_EVENT_STOPPED)
+    {
+        _utStoppedSeen = true;
+        if (_utStoppedStartOpts != NULL)
+        {
+            const SSFMQTTCOpts_t *opts = _utStoppedStartOpts;
+
+            _utStoppedStartOpts = NULL;
+            SSFMQTTCStart(opts);
+        }
+    }
     if (event == _utEventPubOn)
     {
         _utEventPubOn = SSF_MQTTC_EVENT_MIN;
@@ -4278,6 +4293,43 @@ static void _SSFMQTTCUTScenarioStopPaths(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests what the STOPPED callback may do: Start() there, DeInit() after SSFSMTask() (C04).      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioStoppedCallback(void)
+{
+    SSFMQTTCOpts_t opts;
+    uint32_t i;
+
+    /* Start() from the STOPPED callback begins a new run */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _utStoppedStartOpts = &opts;
+    SSFMQTTCStop();
+    _SSFMQTTCUTPumpUntilState(SSF_MQTTC_STATE_CONNECTING, SSF_MQTTC_UT_LOAD_TICKS);
+    SSF_ASSERT(_utStoppedSeen && (_utStoppedStartOpts == NULL));
+    SSF_ASSERT(SSFMQTTCIsStarted());
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(_utMock.openCount == 2);
+    _SSFMQTTCUTEnd();
+
+    /* The callback sets a flag; the app loop calls DeInit() once SSFSMTask() has returned */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    SSFMQTTCStop();
+    for (i = 0; (i < SSF_MQTTC_UT_LOAD_TICKS) && (_utStoppedSeen == false); i++)
+    {
+        (void)SSFSMTask(NULL);
+        if (_utStoppedSeen) break;
+        (void)SSFMQTTCTask(NULL);
+    }
+    SSF_ASSERT(_utStoppedSeen);
+    SSFMQTTCDeInit();
+    SSFSMDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Tests Stop called from a callback the pump makes: no packet follows DISCONNECT.               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioStopFromCallback(void)
@@ -5298,6 +5350,7 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTScenarioWill();
     _SSFMQTTCUTScenarioStopPaths();
     _SSFMQTTCUTScenarioStopFromCallback();
+    _SSFMQTTCUTScenarioStoppedCallback();
     _SSFMQTTCUTScenarioPumpWake();
     _SSFMQTTCUTScenarioGracefulClose();
     _SSFMQTTCUTScenarioStringLimits();

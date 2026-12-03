@@ -85,8 +85,7 @@ typedef char _SSFHTTPCSMIdRange[(SSF_SM_MAX <= 127) ? 1 : -1];
 typedef char _SSFHTTPCOpenPollTicks[(SSF_HTTPC_CONFIG_OPEN_POLL_TICKS > 0u) ? 1 : -1];
 typedef char _SSFHTTPCShutdownTicks[(SSF_HTTPC_CONFIG_SHUTDOWN_TICKS > 0u) ? 1 : -1];
 
-/* ssfsm pools (U56, A13): at most a phase timer and TO_TOTAL per slot, and the event being */
-/* handled plus REQUEST, CANCEL and CLOSE from its doneFn; other machines need theirs on top */
+/* ssfsm pools: each slot's peak timers and events; other machines need theirs on top */
 typedef char _SSFHTTPCSMTimers[(SSF_SM_MAX_ACTIVE_TIMERS >=
                                 (SSF_HTTPC_SM_TIMERS_PER_CONN * SSF_HTTPC_CONFIG_MAX_CONNS)) ?
                                1 : -1];
@@ -98,7 +97,7 @@ typedef char _SSFHTTPCSMEvents[(SSF_SM_MAX_ACTIVE_EVENTS >=
 /* Module variables                                                                              */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _ssfhttpcMagic;
-static uint32_t _ssfhttpcCallbackDepth;      /* App callbacks running now (U68) */
+static uint32_t _ssfhttpcCallbackDepth;      /* App callbacks running now */
 static bool _ssfhttpcIsTaskMore;             /* SSFHTTPCTask() posted work for the next pass */
 static SSFHTTPCConn_t _ssfhttpc[SSF_HTTPC_CONFIG_MAX_CONNS];
 
@@ -108,7 +107,7 @@ uint32_t _SSFHTTPCAllocCountForTest;
 uint32_t _SSFHTTPCFreeCountForTest;
 void (*_SSFHTTPCReleaseHookForTest)(const SSFHTTPCConn_t *conn);
 uint32_t _SSFHTTPCParseCountForTest;
-uint64_t _SSFHTTPCSizeMaxForTest = (uint64_t)SIZE_MAX; /* Emulates a narrower size_t (A07) */
+uint64_t _SSFHTTPCSizeMaxForTest = (uint64_t)SIZE_MAX; /* Emulates a narrower size_t */
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
 
 static void _SSFHTTPCStateIdle(SSFSMEventId_t eid, const SSFSMData_t *data,
@@ -179,6 +178,7 @@ static bool _SSFHTTPCIsOpen(const SSFHTTPCConn_t *conn)
         /* No */
         return false;
     }
+    /* Yes, open if in use and not closing */
     return ((conn->magic == SSF_HTTPC_CONN_MAGIC) && (conn->isClosing == false));
 }
 
@@ -207,11 +207,13 @@ static SSFHTTPCConn_t *_SSFHTTPCTake(SSFSMEventId_t eid)
         (eid == SSF_SM_EVENT_HTTPC_BODY) || (eid == SSF_SM_EVENT_HTTPC_BODY_OUT) ||
         (eid == SSF_SM_EVENT_HTTPC_CANCEL) || (eid == SSF_SM_EVENT_HTTPC_SHUT_DONE))
     {
-        /* Yes, it is handled now; an outcome of the pump's work lets it work on the slot again */
+        /* Yes, it is handled now */
         SSF_ASSERT(conn->pending > 0u);
         conn->pending--;
+        /* Is it a pump outcome, not an app's CLOSE or CANCEL? */
         if ((eid != SSF_SM_EVENT_HTTPC_CLOSE) && (eid != SSF_SM_EVENT_HTTPC_CANCEL))
         {
+            /* Yes, the pump may work on the slot again */
             conn->isOutcomePosted = false;
         }
     }
@@ -249,8 +251,10 @@ static void _SSFHTTPCEvent(SSFHTTPCConn_t *conn, SSFHTTPCEvent_t event, SSFHTTPC
 {
     SSF_REQUIRE(conn != NULL);
 
+    /* Does the app have an eventFn? */
     if (conn->opts.eventFnOpt != NULL)
     {
+        /* Yes */
         _ssfhttpcCallbackDepth++;
         conn->opts.eventFnOpt(conn->opts.eventCtxOpt, conn, event, reason);
         _ssfhttpcCallbackDepth--;
@@ -266,8 +270,10 @@ static void _SSFHTTPCCloseTransport(SSFHTTPCConn_t *conn)
 
     SSF_REQUIRE(conn != NULL);
 
+    /* Is the transport open? */
     if (conn->isTransportOpen)
     {
+        /* Yes */
         conn->isTransportOpen = false;
         top = _SSFHTTPCTop(conn);
         top->close(top);
@@ -306,8 +312,7 @@ static void _SSFHTTPCDone(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, uint16_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Raises event, then ends the request with result, unless the eventFn cancelled it or closed    */
-/* the connection: that already ended it, and a request made since must not get this result.   */
+/* Raises event, then ends the request with result unless eventFn cancelled it or closed conn.   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCEventDone(SSFHTTPCConn_t *conn, SSFHTTPCEvent_t event,
                                SSFHTTPCReason_t reason, SSFHTTPCResult_t result, uint16_t status)
@@ -320,7 +325,7 @@ static void _SSFHTTPCEventDone(SSFHTTPCConn_t *conn, SSFHTTPCEvent_t event,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends a failed attempt to connect: transport closed, CONNECT_FAILED, then doneFn (D13).        */
+/* Ends a failed attempt to connect: transport closed, CONNECT_FAILED, then doneFn.              */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCConnectFailed(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
 {
@@ -338,7 +343,7 @@ static void _SSFHTTPCConnectFailed(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends a request on an open connection: closed, CLOSED with reason, then doneFn (D13).          */
+/* Ends a request on an open connection: closed, CLOSED with reason, then doneFn.                */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCFail(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, SSFHTTPCReason_t reason,
                           uint16_t status)
@@ -399,23 +404,26 @@ static SSFHTTPHdrParse_t _SSFHTTPCParseHead(const SSFHTTPCConn_t *conn,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if str equals one of the count strings in list, case-insensitively if asked.     */
+/* Returns true if aStr equals one of the count listStrs, case-insensitively if asked.           */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPCIsOneOf(SSFCStrIn_t str, const char *const *list, size_t count,
+static bool _SSFHTTPCIsOneOf(SSFCStrIn_t aStr, const char *const *listStrs, size_t count,
                              bool isCaseInsensitive)
 {
     size_t i;
+    size_t len;
 
-    SSF_REQUIRE(str != NULL);
-    SSF_REQUIRE(list != NULL);
+    SSF_REQUIRE(aStr != NULL);
+    SSF_REQUIRE(listStrs != NULL);
 
     for (i = 0; i < count; i++)
     {
-        size_t size = strlen(list[i]) + 1u;
+        SSF_ASSERT(SSFStrLen(listStrs[i], SIZE_MAX, &len));
 
-        /* Field names are case-insensitive (RFC 9110 5.1), methods case-sensitive (9.1) */
-        if (isCaseInsensitive ? SSFMatchStrI(str, list[i]) : SSFStrCmp(str, size, list[i], size))
+        /* Does aStr match, field names case-insensitively (RFC 9110 5.1), methods exactly (9.1)? */
+        if (isCaseInsensitive ? SSFMatchStrI(aStr, listStrs[i]) :
+                                SSFStrCmp(aStr, len + 1u, listStrs[i], len + 1u))
         {
+            /* Yes */
             return true;
         }
     }
@@ -455,19 +463,20 @@ static bool _SSFHTTPCBuildHead(const SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *
     SSF_REQUIRE(req != NULL);
     SSF_REQUIRE(lenOut != NULL);
 
-    /* The scheme's default port is left out of Host (RFC 9110 7.2) */
+    /* Is it the scheme's default port, left out of Host (RFC 9110 7.2)? */
     if (hostPort == ((conn->tls != NULL) ? SSF_HTTPC_PORT_HTTPS : SSF_HTTPC_PORT_HTTP))
     {
+        /* Yes */
         hostPort = 0;
     }
-    if (SSFHTTPHdrReqBegin(buf, size, &len, req->method, req->target, conn->opts.host,
-                           hostPort) == false)
+
+    /* Is the request line, Host or User-Agent refused or too large? */
+    if ((SSFHTTPHdrReqBegin(buf, size, &len, req->method, req->target, conn->opts.host,
+                            hostPort) == false) ||
+        ((conn->opts.userAgentOpt != NULL) &&
+         (SSFHTTPHdrReqAddField(buf, size, &len, "User-Agent", conn->opts.userAgentOpt) == false)))
     {
-        return false;
-    }
-    if ((conn->opts.userAgentOpt != NULL) &&
-        (SSFHTTPHdrReqAddField(buf, size, &len, "User-Agent", conn->opts.userAgentOpt) == false))
-    {
+        /* Yes */
         return false;
     }
 
@@ -477,58 +486,60 @@ static bool _SSFHTTPCBuildHead(const SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *
         SSF_REQUIRE(req->fieldsOpt[i].name != NULL);
         SSF_REQUIRE(req->fieldsOpt[i].value != NULL);
 
+        /* Is the field one ssfhttpc owns, or refused or too large? */
         if (_SSFHTTPCIsOneOf(req->fieldsOpt[i].name, _ssfhttpcReserved,
                              sizeof(_ssfhttpcReserved) / sizeof(_ssfhttpcReserved[0]), true) ||
             (SSFHTTPHdrReqAddField(buf, size, &len, req->fieldsOpt[i].name,
                                    req->fieldsOpt[i].value) == false))
         {
+            /* Yes */
             return false;
         }
         if (SSFMatchStrI(req->fieldsOpt[i].name, "Accept-Encoding")) isAcceptEncoding = true;
     }
 
-    /* No Accept-Encoding means any coding is acceptable (RFC 9110 12.5.3); none is decoded */
+    /* Without Accept-Encoding any coding is accepted (RFC 9110 12.5.3): no room for identity? */
     if ((isAcceptEncoding == false) &&
         (SSFHTTPHdrReqAddField(buf, size, &len, "Accept-Encoding", "identity") == false))
     {
+        /* Yes */
         return false;
     }
 
-    /* Framing of the body (RFC 9110 8.6, RFC 9112 6.1) */
+    /* Is the body streamed (RFC 9110 8.6, RFC 9112 6.1)? */
     if (req->bodyOutFnOpt != NULL)
     {
-        /* Streamed: its length if known, else chunked (D11) */
+        /* Yes, is its length unknown? */
         if (req->bodyOutLen == SSF_HTTPC_LEN_UNKNOWN)
         {
+            /* Yes, chunked */
             if (SSFHTTPHdrReqAddField(buf, size, &len, "Transfer-Encoding", "chunked") == false)
-            {
-                return false;
-            }
+            { return false; }
         }
-        else if (_SSFHTTPCAddDecField(buf, size, &len, "Content-Length", req->bodyOutLen) ==
-                 false)
+        else
         {
-            return false;
+            /* No, its length */
+            if (_SSFHTTPCAddDecField(buf, size, &len, "Content-Length", req->bodyOutLen) == false)
+            { return false; }
         }
-        else { /* Content-Length written */ }
     }
+    /* No, is it in memory, or none for a method that carries content? */
     else if ((req->bodyOpt != NULL) ||
              _SSFHTTPCIsOneOf(req->method, _ssfhttpcContentMethods,
                               sizeof(_ssfhttpcContentMethods) /
                               sizeof(_ssfhttpcContentMethods[0]), false))
     {
-        /* In memory, or none for a method that carries content: Content-Length, even 0 */
+        /* Yes, Content-Length, even 0 */
         if (_SSFHTTPCAddDecField(buf, size, &len, "Content-Length", req->bodyLen) == false)
-        {
-            return false;
-        }
+        { return false; }
     }
-    else { /* No body and no framing field */ }
+    else { /* No, no body and no framing field */ }
 
-    /* No reuse wanted: say so (RFC 9112 9.6) */
+    /* Is reuse unwanted (RFC 9112 9.6), with no room to say so? */
     if ((conn->opts.keepAliveIdle == 0u) &&
         (SSFHTTPHdrReqAddField(buf, size, &len, "Connection", "close") == false))
     {
+        /* Yes */
         return false;
     }
     if (SSFHTTPHdrReqEnd(buf, size, &len) == false) return false;
@@ -552,16 +563,17 @@ static void _SSFHTTPCRelease(SSFHTTPCConn_t *conn)
     SSF_ASSERT(SSFStrLen(conn->opts.host, SSF_HTTPC_CONFIG_MAX_HOST_SIZE, &hostLen));
     blockSize = (size_t)conn->opts.txBufSize + (size_t)conn->opts.rxBufSize + hostLen + 1u;
 
-    /* The TLS session's keys and state are wiped before the memory goes back */
 #if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
+    /* Is there a TLS session? */
     if (conn->tls != NULL)
     {
+        /* Yes, its keys and state are wiped before the memory goes back */
         SSFTLSCDeInit(conn->tls);
         blockSize += sizeof(SSFTLSCSession_t);
     }
 #endif
 
-    /* So are the request (credentials, body) and response bytes in the buffers (A08) */
+    /* The request (credentials, body) and response bytes are wiped too */
     SSFCryptSecureZero(conn->block, blockSize);
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
     if (_SSFHTTPCReleaseHookForTest != NULL) _SSFHTTPCReleaseHookForTest(conn);
@@ -625,15 +637,21 @@ static void _SSFHTTPCAttemptReset(SSFHTTPCConn_t *conn)
 static bool _SSFHTTPCOpenTransport(SSFHTTPCConn_t *conn)
 {
     SSFNetTransport_t *top;
+    size_t hostLen = 0;
 
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(conn->isTransportOpen == false);
 
     top = _SSFHTTPCTop(conn);
-    if (top->open(top, conn->opts.host, strlen(conn->opts.host) + 1u, conn->port) == false)
+    SSF_ASSERT(SSFStrLen(conn->opts.host, SSF_HTTPC_CONFIG_MAX_HOST_SIZE, &hostLen));
+
+    /* Did open() refuse? */
+    if (top->open(top, conn->opts.host, hostLen + 1u, conn->port) == false)
     {
+        /* Yes */
         return false;
     }
+    /* No, connecting */
     conn->isTransportOpen = true;
     conn->isReused = false;
     _SSFHTTPCTran(conn, _SSFHTTPCStateConnecting, SSF_HTTPC_STATE_CONNECTING);
@@ -641,8 +659,7 @@ static bool _SSFHTTPCOpenTransport(SSFHTTPCConn_t *conn)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends conn's reused connection (CLOSED with reason) and sends its request on a new one, under  */
-/* the request parent, so its total deadline runs on.                                            */
+/* Ends conn's reused connection (CLOSED, reason) and sends its request on a new one.            */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCReconnect(SSFHTTPCConn_t *conn, SSFHTTPCReason_t reason)
 {
@@ -655,14 +672,17 @@ static void _SSFHTTPCReconnect(SSFHTTPCConn_t *conn, SSFHTTPCReason_t reason)
     /* Did the app close the connection, or cancel the request, from its eventFn? */
     if (conn->isClosing || conn->isCancelling)
     {
+        /* Yes, its CLOSE or CANCEL ends it in IDLE */
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
     }
+    /* No, did open() refuse? */
     else if (_SSFHTTPCOpenTransport(conn) == false)
     {
+        /* Yes */
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCConnectFailed(conn, SSF_HTTPC_RESULT_CONNECT_FAILED);
     }
-    else { /* Connecting again */ }
+    else { /* No, connecting again */ }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -672,9 +692,7 @@ static bool _SSFHTTPCRetry(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
 {
     SSF_REQUIRE(conn != NULL);
 
-    /* Was it a reused connection's transport ending before any byte of the response, with */
-    /* the request allowed a retry [9112 9.3.1] (U58)? A retry is on a new connection, never */
-    /* reused, so there is at most one */
+    /* Did a reused connection fail before any response byte, the request retryable [9112 9.3.1]? */
     if ((conn->isReused == false) || (conn->req.isRetryAllowed == false) ||
         (conn->rxLen > 0u) || (conn->interimCount > 0u))
     {
@@ -682,13 +700,11 @@ static bool _SSFHTTPCRetry(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
         return false;
     }
 
-    /* With no byte of a response, only the transport can have failed; timeouts never come */
-    /* here (U58) */
+    /* Yes, with no response byte only the transport can have failed */
     SSF_ASSERT((result == SSF_HTTPC_RESULT_PEER_CLOSED) ||
                (result == SSF_HTTPC_RESULT_TRANSPORT_ERROR));
 
-    /* Yes, the stale connection ends as it did (U59); the request is sent again as it was */
-    /* (D06) */
+    /* The stale connection ends as it did; the request is sent again, once, as it was */
     _SSFHTTPCReconnect(conn, (result == SSF_HTTPC_RESULT_PEER_CLOSED) ?
                        SSF_HTTPC_REASON_PEER_CLOSED : SSF_HTTPC_REASON_TRANSPORT_ERROR);
     return true;
@@ -734,13 +750,13 @@ static void _SSFHTTPCStateIdle(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFHTTPCEnd(conn);
         break;
     case SSF_SM_EVENT_HTTPC_REQUEST:
-        /* Is the request still in progress (Close() and Cancel() end it before its event is */
-        /* handled; a request made after a Cancel() follows the CANCEL)? */
+        /* Is the request still in progress, not ended by Close() or Cancel() meanwhile? */
         if (conn->isBusy && (conn->isCancelling == false))
         {
-            /* Yes, did the attempt to connect start? The pump polls it from CONNECTING */
+            /* Yes, did open() refuse? Else the pump polls it from CONNECTING */
             if (_SSFHTTPCOpenTransport(conn) == false)
             {
+                /* Yes */
                 _SSFHTTPCConnectFailed(conn, SSF_HTTPC_RESULT_CONNECT_FAILED);
             }
         }
@@ -755,7 +771,7 @@ static void _SSFHTTPCStateIdle(SSFSMEventId_t eid, const SSFSMData_t *data,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* ACTIVE: the parent of the request's phases; it owns the total deadline (D12, U54).            */
+/* ACTIVE: the parent of the request's phases; it owns the total deadline.                       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCStateActive(SSFSMEventId_t eid, const SSFSMData_t *data,
                                  SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
@@ -771,9 +787,10 @@ static void _SSFHTTPCStateActive(SSFSMEventId_t eid, const SSFSMData_t *data,
     switch (eid)
     {
     case SSF_SM_EVENT_ENTRY:
-        /* Kept across the phases, stopped by ssfsm when the request leaves them (4.5) */
+        /* Is there a total deadline? Kept across the phases, stopped when the request leaves */
         if (conn->req.totalTimeoutOpt > 0u)
         {
+            /* Yes */
             SSFSMStartTimer(SSF_SM_EVENT_HTTPC_TO_TOTAL, conn->req.totalTimeoutOpt);
         }
         break;
@@ -785,17 +802,19 @@ static void _SSFHTTPCStateActive(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFHTTPCCancelled(conn);
         break;
     case SSF_SM_EVENT_HTTPC_TO_TOTAL:
-        /* Not connected yet: the attempt failed (U55); else the connection closes (U44) */
         isOpening = (conn->state == SSF_HTTPC_STATE_CONNECTING);
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
+        /* Was it still connecting? */
         if (isOpening)
         {
+            /* Yes, the attempt failed */
             _SSFHTTPCCloseTransport(conn);
             _SSFHTTPCEventDone(conn, SSF_HTTPC_EVENT_CONNECT_FAILED, SSF_HTTPC_REASON_TIMEOUT,
                                SSF_HTTPC_RESULT_TOTAL_TIMEOUT, 0);
         }
         else
         {
+            /* No, the connection closes */
             _SSFHTTPCFail(conn, SSF_HTTPC_RESULT_TOTAL_TIMEOUT, SSF_HTTPC_REASON_TIMEOUT,
                           conn->status);
         }
@@ -816,8 +835,7 @@ static void _SSFHTTPCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
 
-    /* Did the app close the connection or cancel the request? ssfsm's own events still go */
-    /* through (20.2); the CLOSE or CANCEL queued handles the rest */
+    /* Did the app close or cancel? Only ssfsm's own events then pass; its event does the rest */
     if ((conn->isClosing || conn->isCancelling) && (eid > SSF_SM_EVENT_SUPER) &&
         (eid != SSF_SM_EVENT_HTTPC_CLOSE) && (eid != SSF_SM_EVENT_HTTPC_CANCEL))
     {
@@ -828,7 +846,7 @@ static void _SSFHTTPCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
     switch (eid)
     {
     case SSF_SM_EVENT_ENTRY:
-        /* The deadline timer belongs to this state and stops when it is left (U39) */
+        /* The deadline timer belongs to this state and stops when it is left */
         SSFSMStartTimer(SSF_SM_EVENT_HTTPC_TO_CONNECT, conn->opts.connectTimeout);
         break;
     case SSF_SM_EVENT_HTTPC_CLOSE:
@@ -854,7 +872,7 @@ static void _SSFHTTPCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Starts conn's idle window now: idleTimeout from the last progress (D12, U53).                 */
+/* Starts conn's idle window now: idleTimeout from the last progress.                            */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCIdleArm(SSFHTTPCConn_t *conn)
 {
@@ -873,14 +891,15 @@ static bool _SSFHTTPCIdleRearm(SSFHTTPCConn_t *conn)
 
     SSF_REQUIRE(conn != NULL);
 
-    /* Is the app holding body bytes? Waiting on it is not idle time (D07) */
+    /* Is the app holding body bytes? Waiting on it is not idle time */
     if (conn->spanLen > 0u)
     {
+        /* Yes */
         _SSFHTTPCIdleArm(conn);
         return true;
     }
 
-    /* Did bytes move less than idleTimeout ago? Then wait out the rest */
+    /* No, did bytes move less than idleTimeout ago? Then wait out the rest */
     since = SSFPortGetTick64() - conn->lastProgress;
     if (since >= conn->opts.idleTimeout) return false;
     SSFSMStartTimer(SSF_SM_EVENT_HTTPC_TO_IDLE, conn->opts.idleTimeout - since);
@@ -909,62 +928,68 @@ static void _SSFHTTPCPullBody(SSFHTTPCConn_t *conn)
     SSF_REQUIRE(conn->req.bodyOutFnOpt != NULL);
     SSF_REQUIRE(conn->isBodyOutEnd == false);
 
-    /* The piece goes after the head (U60); a chunk leaves room for its framing (D11) */
+    /* The piece goes after the head; a chunk leaves room for its framing */
     area = &conn->txBuf[conn->txHeadLen];
     room = conn->opts.txBufSize - conn->txHeadLen;
     isChunked = (conn->req.bodyOutLen == SSF_HTTPC_LEN_UNKNOWN);
     if (isChunked) dataOff = SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN;
     dataRoom = room - dataOff - (isChunked ? (2u + 5u) : 0u);
 
-    /* Does the app end the request, give a piece, or close or cancel from its callback (its */
-    /* CLOSE or CANCEL is queued)? Nothing ready, an empty piece not ending it, stages nothing */
+    /* Does the app end the request, give a piece, or close or cancel from its callback? */
     _ssfhttpcCallbackDepth++;
     isGiven = conn->req.bodyOutFnOpt(conn->req.ctxOpt, conn, &area[dataOff], dataRoom, &len,
                                      &isEnd);
     _ssfhttpcCallbackDepth--;
     if (conn->isClosing || conn->isCancelling) return;
+    /* Did the app end the request? */
     if (isGiven == false)
     {
+        /* Yes */
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCFail(conn, SSF_HTTPC_RESULT_ABORTED, SSF_HTTPC_REASON_CANCELLED, 0);
         return;
     }
     SSF_ASSERT(len <= dataRoom);
 
-    /* Nothing ready: the pump asks again at the poll cadence, not at once (A03) */
-    conn->isBodyOutDry = (len == 0u) && (isEnd == false);
+    /* No, nothing ready: the pump asks again at the poll cadence, not at once */
+    conn->isBodyOutDry = ((len == 0u) && (isEnd == false));
 
-    /* A declared length must be met exactly: no piece past it, no end before it (D07) */
+    /* Does a declared length get a piece past it, or an end before it? */
     if ((isChunked == false) &&
         ((len > (conn->req.bodyOutLen - conn->bodyOutTotal)) ||
          (isEnd && ((conn->bodyOutTotal + len) < conn->req.bodyOutLen))))
     {
+        /* Yes */
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCFail(conn, SSF_HTTPC_RESULT_ABORTED, SSF_HTTPC_REASON_CANCELLED, 0);
         return;
     }
     conn->bodyOutTotal += len;
 
-    /* Frame the piece: as is, or "HEX CRLF" right before the data, CRLF after it, and the */
-    /* last chunk at the end (RFC 9112 7.1) */
+    /* Frame the piece as is, or chunked: size line, data, CRLF, last chunk (RFC 9112 7.1) */
     start = dataOff;
     end = dataOff + len;
+    /* Chunked? */
     if (isChunked)
     {
+        /* Yes, any data? */
         if (len > 0u)
         {
+            /* Yes, its size line right before it, CRLF after it */
             SSF_ASSERT(SSFHTTPHdrChunkBegin(line, sizeof(line), &lineLen, len));
             start = dataOff - lineLen;
             memcpy(&area[start], line, lineLen);
             SSF_ASSERT(SSFHTTPHdrChunkEnd(area, room, &end));
         }
+        /* The end of the body? */
         if (isEnd)
         {
+            /* Yes, the last chunk */
             SSF_ASSERT(SSFHTTPHdrChunkLast(area, room, &end));
             conn->isBodyOutEnd = true;
         }
     }
-    else conn->isBodyOutEnd = (conn->bodyOutTotal == conn->req.bodyOutLen);
+    else { /* No, as is */ conn->isBodyOutEnd = (conn->bodyOutTotal == conn->req.bodyOutLen); }
 
     /* The pump sends it */
     conn->txSent = conn->txHeadLen + start;
@@ -982,8 +1007,7 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
 
-    /* Did the app close the connection or cancel the request? ssfsm's own events still go */
-    /* through (20.2); the CLOSE or CANCEL queued handles the rest */
+    /* Did the app close or cancel? Only ssfsm's own events then pass; its event does the rest */
     if ((conn->isClosing || conn->isCancelling) && (eid > SSF_SM_EVENT_SUPER) &&
         (eid != SSF_SM_EVENT_HTTPC_CLOSE) && (eid != SSF_SM_EVENT_HTTPC_CANCEL))
     {
@@ -997,15 +1021,16 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFHTTPCIdleArm(conn);
         break;
     case SSF_SM_EVENT_HTTPC_TO_IDLE:
-        /* No progress for idleTimeout: a send the server never drains ends (U53) */
+        /* Has a send the server never drains made no progress for idleTimeout? */
         if (_SSFHTTPCIdleRearm(conn) == false)
         {
+            /* Yes */
             _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
             _SSFHTTPCFail(conn, SSF_HTTPC_RESULT_IDLE_TIMEOUT, SSF_HTTPC_REASON_TIMEOUT, 0);
         }
         break;
     case SSF_SM_EVENT_HTTPC_CLOSE:
-        /* An open connection ends with a bounded shutdown (U62) */
+        /* An open connection ends with a bounded shutdown */
         _SSFHTTPCShutdown(conn, SSF_HTTPC_REASON_APP_CLOSE);
         break;
     case SSF_SM_EVENT_HTTPC_SENT:
@@ -1015,21 +1040,21 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFHTTPCPullBody(conn);
         break;
     case SSF_SM_EVENT_HTTPC_HEAD:
-        /* A final response before the request was all sent: the rest is not sent, the */
-        /* response is handled as any other, and the connection is not kept (U61) */
+        /* An early final response: the rest is not sent and the connection is not kept */
         conn->isEarly = true;
         _SSFHTTPCHead(conn);
         break;
     case SSF_SM_EVENT_HTTPC_LINK_FAIL:
-        /* Bytes on a kept connection before any byte of the request was sent: stale, not its */
-        /* response. The request, unsent, goes on a new connection whatever its method (A06) */
+        /* Stale bytes on a kept connection before any request byte? */
         if (conn->isReused && (conn->txSent == 0u) && (conn->rxLen > 0u))
         {
+            /* Yes, the request goes on a new connection */
             _SSFHTTPCReconnect(conn, SSF_HTTPC_REASON_PROTOCOL);
         }
-        /* A stale kept connection: sent once more on a new one (HTTPC-M08), else it fails */
+        /* No, not a stale kept connection sent once more on a new one either? */
         else if (_SSFHTTPCRetry(conn, (SSFHTTPCResult_t)data[0]) == false)
         {
+            /* Yes, it fails */
             _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
             _SSFHTTPCLinkFailed(conn, (SSFHTTPCResult_t)data[0]);
         }
@@ -1041,16 +1066,14 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Completes conn's request: the connection kept (READY) or closed first (D13), then doneFn.     */
+/* Completes conn's request: the connection kept (READY) or closed first, then doneFn.           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCComplete(SSFHTTPCConn_t *conn, uint16_t status, size_t messageLen)
 {
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(messageLen <= conn->rxLen);
 
-    /* May the connection carry another request? Not after a close-delimited body, nor with */
-    /* bytes past the response, which belong to no request (U48), nor after a response that */
-    /* came before the request was all sent (HTTPC-M09) [9112 9.3] */
+    /* Kept: reusable, not early, not close-delimited, no extra bytes [9112 9.3]? */
     if (conn->isReusable && (conn->isEarly == false) &&
         (conn->framing != SSF_HTTPC_FRAMING_CLOSE) && (conn->rxLen == messageLen))
     {
@@ -1084,15 +1107,15 @@ static void _SSFHTTPCFrame(SSFHTTPCConn_t *conn, const SSFHTTPHdrResponse_t *res
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(resp != NULL);
 
-    /* HTTP/1.1 is persistent unless either side says close [9112 9.3]; HTTP/1.0 is not (1.2); */
-    /* the request said close when keepAliveIdle is 0 */
-    conn->isReusable = (resp->versionMinor >= 1u) && (conn->opts.keepAliveIdle > 0u) &&
-                       (SSFHTTPHdrFieldHasToken(conn->rxBuf, resp, "Connection", "close") ==
-                        false);
+    /* HTTP/1.1 persists unless either side says close [9112 9.3]; HTTP/1.0 does not */
+    conn->isReusable = ((resp->versionMinor >= 1u) && (conn->opts.keepAliveIdle > 0u) &&
+                        (SSFHTTPHdrFieldHasToken(conn->rxBuf, resp, "Connection", "close") ==
+                         false));
 
-    /* 1. A response to HEAD, a 204 or a 304 has no body, whatever its fields say [9110 6.4.1] */
+    /* 1. Is it a response to HEAD, a 204 or a 304, with no body whatever it says [9110 6.4.1]? */
     if (conn->isHeadRequest || (resp->status == 204u) || (resp->status == 304u))
     {
+        /* Yes */
         _SSFHTTPCComplete(conn, resp->status, resp->headLen);
         return;
     }
@@ -1101,30 +1124,34 @@ static void _SSFHTTPCFrame(SSFHTTPCConn_t *conn, const SSFHTTPHdrResponse_t *res
     cl = SSFHTTPHdrContentLength(conn->rxBuf, resp, &len);
     conn->status = resp->status;
 
-    /* Transfer-Encoding in HTTP/1.0 is faulty framing [9112 6.1] (U49); chunked with */
-    /* Content-Length is an error [9112 6.3 #3]; codings other than final chunked cannot be */
-    /* decoded (the client sends no TE) [9112 6.3 #4]; Content-Length must be valid (#5) */
-    if ((te != SSF_HTTP_HDR_TE_NONE) && (resp->versionMinor == 0u))
+    /* Transfer-Encoding in HTTP/1.0 [9112 6.1], or with Content-Length [9112 6.3 #3]? */
+    if (((te != SSF_HTTP_HDR_TE_NONE) && (resp->versionMinor == 0u)) ||
+        ((te == SSF_HTTP_HDR_TE_CHUNKED) && (cl != SSF_HTTP_HDR_CL_NONE)))
     {
+        /* Yes */
         fail = SSF_HTTPC_RESULT_BAD_FRAMING;
     }
-    else if ((te == SSF_HTTP_HDR_TE_CHUNKED) && (cl != SSF_HTTP_HDR_CL_NONE))
+    /* No, codings other than final chunked, which cannot be decoded [9112 6.3 #4]? */
+    else if (te == SSF_HTTP_HDR_TE_OTHER)
     {
+        /* Yes */
+        fail = SSF_HTTPC_RESULT_UNSUPPORTED_CODING;
+    }
+    /* No, an invalid Transfer-Encoding or Content-Length [9112 6.3 #5]? */
+    else if ((te == SSF_HTTP_HDR_TE_INVALID) ||
+             ((te == SSF_HTTP_HDR_TE_NONE) && (cl == SSF_HTTP_HDR_CL_INVALID)))
+    {
+        /* Yes */
         fail = SSF_HTTPC_RESULT_BAD_FRAMING;
     }
-    else if (te == SSF_HTTP_HDR_TE_OTHER) fail = SSF_HTTPC_RESULT_UNSUPPORTED_CODING;
-    else if (te == SSF_HTTP_HDR_TE_INVALID) fail = SSF_HTTPC_RESULT_BAD_FRAMING;
-    else if ((te == SSF_HTTP_HDR_TE_NONE) && (cl == SSF_HTTP_HDR_CL_INVALID))
-    {
-        fail = SSF_HTTPC_RESULT_BAD_FRAMING;
-    }
+    /* No, a Content-Length over maxBodyLen, known before any byte is delivered? */
     else if ((te == SSF_HTTP_HDR_TE_NONE) && (cl == SSF_HTTP_HDR_CL_VALID) &&
              (conn->req.maxBodyLen > 0u) && (len > conn->req.maxBodyLen))
     {
-        /* Known too large before any byte of it is delivered (U51) */
+        /* Yes */
         fail = SSF_HTTPC_RESULT_BODY_TOO_LARGE;
     }
-    else { /* The framing is usable */ }
+    else { /* No, the framing is usable */ }
 
     /* Is the framing unusable? */
     if (fail != SSF_HTTPC_RESULT_OK)
@@ -1134,27 +1161,32 @@ static void _SSFHTTPCFrame(SSFHTTPCConn_t *conn, const SSFHTTPHdrResponse_t *res
         _SSFHTTPCFail(conn, fail, (fail == SSF_HTTPC_RESULT_BODY_TOO_LARGE) ?
                       SSF_HTTPC_REASON_CANCELLED : SSF_HTTPC_REASON_PROTOCOL, resp->status);
     }
+    /* No, is the body empty? */
     else if ((te == SSF_HTTP_HDR_TE_NONE) && (cl == SSF_HTTP_HDR_CL_VALID) && (len == 0u))
     {
-        /* No, and the body is empty: complete now (U46) */
+        /* Yes, complete now */
         _SSFHTTPCComplete(conn, resp->status, resp->headLen);
     }
     else
     {
-        /* No, 3. chunked, 6. Content-Length, or 7. until close; the head is done with */
+        /* No, the head is done with */
         conn->rxLen -= resp->headLen;
         memmove(conn->rxBuf, &conn->rxBuf[resp->headLen], conn->rxLen);
+        /* 3. Chunked? */
         if (te == SSF_HTTP_HDR_TE_CHUNKED)
         {
+            /* Yes */
             conn->framing = SSF_HTTPC_FRAMING_CHUNKED;
             SSFHTTPHdrChunkedInit(&conn->chunked);
         }
+        /* No, 6. Content-Length? */
         else if (cl == SSF_HTTP_HDR_CL_VALID)
         {
+            /* Yes */
             conn->framing = SSF_HTTPC_FRAMING_LENGTH;
             conn->bodyLeft = len;
         }
-        else conn->framing = SSF_HTTPC_FRAMING_CLOSE;
+        else { /* No, 7. until close */ conn->framing = SSF_HTTPC_FRAMING_CLOSE; }
         _SSFHTTPCTran(conn, _SSFHTTPCStateRecvBody, SSF_HTTPC_STATE_RECV_BODY);
     }
 }
@@ -1172,14 +1204,14 @@ static void _SSFHTTPCHead(SSFHTTPCConn_t *conn)
     /* The pump found a final HTTP/1.x head; parsed again here rather than kept per slot */
     SSF_ASSERT(_SSFHTTPCParseHead(conn, &resp) == SSF_HTTP_HDR_COMPLETE);
 
-    /* Does the app refuse the response, or close or cancel from headFn (handled by the */
-    /* CLOSE or CANCEL queued)? */
+    /* Does the app refuse the response, or close or cancel from headFn? */
     conn->status = resp.status;
     _ssfhttpcCallbackDepth++;
-    isAccepted = (conn->req.headFnOpt == NULL) ||
-                 conn->req.headFnOpt(conn->req.ctxOpt, conn, conn->rxBuf, &resp);
+    isAccepted = ((conn->req.headFnOpt == NULL) ||
+                  conn->req.headFnOpt(conn->req.ctxOpt, conn, conn->rxBuf, &resp));
     _ssfhttpcCallbackDepth--;
     if (conn->isClosing || conn->isCancelling) return;
+    /* Refused? */
     if (isAccepted == false)
     {
         /* Yes, the request ends with the status it got */
@@ -1204,8 +1236,7 @@ static void _SSFHTTPCStateRecvHead(SSFSMEventId_t eid, const SSFSMData_t *data,
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
 
-    /* Did the app close the connection or cancel the request? ssfsm's own events still go */
-    /* through (20.2); the CLOSE or CANCEL queued handles the rest */
+    /* Did the app close or cancel? Only ssfsm's own events then pass; its event does the rest */
     if ((conn->isClosing || conn->isCancelling) && (eid > SSF_SM_EVENT_SUPER) &&
         (eid != SSF_SM_EVENT_HTTPC_CLOSE) && (eid != SSF_SM_EVENT_HTTPC_CANCEL))
     {
@@ -1216,21 +1247,22 @@ static void _SSFHTTPCStateRecvHead(SSFSMEventId_t eid, const SSFSMData_t *data,
     switch (eid)
     {
     case SSF_SM_EVENT_ENTRY:
-        /* The last request byte was just accepted (D12); the timer stops when this state ends */
+        /* The last request byte was just accepted; the timer stops when this state ends */
         SSFSMStartTimer(SSF_SM_EVENT_HTTPC_TO_RESPONSE, (conn->req.responseTimeoutOpt > 0u) ?
                         conn->req.responseTimeoutOpt : conn->opts.responseTimeout);
         break;
     case SSF_SM_EVENT_HTTPC_CLOSE:
-        /* An open connection ends with a bounded shutdown (U62) */
+        /* An open connection ends with a bounded shutdown */
         _SSFHTTPCShutdown(conn, SSF_HTTPC_REASON_APP_CLOSE);
         break;
     case SSF_SM_EVENT_HTTPC_HEAD:
         _SSFHTTPCHead(conn);
         break;
     case SSF_SM_EVENT_HTTPC_LINK_FAIL:
-        /* A stale kept connection: sent once more on a new one (HTTPC-M08), else it fails */
+        /* Not a stale kept connection sent once more on a new one? */
         if (_SSFHTTPCRetry(conn, (SSFHTTPCResult_t)data[0]) == false)
         {
+            /* Yes, it fails */
             _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
             _SSFHTTPCLinkFailed(conn, (SSFHTTPCResult_t)data[0]);
         }
@@ -1281,20 +1313,24 @@ static bool _SSFHTTPCNextSpan(SSFHTTPCConn_t *conn)
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(conn->spanLen == 0u);
 
-    /* Content-Length: the bytes buffered, up to what is left; until close: all of them */
+    /* Content-Length? */
     if (conn->framing == SSF_HTTPC_FRAMING_LENGTH)
     {
+        /* Yes, the bytes buffered, up to what is left */
         conn->spanLen = (conn->bodyLeft < conn->rxLen) ? (size_t)conn->bodyLeft : conn->rxLen;
     }
-    else if (conn->framing == SSF_HTTPC_FRAMING_CLOSE) conn->spanLen = conn->rxLen;
+    /* No, until close? */
+    else if (conn->framing == SSF_HTTPC_FRAMING_CLOSE)
+    {
+        /* Yes, all of them */
+        conn->spanLen = conn->rxLen;
+    }
     else
     {
-        /* Chunked: the decoder takes the framing; its data span is moved to the front */
+        /* No, chunked: the decoder takes the framing; its data span is moved to the front */
         if (SSFHTTPHdrChunkedDecode(&conn->chunked, conn->rxBuf, conn->rxLen, &used, &data,
                                     &dataLen) == SSF_HTTP_HDR_CHUNK_MALFORMED)
-        {
-            return false;
-        }
+        { return false; }
         _SSFHTTPCDrop(conn, (dataLen > 0u) ? (size_t)(data - conn->rxBuf) : used);
         conn->spanLen = dataLen;
     }
@@ -1333,53 +1369,61 @@ static void _SSFHTTPCDeliver(SSFHTTPCConn_t *conn)
 
     for (;;)
     {
-        /* Is there no span to offer? Frame the next one */
+        /* Is there no span to offer, and the next one malformed? */
         if ((conn->spanLen == 0u) && (_SSFHTTPCNextSpan(conn) == false))
         {
+            /* Yes */
             _SSFHTTPCBodyFail(conn, SSF_HTTPC_RESULT_MALFORMED, SSF_HTTPC_REASON_PROTOCOL);
             return;
         }
 
-        /* Still none: has the body ended, or did the server close too soon? Else read more */
+        /* Still none? */
         if (conn->spanLen == 0u)
         {
+            /* Yes, has the body ended? */
             if (_SSFHTTPCIsBodyEnd(conn))
             {
 #if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
-                /* Over TLS a body ended by the close needs close_notify [9112 9.8] (U52) */
+                /* Yes, over TLS ended by a close without close_notify [9112 9.8]? */
                 if ((conn->framing == SSF_HTTPC_FRAMING_CLOSE) && (conn->tls != NULL) &&
                     (SSFTLSCIsPeerCloseNotify(conn->tls) == false))
                 {
+                    /* Yes, truncated */
                     _SSFHTTPCBodyFail(conn, SSF_HTTPC_RESULT_TRUNCATED,
                                       SSF_HTTPC_REASON_PEER_CLOSED);
                     return;
                 }
 #endif /* SSF_HTTPC_CONFIG_ENABLE_TLS */
 
-                /* The body is whole; any bytes still buffered follow it (U48) */
+                /* The body is whole; any bytes still buffered follow it */
                 _SSFHTTPCComplete(conn, conn->status, 0);
             }
+            /* No, did the server close too soon? */
             else if (conn->isPeerClosed)
             {
+                /* Yes */
                 _SSFHTTPCBodyFail(conn, SSF_HTTPC_RESULT_PEER_CLOSED,
                                   SSF_HTTPC_REASON_PEER_CLOSED);
             }
-            else { /* More bytes are needed */ }
+            else { /* No, more bytes are needed */ }
             return;
         }
 
-        /* Would the body pass the request's cap? */
+        /* No, would the body pass the request's cap? */
         if ((conn->req.maxBodyLen > 0u) &&
             (conn->spanLen > (conn->req.maxBodyLen - conn->bodyTotal)))
         {
+            /* Yes */
             _SSFHTTPCBodyFail(conn, SSF_HTTPC_RESULT_BODY_TOO_LARGE, SSF_HTTPC_REASON_CANCELLED);
             return;
         }
 
-        /* Offer the span; without a bodyInFn the body is discarded (U50) */
+        /* No, offer the span; without a bodyInFn the body is discarded */
         taken = conn->spanLen;
+        /* Is there a bodyInFn? */
         if (conn->req.bodyInFnOpt != NULL)
         {
+            /* Yes */
             taken = 0;
             _ssfhttpcCallbackDepth++;
             isTaken = conn->req.bodyInFnOpt(conn->req.ctxOpt, conn, conn->rxBuf,
@@ -1388,18 +1432,20 @@ static void _SSFHTTPCDeliver(SSFHTTPCConn_t *conn)
 
             /* Did the app close or cancel from its callback? Its CLOSE or CANCEL is queued */
             if (conn->isClosing || conn->isCancelling) return;
+            /* Did the app end the request? */
             if (isTaken == false)
             {
+                /* Yes */
                 _SSFHTTPCBodyFail(conn, SSF_HTTPC_RESULT_ABORTED, SSF_HTTPC_REASON_CANCELLED);
                 return;
             }
             SSF_ASSERT(taken <= conn->spanLen);
 
-            /* None taken: the pump offers again at the poll cadence, not at once (A03) */
+            /* No, none taken: the pump offers again at the poll cadence, not at once */
             conn->isBodyInDry = (taken == 0u);
         }
 
-        /* The taken bytes are gone; the rest stays at the front, offered again later (D07) */
+        /* The taken bytes are gone; the rest stays at the front, offered again later */
         if (taken > 0u) conn->lastProgress = SSFPortGetTick64();
         conn->bodyTotal += taken;
         if (conn->framing == SSF_HTTPC_FRAMING_LENGTH) conn->bodyLeft -= taken;
@@ -1420,8 +1466,7 @@ static void _SSFHTTPCStateRecvBody(SSFSMEventId_t eid, const SSFSMData_t *data,
     SSF_HTTPC_STATE_REQUIRE();
     conn = _SSFHTTPCTake(eid);
 
-    /* Did the app close the connection or cancel the request? ssfsm's own events still go */
-    /* through (20.2); the CLOSE or CANCEL queued handles the rest */
+    /* Did the app close or cancel? Only ssfsm's own events then pass; its event does the rest */
     if ((conn->isClosing || conn->isCancelling) && (eid > SSF_SM_EVENT_SUPER) &&
         (eid != SSF_SM_EVENT_HTTPC_CLOSE) && (eid != SSF_SM_EVENT_HTTPC_CANCEL))
     {
@@ -1435,7 +1480,7 @@ static void _SSFHTTPCStateRecvBody(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFHTTPCIdleArm(conn);
         break;
     case SSF_SM_EVENT_HTTPC_CLOSE:
-        /* An open connection ends with a bounded shutdown (U62) */
+        /* An open connection ends with a bounded shutdown */
         _SSFHTTPCShutdown(conn, SSF_HTTPC_REASON_APP_CLOSE);
         break;
     case SSF_SM_EVENT_HTTPC_BODY:
@@ -1445,9 +1490,10 @@ static void _SSFHTTPCStateRecvBody(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFHTTPCBodyFail(conn, (SSFHTTPCResult_t)data[0], SSF_HTTPC_REASON_TRANSPORT_ERROR);
         break;
     case SSF_SM_EVENT_HTTPC_TO_IDLE:
-        /* No progress for idleTimeout, the app holding no bytes: the body stalled (D12) */
+        /* No progress for idleTimeout, the app holding no bytes: has the body stalled? */
         if (_SSFHTTPCIdleRearm(conn) == false)
         {
+            /* Yes */
             _SSFHTTPCBodyFail(conn, SSF_HTTPC_RESULT_IDLE_TIMEOUT, SSF_HTTPC_REASON_TIMEOUT);
         }
         break;
@@ -1472,13 +1518,12 @@ static void _SSFHTTPCStateClosing(SSFSMEventId_t eid, const SSFSMData_t *data,
     switch (eid)
     {
     case SSF_SM_EVENT_ENTRY:
-        /* A peer that never takes the last bytes cannot hold the connection open (24.2) */
+        /* A peer that never takes the last bytes cannot hold the connection open */
         SSFSMStartTimer(SSF_SM_EVENT_HTTPC_TO_SHUTDOWN, SSF_HTTPC_CONFIG_SHUTDOWN_TICKS);
         break;
     case SSF_SM_EVENT_HTTPC_SHUT_DONE:
     case SSF_SM_EVENT_HTTPC_TO_SHUTDOWN:
-        /* Done, failed, or cut off: closed; after Close() the slot is free again. A Close() */
-        /* from this CLOSED's eventFn is ended by its own CLOSE in IDLE, not here (A01) */
+        /* Done, failed, or cut off: closed; the slot is freed only for a Close() made before */
         isClosing = conn->isClosing;
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCCloseTransport(conn);
@@ -1487,23 +1532,27 @@ static void _SSFHTTPCStateClosing(SSFSMEventId_t eid, const SSFSMData_t *data,
         if (isClosing) _SSFHTTPCRelease(conn);
         break;
     case SSF_SM_EVENT_HTTPC_REQUEST:
-        /* A request while keepAliveIdle closes the connection: closed now, then connecting */
+        /* A request while keepAliveIdle closes the connection, not cancelled meanwhile? */
         if (conn->isBusy && (conn->isCancelling == false))
         {
+            /* Yes, closed now, then connecting */
             _SSFHTTPCCloseTransport(conn);
             _SSFHTTPCEvent(conn, SSF_HTTPC_EVENT_CLOSED, conn->closeReason);
 
-            /* Did the app close the connection, or cancel the request, from its eventFn? Its */
-            /* CLOSE or CANCEL ends it in IDLE; nothing is opened (A04) */
+            /* Did eventFn close or cancel? */
             if (conn->isClosing || conn->isCancelling)
             {
+                /* Yes, its CLOSE or CANCEL ends it in IDLE */
                 _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
             }
+            /* No, did open() refuse? */
             else if (_SSFHTTPCOpenTransport(conn) == false)
             {
+                /* Yes */
                 _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
                 _SSFHTTPCConnectFailed(conn, SSF_HTTPC_RESULT_CONNECT_FAILED);
             }
+            else { /* No, connecting */ }
         }
         break;
     case SSF_SM_EVENT_HTTPC_CANCEL:
@@ -1542,15 +1591,13 @@ static void _SSFHTTPCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
         SSFSMStartTimer(SSF_SM_EVENT_HTTPC_TO_KEEPALIVE, conn->opts.keepAliveIdle);
         break;
     case SSF_SM_EVENT_HTTPC_REQUEST:
-        /* Only Close() ends a request early, and a closing connection stops at the guard; */
-        /* the connection is up: straight to sending, no CONNECTED event */
+        /* The connection is up: straight to sending, no CONNECTED event */
         SSF_ASSERT(conn->isBusy);
         conn->isReused = true;
         _SSFHTTPCTran(conn, _SSFHTTPCStateSending, SSF_HTTPC_STATE_SENDING);
         break;
     case SSF_SM_EVENT_HTTPC_LINK_FAIL:
-        /* The server closed, sent bytes with no request, or the transport failed (D13); a */
-        /* request accepted meanwhile connects again from IDLE */
+        /* Peer close, stray bytes, or a transport failure; a request meanwhile reconnects */
         result = (SSFHTTPCResult_t)data[0];
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
         _SSFHTTPCCloseTransport(conn);
@@ -1560,7 +1607,7 @@ static void _SSFHTTPCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
                         SSF_HTTPC_REASON_TRANSPORT_ERROR : SSF_HTTPC_REASON_PROTOCOL));
         break;
     case SSF_SM_EVENT_HTTPC_TO_KEEPALIVE:
-        /* Unused for keepAliveIdle: ended with a bounded shutdown, the slot kept (U57, U62) */
+        /* Unused for keepAliveIdle: ended with a bounded shutdown, the slot kept */
         _SSFHTTPCShutdown(conn, SSF_HTTPC_REASON_KEEPALIVE_IDLE);
         break;
     case SSF_SM_EVENT_HTTPC_CANCEL:
@@ -1568,7 +1615,7 @@ static void _SSFHTTPCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFHTTPCCancelled(conn);
         break;
     case SSF_SM_EVENT_HTTPC_CLOSE:
-        /* An open connection ends with a bounded shutdown (U62) */
+        /* An open connection ends with a bounded shutdown */
         _SSFHTTPCShutdown(conn, SSF_HTTPC_REASON_APP_CLOSE);
         break;
     default:
@@ -1577,8 +1624,7 @@ static void _SSFHTTPCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if n bytes can be a size_t, else false. Sizes are summed in 64 bits first: the   */
-/* uint32_t buffer sizes must not wrap into a size_t of 16 bits (XC16) (A07).                    */
+/* Returns true if n bytes fit a size_t, else false.                                             */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPCFitsSize(uint64_t n)
 {
@@ -1613,7 +1659,7 @@ void SSFHTTPCDeInit(void)
     uint32_t i;
 
     SSF_REQUIRE(_ssfhttpcMagic == SSF_HTTPC_INIT_MAGIC);
-    SSF_REQUIRE(_ssfhttpcCallbackDepth == 0u);  /* Not from a callback (U68) */
+    SSF_REQUIRE(_ssfhttpcCallbackDepth == 0u);
     for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++) SSF_REQUIRE(_ssfhttpc[i].pending == 0u);
 
     for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
@@ -1660,7 +1706,7 @@ bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut)
     SSF_REQUIRE(opts->tcp->shutdown != NULL);
     SSF_REQUIRE(opts->tcp->close != NULL);
 #if SSF_HTTPC_CONFIG_ENABLE_TLS == 0
-    SSF_REQUIRE(opts->tlsOpt == NULL);  /* https needs SSF_HTTPC_CONFIG_ENABLE_TLS 1 */
+    SSF_REQUIRE(opts->tlsOpt == NULL);
 #endif
     SSF_REQUIRE((opts->tlsOpt == NULL) || (opts->tlsOpt->trust != NULL));
     SSF_REQUIRE((opts->tlsOpt == NULL) ||
@@ -1674,11 +1720,11 @@ bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut)
 
     *connOut = NULL;
 
-    /* Is there a free slot and a host that fits? */
     for (i = 0; (i < SSF_HTTPC_CONFIG_MAX_CONNS) && (conn == NULL); i++)
     {
         if (_ssfhttpc[i].magic != SSF_HTTPC_CONN_MAGIC) conn = &_ssfhttpc[i];
     }
+    /* Is there a free slot and a host that fits? */
     if ((conn == NULL) ||
         (SSFStrLen(opts->host, SSF_HTTPC_CONFIG_MAX_HOST_SIZE, &hostLen) == false))
     {
@@ -1699,8 +1745,8 @@ bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut)
     port = opts->portOpt;
     if (port == 0u) port = (opts->tlsOpt != NULL) ? SSF_HTTPC_PORT_HTTPS : SSF_HTTPC_PORT_HTTP;
 
-    /* Would the head builder accept the host, and does a shortest head fit the tx buffer? */
     memcpy(&block[tlsSize + opts->txBufSize + opts->rxBufSize], opts->host, hostLen + 1u);
+    /* Would the head builder accept the host, and does a shortest head fit the tx buffer? */
     if (SSFHTTPHdrReqBegin(&block[tlsSize], opts->txBufSize, &probeLen, "GET", "/",
                            (SSFCStrIn_t)&block[tlsSize + opts->txBufSize + opts->rxBufSize],
                            opts->portOpt) == false)
@@ -1711,17 +1757,20 @@ bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut)
     }
 
 #if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
-    /* Yes, an https session over the app's TCP: ALPN, trace, a client chain that fits its key */
+    /* Yes, https? */
     if (tlsSize > 0u)
     {
+        /* Yes, a session over the app's TCP: ALPN, trace, a client chain that fits its key */
         tls = (SSFTLSCSession_t *)(void *)block;
         SSFTLSCInit(tls, opts->tcp, opts->tlsOpt->trust);
         SSFTLSCSetTrace(tls, opts->tlsOpt->traceFnOpt, opts->tlsOpt->traceCtxOpt);
         SSF_ASSERT(SSFTLSCSetALPN(tls, _ssfhttpcAlpn, 1u));
+        /* Is the client chain refused? */
         if (SSFTLSCSetClientCert(tls, opts->tlsOpt->clientChainDerOpt,
                                  opts->tlsOpt->clientChainLensOpt, opts->tlsOpt->clientChainCount,
                                  opts->tlsOpt->clientKeyOpt) == false)
         {
+            /* Yes */
             SSFTLSCDeInit(tls);
             _SSFHTTPCFree(block);
             return false;
@@ -1778,10 +1827,7 @@ bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req)
     SSF_REQUIRE((req->bodyOpt == NULL) || (req->bodyOutFnOpt == NULL));
     SSF_REQUIRE((req->bodyOutFnOpt != NULL) == (req->bodyOutLen > 0u));
 
-    /* Is the connection busy (D05), or the target not origin-form (RFC 9112 3.2.1: an */
-    /* absolute-form target would override Host) (A10), or the head refused or too large with */
-    /* the body, or without room after it for a streamed piece (one byte, or a whole chunk) */
-    /* (U60)? */
+    /* Busy, target not origin-form (RFC 9112 3.2.1), or no room for head and body or a piece? */
     if (conn->isBusy || (req->target[0] != '/') ||
         (_SSFHTTPCBuildHead(conn, req, &headLen) == false) ||
         (req->bodyLen > (conn->opts.txBufSize - headLen)) ||
@@ -1805,17 +1851,17 @@ bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req)
     conn->req.fieldsOpt = NULL;
     conn->req.fieldCount = 0;
     conn->req.bodyOpt = NULL;
-    /* Only idempotent methods are retried (RFC 9110 9.2.2), and not a streamed body, which */
-    /* cannot be sent again (HTTPC-M08) */
+    /* Is the method not idempotent (RFC 9110 9.2.2), or the body streamed? */
     if ((_SSFHTTPCIsOneOf(req->method, _ssfhttpcIdempotent,
                           sizeof(_ssfhttpcIdempotent) / sizeof(_ssfhttpcIdempotent[0]),
                           false) == false) || (req->bodyOutFnOpt != NULL))
     {
+        /* Yes, never retried */
         conn->req.isRetryAllowed = false;
     }
     conn->isBusy = true;
 
-    /* After a Cancel() not yet handled, the CANCEL starts it (24.2); else its REQUEST does */
+    /* After a Cancel() not yet handled, the CANCEL starts it; else its REQUEST does */
     if (conn->isCancelling == false) _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_REQUEST, NULL, 0);
     return true;
 }
@@ -1842,15 +1888,23 @@ bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t ou
     SSF_REQUIRE(outStr != NULL);
 
     if (outSize > 0u) outStr[0] = '\0';
-    userLen = strlen(userStr);
-    passLen = strlen(passStr);
 
-    /* The user-id has no ':', and neither has a control character (RFC 7617 2, U66) */
+    /* Is either string longer than outStr, which could then never hold it encoded? */
+    if ((SSFStrLen(userStr, outSize, &userLen) == false) ||
+        (SSFStrLen(passStr, outSize, &passLen) == false))
+    {
+        /* Yes */
+        return false;
+    }
+
+    /* No, the user-id has no ':', and neither has a control character (RFC 7617 2) */
     for (i = 0; i < userLen; i++)
     {
+        /* Is it a ':' or a control character? */
         if ((userStr[i] == ':') || ((uint8_t)userStr[i] < 0x20u) ||
             ((uint8_t)userStr[i] == 0x7Fu))
         {
+            /* Yes */
             return false;
         }
     }
@@ -1859,17 +1913,18 @@ bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t ou
         if (((uint8_t)passStr[i] < 0x20u) || ((uint8_t)passStr[i] == 0x7Fu)) return false;
     }
 
-    /* Does "Basic " + base64(user ":" pass) + NUL fit? */
     joinLen = userLen + 1u + passLen;
-    groups = (joinLen / 3u) + (((joinLen % 3u) != 0u) ? 1u : 0u);
+    groups = ((joinLen / 3u) + (((joinLen % 3u) != 0u) ? 1u : 0u));
+    /* Does "Basic " + base64(user ":" pass) + NUL not fit? */
     if ((passLen > (SIZE_MAX / 2u)) || (userLen > (SIZE_MAX / 2u)) ||
         (groups > ((SIZE_MAX - sizeof(prefix)) / 4u)) ||
         (((groups * 4u) + sizeof(prefix)) > outSize))
     {
+        /* Yes */
         return false;
     }
 
-    /* Yes, user ":" pass encoded three bytes at a time, with no buffer for the joined bytes */
+    /* No, user ":" pass encoded three bytes at a time, with no buffer for the joined bytes */
     memcpy(outStr, prefix, sizeof(prefix) - 1u);
     for (i = 0; i < joinLen; i += n)
     {
@@ -1885,7 +1940,7 @@ bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t ou
         at += 4u;
     }
 
-    /* No password bytes are left on the stack (A08) */
+    /* No password bytes are left on the stack */
     SSFCryptSecureZero(group, sizeof(group));
     return true;
 }
@@ -1908,14 +1963,16 @@ bool SSFHTTPCBodyToBuf(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *data, siz
     SSF_REQUIRE(bb->len <= bb->bufSize);
     (void)conn;
 
-    /* Take what fits; what does not aborts the request (D07) */
+    /* Take what fits; what does not aborts the request */
     room = bb->bufSize - bb->len;
     n = (dataLen < room) ? dataLen : room;
     if (n > 0u) memcpy(&bb->buf[bb->len], data, n);
     bb->len += n;
     *takenOut = n;
+    /* Did some not fit? */
     if (n < dataLen)
     {
+        /* Yes */
         bb->isOverflow = true;
         return false;
     }
@@ -1933,11 +1990,10 @@ bool SSFHTTPCCancel(SSFHTTPCConn_t *conn)
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(_SSFHTTPCIsOpen(conn));
 
-    /* Is a request in progress? Without one there is nothing to end (U63) */
+    /* Is a request in progress? Without one there is nothing to end */
     if (conn->isBusy == false) return false;
 
-    /* Yes, it ends now; the connection is dropped when the machine handles the CANCEL. One */
-    /* CANCEL queued is enough: it starts a request made since (A05) */
+    /* Yes, it ends now, its connection dropped by the CANCEL; one CANCEL queued is enough */
     isPosted = conn->isCancelling;
     conn->isCancelling = true;
     _SSFHTTPCDone(conn, SSF_HTTPC_RESULT_CANCELLED, conn->status);
@@ -1970,18 +2026,17 @@ bool SSFHTTPCIsBusy(const SSFHTTPCConn_t *conn)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Posts what the pump found for conn's machine, told once. isWork: the next pass has work at   */
-/* once, so SSFHTTPCTask() returns true; false for a re-ask the app said was not ready (A03).    */
+/* Posts the pump's outcome for conn's machine; isWork makes SSFHTTPCTask() return true.         */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFHTTPCPostOutcome(SSFHTTPCConn_t *conn, SSFSMEventId_t eid, const SSFSMData_t *data,
-                                 SSFSMDataLen_t dataLen, bool isWork)
+static void _SSFHTTPCPostOutcome(SSFHTTPCConn_t *conn, SSFSMEventId_t eid,
+                                 const SSFSMData_t *dataOpt, SSFSMDataLen_t dataLen, bool isWork)
 {
     SSF_REQUIRE(conn != NULL);
 
     /* Set first: the event may be handled at once (thread support 0) */
     conn->isOutcomePosted = true;
     if (isWork) _ssfhttpcIsTaskMore = true;
-    _SSFHTTPCPost(conn, eid, data, dataLen);
+    _SSFHTTPCPost(conn, eid, dataOpt, dataLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2001,9 +2056,11 @@ static void _SSFHTTPCPostFail(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCPollSoon(SSFPortTick_t *nextTimeoutOpt)
 {
+    /* Given, and later than the poll cadence? */
     if ((nextTimeoutOpt != NULL) &&
         (*nextTimeoutOpt > (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS))
     {
+        /* Yes */
         *nextTimeoutOpt = (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS;
     }
 }
@@ -2030,18 +2087,20 @@ static void _SSFHTTPCPumpOpen(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOp
         return;
     }
 
-    /* No, the machine is told once; set first, it may be handled at once */
+    /* No, did it open? The machine is told once */
     if (r == SSF_NET_IO_SUCCESS)
     {
+        /* Yes */
         _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_TRANSPORT_OPEN, NULL, 0, true);
     }
     else
     {
-        /* A failure before the server saw the ClientHello is a failure to connect (U35, G08) */
+        /* No, a failure before the server saw the ClientHello is a failure to connect */
         result = SSF_HTTPC_RESULT_CONNECT_FAILED;
 #if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
+        /* Was the ClientHello sent? */
         if ((conn->tls != NULL) && SSFTLSCIsClientHelloSent(conn->tls))
-        { result = SSF_HTTPC_RESULT_TLS_FAILED; }
+        { /* Yes */ result = SSF_HTTPC_RESULT_TLS_FAILED; }
 #endif
         _SSFHTTPCPostFail(conn, result);
     }
@@ -2067,7 +2126,7 @@ static bool _SSFHTTPCPumpSend(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOp
     /* Did the transport take bytes? */
     if ((r == SSF_NET_IO_SUCCESS) && (sent > 0u))
     {
-        /* Yes; the tx buffer is never changed, so a retry can send it again (D06) */
+        /* Yes; the tx buffer is never changed, so a retry can send it again */
         SSF_ASSERT(sent <= left);
         conn->txSent += sent;
         conn->lastProgress = SSFPortGetTick64();
@@ -2079,10 +2138,11 @@ static bool _SSFHTTPCPumpSend(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOp
         /* No, the whole request is sent; the machine is told once */
         _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_SENT, NULL, 0, true);
     }
+    /* No, blocked? */
     else if ((r == SSF_NET_IO_SUCCESS) || (r == SSF_NET_IO_WANT_WRITE) ||
              (r == SSF_NET_IO_WANT_READ))
     {
-        /* No, blocked: try again at the poll cadence (U42) */
+        /* Yes, try again at the poll cadence */
         _SSFHTTPCPollSoon(nextTimeoutOpt);
     }
     else
@@ -2106,13 +2166,12 @@ static void _SSFHTTPCScanHead(SSFHTTPCConn_t *conn)
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(conn->rxScanned <= conn->rxLen);
 
-    /* Parse only when the new bytes hold an LF: a head cannot end without one (D10) */
+    /* Parse only when the new bytes hold an LF: a head cannot end without one */
     isLF = (memchr(&conn->rxBuf[conn->rxScanned], '\n', conn->rxLen - conn->rxScanned) != NULL);
     conn->rxScanned = conn->rxLen;
     p = isLF ? _SSFHTTPCParseHead(conn, &resp) : SSF_HTTP_HDR_INCOMPLETE;
 
-    /* Each interim head is dropped, and what follows it parsed at once [9110 15.2]; the count */
-    /* is compared in 32 bits so a limit of 0 does not make the test constant (HTTPC-V03) */
+    /* Interim heads are dropped and what follows parsed at once [9110 15.2], up to a limit */
     while ((p == SSF_HTTP_HDR_COMPLETE) && (resp.versionMajor == 1u) && (resp.status < 200u) &&
            (resp.status != 101u) &&
            (((uint32_t)conn->interimCount + 1u) <= SSF_HTTPC_CONFIG_MAX_INTERIM))
@@ -2124,22 +2183,30 @@ static void _SSFHTTPCScanHead(SSFHTTPCConn_t *conn)
         p = _SSFHTTPCParseHead(conn, &resp);
     }
 
-    /* Is there a final head, or the stream is unusable, or the head too large? */
+    /* Is there a head? */
     if (p == SSF_HTTP_HDR_COMPLETE)
     {
-        /* Yes, a final HTTP/1.x head; anything else (101, too many 1xx, another version) fails */
+        /* Yes, a final HTTP/1.x head? Anything else (101, too many 1xx, another version) fails */
         if ((resp.versionMajor == 1u) && (resp.status >= 200u))
         {
+            /* Yes */
             _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_HEAD, NULL, 0, true);
         }
-        else _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_MALFORMED);
+        else { /* No */ _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_MALFORMED); }
     }
-    else if (p == SSF_HTTP_HDR_MALFORMED) _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_MALFORMED);
+    /* No, is the stream unusable? */
+    else if (p == SSF_HTTP_HDR_MALFORMED)
+    {
+        /* Yes */
+        _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_MALFORMED);
+    }
+    /* No, is the head too large? */
     else if (conn->rxLen >= _SSFHTTPCHeadLimit(conn))
     {
+        /* Yes */
         _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_HEAD_TOO_LARGE);
     }
-    else { /* More bytes are needed */ }
+    else { /* No, more bytes are needed */ }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2162,7 +2229,7 @@ static bool _SSFHTTPCPumpRecv(SSFHTTPCConn_t *conn)
     /* Did bytes arrive? */
     if ((r == SSF_NET_IO_SUCCESS) && (got > 0u))
     {
-        /* Yes, progress for idleTimeout while sending too: bytes moving either way (A09) */
+        /* Yes, progress for idleTimeout while sending too: bytes moving either way */
         SSF_ASSERT(got <= room);
         conn->rxLen += got;
         conn->lastProgress = SSFPortGetTick64();
@@ -2170,14 +2237,16 @@ static bool _SSFHTTPCPumpRecv(SSFHTTPCConn_t *conn)
         return (conn->isOutcomePosted == false);
     }
 
-    /* No, did the connection fail? Else the server's bytes come when they come */
+    /* No, the server's bytes come when they come */
     if (r == SSF_NET_IO_CLOSED) _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_PEER_CLOSED);
+    /* Did the transport fail? */
     else if ((r != SSF_NET_IO_SUCCESS) && (r != SSF_NET_IO_WANT_READ) &&
              (r != SSF_NET_IO_WANT_WRITE))
     {
+        /* Yes */
         _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_TRANSPORT_ERROR);
     }
-    else { /* Nothing yet */ }
+    else { /* No, nothing yet */ }
     return false;
 }
 
@@ -2197,31 +2266,35 @@ static bool _SSFHTTPCPumpBody(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOp
     /* Are no bytes buffered (held by the app, or after the head)? A close is handled at once */
     if (conn->rxLen == 0u)
     {
-        /* No, read; reads are held while the app holds bytes (D07) */
+        /* Yes, read; reads are held while the app holds bytes */
         top = _SSFHTTPCTop(conn);
         r = top->recv(top, conn->rxBuf, conn->opts.rxBufSize, &got);
+        /* Did bytes arrive? */
         if ((r == SSF_NET_IO_SUCCESS) && (got > 0u))
         {
+            /* Yes */
             SSF_ASSERT(got <= conn->opts.rxBufSize);
             conn->rxLen = got;
             conn->lastProgress = SSFPortGetTick64();
             isRead = true;
         }
         else if (r == SSF_NET_IO_CLOSED) conn->isPeerClosed = true;
+        /* No, did the transport fail? */
         else if ((r != SSF_NET_IO_SUCCESS) && (r != SSF_NET_IO_WANT_READ) &&
                  (r != SSF_NET_IO_WANT_WRITE))
         {
+            /* Yes */
             _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_TRANSPORT_ERROR);
             return false;
         }
-        else { /* Nothing yet */ }
+        else { /* No, nothing yet */ }
     }
 
-    /* Anything for the machine to offer or end? Bytes the app took none of last time are */
-    /* offered again at the poll cadence, not at once (A03) */
+    /* Anything for the machine to offer or end? Untaken bytes are re-offered at the cadence */
     if ((conn->rxLen > 0u) || conn->isPeerClosed)
     {
-        isWork = isRead || conn->isPeerClosed || (conn->isBodyInDry == false);
+        /* Yes */
+        isWork = (isRead || conn->isPeerClosed || (conn->isBodyInDry == false));
         if (isWork == false) _SSFHTTPCPollSoon(nextTimeoutOpt);
         _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_BODY, NULL, 0, isWork);
     }
@@ -2241,18 +2314,21 @@ static void _SSFHTTPCPumpReady(SSFHTTPCConn_t *conn)
 
     top = _SSFHTTPCTop(conn);
     r = top->recv(top, conn->rxBuf, conn->opts.rxBufSize, &got);
+    /* Bytes with no request, the stream out of step [9112 9.3]? */
     if ((r == SSF_NET_IO_SUCCESS) && (got > 0u))
     {
-        /* Bytes with no request: the stream is out of step [9112 9.3] */
+        /* Yes */
         _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_MALFORMED);
     }
     else if (r == SSF_NET_IO_CLOSED) _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_PEER_CLOSED);
+    /* No, did the transport fail? */
     else if ((r != SSF_NET_IO_SUCCESS) && (r != SSF_NET_IO_WANT_READ) &&
              (r != SSF_NET_IO_WANT_WRITE))
     {
+        /* Yes */
         _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_TRANSPORT_ERROR);
     }
-    else { /* Quiet */ }
+    else { /* No, quiet */ }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2267,17 +2343,19 @@ static void _SSFHTTPCPumpShutdown(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeo
 
     top = _SSFHTTPCTop(conn);
     r = top->shutdown(top);
+    /* Still shutting down? */
     if ((r == SSF_NET_IO_WANT_WRITE) || (r == SSF_NET_IO_WANT_READ))
     {
+        /* Yes */
         _SSFHTTPCPollSoon(nextTimeoutOpt);
         return;
     }
+    /* No, done or failed */
     _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_SHUT_DONE, NULL, 0, true);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads a reused SENDING conn before any byte of its request was sent: any byte is stale, kept  */
-/* in the rx buffer for the machine to see (A06); returns true if bytes came.                    */
+/* Returns true if stale bytes came on a reused conn before any request byte was sent.           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPCPumpStale(SSFHTTPCConn_t *conn)
 {
@@ -2290,20 +2368,24 @@ static bool _SSFHTTPCPumpStale(SSFHTTPCConn_t *conn)
 
     top = _SSFHTTPCTop(conn);
     r = top->recv(top, conn->rxBuf, conn->opts.rxBufSize, &got);
+    /* Did stale bytes arrive? */
     if ((r == SSF_NET_IO_SUCCESS) && (got > 0u))
     {
+        /* Yes */
         SSF_ASSERT(got <= conn->opts.rxBufSize);
         conn->rxLen = got;
         _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_MALFORMED);
         return true;
     }
     if (r == SSF_NET_IO_CLOSED) _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_PEER_CLOSED);
+    /* No, did the transport fail? */
     else if ((r != SSF_NET_IO_SUCCESS) && (r != SSF_NET_IO_WANT_READ) &&
              (r != SSF_NET_IO_WANT_WRITE))
     {
+        /* Yes */
         _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_TRANSPORT_ERROR);
     }
-    else { /* Nothing: the request goes out */ }
+    else { /* No, nothing: the request goes out */ }
     return false;
 }
 
@@ -2316,9 +2398,7 @@ static bool _SSFHTTPCPumpSending(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeou
 
     SSF_REQUIRE(conn != NULL);
 
-    /* The server may answer, or close, before the request is all sent (U45); but on a kept */
-    /* connection, bytes before any of the request was sent are stale (A06). What that posted */
-    /* may have been handled already (thread support 0) and moved the connection on */
+    /* Read while sending: an early answer or close, or stale bytes before any request byte */
     if (conn->isReused && (conn->txSent == 0u)) isMore = _SSFHTTPCPumpStale(conn);
     else isMore = _SSFHTTPCPumpRecv(conn);
     if (conn->isOutcomePosted || (conn->state != SSF_HTTPC_STATE_SENDING)) return false;
@@ -2328,9 +2408,9 @@ static bool _SSFHTTPCPumpSending(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeou
 
     /* No, so the body is streamed and not ended (else SENT was posted): ask for a piece */
     SSF_ASSERT((conn->req.bodyOutFnOpt != NULL) && (conn->isBodyOutEnd == false));
-    /* A bodyOutFn that had nothing ready last time is asked at the poll cadence (A03) */
+    /* A bodyOutFn that had nothing ready last time is asked at the poll cadence */
     if (conn->isBodyOutDry) _SSFHTTPCPollSoon(nextTimeoutOpt);
-    _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_BODY_OUT, NULL, 0, conn->isBodyOutDry == false);
+    _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_BODY_OUT, NULL, 0, (conn->isBodyOutDry == false));
     return isMore;
 }
 
@@ -2356,9 +2436,9 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
     uint32_t i;
 
     SSF_REQUIRE(_ssfhttpcMagic == SSF_HTTPC_INIT_MAGIC);
-    SSF_REQUIRE(_ssfhttpcCallbackDepth == 0u);  /* Not from a callback: no re-entry (U68) */
+    SSF_REQUIRE(_ssfhttpcCallbackDepth == 0u);
 
-    /* Every slot, one operation each (4.6); what it posts is more work, unless a re-ask (A03) */
+    /* Every slot, one operation each; what it posts is more work, unless a re-ask */
     _ssfhttpcIsTaskMore = false;
     for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
     {
@@ -2367,40 +2447,48 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
         /* Is it in use, with no outcome waiting for its machine? */
         if ((conn->magic != SSF_HTTPC_CONN_MAGIC) || conn->isOutcomePosted) continue;
 
-        /* Is it shutting down (also after Close())? */
+        /* Yes, is it shutting down (also after Close())? */
         if (conn->state == SSF_HTTPC_STATE_CLOSING)
         {
+            /* Yes */
             _SSFHTTPCPumpShutdown(conn, nextTimeoutOpt);
             continue;
         }
 
-        /* Closed or cancelled by the app: the machine handles it */
+        /* No, closed or cancelled by the app: the machine handles it */
         if (conn->isClosing || conn->isCancelling) continue;
 
-        /* Yes, is it opening, sending, reading a response, or kept open and watched? */
+        /* Is it opening? */
         if (conn->state == SSF_HTTPC_STATE_CONNECTING)
         {
+            /* Yes */
             _SSFHTTPCPumpOpen(conn, nextTimeoutOpt);
         }
+        /* No, sending? */
         else if (conn->state == SSF_HTTPC_STATE_SENDING)
         {
+            /* Yes */
             if (_SSFHTTPCPumpSending(conn, nextTimeoutOpt)) isMore = true;
         }
+        /* No, reading the response head? */
         else if (conn->state == SSF_HTTPC_STATE_RECV_HEAD)
         {
+            /* Yes */
             if (_SSFHTTPCPumpRecv(conn)) isMore = true;
         }
+        /* No, reading the body? */
         else if (conn->state == SSF_HTTPC_STATE_RECV_BODY)
         {
+            /* Yes */
             if (_SSFHTTPCPumpBody(conn, nextTimeoutOpt)) isMore = true;
         }
+        /* No, kept open and idle? A busy READY conn's bytes are read once it is SENDING */
         else if ((conn->state == SSF_HTTPC_STATE_READY) && (conn->isBusy == false))
         {
-            /* A busy READY conn has a request queued for ssfsm: what arrives now is its */
-            /* response, read once it is SENDING, not a failure of READY (HTTPC-M13) */
+            /* Yes, watched */
             _SSFHTTPCPumpReady(conn);
         }
-        else { /* Nothing to pump */ }
+        else { /* No, nothing to pump */ }
     }
-    return isMore || _ssfhttpcIsTaskMore;
+    return (isMore || _ssfhttpcIsTaskMore);
 }

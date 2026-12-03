@@ -67,8 +67,7 @@ typedef enum
 typedef enum
 {
     SSF_HTTPC_RESULT_MIN = -1,
-    SSF_HTTPC_RESULT_OK,                 /* Final response received; over plain http a body
-                                            ended by the close may be cut short (A12) */
+    SSF_HTTPC_RESULT_OK,                 /* Final response received (see ssfhttpc.md) */
     SSF_HTTPC_RESULT_CONNECT_FAILED,     /* open() refused, or the connection attempt failed */
     SSF_HTTPC_RESULT_CONNECT_TIMEOUT,
     SSF_HTTPC_RESULT_TLS_FAILED,         /* TLS handshake failed */
@@ -93,8 +92,7 @@ typedef enum
     SSF_HTTPC_EVENT_MIN = -1,
     SSF_HTTPC_EVENT_CONNECTED,           /* Transport and TLS handshake up */
     SSF_HTTPC_EVENT_CONNECT_FAILED,      /* A connection attempt failed; reason valid */
-    SSF_HTTPC_EVENT_CLOSED,              /* An open connection ended, or a connecting one was
-                                            cancelled or closed; reason valid */
+    SSF_HTTPC_EVENT_CLOSED,              /* A connection ended or was abandoned; reason valid */
     SSF_HTTPC_EVENT_MAX
 } SSFHTTPCEvent_t;
 
@@ -188,9 +186,7 @@ typedef struct
 
 #define SSF_HTTPC_LEN_UNKNOWN (UINT64_MAX)   /* bodyOutLen: send the body chunked */
 
-/* ssfsm pool floor per connection slot (ssfhttpc.md, ssfsm pools). Its peak: two timers (each */
-/* holds an event), the event being handled, and REQUEST, CANCEL and CLOSE posted from the     */
-/* doneFn it calls: 2 timers and 4 events beyond the 2 the timers hold (A13) */
+/* ssfsm pool floor per connection slot (see ssfhttpc.md, ssfsm pools) */
 #define SSF_HTTPC_SM_TIMERS_PER_CONN (2u)
 #define SSF_HTTPC_SM_EVENTS_PER_CONN (4u)
 
@@ -240,7 +236,7 @@ struct SSFHTTPCConn
     bool isCancelling;                   /* Cancel() ended the request; its CANCEL is queued */
     SSFHTTPCReason_t closeReason;        /* CLOSING: the reason its CLOSED event will give */
     size_t rxLen;                        /* Bytes in rxBuf */
-    size_t rxScanned;                    /* Bytes of rxBuf already searched for an LF (D10) */
+    size_t rxScanned;                    /* Bytes of rxBuf already searched for an LF */
     uint8_t interimCount;                /* 1xx heads skipped for this request */
     bool isHeadRequest;                  /* The method was exactly HEAD: no response body */
     SSFHTTPCFraming_t framing;           /* The body's framing, chosen from the final head */

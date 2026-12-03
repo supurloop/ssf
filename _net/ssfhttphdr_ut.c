@@ -202,13 +202,11 @@ static const SSFHTTPHdrUTChunkVec_t _utChunkVecs[] =
                              "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 #define SSF_HTTPHDR_UT_HEX "0123456789ABCDEFabcdef"
 
-/* The most fields a detailed parsing case below holds; with SSF_HTTP_CONFIG_MAX_FIELDS below */
-/* it (features.sh rows), those cases are skipped and the field-count limit tests still run */
+/* The most fields a detailed parsing case holds; below it those cases are skipped */
 #define SSF_HTTPHDR_UT_FIELDS (8u)
 #define SSF_HTTPHDR_UT_HAS_FIELDS (SSF_HTTP_CONFIG_MAX_FIELDS >= SSF_HTTPHDR_UT_FIELDS)
 
-/* The longest chunk-size line and trailer section the chunked vectors hold need at most these */
-/* limits; below them (features.sh rows) the vectors are skipped and the limit tests still run */
+/* The chunk-line and trailer limits the chunked vectors need; below them they are skipped */
 #define SSF_HTTPHDR_UT_HAS_CHUNK_LIMITS ((SSF_HTTP_CONFIG_MAX_CHUNK_LINE >= 64u) && \
                                          (SSF_HTTP_CONFIG_MAX_TRAILER_SIZE >= 64u))
 
@@ -289,11 +287,12 @@ static void _SSFHTTPHdrUTBuild(void)
     SSF_ASSERT_TEST((void)SSFHTTPHdrReqAddField(_utBuf, 1, NULL, "A", "b"));
     SSF_ASSERT_TEST((void)SSFHTTPHdrReqAddField(_utBuf, 1, &len, NULL, "b"));
     SSF_ASSERT_TEST((void)SSFHTTPHdrReqAddField(_utBuf, 1, &len, "A", NULL));
+    /* A len past size is a contract violation */
     len = 2;
-    SSF_ASSERT_TEST((void)SSFHTTPHdrReqAddField(_utBuf, 1, &len, "A", "b"));   /* len > size */
+    SSF_ASSERT_TEST((void)SSFHTTPHdrReqAddField(_utBuf, 1, &len, "A", "b"));
     SSF_ASSERT_TEST((void)SSFHTTPHdrReqEnd(NULL, 1, &len));
     SSF_ASSERT_TEST((void)SSFHTTPHdrReqEnd(_utBuf, 1, NULL));
-    SSF_ASSERT_TEST((void)SSFHTTPHdrReqEnd(_utBuf, 1, &len));                  /* len > size */
+    SSF_ASSERT_TEST((void)SSFHTTPHdrReqEnd(_utBuf, 1, &len));
 
     /* A whole head, byte exact */
     SSF_ASSERT(SSFHTTPHdrReqBegin(_utBuf, sizeof(_utBuf), &len, "GET", "/mqtt?x=%2F",
@@ -315,7 +314,8 @@ static void _SSFHTTPHdrUTBuild(void)
     SSF_ASSERT(len == 36u);
     SSF_ASSERT(SSFHTTPHdrReqEnd(_utBuf, 37, &len) == false);
     SSF_ASSERT(SSFHTTPHdrReqEnd(_utBuf, 38, &len));
-    SSF_ASSERT(SSFHTTPHdrReqBegin(_utBuf, 27, &len, "GET", "/", "h", 7));     /* 1-digit port */
+    /* A 1-digit port */
+    SSF_ASSERT(SSFHTTPHdrReqBegin(_utBuf, 27, &len, "GET", "/", "h", 7));
     SSF_ASSERT((len == 27u) && (memcmp(_utBuf, "GET / HTTP/1.1\r\nHost: h:7\r\n", len) == 0));
 
     /* Port 0 omits the port */
@@ -336,20 +336,26 @@ static void _SSFHTTPHdrUTBuild(void)
         ok = SSFHTTPHdrReqBegin(_utBuf, size, &len, "GET", "/mqtt?x=%2F", "broker.example",
                                 8080);
         if (ok == false) { SSF_ASSERT(len == 0); }
+        /* Did the head so far fit? */
         if (ok)
         {
+            /* Yes, a refused field leaves len alone */
             before = len;
             ok = SSFHTTPHdrReqAddField(_utBuf, size, &len, "Upgrade", "websocket");
             if (ok == false) { SSF_ASSERT(len == before); }
         }
+        /* Did the head so far fit? */
         if (ok)
         {
+            /* Yes, a refused field leaves len alone */
             before = len;
             ok = SSFHTTPHdrReqAddField(_utBuf, size, &len, "X-Empty", "");
             if (ok == false) { SSF_ASSERT(len == before); }
         }
+        /* Did the head so far fit? */
         if (ok)
         {
+            /* Yes, a refused end leaves len alone */
             before = len;
             ok = SSFHTTPHdrReqEnd(_utBuf, size, &len);
             if (ok == false) { SSF_ASSERT(len == before); }
@@ -447,9 +453,7 @@ static void _SSFHTTPHdrUTBuild(void)
     SSF_ASSERT(SSFHTTPHdrReqBegin(_utBuf, sizeof(_utBuf), &len, "GET", "/", (const char *)_utBig,
                                   0) == false);
 
-    /* Lengths that each fit but whose sum passes 64 KiB are refused: with a 16-bit size_t the */
-    /* sum would wrap below the buffer size (H01). The request line and Host: 3 x 21850 + 21; */
-    /* a field: 32766 + 2 + 32766 + 2 */
+    /* Lengths that each fit but sum past 64 KiB are refused, not wrapped on 16-bit size_t (H01) */
     memset(_utLongStr, 'a', sizeof(_utLongStr) - 1u);
     _utLongStr[sizeof(_utLongStr) - 1u] = 0;
     long21850 = &_utLongStr[sizeof(_utLongStr) - 1u - 21850u];
@@ -461,8 +465,7 @@ static void _SSFHTTPHdrUTBuild(void)
                false);
     SSF_ASSERT(len == 0u);
 
-    /* bufSize SIZE_MAX is usable: the NUL-scan bound does not wrap to 0 (H02). Only the short */
-    /* head is written, into the real buffer */
+    /* bufSize SIZE_MAX is usable: the NUL-scan bound does not wrap to 0 (H02) */
     len = 0;
     SSF_ASSERT(SSFHTTPHdrReqBegin(_utBuf, SIZE_MAX, &len, "GET", "/", "h", 0));
     SSF_ASSERT((len == 25u) && (memcmp(_utBuf, "GET / HTTP/1.1\r\nHost: h\r\n", 25u) == 0));
@@ -541,7 +544,8 @@ static void _SSFHTTPHdrUTParseHead(void)
     SSF_ASSERT(_SSFHTTPHdrUTParse("HTTP/1.1 200 a \tb\x80\r\n\r\n") == SSF_HTTP_HDR_COMPLETE);
     SSF_ASSERT(_utResp.reasonLen == 5u);
     SSF_ASSERT(_SSFHTTPHdrUTParse("HTTP/1.1 200 \tx\r\n\r\n") == SSF_HTTP_HDR_COMPLETE);
-    SSF_ASSERT((_utResp.reasonOff == 13u) && (_utResp.reasonLen == 2u));  /* Raw, not trimmed */
+    /* The reason is raw, not trimmed */
+    SSF_ASSERT((_utResp.reasonOff == 13u) && (_utResp.reasonLen == 2u));
 
     /* Case folding at the ends of the alphabet */
     SSF_ASSERT(_SSFHTTPHdrUTParse("HTTP/1.1 200 x\r\nZA: aZ\r\n\r\n") == SSF_HTTP_HDR_COMPLETE);
@@ -553,9 +557,10 @@ static void _SSFHTTPHdrUTParseHead(void)
     SSF_ASSERT((_utResp.fieldCount == 1u) && (_utResp.fields[0].valueLen == 0));
     SSF_ASSERT(_utResp.fields[0].valueOff == 21u);
 
+    /* Does the field cap allow the detailed cases? */
     if (SSF_HTTPHDR_UT_HAS_FIELDS)
     {
-        /* A typical upgrade response; bytes after the head are not examined */
+        /* Yes, a typical upgrade response; bytes after the head are not examined */
         memcpy(_utBuf, ws, wsLen);
         memcpy(&_utBuf[wsLen], "\x82\x00\r\x01\n", 5);
         SSF_ASSERT(SSFHTTPHdrParseResponse(_utBuf, wsLen + 5u, &_utResp) == SSF_HTTP_HDR_COMPLETE);
@@ -570,7 +575,8 @@ static void _SSFHTTPHdrUTParseHead(void)
         SSF_ASSERT(_SSFHTTPHdrUTValueIs(_utBuf, "X-Inner", "a  b\tc"));
         SSF_ASSERT((_utResp.fields[0].nameOff == 34u) && (_utResp.fields[0].nameLen == 7u));
         SSF_ASSERT((_utResp.fields[0].valueOff == 43u) && (_utResp.fields[0].valueLen == 9u));
-        SSF_ASSERT(_utResp.fields[3].valueLen == 0);                      /* X-Empty */
+        /* X-Empty */
+        SSF_ASSERT(_utResp.fields[3].valueLen == 0);
 
         /* Every proper prefix is INCOMPLETE */
         for (n = 0; n < wsLen; n++)
@@ -602,8 +608,7 @@ static void _SSFHTTPHdrUTParseHead(void)
     SSF_ASSERT(SSFHTTPHdrParseResponse(_utBig, n + 4u, &_utResp) == SSF_HTTP_HDR_INCOMPLETE);
     SSF_ASSERT(SSFHTTPHdrParseResponse(_utBig, n + 6u, &_utResp) == SSF_HTTP_HDR_MALFORMED);
 
-    /* The default holds a CDN's head: Cloudflare sends 25 to 26 fields (HTTPC-V02, U77); */
-    /* a smaller cap (features.sh rows) refuses it, which the case above already tests */
+    /* The default holds a CDN's head of 25 to 26 fields (HTTPC-V02, U77) */
 #if SSF_HTTP_CONFIG_MAX_FIELDS >= 48
     n = (size_t)snprintf((char *)_utBig, sizeof(_utBig), "HTTP/1.1 200 OK\r\n");
     for (i = 0; i < 48u; i++)
@@ -639,9 +644,10 @@ static void _SSFHTTPHdrUTParseHead(void)
     SSF_ASSERT(SSFHTTPHdrParseResponse(_utBig, SSF_HTTP_HDR_MAX_HEAD_SIZE + 1u, &_utResp) ==
                SSF_HTTP_HDR_MALFORMED);
 
+    /* Does the field cap allow the detailed cases? */
     if (SSF_HTTPHDR_UT_HAS_FIELDS)
     {
-        /* Lookups: duplicates, case, tokens */
+        /* Yes, lookups: duplicates, case, tokens */
         SSF_ASSERT(_SSFHTTPHdrUTParse("HTTP/1.1 101 x\r\nConnection: keep-alive, Upgrade\r\n"
                                       "A: 1\r\nconnection: ,,\tclose\t,\r\nA: 2\r\nB: Upgrades\r\n"
                                       "C: up grade\r\nD:\r\nE: Up\r\n\r\n") ==
@@ -693,8 +699,9 @@ static void _SSFHTTPHdrUTParseHead(void)
             SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "b", "Upgrades", false));
             SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "b", "Upgrade", true) == false);
             SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "b", "Upgradess", true) == false);
-            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "a", "1", true) == false);   /* Two */
-            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "z", "", true) == false);    /* None */
+            /* Two fields, then none */
+            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "a", "1", true) == false);
+            SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "z", "", true) == false);
             SSF_ASSERT(SSFHTTPHdrFieldIsOnly(b, &_utResp, "d", "", false));
 
             SSF_ASSERT(SSFHTTPHdrFieldHasToken(b, &_utResp, "connection", "upgrade"));
@@ -718,17 +725,17 @@ static void _SSFHTTPHdrUTParseHead(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Parses a 200 head holding fields[0..fieldsLen) into _utBig; returns the parse result.         */
+/* Parses a 200 head holding fieldsStr[0..fieldsLen) into _utBig; returns the parse result.      */
 /* --------------------------------------------------------------------------------------------- */
-static SSFHTTPHdrParse_t _SSFHTTPHdrUTCLHeadN(const char *fields, size_t fieldsLen)
+static SSFHTTPHdrParse_t _SSFHTTPHdrUTCLHeadN(const char *fieldsStr, size_t fieldsLen)
 {
     static const char start[] = "HTTP/1.1 200 OK\r\n";
 
-    SSF_REQUIRE(fields != NULL);
+    SSF_REQUIRE(fieldsStr != NULL);
 
     SSF_ASSERT((sizeof(start) - 1u + fieldsLen + 2u) <= sizeof(_utBig));
     memcpy(_utBig, start, sizeof(start) - 1u);
-    memcpy(&_utBig[sizeof(start) - 1u], fields, fieldsLen);
+    memcpy(&_utBig[sizeof(start) - 1u], fieldsStr, fieldsLen);
     memcpy(&_utBig[sizeof(start) - 1u + fieldsLen], "\r\n", 2u);
     return SSFHTTPHdrParseResponse(_utBig, sizeof(start) - 1u + fieldsLen + 2u, &_utResp);
 }
@@ -909,13 +916,16 @@ static void _SSFHTTPHdrUTContentLengthEdges(void)
         SSF_ASSERT((r == SSF_HTTP_HDR_COMPLETE) == (_SSFHTTPHdrUTIsValueCtl(c) == false));
         if (r != SSF_HTTP_HDR_COMPLETE) continue;
         len = 0xA5A5A5A5A5A5A5A5ull;
-        if ((c >= '0') && (c <= '9'))
+        /* Is c a digit? */
+        if (SSFIsDigit((char)c))
         {
+            /* Yes, valid */
             SSF_ASSERT(SSFHTTPHdrContentLength(_utBig, &_utResp, &len) == SSF_HTTP_HDR_CL_VALID);
             SSF_ASSERT(len == (uint64_t)(c - '0'));
         }
         else
         {
+            /* No, invalid */
             SSF_ASSERT(SSFHTTPHdrContentLength(_utBig, &_utResp, &len) ==
                        SSF_HTTP_HDR_CL_INVALID);
             SSF_ASSERT(len == 0u);
@@ -934,13 +944,16 @@ static void _SSFHTTPHdrUTContentLengthEdges(void)
         SSF_ASSERT((r == SSF_HTTP_HDR_COMPLETE) == (_SSFHTTPHdrUTIsValueCtl(c) == false));
         if (r != SSF_HTTP_HDR_COMPLETE) continue;
         len = 0xA5A5A5A5A5A5A5A5ull;
-        if ((c >= '0') && (c <= '9'))
+        /* Is c a digit? */
+        if (SSFIsDigit((char)c))
         {
+            /* Yes, valid */
             SSF_ASSERT(SSFHTTPHdrContentLength(_utBig, &_utResp, &len) == SSF_HTTP_HDR_CL_VALID);
             SSF_ASSERT(len == (402u + (10u * (uint64_t)(c - '0'))));
         }
         else
         {
+            /* No, invalid */
             SSF_ASSERT(SSFHTTPHdrContentLength(_utBig, &_utResp, &len) ==
                        SSF_HTTP_HDR_CL_INVALID);
             SSF_ASSERT(len == 0u);
@@ -952,12 +965,18 @@ static void _SSFHTTPHdrUTContentLengthEdges(void)
     {
         n = (size_t)snprintf(text, sizeof(text), "Content-Length: 1844674407370955161%c\r\n",
                              (char)c);
+        /* At most UINT64_MAX? */
         if (c <= '5')
         {
+            /* Yes, valid */
             SSF_ASSERT(_SSFHTTPHdrUTCL(text, &len) == SSF_HTTP_HDR_CL_VALID);
             SSF_ASSERT(len == (18446744073709551610ull + (uint64_t)(c - '0')));
         }
-        else SSF_ASSERT(_SSFHTTPHdrUTCL(text, &len) == SSF_HTTP_HDR_CL_INVALID);
+        else
+        {
+            /* No, invalid */
+            SSF_ASSERT(_SSFHTTPHdrUTCL(text, &len) == SSF_HTTP_HDR_CL_INVALID);
+        }
         SSF_ASSERT(n < sizeof(text));
     }
 
@@ -1116,9 +1135,9 @@ static void _SSFHTTPHdrUTTransferEncoding(void)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPHdrUTIsTChar(uint32_t c)
 {
-    return (c != 0u) && (c < 0x80u) &&
-           (strchr("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
-                   (int)c) != NULL);
+    return ((c != 0u) && (c < 0x80u) &&
+            (strchr("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+                    (int)c) != NULL));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1145,8 +1164,10 @@ static void _SSFHTTPHdrUTTransferEncodingEdges(void)
             memcpy(text, "Transfer-Encoding: ", 19u);
             n = 19u;
             if (form == 1u) text[n++] = (char)c;
+            /* Is there a coding? */
             if (form != 2u)
             {
+                /* Yes */
                 memcpy(&text[n], "chunked", 7u);
                 n += 7u;
             }
@@ -1226,9 +1247,10 @@ static SSFHTTPHdrChunk_t _SSFHTTPHdrUTChunkedRunCut(const uint8_t *body, size_t 
             r = SSFHTTPHdrChunkedDecode(&dec, &body[pos + done], piece - done, &used, &span,
                                         &spanLen);
             SSF_ASSERT(used <= (piece - done));
-            /* A span lies inside the consumed bytes, at their tail */
+            /* Is there a span? */
             if (spanLen > 0u)
             {
+                /* Yes, inside the consumed bytes, at their tail */
                 SSF_ASSERT(r == SSF_HTTP_HDR_CHUNK_MORE);
                 SSF_ASSERT(span == &body[pos + done + used - spanLen]);
                 SSF_ASSERT((*dataLenOut + spanLen) <= dataSize);
@@ -1256,6 +1278,11 @@ static SSFHTTPHdrChunk_t _SSFHTTPHdrUTChunkedRun(const uint8_t *body, size_t bod
                                                  uint8_t *dataOut, size_t dataSize,
                                                  size_t *dataLenOut, size_t *usedOut)
 {
+    SSF_REQUIRE(body != NULL);
+    SSF_REQUIRE(dataOut != NULL);
+    SSF_REQUIRE(dataLenOut != NULL);
+    SSF_REQUIRE(usedOut != NULL);
+
     return _SSFHTTPHdrUTChunkedRunCut(body, bodyLen, step, step, dataOut, dataSize, dataLenOut,
                                       usedOut);
 }
@@ -1279,7 +1306,9 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPHdrUTIn(int c, const char *setStr)
 {
-    return (c > 0) && (strchr(setStr, c) != NULL);
+    SSF_REQUIRE(setStr != NULL);
+
+    return ((c > 0) && (strchr(setStr, c) != NULL));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1287,7 +1316,7 @@ static bool _SSFHTTPHdrUTIn(int c, const char *setStr)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPHdrUTIsValue(int c)
 {
-    return (c == '\t') || ((c >= 0x20) && (c <= 0xFF) && (c != 0x7F));
+    return ((c == '\t') || ((c >= 0x20) && (c <= 0xFF) && (c != 0x7F)));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1295,9 +1324,13 @@ static bool _SSFHTTPHdrUTIsValue(int c)
 /* --------------------------------------------------------------------------------------------- */
 static int _SSFHTTPHdrUTRefPeek(SSFHTTPHdrUTRef_t *r)
 {
+    SSF_REQUIRE(r != NULL);
+
     if (r->isBad || r->isMore) return -1;
+    /* Out of input? */
     if (r->pos >= r->len)
     {
+        /* Yes */
         r->isMore = true;
         return -1;
     }
@@ -1309,13 +1342,19 @@ static int _SSFHTTPHdrUTRefPeek(SSFHTTPHdrUTRef_t *r)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPHdrUTRefTake(SSFHTTPHdrUTRef_t *r)
 {
+    SSF_REQUIRE(r != NULL);
+
+    /* A size line byte, before its CR? */
     if (r->isLine && (r->b[r->pos] != '\r'))
     {
+        /* Yes, counted against the line limit */
         r->lineLen++;
         if (r->lineLen > SSF_HTTP_CONFIG_MAX_CHUNK_LINE) r->isBad = true;
     }
+    /* A trailer byte? */
     if (r->isTrailer)
     {
+        /* Yes, counted against the trailer limit */
         r->trailerLen++;
         if (r->trailerLen > SSF_HTTP_CONFIG_MAX_TRAILER_SIZE) r->isBad = true;
     }
@@ -1329,11 +1368,16 @@ static bool _SSFHTTPHdrUTRefExpect(SSFHTTPHdrUTRef_t *r, int c)
 {
     int n = _SSFHTTPHdrUTRefPeek(r);
 
+    SSF_REQUIRE(r != NULL);
+
+    /* Is c next? */
     if (n == c)
     {
+        /* Yes */
         _SSFHTTPHdrUTRefTake(r);
         return (r->isBad == false);
     }
+    /* No, bad unless out of input */
     if (n >= 0) r->isBad = true;
     return false;
 }
@@ -1345,8 +1389,10 @@ static bool _SSFHTTPHdrUTRefBws(SSFHTTPHdrUTRef_t *r)
 {
     int n;
 
+    SSF_REQUIRE(r != NULL);
+
     while (((n = _SSFHTTPHdrUTRefPeek(r)) == ' ') || (n == '\t')) _SSFHTTPHdrUTRefTake(r);
-    return (r->isBad == false) && (r->isMore == false);
+    return ((r->isBad == false) && (r->isMore == false));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1354,15 +1400,18 @@ static bool _SSFHTTPHdrUTRefBws(SSFHTTPHdrUTRef_t *r)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPHdrUTRefToken(SSFHTTPHdrUTRef_t *r)
 {
-    size_t start = r->pos;
+    size_t start;
     int n;
 
+    SSF_REQUIRE(r != NULL);
+
+    start = r->pos;
     while (_SSFHTTPHdrUTIn(n = _SSFHTTPHdrUTRefPeek(r), SSF_HTTPHDR_UT_TCHAR))
     {
         _SSFHTTPHdrUTRefTake(r);
     }
     if ((r->pos == start) && (n >= 0)) r->isBad = true;
-    return (r->isBad == false) && (r->isMore == false);
+    return ((r->isBad == false) && (r->isMore == false));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1372,18 +1421,24 @@ static bool _SSFHTTPHdrUTRefQuoted(SSFHTTPHdrUTRef_t *r)
 {
     int n;
 
+    SSF_REQUIRE(r != NULL);
+
     if (_SSFHTTPHdrUTRefExpect(r, '"') == false) return false;
     while ((n = _SSFHTTPHdrUTRefPeek(r)) != '"')
     {
         if (n < 0) return false;
+        /* A quoted-pair? */
         if (n == '\\')
         {
+            /* Yes, the next byte is taken as is */
             _SSFHTTPHdrUTRefTake(r);
             n = _SSFHTTPHdrUTRefPeek(r);
             if (n < 0) return false;
         }
+        /* Not a value byte? */
         if (_SSFHTTPHdrUTIsValue(n) == false)
         {
+            /* Yes, bad */
             r->isBad = true;
             return false;
         }
@@ -1403,6 +1458,11 @@ static SSFHTTPHdrChunk_t _SSFHTTPHdrUTChunkedRef(const uint8_t *body, size_t bod
     SSFHTTPHdrUTRef_t r;
     int n;
 
+    SSF_REQUIRE(body != NULL);
+    SSF_REQUIRE(dataOut != NULL);
+    SSF_REQUIRE(dataLenOut != NULL);
+    SSF_REQUIRE(usedOut != NULL);
+
     memset(&r, 0, sizeof(r));
     r.b = body;
     r.len = bodyLen;
@@ -1418,8 +1478,10 @@ static SSFHTTPHdrChunk_t _SSFHTTPHdrUTChunkedRef(const uint8_t *body, size_t bod
         /* chunk-size, with at most 16 significant hex digits */
         r.isLine = true;
         r.lineLen = 0;
+        /* No hex digit first? */
         if (_SSFHTTPHdrUTIn(_SSFHTTPHdrUTRefPeek(&r), SSF_HTTPHDR_UT_HEX) == false)
         {
+            /* Yes, bad unless out of input */
             if (r.isMore == false) r.isBad = true;
             goto end;
         }
@@ -1447,8 +1509,10 @@ static SSFHTTPHdrChunk_t _SSFHTTPHdrUTChunkedRef(const uint8_t *body, size_t bod
             if (_SSFHTTPHdrUTRefToken(&r) == false) goto end;
             save = r.pos;
             if (_SSFHTTPHdrUTRefBws(&r) == false) goto end;
+            /* Does a value follow? */
             if (_SSFHTTPHdrUTRefPeek(&r) == '=')
             {
+                /* Yes, a token or a quoted string */
                 _SSFHTTPHdrUTRefTake(&r);
                 if (_SSFHTTPHdrUTRefBws(&r) == false) goto end;
                 n = _SSFHTTPHdrUTRefPeek(&r);
@@ -1587,9 +1651,10 @@ static void _SSFHTTPHdrUTChunked(void)
                                                          SSF_HTTP_HDR_CHUNK_MALFORMED));
     SSF_ASSERT((SSF_HTTP_CONFIG_MAX_CHUNK_LINE < 3u) || ((dataLen == 0u) && (used == 7u)));
 
-    /* Every vector, at every split */
+    /* Do the limits allow the vectors? */
     if (SSF_HTTPHDR_UT_HAS_CHUNK_LIMITS)
     {
+        /* Yes, every vector, at every split */
         size_t i;
 
         for (i = 0; i < (sizeof(_utChunkVecs) / sizeof(_utChunkVecs[0])); i++)
@@ -1603,8 +1668,7 @@ static void _SSFHTTPHdrUTChunked(void)
         static uint8_t body[SSF_HTTP_CONFIG_MAX_CHUNK_LINE + 32u];
         uint32_t form;
 
-        /* form 0: zeros then "1"; form 1: "1;" then an extension name, which needs a line of */
-        /* 3 bytes or more to be valid at all */
+        /* form 0: zeros then "1"; form 1: "1;" then an extension name, valid from 3 bytes */
         for (form = 0; form < ((SSF_HTTP_CONFIG_MAX_CHUNK_LINE >= 3u) ? 2u : 1u); form++)
         {
             size_t n = 0;
@@ -1616,13 +1680,16 @@ static void _SSFHTTPHdrUTChunked(void)
                 size_t k;
 
                 n = 0;
+                /* Leading zeros? */
                 if (form == 0u)
                 {
+                    /* Yes */
                     for (k = 1; k < lineLen; k++) body[n++] = '0';
                     body[n++] = '1';
                 }
                 else
                 {
+                    /* No */
                     body[n++] = '1';
                     body[n++] = ';';
                     for (k = 2; k < lineLen; k++) body[n++] = 'e';
@@ -1833,6 +1900,7 @@ static void _SSFHTTPHdrUTChunkEncode(void)
                 else if (fn == 1u) need = 5u;
                 else
                 {
+                    /* No */
                     len = 0;
                     SSF_ASSERT(SSFHTTPHdrChunkBegin(buf, sizeof(buf), &len, fitLens[fn - 2u]));
                     need = len;
@@ -1888,10 +1956,10 @@ static void _SSFHTTPHdrUTChunkEncode(void)
         }
     }
 
-    /* Round trips: content cut into chunks, encoded, then decoded by both decoders (the */
-    /* encoder writes two digits per byte, so the decoder's line limit must take them all) */
+    /* Round trips: chunked, encoded, decoded by both; does the line limit take every digit? */
     if (SSF_HTTP_CONFIG_MAX_CHUNK_LINE >= SSF_HTTP_HDR_CHUNK_SIZE_MAX_DIGITS)
     {
+        /* Yes */
         static uint8_t content[300];
         static uint8_t enc[4096];
         static uint8_t dec[400];
@@ -1983,9 +2051,10 @@ void SSFHTTPHdrUnitTest(void)
 {
     _SSFHTTPHdrUTBuild();
     _SSFHTTPHdrUTParseHead();
-    /* These build heads of several fields throughout (SSF_HTTPHDR_UT_FIELDS) */
+    /* Does the field cap allow the tests that build heads of several fields? */
     if (SSF_HTTPHDR_UT_HAS_FIELDS)
     {
+        /* Yes */
         _SSFHTTPHdrUTContentLength();
         _SSFHTTPHdrUTContentLengthEdges();
         _SSFHTTPHdrUTTransferEncoding();

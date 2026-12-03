@@ -78,6 +78,10 @@ machine handler, where the client may be called back safely.
 - **Threads.** All calls come from the thread that runs `SSFSMTask()` and `SSFHTTPCTask()`.
 - **Contract checks (DBC).** Every function checks its arguments and the module state; a
   connection pointer must be a slot of the table, on a slot boundary, open and not closing.
+  Internal helpers with nothing to check have no contract checks: `_SSFHTTPCActive()` (no
+  arguments; it asserts the running machine is a slot's), `_SSFHTTPCTake()` (its callers check
+  the event first), `_SSFHTTPCFitsSize()` (every value is valid) and `_SSFHTTPCPollSoon()` (its
+  only argument is optional).
 - **Heap block size.** `Open()` sums the block (TLS session, buffers, host) in 64 bits and
   returns false if it does not fit a `size_t`: on a target whose `size_t` is 16 bits (XC16),
   buffer sizes that add up to 64 KiB or more are refused, never wrapped. On a host the unit test

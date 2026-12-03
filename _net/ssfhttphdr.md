@@ -34,12 +34,17 @@ is framed, decodes the chunked transfer coding, and writes the framing of a chun
   can never inject a CR, LF or NUL into the head (header injection, request splitting). Strings
   are NUL terminated, and the scan for each NUL stops one byte past the space the string could
   occupy. `Host` is written by `Begin()` only, and `AddField()` refuses any field named `Host`.
+- **Contract checks (DBC).** Every function checks its arguments and, for the chunked decoder,
+  that its state was set up by `SSFHTTPHdrChunkedInit()`. DBC exception (timing-critical):
+  `_SSFHTTPHdrIsTChar()` and `_SSFHTTPHdrIsValueChar()` run once per byte of a head or chunked
+  body and carry no asserts (their only argument is a byte, any value of which is valid), nor
+  does `_SSFHTTPHdrScanMax()`, whose size argument may be any value.
 - **Strict parsing.** `SSFHTTPHdrParseResponse()` rejects a bare CR or LF, obs-fold (a field line
   starting with a space or tab), whitespace between a field name and its colon, a field name that
   is not a token, a control character in a value or reason phrase, a malformed status line and a
   head with more than `SSF_HTTP_CONFIG_MAX_FIELDS` fields. Lenient head parsing is what makes
-  request smuggling and response splitting possible, so a future client gets this behaviour by
-  default.
+  request smuggling and response splitting possible, so ssfnetws and ssfhttpc get this behaviour
+  by default.
 - **Incremental and stateless.** Call the parser again on the same buffer as more bytes arrive.
   It validates every byte it sees, so most malformed input is rejected before the head is
   complete. `INCOMPLETE` means "valid so far, more bytes needed"; a caller whose buffer is already

@@ -94,9 +94,14 @@ typedef enum
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPHdrIsTChar(uint8_t c)
 {
-    if (((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')))
-    { return true; }
-    return (c != 0) && (memchr("!#$%&'*+-.^_`|~", c, 15) != NULL);
+    /* Is c a letter or a digit? */
+    if (((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || SSFIsDigit(c))
+    {
+        /* Yes */
+        return true;
+    }
+    /* No, is it one of the other tchars? */
+    return ((c != 0) && (memchr("!#$%&'*+-.^_`|~", c, 15) != NULL));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -104,23 +109,7 @@ static bool _SSFHTTPHdrIsTChar(uint8_t c)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPHdrIsValueChar(uint8_t c)
 {
-    return (c == '\t') || ((c >= 0x20u) && (c != 0x7Fu));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if c is a hex digit.                                                             */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPHdrIsHex(uint8_t c)
-{
-    return ((c >= '0') && (c <= '9')) || ((c >= 'a') && (c <= 'f')) || ((c >= 'A') && (c <= 'F'));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns the lower case of an ASCII letter, else c.                                            */
-/* --------------------------------------------------------------------------------------------- */
-static uint8_t _SSFHTTPHdrLower(uint8_t c)
-{
-    return ((c >= 'A') && (c <= 'Z')) ? (uint8_t)(c + ('a' - 'A')) : c;
+    return ((c == '\t') || ((c >= 0x20u) && (c != 0x7Fu)));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -142,7 +131,7 @@ static bool _SSFHTTPHdrEquals(const uint8_t *a, size_t aLen, SSFCStrIn_t bStr, b
         if (isCI)
         {
             /* Yes, compare lower-cased bytes */
-            if (_SSFHTTPHdrLower(a[i]) != _SSFHTTPHdrLower(cb)) return false;
+            if (SSFStrCharToLower((char)a[i]) != SSFStrCharToLower((char)cb)) return false;
         }
         else
         {
@@ -198,14 +187,18 @@ static bool _SSFHTTPHdrIsTarget(SSFCStrIn_t textStr, size_t textLen)
         {
             /* Yes, two hex digits must follow */
             if ((i + 2u) >= textLen) return false;
-            if ((_SSFHTTPHdrIsHex((uint8_t)textStr[i + 1u]) == false) ||
-                (_SSFHTTPHdrIsHex((uint8_t)textStr[i + 2u]) == false))
+            if ((SSFIsHex(textStr[i + 1u]) == false) || (SSFIsHex(textStr[i + 2u]) == false))
             { return false; }
             i += 2u;
             continue;
         }
-        if (((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')))
-        { continue; }
+        /* No, is it a letter or a digit? */
+        if (((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || SSFIsDigit(c))
+        {
+            /* Yes */
+            continue;
+        }
+        /* No, it must be one of the other characters a target allows */
         if ((c == 0) || (memchr("-._~:/?[]@!$&'()*+,;=", c, 21) == NULL)) return false;
     }
     return true;
@@ -225,8 +218,13 @@ static bool _SSFHTTPHdrIsHost(SSFCStrIn_t textStr, size_t textLen)
     {
         uint8_t c = (uint8_t)textStr[i];
 
-        if (((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')))
-        { continue; }
+        /* Is c a letter or a digit? */
+        if (((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || SSFIsDigit(c))
+        {
+            /* Yes */
+            continue;
+        }
+        /* No, it must be one of the other characters a host allows */
         if ((c != '-') && (c != '.') && (c != '_') && (c != '~')) return false;
     }
     return true;
@@ -242,9 +240,14 @@ static bool _SSFHTTPHdrIsValue(SSFCStrIn_t textStr, size_t textLen)
     SSF_REQUIRE(textStr != NULL);
 
     if (textLen == 0) return true;
+    /* Is there whitespace at either edge? */
     if ((textStr[0] == ' ') || (textStr[0] == '\t') || (textStr[textLen - 1u] == ' ') ||
         (textStr[textLen - 1u] == '\t'))
-    { return false; }
+    {
+        /* Yes */
+        return false;
+    }
+    /* No, every byte must be a field value byte */
     for (i = 0; i < textLen; i++)
     { if (_SSFHTTPHdrIsValueChar((uint8_t)textStr[i]) == false) return false; }
     return true;
@@ -264,8 +267,7 @@ static void _SSFHTTPHdrPut(uint8_t *buf, size_t *posInOut, const void *src, size
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the NUL-scan bound for a string that must fit in room bytes: room + 1, at most        */
-/* SIZE_MAX (H02).                                                                               */
+/* Returns the NUL-scan bound for a string that must fit in room bytes: room + 1, or SIZE_MAX.   */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFHTTPHdrScanMax(size_t room)
 {
@@ -294,17 +296,19 @@ bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_
     SSF_REQUIRE(hostStr != NULL);
 
     *lenOut = 0;
-    /* Each NUL scan is bounded by the whole buffer: a longer string cannot fit anyway. The */
-    /* bound is clamped so bufSize SIZE_MAX does not wrap it to 0 (H02). */
     scan = _SSFHTTPHdrScanMax(bufSize);
+
+    /* Is a string longer than the buffer, or not a valid method, target or host? */
     if ((_SSFHTTPHdrLen(methodStr, scan, &methodLen) == false) ||
         (_SSFHTTPHdrLen(targetStr, scan, &targetLen) == false) ||
-        (_SSFHTTPHdrLen(hostStr, scan, &hostLen) == false))
-    { return false; }
-    if ((_SSFHTTPHdrIsToken(methodStr, methodLen) == false) ||
+        (_SSFHTTPHdrLen(hostStr, scan, &hostLen) == false) ||
+        (_SSFHTTPHdrIsToken(methodStr, methodLen) == false) ||
         (_SSFHTTPHdrIsTarget(targetStr, targetLen) == false) ||
         (_SSFHTTPHdrIsHost(hostStr, hostLen) == false))
-    { return false; }
+    {
+        /* Yes */
+        return false;
+    }
 
     /* Port specified? */
     if (portOpt != 0)
@@ -319,8 +323,7 @@ bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_
         { portText[i] = (char)('0' + (p % 10u)); }
     }
 
-    /* Summed in 64 bits: each length fits bufSize, but with a 16-bit size_t their sum could */
-    /* wrap below it (H01) */
+    /* No, summed in 64 bits so the sum of lengths that each fit cannot wrap */
     need = ((uint64_t)methodLen + 1u + (uint64_t)targetLen +
             (sizeof(SSF_HTTP_HDR_VERSION_TEXT) - 1u) + (sizeof(SSF_HTTP_HDR_HOST_TEXT) - 1u) +
             (uint64_t)hostLen + (uint64_t)portLen + 2u);
@@ -357,13 +360,18 @@ bool SSFHTTPHdrReqAddField(uint8_t *buf, size_t bufSize, size_t *lenInOut, SSFCS
     SSF_REQUIRE(valueStr != NULL);
 
     left = bufSize - *lenInOut;
+
+    /* Is a string longer than the room left, not a valid name or value, or the name Host? */
     if ((_SSFHTTPHdrLen(nameStr, _SSFHTTPHdrScanMax(left), &nameLen) == false) ||
-        (_SSFHTTPHdrLen(valueStr, _SSFHTTPHdrScanMax(left), &valueLen) == false))
-    { return false; }
-    if ((_SSFHTTPHdrIsToken(nameStr, nameLen) == false) ||
-        (_SSFHTTPHdrIsValue(valueStr, valueLen) == false))
-    { return false; }
-    if (_SSFHTTPHdrEquals((const uint8_t *)nameStr, nameLen, "host", true)) return false;
+        (_SSFHTTPHdrLen(valueStr, _SSFHTTPHdrScanMax(left), &valueLen) == false) ||
+        (_SSFHTTPHdrIsToken(nameStr, nameLen) == false) ||
+        (_SSFHTTPHdrIsValue(valueStr, valueLen) == false) ||
+        _SSFHTTPHdrEquals((const uint8_t *)nameStr, nameLen, "host", true))
+    {
+        /* Yes */
+        return false;
+    }
+    /* No, summed in 64 bits so the sum of lengths that each fit cannot wrap */
     if (((uint64_t)nameLen + 2u + (uint64_t)valueLen + 2u) > (uint64_t)left) return false;
 
     pos = *lenInOut;
@@ -421,19 +429,30 @@ SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
         switch (st)
         {
         case SSF_HTTP_HDR_ST_STATUS:
-            /* "HTTP/" DIGIT "." DIGIT SP 3DIGIT: every byte has a fixed position */
-            if (i < 5u) { if (c != (uint8_t)statusPrefix[i]) return SSF_HTTP_HDR_MALFORMED; }
+            /* "HTTP/" DIGIT "." DIGIT SP 3DIGIT, each at a fixed position: a byte of "HTTP/"? */
+            if (i < 5u)
+            {
+                /* Yes */
+                if (c != (uint8_t)statusPrefix[i]) return SSF_HTTP_HDR_MALFORMED;
+            }
+            /* No, is it a version or status digit? */
             else if ((i == 5u) || (i == 7u) || (i >= 9u))
             {
-                if ((c < '0') || (c > '9')) return SSF_HTTP_HDR_MALFORMED;
+                /* Yes */
+                if (SSFIsDigit(c) == false) return SSF_HTTP_HDR_MALFORMED;
                 if (i == 5u) respOut->versionMajor = (uint8_t)(c - '0');
                 else if (i == 7u) respOut->versionMinor = (uint8_t)(c - '0');
                 else status = (uint16_t)((status * 10u) + (uint16_t)(c - '0'));
             }
+            /* No, the "." or the SP */
             else if ((i == 6u) && (c != '.')) return SSF_HTTP_HDR_MALFORMED;
             else if ((i == 8u) && (c != ' ')) return SSF_HTTP_HDR_MALFORMED;
+            else { /* No, as expected */ }
+
+            /* Is it the last digit of the status code? */
             if (i == (SSF_HTTP_HDR_STATUS_LINE_MIN - 1u))
             {
+                /* Yes */
                 if ((status < 100u) || (status > 599u)) return SSF_HTTP_HDR_MALFORMED;
                 respOut->status = status;
                 st = SSF_HTTP_HDR_ST_STATUS_END;
@@ -442,18 +461,33 @@ SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
 
         case SSF_HTTP_HDR_ST_STATUS_END:
             respOut->reasonOff = (uint16_t)(i + 1u);
-            if (c == ' ') st = SSF_HTTP_HDR_ST_REASON;
-            else if (c == '\r') { respOut->reasonOff = (uint16_t)i; st = SSF_HTTP_HDR_ST_LF; }
-            else return SSF_HTTP_HDR_MALFORMED;
+            /* Does a reason phrase follow? */
+            if (c == ' ')
+            {
+                /* Yes */
+                st = SSF_HTTP_HDR_ST_REASON;
+            }
+            /* No, is it the end of the status line? */
+            else if (c == '\r')
+            {
+                /* Yes, with no reason phrase */
+                respOut->reasonOff = (uint16_t)i;
+                st = SSF_HTTP_HDR_ST_LF;
+            }
+            else { /* No */ return SSF_HTTP_HDR_MALFORMED; }
             break;
 
         case SSF_HTTP_HDR_ST_REASON:
+            /* End of the reason phrase? */
             if (c == '\r')
             {
+                /* Yes */
                 respOut->reasonLen = (uint16_t)(i - respOut->reasonOff);
                 st = SSF_HTTP_HDR_ST_LF;
             }
+            /* No, it must be a reason phrase byte */
             else if (_SSFHTTPHdrIsValueChar(c) == false) return SSF_HTTP_HDR_MALFORMED;
+            else { /* No, more reason phrase */ }
             break;
 
         case SSF_HTTP_HDR_ST_LF:
@@ -462,20 +496,34 @@ SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
             break;
 
         case SSF_HTTP_HDR_ST_LINE_START:
-            /* A leading SP or HTAB would be obs-fold, which is refused */
-            if (c == '\r') st = SSF_HTTP_HDR_ST_END_LF;
-            else if (_SSFHTTPHdrIsTChar(c)) { nameOff = i; st = SSF_HTTP_HDR_ST_NAME; }
-            else return SSF_HTTP_HDR_MALFORMED;
+            /* Is it the empty line that ends the head? */
+            if (c == '\r')
+            {
+                /* Yes */
+                st = SSF_HTTP_HDR_ST_END_LF;
+            }
+            /* No, does a field name start here? */
+            else if (_SSFHTTPHdrIsTChar(c))
+            {
+                /* Yes */
+                nameOff = i;
+                st = SSF_HTTP_HDR_ST_NAME;
+            }
+            else { /* No, a leading SP or HTAB would be obs-fold */ return SSF_HTTP_HDR_MALFORMED; }
             break;
 
         case SSF_HTTP_HDR_ST_NAME:
+            /* End of the field name? */
             if (c == ':')
             {
+                /* Yes, the value sets its offsets */
                 nameLen = i - nameOff;
-                isValueStarted = false;                     /* Offsets set by the value */
+                isValueStarted = false;
                 st = SSF_HTTP_HDR_ST_VALUE;
             }
+            /* No, it must be a name byte */
             else if (_SSFHTTPHdrIsTChar(c) == false) return SSF_HTTP_HDR_MALFORMED;
+            else { /* No, more name */ }
             break;
 
         case SSF_HTTP_HDR_ST_VALUE:
@@ -490,8 +538,10 @@ SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
                 f = &respOut->fields[respOut->fieldCount];
                 f->nameOff = (uint16_t)nameOff;
                 f->nameLen = (uint16_t)nameLen;
+                /* Is the value empty? */
                 if (isValueStarted == false)
                 {
+                    /* Yes */
                     valueOff = i;
                     valueEnd = i;
                 }
@@ -500,12 +550,21 @@ SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
                 respOut->fieldCount++;
                 st = SSF_HTTP_HDR_ST_LF;
             }
+            /* No, it must be a field value byte */
             else if (_SSFHTTPHdrIsValueChar(c) == false) return SSF_HTTP_HDR_MALFORMED;
+            /* Is it a byte of the value, not OWS around it? */
             else if ((c != ' ') && (c != '\t'))
             {
-                if (isValueStarted == false) { isValueStarted = true; valueOff = i; }
+                /* Yes, is it the first? */
+                if (isValueStarted == false)
+                {
+                    /* Yes */
+                    isValueStarted = true;
+                    valueOff = i;
+                }
                 valueEnd = i + 1u;
             }
+            else { /* No, OWS */ }
             break;
 
         case SSF_HTTP_HDR_ST_END_LF:
@@ -684,34 +743,34 @@ bool SSFHTTPHdrFieldHasToken(const uint8_t *buf, const SSFHTTPHdrResponse_t *res
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with *valueOut set if s[0..len) is 1*DIGIT of at most UINT64_MAX, else false.    */
+/* Returns true with *valueOut set if s[0..sLen) is 1*DIGIT of at most UINT64_MAX, else false.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPHdrCLValue(const uint8_t *s, size_t len, uint64_t *valueOut)
+static bool _SSFHTTPHdrCLValue(const uint8_t *s, size_t sLen, uint64_t *valueOut)
 {
     char digits[SSF_DEC_MAX_STR_SIZE];
     size_t i;
 
-    SSF_REQUIRE((s != NULL) || (len == 0));
+    SSF_REQUIRE((s != NULL) || (sLen == 0));
     SSF_REQUIRE(valueOut != NULL);
 
     /* Only digits: ssfdec would also take spaces, a fraction, an exponent and trailing text */
-    if (len == 0) return false;
-    for (i = 0; i < len; i++)
+    if (sLen == 0) return false;
+    for (i = 0; i < sLen; i++)
     {
-        if ((s[i] < '0') || (s[i] > '9')) return false;
+        if (SSFIsDigit(s[i]) == false) return false;
     }
 
     /* Leading zeros do not change the value, and ssfdec counts them against its digit limit */
-    while ((len > 1u) && (s[0] == '0'))
+    while ((sLen > 1u) && (s[0] == '0'))
     {
         s++;
-        len--;
+        sLen--;
     }
-    if (len > SSF_DEC_MAX_STR_LEN) return false;
+    if (sLen > SSF_DEC_MAX_STR_LEN) return false;
 
     /* ssfdec takes a NUL-terminated string and checks for overflow */
-    memcpy(digits, s, len);
-    digits[len] = '\0';
+    memcpy(digits, s, sLen);
+    digits[sLen] = '\0';
     return SSFDecStrToUInt(digits, valueOut);
 }
 
@@ -868,9 +927,10 @@ static void _SSFHTTPHdrChunkDigit(SSFHTTPHdrChunked_t *dec, uint8_t c, uint8_t n
         dec->state = SSF_HTTP_HDR_CK_MALFORMED;
         return;
     }
-    /* No, leading zeros do not change the size and are not kept */
+    /* No, is it a digit to keep, not a leading zero? */
     if ((dec->digitCount > 0u) || (c != '0'))
     {
+        /* Yes */
         dec->digits[dec->digitCount] = (char)c;
         dec->digitCount++;
     }
@@ -899,7 +959,7 @@ static void _SSFHTTPHdrChunkSize(SSFHTTPHdrChunked_t *dec)
 
     /* The bytes are big-endian */
     dec->remain = 0;
-    for (i = 0; i < byteLen; i++) dec->remain = (dec->remain << 8) | bytes[i];
+    for (i = 0; i < byteLen; i++) dec->remain = ((dec->remain << 8) | bytes[i]);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1039,10 +1099,10 @@ SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_
         /* Is it a byte of the chunk-size line, which is limited in length? */
         if ((dec->state <= SSF_HTTP_HDR_CK_EXT_VAL_END) && (c != '\r'))
         {
-            /* Yes; the byte is counted in 32 bits before the 16-bit count takes it, so the */
-            /* count cannot wrap at a limit of 65535 (HTTPC-V03) */
+            /* Yes, counted in 32 bits so a limit of 65535 cannot wrap the count; over it? */
             if (((uint32_t)dec->lineLen + 1u) > SSF_HTTP_CONFIG_MAX_CHUNK_LINE)
             {
+                /* Yes */
                 dec->state = SSF_HTTP_HDR_CK_MALFORMED;
                 break;
             }
@@ -1054,9 +1114,10 @@ SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_
                  (dec->state == SSF_HTTP_HDR_CK_TRAILER_VALUE) ||
                  (dec->state == SSF_HTTP_HDR_CK_TRAILER_LF))
         {
-            /* Yes; counted as above (the limit may be 0 or 65535) */
+            /* Yes, counted as above; over the limit? */
             if (((uint32_t)dec->trailerLen + 1u) > SSF_HTTP_CONFIG_MAX_TRAILER_SIZE)
             {
+                /* Yes */
                 dec->state = SSF_HTTP_HDR_CK_MALFORMED;
                 break;
             }

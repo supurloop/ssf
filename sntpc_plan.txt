@@ -25,6 +25,7 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              run; see 9.12). G02 (ssfnettreck datagram mode) deferred 2026-12-03.
              M02 detailed plan (section 10) written 2026-12-03: U12..U14 approved 2026-12-03.
              M02 committed 1764f2c (spot-checked as M01; see 10.11).
+             M03 detailed plan (section 11) written 2026-12-03: U15..U18 approved 2026-12-03.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -37,6 +38,7 @@ Layout
   Section 8  SNTPC-G01 detailed plan (ssfnetsock datagram mode).
   Section 9  SNTPC-M01 detailed plan (ssfsntpc skeleton and wiring).
   Section 10 SNTPC-M02 detailed plan (packet codec, checks, era and time math).
+  Section 11 SNTPC-M03 detailed plan (the query cycle).
 
 Every task lists Change, Test and Done-when. Each task is meant to be one commit that builds,
 passes ./ssf, and leaves every other module unchanged in behavior. Changes are made TDD.
@@ -981,3 +983,158 @@ changes.
   - ./build-linux.sh no warnings; Cortex-M4 / M0+ compile; doccheck on ssfsntpc.md passes.
   - Until M03 calls them, the codec functions are used only by the unit-test wrappers; every
     SSF build enables the unit tests, and the build flags carry -Wno-unused.
+
+
+=====================================================================================================
+11. SNTPC-M03 DETAILED PLAN: the query cycle
+=====================================================================================================
+Supersedes the M03 entry in section 4.4 where they differ. One commit, done TDD (11.10).
+ssfsntpc only, plus new ssfsm event ids (integration wiring, as M01).
+
+11.1 SCOPE
+  In : the start delay; one query (open, resolve wait, send, reply wait, parse, close); the
+       time callback; the poll wait with jitter; a failed query's minimal handling (U16); Task's
+       pump and its next-timeout; the callback rules of D07; Stop from every state.
+  Out: rotation to the next server, backoff doubling, KoD actions, DISABLED and the
+       ALL_SERVERS_* events (M04). V01 runs it against real servers.
+
+11.2 FINDINGS THAT SHAPE THE DESIGN
+  - ssfhttpc splits the work: state handlers call open() / close() and run timers; the pump
+    (SSFHTTPCTask) calls pollOpen / send / recv and posts what it found to the machine once
+    (isOutcomePosted), and the machine runs the app's callbacks inside SSFSMTask()
+    (ssfhttpc.md:1398). The pump lowers *nextTimeoutOpt to SSF_HTTPC_CONFIG_OPEN_POLL_TICKS
+    while opening or blocked, as a resolver has no handle to wait on (ssfhttpc.c:2061).
+  - ssfsm stops a machine's timers on every state change and supports super states
+    (ssfsm.c:205-230): STOP can be handled once, in a super state for every started state, and
+    leaving a state cancels its timer. SSFSMStartTimer() restarts a timer of the same id.
+  - Callback depth guard: ssfhttpc counts app callbacks running (_ssfhttpcCallbackDepth) and
+    SSF_REQUIREs it zero in Task and the calls a callback may not make (ssfhttpc.c:100, 2439).
+  - SSF has no fake tick: tests of ssfhttpc and ssfawsprov use real ticks with small timeouts,
+    and ssfawsprov reaches its long backoff through a unit-test wrapper (ssfawsprov.c:1180).
+    The poll wait here is at least 3240 s and the retry wait 57.6 s (U18).
+  - With a fresh socket (and source port) per query, a datagram from an earlier query cannot
+    arrive on the current one; one that fails C2..C4 is spoofed or garbage (U17).
+
+11.3 STATE MACHINE (ssfsm; STARTED is a super state of every state but STOPPED)
+  STARTED     STOP -> close the transport if open -> STOPPED (reports STOPPED, as M01).
+  WAIT_START  entry: timer TO_WAIT = random 0..startJitterMax. TO_WAIT -> OPENING.
+  OPENING     entry: open(host, port) of the current server. false -> the query fails
+              (NO_REPLY, U16). Else timer TO_QUERY = resolveTimeout.
+              Pump: pollOpen() SUCCESS -> draw a nonzero nonce, build, T1 = SSFPortGetTick64()
+              just before send(); SUCCESS -> post SENT. WANT_* -> poll again (next timeout
+              lowered). ERROR / CLOSED -> post IO_FAIL.
+              SENT -> AWAIT_REPLY. TO_QUERY / IO_FAIL -> the query fails (NO_REPLY).
+  AWAIT_REPLY entry: timer TO_QUERY = replyTimeout.
+              Pump: recv() up to SSF_SNTPC_PKT_SIZE bytes, T4 = SSFPortGetTick64() after a
+              SUCCESS, parse. BAD_LENGTH / BAD_HEADER / BAD_ORIGIN -> discard, read again, at
+              most 4 datagrams a call (U17). Any other result -> store it and the time, post
+              REPLY. WANT_* -> wait. ERROR -> post IO_FAIL.
+              REPLY OK -> close, serverIndex filled, timeFn, -> WAIT_POLL.
+              REPLY other / TO_QUERY / IO_FAIL -> the query fails (BAD_REPLY / NO_REPLY).
+  WAIT_POLL   entry: timer TO_WAIT = pollWait(server's pollSec). TO_WAIT -> OPENING.
+  WAIT_RETRY  entry: timer TO_WAIT = 64 s +/-10% (U16). TO_WAIT -> OPENING.
+  A failed query: close the transport, report the event for the current server, -> WAIT_RETRY.
+  The transport is closed in every state's exit that holds it (OPENING, AWAIT_REPLY), so STOP
+  and every outcome close it once.
+  pollWait(p): p * TPS -/+ up to 10% (uniform over [0.9 p, 1.1 p] in ticks from ssfprng),
+  never below 3600 s (D10.6). Start delay: uniform 0..startJitterMax ticks inclusive.
+  Random ranges are drawn as a 64-bit value modulo the range size (bias below 2^-30).
+
+11.4 THE PUMP (SSFSNTPCTask)
+  SSF_REQUIRE initialized and no callback running. Not started, an outcome already posted, or a
+  state without I/O: returns false. OPENING / AWAIT_REPLY: as above; while waiting it lowers
+  *nextTimeoutOpt to SSF_SNTPC_CONFIG_IO_POLL_TICKS (new option, default SSF_TICKS_PER_SEC /
+  100, at least 1, as ssfhttpc). Returns true when it posted an outcome or discarded a
+  datagram (more may be waiting), else false.
+  The app loop is ssfhttpc's: SSFSMTask(), then SSFSNTPCTask(), then wait up to the lower of
+  the two next timeouts.
+
+11.5 CALLBACKS (D07 as amended by U15)
+  timeFn and eventFn run inside SSFSMTask() from the machine. While one runs: GetState and Stop
+  are allowed; Start, DeInit and Task SSF_REQUIRE no callback running (a depth counter).
+  Stop inside timeFn: the machine still moves to WAIT_POLL, then the posted STOP takes it to
+  STOPPED (the poll timer goes with it); nothing more is sent.
+
+11.6 ADDITIONS
+  _opt/ssfsm_opt.h: SSF_SM_EVENT_SNTPC_TO_WAIT, _TO_QUERY (timers), _SENT, _REPLY, _IO_FAIL
+  (pump). The U08 floor (1 timer, 3 events) still holds: one timer per state, and at most an
+  API event, a timer event and one pump outcome at once.
+  _opt/ssfsntpc_opt.h: SSF_SNTPC_CONFIG_IO_POLL_TICKS.
+  Singleton: current server index, nonce, T1, rx buffer (48 bytes, 4.3), tx buffer, the
+  stored reply result and time, isTransportOpen, isOutcomePosted, callbackDepth.
+  ssfsntpc.h: the comments on SSFSNTPCTimeFn_t / SSFSNTPCEventFn_t say "inside SSFSMTask()".
+  Unit-test block (U18): SSFPortTick_t _ssfSNTPCUTLastWait (the last TO_WAIT interval) and
+  SSFPortTick_t _SSFSNTPCPollWaitForTest(uint32_t pollSec).
+
+11.7 TESTS (fake datagram transport, now scripted: open's return, a queue of pollOpen
+  results, send's result and the bytes it saw, a queue of datagrams or results for recv, and
+  counts of each call; close counted and checked once per open)
+  T21  Start delay: startJitterMax 1..few ticks reaches OPENING by real time; _ssfSNTPCUTLastWait
+       within 0..startJitterMax over many Starts, both ends seen with a tiny range.
+  T22  Happy path: open with the server's host and port (default 123), pollOpen WANT_READ
+       twice then SUCCESS, one 48-byte request with byte 0 = 0x23 and a nonzero nonce, reply
+       built from that nonce -> timeFn once with serverIndex, the parsed time, localTick >=
+       T1; close once; WAIT_POLL with LastWait in [0.9 p, 1.1 p].
+  T23  Next timeout: lowered to IO_POLL_TICKS while opening and awaiting, left alone otherwise;
+       Task(NULL) fine; returns true after posting.
+  T24  Resolve timeout (pollOpen WANT_READ forever) and reply timeout (no datagram), each with
+       a few-tick timeout: NO_REPLY event, close once, WAIT_RETRY with LastWait in 64 s +/-10%.
+       open() false and pollOpen / send / recv ERROR: NO_REPLY likewise.
+  T25  U17: three garbage / wrong-origin / short datagrams, then the real reply in the same or
+       a later Task: one time delivered. Five junk datagrams: four read in one call, the fifth
+       next call. A genuine unsynchronized reply or KoD: BAD_REPLY, WAIT_RETRY.
+  T26  Waits: injecting TO_WAIT (the test posts the timer event) from WAIT_POLL and WAIT_RETRY
+       starts the next query on the same server; a second query uses a new nonce.
+  T27  Poll wait: _SSFSNTPCPollWaitForTest over many draws stays in [0.9 p, 1.1 p] ticks for
+       p = 3600, 86400, 604800, never below 3600 s; both halves seen.
+  T28  Stop in every state (WAIT_START, OPENING, AWAIT_REPLY, WAIT_POLL, WAIT_RETRY): STOPPED,
+       one STOPPED event, transport closed exactly once if it was open, no further I/O by Task;
+       then Start again works.
+  T29  Callbacks: inside timeFn and eventFn, Start / DeInit / Task assert and GetState / Stop
+       work; Stop inside timeFn ends STOPPED with no further query. Thread support 1 and 0.
+  Mutation check, each must fail a test: (a) no close on success, (b) T4 taken before recv,
+  (c) a refused-origin datagram ends the query, (d) pollWait floor removed, (e) retry wait
+  without jitter, (f) callback depth not checked in Task, (g) nonce reused across queries.
+
+11.8 CHECKS
+  As 10.6. Plus one run of the ssfsntpc driver against a local UDP responder is NOT part of
+  M03; that is V01.
+
+11.9 DOCUMENTATION
+  ssfsntpc.md: the query cycle, the app loop, Task's next timeout, the callback rules, the
+  new option; example updated to run the loop. Still "in development" until M05.
+
+11.10 TDD SEQUENCE (one commit)
+  S1  Event ids, option, scripted fake, test stubs; T21..T29; red.
+  S2  States, pump, waits, callbacks; green.
+  S3  gcov, mutation check, both thread-support builds, ASan / UBSan.
+  S4  ssfsntpc.md, ARM compile, doccheck. Commit; then record it in the plan.
+
+11.11 DECISIONS MADE IN THIS PLAN (U15..U18 approved 2026-12-03)
+  U15 Where the callbacks run (amends D07, which said inside SSFSNTPCTask()). APPROVED
+      2026-12-03: (a).
+      (a) Recommended: in the machine, inside SSFSMTask(), as ssfhttpc: the pump only does
+          I/O and posts what it found; every decision (time delivered, failover in M04, KoD)
+          is in one place, and the callbacks run in one known context.
+      (b) As D07 said: the pump calls timeFn as soon as a reply passes, and the machine
+          handles only the scheduling. The time reaches the app one SSFSMTask() sooner,
+          but decisions are split between the pump and the machine.
+  U16 What a failed query does in M03, before M04's failover. APPROVED 2026-12-03: (a).
+      (a) Recommended: report SERVER_NO_REPLY or SERVER_BAD_REPLY (a KoD counts as a bad
+          reply for now), close, and wait 64 s +/-10% on the same server. M04 replaces this
+          with rotation, doubling backoff, KoD actions and the ALL_SERVERS_* events.
+      (b) Bring rotation to the next server into M03 and leave only backoff and KoD to M04.
+  U17 A datagram that fails C2..C4 (too short, not a server reply, or the wrong nonce).
+      APPROVED 2026-12-03: (a).
+      (a) Recommended: discard it and keep waiting for the real reply until replyTimeout (RFC
+          5905 section 8 discards bogus packets); at most 4 read per Task call. Otherwise
+          anyone able to send to the client's port could fail every query.
+      (b) End the query as a bad reply (simpler; one forged packet costs a query).
+  U18 How tests reach waits of minutes to days without a fake clock. APPROVED 2026-12-03:
+      (a).
+      (a) Recommended: tests post the TO_WAIT timer event themselves (the ids are public in
+          ssfsm_opt.h; the transition then cancels the real timer), and check every interval
+          through _ssfSNTPCUTLastWait and _SSFSNTPCPollWaitForTest (ssfawsprov precedent).
+          Short timeouts (resolve, reply, start delay) run on real ticks.
+      (b) Add a tick-source hook to ssfport for tests; changes a shared module, and every
+          module's timers would need to honor it.

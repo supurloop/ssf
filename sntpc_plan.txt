@@ -30,6 +30,7 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              M04 detailed plan (section 12) written 2026-12-03: U19..U21 approved 2026-12-03.
              M04 committed 9ec609b (spot-checked as M01; see 12.11).
              M05 detailed plan (section 13) written 2026-12-03: U22..U25 approved 2026-12-03.
+             U26 approved 2026-12-03. M05 committed 30ee474 (spot-checked as M01; see 13.7).
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -1304,8 +1305,8 @@ ssfsntpc only; no new options, events or ssfsm ids.
 =====================================================================================================
 13. SNTPC-M05 DETAILED PLAN: documentation pass
 =====================================================================================================
-Supersedes the M05 entry in section 4.4 where they differ. One commit. Documentation only: no
-change to ssfsntpc.c / .h behavior (a header comment may be reworded to match the doc).
+Supersedes the M05 entry in section 4.4 where they differ. One commit. Documentation, plus the
+U26 fix (no callback but STOPPED, and no new I/O, after Stop()).
 
 13.1 SCOPE
   In : _net/ssfsntpc.md brought to the depth of ssfmqttc.md / ssfhttpc.md; _net/README.md row;
@@ -1384,7 +1385,38 @@ U25  Server names in examples. (a) Vendor-zone placeholders 0.vendor.pool.ntp.or
      RECOMMEND (a): copy-pasted examples end up in products.
      APPROVED 2026-12-03: (a) vendor-zone placeholders and the note.
 
+U26  (Found while writing 13.3's callback rules.) With thread support Stop() only queues STOP;
+     a reply, query timeout or wait timeout already queued is handled first, so timeFn /
+     eventFn can run, or open() be called on the next server, after Stop() returned. Stop()
+     from an event callback mid-failover likewise opens the next server before STOP is handled.
+     (a) Fix in M05, TDD: once Stop() is called, queued outcomes and waits are ignored and
+     nothing is reported but STOPPED; the doc promises "after Stop(), no callback but STOPPED
+     and no new I/O"; (b) a separate task before M06; (c) document as a trade-off.
+     APPROVED 2026-12-03: (a). M05 gains a code change: test T39, mutation check.
+
 13.6 SEQUENCE
   Write the doc; doccheck; review against code and tests; commit (ssfsntpc.md, _net/README.md,
   any header comment touched); then "sntpc_plan: record the M05 commit" with 13.7 AS BUILT.
+
+13.7 AS BUILT (30ee474)
+  - ssfsntpc.md rewritten to the 13.3 layout. Checked against the code while writing: every
+    assert and false return in the Function Reference read from ssfsntpc.c; callback timing read
+    from ssfsm.c (without thread support an event put outside a handler with an empty queue runs
+    at once, so callbacks can run inside SSFSNTPCTask() and SSFSNTPCStop()); the header's
+    callback comments, which said "inside SSFSMTask()", corrected.
+  - U26 found and fixed: _SSFSNTPCIsCurrent() also requires isStarted (queued SENT / REPLY /
+    IO_FAIL / TO_QUERY dropped after Stop); TO_WAIT ignored after Stop in WAIT_START, WAIT_POLL
+    and WAIT_RETRY; _SSFSNTPCFailover() goes to WAIT_RETRY without reporting or opening when the
+    event callback stopped the client. STOP, already queued, then reaches STOPPED.
+  - T39: Stop in the event callback of a no-reply and of a DENY (both thread modes); with thread
+    support, a queued reply, query timeout and wait timeout in each of the three wait states
+    after Stop: no time, no event but STOPPED, no open.
+  - Mutations, each fails: isStarted dropped from _SSFSNTPCIsCurrent; the failover guard
+    removed; each of the three TO_WAIT guards removed (the first T39 draft covered only WAIT_POLL,
+    so the WAIT_START and WAIT_RETRY guards survived; T39 extended).
+  - Results: T1..T39 pass with thread support 1 and 0, each also under ASan / UBSan; gcov every
+    line, untaken branches as 12.11; Cortex-M4 / M0+ compile; ./build-linux.sh clean; doccheck
+    on ssfsntpc.md: 9 blocks compiled, 8 reference blocks skipped, pass; every in-page anchor and
+    relative link resolves.
+  - _net/README.md row no longer says "in development".
 

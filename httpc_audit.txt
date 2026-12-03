@@ -14,7 +14,7 @@ Method     : Three independent reviews (security, correctness, ssfhttphdr), each
              tree. Every finding below was then checked against the code; the ones marked
              PROVED were reproduced by rerunning the probe against unmodified library source.
              No library or test file in the repo was changed.
-Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A13 FIXED.
+Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A14 FIXED.
 
 Summary
 -------
@@ -340,7 +340,7 @@ A13. Doc vs code                                                                
              text, ssfhttpc.h comment); Cancel() reports the status of a head received, also
              from headFn. doccheck passes.
 
-A14. Test coverage gaps (_net/ssfhttpc_ut.c)                                          INFO
+A14. Test coverage gaps (_net/ssfhttpc_ut.c)                                    INFO FIXED
     - *nextTimeoutOpt / return value after a connect, after the head is sent, between
       streamed pieces, and after posted events with thread support 1 (A03). Only the "nothing
       to pump" case (around line 426) and the poll cadence are covered.
@@ -349,6 +349,18 @@ A14. Test coverage gaps (_net/ssfhttpc_ut.c)                                    
       (A01, A02, A04). Only the stale-retry path is covered (around 4116 and 4687).
     - Request / Cancel repeated before SSFSMTask (A05); received bytes as idle progress in
       SENDING (A09).
+    Result : 2026-12-03, option (a). Covered by earlier fixes: the connect and first streamed
+             ask (A03), Cancel / Close from eventFn on the CLOSED, CONNECT_FAILED, TO_TOTAL and
+             CLOSING REQUEST paths (A01, A02, A04), repeated Request / Cancel (A05), idle
+             progress while sending (A09), the in-handler peak (A13). New:
+             _SSFHTTPCUTTaskContract, SSFHTTPCTask()'s return and *nextTimeoutOpt per phase
+             (connected, head sent, an outcome waiting for ssfsm with thread support 1,
+             waiting for the server, head, body, nothing more, a blocked send, every streamed
+             piece); _SSFHTTPCUTDoneAgain, Request() then Close() from doneFn after a peer
+             close and after the total deadline (the new request ends once, the failure's
+             CLOSED is the only event, the slot is freed). Both pin behaviour that was already
+             right, so no red; green in the default build and rows thread0 and httpc1
+             (0 warnings).
 
 Checked and found sound (ssfhttpc)
 ----------------------------------

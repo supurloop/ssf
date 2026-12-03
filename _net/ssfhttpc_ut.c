@@ -5423,6 +5423,155 @@ static void _SSFHTTPCUTPending(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Checks what SSFHTTPCTask() returns and does to *nextTimeoutOpt in each phase of a request     */
+/* (A14): connected, head sent, an outcome waiting for ssfsm, waiting for the server, head and  */
+/* body found, nothing more; a blocked send; and between streamed pieces.                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTTaskContract(void)
+{
+    static const SSFNetIOResult_t connectOk[] = { SSF_NET_IO_SUCCESS };
+    static const SSFHTTPCUTSendStep_t blocked[] = { { SSF_NET_IO_WANT_WRITE, 0 } };
+    static const char head[] = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nab";
+    static const uint8_t payload[10] = { 0 };
+    SSFHTTPCConnOpts_t opts;
+    SSFHTTPCUTRec_t rec;
+    SSFHTTPCConn_t *conn;
+    SSFPortTick_t to;
+    uint32_t k;
+
+    SSFHTTPCInit();
+    _SSFHTTPCUTOpts(&opts, SSF_HTTPC_UT_HOSTNAME, 0);
+    opts.keepAliveIdle = 0;
+
+    /* The connect is work; the head going out is work, and the timeout is never lowered */
+    conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+    _utMock[0].pollSeqOpt = connectOk;
+    _utMock[0].pollSeqLen = 1u;
+    _SSFHTTPCUTGet(conn, &rec);
+    _SSFHTTPCUTDrain();
+    to = SSF_MAX_NEXT_TIMEOUT;
+    SSF_ASSERT(SSFHTTPCTask(&to) && (to == SSF_MAX_NEXT_TIMEOUT));
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT(conn->state == SSF_HTTPC_STATE_SENDING);
+    to = SSF_MAX_NEXT_TIMEOUT;
+    SSF_ASSERT(SSFHTTPCTask(&to) && (to == SSF_MAX_NEXT_TIMEOUT));
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    /* Its outcome waits for SSFSMTask(): the slot is skipped, which is no work */
+    SSF_ASSERT(conn->isOutcomePosted);
+    SSF_ASSERT((SSFHTTPCTask(&to) == false) && (to == SSF_MAX_NEXT_TIMEOUT));
+#endif
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT(conn->state == SSF_HTTPC_STATE_RECV_HEAD);
+
+    /* Waiting for the server is no work and does not lower the timeout (ssfsm's timers do) */
+    SSF_ASSERT((SSFHTTPCTask(&to) == false) && (to == SSF_MAX_NEXT_TIMEOUT));
+
+    /* The head is work; the body bytes behind it are work; then nothing until more arrive */
+    _SSFHTTPCUTMockIn(0, head, strlen(head));
+    SSF_ASSERT(SSFHTTPCTask(&to) && (to == SSF_MAX_NEXT_TIMEOUT));
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT(conn->state == SSF_HTTPC_STATE_RECV_BODY);
+    SSF_ASSERT(SSFHTTPCTask(&to) && (to == SSF_MAX_NEXT_TIMEOUT));
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT(rec.bodyLen == 2u);
+    SSF_ASSERT((SSFHTTPCTask(&to) == false) && (to == SSF_MAX_NEXT_TIMEOUT));
+    _SSFHTTPCUTMockIn(0, "cd", 2u);
+    SSF_ASSERT(SSFHTTPCTask(&to) && (to == SSF_MAX_NEXT_TIMEOUT));
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((rec.result == SSF_HTTPC_RESULT_OK) && (rec.bodyLen == 4u));
+    _SSFHTTPCUTEnd(conn);
+
+    /* A blocked send is no work and lowers the timeout to the poll cadence */
+    conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+    _utMock[0].pollSeqOpt = connectOk;
+    _utMock[0].pollSeqLen = 1u;
+    _utMock[0].sendSeqOpt = blocked;
+    _utMock[0].sendSeqLen = 1u;
+    _SSFHTTPCUTGet(conn, &rec);
+    _SSFHTTPCUTDrain();
+    _SSFHTTPCUTPump();
+    SSF_ASSERT(conn->state == SSF_HTTPC_STATE_SENDING);
+    to = SSF_MAX_NEXT_TIMEOUT;
+    SSF_ASSERT((SSFHTTPCTask(&to) == false) &&
+               (to == (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS));
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTUntilFree(conn);
+
+    /* Streamed pieces of 3 bytes, each ready: every pass until the request is sent is work */
+    memset(&_utSrc, 0, sizeof(_utSrc));
+    _utSrc.data = payload;
+    _utSrc.len = sizeof(payload);
+    _utSrc.cap = 3u;
+    conn = _SSFHTTPCUTUpload(&rec, sizeof(payload));
+    for (k = 0; (k < 20u) && (conn->state == SSF_HTTPC_STATE_SENDING); k++)
+    {
+        to = SSF_MAX_NEXT_TIMEOUT;
+        SSF_ASSERT(SSFHTTPCTask(&to) && (to == SSF_MAX_NEXT_TIMEOUT));
+        _SSFHTTPCUTDrain();
+    }
+    SSF_ASSERT((conn->state == SSF_HTTPC_STATE_RECV_HEAD) && (_utSrc.pos == sizeof(payload)));
+    SSF_ASSERT(_utSrc.calls >= 4u);
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTUntilFree(conn);
+    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    SSFHTTPCDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Request() then Close() from doneFn, on a failure and on the total deadline (A14): the new     */
+/* request ends once, CANCELLED, and the slot is freed.                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTAgainDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result,
+                                 uint16_t status)
+{
+    SSFHTTPCReq_t req;
+
+    (void)status;
+    *(SSFHTTPCResult_t *)ctx = result;
+    _SSFHTTPCUTReq(&req, "GET", "/");
+    SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+    SSFHTTPCClose(conn);
+}
+
+static void _SSFHTTPCUTDoneAgain(void)
+{
+    SSFHTTPCUTRec_t rec;
+    SSFHTTPCConn_t *conn;
+    SSFHTTPCResult_t first;
+    uint32_t i;
+    uint32_t attempt;
+
+    SSFHTTPCInit();
+    for (i = 0; i < 2u; i++)
+    {
+        for (attempt = 1u; ; attempt++)
+        {
+            _SSFHTTPCUTSoftBegin();
+            _utTotal = (i == 0u) ? 0u : 30u;
+            conn = _SSFHTTPCUTAwait(&rec);
+            _utTotal = 0;
+            conn->req.doneFn = _SSFHTTPCUTAgainDone;
+            conn->req.ctxOpt = &first;
+            first = SSF_HTTPC_RESULT_MAX;
+            _utDoneCount = 0;
+            if (i == 0u) _utMock[0].isInClosed = true;
+            _SSFHTTPCUTUntilFree(conn);
+            SSF_HTTPC_UT_CHECK(first == ((i == 0u) ? SSF_HTTPC_RESULT_PEER_CLOSED :
+                                                     SSF_HTTPC_RESULT_TOTAL_TIMEOUT));
+            SSF_ASSERT(_utDoneCount == 1u);
+            /* The failure's CLOSED only: the connection was not open when doneFn closed it */
+            SSF_ASSERT((strcmp(rec.log, "CX") == 0) &&
+                       (rec.reason == ((i == 0u) ? SSF_HTTPC_REASON_PEER_CLOSED :
+                                                   SSF_HTTPC_REASON_TIMEOUT)));
+            SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+            if (_SSFHTTPCUTSoftEnd(attempt) == false) break;
+        }
+    }
+    _utDoneCount = 0;
+    SSFHTTPCDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Checks that a released slot's heap block is wiped: request head (credentials), body and the  */
 /* response, plain and https (A08).                                                              */
 /* --------------------------------------------------------------------------------------------- */
@@ -5613,6 +5762,8 @@ void SSFHTTPCUnitTest(void)
     _SSFHTTPCUTLoopCadence();
     _SSFHTTPCUTWipe();
     _SSFHTTPCUTPending();
+    _SSFHTTPCUTTaskContract();
+    _SSFHTTPCUTDoneAgain();
     _SSFHTTPCUTHelpers();
     SSFSMDeInit();
 }

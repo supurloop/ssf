@@ -3631,7 +3631,7 @@ changes only where a row fails: each such fix is red first in its row (or a unit
   S1 features.sh rows and the fixes they need; S2 coverage; S3 XC16 and the id-range check;
   S4 cross targets; S5 docs (ssfhttpc.md / ssfhttphdr.md test notes); commit.
 
-30.6 DECISIONS FOR THIS PLAN (pending)
+30.6 DECISIONS FOR THIS PLAN (U80..U82 approved 2026-12-02, each as recommended (a))
   U80 The unit tests under non-default options.
       (a) Recommended: make each test that assumes a default follow the option (sizes derived
           from it, or the case run only where the option allows it, with #if and a comment),

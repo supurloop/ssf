@@ -3256,6 +3256,37 @@ static void _SSFHTTPCUTBody(void)
     SSF_ASSERT((strcmp(rec.log, "CXD") == 0) && (rec.result == SSF_HTTPC_RESULT_IDLE_TIMEOUT));
     SSF_ASSERT((rec.reason == SSF_HTTPC_REASON_TIMEOUT) && (rec.status == 0u));
     _SSFHTTPCUTEnd(conn);
+
+    /* T8 Bytes received while the send is blocked are progress too: an early 413 trickled a */
+    /* byte every 10 ticks, far longer than idleTimeout (30) in all, is received (A09) */
+    for (attempt = 1u; ; attempt++)
+    {
+        static const char early[] = "HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n";
+        SSFPortTick_t next;
+        size_t k;
+
+        _SSFHTTPCUTSoftBegin();
+        _SSFHTTPCUTOpts(&opts, SSF_HTTPC_UT_HOSTNAME, 0);
+        opts.idleTimeout = 30u;
+        opts.keepAliveIdle = 0;
+        conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+        _utMock[0].pollSeqOpt = connectOk;
+        _utMock[0].pollSeqLen = 1u;
+        _utMock[0].sendSeqOpt = blocked;
+        _utMock[0].sendSeqLen = 1u;
+        _SSFHTTPCUTGet(conn, &rec);
+        _SSFHTTPCUTDrain();
+        for (k = 0; k < (sizeof(early) - 1u); k++)
+        {
+            next = _SSFHTTPCUTNow() + 10u;
+            _SSFHTTPCUTMockIn(0, &early[k], 1u);
+            while (_SSFHTTPCUTNow() < next) _SSFHTTPCUTPump();
+        }
+        _SSFHTTPCUTPumpUntil(&rec, 'D');
+        SSF_HTTPC_UT_CHECK((rec.result == SSF_HTTPC_RESULT_OK) && (rec.status == 413u));
+        _SSFHTTPCUTEnd(conn);
+        if (_SSFHTTPCUTSoftEnd(attempt) == false) break;
+    }
     for (attempt = 1u; ; attempt++)
     {
         _SSFHTTPCUTSoftBegin();

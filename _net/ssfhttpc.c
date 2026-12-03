@@ -2157,9 +2157,10 @@ static bool _SSFHTTPCPumpRecv(SSFHTTPCConn_t *conn)
     /* Did bytes arrive? */
     if ((r == SSF_NET_IO_SUCCESS) && (got > 0u))
     {
-        /* Yes */
+        /* Yes, progress for idleTimeout while sending too: bytes moving either way (A09) */
         SSF_ASSERT(got <= room);
         conn->rxLen += got;
+        conn->lastProgress = SSFPortGetTick64();
         _SSFHTTPCScanHead(conn);
         return (conn->isOutcomePosted == false);
     }

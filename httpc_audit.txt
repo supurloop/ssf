@@ -14,7 +14,7 @@ Method     : Three independent reviews (security, correctness, ssfhttphdr), each
              tree. Every finding below was then checked against the code; the ones marked
              PROVED were reproduced by rerunning the probe against unmodified library source.
              No library or test file in the repo was changed.
-Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A08 FIXED.
+Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A09 FIXED.
 
 Summary
 -------
@@ -253,7 +253,7 @@ A08. tx / rx buffers go back to the heap unwiped; BasicAuth leaves password byte
              group[3] wipe is by code read only. Stack and Size tables in ssfhttpc.md not
              re-measured (see the end of the fixes).
 
-A09. Bytes received while SENDING do not count as idle progress                       LOW
+A09. Bytes received while SENDING do not count as idle progress                 LOW FIXED
     Where  : _SSFHTTPCPumpRecv (ssfhttpc.c:2077-2083) never sets lastProgress; only sends
              (1985) and the body pump (2119) do.
     Defect : md 240 says bytes moving either way restart idleTimeout. A server that trickles
@@ -261,6 +261,13 @@ A09. Bytes received while SENDING do not count as idle progress                 
              SSF_HTTPC_RESULT_IDLE_TIMEOUT.
     Proof  : Reasoned (code read).
     Fix    : Set conn->lastProgress when _SSFHTTPCPumpRecv gets bytes.
+    Result : 2026-12-03, option (a). _SSFHTTPCPumpRecv sets lastProgress when bytes arrive
+             (RECV_HEAD is governed by the response timeout, and RECV_BODY resets lastProgress
+             on entry, so only SENDING's idle timer changes). Test: T8 "Bytes received while
+             the send is blocked are progress too": idleTimeout 30, send blocked, an early 413
+             trickled a byte every 10 ticks (about 520 ticks in all) is received, OK / 413, in
+             soft mode. Red before the fix (IDLE_TIMEOUT, longest pump gap 1 tick), green after;
+             features row thread0 passes (0 warnings).
 
 A10. target is not checked to be origin-form                                          INFO
     Where  : ssfhttpc.c:446 relies on _SSFHTTPHdrIsTarget (ssfhttphdr.c:185-210), which checks

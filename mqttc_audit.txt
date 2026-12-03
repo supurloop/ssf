@@ -25,7 +25,7 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              changed.
 Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
              C13 lists what was checked and found sound.
-             Fixed: C01, C03, C04, C05, C06, C07, C08, P01, P02.
+             Fixed: C01, C02, C03, C04, C05, C06, C07, C08, P01, P02.
 
 Summary
 -------
@@ -119,7 +119,7 @@ C01. TxPublish() is accepted while a failed connection is torn down             
              loop). Checked: SSFMQTTC, SSFAWSProv unit tests; config rows thread0,
              httpcmqttc, mqttcsmall; XC16 compile; doccheck unchanged (C11 item 11).
 
-C02. A completion callback that republishes on false loops forever in teardown       HIGH
+C02. A completion callback that republishes on false loops forever in teardown       HIGH  DONE
     Where  : ssfmqttc.c:473-490 (_SSFMQTTCTxCompleteList)
     Defect : The loop pops until the list is empty and calls txFn(false) before freeing the
              popped block. A txFn that republishes on failure (a common retry pattern; with
@@ -136,6 +136,14 @@ C02. A completion callback that republishes on false loops forever in teardown  
     Note   : Unreachable since the C01 fix (TxPublish() refuses once the link is closed, and
              every teardown closes it first); ScenarioTeardownTxPublish case 2 covers it. The
              defence-in-depth change above is still open.
+    Result : Closed as fixed by C01, no code change. TxPublish() refuses once the link is
+             closed, and every teardown closes it before draining, so a txFn(false) can no
+             longer push onto the list being drained. ScenarioTeardownTxPublish case 2 covers
+             it: a retry-on-false callback is called once and nothing is accepted (it failed
+             with the old gate). Bounding the drain loop, so that a future regression would
+             hit C01's empty-list assert on RECONNECT_WAIT / STOPPED entry instead of hanging,
+             was not done: with the gate in place no test could make it fail first, so it
+             would be untested code.
 
 C03. A burst of control packets exhausts the ssfsm event pool (thread support 1)     HIGH  DONE
     Where  : ssfmqttc.c:756-815 (_SSFMQTTCRxControlPost: one posted event per CONNACK,

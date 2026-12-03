@@ -45,6 +45,12 @@ extern "C" {
 #define SSF_HTTPC_CONFIG_SHUTDOWN_TICKS         (SSF_TICKS_PER_SEC * 2u)
 #endif
 
+/* 1 allows https connections (tlsOpt); 0 compiles the TLS calls out, so a build that only */
+/* opens plain TCP does not link ssftlsc and the crypto it needs; see ssfhttpc.md */
+#ifndef SSF_HTTPC_CONFIG_ENABLE_TLS
+#define SSF_HTTPC_CONFIG_ENABLE_TLS             (1u)
+#endif
+
 #if (SSF_HTTPC_CONFIG_MAX_CONNS < 1) || (SSF_HTTPC_CONFIG_MAX_CONNS > 64)
 #error SSF_HTTPC_CONFIG_MAX_CONNS must be 1..64.
 #endif
@@ -59,6 +65,9 @@ extern "C" {
 #endif
 #if (SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE < 64)
 #error SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE must be at least 64.
+#endif
+#if (SSF_HTTPC_CONFIG_ENABLE_TLS != 0) && (SSF_HTTPC_CONFIG_ENABLE_TLS != 1)
+#error SSF_HTTPC_CONFIG_ENABLE_TLS must be 0 or 1.
 #endif
 
 #ifdef __cplusplus

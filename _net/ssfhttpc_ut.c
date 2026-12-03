@@ -37,8 +37,10 @@
 #include "ssfport.h"
 #include "ssfsm.h"
 #include "ssfhttpc.h"
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
 #include "ssftlsc_ut_client.h"
 #include "ssftlsc_ut_rfc8448.h"
+#endif
 
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
 
@@ -390,6 +392,11 @@ static void _SSFHTTPCUTContracts(void)
     bad = opts;
     bad.tlsOpt = &tls;
     SSF_ASSERT_TEST((void)SSFHTTPCOpen(&bad, &conn));
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 0
+    /* TLS compiled out: any tlsOpt, even a valid one, is a contract failure */
+    tls.traceCtxOpt = NULL;
+    SSF_ASSERT_TEST((void)SSFHTTPCOpen(&bad, &conn));
+#endif
 
     /* Pointers that are not open connections: outside the table, off a slot, free, closing */
     SSF_ASSERT(SSFHTTPCOpen(&opts, &conn));
@@ -554,10 +561,12 @@ static void _SSFHTTPCUTValidate(void)
     SSF_ASSERT(SSFHTTPCOpen(&opts, &conn) && (conn->port == 80u) && (conn->tls == NULL));
     SSFHTTPCClose(conn);
     _SSFHTTPCUTDrain();
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
     opts.tlsOpt = &tls;
     SSF_ASSERT(SSFHTTPCOpen(&opts, &conn) && (conn->port == 443u) && (conn->tls != NULL));
     SSFHTTPCClose(conn);
     _SSFHTTPCUTDrain();
+#endif
     opts.portOpt = 8443u;
     SSF_ASSERT(SSFHTTPCOpen(&opts, &conn) && (conn->port == 8443u));
     SSFHTTPCClose(conn);
@@ -592,10 +601,16 @@ static void _SSFHTTPCUTMemory(void)
     SSF_ASSERT((const uint8_t *)conn->opts.host == (conn->rxBuf + opts.rxBufSize));
     SSFHTTPCClose(conn);
     _SSFHTTPCUTDrain();
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
     opts.tlsOpt = &tls;
+#endif
     SSF_ASSERT(SSFHTTPCOpen(&opts, &conn));
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
     SSF_ASSERT((void *)conn->tls == conn->block);
     SSF_ASSERT(conn->txBuf == ((uint8_t *)conn->block + sizeof(SSFTLSCSession_t)));
+#else
+    SSF_ASSERT((conn->tls == NULL) && (conn->txBuf == (uint8_t *)conn->block));
+#endif
     SSF_ASSERT(conn->rxBuf == (conn->txBuf + opts.txBufSize));
     SSF_ASSERT((const uint8_t *)conn->opts.host == (conn->rxBuf + opts.rxBufSize));
     SSFHTTPCClose(conn);
@@ -623,7 +638,9 @@ static void _SSFHTTPCUTMemory(void)
         for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
         {
             _SSFHTTPCUTOpts(&opts, SSF_HTTPC_UT_HOSTNAME, i);
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
             if ((i & 1u) != 0u) opts.tlsOpt = &tls;
+#endif
             SSF_ASSERT(SSFHTTPCOpen(&opts, &conns[i]));
         }
         for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++) SSFHTTPCClose(conns[i]);
@@ -831,12 +848,14 @@ static void _SSFHTTPCUTRequest(void)
     opts.portOpt = 443u;
     SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, "GET / HTTP/1.1\r\nHost: " SSF_HTTPC_UT_HOSTNAME
                                           ":443\r\n" SSF_HTTPC_UT_AE "\r\n"));
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
     opts.tlsOpt = &tls;
     SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, "GET / HTTP/1.1\r\nHost: " SSF_HTTPC_UT_HOSTNAME "\r\n"
                                           SSF_HTTPC_UT_AE "\r\n"));
     opts.portOpt = 80u;
     SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, "GET / HTTP/1.1\r\nHost: " SSF_HTTPC_UT_HOSTNAME
                                           ":80\r\n" SSF_HTTPC_UT_AE "\r\n"));
+#endif
     opts.portOpt = 0;
     opts.tlsOpt = NULL;
 
@@ -1502,6 +1521,7 @@ static void _SSFHTTPCUTConnect(void)
     SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
 }
 
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
 /* Release hook state: the TLS session must be wiped before its block is freed */
 static uint32_t _utWipedCount;
 
@@ -1935,6 +1955,7 @@ static void _SSFHTTPCUTTls(void)
     SSFHTTPCDeInit();
     SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
 }
+#endif /* SSF_HTTPC_CONFIG_ENABLE_TLS */
 
 /* The idleTimeout of connections _SSFHTTPCUTConnected() opens, if not 0 */
 static SSFPortTick_t _utIdle;
@@ -5046,7 +5067,9 @@ void SSFHTTPCUnitTest(void)
     _SSFHTTPCUTMemory();
     _SSFHTTPCUTRequest();
     _SSFHTTPCUTConnect();
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
     _SSFHTTPCUTTls();
+#endif
     _SSFHTTPCUTSending();
     _SSFHTTPCUTFieldCap();
     /* These use heads of two fields (e.g. Content-Length and Connection); under a field limit */

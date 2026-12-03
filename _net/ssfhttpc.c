@@ -73,7 +73,9 @@ static const char *const _ssfhttpcHeadMethod[] = { "HEAD" };
 #define SSF_HTTPC_CHUNK_ROOM_MIN (SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN + 1u + 2u + 5u)
 
 /* Offered with ALPN on every https connection (RFC 7301 6, RFC 9112) */
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
 static const char *const _ssfhttpcAlpn[] = { "http/1.1" };
+#endif
 
 /* One state machine per slot, from the block reserved in ssfsm_opt.h */
 typedef char _SSFHTTPCSMBlockSize[((SSF_SM_HTTPC_LAST - SSF_SM_HTTPC + 1) ==
@@ -527,7 +529,9 @@ static void _SSFHTTPCRelease(SSFHTTPCConn_t *conn)
     SSF_REQUIRE(conn->isTransportOpen == false);
 
     /* The TLS session's keys and state are wiped before the memory goes back */
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
     if (conn->tls != NULL) SSFTLSCDeInit(conn->tls);
+#endif
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
     if (_SSFHTTPCReleaseHookForTest != NULL) _SSFHTTPCReleaseHookForTest(conn);
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
@@ -1286,6 +1290,7 @@ static void _SSFHTTPCDeliver(SSFHTTPCConn_t *conn)
         {
             if (_SSFHTTPCIsBodyEnd(conn))
             {
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
                 /* Over TLS a body ended by the close needs close_notify [9112 9.8] (U52) */
                 if ((conn->framing == SSF_HTTPC_FRAMING_CLOSE) && (conn->tls != NULL) &&
                     (SSFTLSCIsPeerCloseNotify(conn->tls) == false))
@@ -1294,6 +1299,7 @@ static void _SSFHTTPCDeliver(SSFHTTPCConn_t *conn)
                                       SSF_HTTPC_REASON_PEER_CLOSED);
                     return;
                 }
+#endif /* SSF_HTTPC_CONFIG_ENABLE_TLS */
 
                 /* The body is whole; any bytes still buffered follow it (U48) */
                 _SSFHTTPCComplete(conn, conn->status, 0);
@@ -1584,6 +1590,9 @@ bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut)
     SSF_REQUIRE(opts->tcp->recv != NULL);
     SSF_REQUIRE(opts->tcp->shutdown != NULL);
     SSF_REQUIRE(opts->tcp->close != NULL);
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 0
+    SSF_REQUIRE(opts->tlsOpt == NULL);  /* https needs SSF_HTTPC_CONFIG_ENABLE_TLS 1 */
+#endif
     SSF_REQUIRE((opts->tlsOpt == NULL) || (opts->tlsOpt->trust != NULL));
     SSF_REQUIRE((opts->tlsOpt == NULL) ||
                 ((opts->tlsOpt->traceFnOpt != NULL) || (opts->tlsOpt->traceCtxOpt == NULL)));
@@ -1636,6 +1645,7 @@ bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut)
         return false;
     }
 
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
     /* Yes, an https session over the app's TCP: ALPN, trace, a client chain that fits its key */
     if (tlsSize > 0u)
     {
@@ -1652,6 +1662,7 @@ bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut)
             return false;
         }
     }
+#endif /* SSF_HTTPC_CONFIG_ENABLE_TLS */
 
     /* The slot is in use from here */
     memset(conn, 0, sizeof(*conn));
@@ -1920,7 +1931,11 @@ static void _SSFHTTPCPumpOpen(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOp
     SSF_REQUIRE(conn != NULL);
 
     /* A TLS failure before the ClientHello was sent is a failure to connect (U35) */
+#if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
     hs = (conn->tls != NULL) ? SSFTLSCGetHandshakeState(conn->tls) : SSF_TLSC_HS_SEND_CH;
+#else
+    hs = SSF_TLSC_HS_SEND_CH;
+#endif
     top = _SSFHTTPCTop(conn);
     r = top->pollOpen(top);
 

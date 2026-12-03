@@ -47,7 +47,8 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              after Cloudflare heads failed, with tests; full ./ssf not run).
              V03 committed 905bd9b (matrix rows, _net coverage, XC16, 12 cross targets run
              one at a time; see 30.7). The m68k ssfmpool test fixed in faeb564: all 12 pass.
-             V04 plan (section 31): U83..U85 approved 2026-12-03 as (a).
+             V04 done, uncommitted (stack and size in ssfhttpc.md, SSF_HTTPC_CONFIG_ENABLE_TLS,
+             tools/stack-usage; see 31.8).
              M14 (optional).
              G08 added 2026-12-02 from the audit of 3b57e1c (ssftlsc accessor, amends U35):
              awaiting approval.
@@ -876,7 +877,8 @@ HTTPC-V03  Config matrix, coverage, cross targets
 
 HTTPC-V04  Stack and size
   Change : Measure SSFHTTPCTask() stack excluding the inner tlsc pollOpen (which is documented,
-           ~11.6 KB) and code size on Cortex-M4 -Os, following the existing audit method.
+           ~10.3 KB; 11.6 KB before the RSA-4096 audit cut RSA sign, see 31.3) and code size on
+           Cortex-M4 -Os, following the existing audit method.
   Done   : Figures in ssfhttpc.md.
 
 
@@ -3784,3 +3786,20 @@ Cortex-M4 -Os and records them in ssfhttpc.md. Code changes only as decided belo
           unit-test-off tree for Cortex-M4 and print the tables). Host-only tooling; no SSF
           code.
       (b) The method in 31.2 only; the script stays in the session scratch area.
+
+31.8 RESULT (2026-12-03)
+  S1 U83: SSF_HTTPC_CONFIG_ENABLE_TLS (ssfhttpc_opt.h, default 1, checked 0 or 1). At 0 the
+     ssftlsc calls in ssfhttpc.c (four places) are compiled out and Open() requires tlsOpt NULL;
+     the https test (_SSFHTTPCUTTls and its certificate data) and the https cases of the
+     validate, memory and request tests compile out, and a contract case checks that a valid
+     tlsOpt is refused. features.sh row tls0: first red (ssfhttpc.c Open contract, as
+     expected), then 0 warnings and both HTTP suites pass; httpcfloor and thread0 still pass.
+     ssfhttpc.c and ssfhttpc_ut.c compile with 0 warnings for Cortex-M4 under build-arm.sh's
+     warning set at TLS 0 and 1.
+  S2 U85: tools/stack-usage/run.sh (stack <entry>..., size <prefix>...; CPU, DEFS) and
+     stack.py. Its figures match 31.3 (size within 16 bytes of the scratch images: the
+     public-function list is now taken from the headers). TLS 0: ssfhttpc alone links at
+     20,874 B flash (108,351 with TLS), SSFHTTPCOpen 168 B, SSFHTTPCTask 1,368 B.
+  S3 ssfhttpc.md: Stack and Size section, the option, the tlsOpt contract, the dependency and
+     validation notes. U84: _net/README.md pollOpen 10.3 KB (chain verification the peak;
+     CertificateVerify 10.1 KB with RSA-4096, about 4.1 KB with EC keys); section 5 entry.

@@ -54,6 +54,7 @@
 #   interim0, interim255           SSF_HTTPC_CONFIG_MAX_INTERIM
 #   host2        SSF_HTTPC_CONFIG_MAX_HOST_SIZE 2 (a one-character host)
 #   bufmin       SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE and _MIN_RX_BUF_SIZE 64, the lowest accepted
+#   tls0         SSF_HTTPC_CONFIG_ENABLE_TLS 0 (plain TCP only; the https tests compile out)
 #
 # The curve / RSA-size combinations and crypto profiles of run.sh (which needs MSBuild on
 # Windows and runs the full suite), here with the targeted tests:
@@ -134,6 +135,7 @@ interim0|SSF_HTTPC_CONFIG_MAX_INTERIM=0
 interim255|SSF_HTTPC_CONFIG_MAX_INTERIM=255
 host2|SSF_HTTPC_CONFIG_MAX_HOST_SIZE=2
 bufmin|SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE=64 SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE=64
+tls0|SSF_HTTPC_CONFIG_ENABLE_TLS=0
 "
 
 # Header that holds a macro's #define, from its prefix
@@ -193,7 +195,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         mqttc*)  vt="$TESTS $MQTTC_TESTS" ;;
         thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest $HTTP_TESTS" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;
-        httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin) vt="$HTTP_TESTS" ;;
+        httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin|tls0) vt="$HTTP_TESTS" ;;
     esac
     # One-test-per-process harness linked against the variant's own objects
     {

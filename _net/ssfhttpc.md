@@ -14,7 +14,7 @@ machine handler, where the client may be called back safely.
 
 <!-- doccheck: include ssfhttpc.h ssfsm.h ssfnetsock.h ssfjson.h ssfmqttc.h -->
 
-[Dependencies](#dependencies) | [Design](#design) | [Lifecycle](#lifecycle) | [Buffers and Memory](#buffers-and-memory) | [Callbacks](#callbacks) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
+[Dependencies](#dependencies) | [Design](#design) | [Lifecycle](#lifecycle) | [Buffers and Memory](#buffers-and-memory) | [Stack and Size](#stack-and-size) | [Callbacks](#callbacks) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
 
 <a id="dependencies"></a>
 
@@ -27,7 +27,7 @@ machine handler, where the client may be called back safely.
   [`_opt/ssfsm_opt.h`](../_opt/ssfsm_opt.h)
 - [`ssfhttphdr.h`](ssfhttphdr.md) — request heads, response heads, body framing and chunked coding
 - [`ssftlsc.h`](README.md#ssftlsc-tls-13-client) — the TLS session of an https connection,
-  layered over the app's TCP transport
+  layered over the app's TCP transport; not linked when `SSF_HTTPC_CONFIG_ENABLE_TLS` is 0
 - [`_codec/ssfstr.h`](../_codec/ssfstr.md) — bounded string lengths and comparison
 - [`_codec/ssfmatch.h`](../_codec/ssfmatch.md) — case-insensitive field names
 - [`_codec/ssfdec.h`](../_codec/ssfdec.md) — Content-Length values
@@ -451,6 +451,65 @@ the transport gracefully first.
   use `open()` refuses and the request ends `SSF_HTTPC_RESULT_CONNECT_FAILED`. Size it for the
   connections that may open at the same moment (ssfmqttc's included), or use IPv4 literals.
 
+<a id="stack-and-size"></a>
+
+## [↑](#ssfhttpc--http11-client) Stack and Size
+
+Measured 2026-12-03 on Cortex-M4 with arm-none-eabi-gcc 15.2 `-Os`, thread support 0 and the
+default options, by [`tools/stack-usage/run.sh`](../tools/stack-usage/run.sh): stack is the sum
+of frames along the deepest static call path (the handlers ssfsm dispatches included; calls
+the code cannot make pruned); size is a linked image (`--gc-sections`) that keeps every public
+function of the modules named. Other compilers and options give other numbers.
+
+**Stack, bytes**, each call and everything it calls directly; not the transport and app
+callbacks, which are called through pointers (next table). A posted event runs inside the call
+that posts it when ssfsm is idle, so `Request()`, `Close()`, `Cancel()` and `SSFHTTPCTask()`
+include a state handler.
+
+| Call | Peak | With `SSF_HTTPC_CONFIG_ENABLE_TLS` 0 |
+|---|---|---|
+| `SSFHTTPCTask()` | 1,408 | 1,368 |
+| `SSFHTTPCOpen()` | 1,528 (checks a client certificate against its key) | 168 |
+| `SSFHTTPCRequest()` | 992 | 952 |
+| `SSFHTTPCClose()`, `SSFHTTPCCancel()` | 896, 904 | 856, 864 |
+| `SSFHTTPCDeInit()` | 792 | 168 |
+| `SSFSMTask()` running a connection's handler | 952 | 912 |
+| `SSFHTTPCInit()`, `BasicAuth()`, `BodyToBuf()`, `GetState()`, `IsBusy()` | 128 at most | 128 at most |
+
+**Stack in use where a pointer is called**, to add to the callee's own need:
+
+| Called | Under `SSFHTTPCTask()` | Under `SSFSMTask()` |
+|---|---|---|
+| `doneFn`, `eventFnOpt` | 1,176 | 720 |
+| `headFnOpt` | 1,136 | 680 |
+| `bodyOutFnOpt`, `bodyInFnOpt` | 704, 664 | 248, 208 |
+| transport `close()`, `open()` | 1,168, 752 | 712, 296 |
+| transport `pollOpen()`, `send()`, `recv()`, `shutdown()` | 56 to 88 | — |
+
+`Request()`, `Close()` and `Cancel()` call the same pointers with at most 40 bytes more than
+`SSFSMTask()`. Over https the transport is ssftlsc's: `pollOpen()` 10,304 (chain verification),
+`recv()` 2,664, `send()` 2,624, `close()` and `shutdown()` 736 each. So `SSFHTTPCTask()` over
+https needs about 10.4 KB (56 + 10,304) plus the TCP transport under ssftlsc and libc;
+ssfhttpc adds 56 bytes to the handshake's own peak. Over plain TCP it needs the largest of
+1,408, 1,176 plus the heaviest of `doneFn` / `eventFnOpt`, and 88 plus the TCP transport's
+`recv()`.
+
+**Size, bytes** (flash = text + data, RAM = bss; the heap each connection allocates is in
+[Buffers and Memory](#buffers-and-memory)):
+
+| Image | Flash | RAM |
+|---|---|---|
+| ssfmqttc and ssftlsc | 106,263 | 1,108 |
+| the same with ssfhttpc | 121,719 | 2,396 |
+| ssfhttpc alone | 108,351 | 2,012 |
+| ssfhttpc alone, `SSF_HTTPC_CONFIG_ENABLE_TLS` 0 | 20,874 | 1,988 |
+
+Added to the MQTT-over-TLS image, ssfhttpc costs 15,456 bytes of flash (ssfhttpc 8,119,
+ssfhttphdr 4,178, ssfdec 1,536, ssfhex 464, ssfbase64 328, strings and small helpers the rest)
+and 1,288 of RAM (the slot table). On its own it links ssftlsc and the crypto ssftlsc needs,
+about 87 KB, even if no connection uses https: an application that only opens plain TCP sets
+`SSF_HTTPC_CONFIG_ENABLE_TLS` to 0.
+
 <a id="callbacks"></a>
 
 ## [↑](#ssfhttpc--http11-client) Callbacks
@@ -551,6 +610,7 @@ ssfhttpc is configured in [`_opt/ssfhttpc_opt.h`](../_opt/ssfhttpc_opt.h):
 | `SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE` | `256` | Smallest `rxBufSize` accepted. |
 | `SSF_HTTPC_CONFIG_MAX_INTERIM` | `8` | Interim (1xx) response heads skipped per request, 0..255; one more fails the request as malformed. |
 | `SSF_HTTPC_CONFIG_SHUTDOWN_TICKS` | `SSF_TICKS_PER_SEC * 2` | Longest a graceful close may wait for `shutdown()` before it is cut off with `close()`. |
+| `SSF_HTTPC_CONFIG_ENABLE_TLS` | `1` | 1 allows https connections (`tlsOpt`). 0 compiles the TLS calls out: `tlsOpt` must be NULL, and a build that opens only plain TCP does not link ssftlsc and its crypto (about 87 KB on Cortex-M4; see [Stack and Size](#stack-and-size)). |
 | `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Longest wait between `pollOpen()` calls while connecting, and between `send()` calls while sending is blocked; `SSFHTTPCTask()` lowers `*nextTimeoutOpt` to it. |
 
 The response head parser's limits are ssfhttphdr's, in [`_opt/ssfhttp_opt.h`](../_opt/ssfhttp_opt.h):
@@ -626,7 +686,7 @@ Binds a free slot to the origin in `opts` and allocates its memory. No network I
 | `host` | Non-empty DNS name or IPv4 address; copied. Longer than the configured maximum, or refused by the head builder: `false`. |
 | `portOpt` | 0 for the scheme's default (80 / 443). |
 | `tcp` | App-owned TCP transport with all six operations; must outlive the connection. |
-| `tlsOpt` | NULL for http. For https: `trust` is required; `clientChainDerOpt`, `clientChainLensOpt`, `clientChainCount` and `clientKeyOpt` give a client certificate (all or none; a chain that does not match its key makes the call `false`); a `traceCtxOpt` needs a `traceFnOpt`. App owned, with everything it points to. |
+| `tlsOpt` | NULL for http; must be NULL when `SSF_HTTPC_CONFIG_ENABLE_TLS` is 0. For https: `trust` is required; `clientChainDerOpt`, `clientChainLensOpt`, `clientChainCount` and `clientKeyOpt` give a client certificate (all or none; a chain that does not match its key makes the call `false`); a `traceCtxOpt` needs a `traceFnOpt`. App owned, with everything it points to. |
 | `userAgentOpt` | NULL for none, else sent as `User-Agent` with each request; copied into each head. |
 | `txBufSize`, `rxBufSize` | At least the configured minimums; the tx buffer must hold the shortest request head. |
 | `connectTimeout` | Above 0: the most a connection may take to open, TLS handshake included. |
@@ -1650,7 +1710,7 @@ bool ExampleOpenMTLS(SSFHTTPCConn_t **connOut)
   `--public` also against public services (CDNs, echo and JSON APIs, Basic auth, a 1 MB download).
   `tools/config-matrix/features.sh` builds and tests it with each option at its edges (1 and 64
   connections, ssfsm's pools at their floor, alone and with ssfmqttc, 0 and 255 interims, a
-  one-character host, the smallest buffers, thread support 0), and `tools/cross-test` runs the
+  one-character host, the smallest buffers, thread support 0, TLS compiled out), and `tools/cross-test` runs the
   unit suite on 32-bit and big-endian targets under QEMU. The unit tests of timeouts run on real
   time; a case that fails after the host stopped the test (a gap of 10 ms or more between two
   pumps) runs again, up to 10 times, and any other failure is reported at its own line.

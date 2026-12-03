@@ -3,8 +3,9 @@
 [SSF](../README.md) | [Network](README.md)
 
 Builds HTTP/1.1 request heads, parses response heads (RFC 9112) and judges their body framing
-fields, with no I/O, no state and no allocation. It is the head codec shared by SSF's HTTP users:
-the WebSocket handshake in [`ssfnetws`](ssfnetws.md) today, and a full HTTP/1.1 client later.
+fields, with no I/O, no allocation and no state of its own (the chunked decoder's state is a
+struct the caller owns). It is the head codec shared by SSF's HTTP users: the WebSocket
+handshake in [`ssfnetws`](ssfnetws.md) and the HTTP/1.1 client [`ssfhttpc`](ssfhttpc.md).
 Message bodies themselves are read and written by the caller; this module tells it how a body
 is framed, decodes the chunked transfer coding, and writes the framing of a chunked body.
 
@@ -571,12 +572,15 @@ ok = ok && SSFHTTPHdrChunkLast(body, sizeof(body), &bodyLen);
 - **Re-parsing is quadratic in the worst case.** The parser is stateless, so a caller re-parses
   the whole buffer each time bytes arrive. A server that sends one byte per segment costs
   O(n²) byte steps: about 0.5 M for ssfnetws' 1 KB handshake buffer, but about 2 G for a 64 KB
-  head on a slow CPU. A future HTTP client with large head buffers should resume parsing from
-  the last complete line, or cap the head size well below the maximum.
+  head on a slow CPU. A caller with large head buffers should re-parse only when it has a new
+  complete line, or cap the head size well below the maximum.
+  [`ssfhttpc`](ssfhttpc.md#design-receiving) re-parses only when the new bytes contain a line
+  feed, so at most `SSF_HTTP_CONFIG_MAX_FIELDS` + 2 times per head.
 - **1xx responses come back `COMPLETE`.** A client must skip interim responses (RFC 9110 15.2)
-  and parse the next head. ssfnetws needs exactly a 101, so this does not affect it.
+  and parse the next head. ssfnetws needs exactly a 101, so this does not affect it; ssfhttpc
+  drops interim heads (up to `SSF_HTTPC_CONFIG_MAX_INTERIM`) and parses the next.
 - **The target's form is not matched to the method.** `GET *` or `GET host:443` builds; the
-  caller picks the form.
+  caller picks the form. ssfhttpc sends only origin-form targets (starting with `/`).
 - **Repeated Content-Length values are collapsed, empty ones refused.** Identical repeats are
   accepted and compared by value (`42, 042` is 42), the "replace" choice RFC 9110 8.6 allows. An
   empty element (`42, ,42`, a trailing comma, an empty field) makes the field invalid, although

@@ -14,7 +14,7 @@ Method     : Three independent reviews (security, correctness, ssfhttphdr), each
              tree. Every finding below was then checked against the code; the ones marked
              PROVED were reproduced by rerunning the probe against unmodified library source.
              No library or test file in the repo was changed.
-Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A06 FIXED.
+Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A07 FIXED.
 
 Summary
 -------
@@ -209,7 +209,7 @@ A06. Stale bytes on a kept connection are taken as the next request's response  
              the PROTOCOL reason row, a "Stale bytes on a kept connection" rule, the states
              text.
 
-A07. 16-bit size_t: txBufSize / rxBufSize >= 64 KiB overflow the heap block            LOW
+A07. 16-bit size_t: txBufSize / rxBufSize >= 64 KiB overflow the heap block      LOW FIXED
     Where  : ssfhttpc.c:1514 (_SSFHTTPCAddSize(size_t *, size_t)), 1623-1624, 1636-1638;
              fields are uint32_t (ssfhttpc.h:177-178)
     Defect : The uint32_t sizes narrow silently to size_t, so the overflow check passes and a
@@ -221,6 +221,16 @@ A07. 16-bit size_t: txBufSize / rxBufSize >= 64 KiB overflow the heap block     
     Proof  : PROVED by simulation (the function copied with size_t = uint16_t).
     Fix    : Refuse sizes above SIZE_MAX before converting, or have _SSFHTTPCAddSize take and
              compare uint32_t.
+    Result : 2026-12-03, option (a). Open() sums the block (TLS session, tx, rx, host NUL) in
+             uint64_t and refuses it unless it survives a round trip through size_t
+             (_SSFHTTPCFitsSize, replacing _SSFHTTPCAddSize); each part then fits size_t too.
+             Under the unit test a limit _SSFHTTPCSizeMaxForTest (default SIZE_MAX) emulates a
+             narrower size_t. Test: Memory, with the limit at 0xFFFF: txBufSize 0x10200 is
+             refused with no allocation; a block of exactly 0xFFFF bytes opens; one byte more
+             is refused. Red before the fix (Open accepted 0x10200), green after; features
+             rows thread0 and tls0 pass (0 warnings); ssfhttpc.c and ssfhttpc_ut.c compile for
+             XC16 v2.10 (PIC24FJ256GA705, thread support 0) with no warnings. ssfhttpc.md: the
+             "Heap block size" note replaces the "branch not reachable on a 64-bit host" note.
 
 A08. tx / rx buffers go back to the heap unwiped; BasicAuth leaves password bytes      LOW
     Where  : ssfhttpc.c:525-540 (_SSFHTTPCRelease wipes only the TLS session), 1770 (group[3])

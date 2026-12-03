@@ -298,6 +298,7 @@ extern uint32_t _SSFHTTPCAllocCountForTest;
 extern uint32_t _SSFHTTPCFreeCountForTest;
 extern void (*_SSFHTTPCReleaseHookForTest)(const SSFHTTPCConn_t *conn);
 extern uint32_t _SSFHTTPCParseCountForTest;
+extern uint64_t _SSFHTTPCSizeMaxForTest;
 SSFHTTPCConn_t *_SSFHTTPCSlotForTest(uint32_t i);
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
 

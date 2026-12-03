@@ -105,6 +105,7 @@ uint32_t _SSFHTTPCAllocCountForTest;
 uint32_t _SSFHTTPCFreeCountForTest;
 void (*_SSFHTTPCReleaseHookForTest)(const SSFHTTPCConn_t *conn);
 uint32_t _SSFHTTPCParseCountForTest;
+uint64_t _SSFHTTPCSizeMaxForTest = (uint64_t)SIZE_MAX; /* Emulates a narrower size_t (A07) */
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
 
 static void _SSFHTTPCStateIdle(SSFSMEventId_t eid, const SSFSMData_t *data,
@@ -1559,15 +1560,15 @@ static void _SSFHTTPCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with *sumInOut increased by n if it does not overflow, else false.               */
+/* Returns true if n bytes can be a size_t, else false. Sizes are summed in 64 bits first: the   */
+/* uint32_t buffer sizes must not wrap into a size_t of 16 bits (XC16) (A07).                    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPCAddSize(size_t *sumInOut, size_t n)
+static bool _SSFHTTPCFitsSize(uint64_t n)
 {
-    SSF_REQUIRE(sumInOut != NULL);
-
-    if (n > (SIZE_MAX - *sumInOut)) return false;
-    *sumInOut += n;
-    return true;
+#if SSF_CONFIG_HTTPC_UNIT_TEST == 1
+    if (n > _SSFHTTPCSizeMaxForTest) return false;
+#endif
+    return ((uint64_t)(size_t)n == n);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1621,7 +1622,8 @@ bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut)
     SSFHTTPCConn_t *conn = NULL;
     size_t hostLen = 0;
     size_t tlsSize;
-    size_t blockSize = 0;
+    size_t blockSize;
+    uint64_t total;
     size_t probeLen;
     uint8_t *block;
     SSFTLSCSession_t *tls = NULL;
@@ -1669,13 +1671,9 @@ bool SSFHTTPCOpen(const SSFHTTPCConnOpts_t *opts, SSFHTTPCConn_t **connOut)
 
     /* Yes, one heap block: [TLS session][tx buffer][rx buffer][host NUL] */
     tlsSize = (opts->tlsOpt != NULL) ? sizeof(SSFTLSCSession_t) : 0u;
-    if ((_SSFHTTPCAddSize(&blockSize, tlsSize) == false) ||
-        (_SSFHTTPCAddSize(&blockSize, opts->txBufSize) == false) ||
-        (_SSFHTTPCAddSize(&blockSize, opts->rxBufSize) == false) ||
-        (_SSFHTTPCAddSize(&blockSize, hostLen + 1u) == false))
-    {
-        return false;
-    }
+    total = (uint64_t)tlsSize + opts->txBufSize + opts->rxBufSize + (uint64_t)hostLen + 1u;
+    if (_SSFHTTPCFitsSize(total) == false) return false;
+    blockSize = (size_t)total;
     block = (uint8_t *)_SSFHTTPCAlloc(blockSize);
     if (block == NULL) return false;
     memset(block, 0, blockSize);

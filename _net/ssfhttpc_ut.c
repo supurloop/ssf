@@ -607,6 +607,25 @@ static void _SSFHTTPCUTMemory(void)
     SSF_ASSERT((const uint8_t *)conn->opts.host == (conn->rxBuf + opts.rxBufSize));
     SSFHTTPCClose(conn);
     _SSFHTTPCUTDrain();
+
+    /* A block that does not fit size_t is refused before any allocation; emulating a 16-bit */
+    /* size_t (XC16): a txBufSize of 0x10200 would wrap to 0x200 (A07); a block of exactly */
+    /* 0xFFFF bytes opens, one byte more does not */
+    _SSFHTTPCSizeMaxForTest = 0xFFFFu;
+    round = _SSFHTTPCAllocCountForTest;
+    opts.txBufSize = 0x10200u;
+    SSF_ASSERT(SSFHTTPCOpen(&opts, &conn) == false);
+    SSF_ASSERT(_SSFHTTPCAllocCountForTest == round);
+    opts.txBufSize = 0xFFFFu - opts.rxBufSize - (uint32_t)sizeof(SSF_HTTPC_UT_HOSTNAME);
+    SSF_ASSERT(SSFHTTPCOpen(&opts, &conn));
+    SSFHTTPCClose(conn);
+    _SSFHTTPCUTDrain();
+    opts.txBufSize++;
+    round = _SSFHTTPCAllocCountForTest;
+    SSF_ASSERT(SSFHTTPCOpen(&opts, &conn) == false);
+    SSF_ASSERT(_SSFHTTPCAllocCountForTest == round);
+    _SSFHTTPCSizeMaxForTest = (uint64_t)SIZE_MAX;
+    _SSFHTTPCUTOpts(&opts, SSF_HTTPC_UT_HOSTNAME, 0);
 #if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
     opts.tlsOpt = &tls;
 #endif
@@ -654,8 +673,9 @@ static void _SSFHTTPCUTMemory(void)
         SSFHTTPCDeInit();
     }
     SSF_ASSERT((_SSFHTTPCAllocCountForTest - allocs) == (_SSFHTTPCFreeCountForTest - frees));
+    /* Plain, the 0xFFFF block (A07), TLS, then the slot rounds */
     SSF_ASSERT((_SSFHTTPCAllocCountForTest - allocs) ==
-               (2u + SSF_HTTPC_CONFIG_MAX_CONNS + (3u * SSF_HTTPC_CONFIG_MAX_CONNS)));
+               (3u + SSF_HTTPC_CONFIG_MAX_CONNS + (3u * SSF_HTTPC_CONFIG_MAX_CONNS)));
 }
 
 /* Records doneFn calls */

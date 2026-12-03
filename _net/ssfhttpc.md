@@ -74,9 +74,11 @@ machine handler, where the client may be called back safely.
   head. The last two are checked by writing a trial request head with `SSFHTTPHdrReqBegin()`.
 - **Threads.** All calls come from the thread that runs `SSFSMTask()` and `SSFHTTPCTask()`.
 - **Contract checks (DBC).** Every function checks its arguments and the module state; a
-  connection pointer must be a slot of the table, on a slot boundary, open and not closing. One
-  branch is not reachable on a host with a 64-bit `size_t`: the overflow check of the heap block
-  size, which matters on targets whose `size_t` is 16 bits.
+  connection pointer must be a slot of the table, on a slot boundary, open and not closing.
+- **Heap block size.** `Open()` sums the block (TLS session, buffers, host) in 64 bits and
+  returns false if it does not fit a `size_t`: on a target whose `size_t` is 16 bits (XC16),
+  buffer sizes that add up to 64 KiB or more are refused, never wrapped. On a host the unit test
+  reaches that check through a test-only limit.
 
 <a id="design-requests"></a>
 

@@ -101,6 +101,8 @@ static void _SSFSNTPCStateWaitPoll(SSFSMEventId_t eid, const SSFSMData_t *data,
                                    SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 static void _SSFSNTPCStateWaitRetry(SSFSMEventId_t eid, const SSFSMData_t *data,
                                     SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
+static void _SSFSNTPCStateDisabled(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                   SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Reports an event to the app if an event callback is installed.                                */
@@ -378,8 +380,18 @@ static void _SSFSNTPCPostOutcome(SSFSMEventId_t eid)
 {
     SSF_REQUIRE(_ssfsntpc.isOutcomePosted == false);
 
+    /* Tagged with the query, so an outcome still queued when the query ends is ignored */
     _ssfsntpc.isOutcomePosted = true;
-    SSFSMPutEvent(SSF_SM_SNTPC, eid);
+    SSFSMPutEventData(SSF_SM_SNTPC, eid, &_ssfsntpc.querySeq, sizeof(_ssfsntpc.querySeq));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a pump outcome or query timer event belongs to the current query.             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFSNTPCIsCurrent(const SSFSMData_t *data, SSFSMDataLen_t dataLen)
+{
+    return (data != NULL) && (dataLen == sizeof(_ssfsntpc.querySeq)) &&
+           (data[0] == _ssfsntpc.querySeq);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -470,12 +482,145 @@ static bool _SSFSNTPCPumpAwaitReply(SSFPortTick_t *nextTimeoutOpt)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends the current query as failed: reports event and waits to retry (U16; M04 adds failover).  */
+/* Begins a query of the current server: a new query tag, open(), the resolve timeout (OPENING). */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCBeginQuery(void)
+{
+    SSFSNTPCServerCtx_t *sv = &_ssfsntpc.servers[_ssfsntpc.serverIndex];
+    SSFNetTransport_t *t = _ssfsntpc.transport;
+    size_t hostLen = 0;
+
+    SSF_REQUIRE(_ssfsntpc.isTransportOpen == false);
+    SSF_REQUIRE(sv->isDisabled == false);
+
+    _ssfsntpc.querySeq++;
+    _ssfsntpc.isConnected = false;
+    _ssfsntpc.isOutcomePosted = false;
+    _ssfsntpc.isSent = false;
+    SSF_ASSERT(SSFStrLen(sv->host, sizeof(sv->host), &hostLen));
+
+    /* Did open() refuse? */
+    if (t->open(t, sv->host, hostLen + 1u, sv->port) == false)
+    {
+        /* Yes, a failed query; told to the machine as a pump failure would be */
+        _SSFSNTPCPostOutcome(SSF_SM_EVENT_SNTPC_IO_FAIL);
+        return;
+    }
+    /* No, the pump takes it from here, within the resolve timeout */
+    _ssfsntpc.isTransportOpen = true;
+    SSFSMStartTimerData(SSF_SM_EVENT_SNTPC_TO_QUERY, _ssfsntpc.resolveTimeout,
+                        &_ssfsntpc.querySeq, sizeof(_ssfsntpc.querySeq));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the first server, from index from in order and wrapping, that is enabled and has not  */
+/* failed in this pass; SSF_SNTPC_CONFIG_MAX_SERVERS if none.                                    */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFSNTPCNextServer(uint8_t from)
+{
+    uint8_t i;
+    uint8_t idx;
+
+    for (i = 0; i < _ssfsntpc.serverCount; i++)
+    {
+        idx = (uint8_t)((from + i) % _ssfsntpc.serverCount);
+        if (_ssfsntpc.servers[idx].isDisabled) continue;
+        if ((_ssfsntpc.failedInPass & (1u << idx)) != 0) continue;
+        return idx;
+    }
+    return SSF_SNTPC_CONFIG_MAX_SERVERS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* After a query that gave no time: the next server at once, else end the pass (12.3).           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCFailover(void)
+{
+    uint8_t next;
+    uint8_t i;
+
+    _ssfsntpc.failedInPass |= (uint8_t)(1u << _ssfsntpc.serverIndex);
+
+    /* Every server disabled? */
+    for (i = 0; (i < _ssfsntpc.serverCount) && _ssfsntpc.servers[i].isDisabled; i++) { }
+    if (i == _ssfsntpc.serverCount)
+    {
+        /* Yes, idle until Stop() */
+        _SSFSNTPCReport(SSF_SNTPC_EVENT_ALL_SERVERS_DISABLED, _ssfsntpc.serverIndex);
+        SSFSMTran(_SSFSNTPCStateDisabled);
+        return;
+    }
+
+    /* No, another server left in this pass? */
+    next = _SSFSNTPCNextServer((uint8_t)(_ssfsntpc.serverIndex + 1u));
+    if (next == SSF_SNTPC_CONFIG_MAX_SERVERS)
+    {
+        /* No, the pass failed: back off (U21: reported every pass) */
+        _SSFSNTPCReport(SSF_SNTPC_EVENT_ALL_SERVERS_FAILED, _ssfsntpc.serverIndex);
+        SSFSMTran(_SSFSNTPCStateWaitRetry);
+        return;
+    }
+
+    /* Yes, query it now: in place when already OPENING (no transition to itself) */
+    _ssfsntpc.serverIndex = next;
+    if (_ssfsntpc.state == SSF_SNTPC_STATE_OPENING)
+    {
+        _SSFSNTPCClose();
+        _SSFSNTPCBeginQuery();
+    }
+    else { SSFSMTran(_SSFSNTPCStateOpening); }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends the current query as failed with event; fails over (12.3).                               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCQueryFailed(SSFSNTPCEvent_t event)
 {
     _SSFSNTPCReport(event, _ssfsntpc.serverIndex);
-    SSFSMTran(_SSFSNTPCStateWaitRetry);
+    _SSFSNTPCFailover();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Acts on the server's checked reply (AWAIT_REPLY): a time, a Kiss-o'-Death or a refusal.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCOnReply(void)
+{
+    SSFSNTPCServerCtx_t *sv = &_ssfsntpc.servers[_ssfsntpc.serverIndex];
+
+    switch (_ssfsntpc.reply)
+    {
+    case SSF_SNTPC_REPLY_OK:
+        /* A time: deliver it, stay on this server (sticky), reset the backoff */
+        _ssfsntpc.backoff = SSF_SNTPC_RETRY_TICKS;
+        _ssfsntpc.failedInPass = 0;
+        _ssfsntpc.time.serverIndex = _ssfsntpc.serverIndex;
+        _ssfsntpc.callbackDepth++;
+        _ssfsntpc.timeFn(_ssfsntpc.timeCtx, &_ssfsntpc.time);
+        _ssfsntpc.callbackDepth--;
+        SSFSMTran(_SSFSNTPCStateWaitPoll);
+        break;
+    case SSF_SNTPC_REPLY_KOD_DENY:
+    case SSF_SNTPC_REPLY_KOD_RSTR:
+        /* Stop querying this server until the next Start() (RFC 5905 7.4) */
+        sv->isDisabled = true;
+        _SSFSNTPCReport((_ssfsntpc.reply == SSF_SNTPC_REPLY_KOD_DENY) ?
+                        SSF_SNTPC_EVENT_SERVER_KOD_DENY : SSF_SNTPC_EVENT_SERVER_KOD_RSTR,
+                        _ssfsntpc.serverIndex);
+        _SSFSNTPCFailover();
+        break;
+    case SSF_SNTPC_REPLY_KOD_RATE:
+        /* Query this server less often: stay on it, wait its doubled interval (U20 (b)) */
+        sv->pollSec = ((2u * sv->pollSec) < SSF_SNTPC_POLL_SEC_MAX) ? (2u * sv->pollSec) :
+                                                                      SSF_SNTPC_POLL_SEC_MAX;
+        _ssfsntpc.failedInPass = 0;
+        _SSFSNTPCReport(SSF_SNTPC_EVENT_SERVER_KOD_RATE, _ssfsntpc.serverIndex);
+        SSFSMTran(_SSFSNTPCStateWaitPoll);
+        break;
+    default:
+        /* Another kiss code, or a check failed: no time from this server now */
+        _SSFSNTPCQueryFailed(SSF_SNTPC_EVENT_SERVER_BAD_REPLY);
+        break;
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -538,7 +683,7 @@ static void _SSFSNTPCStateWaitStart(SSFSMEventId_t eid, const SSFSMData_t *data,
     {
     case SSF_SM_EVENT_ENTRY:
         _ssfsntpc.state = SSF_SNTPC_STATE_WAIT_START;
-        _ssfsntpc.serverIndex = 0;
+        _ssfsntpc.serverIndex = 0;   /* Start() enabled every server */
         _SSFSNTPCStartWait(_SSFSNTPCRandomUpTo(_ssfsntpc.startJitterMax));
         break;
     case SSF_SM_EVENT_SNTPC_TO_WAIT:
@@ -556,10 +701,6 @@ static void _SSFSNTPCStateWaitStart(SSFSMEventId_t eid, const SSFSMData_t *data,
 static void _SSFSNTPCStateOpening(SSFSMEventId_t eid, const SSFSMData_t *data,
                                   SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
 {
-    SSFSNTPCServerCtx_t *sv = &_ssfsntpc.servers[_ssfsntpc.serverIndex];
-    SSFNetTransport_t *t = _ssfsntpc.transport;
-    size_t hostLen = 0;
-
     SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
     SSF_REQUIRE(superHandler != NULL);
@@ -568,30 +709,20 @@ static void _SSFSNTPCStateOpening(SSFSMEventId_t eid, const SSFSMData_t *data,
     {
     case SSF_SM_EVENT_ENTRY:
         _ssfsntpc.state = SSF_SNTPC_STATE_OPENING;
-        _ssfsntpc.isConnected = false;
-        _ssfsntpc.isOutcomePosted = false;
-        SSF_ASSERT(SSFStrLen(sv->host, sizeof(sv->host), &hostLen));
-        /* Did open() refuse? */
-        if (t->open(t, sv->host, hostLen + 1u, sv->port) == false)
-        {
-            /* Yes, a failed query; no transition from an entry, so as a pump failure would */
-            _SSFSNTPCPostOutcome(SSF_SM_EVENT_SNTPC_IO_FAIL);
-            break;
-        }
-        /* No, the pump takes it from here, within the resolve timeout */
-        _ssfsntpc.isTransportOpen = true;
-        SSFSMStartTimer(SSF_SM_EVENT_SNTPC_TO_QUERY, _ssfsntpc.resolveTimeout);
+        _SSFSNTPCBeginQuery();
         break;
     case SSF_SM_EVENT_EXIT:
         /* Kept open only while the request is out */
         if (_ssfsntpc.isSent == false) _SSFSNTPCClose();
         break;
     case SSF_SM_EVENT_SNTPC_SENT:
+        if (_SSFSNTPCIsCurrent(data, dataLen) == false) break;
         _ssfsntpc.isSent = true;
         SSFSMTran(_SSFSNTPCStateAwaitReply);
         break;
     case SSF_SM_EVENT_SNTPC_TO_QUERY:
     case SSF_SM_EVENT_SNTPC_IO_FAIL:
+        if (_SSFSNTPCIsCurrent(data, dataLen) == false) break;
         _SSFSNTPCQueryFailed(SSF_SNTPC_EVENT_SERVER_NO_REPLY);
         break;
     default:
@@ -615,28 +746,20 @@ static void _SSFSNTPCStateAwaitReply(SSFSMEventId_t eid, const SSFSMData_t *data
     case SSF_SM_EVENT_ENTRY:
         _ssfsntpc.state = SSF_SNTPC_STATE_AWAIT_REPLY;
         _ssfsntpc.isOutcomePosted = false;
-        SSFSMStartTimer(SSF_SM_EVENT_SNTPC_TO_QUERY, _ssfsntpc.replyTimeout);
+        SSFSMStartTimerData(SSF_SM_EVENT_SNTPC_TO_QUERY, _ssfsntpc.replyTimeout,
+                            &_ssfsntpc.querySeq, sizeof(_ssfsntpc.querySeq));
         break;
     case SSF_SM_EVENT_EXIT:
         _ssfsntpc.isSent = false;
         _SSFSNTPCClose();
         break;
     case SSF_SM_EVENT_SNTPC_REPLY:
-        /* A time? */
-        if (_ssfsntpc.reply == SSF_SNTPC_REPLY_OK)
-        {
-            /* Yes, deliver it and poll again later */
-            _ssfsntpc.time.serverIndex = _ssfsntpc.serverIndex;
-            _ssfsntpc.callbackDepth++;
-            _ssfsntpc.timeFn(_ssfsntpc.timeCtx, &_ssfsntpc.time);
-            _ssfsntpc.callbackDepth--;
-            SSFSMTran(_SSFSNTPCStateWaitPoll);
-        }
-        /* No, the server refused or failed a check: KoD actions arrive in M04 (U16) */
-        else { _SSFSNTPCQueryFailed(SSF_SNTPC_EVENT_SERVER_BAD_REPLY); }
+        if (_SSFSNTPCIsCurrent(data, dataLen) == false) break;
+        _SSFSNTPCOnReply();
         break;
     case SSF_SM_EVENT_SNTPC_TO_QUERY:
     case SSF_SM_EVENT_SNTPC_IO_FAIL:
+        if (_SSFSNTPCIsCurrent(data, dataLen) == false) break;
         _SSFSNTPCQueryFailed(SSF_SNTPC_EVENT_SERVER_NO_REPLY);
         break;
     default:
@@ -671,7 +794,7 @@ static void _SSFSNTPCStateWaitPoll(SSFSMEventId_t eid, const SSFSMData_t *data,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Handles state machine events in WAIT_RETRY: 64 s +/-10% (U16; M04 adds the backoff).          */
+/* Handles state machine events in WAIT_RETRY: the backoff after a failed pass (D10.4).          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCStateWaitRetry(SSFSMEventId_t eid, const SSFSMData_t *data,
                                     SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
@@ -684,10 +807,39 @@ static void _SSFSNTPCStateWaitRetry(SSFSMEventId_t eid, const SSFSMData_t *data,
     {
     case SSF_SM_EVENT_ENTRY:
         _ssfsntpc.state = SSF_SNTPC_STATE_WAIT_RETRY;
-        _SSFSNTPCStartWait(_SSFSNTPCJitter(SSF_SNTPC_RETRY_TICKS));
+        _SSFSNTPCStartWait(_SSFSNTPCJitter(_ssfsntpc.backoff));
+        /* The next failed pass waits twice as long, up to pollSec */
+        _ssfsntpc.backoff *= 2u;
+        if (_ssfsntpc.backoff > ((SSFPortTick_t)_ssfsntpc.pollSec * SSF_TICKS_PER_SEC))
+        { _ssfsntpc.backoff = (SSFPortTick_t)_ssfsntpc.pollSec * SSF_TICKS_PER_SEC; }
         break;
     case SSF_SM_EVENT_SNTPC_TO_WAIT:
+        /* A new pass, from the first enabled server (U19) */
+        _ssfsntpc.failedInPass = 0;
+        _ssfsntpc.serverIndex = _SSFSNTPCNextServer(0);
+        SSF_ASSERT(_ssfsntpc.serverIndex < _ssfsntpc.serverCount);
         SSFSMTran(_SSFSNTPCStateOpening);
+        break;
+    default:
+        SSF_SM_SUPER(_SSFSNTPCStateStarted);
+        break;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Handles state machine events in DISABLED: every server refused service; only Stop() leaves.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCStateDisabled(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                   SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
+{
+    SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
+    SSF_REQUIRE((data != NULL) || (dataLen == 0));
+    SSF_REQUIRE(superHandler != NULL);
+
+    switch (eid)
+    {
+    case SSF_SM_EVENT_ENTRY:
+        _ssfsntpc.state = SSF_SNTPC_STATE_DISABLED;
         break;
     default:
         SSF_SM_SUPER(_SSFSNTPCStateStarted);
@@ -788,6 +940,8 @@ bool SSFSNTPCStart(const SSFSNTPCOpts_t *opts)
         sv->pollSec = _ssfsntpc.pollSec;
     }
 
+    _ssfsntpc.backoff = SSF_SNTPC_RETRY_TICKS;
+    _ssfsntpc.failedInPass = 0;
     _ssfsntpc.isStarted = true;
     SSFSMPutEvent(SSF_SM_SNTPC, SSF_SM_EVENT_SNTPC_START);
     return true;

@@ -99,10 +99,24 @@ typedef struct
     uint32_t recvLen;
     uint32_t recvCount;
     bool isAutoReply;                /* Queue a valid reply to each request sent */
+    bool isSendShort;                /* send() reports one byte fewer than asked */
+    bool isPerHost;                  /* Behave per server (below) instead of the fields above */
+    uint8_t srvAction[3];            /* Per server of _SSFSNTPCUTOpts(): SSF_SNTPC_UT_SRV_ */
+    char srvKod[3][4];               /* Kiss code for SSF_SNTPC_UT_SRV_KOD */
+    uint8_t curSrv;                  /* The server the open names */
+    uint8_t openLog[64];             /* Server of each open, in order */
+    uint32_t openLogLen;
 } _SSFSNTPCUTFake_t;
+
+/* Per-server behavior (M04 tests) */
+#define SSF_SNTPC_UT_SRV_REPLY       (0u)   /* Answers with a valid time */
+#define SSF_SNTPC_UT_SRV_SILENT      (1u)   /* Never answers: reply timeout */
+#define SSF_SNTPC_UT_SRV_REFUSE      (2u)   /* open() refuses */
+#define SSF_SNTPC_UT_SRV_KOD         (3u)   /* Answers with a Kiss-o'-Death */
 
 static _SSFSNTPCUTFake_t _utFake;
 static void _SSFSNTPCUTQueueReply(void);
+static void _SSFSNTPCUTPerHostReply(void);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Restores the fake's defaults and clears its counts.                                           */
@@ -127,6 +141,16 @@ static bool _SSFSNTPCUTOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t ho
     _utFake.hostSize = hostSize;
     _utFake.port = port;
     _utFake.openCount++;
+    if (_utFake.isPerHost)
+    {
+        static const char *hosts[] = { SSF_SNTPC_UT_NAME, SSF_SNTPC_UT_IPV4, SSF_SNTPC_UT_NAME2 };
+
+        for (_utFake.curSrv = 0; strcmp(hosts[_utFake.curSrv], hostStr) != 0; _utFake.curSrv++)
+        { SSF_ASSERT(_utFake.curSrv < 2u); }
+        SSF_ASSERT(_utFake.openLogLen < sizeof(_utFake.openLog));
+        _utFake.openLog[_utFake.openLogLen++] = _utFake.curSrv;
+        _utFake.openResult = (_utFake.srvAction[_utFake.curSrv] != SSF_SNTPC_UT_SRV_REFUSE);
+    }
     _utFake.isOpen = _utFake.openResult;
     return _utFake.openResult;
 }
@@ -137,6 +161,7 @@ static SSFNetIOResult_t _SSFSNTPCUTPollOpen(SSFNetTransport_t *t)
     (void)t;
     SSF_ASSERT(_utFake.isOpen);
     if (_utFake.pollOpenCount < _utFake.pollOpenLen) r = _utFake.pollOpen[_utFake.pollOpenCount];
+    if (_utFake.isPerHost) r = SSF_NET_IO_SUCCESS;
     _utFake.pollOpenCount++;
     return r;
 }
@@ -151,8 +176,9 @@ static SSFNetIOResult_t _SSFSNTPCUTSend(SSFNetTransport_t *t, const uint8_t *buf
     if (_utFake.sendResult != SSF_NET_IO_SUCCESS) return _utFake.sendResult;
     memcpy(_utFake.sent, buf, bufLen);
     _utFake.sentLen = bufLen;
-    *sentOut = bufLen;
-    if (_utFake.isAutoReply) _SSFSNTPCUTQueueReply();
+    *sentOut = bufLen - (_utFake.isSendShort ? 1u : 0u);
+    if (_utFake.isPerHost) _SSFSNTPCUTPerHostReply();
+    else if (_utFake.isAutoReply) _SSFSNTPCUTQueueReply();
     return SSF_NET_IO_SUCCESS;
 }
 static SSFNetIOResult_t _SSFSNTPCUTRecv(SSFNetTransport_t *t, uint8_t *buf, size_t bufSize,
@@ -1006,7 +1032,8 @@ static void _SSFSNTPCUTInCallback(void)
     SSF_ASSERT_TEST((void)SSFSNTPCTask(NULL));
     SSF_ASSERT_TEST(SSFSNTPCDeInit());
     SSF_ASSERT_TEST((void)SSFSNTPCStart(&opts));
-    SSFSNTPCStop();
+    /* A failed query may report more than one event in a row; the first one stops */
+    if (_ssfSNTPCUT->isStarted) SSFSNTPCStop();
     SSF_ASSERT_TEST(SSFSNTPCStop());
 }
 
@@ -1204,7 +1231,7 @@ static void _SSFSNTPCUTFailures(void)
         _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_AWAIT_REPLY);
         _SSFSNTPCUTReplyForSent(&r);
         if (i == 0) r.stratum = 16u;
-        else { r.stratum = 0; memcpy(r.refId, "DENY", 4); }
+        else { r.stratum = 0; memcpy(r.refId, "INIT", 4); }   /* DENY: M04, T33 */
         _SSFSNTPCUTQueue(&r, SSF_SNTPC_PKT_SIZE);
         _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_WAIT_RETRY);
         SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_BAD_REPLY] == 1u);
@@ -1287,16 +1314,24 @@ static void _SSFSNTPCUTWaits(void)
     SSFSMPutEvent(SSF_SM_SNTPC, SSF_SM_EVENT_SNTPC_TO_WAIT);
     _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_WAIT_RETRY);
     SSF_ASSERT(_utFake.openCount == 3u);
-    /* Retry waits are jittered: not all the same */
-    w = _ssfSNTPCUTLastWait;
+    /* Retry waits double up to pollSec (M04) and are jittered: not all the same at the cap */
+    p = SSF_TICKS_PER_SEC * 64u;
+    w = 0;
     isLow = false;
     for (i = 0; i < 20u; i++)
     {
         SSFSMPutEvent(SSF_SM_SNTPC, SSF_SM_EVENT_SNTPC_TO_WAIT);
         _SSFSNTPCUTDrain();
         _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_WAIT_RETRY);
-        _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 64u);
-        if (_ssfSNTPCUTLastWait != w) isLow = true;
+        p *= 2u;
+        if (p > (SSF_SNTPC_POLL_SEC_MIN * SSF_TICKS_PER_SEC))
+        { p = SSF_SNTPC_POLL_SEC_MIN * SSF_TICKS_PER_SEC; }
+        _SSFSNTPCUTWaitNear(p);
+        if (p == (SSF_SNTPC_POLL_SEC_MIN * SSF_TICKS_PER_SEC))
+        {
+            if ((w != 0) && (_ssfSNTPCUTLastWait != w)) isLow = true;
+            w = _ssfSNTPCUTLastWait;
+        }
     }
     SSF_ASSERT(isLow);
     _utFake.openResult = true;
@@ -1452,6 +1487,372 @@ static void _SSFSNTPCUTCallbacks(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Per-server behavior on a request sent: a time, a Kiss-o'-Death, or nothing.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTPerHostReply(void)
+{
+    _SSFSNTPCUTReply_t r;
+    uint8_t action = _utFake.srvAction[_utFake.curSrv];
+
+    if (action == SSF_SNTPC_UT_SRV_SILENT) return;
+    _SSFSNTPCUTReplyForSent(&r);
+    if (action == SSF_SNTPC_UT_SRV_KOD)
+    {
+        r.stratum = 0;
+        r.li = 3u;
+        memcpy(r.refId, _utFake.srvKod[_utFake.curSrv], 4);
+    }
+    _SSFSNTPCUTQueue(&r, SSF_SNTPC_PKT_SIZE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets server i's behavior (and kiss code).                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTSrv(uint8_t i, uint8_t action, const char *kod)
+{
+    _utFake.srvAction[i] = action;
+    if (kod != NULL) memcpy(_utFake.srvKod[i], kod, 4);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Starts the per-server fake and the client on the 3 test servers, quickly timing out.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTStart3(SSFSNTPCOpts_t *opts, SSFSNTPCServer_t *servers, uint32_t pollSec)
+{
+    _SSFSNTPCUTFakeReset();
+    _SSFSNTPCUTResetCounts();
+    _utFake.isPerHost = true;
+    _SSFSNTPCUTOpts(opts, servers, 3u);
+    opts->startJitterMax = 1u;
+    opts->resolveTimeout = 3u;
+    opts->replyTimeout = 3u;
+    opts->pollSec = pollSec;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs the loop until n opens in all have happened and the client is in state.                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTRunOpens(uint32_t n, SSFSNTPCState_t state)
+{
+    SSFPortTick_t end = SSFPortGetTick64() + SSF_TICKS_PER_SEC;
+
+    for (_SSFSNTPCUTStep();
+         (_utFake.openLogLen < n) || (SSFSNTPCGetState() != state);
+         _SSFSNTPCUTStep())
+    { SSF_ASSERT(SSFPortGetTick64() < end); }
+    SSF_ASSERT(_utFake.openLogLen == n);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends the current wait (as its timer would) and runs until n opens and state.                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTNext(uint32_t n, SSFSNTPCState_t state)
+{
+    SSFSMPutEvent(SSF_SM_SNTPC, SSF_SM_EVENT_SNTPC_TO_WAIT);
+    _SSFSNTPCUTRunOpens(n, state);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts the opens from index from on were to the servers in exp (len of them).                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTOpened(uint32_t from, const char *exp)
+{
+    uint32_t i;
+
+    SSF_ASSERT(_utFake.openLogLen == (from + strlen(exp)));
+    for (i = 0; exp[i] != 0; i++) SSF_ASSERT(_utFake.openLog[from + i] == (uint8_t)(exp[i] - '0'));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T30 sticky, T31 rotation, T35 other kiss codes.                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTFailover(void)
+{
+    SSFSNTPCOpts_t opts;
+    SSFSNTPCServer_t servers[3];
+
+    _SSFSNTPCUTInit();
+
+    /* T30: server 0 answers; every poll asks server 0 */
+    _SSFSNTPCUTStart3(&opts, servers, 0);
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(1u, SSF_SNTPC_STATE_WAIT_POLL);
+    _SSFSNTPCUTNext(2u, SSF_SNTPC_STATE_WAIT_POLL);
+    _SSFSNTPCUTNext(3u, SSF_SNTPC_STATE_WAIT_POLL);
+    _SSFSNTPCUTOpened(0, "000");
+    SSF_ASSERT((_utTimeCount == 3u) && (_utLastTime.serverIndex == 0));
+    _SSFSNTPCUTStopAll();
+
+    /* T31: server 0 silent -> server 1 at once, which answers and is kept */
+    _SSFSNTPCUTStart3(&opts, servers, 0);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(2u, SSF_SNTPC_STATE_WAIT_POLL);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_NO_REPLY] == 1u);
+    SSF_ASSERT((_utTimeCount == 1u) && (_utLastTime.serverIndex == 1u));
+    _SSFSNTPCUTWaitNear(SSF_SNTPC_POLL_SEC_DEFAULT * SSF_TICKS_PER_SEC);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_REPLY, NULL);
+    _SSFSNTPCUTNext(3u, SSF_SNTPC_STATE_WAIT_POLL);
+    _SSFSNTPCUTOpened(0, "011");
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == 0);
+
+    /* ... refused open() and a failure in OPENING fail over the same way */
+    _SSFSNTPCUTSrv(1u, SSF_SNTPC_UT_SRV_REFUSE, NULL);
+    _SSFSNTPCUTNext(5u, SSF_SNTPC_STATE_WAIT_POLL);
+    _SSFSNTPCUTOpened(0, "01112");
+    SSF_ASSERT(_utLastTime.serverIndex == 2u);
+    _SSFSNTPCUTStopAll();
+
+    /* T35: another kiss code is a bad reply; the server stays enabled */
+    _SSFSNTPCUTStart3(&opts, servers, 0);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_KOD, "INIT");
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(2u, SSF_SNTPC_STATE_WAIT_POLL);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_BAD_REPLY] == 1u);
+    SSF_ASSERT(_utLastEventServer == 0);
+    SSF_ASSERT(_ssfSNTPCUT->servers[0].isDisabled == false);
+    SSF_ASSERT(_utLastTime.serverIndex == 1u);
+    _SSFSNTPCUTStopAll();
+    SSFSNTPCDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T32 failed passes and the backoff, T36 where a new pass starts, T37 Start resets it.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTBackoff(void)
+{
+    static const uint32_t waits[] = { 64u, 128u, 256u, 512u, 1024u, 2048u, 3600u, 3600u };
+    SSFSNTPCOpts_t opts;
+    SSFSNTPCServer_t servers[3];
+    uint32_t n;
+    uint32_t i;
+
+    _SSFSNTPCUTInit();
+    _SSFSNTPCUTStart3(&opts, servers, SSF_SNTPC_POLL_SEC_MIN);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    _SSFSNTPCUTSrv(1u, SSF_SNTPC_UT_SRV_REFUSE, NULL);
+    _SSFSNTPCUTSrv(2u, SSF_SNTPC_UT_SRV_KOD, "0000");
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(3u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(0, "012");
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_NO_REPLY] == 2u);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_BAD_REPLY] == 1u);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == 1u);
+    SSF_ASSERT(_utLastEventServer == 2u);
+    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * waits[0]);
+
+    /* Each failed pass doubles the wait, up to pollSec; each pass starts at server 0 */
+    n = 3u;
+    for (i = 1u; i < (sizeof(waits) / sizeof(waits[0])); i++)
+    {
+        n += 3u;
+        _SSFSNTPCUTNext(n, SSF_SNTPC_STATE_WAIT_RETRY);
+        _SSFSNTPCUTOpened(n - 3u, "012");
+        _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * waits[i]);
+        SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == (i + 1u));
+    }
+
+    /* Server 1 answers: kept; when it fails, the pass goes 1, 2, 0 and the wait is 64 s again */
+    _SSFSNTPCUTSrv(1u, SSF_SNTPC_UT_SRV_REPLY, NULL);
+    n += 2u;
+    _SSFSNTPCUTNext(n, SSF_SNTPC_STATE_WAIT_POLL);
+    _SSFSNTPCUTOpened(n - 2u, "01");
+    _SSFSNTPCUTSrv(1u, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    n += 3u;
+    _SSFSNTPCUTNext(n, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(n - 3u, "120");
+    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 64u);
+
+    /* T36 (U19): the next pass starts at server 0, not after the last one tried */
+    n += 3u;
+    _SSFSNTPCUTNext(n, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(n - 3u, "012");
+    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 128u);
+
+    /* T37: Stop in WAIT_RETRY; Start begins again at 64 s */
+    _SSFSNTPCUTStopAll();
+    _SSFSNTPCUTResetCounts();
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    n += 3u;
+    _SSFSNTPCUTRunOpens(n, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 64u);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == 1u);
+    _SSFSNTPCUTStopAll();
+    SSFSNTPCDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T33 DENY / RSTR and DISABLED, T37 Stop there and Start again.                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTDisable(void)
+{
+    SSFSNTPCOpts_t opts;
+    SSFSNTPCServer_t servers[3];
+    SSFPortTick_t next;
+    uint32_t i;
+
+    _SSFSNTPCUTInit();
+    _SSFSNTPCUTStart3(&opts, servers, 0);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_KOD, "DENY");
+    _SSFSNTPCUTSrv(1u, SSF_SNTPC_UT_SRV_KOD, "RSTR");
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(3u, SSF_SNTPC_STATE_WAIT_POLL);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_KOD_DENY] == 1u);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_KOD_RSTR] == 1u);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_BAD_REPLY] == 0);
+    SSF_ASSERT(_ssfSNTPCUT->servers[0].isDisabled && _ssfSNTPCUT->servers[1].isDisabled);
+    SSF_ASSERT(_utLastTime.serverIndex == 2u);
+
+    /* Disabled servers are skipped: server 2 silent fails the pass alone */
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_REPLY, NULL);
+    _SSFSNTPCUTSrv(1u, SSF_SNTPC_UT_SRV_REPLY, NULL);
+    _SSFSNTPCUTSrv(2u, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    _SSFSNTPCUTNext(4u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTNext(5u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(0, "01222");
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == 2u);
+
+    /* The last server disabled: ALL_SERVERS_DISABLED once, DISABLED, no timer, no I/O */
+    _SSFSNTPCUTSrv(2u, SSF_SNTPC_UT_SRV_KOD, "DENY");
+    _SSFSNTPCUTNext(6u, SSF_SNTPC_STATE_DISABLED);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_DISABLED] == 1u);
+    SSF_ASSERT(_utLastEventServer == 2u);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == 2u);
+    next = SSF_SM_MAX_TIMEOUT;
+    (void)SSFSMTask(&next);
+    SSF_ASSERT(next == SSF_SM_MAX_TIMEOUT);
+    SSFSMPutEvent(SSF_SM_SNTPC, SSF_SM_EVENT_SNTPC_TO_WAIT);
+    for (i = 0; i < 10u; i++) _SSFSNTPCUTStep();
+    SSF_ASSERT((SSFSNTPCGetState() == SSF_SNTPC_STATE_DISABLED) && (_utFake.openLogLen == 6u));
+    SSF_ASSERT(_utFake.isOpen == false);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_DISABLED] == 1u);
+
+    /* T37: Stop in DISABLED; Start enables every server again */
+    _SSFSNTPCUTStopAll();
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(7u, SSF_SNTPC_STATE_WAIT_POLL);
+    _SSFSNTPCUTOpened(6u, "0");
+    SSF_ASSERT(_ssfSNTPCUT->servers[0].isDisabled == false);
+    SSF_ASSERT(_ssfSNTPCUT->servers[2].isDisabled == false);
+    _SSFSNTPCUTStopAll();
+    SSFSNTPCDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T34 RATE (U20 (b)): no time, stay, wait the doubled interval; capped; reset by Start.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTRate(void)
+{
+    SSFSNTPCOpts_t opts;
+    SSFSNTPCServer_t servers[3];
+    uint32_t p = SSF_SNTPC_POLL_SEC_MIN;
+    uint32_t n = 1u;
+
+    _SSFSNTPCUTInit();
+    _SSFSNTPCUTStart3(&opts, servers, SSF_SNTPC_POLL_SEC_MIN);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_KOD, "RATE");
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(1u, SSF_SNTPC_STATE_WAIT_POLL);
+    while (p < SSF_SNTPC_POLL_SEC_MAX)
+    {
+        p = ((2u * p) < SSF_SNTPC_POLL_SEC_MAX) ? (2u * p) : SSF_SNTPC_POLL_SEC_MAX;
+        SSF_ASSERT(_ssfSNTPCUT->servers[0].pollSec == p);
+        _SSFSNTPCUTWaitNear((SSFPortTick_t)p * SSF_TICKS_PER_SEC);
+        SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_KOD_RATE] == n);
+        n++;
+        _SSFSNTPCUTNext(n, SSF_SNTPC_STATE_WAIT_POLL);
+    }
+    SSF_ASSERT(_ssfSNTPCUT->servers[0].pollSec == SSF_SNTPC_POLL_SEC_MAX);   /* Capped */
+    SSF_ASSERT(_ssfSNTPCUT->servers[1].pollSec == SSF_SNTPC_POLL_SEC_MIN);
+    SSF_ASSERT(_utTimeCount == 0);
+    SSF_ASSERT((_utEventCount[SSF_SNTPC_EVENT_SERVER_NO_REPLY] +
+                _utEventCount[SSF_SNTPC_EVENT_SERVER_BAD_REPLY] +
+                _utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED]) == 0);
+    {
+        char exp[sizeof(_utFake.openLog) + 1u];
+
+        memset(exp, '0', n);
+        exp[n] = 0;
+        _SSFSNTPCUTOpened(0, exp);                        /* Only server 0 */
+    }
+
+    /* Start resets the interval */
+    _SSFSNTPCUTStopAll();
+    _SSFSNTPCUTStart3(&opts, servers, SSF_SNTPC_POLL_SEC_MIN);
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(1u, SSF_SNTPC_STATE_WAIT_POLL);
+    SSF_ASSERT(_ssfSNTPCUT->servers[0].pollSec == SSF_SNTPC_POLL_SEC_MIN);
+    _SSFSNTPCUTStopAll();
+
+    /* A RATE in mid-pass ends the pass without a failure; the next pass tries all again */
+    _SSFSNTPCUTStart3(&opts, servers, SSF_SNTPC_POLL_SEC_MIN);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    _SSFSNTPCUTSrv(1u, SSF_SNTPC_UT_SRV_KOD, "RATE");
+    _SSFSNTPCUTSrv(2u, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(2u, SSF_SNTPC_STATE_WAIT_POLL);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == 0);
+    _SSFSNTPCUTWaitNear((SSFPortTick_t)SSF_SNTPC_POLL_SEC_MIN * 2u * SSF_TICKS_PER_SEC);
+    _SSFSNTPCUTSrv(1u, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    _SSFSNTPCUTNext(5u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(0, "01120");
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == 1u);
+    _SSFSNTPCUTStopAll();
+    SSFSNTPCDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T38 outcomes of an earlier query, or untagged, are ignored (12.3 query tags).                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTStale(void)
+{
+    static const SSFSMEventId_t eids[] = { SSF_SM_EVENT_SNTPC_SENT, SSF_SM_EVENT_SNTPC_REPLY,
+                                           SSF_SM_EVENT_SNTPC_IO_FAIL,
+                                           SSF_SM_EVENT_SNTPC_TO_QUERY };
+    SSFSNTPCOpts_t opts;
+    SSFSNTPCServer_t servers[1];
+    uint8_t stale[2];
+    uint32_t s;
+    uint32_t i;
+
+    _SSFSNTPCUTFakeReset();
+    _SSFSNTPCUTResetCounts();
+    _SSFSNTPCUTInit();
+    _SSFSNTPCUTFastOpts(&opts, servers);
+    for (s = 0; s < 2u; s++)
+    {
+        /* s 0: in OPENING (still resolving); s 1: in AWAIT_REPLY */
+        _utFake.pollOpenDefault = (s == 0) ? SSF_NET_IO_WANT_READ : SSF_NET_IO_SUCCESS;
+        SSF_ASSERT(SSFSNTPCStart(&opts));
+        _SSFSNTPCUTRunUntil((s == 0) ? SSF_SNTPC_STATE_OPENING : SSF_SNTPC_STATE_AWAIT_REPLY);
+        stale[0] = (uint8_t)(_ssfSNTPCUT->querySeq - 1u);
+        stale[1] = _ssfSNTPCUT->querySeq;
+        for (i = 0; i < (sizeof(eids) / sizeof(eids[0])); i++)
+        {
+            SSFSMPutEventData(SSF_SM_SNTPC, eids[i], stale, 1u);        /* An earlier query */
+            SSFSMPutEvent(SSF_SM_SNTPC, eids[i]);                       /* No tag */
+            SSFSMPutEventData(SSF_SM_SNTPC, eids[i], stale, 2u);        /* Not a tag */
+            _SSFSNTPCUTDrain();
+        }
+        SSF_ASSERT(SSFSNTPCGetState() ==
+                   ((s == 0) ? SSF_SNTPC_STATE_OPENING : SSF_SNTPC_STATE_AWAIT_REPLY));
+        SSF_ASSERT((_utEventCount[SSF_SNTPC_EVENT_SERVER_NO_REPLY] == 0) && (_utTimeCount == 0));
+        SSF_ASSERT(_utFake.openCount == (s + 1u));
+        _SSFSNTPCUTStopAll();
+    }
+
+    /* A short send (not possible on a datagram transport, but checked) fails the query */
+    _SSFSNTPCUTFakeReset();
+    _utFake.pollOpenDefault = SSF_NET_IO_SUCCESS;
+    _utFake.isSendShort = true;
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_WAIT_RETRY);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_NO_REPLY] == 1u);
+    _SSFSNTPCUTStopAll();
+    SSFSNTPCDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfsntpc unit test.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 void SSFSNTPCUnitTest(void)
@@ -1472,6 +1873,11 @@ void SSFSNTPCUnitTest(void)
     _SSFSNTPCUTWaits();
     _SSFSNTPCUTStopEvery();
     _SSFSNTPCUTCallbacks();
+    _SSFSNTPCUTFailover();
+    _SSFSNTPCUTBackoff();
+    _SSFSNTPCUTDisable();
+    _SSFSNTPCUTRate();
+    _SSFSNTPCUTStale();
     SSFSMDeInit();
 }
 #endif /* SSF_CONFIG_SNTPC_UNIT_TEST */

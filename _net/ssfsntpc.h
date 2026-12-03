@@ -182,6 +182,9 @@ typedef struct
     bool isSent;                     /* The request went; OPENING waits for SENT */
     bool isOutcomePosted;            /* The pump told the machine; nothing more this state */
     uint32_t callbackDepth;          /* App callbacks running now */
+    uint8_t querySeq;                /* Tags the current query's pump outcomes and timer */
+    uint8_t failedInPass;            /* Bit per server: failed since the pass began */
+    SSFPortTick_t backoff;           /* The wait after the next failed pass (D10.4) */
     uint32_t magic;
 } SSFSNTPC_t;
 

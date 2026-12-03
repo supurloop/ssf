@@ -2,10 +2,9 @@
 
 [SSF](../README.md) | [Network](README.md)
 
-> **Status: in development.** The client queries its first server, delivers each time and polls
-> again; a failed query is retried on the same server after about 64 s. Failover to the other
-> servers, the retry backoff and Kiss-o'-Death actions arrive in the next step (see
-> `sntpc_plan.txt`). Not yet run against a real server.
+> **Status: in development.** The client is functionally complete: queries, failover, retry
+> backoff and Kiss-o'-Death handling. Still to come: a documentation pass, a parser fuzz target
+> and runs against real servers (see `sntpc_plan.txt`).
 
 A non-blocking SNTPv4 client (RFC 5905 section 14, with RFC 8633 and RFC 9109). Once started it
 runs on its own: it asks one of up to three configured NTP servers for the time, fails over to
@@ -54,15 +53,31 @@ from one application loop on one thread.
 - **States.** STOPPED, WAIT_START (a random delay of up to `startJitterMax` before the first
   query), OPENING (resolving the name; the request is sent when the transport is ready),
   AWAIT_REPLY, WAIT_POLL, WAIT_RETRY and DISABLED (every server refused service with a DENY or
-  RSTR Kiss-o'-Death; not reached yet).
+  RSTR Kiss-o'-Death).
 - **One query.** Each query opens the transport (so a fresh source port and a fresh name
   lookup), sends one request with a new random nonce, waits for the reply and closes the
   transport, whatever the outcome. `resolveTimeout` bounds the lookup and send, `replyTimeout`
   the wait for the reply. A datagram that is too short, not a server reply or not carrying the
   request's nonce is discarded and the wait goes on, so a stray or forged packet cannot fail a
   query. A reply from the server that fails a later check, or a Kiss-o'-Death, fails it.
-- **Waits.** After a time is delivered: `pollSec` ±10%, never under an hour. After a failed
-  query: about 64 s (±10%), for now on the same server.
+- **Servers.** Servers are listed in order of preference. The client stays on a server while it
+  answers. A query that gives no time (no reply in time, a transport error, a refused reply)
+  reports `SSF_SNTPC_EVENT_SERVER_NO_REPLY` or `_SERVER_BAD_REPLY` and moves at once to the next
+  enabled server that has not failed in this pass. When every enabled server has failed, the pass
+  has failed: `SSF_SNTPC_EVENT_ALL_SERVERS_FAILED` is reported (every failed pass) and the client
+  waits, then starts a new pass at the first enabled server.
+- **Waits.** After a time: the server's `pollSec` ±10%, never under an hour. After a failed pass:
+  64 s, then 128 s, 256 s and so on up to `pollSec`, each ±10%; a time resets it to 64 s. No
+  server is asked twice within a pass, so none is retried sooner than about 64 s.
+- **Kiss-o'-Death.** Acted on only after the reply passed the length, header and nonce checks.
+  - DENY or RSTR: the server is not asked again until the next `SSFSNTPCStart()`
+    (`SSF_SNTPC_EVENT_SERVER_KOD_DENY` / `_RSTR`); the query fails over. When every server is
+    disabled the client reports `SSF_SNTPC_EVENT_ALL_SERVERS_DISABLED` and stays in DISABLED, doing
+    nothing, until `SSFSNTPCStop()`; a new Start enables every server again.
+  - RATE: the server's poll interval doubles, up to 7 days, until the next Start
+    (`SSF_SNTPC_EVENT_SERVER_KOD_RATE`). The client stays on it and waits that interval; no time
+    is delivered for this query and there is no failover.
+  - Any other code: a bad reply (`SSF_SNTPC_EVENT_SERVER_BAD_REPLY`); the server stays enabled.
 - **The loop.** State changes, timers and callbacks run in `SSFSMTask()`; `SSFSNTPCTask()` only
   does transport I/O and tells the machine what it found. Run `SSFSMTask()`, then
   `SSFSNTPCTask()`, then wait up to the lower of their next timeouts. While a query is resolving
@@ -90,7 +105,7 @@ random nonzero 64-bit nonce in the Transmit Timestamp. Nothing in it reveals the
 | Length | Shorter than 48 bytes. Anything past 48 bytes (extension fields, a MAC) is ignored |
 | Header | Mode is not 4 (server), or the version is not 4 or 3 |
 | Origin | The Origin Timestamp is not the request's nonce: a late, duplicate or spoofed reply |
-| Kiss-o'-Death | Stratum 0. No time is taken; the kiss code (DENY, RSTR, RATE or another) is acted on |
+| Kiss-o'-Death | Stratum 0. No time is taken; the kiss code is acted on (see Design) |
 | Synchronized | Stratum 16 or more, or leap indicator 3 |
 | Timestamps | The server's Receive (T2) or Transmit (T3) timestamp is zero, or T3 is earlier than T2 |
 | Delay | The round-trip delay is below zero by more than 1 tick plus the server's precision (at most 1 s); a smaller negative delay counts as 0 |

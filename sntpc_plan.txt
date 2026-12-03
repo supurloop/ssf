@@ -35,6 +35,7 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              M06 committed d8ef151 (see 14.7).
              V01 detailed plan (section 15) written 2026-12-03: U30..U33 approved 2026-12-03.
              V01 committed 445649f (see 15.7).
+             V02 detailed plan (section 16) written 2026-12-03: U34..U37 approved 2026-12-03.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -1659,4 +1660,124 @@ U33  Waits. (a) Rows cover only what happens without a poll or backoff wait (fir
     1 to 2 ms delay (1 ms ticks).
   - No finding in ssfsntpc; no change to it.
   - ssfsntpc.md's Validation note updated: V02 and V03 remain.
+
+
+=====================================================================================================
+16. SNTPC-V02 DETAILED PLAN: public interop, stack and size
+=====================================================================================================
+Supersedes the V02 entry of section 5. One commit. Adds --public to tools/sntpc-interop (rows in
+interop.py, servers and dates in its README) and a "Stack and Size" section to ssfsntpc.md. No
+change to ssfsntpc unless a row or the measurement finds a bug (a fix then gets a unit test and
+a local interop row first).
+
+16.1 SCOPE
+  In : the real client against public NTP services over the internet (pool.ntp.org,
+       time.cloudflare.com, time.nist.gov, time.google.com), offsets compared against the host
+       clock; failover from a silent address to a public server; opt-in only, a few queries
+       per run. Static stack of every public entry point and of the handlers ssfsm runs, the
+       stack in use at each callback and transport call, and the flash / RAM ssfsntpc adds,
+       on Cortex-M4 -Os (tools/stack-usage, as HTTPC-V04).
+  Out: Kiss-o'-Death from a public server (cannot be provoked politely; V01 covers it with
+       chronyd and the responder); leap-second smearing (time.google.com smears, but no leap
+       second is scheduled, so nothing can be seen); poll and backoff timing (U33); cross
+       targets (V03); Cortex-M0+ figures.
+
+16.2 FINDINGS (probed by hand 2026-12-03 on af30cd4; one query per server, the V01 driver)
+  - All four answer the client over UDP 123 from this host: time within 3 ms of the host clock
+    (chrony-synchronized, 0.3 ms from NTP time, NTPSynchronized=yes):
+      server               stratum  refid                 delay   uncertainty  offset
+      pool.ntp.org         2        11fd10fd (an IP)      81 ms   49 ms        -2.5 ms
+      time.cloudflare.com  3        0aed0804 (an IP)      19 ms   16 ms        -0.9 ms
+      time.nist.gov        1        "NIST"                61 ms   33 ms        -2.3 ms
+      time.google.com      1        "GOOG"                23 ms   13 ms        -1.6 ms
+    Each took one request: no failover, no event.
+  - DNS: pool.ntp.org gives 4 addresses (rotating), time.google.com 4, time.cloudflare.com 2,
+    time.nist.gov 1. The Example's 0.vendor.pool.ntp.org does not resolve (a placeholder, as
+    intended), so the Example cannot run against the public pool as written; V01 runs it.
+  - Operators' terms: NIST asks for no more than one query per 4 s per address and may block
+    abusers; the NTP Pool asks products to use a vendor zone, and a hand test to stay modest;
+    Google and Cloudflare publish no limit. One run of the rows below sends at most 2 queries
+    to any one name, at least 4 s apart.
+  - UDP can only be probed by querying, so unlike HTTPC-V02 (a TCP connect) there is no free
+    preflight; a blocked UDP 123 would look like SERVER_NO_REPLY. (U34)
+  - Stack (tools/stack-usage, HANDLERS='^_SSFSNTPCState', thread support 0, Cortex-M4 -Os):
+      SSFSNTPCTask 744, SSFSNTPCStart 712, SSFSNTPCStop 672, SSFSMTask (handlers) 736,
+      SSFSNTPCDeInit 160, SSFSNTPCInit 112, SSFSNTPCGetState 8.
+    Every peak is the same tail: a handler entering WAIT_* draws jitter through ssfprng
+    (SSFPRNGGetRandom 112 > SSFAESBlockEncrypt 296 > ...). Stack in use at the calls made
+    through pointers: transport open 240 (under Task), close 208, pollOpen / send / recv 72;
+    eventFn 216, timeFn 176 (under Task; SSFSMTask 8 B less).
+  - Size: ssfsntpc and what it pulls, alone: 11,390 flash / 1,240 RAM (ssfsntpc 3,778, ssfsm
+    2,013, ssfaes 1,536, ssfll 400, ssfprng 368, ssfmpool 220, ssfstr 140, ssfcrypt 76; the
+    rest is libgcc's 64-bit divide (800) and newlib's malloc / startup that ssfmpool brings).
+    Added to an MQTT-over-TLS image (every public SSFMQTTC / SSFTLSC function): 3,912 flash,
+    532 RAM (the _ssfsntpc context, 528). That run used the working tree (another task's
+    uncommitted ssfmqttc edits); the recorded figures are re-measured on a clean checkout.
+  - D08 asked V02 to check whether ssfsm costs much: 2,013 B in an SNTP-only image, nothing in
+    one that already has ssfmqttc or ssfhttpc. (U37)
+
+16.3 DESIGN
+  run.sh --public: the local rows, then the public ones (--only public runs just those).
+  interop.py --public adds the "public" set; each row runs the V01 driver once with
+  --reply-ms 2000 --resolve-ms 3000. Rows (5):
+    public_pool        pool.ntp.org
+    public_cloudflare  time.cloudflare.com
+    public_nist        time.nist.gov
+    public_google      time.google.com
+    public_failover    192.0.2.1 (TEST-NET-1: silent), then time.cloudflare.com: NO_REPLY:0,
+                       then a time from server 1; at least 4 s after public_cloudflare
+  Checks: one time, no event (failover: exactly NO_REPLY:0); stratum 1..15; leap 0..2; year >=
+  2026; delay and uncertainty under 1 s; the offset per U35. A failure is classified per U34.
+  The driver gains nothing; the README lists the servers, the date each was verified, the
+  queries a run sends, and asks that the public set not be run in a loop.
+  ssfsntpc.md gains "Stack and Size" (after Accuracy or before Callbacks, with the TOC): the
+  stack table, the stack at each callback and transport call, flash / RAM alone and added to
+  an MQTT-over-TLS image, the method in two lines and the commit measured; the Validation
+  note then says only V03 remains.
+
+16.4 TESTS
+  Every public row passes (or is skipped with the reason, per U34) on this host; the local rows
+  still pass; --asan --public passes. The classification is checked by two hand runs (not
+  rows), since blackholing UDP 123 needs root: a row pointed at an address that never answers
+  must be SKIP, and a client with the stratum check inverted (every public reply refused) must
+  be FAIL, not SKIP. Stack and size are re-measured on a clean checkout of the commit before.
+
+16.5 SEQUENCE
+  S1 --public rows and the U34 classification; S2 the public runs (plain and --asan); S3 stack
+  and size on a clean checkout, ssfsntpc.md section; S4 README, doccheck; commit.
+
+16.6 DECISIONS FOR THIS PLAN (U34..U37 approved 2026-12-03, each as recommended (a))
+  U34 Telling a network problem from a client bug, since UDP has no free preflight.
+      (a) Recommended: DNS first (Python getaddrinfo; no address: SKIP). Then the row runs;
+          only if it fails, interop.py sends one plain SNTP query from Python to the same name:
+          no answer within 2 s: SKIP (the network), an answer: FAIL (the client). One query per
+          server on success, two on failure.
+      APPROVED 2026-12-03: (a).
+      (b) A Python query before every row: SKIP if it gets nothing. Doubles the traffic.
+      (c) No classification: any failure fails, and the README says to check the network.
+  U35 The offset check.
+      (a) Recommended: when the host clock is synchronized (timedatectl NTPSynchronized=yes),
+          |offset| <= 50 ms + the reply's uncertainty; otherwise the offset is shown but not
+          judged (the row notes "host clock not synchronized").
+      APPROVED 2026-12-03: (a).
+      (b) A fixed |offset| < 100 ms whatever the host's state.
+      (c) Compare against a Python query to the same server in the same row (a second query
+          every time).
+  U36 Rows and traffic.
+      (a) Recommended: the 5 rows of 16.3: one query to each name and one failover row (a
+          second Cloudflare query, at least 4 s later); no --runs and no repeat option for the
+          public set; the README asks not to run it in a loop.
+      APPROVED 2026-12-03: (a).
+      (b) Only the four direct rows (no failover over the internet; V01 covers failover).
+      (c) Also several runs per server (3 Start / Stop each): more coverage of the pool's
+          rotation, 3x the traffic.
+  U37 Stack and size, and D08's question.
+      (a) Recommended: record the figures in ssfsntpc.md "Stack and Size" (as ssfhttpc.md);
+          keep ssfsm: its 2 KB is shared with ssfmqttc / ssfhttpc, and the jitter draw (the
+          stack peak) is ssfprng's, not ssfsm's. No code change.
+      (b) Record them and also add an option to take start jitter and the nonce from the app
+          (a callback) instead of ssfprng, cutting the peak to about 240 B and ssfaes (1.5 KB)
+          from SNTP-only images: a module change, its tests, and a weaker default if misused.
+      (c) Record them only in sntpc_plan.txt, not in ssfsntpc.md.
+      APPROVED 2026-12-03: (a).
 

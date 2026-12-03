@@ -24,7 +24,7 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              mqtt_rfc_audit.txt are not repeated. No library or test file in the repo was
              changed.
 Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
-             C13 lists what was checked and found sound. Fixed: C01, C03, C04, C05, P01, P02.
+             C13 lists what was checked and found sound. Fixed: C01, C03, C04, C05, C06, P01, P02.
 
 Summary
 -------
@@ -241,7 +241,7 @@ C05. Password and user name left in freed tx blocks                             
              thread0, httpcmqttc, mqttcsmall, mqttctopic64k, mqttcbig; XC16 compile with no
              warnings; doccheck (only the C11 item 11 failure).
 
-C06. Stop() can delay a publish completion to about twice txPublishTimeout           LOW
+C06. Stop() can delay a publish completion to about twice txPublishTimeout           LOW  DONE
     Where  : ssfmqttc.c:1788 (TO_STOP armed for a full txPublishTimeout from Stop());
              STOPPING checks no publish deadlines. ssfmqttc.md:261-262, :651-653.
     Defect : The contract is "exactly once, no later than txPublishTimeout after the call".
@@ -251,6 +251,19 @@ C06. Stop() can delay a publish completion to about twice txPublishTimeout      
              ticks after TxPublish".
     Fix    : Arm TO_STOP for min(txPublishTimeout, earliest pending deadline - now), or
              document that Stop() extends the bound.
+    Result : Fixed by documenting the bound, docs only. Honouring each publish deadline in
+             STOPPING would cut a graceful stop short on a healthy link, closing without
+             DISCONNECT so the broker publishes the will on a planned stop. ssfmqttc.md: the
+             completion contract now says that if Stop() comes first the bound is
+             txPublishTimeout after Stop() when that is later (up to about twice
+             txPublishTimeout after the publish), and why; Stop() says publish deadlines are
+             not checked while stopping; TxPublish() states the same bound. Test:
+             ScenarioStopCompletionBound: a QoS 0 publish on a stalled link, Stop() half a
+             timeout later; the callback fires false no sooner than txPublishTimeout after
+             Stop() (so past its own deadline) and within the load slack of it. Green from the
+             start, as the code is unchanged; it pins the documented bound. Checked: SSFMQTTC
+             unit test, thread support 1 and the thread0 row; doccheck (only the C11 item 11
+             failure).
 
 C07. A PUBACK received while STOPPING is ignored: an acknowledged publish reports false LOW
     Where  : ssfmqttc.c:1802-1803 (STOPPING's default case drops RX_PUBACK)
@@ -303,6 +316,7 @@ C11. Doc vs code mismatches                                                     
     1. ssfmqttc.md:591: "safe to DeInit" from the STOPPED callback (C04). DONE with C04.
     2. ssfmqttc.md:261-262, :651-653: "exactly once, within txPublishTimeout": broken by C01
        (never fires after Stop(); may report true for a publish sent before CONNECT) and C06.
+       DONE with C01 and C06.
     3. ssfmqttc.md:163, :389, ssfmqttc.h:205 (and the STATE_CONNECTED comment): "every / all
        subscriptions granted". READY also follows refused filters (SUBSCRIBE_REFUSED, as
        ssfmqttc.md:174 itself says).

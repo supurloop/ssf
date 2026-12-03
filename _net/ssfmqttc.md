@@ -268,7 +268,11 @@ typedef void (*SSFMQTTCTxPublishFn_t)(void *ctx, bool isPublished);
 ```
 
 Optional per publish. **Contract:** for every `SSFMQTTCTxPublish()` that returns `true` this fires
-exactly once, no later than `txPublishTimeout` after the call plus task latency.
+exactly once, no later than `txPublishTimeout` after the call plus task latency. If `Stop()` is
+called first, the bound is instead `txPublishTimeout` after `Stop()` if that is later: a stop
+finishes delivering what is queued, so the callback may come up to about twice
+`txPublishTimeout` after the publish. The stop does not cut a delivery short to meet the
+publish's own deadline, since closing without DISCONNECT would make the broker publish the will.
 
 - `isPublished == true`: QoS 0 fully handed to the transport, or QoS 1 PUBACK received.
 - `isPublished == false`: the connection ended, the client stopped, or `txPublishTimeout` expired
@@ -581,8 +585,10 @@ Stops the client. Valid exactly once per `Start()`, in any state before STOPPED 
 further connection attempts are made. If a session is up the client flushes the tx queue, sends
 DISCONNECT, calls the transport's `shutdown()` until the DISCONNECT is delivered (over TLS, until
 the last record and `close_notify` are written), then closes the transport. `txPublishTimeout`
-bounds the whole stop; past it the transport is closed anyway. Otherwise it aborts the attempt or
-backoff immediately.
+bounds the whole stop; past it the transport is closed anyway. Publish deadlines are not checked
+while stopping, so a pending publish completes within this bound, which may be later than its own
+(see [`SSFMQTTCTxPublishFn_t`](#ssfmqttctxpublishfn_t--publish-completion)). Otherwise it aborts
+the attempt or backoff immediately.
 
 Completion is asynchronous: STOPPED is reported from `SSFSMTask()`, never from inside `Stop()`.
 Pending publish callbacks fire `false`. Queued inbound publishes are discarded without further
@@ -679,8 +685,9 @@ bool SSFMQTTCTxPublish(SSFCStrIn_t topicStr, const uint8_t *payloadOpt, size_t p
 
 Queues a PUBLISH. Valid only when `SSFMQTTCIsReady()` is true, and refused (`false`) otherwise,
 including from the callbacks a failed connection makes. On `true` the completion callback,
-if given, is guaranteed to fire exactly once within `txPublishTimeout` with the context as its
-first argument; the tx block is held until then.
+if given, is guaranteed to fire exactly once within `txPublishTimeout`, or within
+`txPublishTimeout` of a later `Stop()`, with the context as its first argument; the tx block is
+held until then.
 
 Asserts if not initialized, `topicStr` is NULL, `payloadOpt` is NULL with a non-zero length, `qos` is
 not 0 or 1, or a context is given without a callback.

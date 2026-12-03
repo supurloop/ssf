@@ -980,14 +980,14 @@ static void _SSFMQTTCRxSkipTopicCheck(const uint8_t *p, size_t pLen)
 static bool _SSFMQTTCRxSkipFinish(void)
 {
     SSFMQTTCRxSkip_t *s = &_mqttc.rxSkip;
-    size_t need;
+    uint32_t need;
 
     SSF_REQUIRE(s->left == 0);
 
     /* Apply the field checks of SSFMQTTPktDecodePublish(); pos is now the packet length */
-    need = s->tlOff + 2u + s->topicLen + ((s->qos == SSF_MQTTC_QOS_1) ? 2u : 0u);
+    need = ((uint32_t)s->tlOff) + 2u + s->topicLen + ((s->qos == SSF_MQTTC_QOS_1) ? 2u : 0u);
     /* Is the skipped PUBLISH malformed? */
-    if ((s->topicLen == 0) || (need > s->pos) || s->isTopicBad || (s->carryLen != 0) ||
+    if ((s->topicLen == 0) || (need > (uint32_t)s->pos) || s->isTopicBad || (s->carryLen != 0) ||
         ((s->qos == SSF_MQTTC_QOS_1) && (s->packetId == 0)))
     {
         /* Yes, the link failed */
@@ -1019,13 +1019,19 @@ static bool _SSFMQTTCRxSkipConsume(void)
     {
         /* Yes, check the topic bytes in this chunk and take the packet id bytes */
         size_t lo = s->tlOff + 2u;              /* Topic bytes within this chunk: [lo, hi) */
-        size_t hi = lo + s->topicLen;
+        size_t hi = s->pos + n;
+        uint32_t topicEnd = ((uint32_t)lo) + s->topicLen;    /* Summed wide: size_t may be 16-bit */
+        uint32_t pktLen = (uint32_t)(s->pos + s->left);
 
         if (lo < s->pos) lo = s->pos;
-        if (hi > (s->pos + n)) hi = s->pos + n;
+        if (topicEnd < (uint32_t)hi) hi = (size_t)topicEnd;
         if (lo < hi) _SSFMQTTCRxSkipTopicCheck(&frame[lo - s->pos], hi - lo);
-        if (s->qos == SSF_MQTTC_QOS_1)
-        { _SSFMQTTCRxSkipTakeU16(frame, n, s->tlOff + 2u + s->topicLen, &s->packetId); }
+        /* Is a packet id due, and does it lie within the packet? */
+        if ((s->qos == SSF_MQTTC_QOS_1) && ((topicEnd + 2u) <= pktLen))
+        {
+            /* Yes, take its bytes; else SkipFinish() finds the packet malformed */
+            _SSFMQTTCRxSkipTakeU16(frame, n, (size_t)topicEnd, &s->packetId);
+        }
     }
     s->pos += n;
     s->left -= n;
@@ -1882,6 +1888,8 @@ void SSFMQTTCInit(SSFNetTransport_t *transport, uint32_t txBlocks, uint32_t txBl
     SSF_REQUIRE(txBlockSize <= SSF_MQTTC_MAX_BLOCK_SIZE);
     SSF_REQUIRE(rxBlockSize >= SSF_MQTTC_MIN_BLOCK_SIZE);
     SSF_REQUIRE(rxBlockSize <= SSF_MQTTC_MAX_BLOCK_SIZE);
+    SSF_REQUIRE(((uint32_t)(size_t)txBlockSize) == txBlockSize);
+    SSF_REQUIRE(((uint32_t)(size_t)rxBlockSize) == rxBlockSize);
     SSF_REQUIRE(rxPublishFn != NULL);
     SSF_REQUIRE((eventFnOpt != NULL) || (eventFnCtxOpt == NULL));
 

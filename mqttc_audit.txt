@@ -24,7 +24,7 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              mqtt_rfc_audit.txt are not repeated. No library or test file in the repo was
              changed.
 Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
-             C13 lists what was checked and found sound. Fixed: C01, C03.
+             C13 lists what was checked and found sound. Fixed: C01, C03, P01.
 
 Summary
 -------
@@ -322,6 +322,7 @@ SECTION 2. SSFMQTTPKT FINDINGS
 ===============================================================================
 
 P01. 16-bit size_t: the remaining length wraps; a peer reaches an assert or injects packets
+                                                                                     DONE
                                                      HIGH on 16-bit size_t, none on 32/64-bit
     Where  : ssfmqttpkt.c:277 (remaining += ... * mult, in size_t), :285 and :392 (hdrLen +
              remaining), :308; the client's use at ssfmqttc.c:1022-1059, SSF_REQUIRE(pktLen
@@ -359,6 +360,30 @@ P01. 16-bit size_t: the remaining length wraps; a peer reaches an assert or inje
              Also REQUIRE txBlockSize / rxBlockSize to fit in SSFMQTTCInit(). Add a unit test
              with "D0 FC FF 03" using a test-only size limit, as ssfhttpc does
              (_SSFHTTPCSizeMaxForTest).
+    Result : Fixed with (a). _SSFMQTTPktParseFixedHeader() sums the remaining length in
+             uint32_t and returns MALFORMED, before setting any output, when header + remaining
+             does not fit a size_t (_SSFMQTTPktFitsSize(); in unit tests also capped by
+             _SSFMQTTPktSizeMaxForTest). SSFMQTTPktFrame() and every decoder's
+             _SSFMQTTPktCheckPacket() go through it, so the client fails the link with
+             PROTOCOL instead of asserting or framing payload bytes as packets. In the client's
+             oversized-PUBLISH skip, the topic end and the SkipFinish() "need" are summed in
+             uint32_t, and the packet id is taken only when it lies within the packet (the
+             16-bit topic length could wrap them; memory-safe, but a malformed packet could
+             pass and be PUBACKed with an id from the wrong offset). SSFMQTTCInit() requires
+             both block sizes to fit a size_t. ssfmqttc.md states the 16-bit limit (a packet
+             over 65,535 bytes ends the connection with PROTOCOL) and the new Init assert.
+             Tests: SSFMQTTPkt Frame, with the limit at 0xFFFF: "D0 FB FF 03" frames
+             INCOMPLETE with pktLen 65535; "D0 FC FF 03", "D0 80 80 04" and the injection case
+             "30 8C 80 04 ..." are MALFORMED with pktLen 0; DecodePingResp("D0 80 80 04") is
+             false. SSFMQTTC ScenarioRxLen16: the same PINGRESP and PUBLISH end the link with
+             PROTOCOL and deliver nothing. Both failed before the fix (MALFORMED expected;
+             the client reported RX_OVERFLOW). The skip sums cannot wrap on 64-bit, so that
+             part is verified by reading and by the existing RxTooLargeMalformed cases
+             (topic or id past the end, whole, byte by byte and split). The Init requires are
+             always true on 64-bit and are untested. Checked: SSFMQTTPkt, SSFMQTTC,
+             SSFAWSProv unit tests; config rows thread0, httpcmqttc, mqttcsmall,
+             mqttctopic64k, mqttcbig; XC16 compiles of ssfmqttpkt.c and ssfmqttc.c (4
+             warnings in ssfmqttpkt.c, all also at HEAD; see P02).
 
 P02. Encoder length sums wrap: a bad length passes the size check and memcpy overruns  LOW
                                                              (MEDIUM on 16-bit size_t)
@@ -382,6 +407,10 @@ P02. Encoder length sums wrap: a bad length passes the size check and memcpy ove
              overflowed); in PublishLen check payloadLen > MAX_REMAINING - 4 - topicLen
              before adding (return 0, which TxPublish already refuses); bound each step of
              ConnectLen.
+    Note   : XC16 -Wall warns "comparison is always true/false due to limited range" at the
+             encoder length checks against SSF_MQTT_PKT_MAX_REMAINING_LEN (ssfmqttpkt.c
+             :211, :231, :259, :545 after P01): a 16-bit size_t can never exceed it, which is
+             the same narrowing this finding is about. Found while fixing P01.
 
 P03. Non-minimal remaining-length encodings are accepted                             INFO
     Where  : ssfmqttpkt.c:274-283; header comment at :720 ("exactly a PINGRESP (D0 00)");

@@ -1813,6 +1813,46 @@ static void _SSFMQTTCUTScenarioRxOverflow(void)
     _SSFMQTTCUTEnd();
 }
 
+#if SSF_CONFIG_MQTTPKT_UNIT_TEST == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Tests that with a 16-bit size_t a length too long for it fails the link, never wraps (P01).   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioRxLen16(void)
+{
+    static const SSFMQTTCUTEventRec_t expected[] =
+    { { SSF_MQTTC_EVENT_DISCONNECTED, SSF_MQTTC_REASON_PROTOCOL } };
+    static const uint8_t wrap0[] = { 0xD0, 0xFC, 0xFF, 0x03 };              /* Wraps to 0 */
+    static const uint8_t wrapPub[] = { 0x30, 0x8C, 0x80, 0x04, 0x00, 0x01, 'x',
+                                       0x30, 0x07, 0x00, 0x03, 'c', 'm', 'd', 'O', 'N' };
+    SSFMQTTCOpts_t opts;
+
+    /* A PINGRESP whose total length wraps to 0 */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _SSFMQTTPktSizeMaxForTest = 0xFFFFu;
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(wrap0));
+    _SSFMQTTCUTPump();
+    _SSFMQTTPktSizeMaxForTest = UINT32_MAX;
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
+    _SSFMQTTCUTExpectEvents(expected, 1);
+    _SSFMQTTCUTEnd();
+
+    /* A PUBLISH whose payload would frame as another PUBLISH: nothing is delivered */
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _SSFMQTTPktSizeMaxForTest = 0xFFFFu;
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(wrapPub));
+    _SSFMQTTCUTPump();
+    _SSFMQTTPktSizeMaxForTest = UINT32_MAX;
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
+    SSF_ASSERT(_utRxPublishCount == 0);
+    _SSFMQTTCUTExpectEvents(expected, 1);
+    _SSFMQTTCUTEnd();
+}
+#endif /* SSF_CONFIG_MQTTPKT_UNIT_TEST */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the length of a PUBLISH built in buf: 'x' topic, first payloadWritten 'y' bytes.      */
 /* --------------------------------------------------------------------------------------------- */
@@ -5228,6 +5268,9 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTScenarioSubAckMismatch();
     _SSFMQTTCUTScenarioProtocolErrors();
     _SSFMQTTCUTScenarioRxOverflow();
+#if SSF_CONFIG_MQTTPKT_UNIT_TEST == 1
+    _SSFMQTTCUTScenarioRxLen16();
+#endif
     _SSFMQTTCUTScenarioRxTooLarge();
     _SSFMQTTCUTScenarioRxTopicTooLong();
     _SSFMQTTCUTScenarioRxTooLargeMalformed();

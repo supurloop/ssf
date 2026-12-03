@@ -82,7 +82,7 @@ typedef enum
 
 typedef enum
 {
-    SSF_MQTT_PKT_FRAME_MALFORMED,    /* Fixed header invalid; the stream cannot be resynced */
+    SSF_MQTT_PKT_FRAME_MALFORMED,    /* Header invalid or length over SIZE_MAX; no resync */
     SSF_MQTT_PKT_FRAME_INCOMPLETE,   /* More bytes needed */
     SSF_MQTT_PKT_FRAME_COMPLETE      /* A whole packet is present at the start of the buffer */
 } SSFMQTTPktFrame_t;
@@ -166,6 +166,7 @@ bool SSFMQTTPktIsValidFilter(SSFCStrIn_t filterStr, size_t filterSize);
 
 #if SSF_CONFIG_MQTTPKT_UNIT_TEST == 1
 void SSFMQTTPktUnitTest(void);
+extern uint32_t _SSFMQTTPktSizeMaxForTest;
 #endif /* SSF_CONFIG_MQTTPKT_UNIT_TEST */
 
 #ifdef __cplusplus

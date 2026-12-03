@@ -135,6 +135,29 @@ static void _SSFMQTTPktUTFrame(void)
     SSF_ASSERT(pktLen == 0);
     SSF_ASSERT(SSFMQTTPktFrame(vli5, sizeof(vli5), &pktLen) == SSF_MQTT_PKT_FRAME_MALFORMED);
     SSF_ASSERT(pktLen == 0);
+
+    /* P01: with a 16-bit size_t a packet too long for it is malformed, never a wrapped length */
+    {
+        static const uint8_t fit16[] = { 0xD0, 0xFB, 0xFF, 0x03 };          /* 65531 + 4 */
+        static const uint8_t wrap0[] = { 0xD0, 0xFC, 0xFF, 0x03 };          /* 65532 + 4 */
+        static const uint8_t wrap4[] = { 0xD0, 0x80, 0x80, 0x04 };          /* 65536 + 4 */
+        static const uint8_t wrapPub[] = { 0x30, 0x8C, 0x80, 0x04, 0x00, 0x01, 'x',
+                                           0x30, 0x07, 0x00, 0x03, 'c', 'm', 'd', 'O', 'N' };
+
+        _SSFMQTTPktSizeMaxForTest = 0xFFFFu;
+        SSF_ASSERT(SSFMQTTPktFrame(fit16, sizeof(fit16), &pktLen) == SSF_MQTT_PKT_FRAME_INCOMPLETE);
+        SSF_ASSERT(pktLen == 0xFFFFu);
+        pktLen = 99;
+        SSF_ASSERT(SSFMQTTPktFrame(wrap0, sizeof(wrap0), &pktLen) == SSF_MQTT_PKT_FRAME_MALFORMED);
+        SSF_ASSERT(pktLen == 0);
+        SSF_ASSERT(SSFMQTTPktFrame(wrap4, sizeof(wrap4), &pktLen) == SSF_MQTT_PKT_FRAME_MALFORMED);
+        SSF_ASSERT(pktLen == 0);
+        SSF_ASSERT(SSFMQTTPktDecodePingResp(wrap4, sizeof(wrap4)) == false);
+        SSF_ASSERT(SSFMQTTPktFrame(wrapPub, sizeof(wrapPub), &pktLen) ==
+                   SSF_MQTT_PKT_FRAME_MALFORMED);
+        SSF_ASSERT(pktLen == 0);
+        _SSFMQTTPktSizeMaxForTest = UINT32_MAX;
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */

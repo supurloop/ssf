@@ -39,6 +39,21 @@
 #include "ssfutf8.h"
 #include "ssfmqttpkt.h"
 
+#if SSF_CONFIG_MQTTPKT_UNIT_TEST == 1
+uint32_t _SSFMQTTPktSizeMaxForTest = UINT32_MAX;          /* Emulates a narrower size_t */
+#endif /* SSF_CONFIG_MQTTPKT_UNIT_TEST */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a packet of n bytes fits a size_t, else false.                                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFMQTTPktFitsSize(uint32_t n)
+{
+#if SSF_CONFIG_MQTTPKT_UNIT_TEST == 1
+    if (n > _SSFMQTTPktSizeMaxForTest) return false;
+#endif
+    return (((uint32_t)(size_t)n) == n);
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Defines                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
@@ -256,7 +271,7 @@ static void _SSFMQTTPktWriterFinish(SSFMQTTPktWriter_t *w, SSFMQTTPktType_t type
 static SSFMQTTPktFrame_t _SSFMQTTPktParseFixedHeader(const uint8_t *buf, size_t bufLen,
                                                      size_t *hdrLenOut, size_t *remainingOut)
 {
-    size_t remaining = 0;
+    uint32_t remaining = 0;
     uint32_t mult = 1;
     size_t i;
 
@@ -274,16 +289,22 @@ static SSFMQTTPktFrame_t _SSFMQTTPktParseFixedHeader(const uint8_t *buf, size_t 
     for (i = 1; i < SSF_MQTT_PKT_MAX_FIXED_HDR_LEN; i++)
     {
         if (i >= bufLen) return SSF_MQTT_PKT_FRAME_INCOMPLETE;
-        remaining += ((size_t)(buf[i] & SSF_MQTT_VLI_VALUE_MASK)) * mult;
+        remaining += ((uint32_t)(buf[i] & SSF_MQTT_VLI_VALUE_MASK)) * mult;
         if ((buf[i] & SSF_MQTT_VLI_CONTINUE) == 0) break;
         mult *= SSF_MQTT_VLI_BASE;
     }
     if (i >= SSF_MQTT_PKT_MAX_FIXED_HDR_LEN) return SSF_MQTT_PKT_FRAME_MALFORMED;
+    /* Is the packet too long for a size_t (16-bit targets), so its length would wrap? */
+    if (_SSFMQTTPktFitsSize((uint32_t)(i + 1) + remaining) == false)
+    {
+        /* Yes, it cannot be framed */
+        return SSF_MQTT_PKT_FRAME_MALFORMED;
+    }
 
     *hdrLenOut = i + 1;
-    *remainingOut = remaining;
-    return ((*hdrLenOut + remaining) <= bufLen) ? SSF_MQTT_PKT_FRAME_COMPLETE :
-                                               SSF_MQTT_PKT_FRAME_INCOMPLETE;
+    *remainingOut = (size_t)remaining;
+    return ((*hdrLenOut + *remainingOut) <= bufLen) ? SSF_MQTT_PKT_FRAME_COMPLETE :
+                                                   SSF_MQTT_PKT_FRAME_INCOMPLETE;
 }
 
 /* --------------------------------------------------------------------------------------------- */

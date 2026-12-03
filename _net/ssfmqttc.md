@@ -120,7 +120,8 @@ the application run in `SSFMQTTCTask()`. Both are driven from one application lo
   stored, and dropped with `RX_PUBLISH_TOO_LARGE`; the connection and subscriptions are
   unaffected. Its fixed header gives its length, so the stream stays in sync. It is still checked
   for malformed fields (`PROTOCOL`). Over a slow link a very large one delays every packet behind
-  it, PINGRESP included.
+  it, PINGRESP included. On a target with a 16-bit `size_t` (XC16), an inbound packet of any type
+  longer than 65,535 bytes cannot be framed and ends the connection (`PROTOCOL`) instead.
 - **Packet ids** start at 1 and continue across reconnects. Clean session makes a reset unnecessary.
 - **Packet codec.** [`ssfmqttpkt.h`](ssfmqttpkt.h) is pure functions over caller-supplied
   buffers, with no state or allocation. Each encoder writes one complete packet, fixed header
@@ -411,7 +412,8 @@ client is STOPPED on return and no event is reported for that initial state.
 
 Asserts if already initialized, if the transport or any of its six operations is NULL, if
 `txBlocks` is 0 or so large that the tx queue count would overflow `uint32_t`, if either block
-size is below 4 or above the largest MQTT packet (268,435,460 bytes), if `rxPublishFn` is NULL, or
+size is below 4, above the largest MQTT packet (268,435,460 bytes) or above `SIZE_MAX`, if
+`rxPublishFn` is NULL, or
 if an event context is given without an event callback.
 
 **Returns:** Nothing.

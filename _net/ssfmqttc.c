@@ -1946,6 +1946,7 @@ void SSFMQTTCDeInit(void)
 void SSFMQTTCStart(const SSFMQTTCOpts_t *opts)
 {
     size_t len;
+    size_t connectLen;
     uint32_t i;
 
     SSF_REQUIRE(_mqttc.magic == SSF_MQTTC_INIT_MAGIC);
@@ -1991,11 +1992,11 @@ void SSFMQTTCStart(const SSFMQTTCOpts_t *opts)
                     (opts->willOpt->qos == SSF_MQTTC_QOS_1));
         SSF_REQUIRE((opts->willOpt->payloadOpt != NULL) || (opts->willOpt->payloadLen == 0));
     }
-    SSF_REQUIRE(SSFMQTTPktConnectLen(opts->clientId, SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE,
-                                     opts->willOpt, SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE,
-                                     opts->usernameOpt, SSF_MQTTC_CONFIG_MAX_USERNAME_SIZE,
-                                     opts->passwordOpt, opts->passwordLen) <=
-                _mqttc.txBlockSize);
+    connectLen = SSFMQTTPktConnectLen(opts->clientId, SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE,
+                                      opts->willOpt, SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE,
+                                      opts->usernameOpt, SSF_MQTTC_CONFIG_MAX_USERNAME_SIZE,
+                                      opts->passwordOpt, opts->passwordLen);
+    SSF_REQUIRE((connectLen != 0) && (connectLen <= _mqttc.txBlockSize));
 
     memcpy(&_mqttc.opts, opts, sizeof(_mqttc.opts));
 

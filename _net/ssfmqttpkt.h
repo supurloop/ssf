@@ -141,10 +141,12 @@ void SSFMQTTPktEncodePubAck(uint8_t *buf, size_t size, size_t *lenOut, uint16_t 
 void SSFMQTTPktEncodePingReq(uint8_t *buf, size_t size, size_t *lenOut);
 void SSFMQTTPktEncodeDisconnect(uint8_t *buf, size_t size, size_t *lenOut);
 
-/* Encoded PUBLISH length for a valid topic of topicLen bytes, or 0 if over the protocol max. */
+/* Encoded PUBLISH length for a valid topic of topicLen bytes, or 0 if over the protocol max */
+/* or a size_t; payloadLen may be any value, no sum wraps.                                     */
 size_t SSFMQTTPktPublishLen(size_t topicLen, size_t payloadLen, SSFMQTTCQoS_t qos);
 
-/* Encoded length of the CONNECT that SSFMQTTPktEncodeConnect() would produce for these args. */
+/* Encoded length of the CONNECT that SSFMQTTPktEncodeConnect() would produce for these args, */
+/* or 0 if it does not fit a size_t (16-bit targets).                                          */
 size_t SSFMQTTPktConnectLen(SSFCStrIn_t clientIdStr, size_t clientIdSize,
                             const SSFMQTTPktWill_t *willOpt, size_t willTopicSize,
                             SSFCStrIn_t usernameStrOpt, size_t usernameSize,

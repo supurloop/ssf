@@ -24,7 +24,7 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              mqtt_rfc_audit.txt are not repeated. No library or test file in the repo was
              changed.
 Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
-             C13 lists what was checked and found sound. Fixed: C01, C03, C04, P01.
+             C13 lists what was checked and found sound. Fixed: C01, C03, C04, P01, P02.
 
 Summary
 -------
@@ -396,7 +396,7 @@ P01. 16-bit size_t: the remaining length wraps; a peer reaches an assert or inje
              mqttctopic64k, mqttcbig; XC16 compiles of ssfmqttpkt.c and ssfmqttc.c (4
              warnings in ssfmqttpkt.c, all also at HEAD; see P02).
 
-P02. Encoder length sums wrap: a bad length passes the size check and memcpy overruns  LOW
+P02. Encoder length sums wrap: a bad length passes the size check and memcpy overruns  LOW DONE
                                                              (MEDIUM on 16-bit size_t)
     Where  : ssfmqttpkt.c:148 ((w->len + dataLen) <= w->size), :522 (2u + topicLen +
              payloadLen in SSFMQTTPktPublishLen), :496-507 (SSFMQTTPktConnectLen; the comment
@@ -422,6 +422,24 @@ P02. Encoder length sums wrap: a bad length passes the size check and memcpy ove
              encoder length checks against SSF_MQTT_PKT_MAX_REMAINING_LEN (ssfmqttpkt.c
              :211, :231, :259, :545 after P01): a 16-bit size_t can never exceed it, which is
              the same narrowing this finding is about. Found while fixing P01.
+    Result : Fixed with (a). _SSFMQTTPktPutBytes() checks dataLen <= (size - len), never a
+             sum, and copies nothing once overflowed; the encoder's overflow assert then fires
+             instead of memcpy overrunning. SSFMQTTPktPublishLen() checks the payload against
+             MAX_REMAINING - (topic field + id) before adding, sums in uint32_t and returns 0
+             when the packet does not fit a size_t; SSFMQTTPktConnectLen() sums in uint32_t and
+             returns 0 likewise (an API change: 0 now means "cannot be encoded", as for
+             PublishLen). SSFMQTTCStart() requires ConnectLen != 0 as well as <= txBlockSize.
+             The remaining-length helpers take uint32_t, and WriterFinish() checks the length
+             through a uint32_t, which removes the four XC16 warnings in the Note. Docs:
+             ssfmqttpkt.h comments and ssfmqttc.md's codec paragraph state the 0 returns.
+             Tests (each shown red first): ConnectLen with a 65535-byte password is 0 under a
+             0xFFFF size cap; PublishLen(5, SIZE_MAX - 3, QoS 1) and (1, SIZE_MAX, QoS 0) are
+             0, and under the cap a 65535-byte PUBLISH is accepted and 65536 is 0;
+             EncodePublish with payloadLen SIZE_MAX - 3 asserts (it returned silently before);
+             TxPublish() with that length returns false (true against the old codec). Checked:
+             SSFMQTTPkt, SSFMQTTC, SSFAWSProv unit tests; config rows thread0, httpcmqttc,
+             mqttcsmall, mqttctopic64k, mqttcbig; XC16 compiles of ssfmqttpkt.c and
+             ssfmqttc.c with no warnings; doccheck (only the C11 item 11 failure).
 
 P03. Non-minimal remaining-length encodings are accepted                             INFO
     Where  : ssfmqttpkt.c:274-283; header comment at :720 ("exactly a PINGRESP (D0 00)");

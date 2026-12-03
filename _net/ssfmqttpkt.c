@@ -159,8 +159,8 @@ static void _SSFMQTTPktPutBytes(SSFMQTTPktWriter_t *w, const uint8_t *data, size
     /* Are there bytes to append? */
     if (dataLen > 0)
     {
-        /* Yes, do they fit? */
-        if ((w->len + dataLen) <= w->size)
+        /* Yes, do they fit, compared without a sum that could wrap? */
+        if ((w->isOverflow == false) && (dataLen <= (w->size - w->len)))
         {
             /* Yes, write them */
             memcpy(&w->buf[w->len], data, dataLen);
@@ -204,7 +204,7 @@ static size_t _SSFMQTTPktFieldLen(SSFCStrIn_t fieldStr, size_t fieldSize)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the fixed header length for a remaining length.                                       */
 /* --------------------------------------------------------------------------------------------- */
-static size_t _SSFMQTTPktFixedHeaderLen(size_t remaining)
+static size_t _SSFMQTTPktFixedHeaderLen(uint32_t remaining)
 {
     size_t n = 2;
 
@@ -222,7 +222,7 @@ static size_t _SSFMQTTPktFixedHeaderLen(size_t remaining)
 /* Returns the fixed header length after writing it at p.                                        */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFMQTTPktWriteFixedHeader(uint8_t *p, SSFMQTTPktType_t type, uint8_t flags,
-                                          size_t remaining)
+                                          uint32_t remaining)
 {
     size_t n = 0;
 
@@ -247,22 +247,23 @@ static size_t _SSFMQTTPktWriteFixedHeader(uint8_t *p, SSFMQTTPktType_t type, uin
 static void _SSFMQTTPktWriterFinish(SSFMQTTPktWriter_t *w, SSFMQTTPktType_t type, uint8_t flags,
                                     size_t *lenOut)
 {
-    size_t remaining;
+    uint32_t remaining;
     size_t hdrLen;
 
     SSF_REQUIRE(w != NULL);
     SSF_REQUIRE(w->buf != NULL);
     SSF_REQUIRE(lenOut != NULL);
 
-    remaining = w->len;
+    remaining = (uint32_t)w->len;               /* Compared wide: no always-true check on 16-bit */
     SSF_ASSERT(w->isOverflow == false);
+    SSF_ASSERT(((size_t)remaining) == w->len);
     SSF_ASSERT(remaining <= SSF_MQTT_PKT_MAX_REMAINING_LEN);
     hdrLen = _SSFMQTTPktFixedHeaderLen(remaining);
-    SSF_ASSERT((hdrLen + remaining) <= w->size);
+    SSF_ASSERT(hdrLen <= (w->size - w->len));
 
-    if (remaining > 0) memmove(&w->buf[hdrLen], w->buf, remaining);
+    if (w->len > 0) memmove(&w->buf[hdrLen], w->buf, w->len);
     (void)_SSFMQTTPktWriteFixedHeader(w->buf, type, flags, remaining);
-    *lenOut = hdrLen + remaining;
+    *lenOut = hdrLen + w->len;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -501,49 +502,71 @@ void SSFMQTTPktEncodeConnect(uint8_t *buf, size_t size, size_t *lenOut, SSFCStrI
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the encoded CONNECT length for the same arguments as SSFMQTTPktEncodeConnect().       */
+/* Returns the encoded CONNECT length for these arguments, or 0 if it does not fit a size_t.     */
 /* --------------------------------------------------------------------------------------------- */
 size_t SSFMQTTPktConnectLen(SSFCStrIn_t clientIdStr, size_t clientIdSize,
                             const SSFMQTTPktWill_t *willOpt, size_t willTopicSize,
                             SSFCStrIn_t usernameStrOpt, size_t usernameSize,
                             const uint8_t *passwordOpt, size_t passwordLen)
 {
-    size_t remaining;
+    uint32_t remaining;
+    uint32_t total;
 
     _SSFMQTTPktConnectRequire(clientIdStr, clientIdSize, willOpt, willTopicSize, usernameStrOpt,
                               usernameSize, passwordOpt, passwordLen);
 
     /* Protocol name field, level, flags, keep-alive; then the client id field */
-    remaining = (2u + (sizeof(SSF_MQTT_PROTOCOL_NAME) - 1u) + 1u + 1u + 2u) +
-                (2u + _SSFMQTTPktFieldLen(clientIdStr, clientIdSize));
+    remaining = (uint32_t)((2u + (sizeof(SSF_MQTT_PROTOCOL_NAME) - 1u) + 1u + 1u + 2u) + 2u) +
+                (uint32_t)_SSFMQTTPktFieldLen(clientIdStr, clientIdSize);
     /* Is a will supplied? */
     if (willOpt != NULL)
     {
         /* Yes, add its topic and message fields */
-        remaining += (2u + _SSFMQTTPktFieldLen(willOpt->topic, willTopicSize));
-        remaining += (2u + (size_t)willOpt->payloadLen);
+        remaining += (2u + (uint32_t)_SSFMQTTPktFieldLen(willOpt->topic, willTopicSize));
+        remaining += (2u + (uint32_t)willOpt->payloadLen);
     }
     if (usernameStrOpt != NULL)
-    { remaining += (2u + _SSFMQTTPktFieldLen(usernameStrOpt, usernameSize)); }
-    if (passwordOpt != NULL) remaining += (2u + passwordLen);
+    { remaining += (2u + (uint32_t)_SSFMQTTPktFieldLen(usernameStrOpt, usernameSize)); }
+    if (passwordOpt != NULL) remaining += (2u + (uint32_t)passwordLen);
     /* At most 10 + 5 * (2 + 65535) bytes, well under the remaining length limit */
-    return _SSFMQTTPktFixedHeaderLen(remaining) + remaining;
+    total = (uint32_t)_SSFMQTTPktFixedHeaderLen(remaining) + remaining;
+    /* Does the packet fit a size_t (not on 16-bit targets past 64 KiB)? */
+    if (_SSFMQTTPktFitsSize(total) == false)
+    {
+        /* No, it cannot be encoded */
+        return 0;
+    }
+    return (size_t)total;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the encoded PUBLISH length, or 0 if it exceeds the protocol maximum.                  */
+/* Returns the encoded PUBLISH length, or 0 if over the protocol maximum or a size_t.           */
 /* --------------------------------------------------------------------------------------------- */
 size_t SSFMQTTPktPublishLen(size_t topicLen, size_t payloadLen, SSFMQTTCQoS_t qos)
 {
-    size_t remaining;
+    uint32_t remaining;
+    uint32_t total;
 
     SSF_REQUIRE((topicLen >= 1) && (topicLen <= SSF_MQTT_PKT_MAX_STRING_LEN));
     SSF_REQUIRE((qos == SSF_MQTTC_QOS_0) || (qos == SSF_MQTTC_QOS_1));
 
-    remaining = (2u + topicLen + payloadLen);
-    if (qos != SSF_MQTTC_QOS_0) remaining += 2;
-    if (remaining > SSF_MQTT_PKT_MAX_REMAINING_LEN) return 0;
-    return _SSFMQTTPktFixedHeaderLen(remaining) + remaining;
+    /* Topic field and packet id, at most 65539 bytes */
+    remaining = (uint32_t)(2u + topicLen) + ((qos != SSF_MQTTC_QOS_0) ? 2u : 0u);
+    /* Would the payload take it past the protocol maximum, checked before any sum can wrap? */
+    if (payloadLen > (size_t)(SSF_MQTT_PKT_MAX_REMAINING_LEN - remaining))
+    {
+        /* Yes, it cannot be encoded */
+        return 0;
+    }
+    remaining += (uint32_t)payloadLen;
+    total = (uint32_t)_SSFMQTTPktFixedHeaderLen(remaining) + remaining;
+    /* Does the packet fit a size_t (not on 16-bit targets past 64 KiB)? */
+    if (_SSFMQTTPktFitsSize(total) == false)
+    {
+        /* No, it cannot be encoded */
+        return 0;
+    }
+    return (size_t)total;
 }
 
 /* --------------------------------------------------------------------------------------------- */

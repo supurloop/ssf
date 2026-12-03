@@ -1069,6 +1069,9 @@ static void _SSFMQTTCUTScenarioTxPublish(void)
         memset(big, 'x', sizeof(big));
         SSF_ASSERT(SSFMQTTCTxPublish("a/b", big, sizeof(big), SSF_MQTTC_QOS_0, false, NULL,
                                      NULL) == false);
+        /* P02: a length whose packet size sum wraps is refused, never encoded */
+        SSF_ASSERT(SSFMQTTCTxPublish("a/b", big, SIZE_MAX - 3, SSF_MQTTC_QOS_1, false, NULL,
+                                     NULL) == false);
     }
 
     /* QoS 0 completes when sent, from the pump, with its context */

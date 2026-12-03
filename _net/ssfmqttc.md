@@ -123,16 +123,18 @@ the application run in `SSFMQTTCTask()`. Both are driven from one application lo
   it, PINGRESP included. On a target with a 16-bit `size_t` (XC16), an inbound packet of any type
   longer than 65,535 bytes cannot be framed and ends the connection (`PROTOCOL`) instead.
 - **Packet ids** start at 1 and continue across reconnects. Clean session makes a reset unnecessary.
-- **Packet codec.** [`ssfmqttpkt.h`](ssfmqttpkt.h) is pure functions over caller-supplied
-  buffers, with no state or allocation. Each encoder writes one complete packet, fixed header
-  included, and sets `*lenOut` to its length; a packet that does not fit `size`, or an argument
-  that is not encodable, asserts, so a caller that must refuse an oversized PUBLISH at run time
-  checks `SSFMQTTPktPublishLen()` first. Each decoder takes exactly one complete packet as
-  delimited by `SSFMQTTPktFrame()` and returns `false` if it is malformed for its type; it does
-  not judge whether the packet is expected. `SSFMQTTPktFrame()` reports the total packet length
-  as soon as the fixed header is complete, so an oversized packet can be rejected before all of
-  it arrives. Strings are NUL terminated and validated with a bounded scan against their size
-  argument, which includes the NUL, so a string must be strictly shorter than its size.
+- **Packet codec.** [`ssfmqttpkt.h`](ssfmqttpkt.h) is pure functions over caller-supplied buffers,
+  with no state or allocation. Each encoder writes one complete packet, fixed header included, and
+  sets `*lenOut` to its length; a packet that does not fit `size`, or an argument that is not
+  encodable, asserts, so a caller that must refuse an oversized PUBLISH at run time checks
+  `SSFMQTTPktPublishLen()` first; it and `SSFMQTTPktConnectLen()` return 0 for a packet longer
+  than the protocol allows or than a `size_t` holds, never a length that wrapped. Each decoder
+  takes exactly one complete packet as delimited by `SSFMQTTPktFrame()` and returns `false` if it
+  is malformed for its type; it does not judge whether the packet is expected. `SSFMQTTPktFrame()`
+  reports the total packet length as soon as the fixed header is complete, so an oversized packet
+  can be rejected before all of it arrives. Strings are NUL terminated and validated with a
+  bounded scan against their size argument, which includes the NUL, so a string must be strictly
+  shorter than its size.
 - **Contract checks (DBC).** Functions check their arguments, and the client state they rely
   on where one applies. Two inner helpers run once per framed PUBLISH or per UTF-8 sequence of a
   skipped topic and accept every argument value, so they carry no checks: `_SSFMQTTCRxIsQoS2()`

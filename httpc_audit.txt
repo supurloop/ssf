@@ -14,7 +14,7 @@ Method     : Three independent reviews (security, correctness, ssfhttphdr), each
              tree. Every finding below was then checked against the code; the ones marked
              PROVED were reproduced by rerunning the probe against unmodified library source.
              No library or test file in the repo was changed.
-Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A04 FIXED.
+Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01..A05 FIXED.
 
 Summary
 -------
@@ -158,7 +158,7 @@ A04. Close() / Cancel() from eventFn on the CLOSED raised in CLOSING REQUEST  LO
              Close() trips its own contract check at ssfhttpc.c:1715; Cancel: openCount 2),
              green after; features row thread0 passes (0 warnings).
 
-A05. Every Cancel() posts a CANCEL, even with one already queued                      LOW
+A05. Every Cancel() posts a CANCEL, even with one already queued                LOW FIXED
     Where  : ssfhttpc.c:1867-1869
     Defect : Request() + Cancel() repeated before ssfsm runs (Request() from doneFn is allowed)
              queues one CANCEL per cycle, exhausting the ssfsm event pool (or the
@@ -168,6 +168,13 @@ A05. Every Cancel() posts a CANCEL, even with one already queued                
     Proof  : PROVED (CorP7; rerun reproduced it).
     Fix    : Post CANCEL only if isCancelling was false; the queued CANCEL's
              _SSFHTTPCCancelled already re-posts REQUEST for a busy connection.
+    Result : 2026-12-03, option (a). SSFHTTPCCancel() still ends the request and returns
+             true, but posts CANCEL only if none is pending (isCancelling was false). Test:
+             cancel T2 "Request() + Cancel() many times before ssfsm runs": 40 cycles, each
+             CANCELLED, pending stays <= 2; the last Request connects and ends OK / 200, pending
+             back to 0. Red before the fix (pending grew past 2 on the third cycle), green after;
+             features row thread0 passes (0 warnings). The pool-sizing text (md 441-447) is
+             corrected under A13.
 
 A06. Stale bytes on a kept connection are taken as the next request's response        LOW
     Where  : ssfhttpc.c:2273-2277 (a busy READY slot is not pumped, HTTPC-M13), 2198-2201

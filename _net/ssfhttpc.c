@@ -1889,6 +1889,8 @@ bool SSFHTTPCBodyToBuf(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *data, siz
 /* --------------------------------------------------------------------------------------------- */
 bool SSFHTTPCCancel(SSFHTTPCConn_t *conn)
 {
+    bool isPosted;
+
     SSF_REQUIRE(_ssfhttpcMagic == SSF_HTTPC_INIT_MAGIC);
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(_SSFHTTPCIsOpen(conn));
@@ -1896,10 +1898,12 @@ bool SSFHTTPCCancel(SSFHTTPCConn_t *conn)
     /* Is a request in progress? Without one there is nothing to end (U63) */
     if (conn->isBusy == false) return false;
 
-    /* Yes, it ends now; the connection is dropped when the machine handles the CANCEL */
+    /* Yes, it ends now; the connection is dropped when the machine handles the CANCEL. One */
+    /* CANCEL queued is enough: it starts a request made since (A05) */
+    isPosted = conn->isCancelling;
     conn->isCancelling = true;
     _SSFHTTPCDone(conn, SSF_HTTPC_RESULT_CANCELLED, conn->status);
-    _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_CANCEL, NULL, 0);
+    if (isPosted == false) _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_CANCEL, NULL, 0);
     return true;
 }
 

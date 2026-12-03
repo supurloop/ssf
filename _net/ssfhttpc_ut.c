@@ -4791,6 +4791,32 @@ static void _SSFHTTPCUTCancel(void)
     SSF_ASSERT((strcmp(rec.log, "CDXC") == 0) && SSFHTTPCIsBusy(conn));
     SSF_ASSERT(_utMock[0].openCount == 2u);
     _SSFHTTPCUTEnd(conn);
+
+    /* T2 Request() + Cancel() many times before ssfsm runs (thread support 1; handled each */
+    /* time with thread support 0): one CANCEL is queued, not one per Cancel(); each ends */
+    /* CANCELLED, and the last Request runs (A05) */
+    conn = _SSFHTTPCUTAwait(&rec);
+    for (k = 0; k < 40u; k++)
+    {
+        _SSFHTTPCUTRecReset(&rec);
+        SSF_ASSERT(SSFHTTPCCancel(conn));
+        SSF_ASSERT((rec.result == SSF_HTTPC_RESULT_CANCELLED) && (SSFHTTPCIsBusy(conn) == false));
+        _SSFHTTPCUTGet(conn, &rec);
+        SSF_ASSERT(conn->pending <= 2u);
+    }
+    _SSFHTTPCUTRecReset(&rec);
+    for (start = _SSFHTTPCUTNow(); conn->state != SSF_HTTPC_STATE_RECV_HEAD; )
+    {
+        _SSFHTTPCUTPump();
+        SSF_ASSERT((_SSFHTTPCUTNow() - start) < 1000u);
+    }
+    _SSFHTTPCUTFeed(kept, 2u);
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((rec.result == SSF_HTTPC_RESULT_OK) && (rec.status == 200u));
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT(conn->pending == 0u);
+    _SSFHTTPCUTEnd(conn);
+    _SSFHTTPCUTUntilFree(conn);
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     /* T2 A HEAD queued for the cancelled request, then a new Request: the HEAD is ignored */
     conn = _SSFHTTPCUTAwait(&rec);

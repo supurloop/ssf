@@ -208,8 +208,12 @@ void SSFMPoolUnitTest(void)
         static const uint32_t sizes[] = { 1u, 3u, 8u, 13u, SMP_TEST_BLOCK_SIZE, 64u };
         uint32_t s;
 
-        SSF_ASSERT(SSF_MPOOL_ALIGN >= sizeof(void *));
-        SSF_ASSERT(SSF_MPOOL_ALIGN >= sizeof(uint32_t));
+        /* The alignment, not the size, of a pointer and a uint32_t: m68k aligns both to 2 */
+        typedef struct { uint8_t pad; void *v; } SMPPtrProbe_t;
+        typedef struct { uint8_t pad; uint32_t v; } SMPU32Probe_t;
+
+        SSF_ASSERT((SSF_MPOOL_ALIGN % (uint32_t)offsetof(SMPPtrProbe_t, v)) == 0u);
+        SSF_ASSERT((SSF_MPOOL_ALIGN % (uint32_t)offsetof(SMPU32Probe_t, v)) == 0u);
         SSF_ASSERT((SSF_MPOOL_ALIGN & (SSF_MPOOL_ALIGN - 1u)) == 0u);
         for (s = 0; s < (uint32_t)(sizeof(sizes) / sizeof(sizes[0])); s++)
         {

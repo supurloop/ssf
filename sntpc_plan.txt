@@ -36,6 +36,7 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              V01 detailed plan (section 15) written 2026-12-03: U30..U33 approved 2026-12-03.
              V01 committed 445649f (see 15.7).
              V02 detailed plan (section 16) written 2026-12-03: U34..U37 approved 2026-12-03.
+             V02 committed c31782b, with the stack-usage fix 1ab8b84 (U38; see 16.7).
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -1780,4 +1781,41 @@ a local interop row first).
           from SNTP-only images: a module change, its tests, and a weaker default if misused.
       (c) Record them only in sntpc_plan.txt, not in ssfsntpc.md.
       APPROVED 2026-12-03: (a).
+  U38 (found during S3) tools/stack-usage/stack.py keeps the file label of the last node it reads
+      for a function, so a header declaration read after the definition hides that the function
+      is in _fsm/ssfsm.c, and the handler calls in SSFSMInitHandler / SSFSMDeInitHandler become
+      leaves: Init and DeInit understated, by directory order. ssfsntpc: 112 / 160 B instead of
+      696 / 648 B. ssfhttpc.md says Init <= 128 B and DeInit 792 B; the fixed tool gives 880 /
+      888 B on af30cd4 (and its other rows have drifted 16 to 48 B since cc0cb9a).
+      (a) Recommended: fix stack.py (ignore a declaration once the definition is known) in its
+          own commit; measure ssfsntpc with it; leave ssfhttpc.md and flag it for HTTPC.
+      (b) Also re-measure and correct ssfhttpc.md's stack table.
+      (c) Leave stack.py; note the flaw.
+      APPROVED 2026-12-03: (a).
+
+16.7 AS BUILT (1ab8b84, c31782b)
+  - 1ab8b84 tools/stack-usage/stack.py (U38): a declaration node read after the definition no
+    longer replaces the function's file, so the ssfsm handler calls in SSFSMInitHandler /
+    SSFSMDeInitHandler are always resolved. Same results in the working tree and a clean
+    worktree afterwards.
+  - c31782b tools/sntpc-interop: --public in run.sh and interop.py (5 rows, public_row(),
+    host_synced(), sntp_answers(), skip counting with exit status 2); README public section
+    and results. ssfsntpc.md "Stack and Size" (after Security, in the TOC) and Validation
+    note (only V03 left); _net/README.md row ("tested against chronyd and public servers").
+    The driver is unchanged.
+  - Results: all 42 rows pass (37 local, 5 public), also with --asan and on a final rerun;
+    --self-test still fails exactly the two origin rows. Public offsets were within 5 ms of the
+    host clock; delays 26 to 77 ms. Hand checks: example.com (resolves, no NTP) is SKIP; a
+    client with the stratum check inverted FAILs public_google; with a fake timedatectl
+    reporting not synchronized, the offset is shown as unjudged and the row passes.
+  - Changes from 16.3: the failover row also checks the time arrives between 2 and 5 s; the
+    gap between queries to one name is 4.5 s; each public row's run is capped at 10 s.
+  - Stack and size: stack measured with the fixed tool on the working tree's objects
+    (ssfsntpc, ssfsm, ssfprng, ssfaes identical to HEAD); size from a clean worktree at
+    0e4ecd2 (same code as 1ab8b84). Init / DeInit 696 / 648 B (were 112 / 160 B with the bug).
+  - Follow-up for HTTPC (not done here, per U38): ssfhttpc.md's stack table was measured with
+    the stack.py bug: SSFHTTPCInit is listed as <= 128 B and SSFHTTPCDeInit 792 B; the fixed
+    tool gives 880 / 888 B on af30cd4. Its other rows have drifted 16 to 48 B since cc0cb9a
+    (SSFHTTPCTask 1,456 vs 1,408), and its MQTT + TLS baseline is now 106,767 B, not 106,263.
+  - No finding in ssfsntpc; no change to its code.
 

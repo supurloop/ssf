@@ -268,6 +268,359 @@ static void _SSFNetSockUTEcho(SSFNetSock_t *s, const SSFNetSockUTListener_t *l)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Test-side UDP socket bound to 127.0.0.1 on an ephemeral port.                                 */
+/* --------------------------------------------------------------------------------------------- */
+typedef struct
+{
+    SSFNetSockUTFd_t fd;
+    uint16_t port;                   /* Host byte order */
+} SSFNetSockUTUdp_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the port, host byte order, of a network order sin_port.                               */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFNetSockUTPort(const struct sockaddr_in *sin)
+{
+    const uint8_t *p;
+
+    SSF_REQUIRE(sin != NULL);
+
+    p = (const uint8_t *)&sin->sin_port;
+    return (uint16_t)((p[0] << 8) | p[1]);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Opens a UDP socket bound to 127.0.0.1 on an ephemeral port.                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetSockUTUdpOpen(SSFNetSockUTUdp_t *u)
+{
+    struct sockaddr_in sin;
+    socklen_t len = (socklen_t)sizeof(sin);
+
+    SSF_REQUIRE(u != NULL);
+
+    u->fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    SSF_ASSERT(u->fd != SSF_NETSOCK_UT_INVALID);
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    SSF_ASSERT(inet_pton(AF_INET, "127.0.0.1", &sin.sin_addr) == 1);
+    SSF_ASSERT(bind(u->fd, (struct sockaddr *)&sin, (socklen_t)sizeof(sin)) == 0);
+    SSF_ASSERT(getsockname(u->fd, (struct sockaddr *)&sin, &len) == 0);
+    u->port = _SSFNetSockUTPort(&sin);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Closes a test-side UDP socket.                                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetSockUTUdpClose(SSFNetSockUTUdp_t *u)
+{
+    SSF_REQUIRE(u != NULL);
+
+    (void)SSF_NETSOCK_UT_CLOSE(u->fd);
+    u->fd = SSF_NETSOCK_UT_INVALID;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if fd becomes readable within ms milliseconds, else false.                       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNetSockUTReadable(SSFNetSockUTFd_t fd, uint32_t ms)
+{
+    fd_set rfds;
+    struct timeval tv;
+
+    FD_ZERO(&rfds);
+    FD_SET(fd, &rfds);
+    tv.tv_sec = (long)(ms / 1000u);
+    tv.tv_usec = (long)((ms % 1000u) * 1000u);
+    return (select(SSF_NETSOCK_UT_NFDS((int)fd, 0), &rfds, NULL, NULL, &tv) > 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sends a datagram of len bytes from u to 127.0.0.1:port.                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetSockUTUdpSendTo(const SSFNetSockUTUdp_t *u, const uint8_t *buf, size_t len,
+                                   uint16_t port)
+{
+    struct sockaddr_in sin;
+    uint8_t *portBytes;
+
+    SSF_REQUIRE(u != NULL);
+    SSF_REQUIRE((buf != NULL) || (len == 0));
+
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    SSF_ASSERT(inet_pton(AF_INET, "127.0.0.1", &sin.sin_addr) == 1);
+    portBytes = (uint8_t *)&sin.sin_port;
+    portBytes[0] = (uint8_t)(port >> 8);
+    portBytes[1] = (uint8_t)(port & 0xffu);
+    SSF_ASSERT(sendto(u->fd, (const char *)buf, (int)len, 0, (struct sockaddr *)&sin,
+                      (socklen_t)sizeof(sin)) == (int)len);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the length of the next datagram u receives within 5 s, with its source port.          */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFNetSockUTUdpRecvFrom(const SSFNetSockUTUdp_t *u, uint8_t *buf, size_t size,
+                                       uint16_t *fromPortOut)
+{
+    struct sockaddr_in sin;
+    socklen_t len = (socklen_t)sizeof(sin);
+    int rc;
+
+    SSF_REQUIRE(u != NULL);
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(fromPortOut != NULL);
+
+    SSF_ASSERT(_SSFNetSockUTReadable(u->fd, 5000u));
+    rc = (int)recvfrom(u->fd, (char *)buf, (int)size, 0, (struct sockaddr *)&sin, &len);
+    SSF_ASSERT(rc >= 0);
+    *fromPortOut = _SSFNetSockUTPort(&sin);
+    return (size_t)rc;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the first recv() result other than WANT_READ, polling for up to 5 s.                  */
+/* --------------------------------------------------------------------------------------------- */
+static SSFNetIOResult_t _SSFNetSockUTRecvWait(SSFNetSock_t *s, uint8_t *buf, size_t size,
+                                              size_t *gotOut)
+{
+    SSFPortTick_t end;
+    SSFNetIOResult_t r;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(gotOut != NULL);
+
+    end = (SSFPortGetTick64() + SSF_NETSOCK_UT_WAIT_TICKS);
+    do
+    {
+        r = s->transport.recv(&s->transport, buf, size, gotOut);
+        if (r != SSF_NET_IO_WANT_READ) return r;
+        SSF_ASSERT(*gotOut == 0);
+    } while (SSFPortGetTick64() < end);
+    return r;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the client's local port, host byte order.                                             */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFNetSockUTLocalPort(const SSFNetSock_t *s)
+{
+    struct sockaddr_in sin;
+    socklen_t len = (socklen_t)sizeof(sin);
+
+    SSF_REQUIRE(s != NULL);
+
+    SSF_ASSERT(getsockname(s->sock, (struct sockaddr *)&sin, &len) == 0);
+    return _SSFNetSockUTPort(&sin);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Verifies an open UDP instance exchanges a datagram of len bytes with peer both ways.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetSockUTDgramEcho(SSFNetSock_t *u, const SSFNetSockUTUdp_t *peer, size_t len)
+{
+    static uint8_t out[512];
+    static uint8_t in[512 + 1];
+    size_t sent = 0;
+    size_t got = 0;
+    uint16_t fromPort = 0;
+    size_t i;
+
+    SSF_REQUIRE(u != NULL);
+    SSF_REQUIRE(peer != NULL);
+    SSF_REQUIRE((len > 0) && (len <= sizeof(out)));
+
+    for (i = 0; i < len; i++) out[i] = (uint8_t)(i + len);
+    SSF_ASSERT(u->transport.send(&u->transport, out, len, &sent) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(sent == len);
+    SSF_ASSERT(_SSFNetSockUTUdpRecvFrom(peer, in, sizeof(in), &fromPort) == len);
+    SSF_ASSERT(memcmp(in, out, len) == 0);
+    SSF_ASSERT((fromPort != 0) && (fromPort != 123u));   /* Ephemeral source port (RFC 9109) */
+    SSF_ASSERT(fromPort == _SSFNetSockUTLocalPort(u));
+
+    out[0] ^= 0xffu;                                      /* The reply differs from the request */
+    _SSFNetSockUTUdpSendTo(peer, out, len, fromPort);
+    memset(in, 0, sizeof(in));
+    SSF_ASSERT(_SSFNetSockUTRecvWait(u, in, sizeof(in), &got) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(got == len);
+    SSF_ASSERT(memcmp(in, out, len) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Performs the UDP (datagram) part of the unit test; Winsock is already started.                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetSockUTDgram(void)
+{
+    SSFNetSock_t *u = &_utSocks[1];
+    SSFNetTransport_t *t = &u->transport;
+    SSFNetSockUTUdp_t peer;
+    SSFNetSockUTUdp_t other;
+    uint8_t buf[128];
+    size_t got;
+    uint16_t deadPort;
+    uint32_t i;
+
+    _SSFNetSockUTUdpOpen(&peer);
+
+    /* T1 Init: type bounds, initial state, calls before open() */
+    SSF_ASSERT_TEST(SSFNetSockInit(u, SSF_NETSOCK_TYPE_MIN));
+    SSF_ASSERT_TEST(SSFNetSockInit(u, SSF_NETSOCK_TYPE_MAX));
+    SSFNetSockInit(u, SSF_NETSOCK_TYPE_UDP);
+    SSF_ASSERT(u->type == SSF_NETSOCK_TYPE_UDP);
+    SSF_ASSERT(u->state == SSF_NETSOCK_STATE_CLOSED);
+    SSF_ASSERT(u->lookup == SSF_NETSOCK_NO_LOOKUP);
+    SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_ERROR);           /* Not opened */
+    SSF_ASSERT(t->shutdown(t) == SSF_NET_IO_ERROR);           /* Not connected */
+    SSF_ASSERT_TEST(SSFNetSockInit(u, SSF_NETSOCK_TYPE_UDP)); /* Already initialized */
+
+    /* T2 Rejected arguments, as for TCP */
+    SSF_ASSERT(t->open(t, "", 1, peer.port) == false);
+    SSF_ASSERT(t->open(t, "127.0.0.1", sizeof("127.0.0.1"), 0) == false);
+    SSF_ASSERT(t->open(t, "127.0.0.1", 4, peer.port) == false);
+    SSF_ASSERT(t->open(t, "::1", sizeof("::1"), peer.port) == false);
+    SSF_ASSERT(t->open(t, "2001:db8::1", sizeof("2001:db8::1"), peer.port) == false);
+    SSF_ASSERT(u->state == SSF_NETSOCK_STATE_CLOSED);
+
+    /* T3 Literal open: connected at once, no lookup */
+    SSF_ASSERT(t->open(t, "127.0.0.1", sizeof("127.0.0.1"), peer.port));
+    SSF_ASSERT(u->state == SSF_NETSOCK_STATE_CONNECTED);
+    SSF_ASSERT(u->lookup == SSF_NETSOCK_NO_LOOKUP);
+    SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(t->shutdown(t) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(t->shutdown(t) == SSF_NET_IO_SUCCESS);
+
+    /* T4 Exchange: one send is one datagram, one recv is one datagram */
+    _SSFNetSockUTDgramEcho(u, &peer, 1);
+    _SSFNetSockUTDgramEcho(u, &peer, 48);
+    _SSFNetSockUTDgramEcho(u, &peer, 512);
+
+    /* T5 Boundaries: empty queue, datagrams never merge, oversize truncated (D02.2) */
+    got = 99;
+    SSF_ASSERT(t->recv(t, buf, sizeof(buf), &got) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(got == 0);
+    memset(buf, 0x5a, sizeof(buf));
+    _SSFNetSockUTUdpSendTo(&peer, buf, 10, _SSFNetSockUTLocalPort(u));
+    _SSFNetSockUTUdpSendTo(&peer, buf, 20, _SSFNetSockUTLocalPort(u));
+    SSF_ASSERT(_SSFNetSockUTRecvWait(u, buf, sizeof(buf), &got) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(got == 10);
+    SSF_ASSERT(_SSFNetSockUTRecvWait(u, buf, sizeof(buf), &got) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(got == 20);
+    for (i = 0; i < 100u; i++) buf[i] = (uint8_t)i;
+    _SSFNetSockUTUdpSendTo(&peer, buf, 100, _SSFNetSockUTLocalPort(u));
+    memset(buf, 0, sizeof(buf));
+    SSF_ASSERT(_SSFNetSockUTRecvWait(u, buf, 48, &got) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(got == 48);
+    for (i = 0; i < 48u; i++) SSF_ASSERT(buf[i] == (uint8_t)i);
+    SSF_ASSERT(buf[48] == 0);                                  /* Nothing past bufSize */
+    SSF_ASSERT(t->recv(t, buf, sizeof(buf), &got) == SSF_NET_IO_WANT_READ);  /* Rest dropped */
+
+    /* T6 Source filter (D02.1): a datagram from another port never reaches the client */
+    _SSFNetSockUTUdpOpen(&other);
+    buf[0] = 'X';
+    _SSFNetSockUTUdpSendTo(&other, buf, 1, _SSFNetSockUTLocalPort(u));
+    buf[0] = 'P';
+    _SSFNetSockUTUdpSendTo(&peer, buf, 1, _SSFNetSockUTLocalPort(u));
+    buf[0] = 0;
+    SSF_ASSERT(_SSFNetSockUTRecvWait(u, buf, sizeof(buf), &got) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT((got == 1) && (buf[0] == 'P'));
+    SSF_ASSERT(t->recv(t, buf, sizeof(buf), &got) == SSF_NET_IO_WANT_READ);
+    _SSFNetSockUTUdpClose(&other);
+
+    /* T7 Empty datagram (U03): discarded as WANT_READ, never SUCCESS with 0 or CLOSED */
+    _SSFNetSockUTUdpSendTo(&peer, NULL, 0, _SSFNetSockUTLocalPort(u));
+    SSF_ASSERT(_SSFNetSockUTReadable(u->sock, 5000u));
+    got = 99;
+    SSF_ASSERT(t->recv(t, buf, sizeof(buf), &got) == SSF_NET_IO_WANT_READ);
+    SSF_ASSERT(got == 0);
+    SSF_ASSERT(u->state == SSF_NETSOCK_STATE_CONNECTED);
+    _SSFNetSockUTUdpSendTo(&peer, NULL, 0, _SSFNetSockUTLocalPort(u));
+    _SSFNetSockUTUdpSendTo(&peer, (const uint8_t *)"hello", 5, _SSFNetSockUTLocalPort(u));
+    SSF_ASSERT(_SSFNetSockUTRecvWait(u, buf, sizeof(buf), &got) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT((got == 5) && (memcmp(buf, "hello", 5) == 0));
+    SSF_ASSERT(t->recv(t, buf, sizeof(buf), &got) == SSF_NET_IO_WANT_READ);
+
+    /* T10 close() with datagrams queued returns at once; reopen works */
+    _SSFNetSockUTUdpSendTo(&peer, buf, 8, _SSFNetSockUTLocalPort(u));
+    _SSFNetSockUTUdpSendTo(&peer, buf, 8, _SSFNetSockUTLocalPort(u));
+    SSF_ASSERT(_SSFNetSockUTReadable(u->sock, 5000u));
+    t->close(t);
+    SSF_ASSERT(u->state == SSF_NETSOCK_STATE_CLOSED);
+    SSF_ASSERT(u->sock == (SSFNetSockHandle_t)SSF_NETSOCK_UT_INVALID);
+    SSF_ASSERT(t->open(t, "127.0.0.1", sizeof("127.0.0.1"), peer.port));
+    _SSFNetSockUTDgramEcho(u, &peer, 48);
+
+    /* T8 ICMP port unreachable (D02.3): ERROR, never CLOSED */
+    {
+        SSFNetSockUTUdp_t dead;
+        size_t sent = 0;
+        SSFNetIOResult_t r;
+
+        _SSFNetSockUTUdpOpen(&dead);
+        deadPort = dead.port;
+        _SSFNetSockUTUdpClose(&dead);
+        t->close(t);
+        SSF_ASSERT(t->open(t, "127.0.0.1", sizeof("127.0.0.1"), deadPort));
+        SSF_ASSERT(t->send(t, buf, 48, &sent) == SSF_NET_IO_SUCCESS);
+        r = _SSFNetSockUTRecvWait(u, buf, sizeof(buf), &got);
+        SSF_ASSERT(r == SSF_NET_IO_ERROR);
+        t->close(t);
+    }
+
+    /* T9 Host names: resolved as for TCP, lookup slots shared with TCP instances */
+#if defined(_WIN32) || defined(__APPLE__) || defined(__GLIBC__)
+    SSF_ASSERT(_SSFNetSockUTOpenRetry(u, "localhost", peer.port));
+    SSF_ASSERT(u->state == SSF_NETSOCK_STATE_RESOLVING);
+    SSF_ASSERT(u->lookup != SSF_NETSOCK_NO_LOOKUP);
+    SSF_ASSERT(_SSFNetSockUTPollOpen(u, SSF_NETSOCK_UT_WAIT_TICKS) == SSF_NET_IO_SUCCESS);
+    SSF_ASSERT(u->lookup == SSF_NETSOCK_NO_LOOKUP);
+    _SSFNetSockUTDgramEcho(u, &peer, 48);
+    t->close(t);
+
+    /* close() mid-lookup leaks no lookup slot */
+    for (i = 0; i < (SSF_NETSOCK_CONFIG_MAX_LOOKUPS * 4u); i++)
+    {
+        SSF_ASSERT(_SSFNetSockUTOpenRetry(u, "localhost", peer.port));
+        t->close(t);
+        SSF_ASSERT(u->state == SSF_NETSOCK_STATE_CLOSED);
+        SSF_ASSERT(u->lookup == SSF_NETSOCK_NO_LOOKUP);
+    }
+
+    /* A TCP lookup holds one slot; UDP instances fill the rest; one more lookup is refused */
+    {
+        SSFNetSock_t *tcp = &_utSocks[0];
+        SSFNetSock_t *last = &_utSocks[SSF_NETSOCK_UT_INSTANCES - 1u];
+
+        for (i = 2; i < SSF_NETSOCK_UT_INSTANCES; i++)
+        { SSFNetSockInit(&_utSocks[i], SSF_NETSOCK_TYPE_UDP); }
+        SSF_ASSERT(_SSFNetSockUTOpenRetry(tcp, "localhost", peer.port));
+        for (i = 1; i < SSF_NETSOCK_CONFIG_MAX_LOOKUPS; i++)
+        { SSF_ASSERT(_SSFNetSockUTOpenRetry(&_utSocks[i], "localhost", peer.port)); }
+        SSF_ASSERT(last->transport.open(&last->transport, "localhost", sizeof("localhost"),
+                                        peer.port) == false);
+        SSF_ASSERT(last->state == SSF_NETSOCK_STATE_CLOSED);
+        tcp->transport.close(&tcp->transport);     /* Its slot is freed or reaped */
+        SSF_ASSERT(_SSFNetSockUTOpenRetry(last, "localhost", peer.port));
+        SSF_ASSERT(_SSFNetSockUTPollOpen(last, SSF_NETSOCK_UT_WAIT_TICKS) == SSF_NET_IO_SUCCESS);
+        _SSFNetSockUTDgramEcho(last, &peer, 48);
+        for (i = 1; i < SSF_NETSOCK_UT_INSTANCES; i++)
+        { _utSocks[i].transport.close(&_utSocks[i].transport); }
+        for (i = 2; i < SSF_NETSOCK_UT_INSTANCES; i++) SSFNetSockDeInit(&_utSocks[i]);
+    }
+#else
+    /* No asynchronous resolver: host names are refused rather than resolved by blocking */
+    SSF_ASSERT(t->open(t, "localhost", sizeof("localhost"), peer.port) == false);
+#endif
+
+    /* The type does not outlive the instance: DeInit then a TCP Init is TCP */
+    SSFNetSockDeInit(u);
+    SSFNetSockInit(u, SSF_NETSOCK_TYPE_TCP);
+    SSF_ASSERT(u->type == SSF_NETSOCK_TYPE_TCP);
+    SSFNetSockDeInit(u);
+    _SSFNetSockUTUdpClose(&peer);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfnetsock unit test.                                                            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNetSockUnitTest(void)
@@ -280,12 +633,13 @@ void SSFNetSockUnitTest(void)
     uint32_t i;
 
     /* Init/DeInit; Init also starts Winsock, which the listeners below need */
-    SSFNetSockInit(s);
+    SSFNetSockInit(s, SSF_NETSOCK_TYPE_TCP);
     SSF_ASSERT(s->state == SSF_NETSOCK_STATE_CLOSED);
     SSF_ASSERT(s->lookup == SSF_NETSOCK_NO_LOOKUP);
+    SSF_ASSERT(s->type == SSF_NETSOCK_TYPE_TCP);
     SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_ERROR);           /* Not opened */
     SSF_ASSERT(t->shutdown(t) == SSF_NET_IO_ERROR);           /* Not connected */
-    SSF_ASSERT_TEST(SSFNetSockInit(s));                        /* Already initialized */
+    SSF_ASSERT_TEST(SSFNetSockInit(s, SSF_NETSOCK_TYPE_TCP));  /* Already initialized */
     _SSFNetSockUTListen(&l);
 
     /* Rejected arguments */
@@ -419,7 +773,7 @@ void SSFNetSockUnitTest(void)
         t->close(t);
         SSF_ASSERT(s->state == SSF_NETSOCK_STATE_CLOSED);
     }
-    SSFNetSockInit(&_utSocks[1]);
+    SSFNetSockInit(&_utSocks[1], SSF_NETSOCK_TYPE_TCP);
     SSF_ASSERT(_SSFNetSockUTOpenRetry(&_utSocks[1], "localhost", l.port));
     SSFNetSockDeInit(&_utSocks[1]);
     _ssfNetSockUTNoCancel = false;
@@ -428,7 +782,8 @@ void SSFNetSockUnitTest(void)
     _SSFNetSockUTEcho(s, &l);
 
     /* Lookup slots are shared: one more lookup than slots is refused until one is released */
-    for (i = 1; i < SSF_NETSOCK_UT_INSTANCES; i++) SSFNetSockInit(&_utSocks[i]);
+    for (i = 1; i < SSF_NETSOCK_UT_INSTANCES; i++)
+    { SSFNetSockInit(&_utSocks[i], SSF_NETSOCK_TYPE_TCP); }
     for (i = 0; i < SSF_NETSOCK_CONFIG_MAX_LOOKUPS; i++)
     {
         SSF_ASSERT(_SSFNetSockUTOpenRetry(&_utSocks[i], "localhost", l.port));
@@ -452,7 +807,8 @@ void SSFNetSockUnitTest(void)
 
     /* DeInit mid-lookup returns at once; the instance can be initialized again */
     for (i = 1; i < SSF_NETSOCK_UT_INSTANCES; i++) SSFNetSockDeInit(&_utSocks[i]);
-    for (i = 1; i < SSF_NETSOCK_UT_INSTANCES; i++) SSFNetSockInit(&_utSocks[i]);
+    for (i = 1; i < SSF_NETSOCK_UT_INSTANCES; i++)
+    { SSFNetSockInit(&_utSocks[i], SSF_NETSOCK_TYPE_TCP); }
     for (i = 1; i < SSF_NETSOCK_UT_INSTANCES; i++) SSFNetSockDeInit(&_utSocks[i]);
 
     /* A name that cannot exist (RFC 6761) fails through pollOpen(), not open() */
@@ -466,6 +822,9 @@ void SSFNetSockUnitTest(void)
     SSF_ASSERT(t->open(t, "localhost", sizeof("localhost"), l.port) == false);
     (void)i;
 #endif
+
+    /* UDP (datagram) instances */
+    _SSFNetSockUTDgram();
 
     _SSFNetSockUTUnlisten(&l);
     SSFNetSockDeInit(s);

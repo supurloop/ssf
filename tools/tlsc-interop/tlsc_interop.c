@@ -195,7 +195,7 @@ int main(int argc, char **argv)
 
     SSFRTCInit();
     SSFRTCSet((uint64_t)time(NULL));
-    SSFNetSockInit(&_sock);
+    SSFNetSockInit(&_sock, SSF_NETSOCK_TYPE_TCP);
     if (caPem != NULL)
     {
         if (SSFTLSCTrustFromPEM(caPem, caLen, caPool, sizeof(caPool), caDers, caLens,

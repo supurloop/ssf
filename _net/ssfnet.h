@@ -55,6 +55,16 @@ typedef enum
     SSF_NET_IO_MAX
 } SSFNetIOResult_t;
 
+/* A transport is a byte stream (TCP, TLS) unless its implementation documents it as datagram    */
+/* (UDP: ssfnetsock with SSF_NETSOCK_TYPE_UDP). On a datagram transport:                         */
+/*   open()/pollOpen() fix one peer; datagrams from any other source are never received.         */
+/*   send() sends bufLen bytes as one datagram: SUCCESS with *sentOut == bufLen, or no datagram. */
+/*   recv() returns at most one datagram per call. One longer than bufSize is truncated to       */
+/*     bufSize and the rest is lost; a caller that must reject oversize datagrams passes         */
+/*     bufSize = largest accepted + 1 and treats *gotOut == bufSize as oversize. An empty        */
+/*     datagram is discarded (WANT_READ), so SUCCESS still means *gotOut >= 1.                   */
+/*   CLOSED is never returned; an ICMP error such as port unreachable is ERROR.                  */
+/*   shutdown() is SUCCESS at once (nothing is buffered).                                        */
 typedef struct SSFNetTransport SSFNetTransport_t;
 
 /* Begins connecting to hostStr:port over IPv4; true if the attempt is in progress or done. */

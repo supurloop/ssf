@@ -5,7 +5,7 @@
 A non-blocking HTTP/1.1 client for up to `SSF_HTTPC_CONFIG_MAX_CONNS` simultaneous connections,
 each to its own origin, over plaintext TCP or TLS 1.3 (with or without a client certificate).
 The application supplies a TCP transport per connection ([`ssfnet.h`](ssfnet.h), for example
-[`ssfnetsock`](README.md#ssfnetsock-tcp-transport)); ssfhttpc adds TLS itself
+[`ssfnetsock`](README.md#ssfnetsock-tcp-and-udp-transport)); ssfhttpc adds TLS itself
 ([`ssftlsc`](README.md#ssftlsc-tls-13-client)) for an https connection. Requests are sent one at
 a time per connection and kept connections are reused; bodies go out from memory or are
 streamed (with a length or chunked), and come back in spans the app takes at its own pace. No
@@ -785,7 +785,7 @@ void ExampleRequest(void)
     SSFHTTPCConn_t *conn;
 
     SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
-    SSFNetSockInit(&sock);
+    SSFNetSockInit(&sock, SSF_NETSOCK_TYPE_TCP);
     SSFHTTPCInit();
     opts.host = "api.example.com";
     opts.tcp = &sock.transport;
@@ -860,7 +860,7 @@ void ExampleUpload(const uint8_t *data, size_t len)
     SSFHTTPCConn_t *conn;
 
     SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
-    SSFNetSockInit(&upSock);
+    SSFNetSockInit(&upSock, SSF_NETSOCK_TYPE_TCP);
     SSFHTTPCInit();
     opts.host = "logs.example.com";
     opts.tcp = &upSock.transport;
@@ -927,7 +927,7 @@ bool ExampleJson(int64_t *tempOut)
     bool isGot = false;
 
     SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
-    SSFNetSockInit(&jsonSock);
+    SSFNetSockInit(&jsonSock, SSF_NETSOCK_TYPE_TCP);
     SSFHTTPCInit();
     opts.host = "api.example.com";
     opts.tcp = &jsonSock.transport;
@@ -1023,7 +1023,7 @@ void ExamplePost(const char *bearerStr)     /* "Bearer <token>", e.g. from an OA
     SSFHTTPCConn_t *conn;
 
     SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
-    SSFNetSockInit(&postSock);
+    SSFNetSockInit(&postSock, SSF_NETSOCK_TYPE_TCP);
     SSFHTTPCInit();
     opts.host = "api.example.com";
     opts.tcp = &postSock.transport;
@@ -1124,7 +1124,7 @@ bool ExampleDownload(void)
     uint32_t attempt;
 
     SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
-    SSFNetSockInit(&dlSock);
+    SSFNetSockInit(&dlSock, SSF_NETSOCK_TYPE_TCP);
     SSFHTTPCInit();
     opts.host = "files.example.com";
     opts.tcp = &dlSock.transport;
@@ -1302,7 +1302,7 @@ void ExampleRest(void)
     SSFHTTPCConn_t *conn;
 
     SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
-    SSFNetSockInit(&restSock);
+    SSFNetSockInit(&restSock, SSF_NETSOCK_TYPE_TCP);
     SSFHTTPCInit();
     opts.host = "api.example.com";
     opts.tcp = &restSock.transport;
@@ -1454,7 +1454,7 @@ void ExampleConnect(void)
     uint32_t n;
 
     SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
-    SSFNetSockInit(&sock);
+    SSFNetSockInit(&sock, SSF_NETSOCK_TYPE_TCP);
     SSFHTTPCInit();
     opts.host = "api.example.com";
     opts.tcp = &sock.transport;
@@ -1570,9 +1570,9 @@ void ExampleLoop(void)
     SSFHTTPCConn_t *fw;
 
     SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);   /* Sized for both */
-    SSFNetSockInit(&mqttSock);
-    SSFNetSockInit(&apiSock);
-    SSFNetSockInit(&fwSock);
+    SSFNetSockInit(&mqttSock, SSF_NETSOCK_TYPE_TCP);
+    SSFNetSockInit(&apiSock, SSF_NETSOCK_TYPE_TCP);
+    SSFNetSockInit(&fwSock, SSF_NETSOCK_TYPE_TCP);
     SSFMQTTCInit(&mqttSock.transport, 4u, 256u, 512u, OnMqttRx, NULL, OnMqttEvent, NULL);
     SSFHTTPCInit();
     SSFMQTTCStart(&mopts);
@@ -1621,8 +1621,8 @@ SSFHTTPCConn_t *api;
 SSFHTTPCConn_t *files;
 
 SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
-SSFNetSockInit(&sockPlain);
-SSFNetSockInit(&sockTls);
+SSFNetSockInit(&sockPlain, SSF_NETSOCK_TYPE_TCP);
+SSFNetSockInit(&sockTls, SSF_NETSOCK_TYPE_TCP);
 SSFHTTPCInit();
 
 opts.host = "api.example.com";        /* http://api.example.com/ */
@@ -1693,7 +1693,7 @@ bool ExampleOpenMTLS(SSFHTTPCConn_t **connOut)
     mtls.clientChainCount = 1u;
     mtls.clientKeyOpt = &deviceKey;
 
-    SSFNetSockInit(&mtlsSock);
+    SSFNetSockInit(&mtlsSock, SSF_NETSOCK_TYPE_TCP);
     opts.host = "devices.example.com";      /* Checked against the server's certificate */
     opts.tcp = &mtlsSock.transport;
     opts.tlsOpt = &mtls;                    /* Port 443 */

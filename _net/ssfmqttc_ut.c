@@ -702,7 +702,7 @@ static void _SSFMQTTCUTConstruction(void)
     SSFMQTTCOpts_t opts;
 
     SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
-    SSFNetSockInit(&_utSock);
+    SSFNetSockInit(&_utSock, SSF_NETSOCK_TYPE_TCP);
     _SSFMQTTCUTRecordReset();
 
     /* Init requires */
@@ -4949,7 +4949,7 @@ static void _SSFMQTTCUTBrokerWill(void)
     (void)snprintf(topic, sizeof(topic), "ssf/ut/%s/will", clientId);
 
     /* ssfmqttc subscribes to the will topic */
-    SSFNetSockInit(&_utSock);
+    SSFNetSockInit(&_utSock, SSF_NETSOCK_TYPE_TCP);
     SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
     _SSFMQTTCUTRecordReset();
     SSFMQTTCInit(&_utSock.transport, SSF_MQTTC_UT_TX_BLOCKS, SSF_MQTTC_UT_TX_BLOCK_SIZE,
@@ -4974,7 +4974,7 @@ static void _SSFMQTTCUTBrokerWill(void)
     _SSFMQTTCUTRecordReset();
 
     /* The raw connection registers a will in CONNECT and waits for CONNACK accepted */
-    SSFNetSockInit(&raw);
+    SSFNetSockInit(&raw, SSF_NETSOCK_TYPE_TCP);
     SSF_ASSERT(t->open(t, SSF_MQTTC_UT_BROKER_HOST,
                                   sizeof(SSF_MQTTC_UT_BROKER_HOST), SSF_MQTTC_UT_BROKER_PORT));
     end = SSFPortGetTick64() + SSF_MQTTC_UT_BROKER_STEP_TICKS;
@@ -5040,13 +5040,13 @@ static void _SSFMQTTCUTBrokerEcho(void)
 {
     bool isReached;
 
-    SSFNetSockInit(&_utSock);
+    SSFNetSockInit(&_utSock, SSF_NETSOCK_TYPE_TCP);
     isReached = _SSFMQTTCUTBrokerEchoOver(&_utSock.transport, SSF_MQTTC_UT_BROKER_PORT, "tcp",
                                           false);
     SSFNetSockDeInit(&_utSock);
     if (isReached) _SSFMQTTCUTBrokerWill();
 
-    SSFNetSockInit(&_utSock);
+    SSFNetSockInit(&_utSock, SSF_NETSOCK_TYPE_TCP);
     SSFNetWSInit(&_utBrokerWS, &_utSock.transport, SSF_MQTTC_UT_BROKER_WS_PATH, NULL, 0);
     (void)_SSFMQTTCUTBrokerEchoOver(&_utBrokerWS.transport, SSF_MQTTC_UT_BROKER_WS_PORT, "ws",
                                     isReached);

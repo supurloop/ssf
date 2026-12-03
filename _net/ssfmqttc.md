@@ -435,7 +435,7 @@ static void OnEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason)
 }
 
 SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
-SSFNetSockInit(&sock);
+SSFNetSockInit(&sock, SSF_NETSOCK_TYPE_TCP);
 SSFMQTTCInit(&sock.transport, 4, 512, 1024, OnRxPublish, &rxPublishCount, OnEvent, NULL);
 ```
 

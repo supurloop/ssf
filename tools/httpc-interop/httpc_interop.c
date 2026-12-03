@@ -316,7 +316,7 @@ int main(int argc, char **argv)
         int isTlsConn = ((port2 != 0u) && ((k & 1) == 1)) ? 1 : isTls;
 
         run->idx = k;
-        SSFNetSockInit(&run->sock);
+        SSFNetSockInit(&run->sock, SSF_NETSOCK_TYPE_TCP);
         opts.host = (isTlsConn && (port2 != 0u) && (host2 != NULL)) ? host2 : host;
         opts.portOpt = ((port2 != 0u) && ((k & 1) == 1)) ? port2 : port;
         opts.tcp = &run->sock.transport;

@@ -160,7 +160,7 @@ static SSFNetWSSession_t ws;
 static const SSFHTTPHdrField_t wsFields[] = { { "Authorization", "Bearer abc123" } };
 
 /* wss://broker.example:443/mqtt */
-SSFNetSockInit(&sock);
+SSFNetSockInit(&sock, SSF_NETSOCK_TYPE_TCP);
 SSFTLSCInit(&tls, &sock.transport, &trustStore);
 SSFNetWSInit(&ws, &tls.transport, "/mqtt", wsFields, 1);
 SSFMQTTCInit(&ws.transport, 4, 512, 1024, OnRxPublish, NULL, OnEvent, NULL);

@@ -2,7 +2,8 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfnetsock.c                                                                                  */
-/* Provides a plaintext TCP ssfnet transport over BSD sockets or Winsock, with non-blocking DNS. */
+/* Provides a plaintext TCP or UDP ssfnet transport over BSD sockets or Winsock, with            */
+/* non-blocking DNS.                                                                             */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -106,6 +107,7 @@
 #define SSF_NETSOCK_ECONNRESET       WSAECONNRESET
 #define SSF_NETSOCK_ECONNABORTED     WSAECONNABORTED
 #define SSF_NETSOCK_ESHUTDOWN        WSAESHUTDOWN
+#define SSF_NETSOCK_EMSGSIZE         WSAEMSGSIZE      /* recv() of an oversize datagram        */
 #define SSF_NETSOCK_CLOSE(s)         closesocket((SOCKET)(s))
 #define SSF_NETSOCK_SEND_FLAGS       (0)
 #define SSF_NETSOCK_FD(s)            ((SOCKET)(s))    /* Handle as the API wants it            */
@@ -120,6 +122,7 @@ typedef int SSFNetSockIOLen_t;                        /* send()/recv() byte coun
 #define SSF_NETSOCK_ECONNRESET       ECONNRESET
 #define SSF_NETSOCK_ECONNABORTED     ECONNABORTED
 #define SSF_NETSOCK_ESHUTDOWN        EPIPE
+#define SSF_NETSOCK_EMSGSIZE         EMSGSIZE         /* Not returned by recv(); it truncates  */
 #define SSF_NETSOCK_CLOSE(s)         close(s)
 #ifdef MSG_NOSIGNAL
 #define SSF_NETSOCK_SEND_FLAGS       (MSG_NOSIGNAL)   /* No SIGPIPE on a reset peer */
@@ -304,17 +307,21 @@ static bool _SSFNetSockSetNonBlocking(SSFNetSockHandle_t sock)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the transport result for a failed send() or recv() errno.                             */
+/* Returns the transport result for a failed send() or recv() errno on an instance of type.      */
 /* --------------------------------------------------------------------------------------------- */
-static SSFNetIOResult_t _SSFNetSockMapIOError(int err, SSFNetIOResult_t wouldBlock)
+static SSFNetIOResult_t _SSFNetSockMapIOError(int err, SSFNetIOResult_t wouldBlock,
+                                              SSFNetSockType_t type)
 {
     SSF_REQUIRE((wouldBlock == SSF_NET_IO_WANT_READ) || (wouldBlock == SSF_NET_IO_WANT_WRITE));
+    SSF_REQUIRE((type > SSF_NETSOCK_TYPE_MIN) && (type < SSF_NETSOCK_TYPE_MAX));
 
     if (err == SSF_NETSOCK_EWOULDBLOCK) return wouldBlock;
 #ifndef _WIN32
     if (err == EAGAIN) return wouldBlock;
     if (err == EINTR) return wouldBlock;      /* Interrupted before any data moved; retry */
 #endif
+    /* UDP has no connection to close: an ICMP error (Winsock WSAECONNRESET) is ERROR (D02.3) */
+    if (type == SSF_NETSOCK_TYPE_UDP) return SSF_NET_IO_ERROR;
     /* Did the peer end or reset the connection? */
     if ((err == SSF_NETSOCK_ECONNRESET) || (err == SSF_NETSOCK_ECONNABORTED) ||
         (err == SSF_NETSOCK_ESHUTDOWN))
@@ -369,7 +376,7 @@ static bool _SSFNetSockLookupStart(SSFNetSockLookup_t *l, SSFCStrIn_t hostStr, s
     if (l->ov.hEvent == NULL) return false;
 
     l->hints.ai_family = AF_INET;              /* IPv4 only (ssfnet.h) */
-    l->hints.ai_socktype = SOCK_STREAM;
+    l->hints.ai_socktype = SOCK_STREAM;        /* One entry per address; UDP uses the same ones */
     l->hints.ai_protocol = IPPROTO_TCP;
     rc = GetAddrInfoExW(l->host, NULL, NS_DNS, NULL, &l->hints, &l->result, NULL, &l->ov, NULL,
                         &l->cancel);
@@ -608,7 +615,7 @@ static bool _SSFNetSockLookupStart(SSFNetSockLookup_t *l, SSFCStrIn_t hostStr, s
     memset(&l->hints, 0, sizeof(l->hints));
     memcpy(l->host, hostStr, (hostLen + 1));   /* The resolver thread reads it until done */
     l->hints.ai_family = AF_INET;              /* IPv4 only (ssfnet.h) */
-    l->hints.ai_socktype = SOCK_STREAM;
+    l->hints.ai_socktype = SOCK_STREAM;        /* One entry per address; UDP uses the same ones */
     l->hints.ai_protocol = IPPROTO_TCP;
     l->cb.ar_name = l->host;
     l->cb.ar_service = NULL;
@@ -794,8 +801,9 @@ static void _SSFNetSockRelease(SSFNetSock_t *s)
     if (s->lookup != SSF_NETSOCK_NO_LOOKUP) _SSFNetSockLookupAbandon(s->lookup);
     s->lookup = SSF_NETSOCK_NO_LOOKUP;
 
-    /* Is there a connected socket whose unread input should be drained so close sends FIN? */
-    if ((s->state == SSF_NETSOCK_STATE_CONNECTED) && (s->sock != SSF_NETSOCK_INVALID))
+    /* Is there a connected TCP socket whose unread input should be drained so close sends FIN? */
+    if ((s->state == SSF_NETSOCK_STATE_CONNECTED) && (s->sock != SSF_NETSOCK_INVALID) &&
+        (s->type == SSF_NETSOCK_TYPE_TCP))
     {
         uint8_t drain[256];
         size_t drained = 0;
@@ -833,7 +841,10 @@ static SSFNetIOResult_t _SSFNetSockConnectNext(SSFNetSock_t *s)
 
         len = _SSFNetSockAddrPrepare(s, s->addrNext, &sin);
         s->addrNext++;
-        sock = (SSFNetSockHandle_t)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        /* A UDP connect() sends nothing: it sets the peer and filters other sources (D02.1) */
+        if (s->type == SSF_NETSOCK_TYPE_UDP)
+        { sock = (SSFNetSockHandle_t)socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP); }
+        else sock = (SSFNetSockHandle_t)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (sock == SSF_NETSOCK_INVALID) continue;
         if (_SSFNetSockSetNonBlocking(sock) == false) { (void)SSF_NETSOCK_CLOSE(sock); continue; }
 
@@ -990,9 +1001,17 @@ static SSFNetIOResult_t _SSFNetSockSend(SSFNetTransport_t *t, const uint8_t *buf
 
     n = (bufLen > (size_t)INT_MAX) ? (SSFNetSockIOLen_t)INT_MAX : (SSFNetSockIOLen_t)bufLen;
     rc = (long)send(SSF_NETSOCK_FD(s->sock), (const char *)buf, n, SSF_NETSOCK_SEND_FLAGS);
+    /* Is this a UDP send, which is all or nothing? */
+    if ((s->type == SSF_NETSOCK_TYPE_UDP) && (rc >= 0))
+    {
+        /* Yes, one whole datagram or it failed */
+        if ((size_t)rc != bufLen) return SSF_NET_IO_ERROR;
+        *sentOut = bufLen;
+        return SSF_NET_IO_SUCCESS;
+    }
     if (rc > 0) { *sentOut = (size_t)rc; return SSF_NET_IO_SUCCESS; }
     if (rc == 0) return SSF_NET_IO_WANT_WRITE;
-    return _SSFNetSockMapIOError(SSF_NETSOCK_ERRNO(), SSF_NET_IO_WANT_WRITE);
+    return _SSFNetSockMapIOError(SSF_NETSOCK_ERRNO(), SSF_NET_IO_WANT_WRITE, s->type);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1030,8 +1049,18 @@ static SSFNetIOResult_t _SSFNetSockRecv(SSFNetTransport_t *t, uint8_t *buf, size
     n = (bufSize > (size_t)INT_MAX) ? (SSFNetSockIOLen_t)INT_MAX : (SSFNetSockIOLen_t)bufSize;
     rc = (long)recv(SSF_NETSOCK_FD(s->sock), (char *)buf, n, 0);
     if (rc > 0) { *gotOut = (size_t)rc; return SSF_NET_IO_SUCCESS; }
+    /* Is this UDP, where a 0 return is an empty datagram rather than the end of a stream? */
+    if (s->type == SSF_NETSOCK_TYPE_UDP)
+    {
+        /* Yes, an empty datagram is discarded (U03) */
+        if (rc == 0) return SSF_NET_IO_WANT_READ;
+        /* Winsock fills buf with the start of a larger datagram, drops the rest, and fails */
+        if (SSF_NETSOCK_ERRNO() == SSF_NETSOCK_EMSGSIZE)
+        { *gotOut = (size_t)n; return SSF_NET_IO_SUCCESS; }  /* Truncated, as POSIX does (D02.2) */
+        return _SSFNetSockMapIOError(SSF_NETSOCK_ERRNO(), SSF_NET_IO_WANT_READ, s->type);
+    }
     if (rc == 0) return SSF_NET_IO_CLOSED;             /* Orderly shutdown by the peer */
-    return _SSFNetSockMapIOError(SSF_NETSOCK_ERRNO(), SSF_NET_IO_WANT_READ);
+    return _SSFNetSockMapIOError(SSF_NETSOCK_ERRNO(), SSF_NET_IO_WANT_READ, s->type);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1044,12 +1073,13 @@ static void _SSFNetSockClose(SSFNetTransport_t *t)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Initializes a socket transport instance.                                                      */
+/* Initializes a socket transport instance of the given type.                                    */
 /* --------------------------------------------------------------------------------------------- */
-void SSFNetSockInit(SSFNetSock_t *s)
+void SSFNetSockInit(SSFNetSock_t *s, SSFNetSockType_t type)
 {
     SSF_REQUIRE(s != NULL);
     SSF_REQUIRE(s->magic != SSF_NETSOCK_INIT_MAGIC);
+    SSF_REQUIRE((type > SSF_NETSOCK_TYPE_MIN) && (type < SSF_NETSOCK_TYPE_MAX));
 
 #ifdef _WIN32
     /* Is Winsock stopped? */
@@ -1074,6 +1104,7 @@ void SSFNetSockInit(SSFNetSock_t *s)
     s->transport.close = _SSFNetSockClose;
     s->sock = SSF_NETSOCK_INVALID;
     s->state = SSF_NETSOCK_STATE_CLOSED;
+    s->type = type;
     s->lookup = SSF_NETSOCK_NO_LOOKUP;
     s->magic = SSF_NETSOCK_INIT_MAGIC;
 }

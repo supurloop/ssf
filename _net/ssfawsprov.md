@@ -306,7 +306,7 @@ static bool AppProvision(void)
                        &pubLen) == false) return false;
 
     /* Claim connection: TLS with the claim certificate, ssfmqttc bound to ssfawsprov */
-    SSFNetSockInit(&_sock);
+    SSFNetSockInit(&_sock, SSF_NETSOCK_TYPE_TCP);
     SSFTLSCInit(&_tls, &_sock.transport, AppAmazonRoots());
     if (SSFTLSCSetClientCert(&_tls, appClaimChain, appClaimChainLen, 1u, AppClaimKey()) == false)
     {
@@ -368,7 +368,7 @@ static bool AppConnect(SSFMQTTCRxPublishFn_t rxFn, SSFMQTTCEventFn_t eventFn,
 {
     SSFMQTTCOpts_t opts;
 
-    SSFNetSockInit(&_sock);
+    SSFNetSockInit(&_sock, SSF_NETSOCK_TYPE_TCP);
     SSFTLSCInit(&_tls, &_sock.transport, AppAmazonRoots());
     if (SSFAWSProvApplyTLS(&_tls, &_cred) == false) return false;
     SSFMQTTCInit(&_tls.transport, 4u, 512u, 1024u, rxFn, NULL, eventFn, NULL);

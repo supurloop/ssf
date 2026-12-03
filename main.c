@@ -296,7 +296,7 @@ SSFUnitTest_t unitTests[] =
     { "ssfmqttpkt", "MQTT 3.1.1 Packet Codec", SSFMQTTPktUnitTest },
 #endif /* SSF_CONFIG_MQTTPKT_UNIT_TEST */
 #if SSF_CONFIG_NETSOCK_UNIT_TEST == 1
-    { "ssfnetsock", "TCP Socket Transport", SSFNetSockUnitTest },
+    { "ssfnetsock", "TCP/UDP Socket Transport", SSFNetSockUnitTest },
 #endif /* SSF_CONFIG_NETSOCK_UNIT_TEST */
 #if SSF_CONFIG_NETWS_UNIT_TEST == 1
     { "ssfnetws", "WebSocket Client Transport", SSFNetWSUnitTest },

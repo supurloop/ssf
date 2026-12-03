@@ -2,7 +2,8 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfnetsock.h                                                                                  */
-/* Provides a plaintext TCP implementation of the ssfnet transport over BSD sockets or Winsock.  */
+/* Provides a plaintext TCP or UDP implementation of the ssfnet transport over BSD sockets or    */
+/* Winsock.                                                                                      */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -55,6 +56,14 @@ typedef int SSFNetSockHandle_t;
 
 typedef enum
 {
+    SSF_NETSOCK_TYPE_MIN = -1,
+    SSF_NETSOCK_TYPE_TCP,            /* Byte stream */
+    SSF_NETSOCK_TYPE_UDP,            /* Datagrams; see the datagram rules in ssfnet.h */
+    SSF_NETSOCK_TYPE_MAX
+} SSFNetSockType_t;
+
+typedef enum
+{
     SSF_NETSOCK_STATE_CLOSED,
     SSF_NETSOCK_STATE_RESOLVING,
     SSF_NETSOCK_STATE_CONNECTING,
@@ -66,6 +75,7 @@ typedef struct
     SSFNetTransport_t transport;     /* Must be first; this is what the client is handed */
     SSFNetSockHandle_t sock;
     SSFNetSockState_t state;
+    SSFNetSockType_t type;           /* Fixed by SSFNetSockInit() */
     uint16_t port;                   /* Host byte order */
     uint8_t lookup;                  /* Lookup slot while RESOLVING, else SSF_NETSOCK_NO_LOOKUP */
     uint8_t addrCount;               /* Resolved addresses in addrs */
@@ -77,8 +87,8 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-/* Prepares the instance and fills in its transport table. Pass &s->transport to the client. */
-void SSFNetSockInit(SSFNetSock_t *s);
+/* Prepares the instance as a TCP or UDP transport. Pass &s->transport to the client. */
+void SSFNetSockInit(SSFNetSock_t *s, SSFNetSockType_t type);
 
 /* Closes any open connection and releases the instance. */
 void SSFNetSockDeInit(SSFNetSock_t *s);

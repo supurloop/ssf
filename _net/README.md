@@ -12,7 +12,7 @@ Network protocol clients and the byte stream transport interface they run on.
 | ssfmqttc | MQTT 3.1.1 client, QoS 0 and 1, single connection | ssfmqttc.c, ssfmqttc.h | [ssfmqttc.md](ssfmqttc.md) |
 | ssfmqttpkt | MQTT 3.1.1 control packet framing, encoding and decoding | ssfmqttpkt.c, ssfmqttpkt.h | — |
 | ssfnet | Non-blocking byte stream transport interface | ssfnet.h | [below](#ssfnet-transport-interface) |
-| ssfnetsock | Plaintext TCP transport over BSD sockets or Winsock, with non-blocking name resolution | ssfnetsock.c, ssfnetsock.h | [below](#ssfnetsock-tcp-transport) |
+| ssfnetsock | Plaintext TCP or UDP transport over BSD sockets or Winsock, with non-blocking name resolution | ssfnetsock.c, ssfnetsock.h | [below](#ssfnetsock-tcp-and-udp-transport) |
 | ssftlsc | TLS 1.3 client transport (RFC 8446) over another transport; carries MQTT over TLS | ssftlsc.c, ssftlsc.h | [below](#ssftlsc-tls-13-client) |
 | ssfnetws | WebSocket client transport (RFC 6455) over another transport: ws:// on ssfnetsock, wss:// on ssftlsc; carries MQTT over WebSockets | ssfnetws.c, ssfnetws.h | [ssfnetws.md](ssfnetws.md) |
 
@@ -49,6 +49,15 @@ Network protocol clients and the byte stream transport interface they run on.
   as fatal for the connection. Over ssftlsc, `SSFTLSCIsPeerCloseNotify()` tells an orderly TLS
   closure (the server's close_notify) from an incomplete close (the connection ended without it).
 - All calls come from one thread.
+- Datagram transports. A transport is a byte stream unless its implementation says otherwise;
+  ssfnetsock opened with `SSF_NETSOCK_TYPE_UDP` is a datagram transport. On one, `open()` fixes a
+  single peer and datagrams from any other source are never received; `send()` sends all of
+  `bufLen` as one datagram (`SUCCESS` with `*sentOut == bufLen`) or sends nothing; `recv()`
+  returns at most one datagram per call, truncated to `bufSize` with the rest lost (a caller that
+  must reject oversize datagrams passes one byte more than the largest it accepts and treats
+  `*gotOut == bufSize` as oversize); an empty datagram is discarded, so `SUCCESS` still means
+  `*gotOut >= 1`; `CLOSED` is never returned, and an ICMP error such as port unreachable is
+  `ERROR`; `shutdown()` returns `SUCCESS` at once. The table below describes byte streams.
 
 | Operation | Results |
 |-----------|---------|
@@ -59,10 +68,16 @@ Network protocol clients and the byte stream transport interface they run on.
 | `shutdown(t)` | Delivers every byte `send()` accepted and ends this side of the stream (for TLS, close_notify). `SUCCESS` when done; `WANT_WRITE` while bytes remain (retry when writable); `CLOSED` or `ERROR` if they cannot be delivered. A transport whose accepted bytes are already committed (a socket) returns `SUCCESS` at once. Repeating it after `SUCCESS` returns `SUCCESS`. |
 | `close(t)` | Ends the connection or attempt and releases its resources. Never waits; see `shutdown()`. |
 
-## ssfnetsock TCP Transport
+## ssfnetsock TCP and UDP Transport
 
-- Plaintext TCP: no TLS, no authentication. For hosted builds (Windows, Linux, macOS) and as the
-  reference for porting the transport to an embedded IP stack.
+- Plaintext TCP or UDP: no TLS, no authentication. For hosted builds (Windows, Linux, macOS) and
+  as the reference for porting the transport to an embedded IP stack.
+- `SSFNetSockInit(s, type)` fixes the type for the life of the instance: `SSF_NETSOCK_TYPE_TCP`
+  (byte stream) or `SSF_NETSOCK_TYPE_UDP` (datagrams; see the rules above). A UDP instance
+  connects its socket to the first resolved address, which needs no round trip, so `pollOpen()`
+  reports `SUCCESS` as soon as the name is resolved; a connect refused at once (no route) moves
+  to the next address. Each `open()` gets a new OS-chosen source port.
+- TCP and UDP instances share the lookup slots.
 - A literal IPv4 address is parsed in `open()`. Because names resolve to IPv4 addresses only, a
   dual-stack host never connects over IPv6.
 - A host name is resolved with the OS asynchronous resolver and polled by `pollOpen()`:
@@ -71,6 +86,7 @@ Network protocol clients and the byte stream transport interface they run on.
 - `close()` during a lookup returns at once. A lookup the OS cannot cancel keeps its slot until it
   finishes and is reclaimed by a later call.
 - One socket per instance. The instance must outlive the client that holds its transport.
+- `close()` of a UDP instance discards any queued datagrams; the drain below is TCP only.
 - On Windows, Winsock is started by the first `SSFNetSockInit()` and stopped once the last instance
   is deinitialized and no abandoned lookup remains.
 
@@ -85,7 +101,7 @@ ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
   across all instances (1..255), including lookups still finishing after `close()` abandoned them
   because the OS could not cancel them. When all are in use, `open()` of a host name returns false.
 - `SSF_NETSOCK_CONFIG_CLOSE_DRAIN_MAX` is the number of bytes `close()` reads and discards, without
-  blocking, before closing a connected socket. A socket closed with received data unread is reset
+  blocking, before closing a connected TCP socket. A socket closed with received data unread is reset
   (RST) rather than closed (FIN), and the peer may then drop the last bytes sent, such as a TLS
   alert. 0 disables the drain.
 

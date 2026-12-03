@@ -5606,7 +5606,7 @@ void SSFTLSCUnitTest(void)
     _SSFTLSCUTChainAlert();
 
     /* ---- Init: the session is a transport over ssfnetsock ---- */
-    SSFNetSockInit(&_utSock);                 /* Also starts Winsock for the listener below */
+    SSFNetSockInit(&_utSock, SSF_NETSOCK_TYPE_TCP);                 /* Also starts Winsock for the listener below */
     SSFTLSCInit(&_utSession, &_utSock.transport, NULL);
     SSF_ASSERT((void *)t == (void *)&_utSession);
     SSF_ASSERT(SSFTLSCGetHandshakeState(&_utSession) == SSF_TLSC_HS_IDLE);

@@ -15,8 +15,9 @@ from one application loop on one thread. No heap use, no floating point, no bloc
 
 > **Validation.** Unit tested: every line, with and without thread support, under ASan and
 > UBSan. Fuzzed: the reply parser against an exact reference, and the client against hostile
-> reply sequences ([`fuzz_sntpc`](../tools/fuzz/README.md)). Still to do: runs against local and
-> public NTP servers and on cross targets (`sntpc_plan.txt`, V01 to V03).
+> reply sequences ([`fuzz_sntpc`](../tools/fuzz/README.md)). Run against chronyd and a scripted
+> server over real UDP sockets ([sntpc-interop](../tools/sntpc-interop/README.md)). Still to do:
+> public NTP servers and cross targets (`sntpc_plan.txt`, V02 and V03).
 
 <!-- doccheck: include ssfsm.h ssfnetsock.h ssfsntpc.h ssfrtc.h -->
 

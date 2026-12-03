@@ -1,0 +1,325 @@
+SSFHTTPC: SECURITY AND CORRECTNESS AUDIT
+===============================================================================
+Audit date : 2026-12-03
+Scope      : _net/ssfhttpc.c / .h, _opt/ssfhttpc_opt.h, against _net/ssfhttpc.md, RFC 9110 and
+             RFC 9112; and _net/ssfhttphdr.c / .h (the head codec and chunked decoder ssfhttpc
+             depends on), against _net/ssfhttphdr.md. Code at commit ae82cc4 (branch mqtt).
+Threat     : The server, and anything on the path for plain http, is hostile: it controls every
+             byte received and when the connection closes. The app is trusted but can make
+             mistakes. A contract check (SSF_REQUIRE / SSF_ASSERT) halting on an app mistake is
+             by design; it is a finding when the peer can reach one, or when a missing check
+             lets an app mistake corrupt memory.
+Method     : Three independent reviews (security, correctness, ssfhttphdr), each reading the
+             code end to end and proving candidates with probe tests in scratch copies of the
+             tree. Every finding below was then checked against the code; the ones marked
+             PROVED were reproduced by rerunning the probe against unmodified library source.
+             No library or test file in the repo was changed.
+Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. None fixed.
+
+Summary
+-------
+  No peer-reachable memory corruption, out-of-bounds access or hang past a configured
+  deadline was found in ssfhttpc or ssfhttphdr. The defects are in callback re-entrancy (A01, A02, A04, A05),
+  in the Task() / *nextTimeoutOpt scheduling contract (A03), and in smaller hardening gaps.
+
+  Id   Sev     Area             Short
+  A01  high    re-entrancy      Close() from eventFn on CLOSED(KEEPALIVE_IDLE): assert
+  A02  medium  re-entrancy      Cancel() in eventFn + Request() in doneFn: new request gets
+                                the old result and is never sent
+  A03  medium  scheduling       Task() / *nextTimeoutOpt miss ready work; the documented loop
+                                stalls, and with thread support 1 a request can time out
+  A04  low     re-entrancy      Close() / Cancel() from eventFn in CLOSING REQUEST: still opens
+  A05  low     re-entrancy      Request()+Cancel() repeated before SSFSMTask: event pool runs out
+  A06  low     framing          Stale bytes on a kept connection taken as the next response
+  A07  low     memory           16-bit size_t: buffer sizes >= 64 KiB overflow the heap block
+  A08  low     data hygiene     tx / rx buffers not wiped on release; BasicAuth stack residue
+  A09  low     timers           Bytes received while SENDING are not idle progress
+  A10  info    contract         target not checked to be origin-form, contrary to the docs
+  A11  info    timers           No default total deadline: a trickling server holds a slot
+  A12  info    framing          Plain http cannot detect a truncated close-delimited body
+  A13  info    docs             Doc vs code mismatches (list)
+  A14  info    tests            Coverage gaps
+  H01  low     memory           ssfhttphdr, 16-bit size_t: request-head size sum can wrap
+  H02  info    contract         ssfhttphdr: bufSize == SIZE_MAX always refused
+  H03  info    docs             ssfhttphdr.md: stale wording
+
+===============================================================================
+SECTION 1. SSFHTTPC FINDINGS
+===============================================================================
+
+A01. Close() from eventFn on CLOSED(KEEPALIVE_IDLE) hits SSF_ASSERT               HIGH
+    Where  : ssfhttpc.c:1419-1427 (CLOSING, SHUT_DONE / TO_SHUTDOWN)
+    Defect : The handler raises CLOSED and only then tests conn->isClosing. A Close() made
+             inside that eventFn sets isClosing and queues a CLOSE, so the handler releases the
+             slot (memset, pending = 0) with the CLOSE still queued. When IDLE handles it,
+             _SSFHTTPCTake fails SSF_ASSERT(conn->pending > 0u) at ssfhttpc.c:206. If the slot
+             was reopened in between, _SSFHTTPCEnd acts on the new connection.
+    Case   : Kept connection (keepAliveIdle 20) -> READY -> keep-alive expires -> shutdown done
+             -> eventFn(CLOSED, KEEPALIVE_IDLE) calls SSFHTTPCClose(conn) -> next SSFSMTask():
+             "SSF Assertion: _net/ssfhttpc.c:206". The docs allow Close() from any callback,
+             and closing on CLOSED is a natural app pattern.
+    Proof  : PROVED (probe CorP2, both thread-support builds; rerun reproduced it).
+    Fix    : Sample wasClosing = conn->isClosing before raising the event; release only if it
+             was already set. A Close() made during the event is released by its own CLOSE.
+
+A02. Cancel() in eventFn, then Request() in that doneFn: the new request gets the     MEDIUM
+     old request's result
+    Where  : The eventFn call followed directly by _SSFHTTPCDone in _SSFHTTPCConnectFailed
+             (ssfhttpc.c:318-319), _SSFHTTPCFail (333-334), _SSFHTTPCComplete's not-kept path
+             (1013-1016), ACTIVE TO_TOTAL while opening (750-751).
+    Defect : Cancel() from the eventFn ends the request CANCELLED; a Request() from that doneFn
+             is accepted (isCancelling set, so no REQUEST is posted). Control returns to the
+             caller, whose _SSFHTTPCDone(result) now sees isBusy and ends the NEW request with
+             the OLD result. When the CANCEL is handled isBusy is false, so nothing restarts it.
+    Case   : GET; response "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+             eventFn(CLOSED) -> Cancel(); doneFn(CANCELLED) -> Request(GET). Log "CHXDD": the
+             second doneFn reports RESULT_OK, status 200, for a request never sent (0 bytes,
+             one open()). With open() refused: log "FDD", the new request gets CONNECT_FAILED
+             without an open() attempt. Every call used is documented as allowed.
+    Proof  : PROVED (CorP1, CorP1b, both builds; rerun reproduced them).
+    Fix    : After raising the event, if conn->isCancelling || conn->isClosing, return without
+             _SSFHTTPCDone: Cancel() / Close() already reported the request.
+
+A03. SSFHTTPCTask()'s return value and *nextTimeoutOpt miss ready work               MEDIUM
+    Where  : _SSFHTTPCPumpOpen success posts with no _SSFHTTPCPollSoon (ssfhttpc.c:1945-1949);
+             _SSFHTTPCPumpSend returns false after the head or a streamed piece is fully sent
+             (1989); with thread support 1, outcomes Task posts are handled only in
+             SSFSMTask (2083, 2133-2138), and a REQUEST queued by Request() (1751) creates pump
+             work nothing reports.
+    Defect : The docs say the app may sleep until *nextTimeoutOpt and that Task returns true
+             when more work is immediately available. With the documented loop
+             (if (Task(&to)) to = 0; SSFSMTask(&to); wait to) the client sleeps to a phase
+             timer while it has work to do now.
+    Case   : Thread support 1, after Request(): to = connectTimeout (7000), pollOpen not yet
+             called. After pollOpen succeeds (both builds): Task returns false, to unchanged,
+             then idleTimeout with 0 bytes sent. Streamed upload: one piece per idleTimeout.
+             Probe CorP8 (sleep exactly `to`; open needs 2 polls; server answers at once):
+             thread support 1 fails SSF_HTTPC_RESULT_CONNECT_TIMEOUT; thread support 0
+             succeeds but takes ~2 x idleTimeout. The interop harness polls every 1 ms, which
+             hides this.
+    Proof  : PROVED (CorP3, CorP4, CorP5, CorP8; rerun of CorP8 reproduced the timeout).
+    Fix    : Make Task return true (or lower *nextTimeoutOpt to 0) when it posts an outcome not
+             yet handled, or leaves a slot with work due (just connected; SENDING with unsent
+             bytes or an unended streamed body; RECV_BODY with buffered bytes and no span).
+             For API-posted events under thread support 1 (Request / Close / Cancel), either
+             document a loop that runs Task after SSFSMTask, or start a short pump timer in
+             CONNECTING / SENDING ENTRY.
+
+A04. Close() / Cancel() from eventFn on the CLOSED raised in CLOSING REQUEST still     LOW
+     opens a transport
+    Where  : ssfhttpc.c:1428-1438
+    Defect : After _SSFHTTPCEvent(CLOSED, closeReason) the handler calls
+             _SSFHTTPCOpenTransport without re-checking isClosing / isCancelling.
+    Case   : Request() while a keep-alive close is in progress; eventFn(CLOSED) -> Close(). Log
+             "CHDXX", 2 opens, 2 closes: a connection the app closed is opened again, then
+             reports a second CLOSED(APP_CLOSE).
+    Proof  : PROVED by the reviewer (CorP6); code read confirms the missing check.
+    Fix    : After the event, if isClosing || isCancelling, go to IDLE without opening.
+
+A05. Every Cancel() posts a CANCEL, even with one already queued                      LOW
+    Where  : ssfhttpc.c:1867-1869
+    Defect : Request() + Cancel() repeated before ssfsm runs (Request() from doneFn is allowed)
+             queues one CANCEL per cycle, exhausting the ssfsm event pool (or the
+             pending < UINT8_MAX check). md 441-447's "one more event queued" is not a bound.
+    Case   : Thread support 1, default pool sizes: assert in _struct/ssfmpool.c:148 after 22
+             cycles.
+    Proof  : PROVED (CorP7; rerun reproduced it).
+    Fix    : Post CANCEL only if isCancelling was false; the queued CANCEL's
+             _SSFHTTPCCancelled already re-posts REQUEST for a busy connection.
+
+A06. Stale bytes on a kept connection are taken as the next request's response        LOW
+    Where  : ssfhttpc.c:2273-2277 (a busy READY slot is not pumped, HTTPC-M13), 2198-2201
+             (SENDING reads before sending)
+    Defect : After doneFn queues the next request, bytes left on the kept connection are
+             parsed as that request's response even if none of it was sent. Seen first in
+             READY, the same bytes are a PROTOCOL failure (md 288), so the outcome depends on
+             timing.
+    Case   : HEAD / on a kept connection, answered "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n
+             \r\n"; doneFn issues GET /; a later segment brings "HTTP/1.1 200 OK\r\nContent-
+             Length: 4\r\n\r\nEVIL" (a buggy server sending a body after HEAD, or a 408 on an
+             idle connection). The GET completes RESULT_OK, body "EVIL", 0 bytes of it sent.
+             For a POST the app is told a write succeeded that the server never saw.
+    Proof  : PROVED by the reviewer (SecUTDesync). The keep-alive test T5 near
+             ssfhttpc_ut.c:3683 asserts this as intended (found by fuzz_httpc), so it is a
+             design choice; a hostile server gains nothing, the risk is misattribution.
+    Fix    : On a reused connection, treat a head that arrives while txSent == 0 as stale:
+             close with REASON_PROTOCOL and retry if allowed, else fail.
+
+A07. 16-bit size_t: txBufSize / rxBufSize >= 64 KiB overflow the heap block            LOW
+    Where  : ssfhttpc.c:1514 (_SSFHTTPCAddSize(size_t *, size_t)), 1623-1624, 1636-1638;
+             fields are uint32_t (ssfhttpc.h:177-178)
+    Defect : The uint32_t sizes narrow silently to size_t, so the overflow check passes and a
+             small block is allocated, while the offsets (&block[tlsSize + txBufSize ...], the
+             host memcpy at 1636) and every later bound use the full 32-bit value. md 77-79
+             says this check exists for exactly these targets.
+    Case   : XC16 / PIC24, txBufSize 0x10200, rxBufSize 1024: block 1548 bytes, rx buffer at
+             offset 66048. Trigger is an app mistake, not the peer.
+    Proof  : PROVED by simulation (the function copied with size_t = uint16_t).
+    Fix    : Refuse sizes above SIZE_MAX before converting, or have _SSFHTTPCAddSize take and
+             compare uint32_t.
+
+A08. tx / rx buffers go back to the heap unwiped; BasicAuth leaves password bytes      LOW
+    Where  : ssfhttpc.c:525-540 (_SSFHTTPCRelease wipes only the TLS session), 1770 (group[3])
+    Defect : The tx buffer holds the last request head (Authorization, cookies) and the rx
+             buffer decrypted response data; both are freed as they are. SSFHTTPCBasicAuth
+             leaves up to 3 bytes of the password in its stack array.
+    Proof  : Reasoned (reading freed memory would itself be a use-after-free).
+    Fix    : Keep the block size in the slot and wipe the block before _SSFHTTPCFree; wipe
+             group at the end of SSFHTTPCBasicAuth (use the SSF secure-zero helper so the
+             compiler cannot drop it).
+
+A09. Bytes received while SENDING do not count as idle progress                       LOW
+    Where  : _SSFHTTPCPumpRecv (ssfhttpc.c:2077-2083) never sets lastProgress; only sends
+             (1985) and the body pump (2119) do.
+    Defect : md 240 says bytes moving either way restart idleTimeout. A server that trickles
+             interim heads or an early response while not draining the upload gets
+             SSF_HTTPC_RESULT_IDLE_TIMEOUT.
+    Proof  : Reasoned (code read).
+    Fix    : Set conn->lastProgress when _SSFHTTPCPumpRecv gets bytes.
+
+A10. target is not checked to be origin-form                                          INFO
+    Where  : ssfhttpc.c:446 relies on _SSFHTTPHdrIsTarget (ssfhttphdr.c:185-210), which checks
+             characters only.
+    Defect : ssfhttpc.h:193 and md 735 say target is origin-form and refused ones fail the
+             call; "http://evil.example/x", "*", "x@y" are accepted. An app passing an
+             untrusted whole target can be steered to another virtual host (an origin server
+             prefers the absolute-form authority over Host, RFC 9112 3.2.2).
+    Proof  : PROVED by the reviewer (SecUTTarget).
+    Fix    : Require target[0] == '/' in SSFHTTPCRequest, or correct the docs.
+
+A11. No default total deadline                                                        INFO
+    totalTimeoutOpt defaults to 0. A server sending one body byte (or accepting one upload
+    byte) just inside each idleTimeout holds a slot indefinitely; maxBodyLen limits bytes, not
+    time. Documented behaviour. Advice: recommend totalTimeoutOpt in the docs for untrusted
+    servers.
+
+A12. Plain http cannot detect a truncated close-delimited body                        INFO
+    Inherent (RFC 9112 9.8). Over TLS a FIN without close_notify is reported TRUNCATED
+    (ssfhttpc.c:1295-1301), as it should be.
+
+A13. Doc vs code                                                                      INFO
+    - md 441-447 (ssfsm pools): "one more event queued" is not a bound (A05). With thread
+      support 1 an outcome, a CANCEL and a CLOSE can be queued at once; the pool
+      (maxEvents + maxTimers) happens to cover 3 per connection.
+    - md 60-64: Close() completing inside the call with thread support 0 holds only when
+      ssfsm is idle; from a callback the CLOSE waits for the next SSFSMTask.
+    - Cancel() of a request not yet started on a READY connection: thread support 1 keeps the
+      connection, no event; thread support 0 (Request handled at once, READY -> SENDING)
+      closes it with CLOSED(CANCELLED) though nothing was sent. The docs describe only the
+      latter.
+    - Cancel() / Close() while CONNECTING raise CLOSED (CANCELLED / APP_CLOSE) for a
+      connection that never raised CONNECTED; TO_TOTAL there raises CONNECT_FAILED. The
+      eventFn docs say CLOSED is for an open connection.
+    - Cancel() from headFn reports the status of a head the app has not accepted; the docs
+      say "if a head was accepted".
+
+A14. Test coverage gaps (_net/ssfhttpc_ut.c)                                          INFO
+    - *nextTimeoutOpt / return value after a connect, after the head is sent, between
+      streamed pieces, and after posted events with thread support 1 (A03). Only the "nothing
+      to pump" case (around line 426) and the poll cadence are covered.
+    - Cancel / Close from eventFn on the Fail, ConnectFailed, Complete-not-kept, TO_TOTAL,
+      keep-alive SHUT_DONE and CLOSING REQUEST paths, alone and with Request() from doneFn
+      (A01, A02, A04). Only the stale-retry path is covered (around 4116 and 4687).
+    - Request / Cancel repeated before SSFSMTask (A05); received bytes as idle progress in
+      SENDING (A09).
+
+Checked and found sound (ssfhttpc)
+----------------------------------
+  Buffers   : recv always into rxBufSize - rxLen (2072, 2114, 2153); the peer cannot reach
+              REQUIRE(rxLen < rxBufSize), since HEAD_TOO_LARGE is posted at the limit (2052);
+              parse length capped at min(rxLen, 65535) (380); memmoves (1091, 1202, 2035);
+              span / drop arithmetic (1220-1352); streamed framing room (873, 1721);
+              in-memory body fit (1719).
+  Integers  : bodyLeft / bodyTotal / maxBodyLen are uint64_t with guarded size_t casts (1232,
+              1317-1318); CL > maxBodyLen at the head (1066); known-length streaming checks
+              (891-898); interim count (2031); BasicAuth size math (1795-1802).
+  Framing   : HEAD / 204 / 304 no body (1039); TE on HTTP/1.0, TE with CL, invalid or
+              duplicate CL -> BAD_FRAMING; chunked not last -> UNSUPPORTED (1052-1065); extra
+              bytes after a response -> not kept, REASON_PROTOCOL (1001-1014, 1305); 1xx
+              dropped up to MAX_INTERIM, 101 or a non-1.x version -> MALFORMED (2029-2050);
+              an early final response stops the upload and is never kept (973, 1001); reuse
+              needs HTTP/1.1, no Connection: close, keepAliveIdle > 0 (1034).
+  Requests  : method, target characters, host, field names / values, User-Agent all pass the
+              ssfhttphdr validators; reserved names matched case-insensitively (54-58, 463);
+              CL and TE never both sent (481-509); aborted, early, cancelled or timed-out
+              sends always close.
+  Retry     : idempotent methods only, no streamed body (1742-1747); reused connection, no
+              response byte or interim (620-621); at most once (605); total deadline spans it.
+  Events    : one pump outcome per slot (isOutcomePosted); stale outcomes ignored in every
+              ACTIVE child and READY; one SSFSMTran per handler; at most 2 timers per slot.
+  Lifecycle : Open failure paths free the block; Release does TLS DeInit then free; DeInit
+              order; Task / DeInit refused from callbacks (1548, 2236); slots are static and
+              zeroed on release, so no use-after-free after a synchronous release.
+  TLS       : host passed to open() for SNI and chain / hostname verification; no trust
+              anchors fails closed and ssfhttpc never enables unauthenticated mode; ALPN
+              offers only http/1.1 and the answer is checked; close_notify vs bare FIN
+              distinguished; the session is wiped before free; a TLS failure always closes
+              the transport and the next request does a fresh handshake.
+  Isolation : rxLen, spans and the chunk decoder reset per attempt (570-587, 1005): no bytes
+              cross from one request or connection to another (other than A06).
+  Timers    : phase timers owned by their states; TO_TOTAL armed in ACTIVE ENTRY and re-armed
+              on READY -> SENDING and CLOSING -> CONNECTING (731-734); idle re-arm and
+              back-pressure (826-844); keep-alive in READY ENTRY; shutdown in CLOSING;
+              timeouts map to the documented result / reason.
+
+===============================================================================
+SECTION 2. SSFHTTPHDR (AS USED BY SSFHTTPC)
+===============================================================================
+Method: libFuzzer + ASan / UBSan on tools/fuzz/fuzz_httphdr.c (4 workers, 600 s, about 94 M
+runs: no crash, sanitizer report or oracle mismatch); a split-point differential test of the
+chunked decoder (5 M random bodies, each decoded whole and in random 0-3 byte pieces: same
+verdict, data and consumption every time); about 75 targeted boundary cases;
+SSFHTTPHdrUnitTest passes.
+
+H01. 16-bit size_t: the request-head size sum can wrap                                LOW
+    Where  : ssfhttphdr.c:310-312 (SSFHTTPHdrReqBegin), 352 (SSFHTTPHdrReqAddField)
+    Defect : Each string length is capped only at bufSize (or left), and the lengths are
+             summed with no wrap check. With a 16-bit size_t the sum can wrap below bufSize,
+             pass the fit test, and the memcpys write far past the buffer.
+    Case   : bufSize 22000; method, target and host each a 21850-byte 'a' string (valid token,
+             target and host): 3 x 21850 + 21 = 65571 wraps to 35, the check passes and about
+             65 KB is written into 22 KB. AddField needs name + value >= 65532 with left >=
+             32766, about 64 KB of data: practically unreachable.
+    Reach  : App input only (ssfhttpc follows no redirects, so no server text reaches it).
+    Proof  : ReqBegin PROVED under emulation (the file with need as uint16_t: ASan heap-buffer-
+             overflow WRITE in _SSFHTTPHdrPut from SSFHTTPHdrReqBegin:316). AddField reasoned.
+    Fix    : Check each length against the room left, one at a time (rem = bufSize - methodLen,
+             and so on), so no sum can wrap.
+
+H02. bufSize == SIZE_MAX is always refused                                            INFO
+    ssfhttphdr.c:288-290, 345-346: the NUL-scan bound bufSize + 1u (left + 1u) wraps to 0, so
+    the scan fails and the call returns false. Fail-safe; on a 16-bit target a 65535-byte
+    buffer cannot be used. Optional fix: clamp the bound.
+
+H03. ssfhttphdr.md stale wording                                                      INFO
+    Design says "a full HTTP/1.1 client later" and Known Trade-offs "a future HTTP client ...
+    should resume parsing": ssfhttpc exists. Design says the module has "no state", but the
+    chunked decoder keeps state in a caller-owned struct. The O(n^2) re-parse concern does not
+    bite ssfhttpc: it re-parses only when new bytes contain an LF (ssfhttpc.c:2025-2027), at
+    most MAX_FIELDS + 2 times per head.
+
+Checked and found sound (ssfhttphdr)
+------------------------------------
+  Head parser : ParseResponse (384-506): status line checked at fixed positions, 100..599
+                only; empty reason accepted; bare LF, bare CR, obs-fold, whitespace before the
+                colon, empty or non-token names, NUL / CTL / DEL in values rejected; obs-text
+                accepted; OWS trimmed; MAX_FIELDS exact (473); input capped at 65535 so every
+                offset fits 16 bits (389, 505); re-parse on a longer buffer is stable.
+  Accessors   : case-insensitive names, duplicates in order; the list splitter (595-637)
+                honours quoted strings and never reads past the value.
+  Content-Len : 1*DIGIT per element, leading zeros stripped before the 20-digit cap, exact
+                uint64 overflow check, equal repeats collapsed, differing / empty / signed /
+                quoted values rejected (674-757).
+  Transfer-Enc: exact case-insensitive "chunked"; chunked twice or with a parameter, quoted or
+                missing codings -> INVALID; chunked not last -> OTHER (762-839); ssfhttpc then
+                refuses TE with CL, TE on HTTP/1.0, OTHER and INVALID (ssfhttpc.c:1050-1068).
+  Chunked dec : chunk size at most 16 significant hex digits (no overflow); the ENSURE at 883
+                is not peer-reachable; extension grammar strict; MAX_CHUNK_LINE and
+                MAX_TRAILER_SIZE exact (N accepted, N+1 rejected); 16-bit counters compared in
+                32 bits; DONE / MALFORMED terminal; every call with input consumes a byte or
+                ends, so a caller cannot spin; whole vs piecewise decoding identical.
+  Requests    : method a token; target limited to URI characters with valid %XX (no SP, CR,
+                LF, NUL, '#', quote); host [A-Za-z0-9._~-]; port at most 6 characters; values
+                without CTLs or edge whitespace; Host refused in AddField; fit checks exact on
+                32-bit and wider targets (269-379).
+  Chunked enc : space check covers the NUL ssfhex writes; longest line 18 bytes (1163-1223).

@@ -181,7 +181,7 @@ READY (then any SUBSCRIPTION_CHANGED), then eventually DISCONNECTED or STOPPED. 
 | `CONNECT_FAILED` | An attempt ended before READY. Reported at the point of failure; the client then enters RECONNECT_WAIT. | valid |
 | `DISCONNECTED` | A READY connection was lost. Reported at the point of failure; the client then enters RECONNECT_WAIT. | valid |
 | `STOPPED` | `Stop()` complete. The client is in STOPPED. `Start()` may be called from this callback; `DeInit()` may not (see [`DeInit()`](#ssfmqttcdeinit)). | NONE |
-| `RX_PUBLISH_DROPPED` | An inbound PUBLISH was discarded; a QoS 1 one is still acknowledged. The connection is unaffected. | `RX_PUBLISH_TIMEOUT`, `RX_PUBLISH_HOLD_TIMEOUT`, `RX_PUBLISH_QUEUE_FULL`, `RX_PUBLISH_TOO_LARGE` or `RX_PUBLISH_TOPIC_TOO_LONG` |
+| `RX_PUBLISH_DROPPED` | An inbound PUBLISH was discarded; a QoS 1 one is still acknowledged. The connection is unaffected. Not reported while STOPPING, where arrivals are discarded silently (see [`Stop()`](#ssfmqttcstop)). | `RX_PUBLISH_TIMEOUT`, `RX_PUBLISH_HOLD_TIMEOUT`, `RX_PUBLISH_QUEUE_FULL`, `RX_PUBLISH_TOO_LARGE` or `RX_PUBLISH_TOPIC_TOO_LONG` |
 
 Inside a `CONNECT_FAILED` or `DISCONNECTED` callback, `SSFMQTTCGetState()` returns the state the
 connection failed in, not RECONNECT_WAIT.
@@ -593,8 +593,10 @@ the attempt or backoff immediately.
 Completion is asynchronous: STOPPED is reported from `SSFSMTask()`, never from inside `Stop()`.
 Pending publish callbacks fire `false`, except that a QoS 1 publish whose PUBACK arrives while the
 stop is still delivering its DISCONNECT fires `true`. Queued inbound publishes are discarded
-without further offers or events. Called from the rxPublish callback, the stop starts once the
-callback returns: a QoS 1 PUBLISH the callback took is acknowledged first, then DISCONNECT is sent.
+without further offers or events. PUBLISHes that arrive while the stop is delivering its DISCONNECT
+are discarded the same way, and are not acknowledged, since they will not reach the application.
+Called from the rxPublish callback, the stop starts once the callback returns: a QoS 1 PUBLISH the
+callback took is acknowledged first, then DISCONNECT is sent.
 
 Asserts if not started, including a second call for the same run.
 

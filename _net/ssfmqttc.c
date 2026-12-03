@@ -682,6 +682,8 @@ static void _SSFMQTTCRxPublishDrop(SSFMQTTCQoS_t qos, uint16_t packetId, SSFMQTT
     SSF_REQUIRE((qos == SSF_MQTTC_QOS_0) || (packetId != 0));
     SSF_REQUIRE((reason > SSF_MQTTC_REASON_MIN) && (reason < SSF_MQTTC_REASON_MAX));
 
+    /* Is the client stopping, so drops are silent and unacknowledged? */
+    if (_mqttc.state == SSF_MQTTC_STATE_STOPPING) return;
     /* Is it a QoS 1 PUBLISH that may be acknowledged? */
     if ((qos == SSF_MQTTC_QOS_1) && _SSFMQTTCIsRxAckAllowed())
     {
@@ -731,6 +733,12 @@ static bool _SSFMQTTCRxPublishQueue(const uint8_t *pkt, size_t pktLen, bool *isH
     { _SSFMQTTCLinkFail(SSF_MQTTC_REASON_RX_PUBLISH_QOS2); return false; }
     if (SSFMQTTPktDecodePublish(pkt, pktLen, &pub) == false)
     { _SSFMQTTCLinkFail(SSF_MQTTC_REASON_PROTOCOL); return false; }
+    /* Is the client stopping, so nothing more is delivered? */
+    if (_mqttc.state == SSF_MQTTC_STATE_STOPPING)
+    {
+        /* Yes, discard it silently and unacknowledged: it will not reach the app */
+        return true;
+    }
 #if SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE <= 65535u
     /* Is the topic too long to deliver? */
     if (pub.topicLen >= SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE)

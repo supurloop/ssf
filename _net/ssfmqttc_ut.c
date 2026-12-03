@@ -4488,6 +4488,48 @@ static void _SSFMQTTCUTScenarioStopPubAck(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests that PUBLISHes arriving while STOPPING are discarded silently, unacknowledged (C08).    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioStopRxDiscard(void)
+{
+    static const uint8_t pub0[] = { 0x30, 0x06, 0x00, 0x03, 'a', '/', 'b', 'q' };
+    static const uint8_t pub1[] = { 0x32, 0x08, 0x00, 0x03, 'a', '/', 'b', 0x00, 0x07, 'q' };
+    static const SSFMQTTCUTEventRec_t stopped[] =
+    { { SSF_MQTTC_EVENT_STOPPED, SSF_MQTTC_REASON_NONE } };
+    uint8_t big[5u + 2u + 200u + 2u + 5u];
+    size_t bigLen;
+    size_t hdrLen;
+    SSFMQTTCOpts_t opts;
+    uint32_t i;
+
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _utMock.sendResult = SSF_NET_IO_WANT_WRITE;
+    SSFMQTTCStop();
+
+    /* More QoS 0 than the rx queue holds, a QoS 1 and an oversized QoS 1, all while flushing */
+    for (i = 0; i < (SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH + 2u); i++)
+    { _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(pub0)); }
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(pub1));
+    bigLen = _SSFMQTTCUTBuildPublish(big, sizeof(big), 0x32, 200, 0x1234, 5, 5, &hdrLen);
+    SSF_ASSERT(bigLen > SSF_MQTTC_UT_RX_BLOCK_SIZE);
+    _SSFMQTTCUTInject(big, bigLen);
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPING);
+    SSF_ASSERT(_utMock.rxPos == _utMock.rxLen);
+    SSF_ASSERT(_utRxPublishCount == 0);
+    _SSFMQTTCUTExpectEvents(NULL, 0);
+
+    /* Only DISCONNECT goes out: none of them is acknowledged */
+    _utMock.sendResult = SSF_NET_IO_SUCCESS;
+    _SSFMQTTCUTPumpUntilState(SSF_MQTTC_STATE_STOPPED, SSF_MQTTC_UT_LOAD_TICKS);
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktDisconnect));
+    _SSFMQTTCUTExpectEvents(stopped, 1);
+    _SSFMQTTCUTEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Tests Stop called from a callback the pump makes: no packet follows DISCONNECT.               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioStopFromCallback(void)
@@ -5512,6 +5554,7 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTScenarioWipe();
     _SSFMQTTCUTScenarioStopCompletionBound();
     _SSFMQTTCUTScenarioStopPubAck();
+    _SSFMQTTCUTScenarioStopRxDiscard();
     _SSFMQTTCUTScenarioPumpWake();
     _SSFMQTTCUTScenarioGracefulClose();
     _SSFMQTTCUTScenarioStringLimits();

@@ -159,6 +159,12 @@
     <ClCompile Include="_net\ssfnetws_ut.c">
       <Filter>_net</Filter>
     </ClCompile>
+    <ClCompile Include="_net\ssfsntpc.c">
+      <Filter>_net</Filter>
+    </ClCompile>
+    <ClCompile Include="_net\ssfsntpc_ut.c">
+      <Filter>_net</Filter>
+    </ClCompile>
     <ClCompile Include="_net\ssftlsc.c">
       <Filter>_net</Filter>
     </ClCompile>
@@ -502,6 +508,9 @@
     <ClInclude Include="_net\ssfnetws.h">
       <Filter>_net</Filter>
     </ClInclude>
+    <ClInclude Include="_net\ssfsntpc.h">
+      <Filter>_net</Filter>
+    </ClInclude>
     <ClInclude Include="_net\ssftlsc.h">
       <Filter>_net</Filter>
     </ClInclude>
@@ -575,6 +584,9 @@
       <Filter>_opt</Filter>
     </ClInclude>
     <ClInclude Include="_opt\ssfnetws_opt.h">
+      <Filter>_opt</Filter>
+    </ClInclude>
+    <ClInclude Include="_opt\ssfsntpc_opt.h">
       <Filter>_opt</Filter>
     </ClInclude>
     <ClInclude Include="_opt\ssfhttp_opt.h">

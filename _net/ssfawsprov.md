@@ -442,8 +442,8 @@ Notes on the example:
   When shrinking `SSF_AWSPROV_CONFIG_RX_SIZE` to real sizes (V02 will measure them), size it for
   that sum, not for the payload alone.
 - ssfsm: the run uses 2 timers (deadline, and response or backoff) on top of ssfmqttc's at most 4;
-  the default `SSF_SM_MAX_ACTIVE_TIMERS` (8) is enough. Its events add at most a few to the queue at
-  once (START or STOP, one response, READY or a link event, one timer), and only while a run is
+  the default `SSF_SM_MAX_ACTIVE_TIMERS` (13) is enough. Its events add at most a few to the queue
+  at once (START or STOP, one response, READY or a link event, one timer), and only while a run is
   started; see [ssfmqttc's sizing note](ssfmqttc.md#configuration) for `SSF_SM_MAX_ACTIVE_EVENTS`.
 - Compile-time checks (`#error`) tie the options to ssfmqttc and ssfjson:
   `SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE` >= `SSF_AWSPROV_MAX_TOPIC_SIZE` (89),

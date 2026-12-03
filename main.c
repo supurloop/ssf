@@ -54,6 +54,7 @@
 #include "ssfawsprov.h"
 #include "ssfnetsock.h"
 #include "ssfnetws.h"
+#include "ssfsntpc.h"
 #include "ssftlsc.h"
 #include "ssfmpool.h"
 #include "ssfsll.h"
@@ -301,6 +302,9 @@ SSFUnitTest_t unitTests[] =
 #if SSF_CONFIG_NETWS_UNIT_TEST == 1
     { "ssfnetws", "WebSocket Client Transport", SSFNetWSUnitTest },
 #endif /* SSF_CONFIG_NETWS_UNIT_TEST */
+#if SSF_CONFIG_SNTPC_UNIT_TEST == 1
+    { "ssfsntpc", "SNTP Client", SSFSNTPCUnitTest },
+#endif /* SSF_CONFIG_SNTPC_UNIT_TEST */
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
     { "ssftlsc", "TLS 1.3 Client Transport", SSFTLSCUnitTest },
 #endif /* SSF_CONFIG_TLSC_UNIT_TEST */

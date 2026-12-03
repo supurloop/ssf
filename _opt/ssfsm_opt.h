@@ -105,10 +105,12 @@ extern pthread_mutex_t gssfsmWakeMutex;
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 
 /* Maximum number of simultaneously queued events for all state machines. */
-#define SSF_SM_MAX_ACTIVE_EVENTS (16u)
+/* Sized for ssfmqttc (8) + ssfhttpc at 4 connections (16) + ssfsntpc (3); see each module's .md */
+#define SSF_SM_MAX_ACTIVE_EVENTS (27u)
 
 /* Maximum number of simultaneously running timers for all state machines. */
-#define SSF_SM_MAX_ACTIVE_TIMERS (8u)
+/* Sized for ssfmqttc (4) + ssfhttpc at 4 connections (8) + ssfsntpc (1); see each module's .md */
+#define SSF_SM_MAX_ACTIVE_TIMERS (13u)
 
 /* Defines the state machine identifiers. */
 typedef enum
@@ -126,6 +128,7 @@ typedef enum
     SSF_SM_AWSPROV,      /* _net/ssfawsprov AWS IoT fleet provisioning */
     SSF_SM_HTTPC,        /* _net/ssfhttpc HTTP client: one machine per connection slot */
     SSF_SM_HTTPC_LAST = SSF_SM_HTTPC + SSF_HTTPC_CONFIG_MAX_CONNS - 1,
+    SSF_SM_SNTPC,        /* _net/ssfsntpc SNTP client */
     SSF_SM_MAX
 } SSFSMList_t;
 
@@ -200,6 +203,10 @@ typedef enum
     SSF_SM_EVENT_HTTPC_CANCEL,             /* API: SSFHTTPCCancel() ended the request */
     SSF_SM_EVENT_HTTPC_SHUT_DONE,          /* Pump: shutdown() finished or failed */
     SSF_SM_EVENT_HTTPC_TO_SHUTDOWN,        /* Timer: the shutdown took SHUTDOWN_TICKS */
+
+    /* _net/ssfsntpc SNTP client (SSF_SM_SNTPC) */
+    SSF_SM_EVENT_SNTPC_START,              /* API: SSFSNTPCStart() */
+    SSF_SM_EVENT_SNTPC_STOP,               /* API: SSFSNTPCStop() */
     SSF_SM_EVENT_MAX
 } SSFSMEventList_t;
 

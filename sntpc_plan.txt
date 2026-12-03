@@ -1,0 +1,426 @@
+SSF SNTP CLIENT MODULE PLAN: ssfsntpc
+=====================================
+Plan date  : 2026-12-03
+Scope      : A non-blocking, single-threaded SNTPv4 client that, once started, keeps itself
+             synchronized against up to 3 configured NTP servers (IPv4 literal or DNS name) and
+             calls an app callback each time a new, validated time sample is available. Built on
+             ssfnet / ssfnetsock (in a new datagram mode), ssfsm, ssfprng and ssfport ticks.
+             Code at commit e26e270 (branch mqtt).
+Sources    : [5905]  RFC 5905  NTPv4: Protocol and Algorithms (section 14 defines SNTP; obsoletes
+                               RFC 4330 and RFC 1305)
+             [4330]  RFC 4330  SNTPv4 (obsolete, but still the most detailed description of SNTP
+                               client checks; cited only where [5905] is silent)
+             [8633]  RFC 8633  NTP Best Current Practices (BCP 223)
+             [9109]  RFC 9109  NTPv4 Port Randomization
+             [7822]  RFC 7822  NTPv4 Extension Fields
+             [8915]  RFC 8915  Network Time Security (deferred, section 6)
+             [DMIN]  draft-ietf-ntp-data-minimization (client data minimization; check status)
+             Section numbers below are from these documents. RFC text was not re-fetched for this
+             draft: each citation is to be checked against the RFC when its task starts.
+Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 2026-12-03.
+             G01 (ssfnetsock datagram mode) is next; work starts on the user's go-ahead.
+             G02 (ssfnettreck datagram mode) deferred 2026-12-03. No code written.
+
+Layout
+  Section 1  Requirements and the RFC rules that shape the design.
+  Section 2  Design decisions (D01..). Recommendation given for each.
+  Section 3  Gaps in existing SSF modules. Tasks SNTPC-Gnn. Do these first.
+  Section 4  The new module: API sketch, states, behavior. Tasks SNTPC-Mnn.
+  Section 5  Validation: unit, fuzz, live interop. Tasks SNTPC-Vnn.
+  Section 6  Out of scope / deferred.
+  Section 7  Suggested order and dependencies.
+
+Every task lists Change, Test and Done-when. Each task is meant to be one commit that builds,
+passes ./ssf, and leaves every other module unchanged in behavior. Changes are made TDD.
+Detailed per-task plans (as in httpc_plan.txt sections 8+) are written when each task starts.
+
+
+=====================================================================================================
+1. REQUIREMENTS AND RFC RULES
+=====================================================================================================
+
+1.1 REQUIREMENTS (from the request)
+  R1  SNTP client in SSF style: non-blocking, single threaded, driven by a task pump.
+  R2  Uses standard sockets-based networking (BSD sockets / Winsock through ssfnetsock).
+  R3  Reuses existing SSF modules where possible.
+  R4  Once configured and started, runs autonomously; a user callback is invoked each time a new
+      time is available.
+  R5  Up to 3 NTP servers, each an IPv4 literal or a DNS name.
+  R6  Follows the current RFCs for SNTP (list above).
+
+1.2 PROTOCOL STATUS
+  - SNTP is no longer a separate spec. [5905 14] defines SNTP as a subset of NTPv4: an SNTP
+    client uses the NTPv4 packet and on-wire protocol with one server at a time and without the
+    clock filter / select / cluster / combine algorithms. [5905] obsoletes [4330].
+  - NTPv5 is an IETF draft only; out of scope (section 6).
+
+1.3 REQUEST PACKET [5905 7.3; DMIN]
+  - 48 bytes, no extension fields, no MAC.
+  - LI = 0, VN = 4, Mode = 3 (client). [DMIN] recommends every other header field be zero
+    (stratum, poll, precision, root delay, root dispersion, reference ID, reference / origin /
+    receive timestamps), so the request reveals nothing about the client's clock.
+  - Transmit Timestamp: [DMIN] recommends a random 64-bit value rather than the client's time.
+    The server echoes it as the reply's Origin Timestamp, so it doubles as a nonce against
+    off-path spoofed replies [5905 8, "bogus" check]. The client keeps its own local send tick
+    T1 separately (D05).
+  - Source port: an ephemeral, OS-chosen port, never 123 [9109]. A fresh socket (and so a fresh
+    random port) per request makes off-path spoofing harder still.
+
+1.4 REPLY CHECKS (a reply failing any check is discarded) [5905 8, 7.3, A.5.1.1; 4330 5]
+  C1  From the address and port the request went to (a connected UDP socket enforces this).
+  C2  Length >= 48. Anything after byte 48 (extension fields [7822], MAC) is ignored.
+  C3  Mode = 4 (server). VN = 4 or 3 (accept a v3 server, as [4330 5] allows).
+  C4  Origin Timestamp == the request's Transmit Timestamp (the nonce). Duplicate or late replies
+      to an earlier request fail here.
+  C5  Stratum 0 => Kiss-o'-Death (1.5); no time is taken from it.
+  C6  Stratum 16 (unsynchronized) or > 16 => discard. LI = 3 (alarm, unsynchronized) => discard.
+  C7  Transmit Timestamp != 0. Receive Timestamp != 0.
+  C8  Root distance (root delay / 2 + root dispersion + round-trip delay / 2) <=
+      SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS, default 1000 = MAXDIST [5905 A.5.2 fit()] (D10.8).
+  C9  Round-trip delay >= 0 after clamping for tick granularity (1.6).
+
+1.5 KISS-O'-DEATH [5905 7.4; 8633]
+  - Reference ID carries a 4-ASCII kiss code.
+  - DENY, RSTR: the client MUST stop sending to that server. ssfsntpc marks the server disabled
+    until the next Start().
+  - RATE: the client MUST reduce its polling rate to that server, and keep reducing it on each
+    further RATE. ssfsntpc doubles that server's poll interval, capped at the 7-day maximum
+    (D10.3).
+  - Any other code: no time taken; treated as a failed query (failover, 4.2).
+  - A KoD must itself pass C1..C4 before it is acted on, or anyone could turn the client off.
+
+1.6 TIME CALCULATION [5905 8]
+  - Server timestamps T2 (receive) and T3 (transmit) are NTP 32.32 fixed point. The client
+    measures T1 (send) and T4 (receive) on SSFPortGetTick64(), a monotonic local tick.
+  - delay  = (T4 - T1) - (T3 - T2)     clamped to >= 0 (1 ms tick granularity can drive it
+                                       slightly negative)
+  - The server's clock read at local tick T4 is  T3 + delay / 2.  That value and the tick T4
+    are delivered together (D05). The app's "now" is then  unixSys + (SSFPortGetTick64() - T4).
+  - Uncertainty delivered to the app: delay / 2 + root delay / 2 + root dispersion.
+  - The client never steps or slews a clock itself; the app decides (D09).
+
+1.7 ERAS AND THE 2036 ROLLOVER [5905 6]
+  - The 32-bit NTP seconds field wraps at 2036-02-07 06:28:16 UTC (end of era 0). The packet
+    does not carry the era.
+  - ssfsntpc resolves the era with a build-time pivot, SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX (Unix
+    seconds, default 2026-01-01): an NTP seconds value whose era-0 meaning is earlier than the
+    pivot is taken to be in era 1. The valid range is then pivot .. pivot + 2^32 s (~136 y;
+    2026-01-01 .. ~2162-02 by default), inside ssfdtime's range (year <= 2199).
+  - Every 32-bit value maps into that window, so a server sending a bogus pre-pivot time (e.g.
+    1900 or 2000) yields a date in the 2100s; the window itself cannot detect it. Such servers
+    normally also send LI = 3 or stratum 16 / 0 and fail C6 / C5.
+
+1.8 LEAP SECONDS [5905 7.3; 8633]
+  - LI = 1 / 2 announces a leap second at the end of the current UTC day. It is passed to the
+    app unchanged; ssfsntpc does no leap processing.
+  - Some public servers smear leap seconds instead (e.g. Google). [8633] warns against mixing
+    smearing and non-smearing servers; the documentation says so (M05).
+
+1.9 POLLING AND LOAD RULES [5905 7.3; 4330 10; 8633]
+  - [4330 10]: a client MUST NOT use a poll interval under 15 s. ssfsntpc goes well beyond that
+    (D10.3): the configured poll interval is 1 h .. 7 d (3600 .. 604800 s), default 24 h.
+    No retry is ever sooner than 64 s (MINPOLL 6 = 2^6 s, the [5905] default) less jitter.
+  - The 7-day maximum exceeds [5905] MAXPOLL 17 (2^17 s ~ 36 h). That is allowed: MAXPOLL
+    bounds the NTP poll exponent, and an SNTP client may poll less often; the request's poll
+    field is sent as 0 anyway (1.3).
+  - After a full pass over the servers with no valid reply, retries back off exponentially
+    from 64 s, doubling up to pollSec, each wait with +/-10% random jitter (D10.4). A valid
+    reply resets the wait to pollSec. Never a tight loop, even with every server down.
+  - The first request after Start() is delayed by a random 0..opts.startJitterMax (default
+    10 s) so a fleet powered on together does not hit a server in lock-step. Every pollSec
+    wait gets +/-10% random jitter, never below the 3600 s minimum (D10.6). Good practice;
+    the exact RFC citation to be confirmed when M03 starts.
+  - One request outstanding at a time. Separate DNS lookup and reply timeouts, each
+    configurable, default 10 s, maximum 60 s (D10.5).
+  - Names are re-resolved on every query (each query opens a fresh socket) so DNS-rotated pools
+    (pool.ntp.org) spread load as intended [8633].
+
+
+=====================================================================================================
+2. DESIGN DECISIONS (awaiting approval)
+=====================================================================================================
+
+D01  Datagram transport. ssfnet.h defines a byte-stream transport; SNTP needs UDP.
+     Options: (a) a datagram mode inside ssfnetsock (and ssfnettreck), same SSFNetTransport_t
+     table with datagram semantics documented in ssfnet.h; (b) a new module ssfnetudp with its
+     own interface; (c) ssfsntpc calls sockets directly.
+     RECOMMEND (a). It reuses ssfnetsock's three non-blocking resolver backends and its existing
+     platform shims, so no new target-keyed code paths are added; (b) would duplicate or force a
+     refactor of the resolver; (c) breaks the ssfnet layering and would also duplicate the
+     resolver. See G01.
+     APPROVED 2026-12-03: (a).
+
+D02  Datagram semantics on the existing table (documented in ssfnet.h, comment only):
+       open()     resolve name / parse literal, create SOCK_DGRAM, connect() to the first
+                  address (sets the default peer and filters other sources, check C1).
+       pollOpen() WANT_READ while resolving, then SUCCESS.
+       send()     one call = one datagram; either all of bufLen is accepted or WANT_WRITE.
+       recv()     one call = at most one datagram; a datagram longer than bufSize is truncated
+                  to bufSize (portable behavior; SNTP is unaffected, C2).
+                  An ICMP port-unreachable (ECONNREFUSED / WSAECONNRESET) => ERROR, not CLOSED.
+       shutdown() SUCCESS, no-op.     close() as today.
+     RECOMMEND as written.
+     D02.1 APPROVED 2026-12-03: (a) connected UDP socket (C1 by the OS, ICMP errors seen).
+     D02.2 APPROVED 2026-12-03: (a) truncate to bufSize, SUCCESS on all platforms
+           (WSAEMSGSIZE mapped to SUCCESS). ssfnet.h note: a caller that must reject oversize
+           datagrams passes bufSize = max + 1 and treats gotOut == bufSize as oversize.
+     D02.3 APPROVED 2026-12-03: (a) ICMP unreachable (ECONNREFUSED, ECONNRESET, WSAECONNRESET)
+           => SSF_NET_IO_ERROR in datagram mode on all platforms; TCP mapping unchanged.
+     D02.4 APPROVED 2026-12-03: (a) datagram mode uses the first resolved address only;
+           variety comes from a fresh lookup per query. Address rotation in ssfnetsock may be
+           added later without an API change.
+
+D03  Instance model. Options: (a) singleton like ssfmqttc; (b) instance handles like ssfhttpc.
+     RECOMMEND (a): a device has one time source, and a singleton keeps the API to
+     Init / DeInit / Start / Stop / Task / GetState.
+     APPROVED 2026-12-03: (a) singleton.
+
+D04  Multiple servers. Options: (a) failover: query one server, on failure move to the next,
+     stay on a server while it answers ("sticky"); (b) query all servers each poll and pick by
+     root distance / majority.
+     RECOMMEND (a). [5905 14] describes SNTP as single-server; with only 3 servers real
+     falseticker rejection is weak ([8633] recommends 4+ for that), and (b) triples load and
+     code. (b) is listed in section 6 as a later option.
+     APPROVED 2026-12-03: (a) sticky failover, one request in flight. Query cycle structured
+     so per-poll median selection can be added later without an API change.
+
+D05  Request Transmit Timestamp: random nonce from ssfprng per [DMIN], not the local time. The
+     local T1 / T4 come from SSFPortGetTick64(). The device need not have any wall-clock time to
+     start, which is the usual SNTP boot case.
+     ssfprng is seeded once in Start() from SSFPortGetEntropy().
+     RECOMMEND as written.
+     APPROVED 2026-12-03: (a) random nonce, with (a1): if SSFPortGetEntropy() fails, Start()
+     fails (no weak fallback seed). Following the other SSF users of SSFPortGetEntropy()
+     (ssfnetws, ssftlsc, _crypto), which return false on failure, SSFSNTPCStart() returns bool
+     rather than asserting.
+
+D06  Delivered time format: Unix time in SSF system ticks (SSFPortTick_t unixSys, the same units
+     ssfdtime and ssfrtc use) plus the local tick it was valid at, plus quality data (server
+     index, stratum, LI, reference ID, delay, root distance). No floating point anywhere.
+     RECOMMEND as written.
+     APPROVED 2026-12-03: as written (SSFSNTPCTime_t in 4.1: unixSys + localTick + delay,
+     uncertainty, serverIndex, stratum, leap, refId; SSF ticks; integer math only).
+
+D07  Callback policy: the time callback fires on every sample that passes C1..C9, not only on
+     change. An optional event callback reports state changes and failures (KoD DENY / RSTR /
+     RATE, all servers failed, server disabled). Callbacks run inside SSFSNTPCTask() on the app
+     thread; neither may call DeInit (same rule as ssfhttpc).
+     RECOMMEND as written.
+     APPROVED 2026-12-03: time callback on every valid sample; optional event callback with
+     the 4.1 event list. In callbacks Stop / GetState are allowed; DeInit, Start and a nested
+     Task are DbC-checked errors. The SSFSNTPCTime_t pointer is valid only during the call.
+
+D08  Timers / state machine. Options: (a) register with ssfsm and use its timers, like
+     ssfmqttc / ssfhttpc; (b) a private switch() with tick deadlines returned through
+     SSFSNTPCTask(&nextTimeout).
+     RECOMMEND (a) for consistency with the other _net clients, unless the size audit in V02
+     shows (b) is materially smaller.
+     APPROVED 2026-12-03: (a) ssfsm. M01 adds SSF_SM_SNTPC and its events to _opt/ssfsm_opt.h
+     (integration wiring, as HTTPC-M01) and checks SSF_SM_MAX_ACTIVE_TIMERS (8, shared) covers
+     mqttc + httpc + sntpc running together; raise the default if not. The app runs
+     SSFSMTask() and SSFSNTPCTask() on one thread.
+
+D09  Setting the clock: ssfsntpc never calls SSFRTCSet() itself; the app does it in the time
+     callback if it wants to. Keeps ssfsntpc independent of ssfrtc and lets the app apply its
+     own step / slew policy.
+     RECOMMEND as written.
+     APPROVED 2026-12-03: (a) app sets the clock in the time callback; M05 documents the
+     SSFRTCSet() example (now = unixSys + (SSFPortGetTick64() - localTick)).
+
+D10  Configuration. Server names copied into the singleton at Start() (bounded by
+     SSF_SNTPC_CONFIG_MAX_HOST_SIZE, default 64) so the app need not keep them alive. Port per
+     server, default 123. Poll interval, reply timeout and start jitter in opts. Compile-time:
+     MAX_SERVERS (1..3, default 3), MAXDIST, ERA_PIVOT_UNIX, MAX_HOST_SIZE.
+     RECOMMEND as written.
+     D10.1 APPROVED 2026-12-03: (a) names copied at Start(); SSF_SNTPC_CONFIG_MAX_HOST_SIZE
+           default 64 (includes NUL); Start() returns false if a name does not fit.
+     D10.2 APPROVED 2026-12-03: (a) per-server port, 0 => 123. Client source port is always
+           OS-chosen ephemeral [9109].
+     D10.3 APPROVED 2026-12-03: uint32_t pollSec in seconds. Minimum 3600 (1 h), default 86400
+           (24 h, used when 0 is passed), maximum 604800 (7 d). Outside 3600..604800 (other
+           than 0) => Start() returns false. KoD RATE doubling caps at 604800.
+     D10.4 APPROVED 2026-12-03: (a2) after a full failed pass, retry backoff starts at 64 s
+           and doubles up to pollSec; +/-10% random jitter on each wait; success resets the
+           wait to pollSec.
+     D10.5 APPROVED 2026-12-03: separate resolveTimeout (DNS lookup; the lookup is cancelled
+           on expiry) and replyTimeout (request sent to reply), each SSFPortTick_t in opts,
+           0 => 10 s default, above 60 s => Start() returns false. Either expiring fails that
+           server's query and fails over.
+     D10.6 APPROVED 2026-12-03: first query at random 0..startJitterMax (opts, 0 => 10 s);
+           every pollSec wait +/-10% jitter, floored at 3600 s; randomness from the D05
+           ssfprng instance.
+     D10.7 APPROVED 2026-12-03: (a) SSF_SNTPC_CONFIG_MAX_SERVERS range 1..3, default 3;
+           opts.serverCount 1..MAX_SERVERS. Upper limit may rise if D04 (b) is added later.
+     D10.8 APPROVED 2026-12-03: (a) SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS compile-time, default
+           1000 (MAXDIST [5905]); flat limit, no poll-interval growth term. C8 failure counts
+           as a bad reply (failover).
+     D10.9 APPROVED 2026-12-03: (a) SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX compile-time, default
+           1767225600 (2026-01-01 00:00 UTC); window pivot .. pivot + 2^32 s (1.7).
+     D10.9a APPROVED 2026-12-03: (a) no extra date-sanity bound; bogus pre-pivot servers are
+           left to C5 / C6 and to the app.
+
+D11  IPv4 only, because ssfnet is IPv4 only. IPv6 is in section 6.
+     RECOMMEND as written.
+     APPROVED 2026-12-03: (a) IPv4 only. A name with no IPv4 address fails its lookup (failed
+     query, failover); Start() returns false for a host containing ':' (IPv6 literal). IPv6
+     follows a separate ssfnet IPv6 plan.
+
+D12  No authentication. Symmetric-key MACs [5905 7.3] and NTS [8915] are out of scope for this
+     pass (section 6). Integrity relies on C1 / C4 (connected socket, random nonce, random
+     port), which stops off-path spoofing but not an on-path attacker. Documented in M05.
+     RECOMMEND as written.
+     APPROVED 2026-12-03: (a) no authentication this pass. M05 documents the limits and
+     suggests cross-checking against another trusted source if needed. NTS [8915] is the
+     planned follow-up (own plan); symmetric-key MAC only on a private-server use case.
+
+
+=====================================================================================================
+3. GAPS IN EXISTING SSF MODULES (need approval to modify)
+=====================================================================================================
+
+SNTPC-G01  ssfnetsock datagram mode.
+  Change : Add SSFNetSockInitDgram(SSFNetSock_t *s) (or a type argument; decided in the G01
+           detailed plan). Datagram instances follow D02: SOCK_DGRAM / IPPROTO_UDP, connect()
+           after resolution, single-datagram send / recv, no-op shutdown, ICMP errors => ERROR.
+           Reuses the resolver slots, the platform shims and the instance struct (one new
+           field for the socket type). ssfnet.h gets a comment describing datagram semantics;
+           no type or prototype in ssfnet.h changes. TCP behavior unchanged.
+  Test   : ssfnetsock_ut over loopback: literal and name ("localhost") open, send / recv of
+           datagrams of 1, 48 and 512 bytes, truncation to bufSize, recv WANT_READ when empty,
+           ICMP unreachable to a closed port => ERROR, close while resolving, lookup slot
+           sharing with TCP instances, existing TCP tests unchanged.
+  Done   : Linux build; ssfnetsock tests pass (spot-checked); other modules unchanged.
+           macOS and Windows builds are checked in V03.
+
+SNTPC-G02  ssfnettreck datagram mode (same contract as G01).
+  Change : Same API addition over Treck's BSD-style sockets.
+  Test   : Build-only here (no Treck target in ./ssf); live check deferred to whoever has a
+           Treck target.
+  Done   : Builds with the Treck stub headers if present.
+  Status : DEFERRED 2026-12-03 (no Treck target to test against). See section 6.
+
+
+=====================================================================================================
+4. THE NEW MODULE: ssfsntpc  (_net/ssfsntpc.{h,c,md}, _net/ssfsntpc_ut.c, _opt/ssfsntpc_opt.h)
+=====================================================================================================
+
+4.1 API SKETCH
+  typedef struct {
+      SSFCStrIn_t host;              /* IPv4 literal or DNS name, < MAX_HOST_SIZE */
+      uint16_t port;                 /* 0 => 123 */
+  } SSFSNTPCServer_t;
+
+  typedef struct {
+      const SSFSNTPCServer_t *servers;   /* 1..SSF_SNTPC_CONFIG_MAX_SERVERS, copied at Start */
+      uint8_t serverCount;
+      uint32_t pollSec;              /* 0 => 86400; else 3600..604800 or Start() fails */
+      SSFPortTick_t resolveTimeout;  /* 0 => 10 s; > 60 s => Start() fails */
+      SSFPortTick_t replyTimeout;    /* 0 => 10 s; > 60 s => Start() fails */
+      SSFPortTick_t startJitterMax;  /* 0 => 10 s; first query at random 0..this */
+  } SSFSNTPCOpts_t;
+
+  typedef struct {
+      SSFPortTick_t unixSys;         /* UTC Unix time in SSF ticks, true at localTick */
+      SSFPortTick_t localTick;       /* SSFPortGetTick64() value of T4 */
+      SSFPortTick_t delay;           /* Round-trip delay, ticks */
+      SSFPortTick_t uncertainty;     /* delay/2 + root delay/2 + root dispersion, ticks */
+      uint8_t serverIndex;           /* Into opts.servers */
+      uint8_t stratum;               /* 1..15 */
+      uint8_t leap;                  /* LI 0..2 */
+      uint8_t refId[4];              /* Server's reference ID */
+  } SSFSNTPCTime_t;
+
+  typedef void (*SSFSNTPCTimeFn_t)(void *ctx, const SSFSNTPCTime_t *t);
+  typedef void (*SSFSNTPCEventFn_t)(void *ctx, SSFSNTPCEvent_t event, uint8_t serverIndex);
+
+  void SSFSNTPCInit(SSFNetTransport_t *dgramTransport, SSFSNTPCTimeFn_t timeFn,
+                    void *timeCtxOpt, SSFSNTPCEventFn_t eventFnOpt, void *eventCtxOpt);
+  void SSFSNTPCDeInit(void);                    /* Only in STOPPED */
+  bool SSFSNTPCStart(const SSFSNTPCOpts_t *opts);  /* false: no entropy (D05) */
+  void SSFSNTPCStop(void);
+  bool SSFSNTPCTask(SSFPortTick_t *nextTimeoutOpt);
+  SSFSNTPCState_t SSFSNTPCGetState(void);
+
+  Events: SERVER_KOD_DENY, SERVER_KOD_RSTR, SERVER_KOD_RATE, SERVER_NO_REPLY, SERVER_BAD_REPLY,
+  ALL_SERVERS_FAILED, ALL_SERVERS_DISABLED, STOPPED.
+
+4.2 STATES
+  STOPPED -> (Start) WAIT_START (jitter) -> OPENING (resolve) -> AWAIT_REPLY
+  AWAIT_REPLY --valid--> callback -> WAIT_POLL (pollSec for this server) -> OPENING
+  AWAIT_REPLY --timeout / bad / KoD--> next enabled server -> OPENING, or after a full pass
+              with no success -> WAIT_RETRY (backoff 64 s doubling to pollSec) -> OPENING
+  Any state --(Stop)--> close transport -> STOPPED (event)
+  The transport is closed after every query (fresh socket, port and DNS answer each time).
+
+4.3 BUFFERS
+  One 48-byte request, one 48-byte receive buffer (anything longer is truncated by the
+  transport, D02.2; a reply shorter than 48 fails C2). Static in the singleton; no dynamic
+  allocation.
+
+4.4 TASKS
+SNTPC-M01  Skeleton: _opt/ssfsntpc_opt.h (MAX_SERVERS, MAX_HOST_SIZE, MAX_ROOT_DIST_MS,
+           ERA_PIVOT_UNIX), ssfoptions.h / main.c / build / vcxproj wiring, SSF_SM_SNTPC and
+           its events in _opt/ssfsm_opt.h, and a check that SSF_SM_MAX_ACTIVE_TIMERS covers
+           mqttc + httpc + sntpc together (D08). Init / DeInit / Start / Stop / GetState with
+           DbC on arguments, empty Task. Start() returns false on: entropy failure / ssfprng
+           seed (D05), a name not fitting MAX_HOST_SIZE (D10.1), a host containing ':' (D11),
+           serverCount outside 1..MAX_SERVERS (D10.7), pollSec not 0 and outside
+           3600..604800 (D10.3), a timeout above 60 s (D10.5). Defaults applied for 0 values:
+           port 123, pollSec 86400, resolve / reply timeouts 10 s, startJitterMax 10 s.
+SNTPC-M02  Packet codec (static functions, unit tested through a test hook): request build
+           per 1.3, reply parse and checks C2..C7, era resolution 1.7, NTP<->Unix tick
+           conversion, delay / uncertainty math 1.6 with clamping, C8, C9.
+SNTPC-M03  Query cycle against a fake datagram transport: start delay random 0..startJitterMax,
+           open, resolve wait bounded by resolveTimeout (lookup cancelled on expiry), send,
+           replyTimeout, nonce check C4, transport closed after every query, time callback
+           delivery (D06, D07), poll scheduling at pollSec with +/-10% jitter floored at
+           3600 s (D10.6), callback rules (Stop allowed; DeInit / Start / nested Task
+           DbC-checked).
+SNTPC-M04  Failover and KoD: sticky server, rotation to the next enabled server on timeout /
+           bad reply / ICMP ERROR / KoD, retry backoff after a full failed pass from 64 s
+           doubling to pollSec with +/-10% jitter, success resets to pollSec (D10.4), DENY /
+           RSTR disable a server until Start(), RATE doubles that server's interval capped at
+           604800 s, events for each, ALL_SERVERS_DISABLED idles until Stop / Start, Stop
+           during every state.
+SNTPC-M05  Documentation pass: ssfsntpc.md (usage, callback rules, setting the RTC from the
+           callback, security limits D12, leap smearing 1.8, era pivot 1.7, local tick drift
+           between syncs at long poll intervals: ~4.3 s / 24 h at 50 ppm), _net/README.md.
+SNTPC-M06  Fuzz target for the reply parser (as HTTPC-M13).
+  Each: Test = unit tests in ssfsntpc_ut.c written first; Done = spot-checked tests pass,
+  other modules unchanged.
+
+
+=====================================================================================================
+5. VALIDATION
+=====================================================================================================
+SNTPC-V01  Local interop: chronyd and/or ntpd on loopback; a scripted UDP responder for KoD,
+           LI = 3, stratum 16, wrong origin, short packet and era-1 timestamps.
+SNTPC-V02  Public interop: pool.ntp.org, time.cloudflare.com, time.nist.gov, time.google.com
+           (smeared), with offsets compared against the host clock. Run at most once per pass,
+           respecting each operator's rate limits. Stack and size measured and recorded in
+           ssfsntpc.md (as HTTPC-V04).
+SNTPC-V03  Cross targets: build plus the unit tests on the existing cross runners.
+
+
+=====================================================================================================
+6. OUT OF SCOPE / DEFERRED
+=====================================================================================================
+  - NTS [8915] (needs NTS-KE over TLS 1.3 and AEAD_AES_SIV_CMAC; SSF has no AES-SIV).
+  - Symmetric-key / MAC authentication [5905 7.3].
+  - Querying several servers per poll with selection (D04 (b)); RFC 9523 (Khronos) style
+    checks.
+  - Clock discipline (slewing, frequency estimation); full NTP peer / symmetric / broadcast
+    modes; server mode.
+  - IPv6 (needs ssfnet IPv6 first).
+  - SNTPC-G02, ssfnettreck datagram mode (deferred 2026-12-03; no Treck target to test).
+  - NTPv5 (draft only).
+  - Getting NTP servers from DHCP (option 42 / DHCPv6 [RFC 5908]): the app passes them in.
+
+
+=====================================================================================================
+7. SUGGESTED ORDER
+=====================================================================================================
+  G01 -> M01 -> M02 -> M03 -> M04 -> M05 -> M06 -> V01 -> V02 -> V03.
+  M01 and M02 do not need G01 (their tests use a fake transport) and could run in parallel
+  with it; so could M03 / M04 (also fake transport). V01 onward needs G01 for live sockets.
+  G02 deferred.

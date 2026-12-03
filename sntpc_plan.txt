@@ -18,7 +18,8 @@ Sources    : [5905]  RFC 5905  NTPv4: Protocol and Algorithms (section 14 define
              Section numbers below are from these documents. RFC text was not re-fetched for this
              draft: each citation is to be checked against the RFC when its task starts.
 Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 2026-12-03.
-             G01 detailed plan (section 8) written 2026-12-03: U01..U05 approved 2026-12-03.
+             G01 committed a549c4a (spot-checked with an ssfnetsock-only driver, ASan/UBSan,
+             gcov; full ./ssf not run; Windows/macOS builds left to V03; see 8.9).
              G02 (ssfnettreck datagram mode) deferred 2026-12-03. No code written.
 
 Layout
@@ -599,3 +600,16 @@ add the argument and nothing else.
           moves to the next resolved address. D02.4's "first address only" remains the normal
           case, since a UDP connect normally succeeds.
       (b) Stop after the first address in datagram mode: extra code to make behavior worse.
+
+8.9 AS BUILT (a549c4a)
+  - As planned, plus: the Winsock oversize case goes through a new platform shim,
+    SSF_NETSOCK_EMSGSIZE (WSAEMSGSIZE / EMSGSIZE), not an inline #ifdef; the README section was
+    renamed "ssfnetsock TCP and UDP Transport", so its anchor link in ssfhttpc.md was updated;
+    main.c's test label became "TCP/UDP Socket Transport".
+  - Results: T1..T10 pass on Linux, also under ASan/UBSan. gcov: every new line runs except the
+    Windows-only EMSGSIZE success line and the unreachable partial-send branch. Mutations (a)
+    and (b) turned T3 and T7 red during S1 / S2; (c) and (d) are Windows-only and wait for V03;
+    (e) gcov shows the drain entered only by the TCP FIN test.
+  - doccheck on the touched docs: every SSFNetSockInit block compiles; the two failures
+    (ssfmqttc.md:249, ssfnetws.md:134, missing include markers) predate G01.
+  - No MinGW toolchain here, so the Windows paths were not compiled; V03 covers them.

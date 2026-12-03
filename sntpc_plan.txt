@@ -32,6 +32,7 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              M05 detailed plan (section 13) written 2026-12-03: U22..U25 approved 2026-12-03.
              U26 approved 2026-12-03. M05 committed 30ee474 (spot-checked as M01; see 13.7).
              M06 detailed plan (section 14) written 2026-12-03: U27..U29 approved 2026-12-03.
+             M06 committed d8ef151 (see 14.7).
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -1504,4 +1505,30 @@ U29  Budget for the done run. (a) 10 minutes native libFuzzer under ASan / UBSan
      plus a 60 s run through run.sh; corpus not committed (as U73); (b) 1 hour native.
      RECOMMEND (a).
      APPROVED 2026-12-03: (a) 10 min native plus 60 s via run.sh.
+
+14.7 AS BUILT (d8ef151)
+  - tools/fuzz/fuzz_sntpc.c as 14.3, with these changes found while running it:
+    - The reference returns a set of accepted verdicts, not one alternative: a reply within 2
+      ticks of both the delay and the distance limit may be OK, BAD_DELAY or BAD_DISTANCE.
+    - A wait ended by posting TO_WAIT may complete a whole failed query (open refused, then
+      failover through every server) inside one SSFSMTask() and come back to the same state;
+      the harness checks that a new query was opened, not that the state changed.
+    - Uncertainty is checked within -1..+3 ticks of the exact root distance (not "not below"):
+      the parser's delay is rounded to the nearest tick, so its half may be half a tick low.
+    - pollSec is checked against the 7-day cap every round (the first version only checked that
+      it doubled, which a removed cap passes).
+    - The trace (-DFUZZ_SNTPC_TRACE) goes to stderr, which survives an abort.
+  - 35 seeds in tools/fuzz/seed_sntpc/ (p_*: 24 parser, c_*: 11 client), generated from the
+    unit tests' reply shapes plus the two-limit input above; each traced to its intended path.
+  - Sixteen deliberate breaks of ssfsntpc.c, each aborting within a second on the seeds: 13 in
+    the parser (12 by the harness's checks, the era break by UBSan first) and 3 in the client
+    (DENY not disabling, RATE cap removed, a disabled server not skipped: the last by the
+    module's own SSF_REQUIRE). The unmodified code replays every seed clean.
+  - No finding in ssfsntpc. 600 s native (clang 23, ASan / UBSan): 3,961,221 inputs, 6,591
+    exec/s, 1,751 new units, peak RSS 452 MB. ./tools/fuzz/run.sh sntpc 60 from a clean git
+    worktree: 397,388 inputs, 0 aborts.
+  - Host note: run.sh compiles every .c under _net, so the local, git-excluded
+    _net/ssfnettreck.c (it needs the Treck stack's trsocket.h) breaks run.sh for every target in
+    this working copy; a clean checkout is unaffected. Left as is.
+  - ssfsntpc.md's Validation note updated: only V01..V03 remain.
 

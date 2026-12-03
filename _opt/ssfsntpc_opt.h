@@ -25,7 +25,8 @@ extern "C" {
 #define SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS   (1000u)
 #endif
 
-/* Unix seconds where the NTP era window starts; it then spans 2^32 s (RFC 5905 section 6) */
+/* Unix seconds where the NTP era window starts; it then spans 2^32 s (RFC 5905 section 6). */
+/* Not a date floor: every NTP time maps into the window. At most 2085978496 (2036-02-07).  */
 #ifndef SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX
 #define SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX     (1767225600ull)   /* 2026-01-01 00:00:00 UTC */
 #endif
@@ -38,6 +39,9 @@ extern "C" {
 #endif
 #if (SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS < 1) || (SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS > 16000)
 #error SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS must be 1..16000.
+#endif
+#if SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX > 2085978496ull
+#error SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX must be at most 2085978496 (the end of NTP era 0).
 #endif
 
 #ifdef __cplusplus

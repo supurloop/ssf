@@ -46,6 +46,25 @@
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_SNTPC_INIT_MAGIC (0x534e5450ul)   /* 'SNTP' */
 
+/* NTP packet (RFC 5905 7.3) */
+#define SSF_SNTPC_REQ_HEADER            (0x23u)              /* LI 0, VN 4, mode 3 (client) */
+#define SSF_SNTPC_MODE_SERVER           (4u)
+#define SSF_SNTPC_OFS_ROOT_DELAY        (4u)
+#define SSF_SNTPC_OFS_ROOT_DISP         (8u)
+#define SSF_SNTPC_OFS_REFID             (12u)
+#define SSF_SNTPC_OFS_ORIGIN            (24u)
+#define SSF_SNTPC_OFS_RECEIVE           (32u)
+#define SSF_SNTPC_OFS_TRANSMIT          (40u)
+
+/* Eras (RFC 5905 6): NTP seconds of the Unix epoch in era 0, and the era length */
+#define SSF_SNTPC_NTP_UNIX_OFFSET       (2208988800ll)
+#define SSF_SNTPC_NTP_ERA_SEC           (4294967296ll)
+
+/* C8 limit in ticks; the largest local round trip the parser accepts (callers pass <= 60 s) */
+#define SSF_SNTPC_MAX_ROOT_DIST_TICKS   (((SSFPortTick_t)SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS * \
+                                          SSF_TICKS_PER_SEC) / 1000u)
+#define SSF_SNTPC_MAX_RTT_TICKS         ((SSFPortTick_t)INT64_MAX / 2u)
+
 /* SSF_SM_SNTPC must fit SSFSMId_t (int8_t) */
 typedef char _SSFSNTPCSMIdRange[(SSF_SM_MAX <= 127) ? 1 : -1];
 
@@ -120,6 +139,155 @@ static bool _SSFSNTPCOptsOK(const SSFSNTPCOpts_t *opts)
     if (opts->resolveTimeout > SSF_SNTPC_TIMEOUT_MAX) return false;
     if (opts->replyTimeout > SSF_SNTPC_TIMEOUT_MAX) return false;
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes the 48-byte SNTP request carrying nonce as its Transmit Timestamp (RFC 5905 7.3).      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCBuildRequest(uint8_t req[SSF_SNTPC_PKT_SIZE], uint64_t nonce)
+{
+    SSF_REQUIRE(req != NULL);
+    SSF_REQUIRE(nonce != 0);   /* A zero Transmit would match a reply with a zero Origin */
+
+    /* LI 0, VN 4, mode 3; every other field zero so the request reveals no clock (DMIN) */
+    memset(req, 0, SSF_SNTPC_PKT_SIZE);
+    req[0] = SSF_SNTPC_REQ_HEADER;
+    SSF_PUTU64BE(&req[SSF_SNTPC_OFS_TRANSMIT], nonce);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns a 32-bit NTP fraction of a second in ticks, rounded to nearest (may be a whole one).  */
+/* --------------------------------------------------------------------------------------------- */
+static SSFPortTick_t _SSFSNTPCFracToTicks(uint32_t frac)
+{
+    return (((uint64_t)frac * SSF_TICKS_PER_SEC) + 0x80000000ull) >> 32;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns an unsigned 16.16 NTP short value in ticks, divided by div, rounded up.               */
+/* --------------------------------------------------------------------------------------------- */
+static SSFPortTick_t _SSFSNTPCShortToTicksUp(uint32_t shortVal, uint32_t div)
+{
+    uint64_t scale = 65536ull * div;
+
+    SSF_REQUIRE(div > 0);
+    return (((uint64_t)shortVal * SSF_TICKS_PER_SEC) + scale - 1u) / scale;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns an NTP 32.32 timestamp as Unix time in ticks, inside the era window (RFC 5905 6).     */
+/* --------------------------------------------------------------------------------------------- */
+static SSFPortTick_t _SSFSNTPCNTPToUnixSys(uint64_t ntp)
+{
+    int64_t unixSec = (int64_t)(ntp >> 32) - SSF_SNTPC_NTP_UNIX_OFFSET;
+
+    /* Before the pivot in era 0 means era 1 */
+    if (unixSec < (int64_t)SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX) unixSec += SSF_SNTPC_NTP_ERA_SEC;
+    return ((SSFPortTick_t)unixSec * SSF_TICKS_PER_SEC) + _SSFSNTPCFracToTicks((uint32_t)ntp);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the C9 tolerance in ticks: 1 tick + 2^precision s, precision capped at 0 (U12).       */
+/* --------------------------------------------------------------------------------------------- */
+static SSFPortTick_t _SSFSNTPCDelayTolerance(int8_t precision)
+{
+    uint32_t shift;
+
+    if (precision >= 0) return 1u + SSF_TICKS_PER_SEC;
+    shift = (uint32_t)(-(int32_t)precision);
+    /* Ticks per second is below 2^30, so past a shift of 40 the rounded-up value is 1 tick */
+    if (shift >= 40u) return 2u;
+    return 1u + ((SSF_TICKS_PER_SEC + (1ull << shift) - 1u) >> shift);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the result of checking a reply to the request carrying nonce, sent at local tick t1   */
+/* and received at t4 (RFC 5905 8, 7.3, 7.4; checks C2..C9, U12..U14). Fills *timeOut for OK.    */
+/* --------------------------------------------------------------------------------------------- */
+static SSFSNTPCReply_t _SSFSNTPCParseReply(const uint8_t *buf, size_t len, uint64_t nonce,
+                                           SSFPortTick_t t1, SSFPortTick_t t4,
+                                           SSFSNTPCTime_t *timeOut)
+{
+    uint8_t li;
+    uint8_t vn;
+    uint8_t stratum;
+    uint64_t t2;
+    uint64_t t3;
+    uint64_t srv;
+    SSFPortTick_t rtt;
+    SSFPortTick_t srvTicks;
+    SSFPortTick_t tol;
+    SSFPortTick_t t3Sys;
+    SSFPortTick_t uncertainty;
+    int64_t delay;
+
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(timeOut != NULL);
+    SSF_REQUIRE(t4 >= t1);
+    SSF_REQUIRE((t4 - t1) <= SSF_SNTPC_MAX_RTT_TICKS);
+
+    /* C2: the header; anything after it (extension fields, MAC) is ignored */
+    if (len < SSF_SNTPC_PKT_SIZE) return SSF_SNTPC_REPLY_BAD_LENGTH;
+
+    /* C3: a server reply, NTPv4 or NTPv3 */
+    li = (uint8_t)(buf[0] >> 6);
+    vn = (uint8_t)((buf[0] >> 3) & 7u);
+    if (((buf[0] & 7u) != SSF_SNTPC_MODE_SERVER) || ((vn != 3u) && (vn != 4u)))
+    { return SSF_SNTPC_REPLY_BAD_HEADER; }
+
+    /* C4: the reply to our request; a KoD is acted on only after this */
+    if (SSF_GETU64BE(&buf[SSF_SNTPC_OFS_ORIGIN]) != nonce) return SSF_SNTPC_REPLY_BAD_ORIGIN;
+
+    /* C5: Kiss-o'-Death, before C6 because a KoD usually carries LI 3 */
+    stratum = buf[1];
+    if (stratum == 0)
+    {
+        const uint8_t *code = &buf[SSF_SNTPC_OFS_REFID];
+
+        if (memcmp(code, "DENY", 4) == 0) return SSF_SNTPC_REPLY_KOD_DENY;
+        if (memcmp(code, "RSTR", 4) == 0) return SSF_SNTPC_REPLY_KOD_RSTR;
+        if (memcmp(code, "RATE", 4) == 0) return SSF_SNTPC_REPLY_KOD_RATE;
+        return SSF_SNTPC_REPLY_KOD_OTHER;
+    }
+
+    /* C6: the server is synchronized */
+    if ((stratum >= 16u) || (li == 3u)) return SSF_SNTPC_REPLY_BAD_UNSYNC;
+
+    /* C7 and U13: both server timestamps set, and T3 not before T2 */
+    t2 = SSF_GETU64BE(&buf[SSF_SNTPC_OFS_RECEIVE]);
+    t3 = SSF_GETU64BE(&buf[SSF_SNTPC_OFS_TRANSMIT]);
+    if ((t2 == 0) || (t3 == 0)) return SSF_SNTPC_REPLY_BAD_TIMESTAMP;
+    srv = t3 - t2;   /* Wraps correctly across an era boundary */
+    if ((int64_t)srv < 0) return SSF_SNTPC_REPLY_BAD_TIMESTAMP;
+
+    /* C9 / U12: delay = (T4 - T1) - (T3 - T2), negative only within the tolerance */
+    rtt = t4 - t1;
+    tol = _SSFSNTPCDelayTolerance((int8_t)buf[3]);
+    /* A server interval 3 s past rtt is past any tolerance (at most 1 s + 1 tick); */
+    /* refusing it here also keeps the multiply below from overflowing.              */
+    if ((srv >> 32) >= ((rtt / SSF_TICKS_PER_SEC) + 3u)) return SSF_SNTPC_REPLY_BAD_DELAY;
+    srvTicks = ((srv >> 32) * SSF_TICKS_PER_SEC) + _SSFSNTPCFracToTicks((uint32_t)srv);
+    delay = (int64_t)rtt - (int64_t)srvTicks;
+    if (delay < -(int64_t)tol) return SSF_SNTPC_REPLY_BAD_DELAY;
+    if (delay < 0) delay = 0;
+
+    /* C8 / U14: root distance, root delay and dispersion unsigned; halves rounded up */
+    uncertainty = (((SSFPortTick_t)delay + 1u) / 2u) +
+                  _SSFSNTPCShortToTicksUp(SSF_GETU32BE(&buf[SSF_SNTPC_OFS_ROOT_DELAY]), 2u) +
+                  _SSFSNTPCShortToTicksUp(SSF_GETU32BE(&buf[SSF_SNTPC_OFS_ROOT_DISP]), 1u);
+    if (uncertainty > SSF_SNTPC_MAX_ROOT_DIST_TICKS) return SSF_SNTPC_REPLY_BAD_DISTANCE;
+
+    /* The server's clock at local tick T4 is T3 + delay / 2 */
+    t3Sys = _SSFSNTPCNTPToUnixSys(t3);
+    memset(timeOut, 0, sizeof(*timeOut));
+    timeOut->unixSys = t3Sys + ((SSFPortTick_t)delay / 2u);
+    timeOut->localTick = t4;
+    timeOut->delay = (SSFPortTick_t)delay;
+    timeOut->uncertainty = uncertainty;
+    timeOut->stratum = stratum;
+    timeOut->leap = li;
+    memcpy(timeOut->refId, &buf[SSF_SNTPC_OFS_REFID], sizeof(timeOut->refId));
+    return SSF_SNTPC_REPLY_OK;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -297,3 +465,26 @@ SSFSNTPCState_t SSFSNTPCGetState(void)
     SSF_REQUIRE(_ssfsntpc.magic == SSF_SNTPC_INIT_MAGIC);
     return _ssfsntpc.state;
 }
+
+
+#if SSF_CONFIG_SNTPC_UNIT_TEST == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Unit test access to the codec.                                                                */
+/* --------------------------------------------------------------------------------------------- */
+void _SSFSNTPCBuildRequestForTest(uint8_t req[SSF_SNTPC_PKT_SIZE], uint64_t nonce)
+{
+    _SSFSNTPCBuildRequest(req, nonce);
+}
+
+SSFSNTPCReply_t _SSFSNTPCParseReplyForTest(const uint8_t *buf, size_t len, uint64_t nonce,
+                                           SSFPortTick_t t1, SSFPortTick_t t4,
+                                           SSFSNTPCTime_t *timeOut)
+{
+    return _SSFSNTPCParseReply(buf, len, nonce, t1, t4, timeOut);
+}
+
+SSFPortTick_t _SSFSNTPCNTPToUnixSysForTest(uint64_t ntp)
+{
+    return _SSFSNTPCNTPToUnixSys(ntp);
+}
+#endif /* SSF_CONFIG_SNTPC_UNIT_TEST */

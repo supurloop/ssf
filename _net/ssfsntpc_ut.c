@@ -31,6 +31,7 @@
 /* --------------------------------------------------------------------------------------------- */
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 #include "ssfport.h"
 #include "ssf.h"
@@ -464,6 +465,339 @@ static void _SSFSNTPCUTStates(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reply fields; _SSFSNTPCUTReplyEncode() writes them in wire order.                             */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_SNTPC_UT_NONCE     (0x0123456789abcdefull)
+#define SSF_SNTPC_UT_T2        (0xedc74a0000000000ull)   /* 2026-06-01 00:00:00 UTC */
+#define SSF_SNTPC_UT_T2_SYS    (1780272000000ull)
+#define SSF_SNTPC_UT_20MS      (85899346ull)             /* 0.020 s in 32.32, rounds to 20 ms */
+
+typedef struct
+{
+    uint8_t li;
+    uint8_t vn;
+    uint8_t mode;
+    uint8_t stratum;
+    int8_t precision;
+    uint32_t rootDelay;
+    uint32_t rootDisp;
+    char refId[4];
+    uint64_t ref;
+    uint64_t origin;
+    uint64_t rx;
+    uint64_t tx;
+} _SSFSNTPCUTReply_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets r to a valid reply: stratum 2, T2 = SSF_SNTPC_UT_T2, T3 = T2 + 20 ms, our nonce.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTReplyInit(_SSFSNTPCUTReply_t *r)
+{
+    memset(r, 0, sizeof(*r));
+    r->vn = 4u;
+    r->mode = 4u;
+    r->stratum = 2u;
+    r->precision = -20;
+    memcpy(r->refId, "GPS", 4);
+    r->ref = SSF_SNTPC_UT_T2 - (1ull << 32);
+    r->origin = SSF_SNTPC_UT_NONCE;
+    r->rx = SSF_SNTPC_UT_T2;
+    r->tx = SSF_SNTPC_UT_T2 + SSF_SNTPC_UT_20MS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes r into buf in wire order (48 bytes).                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTReplyEncode(const _SSFSNTPCUTReply_t *r, uint8_t buf[SSF_SNTPC_PKT_SIZE])
+{
+    buf[0] = (uint8_t)((r->li << 6) | ((r->vn & 7u) << 3) | (r->mode & 7u));
+    buf[1] = r->stratum;
+    buf[2] = 0;
+    buf[3] = (uint8_t)r->precision;
+    SSF_PUTU32BE(&buf[4], r->rootDelay);
+    SSF_PUTU32BE(&buf[8], r->rootDisp);
+    memcpy(&buf[12], r->refId, 4);
+    SSF_PUTU64BE(&buf[16], r->ref);
+    SSF_PUTU64BE(&buf[24], r->origin);
+    SSF_PUTU64BE(&buf[32], r->rx);
+    SSF_PUTU64BE(&buf[40], r->tx);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Parses r sent at tick t1 and received at t4; on anything but OK checks *timeOut is untouched. */
+/* --------------------------------------------------------------------------------------------- */
+static SSFSNTPCReply_t _SSFSNTPCUTParse(const _SSFSNTPCUTReply_t *r, SSFPortTick_t t1,
+                                        SSFPortTick_t t4, SSFSNTPCTime_t *timeOut)
+{
+    uint8_t buf[SSF_SNTPC_PKT_SIZE];
+    SSFSNTPCTime_t t;
+    SSFSNTPCReply_t res;
+
+    _SSFSNTPCUTReplyEncode(r, buf);
+    memset(&t, 0x5a, sizeof(t));
+    res = _SSFSNTPCParseReplyForTest(buf, sizeof(buf), SSF_SNTPC_UT_NONCE, t1, t4, &t);
+    SSF_ASSERT((res > SSF_SNTPC_REPLY_MIN) && (res < SSF_SNTPC_REPLY_MAX));
+    if (res != SSF_SNTPC_REPLY_OK)
+    {
+        SSFSNTPCTime_t untouched;
+
+        memset(&untouched, 0x5a, sizeof(untouched));
+        SSF_ASSERT(memcmp(&t, &untouched, sizeof(t)) == 0);
+    }
+    if (timeOut != NULL) memcpy(timeOut, &t, sizeof(t));
+    return res;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T9 the request.                                                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTRequest(void)
+{
+    static const uint64_t nonces[] = { 1ull, 0x0102030405060708ull, UINT64_MAX };
+    uint8_t req[SSF_SNTPC_PKT_SIZE + 1u];
+    uint8_t exp[SSF_SNTPC_PKT_SIZE];
+    uint32_t i;
+
+    for (i = 0; i < (sizeof(nonces) / sizeof(nonces[0])); i++)
+    {
+        memset(req, 0xa5, sizeof(req));
+        memset(exp, 0, sizeof(exp));
+        exp[0] = 0x23u;
+        SSF_PUTU64BE(&exp[40], nonces[i]);
+        _SSFSNTPCBuildRequestForTest(req, nonces[i]);
+        SSF_ASSERT(memcmp(req, exp, sizeof(exp)) == 0);
+        SSF_ASSERT(req[SSF_SNTPC_PKT_SIZE] == 0xa5u);
+    }
+    SSF_ASSERT(req[40] == 0xffu);
+    SSF_ASSERT_TEST(_SSFSNTPCBuildRequestForTest(req, 0));
+    SSF_ASSERT_TEST(_SSFSNTPCBuildRequestForTest(NULL, 1u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T10 C2 and T20 reads stay within len.                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTLength(void)
+{
+    static const size_t lens[] = { 0, 1, 47, 48, 49, 68, 1024 };
+    _SSFSNTPCUTReply_t r;
+    uint8_t wire[SSF_SNTPC_PKT_SIZE];
+    SSFSNTPCTime_t t;
+    uint8_t *heap;
+    uint32_t i;
+    SSFSNTPCReply_t res;
+
+    _SSFSNTPCUTReplyInit(&r);
+    _SSFSNTPCUTReplyEncode(&r, wire);
+    for (i = 0; i < (sizeof(lens) / sizeof(lens[0])); i++)
+    {
+        /* Exactly lens[i] bytes on the heap, so ASan sees any read past them */
+        heap = (uint8_t *)malloc(lens[i] + ((lens[i] == 0) ? 1u : 0u));
+        SSF_ASSERT(heap != NULL);
+        if (lens[i] > 0) memset(heap, 0xee, lens[i]);
+        memcpy(heap, wire, (lens[i] < sizeof(wire)) ? lens[i] : sizeof(wire));
+        res = _SSFSNTPCParseReplyForTest(heap, lens[i], SSF_SNTPC_UT_NONCE, 0, 100u, &t);
+        if (lens[i] < SSF_SNTPC_PKT_SIZE) SSF_ASSERT(res == SSF_SNTPC_REPLY_BAD_LENGTH);
+        else SSF_ASSERT(res == SSF_SNTPC_REPLY_OK);
+        free(heap);
+    }
+
+    /* Contracts */
+    SSF_ASSERT_TEST((void)_SSFSNTPCParseReplyForTest(NULL, 48u, 1u, 0, 1u, &t));
+    SSF_ASSERT_TEST((void)_SSFSNTPCParseReplyForTest(wire, 48u, 1u, 0, 1u, NULL));
+    SSF_ASSERT_TEST((void)_SSFSNTPCParseReplyForTest(wire, 48u, 1u, 2u, 1u, &t));
+    SSF_ASSERT_TEST((void)_SSFSNTPCParseReplyForTest(wire, 48u, 1u, 0, 0x4000000000000000ull,
+                                                     &t));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T11 C3, T12 C4, T13 C5, T14 C6.                                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTHeader(void)
+{
+    static const struct { const char *code; SSFSNTPCReply_t res; } kods[] =
+    {
+        { "DENY", SSF_SNTPC_REPLY_KOD_DENY }, { "RSTR", SSF_SNTPC_REPLY_KOD_RSTR },
+        { "RATE", SSF_SNTPC_REPLY_KOD_RATE }, { "INIT", SSF_SNTPC_REPLY_KOD_OTHER },
+        { "\0\0\0\0", SSF_SNTPC_REPLY_KOD_OTHER }, { "deny", SSF_SNTPC_REPLY_KOD_OTHER },
+        { "DENZ", SSF_SNTPC_REPLY_KOD_OTHER },
+    };
+    _SSFSNTPCUTReply_t r;
+    SSFSNTPCTime_t t;
+    uint8_t v;
+    uint32_t i;
+
+    /* C3: only mode 4; only VN 3 and 4 */
+    for (v = 0; v < 8u; v++)
+    {
+        _SSFSNTPCUTReplyInit(&r);
+        r.mode = v;
+        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) ==
+                   ((v == 4u) ? SSF_SNTPC_REPLY_OK : SSF_SNTPC_REPLY_BAD_HEADER));
+        _SSFSNTPCUTReplyInit(&r);
+        r.vn = v;
+        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) ==
+                   (((v == 3u) || (v == 4u)) ? SSF_SNTPC_REPLY_OK : SSF_SNTPC_REPLY_BAD_HEADER));
+    }
+
+    /* C4: any one origin bit wrong, also on a KoD */
+    for (i = 0; i < 64u; i++)
+    {
+        _SSFSNTPCUTReplyInit(&r);
+        r.origin ^= (1ull << i);
+        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_ORIGIN);
+        r.stratum = 0;
+        memcpy(r.refId, "DENY", 4);
+        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_ORIGIN);
+    }
+
+    /* C5: kiss codes, matched exactly; a KoD with LI 3 and zero timestamps is still a KoD */
+    for (i = 0; i < (sizeof(kods) / sizeof(kods[0])); i++)
+    {
+        _SSFSNTPCUTReplyInit(&r);
+        r.stratum = 0;
+        memcpy(r.refId, kods[i].code, 4);
+        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == kods[i].res);
+        r.li = 3u;
+        r.rx = 0;
+        r.tx = 0;
+        r.rootDelay = UINT32_MAX;
+        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == kods[i].res);
+    }
+
+    /* C6: unsynchronized */
+    _SSFSNTPCUTReplyInit(&r);
+    r.stratum = 16u;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_UNSYNC);
+    r.stratum = 17u;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_UNSYNC);
+    r.stratum = 255u;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_UNSYNC);
+    _SSFSNTPCUTReplyInit(&r);
+    r.li = 3u;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_UNSYNC);
+    for (v = 0; v < 3u; v++)
+    {
+        r.li = v;
+        r.stratum = (uint8_t)((v == 0) ? 1u : 15u);
+        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, &t) == SSF_SNTPC_REPLY_OK);
+        SSF_ASSERT((t.leap == v) && (t.stratum == r.stratum));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T15 C7 / U13, T16 time math, T17 C9 / U12, T18 C8 / U14.                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTMath(void)
+{
+    _SSFSNTPCUTReply_t r;
+    SSFSNTPCTime_t t;
+    SSFPortTick_t t3Sys = SSF_SNTPC_UT_T2_SYS + 20u;
+
+    /* C7 and U13 */
+    _SSFSNTPCUTReplyInit(&r);
+    r.rx = 0;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_TIMESTAMP);
+    _SSFSNTPCUTReplyInit(&r);
+    r.tx = 0;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_TIMESTAMP);
+    _SSFSNTPCUTReplyInit(&r);
+    r.tx = r.rx - 1u;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_TIMESTAMP);
+    r.tx = r.rx;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, &t) == SSF_SNTPC_REPLY_OK);
+    SSF_ASSERT((t.delay == 100u) && (t.unixSys == (SSF_SNTPC_UT_T2_SYS + 50u)));
+
+    /* Time math: delay 100 - 20 = 80, time T3 + 40, uncertainty 40 + 63 + 63 */
+    _SSFSNTPCUTReplyInit(&r);
+    r.rootDelay = 8192u;                              /* 125 ms: half is 62.5, rounded up */
+    r.rootDisp = 4096u;                               /* 62.5 ms, rounded up */
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 1000u, 1100u, &t) == SSF_SNTPC_REPLY_OK);
+    SSF_ASSERT(t.delay == 80u);
+    SSF_ASSERT(t.unixSys == (t3Sys + 40u));
+    SSF_ASSERT(t.localTick == 1100u);
+    SSF_ASSERT(t.uncertainty == 166u);
+    SSF_ASSERT((t.stratum == 2u) && (t.leap == 0) && (t.serverIndex == 0));
+    SSF_ASSERT(memcmp(t.refId, "GPS", 4) == 0);
+
+    /* Odd delay: the time rounds down, the uncertainty up */
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 1000u, 1101u, &t) == SSF_SNTPC_REPLY_OK);
+    SSF_ASSERT((t.delay == 81u) && (t.unixSys == (t3Sys + 40u)) && (t.uncertainty == 167u));
+
+    /* C9 / U12: precision -20 => tolerance 1 + 1 tick */
+    _SSFSNTPCUTReplyInit(&r);
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 18u, &t) == SSF_SNTPC_REPLY_OK);   /* delay -2 */
+    SSF_ASSERT((t.delay == 0) && (t.unixSys == t3Sys) && (t.uncertainty == 0));
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 17u, NULL) == SSF_SNTPC_REPLY_BAD_DELAY);
+    /* precision -6 => 1 + ceil(15.625) */
+    r.precision = -6;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 3u, NULL) == SSF_SNTPC_REPLY_OK);    /* delay -17 */
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 2u, NULL) == SSF_SNTPC_REPLY_BAD_DELAY);
+    /* precision -128 => 1 + 1; 0 => 1 + 1000; above 0 capped at 0 */
+    r.precision = -128;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 18u, NULL) == SSF_SNTPC_REPLY_OK);
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 17u, NULL) == SSF_SNTPC_REPLY_BAD_DELAY);
+    r.tx = r.rx + (2ull << 32);                       /* server interval 2 s */
+    r.precision = 0;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 999u, NULL) == SSF_SNTPC_REPLY_OK);  /* delay -1001 */
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 998u, NULL) == SSF_SNTPC_REPLY_BAD_DELAY);
+    r.precision = 127;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 999u, NULL) == SSF_SNTPC_REPLY_OK);
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 998u, NULL) == SSF_SNTPC_REPLY_BAD_DELAY);
+    /* A huge server interval is refused without overflow */
+    r.tx = r.rx + 0x7fffffff00000000ull;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_DELAY);
+    /* ... and a huge local interval gives a huge delay, refused by C8 without overflow */
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 0x3fffffffffffffffull, NULL) ==
+               SSF_SNTPC_REPLY_BAD_DISTANCE);
+
+    /* C8: 40 + ceil(62914 / 65.536 = 959.99) = 1000 is at the limit; 62915 -> 1001 */
+    _SSFSNTPCUTReplyInit(&r);
+    r.rootDisp = 62914u;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, &t) == SSF_SNTPC_REPLY_OK);
+    SSF_ASSERT(t.uncertainty == (SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS * SSF_TICKS_PER_SEC / 1000u));
+    r.rootDisp = 62915u;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_DISTANCE);
+    /* U14: a "negative" root delay is huge */
+    _SSFSNTPCUTReplyInit(&r);
+    r.rootDelay = UINT32_MAX;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_DISTANCE);
+    _SSFSNTPCUTReplyInit(&r);
+    r.rootDisp = UINT32_MAX;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_DISTANCE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T19 eras and conversions; values computed independently from RFC 5905 section 6.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTEra(void)
+{
+    _SSFSNTPCUTReply_t r;
+    SSFSNTPCTime_t t;
+
+#if SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX == 1767225600ull
+    SSF_ASSERT(_SSFSNTPCNTPToUnixSysForTest(0xed00378000000000ull) == 1767225600000ull);
+    SSF_ASSERT(_SSFSNTPCNTPToUnixSysForTest(0xed00377f00000000ull) == 6062192895000ull);
+    SSF_ASSERT(_SSFSNTPCNTPToUnixSysForTest(0) == 2085978496000ull);
+    SSF_ASSERT(_SSFSNTPCNTPToUnixSysForTest(0xffffffff00000000ull) == 2085978495000ull);
+    SSF_ASSERT(_SSFSNTPCNTPToUnixSysForTest(0xed00378080000000ull) == 1767225600500ull);
+    SSF_ASSERT(_SSFSNTPCNTPToUnixSysForTest(0xed003780ffffffffull) == 1767225601000ull);
+    SSF_ASSERT(_SSFSNTPCNTPToUnixSysForTest(0x10000000ull) == 2085978496063ull);
+    SSF_ASSERT(_SSFSNTPCNTPToUnixSysForTest(SSF_SNTPC_UT_T2 + SSF_SNTPC_UT_20MS) ==
+               (SSF_SNTPC_UT_T2_SYS + 20u));
+#endif
+    SSF_ASSERT(_SSFSNTPCNTPToUnixSysForTest(SSF_SNTPC_UT_T2) == SSF_SNTPC_UT_T2_SYS);
+    SSF_ASSERT(_SSFSNTPCNTPToUnixSysForTest(SSF_SNTPC_UT_T2 + 1u) == SSF_SNTPC_UT_T2_SYS);
+
+    /* T2 and T3 straddle the 2036 wrap: interval 0.125 s, delay 75, time T3 + 37 */
+    _SSFSNTPCUTReplyInit(&r);
+    r.rx = 0xfffffffff0000000ull;
+    r.tx = 0x0000000010000000ull;
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 200u, &t) == SSF_SNTPC_REPLY_OK);
+    SSF_ASSERT(t.delay == 75u);
+    SSF_ASSERT(t.unixSys == (_SSFSNTPCNTPToUnixSysForTest(r.tx) + 37u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs the ssfsntpc unit test.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 void SSFSNTPCUnitTest(void)
@@ -473,6 +807,11 @@ void SSFSNTPCUnitTest(void)
     _SSFSNTPCUTValidate();
     _SSFSNTPCUTDefaults();
     _SSFSNTPCUTStates();
+    _SSFSNTPCUTRequest();
+    _SSFSNTPCUTLength();
+    _SSFSNTPCUTHeader();
+    _SSFSNTPCUTMath();
+    _SSFSNTPCUTEra();
     SSFSMDeInit();
 }
 #endif /* SSF_CONFIG_SNTPC_UNIT_TEST */

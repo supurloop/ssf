@@ -2,9 +2,10 @@
 
 [SSF](../README.md) | [Network](README.md)
 
-> **Status: in development.** This is the M01 skeleton: options are checked and copied, and the
-> client starts and stops, but it does not query a server yet. The queries, reply checks, Kiss-o'-
-> Death handling and the time callback arrive in later steps (see `sntpc_plan.txt`).
+> **Status: in development.** Options are checked and copied, the client starts and stops, and
+> the packet codec (request, reply checks, time math) is in place, but the client does not query
+> a server yet. The queries, failover, Kiss-o'-Death handling and the time callback arrive in
+> later steps (see `sntpc_plan.txt`).
 
 A non-blocking SNTPv4 client (RFC 5905 section 14, with RFC 8633 and RFC 9109). Once started it
 runs on its own: it asks one of up to three configured NTP servers for the time, fails over to
@@ -17,7 +18,7 @@ optional event callback, and the options. The protocol logic and timers run on t
 [ssfsm](../_fsm/README.md) state machine; transport I/O runs in `SSFSNTPCTask()`. Both are driven
 from one application loop on one thread.
 
-[Dependencies](#dependencies) | [Design](#design) | [Configuration](#configuration) | [API Summary](#api-summary) | [Example](#example)
+[Dependencies](#dependencies) | [Design](#design) | [Replies and Time](#replies-and-time) | [Configuration](#configuration) | [API Summary](#api-summary) | [Example](#example)
 
 <a id="dependencies"></a>
 
@@ -58,6 +59,46 @@ from one application loop on one thread.
 - **No authentication.** Replies are matched to the request by a random 64-bit nonce in the
   transmit timestamp (RFC 9109); NTS (RFC 8915) is not supported.
 
+<a id="replies-and-time"></a>
+
+## [↑](#ssfsntpc--sntpv4-client) Replies and Time
+
+**The request** is 48 bytes: LI 0, version 4, mode 3 (client), every other field zero, and a
+random nonzero 64-bit nonce in the Transmit Timestamp. Nothing in it reveals the device's clock.
+
+**A reply is refused** when the first of these checks fails, in this order:
+
+| Check | Refused when |
+|-------|--------------|
+| Length | Shorter than 48 bytes. Anything past 48 bytes (extension fields, a MAC) is ignored |
+| Header | Mode is not 4 (server), or the version is not 4 or 3 |
+| Origin | The Origin Timestamp is not the request's nonce: a late, duplicate or spoofed reply |
+| Kiss-o'-Death | Stratum 0. No time is taken; the kiss code (DENY, RSTR, RATE or another) is acted on |
+| Synchronized | Stratum 16 or more, or leap indicator 3 |
+| Timestamps | The server's Receive (T2) or Transmit (T3) timestamp is zero, or T3 is earlier than T2 |
+| Delay | The round-trip delay is below zero by more than 1 tick plus the server's precision (at most 1 s); a smaller negative delay counts as 0 |
+| Distance | delay / 2 + root delay / 2 + root dispersion exceeds `SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS` |
+
+A Kiss-o'-Death is believed only after the length, header and origin checks pass, so an
+off-path sender cannot turn the client off. Root delay and root dispersion are unsigned (RFC
+5905); a negative value from an old NTPv3 server reads as about 18 hours and fails the distance
+check.
+
+**The time.** With T1 and T4 the local ticks (`SSFPortGetTick64()`) when the request was sent
+and the reply arrived:
+
+- delay = (T4 − T1) − (T3 − T2), then at least 0
+- `unixSys` = T3 + delay / 2, the server's clock at local tick `localTick` = T4
+- `uncertainty` = delay / 2 + root delay / 2 + root dispersion, the reply's root distance
+
+All in integer SSF ticks; the time is exact to one tick, not better.
+
+**Eras.** An NTP timestamp holds seconds modulo 2^32 and wraps on 2036-02-07. The client maps
+every timestamp into the window from `SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX` (default 2026-01-01) to
+about 136 years later. The pivot is not a sanity floor: a server sending a time before the pivot
+yields a time in the next era (after 2162 by default). Such servers usually also fail the
+synchronized or Kiss-o'-Death checks.
+
 <a id="configuration"></a>
 
 ## [↑](#ssfsntpc--sntpv4-client) Configuration
@@ -81,7 +122,7 @@ from one application loop on one thread.
 | `SSF_SNTPC_CONFIG_MAX_SERVERS` | `3` | 1 to 3 | Servers a Start may name |
 | `SSF_SNTPC_CONFIG_MAX_HOST_SIZE` | `64` | 2 to 256 | Host size including the NUL |
 | `SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS` | `1000` | 1 to 16000 | Largest root distance accepted in a reply |
-| `SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX` | `1767225600` | — | Unix time where the 2^32 s NTP era window starts (2026-01-01) |
+| `SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX` | `1767225600` | 0 to 2085978496 | Unix time where the 2^32 s NTP era window starts (2026-01-01) |
 
 **ssfsm pools.** The client holds at most 1 ssfsm timer and 3 events at once (an API event, a
 timer event and a pump event): `SSF_SNTPC_SM_TIMERS` and `SSF_SNTPC_SM_EVENTS`. ssfsntpc.c refuses

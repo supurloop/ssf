@@ -21,7 +21,8 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              G01 committed a549c4a (spot-checked with an ssfnetsock-only driver, ASan/UBSan,
              gcov; full ./ssf not run; Windows/macOS builds left to V03; see 8.9).
              M01 detailed plan (section 9) written 2026-12-03: U06..U11 approved 2026-12-03.
-             G02 (ssfnettreck datagram mode) deferred 2026-12-03. No code written.
+             M01 committed 0f8d3cb (spot-checked with an ssfsntpc-only driver; full ./ssf not
+             run; see 9.12). G02 (ssfnettreck datagram mode) deferred 2026-12-03.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -792,3 +793,19 @@ module files plus integration wiring; no existing module's code changes.
       M03 adds the jitter timer.
       Stop is synchronous data plus a posted STOP, so Stop() from a callback (M03) needs nothing
       new.
+
+9.12 AS BUILT (0f8d3cb)
+  - As planned, plus: the singleton's type SSFSNTPC_t (and SSFSNTPCServerCtx_t) is in the
+    header, public for sizing and tests and private by contract (the SSFNetSock_t pattern), and
+    the tests read it through _ssfSNTPCUT (unit-test builds only). The pool floor is published
+    as SSF_SNTPC_SM_TIMERS / SSF_SNTPC_SM_EVENTS. Init also REQUIREs every transport function
+    pointer, and eventCtxOpt NULL when eventFnOpt is NULL.
+  - Results: T1..T8 pass with thread support 1 and 0, each also under ASan/UBSan. gcov: every
+    line of ssfsntpc.c runs; the untaken branches are the false sides of REQUIREs in static
+    helpers. Mutations (a)..(e) each fail a test; (f) was first written as a no-op (the event
+    callback is still NULL where it reported) and was redone as "install eventFn before
+    SSFSMInitHandler", which fails T6.
+  - ./build-linux.sh has no warnings; ssfsntpc.c and ssfsntpc_ut.c compile for Cortex-M4 and
+    M0+. doccheck: ssfsntpc.md passes, and its example also ran linked with a real UDP
+    ssfnetsock. The _fsm/README.md:76 failure (an SSFSMList_t example redeclaring the enum)
+    predates M01.

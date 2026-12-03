@@ -23,6 +23,7 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              M01 detailed plan (section 9) written 2026-12-03: U06..U11 approved 2026-12-03.
              M01 committed 0f8d3cb (spot-checked with an ssfsntpc-only driver; full ./ssf not
              run; see 9.12). G02 (ssfnettreck datagram mode) deferred 2026-12-03.
+             M02 detailed plan (section 10) written 2026-12-03: U12..U14 approved 2026-12-03.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -34,6 +35,7 @@ Layout
   Section 7  Suggested order and dependencies.
   Section 8  SNTPC-G01 detailed plan (ssfnetsock datagram mode).
   Section 9  SNTPC-M01 detailed plan (ssfsntpc skeleton and wiring).
+  Section 10 SNTPC-M02 detailed plan (packet codec, checks, era and time math).
 
 Every task lists Change, Test and Done-when. Each task is meant to be one commit that builds,
 passes ./ssf, and leaves every other module unchanged in behavior. Changes are made TDD.
@@ -809,3 +811,153 @@ module files plus integration wiring; no existing module's code changes.
     M0+. doccheck: ssfsntpc.md passes, and its example also ran linked with a real UDP
     ssfnetsock. The _fsm/README.md:76 failure (an SSFSMList_t example redeclaring the enum)
     predates M01.
+
+
+=====================================================================================================
+10. SNTPC-M02 DETAILED PLAN: packet codec, reply checks, era and time math
+=====================================================================================================
+Supersedes the M02 entry in section 4.4 where they differ. One commit, done TDD (10.9). Pure
+functions inside ssfsntpc.c; nothing calls them outside the tests until M03. No other module
+changes.
+
+10.1 SCOPE
+  In : the request builder (1.3); the reply parser with checks C2..C9 in a fixed order and a
+       result per failed check; KoD classification (1.5) after C2..C4; era resolution (1.7);
+       NTP 32.32 and 16.16 to SSF ticks; delay, the delivered time and the uncertainty (1.6)
+       with C8 and C9; the unit-test seam.
+  Out: sockets, timers, nonce generation (M03 draws it from ssfprng and redraws a zero one,
+       10.3); what a KoD or a failed check does to the server or the schedule (M04).
+
+10.2 FINDINGS THAT SHAPE THE DESIGN
+  - ssftlsc tests static parsers through thin non-static wrappers named _SSFTLSC...ForTest(),
+    declared in the header's unit-test block (ssftlsc.h:330, ssftlsc.c:750). ssfsntpc copies it.
+  - ssf.h has SSF_GETU32BE / SSF_PUTU32BE / SSF_GETU64BE / SSF_PUTU64BE; no new byte helpers.
+  - SSFPortTick_t is uint64_t; ssfdtime accepts SSF_TICKS_PER_SEC of 1000, 10^6 or 10^9
+    (ssfdtime.h:46). At 10^9 the window's end (pivot + 2^32 s ~ 6.06e9 s) is ~6.1e18 ticks:
+    fits uint64_t and int64_t. A 32-bit fraction times 10^9 is < 2^62: fits.
+  - RFC 5905 7.3: root delay and root dispersion are unsigned 16.16 seconds ("NTP short
+    format"); precision is a signed int8 log2 of seconds. NTPv3 servers sent a signed root delay
+    (U14).
+  - KoD replies are usually LI = 3 with stratum 0 (5905 7.4), so the KoD test (C5) must come
+    before the LI = 3 test (C6), and only after C2..C4 (1.5).
+
+10.3 DESIGN
+  Request (48 bytes): byte 0 = 0x23 (LI 0, VN 4, Mode 3); bytes 1..39 zero; bytes 40..47 the
+  nonce, big-endian. The builder takes the nonce; SSF_REQUIRE(nonce != 0), because a zero
+  Transmit Timestamp would match a reply whose Origin is zero (M03 redraws a zero draw).
+  Reply parse inputs: buf, len, nonce, T1 (send tick), T4 (receive tick, SSF_REQUIRE T4 >= T1).
+  Order, first failure wins:
+    C2  len >= 48 (bytes past 48 ignored)                      -> BAD_LENGTH
+    C3  mode == 4, VN 3 or 4                                   -> BAD_HEADER
+    C4  Origin == nonce                                        -> BAD_ORIGIN
+    C5  stratum 0: kiss code from Reference ID "DENY", "RSTR", "RATE" -> KOD_DENY / _RSTR /
+        _RATE; anything else -> KOD_OTHER. Nothing below is checked for a KoD.
+    C6  stratum >= 16 or LI == 3                               -> BAD_UNSYNC
+    C7  Receive (T2) != 0 and Transmit (T3) != 0 (all 64 bits) -> BAD_TIMESTAMP
+    U13 T3 >= T2 (see U13)                                     -> BAD_TIMESTAMP
+    C9  delay >= -tolerance, then clamped to >= 0 (U12)        -> BAD_DELAY
+    C8  root distance <= SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS     -> BAD_DISTANCE
+    else OK, with SSFSNTPCTime_t filled.
+  (C9 before C8 because C8 uses the clamped delay.)
+  Era (1.7): T3's seconds s map to Unix u = s - 2208988800 (signed 64-bit); if u <
+  SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX then u += 2^32. T2 is never resolved on its own: T3 - T2 is
+  the 64-bit wrapping difference of the raw 32.32 values read as signed, so a reply whose T2
+  and T3 straddle an era boundary still works.
+  Conversions: 32.32 to ticks = sec * TPS + round(frac * TPS / 2^32), the carry from rounding
+  0xFFFFFFFF up going into the seconds. A server interval (T3 - T2) is first bounded: if its
+  seconds exceed (T4 - T1) / TPS + 1 the delay must be negative past any tolerance -> BAD_DELAY,
+  so the multiply cannot overflow. 16.16 (root delay, root dispersion) to ticks rounds up.
+  Time math (1.6), integer ticks only:
+    delay       = (T4 - T1) - (T3 - T2), signed; C9 / U12; then max(delay, 0)
+    unixSys     = T3 + delay / 2                          (rounded down; at most 1/2 tick)
+    uncertainty = delay / 2 + rootDelay / 2 + rootDisp    (each half rounded up)
+    C8          : uncertainty <= MAX_ROOT_DIST_MS * TPS / 1000, compared in ticks (rounding up
+                  makes the check strict by at most 2 ticks)
+    localTick = T4; stratum, leap (0..2), refId (4 bytes as received) copied.
+    serverIndex is not known to the codec; M03 fills it.
+  Result type: SSFSNTPCReply_t enum { MIN = -1, OK, KOD_DENY, KOD_RSTR, KOD_RATE, KOD_OTHER,
+  BAD_LENGTH, BAD_HEADER, BAD_ORIGIN, BAD_UNSYNC, BAD_TIMESTAMP, BAD_DELAY, BAD_DISTANCE, MAX },
+  in the header's private-by-contract area next to SSFSNTPC_t. The separate BAD_ results let
+  each test name the check it expects; M04 maps every BAD_ and KOD_OTHER to
+  SSF_SNTPC_EVENT_SERVER_BAD_REPLY.
+
+10.4 API ADDED IN M02
+  Public: none. Header, private by contract: SSFSNTPCReply_t; #define SSF_SNTPC_PKT_SIZE (48u).
+  Unit-test block (ssftlsc naming):
+    void _SSFSNTPCBuildRequestForTest(uint8_t req[SSF_SNTPC_PKT_SIZE], uint64_t nonce);
+    SSFSNTPCReply_t _SSFSNTPCParseReplyForTest(const uint8_t *buf, size_t len, uint64_t nonce,
+                                               SSFPortTick_t t1, SSFPortTick_t t4,
+                                               SSFSNTPCTime_t *timeOut);
+    bool _SSFSNTPCNTPToUnixSysForTest(uint64_t ntp, SSFPortTick_t *unixSysOut);
+  timeOut is written only for OK. No new options; MAX_ROOT_DIST_MS and ERA_PIVOT_UNIX (M01)
+  come into use.
+
+10.5 TESTS (added to _net/ssfsntpc_ut.c; replies built by a test helper from named fields)
+  T9   Request: exact 48 bytes for nonces 1, 0x0102030405060708, UINT64_MAX; nonce 0 asserts.
+  T10  C2: lengths 0, 1, 47 -> BAD_LENGTH; 48 OK; 49, 68, 1024 OK (tail ignored).
+  T11  C3: every mode 0..7 with VN 4 (only 4 OK); every VN 0..7 with mode 4 (only 3, 4 OK).
+  T12  C4: origin off by each single bit (64 cases) -> BAD_ORIGIN; also on a KoD.
+  T13  C5: stratum 0 with DENY, RSTR, RATE, INIT, 0000, "deny" (case matters) -> the four KoD
+       results; a KoD with LI 3 and zero timestamps is still a KoD.
+  T14  C6: stratum 16, 17, 255 and LI 3 -> BAD_UNSYNC; LI 0, 1, 2 and stratum 1, 15 OK with
+       leap and stratum delivered.
+  T15  C7 / U13: T2 = 0, T3 = 0, T3 = T2 - 1 fraction unit -> BAD_TIMESTAMP; T3 == T2 OK.
+  T16  Time math: T1 = 1000 ticks, T4 = 1100, T3 - T2 = 20 ms -> delay 80 ms, unixSys = T3 +
+       40 ms, localTick 1100; odd delay rounding; uncertainty with root delay 10 ms and dispersion
+       5 ms; refId copied.
+  T17  C9 / U12: delay exactly -tolerance clamped to 0 and OK; one tick more -> BAD_DELAY; a
+       server interval of 2^31 s -> BAD_DELAY without overflow (UBSan run).
+  T18  C8: uncertainty at the limit OK, one tick over -> BAD_DISTANCE; root delay 0xFFFFFFFF
+       -> BAD_DISTANCE (U14).
+  T19  Era: NTP seconds of the pivot -> pivot; pivot - 1 s -> pivot - 1 + 2^32; 0 -> era 1;
+       0xFFFFFFFF -> era 0 or 1 as the pivot puts it; fraction 0x80000000 -> 1/2 s; 0xFFFFFFFF
+       -> carries into the next second; T2 = 0xFFFFFFFF.F0000000 and T3 = 0x00000000.10000000
+       (straddling the 2036 wrap) -> OK with the right delay. Expected values computed
+       independently (Python) and written into the test as constants.
+  T20  The parse never reads past len: each check run on a heap copy of exactly len bytes
+       (ASan run).
+  Mutation check, each must fail a test: (a) C5 before C4, (b) VN 3 refused, (c) era test
+  < -> <=, (d) rounding carry dropped, (e) delay / 2 taken before the clamp, (f) C8 compared
+  against MAX_ROOT_DIST_MS without the tick scale, (g) tolerance one tick larger.
+
+10.6 CHECKS
+  As 9.8: ./build-linux.sh no warnings; ARM M4 / M0+ compile; the ssfsntpc-only driver with
+  thread support 1 and 0, and under ASan / UBSan; gcov on ssfsntpc.c. Full ./ssf not run
+  unless asked.
+
+10.7 DOCUMENTATION
+  ssfsntpc.md: the reply checks (what is refused and why), the era window, the delivered time
+  and uncertainty, still "in development". Full usage text stays in M05.
+
+10.8 RISKS
+  - An app reading SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX as a date floor: it is not one (D10.9a).
+    10.7 says so.
+  - Rounding: the delivered time is exact to 1 tick, not better; documented.
+
+10.9 TDD SEQUENCE (one commit)
+  S1  Header additions, wrappers returning a fixed wrong value; T9..T20; red.
+  S2  Builder, parser, conversions; green.
+  S3  gcov, mutation check, both thread-support builds, ASan / UBSan.
+  S4  ssfsntpc.md section, ARM compile, doccheck. Commit; then record it in the plan.
+
+10.10 DECISIONS MADE IN THIS PLAN (U12..U14 approved 2026-12-03)
+  U12 How far below zero a computed delay may be before the reply is refused (C9). APPROVED
+      2026-12-03: (a). It goes
+      negative from local tick quantization (T4 - T1 is off by up to 1 tick) and from the
+      server's own clock resolution (its precision field).
+      (a) Recommended: tolerance = 1 tick + 2^precision s, precision capped at 0 (1 s), so a
+          server cannot widen it past 1 s + 1 tick; C8 still bounds the result.
+      (b) A fixed 1 tick, ignoring the server's precision. Refuses coarse-clock servers on
+          fast links (a 2^-6 s precision server on a LAN would fail often).
+      (c) Clamp any negative delay to 0 and drop C9. Matches RFC 5905's max(delay,
+          precision) more loosely; a wildly inconsistent reply is then caught only by C8 if
+          at all.
+  U13 A reply whose Transmit (T3) is earlier than its Receive (T2). APPROVED 2026-12-03: (a).
+      (a) Recommended: refuse it (BAD_TIMESTAMP). A server cannot send before it receives;
+          it means a stepped or broken server clock, and T3 would then be suspect too.
+      (b) Accept it; the negative processing time only lengthens the computed delay.
+  U14 Root delay and root dispersion as unsigned or signed. APPROVED 2026-12-03: (a).
+      (a) Recommended: unsigned, per RFC 5905 7.3. An old NTPv3-style negative root delay
+          reads as ~65536 s and fails C8.
+      (b) Signed, negatives clamped to 0: accepts such servers but trusts a field the current
+          RFC says cannot be negative.

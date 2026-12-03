@@ -37,6 +37,7 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              V01 committed 445649f (see 15.7).
              V02 detailed plan (section 16) written 2026-12-03: U34..U37 approved 2026-12-03.
              V02 committed c31782b, with the stack-usage fix 1ab8b84 (U38; see 16.7).
+             V03 detailed plan (section 17) written 2026-12-03: U39..U41 approved 2026-12-03.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -1818,4 +1819,110 @@ a local interop row first).
     tool gives 880 / 888 B on af30cd4. Its other rows have drifted 16 to 48 B since cc0cb9a
     (SSFHTTPCTask 1,456 vs 1,408), and its MQTT + TLS baseline is now 106,767 B, not 106,263.
   - No finding in ssfsntpc; no change to its code.
+
+
+=====================================================================================================
+17. SNTPC-V03 DETAILED PLAN: configuration matrix, coverage, cross targets
+=====================================================================================================
+Supersedes the V03 entry of section 5. One commit. Adds ssfsntpc rows to
+tools/config-matrix/features.sh, runs tools/cross-test, compiles with XC16 and (per U41) for
+Windows, and records coverage. Code changes only where a row fails: each such fix is red first
+in its row (or a unit test). Also closes the items earlier tasks left to V03: the Windows
+paths of G01's datagram mode (8.9, 9.12) and ssfnetsock's ECONNREFUSED on Windows.
+
+17.1 SCOPE
+  In : every ssfsntpc option at its edges, built warning-free with SSFSNTPCUnitTest passing;
+       ssfsm's pools at ssfsntpc's floor (1 timer, 3 events); thread support 0 and 1; line and
+       branch coverage of ssfsntpc.c with each gap explained; the unit suite on the
+       tools/cross-test targets (big-endian, 32-bit) under QEMU; a 16-bit compile (XC16).
+  Out: macOS (no Mac here; build-macos.sh unchanged, ssfsntpc has no macOS-specific code);
+       ssfnettreck (G02, deferred); running anything on Windows unless U41 (c).
+
+17.2 FINDINGS (probed 2026-12-03 on a607ff1)
+  - Unit tests at option edges (-D overrides; ssfsntpc_opt.h guards every option with #ifndef):
+      default ................................................... pass
+      MAX_SERVERS 1, 2 .......................................... FAIL ssfsntpc_ut.c:1583 (T30
+                                                                  onward start 3 servers)
+      MAX_HOST_SIZE 2 ........................................... does not build: -Warray-bounds
+                                                                  at ssfsntpc_ut.c:529 (strcpy of
+                                                                  a long name into host[2]);
+                                                                  ssfsntpc.c itself is clean
+      MAX_HOST_SIZE 256 ......................................... pass
+      MAX_ROOT_DIST_MS 1 ........................................ FAIL :738 (a reply with the
+                                                                  test's default root distance)
+      MAX_ROOT_DIST_MS 16000 .................................... FAIL :895 (expects the 1 s cap)
+      IO_POLL_TICKS 1, 1000 ..................................... pass
+      ERA_PIVOT_UNIX 0 .......................................... pass
+      ERA_PIVOT_UNIX 2085978496 (the maximum) ................... FAIL :846 (test times in 2026
+                                                                  fall outside that window)
+    So, as in HTTPC-V03, the tests assume defaults in places; the module builds clean at every
+    edge.
+  - tools/config-matrix/features.sh knows no SSF_SNTPC_ option and runs no SNTP test; its
+    thread0 row runs ssfsm, MQTT and HTTP tests only. ssfsm_opt.h's pools (13 timers, 27 events)
+    must be edited in the file (no #ifndef), which features.sh does.
+  - Coverage (scratch gcov, ssfsntpc tests only): ssfsntpc.c 100% of 469 lines at thread
+    support 1 and 0; branches taken 88.0% (1) and 86.2% (0) of 376, all executed. The untaken
+    sides are to be listed (expected: DbC macros and thread-support-only paths).
+  - XC16 v2.10 (PIC24FJ256GA705, 16-bit int and size_t, thread support 0): ssfsntpc.c and
+    ssfsntpc_ut.c compile with 0 warnings at the default and with MAX_SERVERS 1.
+  - tools/cross-test: ssfsntpc.c and ssfsntpc_ut.c are already in build-cross.ninja.in; images
+    ssf-cross and ssf-cross-armhf present. HTTPC-V03 found that --docker all (12 targets at
+    once) misses real-time deadlines on this machine, and runs targets one at a time.
+  - Windows: no MinGW, clang Windows target or Wine on the host or in the images; nothing in
+    _net/ssfnetsock.c's 19 _WIN32 sites (G01's datagram mode included) has been compiled.
+    ssfsntpc.c and its tests have no platform code.
+
+17.3 DESIGN
+  features.sh: _opt_header learns SSF_SNTPC_CONFIG_ (_opt/ssfsntpc_opt.h); SNTP_TESTS=
+  "SSFSNTPCUnitTest" runs on the rows below and on thread0. Rows:
+    sntpc1          MAX_SERVERS 1 (and 2 as sntpc2)
+    sntpchost2      MAX_HOST_SIZE 2;  sntpchost256  MAX_HOST_SIZE 256
+    sntpcdist1      MAX_ROOT_DIST_MS 1;  sntpcdist16k  16000
+    sntpcpoll1      IO_POLL_TICKS 1
+    sntpcpivot0     ERA_PIVOT_UNIX 0;  sntpcpivotmax  2085978496
+    sntpcfloor      ssfsm pools at ssfsntpc's floor: 1 timer, 3 events
+  Each failing row is fixed in the tests per U39.
+  Coverage: the scratch gcov above, recorded with each untaken branch's reason (tools/coverage
+  runs the whole suite; not needed for one module).
+  Cross targets per U40; XC16 as probed, re-run after the test changes; Windows per U41.
+  ssfsntpc.md: the Validation note (V03 done), the option notes if a test change shows a
+  limit worth stating.
+
+17.4 TESTS
+  Every new features.sh row builds with 0 warnings and SSFSNTPCUnitTest passes; thread0 too;
+  each test change shown failing under its row before and passing after; the default UT at
+  thread support 1 and 0 and under ASan/UBSan; the cross targets per U40; XC16 clean; Windows
+  per U41.
+
+17.5 SEQUENCE
+  S1 features.sh rows and the test changes; S2 coverage list; S3 XC16; S4 Windows; S5 cross
+  targets; S6 docs; commit.
+
+17.6 DECISIONS FOR THIS PLAN (U39, U40 approved as recommended (a); U41 as (b))
+  U39 The unit tests under non-default options.
+      (a) Recommended: make each test that assumes a default follow the option (servers,
+          names, root distances and times derived from it, or a case run only where the
+          option allows it, with #if and a comment), so every row runs SSFSNTPCUnitTest green.
+      (b) The rows only build ssfsntpc and run no SNTP test.
+      APPROVED 2026-12-03: (a).
+  U40 Cross targets.
+      (a) Recommended: tools/cross-test --docker, each of the 12 targets alone, whole unit
+          suite (the tool has no filter), as HTTPC-V03 ran it; a failure outside ssfsntpc /
+          ssfnetsock / ssfsm is reported, not fixed here.
+      (b) Four targets only, whole suite: mips and powerpc (big-endian 32-bit), armhf and
+          i686 (little-endian 32-bit).
+      (c) A filtered binary (ssfsntpc, ssfsm, ssfnetsock tests) on all 12: needs a second main
+          in tools/cross-test, a tool change.
+      APPROVED 2026-12-03: (a).
+  U41 Windows (G01's datagram paths, never compiled).
+      (a) Recommended: a throwaway podman container (debian:stable-slim plus apt
+          gcc-mingw-w64, about 150 MB downloaded; nothing installed on the host) that compiles
+          ssfnetsock.c, ssfnetsock_ut.c, ssfsntpc.c and ssfsntpc_ut.c for x86_64 and i686
+          Windows with -Wall -Wextra, 0 warnings; no run. Fixes, if any, follow red-first
+          where a test can show them, else by the compile.
+      (b) No Windows check: ssfsntpc.md and the plan say the Windows paths are uncompiled.
+      (c) As (a), plus Wine in the container to run the ssfnetsock and ssfsntpc unit tests
+          (a larger download, about 1 GB, and Wine's loopback UDP is not Windows').
+      APPROVED 2026-12-03: (b), "Skip windows". ssfsntpc.md and this plan say the Windows paths
+      of ssfnetsock's datagram mode are uncompiled; S4 dropped.
 

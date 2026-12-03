@@ -47,7 +47,8 @@ Status     : Design decisions D01..D13 approved 2026-12-01
              after Cloudflare heads failed, with tests; full ./ssf not run).
              V03 committed 905bd9b (matrix rows, _net coverage, XC16, 12 cross targets run
              one at a time; see 30.7). The m68k ssfmpool test fixed in faeb564: all 12 pass.
-             M14 (optional) or V04 next.
+             V04 plan (section 31) written 2026-12-03: U83..U85 awaiting approval.
+             M14 (optional).
              G08 added 2026-12-02 from the audit of 3b57e1c (ssftlsc accessor, amends U35):
              awaiting approval.
              Size correction (2026-12-01): the text deltas in the G01..G04 commit messages
@@ -3679,3 +3680,107 @@ changes only where a row fails: each such fix is red first in its row (or a unit
      CPU hogs pinned to its CPU 12/12 runs pass; under 3, 11/12 (the one failure stalled on
      all 10 tries).
   S5 ssfhttpc.md (validation and timing notes), ssfhttphdr.md (16-bit limits).
+
+
+=====================================================================================================
+31. HTTPC-V04 DETAILED PLAN: stack and size
+=====================================================================================================
+Supersedes the V04 entry of section 5. One commit. Measures ssfhttpc's stack and code size on
+Cortex-M4 -Os and records them in ssfhttpc.md. Code changes only as decided below.
+
+31.1 SCOPE
+  In : worst-case stack of every public entry point and of the state handlers ssfsm runs; the
+       stack in use at each app callback and transport call; the flash and RAM ssfhttpc adds to
+       an MQTT-over-TLS image and what an HTTP-only image links.
+  Out: Cortex-M0+ and LTO figures; runtime (painted) stack; any change to ssftlsc or the
+       crypto modules.
+
+31.2 METHOD
+  Toolchain arm-none-eabi-gcc 15.2.0, newlib-nano. Flags as codesize_audit.txt: -mcpu=cortex-m4
+  -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard -std=gnu11 -Os -ffunction-sections -fdata-sections
+  -DSSF_CONFIG_HAVE_OPENSSL=0 -DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0, plus -fstack-usage
+  -fcallgraph-info=su. Tree: git archive of HEAD with every SSF_CONFIG_*_UNIT_TEST (and
+  MQTTC_UNIT_TEST_BROKER) set to 0; default options otherwise. All library sources of
+  build-linux.ninja except main.c, ssfport.c and ssfnetsock.c (POSIX).
+  Stack: frames summed along the deepest static call path (a script over the .ci files):
+    - ssfsm's indirect calls resolve to the ssfhttpc state handlers; SSFSMPutEventData reaches
+      _SSFSMProcessEvent only outside a handler (thread support 0: an event posted while a
+      handler runs is queued).
+    - Every other indirect call (app callbacks, transport) is a leaf; the stack in use at each
+      such call is reported, and ssftlsc's transport functions are measured as entry points.
+    - Pruned as infeasible: _SSFBNModMulNISTFast to _SSFBNKaratsubaMul (Karatsuba needs 16 or
+      more limbs; P-384 is 12). Without the prune pollOpen reads 12,460 B.
+    - _SSFDecUIntToStr recurses once per 4 digits (at most 5 levels of 24 B); off the peaks.
+    Cross-check against figures already documented: SSFRSASignPSS 9,336 B (ssfrsa.md 9.3 KB),
+    pollOpen's chain-verification path 10,304 B (README.md "10.3 KB").
+  Size: images linked with --gc-sections, nosys.specs, stubs for SSFPortAssert,
+    SSFPortGetTick64 and SSFPortGetEntropy, an app that takes the address of every public
+    function of the modules listed. Size = text + data; RAM = bss.
+
+31.3 FINDINGS (measured 2026-12-03 on cc0cb9a)
+  Stack, bytes (Cortex-M4 -Os, static, thread support 0):
+    Entry point          Peak    Deepest path
+    SSFHTTPCTask         1,408   head scan fails -> event runs at once -> CONNECTING handler
+                                 ends -> SSFTLSCDeInit sends close_notify (AES-GCM)
+    SSFHTTPCOpen         1,528   SSFTLSCSetClientCert checks the client key (X.509 parse)
+    SSFHTTPCRequest        992   the event runs at once -> same close path
+    SSFHTTPCClose/Cancel   896 / 904
+    SSFHTTPCDeInit         792
+    SSFSMTask (handlers)   952   (thread support 1: on the ssfsm thread)
+    SSFHTTPCBasicAuth      128   Init 64, BodyToBuf 24
+  Stack in use at the calls the module makes through pointers (to add the callee's own):
+    under SSFHTTPCTask   transport pollOpen / send 56, recv 88, shutdown 56;
+                         doneFn / eventFn 1,176, headFn 1,136, bodyOutFn 704, bodyInFn 664
+    under SSFSMTask      doneFn / eventFn 720, headFn 680, bodyOutFn 248, bodyInFn 208
+    under SSFHTTPCRequest doneFn / eventFn 760
+  ssftlsc as the transport: _SSFTLSCPollOpen 10,304 (chain verification over P-256/P-384
+    ECDSA; CertificateVerify signing 10,064 with RSA-PSS 4096), _SSFTLSCRecv 2,664,
+    _SSFTLSCSend 2,624, _SSFTLSCClose / Shutdown 736. So SSFHTTPCTask over TLS needs
+    56 + 10,304 = 10,360 B, not counting the inner transport (TCP) and libc: ssfhttpc adds
+    56 B to ssftlsc's peak. Over plain TCP: 1,408 B plus the larger of the TCP transport's
+    own need (at 88 B) and the app callback's (at 1,176 B).
+  _net/README.md (ssftlsc) says pollOpen needs about 11.6 KB with the RSA-PSS signature as the
+    peak. That was true at 576d341; b3a908a and a28bdac (RSA-4096 audit, 2026-12-01) cut RSA
+    sign since, so the peak is now chain verification at 10.3 KB, which the README gives only
+    for RSA sizes 3072 / 2048. The section 5 entry quotes the stale 11.6 KB.
+  Size, bytes (text + data / bss):
+    MQTT + TLS client (every public SSFMQTTC / SSFTLSC function) .... 106,255 / 1,108
+    the same plus every public SSFHTTPC function .................... 121,719 / 2,396
+      ssfhttpc adds 15,464 flash and 1,288 RAM (the 4-slot connection table): ssfhttpc
+      8,119, ssfhttphdr 4,178, ssfdec 1,536, ssfhex 464, ssfbase64 328, ssfstr 80,
+      ssfmatch 72, ssfsm 52, unnamed constants (strings) the rest.
+    ssfhttpc alone (every public SSFHTTPC function) ................. 108,367 / 2,012
+      ssfhttpc calls SSFTLSCInit, SSFTLSCSetClientCert and others directly, so an app that
+      only ever opens plain TCP links the whole TLS stack (ssfec, ssftlsc, ssfbn, ssfx509,
+      ...): about 88 KB it never runs. No option removes it.
+
+31.4 DESIGN
+  ssfhttpc.md gains a "Stack and size" section: the tables above (stack per entry point, at
+  each callback and transport call, the TLS total; flash and RAM added; the option effects of
+  U83), with the method in two lines and the commit measured. Per U83, U84, U85 below.
+
+31.5 TESTS
+  Re-measure after any change and compare against 31.3. U83 (a): a features.sh row with TLS 0
+  (builds with 0 warnings, both HTTP suites pass, TLS cases compiled out), the default rows
+  unchanged, and the TCP-only image measured.
+
+31.6 SEQUENCE
+  S1 U83 code (if (a)); S2 measurement (and U85 tool); S3 ssfhttpc.md, U84 docs; commit.
+
+31.7 DECISIONS FOR THIS PLAN (awaiting approval)
+  U83 Plain-TCP builds link the TLS stack (about 88 KB).
+      (a) Recommended: SSF_HTTPC_CONFIG_ENABLE_TLS in ssfhttpc_opt.h, default 1 (no change).
+          At 0 the TLS calls are compiled out and tlsOpt must be NULL (SSF_REQUIRE); tests
+          that use TLS are compiled out under #if. One features.sh row.
+      (b) None; ssfhttpc.md states the cost.
+  U84 The stale ssftlsc stack figure.
+      (a) Recommended: correct _net/README.md (pollOpen about 10.3 KB, chain verification the
+          peak; CertificateVerify signing 10.1 KB) and section 5's V04 entry. A doc change
+          in ssftlsc's README, not a module change.
+      (b) Leave the README; ssfhttpc.md quotes the new figure.
+  U85 Keeping the measurement repeatable.
+      (a) Recommended: commit the script as tools/stack-usage/ (stack.py: the call-graph
+          analysis of 31.2 with its handler resolution and prune list; run.sh: build the
+          unit-test-off tree for Cortex-M4 and print the tables). Host-only tooling; no SSF
+          code.
+      (b) The method in 31.2 only; the script stays in the session scratch area.

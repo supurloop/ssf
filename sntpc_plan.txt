@@ -31,6 +31,7 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              M04 committed 9ec609b (spot-checked as M01; see 12.11).
              M05 detailed plan (section 13) written 2026-12-03: U22..U25 approved 2026-12-03.
              U26 approved 2026-12-03. M05 committed 30ee474 (spot-checked as M01; see 13.7).
+             M06 detailed plan (section 14) written 2026-12-03: U27..U29 approved 2026-12-03.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -46,6 +47,7 @@ Layout
   Section 11 SNTPC-M03 detailed plan (the query cycle).
   Section 12 SNTPC-M04 detailed plan (failover, backoff, Kiss-o'-Death).
   Section 13 SNTPC-M05 detailed plan (documentation pass).
+  Section 14 SNTPC-M06 detailed plan (fuzz target).
 
 Every task lists Change, Test and Done-when. Each task is meant to be one commit that builds,
 passes ./ssf, and leaves every other module unchanged in behavior. Changes are made TDD.
@@ -1419,4 +1421,87 @@ U26  (Found while writing 13.3's callback rules.) With thread support Stop() onl
     on ssfsntpc.md: 9 blocks compiled, 8 reference blocks skipped, pass; every in-page anchor and
     relative link resolves.
   - _net/README.md row no longer says "in development".
+
+
+=====================================================================================================
+14. SNTPC-M06 DETAILED PLAN: fuzz target
+=====================================================================================================
+Supersedes the M06 entry in section 4.4 where they differ. One commit. Adds
+tools/fuzz/fuzz_sntpc.c and tools/fuzz/seed_sntpc/, wires them into tools/fuzz/run.sh and
+tools/fuzz/README.md. No change to ssfsntpc unless the fuzzer finds a bug (each fix then gets a
+unit test first, as in HTTPC-M13).
+
+14.1 SCOPE
+  In : everything a server (or an off-path sender) controls: the reply bytes, their length, and
+       the timing they imply; and (per U27) the client acting on a sequence of such replies.
+  Out: DNS (ssfnetsock's resolver); the request builder (no outside input); real timers.
+
+14.2 FINDINGS (commit 113152e)
+  - _SSFSNTPCParseReply is the only code that reads outside bytes. It is reachable from a
+    harness as _SSFSNTPCParseReplyForTest (SSF_CONFIG_SNTPC_UNIT_TEST is 1 in ssfport.h, and
+    run.sh compiles every SSF .c but the _ut.c files). Its contract: buf and timeOut non-NULL,
+    t4 >= t1, t4 - t1 <= INT64_MAX / 2; nothing else is required of the bytes.
+  - The checks before the delay (length, header, origin, KoD codes, unsync, timestamps) depend
+    only on fields, so an independent reference gives the exact verdict. The delay and distance
+    checks and the time compare rounded tick values: an exact reference (in 2^-32 s units, with
+    unsigned __int128, which clang provides) agrees except within a tick or two of a limit.
+  - The origin must equal the request's nonce, so random bytes almost never pass C4. The
+    harness takes the nonce from the input's origin field, unless a control bit says otherwise.
+  - The client uses ssfsm timers on real ticks. As in the unit tests, the harness ends each
+    query's datagrams with a transport ERROR (a failed query, no timeout) and posts
+    SSF_SM_EVENT_SNTPC_TO_WAIT to end a wait, so a run never sleeps.
+
+14.3 DESIGN
+  One harness, fuzz_sntpc.c; byte 0 of the input picks the mode (per U27).
+  Mode P, the parser. Header: t1 (8 bytes), the round trip t4 - t1 (4 bytes, ticks, so up to
+  ~49 days at 1000 ticks/s), flags (bit 0: nonce from the header's next 8 bytes, else from the
+  packet's origin field). The rest is the datagram, in a heap block of exactly its length.
+  Checks (abort on any):
+    - the verdict equals the reference's (U28 for the slack at the delay and distance limits);
+    - a refused reply leaves *timeOut untouched (filled with a pattern before the call);
+    - an OK reply: localTick = t4; stratum 1..15, leap 0..2 and refId copied from the packet;
+      delay within 1 tick of the exact max(0, rtt - (T3 - T2)); uncertainty not below the exact
+      root distance and at most 3 ticks above it, and within the configured limit; unixSys
+      within 2 ticks of the exact T3 + delay / 2 mapped into the era window, and inside the
+      window [pivot, pivot + 2^32 s + 1 s].
+  Mode C, the client. SSFSMInit, SSFSNTPCInit on a mock datagram transport, Start with three
+  servers (startJitterMax 1 tick). The rest of the input is a list of records, each: a server
+  action (answer / refuse open / ERROR), a datagram count (0..4) and the datagrams (length byte
+  plus bytes), with the request's nonce written into the origin field when a record bit says
+  so. The mock serves each query the next record; when a record is used up the query's next
+  recv is ERROR. Waits end by posting TO_WAIT. At the end: Stop, SSFSMTask, DeInit.
+  Checks: no SSF assertion; every time callback matches a reply the parser alone accepts for
+  the same bytes and times (the mock records them); events in range, serverIndex < 3; at most
+  one time per query; DENY / RSTR servers never opened again; after ALL_SERVERS_DISABLED no
+  open; STOPPED once at the end; every open closed.
+
+14.4 TESTS
+  Seeds in tools/fuzz/seed_sntpc/: mode P from the unit tests' reply vectors (a good reply,
+  each KoD, each refusal, NTPv3, era-1 time, the delay and distance limits); mode C sequences
+  (good then silent, DENY on all three, RATE, a forged reply before the real one). A trace build
+  (-DFUZZ_SNTPC_TRACE) confirms each seed reaches its path. Deliberate breaks of ssfsntpc.c in a
+  scratch copy show the oracles fire (as HTTPC-M13): each check of C2..C9 removed or off by one,
+  the era mapping off by one era, the time not halving the delay, KoD acted on before C4.
+
+14.5 SEQUENCE
+  S1 harness and seeds, trace check; S2 short runs, triage (unit test first, then any fix);
+  S3 deliberate breaks; S4 the budget run (U29); run.sh and README; commit; plan record.
+
+14.6 DECISIONS (U27..U29 approved 2026-12-03)
+U27  Scope. (a) Mode P (the parser against an exact reference) and mode C (the client driven by
+     sequences of hostile datagrams over a mock transport), one harness; (b) mode P only.
+     RECOMMEND (a): P finds parsing and arithmetic faults; C finds any reply sequence that
+     reaches an SSF assertion or breaks a documented rule (failover, KoD, DISABLED) that the
+     unit tests' fixed sequences miss. C costs a mock transport, much as fuzz_httpc's.
+     APPROVED 2026-12-03: (a) modes P and C in one harness.
+U28  The verdict check at the delay and distance limits. (a) The exact reference decides; within
+     2 ticks of a limit either verdict is accepted (rounding to ticks is documented: "exact to
+     one tick"); everywhere else they must agree; (b) invariants only (no reference verdict for
+     C8 / C9, only the field checks and the OK-result bounds).
+     RECOMMEND (a): it catches a limit moved by more than rounding, which (b) cannot.
+     APPROVED 2026-12-03: (a) exact reference, 2-tick slack at the limits.
+U29  Budget for the done run. (a) 10 minutes native libFuzzer under ASan / UBSan with the seeds,
+     plus a 60 s run through run.sh; corpus not committed (as U73); (b) 1 hour native.
+     RECOMMEND (a).
+     APPROVED 2026-12-03: (a) 10 min native plus 60 s via run.sh.
 

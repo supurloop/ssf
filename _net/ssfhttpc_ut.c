@@ -1381,8 +1381,9 @@ static void _SSFHTTPCUTConnect(void)
     SSF_ASSERT(SSFHTTPCTask(NULL) == false);
     _SSFHTTPCUTDrain();
     SSF_ASSERT((SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_CONNECTING) && (rec.len == 0u));
+    /* The poll that connects reports more work: the request is to be sent now (A03) */
     to = SSF_MAX_NEXT_TIMEOUT;
-    (void)SSFHTTPCTask(&to);
+    SSF_ASSERT(SSFHTTPCTask(&to));
     SSF_ASSERT(to == SSF_MAX_NEXT_TIMEOUT);
     _SSFHTTPCUTDrain();
     SSF_ASSERT((strcmp(rec.log, "C") == 0) && (rec.reason == SSF_HTTPC_REASON_NONE));
@@ -2032,7 +2033,8 @@ static SSFHTTPCConn_t *_SSFHTTPCUTConnected(uint32_t i, SSFHTTPCUTRec_t *rec,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Pumps until conn leaves SENDING or n pumps passed; returns how many Task calls returned true. */
+/* Pumps until conn leaves SENDING or n pumps passed; returns how many Task calls returned true; */
+/* each send that moved bytes is one, the last included (A03).                                   */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFHTTPCUTSendAll(const SSFHTTPCConn_t *conn, uint32_t n)
 {
@@ -2097,7 +2099,7 @@ static void _SSFHTTPCUTSending(void)
         }
         conn = _SSFHTTPCUTConnected(0, &rec, &req);
         memcpy(copy, conn->txBuf, conn->txLen);
-        SSF_ASSERT(_SSFHTTPCUTSendAll(conn, 5u) == 0u);
+        SSF_ASSERT(_SSFHTTPCUTSendAll(conn, 5u) == 1u);
         SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_RECV_HEAD);
         SSF_ASSERT((_utMock[0].outLen == conn->txLen) && (_utMock[0].sendCount == 1u));
         SSF_ASSERT(memcmp(_utMock[0].out, conn->txBuf, conn->txLen) == 0);
@@ -2113,12 +2115,13 @@ static void _SSFHTTPCUTSending(void)
         SSF_ASSERT((strcmp(rec.log, "CDX") == 0) && (rec.reason == SSF_HTTPC_REASON_APP_CLOSE));
     }
 
-    /* One byte per send(): Task returns true until the last byte, one send() per call */
+    /* One byte per send(): Task returns true for every byte, the last too (A03), one send() per */
+    /* call */
     _SSFHTTPCUTReq(&req, "GET", "/");
     conn = _SSFHTTPCUTConnected(0, &rec, &req);
     _utMock[0].sendSeqOpt = one;
     _utMock[0].sendSeqLen = 1u;
-    SSF_ASSERT(_SSFHTTPCUTSendAll(conn, 1000u) == (uint32_t)(conn->txLen - 1u));
+    SSF_ASSERT(_SSFHTTPCUTSendAll(conn, 1000u) == (uint32_t)conn->txLen);
     SSF_ASSERT((_utMock[0].sendCount == conn->txLen) && (_utMock[0].outLen == conn->txLen));
     SSF_ASSERT(memcmp(_utMock[0].out, getHead, conn->txLen) == 0);
     SSF_ASSERT(SSFHTTPCGetState(conn) == SSF_HTTPC_STATE_RECV_HEAD);
@@ -2133,10 +2136,9 @@ static void _SSFHTTPCUTSending(void)
     {
         SSFNetIOResult_t r = stalls[_utMock[0].sendPos].r;
         size_t take = stalls[_utMock[0].sendPos].take;
-        bool isLast = ((conn->txLen - _utMock[0].outLen) <= take);
 
         to = SSF_MAX_NEXT_TIMEOUT;
-        SSF_ASSERT(SSFHTTPCTask(&to) == ((r == SSF_NET_IO_SUCCESS) && (take > 0u) && !isLast));
+        SSF_ASSERT(SSFHTTPCTask(&to) == ((r == SSF_NET_IO_SUCCESS) && (take > 0u)));
         SSF_ASSERT(to == (((r == SSF_NET_IO_SUCCESS) && (take > 0u)) ?
                           SSF_MAX_NEXT_TIMEOUT : (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS));
         _SSFHTTPCUTDrain();
@@ -4272,7 +4274,8 @@ static void _SSFHTTPCUTStream(void)
         _SSFHTTPCUTEnd(conn);
     }
 
-    /* T1 Not ready lowers the next timeout to the poll ticks */
+    /* T1 The first ask for a piece is work at once; after a "not ready" the next ask lowers */
+    /* the next timeout to the poll ticks instead (A03) */
     memset(&_utSrc, 0, sizeof(_utSrc));
     _utSrc.data = payload;
     _utSrc.len = 10u;
@@ -4280,7 +4283,11 @@ static void _SSFHTTPCUTStream(void)
     conn = _SSFHTTPCUTUpload(&rec, 10u);
     _SSFHTTPCUTPump();
     to = SSF_MAX_NEXT_TIMEOUT;
-    (void)SSFHTTPCTask(&to);
+    SSF_ASSERT(SSFHTTPCTask(&to) && (to == SSF_MAX_NEXT_TIMEOUT) && (_utSrc.calls <= 1u));
+    _SSFHTTPCUTDrain();
+    SSF_ASSERT(_utSrc.calls == 1u);
+    to = SSF_MAX_NEXT_TIMEOUT;
+    SSF_ASSERT(SSFHTTPCTask(&to) == false);
     SSF_ASSERT(to == (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS);
     _SSFHTTPCUTDrain();
     _SSFHTTPCUTUploadAll(conn, &rec);
@@ -5182,6 +5189,104 @@ static void _SSFHTTPCUTHelpers(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfhttpc unit tests.                                                                 */
 /* --------------------------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------------------------- */
+/* Runs the documented app loop (SSFSMTask(), then SSFHTTPCTask(), then a wait of exactly the    */
+/* next timeout) until conn's request ends or, if isToHead, its request is all sent; returns the */
+/* ticks it took. The cap is far below the phase timers, so a wait to one shows.                 */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_HTTPC_UT_LOOP_BOUND (SSF_TICKS_PER_SEC / 2u)
+#define SSF_HTTPC_UT_LOOP_PHASE (5u * SSF_TICKS_PER_SEC)
+
+static SSFPortTick_t _SSFHTTPCUTLoop(const SSFHTTPCConn_t *conn, bool isToHead)
+{
+    SSFPortTick_t start = SSFPortGetTick64();
+    SSFPortTick_t now = start;
+    SSFPortTick_t to;
+    SSFPortTick_t wake;
+
+    while ((now - start) < SSF_HTTPC_UT_LOOP_BOUND)
+    {
+        to = SSF_MAX_NEXT_TIMEOUT;
+        (void)SSFSMTask(&to);
+        if (SSFHTTPCTask(&to)) to = 0;
+        if ((SSFHTTPCIsBusy(conn) == false) ||
+            (isToHead && (conn->state == SSF_HTTPC_STATE_RECV_HEAD)))
+        {
+            break;
+        }
+        wake = now + to;
+        if (wake > (start + SSF_HTTPC_UT_LOOP_BOUND)) wake = start + SSF_HTTPC_UT_LOOP_BOUND;
+        while ((now = SSFPortGetTick64()) < wake) { /* Wait */ }
+    }
+    return now - start;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks that an app sleeping until *nextTimeoutOpt never waits for a phase timer while there   */
+/* is work: connect, send, streamed pieces, a body taken in parts (A03).                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCUTLoopCadence(void)
+{
+    static const SSFNetIOResult_t twoPolls[] = { SSF_NET_IO_WANT_READ, SSF_NET_IO_SUCCESS };
+    static const char answer[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    static const char longer[] =
+        "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n0123456789012345678901234567890123456789";
+    static uint8_t payload[64];
+    SSFHTTPCConnOpts_t opts;
+    SSFHTTPCUTRec_t rec;
+    SSFHTTPCConn_t *conn;
+    SSFHTTPCReq_t req;
+    uint32_t i;
+
+    SSFHTTPCInit();
+    for (i = 0; i < 3u; i++)
+    {
+        _SSFHTTPCUTOpts(&opts, SSF_HTTPC_UT_HOSTNAME, 0);
+        opts.keepAliveIdle = 0;
+        opts.connectTimeout = SSF_HTTPC_UT_LOOP_PHASE;
+        opts.idleTimeout = SSF_HTTPC_UT_LOOP_PHASE;
+        opts.responseTimeout = SSF_HTTPC_UT_LOOP_PHASE;
+        conn = _SSFHTTPCUTOpenRec(&opts, &rec);
+        _utMock[0].pollSeqOpt = twoPolls;
+        _utMock[0].pollSeqLen = 2u;
+        if (i == 1u)
+        {
+            /* A streamed upload in 8 pieces, every piece ready when asked */
+            memset(&_utSrc, 0, sizeof(_utSrc));
+            _utSrc.data = payload;
+            _utSrc.len = sizeof(payload);
+            _utSrc.cap = 8u;
+            _SSFHTTPCUTReq(&req, "PUT", "/up");
+            req.bodyOutFnOpt = _SSFHTTPCUTSrcOut;
+            req.bodyOutLen = sizeof(payload);
+            req.doneFn = _SSFHTTPCUTRecDone;
+            req.headFnOpt = _SSFHTTPCUTRecHead;
+            req.bodyInFnOpt = _SSFHTTPCUTRecBody;
+            req.ctxOpt = &rec;
+            SSF_ASSERT(SSFHTTPCRequest(conn, &req));
+        }
+        else _SSFHTTPCUTGet(conn, &rec);
+
+        /* Connected (two polls) and the request all sent, then the server answers at once: */
+        /* 0 and 1 in one read; 2 a body read 10 bytes at a time and taken 4 at a time */
+        SSF_ASSERT(_SSFHTTPCUTLoop(conn, true) < SSF_HTTPC_UT_LOOP_BOUND);
+        SSF_ASSERT((conn->state == SSF_HTTPC_STATE_RECV_HEAD) && (_utMock[0].sendCount > 0u));
+        SSF_ASSERT((i != 1u) || (_utSrc.pos == sizeof(payload)));
+        _SSFHTTPCUTMockIn(0, (i == 2u) ? longer : answer, strlen((i == 2u) ? longer : answer));
+        if (i == 2u)
+        {
+            _utMock[0].recvCap = 10u;
+            rec.takeCap = 4u;
+        }
+        SSF_ASSERT(_SSFHTTPCUTLoop(conn, false) < SSF_HTTPC_UT_LOOP_BOUND);
+        SSF_ASSERT((rec.result == SSF_HTTPC_RESULT_OK) && (rec.status == 200u));
+        SSF_ASSERT(rec.bodyLen == ((i == 2u) ? 40u : 2u));
+        _SSFHTTPCUTEnd(conn);
+        _SSFHTTPCUTUntilFree(conn);
+    }
+    SSFHTTPCDeInit();
+}
+
 void SSFHTTPCUnitTest(void)
 {
     SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
@@ -5210,6 +5315,7 @@ void SSFHTTPCUnitTest(void)
     _SSFHTTPCUTRetry();
     _SSFHTTPCUTStream();
     _SSFHTTPCUTCancel();
+    _SSFHTTPCUTLoopCadence();
     _SSFHTTPCUTHelpers();
     SSFSMDeInit();
 }

@@ -96,6 +96,7 @@ typedef char _SSFHTTPCSMEvents[(SSF_SM_MAX_ACTIVE_EVENTS >= (3u * SSF_HTTPC_CONF
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _ssfhttpcMagic;
 static uint32_t _ssfhttpcCallbackDepth;      /* App callbacks running now (U68) */
+static bool _ssfhttpcIsTaskMore;             /* SSFHTTPCTask() posted work for the next pass */
 static SSFHTTPCConn_t _ssfhttpc[SSF_HTTPC_CONFIG_MAX_CONNS];
 
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
@@ -595,6 +596,8 @@ static void _SSFHTTPCAttemptReset(SSFHTTPCConn_t *conn)
     conn->isPeerClosed = false;
     conn->bodyOutTotal = 0;
     conn->isBodyOutEnd = false;
+    conn->isBodyOutDry = false;
+    conn->isBodyInDry = false;
     conn->isEarly = false;
 }
 
@@ -898,6 +901,9 @@ static void _SSFHTTPCPullBody(SSFHTTPCConn_t *conn)
         return;
     }
     SSF_ASSERT(len <= dataRoom);
+
+    /* Nothing ready: the pump asks again at the poll cadence, not at once (A03) */
+    conn->isBodyOutDry = (len == 0u) && (isEnd == false);
 
     /* A declared length must be met exactly: no piece past it, no end before it (D07) */
     if ((isChunked == false) &&
@@ -1353,6 +1359,9 @@ static void _SSFHTTPCDeliver(SSFHTTPCConn_t *conn)
                 return;
             }
             SSF_ASSERT(taken <= conn->spanLen);
+
+            /* None taken: the pump offers again at the poll cadence, not at once (A03) */
+            conn->isBodyInDry = (taken == 0u);
         }
 
         /* The taken bytes are gone; the rest stays at the front, offered again later (D07) */
@@ -1912,6 +1921,21 @@ bool SSFHTTPCIsBusy(const SSFHTTPCConn_t *conn)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Posts what the pump found for conn's machine, told once. isWork: the next pass has work at   */
+/* once, so SSFHTTPCTask() returns true; false for a re-ask the app said was not ready (A03).    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFHTTPCPostOutcome(SSFHTTPCConn_t *conn, SSFSMEventId_t eid, const SSFSMData_t *data,
+                                 SSFSMDataLen_t dataLen, bool isWork)
+{
+    SSF_REQUIRE(conn != NULL);
+
+    /* Set first: the event may be handled at once (thread support 0) */
+    conn->isOutcomePosted = true;
+    if (isWork) _ssfhttpcIsTaskMore = true;
+    _SSFHTTPCPost(conn, eid, data, dataLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Posts LINK_FAIL with result for conn; its machine is told once.                               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCPostFail(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
@@ -1920,8 +1944,7 @@ static void _SSFHTTPCPostFail(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
 
     SSF_REQUIRE(conn != NULL);
 
-    conn->isOutcomePosted = true;
-    _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_LINK_FAIL, &r, sizeof(r));
+    _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_LINK_FAIL, &r, sizeof(r), true);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1961,8 +1984,7 @@ static void _SSFHTTPCPumpOpen(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOp
     /* No, the machine is told once; set first, it may be handled at once */
     if (r == SSF_NET_IO_SUCCESS)
     {
-        conn->isOutcomePosted = true;
-        _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_TRANSPORT_OPEN, NULL, 0);
+        _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_TRANSPORT_OPEN, NULL, 0, true);
     }
     else
     {
@@ -1977,7 +1999,7 @@ static void _SSFHTTPCPumpOpen(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOp
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sends once from conn's tx buffer; returns true if bytes went and more remain.                 */
+/* Sends once from conn's tx buffer; returns true if bytes went.                                 */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPCPumpSend(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOpt)
 {
@@ -2003,11 +2025,10 @@ static bool _SSFHTTPCPumpSend(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOp
 
         /* Is more of the request left, or more of a streamed body to come? */
         if (conn->txSent < conn->txLen) return true;
-        if ((conn->req.bodyOutFnOpt != NULL) && (conn->isBodyOutEnd == false)) return false;
+        if ((conn->req.bodyOutFnOpt != NULL) && (conn->isBodyOutEnd == false)) return true;
 
         /* No, the whole request is sent; the machine is told once */
-        conn->isOutcomePosted = true;
-        _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_SENT, NULL, 0);
+        _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_SENT, NULL, 0, true);
     }
     else if ((r == SSF_NET_IO_SUCCESS) || (r == SSF_NET_IO_WANT_WRITE) ||
              (r == SSF_NET_IO_WANT_READ))
@@ -2060,8 +2081,7 @@ static void _SSFHTTPCScanHead(SSFHTTPCConn_t *conn)
         /* Yes, a final HTTP/1.x head; anything else (101, too many 1xx, another version) fails */
         if ((resp.versionMajor == 1u) && (resp.status >= 200u))
         {
-            conn->isOutcomePosted = true;
-            _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_HEAD, NULL, 0);
+            _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_HEAD, NULL, 0, true);
         }
         else _SSFHTTPCPostFail(conn, SSF_HTTPC_RESULT_MALFORMED);
     }
@@ -2114,12 +2134,13 @@ static bool _SSFHTTPCPumpRecv(SSFHTTPCConn_t *conn)
 /* --------------------------------------------------------------------------------------------- */
 /* Reads body bytes for conn, or has buffered ones offered; returns true if bytes came.          */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPCPumpBody(SSFHTTPCConn_t *conn)
+static bool _SSFHTTPCPumpBody(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOpt)
 {
     SSFNetTransport_t *top;
     SSFNetIOResult_t r;
     size_t got = 0;
     bool isRead = false;
+    bool isWork;
 
     SSF_REQUIRE(conn != NULL);
 
@@ -2146,11 +2167,13 @@ static bool _SSFHTTPCPumpBody(SSFHTTPCConn_t *conn)
         else { /* Nothing yet */ }
     }
 
-    /* Anything for the machine to offer or end? */
+    /* Anything for the machine to offer or end? Bytes the app took none of last time are */
+    /* offered again at the poll cadence, not at once (A03) */
     if ((conn->rxLen > 0u) || conn->isPeerClosed)
     {
-        conn->isOutcomePosted = true;
-        _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_BODY, NULL, 0);
+        isWork = isRead || conn->isPeerClosed || (conn->isBodyInDry == false);
+        if (isWork == false) _SSFHTTPCPollSoon(nextTimeoutOpt);
+        _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_BODY, NULL, 0, isWork);
     }
     return isRead;
 }
@@ -2199,8 +2222,7 @@ static void _SSFHTTPCPumpShutdown(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeo
         _SSFHTTPCPollSoon(nextTimeoutOpt);
         return;
     }
-    conn->isOutcomePosted = true;
-    _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_SHUT_DONE, NULL, 0);
+    _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_SHUT_DONE, NULL, 0, true);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2222,9 +2244,9 @@ static bool _SSFHTTPCPumpSending(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeou
 
     /* No, so the body is streamed and not ended (else SENT was posted): ask for a piece */
     SSF_ASSERT((conn->req.bodyOutFnOpt != NULL) && (conn->isBodyOutEnd == false));
-    conn->isOutcomePosted = true;
-    _SSFHTTPCPost(conn, SSF_SM_EVENT_HTTPC_BODY_OUT, NULL, 0);
-    _SSFHTTPCPollSoon(nextTimeoutOpt);
+    /* A bodyOutFn that had nothing ready last time is asked at the poll cadence (A03) */
+    if (conn->isBodyOutDry) _SSFHTTPCPollSoon(nextTimeoutOpt);
+    _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_BODY_OUT, NULL, 0, conn->isBodyOutDry == false);
     return isMore;
 }
 
@@ -2252,7 +2274,8 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
     SSF_REQUIRE(_ssfhttpcMagic == SSF_HTTPC_INIT_MAGIC);
     SSF_REQUIRE(_ssfhttpcCallbackDepth == 0u);  /* Not from a callback: no re-entry (U68) */
 
-    /* Every slot, one operation each (4.6) */
+    /* Every slot, one operation each (4.6); what it posts is more work, unless a re-ask (A03) */
+    _ssfhttpcIsTaskMore = false;
     for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
     {
         conn = &_ssfhttpc[i];
@@ -2285,7 +2308,7 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
         }
         else if (conn->state == SSF_HTTPC_STATE_RECV_BODY)
         {
-            if (_SSFHTTPCPumpBody(conn)) isMore = true;
+            if (_SSFHTTPCPumpBody(conn, nextTimeoutOpt)) isMore = true;
         }
         else if ((conn->state == SSF_HTTPC_STATE_READY) && (conn->isBusy == false))
         {
@@ -2295,5 +2318,5 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
         }
         else { /* Nothing to pump */ }
     }
-    return isMore;
+    return isMore || _ssfhttpcIsTaskMore;
 }

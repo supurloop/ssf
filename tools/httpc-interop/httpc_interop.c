@@ -186,8 +186,8 @@ static void _Pump(void)
 {
     SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
 
-    if (SSFHTTPCTask(&to)) to = 0;
     (void)SSFSMTask(&to);
+    if (SSFHTTPCTask(&to)) to = 0;
     if (to > 0u) _Sleep(1u);
 }
 

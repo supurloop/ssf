@@ -226,6 +226,8 @@ struct SSFHTTPCConn
     size_t txHeadLen;                    /* The request head's length; streamed pieces follow it */
     uint64_t bodyOutTotal;               /* Streamed body bytes bodyOutFn gave */
     bool isBodyOutEnd;                   /* The streamed body is all staged */
+    bool isBodyOutDry;                   /* bodyOutFn last said nothing was ready */
+    bool isBodyInDry;                    /* bodyInFn last took none of what it was offered */
     bool isEarly;                        /* The final head came before the request was all sent */
     bool isCancelling;                   /* Cancel() ended the request; its CANCEL is queued */
     SSFHTTPCReason_t closeReason;        /* CLOSING: the reason its CLOSED event will give */

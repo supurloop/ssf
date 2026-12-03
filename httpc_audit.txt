@@ -14,7 +14,7 @@ Method     : Three independent reviews (security, correctness, ssfhttphdr), each
              tree. Every finding below was then checked against the code; the ones marked
              PROVED were reproduced by rerunning the probe against unmodified library source.
              No library or test file in the repo was changed.
-Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01, A02 FIXED.
+Status     : 10 findings (1 high, 2 medium, 7 low), plus info items. A01, A02, A03 FIXED.
 
 Summary
 -------
@@ -97,7 +97,7 @@ A02. Cancel() in eventFn, then Request() in that doneFn: the new request gets  M
              warnings). The mock gained isOpenRefusedOnce (the new request's open must
              succeed).
 
-A03. SSFHTTPCTask()'s return value and *nextTimeoutOpt miss ready work               MEDIUM
+A03. SSFHTTPCTask()'s return value and *nextTimeoutOpt miss ready work         MEDIUM FIXED
     Where  : _SSFHTTPCPumpOpen success posts with no _SSFHTTPCPollSoon (ssfhttpc.c:1945-1949);
              _SSFHTTPCPumpSend returns false after the head or a streamed piece is fully sent
              (1989); with thread support 1, outcomes Task posts are handled only in
@@ -121,6 +121,23 @@ A03. SSFHTTPCTask()'s return value and *nextTimeoutOpt miss ready work          
              For API-posted events under thread support 1 (Request / Close / Cancel), either
              document a loop that runs Task after SSFSMTask, or start a short pump timer in
              CONNECTING / SENDING ENTRY.
+    Result : 2026-12-03, option (a). Every outcome the pump posts goes through
+             _SSFHTTPCPostOutcome(), which marks it as work, and SSFHTTPCTask() returns true
+             if any was posted or bytes moved (a send that completes the head or the request
+             included). The exceptions are re-asks after "not ready": a bodyOutFn that gave
+             nothing last time (isBodyOutDry) and body bytes bodyInFn took none of
+             (isBodyInDry); those lower *nextTimeoutOpt to the poll ticks instead, so the loop
+             cannot spin. ssfhttpc.md: the documented loop is now SSFSMTask(), then
+             SSFHTTPCTask(), then wait (6 examples and the mixed HTTP / MQTT one), so what the
+             machine starts is pumped in the same pass; Returns, Sending and back-pressure text
+             updated. tools/httpc-interop uses the new order. Test: _SSFHTTPCUTLoopCadence runs
+             the documented loop, waiting exactly *nextTimeoutOpt, with phase timers at 5 s and
+             a 0.5 s cap: a GET with a two-poll connect, a streamed upload in 8 pieces, and a
+             body read 10 bytes at a time and taken 4 at a time. Against the unfixed library it
+             fails in both thread-support builds (the connect / send phase reaches the cap);
+             with the fix it passes. The connect test now requires Task to return true on the
+             poll that connects; the send-count and not-ready stream expectations follow the
+             new contract. doccheck passes for ssfhttpc.md.
 
 A04. Close() / Cancel() from eventFn on the CLOSED raised in CLOSING REQUEST still     LOW
      opens a transport

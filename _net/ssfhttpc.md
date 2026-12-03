@@ -140,7 +140,7 @@ machine handler, where the client may be called back safely.
 
 - **Sending.** Once connected, [`SSFHTTPCTask()`](#ssfhttpctask) sends the request head and any
   in-memory body from the tx buffer, one `send()` per connection per call, resuming where a
-  partial send stopped; it returns true while bytes remain. A blocked `send()` (`WANT_WRITE`,
+  partial send stopped; it returns true whenever bytes went. A blocked `send()` (`WANT_WRITE`,
   `WANT_READ`, or nothing taken) lowers `*nextTimeoutOpt` to `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS`.
   Sending never changes the tx buffer. When the last byte is accepted the connection moves to
   `RECV_HEAD`. While sending, the pump also reads: a server may answer (or close) before the
@@ -229,7 +229,8 @@ machine handler, where the client may be called back safely.
   buffer.
 - **Back-pressure.** `bodyInFn` sets `*takenOut` to the bytes it took, 0 to all of them. The
   rest stays at the front of the rx buffer and is offered again, unchanged and contiguous, on a
-  later `SSFHTTPCTask()`; meanwhile the transport is not read, so TCP flow control holds the
+  later `SSFHTTPCTask()`: on the next pass if `bodyInFn` took some, else at the poll cadence
+  (`*nextTimeoutOpt` lowered to `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS`); meanwhile the transport is not read, so TCP flow control holds the
   server, and that time does not count as idle. A download can go to slow storage a page at a
   time. Returning false ends the request `SSF_HTTPC_RESULT_ABORTED`.
 - **maxBodyLen** (non-zero) caps the body bytes delivered: a chunked or close-delimited body that
@@ -868,8 +869,8 @@ void ExampleUpload(const uint8_t *data, size_t len)
             {
                 SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
 
-                if (SSFHTTPCTask(&to)) to = 0;
                 (void)SSFSMTask(&to);
+                if (SSFHTTPCTask(&to)) to = 0;
                 /* Wait up to to ticks */
             }
         }
@@ -939,8 +940,8 @@ bool ExampleJson(int64_t *tempOut)
             {
                 SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
 
-                if (SSFHTTPCTask(&to)) to = 0;
                 (void)SSFSMTask(&to);
+                if (SSFHTTPCTask(&to)) to = 0;
                 /* Wait up to to ticks */
             }
             if ((jsonResult == SSF_HTTPC_RESULT_OK) && (jsonStatus == 200u))
@@ -1035,8 +1036,8 @@ void ExamplePost(const char *bearerStr)     /* "Bearer <token>", e.g. from an OA
             {
                 SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
 
-                if (SSFHTTPCTask(&to)) to = 0;
                 (void)SSFSMTask(&to);
+                if (SSFHTTPCTask(&to)) to = 0;
                 /* Wait up to to ticks */
             }
             /* postStatus 201 with postLocation, or 401 when the token has expired */
@@ -1140,8 +1141,8 @@ bool ExampleDownload(void)
             {
                 SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
 
-                if (SSFHTTPCTask(&to)) to = 0;
                 (void)SSFSMTask(&to);
+                if (SSFHTTPCTask(&to)) to = 0;
                 /* Wait up to to ticks */
             }
             /* A failed attempt (e.g. SSF_HTTPC_RESULT_PEER_CLOSED) leaves dlLen bytes stored */
@@ -1317,8 +1318,8 @@ void ExampleRest(void)
             {
                 SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
 
-                if (SSFHTTPCTask(&to)) to = 0;
                 (void)SSFSMTask(&to);
+                if (SSFHTTPCTask(&to)) to = 0;
                 /* Wait up to to ticks */
             }
             /* restResult OK: restStatus, and restBuf.len bytes of JSON in restBody */
@@ -1366,14 +1367,19 @@ Pumps every connection's transport I/O: `pollOpen()` while it opens, `recv()` an
 its request goes out (asking `bodyOutFn` for the next piece when one is needed), `recv()` while
 it receives the response or waits in `READY`; body bytes the app has not taken are offered
 again instead of reading. What the pump finds is posted to the
-slot's state machine, which runs the app's callbacks, so call `SSFSMTask()` after it. Call it from
-the app's loop, never from an ssfhttpc callback (it asserts): it would re-enter a delivery in
-progress.
+slot's state machine, which runs the app's callbacks in `SSFSMTask()`. Run `SSFSMTask()` first,
+then `SSFHTTPCTask()`, then wait up to `*nextTimeoutOpt`: what the machine just started (a request
+queued, a connection made, a head handled) is then pumped in the same pass, not after the wait.
+Call it from the app's loop, never from an ssfhttpc callback (it asserts): it would re-enter a
+delivery in progress.
 
-**Returns:** `true` if more work is immediately available (a send or receive made progress and
-the phase goes on); `*nextTimeoutOpt`, when given, is only ever lowered: to
-`SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` while a connection is opening, its send is blocked, or its
-`bodyOutFn` has nothing ready.
+**Returns:** `true` if more work is immediately available: bytes were sent or received, or what
+the pump found was posted to a machine (a connection made, the request sent, a head, body bytes,
+a failure, a shutdown done), so the app should run the loop again without waiting. Asking again
+after the app said "not ready" (`bodyOutFn` gave nothing, or `bodyInFn` took nothing) is not
+more work. `*nextTimeoutOpt`, when given, is only ever lowered: to
+`SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` while a connection is opening, its send is blocked, or it
+asks again after "not ready".
 
 <a id="ex-connect"></a>
 
@@ -1465,8 +1471,8 @@ void ExampleConnect(void)
                 SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
 
                 /* Is there more to do right now? */
-                if (SSFHTTPCTask(&to)) to = 0;
                 (void)SSFSMTask(&to);
+                if (SSFHTTPCTask(&to)) to = 0;
                 /* Wait up to to ticks, e.g. in select() on the sockets */
             }
             /* doneResult is SSF_HTTPC_RESULT_OK, headStatus the status, bodyBuf the body; */
@@ -1515,11 +1521,12 @@ static void RunLoop(SSFHTTPCConn_t *api, SSFHTTPCConn_t *fw)
     while (SSFHTTPCIsBusy(api) || SSFHTTPCIsBusy(fw) || (isMqttStopped == false))
     {
         SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
-        bool isMore = SSFHTTPCTask(&to);    /* Both HTTP connections */
+        bool isMore;
 
+        (void)SSFSMTask(&to);               /* Runs every client's callbacks */
+        isMore = SSFHTTPCTask(&to);         /* Both HTTP connections */
         isMore |= SSFMQTTCTask(&to);
         if (isMore) to = 0;
-        (void)SSFSMTask(&to);               /* Runs every client's callbacks */
         /* Wait up to to ticks, e.g. in select() on all three sockets */
         if ((SSFHTTPCIsBusy(api) == false) && (SSFHTTPCIsBusy(fw) == false) &&
             (SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED) && (isStopAsked == false))

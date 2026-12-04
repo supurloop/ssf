@@ -237,7 +237,12 @@ ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
   8.1 M ([ssfsha3.md](../_crypto/ssfsha3.md)). A ServerHello hybrid share of the wrong length is
   illegal_parameter, a decapsulation failure internal_error and an all-zero X25519 secret
   illegal_parameter (RFC 10024 4.2, 4.3); the ML-KEM seed and the 64-byte secret are wiped as
-  soon as the key exchange is done.
+  soon as the key exchange is done. Checked against OpenSSL and GnuTLS servers at every policy,
+  and against public sites, in the [interop set](../unittest/tools/tlsc-interop/README.md). On
+  the wire (host `localhost`, to the client Finished) the client sends 1,588 bytes at policy 1
+  against 366 at policy 0, and an X25519MLKEM768 server sends about 1,090 bytes more than an
+  X25519 one. A server that only does classical groups costs policy 2 a HelloRetryRequest
+  (two round trips; GnuTLS 3.8.13 also prefers X25519 when it has both), which policy 1 avoids.
 - Client mode, full handshake only (no PSK resumption or 0-RTT). One connection per session.
 - After the handshake, `recv()` parses handshake records: NewSessionTicket is checked only for its
   minimum length and skipped, its contents unparsed (no resumption, so no ticket is used);

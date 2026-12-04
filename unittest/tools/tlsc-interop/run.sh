@@ -3,12 +3,15 @@
 # python3, gcc, ninja. Not part of the unit tests: it talks to real TLS servers.
 #
 #   unittest/tools/tlsc-interop/run.sh               local rows (s_server, gnutls-serv over loopback)
-#   unittest/tools/tlsc-interop/run.sh --public      also test.mosquitto.org (needs the internet; requests
-#                                           and caches its client certificates, see README.md)
+#   unittest/tools/tlsc-interop/run.sh --public      also test.mosquitto.org and two public X25519MLKEM768
+#                                           sites (needs the internet; requests and caches the
+#                                           broker's client certificates, see README.md)
 #   unittest/tools/tlsc-interop/run.sh --aws         also AWS IoT Core (AWSPROV-V01); run aws-setup.sh first
 #                                           and aws-teardown.sh after (see README.md)
 #   unittest/tools/tlsc-interop/run.sh --self-test   builds a client with AES-128-CCM broken and checks that
-#                                           exactly the CCM rows fail (the harness can see failures)
+#                                           exactly the CCM rows fail, then one with the X25519MLKEM768
+#                                           secret in the wrong order and checks that exactly the rows
+#                                           negotiating it fail (the harness can see failures)
 #   unittest/tools/tlsc-interop/run.sh --asan        build the drivers against the ASan / UBSan objects
 #   unittest/tools/tlsc-interop/run.sh --only TEXT   only the rows whose name contains TEXT
 set -e
@@ -28,11 +31,15 @@ ninja -f $NJ > /dev/null
 INC="-I.. -I../_net -I../_opt -I../_codec -I../_fsm -I../_struct -I../_osal -I../_debug -I../_time -I../_crypto -I../_ecc -I../_edc -I../_storage -I../_ui"
 # Module objects only: build/ also holds cross (arm, cross) and fuzz objects
 OBJS=$(find $OBJ -maxdepth 1 -name '*.o' ! -name main.o; find $OBJ/_* -name '*.o' ! -name ssftlsc.o ! -name '*_ut.o')
-build(){ # name ssftlsc.c-source extra-defines
+build(){ # name ssftlsc.c-source extra-defines (the driver gets them too: they may size the session)
   gcc -O1 $F $INC $3 -c "$2" -o "$WORK/$1_tlsc.o"
-  gcc -O1 $F $INC "$HERE/tlsc_interop.c" "$WORK/$1_tlsc.o" $OBJS $F -o "$WORK/$1" -lm -lpthread; }
-build tlsc_interop ../_net/ssftlsc.c ""
-build tlsc_interop_ku3 ../_net/ssftlsc.c "-DSSF_TLSC_CONFIG_KEY_UPDATE_RECORDS=3"
+  gcc -O1 $F $INC $3 "$HERE/tlsc_interop.c" "$WORK/$1_tlsc.o" $OBJS $F -o "$WORK/$1" -lm -lpthread; }
+builds(){ # ssftlsc.c-source: the default client (X25519MLKEM768 policy 1), KeyUpdate every 3, policy 0, 2
+  build tlsc_interop "$1" ""
+  build tlsc_interop_ku3 "$1" "-DSSF_TLSC_CONFIG_KEY_UPDATE_RECORDS=3"
+  build tlsc_interop_pq0 "$1" "-DSSF_TLSC_CONFIG_X25519MLKEM768=0"
+  build tlsc_interop_pq2 "$1" "-DSSF_TLSC_CONFIG_X25519MLKEM768=2"; }
+builds ../_net/ssftlsc.c
 "$HERE/gen-certs.sh" "$WORK/certs"
 if [ -n "$PUBLIC" ]; then "$HERE/public-certs.sh"; fi
 if [ -n "$AWS" ] && [ ! -f "${SSF_AWS_DIR:-$HERE/.cache/aws}/endpoint.txt" ]; then
@@ -44,6 +51,11 @@ if [ -n "$SELF" ]; then
       ../_net/ssftlsc.c > "$WORK/ssftlsc_ccm_broken.c"
   ! cmp -s ../_net/ssftlsc.c "$WORK/ssftlsc_ccm_broken.c" || { echo "self-test: could not break CCM"; exit 1; }
   build tlsc_interop "$WORK/ssftlsc_ccm_broken.c" "-I../_net"
-  exec python3 "$HERE/interop.py" "$WORK" "$WORK/certs" --only matrix --expect-fail 0x1304
+  python3 "$HERE/interop.py" "$WORK" "$WORK/certs" --only matrix --expect-fail 0x1304 || exit 1
+  # Clients whose X25519MLKEM768 secret is X25519 || K, not K || X25519 (RFC 10024 4.3): every row
+  # that negotiates the hybrid must fail, every other row pass
+  python3 -I "$HERE/break_order.py" ../_net/ssftlsc.c "$WORK/ssftlsc_order_broken.c" || exit 1
+  builds "$WORK/ssftlsc_order_broken.c"
+  exec python3 "$HERE/interop.py" "$WORK" "$WORK/certs" --expect-fail-group 0x11ec
 fi
 python3 "$HERE/interop.py" "$WORK" "$WORK/certs" $PUBLIC $AWS "${ONLY[@]}"

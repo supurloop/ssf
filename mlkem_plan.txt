@@ -56,7 +56,8 @@ Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04,
              17.9; U27 follow-up approved during it); full ./ssf not run; Windows build not
              compiled. Committed 6b9b845.
              T08 detailed plan (section 18) written 2026-12-04: U28..U32 approved 2026-12-04
-             (all as recommended).
+             (all as recommended). Plan committed 5beb739. T08 implemented 2026-12-04 (see
+             18.9); full ./ssf not run.
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -2002,3 +2003,61 @@ fixed test first in the unit tests and recorded in 18.9.
           per run; nothing about the user is sent beyond the TLS handshake.
       (b) Only record the group on the existing test.mosquitto.org rows; no new hosts.
       (c) No live check; loopback only.
+
+18.9 RESULT (2026-12-04)
+  Harness (unittest/tools/tlsc-interop):
+  - run.sh: build() now gives a variant's -D options to tlsc_interop.c as well as ssftlsc.c
+    (18.2); four drivers: tlsc_interop (policy 1, the default), tlsc_interop_ku3,
+    tlsc_interop_pq0, tlsc_interop_pq2. --self-test runs the CCM check, then the order check
+    (U30) with every driver built from break_order.py's copy of ssftlsc.c (K and the X25519
+    secret swapped in sharedSecret; the script fails if either pattern is not found once).
+  - interop.py: X25519MLKEM768 as the matrix's fourth group (+40 rows); the pq set (33
+    rows: 10 server configurations x 3 policies, with 18.2's outcomes as expectations, policy
+    0 against a hybrid-only server tls=0 with handshake_failure received; an Ed25519 client
+    certificate over the hybrid at policies 1 and 2; ALPN after a policy-2 HRR to X25519);
+    --expect-fail-group (a row must fail exactly when the client reports the group); a
+    record-logging relay for the pq rows and the size table (U31); public rows (U32);
+    public rows print their fields like the AWS ones. 240 local rows (was 167), about 40 s.
+  - Found while doing it, fixed in the harness: the KeyUpdate rows raised BrokenPipe writing
+    the script to an s_server that had already ended, losing the driver's result (seen in
+    the order self-test); the relay first logged records after forwarding them, so a server
+    ticket could be logged before the client Finished it answered (one s2c of 1,131 instead
+    of 891 in one run); records are now logged before they are forwarded.
+  Correction to 18.2: only the matrix forced classical groups. OpenSSL 4.0.3's s_server and
+  Python's ssl put X25519MLKEM768 first by default, so since T07 the ALPN, mutual TLS,
+  trust, certificate, KeyUpdate, record size and MQTT rows on default server groups already
+  negotiated the hybrid at policy 1; the order self-test fails 85 of the 240 rows.
+  Outcomes: every row of 18.2's probe table held, except "gnutls-serv X25519MLKEM768, then
+  X25519": GnuTLS 3.8.13 picks X25519 whenever both groups are enabled, whatever their order
+  in --priority and with %SERVER_PRECEDENCE; openssl s_client offering both shares gets
+  X25519 from it too, so it is GnuTLS's choice, not the client's. The row expects what was
+  seen (X25519 at policies 0 and 1, X25519 after an HRR at 2) and says why.
+  Checks: run.sh 240 / 240 pass, three times (the pq set five more times: stable); run.sh
+  --asan 240 / 240, no sanitizer report; --self-test: CCM 40 rows failed, 120 passed, OK;
+  order 85 failed, 155 passed, OK (before the KeyUpdate fix: 3 unexpected failures).
+  --public --only public (U32): 8 / 8 pass; test.mosquitto.org (8886, 8883, 8884),
+  pq.cloudflareresearch.com and www.google.com all negotiated 0x11ec (ChaCha20-Poly1305,
+  no HRR). Unit-test build unchanged (ninja: no work). doccheck _net/README.md and the
+  anchors of both edited documents: pass. --aws not run (not in U32's scope).
+  Measurements (U31; handshake to the client Finished, records with headers, host
+  "localhost", P-256 server certificate; ranges over both servers and three runs):
+      policy, group              rtt  ClientHello      HRR + ServerHello  c2s          s2c
+      0, X25519                  1    302              127                366-374      800-885
+      1, X25519MLKEM768          1    1,524            1,215              1,588-1,596  1,887-1,972
+      1, X25519 (no hybrid)      1    1,524            127                1,588-1,596  801-885
+      2, X25519MLKEM768          1    1,387            1,215              1,451-1,459  1,887-1,972
+      2, X25519 after HRR        2    1,387 + 203      93 + 127           1,654-1,662  892-978
+      2, P-384 after HRR         2    1,387 + 268      93 + 192           1,719        959-960
+      any, P-256 after HRR       2    302-1,524 + 234-236  93 + 160      600-1,824    926-928
+    The hybrid adds 1,222 B to ClientHello1 (policy 1; 1,085 at policy 2, which drops the
+    X25519 and P-384 entries) and 1,088 B to the ServerHello, as RFC 10024's sizes predict;
+    a server's flight grows by about 1,090 B. ClientHello2 lists one more group at policies
+    1 and 2 (236 against 234 B).
+  Documents: tlsc-interop/README.md (requirements, counts, builds, self-tests, rows table,
+  a section on the hybrid rows and the size table, the GnuTLS preference); _net/README.md
+  ssftlsc (interop and wire figures in the key exchange bullet); run.sh and interop.py
+  usage comments.
+  Flagged, not changed: a policy-2 client against GnuTLS 3.8.13 servers that enable both
+  groups always pays an HRR and ends with X25519 (a deployment note, not a defect). The c2s
+  totals differ by 8 B between s_server and gnutls-serv for the same ClientHello; not
+  investigated.

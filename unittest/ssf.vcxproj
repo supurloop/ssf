@@ -392,6 +392,9 @@
     <ClInclude Include="_crypto\hkdf_sha3_kat.h" />
     <ClInclude Include="_crypto\hmac_sha3_kat.h" />
     <ClInclude Include="_crypto\wycheproof_hmac_sha3.h" />
+    <ClInclude Include="_crypto\aessiv_oracle.h" />
+    <ClInclude Include="_crypto\wycheproof_aescmac.h" />
+    <ClInclude Include="_crypto\wycheproof_aessiv.h" />
     <ClInclude Include="_crypto\cctv_mlkem_intermediate.h" />
     <ClInclude Include="_crypto\acvp_mlkem.h" />
     <ClInclude Include="_crypto\cctv_mlkem.h" />

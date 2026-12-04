@@ -875,6 +875,15 @@
     <ClInclude Include="_crypto\wycheproof_hmac_sha3.h">
       <Filter>_crypto</Filter>
     </ClInclude>
+    <ClInclude Include="_crypto\aessiv_oracle.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\wycheproof_aescmac.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\wycheproof_aessiv.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
     <ClInclude Include="_crypto\cctv_mlkem_intermediate.h">
       <Filter>_crypto</Filter>
     </ClInclude>

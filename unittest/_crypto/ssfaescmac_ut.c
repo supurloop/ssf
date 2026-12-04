@@ -35,6 +35,7 @@
 #include "ssfassert.h"
 #include "ssfaescmac.h"
 #include "ssfcrypt.h"
+#include "wycheproof_aescmac.h"
 
 /* Cross-validate against OpenSSL when libcrypto is linked, else the spec vectors cover it. */
 #if (SSF_CONFIG_HAVE_OPENSSL == 1) && (SSF_CONFIG_AESCMAC_UNIT_TEST == 1)
@@ -530,6 +531,29 @@ void SSFAESCMACUnitTest(void)
 
         /* Dbl argument. */
         SSF_ASSERT_TEST(_SSFAESCMACDbl(NULL));
+    }
+
+    /* T9: Wycheproof: a valid tag matches, an invalid one does not; incremental agrees. */
+    {
+        size_t wi;
+
+        for (wi = 0; wi < SSF_WYCHEPROOF_AESCMAC_N; wi++)
+        {
+            const SSFWycheproofAESCMACTest_t *w = &_wpAESCMAC[wi];
+            SSFAESCMACContext_t ctx = {0};
+            uint8_t tag[16];
+            uint8_t tag2[16];
+            size_t half = (size_t)w->msgLen / 2u;
+
+            SSFAESCMAC(w->key, w->keyLen, w->msg, w->msgLen, tag, sizeof(tag));
+            SSF_ASSERT((memcmp(tag, w->tag, 16u) == 0) == w->valid);
+
+            SSFAESCMACBegin(&ctx, w->key, w->keyLen);
+            SSFAESCMACUpdate(&ctx, w->msg, half);
+            SSFAESCMACUpdate(&ctx, w->msg + half, (size_t)w->msgLen - half);
+            SSFAESCMACEnd(&ctx, tag2, sizeof(tag2));
+            SSF_ASSERT(memcmp(tag, tag2, 16u) == 0);
+        }
     }
 
 #if SSF_AESCMAC_OSSL_VERIFY == 1

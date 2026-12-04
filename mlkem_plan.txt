@@ -27,7 +27,10 @@ Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
              changes (pqcrypto_survey.txt 11.2: the NIST patent licenses cover the standard
              as published). Docs say "implements FIPS 203", never "FIPS validated".
 Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04, asked one at
-             a time (section 2). No task started.
+             a time (section 2). Plan committed 2e9b7f0.
+             T01 detailed plan (section 11) written 2026-12-04: U01..U03 approved 2026-12-04
+             (all as recommended). T01 implemented 2026-12-04 (see 11.11); spot-checked with
+             an ssfmlkem-only driver; full ./ssf not run; Windows build not compiled.
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -40,6 +43,7 @@ Layout
   Section 8  Tasks (MLKEM-Tnn), order and dependencies.
   Section 9  Out of scope / deferred.
   Section 10 Open questions.
+  Section 11 MLKEM-T01 detailed plan (skeleton, wiring, arithmetic).
 
 
 1. REQUIREMENTS
@@ -322,3 +326,208 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
   Q2 [HYB] status: confirm the codepoint and the share / secret order against the published
      text when T07 starts (1.2 is from the draft as surveyed 2026-12-03).
   Q3 Which servers to interoperate with live (pqcrypto_survey.txt 10 Q1): asked at T08 (D09).
+
+
+11. MLKEM-T01 DETAILED PLAN: skeleton, wiring, arithmetic
+=========================================================
+Supersedes the T01 entry in section 8 where they differ. One commit, done TDD (11.9). New
+module files plus integration wiring; no existing module's code changes.
+
+11.1 SCOPE
+  In : _crypto/ssfmlkem.h / .c / .md, unittest/_crypto/ssfmlkem_ut.c, _opt/ssfmlkem_opt.h;
+       the wiring of 11.6; mod-q arithmetic (U01); the zeta table; NTT, inverse NTT,
+       MultiplyNTTs / BaseCaseMultiply (Algorithms 9..12); ByteEncode_d / ByteDecode_d
+       (Algorithms 5, 6); Compress_d / Decompress_d (4.2.1); spec-derived tests; the CCTV
+       intermediate values that exercise these operations (U02); first measurements (U03).
+  Out: SampleNTT, SamplePolyCBD, K-PKE, the ML-KEM functions and all use of ssfsha3 (T02,
+       T03); the parameter-set enum and public API (T03); ACVP / Wycheproof data (T02, T03).
+
+11.2 FINDINGS THAT SHAPE THE DESIGN
+  - Constant time: Compress_d is applied to secret values (u, v in Encrypt; w in Decrypt,
+    where Compress_1 recovers the message). A C division by q there compiles to UDIV on
+    Cortex-M3/M4 (time depends on the operands on some cores) and to __aeabi_uidiv on
+    ARMv6-M; the "KyberSlash" timing attacks used exactly this. So no "/" or "%" by q is
+    applied to any value in the module; the quotient comes from a multiply-and-shift step
+    (11.3) that the unit test checks exhaustively over its whole input range.
+  - Ranges: with canonical coefficients in [0, q) every product is at most (q-1)^2 =
+    11,075,584, and BaseCaseMultiply's c0 = a0 b0 + reduce(a1 b1) gamma, reduced in two steps,
+    stays below (q-1)^2 + q. So one reduction routine with domain [0, 2^24) covers every
+    product, and the same quotient serves Compress_d (2^d x + 1664 <= 2^11 (q-1) + 1664 =
+    6,817,408). Everything fits in 32-bit unsigned arithmetic: no 64-bit multiply, which
+    ARMv6-M would call through __aeabi_lmul.
+  - Compress_d(x) = round(2^d x / q) mod 2^d. q is odd and x < q, so 2^d x / q is never
+    exactly k + 1/2, and round(2^d x / q) = floor((2^d x + 1664) / q) exactly (1664 =
+    floor(q / 2)). Decompress_d(y) = round(q y / 2^d) = (q y + 2^(d-1)) >> d, using FIPS 203's
+    round(x) = floor(x + 1/2); no division needed.
+  - Gamma values: Algorithm 11 uses gamma_i = zeta^(2 BitRev7(i) + 1), i = 0..127. Since
+    BitRev7(2i) = BitRev6(i) and BitRev7(64 + i) = 2 BitRev6(i) + 1, gamma_2i = zeta[64 + i];
+    and BitRev7(2i + 1) = 64 + BitRev6(i) with zeta^128 = -1, so gamma_2i+1 = q - zeta[64 + i].
+    One 128-entry table (256 B) therefore serves both algorithms; the unit test checks every
+    gamma against zeta^(2 BitRev7(i) + 1) computed from the definition.
+  - ByteDecode_12 reduces mod q (Algorithm 6); a 12-bit value is below 2q, so one
+    branch-free conditional subtraction suffices. That reduction is what makes the 7.2
+    encapsulation-key check (T03) meaningful.
+  - CCTV intermediate files (C2SP/CCTV ML-KEM/intermediate, one per set) give, besides
+    sampling outputs, the inputs and outputs of every K-PKE arithmetic step: s, e, r, e1, e2
+    and A as ByteEncode_12; NTT(s), NTT(e), NTT(r); t-hat; u, v; Compress / ByteEncode into
+    c1, c2; mu = Decompress_1(m); u', v' (decompressed), NTT(u'); w and m. So T01 can run
+    the whole K-PKE arithmetic on published data before any sampling exists.
+  - Unit-test seam precedent: ssfsha3 exports _SSFSHA3UT* wrappers under its unit-test flag.
+  - unittest/tools/config-matrix/features.sh row sha3off sets SSF_SHA3_CONFIG_ENABLE 0. With
+    ML-KEM's #error (3.3) that build would fail, so the row also turns the ML-KEM sets off.
+
+11.3 DESIGN (all static, DBC-exempt as timing-critical internals; T03's public functions
+     validate their inputs)
+  Arithmetic, coefficients uint16_t in [0, q):
+    _SSFMLKEMDivQ(x)   floor(x / q) for x < 2^24: qe = ((x >> 8) * 40317) >> 19
+                       (40317 = floor(2^27 / q); the product stays below 2^32), which is low
+                       by 0 or 1 over the whole range (checked exhaustively in Python while
+                       planning); then r = x - qe q and qe += 1 where r >= q, branch-free.
+                       The unit test checks every x in [0, 2^24) again.
+    _SSFMLKEMReduce(x) x - DivQ(x) q.
+    _SSFMLKEMAdd(a, b), _SSFMLKEMSub(a, b): one wrap-around subtraction and a mask, no branch.
+    _SSFMLKEMMul(a, b) Reduce(a * b).
+  Zeta table _SSFMLKEMZeta[128] = 17^BitRev7(i) mod q, generated at code-writing time by a
+    scratch script from the definition (not committed) and checked by the unit test.
+  NTT (Algorithm 9), inverse NTT (Algorithm 10, final factor 3303 = 128^-1 mod q),
+    MultiplyNTTs / BaseCaseMultiply (Algorithms 11, 12) on uint16_t f[256], in place where the
+    algorithm allows (MultiplyNTTs writes a separate output, which may alias neither input).
+  ByteEncode_d / ByteDecode_d for d = 1..12 with a 32-bit bit accumulator, LSB first
+    (BitsToBytes / BytesToBits order); loop counts depend only on d.
+  Compress_d / Decompress_d per 11.2 for d = 1, 4, 5, 10, 11 (any d in 1..11 works).
+  Nothing in T01 holds secrets in temporaries beyond loop scalars, so no wipe hook yet.
+
+11.4 API ADDED IN T01 (_crypto/ssfmlkem.h)
+  Constants: SSF_MLKEM_SEED_SIZE (64u), SSF_MLKEM_SHARED_SIZE (32u), and per set
+  SSF_MLKEM_<n>_EK_SIZE / _DK_SIZE / _CT_SIZE (sizes of 1.1). No functions beyond the test
+  block (U04 of sha3_plan.txt as precedent: each task declares what it implements).
+  Unit-test block (SSF_CONFIG_MLKEM_UNIT_TEST == 1):
+    void SSFMLKEMUnitTest(void);
+    uint32_t _SSFMLKEMUTDivQ(uint32_t x);
+    uint16_t _SSFMLKEMUTAdd / Sub / Mul(uint16_t a, uint16_t b);
+    const uint16_t *_SSFMLKEMUTGetZetas(void);
+    void _SSFMLKEMUTNTT(uint16_t f[256]); void _SSFMLKEMUTInvNTT(uint16_t f[256]);
+    void _SSFMLKEMUTMultiplyNTTs(uint16_t h[256], const uint16_t f[256], const uint16_t g[256]);
+    void _SSFMLKEMUTByteEncode(uint8_t *b, const uint16_t f[256], uint8_t d);
+    void _SSFMLKEMUTByteDecode(uint16_t f[256], const uint8_t *b, uint8_t d);
+    uint16_t _SSFMLKEMUTCompress(uint16_t x, uint8_t d);
+    uint16_t _SSFMLKEMUTDecompress(uint16_t y, uint8_t d);
+
+11.5 CONFIGURATION (_opt/ssfmlkem_opt.h, included from ssfoptions.h after ssfsha3_opt.h)
+  SSF_MLKEM_CONFIG_ENABLE_512 (0u), SSF_MLKEM_CONFIG_ENABLE_768 (1u),
+  SSF_MLKEM_CONFIG_ENABLE_1024 (1u). ssfmlkem.c: #error unless each is 0 or 1; #error if any is
+  1 while SSF_SHA3_CONFIG_ENABLE is not 1; all 0 compiles the module to nothing.
+
+11.6 WIRING (integration, no module code)
+  ssfoptions.h: #include "ssfmlkem_opt.h".
+  ssfport.h: SSF_CONFIG_MLKEM_UNIT_TEST (1u) after SHA3, and its line in the unit-test OR list.
+  unittest/main.c: include and { "ssfmlkem", "ML-KEM (FIPS 203)", SSFMLKEMUnitTest }.
+  unittest/build.ninja, build-linux.ninja, build-asan.ninja,
+  unittest/tools/cross-test/build-cross.ninja.in, unittest/ssf.vcxproj and .filters:
+  ssfmlkem.c, ssfmlkem_ut.c, ssfmlkem.h, ssfmlkem_opt.h, cctv_mlkem_intermediate.h.
+  unittest/tools/config-matrix/features.sh: SSF_MLKEM_CONFIG_* -> _opt/ssfmlkem_opt.h; row
+  sha3off also sets the three ML-KEM switches to 0. (The per-set rows come in T06.)
+  _crypto/README.md: an ssfmlkem row marked "in development; T01 arithmetic".
+
+11.7 TESTS (unittest/_crypto/ssfmlkem_ut.c)
+  T1  Zeta table from the definition: 17 has order exactly 256 mod q; table[i] equals
+      17^BitRev7(i) mod q by modular exponentiation in the test; every gamma_i derived per
+      11.2 equals 17^(2 BitRev7(i) + 1) mod q.
+  T2  Arithmetic, exhaustive: DivQ(x) == x / q for every x in [0, 2^24) (the test may divide);
+      Add / Sub / Mul for every pair (a, b) in [0, q)^2 against (a + b) % q etc.
+  T3  NTT by its definition (4.3: f-hat[2i], f-hat[2i+1] are the coefficients of f mod
+      X^2 - gamma_i, computed directly as sums of f_j gamma_i^floor(j/2)) on 100 random
+      polynomials and on unit vectors X^j; InvNTT(NTT(f)) == f; InvNTT(MultiplyNTTs(NTT(f),
+      NTT(g))) equals schoolbook multiplication mod (X^256 + 1, q) on 50 random pairs and
+      on edge cases (all q-1, X^255 * X^255 = -X^254).
+  T4  Compress / Decompress, exhaustive for d in {1, 4, 5, 10, 11}: Compress(x) for every
+      x in [0, q) against (2^(d+1) x + q) / (2q) mod 2^d computed with division; Decompress(y)
+      for every y in [0, 2^d) against (2 q y + 2^d) / 2^(d+1); the 4.2.1 bound
+      |Decompress(Compress(x)) - x| mod+- q <= round(q / 2^(d+1)) for every x.
+  T5  ByteEncode / ByteDecode for d = 1..12: against a literal transcription in the test of
+      Algorithms 3..6 working on a bit array (spec oracle); Decode(Encode(F)) == F on random F;
+      ByteDecode_12 of 0xFF bytes gives 4095 mod q = 766 and of bytes encoding q gives 0.
+  T6  CCTV intermediate values (U02), per enabled set, for every K-PKE arithmetic step:
+      NTT(s), NTT(e), NTT(r); t-hat = A o s-hat + e-hat; u = InvNTT(A^T o r-hat) + e1;
+      mu = Decompress_1(ByteDecode_1(m)); v = InvNTT(t-hat o r-hat) + e2 + mu;
+      c1 = ByteEncode_du(Compress_du(u)), c2 = ByteEncode_dv(Compress_dv(v));
+      u' = Decompress_du(ByteDecode_du(c1)), v' likewise, NTT(u');
+      w = v' - InvNTT(s-hat o NTT(u')); ByteEncode_1(Compress_1(w)) == m. Data from
+      unittest/_crypto/cctv_mlkem_intermediate.h, written by unittest/tools/gen_cctv_mlkem.py
+      from the three committed CCTV files under unittest/tools/cctv_data/mlkem/intermediate/
+      (one #if block per set, so only enabled sets are compiled).
+  Mutation check, each must fail a test: (a) one zeta wrong, (b) 40317 -> 40318 (the
+  estimate can then be high), (c) DivQ correction step removed, (d) NTT loop starting at
+  zeta index 0, (e) inverse NTT factor 3303 -> 3302, (f) gamma_2i+1 sign flipped,
+  (g) Compress rounding constant 1664 -> 1665, (h) Decompress without the 2^(d-1) term,
+  (i) ByteDecode_12 without the reduction, (j) ByteEncode bit order reversed.
+
+11.8 CHECKS
+  The ninja build with no warnings; an ssfmlkem-only driver on the host, under ASan / UBSan,
+  and under qemu on one big-endian and one 32-bit target; a scratch build with
+  SSF_MLKEM_CONFIG_ENABLE_512 1 (CCTV 512 values); all three switches 0 (module empty) and a
+  bad value (#error); SSF_SHA3_CONFIG_ENABLE 0 with the defaults (#error) and the updated
+  sha3off row; Cortex-M4 and M0+ -Werror compile of ssfmlkem.c and ssfmlkem_ut.c; gcov on
+  ssfmlkem.c; doccheck on ssfmlkem.md; U03 measurements. Full ./ssf not run unless asked.
+
+11.9 TDD SEQUENCE (one commit)
+  S1  Wiring, opt file, header, seams as stubs, CCTV generator and header; T1..T6 written; red.
+  S2  Arithmetic, zeta table, NTT, multiply, encode / decode, compress; T1..T6 green.
+  S3  Mutation check, gcov, ASan / UBSan, qemu runs, configuration checks.
+  S4  ssfmlkem.md (purpose, status "in development", T01 scope, constant-time notes, sources,
+      P01 statement), README row, ARM compile, doccheck, U03 numbers. Commit.
+
+11.10 DECISIONS FOR THIS TASK (U01..U03 approved 2026-12-04, each as recommended)
+  U01 Modular arithmetic. (a) Chosen: Barrett-style reduction with canonical uint16_t
+      coefficients in [0, q), zetas as plain FIPS 203 values, checked exhaustively.
+      (b) Montgomery with lazy, signed int16_t coefficients.
+  U02 CCTV intermediate values in T01. (a) Chosen: commit the three files and use the
+      values T01 can check (11.7 T6). (b) Wait for T02.
+  U03 Measure the arithmetic in T01 (flash, NTT stack, instructions per NTT / InvNTT /
+      MultiplyNTTs on Cortex-M4 and M0+). (a) Chosen: yes, scratch measurement recorded in the
+      T01 result. (b) Leave to T06.
+
+11.11 RESULT (2026-12-04)
+  Files: _crypto/ssfmlkem.h / .c / .md, _opt/ssfmlkem_opt.h, unittest/_crypto/ssfmlkem_ut.c,
+  unittest/_crypto/cctv_mlkem_intermediate.h, unittest/tools/gen_cctv_mlkem.py, the three
+  CCTV files under unittest/tools/cctv_data/mlkem/intermediate/; wiring per 11.6.
+  Tests: T1..T6 green on the host (0.07 s), under ASan / UBSan, and under qemu on mips and
+  powerpc (big-endian), i686 and armhf (32-bit) and m68k, all with -pedantic -Werror, via the
+  ssf-cross image. T6 runs both default sets; corrupting one CCTV byte (768 c1, 768 t, 1024 w)
+  fails it. gcov: 100% of lines and branches of ssfmlkem.c. Mutation check: (a)..(j) of 11.7
+  all fail a test. The ninja build: no warnings. Cortex-M4 and M0+ -Werror compile of
+  ssfmlkem.c and ssfmlkem_ut.c: clean.
+  Configuration: 512 + 768 + 1024, 512 only, 1024 only, all off (module empty, test a stub)
+  build and pass; a switch value of 2 and SHA-3 off with a set on hit their #errors; with
+  SSF_CONFIG_MLKEM_UNIT_TEST 0, ssfmlkem.c, ssfmlkem_ut.c and main.c compile -Werror.
+  unittest/tools/config-matrix/features.sh sha3off: build ok, 0 warnings, its tests pass.
+  tools/doccheck on ssfmlkem.md: pass (no code blocks yet).
+  Zeta table generated from 17^BitRev7(i) mod q by a scratch script (not committed).
+  Measurements (U03), gcc -Os; instructions counted under qemu-arm as in sha3_plan.txt
+  section 6 (Thumb-2 = ARMv7-A -mthumb as the Cortex-M4 proxy; ARMv6-M = ssfmlkem.c built
+  for Cortex-M0+ in the same harness):
+                                  Cortex-M4    Cortex-M0+
+    flash, ssfmlkem.c             1,026 B      1,076 B     (256 B zeta table and the seams)
+    stack, NTT / inverse NTT      64 B         64 B
+    instructions per NTT          39,731       44,211
+    per inverse NTT               48,573       58,569
+    per MultiplyNTTs              17,493       18,517
+  One ML-KEM-768 encapsulation needs 3 NTTs, 12 MultiplyNTTs and 4 inverse NTTs: about
+  0.52 M Thumb-2 instructions of arithmetic, against about 2.3 M of Keccak with the compact
+  permutation, so U01's Barrett choice is not the bottleneck. At -Os gcc keeps _SSFMLKEMDivQ
+  and _SSFMLKEMReduce as calls inside the butterflies; inlining them is a T06 tuning item.
+  The CCTV values add about 57 KB to the Cortex-M4 test object (768 + 1024).
+  Deviations from 11.3 .. 11.7, found while implementing:
+    - The arithmetic has no public caller until T03, and static functions referenced only by
+      the seams would warn as unused in builds without the unit test. So ssfmlkem.c builds
+      its arithmetic only when SSF_CONFIG_MLKEM_UNIT_TEST is 1 (noted in the source and in
+      ssfmlkem.md); T03 removes that guard.
+    - BaseCaseMultiply's c1 = a0 b1 + a1 b0 can reach 2 (q-1)^2 > 2^24, like c0, so it is
+      also reduced in two steps (Reduce(a0 b1 + Mul(a1, b0))); 11.2 mentioned only c0.
+    - The CCTV header uses brace-initialized byte arrays, not string literals: the 6,144-byte
+      ML-KEM-1024 matrix exceeds the 4,095 characters -pedantic accepts.
+    - Some CCTV lines hold two forms of a value ("v = {...} = <hex>", "dkPKE = NTT(s) =
+      <hex>"); the generator takes the coefficient list for v and the last part otherwise.
+    - SSF_MLKEM_UT_CCTV_INTERMEDIATE (default 1) gates T6 and its data, per D08.
+    - The plan's draft Barrett constant 40318 was wrong; 40317 = floor(2^27 / q) is the one
+      whose estimate is never high (11.3 corrected before implementing).

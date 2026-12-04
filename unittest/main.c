@@ -70,6 +70,7 @@
 #include "ssfsha1.h"
 #include "ssfsha2.h"
 #include "ssfsha3.h"
+#include "ssfmlkem.h"
 #include "ssfbn.h"
 #include "ssfchacha20.h"
 #include "ssfcms.h"
@@ -145,6 +146,9 @@ SSFUnitTest_t unitTests[] =
 #if SSF_CONFIG_SHA3_UNIT_TEST == 1
     { "ssfsha3", "SHA3 and SHAKE", SSFSHA3UnitTest },
 #endif /* SSF_CONFIG_SHA3_UNIT_TEST */
+#if SSF_CONFIG_MLKEM_UNIT_TEST == 1
+    { "ssfmlkem", "ML-KEM (FIPS 203)", SSFMLKEMUnitTest },
+#endif /* SSF_CONFIG_MLKEM_UNIT_TEST */
 #if SSF_CONFIG_CHACHA20_UNIT_TEST == 1
     { "ssfchacha20", "ChaCha20 Stream Cipher", SSFChaCha20UnitTest },
 #endif /* SSF_CONFIG_CHACHA20_UNIT_TEST */

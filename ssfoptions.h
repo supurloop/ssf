@@ -64,6 +64,7 @@ extern "C" {
 #include "ssfjson_opt.h"
 #include "ssflptask_opt.h"
 #include "ssfmatch_opt.h"
+#include "ssfmlkem_opt.h"
 #include "ssfmpool_opt.h"
 #include "ssfhttp_opt.h"
 #include "ssfhttpc_opt.h"

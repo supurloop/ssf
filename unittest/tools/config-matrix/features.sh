@@ -17,7 +17,8 @@
 # and ECDSA tests:
 #
 #   hmacsha3     SSF_HMAC_CONFIG_ENABLE_SHA3 1 (HMAC-SHA3 and HKDF-SHA3; off by default)
-#   sha3off      SSF_SHA3_CONFIG_ENABLE 0 (ssfsha3 compiled to nothing)
+#   sha3off      SSF_SHA3_CONFIG_ENABLE 0 (ssfsha3 compiled to nothing; ML-KEM, which needs it,
+#                off too)
 #
 # JSON parser limits (ssfjson), changed from their defaults:
 #
@@ -123,7 +124,7 @@ signoff|SSF_ECDSA_CONFIG_ENABLE_SIGN=0
 fb256off|SSF_EC_CONFIG_FIXED_BASE_P256=0
 fb384off|SSF_EC_CONFIG_FIXED_BASE_P384=0
 hmacsha3|SSF_HMAC_CONFIG_ENABLE_SHA3=1
-sha3off|SSF_SHA3_CONFIG_ENABLE=0
+sha3off|SSF_SHA3_CONFIG_ENABLE=0 SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM_CONFIG_ENABLE_1024=0
 json2k|SSF_JSON_CONFIG_MAX_IN_LEN=2047 SSF_AWSPROV_CONFIG_RX_SIZE=2048 SSF_AWSPROV_CONFIG_REG_REQ_SIZE=2048
 awsprovmin|SSF_AWSPROV_CONFIG_TOKEN_SIZE=2 SSF_AWSPROV_CONFIG_CERT_DER_SIZE=256
 jsonbig|SSF_JSON_CONFIG_MAX_IN_LEN=65534
@@ -183,6 +184,7 @@ _opt_header() {
         SSF_SNTPC_CONFIG_*) echo _opt/ssfsntpc_opt.h ;;
         SSF_HMAC_CONFIG_*)  echo _opt/ssfhmac_opt.h ;;
         SSF_SHA3_CONFIG_*)  echo _opt/ssfsha3_opt.h ;;
+        SSF_MLKEM_CONFIG_*) echo _opt/ssfmlkem_opt.h ;;
         SSF_SM_MAX_ACTIVE_*) echo _opt/ssfsm_opt.h ;;
         SSF_CONFIG_*)       echo ssfport.h ;;
         *)                  echo "" ;;

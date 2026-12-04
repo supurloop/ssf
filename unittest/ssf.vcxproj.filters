@@ -87,6 +87,12 @@
     <ClCompile Include="_crypto\ssfsha3_ut.c">
       <Filter>_crypto</Filter>
     </ClCompile>
+    <ClCompile Include="..\_crypto\ssfmlkem.c">
+      <Filter>_crypto</Filter>
+    </ClCompile>
+    <ClCompile Include="_crypto\ssfmlkem_ut.c">
+      <Filter>_crypto</Filter>
+    </ClCompile>
     <ClCompile Include="..\_ecc\ssfrs.c">
       <Filter>_ecc</Filter>
     </ClCompile>
@@ -541,6 +547,9 @@
     <ClInclude Include="..\_crypto\ssfsha3.h">
       <Filter>_crypto</Filter>
     </ClInclude>
+    <ClInclude Include="..\_crypto\ssfmlkem.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
     <ClInclude Include="..\_ecc\ssfrs.h">
       <Filter>_ecc</Filter>
     </ClInclude>
@@ -712,6 +721,9 @@
     <ClInclude Include="..\_opt\ssfsha3_opt.h">
       <Filter>_opt</Filter>
     </ClInclude>
+    <ClInclude Include="..\_opt\ssfmlkem_opt.h">
+      <Filter>_opt</Filter>
+    </ClInclude>
     <ClInclude Include="..\_opt\ssfx25519_opt.h">
       <Filter>_opt</Filter>
     </ClInclude>
@@ -849,6 +861,9 @@
       <Filter>_crypto</Filter>
     </ClInclude>
     <ClInclude Include="_crypto\wycheproof_hmac_sha3.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\cctv_mlkem_intermediate.h">
       <Filter>_crypto</Filter>
     </ClInclude>
     <ClInclude Include="..\_crypto\ssfaesccm.h">

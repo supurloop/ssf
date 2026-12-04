@@ -99,6 +99,7 @@ extern "C" {
 #define SSF_CONFIG_SHA1_UNIT_TEST    (1u)
 #define SSF_CONFIG_SHA2_UNIT_TEST    (1u)
 #define SSF_CONFIG_SHA3_UNIT_TEST    (1u)
+#define SSF_CONFIG_MLKEM_UNIT_TEST   (1u)
 #define SSF_CONFIG_TLS_UNIT_TEST     (1u)
 #define SSF_CONFIG_X25519_UNIT_TEST  (1u)
 
@@ -193,6 +194,7 @@ extern "C" {
     (SSF_CONFIG_SHA1_UNIT_TEST == 1) || \
     (SSF_CONFIG_SHA2_UNIT_TEST == 1) || \
     (SSF_CONFIG_SHA3_UNIT_TEST == 1) || \
+    (SSF_CONFIG_MLKEM_UNIT_TEST == 1) || \
     (SSF_CONFIG_TLS_UNIT_TEST == 1) || \
     (SSF_CONFIG_X25519_UNIT_TEST == 1) || \
     /* _ecc */ \

@@ -32,7 +32,7 @@ Status     : DRAFT 2026-12-04. Work in worktree ../ssf-aessiv, branch aessiv (of
              written 2026-12-04; A11..A12 approved 2026-12-04.
              T02 done 2026-12-04 (section 7.11). T03 detailed plan (section 8)
              written 2026-12-04; A13 approved 2026-12-04.
-             Next: implement T03.
+             T03 done 2026-12-04 (section 8.10). Next: V01 detailed plan.
 
 Layout
   Section 1  What the file system needs (consumer contract).
@@ -212,7 +212,7 @@ AESSIV-T02  ssfaessiv.  DONE 2026-12-04 (section 7).
            split equals one-shot ciphertext.
   Done   : ssfaessiv tests pass (spot-checked).
 
-AESSIV-T03  Documentation and Resources.
+AESSIV-T03  Documentation and Resources.  DONE 2026-12-04 (section 8).
   Change : Module docs in SSF style (Dependencies, Notes, Configuration, Resources, API
            Summary, Function Reference); list any timing-critical helpers without DBC (per
            claude.ssf exception); _crypto/README.md and top-level README rows; Resources
@@ -712,5 +712,42 @@ helpers, parentheses), so T01 / T02's tests and mutation checks are the safety n
       (b) Add all four (ssfaescmac, ssfaessiv, ssfsha3, ssfmlkem).
       (c) Leave ssfusexport.h unchanged.
 
-8.10 RESULT
-  (filled in when T03 is done)
+8.10 RESULT (2026-12-04)
+  Style audit (S1), fixes applied:
+    S-a one-line function headers: ssfaescmac.c (_SSFAESCMACDblNoCheck, _SSFAESCMACFinal,
+        SSFAESCMACUpdate, _SSFAESCMACEndRestart); ssfaessiv.c (_SSFAESSIVS2V, _SSFAESSIVQ,
+        _SSFAESSIVCTR, SSFAESSIVDecrypt).
+    S-b the 3-line internal-helper block in ssfaescmac.h is now a one-line pointer to the new
+        "Internal interface" section of ssfaescmac.md; the 2-line hold-back comment became the
+        conditional's question.
+    S-c question / Yes / No comments on _SSFAESCMACFinal, _SSFAESSIVS2V, SSFAESSIVDecrypt, and on
+        the compound test in _SSFAESSIVADValid (now braced).
+    S-d SSF_REQUIRE added to _SSFAESSIVADValid, _SSFAESSIVS2V, _SSFAESSIVQ, _SSFAESSIVCTR.
+        _SSFAESCMACDblNoCheck stays without DBC and is listed in ssfaescmac.md.
+    S-e both "dbc_hot_audit.txt item C" comments reworded to intent.
+    S-f pt[(ptLen - SSF_AESSIV_BLOCK_SIZE) + i]; no other non-trivial expression found.
+    Also: a duplicate blank line removed; a one-line comment on why SSFAESSIVCTRBegin clears
+    ctx->ctr. The unit-test files were not changed.
+  Behavior unchanged (S2): both module drivers green on the host, under ASan / UBSan and with
+  OpenSSL off. All T01 mutants (11) and T02 mutants (13) are still killed; three mutation
+  patterns were updated for the reworded comments and the parenthesized index.
+  build-linux.ninja 0 warnings; Cortex-M4 / M0+ -Werror compile of all four .c files clean; no
+  line over 100 columns and no non-ASCII in the changed .c / .h files.
+  Resources (S3), ranges.py at a git stash create snapshot of the final sources, configs default,
+  min and max (identical, no levers):
+    ssfaescmac  flash   877 B  ram 0  stack 480 B (SSFAESCMAC)        README: 880 B / 480 B
+    ssfaessiv   flash 1,356 B  ram 0  stack 576 B (SSFAESSIVDecrypt)  README: 1.4 KB / 580 B
+  ssfaessiv flash grew 164 B over 8.2's first run (1,192 B) because of the S-d assertions
+  (their file / line call sites). Context sizes on Cortex-M4: SSFAESCMACContext_t 304 B,
+  SSFAESSIVCTRContext_t 292 B (key schedule 248 B).
+  Docs (S4): ssfaescmac.md and ssfaessiv.md written in full (ssfaessiv.md adds Streaming usage
+  and Threat model); tools/doccheck on both: 17 blocks compiled, pass. Rows added to
+  _crypto/README.md and the README Interfaces table; ssfusexport.h gets the two lines (A13).
+  Full ./ssf not run.
+  Deviations from 8.3 .. 8.7:
+    - gcov is no longer 100% of branches on ssfaessiv.c: the S-d assertions in static helpers
+      repeat checks their callers already made, so their failing branches can't be reached
+      (as in ssfaescmac's _SSFAESCMACFinal).
+    - Two statements were left out of ssfaessiv.md because they weren't checked against the
+      RFC text: a section number for nonce use (the doc cites example A.2 instead) and a
+      specific message limit per key (the doc gives a general key-rotation note).

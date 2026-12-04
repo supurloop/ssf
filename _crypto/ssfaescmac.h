@@ -72,9 +72,7 @@ void SSFAESCMACUpdate(SSFAESCMACContext_t *ctx, const uint8_t *data, size_t data
 void SSFAESCMACEnd(SSFAESCMACContext_t *ctx, uint8_t *tag, size_t tagSize);
 void SSFAESCMACDeInit(SSFAESCMACContext_t *ctx);
 
-/* Internal to ssfaessiv (S2V); not a public API. _SSFAESCMACDbl doubles a 16-byte block in      */
-/* GF(2^128) in place. _SSFAESCMACEndRestart writes the full 16-byte tag of the message so far,  */
-/* then starts a new message under the same key (context stays valid; DeInit when done).        */
+/* Internal to ssfaessiv (S2V), not a public API; see ssfaescmac.md "Internal interface". */
 void _SSFAESCMACDbl(uint8_t block[SSF_AESCMAC_BLOCK_SIZE]);
 void _SSFAESCMACEndRestart(SSFAESCMACContext_t *ctx, uint8_t tag[SSF_AESCMAC_BLOCK_SIZE]);
 

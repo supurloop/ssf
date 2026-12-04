@@ -70,16 +70,22 @@ static bool _SSFAESSIVADValid(const SSFAESSIVAD_t *ad, size_t adCount)
 {
     size_t i;
 
+    SSF_REQUIRE((ad != NULL) || (adCount == 0u));
+
     for (i = 0; i < adCount; i++)
     {
-        if ((ad[i].data == NULL) && (ad[i].dataLen != 0u)) return false;
+        /* Does this component have a length but no data? */
+        if ((ad[i].data == NULL) && (ad[i].dataLen != 0u))
+        {
+            /* Yes, the AD list is invalid. */
+            return false;
+        }
     }
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* S2V (RFC 5297 Sec. 2.4) with K1 = key[0 .. halfLen) over the AD components then pt, into v.   */
-/* The plaintext is always the last string, so the n = 0 case never arises.                      */
+/* S2V (RFC 5297 Sec. 2.4) under K1 over the AD components, then pt as the last string, into v.  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAESSIVS2V(const uint8_t *k1, size_t halfLen, const SSFAESSIVAD_t *ad,
                           size_t adCount, const uint8_t *pt, size_t ptLen,
@@ -90,6 +96,12 @@ static void _SSFAESSIVS2V(const uint8_t *k1, size_t halfLen, const SSFAESSIVAD_t
     uint8_t t[SSF_AESSIV_BLOCK_SIZE];
     size_t i;
     size_t j;
+
+    SSF_REQUIRE(k1 != NULL);
+    SSF_REQUIRE((halfLen == 16u) || (halfLen == 24u) || (halfLen == 32u));
+    SSF_REQUIRE(((ad != NULL) || (adCount == 0u)) && (adCount <= SSF_AESSIV_MAX_AD));
+    SSF_REQUIRE((pt != NULL) || (ptLen == 0u));
+    SSF_REQUIRE(v != NULL);
 
     SSFAESCMACBegin(&cmac, k1, halfLen);
 
@@ -107,18 +119,19 @@ static void _SSFAESSIVS2V(const uint8_t *k1, size_t halfLen, const SSFAESSIVAD_t
         for (i = 0; i < SSF_AESSIV_BLOCK_SIZE; i++) d[i] ^= t[i];
     }
 
+    /* Is the plaintext at least one block long? */
     if (ptLen >= SSF_AESSIV_BLOCK_SIZE)
     {
-        /* T = S_n xorend D: all but the last 16 bytes as is, then the last 16 xor D. */
+        /* Yes, T = S_n xorend D: all but the last 16 bytes as is, then the last 16 xor D. */
         SSFAESCMACUpdate(&cmac, pt, ptLen - SSF_AESSIV_BLOCK_SIZE);
         for (i = 0; i < SSF_AESSIV_BLOCK_SIZE; i++)
         {
-            t[i] = (uint8_t)(pt[ptLen - SSF_AESSIV_BLOCK_SIZE + i] ^ d[i]);
+            t[i] = (uint8_t)(pt[(ptLen - SSF_AESSIV_BLOCK_SIZE) + i] ^ d[i]);
         }
     }
     else
     {
-        /* T = dbl(D) xor pad(S_n) */
+        /* No, T = dbl(D) xor pad(S_n). */
         _SSFAESCMACDbl(d);
         memset(t, 0, sizeof(t));
         if (ptLen > 0u) memcpy(t, pt, ptLen);
@@ -137,23 +150,31 @@ static void _SSFAESSIVS2V(const uint8_t *k1, size_t halfLen, const SSFAESSIVAD_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Q = V bitand (1^64 || 0^1 || 1^31 || 0^1 || 1^31) (RFC 5297 Sec. 2.6): clears bits 63 and 31, */
-/* the MSBs of bytes 8 and 12.                                                                    */
+/* Q = V with bits 63 and 31 cleared, the MSBs of bytes 8 and 12 (RFC 5297 Sec. 2.6).            */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAESSIVQ(const uint8_t v[SSF_AESSIV_V_SIZE], uint8_t q[SSF_AESSIV_V_SIZE])
 {
+    SSF_REQUIRE(v != NULL);
+    SSF_REQUIRE(q != NULL);
+
     memcpy(q, v, SSF_AESSIV_V_SIZE);
     q[8] &= 0x7fu;
     q[12] &= 0x7fu;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* CTR with K2 = key[halfLen .. 2 halfLen) from Q(v); in == out allowed.                          */
+/* CTR under K2 starting from Q(v); in == out allowed.                                           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAESSIVCTR(const uint8_t *k2, size_t halfLen, const uint8_t v[SSF_AESSIV_V_SIZE],
                           const uint8_t *in, uint8_t *out, size_t len)
 {
     uint8_t q[SSF_AESSIV_V_SIZE];
+
+    SSF_REQUIRE(k2 != NULL);
+    SSF_REQUIRE((halfLen == 16u) || (halfLen == 24u) || (halfLen == 32u));
+    SSF_REQUIRE(v != NULL);
+    SSF_REQUIRE((in != NULL) || (len == 0u));
+    SSF_REQUIRE((out != NULL) || (len == 0u));
 
     _SSFAESSIVQ(v, q);
     SSFAESCTR(k2, halfLen, q, in, out, len);
@@ -192,8 +213,7 @@ void SSFAESSIVEncrypt(const uint8_t *key, size_t keyLen, const SSFAESSIVAD_t *ad
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* SIV-Decrypt (RFC 5297 Sec. 2.7): pt = CTR(K2, Q(v), ct); accept only if S2V(K1, AD, pt) == v. */
-/* On mismatch pt[0 .. ctLen) is zeroized and false returned. ct == pt ok.                        */
+/* SIV-Decrypt (RFC 5297 Sec. 2.7): true and pt only if S2V(K1, AD, pt) == v. ct == pt ok.       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFAESSIVDecrypt(const uint8_t *key, size_t keyLen, const SSFAESSIVAD_t *ad, size_t adCount,
                       const uint8_t *ct, size_t ctLen, const uint8_t *v, uint8_t *pt,
@@ -212,9 +232,10 @@ bool SSFAESSIVDecrypt(const uint8_t *key, size_t keyLen, const SSFAESSIVAD_t *ad
     _SSFAESSIVCTR(key + halfLen, halfLen, v, ct, pt, ctLen);
     _SSFAESSIVS2V(key, halfLen, ad, adCount, pt, ctLen, t);
     ok = SSFCryptCTMemEq(t, v, SSF_AESSIV_V_SIZE);
+    /* Does the recomputed V differ from the received one? */
     if (!ok)
     {
-        /* Release no unauthenticated plaintext. */
+        /* Yes, release no unauthenticated plaintext. */
         if (ctLen > 0u) SSFCryptSecureZero(pt, ctLen);
     }
     SSFCryptSecureZero(t, sizeof(t));
@@ -238,6 +259,7 @@ void SSFAESSIVCTRBegin(SSFAESSIVCTRContext_t *ctx, const uint8_t *key, size_t ke
     SSF_REQUIRE(v != NULL);
 
     _SSFAESSIVQ(v, q);
+    /* A never-initialized ctx may hold any bytes; SSFAESCTRBegin needs ctr not marked live. */
     memset(&ctx->ctr, 0, sizeof(ctx->ctr));
     SSFAESCTRBegin(&ctx->ctr, key + halfLen, halfLen, q);
 

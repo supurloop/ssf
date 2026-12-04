@@ -35,7 +35,6 @@
 #include "ssfaescmac.h"
 #include "ssfcrypt.h"
 
-
 /* --------------------------------------------------------------------------------------------- */
 /* Module defines.                                                                               */
 /* --------------------------------------------------------------------------------------------- */
@@ -57,8 +56,7 @@ void (*_SSFAESCMACScrubTestHook)(const void *buf, size_t len) = NULL;
 #endif /* SSF_CONFIG_AESCMAC_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Doubles block in GF(2^128) in place (RFC 4493 Sec. 2.3): left shift by one bit, then xor Rb   */
-/* into the last byte if the bit shifted out was 1. Branch-free: block may hold the secret L.    */
+/* Doubles block in GF(2^128) in place, without branching on its value (RFC 4493 Sec. 2.3).      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAESCMACDblNoCheck(uint8_t block[SSF_AESCMAC_BLOCK_SIZE])
 {
@@ -76,8 +74,7 @@ static void _SSFAESCMACDblNoCheck(uint8_t block[SSF_AESCMAC_BLOCK_SIZE])
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Computes the full 16-byte tag of the message absorbed so far into tag (RFC 4493 Sec. 2.4      */
-/* steps 4..6). Leaves x modified; callers reset or zeroize the context afterwards.              */
+/* Computes the full tag of the message so far into tag, leaving x modified (RFC 4493 2.4).      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAESCMACFinal(SSFAESCMACContext_t *ctx, uint8_t tag[SSF_AESCMAC_BLOCK_SIZE])
 {
@@ -88,16 +85,15 @@ static void _SSFAESCMACFinal(SSFAESCMACContext_t *ctx, uint8_t tag[SSF_AESCMAC_B
     SSF_REQUIRE(ctx->magic == SSF_AESCMAC_CONTEXT_MAGIC);
     SSF_REQUIRE(tag != NULL);
 
-    /* Hold-back means xLen == 16 only when the last block is complete, and xLen == 0 only for   */
-    /* the empty message (which RFC 4493 pads).                                                   */
+    /* Is the held last block complete (xLen is 0 only for the empty message)? */
     if (ctx->xLen == SSF_AESCMAC_BLOCK_SIZE)
     {
-        /* Complete last block: M_last = M_n xor K1. */
+        /* Yes, M_last = M_n xor K1. */
         k = ctx->k1;
     }
     else
     {
-        /* Incomplete (or empty) last block: M_last = padding(M_n) xor K2. */
+        /* No, M_last = padding(M_n) xor K2. */
         ctx->x[ctx->xLen] ^= SSF_AESCMAC_PAD;
         k = ctx->k2;
     }
@@ -106,7 +102,7 @@ static void _SSFAESCMACFinal(SSFAESCMACContext_t *ctx, uint8_t tag[SSF_AESCMAC_B
         ctx->x[i] ^= k[i];
     }
 
-    /* ctx magic checked above; its schedule is set with it at Begin. dbc_hot_audit.txt item C */
+    /* ctx magic checked above, so its key schedule is valid. */
     _SSFAESKSBlockEncryptNoCheck(&ctx->sched, ctx->x, tag);
 }
 
@@ -143,8 +139,7 @@ void SSFAESCMACBegin(SSFAESCMACContext_t *ctx, const uint8_t *key, size_t keyLen
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Absorbs dataLen bytes. The last block received is held back until End or more data arrives,  */
-/* because CMAC treats the final block differently.                                              */
+/* Absorbs dataLen bytes, holding back the last block until End or more data arrives.            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFAESCMACUpdate(SSFAESCMACContext_t *ctx, const uint8_t *data, size_t dataLen)
 {
@@ -161,7 +156,7 @@ void SSFAESCMACUpdate(SSFAESCMACContext_t *ctx, const uint8_t *data, size_t data
         if (ctx->xLen == SSF_AESCMAC_BLOCK_SIZE)
         {
             /* Yes, it is not the last block: C_i = AES-K(C_{i-1} xor M_i). */
-            /* ctx magic checked above; schedule set with it at Begin. dbc_hot_audit.txt item C */
+            /* ctx magic checked above, so its key schedule is valid. */
             _SSFAESKSBlockEncryptNoCheck(&ctx->sched, ctx->x, ctx->x);
             ctx->xLen = 0u;
         }
@@ -241,8 +236,7 @@ void _SSFAESCMACDbl(uint8_t block[SSF_AESCMAC_BLOCK_SIZE])
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal to ssfaessiv: writes the full tag of the message so far, then starts a new message   */
-/* under the same key schedule and subkeys.                                                      */
+/* Internal to ssfaessiv: outputs the full tag, then starts a new message under the same key.    */
 /* --------------------------------------------------------------------------------------------- */
 void _SSFAESCMACEndRestart(SSFAESCMACContext_t *ctx, uint8_t tag[SSF_AESCMAC_BLOCK_SIZE])
 {

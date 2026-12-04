@@ -184,7 +184,10 @@ Driver: `tools/fuzz/run.sh [<target>] [<seconds>]`
 
 Builds inside a `gcc:latest` Docker container (apt-installs clang +
 libssl-dev). podman's `docker` CLI works as well; when SELinux is enforcing
-the repository is mounted with the `:z` label. Output goes to `build/fuzz/<target>/`. Crash inputs land at
+the repository is mounted with the `:z` label. Only the sources git tracks are
+built (listed with `git ls-files` on the host), so untracked or locally excluded files
+in a working tree are left out; a harness that fails to build stops the run rather
+than fuzzing a binary left from an earlier one. Output goes to `build/fuzz/<target>/`. Crash inputs land at
 `build/fuzz/<target>/crash-*` per libFuzzer convention.
 
 The macOS-arm64 host can't run libFuzzer natively (same dyld init race

@@ -86,9 +86,18 @@ if [ ! -f tools/fuzz/seed_utf8/seed1 ]; then
         > tools/fuzz/seed_utf8/seed2
 fi
 
+# Every tracked SSF .c (excluding _ut.c and main.c), listed on the host: files a checkout does not
+# have (untracked, locally excluded) are never built, and the image needs no git
+srcs=$(git ls-files _crypto _codec _struct _debug _osal _edc _ecc _fsm _storage _time _ui _net \
+       ssfport.c | grep '\.c$' | grep -v '_ut\.c$' | tr '\n' ' ')
+if [ -z "$srcs" ]; then
+    echo "$0: no tracked sources found; run from a git checkout" >&2
+    exit 2
+fi
+
 run_one() {
     name=$1
-    docker run --rm -v "$repo_root":/work"$mount_opt" -w /work "$image" bash -c '
+    docker run --rm -e SRCS="$srcs" -v "$repo_root":/work"$mount_opt" -w /work "$image" bash -c '
 set -e
 apt-get update -qq > /dev/null 2>&1
 apt-get install -y -qq clang libssl-dev > /dev/null 2>&1
@@ -97,11 +106,16 @@ INCS="-I. -I_time -I_codec -I_crypto -I_ecc -I_edc -I_fsm -I_debug -I_storage -I
 DEFS="-DSSF_CONFIG_HAVE_OPENSSL=1"
 SAN="-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer"
 
-# Compile every SSF .c (excluding _ut.c and main.c) into the harness binary.
-SRCS=$(find _crypto _codec _struct _debug _osal _edc _ecc _fsm _storage _time _ui _net ssfport.c -name "*.c" 2>/dev/null | grep -v "_ut\.c$")
+# Compile the tracked SSF sources the host listed (SRCS) into the harness binary. A failed build
+# stops here: no binary from an earlier run is left to fuzz in its place.
+rm -f build/fuzz/'"$name"'/fuzz_'"$name"'
 
 clang -O1 -g $INCS $DEFS $SAN $SRCS tools/fuzz/fuzz_'"$name"'.c \
       -lssl -lcrypto -o build/fuzz/'"$name"'/fuzz_'"$name"' 2>&1 | tail -5
+if [ ! -x build/fuzz/'"$name"'/fuzz_'"$name"' ]; then
+    echo "=== build of fuzz_'"$name"' failed ==="
+    exit 1
+fi
 
 cd build/fuzz/'"$name"'
 mkdir -p corpus

@@ -23,9 +23,10 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              toolchain run was possible. Spec-compliance items already decided in
              mqtt_rfc_audit.txt are not repeated. No library or test file in the repo was
              changed.
-Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
-             C13 lists what was checked and found sound.
-             Fixed: C01 to C12, P01, P02, P03.
+Status     : 16 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 6 low, 5 info;
+             C13 lists what was checked and found sound. C14 was found later by the fuzz
+             harness C12 called for.
+             Fixed: C01 to C12, C14, P01, P02, P03.
 
 Summary
 -------
@@ -58,6 +59,8 @@ Summary
   C06  low     timers           Stop() can delay a completion to ~2 x txPublishTimeout
   C07  low     QoS 1            PUBACK received while STOPPING ignored: acked publish -> false
   C08  low     events           RX_PUBLISH_DROPPED reported while STOPPING, contrary to docs
+  C14  low     protocol         Oversized PUBLISH with a wildcard topic dropped and PUBACKed,
+                                not PROTOCOL (found by fuzz_mqttc)
   P03  info    framing          Non-minimal remaining-length encodings accepted
   C09  info    state            Subscribe-retry mapping not reset between connections
   C10  info    timing           Minor ordering/timing nuances vs docs
@@ -452,6 +455,38 @@ C12. Test coverage gaps                                                         
              harness for ssfmqttpkt / ssfmqttc; tools/fuzz is maintained in another session, so
              it stays a candidate. Checked: SSFMQTTC unit test, thread support 1 and the thread0
              row.
+    Note   : Fuzz harnesses added afterwards (tools/fuzz, README section of 2026-12-03):
+             fuzz_mqttpkt (the codec against references written from the spec; ten deliberate
+             codec breaks each abort; clean 300 s run, 11,577,069 inputs, 0 aborts) and
+             fuzz_mqttc (a hostile broker over a mock transport; seven deliberate client breaks
+             each abort). fuzz_mqttc found C14 at once; after its fix and two harness
+             corrections, a clean 600 s run: 4,928,304 inputs, 0 aborts. Each also ran 60 s
+             through run.sh from a clean checkout.
+
+C14. Oversized PUBLISH with a wildcard topic is dropped and acknowledged, not PROTOCOL  LOW DONE
+    Where  : ssfmqttc.c _SSFMQTTCRxSkipTopicCheck() (the streamed topic check of the
+             oversized-PUBLISH skip, :958 at the time)
+    Defect : A PUBLISH that fits rxBlockSize goes through SSFMQTTPktDecodePublish(), which
+             refuses a topic holding '+' or '#' (3.3.2.1), so the link fails with PROTOCOL as
+             ssfmqttc.md says. One larger than rxBlockSize is skipped as it streams, and the
+             skip checked the topic for ill-formed UTF-8 and U+0000 only: a wildcard topic was
+             dropped with RX_PUBLISH_TOO_LARGE and, at QoS 1, acknowledged. The verdict depended
+             on the packet's size. Nothing was delivered; no memory impact.
+    Proof  : PROVED by fuzz_mqttc within 1 s of its first clean run (16,478 inputs): CONNACK,
+             SUBACK, then a QoS 1 PUBLISH of 307 bytes (rxBlockSize 48) whose 300-byte topic
+             holds '#'; events CONNECTED, RX_PUBLISH_DROPPED / TOO_LARGE, READY, and a PUBACK
+             the reference does not allow. Minimized to 321 bytes
+             (tools/fuzz/seed_mqttc/oversize_wildcard).
+    Fix    : Check each single-byte sequence of the streamed topic for '+' and '#' as well.
+    Result : Fixed. _SSFMQTTCRxSkipTopicCheck() marks the topic bad on a '+' or '#', so
+             SkipFinish() fails the link with PROTOCOL and sends no PUBACK. ssfmqttc.md's
+             oversized-PUBLISH paragraph names the topic checks. Test:
+             ScenarioRxTooLargeMalformed gains three cases (a wildcard within the first block,
+             beyond it, and as the last topic byte), each run whole, byte by byte and split, and
+             every case now asserts nothing is sent; the new cases failed before the fix (the
+             client stayed connected). The reproducer is a regression seed. Checked: SSFMQTTC,
+             SSFAWSProv unit tests; config rows thread0, mqttcsmall; XC16 compile of ssfmqttc.c
+             with no warnings; doccheck; fuzz_mqttc clean afterwards (see C12).
 
 ===============================================================================
 SECTION 2. SSFMQTTPKT FINDINGS

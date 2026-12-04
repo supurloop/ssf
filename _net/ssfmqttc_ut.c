@@ -2634,13 +2634,13 @@ static void _SSFMQTTCUTScenarioRxTooLargeMalformed(void)
     uint32_t i;
     SSFMQTTCOpts_t opts;
 
-    for (i = 0; i < (12u * (sizeof(chunks) / sizeof(chunks[0]))); i++)
+    for (i = 0; i < (15u * (sizeof(chunks) / sizeof(chunks[0]))); i++)
     {
         _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
         _SSFMQTTCUTOptsInit(&opts);
         _SSFMQTTCUTGoReady(&opts);
-        _utMock.recvChunk = chunks[i / 12u];
-        switch (i % 12u)
+        _utMock.recvChunk = chunks[i / 15u];
+        switch (i % 15u)
         {
         case 0:     /* Zero-length topic */
             len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x30, 0, 0, 200, 200, &hdrLen);
@@ -2682,6 +2682,18 @@ static void _SSFMQTTCUTScenarioRxTooLargeMalformed(void)
             len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x32, 200, 0x1234, 5, 5, &hdrLen);
             pkt[hdrLen + 2 + 199] = 0;
             break;
+        case 11:    /* A wildcard in the topic, within the first block (C14) */
+            len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x32, 3, 0x1234, 200, 200, &hdrLen);
+            pkt[hdrLen + 2 + 1] = '#';
+            break;
+        case 12:    /* A wildcard in the topic, beyond the first block (C14) */
+            len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x32, 200, 0x1234, 5, 5, &hdrLen);
+            pkt[hdrLen + 2 + 150] = '+';
+            break;
+        case 13:    /* A wildcard as the last topic byte (C14) */
+            len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x30, 200, 0, 5, 5, &hdrLen);
+            pkt[hdrLen + 2 + 199] = '#';
+            break;
         default:    /* QoS 3 with DUP (QoS 2 has its own reason; see RxPublishQoS2) */
             len = _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x3E, 1, 1, 200, 200, &hdrLen);
             break;
@@ -2691,7 +2703,7 @@ static void _SSFMQTTCUTScenarioRxTooLargeMalformed(void)
         SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
         SSF_ASSERT(_utRxPublishCount == 0);
         _SSFMQTTCUTExpectEvents(protocol, 1);        /* Never reported as a drop first */
-        _utMock.txLen = 0;
+        _SSFMQTTCUTExpectTx(NULL, 0);                /* No PUBACK; no DISCONNECT on failure */
         _SSFMQTTCUTEnd();
     }
 }

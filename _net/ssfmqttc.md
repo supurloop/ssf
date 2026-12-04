@@ -121,11 +121,13 @@ the application run in `SSFMQTTCTask()`. Both are driven from one application lo
   not shorter than the topic constant is dropped and reported with `RX_PUBLISH_TOPIC_TOO_LONG`.
 - **Oversized inbound PUBLISH.** MQTT 3.1.1 gives the client no way to tell the broker its size
   limits. An inbound PUBLISH larger than `rxBlockSize` is consumed as it arrives, without being
-  stored, and dropped with `RX_PUBLISH_TOO_LARGE`; the connection and subscriptions are
-  unaffected. Its fixed header gives its length, so the stream stays in sync. It is still checked
-  for malformed fields (`PROTOCOL`). Over a slow link a very large one delays every packet behind
-  it, PINGRESP included. On a target with a 16-bit `size_t` (XC16), an inbound packet of any type
-  longer than 65,535 bytes cannot be framed and ends the connection (`PROTOCOL`) instead.
+  stored, and dropped with `RX_PUBLISH_TOO_LARGE`; the connection and subscriptions are unaffected.
+  Its fixed header gives its length, so the stream stays in sync. It is still checked for malformed
+  fields, as a stored one is, its topic included (ill-formed UTF-8, U+0000, `+` or `#`): one that
+  fails ends the connection with `PROTOCOL` and is not acknowledged. Over a slow link a very large
+  one delays every packet behind it, PINGRESP included. On a target with a 16-bit `size_t` (XC16),
+  an inbound packet of any type longer than 65,535 bytes cannot be framed and ends the connection
+  (`PROTOCOL`) instead.
 - **Packet ids** start at 1 and continue across reconnects. Clean session makes a reset unnecessary.
 - **Packet codec.** [`ssfmqttpkt.h`](ssfmqttpkt.h) is pure functions over caller-supplied buffers,
   with no state or allocation. Each encoder writes one complete packet, fixed header included, and

@@ -10,7 +10,9 @@ a sixth checks the HTTP head codec against independent oracles (see
 `fuzz_httphdr` below), a seventh drives the HTTP client with a hostile
 server (see `fuzz_httpc` below), and an eighth checks the SNTP client's reply
 parser against an exact reference and drives the client with hostile replies
-(see `fuzz_sntpc` below). Any divergence
+(see `fuzz_sntpc` below), a ninth checks the MQTT codec against references written
+from the specification (see `fuzz_mqttpkt` below), and a tenth drives the MQTT
+client with a hostile broker (see `fuzz_mqttc` below). Any divergence
 (SSF accepts and OpenSSL rejects, or outputs differ on the same input) aborts
 immediately and writes the triggering input to disk for triage.
 
@@ -127,6 +129,40 @@ behavior either side hits on adversarial input also surfaces as an abort.
   ALL_SERVERS_DISABLED or after Stop; one open at a time, every one closed;
   STOPPED exactly once. Build with `-DFUZZ_SNTPC_TRACE` to print what an input
   reached.
+- `fuzz_mqttpkt` — the [`ssfmqttpkt`](../../_net/ssfmqttpkt.h) MQTT 3.1.1 codec,
+  against references written in the harness from the specification. Bits 0..1 of
+  byte 0 pick the mode. Mode 0: the input is a broker's stream; `SSFMQTTPktFrame`
+  on what is left (in a heap block of exactly that length) must give a reference
+  framer's verdict and length (2.2, lengths in their shortest form), and each
+  complete packet goes to every decoder, whose verdict must equal the reference's
+  for CONNACK, PUBACK, SUBACK, PINGRESP and PUBLISH (topic rules 1.5.3, 3.3.2.1),
+  with accepted packets decoding to their own fields. Mode 1: the input as a topic
+  name and a filter, against the reference text and wildcard rules (1.5.3, 4.7.1);
+  a valid topic is encoded as a PUBLISH into a block of exactly `PublishLen()`
+  bytes, must equal the reference encoding and frame and decode back. Mode 2:
+  CONNECT (will, user name and password chosen by flags, fields length-prefixed)
+  must equal the reference encoding (3.1) in a block of exactly `ConnectLen()`
+  bytes. Mode 3: SUBSCRIBE (1..4 filters) against the reference (3.8), and the
+  fixed PUBACK, PINGREQ and DISCONNECT. Only contract-legal arguments are passed,
+  so a failed SSF_REQUIRE is a finding too.
+- `fuzz_mqttc` — the [`ssfmqttc`](../../_net/ssfmqttc.md) client, driven by a
+  hostile broker over a mock transport. An input is a 4-byte control header (recv
+  split pattern; subscription set, app QoS 0 / QoS 1 publishes once READY, Stop()
+  once READY, connections ending in CLOSED or ERROR, 1-byte sends; rxBlockSize;
+  txBlocks), then the broker's stream, cut into one segment per connection at each
+  `FF FE FD` (up to 8). A connection gets no bytes until its CONNECT is sent; a
+  wait in RECONNECT_WAIT is ended by posting its timer event, so nothing sleeps.
+  Checked: no SSF assertion; events in range with the reasons the docs give, in a
+  valid order per connection, STOPPED exactly once; each delivery is, in order, a
+  later valid PUBLISH of its connection's segment (by a reference framer and
+  decoder) the client has read, with the same topic, payload, QoS, retain and
+  DUP; what the client sends frames cleanly (CONNECT first, DISCONNECT only after
+  Stop() and last), and each PUBACK names a QoS 1 PUBLISH it has read, at most
+  once (in any order: see the PUBACK-order trade-off in `ssfmqttc.md`); each app
+  publish completes exactly once, true at QoS 1 only with a PUBACK for its id;
+  bounded pump rounds; `DeInit()` finds every block returned. Inbound deferral,
+  keep-alive and the timeouts are left to the unit tests (ssfsm's timers run on
+  real ticks). Build with `-DFUZZ_MQTTC_TRACE` to print events and deliveries.
 
 ## Running
 
@@ -142,6 +178,8 @@ Driver: `tools/fuzz/run.sh [<target>] [<seconds>]`
 ./tools/fuzz/run.sh httphdr 300           # HTTP head codec for 5 min
 ./tools/fuzz/run.sh httpc 600             # HTTP client for 10 min
 ./tools/fuzz/run.sh sntpc 600             # SNTP client for 10 min
+./tools/fuzz/run.sh mqttpkt 300           # MQTT codec for 5 min
+./tools/fuzz/run.sh mqttc 600             # MQTT client for 10 min
 ```
 
 Builds inside a `gcc:latest` Docker container (apt-installs clang +
@@ -235,8 +273,15 @@ tested.
 
 `tools/fuzz/seed_aes_ctr/`, `tools/fuzz/seed_ecdsa_verify/`,
 `tools/fuzz/seed_utf8/`, `tools/fuzz/seed_awsprov/`, `tools/fuzz/seed_uri/`,
-`tools/fuzz/seed_httphdr/` and `tools/fuzz/seed_httpc/` hold seed inputs the
-fuzzer mutates from. The httphdr seeds (committed) start with the split-seed
+`tools/fuzz/seed_httphdr/`, `tools/fuzz/seed_httpc/`, `tools/fuzz/seed_mqttpkt/`
+and `tools/fuzz/seed_mqttc/` hold seed inputs the fuzzer mutates from. The mqttpkt
+seeds (committed) are named by mode: `f_` streams (a session's packets, UTF-8
+topics, a 2-byte length, a non-minimal length, malformed and partial headers),
+`s_` topics and filters, `c_` CONNECT and `u_` SUBSCRIBE argument sets. The mqttc
+seeds (committed) cover each subscription set, refused filters, a refused CONNACK
+then retries, reconnects, stopping with a publish in flight, protocol errors, an
+oversized PUBLISH, a control-packet burst larger than the event pool, and the
+inputs of the findings below. The httphdr seeds (committed) start with the split-seed
 byte, then a response. The httpc seeds (committed) are the unit tests' response
 vectors (each framing, interim heads, an early 413, trailers, bad framing, a
 stale kept connection, bytes after a response, idling in READY) and the httphdr
@@ -287,3 +332,32 @@ second on the seeds. The unmodified code replays every seed clean. A clean
 600 s native run: 3,961,221 inputs, 6,591 exec/s, 1,751 new units, 0 aborts
 (peak RSS 452 MB); `./tools/fuzz/run.sh sntpc 60` from a clean checkout:
 397,388 inputs, 0 aborts.
+
+`fuzz_mqttpkt` and `fuzz_mqttc` (2026-12-03; x86-64 Linux, clang 23 native, plus
+one run of each through `run.sh`). The codec harness grew from the scratch harness
+of the ssfmqttc / ssfmqttpkt audit (`mqttc_audit.txt` C12). Ten deliberate breaks of
+ssfmqttpkt.c each abort within seconds: the shortest-length rule removed (P03), a
+PUBACK with id 0 accepted, SUBACK code 3 accepted, DUP at QoS 0 accepted, '+' in an
+inbound topic accepted, the will retain flag dropped, ConnectLen() one byte short,
+SUBSCRIBE QoS bytes fixed at 1, '#' accepted inside a filter, and a PUBLISH payload
+one byte short. A clean 300 s native run: 11,577,069 inputs, 3,357 new units, 0
+aborts (peak RSS 840 MB); `./tools/fuzz/run.sh mqttpkt 60` from a clean checkout:
+2,778,367 inputs, 0 aborts.
+
+The client harness found a real bug within a second of its first run (C14 in
+`mqttc_audit.txt`): a PUBLISH larger than `rxBlockSize` is skipped as it streams, and
+the skip checked its topic for UTF-8 and U+0000 but not for '+' or '#', so an
+oversized PUBLISH with a wildcard topic was dropped and acknowledged instead of
+ending the connection with PROTOCOL as a smaller one does. The skip now checks for
+wildcards, with unit test cases and the input as a seed (`oversize_wildcard`). Two
+harness faults came up next and were fixed in the harness: PUBACKs were required in
+PUBLISH order, which the client documents it does not keep after a drop (MQTT-IOP-07,
+won't do; seed `puback_order`), and the reference's per-connection packet table was
+fixed at 256 entries, so a later PUBLISH behind 252 PUBACKs went unrecorded (seed
+`many_pubacks`). Seven deliberate breaks of ssfmqttc.c each abort: a PUBACK sent for
+the wrong id, a delivered payload one byte short, a SUBSCRIBING failure reported as
+DISCONNECTED, an rx block never freed (DeInit's pool check), any PUBACK completing a
+publish, '+' accepted in an inbound topic, and C03's one-control-event gate removed
+(on the `ctl_burst` seed). A clean 600 s native run: 4,928,304 inputs, 11,252 new
+units, 0 aborts (peak RSS 512 MB); `./tools/fuzz/run.sh mqttc 60` from a clean
+checkout: 754,279 inputs, 0 aborts.

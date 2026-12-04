@@ -953,7 +953,7 @@ static size_t _SSFMQTTCUtf8SeqLen(uint8_t lead)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Checks streamed topic bytes as UTF-8 without U+0000, setting isTopicBad on the first fault.   */
+/* Checks streamed topic bytes as UTF-8 without U+0000 or a wildcard; sets isTopicBad on fault. */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCRxSkipTopicCheck(const uint8_t *p, size_t pLen)
 {
@@ -985,6 +985,12 @@ static void _SSFMQTTCRxSkipTopicCheck(const uint8_t *p, size_t pLen)
         memcpy(seq, s->carry, s->carryLen);
         memcpy(&seq[s->carryLen], &p[i], take);
         if (SSFUTF8IsValid(seq, need, false) == false) s->isTopicBad = true;
+        /* A wildcard, which a topic name may not hold (3.3.2.1)? */
+        if ((need == 1u) && ((seq[0] == (uint8_t)'+') || (seq[0] == (uint8_t)'#')))
+        {
+            /* Yes, the PUBLISH is malformed */
+            s->isTopicBad = true;
+        }
         s->carryLen = 0;
         i += take;
     }

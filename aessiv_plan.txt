@@ -29,7 +29,8 @@ Status     : DRAFT 2026-12-04. Work in worktree ../ssf-aessiv, branch aessiv (of
              Decisions: A01..A08 all decided 2026-12-04. T01 detailed plan (section 6) written
              2026-12-04; A09..A10 approved 2026-12-04.
              T01 done 2026-12-04 (section 6.11). T02 detailed plan (section 7)
-             written 2026-12-04; its decisions A11..A12 not yet asked.
+             written 2026-12-04; A11..A12 approved 2026-12-04.
+             Next: implement T02.
 
 Layout
   Section 1  What the file system needs (consumer contract).
@@ -165,6 +166,8 @@ A06  SIV API shape (covers C3..C5).
        void SSFAESSIVCTRDeInit(SSFAESSIVCTRContext_t *ctx);
      Decrypt: in place allowed (ct == pt), partial overlap not allowed; on V mismatch returns
      false and zeroizes pt[0..ctLen). ctSize >= ptLen and ptSize >= ctLen (DBC).
+     Encrypt may also run in place (ct == pt) (A12, 2026-12-04); partial overlap is not
+     allowed for either.
 
 A07  Incremental S2V over plaintext chunks.
      Not needed by the file system (section 1). It is awkward because S2V treats the last
@@ -561,16 +564,17 @@ existing module changes (ssfaescmac is used through its A03 API and A09 helpers)
   S4  Minimal ssfaessiv.md (purpose, API list, the in-place / disjoint rule, deterministic-use
       note, sources, A08 statement; full docs in T03); record the result in 7.11. Commit.
 
-7.10 DECISIONS FOR THIS TASK (ask one at a time; not yet asked)
+7.10 DECISIONS FOR THIS TASK (A11..A12 approved 2026-12-04, each as recommended)
   A11 Coverage for 384- and 512-bit keys without OpenSSL (RFC 5297 has 256-bit vectors only).
-      (a) Recommended: a few fixed vectors (each key size, lengths 0, 15, 16, 47 and 100, AD
+      APPROVED 2026-12-04: (a).
+      (a) Chosen: a few fixed vectors (each key size, lengths 0, 15, 16, 47 and 100, AD
           counts 0, 1 and 3) generated with Python cryptography's AESSIV as a black-box oracle
           and pasted into ssfaessiv_ut.c. The generator stays in the scratchpad; V01 commits the
           generator and a larger header.
       (b) Commit the generator script under unittest/tools/ now (as gen_cctv_mlkem.py).
       (c) No fixed vectors in T02: rely on the OpenSSL cross-check on the host, and on V01.
-  A12 Encrypt in place (ct == pt).
-      (a) Recommended: allowed and tested. It costs nothing, because S2V reads all of pt before
+  A12 Encrypt in place (ct == pt). APPROVED 2026-12-04: (a).
+      (a) Chosen: allowed and tested. It costs nothing, because S2V reads all of pt before
           CTR writes ct.
       (b) Not allowed (ct and pt must be disjoint for Encrypt; only Decrypt may run in place).
 

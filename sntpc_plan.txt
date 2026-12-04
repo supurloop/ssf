@@ -40,6 +40,8 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              V03 detailed plan (section 17) written 2026-12-03: U39..U41 approved 2026-12-03.
              V03 committed bf528a1 (see 17.7). All SNTPC tasks done; Windows left uncompiled
              (U41 (b)).
+             G02 taken up 2026-12-03 on request (best effort, compile-only; section 18):
+             U42..U45 approved 2026-12-03.
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -1970,3 +1972,108 @@ paths of G01's datagram mode (8.9, 9.12) and ssfnetsock's ECONNREFUSED on Window
   - ssfsntpc.md: the Validation note (no "Still to do") and the MAX_ROOT_DIST_MS row (a limit
     under half the round trip accepts nothing). doccheck: 9 compiled, 8 skipped, pass.
   - No finding in ssfsntpc.c; no change to its code.
+
+
+=====================================================================================================
+18. SNTPC-G02 DETAILED PLAN: ssfnettreck datagram mode (best effort)
+=====================================================================================================
+Supersedes G02's DEFERRED status (sections 3, 6, 7), on request 2026-12-03: "Update the
+ssfnettreck module to support UDP, using best effort, use public Treck documentation, and basic
+compile check against xc32 toolchain." There is still no Treck SDK or target here: the code is
+written from wiki.treck.com and only compiled, against a stand-in trsocket.h, with XC32.
+
+18.1 SCOPE
+  In : a UDP type for ssfnettreck following ssfnet.h's datagram rules (as G01 did for
+       ssfnetsock); TCP behavior unchanged; a stand-in trsocket.h holding only what the module
+       uses, with the prototypes and structs as the wiki shows them; a compile of ssfnettreck.c
+       with XC32 (PIC32MZ, -Wall -Wextra, 0 warnings) for TCP-only and DNS-off settings too;
+       a host gcc compile with the same stand-in; ssfnettreck.txt updated for UDP and SNTP.
+  Out: any run (no Treck); IPv6; Treck's zero-copy API unless U43 (c); ssfnetsock unchanged.
+
+18.2 FINDINGS (wiki.treck.com, read 2026-12-03: /socket, /connect, /send, /sendto, /recv,
+     /recvfrom, /tfZeroCopyRecv, /tfGetSocketError, /tfBlockingState, /select, /getsockopt,
+     /tfIoctl, /Introduction_to_BSD_Sockets, /Struct:ttUserIpAddress, /Compile_Time_Macros)
+  - socket(PF_INET, SOCK_DGRAM, IPPROTO_UDP) is the documented UDP form.
+  - connect() on SOCK_DGRAM "specifies the peer with which the socket is to be associated" and
+    "it is the only address from which datagrams are to be received": D02.1's filtering holds.
+    Whether a non-blocking UDP connect() returns TM_ENOERROR at once is not stated; the
+    existing TM_EINPROGRESS + select() path covers it either way.
+  - send(): a datagram too long "is not transmitted" (TM_EMSGSIZE); with no buffer space,
+    "no data is being sent" and TM_EWOULDBLOCK: all or nothing, as ssfnet.h asks. An ICMP
+    destination unreachable is TM_ECONNREFUSED on send() ("For sockets other than TCP");
+    TM_EHOSTUNREACH on send() and recv().
+  - recv(): no data is TM_EWOULDBLOCK; a return of TM_ENOERROR (0) means EOF, and a zero-length
+    datagram is not described (it can only be 0). A buffer shorter than the datagram: /socket
+    says TM_EMSGSIZE is returned; /recv says "excess bytes may be discarded depending on the
+    type of socket"; whether the datagram is consumed after TM_EMSGSIZE is not stated.
+  - Not documented: TM_EAGAIN, TM_ECONNRESET, TM_ENETUNREACH (the module already guards the
+    ones it uses with #if defined); the numeric values of any constant; the sockaddr layout
+    (/Introduction_to_BSD_Sockets shows sockaddr_in as short sin_family, u_short sin_port,
+    struct in_addr sin_addr { u_long s_addr }, char sin_zero[8]).
+  - Receive queue: TM_SO_RCV_DGRAMS, default 8 datagrams per socket.
+  - The repo: ssfnettreck.{c,h,txt} and _opt/ssfnettreck_opt.h are local files excluded through
+    .git/info/exclude; nothing tracked calls them. No stand-in trsocket.h exists any more.
+    XC32 v4.45 and v6.00 are installed.
+
+18.3 DESIGN
+  API per U42. In ssfnettreck.c, for UDP only:
+    _SSFNetTreckConnect: SOCK_DGRAM / IPPROTO_UDP; the rest unchanged (non-blocking, connect,
+      TM_EINPROGRESS to CONNECTING).
+    send: rc == n is SUCCESS with *sentOut = bufLen; any other rc >= 0 is ERROR (a short
+      datagram send would break the contract); TM_EWOULDBLOCK is WANT_WRITE; every other
+      error, TM_ECONNREFUSED included, is ERROR (never CLOSED).
+    recv: rc > 0 SUCCESS; rc == 0 an empty datagram, WANT_READ; TM_EWOULDBLOCK WANT_READ;
+      TM_EMSGSIZE per U43; anything else ERROR (never CLOSED).
+    shutdown: SUCCESS at once when connected (as now).
+    close: no receive drain (nothing to make a FIN for).
+  Stand-in header per U44. ssfnettreck.txt: a UDP note and an SNTP example
+  (SSFSNTPCInit(&treck.transport, ...)). Tracking per U45.
+
+18.4 TESTS
+  No unit test can run (no Treck). Checks: XC32 v6.00 (-mprocessor=32MZ2048EFH144, -std=c99
+  -Wall -Wextra -Werror, thread support 0) compiles ssfnettreck.c with DNS on and off and an
+  application file that builds a UDP SNTP client and a TCP MQTT stack on it; host gcc -Wall
+  -Wextra -Werror compiles the same files; a review of every changed line against the wiki
+  quotes above. XC32 compile of ssfsntpc.c alongside, so the SNTP pairing is checked.
+
+18.5 SEQUENCE
+  S1 stand-in header and baseline XC32 compile of the current file; S2 the UDP changes;
+  S3 compiles; S4 ssfnettreck.txt; record (and commit per U45).
+
+18.6 DECISIONS FOR THIS PLAN (U42..U45 approved 2026-12-03, each as recommended (a))
+  U42 API for choosing UDP.
+      (a) Recommended: SSFNetTreckInit(s, type) with SSFNetTreckType_t TCP / UDP, as U01 did for
+          ssfnetsock; the two examples in ssfnettreck.txt pass TCP.
+      (b) Keep SSFNetTreckInit(s) for TCP and add SSFNetTreckInitUDP(s).
+      APPROVED 2026-12-03: (a).
+  U43 A datagram longer than the caller's buffer (docs: TM_EMSGSIZE, consumption unstated).
+      ssfsntpc reads into a 48-byte buffer and relies on truncation: a reply with extension
+      bytes is accepted (the interop "reply" row), so "oversize is ERROR" would turn such a
+      reply into SERVER_NO_REPLY on Treck.
+      (a) Recommended: a bounce buffer. When bufSize < SSF_NETTRECK_CONFIG_UDP_RX_MAX (new
+          option, default 576: RFC 791's datagram size every IPv4 host must accept, so it
+          covers any payload a sender can count on), recv() goes into a stack buffer of that size and at most bufSize
+          bytes are copied out, the rest dropped: ssfnet.h's truncation exactly, from
+          documented calls only. A datagram over the option (TM_EMSGSIZE) is ERROR. Costs
+          that much stack in recv() for UDP only.
+      (b) Plain recv() into the caller's buffer; TM_EMSGSIZE is ERROR. No extra stack, but a
+          deviation from ssfnet.h for every datagram longer than bufSize, ssfsntpc's
+          extension-field replies included.
+      (c) tfZeroCopyRecv() and copy at most bufSize: no bounce buffer, but its maxDataLength
+          and oversize behavior are undocumented too, and it adds ttUserMessage and
+          tfFreeZeroCopyBuffer() to the surface.
+      APPROVED 2026-12-03: (a), after asking whether it should just work like the Linux port:
+      (a) is the option that does, whichever way Treck's recv() treats an oversize datagram.
+      Also asked: a comment in the code at the bounce buffer stating the assumption (the
+      wiki's two readings of an oversize recv(), TM_EMSGSIZE or truncation, consumption
+      unstated; the bounce buffer makes either behave as ssfnet.h; unverified on Treck).
+  U44 Where the stand-in trsocket.h lives.
+      (a) Recommended: next to the other local Treck files, as _net/ssfnettreck_stub/trsocket.h,
+          and added to .git/info/exclude like them; the compile commands go in ssfnettreck.txt.
+      (b) Scratch only (lost on reboot); the plan records how it was built.
+      APPROVED 2026-12-03: (a).
+  U45 Tracking.
+      (a) Recommended: keep ssfnettreck local and untracked as now; commit only this plan.
+      (b) Start tracking ssfnettreck.{c,h}, _opt/ssfnettreck_opt.h and the stand-in (a public
+          SSF module, labelled untested on Treck).
+      APPROVED 2026-12-03: (a).

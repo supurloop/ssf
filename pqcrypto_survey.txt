@@ -116,6 +116,10 @@ RAM/stack  : 200 B state + ~8 B position per context; < 300 B stack.
 Speed      : ~10-20 k cycles per permutation on Cortex-M4 in C (one permutation per 168 B of
              SHAKE128 or 136 B of SHAKE256/SHA3-256). Keccak is the main cost in ML-KEM and ML-DSA
              (often 50-70% of the cycles), so tuning it pays off in both.
+             MEASURED (sha3_plan.txt T06, section 6): the shipped compact form is 51,435
+             instructions per permutation on Thumb-2 (Cortex-M4 proxy) and 74,322 on ARMv6-M at
+             -Os, above this estimate; a fused-round prototype measured 11,981 / 21,589 for
+             about 1 KB more flash.
 Tests      : NIST CAVP SHA-3 and SHAKE vectors (short, long, Monte Carlo, variable output).
 Note       : Useful on its own (SHA-3 HMAC, KMAC, cSHAKE are cheap additions later).
 Built      : 2026-12-03 / 04 (sha3_plan.txt T01..T04): SHA3-224/256/384/512, SHAKE128/256
@@ -193,6 +197,10 @@ Rough size and speed (portable C, Cortex-M4, ML-KEM-768; 512 is ~0.6x and 1024 ~
   RAM (ctx)  : TLS client handshake state + dk 2400 B (or 64 B seed) + ek kept only until it is
                sent.
   Speed      : keygen ~1.0-1.5 M cycles, encaps ~1.2-1.8 M, decaps ~1.4-2.0 M (C).
+               MEASURED input (sha3_plan.txt section 6): about 44 Keccak permutations per
+               ML-KEM-768 encaps; with the shipped compact ssfsha3 that alone is about 2.3 M
+               instructions on Cortex-M4-class cores (3.4 M ARMv6-M), above the whole-operation
+               estimate; with a fused-round permutation about 0.6 M (1.1 M).
                For comparison, X25519 in portable C on M4 is in the same order of magnitude.
                The hybrid roughly doubles the key-exchange CPU; it does not change the
                handshake cost much, which is dominated by certificate verification
@@ -253,6 +261,10 @@ Rough size and speed (portable C, Cortex-M4, ML-DSA-65)
   Speed      : verify ~1.5-2.5 M cycles (constant work). Sign ~5-15 M cycles on average with a
                long tail (rejection sampling repeats the loop; the expected count is ~4-5 for
                ML-DSA-65). Keygen ~2-4 M. Low-stack forms add the 1.5-3x above, mostly to sign.
+               MEASURED input (sha3_plan.txt section 6): Keccak alone, expected, is about 9.2 M
+               instructions per ML-DSA-65 verify and 16.9 M per sign with the shipped compact
+               ssfsha3 on Cortex-M4-class cores (2.3 M / 4.3 M with a fused-round permutation),
+               so the verify estimate above holds only with the faster permutation.
                Verify is several times cheaper than a P-256 ECDSA verify in C, so a PQ chain
                verifies faster than today's ECDSA chain; the cost is bytes, not CPU.
   Tests      : ACVP ML-DSA (keyGen, sigGen, sigVer, including external mu and pre-hash),

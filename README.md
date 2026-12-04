@@ -222,7 +222,7 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 |--------|-------------|-------|------------|------------|------|-----------|
 | [SHA-1](_crypto/ssfsha1.md) | SHA-1 hash (RFC 3174; legacy-protocol use only — e.g., RFC 6455 WebSocket handshake) | ~1.5 KB²⁶ | — | ~400 B²⁷ | — | Yes |
 | [SHA-2](_crypto/ssfsha2.md) | SHA-2 hash (SHA-224/256/384/512/512-224/512-256), one-shot and incremental | ~3 KB⁴ | — | ~800 B¹³ | — | Yes |
-| [SHA-3](_crypto/ssfsha3.md) | SHA-3 hash (SHA3-224/256/384/512) and SHAKE128/256 XOF (FIPS 202), one-shot and incremental; public sponge and Keccak-f[1600] for other Keccak functions | ~2.1 KB⁶² | — | ~450 B⁶³ | — | Yes |
+| [SHA-3](_crypto/ssfsha3.md) | SHA-3 hash (SHA3-224/256/384/512) and SHAKE128/256 XOF (FIPS 202), one-shot and incremental; public sponge and Keccak-f[1600] for other Keccak functions | ~2.1 KB⁶² | — | ~460 B⁶³ | — | Yes |
 | [AES](_crypto/ssfaes.md) | AES block cipher (128/192/256-bit key) | ~2 KB⁵ | — | ~300 B¹⁴ | — | Yes |
 | [AES-GCM](_crypto/ssfaesgcm.md) | AES-GCM authenticated encryption/decryption | ~3.5 KB⁶ | — | ~128 B | — | Yes |
 | [AES-CCM](_crypto/ssfaesccm.md) | AES-CCM AEAD (RFC 3610, NIST SP 800-38C) | ~1.5 KB³⁶ | — | ~450 B³⁷ | — | Yes |
@@ -297,9 +297,9 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 
 ⁶¹ The only static state is the trace callback, its user pointer, and an internal adapter pointer installed by `SSFCMSSetTraceCtx` (three pointers, compiled out when `SSF_TLS_CONFIG_ENABLE_TRACE` is `0`). Parsing and verification hold all state in caller-supplied structures and on the stack.
 
-⁶² About 250 B of constant tables (24 round constants, the rho and pi orders, a mod-5 table), no other lookup tables. Measured text: Cortex-M4 2.1 KB, Cortex-M0+ 2.0 KB (arm-none-eabi-gcc `-Os`). One Keccak-f[1600] permutation (about 51,000 instructions on Thumb-2 at `-Os`) per 72 to 168 bytes of input or SHAKE output, by rate. Constant time; no static state.
+⁶² Whole module linked: Cortex-M4 2,080 B, Cortex-M0+ 1,972 B (arm-none-eabi-gcc `-Os`, `--gc-sections`); an image that calls only `SSFSHA3_256()` links 1.8 KB, only `SSFSHAKE128()` 1.8 KB. About 250 B of that is constant tables (24 round constants, the rho and pi orders, a mod-5 table). Written for size: one Keccak-f[1600] permutation is about 51,000 instructions on Thumb-2 and 74,000 on ARMv6-M (QEMU counts, `-Os`), one per 72 to 168 bytes of input or SHAKE output by rate, so SHA3-256 costs about 6.5 times SHA-256 per byte on 32-bit ARM. Constant time; no static state. Figures in [ssfsha3.md](_crypto/ssfsha3.md#cost).
 
-⁶³ Peak is the one-shot `SSFSHA3()` / `SSFSHA3Shake()`: a 216 B `SSFSHA3Context_t` on its own frame plus the permutation's 152 B of temporaries, about 440 B on Cortex-M4 (arm-none-eabi-gcc `-Os`, call graph). The incremental API with a caller-owned context peaks at about 200 B below the caller.
+⁶³ Peak is the one-shot `SSFSHA3()` / `SSFSHA3Shake()`: a 216 B `SSFSHA3Context_t` on its own frame plus the permutation's 152 B of temporaries; 456 B on Cortex-M4, 464 B on Cortex-M0+ (arm-none-eabi-gcc `-Os`, static call graph; confirmed by stack painting under QEMU). The incremental API with a caller-owned context peaks at 208-224 B below the caller.
 
 ⁵⁰ Peak is inherited from whichever AEAD backend the active cipher suite selects. All five supported suites now have comparable stack footprints in the few-hundred-byte range: AES-GCM and AES-CCM routes through the AES-backed dispatch (~450 B peak, dominated by the AES key schedule), and the ChaCha20-Poly1305 route (~400 B peak, dominated by the Poly1305 context and the ChaCha20 working state after the 2025 streaming refactor). The key-schedule and transcript-hash primitives on their own stay under ~1 KB. Overall TLS 1.3 record-layer peak is ~1 KB regardless of cipher suite.
 

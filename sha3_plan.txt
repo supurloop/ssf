@@ -314,26 +314,76 @@ Approved by the user 2026-12-03 (asked one at a time):
   - Compare with SHA-256 / SHA-512 from ssfsha2 on the same harness.
 
 
-6. ROUGH SIZE, STACK, RAM AND SPEED (estimates; T06 replaces them with measurements)
-------------------------------------------------------------------------------------
-  Measured in T01 (permutation only; 10.11): Cortex-M4 -Os 804 B flash, 152 B stack;
-  Cortex-M0+ -Os 720 B, 152 B; Thumb-2 (ARMv7-A, Cortex-M4 proxy) 51,429 instructions per
-  permutation at -Os, 46,837 at -O2; x86-64 0.67 us (-O2) / 1.44 us (-Os) per permutation.
-  The estimates below predate these numbers.
-  Flash (Cortex-M4 -Os): permutation 1.0-1.5 KB, sponge/hash/XOF layers and DBC 1.0-1.5 KB,
-                         tables 240 B: about 2.5-3.5 KB total. HMAC-SHA3 adds ~0.2-0.4 KB to
-                         ssfhmac.
-  Context RAM          : ~212 B per SSFSHA3Context_t.
-  Stack                : permutation ~100-150 B incl. temporaries; deepest public call
-                         (one-shot hash) ~350-450 B including the on-stack context.
-  Speed                : compact 64-bit lanes on a 32-bit MCU in C: ~30-50 k cycles per
-                         permutation (to be measured). SHA3-256 ~250-400 cycles/byte;
-                         SHAKE128 ~200-300 cycles/byte on Cortex-M4. On x86-64 about
-                         1.5-3 k cycles per permutation.
-  Effect on ML-KEM     : an ML-KEM-768 encapsulation runs ~50-60 permutations, so at this
-                         speed Keccak alone is ~1.5-3 M cycles on Cortex-M4, above the
-                         survey's whole-operation estimate. If ML-KEM speed matters, the
-                         fused-round option (section 8) is the first lever; no API change.
+6. SIZE, STACK, RAM AND SPEED (measured in T06, 2026-12-04; method in 14.10)
+----------------------------------------------------------------------------
+  Flash (arm-none-eabi-gcc 15.2 -Os, --gc-sections, unit tests off; ssfsha3 + ssfcrypt):
+                              Cortex-M4   Cortex-M0+
+    whole module                2,080       1,972    (tools/stack-usage size SSFSHA3)
+    SSFSHA3_256 one-shot only   1,828       1,684
+    SHA-3 incremental only      1,720       1,564
+    SSFSHAKE128 one-shot only   1,760       1,612
+    SHAKE incremental only      1,652       1,492
+    SHA3-256 + SHAKE one-shots  2,132       2,028
+    SSFSHA3KeccakF1600 only       870         790
+    (ssfsha2 whole module: 3,894 / 4,080.)
+  Static RAM: none. Context: 216 B (210 on m68k, 212 on i386).
+  Stack (tools/stack-usage, static call graph; M4 / M0+):
+    SSFSHA3, SSFSHA3Shake (one-shots, own context)   456 / 464 B
+    SSFSHA3Update, SSFSHA3SpongeAbsorb               208 / 216 B
+    SSFSHA3End, SSFSHA3SpongeSqueeze                 216 / 224 B
+    SSFSHA3KeccakF1600 176, Begin 32, SpongeBegin 16, SpongeDeInit 24 B
+    Painted stack under qemu (ARMv7-A Thumb-2 -Os) agrees: one-shots 464 B; Begin / Update /
+    End with the caller's context on its frame 432 B.
+    (ssfsha2: SHA-256 one-shot 592 B, SHA-512 one-shot 1,224 B on M4, by both methods.)
+  Speed, executed instructions (qemu-arm; Thumb-2 = ARMv7-A -mthumb as Cortex-M4 proxy;
+  ARMv6-M = ssfsha3.c built for Cortex-M0+ in the same harness):
+                              Thumb-2 -Os  Thumb-2 -O2  ARMv6-M -Os   x86-64 -O2
+    Keccak-f[1600]              51,435       47,701       74,322        607 ns
+    SHA3-224    per byte          367          342          539         4.45 ns
+    SHA3-256    per byte          392          366          575         4.93 ns
+    SHA3-384    per byte          505          470          738         6.07 ns
+    SHA3-512    per byte          731          680        1,065         8.68 ns
+    SHAKE128 absorb / squeeze   317 / 315    296 / 294    466 / 460     3.85 / 3.86 ns
+    SHAKE256 absorb / squeeze   392 / 390    366 / 364    575 / 568     4.66 / 4.66 ns
+    SHA-256 (ssfsha2) per byte     60           54          104         2.30 ns
+    SHA-512 (ssfsha2) per byte    103           95          159         1.36 ns
+    SSFSHA3_256 call, 0 / 32 / 64 B   52,422 / 52,910 / 53,398 (Thumb-2 -Os)
+    SSFSHAKE256 call, 32 B in, 32 B out   52,904 (permutation + 1,469: 2.9% per-call cost)
+    SSFSHA256 call, 64 B   8,311
+  So on 32-bit ARM SHA3-256 costs about 6.5 times SHA-256 per byte at -Os; on x86-64 about
+  2 times. Instructions are not cycles: on Cortex-M4 most of these take one cycle and loads
+  one or two, so the ratios hold roughly; on Cortex-M0+ loads and branches take two.
+  The 64-bit shifts with variable counts are __aeabi_llsl / llsr calls on ARMv6-M.
+  Fused-round prototype V1 (U19, scratchpad only, not committed; 14.6, 14.10):
+                              shipped (D02)   V1 fused rounds
+    Thumb-2 -Os per perm.        51,435        11,705 (11,981 with its 200 B buffer wiped)
+    Thumb-2 -O2 per perm.        47,701        13,180
+    ARMv6-M -Os per perm.        74,322        21,589
+    x86-64 -O2 / -Os             607 / 1,339 ns  156 / 161 ns
+    Permutation flash, M4 -Os    770 B         1,778 B (1,586 code + 192 RC)
+    Permutation flash, M0+ -Os   686 B         2,028 B
+    Permutation stack, M4 -Os    168 B         304 B (200 B second state + round frame)
+    V1 is 4.3x (M4 proxy) / 3.4x (M0+) fewer instructions for about +1.0 KB (M4) / +1.3 KB
+    (M0+) flash and +136 B stack. A shipped version would also need its round locals
+    (spilled to an 88 B frame on M4) treated as secret.
+  Effect on ML-KEM / ML-DSA (M6): expected Keccak permutations per operation, counted from
+  the FIPS 203 / 204 algorithms (rejection-sampling blocks at their expected values):
+    ML-KEM-768  KeyGen 43  Encaps 44  Decaps 44 (53 with the 7.3 decapsulation-key hash
+                check). Per op: 9 SampleNTT x 3 blocks = 27 (matrix A, redone in Encaps and
+                in Decaps' re-encryption), H(ek) of 1,184 B = 9, J(z || c) of 1,120 B = 9,
+                PRF / G 1 each.
+    ML-DSA-65   KeyGen ~188  Sign ~320 (expected 5.1 iterations x 33)  Verify ~174, plus
+                one per 136 B of message. ExpandA 30 x 5 = 150 dominates; tr = H(pk) of
+                1,952 B = 15; per Sign iteration ExpandMask 5 x 5 + H(mu || w1) 7 +
+                SampleInBall 1.
+    Keccak instructions per operation (block cost incl. absorb / squeeze: shipped 52.9 K
+    Thumb-2 / 77.2 K ARMv6-M; V1 about 13.5 K / 24.5 K):
+                                Thumb-2 shipped   Thumb-2 V1   ARMv6-M shipped   ARMv6-M V1
+      ML-KEM-768 Encaps            2.3 M            0.6 M          3.4 M            1.1 M
+      ML-DSA-65 Verify             9.2 M            2.3 M         13.4 M            4.3 M
+      ML-DSA-65 Sign (expected)   16.9 M            4.3 M         24.7 M            7.8 M
+  These numbers are the input to the ML-KEM plan's choice between D02 (compact) and a
+  fused-round SSF_SHA3_CONFIG_* option; T06 changes nothing in the module.
 
 
 7. TASKS
@@ -377,7 +427,7 @@ Approved by the user 2026-12-03 (asked one at a time):
   Q1 D05..D12: approved as recommended 2026-12-03.
   Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4).
   Q3 CAVP vectors: whole files, 2026-12-03 (D13).
-  T01 done (10.11). T02 done (11.11). T03 done (12.11). T04 done (13.9). T06 planned (section 14); U19..U21 approved (14.9). Next: implement T06.
+  T01 done (10.11). T02 done (11.11). T03 done (12.11). T06 done (14.10). Remaining: T05 (HMAC-SHA3 in ssfhmac; needs its own approval).
 
 
 10. SHA3-T01 DETAILED PLAN: skeleton, wiring, Keccak-f[1600]
@@ -1213,3 +1263,57 @@ those for other modules.
       (a) Recommended: run ./ssf once at the end of T06, since T01..T04 added a module, a
           main.c entry and 23 headers and only module-only runs were done.
       (b) Do not run it (targeted runs only).
+
+14.10 RESULT (2026-12-04)
+  Figures are in section 6 (rewritten). This section records the checks and the method, so
+  the scratchpad harness (U20 (b)) can be rebuilt.
+  Portability (P1..P4): unit test passes under qemu (ssf-cross image, -pedantic -Werror,
+  OpenSSL off) on mips64 (5 s), aarch64 (4 s), riscv64 (4 s), m68k (12 s), mipsn32 (5 s),
+  armhf at -O0 (32 s) and -O3 (7 s), and i686 (7 s); with T01..T03 that covers every target
+  in tools/cross-test/targets except mipsel / mips64el / mipsn32el (little-endian MIPS,
+  covered in endianness terms by x86-64, aarch64 and riscv64). sizeof(SSFSHA3Context_t):
+  216 everywhere except i386 212 and m68k 210 (2-byte alignment of uint64_t); ssfsha3.md
+  updated. clang 23 -Weverything on ssfsha3.c: no warnings. clang UBSan +
+  implicit-conversion + integer-divide-by-zero on ssfsha3.c / _ut.c: pass. (clang's
+  -fsanitize=integer also flags well-defined unsigned wraparound; it fires first in
+  ssfaes.c via ssfprng and would fire on every Keccak rotation, so it was not used.)
+  SSF_SHA3_CONFIG_ENABLE 0: ssfsha3.c compiles to no symbols, the unit-test stub and main.c
+  build; g++ -std=c++17 -fsyntax-only on a file using the SHA-3 and SHAKE API: clean.
+  Size / stack (Z1..Z6): tools/stack-usage size SSFSHA3 SSFSHA2 and stack <entries>, CPU
+  cortex-m4 and cortex-m0plus. Subset flash from small apps linked against that tool's
+  objects (build/stack-usage/<cpu>/o) with the same flags, summing ssfsha3 + ssfcrypt
+  symbols. Painted stack: an ARMv7-A Thumb-2 -Os qemu build paints 8 KB below a noinline
+  frame, makes one call, finds the deepest write; agrees with the static figures (one-shots
+  464 B vs 456 B static on M4; SHA-256 / SHA-512 592 / 1,224 B exactly).
+  Speed (M1..M5): harness perf2.c <case> <len> <reps>, static arm-linux-gnueabihf-gcc
+  -mthumb -march=armv7-a+fp at -Os and -O2, traced with qemu-arm -d in_asm,exec,nochain,
+  executed instructions summed on the host. Per byte = difference between 4,096 and 8,192
+  bytes; per call = difference between 10 and 20 calls; per permutation = difference between
+  10 and 20 permutations. ARMv6-M: ssfsha3.c / ssfsha2.c built with arm-none-eabi-gcc
+  -mcpu=cortex-m0plus -Os, .ARM.attributes stripped, linked into the same harness with the
+  ARMv6-M libgcc __aeabi_llsl / llsr (from thumb/v6-m/nofp/libgcc.a) and
+  --no-warn-mismatch. Every traced run prints a SHA3-256 digest of its output; all 96 (32
+  cases x Thumb-2 -Os, -O2, ARMv6-M) matched the host build. x86-64: median of 5 timed
+  runs, Intel Core Ultra 9 285.
+  Speed variant (U19 (b)): V1 generated by a scratchpad script from FIPS 202 section 3.2
+  (rho offsets from Algorithm 2, pi from Algorithm 3; the generated rho table matches FIPS
+  202 Table 2): theta, then per output row rho + pi + chi into a second state, iota; rounds
+  ping-pong between the two buffers. Checked equal to SSFSHA3KeccakF1600 on 10,000 random
+  states and in every traced run. Not committed.
+  M6: permutation counts derived from FIPS 203 Algorithms 13-18 (K-PKE and ML-KEM
+  internal functions) and FIPS 204 Algorithms 6-8, 29-34 (ML-DSA internal functions,
+  ExpandA / ExpandS / ExpandMask / SampleInBall), with rejection sampling at expected block
+  counts (SampleNTT 3 blocks of 168 B; RejNTTPoly 5; RejBoundedPoly eta 4: 2 blocks of
+  136 B; ExpandMask gamma1 2^19: 5); ML-DSA-65 expected signing iterations 5.1 (FIPS 204
+  Table 1).
+  Side finding, not changed (outside this task): README.md footnote 13 gives SHA-2 a peak
+  stack of ~800 B (SHA-256 ~400 B); measured here 1,224 B for the SHA-512 one-shot and 592 B
+  for SHA-256 on Cortex-M4, by both static and painted methods.
+  Full host suite (P5, U21): ./build-linux.sh then ./ssf: all 68 module tests PASSED, exit 0,
+  64 s wall clock; ssfsha3 PASSED in under 1 s. No build warnings.
+  Deviations from 14.3..14.7:
+    - P3's clang integer sanitizer narrowed to implicit-conversion (reason above).
+    - Z4 used frame painting, not a painted thread stack: glibc's thread start-up writes about
+      6 KB of the provided stack, deeper than any SHA-3 call.
+    - Z2 subsets measured with stand-alone apps, since tools/stack-usage size selects by name
+      prefix and SSFSHA3_256() is a macro for SSFSHA3().

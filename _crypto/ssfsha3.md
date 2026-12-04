@@ -67,7 +67,7 @@ The module is written from the FIPS 202 text alone; no code from another impleme
   absorb, pad and squeeze code branches only on lengths and positions, which are public. Run
   time depends only on the input and output lengths.
 - `SSFSHA3Context_t` is 216 bytes on targets that align `uint64_t` to 8 (64-bit hosts, ARM
-  EABI) and 212 bytes on i386. It is usually on the stack; the one-shots keep one on their
+  EABI, MIPS, RISC-V), 212 bytes on i386 and 210 bytes on m68k. It is usually on the stack; the one-shots keep one on their
   own frame.
 - Use the named macros (`SSFSHA3_256()`, `SSFSHA3_256Begin()`, ...) in preference to passing
   `hashBitSize` directly. Size output buffers with the `SSF_SHA3_*_BYTE_SIZE` constants.
@@ -131,11 +131,53 @@ The module is written from the FIPS 202 text alone; no code from another impleme
     is 1, for SHAKE with several output lengths and with OpenSSL also squeezing in pieces.
 - The unit test's size is set by the CAVP vectors it compiles in; see
   [Unit-test options](#unit-test-options) and [Test data](#test-data).
-- Cost, measured on a 32-bit ARM (Thumb-2 under QEMU, gcc `-Os`): about 51,000 instructions per
-  permutation (one permutation per 72 to 168 bytes of input or SHAKE output, by rate). On
-  Cortex-M4 at `-Os` the module is about 2.1 KB of flash; the deepest calls, the one-shots
-  `SSFSHA3()` and `SSFSHA3Shake()`, use about 440 bytes of stack including their context. On a
-  host x86-64 at `-O2`, about 0.7 µs per permutation.
+- Size, stack and speed are in [Cost](#cost).
+
+<a id="cost"></a>
+
+### Cost
+
+Measured with arm-none-eabi-gcc 15.2 `-Os`, `--gc-sections`, unit tests off. Flash counts
+ssfsha3 and the `SSFCryptSecureZero` it uses; there is no static RAM.
+
+| Flash | Cortex-M4 | Cortex-M0+ |
+|-------|-----------|------------|
+| Whole module | 2,080 B | 1,972 B |
+| `SSFSHA3_256()` only | 1,828 B | 1,684 B |
+| SHA-3 Begin / Update / End only | 1,720 B | 1,564 B |
+| `SSFSHAKE128()` only | 1,760 B | 1,612 B |
+| SHAKE incremental macros only | 1,652 B | 1,492 B |
+| `SSFSHA3KeccakF1600()` only | 870 B | 790 B |
+
+| Peak stack (static call graph) | Cortex-M4 | Cortex-M0+ |
+|--------------------------------|-----------|------------|
+| `SSFSHA3()`, `SSFSHA3Shake()` (context on their own frame) | 456 B | 464 B |
+| `SSFSHA3Update()`, `SSFSHA3SpongeAbsorb()`, `SSFSHAKEAbsorb()` | 208 B | 216 B |
+| `SSFSHA3End()`, `SSFSHA3SpongeSqueeze()`, `SSFSHAKESqueeze()` | 216 B | 224 B |
+| `SSFSHA3KeccakF1600()` | 176 B | 176 B |
+
+Speed is given as executed instructions, counted under QEMU: Thumb-2 (ARMv7-A, a stand-in for
+Cortex-M4) and ARMv6-M (the module built for Cortex-M0+); x86-64 is time on a desktop CPU.
+Instructions are not cycles, but on Cortex-M4 most of these take one cycle and loads one or
+two.
+
+| Per byte (long input or output) | Thumb-2 `-Os` | ARMv6-M `-Os` | x86-64 `-O2` |
+|---------------------------------|---------------|---------------|--------------|
+| Keccak-f[1600], per permutation | 51,435 | 74,322 | 607 ns |
+| SHA3-224 / SHA3-256 | 367 / 392 | 539 / 575 | 4.5 / 4.9 ns |
+| SHA3-384 / SHA3-512 | 505 / 731 | 738 / 1,065 | 6.1 / 8.7 ns |
+| SHAKE128 absorb or squeeze | 317 | 466 | 3.9 ns |
+| SHAKE256 absorb or squeeze | 392 | 575 | 4.7 ns |
+| For comparison, ssfsha2 SHA-256 / SHA-512 | 60 / 103 | 104 / 159 | 2.3 / 1.4 ns |
+
+A short call costs one permutation plus about 1,000 to 1,500 instructions (Thumb-2) for set-up,
+padding, the contract checks and the wipe: `SSFSHA3_256()` of 32 bytes is 52,910 instructions,
+and `SSFSHAKE256()` of 32 bytes in and 32 out is 52,904.
+
+The permutation is written for size (compact loops over 64-bit lanes). A fused-round form,
+with each round as straight-line code, was measured at about 4 times fewer instructions
+(11,981 per permutation on Thumb-2, 21,589 on ARMv6-M) for about 1 KB more flash and 136 B more
+stack. It is not part of this module; `sha3_plan.txt` section 6 has the figures.
 
 <a id="test-data"></a>
 
@@ -202,7 +244,7 @@ The boundary tables, the spec-derived checks and the OpenSSL cross-check (when
 | `SSF_SHAKE128_RATE_BYTE_SIZE` / `SSF_SHAKE256_RATE_BYTE_SIZE` | Constant | `168` / `136` — SHAKE rates in bytes |
 | `SSF_SHA3_DOMAIN_SHA3` / `SSF_SHA3_DOMAIN_SHAKE` | Constant | `0x06` / `0x1F` — sponge domain bytes for SHA-3 and SHAKE |
 | <a id="ssf-sha3-sponge-max-rate-byte-size"></a>`SSF_SHA3_SPONGE_MAX_RATE_BYTE_SIZE` | Constant | `192` — largest sponge rate in bytes |
-| <a id="ssfsha3context-t"></a>`SSFSHA3Context_t` | Struct | Context for the hash, SHAKE and sponge layers (216 bytes; 212 on i386). Treat as opaque; pass by pointer. May be copied by assignment. |
+| <a id="ssfsha3context-t"></a>`SSFSHA3Context_t` | Struct | Context for the hash, SHAKE and sponge layers (216 bytes; 212 on i386, 210 on m68k). Treat as opaque; pass by pointer. May be copied by assignment. |
 
 <a id="functions"></a>
 

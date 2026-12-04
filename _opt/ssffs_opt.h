@@ -59,6 +59,11 @@ extern "C" {
 #define SSF_FS_EXHAUSTIVE_UNIT_TEST (0u)
 #endif
 
+/* 1 to run the long endurance unit test and print its report (slow), else 0 */
+#ifndef SSF_FS_ENDURANCE_TEST
+#define SSF_FS_ENDURANCE_TEST       (0u)
+#endif
+
 /* 1 to use the ssffssim NOR simulator as the port, 0 to define SSF_FS_PORT_READ/PROGRAM/ERASE */
 #ifndef SSF_FS_ENABLE_STORAGE_SIM
 #define SSF_FS_ENABLE_STORAGE_SIM   (1u)
@@ -109,6 +114,9 @@ extern "C" {
 #endif
 #if (SSF_FS_EXHAUSTIVE_UNIT_TEST != 0u) && (SSF_FS_EXHAUSTIVE_UNIT_TEST != 1u)
 #error SSF_FS_EXHAUSTIVE_UNIT_TEST must be 0 or 1.
+#endif
+#if (SSF_FS_ENDURANCE_TEST != 0u) && (SSF_FS_ENDURANCE_TEST != 1u)
+#error SSF_FS_ENDURANCE_TEST must be 0 or 1.
 #endif
 #if (SSF_FS_ENABLE_ENCRYPTION != 0u) && (SSF_FS_ENABLE_ENCRYPTION != 1u)
 #error SSF_FS_ENABLE_ENCRYPTION must be 0 or 1.

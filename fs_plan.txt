@@ -86,6 +86,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-V02 done 2026-12-04 (27.4); exhaustive run passed 2026-12-04.
              FS-V03 detailed plan written 2026-12-04 (section 28); D98..D100 approved
              2026-12-04 as recommended.
+             FS-V03 done 2026-12-04 (28.5); D98 amended twice (28.2).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3296,6 +3297,16 @@ One commit, TDD. Implements D56 (short run in the suite, long run behind an opt-
 
 D98  Spread bound with cold files.
      APPROVED 2026-12-04: (a), bound over the cycling sectors plus the never-erased check.
+     AMENDED 2026-12-04 (implementation finding): the bound is per workload, 2 for the
+     single-hot and 64 B workloads and 16 for the mixed one (4 hot 16..2500 B with
+     removes), whose spread measured 6 at 20,000 ops and 7 at 400,000 (about 22,700
+     erases per sector): bounded, not growing with run length.
+     AMENDED 2026-12-04 (long-run finding): a cold extent moves when its sector is reclaimed,
+     and the sector it lands in then stops cycling. So the never-erased rule is: the sector
+     holds cold data at the end, and never-erased sectors <= sectors that started with
+     cold data. While a sector holds a moved cold extent it falls behind (808 of 105,613
+     in the 12 KB long run), so the spread has no fixed bound once cold data moves; the
+     long run reports D98 and D99 and asserts neither (D56: report only).
      (a) Bound over the cycling sectors only (those erased at least once during the run):
          max - min <= 2; plus every never-erased sector holds only cold data (it held a
          cold file's extent at the start of the run and still does).
@@ -3355,3 +3366,59 @@ D100 Short-run workloads and time.
     the cold-sector note.
   - Done when: the short run passes at P = 16 and P = 1 within the 5 s budget (module-only
     driver); the long run passes once with its report recorded in 28.5.
+
+28.5 Result (2026-12-04)
+  Done. Changes:
+  - ssffs_ut.c: _SSFFSUTEndRun (workload table: ops, sectors, cold files, hot files and
+    size range, remove interval, D98 spread bound) and _SSFFSUTEndurance. Every 1,000 ops a
+    remount checks that Mount writes nothing, each header erase count = its start value +
+    the simulator's erases since, Stat min/max match, hot files match the model, cold files
+    are intact. D98 and D99 (with the 28.2 amendments) are asserted in the short run; the
+    long run reports them and still asserts the rest (contents, counts, FULL only when
+    len > Stat maxWriteBytes). The short run uses the cut-suite memory (8 of its 12
+    sectors); the long run has its own 32-sector buffer.
+  - _opt/ssffs_opt.h: SSF_FS_ENDURANCE_TEST (default 0, #error unless 0 or 1).
+  - ssffs.md: the option row; the reclaim note says leveling is dynamic only and that a
+    sector holding only unchanging files is not erased.
+  Short run (50,000 ops, plain): spread 1 / 6 / 1 (bounds 2 / 16 / 2); programmed/expected
+  1.000 / 1.015 / 1.000 at P = 16 (bound 1.10).
+  Timing (all ssffs tests, native, -O3): 4.2 s at P = 16, 4.65 s at P = 1. ASan/UBSan pass
+  at P = 16 and 1; encryption 0 passes; ssf and ssffs-p1 build; ssffs-p1 passes.
+  Mutation (endurance run first): opening the highest-count erased sector, opening the first
+  erased sector, least-gain victim (killed by the never-erased check; with D98 disabled,
+  least-gain is killed by D99 at 1.50), no erase-count increment (header cross-check). Not
+  killed by endurance, killed elsewhere: needs-erase order (only after faults), zero-gain
+  victims (app SSFFSReclaim only).
+  Long run (SSF_FS_ENDURANCE_TEST 1; P = 16 310 s, P = 1 303 s; all pass, FULL 0):
+    workload (2,000,000 ops unless noted)       P   vol    cycling min..max   never/cold  WA     life*
+    8 sect, 3 x 4000 cold, 1 hot 1 KB           16  plain  142856..142857     4/4         1.089   2.7
+                                                16  enc    142856..142857     4/4         1.105   2.7
+                                                1   plain  109090..109091     3/4         1.080   3.5
+                                                1   enc    136362..136363     4/4         1.080   2.8
+    8 sect, 2 x 4000 cold, 4 hot 16..2500 B,    16  plain  113876..113879     2/3         1.107   3.3
+      remove every 50th op                      16  enc    115444..115446     2/3         1.122   3.3
+                                                1   plain  107932..107933     2/3         1.069   3.5
+                                                1   enc    109398..109403     2/3         1.083   3.5
+    8 sect, 8 hot 64 B                          16  plain    8063..8064       0/0         1.815  47.2
+                                                16  enc      9258..9259       0/0         2.074  41.1
+                                                1   plain    6578..6579       0/0         1.640  57.8
+                                                1   enc      7575..7575       0/0         1.894  50.2
+    32 sect, 20 x 3800 cold, 1 hot 1 KB         16  plain   47618..47619     20/20        1.089   8.0
+      (section 7 worked example)                16  enc     47618..47619     20/20        1.105   8.0
+                                                1   plain   45453..45454     20/20        1.065   8.4
+                                                1   enc     45453..45454     20/20        1.080   8.4
+    16 sect, 1 x 4000 cold, 1 hot 12 KB         16  plain  104805..105613     1/2         1.049   0.9
+      (500,000 ops)                             16  enc    105377..105572     1/2         1.050   0.9
+                                                1   plain  103331..103333     1/2         1.032   0.9
+                                                1   enc    110713..110714     2/2         1.033   0.9
+    * years to 100,000 cycles on the most-erased sector at 1 op per minute.
+    never/cold: sectors never erased / sectors that started with cold data (fewer never-
+    erased means a cold extent moved and its old sector cycled).
+  Findings: dynamic leveling holds the cycling sectors within a few erases, except while a
+  sector holds a moved cold extent (12 KB P = 16: 808 behind). The section 7 worked example
+  estimated 8.8 years; measured 8.0 (P = 16) and 8.4 (P = 1), the gap being the slot and
+  padding overhead the estimate left out. Reclaim copies are 0 for a single hot file and
+  1-2% of programmed bytes with mixed sizes and removes. A 12 KB file saved once a minute
+  on 16 sectors wears the volume out in under a year (3.1 to 3.2 erases per save); the
+  static-leveling question (DEFER) does not change that, only a bigger volume or fewer
+  saves does.

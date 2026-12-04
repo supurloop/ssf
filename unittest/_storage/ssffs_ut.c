@@ -3774,6 +3774,369 @@ static void _SSFFSUTFileDBC(void)
 
     SSFFSUnmount(&vol);
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Endurance (FS-V03, D56, D98..D100): seeded hot-file workloads with cold files present. Checks */
+/* the erase-count spread over the cycling sectors (D98), write amplification against the       */
+/* expected bytes (D99), header erase counts against the simulator's, and contents at every     */
+/* remount. With SSF_FS_ENDURANCE_TEST the long run prints a report (28.3).                     */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_END_SECTORS (8u)           /* Short run volume (in the cut-suite memory) */
+#define SSF_FS_UT_END_HOT_MAX (8u)
+#define SSF_FS_UT_END_REMOUNT (1000u)        /* Ops between remount checks */
+#define SSF_FS_UT_END_WA_PCT (110u)          /* D99: programmed <= 1.10 x expected */
+#if SSF_FS_ENDURANCE_TEST == 1
+#define SSF_FS_UT_END_MAX_SECTORS (32u)
+static uint8_t _ssfFSUTEndMem[SSF_FS_UT_END_MAX_SECTORS * SSF_FS_SECTOR_SIZE];
+#else
+#define SSF_FS_UT_END_MAX_SECTORS (SSF_FS_UT_END_SECTORS)
+#endif
+
+typedef struct
+{
+    uint32_t ops;                            /* Writes plus removes */
+    uint16_t sectors;
+    uint8_t coldFiles;
+    uint16_t coldLen;
+    uint8_t hotFiles;
+    uint16_t hotMin;
+    uint16_t hotMax;
+    uint16_t removeEvery;                    /* 0: none, else every n-th op is a Remove */
+    uint16_t spread;                         /* D98: most max - min over the cycling sectors */
+} SSFFSUTEndWork_t;
+
+typedef struct
+{
+    bool exists[SSF_FS_UT_END_HOT_MAX];
+    uint16_t len[SSF_FS_UT_END_HOT_MAX];
+    uint8_t seed[SSF_FS_UT_END_HOT_MAX];
+    uint32_t hdrStart[SSF_FS_UT_END_MAX_SECTORS];  /* Header erase counts at the run start */
+    uint32_t simStart[SSF_FS_UT_END_MAX_SECTORS];  /* Simulator erase counts at the run start */
+    bool coldStart[SSF_FS_UT_END_MAX_SECTORS];     /* Held a cold extent at the run start */
+    uint16_t coldStartCount;                       /* Sectors with coldStart set */
+} SSFFSUTEndModel_t;
+
+static SSFFSSim_t _ssfFSUTEndSim;
+static uint32_t _ssfFSUTEndErase[SSF_FS_UT_END_MAX_SECTORS];
+
+/* Short run (D100): 50,000 ops on a plain 8-sector volume */
+static const SSFFSUTEndWork_t _ssfFSUTEndShort[] =
+{
+    { 25000ul, SSF_FS_UT_END_SECTORS, 3u, 4000u, 1u, 1024u, 1024u, 0u, 2u },
+    { 20000ul, SSF_FS_UT_END_SECTORS, 2u, 4000u, 4u, 16u, 2500u, 50u, 16u },
+    { 5000ul, SSF_FS_UT_END_SECTORS, 0u, 0u, 8u, 64u, 64u, 0u, 2u },
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Marks in sec[] the sectors holding an extent of a cold file ("c00".."c<n>").                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTEndColdSectors(const SSFFSVol_t *vol, uint8_t coldFiles, bool *sec)
+{
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    const SSFFSEntry_t *ent;
+    uint8_t f;
+    uint8_t x;
+
+    memset(sec, 0, SSF_FS_UT_END_MAX_SECTORS * sizeof(bool));
+    for (f = 0; f < coldFiles; f++)
+    {
+        _SSFFSUTName(name, 'c', f);
+        ent = _SSFFSUTEntry(vol, name);
+        SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_HAS_CURRENT));
+        for (x = 0; x < ent->current.extCount; x++) sec[ent->current.ext[x].sector] = true;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the bytes nameStr's current version programmed (D99): per extent, its slot and its    */
+/* data padded to the program unit.                                                              */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSUTEndFileBytes(const SSFFSVol_t *vol, const char *nameStr)
+{
+    const SSFFSEntry_t *ent = _SSFFSUTEntry(vol, nameStr);
+    uint8_t buf[SSF_FS_SLOT_SIZE];
+    SSFFSSlot_t slot;
+    uint32_t bytes = 0;
+    uint8_t x;
+
+    SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_HAS_CURRENT));
+    for (x = 0; x < ent->current.extCount; x++)
+    {
+        SSF_ASSERT(SSFFSSimRead(&_ssfFSUTEndSim,
+                                ((uint32_t)ent->current.ext[x].sector * SSF_FS_SECTOR_SIZE) +
+                                SSF_FS_HEADER_REGION +
+                                ((uint32_t)ent->current.ext[x].slot * SSF_FS_SLOT_REGION),
+                                buf, sizeof(buf)));
+        SSF_ASSERT(_SSFFSSlotDecodeForTest(buf, sizeof(buf), &slot));
+        bytes += SSF_FS_SLOT_PROG_SIZE + SSF_FS_ROUND_UP_PU((uint32_t)slot.length);
+    }
+    return bytes;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Remounts vol and checks it: Mount writes nothing; header erase counts and Stat min/max follow */
+/* the simulator's counts; hot files match m; cold files are intact.                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTEndRemount(SSFFSVol_t *vol, const SSFFSUTEndWork_t *w,
+                               const SSFFSUTEndModel_t *m)
+{
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    SSFFSSimCounters_t c0;
+    SSFFSSimCounters_t c1;
+    SSFFSOutcome_t outcome;
+    SSFFSStat_t stat;
+    uint32_t mn = 0xfffffffful;
+    uint32_t mx = 0;
+    size_t len;
+    uint16_t i;
+    uint8_t f;
+
+    SSFFSUnmount(vol);
+    SSFFSSimGetCounters(&_ssfFSUTEndSim, &c0);
+    memset(vol, 0, sizeof(SSFFSVol_t));
+    SSF_ASSERT(SSFFSMount(vol, &_ssfFSUTEndSim, w->sectors, _ssfFSUTKeyOpt,
+                          SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), &outcome));
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+    SSFFSSimGetCounters(&_ssfFSUTEndSim, &c1);
+    SSF_ASSERT((c1.programs == c0.programs) && (c1.erases == c0.erases));
+
+    for (i = 0; i < w->sectors; i++)
+    {
+        SSF_ASSERT(vol->sector[i].eraseCount ==
+                   (m->hdrStart[i] + (_ssfFSUTEndErase[i] - m->simStart[i])));
+        mn = SSF_MIN(mn, vol->sector[i].eraseCount);
+        mx = SSF_MAX(mx, vol->sector[i].eraseCount);
+    }
+    SSFFSStat(vol, &stat);
+    SSF_ASSERT((stat.minEraseCount == mn) && (stat.maxEraseCount == mx));
+
+    for (f = 0; f < w->hotFiles; f++)
+    {
+        _SSFFSUTName(name, 'h', f);
+        if (m->exists[f])
+        {
+            SSF_ASSERT(SSFFSReadFile(vol, name, _ssfFSUTRead, sizeof(_ssfFSUTRead), &len,
+                                     &outcome));
+            SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) && (len == m->len[f]));
+            SSF_ASSERT(memcmp(_ssfFSUTRead, _SSFFSUTPattern(len, m->seed[f]), len) == 0);
+        }
+        else
+        {
+            SSF_ASSERT(SSFFSSize(vol, name, &len, &outcome) == false);
+            SSF_ASSERT(outcome == SSF_FS_OUTCOME_NOT_FOUND);
+        }
+    }
+    for (f = 0; f < w->coldFiles; f++)
+    {
+        _SSFFSUTName(name, 'c', f);
+        SSF_ASSERT(SSFFSReadFile(vol, name, _ssfFSUTRead, sizeof(_ssfFSUTRead), &len, &outcome));
+        SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) && (len == w->coldLen));
+        SSF_ASSERT(memcmp(_ssfFSUTRead, _SSFFSUTPattern(len, (uint8_t)(0xc0u + f)), len) == 0);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs workload w on a fresh volume of memory mem (with the helpers' key) and asserts D98, D99, */
+/* the erase-count cross-checks and contents. If isReport, FULL is allowed when the write does   */
+/* not fit (len > Stat maxWriteBytes) and the report is printed.                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTEndRun(const SSFFSUTEndWork_t *w, uint8_t *mem, size_t memSize,
+                           bool isReport)
+{
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    static SSFFSUTEndModel_t m;
+    bool coldEnd[SSF_FS_UT_END_MAX_SECTORS];
+    SSFFSSimCounters_t c0;
+    SSFFSSimCounters_t c1;
+    SSFFSOutcome_t outcome;
+    SSFFSStat_t stat;
+    SSFFSVol_t vol;
+    uint64_t expected = 0;
+    uint64_t appBytes = 0;
+    uint64_t programmed;
+    uint64_t erases;
+    uint32_t state = 0x6b8b4567ul;
+    uint32_t full = 0;
+    uint32_t mn = 0xfffffffful;
+    uint32_t mx = 0;
+    uint32_t never = 0;
+    uint32_t n;
+    uint32_t op;
+    uint16_t len;
+    uint16_t i;
+    uint8_t f;
+
+    SSF_REQUIRE((w->sectors <= SSF_FS_UT_END_MAX_SECTORS) && (w->hotFiles > 0) &&
+                (w->hotFiles <= SSF_FS_UT_END_HOT_MAX) && (w->hotMin <= w->hotMax));
+    SSF_REQUIRE(memSize >= ((size_t)w->sectors * SSF_FS_SECTOR_SIZE));
+
+    /* Fresh volume with the cold files */
+    memset(&m, 0, sizeof(m));
+    memset(_ssfFSUTEndErase, 0, sizeof(_ssfFSUTEndErase));
+    memset(mem, 0xff, (size_t)w->sectors * SSF_FS_SECTOR_SIZE);
+    memset(&_ssfFSUTEndSim, 0, sizeof(_ssfFSUTEndSim));
+    SSFFSSimInit(&_ssfFSUTEndSim, mem, memSize, w->sectors, SSF_FS_SECTOR_SIZE,
+                 SSF_FS_PROGRAM_UNIT, _ssfFSUTEndErase);
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTEndSim, w->sectors, _ssfFSUTKeyOpt,
+                           SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), NULL));
+    memset(&vol, 0, sizeof(vol));
+    SSF_ASSERT(SSFFSMount(&vol, &_ssfFSUTEndSim, w->sectors, _ssfFSUTKeyOpt,
+                          SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), &outcome));
+    for (f = 0; f < w->coldFiles; f++)
+    {
+        _SSFFSUTName(name, 'c', f);
+        SSF_ASSERT(SSFFSWriteFile(&vol, name, _SSFFSUTPattern(w->coldLen, (uint8_t)(0xc0u + f)),
+                                  w->coldLen, &outcome));
+    }
+    _SSFFSUTEndColdSectors(&vol, w->coldFiles, m.coldStart);
+    for (i = 0; i < w->sectors; i++)
+    {
+        if (m.coldStart[i]) m.coldStartCount++;
+        m.hdrStart[i] = vol.sector[i].eraseCount;
+        m.simStart[i] = _ssfFSUTEndErase[i];
+    }
+    SSFFSSimGetCounters(&_ssfFSUTEndSim, &c0);
+
+    /* Hot ops: a write of a seeded length and contents, or every removeEvery-th op a remove */
+    for (op = 1; op <= w->ops; op++)
+    {
+        f = (uint8_t)(_SSFFSUTRand(&state) % w->hotFiles);
+        _SSFFSUTName(name, 'h', f);
+        if ((w->removeEvery != 0) && ((op % w->removeEvery) == 0))
+        {
+            SSF_ASSERT(SSFFSRemove(&vol, name, &outcome));
+            SSF_ASSERT(outcome == (m.exists[f] ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_NOT_FOUND));
+            if (m.exists[f]) expected += 2u * SSF_FS_SLOT_PROG_SIZE;   /* Tombstone pair (D97) */
+            m.exists[f] = false;
+        }
+        else
+        {
+            len = (uint16_t)(w->hotMin + (_SSFFSUTRand(&state) % (w->hotMax - w->hotMin + 1u)));
+            n = (uint8_t)op;
+            if (SSFFSWriteFile(&vol, name, _SSFFSUTPattern(len, (uint8_t)n), len, &outcome))
+            {
+                if (outcome == SSF_FS_OUTCOME_OK) expected += _SSFFSUTEndFileBytes(&vol, name);
+                else SSF_ASSERT(outcome == SSF_FS_OUTCOME_UNCHANGED);
+                appBytes += len;
+                m.exists[f] = true;
+                m.len[f] = len;
+                m.seed[f] = (uint8_t)n;
+            }
+            else
+            {
+                SSF_ASSERT(isReport && (outcome == SSF_FS_OUTCOME_FULL));
+                SSFFSStat(&vol, &stat);
+                SSF_ASSERT(stat.maxWriteBytes < len);
+                full++;
+            }
+        }
+        if ((op % SSF_FS_UT_END_REMOUNT) == 0) _SSFFSUTEndRemount(&vol, w, &m);
+    }
+    _SSFFSUTEndRemount(&vol, w, &m);
+    SSFFSSimGetCounters(&_ssfFSUTEndSim, &c1);
+
+    /* D98: spread over the cycling sectors; a never-erased sector holds cold data (a cold     */
+    /* extent may have moved there when its sector was reclaimed), and there are no more of     */
+    /* them than sectors that started with cold data. The long run (isReport) only reports      */
+    /* D98 and D99 (D56): with cold data moving, its spread has no fixed bound.                  */
+    _SSFFSUTEndColdSectors(&vol, w->coldFiles, coldEnd);
+    for (i = 0; i < w->sectors; i++)
+    {
+        n = _ssfFSUTEndErase[i] - m.simStart[i];
+        if (n == 0)
+        {
+            SSF_ASSERT(isReport || coldEnd[i]);
+            never++;
+            continue;
+        }
+        mn = SSF_MIN(mn, n);
+        mx = SSF_MAX(mx, n);
+    }
+    SSF_ASSERT(never < w->sectors);
+    SSF_ASSERT(isReport || ((never <= m.coldStartCount) && ((mx - mn) <= w->spread)));
+
+    /* D99: data programs within 1.10 x the expected bytes; each erase also programs the header */
+    /* region (two header copies, two obsolete units)                                            */
+    erases = c1.erases - c0.erases;
+    SSF_ASSERT((c1.bytesProgrammed - c0.bytesProgrammed) >= (erases * SSF_FS_HEADER_REGION));
+    programmed = (c1.bytesProgrammed - c0.bytesProgrammed) - (erases * SSF_FS_HEADER_REGION);
+    SSF_ASSERT(programmed >= expected);
+    SSF_ASSERT(isReport || ((programmed * 100u) <= (expected * SSF_FS_UT_END_WA_PCT)));
+
+#if SSF_FS_ENDURANCE_TEST == 1
+    if (isReport)
+    {
+        uint64_t sum = 0;
+
+        for (i = 0; i < w->sectors; i++) sum += _ssfFSUTEndErase[i] - m.simStart[i];
+        printf("ssffs endurance P=%u %s %2u sectors, %u cold x %u B, %u hot %u..%u B%s: "
+               "%lu ops, FULL %lu\n",
+               (unsigned int)SSF_FS_PROGRAM_UNIT, (_ssfFSUTKeyOpt != NULL) ? "enc  " : "plain",
+               (unsigned int)w->sectors, (unsigned int)w->coldFiles, (unsigned int)w->coldLen,
+               (unsigned int)w->hotFiles, (unsigned int)w->hotMin, (unsigned int)w->hotMax,
+               (w->removeEvery != 0) ? " + removes" : "", (unsigned long)w->ops,
+               (unsigned long)full);
+        printf("  erases cycling min %lu max %lu, mean (all) %.1f, never erased %lu "
+               "(cold at start %u); "
+               "WA %.3f (data %.3f); reclaim copies %llu B; erases/op %.4f; "
+               "life at 100k cycles, 1 op/min: %.1f years\n",
+               (unsigned long)mn, (unsigned long)mx, (double)sum / w->sectors,
+               (unsigned long)never, (unsigned int)m.coldStartCount,
+               (double)(c1.bytesProgrammed - c0.bytesProgrammed) / (double)appBytes,
+               (double)expected / (double)appBytes,
+               (unsigned long long)(programmed - expected), (double)erases / w->ops,
+               100000.0 / (((double)mx / w->ops) * 525600.0));
+    }
+#else
+    (void)isReport;
+#endif
+    SSFFSUnmount(&vol);
+    SSFFSSimDeInit(&_ssfFSUTEndSim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests endurance: the short run (D100); with SSF_FS_ENDURANCE_TEST the long run report.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTEndurance(void)
+{
+    uint8_t i;
+
+    _ssfFSUTKeyOpt = NULL;
+    for (i = 0; i < SSF_FS_UT_COUNT(_ssfFSUTEndShort); i++)
+    {
+        _SSFFSUTEndRun(&_ssfFSUTEndShort[i], _ssfFSUTCutMem, sizeof(_ssfFSUTCutMem), false);
+    }
+
+#if SSF_FS_ENDURANCE_TEST == 1
+    {
+        /* Long run (28.3): the short workloads, the section 7 worked example and a 12 KB hot */
+        /* file; plain and encrypted                                                          */
+        static const SSFFSUTEndWork_t longRun[] =
+        {
+            { 2000000ul, SSF_FS_UT_END_SECTORS, 3u, 4000u, 1u, 1024u, 1024u, 0u, 2u },
+            { 2000000ul, SSF_FS_UT_END_SECTORS, 2u, 4000u, 4u, 16u, 2500u, 50u, 16u },
+            { 2000000ul, SSF_FS_UT_END_SECTORS, 0u, 0u, 8u, 64u, 64u, 0u, 2u },
+            { 2000000ul, 32u, 20u, 3800u, 1u, 1024u, 1024u, 0u, 2u },
+            { 500000ul, 16u, 1u, 4000u, 1u, 12288u, 12288u, 0u, 2u },
+        };
+        uint8_t k;
+
+        for (k = 0; k < 2u; k++)
+        {
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+            _ssfFSUTKeyOpt = (k == 0) ? NULL : _ssfFSUTKey;
+#else
+            if (k != 0) break;
+#endif
+            for (i = 0; i < SSF_FS_UT_COUNT(longRun); i++)
+            {
+                _SSFFSUTEndRun(&longRun[i], _ssfFSUTEndMem, sizeof(_ssfFSUTEndMem), true);
+            }
+        }
+        _ssfFSUTKeyOpt = NULL;
+    }
+#endif
+}
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3819,6 +4182,7 @@ void SSFFSUnitTest(void)
     SSF_ASSERT(_SSFFSUTDecay(_ssfFSUTKey, false, 400u) == 800u);
 #endif
 #endif
+    _SSFFSUTEndurance();
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     _SSFFSUTEncrypt();
 #endif

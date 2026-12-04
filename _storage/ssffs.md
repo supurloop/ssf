@@ -60,7 +60,10 @@ module uses no heap: all state lives in a caller-owned volume struct.
   and `SSFFSRemove()` when they need space. `SSFFSReclaim()` runs one step and lets the app
   do this work at idle, so that later writes rarely have to wait for an erase. When reclaim
   needs a fresh sector it takes the erased one with the lowest erase count, and
-  `SSFFSStat()` reports the minimum and maximum erase counts.
+  `SSFFSStat()` reports the minimum and maximum erase counts. Leveling is dynamic only:
+  sectors that are rewritten stay within a few erases of each other, but a sector holding
+  only files that never change is not erased, so with cold files `minEraseCount` stays low
+  while the other sectors wear.
 - **Sizing for replace.** Because replace is atomic, the volume must hold the new copy of a
   file before the old one is released. `SSFFSStat()` reports `maxWriteBytes`: the largest
   file a write can store right now, after any lazy reclaim. See
@@ -365,6 +368,7 @@ recorded in every sector header: changing them makes existing volumes fail Mount
 | `SSF_FS_ENABLE_STORAGE_SIM` | `1` | `1` uses [`ssffssim`](ssffssim.md) as the port; `0` uses the `SSF_FS_PORT_*` macros. |
 | `SSF_FS_SIM_MAX_UNREADABLE` | `8` | `ssffssim` only: units it can mark unreadable at once. |
 | `SSF_FS_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test only: `1` runs the decay test on every bit of its volume (slow). |
+| `SSF_FS_ENDURANCE_TEST` | `0` | Unit test only: `1` runs the long endurance test and prints its wear report (slow). |
 
 <a id="resources"></a>
 

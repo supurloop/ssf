@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Writes unittest/_crypto/ssflms_ut_rfc9858.h from RFC 9858 Appendix A (Test Cases A.1..A.4).
+
+  python3 -I unittest/tools/gen_rfc9858_lms.py RFC9858_TXT
+
+RFC9858_TXT is the plain-text RFC from https://www.rfc-editor.org/rfc/rfc9858.txt; its sha256
+must match RFC_SHA256 below. Download it into a scratch directory; it is not committed.
+
+Each test case is an HSS public key, a message and an HSS signature (all L = 1), shown as
+figures whose caption follows the figure. Every value line has its hexadecimal value starting
+at column 15 (column 14 in A.4), after a space; a figure's bytes are the concatenation of its
+values in order. The script checks
+every length against the RFC 8554 / RFC 9858 parameter tables by walking each structure, and
+also writes each case as the bare LMS public key and signature (lms_plan.txt 10.5).
+
+Errata (checked 2026-12-04): 8749 (verified) retitles A.3 "SHAKE256/256", 8896 (reported)
+corrects the ASCII annotations of the messages; neither changes a hexadecimal value.
+"""
+import hashlib, os, re, sys
+
+RFC_SHA256 = '87562eee1657467b218c448c608e4605aa1149583e4f2fbf6f3fedfbd000360d'
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '_crypto', 'ssflms_ut_rfc9858.h')
+
+# Family: (option suffix, n = m)
+FAMILY = {'SHA256_M32': 32, 'SHA256_M24': 24, 'SHAKE_M32': 32, 'SHAKE_M24': 24}
+# LM-OTS typecode: (family, p); LMS typecode: (family, h)  [RFC 8554 Tables 1, 2; RFC 9858 1, 2]
+LMOTS = {}
+LMS = {}
+for base, fam in ((1, 'SHA256_M32'), (5, 'SHA256_M24'), (9, 'SHAKE_M32'), (13, 'SHAKE_M24')):
+    for i, p in enumerate((265, 133, 67, 34) if FAMILY[fam] == 32 else (200, 101, 51, 26)):
+        LMOTS[base + i] = (fam, p)
+for base, fam in ((5, 'SHA256_M32'), (10, 'SHA256_M24'), (15, 'SHAKE_M32'), (20, 'SHAKE_M24')):
+    for i, h in enumerate((5, 10, 15, 20, 25)):
+        LMS[base + i] = (fam, h)
+HEX = re.compile(r'^[0-9a-f]+$')
+CAPTION = re.compile(r'^\s+Figure \d+: (Private Key|Public Key|Message|Signature) for ')
+
+
+def figures(text):
+    """[(kind, bytes)] in order, for each figure of Appendix A."""
+    start = text.index('\nAppendix A.  Test Cases')
+    end = text.index('\nAuthors\' Addresses')
+    out, cur = [], bytearray()
+    for ln in text[start:end].split('\n'):
+        m = CAPTION.match(ln)
+        if m:
+            out.append((m.group(1), bytes(cur))); cur = bytearray(); continue
+        if len(ln) <= 15 or ln.startswith('Fluhrer') or ln.startswith('RFC 9858'): continue
+        if ln[:14].strip().startswith('('): continue
+        for col in (15, 14):
+            tok = ln[col:].split()
+            if ln[col - 1] == ' ' and ln[col] != ' ' and tok and HEX.match(tok[0]) and \
+                    (len(tok[0]) % 2 == 0):
+                cur += bytes.fromhex(tok[0])
+                break
+    return out
+
+
+def u32(b, at):
+    if at + 4 > len(b): sys.exit('gen_rfc9858_lms: truncated at %d' % at)
+    return int.from_bytes(b[at:at + 4], 'big')
+
+
+def lms_sig_len(b, at):
+    """Length of the LMS signature at b[at:], from its own typecodes; one family per tree."""
+    ots = u32(b, at + 4)
+    if ots not in LMOTS: sys.exit('gen_rfc9858_lms: LM-OTS type %d' % ots)
+    fam, p = LMOTS[ots]; n = FAMILY[fam]
+    lt = u32(b, at + 8 + n * (p + 1))
+    if lt not in LMS or LMS[lt][0] != fam: sys.exit('gen_rfc9858_lms: LMS type %d' % lt)
+    return 12 + n * (p + 1) + n * LMS[lt][1]
+
+
+def check(pub, sig):
+    """(family, bare LMS public key, bare LMS signature) of an L = 1 HSS key and signature."""
+    if u32(pub, 0) != 1 or u32(sig, 0) != 0: sys.exit('gen_rfc9858_lms: expected L = 1')
+    lt, ot = u32(pub, 4), u32(pub, 8)
+    if lt not in LMS or ot not in LMOTS or LMS[lt][0] != LMOTS[ot][0]:
+        sys.exit('gen_rfc9858_lms: public key types')
+    fam = LMS[lt][0]
+    if len(pub) != 4 + 24 + FAMILY[fam]: sys.exit('gen_rfc9858_lms: public key length')
+    if len(sig) != 4 + lms_sig_len(sig, 4): sys.exit('gen_rfc9858_lms: signature length')
+    n, p = FAMILY[fam], LMOTS[ot][1]
+    if sig[8:12] != pub[8:12] or sig[12 + n * (p + 1):16 + n * (p + 1)] != pub[4:8]:
+        sys.exit('gen_rfc9858_lms: signature types differ from the key')
+    return fam, pub[4:], sig[4:]
+
+
+def carray(name, data):
+    rows = [', '.join('0x%02x' % x for x in data[i:i + 12]) for i in range(0, len(data), 12)]
+    return 'static const uint8_t %s[%d] = {\n    %s\n};\n' % (name, len(data), ',\n    '.join(rows))
+
+
+def main():
+    if len(sys.argv) != 2: sys.exit(__doc__)
+    raw = open(sys.argv[1], 'rb').read()
+    if hashlib.sha256(raw).hexdigest() != RFC_SHA256:
+        sys.exit('gen_rfc9858_lms: %s is not the expected RFC 9858 text' % sys.argv[1])
+    figs = [f for f in figures(raw.decode('utf-8-sig')) if f[0] != 'Private Key']
+    if [k for k, _ in figs] != ['Public Key', 'Message', 'Signature'] * 4:
+        sys.exit('gen_rfc9858_lms: unexpected figure sequence %s' % [k for k, _ in figs])
+    parts = ['/* Generated by unittest/tools/gen_rfc9858_lms.py from RFC 9858 Appendix A; do not edit. */\n'
+             '/* Source: https://www.rfc-editor.org/rfc/rfc9858.txt, sha256 %s */\n' % RFC_SHA256[:16] +
+             '/* (full hash in the generator). Per test case: the HSS public key, message and        */\n'
+             '/* signature (L = 1), and the same as a bare LMS public key and signature.            */\n'
+             '#ifndef SSFLMS_UT_RFC9858_H_INCLUDE\n#define SSFLMS_UT_RFC9858_H_INCLUDE\n\n']
+    for tc in range(4):
+        pub, msg, sig = (figs[3 * tc + i][1] for i in range(3))
+        fam, lpub, lsig = check(pub, sig)
+        lt = u32(pub, 4); ot = u32(pub, 8)
+        parts.append('/* A.%d: %s, LMS type 0x%02x (h = %d), LM-OTS type 0x%02x (p = %d); */\n'
+                     '/* public key %d B, message %d B, signature %d B */\n'
+                     % (tc + 1, fam, lt, LMS[lt][1], ot, LMOTS[ot][1], len(pub), len(msg), len(sig)))
+        parts.append('#if SSF_LMS_CONFIG_ENABLE_%s == 1\n' % fam)
+        parts.append(carray('_utRfc9858A%dPub' % (tc + 1), pub))
+        parts.append(carray('_utRfc9858A%dMsg' % (tc + 1), msg))
+        parts.append(carray('_utRfc9858A%dSig' % (tc + 1), sig))
+        parts.append('#define _UT_RFC9858_A%d_TREE_PUB (&_utRfc9858A%dPub[4])\n' % (tc + 1, tc + 1))
+        parts.append('#define _UT_RFC9858_A%d_TREE_SIG (&_utRfc9858A%dSig[4])\n' % (tc + 1, tc + 1))
+        parts.append('#endif /* SSF_LMS_CONFIG_ENABLE_%s */\n\n' % fam)
+    parts.append('#endif /* SSFLMS_UT_RFC9858_H_INCLUDE */\n')
+    with open(OUT, 'w') as f: f.write(''.join(parts))
+    print('wrote %s' % os.path.relpath(OUT))
+
+
+if __name__ == '__main__':
+    main()

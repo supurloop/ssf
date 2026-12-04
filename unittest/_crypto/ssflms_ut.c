@@ -37,6 +37,65 @@
 
 #if SSF_CONFIG_LMS_UNIT_TEST == 1
 #if SSF_LMS_ENABLE
+#include "ssflms_ut_rfc9858.h"
+#include "ssflms_ut_acvp.h"
+#include "ssflms_ut_oracle.h"
+
+static uint8_t _utChunk[1000];
+static uint8_t _utCopy[16384];
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns byte i of the generated oracle message (gen_lms_oracle.py).                           */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _UTGenByte(size_t i)
+{
+    return (uint8_t)((i * 167u) + (i >> 9) + 7u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Verifies via the streaming calls in chunks of 1, 7, 64, 1000 B; msg NULL: generated message */
+/* --------------------------------------------------------------------------------------------- */
+static bool _UTStream(bool hss, const uint8_t *pub, size_t pubLen, const uint8_t *sig,
+                      size_t sigLen, const uint8_t *msg, size_t msgLen)
+{
+    static const size_t sizes[] = { 1u, 7u, 64u, 1000u };
+    SSFLMSContext_t ctx;
+    size_t at = 0;
+    size_t i = 0;
+    size_t n;
+    size_t k;
+
+    memset(&ctx, 0, sizeof(ctx));
+    /* The Begin result is not needed here: End repeats a false Begin */
+    if (hss) { (void)SSFLMSVerifyBegin(&ctx, pub, pubLen, sig, sigLen); }
+    else { (void)SSFLMSVerifyTreeBegin(&ctx, pub, pubLen, sig, sigLen); }
+    while (at < msgLen)
+    {
+        n = sizes[i % (sizeof(sizes) / sizeof(sizes[0]))];
+        if (n > (msgLen - at)) n = msgLen - at;
+        if (msg == NULL)
+        {
+            for (k = 0; k < n; k++) _utChunk[k] = _UTGenByte(at + k);
+            SSFLMSVerifyUpdate(&ctx, _utChunk, n);
+        }
+        else { SSFLMSVerifyUpdate(&ctx, &msg[at], n); }
+        at += n;
+        i++;
+    }
+    return SSFLMSVerifyEnd(&ctx);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Verifies one-shot, as HSS or as a bare LMS tree.                                              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _UTOneShot(bool hss, const uint8_t *pub, size_t pubLen, const uint8_t *sig,
+                       size_t sigLen, const uint8_t *msg, size_t msgLen)
+{
+    if (hss) return SSFLMSVerify(pub, pubLen, sig, sigLen, msg, msgLen);
+    return SSFLMSVerifyTree(pub, pubLen, sig, sigLen, msg, msgLen);
+}
+
+#if SSF_LMS_CONFIG_ENABLE_SHA256_M32 == 1
 #include "ssflms_ut_rfc8554.h"
 
 /* Layout of the Appendix F signatures (RFC 8554 Algorithm 6a, section 6.3) */
@@ -91,8 +150,13 @@ static void _UTLoadTc1(void)
 /* --------------------------------------------------------------------------------------------- */
 static bool _UTTc1(void)
 {
-    return SSFLMSVerify(_utPub, sizeof(_utRfc8554Tc1Pub), _utSig, sizeof(_utRfc8554Tc1Sig), _utMsg,
-                        sizeof(_utRfc8554Tc1Msg));
+    bool r = SSFLMSVerify(_utPub, sizeof(_utRfc8554Tc1Pub), _utSig, sizeof(_utRfc8554Tc1Sig),
+                          _utMsg, sizeof(_utRfc8554Tc1Msg));
+
+    /* Streaming must agree */
+    SSF_ASSERT(_UTStream(true, _utPub, sizeof(_utRfc8554Tc1Pub), _utSig,
+                         sizeof(_utRfc8554Tc1Sig), _utMsg, sizeof(_utRfc8554Tc1Msg)) == r);
+    return r;
 }
 
 #endif /* SSF_LMS_CONFIG_MAX_LEVELS >= 2u */
@@ -141,8 +205,9 @@ static void _SSFLMSUTRfc8554(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFLMSUTReject(void)
 {
-    static const uint32_t badLms[] = { 0u, 4u, 10u, 0x18u, 0xDDDDDDDDul, 0xFFFFFFFFul };
-    static const uint32_t badOts[] = { 0u, 5u, 0x10u, 0xDDDDDDDDul, 0xFFFFFFFFul };
+    /* Unknown codes, and codes of other families (RFC 9858) */
+    static const uint32_t badLms[] = { 0u, 4u, 10u, 0x18u, 0x19u, 0xDDDDDDDDul, 0xFFFFFFFFul };
+    static const uint32_t badOts[] = { 0u, 5u, 0x10u, 0x11u, 0xDDDDDDDDul, 0xFFFFFFFFul };
     static const uint32_t badL[] = { 0u, 1u, 3u, 8u, 9u, 0xFFFFFFFFul };
     static const uint32_t badNspk[] = { 0u, 2u, 7u, 8u, 0xFFFFFFFFul };
     size_t i;
@@ -317,6 +382,229 @@ static void _SSFLMSUTEdges(void)
     SSF_ASSERT_TEST(SSFLMSVerifyTree(&one, 1u, NULL, 1u, NULL, 0));
     SSF_ASSERT_TEST(SSFLMSVerifyTree(&one, 1u, &one, 1u, NULL, 1u));
 }
+#endif /* SSF_LMS_CONFIG_ENABLE_SHA256_M32 == 1 */
+
+#if (SSF_LMS_CONFIG_ENABLE_SHA256_M24 == 1) || (SSF_LMS_CONFIG_ENABLE_SHAKE_M32 == 1) || \
+    (SSF_LMS_CONFIG_ENABLE_SHAKE_M24 == 1)
+/* --------------------------------------------------------------------------------------------- */
+/* Checks one L = 1 RFC 9858 case: HSS and bare, one-shot and streamed, and a shorter message.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTRfc9858Case(const uint8_t *pub, size_t pubLen, const uint8_t *msg, size_t msgLen,
+                           const uint8_t *sig, size_t sigLen)
+{
+    SSF_ASSERT(SSFLMSVerify(pub, pubLen, sig, sigLen, msg, msgLen));
+    SSF_ASSERT(_UTStream(true, pub, pubLen, sig, sigLen, msg, msgLen));
+    SSF_ASSERT(SSFLMSVerifyTree(&pub[4], pubLen - 4u, &sig[4], sigLen - 4u, msg, msgLen));
+    SSF_ASSERT(_UTStream(false, &pub[4], pubLen - 4u, &sig[4], sigLen - 4u, msg, msgLen));
+    SSF_ASSERT(SSFLMSVerify(pub, pubLen, sig, sigLen, msg, msgLen - 1u) == false);
+    SSF_ASSERT(_UTStream(true, pub, pubLen, sig, sigLen, msg, msgLen - 1u) == false);
+}
+#endif
+
+/* --------------------------------------------------------------------------------------------- */
+/* T5: RFC 9858 Appendix A.                                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFLMSUTRfc9858(void)
+{
+#if SSF_LMS_CONFIG_ENABLE_SHA256_M24 == 1
+    _UTRfc9858Case(_utRfc9858A1Pub, sizeof(_utRfc9858A1Pub), _utRfc9858A1Msg,
+                   sizeof(_utRfc9858A1Msg), _utRfc9858A1Sig, sizeof(_utRfc9858A1Sig));
+    _UTRfc9858Case(_utRfc9858A4Pub, sizeof(_utRfc9858A4Pub), _utRfc9858A4Msg,
+                   sizeof(_utRfc9858A4Msg), _utRfc9858A4Sig, sizeof(_utRfc9858A4Sig));
+#endif
+#if SSF_LMS_CONFIG_ENABLE_SHAKE_M24 == 1
+    _UTRfc9858Case(_utRfc9858A2Pub, sizeof(_utRfc9858A2Pub), _utRfc9858A2Msg,
+                   sizeof(_utRfc9858A2Msg), _utRfc9858A2Sig, sizeof(_utRfc9858A2Sig));
+#endif
+#if SSF_LMS_CONFIG_ENABLE_SHAKE_M32 == 1
+    _UTRfc9858Case(_utRfc9858A3Pub, sizeof(_utRfc9858A3Pub), _utRfc9858A3Msg,
+                   sizeof(_utRfc9858A3Msg), _utRfc9858A3Sig, sizeof(_utRfc9858A3Sig));
+#endif
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T6: NIST ACVP LMS sigVer, both revisions.                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFLMSUTAcvp(void)
+{
+    const SSFLMSUTAcvp_t *c;
+
+    for (c = _utAcvpLms; c->pub != NULL; c++)
+    {
+        SSF_ASSERT(SSFLMSVerifyTree(c->pub, c->pubLen, c->sig, c->sigLen, c->msg, c->msgLen) ==
+                   c->pass);
+        SSF_ASSERT(_UTStream(false, c->pub, c->pubLen, c->sig, c->sigLen, c->msg, c->msgLen) ==
+                   c->pass);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the expected verdict of an oracle case in this build (levels above the maximum fail). */
+/* --------------------------------------------------------------------------------------------- */
+static bool _UTExpected(const SSFLMSUTOracle_t *c)
+{
+    return c->pass &&
+           ((c->hss == false) || (((uint32_t)c->sig[3] + 1u) <= SSF_LMS_CONFIG_MAX_LEVELS));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T7, T8: oracle signatures, each also with a signature or message byte changed; family rules.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFLMSUTOracle(void)
+{
+    const SSFLMSUTOracle_t *c;
+    uint8_t msg[64];
+
+    for (c = _utOracle; c->pub != NULL; c++)
+    {
+        /* The generated message is only streamed (it is not stored) */
+        if (c->msg != NULL)
+        {
+            SSF_ASSERT(_UTOneShot(c->hss, c->pub, c->pubLen, c->sig, c->sigLen, c->msg,
+                                  c->msgLen) == _UTExpected(c));
+        }
+        SSF_ASSERT(_UTStream(c->hss, c->pub, c->pubLen, c->sig, c->sigLen, c->msg, c->msgLen) ==
+                   _UTExpected(c));
+        if (_UTExpected(c) == false) continue;
+
+        SSF_ASSERT(c->sigLen <= sizeof(_utCopy));
+        memcpy(_utCopy, c->sig, c->sigLen);
+        _utCopy[c->sigLen / 2u] ^= 0x04u;
+        SSF_ASSERT(_UTStream(c->hss, c->pub, c->pubLen, _utCopy, c->sigLen, c->msg, c->msgLen) ==
+                   false);
+        if ((c->msg != NULL) && (c->msgLen > 0u))
+        {
+            SSF_ASSERT(c->msgLen <= sizeof(msg));
+            memcpy(msg, c->msg, c->msgLen);
+            msg[c->msgLen - 1u] ^= 0x80u;
+            SSF_ASSERT(_UTOneShot(c->hss, c->pub, c->pubLen, c->sig, c->sigLen, msg,
+                                  c->msgLen) == false);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the first oracle HSS case that verifies here with at least levels levels.            */
+/* --------------------------------------------------------------------------------------------- */
+static const SSFLMSUTOracle_t *_UTFindOracle(uint32_t levels, bool needMsg)
+{
+    const SSFLMSUTOracle_t *c;
+
+    for (c = _utOracle; c->pub != NULL; c++)
+    {
+        if (_UTExpected(c) && c->hss && ((c->msg != NULL) || (needMsg == false)) &&
+            ((((uint32_t)c->sig[3]) + 1u) >= levels)) return c;
+    }
+    return NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T9: the streaming lifecycle.                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFLMSUTStream(void)
+{
+    SSFLMSContext_t ctx;
+    SSFLMSContext_t zero;
+    const SSFLMSUTOracle_t *c = _UTFindOracle(1u, true);
+    uint8_t one = 0;
+
+    memset(&zero, 0, sizeof(zero));
+    SSF_ASSERT(c != NULL);
+
+    /* A valid signature: Begin true, End true and the context wiped; a second Begin works */
+    memset(&ctx, 0, sizeof(ctx));
+    SSF_ASSERT(SSFLMSVerifyBegin(&ctx, c->pub, c->pubLen, c->sig, c->sigLen));
+    SSFLMSVerifyUpdate(&ctx, c->msg, c->msgLen);
+    SSF_ASSERT(SSFLMSVerifyEnd(&ctx));
+    SSF_ASSERT(memcmp(&ctx, &zero, sizeof(ctx)) == 0);
+    SSF_ASSERT(SSFLMSVerifyBegin(&ctx, c->pub, c->pubLen, c->sig, c->sigLen));
+    SSFLMSVerifyUpdate(&ctx, c->msg, c->msgLen);
+    SSF_ASSERT(SSFLMSVerifyEnd(&ctx));
+
+    /* A false Begin is sticky: Update is ignored and End is false */
+    SSF_ASSERT(SSFLMSVerifyBegin(&ctx, c->pub, c->pubLen, c->sig, c->sigLen - 1u) == false);
+    SSFLMSVerifyUpdate(&ctx, c->msg, c->msgLen);
+    SSF_ASSERT(SSFLMSVerifyEnd(&ctx) == false);
+    SSF_ASSERT(memcmp(&ctx, &zero, sizeof(ctx)) == 0);
+
+    /* DeInit abandons a stream and wipes the context */
+    SSF_ASSERT(SSFLMSVerifyBegin(&ctx, c->pub, c->pubLen, c->sig, c->sigLen));
+    SSFLMSVerifyUpdate(&ctx, c->msg, 1u);
+    SSFLMSVerifyDeInit(&ctx);
+    SSF_ASSERT(memcmp(&ctx, &zero, sizeof(ctx)) == 0);
+
+#if SSF_LMS_CONFIG_MAX_LEVELS >= 2u
+    /* A bad upper level fails at Begin, before any message byte (U05) */
+    c = _UTFindOracle(2u, false);
+    SSF_ASSERT(c != NULL);
+    SSF_ASSERT(c->sigLen <= sizeof(_utCopy));
+    memcpy(_utCopy, c->sig, c->sigLen);
+    _utCopy[4u + 8u + 3u] ^= 0x01u;                    /* Level 0's C */
+    SSF_ASSERT(SSFLMSVerifyBegin(&ctx, c->pub, c->pubLen, _utCopy, c->sigLen) == false);
+    SSF_ASSERT(SSFLMSVerifyEnd(&ctx) == false);
+    SSF_ASSERT(SSFLMSVerifyBegin(&ctx, c->pub, c->pubLen, c->sig, c->sigLen));
+    SSF_ASSERT(SSFLMSVerifyEnd(&ctx) == false);         /* No message: the last level fails */
+#endif
+
+    /* Programming errors */
+    SSF_ASSERT_TEST(SSFLMSVerifyUpdate(&ctx, &one, 1u));
+    SSF_ASSERT_TEST(SSFLMSVerifyEnd(&ctx));
+    SSF_ASSERT_TEST(SSFLMSVerifyDeInit(&ctx));
+    SSF_ASSERT_TEST(SSFLMSVerifyBegin(NULL, &one, 1u, &one, 1u));
+    SSF_ASSERT_TEST(SSFLMSVerifyBegin(&ctx, NULL, 1u, &one, 1u));
+    SSF_ASSERT_TEST(SSFLMSVerifyBegin(&ctx, &one, 1u, NULL, 1u));
+    SSF_ASSERT_TEST(SSFLMSVerifyTreeBegin(NULL, &one, 1u, &one, 1u));
+    SSF_ASSERT_TEST(SSFLMSVerifyTreeBegin(&ctx, NULL, 1u, &one, 1u));
+    SSF_ASSERT_TEST(SSFLMSVerifyTreeBegin(&ctx, &one, 1u, NULL, 1u));
+    (void)SSFLMSVerifyBegin(&ctx, &one, 1u, &one, 1u);
+    SSF_ASSERT_TEST(SSFLMSVerifyBegin(&ctx, &one, 1u, &one, 1u));       /* Context in use */
+    SSF_ASSERT_TEST(SSFLMSVerifyTreeBegin(&ctx, &one, 1u, &one, 1u));
+    SSF_ASSERT_TEST(SSFLMSVerifyUpdate(&ctx, NULL, 1u));
+    SSF_ASSERT_TEST(SSFLMSVerifyUpdate(NULL, &one, 1u));
+    SSF_ASSERT_TEST(SSFLMSVerifyEnd(NULL));
+    SSF_ASSERT_TEST(SSFLMSVerifyDeInit(NULL));
+    SSFLMSVerifyDeInit(&ctx);
+    SSF_ASSERT_TEST(SSFLMSVerify(NULL, 1u, &one, 1u, NULL, 0));
+    SSF_ASSERT_TEST(SSFLMSVerifyTree(&one, 1u, &one, 1u, NULL, 1u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T10: the size macros.                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFLMSUTSizes(void)
+{
+    const SSFLMSUTOracle_t *c;
+
+    SSF_ASSERT(SSF_LMS_TREE_PUB_SIZE(32u) == 56u);
+    SSF_ASSERT(SSF_LMS_TREE_PUB_SIZE(24u) == 48u);
+    SSF_ASSERT(SSF_LMS_TREE_SIG_SIZE(32u, 34u, 32u, 5u) == 1292u);
+#if SSF_LMS_CONFIG_ENABLE_SHA256_M32 == 1
+    SSF_ASSERT(SSF_LMS_TREE_SIG_SIZE(32u, 34u, 32u, 5u) == sizeof(_utRfc8554Tc1L1Sig));
+    SSF_ASSERT(SSF_LMS_TREE_SIG_SIZE(32u, 67u, 32u, 10u) == sizeof(_utRfc8554Tc2L0Sig));
+#endif
+#if SSF_LMS_CONFIG_ENABLE_SHA256_M24 == 1
+    SSF_ASSERT(SSF_LMS_TREE_SIG_SIZE(24u, 26u, 24u, 5u) == (sizeof(_utRfc9858A1Sig) - 4u));
+    SSF_ASSERT(SSF_LMS_TREE_SIG_SIZE(24u, 51u, 24u, 20u) == (sizeof(_utRfc9858A4Sig) - 4u));
+#endif
+#if (SSF_LMS_CONFIG_ENABLE_SHA256_M32 == 1) || (SSF_LMS_CONFIG_ENABLE_SHAKE_M32 == 1)
+    SSF_ASSERT(SSF_LMS_TREE_SIG_SIZE_MAX == 9324u);
+    SSF_ASSERT(SSF_LMS_HSS_PUB_SIZE_MAX == 60u);
+    SSF_ASSERT(SSF_LMS_HSS_SIG_SIZE_MAX ==
+               (4u + ((SSF_LMS_CONFIG_MAX_LEVELS - 1u) * (9324u + 56u)) + 9324u));
+#else
+    SSF_ASSERT(SSF_LMS_TREE_SIG_SIZE_MAX == 5436u);
+    SSF_ASSERT(SSF_LMS_HSS_PUB_SIZE_MAX == 52u);
+    SSF_ASSERT(SSF_LMS_HSS_SIG_SIZE_MAX ==
+               (4u + ((SSF_LMS_CONFIG_MAX_LEVELS - 1u) * (5436u + 48u)) + 5436u));
+#endif
+    /* Every signature this build accepts fits the maxima */
+    for (c = _utOracle; c->pub != NULL; c++)
+    {
+        if (_UTExpected(c) == false) continue;
+        SSF_ASSERT(c->pubLen <= SSF_LMS_HSS_PUB_SIZE_MAX);
+        SSF_ASSERT(c->sigLen <= SSF_LMS_HSS_SIG_SIZE_MAX);
+    }
+}
 #endif /* SSF_LMS_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -325,12 +613,19 @@ static void _SSFLMSUTEdges(void)
 void SSFLMSUnitTest(void)
 {
 #if SSF_LMS_ENABLE
+#if SSF_LMS_CONFIG_ENABLE_SHA256_M32 == 1
     _SSFLMSUTRfc8554();
 #if SSF_LMS_CONFIG_MAX_LEVELS >= 2u
     _SSFLMSUTReject();
     _SSFLMSUTFlip();
 #endif
     _SSFLMSUTEdges();
+#endif /* SSF_LMS_CONFIG_ENABLE_SHA256_M32 */
+    _SSFLMSUTRfc9858();
+    _SSFLMSUTAcvp();
+    _SSFLMSUTOracle();
+    _SSFLMSUTStream();
+    _SSFLMSUTSizes();
 #endif /* SSF_LMS_ENABLE */
 }
 #endif /* SSF_CONFIG_LMS_UNIT_TEST */

@@ -932,6 +932,15 @@
     <ClInclude Include="_crypto\ssflms_ut_rfc8554.h">
       <Filter>_crypto</Filter>
     </ClInclude>
+    <ClInclude Include="_crypto\ssflms_ut_rfc9858.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\ssflms_ut_acvp.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\ssflms_ut_oracle.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
     <ClInclude Include="..\_crypto\ssfaesccm.h">
       <Filter>_crypto</Filter>
     </ClInclude>

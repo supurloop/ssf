@@ -40,37 +40,59 @@
 #if (SSF_LMS_CONFIG_ENABLE_SHA256_M32 != 0u) && (SSF_LMS_CONFIG_ENABLE_SHA256_M32 != 1u)
 #error SSF_LMS_CONFIG_ENABLE_SHA256_M32 must be 0 or 1.
 #endif
+#if (SSF_LMS_CONFIG_ENABLE_SHA256_M24 != 0u) && (SSF_LMS_CONFIG_ENABLE_SHA256_M24 != 1u)
+#error SSF_LMS_CONFIG_ENABLE_SHA256_M24 must be 0 or 1.
+#endif
+#if (SSF_LMS_CONFIG_ENABLE_SHAKE_M32 != 0u) && (SSF_LMS_CONFIG_ENABLE_SHAKE_M32 != 1u)
+#error SSF_LMS_CONFIG_ENABLE_SHAKE_M32 must be 0 or 1.
+#endif
+#if (SSF_LMS_CONFIG_ENABLE_SHAKE_M24 != 0u) && (SSF_LMS_CONFIG_ENABLE_SHAKE_M24 != 1u)
+#error SSF_LMS_CONFIG_ENABLE_SHAKE_M24 must be 0 or 1.
+#endif
+#if SSF_LMS_ENABLE_SHAKE && (SSF_SHA3_CONFIG_ENABLE != 1)
+#error The SSF_LMS SHAKE families need ssfsha3 (SSF_SHA3_CONFIG_ENABLE 1).
+#endif
 #if (SSF_LMS_CONFIG_MAX_LEVELS < 1u) || (SSF_LMS_CONFIG_MAX_LEVELS > 8u)
 #error SSF_LMS_CONFIG_MAX_LEVELS must be 1..8.
 #endif
 
 #if SSF_LMS_ENABLE
+#define SSF_LMS_CONTEXT_MAGIC (0x4C4D5331ul)    /* Streaming context validity marker */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Local defines                                                                                 */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_LMS_I_SIZE (16u)            /* Tree identifier I */
-#define SSF_LMS_MAX_N (32u)             /* Largest n or m of the enabled families */
+#define SSF_LMS_MAX_N (32u)             /* Largest n or m */
 #define SSF_LMS_D_PBLC (0x8080u)        /* Domain separators (RFC 8554 4.3, 4.5, 5.3) */
 #define SSF_LMS_D_MESG (0x8181u)
 #define SSF_LMS_D_LEAF (0x8282u)
 #define SSF_LMS_D_INTR (0x8383u)
 #define SSF_LMS_SIG_FIXED (12u)         /* q, LM-OTS type and LMS type in an LMS signature */
+#define SSF_LMS_PREFIX (SSF_LMS_I_SIZE + 6u)    /* I || u32str(q or r) || u16str(D or i) */
+#define SSF_LMS_FAMILY_SHAKE_M32 (2u)   /* Families 0..3: SHA-256 M32, M24, SHAKE M32, M24 */
 
-/* LM-OTS parameters (RFC 8554 Table 1) */
+/* LM-OTS parameters (RFC 8554 Table 1, RFC 9858 Table 1) */
 typedef struct
 {
+    uint8_t family;                     /* Hash family, 0..3 */
     uint8_t n;                          /* Hash output bytes */
     uint8_t w;                          /* Winternitz width in bits */
     uint16_t p;                         /* Chains */
     uint8_t ls;                         /* Checksum left shift */
 } SSFLMSOtsParams_t;
 
-/* LMS parameters (RFC 8554 Table 2) */
+/* LMS parameters (RFC 8554 Table 2, RFC 9858 Table 2) */
 typedef struct
 {
+    uint8_t family;                     /* Hash family, 0..3 */
     uint8_t m;                          /* Node bytes */
     uint8_t h;                          /* Tree height */
 } SSFLMSTreeParams_t;
+
+/* p and ls by n (32, 24) and width index (W1, W2, W4, W8) */
+static const uint16_t _ssfLMSP[2][4] = { { 265u, 133u, 67u, 34u }, { 200u, 101u, 51u, 26u } };
+static const uint8_t _ssfLMSLs[2][4] = { { 7u, 6u, 4u, 0u }, { 8u, 6u, 4u, 0u } };
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: reads a big-endian u32.                                                             */
@@ -91,20 +113,37 @@ static void _SSFLMSPut32(uint8_t *b, uint32_t v)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Internal: returns true if the hash family (0..3) is enabled.                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFLMSFamilyOn(uint8_t family)
+{
+    switch (family)
+    {
+    case 0u: return (SSF_LMS_CONFIG_ENABLE_SHA256_M32 == 1);
+    case 1u: return (SSF_LMS_CONFIG_ENABLE_SHA256_M24 == 1);
+    case 2u: return (SSF_LMS_CONFIG_ENABLE_SHAKE_M32 == 1);
+    default: return (SSF_LMS_CONFIG_ENABLE_SHAKE_M24 == 1);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Internal: returns true and the parameters if otsType is an enabled LM-OTS typecode.           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFLMSOtsParams(uint32_t otsType, SSFLMSOtsParams_t *op)
 {
+    uint8_t idx;
+
     SSF_REQUIRE(op != NULL);
 
-    switch (otsType)
-    {
-    case SSF_LMOTS_SHA256_N32_W1: op->n = 32u; op->w = 1u; op->p = 265u; op->ls = 7u; break;
-    case SSF_LMOTS_SHA256_N32_W2: op->n = 32u; op->w = 2u; op->p = 133u; op->ls = 6u; break;
-    case SSF_LMOTS_SHA256_N32_W4: op->n = 32u; op->w = 4u; op->p = 67u; op->ls = 4u; break;
-    case SSF_LMOTS_SHA256_N32_W8: op->n = 32u; op->w = 8u; op->p = 34u; op->ls = 0u; break;
-    default: return false;
-    }
+    /* Is it one of the 16 codes 1..16 (four families of four widths)? */
+    if ((otsType < SSF_LMOTS_SHA256_N32_W1) || (otsType > SSF_LMOTS_SHAKE_N24_W8)) return false;
+    idx = (uint8_t)(otsType - SSF_LMOTS_SHA256_N32_W1);
+    op->family = (uint8_t)(idx / 4u);
+    if (!_SSFLMSFamilyOn(op->family)) return false;
+    op->n = ((op->family & 1u) == 1u) ? 24u : 32u;
+    op->w = (uint8_t)(1u << (idx % 4u));
+    op->p = _ssfLMSP[op->family & 1u][idx % 4u];
+    op->ls = _ssfLMSLs[op->family & 1u][idx % 4u];
     return true;
 }
 
@@ -113,17 +152,17 @@ static bool _SSFLMSOtsParams(uint32_t otsType, SSFLMSOtsParams_t *op)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFLMSTreeParams(uint32_t lmsType, SSFLMSTreeParams_t *tp)
 {
+    uint8_t idx;
+
     SSF_REQUIRE(tp != NULL);
 
-    switch (lmsType)
-    {
-    case SSF_LMS_SHA256_M32_H5: tp->m = 32u; tp->h = 5u; break;
-    case SSF_LMS_SHA256_M32_H10: tp->m = 32u; tp->h = 10u; break;
-    case SSF_LMS_SHA256_M32_H15: tp->m = 32u; tp->h = 15u; break;
-    case SSF_LMS_SHA256_M32_H20: tp->m = 32u; tp->h = 20u; break;
-    case SSF_LMS_SHA256_M32_H25: tp->m = 32u; tp->h = 25u; break;
-    default: return false;
-    }
+    /* Is it one of the 20 codes 5..24 (four families of five heights)? */
+    if ((lmsType < SSF_LMS_SHA256_M32_H5) || (lmsType > SSF_LMS_SHAKE_M24_H25)) return false;
+    idx = (uint8_t)(lmsType - SSF_LMS_SHA256_M32_H5);
+    tp->family = (uint8_t)(idx / 5u);
+    if (!_SSFLMSFamilyOn(tp->family)) return false;
+    tp->m = ((tp->family & 1u) == 1u) ? 24u : 32u;
+    tp->h = (uint8_t)(5u * ((idx % 5u) + 1u));
     return true;
 }
 
@@ -165,7 +204,7 @@ static size_t _SSFLMSSigLen(const uint8_t *sig, size_t avail)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: returns the length of the LMS public key at pub[0..avail) and its parameters, or 0 */
-/* if it is not well formed.                                                                     */
+/* if it is not well formed or its two types use different hash functions (SP 800-208 4).        */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFLMSPubLen(const uint8_t *pub, size_t avail, SSFLMSOtsParams_t *op,
                             SSFLMSTreeParams_t *tp)
@@ -176,9 +215,9 @@ static size_t _SSFLMSPubLen(const uint8_t *pub, size_t avail, SSFLMSOtsParams_t 
     SSF_REQUIRE(op != NULL);
     SSF_REQUIRE(tp != NULL);
 
-    /* Are both types there and known? */
+    /* Are both types there, known and of one hash family? */
     if ((avail < 8u) || (!_SSFLMSTreeParams(_SSFLMSGet32(pub), tp)) ||
-        (!_SSFLMSOtsParams(_SSFLMSGet32(&pub[4]), op)))
+        (!_SSFLMSOtsParams(_SSFLMSGet32(&pub[4]), op)) || (op->family != tp->family))
     {
         /* No */
         return 0;
@@ -202,60 +241,182 @@ static uint8_t _SSFLMSCoef(const uint8_t *s, size_t i, uint8_t w)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: feeds msg[0..len) to a SHA-256 context in chunks the uint32_t length can carry.     */
+/* Internal: starts the family's hash in the context.                                            */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFLMSHashMsg(SSFSHA2_32Context_t *ctx, const uint8_t *msg, size_t len)
+static void _SSFLMSHashBegin(SSFLMSContext_t *ctx, uint8_t family)
+{
+    SSF_REQUIRE(ctx != NULL);
+
+#if SSF_LMS_ENABLE_SHAKE
+    /* Is it a SHAKE256 family? */
+    if (family >= SSF_LMS_FAMILY_SHAKE_M32) { SSFSHAKE256Begin(&ctx->hash.sha3); return; }
+#endif
+#if SSF_LMS_ENABLE_SHA256
+    SSFSHA256Begin(&ctx->hash.sha2);
+#endif
+    (void)family;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: feeds in[0..len) to the family's hash in the context.                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFLMSHashUpdate(SSFLMSContext_t *ctx, uint8_t family, const uint8_t *in,
+                              size_t len)
 {
     uint32_t chunk;
 
     SSF_REQUIRE(ctx != NULL);
-    SSF_REQUIRE((msg != NULL) || (len == 0u));
+    SSF_REQUIRE((in != NULL) || (len == 0u));
 
+#if SSF_LMS_ENABLE_SHAKE
+    /* Is it a SHAKE256 family? */
+    if (family >= SSF_LMS_FAMILY_SHAKE_M32) { SSFSHAKEAbsorb(&ctx->hash.sha3, in, len); return; }
+#endif
+#if SSF_LMS_ENABLE_SHA256
+    /* SHA-256 takes a uint32_t length: feed in chunks */
     while (len > 0u)
     {
         chunk = (len > 0x80000000ul) ? 0x80000000ul : (uint32_t)len;
-        SSFSHA256Update(ctx, msg, chunk);
-        msg = &msg[chunk];
+        SSFSHA256Update(&ctx->hash.sha2, in, chunk);
+        in = &in[chunk];
         len -= chunk;
     }
+#endif
+    (void)family; (void)chunk;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: computes the LM-OTS public key candidate Kc (RFC 8554 Algorithm 4b, step 3).        */
+/* Internal: finishes the family's hash in the context into out[0..n).                           */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFLMSOtsCandidate(const SSFLMSOtsParams_t *op, const uint8_t *id, uint32_t q,
-                                const uint8_t *otsSig, const uint8_t *msg, size_t msgLen,
-                                uint8_t *kc)
+static void _SSFLMSHashEnd(SSFLMSContext_t *ctx, uint8_t family, uint8_t *out, uint8_t n)
 {
-    SSFSHA2_32Context_t ctx;
+#if SSF_LMS_ENABLE_SHA256
+    uint8_t full[32];
+#endif
+
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(out != NULL);
+
+#if SSF_LMS_ENABLE_SHAKE
+    /* Is it a SHAKE256 family? Yes, SHAKE256/256 or SHAKE256/192 */
+    if (family >= SSF_LMS_FAMILY_SHAKE_M32)
+    {
+        SSFSHAKESqueeze(&ctx->hash.sha3, out, n);
+        SSFSHAKEDeInit(&ctx->hash.sha3);
+        return;
+    }
+#endif
+#if SSF_LMS_ENABLE_SHA256
+    /* SHA-256, or SHA-256/192: its leftmost 24 bytes (RFC 9858 2.1) */
+    SSFSHA256End(&ctx->hash.sha2, full, sizeof(full));
+    memcpy(out, full, n);
+#endif
+    (void)family;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: out[0..n) = the family's hash of in[0..len) (len > 0).                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFLMSHash(uint8_t family, const uint8_t *in, size_t len, uint8_t *out, uint8_t n)
+{
+#if SSF_LMS_ENABLE_SHA256
+    uint8_t full[32];
+#endif
+
+    SSF_REQUIRE(in != NULL);
+    SSF_REQUIRE(out != NULL);
+
+#if SSF_LMS_ENABLE_SHAKE
+    /* Is it a SHAKE256 family? */
+    if (family >= SSF_LMS_FAMILY_SHAKE_M32) { SSFSHAKE256(in, len, out, n); return; }
+#endif
+#if SSF_LMS_ENABLE_SHA256
+    SSFSHA256(in, (uint32_t)len, full, sizeof(full));
+    memcpy(out, full, n);
+#endif
+    (void)family;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: true if sig is exactly an LMS signature of the LMS key's types with a leaf q.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFLMSPrepare(const uint8_t *key, size_t keyLen, const uint8_t *sig, size_t sigLen,
+                           SSFLMSOtsParams_t *op, SSFLMSTreeParams_t *tp)
+{
+    size_t otsLen;
+
+    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(op != NULL);
+    SSF_REQUIRE(tp != NULL);
+
+    /* Is the public key well formed, with its exact length (Algorithm 6 steps 1, 2)? */
+    if ((keyLen == 0u) || (_SSFLMSPubLen(key, keyLen, op, tp) != keyLen)) return false;
+    otsLen = _SSFLMSOtsSigLen(op);
+
+    /* Is the signature exactly an LMS signature of the key's types (Algorithm 6a step 2)? */
+    if ((sigLen < (SSF_LMS_SIG_FIXED + (otsLen - 4u))) ||
+        (memcmp(&sig[4], &key[4], 4u) != 0) || (memcmp(&sig[4u + otsLen], key, 4u) != 0) ||
+        (sigLen != (SSF_LMS_SIG_FIXED + (otsLen - 4u) + ((size_t)tp->m * tp->h))))
+    {
+        /* No */
+        return false;
+    }
+    /* Is q a leaf of the tree? */
+    return (_SSFLMSGet32(sig) < (1ul << tp->h));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: starts Q = H(I || u32str(q) || u16str(D_MESG) || C || message) in the context.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFLMSQBegin(SSFLMSContext_t *ctx, const SSFLMSOtsParams_t *op, const uint8_t *key,
+                          const uint8_t *sig)
+{
+    uint8_t prefix[SSF_LMS_PREFIX];
+
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(op != NULL);
+    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE(sig != NULL);
+
+    memcpy(prefix, &key[8], SSF_LMS_I_SIZE);
+    memcpy(&prefix[SSF_LMS_I_SIZE], sig, 4u);
+    prefix[SSF_LMS_I_SIZE + 4u] = (uint8_t)(SSF_LMS_D_MESG >> 8);
+    prefix[SSF_LMS_I_SIZE + 5u] = (uint8_t)SSF_LMS_D_MESG;
+    _SSFLMSHashBegin(ctx, op->family);
+    _SSFLMSHashUpdate(ctx, op->family, prefix, sizeof(prefix));
+    _SSFLMSHashUpdate(ctx, op->family, &sig[8], op->n);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: true if the LM-OTS signature with Q leads up the path to the key's root T[1].       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFLMSRoot(SSFLMSContext_t *ctx, const SSFLMSOtsParams_t *op,
+                        const SSFLMSTreeParams_t *tp, const uint8_t *key, const uint8_t *sig,
+                        const uint8_t *q)
+{
     uint8_t qc[SSF_LMS_MAX_N + 2u];     /* Q || Cksm(Q) */
-    uint8_t chain[SSF_LMS_I_SIZE + 4u + 2u + 1u + SSF_LMS_MAX_N];
+    uint8_t chain[SSF_LMS_PREFIX + 1u + SSF_LMS_MAX_N];
+    uint8_t node[SSF_LMS_PREFIX + (2u * SSF_LMS_MAX_N)];
+    uint8_t *tmp = &node[SSF_LMS_PREFIX];
+    const uint8_t *y = &sig[8u + op->n];
+    const uint8_t *path = &sig[8u + _SSFLMSOtsSigLen(op)];
+    uint8_t top = (uint8_t)((1u << op->w) - 1u);
     uint16_t sum = 0;
     uint16_t i;
+    uint32_t r;
     uint8_t a;
     uint8_t j;
-    uint8_t top = (uint8_t)((1u << op->w) - 1u);
-    const uint8_t *c = &otsSig[4];
-    const uint8_t *y = &otsSig[4u + op->n];
 
+    SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(op != NULL);
-    SSF_REQUIRE(id != NULL);
-    SSF_REQUIRE(otsSig != NULL);
-    SSF_REQUIRE((msg != NULL) || (msgLen == 0u));
-    SSF_REQUIRE(kc != NULL);
-
-    /* Q = H(I || u32str(q) || u16str(D_MESG) || C || message) */
-    memcpy(chain, id, SSF_LMS_I_SIZE);
-    _SSFLMSPut32(&chain[SSF_LMS_I_SIZE], q);
-    chain[SSF_LMS_I_SIZE + 4u] = (uint8_t)(SSF_LMS_D_MESG >> 8);
-    chain[SSF_LMS_I_SIZE + 5u] = (uint8_t)SSF_LMS_D_MESG;
-    SSFSHA256Begin(&ctx);
-    SSFSHA256Update(&ctx, chain, SSF_LMS_I_SIZE + 6u);
-    SSFSHA256Update(&ctx, c, op->n);
-    _SSFLMSHashMsg(&ctx, msg, msgLen);
-    SSFSHA256End(&ctx, qc, op->n);
+    SSF_REQUIRE(tp != NULL);
+    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(q != NULL);
 
     /* Cksm(Q) (Algorithm 2), appended big-endian */
+    memcpy(qc, q, op->n);
     for (i = 0; i < (uint16_t)((op->n * 8u) / op->w); i++)
     {
         sum = (uint16_t)(sum + (top - _SSFLMSCoef(qc, i, op->w)));
@@ -264,98 +425,215 @@ static void _SSFLMSOtsCandidate(const SSFLMSOtsParams_t *op, const uint8_t *id, 
     qc[op->n] = (uint8_t)(sum >> 8);
     qc[op->n + 1u] = (uint8_t)sum;
 
-    /* Kc = H(I || u32str(q) || u16str(D_PBLC) || z[0] || ... || z[p-1]) */
+    /* Kc = H(I || u32str(q) || u16str(D_PBLC) || z[0] || ... || z[p-1]) (Algorithm 4b) */
+    memcpy(chain, &key[8], SSF_LMS_I_SIZE);
+    memcpy(&chain[SSF_LMS_I_SIZE], sig, 4u);
     chain[SSF_LMS_I_SIZE + 4u] = (uint8_t)(SSF_LMS_D_PBLC >> 8);
     chain[SSF_LMS_I_SIZE + 5u] = (uint8_t)SSF_LMS_D_PBLC;
-    SSFSHA256Begin(&ctx);
-    SSFSHA256Update(&ctx, chain, SSF_LMS_I_SIZE + 6u);
+    _SSFLMSHashBegin(ctx, op->family);
+    _SSFLMSHashUpdate(ctx, op->family, chain, SSF_LMS_PREFIX);
     for (i = 0; i < op->p; i++)
     {
         /* Complete chain i from step a: tmp = H(I || u32str(q) || u16str(i) || u8str(j) || tmp) */
         a = _SSFLMSCoef(qc, i, op->w);
         chain[SSF_LMS_I_SIZE + 4u] = (uint8_t)(i >> 8);
         chain[SSF_LMS_I_SIZE + 5u] = (uint8_t)i;
-        memcpy(&chain[SSF_LMS_I_SIZE + 7u], &y[(size_t)i * op->n], op->n);
+        memcpy(&chain[SSF_LMS_PREFIX + 1u], &y[(size_t)i * op->n], op->n);
         for (j = a; j < top; j++)
         {
-            chain[SSF_LMS_I_SIZE + 6u] = j;
-            SSFSHA256(chain, SSF_LMS_I_SIZE + 7u + op->n, &chain[SSF_LMS_I_SIZE + 7u], op->n);
+            chain[SSF_LMS_PREFIX] = j;
+            _SSFLMSHash(op->family, chain, SSF_LMS_PREFIX + 1u + op->n,
+                        &chain[SSF_LMS_PREFIX + 1u], op->n);
         }
-        SSFSHA256Update(&ctx, &chain[SSF_LMS_I_SIZE + 7u], op->n);
+        _SSFLMSHashUpdate(ctx, op->family, &chain[SSF_LMS_PREFIX + 1u], op->n);
     }
-    SSFSHA256End(&ctx, kc, op->n);
-}
+    _SSFLMSHashEnd(ctx, op->family, tmp, op->n);
 
-/* --------------------------------------------------------------------------------------------- */
-/* Internal: true if sig is a valid LMS signature of msg under the LMS public key (Algorithm 6). */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFLMSVerifyTree(const uint8_t *pub, size_t pubLen, const uint8_t *sig,
-                              size_t sigLen, const uint8_t *msg, size_t msgLen)
-{
-    SSFLMSOtsParams_t op = { 0u, 0u, 0u, 0u };
-    SSFLMSTreeParams_t tp = { 0u, 0u };
-    uint8_t node[SSF_LMS_I_SIZE + 4u + 2u + (2u * SSF_LMS_MAX_N)];
-    uint8_t *tmp = &node[SSF_LMS_I_SIZE + 6u];
-    const uint8_t *id = &pub[8];
-    const uint8_t *path;
-    uint32_t q;
-    uint32_t r;
-    uint8_t level;
-    size_t otsLen;
-
-    SSF_REQUIRE(pub != NULL);
-    SSF_REQUIRE(sig != NULL);
-    SSF_REQUIRE((msg != NULL) || (msgLen == 0u));
-
-    /* Is the public key well formed, with its exact length (Algorithm 6 steps 1, 2)? */
-    if ((pubLen == 0u) || (_SSFLMSPubLen(pub, pubLen, &op, &tp) != pubLen)) return false;
-    otsLen = _SSFLMSOtsSigLen(&op);
-
-    /* Is the signature exactly an LMS signature of the key's types (Algorithm 6a step 2)? */
-    if ((sigLen < (SSF_LMS_SIG_FIXED + (otsLen - 4u))) ||
-        (memcmp(&sig[4], &pub[4], 4u) != 0) || (memcmp(&sig[4u + otsLen], pub, 4u) != 0) ||
-        (sigLen != (SSF_LMS_SIG_FIXED + (otsLen - 4u) + ((size_t)tp.m * tp.h))))
-    {
-        /* No */
-        return false;
-    }
-    /* Is q a leaf of the tree? */
-    q = _SSFLMSGet32(sig);
-    if (q >= (1ul << tp.h)) return false;
-
-    /* Kc from the LM-OTS signature, then the leaf: H(I || u32str(r) || u16str(D_LEAF) || Kc) */
-    _SSFLMSOtsCandidate(&op, id, q, &sig[4], msg, msgLen, tmp);
-    memcpy(node, id, SSF_LMS_I_SIZE);
-    r = (1ul << tp.h) + q;
+    /* The leaf: H(I || u32str(r) || u16str(D_LEAF) || Kc), r = 2^h + q (Algorithm 6a) */
+    memcpy(node, &key[8], SSF_LMS_I_SIZE);
+    r = (1ul << tp->h) + _SSFLMSGet32(sig);
     _SSFLMSPut32(&node[SSF_LMS_I_SIZE], r);
     node[SSF_LMS_I_SIZE + 4u] = (uint8_t)(SSF_LMS_D_LEAF >> 8);
     node[SSF_LMS_I_SIZE + 5u] = (uint8_t)SSF_LMS_D_LEAF;
-    SSFSHA256(node, SSF_LMS_I_SIZE + 6u + op.n, tmp, tp.m);
+    _SSFLMSHash(tp->family, node, SSF_LMS_PREFIX + op->n, tmp, tp->m);
 
     /* Up the path: H(I || u32str(r / 2) || u16str(D_INTR) || left || right) */
-    path = &sig[8u + otsLen];
     node[SSF_LMS_I_SIZE + 4u] = (uint8_t)(SSF_LMS_D_INTR >> 8);
     node[SSF_LMS_I_SIZE + 5u] = (uint8_t)SSF_LMS_D_INTR;
-    for (level = 0; level < tp.h; level++)
+    for (i = 0; i < tp->h; i++)
     {
         /* Is the node a right child (odd)? */
         if ((r & 1u) == 1u)
         {
             /* Yes, the path node is on the left */
-            memcpy(&tmp[tp.m], tmp, tp.m);
-            memcpy(tmp, &path[(size_t)level * tp.m], tp.m);
+            memcpy(&tmp[tp->m], tmp, tp->m);
+            memcpy(tmp, &path[(size_t)i * tp->m], tp->m);
         }
         else
         {
             /* No, the path node is on the right */
-            memcpy(&tmp[tp.m], &path[(size_t)level * tp.m], tp.m);
+            memcpy(&tmp[tp->m], &path[(size_t)i * tp->m], tp->m);
         }
         r >>= 1;
         _SSFLMSPut32(&node[SSF_LMS_I_SIZE], r);
-        SSFSHA256(node, SSF_LMS_I_SIZE + 6u + (2u * (uint32_t)tp.m), tmp, tp.m);
+        _SSFLMSHash(tp->family, node, SSF_LMS_PREFIX + (2u * (size_t)tp->m), tmp, tp->m);
     }
     /* Is the candidate root T[1]? */
-    return (memcmp(tmp, &pub[8u + SSF_LMS_I_SIZE], tp.m) == 0);
+    return (memcmp(tmp, &key[8u + SSF_LMS_I_SIZE], tp->m) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: true if sig is a valid LMS signature of msg under key (context hash as scratch).    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFLMSVerifyLevel(SSFLMSContext_t *ctx, const uint8_t *key, size_t keyLen,
+                               const uint8_t *sig, size_t sigLen, const uint8_t *msg,
+                               size_t msgLen)
+{
+    SSFLMSOtsParams_t op;
+    SSFLMSTreeParams_t tp;
+    uint8_t q[SSF_LMS_MAX_N];
+
+    SSF_REQUIRE(ctx != NULL);
+
+    if (!_SSFLMSPrepare(key, keyLen, sig, sigLen, &op, &tp)) return false;
+    _SSFLMSQBegin(ctx, &op, key, sig);
+    _SSFLMSHashUpdate(ctx, op.family, msg, msgLen);
+    _SSFLMSHashEnd(ctx, op.family, q, op.n);
+    return _SSFLMSRoot(ctx, &op, &tp, key, sig, q);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: Begin for HSS (hss true) or a bare LMS tree; see SSFLMSVerifyBegin.                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFLMSBegin(SSFLMSContext_t *ctx, bool hss, const uint8_t *pub, size_t pubLen,
+                         const uint8_t *sig, size_t sigLen)
+{
+    SSFLMSOtsParams_t op;
+    SSFLMSTreeParams_t tp;
+    const uint8_t *key = pub;
+    size_t keyLen = pubLen;
+    size_t at = 0;
+    size_t sl;
+    size_t pl;
+    uint32_t levels = 1u;
+    uint32_t i;
+
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->magic != SSF_LMS_CONTEXT_MAGIC);
+    SSF_REQUIRE(pub != NULL);
+    SSF_REQUIRE(sig != NULL);
+
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->failed = true;
+    /* Is it HSS? */
+    if (hss)
+    {
+        /* Yes, are L and Nspk there, L in 1..MAX_LEVELS, and Nspk = L - 1 (RFC 8554 6.3)? */
+        if ((pubLen < 4u) || (sigLen < 4u)) goto done;
+        levels = _SSFLMSGet32(pub);
+        if ((levels < 1u) || (levels > SSF_LMS_CONFIG_MAX_LEVELS) ||
+            (_SSFLMSGet32(sig) != (levels - 1u)))
+        {
+            /* No */
+            goto done;
+        }
+        key = &pub[4];
+        keyLen = pubLen - 4u;
+        at = 4u;
+    }
+    /* Is the top key well formed? Its family is every level's (U06, SP 800-208 4) */
+    if (_SSFLMSPubLen(key, keyLen, &op, &tp) == 0u) goto done;
+    ctx->family = tp.family;
+
+    /* Each upper level's LMS signature over the next level's public key */
+    for (i = 0; i < (levels - 1u); i++)
+    {
+        sl = _SSFLMSSigLen(&sig[at], sigLen - at);
+        if (sl == 0u) goto done;
+        pl = _SSFLMSPubLen(&sig[at + sl], sigLen - at - sl, &op, &tp);
+        if ((pl == 0u) || (tp.family != ctx->family)) goto done;
+        if (!_SSFLMSVerifyLevel(ctx, key, keyLen, &sig[at], sl, &sig[at + sl], pl)) goto done;
+        key = &sig[at + sl];
+        keyLen = pl;
+        at += (sl + pl);
+    }
+    /* The last level's signature is the rest of the signature, exactly; start its Q */
+    if (!_SSFLMSPrepare(key, keyLen, &sig[at], sigLen - at, &op, &tp)) goto done;
+    ctx->family = op.family;
+    _SSFLMSQBegin(ctx, &op, key, &sig[at]);
+    ctx->pub = key;
+    ctx->sig = &sig[at];
+    ctx->failed = false;
+done:
+    ctx->magic = SSF_LMS_CONTEXT_MAGIC;
+    return (ctx->failed == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Starts streaming verification of an HSS signature; see ssflms.md.                             */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFLMSVerifyBegin(SSFLMSContext_t *ctx, const uint8_t *pub, size_t pubLen,
+                       const uint8_t *sig, size_t sigLen)
+{
+    return _SSFLMSBegin(ctx, true, pub, pubLen, sig, sigLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Starts streaming verification of a bare LMS signature; see ssflms.md.                         */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFLMSVerifyTreeBegin(SSFLMSContext_t *ctx, const uint8_t *pub, size_t pubLen,
+                           const uint8_t *sig, size_t sigLen)
+{
+    return _SSFLMSBegin(ctx, false, pub, pubLen, sig, sigLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Feeds the next message bytes; ignored after a false Begin.                                    */
+/* --------------------------------------------------------------------------------------------- */
+void SSFLMSVerifyUpdate(SSFLMSContext_t *ctx, const uint8_t *msgOpt, size_t msgLen)
+{
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->magic == SSF_LMS_CONTEXT_MAGIC);
+    SSF_REQUIRE((msgOpt != NULL) || (msgLen == 0u));
+
+    /* Did Begin succeed? */
+    if (ctx->failed == false) _SSFLMSHashUpdate(ctx, ctx->family, msgOpt, msgLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the verdict and wipes the context.                                                    */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFLMSVerifyEnd(SSFLMSContext_t *ctx)
+{
+    SSFLMSOtsParams_t op;
+    SSFLMSTreeParams_t tp;
+    uint8_t q[SSF_LMS_MAX_N];
+    bool valid = false;
+
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->magic == SSF_LMS_CONTEXT_MAGIC);
+
+    /* Did Begin succeed? */
+    if (ctx->failed == false)
+    {
+        /* Yes, finish Q and check the last level (its key was checked by Begin) */
+        (void)_SSFLMSPubLen(ctx->pub, SSF_LMS_TREE_PUB_SIZE_MAX, &op, &tp);
+        _SSFLMSHashEnd(ctx, ctx->family, q, op.n);
+        valid = _SSFLMSRoot(ctx, &op, &tp, ctx->pub, ctx->sig, q);
+    }
+    memset(ctx, 0, sizeof(*ctx));
+    return valid;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Abandons a stream and wipes the context.                                                      */
+/* --------------------------------------------------------------------------------------------- */
+void SSFLMSVerifyDeInit(SSFLMSContext_t *ctx)
+{
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->magic == SSF_LMS_CONTEXT_MAGIC);
+
+    memset(ctx, 0, sizeof(*ctx));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -364,45 +642,14 @@ static bool _SSFLMSVerifyTree(const uint8_t *pub, size_t pubLen, const uint8_t *
 bool SSFLMSVerify(const uint8_t *pub, size_t pubLen, const uint8_t *sig, size_t sigLen,
                   const uint8_t *msgOpt, size_t msgLen)
 {
-    const uint8_t *key;
-    size_t keyLen;
-    size_t at = 4u;
-    size_t sl;
-    size_t pl;
-    SSFLMSOtsParams_t op;
-    SSFLMSTreeParams_t tp;
-    uint32_t levels;
-    uint32_t i;
+    SSFLMSContext_t ctx;
 
-    SSF_REQUIRE(pub != NULL);
-    SSF_REQUIRE(sig != NULL);
     SSF_REQUIRE((msgOpt != NULL) || (msgLen == 0u));
 
-    /* Are L and Nspk there, L in 1..MAX_LEVELS, and Nspk = L - 1 (RFC 8554 6.3)? */
-    if ((pubLen < 4u) || (sigLen < 4u)) return false;
-    levels = _SSFLMSGet32(pub);
-    if ((levels < 1u) || (levels > SSF_LMS_CONFIG_MAX_LEVELS) ||
-        (_SSFLMSGet32(sig) != (levels - 1u)))
-    {
-        /* No */
-        return false;
-    }
-    /* Yes, each level's LMS signature over the next level's public key */
-    key = &pub[4];
-    keyLen = pubLen - 4u;
-    for (i = 0; i < (levels - 1u); i++)
-    {
-        sl = _SSFLMSSigLen(&sig[at], sigLen - at);
-        if (sl == 0u) return false;
-        pl = _SSFLMSPubLen(&sig[at + sl], sigLen - at - sl, &op, &tp);
-        if (pl == 0u) return false;
-        if (!_SSFLMSVerifyTree(key, keyLen, &sig[at], sl, &sig[at + sl], pl)) return false;
-        key = &sig[at + sl];
-        keyLen = pl;
-        at += (sl + pl);
-    }
-    /* The last level's signature over the message is the rest of the signature, exactly */
-    return _SSFLMSVerifyTree(key, keyLen, &sig[at], sigLen - at, msgOpt, msgLen);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)SSFLMSVerifyBegin(&ctx, pub, pubLen, sig, sigLen);
+    SSFLMSVerifyUpdate(&ctx, msgOpt, msgLen);
+    return SSFLMSVerifyEnd(&ctx);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -411,10 +658,13 @@ bool SSFLMSVerify(const uint8_t *pub, size_t pubLen, const uint8_t *sig, size_t 
 bool SSFLMSVerifyTree(const uint8_t *pub, size_t pubLen, const uint8_t *sig, size_t sigLen,
                       const uint8_t *msgOpt, size_t msgLen)
 {
-    SSF_REQUIRE(pub != NULL);
-    SSF_REQUIRE(sig != NULL);
+    SSFLMSContext_t ctx;
+
     SSF_REQUIRE((msgOpt != NULL) || (msgLen == 0u));
 
-    return _SSFLMSVerifyTree(pub, pubLen, sig, sigLen, msgOpt, msgLen);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)SSFLMSVerifyTreeBegin(&ctx, pub, pubLen, sig, sigLen);
+    SSFLMSVerifyUpdate(&ctx, msgOpt, msgLen);
+    return SSFLMSVerifyEnd(&ctx);
 }
 #endif /* SSF_LMS_ENABLE */

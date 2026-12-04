@@ -34,6 +34,7 @@ Status     : DRAFT 2026-12-04. Decisions D01..D06 (section 2) chosen by the user
              (all as recommended). Plan committed aa9ff8b. T01 DONE 2026-12-04 (9.10).
              T02 detailed plan (section 10) written 2026-12-04: U05..U08 approved 2026-12-04
              (all as recommended; U05 asked again after an accidental selection).
+             Plan committed d1e2e35. T02 DONE 2026-12-04 (10.10).
 
 Layout
   Section 1  Requirements: what RFC 8554 / SP 800-208 verification needs.
@@ -212,7 +213,8 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
           (detailed plan and result: section 9; HSS up to MAX_LEVELS came forward per U01)
           Module, opt header, build wiring, LM-OTS and LMS verify, HSS with L=1, the 1.3
           checks for those types; RFC 8554 Appendix F vectors.
-  LMS-T02 HSS, streaming API and the SP 800-208 families
+  LMS-T02 HSS, streaming API and the SP 800-208 families                   DONE 2026-12-04
+          (detailed plan and result: section 10)
           L up to MAX_LEVELS, the streaming form (D03), SHA-256/192 and SHAKE256 (D02);
           ACVP sigVer vectors; the oracle generator (D05); negative cases and mutation.
   LMS-T03 Documentation, portability and measurements
@@ -585,3 +587,61 @@ Supersedes the T02 entry in section 6 where they differ. One commit, TDD. Builds
       (a) Recommended: size macros only; SSFLMSSigInfo later if a user needs it.
       (b) Macros plus SSFLMSSigInfo.
       (c) Neither.
+
+10.10 RESULT (DONE 2026-12-04)
+  S1 red as expected (T1's streaming agreement failed on the stubs). S2 green on its first
+  run, host 0 warnings; the LMS test takes 0.9 s on the host and 5..9 s under qemu.
+  Implementation: family tables (typecode -> family, n / m, w, p, ls, h, computed, with the
+  p / ls tables by n); a hash shim over the context's union (SHA-256 truncated through a
+  32-byte temporary, or SHAKE256 squeezed to n); T01's LM-OTS / LMS code split into prepare
+  (types, lengths, q), Q start, and Kc + leaf + path; Begin checks every level and starts
+  the last level's Q; Update feeds Q; End finishes Q, checks the root, wipes. SSFLMSVerify /
+  SSFLMSVerifyTree are Begin + Update + End on a stack context.
+  Changes made during S3:
+    - Begin takes the context's family from the last level's key, not the top key. With the
+      U06 check removed (mutant) the two differ, and the old code then fed SHAKE data to a
+      SHA-256 context, which asserted instead of returning false.
+    - Test guards: _UTRfc9858Case compiled only when an RFC 9858 family is on; T10 checks
+      only the cases this build accepts; the bad-upper-level test (T9) may use the
+      generated-message case, so it runs at MAX_LEVELS 2.
+  Mutation: 28 mutants (T01's 15 rerun plus 13 new). 27 killed. The survivor is "q not
+  checked", equivalent as in T01: r = 2^h + q goes out of range, and the root cannot match.
+    New, all killed: SHA-224 used for SHA-256; /192 takes the rightmost bytes; one-shot and
+    streaming dispatch each swapped; U06 check removed; within-tree check removed; End
+    ignores failure; Update ignores failure; Begin skips upper levels; ls n24 W1; p n24 W4;
+    h formula; n by family.
+  gcov (default build): lines 100% of 247, branches executed 100%, taken 83%. Never taken:
+  disabled family (all four on; covered by the configuration runs), keyLen 0 at the last
+  level (Begin rejects it earlier), a SHA-256 update chunk over 2^31 bytes.
+  ASan / UBSan: clean. qemu mips / powerpc / i686 / armhf / m68k, -pedantic -Werror: pass.
+  Cortex-M4 / M0+ -Werror: ssflms.c and ssflms_ut.c clean.
+  Configurations (unit test run on each): every family alone, SHA-256 only, SHAKE only, all
+  four, MAX_LEVELS 1 / 2 / 3 / 8, MAX_LEVELS 1 with SHA-256/192 only: pass. All families 0:
+  no symbols, test passes as a stub. A switch of 2: #error. A SHAKE family with
+  SSF_SHA3_CONFIG_ENABLE 0: #error; SHA-3 off with both SHAKE families 0 compiles -Werror.
+  SSF_CONFIG_LMS_UNIT_TEST 0 (tree copy): ssflms.c, ssflms_ut.c, main.c compile -Werror.
+  tools/doccheck on ssflms.md: pass (4 blocks).
+  Measurements, gcc -Os:
+                                          Cortex-M4    Cortex-M0+
+    flash, ssflms.c, all four families    2,380 B      2,494 B      (+ ssfsha2 1,330 / 1,398,
+                                                                     ssfsha3 1,708 / 1,576)
+    flash, SHA-256 families only          about 2,210 B (object text 2,223 vs 2,397)
+    static RAM, ssflms.c                  0 B          0 B
+    SSFLMSContext_t                       232 B, 136 B without SHAKE
+    stack, SSFLMSVerify / VerifyTree      1,312 B      1,296 B      (context on the stack)
+    stack, Begin / Update / End           1,040 / 416 / 968 B   1,032 / 416 / 976 B
+  Instructions (qemu-arm Thumb-2, as 9.10, the 42.5 K baseline subtracted):
+    one H5 W8 level: SHA-256 18.7 M (Test Case 1 level 1), SHA-256/192 14.0 M (A.1),
+    SHAKE256/256 237.6 M (A.3), SHAKE256/192 157.8 M (A.2); Test Case 2 22.5 M (T01 22.28 M;
+    the shim adds about 1%). SHAKE costs about 13 times SHA-256 per call.
+  Deviations from the plan:
+    - Oracle signatures: pyhsslms chooses C at random, so a rerun of gen_lms_oracle.py writes
+      different, equally valid signatures; keys are reproducible.
+    - Rule cases R0..R3 added to the oracle data (otherwise-valid signatures that mix
+      families); without them the two family-rule mutants could not be killed.
+    - Oracle data 180 KB, not about 140 KB.
+    - Context 232 B, not about 300 B; one-shot stack grew from 1,024 to 1,312 B because the
+      context now sits in the one-shot frame.
+    - ACVP: the two sigVer sets hold 16 SHA-256/192 cases only (4 valid); the other families
+      rely on RFC 9858 and the oracle.
+  Not done in T02 (as planned): README row, config-matrix rows, Resources (T03).

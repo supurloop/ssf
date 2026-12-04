@@ -39,7 +39,9 @@ Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04,
              T03 detailed plan (section 13) written 2026-12-04: U09..U12 approved 2026-12-04
              (all as recommended). Plan committed f44b270. T03 implemented 2026-12-04 (see
              13.11); spot-checked with an ssfmlkem-only driver; full ./ssf not run; Windows
-             build not compiled.
+             build not compiled. Committed 5f54afd.
+             T04 detailed plan (section 14) written 2026-12-04: U13..U15 approved 2026-12-04
+             (all as recommended).
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -55,6 +57,7 @@ Layout
   Section 11 MLKEM-T01 detailed plan (skeleton, wiring, arithmetic).
   Section 12 MLKEM-T02 detailed plan (sampling, K-PKE, internal functions, ACVP).
   Section 13 MLKEM-T03 detailed plan (public API, input checks, remaining vectors, CT review).
+  Section 14 MLKEM-T04 detailed plan (documentation, source style audit).
 
 
 1. REQUIREMENTS
@@ -1067,3 +1070,124 @@ done TDD (13.9). Changes only the ML-KEM module, its unit test, generators and d
       other Wycheproof files do.
     - gen_cctv_mlkem_vectors.py is a sibling of gen_cctv_mlkem.py rather than an extension
       of it; the intermediate-values generator is unchanged.
+
+
+14. MLKEM-T04 DETAILED PLAN: documentation, source style audit
+==============================================================
+Supersedes the T04 entry in section 8 where they differ. One commit. No change to what the code
+does: source edits are comments and brace layout only, proved by identical object code (14.5).
+
+14.1 SCOPE
+  In : ssfmlkem.md completed (Resources, the function reference with an example per function,
+       usage examples (U15), the notes FIPS 203 asks implementers to know, the legal note with
+       the NIST license link, the DBC exception list); the root README.md Cryptography row;
+       the _crypto/README.md row; status (U13); ssfmlkem.c / .h audited against claude.ssf and
+       brought into line (U14).
+  Out: tools/stack-usage/ranges.cfg entry (not this task's file; T06), so the Resources
+       figures are measured by hand with the README's flags; speed re-measurement with the
+       fast permutation (T05 / T06); the key-pair check of FIPS 203 7.1 (not provided);
+       pqcrypto_survey.txt (it records no per-item implementation status, so nothing to
+       update).
+
+14.2 FINDINGS (audit at commit 5f54afd)
+  Source (ssfmlkem.c):
+  - 29 of the 52 function header comments run 2 to 6 lines; claude.ssf allows 1. Most carry
+    implementation detail a maintainer needs (workspace layout, the DecapsFromSeed identity,
+    the DivQ constant, which polynomial holds what), not caller information (U14).
+  - No non-trivial conditional has the question / "Yes, ..." / "No, ..." comments (14
+    conditionals), and several are one-line ifs without braces; ssfsha3.c, the reference,
+    has both.
+  - The _SSFMLKEMSignMask header names ct_branch_audit.txt (claude.ssf: no audit references
+    in source comments); the _SSFMLKEMSelectKey comment is two lines.
+  - The section banner "Mod-q arithmetic" is a 2-line banner over no function.
+  - ssfmlkem.h: to be read in full in S1 (the first grep found nothing).
+  Documentation (ssfmlkem.md):
+  - No Resources section in the standard form (every module doc has one since e03ec51); the
+    Cost section holds flash and stack as well as speed.
+  - No function reference: the Functions table has prototypes only, no anchors, parameters,
+    returns or examples, so doccheck compiles nothing.
+  - Missing notes:
+      FIPS 203 3.3: KeyGen and Encaps need fresh randomness from an approved RBG of at
+        least 128 / 192 / 256 bits of strength for 512 / 768 / 1024; SSF takes it from
+        SSFPortGetEntropy, so the port decides (as ssfx25519.md says for its key generation).
+      FIPS 203 3.3: K may be used directly as a symmetric key; further keys are derived per
+        SP 800-108 / SP 800-56C; a combined (hybrid) KEM is not automatically IND-CCA2
+        (SP 800-227), which matters for T07.
+      Reentrancy: no static or global state outside the unit test; every call is
+        independent.
+      The DBC exception list by name (claude.ssf requires it): the internal K-PKE and
+        arithmetic helpers.
+      The NIST patent-license summary link (pqcrypto_survey.txt 11.2 action); the URL is
+        checked to resolve before it goes in.
+      Choosing a parameter set (security categories, sizes, CNSA 2.0) and a key form
+        (seed versus expanded dk: storage 64 B versus 1632..3168 B, cost of DecapsFromSeed).
+      What a false return means for each function and that outputs are zeroed.
+  - Status line says "in development" (U13).
+  Other:
+  - Root README.md Cryptography table has no ML-KEM row.
+  - _crypto/README.md row says "in development ... (T03)".
+
+14.3 DOCUMENT CHANGES
+  ssfmlkem.md, in the layout of ssfx25519.md / ssfsha3.md:
+    - Intro: what ML-KEM is for (key establishment, a KEM not Diffie-Hellman: the sender
+      gets K and c in one call), the three sets, "implements FIPS 203".
+    - Notes: the findings above; existing notes kept and tightened.
+    - Cost: speed only (the T03 table); flash and stack move to Resources.
+    - Resources: Flash / Static RAM / Peak Stack / Heap, Cortex-M4 gcc -Os, thread support
+      off, measured by hand as ranges.py would (smallest lever setting: one set; largest: all
+      three), with a bullet naming the levers (the three set switches: the largest enabled
+      set fixes the stack).
+    - Definitions with anchors; Functions table with "e.g." links; Function Reference: one
+      entry per function (prototype, description, parameter table, returns, example).
+    - Usage Examples (U15).
+    - Implementation notes for maintainers (U14 (a)): what the long source headers say now.
+  Every example passes tools/doccheck, and each is also run as a program in the scratchpad
+  (round trip agrees, false paths behave as stated).
+  README.md, Cryptography table after SHA-3:
+    | [ML-KEM](_crypto/ssfmlkem.md) | ML-KEM key encapsulation (FIPS 203), ML-KEM-512 / 768
+    / 1024, with the FIPS 203 input checks; post-quantum key establishment | flash range |
+    -- | stack range | -- | Yes |
+  _crypto/README.md row: final wording per U13.
+
+14.4 SOURCE AUDIT (ssfmlkem.c, ssfmlkem.h)
+  Against claude.ssf: one-line function headers (U14); question / Yes / No comments and
+  braces on every non-trivial conditional; one-line inline comments; no change history,
+  design rationale or audit references; ASCII; 99 columns; each declaration on its own line;
+  parenthesized compound expressions; DBC on public functions (the exception list goes in
+  the .md). Comment and layout only.
+
+14.5 CHECKS
+  - Object code unchanged: ssfmlkem.o for Cortex-M4 and M0+ at -Os, and x86-64 -O2, with
+    debug info stripped, byte for byte equal to the 5f54afd build. If it differs, the edit
+    changed code and is undone.
+  - Host unit test (default sets) passes; ninja build without warnings; ARM -Werror compile.
+  - tools/doccheck on ssfmlkem.md; an anchor check (every (#x) link resolves) on
+    ssfmlkem.md and the two README rows.
+  - Full ./ssf not run unless asked.
+
+14.6 SEQUENCE (one commit)
+  S1 Source audit and fixes (14.4); object-code comparison; unit test.
+  S2 ssfmlkem.md (14.3); examples run in the scratchpad; doccheck; anchor check.
+  S3 Resources measurement; README.md and _crypto/README.md rows.
+  S4 Result into 14.8. Commit.
+
+14.7 DECISIONS FOR THIS TASK (U13..U15 approved 2026-12-04, each as recommended)
+  U13 APPROVED 2026-12-04: (a). Module status after T04.
+      (a) Recommended: drop "in development" at the end of T04 (ssfmlkem.md and both README
+          tables), as SHA3-T04 did (U17). The API is complete and validated; T05 changes
+          ssfsha3, T06 only re-measures, T07 / T08 use the module without changing it.
+      (b) Keep "in development" until T06.
+  U14 APPROVED 2026-12-04: (a). The implementation detail in the long source headers, when
+      they are cut to one line.
+      (a) Recommended: move it to an "Implementation notes" section of ssfmlkem.md
+          (workspace layout, DecapsFromSeed identity, DivQ constant, the streamed H(ek),
+          constant-time masks), so the reasoning survives for maintainers.
+      (b) Drop it; the one-line headers keep the FIPS 203 algorithm numbers.
+  U15 APPROVED 2026-12-04: (a). Usage examples beyond the per-function ones (each doc-checked).
+      (a) Recommended: two. A complete exchange (receiver KeyGen keeps the seed and sends ek;
+          sender Encaps; receiver DecapsFromSeed; K into ssfhkdf for session keys), and
+          the expanded-key form (ExpandKey once at start-up, then Decaps per message:
+          about 44% fewer instructions per decapsulation, 2,336 B more to keep for 768).
+      (b) Only the exchange.
+      (c) None beyond the per-function examples.
+

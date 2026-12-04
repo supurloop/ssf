@@ -210,6 +210,7 @@ _opt_header() {
         SSF_HMAC_CONFIG_*)  echo _opt/ssfhmac_opt.h ;;
         SSF_SHA3_CONFIG_*)  echo _opt/ssfsha3_opt.h ;;
         SSF_MLKEM_CONFIG_*) echo _opt/ssfmlkem_opt.h ;;
+        SSF_LMS_CONFIG_*) echo _opt/ssflms_opt.h ;;
         SSF_TLSC_CONFIG_*)  echo _opt/ssftlsc_opt.h ;;
         SSF_SM_MAX_ACTIVE_*) echo _opt/ssfsm_opt.h ;;
         SSF_CONFIG_*)       echo ssfport.h ;;

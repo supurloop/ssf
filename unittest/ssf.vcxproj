@@ -235,6 +235,8 @@
     <ClCompile Include="_crypto\ssfsha3_ut.c" />
     <ClCompile Include="..\_crypto\ssfmlkem.c" />
     <ClCompile Include="_crypto\ssfmlkem_ut.c" />
+    <ClCompile Include="..\_crypto\ssflms.c" />
+    <ClCompile Include="_crypto\ssflms_ut.c" />
     <ClCompile Include="..\_crypto\ssftls.c" />
     <ClCompile Include="_crypto\ssftls_ut.c" />
     <ClCompile Include="..\_crypto\ssfx25519.c" />
@@ -384,6 +386,7 @@
     <ClInclude Include="..\_crypto\ssfsha2.h" />
     <ClInclude Include="..\_crypto\ssfsha3.h" />
     <ClInclude Include="..\_crypto\ssfmlkem.h" />
+    <ClInclude Include="..\_crypto\ssflms.h" />
     <ClInclude Include="..\_crypto\ssftls.h" />
     <ClInclude Include="..\_crypto\ssfusexport.h" />
     <ClInclude Include="..\_crypto\ssfx25519.h" />
@@ -403,6 +406,7 @@
     <ClInclude Include="_crypto\acvp_mlkem.h" />
     <ClInclude Include="_crypto\cctv_mlkem.h" />
     <ClInclude Include="_crypto\wycheproof_mlkem.h" />
+    <ClInclude Include="_crypto\ssflms_ut_rfc8554.h" />
     <ClInclude Include="..\_debug\ssftrace.h" />
     <ClInclude Include="..\_ecc\ssfrs.h" />
     <ClInclude Include="..\_edc\ssfcrc16.h" />
@@ -464,6 +468,7 @@
     <ClInclude Include="..\_opt\ssfvted_opt.h" />
     <ClInclude Include="..\_opt\ssfsha3_opt.h" />
     <ClInclude Include="..\_opt\ssfmlkem_opt.h" />
+    <ClInclude Include="..\_opt\ssflms_opt.h" />
     <ClInclude Include="..\_opt\ssfx25519_opt.h" />
     <ClInclude Include="..\_opt\ssfx509_opt.h" />
     <ClInclude Include="..\_osal\ssflptask.h" />

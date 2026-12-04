@@ -31,7 +31,7 @@ Status     : DRAFT 2026-12-04. Decisions D01..D06 (section 2) chosen by the user
              asked one at a time (D02 (b), D06 (a) with ssfpkey and ssfcms added to the TODO
              list in section 7, the rest as recommended). Plan committed b790f90.
              T01 detailed plan (section 9) written 2026-12-04: U01..U04 approved 2026-12-04
-             (all as recommended).
+             (all as recommended). Plan committed aa9ff8b. T01 DONE 2026-12-04 (9.10).
 
 Layout
   Section 1  Requirements: what RFC 8554 / SP 800-208 verification needs.
@@ -158,7 +158,8 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
   bool SSFLMSVerifyEnd(SSFLMSContext_t *ctx);                        last level, the verdict
   bool SSFLMSSigInfo(...)  (maybe: parse types, L and sizes, for callers sizing buffers)
   Whether the raw LMS (non-HSS) public key form is also accepted is checked in T01: [RFC8554]
-  defines both; HSS with L=1 is what signers emit for firmware.
+  defines both; HSS with L=1 is what signers emit for firmware. Resolved in T01: both, by
+  U02 (a) (SSFLMSVerifyTree for the bare LMS form).
 
 3.2 Internals
   Parse with bounds checks into views (no copies); per-level: LM-OTS candidate key
@@ -203,7 +204,8 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
 
 6. TASKS
 --------
-  LMS-T01 Skeleton, options, parsing and LMS verification (SHA-256 M32)
+  LMS-T01 Skeleton, options, parsing and LMS verification (SHA-256 M32)   DONE 2026-12-04
+          (detailed plan and result: section 9; HSS up to MAX_LEVELS came forward per U01)
           Module, opt header, build wiring, LM-OTS and LMS verify, HSS with L=1, the 1.3
           checks for those types; RFC 8554 Appendix F vectors.
   LMS-T02 HSS, streaming API and the SP 800-208 families
@@ -362,3 +364,53 @@ plus integration wiring; no existing module's code changes.
           layer hands those bytes to the same check); independent single-tree cases come
           with ACVP and the oracle in T02.
       (b) T01 also brings the ACVP LMS sigVer vectors for SHA-256 M32 forward from T02.
+
+9.10 RESULT (2026-12-04)
+  Files: _crypto/ssflms.h / .c / .md, _opt/ssflms_opt.h, unittest/_crypto/ssflms_ut.c,
+  unittest/_crypto/ssflms_ut_rfc8554.h, unittest/tools/gen_rfc8554_lms.py; wiring per 9.5
+  (ssfoptions.h, ssfport.h, unittest/main.c, the three ninja files, build-cross.ninja.in,
+  ssf.vcxproj / .filters, the features.sh mapping).
+  Generator: reads the RFC text (sha256 checked), parses Appendix F by its value column and
+  checks every structure length against Tables 1 / 2 by walking the HSS layout; writes Test
+  Cases 1 (L=2, H5/W8 over H5/W8; 60 / 162 / 2,644 B) and 2 (L=2, H10/W4 over H5/W8; 60 /
+  131 / 3,860 B) and each level as a bare LMS triple.
+  Red step: with the stubs returning false, T1 failed at its first verification; the negative
+  tests passed trivially. Green after S2. Two test bugs found on the way and fixed: the Nspk
+  loop first reused the L list, which holds 1, the valid Nspk for L=2; and with MAX_LEVELS 1
+  the T2 / T3 helpers were unused (-Werror), now under the same #if as T2 / T3.
+  Tests: T1..T4 green on the host (0.34 s), under ASan / UBSan (ssflms.c, ssflms_ut.c and
+  ssfsha2.c instrumented), and under qemu on mips and powerpc (big-endian), i686, armhf and
+  m68k, -pedantic -Werror, LMS-only program in the ssf-cross image. The ninja build: no
+  warnings. Cortex-M4 / M0+ -Werror compile of ssflms.c and ssflms_ut.c: clean.
+  gcov of ssflms.c: 96.9% of lines, every branch executed, 82% taken both ways. Not reached:
+  the W1 / W2 and H15 / H20 / H25 parameter rows (Appendix F has none; T02's ACVP and oracle
+  vectors cover them), the 2 GiB message-chunk branch, and the SSF_REQUIRE failure arms.
+  Mutation (9.6 list and more), each built against the unchanged test: checksum omitted; ls
+  ignored; chain bound -1; chain start +1; odd / even swapped; D_LEAF <-> D_INTR, D_PBLC <->
+  D_MESG, D_PBLC -> D_LEAF; trailing bytes accepted; Nspk unchecked; OTS or LMS type vs key
+  unchecked; coef shift wrong; public key length not exact; wrong leaf number: all fail a
+  test. Chain bound +1 hangs (j is uint8_t and 2^8 - 1 is its maximum): killed by timeout.
+  L upper bound +1 survives the default build (a valid 9-level signature needs a signer)
+  and is killed with MAX_LEVELS 1. q unchecked survives: equivalent at the API, since an
+  out-of-range q changes Q, the leaf number and every node number, so the root cannot match;
+  the check stays as the RFC's mandatory early reject. T02's oracle adds keys of other shapes.
+  Configuration: MAX_LEVELS 1 builds and passes (Appendix F's L=2 rejected); switch 0
+  compiles to no symbols, the test a stub; MAX_LEVELS 0 and 9 and a switch value of 2 hit
+  their #errors; with SSF_CONFIG_LMS_UNIT_TEST 0, ssflms.c, ssflms_ut.c and main.c compile
+  -Werror (checked on a copy of the tree: ssfport.h is reached from root headers first, so a
+  shadow include directory does not override it). features.sh: mapping only; rows are T03.
+  tools/doccheck on ssflms.md: pass (2 blocks).
+  Measurements, gcc -Os:
+                                          Cortex-M4    Cortex-M0+
+    flash, ssflms.c (run.sh size)         1,332 B      1,396 B      (+ ssfsha2 1,330 / 1,398)
+    static RAM, ssflms.c                  0 B          0 B
+    stack, SSFLMSVerify (stack.py)        1,024 B      1,040 B
+    stack, SSFLMSVerifyTree               984 B        1,000 B
+  Deepest path: _SSFLMSVerifyTree (376 B on M4: the LM-OTS step is inlined, so the frame
+  holds a SHA-256 context, Q || Cksm, the chain and node buffers) > SSFSHA2_32 > End > block
+  (336 B). Instructions (qemu-arm, ARMv7-A Thumb-2 as the M4
+  proxy, -d in_asm,exec,nochain summed on the host, baseline run subtracted): Test Case 2
+  22.28 M, Test Case 1 38.19 M. About 4.4 K per SHA-256 call; a W8 level averages about 4,340
+  chain hashes, a W4 level about 500, so W8 dominates both cases.
+  Not done in T01 (as planned): the streaming API, SP 800-208 families, ACVP and oracle
+  vectors (T02); README row, config-matrix rows, Resources (T03).

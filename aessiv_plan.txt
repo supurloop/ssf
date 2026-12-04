@@ -32,7 +32,8 @@ Status     : DRAFT 2026-12-04. Work in worktree ../ssf-aessiv, branch aessiv (of
              written 2026-12-04; A11..A12 approved 2026-12-04.
              T02 done 2026-12-04 (section 7.11). T03 detailed plan (section 8)
              written 2026-12-04; A13 approved 2026-12-04.
-             T03 done 2026-12-04 (section 8.10). Next: V01 detailed plan.
+             T03 done 2026-12-04 (section 8.10). V01 detailed plan (section 9)
+             written 2026-12-04; its decisions A14..A15 not yet asked.
 
 Layout
   Section 1  What the file system needs (consumer contract).
@@ -43,6 +44,7 @@ Layout
   Section 6  AESSIV-T01 detailed plan (ssfaescmac).
   Section 7  AESSIV-T02 detailed plan (ssfaessiv).
   Section 8  AESSIV-T03 detailed plan (documentation, Resources, style audit).
+  Section 9  AESSIV-V01 detailed plan (cross-check vectors, configurations).
 
 
 1. CONSUMER CONTRACT (from fs_plan.txt)
@@ -751,3 +753,98 @@ helpers, parentheses), so T01 / T02's tests and mutation checks are the safety n
     - Two statements were left out of ssfaessiv.md because they weren't checked against the
       RFC text: a section number for nonce use (the doc cites example A.2 instead) and a
       specific message limit per key (the doc gives a general key-rotation note).
+
+
+9. AESSIV-V01 DETAILED PLAN: cross-check vectors and configurations
+===================================================================
+Written 2026-12-04, before the task starts. Where this differs from the V01 entry in section 4,
+this section wins. One commit: test data, generators, test code and wiring. No module source
+changes, unless a vector exposes a bug; then it becomes its own TDD fix, reported first.
+
+9.1 SCOPE
+  In : Wycheproof AES-CMAC and AES-SIV-CMAC vectors (committed JSON, generator, generated
+       headers, tests); a committed oracle generator for multi-component AD vectors (A14);
+       all cross targets (A15); ASan / UBSan; a final status update with commit hashes.
+  Out: a fuzz harness (unittest/tools/fuzz has one for AES-CTR; it could be offered later);
+       new configuration options (neither module has any); the merge back to mqtt (asked
+       separately when V01 is done, per section 5).
+
+9.2 FINDINGS THAT SHAPE THE WORK
+  - Precedent: Wycheproof JSON lives in unittest/tools/wycheproof_data/, and a
+    unittest/tools/gen_wycheproof_<x>.py script writes unittest/_crypto/wycheproof_<x>.h after
+    recomputing every test with Python. That script stops on any disagreement
+    (gen_wycheproof_hmac.py with hmac / hashlib). Source: github.com/C2SP/wycheproof
+    testvectors_v1.
+  - Both files exist upstream (checked 2026-12-04, downloaded only to the scratchpad):
+      aes_cmac_test.json (mac_test_schema_v1, 311 tests): AES-128 / 192 / 256 groups, each 21
+        valid + 81 invalid, all with 128-bit tags; plus 5 invalid tests whose key sizes (0, 8,
+        64, 160 and 320 bits) are DBC assertions in SSF. The generator skips those 5 and
+        reports the count.
+      aes_siv_cmac_test.json (daead_test_schema_v1, 442 tests): 256 / 384 / 512-bit keys,
+        about 40 valid and 108 invalid each. Each test has one "aad" and ct = V || C.
+  - AD convention: SIV treats "no AD" and "one empty AD component" differently (T02 T7). The
+    generator settles which Wycheproof uses by recomputing with Python cryptography both ways.
+    One component, even when empty, is expected (the Tink convention). It fails if neither
+    convention, or both, match every test.
+  - Oracle: Python cryptography 50.0.0 is installed (AESSIV, cmac.CMAC). Wycheproof has only
+    single-AD SIV tests, so multi-component AD (0..5 components, empty components, lengths
+    around 16 and up to 300) still needs the oracle generator. It also absorbs the A11 inline
+    vectors (T02 T5), which move from ssfaessiv_ut.c into the generated header.
+  - Cross targets: unittest/tools/cross-test/targets has 12 (aarch64, armhf, i686, m68k,
+    mips, mipsel, mips64, mips64el, mipsn32, mipsn32el, powerpc, riscv64). run.sh runs the full
+    unit suite on each. The module-only drivers from T01 / T02 run in the same image.
+
+9.3 DESIGN
+  unittest/tools/wycheproof_data/aes_cmac_test.json and aes_siv_cmac_test.json, as downloaded.
+  unittest/tools/gen_wycheproof_aes.py writes unittest/_crypto/wycheproof_aescmac.h and
+    wycheproof_aessiv.h. Entries use the existing headers' form (C string literals of \x
+    escapes with separate lengths, the tcId, and a valid flag). Every test is recomputed with
+    Python cryptography first: a valid CMAC tag must match and an invalid one must differ; a
+    valid SIV ct must equal encrypt(key, msg, [aad]) and an invalid one must fail decryption.
+    The docstring gives the source, schema, file names and the cryptography version.
+  unittest/tools/gen_aessiv_oracle.py writes unittest/_crypto/aessiv_oracle.h. The table is
+    deterministic (inputs from a fixed seed, so reruns give the same header): all three key
+    sizes; AD counts 0..5 with lengths 0..40 including empty components; plaintext lengths
+    0, 1, 15, 16, 17, 31, 32, 33, 47, 64, 100 and 300. About 72 entries.
+  Tests:
+    ssfaescmac_ut.c T9  Wycheproof: per test, the one-shot full tag equals (valid) or differs
+                        from (invalid) the expected tag; incremental at the midpoint split
+                        agrees with the one-shot.
+    ssfaessiv_ut.c  T10 Wycheproof: valid: Encrypt gives V || C, Tag gives V, Decrypt gives msg
+                        and true. Invalid: Decrypt gives false with pt zeroized (separate and
+                        in place).
+                    T11 Oracle table: Encrypt, Tag and Decrypt as in T10. T5 then reads its
+                        vectors from the header (the A11 inline arrays are removed).
+  Wiring: ssf.vcxproj / .filters ClInclude entries for the three headers (as the ML-KEM headers
+    have). Ninja needs nothing (headers are implicit).
+
+9.4 SEQUENCE (one commit)
+  S1  Copy the JSON in; write the generators; run them, which also proves Python agrees
+      with every test; write T9 / T10 / T11 and move T5. Run the drivers; any failure is
+      reported before a fix.
+  S2  Host drivers (OpenSSL on and off), ASan / UBSan, both mutation scripts (all killed),
+      ninja build and build-asan.ninja build with 0 warnings, Cortex-M4 / M0+ -Werror compile
+      of the test files (record the test object sizes).
+  S3  Cross targets per A15.
+  S4  Status: plan header and section 4 marked done with the T01, T02, T03 and V01 hashes.
+      Record the result in 9.7. Commit. Then ask about merging back to mqtt.
+
+9.5 CHECKS
+  As in S2 and S3. Full ./ssf not run unless asked (and not on the cross targets unless A15 (b)).
+
+9.6 DECISIONS FOR THIS TASK (ask one at a time; not yet asked)
+  A14 Vector sources.
+      (a) Recommended: Wycheproof CMAC and SIV (committed JSON plus generator, recomputed with
+          Python cryptography), and the committed oracle generator for multi-component AD,
+          which takes over the A11 vectors.
+      (b) Wycheproof only; keep the A11 inline vectors, with no oracle header.
+      (c) Oracle only (no Wycheproof).
+  A15 Cross targets.
+      (a) Recommended: the ssfaescmac and ssfaessiv module-only drivers on all 12 targets in
+          the ssf-cross image, with OpenSSL off. This fits the spot-check practice; the
+          modules don't touch anything the rest of the suite exercises.
+      (b) unittest/tools/cross-test/run.sh --docker all: the full unit suite on all 12
+          targets (5 to 10 minutes of wall time per the script).
+
+9.7 RESULT
+  (filled in when V01 is done)

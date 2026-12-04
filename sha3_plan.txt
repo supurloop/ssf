@@ -377,7 +377,7 @@ Approved by the user 2026-12-03 (asked one at a time):
   Q1 D05..D12: approved as recommended 2026-12-03.
   Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4).
   Q3 CAVP vectors: whole files, 2026-12-03 (D13).
-  T01 done (10.11). T02 done (11.11). Next: the SHA3-T03 (SHAKE) detailed plan.
+  T01 done (10.11). T02 done (11.11). T03 planned (section 12); U15, U16 approved (12.10). Next: implement T03.
 
 
 10. SHA3-T01 DETAILED PLAN: skeleton, wiring, Keccak-f[1600]
@@ -763,3 +763,161 @@ Adds to the T01 module; no other module's code changes.
       13; SSF_CAVS_SHA3_MAX_MSG_SIZE (14,644) sizes the test's join buffer.
     - Update and End require a hash-layer context (digestSize != 0), so a sponge context
       cannot be finished as a hash (DBC test added).
+
+
+12. SHA3-T03 DETAILED PLAN: SHAKE128 / SHAKE256 XOF, CAVP SHAKE vectors
+=======================================================================
+Supersedes the T03 entry in section 7 where they differ. One commit, done TDD (12.9).
+Adds to the T02 module; no other module's code changes. T02's rules carry over unless a
+point below says otherwise: U07 (NULL with zero length), U08 (rates), U09 / U14 (string
+literal parts), U10 (commit data, generator and headers), U12 (Begin may restart a live
+context), U13 (docs with the code).
+
+12.1 SCOPE
+  In : the SHAKE layer (one-shot SSFSHA3Shake, ShakeBegin / Absorb / Squeeze / DeInit, the
+       SSFSHAKE128 / SSFSHAKE256 macros) on the T02 sponge layer; every NIST CAVP SHAKE
+       byte-oriented file (ShortMsg, LongMsg, VariableOut, Monte; D13) with the generator
+       extended to them; a hashlib boundary table for SHAKE; OpenSSL cross-check including
+       incremental squeeze; ssfsha3.md for the new API.
+  Out: cSHAKE / KMAC / TurboSHAKE (section 8); HMAC (T05); measurements beyond a size /
+       stack check (T06).
+
+12.2 FINDINGS THAT SHAPE THE DESIGN
+  - NIST CAVP "SHAKE byte test vectors" (shakebytetestvectors.zip, CAVS 19.0, 2016-01-28):
+    8 files, 4.0 MB of .rsp text, about 2 MB of binary data.
+      ShortMsg    337 / 273 vectors (SHAKE128 / 256): every byte length 0 .. 2 * rate, so
+                  every input length up to two full blocks; output 16 / 32 bytes.
+      LongMsg     100 vectors each, up to 17,068 / 13,836 bytes of message; output 16 / 32.
+      VariableOut 1,126 / 1,246 vectors, a 16 / 32-byte message each and output lengths of
+                  16..140 / 2..250 bytes (multi-block squeeze for SHAKE128 lengths > 168
+                  does not occur: max 140; SHAKE256 max 250 > 136 does).
+      Monte       seed + 100 checkpoints, each with its own output length.
+    Messages longer than 4,000 bytes need the U14 parts layout, which the generator has.
+  - SHA3VS section 6.3.3 (SHAKE Monte Carlo) differs from the SHA-3 one: each message is the
+    leftmost 16 bytes of the previous output, zero-padded on the right when the output is
+    shorter; the output length of the next call is minoutbytes + (last two output bytes, read
+    big-endian, mod (maxoutbytes - minoutbytes + 1)); the first length is maxoutbytes. The
+    figure in SHA3VS has garbled braces; this reading was checked against both .rsp files
+    with Python hashlib before planning: all 100 checkpoints match for both, and reading the
+    two bytes little-endian matches none. SHAKE256's file (min 16 bits) exercises the
+    zero-padding (5,727 of its 100,000 messages); SHAKE128's (min 128 bits) never does.
+  - FIPS 202 section 6.2: SHAKE128(M, d) = KECCAK[256](M || 1111, d) and SHAKE256 with
+    c = 512: the T02 sponge with rate 168 / 136 and domain byte 0x1F (B.2) already computes
+    them; T02's T12 checked SHAKE128 of the empty message to 512 bytes through the sponge.
+  - The context already has every field SHAKE needs: SHAKE is the sponge with fixed
+    parameters, so the incremental SHAKE API is macros over the sponge functions (U15 (b)).
+  - Dependent modules: ML-KEM / ML-DSA squeeze SHAKE128 / 256 output in many calls of
+    varying size (rejection sampling) and absorb in several pieces (rho || j || i); SLH-DSA /
+    LMS make many short one-shot SHAKE256 calls (section 1.2). No new primitive is needed.
+  - OpenSSL 4.0.3 has EVP_shake128 / EVP_shake256 with EVP_DigestFinalXOF (one output) and
+    EVP_DigestSqueeze (repeated squeezes), so incremental squeezing can be cross-checked too.
+
+12.3 DESIGN
+  Incremental SHAKE (U15 (b)): macros over the sponge functions, no new code and no
+    SHAKE-context check. SSFSHAKE128Begin(ctx) is
+    SSFSHA3SpongeBegin(ctx, SSF_SHAKE128_RATE_BYTE_SIZE, SSF_SHA3_DOMAIN_SHAKE), and
+    SSFSHAKE256Begin uses SSF_SHAKE256_RATE_BYTE_SIZE; Absorb / Squeeze / DeInit map to
+    SpongeAbsorb / SpongeSqueeze / SpongeDeInit. The domain bytes become public constants
+    (SSF_SHA3_DOMAIN_SHA3 0x06, SSF_SHA3_DOMAIN_SHAKE 0x1F) for these macros and for callers
+    of the sponge layer. digestSize stays 0, so SSFSHA3Update / End still reject a SHAKE
+    context (T02 rule); absorb after the first squeeze is a contract violation (D08).
+  SSFSHA3Shake() one-shot: the one function T03 adds, since a one-shot needs its own stack
+    context and so cannot be a macro. Begin / Absorb / Squeeze / DeInit on a stack context;
+    wipes it. securityBits 128 or 256. SSFSHAKE128() / SSFSHAKE256() macros call it.
+    Arguments (U16 (a)): in != NULL even when inLen is 0; out != NULL; outLen >= 1.
+  No change to the sponge internals, so the T01 / T02 tests keep covering them.
+
+12.4 API ADDED IN T03 (_crypto/ssfsha3.h; names from section 3.1, D06)
+  void SSFSHA3Shake(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen,
+                    uint16_t securityBits);
+  Macros: SSFSHAKE128(in, inLen, out, outLen), SSFSHAKE256(...) (call SSFSHA3Shake), and
+          SSFSHAKE128Begin(ctx) / SSFSHAKE256Begin(ctx), SSFSHAKEAbsorb(ctx, in, inLen),
+          SSFSHAKESqueeze(ctx, out, outLen), SSFSHAKEDeInit(ctx) (sponge functions; U15 (b)).
+  Constants: SSF_SHA3_DOMAIN_SHA3 (0x06u), SSF_SHA3_DOMAIN_SHAKE (0x1Fu).
+  Section 3.1's SSFSHA3ShakeBegin / Absorb / Squeeze / DeInit functions are dropped (U15).
+  (outLen, not outSize: the caller chooses the output length and out must hold it.)
+
+12.5 TEST DATA AND GENERATOR
+  tools/cavs_data/sha3/SHAKE{128,256}{ShortMsg,LongMsg,VariableOut,Monte}.rsp: the NIST
+    files, unmodified.
+  tools/gen_cavs_sha3.py extended: parses the four SHAKE kinds (ShortMsg / LongMsg have one
+    [Outputlen] per file; VariableOut has Outputlen per vector; Monte has min / max output
+    lengths and an Outputlen per checkpoint), checks every output and the whole Monte chain
+    (12.2 reading) with hashlib before writing, and writes 8 more headers:
+    _crypto/cavs_shake_<bits>_{short,long,varout,monte}.h. Types in cavs_sha3_kat.h:
+      SSFCAVSSHAKEMsg_t   { parts; msgLen; out; outLen }   (Short, Long and VariableOut)
+      SSFCAVSSHAKEMonte_t { seed; minOutLen; maxOutLen; out[]; outLen[]; count }
+    SSF_CAVS_SHA3_MAX_MSG_SIZE grows to 17,068 (SHAKE128 LongMsg).
+  Boundary table (as U11): _crypto/cavs_shake_boundary.h from hashlib: for SHAKE128 and
+    SHAKE256, the T02 boundary input lengths (0, 1, 7, 8, 9, r - 1, r, r + 1, 2r - 1, 2r,
+    2r + 1, 3r + 7) each with 3 * rate + 7 bytes of output, so every output also crosses
+    two squeeze-block boundaries (VariableOut never does for SHAKE128).
+  Unit-test switches: the existing SSF_SHA3_UT_CAVS_SHORTMSG / LONGMSG / MONTE cover the
+    SHAKE files of the same kind too; a new SSF_SHA3_UT_CAVS_VARIABLEOUT (default 1).
+  Estimated: about 8 MB more generated source and 2-3 MB more git pack; the test object
+    gains about 1.6 MB with LongMsg on (about 0.6 MB with it off).
+
+12.6 TESTS (_crypto/ssfsha3_ut.c, added to T02's)
+  T17 CAVP SHAKE ShortMsg, LongMsg and VariableOut, every vector, one-shot; LongMsg also
+      absorbed in pseudo-random chunks; VariableOut also squeezed in pseudo-random pieces.
+  T18 CAVP SHAKE Monte Carlo (both sizes) per SHA3VS 6.3.3 (12.2), output lengths and
+      outputs checked at every checkpoint.
+  T19 Boundary table (12.5): one-shot; incremental absorb in chunks and squeeze in pieces.
+  T20 Squeeze-split equivalence: for each size, 3 * rate + 5 output bytes squeezed with every
+      first-piece length 0 .. total and the rest in a second call, and byte-at-a-time, all
+      equal the one-shot output; prefix property: SSFSHA3Shake(.., n) is the first n bytes of
+      SSFSHA3Shake(.., n + k) for n = 1 .. 2 * rate + 1.
+  T21 Layer agreement: one-shot SSFSHAKE128 / 256 equal the SSFSHAKE128Begin / 256Begin
+      macro sequence; unaligned in / out (offsets 1..7) agree.
+  T22 Copy (D09): a SHAKE context copied mid-absorb and mid-squeeze continues independently.
+  T23 DBC: one-shot with NULL out (outLen > 0) / in (inLen > 0); securityBits 0, 127, 224,
+      512; the U16 rules; through the macros: absorb after squeeze, Absorb / Squeeze / DeInit
+      on a context never begun and after DeInit; SSFSHA3Update / End on a SHAKE context.
+  T24 Wipe: after ShakeDeInit the context is all zero and the scrub hook fired; one-shot
+      SSFSHA3Shake fires it for its stack context.
+  T25 OpenSSL (host only): every input length 0 .. 3 * rate + 9 with outputs of 1, 16 / 32,
+      rate - 1, rate, rate + 1 and 2 * rate + 3 bytes (EVP_DigestFinalXOF), one-shot and
+      chunked; and squeezes in random pieces against EVP_DigestSqueeze.
+  Mutation check, each must fail a test: (a) SSF_SHA3_DOMAIN_SHAKE 0x06 instead of 0x1F;
+      (b) one-shot SHAKE256 at rate 168; (c) squeeze permuting one byte early
+      (pos == rate - 1); (d) one-shot squeezing at most one block; (e) one-shot without its
+      wipe; (f) one-shot securityBits check removed; (g) Monte test reading the length bytes
+      little-endian is a test-bug check: confirm T18 fails.
+
+12.7 CHECKS
+  As T02 (11.7): host, ASan / UBSan, qemu mips / powerpc / armhf / i686 with -pedantic
+  -Werror and OpenSSL off, gcov on ssfsha3.c (100% lines), Cortex-M4 / M0+ compile clean
+  (LongMsg switch on and off), doccheck, ./build-linux.sh without warnings. Record: unit-test
+  run time (host, qemu), test object size, ssfsha3.o flash / stack. Full ./ssf not run unless
+  asked.
+
+12.8 WIRING
+  ssf.vcxproj / .filters: the 9 new cavs_shake_*.h headers. No ninja change.
+  _crypto/README.md row: "in development: SHA3-224/256/384/512, SHAKE128/256, sponge,
+  Keccak-f[1600]".
+
+12.9 TDD SEQUENCE (one commit)
+  S1  SHAKE .rsp files, generator extension, headers. Declarations and stubs. T17..T25
+      written; red.
+  S2  SHAKE layer. T17..T25 green.
+  S3  Mutation check, gcov, ASan / UBSan, qemu, ARM compile, timing.
+  S4  ssfsha3.md (SHAKE API, examples, validation list, sizes), README row, doccheck.
+      Results into 12.11. Commit.
+
+12.10 DECISIONS FOR THIS TASK (U15, U16 approved 2026-12-03, asked one at a time)
+  U15 APPROVED 2026-12-03: (b). Consequence: the one-shot SSFSHA3Shake stays a function
+      (it needs a stack context); everything else is macros (12.3, 12.4).
+      Form of the SHAKE layer.
+      (a) Recommended: real functions with securityBits (128 / 256) as in section 3.1, plus
+          the SSFSHAKE128 / 256 macros; Absorb / Squeeze / DeInit check that the context is
+          a SHAKE context (domain 0x1F, rate 168 or 136, digestSize 0), so a SHA-3 hash
+          context or another sponge passed by mistake is caught. About 150-250 B more flash.
+      (b) Macros only, mapped onto the sponge functions (no new code, no layer check; a
+          mixed-up context gives wrong output silently).
+  U16 APPROVED 2026-12-03: (a), match SSFSHA3().
+      Argument rules for the one-shot SSFSHA3Shake (the incremental macros keep the sponge
+      rules: Absorb and Squeeze accept (NULL, 0)).
+      (a) Recommended: as U07 (b): one-shot SSFSHA3Shake requires in != NULL even when inLen
+          is 0, and out != NULL with outLen >= 1 (a zero-length XOF output from the one-shot
+          is a caller bug).
+      (b) As (a), but the one-shot also accepts outLen 0 (then out may be NULL).

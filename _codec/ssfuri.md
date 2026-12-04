@@ -6,7 +6,7 @@ Parses URI references strictly by RFC 3986, splits `http` and `https` URIs into 
 client sends (RFC 9110 4.2), resolves relative references (RFC 3986 5.2), and percent-encodes and
 decodes data. Every function is pure: no state, no allocation, no I/O.
 
-[Dependencies](#dependencies) | [Design](#design) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs) | [Testing](#testing)
+[Dependencies](#dependencies) | [Design](#design) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs) | [Testing](#testing)
 
 <!-- doccheck: include ssfuri.h -->
 
@@ -61,11 +61,8 @@ decodes data. Every function is pure: no state, no allocation, no I/O.
   0, and output buffers that overlap an input or each other (`SSFURIPctDecode()` allows the
   output to be exactly its input). One inner helper runs once per byte, accepts every value and
   so carries no checks: `_SSFURICharClass()`.
-- **Stack and size.** No function allocates or recurses. On Cortex-M4 (arm-none-eabi-gcc -Os,
-  static call graph, libc and the assert handler excluded) the peak is about 240 B, in
-  `SSFURIResolve()`, which parses both inputs and its result; `SSFURIParseHTTP()` about 200 B;
-  `SSFURIParse()` about 105 B; the others under 60 B. Code is about 3.8 KB (Cortex-M4),
-  4.1 KB (Cortex-M0+).
+- **Stack.** No function allocates or recurses; the peak is in `SSFURIResolve()`, which parses
+  both inputs and its result. Figures: [Resources](#resources).
 
 <a id="configuration"></a>
 
@@ -74,6 +71,16 @@ decodes data. Every function is pure: no state, no allocation, no I/O.
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfuri--rfc-3986-uri-parser-resolver-and-percent-codec) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 3.6 KB | — | 240 B | — |
+
+- No levers.
 
 ## [↑](#ssfuri--rfc-3986-uri-parser-resolver-and-percent-codec) API Summary
 

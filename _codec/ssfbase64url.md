@@ -6,7 +6,7 @@ Encodes binary data as a URL- and filename-safe Base64 string per RFC 4648 §5 (
 `a–z`, `0–9`, `-`, `_`) with `=` padding stripped, and strictly decodes it back to binary. This is
 the encoding used by JWS / JWT (RFC 7515) and other web token formats.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -71,6 +71,16 @@ Options live in [`_opt/ssfbase64url_opt.h`](../_opt/ssfbase64url_opt.h).
 The unit-test entry point is gated by `SSF_CONFIG_BASE64URL_UNIT_TEST` in `ssfport.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfbase64url--base64url-encoderdecoder) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 480–490 B | — | 400 B–1.1 KB | — |
+
+- **Peak Stack:** [`SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN`](#cfg-max-encoded-len) sizes `SSFBase64URLDecode()`'s scratch buffer, 1 B per byte: 256 gives 400 B, the default 1024 gives 1.1 KB. Encoding stays under 100 B.
 
 ## [↑](#ssfbase64url--base64url-encoderdecoder) API Summary
 

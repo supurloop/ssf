@@ -8,7 +8,7 @@ Every function accepts the allocated size of each buffer argument and always nul
 on success, eliminating the class of bugs caused by `strncpy()`, unbounded `strcpy()`, and similar
 functions that can silently truncate or omit the null terminator.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -35,6 +35,16 @@ functions that can silently truncate or omit the null terminator.
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfstr--safe-c-string-interface) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 810 B | — | 48 B | — |
+
+- No levers.
 
 ## [↑](#ssfstr--safe-c-string-interface) API Summary
 

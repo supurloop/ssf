@@ -9,7 +9,7 @@ The generator appends INI text (comments, section headers, and name=value lines)
 caller-supplied buffer. Both sides use bounded buffers and return `false` rather than
 truncating or overflowing.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -69,6 +69,17 @@ Options live in [`_opt/ssfini_opt.h`](../_opt/ssfini_opt.h) (aggregated through 
 | `SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE` | `256` | Maximum length in bytes of any section name, key name, or value string during INI/gobj conversion. |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfini--ini-file-parsergenerator) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 2.0–2.8 KB | — | 220 B–1.1 KB | Yes |
+
+- **Flash and Peak Stack:** `SSF_INI_GOBJ_ENABLE` `1` adds about 0.8 KB of code and puts `SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE` string buffers on the stack (1.1 KB at the default 256).
+- **Heap:** only the gobj functions, which build an [ssfgobj](ssfgobj.md#resources) tree: one node per section and per name/value. Each node takes 52 B plus its label length + 1 plus its value size (string length + 1, 4 to 8 B for numbers), plus the allocator's per-block overhead on each of those allocations. Typical: 1 to 4 KB for a 20 to 60 node tree.
 
 ## [↑](#ssfini--ini-file-parsergenerator) API Summary
 

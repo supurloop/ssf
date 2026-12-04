@@ -8,7 +8,7 @@ The same context and buffer serve both roles: initialize with `bufLen == 0` to e
 `bufLen` equal to the number of received bytes to decode. The same tag may appear multiple times;
 use the `instance` parameter (0-based) to iterate over duplicates.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -51,6 +51,16 @@ Options live in [`_opt/ssftlv_opt.h`](../_opt/ssftlv_opt.h) (aggregated into the
 | <a id="opt-fixed-mode"></a>`SSF_TLV_ENABLE_FIXED_MODE` | `0` | `1` for 1-byte TAG and LEN fields (max 256 tags, max 255-byte values); `0` for variable 1–4 byte fields (max 2^30 tags, max 2^30-byte values) |
 
 <a id="api-summary"></a>
+
+## [↑](#ssftlv--tlv-encoderdecoder) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 410–890 B | — | 32–40 B | — |
+
+- **Flash:** `SSF_TLV_ENABLE_FIXED_MODE` `1` (fixed 1-byte tag and length) is the 410 B build; `0` (variable-length fields) is 890 B.
 
 ## [↑](#ssftlv--tlv-encoderdecoder) API Summary
 

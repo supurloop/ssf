@@ -162,33 +162,23 @@ Encoding and decoding interfaces for common data formats, all with strict buffer
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
-| [ASN.1 DER](_codec/ssfasn1.md) | ASN.1 DER encoder/decoder (zero-copy decode + measure-then-write encode; X.509 / PKCS#1 / SEC 1 wire formats) | ~3.5 KB | — | ~160 B⁵² | — | Yes |
-| [X.509](_codec/ssfx509.md) | X.509 v3 certificate parser (zero-copy), generator, PKCS#10 CSR generator, and RFC 5280 chain verifier (ECDSA / RSA / Ed25519, name constraints, hostname matching) | ~11 KB | ~8 B⁵⁹ | ~14 KB⁵⁸ | — | Yes⁵⁹ |
-| [PEM](_codec/ssfpem.md) | RFC 7468 PEM block decoder and encoder (multi-block buffers, strict Base64, OpenSSL line layout, output wiped on failure) | ~1.1 KB | — | ~140 B | — | Yes |
-| [Private Key](_codec/ssfpkey.md) | Private key codec: PKCS#8 / SEC 1 / PKCS#1 in PEM or DER (RSA, P-256, P-384, Ed25519), validated, public key checked; EC key from a raw scalar; encoder writes the OpenSSL layouts | ~3.5 KB | — | ~7 KB EC, ~19 KB RSA | — | Yes |
-| [Base64](_codec/ssfbase64.md) | Base64 encoder/decoder | ~700 B | — | ~64 B | — | Yes |
-| [Base64URL](_codec/ssfbase64url.md) | RFC 4648 §5 URL-safe Base64 encoder/decoder (unpadded output, strict decode; JWT convention) | ~300 B | — | ~1.1 KB⁵⁶ | — | Yes |
-| [Hex ASCII](_codec/ssfhex.md) | Binary-to-hex ASCII encoder/decoder | ~600 B | — | ~64 B | — | Yes |
-| [JSON](_codec/ssfjson.md) | JSON parser/generator with path-based field access and in-place update | ~7 KB | — | ~650 B⁹ | — | Yes |
-| [TLV](_codec/ssftlv.md) | Type-Length-Value encoder/decoder | ~1.2 KB | — | ~96 B | — | Yes |
-| [INI](_codec/ssfini.md) | INI file parser/generator | ~3.5 KB | — | ~64 B | — | Yes |
-| [UBJSON](_codec/ssfubjson.md) | Universal Binary JSON parser/generator | ~9 KB | — | ~270 B¹⁰ | — | Yes |
-| [Decimal](_codec/ssfdec.md) | Integer-to-decimal string converter | ~2.5 KB | — | ~96 B | — | Yes |
-| [Safe Strings](_codec/ssfstr.md) | Safe C string interface replacing crash-prone standard functions | ~1.2 KB | — | ~64 B | — | Yes |
-| [UTF-8](_codec/ssfutf8.md) | Strict RFC 3629 UTF-8 validator, decoder and encoder; UTF-16 surrogate pair joining | ~550 B | — | ~64 B | — | Yes |
-| [URI](_codec/ssfuri.md) | Strict RFC 3986 URI parser (zero-copy components, IPv4/IPv6 hosts), http(s) URI to host/port/target (RFC 9110 4.2), reference resolution, dot-segment removal, percent codec | ~3.8 KB | — | ~240 B | — | Yes |
-| [Pattern Matching](_codec/ssfmatch.md) | Case-insensitive compare, `*`/`?` glob, URI path templates with `{param}` extraction | ~600 B | — | ~100 B⁵⁷ | — | Yes |
-| [Generic Object](_codec/ssfgobj.md) | BETA: Hierarchical generic object parser/generator for cross-codec in-memory representation | ~3 KB | ~8 B | ~160 B¹¹ | yes¹⁵ | Yes¹⁷ |
-
-⁹ Recursive parser; stack scales with `SSF_JSON_CONFIG_MAX_IN_DEPTH` (default 10). Estimate uses the default depth; each additional nesting level adds ~64 B.
-
-¹⁰ Recursive parser; stack scales with `SSF_UBJSON_CONFIG_MAX_IN_DEPTH` (default 4). Estimate uses the default depth; each additional nesting level adds ~68 B.
-
-¹¹ Recursive iteration; stack scales with `SSF_GOBJ_CONFIG_MAX_IN_DEPTH` (default 4). Estimate uses the default depth; each additional nesting level adds ~40 B.
-
-⁵⁶ Peak is in `SSFBase64URLDecode`, whose frame holds a `char[SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN]` re-padding buffer (default 1024) plus the nested `SSFBase64Decode` frame. Setting the option to `256` drops the peak to ~300 B; `SSFBase64URLEncode` peaks under ~100 B regardless.
-
-⁵⁷ All functions are iterative, including `SSFMatchGlob` / `SSFMatchGlobI`, which retry only the most recent `*`, so stack is a small fixed frame regardless of pattern or input length and peaks under ~100 B.
+| [ASN.1 DER](_codec/ssfasn1.md) | ASN.1 DER encoder/decoder (zero-copy decode + measure-then-write encode; X.509 / PKCS#1 / SEC 1 wire formats) | 4.9 KB | — | 200–220 B | — | Yes |
+| [X.509](_codec/ssfx509.md) | X.509 v3 certificate parser (zero-copy), generator, PKCS#10 CSR generator, and RFC 5280 chain verifier (ECDSA / RSA / Ed25519, name constraints, hostname matching) | 14–15 KB | — | 3.6–9.7 KB | — | Yes⁵⁹ |
+| [PEM](_codec/ssfpem.md) | RFC 7468 PEM block decoder and encoder (multi-block buffers, strict Base64, OpenSSL line layout, output wiped on failure) | 1.1 KB | — | 150 B | — | Yes |
+| [Private Key](_codec/ssfpkey.md) | Private key codec: PKCS#8 / SEC 1 / PKCS#1 in PEM or DER (RSA, P-256, P-384, Ed25519), validated, public key checked; EC key from a raw scalar; encoder writes the OpenSSL layouts | 3.4–3.5 KB | — | 4.6–8.5 KB | — | Yes |
+| [Base64](_codec/ssfbase64.md) | Base64 encoder/decoder | 750 B | — | 76 B | — | Yes |
+| [Base64URL](_codec/ssfbase64url.md) | RFC 4648 §5 URL-safe Base64 encoder/decoder (unpadded output, strict decode; JWT convention) | 480–490 B | — | 400 B–1.1 KB | — | Yes |
+| [Hex ASCII](_codec/ssfhex.md) | Binary-to-hex ASCII encoder/decoder | 460 B | — | 48 B | — | Yes |
+| [JSON](_codec/ssfjson.md) | JSON parser/generator with path-based field access and in-place update | 4.1–6.0 KB | — | 1.1–3.6 KB | [Yes](_codec/ssfjson.md#resources) | Yes |
+| [TLV](_codec/ssftlv.md) | Type-Length-Value encoder/decoder | 410–890 B | — | 32–40 B | — | Yes |
+| [INI](_codec/ssfini.md) | INI file parser/generator | 2.0–2.8 KB | — | 220 B–1.1 KB | [Yes](_codec/ssfini.md#resources) | Yes |
+| [UBJSON](_codec/ssfubjson.md) | Universal Binary JSON parser/generator | 4.7 KB | — | 1.4 KB | — | Yes |
+| [Decimal](_codec/ssfdec.md) | Integer-to-decimal string converter | 2.1 KB | — | 170 B | — | Yes |
+| [Safe Strings](_codec/ssfstr.md) | Safe C string interface replacing crash-prone standard functions | 810 B | — | 48 B | — | Yes |
+| [UTF-8](_codec/ssfutf8.md) | Strict RFC 3629 UTF-8 validator, decoder and encoder; UTF-16 surrogate pair joining | 540 B | — | 56 B | — | Yes |
+| [URI](_codec/ssfuri.md) | Strict RFC 3986 URI parser (zero-copy components, IPv4/IPv6 hosts), http(s) URI to host/port/target (RFC 9110 4.2), reference resolution, dot-segment removal, percent codec | 3.6 KB | — | 240 B | — | Yes |
+| [Pattern Matching](_codec/ssfmatch.md) | Case-insensitive compare, `*`/`?` glob, URI path templates with `{param}` extraction | 580 B | — | 32 B | — | Yes |
+| [Generic Object](_codec/ssfgobj.md) | BETA: Hierarchical generic object parser/generator for cross-codec in-memory representation | 2.3 KB | — | 220–280 B | [Yes](_codec/ssfgobj.md#resources) | Yes¹⁷ |
 
 ⁵⁸ Peak is in `SSFX509VerifyChain`, which holds two parsed `SSFX509Cert_t` structures whatever the chain depth (the certificate being checked and the one that issued or constrains it; ~1 KB each on 32-bit targets, ~1.6 KB on 64-bit; larger when the SAN / extension / Name Constraints limits are raised; path certificates are parsed again from their DER for the checks made after the path is built) and the signature-verification chain of `ssfecdsa` / `ssfrsa` / `ssfed25519` (footnotes ⁴², ⁴⁸). On Cortex-M4 (arm-none-eabi-gcc -Os, reachable call-graph peak) that is a 2.1 KB verifier frame over an ECDSA signature check, about 9.9 KB in all; an RSA check is shallower at every RSA cap (about 6.4 KB in all at the default RSA-4096 cap; OPTIMIZE BN-02). Each `SSF_X509_CONFIG_MAX_CHAIN_DEPTH` entry (default 6; also the TLS client's chain limit) adds 2 bytes. `SSFX509Parse` alone peaks around ~600 B. Generation (`SSFX509EncodeTBS` / `SSFX509EncodeCert`, and the CSR encoders `SSFX509EncodeCSRInfo` / `SSFX509EncodeCSR`) writes every element directly into the caller's buffer with no scratch arrays, so it peaks at well under ~2 KB regardless of `SSF_X509_CONFIG_MAX_CERT_SIZE`.
 
@@ -391,12 +381,8 @@ User-facing input parsing and presentation interfaces.
 
 ⁸ RTC static RAM holds two initialization flags and two 64-bit tick reference values.
 
-¹⁵ Each `SSFGObjInit` call allocates one `SSFGObj_t` node struct (~48 B) via system `malloc`. `SSFGObjSetLabel` and `SSFGObjSet*` add further per-field allocations for labels and value data.
-
 ¹⁸ Concurrent calls to `SSFRTCGetUnixNow` from multiple contexts are safe (read-only after init). Enable `SSF_CONFIG_ENABLE_THREAD_SUPPORT` if `SSFRTCSetUnixNow` may be called concurrently with `SSFRTCGetUnixNow`.
 
-
-⁵² Peak stack is in the time decoders (`SSFASN1DecGetTime`, `SSFASN1DecGetDateTime`) — the frame holds a `SSFDTimeStruct_t` (~32 B) plus a handful of `uint32_t` field locals (year/month/day/hour/minute/second) plus the parent TLV cursor. All other decoders peak well under this; the encoder pass uses a smaller frame.
 
 <a id="conclusion"></a>
 

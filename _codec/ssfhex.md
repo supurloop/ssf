@@ -5,7 +5,7 @@
 Encodes binary bytes to hexadecimal ASCII strings and decodes them back, with optional
 byte-order reversal for little-endian multi-byte values.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -41,6 +41,16 @@ byte-order reversal for little-endian multi-byte values.
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfhex--binary-to-hex-ascii-encoderdecoder) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 460 B | — | 48 B | — |
+
+- No levers.
 
 ## [↑](#ssfhex--binary-to-hex-ascii-encoderdecoder) API Summary
 

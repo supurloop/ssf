@@ -8,7 +8,7 @@ Hierarchical generic object tree for building, modifying, and querying structure
 independently of any wire format. Designed as a portable in-memory representation that can
 translate between JSON, UBJSON, and other encoding types.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -67,6 +67,17 @@ Options live in [`_opt/ssfgobj_opt.h`](../_opt/ssfgobj_opt.h) (aggregated into t
 | <a id="opt-gobj-max-depth"></a>`SSF_GOBJ_CONFIG_MAX_IN_DEPTH` | `4` | Maximum tree depth for insertion, iteration and path traversal. Depth counts every node, the root being 0, and no node may sit at this depth, so a value can be nested inside at most `SSF_GOBJ_CONFIG_MAX_IN_DEPTH - 1` objects or arrays. This differs from `SSF_JSON_CONFIG_MAX_IN_DEPTH`, which counts container levels only; see [`SSFJsonGObjCreate()`](ssfjson.md#ssfjsongobjcreate). |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfgobj--generic-object-beta) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 2.3 KB | — | 220–280 B | Yes |
+
+- **Peak Stack:** iteration and teardown recurse once per level, about 56 B per level of `SSF_GOBJ_CONFIG_MAX_IN_DEPTH` (min 3, default and max 4).
+- **Heap:** Each node takes 52 B plus its label length + 1 plus its value size (string length + 1, 4 to 8 B for numbers), plus the allocator's per-block overhead on each of those allocations. Typical: 1 to 4 KB for a 20 to 60 node tree. `SSFGObjDeInit()` frees the whole tree.
 
 ## [↑](#ssfgobj--generic-object-beta) API Summary
 

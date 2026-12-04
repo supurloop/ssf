@@ -20,7 +20,7 @@ X.509 v3 certificate support per RFC 5280, built on [`ssfasn1`](ssfasn1.md):
   Constraints, SKID / AKID consistency, unrecognized critical extensions, and the leaf's SAN
   against a hostname or IPv4 address, anchoring the chain in a caller-supplied trust store.
 
-[Dependencies](#dependencies) | [Limitations](#limitations) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Limitations](#limitations) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -326,6 +326,18 @@ Options live in [`_opt/ssfx509_opt.h`](../_opt/ssfx509_opt.h).
 The unit-test entry point is gated by `SSF_CONFIG_X509_UNIT_TEST` in `ssfport.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfx509--x509-certificate-parser-generator-and-chain-verifier) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 14–15 KB | — | 3.6–9.7 KB | — |
+
+- **Peak Stack:** chain verification holds two parsed certificates, whose size follows [`SSF_X509_CONFIG_MAX_EXTENSIONS`](#configuration), `MAX_SAN_ENTRIES` and `MAX_NAME_CONSTRAINTS`, plus the signature check, which follows the largest RSA key size enabled in ssfrsa and P-384 in ssfec. Min: P-256 and RSA-2048 only, 8 extensions, 1 SAN entry, 1 name constraint. Max: every RSA size and P-384, the default limits.
+- **Flash:** about 0.8 KB more with RSA-3072/4096, P-384 and the larger limits.
+- **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` `1` adds three pointers of static RAM; it is off in every measured configuration.
 
 ## [↑](#ssfx509--x509-certificate-parser-generator-and-chain-verifier) API Summary
 

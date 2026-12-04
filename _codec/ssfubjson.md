@@ -9,7 +9,7 @@ searches a binary buffer in place using a lookup path of typed entries to locate
 generator builds a UBJSON binary message into a caller-supplied buffer through a chain of
 printer callbacks, one per object or array nesting level.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -61,6 +61,16 @@ Options live in [`_opt/ssfubjson_opt.h`](../_opt/ssfubjson_opt.h) (aggregated in
 | <a id="opt-handle-hpn"></a>`SSF_UBJSON_CONFIG_HANDLE_HPN_AS_STRING` | `1` | `1` to return the high-precision number (HPN) type as a string instead of failing |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfubjson--ubjson-parsergenerator) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 4.7 KB | — | 1.4 KB | — |
+
+- **Peak Stack:** parsing recurses once per container level, about 264 B per level of `SSF_UBJSON_CONFIG_MAX_IN_DEPTH` (default 4, the only tested value).
 
 ## [↑](#ssfubjson--ubjson-parsergenerator) API Summary
 

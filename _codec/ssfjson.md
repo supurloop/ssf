@@ -8,7 +8,7 @@ The parser walks the JSON string on each access without building a DOM; RAM usag
 nesting depth, not message size. The generator uses a chained-callback pattern where each
 `SSFJsonPrint*` call writes directly into a caller-supplied buffer, advancing an offset cursor.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -33,8 +33,8 @@ nesting depth, not message size. The generator uses a chained-callback pattern w
 - A path matches only a document of the same shape: a key entry where the document has an
   array, an index entry where it has an object, or any entry left over at a string, number,
   `true`, `false` or `null` means the value is not found.
-- Each `{` or `[` level of nesting consumes one level of parser recursion (about 180 bytes of
-  stack per level on Cortex-M). Input nested deeper than `SSF_JSON_CONFIG_MAX_IN_DEPTH` is
+- Each `{` or `[` level of nesting consumes one level of parser recursion (about 220 bytes of
+  stack per level on Cortex-M4). Input nested deeper than `SSF_JSON_CONFIG_MAX_IN_DEPTH` is
   rejected as invalid by every parsing function, including nesting inside members and array
   elements that are not on the requested path, so the limit bounds the parser's stack use for
   any input.
@@ -103,6 +103,18 @@ editing the options file, e.g. `-DSSF_JSON_CONFIG_MAX_IN_LEN=65534`, or a `#defi
   they assume a length of at least `1024` and a depth of at least `4`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfjson--json-parsergenerator) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 4.1–6.0 KB | — | 1.1–3.6 KB | Yes |
+
+- **Peak Stack:** parsing recurses once per `{` or `[` level, about 220 B per level of `SSF_JSON_CONFIG_MAX_IN_DEPTH` (min 4, max and default 10). `SSFJsonGObjCreate()` also holds a `SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE` string buffer and peaks highest.
+- **Flash:** `SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE`, `ENABLE_FLOAT_GEN`, `ASCII_OUTPUT` and `SSF_JSON_GOBJ_ENABLE` add about 2 KB together.
+- **Heap:** only `SSFJsonGObjCreate()` (with `SSF_JSON_GOBJ_ENABLE`), which builds an [ssfgobj](ssfgobj.md#resources) tree: one node per value. Each node takes 52 B plus its label length + 1 plus its value size (string length + 1, 4 to 8 B for numbers), plus the allocator's per-block overhead on each of those allocations. Typical: 1 to 4 KB for a 20 to 60 node tree.
 
 ## [↑](#ssfjson--json-parsergenerator) API Summary
 

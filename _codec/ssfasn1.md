@@ -12,7 +12,7 @@ buffer rather than allocating or memcpying. The encoder uses a **two-pass measur
 pattern: call with `bufOpt == NULL` to compute the byte count needed, then again with a
 correctly sized buffer to write.
 
-[Dependencies](#dependencies) | [Limitations](#limitations) | [Tag Representation](#tag-representation) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Limitations](#limitations) | [Tag Representation](#tag-representation) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -136,6 +136,16 @@ Options live in [`_opt/ssfasn1_opt.h`](../_opt/ssfasn1_opt.h).
 The unit-test entry point is gated by `SSF_CONFIG_ASN1_UNIT_TEST` in `ssfport.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfasn1--asn1-der-encoderdecoder) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 4.9 KB | — | 200–220 B | — |
+
+- No levers move these figures. The peak is in the time decoders.
 
 ## [↑](#ssfasn1--asn1-der-encoderdecoder) API Summary
 

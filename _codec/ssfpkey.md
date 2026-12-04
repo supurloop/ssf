@@ -13,7 +13,7 @@ produced. It also writes a key back out, as DER or PEM, in the layouts OpenSSL w
 ([`SSFPKeyEncodeDER()`](#ssfpkeyencodeder), [`SSFPKeyEncodePEM()`](#ssfpkeyencodepem)), so a
 key generated on the device can be stored in a standard format or exported for tools.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <!-- doccheck: include ssfpkey.h ssfecdsa.h ssfsha2.h ssfcrypt.h -->
 
@@ -99,16 +99,10 @@ key generated on the device can be stored in a standard format or exported for t
   `SSF_PKEY_EC_PEM_MAX_SIZE` (307, NUL included) fit any EC or Ed25519 key in any format (the
   largest is P-384 PKCS#8). An RSA key's PKCS#8 DER is its PKCS#1 DER (`rsaDerLen`) plus 26
   bytes for 2048 to 4096-bit keys; measure first to size a buffer exactly.
-- **Cost (Cortex-M4, arm-none-eabi-gcc -Os).** Code: about 1.8 KB for the decoder and 1.7 KB for
-  the encoder, plus 0.7 KB for
-  [`ssfpem`](ssfpem.md). Stack (reachable call-graph peak, default configuration): about
-  7.2 KB for an EC key (the public-key derivation), about 19.1 KB for an RSA key
-  (`SSFRSAPrivKeyIsValid()` at the default RSA-4096 cap, below RSA signing's own peak), about
-  1.5 KB for Ed25519. EC and RSA loading each cost one private-key-sized operation, a
-  load-time cost, not a per-signature one. [`SSFPKeyFromECPriv()`](#ssfpkeyfromecpriv) costs
-  the same as loading an EC key: one public-key derivation (a fixed-base scalar
-  multiplication, about the cost of one key generation), with the same stack peak. Encoding
-  needs no key operation; its stack peak is about 0.4 KB, `SSFPKeyEncodePEM()` included.
+- **Cost.** EC and RSA loading each cost one private-key-sized operation, a load-time cost,
+  not a per-signature one. [`SSFPKeyFromECPriv()`](#ssfpkeyfromecpriv) costs the same as
+  loading an EC key: one public-key derivation (a fixed-base scalar multiplication, about the
+  cost of one key generation). Encoding needs no key operation. Sizes: [Resources](#resources).
 
 <a id="configuration"></a>
 
@@ -122,6 +116,17 @@ built, an RSA key is refused, and one of a size not built fails validation. The
 unit-test entry point is gated by `SSF_CONFIG_PKEY_UNIT_TEST` in `ssfport.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfpkey--private-key-codec) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 3.4–3.5 KB | — | 4.6–8.5 KB | — |
+
+- **Peak Stack:** loading a private key. An RSA key is checked at the largest RSA size enabled in ssfrsa (8.4 KB at RSA-4096); an EC key costs a public-key derivation. An RSA-2048-only build peaks at 4.6 KB.
+- Encoding needs no key operation and stays under 0.5 KB.
 
 ## [↑](#ssfpkey--private-key-codec) API Summary
 

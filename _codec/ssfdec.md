@@ -5,7 +5,7 @@
 Converts signed and unsigned 64-bit integers to decimal strings with optional minimum-width
 padding, and parses decimal strings back to integers.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -43,6 +43,16 @@ padding, and parses decimal strings back to integers.
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfdec--integer-to-decimal-string-converter) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 2.1 KB | — | 170 B | — |
+
+- No levers.
 
 ## [↑](#ssfdec--integer-to-decimal-string-converter) API Summary
 

@@ -9,7 +9,7 @@ turns DER (a certificate signing request, a certificate) into the text that serv
 AWS IoT fleet provisioning expect. No filesystem access: the input is a byte buffer from flash,
 a file the application read, or provisioning.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -94,6 +94,16 @@ No options file. The unit-test entry point is gated by `SSF_CONFIG_PEM_UNIT_TEST
 `ssfport.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfpem--pem-block-codec) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 1.1 KB | — | 150 B | — |
+
+- No levers move these figures.
 
 ## [↑](#ssfpem--pem-block-codec) API Summary
 

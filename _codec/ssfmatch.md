@@ -6,7 +6,7 @@ Lightweight string pattern matching for protocol and routing code: case-insensit
 comparison, a small glob subset (`*` and `?`), and URI path templates with `{param}` extraction.
 Every function operates on caller-owned, null-terminated strings and allocates nothing.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -92,6 +92,16 @@ empty, so existing include paths and per-project copies of the options file stil
 The unit-test entry point is gated by `SSF_CONFIG_MATCH_UNIT_TEST` in `ssfport.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfmatch--pattern-matching) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 580 B | — | 32 B | — |
+
+- No levers. Every function is iterative, so the stack does not grow with the pattern or input.
 
 ## [↑](#ssfmatch--pattern-matching) API Summary
 

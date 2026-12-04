@@ -5,7 +5,7 @@
 Encodes binary data as printable ASCII and decodes it back to binary using the standard Base64
 alphabet (`A–Z`, `a–z`, `0–9`, `+`, `/`) with `=` padding.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -50,6 +50,16 @@ alphabet (`A–Z`, `a–z`, `0–9`, `+`, `/`) with `=` padding.
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfbase64--base64-encoderdecoder) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 750 B | — | 76 B | — |
+
+- No levers.
 
 ## [↑](#ssfbase64--base64-encoderdecoder) API Summary
 

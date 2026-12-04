@@ -7,7 +7,7 @@ and no state. Used by [`ssfx509`](ssfx509.md) to refuse Name values that are not
 the building block for checking MQTT strings (MQTT 3.1.1 section 1.5.3), WebSocket text
 (RFC 6455 section 8.1) and decoding JSON `\uXXXX` escapes into UTF-8.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -40,12 +40,7 @@ the building block for checking MQTT strings (MQTT 3.1.1 section 1.5.3), WebSock
   decoder should then treat the escape as an error.
 - **Not constant-time.** Decoding branches on the bytes. The data this module handles (names,
   topics, text) is not secret.
-- **Size.** About 550 to 620 bytes on Cortex-M (`-Os`, 553 B M4, 617 B M0+, including the
-  17-byte file name the assertions use) and about 1 KB on PIC32 (XC32); no RAM or tables. Stack is at
-  most 64 B (`SSFUTF8Count()` or `SSFUTF8IsValid()` calling `SSFUTF8DecodeNext()`). With
-  `-ffunction-sections` and `--gc-sections`, a validator-only build
-  ([`SSFUTF8DecodeNext()`](#ssfutf8decodenext) + [`SSFUTF8IsValid()`](#ssfutf8isvalid)) links
-  about 285 B (M4) / 317 B (M0+).
+- **Size.** No RAM or tables; figures in [Resources](#resources).
 
 <a id="configuration"></a>
 
@@ -55,6 +50,16 @@ No options file. The unit-test entry point is gated by `SSF_CONFIG_UTF8_UNIT_TES
 `ssfport.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfutf8--utf-8-codec) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 540 B | — | 56 B | — |
+
+- No levers. A validator-only build (`SSFUTF8DecodeNext()` and `SSFUTF8IsValid()`) links about 290 B with `--gc-sections`.
 
 ## [↑](#ssfutf8--utf-8-codec) API Summary
 

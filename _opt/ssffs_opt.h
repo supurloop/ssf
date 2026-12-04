@@ -4,6 +4,8 @@
 #ifndef SSF_FS_OPT_H_INCLUDE
 #define SSF_FS_OPT_H_INCLUDE
 
+#include "ssfport.h"        /* SSF_CONFIG_ENABLE_THREAD_SUPPORT, SSF_MUTEX_* */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -99,6 +101,21 @@ extern "C" {
 #if (SSF_FS_ENABLE_ENCRYPTION != 0u) && (SSF_FS_ENABLE_ENCRYPTION != 1u)
 #error SSF_FS_ENABLE_ENCRYPTION must be 0 or 1.
 #endif
+
+/* Volume lock (D51, D52): one mutex per mounted volume, held for each whole call; empty     */
+/* without thread support. The member is declared only with thread support.                  */
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+#define SSF_FS_THREAD_SYNC_DECLARATION SSF_MUTEX_DECLARATION(mutex)
+#define SSF_FS_THREAD_SYNC_INIT(vol) SSF_MUTEX_INIT(((vol)->mutex))
+#define SSF_FS_THREAD_SYNC_DEINIT(vol) SSF_MUTEX_DEINIT(((vol)->mutex))
+#define SSF_FS_THREAD_SYNC_ACQUIRE(vol) SSF_MUTEX_ACQUIRE(((vol)->mutex))
+#define SSF_FS_THREAD_SYNC_RELEASE(vol) SSF_MUTEX_RELEASE(((vol)->mutex))
+#else /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
+#define SSF_FS_THREAD_SYNC_INIT(vol)
+#define SSF_FS_THREAD_SYNC_DEINIT(vol)
+#define SSF_FS_THREAD_SYNC_ACQUIRE(vol)
+#define SSF_FS_THREAD_SYNC_RELEASE(vol)
+#endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 
 #ifdef __cplusplus
 }

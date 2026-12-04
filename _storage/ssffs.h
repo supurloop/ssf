@@ -198,11 +198,20 @@ typedef struct
     bool encrypted;
     SSFFSEntry_t entry[SSF_FS_MAX_FILES];
     SSFFSSector_t sector[SSF_FS_MAX_SECTORS];
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    SSF_FS_THREAD_SYNC_DECLARATION;    /* Volume lock (D51) */
+#endif
     uint32_t magic;
 } SSFFSVol_t;
 
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
+/*                                                                                               */
+/* Threads (SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1): every call on a mounted volume holds that    */
+/* volume's lock for the whole call, so calls from several threads are safe. No call on a       */
+/* volume may overlap its Mount or Unmount. Format takes no lock: never Format a device range    */
+/* while a volume is mounted on it. Two volumes on one device need the port to lock the bus.     */
+/* No call may be made from an interrupt handler (calls block on flash).                         */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
                  SSFFSOutcome_t *outcomeOpt);

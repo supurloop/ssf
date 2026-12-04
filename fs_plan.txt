@@ -73,6 +73,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              2026-12-04 as recommended.
              FS-M06 done 2026-12-04 (22.6).
              FS-M07 detailed plan written 2026-12-04 (section 23); no new decisions.
+             FS-M07 done 2026-12-04 (23.5).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -2772,3 +2773,21 @@ One commit, TDD. No new decisions: D51, D52 and the section 13 rules settle the 
 23.4 Done when
   Tests pass at P = 16 and P = 1 (ASan/UBSan, and TSan for the threaded test); builds with
   thread support 0; full Linux binary builds.
+
+23.5 Result (2026-12-04)
+  Done. SSF_FS_THREAD_SYNC_* in _opt/ssffs_opt.h (empty without thread support; the mutex
+  member is declared only with it); Mount inits the lock on success, Unmount deinits it.
+  Each volume call is now a locked entry point around a static body (_SSFFSXxxBody).
+  The thread rules of section 13 are documented above the API in ssffs.h.
+  Finding during implementation: all argument preconditions (SSF_REQUIRE) moved from the
+  bodies into the entry points, before the lock. With them inside the lock, a DBC failure
+  (SSF_ASSERT_TEST longjmps) left the recursive mutex held, and Unmount's destroy then
+  failed; the existing DBC tests found it, so they now also guard this.
+  Tests: _SSFFSUTThreads (two writers with oracles, a reader that checks every read is a
+  whole version, a housekeeper running Reclaim/Stat/ListNext; 400+ rounds each, oracles
+  checked after join and after remount; Win32 and pthreads). ThreadSanitizer (clang): no
+  race at P = 16 and P = 1, run by a driver that includes ssffs_ut.c and runs only this
+  test, since TSan cannot follow SSF's setjmp/longjmp DBC tests; with the lock removed
+  TSan reports data races and the plain build fails an assertion. All tests pass at P = 16
+  and P = 1 with ASan/UBSan, at -O3, and with SSF_CONFIG_ENABLE_THREAD_SUPPORT 0; full
+  Linux and ASan builds link.

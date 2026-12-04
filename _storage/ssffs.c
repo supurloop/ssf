@@ -1841,6 +1841,7 @@ bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8
         return false;
     }
     _SSFFSMountLive(vol);
+    SSF_FS_THREAD_SYNC_INIT(vol);
     vol->magic = SSF_FS_INIT_MAGIC;
     _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_OK);
     return true;
@@ -1854,13 +1855,15 @@ void SSFFSUnmount(SSFFSVol_t *vol)
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
 
+    /* No other call may overlap Unmount (section 13): the lock is not held here */
+    SSF_FS_THREAD_SYNC_DEINIT(vol);
     memset(vol, 0, sizeof(SSFFSVol_t));
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Fills stat with the volume's space, file count and wear figures.                              */
 /* --------------------------------------------------------------------------------------------- */
-void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *stat)
+static void _SSFFSStatBody(SSFFSVol_t *vol, SSFFSStat_t *stat)
 {
     SSFFSSector_t model[SSF_FS_MAX_SECTORS];
     const SSFFSSector_t *sec;
@@ -1871,10 +1874,6 @@ void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *stat)
     uint16_t active;
     uint16_t i;
     uint16_t e;
-
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
-    SSF_REQUIRE(stat != NULL);
 
     memset(stat, 0, sizeof(SSFFSStat_t));
     stat->minEraseCount = 0xfffffffful;
@@ -1917,19 +1916,27 @@ void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *stat)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Locked entry point for SSFFSStat (D51, D52).                                                  */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *stat)
+{
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+    SSF_REQUIRE(stat != NULL);
+
+    SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+    _SSFFSStatBody(vol, stat);
+    SSF_FS_THREAD_SYNC_RELEASE(vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the whole file was copied to buf, else false with the reason in *outcomeOpt.  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *buf, size_t bufSize,
-                   size_t *readLen, SSFFSOutcome_t *outcomeOpt)
+static bool _SSFFSReadFileBody(SSFFSVol_t *vol, const char *nameStr, uint8_t *buf, size_t bufSize,
+                               size_t *readLen, SSFFSOutcome_t *outcomeOpt)
 {
     SSFFSEntry_t *ent;
     int16_t f;
-
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
-    SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
-    SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(readLen != NULL);
 
     f = _SSFFSFind(vol, nameStr);
     if ((f < 0) || ((vol->entry[f].flags & SSF_FS_ENTRY_HAS_CURRENT) == 0))
@@ -1982,10 +1989,30 @@ bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *buf, size_t bu
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Locked entry point for SSFFSReadFile (D51, D52).                                              */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *buf, size_t bufSize,
+                   size_t *readLen, SSFFSOutcome_t *outcomeOpt)
+{
+    bool result;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+    SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(readLen != NULL);
+
+    SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+    result = _SSFFSReadFileBody(vol, nameStr, buf, bufSize, readLen, outcomeOpt);
+    SSF_FS_THREAD_SYNC_RELEASE(vol);
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the file now holds data, else false with the reason in *outcomeOpt.           */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, size_t dataLen,
-                    SSFFSOutcome_t *outcomeOpt)
+static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data,
+                                size_t dataLen, SSFFSOutcome_t *outcomeOpt)
 {
     SSFFSPiece_t pieces[SSF_FS_MAX_EXTENTS];
     SSFFSVersion_t ver;
@@ -1998,12 +2025,6 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
     uint8_t n;
     uint8_t x;
     bool isNew = false;
-
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
-    SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
-    SSF_REQUIRE(data != NULL);
-    SSF_REQUIRE(dataLen <= SSF_FS_MAX_FILE_SIZE);
 
     /* Identical data: no flash activity (R02), checked before space (4.7) */
     f = _SSFFSFind(vol, nameStr);
@@ -2094,17 +2115,32 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with the file's length in *fileLen, else false with the reason in *outcomeOpt.   */
+/* Locked entry point for SSFFSWriteFile (D51, D52).                                             */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLen,
-               SSFFSOutcome_t *outcomeOpt)
+bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, size_t dataLen,
+                    SSFFSOutcome_t *outcomeOpt)
 {
-    int16_t f;
+    bool result;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
     SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
-    SSF_REQUIRE(fileLen != NULL);
+    SSF_REQUIRE(data != NULL);
+    SSF_REQUIRE(dataLen <= SSF_FS_MAX_FILE_SIZE);
+
+    SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+    result = _SSFFSWriteFileBody(vol, nameStr, data, dataLen, outcomeOpt);
+    SSF_FS_THREAD_SYNC_RELEASE(vol);
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the file's length in *fileLen, else false with the reason in *outcomeOpt.   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSSizeBody(SSFFSVol_t *vol, const char *nameStr, size_t *fileLen,
+                           SSFFSOutcome_t *outcomeOpt)
+{
+    int16_t f;
 
     f = _SSFFSFind(vol, nameStr);
     if ((f < 0) || ((vol->entry[f].flags & SSF_FS_ENTRY_HAS_CURRENT) == 0))
@@ -2119,9 +2155,28 @@ bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLen,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Locked entry point for SSFFSSize (D51, D52).                                                  */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLen,
+               SSFFSOutcome_t *outcomeOpt)
+{
+    bool result;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+    SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
+    SSF_REQUIRE(fileLen != NULL);
+
+    SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+    result = _SSFFSSizeBody(vol, nameStr, fileLen, outcomeOpt);
+    SSF_FS_THREAD_SYNC_RELEASE(vol);
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the file no longer exists, else false with the reason in *outcomeOpt.         */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOpt)
+static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOpt)
 {
     SSFFSPiece_t pieces[SSF_FS_MAX_EXTENTS];
     SSFFSSlot_t slot;
@@ -2131,10 +2186,6 @@ bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOp
     SSFFSLoc_t loc;
     int16_t f;
     uint8_t n;
-
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
-    SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
 
     /* Missing file: nothing to do, no flash activity (D44) */
     f = _SSFFSFind(vol, nameStr);
@@ -2184,20 +2235,31 @@ bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOp
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Locked entry point for SSFFSRemove (D51, D52).                                                */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOpt)
+{
+    bool result;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+    SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
+
+    SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+    result = _SSFFSRemoveBody(vol, nameStr, outcomeOpt);
+    SSF_FS_THREAD_SYNC_RELEASE(vol);
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true with the name after nameStr in sorted order, else false at the end.              */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSListNext(SSFFSVol_t *vol, char *nameStr, size_t nameStrSize, size_t *fileLenOpt,
-                   SSFFSOutcome_t *outcomeOpt)
+static bool _SSFFSListNextBody(SSFFSVol_t *vol, char *nameStr, size_t nameStrSize,
+                               size_t *fileLenOpt, SSFFSOutcome_t *outcomeOpt)
 {
     const SSFFSEntry_t *ent;
     int16_t next = -1;
     uint16_t e;
-
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
-    SSF_REQUIRE(nameStr != NULL);
-    SSF_REQUIRE(nameStrSize > SSF_FS_NAME_MAX_LEN);
-    SSF_REQUIRE((nameStr[0] == 0) || _SSFFSIsNameValid(nameStr));
 
     /* Smallest name greater than the cursor (D43) */
     for (e = 0; e < SSF_FS_MAX_FILES; e++)
@@ -2223,14 +2285,31 @@ bool SSFFSListNext(SSFFSVol_t *vol, char *nameStr, size_t nameStrSize, size_t *f
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true after at most one unit of reclaim work, else false with the reason.              */
+/* Locked entry point for SSFFSListNext (D51, D52).                                              */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt)
+bool SSFFSListNext(SSFFSVol_t *vol, char *nameStr, size_t nameStrSize, size_t *fileLenOpt,
+                   SSFFSOutcome_t *outcomeOpt)
 {
-    SSFFSOutcome_t result;
+    bool result;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+    SSF_REQUIRE(nameStr != NULL);
+    SSF_REQUIRE(nameStrSize > SSF_FS_NAME_MAX_LEN);
+    SSF_REQUIRE((nameStr[0] == 0) || _SSFFSIsNameValid(nameStr));
+
+    SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+    result = _SSFFSListNextBody(vol, nameStr, nameStrSize, fileLenOpt, outcomeOpt);
+    SSF_FS_THREAD_SYNC_RELEASE(vol);
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true after at most one unit of reclaim work, else false with the reason.              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSReclaimBody(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt)
+{
+    SSFFSOutcome_t result;
 
     result = _SSFFSAppStep(vol, true);
     if (moreWorkOpt != NULL)
@@ -2240,6 +2319,22 @@ bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt
     }
     _SSFFSSetOutcome(outcomeOpt, result);
     return (result != SSF_FS_OUTCOME_DEVICE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Locked entry point for SSFFSReclaim (D51, D52).                                               */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt)
+{
+    bool result;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+
+    SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+    result = _SSFFSReclaimBody(vol, moreWorkOpt, outcomeOpt);
+    SSF_FS_THREAD_SYNC_RELEASE(vol);
+    return result;
 }
 
 #if SSF_CONFIG_FS_UNIT_TEST == 1

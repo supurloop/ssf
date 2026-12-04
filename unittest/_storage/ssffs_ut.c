@@ -2309,6 +2309,220 @@ static void _SSFFSUTReclaimSpace(void)
     _SSFFSUTWorkload(3, 0x0f0f0f1u, true, 3000, 1500);
 }
 
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Multi-thread test (D51, D52): two writers, a reader and a housekeeper on one volume.          */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_THREADS (4u)
+#define SSF_FS_UT_THREAD_ROUNDS (400u)
+#define SSF_FS_UT_THREAD_FILES (3u)
+#define SSF_FS_UT_THREAD_MAX_LEN (3000u)
+
+typedef struct
+{
+    SSFFSVol_t *vol;
+    uint32_t rand;
+    uint8_t id;
+    bool exists[SSF_FS_UT_THREAD_FILES];
+    size_t len[SSF_FS_UT_THREAD_FILES];
+    uint8_t seed[SSF_FS_UT_THREAD_FILES];
+    uint8_t buf[SSF_FS_MAX_FILE_SIZE];
+} SSFFSUTThread_t;
+
+static SSFFSUTThread_t _ssfFSUTThread[SSF_FS_UT_THREADS];
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets nameStr to file j of writer id ("t" id j).                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTThreadName(char *nameStr, uint8_t id, uint8_t j)
+{
+    nameStr[0] = 't';
+    nameStr[1] = (char)('0' + id);
+    nameStr[2] = (char)('a' + j);
+    nameStr[3] = 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if buf[0..len) is the test pattern of the seed in its first byte.                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSUTIsPattern(const uint8_t *buf, size_t len)
+{
+    size_t j;
+
+    for (j = 0; j < len; j++)
+    { if (buf[j] != (uint8_t)((j * 7u) + buf[0] + (j >> 8))) return false; }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writer: writes and removes its own files, keeping an oracle.                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTWriter(SSFFSUTThread_t *t)
+{
+    SSFFSOutcome_t outcome;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    uint32_t round;
+    uint32_t r;
+    size_t len;
+    size_t j;
+    uint8_t f;
+    uint8_t seed;
+
+    for (round = 0; round < SSF_FS_UT_THREAD_ROUNDS; round++)
+    {
+        r = _SSFFSUTRand(&t->rand);
+        f = (uint8_t)(r % SSF_FS_UT_THREAD_FILES);
+        _SSFFSUTThreadName(name, t->id, f);
+        if ((r & 0x700u) == 0)
+        {
+            SSF_ASSERT(SSFFSRemove(t->vol, name, &outcome));
+            t->exists[f] = false;
+            continue;
+        }
+        r = _SSFFSUTRand(&t->rand);
+        len = r % (SSF_FS_UT_THREAD_MAX_LEN + 1u);
+        seed = (uint8_t)(r >> 24);
+        for (j = 0; j < len; j++) t->buf[j] = (uint8_t)((j * 7u) + seed + (j >> 8));
+        SSF_ASSERT(SSFFSWriteFile(t->vol, name, t->buf, len, &outcome));
+        SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) || (outcome == SSF_FS_OUTCOME_UNCHANGED));
+        t->exists[f] = true;
+        t->len[f] = len;
+        t->seed[f] = seed;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reader: every read of a writer's file is one whole version, or the file is absent.            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTReader(SSFFSUTThread_t *t)
+{
+    SSFFSOutcome_t outcome;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    uint32_t round;
+    uint32_t r;
+    size_t len;
+
+    for (round = 0; round < (SSF_FS_UT_THREAD_ROUNDS * 2u); round++)
+    {
+        r = _SSFFSUTRand(&t->rand);
+        _SSFFSUTThreadName(name, (uint8_t)(r & 1u), (uint8_t)((r >> 1) % SSF_FS_UT_THREAD_FILES));
+        if (SSFFSReadFile(t->vol, name, t->buf, sizeof(t->buf), &len, &outcome))
+        {
+            SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) && (len <= SSF_FS_UT_THREAD_MAX_LEN));
+            SSF_ASSERT(_SSFFSUTIsPattern(t->buf, len));
+        }
+        else SSF_ASSERT(outcome == SSF_FS_OUTCOME_NOT_FOUND);
+        if (SSFFSSize(t->vol, name, &len, &outcome))
+        { SSF_ASSERT(len <= SSF_FS_UT_THREAD_MAX_LEN); }
+        else SSF_ASSERT(outcome == SSF_FS_OUTCOME_NOT_FOUND);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Housekeeper: Reclaim, Stat and a full listing.                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTHousekeeper(SSFFSUTThread_t *t)
+{
+    SSFFSStat_t stat;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    uint32_t round;
+    uint32_t count;
+
+    for (round = 0; round < SSF_FS_UT_THREAD_ROUNDS; round++)
+    {
+        SSF_ASSERT(SSFFSReclaim(t->vol, NULL, NULL));
+        SSFFSStat(t->vol, &stat);
+        SSF_ASSERT(stat.fileCount <= (2u * SSF_FS_UT_THREAD_FILES));
+        name[0] = 0;
+        for (count = 0; SSFFSListNext(t->vol, name, sizeof(name), NULL, NULL); count++)
+        { SSF_ASSERT((name[0] == 't') && (count < (2u * SSF_FS_UT_THREAD_FILES))); }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Thread entry point: runs the role of the thread record passed in arg.                         */
+/* --------------------------------------------------------------------------------------------- */
+#ifdef _WIN32
+static DWORD WINAPI _SSFFSUTThreadMain(LPVOID arg)
+#else /* _WIN32 */
+static void *_SSFFSUTThreadMain(void *arg)
+#endif /* _WIN32 */
+{
+    SSFFSUTThread_t *t = (SSFFSUTThread_t *)arg;
+
+    SSF_REQUIRE(t != NULL);
+
+    if (t->id < 2u) _SSFFSUTWriter(t);
+    else if (t->id == 2u) _SSFFSUTReader(t);
+    else _SSFFSUTHousekeeper(t);
+#ifdef _WIN32
+    return 0;
+#else /* _WIN32 */
+    return NULL;
+#endif /* _WIN32 */
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests concurrent calls on one volume; writers' oracles hold after join and remount.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTThreads(void)
+{
+    SSFFSVol_t vol;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    uint8_t i;
+    uint8_t f;
+    uint8_t pass;
+#ifdef _WIN32
+    HANDLE handle[SSF_FS_UT_THREADS];
+#else /* _WIN32 */
+    pthread_t handle[SSF_FS_UT_THREADS];
+#endif /* _WIN32 */
+
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    for (i = 0; i < SSF_FS_UT_THREADS; i++)
+    {
+        memset(&_ssfFSUTThread[i], 0, sizeof(SSFFSUTThread_t));
+        _ssfFSUTThread[i].vol = &vol;
+        _ssfFSUTThread[i].id = i;
+        _ssfFSUTThread[i].rand = 0x9e3779b9ul * (i + 1u);
+#ifdef _WIN32
+        handle[i] = CreateThread(NULL, 0, _SSFFSUTThreadMain, &_ssfFSUTThread[i], 0, NULL);
+        SSF_ASSERT(handle[i] != NULL);
+#else /* _WIN32 */
+        SSF_ASSERT(pthread_create(&handle[i], NULL, _SSFFSUTThreadMain, &_ssfFSUTThread[i]) == 0);
+#endif /* _WIN32 */
+    }
+    for (i = 0; i < SSF_FS_UT_THREADS; i++)
+    {
+#ifdef _WIN32
+        SSF_ASSERT(WaitForSingleObject(handle[i], INFINITE) == WAIT_OBJECT_0);
+        CloseHandle(handle[i]);
+#else /* _WIN32 */
+        SSF_ASSERT(pthread_join(handle[i], NULL) == 0);
+#endif /* _WIN32 */
+    }
+
+    for (pass = 0; pass < 2u; pass++)
+    {
+        if (pass == 1u) _SSFFSUTRemount(&vol);
+        for (i = 0; i < 2u; i++)
+        {
+            for (f = 0; f < SSF_FS_UT_THREAD_FILES; f++)
+            {
+                _SSFFSUTThreadName(name, i, f);
+                if (_ssfFSUTThread[i].exists[f] == false) _SSFFSUTCheckAbsent(&vol, name);
+                else
+                {
+                    _SSFFSUTCheckRead(&vol, name, _ssfFSUTThread[i].len[f],
+                                      _ssfFSUTThread[i].seed[f], SSF_FS_OUTCOME_OK);
+                }
+            }
+        }
+    }
+    SSFFSUnmount(&vol);
+}
+#endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests a device failure (D86) and a power cut (R01) at every op of a replace and remove.  */
 /* --------------------------------------------------------------------------------------------- */
@@ -2493,6 +2707,9 @@ void SSFFSUnitTest(void)
     _SSFFSUTReclaimFaults();
     _SSFFSUTReclaimCuts();
     _SSFFSUTReclaimSpace();
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    _SSFFSUTThreads();
+#endif
     _SSFFSUTFileDBC();
     SSFFSSimDeInit(&_ssfFSUTSim);
     _ssfFSUTSimUp = false;

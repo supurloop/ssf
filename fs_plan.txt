@@ -65,6 +65,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M03 implemented 2026-12-04 (19.6), commit 8be07be.
              FS-M04 detailed plan written 2026-12-04 (section 20); D77..D82 approved
              2026-12-04 (all as recommended).
+             FS-M04 implemented 2026-12-04 (20.6).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -2320,3 +2321,31 @@ D82  Stat space figures (D40).
 
 20.5 Done when
   Tests pass at P = 16 and P = 1 (spot-checked; ASan/UBSan); full Linux binary builds.
+
+20.6 Result (2026-12-04)
+  Implemented as planned. Spot-checked with the module-only driver at P = 16, 1 and 8
+  (plus SSF_FS_ENABLE_ENCRYPTION 1, ASan/UBSan at 16 and 1; warning flags plus -Werror);
+  ssffs-p1 and ssffs-p1-asan pass; full Linux binary builds; full ./ssf not run.
+  Mutations caught: tombstone suppression, OLDER_VERSION flag, Mount rounds, whole-file
+  CRC, sector index check, obsolete unit check, tombstone-needed rule. One mutation (skip
+  re-collecting an extent already held) is behaviorally equivalent: only copies whose CRC
+  passes are ever recorded, so the check only saves a re-read.
+  RAM measured (Linux x86-64, defaults): SSFFSVol_t 3,224 bytes (entry 84 x 32, sector
+  16 x 32); SSF_FS_MAX_EXTENTS 5. Mount puts 20 bytes per index entry of scratch on the
+  stack (640 bytes at the defaults).
+  Notes where the code refines the plan:
+  - MISMATCH also when ANY valid header (any generation) has a format version other than
+    1, so a future-format volume is never partly read as needs-erase.
+  - Slot scan: a slot whose body cannot be read is torn (skipped); an unreadable status
+    unit only keeps the slot from reading as erased (DR11), the slot itself still counts.
+  - Active sector after Mount: the data sector holding the highest-sequence slot (D28's
+    "one active sector" is not stored on flash).
+  - Stat (D82): freeBytes = active sector gap after one slot (only if >= SSF_FS_MIN_EXTENT)
+    + every empty sector but the reserve x SSF_FS_EXTENT_MAX_LEN, less one tombstone
+    allowance (one slot region). maxWriteBytes = (sectorCount - 1) x sector capacity - live
+    - allowance - one slot per sector the file could span (+2), less the tag when
+    encrypted, capped at SSF_FS_MAX_FILE_SIZE. reclaimableBytes = used - live in data
+    sectors + the capacity of needs-erase sectors (previous versions count as
+    reclaimable). These formulas are provisional: FS-M05/M06 make the allocator and
+    reclaim match them, or adjust them, and test maxWriteBytes as D82 says.
+  - An encrypted volume's version must be at least SSF_FS_TAG_SIZE long to be complete.

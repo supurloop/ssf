@@ -46,6 +46,30 @@
 #define SSF_FS_HEADER_MAGIC (0x53534653ul) /* Sector header magic, stored little endian */
 #define SSF_FS_SLOT_MAGIC (0x5au)
 #define SSF_FS_SECTOR_OFFSET(i) ((uint32_t)((uint32_t)(i) * (uint32_t)SSF_FS_SECTOR_SIZE))
+#define SSF_FS_SLOT_OFFSET(i, k) \
+    (SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_REGION + ((uint32_t)(k) * SSF_FS_SLOT_REGION))
+#define SSF_FS_NO_SECTOR (0xffffu)
+#define SSF_FS_SECTOR_CAP (SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION)
+
+#if SSF_FS_MAX_EXTENTS > 32u
+#error SSF_FS_MAX_EXTENTS (derived from the options) must be at most 32.
+#endif
+#if (SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE) > 65535u
+#error SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE must fit the 16-bit stored length.
+#endif
+
+/* Mount scratch for one index entry while its versions are resolved (D81) */
+typedef struct
+{
+    uint32_t bound;                    /* Only sequences below this are candidates */
+    uint32_t fileCRC;
+    uint32_t mask;                     /* Extents collected */
+    bool hasBound;
+    bool hasCandidate;
+    bool isBad;
+    bool isPending;
+    bool isDone;
+} SSFFSMountScratch_t;
 
 #if SSF_FS_ENABLE_STORAGE_SIM == 1
 #include "ssffssim.h"
@@ -378,6 +402,27 @@ static bool _SSFFSFormatSector(void *ctx, uint16_t i, uint16_t sectorCount, uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Asserts the port instance matches this build's geometry and holds sectorCount sectors (D71).  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRequirePortGeometry(void *ctxOpt, uint16_t sectorCount)
+{
+#if SSF_FS_ENABLE_STORAGE_SIM == 1
+    uint16_t simSectorCount;
+    size_t simSectorSize;
+    size_t simProgramUnit;
+
+    SSF_REQUIRE(ctxOpt != NULL);
+    SSFFSSimGetGeometry((const SSFFSSim_t *)ctxOpt, &simSectorCount, &simSectorSize,
+                        &simProgramUnit);
+    SSF_REQUIRE((simSectorSize == SSF_FS_SECTOR_SIZE) && (simProgramUnit == SSF_FS_PROGRAM_UNIT));
+    SSF_REQUIRE(simSectorCount >= sectorCount);
+#else
+    SSF_UNUSED_PTR(ctxOpt);
+    SSF_UNUSED_INT(sectorCount);
+#endif /* SSF_FS_ENABLE_STORAGE_SIM */
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the volume was formatted, else false with the reason in *outcomeOpt.          */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
@@ -393,21 +438,7 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
 
     SSF_REQUIRE((sectorCount >= SSF_FS_MIN_SECTORS) && (sectorCount <= SSF_FS_MAX_SECTORS));
     SSF_REQUIRE(_SSFFSIsKeyValid(keyOpt, keyLen));
-#if SSF_FS_ENABLE_STORAGE_SIM == 1
-    {
-        uint16_t simSectorCount;
-        size_t simSectorSize;
-        size_t simProgramUnit;
-
-        /* The simulator instance must match this build's geometry (D71) */
-        SSF_REQUIRE(ctxOpt != NULL);
-        SSFFSSimGetGeometry((const SSFFSSim_t *)ctxOpt, &simSectorCount, &simSectorSize,
-                            &simProgramUnit);
-        SSF_REQUIRE((simSectorSize == SSF_FS_SECTOR_SIZE) &&
-                    (simProgramUnit == SSF_FS_PROGRAM_UNIT));
-        SSF_REQUIRE(simSectorCount >= sectorCount);
-    }
-#endif /* SSF_FS_ENABLE_STORAGE_SIM */
+    _SSFFSRequirePortGeometry(ctxOpt, sectorCount);
     /* Encrypted volumes need the key check value, added with encryption (FS-M08) */
     if (keyOpt != NULL) { SSF_ERROR(); }
 
@@ -448,19 +479,555 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the sector at offset reads back fully erased.                                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsSectorBlank(void *ctx, uint32_t offset)
+{
+    uint8_t work[SSF_FS_WORK_BUF_SIZE];
+    uint32_t done;
+    size_t chunk;
+
+    for (done = 0; done < SSF_FS_SECTOR_SIZE; done += (uint32_t)chunk)
+    {
+        chunk = SSF_MIN((size_t)(SSF_FS_SECTOR_SIZE - done), sizeof(work));
+        if (SSF_FS_PORT_READ(ctx, offset + done, work, chunk) == false) return false;
+        if (_SSFFSIsErased(work, chunk) == false) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if slot k of sector i reads as a valid slot, decoded to slot.                    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSReadSlot(const SSFFSVol_t *vol, uint16_t i, uint16_t k, SSFFSSlot_t *slot)
+{
+    uint8_t buf[SSF_FS_SLOT_SIZE];
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(slot != NULL);
+
+    if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) == false)
+    { return false; }
+    return _SSFFSSlotDecode(buf, sizeof(buf), slot);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns crc continued over the length data bytes at offset in sector i, false if unreadable.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSCRCData(const SSFFSVol_t *vol, uint16_t i, uint32_t offset, uint32_t length,
+                          uint32_t *crc)
+{
+    uint8_t work[SSF_FS_WORK_BUF_SIZE];
+    uint32_t done;
+    size_t chunk;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(crc != NULL);
+
+    for (done = 0; done < length; done += (uint32_t)chunk)
+    {
+        chunk = SSF_MIN((size_t)(length - done), sizeof(work));
+        if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + offset + done, work,
+                             chunk) == false) return false;
+        *crc = SSFCRC32(work, (uint32_t)chunk, *crc);
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Advances (*i, *k) to the next valid slot in a data sector; false when none remain.            */
+/* Start with *i = 0, *k = 0; after a true return, (*i, *k) locate slot.                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSNextSlot(const SSFFSVol_t *vol, uint16_t *i, uint16_t *k, bool *isFirst,
+                           SSFFSSlot_t *slot)
+{
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE((i != NULL) && (k != NULL) && (isFirst != NULL) && (slot != NULL));
+
+    if (*isFirst) *isFirst = false;
+    else (*k)++;
+    while (*i < vol->sectorCount)
+    {
+        if (vol->sector[*i].state == SSF_FS_SECTOR_DATA)
+        {
+            while (*k < vol->sector[*i].slotCount)
+            {
+                if (_SSFFSReadSlot(vol, *i, *k, slot)) return true;
+                (*k)++;
+            }
+        }
+        (*i)++;
+        *k = 0;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the index of the in-use entry named nameStr, or -1.                                   */
+/* --------------------------------------------------------------------------------------------- */
+static int16_t _SSFFSFind(const SSFFSVol_t *vol, const char *nameStr)
+{
+    uint16_t e;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(nameStr != NULL);
+
+    for (e = 0; e < SSF_FS_MAX_FILES; e++)
+    {
+        if ((vol->entry[e].flags & SSF_FS_ENTRY_IN_USE) &&
+            (strcmp(vol->entry[e].name, nameStr) == 0)) return (int16_t)e;
+    }
+    return -1;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Classifies every sector (D80); returns OK or the reason the volume cannot be mounted.         */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uint8_t *keyOpt)
+{
+    uint8_t buf[SSF_FS_HEADER_SIZE];
+    uint8_t obsolete[SSF_FS_PROGRAM_UNIT];
+    SSFFSHeader_t hdr;
+    SSFFSSector_t *sec;
+    uint32_t gen = 0;
+    uint32_t maxErase = 0;
+    bool isAny = false;
+    bool isEncSet = false;
+    uint16_t i;
+
+    SSF_REQUIRE(vol != NULL);
+
+    /* Newest generation and highest erase count; any foreign format version is a mismatch */
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i), buf, sizeof(buf)) == false)
+        { continue; }
+        if (_SSFFSHeaderDecode(buf, sizeof(buf), &hdr) == false) continue;
+        if (hdr.version != SSF_FS_FORMAT_VERSION) return SSF_FS_OUTCOME_MISMATCH;
+        isAny = true;
+        if (hdr.generation > gen) gen = hdr.generation;
+        if (hdr.eraseCount > maxErase) maxErase = hdr.eraseCount;
+    }
+    if (isAny == false) return SSF_FS_OUTCOME_NOT_FORMATTED;
+
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        sec = &vol->sector[i];
+        sec->eraseCount = maxErase;
+        sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
+        if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i), buf, sizeof(buf)) == false)
+        { continue; }
+        if (_SSFFSHeaderDecode(buf, sizeof(buf), &hdr) == false)
+        {
+            if (_SSFFSIsSectorBlank(vol->ctx, SSF_FS_SECTOR_OFFSET(i)))
+            { sec->state = SSF_FS_SECTOR_ERASED; }
+            continue;
+        }
+        sec->eraseCount = hdr.eraseCount;
+        if (hdr.generation != gen) continue;
+
+        /* A header of the volume's generation must match this build and Mount */
+        if (((hdr.flags & (uint8_t)~SSF_FS_HEADER_FLAG_ENCRYPTED) != 0) ||
+            (hdr.programUnit != SSF_FS_PROGRAM_UNIT) || (hdr.sectorSize != SSF_FS_SECTOR_SIZE) ||
+            (hdr.nameMaxLen != SSF_FS_NAME_MAX_LEN) || (hdr.sectorCount != vol->sectorCount) ||
+            (hdr.sectorIndex != i)) return SSF_FS_OUTCOME_MISMATCH;
+        if (isEncSet == false)
+        {
+            vol->encrypted = ((hdr.flags & SSF_FS_HEADER_FLAG_ENCRYPTED) != 0);
+            isEncSet = true;
+        }
+        else if (vol->encrypted != ((hdr.flags & SSF_FS_HEADER_FLAG_ENCRYPTED) != 0))
+        { return SSF_FS_OUTCOME_MISMATCH; }
+
+        /* A programmed or unreadable obsolete unit retires the sector (D27, DR11) */
+        if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_PROG_SIZE,
+                             obsolete, sizeof(obsolete)) == false) continue;
+        if (_SSFFSIsErased(obsolete, sizeof(obsolete)) == false) continue;
+        sec->state = SSF_FS_SECTOR_DATA;
+    }
+
+    /* Key presence must match the volume (D39); key check value arrives with FS-M08 */
+    if (vol->encrypted != (keyOpt != NULL)) return SSF_FS_OUTCOME_KEY;
+    return SSF_FS_OUTCOME_OK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Finds each data sector's slot count and data bottom, the next sequence and the active sector. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSMountLayout(SSFFSVol_t *vol)
+{
+    uint8_t body[SSF_FS_SLOT_PROG_SIZE];
+    uint8_t status[SSF_FS_PROGRAM_UNIT];
+    SSFFSSlot_t slot;
+    SSFFSSector_t *sec;
+    uint32_t maxSeq = 0;
+    uint32_t pos;
+    uint16_t i;
+    uint16_t k;
+    bool isBodyRead;
+    bool isStatusRead;
+
+    SSF_REQUIRE(vol != NULL);
+
+    vol->activeSector = SSF_FS_NO_SECTOR;
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        sec = &vol->sector[i];
+        sec->dataBottom = SSF_FS_SECTOR_SIZE;
+        if (sec->state != SSF_FS_SECTOR_DATA) continue;
+        for (k = 0; ; k++)
+        {
+            pos = SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION);
+            if ((pos + SSF_FS_SLOT_REGION) > sec->dataBottom) break;
+            isBodyRead = SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + pos, body,
+                                          sizeof(body));
+            isStatusRead = SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + pos +
+                                            SSF_FS_SLOT_PROG_SIZE, status, sizeof(status));
+
+            /* The first fully erased slot ends the slot area */
+            if (isBodyRead && isStatusRead && _SSFFSIsErased(body, sizeof(body)) &&
+                _SSFFSIsErased(status, sizeof(status))) break;
+
+            /* A torn slot is skipped; its position is never reused */
+            if ((isBodyRead == false) || (_SSFFSSlotDecode(body, sizeof(body), &slot) == false))
+            { continue; }
+            if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) &&
+                (slot.offset < sec->dataBottom)) sec->dataBottom = slot.offset;
+            if (slot.sequence >= maxSeq)
+            {
+                maxSeq = slot.sequence;
+                vol->activeSector = i;
+            }
+        }
+        sec->slotCount = k;
+    }
+    vol->nextSequence = (maxSeq < 0xfffffffful) ? (maxSeq + 1u) : maxSeq;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the candidate version is complete (D77): every extent present, whole-file     */
+/* CRC good, length in range; sets ver->length.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsVersionComplete(const SSFFSVol_t *vol, SSFFSVersion_t *ver,
+                                    const SSFFSMountScratch_t *scr)
+{
+    SSFFSSlot_t slot;
+    uint32_t crc = SSF_CRC32_INITIAL;
+    uint32_t length = 0;
+    uint8_t e;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE((ver != NULL) && (scr != NULL));
+
+    if (scr->isBad) return false;
+    if (scr->mask != (uint32_t)((1ull << ver->extCount) - 1u)) return false;
+    for (e = 0; e < ver->extCount; e++)
+    {
+        if (_SSFFSReadSlot(vol, ver->ext[e].sector, ver->ext[e].slot, &slot) == false)
+        { return false; }
+        if (_SSFFSCRCData(vol, ver->ext[e].sector, slot.offset, slot.length, &crc) == false)
+        { return false; }
+        length += slot.length;
+    }
+    if (crc != scr->fileCRC) return false;
+    if (length > (SSF_FS_MAX_FILE_SIZE + (vol->encrypted ? SSF_FS_TAG_SIZE : 0u))) return false;
+    if (vol->encrypted && (length < SSF_FS_TAG_SIZE)) return false;
+    ver->length = (uint16_t)length;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Resolves current, previous and tombstone of every pending entry by descending passes (D81).   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
+{
+    SSFFSSlot_t slot;
+    SSFFSEntry_t *ent;
+    SSFFSVersion_t *ver;
+    SSFFSMountScratch_t *sc;
+    uint32_t crc;
+    uint16_t i;
+    uint16_t k;
+    uint16_t e;
+    int16_t f;
+    bool isFirst;
+    bool isAllDone;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(scr != NULL);
+
+    /* Highest tombstone of each pending name */
+    i = 0; k = 0; isFirst = true;
+    while (_SSFFSNextSlot(vol, &i, &k, &isFirst, &slot))
+    {
+        if ((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) continue;
+        f = _SSFFSFind(vol, slot.name);
+        if ((f < 0) || (scr[f].isPending == false)) continue;
+        ent = &vol->entry[f];
+        if (((ent->flags & SSF_FS_ENTRY_HAS_TOMB) == 0) || (slot.sequence > ent->tombSequence))
+        {
+            ent->flags |= SSF_FS_ENTRY_HAS_TOMB;
+            ent->tombSequence = slot.sequence;
+            ent->tomb.sector = i;
+            ent->tomb.slot = k;
+        }
+    }
+
+    do
+    {
+        /* One pass: collect the highest candidate below each entry's bound */
+        i = 0; k = 0; isFirst = true;
+        while (_SSFFSNextSlot(vol, &i, &k, &isFirst, &slot))
+        {
+            if (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) continue;
+            f = _SSFFSFind(vol, slot.name);
+            if ((f < 0) || (scr[f].isPending == false) || scr[f].isDone) continue;
+            ent = &vol->entry[f];
+            sc = &scr[f];
+            if ((ent->flags & SSF_FS_ENTRY_HAS_TOMB) && (slot.sequence <= ent->tombSequence))
+            {
+                /* Older records keep the tombstone needed (D25) */
+                if (slot.sequence < ent->tombSequence) ent->flags |= SSF_FS_ENTRY_TOMB_NEEDED;
+                continue;
+            }
+            if (sc->hasBound && (slot.sequence >= sc->bound)) continue;
+            ver = (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) ? &ent->previous : &ent->current;
+            if ((sc->hasCandidate == false) || (slot.sequence > ver->sequence))
+            {
+                memset(ver, 0, sizeof(SSFFSVersion_t));
+                ver->sequence = slot.sequence;
+                ver->extCount = slot.extCount;
+                sc->fileCRC = slot.fileCRC;
+                sc->mask = 0;
+                sc->isBad = (slot.extCount > SSF_FS_MAX_EXTENTS);
+                sc->hasCandidate = true;
+            }
+            else if (slot.sequence < ver->sequence) continue;
+            if ((slot.extCount != ver->extCount) || (slot.fileCRC != sc->fileCRC))
+            { sc->isBad = true; }
+            if (sc->isBad || (sc->mask & (1ul << slot.extIndex))) continue;
+
+            /* Any copy whose extent CRC passes (duplicates from relocation, D27) */
+            crc = SSF_CRC32_INITIAL;
+            if (_SSFFSCRCData(vol, i, slot.offset, slot.length, &crc) && (crc == slot.extCRC))
+            {
+                ver->ext[slot.extIndex].sector = i;
+                ver->ext[slot.extIndex].slot = k;
+                sc->mask |= (1ul << slot.extIndex);
+            }
+        }
+
+        /* End of pass: accept complete candidates, lower the bound past incomplete ones */
+        isAllDone = true;
+        for (e = 0; e < SSF_FS_MAX_FILES; e++)
+        {
+            sc = &scr[e];
+            if ((sc->isPending == false) || sc->isDone) continue;
+            ent = &vol->entry[e];
+            if (sc->hasCandidate == false) { sc->isDone = true; continue; }
+            ver = (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) ? &ent->previous : &ent->current;
+            sc->bound = ver->sequence;
+            sc->hasBound = true;
+            sc->hasCandidate = false;
+            if (_SSFFSIsVersionComplete(vol, ver, sc))
+            {
+                if (ent->flags & SSF_FS_ENTRY_HAS_CURRENT)
+                {
+                    ent->flags |= SSF_FS_ENTRY_HAS_PREVIOUS;
+                    sc->isDone = true;
+                    continue;
+                }
+                ent->flags |= SSF_FS_ENTRY_HAS_CURRENT;
+            }
+            else
+            {
+                if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0)
+                { ent->flags |= SSF_FS_ENTRY_OLDER_VERSION; }
+                memset(ver, 0, sizeof(SSFFSVersion_t));
+            }
+            isAllDone = false;
+        }
+    } while (isAllDone == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Builds the RAM index (D77..D81); returns OK or TOO_MANY_FILES.                                */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
+{
+    SSFFSMountScratch_t scr[SSF_FS_MAX_FILES];
+    SSFFSSlot_t slot;
+    char low[SSF_FS_NAME_MAX_LEN + 1];
+    bool hasLow = false;
+    bool isOverflow;
+    bool isFirst;
+    uint16_t i;
+    uint16_t k;
+    uint16_t e;
+    int16_t largest;
+
+    SSF_REQUIRE(vol != NULL);
+
+    /* Rounds over names in sorted order, each taking the smallest names that fit */
+    do
+    {
+        memset(scr, 0, sizeof(scr));
+        isOverflow = false;
+        i = 0; k = 0; isFirst = true;
+        while (_SSFFSNextSlot(vol, &i, &k, &isFirst, &slot))
+        {
+            if (hasLow && (strcmp(slot.name, low) <= 0)) continue;
+            if (_SSFFSFind(vol, slot.name) >= 0) continue;
+            for (e = 0; e < SSF_FS_MAX_FILES; e++)
+            { if ((vol->entry[e].flags & SSF_FS_ENTRY_IN_USE) == 0) break; }
+            if (e >= SSF_FS_MAX_FILES)
+            {
+                /* Full: evict this round's largest pending name if the new one is smaller */
+                isOverflow = true;
+                largest = -1;
+                for (e = 0; e < SSF_FS_MAX_FILES; e++)
+                {
+                    if (scr[e].isPending && ((largest < 0) ||
+                        (strcmp(vol->entry[e].name, vol->entry[largest].name) > 0)))
+                    { largest = (int16_t)e; }
+                }
+                if (largest < 0) return SSF_FS_OUTCOME_TOO_MANY_FILES;
+                if (strcmp(slot.name, vol->entry[largest].name) > 0) continue;
+                e = (uint16_t)largest;
+            }
+            memset(&vol->entry[e], 0, sizeof(SSFFSEntry_t));
+            memcpy(vol->entry[e].name, slot.name, sizeof(vol->entry[e].name));
+            vol->entry[e].flags = SSF_FS_ENTRY_IN_USE;
+            scr[e].isPending = true;
+        }
+
+        _SSFFSMountResolve(vol, scr);
+
+        /* Remember where this round ended, then drop entries with nothing to keep (D78, D79) */
+        for (e = 0; e < SSF_FS_MAX_FILES; e++)
+        {
+            if (scr[e].isPending == false) continue;
+            if ((hasLow == false) || (strcmp(vol->entry[e].name, low) > 0))
+            {
+                memcpy(low, vol->entry[e].name, sizeof(low));
+                hasLow = true;
+            }
+        }
+        for (e = 0; e < SSF_FS_MAX_FILES; e++)
+        {
+            if (scr[e].isPending &&
+                ((vol->entry[e].flags &
+                  (SSF_FS_ENTRY_HAS_CURRENT | SSF_FS_ENTRY_TOMB_NEEDED)) == 0))
+            { memset(&vol->entry[e], 0, sizeof(SSFFSEntry_t)); }
+        }
+    } while (isOverflow);
+    return SSF_FS_OUTCOME_OK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Adds the slots and padded data of current versions and needed tombstones to liveBytes.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSMountLive(SSFFSVol_t *vol)
+{
+    SSFFSEntry_t *ent;
+    SSFFSSlot_t slot;
+    uint16_t e;
+    uint8_t x;
+
+    SSF_REQUIRE(vol != NULL);
+
+    for (e = 0; e < SSF_FS_MAX_FILES; e++)
+    {
+        ent = &vol->entry[e];
+        if (ent->flags & SSF_FS_ENTRY_HAS_CURRENT)
+        {
+            for (x = 0; x < ent->current.extCount; x++)
+            {
+                vol->sector[ent->current.ext[x].sector].liveBytes += SSF_FS_SLOT_REGION;
+                if (_SSFFSReadSlot(vol, ent->current.ext[x].sector, ent->current.ext[x].slot,
+                                   &slot))
+                {
+                    vol->sector[ent->current.ext[x].sector].liveBytes +=
+                        SSF_FS_ROUND_UP_PU((uint32_t)slot.length);
+                }
+            }
+        }
+        if (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED)
+        { vol->sector[ent->tomb.sector].liveBytes += SSF_FS_SLOT_REGION; }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i holds no slots and can take a full-sector extent.                    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsSectorEmpty(const SSFFSVol_t *vol, uint16_t i)
+{
+    SSF_REQUIRE(vol != NULL);
+
+    return (vol->sector[i].state == SSF_FS_SECTOR_ERASED) ||
+           ((vol->sector[i].state == SSF_FS_SECTOR_DATA) && (vol->sector[i].slotCount == 0));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the stored bytes writable now without reclaim: the active sector's gap (D28 minimum   */
+/* extent) plus every empty sector but the reserve, less one tombstone allowance (section 11).  */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSFreeBytes(const SSFFSVol_t *vol)
+{
+    const SSFFSSector_t *sec;
+    uint32_t total = 0;
+    uint32_t used;
+    uint16_t empty = 0;
+    uint16_t i;
+
+    SSF_REQUIRE(vol != NULL);
+
+    for (i = 0; i < vol->sectorCount; i++) { if (_SSFFSIsSectorEmpty(vol, i)) empty++; }
+    if (empty > 0) total = (uint32_t)(empty - 1u) * SSF_FS_EXTENT_MAX_LEN;
+    if ((vol->activeSector != SSF_FS_NO_SECTOR) &&
+        (_SSFFSIsSectorEmpty(vol, vol->activeSector) == false))
+    {
+        sec = &vol->sector[vol->activeSector];
+        used = SSF_FS_HEADER_REGION + ((uint32_t)(sec->slotCount + 1u) * SSF_FS_SLOT_REGION);
+        if ((sec->dataBottom >= used) && ((sec->dataBottom - used) >= SSF_FS_MIN_EXTENT))
+        { total += sec->dataBottom - used; }
+    }
+    return (total > SSF_FS_SLOT_REGION) ? (total - SSF_FS_SLOT_REGION) : 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the volume was mounted, else false with the reason in *outcomeOpt.            */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
                 size_t keyLen, SSFFSOutcome_t *outcomeOpt)
 {
+    SSFFSOutcome_t outcome;
+
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic != SSF_FS_INIT_MAGIC);
     SSF_REQUIRE((sectorCount >= SSF_FS_MIN_SECTORS) && (sectorCount <= SSF_FS_MAX_SECTORS));
     SSF_REQUIRE(_SSFFSIsKeyValid(keyOpt, keyLen));
+    _SSFFSRequirePortGeometry(ctxOpt, sectorCount);
+    /* Encrypted volumes need the key check value, added with encryption (FS-M08) */
+    if (keyOpt != NULL) { SSF_ERROR(); }
 
+    /* Mount reads only (D26) */
     memset(vol, 0, sizeof(SSFFSVol_t));
     vol->ctx = ctxOpt;
     vol->sectorCount = sectorCount;
+    outcome = _SSFFSMountSectors(vol, keyOpt);
+    if (outcome == SSF_FS_OUTCOME_OK)
+    {
+        _SSFFSMountLayout(vol);
+        outcome = _SSFFSMountIndex(vol);
+    }
+    if (outcome != SSF_FS_OUTCOME_OK)
+    {
+        memset(vol, 0, sizeof(SSFFSVol_t));
+        _SSFFSSetOutcome(outcomeOpt, outcome);
+        return false;
+    }
+    _SSFFSMountLive(vol);
     vol->magic = SSF_FS_INIT_MAGIC;
     _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_OK);
     return true;
@@ -482,11 +1049,53 @@ void SSFFSUnmount(SSFFSVol_t *vol)
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *stat)
 {
+    const SSFFSSector_t *sec;
+    uint32_t live = 0;
+    uint32_t used;
+    uint32_t room;
+    uint32_t spans;
+    uint16_t i;
+    uint16_t e;
+
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
     SSF_REQUIRE(stat != NULL);
 
-    SSF_ERROR();
+    memset(stat, 0, sizeof(SSFFSStat_t));
+    stat->minEraseCount = 0xfffffffful;
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        sec = &vol->sector[i];
+        if (sec->eraseCount < stat->minEraseCount) stat->minEraseCount = sec->eraseCount;
+        if (sec->eraseCount > stat->maxEraseCount) stat->maxEraseCount = sec->eraseCount;
+        live += sec->liveBytes;
+        if (sec->state == SSF_FS_SECTOR_NEEDS_ERASE)
+        {
+            stat->needsEraseSectors++;
+            stat->reclaimableBytes += SSF_FS_SECTOR_CAP;
+        }
+        else if (sec->state == SSF_FS_SECTOR_DATA)
+        {
+            used = ((uint32_t)sec->slotCount * SSF_FS_SLOT_REGION) +
+                   (SSF_FS_SECTOR_SIZE - sec->dataBottom);
+            if (used > sec->liveBytes) stat->reclaimableBytes += used - sec->liveBytes;
+        }
+    }
+    for (e = 0; e < SSF_FS_MAX_FILES; e++)
+    { if (vol->entry[e].flags & SSF_FS_ENTRY_HAS_CURRENT) stat->fileCount++; }
+    stat->maxFiles = SSF_FS_MAX_FILES;
+    stat->encrypted = vol->encrypted;
+    stat->totalBytes = (size_t)(vol->sectorCount - 1u) * SSF_FS_SECTOR_CAP;
+    stat->freeBytes = _SSFFSFreeBytes(vol);
+
+    /* Largest file after full reclaim: all but the reserve sector, less live records, the */
+    /* tombstone allowance and one slot per sector the file could span (FS-M05 checks it) */
+    room = ((uint32_t)(vol->sectorCount - 1u) * SSF_FS_SECTOR_CAP);
+    room = (room > (live + SSF_FS_SLOT_REGION)) ? (room - live - SSF_FS_SLOT_REGION) : 0;
+    spans = (room / SSF_FS_SECTOR_CAP) + 2u;
+    room = (room > (spans * SSF_FS_SLOT_REGION)) ? (room - (spans * SSF_FS_SLOT_REGION)) : 0;
+    if (vol->encrypted) room = (room > SSF_FS_TAG_SIZE) ? (room - SSF_FS_TAG_SIZE) : 0;
+    stat->maxWriteBytes = SSF_MIN(room, SSF_FS_MAX_FILE_SIZE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -530,14 +1139,23 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
 bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLen,
                SSFFSOutcome_t *outcomeOpt)
 {
+    int16_t f;
+
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
     SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
     SSF_REQUIRE(fileLen != NULL);
 
-    SSF_UNUSED_PTR(outcomeOpt);
-    SSF_ERROR();
-    return false;
+    f = _SSFFSFind(vol, nameStr);
+    if ((f < 0) || ((vol->entry[f].flags & SSF_FS_ENTRY_HAS_CURRENT) == 0))
+    {
+        _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_NOT_FOUND);
+        return false;
+    }
+    *fileLen = (size_t)vol->entry[f].current.length - (vol->encrypted ? SSF_FS_TAG_SIZE : 0u);
+    _SSFFSSetOutcome(outcomeOpt, (vol->entry[f].flags & SSF_FS_ENTRY_OLDER_VERSION) ?
+                     SSF_FS_OUTCOME_OLDER_VERSION : SSF_FS_OUTCOME_OK);
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -560,16 +1178,37 @@ bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOp
 bool SSFFSListNext(SSFFSVol_t *vol, char *nameStr, size_t nameStrSize, size_t *fileLenOpt,
                    SSFFSOutcome_t *outcomeOpt)
 {
+    const SSFFSEntry_t *ent;
+    int16_t next = -1;
+    uint16_t e;
+
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
     SSF_REQUIRE(nameStr != NULL);
     SSF_REQUIRE(nameStrSize > SSF_FS_NAME_MAX_LEN);
     SSF_REQUIRE((nameStr[0] == 0) || _SSFFSIsNameValid(nameStr));
 
-    SSF_UNUSED_PTR(fileLenOpt);
-    SSF_UNUSED_PTR(outcomeOpt);
-    SSF_ERROR();
-    return false;
+    /* Smallest name greater than the cursor (D43) */
+    for (e = 0; e < SSF_FS_MAX_FILES; e++)
+    {
+        ent = &vol->entry[e];
+        if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) continue;
+        if (strcmp(ent->name, nameStr) <= 0) continue;
+        if ((next < 0) || (strcmp(ent->name, vol->entry[next].name) < 0)) next = (int16_t)e;
+    }
+    if (next < 0)
+    {
+        _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_NOT_FOUND);
+        return false;
+    }
+    memcpy(nameStr, vol->entry[next].name, SSF_FS_NAME_MAX_LEN + 1u);
+    if (fileLenOpt != NULL)
+    {
+        *fileLenOpt = (size_t)vol->entry[next].current.length -
+                      (vol->encrypted ? SSF_FS_TAG_SIZE : 0u);
+    }
+    _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_OK);
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */

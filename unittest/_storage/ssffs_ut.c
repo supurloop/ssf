@@ -53,7 +53,6 @@
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test data                                                                                */
 /* --------------------------------------------------------------------------------------------- */
-static uint8_t _ssfFSUTCtx;
 static const uint8_t _ssfFSUTKey[SSF_FS_KEY_SIZE] = { 0x01u };
 
 /* Pinned encodings (D73, D74) of the records built by _SSFFSUTKnownHeader/_SSFFSUTKnownSlot */
@@ -76,6 +75,8 @@ static SSFFSSim_t _ssfFSUTSim;
 static bool _ssfFSUTSimUp;
 static uint8_t _ssfFSUTMem[SSF_FS_UT_SECTORS * SSF_FS_SECTOR_SIZE];
 static uint8_t _ssfFSUTSnap[SSF_FS_UT_SECTORS * SSF_FS_SECTOR_SIZE];
+static uint16_t _ssfFSUTSlotNext[SSF_FS_UT_SECTORS];  /* Image builder: next slot index */
+static uint32_t _ssfFSUTBottom[SSF_FS_UT_SECTORS];    /* Image builder: lowest data offset */
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -419,7 +420,7 @@ static void _SSFFSUTPutFile(uint16_t i, const char *nameStr, uint32_t sequence)
     memset(&sector[slot.offset], (int)sequence, slot.length);
     slot.extCRC = SSFCRC32(&sector[slot.offset], slot.length, SSF_CRC32_INITIAL);
     slot.fileCRC = slot.extCRC;
-    strncpy(slot.name, nameStr, SSF_FS_NAME_MAX_LEN);
+    memcpy(slot.name, nameStr, strlen(nameStr));
     _SSFFSSlotEncodeForTest(&slot, &sector[SSF_FS_HEADER_REGION], SSF_FS_SLOT_PROG_SIZE);
 }
 
@@ -634,46 +635,649 @@ static void _SSFFSUTFormatCut(void)
 }
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 
+#if SSF_FS_ENABLE_STORAGE_SIM == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Formats the unit test simulator and resets the image builder.                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFormatted(void)
+{
+    uint16_t i;
+
+    _SSFFSUTSimInit();
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL));
+    for (i = 0; i < SSF_FS_UT_SECTORS; i++)
+    {
+        _ssfFSUTSlotNext[i] = 0;
+        _ssfFSUTBottom[i] = SSF_FS_SECTOR_SIZE;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns a pointer to slot k of sector i in the unit test memory.                              */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t *_SSFFSUTSlotPtr(uint16_t i, uint16_t k)
+{
+    return &_ssfFSUTMem[((size_t)i * SSF_FS_SECTOR_SIZE) + SSF_FS_HEADER_REGION +
+                        ((size_t)k * SSF_FS_SLOT_REGION)];
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Appends slot to sector i's slot area; returns its slot index.                                 */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFFSUTAddSlot(uint16_t i, const SSFFSSlot_t *slot)
+{
+    uint16_t k = _ssfFSUTSlotNext[i];
+
+    _SSFFSSlotEncodeForTest(slot, _SSFFSUTSlotPtr(i, k), SSF_FS_SLOT_PROG_SIZE);
+    _ssfFSUTSlotNext[i]++;
+    return k;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Places len data bytes at the bottom of sector i's data area; returns their offset.            */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFFSUTAddData(uint16_t i, const uint8_t *data, size_t len)
+{
+    uint32_t offset = (uint32_t)(_ssfFSUTBottom[i] - len);
+
+    offset -= offset % SSF_FS_PROGRAM_UNIT;
+    memcpy(&_ssfFSUTMem[((size_t)i * SSF_FS_SECTOR_SIZE) + offset], data, len);
+    _ssfFSUTBottom[i] = offset;
+    return (uint16_t)offset;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Places a file version of len bytes (byte j = fill + j) as nExt extents in sectors[], with    */
+/* the given whole-file CRC, or the right one if fileCRCOpt is NULL.                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTAddFileEx(const char *nameStr, uint32_t sequence, size_t len, uint8_t fill,
+                              uint8_t nExt, const uint16_t *sectors, const uint32_t *fileCRCOpt)
+{
+    static uint8_t data[SSF_FS_MAX_FILE_SIZE];
+    SSFFSSlot_t slot;
+    size_t j;
+    size_t at = 0;
+    size_t piece;
+    uint8_t x;
+
+    SSF_ASSERT((len <= sizeof(data)) && (nExt > 0));
+    for (j = 0; j < len; j++) data[j] = (uint8_t)(fill + j);
+    memset(&slot, 0, sizeof(slot));
+    memcpy(slot.name, nameStr, strlen(nameStr));
+    slot.sequence = sequence;
+    slot.extCount = nExt;
+    slot.fileCRC = (fileCRCOpt != NULL) ? *fileCRCOpt :
+                   SSFCRC32(data, (uint32_t)len, SSF_CRC32_INITIAL);
+    for (x = 0; x < nExt; x++)
+    {
+        piece = (x == (nExt - 1u)) ? (len - at) : (len / nExt);
+        slot.extIndex = x;
+        slot.length = (uint16_t)piece;
+        slot.offset = _SSFFSUTAddData(sectors[x], &data[at], piece);
+        slot.extCRC = SSFCRC32(&data[at], (uint32_t)piece, SSF_CRC32_INITIAL);
+        (void)_SSFFSUTAddSlot(sectors[x], &slot);
+        at += piece;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Places a one-extent file version in sector i.                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTAddFile(uint16_t i, const char *nameStr, uint32_t sequence, size_t len)
+{
+    _SSFFSUTAddFileEx(nameStr, sequence, len, (uint8_t)sequence, 1, &i, NULL);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Places a tombstone in sector i.                                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTAddTomb(uint16_t i, const char *nameStr, uint32_t sequence)
+{
+    SSFFSSlot_t slot;
+
+    memset(&slot, 0, sizeof(slot));
+    memcpy(slot.name, nameStr, strlen(nameStr));
+    slot.flags = SSF_FS_SLOT_FLAG_TOMBSTONE;
+    slot.extCount = 1;
+    slot.sequence = sequence;
+    (void)_SSFFSUTAddSlot(i, &slot);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Flips one bit of the data of the extent described by slot k of sector i.                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCorruptData(uint16_t i, uint16_t k)
+{
+    SSFFSSlot_t slot;
+
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(i, k), SSF_FS_SLOT_SIZE, &slot));
+    SSF_ASSERT(slot.length > 0);
+    _ssfFSUTMem[((size_t)i * SSF_FS_SECTOR_SIZE) + slot.offset] ^= 0x01u;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Rewrites sector i's header with hdr (the header area is erased first).                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTSetHeader(uint16_t i, const SSFFSHeader_t *hdr)
+{
+    uint8_t *sector = &_ssfFSUTMem[(size_t)i * SSF_FS_SECTOR_SIZE];
+
+    memset(sector, 0xff, SSF_FS_HEADER_PROG_SIZE);
+    _SSFFSHeaderEncodeForTest(hdr, sector, SSF_FS_HEADER_PROG_SIZE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Mounts the unit test volume; returns the Mount result and asserts it did no program/erase.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSUTMount(SSFFSVol_t *vol, uint16_t sectorCount, SSFFSOutcome_t *outcome)
+{
+    SSFFSSimCounters_t counters;
+    bool result;
+
+    memset(vol, 0, sizeof(SSFFSVol_t));
+    SSFFSSimResetCounters(&_ssfFSUTSim);
+    *outcome = SSF_FS_OUTCOME_MAX;
+    result = SSFFSMount(vol, &_ssfFSUTSim, sectorCount, NULL, 0, outcome);
+    SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+    SSF_ASSERT((counters.programs == 0) && (counters.erases == 0));
+    if (result == false) SSF_ASSERT_TEST(SSFFSUnmount(vol));
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the index entry named nameStr, or NULL.                                               */
+/* --------------------------------------------------------------------------------------------- */
+static const SSFFSEntry_t *_SSFFSUTEntry(const SSFFSVol_t *vol, const char *nameStr)
+{
+    uint16_t e;
+
+    for (e = 0; e < SSF_FS_MAX_FILES; e++)
+    {
+        if ((vol->entry[e].flags & SSF_FS_ENTRY_IN_USE) &&
+            (strcmp(vol->entry[e].name, nameStr) == 0)) return &vol->entry[e];
+    }
+    return NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts Size of nameStr returns true with len and outcome.                                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckSize(SSFFSVol_t *vol, const char *nameStr, size_t len,
+                              SSFFSOutcome_t outcome)
+{
+    SSFFSOutcome_t out = SSF_FS_OUTCOME_MAX;
+    size_t fileLen = 0x5a5au;
+
+    SSF_ASSERT(SSFFSSize(vol, nameStr, &fileLen, &out));
+    SSF_ASSERT((fileLen == len) && (out == outcome));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts nameStr is absent: Size false NOT_FOUND.                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckAbsent(SSFFSVol_t *vol, const char *nameStr)
+{
+    SSFFSOutcome_t out = SSF_FS_OUTCOME_MAX;
+    size_t fileLen = 0x5a5au;
+
+    SSF_ASSERT(SSFFSSize(vol, nameStr, &fileLen, &out) == false);
+    SSF_ASSERT((out == SSF_FS_OUTCOME_NOT_FOUND) && (fileLen == 0x5a5au));
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests the argument contracts of SSFFSMount() and SSFFSUnmount().                         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTMountDBC(void)
 {
     SSFFSVol_t vol;
+    SSFFSSim_t sim2;
     SSFFSOutcome_t outcome;
+    void *ctx = &_ssfFSUTSim;
 
+    _SSFFSUTFormatted();
     memset(&vol, 0, sizeof(vol));
-    SSF_ASSERT_TEST(SSFFSMount(NULL, &_ssfFSUTCtx, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
-    SSF_ASSERT_TEST(SSFFSMount(&vol, &_ssfFSUTCtx, 0, NULL, 0, &outcome));
-    SSF_ASSERT_TEST(SSFFSMount(&vol, &_ssfFSUTCtx, SSF_FS_MIN_SECTORS - 1u, NULL, 0, &outcome));
-    SSF_ASSERT_TEST(SSFFSMount(&vol, &_ssfFSUTCtx, SSF_FS_MAX_SECTORS + 1u, NULL, 0, &outcome));
-    SSF_ASSERT_TEST(SSFFSMount(&vol, &_ssfFSUTCtx, SSF_FS_UT_SECTORS, NULL, SSF_FS_KEY_SIZE,
+    SSF_ASSERT_TEST(SSFFSMount(NULL, ctx, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT_TEST(SSFFSMount(&vol, ctx, 0, NULL, 0, &outcome));
+    SSF_ASSERT_TEST(SSFFSMount(&vol, ctx, SSF_FS_MIN_SECTORS - 1u, NULL, 0, &outcome));
+    SSF_ASSERT_TEST(SSFFSMount(&vol, ctx, SSF_FS_MAX_SECTORS + 1u, NULL, 0, &outcome));
+    SSF_ASSERT_TEST(SSFFSMount(&vol, ctx, SSF_FS_UT_SECTORS, NULL, SSF_FS_KEY_SIZE, &outcome));
+    SSF_ASSERT_TEST(SSFFSMount(&vol, ctx, SSF_FS_UT_SECTORS, _ssfFSUTKey, 0, &outcome));
+    /* Keyed Mount is not available until FS-M08; without encryption it is a contract error */
+    SSF_ASSERT_TEST(SSFFSMount(&vol, ctx, SSF_FS_UT_SECTORS, _ssfFSUTKey, SSF_FS_KEY_SIZE,
                                &outcome));
-    SSF_ASSERT_TEST(SSFFSMount(&vol, &_ssfFSUTCtx, SSF_FS_UT_SECTORS, _ssfFSUTKey, 0, &outcome));
-#if SSF_FS_ENABLE_ENCRYPTION == 0
-    SSF_ASSERT_TEST(SSFFSMount(&vol, &_ssfFSUTCtx, SSF_FS_UT_SECTORS, _ssfFSUTKey,
-                               SSF_FS_KEY_SIZE, &outcome));
-#endif /* SSF_FS_ENABLE_ENCRYPTION */
-
+    SSF_ASSERT_TEST(SSFFSMount(&vol, NULL, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT_TEST(SSFFSMount(&vol, ctx, SSF_FS_UT_SECTORS + 1u, NULL, 0, &outcome));
     SSF_ASSERT_TEST(SSFFSUnmount(NULL));
     SSF_ASSERT_TEST(SSFFSUnmount(&vol));
 
-    /* Mount with and without the optional arguments, then unmount */
+    /* Mount with and without the optional outcome; double mount and unmount assert */
     outcome = SSF_FS_OUTCOME_MAX;
-    SSF_ASSERT(SSFFSMount(&vol, &_ssfFSUTCtx, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT(SSFFSMount(&vol, ctx, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
     SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
-    SSF_ASSERT_TEST(SSFFSMount(&vol, &_ssfFSUTCtx, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT_TEST(SSFFSMount(&vol, ctx, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
     SSFFSUnmount(&vol);
     SSF_ASSERT_TEST(SSFFSUnmount(&vol));
-    SSF_ASSERT(SSFFSMount(&vol, NULL, SSF_FS_MAX_SECTORS, NULL, 0, NULL));
+    SSF_ASSERT(SSFFSMount(&vol, ctx, SSF_FS_UT_SECTORS, NULL, 0, NULL));
     SSFFSUnmount(&vol);
-    SSF_ASSERT(SSFFSMount(&vol, NULL, SSF_FS_MIN_SECTORS, NULL, 0, NULL));
+
+    /* The simulator instance must match the build's geometry (D71) */
+    SSFFSSimDeInit(&_ssfFSUTSim);
+    _ssfFSUTSimUp = false;
+    memset(&sim2, 0, sizeof(sim2));
+    SSFFSSimInit(&sim2, _ssfFSUTMem, sizeof(_ssfFSUTMem), SSF_FS_UT_SECTORS,
+                 SSF_FS_SECTOR_SIZE, (SSF_FS_PROGRAM_UNIT == 1u) ? 2u : 1u, NULL);
+    SSF_ASSERT_TEST(SSFFSMount(&vol, &sim2, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSFFSSimDeInit(&sim2);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests Mount, Stat, Size and ListNext on volumes of complete files.                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTMountBasic(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSStat_t stat;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    size_t len;
+    const uint16_t three[3] = { 0, 1, 2 };
+
+    /* Blank device */
+    _SSFFSUTSimInit();
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_NOT_FORMATTED);
+
+    /* Empty volume */
+    _SSFFSUTFormatted();
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT((stat.fileCount == 0) && (stat.maxFiles == SSF_FS_MAX_FILES));
+    SSF_ASSERT(stat.totalBytes == ((SSF_FS_UT_SECTORS - 1u) *
+                                   (SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION)));
+    SSF_ASSERT(stat.freeBytes == (((SSF_FS_UT_SECTORS - 1u) * SSF_FS_EXTENT_MAX_LEN) -
+                                  SSF_FS_SLOT_REGION));
+    SSF_ASSERT((stat.reclaimableBytes == 0) && (stat.needsEraseSectors == 0));
+    SSF_ASSERT((stat.excludedSectors == 0) && (stat.encrypted == false));
+    SSF_ASSERT((stat.minEraseCount == 1) && (stat.maxEraseCount == 1));
+    SSF_ASSERT((stat.maxWriteBytes > 0) && (stat.maxWriteBytes <= SSF_FS_MAX_FILE_SIZE) &&
+               (stat.maxWriteBytes <= stat.freeBytes));
+    name[0] = 0;
+    outcome = SSF_FS_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSListNext(&vol, name, sizeof(name), &len, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_NOT_FOUND);
+    _SSFFSUTCheckAbsent(&vol, "a");
+    SSF_ASSERT(vol.nextSequence == 1);
+    SSFFSUnmount(&vol);
+
+    /* Files: one extent, three extents across sectors, zero length, 15-character name */
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "b", 1, 100);
+    _SSFFSUTAddFileEx("a", 2, 3000, 7, 3, three, NULL);
+    _SSFFSUTAddFile(2, "z", 3, 0);
+    _SSFFSUTAddFile(1, "Az09._-Az09._-z", 4, 5);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckSize(&vol, "b", 100, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckSize(&vol, "a", 3000, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckSize(&vol, "z", 0, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckSize(&vol, "Az09._-Az09._-z", 5, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckAbsent(&vol, "c");
+    SSF_ASSERT(_SSFFSUTEntry(&vol, "a")->current.extCount == 3);
+    SSF_ASSERT((vol.nextSequence == 5) && (vol.activeSector == 1));
+
+    /* ListNext: byte order, cursor need not exist, length optional, end NOT_FOUND */
+    name[0] = 0;
+    SSF_ASSERT(SSFFSListNext(&vol, name, sizeof(name), &len, &outcome));
+    SSF_ASSERT((strcmp(name, "Az09._-Az09._-z") == 0) && (len == 5));
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+    SSF_ASSERT(SSFFSListNext(&vol, name, sizeof(name), &len, NULL));
+    SSF_ASSERT((strcmp(name, "a") == 0) && (len == 3000));
+    memcpy(name, "aa", 3);
+    SSF_ASSERT(SSFFSListNext(&vol, name, sizeof(name), NULL, NULL));
+    SSF_ASSERT(strcmp(name, "b") == 0);
+    SSF_ASSERT(SSFFSListNext(&vol, name, sizeof(name), &len, NULL));
+    SSF_ASSERT((strcmp(name, "z") == 0) && (len == 0));
+    SSF_ASSERT(SSFFSListNext(&vol, name, sizeof(name), &len, &outcome) == false);
+    SSF_ASSERT((outcome == SSF_FS_OUTCOME_NOT_FOUND) && (strcmp(name, "z") == 0));
+
+    /* Everything is live */
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT((stat.fileCount == 4) && (stat.reclaimableBytes == 0));
+    SSF_ASSERT(stat.freeBytes < (((SSF_FS_UT_SECTORS - 1u) * SSF_FS_EXTENT_MAX_LEN) -
+                                 SSF_FS_SLOT_REGION));
     SSFFSUnmount(&vol);
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests version selection: fallback, incomplete versions, duplicates, stale hints (D77).   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTMountVersions(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSStat_t stat;
+    SSFFSSlot_t slot;
+    const SSFFSEntry_t *ent;
+    const uint16_t two[2] = { 1, 2 };
+    const uint16_t dup[2] = { 2, 3 };
+    uint32_t badCRC = 0x12345678ul;
+
+    /* Newest complete wins; previous kept for fallback */
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "f", 1, 10);
+    _SSFFSUTAddFile(1, "f", 2, 20);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckSize(&vol, "f", 20, SSF_FS_OUTCOME_OK);
+    ent = _SSFFSUTEntry(&vol, "f");
+    SSF_ASSERT((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) && (ent->previous.sequence == 1));
+    SSF_ASSERT(ent->previous.length == 10);
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT(stat.reclaimableBytes == (SSF_FS_SLOT_REGION + SSF_FS_ROUND_UP_PU(10u)));
+    SSFFSUnmount(&vol);
+
+    /* Newest decayed: previous with OLDER_VERSION; next sequence counts the bad version */
+    _SSFFSUTCorruptData(1, 0);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckSize(&vol, "f", 10, SSF_FS_OUTCOME_OLDER_VERSION);
+    SSF_ASSERT((_SSFFSUTEntry(&vol, "f")->flags & SSF_FS_ENTRY_HAS_PREVIOUS) == 0);
+    SSF_ASSERT(vol.nextSequence == 3);
+    SSFFSUnmount(&vol);
+
+    /* Newest slot torn: its name is unknown, so no OLDER_VERSION */
+    _SSFFSUTCorruptData(1, 0);
+    *_SSFFSUTSlotPtr(1, 0) ^= 0x80u;
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckSize(&vol, "f", 10, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+
+    /* Missing extent, bad whole-file CRC, inconsistent extent count: all incomplete */
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "f", 1, 10);
+    _SSFFSUTAddFileEx("f", 2, 300, 0, 2, two, NULL);
+    *_SSFFSUTSlotPtr(2, 0) ^= 0x80u;
+    _SSFFSUTAddFileEx("g", 3, 300, 0, 2, two, &badCRC);
+    _SSFFSUTAddFile(0, "g", 1, 11);
+    _SSFFSUTAddFileEx("h", 5, 300, 0, 2, two, NULL);
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(2, 2), SSF_FS_SLOT_SIZE, &slot));
+    slot.extCount = 3;
+    memset(_SSFFSUTSlotPtr(2, 2), 0xff, SSF_FS_SLOT_PROG_SIZE);
+    _SSFFSSlotEncodeForTest(&slot, _SSFFSUTSlotPtr(2, 2), SSF_FS_SLOT_PROG_SIZE);
+    _SSFFSUTAddFile(0, "h", 4, 12);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckSize(&vol, "f", 10, SSF_FS_OUTCOME_OLDER_VERSION);
+    _SSFFSUTCheckSize(&vol, "g", 11, SSF_FS_OUTCOME_OLDER_VERSION);
+    _SSFFSUTCheckSize(&vol, "h", 12, SSF_FS_OUTCOME_OLDER_VERSION);
+    SSFFSUnmount(&vol);
+
+    /* No complete version: absent (D78), entry freed, not listed */
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "f", 1, 10);
+    _SSFFSUTAddFile(1, "f", 2, 20);
+    _SSFFSUTAddFile(1, "k", 3, 5);
+    _SSFFSUTCorruptData(0, 0);
+    _SSFFSUTCorruptData(1, 0);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckAbsent(&vol, "f");
+    SSF_ASSERT(_SSFFSUTEntry(&vol, "f") == NULL);
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT(stat.fileCount == 1);
+    SSFFSUnmount(&vol);
+
+    /* Three versions, newest bad: current 2, previous 1 */
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "f", 1, 10);
+    _SSFFSUTAddFile(1, "f", 2, 20);
+    _SSFFSUTAddFile(2, "f", 3, 30);
+    _SSFFSUTCorruptData(2, 0);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckSize(&vol, "f", 20, SSF_FS_OUTCOME_OLDER_VERSION);
+    ent = _SSFFSUTEntry(&vol, "f");
+    SSF_ASSERT((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) && (ent->previous.sequence == 1));
+    SSFFSUnmount(&vol);
+
+    /* Duplicate extent from a relocation: a bad copy seen first, a good copy later */
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFileEx("d", 9, 500, 3, 2, dup, NULL);
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(2, 0), SSF_FS_SLOT_SIZE, &slot));
+    slot.offset = _SSFFSUTAddData(0, &_ssfFSUTMem[(2u * SSF_FS_SECTOR_SIZE) + slot.offset],
+                                  slot.length);
+    (void)_SSFFSUTAddSlot(0, &slot);
+    _SSFFSUTCorruptData(0, 0);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckSize(&vol, "d", 500, SSF_FS_OUTCOME_OK);
+    ent = _SSFFSUTEntry(&vol, "d");
+    SSF_ASSERT((ent->current.ext[0].sector == 2) && (ent->current.ext[1].sector == 3));
+    SSFFSUnmount(&vol);
+
+    /* Stale-marked previous version is still the fallback (stale bits are hints) */
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "f", 1, 10);
+    _SSFFSUTAddFile(1, "f", 2, 20);
+    memset(_SSFFSUTSlotPtr(0, 0) + SSF_FS_SLOT_PROG_SIZE, 0, SSF_FS_PROGRAM_UNIT);
+    _SSFFSUTCorruptData(1, 0);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckSize(&vol, "f", 10, SSF_FS_OUTCOME_OLDER_VERSION);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests tombstones: they end a name, never let an older version resurface, and are kept   */
+/* only while older records exist (D25, D79).                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTMountTomb(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSStat_t stat;
+    const SSFFSEntry_t *ent;
+
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "f", 1, 10);
+    _SSFFSUTAddTomb(1, "f", 2);
+    _SSFFSUTAddTomb(1, "lone", 5);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckAbsent(&vol, "f");
+    ent = _SSFFSUTEntry(&vol, "f");
+    SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED));
+    SSF_ASSERT((ent->tombSequence == 2) && (ent->tomb.sector == 1) && (ent->tomb.slot == 0));
+    SSF_ASSERT(_SSFFSUTEntry(&vol, "lone") == NULL);
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT((stat.fileCount == 0) &&
+               (stat.reclaimableBytes == ((2u * SSF_FS_SLOT_REGION) + SSF_FS_ROUND_UP_PU(10u))));
+    SSFFSUnmount(&vol);
+
+    /* A version above the tombstone is the file */
+    _SSFFSUTAddFile(2, "f", 3, 30);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckSize(&vol, "f", 30, SSF_FS_OUTCOME_OK);
+    ent = _SSFFSUTEntry(&vol, "f");
+    SSF_ASSERT((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) == 0);
+    SSF_ASSERT(ent->flags & SSF_FS_ENTRY_TOMB_NEEDED);
+    SSFFSUnmount(&vol);
+
+    /* ... and when it decays the removed version does not come back */
+    _SSFFSUTCorruptData(2, 0);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckAbsent(&vol, "f");
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests sector classification, erase counts and the Mount failure outcomes (D80).          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTMountSectors(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSStat_t stat;
+    SSFFSHeader_t hdr;
+    SSFFSHeader_t mod;
+    uint8_t *sector3 = &_ssfFSUTMem[3u * SSF_FS_SECTOR_SIZE];
+    uint8_t k;
+
+    /* Needs erase: garbage, older generation, obsolete unit programmed, unreadable header */
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "a", 1, 10);
+    _SSFFSUTAddFile(1, "b", 2, 10);
+    _SSFFSUTAddFile(3, "c", 3, 10);
+    memset(&_ssfFSUTMem[1u * SSF_FS_SECTOR_SIZE + SSF_FS_HEADER_PROG_SIZE], 0,
+           SSF_FS_PROGRAM_UNIT);
+    memset(&_ssfFSUTMem[2u * SSF_FS_SECTOR_SIZE], 0, 8);
+    SSF_ASSERT(_SSFFSUTGetHeader(3, &hdr));
+    hdr.generation = 0;
+    hdr.eraseCount = 7;
+    _SSFFSUTSetHeader(3, &hdr);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckSize(&vol, "a", 10, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckAbsent(&vol, "b");
+    _SSFFSUTCheckAbsent(&vol, "c");
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT((stat.needsEraseSectors == 3) && (stat.fileCount == 1));
+    SSF_ASSERT(stat.reclaimableBytes == (3u * (SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION)));
+    SSF_ASSERT((stat.minEraseCount == 1) && (stat.maxEraseCount == 7));
+    SSF_ASSERT(vol.sector[2].eraseCount == 7);
+    SSFFSUnmount(&vol);
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "a", 1, 10);
+    SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, 0));
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckAbsent(&vol, "a");
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT(stat.needsEraseSectors == 1);
+    SSFFSUnmount(&vol);
+
+    /* Blank sector without a header is free space; its erase count is the highest (D21) */
+    _SSFFSUTFormatted();
+    SSF_ASSERT(_SSFFSUTGetHeader(0, &hdr));
+    hdr.eraseCount = 9;
+    _SSFFSUTSetHeader(0, &hdr);
+    memset(sector3, 0xff, SSF_FS_SECTOR_SIZE);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    SSF_ASSERT((vol.sector[3].state == SSF_FS_SECTOR_ERASED) && (vol.sector[3].eraseCount == 9));
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT((stat.needsEraseSectors == 0) && (stat.minEraseCount == 1) &&
+               (stat.maxEraseCount == 9));
+    SSF_ASSERT(stat.freeBytes == (((SSF_FS_UT_SECTORS - 1u) * SSF_FS_EXTENT_MAX_LEN) -
+                                  SSF_FS_SLOT_REGION));
+    SSFFSUnmount(&vol);
+
+    /* MISMATCH for each header field of the volume's generation, and for any version 2 */
+    for (k = 0; k < 9u; k++)
+    {
+        _SSFFSUTFormatted();
+        SSF_ASSERT(_SSFFSUTGetHeader(1, &hdr));
+        mod = hdr;
+        switch (k)
+        {
+        case 0: mod.version = 2; mod.generation = 0; break;
+        case 1: mod.flags = 0x80u; break;
+        case 2: mod.programUnit = (SSF_FS_PROGRAM_UNIT == 1u) ? 2u : 1u; break;
+        case 3: mod.sectorSize = SSF_FS_SECTOR_SIZE * 2u; break;
+        case 4: mod.nameMaxLen = SSF_FS_NAME_MAX_LEN - 1u; break;
+        case 5: mod.sectorCount = SSF_FS_UT_SECTORS + 1u; break;
+        case 6: mod.sectorIndex = 0; break;
+        case 7: mod.flags = SSF_FS_HEADER_FLAG_ENCRYPTED; break;
+        default: break;
+        }
+        _SSFFSUTSetHeader(1, &mod);
+        SSF_ASSERT(_SSFFSUTMount(&vol, (k == 8u) ? (SSF_FS_UT_SECTORS - 1u) : SSF_FS_UT_SECTORS,
+                                 &outcome) == false);
+        SSF_ASSERT(outcome == SSF_FS_OUTCOME_MISMATCH);
+    }
+
+    /* KEY: encrypted volume and no key */
+    _SSFFSUTFormatted();
+    for (k = 0; k < SSF_FS_UT_SECTORS; k++)
+    {
+        SSF_ASSERT(_SSFFSUTGetHeader(k, &hdr));
+        hdr.flags = SSF_FS_HEADER_FLAG_ENCRYPTED;
+        _SSFFSUTSetHeader(k, &hdr);
+    }
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_KEY);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Names each unit test file "nNN" (NN = n), or with prefix p.                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTName(char *name, char p, uint16_t n)
+{
+    name[0] = p;
+    name[1] = (char)('0' + ((n / 10u) % 10u));
+    name[2] = (char)('0' + (n % 10u));
+    name[3] = 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the index capacity rule (D79) and Mount rounds over many names (D81).              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTMountCapacity(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSStat_t stat;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    uint16_t n;
+    uint16_t count;
+    uint32_t seq = 1;
+
+    /* Exactly the limit mounts, one more is TOO_MANY_FILES */
+    _SSFFSUTFormatted();
+    for (n = 0; n < SSF_FS_MAX_FILES; n++)
+    {
+        _SSFFSUTName(name, 'n', n);
+        _SSFFSUTAddFile((uint16_t)(n % SSF_FS_UT_SECTORS), name, seq++, 1);
+    }
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT(stat.fileCount == SSF_FS_MAX_FILES);
+    SSFFSUnmount(&vol);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+    _SSFFSUTAddFile(0, "x", seq++, 1);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_TOO_MANY_FILES);
+
+    /* Names with nothing to keep never count, even when they sort first */
+    memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+    for (n = 0; n < 3u; n++)
+    {
+        _SSFFSUTName(name, '0', n);
+        _SSFFSUTAddFile(3, name, seq++, 4);
+        _SSFFSUTCorruptData(3, (uint16_t)(_ssfFSUTSlotNext[3] - 1u));
+        _SSFFSUTName(name, '1', n);
+        _SSFFSUTAddTomb(3, name, seq++);
+    }
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    name[0] = 0;
+    count = 0;
+    while (SSFFSListNext(&vol, name, sizeof(name), NULL, NULL)) count++;
+    SSF_ASSERT(count == SSF_FS_MAX_FILES);
+    SSFFSUnmount(&vol);
+
+    /* Needed tombstones count: limit - 1 files + 1 tombstone mounts, + 2 tombstones does not */
+    _SSFFSUTFormatted();
+    for (n = 0; n < (SSF_FS_MAX_FILES - 1u); n++)
+    {
+        _SSFFSUTName(name, 'n', n);
+        _SSFFSUTAddFile((uint16_t)(n % SSF_FS_UT_SECTORS), name, seq++, 1);
+    }
+    _SSFFSUTAddFile(0, "t1", seq++, 1);
+    _SSFFSUTAddTomb(1, "t1", seq++);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT(stat.fileCount == (SSF_FS_MAX_FILES - 1u));
+    SSFFSUnmount(&vol);
+    _SSFFSUTAddFile(0, "t2", seq++, 1);
+    _SSFFSUTAddTomb(1, "t2", seq++);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_TOO_MANY_FILES);
+}
+#endif /* SSF_FS_ENABLE_STORAGE_SIM */
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests the argument contracts of the per-file and per-volume functions.                   */
 /* --------------------------------------------------------------------------------------------- */
+#if SSF_FS_ENABLE_STORAGE_SIM == 1
 static void _SSFFSUTFileDBC(void)
 {
     SSFFSVol_t vol;
@@ -687,7 +1291,8 @@ static void _SSFFSUTFileDBC(void)
 
     memset(&unmounted, 0, sizeof(unmounted));
     memset(&vol, 0, sizeof(vol));
-    SSF_ASSERT(SSFFSMount(&vol, &_ssfFSUTCtx, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    _SSFFSUTFormatted();
+    SSF_ASSERT(SSFFSMount(&vol, &_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
 
     /* Volume must be mounted */
     SSF_ASSERT_TEST(SSFFSStat(NULL, &stat));
@@ -728,6 +1333,7 @@ static void _SSFFSUTFileDBC(void)
 
     SSFFSUnmount(&vol);
 }
+#endif /* SSF_FS_ENABLE_STORAGE_SIM */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests the file system interface.                                                         */
@@ -740,8 +1346,15 @@ void SSFFSUnitTest(void)
 #if SSF_FS_ENABLE_STORAGE_SIM == 1
     _SSFFSUTFormat();
     _SSFFSUTFormatCut();
-#endif /* SSF_FS_ENABLE_STORAGE_SIM */
     _SSFFSUTMountDBC();
+    _SSFFSUTMountBasic();
+    _SSFFSUTMountVersions();
+    _SSFFSUTMountTomb();
+    _SSFFSUTMountSectors();
+    _SSFFSUTMountCapacity();
     _SSFFSUTFileDBC();
+    SSFFSSimDeInit(&_ssfFSUTSim);
+    _ssfFSUTSimUp = false;
+#endif /* SSF_FS_ENABLE_STORAGE_SIM */
 }
 #endif /* SSF_CONFIG_FS_UNIT_TEST */

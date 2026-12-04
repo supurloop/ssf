@@ -64,6 +64,11 @@ extern "C" {
 #define SSF_FS_HEADER_FLAG_ENCRYPTED (0x01u)
 #define SSF_FS_SLOT_FLAG_TOMBSTONE (0x01u)
 
+/* Most extents in one file version (section 20.2): relocation never splits an extent */
+#define SSF_FS_EXTENT_MAX_LEN (SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION - SSF_FS_SLOT_REGION)
+#define SSF_FS_MAX_EXTENTS \
+    (((SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE) / SSF_FS_EXTENT_MAX_LEN) + 2u)
+
 /* --------------------------------------------------------------------------------------------- */
 /* Typedefs                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
@@ -130,11 +135,67 @@ typedef struct
     char name[SSF_FS_NAME_MAX_LEN + 1];
 } SSFFSSlot_t;
 
+/* SSFFSEntry_t flags */
+#define SSF_FS_ENTRY_IN_USE (0x01u)
+#define SSF_FS_ENTRY_HAS_CURRENT (0x02u)
+#define SSF_FS_ENTRY_HAS_PREVIOUS (0x04u)
+#define SSF_FS_ENTRY_OLDER_VERSION (0x08u)  /* A newer version than current is incomplete */
+#define SSF_FS_ENTRY_HAS_TOMB (0x10u)
+#define SSF_FS_ENTRY_TOMB_NEEDED (0x20u)    /* Older records of the name exist (D25, D79) */
+
+/* SSFFSSector_t states */
+#define SSF_FS_SECTOR_DATA (1u)              /* Valid header of the volume's generation */
+#define SSF_FS_SECTOR_ERASED (2u)            /* Blank, header not yet written */
+#define SSF_FS_SECTOR_NEEDS_ERASE (3u)
+
+/* Location of one extent: sector index and slot index within it */
+typedef struct
+{
+    uint16_t sector;
+    uint16_t slot;
+} SSFFSLoc_t;
+
+/* One complete file version in the RAM index (D48) */
+typedef struct
+{
+    uint32_t sequence;
+    uint16_t length;                   /* Stored bytes, SIV tag included when encrypted */
+    uint8_t extCount;
+    SSFFSLoc_t ext[SSF_FS_MAX_EXTENTS];
+} SSFFSVersion_t;
+
+/* RAM index entry: a live file and/or a tombstone still needed (D79) */
+typedef struct
+{
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    uint8_t flags;
+    SSFFSVersion_t current;
+    SSFFSVersion_t previous;
+    uint32_t tombSequence;
+    SSFFSLoc_t tomb;
+} SSFFSEntry_t;
+
+/* Per-sector state */
+typedef struct
+{
+    uint32_t eraseCount;
+    uint32_t dataBottom;               /* Lowest data offset described by a valid slot */
+    uint32_t liveBytes;                /* Slots and padded data of current versions and */
+                                       /* needed tombstones */
+    uint16_t slotCount;                /* Slots in use, torn ones included */
+    uint8_t state;
+} SSFFSSector_t;
+
 /* Caller allocated; fields are private to ssffs */
 typedef struct
 {
     void *ctx;
+    uint32_t nextSequence;
     uint16_t sectorCount;
+    uint16_t activeSector;
+    bool encrypted;
+    SSFFSEntry_t entry[SSF_FS_MAX_FILES];
+    SSFFSSector_t sector[SSF_FS_MAX_SECTORS];
     uint32_t magic;
 } SSFFSVol_t;
 

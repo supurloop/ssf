@@ -29,6 +29,8 @@ Status     : DRAFT 2026-12-03. Tradeoff decisions D01..D04 chosen by the user 20
              T01 detailed plan (section 10) written 2026-12-03: U01..U06 approved 2026-12-03
              (all as recommended). T01 implemented 2026-12-03 (see 10.11); spot-checked
              with an ssfsha3-only driver; full ./ssf not run; Windows build not compiled.
+             T02 detailed plan (section 11) written 2026-12-03: U07..U13 approved 2026-12-03
+             (U07 (b), the rest (a)). Not started.
 
 Layout
   Section 1  Requirements: what FIPS 202 defines, and what dependent modules need.
@@ -41,6 +43,7 @@ Layout
   Section 8  Out of scope / deferred.
   Section 9  Open questions.
   Section 10 SHA3-T01 detailed plan (skeleton, wiring, Keccak-f[1600]).
+  Section 11 SHA3-T02 detailed plan (context, sponge layer, SHA-3 hashes, CAVP vectors).
 
 
 1. REQUIREMENTS
@@ -373,7 +376,7 @@ Approved by the user 2026-12-03 (asked one at a time):
   Q1 D05..D12: approved as recommended 2026-12-03.
   Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4).
   Q3 CAVP vectors: whole files, 2026-12-03 (D13).
-  None open. T01 done (section 10.11). Next: the SHA3-T02 detailed plan.
+  T01 done (section 10.11). T02 planned, U07..U13 approved (11.10). Next: implement T02.
 
 
 10. SHA3-T01 DETAILED PLAN: skeleton, wiring, Keccak-f[1600]
@@ -544,3 +547,185 @@ module files plus integration wiring; no existing module's code changes.
       unused); ssfsha3 does gate both the .c and the header declarations on it.
   For ML-KEM (section 6): about 55 permutations per ML-KEM-768 encapsulation is about 2.8 M
   instructions of Keccak on Cortex-M4-class cores at -Os.
+
+
+11. SHA3-T02 DETAILED PLAN: context, sponge layer, SHA-3 hashes, CAVP vectors
+=============================================================================
+Supersedes the T02 entry in section 7 where they differ. One commit, done TDD (11.9).
+Adds to the T01 module; no other module's code changes.
+
+11.1 SCOPE
+  In : SSFSHA3Context_t; the sponge layer (SpongeBegin / Absorb / Squeeze / DeInit) with
+       byte <-> lane conversion and pad10*1; the SHA-3 hash layer for 224/256/384/512 (one-shot
+       SSFSHA3, Begin / Update / End, the SSFSHA3_nnn macros); the NIST CAVP SHA-3 byte-oriented
+       vectors (all files, D13) with their generator; OpenSSL cross-check; ssfsha3.md for the new
+       API (U13).
+  Out: SHAKE functions and macros and the SHAKE CAVP files (T03; the sponge layer already
+       squeezes any length, and T02 tests that through the sponge API); HMAC (T05);
+       measurements beyond a size / stack check of the new code (T06).
+
+11.2 FINDINGS THAT SHAPE THE DESIGN
+  - NIST CAVP "SHA-3 byte test vectors" (sha-3bytetestvectors.zip, CAVS 19.0, 2016-01-28):
+    12 files. ShortMsg: one vector per byte length from 0 to the rate (145 / 137 / 105 / 73
+    vectors for 224 / 256 / 384 / 512), so every length up to one full block is covered.
+    LongMsg: 100 vectors each, 2,184 .. ~110,688 bits (up to ~13.8 KB per message). Monte: a
+    seed and 100 checkpoints each. Sizes: ShortMsg ~105 KB, LongMsg ~4.8 MB, Monte ~44 KB of
+    .rsp text; ~2.4 MB of binary message data in LongMsg.
+  - SHA3VS (NIST, the CAVP validation system document) section 6.2.3 defines the SHA-3 Monte
+    Carlo test: MD0 = Seed; 100 times { 1000 times { MDi = SHA3(MDi-1) }; MD0 = MD1000;
+    output MD0 }. Unlike SHA-2's MCT, each message is just the previous digest. 100,000
+    hashes per size; the test is written from this text.
+  - Precedent: tools/cavs_data/*.rsp (AES, 364 KB) and tools/gen_cavs_aes.py, which emits
+    _crypto/cavs_aes_kat.h (1.4 MB of uint8_t array initializers); the header is listed in
+    ssf.vcxproj. Repository pack is 6.7 MB today, so the SHA-3 data roughly doubles it
+    under either U10 option that commits it.
+  - Emitting LongMsg as "0xNNu, " arrays would make ~14 MB of headers and slow compiles.
+    C string literals with \x escapes are ~4 bytes of source per data byte and compile fast;
+    MSVC limits one literal piece to 16,380 bytes and the concatenation to 65,535, which the
+    largest message (~13.8 KB) fits when split across lines (U09).
+  - ssfsha2: the one-shot functions require in != NULL even when inLen is 0; Update accepts
+    NULL with 0 (ssfsha2.md). Begin may be called on any context (no "already live" check);
+    ssfhmac instead requires a zeroed or deinited context (U07, U12).
+  - Every FIPS 202 rate (144, 136, 104, 72, 168) and those of SP 800-185 (168, 136) and
+    TurboSHAKE are whole lanes (multiples of 8 bytes) (U08).
+  - Domain bytes in use: 0x06 SHA-3, 0x1F SHAKE, 0x04 cSHAKE (SP 800-185), 0x01..0x7F
+    TurboSHAKE. All have the top bit clear, so the domain byte and the final 0x80 pad bit can
+    share the last byte of the block (FIPS 202 B.2: 0x86 / 0x9F).
+  - OpenSSL 4.0.3 on the host provides EVP_sha3_224..512 (black-box oracle, P01).
+  - The NIST FIPS 202 example SHAKE128_Msg0 gives 512 output bytes (> 3 blocks of 168), usable
+    in T02 to test multi-block squeeze through the sponge layer before T03 exists.
+
+11.3 DESIGN
+  Context (section 3.1, one type for all layers, D07):
+    uint64_t state[25]; uint8_t rate; uint8_t pos; uint8_t domain; uint8_t squeezing;
+    uint16_t digestSize; uint32_t magic.  (~212 B)
+  Absorb: byte b at position pos XORs into state[pos >> 3] at shift 8 * (pos & 7). Fast path
+    while pos is lane-aligned and >= 8 bytes remain: build the lane from 8 bytes with shifts
+    and XOR it whole. When pos reaches rate: permute, pos = 0. Endian-neutral, alignment-safe.
+  Pad (first Squeeze, or End): XOR domain into byte pos, XOR 0x80 into byte rate - 1,
+    permute, pos = 0, squeezing = 1. (When pos == rate - 1 both land in one byte.)
+  Squeeze: copy bytes out of the lanes the same way (lane-wise when aligned); when pos reaches
+    rate and more output is wanted: permute, pos = 0.
+  Hash layer: SSFSHA3Begin(ctx, bits) = SpongeBegin(ctx, 200 - 2 * bits / 8, 0x06) plus
+    digestSize; Update = Absorb; End = Squeeze(digestSize bytes) then wipe the context.
+    SSFSHA3() one-shot: Begin / Update / End on a stack context.
+  Wipe (D04): End and SpongeDeInit zero the whole context with SSFCryptSecureZero (magic
+    becomes 0) and fire the scrub hook. One-shot SSFSHA3 ends with End, so it wipes too.
+  DBC: every public function asserts its pointers, lengths (U07 (b), as ssfsha2: the one-shot
+    SSFSHA3 requires in != NULL even when inLen is 0; Update and SpongeAbsorb accept NULL
+    with inLen == 0), magic, phase (absorb after squeeze fails, D08), rate (U08), domain
+    0x01..0x7F, hashBitSize in {224, 256, 384, 512}, outSize >= digestSize.
+  DBC-exempt (added to ssfsha3.md): the byte/lane absorb and squeeze helpers, called per block.
+
+11.4 API ADDED IN T02 (_crypto/ssfsha3.h)
+  typedef struct { ... } SSFSHA3Context_t;            (11.3)
+  void SSFSHA3SpongeBegin(SSFSHA3Context_t *context, size_t rateSize, uint8_t domain);
+  void SSFSHA3SpongeAbsorb(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen);
+  void SSFSHA3SpongeSqueeze(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
+  void SSFSHA3SpongeDeInit(SSFSHA3Context_t *context);
+  void SSFSHA3(const uint8_t *in, size_t inLen, uint8_t *out, size_t outSize,
+               uint16_t hashBitSize);
+  void SSFSHA3Begin(SSFSHA3Context_t *context, uint16_t hashBitSize);
+  void SSFSHA3Update(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen);
+  void SSFSHA3End(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
+  Macros: SSFSHA3_224 / _256 / _384 / _512 (in, inLen, out, outSize) and
+          SSFSHA3_224Begin / Update / End ... SSFSHA3_512Begin / Update / End (as ssfsha2.h).
+  SSF_SHA3_SPONGE_MAX_RATE_BYTE_SIZE (192u) (U08).
+
+11.5 TEST DATA AND GENERATOR (U09, U10, U11)
+  tools/cavs_data/sha3/SHA3_{224,256,384,512}{ShortMsg,LongMsg,Monte}.rsp: the NIST files,
+    unmodified (public data).
+  tools/gen_cavs_sha3.py: parses the .rsp files and writes one header per file,
+    _crypto/cavs_sha3_<alg>_<kind>.h (12 headers), each a table of
+    { const uint8_t *msg; uint32_t msgLen; const uint8_t *md; } (Monte: seed + 100 MDs),
+    messages as \x string literals (U09). Header comment: source URL, CAVS version, date,
+    "generated; do not edit". The generator is a data converter only (P01 is about code).
+  Boundary table (U11): the generator also writes _crypto/cavs_sha3_boundary.h: for each of the
+    four sizes, digests of a fixed pseudo-random message at lengths 0, 1, 7, 8, 9, rate - 1,
+    rate, rate + 1, 2 * rate - 1, 2 * rate, 2 * rate + 1 and 3 * rate + 7, computed with Python
+    hashlib (sha3_224 .. sha3_512), labeled as oracle data.
+  Unit-test switches in ssfsha3_ut.c (all 1 by default):
+    SSF_SHA3_UT_CAVS_SHORTMSG, SSF_SHA3_UT_CAVS_LONGMSG, SSF_SHA3_UT_CAVS_MONTE.
+
+11.6 TESTS (_crypto/ssfsha3_ut.c, added to T01's)
+  T7  CAVP ShortMsg, LongMsg (all four sizes, every vector) one-shot; each LongMsg vector also
+      incrementally in pseudo-random chunk sizes.
+  T8  CAVP Monte Carlo (all four sizes), per SHA3VS 6.2.3.
+  T9  Boundary lengths (11.5 table) one-shot and incremental, for each size.
+  T10 Incremental equivalence: for a 2 * rate + 3 byte message, every single split point, and
+      byte-at-a-time; all equal the one-shot digest.
+  T11 Alignment: in and out at offsets 1..7 from an 8-byte boundary give the same digests.
+  T12 Sponge layer: SpongeBegin(136, 0x06) + Absorb + Squeeze(32) equals SSFSHA3_256;
+      SpongeBegin(168, 0x1F) on the empty message squeezed as 512 bytes in one call, and again
+      in pieces of 1, 7, 168, 169 and the rest, equals NIST's SHAKE128_Msg0 512-byte output
+      (multi-block squeeze); Squeeze of 0 bytes is allowed and changes nothing.
+  T13 Copy (D09): copy a context mid-absorb and mid-squeeze; both copies finish correctly and
+      independently.
+  T14 DBC: NULL context / out; in NULL with inLen > 0; one-shot SSFSHA3 with in NULL and
+      inLen 0 (asserts, U07) while Update / Absorb with NULL and 0 are accepted; hashBitSize 0, 255, 1024; rate 0, 7,
+      9, 193, 200 (U08); domain 0x00 and 0x80; absorb after squeeze; Update / Absorb / End /
+      Squeeze on a context never begun and after End / DeInit; outSize < digest size.
+  T15 Wipe: after End and after SpongeDeInit the context is all zero; the scrub hook fires
+      for the context wipe; one-shot SSFSHA3 leaves no context residue (hook check).
+  T16 OpenSSL cross-check (host, SSF_CONFIG_HAVE_OPENSSL 1): every length 0 .. 3 * rate + 9
+      for each size with random data, one-shot and incremental with random chunking.
+  Mutation check, each must fail a test: (a) 0x80 assigned instead of XORed at rate - 1 (the
+      single-byte-pad case); (b) lane byte order reversed in absorb; (c) aligned fast path
+      taken one byte early; (d) squeeze not permuting between blocks; (e) SHA3-384 rate 112
+      instead of 104; (f) End without the wipe; (g) absorb-after-squeeze check removed;
+      (h) Monte loop using SHA3(MD0) instead of SHA3(MDi-1) is a test bug check, not a
+      module mutation: confirm T8 fails if the test is altered that way.
+
+11.7 CHECKS
+  As T01 (10.8): host, ASan / UBSan, qemu big-endian (mips, powerpc) and 32-bit (armhf, i686)
+  with SSF_CONFIG_HAVE_OPENSSL 0 (CAVP and boundary tables carry those), gcov on ssfsha3.c,
+  Cortex-M4 / M0+ compile with -Werror (ssfsha3_ut.c with the LongMsg switch on and off),
+  doccheck, ./build-linux.sh without warnings. Also: compile time and object size of
+  ssfsha3_ut.c with all switches on; run time of the unit test on the host and under qemu.
+  Flash / stack of ssfsha3.o on Cortex-M4 recorded (full measurement stays in T06).
+  Full ./ssf not run unless asked.
+
+11.8 WIRING
+  ssf.vcxproj / .filters: the 13 cavs_sha3_*.h headers (as cavs_aes_kat.h).
+  No ninja change (headers are found through the include path; ninja depfiles track them).
+  _crypto/README.md row: "in development; T02 SHA-3 hashes".
+
+11.9 TDD SEQUENCE (one commit)
+  S1  .rsp files, generator, generated headers. Header declarations and stubs (Begin etc. do
+      nothing). T7..T16 written; red.
+  S2  Context, sponge layer, hash layer. T7..T16 green.
+  S3  Mutation check, gcov, ASan / UBSan, qemu runs, ARM compile, timing.
+  S4  ssfsha3.md (context, sponge, hash API, examples, DBC exemptions, validation list),
+      README row, doccheck. Results into 11.11. Commit.
+
+11.10 DECISIONS FOR THIS TASK (U07..U13 approved 2026-12-03, asked one at a time)
+  U07 APPROVED 2026-12-03: (b).
+      NULL input with zero length. (a) Recommended: allowed in every function (one-shot,
+      Update, Absorb) when the length is 0; simpler for callers hashing optional fields.
+      (b) Mirror ssfsha2: one-shot requires non-NULL, Update allows NULL with 0.
+  U08 APPROVED 2026-12-03: (a).
+      Sponge rate. (a) Recommended: a multiple of 8 bytes, 8..192 (whole lanes; covers every
+      FIPS 202 / SP 800-185 / TurboSHAKE rate; keeps the lane fast path simple).
+      (b) Any byte count 1..199, as section 3.1 first sketched.
+  U09 APPROVED 2026-12-03: (a).
+      How the generated headers hold the data. (a) Recommended: \x string literals, one
+      header per .rsp file (~10 MB of headers, fast compile). (b) uint8_t array initializers
+      like cavs_aes_kat.h (~14 MB, slow compile). (c) Hex text decoded with ssfhex at test time
+      (~5 MB of headers; test binary holds hex text, 2x the bytes).
+  U10 APPROVED 2026-12-03: (a).
+      What is committed. (a) Recommended: the .rsp files, the generator and the generated
+      headers, as for AES (no Python needed to build, including Windows; repository grows by
+      roughly 5-7 MB packed). (b) .rsp files and generator only; headers made by a build step
+      (smaller repository; every build, including Visual Studio, then needs Python).
+  U11 APPROVED 2026-12-03: (a).
+      Boundary vectors for targets without OpenSSL. (a) Recommended: the generator also emits
+      digests from Python hashlib for the boundary lengths of 11.5 (black-box oracle data).
+      (b) CAVP plus the host OpenSSL check only.
+  U12 APPROVED 2026-12-03: (a).
+      Begin on a context that is already in use. (a) Recommended: allowed; Begin overwrites
+      it (as ssfsha2; simplest with struct copies, D09). (b) Required to be zeroed or deinited
+      first (as ssfhmac); catches a forgotten End, but every stack context must be zeroed
+      before its first Begin.
+  U13 APPROVED 2026-12-03: (a).
+      Documentation. (a) Recommended: T02 adds its API to ssfsha3.md with doc-checked
+      examples (the module doc never lags the code). (b) Leave all API docs to T04.

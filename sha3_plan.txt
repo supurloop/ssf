@@ -377,7 +377,7 @@ Approved by the user 2026-12-03 (asked one at a time):
   Q1 D05..D12: approved as recommended 2026-12-03.
   Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4).
   Q3 CAVP vectors: whole files, 2026-12-03 (D13).
-  T01 done (10.11). T02 done (11.11). T03 done (12.11). Next: SHA3-T04 / T06, or T05 (HMAC-SHA3, needs its own approval).
+  T01 done (10.11). T02 done (11.11). T03 done (12.11). T04 planned (section 13); U17, U18 approved (13.8). Next: implement T04.
 
 
 10. SHA3-T01 DETAILED PLAN: skeleton, wiring, Keccak-f[1600]
@@ -951,3 +951,110 @@ context), U13 (docs with the code).
     - The shared boundary message grew from 439 to 511 bytes (3 * 168 + 7) for SHAKE128;
       its first 439 bytes and every SHA-3 boundary digest are unchanged.
     - Estimated test-object growth (1.6 MB / 0.6 MB) measured as 2.0 MB / 0.47 MB.
+
+
+13. SHA3-T04 DETAILED PLAN: documentation
+=========================================
+Supersedes the T04 entry in section 7 where they differ. One commit. No code changes
+expected; any source change the audit finds (13.4) is a comment change only, re-checked by
+building and running the unit test.
+
+13.1 SCOPE
+  T02 and T03 already document their API in ssfsha3.md with doc-checked examples (U13), so
+  T04 is an audit and gap-fill, not a first write.
+  In : ssfsha3.md completeness and accuracy; the top-level README.md crypto table; the
+       _crypto/README.md row; ssfsha3.c / .h comment audit against claude.ssf; status of
+       the module (U17); usage examples for the dependent modules (U18); the ssfsha3 entry
+       of pqcrypto_survey.txt (status only).
+  Out: measured cost figures beyond those T01..T03 recorded (T06 refines them); HMAC-SHA3
+       docs (T05, in ssfhmac.md).
+
+13.2 FINDINGS (audit of the docs at the T03 commit)
+  - Top-level README.md has no SHA-3 row: the Cryptography table lists SHA-1 and SHA-2 with
+    Flash / Static RAM / Peak Stack / Heap / Reentrant columns and numbered footnotes; the
+    highest footnote is 61, so SHA-3 takes 62 and 63.
+  - ssfsha3.md says the context is "about 212 bytes". Measured: 216 bytes on x86-64,
+    Cortex-M (AAPCS aligns uint64_t to 8) and other 64-bit-aligned ABIs; 212 on i386, which
+    aligns uint64_t to 4.
+  - ssfsha3.md lists the SSF_SHA3_UT_CAVS_* unit-test switches only inside a Notes bullet;
+    the Configuration section has just SSF_SHA3_CONFIG_ENABLE. SSF_CONFIG_SHA3_UNIT_TEST is
+    not mentioned there either (ssfport.md lists unit-test flags generically, so it needs no
+    change).
+  - No note states reentrancy (no static or global state; contexts are caller-owned) or the
+    constant-time property of the whole module (absorb / squeeze branch only on lengths and
+    positions, which are public); T01's note covers only the permutation.
+  - No note gives the security strengths (FIPS 202 Table 4 / Appendix A.1): SHA3-n collision
+    n/2, preimage n; SHAKE128 min(d/2, 128) collision, SHAKE256 min(d/2, 256).
+  - No doc tells a maintainer how to regenerate the CAVP headers (tools/gen_cavs_sha3.py,
+    Python 3 only, hashlib verification) or where the .rsp files came from; the generator's
+    docstring has it, the module doc does not.
+  - The "Status: in development" line predates T03; what is left (T05 HMAC-SHA3 lives in
+    ssfhmac, T06 measurements) does not change ssfsha3's API (U17).
+  - The tools under tools/ (config-matrix, coverage, stack-usage, doccheck) are generic and
+    need no per-module entry. ssfport.md needs no change.
+  - Source audit: no plan references, change history or multi-line caller comments found in
+    ssfsha3.c / .h by a first grep; T04 reads both files in full against claude.ssf (13.4).
+
+13.3 DOCUMENT CHANGES
+  README.md (Cryptography table, after SHA-2):
+    | [SHA-3](_crypto/ssfsha3.md) | SHA-3 hash (SHA3-224/256/384/512) and SHAKE128/256 XOF
+    (FIPS 202), one-shot and incremental; public sponge and Keccak-f[1600] | ~2.1 KB(62) |
+    -- | ~450 B(63) | -- | Yes |
+    62: no lookup tables beyond 216 B of round / rho / pi constants; Cortex-M4 2,098 B,
+        M0+ 1,990 B (arm-none-eabi-gcc -Os); one Keccak-f[1600] per 72..168 bytes.
+    63: one-shot SSFSHA3() / SSFSHA3Shake(): a 216 B context on the frame plus the
+        permutation's 152 B temporaries; incremental calls with a caller-owned context are
+        about 200 B.
+    (Exact figures re-measured in T06; README footnotes then updated.)
+  _crypto/README.md row: drop "in development" per U17.
+  ssfsha3.md:
+    - Status line per U17; intro lists every layer (done in T03).
+    - Configuration: a second table "Unit-test options" with SSF_CONFIG_SHA3_UNIT_TEST
+      (ssfport.h) and SSF_SHA3_UT_CAVS_SHORTMSG / LONGMSG / MONTE / VARIABLEOUT, each with
+      what it adds to the test object; the Notes bullet shortened to point at it.
+    - Notes added: reentrancy; module-wide constant-time statement; security strengths
+      table; choosing an API (hash vs SHAKE vs sponge; one-shot vs incremental); context
+      size 216 B (212 B on i386).
+    - "Test data" subsection: sources and CAVS version of the 20 .rsp files, the generator,
+      how to re-run it, what it verifies, and the U14 parts layout.
+    - Usage examples per U18, each doc-checked.
+    - Every intra-document link and anchor resolves (checked with a small script in the
+      scratchpad: every (#anchor) has a matching id or heading slug).
+  pqcrypto_survey.txt, item 1 (ssfsha3): status "implemented (T01..T03), SHA-3 and SHAKE";
+    figures stay as estimates until T06.
+
+13.4 SOURCE COMMENT AUDIT (ssfsha3.c, ssfsha3.h)
+  Against claude.ssf: 1-line function header comments; Yes / No comments on every
+  non-trivial conditional; 1-line inline comments; no change history or design-decision
+  text; caller-relevant multi-line text moved to ssfsha3.md; ASCII only; 99 columns. Any
+  fix is comment-only; the unit test is re-run afterwards.
+
+13.5 CHECKS
+  tools/doccheck on ssfsha3.md (every example compiles); the anchor-check script on
+  ssfsha3.md and the README rows; host unit test re-run if a source comment changed;
+  ./build-linux.sh without warnings. Full ./ssf not run unless asked.
+
+13.6 SEQUENCE (one commit)
+  S1 Source comment audit (13.4); fixes if any; unit test re-run.
+  S2 ssfsha3.md changes and examples; doccheck; anchor check.
+  S3 README.md row and footnotes; _crypto/README.md row; survey status.
+  S4 Results into 13.9. Commit.
+
+13.7 NOT DONE IN T04
+  No tutorial-length material beyond the examples of U18; no Doxygen; no change to other
+  modules' docs (ssfhmac.md changes with T05).
+
+13.8 DECISIONS FOR THIS TASK (U17, U18 approved 2026-12-04, asked one at a time)
+  U17 APPROVED 2026-12-04: (a). Module status after T04.
+      (a) Recommended: drop "in development" at the end of T04 (ssfsha3.md and both README
+          tables). The SHA-3 / SHAKE / sponge API is complete and validated; T05 is an
+          ssfhmac feature and T06 only refines figures, neither changes ssfsha3's API.
+      (b) Keep "in development" until T06 is done.
+  U18 APPROVED 2026-12-04: (a). Usage examples for dependent modules (each doc-checked, added to ssfsha3.md).
+      (a) Recommended: three short examples: hashing a shared prefix once and copying the
+          context (D09); a SHAKE128 XOF read block by block, as rejection sampling in ML-KEM /
+          ML-DSA does; and building another Keccak function on the sponge layer (rate, domain
+          byte, caller-supplied encoding, e.g. the shape of cSHAKE), with a note that cSHAKE /
+          KMAC are not provided.
+      (b) Only the first two (no custom-sponge example).
+      (c) None beyond the existing per-function examples.

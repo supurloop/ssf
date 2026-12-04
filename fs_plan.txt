@@ -80,7 +80,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M09 detailed plan written 2026-12-04 (section 25); D93..D94 approved
              2026-12-04 as recommended.
              FS-M09 written 2026-12-04 (25.5); awaiting user review.
-             FS-V01 detailed plan written 2026-12-04 (section 26); no new decisions.
+             FS-V01 detailed plan written 2026-12-04 (section 26); D95 approved 2026-12-04.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3086,6 +3086,20 @@ One commit, TDD. Implements D54 with the section 14 oracle.
   oracle the app retries the step with a second cut at a seeded j within the retry's op
   count, then power on, remount, oracle. Torn patterns are seeded per (step, k) so every
   run is reproducible; a failure prints step, k, kind and j.
+
+D95  Interrupted erase that leaves the header intact.
+     APPROVED 2026-12-04: (a), add SSF_FS_SIM_CUT_SPARSE.
+     Finding: ssffssim's TORN erase sets each bit with probability 1/2, so a cut erase always
+     destroys the header and Mount retires the sector whether or not it carries D27's
+     obsolete mark. Removing the obsolete mark survived all ~5,100 cut cases. A prototype
+     sparse tear (one random bit per 64 bytes) sometimes leaves the header intact; under it
+     the real code passes and the no-obsolete mutant fails.
+     (a) New cut kind SSF_FS_SIM_CUT_SPARSE: the cut op changes one random bit per 64 bytes
+         it touches (program: clears one bit the op would clear; erase: sets one 0 bit to
+         1), like an op cut just after it started. The suite runs clean, torn and sparse at
+         every op (~+1.2 s, ~3.8 s total). ssffssim API, unit test and doc updated.
+     (b) Make TORN sparse (no API change; loses the heavy-damage tear).
+     (c) Leave as is; record the obsolete mark as uncovered by the cut suite.
 
 26.6 Tests and done
   _SSFFSUTPowerCuts (plain and encrypted) added to SSFFSUnitTest. Mutation check: the

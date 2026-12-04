@@ -640,6 +640,9 @@
     <ClInclude Include="_opt\ssfheap_opt.h">
       <Filter>_opt</Filter>
     </ClInclude>
+    <ClInclude Include="_opt\ssfhmac_opt.h">
+      <Filter>_opt</Filter>
+    </ClInclude>
     <ClInclude Include="_opt\ssfini_opt.h">
       <Filter>_opt</Filter>
     </ClInclude>

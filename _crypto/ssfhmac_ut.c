@@ -50,12 +50,13 @@
 
 #if SSF_CONFIG_HMAC_UNIT_TEST == 1
 
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
 #include "ssfsha3.h"
 #include "wycheproof_hmac_sha3.h"
 #include "hmac_sha3_kat.h"
 #endif
 
+#if (SSF_HMAC_OSSL_VERIFY == 1) || (SSF_HMAC_CONFIG_ENABLE_SHA3 == 1)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the HMAC block size B of hash h (RFC 2104; the rate for SHA-3, FIPS 202 Table 3).     */
 /* --------------------------------------------------------------------------------------------- */
@@ -67,7 +68,7 @@ static size_t _UTBlockSize(SSFHMACHash_t h)
         case SSF_HMAC_HASH_SHA256: return 64u;
         case SSF_HMAC_HASH_SHA384:
         case SSF_HMAC_HASH_SHA512: return 128u;
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
         case SSF_HMAC_HASH_SHA3_224: return 144u;
         case SSF_HMAC_HASH_SHA3_256: return 136u;
         case SSF_HMAC_HASH_SHA3_384: return 104u;
@@ -76,6 +77,7 @@ static size_t _UTBlockSize(SSFHMACHash_t h)
         default: SSF_ASSERT(0); return 0u;
     }
 }
+#endif /* SSF_HMAC_OSSL_VERIFY || SSF_HMAC_CONFIG_ENABLE_SHA3 */
 
 #if SSF_HMAC_OSSL_VERIFY == 1
 
@@ -92,7 +94,7 @@ static const EVP_MD *_OSSLMd(SSFHMACHash_t h)
         case SSF_HMAC_HASH_SHA256: return EVP_sha256();
         case SSF_HMAC_HASH_SHA384: return EVP_sha384();
         case SSF_HMAC_HASH_SHA512: return EVP_sha512();
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
         case SSF_HMAC_HASH_SHA3_224: return EVP_sha3_224();
         case SSF_HMAC_HASH_SHA3_256: return EVP_sha3_256();
         case SSF_HMAC_HASH_SHA3_384: return EVP_sha3_384();
@@ -121,7 +123,7 @@ static void _VerifyHMACAgainstOpenSSLRandom(void)
     static const SSFHMACHash_t hashes[] = {
         SSF_HMAC_HASH_SHA1, SSF_HMAC_HASH_SHA256,
         SSF_HMAC_HASH_SHA384, SSF_HMAC_HASH_SHA512
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
         , SSF_HMAC_HASH_SHA3_224, SSF_HMAC_HASH_SHA3_256,
         SSF_HMAC_HASH_SHA3_384, SSF_HMAC_HASH_SHA3_512
 #endif
@@ -195,7 +197,7 @@ static void _VerifyHMACCornerCasesAgainstOpenSSL(void)
     static const SSFHMACHash_t hashes[] = {
         SSF_HMAC_HASH_SHA1, SSF_HMAC_HASH_SHA256,
         SSF_HMAC_HASH_SHA384, SSF_HMAC_HASH_SHA512
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
         , SSF_HMAC_HASH_SHA3_224, SSF_HMAC_HASH_SHA3_256,
         SSF_HMAC_HASH_SHA3_384, SSF_HMAC_HASH_SHA3_512
 #endif
@@ -275,7 +277,7 @@ static void _VerifyHMACCornerCasesAgainstOpenSSL(void)
 
 #endif /* SSF_HMAC_OSSL_VERIFY */
 
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
 /* One NIST HMAC-SHA3 example: key byte i = i, message text, leftmost tagLen bytes of the MAC.   */
 typedef struct
 {
@@ -557,7 +559,7 @@ static void _UTHMACSHA3(void)
         for (i = 0; i < sizeof(ctx); i++) SSF_ASSERT(p[i] == 0u);
     }
 }
-#endif /* SSF_SHA3_CONFIG_ENABLE */
+#endif /* SSF_HMAC_CONFIG_ENABLE_SHA3 */
 
 void SSFHMACUnitTest(void)
 {
@@ -864,7 +866,7 @@ void SSFHMACUnitTest(void)
             SSF_HMAC_HASH_SHA256,
             SSF_HMAC_HASH_SHA384,
             SSF_HMAC_HASH_SHA512
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
             , SSF_HMAC_HASH_SHA3_224, SSF_HMAC_HASH_SHA3_256,
             SSF_HMAC_HASH_SHA3_384, SSF_HMAC_HASH_SHA3_512
 #endif
@@ -1054,7 +1056,7 @@ void SSFHMACUnitTest(void)
             SSF_HMAC_HASH_SHA256,
             SSF_HMAC_HASH_SHA384,
             SSF_HMAC_HASH_SHA512
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
             , SSF_HMAC_HASH_SHA3_224, SSF_HMAC_HASH_SHA3_256,
             SSF_HMAC_HASH_SHA3_384, SSF_HMAC_HASH_SHA3_512
 #endif
@@ -1262,10 +1264,10 @@ void SSFHMACUnitTest(void)
                                 (const uint8_t *)"abc", 3, mac, 32u));
     }
 
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
     _UTHMACSHA3();
 #else
-    /* With SHA-3 off, HMAC keeps the SHA-1 / SHA-2 maximum block size. */
+    /* With HMAC-SHA3 off, HMAC keeps the SHA-1 / SHA-2 maximum block size. */
     SSF_ASSERT(SSF_HMAC_MAX_BLOCK_SIZE == 128u);
 #endif
 

@@ -4,7 +4,7 @@
 
 HMAC (RFC 2104) keyed-hash message authentication code with SHA-1, SHA-256, SHA-384 and
 SHA-512 backends, plus SHA3-224, SHA3-256, SHA3-384 and SHA3-512 when
-[`ssfsha3`](ssfsha3.md) is enabled.
+[`SSF_HMAC_CONFIG_ENABLE_SHA3`](#configuration) is `1` (off by default).
 
 Both one-shot (`SSFHMAC`) and incremental (`SSFHMACBegin` / `SSFHMACUpdate` / `SSFHMACEnd`)
 interfaces are provided. The hash algorithm is selected at runtime via the
@@ -25,7 +25,7 @@ so callers can size their MAC buffer without hard-coding a constant.
 - [`ssfsha1`](ssfsha1.md) — hash backend for `SSF_HMAC_HASH_SHA1`
 - [`ssfsha2`](ssfsha2.md) — hash backend for `SSF_HMAC_HASH_SHA256`, `SHA384`, `SHA512`
 - [`ssfsha3`](ssfsha3.md) — hash backend for `SSF_HMAC_HASH_SHA3_224`, `SHA3_256`, `SHA3_384`,
-  `SHA3_512`; linked only when `SSF_SHA3_CONFIG_ENABLE` is `1`
+  `SHA3_512`; linked only when `SSF_HMAC_CONFIG_ENABLE_SHA3` is `1`
 
 <a id="notes"></a>
 
@@ -83,13 +83,13 @@ so callers can size their MAC buffer without hard-coding a constant.
 - `SSFHMACContext_t` should be treated as opaque; do not access its members directly.
 - `hash` must be one of the variants defined in [`SSFHMACHash_t`](#ssfhmachash-t); the
   `MIN`/`MAX` sentinels are bounds only and must not be passed as a valid selector.
-- **HMAC-SHA3 and the cost of enabling SHA-3.** When `SSF_SHA3_CONFIG_ENABLE` is `1` (the
-  default) the four SHA-3 selectors exist, `SSF_HMAC_MAX_BLOCK_SIZE` is 144 instead of 128,
-  and so every `SSFHMACContext_t` is 16 bytes larger (384 bytes on 64-bit hosts and ARM, 372
-  on i386) and `SSFHMACBegin()` uses 32 bytes more stack. Because the hash dispatch refers to
-  `ssfsha3`, any image that links `ssfhmac` also links `ssfsha3` (about 1.6 KB on
-  Cortex-M4), even if it only uses HMAC-SHA-256. A build that needs no SHA-3 should set
-  `SSF_SHA3_CONFIG_ENABLE` to `0`; `ssfhmac` is then exactly as without SHA-3 support.
+- **What turning on HMAC-SHA3 costs.** With `SSF_HMAC_CONFIG_ENABLE_SHA3` set to `1` the four
+  SHA-3 selectors exist, `SSF_HMAC_MAX_BLOCK_SIZE` is 144 instead of 128, and so every
+  `SSFHMACContext_t` is 16 bytes larger (384 bytes on 64-bit hosts and ARM, 372 on i386) and
+  the HMAC / HKDF peak stack grows by 48 bytes. Because the hash dispatch then refers to
+  `ssfsha3`, every image that links `ssfhmac` also links `ssfsha3` (about 1.6 KB on
+  Cortex-M4), including ones that only use HMAC-SHA-256 (TLS, for example). That is why the
+  option is off by default.
 - HMAC-SHA3 is the RFC 2104 construction with SHA-3 as the hash (FIPS 198-1 allows any
   approved hash, which includes the FIPS 202 SHA-3 functions).
   SHA-3 does not need HMAC to resist length extension; KMAC (NIST SP 800-185) is the
@@ -102,9 +102,11 @@ so callers can size their MAC buffer without hard-coding a constant.
 
 ## [↑](#ssfhmac--hmac-keyed-hash-mac) Configuration
 
-This module has no compile-time configuration options of its own. The SHA-3 selectors are
-compiled only when `SSF_SHA3_CONFIG_ENABLE` (in [`ssfsha3_opt.h`](../_opt/ssfsha3_opt.h)) is
-`1`; see [`ssfsha3`](ssfsha3.md#configuration).
+Options are in [`ssfhmac_opt.h`](../_opt/ssfhmac_opt.h).
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `SSF_HMAC_CONFIG_ENABLE_SHA3` | `0` | `1` adds the HMAC-SHA3 selectors (and so HKDF-SHA3). Requires `SSF_SHA3_CONFIG_ENABLE` `1` ([`ssfsha3`](ssfsha3.md#configuration)); the build stops with an `#error` otherwise. Costs are in the [notes](#notes). |
 
 <a id="api-summary"></a>
 
@@ -115,8 +117,8 @@ compiled only when `SSF_SHA3_CONFIG_ENABLE` (in [`ssfsha3_opt.h`](../_opt/ssfsha
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="ssf-hmac-max-hash-size"></a>`SSF_HMAC_MAX_HASH_SIZE` | Constant | `64` — maximum HMAC output size in bytes across all supported hashes (SHA-512) |
-| <a id="ssf-hmac-max-block-size"></a>`SSF_HMAC_MAX_BLOCK_SIZE` | Constant | Maximum hash block size in bytes across all supported hashes: `144` (SHA3-224) when `SSF_SHA3_CONFIG_ENABLE` is `1`, else `128` (SHA-384/512) |
-| <a id="ssfhmachash-t"></a>`SSFHMACHash_t` | Enum | Hash-algorithm selector: `SSF_HMAC_HASH_SHA1`, `SSF_HMAC_HASH_SHA256`, `SSF_HMAC_HASH_SHA384`, `SSF_HMAC_HASH_SHA512`, and when SHA-3 is enabled `SSF_HMAC_HASH_SHA3_224`, `SSF_HMAC_HASH_SHA3_256`, `SSF_HMAC_HASH_SHA3_384`, `SSF_HMAC_HASH_SHA3_512` (plus `MIN` / `MAX` sentinels). |
+| <a id="ssf-hmac-max-block-size"></a>`SSF_HMAC_MAX_BLOCK_SIZE` | Constant | Maximum hash block size in bytes across all supported hashes: `144` (SHA3-224) when `SSF_HMAC_CONFIG_ENABLE_SHA3` is `1`, else `128` (SHA-384/512) |
+| <a id="ssfhmachash-t"></a>`SSFHMACHash_t` | Enum | Hash-algorithm selector: `SSF_HMAC_HASH_SHA1`, `SSF_HMAC_HASH_SHA256`, `SSF_HMAC_HASH_SHA384`, `SSF_HMAC_HASH_SHA512`, and when `SSF_HMAC_CONFIG_ENABLE_SHA3` is `1` `SSF_HMAC_HASH_SHA3_224`, `SSF_HMAC_HASH_SHA3_256`, `SSF_HMAC_HASH_SHA3_384`, `SSF_HMAC_HASH_SHA3_512` (plus `MIN` / `MAX` sentinels). |
 | <a id="ssfhmaccontext-t"></a>`SSFHMACContext_t` | Struct | Incremental HMAC context. Treat as opaque; pass by pointer to all API functions. |
 
 <a id="functions"></a>
@@ -151,7 +153,7 @@ hash algorithm selected by `hash`, writing the MAC to `macOut`. Equivalent to
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `hash` | in | `SSFHMACHash_t` | Hash algorithm. Must be one of `SSF_HMAC_HASH_SHA1`, `SHA256`, `SHA384`, `SHA512`, or with SHA-3 enabled `SHA3_224`, `SHA3_256`, `SHA3_384`, `SHA3_512`. |
+| `hash` | in | `SSFHMACHash_t` | Hash algorithm. Must be one of `SSF_HMAC_HASH_SHA1`, `SHA256`, `SHA384`, `SHA512`, or with `SSF_HMAC_CONFIG_ENABLE_SHA3` `1` `SHA3_224`, `SHA3_256`, `SHA3_384`, `SHA3_512`. |
 | `key` | in | `const uint8_t *` | Pointer to the HMAC key. Must not be `NULL`. Keys shorter than the hash's block size are zero-padded; keys longer than the block size are pre-hashed per RFC 2104 §2. |
 | `keyLen` | in | `size_t` | Number of key bytes. Must be `> 0`. |
 | `msg` | in | `const uint8_t *` | Pointer to the message. May be `NULL` when `msgLen` is `0`. |
@@ -194,9 +196,9 @@ bool ok = SSFCryptCTMemEq(mac, expected, SSFHMACGetHashSize(SSF_HMAC_HASH_SHA256
 
 <a id="ex-hmac-sha3"></a>
 
-**Example (HMAC-SHA3-256 with a truncated tag):**
+**Example (HMAC-SHA3-256 with a truncated tag; needs `SSF_HMAC_CONFIG_ENABLE_SHA3` `1`):**
 
-<!-- doccheck: body -->
+<!-- doccheck: skip needs SSF_HMAC_CONFIG_ENABLE_SHA3 1; run in that configuration (sha3_plan.txt 15.12) -->
 ```c
 /* NIST HMAC_SHA3-256 example, sample #4: 32-byte key 00 01 .. 1f, 16-byte truncated tag. */
 uint8_t key[32];
@@ -355,7 +357,8 @@ SSFHMAC(hash, key, keyLen, msg, msgLen, mac, macLen);
 ## [↑](#ssfhmac--hmac-keyed-hash-mac) Test Data
 
 The unit test checks HMAC-SHA-1 and HMAC-SHA-2 with the RFC 2202 and RFC 4231 test cases,
-and HMAC-SHA3 (when SHA-3 is enabled) with:
+and HMAC-SHA3 (when `SSF_HMAC_CONFIG_ENABLE_SHA3` is `1`; the default `./ssf` build does not
+run these, `tools/config-matrix/features.sh hmacsha3` does) with:
 
 - the 16 NIST HMAC-SHA3 examples (csrc.nist.gov, *Examples with Intermediate Values*,
   HMAC_SHA3-224/256/384/512): keys shorter than, equal to and longer than the block, and a

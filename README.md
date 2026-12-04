@@ -227,7 +227,7 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 | [AES-GCM](_crypto/ssfaesgcm.md) | AES-GCM authenticated encryption/decryption | ~3.5 KB⁶ | — | ~128 B | — | Yes |
 | [AES-CCM](_crypto/ssfaesccm.md) | AES-CCM AEAD (RFC 3610, NIST SP 800-38C) | ~1.5 KB³⁶ | — | ~450 B³⁷ | — | Yes |
 | [AES-CTR](_crypto/ssfaesctr.md) | AES-CTR confidentiality-only stream cipher (NIST SP 800-38A §6.5) | ~600 B | — | ~120 B | — | Yes |
-| [HMAC](_crypto/ssfhmac.md) | HMAC (RFC 2104) keyed-hash MAC over SHA-1 / SHA-256 / SHA-384 / SHA-512 / SHA3-224..512 | ~1 KB²⁸ | — | ~2.0 KB²⁹ | — | Yes |
+| [HMAC](_crypto/ssfhmac.md) | HMAC (RFC 2104) keyed-hash MAC over SHA-1 / SHA-256 / SHA-384 / SHA-512, optionally SHA3-224..512 | ~1 KB²⁸ | — | ~2.0 KB²⁹ | — | Yes |
 | [HKDF](_crypto/ssfhkdf.md) | HKDF (RFC 5869) HMAC-based extract-and-expand key derivation | ~600 B³⁰ | — | ~2.3 KB³¹ | — | Yes |
 | [Poly1305](_crypto/ssfpoly1305.md) | Poly1305 one-time MAC (RFC 7539/8439) | ~1.2 KB | — | ~250 B³² | — | Yes |
 | [ChaCha20](_crypto/ssfchacha20.md) | ChaCha20 stream cipher (RFC 7539/8439) | ~1 KB | — | ~250 B³³ | — | Yes |
@@ -253,9 +253,9 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 
 ²⁷ `_SSFSHA1ProcessBlock` allocates the message schedule `w[80]` as a local `uint32_t` array (320 B); the working variables and the call frame make up the remainder.
 
-²⁸ Requires SHA-1 and SHA-2, and SHA-3 when `SSF_SHA3_CONFIG_ENABLE` is 1; figure is for HMAC dispatch, padding, and key-handling logic only (Cortex-M4 1,017 B, Cortex-M0+ 1,053 B, arm-none-eabi-gcc `-Os`). With SHA-3 enabled the dispatch references [`ssfsha3`](_crypto/ssfsha3.md), so any image that links HMAC also links ssfsha3 (~1.6 KB); set `SSF_SHA3_CONFIG_ENABLE` to 0 if HMAC-SHA3 is not needed.
+²⁸ Requires SHA-1 and SHA-2; figure is for HMAC dispatch, padding, and key-handling logic only (Cortex-M4 928 B, Cortex-M0+ 964 B, arm-none-eabi-gcc `-Os`). HMAC-SHA3 is off by default: with `SSF_HMAC_CONFIG_ENABLE_SHA3` set to 1 the module is about 100 B larger, the context 16 B larger, and every image that links HMAC also links [`ssfsha3`](_crypto/ssfsha3.md) (~1.6 KB).
 
-²⁹ Measured with tools/stack-usage (static call graph, arm-none-eabi-gcc `-Os`): `SSFHMAC()` peaks at 1,968 B on Cortex-M4 and 2,000 B on Cortex-M0+, on the HMAC-SHA-512 long-key path: `SSFHMAC` (its own `SSFHMACContext_t`) > `SSFHMACBegin` (`keyPrime` and `iKeyPad`, one block each, plus a temporary `SSFHMACContext_t` for the oversized-key pre-hash) > the SHA-512 block function (~800 B). With SHA-3 enabled the block buffers are 144 B rather than 128 B (+48 B in all).
+²⁹ Measured with tools/stack-usage (static call graph, arm-none-eabi-gcc `-Os`): `SSFHMAC()` peaks at 1,968 B on Cortex-M4 and 2,000 B on Cortex-M0+, on the HMAC-SHA-512 long-key path: `SSFHMAC` (its own `SSFHMACContext_t`) > `SSFHMACBegin` (`keyPrime` and `iKeyPad`, one block each, plus a temporary `SSFHMACContext_t` for the oversized-key pre-hash) > the SHA-512 block function (~800 B). With `SSF_HMAC_CONFIG_ENABLE_SHA3` set to 1 the block buffers are 144 B rather than 128 B (+48 B in all).
 
 ³⁰ Requires HMAC and SHA modules; figure is for HKDF extract/expand logic only.
 

@@ -13,6 +13,12 @@
 #   fb256off     SSF_EC_CONFIG_FIXED_BASE_P256 0
 #   fb384off     SSF_EC_CONFIG_FIXED_BASE_P384 0
 #
+# SHA-3 in HMAC / HKDF (sha3_plan.txt 15.12); these rows run only the SHA-3, HMAC, HKDF, TLS
+# and ECDSA tests:
+#
+#   hmacsha3     SSF_HMAC_CONFIG_ENABLE_SHA3 1 (HMAC-SHA3 and HKDF-SHA3; off by default)
+#   sha3off      SSF_SHA3_CONFIG_ENABLE 0 (ssfsha3 compiled to nothing)
+#
 # JSON parser limits (ssfjson), changed from their defaults:
 #
 #   json2k       SSF_JSON_CONFIG_MAX_IN_LEN 2047 with SSF_AWSPROV_CONFIG_RX_SIZE and _REG_REQ_SIZE
@@ -97,6 +103,7 @@ TESTS="SSFRSAUnitTest SSFECUnitTest SSFECDSAUnitTest SSFX509UnitTest SSFCMSUnitT
 MQTTC_TESTS="SSFMQTTPktUnitTest SSFMQTTCUnitTest"
 HTTP_TESTS="SSFHTTPHdrUnitTest SSFHTTPCUnitTest"
 SNTP_TESTS="SSFSNTPCUnitTest"
+HMAC_TESTS="SSFSHA3UnitTest SSFHMACUnitTest SSFHKDFUnitTest SSFTLSUnitTest SSFTLSCUnitTest SSFECDSAUnitTest"
 
 case "$(uname -s)" in
     Linux)  ninja_file=build-linux.ninja ;;
@@ -115,6 +122,8 @@ p384off|SSF_EC_CONFIG_ENABLE_P384=0
 signoff|SSF_ECDSA_CONFIG_ENABLE_SIGN=0
 fb256off|SSF_EC_CONFIG_FIXED_BASE_P256=0
 fb384off|SSF_EC_CONFIG_FIXED_BASE_P384=0
+hmacsha3|SSF_HMAC_CONFIG_ENABLE_SHA3=1
+sha3off|SSF_SHA3_CONFIG_ENABLE=0
 json2k|SSF_JSON_CONFIG_MAX_IN_LEN=2047 SSF_AWSPROV_CONFIG_RX_SIZE=2048 SSF_AWSPROV_CONFIG_REG_REQ_SIZE=2048
 awsprovmin|SSF_AWSPROV_CONFIG_TOKEN_SIZE=2 SSF_AWSPROV_CONFIG_CERT_DER_SIZE=256
 jsonbig|SSF_JSON_CONFIG_MAX_IN_LEN=65534
@@ -172,6 +181,8 @@ _opt_header() {
         SSF_HTTPC_CONFIG_*) echo _opt/ssfhttpc_opt.h ;;
         SSF_HTTP_CONFIG_*)  echo _opt/ssfhttp_opt.h ;;
         SSF_SNTPC_CONFIG_*) echo _opt/ssfsntpc_opt.h ;;
+        SSF_HMAC_CONFIG_*)  echo _opt/ssfhmac_opt.h ;;
+        SSF_SHA3_CONFIG_*)  echo _opt/ssfsha3_opt.h ;;
         SSF_SM_MAX_ACTIVE_*) echo _opt/ssfsm_opt.h ;;
         SSF_CONFIG_*)       echo ssfport.h ;;
         *)                  echo "" ;;
@@ -217,6 +228,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         mqttc*)  vt="$TESTS $MQTTC_TESTS" ;;
         thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest $HTTP_TESTS $SNTP_TESTS" ;;
         sntpc*) vt="$SNTP_TESTS" ;;
+        hmacsha3|sha3off) vt="$HMAC_TESTS" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;
         httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin|tls0) vt="$HTTP_TESTS" ;;
     esac

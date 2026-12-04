@@ -42,13 +42,19 @@ extern "C" {
 #include "ssfport.h"
 #include "ssfsha1.h"
 #include "ssfsha2.h"
+
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
+#if SSF_SHA3_CONFIG_ENABLE != 1
+#error SSF_HMAC_CONFIG_ENABLE_SHA3 requires SSF_SHA3_CONFIG_ENABLE to be 1.
+#endif
 #include "ssfsha3.h"
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines and typedefs                                                                          */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_HMAC_MAX_HASH_SIZE  (64u)  /* SHA-512 output size */
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
 #define SSF_HMAC_MAX_BLOCK_SIZE (144u) /* SHA3-224 block size (its rate) */
 #else
 #define SSF_HMAC_MAX_BLOCK_SIZE (128u) /* SHA-384/512 block size */
@@ -62,7 +68,7 @@ typedef enum
     SSF_HMAC_HASH_SHA256,   /* HMAC-SHA-256 (hash=32, block=64) */
     SSF_HMAC_HASH_SHA384,   /* HMAC-SHA-384 (hash=48, block=128) */
     SSF_HMAC_HASH_SHA512,   /* HMAC-SHA-512 (hash=64, block=128) */
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
     SSF_HMAC_HASH_SHA3_224, /* HMAC-SHA3-224 (hash=28, block=144) */
     SSF_HMAC_HASH_SHA3_256, /* HMAC-SHA3-256 (hash=32, block=136) */
     SSF_HMAC_HASH_SHA3_384, /* HMAC-SHA3-384 (hash=48, block=104) */
@@ -81,7 +87,7 @@ typedef struct SSFHMACContext
         SSFSHA1Context_t sha1;
         SSFSHA2_32Context_t sha2_32;
         SSFSHA2_64Context_t sha2_64;
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
         SSFSHA3Context_t sha3;
 #endif
     } hashCtx;

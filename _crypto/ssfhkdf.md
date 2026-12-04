@@ -4,7 +4,7 @@
 
 HKDF (RFC 5869) HMAC-based extract-and-expand key derivation function over SHA-1, SHA-256,
 SHA-384 and SHA-512, plus SHA3-224, SHA3-256, SHA3-384 and SHA3-512 when
-[`ssfsha3`](ssfsha3.md) is enabled (HKDF-SHA3 works through the
+[`SSF_HMAC_CONFIG_ENABLE_SHA3`](ssfhmac.md#configuration) is `1` (HKDF-SHA3 works through the
 [`ssfhmac`](ssfhmac.md) selectors; nothing in `ssfhkdf` is SHA-3 specific).
 
 HKDF turns potentially-low-entropy input keying material (IKM) — for example, the shared
@@ -289,7 +289,8 @@ SSFHKDFExpand(SSF_HMAC_HASH_SHA256, prk, sizeof(prk),
 ## [↑](#ssfhkdf--hkdf-key-derivation) Test Data
 
 The unit test checks HKDF-SHA-1 and HKDF-SHA-256 with the RFC 5869 Appendix A test cases.
-HKDF-SHA3 (when SHA-3 is enabled) is checked against
+HKDF-SHA3 (when `SSF_HMAC_CONFIG_ENABLE_SHA3` is `1`, as in the `hmacsha3` row of
+`tools/config-matrix/features.sh`) is checked against
 [`hkdf_sha3_kat.h`](hkdf_sha3_kat.h): Extract, Expand and the one-shot for all four SHA-3
 sizes, with absent, short and longer-than-block salts, short and long IKM, and output lengths
 from 1 byte up to the 255 × HashLen limit. The table is generated with Python `hmac` /

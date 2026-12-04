@@ -51,7 +51,7 @@
 
 #if SSF_CONFIG_HKDF_UNIT_TEST == 1
 
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
 #include "ssfsha3.h"
 #include "hkdf_sha3_kat.h"
 #endif
@@ -71,7 +71,7 @@ static const char *_OSSLHKDFDigestName(SSFHMACHash_t h)
         case SSF_HMAC_HASH_SHA256: return "SHA256";
         case SSF_HMAC_HASH_SHA384: return "SHA384";
         case SSF_HMAC_HASH_SHA512: return "SHA512";
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
         case SSF_HMAC_HASH_SHA3_224: return "SHA3-224";
         case SSF_HMAC_HASH_SHA3_256: return "SHA3-256";
         case SSF_HMAC_HASH_SHA3_384: return "SHA3-384";
@@ -134,7 +134,7 @@ static void _VerifyHKDFAgainstOpenSSLRandom(void)
     static const SSFHMACHash_t hashes[] = {
         SSF_HMAC_HASH_SHA1, SSF_HMAC_HASH_SHA256,
         SSF_HMAC_HASH_SHA384, SSF_HMAC_HASH_SHA512
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
         , SSF_HMAC_HASH_SHA3_224, SSF_HMAC_HASH_SHA3_256,
         SSF_HMAC_HASH_SHA3_384, SSF_HMAC_HASH_SHA3_512
 #endif
@@ -221,7 +221,7 @@ static void _VerifyHKDFExpandLongPRK(void)
     static const SSFHMACHash_t hashes[] = {
         SSF_HMAC_HASH_SHA1, SSF_HMAC_HASH_SHA256,
         SSF_HMAC_HASH_SHA384, SSF_HMAC_HASH_SHA512
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
         , SSF_HMAC_HASH_SHA3_224, SSF_HMAC_HASH_SHA3_256,
         SSF_HMAC_HASH_SHA3_384, SSF_HMAC_HASH_SHA3_512
 #endif
@@ -254,7 +254,7 @@ static void _VerifyHKDFExpandLongPRK(void)
 }
 #endif /* SSF_HKDF_OSSL_VERIFY */
 
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
 /* One hashlib KAT table and its hash. */
 typedef struct
 {
@@ -344,7 +344,7 @@ static void _UTHKDFSHA3(void)
         SSF_ASSERT_TEST(SSFHKDF(h, NULL, 0u, ikm, 22u, NULL, 0u, okm, (255u * hashSize) + 1u));
     }
 }
-#endif /* SSF_SHA3_CONFIG_ENABLE */
+#endif /* SSF_HMAC_CONFIG_ENABLE_SHA3 */
 
 void SSFHKDFUnitTest(void)
 {
@@ -735,7 +735,7 @@ void SSFHKDFUnitTest(void)
                    prk, 0) == true);
     }
 
-#if SSF_SHA3_CONFIG_ENABLE == 1
+#if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
     _UTHKDFSHA3();
 #endif
 

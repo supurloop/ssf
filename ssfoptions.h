@@ -58,6 +58,7 @@ extern "C" {
 #include "ssfed25519_opt.h"
 #include "ssfgobj_opt.h"
 #include "ssfheap_opt.h"
+#include "ssfhmac_opt.h"
 #include "ssfini_opt.h"
 #include "ssfiso8601_opt.h"
 #include "ssfjson_opt.h"

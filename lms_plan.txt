@@ -262,7 +262,9 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
   Q1 Which signer will produce the firmware signatures (an HSM, a build server tool), and
      with which parameter sets? Decides D02's defaults in practice (survey Q4).
   Q2 Is CNSA 2.0 a requirement (survey Q3)? If so SHA-256/192 is the preferred family.
-  Q3 Does any consumer need HSS/LMS in X.509 or CMS soon (D06)?
+  Q3 ANSWERED 2026-12-04 (closed by the user): built anyway, X.509 in TD01 (section 12) and
+     CMS in TD02 (section 13).
+     Does any consumer need HSS/LMS in X.509 or CMS soon (D06)?
 
 
 9. LMS-T01 DETAILED PLAN: skeleton, wiring, LMS and HSS verification (SHA-256 M32)

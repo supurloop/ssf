@@ -41,7 +41,17 @@
 #error SSF_SHA3_CONFIG_ENABLE must be 0 or 1.
 #endif
 
+#if (SSF_SHA3_CONFIG_FAST_PERMUTATION != 0u) && (SSF_SHA3_CONFIG_FAST_PERMUTATION != 1u)
+#error SSF_SHA3_CONFIG_FAST_PERMUTATION must be 0 or 1.
+#endif
+
 #if SSF_SHA3_CONFIG_ENABLE == 1
+
+/* Permutation forms built: the configured one, and both in unit-test builds */
+#define SSF_SHA3_BUILD_COMPACT ((SSF_SHA3_CONFIG_FAST_PERMUTATION == 0u) || \
+                                (SSF_CONFIG_SHA3_UNIT_TEST == 1))
+#define SSF_SHA3_BUILD_FAST ((SSF_SHA3_CONFIG_FAST_PERMUTATION == 1u) || \
+                             (SSF_CONFIG_SHA3_UNIT_TEST == 1))
 
 #if SSF_CONFIG_SHA3_UNIT_TEST == 1
 /* Test-only hook fired after each secret local is wiped; NULL in production. */
@@ -64,13 +74,23 @@ void (*_SSFSHA3ScrubTestHook)(const void *buf, size_t len) = NULL;
 /* Rotates a 64-bit lane left by n, 1 <= n <= 63. */
 #define SSF_SHA3_ROL64(v, n) (((v) << (n)) | ((v) >> (64u - (n))))
 
-/* Permutation temporaries, wiped once per permutation. */
+#if SSF_SHA3_BUILD_COMPACT
+/* Compact permutation temporaries, wiped once per permutation. */
 typedef struct
 {
     uint64_t c[5];
     uint64_t row[5];
     uint64_t carry;
 } _SSFSHA3Temp_t;
+#endif /* SSF_SHA3_BUILD_COMPACT */
+
+#if SSF_SHA3_BUILD_FAST
+/* Fast permutation temporaries: the second state, wiped once per permutation. */
+typedef struct
+{
+    uint64_t e[SSF_SHA3_STATE_LANES];
+} _SSFSHA3FastTemp_t;
+#endif /* SSF_SHA3_BUILD_FAST */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Local constants (FIPS 202 Algorithms 2, 3, 5 and 6)                                           */
@@ -86,6 +106,7 @@ static const uint64_t _SSFSHA3RC[SSF_SHA3_ROUNDS] =
     0x8000000080008081ull, 0x8000000000008080ull, 0x0000000080000001ull, 0x8000000080008008ull
 };
 
+#if SSF_SHA3_BUILD_COMPACT
 /* Rho rotation of the t-th lane of the walk from (1, 0): (t + 1)(t + 2) / 2 mod 64 (Alg. 2). */
 static const uint8_t _SSFSHA3Rho[SSF_SHA3_PI_CYCLE_LANES] =
 {
@@ -156,9 +177,9 @@ static void _SSFSHA3Round(uint64_t *a, _SSFSHA3Temp_t *t, uint8_t ir)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Applies Keccak-f[1600] (24 rounds) to the state, then wipes the temporaries.                  */
+/* Applies Keccak-f[1600] (24 compact rounds) to the state, then wipes the temporaries.          */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFSHA3KeccakF1600(uint64_t *a)
+static void _SSFSHA3KeccakF1600Compact(uint64_t *a)
 {
     _SSFSHA3Temp_t t;
     uint8_t ir;
@@ -170,6 +191,126 @@ static void _SSFSHA3KeccakF1600(uint64_t *a)
     SSFCryptSecureZero(&t, sizeof(t));
     _SSF_SHA3_SCRUB_HOOK(t);
 }
+#endif /* SSF_SHA3_BUILD_COMPACT */
+
+#if SSF_SHA3_BUILD_FAST
+/* --------------------------------------------------------------------------------------------- */
+/* Applies round ir of Keccak-p[1600] from a into e: theta, rho, pi and chi fused, then iota.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSHA3FastRound(const uint64_t *a, uint64_t *e, uint8_t ir)
+{
+    uint64_t c0;
+    uint64_t c1;
+    uint64_t c2;
+    uint64_t c3;
+    uint64_t c4;
+    uint64_t d0;
+    uint64_t d1;
+    uint64_t d2;
+    uint64_t d3;
+    uint64_t d4;
+    uint64_t b0;
+    uint64_t b1;
+    uint64_t b2;
+    uint64_t b3;
+    uint64_t b4;
+
+    /* Theta: the parity of each column, then the value XORed into each column */
+    c0 = a[0] ^ a[5] ^ a[10] ^ a[15] ^ a[20];
+    c1 = a[1] ^ a[6] ^ a[11] ^ a[16] ^ a[21];
+    c2 = a[2] ^ a[7] ^ a[12] ^ a[17] ^ a[22];
+    c3 = a[3] ^ a[8] ^ a[13] ^ a[18] ^ a[23];
+    c4 = a[4] ^ a[9] ^ a[14] ^ a[19] ^ a[24];
+    d0 = c4 ^ SSF_SHA3_ROL64(c1, 1u);
+    d1 = c0 ^ SSF_SHA3_ROL64(c2, 1u);
+    d2 = c1 ^ SSF_SHA3_ROL64(c3, 1u);
+    d3 = c2 ^ SSF_SHA3_ROL64(c4, 1u);
+    d4 = c3 ^ SSF_SHA3_ROL64(c0, 1u);
+
+    /* Row 0: theta, rho and pi gather its five lanes; then chi and iota */
+    b0 = (a[0] ^ d0);
+    b1 = SSF_SHA3_ROL64((a[6] ^ d1), 44u);
+    b2 = SSF_SHA3_ROL64((a[12] ^ d2), 43u);
+    b3 = SSF_SHA3_ROL64((a[18] ^ d3), 21u);
+    b4 = SSF_SHA3_ROL64((a[24] ^ d4), 14u);
+    e[0] = (b0 ^ ((~b1) & b2)) ^ _SSFSHA3RC[ir];
+    e[1] = b1 ^ ((~b2) & b3);
+    e[2] = b2 ^ ((~b3) & b4);
+    e[3] = b3 ^ ((~b4) & b0);
+    e[4] = b4 ^ ((~b0) & b1);
+
+    /* Row 1: theta, rho and pi gather its five lanes; then chi */
+    b0 = SSF_SHA3_ROL64((a[3] ^ d3), 28u);
+    b1 = SSF_SHA3_ROL64((a[9] ^ d4), 20u);
+    b2 = SSF_SHA3_ROL64((a[10] ^ d0), 3u);
+    b3 = SSF_SHA3_ROL64((a[16] ^ d1), 45u);
+    b4 = SSF_SHA3_ROL64((a[22] ^ d2), 61u);
+    e[5] = b0 ^ ((~b1) & b2);
+    e[6] = b1 ^ ((~b2) & b3);
+    e[7] = b2 ^ ((~b3) & b4);
+    e[8] = b3 ^ ((~b4) & b0);
+    e[9] = b4 ^ ((~b0) & b1);
+
+    /* Row 2: theta, rho and pi gather its five lanes; then chi */
+    b0 = SSF_SHA3_ROL64((a[1] ^ d1), 1u);
+    b1 = SSF_SHA3_ROL64((a[7] ^ d2), 6u);
+    b2 = SSF_SHA3_ROL64((a[13] ^ d3), 25u);
+    b3 = SSF_SHA3_ROL64((a[19] ^ d4), 8u);
+    b4 = SSF_SHA3_ROL64((a[20] ^ d0), 18u);
+    e[10] = b0 ^ ((~b1) & b2);
+    e[11] = b1 ^ ((~b2) & b3);
+    e[12] = b2 ^ ((~b3) & b4);
+    e[13] = b3 ^ ((~b4) & b0);
+    e[14] = b4 ^ ((~b0) & b1);
+
+    /* Row 3: theta, rho and pi gather its five lanes; then chi */
+    b0 = SSF_SHA3_ROL64((a[4] ^ d4), 27u);
+    b1 = SSF_SHA3_ROL64((a[5] ^ d0), 36u);
+    b2 = SSF_SHA3_ROL64((a[11] ^ d1), 10u);
+    b3 = SSF_SHA3_ROL64((a[17] ^ d2), 15u);
+    b4 = SSF_SHA3_ROL64((a[23] ^ d3), 56u);
+    e[15] = b0 ^ ((~b1) & b2);
+    e[16] = b1 ^ ((~b2) & b3);
+    e[17] = b2 ^ ((~b3) & b4);
+    e[18] = b3 ^ ((~b4) & b0);
+    e[19] = b4 ^ ((~b0) & b1);
+
+    /* Row 4: theta, rho and pi gather its five lanes; then chi */
+    b0 = SSF_SHA3_ROL64((a[2] ^ d2), 62u);
+    b1 = SSF_SHA3_ROL64((a[8] ^ d3), 55u);
+    b2 = SSF_SHA3_ROL64((a[14] ^ d4), 39u);
+    b3 = SSF_SHA3_ROL64((a[15] ^ d0), 41u);
+    b4 = SSF_SHA3_ROL64((a[21] ^ d1), 2u);
+    e[20] = b0 ^ ((~b1) & b2);
+    e[21] = b1 ^ ((~b2) & b3);
+    e[22] = b2 ^ ((~b3) & b4);
+    e[23] = b3 ^ ((~b4) & b0);
+    e[24] = b4 ^ ((~b0) & b1);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Applies Keccak-f[1600] (12 pairs of fused rounds) to the state, then wipes the temporaries.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSHA3KeccakF1600Fast(uint64_t *a)
+{
+    _SSFSHA3FastTemp_t t;
+    uint8_t ir;
+
+    for (ir = 0; ir < SSF_SHA3_ROUNDS; ir += 2u)
+    {
+        _SSFSHA3FastRound(a, t.e, ir);
+        _SSFSHA3FastRound(t.e, a, (uint8_t)(ir + 1u));
+    }
+    SSFCryptSecureZero(&t, sizeof(t));
+    _SSF_SHA3_SCRUB_HOOK(t);
+}
+#endif /* SSF_SHA3_BUILD_FAST */
+
+#if SSF_SHA3_CONFIG_FAST_PERMUTATION == 1u
+#define _SSFSHA3KeccakF1600(a) _SSFSHA3KeccakF1600Fast(a)
+#else
+#define _SSFSHA3KeccakF1600(a) _SSFSHA3KeccakF1600Compact(a)
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Applies the Keccak-f[1600] permutation to a 25-lane state in place.                           */
@@ -439,13 +580,56 @@ void SSFSHA3Shake(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen,
 /* --------------------------------------------------------------------------------------------- */
 void _SSFSHA3UTRound(uint64_t state[SSF_SHA3_STATE_LANES], uint8_t ir)
 {
+    _SSFSHA3UTRoundForm(state, ir, SSF_SHA3_CONFIG_FAST_PERMUTATION);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit test seam: applies one round ir of the compact (fast 0) or fused (fast 1) form.          */
+/* --------------------------------------------------------------------------------------------- */
+void _SSFSHA3UTRoundForm(uint64_t state[SSF_SHA3_STATE_LANES], uint8_t ir, uint8_t fast)
+{
     _SSFSHA3Temp_t t;
+    _SSFSHA3FastTemp_t f;
 
     SSF_REQUIRE(state != NULL);
     SSF_REQUIRE(ir < SSF_SHA3_ROUNDS);
+    SSF_REQUIRE(fast <= 1u);
 
-    _SSFSHA3Round(state, &t, ir);
+    /* Is the fused form wanted? */
+    if (fast == 1u)
+    {
+        /* Yes, round into the second state and copy it back */
+        _SSFSHA3FastRound(state, f.e, ir);
+        memcpy(state, f.e, sizeof(f.e));
+    }
+    else
+    {
+        /* No, compact round in place */
+        _SSFSHA3Round(state, &t, ir);
+    }
     SSFCryptSecureZero(&t, sizeof(t));
+    SSFCryptSecureZero(&f, sizeof(f));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit test seam: applies the compact (fast 0) or fused (fast 1) Keccak-f[1600].                */
+/* --------------------------------------------------------------------------------------------- */
+void _SSFSHA3UTKeccakF1600Form(uint64_t state[SSF_SHA3_STATE_LANES], uint8_t fast)
+{
+    SSF_REQUIRE(state != NULL);
+    SSF_REQUIRE(fast <= 1u);
+
+    /* Is the fused form wanted? */
+    if (fast == 1u)
+    {
+        /* Yes */
+        _SSFSHA3KeccakF1600Fast(state);
+    }
+    else
+    {
+        /* No */
+        _SSFSHA3KeccakF1600Compact(state);
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */

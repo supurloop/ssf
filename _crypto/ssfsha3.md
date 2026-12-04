@@ -108,17 +108,29 @@ The module is written from the FIPS 202 text alone; no code from another impleme
 - Each call applies the 24 rounds of Keccak-f[1600] (Keccak-p[1600, 24], FIPS 202 Algorithm 7)
   in place. The run time is fixed: there are no branches or table lookups that depend on the
   state, so the permutation is constant time.
+- The permutation has two forms, chosen by `SSF_SHA3_CONFIG_FAST_PERMUTATION`
+  ([Configuration](#configuration)): a compact form that loops over the lanes (the default), and
+  a fast form that writes each round as straight-line code, with theta, rho, pi and chi fused and
+  each round reading one 25-lane state and writing another. Both give the same results; the
+  speed, flash and stack of each are in [Cost](#cost) and [Resources](#resources).
 - The round temporaries are wiped with `SSFCryptSecureZero` after every permutation, because a
-  state can hold secret material (keys, seeds).
-- Constants: the 24 round constants, the 24 rho rotation amounts and the pi lane order are
-  stored as tables. The unit test recomputes all three from FIPS 202 Algorithms 2, 3, 5 and 6
-  and compares them with the tables.
-- DBC exception (timing-critical): `_SSFSHA3Round`, `_SSFSHA3KeccakF1600`,
-  `_SSFSHA3AbsorbBytes`, `_SSFSHA3SqueezeBytes`, `_SSFSHA3Pad` and `_SSFSHA3Wipe` run per round,
-  permutation or block and carry no parameter asserts; their callers validate every argument.
+  state can hold secret material (keys, seeds). In the fast form these are the second 25-lane
+  state; the column parities and row values it keeps in local variables are not wiped, the same
+  as the compact form's loop variables, and may stay in registers or on the stack.
+- Constants: the compact form stores the 24 round constants, the 24 rho rotation amounts and
+  the pi lane order as tables. The unit test recomputes all three from FIPS 202 Algorithms 2,
+  3, 5 and 6 and compares them with the tables. The fast form uses the round-constant table and
+  has the rotation amounts and lane order written into its code; the unit test checks every
+  round of both forms against a bit-level transcription of FIPS 202.
+- DBC exception (timing-critical): `_SSFSHA3Round`, `_SSFSHA3FastRound`,
+  `_SSFSHA3KeccakF1600Compact`, `_SSFSHA3KeccakF1600Fast`, `_SSFSHA3AbsorbBytes`,
+  `_SSFSHA3SqueezeBytes`, `_SSFSHA3Pad` and `_SSFSHA3Wipe` run per round, permutation or block
+  and carry no parameter asserts; their callers validate every argument.
 - Validation: the unit test
-  - checks the constant tables against the specification and compares every round with a
-    bit-level transcription of FIPS 202 section 3.2 on random states;
+  - checks the constant tables against the specification and compares every round, in both
+    permutation forms, with a bit-level transcription of FIPS 202 section 3.2 on random states,
+    and the two forms with each other on 10,000 random states and the all-zero and all-ones
+    states (unit-test builds compile both forms, whichever is configured);
   - checks published known answers from NIST (FIPS 202 example values) and the Keccak team;
   - runs every NIST CAVP SHA-3 byte-oriented vector (ShortMsg, LongMsg and the Monte Carlo test
     of SHA3VS 6.2.3) for all four sizes, and every NIST CAVP SHAKE byte-oriented vector
@@ -146,23 +158,25 @@ Cortex-M4) and ARMv6-M (the module built for Cortex-M0+); x86-64 is time on a de
 Instructions are not cycles, but on Cortex-M4 most of these take one cycle and loads one or
 two.
 
+Each cell gives the compact form, then the fast form (`SSF_SHA3_CONFIG_FAST_PERMUTATION` 1).
+
 | Per byte (long input or output) | Thumb-2 `-Os` | ARMv6-M `-Os` | x86-64 `-O2` |
 |---------------------------------|---------------|---------------|--------------|
-| Keccak-f[1600], per permutation | 51,435 | 74,322 | 607 ns |
-| SHA3-224 / SHA3-256 | 367 / 392 | 539 / 575 | 4.5 / 4.9 ns |
-| SHA3-384 / SHA3-512 | 505 / 731 | 738 / 1,065 | 6.1 / 8.7 ns |
-| SHAKE128 absorb or squeeze | 317 | 466 | 3.9 ns |
-| SHAKE256 absorb or squeeze | 392 | 575 | 4.7 ns |
+| Keccak-f[1600], per permutation | 51,430 / 12,065 | 74,341 / 22,005 | 613 / 165 ns |
+| SHA3-224 / SHA3-256 | 372 / 392, 98 / 103 | 546 / 576, 183 / 192 | 5.5 / 5.8, 2.6 / 2.6 ns |
+| SHA3-384 / SHA3-512 | 505 / 729, 130 / 182 | 738 / 1,063, 240 / 336 | 7.1 / 9.7, 2.9 / 3.7 ns |
+| SHAKE128 absorb or squeeze | 321 / 87 | 473 / 161 | 4.9 / 2.3 ns |
+| SHAKE256 absorb or squeeze | 392 / 103 | 576 / 192 | 5.8 / 2.6 ns |
 | For comparison, ssfsha2 SHA-256 / SHA-512 | 60 / 103 | 104 / 159 | 2.3 / 1.4 ns |
 
 A short call costs one permutation plus about 1,000 to 1,500 instructions (Thumb-2) for set-up,
-padding, the contract checks and the wipe: `SSFSHA3_256()` of 32 bytes is 52,910 instructions,
-and `SSFSHAKE256()` of 32 bytes in and 32 out is 52,904.
+padding, the contract checks and the wipe: with the compact form, `SSFSHA3_256()` of 32 bytes is
+52,910 instructions, and `SSFSHAKE256()` of 32 bytes in and 32 out is 52,904.
 
-The permutation is written for size (compact loops over 64-bit lanes). A fused-round form,
-with each round as straight-line code, was measured at about 4 times fewer instructions
-(11,981 per permutation on Thumb-2, 21,589 on ARMv6-M) for about 1 KB more flash and 136 B more
-stack. It is not part of this module; `sha3_plan.txt` section 6 has the figures.
+The fast form takes about a quarter of the instructions on Thumb-2 and under a third on ARMv6-M,
+for about 1.0 KB (Cortex-M4) to 1.4 KB (Cortex-M0+) more flash and 136 to 184 B more stack
+([Resources](#resources)). Modules that spend most of their time in the permutation gain most:
+ssfmlkem's operations take about half the instructions with it.
 
 <a id="test-data"></a>
 
@@ -194,6 +208,7 @@ Options are in [`_opt/ssfsha3_opt.h`](../_opt/ssfsha3_opt.h).
 | Option | Default | Description |
 |--------|---------|-------------|
 | `SSF_SHA3_CONFIG_ENABLE` | `1` | `1` builds the module; `0` compiles `ssfsha3.c` to nothing and leaves the functions undeclared. |
+| `SSF_SHA3_CONFIG_FAST_PERMUTATION` | `0` | `1` uses the fast (fused-round) Keccak-f[1600]: about 3 to 4 times faster, for about 1.0 to 1.4 KB more flash and 136 to 184 B more stack ([Cost](#cost)). `0` uses the compact form. Results are the same either way. Unit-test builds compile both forms. |
 
 <a id="unit-test-options"></a>
 
@@ -222,9 +237,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 2.0 KB | — | 460 B | — |
+| 2.0–3.1 KB | — | 460–600 B | — |
 
-- No levers. Speed is in [Cost](#cost).
+- `SSF_SHA3_CONFIG_FAST_PERMUTATION`: the low ends are the compact form (`0`, the default), the
+  high ends the fast form (`1`). On Cortex-M0+ the fast form is 3.4 KB and 660 B. Speed is in
+  [Cost](#cost).
 
 ## [↑](#ssfsha3--sha-3-and-shake) API Summary
 

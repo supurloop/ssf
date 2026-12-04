@@ -141,6 +141,8 @@ void SSFSHA3UnitTest(void);
 extern void (*_SSFSHA3ScrubTestHook)(const void *buf, size_t len);
 
 void _SSFSHA3UTRound(uint64_t state[SSF_SHA3_STATE_LANES], uint8_t ir);
+void _SSFSHA3UTRoundForm(uint64_t state[SSF_SHA3_STATE_LANES], uint8_t ir, uint8_t fast);
+void _SSFSHA3UTKeccakF1600Form(uint64_t state[SSF_SHA3_STATE_LANES], uint8_t fast);
 void _SSFSHA3UTGetTables(const uint64_t **rcOut, const uint8_t **rhoOut, const uint8_t **piOut);
 #endif /* SSF_SHA3_CONFIG_ENABLE */
 #endif /* SSF_CONFIG_SHA3_UNIT_TEST */

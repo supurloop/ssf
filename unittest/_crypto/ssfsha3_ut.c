@@ -731,8 +731,14 @@ static void _UTDBC(void)
     static SSFSHA3Context_t ctx;
     static uint8_t out[SSF_SHA3_512_BYTE_SIZE];
     static const uint8_t msg[4] = { 1u, 2u, 3u, 4u };
+    static uint64_t lanes[SSF_SHA3_STATE_LANES];
 
     SSF_ASSERT_TEST(SSFSHA3KeccakF1600(NULL));
+    SSF_ASSERT_TEST(_SSFSHA3UTRoundForm(NULL, 0, 1u));
+    SSF_ASSERT_TEST(_SSFSHA3UTRoundForm(lanes, 24u, 1u));
+    SSF_ASSERT_TEST(_SSFSHA3UTRoundForm(lanes, 0, 2u));
+    SSF_ASSERT_TEST(_SSFSHA3UTKeccakF1600Form(NULL, 1u));
+    SSF_ASSERT_TEST(_SSFSHA3UTKeccakF1600Form(lanes, 2u));
 
     /* One-shot */
     SSF_ASSERT_TEST(SSFSHA3(NULL, 0, out, sizeof(out), 256));
@@ -878,7 +884,7 @@ void SSFSHA3UnitTest(void)
         SSF_ASSERT(pi[23] == 1u);
     }
 
-    /* ---- T2: each round and the whole permutation equal the bit-level spec oracle ---- */
+    /* ---- T2: each round and the whole permutation, in both forms, equal the spec oracle ---- */
     {
         SSFPRNGContext_t prng;
         uint8_t entropy[SSF_PRNG_ENTROPY_SIZE];
@@ -887,30 +893,87 @@ void SSFSHA3UnitTest(void)
         uint64_t a[5][5];
         uint32_t ir;
         uint32_t n;
+        uint8_t fast;
 
         memset(&prng, 0, sizeof(prng));
         memset(entropy, 0x3A, sizeof(entropy));
         SSFPRNGInitContext(&prng, entropy, sizeof(entropy));
-        for (ir = 0; ir < 24u; ir++)
+        for (fast = 0; fast <= 1u; fast++)
         {
-            for (n = 0; n < 1000u; n++)
+            for (ir = 0; ir < 24u; ir++)
+            {
+                for (n = 0; n < 1000u; n++)
+                {
+                    _UTRandom(&prng, (uint8_t *)lanes, sizeof(lanes));
+                    _UTLanesToXY(lanes, a);
+                    _UTOracleRound(a, ir);
+                    _UTXYToLanes(a, check);
+                    _SSFSHA3UTRoundForm(lanes, (uint8_t)ir, fast);
+                    SSF_ASSERT(memcmp(lanes, check, sizeof(lanes)) == 0);
+                }
+            }
+            for (n = 0; n < 100u; n++)
             {
                 _UTRandom(&prng, (uint8_t *)lanes, sizeof(lanes));
                 _UTLanesToXY(lanes, a);
-                _UTOracleRound(a, ir);
+                for (ir = 0; ir < 24u; ir++) _UTOracleRound(a, ir);
                 _UTXYToLanes(a, check);
-                _SSFSHA3UTRound(lanes, (uint8_t)ir);
+                _SSFSHA3UTKeccakF1600Form(lanes, fast);
                 SSF_ASSERT(memcmp(lanes, check, sizeof(lanes)) == 0);
             }
         }
+
+        /* The configured round seam and the public permutation */
         for (n = 0; n < 100u; n++)
         {
+            _UTRandom(&prng, (uint8_t *)lanes, sizeof(lanes));
+            _UTLanesToXY(lanes, a);
+            _UTOracleRound(a, n % 24u);
+            _UTXYToLanes(a, check);
+            _SSFSHA3UTRound(lanes, (uint8_t)(n % 24u));
+            SSF_ASSERT(memcmp(lanes, check, sizeof(lanes)) == 0);
             _UTRandom(&prng, (uint8_t *)lanes, sizeof(lanes));
             _UTLanesToXY(lanes, a);
             for (ir = 0; ir < 24u; ir++) _UTOracleRound(a, ir);
             _UTXYToLanes(a, check);
             SSFSHA3KeccakF1600(lanes);
             SSF_ASSERT(memcmp(lanes, check, sizeof(lanes)) == 0);
+        }
+        SSFPRNGDeInitContext(&prng);
+    }
+
+    /* ---- T26: the compact and fused permutations agree; the public one is the configured ---- */
+    {
+        SSFPRNGContext_t prng;
+        uint8_t entropy[SSF_PRNG_ENTROPY_SIZE];
+        uint64_t s0[SSF_SHA3_STATE_LANES];
+        uint64_t s1[SSF_SHA3_STATE_LANES];
+        uint64_t sp[SSF_SHA3_STATE_LANES];
+        uint32_t n;
+
+        memset(&prng, 0, sizeof(prng));
+        memset(entropy, 0x6E, sizeof(entropy));
+        SSFPRNGInitContext(&prng, entropy, sizeof(entropy));
+        for (n = 0; n < 10002u; n++)
+        {
+            /* Is this one of the two fixed states? */
+            if (n < 2u)
+            {
+                /* Yes, all zero, then all ones */
+                memset(s0, (n == 0u) ? 0x00 : 0xFF, sizeof(s0));
+            }
+            else
+            {
+                /* No, random */
+                _UTRandom(&prng, (uint8_t *)s0, sizeof(s0));
+            }
+            memcpy(s1, s0, sizeof(s1));
+            memcpy(sp, s0, sizeof(sp));
+            _SSFSHA3UTKeccakF1600Form(s0, 0);
+            _SSFSHA3UTKeccakF1600Form(s1, 1u);
+            SSFSHA3KeccakF1600(sp);
+            SSF_ASSERT(memcmp(s0, s1, sizeof(s0)) == 0);
+            SSF_ASSERT(memcmp(sp, s0, sizeof(sp)) == 0);
         }
         SSFPRNGDeInitContext(&prng);
     }
@@ -974,8 +1037,31 @@ void SSFSHA3UnitTest(void)
         _SSFSHA3ScrubTestHook = NULL;
         SSF_ASSERT(_scrubCalls == 2u);
         SSF_ASSERT(_scrubDirty == 0u);
-        SSF_ASSERT(_scrubLen >= (11u * sizeof(uint64_t)));
+        SSF_ASSERT(_scrubLen == ((SSF_SHA3_CONFIG_FAST_PERMUTATION == 1u) ?
+                                 (25u * sizeof(uint64_t)) : (11u * sizeof(uint64_t))));
         SSF_ASSERT(memcmp(lanes, _keccakZeroTwice, sizeof(lanes)) == 0);
+    }
+
+    /* ---- T27: each form wipes its temporaries (the fused form's second state) once ---- */
+    {
+        uint64_t lanes[SSF_SHA3_STATE_LANES];
+        uint8_t fast;
+
+        for (fast = 0; fast <= 1u; fast++)
+        {
+            memset(lanes, 0, sizeof(lanes));
+            _scrubCalls = 0;
+            _scrubDirty = 0;
+            _scrubLen = 0;
+            _SSFSHA3ScrubTestHook = _UTScrubCheck;
+            _SSFSHA3UTKeccakF1600Form(lanes, fast);
+            _SSFSHA3ScrubTestHook = NULL;
+            SSF_ASSERT(_scrubCalls == 1u);
+            SSF_ASSERT(_scrubDirty == 0u);
+            SSF_ASSERT(_scrubLen == ((fast == 1u) ? (25u * sizeof(uint64_t)) :
+                                     (11u * sizeof(uint64_t))));
+            SSF_ASSERT(memcmp(lanes, _keccakZeroOnce, sizeof(lanes)) == 0);
+        }
     }
 
     /* ---- T6: deterministic, and a one-bit input change flips about half the output bits ---- */

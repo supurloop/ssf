@@ -162,8 +162,10 @@ Instructions were counted under qemu-arm, gcc `-Os`, with ARMv7-A Thumb-2 standi
 Cortex-M4 and the module built for Cortex-M0+ in the same harness. Instructions are not cycles,
 but on Cortex-M4 most of these take one cycle: a whole ML-KEM-768 exchange (receiver key
 generation and decapsulation from the seed, sender encapsulation) is about 12.7 M instructions,
-of the order of 80 ms at 168 MHz. About
-three quarters of the time is the Keccak permutation of the compact `ssfsha3`.
+of the order of 80 ms at 168 MHz. About three quarters of the time is the Keccak permutation
+of `ssfsha3`'s default compact form. With `SSF_SHA3_CONFIG_FAST_PERMUTATION` set to 1
+([ssfsha3 Cost](ssfsha3.md#cost)) every operation takes about half the instructions (the
+ML-KEM-768 exchange about 6.3 M on Thumb-2) for about 1 KB more flash and 136 to 184 B more stack.
 [`SSFMLKEMKeyGen()`](#ssfmlkemkeygen) is cheaper than
 [`SSFMLKEMExpandKey()`](#ssfmlkemexpandkey) because it produces only the encapsulation key.
 The H(ek) check makes [`SSFMLKEMDecaps()`](#ssfmlkemdecaps) about 15% dearer than the bare

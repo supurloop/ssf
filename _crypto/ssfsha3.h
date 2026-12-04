@@ -60,6 +60,10 @@ extern "C" {
 
 #define SSF_SHA3_SPONGE_MAX_RATE_BYTE_SIZE (192u)
 
+/* Sponge domain bytes: domain-separation bits and the first pad bit (FIPS 202 Appendix B.2) */
+#define SSF_SHA3_DOMAIN_SHA3 (0x06u)
+#define SSF_SHA3_DOMAIN_SHAKE (0x1Fu)
+
 /* --------------------------------------------------------------------------------------------- */
 /* Incremental context type                                                                      */
 /* --------------------------------------------------------------------------------------------- */
@@ -111,6 +115,19 @@ void SSFSHA3End(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
 #define SSFSHA3_512Begin(context)             SSFSHA3Begin((context), 512)
 #define SSFSHA3_512Update(context, in, inLen) SSFSHA3Update((context), (in), (inLen))
 #define SSFSHA3_512End(context, out, outSize) SSFSHA3End((context), (out), (outSize))
+
+void SSFSHA3Shake(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen,
+                  uint16_t securityBits);
+#define SSFSHAKE128(in, inLen, out, outLen) SSFSHA3Shake((in), (inLen), (out), (outLen), 128)
+#define SSFSHAKE256(in, inLen, out, outLen) SSFSHA3Shake((in), (inLen), (out), (outLen), 256)
+
+#define SSFSHAKE128Begin(context) \
+    SSFSHA3SpongeBegin((context), SSF_SHAKE128_RATE_BYTE_SIZE, SSF_SHA3_DOMAIN_SHAKE)
+#define SSFSHAKE256Begin(context) \
+    SSFSHA3SpongeBegin((context), SSF_SHAKE256_RATE_BYTE_SIZE, SSF_SHA3_DOMAIN_SHAKE)
+#define SSFSHAKEAbsorb(context, in, inLen) SSFSHA3SpongeAbsorb((context), (in), (inLen))
+#define SSFSHAKESqueeze(context, out, outLen) SSFSHA3SpongeSqueeze((context), (out), (outLen))
+#define SSFSHAKEDeInit(context) SSFSHA3SpongeDeInit(context)
 #endif /* SSF_SHA3_CONFIG_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */

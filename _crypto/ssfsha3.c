@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfsha3.c                                                                                     */
-/* Provides SHA-3 interface: Keccak-f[1600], sponge, SHA3-224..512 (FIPS 202)                    */
+/* Provides SHA-3 interface: Keccak-f[1600], sponge, SHA3-224..512, SHAKE (FIPS 202)             */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -58,7 +58,6 @@ void (*_SSFSHA3ScrubTestHook)(const void *buf, size_t len) = NULL;
 #define SSF_SHA3_ROUNDS (24u)
 #define SSF_SHA3_PI_CYCLE_LANES (24u)
 #define SSF_SHA3_LANE_BYTE_SIZE (8u)
-#define SSF_SHA3_DOMAIN_SHA3 (0x06u)
 #define SSF_SHA3_PAD_LAST_BIT (0x80u)
 #define SSF_SHA3_CONTEXT_MAGIC (0x53484133ul)
 
@@ -412,6 +411,26 @@ void SSFSHA3(const uint8_t *in, size_t inLen, uint8_t *out, size_t outSize,
     SSFSHA3Begin(&context, hashBitSize);
     SSFSHA3Update(&context, in, inLen);
     SSFSHA3End(&context, out, outSize);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Computes SHAKE128 or SHAKE256 of a message, writing outLen bytes of output, in one call.      */
+/* --------------------------------------------------------------------------------------------- */
+void SSFSHA3Shake(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen,
+                  uint16_t securityBits)
+{
+    SSFSHA3Context_t context;
+
+    SSF_REQUIRE(in != NULL);
+    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(outLen > 0u);
+    SSF_REQUIRE((securityBits == 128u) || (securityBits == 256u));
+
+    SSFSHA3SpongeBegin(&context, SSF_SHA3_STATE_BYTE_SIZE - (securityBits / 4u),
+                       SSF_SHA3_DOMAIN_SHAKE);
+    SSFSHA3SpongeAbsorb(&context, in, inLen);
+    SSFSHA3SpongeSqueeze(&context, out, outLen);
+    SSFSHA3SpongeDeInit(&context);
 }
 
 #if SSF_CONFIG_SHA3_UNIT_TEST == 1

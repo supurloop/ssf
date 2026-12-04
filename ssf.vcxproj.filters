@@ -499,6 +499,33 @@
     <ClInclude Include="_crypto\cavs_sha3_kat.h">
       <Filter>_crypto</Filter>
     </ClInclude>
+    <ClInclude Include="_crypto\cavs_shake_128_long.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\cavs_shake_128_monte.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\cavs_shake_128_short.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\cavs_shake_128_varout.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\cavs_shake_256_long.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\cavs_shake_256_monte.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\cavs_shake_256_short.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\cavs_shake_256_varout.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\cavs_shake_boundary.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
     <ClInclude Include="_crypto\ssfaes.h">
       <Filter>_crypto</Filter>
     </ClInclude>

@@ -333,6 +333,15 @@
     <ClInclude Include="_crypto\cavs_sha3_512_short.h" />
     <ClInclude Include="_crypto\cavs_sha3_boundary.h" />
     <ClInclude Include="_crypto\cavs_sha3_kat.h" />
+    <ClInclude Include="_crypto\cavs_shake_128_long.h" />
+    <ClInclude Include="_crypto\cavs_shake_128_monte.h" />
+    <ClInclude Include="_crypto\cavs_shake_128_short.h" />
+    <ClInclude Include="_crypto\cavs_shake_128_varout.h" />
+    <ClInclude Include="_crypto\cavs_shake_256_long.h" />
+    <ClInclude Include="_crypto\cavs_shake_256_monte.h" />
+    <ClInclude Include="_crypto\cavs_shake_256_short.h" />
+    <ClInclude Include="_crypto\cavs_shake_256_varout.h" />
+    <ClInclude Include="_crypto\cavs_shake_boundary.h" />
     <ClInclude Include="_crypto\ssfaes.h" />
     <ClInclude Include="_crypto\ssfaesccm.h" />
     <ClInclude Include="_crypto\ssfaesctr.h" />

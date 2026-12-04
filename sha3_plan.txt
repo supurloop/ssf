@@ -377,7 +377,7 @@ Approved by the user 2026-12-03 (asked one at a time):
   Q1 D05..D12: approved as recommended 2026-12-03.
   Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4).
   Q3 CAVP vectors: whole files, 2026-12-03 (D13).
-  T01 done (10.11). T02 done (11.11). T03 planned (section 12); U15, U16 approved (12.10). Next: implement T03.
+  T01 done (10.11). T02 done (11.11). T03 done (12.11). Next: SHA3-T04 / T06, or T05 (HMAC-SHA3, needs its own approval).
 
 
 10. SHA3-T01 DETAILED PLAN: skeleton, wiring, Keccak-f[1600]
@@ -921,3 +921,33 @@ context), U13 (docs with the code).
           is 0, and out != NULL with outLen >= 1 (a zero-length XOF output from the one-shot
           is a caller bug).
       (b) As (a), but the one-shot also accepts outLen 0 (then out may be NULL).
+
+12.11 RESULT (2026-12-03)
+  Files: tools/cavs_data/sha3/SHAKE*.rsp (8 NIST files), tools/gen_cavs_sha3.py extended,
+  9 new generated headers _crypto/cavs_shake_{128,256}_{short,long,varout,monte}.h and
+  cavs_shake_boundary.h (9.1 MB of source); cavs_sha3_kat.h and cavs_sha3_boundary.h
+  regenerated; ssfsha3.h / .c / _ut.c / .md; ssf.vcxproj and .filters; README row.
+  The generator recomputes every SHAKE output and both whole Monte Carlo chains with hashlib
+  before writing (12.2 reading of SHA3VS 6.3.3).
+  Code: SSFSHA3Shake (one function, 18 lines); the SHAKE macros and SSF_SHA3_DOMAIN_SHA3 /
+  _SHAKE in ssfsha3.h. The sponge internals are unchanged.
+  Tests: T1..T25 green on the host (0.9 s), under ASan / UBSan (14 s), and under qemu with
+  -pedantic -Werror on mips, powerpc, armhf and i686 (6..9 s each, OpenSSL off). gcov: 100%
+  of the 166 lines of ssfsha3.c.
+  Mutation check: (a)..(f) of 12.6 all fail a test, plus (a2) SSF_SHA3_DOMAIN_SHAKE 0x06 in
+  the header (needs the sources copied beside the mutant header, since quoted includes find
+  _crypto/ssfsha3.h first) and (h) one-shot outLen >= 1 check removed. (g) test-bug check:
+  reading the Monte length bytes little-endian fails T18.
+  (c) was applied only to SHAKE-domain contexts so it isolates the SHAKE tests' squeeze checks.
+  ./build-linux.sh: no warnings. Cortex-M4 / M0+ compile with -pedantic -Werror: clean.
+  tools/doccheck on ssfsha3.md: 6 examples compiled, pass.
+  Sizes (Cortex-M4 -Os): ssfsha3.o 2,098 B flash (M0+ 1,990 B), +108 B over T02. Stack of
+  SSFSHA3Shake 240 B, same as SSFSHA3: about 440 B deepest.
+  Unit-test object: 4.52 MB with every CAVP file (was 2.48), 554 KB with
+  SSF_SHA3_UT_CAVS_LONGMSG 0 (was 85 KB; most of the rise is VariableOut). Compile time of
+  ssfsha3_ut.c about 0.5 s.
+  Deviations from 12.3 / 12.5 / 12.6:
+    - SSFCAVSSHAKEMonte_t has a seedLen field (the test checks it is 16).
+    - The shared boundary message grew from 439 to 511 bytes (3 * 168 + 7) for SHAKE128;
+      its first 439 bytes and every SHA-3 boundary digest are unchanged.
+    - Estimated test-object growth (1.6 MB / 0.6 MB) measured as 2.0 MB / 0.47 MB.

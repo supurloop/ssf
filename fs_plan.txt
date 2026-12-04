@@ -76,6 +76,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M07 done 2026-12-04 (23.5).
              FS-M08 detailed plan written 2026-12-04 (section 24); D91..D92 approved
              2026-12-04 as recommended.
+             FS-M08 done 2026-12-04 (24.5).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -2836,6 +2837,7 @@ One commit, TDD. Uses _crypto/ssfaessiv (FS-G01, merged) and ssfhkdf.
     the version being read is already the fallback.
   - R02: same plaintext length and S2V tag of the new data equal to the stored tag ->
     UNCHANGED, no program/erase (16-byte read + one S2V pass; no decryption).
+    [Refined in implementation 2026-12-04, see 24.5: the tag is a quick reject only.]
   - Mount: KEY when the G headers are encrypted and no key is given, a key is given and
     they are not, or any G header's KCV differs from the key's. With
     SSF_FS_ENABLE_ENCRYPTION 0 a non-NULL key is a DBC failure (17.x), and an encrypted
@@ -2887,3 +2889,35 @@ D92  Associated data.
 24.4 Done when
   Tests pass at P = 16 and P = 1 (ASan/UBSan) with encryption 1, and pass with encryption 0;
   full Linux binary builds.
+
+24.5 Result (2026-12-04)
+  Done. Changes:
+  - _opt/ssffs_opt.h: SSF_FS_ENABLE_ENCRYPTION defaults to 1 when SSF_CONFIG_FS_UNIT_TEST is
+    1 (D57), else 0; -D still overrides.
+  - ssffs.h: SSF_FS_SIV_KEY_SIZE 64; sivKey and kcv in SSFFSVol_t (encryption 1 only).
+  - ssffs.c: _SSFFSDeriveKeys (HKDF-SHA256, no salt, "ssffs v1 siv" 64 bytes, "ssffs v1 kcv"
+    8 bytes); keyed Format writes the flag and KCV in every header; keyed Mount derives
+    the keys and returns KEY on presence mismatch or any differing KCV (constant-time
+    compare); _SSFFSClearVol securely zeroes key material at Unmount and on a failed Mount;
+    _SSFFSWriteHeader copies the KCV into headers written later (lazy open, reclaim).
+  - Write: a stored-byte source (SSFFSSrc_t: tag, then AES-SIV CTR from the tag) feeds one
+    pass for the CRCs and a second while programming, so no ciphertext buffer is needed
+    (S2V + 2 CTR passes). _SSFFSWriteExtent takes the source in place of a data pointer.
+  - Read: _SSFFSReadVersion returns OK / CORRUPT / AUTH_FAIL; the tag goes to a local, the
+    ciphertext to the caller's buffer, CRCs over stored bytes, then SSFAESSIVDecrypt in
+    place with the name as AD. ReadFile falls back only on CORRUPT (D20, D85).
+  - R02 refinement: the tag compare alone would report UNCHANGED for a version whose
+    ciphertext was damaged after Mount or forged with fixed CRCs (the stored tag still
+    matches), so the app's rewrite would never repair it. _SSFFSIsSame now uses the tag (or
+    on plain volumes the file CRC) as a quick reject and then compares every stored byte
+    with the regenerated ciphertext (one CTR pass, still no decryption); the same exact-
+    bytes rule as the plain path. Found by the tamper test's rewrite step.
+  - Stat freeBytes subtracts the tag on encrypted volumes.
+  - Tests: _SSFFSUTEncrypt (24.3), pinned KCV and stored image of a 15-byte file computed
+    with an independent HKDF / AES-SIV (Python cryptography); test helpers format and
+    mount with _ssfFSUTKeyOpt; workloads and threads rerun on an encrypted volume; keyed
+    DBC cases only with encryption 0. P = 1 ninja link lists gain the AES-SIV chain.
+  Spot check: pass at P = 16 and P = 1 (ASan/UBSan), -O3, and with encryption 0 at P = 16
+  and P = 1; ssffs-p1 and ssffs-p1-asan pass; the full Linux binary links. Mutation: 14 of
+  15 killed; the survivor (no R02 tag quick reject) is equivalent, the full compare covers
+  the tag bytes.

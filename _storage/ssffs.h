@@ -53,6 +53,7 @@ extern "C" {
 /* On-flash format (D72..D74): little endian, records padded to SSF_FS_PROGRAM_UNIT */
 #define SSF_FS_FORMAT_VERSION (1u)
 #define SSF_FS_KCV_SIZE (8u)                    /* Key check value in each sector header */
+#define SSF_FS_SIV_KEY_SIZE (64u)               /* AES-256-SIV key derived from the key (D91) */
 #define SSF_FS_ROUND_UP_PU(n) \
     ((((n) + SSF_FS_PROGRAM_UNIT - 1u) / SSF_FS_PROGRAM_UNIT) * SSF_FS_PROGRAM_UNIT)
 #define SSF_FS_HEADER_SIZE (36u)                /* Encoded header, CRC included */
@@ -198,6 +199,10 @@ typedef struct
     bool encrypted;
     SSFFSEntry_t entry[SSF_FS_MAX_FILES];
     SSFFSSector_t sector[SSF_FS_MAX_SECTORS];
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    uint8_t sivKey[SSF_FS_SIV_KEY_SIZE];  /* Derived AES-256-SIV key (D91); zeroized at Unmount */
+    uint8_t kcv[SSF_FS_KCV_SIZE];         /* Key check value written to new headers (D17) */
+#endif
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_FS_THREAD_SYNC_DECLARATION;    /* Volume lock (D51) */
 #endif

@@ -297,6 +297,8 @@ build $builddir/p1/ssffs_p1_main.o:  cc_obj _storage/ssffs_p1_main.c
 build ssffs-p1: link $builddir/p1/ssffs_p1_main.o $builddir/p1/ssffs.o $
     $builddir/p1/ssffs_ut.o $builddir/_storage/ssffssim.o $builddir/ssfport.o $
     $builddir/_edc/ssfcrc32.o $builddir/_crypto/ssfprng.o $builddir/_crypto/ssfaes.o $
-    $builddir/_crypto/ssfcrypt.o
+    $builddir/_crypto/ssfcrypt.o $builddir/_crypto/ssfaessiv.o $builddir/_crypto/ssfaescmac.o $
+    $builddir/_crypto/ssfaesctr.o $builddir/_crypto/ssfhkdf.o $builddir/_crypto/ssfhmac.o $
+    $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o
 
 default ssf ssffs-p1

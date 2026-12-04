@@ -54,6 +54,22 @@
 /* Unit test data                                                                                */
 /* --------------------------------------------------------------------------------------------- */
 static const uint8_t _ssfFSUTKey[SSF_FS_KEY_SIZE] = { 0x01u };
+static const uint8_t _ssfFSUTKey2[SSF_FS_KEY_SIZE] = { 0x02u };
+static const uint8_t *_ssfFSUTKeyOpt;  /* Key the helpers format and mount with, or NULL */
+
+/* Pinned on-flash encryption (D91, D92), from an independent HKDF / AES-SIV: the key check   */
+/* value of _ssfFSUTKey and the stored bytes (tag, ciphertext) of "e02", 15 pattern bytes seed 2 */
+static const uint8_t _ssfFSUTKCVImage[SSF_FS_KCV_SIZE] =
+{
+    0x7bu, 0x34u, 0x10u, 0x9du, 0x32u, 0xdeu, 0x17u, 0xcdu
+};
+static const uint8_t _ssfFSUTE02Image[SSF_FS_TAG_SIZE + 15u] =
+{
+    0x7du, 0x0bu, 0x67u, 0x94u, 0x26u, 0x64u, 0x77u, 0xd3u, 0xb9u, 0x35u, 0x72u, 0xbbu,
+    0x12u, 0xa5u, 0x99u, 0x44u, 0xebu, 0x6eu, 0xd8u, 0xd6u, 0x16u, 0x1cu, 0xd6u, 0x9du,
+    0x95u, 0xe0u, 0xb4u, 0xd6u, 0xa8u, 0x28u, 0xf4u
+};
+#define SSF_FS_UT_KEY_LEN(k) (((k) != NULL) ? SSF_FS_KEY_SIZE : 0u)
 
 /* Pinned encodings (D73, D74) of the records built by _SSFFSUTKnownHeader/_SSFFSUTKnownSlot */
 static const uint8_t _ssfFSUTHeaderImage[SSF_FS_HEADER_SIZE] =
@@ -479,9 +495,11 @@ static void _SSFFSUTFormatDBC(void)
     SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_UT_SECTORS, _ssfFSUTKey, 0, &outcome));
     SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_UT_SECTORS, _ssfFSUTKey, SSF_FS_KEY_SIZE - 1u,
                                 &outcome));
-    /* Keyed Format is not available until FS-M08; without encryption it is a contract error */
+#if SSF_FS_ENABLE_ENCRYPTION == 0
+    /* Without encryption a key is a contract error */
     SSF_ASSERT_TEST(SSFFSFormat(ctx, SSF_FS_UT_SECTORS, _ssfFSUTKey, SSF_FS_KEY_SIZE,
                                 &outcome));
+#endif
 
     /* The simulator instance must match the build's geometry and hold the volume (D71) */
     SSF_ASSERT_TEST(SSFFSFormat(NULL, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
@@ -777,7 +795,8 @@ static bool _SSFFSUTMount(SSFFSVol_t *vol, uint16_t sectorCount, SSFFSOutcome_t 
     memset(vol, 0, sizeof(SSFFSVol_t));
     SSFFSSimResetCounters(&_ssfFSUTSim);
     *outcome = SSF_FS_OUTCOME_MAX;
-    result = SSFFSMount(vol, &_ssfFSUTSim, sectorCount, NULL, 0, outcome);
+    result = SSFFSMount(vol, &_ssfFSUTSim, sectorCount, _ssfFSUTKeyOpt,
+                        SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), outcome);
     SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
     SSF_ASSERT((counters.programs == 0) && (counters.erases == 0));
     if (result == false) SSF_ASSERT_TEST(SSFFSUnmount(vol));
@@ -842,9 +861,11 @@ static void _SSFFSUTMountDBC(void)
     SSF_ASSERT_TEST(SSFFSMount(&vol, ctx, SSF_FS_MAX_SECTORS + 1u, NULL, 0, &outcome));
     SSF_ASSERT_TEST(SSFFSMount(&vol, ctx, SSF_FS_UT_SECTORS, NULL, SSF_FS_KEY_SIZE, &outcome));
     SSF_ASSERT_TEST(SSFFSMount(&vol, ctx, SSF_FS_UT_SECTORS, _ssfFSUTKey, 0, &outcome));
-    /* Keyed Mount is not available until FS-M08; without encryption it is a contract error */
+#if SSF_FS_ENABLE_ENCRYPTION == 0
+    /* Without encryption a key is a contract error */
     SSF_ASSERT_TEST(SSFFSMount(&vol, ctx, SSF_FS_UT_SECTORS, _ssfFSUTKey, SSF_FS_KEY_SIZE,
                                &outcome));
+#endif
     SSF_ASSERT_TEST(SSFFSMount(&vol, NULL, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
     SSF_ASSERT_TEST(SSFFSMount(&vol, ctx, SSF_FS_UT_SECTORS + 1u, NULL, 0, &outcome));
     SSF_ASSERT_TEST(SSFFSUnmount(NULL));
@@ -1319,7 +1340,8 @@ static void _SSFFSUTFresh(SSFFSVol_t *vol, uint16_t sectorCount)
     SSFFSOutcome_t outcome;
 
     _SSFFSUTSimInit();
-    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, sectorCount, NULL, 0, NULL));
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, sectorCount, _ssfFSUTKeyOpt,
+                           SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), NULL));
     SSF_ASSERT(_SSFFSUTMount(vol, sectorCount, &outcome));
 }
 
@@ -2523,6 +2545,276 @@ static void _SSFFSUTThreads(void)
 }
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Rewrites the extent and file CRCs of nameStr's current version over the stored bytes now in  */
+/* memory, so a deliberate data change passes the CRC checks (D57).                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTRestamp(const SSFFSVol_t *vol, const char *nameStr)
+{
+    const SSFFSEntry_t *ent = _SSFFSUTEntry(vol, nameStr);
+    uint8_t buf[SSF_FS_SLOT_PROG_SIZE];
+    SSFFSSlot_t slot;
+    uint32_t fileCRC = SSF_CRC32_INITIAL;
+    const uint8_t *data;
+    uint8_t *ptr;
+    uint8_t x;
+
+    SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_HAS_CURRENT));
+    for (x = 0; x < ent->current.extCount; x++)
+    {
+        ptr = _SSFFSUTSlotPtr(ent->current.ext[x].sector, ent->current.ext[x].slot);
+        SSF_ASSERT(_SSFFSSlotDecodeForTest(ptr, SSF_FS_SLOT_SIZE, &slot));
+        data = &_ssfFSUTMem[((size_t)ent->current.ext[x].sector * SSF_FS_SECTOR_SIZE) +
+                            slot.offset];
+        fileCRC = SSFCRC32(data, slot.length, fileCRC);
+    }
+    for (x = 0; x < ent->current.extCount; x++)
+    {
+        ptr = _SSFFSUTSlotPtr(ent->current.ext[x].sector, ent->current.ext[x].slot);
+        SSF_ASSERT(_SSFFSSlotDecodeForTest(ptr, SSF_FS_SLOT_SIZE, &slot));
+        data = &_ssfFSUTMem[((size_t)ent->current.ext[x].sector * SSF_FS_SECTOR_SIZE) +
+                            slot.offset];
+        slot.extCRC = SSFCRC32(data, slot.length, SSF_CRC32_INITIAL);
+        slot.fileCRC = fileCRC;
+        _SSFFSSlotEncodeForTest(&slot, buf, sizeof(buf));
+        memcpy(ptr, buf, SSF_FS_SLOT_SIZE);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts that reading nameStr fails with AUTH_FAIL and a zeroed buffer (D20).                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckAuthFail(SSFFSVol_t *vol, const char *nameStr, size_t len)
+{
+    SSFFSOutcome_t outcome = SSF_FS_OUTCOME_MAX;
+    size_t readLen = 0;
+
+    memset(_ssfFSUTRead, 0xa5, sizeof(_ssfFSUTRead));
+    SSF_ASSERT(SSFFSReadFile(vol, nameStr, _ssfFSUTRead, SSF_FS_MAX_FILE_SIZE, &readLen,
+                             &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_AUTH_FAIL);
+    SSF_ASSERT(_SSFFSUTAllEqual(_ssfFSUTRead, len, 0));
+    SSF_ASSERT(_ssfFSUTRead[len] == 0xa5u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts that the volume struct holds no key material (D17).                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckNoKey(const SSFFSVol_t *vol)
+{
+    SSF_ASSERT(_SSFFSUTAllEqual(vol->sivKey, sizeof(vol->sivKey), 0));
+    SSF_ASSERT(_SSFFSUTAllEqual(vol->kcv, sizeof(vol->kcv), 0));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests encrypted volumes (FS-M08): round trips, sizes, R02 by tag, KEY outcomes, key     */
+/* zeroization, tamper cases (D57) and the workloads and threads on an encrypted volume.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTEncrypt(void)
+{
+    static const size_t lens[] = { 0, 1, 15, 16, 255, 256, 4000, SSF_FS_MAX_FILE_SIZE };
+    SSFFSVol_t vol;
+    SSFFSVol_t vol2;
+    size_t free0;
+    SSFFSStat_t stat;
+    SSFFSHeader_t hdr;
+    SSFFSHeader_t hdr0;
+    SSFFSOutcome_t outcome;
+    SSFFSSlot_t slot;
+    SSFFSSlot_t slot2;
+    uint8_t buf[SSF_FS_SLOT_PROG_SIZE];
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    size_t len;
+    size_t readLen;
+    uint64_t before;
+    uint32_t at;
+    uint8_t *p1;
+    uint8_t *p2;
+    uint16_t i;
+    uint8_t k;
+
+    _ssfFSUTKeyOpt = _ssfFSUTKey;
+
+    /* Keyed Format: every header encrypted with the same key check value (D17, D18) */
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    SSF_ASSERT(vol.encrypted);
+    SSF_ASSERT(_SSFFSUTGetHeader(0, &hdr0));
+    SSF_ASSERT(hdr0.flags == SSF_FS_HEADER_FLAG_ENCRYPTED);
+    SSF_ASSERT(_SSFFSUTAllEqual(hdr0.kcv, sizeof(hdr0.kcv), 0) == false);
+    SSF_ASSERT(memcmp(hdr0.kcv, vol.kcv, SSF_FS_KCV_SIZE) == 0);
+    SSF_ASSERT(memcmp(hdr0.kcv, _ssfFSUTKCVImage, SSF_FS_KCV_SIZE) == 0);
+    for (i = 1; i < SSF_FS_UT_SECTORS; i++)
+    {
+        if (_SSFFSUTGetHeader(i, &hdr) == false) continue;
+        SSF_ASSERT((hdr.flags == hdr0.flags) &&
+                   (memcmp(hdr.kcv, hdr0.kcv, SSF_FS_KCV_SIZE) == 0));
+    }
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT(stat.encrypted);
+    SSF_ASSERT(stat.maxWriteBytes == SSF_FS_MAX_FILE_SIZE);
+
+    /* Free space counts plaintext: one tag less than an unencrypted volume's */
+    free0 = stat.freeBytes;
+    _ssfFSUTKeyOpt = NULL;
+    _SSFFSUTFresh(&vol2, SSF_FS_UT_SECTORS);
+    SSFFSStat(&vol2, &stat);
+    SSF_ASSERT((stat.encrypted == false) && (free0 == (stat.freeBytes - SSF_FS_TAG_SIZE)));
+    SSFFSUnmount(&vol2);
+    _ssfFSUTKeyOpt = _ssfFSUTKey;
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+
+    /* Round trips, plaintext sizes and ciphertext on flash (D15, D19) */
+    for (k = 0; k < (uint8_t)(sizeof(lens) / sizeof(lens[0])); k++)
+    {
+        _SSFFSUTName(name, 'e', k);
+        SSF_ASSERT(SSFFSWriteFile(&vol, name, _SSFFSUTPattern(lens[k], k), lens[k], &outcome));
+        SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, name, lens[k], k, SSF_FS_OUTCOME_OK);
+        SSF_ASSERT(SSFFSSize(&vol, name, &len, &outcome) && (len == lens[k]));
+        SSF_ASSERT(_SSFFSUTEntry(&vol, name)->current.length == (lens[k] + SSF_FS_TAG_SIZE));
+        at = _SSFFSUTDataAt(&vol, name);
+        if (k == 2u)
+        {
+            SSF_ASSERT(memcmp(&_ssfFSUTMem[at], _ssfFSUTE02Image, sizeof(_ssfFSUTE02Image)) == 0);
+        }
+        if (lens[k] >= 8u)
+        {
+            SSF_ASSERT(memcmp(&_ssfFSUTMem[at + SSF_FS_TAG_SIZE], _SSFFSUTPattern(lens[k], k),
+                              8) != 0);
+        }
+    }
+    name[0] = 0;
+    for (k = 0; SSFFSListNext(&vol, name, sizeof(name), &len, &outcome); k++)
+    { SSF_ASSERT(len == lens[name[2] - '0']); }
+    SSF_ASSERT(k == (uint8_t)(sizeof(lens) / sizeof(lens[0])));
+    _SSFFSUTRemount(&vol);
+    for (k = 0; k < (uint8_t)(sizeof(lens) / sizeof(lens[0])); k++)
+    {
+        _SSFFSUTName(name, 'e', k);
+        _SSFFSUTCheckRead(&vol, name, lens[k], k, SSF_FS_OUTCOME_OK);
+    }
+
+    /* Buffer one byte short: plaintext length reported, nothing read (D46) */
+    readLen = 0;
+    SSF_ASSERT(SSFFSReadFile(&vol, "e06", _ssfFSUTRead, 3999u, &readLen, &outcome) == false);
+    SSF_ASSERT((outcome == SSF_FS_OUTCOME_BUF_TOO_SMALL) && (readLen == 4000u));
+
+    /* R02 by tag: same data, no flash ops; same length, other data, written */
+    before = _SSFFSUTWrites();
+    SSF_ASSERT(SSFFSWriteFile(&vol, "e06", _SSFFSUTPattern(4000u, 6), 4000u, &outcome));
+    SSF_ASSERT((outcome == SSF_FS_OUTCOME_UNCHANGED) && (_SSFFSUTWrites() == before));
+    SSF_ASSERT(SSFFSWriteFile(&vol, "e00", _SSFFSUTPattern(0, 0), 0, &outcome));
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_UNCHANGED);
+    SSF_ASSERT(SSFFSWriteFile(&vol, "e06", _SSFFSUTPattern(4000u, 7), 4000u, &outcome));
+    SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) && (_SSFFSUTWrites() > before));
+    _SSFFSUTCheckRead(&vol, "e06", 4000u, 7, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+    _SSFFSUTCheckNoKey(&vol);
+
+    /* KEY: no key, wrong key; key material gone after a failed Mount (D17, D39) */
+    _ssfFSUTKeyOpt = NULL;
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_KEY);
+    _ssfFSUTKeyOpt = _ssfFSUTKey2;
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_KEY);
+    _SSFFSUTCheckNoKey(&vol);
+
+    /* One sector with a different key check value is enough for KEY */
+    SSF_ASSERT(_SSFFSUTGetHeader(SSF_FS_UT_SECTORS - 1u, &hdr));
+    hdr.kcv[0] ^= 1u;
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTMem));
+    _SSFFSUTSetHeader(SSF_FS_UT_SECTORS - 1u, &hdr);
+    _ssfFSUTKeyOpt = _ssfFSUTKey;
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_KEY);
+    memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+
+    /* Plain Format over an encrypted volume, then a key on a plain volume -> KEY */
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_KEY);
+    _ssfFSUTKeyOpt = NULL;
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT((vol.encrypted == false) && (stat.fileCount == 0));
+    SSFFSUnmount(&vol);
+
+    /* And a keyed Format over the plain volume */
+    _ssfFSUTKeyOpt = _ssfFSUTKey2;
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, _ssfFSUTKey2, SSF_FS_KEY_SIZE,
+                           &outcome));
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) && vol.encrypted);
+    SSFFSUnmount(&vol);
+    _ssfFSUTKeyOpt = _ssfFSUTKey;
+
+    /* Tamper (D57): ciphertext, tag or name changed with CRCs fixed -> AUTH_FAIL, no fallback */
+    for (k = 0; k < 3u; k++)
+    {
+        _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+        SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(300u, 1), 300u, &outcome));
+        SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(300u, 2), 300u, &outcome));
+        SSF_ASSERT(SSFFSWriteFile(&vol, "b", _SSFFSUTPattern(300u, 3), 300u, &outcome));
+        at = _SSFFSUTDataAt(&vol, "a");
+        if (k < 2u)
+        {
+            _ssfFSUTMem[at + ((k == 0u) ? 100u : 3u)] ^= 0x40u;
+            _SSFFSUTRestamp(&vol, "a");
+        }
+        else
+        {
+            /* Swap the names of a's and b's current slots */
+            p1 = _SSFFSUTSlotPtr(_SSFFSUTEntry(&vol, "a")->current.ext[0].sector,
+                                 _SSFFSUTEntry(&vol, "a")->current.ext[0].slot);
+            p2 = _SSFFSUTSlotPtr(_SSFFSUTEntry(&vol, "b")->current.ext[0].sector,
+                                 _SSFFSUTEntry(&vol, "b")->current.ext[0].slot);
+            SSF_ASSERT(_SSFFSSlotDecodeForTest(p1, SSF_FS_SLOT_SIZE, &slot));
+            SSF_ASSERT(_SSFFSSlotDecodeForTest(p2, SSF_FS_SLOT_SIZE, &slot2));
+            memcpy(slot.name, slot2.name, sizeof(slot.name));
+            memset(slot2.name, 0, sizeof(slot2.name));
+            slot2.name[0] = 'a';
+            _SSFFSSlotEncodeForTest(&slot, buf, sizeof(buf));
+            memcpy(p1, buf, SSF_FS_SLOT_SIZE);
+            _SSFFSSlotEncodeForTest(&slot2, buf, sizeof(buf));
+            memcpy(p2, buf, SSF_FS_SLOT_SIZE);
+        }
+
+        /* Seen at once by the next read, and again after Mount (D41: not at Mount) */
+        if (k < 2u) _SSFFSUTCheckAuthFail(&vol, "a", 300u);
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckAuthFail(&vol, "a", 300u);
+        _SSFFSUTCheckAuthFail(&vol, "a", 300u);
+        SSF_ASSERT((_SSFFSUTEntry(&vol, "a")->flags & SSF_FS_ENTRY_OLDER_VERSION) == 0);
+        if (k == 2u) _SSFFSUTCheckAuthFail(&vol, "b", 300u);
+        else _SSFFSUTCheckRead(&vol, "b", 300u, 3, SSF_FS_OUTCOME_OK);
+
+        /* A new write replaces the forged version */
+        SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(300u, 2), 300u, &outcome));
+        SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "a", 300u, 2, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+
+    /* A CRC failure (no restamp) still falls back to the previous version (D85) */
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(300u, 1), 300u, &outcome));
+    SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(300u, 2), 300u, &outcome));
+    _ssfFSUTMem[_SSFFSUTDataAt(&vol, "a") + 100u] ^= 0x40u;
+    _SSFFSUTCheckRead(&vol, "a", 300u, 1, SSF_FS_OUTCOME_OLDER_VERSION);
+    SSFFSUnmount(&vol);
+
+    /* Reclaim, lazy header writes and the random workloads on an encrypted volume */
+    _SSFFSUTWorkload(4, 0x2468aceu, false, 5000, 800);
+    _SSFFSUTWorkload(3, 0x13579bdu, true, 3000, 800);
+    _SSFFSUTWorkload(SSF_FS_UT_SECTORS, 0x7777777u, true, SSF_FS_MAX_FILE_SIZE, 600);
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    _SSFFSUTThreads();
+#endif
+    _ssfFSUTKeyOpt = NULL;
+}
+#endif /* SSF_FS_ENABLE_ENCRYPTION */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests a device failure (D86) and a power cut (R01) at every op of a replace and remove.  */
 /* --------------------------------------------------------------------------------------------- */
@@ -2707,6 +2999,9 @@ void SSFFSUnitTest(void)
     _SSFFSUTReclaimFaults();
     _SSFFSUTReclaimCuts();
     _SSFFSUTReclaimSpace();
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    _SSFFSUTEncrypt();
+#endif
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSUTThreads();
 #endif

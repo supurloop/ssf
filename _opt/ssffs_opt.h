@@ -47,7 +47,11 @@ extern "C" {
 
 /* 1 to compile in AES-SIV file encryption, else 0 */
 #ifndef SSF_FS_ENABLE_ENCRYPTION
+#if SSF_CONFIG_FS_UNIT_TEST == 1
+#define SSF_FS_ENABLE_ENCRYPTION    (1u)   /* The unit test covers the encrypted path (D57) */
+#else
 #define SSF_FS_ENABLE_ENCRYPTION    (0u)
+#endif
 #endif
 
 /* 1 to use the ssffssim NOR simulator as the port, 0 to define SSF_FS_PORT_READ/PROGRAM/ERASE */

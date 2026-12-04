@@ -56,7 +56,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              blocking code; G10 non-blocking erase/program is the FOLLOW-ON (section 16).
              FS-M01 detailed plan written 2026-12-04 (section 17); D60..D65 approved
              2026-12-04 (ssffs; API as sketched; struct in header; DBC-then-assert stubs;
-             outcome enum; no doc until FS-M09).
+             outcome enum; no doc until FS-M09). FS-M01 implemented 2026-12-04 (17.6).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -1825,3 +1825,18 @@ D65  Documentation in FS-M01.
 17.5 Done when
   Linux build; ssffs test runs and passes with a module-only driver (spot-checked); other
   modules unchanged.
+
+17.6 Result (2026-12-04)
+  Implemented as planned; spot-checked with an ssffs-only driver (default options,
+  SSF_FS_ENABLE_ENCRYPTION 1, SSF_FS_PROGRAM_UNIT 16, ASan/UBSan, all with the build-linux
+  warning flags plus -Werror); full Linux unit test binary builds and links; full ./ssf not
+  run. Notes where the code refines the plan:
+  - Format/Mount take ctxOpt (not ctx): NULL is allowed for single-device ports, and
+    claude.ssf names optional arguments ...Opt.
+  - SSF_FS_MIN_SECTORS (2: one reserve plus one data sector) added; sectorCount must be
+    SSF_FS_MIN_SECTORS..SSF_FS_MAX_SECTORS.
+  - WriteFile requires data != NULL even when dataLen is 0.
+  - Every D50 option is wrapped in #ifndef (as ssfsntpc_opt.h), with #error range checks.
+  - The unit test build still uses the default SSF_FS_PROGRAM_UNIT 1; switching the main
+    test build to 16 and adding the P = 1 variant (D58) is done when flash code arrives
+    (FS-M02/M03, finished in FS-V04).

@@ -143,6 +143,8 @@ build $builddir/_fsm/ssfsm_ut.o: cc_obj _fsm/ssfsm_ut.c
 # _storage
 build $builddir/_storage/ssfcfg.o:    cc_obj ../_storage/ssfcfg.c
 build $builddir/_storage/ssfcfg_ut.o: cc_obj _storage/ssfcfg_ut.c
+build $builddir/_storage/ssffs.o:     cc_obj ../_storage/ssffs.c
+build $builddir/_storage/ssffs_ut.o:  cc_obj _storage/ssffs_ut.c
 
 # _struct
 build $builddir/_struct/ssfbfifo.o:    cc_obj ../_struct/ssfbfifo.c
@@ -248,6 +250,7 @@ build ssf: link $builddir/main.o $builddir/ssfport.o $
     $builddir/_edc/ssffcsum.o       $builddir/_edc/ssffcsum_ut.o $
     $builddir/_fsm/ssfsm.o          $builddir/_fsm/ssfsm_ut.o $
     $builddir/_storage/ssfcfg.o     $builddir/_storage/ssfcfg_ut.o $
+    $builddir/_storage/ssffs.o      $builddir/_storage/ssffs_ut.o $
     $builddir/_struct/ssfbfifo.o    $builddir/_struct/ssfbfifo_ut.o $
     $builddir/_struct/ssfheap.o     $builddir/_struct/ssfheap_ut.o $
     $builddir/_struct/ssfll.o       $builddir/_struct/ssfll_ut.o $

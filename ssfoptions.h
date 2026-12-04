@@ -53,6 +53,7 @@ extern "C" {
 #include "ssfcli_opt.h"
 #include "ssfcms_opt.h"
 #include "ssfdtime_opt.h"
+#include "ssffs_opt.h"
 #include "ssfec_opt.h"
 #include "ssfecdsa_opt.h"
 #include "ssfed25519_opt.h"

@@ -92,6 +92,7 @@
 #include "ssfaes.h"
 #include "ssfaesgcm.h"
 #include "ssfcfg.h"
+#include "ssffs.h"
 #include "ssfprng.h"
 #include "ssfini.h"
 #include "ssfubjson.h"
@@ -321,6 +322,9 @@ SSFUnitTest_t unitTests[] =
 #if SSF_CONFIG_CFG_UNIT_TEST == 1
     { "ssfcfg", "Read/Write NV Config", SSFCfgUnitTest },
 #endif /* SSF_CONFIG_CFG_UNIT_TEST */
+#if SSF_CONFIG_FS_UNIT_TEST == 1
+    { "ssffs", "NOR Flash File System", SSFFSUnitTest },
+#endif /* SSF_CONFIG_FS_UNIT_TEST */
 
     /* _struct */
 #if SSF_CONFIG_BFIFO_UNIT_TEST == 1

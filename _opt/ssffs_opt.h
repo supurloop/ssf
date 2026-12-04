@@ -1,0 +1,88 @@
+/* --------------------------------------------------------------------------------------------- */
+/* Small System Framework -- ssffs configuration                                                 */
+/* --------------------------------------------------------------------------------------------- */
+#ifndef SSF_FS_OPT_H_INCLUDE
+#define SSF_FS_OPT_H_INCLUDE
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Erase sector size of the NOR device, bytes; a multiple of SSF_FS_PROGRAM_UNIT */
+#ifndef SSF_FS_SECTOR_SIZE
+#define SSF_FS_SECTOR_SIZE          (4096u)
+#endif
+
+/* Smallest programmable unit of the device, bytes: 1, 2, 4, 8 or 16 */
+#ifndef SSF_FS_PROGRAM_UNIT
+#define SSF_FS_PROGRAM_UNIT         (1u)
+#endif
+
+/* Most sectors in any volume; sizes the per-sector state in SSFFSVol_t */
+#ifndef SSF_FS_MAX_SECTORS
+#define SSF_FS_MAX_SECTORS          (32u)
+#endif
+
+/* Most files in any volume; sizes the RAM index in SSFFSVol_t */
+#ifndef SSF_FS_MAX_FILES
+#define SSF_FS_MAX_FILES            (32u)
+#endif
+
+/* Largest file SSFFSWriteFile() accepts, bytes */
+#ifndef SSF_FS_MAX_FILE_SIZE
+#define SSF_FS_MAX_FILE_SIZE        (12288u)
+#endif
+
+/* Smallest file extent started in a partly used sector, bytes */
+#ifndef SSF_FS_MIN_EXTENT
+#define SSF_FS_MIN_EXTENT           (256u)
+#endif
+
+/* Stack buffer used for chunked flash reads, compares and copies, bytes */
+#ifndef SSF_FS_WORK_BUF_SIZE
+#define SSF_FS_WORK_BUF_SIZE        (64u)
+#endif
+
+/* 1 to compile in AES-SIV file encryption, else 0 */
+#ifndef SSF_FS_ENABLE_ENCRYPTION
+#define SSF_FS_ENABLE_ENCRYPTION    (0u)
+#endif
+
+/* Optionally add a packed struct attribute for the on-flash records */
+#ifndef SSF_FS_TYPEDEF_STRUCT
+#define SSF_FS_TYPEDEF_STRUCT       typedef struct
+#endif
+
+#if (SSF_FS_PROGRAM_UNIT != 1u) && (SSF_FS_PROGRAM_UNIT != 2u) && \
+    (SSF_FS_PROGRAM_UNIT != 4u) && (SSF_FS_PROGRAM_UNIT != 8u) && (SSF_FS_PROGRAM_UNIT != 16u)
+#error SSF_FS_PROGRAM_UNIT must be 1, 2, 4, 8 or 16.
+#endif
+#if (SSF_FS_SECTOR_SIZE < 512u) || (SSF_FS_SECTOR_SIZE > 65536u) || \
+    ((SSF_FS_SECTOR_SIZE % SSF_FS_PROGRAM_UNIT) != 0u)
+#error SSF_FS_SECTOR_SIZE must be 512..65536 and a multiple of SSF_FS_PROGRAM_UNIT.
+#endif
+#if (SSF_FS_MAX_SECTORS < 2u) || (SSF_FS_MAX_SECTORS > 65535u)
+#error SSF_FS_MAX_SECTORS must be 2..65535.
+#endif
+#if (SSF_FS_MAX_FILES < 1u) || (SSF_FS_MAX_FILES > 65535u)
+#error SSF_FS_MAX_FILES must be 1..65535.
+#endif
+#if SSF_FS_MAX_FILE_SIZE < 1u
+#error SSF_FS_MAX_FILE_SIZE must be at least 1.
+#endif
+#if (SSF_FS_MIN_EXTENT < 1u) || (SSF_FS_MIN_EXTENT >= SSF_FS_SECTOR_SIZE)
+#error SSF_FS_MIN_EXTENT must be 1..SSF_FS_SECTOR_SIZE - 1.
+#endif
+#if (SSF_FS_WORK_BUF_SIZE < SSF_FS_PROGRAM_UNIT) || \
+    ((SSF_FS_WORK_BUF_SIZE % SSF_FS_PROGRAM_UNIT) != 0u)
+#error SSF_FS_WORK_BUF_SIZE must be a multiple of SSF_FS_PROGRAM_UNIT.
+#endif
+#if (SSF_FS_ENABLE_ENCRYPTION != 0u) && (SSF_FS_ENABLE_ENCRYPTION != 1u)
+#error SSF_FS_ENABLE_ENCRYPTION must be 0 or 1.
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SSF_FS_OPT_H_INCLUDE */

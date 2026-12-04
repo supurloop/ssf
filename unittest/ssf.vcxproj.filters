@@ -195,6 +195,12 @@
     <ClCompile Include="_storage\ssfcfg_ut.c">
       <Filter>_storage</Filter>
     </ClCompile>
+    <ClCompile Include="..\_storage\ssffs.c">
+      <Filter>_storage</Filter>
+    </ClCompile>
+    <ClCompile Include="_storage\ssffs_ut.c">
+      <Filter>_storage</Filter>
+    </ClCompile>
     <ClCompile Include="..\_struct\ssfbfifo.c">
       <Filter>_struct</Filter>
     </ClCompile>
@@ -625,6 +631,9 @@
     <ClInclude Include="..\_opt\ssfcfg_opt.h">
       <Filter>_opt</Filter>
     </ClInclude>
+    <ClInclude Include="..\_opt\ssffs_opt.h">
+      <Filter>_opt</Filter>
+    </ClInclude>
     <ClInclude Include="..\_opt\ssfcli_opt.h">
       <Filter>_opt</Filter>
     </ClInclude>
@@ -734,6 +743,9 @@
       <Filter>_osal</Filter>
     </ClInclude>
     <ClInclude Include="..\_storage\ssfcfg.h">
+      <Filter>_storage</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_storage\ssffs.h">
       <Filter>_storage</Filter>
     </ClInclude>
     <ClInclude Include="..\_struct\ssfbfifo.h">

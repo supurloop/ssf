@@ -33,7 +33,8 @@ Status     : DRAFT 2026-12-04. Work in worktree ../ssf-aessiv, branch aessiv (of
              T02 done 2026-12-04 (section 7.11). T03 detailed plan (section 8)
              written 2026-12-04; A13 approved 2026-12-04.
              T03 done 2026-12-04 (section 8.10). V01 detailed plan (section 9)
-             written 2026-12-04; its decisions A14..A15 not yet asked.
+             written 2026-12-04; A14..A15 approved 2026-12-04.
+             Next: implement V01.
 
 Layout
   Section 1  What the file system needs (consumer contract).
@@ -832,15 +833,15 @@ changes, unless a vector exposes a bug; then it becomes its own TDD fix, reporte
 9.5 CHECKS
   As in S2 and S3. Full ./ssf not run unless asked (and not on the cross targets unless A15 (b)).
 
-9.6 DECISIONS FOR THIS TASK (ask one at a time; not yet asked)
-  A14 Vector sources.
-      (a) Recommended: Wycheproof CMAC and SIV (committed JSON plus generator, recomputed with
+9.6 DECISIONS FOR THIS TASK (A14..A15 approved 2026-12-04, each as recommended)
+  A14 Vector sources. APPROVED 2026-12-04: (a).
+      (a) Chosen: Wycheproof CMAC and SIV (committed JSON plus generator, recomputed with
           Python cryptography), and the committed oracle generator for multi-component AD,
           which takes over the A11 vectors.
       (b) Wycheproof only; keep the A11 inline vectors, with no oracle header.
       (c) Oracle only (no Wycheproof).
-  A15 Cross targets.
-      (a) Recommended: the ssfaescmac and ssfaessiv module-only drivers on all 12 targets in
+  A15 Cross targets. APPROVED 2026-12-04: (a).
+      (a) Chosen: the ssfaescmac and ssfaessiv module-only drivers on all 12 targets in
           the ssf-cross image, with OpenSSL off. This fits the spot-check practice; the
           modules don't touch anything the rest of the suite exercises.
       (b) unittest/tools/cross-test/run.sh --docker all: the full unit suite on all 12

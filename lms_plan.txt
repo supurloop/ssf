@@ -36,7 +36,7 @@ Status     : DRAFT 2026-12-04. Decisions D01..D06 (section 2) chosen by the user
              (all as recommended; U05 asked again after an accidental selection).
              Plan committed d1e2e35. T02 DONE 2026-12-04 (10.10).
              T03 detailed plan (section 11) written 2026-12-04: U09, U10 approved 2026-12-04
-             (both as recommended).
+             (both as recommended). Plan committed 1eb0d4f. T03 DONE 2026-12-04 (11.7).
 
 Layout
   Section 1  Requirements: what RFC 8554 / SP 800-208 verification needs.
@@ -220,7 +220,8 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
           (detailed plan and result: section 10)
           L up to MAX_LEVELS, the streaming form (D03), SHA-256/192 and SHAKE256 (D02);
           ACVP sigVer vectors; the oracle generator (D05); negative cases and mutation.
-  LMS-T03 Documentation, portability and measurements
+  LMS-T03 Documentation, portability and measurements                     DONE 2026-12-04
+          (detailed plan and result: section 11)
           ssflms.md (API, parameter tables, sizes, legal note, "verify only"), README row,
           Resources section; cross targets; flash, stack and speed per family;
           config-matrix rows.
@@ -707,7 +708,7 @@ Cost, legal note, "verify only").
   S1 features.sh: run sha3off (red), fix it, add the LMS rows, run them (green).
   S2 ranges.cfg lines, ranges.py min / max.
   S3 ssflms.md Resources and status, README rows, doccheck.
-  S4 Cross targets; 11.6 RESULT; status line; T03 marked done in section 6. Commit.
+  S4 Cross targets; 11.7 RESULT; status line; T03 marked done in section 6. Commit.
 
 11.6 DECISIONS FOR THIS TASK (U09, U10 approved 2026-12-04, each as recommended)
   U09 APPROVED 2026-12-04: (a). A SHAKE family enabled while SSF_SHA3_CONFIG_ENABLE is 0.
@@ -719,3 +720,27 @@ Cost, legal note, "verify only").
       (a) Recommended: released, as ssfmlkem and ssfaessiv: the "in development" line goes,
           no BETA label.
       (b) BETA in the README rows until signatures from the real signer (Q1) are checked.
+
+11.7 RESULT (DONE 2026-12-04)
+  S1 features.sh: sha3off red first (ssflms.c's #error, as 11.2 found), then green with both
+  SHAKE families off; it now also runs the LMS test. New rows lmssha256, lmsm24, lmsshake,
+  lmsoff, lmslevels1: built with 0 warnings, LMS test passes. Neighbouring rows hmacsha3,
+  sha3fast, mlkem512 rerun: pass. The rows ran in a clean worktree at HEAD with only the new
+  features.sh copied in (the working tree holds another task's uncommitted ssffs / ssfaessiv
+  changes, which do not link).
+  S2 ranges.cfg [min]: SHA-256 M32 only, MAX_LEVELS 1; [max]: all four families, 8 levels.
+  ranges.py --only min,max: ssflms flash 1,703 / 2,397 B, RAM 0, stack 1,096 / 1,312 B
+  (SSFLMSVerify). Max flash is 17 B above run.sh's 2,380 B (method difference, 11.4).
+  S3 ssflms.md: status paragraph replaced by a scope paragraph (U10); Resources section
+  (1.7-2.4 KB, -, 1.1-1.3 KB, -) with levers and per-call stack; top-bar link. README.md row
+  after ML-KEM, _crypto/README.md row after ssfmlkem, both without BETA. doccheck: pass.
+  S4 LMS test on all 12 cross-test targets (aarch64, armhf, i686, m68k, mips, mips64,
+  mips64el, mipsel, mipsn32, mipsn32el, powerpc, riscv64), each target's own flags plus
+  -Wall -Wextra -pedantic -Werror: all pass, 4..9 s each under qemu.
+  Deviations from the plan:
+    - Row lmsnosha3 dropped: with U09 the fixed sha3off row is the same configuration, so
+      sha3off runs the LMS test instead.
+    - features.sh harness fix, outside LMS: it linked every object under build/, which since
+      the ssffs work includes build/p1/ (the separate ssffs-p1 program with its own main
+      and ssffs), so every row failed to link at HEAD. The harness now leaves build/p1/ out.
+  Open: section 7 TODO (TD01, TD02) and section 8 questions (Q1..Q3); each needs its own plan.

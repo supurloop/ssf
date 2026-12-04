@@ -7,10 +7,9 @@ Hierarchical Signature System (HSS), as specified in RFC 8554, with the further 
 RFC 9858 and NIST SP 800-208. These are post-quantum signatures whose security rests only on the
 hash function. Their usual embedded use is checking firmware and update images.
 
-**Status: in development.** This version covers tasks T01 and T02 of `lms_plan.txt` at the
-repository root: all four hash families (SHA-256, SHA-256/192, SHAKE256/256, SHAKE256/192), every
-tree height (5, 10, 15, 20, 25) and Winternitz width (1, 2, 4, 8), HSS with up to 8 levels, and a
-streaming interface. Task T03 adds the README entry and further portability checks.
+It covers all four hash families (SHA-256, SHA-256/192, SHAKE256/256, SHAKE256/192), every tree
+height (5, 10, 15, 20, 25) and Winternitz width (1, 2, 4, 8), HSS with up to 8 levels, and a
+streaming interface for messages that are never held whole.
 
 The module verifies only. It does not generate keys or sign, so it needs no private key or
 signing state.
@@ -20,7 +19,7 @@ implementation was used. Other implementations serve only as black-box test orac
 published test vectors are one part of the validation, not all of it (see
 [Test data](#test-data)).
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary)
 
 <a id="dependencies"></a>
 
@@ -122,6 +121,27 @@ In [`_opt/ssflms_opt.h`](../_opt/ssflms_opt.h):
 
 With every family 0 the module compiles to nothing. A SHAKE family with `SSF_SHA3_CONFIG_ENABLE`
 0 stops the build with an `#error`. Typecodes of a disabled family are rejected like unknown ones.
+
+<a id="resources"></a>
+
+## [↑](#ssflms--lms--hss-signature-verification) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 1.7–2.4 KB | — | 1.1–1.3 KB | — |
+
+- **Levers:** the four family switches and `SSF_LMS_CONFIG_MAX_LEVELS` in
+  [Configuration](#configuration). The low end is the SHA-256 family alone with one level
+  (1,703 B, 1,096 B of stack); the high end all four families and 8 levels (2,397 B,
+  1,312 B). The levels limit changes neither: levels are checked one after another.
+- **Peak Stack** is `SSFLMSVerify()` or `SSFLMSVerifyTree()`, which hold an
+  `SSFLMSContext_t` (232 B with a SHAKE family enabled, 136 B without) in their frame. The
+  streaming calls need less, the context being the caller's: Begin 1,040 B, Update 416 B,
+  End 968 B (all four families).
+- On Cortex-M0+ flash is about 5% larger and the stack within 16 B of these figures; see
+  [Cost](#cost), which also gives the instruction counts per family.
 
 <a id="api-summary"></a>
 

@@ -17,8 +17,8 @@
 # and ECDSA tests:
 #
 #   hmacsha3     SSF_HMAC_CONFIG_ENABLE_SHA3 1 (HMAC-SHA3 and HKDF-SHA3; off by default)
-#   sha3off      SSF_SHA3_CONFIG_ENABLE 0 (ssfsha3 compiled to nothing; ML-KEM, which needs it,
-#                off too)
+#   sha3off      SSF_SHA3_CONFIG_ENABLE 0 (ssfsha3 compiled to nothing; ML-KEM and the LMS
+#                SHAKE families, which need it, off too; also runs the LMS test)
 #   sha3fast     SSF_SHA3_CONFIG_FAST_PERMUTATION 1 (the fused-round Keccak-f[1600] under every
 #                SHA-3 user; also runs the ML-KEM test)
 #
@@ -28,6 +28,15 @@
 #   mlkem768     SSF_MLKEM_CONFIG_ENABLE_768 1, 512 0, 1024 0
 #   mlkem1024    SSF_MLKEM_CONFIG_ENABLE_1024 1, 512 0, 768 0
 #   mlkemall     all three sets
+#
+# LMS / HSS hash families and levels (ssflms; default all four families, 8 levels); these rows
+# run only the LMS test (sha3off above covers the SHA-256 families with SHA-3 off):
+#
+#   lmssha256    the SHA-256 families only (SHA-256 and SHA-256/192)
+#   lmsm24       SHA-256/192 only (the CNSA 2.0 parameter family)
+#   lmsshake     the SHAKE256 families only
+#   lmsoff       every family 0 (ssflms compiled to nothing; the test is a stub)
+#   lmslevels1   SSF_LMS_CONFIG_MAX_LEVELS 1 (HSS keys of one level only)
 #
 # X25519MLKEM768 in the TLS client (ssftlsc; default 1 when ML-KEM-768 is built); these rows
 # run the TLS, TLS client, HTTP, MQTT and AWS provisioning tests:
@@ -131,6 +140,9 @@ esac
 
 # name|MACRO=value ... (each MACRO's #define in its _opt header is rewritten to the value)
 RSA_OFF="SSF_RSA_CONFIG_ENABLE_2048=0 SSF_RSA_CONFIG_ENABLE_3072=0 SSF_RSA_CONFIG_ENABLE_4096=0"
+MLKEM_OFF="SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM_CONFIG_ENABLE_1024=0"
+LMS_SHA256_OFF="SSF_LMS_CONFIG_ENABLE_SHA256_M32=0 SSF_LMS_CONFIG_ENABLE_SHA256_M24=0"
+LMS_SHAKE_OFF="SSF_LMS_CONFIG_ENABLE_SHAKE_M32=0 SSF_LMS_CONFIG_ENABLE_SHAKE_M24=0"
 VARIANTS="
 pkcs1off|SSF_RSA_CONFIG_ENABLE_PKCS1_V15=0
 pssoff|SSF_RSA_CONFIG_ENABLE_PSS=0
@@ -141,12 +153,17 @@ signoff|SSF_ECDSA_CONFIG_ENABLE_SIGN=0
 fb256off|SSF_EC_CONFIG_FIXED_BASE_P256=0
 fb384off|SSF_EC_CONFIG_FIXED_BASE_P384=0
 hmacsha3|SSF_HMAC_CONFIG_ENABLE_SHA3=1
-sha3off|SSF_SHA3_CONFIG_ENABLE=0 SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM_CONFIG_ENABLE_1024=0
+sha3off|SSF_SHA3_CONFIG_ENABLE=0 $MLKEM_OFF $LMS_SHAKE_OFF
 sha3fast|SSF_SHA3_CONFIG_FAST_PERMUTATION=1
 mlkem512|SSF_MLKEM_CONFIG_ENABLE_512=1 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM_CONFIG_ENABLE_1024=0
 mlkem768|SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=1 SSF_MLKEM_CONFIG_ENABLE_1024=0
 mlkem1024|SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM_CONFIG_ENABLE_1024=1
 mlkemall|SSF_MLKEM_CONFIG_ENABLE_512=1 SSF_MLKEM_CONFIG_ENABLE_768=1 SSF_MLKEM_CONFIG_ENABLE_1024=1
+lmssha256|$LMS_SHAKE_OFF
+lmsm24|SSF_LMS_CONFIG_ENABLE_SHA256_M32=0 $LMS_SHAKE_OFF
+lmsshake|$LMS_SHA256_OFF
+lmsoff|$LMS_SHA256_OFF $LMS_SHAKE_OFF
+lmslevels1|SSF_LMS_CONFIG_MAX_LEVELS=1
 tlscpq0|SSF_TLSC_CONFIG_X25519MLKEM768=0
 tlscpq1|SSF_TLSC_CONFIG_X25519MLKEM768=1
 tlscpq2|SSF_TLSC_CONFIG_X25519MLKEM768=2
@@ -258,14 +275,17 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         mqttc*)  vt="$TESTS $MQTTC_TESTS" ;;
         thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest $HTTP_TESTS $SNTP_TESTS" ;;
         sntpc*) vt="$SNTP_TESTS" ;;
-        hmacsha3|sha3off) vt="$HMAC_TESTS" ;;
+        hmacsha3) vt="$HMAC_TESTS" ;;
+        sha3off) vt="$HMAC_TESTS SSFLMSUnitTest" ;;
         sha3fast) vt="$HMAC_TESTS SSFMLKEMUnitTest" ;;
         mlkem*) vt="SSFMLKEMUnitTest" ;;
+        lms*) vt="SSFLMSUnitTest" ;;
         tlscpq*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;
         httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin|tls0) vt="$HTTP_TESTS" ;;
     esac
-    # One-test-per-process harness linked against the variant's own objects
+    # One-test-per-process harness linked against the variant's own objects (build/p1/ holds
+    # the separate ssffs-p1 program, with its own main and ssffs)
     {
         echo '#include <stdio.h>'
         echo '#include <string.h>'
@@ -275,7 +295,8 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         echo '    return 2; }'
     } > "$u/h.c"
     if ! (cd "$u" && gcc -O1 -c h.c -o h.o && \
-          gcc -o h h.o $(find build -name '*.o' ! -name main.o) -lm -lpthread -lcrypto) \
+          gcc -o h h.o $(find build -name '*.o' ! -name main.o ! -path 'build/p1/*') \
+          -lm -lpthread -lcrypto) \
           >> "$u/build.log" 2>&1; then
         echo "[$name] harness link failed (see $u/build.log)"; fail=1; continue
     fi

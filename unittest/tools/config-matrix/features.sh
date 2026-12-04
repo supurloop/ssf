@@ -22,6 +22,13 @@
 #   sha3fast     SSF_SHA3_CONFIG_FAST_PERMUTATION 1 (the fused-round Keccak-f[1600] under every
 #                SHA-3 user; also runs the ML-KEM test)
 #
+# ML-KEM parameter sets (ssfmlkem; default 768 and 1024); these rows run only the ML-KEM test:
+#
+#   mlkem512     SSF_MLKEM_CONFIG_ENABLE_512 1, 768 0, 1024 0
+#   mlkem768     SSF_MLKEM_CONFIG_ENABLE_768 1, 512 0, 1024 0
+#   mlkem1024    SSF_MLKEM_CONFIG_ENABLE_1024 1, 512 0, 768 0
+#   mlkemall     all three sets
+#
 # JSON parser limits (ssfjson), changed from their defaults:
 #
 #   json2k       SSF_JSON_CONFIG_MAX_IN_LEN 2047 with SSF_AWSPROV_CONFIG_RX_SIZE and _REG_REQ_SIZE
@@ -128,6 +135,10 @@ fb384off|SSF_EC_CONFIG_FIXED_BASE_P384=0
 hmacsha3|SSF_HMAC_CONFIG_ENABLE_SHA3=1
 sha3off|SSF_SHA3_CONFIG_ENABLE=0 SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM_CONFIG_ENABLE_1024=0
 sha3fast|SSF_SHA3_CONFIG_FAST_PERMUTATION=1
+mlkem512|SSF_MLKEM_CONFIG_ENABLE_512=1 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM_CONFIG_ENABLE_1024=0
+mlkem768|SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=1 SSF_MLKEM_CONFIG_ENABLE_1024=0
+mlkem1024|SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM_CONFIG_ENABLE_1024=1
+mlkemall|SSF_MLKEM_CONFIG_ENABLE_512=1 SSF_MLKEM_CONFIG_ENABLE_768=1 SSF_MLKEM_CONFIG_ENABLE_1024=1
 json2k|SSF_JSON_CONFIG_MAX_IN_LEN=2047 SSF_AWSPROV_CONFIG_RX_SIZE=2048 SSF_AWSPROV_CONFIG_REG_REQ_SIZE=2048
 awsprovmin|SSF_AWSPROV_CONFIG_TOKEN_SIZE=2 SSF_AWSPROV_CONFIG_CERT_DER_SIZE=256
 jsonbig|SSF_JSON_CONFIG_MAX_IN_LEN=65534
@@ -236,6 +247,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         sntpc*) vt="$SNTP_TESTS" ;;
         hmacsha3|sha3off) vt="$HMAC_TESTS" ;;
         sha3fast) vt="$HMAC_TESTS SSFMLKEMUnitTest" ;;
+        mlkem*) vt="SSFMLKEMUnitTest" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;
         httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin|tls0) vt="$HTTP_TESTS" ;;
     esac

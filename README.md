@@ -211,8 +211,8 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 |--------|-------------|-------|------------|------------|------|-----------|
 | [SHA-1](_crypto/ssfsha1.md) | SHA-1 hash (RFC 3174; legacy-protocol use only — e.g., RFC 6455 WebSocket handshake) | 840 B | — | 520 B | — | Yes |
 | [SHA-2](_crypto/ssfsha2.md) | SHA-2 hash (SHA-224/256/384/512/512-224/512-256), one-shot and incremental | 3.8 KB | — | 1.2 KB | — | Yes |
-| [SHA-3](_crypto/ssfsha3.md) | SHA-3 hash (SHA3-224/256/384/512) and SHAKE128/256 XOF (FIPS 202), one-shot and incremental; public sponge and Keccak-f[1600] for other Keccak functions | 2.0–3.1 KB | — | 460–600 B | — | Yes |
-| [ML-KEM](_crypto/ssfmlkem.md) | ML-KEM post-quantum key encapsulation (FIPS 203), ML-KEM-512/768/1024, with the FIPS 203 input checks; keys as a 64-byte seed or expanded | 4.7 KB | — | 3.8–4.8 KB | — | Yes |
+| [SHA-3](_crypto/ssfsha3.md) | SHA-3 hash (SHA3-224/256/384/512) and SHAKE128/256 XOF (FIPS 202), one-shot and incremental; public sponge and Keccak-f[1600] for other Keccak functions | 2.1–3.1 KB | — | 460–590 B | — | Yes |
+| [ML-KEM](_crypto/ssfmlkem.md) | ML-KEM post-quantum key encapsulation (FIPS 203), ML-KEM-512/768/1024, with the FIPS 203 input checks; keys as a 64-byte seed or expanded | 4.6–4.7 KB | — | 3.8–5.0 KB | — | Yes |
 | [AES](_crypto/ssfaes.md) | AES block cipher (128/192/256-bit key) | 2.9 KB | — | 420 B | — | Yes |
 | [AES-GCM](_crypto/ssfaesgcm.md) | AES-GCM authenticated encryption/decryption | 2.9 KB | — | 540 B | — | Yes |
 | [AES-CCM](_crypto/ssfaesccm.md) | AES-CCM AEAD (RFC 3610, NIST SP 800-38C) | 1.4 KB | — | 530 B | — | Yes |

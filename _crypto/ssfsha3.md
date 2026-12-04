@@ -229,7 +229,7 @@ With every group left out the test object is about 25 KB; with all of them, abou
 The boundary tables, the spec-derived checks and the OpenSSL cross-check (when
 `SSF_CONFIG_HAVE_OPENSSL` is `1`) always run.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfsha3--sha-3-and-shake) Resources
 
@@ -237,11 +237,13 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 2.0–3.1 KB | — | 460–600 B | — |
+| 2.1–3.1 KB | — | 460–590 B | — |
 
 - `SSF_SHA3_CONFIG_FAST_PERMUTATION`: the low ends are the compact form (`0`, the default), the
-  high ends the fast form (`1`). On Cortex-M0+ the fast form is 3.4 KB and 660 B. Speed is in
+  high ends the fast form (`1`). On Cortex-M0+ the fast form is 3.4 KB and 650 B. Speed is in
   [Cost](#cost).
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfsha3--sha-3-and-shake) API Summary
 

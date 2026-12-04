@@ -147,29 +147,41 @@ are one part of the validation, not all of it (see [Test data](#test-data)).
 
 ### Cost
 
-Flash and stack are in [Resources](#resources). Speed, in instructions per call (thousands):
+Flash and stack are in [Resources](#resources). Speed, in instructions per call (thousands),
+each cell with `ssfsha3`'s default compact permutation, then its fast one
+(`SSF_SHA3_CONFIG_FAST_PERMUTATION` 1, [ssfsha3 Cost](ssfsha3.md#cost)):
 
 | Set | KeyGen | ExpandKey | Encaps | Decaps | DecapsFromSeed | CheckEncapsKey | CheckDecapsKey |
 |-----|--------|-----------|--------|--------|----------------|----------------|----------------|
-| ML-KEM-512, Thumb-2 | 1,499 | 1,820 | 1,941 | 2,495 | 4,702 | 4.1 | 311 |
-| ML-KEM-768, Thumb-2 | 2,428 | 2,909 | 3,184 | 3,975 | 7,130 | 6.2 | 465 |
-| ML-KEM-1024, Thumb-2 | 3,948 | 4,589 | 4,905 | 5,939 | 10,857 | 8.2 | 620 |
-| ML-KEM-512, ARMv6-M | 2,099 | 2,581 | 2,701 | 3,431 | 6,484 | 5.4 | 468 |
-| ML-KEM-768, ARMv6-M | 3,386 | 4,108 | 4,443 | 5,493 | 9,805 | 8.1 | 701 |
-| ML-KEM-1024, ARMv6-M | 5,535 | 6,496 | 6,880 | 8,257 | 15,028 | 10.8 | 933 |
+| ML-KEM-512, Thumb-2 | 1,537 / 711 | 1,869 / 807 | 1,988 / 965 | 2,553 / 1,293 | 4,814 / 2,412 | 4.1 | 322 / 86 |
+| ML-KEM-768, Thumb-2 | 2,491 / 1,152 | 2,988 / 1,295 | 3,264 / 1,532 | 4,072 / 1,986 | 7,300 / 3,639 | 6.2 | 482 / 128 |
+| ML-KEM-1024, Thumb-2 | 4,053 / 1,809 | 4,715 / 1,999 | 5,034 / 2,278 | 6,089 / 2,861 | 11,126 / 5,339 | 8.2 | 642 / 170 |
+| ML-KEM-512, ARMv6-M | 2,114 / 1,015 | 2,600 / 1,187 | 2,719 / 1,359 | 3,454 / 1,780 | 6,528 / 3,335 | 5.4 | 472 / 158 |
+| ML-KEM-768, ARMv6-M | 3,411 / 1,631 | 4,139 / 1,888 | 4,475 / 2,172 | 5,531 / 2,757 | 9,872 / 5,005 | 8.1 | 707 / 236 |
+| ML-KEM-1024, ARMv6-M | 5,576 / 2,593 | 6,546 / 2,935 | 6,930 / 3,267 | 8,316 / 4,024 | 15,133 / 7,440 | 10.8 | 942 / 314 |
+
+On x86-64 (gcc `-O2`, time on a desktop CPU), microseconds per call, compact / fast:
+
+| Set | KeyGen | ExpandKey | Encaps | Decaps | DecapsFromSeed | CheckEncapsKey | CheckDecapsKey |
+|-----|--------|-----------|--------|--------|----------------|----------------|----------------|
+| ML-KEM-512 | 26 / 16 | 29 / 17 | 33 / 21 | 44 / 29 | 81 / 54 | 0.1 | 3.9 / 1.2 |
+| ML-KEM-768 | 41 / 26 | 48 / 28 | 52 / 34 | 69 / 45 | 121 / 83 | 0.1 | 5.6 / 1.8 |
+| ML-KEM-1024 | 66 / 41 | 75 / 44 | 81 / 51 | 101 / 65 | 185 / 121 | 0.2 | 7.8 / 2.5 |
 
 Instructions were counted under qemu-arm, gcc `-Os`, with ARMv7-A Thumb-2 standing in for
 Cortex-M4 and the module built for Cortex-M0+ in the same harness. Instructions are not cycles,
 but on Cortex-M4 most of these take one cycle: a whole ML-KEM-768 exchange (receiver key
-generation and decapsulation from the seed, sender encapsulation) is about 12.7 M instructions,
-of the order of 80 ms at 168 MHz. About three quarters of the time is the Keccak permutation
-of `ssfsha3`'s default compact form. With `SSF_SHA3_CONFIG_FAST_PERMUTATION` set to 1
-([ssfsha3 Cost](ssfsha3.md#cost)) every operation takes about half the instructions (the
-ML-KEM-768 exchange about 6.3 M on Thumb-2) for about 1 KB more flash and 136 to 184 B more stack.
+generation and decapsulation from the seed, sender encapsulation) is about 13.1 M instructions
+with the compact permutation, of the order of 80 ms at 168 MHz, and about 6.3 M (about 40 ms)
+with the fast one. The Keccak permutation is about two thirds of the time with the compact form
+and about a third with the fast one, so the fast form, for about 1 KB more flash in `ssfsha3`
+and 136 B (Cortex-M4) to 184 B (Cortex-M0+) more stack, halves every operation; it is the
+better choice wherever ML-KEM runs often or the flash is there.
 [`SSFMLKEMKeyGen()`](#ssfmlkemkeygen) is cheaper than
 [`SSFMLKEMExpandKey()`](#ssfmlkemexpandkey) because it produces only the encapsulation key.
 The H(ek) check makes [`SSFMLKEMDecaps()`](#ssfmlkemdecaps) about 15% dearer than the bare
-decapsulation; the 7.2 check in [`SSFMLKEMEncaps()`](#ssfmlkemencaps) costs about 0.2%.
+decapsulation with the compact permutation (about 6% with the fast one); the 7.2 check in
+[`SSFMLKEMEncaps()`](#ssfmlkemencaps) costs about 0.2%.
 
 <a id="test-data"></a>
 
@@ -345,15 +357,19 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 4.7 KB | — | 3.8–4.8 KB | — |
+| 4.6–4.7 KB | — | 3.8–5.0 KB | — |
 
-- **Levers:** the three set switches in [Configuration](#configuration). Flash hardly changes
-  (4,652 to 4,728 B). The largest enabled set fixes the stack: 3.8 KB with only ML-KEM-512,
-  4.3 KB with ML-KEM-768 the largest, 4.8 KB with ML-KEM-1024 enabled.
+- **Levers:** the three set switches in [Configuration](#configuration), and
+  `SSF_SHA3_CONFIG_FAST_PERMUTATION` in ssfsha3 ([Cost](#cost)). Flash hardly changes with the
+  sets (4,632 to 4,704 B linked). The largest enabled set fixes the stack: 3.8 KB with only
+  ML-KEM-512, 4.3 KB with ML-KEM-768 the largest, 4.8 KB with ML-KEM-1024 enabled; the fast
+  permutation adds 136 B to each (5.0 KB at most).
 - **Peak Stack** is [`SSFMLKEMDecapsFromSeed()`](#ssfmlkemdecapsfromseed); the other
-  functions need about 750 B less (`SSFMLKEMDecaps()` 4,072 B with ML-KEM-1024 enabled), and
-  the two check functions under 500 B.
-- On Cortex-M0+ flash is 4,958 B and each figure about 32 B more. Speed is in [Cost](#cost).
+  functions need about 750 B less (`SSFMLKEMDecaps()` 4,088 B with ML-KEM-1024 enabled), and
+  the two check functions under 650 B.
+- On Cortex-M0+ flash is 4,958 to 5,018 B; the stack is within 16 B of the Cortex-M4 figures
+  with the compact permutation and 56 B above them with the fast one. Speed is in
+  [Cost](#cost).
 
 <a id="api-summary"></a>
 

@@ -48,7 +48,8 @@ Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04,
              (all as recommended). Plan committed e6e731f. T05 implemented 2026-12-04 (see
              15.9); full ./ssf not run; Windows build not compiled. Committed 82618e2.
              T06 detailed plan (section 16) written 2026-12-04: U19..U23 approved 2026-12-04
-             (U19 (b), the rest as recommended).
+             (U19 (b), the rest as recommended). Plan committed b50ac7b. T06 implemented
+             2026-12-04 (see 16.9); full ./ssf not run; Windows build not compiled.
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -1516,3 +1517,68 @@ tree (HEAD), which already has T05.
           SSF_SHA3_CONFIG_FAST_PERMUTATION=1. ranges.py then gives the ML-KEM and SHA-3
           ranges directly.
       (b) Only remove the @skip; set and fast-form ranges measured by hand as in T04 / T05.
+
+16.9 RESULT (2026-12-04)
+  Cross targets (U20): scratch driver (SSFSHA3UnitTest, SSFMLKEMUnitTest) built with each
+  targets/*.env TRIPLE / CFLAGS / LDFLAGS plus -Wall -Wextra -pedantic -Werror: aarch64,
+  riscv64, mipsel, mips64, mips64el, mipsn32, mipsn32el pass with both permutation forms
+  (14 runs). With T03 (compact) and T05 (fast) on mips, powerpc, i686, armhf, m68k, all
+  twelve targets are covered.
+  Config-matrix (U22): mlkem512, mlkem768, mlkem1024, mlkemall rows, each running
+  SSFMLKEMUnitTest: build ok, 0 warnings, pass.
+  ranges.cfg (U19, U23): "@skip=ssfmlkem" removed from [default], [min] and [max]; [min] sets
+  SSF_SHA3_CONFIG_FAST_PERMUTATION=0 and ML-KEM-512 only, [max] the fast permutation and all
+  three sets. ranges.py (HEAD 82618e2 sources, arm-none-eabi-gcc 15.2.0):
+    ssfmlkem flash 4,632 (min) / 4,664 (default) / 4,704 (max) B; stack 3,808 / 4,832 /
+             4,976 B, peak SSFMLKEMDecapsFromSeed.
+    ssfsha3  flash 2,102 / 2,102 / 3,098 B; stack 456 / 456 / 592 B (SSFSHA3).
+  A [max] run with the compact permutation gave the same figures for ssfhmac, ssfhkdf,
+  ssftls, ssftlsc, ssfecdsa, ssfx509 and ssfcms as with the fast one, so the lever moves
+  only ssfsha3 and ssfmlkem. Those modules' README stack figures differ from ranges.py's
+  today (e.g. HMAC 1.9 KB vs 1,968 B, TLS 2.5 KB vs 2,584 B, ECDSA 8.6 vs 8,768 B, X.509
+  9.7 vs 9,880 B, CMS 9.9 vs 10,144 B) independently of this task; not changed here.
+  Instructions (thousands; gcc -Os; all three sets enabled; compact / fast):
+    Thumb-2   KeyGen  ExpandKey  Encaps   Decaps   DecapsFromSeed  CheckEK  CheckDK
+    512     1,537/711 1,869/807 1,988/965 2,553/1,293 4,814/2,412   4.1   322/86
+    768     2,491/1,152 2,988/1,295 3,264/1,532 4,072/1,986 7,300/3,639 6.2 482/128
+    1024    4,053/1,809 4,715/1,999 5,034/2,278 6,089/2,861 11,126/5,339 8.2 642/170
+    ARMv6-M
+    512     2,114/1,015 2,600/1,187 2,719/1,359 3,454/1,780 6,528/3,335 5.4 472/158
+    768     3,411/1,631 4,139/1,888 4,475/2,172 5,531/2,757 9,872/5,005 8.1 707/236
+    1024    5,576/2,593 6,546/2,935 6,930/3,267 8,316/4,024 15,133/7,440 10.8 942/314
+  The compact figures are 2-3% above 13.11's. The builds differ (13.11 compiled ssfsha3 with
+  its unit test on, before T05; this one with it off, after T05); the cause was not isolated.
+  x86-64 -O2, microseconds (best of 15 runs pinned to one core; compact / fast): 768 KeyGen
+  41.4 / 25.8, Encaps 51.8 / 33.9, Decaps 69.3 / 45.3, DecapsFromSeed 121.3 / 82.6; the
+  full table is in ssfmlkem.md Cost.
+  Keccak share (from the difference between the forms and the per-permutation counts):
+  about two thirds of each operation with the compact form, a third with the fast one
+  (section 7 and earlier text estimated three quarters).
+  Flash, ssfmlkem.o per set combination (512/768/1024 enabled; M4 / M0+): 100 4,656 /
+  4,962; 010 4,652 / 4,962; 001 4,692 / 4,966; 110 4,652 / 4,958; 101 4,692 / 4,958; 011
+  4,688 / 4,958; 111 4,728 / 5,018 B; independent of the permutation form.
+  Static stack (stack.py) of KeyGen, ExpandKey, Encaps, Decaps, DecapsFromSeed, CheckEK,
+  CheckDK, M4, compact / fast: largest set 512: 2,984 2,992 3,056 3,064 3,808 32 504 / +136
+  each but CheckEK; 768: 3,496 3,504 3,568 3,576 4,320 32 504; 1024: 4,008 4,016 4,080 4,088
+  4,832 32 504. M0+: within 16 B of M4 compact; fast +184.
+  Painted stack (all sets enabled, Thumb-2, compact / fast): KeyGen 4,024 / 4,152, ExpandKey
+  4,048 / 4,176, Encaps and Decaps 4,120 / 4,248, DecapsFromSeed 4,872 / 5,000, CheckEK 28,
+  CheckDK 520 / 648; the same for every set used (the workspace is sized by the largest
+  enabled set). ARMv6-M: DecapsFromSeed 4,856 / 5,040.
+  U21 (measure only): _SSFMLKEMDivQ and _SSFMLKEMReduce forced inline in a scratch copy:
+  ML-KEM-768 Thumb-2 -2.1 .. -2.5% (compact), -4.6 .. -5.1% (fast); ARMv6-M -1.2 .. -1.4% /
+  -2.5 .. -2.9%; flash +134 B (M4), +114 B (M0+). Below the 10% U21 (b) would have used; no
+  change.
+  Documents: ssfmlkem.md Cost (both forms, Thumb-2 / ARMv6-M / x86-64; exchange 13.1 M vs
+  6.3 M; Keccak share corrected to two thirds; the T05 pointer folded in), Resources
+  4.6-4.7 KB / 3.8-5.0 KB with the levers; README ML-KEM row 4.6-4.7 KB / 3.8-5.0 KB and SHA-3
+  row 2.1-3.1 KB / 460-590 B (ranges.py replaces T05's by-hand 2.0-3.1 KB / 460-600 B);
+  ssfsha3.md Resources likewise, M0+ fast stack 650 B (static, was 660 painted); ssfsha3.md
+  gains the missing "resources" anchor (three earlier links and T05's two were broken) and
+  its "api-summary" anchor moves from above Resources to above API Summary.
+  Checks: doccheck ssfmlkem.md / ssfsha3.md 18 compiled, 18 skipped, pass; anchors in both
+  resolve. No source code changed.
+  Flagged, not changed: resources_plan.txt still says ssfmlkem is excluded; README has ten
+  broken "#resources" links into module docs without that anchor (ssfgobj, ssfini, ssfjson,
+  _fsm/README, ssfhttpc, ssfmqttc x2, ssfmpool, ssfargv, ssfcli); the other modules' README
+  stack figures above.

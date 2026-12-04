@@ -1,0 +1,393 @@
+/* --------------------------------------------------------------------------------------------- */
+/* Small System Framework                                                                        */
+/*                                                                                               */
+/* ssffssim.c                                                                                    */
+/* Provides a strict NOR flash simulator with fault injection for ssffs.                         */
+/*                                                                                               */
+/* BSD-3-Clause License                                                                          */
+/* Copyright 2026 Supurloop Software LLC                                                         */
+/*                                                                                               */
+/* Redistribution and use in source and binary forms, with or without modification, are          */
+/* permitted provided that the following conditions are met:                                     */
+/*                                                                                               */
+/* 1. Redistributions of source code must retain the above copyright notice, this list of        */
+/* conditions and the following disclaimer.                                                      */
+/* 2. Redistributions in binary form must reproduce the above copyright notice, this list of     */
+/* conditions and the following disclaimer in the documentation and/or other materials provided  */
+/* with the distribution.                                                                        */
+/* 3. Neither the name of the copyright holder nor the names of its contributors may be used to  */
+/* endorse or promote products derived from this software without specific prior written         */
+/* permission.                                                                                   */
+/*                                                                                               */
+/* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS   */
+/* OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF               */
+/* MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE    */
+/* COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL      */
+/* EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE */
+/* GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED    */
+/* AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING     */
+/* NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED  */
+/* OF THE POSSIBILITY OF SUCH DAMAGE.                                                            */
+/* --------------------------------------------------------------------------------------------- */
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <string.h>
+#include "ssfport.h"
+#include "ssf.h"
+#include "ssfassert.h"
+#include "ssfprng.h"
+#include "ssffssim.h"
+
+/* --------------------------------------------------------------------------------------------- */
+/* Defines                                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_SIM_MAGIC (0x4e4f5253ul)    /* 'NORS' */
+
+typedef enum
+{
+    SSF_FS_SIM_OP_NORMAL,
+    SSF_FS_SIM_OP_CUT,
+    SSF_FS_SIM_OP_FAIL,
+    SSF_FS_SIM_OP_OFF
+} SSFFSSimOp_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the validated simulator behind a port context.                                        */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSSim_t *_SSFFSSimFromCtx(void *ctx)
+{
+    SSFFSSim_t *sim = (SSFFSSim_t *)ctx;
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+    return sim;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Advances the fault countdowns for one program/erase op and returns how the op behaves.        */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSSimOp_t _SSFFSSimNextOp(SSFFSSim_t *sim)
+{
+    SSFFSSimOp_t op = SSF_FS_SIM_OP_NORMAL;
+
+    SSF_REQUIRE(sim != NULL);
+
+    /* Ops while powered off have no effect and do not advance the countdowns */
+    if (sim->isPoweredOff) return SSF_FS_SIM_OP_OFF;
+
+    /* Is a device failure armed? */
+    if (sim->isFailArmed)
+    {
+        /* Yes, does it fire on this op? */
+        if (sim->failRemaining == 0) { sim->isFailArmed = false; op = SSF_FS_SIM_OP_FAIL; }
+        else sim->failRemaining--;
+    }
+
+    /* Is a power cut armed? */
+    if (sim->isCutArmed)
+    {
+        /* Yes, does it fire on this op? A cut overrides a failure on the same op */
+        if (sim->cutRemaining == 0) { sim->isCutArmed = false; op = SSF_FS_SIM_OP_CUT; }
+        else sim->cutRemaining--;
+    }
+    return op;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Fills mask with len seeded random bytes.                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimRandom(SSFFSSim_t *sim, uint8_t *mask, size_t len)
+{
+    size_t chunk;
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(mask != NULL);
+
+    while (len > 0)
+    {
+        chunk = (len < SSF_PRNG_RANDOM_MAX_SIZE) ? len : SSF_PRNG_RANDOM_MAX_SIZE;
+        SSFPRNGGetRandom(&sim->prng, mask, chunk);
+        mask += chunk;
+        len -= chunk;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if any unit marked unreadable lies in [offset, offset + len).                    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSSimIsUnreadable(const SSFFSSim_t *sim, uint32_t offset, size_t len)
+{
+    uint16_t i;
+    uint32_t start;
+    uint32_t end;
+
+    SSF_REQUIRE(sim != NULL);
+
+    /* Widen the range to whole units */
+    start = offset - (offset % (uint32_t)sim->programUnit);
+    end = (uint32_t)(offset + len);
+    for (i = 0; i < sim->unreadableCount; i++)
+    {
+        if ((sim->unreadable[i] >= start) && (sim->unreadable[i] < end)) return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Initializes a simulated NOR device over mem and erases it to 0xFF.                            */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimInit(SSFFSSim_t *sim, uint8_t *mem, size_t memSize, uint16_t sectorCount,
+                  size_t sectorSize, size_t programUnit, uint32_t *eraseCountsOpt)
+{
+    uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic != SSF_FS_SIM_MAGIC);
+    SSF_REQUIRE(mem != NULL);
+    SSF_REQUIRE(sectorCount > 0);
+    SSF_REQUIRE((programUnit == 1u) || (programUnit == 2u) || (programUnit == 4u) ||
+                (programUnit == 8u) || (programUnit == 16u));
+    SSF_REQUIRE((sectorSize >= programUnit) && ((sectorSize % programUnit) == 0));
+    SSF_REQUIRE(sectorSize <= (0xffffffffull / sectorCount));
+    SSF_REQUIRE(memSize >= ((size_t)sectorCount * sectorSize));
+
+    memset(sim, 0, sizeof(SSFFSSim_t));
+    sim->mem = mem;
+    sim->memSize = (size_t)sectorCount * sectorSize;
+    sim->sectorCount = sectorCount;
+    sim->sectorSize = sectorSize;
+    sim->programUnit = programUnit;
+    sim->eraseCounts = eraseCountsOpt;
+    memset(seed, 0, sizeof(seed));
+    SSFPRNGInitContext(&sim->prng, seed, sizeof(seed));
+    memset(mem, 0xff, sim->memSize);
+    sim->magic = SSF_FS_SIM_MAGIC;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Deinitializes the simulator; the memory is left as is.                                        */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimDeInit(SSFFSSim_t *sim)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+
+    SSFPRNGDeInitContext(&sim->prng);
+    memset(sim, 0, sizeof(SSFFSSim_t));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if len bytes at offset were copied to buf, false if powered off or unreadable.   */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *buf, size_t len)
+{
+    SSFFSSim_t *sim = _SSFFSSimFromCtx(ctx);
+
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(len > 0);
+    SSF_REQUIRE((offset < sim->memSize) && (len <= (sim->memSize - offset)));
+
+    if (sim->isPoweredOff) return false;
+    if (_SSFFSSimIsUnreadable(sim, offset, len)) return false;
+    memcpy(buf, &sim->mem[offset], len);
+    sim->counters.reads++;
+    sim->counters.bytesRead += len;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if data was programmed at offset, false on a simulated cut, failure or power-off.*/
+/* Asserts if the range is misaligned, out of range or holds a unit that is not fully erased.    */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
+{
+    SSFFSSim_t *sim = _SSFFSSimFromCtx(ctx);
+    uint8_t mask[SSF_PRNG_RANDOM_MAX_SIZE];
+    size_t i;
+
+    SSF_REQUIRE(data != NULL);
+    SSF_REQUIRE(len > 0);
+    SSF_REQUIRE(((offset % sim->programUnit) == 0) && ((len % sim->programUnit) == 0));
+    SSF_REQUIRE((offset < sim->memSize) && (len <= (sim->memSize - offset)));
+    for (i = 0; i < len; i++) { SSF_REQUIRE(sim->mem[offset + i] == 0xffu); }
+
+    switch (_SSFFSSimNextOp(sim))
+    {
+    case SSF_FS_SIM_OP_NORMAL:
+        memcpy(&sim->mem[offset], data, len);
+        break;
+    case SSF_FS_SIM_OP_CUT:
+        sim->isPoweredOff = true;
+        if (sim->cutKind == SSF_FS_SIM_CUT_CLEAN) return false;
+        /* Torn: clear a seeded subset of the bits the op would clear */
+        for (i = 0; i < len; i++)
+        {
+            if ((i % sizeof(mask)) == 0) _SSFFSSimRandom(sim, mask, sizeof(mask));
+            sim->mem[offset + i] &= (uint8_t)(data[i] | (uint8_t)~mask[i % sizeof(mask)]);
+        }
+        sim->counters.programs++;
+        sim->counters.bytesProgrammed += len;
+        return false;
+    default:
+        return false;
+    }
+    sim->counters.programs++;
+    sim->counters.bytesProgrammed += len;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the sector at offset was erased to 0xFF, false on a cut, failure or power-off.*/
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSSimErase(void *ctx, uint32_t offset)
+{
+    SSFFSSim_t *sim = _SSFFSSimFromCtx(ctx);
+    uint8_t mask[SSF_PRNG_RANDOM_MAX_SIZE];
+    uint32_t sector;
+    uint16_t i;
+    uint16_t j;
+    size_t k;
+
+    SSF_REQUIRE(offset < sim->memSize);
+    SSF_REQUIRE((offset % sim->sectorSize) == 0);
+    sector = (uint32_t)(offset / sim->sectorSize);
+
+    switch (_SSFFSSimNextOp(sim))
+    {
+    case SSF_FS_SIM_OP_NORMAL:
+        memset(&sim->mem[offset], 0xff, sim->sectorSize);
+        /* Erase clears unreadable marks in the sector */
+        for (i = 0, j = 0; i < sim->unreadableCount; i++)
+        {
+            if ((sim->unreadable[i] / sim->sectorSize) != sector)
+            { sim->unreadable[j] = sim->unreadable[i]; j++; }
+        }
+        sim->unreadableCount = j;
+        break;
+    case SSF_FS_SIM_OP_CUT:
+        sim->isPoweredOff = true;
+        if (sim->cutKind == SSF_FS_SIM_CUT_CLEAN) return false;
+        /* Torn: set a seeded subset of the sector's 0 bits to 1 */
+        for (k = 0; k < sim->sectorSize; k++)
+        {
+            if ((k % sizeof(mask)) == 0) _SSFFSSimRandom(sim, mask, sizeof(mask));
+            sim->mem[offset + k] |= mask[k % sizeof(mask)];
+        }
+        sim->counters.erases++;
+        if (sim->eraseCounts != NULL) sim->eraseCounts[sector]++;
+        return false;
+    default:
+        return false;
+    }
+    sim->counters.erases++;
+    if (sim->eraseCounts != NULL) sim->eraseCounts[sector]++;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reseeds the generator of torn-op bit patterns.                                                */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimSetSeed(SSFFSSim_t *sim, const uint8_t *seed, size_t seedLen)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+    SSF_REQUIRE(seed != NULL);
+    SSF_REQUIRE(seedLen == SSF_PRNG_ENTROPY_SIZE);
+
+    SSFPRNGDeInitContext(&sim->prng);
+    SSFPRNGInitContext(&sim->prng, seed, seedLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Arms a power cut at the opIndex-th program/erase op from now (0 = next op).                   */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimCutAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimCut_t kind)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+    SSF_REQUIRE((kind > SSF_FS_SIM_CUT_MIN) && (kind < SSF_FS_SIM_CUT_MAX));
+
+    sim->cutRemaining = opIndex;
+    sim->cutKind = kind;
+    sim->isCutArmed = true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Arms a device failure at the opIndex-th program/erase op from now (0 = next op).              */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimFailAt(SSFFSSim_t *sim, uint32_t opIndex)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+
+    sim->failRemaining = opIndex;
+    sim->isFailArmed = true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Restores power after a cut; device contents are kept.                                         */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimPowerOn(SSFFSSim_t *sim)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+
+    sim->isPoweredOff = false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Inverts one bit of the device, simulating decay.                                              */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+    SSF_REQUIRE(offset < sim->memSize);
+    SSF_REQUIRE(bit < 8u);
+
+    sim->mem[offset] ^= (uint8_t)(1u << bit);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the unit holding offset now fails reads until its sector is erased, false if  */
+/* SSF_FS_SIM_MAX_UNREADABLE units are already marked.                                           */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset)
+{
+    uint32_t unit;
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+    SSF_REQUIRE(offset < sim->memSize);
+
+    unit = offset - (offset % (uint32_t)sim->programUnit);
+    if (_SSFFSSimIsUnreadable(sim, unit, sim->programUnit)) return true;
+    if (sim->unreadableCount >= SSF_FS_SIM_MAX_UNREADABLE) return false;
+    sim->unreadable[sim->unreadableCount] = unit;
+    sim->unreadableCount++;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Copies the op counters to counters.                                                           */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimGetCounters(const SSFFSSim_t *sim, SSFFSSimCounters_t *counters)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+    SSF_REQUIRE(counters != NULL);
+
+    memcpy(counters, &sim->counters, sizeof(SSFFSSimCounters_t));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Zeroes the op counters; per-sector erase counts are kept.                                     */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimResetCounters(SSFFSSim_t *sim)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+
+    memset(&sim->counters, 0, sizeof(SSFFSSimCounters_t));
+}

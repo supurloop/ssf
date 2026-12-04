@@ -201,6 +201,12 @@
     <ClCompile Include="_storage\ssffs_ut.c">
       <Filter>_storage</Filter>
     </ClCompile>
+    <ClCompile Include="..\_storage\ssffssim.c">
+      <Filter>_storage</Filter>
+    </ClCompile>
+    <ClCompile Include="_storage\ssffssim_ut.c">
+      <Filter>_storage</Filter>
+    </ClCompile>
     <ClCompile Include="..\_struct\ssfbfifo.c">
       <Filter>_struct</Filter>
     </ClCompile>
@@ -746,6 +752,9 @@
       <Filter>_storage</Filter>
     </ClInclude>
     <ClInclude Include="..\_storage\ssffs.h">
+      <Filter>_storage</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_storage\ssffssim.h">
       <Filter>_storage</Filter>
     </ClInclude>
     <ClInclude Include="..\_struct\ssfbfifo.h">

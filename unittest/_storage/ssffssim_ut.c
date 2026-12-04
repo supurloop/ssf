@@ -1,0 +1,306 @@
+/* --------------------------------------------------------------------------------------------- */
+/* Small System Framework                                                                        */
+/*                                                                                               */
+/* ssffssim_ut.c                                                                                 */
+/* Provides unit test for the strict NOR flash simulator.                                        */
+/*                                                                                               */
+/* BSD-3-Clause License                                                                          */
+/* Copyright 2026 Supurloop Software LLC                                                         */
+/*                                                                                               */
+/* Redistribution and use in source and binary forms, with or without modification, are          */
+/* permitted provided that the following conditions are met:                                     */
+/*                                                                                               */
+/* 1. Redistributions of source code must retain the above copyright notice, this list of        */
+/* conditions and the following disclaimer.                                                      */
+/* 2. Redistributions in binary form must reproduce the above copyright notice, this list of     */
+/* conditions and the following disclaimer in the documentation and/or other materials provided  */
+/* with the distribution.                                                                        */
+/* 3. Neither the name of the copyright holder nor the names of its contributors may be used to  */
+/* endorse or promote products derived from this software without specific prior written         */
+/* permission.                                                                                   */
+/*                                                                                               */
+/* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS   */
+/* OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF               */
+/* MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE    */
+/* COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL      */
+/* EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE */
+/* GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED    */
+/* AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING     */
+/* NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED  */
+/* OF THE POSSIBILITY OF SUCH DAMAGE.                                                            */
+/* --------------------------------------------------------------------------------------------- */
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include "ssfport.h"
+#include "ssf.h"
+#include "ssfassert.h"
+#include "ssfprng.h"
+#include "ssffssim.h"
+
+#if SSF_CONFIG_FSSIM_UNIT_TEST == 1
+
+/* --------------------------------------------------------------------------------------------- */
+/* Defines                                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_SIM_UT_SECTORS     (4u)
+#define SSF_FS_SIM_UT_SECTOR_SIZE (512u)
+#define SSF_FS_SIM_UT_MEM_SIZE    (SSF_FS_SIM_UT_SECTORS * SSF_FS_SIM_UT_SECTOR_SIZE)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit test data                                                                                */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _ssfFSSimUTMem[SSF_FS_SIM_UT_MEM_SIZE];
+static uint32_t _ssfFSSimUTEraseCounts[SSF_FS_SIM_UT_SECTORS];
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if len bytes at buf all equal val.                                               */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSSimUTAllEqual(const uint8_t *buf, size_t len, uint8_t val)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++) { if (buf[i] != val) return false; }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Initializes sim over the unit test memory with the given program unit.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTInit(SSFFSSim_t *sim, size_t programUnit)
+{
+    memset(sim, 0, sizeof(SSFFSSim_t));
+    memset(_ssfFSSimUTMem, 0x5a, sizeof(_ssfFSSimUTMem));
+    memset(_ssfFSSimUTEraseCounts, 0, sizeof(_ssfFSSimUTEraseCounts));
+    SSFFSSimInit(sim, _ssfFSSimUTMem, sizeof(_ssfFSSimUTMem), SSF_FS_SIM_UT_SECTORS,
+                 SSF_FS_SIM_UT_SECTOR_SIZE, programUnit, _ssfFSSimUTEraseCounts);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the argument contracts of SSFFSSimInit() and SSFFSSimDeInit().                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTInitDBC(void)
+{
+    SSFFSSim_t sim;
+    SSFFSSimCounters_t counters;
+
+    memset(&sim, 0, sizeof(sim));
+    SSF_ASSERT_TEST(SSFFSSimInit(NULL, _ssfFSSimUTMem, SSF_FS_SIM_UT_MEM_SIZE,
+                                 SSF_FS_SIM_UT_SECTORS, SSF_FS_SIM_UT_SECTOR_SIZE, 1, NULL));
+    SSF_ASSERT_TEST(SSFFSSimInit(&sim, NULL, SSF_FS_SIM_UT_MEM_SIZE,
+                                 SSF_FS_SIM_UT_SECTORS, SSF_FS_SIM_UT_SECTOR_SIZE, 1, NULL));
+    SSF_ASSERT_TEST(SSFFSSimInit(&sim, _ssfFSSimUTMem, SSF_FS_SIM_UT_MEM_SIZE - 1u,
+                                 SSF_FS_SIM_UT_SECTORS, SSF_FS_SIM_UT_SECTOR_SIZE, 1, NULL));
+    SSF_ASSERT_TEST(SSFFSSimInit(&sim, _ssfFSSimUTMem, 0, 0, SSF_FS_SIM_UT_SECTOR_SIZE, 1,
+                                 NULL));
+    SSF_ASSERT_TEST(SSFFSSimInit(&sim, _ssfFSSimUTMem, SSF_FS_SIM_UT_MEM_SIZE,
+                                 SSF_FS_SIM_UT_SECTORS, SSF_FS_SIM_UT_SECTOR_SIZE, 0, NULL));
+    SSF_ASSERT_TEST(SSFFSSimInit(&sim, _ssfFSSimUTMem, SSF_FS_SIM_UT_MEM_SIZE,
+                                 SSF_FS_SIM_UT_SECTORS, SSF_FS_SIM_UT_SECTOR_SIZE, 3, NULL));
+    SSF_ASSERT_TEST(SSFFSSimInit(&sim, _ssfFSSimUTMem, SSF_FS_SIM_UT_MEM_SIZE,
+                                 SSF_FS_SIM_UT_SECTORS, SSF_FS_SIM_UT_SECTOR_SIZE, 32, NULL));
+    SSF_ASSERT_TEST(SSFFSSimInit(&sim, _ssfFSSimUTMem, SSF_FS_SIM_UT_SECTORS * 24u,
+                                 SSF_FS_SIM_UT_SECTORS, 24u, 16, NULL));
+
+    /* Init erases memory and clears counters; double init asserts; DeInit allows reinit */
+    _SSFFSSimUTInit(&sim, 1);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, sizeof(_ssfFSSimUTMem), 0xffu));
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.reads == 0) && (counters.programs == 0) && (counters.erases == 0));
+    SSF_ASSERT((counters.bytesRead == 0) && (counters.bytesProgrammed == 0));
+    SSF_ASSERT_TEST(SSFFSSimInit(&sim, _ssfFSSimUTMem, SSF_FS_SIM_UT_MEM_SIZE,
+                                 SSF_FS_SIM_UT_SECTORS, SSF_FS_SIM_UT_SECTOR_SIZE, 1, NULL));
+    SSFFSSimDeInit(&sim);
+    SSF_ASSERT_TEST(SSFFSSimDeInit(&sim));
+    SSF_ASSERT_TEST(SSFFSSimDeInit(NULL));
+    SSF_ASSERT_TEST(SSFFSSimGetCounters(&sim, &counters));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests NOR semantics and rule enforcement for one program unit size.                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTRules(size_t pu)
+{
+    SSFFSSim_t sim;
+    SSFFSSimCounters_t counters;
+    uint8_t data[64];
+    uint8_t buf[64];
+    size_t i;
+
+    _SSFFSSimUTInit(&sim, pu);
+    for (i = 0; i < sizeof(data); i++) data[i] = (uint8_t)(i * 37u);
+
+    /* Program then read back, read is not alignment restricted */
+    SSF_ASSERT(SSFFSSimProgram(&sim, (uint32_t)pu, data, 32));
+    SSF_ASSERT(SSFFSSimRead(&sim, (uint32_t)pu, buf, 32));
+    SSF_ASSERT(memcmp(buf, data, 32) == 0);
+    SSF_ASSERT(SSFFSSimRead(&sim, (uint32_t)pu + 1u, buf, 3));
+    SSF_ASSERT(memcmp(buf, &data[1], 3) == 0);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, pu, 0xffu));
+
+    /* A unit may be programmed only when fully erased */
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, (uint32_t)pu, data, pu));
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 0, data, 2u * pu));
+
+    /* Alignment, length and range */
+    if (pu > 1u)
+    {
+        SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 1024u + 1u, data, pu));
+        SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 1024u, data, pu + 1u));
+    }
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 1024u, data, 0));
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 1024u, NULL, pu));
+    SSF_ASSERT_TEST(SSFFSSimProgram(NULL, 1024u, data, pu));
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, (uint32_t)(SSF_FS_SIM_UT_MEM_SIZE - pu), data,
+                                    2u * pu));
+    SSF_ASSERT_TEST(SSFFSSimRead(&sim, SSF_FS_SIM_UT_MEM_SIZE - 1u, buf, 2));
+    SSF_ASSERT_TEST(SSFFSSimRead(&sim, 0, NULL, 2));
+    SSF_ASSERT_TEST(SSFFSSimRead(&sim, 0, buf, 0));
+    SSF_ASSERT_TEST(SSFFSSimErase(&sim, 1));
+    SSF_ASSERT_TEST(SSFFSSimErase(&sim, SSF_FS_SIM_UT_MEM_SIZE));
+
+    /* Erase restores 0xFF to one sector only and counts per sector */
+    SSF_ASSERT(SSFFSSimProgram(&sim, SSF_FS_SIM_UT_SECTOR_SIZE, data, 32));
+    SSF_ASSERT(SSFFSSimErase(&sim, 0));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu));
+    SSF_ASSERT(memcmp(&_ssfFSSimUTMem[SSF_FS_SIM_UT_SECTOR_SIZE], data, 32) == 0);
+    SSF_ASSERT(SSFFSSimErase(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT(SSFFSSimErase(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT((_ssfFSSimUTEraseCounts[0] == 1) && (_ssfFSSimUTEraseCounts[1] == 2));
+    SSF_ASSERT((_ssfFSSimUTEraseCounts[2] == 0) && (_ssfFSSimUTEraseCounts[3] == 0));
+
+    /* Counters */
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.programs == 2) && (counters.bytesProgrammed == 64));
+    SSF_ASSERT((counters.reads == 2) && (counters.bytesRead == 35));
+    SSF_ASSERT(counters.erases == 3);
+    SSFFSSimResetCounters(&sim);
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.reads == 0) && (counters.programs == 0) && (counters.erases == 0));
+    SSF_ASSERT(_ssfFSSimUTEraseCounts[1] == 2);
+    SSFFSSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests power cuts, device failures, bit flips and unreadable units.                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTFaults(size_t pu)
+{
+    SSFFSSim_t sim;
+    uint8_t zeros[64];
+    uint8_t buf[128];
+    uint8_t first[64];
+    uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+    uint32_t i;
+
+    memset(zeros, 0, sizeof(zeros));
+    memset(seed, 0, sizeof(seed));
+
+    /* Clean cut at the second program/erase op; reads are not counted */
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimCutAt(&sim, 1, SSF_FS_SIM_CUT_CLEAN);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 8));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, 16));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, 16) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[64], 16, 0xffu));
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 8) == false);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 128, zeros, 16) == false);
+    SSF_ASSERT(SSFFSSimErase(&sim, 0) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, 16, 0x00u));
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, 16));
+    SSF_ASSERT(SSFFSSimErase(&sim, 0));
+    SSFFSSimDeInit(&sim);
+
+    /* Torn program clears a seeded subset of the bits the op would clear */
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_TORN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, sizeof(zeros)) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, sizeof(zeros), 0xffu) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, sizeof(zeros), 0x00u) == false);
+    memcpy(first, _ssfFSSimUTMem, sizeof(first));
+    SSFFSSimDeInit(&sim);
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_TORN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, sizeof(zeros)) == false);
+    SSF_ASSERT(memcmp(first, _ssfFSSimUTMem, sizeof(first)) == 0);
+    SSFFSSimDeInit(&sim);
+    _SSFFSSimUTInit(&sim, pu);
+    seed[0] = 1;
+    SSFFSSimSetSeed(&sim, seed, sizeof(seed));
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_TORN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, sizeof(zeros)) == false);
+    SSF_ASSERT(memcmp(first, _ssfFSSimUTMem, sizeof(first)) != 0);
+    SSFFSSimDeInit(&sim);
+
+    /* Torn erase sets a seeded subset of the sector's 0 bits to 1 */
+    _SSFFSSimUTInit(&sim, pu);
+    for (i = 0; i < SSF_FS_SIM_UT_SECTOR_SIZE; i += (uint32_t)sizeof(zeros))
+    { SSF_ASSERT(SSFFSSimProgram(&sim, i, zeros, sizeof(zeros))); }
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_TORN);
+    SSF_ASSERT(SSFFSSimErase(&sim, 0) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0x00u) == false);
+    SSF_ASSERT(_ssfFSSimUTEraseCounts[0] == 1);
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT(SSFFSSimErase(&sim, 0));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu));
+    SSFFSSimDeInit(&sim);
+
+    /* Device failure: the op fails with no change, power stays on */
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimFailAt(&sim, 1);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, 16));
+    SSF_ASSERT(SSFFSSimErase(&sim, SSF_FS_SIM_UT_SECTOR_SIZE) == false);
+    SSF_ASSERT(_ssfFSSimUTEraseCounts[1] == 0);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, 16));
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 8));
+    SSFFSSimDeInit(&sim);
+
+    /* Bit flips */
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimFlipBit(&sim, 5, 3);
+    SSF_ASSERT(_ssfFSSimUTMem[5] == 0xf7u);
+    SSFFSSimFlipBit(&sim, 5, 3);
+    SSF_ASSERT(_ssfFSSimUTMem[5] == 0xffu);
+    SSF_ASSERT_TEST(SSFFSSimFlipBit(&sim, 5, 8));
+    SSF_ASSERT_TEST(SSFFSSimFlipBit(&sim, SSF_FS_SIM_UT_MEM_SIZE, 0));
+
+    /* Unreadable units fail reads that cover them until their sector is erased */
+    SSF_ASSERT(SSFFSSimSetUnreadable(&sim, (uint32_t)(4u * pu) + (uint32_t)(pu - 1u)));
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 4u * pu));
+    SSF_ASSERT(SSFFSSimRead(&sim, (uint32_t)(5u * pu), buf, pu));
+    SSF_ASSERT(SSFFSSimRead(&sim, (uint32_t)(4u * pu), buf, 1) == false);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, (4u * pu) + 1u) == false);
+    for (i = 1; i < SSF_FS_SIM_MAX_UNREADABLE; i++)
+    { SSF_ASSERT(SSFFSSimSetUnreadable(&sim, SSF_FS_SIM_UT_SECTOR_SIZE + (i * 16u))); }
+    SSF_ASSERT(SSFFSSimSetUnreadable(&sim, 2u * SSF_FS_SIM_UT_SECTOR_SIZE) == false);
+    SSF_ASSERT(SSFFSSimErase(&sim, 0));
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, (4u * pu) + 1u));
+    SSF_ASSERT(SSFFSSimSetUnreadable(&sim, 2u * SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT_TEST(SSFFSSimSetUnreadable(&sim, SSF_FS_SIM_UT_MEM_SIZE));
+
+    /* Argument contracts of the fault hooks */
+    SSF_ASSERT_TEST(SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_MAX));
+    SSF_ASSERT_TEST(SSFFSSimCutAt(NULL, 0, SSF_FS_SIM_CUT_CLEAN));
+    SSF_ASSERT_TEST(SSFFSSimFailAt(NULL, 0));
+    SSF_ASSERT_TEST(SSFFSSimSetSeed(&sim, seed, sizeof(seed) - 1u));
+    SSF_ASSERT_TEST(SSFFSSimSetSeed(&sim, NULL, sizeof(seed)));
+    SSF_ASSERT_TEST(SSFFSSimPowerOn(NULL));
+    SSFFSSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the strict NOR flash simulator.                                                    */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimUnitTest(void)
+{
+    _SSFFSSimUTInitDBC();
+    _SSFFSSimUTRules(1);
+    _SSFFSSimUTRules(16);
+    _SSFFSSimUTFaults(1);
+    _SSFFSSimUTFaults(16);
+}
+#endif /* SSF_CONFIG_FSSIM_UNIT_TEST */

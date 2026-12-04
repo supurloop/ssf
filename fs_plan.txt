@@ -59,6 +59,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              outcome enum; no doc until FS-M09). FS-M01 implemented 2026-12-04 (17.6),
              commit c3169b8. FS-M02 detailed plan written 2026-12-04 (section 18);
              D66..D71 approved 2026-12-04 (all as recommended).
+             FS-M02 implemented 2026-12-04 (18.6).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -1960,3 +1961,24 @@ D71  Simulator geometry.
   ssffssim tests pass (spot-checked with a module-only driver, plus ASan/UBSan); ssffs
   still builds with SSF_FS_ENABLE_STORAGE_SIM 0 and app-defined port macros (compile
   check) and 1; other modules unchanged.
+
+18.6 Result (2026-12-04)
+  Implemented as planned. Spot-checked with a module-only driver (ssffssim + ssffs tests;
+  default options, SSF_FS_ENABLE_ENCRYPTION 1, ASan/UBSan; build-linux warning flags plus
+  -Werror); a mutation (dropping the erased-unit check) fails the test; ssffs.c compiles
+  with SSF_FS_ENABLE_STORAGE_SIM 0 plus app port macros, and #errors without them; full
+  Linux unit test binary builds and links; full ./ssf not run. Notes where the code
+  refines the plan:
+  - One cut kind, SSF_FS_SIM_CUT_TORN, acts as TORN_PROGRAM or TORN_ERASE by op type
+    (enum SSF_FS_SIM_CUT_CLEAN / _TORN).
+  - Counting: cut, fault and countdown apply to program/erase only. Totals and per-sector
+    erase counts include a torn op (it touched the cells) but not a clean cut, a device
+    failure, or an op while powered off; reads count only when they succeed. A cut and a
+    failure on the same op: the cut wins.
+  - CutAt/FailAt indices are relative to the call (0 = next program/erase op).
+  - SSFFSSimInit leaves the caller's per-sector erase count array as is (persists across
+    simulated reboots); DeInit leaves memory as is.
+  - Limitation: the erased-unit check reads the cells, so programming all-0xFF data and
+    then programming that unit again is not detected (no per-unit programmed bitmap).
+  - SSFFSSimSetUnreadable of an already marked unit returns true without using a slot.
+  - ssffssim links ssfprng, ssfaes and ssfcrypt (already in every unit test build).

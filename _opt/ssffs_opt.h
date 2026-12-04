@@ -48,6 +48,21 @@ extern "C" {
 #define SSF_FS_ENABLE_ENCRYPTION    (0u)
 #endif
 
+/* 1 to use the ssffssim NOR simulator as the port, 0 to define SSF_FS_PORT_READ/PROGRAM/ERASE */
+#ifndef SSF_FS_ENABLE_STORAGE_SIM
+#define SSF_FS_ENABLE_STORAGE_SIM   (1u)
+#endif
+#if SSF_FS_ENABLE_STORAGE_SIM == 0
+/* bool SSF_FS_PORT_READ(void *ctx, uint32_t offset, uint8_t *buf, size_t len)            */
+/* bool SSF_FS_PORT_PROGRAM(void *ctx, uint32_t offset, const uint8_t *data, size_t len)  */
+/* bool SSF_FS_PORT_ERASE(void *ctx, uint32_t offset)                                     */
+#endif
+
+/* Most unreadable units one ssffssim instance can simulate at once */
+#ifndef SSF_FS_SIM_MAX_UNREADABLE
+#define SSF_FS_SIM_MAX_UNREADABLE   (8u)
+#endif
+
 /* Optionally add a packed struct attribute for the on-flash records */
 #ifndef SSF_FS_TYPEDEF_STRUCT
 #define SSF_FS_TYPEDEF_STRUCT       typedef struct
@@ -76,6 +91,12 @@ extern "C" {
 #if (SSF_FS_WORK_BUF_SIZE < SSF_FS_PROGRAM_UNIT) || \
     ((SSF_FS_WORK_BUF_SIZE % SSF_FS_PROGRAM_UNIT) != 0u)
 #error SSF_FS_WORK_BUF_SIZE must be a multiple of SSF_FS_PROGRAM_UNIT.
+#endif
+#if (SSF_FS_ENABLE_STORAGE_SIM != 0u) && (SSF_FS_ENABLE_STORAGE_SIM != 1u)
+#error SSF_FS_ENABLE_STORAGE_SIM must be 0 or 1.
+#endif
+#if (SSF_FS_SIM_MAX_UNREADABLE < 1u) || (SSF_FS_SIM_MAX_UNREADABLE > 255u)
+#error SSF_FS_SIM_MAX_UNREADABLE must be 1..255.
 #endif
 #if (SSF_FS_ENABLE_ENCRYPTION != 0u) && (SSF_FS_ENABLE_ENCRYPTION != 1u)
 #error SSF_FS_ENABLE_ENCRYPTION must be 0 or 1.

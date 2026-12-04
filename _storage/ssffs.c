@@ -43,6 +43,17 @@
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_FS_INIT_MAGIC (0x53534653ul)   /* 'SSFS' */
 
+#if SSF_FS_ENABLE_STORAGE_SIM == 1
+#include "ssffssim.h"
+#define SSF_FS_PORT_READ(ctx, offset, buf, len) SSFFSSimRead(ctx, offset, buf, len)
+#define SSF_FS_PORT_PROGRAM(ctx, offset, data, len) SSFFSSimProgram(ctx, offset, data, len)
+#define SSF_FS_PORT_ERASE(ctx, offset) SSFFSSimErase(ctx, offset)
+#else
+#if !defined(SSF_FS_PORT_READ) || !defined(SSF_FS_PORT_PROGRAM) || !defined(SSF_FS_PORT_ERASE)
+#error SSF_FS_ENABLE_STORAGE_SIM is 0: define SSF_FS_PORT_READ, _PROGRAM and _ERASE.
+#endif
+#endif /* SSF_FS_ENABLE_STORAGE_SIM */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if nameStr is 1..SSF_FS_NAME_MAX_LEN characters from A-Z a-z 0-9 . _ -.          */
 /* --------------------------------------------------------------------------------------------- */

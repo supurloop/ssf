@@ -1,0 +1,117 @@
+/* --------------------------------------------------------------------------------------------- */
+/* Small System Framework                                                                        */
+/*                                                                                               */
+/* ssffssim.h                                                                                    */
+/* Provides a strict NOR flash simulator with fault injection for ssffs.                         */
+/*                                                                                               */
+/* BSD-3-Clause License                                                                          */
+/* Copyright 2026 Supurloop Software LLC                                                         */
+/*                                                                                               */
+/* Redistribution and use in source and binary forms, with or without modification, are          */
+/* permitted provided that the following conditions are met:                                     */
+/*                                                                                               */
+/* 1. Redistributions of source code must retain the above copyright notice, this list of        */
+/* conditions and the following disclaimer.                                                      */
+/* 2. Redistributions in binary form must reproduce the above copyright notice, this list of     */
+/* conditions and the following disclaimer in the documentation and/or other materials provided  */
+/* with the distribution.                                                                        */
+/* 3. Neither the name of the copyright holder nor the names of its contributors may be used to  */
+/* endorse or promote products derived from this software without specific prior written         */
+/* permission.                                                                                   */
+/*                                                                                               */
+/* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS   */
+/* OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF               */
+/* MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE    */
+/* COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL      */
+/* EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE */
+/* GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED    */
+/* AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING     */
+/* NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED  */
+/* OF THE POSSIBILITY OF SUCH DAMAGE.                                                            */
+/* --------------------------------------------------------------------------------------------- */
+#ifndef SSFFSSIM_H_INCLUDE
+#define SSFFSSIM_H_INCLUDE
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include "ssfport.h"
+#include "ssfprng.h"
+#include "ssffs_opt.h"
+
+/* --------------------------------------------------------------------------------------------- */
+/* Typedefs                                                                                      */
+/* --------------------------------------------------------------------------------------------- */
+typedef enum
+{
+    SSF_FS_SIM_CUT_MIN = -1,
+    SSF_FS_SIM_CUT_CLEAN,              /* The cut op has no effect */
+    SSF_FS_SIM_CUT_TORN,               /* The cut op takes partial, seeded effect */
+    SSF_FS_SIM_CUT_MAX
+} SSFFSSimCut_t;
+
+typedef struct
+{
+    uint64_t reads;
+    uint64_t bytesRead;
+    uint64_t programs;
+    uint64_t bytesProgrammed;
+    uint64_t erases;
+} SSFFSSimCounters_t;
+
+/* Caller allocated; fields are private to ssffssim */
+typedef struct
+{
+    uint8_t *mem;
+    size_t memSize;
+    size_t sectorSize;
+    size_t programUnit;
+    uint32_t *eraseCounts;
+    uint16_t sectorCount;
+    SSFFSSimCounters_t counters;
+    SSFPRNGContext_t prng;
+    uint32_t cutRemaining;
+    SSFFSSimCut_t cutKind;
+    bool isCutArmed;
+    uint32_t failRemaining;
+    bool isFailArmed;
+    bool isPoweredOff;
+    uint32_t unreadable[SSF_FS_SIM_MAX_UNREADABLE];
+    uint16_t unreadableCount;
+    uint32_t magic;
+} SSFFSSim_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* External interface                                                                            */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimInit(SSFFSSim_t *sim, uint8_t *mem, size_t memSize, uint16_t sectorCount,
+                  size_t sectorSize, size_t programUnit, uint32_t *eraseCountsOpt);
+void SSFFSSimDeInit(SSFFSSim_t *sim);
+bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *buf, size_t len);
+bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
+bool SSFFSSimErase(void *ctx, uint32_t offset);
+void SSFFSSimSetSeed(SSFFSSim_t *sim, const uint8_t *seed, size_t seedLen);
+void SSFFSSimCutAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimCut_t kind);
+void SSFFSSimFailAt(SSFFSSim_t *sim, uint32_t opIndex);
+void SSFFSSimPowerOn(SSFFSSim_t *sim);
+void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
+bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset);
+void SSFFSSimGetCounters(const SSFFSSim_t *sim, SSFFSSimCounters_t *counters);
+void SSFFSSimResetCounters(SSFFSSim_t *sim);
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit test                                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+#if SSF_CONFIG_FSSIM_UNIT_TEST == 1
+void SSFFSSimUnitTest(void);
+#endif /* SSF_CONFIG_FSSIM_UNIT_TEST */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SSFFSSIM_H_INCLUDE */

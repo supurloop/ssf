@@ -58,7 +58,11 @@ extern "C" {
     ((((n) + SSF_FS_PROGRAM_UNIT - 1u) / SSF_FS_PROGRAM_UNIT) * SSF_FS_PROGRAM_UNIT)
 #define SSF_FS_HEADER_SIZE (36u)                /* Encoded header, CRC included */
 #define SSF_FS_HEADER_PROG_SIZE SSF_FS_ROUND_UP_PU(SSF_FS_HEADER_SIZE)
-#define SSF_FS_HEADER_REGION (SSF_FS_HEADER_PROG_SIZE + SSF_FS_PROGRAM_UNIT) /* + obsolete unit */
+/* Header region (D96): two header copies, then two obsolete units */
+#define SSF_FS_HEADER_COPY_OFFSET(c) ((uint32_t)(c) * SSF_FS_HEADER_PROG_SIZE)
+#define SSF_FS_OBSOLETE_OFFSET(c) \
+    ((2u * SSF_FS_HEADER_PROG_SIZE) + ((uint32_t)(c) * SSF_FS_PROGRAM_UNIT))
+#define SSF_FS_HEADER_REGION (2u * (SSF_FS_HEADER_PROG_SIZE + SSF_FS_PROGRAM_UNIT))
 #define SSF_FS_SLOT_SIZE (39u)                  /* Encoded slot, CRC included */
 #define SSF_FS_SLOT_PROG_SIZE SSF_FS_ROUND_UP_PU(SSF_FS_SLOT_SIZE)
 #define SSF_FS_SLOT_REGION (SSF_FS_SLOT_PROG_SIZE + SSF_FS_PROGRAM_UNIT)  /* + status unit */

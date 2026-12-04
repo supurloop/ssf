@@ -54,6 +54,11 @@ extern "C" {
 #endif
 #endif
 
+/* 1 to run the decay unit test on every bit of its volume (slow), else 0 */
+#ifndef SSF_FS_EXHAUSTIVE_UNIT_TEST
+#define SSF_FS_EXHAUSTIVE_UNIT_TEST (0u)
+#endif
+
 /* 1 to use the ssffssim NOR simulator as the port, 0 to define SSF_FS_PORT_READ/PROGRAM/ERASE */
 #ifndef SSF_FS_ENABLE_STORAGE_SIM
 #define SSF_FS_ENABLE_STORAGE_SIM   (1u)
@@ -101,6 +106,9 @@ extern "C" {
 #endif
 #if (SSF_FS_SIM_MAX_UNREADABLE < 1u) || (SSF_FS_SIM_MAX_UNREADABLE > 255u)
 #error SSF_FS_SIM_MAX_UNREADABLE must be 1..255.
+#endif
+#if (SSF_FS_EXHAUSTIVE_UNIT_TEST != 0u) && (SSF_FS_EXHAUSTIVE_UNIT_TEST != 1u)
+#error SSF_FS_EXHAUSTIVE_UNIT_TEST must be 0 or 1.
 #endif
 #if (SSF_FS_ENABLE_ENCRYPTION != 0u) && (SSF_FS_ENABLE_ENCRYPTION != 1u)
 #error SSF_FS_ENABLE_ENCRYPTION must be 0 or 1.

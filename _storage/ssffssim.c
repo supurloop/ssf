@@ -96,6 +96,33 @@ static SSFFSSimOp_t _SSFFSSimNextOp(SSFFSSim_t *sim)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if a bit of the byte at offset decayed 1 -> 0 since its sector was last erased.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSSimIsDecayed(const SSFFSSim_t *sim, uint32_t offset)
+{
+    uint16_t i;
+
+    for (i = 0; i < sim->decayedCount; i++) { if (sim->decayed[i] == offset) return true; }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Forgets decayed bytes in len bytes at offset (programmed or erased).                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimForgetDecayed(SSFFSSim_t *sim, uint32_t offset, size_t len)
+{
+    uint16_t i;
+    uint16_t j;
+
+    for (i = 0, j = 0; i < sim->decayedCount; i++)
+    {
+        if ((sim->decayed[i] < offset) || ((sim->decayed[i] - offset) >= len))
+        { sim->decayed[j] = sim->decayed[i]; j++; }
+    }
+    sim->decayedCount = j;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Fills mask with len seeded random bytes.                                                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimRandom(SSFFSSim_t *sim, uint8_t *mask, size_t len)
@@ -212,16 +239,20 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     SSF_REQUIRE(len > 0);
     SSF_REQUIRE(((offset % sim->programUnit) == 0) && ((len % sim->programUnit) == 0));
     SSF_REQUIRE((offset < sim->memSize) && (len <= (sim->memSize - offset)));
-    for (i = 0; i < len; i++) { SSF_REQUIRE(sim->mem[offset + i] == 0xffu); }
+    for (i = 0; i < len; i++)
+    { SSF_REQUIRE((sim->mem[offset + i] == 0xffu) || _SSFFSSimIsDecayed(sim, offset + i)); }
 
     switch (_SSFFSSimNextOp(sim))
     {
     case SSF_FS_SIM_OP_NORMAL:
-        memcpy(&sim->mem[offset], data, len);
+        /* A program only clears bits: a decayed 0 stays 0 */
+        for (i = 0; i < len; i++) sim->mem[offset + i] &= data[i];
+        _SSFFSSimForgetDecayed(sim, offset, len);
         break;
     case SSF_FS_SIM_OP_CUT:
         sim->isPoweredOff = true;
         if (sim->cutKind == SSF_FS_SIM_CUT_CLEAN) return false;
+        _SSFFSSimForgetDecayed(sim, offset, len);
         if (sim->cutKind == SSF_FS_SIM_CUT_SPARSE)
         {
             /* Sparse: at most one bit the op would clear per span, an op cut early (D95) */
@@ -272,13 +303,14 @@ bool SSFFSSimErase(void *ctx, uint32_t offset)
     {
     case SSF_FS_SIM_OP_NORMAL:
         memset(&sim->mem[offset], 0xff, sim->sectorSize);
-        /* Erase clears unreadable marks in the sector */
+        /* Erase clears unreadable marks and decayed bytes in the sector */
         for (i = 0, j = 0; i < sim->unreadableCount; i++)
         {
             if ((sim->unreadable[i] / sim->sectorSize) != sector)
             { sim->unreadable[j] = sim->unreadable[i]; j++; }
         }
         sim->unreadableCount = j;
+        _SSFFSSimForgetDecayed(sim, offset, sim->sectorSize);
         break;
     case SSF_FS_SIM_OP_CUT:
         sim->isPoweredOff = true;
@@ -375,6 +407,14 @@ void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit)
     SSF_REQUIRE(offset < sim->memSize);
     SSF_REQUIRE(bit < 8u);
 
+    /* A 1 -> 0 flip is remembered so a later program may land on it (plan 27.2) */
+    if (((sim->mem[offset] & (uint8_t)(1u << bit)) != 0) &&
+        (_SSFFSSimIsDecayed(sim, offset) == false))
+    {
+        SSF_REQUIRE(sim->decayedCount < SSF_FS_SIM_MAX_DECAYED);
+        sim->decayed[sim->decayedCount] = offset;
+        sim->decayedCount++;
+    }
     sim->mem[offset] ^= (uint8_t)(1u << bit);
 }
 

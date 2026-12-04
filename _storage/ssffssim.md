@@ -31,7 +31,8 @@ faults: power cuts (clean, torn or sparse), device failures, bit decay and unrea
   sector size and program unit match its build and that it holds enough sectors.
 - **Strict rules (DBC asserts).** Reads, programs and erases must lie inside the device. A
   program must start and end on a program-unit boundary, and every byte it touches must read
-  `0xFF`, so a unit is programmed at most once between erases. Erases are whole sectors at
+  `0xFF` (or have decayed from it, see below), so a unit is programmed at most once between
+  erases. Erases are whole sectors at
   sector-aligned offsets. There are no pages: a program may be any length.
 - **Ops.** A *program/erase op* is one `SSFFSSimProgram()` or `SSFFSSimErase()` call. Fault
   hooks count these ops, not reads.
@@ -49,7 +50,9 @@ faults: power cuts (clean, torn or sparse), device failures, bit decay and unrea
 - **Device failure.** `SSFFSSimFailAt()` makes the n-th op from now return `false` with no
   effect, and leaves power on. A cut armed for the same op wins.
 - **Decay and read errors.** `SSFFSSimFlipBit()` inverts one stored bit (charge loss, a
-  disturbed cell). `SSFFSSimSetUnreadable()` makes every read that touches a program unit fail,
+  disturbed cell). A program may land on an erased byte that decayed; the instance tracks up
+  to `SSF_FS_SIM_MAX_DECAYED` (8) such bytes until they are programmed or their sector is
+  erased. `SSFFSSimSetUnreadable()` makes every read that touches a program unit fail,
   like an uncorrectable ECC error, until its sector is erased.
 - **Determinism.** Torn patterns come from a PRNG seeded with zeros at `SSFFSSimInit()`;
   `SSFFSSimSetSeed()` picks another sequence. A run is fully reproducible from its seed and op
@@ -129,7 +132,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - No levers.
 - Peak stack is reached in `SSFFSSimErase()` drawing a torn pattern from `ssfprng`.
-- `SSFFSSim_t` is caller-owned: 168 bytes on Cortex-M4 with the default
+- `SSFFSSim_t` is caller-owned: 208 bytes on Cortex-M4 with the default
   `SSF_FS_SIM_MAX_UNREADABLE`, plus the device memory (`sectorCount x sectorSize`) and the
   optional erase-count array (4 bytes per sector).
 
@@ -239,7 +242,9 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
 ```
 
 Port program, the `SSF_FS_PORT_PROGRAM` of `ssffs`. Asserts unless `offset` and `len` are
-program-unit multiples inside the device and every byte in the range reads `0xFF`.
+program-unit multiples inside the device and every byte in the range reads `0xFF` or holds a
+bit that `SSFFSSimFlipBit()` cleared. Programming only clears bits, as on NOR: a decayed 0
+stays 0, so the read-back differs from `data`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -349,7 +354,8 @@ Restores power after a cut. Device contents are kept.
 void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 ```
 
-Inverts one stored bit, simulating decay. Not an op; works while powered off.
+Inverts one stored bit, simulating decay. Not an op; works while powered off. Asserts if a
+1 -> 0 flip would track a ninth decayed byte (`SSF_FS_SIM_MAX_DECAYED`).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

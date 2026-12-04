@@ -50,6 +50,11 @@ module uses no heap: all state lives in a caller-owned volume struct.
 - **Mount reads only.** `SSFFSMount()` scans every header and slot, builds the RAM index
   and checks the CRCs, but never programs or erases. Mounting a volume after a cut is
   safe. Damaged files never fail Mount: they show up when read.
+- **Bit decay.** A bit that flips after a successful write (retention loss, disturb) damages
+  at most one file. Every sector header is stored twice, and a remove writes its deletion
+  record twice, so a single flipped bit never loses a sector or brings back a removed file.
+  A damaged record fails its CRC: the file falls back to its previous version or reads as
+  `CORRUPT`, and the space is never programmed over.
 - **Reclaim.** Deleted and superseded data is recovered by copying a sector's current
   records into another sector and erasing it. Lazy reclaim runs inside `SSFFSWriteFile()`
   and `SSFFSRemove()` when they need space. `SSFFSReclaim()` runs one step and lets the app
@@ -182,9 +187,9 @@ on top of every file's current version and the reserve sector. As a starting poi
 
 ```text
 sectors  >= 1 + ceil((sum of all files + largest file + overhead) / (SSF_FS_SECTOR_SIZE - H))
-overhead  = R x (number of files + 1), plus 16 bytes per file on encrypted volumes,
+overhead  = R x (number of files + 2), plus 16 bytes per file on encrypted volumes,
             plus each file's padding to SSF_FS_PROGRAM_UNIT
-H, R      = 37 and 40 bytes at SSF_FS_PROGRAM_UNIT 1; 64 and 64 at 16 (sector header, record)
+H, R      = 74 and 40 bytes at SSF_FS_PROGRAM_UNIT 1; 128 and 64 at 16 (sector header, record)
 ```
 
 A file larger than one sector's free space is split into extents, each with its own R-byte
@@ -359,6 +364,7 @@ recorded in every sector header: changing them makes existing volumes fail Mount
 | `SSF_FS_ENABLE_ENCRYPTION` | `0` | `1` compiles in AES-SIV encryption and its dependencies (`1` in the unit-test build). |
 | `SSF_FS_ENABLE_STORAGE_SIM` | `1` | `1` uses [`ssffssim`](ssffssim.md) as the port; `0` uses the `SSF_FS_PORT_*` macros. |
 | `SSF_FS_SIM_MAX_UNREADABLE` | `8` | `ssffssim` only: units it can mark unreadable at once. |
+| `SSF_FS_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test only: `1` runs the decay test on every bit of its volume (slow). |
 
 <a id="resources"></a>
 
@@ -385,7 +391,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
   bytes on Cortex-M4 with the default file and sector sizes, plus 72 with encryption and a
   mutex with thread support. That is 760 B at the low end and 3.2 KB at the high end. An
   index entry is 84 bytes because it holds the current and previous version's extent lists,
-  up to `(SSF_FS_MAX_FILE_SIZE + 16) / (SSF_FS_SECTOR_SIZE - 77) + 2` extents each (5 with
+  up to `(SSF_FS_MAX_FILE_SIZE + 16) / (SSF_FS_SECTOR_SIZE - 114) + 2` extents each (5 with
   the defaults, at `SSF_FS_PROGRAM_UNIT` 1).
 
 <a id="api-summary"></a>
@@ -620,8 +626,8 @@ bool AppFSExists(SSFFSVol_t *vol, const char *nameStr)
 bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOpt);
 ```
 
-Deletes the file by writing a small deletion record; the file's space is recovered by reclaim.
-Removing a missing file programs nothing.
+Deletes the file by writing a small deletion record and its copy; the file's space is recovered
+by reclaim. Removing a missing file programs nothing.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -630,7 +636,8 @@ Removing a missing file programs nothing.
 | `outcomeOpt` | out | `SSFFSOutcome_t *` | Receives the outcome. May be `NULL`. |
 
 **Returns:** `true` with `OK`, or `NOT_FOUND` when there was no such file. `false` with `FULL`
-or `DEVICE` (the file is still there).
+or `DEVICE` (the file is still there). If only the copy of the deletion record fails, the file
+is removed and the call returns `true`; reclaim rewrites the pair later.
 
 <!-- doccheck: include ssffs.h -->
 ```c

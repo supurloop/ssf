@@ -55,6 +55,9 @@ typedef enum
     SSF_FS_SIM_CUT_MAX
 } SSFFSSimCut_t;
 
+/* Most bytes with a decayed erased bit (1 -> 0) one instance tracks between erases */
+#define SSF_FS_SIM_MAX_DECAYED (8u)
+
 typedef struct
 {
     uint64_t reads;
@@ -83,6 +86,8 @@ typedef struct
     bool isPoweredOff;
     uint32_t unreadable[SSF_FS_SIM_MAX_UNREADABLE];
     uint16_t unreadableCount;
+    uint32_t decayed[SSF_FS_SIM_MAX_DECAYED];
+    uint16_t decayedCount;
     uint32_t magic;
 } SSFFSSim_t;
 

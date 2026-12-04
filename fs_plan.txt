@@ -83,6 +83,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-V01 detailed plan written 2026-12-04 (section 26); D95 approved 2026-12-04.
              FS-V01 done 2026-12-04 (26.7).
              FS-V02 detailed plan written 2026-12-04 (section 27); D96, D97 approved 2026-12-04.
+             FS-V02 done 2026-12-04 (27.4).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3202,3 +3203,40 @@ D97  Tombstone decay.
      (b) Accept: a decayed tombstone may bring back the removed file's previous version
          until that version's sector is erased. Amend Q02; document it.
      Recommend (a): it meets Q02 as approved; tombstones are few and short-lived.
+
+27.4 Result (2026-12-04)
+  Done. Changes:
+  - D96: header region = header copy 0, copy 1, obsolete unit 0, obsolete unit 1 (74 bytes
+    at P = 1, 128 at P = 16). Format and new sectors program both copies in one op; any
+    reader takes copy 0, else copy 1 (_SSFFSReadAnyHeader). A sector is retired only when
+    both obsolete units read programmed or unreadable; reclaim programs each unit that is
+    still erased (one may be left by an interrupted reclaim). Format treats a sector whose
+    copies are both unreadable as holding files (formatted last, D75).
+  - D97: Remove writes the tombstone and then its copy in the next slot, as two slot programs
+    (not one 2-slot op: that would also program the first slot's status unit, which D84
+    keeps unprogrammed). Once the first is written the file is removed; a failed copy still
+    returns true. Reclaim copies a needed tombstone as a pair (restoring a decayed copy). A
+    needed tombstone counts 2 slots of live bytes; the DR08 allowance, Stat freeBytes and
+    the plan's active-sector check use 2 slots.
+  - 27.3 fix: _SSFFSGapBottom lowers dataBottom in a sector with a lost slot.
+  - ssffssim: a program may land on bytes SSFFSSimFlipBit cleared (up to
+    SSF_FS_SIM_MAX_DECAYED = 8 tracked, forgotten when programmed or erased); programs AND.
+  - Opt-in exhaustive mode is SSF_FS_EXHAUSTIVE_UNIT_TEST in _opt/ssffs_opt.h (the repo's
+    SSF_<MOD>_EXHAUSTIVE_UNIT_TEST convention; the plan called it SSF_FS_BITFLIP_FULL_TEST).
+  - Cut suite (26): the replace-that-reclaims step now runs before the app reclaim steps
+    (with less sector space, app reclaim left nothing for it at P = 16); the follow-up write
+    removes f6 first when Stat says it cannot fit; a remove cut at its last op (the copy)
+    may return true.
+  - Docs: ssffs.md (bit decay note, sizing H and R x (files + 2), Remove, option),
+    ssffssim.md (decayed bytes, SSFFSSim_t 208 bytes).
+  Decay suite (_SSFFSUTDecay, per flip: Mount writes nothing, at most one file deviates,
+  to an older version, CORRUPT or not found, removed files stay removed, the volume takes a
+  write with at most one DEVICE retry): plain volume every bit of sector 0's header region
+  and slot area plus 500 seeded flips anywhere and 500 in programmed bytes (5,608 cases at
+  P = 16, 3,832 at P = 1); encrypted 400 + 400 seeded (800). Also unit tests for the header
+  copies (every bit of the header region), the lost-slot gap scan and the tombstone pair.
+  Cut suite: 3,669 / 3,582 cases (plain / encrypted) at P = 16, 3,975 / 4,017 at P = 1.
+  Timing (all ssffs tests, native, -O3): 4.0 s at P = 16, 4.4 s at P = 1 (ssffs-p1 4.4 s).
+  ASan/UBSan pass at P = 1 and 16; encryption 0 passes; ssf and ssffs-p1 build.
+  Mutation: 6 D96, 9 D97/gap-scan and 3 simulator mutants all killed (two only after added
+  tests: an unaligned gap bottom, and a clean cut forgetting a decayed byte).

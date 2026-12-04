@@ -321,6 +321,36 @@ static void _SSFFSSimUTFaults(size_t pu)
     SSF_ASSERT_TEST(SSFFSSimFlipBit(&sim, 5, 8));
     SSF_ASSERT_TEST(SSFFSSimFlipBit(&sim, SSF_FS_SIM_UT_MEM_SIZE, 0));
 
+    /* A program may land on erased cells that decayed to 0 and ANDs into them (D96 plan 27.2); */
+    /* a program over any other non-erased cell still asserts; an erase forgets decayed cells   */
+    memset(zeros, 0x0f, sizeof(zeros));
+    SSFFSSimFlipBit(&sim, 64, 3);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, pu));
+    SSF_ASSERT((_ssfFSSimUTMem[64] == 0x07u) && _SSFFSSimUTAllEqual(&_ssfFSSimUTMem[65], pu - 1u,
+                                                                     0x0fu));
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 64, zeros, pu));
+    SSF_ASSERT(SSFFSSimErase(&sim, 0));
+    _ssfFSSimUTMem[64] = 0xf7u;
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 64, zeros, pu));
+    SSF_ASSERT(SSFFSSimErase(&sim, 0));
+    SSFFSSimFlipBit(&sim, 64, 3);
+    SSFFSSimFailAt(&sim, 0);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, pu) == false);
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_CLEAN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, pu) == false);
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, pu));
+    SSF_ASSERT(SSFFSSimErase(&sim, 0));
+    SSFFSSimFlipBit(&sim, 1, 0);
+    SSFFSSimFlipBit(&sim, 1, 1);
+    SSFFSSimFlipBit(&sim, 1, 1);
+    for (i = 1; i < SSF_FS_SIM_MAX_DECAYED; i++) SSFFSSimFlipBit(&sim, i * 16u, 0);
+    SSFFSSimFlipBit(&sim, 16, 0);
+    SSF_ASSERT_TEST(SSFFSSimFlipBit(&sim, 2, 0));
+    SSFFSSimDeInit(&sim);
+    memset(zeros, 0, sizeof(zeros));
+    _SSFFSSimUTInit(&sim, pu);
+
     /* Unreadable units fail reads that cover them until their sector is erased */
     SSF_ASSERT(SSFFSSimSetUnreadable(&sim, (uint32_t)(4u * pu) + (uint32_t)(pu - 1u)));
     SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 4u * pu));

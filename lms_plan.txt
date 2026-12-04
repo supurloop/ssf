@@ -37,6 +37,9 @@ Status     : DRAFT 2026-12-04. Decisions D01..D06 (section 2) chosen by the user
              Plan committed d1e2e35. T02 DONE 2026-12-04 (10.10).
              T03 detailed plan (section 11) written 2026-12-04: U09, U10 approved 2026-12-04
              (both as recommended). Plan committed 1eb0d4f. T03 DONE 2026-12-04 (11.7).
+             TD01 detailed plan (section 12) written 2026-12-04: U11 approved 2026-12-04 (b),
+             after a pros / cons discussion; U12, U13 approved 2026-12-04 (a); U14 approved
+             2026-12-04 (A2), after a pros / cons discussion.
 
 Layout
   Section 1  Requirements: what RFC 8554 / SP 800-208 verification needs.
@@ -51,6 +54,7 @@ Layout
   Section 10 LMS-T02 detailed plan (streaming API, SP 800-208 / RFC 9858 families, vectors,
              oracle).
   Section 11 LMS-T03 detailed plan (README rows, Resources, config matrix, cross targets).
+  Section 12 LMS-TD01 detailed plan (HSS / LMS keys and signatures in X.509, RFC 9802).
 
 
 1. REQUIREMENTS
@@ -744,3 +748,171 @@ Cost, legal note, "verify only").
       the ssffs work includes build/p1/ (the separate ssffs-p1 program with its own main
       and ssffs), so every row failed to link at HEAD. The harness now leaves build/p1/ out.
   Open: section 7 TODO (TD01, TD02) and section 8 questions (Q1..Q3); each needs its own plan.
+
+
+12. LMS-TD01 DETAILED PLAN: HSS / LMS keys and signatures in X.509 (RFC 9802, RFC 9708)
+=========================================================================================
+Supersedes TD01 in section 7 where they differ (12.2: the work belongs in ssfx509, not
+ssfpkey). One commit, TDD. Written from RFC 9802 and RFC 9708 only (P01).
+
+12.1 SCOPE (per U11)
+  In : ssfx509: SSFX509VerifySignature() accepts id-alg-hss-lms-hashsig, so certificate
+       signatures (SSFX509VerifyCertSignature), chains (SSFX509VerifyChain*) and every
+       other caller of SSFX509VerifySignature, ssfcms included, can use HSS keys;
+       SSFX509IsKeyHSSLMS() and SSFX509IsSigHSSLMS(); unit tests with the RFC 9802
+       Appendix A certificate and generated HSS certificates; docs.
+       A decoder for a standalone public key file (SubjectPublicKeyInfo DER, or PEM
+       "PUBLIC KEY"), so a key exported by an HSM or signing tool can be loaded at run
+       time: in ssfx509, every key type a certificate may hold (U14 A2).
+  Out: ssfcms's own RFC 9708 rules (SHAKE256 message digests, signers without signed
+       attributes): TD02. Signing or generating HSS certificates or key files (D01:
+       verify only). Encoding a public key file.
+
+12.2 FINDINGS (RFC texts fetched 2026-12-04: RFC 9802 sha256 6c38403a3c6c1414...,
+     RFC 9708 sha256 d8d1b140f19d83ad...; SSF probed on the RFC 9802 certificate)
+  - TD01 as written in section 7 names ssfpkey, but ssfpkey decodes private keys only; no
+    SSF module decodes a public-key file ("PUBLIC KEY" PEM). SubjectPublicKeyInfo is parsed
+    only inside certificates, by ssfx509, which keeps the key algorithm OID and the raw
+    BIT STRING contents (pubKeyAlgOidRaw, pubKey).
+  - RFC 9802 4.1 / 5.1 and RFC 9708 3 / 4: OID id-alg-hss-lms-hashsig
+    1.2.840.113549.1.9.16.3.17 (synonym id-alg-mts-hashsig) for both the key and the
+    signature; AlgorithmIdentifier parameters MUST be absent (not NULL) in both. The
+    subjectPublicKey BIT STRING holds the HSS public key u32str(L) || LMS public key with
+    no ASN.1 wrapping; the signature BIT STRING holds the HSS signature, no wrapping. No
+    pre-hash: the signature is over the full TBS (RFC 9802 7, 7.1).
+  - RFC 9802 5 / RFC 9708 4: key usage of a certificate with an HSS key MUST be within
+    {digitalSignature, nonRepudiation, keyCertSign, cRLSign} (CA) or {digitalSignature,
+    nonRepudiation, cRLSign} (end entity). ssfx509 does not check per-algorithm key usage
+    rules for any key type today (RFC 8410 has the same kind of rule for Ed25519) (U12).
+  - RFC 9708 5: in CMS, digestAlgorithm MUST be the tree's hash: id-sha256 for the SHA-256
+    families (M32 and M24), id-shake256 for the SHAKE families. SSFX509VerifySignature
+    receives the digest algorithm from ssfcms; it checks the pairing the way it does for
+    Ed25519 / SHA-512. ssfcms itself knows only SHA-256/384/512 digests (TD02).
+  - Probe: SSFX509Parse() already accepts the RFC 9802 Appendix A certificate (self-signed,
+    HSS L = 1, LMS_SHA256_M32_H5 / LMOTS_SHA256_N32_W8, key usage keyCertSign + cRLSign):
+    pubKey 60 B, signature 1,296 B, no unused bits. SSFLMSVerify(pubKey, signature,
+    tbsRaw) returns true, so the RFC's example confirms both ssflms and this reading of
+    RFC 9802. SSFX509VerifyCertSignature(cert, cert) returns false today (unsupported
+    sigAlg).
+  - SSFX509Parse keeps a key parameter only when it is an OID (the EC curve); any other
+    parameter (NULL, SEQUENCE) is skipped without a trace, so "key parameters absent"
+    cannot be checked without a new field (U13).
+  - No other source of HSS certificates: OpenSSL 4.0.3 and pyca/cryptography have no LMS
+    (D05). Generated certificates are built by a generator script (hand-written DER) and
+    signed with pyhsslms (black-box oracle, D05).
+
+12.3 DESIGN
+  - ssfx509.c: _oidHSSLMS[] (2A 86 48 86 F7 0D 01 09 10 03 11). In
+    SSFX509VerifySignature, before the unsupported-algorithm return: is the sigAlg OID
+    id-alg-hss-lms-hashsig? Then the key algorithm must be it, sigAlg parameters absent,
+    a given digest algorithm must be the key's tree hash (from its LMS typecode: SHA-256
+    families -> id-sha256, SHAKE families -> id-shake256), then
+    SSFLMSVerify(pubKey, pubKeyLen, sig, sigLen, data, dataLen). Unknown or disabled LMS
+    typecodes fail inside SSFLMSVerify.
+  - Compiled when ssflms is (SSF_LMS_ENABLE from ssflms.h), as the RSA / EC branches follow
+    their switches; with every LMS family off the OID falls to the unsupported return.
+    IsKeyHSSLMS / IsSigHSSLMS are OID tests and are always compiled, like the others.
+  - Public key file decoder (U14 A2), ssfx509:
+      typedef struct { const uint8_t *algOidRaw; uint32_t algOidRawLen;
+                       const uint8_t *ecCurveOidRaw; uint32_t ecCurveOidRawLen;
+                       const uint8_t *pubKey; uint32_t pubKeyLen; } SSFX509PubKey_t;
+        (pointers into the caller's DER, as SSFX509Cert_t's)
+      bool SSFX509DecodePubKeyDER(const uint8_t *der, uint32_t derLen, SSFX509PubKey_t *key);
+      bool SSFX509DecodePubKeyPEM(const char *pem, size_t pemLen, uint8_t *derBuf,
+                                  size_t derBufSize, SSFX509PubKey_t *key);
+        (exactly one "PUBLIC KEY" block, other blocks checked and skipped, as ssfpkey's
+        PEM rule; derBuf holds the DER the key points into)
+      bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, ...same as
+                                     SSFX509VerifySignature after keyCert...);
+    SSFX509Parse's SubjectPublicKeyInfo code moves into a static helper that both Parse and
+    the decoder call; SSFX509VerifySignature becomes a wrapper that copies keyCert's key
+    fields into an SSFX509PubKey_t and calls SSFX509VerifySignatureKey, so every
+    algorithm (RSA PKCS#1 / PSS, ECDSA, Ed25519, HSS) works with a loaded key. Exact
+    framing: no trailing bytes; nonzero unused bits rejected (as Parse). The
+    IsKey* helpers keep taking a certificate; key-struct forms are added only if a test
+    or user needs them.
+  - ssfpkey.md points public key files to ssfx509, and ssfx509.md private key files to
+    ssfpkey (ssfpkey is unchanged: private keys, for signing).
+  - No new option. ssfx509's stack: the HSS branch adds ssflms's one-shot stack (1.3 KB)
+    beside the RSA / ECDSA branches; its peak is expected to stay at the RSA figure.
+
+12.4 VECTORS AND TOOLS
+  - unittest/tools/gen_x509_hss.py (venv python -I, pyhsslms): extracts the RFC 9802
+    Appendix A certificate from the RFC text (sha256 checked) and builds, per LMS family,
+    a two-certificate chain: an HSS root CA (L = 2) and an end-entity certificate with an
+    HSS key (L = 1) signed by it; each signature rechecked with pyhsslms. Negative
+    certificates: sigAlg parameters NULL; key algorithm EC with an HSS signature; HSS key
+    with an ecdsa-with-SHA256 signature; signature changed in one byte; TBS changed in one
+    byte. Writes unittest/_codec/ssfx509_ut_hss.h, each family under its switch.
+  - The RFC text is downloaded to a scratch directory, not committed (as gen_rfc8554_lms).
+
+12.5 TESTS (unittest/_codec/ssfx509_ut.c, new block under SSF_LMS_ENABLE)
+  X1 RFC 9802 Appendix A: Parse; IsKeyHSSLMS, IsSigHSSLMS true; IsKey* / IsSig* of other
+     types false; VerifyCertSignature(cert, cert) true; with one signature or TBS byte
+     changed, false.
+  X2 Generated chains per family: VerifyCertSignature(leaf, root) true, (root, root) true;
+     VerifyChain with the root as trust anchor accepts the leaf (purpose as the existing
+     tests use); the negative certificates of 12.4 rejected.
+  X3 SSFX509VerifySignature directly: digest algorithm absent, id-sha256 (SHA-256
+     families) or id-shake256 (SHAKE families) accepted; the other one and SHA-384
+     rejected; sigAlg parameters present rejected; non-HSS key rejected.
+  X4 Existing x509 and cms tests unchanged and passing.
+  X5 Public key file decoder: the RFC 9802 certificate's SPKI as DER and as PEM "PUBLIC
+     KEY" decodes to its 60-byte HSS key, which verifies the certificate's signature;
+     generated key files per family; rejected: another PEM label, trailing bytes, nonzero
+     unused bits, a truncated or over-long length, a second key block. Other key types:
+     the SPKI of existing RSA, P-256, P-384 and Ed25519 test certificates, decoded and used
+     with SSFX509VerifySignatureKey on a signature those tests already verify.
+  X6 SSFX509VerifySignature and SSFX509VerifySignatureKey agree on every existing
+     signature case (the refactor keeps behaviour).
+  Mutation: OID check dropped; key-algorithm check dropped; parameters check dropped;
+  digest pairing swapped; LMS call replaced by true; decoder trailing-bytes check dropped;
+  decoder accepts any PEM label; wrapper passes the wrong key field. Each must fail a test.
+
+12.6 CHECKS
+  Host spot runs of the x509 and cms tests, 0 warnings; ASan / UBSan; gcov of the new
+  lines; LMS families all off (the HSS tests compile out, x509 builds with no ssflms
+  symbols referenced); features.sh lms* rows extended to run the x509 and cms tests;
+  qemu x509 test on the 12 cross targets; Cortex-M4 / M0+ -Werror; ranges.py for ssfx509
+  before and after (flash and stack change); doccheck on ssfx509.md.
+
+12.7 SEQUENCE (one commit)
+  S1 Generator, header, tests X1..X6; SSFX509PubKey_t, decoder, VerifySignatureKey and
+     helper declarations with stubs; red.
+  S2 Shared SPKI helper, decoder (DER, PEM), VerifySignatureKey with VerifySignature as
+     its wrapper, OID, helpers, HSS branch; green.
+  S3 Mutation, gcov, ASan, configurations, features rows, qemu, -Werror, ranges.
+  S4 ssfx509.md (algorithms, helpers, key files, RFC 9802), ssflms.md (certificates and
+     key files), ssfpkey.md (pointer to ssfx509 for public keys), section 7 TD01
+     marked done and pointed here, 12.8 RESULT, status line. Commit.
+
+12.8 DECISIONS FOR THIS TASK (U11..U14 approved 2026-12-04; asked one at a time)
+  U11 APPROVED 2026-12-04: (b), after a pros / cons discussion. Where TD01 lives.
+      (a) Recommended: ssfx509 only, as 12.1: HSS keys and signatures in certificates and
+          SSFX509VerifySignature (which ssfcms also uses); no public-key file decoder.
+      (b) As (a) plus a decoder for a standalone public key file ("PUBLIC KEY" PEM / DER
+          SubjectPublicKeyInfo) returning the raw HSS key; new API in ssfpkey or ssfx509.
+      (c) As section 7 wrote it: only the standalone decoder, no certificate support.
+  U12 APPROVED 2026-12-04: (a). RFC 9802 / 9708 key usage rules for certificates with HSS keys.
+      (a) Recommended: not checked, as for every other key type in ssfx509 (an issuer's
+          rule; chains already require keyCertSign for CA keys); noted in ssfx509.md.
+      (b) Checked for HSS keys only: a certificate whose key usage has other bits is
+          rejected in chain verification.
+  U13 APPROVED 2026-12-04: (a). HSS key AlgorithmIdentifier parameters (MUST be absent).
+      (a) Recommended: not checked, as for Ed25519 today: Parse skips a non-OID key
+          parameter without recording it. The signature's parameters are checked.
+      (b) Record the key parameters' presence in SSFX509Cert_t (new field) and reject
+          present parameters for HSS keys (and, optionally later, Ed25519).
+  U14 APPROVED 2026-12-04: A2, after a pros / cons discussion (the first wording, with
+      (a) as A1, was rejected for clarification; SSFX509Cert_t measured 1,568 B on x86-64,
+      SSFPKey_t 192 B, which moved the recommendation from A1 to A2). The public key file
+      decoder (U11 (b)): where it lives and which keys it takes.
+      (A1) ssfx509, any key type a certificate may hold; the decoder fills the key fields
+          of an otherwise empty SSFX509Cert_t, which SSFX509VerifySignature takes as it is.
+      (A2) Recommended: ssfx509, any key type, a small SSFX509PubKey_t and
+          SSFX509VerifySignatureKey(); SSFX509VerifySignature wraps it (12.3).
+      (b) ssfpkey ("key codec" then): SSFPKeyDecodePubDER / PEM with a new
+          SSF_PKEY_TYPE_HSS, the key copied into SSFPKey_t; the other key types as well
+          (an RSA key does not fit its buffer and would be a pointer, as rsaDer is).
+      (c) ssflms: SSFLMSDecodePubKey(DER / PEM), HSS only; ssflms then depends on
+          ssfasn1 and ssfpem.

@@ -1,0 +1,1660 @@
+SSF FILE SYSTEM PLAN: ssffs (working name)
+==========================================
+Plan date  : 2026-12-04
+Scope      : A file system interface extension for SSF. Initial target media: NOR flash only.
+             Starting point: the standard C file interface (stdio). Code at commit 5f54afd
+             (branch mqtt).
+Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 broken out for
+             review (section 2); simplification options and D09 (API tier) added in 2.9.
+             Config-file focus set 2026-12-04 (section 3): D09 recommendation revised to
+             Tier D+ (3.2); group triage recommended (3.4). Requirement R01 and design rules
+             DR01..DR08 added 2026-12-04 (section 4). D12 (packed allocation with stale
+             marking) set by request 2026-12-04 (4.5); DR01 amended, DR09..DR11 added.
+             D13 (separate metadata from data) options written 2026-12-04 (4.6); D13 (b)
+             approved 2026-12-04.
+             R02 (identical writes cause no flash activity) added 2026-12-04 (4.7); D11 set
+             to (b) by R02. D14 (CRC-32 everywhere) set by request 2026-12-04 (4.8).
+             Q01 (yes), Q02 (previous version) answered 2026-12-04. D09 (Tier D+, ReadFile
+             without offset) and D10 (no streaming writer) approved 2026-12-04; the G01 API
+             is ReadFile, WriteFile, Size, Remove.
+             Group triage G01..G16 settled 2026-12-04 (section 1, 3.4). KEEP: G01..G09,
+             G11, G12 (encryption), G15. DEFER: G10, G14. CUT: G13, G16.
+             G12 breakout written 2026-12-04 (section 5); D15..D20 approved 2026-12-04
+             (AES-SIV per volume; new gap task: AES-CMAC/S2V in _crypto).
+             G05 breakout written 2026-12-04 (section 6); D21..D27 approved 2026-12-04
+             (name max 15 chars; slot-first writes; global sequence; tombstones); DR03,
+             DR07, DR10 amended.
+             G06 breakout written 2026-12-04 (section 7); D28..D31 approved 2026-12-04
+             (one active sector, lazy reclaim in writes, one-step SSFFSReclaim, erase
+             failures excluded until next Mount).
+             G04 breakout written 2026-12-04 (section 8); D32..D36 approved 2026-12-04
+             (ctx + volume-relative offset macros, compile-time geometry, FS splits pages,
+             bool read errors, strict simulator). D34 revised 2026-12-04: port splits
+             pages.
+             G03 breakout written 2026-12-04 (section 9); D37..D41 approved 2026-12-04
+             (standalone Format keeping erase counts, format generation, no auto-format,
+             full statfs, SIV tags checked on read).
+             G02 breakout written 2026-12-04 (section 10); D42..D44 approved 2026-12-04
+             (restricted names, invalid name = assert; SSFFSListNext name cursor; Remove of
+             a missing file returns true with NOT_FOUND).
+             G11 breakout written 2026-12-04 (section 11); D45..D47 approved 2026-12-04
+             (one outcome enum, BUF_TOO_SMALL copies nothing, OLDER_VERSION on fallback);
+             tombstone space kept so Remove never fails FULL.
+             G08 breakout written 2026-12-04 (section 12); D48..D50 approved 2026-12-04
+             (full RAM index, 64-byte stack work buffer, options table; ~1.85 KB RAM per
+             volume at defaults).
+             G09 breakout written 2026-12-04 (section 13); D51..D52 approved 2026-12-04
+             (mutex in volume struct, held for the whole call).
+             G15 breakout written 2026-12-04 (section 14); D53..D58 approved 2026-12-04
+             (shipped simulator, exhaustive single cut, whole-volume bit flips opt-in,
+             short + opt-in endurance, encryption tests, test builds with P = 16 and
+             P = 1).
+             All KEEP groups now broken out and approved.
+             Task breakdown drafted 2026-12-04 (section 15): FS-G01, FS-M01..M09,
+             FS-V01..V04, for review. FS-G01 moved to aessiv_plan.txt 2026-12-04.
+Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
+             system; only that file's contents may be lost.
+             R02 (section 4.7): a write whose data is identical to the stored data causes no
+             flash program or erase activity.
+Focus      : Config files. File size a few bytes to 8..12 KB. Typical volume: 32 x 4 KB NOR
+             sectors (128 KB).
+Constraints: - Do not use ssflptask (no background task; any GC or maintenance work runs inside
+               API calls or in an explicit app-called step).
+             - ssfcfg does not constrain this design. It may continue as a parallel track; no
+               requirement to share layout, port macros or sectors with it.
+
+Layout
+  Section 1  Feature groups. Status per group.
+  Section 2  G01 Core file I/O, detailed breakout for review.
+  Section 3  Config-file focus: revised API recommendation, space budget, group triage.
+  Section 4  Requirements and the design rules derived from them.
+  Section 5  G12 Security (encryption), detailed breakout for review.
+  Section 6  G05 Power-fail safety and atomicity, detailed breakout for review.
+  Section 7  G06 Wear leveling and garbage collection, detailed breakout for review.
+  Section 8  G04 NOR flash port layer, detailed breakout for review.
+  Section 9  G03 Volume lifecycle, detailed breakout for review.
+  Section 10 G02 Namespace and file management, detailed breakout for review.
+  Section 11 G11 Error model, detailed breakout for review.
+  Section 12 G08 Resource model and configuration, detailed breakout for review.
+  Section 13 G09 Concurrency, detailed breakout for review.
+  Section 14 G15 Testability and tooling, detailed breakout for review.
+  Section 15 Task breakdown: FS-Gnn (gaps), FS-Mnn (modules), FS-Vnn (validation), order.
+
+
+1. FEATURE GROUPS
+-----------------
+Status values: OPEN (not reviewed), REVIEW (breakout written, awaiting review), KEEP, CUT,
+DEFER, DONE. Group numbers are fixed; do not renumber.
+
+G01  Core file I/O (stdio subset)                                   KEEP 2026-12-04 (D09, D10)
+     open/close/read/write/seek/tell/eof/flush; open modes; handle model; stdio features to
+     drop (formatted I/O, ungetc, text mode, tmpfile, setvbuf).
+
+G02  Namespace and file management                                  KEEP 2026-12-04 (3.4)
+     remove, rename, stat (size, exists), truncate. Flat namespace vs directories
+     (mkdir/rmdir/opendir/readdir). Name length and character set. Max file count.
+
+G03  Volume lifecycle                                               KEEP 2026-12-04 (3.4)
+     format, mount, unmount, consistency check/repair. statfs (total, used, free,
+     reclaimable). Multiple volumes/partitions; sharing a flash part with other users
+     (e.g. bootloader, other NV data).
+
+G04  NOR flash port layer                                           KEEP 2026-12-04 (3.4)
+     read/program/erase port macros. Geometry: erase size (incl. non-uniform sector maps),
+     program granularity, page-boundary limits. NOR semantics: erased value 0xFF, program
+     clears bits only, multiple-program rules. Internal MCU flash vs external SPI/QSPI.
+     RAM-backed simulated device for unit tests.
+
+G05  Power-fail safety and atomicity                                KEEP 2026-12-04 (3.4)
+     On-flash layout strategy (log-structured, copy-on-write, journaled metadata). Unit of
+     atomicity (write, flush/close, rename-replace). Mount-time recovery; torn program and
+     torn/half-erased sector detection.
+
+G06  Wear leveling and garbage collection                           KEEP 2026-12-04 (3.4)
+     Dynamic vs static wear leveling; erase counters. GC policy: on demand inside write, or
+     incremental via an explicit app-called step (no ssflptask). Reserved spare sectors and
+     guaranteed GC headroom. Endurance reporting.
+
+G07  Data integrity                                                 KEEP 2026-12-04 (3.4)
+     CRC on metadata and/or data (_edc). Optional ECC (_ecc). Read-back verify after program
+     and erase. Scrubbing (app-called).
+
+G08  Resource model and configuration (_opt/ssffs_opt.h)            KEEP 2026-12-04 (3.4)
+     Max open files, files, file size. Buffer/cache sizing and minimum RAM. Stack and code
+     size; Resources doc section. Compile-time feature switches.
+
+G09  Concurrency                                                    KEEP 2026-12-04 (3.4)
+     SSF_CONFIG_ENABLE_THREAD_SUPPORT sync macros. Lock granularity (global vs per volume).
+     Multiple handles to one file.
+
+G10  Performance and timing                                         DEFER 2026-12-04 (3.4)
+     Blocking vs cooperative erase (poll, erase-suspend). Write buffering/coalescing, read
+     caching. Zero-copy/XIP read pointer into memory-mapped NOR. Pre-erase/reserve for
+     predictable latency. Worst-case latency bounds.
+
+G11  Error model                                                    KEEP 2026-12-04 (3.4)
+     SSF bool + DBC asserts vs a result code. Distinct runtime conditions: not found, full,
+     corrupt, too many open, bad mode, device fault.
+
+G12  Security                                                       KEEP 2026-12-04 (3.4, encryption)
+     Encryption at rest (_crypto AEADs), per volume or per file. Tamper detection, rollback
+     protection. Secure delete.
+
+G13  NOR-oriented file types and features                           CUT 2026-12-04 (3.4)
+     Append-only and circular log files. Fixed-record files; key/value. Preallocated
+     contiguous files (firmware images, XIP, DFU staging). Read-only files; build-time ROM
+     image. Attributes: timestamps (_time), user attributes.
+
+G14  Integration with existing SSF modules                          DEFER 2026-12-04 (3.4)
+     ssfcfg as a parallel track (no dependency either way). File helpers for ssfini,
+     ssfjson, ssfubjson. Streaming network data to files (ssfhttpc firmware download);
+     certificate/key storage (ssfpem, ssfx509).
+
+G15  Testability and tooling                                        KEEP 2026-12-04 (3.4)
+     Simulated flash with power-fail injection at every program/erase step. Bit-flip and
+     retention fault injection. Endurance/wear simulation. Host tools in tools/: build,
+     extract and inspect volume images.
+
+G16  Future media extensibility                                     CUT 2026-12-04 (3.4)
+     How much abstraction now for later NAND, SD/FAT, EEPROM vs a lean NOR-only design. All
+     device specifics through port macros only (no target-specific code paths).
+
+
+2. G01 CORE FILE I/O: DETAILED BREAKOUT
+---------------------------------------
+Names below (SSFFS*) are placeholders. Decisions are numbered D01.. and each has a
+recommendation. Items that depend on other groups are marked with that group.
+
+2.1 stdio mapping
+
+  stdio            ssffs equivalent                         Notes
+  ---------------  ---------------------------------------  --------------------------------
+  fopen            SSFFSOpen(vol, name, flags, fh)          D01 (flags), D02 (handle), D07
+  fclose           SSFFSClose(fh)                           Implies flush (2.5)
+  fread            SSFFSRead(fh, buf, size, &readLen)       Byte count, not size*nmemb
+  fwrite           SSFFSWrite(fh, data, len)                All-or-nothing (D05)
+  fseek            SSFFSSeek(fh, offset, whence)            SET/CUR/END; D04
+  ftell            SSFFSTell(fh, &pos)
+  rewind           SSFFSSeek(fh, 0, SET)                    No separate function
+  feof             SSFFSIsEOF(fh)
+  fflush           SSFFSFlush(fh)                           Commit point (2.5, G05)
+  ferror/clearerr  (none)                                   Replaced by return values (G11)
+  fgetpos/fsetpos  (none)                                   Tell/Seek are sufficient
+  freopen          (none)                                   Close + Open
+  fgetc/fputc      (none)                                   D08
+  fgets/fputs      (none)                                   D08
+
+  Dropped outright: printf/scanf families, ungetc, setbuf/setvbuf, tmpfile/tmpnam,
+  text vs binary mode (all files are binary), wide-character I/O, stdin/stdout/stderr.
+
+2.2 Open modes
+
+  D01  Mode representation.
+       (a) stdio mode strings ("r", "w+", "ax", ...), parsed at runtime.
+       (b) Bit flags: READ, WRITE, CREATE, TRUNC, APPEND, EXCL.
+       Recommend (b): no string parsing, invalid combinations caught by DBC asserts, and a
+       straightforward mapping from each stdio mode string (documented in a table):
+
+         r   READ                          a   WRITE|CREATE|APPEND
+         r+  READ|WRITE                    a+  READ|WRITE|CREATE|APPEND
+         w   WRITE|CREATE|TRUNC            wx  WRITE|CREATE|TRUNC|EXCL  (C11 "x")
+         w+  READ|WRITE|CREATE|TRUNC       w+x READ|WRITE|CREATE|TRUNC|EXCL
+
+       APPEND follows C semantics: every write goes to end of file, whatever the position.
+
+2.3 Handle model
+
+  D02  Who owns handle storage.
+       (a) Caller-allocated handle struct (SSF context style, with a magic field checked by
+           DBC). Volume tracks open handles via a linked list for sharing rules and unmount.
+       (b) Internal static table of SSF_FS_MAX_OPEN_FILES entries; caller gets an index or
+           pointer.
+       Recommend (a): matches other SSF modules, no fixed global table, the app sizes RAM by
+       how many handles it declares. Per-handle buffer lives in the struct (D06).
+
+2.4 Read/write semantics on NOR
+
+  D03  Overwriting existing bytes (r+ / w+ after seek back).
+       (a) Full random-access overwrite, as stdio allows. Costs copy-on-write of the
+           affected region on NOR.
+       (b) Restrict writes to the end of file (append + truncate only). Simpler and cheaper
+           on NOR, but breaks the stdio contract.
+       Recommend (a), with cost documented; G13 can add append-only/log files as the cheap
+       path. Mechanism is decided in G05.
+
+  D04  Seek past end of file.
+       (a) Reject (Seek returns false) for all handles.
+       (b) Allow; a later write zero-fills the gap (stdio behavior).
+       (c) Allow seek; reads return EOF; write past EOF rejected.
+       Recommend (a): simplest, catches bugs; a file is grown by writing at the end. A
+       future G02 truncate/extend can add explicit growth if needed.
+
+  D05  Partial writes.
+       (a) Write is all-or-nothing: returns false and writes nothing if space runs out.
+       (b) stdio style: returns the count actually written.
+       Recommend (a): with space checked up front, the app never has to handle a half
+       written record. Reads still return a length (short read at EOF is normal, returns
+       true with readLen < size).
+
+  Also proposed (no decision needed unless you object):
+  - Reads and writes may be mixed on one handle freely; stdio's "seek or flush between
+    read and write" rule is not required.
+  - Read at EOF returns true with readLen 0, and IsEOF becomes true.
+  - Sizes and positions are uint32_t; seek offsets are int32_t.
+  - Zero-length read/write is allowed and is a no-op.
+
+2.5 Buffering, flush and close
+
+  D06  When written data becomes durable. (Atomicity mechanism itself is G05.)
+       (a) Every Write is durable when it returns (no handle buffer).
+       (b) Writes go to a per-handle buffer of program-granularity size; Flush and Close are
+           the commit points. After power loss the file reads as of its last commit.
+       (c) Both: (b) by default, plus an open flag that makes each Write commit.
+       Recommend (b): fewest flash programs and a clear, testable durability rule. Buffer
+       size is a G08 option.
+
+  - Close always flushes. A Close that fails to flush returns false, but the handle is still
+    closed (stdio fclose behavior), so the app cannot leak handles.
+
+2.6 Volume and name arguments
+
+  D07  How Open identifies the volume.
+       (a) Explicit volume context pointer on every Open (multiple volumes possible).
+       (b) Single implicit global volume.
+       Recommend (a): no globals, and G03 multi-volume support costs nothing extra.
+       Name format (length, characters, directories) is decided in G02.
+
+2.7 Sharing
+
+  - Same file opened more than once: many readers or one writer, not both. An Open that would
+    break this rule fails. Revisit in G09 if needed.
+
+2.8 Convenience functions
+
+  D08  Extra functions beyond the stdio mapping.
+       (a) None.
+       (b) Whole-file helpers: SSFFSReadFile(vol, name, buf, size, &len) and
+           SSFFSWriteFile(vol, name, data, len), the latter replacing the file atomically.
+       (c) (b) plus character/line helpers (getc/putc/gets/puts equivalents).
+       Recommend (b): covers the common embedded case (config, certs, small blobs) in one
+       call. Character/line helpers can be built on Read/Write by the app or by ssfini etc.
+
+2.9 Simplification options (exploration, 2026-12-04)
+
+  The breakout above (2.1..2.8) is a close stdio subset. This section looks at how far the
+  interface can be reduced. Choosing a tier here settles or removes D01..D06.
+
+  Simplification levers, each independent:
+  L1  One direction per handle. A handle reads or writes, never both. Removes r+/w+/a+.
+  L2  No in-place overwrite. Writes only extend the file. On NOR this removes partial-region
+      copy-on-write, the most expensive and complex write path.
+  L3  Write = replace. Opening for write always creates a new version; the old version stays
+      visible until Close commits the new one. Atomic file replace comes for free and
+      removes CREATE/TRUNC/EXCL distinctions.
+  L4  Append as its own mode, with Flush as an intermediate commit point (for logs). Flush
+      exists only for append handles.
+  L5  Positional reads. ReadAt(fh, offset, ...) replaces Seek/Tell/IsEOF; the handle holds no
+      file position. The app tracks its own offset for sequential reads.
+  L6  No handles. Name-based whole-file calls only (ReadFile/WriteFile/AppendFile).
+  L7  Single opener per file. Any second Open of an open file fails (no reader/writer
+      sharing rules).
+
+  Tiers (each builds on the previous):
+
+  Tier A  stdio-lite (2.1..2.8 as written)
+          Open(8 modes) Close Read Write Seek Tell IsEOF Flush, + ReadFile/WriteFile
+          Supports every stdio pattern except the dropped fringe. Hardest G05.
+
+  Tier B  L1 + L2 + L3 + L4
+          Modes: READ, WRITE (replace, commit at Close), APPEND (commit at Flush/Close).
+          Open Close Read Write Seek(read handles only) Tell IsEOF Flush(append only) Size
+          Loses: in-place record update, read-modify-write on one handle.
+
+  Tier C  Tier B + L5
+          Open Close ReadAt Write Flush Size, + ReadFile/WriteFile
+          Loses: stdio-style sequential read position (app keeps an offset instead).
+          Handle state is small; ReadAt on one handle is naturally reentrant.
+
+  Tier D  L6 only
+          ReadFile(name, offset, buf, len) WriteFile(name, data, len) AppendFile(name,
+          data, len) Size(name)  (G02 adds Remove/Rename)
+          Loses: streaming writes larger than RAM (e.g. firmware download), and every call
+          does a name lookup.
+
+  Use-case coverage:
+
+    Use case                                   A    B    C    D
+    Config / certs / small blobs              yes  yes  yes  yes
+    Log files (append, periodic commit)       yes  yes  yes  yes (each append commits)
+    Streamed large write (firmware download)  yes  yes  yes  no
+    Random-access read of large file          yes  yes  yes  yes (by name, per call)
+    In-place record update                    yes  no   no   no   (G13 fixed-record type)
+
+  D09  API tier.
+       [Superseded by 3.2 after the config-file focus was set.]
+       Recommend Tier C, with L7. It covers every use case except in-place record update,
+       which G13 can serve with a purpose-built fixed-record file type. It makes G05 much
+       simpler (whole-file replace + append only), and the API is 6 handle functions plus
+       2 whole-file helpers. If chosen: D01 becomes 3 modes, D03 becomes "no", D04 is moot,
+       D06 becomes "replace commits at Close, append commits at Flush/Close".
+
+2.10 Out of scope for G01 (owned elsewhere)
+  - Error codes and their granularity: G11.
+  - Atomic commit mechanism and recovery: G05.
+  - Buffer sizes, max open files: G08.
+  - Locking: G09.
+  - Zero-copy/XIP read: G10.
+
+
+3. CONFIG-FILE FOCUS (2026-12-04)
+---------------------------------
+3.1 What the focus implies
+  - Files are read and written whole (or read in chunks from the start). No logs, no
+    in-place record update, no streaming of large data.
+  - The key property is atomic replace: after power loss a config file is either the old
+    version or the new one, never a mix and never missing.
+  - Writes are rare compared to reads; endurance matters because some apps save config often
+    (e.g. on every settings change).
+  - The file count is modest (tens, not hundreds).
+
+3.2 Revised API recommendation (replaces the D09 recommendation): Tier D+
+  D09 APPROVED 2026-12-04: Tier D+, with one change: SSFFSReadFile has NO offset parameter.
+  It reads the whole file in one call:
+    SSFFSReadFile(vol, name, buf, bufSize, &readLen)
+  Consequence: the caller needs a buffer as large as the file (up to 12 KB) to read it.
+  D01..D08 (section 2) are superseded except where 3.2 restates them (volume pointer D07,
+  whole-file helpers D08). Pending detail: behavior when bufSize < file size (G11).
+  Whole-file calls by name, plus an optional streaming writer for apps that cannot hold a
+  12 KB file in RAM. No read handles, no seek, no append.
+
+    SSFFSReadFile(vol, name, offset, buf, bufSize, &readLen)   chunked read from any offset
+    SSFFSWriteFile(vol, name, data, len)                       atomic replace from one buffer
+    SSFFSSize(vol, name, &len)                                 false if the file does not exist
+    SSFFSRemove(vol, name)                                     (G02)
+
+  Optional streaming replace (D10):
+    SSFFSWriteOpen(vol, name, wh)     start a new version (old version stays current)
+    SSFFSWriteChunk(wh, data, len)    append to the new version
+    SSFFSWriteCommit(wh)              make the new version current, atomically
+    SSFFSWriteAbort(wh)               discard the new version
+
+  D10  Streaming replace writer.
+       APPROVED 2026-12-04: (a), no streaming writer. WriteFile writes the whole new file
+       from one buffer, symmetric with the whole-file ReadFile (D09).
+       (a) Not provided: WriteFile needs the whole file in one RAM buffer (up to 12 KB).
+       (b) Provided, as above. WriteFile becomes Open + one Chunk + Commit internally.
+       Recommend (b): 12 KB of contiguous RAM is a lot on small MCUs, and apps often generate
+       config (JSON, INI) in pieces. The cost is one small writer struct and four functions.
+
+  D11  Skip identical writes.
+       (a) WriteFile/Commit always writes a new version.
+       (b) If the new content equals the current version, nothing is programmed and the call
+           reports "unchanged".
+       Recommend (b): cheap (compare a CRC first, then bytes) and saves erases when apps
+       save config unconditionally. For the streaming writer, compare against the CRC of the
+       data written so far at Commit time.
+       SET to (b) 2026-12-04 by requirement R02 (4.7), which also changes how the streaming
+       writer compares (4.7, not a CRC at Commit).
+
+  Candidate config features to decide later (not yet decisions):
+  - A per-file app version number, like ssfcfg's dataVersion, to drive migration at boot.
+  - Keeping the previous version readable (rollback to last-known-good config).
+
+3.3 Space budget (32 x 4 KB = 128 KB)
+  - A 12 KB file plus any per-file header needs 4 sectors with whole-sector allocation, 3 if
+    the header fits in the space left after the data. Either cap file size at
+    12 KB - header, or accept 4 sectors per max-size file. (G08)
+  - Atomic replace writes the new version before the old one is released, so free space must
+    always hold one max-size file: 3..4 sectors reserved.
+  - Allocation granularity is the main layout decision, for G05/G06:
+      Whole sectors per file : simple, no GC copying, but a 10-byte file uses 4 KB. With
+                               ~27 usable sectors: about 27 small files, or 6..9 max-size
+                               files.
+      Packed (log-structured): many small files share sectors; far better use of space for
+                               tiny configs, but needs GC that copies live data before an
+                               erase, with its own reserve.
+    To be decided in G05/G06 once the expected file mix is known.
+
+3.4 Recommended group triage (being settled group by group from 2026-12-04; approved
+    status is recorded in section 1 and marked here)
+  G01  KEEP   Reduced to the Tier D+ API (3.2).  [APPROVED 2026-12-04 via D09/D10]
+  G02  KEEP   Flat namespace, short names, Remove, Size, list/iterate files. No directories.
+              [APPROVED 2026-12-04 as recommended; no rename or truncate]
+  G03  KEEP   Format, mount, statfs. Volume pointer kept; multi-volume costs nothing extra.
+              [APPROVED 2026-12-04 as recommended: Format, Mount, Unmount, statfs; no
+              separate check/repair call]
+  G04  KEEP   Uniform sector size only for now; non-uniform maps DEFER.
+              [APPROVED 2026-12-04 as recommended: port macros (read/program/erase),
+              geometry options incl. program unit and ECC word size, erased value 0xFF,
+              port read reports ECC errors (DR11), RAM simulation]
+  G05  KEEP   Only whole-file atomic replace to design for. Core of the work.
+              [APPROVED 2026-12-04 as recommended; detailed breakout to follow]
+  G06  KEEP   Simple wear spreading (rotate allocation); static wear leveling DEFER.
+              [APPROVED 2026-12-04 with an addition: dynamic spreading, per-sector erase
+              counter, on-demand reclaim inside WriteFile/Remove, reserve per DR08, PLUS an
+              app-callable reclaim step so GC can run at a convenient time. Static wear
+              leveling DEFER.]
+  G07  KEEP   CRC on headers and data. ECC, scrubbing DEFER.
+              [APPROVED 2026-12-04 as recommended: CRC-32 on slots and data checked on read
+              and mount; read-back verify after program and erase. ECC, scrub DEFER.]
+  G08  KEEP   [APPROVED 2026-12-04 as recommended: _opt/ssffs_opt.h options (name length,
+              slot size, max files sizing the RAM index, max file size, sector size/count);
+              no malloc; RAM in caller-owned volume struct; Resources doc section]
+  G09  KEEP   SSF sync macros, one lock per volume.
+              [APPROVED 2026-12-04 as recommended: SSF_FS_THREAD_SYNC_* macros under
+              SSF_CONFIG_ENABLE_THREAD_SUPPORT; lock held per API call]
+  G10  DEFER  Blocking erase is acceptable for config writes; XIP read pointer later.
+              [APPROVED 2026-12-04 as recommended]
+  G11  KEEP   [APPROVED 2026-12-04 with a change: SSF-style bool return; the distinct
+              outcome (OK, UNCHANGED, NOT_FOUND, FULL, BUF_TOO_SMALL, CORRUPT, DEVICE) is
+              reported through an optional out-parameter. Programming errors stay DBC
+              asserts.]
+  G12  DEFER  The app can encrypt config contents before writing if needed.
+              [CHANGED 2026-12-04 to KEEP: built-in AEAD encryption of file data with an
+              app-supplied key. Tamper/rollback protection and secure delete still DEFER.
+              Design points for the G12 breakout:
+              - Nonce uniqueness: a torn write can reuse a sequence number, so the nonce
+                cannot be derived from the sequence number alone; never reuse a nonce
+                under one key.
+              - R02 with encryption: compare new plaintext against the decrypted stored
+                data (reads only); ciphertext differs on every write.
+              - Whether the AEAD tag replaces the data CRC-32 (D14) or both are kept.
+              - Whether metadata (names, sizes) is encrypted or only file data.]
+  G13  CUT    Logs, record files, contiguous images, ROM image: outside the config focus.
+              (Config version number and rollback, 3.2, are tracked separately in 3.2
+              as candidates, not under G13.)
+              [APPROVED 2026-12-04 as recommended]
+  G14  DEFER  ssfini/ssfjson file helpers are easy to add once the core exists.
+              [APPROVED 2026-12-04 as recommended]
+  G15  KEEP   RAM sim + power-fail injection are essential for G05. Host image tools DEFER.
+              [APPROVED 2026-12-04 with an addition: RAM-simulated NOR with op counts;
+              power-cut, torn program/erase, cut-during-recovery and bit-flip injection;
+              R02 op-count checks; PLUS a long-run endurance simulation reporting the
+              erase-count spread across sectors. Host image tools DEFER.]
+  G16  CUT    NOR only; port macros keep the door open.
+              [APPROVED 2026-12-04 as recommended]
+
+
+4. REQUIREMENTS AND DESIGN RULES
+--------------------------------
+R01  A corrupted write of a single file MUST NEVER corrupt the file system. The contents of
+     that file may be lost, but all other files must remain valid and readable.
+     (Stated 2026-12-04.)
+
+     "Corrupted write" is taken to mean any interruption (power loss, reset) at any point
+     during that file's write, including torn programs (some bits programmed) and
+     interrupted erases (sector partly erased). The same guarantee must also hold for any
+     internal work done on behalf of that write (GC, sector reclaim, wear moves), since
+     that work touches other files' data. Open question: whether R01 also covers data
+     going bad after a successful write (retention, disturb); see 4.3.
+
+     Note: R01 is the floor. The 3.2 recommendation (atomic replace: old version stays
+     readable until the new one commits) exceeds it and remains recommended.
+
+4.1 Design rules derived from R01 (DR numbers fixed)
+  DR01  Never program over live data. All programming goes to erased space (append-only /
+        copy-on-write). A torn program can then only damage the record being written.
+        Amended 2026-12-04 (D12): the one exception is a record's status field, which is
+        left erased when the record is written and later only has bits cleared (DR09).
+  DR02  No shared metadata updated in place. There is no central directory or allocation
+        table that a file write rewrites. Each file version is a self-describing record
+        (name, sequence number, length, CRC). Mount rebuilds the in-RAM index by scanning.
+  DR03  Commit last. A record becomes valid only when its commit marker is programmed after
+        the header and data; a record without a valid commit marker and CRC is ignored.
+        Amended 2026-12-04 (D23): each extent's slot is programmed BEFORE its data, so every
+        programmed byte is described by a slot. A version is valid only when all extents
+        0..n-1 have valid slots with the same name, sequence and count, every extent data
+        CRC passes, and the whole-file CRC passes.
+  DR04  Erase only sectors with no live data. Live records in a sector to be reclaimed are
+        copied and committed elsewhere first. Erase completion is detectable (e.g. a sector
+        header programmed after erase); a sector without a valid header is never parsed for
+        records, only scheduled for erase.
+  DR05  Mount always succeeds on any state left by an interruption (only format or a device
+        fault may fail it). Recovery is idempotent: an interruption during recovery is
+        itself safe.
+  DR06  Records are aligned to the device's program granularity (and any internal ECC word
+        size), so a torn program never shares a program unit with another record.
+  DR07  When several valid versions of a file exist, the highest sequence number wins;
+        sequence wrap is handled. Older versions are reclaimable only after a newer one has
+        committed.
+        Amended 2026-12-04 (D24): one global 32-bit sequence; next = highest sequence in any
+        valid slot + 1 (incomplete versions included). It never wraps within device life,
+        so no wrap handling.
+  DR08  Space reserve is enforced before a write starts: a write that would leave too little
+        free space for reclaim to complete fails with "full". The file system never enters
+        a state where it cannot reclaim.
+
+4.2 Effect on earlier recommendations
+  - 3.2 Tier D+ API: unchanged. WriteAbort and an interrupted WriteOpen..Commit leave an
+    uncommitted record, which DR03 ignores and DR04 reclaims.
+  - 3.3 allocation granularity: both options can meet R01.
+      Whole sectors per file: erasing a sector can only ever affect one file, so R01 is
+        met structurally; reclaim never copies other files.
+      Packed: R01 rests entirely on DR04 (copy-then-commit-then-erase) being correct, so
+        reclaim needs the most careful testing.
+    R01 tilts toward whole sectors unless the file mix needs packing for space.
+    [Settled 2026-12-04 by D12 (4.5): packed.]
+  - G05 and G15 become the core of the work; G15's power-fail injection is how R01 is
+    shown to hold (4.4).
+
+4.3 Open questions on R01
+  Q01  ANSWERED 2026-12-04: YES. R01 also covers decay after a successful write; met by
+       D13 (b) fixed slots + per-slot and per-file CRC-32. Tested with bit-flip injection
+       (G15).
+       Does R01 cover data that goes bad after a successful write (bit errors from
+       retention or disturb)? If yes: the per-record CRC already isolates the damage to that
+       file; mount and reclaim must treat a bad record as "lost" and never let it affect
+       other records (no length fields trusted without a header CRC).
+  Q02  ANSWERED 2026-12-04: PREVIOUS VERSION. A read falls back to the newest complete
+       older version that still exists in flash. Best effort: once the old version has been
+       reclaimed, the file reads as missing. G05 detail to settle: a torn new version never
+       had the old one marked stale (DR10), so fallback is clean; after decay of a committed
+       newest version the old one is already stale-marked, and fallback to it must not
+       resurrect a file that was removed.
+       If the newest version of a file is lost (torn), is falling back to the previous
+       version acceptable, or must the file read as missing? (Recommend fallback; it is
+       what atomic replace gives naturally.)
+
+4.4 Verification for R01 (feeds G15)
+  - Simulated NOR (RAM) that counts program and erase operations.
+  - For a scripted workload (create, replace, remove, fill to "full", reclaim), and for
+    every operation index k: cut power at k, remount, and check:
+      every other file is byte-identical to its last committed contents;
+      the file being written is its old contents, its new contents, or absent (per Q02);
+      the volume still accepts writes and passes a full consistency check.
+  - Repeat with a torn program at k (random subset of bits programmed) and a torn erase at
+    k (random subset of bits left unerased).
+  - Repeat with a second cut during the recovery that follows, to check DR05.
+
+4.5 Packed allocation with stale marking (2026-12-04)
+  D12  Allocation. SET BY REQUEST 2026-12-04: records are packed into the unused (erased)
+       part of any sector. When a file is replaced or removed, its previous record is
+       marked stale by clearing a bit in that record's metadata. Sectors whose records are
+       all stale are erased; sectors with a mix are reclaimed by copying the live records
+       out first (DR04).
+
+  Rules that keep stale marking within R01:
+  DR09  Status field. Each record header has a status field occupying its own program unit
+        (and own ECC word, where the device has internal ECC). It is left erased when the
+        record is written and is only ever programmed once, to mark the record stale. It
+        never shares a program unit with any other field or record (extends DR06), so
+        clearing it cannot disturb other data, including on parts that forbid reprogramming
+        a programmed word.
+  DR10  Order and truth. A replace commits the new record first, then marks the old one
+        stale. The stale mark is a hint for mount and reclaim; the sequence number (DR07)
+        stays authoritative. An interruption between the two steps leaves two committed
+        versions, and the higher sequence wins. Remove has no newer version, so for remove
+        the stale mark is authoritative: the file is gone.
+        Amended 2026-12-04 (D25): Remove writes a tombstone slot (name, new sequence,
+        deleted flag), kept until every sector that held an older record of that name has
+        been erased and verified. Stale marks are now hints only, in every case, because a
+        torn erase can reset them.
+  DR11  Torn status program. A status field with any bit cleared reads as stale; only the
+        fully erased value reads as live. A torn stale mark therefore lands on either
+        "live" (DR10 sorts it out by sequence, or the remove simply did not happen) or
+        "stale"; both outcomes are allowed by R01. On parts with internal ECC, a torn
+        program can leave the word unreadable (ECC error, possibly a bus fault): the port
+        read must report this as an error instead of faulting, and the file system treats
+        an unreadable status field as stale.
+
+  Notes:
+  - Reclaim copies a live record to another sector with the same sequence number, then
+    marks the original stale. An interruption leaves two identical copies; either is
+    correct, and mount marks one stale.
+  - Remove could alternatively append a small "deleted" tombstone record instead of using
+    the status field. With DR10/DR11 the status field is sufficient; a tombstone is not
+    planned. [Superseded 2026-12-04 by D25: tombstones are used.]
+  - Mount cost: every sector's records are scanned; the stale bits let mount skip data CRC
+    checks of stale records (the header CRC is still checked, to trust the length).
+
+4.6 Separating metadata from data (2026-12-04, at request)
+  Problem it addresses: with header+data records laid end to end (4.5), mount finds each
+  record from the previous one's length, so one bad header can hide the records after it
+  (Q01). Fixed-size metadata entries kept apart from data remove that chaining.
+
+  D13  Where metadata lives.
+       (a) Inline: header immediately before data, records end to end (4.5 as written).
+           Needs header CRC + resync scan to meet Q01.
+       (b) Split within each sector: fixed-size metadata slots grow from the start of the
+           sector, data grows down from the end; free space is the gap between. Each slot
+           describes one extent in that sector (file name, sequence, extent index, offset,
+           length, data CRC, slot CRC, status field). A file larger than one sector's free
+           space is stored as several extents, each described in its own sector.
+       (c) Dedicated metadata sectors: a few sectors hold only fixed-size descriptors; all
+           other sectors hold only data. Descriptors point to data locations.
+
+       Comparison:
+         Chaining risk (Q01)     (a) needs resync   (b) none        (c) none
+         Mount reads             all records        slot areas      metadata sectors only
+         Sector self-contained   yes                yes             no
+         Reclaim of data sector  local              local           must write new
+                                                                    descriptors elsewhere
+         Wear                    even               even            metadata sectors hot
+                                                                    (every write lands
+                                                                    there); need rotation
+         R01 exposure            per sector         per sector      metadata sector reclaim
+                                                                    copies every file's
+                                                                    descriptors
+         Name length             variable           fixed (slot)    fixed (descriptor)
+
+       APPROVED 2026-12-04: (b), split within each sector.
+       Recommend (b): fixed-size slots remove the chaining problem by construction (a bad
+       slot loses only its extent, so Q01 needs no extra mechanism), each sector stays
+       self-contained so reclaim never touches another sector's metadata, and wear stays
+       even. Cost: a fixed name length (G02) and a fixed slot size (e.g. 32..64 bytes).
+
+       Splitting a file across sectors (asked 2026-12-04): all three options can store one
+       file version as several non-contiguous extents in different sectors. They differ in
+       how the extents are tied together and committed:
+         (a), (b)  Each extent carries its own metadata (name, sequence, extent index); the
+                   last extent also carries the extent count and the whole-file CRC-32, and
+                   committing it is the commit point for the version. Mount accepts a
+                   version only if every extent 0..n-1 with that sequence is present and
+                   valid; otherwise the earlier extents are orphans, ignored and reclaimed.
+                   No fixed limit on extents per file.
+         (c)       Data extents are written first, then one descriptor listing them is
+                   committed: a single commit point. The descriptor's size fixes the
+                   maximum number of extents per file.
+       A 12 KB file needs at least 3..4 extents on 4 KB sectors, more when free space is
+       scattered; each extent costs one slot (b) or one header (a).
+
+4.7 Requirement R02: identical writes are free (2026-12-04)
+R02  A write whose data is identical to the stored data does not result in any flash memory
+     activity: no program, no erase, no stale marking, no reclaim.
+
+  How each write path meets R02:
+  - WriteFile(data, len): if the file exists with the same length, compare the data CRC
+    stored in metadata with the CRC of the new data; if equal, compare bytes against flash.
+    Equal -> return "unchanged" with no flash activity. Only reads are done until a
+    difference is known.
+  - [Moot: no streaming writer, D10 (a).] Streaming writer (D10): data arrives in chunks, so the result is not known until Commit.
+    The writer compares each chunk against the stored file at the same offset as it arrives
+    and programs nothing while everything matches. At the first mismatch it starts the new
+    record, copying the matching prefix from the old record in flash (no RAM buffer needed),
+    then continues normally. If Commit is reached with no mismatch and the same length,
+    nothing has been programmed and Commit returns "unchanged". WriteAbort before any
+    mismatch likewise leaves no trace.
+  - Ordering: the identical-data check comes before the space-reserve check and any reclaim
+    (DR08), so an unchanged write never triggers reclaim.
+
+  Notes:
+  - A file that does not exist is never "identical", even for a zero-length write (the write
+    creates the file).
+  - A file in fallback (D47, OLDER_VERSION) is never "identical": a write of the same data
+    as the previous version writes a new version, so the file becomes healthy again.
+  - Consistent extension (not required by R02): Remove of a file that does not exist causes
+    no flash activity.
+  - If a per-file app version number is added later (3.2 candidates), it counts as part of
+    the stored data: same bytes with a different version is a change.
+  - The "unchanged" result needs its own return value (G11).
+  - Verification (G15): the simulated NOR counts program/erase operations; every R02 path
+    asserts the count is unchanged.
+
+4.8 CRC width (2026-12-04)
+  D14  SET BY REQUEST 2026-12-04: all CRCs are 32-bit (data CRC and metadata/slot CRC).
+       Use the existing _edc/ssfcrc32 module: SSFCRC32(in, inLen, crc) takes a running CRC,
+       so the streaming writer (D10) and chunked compare (R02) can compute it incrementally
+       without buffering the file.
+
+
+5. G12 SECURITY (ENCRYPTION): DETAILED BREAKOUT
+-----------------------------------------------
+Scope: built-in AEAD encryption of file data with an app-supplied key (G12 KEEP,
+2026-12-04). Tamper protection beyond what AEAD gives, rollback protection, secure delete
+and key rotation stay DEFER.
+
+Existing SSF primitives (checked 2026-12-04):
+  One-shot AEAD : ssfaesgcm, ssfaesccm, ssfchacha20poly1305 (whole message in RAM, output
+                  buffer as large as the input).
+  Incremental   : ssfaesctr (Begin/Crypt), ssfhmac (Begin/Update/End), ssfpoly1305.
+  Other         : ssfhkdf, ssfprng (needs app entropy at init), ssfaes (block cipher).
+  Missing       : AES-CMAC / S2V (needed for standard AES-SIV, RFC 5297).
+
+Constraints from earlier decisions that shape G12:
+  - WriteFile's data is const and up to 12 KB: a one-shot AEAD needs a second 12 KB buffer
+    for the ciphertext, unless encryption works chunk by chunk while programming.
+  - R01: a torn write can be retried with the same sequence number and different data, so
+    anything derived from the sequence number must not be the only nonce source.
+  - R02: an identical write must be detected with reads only.
+
+D15  What is encrypted.
+     APPROVED 2026-12-04: (a), file data only; metadata bound as associated data.
+     (a) File data only. Names, sizes, sequence numbers stay plaintext in the slots but are
+         bound to the data as associated data (moving or renaming a record is detected).
+     (b) File data and names (deterministic name encryption so lookups still work).
+     Recommend (a): names in fixed slots and the RAM index stay simple; binding them as
+     associated data still detects swapped or renamed records. Leaks: names, sizes, how
+     often files change.
+
+D16  Construction and nonce.
+     APPROVED 2026-12-04: (c), AES-SIV (RFC 5297). Adds gap task: AES-CMAC/S2V module in
+     _crypto, with RFC 5297 / RFC 4493 test vectors.
+     (a) AES-GCM (or ChaCha20-Poly1305) one-shot, random nonce from ssfprng. Needs a 12 KB
+         ciphertext buffer and good boot entropy; a repeated nonce after a reboot with weak
+         entropy breaks confidentiality and authenticity.
+     (b) AES-CTR + HMAC-SHA256 (encrypt-then-MAC), random IV. Streams with a small buffer
+         using existing incremental primitives; same entropy risk as (a).
+     (c) AES-SIV (RFC 5297): the IV is a MAC (S2V/CMAC) over the name and plaintext; data
+         is encrypted with AES-CTR under that IV; the IV is the tag. Deterministic and
+         nonce-misuse resistant: no RNG, no counter, torn writes and retries are harmless.
+         Two passes over the plaintext (already in the caller's RAM) and a small buffer.
+         Needs a new AES-CMAC/S2V module in _crypto (gap task).
+     (d) A home-made SIV using HMAC-SHA256 in place of CMAC. Uses only existing modules but
+         is a non-standard construction with no test vectors.
+     Recommend (c): removes the nonce problem entirely, which is the main crypto risk on a
+     power-fail-prone device; streams with a small buffer; standard with test vectors. The
+     only leak beyond (a)/(b) is that writing the same content to the same name twice gives
+     the same ciphertext, which R02 already reveals by skipping the write.
+
+D17  Key handling.
+     APPROVED 2026-12-04: as recommended (copy at Mount, zeroize at Unmount, HKDF subkeys,
+     key check value in sector headers, no key in flash).
+     Recommend: the app passes a key (AES-256) to Mount; it is copied into the volume
+     struct and zeroized at Unmount. Subkeys for MAC and encryption are derived with
+     ssfhkdf. Format stores a key check value in every sector header so Mount with the
+     wrong key fails cleanly instead of reporting every file as corrupt. No key in flash.
+     Alternatives: key pointer kept by reference (app owns lifetime); a key callback per
+     operation (key never held by the file system).
+
+D18  Granularity.
+     APPROVED 2026-12-04: (a), per volume, chosen at Format.
+     (a) Per volume: chosen at Format; every file in the volume is encrypted.
+     (b) Per file: a flag on WriteFile.
+     Recommend (a): no API change, no mixed state to test; an app that needs both uses two
+     volumes.
+
+D19  Tag placement and CRC.
+     APPROVED 2026-12-04: as recommended (CRC-32s over stored bytes kept; 16-byte tag as
+     prefix of the stored data; slot layout unchanged).
+     Recommend: keep the CRC-32s (D14) over the stored (encrypted) bytes, so mount, reclaim
+     and decay detection (Q01) work without the key; store the 16-byte SIV tag as a prefix
+     of the file's stored data, so the slot layout is the same with and without
+     encryption. Alternative: grow every slot by 16 bytes for the tag.
+
+D20  Authentication failure.
+     APPROVED 2026-12-04: as recommended (AUTH_FAIL outcome, buffer zeroized, no Q02
+     fallback on AUTH_FAIL).
+     Recommend: a read whose tag does not verify returns false with a new outcome
+     AUTH_FAIL (G11), distinct from CORRUPT (CRC failure); the caller's buffer is zeroized.
+     Q02 fallback to the previous version applies only to CORRUPT, not AUTH_FAIL (a forged
+     newest version must not silently reveal an older one).
+
+R02 with encryption: with D16 (c) the tag is deterministic, so WriteFile computes the tag of
+the new data and compares it with the stored tag: equal means identical, with one 16-byte
+read and no decryption. With (a)/(b), the stored data must be decrypted and compared.
+
+
+6. G05 POWER-FAIL SAFETY AND ATOMICITY: DETAILED BREAKOUT
+--------------------------------------------------------
+Inputs already decided: 32 x 4 KB NOR sectors (typical); D12 packed extents with stale bit;
+D13 (b) fixed slots from sector start, data from sector end; D14 CRC-32; R01 (incl. decay,
+Q01); R02; Q02 fallback; DR01..DR11; G06 erase counters + on-demand and app-called reclaim;
+G07 read-back verify after program and erase; G12 key check value in sector header, SIV tag
+as data prefix. P below is the device program unit (1 byte on most SPI NOR; 8 or 16 bytes
+on MCU flash with internal ECC).
+
+6.1 Sector layout
+
+    offset 0                                                         4096
+    | sector header | slot 0 | slot 1 | ... -> free gap <- ... | data 1 | data 0 |
+                      slots grow up                       data grows down
+
+D21  Sector header.
+     APPROVED 2026-12-04: header as described; lost erase count recovered as (a), the
+     highest erase count of any other sector.
+     Contents: magic, format version, erase count, key check value (G12, encrypted volumes),
+     header CRC-32, and an "obsolete" status unit (own program unit, erased when written).
+     Written immediately after a verified erase; a sector whose header is invalid and which
+     is not fully erased is "needs erase" and is never parsed (DR04).
+     Erase count survives an erase by being read first and rewritten +1 afterwards. If
+     power is lost between erase and header write, the count is gone.
+     (a) Recover it as the highest erase count of any other sector (slightly overstates
+         wear; never understates).
+     (b) Recover it as the average.
+     Recommend (a).
+
+6.2 Slot layout
+
+D22  Slot fields and maximum name length.
+     APPROVED 2026-12-04: fields as listed; maximum name length 15 characters (slots
+     40 / 48 / 64 bytes for P = 1 / 8 / 16).
+     Fields: magic/flags (2), extent index (1), extent count (1), sequence (4), data offset
+     in sector (2), data length (2), extent data CRC-32 (4), whole-file CRC-32 (4), name
+     (N, not NUL-terminated, zero padded), slot CRC-32 (4), then the status (stale) field
+     in its own program unit (DR09). 24 bytes + N, rounded up to P, plus P for status.
+
+       Max name   P=1        P=8        P=16
+       15 chars   40 bytes   48 bytes   64 bytes
+       23 chars   48 bytes   56 bytes   64 bytes
+       31 chars   56 bytes   64 bytes   80 bytes
+
+     Recommend 23 characters: on P=16 parts (the largest slots) it costs nothing over 15,
+     and elsewhere only 8 bytes per slot. A max-size file (12 KB) in 4 extents costs 4
+     slots, 192..256 bytes of overhead.
+
+6.3 Write order (one WriteFile)
+
+D23  Order of slot and data programming.
+     APPROVED 2026-12-04: (b), slot first, then data. DR03 amended.
+     (a) Data first, then slot (current DR03 "commit last").
+     (b) Slot first, then data. The slot is complete before any data is programmed (the
+         data is already in RAM, so its CRC is known up front).
+     Recommend (b), which amends DR03. With (b), every programmed byte in a sector is
+     described by a valid slot before it is programmed, so the free gap between the last
+     slot and the lowest described data offset has never been touched. A cut during data
+     programming leaves a valid slot whose data CRC fails: that extent is known dirty and
+     its region is never reused. With (a), a cut during data programming leaves bytes no
+     slot describes; they may look erased but be weakly programmed, so mount would have to
+     blank-check every free gap and could still miss marginal bits.
+     Under (b), a version is valid when all extents 0..n-1 have valid slots with the same
+     name, sequence and count, every extent data CRC passes, and the whole-file CRC
+     passes. That one rule covers torn writes and decay (Q01).
+
+     Full WriteFile sequence:
+       1. R02 check: compare with the current version (reads only); unchanged -> done.
+       2. Space check (DR08); run reclaim first if needed.
+       3. For each extent: program slot, verify; program data, verify (G07).
+       4. Mark the previous version's slots stale (hint, DR10).
+
+6.4 Sequence numbers
+
+D24  Sequence scope.
+     APPROVED 2026-12-04: (a), global 32-bit counter. DR07 amended (no wrap handling).
+     (a) Global volume counter: next = highest sequence in ANY valid slot at mount + 1,
+         including slots of incomplete versions, so a retried write never reuses the
+         sequence of a torn attempt (whose extents could otherwise mix with the new ones).
+     (b) Per-file counter.
+     Recommend (a). 32-bit is enough to never wrap: 32 sectors x 100k erases x ~80 slots
+     per sector is about 2.6e8 slot writes over the device's life, well under 4.3e9. DR07's
+     wrap handling can be dropped.
+
+6.5 Remove and stale marking
+
+D25  How Remove is recorded.
+     APPROVED 2026-12-04: (b), tombstone. DR10 and the 4.5 tombstone note amended.
+     (a) Stale bits only (DR10 as written): Remove marks every slot of the file stale.
+     (b) Tombstone: Remove writes a small slot (name, new sequence, "deleted" flag) and
+         marks old slots stale as a hint. A tombstone is kept until every sector that held
+         an older record of that name has been erased and verified.
+     Recommend (b), which amends DR10 and the 4.5 note. Reason: a torn erase can return
+     some programmed bits to 1. If it resets a stale bit in a sector whose header and
+     slots otherwise still read valid, a removed file comes back. With (b), stale bits
+     are only ever hints: whatever resurfaces is outranked by a higher sequence (newer
+     version or tombstone). Cost: one slot per removed file until reclaim catches up.
+
+6.6 Mount
+
+D26  Mount procedure (recommend as below; options are in the details).
+     APPROVED 2026-12-04: as recommended (steps 1..5, no programming or erasing at
+     mount, all data CRCs checked at mount).
+       1. Read every sector header: valid / fully erased / needs erase.
+       2. In valid sectors, read slots in order until the first fully erased slot. A slot
+          that is neither valid nor erased (torn slot) is skipped; slots are fixed size, so
+          the next one is still found (no chaining, Q01).
+       3. Build the RAM index: per name, the highest-sequence complete version (6.3 rule),
+          plus the previous complete version for Q02 fallback. Tombstones end a name.
+       4. Free space per sector = gap between its last slot and lowest described data.
+       5. Mount does no programming or erasing. Needs-erase sectors, incomplete versions
+          and duplicates are left for reclaim. (Alternative: clean up at mount, which
+          makes mount time and flash wear depend on what it finds.)
+     Data CRCs: checking every file's CRCs at mount (128 KB of reads) makes the index
+     exact; checking them only on read makes mount fast but means a decayed newest
+     version is found on first read, and Q02 fallback happens then. Recommend checking at
+     mount: the volume is small and the index is then always right.
+
+6.7 Reclaim
+
+D27  Reclaim procedure and reserve.
+     APPROVED 2026-12-04: extent relocation with the same sequence; victim = most
+     reclaimable space, ties to lowest erase count; one-sector reserve.
+     Victim choice: the sector with the most reclaimable space (stale, dirty, incomplete),
+     ties broken by lowest erase count.
+     Steps: copy each live extent to another sector with the SAME sequence (slot first,
+     then data, verify), mark originals stale, program the victim's obsolete unit, erase,
+     verify erase, write header with erase count + 1. An interruption leaves duplicate
+     identical extents; mount picks any valid copy.
+     Alternative: rewrite each affected file as a new version (new sequence, no duplicates
+     to handle) at the cost of copying whole files (up to 12 KB) instead of one extent.
+     Reserve (DR08): one fully erased sector is always kept, so reclaim can always run. A
+     write fails FULL if, after it, that reserve could not be kept.
+     Recommend extent relocation with same sequence, and a one-sector reserve.
+     Note for apps: atomic replace needs room for the new copy while the old one exists,
+     so with max-size files the app should keep at least one file size (12 KB) free to be
+     able to replace any file.
+
+Amendments to section 4: DR03 (D23 slot-first), DR07 (D24 no wrap), DR10 and the 4.5
+tombstone note (D25). All applied 2026-12-04.
+
+
+7. G06 WEAR LEVELING AND GARBAGE COLLECTION: DETAILED BREAKOUT
+--------------------------------------------------------------
+Already decided: dynamic wear spreading; per-sector erase count in the sector header (D21);
+on-demand reclaim inside WriteFile/Remove plus an app-callable reclaim step (G06 triage);
+victim = most reclaimable space, ties to lowest erase count; one erased sector always in
+reserve; extent relocation with the same sequence (D27). Static wear leveling DEFER.
+Wear comes only from erases, and a sector is erased only by reclaim, so the policies below
+are about when sectors fill with stale data and which ones get erased.
+
+D28  Allocation: where new extents go.
+     APPROVED 2026-12-04: (a), one active sector, plus the minimum-extent sub-rule
+     (M = 256 bytes default, _opt option).
+     (a) One active sector. Fill it until the next extent does not fit, then open the
+         erased sector with the lowest erase count as the new active sector.
+     (b) Best fit: put each extent in whichever sector's free gap fits it best, to reduce
+         the number of extents per file.
+     (c) Spread: put each extent in the sector with the lowest erase count that has room.
+     Recommend (a). Rewrites of a frequently saved file land together, so the sectors they
+     leave behind become fully stale and are reclaimed with no copying (the cheapest
+     erase). Opening the lowest-erase-count erased sector is the dynamic leveling. (b) and
+     (c) scatter stale data across many sectors, so every reclaim has live data to copy,
+     which costs extra programs and makes reclaim slower.
+     Sub-rule (minimum extent): do not start an extent in the active sector if fewer than
+     M data bytes fit after its slot; open a new active sector instead. Recommend M = 256,
+     as an _opt option. Keeps a max-size file at about 4 extents instead of many slivers.
+
+D29  When on-demand reclaim runs inside WriteFile/Remove.
+     APPROVED 2026-12-04: (a), lazy, inside WriteFile/Remove. (Briefly set to mount-time
+     only, then re-asked and changed the same day; the mount-time-only amendments to D26,
+     D30 and the G06 triage were reverted.) Timing reference (SPI NOR, W25Q-class): one
+     sector ~60 ms typ / ~450 ms max; a 12 KB write that needs 3..4 sectors reclaimed
+     ~0.25 s typ / ~2 s max.
+     (a) Lazy: only when the write cannot fit while keeping the one-sector reserve.
+     (b) Eager: whenever the number of erased sectors drops below a threshold (e.g. 2).
+     Recommend (a). The longer reclaim waits, the more of each victim is stale, so fewer
+     copies and fewer erases per byte written. The app-callable step (D30) is the way to
+     do work early, at a time the app picks.
+
+D30  App-callable reclaim step.
+     APPROVED 2026-12-04: (a), SSFFSReclaim(vol, &moreWork), one unit of useful work per
+     call, never an unneeded erase.
+     (a) SSFFSReclaim(vol, &moreWork): does at most one unit of work per call (erase one
+         needs-erase sector, or reclaim one victim sector), so its run time is bounded by
+         one erase plus the copies out of one sector. Does nothing if no work is useful.
+     (b) SSFFSReclaim(vol, targetFreeBytes): keeps working until the target is reached.
+     (c) Full compaction: reclaims everything reclaimable in one call.
+     Recommend (a). "Useful" means, in priority order: a needs-erase sector exists (torn
+     erase or interrupted reclaim); a tombstone can be dropped; erased sectors are fewer
+     than the reserve + 1 and a victim has reclaimable space. It never erases a sector just
+     because it can, since an unneeded erase only spends endurance. statfs (G03) reports
+     reclaimable bytes so the app can decide when to call.
+
+D31  Erase failures and wear reporting.
+     APPROVED 2026-12-04: (a), exclude in RAM until next Mount, outcome DEVICE; statfs
+     reports min/max erase count.
+     Erase verify (G07) can fail on a worn or faulty sector.
+     (a) The failing operation returns false with outcome DEVICE; the sector is excluded
+         from allocation until the next Mount (where it shows as needs-erase and is
+         retried). Nothing about it is written to flash.
+     (b) Also write a persistent "retired" mark. On NOR this is unreliable (the sector
+         may not program correctly either), and NOR rarely develops bad sectors in
+         service.
+     Recommend (a). statfs also reports the minimum and maximum erase count, so the app
+     can watch wear against the part's rated endurance.
+
+Static wear leveling (still DEFER), with a worked example of when it would matter:
+  A 1 KB config file saved once a minute writes about 1.05 KB (data + slot) per save,
+  about 370 sector erases a day. If 20 of 32 sectors hold cold files that never change,
+  dynamic leveling cycles the other 12: about 31 erases per sector per day, so a
+  100k-cycle part lasts about 8.8 years. Static leveling (moving cold files onto worn
+  sectors) would spread wear over all 32: about 23 years. Saves once an hour or less
+  make the difference irrelevant (over 500 years either way). The G15 endurance
+  simulation will measure this for real workloads.
+
+
+8. G04 NOR FLASH PORT LAYER: DETAILED BREAKOUT
+----------------------------------------------
+Already decided (G04 triage): port macros for read / program / erase; geometry options
+including program unit and ECC word size; erased value 0xFF; port read reports ECC errors
+instead of faulting (DR11); RAM-simulated device for tests; uniform sector size only.
+Reference: ssfcfg's port macros (SSF_CFG_READ/WRITE/ERASE_STORAGE) return nothing and
+address by dataId; the file system needs return values and byte addressing.
+
+Property the design already guarantees (from DR01, DR06, DR09 and D23): between erases,
+every program unit is programmed at most once (header, slots, data, status and obsolete
+fields are all unit-aligned and written once; data extents are padded to a whole unit).
+So the file system works on the strictest parts: MCU flash with ECC that forbids
+reprogramming a word, and serial NOR with limits on partial-page programs.
+
+D32  Port macro signatures.
+     APPROVED 2026-12-04: as recommended (ctx, volume-relative offset, bool returns,
+     blocking).
+     Recommend:
+       bool SSF_FS_PORT_READ(ctx, offset, buf, len)      false = read/ECC error
+       bool SSF_FS_PORT_PROGRAM(ctx, offset, data, len)  false = program failed
+       bool SSF_FS_PORT_ERASE(ctx, offset)               false = erase failed
+     - ctx: an opaque app pointer given to Format/Mount and stored in the volume, so two
+       volumes (on one device or on two) are told apart by the port.
+     - offset: byte offset within the volume (0 .. sectors x sector size - 1); the port
+       adds its own base address. The file system never sees device addresses.
+     - All calls block until done (non-blocking erase is G10, deferred). A port with a
+       watchdog kicks it inside long erases.
+     Alternatives: absolute device addresses (volume stores the base); function pointers
+     in the volume instead of macros (G04 triage chose macros).
+
+D33  Geometry: compile-time or per volume.
+     APPROVED 2026-12-04: (a), compile-time sector size and program unit; sector count per
+     volume; geometry and format version recorded in the sector header.
+     (a) Compile-time: SSF_FS_SECTOR_SIZE and SSF_FS_PROGRAM_UNIT in _opt/ssffs_opt.h;
+         sector count per volume, passed to Format and Mount.
+     (b) All geometry per volume at run time.
+     Recommend (a): slot size and alignment follow from the program unit at compile time,
+     buffers are sized statically, and the code is smaller. All volumes in one build then
+     share sector size and program unit (sector count may differ). The sector header
+     records sector size, program unit, slot size and format version; Mount fails cleanly
+     on a mismatch instead of misreading the volume.
+
+D34  Program page boundaries (serial NOR page program wraps at a 256-byte page).
+     APPROVED 2026-12-04: (a), the file system splits at SSF_FS_PROGRAM_PAGE_SIZE.
+     REVISED 2026-12-04 to (b): the port splits. SSF_FS_PORT_PROGRAM must accept any
+     unit-aligned offset and length and handle device page boundaries itself.
+     SSF_FS_PROGRAM_PAGE_SIZE removed from D50; the D36 simulator no longer checks page
+     crossings (it has no pages).
+     (a) The file system splits programs at SSF_FS_PROGRAM_PAGE_SIZE boundaries (0 = no
+         limit, e.g. MCU flash); the port receives only legal calls.
+     (b) The port splits them.
+     Recommend (a): one tested implementation instead of one per port; ports stay
+     trivial.
+
+D35  Read errors.
+     APPROVED 2026-12-04: (a), bool; port makes ECC errors non-fatal.
+     (a) bool: port read returns false on any error (uncorrectable ECC, bus error). The
+         port is responsible for making ECC errors non-fatal on parts where they fault
+         (e.g. via the flash controller's ECC status). The file system treats an
+         unreadable slot as invalid (skipped, Q01), an unreadable status field as stale
+         (DR11), unreadable file data as CORRUPT for that file only (R01), and an
+         unreadable sector header as needs-erase.
+     (b) Tri-state: OK / corrected / uncorrectable, so corrected errors could later drive
+         scrubbing (G07 scrub is deferred).
+     Recommend (a) now; (b) can be added with scrubbing.
+
+D36  Simulated NOR for tests.
+     APPROVED 2026-12-04: (a), strict simulator with op counts and G15 fault hooks.
+     (a) A strict simulator, test-only, providing the port macros: program can only clear
+         bits (new = old AND data); programming a unit twice between erases, crossing a
+         page boundary [removed by D34 revision], or misaligned offset/length is a test
+         failure; counts reads,
+         programs and erases (R02 checks); fault hooks for G15 (power cut at op k, torn
+         program, torn erase, bit flips).
+     (b) A plain RAM buffer like ssfcfg's (memcpy writes, memset erase).
+     Recommend (a): enforcing NOR rules in the simulator catches file system bugs that a
+     plain RAM buffer would hide, and G15 needs the fault hooks anyway.
+
+
+9. G03 VOLUME LIFECYCLE: DETAILED BREAKOUT
+------------------------------------------
+Already decided: Format, Mount, Unmount, statfs; volume passed as a pointer; no separate
+check/repair call (G03 triage). Key copied at Mount, zeroized at Unmount, key check value in
+sector headers (D17); encryption chosen at Format (D18); Mount builds the RAM index, checks
+all data CRCs, and does no programming or erasing (D26); ctx given to Format/Mount (D32);
+sector count per volume (D33); statfs reports min/max erase count (D31) and reclaimable
+bytes (D30); bool return + optional outcome out-parameter (G11).
+
+Sketch (names placeholders; outcome is the optional G11 out-parameter):
+  bool SSFFSFormat(void *ctx, uint16_t sectorCount, const uint8_t *key, SSFFSOutcome_t *o);
+  bool SSFFSMount(SSFFSVol_t *vol, void *ctx, uint16_t sectorCount, const uint8_t *key,
+                  SSFFSOutcome_t *o);
+  void SSFFSUnmount(SSFFSVol_t *vol);
+  bool SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *st);
+  key: NULL = unencrypted volume; otherwise the 32-byte AES-256 key (D17).
+
+D37  Format behavior.
+     APPROVED 2026-12-04: (a), standalone; erase counts preserved.
+     (a) Standalone: Format works on the device through ctx, without a volume struct, and
+         leaves nothing mounted; the app calls Mount afterwards. Erase counts from valid
+         existing sector headers are preserved (reformatting must not hide wear); sectors
+         with no valid header start at the highest count found (as D21).
+     (b) Format also mounts the volume on success.
+     (c) Like (a) but erase counts restart at 0.
+     Recommend (a): one way to mount, and wear history survives a reformat.
+
+D38  Interrupted Format.
+     APPROVED 2026-12-04: (a), format generation in every sector header (adds a field to
+     D21's header).
+     A power cut part way through Format leaves some sectors in the new format and some
+     still holding the old volume. Old files must not mix with the new volume (and on an
+     encrypted volume the old sectors may carry a different key check value).
+     (a) Format generation: each sector header carries a format generation number; Format
+         writes old highest + 1 to every sector. Mount uses only sectors of the highest
+         generation present; older-generation sectors are treated as needs-erase. A cut
+         before the first new header leaves the old volume fully intact; a cut later leaves
+         a valid, empty-ish new volume (the format did happen, partly).
+     (b) Format first erases every sector, then writes headers. A cut leaves a mix of
+         erased and new-header sectors; old data is already gone. Needs no generation
+         field, but a cut during the erase pass leaves old sectors that Mount would read
+         as part of the volume.
+     Recommend (a).
+
+D39  Mount failures and auto-format.
+     APPROVED 2026-12-04: outcomes as listed; (a), never auto-format.
+     Mount returns false only when the volume cannot be used at all, with outcomes:
+       NOT_FORMATTED  no valid sector header (blank or foreign data)
+       MISMATCH       geometry, slot size or format version differs from this build (D33)
+       KEY            key missing for an encrypted volume, wrong key (key check value), or
+                      key given for an unencrypted volume
+       TOO_MANY_FILES more files than the RAM index holds (G08); never drop files silently
+     Damaged files never fail Mount (DR05); they show as CORRUPT on read.
+     (a) Never auto-format: the app decides (typical: if NOT_FORMATTED, Format then Mount).
+     (b) Mount option to auto-format only if every sector is fully erased (fresh device).
+     (c) Auto-format on any failure.
+     Recommend (a). (c) would wipe a volume on a wrong key or a build mismatch. (b) is
+     only a convenience the app gets from (a) in two lines.
+
+     Unmount (no decision needed): zeroizes the key, deinitializes the lock (G09), and
+     invalidates the volume struct. It writes nothing, since every WriteFile/Remove is
+     complete when it returns; power can be removed at any time without Unmount.
+
+D40  statfs contents (SSFFSStat_t).
+     APPROVED 2026-12-04: as recommended (all fields).
+     Recommend:
+       totalBytes       data capacity, excluding headers and the one-sector reserve
+       freeBytes        writable now without reclaim
+       reclaimableBytes stale, dirty and incomplete space reclaim can recover
+       maxWriteBytes    largest file WriteFile can store right now, counting reclaim
+                        (what an app checks before a replace)
+       fileCount, maxFiles
+       minEraseCount, maxEraseCount
+       needsEraseSectors, excludedSectors (D31)
+       encrypted
+     Byte figures account for slot overhead and program-unit padding.
+
+D41  Encrypted volumes: when SIV tags are checked.
+     APPROVED 2026-12-04: (a), on read only.
+     (a) On read only; Mount checks CRCs (D26) but not tags. Mount cost unchanged.
+     (b) Also at Mount: an AES-CMAC pass over every file (roughly 0.1..0.3 s for 128 KB in
+         software on a Cortex-M4 at 64 MHz), so AUTH_FAIL files are known at Mount.
+     Recommend (a): CRCs already catch accidental damage at Mount; a tag failure means
+     deliberate tampering or a wrong key (caught at Mount by the key check value), and it
+     is reported on the read that would have returned the data.
+
+Mount time, unencrypted or (a): reading 128 KB on 50 MHz SPI is about 25 ms, plus CRC-32
+over it (about 10..20 ms on a Cortex-M4), so roughly 50 ms; memory-mapped MCU flash is
+faster.
+
+
+10. G02 NAMESPACE AND FILE MANAGEMENT: DETAILED BREAKOUT
+-------------------------------------------------------
+Already decided: flat namespace, no directories, rename or truncate (G02 triage); names up
+to 15 characters, stored zero padded in the slot (D22); Size returns false with NOT_FOUND
+for a missing file (3.2); Remove writes a tombstone (D25); Remove of a missing file causes
+no flash activity (4.7); bool + optional outcome (G11).
+
+Also proposed (no decision needed unless you object):
+  - Zero-length files are allowed (Size 0, distinct from missing).
+  - Creating a file when the RAM index is full (maxFiles, G08) fails with outcome
+    TOO_MANY_FILES; replacing an existing file never does.
+
+D42  Name rules.
+     APPROVED 2026-12-04: (a) + (i), restricted set A-Z a-z 0-9 . _ - ; an invalid name
+     is a DBC assert (programming error). No BAD_NAME outcome. (First recorded as (ii),
+     re-asked and changed the same day.)
+     Length 1..15 bytes. Options for the character set:
+     (a) Restricted: A-Z a-z 0-9 . _ -  (portable, safe in logs and host tools; '/' kept
+         out so directories stay possible later).
+     (b) Any byte except NUL.
+     Comparison: case-sensitive byte compare (no case folding code).
+     Invalid name handling:
+     (i)  DBC assert, like other SSF programming errors (names are usually constants).
+     (ii) Return false with outcome BAD_NAME (safe if names ever come from external input,
+          e.g. a network command).
+     Recommend (a) + (ii): config file names are short identifiers; checking costs a few
+     bytes of code, and a name from outside the program should not be able to trigger an
+     assert.
+
+D43  Listing files.
+     APPROVED 2026-12-04: (b), name cursor SSFFSListNext.
+     (a) Index: SSFFSList(vol, index, name, nameSize, &size) for index 0..fileCount-1.
+         Simple, but indexes shift if a file is added or removed between calls (entries
+         skipped or repeated).
+     (b) Cursor by name: SSFFSListNext(vol, name, nameSize, &size), where name holds the
+         previous name on input ("" to start) and the next name in sorted (byte) order on
+         output; returns false with NOT_FOUND after the last file. Stateless, no iterator
+         struct, stable when files change between calls (each call finds the smallest name
+         greater than the cursor); one scan of the RAM index per call (tens of files).
+     (c) Callback: SSFFSForEach(vol, cb, cbCtx), cb called for each file under the volume
+         lock; cb must not call the file system (would deadlock with G09).
+     Recommend (b).
+
+D44  Remove of a missing file.
+     APPROVED 2026-12-04: (b), returns true with outcome NOT_FOUND; nothing programmed.
+     (a) Returns false with outcome NOT_FOUND (like stdio remove(); consistent with Size
+         and ReadFile).
+     (b) Returns true with outcome NOT_FOUND (the goal, "file absent", is met; callers
+         need no special case).
+     Either way nothing is programmed (4.7). Recommend (a) for consistency: false always
+     means "the call did not do what its name says".
+
+
+11. G11 ERROR MODEL: DETAILED BREAKOUT
+--------------------------------------
+Already decided: bool return plus an optional outcome out-parameter (NULL allowed);
+programming errors (NULL pointers, bad volume, invalid name per D42) are DBC asserts.
+
+Return rule (follows from D44): true means the call's postcondition holds; the outcome
+gives detail. false means it does not hold, and the outcome says why.
+
+Outcomes collected from earlier decisions, by function:
+
+  Function       true outcomes            false outcomes
+  -------------  -----------------------  ----------------------------------------------
+  Format         OK                       DEVICE
+  Mount          OK                       NOT_FORMATTED, MISMATCH, KEY, TOO_MANY_FILES,
+                                          DEVICE
+  ReadFile       OK, OLDER_VERSION (D47)  NOT_FOUND, BUF_TOO_SMALL, CORRUPT, AUTH_FAIL
+  WriteFile      OK, UNCHANGED (R02)      FULL, TOO_MANY_FILES, DEVICE
+  Size           OK, OLDER_VERSION (D47)  NOT_FOUND, CORRUPT
+  Remove         OK, NOT_FOUND (D44)      FULL (no room for the tombstone), DEVICE
+  ListNext       OK                       NOT_FOUND (no more files)
+  Reclaim        OK                       DEVICE
+  Stat           OK                       (none)
+
+  Notes:
+  - DEVICE is only for program or erase failures (including verify, D31). A failed read
+    of file data is CORRUPT for that file (D35, R01).
+  - A WriteFile that fails with DEVICE or FULL leaves the previous version intact (atomic
+    replace).
+  - Remove can need reclaim and space for its tombstone (D25), hence FULL and DEVICE.
+    Proposed (no decision unless you object): WriteFile's space check (DR08) keeps room for
+    a few tombstone slots on top of the reserve, so Remove never fails FULL; otherwise an
+    app could not delete files from a full volume to free space.
+
+D45  Outcome type.
+     APPROVED 2026-12-04: (a), one shared SSFFSOutcome_t.
+     (a) One enum, SSFFSOutcome_t, shared by every function (values as in the table).
+     (b) A separate enum per function.
+     Recommend (a): one switch statement in the app covers everything, and the table
+     above documents which values each function can return.
+
+D46  ReadFile with a buffer smaller than the file.
+     APPROVED 2026-12-04: (a), copy nothing; readLen = file size.
+     (a) Copy nothing; return false with BUF_TOO_SMALL and set readLen to the file size,
+         so the app can size its buffer and retry.
+     (b) Copy the first bufSize bytes; return false with BUF_TOO_SMALL; readLen = file
+         size.
+     Recommend (a): a partial config is not usable, and on an encrypted volume the SIV tag
+     can only be verified over the whole file, so (b) would release unverified plaintext.
+
+D47  Reporting a fallback to the previous version (Q02).
+     APPROVED 2026-12-04: (a), OLDER_VERSION; R02 clarification adopted (a file in
+     fallback is never "unchanged").
+     When the newest version of a file is unreadable and the previous version is returned:
+     (a) ReadFile and Size return true with outcome OLDER_VERSION.
+     (b) Return true with OK; the fallback is silent.
+     Recommend (a): the app may want to rewrite the file or log the event.
+     Related R02 clarification: while a file is in fallback, a WriteFile with data equal
+     to the previous version is NOT treated as unchanged; it writes a new version, so the
+     file becomes healthy again (the damaged newest version is then superseded and
+     reclaimable).
+
+
+12. G08 RESOURCE MODEL AND CONFIGURATION: DETAILED BREAKOUT
+-----------------------------------------------------------
+Already decided: options in _opt/ssffs_opt.h; no malloc; all RAM in the caller-owned
+volume struct; Resources section in the module doc (G08 triage). Compile-time sector size,
+program unit (D33) and page size (D34); minimum extent 256 as an option (D28); names fixed at
+15 characters (D22: part of the on-flash format, so a constant, not an option).
+
+Derived limit (no option needed): maximum extents per file. Allocation opens a fresh
+sector rather than starting an extent under the minimum (D28), so a file needs at most
+ceil(maxFileSize / (sectorSize - header - slot)) + 1 extents: 5 for 12 KB on 4 KB sectors.
+This bounds the RAM index and the per-file slot overhead.
+
+D48  RAM index contents (the largest RAM user).
+     APPROVED 2026-12-04: (a), full index.
+     (a) Full: per file, name (15), sequence (4), size (2), flags (1), and the location
+         (sector, slot) of every extent of the current version and of the previous
+         version (Q02). About 44 bytes per file; 32 files ~1.4 KB. Reads go straight to
+         the extents.
+     (b) Lean: per file, name, sequence, size, flags, and only the location of the first
+         slot of the current and previous versions; other extents found by scanning slot
+         areas. About 26 bytes per file; 32 files ~0.8 KB; every read and reclaim scans
+         slot areas (up to all 32 sectors).
+     (c) Hashed: a 4-byte name hash plus first-slot locations, names compared by reading
+         the slot from flash. About 14 bytes per file; most flash reads per lookup.
+     Recommend (a): ~1.4 KB for a 32-file volume is modest, and reads touch only the flash
+     they need.
+     Per sector (any option): slot top, data bottom, reclaimable bytes, erase count, state,
+     about 12 bytes; 32 sectors ~0.4 KB.
+
+D49  Work buffer for chunked flash work (CRC over flash, R02 compare, read-back verify,
+     reclaim copy).
+     APPROVED 2026-12-04: (b), on the stack in each function; SSF_FS_WORK_BUF_SIZE default
+     64. D50 table and RAM budget updated to match.
+     (a) Inside the volume struct, SSF_FS_WORK_BUF_SIZE bytes (default 256, one SPI NOR
+         page). Stack use stays small and fixed; one buffer per volume is enough because
+         the volume lock (G09) serializes calls.
+     (b) On the stack in each function, default 64. No permanent RAM, but deeper and
+         less predictable stack, and smaller SPI transfers.
+     Recommend (a).
+
+D50  Options and defaults (_opt/ssffs_opt.h).
+     APPROVED 2026-12-04: table as shown (WORK_BUF_SIZE 64 on stack; encryption off by
+     default).
+
+       Option                       Default  Notes
+       ---------------------------  -------  ------------------------------------------
+       SSF_FS_SECTOR_SIZE           4096     D33
+       SSF_FS_PROGRAM_UNIT          1        D33; 8 or 16 for MCU flash with ECC
+       SSF_FS_MAX_SECTORS           32       sizes per-sector RAM; volume count <= this
+       SSF_FS_MAX_FILES             32       sizes the RAM index (D48)
+       SSF_FS_MAX_FILE_SIZE         12288    WriteFile asserts above this
+       SSF_FS_MIN_EXTENT            256      D28
+       SSF_FS_WORK_BUF_SIZE         64       D49 (stack buffer)
+       SSF_FS_ENABLE_ENCRYPTION     0        1 compiles in AES-SIV (D16) and its
+                                             dependencies; 0 leaves them out and Format/
+                                             Mount assert on a non-NULL key
+       SSF_FS_TYPEDEF_STRUCT        typedef struct  packed-struct hook, as ssfcfg
+       Thread sync macros           per G09
+
+     Recommend the table as shown. Encryption defaults to 0 because it pulls in AES,
+     AES-CMAC/S2V, AES-CTR, HKDF, HMAC and SHA-256; builds that need it turn it on.
+
+RAM budget at the defaults, recommended options (rough, to be measured):
+  RAM index 32 x ~44 = ~1.4 KB; per-sector state 32 x ~12 = ~0.4 KB; volume fields
+  ~50 B; with encryption, key and subkeys ~100 B (plus AES context during calls). Total
+  about 1.85 KB per volume unencrypted, ~1.95 KB encrypted. The work buffer (D49, 64 B
+  default) is on the stack. Stack and code size are measured for the Resources section
+  when implemented.
+
+
+13. G09 CONCURRENCY: DETAILED BREAKOUT
+--------------------------------------
+Already decided: SSF_FS_THREAD_SYNC_* macros under SSF_CONFIG_ENABLE_THREAD_SUPPORT; one
+lock per volume, held per API call (G09 triage). Format has no volume struct (D37).
+ListNext is stateless (D43), so listing needs no lock between calls.
+SSF precedents (checked 2026-12-04): ssfcfg, ssfsm, ssfrtc, ssflptask use one global
+module mutex (SSF_MUTEX_DECLARATION(_ssfxxxSyncMutex)); ssfheap puts the mutex in each
+heap's struct (SSF_HEAP_SYNC_* use ph->mutex). SSF_MUTEX_* come from ssfport.h.
+
+Rules (no decision needed):
+  - With SSF_CONFIG_ENABLE_THREAD_SUPPORT == 0 the macros are empty; single-threaded use.
+  - Mount initializes the lock and Unmount deinitializes it: no other call may use the
+    volume before Mount returns or after Unmount starts (app responsibility, checked by
+    the volume magic under DBC where possible).
+  - No call from an interrupt handler (every call may block on flash).
+  - Format must not run on a device range while a volume is mounted on it (Format has
+    no volume struct, so no lock to take; documented rule).
+  - Two volumes on the same physical device (one SPI bus): per-volume locks do not
+    serialize the bus. The port must lock the bus itself (its own mutex, or the SPI
+    driver's).
+
+D51  Where the lock lives.
+     APPROVED 2026-12-04: (a), mutex in the volume struct.
+     (a) In the volume struct (ssfheap pattern): SSF_FS_THREAD_SYNC_DECLARATION inside
+         SSFFSVol_t; INIT at Mount, DEINIT at Unmount; ACQUIRE/RELEASE use vol->mutex.
+         Volumes do not block each other.
+     (b) One global module mutex (ssfcfg pattern): all volumes share one lock. Simpler
+         macros; a long write on one volume blocks every other volume, and Format can
+         take the same lock.
+     Recommend (a), as the G09 triage chose: volumes are independent, and the lock's
+     lifetime matches the volume's.
+
+D52  Lock scope during long operations.
+     APPROVED 2026-12-04: (a), lock held for the whole call.
+     A WriteFile that needs reclaim can hold the lock for up to ~2 s worst case on SPI
+     NOR (D29 timing); readers of the same volume wait.
+     (a) Hold the lock for the whole call. Simple and obviously correct; the app reduces
+         blocking by calling SSFFSReclaim (D30) at idle so writes rarely reclaim.
+     (b) Readers-writer lock so reads run alongside each other. Needs new reader/writer
+         macros SSF does not have, and still blocks reads during writes.
+     (c) Release the lock between reclaim steps inside WriteFile, letting reads in. Reads
+         would then see intermediate reclaim states, which the design does not need to
+         handle today; more cases for G15 to test.
+     Recommend (a).
+
+
+14. G15 TESTABILITY AND TOOLING: DETAILED BREAKOUT
+--------------------------------------------------
+Already decided: strict NOR simulator with op counts and fault hooks (D36; no page checks
+after the D34 revision); power-cut, torn program, torn erase, cut-during-recovery and
+bit-flip injection; R02 op-count checks; long-run endurance simulation reporting erase-count
+spread (G15 triage); host image tools DEFER.
+SSF test conventions (checked 2026-12-04): tests in unittest/<group>/<module>_ut.c,
+registered in unittest/main.c, gated by SSF_CONFIG_<MODULE>_UNIT_TEST in ssfport.h; test
+hooks named _SSF<Module>...ForTest. The Linux runner always runs the full suite, so the
+file system's tests add to every run, including the slower ASan and cross-arch builds.
+
+Oracle used by every fault test: a shadow model in the test holding, per name, the last
+committed contents and the contents being written. After each fault and remount:
+  - every file not being written is byte-identical to the model;
+  - the file being written is its old contents, its new contents, or absent (if it was
+    new); with Q02, a decayed newest version reads as OLDER_VERSION;
+  - ListNext returns exactly the model's names; Stat figures are consistent;
+  - the volume accepts a further write and reads it back;
+  - the simulator recorded no NOR rule violation (double program, misalignment, program
+    of a 0 bit to 1);
+  - a test-only walker (_SSFFSCheckForTest) finds every programmed byte described by a
+    slot (D23) and every free gap fully erased.
+
+D53  Where the simulator lives.
+     APPROVED 2026-12-04: (b), shipped module _storage/ssffssim, SSF_FS_ENABLE_STORAGE_SIM.
+     (a) Test-only: unittest/_storage/ssffssim.c; the test build's _opt/ssffs_opt.h maps
+         SSF_FS_PORT_* to it.
+     (b) Shipped module: _storage/ssffssim.c/.h (with its own doc), selected in
+         _opt/ssffs_opt.h by SSF_FS_ENABLE_STORAGE_SIM (like ssfcfg's RAM backend). Apps
+         can use it to prototype on a host and to test their own handling of FULL,
+         OLDER_VERSION and power loss.
+     Recommend (b): the fault hooks are as useful to app developers as to us, and the
+     cost is one small module.
+
+D54  Power-cut coverage.
+     APPROVED 2026-12-04: (a), exhaustive single cut (clean, torn program, torn erase),
+     sampled double cut, 5 s budget for all FS tests on native Linux.
+     Workloads (each on an unencrypted and an encrypted volume): create files of sizes 0,
+     1, 255, 256, 4000, 4096 and 12288; replace each; remove; fill to FULL; Remove on a
+     full volume; app reclaim; WriteFile that triggers reclaim.
+     (a) Exhaustive single cut: for every flash op index k in every workload, cut power at
+         k (clean cut), remount, check the oracle. Repeat at every k with a torn program
+         and with a torn erase (fixed-seed bit patterns). Double cut sampled: after the
+         first cut and remount, run the continuation and cut again at a seeded sample of
+         indexes j.
+     (b) Everything sampled with fixed seeds (faster, statistical coverage).
+     Recommend (a) with a time budget: the file system tests together under 5 s on the
+     native Linux build. Mount on a 128 KB simulated volume costs well under 1 ms natively,
+     so a few thousand cut points fit. If the budget is exceeded, the double-cut sample
+     shrinks first.
+
+D55  Bit-flip (decay) coverage (Q01).
+     APPROVED 2026-12-04: (c), exhaustive over the whole volume (every bit, ~1M flips,
+     each followed by remount and oracle check). Estimated minutes per run natively, more
+     under ASan/cross builds.
+     Follow-up APPROVED 2026-12-04: the whole-volume run is behind SSF_FS_BITFLIP_FULL_TEST
+     (off by default); the normal suite runs exhaustive-one-sector + ~2,000 seeded flips
+     (option (a)) so decay is covered on every run.
+     (a) Exhaustive over one sector's header and slot area (about 2,000 bits) plus a
+         seeded sample (e.g. 2,000 flips) across data, slots, headers and status fields of
+         the whole volume, including erased-to-0 flips in status fields.
+     (b) Seeded sample only.
+     (c) Exhaustive over the whole volume (about 1M bits; minutes per run).
+     Recommend (a). Each flip: remount and check that only the file owning the flipped
+     bit changes state (CORRUPT, OLDER_VERSION or missing) and every other file is intact.
+
+D56  Endurance simulation.
+     APPROVED 2026-12-04: (a), short run in suite, long run behind SSF_FS_ENDURANCE_TEST.
+     (a) Short run in the normal suite (e.g. 50,000 writes of a hot-file workload with
+         cold files present) asserting an erase-count spread bound and a write
+         amplification bound; full run (millions of writes, report only) behind an
+         opt-in flag, SSF_FS_ENDURANCE_TEST, off by default.
+     (b) Full run only, opt-in.
+     (c) Full run in the normal suite.
+     Recommend (a). Reports: min/max/mean erase count, write amplification (bytes
+     programmed / bytes the app wrote), reclaim copies, and projected life for a given
+     endurance rating.
+
+D57  Encryption tests.
+     APPROVED 2026-12-04: as written.
+     The unit test build sets SSF_FS_ENABLE_ENCRYPTION 1 so the code is covered; volumes
+     with and without a key run in the same build (D54). Also: AES-CMAC/S2V gap module
+     with RFC 4493 / RFC 5297 vectors in its own unit test; tamper tests (ciphertext
+     changed with CRCs fixed up -> AUTH_FAIL; slots swapped between names -> AUTH_FAIL;
+     wrong key -> Mount fails KEY); R02 tag compare (same data -> UNCHANGED, no flash ops).
+     A compile-only check with encryption 0.
+     Recommend as written (no alternative worth listing).
+
+D58  Program unit in the test build (compile-time, D33).
+     APPROVED 2026-12-04: (a), SSF_FS_PROGRAM_UNIT 16 in the test build.
+     REVISED 2026-12-04 to (c), both: the main test build uses P = 16 and a second test
+     build uses P = 1. Implementation notes: _opt/ssffs_opt.h wraps SSF_FS_PROGRAM_UNIT in
+     #ifndef so the build can override it (-DSSF_FS_PROGRAM_UNIT=1); the unittest build
+     scripts gain a P = 1 variant binary; the 5 s budget (D54) applies to each build.
+     (a) Test build uses SSF_FS_PROGRAM_UNIT 16: exercises padding, alignment and the
+         program-once rule at their strictest; P = 1 has no padding paths to miss.
+     (b) Test build uses the default 1.
+     (c) Both: a second test build with P = 1 (more build-script work; the runner still
+         runs one build at a time).
+     Recommend (a).
+
+
+15. TASK BREAKDOWN (DRAFT 2026-12-04, for review)
+-------------------------------------------------
+Working names: module ssffs (_storage/ssffs.{h,c,md}, _opt/ssffs_opt.h,
+unittest/_storage/ssffs_ut.c); simulator ssffssim (_storage/ssffssim.{h,c,md},
+unittest/_storage/ssffssim_ut.c).
+
+Rules for every task: one commit that builds and leaves every other module unchanged in
+behavior; changes made TDD; a detailed per-task plan is written when the task starts (as in
+sntpc_plan.txt sections 8+), with its open points asked one at a time. Done-when means
+spot-checked with a module-only driver (the Linux runner has no single-test mode); the full
+./ssf run only when asked.
+Wiring points for a new _storage module (checked 2026-12-04): ssfport.h
+(SSF_CONFIG_<MOD>_UNIT_TEST), ssfoptions.h (#include of the _opt header), unittest/main.c
+(test table), unittest/build-*.ninja / build-*.sh (objects), _storage/README.md and the
+top-level README Storage rows.
+
+15.1 Gap in existing SSF modules (do first; only FS-M08 depends on it)
+
+FS-G01  AES-CMAC and AES-SIV in _crypto (D16).
+  Moved 2026-12-04 to its own plan, aessiv_plan.txt (tasks AESSIV-T01..T03, V01), to be
+  worked by a separate session in parallel, in its own worktree/branch. FS-M08 depends on
+  the API recorded there (aessiv_plan.txt A06). Note: incremental S2V is not needed (all
+  tag checks run over a full plaintext in RAM); aessiv_plan.txt section 1 has the contract.
+
+15.2 The file system module
+
+FS-M01  Skeleton and wiring.
+  Change : ssffs.h/.c with the full public API as stubs (Format, Mount, Unmount, Stat,
+           ReadFile, WriteFile, Size, Remove, ListNext, Reclaim); SSFFSVol_t, SSFFSOutcome_t
+           (D45, values per section 11), SSFFSStat_t (D40); _opt/ssffs_opt.h with the D50
+           table (SSF_FS_PROGRAM_UNIT in #ifndef, D58); all wiring points above;
+           SSF_FS_ENABLE_ENCRYPTION 0 path asserts on a non-NULL key.
+  Test   : Builds; DBC asserts on NULL arguments; test registered and running.
+  Done   : Linux build; the ssffs test runs (spot-checked).
+
+FS-M02  Strict NOR simulator ssffssim (D36, D53, D34 revision).
+  Change : Shipped module providing SSF_FS_PORT_READ/PROGRAM/ERASE when
+           SSF_FS_ENABLE_STORAGE_SIM = 1: program clears bits only; double program of a unit,
+           misaligned offset/length, out-of-range access recorded as violations; op counters;
+           fault hooks: cut power at op k (later ops fail and change nothing), torn program
+           (seeded subset of the bits being cleared), torn erase (seeded subset of 0 bits set
+           to 1), bit flip at (offset, bit), ECC-style unreadable unit (read returns false,
+           for D35/DR11). Doc ssffssim.md.
+  Test   : ssffssim_ut: each rule, each counter, each hook, P = 1 and P = 16.
+  Done   : ssffssim tests pass (spot-checked).
+
+FS-M03  On-flash format and Format.
+  Change : Sector header encode/decode (D21 fields + format generation D38 + key check
+           value field, CRC-32, obsolete unit); slot encode/decode (D22 fields, 15-char name,
+           extent index/count, sequence, offsets, CRCs, status unit, P alignment, tombstone
+           flag D25); SSFFSFormat (D37: preserves erase counts; standalone; generation + 1).
+           Test hooks _SSFFS...ForTest for encoders/decoders.
+  Test   : Encode/decode round trips at P = 1 and 16; CRC failures detected; Format on blank,
+           on a formatted volume (counts kept), on foreign data; a cut during Format at every
+           op (old volume intact or new generation wins, D38).
+  Done   : Tests pass (spot-checked).
+
+FS-M04  Mount, index, Stat, Size, ListNext.
+  Change : Mount (D26: read-only, all CRCs checked; D39 outcomes; D33 mismatch); sector
+           classification; slot scan skipping torn slots; version completeness rule (DR03 as
+           amended by D23); global sequence (D24); tombstones (D25); Q02 fallback; full RAM
+           index (D48); per-sector state; Unmount (zeroize, invalidate); Stat (D40); Size
+           with OLDER_VERSION (D47); ListNext name cursor (D43).
+  Test   : Hand-built images (via M03 encoders) covering every state: complete, incomplete,
+           duplicate extents, torn slot, bad data CRC, tombstoned, fallback, needs-erase,
+           mixed generations, mismatch, TOO_MANY_FILES.
+  Done   : Tests pass (spot-checked).
+
+FS-M05  WriteFile, ReadFile, Remove (no reclaim yet).
+  Change : Allocation (D28 one active sector, lowest-erase-count next, min extent);
+           slot-first write and read-back verify (D23, G07); stale hints after commit
+           (DR10); R02 identical check before space check, incl. fallback rule (4.7, D47);
+           tombstone Remove (D25), Remove of missing file true/NOT_FOUND (D44); tombstone
+           space allowance (section 11); FULL when no space without reclaim; ReadFile
+           BUF_TOO_SMALL (D46), CORRUPT, OLDER_VERSION; name assert (D42); max file size
+           assert (D50).
+  Test   : Functional cases for every outcome; R02 op counts unchanged; multi-extent files
+           across sectors; files of 0/1/255/256/4000/4096/12288 bytes; first power-cut cases
+           for a single write (full suite comes in FS-V01).
+  Done   : Tests pass (spot-checked).
+
+FS-M06  Reclaim.
+  Change : Lazy reclaim inside WriteFile/Remove (D29); SSFFSReclaim one step (D30) in
+           priority order; victim choice and same-sequence relocation (D27); obsolete flag,
+           erase, verify, header with count + 1 (D21 recovery rule); one-sector reserve
+           (DR08); tombstone drop rule (D25); erase-failure exclusion and DEVICE (D31).
+  Test   : Fill/replace/remove cycles reaching reclaim; reclaim of fully stale and mixed
+           sectors; duplicates after an interrupted relocation; erase verify failure via the
+           simulator; Reclaim with nothing useful to do performs no flash ops.
+  Done   : Tests pass (spot-checked).
+
+FS-M07  Thread sync.
+  Change : SSF_FS_THREAD_SYNC_* macros in _opt/ssffs_opt.h using SSF_MUTEX_* with the mutex
+           in SSFFSVol_t (D51); lock held for each whole call (D52); init at Mount, deinit at
+           Unmount.
+  Test   : Builds with thread support 0 and 1; a two-thread smoke test on Linux (pthreads)
+           doing concurrent reads and writes on one volume.
+  Done   : Tests pass (spot-checked).
+
+FS-M08  Encryption (needs FS-G01).
+  Change : SSF_FS_ENABLE_ENCRYPTION = 1 path: key copy at Mount, zeroize at Unmount, HKDF
+           subkeys, key check value at Format/Mount (D17); per-volume flag (D18); AES-SIV of
+           file data with name and metadata as associated data (D15, D16); tag as data
+           prefix, CRCs over stored bytes (D19); R02 by tag compare; AUTH_FAIL with buffer
+           zeroized and no fallback (D20); tags checked on read only (D41).
+  Test   : Round trips; wrong/missing/extra key at Mount -> KEY; tamper cases (D57); R02 on
+           encrypted volume; compile check with encryption 0.
+  Done   : Tests pass (spot-checked).
+
+FS-M09  Documentation.
+  Change : ssffs.md and ssffssim.md in SSF module-doc style (Dependencies, Notes,
+           Configuration, Resources, API Summary, Function Reference); usage examples (mount
+           or format-then-mount, read/modify/write a config file, idle-time reclaim, sizing
+           for replace); port-author guide (D32 macros, page splitting is the port's job per
+           D34 revision, ECC errors non-fatal per D35, shared-bus locking per section 13);
+           _storage/README.md and top-level README rows. Resources measured (see FS-V05).
+  Done   : Docs reviewed.
+
+15.3 Validation
+
+FS-V01  Power-cut suite (D54).
+  Change : Shadow-model oracle and _SSFFSCheckForTest walker (section 14); workloads on
+           unencrypted and encrypted volumes; exhaustive single cut (clean, torn program,
+           torn erase) at every op; sampled double cut.
+  Done   : All pass; all ssffs tests within 5 s on native Linux (spot-checked timing).
+
+FS-V02  Decay suite (D55).
+  Change : Normal suite: every bit of one sector's header and slot area plus ~2,000 seeded
+           flips; opt-in SSF_FS_BITFLIP_FULL_TEST: every bit of the volume.
+  Done   : Normal suite passes within the budget; full run passes once (reported).
+
+FS-V03  Endurance (D56).
+  Change : Short run in suite (~50,000 writes, spread and write-amplification bounds);
+           opt-in SSF_FS_ENDURANCE_TEST long run with the report (section 14).
+  Done   : Short run passes; long run report recorded in this plan.
+
+FS-V04  Configuration matrix and measurements.
+  Change : Unittest build variant with SSF_FS_PROGRAM_UNIT 1 (D58); encryption 0 and 1;
+           thread support 0 and 1; ASan/UBSan and coverage builds; existing cross targets;
+           stack and code size (Cortex-M4, -Os) and RAM per volume for the Resources
+           section (G08).
+  Done   : All configurations build and pass; Resources numbers recorded.
+
+15.4 Suggested order
+  FS-M01 -> FS-M02 -> FS-M03 -> FS-M04 -> FS-M05 -> FS-M06 -> FS-M07 -> FS-M08 -> FS-V01
+  -> FS-V02 -> FS-V03 -> FS-V04 -> FS-M09.
+  FS-G01 is independent and can be done any time before FS-M08.
+  FS-V01's oracle and walker can start right after FS-M05 and grow with FS-M06.
+
+15.5 Deferred / out of scope (from section 1 and the breakouts)
+  G10 timing (non-blocking erase, XIP); G13 file types (cut); G14 ssfini/ssfjson helpers;
+  G16 other media (cut); static wear leveling; ECC (_ecc) and scrubbing; tri-state port
+  read (D35 b); secure delete, tamper/rollback protection, key rotation (G12); host image
+  tools (G15); non-uniform sector maps (G04); streaming writer (D10).

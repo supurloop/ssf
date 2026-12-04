@@ -1,0 +1,189 @@
+SSF AES-CMAC / AES-SIV PLAN: ssfaescmac, ssfaessiv (FS-G01)
+==========================================================
+Plan date  : 2026-12-04
+Scope      : Two new _crypto modules: AES-CMAC (RFC 4493 / NIST SP 800-38B) and AES-SIV
+             (RFC 5297). They are the gap task FS-G01 of fs_plan.txt: the file system's
+             encryption (fs_plan.txt section 5, decisions D15..D20; task FS-M08) needs
+             deterministic, nonce-misuse-resistant AEAD. Code at commit 5f54afd (branch mqtt).
+             This plan is self-contained so it can be worked by a separate session in
+             parallel with the FS tasks.
+Sources    : [4493]  RFC 4493   The AES-CMAC Algorithm (AES-128; test vectors section 4)
+             [38B]   NIST SP 800-38B  CMAC mode (AES-192/256, truncation; examples in its
+                     appendix / the NIST "CMAC examples" document)
+             [5297]  RFC 5297   Synthetic Initialization Vector (SIV) Authenticated
+                     Encryption Using AES (S2V, SIV-Encrypt/Decrypt; test vectors A.1, A.2)
+             Text was not re-fetched for this draft; check each citation against the source
+             when its task starts.
+Rules      : claude.ssf (coding and documentation style, DBC, bool/void returns, Opt/Size/Len/
+             Str argument suffixes, "SSF modules SHALL NOT BE MODIFIED without explicit
+             approval").
+             Working conventions for this plan (the user's standing preferences):
+             - Design decisions are asked one at a time, each with a recommendation.
+             - Changes are made TDD.
+             - Done-when means spot-checked with a module-only driver (the Linux unittest
+               runner has no single-test mode and always runs the full suite); run the full
+               ./ssf only when the user asks.
+             - Task and decision numbers are fixed once written; mark done in place.
+             - No new target- or toolchain-specific code paths.
+Status     : DRAFT 2026-12-04. Decisions A01..A08 (section 3) not yet asked.
+
+Layout
+  Section 1  What the file system needs (consumer contract).
+  Section 2  Existing SSF pieces to build on.
+  Section 3  Design decisions A01..A08 (ask one at a time).
+  Section 4  Tasks AESSIV-T01..T03, V01.
+  Section 5  Working in parallel with the FS tasks.
+
+
+1. CONSUMER CONTRACT (from fs_plan.txt)
+---------------------------------------
+How ssffs will use AES-SIV (FS-M08), so the API must support at least this:
+  C1  AES-SIV exactly per [5297], used deterministically (no nonce component). Associated
+      data: one component (the file name and metadata), possibly more later.
+  C2  SIV key = K1 || K2. The file system derives a 512-bit SIV key (two AES-256 keys) with
+      ssfhkdf from the app's 32-byte key; the derivation is the file system's job, not this
+      module's.
+  C3  One-shot encrypt and decrypt; decrypt in place must work (the file system reads the
+      stored ciphertext into the caller's buffer, then decrypts there). On tag mismatch:
+      return false and zeroize the output.
+  C4  Tag-only computation over a plaintext in RAM (S2V -> 16-byte V), used for the
+      identical-write check (compare with the stored tag) without encrypting.
+  C5  Streaming encryption from a known V: the plaintext is const in the caller's RAM, but
+      the ciphertext is produced in small chunks (a 64-byte stack buffer) and programmed to
+      flash chunk by chunk. So: compute V (C4), then a CTR stream seeded from V
+      (Q = V with bits 31 and 63 cleared, [5297]) that can be fed chunk by chunk.
+  C6  Constant-time tag comparison; key schedules and intermediate state zeroized on DeInit
+      and on failure.
+  C7  No dynamic memory; small stack; 8/16/32/64-bit targets; big and little endian.
+Not needed by the file system: incremental S2V over plaintext chunks (all tag checks run
+over a full plaintext already in RAM), nonce use, more than a few AD components.
+
+
+2. EXISTING SSF PIECES (checked 2026-12-04)
+-------------------------------------------
+  ssfaes     SSF_AES_BLOCK_SIZE; SSFAESKeyScheduleInit/DeInit, SSFAESKSBlockEncrypt
+             (expanded key schedule, SSFAESKeySchedule_t, up to 60 round-key words);
+             one-shot SSFAESBlockEncrypt.
+  ssfaesctr  SSFAESCTRBegin(ctx, key, keyLen, iv) / SSFAESCTRCrypt(ctx, in, out, len) /
+             SSFAESCTRDeInit; one-shot SSFAESCTR. The counter is the full 16-byte block,
+             incremented as a 128-bit big-endian integer (NIST SP 800-38A B.1), which is
+             what [5297] CTR needs once bits 31 and 63 of V are cleared. Keystream is
+             buffered across Crypt calls, so chunked use matches one-shot output.
+  ssfhkdf    (used by the file system, not by this module.)
+  No opt header exists for ssfaesctr; ssfaesgcm/ssfaesccm show the one-shot AEAD API style.
+  Test layout: unittest/_crypto/<module>_ut.c, vector headers alongside (e.g.
+  cavs_aes_kat.h).
+  Wiring points for a new _crypto module: ssfport.h (SSF_CONFIG_<MOD>_UNIT_TEST and the
+  _crypto list near the other AES entries), ssfoptions.h (only if an _opt header is added),
+  unittest/main.c (include + test table), unittest/build-linux.ninja, build-asan.ninja,
+  build.ninja and the build-*.sh scripts, _crypto/README.md, top-level README crypto rows.
+  Resources figures per README "Interfaces" note, measured with tools/stack-usage; docs
+  checked with tools/doccheck.
+
+
+3. DESIGN DECISIONS (ask one at a time; recommendation given)
+-------------------------------------------------------------
+A01  Module split.
+     (a) Two modules: ssfaescmac (generally useful on its own) and ssfaessiv (uses it).
+     (b) One module ssfaessiv with CMAC as private functions.
+     Recommend (a).
+
+A02  CMAC key sizes and tag length.
+     Keys: AES-128/192/256 ([38B]); [4493] covers only AES-128.
+     Tag: (a) full 16 bytes only; (b) caller-chosen tagSize 8..16 ([38B] allows truncation;
+     below 64 bits needs a careful risk analysis).
+     Recommend all three key sizes and (b).
+
+A03  CMAC API shape.
+     Recommend one-shot SSFAESCMAC(key, keyLen, msg, msgLen, tag, tagSize) plus
+     Begin/Update/End/DeInit with a context (S2V uses the incremental form internally;
+     the context holds the key schedule, K1/K2 subkeys, a partial block, and a magic).
+
+A04  SIV key sizes.
+     [5297] defines 256, 384 and 512-bit SIV keys (K1 || K2 of AES-128/192/256).
+     Recommend all three (the file system uses 512).
+
+A05  Associated data components.
+     [5297] allows up to 126 components (a nonce, when used, is just the last AD component).
+     (a) An array of (pointer, length) components, count <= SSF_AESSIV_MAX_AD (opt header,
+         default 4; A.2 needs 3).
+     (b) Exactly one AD buffer.
+     Recommend (a): needed to run the [5297] A.2 vector, and nonce support comes free.
+
+A06  SIV API shape (covers C3..C5).
+     Recommend:
+       bool SSFAESSIVEncrypt(key, keyLen, ad, adCount, pt, ptLen, v[16], ct, ctSize)
+       bool SSFAESSIVDecrypt(key, keyLen, ad, adCount, ct, ctLen, v[16], pt, ptSize)
+            (in place allowed when ct == pt; false and zeroized pt on tag mismatch)
+       void SSFAESSIVTag(key, keyLen, ad, adCount, pt, ptLen, v[16])          (C4)
+       void SSFAESSIVCTRBegin(ctx, key, keyLen, v[16]) / SSFAESSIVCTRCrypt / DeInit (C5;
+            wraps ssfaesctr with K2 and Q)
+     Whether V is returned separately (as above, matching how the file system stores it as
+     a prefix) or packed as V || C in one output buffer ([5297] notation) is part of this
+     decision; recommend separate.
+
+A07  Incremental S2V over plaintext chunks.
+     Not needed by the file system (section 1). It is awkward because S2V treats the last
+     16 bytes of the final string specially (xorend), so Update must hold back up to a
+     block. Recommend omit; add later only if a user needs it.
+
+A08  Implementation source rule.
+     Recommend: written from [4493], [38B] and [5297] only; other implementations (OpenSSL,
+     Python cryptography, libsodium-style SIV, ...) may be used only as black-box test
+     oracles, never ported or adapted (same rule as mlkem_plan.txt P01).
+
+
+4. TASKS
+--------
+Every task: one commit that builds and leaves every other module unchanged in behavior;
+TDD; detailed per-task plan written when the task starts; spot-checked.
+
+AESSIV-T01  ssfaescmac.
+  Change : _crypto/ssfaescmac.{h,c,md}, unittest/_crypto/ssfaescmac_ut.c, wiring. Subkey
+           generation (dbl in GF(2^128), constant Rb = 0x87), padding of the last block,
+           one-shot and incremental API per A02/A03; DBC on all public entries; DeInit
+           zeroizes.
+  Test   : [4493] section 4 vectors (lengths 0, 16, 40, 64); [38B] examples for AES-192 and
+           AES-256; incremental equals one-shot at every split point of each vector
+           message; tag truncation (if A02 b); context misuse asserts.
+  Done   : ssfaescmac tests pass (spot-checked); no other module changes behavior.
+
+AESSIV-T02  ssfaessiv.
+  Change : _crypto/ssfaessiv.{h,c,md}, unittest/_crypto/ssfaessiv_ut.c, opt header if A05 (a),
+           wiring. S2V per [5297] 2.4 (dbl, xorend for strings >= 16 bytes, dbl+pad
+           otherwise, the zero-component case), CTR from Q via ssfaesctr, API per A06;
+           constant-time V compare; zeroize on failure and in DeInit.
+  Test   : [5297] A.1 (deterministic) and A.2 (nonce-based, 3 AD components) for encrypt,
+           decrypt and tag; decrypt in place; every single-bit flip of V, ciphertext and each
+           AD component rejected with zeroized output; empty plaintext; plaintext of 1, 15,
+           16, 17, 31, 32, 33 bytes; all three key sizes; CTRBegin/Crypt chunked at every
+           split equals one-shot ciphertext.
+  Done   : ssfaessiv tests pass (spot-checked).
+
+AESSIV-T03  Documentation and Resources.
+  Change : Module docs in SSF style (Dependencies, Notes, Configuration, Resources, API
+           Summary, Function Reference); list any timing-critical helpers without DBC (per
+           claude.ssf exception); _crypto/README.md and top-level README rows; Resources
+           measured with tools/stack-usage; tools/doccheck clean.
+  Done   : Docs reviewed; Resources recorded.
+
+AESSIV-V01  Cross-check and configurations.
+  Change : Extra vectors generated by a black-box oracle (e.g. OpenSSL 3 AES-SIV and CMAC,
+           or Python cryptography) for random lengths, AD counts and all key sizes, saved as
+           a vector header with the generator script under unittest/ (as the other vector
+           generators); ASan/UBSan build; existing cross targets (big endian included).
+  Done   : All pass; plan status updated with commit hashes.
+
+
+5. WORKING IN PARALLEL WITH THE FS TASKS
+----------------------------------------
+  - Work in a separate git worktree on its own branch off mqtt (e.g. branch aessiv), so the
+    two sessions never edit the same working tree or interleave commits. Merge back when
+    T01..V01 are done (or after T02 if FS-M08 is ready earlier).
+  - Files both sessions will touch: ssfport.h, ssfoptions.h, unittest/main.c, the
+    unittest build files and scripts, top-level README. Keep each edit small and in the
+    existing alphabetical/grouped position so merge conflicts stay trivial.
+  - Do not edit fs_plan.txt or anything under _storage/; the FS session does not edit the
+    new _crypto files or this plan.
+  - The FS session depends only on the A06 API (section 1 contract). If A06 changes from
+    the recommendation, record the final signatures here so FS-M08 can pick them up.

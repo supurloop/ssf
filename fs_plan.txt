@@ -82,7 +82,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M09 written 2026-12-04 (25.5); awaiting user review.
              FS-V01 detailed plan written 2026-12-04 (section 26); D95 approved 2026-12-04.
              FS-V01 done 2026-12-04 (26.7).
-             FS-V02 detailed plan written 2026-12-04 (section 27); D96 approved 2026-12-04.
+             FS-V02 detailed plan written 2026-12-04 (section 27); D96, D97 approved 2026-12-04.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3194,6 +3194,7 @@ D96  Header-region decay.
     P = 16). Q02 says fallback must not resurrect a removed file.
 
 D97  Tombstone decay.
+     APPROVED 2026-12-04: (a), two tombstone slots per remove.
      (a) Two tombstone slots per remove, programmed as one 2-slot op in the same sector;
          a file is removed if either decodes. Reclaim copies a tombstone as a pair. Cost:
          one more slot (40 bytes at P = 1, 64 at P = 16) per needed tombstone, counted in

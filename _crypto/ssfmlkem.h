@@ -64,8 +64,7 @@ extern "C" {
 #define SSF_MLKEM_1024_DK_SIZE (3168u)
 #define SSF_MLKEM_1024_CT_SIZE (1568u)
 
-/* Parameter set selection. Every value stays defined whichever sets the configuration */
-/* enables, so the values are stable; only enabled sets may be used.                   */
+/* Parameter set selection; every value is defined, but only enabled sets may be used */
 typedef enum
 {
     SSF_MLKEM_PARAM_MIN = -1,
@@ -115,7 +114,7 @@ void _SSFMLKEMUTByteDecode(uint16_t f[SSF_MLKEM_N], const uint8_t *b, uint8_t d)
 uint16_t _SSFMLKEMUTCompress(uint16_t x, uint8_t d);
 uint16_t _SSFMLKEMUTDecompress(uint16_t y, uint8_t d);
 
-/* Test-only hook fired after the workspace of each internal ML-KEM function is wiped. */
+/* Test-only hook fired after each public function or seam wipes its workspace. */
 extern void (*_SSFMLKEMScrubTestHook)(const void *buf, size_t len);
 
 void _SSFMLKEMUTSampleNTT(uint16_t a[SSF_MLKEM_N], const uint8_t rho[32], uint8_t j, uint8_t i);

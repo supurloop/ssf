@@ -92,8 +92,7 @@ typedef struct
     uint8_t dv;
 } _SSFMLKEMParams_t;
 
-/* Everything an internal function computes, secret or not: one local per top-level internal  */
-/* function, wiped once before it returns (FIPS 203 section 3.3).                             */
+/* Everything an operation computes, secret or not; wiped once by the public function */
 typedef struct
 {
     uint16_t poly[SSF_MLKEM_KMAX + 2u][SSF_MLKEM_N]; /* k vector entries, accumulator, scratch */
@@ -113,10 +112,6 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 /* Local variables                                                                               */
 /* --------------------------------------------------------------------------------------------- */
-/* zeta^BitRev7(i) mod q for i = 0..127, zeta = 17 (FIPS 203 4.3). Generated from the definition */
-/* and checked against it by the unit test. Entries 64..127 also give the MultiplyNTTs gammas:   */
-/* gamma_2i = zeta[64 + i], gamma_2i+1 = q - zeta[64 + i] (BitRev7(2i) = BitRev6(i),             */
-/* BitRev7(64 + i) = 2 BitRev6(i) + 1, BitRev7(2i + 1) = 64 + BitRev6(i) and zeta^128 = -1).     */
 static const _SSFMLKEMParams_t _SSFMLKEMParams[SSF_MLKEM_PARAM_MAX] =
 {
     { 2u, 3u, 2u, 10u, 4u },   /* ML-KEM-512 */
@@ -124,6 +119,7 @@ static const _SSFMLKEMParams_t _SSFMLKEMParams[SSF_MLKEM_PARAM_MAX] =
     { 4u, 2u, 2u, 11u, 5u },   /* ML-KEM-1024 */
 };
 
+/* zeta^BitRev7(i) mod q for i = 0..127, zeta = 17 (FIPS 203 4.3) */
 static const uint16_t _SSFMLKEMZeta[128] =
 {
     1u, 1729u, 2580u, 3289u, 2642u, 630u, 1897u, 848u, 1062u, 1919u, 193u, 797u,
@@ -140,15 +136,11 @@ static const uint16_t _SSFMLKEMZeta[128] =
 };
 
 /* --------------------------------------------------------------------------------------------- */
-/* Mod-q arithmetic. Coefficients are canonical, in [0, q). No division or data-dependent branch */
-/* is used, so the time does not depend on the (possibly secret) values.                         */
+/* Local functions                                                                               */
 /* --------------------------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns all ones if the top bit of x is set, else 0. Every mask the module derives from a    */
-/* secret goes through here: the barrier hides that the result is 0 or all ones, so the        */
-/* compiler cannot turn the masked add or select that uses it into a branch (clang does that on  */
-/* ARMv6-M without it; ct_branch_audit.txt C1).                                                  */
+/* Returns all ones if the top bit of x is set, else 0, hidden from the optimizer.               */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFMLKEMSignMask(uint32_t x)
 {
@@ -159,8 +151,7 @@ static uint32_t _SSFMLKEMSignMask(uint32_t x)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns floor(x / q) for x < 2^24. The estimate ((x >> 8) * 40317) >> 19 is low by 0 or 1;    */
-/* one branch-free correction makes it exact.                                                    */
+/* Returns floor(x / q) for x < 2^24 without a division.                                         */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFMLKEMDivQ(uint32_t x)
 {
@@ -168,7 +159,7 @@ static uint32_t _SSFMLKEMDivQ(uint32_t x)
     uint32_t r = x - (qe * SSF_MLKEM_Q);  /* In [0, 2q) */
 
     /* r - q wraps to a value with the top bit set exactly when r < q: then qe, else qe + 1 */
-    return qe + 1u + _SSFMLKEMSignMask(r - SSF_MLKEM_Q);
+    return (qe + 1u) + _SSFMLKEMSignMask(r - SSF_MLKEM_Q);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -184,7 +175,7 @@ static uint16_t _SSFMLKEMReduce(uint32_t x)
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFMLKEMAdd(uint16_t a, uint16_t b)
 {
-    uint32_t s = (uint32_t)a + b - SSF_MLKEM_Q;
+    uint32_t s = ((uint32_t)a + b) - SSF_MLKEM_Q;
 
     s += SSF_MLKEM_Q & _SSFMLKEMSignMask(s);
     return (uint16_t)s;
@@ -267,8 +258,7 @@ static void _SSFMLKEMInvNTT(uint16_t f[SSF_MLKEM_N])
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Adds the product of the degree-one polynomials (f0 + f1 X)(g0 + g1 X) mod (X^2 - gamma) to   */
-/* h[0], h[1] (FIPS 203 Algorithm 12). Each sum is kept below 2^24 for _SSFMLKEMReduce.          */
+/* Adds (f0 + f1 X)(g0 + g1 X) mod (X^2 - gamma) to h[0], h[1] (FIPS 203 Algorithm 12).          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMBaseCaseMultiplyAcc(uint16_t *h, const uint16_t *f, const uint16_t *g,
                                          uint16_t gamma)
@@ -282,8 +272,7 @@ static void _SSFMLKEMBaseCaseMultiplyAcc(uint16_t *h, const uint16_t *f, const u
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Computes h = h + f o g, adding the product in the NTT domain (FIPS 203 Algorithm 11). h may   */
-/* alias neither input.                                                                          */
+/* Computes h = h + f o g in the NTT domain (FIPS 203 Algorithm 11); h aliases neither.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMMultiplyNTTsAcc(uint16_t h[SSF_MLKEM_N], const uint16_t f[SSF_MLKEM_N],
                                      const uint16_t g[SSF_MLKEM_N])
@@ -311,8 +300,7 @@ static void _SSFMLKEMPolyAdd(uint16_t f[SSF_MLKEM_N], const uint16_t g[SSF_MLKEM
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Encodes the d-bit values of f (d = 1..12) into 32 d bytes of b, least significant bit first   */
-/* (FIPS 203 Algorithms 3 and 5). For d < 12 only the low d bits of each value are used.         */
+/* Encodes the d-bit values of f into 32 d bytes of b (FIPS 203 Algorithms 3 and 5).             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMByteEncode(uint8_t *b, const uint16_t f[SSF_MLKEM_N], uint8_t d)
 {
@@ -336,8 +324,7 @@ static void _SSFMLKEMByteEncode(uint8_t *b, const uint16_t f[SSF_MLKEM_N], uint8
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Decodes 32 d bytes of b into the d-bit values of f (d = 1..12; FIPS 203 Algorithms 4 and 6).  */
-/* For d = 12 each value is reduced mod q.                                                       */
+/* Decodes 32 d bytes of b into f, reduced mod q for d = 12 (FIPS 203 Algorithms 4, 6).          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMByteDecode(uint16_t f[SSF_MLKEM_N], const uint8_t *b, uint8_t d)
 {
@@ -359,9 +346,10 @@ static void _SSFMLKEMByteDecode(uint16_t f[SSF_MLKEM_N], const uint8_t *b, uint8
         v = acc & mask;
         acc >>= d;
         bits -= d;
+        /* Is this a 12-bit decode, whose values may reach 2q - 1? */
         if (d == 12u)
         {
-            /* v < 2q: one branch-free conditional subtraction */
+            /* Yes, reduce v < 2q with one branch-free conditional subtraction */
             v -= SSF_MLKEM_Q;
             v += SSF_MLKEM_Q & _SSFMLKEMSignMask(v);
         }
@@ -370,8 +358,7 @@ static void _SSFMLKEMByteDecode(uint16_t f[SSF_MLKEM_N], const uint8_t *b, uint8
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns Compress_d(x) = round(2^d x / q) mod 2^d for x in [0, q), d = 1..11 (FIPS 203 4.2.1). */
-/* q is odd and x < q, so there are no ties and the rounding is floor((2^d x + 1664) / q).       */
+/* Returns Compress_d(x) for x in [0, q), d = 1..11 (FIPS 203 section 4.2.1).                    */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFMLKEMCompress(uint16_t x, uint8_t d)
 {
@@ -379,7 +366,7 @@ static uint16_t _SSFMLKEMCompress(uint16_t x, uint8_t d)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns Decompress_d(y) = round(q y / 2^d) for y in [0, 2^d), d = 1..11 (FIPS 203 4.2.1).     */
+/* Returns Decompress_d(y) for y in [0, 2^d), d = 1..11 (FIPS 203 section 4.2.1).                */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFMLKEMDecompress(uint16_t y, uint8_t d)
 {
@@ -407,10 +394,7 @@ static void _SSFMLKEMPolyDecompress(uint16_t f[SSF_MLKEM_N], uint8_t d)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Samples a = SampleNTT(rho || j || i), an NTT-domain polynomial from the XOF SHAKE128         */
-/* (FIPS 203 Algorithm 7). The XOF stream is read one 168-byte block at a time, which gives the */
-/* same bytes as the algorithm's 3-byte reads. Only public data (rho) is involved, so the      */
-/* data-dependent number of reads leaks nothing.                                                */
+/* Samples a = SampleNTT(rho || j || i) from SHAKE128 (FIPS 203 Algorithm 7).                    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMSampleNTT(_SSFMLKEMWork_t *w, uint16_t a[SSF_MLKEM_N], const uint8_t *rho,
                                uint8_t j, uint8_t i)
@@ -434,16 +418,27 @@ static void _SSFMLKEMSampleNTT(_SSFMLKEMWork_t *w, uint16_t a[SSF_MLKEM_N], cons
             uint32_t d1 = (uint32_t)c[0] | (((uint32_t)c[1] & 0x0Fu) << 8);
             uint32_t d2 = ((uint32_t)c[1] >> 4) | ((uint32_t)c[2] << 4);
 
-            if (d1 < SSF_MLKEM_Q) { a[n] = (uint16_t)d1; n++; }
-            if ((d2 < SSF_MLKEM_Q) && (n < SSF_MLKEM_N)) { a[n] = (uint16_t)d2; n++; }
+            /* Is the first candidate below q? */
+            if (d1 < SSF_MLKEM_Q)
+            {
+                /* Yes, accept it */
+                a[n] = (uint16_t)d1;
+                n++;
+            }
+            /* Is the second candidate below q, with room left for it? */
+            if ((d2 < SSF_MLKEM_Q) && (n < SSF_MLKEM_N))
+            {
+                /* Yes, accept it */
+                a[n] = (uint16_t)d2;
+                n++;
+            }
         }
     }
     SSFSHAKEDeInit(&w->hash);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Samples f = SamplePolyCBD_eta(PRF_eta(s, n)) (FIPS 203 Algorithm 8 and section 4.1), eta 2   */
-/* or 3: coefficient i is the sum of eta bits minus the sum of the next eta bits.               */
+/* Samples f = SamplePolyCBD_eta(PRF_eta(s, n)), eta 2 or 3 (FIPS 203 Algorithm 8).              */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMSampleCBD(_SSFMLKEMWork_t *w, uint16_t f[SSF_MLKEM_N], const uint8_t *s,
                                uint8_t n, uint8_t eta)
@@ -475,7 +470,7 @@ static void _SSFMLKEMSampleCBD(_SSFMLKEMWork_t *w, uint16_t f[SSF_MLKEM_N], cons
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Computes out = G(a || b) = SHA3-512(a || b) (FIPS 203 section 4.1).                          */
+/* Computes out = G(a || b) = SHA3-512(a || b) (FIPS 203 section 4.1).                           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMG(_SSFMLKEMWork_t *w, uint8_t out[2u * SSF_MLKEM_SYM_BYTES],
                        const uint8_t *a, size_t aLen, const uint8_t *b, size_t bLen)
@@ -487,8 +482,7 @@ static void _SSFMLKEMG(_SSFMLKEMWork_t *w, uint8_t out[2u * SSF_MLKEM_SYM_BYTES]
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Computes out = H(in) = SHA3-256(in) (FIPS 203 section 4.1) with the workspace's context, so   */
-/* no second hash context is stacked on top of the workspace.                                    */
+/* Computes out = H(in) = SHA3-256(in) with the workspace context (FIPS 203 4.1).                */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMH(_SSFMLKEMWork_t *w, uint8_t out[SSF_MLKEM_SYM_BYTES], const uint8_t *in,
                        size_t inLen)
@@ -499,7 +493,7 @@ static void _SSFMLKEMH(_SSFMLKEMWork_t *w, uint8_t out[SSF_MLKEM_SYM_BYTES], con
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Computes out = J(z || c) = SHAKE256(z || c, 32) (FIPS 203 section 4.1).                     */
+/* Computes out = J(z || c) = SHAKE256(z || c, 32) (FIPS 203 section 4.1).                       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMJ(_SSFMLKEMWork_t *w, uint8_t out[SSF_MLKEM_SYM_BYTES], const uint8_t *z,
                        const uint8_t *c, size_t cLen)
@@ -512,30 +506,28 @@ static void _SSFMLKEMJ(_SSFMLKEMWork_t *w, uint8_t out[SSF_MLKEM_SYM_BYTES], con
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes the encoded row to out + off, or, when cmp is not NULL, ORs its difference from the   */
-/* bytes at cmp + off into w->diff without branching on the data.                               */
+/* Writes row to out + off, or ORs its difference from cmp + off into w->diff.                   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMEmit(_SSFMLKEMWork_t *w, const uint8_t *row, uint8_t *out,
                           const uint8_t *cmp, size_t off, size_t len)
 {
     size_t i;
 
+    /* Is the row to be compared rather than written? */
     if (cmp != NULL)
     {
+        /* Yes, accumulate the difference without branching on the data */
         for (i = 0; i < len; i++) w->diff |= (uint32_t)(row[i] ^ cmp[off + i]);
     }
     else
     {
+        /* No, write it */
         memcpy(&out[off], row, len);
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* K-PKE.KeyGen(d) (FIPS 203 Algorithm 13): writes ek (384 k + 32 bytes) and, unless dkPKE is    */
-/* NULL, dkPKE (384 k). s-hat stays in poly[0..k-1]; poly[k] accumulates a row of t-hat;         */
-/* poly[k + 1] holds one A-hat entry, then e[i]. When hek is not NULL, the ek bytes are also    */
-/* absorbed into hek as they are produced (the caller has begun SHA3-256 on it), and ek may be  */
-/* NULL: each row is then encoded into poly[k + 1]'s bytes only. rho and sigma stay in w->g.     */
+/* K-PKE.KeyGen(d) (FIPS 203 Algorithm 13); dkPKE, and ek when hek is given, may be NULL.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMKPKEKeyGen(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm,
                                 const uint8_t *d, uint8_t *ek, uint8_t *dkPKE,
@@ -557,8 +549,10 @@ static void _SSFMLKEMKPKEKeyGen(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm
     {
         _SSFMLKEMSampleCBD(w, w->poly[j], sigma, j, prm->eta1);
         _SSFMLKEMNTT(w->poly[j]);
+        /* Is dkPKE wanted? */
         if (dkPKE != NULL)
         {
+            /* Yes, encode s-hat[j] into it */
             _SSFMLKEMByteEncode(&dkPKE[SSF_MLKEM_POLY_BYTES * j], w->poly[j], 12u);
         }
     }
@@ -577,24 +571,38 @@ static void _SSFMLKEMKPKEKeyGen(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm
         _SSFMLKEMSampleCBD(w, tmp, sigma, (uint8_t)(k + i), prm->eta1);
         _SSFMLKEMNTT(tmp);
         _SSFMLKEMPolyAdd(acc, tmp);
+        /* Encode into ek, or into the free scratch polynomial when ek is not wanted */
         row = (ek != NULL) ? &ek[SSF_MLKEM_POLY_BYTES * i] : (uint8_t *)tmp;
         _SSFMLKEMByteEncode(row, acc, 12u);
-        if (hek != NULL) SSFSHA3_256Update(hek, row, SSF_MLKEM_POLY_BYTES);
+        /* Is H(ek) being streamed? */
+        if (hek != NULL)
+        {
+            /* Yes, absorb the row */
+            SSFSHA3_256Update(hek, row, SSF_MLKEM_POLY_BYTES);
+        }
     }
-    if (ek != NULL) memcpy(&ek[SSF_MLKEM_POLY_BYTES * k], rho, SSF_MLKEM_SYM_BYTES);
-    if (hek != NULL) SSFSHA3_256Update(hek, rho, SSF_MLKEM_SYM_BYTES);
+    /* Is ek wanted? */
+    if (ek != NULL)
+    {
+        /* Yes, append rho */
+        memcpy(&ek[SSF_MLKEM_POLY_BYTES * k], rho, SSF_MLKEM_SYM_BYTES);
+    }
+    /* Is H(ek) being streamed? */
+    if (hek != NULL)
+    {
+        /* Yes, absorb rho */
+        SSFSHA3_256Update(hek, rho, SSF_MLKEM_SYM_BYTES);
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* The v part of K-PKE.Encrypt: acc holds sum_i t-hat[i] o y-hat[i] (NTT domain); v =            */
-/* InvNTT(acc) + e2 + mu, c2 = ByteEncode_dv(Compress_dv(v)), written or compared at c + off.   */
-/* tmp is scratch.                                                                               */
+/* Finishes K-PKE.Encrypt: v from acc, c2 written or compared (FIPS 203 Algorithm 14).           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMEncryptV(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm, uint16_t *acc,
                               uint16_t *tmp, const uint8_t *m, const uint8_t *r, uint8_t *c,
                               const uint8_t *cmp)
 {
-    size_t off = 32u * (size_t)prm->du * prm->k;
+    size_t off = (32u * (size_t)prm->du) * prm->k;
 
     _SSFMLKEMInvNTT(acc);
     _SSFMLKEMSampleCBD(w, tmp, r, (uint8_t)(2u * prm->k), prm->eta2);
@@ -608,8 +616,7 @@ static void _SSFMLKEMEncryptV(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm, 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Row i of u in K-PKE.Encrypt: acc = sum_j A^T[i, j] o y-hat[j] with y-hat in poly[0..k-1].     */
-/* Leaves acc in the NTT domain; tmp is scratch.                                                 */
+/* Accumulates row i of u in K-PKE.Encrypt: acc = sum_j A^T[i, j] o y-hat[j].                    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMEncryptURowAcc(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm,
                                     uint16_t *acc, uint16_t *tmp, const uint8_t *rho, uint8_t i)
@@ -625,8 +632,7 @@ static void _SSFMLKEMEncryptURowAcc(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* The rest of row i of u: u[i] = InvNTT(acc) + e1[i]; c1 row i = Encode(Compress(u[i])),        */
-/* written or compared.                                                                          */
+/* Finishes row i of u in K-PKE.Encrypt: c1 row i written or compared.                           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMEncryptURowEnd(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm,
                                     uint16_t *acc, uint16_t *tmp, const uint8_t *r, uint8_t i,
@@ -643,7 +649,7 @@ static void _SSFMLKEMEncryptURowEnd(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* y-hat = NTT(y) into poly[0..k-1], y[j] from PRF(r, j).                                        */
+/* Samples y-hat = NTT(y) into poly[0..k-1], y[j] from PRF(r, j).                                */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMEncryptY(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm, const uint8_t *r)
 {
@@ -657,10 +663,7 @@ static void _SSFMLKEMEncryptY(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm, 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* K-PKE.Encrypt(ek, m, r) (FIPS 203 Algorithm 14). Writes the ciphertext to c, or, when cmp is  */
-/* not NULL, ORs its difference from cmp into w->diff instead (Decaps; c unused). y-hat stays   */
-/* in poly[0..k-1]; poly[k] accumulates; poly[k + 1] holds an A^T entry, e1[i], t-hat[i], e2    */
-/* and mu in turn, and, once added, the bytes of the encoded row (at most 352 < 512).            */
+/* K-PKE.Encrypt(ek, m, r) (FIPS 203 Algorithm 14): c written, or compared when cmp is set.      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMKPKEEncrypt(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm,
                                  const uint8_t *ek, const uint8_t *m, const uint8_t *r,
@@ -690,9 +693,7 @@ static void _SSFMLKEMKPKEEncrypt(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *pr
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* K-PKE.Decrypt(dkPKE, c) (FIPS 203 Algorithm 15): writes the message to m. s-hat is decoded    */
-/* from dkPKE into poly[0..k-1], or, when dkPKE is NULL, is already there. poly[k] accumulates;  */
-/* poly[k + 1] holds u'[i], then v'.                                                             */
+/* K-PKE.Decrypt(dkPKE, c) (FIPS 203 Algorithm 15); dkPKE NULL: s-hat already in poly.           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMKPKEDecrypt(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm,
                                  const uint8_t *dkPKE, const uint8_t *c, uint8_t *m)
@@ -704,8 +705,10 @@ static void _SSFMLKEMKPKEDecrypt(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *pr
     uint8_t i;
     uint32_t n;
 
+    /* Is s-hat to be decoded from dkPKE? */
     if (dkPKE != NULL)
     {
+        /* Yes, decode it into poly[0..k-1] */
         for (i = 0; i < k; i++)
         {
             _SSFMLKEMByteDecode(w->poly[i], &dkPKE[SSF_MLKEM_POLY_BYTES * i], 12u);
@@ -732,8 +735,7 @@ static void _SSFMLKEMKPKEDecrypt(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *pr
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* ML-KEM.KeyGen_internal(d, z) (FIPS 203 Algorithm 16): ek = ekPKE,                             */
-/* dk = dkPKE || ek || H(ek) || z.                                                               */
+/* ML-KEM.KeyGen_internal(d, z) (FIPS 203 Algorithm 16).                                         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMKeyGenInternal(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm,
                                     const uint8_t *d, const uint8_t *z, uint8_t *ek, uint8_t *dk)
@@ -748,8 +750,7 @@ static void _SSFMLKEMKeyGenInternal(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* ML-KEM.Encaps_internal(ek, m) (FIPS 203 Algorithm 17): (K, r) = G(m || H(ek)),                */
-/* c = K-PKE.Encrypt(ek, m, r).                                                                  */
+/* ML-KEM.Encaps_internal(ek, m) (FIPS 203 Algorithm 17).                                        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMEncapsInternal(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm,
                                     const uint8_t *ek, const uint8_t *m, uint8_t *key, uint8_t *c)
@@ -763,18 +764,15 @@ static void _SSFMLKEMEncapsInternal(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes K' (w->g) if the re-encryption matched (w->diff zero), else K-bar (w->kBar), chosen    */
-/* with a mask rather than a branch.                                                             */
+/* Writes K' if the re-encryption matched (w->diff 0), else K-bar, without a branch.             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMSelectKey(_SSFMLKEMWork_t *w, uint8_t *key)
 {
     uint32_t mask;
     size_t i;
-
     uint32_t neg = 0u - w->diff;
 
-    /* mask is all ones when c differs from the re-encryption, 0 when it matches. The barrier  */
-    /* on neg keeps clang from rewriting (diff | -diff) >> 31 as a compare with diff.          */
+    /* All ones when c differs from the re-encryption; the barrier keeps the OR from folding */
     SSF_CT_VALUE_BARRIER(neg);
     mask = _SSFMLKEMSignMask(w->diff | neg);
     for (i = 0; i < SSF_MLKEM_SYM_BYTES; i++)
@@ -784,8 +782,7 @@ static void _SSFMLKEMSelectKey(_SSFMLKEMWork_t *w, uint8_t *key)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* ML-KEM.Decaps_internal(dk, c) (FIPS 203 Algorithm 18): decrypts, re-encrypts in compare mode  */
-/* and returns K' if the ciphertexts match, else the implicit-rejection key J(z || c).          */
+/* ML-KEM.Decaps_internal(dk, c) (FIPS 203 Algorithm 18), with implicit rejection.               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMDecapsInternal(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t *prm,
                                     const uint8_t *dk, const uint8_t *c, uint8_t *key)
@@ -805,8 +802,7 @@ static void _SSFMLKEMDecapsInternal(_SSFMLKEMWork_t *w, const _SSFMLKEMParams_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* DecapsFromSeed's workspace: the common one plus the v accumulator, the H(ek) context and     */
-/* (rho, sigma), which must outlive G(m' || h).                                                  */
+/* Workspace of DecapsFromSeed: the common one plus vAcc, the H(ek) context and (rho, sigma).    */
 /* --------------------------------------------------------------------------------------------- */
 typedef struct
 {
@@ -817,12 +813,7 @@ typedef struct
 } _SSFMLKEMSeedWork_t;
 
 /* --------------------------------------------------------------------------------------------- */
-/* ML-KEM.Decaps of c with dk = KeyGen_internal(d, z), without forming dk. Pass 1 re-runs        */
-/* K-PKE.KeyGen, streaming the ek bytes into H(ek); pass 2 decrypts with the s-hat it leaves in  */
-/* poly[0..k-1]; pass 3 re-encrypts in compare mode without t-hat, using                         */
-/*   sum_i t-hat[i] o y-hat[i] = sum_l s-hat[l] o acc_l + sum_i e-hat[i] o y-hat[i],             */
-/* where acc_l = sum_j A-hat[j, l] o y-hat[j] is row l's u accumulator before InvNTT (exact in   */
-/* T_q; FIPS 203 3.3 allows equivalent steps). s-hat[l] and e-hat[i] are regenerated from sigma. */
+/* ML-KEM.Decaps of c with dk = KeyGen_internal(d, z), without forming dk.                       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMDecapsFromSeedInternal(_SSFMLKEMSeedWork_t *sw, const _SSFMLKEMParams_t *prm,
                                             const uint8_t *seed, const uint8_t *c, uint8_t *key)
@@ -871,8 +862,7 @@ static void _SSFMLKEMDecapsFromSeedInternal(_SSFMLKEMSeedWork_t *sw, const _SSFM
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* FIPS 203 7.2 modulus check: true if every 12-bit coefficient of ek's first 384 k bytes is     */
-/* below q. ek is public, so the early exit leaks nothing.                                       */
+/* Returns true if every coefficient of ek is below q (FIPS 203 7.2 modulus check).              */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLKEMEkReduced(const _SSFMLKEMParams_t *prm, const uint8_t *ek)
 {
@@ -883,14 +873,18 @@ static bool _SSFMLKEMEkReduced(const _SSFMLKEMParams_t *prm, const uint8_t *ek)
         uint16_t a = (uint16_t)(ek[i] | ((ek[i + 1u] & 0x0Fu) << 8));
         uint16_t b = (uint16_t)((ek[i + 1u] >> 4) | (ek[i + 2u] << 4));
 
-        if ((a >= SSF_MLKEM_Q) || (b >= SSF_MLKEM_Q)) return false;
+        /* Is either coefficient q or more? */
+        if ((a >= SSF_MLKEM_Q) || (b >= SSF_MLKEM_Q))
+        {
+            /* Yes, ek is not reduced; it is public, so the early exit leaks nothing */
+            return false;
+        }
     }
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* FIPS 203 7.3 hash check: true if H(dk[384k : 768k + 32]) equals dk[768k + 32 : 768k + 64].   */
-/* The compared values are public (the ek and its hash).                                         */
+/* Returns true if the H(ek) stored in dk is correct (FIPS 203 7.3 hash check).                  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLKEMDkHashOk(SSFSHA3Context_t *ctx, const _SSFMLKEMParams_t *prm,
                               const uint8_t *dk)
@@ -909,7 +903,7 @@ static bool _SSFMLKEMDkHashOk(SSFSHA3Context_t *ctx, const _SSFMLKEMParams_t *pr
 /* Sizes of a parameter set.                                                                     */
 /* --------------------------------------------------------------------------------------------- */
 #define _SSF_MLKEM_EK_LEN(prm) ((SSF_MLKEM_POLY_BYTES * (size_t)(prm)->k) + SSF_MLKEM_SYM_BYTES)
-#define _SSF_MLKEM_DK_LEN(prm) ((2u * SSF_MLKEM_POLY_BYTES * (size_t)(prm)->k) + \
+#define _SSF_MLKEM_DK_LEN(prm) (((2u * SSF_MLKEM_POLY_BYTES) * (size_t)(prm)->k) + \
                                 (3u * SSF_MLKEM_SYM_BYTES))
 #define _SSF_MLKEM_C_LEN(prm) (32u * (((size_t)(prm)->du * (prm)->k) + (prm)->dv))
 
@@ -919,7 +913,12 @@ static bool _SSFMLKEMDkHashOk(SSFSHA3Context_t *ctx, const _SSFMLKEMParams_t *pr
 static bool _SSFMLKEMEntropy(uint8_t *buf, size_t len)
 {
 #if SSF_CONFIG_MLKEM_UNIT_TEST == 1
-    if (_SSFMLKEMUTEntropyFail) return false;
+    /* Is the unit test simulating an entropy failure? */
+    if (_SSFMLKEMUTEntropyFail)
+    {
+        /* Yes, fail */
+        return false;
+    }
 #endif
     return SSFPortGetEntropy(buf, (uint16_t)len);
 }
@@ -943,9 +942,7 @@ static const _SSFMLKEMParams_t *_SSFMLKEMGetParams(SSFMLKEMParam_t p)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Generates a new key pair (ML-KEM.KeyGen, FIPS 203 Algorithm 19) in the seed form: writes the  */
-/* 64-byte seed d || z, the decapsulation key to keep secret, and ek. Returns false, with both   */
-/* outputs zeroed, if the entropy source fails.                                                  */
+/* Generates a key pair (FIPS 203 Algorithm 19) as ek and the 64-byte seed d || z.               */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLKEMKeyGen(SSFMLKEMParam_t p, uint8_t *ek, size_t ekSize,
                     uint8_t seed[SSF_MLKEM_SEED_SIZE])
@@ -957,12 +954,15 @@ bool SSFMLKEMKeyGen(SSFMLKEMParam_t p, uint8_t *ek, size_t ekSize,
     SSF_REQUIRE(ekSize >= _SSF_MLKEM_EK_LEN(prm));
     SSF_REQUIRE(seed != NULL);
 
+    /* Did the entropy source fail? */
     if (!_SSFMLKEMEntropy(seed, SSF_MLKEM_SEED_SIZE))
     {
+        /* Yes, zero the outputs and fail */
         SSFCryptSecureZero(seed, SSF_MLKEM_SEED_SIZE);
         memset(ek, 0, _SSF_MLKEM_EK_LEN(prm));
         return false;
     }
+    /* No, compute ek only: the seed is the decapsulation key */
     _SSFMLKEMKPKEKeyGen(&w, prm, seed, ek, NULL, NULL);
     SSFCryptSecureZero(&w, sizeof(w));
     _SSF_MLKEM_SCRUB_HOOK(w);
@@ -970,7 +970,7 @@ bool SSFMLKEMKeyGen(SSFMLKEMParam_t p, uint8_t *ek, size_t ekSize,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Expands a seed d || z to ek and the expanded dk (ML-KEM.KeyGen_internal, FIPS 203 3.3).       */
+/* Expands a seed d || z to ek and dk (ML-KEM.KeyGen_internal).                                  */
 /* --------------------------------------------------------------------------------------------- */
 void SSFMLKEMExpandKey(SSFMLKEMParam_t p, const uint8_t seed[SSF_MLKEM_SEED_SIZE], uint8_t *ek,
                        size_t ekSize, uint8_t *dk, size_t dkSize)
@@ -1015,9 +1015,7 @@ bool SSFMLKEMCheckDecapsKey(SSFMLKEMParam_t p, const uint8_t *dk, size_t dkLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* ML-KEM.Encaps (FIPS 203 Algorithm 20): checks ek (7.2), draws m, writes c and the shared     */
-/* secret. Returns false, with c and key zeroed, if ek fails the check or the entropy source     */
-/* fails.                                                                                        */
+/* ML-KEM.Encaps (FIPS 203 Algorithm 20) after the 7.2 check of ek.                              */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLKEMEncaps(SSFMLKEMParam_t p, const uint8_t *ek, size_t ekLen, uint8_t *c, size_t cSize,
                     uint8_t key[SSF_MLKEM_SHARED_SIZE])
@@ -1031,14 +1029,17 @@ bool SSFMLKEMEncaps(SSFMLKEMParam_t p, const uint8_t *ek, size_t ekLen, uint8_t 
     SSF_REQUIRE(cSize >= _SSF_MLKEM_C_LEN(prm));
     SSF_REQUIRE(key != NULL);
 
+    /* Does ek pass the 7.2 check, and did the entropy source supply m? */
     if ((ekLen == _SSF_MLKEM_EK_LEN(prm)) && _SSFMLKEMEkReduced(prm, ek) &&
         _SSFMLKEMEntropy(w.m, sizeof(w.m)))
     {
+        /* Yes, encapsulate */
         _SSFMLKEMEncapsInternal(&w, prm, ek, w.m, key, c);
         ok = true;
     }
     else
     {
+        /* No, zero the outputs */
         memset(c, 0, _SSF_MLKEM_C_LEN(prm));
         memset(key, 0, SSF_MLKEM_SHARED_SIZE);
     }
@@ -1048,9 +1049,7 @@ bool SSFMLKEMEncaps(SSFMLKEMParam_t p, const uint8_t *ek, size_t ekLen, uint8_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* ML-KEM.Decaps (FIPS 203 Algorithm 21) with an expanded dk. Returns false, with key zeroed, if */
-/* c or dk fails the 7.3 input check (lengths, hash); otherwise true, with K, or the implicit-   */
-/* rejection key if c was not produced for this key.                                            */
+/* ML-KEM.Decaps (FIPS 203 Algorithm 21) after the 7.3 checks of dk and c.                       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLKEMDecaps(SSFMLKEMParam_t p, const uint8_t *dk, size_t dkLen, const uint8_t *c,
                     size_t cLen, uint8_t key[SSF_MLKEM_SHARED_SIZE])
@@ -1063,14 +1062,17 @@ bool SSFMLKEMDecaps(SSFMLKEMParam_t p, const uint8_t *dk, size_t dkLen, const ui
     SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(key != NULL);
 
+    /* Do c and dk pass the 7.3 checks? */
     if ((cLen == _SSF_MLKEM_C_LEN(prm)) && (dkLen == _SSF_MLKEM_DK_LEN(prm)) &&
         _SSFMLKEMDkHashOk(&w.hash, prm, dk))
     {
+        /* Yes, decapsulate */
         _SSFMLKEMDecapsInternal(&w, prm, dk, c, key);
         ok = true;
     }
     else
     {
+        /* No, zero the output */
         memset(key, 0, SSF_MLKEM_SHARED_SIZE);
     }
     SSFCryptSecureZero(&w, sizeof(w));
@@ -1079,8 +1081,7 @@ bool SSFMLKEMDecaps(SSFMLKEMParam_t p, const uint8_t *dk, size_t dkLen, const ui
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* ML-KEM.Decaps with the key given as its 64-byte seed d || z (no expanded dk is formed).       */
-/* Returns false, with key zeroed, if c has the wrong length (FIPS 203 7.3); otherwise true.     */
+/* ML-KEM.Decaps with the key as its 64-byte seed d || z, after the 7.3 check of c.              */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLKEMDecapsFromSeed(SSFMLKEMParam_t p, const uint8_t seed[SSF_MLKEM_SEED_SIZE],
                             const uint8_t *c, size_t cLen, uint8_t key[SSF_MLKEM_SHARED_SIZE])
@@ -1092,11 +1093,14 @@ bool SSFMLKEMDecapsFromSeed(SSFMLKEMParam_t p, const uint8_t seed[SSF_MLKEM_SEED
     SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(key != NULL);
 
+    /* Does c have the wrong length (7.3)? */
     if (cLen != _SSF_MLKEM_C_LEN(prm))
     {
+        /* Yes, zero the output and fail */
         memset(key, 0, SSF_MLKEM_SHARED_SIZE);
         return false;
     }
+    /* No, decapsulate */
     _SSFMLKEMDecapsFromSeedInternal(&sw, prm, seed, c, key);
     SSFCryptSecureZero(&sw, sizeof(sw));
     _SSF_MLKEM_SCRUB_HOOK(sw);

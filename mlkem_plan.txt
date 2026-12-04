@@ -42,6 +42,8 @@ Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04,
              build not compiled. Committed 5f54afd.
              T04 detailed plan (section 14) written 2026-12-04: U13..U15 approved 2026-12-04
              (all as recommended).
+             Plan committed 6a401e8. T04 implemented 2026-12-04 (see 14.8); full ./ssf not
+             run; Windows build not compiled.
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -1190,4 +1192,42 @@ does: source edits are comments and brace layout only, proved by identical objec
           about 44% fewer instructions per decapsulation, 2,336 B more to keep for 768).
       (b) Only the exchange.
       (c) None beyond the per-function examples.
+
+14.8 RESULT (2026-12-04)
+  Source audit (14.4): ssfmlkem.c / .h read in full. Fixed: 29 multi-line function headers cut
+  to one line (their detail moved to ssfmlkem.md Implementation notes, U14); question / Yes /
+  No comments and braces on the 14 non-trivial conditionals; the two-line SelectKey comment
+  and its mixed declaration; the multi-line type and zeta-table comments; the ct_branch_audit
+  reference; the 2-line "Mod-q arithmetic" banner, now "Local functions"; explicit
+  parentheses in four compound expressions (DivQ, Add, EncryptV, _SSF_MLKEM_DK_LEN); two
+  header lines one or two columns short of the 99-column frame; in ssfmlkem.h, the two-line
+  enum comment and the outdated scrub-hook comment ("internal function" -> public function or
+  seam). Object code unchanged (14.5): ssfmlkem.o for Cortex-M4 and M0+ -Os, x86-64 -O2, and
+  x86-64 with the unit-test seams, built with __LINE__ in SSF_ASSERT replaced by 0, all byte
+  for byte equal to the 5f54afd build. Unit test: pass.
+  ssfmlkem.md (U13 status line removed): intro (what a KEM is, the exchange shape); notes on
+  parameter choice, key forms (with a table), randomness strength (FIPS 203 3.3), use of K and
+  combined KEMs (SP 800-227), implicit rejection (true does not mean genuine), outputs zeroed
+  on false, public-data-only branches, reentrancy, the DBC exception list by name, patents
+  with the NIST license summary link; Cost (speed only); Implementation notes (U14);
+  Resources; Definitions and Functions tables; Usage Examples (U15: a complete exchange with
+  HKDF, the expanded-key form); Function Reference with parameters, returns and an example
+  for each of the seven functions.
+  NIST link: csrc.nist.gov .../selected-algos-2022/nist-pqc-license-summary-and-excerpts.pdf,
+  fetched 2026-12-04 (HTTP 200, PDF). It covers US 9,246,675 and the CNRS / Limoges family
+  including US 9,094,189, royalty free for implementers and end users; the US-portfolio
+  license covers SDO / SSO standards and regulations "only to the extent identical with
+  parameters of the standard prescribed by NIST".
+  Examples: tools/doccheck 9 compiled, 7 skipped (prototypes): pass. Each example was also run
+  as a program with checks at its comment lines: both exchanges give equal secrets, the
+  never-expanded dk is refused by Decaps, ExpandKey's dk passes CheckDecapsKey. Anchor check:
+  88 intra-document links, all resolve; file links exist.
+  Resources (14.3), Cortex-M4 gcc -Os, thread support off, by hand (ranges.cfg has no ML-KEM
+  entry; T06): flash 4,652 .. 4,728 B over the set combinations (4.7 KB); peak stack
+  (DecapsFromSeed) 3,792 B 512-only, 4,304 B 768 the largest, 4,816 B 1024 enabled (4,824 B
+  with all three): 3.8-4.8 KB. README.md Cryptography row after SHA-3; _crypto/README.md row
+  without "in development".
+  Checks: ninja build no warnings; Cortex-M4 / M0+ -Werror compile clean.
+  Deviations: the Cost section's ARM-cycle remark is an estimate (instructions, not cycles);
+  the README row's stack range spans the configurations, as for other modules.
 

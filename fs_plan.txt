@@ -54,6 +54,9 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-V01..V04, for review. FS-G01 moved to aessiv_plan.txt 2026-12-04.
              Blocking first pass approved as a temporary exception to claude.ssf; D59 plain
              blocking code; G10 non-blocking erase/program is the FOLLOW-ON (section 16).
+             FS-M01 detailed plan written 2026-12-04 (section 17); D60..D65 approved
+             2026-12-04 (ssffs; API as sketched; struct in header; DBC-then-assert stubs;
+             outcome enum; no doc until FS-M09).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -86,6 +89,7 @@ Layout
   Section 14 G15 Testability and tooling, detailed breakout for review.
   Section 15 Task breakdown: FS-Gnn (gaps), FS-Mnn (modules), FS-Vnn (validation), order.
   Section 16 Non-blocking follow-on: D59 and notes.
+  Section 17 FS-M01 detailed plan (skeleton and wiring).
 
 
 1. FEATURE GROUPS
@@ -1697,3 +1701,127 @@ Notes for the follow-on (not decisions yet):
   - Cheaper middle ground: WriteFile/Remove never erase (reverses D29; they return FULL
     when reclaim is needed) and only SSFFSReclaim becomes non-blocking; writes then block
     only for programming.
+
+
+17. FS-M01 DETAILED PLAN: SKELETON AND WIRING
+---------------------------------------------
+One commit, TDD. New module files plus integration wiring; no existing module's code changes
+behavior (wiring edits to ssfport.h, ssfoptions.h, unittest/main.c, build files and READMEs
+are additive; approval for those edits is part of approving this plan).
+
+17.1 Scope
+  In : public header with the complete first-pass API (prototypes, types, outcome enum);
+       _opt/ssffs_opt.h with the D50 options; ssffs.c with argument DBC on every function,
+       volume init tracking (magic), and stubs; unit test registered and running; build
+       wiring. No ssffs.md (D65: docs in FS-M09).
+  Out: everything that touches flash (port macros and simulator are FS-M02; format FS-M03;
+       mount scan FS-M04; ...), thread sync (FS-M07), encryption (FS-M08).
+
+17.2 Findings that shape the design (checked 2026-12-04)
+  - claude.ssf: functions that may fail return bool; ones that cannot fail return void (or
+    one value); functions with multiple outputs return void. Argument suffixes: C strings
+    'Str', optional 'Opt', size of a previous buffer 'Size', length 'Len'. Every function
+    has full DBC; initialization tracked before use. Inline comment style rules.
+  - SSF enum pattern: _MIN = -1 first, _MAX last (ssfsntpc.h).
+  - Init tracking: a magic field compared by SSF_REQUIRE (ssfsntpc.c, 'SNTP' magic).
+  - SSF_ERROR() = SSF_ASSERT(0); DBC tests use SSF_ASSERT_TEST(...) (ssfcfg_ut.c).
+  - Context structs are declared in the public header for caller allocation (ssfsntpc.h,
+    ssfaesctr.h); ssfcfg uses SSF_CFG_TYPEDEF_STRUCT only for its on-flash record.
+  - tools/doccheck compiles every ```c block in module docs against the headers, so the
+    first ssffs.md must match the header exactly.
+
+D60  Module name and prefixes.
+     APPROVED 2026-12-04: (a), ssffs.
+     (a) ssffs: files _storage/ssffs.{h,c,md}, _opt/ssffs_opt.h, functions SSFFS*, macros
+         and enums SSF_FS_*.
+     (b) ssfnorfs (names the media; SSF_NORFS_*, SSFNORFS*).
+     (c) ssfcfgfs (names the use case; risks confusion with ssfcfg).
+     Recommend (a): short, and the media is already a build-time property (G16 cut, so a
+     second media variant is not planned under this name).
+
+D61  Public API signatures.
+     APPROVED 2026-12-04: as sketched (size_t lengths, uint16_t sectorCount, keyOpt +
+     keyLen).
+     Recommend (lengths size_t; sector count uint16_t; key as pointer + length):
+       bool SSFFSFormat(void *ctx, uint16_t sectorCount, const uint8_t *keyOpt,
+                        size_t keyLen, SSFFSOutcome_t *outcomeOpt);
+       bool SSFFSMount(SSFFSVol_t *vol, void *ctx, uint16_t sectorCount,
+                       const uint8_t *keyOpt, size_t keyLen, SSFFSOutcome_t *outcomeOpt);
+       void SSFFSUnmount(SSFFSVol_t *vol);
+       void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *stat);
+       bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *buf,
+                          size_t bufSize, size_t *readLen, SSFFSOutcome_t *outcomeOpt);
+       bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data,
+                           size_t dataLen, SSFFSOutcome_t *outcomeOpt);
+       bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLen,
+                      SSFFSOutcome_t *outcomeOpt);
+       bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOpt);
+       bool SSFFSListNext(SSFFSVol_t *vol, char *nameStr, size_t nameStrSize,
+                          size_t *fileLenOpt, SSFFSOutcome_t *outcomeOpt);
+       bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt);
+     Notes:
+     - keyOpt NULL requires keyLen 0; otherwise keyLen must be SSF_FS_KEY_SIZE (32) (D17).
+       Alternative: a fixed 32-byte key pointer without keyLen (simpler, but unlike the
+       other SSF crypto APIs).
+     - Stat returns void: it cannot fail (G11 table) and has one struct output.
+     - ListNext: nameStr is both input cursor ("" to start) and output; nameStrSize must be
+       at least SSF_FS_NAME_MAX_LEN + 1.
+     - readLen is set to the file size on BUF_TOO_SMALL (D46).
+     - Alternative for lengths: uint16_t (files <= 12 KB) to save RAM on 8/16-bit targets;
+       size_t matches the rest of SSF's buffer APIs.
+
+D62  SSFFSVol_t visibility.
+     APPROVED 2026-12-04: (a), full struct in the public header.
+     (a) Full struct in the public header, caller allocates; fields documented as private.
+     (b) Opaque byte array sized by a macro, cast inside the module.
+     Recommend (a), as ssfsntpc/ssfaesctr: type-safe and debugger-friendly. In FS-M01 it
+     holds only magic, ctx and sectorCount; later tasks add fields.
+
+D63  Behavior of stubs in FS-M01.
+     APPROVED 2026-12-04: (a), real DBC then SSF_ERROR() for unfinished functions.
+     (a) Unmount and the init-tracking half of Mount are real: Mount checks its arguments,
+         fills the struct, sets the magic and returns true (an empty volume, no flash access
+         until FS-M04); Unmount clears the magic. Every other function runs its full
+         argument DBC (including volume magic) and then SSF_ERROR() ("not implemented"), so
+         nothing can silently use an unfinished call.
+     (b) Every stub returns false with outcome DEVICE.
+     Recommend (a): the DBC is final code and fully testable now; an accidental call of an
+     unfinished function fails loudly.
+
+D64  Outcome enum.
+     APPROVED 2026-12-04: as listed.
+       SSF_FS_OUTCOME_MIN = -1, OK, UNCHANGED, OLDER_VERSION, NOT_FOUND, FULL,
+       TOO_MANY_FILES, BUF_TOO_SMALL, CORRUPT, AUTH_FAIL, DEVICE, NOT_FORMATTED, MISMATCH,
+       KEY, SSF_FS_OUTCOME_MAX.
+     Recommend as listed (section 11 values; BAD_NAME dropped by D42; SSF MIN/MAX pattern).
+     Each function sets *outcomeOpt on every return path when outcomeOpt is not NULL.
+
+D65  Documentation in FS-M01.
+     APPROVED 2026-12-04: (b), no doc until FS-M09. 17.1 and 17.5 adjusted (no ssffs.md,
+     no doccheck in FS-M01).
+     (a) First ssffs.md now: overview, dependencies, configuration table (D50), API summary
+         and function reference for the full API, marked "under development" for the parts
+         not yet implemented; doccheck clean. FS-M09 completes it (examples, port guide,
+         Resources).
+     (b) No doc until FS-M09.
+     Recommend (a): the API is fixed by D61, and doccheck then guards header/doc drift from
+     the first commit.
+
+17.3 Constants defined in FS-M01 (derived or fixed by earlier decisions)
+  SSF_FS_NAME_MAX_LEN 15 (D22); SSF_FS_KEY_SIZE 32 (D17); SSF_FS_TAG_SIZE 16 (D19).
+  _opt/ssffs_opt.h: D50 table (SECTOR_SIZE, PROGRAM_UNIT in #ifndef per D58, MAX_SECTORS,
+  MAX_FILES, MAX_FILE_SIZE, MIN_EXTENT, WORK_BUF_SIZE, ENABLE_ENCRYPTION, TYPEDEF_STRUCT);
+  compile-time checks (#error) for PROGRAM_UNIT a power of two in 1..16 [later P values
+  up to 32 for STM32H7-class parts can be allowed when needed], SECTOR_SIZE a multiple of
+  PROGRAM_UNIT, MAX_FILE_SIZE > 0.
+
+17.4 Tests (unittest/_storage/ssffs_ut.c)
+  DBC: every function with NULL vol / NULL required pointers / unmounted volume / bad
+  nameStr (NULL, "", 16 chars, a character outside A-Z a-z 0-9 . _ -) / keyOpt-keyLen
+  mismatch / encryption key given with SSF_FS_ENABLE_ENCRYPTION 0 / sectorCount 0 or above
+  SSF_FS_MAX_SECTORS / nameStrSize too small. Mount then Unmount; double Mount asserts;
+  Unmount of an unmounted volume asserts.
+
+17.5 Done when
+  Linux build; ssffs test runs and passes with a module-only driver (spot-checked); other
+  modules unchanged.

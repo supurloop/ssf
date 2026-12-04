@@ -34,8 +34,8 @@
 #                no inbound topic is too long, so the too-long-topic tests are skipped)
 #   mqttctopic64k topic 65535, the largest at which an inbound topic can still be too long
 #
-# Bare metal (SSF_CONFIG_ENABLE_THREAD_SUPPORT in ssfport.h), also runs the MQTT, ssfsm and HTTP
-# tests:
+# Bare metal (SSF_CONFIG_ENABLE_THREAD_SUPPORT in ssfport.h), also runs the MQTT, ssfsm, HTTP and
+# SNTP tests:
 #
 #   thread0      SSF_CONFIG_ENABLE_THREAD_SUPPORT 0 (ssfsm handles an event at once when no
 #                handler is running; build-arm.sh builds this way but runs no tests)
@@ -55,6 +55,17 @@
 #   host2        SSF_HTTPC_CONFIG_MAX_HOST_SIZE 2 (a one-character host)
 #   bufmin       SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE and _MIN_RX_BUF_SIZE 64, the lowest accepted
 #   tls0         SSF_HTTPC_CONFIG_ENABLE_TLS 0 (plain TCP only; the https tests compile out)
+#
+# SNTP client options at their edges (SNTPC-V03); these rows run only the ssfsntpc tests:
+#
+#   sntpc1, sntpc2               SSF_SNTPC_CONFIG_MAX_SERVERS 1 and 2
+#   sntpchost2, sntpchost256     SSF_SNTPC_CONFIG_MAX_HOST_SIZE 2 (a one-character host) and 256
+#   sntpcdist1, sntpcdist16k     SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS 1 and 16000
+#   sntpcpoll1   SSF_SNTPC_CONFIG_IO_POLL_TICKS 1
+#   sntpcpivot0, sntpcpivotmax   SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX 0 (1970) and 2085978496 (2036)
+#
+# (ssfsm's pools at ssfsntpc's own floor, 1 timer and 3 events, cannot be a row: ssfhttpc in the
+# same build refuses pools below its floor at compile time. sntpc_plan.txt 17.7 runs it apart.)
 #
 # The curve / RSA-size combinations and crypto profiles of run.sh (which needs MSBuild on
 # Windows and runs the full suite), here with the targeted tests:
@@ -85,6 +96,7 @@ V=$R/build-cov/variants
 TESTS="SSFRSAUnitTest SSFECUnitTest SSFECDSAUnitTest SSFX509UnitTest SSFCMSUnitTest SSFTLSUnitTest SSFPKeyUnitTest SSFTLSCUnitTest SSFJsonUnitTest SSFGObjUnitTest SSFAWSProvUnitTest"
 MQTTC_TESTS="SSFMQTTPktUnitTest SSFMQTTCUnitTest"
 HTTP_TESTS="SSFHTTPHdrUnitTest SSFHTTPCUnitTest"
+SNTP_TESTS="SSFSNTPCUnitTest"
 
 case "$(uname -s)" in
     Linux)  ninja_file=build-linux.ninja ;;
@@ -136,6 +148,15 @@ interim255|SSF_HTTPC_CONFIG_MAX_INTERIM=255
 host2|SSF_HTTPC_CONFIG_MAX_HOST_SIZE=2
 bufmin|SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE=64 SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE=64
 tls0|SSF_HTTPC_CONFIG_ENABLE_TLS=0
+sntpc1|SSF_SNTPC_CONFIG_MAX_SERVERS=1
+sntpc2|SSF_SNTPC_CONFIG_MAX_SERVERS=2
+sntpchost2|SSF_SNTPC_CONFIG_MAX_HOST_SIZE=2
+sntpchost256|SSF_SNTPC_CONFIG_MAX_HOST_SIZE=256
+sntpcdist1|SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS=1
+sntpcdist16k|SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS=16000
+sntpcpoll1|SSF_SNTPC_CONFIG_IO_POLL_TICKS=1
+sntpcpivot0|SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX=0
+sntpcpivotmax|SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX=2085978496
 "
 
 # Header that holds a macro's #define, from its prefix
@@ -150,6 +171,7 @@ _opt_header() {
         SSF_AWSPROV_CONFIG_*) echo _opt/ssfawsprov_opt.h ;;
         SSF_HTTPC_CONFIG_*) echo _opt/ssfhttpc_opt.h ;;
         SSF_HTTP_CONFIG_*)  echo _opt/ssfhttp_opt.h ;;
+        SSF_SNTPC_CONFIG_*) echo _opt/ssfsntpc_opt.h ;;
         SSF_SM_MAX_ACTIVE_*) echo _opt/ssfsm_opt.h ;;
         SSF_CONFIG_*)       echo ssfport.h ;;
         *)                  echo "" ;;
@@ -193,7 +215,8 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
     vt=$TESTS
     case "$name" in
         mqttc*)  vt="$TESTS $MQTTC_TESTS" ;;
-        thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest $HTTP_TESTS" ;;
+        thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest $HTTP_TESTS $SNTP_TESTS" ;;
+        sntpc*) vt="$SNTP_TESTS" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;
         httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin|tls0) vt="$HTTP_TESTS" ;;
     esac

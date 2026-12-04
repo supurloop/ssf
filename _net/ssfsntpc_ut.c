@@ -45,9 +45,16 @@
 /* --------------------------------------------------------------------------------------------- */
 /* Test fixtures                                                                                 */
 /* --------------------------------------------------------------------------------------------- */
+/* Server names; one character each when SSF_SNTPC_CONFIG_MAX_HOST_SIZE has no room for these */
+#if SSF_SNTPC_CONFIG_MAX_HOST_SIZE > 16u
 #define SSF_SNTPC_UT_NAME            "pool.ntp.org"
 #define SSF_SNTPC_UT_IPV4            "192.0.2.1"
 #define SSF_SNTPC_UT_NAME2           "time.example.com"
+#else
+#define SSF_SNTPC_UT_NAME            "p"
+#define SSF_SNTPC_UT_IPV4            "1"
+#define SSF_SNTPC_UT_NAME2           "t"
+#endif
 
 static uint32_t _utTimeCount;
 static uint32_t _utEventCount[SSF_SNTPC_EVENT_MAX];
@@ -78,6 +85,7 @@ typedef struct
     SSFNetIOResult_t res;
     uint8_t data[SSF_SNTPC_UT_DGRAM_MAX];
     size_t len;
+    bool isNoLatency;                /* At recv(), T3 = T2 + the time since the request was sent */
 } _SSFSNTPCUTRecv_t;
 
 typedef struct
@@ -100,6 +108,8 @@ typedef struct
     _SSFSNTPCUTRecv_t recv[SSF_SNTPC_UT_SCRIPT_MAX];
     uint32_t recvLen;
     uint32_t recvCount;
+    SSFPortTick_t sentTick;          /* When the last request was sent */
+    uint64_t lastTx;                 /* T3 of the last reply made latency-free at recv() */
     bool isAutoReply;                /* Queue a valid reply to each request sent */
     bool isSendShort;                /* send() reports one byte fewer than asked */
     bool isPerHost;                  /* Behave per server (below) instead of the fields above */
@@ -178,6 +188,7 @@ static SSFNetIOResult_t _SSFSNTPCUTSend(SSFNetTransport_t *t, const uint8_t *buf
     if (_utFake.sendResult != SSF_NET_IO_SUCCESS) return _utFake.sendResult;
     memcpy(_utFake.sent, buf, bufLen);
     _utFake.sentLen = bufLen;
+    _utFake.sentTick = SSFPortGetTick64();
     *sentOut = bufLen - (_utFake.isSendShort ? 1u : 0u);
     if (_utFake.isPerHost) _SSFSNTPCUTPerHostReply();
     else if (_utFake.isAutoReply) _SSFSNTPCUTQueueReply();
@@ -197,6 +208,16 @@ static SSFNetIOResult_t _SSFSNTPCUTRecv(SSFNetTransport_t *t, uint8_t *buf, size
     r = &_utFake.recv[0];
     if (r->res == SSF_NET_IO_SUCCESS)
     {
+        if (r->isNoLatency)
+        {
+            /* The server held the request as long as it took to come back: delay 0 +/- a tick, */
+            /* so a reply is valid even under a root distance limit of 1 ms                     */
+            uint64_t t2 = SSF_GETU64BE(&r->data[32]);
+
+            _utFake.lastTx = t2 + (((SSFPortGetTick64() - _utFake.sentTick) << 32) /
+                                   SSF_TICKS_PER_SEC);
+            SSF_PUTU64BE(&r->data[40], _utFake.lastTx);
+        }
         *gotOut = (r->len < bufSize) ? r->len : bufSize;
         memcpy(buf, r->data, *gotOut);
     }
@@ -607,8 +628,25 @@ static void _SSFSNTPCUTStates(void)
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_SNTPC_UT_NONCE     (0x0123456789abcdefull)
 #define SSF_SNTPC_UT_T2        (0xedc74a0000000000ull)   /* 2026-06-01 00:00:00 UTC */
+#if SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX <= 1780272000ull
 #define SSF_SNTPC_UT_T2_SYS    (1780272000000ull)
+#else
+/* The era window starts after 2026-06-01: T2 is 2^32 s later, in era 1 */
+#define SSF_SNTPC_UT_T2_SYS    ((1780272000ull + 4294967296ull) * 1000ull)
+#endif
 #define SSF_SNTPC_UT_20MS      (85899346ull)             /* 0.020 s in 32.32, rounds to 20 ms */
+
+/* The receive tick of the structural tests (sent at 0): a 100 ms round trip, so delay 80 and */
+/* uncertainty 40; under a root distance limit of 40 ms or less, 21 ms (delay 1, unc 1)       */
+/* The root distance limit in ticks */
+#define SSF_SNTPC_UT_DIST      \
+    ((SSFPortTick_t)SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS * SSF_TICKS_PER_SEC / 1000u)
+
+#if SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS > 40u
+#define SSF_SNTPC_UT_T4        (100u)
+#else
+#define SSF_SNTPC_UT_T4        (21u)
+#endif
 
 typedef struct
 {
@@ -733,7 +771,7 @@ static void _SSFSNTPCUTLength(void)
         SSF_ASSERT(heap != NULL);
         if (lens[i] > 0) memset(heap, 0xee, lens[i]);
         memcpy(heap, wire, (lens[i] < sizeof(wire)) ? lens[i] : sizeof(wire));
-        res = _SSFSNTPCParseReplyForTest(heap, lens[i], SSF_SNTPC_UT_NONCE, 0, 100u, &t);
+        res = _SSFSNTPCParseReplyForTest(heap, lens[i], SSF_SNTPC_UT_NONCE, 0, SSF_SNTPC_UT_T4, &t);
         if (lens[i] < SSF_SNTPC_PKT_SIZE) SSF_ASSERT(res == SSF_SNTPC_REPLY_BAD_LENGTH);
         else SSF_ASSERT(res == SSF_SNTPC_REPLY_OK);
         free(heap);
@@ -769,11 +807,11 @@ static void _SSFSNTPCUTHeader(void)
     {
         _SSFSNTPCUTReplyInit(&r);
         r.mode = v;
-        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) ==
+        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, SSF_SNTPC_UT_T4, NULL) ==
                    ((v == 4u) ? SSF_SNTPC_REPLY_OK : SSF_SNTPC_REPLY_BAD_HEADER));
         _SSFSNTPCUTReplyInit(&r);
         r.vn = v;
-        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) ==
+        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, SSF_SNTPC_UT_T4, NULL) ==
                    (((v == 3u) || (v == 4u)) ? SSF_SNTPC_REPLY_OK : SSF_SNTPC_REPLY_BAD_HEADER));
     }
 
@@ -782,10 +820,10 @@ static void _SSFSNTPCUTHeader(void)
     {
         _SSFSNTPCUTReplyInit(&r);
         r.origin ^= (1ull << i);
-        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_ORIGIN);
+        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, SSF_SNTPC_UT_T4, NULL) == SSF_SNTPC_REPLY_BAD_ORIGIN);
         r.stratum = 0;
         memcpy(r.refId, "DENY", 4);
-        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_ORIGIN);
+        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, SSF_SNTPC_UT_T4, NULL) == SSF_SNTPC_REPLY_BAD_ORIGIN);
     }
 
     /* C5: kiss codes, matched exactly; a KoD with LI 3 and zero timestamps is still a KoD */
@@ -794,30 +832,30 @@ static void _SSFSNTPCUTHeader(void)
         _SSFSNTPCUTReplyInit(&r);
         r.stratum = 0;
         memcpy(r.refId, kods[i].code, 4);
-        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == kods[i].res);
+        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, SSF_SNTPC_UT_T4, NULL) == kods[i].res);
         r.li = 3u;
         r.rx = 0;
         r.tx = 0;
         r.rootDelay = UINT32_MAX;
-        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == kods[i].res);
+        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, SSF_SNTPC_UT_T4, NULL) == kods[i].res);
     }
 
     /* C6: unsynchronized */
     _SSFSNTPCUTReplyInit(&r);
     r.stratum = 16u;
-    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_UNSYNC);
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, SSF_SNTPC_UT_T4, NULL) == SSF_SNTPC_REPLY_BAD_UNSYNC);
     r.stratum = 17u;
-    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_UNSYNC);
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, SSF_SNTPC_UT_T4, NULL) == SSF_SNTPC_REPLY_BAD_UNSYNC);
     r.stratum = 255u;
-    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_UNSYNC);
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, SSF_SNTPC_UT_T4, NULL) == SSF_SNTPC_REPLY_BAD_UNSYNC);
     _SSFSNTPCUTReplyInit(&r);
     r.li = 3u;
-    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_UNSYNC);
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, SSF_SNTPC_UT_T4, NULL) == SSF_SNTPC_REPLY_BAD_UNSYNC);
     for (v = 0; v < 3u; v++)
     {
         r.li = v;
         r.stratum = (uint8_t)((v == 0) ? 1u : 15u);
-        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, &t) == SSF_SNTPC_REPLY_OK);
+        SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, SSF_SNTPC_UT_T4, &t) == SSF_SNTPC_REPLY_OK);
         SSF_ASSERT((t.leap == v) && (t.stratum == r.stratum));
     }
 }
@@ -831,7 +869,8 @@ static void _SSFSNTPCUTMath(void)
     SSFSNTPCTime_t t;
     SSFPortTick_t t3Sys = SSF_SNTPC_UT_T2_SYS + 20u;
 
-    /* C7 and U13 */
+#if SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS >= 167u
+    /* C7 and U13; and the time math below, whose uncertainties reach 167 ms */
     _SSFSNTPCUTReplyInit(&r);
     r.rx = 0;
     SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_TIMESTAMP);
@@ -860,6 +899,9 @@ static void _SSFSNTPCUTMath(void)
     /* Odd delay: the time rounds down, the uncertainty up */
     SSF_ASSERT(_SSFSNTPCUTParse(&r, 1000u, 1101u, &t) == SSF_SNTPC_REPLY_OK);
     SSF_ASSERT((t.delay == 81u) && (t.unixSys == (t3Sys + 40u)) && (t.uncertainty == 167u));
+#else
+    (void)t3Sys;
+#endif
 
     /* C9 / U12: precision -20 => tolerance 1 + 1 tick */
     _SSFSNTPCUTReplyInit(&r);
@@ -888,13 +930,27 @@ static void _SSFSNTPCUTMath(void)
     SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 0x3fffffffffffffffull, NULL) ==
                SSF_SNTPC_REPLY_BAD_DISTANCE);
 
-    /* C8: 40 + ceil(62914 / 65.536 = 959.99) = 1000 is at the limit; 62915 -> 1001 */
+    /* C8: 40 + ceil(rootDisp / 65.536) at the limit L passes, 1 more fails. At the default */
+    /* L = 1000: 40 + ceil(62914 / 65.536 = 959.99) = 1000; 62915 -> 1001. Below L = 40 the */
+    /* delay alone (40) is over the limit, with no dispersion at all.                        */
     _SSFSNTPCUTReplyInit(&r);
-    r.rootDisp = 62914u;
+#if SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS >= 40u
+    r.rootDisp = (uint32_t)(((uint64_t)SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS - 40u) * 65536u / 1000u);
     SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, &t) == SSF_SNTPC_REPLY_OK);
     SSF_ASSERT(t.uncertainty == (SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS * SSF_TICKS_PER_SEC / 1000u));
-    r.rootDisp = 62915u;
+    r.rootDisp++;
+#endif
     SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 100u, NULL) == SSF_SNTPC_REPLY_BAD_DISTANCE);
+    /* C8 at any limit L, from the delay alone: a round trip of 20 + 2L gives delay 2L, so */
+    /* uncertainty L (passes, time T3 + L); one tick more gives L + 1 (refused)            */
+    _SSFSNTPCUTReplyInit(&r);
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 20u + (2u * SSF_SNTPC_UT_DIST), &t) ==
+               SSF_SNTPC_REPLY_OK);
+    SSF_ASSERT((t.delay == (2u * SSF_SNTPC_UT_DIST)) &&
+               (t.uncertainty == SSF_SNTPC_UT_DIST));
+    SSF_ASSERT(t.unixSys == (SSF_SNTPC_UT_T2_SYS + 20u + SSF_SNTPC_UT_DIST));
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 21u + (2u * SSF_SNTPC_UT_DIST), NULL) ==
+               SSF_SNTPC_REPLY_BAD_DISTANCE);
     /* U14: a "negative" root delay is huge */
     _SSFSNTPCUTReplyInit(&r);
     r.rootDelay = UINT32_MAX;
@@ -926,13 +982,18 @@ static void _SSFSNTPCUTEra(void)
     SSF_ASSERT(_SSFSNTPCNTPToUnixSysForTest(SSF_SNTPC_UT_T2) == SSF_SNTPC_UT_T2_SYS);
     SSF_ASSERT(_SSFSNTPCNTPToUnixSysForTest(SSF_SNTPC_UT_T2 + 1u) == SSF_SNTPC_UT_T2_SYS);
 
-    /* T2 and T3 straddle the 2036 wrap: interval 0.125 s, delay 75, time T3 + 37 */
+    /* T2 and T3 straddle the 2036 wrap: interval 0.125 s, delay 75, time T3 + 37 (uncertainty */
+    /* 38, so only under a limit of at least 38 ms)                                              */
     _SSFSNTPCUTReplyInit(&r);
     r.rx = 0xfffffffff0000000ull;
     r.tx = 0x0000000010000000ull;
+#if SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS >= 38u
     SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 200u, &t) == SSF_SNTPC_REPLY_OK);
     SSF_ASSERT(t.delay == 75u);
     SSF_ASSERT(t.unixSys == (_SSFSNTPCNTPToUnixSysForTest(r.tx) + 37u));
+#else
+    SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 200u, &t) == SSF_SNTPC_REPLY_BAD_DISTANCE);
+#endif
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -971,6 +1032,7 @@ static void _SSFSNTPCUTQueueReply(void)
 
     _SSFSNTPCUTReplyForSent(&r);
     _SSFSNTPCUTQueue(&r, SSF_SNTPC_PKT_SIZE);
+    _utFake.recv[_utFake.recvLen - 1u].isNoLatency = true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1122,7 +1184,8 @@ static void _SSFSNTPCUTQuery(void)
     SSF_ASSERT(_utLastTime.serverIndex == 0);
     SSF_ASSERT(_utLastTime.localTick >= before);
     SSF_ASSERT(_utLastTime.localTick <= SSFPortGetTick64());
-    SSF_ASSERT(_utLastTime.unixSys == (SSF_SNTPC_UT_T2_SYS + (_utLastTime.delay / 2u)));
+    SSF_ASSERT(_utLastTime.unixSys ==
+               (_SSFSNTPCNTPToUnixSysForTest(_utFake.lastTx) + (_utLastTime.delay / 2u)));
     SSF_ASSERT(_utLastTime.stratum == 2u);
     SSF_ASSERT((_utFake.closeCount == 1u) && (_utFake.isOpen == false));
     _SSFSNTPCUTWaitNear(SSF_SNTPC_POLL_SEC_DEFAULT * SSF_TICKS_PER_SEC);
@@ -1159,14 +1222,21 @@ static void _SSFSNTPCUTQuery(void)
     next = SSF_MAX_NEXT_TIMEOUT;
     SSF_ASSERT(SSFSNTPCTask(&next) == false);
     SSF_ASSERT(next == SSF_SNTPC_CONFIG_IO_POLL_TICKS);
-    /* A reply held 5 ticks: T4 is read when it arrives, so the delay covers the hold */
+    /* A reply held 5 ticks: T4 is read when it arrives, so the delay covers the hold (a delay */
+    /* of 5 or more is over a root distance limit under 40 ms: there the reply has none)       */
     before = SSFPortGetTick64();
     while (SSFPortGetTick64() < (before + 5u)) { }
     _SSFSNTPCUTQueueReply();
+#if SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS >= 40u
+    _utFake.recv[_utFake.recvLen - 1u].isNoLatency = false;
+#endif
     SSF_ASSERT(SSFSNTPCTask(NULL));                       /* Reply: REPLY posted */
     for (i = 0; i < 3u; i++) SSF_ASSERT(SSFSNTPCTask(NULL) == false);
     _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_WAIT_POLL);
-    SSF_ASSERT((_utLastTime.delay >= 5u) && (_utLastTime.localTick >= (before + 5u)));
+    SSF_ASSERT(_utLastTime.localTick >= (before + 5u));
+#if SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS >= 40u
+    SSF_ASSERT(_utLastTime.delay >= 5u);
+#endif
     _SSFSNTPCUTStopAll();
     SSFSNTPCDeInit();
 }
@@ -1508,6 +1578,7 @@ static void _SSFSNTPCUTPerHostReply(void)
         memcpy(r.refId, _utFake.srvKod[_utFake.curSrv], 4);
     }
     _SSFSNTPCUTQueue(&r, SSF_SNTPC_PKT_SIZE);
+    _utFake.recv[_utFake.recvLen - 1u].isNoLatency = true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1520,14 +1591,14 @@ static void _SSFSNTPCUTSrv(uint8_t i, uint8_t action, const char *kod)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Starts the per-server fake and the client on the 3 test servers, quickly timing out.          */
+/* Starts the per-server fake and the client on every test server (3 by default), timing out fast.*/
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCUTStart3(SSFSNTPCOpts_t *opts, SSFSNTPCServer_t *servers, uint32_t pollSec)
 {
     _SSFSNTPCUTFakeReset();
     _SSFSNTPCUTResetCounts();
     _utFake.isPerHost = true;
-    _SSFSNTPCUTOpts(opts, servers, 3u);
+    _SSFSNTPCUTOpts(opts, servers, SSF_SNTPC_CONFIG_MAX_SERVERS);
     opts->startJitterMax = 1u;
     opts->resolveTimeout = 3u;
     opts->replyTimeout = 3u;
@@ -1568,6 +1639,8 @@ static void _SSFSNTPCUTOpened(uint32_t from, const char *exp)
     for (i = 0; exp[i] != 0; i++) SSF_ASSERT(_utFake.openLog[from + i] == (uint8_t)(exp[i] - '0'));
 }
 
+/* T30 to T37 are scenarios over exactly 3 servers; T40 covers any SSF_SNTPC_CONFIG_MAX_SERVERS.  */
+#if SSF_SNTPC_CONFIG_MAX_SERVERS == 3u
 /* --------------------------------------------------------------------------------------------- */
 /* T30 sticky, T31 rotation, T35 other kiss codes.                                               */
 /* --------------------------------------------------------------------------------------------- */
@@ -1806,6 +1879,60 @@ static void _SSFSNTPCUTRate(void)
     SSFSNTPCDeInit();
 }
 
+#endif /* SSF_SNTPC_CONFIG_MAX_SERVERS == 3u */
+
+/* --------------------------------------------------------------------------------------------- */
+/* T40 every configured server in turn: all failing, all disabled, the last one answering.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTAllServers(void)
+{
+    SSFSNTPCOpts_t opts;
+    SSFSNTPCServer_t servers[SSF_SNTPC_CONFIG_MAX_SERVERS];
+    char exp[(2u * SSF_SNTPC_CONFIG_MAX_SERVERS) + 1u];
+    uint8_t n = SSF_SNTPC_CONFIG_MAX_SERVERS;
+    uint8_t i;
+
+    _SSFSNTPCUTInit();
+    for (i = 0; i < n; i++) exp[i] = (char)('0' + i);
+    exp[n] = 0;
+
+    /* All silent: one pass over every server, then ALL_SERVERS_FAILED from the last, and the */
+    /* next pass starts at server 0 again                                                      */
+    _SSFSNTPCUTStart3(&opts, servers, SSF_SNTPC_POLL_SEC_MIN);
+    for (i = 0; i < n; i++) _SSFSNTPCUTSrv(i, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(n, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(0, exp);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_NO_REPLY] == n);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == 1u);
+    SSF_ASSERT(_utLastEventServer == (uint8_t)(n - 1u));
+    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 64u);
+    _SSFSNTPCUTNext(2u * n, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(n, exp);
+    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 128u);
+
+    /* The last server answers: a time from it, and it is kept */
+    _SSFSNTPCUTSrv((uint8_t)(n - 1u), SSF_SNTPC_UT_SRV_REPLY, NULL);
+    _SSFSNTPCUTNext(3u * n, SSF_SNTPC_STATE_WAIT_POLL);
+    SSF_ASSERT((_utTimeCount == 1u) && (_utLastTime.serverIndex == (uint8_t)(n - 1u)));
+    _SSFSNTPCUTNext((3u * n) + 1u, SSF_SNTPC_STATE_WAIT_POLL);
+    SSF_ASSERT(_utFake.openLog[3u * n] == (uint8_t)(n - 1u));
+    _SSFSNTPCUTStopAll();
+
+    /* All DENY: each disabled in turn, then ALL_SERVERS_DISABLED from the last */
+    _SSFSNTPCUTStart3(&opts, servers, 0);
+    for (i = 0; i < n; i++) _SSFSNTPCUTSrv(i, SSF_SNTPC_UT_SRV_KOD, "DENY");
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(n, SSF_SNTPC_STATE_DISABLED);
+    _SSFSNTPCUTOpened(0, exp);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_KOD_DENY] == n);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_DISABLED] == 1u);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == 0);
+    for (i = 0; i < n; i++) SSF_ASSERT(_ssfSNTPCUT->servers[i].isDisabled);
+    _SSFSNTPCUTStopAll();
+    SSFSNTPCDeInit();
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* T38 outcomes of an earlier query, or untagged, are ignored (12.3 query tags).                 */
 /* --------------------------------------------------------------------------------------------- */
@@ -1923,7 +2050,7 @@ static void _SSFSNTPCUTStopQuiet(void)
     /* A wait ending, in each wait state: no query */
     for (seq = 0; seq < 3u; seq++)
     {
-        static const uint32_t opens[] = { 0, 1u, 3u };
+        static const uint32_t opens[] = { 0, 1u, SSF_SNTPC_CONFIG_MAX_SERVERS };
         static const SSFSNTPCState_t waits[] = { SSF_SNTPC_STATE_WAIT_START,
                                                  SSF_SNTPC_STATE_WAIT_POLL,
                                                  SSF_SNTPC_STATE_WAIT_RETRY };
@@ -1932,9 +2059,10 @@ static void _SSFSNTPCUTStopQuiet(void)
         if (seq == 0) opts.startJitterMax = SSF_TICKS_PER_SEC * 60u;
         if (seq == 2u)
         {
-            _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_SILENT, NULL);
-            _SSFSNTPCUTSrv(1u, SSF_SNTPC_UT_SRV_SILENT, NULL);
-            _SSFSNTPCUTSrv(2u, SSF_SNTPC_UT_SRV_SILENT, NULL);
+            uint8_t i;
+
+            for (i = 0; i < SSF_SNTPC_CONFIG_MAX_SERVERS; i++)
+            { _SSFSNTPCUTSrv(i, SSF_SNTPC_UT_SRV_SILENT, NULL); }
         }
         SSF_ASSERT(SSFSNTPCStart(&opts));
         if (seq == 0) _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_WAIT_START);
@@ -1973,10 +2101,13 @@ void SSFSNTPCUnitTest(void)
     _SSFSNTPCUTWaits();
     _SSFSNTPCUTStopEvery();
     _SSFSNTPCUTCallbacks();
+#if SSF_SNTPC_CONFIG_MAX_SERVERS == 3u
     _SSFSNTPCUTFailover();
     _SSFSNTPCUTBackoff();
     _SSFSNTPCUTDisable();
     _SSFSNTPCUTRate();
+#endif
+    _SSFSNTPCUTAllServers();
     _SSFSNTPCUTStale();
     _SSFSNTPCUTStopQuiet();
     SSFSMDeInit();

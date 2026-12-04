@@ -17,8 +17,14 @@ from one application loop on one thread. No heap use, no floating point, no bloc
 > UBSan. Fuzzed: the reply parser against an exact reference, and the client against hostile
 > reply sequences ([`fuzz_sntpc`](../tools/fuzz/README.md)). Run against chronyd and a scripted
 > server over real UDP sockets, and against pool.ntp.org, Cloudflare, NIST and Google
-> ([sntpc-interop](../tools/sntpc-interop/README.md)). Still to do: cross targets
-> (`sntpc_plan.txt`, V03).
+> ([sntpc-interop](../tools/sntpc-interop/README.md)). Built and tested with each option at its
+> edges (1 and 2 servers, a 2-byte host, a 1 ms and a 16 s root-distance limit, a 1-tick I/O
+> poll, the era pivot at 0 and at its maximum, thread support 0) by
+> [`features.sh`](../tools/config-matrix/features.sh), and with ssfsm's pools at their floor (1
+> timer, 3 events); unit tested on 12 32-bit, 64-bit and big-endian targets under QEMU
+> ([cross-test](../tools/cross-test/README.md)); compiled without warnings for 16-bit PIC24
+> (XC16) and Cortex-M4. Not compiled or run on Windows: ssfnetsock's Windows datagram paths are
+> untested.
 
 <!-- doccheck: include ssfsm.h ssfnetsock.h ssfsntpc.h ssfrtc.h -->
 
@@ -414,7 +420,7 @@ name moves between servers over time.
 |--------|---------|-------|---------|
 | `SSF_SNTPC_CONFIG_MAX_SERVERS` | `3` | 1 to 3 | Servers a Start may name |
 | `SSF_SNTPC_CONFIG_MAX_HOST_SIZE` | `64` | 2 to 256 | Host size including the NUL |
-| `SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS` | `1000` | 1 to 16000 | Largest root distance accepted in a reply |
+| `SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS` | `1000` | 1 to 16000 | Largest root distance accepted in a reply; it includes half the round trip, so a limit under half the round trip to a server accepts nothing from it |
 | `SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX` | `1767225600` | 0 to 2085978496 | Unix time where the 2^32 s NTP era window starts (2026-01-01) |
 | `SSF_SNTPC_CONFIG_IO_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | at least 1 | Longest wait between `SSFSNTPCTask()` calls a query in progress asks for |
 

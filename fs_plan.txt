@@ -68,6 +68,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M04 implemented 2026-12-04 (20.6), commit 1eaaa4c.
              FS-M05 detailed plan written 2026-12-04 (section 21); D83..D86 approved
              2026-12-04 (D83..D85 as recommended; D86 (b), keep using the sector).
+             FS-M05 done 2026-12-04 (21.6).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -2483,3 +2484,30 @@ D86  Program or verify failure during a write or remove.
 
 21.5 Done when
   Tests pass at P = 16 and P = 1 (spot-checked; ASan/UBSan); full Linux binary builds.
+
+21.6 Result (2026-12-04)
+  Done. WriteFile, ReadFile and Remove implemented in _storage/ssffs.c with the planner
+  (_SSFFSPlan: active gap, then empties by lowest erase count, reserve kept, tombstone
+  allowance for files), lazy sector open (_SSFFSOpenSector: header with Mount-recovered
+  erase count and vol->generation, new field set by Mount), _SSFFSWriteExtent (slot then
+  data, tail padded 0x00), _SSFFSReadVersion (extent + whole-file CRC, D85), _SSFFSIsSame
+  (R02: length, fileCRC, then byte compare; never in fallback) and _SSFFSAdjustLive
+  (Mount and the write paths share it). No stale marks are programmed (D84).
+  Findings during implementation:
+  - A failed slot program can leave the slot fully erased (the simulator's FailAt does;
+    real NOR can). Mount ends the slot area at the first erased slot, so a retry's slot
+    behind it was invisible after Mount (found by the D86 per-op test). Fix: if the
+    failed slot still reads fully erased (body + status), the slot and its unwritten data
+    space are given back in RAM; a partly programmed or unreadable slot stays consumed and
+    is skipped as torn, as Mount does. RAM always matches what Mount rebuilds; D86's
+    "consumed space is never reused" is unchanged.
+  - SSF_FS_SECTOR_SIZE capped at 32768 (was 65536): a zero-length extent's offset equals
+    dataBottom, which can be SECTOR_SIZE and must fit the 16-bit slot offset.
+  - Unit test volume raised from 4 to 8 sectors (12 KiB file plus reserve and fallback).
+  Tests: WriteRead, WriteSame (incl. a pinned CRC-32 collision pair: equal CRC and length
+  but different data is not UNCHANGED), Remove, Space, WriteFaults (device failure at
+  every op of a 2-extent replace; clean and torn cut at every op of a replace and of a
+  remove). Pass at P = 16 and P = 1 with ASan/UBSan and at -O3; full Linux build links.
+  Mutation check: 19 mutants, 18 killed. Survivor: dropping ReadFile's whole-file CRC
+  check is equivalent after Mount (every extent CRC is checked and Mount accepts only
+  extents whose fileCRC agrees); kept as defense in depth.

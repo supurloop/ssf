@@ -67,9 +67,9 @@ extern "C" {
     (SSF_FS_PROGRAM_UNIT != 4u) && (SSF_FS_PROGRAM_UNIT != 8u) && (SSF_FS_PROGRAM_UNIT != 16u)
 #error SSF_FS_PROGRAM_UNIT must be 1, 2, 4, 8 or 16.
 #endif
-#if (SSF_FS_SECTOR_SIZE < 512u) || (SSF_FS_SECTOR_SIZE > 65536u) || \
+#if (SSF_FS_SECTOR_SIZE < 512u) || (SSF_FS_SECTOR_SIZE > 32768u) || \
     ((SSF_FS_SECTOR_SIZE % SSF_FS_PROGRAM_UNIT) != 0u)
-#error SSF_FS_SECTOR_SIZE must be 512..65536 and a multiple of SSF_FS_PROGRAM_UNIT.
+#error SSF_FS_SECTOR_SIZE must be 512..32768 and a multiple of SSF_FS_PROGRAM_UNIT.
 #endif
 #if (SSF_FS_MAX_SECTORS < 2u) || (SSF_FS_MAX_SECTORS > 65535u)
 #error SSF_FS_MAX_SECTORS must be 2..65535.

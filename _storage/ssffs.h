@@ -190,6 +190,7 @@ typedef struct
 typedef struct
 {
     void *ctx;
+    uint32_t generation;
     uint32_t nextSequence;
     uint16_t sectorCount;
     uint16_t activeSector;

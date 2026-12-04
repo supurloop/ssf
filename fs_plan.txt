@@ -77,6 +77,8 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M08 detailed plan written 2026-12-04 (section 24); D91..D92 approved
              2026-12-04 as recommended.
              FS-M08 done 2026-12-04 (24.5).
+             FS-M09 detailed plan written 2026-12-04 (section 25); D93..D94 approved
+             2026-12-04 as recommended.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -2921,3 +2923,72 @@ D92  Associated data.
   and P = 1; ssffs-p1 and ssffs-p1-asan pass; the full Linux binary links. Mutation: 14 of
   15 killed; the survivor (no R02 tag quick reject) is equivalent, the full compare covers
   the tag bytes.
+
+
+25. FS-M09 DETAILED PLAN: DOCUMENTATION
+---------------------------------------
+One commit (docs, README rows, ranges.cfg lines).
+
+25.1 Scope
+  In : _storage/ssffs.md and _storage/ssffssim.md in SSF module-doc style (title, one-line
+       summary, nav bar, Dependencies, Notes, Configuration, Resources, API Summary,
+       Function Reference with an example per function); usage examples (mount or
+       format-then-mount, read/modify/write of a config file, idle-time reclaim, sizing for
+       replace); a port-author guide (D32 macros, page splitting in the port per D34, ECC
+       errors non-fatal per D35, shared-bus locking per section 13); encryption notes
+       (D15..D20, D41, D91, D92: what is and is not protected); outcome table (G11);
+       _storage/README.md and top-level README rows; measured Resources.
+  Out: FS-V01..V04 (validation); FS-V05 does not exist in section 15 (the task text's
+       "see FS-V05" means: measure with tools/stack-usage/ranges.py, as every module does).
+
+25.2 Findings (checked 2026-12-04)
+  - _storage/README.md is today the ssfcfg module doc itself, not a category index like
+    _crypto/README.md (table: Module | Description | Source Files | Documentation). The top
+    README Storage section has one row linking to it; _time/README.md links it too. See D93.
+  - Resources: ranges.py measures the committed tree at each ranges.cfg configuration;
+    flash and static RAM are the module's own objects, peak stack is the deepest public
+    call chain with dependencies. ssffs holds no static RAM (all state in the caller's
+    SSFFSVol_t, whose size the doc gives as a formula/table). Stack levers: Stat's model
+    copy (SSF_FS_MAX_SECTORS x sizeof(SSFFSSector_t)), SSF_FS_WORK_BUF_SIZE buffers, and
+    with encryption the AES-SIV/HKDF chains. Flash lever: SSF_FS_ENABLE_ENCRYPTION. See D94.
+  - tools/stack-usage/ranges.cfg has staged edits from another session: the ssffs lines are
+    committed alone (git apply --cached of only this task's hunk).
+  - Code blocks are compiled by tools/doccheck/run.sh (doccheck markers), so examples
+    cannot drift from the API.
+  - ssffssim is a test/host NOR simulator with fault injection (FS-M02); its doc is shorter
+    (no Resources range beyond one row; it is not meant for targets).
+
+D93  _storage documentation layout.
+     APPROVED 2026-12-04: (a), category index; ssfcfg doc moves to _storage/ssfcfg.md.
+     (a) Category index like the other folders: move the ssfcfg doc to _storage/ssfcfg.md
+         (content unchanged, anchors renamed), make _storage/README.md a table of ssfcfg,
+         ssffs and ssffssim; top README Storage section gets ssffs and ssffssim rows and the
+         ssfcfg row links ssfcfg.md; _time/README.md link kept (still the category page).
+     (b) Keep README.md as the ssfcfg doc and add a "See also" line to ssffs.md and
+         ssffssim.md at its top. Smaller diff; the folder stays unlike every other one.
+     Recommend (a).
+
+D94  Resource range levers (ranges.cfg).
+     APPROVED 2026-12-04: (a), min/max range.
+     (a) min: SSF_FS_ENABLE_ENCRYPTION 0, SSF_FS_MAX_SECTORS 4, SSF_FS_MAX_FILES 8;
+         max: SSF_FS_ENABLE_ENCRYPTION 1, SSF_FS_MAX_SECTORS 32, SSF_FS_MAX_FILES 32 (the
+         unit-test build). Sector size, program unit, file size and work buffer stay at
+         their defaults (they size the device and the caller's buffers, not features); the
+         doc gives SSFFSVol_t size for both ends and a formula.
+     (b) Default configuration only, one figure, with the formula for the volume struct.
+     Recommend (a): matches the README rule (min = smallest that does the job, features off;
+     max = what the tests exercise) and shows the cost of encryption.
+
+25.3 Content plan for ssffs.md
+  Notes: what it is (power-fail-safe small-file store for NOR, whole-file writes, flat
+  names up to 15 chars); guarantees (atomic replace, previous-version fallback, R02 no-op
+  writes, wear levelling by erase counts); limits; volume sizing and the replace rule
+  (maxWriteBytes); reclaim (lazy in WriteFile/Remove, idle-time SSFFSReclaim); outcomes
+  table; thread rules; encryption (what is protected, KEY / AUTH_FAIL, no rollback
+  protection, key handling); port-author guide.
+  Configuration: every _opt lever with default and effect. Resources: measured (D94) plus
+  SSFFSVol_t sizes. API Summary and Function Reference for the 10 public functions.
+
+25.4 Done when
+  ssffs.md and ssffssim.md written; doccheck passes on them (and on ssfcfg.md if moved);
+  README rows and resources filled from ranges.py; links checked; user review.

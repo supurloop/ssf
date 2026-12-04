@@ -1,0 +1,89 @@
+SSF RESOURCE FIGURES PLAN: min/max flash, static RAM, peak stack; typical heap
+==============================================================================
+Plan date  : 2026-12-04
+Scope      : Replace the detailed flash / static RAM / peak stack / heap figures in the
+             documentation with min-max ranges driven by the configuration levers in _opt (and
+             the SSF_* options in ssfport.h / ssfoptions.h), and put heap detail (typical range
+             plus a scaling formula) in the module docs. Code at commit 42409c6 (branch mqtt).
+Status     : DRAFT 2026-12-04. Decisions D01..D07 chosen by the user 2026-12-04. Not started.
+
+Layout
+  Section 1  Current state.
+  Section 2  Decisions (D01..D07).
+  Section 3  Steps.
+  Section 4  Verification.
+
+
+1. CURRENT STATE
+----------------
+  - README.md "Interfaces": 9 tables, about 70 module rows, columns Flash / Static RAM /
+    Peak Stack / Heap / Reentrant. Mostly single "~" values, with 60 footnotes that carry
+    call chains, per-CPU measurements, OPTIMIZE references and before/after history (e.g.
+    footnote 48, RSA, is a paragraph).
+  - About 10 module .md files repeat or extend the figures: ssfhttpc.md and ssfsntpc.md
+    "Stack and Size", ssfawsprov.md "Buffers and Memory", and figures in ssfbase64url,
+    ssfchacha20poly1305, ssfrsa, ssfx25519, ssfsha3, ssfed25519, ssfhmac, ssfec.
+  - Figures are a mix of Cortex-M4 measurements, older x86-64 measurements and estimates.
+  - tools/stack-usage measures Cortex-M flash (text + data, per module), bss and worst-case
+    static stack for any -D configuration (DEFS=...).
+  - Heap users (SSF_MALLOC call sites): ssfhttpc (one block per open connection: TLS session,
+    buffers, host), ssfgobj (one node per object plus a copy of each value), ssfargv
+    (command-line copy plus its gobj tree), ssfsm (copy of each queued event payload larger
+    than a pointer), ssfmpool (blocks x size at init, plus a debug record).
+
+
+2. DECISIONS
+------------
+D01 Scope: README tables and module .md files.
+D02 Min and max: min is every lever at its smallest supported value with optional features
+    off; max is every lever at the largest value its _opt header documents or config-matrix
+    (unittest/tools/config-matrix/features.sh) tests. A lever that scales linearly (buffer
+    size, depth, count) also gets a one-line scaling rule, e.g. "+64 B per depth level".
+D03 Method: measured on Cortex-M4, arm-none-eabi-gcc -Os, with tools/stack-usage.
+D04 Flash: the module's own text + rodata only; a short "needs" note names its SSF
+    dependencies. Peak stack includes the dependencies' frames (it follows the call chain).
+D05 README footnotes: at most one short line per module naming the levers that drive the
+    range. Call chains, per-CPU figures and optimization history are dropped. Non-resource
+    notes (reentrancy caveats, "includes 1 KB table") stay, shortened.
+D06 Heap: the README Heap cell shows the typical range, linked to the module doc. The module
+    doc gives the typical usage range and a formula for how heap scales with the relevant
+    factors (connections, buffer sizes, nodes, payloads). Modules that never allocate show "—".
+D07 Module docs: every module doc gets the same short "Resources" section.
+
+
+3. STEPS
+--------
+S1 Lever inventory. For each module, list its levers from _opt/*.h plus any in ssfport.h /
+   ssfoptions.h (e.g. SSF_SM_MAX_*), with min and max values and the source of each (header
+   comment or features.sh row). Record it as a table in this file (new section 5). Modules
+   without levers get fixed values.
+S2 Measurement script: tools/stack-usage/ranges.sh. A table of each module's public prefix and
+   its min and max -D sets; for each configuration it runs "stack-usage size <prefix>" (the
+   module's own flash and its bss) and "stack <all public entries>" (peak stack), and prints a
+   min/max table so the figures can be reproduced.
+S3 Heap figures. For the five heap users, derive the formula from the code and sizeof values
+   on Cortex-M4, and pick a typical range from stated representative cases (e.g. httpc: one
+   plain-HTTP connection with small buffers up to TLS with default buffers).
+S4 README:
+   - One method note: CPU, compiler version, what min and max mean, own-code flash, stack
+     including dependencies.
+   - Cells read "min–max", or a single value when both round to the same figure; 2
+     significant figures.
+   - Footnotes cut to one lever line each (D05).
+S5 Module docs: the same Resources section in every module doc:
+   - the three ranges;
+   - the levers that move each range;
+   - dependencies;
+   - heap typical range and formula, where it applies.
+   Existing long sections (ssfhttpc / ssfsntpc "Stack and Size", the figures in ssfawsprov
+   "Buffers and Memory") are cut down to match; buffer-sizing guidance callers need stays.
+S6 Batches: one README table family at a time (Data Structures, Codecs, EDC, ECC, Crypto,
+   Network, ...), each reviewed before the next.
+
+
+4. VERIFICATION
+---------------
+V1 Re-run tools/stack-usage/ranges.sh and confirm every figure in README and the module docs
+   matches its output.
+V2 tools/doccheck on the docs that carry doccheck markers.
+V3 Relative md link check.

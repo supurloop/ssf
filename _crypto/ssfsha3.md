@@ -82,9 +82,12 @@ The module is written from the FIPS 202 text alone; no code from another impleme
   gives the same bytes, and a shorter output is a prefix of a longer one from the same input.
   SHAKE128 gives 128-bit and SHAKE256 256-bit security when the output is at least twice that
   many bits long (FIPS 202 Appendix A.2).
-- The incremental SHAKE calls are macros over the sponge functions, so they make no check that
-  the context was begun as SHAKE; `SSFSHA3Update()` and `SSFSHA3End()` do reject a context that
-  was not begun with `SSFSHA3Begin()`.
+- The hash and sponge layers reject each other's contexts: `SSFSHA3Update()` and `SSFSHA3End()`
+  require a context begun with `SSFSHA3Begin()`, and `SSFSHA3SpongeAbsorb()` and
+  `SSFSHA3SpongeSqueeze()` (so also `SSFSHAKEAbsorb()` and `SSFSHAKESqueeze()`) reject one. The
+  incremental SHAKE calls are macros over the sponge functions, so they make no check that a
+  sponge context was begun as SHAKE rather than with another rate or domain byte.
+  `SSFSHA3SpongeDeInit()` accepts a context of either layer, to wipe one that is abandoned.
 - `SSFSHA3Begin()` and `SSFSHA3SpongeBegin()` may be called on any context, including one in use;
   they restart it. Every other call checks that the context was begun and not yet ended.
 - `SSFSHA3End()` and `SSFSHA3SpongeDeInit()` zero the whole context with `SSFCryptSecureZero`;
@@ -114,9 +117,14 @@ The module is written from the FIPS 202 text alone; no code from another impleme
   each round reading one 25-lane state and writing another. Both give the same results; the
   speed, flash and stack of each are in [Cost](#cost) and [Resources](#resources).
 - The round temporaries are wiped with `SSFCryptSecureZero` after every permutation, because a
-  state can hold secret material (keys, seeds). In the fast form these are the second 25-lane
-  state; the column parities and row values it keeps in local variables are not wiped, the same
-  as the compact form's loop variables, and may stay in registers or on the stack.
+  state can hold secret material (keys, seeds). In the compact form these are the column
+  parities, the row being mixed and the lane carried along the pi cycle; in the fast form, the
+  second 25-lane state. Best effort only: some values derived from the state or the data are
+  local variables that are not wiped, and may stay in registers or on the stack: the compact
+  form's theta value and the lane being moved along the pi cycle, the fast form's column
+  parities, theta values and row values, and the one-lane local that absorb and squeeze use to
+  move 8 input or output bytes. Each is at most 64 bits; wiping them would cost speed on every
+  round or lane.
 - Constants: the compact form stores the 24 round constants, the 24 rho rotation amounts and
   the pi lane order as tables. The unit test recomputes all three from FIPS 202 Algorithms 2,
   3, 5 and 6 and compares them with the tables. The fast form uses the round-constant table and
@@ -589,8 +597,8 @@ padding bit. Restarts `context` if it was in use.
 void SSFSHA3SpongeAbsorb(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen);
 ```
 
-Absorbs `inLen` bytes. Must not be called after the first squeeze. `in` may be `NULL` only when
-`inLen` is `0`.
+Absorbs `inLen` bytes. Must not be called after the first squeeze, or on a context begun with
+`SSFSHA3Begin()`. `in` may be `NULL` only when `inLen` is `0`.
 
 <a id="ssfsha3spongesqueeze"></a>
 
@@ -603,7 +611,8 @@ void SSFSHA3SpongeSqueeze(SSFSHA3Context_t *context, uint8_t *out, size_t outSiz
 
 On the first call, pads the input and permutes; then writes the next `outSize` bytes of output.
 Successive calls continue the same output stream, so any split of the requested length gives
-the same bytes. `out` may be `NULL` only when `outSize` is `0`.
+the same bytes. Must not be called on a context begun with `SSFSHA3Begin()`. `out` may be `NULL`
+only when `outSize` is `0`.
 
 <a id="ssfsha3spongedeinit"></a>
 
@@ -614,7 +623,8 @@ the same bytes. `out` may be `NULL` only when `outSize` is `0`.
 void SSFSHA3SpongeDeInit(SSFSHA3Context_t *context);
 ```
 
-Ends the sponge and wipes `context`.
+Ends the sponge and wipes `context`. Also accepts a context begun with `SSFSHA3Begin()`, to wipe
+one that is abandoned before `SSFSHA3End()`.
 
 <a id="ex-sponge"></a>
 

@@ -1,0 +1,142 @@
+SSFSHA3: SECURITY AND CORRECTNESS AUDIT
+===============================================================================
+Audit date : 2026-12-04
+Scope      : _crypto/ssfsha3.c / .h and _opt/ssfsha3_opt.h, against _crypto/ssfsha3.md and
+             FIPS 202; callers in _crypto/ssfhmac.c and _crypto/ssfmlkem.c for API use. Code at
+             commit aa9ff8b (branch mqtt); the library files were last changed in a4d7947.
+             Line numbers are at that commit.
+Threat     : Input bytes may be attacker-controlled (any length, any split across calls);
+             the state, input and output may be secret (HMAC keys, ML-KEM seeds and keys).
+             The app is trusted but can make mistakes. A contract check (SSF_REQUIRE) halting
+             on an app mistake is by design; SSF_REQUIRE is never compiled out.
+Method     : One review reading the code end to end against FIPS 202, with the constant
+             tables and the fused-round lane / rotation / theta-column mapping re-derived by
+             hand. Then an independent differential harness (scratch, not in the repo):
+             ssfsha3.c + ssfcrypt.c built with -fsanitize=address,undefined
+             -fno-sanitize-recover=all, once per permutation form, driven by a Python oracle:
+               - 3,000 random cases (1,500 per form), 0 mismatches, 0 sanitizer reports;
+               - sponge cases over every rate 8..192 (step 8) and every domain byte
+                 0x01..0x7F, checked against a pure-Python Keccak whose rho offsets are
+                 computed from FIPS 202 Algorithm 2 (not copied from the C);
+               - SHA3-224/256/384/512 (incremental and one-shot) and SHAKE128/256 checked
+                 against Python hashlib;
+               - random absorb and squeeze chunk sizes, unaligned in/out buffers, a context
+                 copied mid-stream and squeezed in one call (must match), and a check that
+                 the context is all zero after End / DeInit.
+             Production configs (SSF_CONFIG_SHA3_UNIT_TEST 0, FAST_PERMUTATION 0 and 1)
+             compiled warning-free with gcc -O2 -Wall -Wextra -pedantic -Wconversion
+             -Wsign-conversion -Wundef -Wshadow -Wcast-align -std=c99 and clang -Weverything;
+             only the configured form is emitted. The unit test's contract coverage was read
+             (ssfsha3_ut.c:736-837). The full unit-test suite and the big-endian builds
+             (m68k, MIPS) were not rerun for this audit. No library or test file was changed.
+Status     : 2 findings: 1 low, 1 info. Fixed: A01 (documentation), A02. No correctness
+             defect, no memory-safety defect, no timing leak. S01 lists what was checked
+             and found sound.
+
+Summary
+-------
+  The permutation (both forms), the sponge, pad10*1 with domain bits, the SHA-3 and SHAKE
+  layers and the context lifecycle are correct. The only security item is that a few
+  secret-bearing stack locals are not wiped, which the documentation understates (A01).
+
+  ID   Sev     Area             Title
+  A01  low     scrubbing        Secret-bearing locals not wiped; ssfsha3.md understates it  DONE
+  A02  info    API contract     Sponge Absorb/Squeeze accept a context begun as SHA-3       DONE
+
+
+SECTION 1. FINDINGS
+===============================================================================
+
+A01. Secret-bearing locals are not wiped; ssfsha3.md understates which                 LOW  DONE
+    Where  : ssfsha3.c:135-136 (_SSFSHA3Round: d, next), :330 (_SSFSHA3AbsorbBytes: lane),
+             :388 (_SSFSHA3SqueezeBytes: lane), :202-216 (_SSFSHA3FastRound: c0..c4,
+             d0..d4, b0..b4); ssfsha3.md Notes, "The round temporaries are wiped..." bullet.
+    Defect : The module wipes the permutation temporaries (_SSFSHA3Temp_t /
+             _SSFSHA3FastTemp_t) after every permutation because the state can be secret,
+             but these locals also carry secret-derived values and are not wiped:
+               - lane in _SSFSHA3AbsorbBytes holds 8 input bytes (e.g. an HMAC key block,
+                 an ML-KEM seed d or z);
+               - lane in _SSFSHA3SqueezeBytes holds 8 output bytes;
+               - d and next in the compact round hold a theta column value and a lane of
+                 the state.
+             ssfsha3.md says the fast form's locals are not wiped "the same as the compact
+             form's loop variables", which reads as loop indices only, and does not mention
+             lane at all.
+    Impact : Low. Each is at most one 64-bit fragment, usually register-resident (on 32-bit
+             targets a register pair, which may spill under pressure); the state itself is
+             wiped by End / DeInit. Exposure needs a later stack disclosure.
+    Fix    : (a) Move d and next into _SSFSHA3Temp_t, which is already wiped once per
+             permutation, so this costs nothing per round; and (b) reword the ssfsha3.md
+             bullet to name what stays unwiped: the fast form's c/d/b locals and the one-lane
+             lane local in absorb / squeeze, best effort, may stay in registers or on the
+             stack. Wiping lane per lane is not worth the per-byte cost.
+    Result : Doc-only fix; the code is unchanged. Fix (a) was tried and measured: the compact
+             permutation went from ~657 to ~730 ns on x86-64 -O2 (about 12% slower; a and t
+             are both uint64_t *, so t->d / t->next may alias the state and are stored and
+             reloaded on every lane), and on Cortex-M4 -Os flash went from 2,092 to 2,128 B
+             and the _SSFSHA3KeccakF1600Compact frame from 152 to 176 B. Judged not worth one
+             register-resident 64-bit fragment, so (a) was reverted. ssfsha3.md's bullet now
+             names every unwiped local (compact theta value and pi-cycle lane, fast-form
+             column parities / theta / row values, the absorb / squeeze lane), says the wipe
+             is best effort, and why.
+
+A02. Sponge Absorb / Squeeze accept a context begun with SSFSHA3Begin()               INFO  DONE
+    Where  : ssfsha3.c:454-480 (SSFSHA3SpongeAbsorb, SSFSHA3SpongeSqueeze).
+    Defect : They check the magic and the phase but not digestSize == 0, so a SHA-3 context
+             can be squeezed past its digest length (a non-standard "SHA-3 XOF") or fed
+             through the sponge layer. SSFSHA3Update / End do reject sponge contexts, so the
+             check is one-directional. No caller does this.
+    Impact : None today; a misuse that yields a valid-looking but non-standard output.
+    Fix    : Optional: add SSF_REQUIRE(context->digestSize == 0u) to SpongeAbsorb and
+             SpongeSqueeze only. SpongeDeInit must keep accepting SHA-3 contexts (the
+             ssfsha3.md prefix-copy example wipes a never-ended SHA-3 context with it).
+             Otherwise state in ssfsha3.md that the sponge calls do not check the layer.
+    Result : Fixed. SSFSHA3SpongeAbsorb and SSFSHA3SpongeSqueeze now
+             SSF_REQUIRE(context->digestSize == 0u); SpongeDeInit is unchanged. No library,
+             test or doc example used the sponge calls on a SHA-3 context. ssfsha3_ut.c: four
+             SSF_ASSERT_TESTs (SpongeAbsorb, SpongeSqueeze, SHAKEAbsorb, SHAKESqueeze on a
+             SSFSHA3_256Begin context), then SpongeDeInit on it, completing the existing
+             "and the reverse" block. ssfsha3.md: the layer-check note, the SpongeAbsorb /
+             SpongeSqueeze / SpongeDeInit references. Spot-checked with a scratch program
+             (the four calls assert, DeInit and the SHAKE path do not) and the differential
+             harness (2,000 cases, both forms, 0 mismatches); the full suite was not run.
+
+
+SECTION 2. CHECKED AND FOUND SOUND (S01)
+===============================================================================
+
+  Permutation
+    - _SSFSHA3RC matches FIPS 202 Algorithm 5/6; _SSFSHA3Rho matches (t+1)(t+2)/2 mod 64
+      along the walk from (1,0); _SSFSHA3Pi matches (x,y) -> (y, 2x+3y); the pi walk starts
+      from a[1]. _SSFSHA3Mod5 gives x-1 and x+1 for theta and x+1, x+2 for chi.
+    - Fast form: output lane (X, Y) comes from source (x, X) with 2x + 3X = Y (mod 5);
+      all 25 source indices, rho amounts and theta d-columns checked; iota only on e[0]; rounds alternate a -> e -> a (12 pairs, even round count).
+    - SSF_SHA3_ROL64 is never called with n = 0 (row 0 lane 0 is unrotated), so no shift
+      by 64; operands are uint64_t, so no signed promotion.
+  Sponge
+    - Absorb: whole-lane path only at a lane boundary with >= 8 bytes left; the rate is a
+      multiple of 8, so a lane never straddles the rate; permute exactly when pos == rate;
+      pos (uint8_t) <= 192.
+    - Pad: pos < rate on entry always; domain byte at pos and 0x80 at rate-1, combining to
+      0x86 when pos == rate-1; domain < 0x80 prevents overlap with the final bit.
+    - Squeeze: permutes lazily when pos == rate, so a squeeze ending on a block boundary
+      costs no extra permutation; any split gives the same stream (harness-checked).
+    - Byte <-> lane conversion is explicit little-endian shifts: endian-neutral, no
+      unaligned access, no type punning.
+  API and lifecycle
+    - Rates: SHA3 200 - bits/4 = 144/136/104/72; SHAKE 168/136.
+    - End writes exactly digestSize even when outSize is larger; one-shots end/deinit their
+      stack context, so it is wiped.
+    - Magic + squeezing flag reject use before Begin, after End/DeInit, absorb after
+      squeeze, and Update/End on a sponge context. Begin restarts any context (memset is
+      not elidable: the struct is used afterwards).
+    - Wipes use SSFCryptSecureZero (volatile stores, separate TU); End/DeInit zero all of
+      SSFSHA3Context_t, including the magic.
+    - No lengths are accumulated (no padding length field), so no counter overflow on any
+      size_t width.
+  Timing
+    - Branches only on pos, rate, lengths and round index; table indices are round/loop
+      indices only. Run time depends only on input and output lengths.
+  Callers
+    - ssfhmac (SHA3-224..512 Begin/Update/End) and ssfmlkem (SHAKE128/256 incremental,
+      SHA3-256/512) pass correct sizes and end or deinit every context they begin.

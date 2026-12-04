@@ -456,6 +456,7 @@ void SSFSHA3SpongeAbsorb(SSFSHA3Context_t *context, const uint8_t *in, size_t in
     SSF_REQUIRE(context != NULL);
     SSF_REQUIRE((in != NULL) || (inLen == 0u));
     SSF_REQUIRE(context->magic == SSF_SHA3_CONTEXT_MAGIC);
+    SSF_REQUIRE(context->digestSize == 0u);
     SSF_REQUIRE(context->squeezing == 0u);
 
     _SSFSHA3AbsorbBytes(context, in, inLen);
@@ -469,6 +470,7 @@ void SSFSHA3SpongeSqueeze(SSFSHA3Context_t *context, uint8_t *out, size_t outSiz
     SSF_REQUIRE(context != NULL);
     SSF_REQUIRE((out != NULL) || (outSize == 0u));
     SSF_REQUIRE(context->magic == SSF_SHA3_CONTEXT_MAGIC);
+    SSF_REQUIRE(context->digestSize == 0u);
 
     /* Is the sponge still absorbing? */
     if (context->squeezing == 0u)

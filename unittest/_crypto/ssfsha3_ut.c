@@ -804,6 +804,12 @@ static void _UTDBC(void)
     SSFSHA3SpongeBegin(&ctx, SSF_SHA3_256_RATE_BYTE_SIZE, 0x06u);
     SSF_ASSERT_TEST(SSFSHA3Update(&ctx, msg, sizeof(msg)));
     SSFSHA3SpongeDeInit(&ctx);
+    SSFSHA3_256Begin(&ctx);
+    SSF_ASSERT_TEST(SSFSHA3SpongeAbsorb(&ctx, msg, sizeof(msg)));
+    SSF_ASSERT_TEST(SSFSHA3SpongeSqueeze(&ctx, out, sizeof(out)));
+    SSF_ASSERT_TEST(SSFSHAKEAbsorb(&ctx, msg, sizeof(msg)));
+    SSF_ASSERT_TEST(SSFSHAKESqueeze(&ctx, out, sizeof(out)));
+    SSFSHA3SpongeDeInit(&ctx);
 
     /* SHAKE one-shot (U16: as SSFSHA3) */
     SSF_ASSERT_TEST(SSFSHA3Shake(NULL, 0, out, 1, 128));

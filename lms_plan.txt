@@ -41,6 +41,8 @@ Status     : DRAFT 2026-12-04. Decisions D01..D06 (section 2) chosen by the user
              after a pros / cons discussion; U12, U13 approved 2026-12-04 (a); U14 approved
              2026-12-04 (A2), after a pros / cons discussion. Plan committed a06b1cd.
              TD01 DONE 2026-12-04 (12.9).
+             TD02 detailed plan (section 13) written 2026-12-04: U15, U16 approved 2026-12-04
+             (a); U17 approved 2026-12-04 (a), after a pros / cons discussion.
 
 Layout
   Section 1  Requirements: what RFC 8554 / SP 800-208 verification needs.
@@ -56,6 +58,8 @@ Layout
              oracle).
   Section 11 LMS-T03 detailed plan (README rows, Resources, config matrix, cross targets).
   Section 12 LMS-TD01 detailed plan (HSS / LMS keys and signatures in X.509, RFC 9802).
+  Section 13 LMS-TD02 detailed plan (HSS / LMS signers in CMS, RFC 9708; SHAKE256 digests;
+             streaming verification of detached content).
 
 
 1. REQUIREMENTS
@@ -241,7 +245,8 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
   TD01 DONE 2026-12-04 (section 12; in ssfx509, not ssfpkey, per U11 / U14).
        ssfpkey: decode an HSS/LMS public key from SPKI DER / PEM (id-alg-hss-lms-hashsig),
        so a key can come from a certificate or a PEM file instead of raw bytes.
-  TD02 ssfcms: SignedData verification with HSS/LMS signers ([RFC9708]), on top of TD01
+  TD02 (detailed plan: section 13)
+       ssfcms: SignedData verification with HSS/LMS signers ([RFC9708]), on top of TD01
        and the streaming API.
   Out of scope:
   - Signing and key generation in the library (unless D01 (c)); state management.
@@ -972,3 +977,201 @@ ssfpkey). One commit, TDD. Written from RFC 9802 and RFC 9708 only (P01).
       different, equally valid certificates.
   Open: TD02 (ssfcms RFC 9708: SHAKE256 digests, signers without signed attributes), its own
   plan; section 8 questions.
+
+
+13. LMS-TD02 DETAILED PLAN: HSS / LMS signers in CMS (RFC 9708), SHAKE256 digests, streaming
+==============================================================================================
+One commit, TDD. Written from RFC 9708, RFC 8702 and RFC 5652 only (P01).
+
+13.1 SCOPE (per U15..U17)
+  In : ssfcms: id-shake256 as a signer digest algorithm (64-byte output); HSS / LMS signers
+       in every existing entry point (VerifyDigest, VerifyAttached), with tests per family;
+       a streaming verifier for detached content, SSFCMSVerifyStream{Begin,Update,End}
+       (U15 (a)): the caller names one signer, every pre-content check runs at Begin (U16
+       (a)); signers with signed attributes of any algorithm ssfx509 supports, signers
+       without signed attributes HSS / LMS only (U17 (a)); docs.
+  Out: RSA / ECDSA / Ed25519 signers without signed attributes on detached content (they
+       still verify attached content through VerifyAttached; U17); a verify-from-digest
+       entry point in ssfx509 (U17 (c), not chosen); several signers in one stream (U16
+       (c), not chosen); signing or building CMS in the library (D01); SHAKE128 and
+       SHA3-* digests (no SSF signature algorithm pairs with them).
+
+13.2 FINDINGS (RFC 9708 sha256 d8d1b140f19d83ad..., RFC 8702 sha256 c03eb24f7d443d9d...,
+     fetched 2026-12-04; ssfcms.c read at 89093c6)
+  - RFC 9708 5: without signed attributes the HSS signature is over the content itself;
+    with them, message-digest = Hash(content) with the tree's hash and the signature is over
+    DER(SignedAttributes), which MUST hold content-type and message-digest.
+    digestAlgorithm MUST be the tree's hash (id-sha256 for both SHA-256 families,
+    id-shake256 for both SHAKE families); signatureAlgorithm id-alg-hss-lms-hashsig with
+    parameters absent. RFC 9708 has no example message (Appendix A is the ASN.1 module).
+  - RFC 8702 2 / 3.1: id-shake256 2.16.840.1.101.3.4.2.12, parameters MUST be absent; as a
+    CMS message digest its output length is 512 bits (64 bytes).
+  - ssfcms today: digests SHA-256/384/512 only (_SSFCMSDigestAlgFromOID), parameters
+    absent or NULL; every SHAKE-family signer therefore fails "digest algorithm
+    unsupported". SSFX509VerifySignature (TD01) already checks the HSS rules: key and
+    signature OIDs, signature parameters absent, digest = tree hash.
+  - ssfcms today, no signed attributes: accepted only for attached id-data (RFC 5652 5.3),
+    with the content passed to SSFX509VerifySignature. So an HSS signer without signed
+    attributes over attached content, and a SHA-256-family HSS signer with signed
+    attributes (detached or attached), should already verify; nothing tests either.
+  - A digest cannot verify an HSS signature over the content (it signs the content, not
+    a hash), so detached content without signed attributes needs the content itself:
+    ssflms's streaming API (T02; SSFLMSContext_t 232 B, 136 B without SHAKE) takes it.
+  - SSF_CMS_CONFIG_MAX_DER_LEN (8192): a SignedData with an HSS leaf certificate signed by
+    an L = 2 root (about 2.9 KB) and an L = 1 W4 signer signature (about 2.4 KB) is about
+    5.5 KB, so the default holds when the root is a trust anchor and not embedded.
+  - No OpenSSL or pyca support for LMS (12.2), so no third-party HSS CMS messages exist to
+    test against; messages are built by a generator and signed with pyhsslms (D05).
+
+13.3 DESIGN
+  SHAKE256:
+  - ssfcms.h: SSF_CMS_DIGEST_SHAKE256 added before SSF_CMS_DIGEST_MAX (existing values
+    unchanged), always declared. ssfcms.c: _oidSHAKE256; _SSFCMSDigestAlgFromOID maps it
+    when SSF_SHA3_CONFIG_ENABLE == 1 (else unsupported, as today); _SSFCMSDigestLen 64;
+    _SSFCMSDigest calls SSFSHAKE256(..., 64). Parameters: id-shake256 with NULL parameters
+    is rejected (RFC 8702), the SHA-2 rule (absent or NULL) is unchanged. computed[] stays
+    64 bytes (SHA-512 size).
+  Streaming verifier:
+      typedef struct {
+          const SSFCMSSignedData_t *sd;    /* caller's, valid until End */
+          const uint8_t *signerDer;        /* chain-verified signer certificate */
+          uint32_t signerDerLen;
+          SSFCMSDigestAlg_t alg;
+          uint8_t signerIndex;
+          bool direct;                     /* HSS without signed attributes */
+          bool failed;                     /* Begin returned false; End will too */
+          union { SSFSHA2_32Context_t sha256; SSFSHA2_64Context_t sha2_64;
+                  SSFSHA3Context_t shake; SSFLMSContext_t lms; } u;  /* by switch */
+          uint32_t magic;
+      } SSFCMSStreamContext_t;
+      bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_t *sd,
+                                   uint8_t signerIndex, const uint8_t **trustDer,
+                                   const uint32_t *trustDerLen, uint8_t trustCount,
+                                   uint64_t nowUnixSec);
+      void SSFCMSVerifyStreamUpdate(SSFCMSStreamContext_t *ctx, const uint8_t *dataOpt,
+                                    uint32_t dataLen);
+      bool SSFCMSVerifyStreamEnd(SSFCMSStreamContext_t *ctx, SSFCMSVerifyResult_t *resultOut);
+      void SSFCMSVerifyStreamDeInit(SSFCMSStreamContext_t *ctx);
+    Same shape as ssflms's stream: Begin returning false marks the context failed, Update
+    then ignores data and End returns false, so a caller may check only End. End and
+    DeInit zero the context. The sd, the CMS DER, the trust anchors and the signer
+    certificate DER must stay valid until End (documented, as ssflms's pointers).
+  - Begin (U16 (a)): signerIndex < signersLen; the content is detached (attached content
+    -> use VerifyAttached; rejected so the stream cannot disagree with the attached copy);
+    then the existing pre-content checks, moved out of _SSFCMSVerifySigner into a shared
+    static helper so VerifyDigest / VerifyAttached keep their order and results: digest
+    algorithm supported and listed in digestAlgorithms, CMSAlgorithmProtection agrees,
+    with signed attributes content-type == eContentType and the attributes fit the
+    re-tag buffer, without signed attributes eContentType is id-data; the signer
+    certificate found and its chain verified (code signing). Then:
+      with signed attributes: start the signer's digest (SHA-256/384/512 or SHAKE256);
+      without (U17 (a)): the SignerInfo's signature algorithm must be
+      id-alg-hss-lms-hashsig, the signer key HSS (SSFX509IsKeyHSSLMS), signature
+      parameters absent and the digest algorithm the tree's hash (the TD01 rule, from the
+      key's top LMS type); then SSFLMSVerifyBegin(key, signature), which checks every
+      length and type before any content byte. Any other algorithm: false.
+  - Update: feeds the digest or SSFLMSVerifyUpdate.
+  - End: with signed attributes, message-digest == the stream's digest (length and
+    constant-time compare), then the existing _SSFCMSVerifySignerSig (re-parse the signer
+    certificate, re-tag, SSFX509VerifySignature over the attributes); without,
+    SSFLMSVerifyEnd, then resultOut filled from the signer certificate as
+    _SSFCMSVerifySignerSig does (hasSigningTime false: no attributes).
+  - Compiled: the stream API always (ssfcms's dependencies), the direct HSS branch and
+    the lms union member under SSF_LMS_ENABLE, shake under SSF_SHA3_CONFIG_ENABLE; with
+    LMS off a signer without signed attributes is rejected at Begin. No new option.
+  - Stack: Begin is the chain check (as VerifyDigest today); End with signed attributes
+    is _SSFCMSVerifySignerSig (as today); End without them is SSFLMSVerifyEnd (about
+    1.3 KB, below the chain check). The context is caller RAM: about 250-300 B, measured.
+
+13.4 VECTORS AND TOOLS
+  - unittest/tools/gen_cms_hss.py (venv python -I, pyhsslms, hashlib): reuses
+    gen_x509_hss.py's DER and certificate helpers, loaded by file path from its own
+    directory (-I drops the script directory from sys.path). Per enabled LMS family: an HSS
+    root (L = 2) as trust anchor, an HSS leaf (L = 1, codeSigning) and a fixed 1,000-byte
+    content (several hash blocks of every digest); SignedData messages:
+      M1 signed attributes, detached;  M2 signed attributes, attached;
+      M3 no signed attributes, detached;  M4 no signed attributes, attached;
+    negatives that need a valid signature over a changed structure: id-shake256 with NULL
+    parameters; digestAlgorithm id-sha256 for a SHAKE tree (and id-shake256 for a SHA-256
+    tree); signatureAlgorithm with NULL parameters; no signed attributes with eContentType
+    not id-data; a CMSAlgorithmProtection attribute naming another signature algorithm.
+    Every signature rechecked with pyhsslms; every message-digest with hashlib (sha256,
+    shake_256 64 bytes); every message parsed by `openssl cms -cmsout -print -inform DER`
+    (structure only; OpenSSL cannot verify HSS). Writes unittest/_crypto/ssfcms_ut_hss.h,
+    each family under its switch.
+  - Non-HSS streaming: the existing OpenSSL fixtures (ssfcms_ut_fix.h, _fix_p384.h) with
+    detached content and signed attributes (RSA, P-256, P-384, Ed25519 where present).
+
+13.5 TESTS (unittest/_crypto/ssfcms_ut.c)
+  C1 SHAKE256: GetDigestAlg returns SHAKE256 for the SHAKE families; VerifyDigest with the
+     64-byte SHAKE256 digest (M1) true; a 32-byte digest, the SHA-256 enum, or one changed
+     byte false; id-shake256 with NULL parameters rejected.
+  C2 HSS with signed attributes per family: M1 by VerifyDigest, M2 by VerifyAttached,
+     M1 by the stream; the M2 content or attributes with one byte changed, false.
+  C3 HSS without signed attributes per family: M4 by VerifyAttached true; M3 by
+     VerifyDigest false (detached and no attributes, as today); M3 by the stream true with
+     the content fed whole, byte by byte, and in odd chunks (0, 1, 63, 64, 65, 137 B);
+     content one byte changed, one byte short, one byte extra: End false.
+  C4 Stream, other algorithms: every existing detached fixture with signed attributes
+     verifies by the stream with the same result as VerifyDigest (wrong anchor, expired
+     time and changed content included); a non-HSS signer without signed attributes is
+     rejected at Begin.
+  C5 Begin rejects, and End then returns false: signer index out of range; attached
+     content; digest algorithm unsupported or not listed; CMSAlgorithmProtection
+     mismatch; content-type mismatch; signer certificate missing; chain untrusted; the
+     13.4 negatives; HSS signature malformed (truncated, wrong LMS type); key not HSS with
+     an HSS signature algorithm.
+  C6 End: message-digest mismatch (content changed) false; resultOut fields (signer index,
+     subject, signing time present only with signed attributes) as VerifyDigest's; the
+     context zeroed after End and DeInit; DBC: NULL pointers, Update / End on an
+     uninitialized context (magic) assert.
+  C7 Existing cms, x509 and lms tests unchanged and passing (the shared-helper refactor
+     keeps VerifyDigest / VerifyAttached behaviour; every existing negative still fails at
+     the same check, checked by its trace message where the test captures it).
+  Configurations: LMS all off (HSS tests compile out; stream with signed attributes still
+  tested); SHA3 off (SHAKE tests compile out; id-shake256 unsupported, asserted); SHA-256
+  LMS families only; SHAKE only.
+  Mutation: SHAKE OID unmapped; SHAKE length 32; NULL-parameters check for SHAKE dropped;
+  attached-content check at Begin dropped; direct branch accepts a non-HSS algorithm;
+  digest-pairing check dropped; SSFLMSVerifyBegin result ignored; Update not forwarded
+  for one branch; End skips the message-digest compare; failed flag ignored by End;
+  chain check removed from Begin. Each must fail a test.
+
+13.6 CHECKS
+  As 12.6: host spot runs of the cms, x509 and lms tests, 0 warnings; ASan / UBSan; gcov of
+  the new lines; the configurations of 13.5; features.sh lms* and sha3off rows (already
+  run SSFCMS); qemu cms test on the 12 cross targets; Cortex-M4 / M0+ -Os -Werror on
+  ssfcms.c and ssfcms_ut.c; ranges.py for ssfcms before and after; sizeof
+  SSFCMSStreamContext_t on x86-64 and Cortex-M; doccheck on ssfcms.md.
+
+13.7 SEQUENCE (one commit)
+  S1 Generator, ssfcms_ut_hss.h, tests C1..C7; enum value, context type and stream
+     declarations with stubs; red.
+  S2 SHAKE256 digest; shared pre-content helper; Begin / Update / End / DeInit; direct HSS
+     branch; green.
+  S3 Mutation, gcov, ASan, configurations, features rows, qemu, -Werror, ranges.
+  S4 ssfcms.md (SHAKE256, HSS / LMS signers and RFC 9708 rules, the streaming API with an
+     example, limitations: non-HSS without signed attributes, one signer per stream,
+     pointer lifetimes; Resources), ssflms.md (CMS via ssfcms), README rows; section 7
+     TD02 marked done and pointed here; 13.9 RESULT; status line. Commit.
+
+13.8 DECISIONS FOR THIS TASK (U15..U17 approved 2026-12-04; asked one at a time)
+  U15 APPROVED 2026-12-04: (a). Detached content for signers without signed attributes.
+      (a) Recommended: a streaming API (Begin / Update / End); HSS without signed
+          attributes through ssflms's stream, signed attributes by hashing the stream.
+      (b) A one-shot SSFCMSVerifyDetached(sd, content, contentLen, ...), content in RAM.
+      (c) No new API: without signed attributes only attached id-data, as today.
+  U16 APPROVED 2026-12-04: (a). Signer choice and check order in the stream.
+      (a) Recommended: the caller names one signer; every pre-content check, the chain
+          included, at Begin; message-digest and signature at End.
+      (b) As (a), with the chain checked at End.
+      (c) Every signer at once, a hash / LMS context per signer; End true if any verifies.
+  U17 APPROVED 2026-12-04: (a), after a pros / cons discussion. Signers the stream takes.
+      (a) Recommended: with signed attributes any algorithm ssfx509 supports; without
+          them HSS / LMS only. No ssfx509 change.
+      (b) HSS / LMS signers only, with or without signed attributes.
+      (c) As (a), plus RSA / ECDSA without signed attributes through a new ssfx509
+          verify-from-digest entry point.
+
+13.9 RESULT
+  (filled in at S4)

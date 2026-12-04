@@ -29,6 +29,14 @@
 #   mlkem1024    SSF_MLKEM_CONFIG_ENABLE_1024 1, 512 0, 768 0
 #   mlkemall     all three sets
 #
+# X25519MLKEM768 in the TLS client (ssftlsc; default 1 when ML-KEM-768 is built); these rows
+# run the TLS, TLS client, HTTP, MQTT and AWS provisioning tests:
+#
+#   tlscpq0      SSF_TLSC_CONFIG_X25519MLKEM768 0 (classical groups only)
+#   tlscpq1      SSF_TLSC_CONFIG_X25519MLKEM768 1 (the hybrid share beside the classical ones)
+#   tlscpq2      SSF_TLSC_CONFIG_X25519MLKEM768 2 (the hybrid share only; classical groups
+#                through a HelloRetryRequest)
+#
 # JSON parser limits (ssfjson), changed from their defaults:
 #
 #   json2k       SSF_JSON_CONFIG_MAX_IN_LEN 2047 with SSF_AWSPROV_CONFIG_RX_SIZE and _REG_REQ_SIZE
@@ -139,6 +147,9 @@ mlkem512|SSF_MLKEM_CONFIG_ENABLE_512=1 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM_C
 mlkem768|SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=1 SSF_MLKEM_CONFIG_ENABLE_1024=0
 mlkem1024|SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM_CONFIG_ENABLE_1024=1
 mlkemall|SSF_MLKEM_CONFIG_ENABLE_512=1 SSF_MLKEM_CONFIG_ENABLE_768=1 SSF_MLKEM_CONFIG_ENABLE_1024=1
+tlscpq0|SSF_TLSC_CONFIG_X25519MLKEM768=0
+tlscpq1|SSF_TLSC_CONFIG_X25519MLKEM768=1
+tlscpq2|SSF_TLSC_CONFIG_X25519MLKEM768=2
 json2k|SSF_JSON_CONFIG_MAX_IN_LEN=2047 SSF_AWSPROV_CONFIG_RX_SIZE=2048 SSF_AWSPROV_CONFIG_REG_REQ_SIZE=2048
 awsprovmin|SSF_AWSPROV_CONFIG_TOKEN_SIZE=2 SSF_AWSPROV_CONFIG_CERT_DER_SIZE=256
 jsonbig|SSF_JSON_CONFIG_MAX_IN_LEN=65534
@@ -199,6 +210,7 @@ _opt_header() {
         SSF_HMAC_CONFIG_*)  echo _opt/ssfhmac_opt.h ;;
         SSF_SHA3_CONFIG_*)  echo _opt/ssfsha3_opt.h ;;
         SSF_MLKEM_CONFIG_*) echo _opt/ssfmlkem_opt.h ;;
+        SSF_TLSC_CONFIG_*)  echo _opt/ssftlsc_opt.h ;;
         SSF_SM_MAX_ACTIVE_*) echo _opt/ssfsm_opt.h ;;
         SSF_CONFIG_*)       echo ssfport.h ;;
         *)                  echo "" ;;
@@ -248,6 +260,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         hmacsha3|sha3off) vt="$HMAC_TESTS" ;;
         sha3fast) vt="$HMAC_TESTS SSFMLKEMUnitTest" ;;
         mlkem*) vt="SSFMLKEMUnitTest" ;;
+        tlscpq*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;
         httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin|tls0) vt="$HTTP_TESTS" ;;
     esac

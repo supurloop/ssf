@@ -13,7 +13,10 @@ encapsulation key `ek`. The sender calls [`SSFMLKEMEncaps()`](#ssfmlkemencaps) w
 gets the shared secret and a ciphertext in one step; it sends the ciphertext. The receiver
 calls [`SSFMLKEMDecaps()`](#ssfmlkemdecaps) (or [`SSFMLKEMDecapsFromSeed()`](#ssfmlkemdecapsfromseed))
 on the ciphertext and gets the same secret. Only the receiver has a long-term secret. In TLS
-the hybrid group X25519MLKEM768 runs an ML-KEM-768 exchange alongside X25519.
+the hybrid group X25519MLKEM768 runs an ML-KEM-768 exchange alongside X25519; the
+[ssftlsc](../_net/README.md#ssftlsc-tls-13-client) client offers it (it calls
+[`SSFMLKEMKeyGen()`](#ssfmlkemkeygen) for ClientHello1 and
+[`SSFMLKEMDecapsFromSeed()`](#ssfmlkemdecapsfromseed) for the ServerHello).
 
 The module is written from the FIPS 203 text alone; no code from another implementation was
 used. Other implementations serve only as black-box test oracles, and published test vectors

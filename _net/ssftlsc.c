@@ -36,6 +36,7 @@
 #include "ssfstr.h"
 #include "ssfhkdf.h"
 #include "ssfx25519.h"
+#include "ssfmlkem.h"
 #include "ssfecdsa.h"
 #include "ssfrsa.h"
 #include "ssfed25519.h"
@@ -85,6 +86,11 @@
 /* Advertise, accept and use only the curves and RSA paddings compiled into this build */
 #define _SSF_TLSC_P256 (SSF_EC_CONFIG_ENABLE_P256 == 1)
 #define _SSF_TLSC_P384 (SSF_EC_CONFIG_ENABLE_P384 == 1)
+/* X25519MLKEM768 offered; ClientHello1 with its share only (classical groups after an HRR) */
+#define _SSF_TLSC_PQ (SSF_TLSC_CONFIG_X25519MLKEM768 != 0u)
+#define _SSF_TLSC_PQ_ONLY (SSF_TLSC_CONFIG_X25519MLKEM768 == 2u)
+/* ML-KEM-768 seed d || z in ephemeralPrivKey, after the X25519 and P-384 keys */
+#define _SSF_TLSC_SEED_AT (32u + 48u)
 #define _SSF_TLSC_ECDSA_SIGN (SSF_ECDSA_CONFIG_ENABLE_SIGN == 1)
 #define _SSF_TLSC_PSS ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PSS == 1))
 #define _SSF_TLSC_PKCS1 ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1))
@@ -115,6 +121,7 @@ static const uint8_t *_utInjectX25519;
 static const uint8_t *_utInjectCH2;
 static size_t _utInjectCH2Len;
 static const uint8_t *_utInjectEC;
+static const uint8_t *_utInjectSeed;
 
 /* Test hook: flips a bit of the received server Finished verify_data */
 bool _ssfTLSCUTCorruptServerFinished;
@@ -812,12 +819,13 @@ static size_t _SSFTLSCAlpnLen(const char *name)
     return len;
 }
 
-/* One key share for _SSFTLSCBuildClientHello() */
+/* One key share for _SSFTLSCBuildClientHello(); pub NULL reserves len zero bytes at offset at */
 typedef struct
 {
     uint16_t group;
     const uint8_t *pub;
     uint16_t len;
+    size_t at;                       /* Set by the builder: the key's offset in the ClientHello */
 } SSFTLSCKeyShare_t;
 
 /* --------------------------------------------------------------------------------------------- */
@@ -825,7 +833,7 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCBuildClientHello(SSFTLSCSession_t *s, const uint8_t random[32],
                                      const uint8_t *sid, uint8_t sidLen,
-                                     const SSFTLSCKeyShare_t *shares, uint8_t shareCount,
+                                     SSFTLSCKeyShare_t *shares, uint8_t shareCount,
                                      const uint8_t *cookieExtOpt, uint16_t cookieExtLen)
 {
     SSFTLSCWriter_t w;
@@ -868,12 +876,16 @@ static bool _SSFTLSCBuildClientHello(SSFTLSCSession_t *s, const uint8_t random[3
     _SSFTLSCW16(&w, 3); _SSFTLSCW8(&w, 2); _SSFTLSCW16(&w, SSF_TLS_VERSION_13);
 
     /* Only groups and schemes this build can compute are offered (counts fixed at build time) */
-#define _SSF_TLSC_NGROUPS (1u + (_SSF_TLSC_P256 ? 1u : 0u) + (_SSF_TLSC_P384 ? 1u : 0u))
+#define _SSF_TLSC_NGROUPS (1u + (_SSF_TLSC_PQ ? 1u : 0u) + (_SSF_TLSC_P256 ? 1u : 0u) + \
+                           (_SSF_TLSC_P384 ? 1u : 0u))
 #define _SSF_TLSC_NSIGALGS ((_SSF_TLSC_P256 ? 1u : 0u) + (_SSF_TLSC_P384 ? 1u : 0u) + \
                             (_SSF_TLSC_PSS ? 2u : 0u) + (_SSF_TLSC_PKCS1 ? 2u : 0u) + 1u)
     _SSFTLSCW16(&w, SSF_TLS_EXT_SUPPORTED_GROUPS);
     _SSFTLSCW16(&w, (uint16_t)(2u + (2u * _SSF_TLSC_NGROUPS)));
     _SSFTLSCW16(&w, (uint16_t)(2u * _SSF_TLSC_NGROUPS));
+#if _SSF_TLSC_PQ
+    _SSFTLSCW16(&w, SSF_TLS_GROUP_X25519MLKEM768);                  /* Preferred */
+#endif
     _SSFTLSCW16(&w, SSF_TLS_GROUP_X25519);
 #if _SSF_TLSC_P256
     _SSFTLSCW16(&w, SSF_TLS_GROUP_SECP256R1);
@@ -910,7 +922,19 @@ static bool _SSFTLSCBuildClientHello(SSFTLSCSession_t *s, const uint8_t random[3
     {
         _SSFTLSCW16(&w, shares[i].group);
         _SSFTLSCW16(&w, shares[i].len);
-        _SSFTLSCWBytes(&w, shares[i].pub, shares[i].len);
+        shares[i].at = w.pos;
+        /* Is the key written later by the caller? */
+        if (shares[i].pub == NULL)
+        {
+            /* Yes, reserve it */
+            if ((w.cap - w.pos) < shares[i].len) w.ok = false;
+            else { memset(&w.buf[w.pos], 0, shares[i].len); w.pos += shares[i].len; }
+        }
+        else
+        {
+            /* No, write it now */
+            _SSFTLSCWBytes(&w, shares[i].pub, shares[i].len);
+        }
     }
 
     /* psk_dhe_ke, for servers that insist on it */
@@ -971,6 +995,9 @@ static uint16_t _SSFTLSCKeyShareLen(uint16_t group)
     if (group == SSF_TLS_GROUP_X25519) return 32u;
     if (group == SSF_TLS_GROUP_SECP256R1) return 65u;    /* Uncompressed SEC 1 point */
     if (group == SSF_TLS_GROUP_SECP384R1) return 97u;
+#if _SSF_TLSC_PQ
+    if (group == SSF_TLS_GROUP_X25519MLKEM768) return (SSF_MLKEM_768_CT_SIZE + 32u);
+#endif
     return 0;
 }
 
@@ -982,9 +1009,14 @@ static bool _SSFTLSCKeyShareOffered(const SSFTLSCSession_t *s, uint16_t group)
     SSF_REQUIRE(s != NULL);
 
     if (s->hrrDone) return (group == s->hrrGroup);
+#if _SSF_TLSC_PQ
+    if (group == SSF_TLS_GROUP_X25519MLKEM768) return true;
+#endif
+#if !_SSF_TLSC_PQ_ONLY
     if (group == SSF_TLS_GROUP_X25519) return true;
 #if _SSF_TLSC_P384
     if (group == SSF_TLS_GROUP_SECP384R1) return true;
+#endif
 #endif
     return false;
 }
@@ -995,6 +1027,9 @@ static bool _SSFTLSCKeyShareOffered(const SSFTLSCSession_t *s, uint16_t group)
 static bool _SSFTLSCGroupSupported(uint16_t group)
 {
     if (group == SSF_TLS_GROUP_X25519) return true;
+#if _SSF_TLSC_PQ
+    if (group == SSF_TLS_GROUP_X25519MLKEM768) return true;
+#endif
 #if _SSF_TLSC_P256
     if (group == SSF_TLS_GROUP_SECP256R1) return true;
 #endif
@@ -1038,8 +1073,9 @@ static bool _SSFTLSCShHasVersions(const uint8_t *body, size_t bodyLen)
 /* Internal: validates and parses a ServerHello or HelloRetryRequest body (RFC 8446 4.1.3-4.2)   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, size_t bodyLen,
-                                     bool isHrr, uint8_t *serverPubKey, size_t *serverPubKeyLen,
-                                     uint16_t *serverGroup, const uint8_t **cookieOut,
+                                     bool isHrr, const uint8_t **serverPubKeyOut,
+                                     size_t *serverPubKeyLen, uint16_t *serverGroup,
+                                     const uint8_t **cookieOut,
                                      uint16_t *cookieLenOut)
 {
     size_t pos = 0;
@@ -1056,6 +1092,7 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
     SSF_REQUIRE(body != NULL);
     SSF_REQUIRE(serverGroup != NULL);
 
+    if (serverPubKeyOut != NULL) *serverPubKeyOut = NULL;
     if (serverPubKeyLen != NULL) *serverPubKeyLen = 0;
     if (cookieOut != NULL) *cookieOut = NULL;
     if (cookieLenOut != NULL) *cookieLenOut = 0;
@@ -1174,7 +1211,7 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
                 { _SSF_TLSC_SH_REJECT(s, "group not offered", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
                 if (kLen != _SSFTLSCKeyShareLen(group))
                 { _SSF_TLSC_SH_REJECT(s, "key share size", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
-                if (serverPubKey != NULL) memcpy(serverPubKey, &body[pos + 4u], kLen);
+                if (serverPubKeyOut != NULL) *serverPubKeyOut = &body[pos + 4u];
                 if (serverPubKeyLen != NULL) *serverPubKeyLen = kLen;
             }
             *serverGroup = group;
@@ -1229,6 +1266,12 @@ void _SSFTLSCInjectClientHelloForTest(const uint8_t *chOpt, size_t chLen,
     _utInjectX25519 = x25519PrivOpt;
 }
 
+/* Test hook: sets the ML-KEM-768 seed for the next injected ClientHello1; NULL clears           */
+void _SSFTLSCInjectMlkemSeedForTest(const uint8_t *seedOpt)
+{
+    _utInjectSeed = seedOpt;
+}
+
 /* Test hook: replays a fixed HelloRetryRequest trace for the next ClientHello2; NULL clears     */
 void _SSFTLSCInjectClientHello2ForTest(const uint8_t *ch2Opt, size_t ch2Len,
                                        const uint8_t *ecPrivOpt)
@@ -1248,6 +1291,7 @@ bool _SSFTLSCParseServerHelloExForTest(SSFTLSCSession_t *session, const uint8_t 
                                        const uint8_t **cookieOut, uint16_t *cookieLenOut)
 {
     static uint8_t p384Pub[97];
+    const uint8_t *pub = NULL;
     uint8_t random[32];
     uint8_t sid[32];
     uint8_t x25519Pub[32];
@@ -1267,8 +1311,14 @@ bool _SSFTLSCParseServerHelloExForTest(SSFTLSCSession_t *session, const uint8_t 
     session->hrrGroup = hrrGroup;
     session->hrrSuite = hrrSuite;
     session->pendingAlert = 0;
-    ok = _SSFTLSCParseServerHello(session, body, bodyLen, isHrr, pubOut, pubLenOut, groupOut,
+    ok = _SSFTLSCParseServerHello(session, body, bodyLen, isHrr, &pub, pubLenOut, groupOut,
                                   cookieOut, cookieLenOut);
+    /* Did it parse a ServerHello key share? */
+    if ((ok) && (pub != NULL))
+    {
+        /* Yes, copy it out */
+        memcpy(pubOut, pub, *pubLenOut);
+    }
     *alertOut = ok ? 0u : session->pendingAlert;
     return ok;
 }
@@ -1276,7 +1326,7 @@ bool _SSFTLSCParseServerHelloExForTest(SSFTLSCSession_t *session, const uint8_t 
 bool _SSFTLSCParseServerHelloForTest(SSFTLSCSession_t *session, const uint8_t *body,
                                      size_t bodyLen, bool isHrr, uint8_t *alertOut)
 {
-    uint8_t pub[97];
+    static uint8_t pub[SSF_TLSC_CH_SIZE];
     size_t pubLen;
     uint16_t group;
     const uint8_t *cookie;
@@ -1294,7 +1344,7 @@ static bool _SSFTLSCDeriveHandshakeKeys(SSFTLSCSession_t *s,
                                         const uint8_t *serverPubKey, size_t serverPubKeyLen,
                                         uint16_t serverGroup)
 {
-    uint8_t sharedSecret[48];
+    uint8_t sharedSecret[64];        /* ECDH secret; X25519MLKEM768: K || X25519 secret */
     size_t sharedLen = 0;
     uint8_t ecdhSecret[SSF_ECDH_MAX_SECRET_SIZE];
     uint8_t earlySecret[SSF_TLS_MAX_HASH_SIZE];
@@ -1310,7 +1360,27 @@ static bool _SSFTLSCDeriveHandshakeKeys(SSFTLSCSession_t *s,
 
     SSF_REQUIRE(s != NULL);
     SSF_REQUIRE(serverPubKey != NULL);
+    SSF_REQUIRE(serverPubKeyLen >= 32u);
 
+#if _SSF_TLSC_PQ
+    /* Is the server's group X25519MLKEM768? */
+    if (serverGroup == SSF_TLS_GROUP_X25519MLKEM768)
+    {
+        /* Yes, K from the ciphertext, then the X25519 secret after it (RFC 10024 4.3) */
+        if (!SSFMLKEMDecapsFromSeed(SSF_MLKEM_PARAM_768, &s->ephemeralPrivKey[_SSF_TLSC_SEED_AT],
+                                    serverPubKey, serverPubKeyLen - 32u, sharedSecret))
+        {
+            SSF_TLS_TRACE_CRYPTO_ERROR(&s->trace, "ML-KEM-768 decapsulation failed");
+            _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_INTERNAL_ERROR);
+            goto done;
+        }
+        if (!SSFX25519ComputeSecret(s->ephemeralPrivKey, &serverPubKey[serverPubKeyLen - 32u],
+                                    &sharedSecret[SSF_MLKEM_SHARED_SIZE]))
+        { goto done; }
+        sharedLen = (SSF_MLKEM_SHARED_SIZE + 32u);
+    }
+    else
+#endif
     /* Is the server's group X25519? */
     if (serverGroup == SSF_TLS_GROUP_X25519)
     {
@@ -1320,12 +1390,12 @@ static bool _SSFTLSCDeriveHandshakeKeys(SSFTLSCSession_t *s,
     }
     else if ((serverGroup == SSF_TLS_GROUP_SECP256R1) || (serverGroup == SSF_TLS_GROUP_SECP384R1))
     {
-        /* No, complete the ECDH key exchange; the P-384 key follows the X25519 key */
+        /* No, complete the ECDH key exchange; ClientHello1's P-384 key follows the X25519 key */
         SSFECCurve_t curve = (serverGroup == SSF_TLS_GROUP_SECP256R1) ?
                               SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384;
         const SSFECCurveParams_t *cp = SSFECGetCurveParams(curve);
         size_t secretLen;
-        uint8_t *ecPriv = (serverGroup == SSF_TLS_GROUP_SECP384R1) ?
+        uint8_t *ecPriv = ((serverGroup == SSF_TLS_GROUP_SECP384R1) && (!s->hrrDone)) ?
                            &s->ephemeralPrivKey[32] : s->ephemeralPrivKey;
 
         if (!SSFECDHComputeSecret(curve, ecPriv, cp->bytes,
@@ -1489,9 +1559,19 @@ static void _SSFTLSCDeriveHSKeysWork(void *ctx)
     SSF_REQUIRE(w != NULL);
     SSF_REQUIRE(w->session != NULL);
 
-    w->keyExchangeOk = _SSFTLSCDeriveHandshakeKeys(w->session, w->serverPubKey,
+    w->keyExchangeOk = _SSFTLSCDeriveHandshakeKeys(w->session,
+                                                   w->session->hsScratch.serverShare,
                                                    (size_t)w->serverPubKeyLen, w->serverGroup);
 }
+
+#if SSF_CONFIG_TLSC_UNIT_TEST == 1
+/* Test hook: completes the key exchange for a server key share, as the crypto step does         */
+bool _SSFTLSCDeriveHandshakeKeysForTest(SSFTLSCSession_t *session, const uint8_t *serverPubKey,
+                                        size_t serverPubKeyLen, uint16_t serverGroup)
+{
+    return _SSFTLSCDeriveHandshakeKeys(session, serverPubKey, serverPubKeyLen, serverGroup);
+}
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: maps a failed chain verification to its RFC 8446 6.2 alert.                         */
@@ -1612,7 +1692,7 @@ static const uint8_t _SSFTLSCHrrSentinel[32] = {
 static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
 {
     uint8_t *buf;
-    uint8_t serverPubKey[97];
+    const uint8_t *serverPubKey = NULL;
     size_t serverPubKeyLen = 0;
     uint16_t serverGroup = 0;
     SSFTLSIOResult_t r;
@@ -1657,13 +1737,13 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
             uint8_t random[32];
             uint8_t sid[32];
             uint8_t x25519Pub[32];
-#if _SSF_TLSC_P384
+#if _SSF_TLSC_P384 && !_SSF_TLSC_PQ_ONLY
             uint8_t ecPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
             uint8_t ecPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
             size_t ecPubLen;
 #endif
-            SSFTLSCKeyShare_t shares[2];
-            uint8_t shareCount = 1u;
+            SSFTLSCKeyShare_t shares[3];
+            uint8_t shareCount = 0;
 
             SSF_TLS_TRACE_HS_INFO(&session->trace, "Sending ClientHello to %.200s", session->host);
             if (!_SSFTLSCGetEntropy(random, sizeof(random)) ||
@@ -1672,20 +1752,30 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
             { return SSF_TLS_IO_ERROR; }
             SSFX25519PubKeyFromPrivKey(session->ephemeralPrivKey, x25519Pub);
 
-            /* X25519 and, when built, secp384r1 shares, which avoid most HelloRetryRequests */
-            shares[0].group = SSF_TLS_GROUP_X25519;
-            shares[0].pub = x25519Pub;
-            shares[0].len = 32u;
+#if _SSF_TLSC_PQ
+            /* The X25519MLKEM768 share first; its ek || X25519 public key is written below */
+            shares[shareCount].group = SSF_TLS_GROUP_X25519MLKEM768;
+            shares[shareCount].pub = NULL;
+            shares[shareCount].len = (uint16_t)SSF_TLSC_PQ_SHARE_LEN;
+            shareCount++;
+#endif
+#if !_SSF_TLSC_PQ_ONLY
+            /* X25519, the same key (RFC 9954 3.2), and, when built, secp384r1 */
+            shares[shareCount].group = SSF_TLS_GROUP_X25519;
+            shares[shareCount].pub = x25519Pub;
+            shares[shareCount].len = 32u;
+            shareCount++;
 #if _SSF_TLSC_P384
             if (!SSFECDSAKeyGen(SSF_EC_CURVE_P384, ecPriv, sizeof(ecPriv),
                                 ecPub, sizeof(ecPub), &ecPubLen))
             { return SSF_TLS_IO_ERROR; }
             memcpy(&session->ephemeralPrivKey[32], ecPriv, 48);
             _SSF_TLSC_SCRUB(ecPriv);
-            shares[1].group = SSF_TLS_GROUP_SECP384R1;
-            shares[1].pub = ecPub;
-            shares[1].len = (uint16_t)ecPubLen;
-            shareCount = 2u;
+            shares[shareCount].group = SSF_TLS_GROUP_SECP384R1;
+            shares[shareCount].pub = ecPub;
+            shares[shareCount].len = (uint16_t)ecPubLen;
+            shareCount++;
+#endif
 #endif
             if (!_SSFTLSCBuildClientHello(session, random, sid, (uint8_t)sizeof(sid), shares,
                                           shareCount, NULL, 0u))
@@ -1694,6 +1784,15 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
                                        "ClientHello does not fit hsScratch.clientHello");
                 return SSF_TLS_IO_ERROR;
             }
+#if _SSF_TLSC_PQ
+            /* ML-KEM-768 key: ek into the share, the seed kept for decapsulation */
+            if (!SSFMLKEMKeyGen(SSF_MLKEM_PARAM_768, &session->hsScratch.clientHello[shares[0].at],
+                                SSF_MLKEM_768_EK_SIZE,
+                                &session->ephemeralPrivKey[_SSF_TLSC_SEED_AT]))
+            { return SSF_TLS_IO_ERROR; }
+            memcpy(&session->hsScratch.clientHello[shares[0].at + SSF_MLKEM_768_EK_SIZE],
+                   x25519Pub, sizeof(x25519Pub));
+#endif
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
             /* Is a fixed trace's ClientHello and key injected? */
             if (_utInjectCH != NULL)
@@ -1701,6 +1800,15 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
                 memcpy(session->hsScratch.clientHello, _utInjectCH, _utInjectCHLen);
                 session->hsScratchLen = _utInjectCHLen;
                 memcpy(session->ephemeralPrivKey, _utInjectX25519, 32u);
+#if _SSF_TLSC_PQ
+                /* Its ML-KEM-768 seed too? */
+                if (_utInjectSeed != NULL)
+                {
+                    /* Yes */
+                    memcpy(&session->ephemeralPrivKey[_SSF_TLSC_SEED_AT], _utInjectSeed,
+                           SSF_MLKEM_SEED_SIZE);
+                }
+#endif
             }
 #endif
             SSFTLSTranscriptUpdate(&session->transcript, session->hsScratch.clientHello,
@@ -1801,27 +1909,53 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
                     SSFTLSTranscriptUpdate(&session->transcript, buf, ptLen);
                 }
 
-                /* Is the selected group an ECDH group, to rebuild ClientHello2 for (4.1.2)? */
-                if ((hrrGroup == SSF_TLS_GROUP_SECP256R1) || (hrrGroup == SSF_TLS_GROUP_SECP384R1))
+                /* Is the selected group one to rebuild ClientHello2 for (4.1.2)? */
+                if ((hrrGroup == SSF_TLS_GROUP_SECP256R1) ||
+                    (hrrGroup == SSF_TLS_GROUP_SECP384R1) ||
+                    (_SSF_TLSC_PQ_ONLY && (hrrGroup == SSF_TLS_GROUP_X25519)))
                 {
                     /* Yes, keep ClientHello1's random and session id, replace the key share */
-                    SSFECCurve_t curve = (hrrGroup == SSF_TLS_GROUP_SECP256R1) ?
-                                          SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384;
                     uint8_t ecPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
                     uint8_t ecPub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
                     size_t ecPubLen;
-                    const SSFECCurveParams_t *cp = SSFECGetCurveParams(curve);
+                    size_t ecPrivLen;
                     uint8_t random[32];
                     uint8_t sid[32];
                     uint8_t sidLen = session->hsScratch.clientHello[38];
                     SSFTLSCKeyShare_t share;
 
-                    if (!SSFECDSAKeyGen(curve, ecPriv, sizeof(ecPriv),
-                                        ecPub, sizeof(ecPub), &ecPubLen))
-                    { SSF_TLS_TRACE_CRYPTO_ERROR(&session->trace, "HRR: ECDH key gen failed");
-                      return SSF_TLS_IO_ERROR; }
+                    /* ClientHello1's keys, and its ML-KEM seed, are no longer needed */
+                    _SSF_TLSC_SCRUB_N("ephemeralPrivKey", session->ephemeralPrivKey,
+                                      sizeof(session->ephemeralPrivKey));
+#if _SSF_TLSC_PQ_ONLY
+                    /* X25519, after a ClientHello1 with the hybrid share only? */
+                    if (hrrGroup == SSF_TLS_GROUP_X25519)
+                    {
+                        /* Yes, a new X25519 key */
+                        if (!SSFX25519KeyGen(ecPriv, ecPub))
+                        {
+                            SSF_TLS_TRACE_CRYPTO_ERROR(&session->trace,
+                                                       "HRR: X25519 key gen failed");
+                            return SSF_TLS_IO_ERROR;
+                        }
+                        ecPrivLen = 32u;
+                        ecPubLen = 32u;
+                    }
+                    else
+#endif
+                    {
+                        /* No, a new ECDH key */
+                        SSFECCurve_t curve = (hrrGroup == SSF_TLS_GROUP_SECP256R1) ?
+                                              SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384;
 
-                    memcpy(session->ephemeralPrivKey, ecPriv, cp->bytes);
+                        if (!SSFECDSAKeyGen(curve, ecPriv, sizeof(ecPriv),
+                                            ecPub, sizeof(ecPub), &ecPubLen))
+                        { SSF_TLS_TRACE_CRYPTO_ERROR(&session->trace, "HRR: ECDH key gen failed");
+                          return SSF_TLS_IO_ERROR; }
+                        ecPrivLen = SSFECGetCurveParams(curve)->bytes;
+                    }
+
+                    memcpy(session->ephemeralPrivKey, ecPriv, ecPrivLen);
                     _SSF_TLSC_SCRUB(ecPriv);
 
                     /* Take ClientHello1's values first: hsScratch.clientHello is rebuilt */
@@ -1846,7 +1980,7 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
                     {
                         memcpy(session->hsScratch.clientHello, _utInjectCH2, _utInjectCH2Len);
                         session->hsScratchLen = _utInjectCH2Len;
-                        memcpy(session->ephemeralPrivKey, _utInjectEC, cp->bytes);
+                        memcpy(session->ephemeralPrivKey, _utInjectEC, ecPrivLen);
                     }
 #endif
                     SSFTLSTranscriptUpdate(&session->transcript, session->hsScratch.clientHello,
@@ -1870,8 +2004,8 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
             SSFTLSTranscriptUpdate(&session->transcript, buf, ptLen);
 
             if (!_SSFTLSCParseServerHello(session, &buf[4], ptLen - 4u, false,
-                                          serverPubKey, &serverPubKeyLen, &serverGroup, NULL,
-                                          NULL))
+                                          &serverPubKey, &serverPubKeyLen, &serverGroup,
+                                          NULL, NULL))
             { return SSF_TLS_IO_ERROR; }
             SSF_TLS_TRACE_HS_INFO(&session->trace,
                                   "ServerHello: suite=0x%04x group=0x%04x keyLen=%zu",
@@ -1895,10 +2029,11 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
                 SSFTLSTranscriptUpdate(&session->transcript, buf, ptLen);
             }
 
-            /* Stash the results into cryptoWork, which lives as long as the session */
+            /* Stash the results: the key share replaces ClientHello1, no longer needed */
             session->cryptoWork.session = session;
-            memcpy(session->cryptoWork.serverPubKey, serverPubKey, serverPubKeyLen);
-            session->cryptoWork.serverPubKeyLen = (uint8_t)serverPubKeyLen;
+            memcpy(session->hsScratch.serverShare, serverPubKey, serverPubKeyLen);
+            session->hsScratchLen = serverPubKeyLen;
+            session->cryptoWork.serverPubKeyLen = (uint16_t)serverPubKeyLen;
             session->cryptoWork.serverGroup = serverGroup;
             session->helperStep = 20;
             continue;
@@ -1934,8 +2069,8 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
             SSFTLSTranscriptUpdate(&session->transcript, buf, ptLen);
 
             if (!_SSFTLSCParseServerHello(session, &buf[4], ptLen - 4u, false,
-                                          serverPubKey, &serverPubKeyLen, &serverGroup, NULL,
-                                          NULL))
+                                          &serverPubKey, &serverPubKeyLen, &serverGroup,
+                                          NULL, NULL))
             { return SSF_TLS_IO_ERROR; }
 
             SSF_TLS_TRACE_HS_INFO(&session->trace,
@@ -1943,8 +2078,9 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
                                   session->cipherSuite, serverGroup);
 
             session->cryptoWork.session = session;
-            memcpy(session->cryptoWork.serverPubKey, serverPubKey, serverPubKeyLen);
-            session->cryptoWork.serverPubKeyLen = (uint8_t)serverPubKeyLen;
+            memcpy(session->hsScratch.serverShare, serverPubKey, serverPubKeyLen);
+            session->hsScratchLen = serverPubKeyLen;
+            session->cryptoWork.serverPubKeyLen = (uint16_t)serverPubKeyLen;
             session->cryptoWork.serverGroup = serverGroup;
             session->helperStep = 20;
             continue;

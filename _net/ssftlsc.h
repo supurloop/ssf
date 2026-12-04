@@ -96,8 +96,7 @@ typedef struct SSFTLSCCryptoWork
     struct SSFTLSCSession *session;
 
     /* Phase 3: key exchange results */
-    uint8_t serverPubKey[133];
-    uint8_t serverPubKeyLen;
+    uint16_t serverPubKeyLen;        /* The server's key share, in hsScratch.serverShare */
     uint16_t serverGroup;
     bool keyExchangeOk;
 
@@ -153,12 +152,17 @@ typedef struct SSFTLSCIOCtx
 #define SSF_TLSC_MAX_HOST_SIZE (256u)   /* Host name passed to open(), including the NUL */
 /* hsBuf's data room for a whole TLSInnerPlaintext; hsBuf holds the AEAD tag beyond it */
 #define SSF_TLSC_HSBUF_SIZE (SSF_TLSC_CONFIG_MAX_RECV_RECORD + 1u)
-#define SSF_TLSC_CH_SIZE (768u)         /* Handshake scratch: ClientHello, server key, flight */
+/* X25519MLKEM768 key share: group, length, ek || X25519 public key; its supported_groups entry */
+#define SSF_TLSC_PQ_SHARE_LEN (1184u + 32u)
+#define SSF_TLSC_PQ_CH_EXTRA ((SSF_TLSC_CONFIG_X25519MLKEM768 != 0u) ? \
+                              (4u + SSF_TLSC_PQ_SHARE_LEN + 2u) : 0u)
+/* Handshake scratch: ClientHello, server key share, server key, client flight */
+#define SSF_TLSC_CH_SIZE (768u + SSF_TLSC_PQ_CH_EXTRA)
 /* The largest ClientHello1 without ALPN (a 255-byte host name in server_name) */
-#define SSF_TLSC_CH1_MAX_NO_ALPN (543u)
+#define SSF_TLSC_CH1_MAX_NO_ALPN (543u + SSF_TLSC_PQ_CH_EXTRA)
 /* The ClientHello goes out as one plaintext record, so a record must hold the largest one */
 #if SSF_TLSC_CONFIG_MAX_SEND_RECORD < SSF_TLSC_CH_SIZE
-#error SSF_TLSC_CONFIG_MAX_SEND_RECORD must be at least SSF_TLSC_CH_SIZE (768) to send the ClientHello.
+#error SSF_TLSC_CONFIG_MAX_SEND_RECORD must hold SSF_TLSC_CH_SIZE (768; 1990 with X25519MLKEM768).
 #endif
 
 /* TLS client session */
@@ -217,8 +221,9 @@ typedef struct SSFTLSCSession
     uint8_t alpnCount;               /* 0 = not offered */
     uint8_t alpnChosen;              /* 1 + index of the server's choice, 0 = none */
 
-    /* Ephemeral ClientHello keys: X25519 at [0], P-384 at [32]; after an HRR its key at [0] */
-    uint8_t ephemeralPrivKey[32u + 48u];
+    /* Ephemeral ClientHello keys: X25519 at [0], P-384 at [32], ML-KEM-768 seed at [80]; after */
+    /* an HRR its key at [0]                                                                    */
+    uint8_t ephemeralPrivKey[32u + 48u + ((SSF_TLSC_CONFIG_X25519MLKEM768 != 0u) ? 64u : 0u)];
 
     /* Handshake secret */
     uint8_t savedHandshakeSecret[SSF_TLS_MAX_HASH_SIZE];
@@ -249,6 +254,7 @@ typedef struct SSFTLSCSession
     union
     {
         uint8_t clientHello[SSF_TLSC_CH_SIZE];   /* SEND_CH until the ServerHello is processed */
+        uint8_t serverShare[SSF_TLSC_CH_SIZE];   /* Then the server's key share until the ECDH */
         uint8_t leafPubKey[SSF_TLSC_CH_SIZE];    /* RECV_EE_CERT until VERIFY_SIG */
         uint8_t clientFlight[SSF_TLSC_CH_SIZE];  /* SIGN_CV until SEND_CV_FIN has sent it */
     } hsScratch;
@@ -345,6 +351,7 @@ bool _SSFTLSCParseEncryptedExtensionsForTest(const uint8_t *body, size_t bodyLen
                                              uint8_t *alertOut);
 void _SSFTLSCInjectClientHelloForTest(const uint8_t *chOpt, size_t chLen,
                                       const uint8_t *x25519PrivOpt);
+void _SSFTLSCInjectMlkemSeedForTest(const uint8_t *seedOpt);
 void _SSFTLSCInjectClientHello2ForTest(const uint8_t *ch2Opt, size_t ch2Len,
                                        const uint8_t *ecPrivOpt);
 bool _SSFTLSCParseServerHelloExForTest(SSFTLSCSession_t *session, const uint8_t *body,
@@ -352,6 +359,8 @@ bool _SSFTLSCParseServerHelloExForTest(SSFTLSCSession_t *session, const uint8_t 
                                        uint16_t hrrSuite, uint8_t *alertOut, uint16_t *groupOut,
                                        uint8_t *pubOut, size_t *pubLenOut,
                                        const uint8_t **cookieOut, uint16_t *cookieLenOut);
+bool _SSFTLSCDeriveHandshakeKeysForTest(SSFTLSCSession_t *session, const uint8_t *serverPubKey,
+                                        size_t serverPubKeyLen, uint16_t serverGroup);
 bool _SSFTLSCParseServerHelloForTest(SSFTLSCSession_t *session, const uint8_t *body,
                                      size_t bodyLen, bool isHrr, uint8_t *alertOut);
 SSFTLSIOResult_t _SSFTLSCSendHandshakeForTest(SSFTLSCSession_t *session, const uint8_t *msg,

@@ -119,14 +119,14 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   record and close_notify; `close()` ends both and never waits, so bytes `send()` accepted can be
   lost without a `shutdown()` first.
 - No I/O blocks and no threads are used. Public-key work runs inline in `pollOpen()`, in three
-  steps: key exchange (X25519 or P-256 ECDH), certificate chain verification, and the
-  CertificateVerify signature. A call runs at most one step, then returns `WANT_READ`; the call
-  that completes the triggering message (ServerHello, Certificate, CertificateVerify) also runs its
-  step. Each step occupies the caller for the whole computation: there is no finer split. Chain
-  verification is the longest: it checks every signature in the chain plus the trust anchor's in
-  one call, so its time grows with the chain length and is set by the slowest algorithms involved
-  (P-384 and RSA-3072/4096 well above P-256, Ed25519 and RSA-2048). Size a single-threaded
-  application's latency budget for that call.
+  steps: key exchange (X25519MLKEM768, X25519, P-256 or P-384), certificate chain verification,
+  and the CertificateVerify signature. A call runs at most one step, then returns `WANT_READ`;
+  the call that completes the triggering message (ServerHello, Certificate, CertificateVerify)
+  also runs its step. Each step occupies the caller for the whole computation: there is no finer
+  split. Chain verification is the longest: it checks every signature in the chain plus the trust
+  anchor's in one call, so its time grows with the chain length and is set by the slowest
+  algorithms involved (P-384 and RSA-3072/4096 well above P-256, Ed25519 and RSA-2048). Size a
+  single-threaded application's latency budget for that call.
 - RSA keys are 2048 to 4096 bits ([ssfrsa.md](../_crypto/ssfrsa.md)): a server or CA key larger
   than 4096 bits fails the handshake. The largest size enabled in `ssfrsa_opt.h` sets the RSA
   verify stack, whatever key size the server uses.
@@ -148,7 +148,10 @@ Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add th
   callback, libc and the port layer.
 - **Session:** `SSFTLSCSession_t` is caller owned, about 27 KB at the default record sizes; it is
   mostly the receive and send record buffers (`SSF_TLSC_CONFIG_MAX_RECV_RECORD`,
-  `SSF_TLSC_CONFIG_MAX_SEND_RECORD`).
+  `SSF_TLSC_CONFIG_MAX_SEND_RECORD`). X25519MLKEM768 adds 1.3 KB (28,080 B against 26,792 B).
+- **X25519MLKEM768:** the hybrid group links [ssfmlkem](../_crypto/ssfmlkem.md) and
+  [ssfsha3](../_crypto/ssfsha3.md), about 5.4 KB more flash in all; ssftlsc's own code grows by
+  0.2 KB. The key exchange step's stack does not grow (the P-384 ECDH path stays deeper).
 - **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` and `SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED` are off in
   every measured configuration.
 
@@ -200,14 +203,14 @@ ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
   record and close_notify; `close()` ends both and never waits, so bytes `send()` accepted can be
   lost without a `shutdown()` first.
 - No I/O blocks and no threads are used. Public-key work runs inline in `pollOpen()`, in three
-  steps: key exchange (X25519 or P-256 ECDH), certificate chain verification, and the
-  CertificateVerify signature. A call runs at most one step, then returns `WANT_READ`; the call
-  that completes the triggering message (ServerHello, Certificate, CertificateVerify) also runs its
-  step. Each step occupies the caller for the whole computation: there is no finer split. Chain
-  verification is the longest: it checks every signature in the chain plus the trust anchor's in
-  one call, so its time grows with the chain length and is set by the slowest algorithms involved
-  (P-384 and RSA-3072/4096 well above P-256, Ed25519 and RSA-2048). Size a single-threaded
-  application's latency budget for that call.
+  steps: key exchange (X25519MLKEM768, X25519, P-256 or P-384), certificate chain verification,
+  and the CertificateVerify signature. A call runs at most one step, then returns `WANT_READ`;
+  the call that completes the triggering message (ServerHello, Certificate, CertificateVerify)
+  also runs its step. Each step occupies the caller for the whole computation: there is no finer
+  split. Chain verification is the longest: it checks every signature in the chain plus the trust
+  anchor's in one call, so its time grows with the chain length and is set by the slowest
+  algorithms involved (P-384 and RSA-3072/4096 well above P-256, Ed25519 and RSA-2048). Size a
+  single-threaded application's latency budget for that call.
 - RSA keys are 2048 to 4096 bits ([ssfrsa.md](../_crypto/ssfrsa.md)): a server or CA key larger
   than 4096 bits fails the handshake. The largest size enabled in `ssfrsa_opt.h` sets the RSA
   verify stack (about 4.2 KB at 4096, 2.5 KB at 2048 on Cortex-M4 -Os), whatever key size the
@@ -220,6 +223,21 @@ ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
   with an RSA-4096 key (`SSFRSASignPSS`) and about 4.1 KB with P-256 / P-384 / Ed25519. Not
   included: the inner transport's functions, the trace callback, libc and the port layer. Key
   exchange and the other steps need less. Each chain entry adds 2 bytes.
+- Key exchange groups, in preference order: X25519MLKEM768 (RFC 10024; ML-KEM-768 with X25519),
+  X25519, P-256 and P-384, each only when built. ClientHello1 carries key shares for
+  X25519MLKEM768, X25519 (one X25519 key serves both, RFC 9954 3.2) and P-384; a server that
+  wants P-256 asks for it with a HelloRetryRequest. `SSF_TLSC_CONFIG_X25519MLKEM768` chooses
+  the hybrid policy: 0 classical groups only; 1 (the default when ML-KEM-768 is built) the
+  hybrid share beside the classical ones; 2 the hybrid share only, so a server without
+  X25519MLKEM768 costs a HelloRetryRequest round trip, while the classical groups are still
+  listed. The hybrid share makes ClientHello1 1,222 bytes larger (about 1.4 KB in all) and the
+  ServerHello 1,088 bytes larger. On a Cortex-A class core in Thumb-2 (qemu instruction
+  counts), ClientHello1 takes 12.1 M instructions against 9.5 M without the hybrid share, and
+  the key exchange 11.7 M against 4.4 M; with `SSF_SHA3_CONFIG_FAST_PERMUTATION` 10.8 M and
+  8.1 M ([ssfsha3.md](../_crypto/ssfsha3.md)). A ServerHello hybrid share of the wrong length is
+  illegal_parameter, a decapsulation failure internal_error and an all-zero X25519 secret
+  illegal_parameter (RFC 10024 4.2, 4.3); the ML-KEM seed and the 64-byte secret are wiped as
+  soon as the key exchange is done.
 - Client mode, full handshake only (no PSK resumption or 0-RTT). One connection per session.
 - After the handshake, `recv()` parses handshake records: NewSessionTicket is checked only for its
   minimum length and skipped, its contents unparsed (no resumption, so no ticket is used);
@@ -267,11 +285,11 @@ ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
   smaller limit is negotiated, so keep 16384 unless the server and its certificate chain are
   known. It must hold: the server's largest handshake message whole, however it splits it into
   records, usually its Certificate (a few hundred bytes for one EC certificate, 2-5 KB with a
-  public CA; test.mosquitto.org's Let's Encrypt chain is 4,106 bytes); its plaintext ServerHello /
-  HelloRetryRequest (90-200 bytes; record_size_limit does not apply to them); and every record it
-  sends, unless it honors record_size_limit (GnuTLS does; OpenSSL s_server was seen sending larger
-  records). Too small, the handshake fails with internal_error and a trace ("fragment too large",
-  "do not fit").
+  public CA; test.mosquitto.org's Let's Encrypt chain is 4,106 bytes); its plaintext ServerHello
+  / HelloRetryRequest (90-200 bytes, 1,210 with X25519MLKEM768; record_size_limit does not apply
+  to them); and every record it sends, unless it honors record_size_limit (GnuTLS does; OpenSSL
+  s_server was seen sending larger records). Too small, the handshake fails with internal_error
+  and a trace ("fragment too large", "do not fit").
 - `SSF_TLSC_CONFIG_MAX_SEND_RECORD` (default 8192) sizes the session's send buffer; a sender may
   always use smaller records.
 - `SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS` (default 2^24, 1..2^24): AES-GCM must not exceed 2^24.5
@@ -281,10 +299,14 @@ ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
   override with -D. At 0 a session with no trust anchors can never connect.
 - `SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC` (default 2025-01-01T00:00:00Z): an RTC reading before it,
   such as a device that booted at 0 (1970) or a failed read, means no trusted time.
-- `SSF_TLSC_CONFIG_MAX_SEND_RECORD` must be at least `SSF_TLSC_CH_SIZE` (768): the ClientHello
-  goes out as one plaintext record. `SSF_TLS_CONFIG_MAX_ALPN_LEN` may be at most
-  `SSF_TLSC_CH_SIZE - 6 - SSF_TLSC_CH1_MAX_NO_ALPN` (219): the largest ClientHello1 without ALPN
-  (a 255-byte host name in server_name) is 543 bytes, and ALPN adds 6 bytes plus the list.
+- `SSF_TLSC_CONFIG_MAX_SEND_RECORD` must be at least `SSF_TLSC_CH_SIZE` (768; 1,990 with
+  X25519MLKEM768): the ClientHello goes out as one plaintext record. `SSF_TLS_CONFIG_MAX_ALPN_LEN`
+  may be at most `SSF_TLSC_CH_SIZE - 6 - SSF_TLSC_CH1_MAX_NO_ALPN` (219): the largest
+  ClientHello1 without ALPN (a 255-byte host name in server_name) is 543 bytes (1,765 with
+  X25519MLKEM768), and ALPN adds 6 bytes plus the list.
+- `SSF_TLSC_CONFIG_X25519MLKEM768` (0, 1 or 2; see above) needs `SSF_MLKEM_CONFIG_ENABLE_768` 1
+  when not 0, and `SSF_TLSC_CONFIG_MAX_RECV_RECORD` at least 1209 (the largest hybrid
+  ServerHello, 1,210 bytes, held whole).
 - DBC exemption: the per-field encoding helpers `_SSFTLSCPut16`, `_SSFTLSCPut24`,
   `_SSFTLSCGet16`, `_SSFTLSCGet24`, `_SSFTLSCWBytes`, `_SSFTLSCW8` and `_SSFTLSCW16` carry no
   assertions; their callers validate the buffers.

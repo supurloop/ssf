@@ -161,6 +161,7 @@ typedef struct SSFTLSTraceCtx
 #define SSF_TLS_GROUP_SECP256R1  (0x0017u)
 #define SSF_TLS_GROUP_SECP384R1  (0x0018u)
 #define SSF_TLS_GROUP_X25519     (0x001Du)
+#define SSF_TLS_GROUP_X25519MLKEM768 (0x11ECu) /* RFC 10024 */
 
 /* Signature schemes (RFC 8446 Section 4.2.3) */
 #define SSF_TLS_SIG_ECDSA_SECP256R1_SHA256 (0x0403u)

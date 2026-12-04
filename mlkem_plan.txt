@@ -52,7 +52,9 @@ Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04,
              2026-12-04 (see 16.9); full ./ssf not run; Windows build not compiled.
              Committed a4d7947.
              T07 detailed plan (section 17) written 2026-12-04: U24..U27 approved 2026-12-04
-             (all as recommended).
+             (all as recommended). Plan committed 59e0e84. T07 implemented 2026-12-04 (see
+             17.9; U27 follow-up approved during it); full ./ssf not run; Windows build not
+             compiled.
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -1735,4 +1737,135 @@ ssftls are not changed (17.2: the key schedule already takes any IKM length).
       (b) Generator up to the ServerHello only: the unit test checks the client's
           handshake traffic secrets against it; full handshakes are left to T08.
       (c) No generator; ordering checked only by T08 interop.
+  U27 follow-up APPROVED 2026-12-04 (asked during implementation): the trace's records need
+      an AEAD, which neither the Python standard library nor the openssl CLI (enc has no
+      AEAD) provides. Chosen: pyca/cryptography for AES-GCM record protection only; the
+      openssl CLI stays the oracle for ML-KEM, X25519 and the signature; the key schedule
+      stays in the script. Not chosen: ChaCha20-Poly1305 written in the script; pyca for
+      everything.
+
+17.9 RESULT (2026-12-04)
+  Code:
+  - _opt/ssftlsc_opt.h: SSF_TLSC_CONFIG_X25519MLKEM768 0 / 1 / 2 (U26 (a)), default 1 when
+    SSF_MLKEM_CONFIG_ENABLE_768 is 1, else 0. #error if above 2, if non-zero without
+    ML-KEM-768, or if non-zero with SSF_TLSC_CONFIG_MAX_RECV_RECORD below 1209 (the largest
+    hybrid ServerHello is 1,210 bytes and is held whole). ssftls.h: SSF_TLS_GROUP_X25519MLKEM768
+    0x11EC.
+  - ssftlsc.h: SSF_TLSC_PQ_SHARE_LEN (1,216) and SSF_TLSC_PQ_CH_EXTRA (1,222: the entry and its
+    supported_groups code); with the option SSF_TLSC_CH_SIZE 768 -> 1,990 and
+    SSF_TLSC_CH1_MAX_NO_ALPN 543 -> 1,765, so the existing MAX_SEND_RECORD #error enforces the
+    send floor. ephemeralPrivKey 80 -> 144 B (seed at [80]). The server's key share moves to
+    hsScratch.serverShare (ClientHello1 is no longer needed once the ServerHello is
+    processed): cryptoWork.serverPubKey[133] is gone, serverPubKeyLen is uint16_t, and the
+    97-byte local copy in _SSFTLSCHandleSendCH is gone (the parser returns a pointer).
+    Hooks: _SSFTLSCInjectMlkemSeedForTest, _SSFTLSCDeriveHandshakeKeysForTest.
+  - ssftlsc.c: X25519MLKEM768 first in supported_groups. ClientHello1 shares: hybrid, X25519
+    and, when built, P-384 (U24 (a)); policy 2 the hybrid only. The builder reserves a share
+    given without a key and reports its offset; SSFMLKEMKeyGen(768) writes ek there and the
+    seed into the session, then the X25519 public key follows ek; one X25519 key serves both
+    shares (U25 (a)). ServerHello: the hybrid is accepted only when offered and only at 1,120
+    bytes (else illegal_parameter, the existing "key share size" path). HRR: at policy 2 an
+    HRR to X25519 builds ClientHello2 with a new X25519 key; at any HRR ClientHello1's keys and
+    seed are wiped first. Key exchange: K = SSFMLKEMDecapsFromSeed on the first
+    (length - 32) bytes (false -> internal_error, recorded before the driver's
+    illegal_parameter: the first alert wins); X25519 on the last 32 (failure, including an
+    all-zero secret -> illegal_parameter); the 64-byte IKM K || X25519 secret is built in
+    sharedSecret[64] and wiped, with the seed, at the step's end.
+  - Found and fixed: after an HRR to P-384 the key exchange took the private key from [32]
+    (ClientHello1's P-384 slot) instead of [0] where the HRR puts it. It could not happen
+    before (P-384 always had a ClientHello1 share); policy 2 makes it reachable. T3 checks the
+    handshake secret after an HRR to P-384; reverting the fix fails it.
+  Tests (unittest/_net/ssftlsc_ut.c):
+  - T1 _SSFTLSCUTPqClientHello: supported_groups order; shares and their order per policy;
+    the hybrid entry is 1,216 B, its ek equals SSFMLKEMExpandKey(seed) and its X25519 part
+    equals the standalone share and the public key of ephemeralPrivKey[0]; all keys zero after
+    de-init. Existing tests adjusted: the ClientHello size formula (policy 2 drops the X25519
+    and P-384 entries), receive buffers sized from SSF_TLSC_CH_SIZE, the HRR cookie that fills
+    ClientHello2 exactly computed from ClientHello1's key_share length, the "cookie too large"
+    case 900 + 1,222 B, and the leaf-key test (an RSA-8192 key now fits the 1,990-byte scratch;
+    the refusal is still exercised at policy 0).
+  - T2 _SSFTLSCUTPqServerHello: 1,120 B accepted whole; 1,119, 1,121 and 0 B illegal_parameter;
+    a length field disagreeing with the extension decode_error; an HRR selecting the hybrid
+    illegal_parameter; the hybrid after an HRR to P-256 illegal_parameter; at policy 2 a
+    classical ServerHello is refused and an HRR to X25519 or P-384 accepted. Policy 0
+    (_SSFTLSCUTPqOff): a hybrid ServerHello and HRR are refused.
+  - T3 _SSFTLSCUTPqHrr (policy 2, loopback): an HRR to X25519, P-256 and P-384 each gives a
+    ClientHello2 with that one share (X25519: the new key at [0]) and the seed wiped; the
+    test then answers with a ServerHello and checks the client's handshake secret against
+    HKDF-Extract(Derive-Secret(early, "derived", ""), ECDH) computed from its own key.
+  - T4 (U27 (a)): unittest/tools/gen_tlsc_x25519mlkem768.py writes
+    unittest/_net/ssftlsc_ut_x25519mlkem768.h (17 arrays; a rerun reproduces it byte for byte).
+    Oracles: the openssl CLI (OpenSSL 4.0.3) derives the ML-KEM-768 key from the seed,
+    encapsulates with a fixed m, decapsulates (recheck), computes X25519 both ways (recheck),
+    makes the server certificate and signs and verifies CertificateVerify; pyca/cryptography
+    AES-GCM protects the records (follow-up above), each decrypted back as a recheck; the key
+    schedule is the script's, self-tested against RFC 8448 3's early and derived secrets.
+    Deviation from U27 (a)'s text: the server key is Ed25519 with a self-signed certificate
+    made by the script, not RSA-PSS with RFC 8448's key (the trace needs no RSA; the client
+    still verifies CertificateVerify). Two traces, TLS_AES_128_GCM_SHA256 and
+    TLS_AES_256_GCM_SHA384 (the latter also rebuilds the transcript with SHA-384 over the
+    1,415-byte ClientHello). _SSFTLSCUTPqTrace replays both end to end: handshake and
+    application traffic secrets and the client Finished record match.
+  - T5: an all-zero server X25519 part -> illegal_parameter; one ciphertext bit flipped ->
+    decapsulation succeeds (implicit rejection) and the flight fails with bad_record_mac;
+    decapsulation failure (the derive hook with a 1,119-byte share; the parser admits only
+    1,120) -> internal_error.
+  - T6: the scrub hook reports ephemeralPrivKey, sharedSecret and handshakeSecret wiped (each
+    zero when reported); ephemeralPrivKey is all zero once the handshake keys exist, after
+    each failure (_UTSessionWiped) and after de-init.
+  - T7: config-matrix rows tlscpq0 / tlscpq1 / tlscpq2 (SSFTLS, SSFTLSC, SSFHTTPHdr, SSFHTTPC,
+    SSFMQTTPkt, SSFMQTTC, SSFAWSProv): build ok, 0 warnings, pass. At policy 2 the tests
+    built on ClientHello1's X25519 share are compiled out (ServerHelloExts,
+    ServerHelloVersion, ServerHelloChecks, the RFC 8448 replays in ssftlsc_ut.c and
+    ssfhttpc_ut.c) and SAFE-07's expected shares follow the policy.
+  - Red: with the option, sizes and hooks in place and no implementation, the test failed at
+    T1's first supported_groups check.
+  Mutation (12, all killed): K || X swapped; seed not wiped; hybrid length check off; hybrid
+  dropped from supported_groups; share order swapped; X25519 part read from the front;
+  internal_error not sent; X25519 part of the hybrid share not written; hybrid not offered;
+  HRR wipe removed (policy 2); X25519 treated as offered at policy 2; P-384 key offset after
+  an HRR (policy 2).
+  Checks: TLSC, HTTPC, MQTTC, AWSProv and AWSProvSim tests pass at policies 0, 1 and 2 on
+  x86-64, under ASan / UBSan at all three, and under qemu on mips (big-endian) and aarch64
+  (little-endian) at the default. gcov, ssftlsc.c: 93.6% of lines at policy 1; of the
+  changed lines, those uncovered at both policy 1 and 2 are entropy / key generation failure
+  returns only (SSFMLKEMKeyGen; X25519 and ECDH key generation at an HRR), like the existing
+  entropy failure returns in the same function. Other config rows: pkcs1off, pssoff, p256off,
+  p384off, signoff, hmacsha3, sha3off, mlkem512 pass. Temporary rows (not kept): policy 2
+  with P-384 off and with P-256 off, policy 1 with P-384 off: SSFTLSC passes; SSFHTTPC fails
+  with P-256 off at every policy, 0 included (its fixture decodes a P-256 key; the p256off
+  row does not run it), so not caused here. Cortex-M4 and M0+ -Wall -Wextra -pedantic
+  -Werror at policies 0, 1 and 2: clean. unittest ninja build: 0 warnings. doccheck
+  ssfmlkem.md (9 compiled, 7 skipped) and _net/README.md: pass; anchors resolve.
+  Measurements (arm-none-eabi-gcc 15.2.0, -Os):
+    ranges.py (working-tree snapshot): ssftlsc flash 13,584 (min) / 14,392 (default, max) B,
+    T06 13,456 / 14,104; stack 4,824 / 10,304 / 14,184 B, T06 4,808 / 10,304 / 14,184. [min]
+    has ML-KEM-768 off, so policy 0; default and max are policy 1.
+    run.sh size SSFTLSC, policy 0 / 1 / 2: image flash M4 91,947 / 97,387 / 97,355 B, of which
+    ssftlsc 14,007 / 14,203 / 14,079, with ssfmlkem 3,369 and ssfsha3 1,840 linked at 1 and 2;
+    M0+ 100,955 / 106,383 / 106,371, ssftlsc 15,351 / 15,531 / 15,419, ssfmlkem 3,463, ssfsha3
+    1,740.
+    Stack (M4, stack.py): _SSFTLSCPollOpen 10,304 B at policy 0 and 1;
+    _SSFTLSCDeriveHandshakeKeys 5,792 B at both (the P-384 ECDH path stays above
+    DecapsFromSeed's); _SSFTLSCHandleSendCH 3,000 -> 4,536 B (KeyGen).
+    Session (M4): 26,920 B at HEAD; 26,792 at policy 0 (cryptoWork.serverPubKey gone), 28,080
+    at 1 and 2.
+    ClientHello1 with the hybrid: 1,415 B in the trace (host "server"); at most 1,765 B
+    without ALPN.
+    Instructions, Thumb-2 (armv7-a, -Os, qemu-arm), one handshake to three points, policy 0 /
+    policy 1 compact Keccak / policy 1 fast: ClientHello1 9.53 M (X25519 and P-384 key
+    generation) / 12.10 M / 10.76 M; ServerHello and key exchange 4.36 M / 11.74 M / 8.08 M;
+    to the handshake keys 13.94 M / 23.88 M / 18.88 M. The differences match 16.9's
+    ML-KEM-768 KeyGen and DecapsFromSeed counts.
+  Documents: _net/README.md (both copies of the ssftlsc key exchange line, which said "X25519
+  or P-256 ECDH"; a key exchange groups bullet with the policy, sizes, costs and alerts; the
+  hybrid ServerHello size; SSF_TLSC_CH_SIZE and ClientHello1 figures and the new option's
+  rules; session and X25519MLKEM768 resource notes); ssfmlkem.md (ssftlsc uses KeyGen and
+  DecapsFromSeed); features.sh rows and header. The README TLS row is unchanged: 13.3-14.1 KB
+  and 4.7-13.9 KB still read "13-14 KB" and "4.7-14 KB".
+  Flagged, not changed: _net/README.md holds two copies of the ssftlsc section (one with
+  Resources, one with Functions) and of the ssfnetsock text; SSFHTTPC fails with P-256 off
+  (above); _SSFTLSCKeyShareOffered follows the policy, not the ClientHello actually sent, so a
+  test that injects a ClientHello must match the policy (why the RFC 8448 replays are
+  compiled out at policy 2).
 

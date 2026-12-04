@@ -78,7 +78,7 @@ void (*_SSFSHA3ScrubTestHook)(const void *buf, size_t len) = NULL;
 typedef struct
 {
     uint64_t c[5];
-    uint64_t row[5];
+    uint64_t row[2];
     uint64_t carry;
 } _SSFSHA3Temp_t;
 #endif /* SSF_SHA3_BUILD_COMPACT */
@@ -122,7 +122,7 @@ static const uint8_t _SSFSHA3Pi[SSF_SHA3_PI_CYCLE_LANES] =
     15u, 23u, 19u, 13u, 12u, 2u, 20u, 14u, 22u, 9u, 6u, 1u
 };
 
-/* (x + k) mod 5 for x + k in 0..9, so column and row indexing needs no division. */
+/* (x + k) mod 5 for x + k in 0..9, so theta's column indexing needs no division. */
 static const uint8_t _SSFSHA3Mod5[10] = { 0u, 1u, 2u, 3u, 4u, 0u, 1u, 2u, 3u, 4u };
 
 /* --------------------------------------------------------------------------------------------- */
@@ -130,9 +130,13 @@ static const uint8_t _SSFSHA3Mod5[10] = { 0u, 1u, 2u, 3u, 4u, 0u, 1u, 2u, 3u, 4u
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSHA3Round(uint64_t *a, _SSFSHA3Temp_t *t, uint8_t ir)
 {
-    uint8_t x;
-    uint8_t y;
-    uint8_t i;
+    uint32_t x;
+    uint32_t y;
+    uint32_t i;
+    uint32_t n;
+    uint32_t lo;
+    uint32_t hi;
+    uint32_t swap;
     uint64_t d;
     uint64_t next;
 
@@ -144,33 +148,50 @@ static void _SSFSHA3Round(uint64_t *a, _SSFSHA3Temp_t *t, uint8_t ir)
     for (x = 0; x < 5u; x++)
     {
         d = t->c[_SSFSHA3Mod5[x + 4u]] ^ SSF_SHA3_ROL64(t->c[_SSFSHA3Mod5[x + 1u]], 1u);
-        for (y = 0; y < 25u; y += 5u)
-        {
-            a[x + y] ^= d;
-        }
+        a[x] ^= d;
+        a[x + 5u] ^= d;
+        a[x + 10u] ^= d;
+        a[x + 15u] ^= d;
+        a[x + 20u] ^= d;
     }
 
-    /* Rho and pi: move each lane along the single 24-lane pi cycle, rotating it as it moves */
+    /* Rho and pi: move each lane along the single 24-lane pi cycle, rotating it as it moves. */
+    /* The lane is rotated as two 32-bit halves: a 64-bit rotate by an amount read from a    */
+    /* table is slow on 32-bit cores.                                                        */
     t->carry = a[1];
     for (i = 0; i < SSF_SHA3_PI_CYCLE_LANES; i++)
     {
         next = a[_SSFSHA3Pi[i]];
-        a[_SSFSHA3Pi[i]] = SSF_SHA3_ROL64(t->carry, _SSFSHA3Rho[i]);
+        lo = (uint32_t)t->carry;
+        hi = (uint32_t)(t->carry >> 32);
+        n = _SSFSHA3Rho[i];
+
+        /* Is the rotation 32 bits or more? */
+        if ((n & 32u) != 0u)
+        {
+            /* Yes, swap the halves, which rotates by 32 */
+            swap = lo;
+            lo = hi;
+            hi = swap;
+        }
+
+        /* Rotate by the amount left, 1 to 31: no rho amount is a multiple of 32 */
+        n &= 31u;
+        a[_SSFSHA3Pi[i]] = (((uint64_t)((hi << n) | (lo >> (32u - n)))) << 32) |
+                           ((lo << n) | (hi >> (32u - n)));
         t->carry = next;
     }
 
-    /* Chi: nonlinear mix along each row */
+    /* Chi: nonlinear mix along each row, in place; only the first two lanes are needed again */
     for (y = 0; y < 25u; y += 5u)
     {
-        for (x = 0; x < 5u; x++)
-        {
-            t->row[x] = a[y + x];
-        }
-        for (x = 0; x < 5u; x++)
-        {
-            a[y + x] = t->row[x] ^
-                       ((~t->row[_SSFSHA3Mod5[x + 1u]]) & t->row[_SSFSHA3Mod5[x + 2u]]);
-        }
+        t->row[0] = a[y];
+        t->row[1] = a[y + 1u];
+        a[y] ^= (~a[y + 1u]) & a[y + 2u];
+        a[y + 1u] ^= (~a[y + 2u]) & a[y + 3u];
+        a[y + 2u] ^= (~a[y + 3u]) & a[y + 4u];
+        a[y + 3u] ^= (~a[y + 4u]) & t->row[0];
+        a[y + 4u] ^= (~t->row[0]) & t->row[1];
     }
 
     /* Iota: break symmetry with the round constant */
@@ -328,42 +349,56 @@ void SSFSHA3KeccakF1600(uint64_t state[SSF_SHA3_STATE_LANES])
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSHA3AbsorbBytes(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen)
 {
-    uint64_t lane;
-    uint8_t i;
+    uint64_t *state = context->state;
+    uint8_t pos = context->pos;
+    uint8_t rate = context->rate;
 
-    while (inLen > 0u)
+    /* XOR in single bytes up to the next lane boundary */
+    while ((inLen > 0u) && ((pos & 7u) != 0u))
     {
-        /* Is the position on a lane boundary with a whole lane of input left? */
-        if (((context->pos & 7u) == 0u) && (inLen >= SSF_SHA3_LANE_BYTE_SIZE))
-        {
-            /* Yes, XOR in a whole little-endian lane */
-            lane = 0;
-            for (i = 0; i < SSF_SHA3_LANE_BYTE_SIZE; i++)
-            {
-                lane |= ((uint64_t)in[i]) << (8u * i);
-            }
-            context->state[context->pos >> 3] ^= lane;
-            context->pos = (uint8_t)(context->pos + SSF_SHA3_LANE_BYTE_SIZE);
-            in += SSF_SHA3_LANE_BYTE_SIZE;
-            inLen -= SSF_SHA3_LANE_BYTE_SIZE;
-        }
-        else
-        {
-            /* No, XOR in one byte at its place in its lane */
-            context->state[context->pos >> 3] ^= ((uint64_t)*in) << (8u * (context->pos & 7u));
-            context->pos++;
-            in++;
-            inLen--;
-        }
+        state[pos >> 3] ^= ((uint64_t)*in) << (8u * (pos & 7u));
+        pos++;
+        in++;
+        inLen--;
+    }
+
+    /* Did those bytes fill the rate part of the state? */
+    if (pos == rate)
+    {
+        /* Yes, permute and start a new block */
+        _SSFSHA3KeccakF1600(state);
+        pos = 0;
+    }
+
+    /* XOR in whole little-endian lanes; the position is on a lane boundary or no input is left */
+    while (inLen >= SSF_SHA3_LANE_BYTE_SIZE)
+    {
+        state[pos >> 3] ^= ((uint64_t)in[0]) | (((uint64_t)in[1]) << 8) |
+                           (((uint64_t)in[2]) << 16) | (((uint64_t)in[3]) << 24) |
+                           (((uint64_t)in[4]) << 32) | (((uint64_t)in[5]) << 40) |
+                           (((uint64_t)in[6]) << 48) | (((uint64_t)in[7]) << 56);
+        pos = (uint8_t)(pos + SSF_SHA3_LANE_BYTE_SIZE);
+        in += SSF_SHA3_LANE_BYTE_SIZE;
+        inLen -= SSF_SHA3_LANE_BYTE_SIZE;
 
         /* Is the rate part of the state full? */
-        if (context->pos == context->rate)
+        if (pos == rate)
         {
             /* Yes, permute and start a new block */
-            _SSFSHA3KeccakF1600(context->state);
-            context->pos = 0;
+            _SSFSHA3KeccakF1600(state);
+            pos = 0;
         }
     }
+
+    /* XOR in the bytes left; they are short of a lane, so they cannot fill the rate */
+    while (inLen > 0u)
+    {
+        state[pos >> 3] ^= ((uint64_t)*in) << (8u * (pos & 7u));
+        pos++;
+        in++;
+        inLen--;
+    }
+    context->pos = pos;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -386,41 +421,48 @@ static void _SSFSHA3Pad(SSFSHA3Context_t *context)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSHA3SqueezeBytes(SSFSHA3Context_t *context, uint8_t *out, size_t outSize)
 {
+    uint64_t *state = context->state;
     uint64_t lane;
-    uint8_t i;
+    uint8_t pos = context->pos;
+    uint8_t rate = context->rate;
 
     while (outSize > 0u)
     {
         /* Has all of the rate part been output? */
-        if (context->pos == context->rate)
+        if (pos == rate)
         {
             /* Yes, permute for the next block */
-            _SSFSHA3KeccakF1600(context->state);
-            context->pos = 0;
+            _SSFSHA3KeccakF1600(state);
+            pos = 0;
         }
 
         /* Is the position on a lane boundary with room for a whole lane of output? */
-        if (((context->pos & 7u) == 0u) && (outSize >= SSF_SHA3_LANE_BYTE_SIZE))
+        if (((pos & 7u) == 0u) && (outSize >= SSF_SHA3_LANE_BYTE_SIZE))
         {
             /* Yes, write a whole little-endian lane */
-            lane = context->state[context->pos >> 3];
-            for (i = 0; i < SSF_SHA3_LANE_BYTE_SIZE; i++)
-            {
-                out[i] = (uint8_t)(lane >> (8u * i));
-            }
-            context->pos = (uint8_t)(context->pos + SSF_SHA3_LANE_BYTE_SIZE);
+            lane = state[pos >> 3];
+            out[0] = (uint8_t)lane;
+            out[1] = (uint8_t)(lane >> 8);
+            out[2] = (uint8_t)(lane >> 16);
+            out[3] = (uint8_t)(lane >> 24);
+            out[4] = (uint8_t)(lane >> 32);
+            out[5] = (uint8_t)(lane >> 40);
+            out[6] = (uint8_t)(lane >> 48);
+            out[7] = (uint8_t)(lane >> 56);
+            pos = (uint8_t)(pos + SSF_SHA3_LANE_BYTE_SIZE);
             out += SSF_SHA3_LANE_BYTE_SIZE;
             outSize -= SSF_SHA3_LANE_BYTE_SIZE;
         }
         else
         {
             /* No, write one byte from its place in its lane */
-            *out = (uint8_t)(context->state[context->pos >> 3] >> (8u * (context->pos & 7u)));
-            context->pos++;
+            *out = (uint8_t)(state[pos >> 3] >> (8u * (pos & 7u)));
+            pos++;
             out++;
             outSize--;
         }
     }
+    context->pos = pos;
 }
 
 /* --------------------------------------------------------------------------------------------- */

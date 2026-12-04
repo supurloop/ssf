@@ -11,7 +11,7 @@ extern "C" {
 /* 1 builds ssfsha3, 0 compiles it to nothing (ssfsha3.md) */
 #define SSF_SHA3_CONFIG_ENABLE (1u)
 
-/* 1 uses the fused-round Keccak-f[1600]: 3 to 4x faster, 1.0 to 1.4 KB more flash (ssfsha3.md) */
+/* 1 uses the fused-round Keccak-f[1600]: 2x faster or more, 0.9-1.2 KB more flash (ssfsha3.md) */
 #define SSF_SHA3_CONFIG_FAST_PERMUTATION (0u)
 
 #ifdef __cplusplus

@@ -496,6 +496,52 @@ static void _UTEmptyMessage(uint8_t domain, uint32_t rate, const uint8_t *expect
     SSF_ASSERT(memcmp(bytes, expected, expectedLen) == 0);
 }
 
+/* Permutes a 200-byte state through the public permutation. */
+static void _UTRefPermute(uint8_t *bytes)
+{
+    uint64_t lanes[SSF_SHA3_STATE_LANES];
+
+    _UTBytesToLanes(bytes, lanes);
+    SSFSHA3KeccakF1600(lanes);
+    _UTLanesToBytes(lanes, bytes);
+}
+
+/* Reference sponge on a byte-wise state, one byte at a time (FIPS 202 Algorithm 8 and B.2). */
+static void _UTRefSponge(uint32_t rate, uint8_t domain, const uint8_t *msg, size_t msgLen,
+                         uint8_t *out, size_t outLen)
+{
+    uint8_t bytes[SSF_SHA3_STATE_BYTE_SIZE];
+    uint32_t pos = 0;
+    size_t i;
+
+    SSF_ASSERT((rate >= 8u) && (rate <= SSF_SHA3_SPONGE_MAX_RATE_BYTE_SIZE));
+    memset(bytes, 0, sizeof(bytes));
+    for (i = 0; i < msgLen; i++)
+    {
+        bytes[pos] ^= msg[i];
+        pos++;
+        if (pos == rate)
+        {
+            _UTRefPermute(bytes);
+            pos = 0;
+        }
+    }
+    bytes[pos] ^= domain;
+    bytes[rate - 1u] ^= 0x80u;
+    _UTRefPermute(bytes);
+    pos = 0;
+    for (i = 0; i < outLen; i++)
+    {
+        if (pos == rate)
+        {
+            _UTRefPermute(bytes);
+            pos = 0;
+        }
+        out[i] = bytes[pos];
+        pos++;
+    }
+}
+
 /* SHA-3 sizes in the order 224, 256, 384, 512, with their rates in bytes. */
 static const uint16_t _utBits[4] = { 224u, 256u, 384u, 512u };
 static const size_t _utRates[4] =
@@ -880,6 +926,9 @@ void SSFSHA3UnitTest(void)
         {
             SSF_ASSERT(rho[t] == (((t + 1u) * (t + 2u)) / 2u) % 64u);
             SSF_ASSERT((rho[t] >= 1u) && (rho[t] <= 63u));
+
+            /* The compact round rotates on 32-bit halves by rho mod 32, which must not be 0 */
+            SSF_ASSERT((rho[t] % 32u) != 0u);
             nx = y;
             y = ((2u * x) + (3u * y)) % 5u;
             x = nx;
@@ -1048,7 +1097,7 @@ void SSFSHA3UnitTest(void)
         SSF_ASSERT(_scrubCalls == 2u);
         SSF_ASSERT(_scrubDirty == 0u);
         SSF_ASSERT(_scrubLen == ((SSF_SHA3_CONFIG_FAST_PERMUTATION == 1u) ?
-                                 (25u * sizeof(uint64_t)) : (11u * sizeof(uint64_t))));
+                                 (25u * sizeof(uint64_t)) : (8u * sizeof(uint64_t))));
         SSF_ASSERT(memcmp(lanes, _keccakZeroTwice, sizeof(lanes)) == 0);
     }
 
@@ -1069,7 +1118,7 @@ void SSFSHA3UnitTest(void)
             SSF_ASSERT(_scrubCalls == 1u);
             SSF_ASSERT(_scrubDirty == 0u);
             SSF_ASSERT(_scrubLen == ((fast == 1u) ? (25u * sizeof(uint64_t)) :
-                                     (11u * sizeof(uint64_t))));
+                                     (8u * sizeof(uint64_t))));
             SSF_ASSERT(memcmp(lanes, _keccakZeroOnce, sizeof(lanes)) == 0);
         }
     }
@@ -1495,6 +1544,56 @@ void SSFSHA3UnitTest(void)
 
         _SSFSHA3ScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
+    }
+
+    /* ---- T28: three-piece absorb and squeeze splits at small and large rates equal a ---- */
+    /* ---- byte-at-a-time reference sponge                                             ---- */
+    {
+        static const uint8_t rates[6] = { 8u, 16u, 72u, 136u, 168u, 192u };
+        static const uint8_t domains[6] = { 0x01u, 0x7Fu, 0x06u, 0x1Fu, 0x1Fu, 0x04u };
+        static uint8_t msg[3u * 192u];
+        static uint8_t ref[sizeof(msg)];
+        static uint8_t out[sizeof(msg) + 1u];
+        SSFSHA3Context_t ctx;
+        uint32_t r;
+        uint32_t k;
+        size_t len;
+        size_t p;
+        size_t n;
+        size_t i;
+
+        for (i = 0; i < sizeof(msg); i++) msg[i] = (uint8_t)((i * 167u) + 13u);
+        for (r = 0; r < sizeof(rates); r++)
+        {
+            /* Total length: ending inside a lane, then ending on a block boundary */
+            for (k = 0; k < 2u; k++)
+            {
+                len = (k == 0u) ? ((2u * (size_t)rates[r]) + 19u) : (3u * (size_t)rates[r]);
+                _UTRefSponge(rates[r], domains[r], msg, len, ref, len);
+
+                /* First piece p bytes: through one block, a lane and one byte into the next */
+                for (p = 0; p <= ((size_t)rates[r] + 9u); p++)
+                {
+                    /* Second piece n bytes: short ones, then those around one block */
+                    for (n = 0; n <= ((size_t)rates[r] + 9u); n++)
+                    {
+                        if ((n > 24u) && ((n + 9u) < rates[r])) continue;
+                        if ((p + n) > len) continue;
+                        SSFSHA3SpongeBegin(&ctx, rates[r], domains[r]);
+                        SSFSHA3SpongeAbsorb(&ctx, msg, p);
+                        SSFSHA3SpongeAbsorb(&ctx, &msg[p], n);
+                        SSFSHA3SpongeAbsorb(&ctx, &msg[p + n], len - p - n);
+                        memset(out, 0xA5, sizeof(out));
+                        SSFSHA3SpongeSqueeze(&ctx, out, p);
+                        SSFSHA3SpongeSqueeze(&ctx, &out[p], n);
+                        SSFSHA3SpongeSqueeze(&ctx, &out[p + n], len - p - n);
+                        SSFSHA3SpongeDeInit(&ctx);
+                        SSF_ASSERT(memcmp(out, ref, len) == 0);
+                        SSF_ASSERT(out[len] == 0xA5u);
+                    }
+                }
+            }
+        }
     }
 
 #if SSF_SHA3_OSSL_VERIFY == 1

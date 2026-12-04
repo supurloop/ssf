@@ -147,6 +147,7 @@ typedef struct
 #define SSF_FS_SECTOR_DATA (1u)              /* Valid header of the volume's generation */
 #define SSF_FS_SECTOR_ERASED (2u)            /* Blank, header not yet written */
 #define SSF_FS_SECTOR_NEEDS_ERASE (3u)
+#define SSF_FS_SECTOR_EXCLUDED (4u)         /* Erase failed; unused until the next Mount (D31) */
 
 /* Location of one extent: sector index and slot index within it */
 typedef struct
@@ -229,6 +230,10 @@ void _SSFFSHeaderEncodeForTest(const SSFFSHeader_t *hdr, uint8_t *buf, size_t bu
 bool _SSFFSHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSHeader_t *hdr);
 void _SSFFSSlotEncodeForTest(const SSFFSSlot_t *slot, uint8_t *buf, size_t bufSize);
 bool _SSFFSSlotDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slot);
+bool _SSFFSStepPlanForTest(const SSFFSSector_t *sector, uint16_t count, uint16_t active,
+                           uint16_t victim, uint16_t *dest, uint16_t *newActive);
+bool _SSFFSChooseStepForTest(const SSFFSSector_t *sector, uint16_t count, uint16_t active,
+                             uint16_t *victim);
 #endif /* SSF_CONFIG_FS_UNIT_TEST */
 
 #ifdef __cplusplus

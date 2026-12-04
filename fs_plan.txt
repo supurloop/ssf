@@ -71,6 +71,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M05 done 2026-12-04 (21.6).
              FS-M06 detailed plan written 2026-12-04 (section 22); D87..D90 approved
              2026-12-04 as recommended.
+             FS-M06 done 2026-12-04 (22.6).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -2682,3 +2683,46 @@ D90  Freeing an index entry held by a tombstone.
 
 22.5 Done when
   Tests pass at P = 16 and P = 1 (spot-checked; ASan/UBSan); full Linux binary builds.
+
+22.6 Result (2026-12-04)
+  Done. SSFFSReclaim and lazy reclaim in WriteFile/Remove implemented in _storage/ssffs.c:
+  a space model shared by the allocator, the reclaim chooser and Stat (_SSFFSFreeOf,
+  _SSFFSStepPlan, _SSFFSChooseStep, _SSFFSStepModel), the step itself
+  (_SSFFSReclaimSector: verbatim copies with the same sequence, previous versions dropped,
+  obsolete unit, erase, verify, header with count + 1, tombstone release), D90 release
+  (_SSFFSReleaseStep), the D30 unit of work (_SSFFSAppStep) and SSF_FS_SECTOR_EXCLUDED.
+  Stat reclaimableBytes counts closed-sector gaps; maxWriteBytes runs the chooser on a RAM
+  copy of the sector table (16 bytes x SSF_FS_MAX_SECTORS of stack). WriteExtent no longer
+  moves the active sector; the write paths set it.
+  Findings during implementation (amend 22.2):
+  - The duplicate check planned in 22.2 is not needed and was removed: Mount takes the
+    first valid copy in sector order, so an interrupted relocation's copies resolve to one
+    sector. If the destination's copies win, the victim's remainder fits its room (the
+    torn-slot margin); if the victim's win, the destination holds only garbage and is a
+    zero-live victim. RAM never holds duplicates (a failed step already points RAM at
+    the copies it made). Mutations removing it survived, which is how this was found.
+  - Restoring a lost reserve gains no free bytes, so a free-bytes-only score never chose
+    it (reachable after a cut while relocating into the reserve). The score key now ranks
+    "has an empty sector" above free bytes (_SSFFSKeyOf).
+  - A tombstone-only entry being re-created could be released by lazy reclaim during the
+    same WriteFile, which then committed into a zeroed entry (live bytes leaked; found by
+    the random workload). The commit now sets the entry up again if it was released.
+  - Lazy and modelled reclaim share a step bound, 2 x sectorCount + 2, so Stat and
+    WriteFile agree even in the pathological case.
+  - The simulator cannot fail verify-blank on its own (erase clears unreadable marks);
+    erase failure covers the same exclusion path.
+  - Not tested here (FS-V01): repeated cuts during recovery.
+  Tests: ReclaimStep (nothing useful, fully stale victim with exact op counts and header,
+  mixed victim A into a data sector, mixed victim B into the reserve, two needs-erase
+  sectors with moreWork), ReclaimPlan (planner hooks on model tables: best fit, empty
+  destination by erase count, active hand-over, torn-slot margin, no destination, tie by
+  erase count, needs erase first, reserve restored first, nothing useful), ReclaimRelease
+  (D90 fewest live, Mount agrees), ReclaimFaults (erase failure -> DEVICE, excluded, Mount
+  -> needs erase -> erased first; unreadable source -> DEVICE with no flash ops), ReclaimCuts
+  (clean and torn cut at every op of steps A and B; after Mount all files intact, Reclaim
+  completes, a file of maxWriteBytes writes), ReclaimSpace (40 fragmented states: exactly
+  maxWriteBytes writes, one more byte is FULL; four 1500-op random workloads on 3, 4 and 8
+  sectors against a RAM oracle, exact without removes, never overstated with removes).
+  M05 tests changed as planned: write after Remove on a full volume now succeeds; at the
+  file limit a new name is created by releasing a tombstone. Pass at P = 16 and P = 1 with
+  ASan/UBSan and at -O3; full Linux build links. Mutation check: 21 mutants, all killed.

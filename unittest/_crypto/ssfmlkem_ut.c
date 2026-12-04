@@ -37,10 +37,18 @@
 #include "ssfsha3.h"
 
 #if (SSF_CONFIG_HAVE_OPENSSL == 1) && (SSF_CONFIG_MLKEM_UNIT_TEST == 1)
+#include <openssl/opensslv.h>
+/* Are the OpenSSL headers 3.5 or later, the first with ML-KEM (OSSL_PKEY_PARAM_ML_KEM_SEED)? */
+#if OPENSSL_VERSION_NUMBER >= 0x30500000L
+/* Yes, cross-check against OpenSSL */
 #define SSF_MLKEM_OSSL_VERIFY 1
 #include <openssl/evp.h>
 #include <openssl/params.h>
 #include <openssl/core_names.h>
+#else
+/* No, skip the OpenSSL cross-check */
+#define SSF_MLKEM_OSSL_VERIFY 0
+#endif
 #else
 #define SSF_MLKEM_OSSL_VERIFY 0
 #endif

@@ -25,7 +25,7 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              changed.
 Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
              C13 lists what was checked and found sound.
-             Fixed: C01, C02, C03, C04, C05, C06, C07, C08, C09, C10, P01, P02.
+             Fixed: C01, C02, C03, C04, C05, C06, C07, C08, C09, C10, P01, P02, P03.
 
 Summary
 -------
@@ -391,7 +391,7 @@ C11. Doc vs code mismatches                                                     
        state inside DISCONNECTED): IsReady() is true there and TxPublish() accepts (C01).
        DONE with C01.
     8. ssfmqttc.md:199: "a PINGRESP other than exactly D0 00" is PROTOCOL; D0 80 00 is
-       accepted (P03).
+       accepted (P03). DONE with P03.
     9. ssfmqttc.md:345-346: "does not copy the password" (C05). DONE with C05.
     10. mqtt_rfc_audit.txt MQTT-IOP-05 status text still says "printable ASCII"; code and
         docs now validate full UTF-8. Stale text, not a regression.
@@ -534,7 +534,7 @@ P02. Encoder length sums wrap: a bad length passes the size check and memcpy ove
              mqttcsmall, mqttctopic64k, mqttcbig; XC16 compiles of ssfmqttpkt.c and
              ssfmqttc.c with no warnings; doccheck (only the C11 item 11 failure).
 
-P03. Non-minimal remaining-length encodings are accepted                             INFO
+P03. Non-minimal remaining-length encodings are accepted                             INFO  DONE
     Where  : ssfmqttpkt.c:274-283; header comment at :720 ("exactly a PINGRESP (D0 00)");
              ssfmqttc.md:199
     Defect : An over-long length encoding (a trailing 0x00 continuation) is accepted: D0 80
@@ -545,6 +545,18 @@ P03. Non-minimal remaining-length encodings are accepted                        
              id 7.
     Fix    : Return MALFORMED when a length byte after the first is 0x00 and ends the
              encoding, or reword the docs.
+    Result : Fixed with (a). _SSFMQTTPktParseFixedHeader() returns MALFORMED when a length byte
+             after the first is 0x00, i.e. a final zero after a continuation; it is judged only
+             once that byte has arrived, and a 0x80 continuation byte (as in 80 01 for 128)
+             stays valid. SSFMQTTPktFrame() and every decoder reject such packets, and the
+             client fails the link with PROTOCOL, as ssfmqttc.md already said for PINGRESP.
+             ssfmqttc.md's PROTOCOL row and the MALFORMED comment in ssfmqttpkt.h name the case.
+             Tests: SSFMQTTPkt Frame: D0 80 is INCOMPLETE, D0 80 00 and 40 82 80 80 00 00 07 are
+             MALFORMED with pktLen 0, DecodePingResp / DecodePubAck reject them, and minimal 2-
+             and 3-byte lengths still frame; SSFMQTTC ScenarioRxLenNonMinimal: an injected D0 80
+             00 ends the connection with PROTOCOL. Both failed before the fix. Checked:
+             SSFMQTTPkt, SSFMQTTC, SSFAWSProv unit tests; config rows thread0, mqttcsmall; XC16
+             compile of ssfmqttpkt.c with no warnings; doccheck (only the C11 item 11 failure).
 
 ===============================================================================
 SECTION 3. CHECKED AND FOUND SOUND (C13)

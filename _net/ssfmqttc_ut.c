@@ -1880,6 +1880,26 @@ static void _SSFMQTTCUTScenarioRxLen16(void)
 #endif /* SSF_CONFIG_MQTTPKT_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests a PINGRESP with a non-minimal length encoding ends the connection (P03).                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioRxLenNonMinimal(void)
+{
+    static const SSFMQTTCUTEventRec_t expected[] =
+    { { SSF_MQTTC_EVENT_DISCONNECTED, SSF_MQTTC_REASON_PROTOCOL } };
+    static const uint8_t ping2[] = { 0xD0, 0x80, 0x00 };
+    SSFMQTTCOpts_t opts;
+
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(ping2));
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
+    _SSFMQTTCUTExpectEvents(expected, 1);
+    _SSFMQTTCUTEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns the length of a PUBLISH built in buf: 'x' topic, first payloadWritten 'y' bytes.      */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFMQTTCUTBuildPublish(uint8_t *buf, size_t size, uint8_t b0, size_t topicLen,
@@ -5597,6 +5617,7 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTScenarioSubAckMismatch();
     _SSFMQTTCUTScenarioProtocolErrors();
     _SSFMQTTCUTScenarioRxOverflow();
+    _SSFMQTTCUTScenarioRxLenNonMinimal();
 #if SSF_CONFIG_MQTTPKT_UNIT_TEST == 1
     _SSFMQTTCUTScenarioRxLen16();
 #endif

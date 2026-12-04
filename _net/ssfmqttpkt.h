@@ -82,7 +82,7 @@ typedef enum
 
 typedef enum
 {
-    SSF_MQTT_PKT_FRAME_MALFORMED,    /* Header invalid or length over SIZE_MAX; no resync */
+    SSF_MQTT_PKT_FRAME_MALFORMED,    /* Header invalid, length non-minimal or over SIZE_MAX */
     SSF_MQTT_PKT_FRAME_INCOMPLETE,   /* More bytes needed */
     SSF_MQTT_PKT_FRAME_COMPLETE      /* A whole packet is present at the start of the buffer */
 } SSFMQTTPktFrame_t;

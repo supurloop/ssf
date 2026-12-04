@@ -291,6 +291,8 @@ static SSFMQTTPktFrame_t _SSFMQTTPktParseFixedHeader(const uint8_t *buf, size_t 
     {
         if (i >= bufLen) return SSF_MQTT_PKT_FRAME_INCOMPLETE;
         remaining += ((uint32_t)(buf[i] & SSF_MQTT_VLI_VALUE_MASK)) * mult;
+        /* Does a final 0x00 after a continuation pad the length past its shortest form? */
+        if ((i > 1) && (buf[i] == 0)) return SSF_MQTT_PKT_FRAME_MALFORMED;
         if ((buf[i] & SSF_MQTT_VLI_CONTINUE) == 0) break;
         mult *= SSF_MQTT_VLI_BASE;
     }

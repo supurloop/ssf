@@ -158,6 +158,29 @@ static void _SSFMQTTPktUTFrame(void)
         SSF_ASSERT(pktLen == 0);
         _SSFMQTTPktSizeMaxForTest = UINT32_MAX;
     }
+
+    /* P03: a length encoded in more bytes than needed (a final 0x00 after a continuation) */
+    {
+        static const uint8_t ping2[] = { 0xD0, 0x80, 0x00 };
+        static const uint8_t ack4[] = { 0x40, 0x82, 0x80, 0x80, 0x00, 0x00, 0x07 };
+        static const uint8_t len128[] = { 0x30, 0x80, 0x01 };                  /* Minimal 128 */
+        static const uint8_t len0x4000[] = { 0x30, 0x80, 0x80, 0x01 };         /* Minimal 16384 */
+        uint16_t id;
+
+        SSF_ASSERT(SSFMQTTPktFrame(ping2, 2, &pktLen) == SSF_MQTT_PKT_FRAME_INCOMPLETE);
+        SSF_ASSERT(SSFMQTTPktFrame(ping2, sizeof(ping2), &pktLen) == SSF_MQTT_PKT_FRAME_MALFORMED);
+        SSF_ASSERT(pktLen == 0);
+        SSF_ASSERT(SSFMQTTPktFrame(ack4, sizeof(ack4), &pktLen) == SSF_MQTT_PKT_FRAME_MALFORMED);
+        SSF_ASSERT(SSFMQTTPktDecodePingResp(ping2, sizeof(ping2)) == false);
+        SSF_ASSERT(SSFMQTTPktDecodePubAck(ack4, sizeof(ack4), &id) == false);
+        /* Minimal multi-byte lengths still frame */
+        SSF_ASSERT(SSFMQTTPktFrame(len128, sizeof(len128), &pktLen) ==
+                   SSF_MQTT_PKT_FRAME_INCOMPLETE);
+        SSF_ASSERT(pktLen == (128u + 3u));
+        SSF_ASSERT(SSFMQTTPktFrame(len0x4000, sizeof(len0x4000), &pktLen) ==
+                   SSF_MQTT_PKT_FRAME_INCOMPLETE);
+        SSF_ASSERT(pktLen == (16384u + 4u));
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */

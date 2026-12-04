@@ -139,7 +139,8 @@ This library has added support to deinitialize interfaces that have initializati
 > for the life of the program; objects and buffers the caller owns are excluded. **Peak Stack**
 > is the deepest call chain of any public function, dependencies included; a call through a
 > function pointer (an application callback, a transport) adds that function's own stack.
-> **Heap** is the typical amount allocated at run time; the module doc gives the formula.
+> **Heap** says whether the module allocates at run time; its module doc gives the typical
+> amount and the formula.
 > **Reentrant** indicates whether the module can be safely called from independent execution
 > contexts simultaneously — i.e., it holds no shared mutable state between calls.
 
@@ -151,8 +152,8 @@ Efficient data structure primitives for embedded systems, designed to avoid dyna
 |--------|-------------|-------|------------|------------|------|-----------|
 | [Byte FIFO](_struct/ssfbfifo.md) | Interrupt-safe byte FIFO with single-byte and multi-byte put/get | 490–760 B | — | 16 B | — | Yes |
 | [Linked List](_struct/ssfll.md) | Doubly-linked list supporting FIFO and stack behaviors | 680 B | — | 24 B | — | Yes |
-| [Sorted Linked List](_struct/ssfsll.md) | Doubly-linked list with caller-supplied comparison + ascending/descending sort order | 890 B | — | 24 B⁵¹ | — | Yes |
-| [Memory Pool](_struct/ssfmpool.md) | Fixed-size block memory pool with no fragmentation | 640 B | — | 56 B | [blocks × (size + 20 B)](_struct/ssfmpool.md#resources) | Yes |
+| [Sorted Linked List](_struct/ssfsll.md) | Doubly-linked list with caller-supplied comparison + ascending/descending sort order | 890 B | — | 24 B | — | Yes |
+| [Memory Pool](_struct/ssfmpool.md) | Fixed-size block memory pool with no fragmentation | 640 B | — | 56 B | [Yes](_struct/ssfmpool.md#resources) | Yes |
 | [Heap](_struct/ssfheap.md) | Integrity-checked heap with double-free detection and mark-based ownership tracking | 1.7 KB | — | 160 B | — | No¹⁹ |
 
 #### [Codecs](_codec/README.md)
@@ -394,7 +395,6 @@ User-facing input parsing and presentation interfaces.
 
 ¹⁸ Concurrent calls to `SSFRTCGetUnixNow` from multiple contexts are safe (read-only after init). Enable `SSF_CONFIG_ENABLE_THREAD_SUPPORT` if `SSFRTCSetUnixNow` may be called concurrently with `SSFRTCGetUnixNow`.
 
-⁵¹ Plus the caller's compare function, called during insertion.
 
 ⁵² Peak stack is in the time decoders (`SSFASN1DecGetTime`, `SSFASN1DecGetDateTime`) — the frame holds a `SSFDTimeStruct_t` (~32 B) plus a handful of `uint32_t` field locals (year/month/day/hour/minute/second) plus the parent TLV cursor. All other decoders peak well under this; the encoder pass uses a smaller frame.
 

@@ -45,10 +45,12 @@ D02 Min and max: min is every lever at its smallest supported value with optiona
 D03 Method: measured on Cortex-M4, arm-none-eabi-gcc -Os, with tools/stack-usage.
 D04 Flash: the module's own text + rodata only; a short "needs" note names its SSF
     dependencies. Peak stack includes the dependencies' frames (it follows the call chain).
-D05 README footnotes: at most one short line per module naming the levers that drive the
-    range. Call chains, per-CPU figures and optimization history are dropped. Non-resource
-    notes (reentrancy caveats, "includes 1 KB table") stay, shortened.
-D06 Heap: the README Heap cell shows the typical range, linked to the module doc. The module
+D05 README footnotes: none on the Flash / Static RAM / Peak Stack / Heap cells (user,
+    2026-12-04; replaces "one lever line per module"). Levers, caveats and dependencies go in
+    the module doc's Resources section. Footnotes on other columns (reentrancy caveats) stay.
+D06 Heap: the README Heap cell says "Yes", linked to the module doc's Resources section, when
+    the module allocates (directly or through ssfgobj / ssfmpool), "—" otherwise (user,
+    2026-12-04; replaces "shows the typical range"). The module
     doc gives the typical usage range and a formula for how heap scales with the relevant
     factors (connections, buffer sizes, nodes, payloads). Modules that never allocate show "—".
 D07 Module docs: every module doc gets the same short "Resources" section.

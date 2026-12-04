@@ -94,6 +94,11 @@ callback ([Accuracy](#accuracy)).
   `SSF_SNTPC_CONFIG_IO_POLL_TICKS`, as there is nothing to wait on before the socket exists.
 - **IPv4 only.** A host is an IPv4 literal or a DNS name resolved to IPv4; only the first
   address of a lookup is used. A host holding `:` (an IPv6 literal) makes Start return `false`.
+- **Contract checks (DBC).** Every function checks its arguments and the module state.
+  Internal helpers with nothing to check have no contract checks: `_SSFSNTPCFracToTicks()`,
+  `_SSFSNTPCNTPToUnixSys()`, `_SSFSNTPCDelayTolerance()`, `_SSFSNTPCRandomUpTo()`,
+  `_SSFSNTPCJitter()` and `_SSFSNTPCStartWait()` (every value is valid), `_SSFSNTPCRandom64()`
+  (no arguments) and `_SSFSNTPCPollSoon()` (its only argument is optional).
 
 <a id="lifecycle"></a>
 
@@ -152,7 +157,8 @@ under a second per poll.
 ## [↑](#ssfsntpc--sntpv4-client) Replies and Time
 
 **The request** is 48 bytes: LI 0, version 4, mode 3 (client), every other field zero, and a
-random nonzero 64-bit nonce in the Transmit Timestamp. Nothing in it reveals the device's clock.
+random nonzero 64-bit nonce in the Transmit Timestamp (zero would match a reply whose Origin
+Timestamp is zero). Nothing in it reveals the device's clock.
 
 **A reply is refused** when the first of these checks fails, in this order:
 

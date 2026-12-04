@@ -60,19 +60,19 @@
 #define SSF_SNTPC_NTP_UNIX_OFFSET       (2208988800ll)
 #define SSF_SNTPC_NTP_ERA_SEC           (4294967296ll)
 
-/* C8 limit in ticks; the largest local round trip the parser accepts (callers pass <= 60 s) */
+/* Root distance limit in ticks; the largest local round trip the parser accepts */
 #define SSF_SNTPC_MAX_ROOT_DIST_TICKS   (((SSFPortTick_t)SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS * \
                                           SSF_TICKS_PER_SEC) / 1000u)
 #define SSF_SNTPC_MAX_RTT_TICKS         ((SSFPortTick_t)INT64_MAX / 2u)
 
-/* Query cycle: the retry wait before M04's backoff (U16); datagrams read per pump call (U17) */
+/* The first retry wait after a failed pass; datagrams read per pump call */
 #define SSF_SNTPC_RETRY_TICKS           ((SSFPortTick_t)SSF_TICKS_PER_SEC * 64u)
 #define SSF_SNTPC_MAX_READS_PER_TASK    (4u)
 
 /* SSF_SM_SNTPC must fit SSFSMId_t (int8_t) */
 typedef char _SSFSNTPCSMIdRange[(SSF_SM_MAX <= 127) ? 1 : -1];
 
-/* ssfsm pools (U08): one timer at a time; an API event, a timer event and a pump event at once  */
+/* ssfsm pools: one timer at a time; an API event, a timer event and a pump event at once */
 typedef char _SSFSNTPCSMTimers[(SSF_SM_MAX_ACTIVE_TIMERS >= SSF_SNTPC_SM_TIMERS) ? 1 : -1];
 typedef char _SSFSNTPCSMEvents[(SSF_SM_MAX_ACTIVE_EVENTS >= SSF_SNTPC_SM_EVENTS) ? 1 : -1];
 
@@ -123,6 +123,7 @@ static void _SSFSNTPCReport(SSFSNTPCEvent_t event, uint8_t serverIndex)
 static bool _SSFSNTPCGetEntropy(uint8_t *buf, uint16_t bufLen)
 {
     SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufLen > 0);
 
 #if SSF_CONFIG_SNTPC_UNIT_TEST == 1
     if (_ssfSNTPCUTEntropyFail) return false;
@@ -131,7 +132,7 @@ static bool _SSFSNTPCGetEntropy(uint8_t *buf, uint16_t bufLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if every option is acceptable, else false (U06; D10, D11).                       */
+/* Returns true if every option is acceptable, else false.                                       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFSNTPCOptsOK(const SSFSNTPCOpts_t *opts)
 {
@@ -140,20 +141,28 @@ static bool _SSFSNTPCOptsOK(const SSFSNTPCOpts_t *opts)
 
     SSF_REQUIRE(opts != NULL);
 
+    /* Is the server count out of range? */
     if ((opts->serverCount < 1u) || (opts->serverCount > SSF_SNTPC_CONFIG_MAX_SERVERS))
-    { return false; }
+    {
+        /* Yes */
+        return false;
+    }
     for (i = 0; i < opts->serverCount; i++)
     {
         SSFCStrIn_t host = opts->servers[i].host;
 
-        /* Too long (no NUL within MAX_HOST_SIZE), empty, or an IPv6 literal (D11)? */
+        /* Too long (no NUL within MAX_HOST_SIZE), empty, or an IPv6 literal? */
         if (SSFStrLen(host, SSF_SNTPC_CONFIG_MAX_HOST_SIZE, &len) == false) return false;
         if (len == 0) return false;
         if (memchr(host, ':', len) != NULL) return false;
     }
+    /* Is a poll interval given, and out of range? */
     if ((opts->pollSec != 0) &&
         ((opts->pollSec < SSF_SNTPC_POLL_SEC_MIN) || (opts->pollSec > SSF_SNTPC_POLL_SEC_MAX)))
-    { return false; }
+    {
+        /* Yes */
+        return false;
+    }
     if (opts->resolveTimeout > SSF_SNTPC_TIMEOUT_MAX) return false;
     if (opts->replyTimeout > SSF_SNTPC_TIMEOUT_MAX) return false;
     return true;
@@ -165,9 +174,9 @@ static bool _SSFSNTPCOptsOK(const SSFSNTPCOpts_t *opts)
 static void _SSFSNTPCBuildRequest(uint8_t req[SSF_SNTPC_PKT_SIZE], uint64_t nonce)
 {
     SSF_REQUIRE(req != NULL);
-    SSF_REQUIRE(nonce != 0);   /* A zero Transmit would match a reply with a zero Origin */
+    SSF_REQUIRE(nonce != 0);
 
-    /* LI 0, VN 4, mode 3; every other field zero so the request reveals no clock (DMIN) */
+    /* LI 0, VN 4, mode 3; every other field zero so the request reveals no clock */
     memset(req, 0, SSF_SNTPC_PKT_SIZE);
     req[0] = SSF_SNTPC_REQ_HEADER;
     SSF_PUTU64BE(&req[SSF_SNTPC_OFS_TRANSMIT], nonce);
@@ -189,7 +198,7 @@ static SSFPortTick_t _SSFSNTPCShortToTicksUp(uint32_t shortVal, uint32_t div)
     uint64_t scale = 65536ull * div;
 
     SSF_REQUIRE(div > 0);
-    return (((uint64_t)shortVal * SSF_TICKS_PER_SEC) + scale - 1u) / scale;
+    return ((((uint64_t)shortVal * SSF_TICKS_PER_SEC) + scale) - 1u) / scale;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -205,7 +214,7 @@ static SSFPortTick_t _SSFSNTPCNTPToUnixSys(uint64_t ntp)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the C9 tolerance in ticks: 1 tick + 2^precision s, precision capped at 0 (U12).       */
+/* Returns the negative delay tolerance in ticks: 1 tick + 2^precision s, precision capped at 0. */
 /* --------------------------------------------------------------------------------------------- */
 static SSFPortTick_t _SSFSNTPCDelayTolerance(int8_t precision)
 {
@@ -215,14 +224,13 @@ static SSFPortTick_t _SSFSNTPCDelayTolerance(int8_t precision)
     shift = (uint32_t)(-(int32_t)precision);
     /* Ticks per second is below 2^30, so past a shift of 40 the rounded-up value is 1 tick */
     if (shift >= 40u) return 2u;
-    return 1u + ((SSF_TICKS_PER_SEC + (1ull << shift) - 1u) >> shift);
+    return 1u + (((SSF_TICKS_PER_SEC + (1ull << shift)) - 1u) >> shift);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the result of checking a reply to the request carrying nonce, sent at local tick t1   */
-/* and received at t4 (RFC 5905 8, 7.3, 7.4; checks C2..C9, U12..U14). Fills *timeOut for OK.    */
+/* Returns the check result of a reply to nonce sent at t1, received at t4; *timeOut set if OK.  */
 /* --------------------------------------------------------------------------------------------- */
-static SSFSNTPCReply_t _SSFSNTPCParseReply(const uint8_t *buf, size_t len, uint64_t nonce,
+static SSFSNTPCReply_t _SSFSNTPCParseReply(const uint8_t *buf, size_t bufLen, uint64_t nonce,
                                            SSFPortTick_t t1, SSFPortTick_t t4,
                                            SSFSNTPCTime_t *timeOut)
 {
@@ -244,52 +252,63 @@ static SSFSNTPCReply_t _SSFSNTPCParseReply(const uint8_t *buf, size_t len, uint6
     SSF_REQUIRE(t4 >= t1);
     SSF_REQUIRE((t4 - t1) <= SSF_SNTPC_MAX_RTT_TICKS);
 
-    /* C2: the header; anything after it (extension fields, MAC) is ignored */
-    if (len < SSF_SNTPC_PKT_SIZE) return SSF_SNTPC_REPLY_BAD_LENGTH;
+    /* The header is required; anything after it (extension fields, MAC) is ignored */
+    if (bufLen < SSF_SNTPC_PKT_SIZE) return SSF_SNTPC_REPLY_BAD_LENGTH;
 
-    /* C3: a server reply, NTPv4 or NTPv3 */
     li = (uint8_t)(buf[0] >> 6);
     vn = (uint8_t)((buf[0] >> 3) & 7u);
+    /* Is it something other than an NTPv4 or NTPv3 server reply? */
     if (((buf[0] & 7u) != SSF_SNTPC_MODE_SERVER) || ((vn != 3u) && (vn != 4u)))
-    { return SSF_SNTPC_REPLY_BAD_HEADER; }
+    {
+        /* Yes */
+        return SSF_SNTPC_REPLY_BAD_HEADER;
+    }
 
-    /* C4: the reply to our request; a KoD is acted on only after this */
+    /* Only the reply to our request counts; a KoD is acted on only after this */
     if (SSF_GETU64BE(&buf[SSF_SNTPC_OFS_ORIGIN]) != nonce) return SSF_SNTPC_REPLY_BAD_ORIGIN;
 
-    /* C5: Kiss-o'-Death, before C6 because a KoD usually carries LI 3 */
+    /* Is it a Kiss-o'-Death? Checked before LI because a KoD usually carries LI 3 */
     stratum = buf[1];
     if (stratum == 0)
     {
         const uint8_t *code = &buf[SSF_SNTPC_OFS_REFID];
 
+        /* Yes, which code? */
         if (memcmp(code, "DENY", 4) == 0) return SSF_SNTPC_REPLY_KOD_DENY;
         if (memcmp(code, "RSTR", 4) == 0) return SSF_SNTPC_REPLY_KOD_RSTR;
         if (memcmp(code, "RATE", 4) == 0) return SSF_SNTPC_REPLY_KOD_RATE;
         return SSF_SNTPC_REPLY_KOD_OTHER;
     }
 
-    /* C6: the server is synchronized */
-    if ((stratum >= 16u) || (li == 3u)) return SSF_SNTPC_REPLY_BAD_UNSYNC;
+    /* Is the server unsynchronized? */
+    if ((stratum >= 16u) || (li == 3u))
+    {
+        /* Yes */
+        return SSF_SNTPC_REPLY_BAD_UNSYNC;
+    }
 
-    /* C7 and U13: both server timestamps set, and T3 not before T2 */
     t2 = SSF_GETU64BE(&buf[SSF_SNTPC_OFS_RECEIVE]);
     t3 = SSF_GETU64BE(&buf[SSF_SNTPC_OFS_TRANSMIT]);
-    if ((t2 == 0) || (t3 == 0)) return SSF_SNTPC_REPLY_BAD_TIMESTAMP;
+    /* Is a server timestamp unset? */
+    if ((t2 == 0) || (t3 == 0))
+    {
+        /* Yes */
+        return SSF_SNTPC_REPLY_BAD_TIMESTAMP;
+    }
     srv = t3 - t2;   /* Wraps correctly across an era boundary */
     if ((int64_t)srv < 0) return SSF_SNTPC_REPLY_BAD_TIMESTAMP;
 
-    /* C9 / U12: delay = (T4 - T1) - (T3 - T2), negative only within the tolerance */
+    /* delay = (T4 - T1) - (T3 - T2), negative only within the tolerance */
     rtt = t4 - t1;
     tol = _SSFSNTPCDelayTolerance((int8_t)buf[3]);
-    /* A server interval 3 s past rtt is past any tolerance (at most 1 s + 1 tick); */
-    /* refusing it here also keeps the multiply below from overflowing.              */
+    /* Past any tolerance by 3 s; refused here so the multiply below cannot overflow */
     if ((srv >> 32) >= ((rtt / SSF_TICKS_PER_SEC) + 3u)) return SSF_SNTPC_REPLY_BAD_DELAY;
     srvTicks = ((srv >> 32) * SSF_TICKS_PER_SEC) + _SSFSNTPCFracToTicks((uint32_t)srv);
     delay = (int64_t)rtt - (int64_t)srvTicks;
     if (delay < -(int64_t)tol) return SSF_SNTPC_REPLY_BAD_DELAY;
     if (delay < 0) delay = 0;
 
-    /* C8 / U14: root distance, root delay and dispersion unsigned; halves rounded up */
+    /* Root distance, root delay and dispersion unsigned; halves rounded up */
     uncertainty = (((SSFPortTick_t)delay + 1u) / 2u) +
                   _SSFSNTPCShortToTicksUp(SSF_GETU32BE(&buf[SSF_SNTPC_OFS_ROOT_DELAY]), 2u) +
                   _SSFSNTPCShortToTicksUp(SSF_GETU32BE(&buf[SSF_SNTPC_OFS_ROOT_DISP]), 1u);
@@ -342,12 +361,14 @@ static SSFPortTick_t _SSFSNTPCJitter(SSFPortTick_t base)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the wait before the next poll of pollSec: +/-10%, never under the minimum (D10.6).    */
+/* Returns the wait before the next poll of pollSec: +/-10%, never under the minimum.            */
 /* --------------------------------------------------------------------------------------------- */
 static SSFPortTick_t _SSFSNTPCPollWait(uint32_t pollSec)
 {
     SSFPortTick_t w = _SSFSNTPCJitter((SSFPortTick_t)pollSec * SSF_TICKS_PER_SEC);
     SSFPortTick_t floor = (SSFPortTick_t)SSF_SNTPC_POLL_SEC_MIN * SSF_TICKS_PER_SEC;
+
+    SSF_REQUIRE((pollSec >= SSF_SNTPC_POLL_SEC_MIN) && (pollSec <= SSF_SNTPC_POLL_SEC_MAX));
 
     return (w < floor) ? floor : w;
 }
@@ -368,6 +389,8 @@ static void _SSFSNTPCStartWait(SSFPortTick_t interval)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCClose(void)
 {
+    SSF_REQUIRE(_ssfsntpc.transport != NULL);
+
     if (_ssfsntpc.isTransportOpen == false) return;
     _ssfsntpc.transport->close(_ssfsntpc.transport);
     _ssfsntpc.isTransportOpen = false;
@@ -378,6 +401,8 @@ static void _SSFSNTPCClose(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCPostOutcome(SSFSMEventId_t eid)
 {
+    SSF_REQUIRE((eid == SSF_SM_EVENT_SNTPC_SENT) || (eid == SSF_SM_EVENT_SNTPC_REPLY) ||
+                (eid == SSF_SM_EVENT_SNTPC_IO_FAIL));
     SSF_REQUIRE(_ssfsntpc.isOutcomePosted == false);
 
     /* Tagged with the query, so an outcome still queued when the query ends is ignored */
@@ -386,11 +411,12 @@ static void _SSFSNTPCPostOutcome(SSFSMEventId_t eid)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if a pump outcome or query timer event belongs to the current query and the      */
-/* client has not been stopped since (U26).                                                      */
+/* Returns true if a pump outcome or query timer event is the current query's and not stopped.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFSNTPCIsCurrent(const SSFSMData_t *data, SSFSMDataLen_t dataLen)
 {
+    SSF_REQUIRE((data != NULL) || (dataLen == 0));
+
     return _ssfsntpc.isStarted && (data != NULL) && (dataLen == sizeof(_ssfsntpc.querySeq)) &&
            (data[0] == _ssfsntpc.querySeq);
 }
@@ -400,9 +426,13 @@ static bool _SSFSNTPCIsCurrent(const SSFSMData_t *data, SSFSMDataLen_t dataLen)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCPollSoon(SSFPortTick_t *nextTimeoutOpt)
 {
+    /* Is there a next timeout to lower, later than the poll interval? */
     if ((nextTimeoutOpt != NULL) &&
         (*nextTimeoutOpt > (SSFPortTick_t)SSF_SNTPC_CONFIG_IO_POLL_TICKS))
-    { *nextTimeoutOpt = (SSFPortTick_t)SSF_SNTPC_CONFIG_IO_POLL_TICKS; }
+    {
+        /* Yes */
+        *nextTimeoutOpt = (SSFPortTick_t)SSF_SNTPC_CONFIG_IO_POLL_TICKS;
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -414,13 +444,21 @@ static bool _SSFSNTPCPumpOpening(SSFPortTick_t *nextTimeoutOpt)
     SSFNetIOResult_t r;
     size_t sent = 0;
 
+    SSF_REQUIRE(_ssfsntpc.state == SSF_SNTPC_STATE_OPENING);
+    SSF_REQUIRE(_ssfsntpc.isTransportOpen);
+
     /* Is the transport still opening? */
     if (_ssfsntpc.isConnected == false)
     {
         /* Yes, poll it */
         r = t->pollOpen(t);
+        /* Is the open still in progress? */
         if ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE))
-        { _SSFSNTPCPollSoon(nextTimeoutOpt); return false; }
+        {
+            /* Yes, poll again soon */
+            _SSFSNTPCPollSoon(nextTimeoutOpt);
+            return false;
+        }
         if (r != SSF_NET_IO_SUCCESS)
         {
             _SSFSNTPCPostOutcome(SSF_SM_EVENT_SNTPC_IO_FAIL);
@@ -437,14 +475,19 @@ static bool _SSFSNTPCPumpOpening(SSFPortTick_t *nextTimeoutOpt)
     _ssfsntpc.t1 = SSFPortGetTick64();
     r = t->send(t, _ssfsntpc.txBuf, sizeof(_ssfsntpc.txBuf), &sent);
     if (r == SSF_NET_IO_WANT_WRITE) { _SSFSNTPCPollSoon(nextTimeoutOpt); return false; }
+    /* Did the send fail, or send less than the whole request? */
     if ((r != SSF_NET_IO_SUCCESS) || (sent != sizeof(_ssfsntpc.txBuf)))
-    { _SSFSNTPCPostOutcome(SSF_SM_EVENT_SNTPC_IO_FAIL); return true; }
+    {
+        /* Yes */
+        _SSFSNTPCPostOutcome(SSF_SM_EVENT_SNTPC_IO_FAIL);
+        return true;
+    }
     _SSFSNTPCPostOutcome(SSF_SM_EVENT_SNTPC_SENT);
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Pumps a sent query: read datagrams until the reply (AWAIT_REPLY). U17: at most 4 a call.      */
+/* Pumps a sent query: reads datagrams until the reply (AWAIT_REPLY), a few per call.            */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFSNTPCPumpAwaitReply(SSFPortTick_t *nextTimeoutOpt)
 {
@@ -454,6 +497,9 @@ static bool _SSFSNTPCPumpAwaitReply(SSFPortTick_t *nextTimeoutOpt)
     SSFPortTick_t t4;
     size_t got;
     uint32_t i;
+
+    SSF_REQUIRE(_ssfsntpc.state == SSF_SNTPC_STATE_AWAIT_REPLY);
+    SSF_REQUIRE(_ssfsntpc.isTransportOpen);
 
     for (i = 0; i < SSF_SNTPC_MAX_READS_PER_TASK; i++)
     {
@@ -469,12 +515,15 @@ static bool _SSFSNTPCPumpAwaitReply(SSFPortTick_t *nextTimeoutOpt)
 
         reply = _SSFSNTPCParseReply(_ssfsntpc.rxBuf, got, _ssfsntpc.nonce, _ssfsntpc.t1, t4,
                                     &_ssfsntpc.time);
-        /* Not from our server for our request (C2..C4): discarded, keep waiting (U17) */
+        /* Is it not a server reply to our request? */
         if ((reply == SSF_SNTPC_REPLY_BAD_LENGTH) || (reply == SSF_SNTPC_REPLY_BAD_HEADER) ||
             (reply == SSF_SNTPC_REPLY_BAD_ORIGIN))
-        { continue; }
+        {
+            /* Yes, discard it and keep waiting */
+            continue;
+        }
 
-        /* The server's answer, good or not: the machine decides */
+        /* No, the server's answer, good or not: the machine decides */
         _ssfsntpc.reply = reply;
         _SSFSNTPCPostOutcome(SSF_SM_EVENT_SNTPC_REPLY);
         return true;
@@ -487,11 +536,14 @@ static bool _SSFSNTPCPumpAwaitReply(SSFPortTick_t *nextTimeoutOpt)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCBeginQuery(void)
 {
-    SSFSNTPCServerCtx_t *sv = &_ssfsntpc.servers[_ssfsntpc.serverIndex];
+    SSFSNTPCServerCtx_t *sv;
     SSFNetTransport_t *t = _ssfsntpc.transport;
     size_t hostLen = 0;
 
+    SSF_REQUIRE(_ssfsntpc.serverIndex < _ssfsntpc.serverCount);
     SSF_REQUIRE(_ssfsntpc.isTransportOpen == false);
+
+    sv = &_ssfsntpc.servers[_ssfsntpc.serverIndex];
     SSF_REQUIRE(sv->isDisabled == false);
 
     _ssfsntpc.querySeq++;
@@ -514,13 +566,15 @@ static void _SSFSNTPCBeginQuery(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the first server, from index from in order and wrapping, that is enabled and has not  */
-/* failed in this pass; SSF_SNTPC_CONFIG_MAX_SERVERS if none.                                    */
+/* Returns the next enabled server not failed this pass, from index from; MAX_SERVERS if none.   */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFSNTPCNextServer(uint8_t from)
 {
     uint8_t i;
     uint8_t idx;
+
+    SSF_REQUIRE(_ssfsntpc.serverCount > 0);
+    SSF_REQUIRE(from <= _ssfsntpc.serverCount);
 
     for (i = 0; i < _ssfsntpc.serverCount; i++)
     {
@@ -533,17 +587,24 @@ static uint8_t _SSFSNTPCNextServer(uint8_t from)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* After a query that gave no time: the next server at once, else end the pass (12.3).           */
+/* After a query that gave no time: queries the next server at once, else ends the pass.         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCFailover(void)
 {
     uint8_t next;
     uint8_t i;
 
+    SSF_REQUIRE(_ssfsntpc.serverIndex < _ssfsntpc.serverCount);
+
     _ssfsntpc.failedInPass |= (uint8_t)(1u << _ssfsntpc.serverIndex);
 
-    /* Stopped from the event callback? Then no new query: STOP is on its way (U26) */
-    if (_ssfsntpc.isStarted == false) { SSFSMTran(_SSFSNTPCStateWaitRetry); return; }
+    /* Stopped from the event callback? */
+    if (_ssfsntpc.isStarted == false)
+    {
+        /* Yes, no new query: STOP is on its way */
+        SSFSMTran(_SSFSNTPCStateWaitRetry);
+        return;
+    }
 
     /* Every server disabled? */
     for (i = 0; (i < _ssfsntpc.serverCount) && _ssfsntpc.servers[i].isDisabled; i++) { }
@@ -559,27 +620,31 @@ static void _SSFSNTPCFailover(void)
     next = _SSFSNTPCNextServer((uint8_t)(_ssfsntpc.serverIndex + 1u));
     if (next == SSF_SNTPC_CONFIG_MAX_SERVERS)
     {
-        /* No, the pass failed: back off (U21: reported every pass) */
+        /* No, the pass failed: back off, reported every pass */
         _SSFSNTPCReport(SSF_SNTPC_EVENT_ALL_SERVERS_FAILED, _ssfsntpc.serverIndex);
         SSFSMTran(_SSFSNTPCStateWaitRetry);
         return;
     }
 
-    /* Yes, query it now: in place when already OPENING (no transition to itself) */
+    /* Yes, query it now; already OPENING? */
     _ssfsntpc.serverIndex = next;
     if (_ssfsntpc.state == SSF_SNTPC_STATE_OPENING)
     {
+        /* Yes, begin it in place: a state cannot transition to itself */
         _SSFSNTPCClose();
         _SSFSNTPCBeginQuery();
     }
-    else { SSFSMTran(_SSFSNTPCStateOpening); }
+    else { /* No */ SSFSMTran(_SSFSNTPCStateOpening); }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends the current query as failed with event; fails over (12.3).                               */
+/* Ends the current query as failed with event, then fails over.                                 */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCQueryFailed(SSFSNTPCEvent_t event)
 {
+    SSF_REQUIRE((event == SSF_SNTPC_EVENT_SERVER_NO_REPLY) ||
+                (event == SSF_SNTPC_EVENT_SERVER_BAD_REPLY));
+
     _SSFSNTPCReport(event, _ssfsntpc.serverIndex);
     _SSFSNTPCFailover();
 }
@@ -589,8 +654,12 @@ static void _SSFSNTPCQueryFailed(SSFSNTPCEvent_t event)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCOnReply(void)
 {
-    SSFSNTPCServerCtx_t *sv = &_ssfsntpc.servers[_ssfsntpc.serverIndex];
+    SSFSNTPCServerCtx_t *sv;
 
+    SSF_REQUIRE(_ssfsntpc.serverIndex < _ssfsntpc.serverCount);
+    SSF_REQUIRE(_ssfsntpc.timeFn != NULL);
+
+    sv = &_ssfsntpc.servers[_ssfsntpc.serverIndex];
     switch (_ssfsntpc.reply)
     {
     case SSF_SNTPC_REPLY_OK:
@@ -613,7 +682,7 @@ static void _SSFSNTPCOnReply(void)
         _SSFSNTPCFailover();
         break;
     case SSF_SNTPC_REPLY_KOD_RATE:
-        /* Query this server less often: stay on it, wait its doubled interval (U20 (b)) */
+        /* Query this server less often: stay on it, wait its doubled interval */
         sv->pollSec = ((2u * sv->pollSec) < SSF_SNTPC_POLL_SEC_MAX) ? (2u * sv->pollSec) :
                                                                       SSF_SNTPC_POLL_SEC_MAX;
         _ssfsntpc.failedInPass = 0;
@@ -691,7 +760,7 @@ static void _SSFSNTPCStateWaitStart(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFSNTPCStartWait(_SSFSNTPCRandomUpTo(_ssfsntpc.startJitterMax));
         break;
     case SSF_SM_EVENT_SNTPC_TO_WAIT:
-        if (_ssfsntpc.isStarted == false) break;   /* Stopped: no new query (U26) */
+        if (_ssfsntpc.isStarted == false) break;   /* Stopped: no new query */
         SSFSMTran(_SSFSNTPCStateOpening);
         break;
     default:
@@ -790,7 +859,7 @@ static void _SSFSNTPCStateWaitPoll(SSFSMEventId_t eid, const SSFSMData_t *data,
         _SSFSNTPCStartWait(_SSFSNTPCPollWait(_ssfsntpc.servers[_ssfsntpc.serverIndex].pollSec));
         break;
     case SSF_SM_EVENT_SNTPC_TO_WAIT:
-        if (_ssfsntpc.isStarted == false) break;   /* Stopped: no new query (U26) */
+        if (_ssfsntpc.isStarted == false) break;   /* Stopped: no new query */
         SSFSMTran(_SSFSNTPCStateOpening);
         break;
     default:
@@ -800,7 +869,7 @@ static void _SSFSNTPCStateWaitPoll(SSFSMEventId_t eid, const SSFSMData_t *data,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Handles state machine events in WAIT_RETRY: the backoff after a failed pass (D10.4).          */
+/* Handles state machine events in WAIT_RETRY: the backoff after a failed pass.                  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCStateWaitRetry(SSFSMEventId_t eid, const SSFSMData_t *data,
                                     SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
@@ -820,8 +889,8 @@ static void _SSFSNTPCStateWaitRetry(SSFSMEventId_t eid, const SSFSMData_t *data,
         { _ssfsntpc.backoff = (SSFPortTick_t)_ssfsntpc.pollSec * SSF_TICKS_PER_SEC; }
         break;
     case SSF_SM_EVENT_SNTPC_TO_WAIT:
-        if (_ssfsntpc.isStarted == false) break;   /* Stopped: no new query (U26) */
-        /* A new pass, from the first enabled server (U19) */
+        if (_ssfsntpc.isStarted == false) break;   /* Stopped: no new query */
+        /* A new pass, from the first enabled server */
         _ssfsntpc.failedInPass = 0;
         _ssfsntpc.serverIndex = _SSFSNTPCNextServer(0);
         SSF_ASSERT(_ssfsntpc.serverIndex < _ssfsntpc.serverCount);
@@ -876,7 +945,7 @@ void SSFSNTPCInit(SSFNetTransport_t *dgramTransport, SSFSNTPCTimeFn_t timeFn,
 
     memset(&_ssfsntpc, 0, sizeof(_ssfsntpc));
 
-    /* SSFPortGetEntropy() blocks until it has entropy: a failure is a platform fault (U10a) */
+    /* SSFPortGetEntropy() blocks until it has entropy: a failure is a platform fault */
     isSeeded = _SSFSNTPCGetEntropy(seed, (uint16_t)sizeof(seed));
     SSF_ASSERT(isSeeded);
     SSFPRNGInitContext(&_ssfsntpc.prng, seed, sizeof(seed));
@@ -975,7 +1044,11 @@ bool SSFSNTPCTask(SSFPortTick_t *nextTimeoutOpt)
     SSF_REQUIRE(_ssfsntpc.callbackDepth == 0);
 
     /* Stopped (or stopping), or the machine has not handled the last outcome yet? */
-    if ((_ssfsntpc.isStarted == false) || _ssfsntpc.isOutcomePosted) return false;
+    if ((_ssfsntpc.isStarted == false) || _ssfsntpc.isOutcomePosted)
+    {
+        /* Yes, nothing to pump */
+        return false;
+    }
 
     /* No, pump the query in progress, if any */
     if (_ssfsntpc.state == SSF_SNTPC_STATE_OPENING) return _SSFSNTPCPumpOpening(nextTimeoutOpt);
@@ -1003,11 +1076,11 @@ void _SSFSNTPCBuildRequestForTest(uint8_t req[SSF_SNTPC_PKT_SIZE], uint64_t nonc
     _SSFSNTPCBuildRequest(req, nonce);
 }
 
-SSFSNTPCReply_t _SSFSNTPCParseReplyForTest(const uint8_t *buf, size_t len, uint64_t nonce,
+SSFSNTPCReply_t _SSFSNTPCParseReplyForTest(const uint8_t *buf, size_t bufLen, uint64_t nonce,
                                            SSFPortTick_t t1, SSFPortTick_t t4,
                                            SSFSNTPCTime_t *timeOut)
 {
-    return _SSFSNTPCParseReply(buf, len, nonce, t1, t4, timeOut);
+    return _SSFSNTPCParseReply(buf, bufLen, nonce, t1, t4, timeOut);
 }
 
 SSFPortTick_t _SSFSNTPCNTPToUnixSysForTest(uint64_t ntp)

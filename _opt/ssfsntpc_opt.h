@@ -30,8 +30,7 @@ extern "C" {
 #define SSF_SNTPC_CONFIG_IO_POLL_TICKS      (SSF_TICKS_PER_SEC / 100u)
 #endif
 
-/* Unix seconds where the NTP era window starts; it then spans 2^32 s (RFC 5905 section 6). */
-/* Not a date floor: every NTP time maps into the window. At most 2085978496 (2036-02-07).  */
+/* Unix seconds where the 2^32 s NTP era window starts, at most 2085978496; see ssfsntpc.md */
 #ifndef SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX
 #define SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX     (1767225600ull)   /* 2026-01-01 00:00:00 UTC */
 #endif

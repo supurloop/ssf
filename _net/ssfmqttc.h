@@ -72,7 +72,7 @@ typedef enum
     SSF_MQTTC_STATE_MIN = -1,
     SSF_MQTTC_STATE_STOPPED,         /* Initialized, not running */
     SSF_MQTTC_STATE_CONNECTING,      /* Transport opening / CONNECT sent / awaiting CONNACK */
-    SSF_MQTTC_STATE_SUBSCRIBING,     /* CONNACK accepted, SUBSCRIBE sent, awaiting SUBACK */
+    SSF_MQTTC_STATE_SUBSCRIBING,     /* CONNACK accepted, SUBSCRIBE queued, awaiting SUBACK */
     SSF_MQTTC_STATE_CONNECTED,       /* Session up; all declared subscriptions granted */
     SSF_MQTTC_STATE_RECONNECT_WAIT,  /* Attempt failed or connection lost; backoff before retry */
     SSF_MQTTC_STATE_STOPPING,        /* Stop requested; flushing, DISCONNECT sent, closing */
@@ -112,7 +112,7 @@ typedef enum
 typedef enum
 {
     SSF_MQTTC_EVENT_MIN = -1,
-    SSF_MQTTC_EVENT_CONNECTED,            /* CONNACK accepted; SUBSCRIBE for declared set sent */
+    SSF_MQTTC_EVENT_CONNECTED,            /* CONNACK accepted; SUBSCRIBE for declared set next */
     SSF_MQTTC_EVENT_READY,                /* Subscriptions resolved; publish and receive active */
     SSF_MQTTC_EVENT_CONNECT_FAILED,       /* An attempt ended before READY; reason valid */
     SSF_MQTTC_EVENT_DISCONNECTED,         /* A READY connection was lost; reason valid */
@@ -158,7 +158,7 @@ typedef struct
     uint32_t subCount;               /* Entries in subsOpt; <= SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS */
     uint16_t keepAliveSec;           /* Advertised to the broker; >= 4 x PINGRESP_TIMEOUT */
     SSFPortTick_t connectTimeout;    /* > 0. Transport open through CONNACK accepted */
-    SSFPortTick_t subscribeTimeout;  /* > 0. SUBSCRIBE sent through SUBACK received */
+    SSFPortTick_t subscribeTimeout;  /* > 0. SUBSCRIBE queued through SUBACK received */
     SSFPortTick_t txPublishTimeout;  /* > 0. txPublish call through completion */
     SSFPortTick_t reconnectMinWait;  /* > 0. First backoff; doubles per consecutive failure */
     SSFPortTick_t reconnectMaxWait;  /* >= reconnectMinWait. Backoff cap */

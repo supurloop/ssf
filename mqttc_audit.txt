@@ -25,7 +25,7 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              changed.
 Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
              C13 lists what was checked and found sound.
-             Fixed: C01, C02, C03, C04, C05, C06, C07, C08, C09, P01, P02.
+             Fixed: C01, C02, C03, C04, C05, C06, C07, C08, C09, C10, P01, P02.
 
 Summary
 -------
@@ -348,7 +348,7 @@ C09. Subscribe-retry mapping is not reset between connections                   
              mapping. The teardown reset was not added, as no test could make it fail first
              while C03 holds. Checked: SSFMQTTC unit test, thread support 1 and the thread0 row.
 
-C10. Minor ordering and timing nuances                                               INFO
+C10. Minor ordering and timing nuances                                               INFO  DONE
     a) Thread support 1: a PUBLISH framed after CONNACK in the same read still sees
        CONNECTING; with the rx queue full it is dropped without PUBACK (:636, :698).
        Unreachable from a compliant broker with a clean session (no subscriptions yet).
@@ -358,6 +358,21 @@ C10. Minor ordering and timing nuances                                          
        says "SUBSCRIBE sent".
     Proof  : By reading.
     Fix    : Doc wording for b and c; a: none needed beyond a note.
+    Result : Docs for b and c; a accepted unchanged. a: still as described after C03 (PUBLISHes
+             are framed behind a posted CONNACK); a new connection starts with an empty rx
+             queue, so it needs more PUBLISHes than the queue holds in the CONNACK read from a
+             broker not yet subscribed to, which a compliant clean-session broker never sends.
+             b: ssfmqttc.md's subscribeTimeout row and the ssfmqttc.h field comment now say
+             SUBSCRIBE queued through SUBACK received, a stalled transport counting against it;
+             starting the timer on the actual send would need the pump to post one more event,
+             not worth it for a stalled-link nuance. c: the CONNECTED row and the ssfmqttc.h
+             comment say SUBSCRIBE is queued next; the SUBSCRIBING state rows say queued, not
+             sent. Test: ScenarioSubscribeTimeoutQueued: sends stall after CONNECT, CONNACK
+             queues a SUBSCRIBE that is never sent, and CONNECT_FAILED / SUBSCRIBE_TIMEOUT
+             follows CONNECTED no sooner than subscribeTimeout after the CONNACK and within the
+             load slack. Green from the start, as the code is unchanged; it pins the reworded
+             contract. Checked: SSFMQTTC, SSFAWSProv unit tests; the thread0 row; doccheck (only
+             the C11 item 11 failure).
 
 C11. Doc vs code mismatches                                                          INFO
     1. ssfmqttc.md:591: "safe to DeInit" from the STOPPED callback (C04). DONE with C04.

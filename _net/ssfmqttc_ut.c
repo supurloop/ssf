@@ -4054,6 +4054,41 @@ static void _SSFMQTTCUTScenarioSubRetryAcrossLinks(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests subscribeTimeout runs from SUBSCRIBE queued, so a stalled send counts against it (C10). */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioSubscribeTimeoutQueued(void)
+{
+    static const SSFMQTTCUTEventRec_t expected[] =
+    {
+        { SSF_MQTTC_EVENT_CONNECTED, SSF_MQTTC_REASON_NONE },
+        { SSF_MQTTC_EVENT_CONNECT_FAILED, SSF_MQTTC_REASON_SUBSCRIBE_TIMEOUT },
+    };
+    SSFMQTTCOpts_t opts;
+    SSFPortTick_t queuedAt;
+    SSFPortTick_t failedAt;
+
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    SSFMQTTCStart(&opts);
+    _SSFMQTTCUTPump();
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktConnect));
+
+    /* CONNACK queues SUBSCRIBE, which the stalled transport never takes */
+    _utMock.sendResult = SSF_NET_IO_WANT_WRITE;
+    queuedAt = SSFPortGetTick64();
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktConnAckOk));
+    _SSFMQTTCUTPumpUntilState(SSF_MQTTC_STATE_RECONNECT_WAIT,
+                              SSF_MQTTC_UT_SHORT_TICKS + SSF_MQTTC_UT_LOAD_TICKS);
+    failedAt = SSFPortGetTick64();
+    SSF_ASSERT((failedAt - queuedAt) >= SSF_MQTTC_UT_SHORT_TICKS);
+    SSF_ASSERT((failedAt - queuedAt) <= (SSF_MQTTC_UT_SHORT_TICKS + SSF_MQTTC_UT_LOAD_TICKS));
+    _SSFMQTTCUTExpectTx(NULL, 0);
+    _SSFMQTTCUTExpectEvents(expected, 2);
+    _utMock.sendResult = SSF_NET_IO_SUCCESS;
+    _SSFMQTTCUTEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Tests refused filters are re-subscribed every SUB_RETRY_TICKS until granted.                  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioSubRetry(void)
@@ -5590,6 +5625,7 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTScenarioSessionTimeouts();
     _SSFMQTTCUTScenarioSubRetry();
     _SSFMQTTCUTScenarioSubRetryAcrossLinks();
+    _SSFMQTTCUTScenarioSubscribeTimeoutQueued();
     _SSFMQTTCUTScenarioWill();
     _SSFMQTTCUTScenarioStopPaths();
     _SSFMQTTCUTScenarioStopFromCallback();

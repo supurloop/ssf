@@ -164,7 +164,7 @@ Init ──► STOPPED ──Start()──► CONNECTING ──CONNACK──► 
 |-------|---------|
 | `SSF_MQTTC_STATE_STOPPED` | Initialized, not running. `Start()` and `DeInit()` are valid here only. |
 | `SSF_MQTTC_STATE_CONNECTING` | Transport opening, CONNECT sent, awaiting CONNACK. |
-| `SSF_MQTTC_STATE_SUBSCRIBING` | CONNACK accepted, SUBSCRIBE sent, awaiting SUBACK. Skipped when no subscriptions are configured. |
+| `SSF_MQTTC_STATE_SUBSCRIBING` | CONNACK accepted, SUBSCRIBE queued, awaiting SUBACK. Skipped when no subscriptions are configured. |
 | `SSF_MQTTC_STATE_CONNECTED` | Session up and every subscription granted. The only state in which `TxPublish()` succeeds. |
 | `SSF_MQTTC_STATE_RECONNECT_WAIT` | Attempt failed or connection lost; waiting out the backoff. |
 | `SSF_MQTTC_STATE_STOPPING` | `Stop()` called with a session up; flushing the tx queue, then DISCONNECT, the transport's `shutdown()`, and close. |
@@ -175,7 +175,7 @@ READY (then any SUBSCRIPTION_CHANGED), then eventually DISCONNECTED or STOPPED. 
 
 | Event | When | Reason |
 |-------|------|--------|
-| `CONNECTED` | CONNACK accepted; SUBSCRIBE sent if subscriptions are configured | NONE |
+| `CONNECTED` | CONNACK accepted; SUBSCRIBE is queued next if subscriptions are configured | NONE |
 | `READY` | SUBACK received, or no subscriptions configured. Publishing and receiving active. | NONE, `SUBSCRIBE_DOWNGRADED` or `SUBSCRIBE_REFUSED` |
 | `SUBSCRIPTION_CHANGED` | READY: a retry granted one or more refused filters. Read the results with `SSFMQTTCGetSubResult()`. | NONE once every filter is granted, else `SUBSCRIBE_REFUSED` |
 | `CONNECT_FAILED` | An attempt ended before READY. Reported at the point of failure; the client then enters RECONNECT_WAIT. | valid |
@@ -372,7 +372,7 @@ copy of the user name and password, which the client wipes once the CONNECT is s
 | `subsOpt`, `subCount` | Array of `SSFMQTTCSub_t` (filter and QoS 0 or 1). NULL and 0 for none. `subCount` at most `MAX_SUBSCRIPTIONS`; each filter shorter than `MAX_TOPIC_SIZE` bytes, UTF-8 as in [UTF-8 strings](#design), with `#` only as the whole last level and `+` only as a whole level (4.7.1). |
 | `keepAliveSec` | Advertised to the broker. Must be at least four times `PINGRESP_TIMEOUT` in seconds. |
 | `connectTimeout` | Ticks, greater than 0. Transport open through CONNACK accepted. |
-| `subscribeTimeout` | Ticks, greater than 0. SUBSCRIBE sent through SUBACK received. |
+| `subscribeTimeout` | Ticks, greater than 0. SUBSCRIBE queued through SUBACK received; time the transport takes to accept the SUBSCRIBE counts against it. |
 | `txPublishTimeout` | Ticks, greater than 0. Publish call through completion. On expiry the connection is dropped with `TX_PUBLISH_TIMEOUT` and every pending publish callback fires `false`. |
 | `reconnectMinWait` | Ticks, greater than 0. First backoff; doubles per consecutive failure. |
 | `reconnectMaxWait` | Ticks, at least `reconnectMinWait`. Backoff cap. |

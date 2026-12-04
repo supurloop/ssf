@@ -98,7 +98,7 @@ with those standards is required and/or when a tag length shorter than 16 bytes 
 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfaesccm--aes-ccm-aead) Resources
 
@@ -109,6 +109,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 1.4 KB | — | 530 B | — |
 
 - No levers.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfaesccm--aes-ccm-aead) API Summary
 

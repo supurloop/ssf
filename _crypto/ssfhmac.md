@@ -108,7 +108,7 @@ Options are in [`ssfhmac_opt.h`](../_opt/ssfhmac_opt.h).
 |--------|---------|-------------|
 | `SSF_HMAC_CONFIG_ENABLE_SHA3` | `0` | `1` adds the HMAC-SHA3 selectors (and so HKDF-SHA3). Requires `SSF_SHA3_CONFIG_ENABLE` `1` ([`ssfsha3`](ssfsha3.md#configuration)); the build stops with an `#error` otherwise. Costs are in the [notes](#notes). |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfhmac--hmac-keyed-hash-mac) Resources
 
@@ -119,6 +119,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 950 B–1.0 KB | — | 1.9 KB | — |
 
 - **Flash and Peak Stack:** [`SSF_HMAC_CONFIG_ENABLE_SHA3`](#configuration) `1` adds about 90 B of code and 48 B of stack.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfhmac--hmac-keyed-hash-mac) API Summary
 

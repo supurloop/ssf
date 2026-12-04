@@ -72,6 +72,9 @@ ServerHello records), `c2s` / `s2c` (all bytes each way), record headers include
 | 0 / 1 / 2, P-256 after a HelloRetryRequest | 2 | 302 / 1,524 / 1,387 + 234-236 | 93 + 160 | 600-1,824 | 926-928 |
 
 The ranges span the two servers (GnuTLS's flight is larger) and the ECDSA signature's length.
+`gnutls-serv` requests a client certificate unless given `-a`, so against it the client also sends
+an empty Certificate message (RFC 8446 4.4.2) in its Finished flight: the 8 B by which `c2s`
+differs between the two servers.
 GnuTLS 3.8.13 picks X25519 over X25519MLKEM768 whenever both are enabled, whatever their order in
 `--priority` (OpenSSL's own client gets X25519 too), so a policy-2 client pays a
 HelloRetryRequest there and still ends with X25519; the rows expect what was seen. Expectations are

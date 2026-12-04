@@ -108,7 +108,7 @@ Options live in [`_opt/ssfnetws_opt.h`](../_opt/ssfnetws_opt.h); each can be ove
 `SSFNetWSSession_t` is about `HS_BUF_SIZE + TX_FRAME_SIZE + MAX_HOST_SIZE + 400` bytes; with the
 defaults, about 2 KB.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfnetws--websocket-client-transport) Resources
 
@@ -120,6 +120,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - **Peak Stack:** the opening handshake, which parses the server's response head into an `SSFHTTPHdrResponse_t` on the stack (8 B per `SSF_HTTP_CONFIG_MAX_FIELDS`: 2.2 KB at 255). Add the inner transport's own stack (ssftlsc for wss).
 - The handshake buffer (`SSF_NETWS_CONFIG_HS_BUF_SIZE`) and frame buffers are in the caller's session object.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfnetws--websocket-client-transport) API Summary
 

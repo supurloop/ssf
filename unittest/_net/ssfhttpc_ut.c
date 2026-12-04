@@ -39,6 +39,15 @@
 #include "ssfhttpc.h"
 #if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
 #include "ssftlsc_ut_client.h"
+
+/* The client certificate and key the https checks send: P-256 when built, Ed25519 otherwise */
+#if SSF_EC_CONFIG_ENABLE_P256 == 1
+#define _UT_HTTPC_CLIENT_CERT _utClientP256Cert
+#define _UT_HTTPC_CLIENT_KEY _utClientP256Key
+#else
+#define _UT_HTTPC_CLIENT_CERT _utClientEd25519Cert
+#define _UT_HTTPC_CLIENT_KEY _utClientEd25519Key
+#endif
 #include "ssftlsc_ut_rfc8448.h"
 #endif
 
@@ -1702,8 +1711,8 @@ static void _SSFHTTPCUTTls(void)
 {
     static const uint8_t *anchors[1] = { _utClientRsaRootCert };
     static const uint32_t anchorLens[1] = { (uint32_t)sizeof(_utClientRsaRootCert) };
-    static const uint8_t *const chain[1] = { _utClientP256Cert };
-    static const uint32_t chainLens[1] = { (uint32_t)sizeof(_utClientP256Cert) };
+    static const uint8_t *const chain[1] = { _UT_HTTPC_CLIENT_CERT };
+    static const uint32_t chainLens[1] = { (uint32_t)sizeof(_UT_HTTPC_CLIENT_CERT) };
     static const uint8_t *const other[1] = { _utClientOtherCert };
     static const uint32_t otherLens[1] = { (uint32_t)sizeof(_utClientOtherCert) };
     static const uint32_t zeroLens[1] = { 0 };
@@ -1721,7 +1730,7 @@ static void _SSFHTTPCUTTls(void)
     uint32_t i;
     uint32_t allocs;
 
-    SSF_ASSERT(SSFPKeyDecodeDER(_utClientP256Key, sizeof(_utClientP256Key), &key));
+    SSF_ASSERT(SSFPKeyDecodeDER(_UT_HTTPC_CLIENT_KEY, sizeof(_UT_HTTPC_CLIENT_KEY), &key));
     SSFHTTPCInit();
     _SSFHTTPCReleaseHookForTest = _SSFHTTPCUTCheckWiped;
     _utWipedCount = 0;

@@ -40,7 +40,7 @@ byte-order reversal for little-endian multi-byte values.
 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfhex--binary-to-hex-ascii-encoderdecoder) Resources
 
@@ -51,6 +51,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 480 B | — | 48 B | — |
 
 - No levers.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfhex--binary-to-hex-ascii-encoderdecoder) API Summary
 

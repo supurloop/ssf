@@ -66,7 +66,7 @@ Options live in [`_opt/ssfgobj_opt.h`](../_opt/ssfgobj_opt.h) (aggregated into t
 |--------|---------|-------------|
 | <a id="opt-gobj-max-depth"></a>`SSF_GOBJ_CONFIG_MAX_IN_DEPTH` | `4` | Maximum tree depth for insertion, iteration and path traversal. Depth counts every node, the root being 0, and no node may sit at this depth, so a value can be nested inside at most `SSF_GOBJ_CONFIG_MAX_IN_DEPTH - 1` objects or arrays. This differs from `SSF_JSON_CONFIG_MAX_IN_DEPTH`, which counts container levels only; see [`SSFJsonGObjCreate()`](ssfjson.md#ssfjsongobjcreate). |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfgobj--generic-object-beta) Resources
 
@@ -78,6 +78,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - **Peak Stack:** iteration and teardown recurse once per level, about 56 B per level of `SSF_GOBJ_CONFIG_MAX_IN_DEPTH` (min 3, default and max 4).
 - **Heap:** Each node takes 52 B plus its label length + 1 plus its value size (string length + 1, 4 to 8 B for numbers), plus the allocator's per-block overhead on each of those allocations. Typical: 1 to 4 KB for a 20 to 60 node tree. `SSFGObjDeInit()` frees the whole tree.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfgobj--generic-object-beta) API Summary
 

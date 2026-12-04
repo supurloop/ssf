@@ -7,7 +7,8 @@
 #   pkcs1off     SSF_RSA_CONFIG_ENABLE_PKCS1_V15 0
 #   pssoff       SSF_RSA_CONFIG_ENABLE_PSS 0
 #   keygenoff    SSF_RSA_CONFIG_ENABLE_KEYGEN 0
-#   p256off      SSF_EC_CONFIG_ENABLE_P256 0
+#   p256off      SSF_EC_CONFIG_ENABLE_P256 0 (also runs the HTTP tests: their https checks
+#                switch the client certificate to Ed25519)
 #   p384off      SSF_EC_CONFIG_ENABLE_P384 0
 #   signoff      SSF_ECDSA_CONFIG_ENABLE_SIGN 0
 #   fb256off     SSF_EC_CONFIG_FIXED_BASE_P256 0
@@ -282,6 +283,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         sha3fast) vt="$HMAC_TESTS SSFMLKEMUnitTest" ;;
         mlkem*) vt="SSFMLKEMUnitTest" ;;
         lms*) vt="SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
+        p256off) vt="$TESTS $HTTP_TESTS" ;;
         tlscpq*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;
         httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin|tls0) vt="$HTTP_TESTS" ;;

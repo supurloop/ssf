@@ -105,7 +105,7 @@ be enabled or the module's public functions degrade to `SSF_ERROR()` stubs.
 
 The unit-test entry point is gated by `SSF_CONFIG_LPTASK_UNIT_TEST` in `ssfport.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssflptask--low-priority-task-queue) Resources
 
@@ -117,6 +117,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - Not measured: the module needs an operating system (pthreads or Win32) and does not build for a bare-metal Cortex-M4.
 - **Static RAM** grows with `SSF_LPTASK_CONFIG_MAX_QUEUE_DEPTH` (one queue entry each) plus the OS mutex and wake primitive. The work and completion functions add their own stack in the worker thread.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssflptask--low-priority-task-queue) API Summary
 

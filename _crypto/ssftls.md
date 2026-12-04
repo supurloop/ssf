@@ -199,7 +199,7 @@ code; they are reserved for a future handshake / transport layer.
 | `SSF_TLS_CONFIG_MAX_ALPN_LEN` | `32` | Largest ALPN list `SSFTLSCSetALPN()` accepts: the protocol names, each plus one length byte. At most `219`, so the largest ClientHello fits the TLS client's 768-byte buffer; a larger value is a compile error in `ssftlsc.c`. |
 | `SSF_TLS_CONFIG_ENABLE_TRACE` | `0` (`1` when `SSF_CONFIG_X509_UNIT_TEST` or `SSF_CONFIG_CMS_UNIT_TEST` is `1`) | `1` compiles in the trace messages that `SSFX509SetTraceCtx()` / `SSFCMSSetTraceCtx()` callbacks receive. `0` compiles them out: on Cortex-M about 3.7 KB less flash in ssfx509 and 1.4 KB in ssfcms, no `snprintf` reference (newlib-nano's formatter is about 3.8 KB, full newlib's about 26 KB, if nothing else uses it), and 240-272 B less stack in each tracing function. The `SetTraceCtx` functions and their static state are also compiled out; calls to them still compile but do nothing. |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssftls--tls-13-core-building-blocks) Resources
 
@@ -211,6 +211,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - No levers move these figures. The peak is in the Finished computation (HMAC over SHA-384).
 - **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` is off in every measured configuration.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssftls--tls-13-core-building-blocks) API Summary
 

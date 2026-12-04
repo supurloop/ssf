@@ -170,7 +170,7 @@ at decrypt time, eliminating the malleability and replay paths above.
 This module has no compile-time configuration options in `ssfoptions.h`. Unit-test inclusion is
 gated by `SSF_CONFIG_AESCTR_UNIT_TEST` in `ssfport.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfaesctr--aes-ctr-stream-cipher) Resources
 
@@ -181,6 +181,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 500 B | — | 460 B | — |
 
 - No levers.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfaesctr--aes-ctr-stream-cipher) API Summary
 

@@ -590,7 +590,7 @@ The response head parser's limits are ssfhttphdr's, in [`_opt/ssfhttp_opt.h`](..
 `SSF_HTTPC_RESULT_MALFORMED`; see [ssfhttphdr](ssfhttphdr.md). Sizing the buffers and ssfsm's pools
 is covered in [Buffers and Memory](#buffers-and-memory).
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfhttpc--http11-client) Resources
 
@@ -604,6 +604,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 - **Peak Stack:** `SSFHTTPCTask()` running a connection's handler. With `SSF_HTTPC_CONFIG_ENABLE_TLS` `1` and `SSF_HTTP_CONFIG_MAX_FIELDS` 255 (the response head it parses) it reaches 4.6 KB. Callbacks and the transport run on top of up to about 1.2 KB; over https add ssftlsc's peak ([4.7 to 14 KB](README.md#tlsc-resources)).
 - **Flash:** `SSF_HTTPC_CONFIG_ENABLE_TLS` `0` also keeps ssftlsc and its crypto (about 87 KB) out of an application that only uses plain TCP.
 - **Heap:** one block per open connection: `txBufSize` + `rxBufSize` + host length + 1, plus 26,920 B for the `SSFTLSCSession_t` over https (default record sizes). Typical: 1.5 KB (http, 512 / 1024 B buffers) to 30 KB (https, 1 / 2 KB buffers) per connection. See [Buffers and Memory](#buffers-and-memory).
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfhttpc--http11-client) API Summary
 

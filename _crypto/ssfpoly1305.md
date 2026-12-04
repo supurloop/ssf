@@ -84,7 +84,7 @@ construction that supplies its own per-message one-time key.
 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfpoly1305--poly1305-one-time-mac) Resources
 
@@ -95,6 +95,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 1.5 KB | — | 280 B | — |
 
 - No levers.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfpoly1305--poly1305-one-time-mac) API Summary
 

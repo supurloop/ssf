@@ -51,7 +51,7 @@ Options live in [`_opt/ssfdtime_opt.h`](../_opt/ssfdtime_opt.h) (aggregated into
 | <a id="opt-strict-check"></a>`SSF_DTIME_STRUCT_STRICT_CHECK` | `1` | `1` to detect unauthorised direct modifications to `SSFDTimeStruct_t` fields |
 | `SSF_DTIME_EXHAUSTIVE_UNIT_TEST` | `0` | `1` to run an exhaustive unit test over every possible second (slow) |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfdtime--datetime-struct-conversion) Resources
 
@@ -62,6 +62,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 940 B–1.0 KB | — | 32–64 B | — |
 
 - **Flash and Peak Stack:** `SSF_DTIME_STRUCT_STRICT_CHECK` `1` adds about 100 B of code and 32 B of stack.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfdtime--datetime-struct-conversion) API Summary
 

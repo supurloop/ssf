@@ -382,7 +382,7 @@ copy of the user name and password, which the client wipes once the CONNECT is s
 | `reconnectMaxWait` | Ticks, at least `reconnectMinWait`. Backoff cap. |
 | `willOpt` | `SSFMQTTCWill_t` (`topic`, `payloadOpt`, `payloadLen`, `qos`, `retain`), or NULL for none. `topic` is a topic name shorter than `MAX_TOPIC_SIZE` bytes, UTF-8 as in [UTF-8 strings](#design), with no `+` or `#`; `qos` is 0 or 1; `payloadOpt` may be NULL only with `payloadLen` 0. The whole CONNECT must fit `txBlockSize`. A broker whose ACL does not allow the will topic may refuse every CONNECT (`CONNACK_NOT_AUTHORIZED`) or drop the will silently. The will is sent in every CONNECT, so it is as exposed on the wire as the credentials; use TLS if it matters. |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfmqttc--mqtt-311-client) Resources
 
@@ -395,6 +395,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 - **Static RAM:** the client state; `SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS` adds 2 B per subscription.
 - **Heap:** `SSFMQTTCInit()` builds three [ssfmpool](../_struct/ssfmpool.md#resources) pools: txBlocks × (txBlockSize + 68 B) + (`SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH` + 1) × (rxBlockSize + 68 B) + (depth + 2) × 72 B. Typical: 4 KB (2 × 256 B tx, 512 B rx, depth 4) to 15 KB (4 × 1 KB tx, 2 KB rx).
 - **ssfmqttpkt** (packet codec): 2.8 KB flash, no static RAM, 170 B peak stack.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfmqttc--mqtt-311-client) API Summary
 

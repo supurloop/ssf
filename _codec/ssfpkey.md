@@ -117,7 +117,7 @@ follows the `SSF_RSA_CONFIG_ENABLE_*` key sizes ([`ssfrsa`](../_crypto/ssfrsa.md
 built, an RSA key is refused, and one of a size not built fails validation. The
 unit-test entry point is gated by `SSF_CONFIG_PKEY_UNIT_TEST` in `ssfport.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfpkey--private-key-codec) Resources
 
@@ -129,6 +129,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - **Peak Stack:** loading a private key. An RSA key is checked at the largest RSA size enabled in ssfrsa (8.4 KB at RSA-4096); an EC key costs a public-key derivation. An RSA-2048-only build peaks at 4.6 KB.
 - Encoding needs no key operation and stays under 0.5 KB.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfpkey--private-key-codec) API Summary
 

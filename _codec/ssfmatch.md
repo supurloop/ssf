@@ -91,7 +91,7 @@ empty, so existing include paths and per-project copies of the options file stil
 
 The unit-test entry point is gated by `SSF_CONFIG_MATCH_UNIT_TEST` in `ssfport.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfmatch--pattern-matching) Resources
 
@@ -102,6 +102,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 600 B | — | 32 B | — |
 
 - No levers. Every function is iterative, so the stack does not grow with the pattern or input.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfmatch--pattern-matching) API Summary
 

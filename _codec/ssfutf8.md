@@ -49,7 +49,7 @@ the building block for checking MQTT strings (MQTT 3.1.1 section 1.5.3), WebSock
 No options file. The unit-test entry point is gated by `SSF_CONFIG_UTF8_UNIT_TEST` in
 `ssfport.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfutf8--utf-8-codec) Resources
 
@@ -60,6 +60,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 550 B | — | 56 B | — |
 
 - No levers. A validator-only build (`SSFUTF8DecodeNext()` and `SSFUTF8IsValid()`) links about 290 B with `--gc-sections`.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfutf8--utf-8-codec) API Summary
 

@@ -93,7 +93,7 @@ a file the application read, or provisioning.
 No options file. The unit-test entry point is gated by `SSF_CONFIG_PEM_UNIT_TEST` in
 `ssfport.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfpem--pem-block-codec) Resources
 
@@ -104,6 +104,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 1.2 KB | — | 150 B | — |
 
 - No levers move these figures.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfpem--pem-block-codec) API Summary
 

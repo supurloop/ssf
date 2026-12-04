@@ -86,7 +86,7 @@ This module exposes both steps individually ([`SSFHKDFExtract`](#ssfhkdfextract)
 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfhkdf--hkdf-key-derivation) Resources
 
@@ -97,6 +97,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 570 B | — | 2.1–2.2 KB | — |
 
 - **Peak Stack:** follows [ssfhmac](ssfhmac.md#resources): HMAC-SHA3 adds 48 B.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfhkdf--hkdf-key-derivation) API Summary
 

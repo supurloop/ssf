@@ -70,7 +70,7 @@ Options live in [`_opt/ssfbase64url_opt.h`](../_opt/ssfbase64url_opt.h).
 
 The unit-test entry point is gated by `SSF_CONFIG_BASE64URL_UNIT_TEST` in `ssfport.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfbase64url--base64url-encoderdecoder) Resources
 
@@ -81,6 +81,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 500–510 B | — | 400 B–1.1 KB | — |
 
 - **Peak Stack:** [`SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN`](#cfg-max-encoded-len) sizes `SSFBase64URLDecode()`'s scratch buffer, 1 B per byte: 256 gives 400 B, the default 1024 gives 1.1 KB. Encoding stays under 100 B.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfbase64url--base64url-encoderdecoder) API Summary
 

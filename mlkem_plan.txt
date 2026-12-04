@@ -1593,6 +1593,12 @@ tree (HEAD), which already has T05.
   broken "#resources" links into module docs without that anchor (ssfgobj, ssfini, ssfjson,
   _fsm/README, ssfhttpc, ssfmqttc x2, ssfmpool, ssfargv, ssfcli); the other modules' README
   stack figures above.
+  RESOLVED 2026-12-04 (loose ends): resources_plan.txt updated (ssfmlkem measured since
+  T06; rechecked after the audit, figures unchanged). 64 module docs had their api-summary
+  anchor on the Resources heading: it now sits on API Summary, with a resources anchor on
+  Resources; eight other dead anchors fixed (ssfbn, ssfec, ssfrsa, ssfcms, ssfargv, ssfcli,
+  ssfvted). Every in-repo markdown anchor link resolves (99 broken before). ssfx509.md
+  passes doccheck (include line added, examples as functions).
 
 
 17. MLKEM-T07 DETAILED PLAN: ssftlsc X25519MLKEM768
@@ -1873,6 +1879,10 @@ ssftls are not changed (17.2: the key schedule already takes any IKM length).
   (above); _SSFTLSCKeyShareOffered follows the policy, not the ClientHello actually sent, so a
   test that injects a ClientHello must match the policy (why the RFC 8448 replays are
   compiled out at policy 2).
+  RESOLVED 2026-12-04 (loose ends): _net/README.md now holds one ssfnetsock section and one
+  ssftlsc section (Design, Resources, Functions). ssfhttpc_ut.c's https checks send the
+  Ed25519 client certificate and key when P-256 is off (P-256 otherwise); the p256off row
+  now also runs SSFHTTPHdr / SSFHTTPC. p256off and tlscpq1: pass.
 
 
 18. MLKEM-T08 DETAILED PLAN: TLS interop and handshake measurements
@@ -2061,3 +2071,9 @@ fixed test first in the unit tests and recorded in 18.9.
   groups always pays an HRR and ends with X25519 (a deployment note, not a defect). The c2s
   totals differ by 8 B between s_server and gnutls-serv for the same ClientHello; not
   investigated.
+  RESOLVED 2026-12-04 (loose ends): the 8 B are the empty Certificate message (type, length,
+  empty context, empty list) the client must send after a CertificateRequest (RFC 8446
+  4.4.2). gnutls-serv requests a client certificate unless given -a: its flight has one more
+  encrypted record (77 B), and the client's Finished record is 66 B, not 58. With -a added
+  the record goes and the client's is 58 B, as against s_server. Correct behaviour; noted in
+  tlsc-interop/README.md.

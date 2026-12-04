@@ -53,7 +53,7 @@ Options live in [`_opt/ssfmpool_opt.h`](../_opt/ssfmpool_opt.h) (aggregated into
 |--------|---------|-------------|
 | <a id="opt-mpool-debug"></a>`SSF_MPOOL_DEBUG` | `0` | `1` to enable a debug structure that tracks all blocks and their `owner` tags |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfmpool--memory-pool-interface) Resources
 
@@ -66,6 +66,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 - **Needs:** [ssfll](ssfll.md) (700 B).
 - **Heap:** `SSFMPoolInit()` allocates every block at once: the block plus a 16 B header and a 4 B guard. Nothing is allocated after init, and `SSFMPoolDeInit()` frees it all. Example: 8 blocks of 64 B take 8 × 84 = 672 B.
 - **Debug:** [`SSF_MPOOL_DEBUG`](#opt-mpool-debug) `1` adds one tracking record per block on the heap; it is off in every measured configuration.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfmpool--memory-pool-interface) API Summary
 

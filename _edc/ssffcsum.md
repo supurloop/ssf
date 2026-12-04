@@ -34,7 +34,7 @@ over the whole dataset.
 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssffcsum--16-bit-fletcher-checksum) Resources
 
@@ -45,6 +45,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 88 B | — | 16 B | — |
 
 - No levers.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssffcsum--16-bit-fletcher-checksum) API Summary
 

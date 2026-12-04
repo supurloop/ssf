@@ -34,7 +34,7 @@ allowing any struct to participate in the list without separate allocation.
 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfll--linked-list-interface) Resources
 
@@ -45,6 +45,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 700 B | — | 24 B | — |
 
 - No levers. Each list and its items belong to the caller.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfll--linked-list-interface) API Summary
 

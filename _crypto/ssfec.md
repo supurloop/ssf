@@ -67,7 +67,7 @@ already cover.
   [`SSF_BN_CONFIG_MAX_BITS`](ssfbn.md#ssf-bn-config-max-bits) is large enough for each
   enabled curve (`≥ 512` for P-256, `≥ 768` for P-384). The minimum is twice the curve
   operand width because [`SSFBNModMulNISTPrime()`](ssfbn.md#modmulnist) routes through
-  [`SSFBNMul()`](ssfbn.md#mul), whose `2N`-limb intermediate product is gated by
+  [`SSFBNMul()`](ssfbn.md#ssfbnmul), whose `2N`-limb intermediate product is gated by
   `SSF_BN_MAX_LIMBS`.
 - **For ECC-only builds, drop the BN width.** Stack usage inside scalar multiplication
   scales linearly with `SSF_BN_CONFIG_MAX_BITS`. The default 8192-bit width (set by
@@ -112,7 +112,7 @@ Disabling a curve removes its parameter constants from the build, auto-drops its
 comb table, and compiles out any code paths that reference it. Disabling both produces
 `#error At least one EC curve must be enabled.`
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfec--elliptic-curve-point-arithmetic) Resources
 
@@ -124,6 +124,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - **Flash:** the fixed-base comb tables (`SSF_EC_CONFIG_FIXED_BASE_P256`, `_P384`, size set by `SSF_EC_FIXED_BASE_COMB_H`) and P-384 (`SSF_EC_CONFIG_ENABLE_P384`) make most of the range: P-256 alone without tables is the low end.
 - **Peak Stack:** P-384 roughly doubles the P-256 figure.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfec--elliptic-curve-point-arithmetic) API Summary
 

@@ -54,7 +54,7 @@ whenever the protocol you are implementing allows a choice of hash.
 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfsha1--sha-1-hash) Resources
 
@@ -65,6 +65,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 840 B | — | 520 B | — |
 
 - No levers.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfsha1--sha-1-hash) API Summary
 

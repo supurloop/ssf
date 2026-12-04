@@ -73,7 +73,7 @@ ChaCha20 or Poly1305 primitives directly.
 
 This module has no compile-time configuration options.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfchacha20poly1305--chacha20-poly1305-aead) Resources
 
@@ -84,6 +84,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 710 B | — | 430 B | — |
 
 - No levers.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfchacha20poly1305--chacha20-poly1305-aead) API Summary
 

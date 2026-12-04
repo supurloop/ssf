@@ -35,7 +35,7 @@ or streaming chunks and produce the same result as one call over the whole datas
 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfcrc16--16-bit-xmodemccitt-16-crc) Resources
 
@@ -46,6 +46,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 580 B | — | 8 B | — |
 
 - No levers. Flash includes a 512 B lookup table.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfcrc16--16-bit-xmodemccitt-16-crc) API Summary
 

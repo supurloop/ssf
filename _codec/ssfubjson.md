@@ -60,7 +60,7 @@ Options live in [`_opt/ssfubjson_opt.h`](../_opt/ssfubjson_opt.h) (aggregated in
 | <a id="opt-max-in-len"></a>`SSF_UBJSON_CONFIG_MAX_IN_LEN` | `2047` | Maximum UBJSON message length accepted by the parser |
 | <a id="opt-handle-hpn"></a>`SSF_UBJSON_CONFIG_HANDLE_HPN_AS_STRING` | `1` | `1` to return the high-precision number (HPN) type as a string instead of failing |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfubjson--ubjson-parsergenerator) Resources
 
@@ -71,6 +71,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 4.7 KB | — | 1.4 KB | — |
 
 - **Peak Stack:** parsing recurses once per container level, about 264 B per level of `SSF_UBJSON_CONFIG_MAX_IN_DEPTH` (default 4, the only tested value).
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfubjson--ubjson-parsergenerator) API Summary
 

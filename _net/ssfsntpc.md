@@ -378,7 +378,7 @@ application combining modules sizes the pools for the sum of their needs; the de
 [`_opt/ssfsm_opt.h`](../_opt/ssfsm_opt.h) (13 timers, 27 events) fit ssfmqttc, ssfhttpc at 4
 connections and ssfsntpc together.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfsntpc--sntpv4-client) Resources
 
@@ -391,6 +391,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 - **Static RAM:** the server list: `SSF_SNTPC_CONFIG_MAX_SERVERS` × `SSF_SNTPC_CONFIG_MAX_HOST_SIZE` plus fixed state. One 32-byte host is the low end, 3 × 256 the high.
 - **Peak Stack:** `SSFSNTPCTask()` running the client's handler; about 540 B of it is the ssfprng draw for the retry jitter. The transport's `open()` (name resolution) and `eventFn` run on top of up to about 240 B.
 - No heap of its own; the ssfsm event and timer pools come from `SSFSMInit()` ([ssfsm](../_fsm/README.md#resources)).
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfsntpc--sntpv4-client) API Summary
 

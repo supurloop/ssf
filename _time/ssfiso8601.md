@@ -53,7 +53,7 @@ Options live in [`_opt/ssfiso8601_opt.h`](../_opt/ssfiso8601_opt.h) (aggregated 
 | <a id="opt-no-zone"></a>`SSF_ISO8601_ALLOW_NO_ZONE_ISO_TO_UNIX` | `1` | `1` to accept ISO strings that have no timezone field; `0` to return `false` for such strings |
 | `SSF_ISO8601_EXHAUSTIVE_UNIT_TEST` | `0` | `1` to run an exhaustive unit test over every possible second (slow) |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfiso8601--iso-8601-datetime-string-interface) Resources
 
@@ -64,6 +64,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 1.7 KB | — | 250–260 B | — |
 
 - No levers move these figures.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfiso8601--iso-8601-datetime-string-interface) API Summary
 

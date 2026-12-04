@@ -353,7 +353,7 @@ Options live in [`_opt/ssfx509_opt.h`](../_opt/ssfx509_opt.h).
 
 The unit-test entry point is gated by `SSF_CONFIG_X509_UNIT_TEST` in `ssfport.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfx509--x509-certificate-parser-generator-and-chain-verifier) Resources
 
@@ -370,7 +370,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
   1.3 KB) is below the RSA and ECDSA checks beside it, so it does not raise the peak.
 - **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` `1` adds three pointers of static RAM; it is off in every measured configuration.
 
+<a id="api-summary"></a>
+
 ## [↑](#ssfx509--x509-certificate-parser-generator-and-chain-verifier) API Summary
+
+<!-- doccheck: include ssfx509.h ssfsha2.h ssfecdsa.h ssfpem.h ssfpkey.h ssftls.h string.h stdio.h -->
 
 ### Constants
 
@@ -490,15 +494,19 @@ longer than 20 bytes, or negative, or a missing mandatory field. On `false` the 
 <a id="ex-parse"></a>
 
 ```c
-SSFX509Cert_t cert;
-
-if (SSFX509Parse(der, derLen, &cert) && SSFX509IsValid(&cert, nowUnixSec))
+void ShowCert(const uint8_t *der, uint32_t derLen, uint64_t nowUnixSec)
 {
-    /* cert.subject.cn / cert.subject.cnLen point into der[] */
-    if (cert.hasBasicConstraints && cert.isCA) { /* CA certificate */ }
-    for (i = 0; i < cert.sanLen; i++)
+    SSFX509Cert_t cert;
+    uint32_t i;
+
+    if (SSFX509Parse(der, derLen, &cert) && SSFX509IsValid(&cert, nowUnixSec))
     {
-        if (cert.san[i].type == SSF_X509_SAN_DNS) { /* cert.san[i].val, cert.san[i].valLen */ }
+        /* cert.subject.cn / cert.subject.cnLen point into der[] */
+        if (cert.hasBasicConstraints && cert.isCA) { /* CA certificate */ }
+        for (i = 0; i < cert.sanLen; i++)
+        {
+            if (cert.san[i].type == SSF_X509_SAN_DNS) { /* cert.san[i].val, cert.san[i].valLen */ }
+        }
     }
 }
 ```
@@ -634,46 +642,49 @@ return is always the complete encoding.
 <a id="ex-generate"></a>
 
 ```c
-static const uint8_t oidEcdsaSHA256[] = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02 };
-static const uint8_t oidEcPublicKey[] = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01 };
-static const uint8_t oidP256[]        = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07 };
-static const uint8_t serial[]         = { 0x01 };
-static const char *sans[]             = { "device.local", NULL };
-SSFX509GenParams_t p;
-uint8_t tbs[SSF_X509_CONFIG_MAX_CERT_SIZE];
-uint8_t cert[SSF_X509_CONFIG_MAX_CERT_SIZE];
-uint8_t hash[SSF_SHA2_256_BYTE_SIZE];
-uint8_t sig[SSF_ECDSA_MAX_SIG_SIZE];
-size_t sigLen;
-uint32_t tbsLen;
-uint32_t certLen;
-
-memset(&p, 0, sizeof(p));
-p.version = 2;                                 /* v3 */
-p.serial = serial;              p.serialLen = sizeof(serial);
-p.sigAlgOidRaw = oidEcdsaSHA256; p.sigAlgOidRawLen = sizeof(oidEcdsaSHA256);
-p.issuer.cn = "device.local";   p.subject.cn = "device.local";
-p.notBefore = 1700000000ull;    p.notAfter = 2000000000ull;
-p.pubKeyAlgOidRaw = oidEcPublicKey; p.pubKeyAlgOidRawLen = sizeof(oidEcPublicKey);
-p.ecCurveOidRaw = oidP256;      p.ecCurveOidRawLen = sizeof(oidP256);
-p.pubKey = pub;                 p.pubKeyLen = (uint32_t)pubLen;   /* SEC 1 uncompressed point */
-p.addBasicConstraints = true;   p.isCA = false; p.pathLenConstraint = -1;
-p.addKeyUsage = true;           p.keyUsageBits = SSF_X509_KU_DIGITAL_SIGNATURE;
-p.addExtKeyUsage = true;        p.ekuServerAuth = true;
-p.sanDNSNames = sans;
-
-if (!SSFX509EncodeTBS(tbs, sizeof(tbs), &p, &tbsLen))
-{ /* params too large for SSF_X509_CONFIG_MAX_CERT_SIZE or over a generation bound */ }
-
-/* Hash the exact TBS bytes with SHA-256 (matching ecdsa-with-SHA256) and sign the digest;  */
-/* ssfecdsa emits the DER ECDSA-Sig-Value that X.509 expects in signatureValue.             */
-SSFSHA256(tbs, tbsLen, hash, sizeof(hash));
-if (!SSFECDSASign(SSF_EC_CURVE_P256, priv, privLen, hash, sizeof(hash), sig, sizeof(sig), &sigLen))
-{ /* signing failed */ }
-
-if (SSFX509EncodeCert(cert, sizeof(cert), &p, sig, (uint32_t)sigLen, &certLen))
+void MakeSelfSignedCert(const uint8_t *pub, size_t pubLen, const uint8_t *priv, size_t privLen)
 {
-    /* cert[0..certLen) is a self-signed DER certificate */
+    static const uint8_t oidEcdsaSHA256[] = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02 };
+    static const uint8_t oidEcPublicKey[] = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01 };
+    static const uint8_t oidP256[]        = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07 };
+    static const uint8_t serial[]         = { 0x01 };
+    static const char *sans[]             = { "device.local", NULL };
+    SSFX509GenParams_t p;
+    uint8_t tbs[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    uint8_t cert[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    uint8_t hash[SSF_SHA2_256_BYTE_SIZE];
+    uint8_t sig[SSF_ECDSA_MAX_SIG_SIZE];
+    size_t sigLen;
+    uint32_t tbsLen;
+    uint32_t certLen;
+
+    memset(&p, 0, sizeof(p));
+    p.version = 2;                                 /* v3 */
+    p.serial = serial;              p.serialLen = sizeof(serial);
+    p.sigAlgOidRaw = oidEcdsaSHA256; p.sigAlgOidRawLen = sizeof(oidEcdsaSHA256);
+    p.issuer.cn = "device.local";   p.subject.cn = "device.local";
+    p.notBefore = 1700000000ull;    p.notAfter = 2000000000ull;
+    p.pubKeyAlgOidRaw = oidEcPublicKey; p.pubKeyAlgOidRawLen = sizeof(oidEcPublicKey);
+    p.ecCurveOidRaw = oidP256;      p.ecCurveOidRawLen = sizeof(oidP256);
+    p.pubKey = pub;                 p.pubKeyLen = (uint32_t)pubLen;   /* SEC 1 uncompressed point */
+    p.addBasicConstraints = true;   p.isCA = false; p.pathLenConstraint = -1;
+    p.addKeyUsage = true;           p.keyUsageBits = SSF_X509_KU_DIGITAL_SIGNATURE;
+    p.addExtKeyUsage = true;        p.ekuServerAuth = true;
+    p.sanDNSNames = sans;
+
+    if (!SSFX509EncodeTBS(tbs, sizeof(tbs), &p, &tbsLen))
+    { /* params too large for SSF_X509_CONFIG_MAX_CERT_SIZE or over a generation bound */ }
+
+    /* Hash the exact TBS bytes with SHA-256 (matching ecdsa-with-SHA256) and sign the digest;  */
+    /* ssfecdsa emits the DER ECDSA-Sig-Value that X.509 expects in signatureValue.             */
+    SSFSHA256(tbs, tbsLen, hash, sizeof(hash));
+    if (!SSFECDSASign(SSF_EC_CURVE_P256, priv, privLen, hash, sizeof(hash), sig, sizeof(sig), &sigLen))
+    { /* signing failed */ }
+
+    if (SSFX509EncodeCert(cert, sizeof(cert), &p, sig, (uint32_t)sigLen, &certLen))
+    {
+        /* cert[0..certLen) is a self-signed DER certificate */
+    }
 }
 ```
 
@@ -732,36 +743,39 @@ would exceed `SSF_X509_CONFIG_MAX_CERT_SIZE`, or the subject fails a generation 
 <a id="ex-csr"></a>
 
 ```c
-static const uint8_t oidEcdsaSHA256[] = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02 };
-static const uint8_t oidEcPublicKey[] = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01 };
-static const uint8_t oidP256[]        = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07 };
-SSFX509CSRParams_t p;
-uint8_t cri[512];
-uint8_t csr[512];
-char pem[800];
-uint8_t hash[SSF_SHA2_256_BYTE_SIZE];
-uint8_t sig[SSF_ECDSA_MAX_SIG_SIZE];
-size_t sigLen;
-size_t pemLen;
-uint32_t criLen;
-uint32_t csrLen;
-
-memset(&p, 0, sizeof(p));
-p.subject.cn = "device-0001";
-p.sigAlgOidRaw = oidEcdsaSHA256;     p.sigAlgOidRawLen = sizeof(oidEcdsaSHA256);
-p.pubKeyAlgOidRaw = oidEcPublicKey;  p.pubKeyAlgOidRawLen = sizeof(oidEcPublicKey);
-p.ecCurveOidRaw = oidP256;           p.ecCurveOidRawLen = sizeof(oidP256);
-p.pubKey = key.pub;                  p.pubKeyLen = (uint32_t)key.pubLen;  /* an SSFPKey_t */
-
-if (SSFX509EncodeCSRInfo(cri, sizeof(cri), &p, &criLen))
+void MakeCSR(const SSFPKey_t *key)
 {
-    SSFSHA256(cri, criLen, hash, sizeof(hash));
-    if (SSFECDSASign(SSF_EC_CURVE_P256, key.priv, key.privLen, hash, sizeof(hash), sig,
-                     sizeof(sig), &sigLen) &&
-        SSFX509EncodeCSR(csr, sizeof(csr), &p, sig, (uint32_t)sigLen, &csrLen) &&
-        SSFPEMEncode("CERTIFICATE REQUEST", csr, csrLen, pem, sizeof(pem), &pemLen))
+    static const uint8_t oidEcdsaSHA256[] = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02 };
+    static const uint8_t oidEcPublicKey[] = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01 };
+    static const uint8_t oidP256[]        = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07 };
+    SSFX509CSRParams_t p;
+    uint8_t cri[512];
+    uint8_t csr[512];
+    char pem[800];
+    uint8_t hash[SSF_SHA2_256_BYTE_SIZE];
+    uint8_t sig[SSF_ECDSA_MAX_SIG_SIZE];
+    size_t sigLen;
+    size_t pemLen;
+    uint32_t criLen;
+    uint32_t csrLen;
+
+    memset(&p, 0, sizeof(p));
+    p.subject.cn = "device-0001";
+    p.sigAlgOidRaw = oidEcdsaSHA256;     p.sigAlgOidRawLen = sizeof(oidEcdsaSHA256);
+    p.pubKeyAlgOidRaw = oidEcPublicKey;  p.pubKeyAlgOidRawLen = sizeof(oidEcPublicKey);
+    p.ecCurveOidRaw = oidP256;           p.ecCurveOidRawLen = sizeof(oidP256);
+    p.pubKey = key->pub;                  p.pubKeyLen = (uint32_t)key->pubLen;  /* from ssfpkey */
+
+    if (SSFX509EncodeCSRInfo(cri, sizeof(cri), &p, &criLen))
     {
-        /* pem[0..pemLen) is the CSR as PEM, NUL-terminated */
+        SSFSHA256(cri, criLen, hash, sizeof(hash));
+        if (SSFECDSASign(SSF_EC_CURVE_P256, key->priv, key->privLen, hash, sizeof(hash), sig,
+                         sizeof(sig), &sigLen) &&
+            SSFX509EncodeCSR(csr, sizeof(csr), &p, sig, (uint32_t)sigLen, &csrLen) &&
+            SSFPEMEncode("CERTIFICATE REQUEST", csr, csrLen, pem, sizeof(pem), &pemLen))
+        {
+            /* pem[0..pemLen) is the CSR as PEM, NUL-terminated */
+        }
     }
 }
 ```
@@ -835,17 +849,21 @@ as for `SSFX509VerifySignature()`.
 <a id="ex-pubkey"></a>
 
 ```c
-/* Verify an HSS signature over a firmware image with a key from a "PUBLIC KEY" PEM file */
-static const uint8_t oidHss[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u,
-                                  0x10u, 0x03u, 0x11u };
-static uint8_t keyDer[256];
-SSFX509PubKey_t key;
-
-if (SSFX509DecodePubKeyPEM(pemStr, strlen(pemStr), keyDer, sizeof(keyDer), &key) &&
-    SSFX509VerifySignatureKey(&key, oidHss, sizeof(oidHss), NULL, 0, NULL, 0,
-                              image, imageLen, sig, sigLen))
+void VerifyImage(const char *pemStr, const uint8_t *image, uint32_t imageLen,
+                 const uint8_t *sig, uint32_t sigLen)
 {
-    /* image is signed by the key in the file */
+    /* Verify an HSS signature over a firmware image with a key from a "PUBLIC KEY" PEM file */
+    static const uint8_t oidHss[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u,
+                                      0x10u, 0x03u, 0x11u };
+    static uint8_t keyDer[256];
+    SSFX509PubKey_t key;
+
+    if (SSFX509DecodePubKeyPEM(pemStr, strlen(pemStr), keyDer, sizeof(keyDer), &key) &&
+        SSFX509VerifySignatureKey(&key, oidHss, sizeof(oidHss), NULL, 0, NULL, 0,
+                                  image, imageLen, sig, sigLen))
+    {
+        /* image is signed by the key in the file */
+    }
 }
 ```
 
@@ -927,11 +945,14 @@ algorithm, or a key / algorithm mismatch.
 <a id="ex-verify-sig"></a>
 
 ```c
-SSFX509Cert_t root;
-
-if (SSFX509Parse(rootDer, rootDerLen, &root) && SSFX509VerifyCertSignature(&root, &root))
+void CheckRoot(const uint8_t *rootDer, uint32_t rootDerLen)
 {
-    /* self-signature is good */
+    SSFX509Cert_t root;
+
+    if (SSFX509Parse(rootDer, rootDerLen, &root) && SSFX509VerifyCertSignature(&root, &root))
+    {
+        /* self-signature is good */
+    }
 }
 ```
 
@@ -1002,21 +1023,26 @@ compiled out.
 <a id="ex-verify-chain"></a>
 
 ```c
-const uint8_t *chain[2]   = { leafDer, intermediateDer };
-uint32_t chainLen[2]      = { leafDerLen, intermediateDerLen };
-const uint8_t *trust[1]   = { rootDer };
-uint32_t trustLen[1]      = { rootDerLen };
-
-SSFX509VerifyErr_t err;
-
-if (SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, "api.example.com", nowUnixSec,
-                       &err))
+void CheckServer(const uint8_t *leafDer, uint32_t leafDerLen, const uint8_t *intermediateDer,
+                 uint32_t intermediateDerLen, const uint8_t *rootDer, uint32_t rootDerLen,
+                 uint64_t nowUnixSec)
 {
-    /* leaf is trusted for api.example.com at nowUnixSec */
-}
-else if (err.code == SSF_X509_VERIFY_ERR_EXPIRED)
-{
-    /* chain[err.certIdx] has expired: 0 is the leaf, 1 the intermediate */
+    const uint8_t *chain[2]   = { leafDer, intermediateDer };
+    uint32_t chainLen[2]      = { leafDerLen, intermediateDerLen };
+    const uint8_t *trust[1]   = { rootDer };
+    uint32_t trustLen[1]      = { rootDerLen };
+
+    SSFX509VerifyErr_t err;
+
+    if (SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, "api.example.com", nowUnixSec,
+                           &err))
+    {
+        /* leaf is trusted for api.example.com at nowUnixSec */
+    }
+    else if (err.code == SSF_X509_VERIFY_ERR_EXPIRED)
+    {
+        /* chain[err.certIdx] has expired: 0 is the leaf, 1 the intermediate */
+    }
 }
 ```
 
@@ -1099,7 +1125,10 @@ static void _trace(int level, int category, const char *msg, void *ctx)
     printf("x509 %s: %s\r\n", level == SSF_TLS_TRACE_ERROR ? "ERROR" : "debug", msg);
 }
 
-SSFX509SetTraceCtx(_trace, NULL);
+void InstallTrace(void)
+{
+    SSFX509SetTraceCtx(_trace, NULL);
+}
 ```
 
 ---

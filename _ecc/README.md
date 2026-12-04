@@ -77,7 +77,7 @@ Use `SSF_RS_MAX_SYMBOLS * SSF_RS_MAX_CHUNKS` to size the ECC buffer and
 `SSF_RS_MAX_MESSAGE_SIZE + (SSF_RS_MAX_SYMBOLS * SSF_RS_MAX_CHUNKS)` to size the receive
 buffer.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfrs--reed-solomon-fec-encoderdecoder) Resources
 
@@ -90,6 +90,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 - **Flash and Peak Stack:** `SSF_RS_ENABLE_DECODING` adds the decoder, most of both: an encode-only build (decoding and `SSF_RS_ENABLE_GF_MUL_OPT` off) is the low end.
 - **Peak Stack:** the decoder holds four working polynomials of `SSF_RS_MAX_CHUNK_SIZE` + `SSF_RS_MAX_SYMBOLS` bytes each, so it grows by 4 B per byte of either.
 - **Flash:** `SSF_RS_ENABLE_GF_MUL_OPT` `1` adds GF(256) lookup tables for a faster multiply.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfrs--reed-solomon-fec-encoderdecoder) API Summary
 

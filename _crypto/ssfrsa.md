@@ -281,7 +281,7 @@ need — each compiles its entry points out of the build, reclaiming flash.
 Disabling unused sizes shrinks the public-key validator's accept set and lets the test
 harness drop unused size-specific test blocks. The header validates that the BN cap
 covers `2 × largest enabled size` — that's the binding constraint for keygen and CRT
-recombine, which run a full-width `n × n` product through [`SSFBNMul`](ssfbn.md#mul).
+recombine, which run a full-width `n × n` product through [`SSFBNMul`](ssfbn.md#ssfbnmul).
 
 Setting **all three** size flags to `0` is allowed: the entire RSA module compiles to
 nothing (ssfrsa.c body is gated on the derived `SSF_RSA_ANY_ENABLED` macro), the public
@@ -291,7 +291,7 @@ Two declarations stay visible in that build: the `SSFRSAHash_t` enum (ssfx509 us
 the hash of every signature scheme) and `SSFRSAUnitTest` (main.c references it under
 `SSF_CONFIG_RSA_UNIT_TEST`).
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfrsa--rsa-signatures-and-key-generation) Resources
 
@@ -303,6 +303,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - **Flash:** `SSF_RSA_CONFIG_ENABLE_KEYGEN`, `ENABLE_PSS` and the 3072 / 4096 sizes make the range; PKCS#1 v1.5 at 2048 only, no key generation, is the low end.
 - **Peak Stack:** signing (PSS when enabled) at the largest enabled size, through ssfbn: RSA-2048 4.8 KB, RSA-4096 9.1 KB at the default window, 13 KB with `SSF_BN_MODEXP_WIN_K` 5 (see [ssfbn](ssfbn.md#resources)).
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfrsa--rsa-signatures-and-key-generation) API Summary
 

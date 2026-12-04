@@ -88,7 +88,7 @@ option allows are skipped and the limit itself is still tested. The unit tests n
 `SSF_HTTP_HDR_MAX_HEAD_SIZE`. `ssfhttphdr.c` itself builds without warnings with XC16 (16-bit
 `size_t`).
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfhttphdr--http11-message-head-codec) Resources
 
@@ -99,6 +99,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 4.5 KB | — | 230 B | — |
 
 - No levers move these figures. `SSF_HTTP_CONFIG_MAX_FIELDS` sizes the caller's `SSFHTTPHdrResponse_t` (8 B per field).
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfhttphdr--http11-message-head-codec) API Summary
 

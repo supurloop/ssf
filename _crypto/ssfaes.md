@@ -59,7 +59,7 @@ process the single block, then securely wipe the schedule.
 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfaes--aes-block-cipher) Resources
 
@@ -70,6 +70,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 2.9 KB | — | 420 B | — |
 
 - No levers. Flash includes the 512 B S-box tables.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfaes--aes-block-cipher) API Summary
 

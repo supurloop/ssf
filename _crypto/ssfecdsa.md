@@ -195,7 +195,7 @@ The [`SSF_CRYPT_PROFILE_MIN_MEMORY`](ssfcrypt.md#configuration) profile defaults
 `SSF_ECDSA_CONFIG_ENABLE_SIGN = 0` since the typical MIN_MEMORY use case (firmware-update
 verifier) needs verify but not on-device signing.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfecdsa--ecdsa-signatures-and-ecdh-key-agreement) Resources
 
@@ -206,6 +206,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 1.8–3.8 KB | — | 3.6–8.6 KB | — |
 
 - **Flash and Peak Stack:** `SSF_ECDSA_CONFIG_ENABLE_SIGN` (signing, RFC 6979 nonces), `SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN` and P-384 in ssfec. Verify and ECDH on P-256 only is the low end.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfecdsa--ecdsa-signatures-and-ecdh-key-agreement) API Summary
 

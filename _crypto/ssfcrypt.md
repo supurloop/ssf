@@ -120,7 +120,7 @@ reach (lookup-table sizes, dispatch thresholds). Each knob is `#ifndef`-guarded
 in its per-module opt file, so individual overrides still win after the
 profile sets its defaults.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfcrypt--cryptographic-helpers) Resources
 
@@ -131,6 +131,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 160 B | — | 24 B | — |
 
 - No levers.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfcrypt--cryptographic-helpers) API Summary
 

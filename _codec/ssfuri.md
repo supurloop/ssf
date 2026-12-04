@@ -70,7 +70,7 @@ decodes data. Every function is pure: no state, no allocation, no I/O.
 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfuri--rfc-3986-uri-parser-resolver-and-percent-codec) Resources
 
@@ -81,6 +81,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 3.7 KB | — | 240 B | — |
 
 - No levers.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfuri--rfc-3986-uri-parser-resolver-and-percent-codec) API Summary
 

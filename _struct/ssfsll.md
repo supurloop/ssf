@@ -55,7 +55,7 @@ allocation.
 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfsll--sorted-linked-list-interface) Resources
 
@@ -67,6 +67,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - No levers. Each list and its items belong to the caller.
 - **Peak Stack:** add the frame of the caller's compare function, called during insertion.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfsll--sorted-linked-list-interface) API Summary
 

@@ -93,7 +93,7 @@ buffers with the macro rather than a literal. A 256-bit key costs about twice th
 of a 128-bit key (three AES-256 block encryptions instead of two AES-128 ones), 16 more bytes of
 context, and 32 rather than 16 bytes from the platform entropy source per seed.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfprng--pseudo-random-number-generator) Resources
 
@@ -104,6 +104,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 360–390 B | — | 510–530 B | — |
 
 - **Flash and Peak Stack:** `SSF_PRNG_CONFIG_KEY_BITS` 256 (forced by P-384 or RSA-4096) adds about 24 B of code and 16 B of stack over 128.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfprng--pseudo-random-number-generator) API Summary
 

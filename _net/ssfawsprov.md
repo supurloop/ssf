@@ -514,7 +514,7 @@ Every timeout is at most 2^62 ticks.
 | `tokenLifetime` | > 0 | `SSF_AWSPROV_DEFAULT_TOKEN_LIFETIME` (55 min) |
 | `maxAttempts` | tries per step; 0 for none; `maxAttempts` or `deadline` > 0 | `SSF_AWSPROV_DEFAULT_MAX_ATTEMPTS` (8) |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfawsprov--aws-iot-fleet-provisioning) Resources
 
@@ -527,6 +527,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 - **Peak Stack:** parsing the service's JSON responses (about 220 B per level of `SSF_JSON_CONFIG_MAX_IN_DEPTH`) and checking the issued certificate (ssfx509, ssfecdsa). Min: JSON depth 4, P-256 and RSA-2048 only; max: JSON depth 10, every RSA size and P-384.
 - ssfawsprov needs `SSF_ECDSA_CONFIG_ENABLE_SIGN` `1` (it signs the CSR); without it the provisioning flow is compiled out.
 - Caller-owned buffers and the ssfmqttc block sizes are in [Buffers and Memory](#buffers-and-memory).
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfawsprov--aws-iot-fleet-provisioning) API Summary
 

@@ -68,7 +68,7 @@ Options live in [`_opt/ssfini_opt.h`](../_opt/ssfini_opt.h) (aggregated through 
 | `SSF_INI_GOBJ_ENABLE` | `1` | Set to `1` to enable `SSFINIGObjCreate()` and `SSFINIGObjPrint()` INI/gobj conversion functions. Set to `0` to exclude them and remove the `ssfgobj` dependency. |
 | `SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE` | `256` | Maximum length in bytes of any section name, key name, or value string during INI/gobj conversion. |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfini--ini-file-parsergenerator) Resources
 
@@ -80,6 +80,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - **Flash and Peak Stack:** `SSF_INI_GOBJ_ENABLE` `1` adds about 0.8 KB of code and puts `SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE` string buffers on the stack (1.1 KB at the default 256).
 - **Heap:** only the gobj functions, which build an [ssfgobj](ssfgobj.md#resources) tree: one node per section and per name/value. Each node takes 52 B plus its label length + 1 plus its value size (string length + 1, 4 to 8 B for numbers), plus the allocator's per-block overhead on each of those allocations. Typical: 1 to 4 KB for a 20 to 60 node tree.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfini--ini-file-parsergenerator) API Summary
 

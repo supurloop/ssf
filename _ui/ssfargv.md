@@ -100,9 +100,9 @@ The following option is defined in [`ssfport.h`](../ssfport.h):
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `SSF_CONFIG_ARGV_UNIT_TEST` | `1` | Set to `1` to compile the [`SSFArgvUnitTest()`](#ssfargvunittest) entry point and enable assertion-test coverage. |
+| `SSF_CONFIG_ARGV_UNIT_TEST` | `1` | Set to `1` to compile the `SSFArgvUnitTest()` entry point and enable assertion-test coverage. |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfargv--command-line-argv-parser) Resources
 
@@ -114,6 +114,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - **Heap:** `SSFArgvInit()` builds a gobj tree: 4 fixed nodes (about 230 B with their labels) plus a node per option and per argument with its text, and a temporary copy of the command line (its length + 1) freed before return. Each [ssfgobj](../_codec/ssfgobj.md#resources) node takes 52 B plus its label and value, plus the allocator's per-block overhead. Typical: 0.3 to 1 KB (5 options, 5 arguments, 80 characters).
 - **Peak Stack:** tree teardown follows `SSF_GOBJ_CONFIG_MAX_IN_DEPTH` (about 56 B per level).
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfargv--command-line-argv-parser) API Summary
 

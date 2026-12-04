@@ -155,7 +155,7 @@ the module verifies, it does not sign.
   pointer is the module's only static state, and it is compiled out along with the messages.
 - **Stack usage.** Only the chain arrays and a few working values sit on top of whatever
   `SSFX509VerifyChainPurpose()` uses (see the `ssfx509` footnotes in the [SSF
-  README](../README.md#crypto)). The parsed signer certificate (`SSFX509Cert_t`) and the
+  README](../README.md#cryptography)). The parsed signer certificate (`SSFX509Cert_t`) and the
   re-tagging buffer of `SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN` bytes live in helper frames that
   run before and after chain verification, not during it; the signature step parses the
   chain-verified signer certificate again and fails closed if that fails.
@@ -230,7 +230,7 @@ Options live in [`_opt/ssfcms_opt.h`](../_opt/ssfcms_opt.h).
 
 The unit-test entry point is gated by `SSF_CONFIG_CMS_UNIT_TEST` in `ssfport.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfcms--cms-signeddata-verifier) Resources
 
@@ -243,6 +243,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 - **Peak Stack:** signer chain verification, which follows the [ssfx509](../_codec/ssfx509.md#resources) limits and the largest signature algorithm enabled. One signer and certificate with P-256 and RSA-2048 only is the low end.
 - **Streaming context:** the caller's [`SSFCMSStreamContext_t`](#type-stream) is 256 bytes on Cortex-M with every LMS family and SHA-3 enabled (280 on x86-64); it holds one hash or `ssflms` context.
 - **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` `1` adds three pointers of static RAM; it is off in every measured configuration.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfcms--cms-signeddata-verifier) API Summary
 

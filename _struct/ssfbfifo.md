@@ -37,7 +37,7 @@ Options live in [`_opt/ssfbfifo_opt.h`](../_opt/ssfbfifo_opt.h) (aggregated into
 | <a id="opt-runtime-bfifo-size"></a>`SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE` | `SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_255` | Allowed runtime sizes: `ANY`, `255`, or `POW2_MINUS1` |
 | <a id="opt-multi-byte-enable"></a>`SSF_BFIFO_MULTI_BYTE_ENABLE` | `1` | `1` to enable multi-byte put/peek/get functions |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfbfifo--byte-fifo-interface) Resources
 
@@ -49,6 +49,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - **Flash:** [`SSF_BFIFO_MULTI_BYTE_ENABLE`](#opt-multi-byte-enable) `1` adds the multi-byte put, peek and get (about 280 B).
 - **Static RAM:** none; each FIFO and its buffer belong to the caller.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfbfifo--byte-fifo-interface) API Summary
 

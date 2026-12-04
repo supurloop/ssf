@@ -5,8 +5,9 @@ Scope      : Replace the detailed flash / static RAM / peak stack / heap figures
              documentation with min-max ranges driven by the configuration levers in _opt (and
              the SSF_* options in ssfport.h / ssfoptions.h), and put heap detail (typical range
              plus a scaling formula) in the module docs. Code at commit 42409c6 (branch mqtt).
-Status     : DONE 2026-12-04 except ssfmlkem, excluded while its work is ongoing (add its
-             row and Resources section when it lands). D01..D10 chosen by the user.
+Status     : DONE 2026-12-04. D01..D10 chosen by the user. ssfmlkem, at first excluded while
+             its work was ongoing, is measured since ML-KEM T06 (a4d7947); rechecked at
+             249f1d0 after its audit: unchanged (see the ranges.cfg directives note).
 
 Layout
   Section 1  Current state.
@@ -88,7 +89,12 @@ S2 Measurement script: tools/stack-usage/ranges.py with the configurations in
      object's own pre-merge section size is counted instead.
    - ranges.cfg directives: @base=NAME, @modules=..., @skip=.... [min-awsprov] measures
      ssfawsprov with ECDSA signing on: without it its provisioning flow compiles out, so [min]
-     skips it. ssfmlkem is skipped everywhere for now.
+     skips it. ssfmlkem was skipped everywhere until ML-KEM T06 (a4d7947) measured it, with
+     ML-KEM-512 and the compact permutation in [min], all sets and the fast permutation in
+     [max]. Rechecked 2026-12-04 at 249f1d0, after the ML-KEM audit changed ssfmlkem.c:
+     flash 4,632-4,704 B, stack 3,808-4,976 B (SSFMLKEMDecapsFromSeed); ssfsha3 flash
+     2,126-3,122 B, stack 456-592 B. The published 4.6-4.7 KB / 3.8-5.0 KB and
+     2.1-3.1 KB / 460-590 B stand.
 S3 Heap figures. For the five heap users, derive the formula from the code and sizeof values
    on Cortex-M4, and pick a typical range from stated representative cases (e.g. httpc: one
    plain-HTTP connection with small buffers up to TLS with default buffers).

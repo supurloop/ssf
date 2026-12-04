@@ -102,7 +102,7 @@ editing the options file, e.g. `-DSSF_JSON_CONFIG_MAX_IN_LEN=65534`, or a `#defi
   the depth set to `4` ([`unittest/tools/config-matrix/features.sh`](../unittest/tools/config-matrix/features.sh));
   they assume a length of at least `1024` and a depth of at least `4`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfjson--json-parsergenerator) Resources
 
@@ -115,6 +115,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 - **Peak Stack:** parsing recurses once per `{` or `[` level, about 220 B per level of `SSF_JSON_CONFIG_MAX_IN_DEPTH` (min 4, max and default 10). `SSFJsonGObjCreate()` also holds a `SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE` string buffer and peaks highest.
 - **Flash:** `SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE`, `ENABLE_FLOAT_GEN`, `ASCII_OUTPUT` and `SSF_JSON_GOBJ_ENABLE` add about 2 KB together.
 - **Heap:** only `SSFJsonGObjCreate()` (with `SSF_JSON_GOBJ_ENABLE`), which builds an [ssfgobj](ssfgobj.md#resources) tree: one node per value. Each node takes 52 B plus its label length + 1 plus its value size (string length + 1, 4 to 8 B for numbers), plus the allocator's per-block overhead on each of those allocations. Typical: 1 to 4 KB for a 20 to 60 node tree.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfjson--json-parsergenerator) API Summary
 

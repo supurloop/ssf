@@ -73,7 +73,7 @@ Options live in [`_opt/ssfcfg_opt.h`](../_opt/ssfcfg_opt.h) (aggregated into the
 | `SSF_CFG_THREAD_SYNC_ACQUIRE()` | Acquire the lock before accessing NV storage |
 | `SSF_CFG_THREAD_SYNC_RELEASE()` | Release the lock after accessing NV storage |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfcfg--version-controlled-configuration-storage) Resources
 
@@ -84,6 +84,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 450–480 B | 4.0–12 KB | 100 B | — |
 
 - **Static RAM:** only the RAM storage backend (`SSF_CFG_ENABLE_STORAGE_RAM` `1`) holds any: `SSF_MAX_CFG_RAM_SECTORS` × `SSF_CFG_MAX_STORAGE_SIZE` (4 KB each; 3 by default). A port that stores to flash holds none.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfcfg--version-controlled-configuration-storage) API Summary
 

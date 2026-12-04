@@ -186,9 +186,9 @@ And in [`ssfport.h`](../ssfport.h):
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `SSF_CONFIG_VTED_UNIT_TEST` | `1` | Set to `1` to compile the [`SSFVTEdUnitTest()`](#ssfvtedunittest) entry point and enable assertion-test coverage. |
+| `SSF_CONFIG_VTED_UNIT_TEST` | `1` | Set to `1` to compile the `SSFVTEdUnitTest()` entry point and enable assertion-test coverage. |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfvted--vt100-terminal-line-editor) Resources
 
@@ -199,6 +199,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 910 B | — | 32 B | — |
 
 - No levers. Each editor context and its line buffer belong to the caller.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfvted--vt100-terminal-line-editor) API Summary
 

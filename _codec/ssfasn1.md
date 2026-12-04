@@ -135,7 +135,7 @@ Options live in [`_opt/ssfasn1_opt.h`](../_opt/ssfasn1_opt.h).
 
 The unit-test entry point is gated by `SSF_CONFIG_ASN1_UNIT_TEST` in `ssfport.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfasn1--asn1-der-encoderdecoder) Resources
 
@@ -146,6 +146,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 4.9 KB | — | 200–220 B | — |
 
 - No levers move these figures. The peak is in the time decoders.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfasn1--asn1-der-encoderdecoder) API Summary
 

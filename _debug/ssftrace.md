@@ -45,7 +45,7 @@ All options are set in `ssfoptions.h` or `ssfport.h`.
 The underlying FIFO capacity and index sizing are controlled by the
 [`ssfbfifo` configuration options](../_struct/ssfbfifo.md#configuration).
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssftrace--high-performance-debug-trace) Resources
 
@@ -56,6 +56,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 150 B | — | 24 B | — |
 
 - No levers. Each trace buffer belongs to the caller.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssftrace--high-performance-debug-trace) API Summary
 

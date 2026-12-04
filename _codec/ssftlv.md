@@ -50,7 +50,7 @@ Options live in [`_opt/ssftlv_opt.h`](../_opt/ssftlv_opt.h) (aggregated into the
 |--------|---------|-------------|
 | <a id="opt-fixed-mode"></a>`SSF_TLV_ENABLE_FIXED_MODE` | `0` | `1` for 1-byte TAG and LEN fields (max 256 tags, max 255-byte values); `0` for variable 1–4 byte fields (max 2^30 tags, max 2^30-byte values) |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssftlv--tlv-encoderdecoder) Resources
 
@@ -61,6 +61,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 420–900 B | — | 32–40 B | — |
 
 - **Flash:** `SSF_TLV_ENABLE_FIXED_MODE` `1` (fixed 1-byte tag and length) is the 420 B build; `0` (variable-length fields) is 900 B.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssftlv--tlv-encoderdecoder) API Summary
 

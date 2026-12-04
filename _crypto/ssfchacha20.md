@@ -69,7 +69,7 @@ authenticated encryption, pair this module with [`ssfpoly1305`](ssfpoly1305.md) 
 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfchacha20--chacha20-stream-cipher) Resources
 
@@ -80,6 +80,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 890 B | — | 290 B | — |
 
 - No levers.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfchacha20--chacha20-stream-cipher) API Summary
 

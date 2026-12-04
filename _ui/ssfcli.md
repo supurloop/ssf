@@ -93,9 +93,9 @@ The following option is defined in [`ssfport.h`](../ssfport.h):
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `SSF_CONFIG_CLI_UNIT_TEST` | `1` | Set to `1` to compile the [`SSFCLIUnitTest()`](#ssfcliunittest) entry point and enable assertion-test coverage |
+| `SSF_CONFIG_CLI_UNIT_TEST` | `1` | Set to `1` to compile the `SSFCLIUnitTest()` entry point and enable assertion-test coverage |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfcli--cli-framework) Resources
 
@@ -107,6 +107,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - **Heap:** each processed line is parsed by [ssfargv](ssfargv.md#resources) (0.3 to 1 KB at the `SSF_CLI_MAX_OPTS` / `MAX_ARGS` / `MAX_CMD_LINE_SIZE` defaults), freed after the command handler returns.
 - **Peak Stack:** add the command handler's own stack.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfcli--cli-framework) API Summary
 

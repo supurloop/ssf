@@ -118,7 +118,7 @@ a counting semaphore capped at 1:
 | `SSF_SM_THREAD_WAKE_POST()` | Signal the FSM thread that an event is ready |
 | `SSF_SM_THREAD_WAKE_WAIT(timeout)` | Block the FSM thread until an event arrives or `timeout` elapses |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfsm--finite-state-machine-framework) Resources
 
@@ -131,6 +131,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 - **Static RAM:** 8 B per state machine (`SSF_SM_MAX`, the number of entries in the state machine enum), plus the pool bookkeeping. 64 ssfhttpc connections bring it to 670 B.
 - **Heap:** `SSFSMInit(maxEvents, maxTimers)` builds the event and timer pools through [ssfmpool](../_struct/ssfmpool.md#resources): (maxEvents + maxTimers) × 44 B + maxTimers × 52 B. The defaults (`SSF_SM_MAX_ACTIVE_EVENTS` 27, `SSF_SM_MAX_ACTIVE_TIMERS` 13) take 2.4 KB. An event whose data is larger than a pointer also holds a heap copy of it while queued. Typical: 0.7 to 2.5 KB.
 - **Peak Stack:** add the deepest state handler, which `SSFSMTask()` calls.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfsm--finite-state-machine-framework) API Summary
 

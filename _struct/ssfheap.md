@@ -48,7 +48,7 @@ Options live in [`_opt/ssfheap_opt.h`](../_opt/ssfheap_opt.h) (aggregated into t
 |--------|---------|-------------|
 | <a id="opt-heap-set-block-check"></a>`SSF_HEAP_SET_BLOCK_CHECK` | `0` | `1` to verify block headers after every modification; useful when porting to a new architecture |
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfheap--integrity-checked-heap-interface) Resources
 
@@ -60,6 +60,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 - No resource levers. The heap's memory is the region the caller hands to `SSFHeapInit()`; the module never calls `malloc`.
 - **Debug:** [`SSF_HEAP_SET_BLOCK_CHECK`](#opt-heap-set-block-check) `1` re-checks block headers after every change (more code and time); it is off in every measured configuration.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfheap--integrity-checked-heap-interface) API Summary
 

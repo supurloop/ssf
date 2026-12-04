@@ -53,7 +53,7 @@ are provided.
 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
-<a id="api-summary"></a>
+<a id="resources"></a>
 
 ## [↑](#ssfsha2--sha-2-hash) Resources
 
@@ -64,6 +64,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 3.8 KB | — | 1.2 KB | — |
 
 - No levers. The peak is SHA-384/512 block processing; SHA-224/256 need about half.
+
+<a id="api-summary"></a>
 
 ## [↑](#ssfsha2--sha-2-hash) API Summary
 

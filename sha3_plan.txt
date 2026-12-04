@@ -1,0 +1,368 @@
+SSF SHA-3 MODULE PLAN: ssfsha3
+==============================
+Plan date  : 2026-12-03
+Scope      : A new _crypto module providing FIPS 202 SHA-3 hashes (SHA3-224/256/384/512), the
+             SHAKE128 / SHAKE256 extendable-output functions (XOF), a public Keccak-f[1600]
+             permutation and raw sponge layer, and HMAC-SHA3 through ssfhmac (which also gives
+             HKDF-SHA3 through ssfhkdf). It is the prerequisite for ML-KEM and ML-DSA
+             (pqcrypto_survey.txt items 1, 2, 4) and the SHAKE variants of SLH-DSA and LMS.
+             Code at commit c14b04e (branch mqtt).
+Sources    : [FIPS202] NIST FIPS 202, SHA-3 Standard: Permutation-Based Hash and
+                       Extendable-Output Functions (Aug 2015)
+             [FIPS198] NIST FIPS 198-1, The Keyed-Hash Message Authentication Code (HMAC)
+             [SP800-224] NIST SP 800-224 (HMAC; check whether final) where it differs from
+                       FIPS 198-1
+             [RFC2104] HMAC
+             [FIPS203] / [FIPS204] / [FIPS205] / [SP800-208]: only to list what the dependent
+                       modules need from this one (section 1.2).
+             Section numbers below are from [FIPS202] unless stated. Text was not re-fetched
+             for this draft; check each citation against the standard when its task starts.
+Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
+             P01 Written from the specification only. No code is ported, copied or adapted
+                 from any other implementation (XKCP, the Keccak team's reference code,
+                 OpenSSL, PQClean, ...). Other implementations may be used only as black-box
+                 oracles in tests.
+             P02 Public test vectors are one facet of validation, not all of it (section 5).
+Status     : DRAFT 2026-12-03. Tradeoff decisions D01..D04 chosen by the user 2026-12-03.
+             D05..D12 approved as recommended 2026-12-03. Q2 (HMAC-SHA3 only when SHA-3 is
+             enabled) and Q3 (whole CAVP files; D13) answered 2026-12-03. No code written.
+
+Layout
+  Section 1  Requirements: what FIPS 202 defines, and what dependent modules need.
+  Section 2  Design decisions (D01..).
+  Section 3  The module: API sketch, context, internals, configuration.
+  Section 4  HMAC-SHA3 / HKDF-SHA3 integration (changes ssfhmac).
+  Section 5  Validation.
+  Section 6  Rough size, stack, RAM and speed.
+  Section 7  Tasks (SHA3-Tnn), order and dependencies.
+  Section 8  Out of scope / deferred.
+  Section 9  Open questions.
+
+
+1. REQUIREMENTS
+---------------
+1.1 What FIPS 202 defines
+  - Keccak-p[1600, 24] = Keccak-f[1600] (sections 3.2, 3.3): state of 25 lanes x 64 bits;
+    24 rounds of theta, rho, pi, chi, iota. Lane (x, y) and bit-ordering conventions in 3.1;
+    the state is serialized to bytes little-endian per lane (Appendix B.1).
+  - Rho offsets (Algorithm 2), pi lane mapping (Algorithm 3), round constants from the
+    rc(t) LFSR (Algorithm 5) and RC[i] built from it (Algorithm 6).
+  - Sponge construction (section 4) with pad10*1 (Algorithm 9).
+  - SHA3-d (section 6.1): capacity c = 2d, domain suffix bits 01:
+      SHA3-224 rate 144 B   SHA3-256 rate 136 B   SHA3-384 rate 104 B   SHA3-512 rate 72 B
+  - SHAKE128 / SHAKE256 (section 6.2): c = 256 / 512, rate 168 / 136 B, domain bits 1111,
+    output of any length.
+  - Byte-oriented form (Appendix B.2): for byte-aligned messages, the domain bits plus the
+    first padding bit become one byte: 0x06 for SHA-3, 0x1F for SHAKE; the last padding bit is
+    0x80 XORed into the final rate byte. When only one byte of the block remains, both meet:
+    0x86 (SHA-3) or 0x9F (SHAKE).
+
+1.2 What dependent modules need (anticipated API demands)
+  ML-KEM (FIPS 203)
+    - G = SHA3-512, H = SHA3-256, J = SHAKE256(.., 32), PRF = SHAKE256(.., 64*eta).
+    - Inputs are often two or three parts (d || k, z || c, rho || j || i): needs incremental
+      absorb, or multi-part input without first copying into a temporary buffer.
+    - XOF = SHAKE128(rho || j || i) for the matrix A: rejection sampling squeezes an unknown
+      number of bytes, so it needs repeated squeeze calls of arbitrary size, and squeeze must
+      be cheap when called once per 168-byte block.
+    - The low-stack ML-KEM regenerates A entries many times: Begin must be cheap (a clear of
+      200 B and a few fields), and the context small (it lives on the ML-KEM stack).
+    - H(ek) hashes up to 1568 B; H(c) up to 1568 B.
+  ML-DSA (FIPS 204)
+    - SHAKE256 for H (tr, mu, rho', K, challenge seed), SHAKE128 for ExpandA,
+      SHAKE256 for ExpandS / ExpandMask (many blocks squeezed).
+    - SampleInBall squeezes a few bytes at a time: squeeze of 1..8 bytes per call must work.
+    - "External mu" streams a large message through SHAKE256: absorb of arbitrary chunk sizes
+      across many calls, with no length limit beyond size_t.
+    - Copying a context (absorb a shared prefix once, then continue two ways) is useful for
+      sign/verify of many messages under one key: contexts must be safely copyable.
+    - HashML-DSA pre-hash allows SHA3-224/256/384/512 and SHAKE128/256: full hash set.
+  SLH-DSA SHAKE sets (FIPS 205), LMS SHAKE sets (SP 800-208)
+    - Thousands of short SHAKE256 calls with 16..32-byte outputs per signature: per-call
+      overhead (Begin, pad, one permutation, squeeze) dominates, so keep the paths short.
+  ssfhmac / ssfhkdf
+    - HMAC-SHA3-224/256/384/512 [FIPS198]: block size = rate (144/136/104/72 B).
+  Not needed by any of the above: bit-length (non-byte) messages, cSHAKE, KMAC, TupleHash,
+  ParallelHash, TurboSHAKE, KangarooTwelve (section 8). The public sponge layer (D03) lets them
+  be added later without touching the permutation.
+
+
+2. DESIGN DECISIONS
+-------------------
+Chosen by the user 2026-12-03:
+  D01 Lane representation: 64-bit lanes, uint64_t A[25]. Written directly from FIPS 202.
+      Lanes are loaded and stored with shifts (little-endian per Appendix B.1), never by
+      casting byte pointers, so the code is endian-neutral and alignment-safe. On 8/16/32-bit
+      targets the compiler emulates 64-bit operations; that is accepted.
+  D02 Round function: compact loops. Theta, rho+pi, chi, iota as small loops with constant
+      tables. Smallest flash. A fused-round form can be added later behind a config option
+      without any API change (section 8).
+  D03 Scope of the first pass: SHA3-224/256/384/512, SHAKE128/256, a public Keccak-f[1600]
+      permutation and sponge layer, and HMAC-SHA3 via ssfhmac (section 4). cSHAKE/KMAC not
+      included.
+  D04 Lean context, wipe on End: absorb XORs input directly into the state (no separate block
+      buffer). The context is zeroed at End / DeInit with SSFCryptSecureZero, and permutation
+      temporaries are wiped after each permutation, with a unit-test scrub hook like
+      ssfsha2's _SSFSHA2ScrubTestHook.
+
+Approved by the user 2026-12-03 (asked one at a time):
+  D05 Length type: size_t for all lengths and sizes (matches ssfhmac / ssfhkdf, and ML-DSA
+      external-mu streaming), rather than uint32_t as in ssfsha2.
+  D06 Naming: every function starts with SSFSHA3 (claude.ssf module-prefix rule), e.g.
+      SSFSHA3ShakeBegin, SSFSHA3KeccakF1600. Short convenience MACROS follow ssfsha2's style
+      (SSFSHA3_256(), SSFSHAKE128()).
+  D07 Three API layers on one context type (section 3.1):
+        hash   SSFSHA3 / SSFSHA3Begin / Update / End          fixed-size digest
+        XOF    SSFSHA3Shake / ShakeBegin / Absorb / Squeeze / DeInit
+        sponge SSFSHA3SpongeBegin / Absorb / Squeeze / DeInit  any rate and domain byte
+      plus SSFSHA3KeccakF1600 on a raw uint64_t[25] state. The hash and XOF layers are thin
+      wrappers over the sponge layer.
+  D08 Phase rule: absorb after the first squeeze is a contract violation (SSF_REQUIRE), since
+      FIPS 202 defines no such operation. Squeeze may be called any number of times with any
+      size, including 0.
+  D09 Copying: a context may be copied by plain struct assignment (documented in
+      ssfsha3.md); no copy function. The copy is independent and each copy must be ended or
+      deinited separately to be wiped.
+  D10 Byte-oriented only: no bit-length messages. NIST CAVP byte-oriented vector files are
+      used; bit-oriented files are skipped.
+  D11 Constants as tables in flash: RC[24] (192 B), rho offsets (24 B), pi destinations
+      (24 B). The unit tests recompute all three from Algorithms 2, 3, 5 and 6 and compare, so
+      the tables are checked against the specification itself, not against other code.
+  D12 Configuration: _opt/ssfsha3_opt.h with SSF_SHA3_CONFIG_ENABLE (1u), included from
+      ssfoptions.h; SSF_CONFIG_SHA3_UNIT_TEST in ssfport.h. ssfhmac compiles its SHA-3 cases
+      only when SSF_SHA3_CONFIG_ENABLE is 1, so images without SHA-3 keep today's HMAC sizes.
+  D13 Test vectors: every byte-oriented NIST CAVP SHA-3 and SHAKE vector compiled into the
+      unit test (whole files: ShortMsg, LongMsg, Monte Carlo, VariableOut), not a subset.
+      Consequences to manage in T02/T03: the headers are large (hundreds of KB with LongMsg),
+      the unit test is slower on emulated targets, and small targets may not fit the image
+      with the unit test enabled. Mitigations, to be settled in the task plans: one header
+      per vector file, each behind its own SSF_SHA3_UT_* switch (all on by default),
+      generated as uint8_t arrays from the .rsp files by a script under tools/ (the .rsp
+      files are public data, not code, so P01 does not apply to them).
+
+
+3. THE MODULE: ssfsha3.h / ssfsha3.c / ssfsha3.md / ssfsha3_ut.c
+-----------------------------------------------------------------
+3.1 API sketch (names per D06; final DBC detail in each task's plan)
+
+  #define SSF_SHA3_224_BYTE_SIZE      (28u)
+  #define SSF_SHA3_256_BYTE_SIZE      (32u)
+  #define SSF_SHA3_384_BYTE_SIZE      (48u)
+  #define SSF_SHA3_512_BYTE_SIZE      (64u)
+  #define SSF_SHA3_224_RATE_BYTE_SIZE (144u)
+  #define SSF_SHA3_256_RATE_BYTE_SIZE (136u)
+  #define SSF_SHA3_384_RATE_BYTE_SIZE (104u)
+  #define SSF_SHA3_512_RATE_BYTE_SIZE (72u)
+  #define SSF_SHAKE128_RATE_BYTE_SIZE (168u)
+  #define SSF_SHAKE256_RATE_BYTE_SIZE (136u)
+  #define SSF_SHA3_STATE_LANES        (25u)
+  #define SSF_SHA3_STATE_BYTE_SIZE    (200u)
+
+  typedef struct
+  {
+      uint64_t state[SSF_SHA3_STATE_LANES];   /* Keccak state, lane (x, y) at index x + 5y */
+      uint8_t  rate;                          /* Rate in bytes, 1..199 */
+      uint8_t  pos;                           /* Next byte offset within the rate */
+      uint8_t  domain;                        /* Domain + first pad bits byte (0x06, 0x1F, ...) */
+      uint8_t  squeezing;                     /* 0 while absorbing, 1 after padding */
+      uint16_t digestSize;                    /* Fixed digest size for SHA3-d, 0 for XOF/sponge */
+      uint32_t magic;                         /* Context validity marker */
+  } SSFSHA3Context_t;                         /* ~212 B */
+
+  Keccak permutation
+    void SSFSHA3KeccakF1600(uint64_t state[SSF_SHA3_STATE_LANES]);
+
+  Sponge layer (rate any byte count 1..199 in steps of 1 byte; capacity = 200 - rate)
+    void SSFSHA3SpongeBegin(SSFSHA3Context_t *context, size_t rateSize, uint8_t domain);
+    void SSFSHA3SpongeAbsorb(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen);
+    void SSFSHA3SpongeSqueeze(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
+    void SSFSHA3SpongeDeInit(SSFSHA3Context_t *context);
+    ("domain" is the byte holding the domain bits and the first pad bit, per Appendix B.2;
+    a cSHAKE or TurboSHAKE added later only needs a new domain byte and rate.)
+
+  SHA-3 hashes (hashBitSize 224, 256, 384 or 512; outSize must be >= the digest size)
+    void SSFSHA3(const uint8_t *in, size_t inLen, uint8_t *out, size_t outSize,
+                 uint16_t hashBitSize);
+    void SSFSHA3Begin(SSFSHA3Context_t *context, uint16_t hashBitSize);
+    void SSFSHA3Update(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen);
+    void SSFSHA3End(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
+    Macros: SSFSHA3_224/256/384/512(in, inLen, out, outSize) and
+            SSFSHA3_256Begin/Update/End(...) etc., as in ssfsha2.h.
+
+  SHAKE XOF (securityBits 128 or 256; output any length)
+    void SSFSHA3Shake(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen,
+                      uint16_t securityBits);
+    void SSFSHA3ShakeBegin(SSFSHA3Context_t *context, uint16_t securityBits);
+    void SSFSHA3ShakeAbsorb(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen);
+    void SSFSHA3ShakeSqueeze(SSFSHA3Context_t *context, uint8_t *out, size_t outLen);
+    void SSFSHA3ShakeDeInit(SSFSHA3Context_t *context);
+    Macros: SSFSHAKE128(in, inLen, out, outLen), SSFSHAKE256(...), and
+            SSFSHAKE128Begin/Absorb/Squeeze/DeInit(...) etc.
+    (For the XOF the output length is the caller's choice, so the argument is outLen, not
+    outSize; the buffer must hold outLen bytes.)
+
+  Notes
+    - All functions can't fail on valid input: void, DBC on every argument (claude.ssf).
+    - in may be NULL only when inLen is 0. out may be NULL only when outSize/outLen is 0.
+    - in and out may not overlap the context.
+    - Each call runs for time bounded by its lengths and does not block; callers that hash
+      large inputs on a slow MCU split them into chunks (or use the Low Priority Task Queue).
+    - No dynamic memory. No secret-dependent branches or table indexes (Keccak has none by
+      construction; the code must keep it that way: ct_branch_audit.txt rules).
+
+3.2 Internals
+  - _SSFSHA3KeccakF1600(uint64_t *a): the 24 rounds; DBC-exempt (per-permutation inner helper;
+    listed in ssfsha3.md). The public SSFSHA3KeccakF1600 asserts and calls it.
+    Round (from sections 3.2.1-3.2.5):
+      theta  C[x] = parity of column x; D[x] = C[x-1] ^ ROT(C[x+1], 1); A[x,y] ^= D[x]
+      rho+pi one pass over the 24 lanes other than (0,0) along the pi cycle, rotating each by
+             its rho offset (pi is a single 24-lane cycle, so one temporary suffices)
+      chi    per row y: five temporaries, A[x] ^= (~A[x+1]) & A[x+2]
+      iota   A[0,0] ^= RC[round]
+    ROT(v, n) for n in 1..63 only (no shift by 64; n == 0 handled by the table never holding
+    0 for the cycled lanes; checked by a static assert or the D11 test).
+    Temporaries: C[5], D, t, row[5]: ~12 lanes = 96 B, wiped at the end (D04).
+  - Absorb: XOR bytes into the state at byte offset pos (lane pos/8, shift 8*(pos%8)); when
+    pos reaches rate, permute and reset pos. Fast path when pos % 8 == 0 and >= 8 bytes
+    remain: assemble a lane from 8 bytes with shifts and XOR it whole.
+  - Pad (first squeeze, or End): XOR domain at pos, XOR 0x80 at rate-1, permute, pos = 0,
+    squeezing = 1.
+  - Squeeze: extract bytes from lanes with shifts; permute when pos reaches rate. Lane-wise
+    fast path when aligned.
+  - End (hash): pad, squeeze digestSize bytes, wipe the context.
+  - Magic: SSF_SHA3_CONTEXT_MAGIC set by Begin, cleared by End / DeInit; checked by every
+    call. Begin requires magic != valid (or a zeroed context), as ssfhmac does.
+  - Unit-test hook _SSFSHA3ScrubTestHook, fired after each wipe (as ssfsha2).
+
+3.3 Files and wiring
+  New: _crypto/ssfsha3.h, ssfsha3.c, ssfsha3.md, ssfsha3_ut.c, _opt/ssfsha3_opt.h,
+       _crypto/cavs_sha3_*.h (all byte-oriented CAVP vectors; D13, 5.1),
+       tools/ script that generates them from the NIST .rsp files.
+  Changed (wiring only): ssfoptions.h (include ssfsha3_opt.h), ssfport.h
+       (SSF_CONFIG_SHA3_UNIT_TEST), main.c (unit-test table entry), build.ninja,
+       build-linux.ninja, build-asan.ninja, ssf.vcxproj, ssf.vcxproj.filters, the shell build
+       scripts that list sources, _crypto/README.md (module list).
+
+
+4. HMAC-SHA3 / HKDF-SHA3 INTEGRATION (changes ssfhmac)
+------------------------------------------------------
+  Approval: in scope per D03 (2026-12-03). Its detailed task plan (SHA3-T05) still needs
+  approval before ssfhmac is touched, per the claude.ssf rule on modifying modules.
+  Changes:
+    - SSFHMACHash_t: append SSF_HMAC_HASH_SHA3_224, _SHA3_256, _SHA3_384, _SHA3_512 before
+      SSF_HMAC_HASH_MAX (existing values unchanged).
+    - Block size = rate: 144 / 136 / 104 / 72 B; output 28 / 32 / 48 / 64 B.
+    - SSF_HMAC_MAX_BLOCK_SIZE must become 144 when SHA-3 is enabled (SHA3-224's rate exceeds
+      today's 128). Effect: SSFHMACContext_t oKeyPad +16 B for every HMAC context (including
+      those inside TLS contexts), and SSFHMACBegin stack +32 B (keyPrime, iKeyPad).
+      SSF_HMAC_MAX_HASH_SIZE stays 64.
+    - hashCtx union gains SSFSHA3Context_t (~212 B); the SHA-512 context is ~220 B, so the
+      union should not grow (confirm with a static assert).
+    - Dispatch cases in Begin / Update / End / GetBlockSize / GetHashSize.
+    - ssfhkdf: no code change; HKDF-SHA3 works through the enum. Add tests only.
+    - ssftls: no change. It already requires SHA256 or SHA384 (ssftls.c:174).
+  Decided (Q2, 2026-12-03): the SHA-3 enum values, dispatch cases and the 144 B block size
+  are compiled only when SSF_SHA3_CONFIG_ENABLE is 1. With SHA-3 off, ssfhmac is unchanged
+  in size and SSF_HMAC_MAX_BLOCK_SIZE stays 128. Tests run in both settings.
+
+
+5. VALIDATION (P02: vectors are one facet)
+------------------------------------------
+5.1 Public vectors
+  - NIST CAVP SHA-3 byte-oriented: ShortMsg and LongMsg for all four hashes, Monte Carlo
+    (SHA-3 MCT), SHAKE128/256 ShortMsg, LongMsg, VariableOut and SHAKE MCT. All vectors of
+    every byte-oriented file compiled in (D13), in cavs_sha3_*.h headers (pattern of
+    cavs_aes_kat.h), generated from the .rsp files by a script under tools/.
+  - NIST "example values" for SHA-3 and SHAKE with intermediate states: used to debug the
+    permutation round by round in T01.
+  - HMAC-SHA3: NIST HMAC example values for SHA3-224/256/384/512; Wycheproof hmac_sha3_*
+    files if their format fits the existing Wycheproof headers.
+5.2 Spec-derived checks (independent of any code)
+  - RC[24] recomputed from Algorithms 5 and 6; rho offsets from Algorithm 2; pi mapping from
+    Algorithm 3 (D11).
+  - Keccak-f[1600] on the all-zero state checked against the CAVP-derived expected value.
+5.3 SSF unit tests of its own
+  - Incremental equivalence: random split points for absorb, and random squeeze sizes
+    (including 1-byte squeezes and sizes crossing several blocks) equal the one-shot output.
+  - Length boundaries for every rate: 0, 1, rate-1 (the 0x86 / 0x9F single-pad-byte case),
+    rate, rate+1, 2*rate, with in/out at odd addresses (unaligned access check).
+  - Context copy (D09): copy mid-absorb and mid-squeeze; both continue correctly.
+  - Sponge layer with a non-standard rate and domain byte (cross-checked against the hash
+    and XOF layers at their own rates).
+  - DBC: NULL pointers, bad hashBitSize / securityBits / rate, absorb after squeeze, wrong
+    magic, use after End, outSize too small (SSF_ASSERT_TEST pattern used elsewhere).
+  - Wipe: scrub hook fires after each permutation and at End; context is all zero after End.
+5.4 Cross-checks against independent implementations (black-box oracles only, P01)
+  - With SSF_CONFIG_HAVE_OPENSSL 1: random lengths and contents compared with OpenSSL EVP
+    SHA3-* and SHAKE*, in the unit test, as ssfecdsa does for its OpenSSL checks.
+  - Host Python hashlib as an offline oracle for generating additional vectors if needed.
+5.5 Portability
+  - Spot-check on a big-endian target (ssf-mips or ssf-powerpc under qemu) and a 32-bit one
+    (ssf-armhf or ssf-i686) with a module-only driver, as done for ssfsntpc. The Linux ./ssf
+    runner always runs the full suite, so these are separate targeted runs.
+5.6 Measurement (method of codesize_audit.txt / bnzero_report.txt)
+  - Cortex-M4 -Os: flash of ssfsha3.o, peak stack of each entry point, context size.
+  - Instructions per permutation and per byte (SHA3-256, SHAKE128) under qemu; x86-64 timing.
+  - Compare with SHA-256 / SHA-512 from ssfsha2 on the same harness.
+
+
+6. ROUGH SIZE, STACK, RAM AND SPEED (estimates; T06 replaces them with measurements)
+------------------------------------------------------------------------------------
+  Flash (Cortex-M4 -Os): permutation 1.0-1.5 KB, sponge/hash/XOF layers and DBC 1.0-1.5 KB,
+                         tables 240 B: about 2.5-3.5 KB total. HMAC-SHA3 adds ~0.2-0.4 KB to
+                         ssfhmac.
+  Context RAM          : ~212 B per SSFSHA3Context_t.
+  Stack                : permutation ~100-150 B incl. temporaries; deepest public call
+                         (one-shot hash) ~350-450 B including the on-stack context.
+  Speed                : compact 64-bit lanes on a 32-bit MCU in C: ~30-50 k cycles per
+                         permutation (to be measured). SHA3-256 ~250-400 cycles/byte;
+                         SHAKE128 ~200-300 cycles/byte on Cortex-M4. On x86-64 about
+                         1.5-3 k cycles per permutation.
+  Effect on ML-KEM     : an ML-KEM-768 encapsulation runs ~50-60 permutations, so at this
+                         speed Keccak alone is ~1.5-3 M cycles on Cortex-M4, above the
+                         survey's whole-operation estimate. If ML-KEM speed matters, the
+                         fused-round option (section 8) is the first lever; no API change.
+
+
+7. TASKS
+--------
+  SHA3-T01 Skeleton, wiring and the permutation
+           Module files, opt header, build/main.c wiring (3.3); SSFSHA3KeccakF1600 and its
+           tables; spec-derived table tests (5.2) and the all-zero / example-value
+           permutation tests. TDD: tests first.
+  SHA3-T02 Sponge layer and SHA-3 hashes
+           SpongeBegin/Absorb/Squeeze/DeInit; SSFSHA3 one-shot and Begin/Update/End for all
+           four sizes; CAVP hash vectors, boundary, incremental, copy, DBC and wipe tests.
+  SHA3-T03 SHAKE XOF
+           Shake one-shot and incremental API; CAVP SHAKE vectors incl. VariableOut and MCT;
+           squeeze-size tests; OpenSSL cross-check (5.4).
+  SHA3-T04 Documentation
+           ssfsha3.md (API, phase rule, copy rule, DBC-exempt helpers, sizes), README entry;
+           every doc example compiles (as done for ssfmqttc C11).
+  SHA3-T05 HMAC-SHA3 / HKDF-SHA3 in ssfhmac (section 4; needs its own approval)
+  SHA3-T06 Portability spot checks and measurements (5.5, 5.6); update section 6 and the
+           survey with measured figures.
+  Order: T01 -> T02 -> T03 -> T04 -> T06; T05 any time after T02 (needs only the hashes).
+  Each task gets a detailed plan (U-numbered points) for approval before it starts, as for
+  ssfsntpc.
+
+
+8. OUT OF SCOPE / DEFERRED
+--------------------------
+  - Fused-round (unrolled) permutation and bit-interleaved 32-bit lanes: later, behind
+    SSF_SHA3_CONFIG_* options, if T06 or ML-KEM measurements call for speed.
+  - cSHAKE, KMAC, TupleHash, ParallelHash (SP 800-185); TurboSHAKE / KangarooTwelve.
+    The sponge layer (D07) is designed so these are additions, not changes.
+  - Bit-length messages (D10).
+  - Multi-lane / batched SHAKE (several XOF instances in parallel): only pays off with SIMD,
+    which would be target-specific code.
+  - ASN.1 OIDs for SHA-3 / SHAKE digest algorithms in ssfasn1 / ssfcms: added when a
+    dependent module (ML-DSA, CMS) needs them.
+
+
+9. OPEN QUESTIONS
+-----------------
+  Q1 D05..D12: approved as recommended 2026-12-03.
+  Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4).
+  Q3 CAVP vectors: whole files, 2026-12-03 (D13).
+  None open. Next: the SHA3-T01 detailed plan.

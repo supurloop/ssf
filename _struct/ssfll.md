@@ -8,7 +8,7 @@ The key to using the linked list is to embed an `SSFLLItem_t` as the **first** f
 struct you want to track. The API casts between `SSFLLItem_t *` and your struct pointer,
 allowing any struct to participate in the list without separate allocation.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -35,6 +35,16 @@ allowing any struct to participate in the list without separate allocation.
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfll--linked-list-interface) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 680 B | — | 24 B | — |
+
+- No levers. Each list and its items belong to the caller.
 
 ## [↑](#ssfll--linked-list-interface) API Summary
 

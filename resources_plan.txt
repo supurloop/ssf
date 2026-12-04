@@ -5,13 +5,16 @@ Scope      : Replace the detailed flash / static RAM / peak stack / heap figures
              documentation with min-max ranges driven by the configuration levers in _opt (and
              the SSF_* options in ssfport.h / ssfoptions.h), and put heap detail (typical range
              plus a scaling formula) in the module docs. Code at commit 42409c6 (branch mqtt).
-Status     : DRAFT 2026-12-04. Decisions D01..D07 chosen by the user 2026-12-04. Not started.
+Status     : IN PROGRESS 2026-12-04. D01..D10 chosen by the user. S1..S3 done (sections 5, 6);
+             S4..S6 next. ssfmlkem excluded while its work is ongoing.
 
 Layout
   Section 1  Current state.
   Section 2  Decisions (D01..D07).
   Section 3  Steps.
   Section 4  Verification.
+  Section 5  Lever inventory and the measured configurations.
+  Section 6  Heap formulas.
 
 
 1. CURRENT STATE
@@ -49,6 +52,15 @@ D06 Heap: the README Heap cell shows the typical range, linked to the module doc
     doc gives the typical usage range and a formula for how heap scales with the relevant
     factors (connections, buffer sizes, nodes, payloads). Modules that never allocate show "—".
 D07 Module docs: every module doc gets the same short "Resources" section.
+D08 Min floor (refines D02): "smallest that works". Where a lever's documented floor compiles
+    but cannot do the module's real job, min uses the smallest working value; each such
+    judgement is recorded in section 5.
+D09 Max rule (refines D02): "largest tested". Where the documented and tested maxima differ,
+    max uses the largest value config-matrix or the unit tests exercise (e.g. WIN_K 5, JSON
+    depth 10); the scaling note covers values beyond it.
+D10 Debug levers (SSF_HEAP_SET_BLOCK_CHECK, SSF_MPOOL_DEBUG, SSF_TLS_CONFIG_ENABLE_TRACE,
+    SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED) are off in min and max; the module doc says in one
+    line what they add.
 
 
 3. STEPS
@@ -57,10 +69,15 @@ S1 Lever inventory. For each module, list its levers from _opt/*.h plus any in s
    ssfoptions.h (e.g. SSF_SM_MAX_*), with min and max values and the source of each (header
    comment or features.sh row). Record it as a table in this file (new section 5). Modules
    without levers get fixed values.
-S2 Measurement script: tools/stack-usage/ranges.sh. A table of each module's public prefix and
-   its min and max -D sets; for each configuration it runs "stack-usage size <prefix>" (the
-   module's own flash and its bss) and "stack <all public entries>" (peak stack), and prints a
-   min/max table so the figures can be reproduced.
+S2 Measurement script: tools/stack-usage/ranges.py with the configurations in
+   tools/stack-usage/ranges.cfg ([default], [min], [max]). For each configuration it exports
+   the committed tree (git archive, so uncommitted work is never measured), rewrites the
+   lever #defines in place (many _opt levers have no #ifndef guard), compiles every library
+   source, links one image that keeps every public function (--gc-sections), and takes each
+   module's flash (text + rodata + data) and static RAM (data + bss) from the map and its
+   peak stack from stack.py over its public functions. Recursion is followed to its bound
+   (stack.py UNROLL: JSON / UBJSON / GOBJ depth from the tree's levers, ssfdec 5 levels).
+   Output: unittest/build/ranges/<cpu>/ranges.tsv.
 S3 Heap figures. For the five heap users, derive the formula from the code and sizeof values
    on Cortex-M4, and pick a typical range from stated representative cases (e.g. httpc: one
    plain-HTTP connection with small buffers up to TLS with default buffers).
@@ -83,7 +100,80 @@ S6 Batches: one README table family at a time (Data Structures, Codecs, EDC, ECC
 
 4. VERIFICATION
 ---------------
-V1 Re-run tools/stack-usage/ranges.sh and confirm every figure in README and the module docs
+V1 Re-run tools/stack-usage/ranges.py and confirm every figure in README and the module docs
    matches its output.
 V2 tools/doccheck on the docs that carry doccheck markers.
 V3 Relative md link check.
+
+
+5. LEVER INVENTORY AND MEASURED CONFIGURATIONS
+----------------------------------------------
+All modules are built in one tree per configuration, so cross-module floors (#error checks)
+hold together. The exact sets are in tools/stack-usage/ranges.cfg; this section records why.
+Levers that only size caller-owned objects or the heap (tlsc record buffers in the session,
+netws HS_BUF, awsprov buffers, mqttc queue depth, cli opts/args) stay at defaults and are
+covered by the module doc's formula instead.
+
+Module(s)         Lever                                   min      max      Note
+ssfec             SSF_EC_CONFIG_ENABLE_P256               1        1        Needed by TLS/x509 (D08)
+                  SSF_EC_CONFIG_ENABLE_P384               0        1
+                  SSF_EC_CONFIG_FIXED_BASE_P256/P384      0        1        Comb tables (flash)
+                  SSF_EC_FIXED_BASE_COMB_H                4        6
+ssfrsa            ENABLE_2048 / 3072 / 4096               1/0/0    1/1/1
+                  ENABLE_KEYGEN, ENABLE_PSS               0        1
+                  ENABLE_PKCS1_V15                        1        1        Verify of real certs (D08)
+ssfbn             SSF_BN_MODEXP_WIN_K                     1        5        Documented 1..8; 5 tested (D09)
+                  SSF_BN_KARATSUBA_THRESHOLD              32       16
+ssfprng           SSF_PRNG_CONFIG_KEY_BITS                128      256
+ssfecdsa          ENABLE_SIGN, VERIFY_AFTER_SIGN          0        1
+ssfed25519/x25519 ..._ENABLE_STACK_SCRUB                  0        1        1536 B scrub
+ssfhmac           SSF_HMAC_CONFIG_ENABLE_SHA3             0        1
+ssfcms            MAX_SIGNERS / MAX_CERTS / DIGEST_ALGS   1/1/1    default  One signer + its cert (D08)
+ssfx509           MAX_CHAIN_DEPTH                         3        default  Leaf-intermediate-root (D08);
+                                                                            255 documented, untested
+                  MAX_EXTENSIONS                          8        default  Real leaf certs carry ~8 (D08)
+                  MAX_SAN_ENTRIES, MAX_NAME_CONSTRAINTS   1        default
+ssfhttpc          MAX_CONNS                               1        64       64 tested (httpc64)
+                  ENABLE_TLS                              0        1
+ssfhttphdr        SSF_HTTP_CONFIG_MAX_FIELDS              32       255      Real servers send ~26 (D08)
+ssfsm             SSF_SM_MAX_ACTIVE_TIMERS / EVENTS       default  128/256  Largest tested (httpc64)
+ssfsntpc          MAX_SERVERS                             1        3
+                  MAX_HOST_SIZE                           32       256      Typical pool host name (D08)
+ssfmqttc          MAX_SUBSCRIPTIONS                       4        default  awsprov needs 4
+ssfjson           MAX_IN_DEPTH                            4        10       Smallest/largest tested
+                  FLOAT_PARSE, FLOAT_GEN, ASCII, GOBJ     0        1
+ssfgobj           SSF_GOBJ_CONFIG_MAX_IN_DEPTH            3        4        argv/cli need 3; no larger
+                                                                            value tested
+ssfini            SSF_INI_GOBJ_ENABLE                     0        1
+ssfbase64url      MAX_ENCODED_LEN                         256      1024     JWT header + small claims (D08)
+ssfbfifo          SSF_BFIFO_MULTI_BYTE_ENABLE             0        1
+ssfcfg            SSF_MAX_CFG_RAM_SECTORS (RAM storage)   1        3        RAM storage is a test/sim
+                                                                            backend; flash ports use 0 B
+ssfdtime          SSF_DTIME_STRUCT_STRICT_CHECK           0        1
+ssfrs             ENABLE_DECODING, GF_MUL_OPT             0        1
+ssftlv            SSF_TLV_ENABLE_FIXED_MODE               1        0        Fixed mode is smaller
+Debug (D10)       HEAP_SET_BLOCK_CHECK, MPOOL_DEBUG,      0        0
+                  TLS TRACE, TLSC ALLOW_UNAUTHENTICATED
+Modules with no resource levers (aes*, sha*, chacha*, crc*, hex, base64, str, utf8, ll, sll,
+mpool, heap, match, uri, pem, asn1, fcsum, trace, vted, rtc, ...) report one figure.
+The reported range is the smallest and largest of the three configurations (default included),
+since a feature that is on by default can make default the largest for some modules.
+
+
+6. HEAP FORMULAS (Cortex-M4 sizeof values; add the allocator's per-block overhead)
+---------------------------------------------------------------------------------
+ssfmpool   blocks x (blockSize + 20) at SSFMPoolInit (16 B header + 4 B guard per block).
+ssfsm      Pools: (maxEvents + maxTimers) x 44 + maxTimers x 52, at SSFSMInit; plus each queued
+           event payload larger than 4 B while queued. Default 27/13: 2.4 KB. Typical 0.7-2.5 KB.
+ssfgobj    Per node 52 B + label length + 1 + value size (string length + 1, 4-8 B numbers).
+           Typical 1-4 KB for 20-60 node trees.
+ssfargv    4 fixed nodes (~230 B with labels) + 52 B + text per option and argument, plus a
+           transient copy of the line (len + 1). Typical 0.3-1 KB (SSF_CLI defaults: 5 opts,
+           5 args, 80-char line).
+ssfmqttc   Via ssfmpool at SSFMQTTCInit: txBlocks x (txBlockSize + 68)
+           + (QUEUE_DEPTH + 1) x (rxBlockSize + 68) + (QUEUE_DEPTH + 2) x 72.
+           Typical 4-15 KB (2 x 256 B tx, 512 B rx, depth 4; up to 4 x 1 KB tx, 2 KB rx).
+ssfhttpc   Per open connection: txBufSize + rxBufSize + host length + 1, plus 26,920 B
+           (SSFTLSCSession_t, default record sizes) for https. Typical 1.5 KB (http, 512/1024)
+           to 30 KB (https, 1 KB/2 KB) per connection.
+ssfjson, ssfini, ssfcli: only through ssfgobj / ssfargv (formulas above).

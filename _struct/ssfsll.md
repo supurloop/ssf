@@ -11,7 +11,7 @@ The key to using the sorted list — same as [`ssfll`](ssfll.md) — is to embed
 `SSFSLLItem_t *` and your struct pointer, so any struct can participate without separate
 allocation.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -56,6 +56,17 @@ allocation.
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfsll--sorted-linked-list-interface) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 890 B | — | 24 B | — |
+
+- No levers. Each list and its items belong to the caller.
+- **Peak Stack:** add the frame of the caller's compare function, called during insertion.
 
 ## [↑](#ssfsll--sorted-linked-list-interface) API Summary
 

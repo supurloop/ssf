@@ -11,7 +11,7 @@ for overruns. Block headers use `+`/`-` ASCII markers that remain visible in raw
 > **Note:** This is NOT a drop-in replacement for `malloc`/`free`. The API is intentionally more
 > explicit to prevent common dynamic memory mistakes.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -49,6 +49,17 @@ Options live in [`_opt/ssfheap_opt.h`](../_opt/ssfheap_opt.h) (aggregated into t
 | <a id="opt-heap-set-block-check"></a>`SSF_HEAP_SET_BLOCK_CHECK` | `0` | `1` to verify block headers after every modification; useful when porting to a new architecture |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfheap--integrity-checked-heap-interface) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 1.7 KB | — | 160 B | — |
+
+- No resource levers. The heap's memory is the region the caller hands to `SSFHeapInit()`; the module never calls `malloc`.
+- **Debug:** [`SSF_HEAP_SET_BLOCK_CHECK`](#opt-heap-set-block-check) `1` re-checks block headers after every change (more code and time); it is off in every measured configuration.
 
 ## [↑](#ssfheap--integrity-checked-heap-interface) API Summary
 

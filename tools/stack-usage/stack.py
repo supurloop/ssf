@@ -5,6 +5,8 @@ Usage: stack.py <dir with .ci files> <entry> [<entry> ...]
 Env:   HANDLERS  regex of the state handlers ssfsm dispatches (default '^_SSFHTTPCState')
        PRUNE     comma-separated 'under:callee' pairs: calls to callee are not followed while
                  under is on the path (calls the code cannot make, e.g. ECC into Karatsuba)
+       UNROLL    comma-separated 'function=N' pairs: a recursive function is followed until it
+                 is N deep on the path (its recursion bound, e.g. a parser's depth limit)
 
 Each entry's peak is the sum of frames along its deepest static call path. Rules:
   - An indirect call made in _fsm/ssfsm.c resolves to every handler matching HANDLERS.
@@ -12,7 +14,7 @@ Each entry's peak is the sum of frames along its deepest static call path. Rules
     SSFSMPutEventData does not reach _SSFSMProcessEvent.
   - Every other indirect call (app callback, transport) is a leaf; each such call site is
     listed with the stack in use at it, so the callee's own need can be added.
-  - A recursive call is cut and reported.
+  - A recursive call is cut and reported, except that a function in UNROLL recurses N deep.
 Frames are as gcc reports them: libc and any function without a .ci entry count as 0."""
 import glob
 import os
@@ -46,6 +48,8 @@ def main():
     frame, edges, name, fil = load(sys.argv[1])
     handler_re = re.compile(os.environ.get('HANDLERS', '^_SSFHTTPCState'))
     prune = [tuple(p.split(':')) for p in os.environ.get('PRUNE', '').split(',') if p]
+    unroll = {k: int(v) for k, v in
+              (p.split('=') for p in os.environ.get('UNROLL', '').split(',') if p)}
     byname = {}
     for t in frame:
         byname.setdefault(name[t], []).append(t)
@@ -59,10 +63,12 @@ def main():
     def depth(t, inh, stack, act):
         """(peak, path, {indirect call site: stack in use at it})"""
         act = act | frozenset(u for u, _ in prune if name.get(t) == u)
-        key = (t, inh, act)
+        # How deep each unrolled function is on the path; part of the memo key
+        deep = tuple(sum(1 for k in stack if name.get(k[0]) == u) for u in sorted(unroll))
+        key = (t, inh, act, deep)
         if key in memo:
             return memo[key]
-        if key in stack:
+        if sum(1 for k in stack if k[0] == t) >= unroll.get(name.get(t), 1):
             cycles.add(' -> '.join(name.get(k[0], k[0]) for k in stack + (key,)))
             return (0, [], {})
         fr = frame.get(t, 0)

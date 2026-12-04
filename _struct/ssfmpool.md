@@ -8,7 +8,7 @@ All blocks are allocated from the system heap once during `SSFMPoolInit()`. Ever
 `SSFMPoolAlloc()` and `SSFMPoolFree()` call is O(1) and involves no further heap interaction.
 Each block is guarded by a canary value that detects buffer overruns at free time.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -54,6 +54,18 @@ Options live in [`_opt/ssfmpool_opt.h`](../_opt/ssfmpool_opt.h) (aggregated into
 | <a id="opt-mpool-debug"></a>`SSF_MPOOL_DEBUG` | `0` | `1` to enable a debug structure that tracks all blocks and their `owner` tags |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfmpool--memory-pool-interface) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 640 B | — | 56 B | blocks × (blockSize + 20 B) |
+
+- **Needs:** [ssfll](ssfll.md) (680 B).
+- **Heap:** `SSFMPoolInit()` allocates every block at once: the block plus a 16 B header and a 4 B guard. Nothing is allocated after init, and `SSFMPoolDeInit()` frees it all. Example: 8 blocks of 64 B take 8 × 84 = 672 B.
+- **Debug:** [`SSF_MPOOL_DEBUG`](#opt-mpool-debug) `1` adds one tracking record per block on the heap; it is off in every measured configuration.
 
 ## [↑](#ssfmpool--memory-pool-interface) API Summary
 

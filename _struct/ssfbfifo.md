@@ -8,7 +8,7 @@ Most embedded systems need to buffer bytes between an interrupt service routine 
 FIFO and a main loop that empties it, and vice-versa. The high-performance macros can be used to minimize the time spent with
 interrupts disabled to safely read and write from the byte FIFO.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -38,6 +38,17 @@ Options live in [`_opt/ssfbfifo_opt.h`](../_opt/ssfbfifo_opt.h) (aggregated into
 | <a id="opt-multi-byte-enable"></a>`SSF_BFIFO_MULTI_BYTE_ENABLE` | `1` | `1` to enable multi-byte put/peek/get functions |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfbfifo--byte-fifo-interface) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 490–760 B | — | 16 B | — |
+
+- **Flash:** [`SSF_BFIFO_MULTI_BYTE_ENABLE`](#opt-multi-byte-enable) `1` adds the multi-byte put, peek and get (about 280 B).
+- **Static RAM:** none; each FIFO and its buffer belong to the caller.
 
 ## [↑](#ssfbfifo--byte-fifo-interface) API Summary
 

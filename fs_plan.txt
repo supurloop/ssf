@@ -59,7 +59,9 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              outcome enum; no doc until FS-M09). FS-M01 implemented 2026-12-04 (17.6),
              commit c3169b8. FS-M02 detailed plan written 2026-12-04 (section 18);
              D66..D71 approved 2026-12-04 (all as recommended).
-             FS-M02 implemented 2026-12-04 (18.6).
+             FS-M02 implemented 2026-12-04 (18.6), commit c958634.
+             FS-M03 detailed plan written 2026-12-04 (section 19); D72..D76 approved
+             2026-12-04 (all as recommended).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -94,6 +96,7 @@ Layout
   Section 16 Non-blocking follow-on: D59 and notes.
   Section 17 FS-M01 detailed plan (skeleton and wiring).
   Section 18 FS-M02 detailed plan (strict NOR simulator ssffssim).
+  Section 19 FS-M03 detailed plan (on-flash format and Format).
 
 
 1. FEATURE GROUPS
@@ -1982,3 +1985,160 @@ D71  Simulator geometry.
     then programming that unit again is not detected (no per-unit programmed bitmap).
   - SSFFSSimSetUnreadable of an already marked unit returns true without using a slot.
   - ssffssim links ssfprng, ssfaes and ssfcrypt (already in every unit test build).
+
+
+19. FS-M03 DETAILED PLAN: ON-FLASH FORMAT AND FORMAT
+---------------------------------------------------
+One commit, TDD. First code that touches flash through SSF_FS_PORT_*.
+
+19.1 Scope
+  In : sector header and slot encode/decode (RAM form <-> bytes) with _SSFFS...ForTest
+       hooks (pattern of _SSFEd25519...ForTest: prototypes in ssffs.h under the unit test
+       guard); SSFFSFormat for unencrypted volumes; program-and-verify / erase-and-verify
+       helpers (G07); the D58 test build switch (per D76); D71 geometry check of the
+       simulator instance at Format.
+  Out: Mount and everything that reads slots back into an index (FS-M04); key check value
+       derivation (FS-M08): Format with a key keeps asserting (SSF_ERROR, as D63) until then;
+       the encrypted flag and KCV field are encoded/decoded now.
+
+19.2 Findings (checked 2026-12-04)
+  - Already decided: header contents (D21 + generation D38 + KCV D17), slot fields and 15-
+    character names (D22: slots 40/48/64 bytes at P = 1/8/16), slot-first order (D23),
+    tombstone flag (D25), Format standalone keeping erase counts (D37), generation rule
+    (D38), MISMATCH covers geometry/slot size/format version (D39), CRC-32 via ssfcrc32
+    (D14; SSFCRC32(in, inLen, crc), SSF_CRC32_INITIAL 0).
+  - D38's text says "a cut before the first new header leaves the old volume fully intact".
+    That only holds if Format erases no sector holding old files before the first new
+    header is written; Format must erase a sector before writing its header. See D75.
+  - Extent count is one byte (D22); nothing yet bounds SSF_FS_MAX_FILE_SIZE /
+    SSF_FS_MIN_EXTENT to fit. Add #error: SSF_FS_MAX_FILE_SIZE / SSF_FS_MIN_EXTENT + 2 <= 255
+    (each extent but the last is at least SSF_FS_MIN_EXTENT, plus the SIV tag prefix).
+  - SSF_FS_TYPEDEF_STRUCT (D50) exists for packed on-flash structs (ssfcfg pattern); see D72.
+  - Test hooks: _SSF<Mod>...ForTest functions with prototypes under the unit test guard are
+    an existing SSF pattern (ssfed25519, ssfaesccm, ssfecdsa).
+  - unittest builds: one cflags line per ninja file; vcxproj has PreprocessorDefinitions per
+    configuration; build-linux.sh / build-macos.sh / build-arm.sh run the binaries.
+
+D72  On-flash encoding.
+     APPROVED 2026-12-04: (a), explicit little-endian bytes; SSF_FS_TYPEDEF_STRUCT removed.
+     (a) Explicit little-endian byte serialization into a byte buffer (SSF_PUTU16/32 style
+         helpers): identical images on every host and endianness (cross tests include big
+         endian), no padding or alignment questions, images can be built by a PC tool.
+         SSF_FS_TYPEDEF_STRUCT is then unused and removed from ssffs_opt.h (D50 amended).
+     (b) Packed structs via SSF_FS_TYPEDEF_STRUCT (ssfcfg style): less code, but the image
+         depends on host endianness and compiler packing support.
+     Recommend (a).
+
+D73  Sector header layout (byte offsets; little endian).
+     APPROVED 2026-12-04: as listed (8-byte KCV, sector index field).
+       0  magic             4   0x53534653 ("SSFS" read as LE bytes 'S','F','S','S')
+       4  format version    1   1
+       5  flags             1   bit 0 encrypted; other bits 0 (nonzero = MISMATCH)
+       6  program unit      1   bytes (MISMATCH check, D33)
+       7  name max length   1   15 (MISMATCH check)
+       8  sector size       4   bytes (MISMATCH check)
+      12  sector count      2   volume sector count (MISMATCH if Mount's differs)
+      14  sector index      2   this sector's index (catches a port/offset misconfiguration)
+      16  generation        4   format generation (D38)
+      20  erase count       4   (D21)
+      24  key check value   8   0 on unencrypted volumes (derivation FS-M08)
+      32  header CRC-32     4   over bytes 0..31
+      36  zero padding to a multiple of P (not CRC covered, ignored on decode)
+          then the obsolete status unit: P bytes, erased when written (D21, DR09/DR11)
+     Header region: 37 / 38 / 40 / 48 / 64 bytes at P = 1 / 2 / 4 / 8 / 16; slots start
+     right after it.
+     Decode: valid iff magic, CRC and version match; geometry fields are returned for the
+     MISMATCH test in Mount (FS-M04), not judged by the decoder.
+     Recommend as listed. Choices inside: KCV 8 bytes (a wrong key passes with probability
+     2^-64; 16 bytes would grow the header at P = 2..8), and the sector index field.
+
+D74  Slot layout (byte offsets; little endian).
+     APPROVED 2026-12-04: as listed.
+       0  magic             1   0x5A
+       1  flags             1   bit 0 tombstone; other bits 0 (else slot invalid)
+       2  extent index      1
+       3  extent count      1   >= 1
+       4  sequence          4
+       8  data offset       2   in sector; P aligned
+      10  data length       2   bytes (stored length, including any SIV tag)
+      12  extent CRC-32     4   over the extent's stored bytes
+      16  whole-file CRC-32 4   over the whole stored file (same in every extent's slot)
+      20  name             15   not NUL terminated, zero padded
+      35  slot CRC-32       4   over bytes 0..34
+      39  zero padding to a multiple of P, then the status (stale) unit: P bytes (DR09)
+     Slot size 40 / 42 / 44 / 48 / 64 at P = 1 / 2 / 4 / 8 / 16 (matches D22).
+     Data extents: start P aligned; programmed as roundup(length, P) bytes, tail padded 0x00
+     (CRC covers only length bytes).
+     Tombstone: flags bit 0, index 0, count 1, offset 0, length 0, CRCs 0.
+     Decode: valid iff magic, CRC, reserved flag bits 0, index < count, name 1..15 valid
+     characters then zero padding, and (non-tombstone) offset P aligned, offset >= slot area
+     start, offset + length <= sector size; tombstone fields as above. Erased = every byte of
+     slot and status 0xFF. Status reads live only when fully 0xFF (DR11).
+     Recommend as listed.
+
+D75  Format order and interruption.
+     APPROVED 2026-12-04: (a), file-free sectors first.
+     Pass 1 (reads only): read every header; note valid ones (erase count, generation) and
+     whether each sector holds files (first slot not erased). New generation = highest valid
+     + 1 (1 if none). Erase count for a sector without a valid header = highest found (D37).
+     Pass 2, per sector: erase, verify blank, program header (count + 1, new generation),
+     verify. Every sector is erased even if it reads blank (marginal bits, as D23).
+     (a) Order sectors with no files first (blank, needs-erase/foreign, empty valid sectors,
+         e.g. the D27 reserve), then the rest. Once the first new header is written the new
+         generation wins (D38) and old sectors are needs-erase; before it, only sectors
+         without files were erased, so the old volume is fully intact. Makes D38's text true
+         whenever any file-free sector exists (always, on a healthy volume, via the reserve).
+     (b) Index order 0..n-1. A cut after erasing a sector with files but before the first
+         new header leaves the old volume mountable with that sector's files missing or
+         incomplete. Amend D38's text accordingly.
+     Recommend (a). Device failure (erase/program/verify) returns false with DEVICE; the
+     volume is then partly formatted and Mount reports what it finds. A read error in
+     pass 1 counts as "no valid header, may hold files".
+
+D76  D58 test builds (P = 16 main, P = 1 variant).
+     APPROVED 2026-12-04: (a), both now.
+     (a) Now: -DSSF_FS_PROGRAM_UNIT=16 added to cflags of the unittest ninja files (linux,
+         asan, plain, cross template) and the vcxproj PreprocessorDefinitions; plus an
+         ssffs-only binary (ssffs, ssffssim and their tests, deps, a small main under
+         unittest/_storage/) built with -DSSF_FS_PROGRAM_UNIT=1 by build-linux.ninja and
+         build-asan.ninja, and run by build-linux.sh / build-macos.sh after ./ssf.
+     (b) P = 16 main build now; the P = 1 binary in FS-V04 (until then P = 1 is spot-checked
+         with the module-only driver every task).
+     (c) Both in FS-V04.
+     Recommend (a): the encoders are where P matters most, and both builds then guard
+     every later task.
+
+19.3 Sketch (internal; names placeholders)
+  typedef struct { uint8_t flags; uint8_t programUnit; uint8_t nameMaxLen; uint32_t sectorSize;
+                   uint16_t sectorCount; uint16_t sectorIndex; uint32_t generation;
+                   uint32_t eraseCount; uint8_t kcv[8]; } SSFFSHeader_t;
+  typedef struct { uint8_t flags; uint8_t extIndex; uint8_t extCount; uint32_t sequence;
+                   uint16_t offset; uint16_t length; uint32_t extCRC; uint32_t fileCRC;
+                   char name[SSF_FS_NAME_MAX_LEN + 1]; } SSFFSSlot_t;
+  SSF_FS_HEADER_SIZE / SSF_FS_SLOT_SIZE (encoded, without status unit) and
+  SSF_FS_HEADER_REGION / SSF_FS_SLOT_REGION (with padding and status unit) in ssffs.h.
+  void _SSFFSHeaderEncodeForTest(const SSFFSHeader_t *h, uint8_t *buf, size_t bufSize);
+  bool _SSFFSHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSHeader_t *h);
+  void _SSFFSSlotEncodeForTest(const SSFFSSlot_t *s, uint8_t *buf, size_t bufSize);
+  bool _SSFFSSlotDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *s);
+  static bool _SSFFSProgramVerify(ctx, offset, data, len)  (read-back compare in
+         SSF_FS_WORK_BUF_SIZE chunks)
+  static bool _SSFFSEraseVerify(ctx, offset)                (blank check in chunks)
+
+19.4 Tests (unittest/_storage/ssffs_ut.c, run at P = 16 and, per D76, P = 1)
+  Header and slot: round trip of every field incl. extremes; exact byte image of a known
+  header and slot (pins the format); every single-bit flip of the encoded bytes fails
+  decode (CRC) or changes nothing decodable; bad magic/version/flags/name/offset/length/
+  index/count rejected; tombstone round trip and malformed tombstones rejected; all-0xFF
+  slot recognised as erased.
+  Format: on blank memory (headers, generation 1, counts 1, rest erased); on a formatted
+  volume (generation + 1, counts + 1); with one sector foreign/needs-erase (count = highest
+  + 1); a cut (clean and torn) at every program/erase op of a Format over a volume with
+  files in some sectors: after the cut, either no new header exists and every old sector
+  with files is unchanged (D75 a), or the new generation is present (headers checked by
+  decode; full Mount checks come in FS-M04); device failure at each op returns DEVICE; R02-
+  style op count of Format = sectorCount erases + sectorCount header programs; DBC incl.
+  D71 geometry mismatch of the simulator instance; keyed Format asserts (until FS-M08).
+
+19.5 Done when
+  Tests pass at P = 16 and P = 1 (spot-checked; plus ASan/UBSan); full Linux binary builds.

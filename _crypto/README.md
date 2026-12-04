@@ -19,6 +19,8 @@ Cryptographic interfaces.
 | ssfaesgcm | AES-GCM authenticated encryption | ssfaesgcm.c, ssfaesgcm.h | [ssfaesgcm.md](ssfaesgcm.md) |
 | ssfaesccm | AES-CCM AEAD (RFC 3610, NIST SP 800-38C) | ssfaesccm.c, ssfaesccm.h | [ssfaesccm.md](ssfaesccm.md) |
 | ssfaesctr | AES-CTR confidentiality-only stream cipher (NIST SP 800-38A §6.5) | ssfaesctr.c, ssfaesctr.h | [ssfaesctr.md](ssfaesctr.md) |
+| ssfaescmac | AES-CMAC message authentication (RFC 4493, NIST SP 800-38B) | ssfaescmac.c, ssfaescmac.h | [ssfaescmac.md](ssfaescmac.md) |
+| ssfaessiv | AES-SIV deterministic, nonce-misuse-resistant AEAD (RFC 5297) | ssfaessiv.c, ssfaessiv.h | [ssfaessiv.md](ssfaessiv.md) |
 | ssfcrypt | High-level cryptographic helpers (constant-time compare, secure zeroize) | ssfcrypt.c, ssfcrypt.h | [ssfcrypt.md](ssfcrypt.md) |
 | ssfprng | Cryptographically secure capable PRNG | ssfprng.c, ssfprng.h | [ssfprng.md](ssfprng.md) |
 | ssfbn | Multi-precision big-number arithmetic (foundation for RSA, ECC, DH) | ssfbn.c, ssfbn.h | [ssfbn.md](ssfbn.md) |

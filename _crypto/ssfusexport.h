@@ -34,8 +34,10 @@
 /*                                                                                               */
 /* ssfaes.c/h              - AES block encryption.                                               */
 /* ssfaesccm.c/h           - AES-CCM mode.                                                       */
+/* ssfaescmac.c/h          - AES-CMAC message authentication.                                    */
 /* ssfaesctr.c/h           - AES-CTR mode.                                                       */
 /* ssfaesgcm.c/h           - AES-GCM mode.                                                       */
+/* ssfaessiv.c/h           - AES-SIV deterministic authenticated encryption.                     */
 /* ssfbn.c/h               - Big number math.                                                    */
 /* ssfchacha20.c/h         - ChaCha20 stream cipher.                                             */
 /* ssfchacha20poly1305.c/h - ChaCha20-Poly1305 AEAD.                                             */

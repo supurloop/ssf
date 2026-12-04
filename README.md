@@ -217,6 +217,8 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 | [AES-GCM](_crypto/ssfaesgcm.md) | AES-GCM authenticated encryption/decryption | 2.9 KB | — | 540 B | — | Yes |
 | [AES-CCM](_crypto/ssfaesccm.md) | AES-CCM AEAD (RFC 3610, NIST SP 800-38C) | 1.4 KB | — | 530 B | — | Yes |
 | [AES-CTR](_crypto/ssfaesctr.md) | AES-CTR confidentiality-only stream cipher (NIST SP 800-38A §6.5) | 500 B | — | 460 B | — | Yes |
+| [AES-CMAC](_crypto/ssfaescmac.md) | AES-CMAC message authentication (RFC 4493, NIST SP 800-38B), AES-128/192/256, one-shot and incremental | 880 B | — | 480 B | — | Yes |
+| [AES-SIV](_crypto/ssfaessiv.md) | AES-SIV deterministic, nonce-misuse-resistant AEAD (RFC 5297), 256/384/512-bit keys, with tag-only and streaming CTR | 1.4 KB | — | 580 B | — | Yes |
 | [HMAC](_crypto/ssfhmac.md) | HMAC (RFC 2104) keyed-hash MAC over SHA-1 / SHA-256 / SHA-384 / SHA-512, optionally SHA3-224..512 | 950 B–1.0 KB | — | 1.9 KB | — | Yes |
 | [HKDF](_crypto/ssfhkdf.md) | HKDF (RFC 5869) HMAC-based extract-and-expand key derivation | 570 B | — | 2.1–2.2 KB | — | Yes |
 | [Poly1305](_crypto/ssfpoly1305.md) | Poly1305 one-time MAC (RFC 7539/8439) | 1.5 KB | — | 280 B | — | Yes |

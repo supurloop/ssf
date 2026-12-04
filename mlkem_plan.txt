@@ -46,7 +46,9 @@ Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04,
              run; Windows build not compiled. Committed bffb303.
              T05 detailed plan (section 15) written 2026-12-04: U16..U18 approved 2026-12-04
              (all as recommended). Plan committed e6e731f. T05 implemented 2026-12-04 (see
-             15.9); full ./ssf not run; Windows build not compiled.
+             15.9); full ./ssf not run; Windows build not compiled. Committed 82618e2.
+             T06 detailed plan (section 16) written 2026-12-04: U19..U23 approved 2026-12-04
+             (U19 (b), the rest as recommended).
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -64,6 +66,7 @@ Layout
   Section 13 MLKEM-T03 detailed plan (public API, input checks, remaining vectors, CT review).
   Section 14 MLKEM-T04 detailed plan (documentation, source style audit).
   Section 15 MLKEM-T05 detailed plan (ssfsha3 fast permutation option).
+  Section 16 MLKEM-T06 detailed plan (portability and measurements).
 
 
 1. REQUIREMENTS
@@ -1400,3 +1403,116 @@ header, unit test, doc), the config matrix and the README SHA-3 row; ssfmlkem is
   Deviations: ssfmlkem.md's pointer gives the approximate ML-KEM effect (about half the
   instructions, 6.3 M for the 768 exchange) rather than none; T06 still owns the full
   tables. The ML-KEM stack range (README, ssfmlkem.md: 3.8-4.8 KB) stays at the default option.
+
+
+16. MLKEM-T06 DETAILED PLAN: portability and measurements
+=========================================================
+Supersedes the T06 entry in section 8 where they differ. One commit. No change to
+ssfmlkem.c / .h (U21 (a)); the work is runs, measurements and documents, plus the ranges.cfg
+change of U19 (b): "@skip=ssfmlkem" removed from [default], [min] and [max] and ranges.py
+run; only its ML-KEM and SHA-3 figures are taken into the documents. U23 (a): the levers
+too ([min] ML-KEM-512 only and the compact permutation; [max] all three sets and the fast
+permutation). ranges.py prints ranges.tsv and changes no document; it builds the committed
+tree (HEAD), which already has T05.
+
+16.1 SCOPE
+  In : cross-target runs of the ML-KEM and SHA-3 tests (U20); per-set config-matrix rows
+       (U22); measurements with both Keccak forms: instructions per entry point and set on
+       Thumb-2 and ARMv6-M, time on x86-64, flash per set combination, static and painted
+       stack per entry point; the inlining item left from T01 (U21); how the Resources
+       figures are produced (U19); ssfmlkem.md Cost / Resources and the README row.
+  Out: ssftlsc (T07); the Windows build (no MSVC on this host); speed work beyond U21; any
+       change to ssfsha3.
+
+16.2 FINDINGS
+  - Done already: five qemu targets (mips, powerpc, i686, armhf, m68k) in T03 and, with the
+    fast permutation, in T05; per-set flash and DecapsFromSeed stack (compact) in T04;
+    Thumb-2 / ARMv6-M instruction counts for every entry point (compact, all three sets) in
+    T03; ML-KEM-768 counts with both forms in T05 (15.9). Missing: the other seven
+    cross-test targets (aarch64, riscv64, mipsel, mips64, mips64el, mipsn32, mipsn32el);
+    512 / 1024 counts with the fast form; x86-64 time; stack of every entry point with the
+    fast form; per-set config-matrix rows (11.6 deferred them here).
+  - tools/stack-usage/ranges.cfg carries "@skip=ssfmlkem" in [default], [min] and [max]
+    (resources_plan.txt: excluded while its work is ongoing; add it when it lands). Those
+    files are not this plan's to change; the T04 Resources figures were measured by hand
+    with the README's flags.
+  - T01 11.11: at -Os gcc keeps _SSFMLKEMDivQ and _SSFMLKEMReduce as calls inside the NTT
+    butterflies. With the compact permutation the arithmetic was about a sixth of an
+    encapsulation; with the fast one Keccak drops from about three quarters to under half,
+    so the arithmetic share roughly doubles.
+  - ssfmlkem.md Cost has one table (compact form); the README / Resources stack range is for
+    the default option; with the fast form DecapsFromSeed peaks 136 B (M4) / 184 B (M0+)
+    higher.
+
+16.3 CROSS TARGETS (U20)
+  The ssf-cross image has all twelve unittest/tools/cross-test/targets/*.env toolchains.
+  Each is built with its own CFLAGS (-O2) and run under its qemu.
+
+16.4 CONFIG-MATRIX (U22)
+  features.sh rows over SSF_MLKEM_CONFIG_ENABLE_512 / 768 / 1024, each running
+  SSFMLKEMUnitTest; a header comment per row.
+
+16.5 MEASUREMENTS
+  Harness as in T03 / T05 (perf.c under qemu-arm with exec,nochain, count of n = 2 minus
+  n = 1; ARMv6-M objects from arm-none-eabi-gcc -mcpu=cortex-m0plus linked into the same
+  harness), gcc -Os, thread support off, all three sets enabled so one binary covers them.
+    Instructions: KeyGen, ExpandKey, Encaps, Decaps, DecapsFromSeed, CheckEncapsKey,
+      CheckDecapsKey x 512 / 768 / 1024 x Thumb-2 / ARMv6-M x compact / fast.
+    x86-64 -O2 time per call, both forms (best of five runs of a loop).
+    Flash: ssfmlkem.o (Cortex-M4 and M0+) for the five set combinations of T04 plus
+      512 + 768 and 512 + 1024 (the seven non-empty ones); ssfsha3.o for both forms.
+    Stack: stack.py static peak of every public function, M4 and M0+, both forms; painted
+      peak per entry point and set under qemu (Thumb-2, ARMv6-M), both forms.
+  Every figure is recorded in 16.9; the documents carry the tables below.
+
+16.6 DOCUMENTS
+  ssfmlkem.md: Cost table with both permutation forms (and x86-64), a note on which form
+  to pick; Resources: flash and stack ranges over the set combinations, the fast-form stack
+  noted; the T05 pointer line folded in. README ML-KEM row to match; the SHA-3 row and
+  ssfsha3.md Resources checked against ranges.py's figures (T05 measured them by hand).
+  features.sh header comments. resources_plan.txt still says ssfmlkem is excluded; it is
+  not this plan's file, so the T06 result flags it rather than editing it. The plan's
+  section 7 estimates are left as written (16.9 gives the measured values beside them).
+
+16.7 SEQUENCE (one commit)
+  S1 Cross targets (U20).
+  S2 Config-matrix rows (U22), run.
+  S3 Measurements (16.5); ranges.cfg edit (U19, U23) and a ranges.py run; U21 measured.
+  S4 Documents; results into 16.9; commit.
+
+16.8 DECISIONS FOR THIS TASK (U19..U23 approved 2026-12-04; U19 (b), the rest as
+     recommended)
+  U19 APPROVED 2026-12-04: (b). Resources figures. ranges.cfg skips ssfmlkem, and
+      tools/stack-usage is not this plan's to change without your say.
+      (a) Recommended: leave tools/stack-usage untouched; measure by hand with the README's
+          flags as in T04 and say so in 16.9; removing the @skip (and regenerating) stays
+          with the resources work, flagged in the T06 result for you.
+      (b) You authorise removing "@skip=ssfmlkem" from ranges.cfg in this task and running
+          ranges.py; only the ML-KEM figures it produces are taken into the docs.
+  U20 APPROVED 2026-12-04: (a). Cross-target coverage.
+      (a) Recommended: a scratch driver running only SSFSHA3UnitTest and SSFMLKEMUnitTest,
+          built per targets/*.env, on all twelve targets, both permutation forms on the
+          seven not yet run (the five done keep their T03 / T05 results).
+      (b) unittest/tools/cross-test/run.sh --docker all: the whole unit suite on every
+          target (the real harness, much longer).
+  U21 APPROVED 2026-12-04: (a). The DivQ / Reduce inlining item from T01.
+      (a) Recommended: measure only. Build a scratch copy with the two helpers forced
+          inline, record the instruction and flash change for both permutation forms in
+          16.9; no change to ssfmlkem.c in T06 (a code change would need the mutation,
+          object and constant-time checks again).
+      (b) Measure, and if Decaps (ML-KEM-768, fast form, Thumb-2) drops by 10% or more,
+          make the change in T06 with those checks rerun.
+      (c) Drop the item.
+  U22 APPROVED 2026-12-04: (a). Per-set config-matrix rows.
+      (a) Recommended: four rows: mlkem512, mlkem768, mlkem1024 (one set each) and mlkemall
+          (all three); the default build already covers 768 + 1024.
+      (b) All seven non-empty combinations.
+      (c) The three single-set rows only.
+  U23 APPROVED 2026-12-04: (a). How far the U19 ranges.cfg edit goes. Its rules: [min] the
+      smallest configuration that does the module's job, [max] features on.
+      (a) Recommended: remove "@skip=ssfmlkem" and set the levers: [min]
+          SSF_MLKEM_CONFIG_ENABLE_512=1, _768=0, _1024=0 and
+          SSF_SHA3_CONFIG_FAST_PERMUTATION=0; [max] all three sets and
+          SSF_SHA3_CONFIG_FAST_PERMUTATION=1. ranges.py then gives the ML-KEM and SHA-3
+          ranges directly.
+      (b) Only remove the @skip; set and fast-form ranges measured by hand as in T04 / T05.

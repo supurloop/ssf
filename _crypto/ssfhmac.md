@@ -2,8 +2,9 @@
 
 [SSF](../README.md) | [Cryptography](README.md)
 
-HMAC (RFC 2104) keyed-hash message authentication code with SHA-1, SHA-256, SHA-384, and
-SHA-512 backends.
+HMAC (RFC 2104) keyed-hash message authentication code with SHA-1, SHA-256, SHA-384 and
+SHA-512 backends, plus SHA3-224, SHA3-256, SHA3-384 and SHA3-512 when
+[`ssfsha3`](ssfsha3.md) is enabled.
 
 Both one-shot (`SSFHMAC`) and incremental (`SSFHMACBegin` / `SSFHMACUpdate` / `SSFHMACEnd`)
 interfaces are provided. The hash algorithm is selected at runtime via the
@@ -12,7 +13,9 @@ interfaces are provided. The hash algorithm is selected at runtime via the
 [`SSFHMACGetHashSize()`](#ssfhmacgethashsize) returns the MAC output length for a given hash
 so callers can size their MAC buffer without hard-coding a constant.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Test Data](#test-data)
+
+<!-- doccheck: include ssfhmac.h ssfcrypt.h -->
 
 <a id="dependencies"></a>
 
@@ -21,6 +24,8 @@ so callers can size their MAC buffer without hard-coding a constant.
 - [`ssfport.h`](../ssfport.h)
 - [`ssfsha1`](ssfsha1.md) — hash backend for `SSF_HMAC_HASH_SHA1`
 - [`ssfsha2`](ssfsha2.md) — hash backend for `SSF_HMAC_HASH_SHA256`, `SHA384`, `SHA512`
+- [`ssfsha3`](ssfsha3.md) — hash backend for `SSF_HMAC_HASH_SHA3_224`, `SHA3_256`, `SHA3_384`,
+  `SHA3_512`; linked only when `SSF_SHA3_CONFIG_ENABLE` is `1`
 
 <a id="notes"></a>
 
@@ -37,12 +42,17 @@ so callers can size their MAC buffer without hard-coding a constant.
   [`SSFHMACEnd()`](#ssfhmac-inc). Oversize buffers are rejected so the caller cannot
   accidentally transmit or re-hash uninitialised stack bytes past the hash output. If your
   protocol requires HMAC-SHA-256-128 or similar, write to a hash-sized buffer and copy or
-  reference the leading bytes at the call site.
+  reference the leading bytes at the call site. A truncated tag is always the leftmost bytes
+  of the MAC (RFC 2104 §5); verify it by comparing that many leading bytes with
+  `SSFCryptCTMemEq()`. RFC 2104 §5 recommends keeping at least half the hash size and at
+  least 80 bits.
 - Key-length handling follows RFC 2104 §2:
   - `keyLen > blockSize` → the key is pre-hashed with the selected hash and the hash output
     is used as the effective key.
   - `keyLen ≤ blockSize` → the key is zero-padded to the block size.
-  - Block sizes: 64 bytes for SHA-1 / SHA-256; 128 bytes for SHA-384 / SHA-512.
+  - Block sizes: 64 bytes for SHA-1 / SHA-256; 128 bytes for SHA-384 / SHA-512; for SHA-3
+    the block is the sponge rate (FIPS 202): 144 / 136 / 104 / 72 bytes for SHA3-224 / 256 /
+    384 / 512.
   - For security, the key should be at least as long as the selected hash's output size.
     Short or low-entropy keys weaken the MAC regardless of the underlying hash strength.
 - **Zero-length keys are rejected on purpose.** RFC 2104 defines HMAC for an empty key (the
@@ -71,8 +81,19 @@ so callers can size their MAC buffer without hard-coding a constant.
   inner-hash state — treat it as secret. Call `SSFHMACDeInit()` to scrub it before the
   storage goes out of scope or is reused.
 - `SSFHMACContext_t` should be treated as opaque; do not access its members directly.
-- `hash` must be one of the four defined variants in [`SSFHMACHash_t`](#ssfhmachash-t); the
+- `hash` must be one of the variants defined in [`SSFHMACHash_t`](#ssfhmachash-t); the
   `MIN`/`MAX` sentinels are bounds only and must not be passed as a valid selector.
+- **HMAC-SHA3 and the cost of enabling SHA-3.** When `SSF_SHA3_CONFIG_ENABLE` is `1` (the
+  default) the four SHA-3 selectors exist, `SSF_HMAC_MAX_BLOCK_SIZE` is 144 instead of 128,
+  and so every `SSFHMACContext_t` is 16 bytes larger (384 bytes on 64-bit hosts and ARM, 372
+  on i386) and `SSFHMACBegin()` uses 32 bytes more stack. Because the hash dispatch refers to
+  `ssfsha3`, any image that links `ssfhmac` also links `ssfsha3` (about 1.6 KB on
+  Cortex-M4), even if it only uses HMAC-SHA-256. A build that needs no SHA-3 should set
+  `SSF_SHA3_CONFIG_ENABLE` to `0`; `ssfhmac` is then exactly as without SHA-3 support.
+- HMAC-SHA3 is the RFC 2104 construction with SHA-3 as the hash (FIPS 198-1 allows any
+  approved hash, which includes the FIPS 202 SHA-3 functions).
+  SHA-3 does not need HMAC to resist length extension; KMAC (NIST SP 800-185) is the
+  SHA-3-native MAC, but it is not provided here. Use HMAC-SHA3 where a protocol names it.
 - `key` must be non-`NULL`. `msg` / `data` may be `NULL` when the corresponding length is `0`.
 - **Code not reached by the unit tests, by construction.** On 64-bit hosts the update path
   feeds inputs larger than `UINT32_MAX` bytes in 4 GB chunks; no unit test hashes that much.
@@ -81,7 +102,9 @@ so callers can size their MAC buffer without hard-coding a constant.
 
 ## [↑](#ssfhmac--hmac-keyed-hash-mac) Configuration
 
-This module has no compile-time configuration options in `ssfoptions.h`.
+This module has no compile-time configuration options of its own. The SHA-3 selectors are
+compiled only when `SSF_SHA3_CONFIG_ENABLE` (in [`ssfsha3_opt.h`](../_opt/ssfsha3_opt.h)) is
+`1`; see [`ssfsha3`](ssfsha3.md#configuration).
 
 <a id="api-summary"></a>
 
@@ -92,8 +115,8 @@ This module has no compile-time configuration options in `ssfoptions.h`.
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="ssf-hmac-max-hash-size"></a>`SSF_HMAC_MAX_HASH_SIZE` | Constant | `64` — maximum HMAC output size in bytes across all supported hashes (SHA-512) |
-| <a id="ssf-hmac-max-block-size"></a>`SSF_HMAC_MAX_BLOCK_SIZE` | Constant | `128` — maximum hash block size in bytes across all supported hashes (SHA-384/512) |
-| <a id="ssfhmachash-t"></a>`SSFHMACHash_t` | Enum | Hash-algorithm selector: `SSF_HMAC_HASH_SHA1`, `SSF_HMAC_HASH_SHA256`, `SSF_HMAC_HASH_SHA384`, `SSF_HMAC_HASH_SHA512` (plus `MIN` / `MAX` sentinels). |
+| <a id="ssf-hmac-max-block-size"></a>`SSF_HMAC_MAX_BLOCK_SIZE` | Constant | Maximum hash block size in bytes across all supported hashes: `144` (SHA3-224) when `SSF_SHA3_CONFIG_ENABLE` is `1`, else `128` (SHA-384/512) |
+| <a id="ssfhmachash-t"></a>`SSFHMACHash_t` | Enum | Hash-algorithm selector: `SSF_HMAC_HASH_SHA1`, `SSF_HMAC_HASH_SHA256`, `SSF_HMAC_HASH_SHA384`, `SSF_HMAC_HASH_SHA512`, and when SHA-3 is enabled `SSF_HMAC_HASH_SHA3_224`, `SSF_HMAC_HASH_SHA3_256`, `SSF_HMAC_HASH_SHA3_384`, `SSF_HMAC_HASH_SHA3_512` (plus `MIN` / `MAX` sentinels). |
 | <a id="ssfhmaccontext-t"></a>`SSFHMACContext_t` | Struct | Incremental HMAC context. Treat as opaque; pass by pointer to all API functions. |
 
 <a id="functions"></a>
@@ -115,6 +138,7 @@ This module has no compile-time configuration options in `ssfoptions.h`.
 
 ### [↑](#functions) [`bool SSFHMAC()`](#functions)
 
+<!-- doccheck: skip the prototype from ssfhmac.h, shown for reference -->
 ```c
 bool SSFHMAC(SSFHMACHash_t hash, const uint8_t *key, size_t keyLen,
              const uint8_t *msg, size_t msgLen,
@@ -127,7 +151,7 @@ hash algorithm selected by `hash`, writing the MAC to `macOut`. Equivalent to
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `hash` | in | `SSFHMACHash_t` | Hash algorithm. Must be one of `SSF_HMAC_HASH_SHA1`, `SHA256`, `SHA384`, `SHA512`. |
+| `hash` | in | `SSFHMACHash_t` | Hash algorithm. Must be one of `SSF_HMAC_HASH_SHA1`, `SHA256`, `SHA384`, `SHA512`, or with SHA-3 enabled `SHA3_224`, `SHA3_256`, `SHA3_384`, `SHA3_512`. |
 | `key` | in | `const uint8_t *` | Pointer to the HMAC key. Must not be `NULL`. Keys shorter than the hash's block size are zero-padded; keys longer than the block size are pre-hashed per RFC 2104 §2. |
 | `keyLen` | in | `size_t` | Number of key bytes. Must be `> 0`. |
 | `msg` | in | `const uint8_t *` | Pointer to the message. May be `NULL` when `msgLen` is `0`. |
@@ -143,6 +167,7 @@ convention and leaves room for future failure modes without a signature change.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* RFC 4231 Test Case 1: HMAC-SHA-256 */
 const uint8_t key[20] = {
@@ -167,12 +192,34 @@ const uint8_t expected[32] = { 0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53,
 bool ok = SSFCryptCTMemEq(mac, expected, SSFHMACGetHashSize(SSF_HMAC_HASH_SHA256));
 ```
 
+<a id="ex-hmac-sha3"></a>
+
+**Example (HMAC-SHA3-256 with a truncated tag):**
+
+<!-- doccheck: body -->
+```c
+/* NIST HMAC_SHA3-256 example, sample #4: 32-byte key 00 01 .. 1f, 16-byte truncated tag. */
+uint8_t key[32];
+uint8_t mac[32];                                  /* the full MAC is always written */
+static const uint8_t tag[16] = { 0xc8, 0xdc, 0x71, 0x48, 0xd8, 0xc1, 0x42, 0x3a,
+                                 0xa5, 0x49, 0x10, 0x5d, 0xaf, 0xdf, 0x9c, 0xad };
+const char *text = "Sample message for keylen<blocklen, with truncated tag";
+size_t i;
+
+for (i = 0; i < sizeof(key); i++) key[i] = (uint8_t)i;
+SSFHMAC(SSF_HMAC_HASH_SHA3_256, key, sizeof(key), (const uint8_t *)text, strlen(text),
+        mac, sizeof(mac));
+/* A truncated tag is the leftmost bytes of the MAC; compare in constant time. */
+bool ok = SSFCryptCTMemEq(mac, tag, sizeof(tag));  /* true */
+```
+
 ---
 
 <a id="ssfhmac-inc"></a>
 
 ### [↑](#functions) [`void SSFHMACBegin() / void SSFHMACUpdate() / void SSFHMACEnd()`](#functions)
 
+<!-- doccheck: skip the prototypes from ssfhmac.h, shown for reference -->
 ```c
 void SSFHMACBegin(SSFHMACContext_t *ctx, SSFHMACHash_t hash,
                   const uint8_t *key, size_t keyLen);
@@ -192,7 +239,7 @@ storage, and at end-of-life to wipe key-derived state.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctx` | out | `SSFHMACContext_t *` | Pointer to the context to initialize. Must not be `NULL`. |
-| `hash` | in | `SSFHMACHash_t` | Hash algorithm; one of the four defined variants. |
+| `hash` | in | `SSFHMACHash_t` | Hash algorithm; one of the defined variants. |
 | `key` | in | `const uint8_t *` | HMAC key. Must not be `NULL`. Pre-hashed when `keyLen` exceeds the hash's block size; otherwise zero-padded to the block size. |
 | `keyLen` | in | `size_t` | Number of key bytes. Must be `> 0`. |
 
@@ -218,6 +265,7 @@ All three functions **return:** Nothing.
 
 **Example:**
 
+<!-- doccheck: skip fragment: header, body and footer stand for the caller's data -->
 ```c
 SSFHMACContext_t ctx = {0};                   /* magic must be zero before first Begin */
 uint8_t          mac256[32];                  /* must equal hashSize (32 for SHA-256) */
@@ -246,6 +294,7 @@ SSFHMACDeInit(&ctx);                          /* scrub before storage goes out o
 
 ### [↑](#functions) [`void SSFHMACDeInit()`](#functions)
 
+<!-- doccheck: skip the prototype from ssfhmac.h, shown for reference -->
 ```c
 void SSFHMACDeInit(SSFHMACContext_t *ctx);
 ```
@@ -268,24 +317,27 @@ state before the storage goes out of scope or is reused for an unrelated purpose
 
 ### [↑](#functions) [`size_t SSFHMACGetHashSize()`](#functions)
 
+<!-- doccheck: skip the prototype from ssfhmac.h, shown for reference -->
 ```c
 size_t SSFHMACGetHashSize(SSFHMACHash_t hash);
 ```
 
 Returns the output (MAC) size in bytes for the selected hash: `20` for SHA-1, `32` for
-SHA-256, `48` for SHA-384, `64` for SHA-512. Useful for sizing a MAC buffer and for feeding
+SHA-256, `48` for SHA-384, `64` for SHA-512; `28`, `32`, `48`, `64` for SHA3-224, SHA3-256,
+SHA3-384, SHA3-512. Useful for sizing a MAC buffer and for feeding
 `macOutSize` when you don't want to hard-code a per-hash constant.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `hash` | in | `SSFHMACHash_t` | Hash algorithm; one of the four defined variants. |
+| `hash` | in | `SSFHMACHash_t` | Hash algorithm; one of the defined variants. |
 
-**Returns:** Output size in bytes for the selected hash (`20`, `32`, `48`, or `64`).
+**Returns:** Output size in bytes for the selected hash (`20`, `28`, `32`, `48` or `64`).
 
 <a id="ex-hashsize"></a>
 
 **Example:**
 
+<!-- doccheck: skip fragment: key, keyLen, msg and msgLen stand for the caller's data -->
 ```c
 /* Size a MAC buffer for the hash actually selected at runtime. SSFHMAC's
    macOutSize must equal hashSize, so size the buffer to SSF_HMAC_MAX_HASH_SIZE
@@ -297,3 +349,23 @@ uint8_t       mac[SSF_HMAC_MAX_HASH_SIZE];         /* upper bound across all has
 SSFHMAC(hash, key, keyLen, msg, msgLen, mac, macLen);
 /* Only the first macLen bytes of mac are written and meaningful. */
 ```
+
+<a id="test-data"></a>
+
+## [↑](#ssfhmac--hmac-keyed-hash-mac) Test Data
+
+The unit test checks HMAC-SHA-1 and HMAC-SHA-2 with the RFC 2202 and RFC 4231 test cases,
+and HMAC-SHA3 (when SHA-3 is enabled) with:
+
+- the 16 NIST HMAC-SHA3 examples (csrc.nist.gov, *Examples with Intermediate Values*,
+  HMAC_SHA3-224/256/384/512): keys shorter than, equal to and longer than the block, and a
+  truncated tag;
+- the Wycheproof `hmac_sha3_*_test.json` vectors (694 tests, valid and modified tags, full and
+  half-size tags) in [`wycheproof_hmac_sha3.h`](wycheproof_hmac_sha3.h), generated by
+  `tools/gen_wycheproof_hmac.py` from `tools/wycheproof_data/`;
+- [`hmac_sha3_kat.h`](hmac_sha3_kat.h), MACs at key and message lengths around each block
+  size, generated with Python `hmac` / `hashlib` by `tools/gen_hmac_sha3.py`.
+
+With OpenSSL linked, every hash is also compared with OpenSSL's HMAC over a sweep of key and
+message lengths.
+

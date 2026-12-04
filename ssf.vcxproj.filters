@@ -839,6 +839,15 @@
     <ClInclude Include="_crypto\wycheproof_x25519.h">
       <Filter>_crypto</Filter>
     </ClInclude>
+    <ClInclude Include="_crypto\hkdf_sha3_kat.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\hmac_sha3_kat.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\wycheproof_hmac_sha3.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
     <ClInclude Include="_crypto\ssfaesccm.h">
       <Filter>_crypto</Filter>
     </ClInclude>

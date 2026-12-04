@@ -9,7 +9,7 @@ Cryptographic interfaces.
 | ssfsha1 | SHA-1 hash (RFC 3174; legacy protocol use only) | ssfsha1.c, ssfsha1.h | [ssfsha1.md](ssfsha1.md) |
 | ssfsha2 | SHA-2 hash (SHA-224/256/384/512 family) | ssfsha2.c, ssfsha2.h | [ssfsha2.md](ssfsha2.md) |
 | ssfsha3 | SHA-3 / SHAKE (FIPS 202): SHA3-224/256/384/512, SHAKE128/256, sponge, Keccak-f[1600] | ssfsha3.c, ssfsha3.h | [ssfsha3.md](ssfsha3.md) |
-| ssfhmac | HMAC (RFC 2104) over SHA-1 / SHA-256 / SHA-384 / SHA-512 | ssfhmac.c, ssfhmac.h | [ssfhmac.md](ssfhmac.md) |
+| ssfhmac | HMAC (RFC 2104) over SHA-1 / SHA-256 / SHA-384 / SHA-512 / SHA3-224..512 | ssfhmac.c, ssfhmac.h | [ssfhmac.md](ssfhmac.md) |
 | ssfhkdf | HKDF (RFC 5869) HMAC-based extract-and-expand key derivation | ssfhkdf.c, ssfhkdf.h | [ssfhkdf.md](ssfhkdf.md) |
 | ssfpoly1305 | Poly1305 one-time MAC (RFC 7539/8439) | ssfpoly1305.c, ssfpoly1305.h | [ssfpoly1305.md](ssfpoly1305.md) |
 | ssfchacha20 | ChaCha20 stream cipher (RFC 7539/8439) | ssfchacha20.c, ssfchacha20.h | [ssfchacha20.md](ssfchacha20.md) |

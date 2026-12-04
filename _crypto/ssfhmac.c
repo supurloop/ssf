@@ -43,6 +43,12 @@
 typedef char _ssf_hmac_sa_block_sha1_256_fits[(64u  <= SSF_HMAC_MAX_BLOCK_SIZE)  ? 1 : -1];
 typedef char _ssf_hmac_sa_block_sha384_512_fits[(128u <= SSF_HMAC_MAX_BLOCK_SIZE) ? 1 : -1];
 typedef char _ssf_hmac_sa_hash_max_fits[(64u  <= SSF_HMAC_MAX_HASH_SIZE)         ? 1 : -1];
+#if SSF_SHA3_CONFIG_ENABLE == 1
+typedef char _ssf_hmac_sa_block_sha3_fits[(144u <= SSF_HMAC_MAX_BLOCK_SIZE) ? 1 : -1];
+/* The SHA-3 context must not enlarge the hash union (sized by the SHA-512 context). */
+typedef char _ssf_hmac_sa_sha3_ctx_fits[(sizeof(SSFSHA3Context_t) <= sizeof(SSFSHA2_64Context_t)) ?
+                                        1 : -1];
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the block size in bytes for the given hash algorithm.                                 */
@@ -57,6 +63,12 @@ static size_t _SSFHMACGetBlockSize(SSFHMACHash_t hash)
     case SSF_HMAC_HASH_SHA256: return 64u;
     case SSF_HMAC_HASH_SHA384: return 128u;
     case SSF_HMAC_HASH_SHA512: return 128u;
+#if SSF_SHA3_CONFIG_ENABLE == 1
+    case SSF_HMAC_HASH_SHA3_224: return SSF_SHA3_224_RATE_BYTE_SIZE;
+    case SSF_HMAC_HASH_SHA3_256: return SSF_SHA3_256_RATE_BYTE_SIZE;
+    case SSF_HMAC_HASH_SHA3_384: return SSF_SHA3_384_RATE_BYTE_SIZE;
+    case SSF_HMAC_HASH_SHA3_512: return SSF_SHA3_512_RATE_BYTE_SIZE;
+#endif
     default: SSF_ASSERT(false); return 0;
     }
 }
@@ -74,6 +86,12 @@ size_t SSFHMACGetHashSize(SSFHMACHash_t hash)
     case SSF_HMAC_HASH_SHA256: return 32u;
     case SSF_HMAC_HASH_SHA384: return 48u;
     case SSF_HMAC_HASH_SHA512: return 64u;
+#if SSF_SHA3_CONFIG_ENABLE == 1
+    case SSF_HMAC_HASH_SHA3_224: return SSF_SHA3_224_BYTE_SIZE;
+    case SSF_HMAC_HASH_SHA3_256: return SSF_SHA3_256_BYTE_SIZE;
+    case SSF_HMAC_HASH_SHA3_384: return SSF_SHA3_384_BYTE_SIZE;
+    case SSF_HMAC_HASH_SHA3_512: return SSF_SHA3_512_BYTE_SIZE;
+#endif
     default: SSF_ASSERT(false); return 0;
     }
 }
@@ -92,6 +110,12 @@ static void _SSFHMACHashBegin(SSFHMACContext_t *ctx)
     case SSF_HMAC_HASH_SHA256: SSFSHA256Begin(&ctx->hashCtx.sha2_32); break;
     case SSF_HMAC_HASH_SHA384: SSFSHA2_64Begin(&ctx->hashCtx.sha2_64, 384, 0); break;
     case SSF_HMAC_HASH_SHA512: SSFSHA512Begin(&ctx->hashCtx.sha2_64); break;
+#if SSF_SHA3_CONFIG_ENABLE == 1
+    case SSF_HMAC_HASH_SHA3_224: SSFSHA3Begin(&ctx->hashCtx.sha3, 224); break;
+    case SSF_HMAC_HASH_SHA3_256: SSFSHA3Begin(&ctx->hashCtx.sha3, 256); break;
+    case SSF_HMAC_HASH_SHA3_384: SSFSHA3Begin(&ctx->hashCtx.sha3, 384); break;
+    case SSF_HMAC_HASH_SHA3_512: SSFSHA3Begin(&ctx->hashCtx.sha3, 512); break;
+#endif
     default: SSF_ASSERT(false); break;
     }
 }
@@ -111,6 +135,12 @@ static void _SSFHMACHashUpdateChunk(SSFHMACContext_t *ctx, const uint8_t *data, 
     case SSF_HMAC_HASH_SHA256: SSFSHA256Update(&ctx->hashCtx.sha2_32, data, dataLen); break;
     case SSF_HMAC_HASH_SHA384: SSFSHA2_64Update(&ctx->hashCtx.sha2_64, data, dataLen); break;
     case SSF_HMAC_HASH_SHA512: SSFSHA512Update(&ctx->hashCtx.sha2_64, data, dataLen); break;
+#if SSF_SHA3_CONFIG_ENABLE == 1
+    case SSF_HMAC_HASH_SHA3_224:
+    case SSF_HMAC_HASH_SHA3_256:
+    case SSF_HMAC_HASH_SHA3_384:
+    case SSF_HMAC_HASH_SHA3_512: SSFSHA3Update(&ctx->hashCtx.sha3, data, dataLen); break;
+#endif
     default: SSF_ASSERT(false); break;
     }
 }
@@ -154,6 +184,12 @@ static void _SSFHMACHashEnd(SSFHMACContext_t *ctx, uint8_t *out, size_t outSize)
     case SSF_HMAC_HASH_SHA256: SSFSHA256End(&ctx->hashCtx.sha2_32, out, (uint32_t)outSize); break;
     case SSF_HMAC_HASH_SHA384: SSFSHA2_64End(&ctx->hashCtx.sha2_64, out, (uint32_t)outSize); break;
     case SSF_HMAC_HASH_SHA512: SSFSHA512End(&ctx->hashCtx.sha2_64, out, (uint32_t)outSize); break;
+#if SSF_SHA3_CONFIG_ENABLE == 1
+    case SSF_HMAC_HASH_SHA3_224:
+    case SSF_HMAC_HASH_SHA3_256:
+    case SSF_HMAC_HASH_SHA3_384:
+    case SSF_HMAC_HASH_SHA3_512: SSFSHA3End(&ctx->hashCtx.sha3, out, outSize); break;
+#endif
     default: SSF_ASSERT(false); break;
     }
 }

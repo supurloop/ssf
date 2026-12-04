@@ -51,6 +51,11 @@
 
 #if SSF_CONFIG_HKDF_UNIT_TEST == 1
 
+#if SSF_SHA3_CONFIG_ENABLE == 1
+#include "ssfsha3.h"
+#include "hkdf_sha3_kat.h"
+#endif
+
 #if SSF_HKDF_OSSL_VERIFY == 1
 
 /* --------------------------------------------------------------------------------------------- */
@@ -66,6 +71,12 @@ static const char *_OSSLHKDFDigestName(SSFHMACHash_t h)
         case SSF_HMAC_HASH_SHA256: return "SHA256";
         case SSF_HMAC_HASH_SHA384: return "SHA384";
         case SSF_HMAC_HASH_SHA512: return "SHA512";
+#if SSF_SHA3_CONFIG_ENABLE == 1
+        case SSF_HMAC_HASH_SHA3_224: return "SHA3-224";
+        case SSF_HMAC_HASH_SHA3_256: return "SHA3-256";
+        case SSF_HMAC_HASH_SHA3_384: return "SHA3-384";
+        case SSF_HMAC_HASH_SHA3_512: return "SHA3-512";
+#endif
         default: SSF_ASSERT(0); return NULL;
     }
 }
@@ -123,6 +134,10 @@ static void _VerifyHKDFAgainstOpenSSLRandom(void)
     static const SSFHMACHash_t hashes[] = {
         SSF_HMAC_HASH_SHA1, SSF_HMAC_HASH_SHA256,
         SSF_HMAC_HASH_SHA384, SSF_HMAC_HASH_SHA512
+#if SSF_SHA3_CONFIG_ENABLE == 1
+        , SSF_HMAC_HASH_SHA3_224, SSF_HMAC_HASH_SHA3_256,
+        SSF_HMAC_HASH_SHA3_384, SSF_HMAC_HASH_SHA3_512
+#endif
     };
     static const size_t saltLens[] = {0u, 1u, 16u, 32u, 100u};
     static const size_t ikmLens[]  = {1u, 16u, 32u, 100u};
@@ -199,15 +214,19 @@ static void _VerifyHKDFAgainstOpenSSLRandom(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Expand with prkLen > hashSize vs OpenSSL: prkLen 65/129/200 hit both HMAC key regimes.        */
+/* Expand with prkLen > hashSize vs OpenSSL: prkLen 65..200 hit both HMAC key regimes.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _VerifyHKDFExpandLongPRK(void)
 {
     static const SSFHMACHash_t hashes[] = {
         SSF_HMAC_HASH_SHA1, SSF_HMAC_HASH_SHA256,
         SSF_HMAC_HASH_SHA384, SSF_HMAC_HASH_SHA512
+#if SSF_SHA3_CONFIG_ENABLE == 1
+        , SSF_HMAC_HASH_SHA3_224, SSF_HMAC_HASH_SHA3_256,
+        SSF_HMAC_HASH_SHA3_384, SSF_HMAC_HASH_SHA3_512
+#endif
     };
-    static const size_t prkLens[] = {65u, 129u, 200u};
+    static const size_t prkLens[] = {65u, 73u, 129u, 145u, 200u};
     uint8_t prk[200];
     uint8_t info[32];
     uint8_t okmSSF[128];
@@ -234,6 +253,98 @@ static void _VerifyHKDFExpandLongPRK(void)
     }
 }
 #endif /* SSF_HKDF_OSSL_VERIFY */
+
+#if SSF_SHA3_CONFIG_ENABLE == 1
+/* One hashlib KAT table and its hash. */
+typedef struct
+{
+    SSFHMACHash_t hash;
+    const SSFHKDFSHA3KAT_t *kats;
+    size_t n;
+} _UTHKDFSHA3KATTable_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* HKDF-SHA3: Extract, Expand and one-shot against hashlib KATs, and the 255 x HashLen limit.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTHKDFSHA3(void)
+{
+    static const _UTHKDFSHA3KATTable_t kat[] =
+    {
+        { SSF_HMAC_HASH_SHA3_224, _hkdfSHA3_224KAT, SSF_HKDF_SHA3_224_KAT_N },
+        { SSF_HMAC_HASH_SHA3_256, _hkdfSHA3_256KAT, SSF_HKDF_SHA3_256_KAT_N },
+        { SSF_HMAC_HASH_SHA3_384, _hkdfSHA3_384KAT, SSF_HKDF_SHA3_384_KAT_N },
+        { SSF_HMAC_HASH_SHA3_512, _hkdfSHA3_512KAT, SSF_HKDF_SHA3_512_KAT_N },
+    };
+    static uint8_t salt[145];
+    static uint8_t ikm[291];
+    static uint8_t info[80];
+    static uint8_t okm[(255u * SSF_HMAC_MAX_HASH_SIZE) + 1u];
+    uint8_t prk[SSF_HMAC_MAX_HASH_SIZE];
+    uint8_t digest[SSF_SHA3_256_BYTE_SIZE];
+    size_t i;
+    size_t j;
+
+    /* Inputs as in tools/gen_hmac_sha3.py. */
+    for (i = 0; i < sizeof(salt); i++) salt[i] = (uint8_t)((i * 17u) + 1u);
+    for (i = 0; i < sizeof(ikm); i++) ikm[i] = (uint8_t)((i * 29u) + 3u);
+    for (i = 0; i < sizeof(info); i++) info[i] = (uint8_t)((i * 131u) + 7u);
+
+    for (j = 0; j < (sizeof(kat) / sizeof(kat[0])); j++)
+    {
+        SSFHMACHash_t h = kat[j].hash;
+        size_t hashSize = SSFHMACGetHashSize(h);
+
+        for (i = 0; i < kat[j].n; i++)
+        {
+            const SSFHKDFSHA3KAT_t *k = &kat[j].kats[i];
+            const uint8_t *s = (k->saltLen == 0u) ? NULL : salt;
+            const uint8_t *in = (k->infoLen == 0u) ? NULL : info;
+            size_t pass;
+
+            SSF_ASSERT(k->saltLen <= sizeof(salt));
+            SSF_ASSERT(k->ikmLen <= sizeof(ikm));
+            SSF_ASSERT(k->infoLen <= sizeof(info));
+            SSF_ASSERT(k->okmLen <= (sizeof(okm) - 1u));
+
+            SSF_ASSERT(SSFHKDFExtract(h, s, k->saltLen, ikm, k->ikmLen, prk, hashSize) == true);
+            SSF_ASSERT(memcmp(prk, k->prk, hashSize) == 0);
+
+            /* Pass 0: Expand from the PRK; pass 1: the one-shot SSFHKDF. */
+            for (pass = 0; pass < 2u; pass++)
+            {
+                memset(okm, 0, sizeof(okm));
+                if (pass == 0u)
+                {
+                    SSF_ASSERT(SSFHKDFExpand(h, prk, hashSize, in, k->infoLen, okm,
+                                             k->okmLen) == true);
+                }
+                else
+                {
+                    SSF_ASSERT(SSFHKDF(h, s, k->saltLen, ikm, k->ikmLen, in, k->infoLen, okm,
+                                       k->okmLen) == true);
+                }
+                if (k->okmIsDigest)
+                {
+                    SSFSHA3_256(okm, k->okmLen, digest, sizeof(digest));
+                    SSF_ASSERT(memcmp(digest, k->okm, sizeof(digest)) == 0);
+                }
+                else
+                {
+                    SSF_ASSERT(memcmp(okm, k->okm, k->okmLen) == 0);
+                }
+                /* Nothing is written past okmLen. */
+                SSF_ASSERT(okm[k->okmLen] == 0u);
+            }
+        }
+
+        /* RFC 5869 2.3: L <= 255 x HashLen. One byte more must trip the contract checks. */
+        SSF_ASSERT(SSFHKDFExtract(h, NULL, 0u, ikm, 22u, prk, hashSize) == true);
+        SSF_ASSERT(SSFHKDFExpand(h, prk, hashSize, NULL, 0u, okm, 255u * hashSize) == true);
+        SSF_ASSERT_TEST(SSFHKDFExpand(h, prk, hashSize, NULL, 0u, okm, (255u * hashSize) + 1u));
+        SSF_ASSERT_TEST(SSFHKDF(h, NULL, 0u, ikm, 22u, NULL, 0u, okm, (255u * hashSize) + 1u));
+    }
+}
+#endif /* SSF_SHA3_CONFIG_ENABLE */
 
 void SSFHKDFUnitTest(void)
 {
@@ -623,6 +734,10 @@ void SSFHKDFUnitTest(void)
         SSF_ASSERT(SSFHKDFExpand(SSF_HMAC_HASH_SHA256, prk, sizeof(prk), NULL, 0,
                    prk, 0) == true);
     }
+
+#if SSF_SHA3_CONFIG_ENABLE == 1
+    _UTHKDFSHA3();
+#endif
 
 #if SSF_HKDF_OSSL_VERIFY == 1
     _VerifyHKDFAgainstOpenSSLRandom();

@@ -427,7 +427,7 @@ Approved by the user 2026-12-03 (asked one at a time):
   Q1 D05..D12: approved as recommended 2026-12-03.
   Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4).
   Q3 CAVP vectors: whole files, 2026-12-03 (D13).
-  T01 done (10.11). T02 done (11.11). T03 done (12.11). T06 done (14.10). T05 planned (section 15); U22..U26 approved (15.1, 15.10). Next: implement T05.
+  T01 done (10.11). T02 done (11.11). T03 done (12.11). T06 done (14.10). T01..T06 done (T05: 15.11). U22 cost finding in 15.11 for the user to confirm.
 
 
 10. SHA3-T01 DETAILED PLAN: skeleton, wiring, Keccak-f[1600]
@@ -1466,3 +1466,66 @@ with the SHA-3 enum values missing, then the code.
       run once; sizeof(SSFHMACContext_t) and SSF_HMAC_MAX_BLOCK_SIZE equal today's. Recorded
       in 15.11; no repository change. (Rejected: (b) #ifndef-overridable define; (c) a
       permanent second build configuration.)
+
+15.11 RESULT (2026-12-04)
+  Code (C1..C3): as planned. ssfhmac.h includes ssfsha3.h; with SSF_SHA3_CONFIG_ENABLE 1 it
+  adds SSF_HMAC_HASH_SHA3_224 / _256 / _384 / _512, SSF_HMAC_MAX_BLOCK_SIZE 144 and the sha3
+  union member. ssfhmac.c: SHA-3 cases in the five switches; static asserts that 144 fits and
+  that sizeof(SSFSHA3Context_t) <= sizeof(SSFSHA2_64Context_t). No other module changed.
+  Data: tools/gen_wycheproof_hmac.py -> _crypto/wycheproof_hmac_sha3.h (694 tests from the
+  four C2SP/wycheproof testvectors_v1 files, copied to tools/wycheproof_data/; every test
+  rechecked with Python hmac + hashlib). tools/gen_hmac_sha3.py -> _crypto/hmac_sha3_kat.h
+  (144 MACs) and _crypto/hkdf_sha3_kat.h (28 cases; its HKDF passes RFC 5869 A.1..A.3
+  first). Independent check (scratchpad): all 144 MACs and 28 HKDF PRK / OKM values match
+  the openssl 4.0.3 CLI (openssl mac HMAC, openssl kdf HKDF). The 16 NIST HMAC-SHA3 example
+  values (from the NIST PDFs) match hashlib and are literals in ssfhmac_ut.c.
+  TDD: tests written first; the build failed on the missing SHA3 enum values; then C1 / C2.
+  Spot runs (X4): ssfsha3, ssfhmac, ssfhkdf, ssftls, ssftlsc and ssfecdsa unit tests pass
+  in the host build (ninja, -O3, no warnings), with OpenSSL; ssfhmac and ssfhkdf also pass
+  as a module-only build with OpenSSL off and -pedantic -Werror. Full ./ssf not run.
+  H6 / U26 (SHA-3 off): every object rebuilt with a scratch ssfsha3_opt.h (ENABLE 0) first
+  on the include path; ssfsha3 (stub), ssfhmac, ssfhkdf and ssftls unit tests pass;
+  sizeof(SSFHMACContext_t) 368 and SSF_HMAC_MAX_BLOCK_SIZE 128, as before T05. ssfhmac.o
+  .text with SHA-3 off vs before T05: 1,076 vs 1,064 B (M4), 1,128 vs 1,120 (M0+); the
+  disassembly differs only in SSF_REQUIRE line-number immediates that now exceed 255
+  (2-byte movs -> 4-byte movw), so the code is otherwise identical.
+  X1 mutants (OpenSSL off; 10 of 10 killed): SHA3-256 / -512 / -224 block size wrong (3,
+  by the NIST examples); Begin bit sizes 384->512, 224->256, the 384 / 512 slots swapped,
+  SHA3-256 hash size 28 (4, by SSFSHA3End's output-size contract); MAX_BLOCK 144->136 (by
+  the static assert); SHA3-512 Begin 384 and SHA3-256 Begin 224, which pass that contract
+  (2, by the incremental-vs-one-shot test and the NIST examples).
+  X2: ssfhmac and ssfhkdf unit tests (OpenSSL off) pass on mips and i686 under qemu;
+  sizeof(SSFHMACContext_t) 384 on mips, 372 on i686.
+  X3 (tools/stack-usage, arm-none-eabi-gcc -Os; before -> after, Cortex-M4 / Cortex-M0+):
+    ssfhmac flash               916 -> 1,017 B  /  956 -> 1,053 B
+    image with SSFHMAC* +
+      SSFHKDF* linked         7,460 -> 9,232 B  /  8,068 -> 9,744 B (ssfsha3 1,644 / 1,484 B)
+    stack SSFHMAC             1,920 -> 1,968 B  /  1,952 -> 2,000 B
+    stack SSFHMACBegin        1,520 -> 1,552 B  /  1,560 -> 1,592 B
+    stack SSFHMACEnd          1,080 -> 1,080 B  /  1,120 -> 1,120 B
+    stack SSFHKDF             2,200 -> 2,248 B  /  2,224 -> 2,272 B
+    stack SSFHKDFExpand       2,080 -> 2,128 B  /  2,112 -> 2,160 B
+    sizeof(SSFHMACContext_t)  368 -> 384 (x86-64, ARM, mips), 372 on i386 (356 before,
+                              derived: the static assert holds there, so only the block grew)
+  FINDING (U22 cost understated): U22 was asked as "+16 B per context, +32 B Begin stack, a
+  little dispatch code". Measured, the larger cost is flash: with SHA-3 on, ssfhmac's
+  dispatch references ssfsha3, so every image that links HMAC (TLS included) also links
+  ssfsha3, +1.6 KB on Cortex-M4, even if it uses only HMAC-SHA-256. Stack grew by 48 B
+  (two 16 B larger block buffers in Begin and the context in the one-shot), not 32. U22 is
+  implemented as approved; the cost is documented in ssfhmac.md and README footnote 28, and
+  is for the user to confirm or revisit (a separate switch was option (b) / (c) of U22).
+  Docs: ssfhmac.md (SHA-3 selectors, block sizes, truncation note per U25, cost of enabling
+  SHA-3, HMAC-SHA3 example from NIST sample #4 run and checked, Test Data section);
+  ssfhkdf.md (HKDF-SHA3, Expand limits per size, Test Data section); README HMAC / HKDF rows
+  and footnotes 28, 29, 31 with the measured figures; _crypto/README.md HMAC row;
+  ssf.vcxproj / .filters list the three headers. Both .md files had no doccheck markers and
+  failed doccheck before T05; markers added (include line, skip for prototypes and
+  fragments) and the HKDF Expand example made self-contained; doccheck and the anchor check
+  pass on both, and the anchor check on README.md and _crypto/README.md.
+  Side finding: README footnotes 29 / 31 gave HMAC ~1.3 KB and HKDF ~1.5 KB peak stack;
+  measured 1,920 B and 2,200 B before T05. They are now the measured figures (in scope per
+  15.8). (The README SHA-2 stack figure from 14.10 is still unchanged.)
+  Deviations: the HKDF table holds 7 cases per size, chosen from the K2 ranges rather than
+  their full product (OKMs of 255 x HashLen as SHA3-256 digests); doccheck markers added to
+  ssfhmac.md / ssfhkdf.md (not in 15.8, needed for its doccheck step).
+

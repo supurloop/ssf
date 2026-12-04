@@ -33,6 +33,7 @@
 #include <string.h>
 #include "ssfassert.h"
 #include "ssfhmac.h"
+#include "ssfcrypt.h"
 
 /* Cross-check against OpenSSL HMAC when libcrypto is linked, else RFC 4231/2202 KATs cover it.  */
 #if (SSF_CONFIG_HAVE_OPENSSL == 1) && (SSF_CONFIG_HMAC_UNIT_TEST == 1)
@@ -49,6 +50,33 @@
 
 #if SSF_CONFIG_HMAC_UNIT_TEST == 1
 
+#if SSF_SHA3_CONFIG_ENABLE == 1
+#include "ssfsha3.h"
+#include "wycheproof_hmac_sha3.h"
+#include "hmac_sha3_kat.h"
+#endif
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the HMAC block size B of hash h (RFC 2104; the rate for SHA-3, FIPS 202 Table 3).     */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _UTBlockSize(SSFHMACHash_t h)
+{
+    switch (h)
+    {
+        case SSF_HMAC_HASH_SHA1:
+        case SSF_HMAC_HASH_SHA256: return 64u;
+        case SSF_HMAC_HASH_SHA384:
+        case SSF_HMAC_HASH_SHA512: return 128u;
+#if SSF_SHA3_CONFIG_ENABLE == 1
+        case SSF_HMAC_HASH_SHA3_224: return 144u;
+        case SSF_HMAC_HASH_SHA3_256: return 136u;
+        case SSF_HMAC_HASH_SHA3_384: return 104u;
+        case SSF_HMAC_HASH_SHA3_512: return 72u;
+#endif
+        default: SSF_ASSERT(0); return 0u;
+    }
+}
+
 #if SSF_HMAC_OSSL_VERIFY == 1
 
 /* --------------------------------------------------------------------------------------------- */
@@ -64,6 +92,12 @@ static const EVP_MD *_OSSLMd(SSFHMACHash_t h)
         case SSF_HMAC_HASH_SHA256: return EVP_sha256();
         case SSF_HMAC_HASH_SHA384: return EVP_sha384();
         case SSF_HMAC_HASH_SHA512: return EVP_sha512();
+#if SSF_SHA3_CONFIG_ENABLE == 1
+        case SSF_HMAC_HASH_SHA3_224: return EVP_sha3_224();
+        case SSF_HMAC_HASH_SHA3_256: return EVP_sha3_256();
+        case SSF_HMAC_HASH_SHA3_384: return EVP_sha3_384();
+        case SSF_HMAC_HASH_SHA3_512: return EVP_sha3_512();
+#endif
         default: SSF_ASSERT(0); return NULL;
     }
 }
@@ -87,13 +121,20 @@ static void _VerifyHMACAgainstOpenSSLRandom(void)
     static const SSFHMACHash_t hashes[] = {
         SSF_HMAC_HASH_SHA1, SSF_HMAC_HASH_SHA256,
         SSF_HMAC_HASH_SHA384, SSF_HMAC_HASH_SHA512
+#if SSF_SHA3_CONFIG_ENABLE == 1
+        , SSF_HMAC_HASH_SHA3_224, SSF_HMAC_HASH_SHA3_256,
+        SSF_HMAC_HASH_SHA3_384, SSF_HMAC_HASH_SHA3_512
+#endif
     };
-    /* keyLens span < block, == block and > block for both block sizes (64 and 128). */
-    static const size_t keyLens[] = {1u, 16u, 32u, 63u, 64u, 65u, 100u, 127u, 128u, 131u, 200u};
+    /* keyLens span < block, == block and > block for the SHA-1/2 block sizes (64, 128) and */
+    /* the SHA-3 rates (72, 104, 136, 144).                                                    */
+    static const size_t keyLens[] = {1u, 16u, 32u, 63u, 64u, 65u, 71u, 72u, 73u, 100u, 103u,
+                                     104u, 105u, 127u, 128u, 131u, 135u, 136u, 137u, 143u,
+                                     144u, 145u, 200u, 289u};
     /* msgLens span SHA's partial-block buffer transitions and a couple of multi-block cases.   */
     static const size_t msgLens[] = {0u, 1u, 7u, 31u, 63u, 64u, 65u, 127u,
                                      128u, 129u, 255u, 256u, 511u, 1024u};
-    uint8_t key[256];
+    uint8_t key[289];
     uint8_t msg[1024];
     uint8_t macSSF[64];
     uint8_t macOSSL[64];
@@ -154,6 +195,10 @@ static void _VerifyHMACCornerCasesAgainstOpenSSL(void)
     static const SSFHMACHash_t hashes[] = {
         SSF_HMAC_HASH_SHA1, SSF_HMAC_HASH_SHA256,
         SSF_HMAC_HASH_SHA384, SSF_HMAC_HASH_SHA512
+#if SSF_SHA3_CONFIG_ENABLE == 1
+        , SSF_HMAC_HASH_SHA3_224, SSF_HMAC_HASH_SHA3_256,
+        SSF_HMAC_HASH_SHA3_384, SSF_HMAC_HASH_SHA3_512
+#endif
     };
     uint8_t macSSF[64];
     uint8_t macOSSL[64];
@@ -163,7 +208,7 @@ static void _VerifyHMACCornerCasesAgainstOpenSSL(void)
     {
         SSFHMACHash_t h = hashes[hIdx];
         size_t hashSize = SSFHMACGetHashSize(h);
-        size_t blockSize = (h == SSF_HMAC_HASH_SHA384 || h == SSF_HMAC_HASH_SHA512) ? 128u : 64u;
+        size_t blockSize = _UTBlockSize(h);
 
         /* All-zero key (32 B), nominal message. */
         {
@@ -189,7 +234,7 @@ static void _VerifyHMACCornerCasesAgainstOpenSSL(void)
         /* All-zero message of exactly the hash's block size. */
         {
             static const uint8_t key[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
-            uint8_t msg[128] = {0};
+            uint8_t msg[SSF_HMAC_MAX_BLOCK_SIZE] = {0};
             SSF_ASSERT(SSFHMAC(h, key, sizeof(key), msg, blockSize,
                                macSSF, hashSize) == true);
             _OSSLHMAC(h, key, sizeof(key), msg, blockSize, macOSSL, hashSize);
@@ -198,7 +243,7 @@ static void _VerifyHMACCornerCasesAgainstOpenSSL(void)
 
         /* Key length exactly == block size -- bypasses the long-key hash-the-key path. */
         {
-            uint8_t key[128];
+            uint8_t key[SSF_HMAC_MAX_BLOCK_SIZE];
             static const uint8_t msg[] = "boundary";
             size_t i;
             for (i = 0; i < blockSize; i++) key[i] = (uint8_t)(i ^ 0x77u);
@@ -229,6 +274,290 @@ static void _VerifyHMACCornerCasesAgainstOpenSSL(void)
 }
 
 #endif /* SSF_HMAC_OSSL_VERIFY */
+
+#if SSF_SHA3_CONFIG_ENABLE == 1
+/* One NIST HMAC-SHA3 example: key byte i = i, message text, leftmost tagLen bytes of the MAC.   */
+typedef struct
+{
+    SSFHMACHash_t hash;
+    uint16_t keyLen;
+    const char *text;
+    const uint8_t *tag;
+    uint16_t tagLen;
+} _UTHMACNIST_t;
+
+/* One Wycheproof table and its hash. */
+typedef struct
+{
+    SSFHMACHash_t hash;
+    const SSFWycheproofHMACTest_t *tests;
+    size_t n;
+} _UTHMACWycheproof_t;
+
+/* One hashlib KAT table and its hash. */
+typedef struct
+{
+    SSFHMACHash_t hash;
+    const SSFHMACSHA3KAT_t *kats;
+    size_t n;
+} _UTHMACSHA3KATTable_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* HMAC of msg under key fed through Begin / Update / End in pieces of at most piece bytes.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTHMACPieces(SSFHMACHash_t h, const uint8_t *key, size_t keyLen, const uint8_t *msg,
+                          size_t msgLen, size_t piece, uint8_t *mac)
+{
+    SSFHMACContext_t ctx = {0};
+    size_t done = 0;
+
+    SSFHMACBegin(&ctx, h, key, keyLen);
+    while (done < msgLen)
+    {
+        size_t n = msgLen - done;
+
+        if (n > piece) n = piece;
+        SSFHMACUpdate(&ctx, &msg[done], n);
+        done += n;
+    }
+    SSFHMACEnd(&ctx, mac, SSFHMACGetHashSize(h));
+    SSFHMACDeInit(&ctx);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* HMAC-SHA3 tests: NIST examples, Wycheproof, hashlib KATs at block edges, spec-derived checks. */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTHMACSHA3(void)
+{
+    static const _UTHMACNIST_t nist[] =
+    {
+        /* HMAC-SHA3-224 sample #1 */
+        { SSF_HMAC_HASH_SHA3_224, 28u, "Sample message for keylen<blocklen",
+          (const uint8_t *)
+          "\x33\x2c\xfd\x59\x34\x7f\xdb\x8e\x57\x6e\x77\x26\x0b\xe4\xab\xa2\xd6\xdc\x53\x11"
+          "\x7b\x3b\xfb\x52\xc6\xd1\x8c\x04", 28u },
+        /* HMAC-SHA3-224 sample #2 */
+        { SSF_HMAC_HASH_SHA3_224, 144u, "Sample message for keylen=blocklen",
+          (const uint8_t *)
+          "\xd8\xb7\x33\xbc\xf6\x6c\x64\x4a\x12\x32\x3d\x56\x4e\x24\xdc\xf3\xfc\x75\xf2\x31"
+          "\xf3\xb6\x79\x68\x35\x91\x00\xc7", 28u },
+        /* HMAC-SHA3-224 sample #3 */
+        { SSF_HMAC_HASH_SHA3_224, 172u, "Sample message for keylen>blocklen",
+          (const uint8_t *)
+          "\x07\x86\x95\xee\xcc\x22\x7c\x63\x6a\xd3\x1d\x06\x3a\x15\xdd\x05\xa7\xe8\x19\xa6"
+          "\x6e\xc6\xd8\xde\x1e\x19\x3e\x59", 28u },
+        /* HMAC-SHA3-224 sample #4 */
+        { SSF_HMAC_HASH_SHA3_224, 28u, "Sample message for keylen<blocklen, with truncated tag",
+          (const uint8_t *)
+          "\x85\x69\xc5\x4c\xbb\x00\xa9\xb7\x8f\xf1\xb3\x91\xb0\xe5", 14u },
+        /* HMAC-SHA3-256 sample #1 */
+        { SSF_HMAC_HASH_SHA3_256, 32u, "Sample message for keylen<blocklen",
+          (const uint8_t *)
+          "\x4f\xe8\xe2\x02\xc4\xf0\x58\xe8\xdd\xdc\x23\xd8\xc3\x4e\x46\x73\x43\xe2\x35\x55"
+          "\xe2\x4f\xc2\xf0\x25\xd5\x98\xf5\x58\xf6\x72\x05", 32u },
+        /* HMAC-SHA3-256 sample #2 */
+        { SSF_HMAC_HASH_SHA3_256, 136u, "Sample message for keylen=blocklen",
+          (const uint8_t *)
+          "\x68\xb9\x4e\x2e\x53\x8a\x9b\xe4\x10\x3b\xeb\xb5\xaa\x01\x6d\x47\x96\x1d\x4d\x1a"
+          "\xa9\x06\x06\x13\x13\xb5\x57\xf8\xaf\x2c\x3f\xaa", 32u },
+        /* HMAC-SHA3-256 sample #3 */
+        { SSF_HMAC_HASH_SHA3_256, 168u, "Sample message for keylen>blocklen",
+          (const uint8_t *)
+          "\x9b\xcf\x2c\x23\x8e\x23\x5c\x3c\xe8\x84\x04\xe8\x13\xbd\x2f\x3a\x97\x18\x5a\xc6"
+          "\xf2\x38\xc6\x3d\x62\x29\xa0\x0b\x07\x97\x42\x58", 32u },
+        /* HMAC-SHA3-256 sample #4 */
+        { SSF_HMAC_HASH_SHA3_256, 32u, "Sample message for keylen<blocklen, with truncated tag",
+          (const uint8_t *)
+          "\xc8\xdc\x71\x48\xd8\xc1\x42\x3a\xa5\x49\x10\x5d\xaf\xdf\x9c\xad", 16u },
+        /* HMAC-SHA3-384 sample #1 */
+        { SSF_HMAC_HASH_SHA3_384, 48u, "Sample message for keylen<blocklen",
+          (const uint8_t *)
+          "\xd5\x88\xa3\xc5\x1f\x3f\x2d\x90\x6e\x82\x98\xc1\x19\x9a\xa8\xff\x62\x96\x21\x81"
+          "\x27\xf6\xb3\x8a\x90\xb6\xaf\xe2\xc5\x61\x77\x25\xbc\x99\x98\x7f\x79\xb2\x2a\x55"
+          "\x7b\x65\x20\xdb\x71\x0b\x7f\x42", 48u },
+        /* HMAC-SHA3-384 sample #2 */
+        { SSF_HMAC_HASH_SHA3_384, 104u, "Sample message for keylen=blocklen",
+          (const uint8_t *)
+          "\xa2\x7d\x24\xb5\x92\xe8\xc8\xcb\xf6\xd4\xce\x6f\xc5\xbf\x62\xd8\xfc\x98\xbf\x2d"
+          "\x48\x66\x40\xd9\xeb\x80\x99\xe2\x40\x47\x83\x7f\x5f\x3b\xff\xbe\x92\xdc\xce\x90"
+          "\xb4\xed\x5b\x1e\x7e\x44\xfa\x90", 48u },
+        /* HMAC-SHA3-384 sample #3 */
+        { SSF_HMAC_HASH_SHA3_384, 152u, "Sample message for keylen>blocklen",
+          (const uint8_t *)
+          "\xe5\xae\x4c\x73\x9f\x45\x52\x79\x36\x8e\xbf\x36\xd4\xf5\x35\x4c\x95\xaa\x18\x4c"
+          "\x89\x9d\x38\x70\xe4\x60\xeb\xc2\x88\xef\x1f\x94\x70\x05\x3f\x73\xf7\xc6\xda\x2a"
+          "\x71\xbc\xae\xc3\x8c\xe7\xd6\xac", 48u },
+        /* HMAC-SHA3-384 sample #4 */
+        { SSF_HMAC_HASH_SHA3_384, 48u, "Sample message for keylen<blocklen, with truncated tag",
+          (const uint8_t *)
+          "\x25\xf4\xbf\x53\x60\x6e\x91\xaf\x79\xd2\x4a\x4b\xb1\xfd\x6a\xec\xd4\x44\x14\xa3"
+          "\x0c\x8e\xbb\x0a", 24u },
+        /* HMAC-SHA3-512 sample #1 */
+        { SSF_HMAC_HASH_SHA3_512, 64u, "Sample message for keylen<blocklen",
+          (const uint8_t *)
+          "\x4e\xfd\x62\x9d\x6c\x71\xbf\x86\x16\x26\x58\xf2\x99\x43\xb1\xc3\x08\xce\x27\xcd"
+          "\xfa\x6d\xb0\xd9\xc3\xce\x81\x76\x3f\x9c\xbc\xe5\xf7\xeb\xe9\x86\x80\x31\xdb\x1a"
+          "\x8f\x8e\xb7\xb6\xb9\x5e\x5c\x5e\x3f\x65\x7a\x89\x96\xc8\x6a\x2f\x65\x27\xe3\x07"
+          "\xf0\x21\x31\x96", 64u },
+        /* HMAC-SHA3-512 sample #2 */
+        { SSF_HMAC_HASH_SHA3_512, 72u, "Sample message for keylen=blocklen",
+          (const uint8_t *)
+          "\x54\x4e\x25\x7e\xa2\xa3\xe5\xea\x19\xa5\x90\xe6\xa2\x4b\x72\x4c\xe6\x32\x77\x57"
+          "\x72\x3f\xe2\x75\x1b\x75\xbf\x00\x7d\x80\xf6\xb3\x60\x74\x4b\xf1\xb7\xa8\x8e\xa5"
+          "\x85\xf9\x76\x5b\x47\x91\x19\x76\xd3\x19\x1c\xf8\x3c\x03\x9f\x5f\xfa\xb0\xd2\x9c"
+          "\xc9\xd9\xb6\xda", 64u },
+        /* HMAC-SHA3-512 sample #3 */
+        { SSF_HMAC_HASH_SHA3_512, 136u, "Sample message for keylen>blocklen",
+          (const uint8_t *)
+          "\x5f\x46\x4f\x5e\x5b\x78\x48\xe3\x88\x5e\x49\xb2\xc3\x85\xf0\x69\x49\x85\xd0\xe3"
+          "\x89\x66\x24\x2d\xc4\xa5\xfe\x3f\xea\x4b\x37\xd4\x6b\x65\xce\xce\xd5\xdc\xf5\x94"
+          "\x38\xdd\x84\x0b\xab\x22\x26\x9f\x0b\xa7\xfe\xbd\xb9\xfc\xf7\x46\x02\xa3\x56\x66"
+          "\xb2\xa3\x29\x15", 64u },
+        /* HMAC-SHA3-512 sample #4 */
+        { SSF_HMAC_HASH_SHA3_512, 64u, "Sample message for keylen<blocklen, with truncated tag",
+          (const uint8_t *)
+          "\x7b\xb0\x6d\x85\x92\x57\xb2\x5c\xe7\x3c\xa7\x00\xdf\x34\xc5\xcb\xef\x5c\x89\x8b"
+          "\xac\x91\x02\x9e\x0b\x27\x97\x5d\x4e\x52\x6a\x08", 32u },
+    };
+    static const _UTHMACWycheproof_t wp[] =
+    {
+        { SSF_HMAC_HASH_SHA3_224, _wpHMACSHA3_224, SSF_WYCHEPROOF_HMAC_SHA3_224_N },
+        { SSF_HMAC_HASH_SHA3_256, _wpHMACSHA3_256, SSF_WYCHEPROOF_HMAC_SHA3_256_N },
+        { SSF_HMAC_HASH_SHA3_384, _wpHMACSHA3_384, SSF_WYCHEPROOF_HMAC_SHA3_384_N },
+        { SSF_HMAC_HASH_SHA3_512, _wpHMACSHA3_512, SSF_WYCHEPROOF_HMAC_SHA3_512_N },
+    };
+    static const _UTHMACSHA3KATTable_t kat[] =
+    {
+        { SSF_HMAC_HASH_SHA3_224, _hmacSHA3_224KAT, SSF_HMAC_SHA3_224_KAT_N },
+        { SSF_HMAC_HASH_SHA3_256, _hmacSHA3_256KAT, SSF_HMAC_SHA3_256_KAT_N },
+        { SSF_HMAC_HASH_SHA3_384, _hmacSHA3_384KAT, SSF_HMAC_SHA3_384_KAT_N },
+        { SSF_HMAC_HASH_SHA3_512, _hmacSHA3_512KAT, SSF_HMAC_SHA3_512_KAT_N },
+    };
+    static const uint16_t sizes[] = { 224u, 256u, 384u, 512u };
+    static uint8_t key[289];
+    static uint8_t msg[288];
+    uint8_t mac[SSF_HMAC_MAX_HASH_SIZE];
+    uint8_t mac2[SSF_HMAC_MAX_HASH_SIZE];
+    size_t i;
+    size_t j;
+
+    /* Sizes: hash output per FIPS 202, block size B = rate, and the enlarged maximum block. */
+    SSF_ASSERT(SSFHMACGetHashSize(SSF_HMAC_HASH_SHA3_224) == 28u);
+    SSF_ASSERT(SSFHMACGetHashSize(SSF_HMAC_HASH_SHA3_256) == 32u);
+    SSF_ASSERT(SSFHMACGetHashSize(SSF_HMAC_HASH_SHA3_384) == 48u);
+    SSF_ASSERT(SSFHMACGetHashSize(SSF_HMAC_HASH_SHA3_512) == 64u);
+    SSF_ASSERT(SSF_HMAC_MAX_BLOCK_SIZE == 144u);
+
+    /* NIST examples (key < B, key == B, key > B, truncated tag): leftmost tagLen bytes match. */
+    for (i = 0; i < sizeof(key); i++) key[i] = (uint8_t)i;
+    for (i = 0; i < (sizeof(nist) / sizeof(nist[0])); i++)
+    {
+        size_t textLen = strlen(nist[i].text);
+
+        SSF_ASSERT(SSFHMAC(nist[i].hash, key, nist[i].keyLen, (const uint8_t *)nist[i].text,
+                           textLen, mac, SSFHMACGetHashSize(nist[i].hash)) == true);
+        SSF_ASSERT(SSFCryptCTMemEq(mac, nist[i].tag, nist[i].tagLen) == true);
+        _UTHMACPieces(nist[i].hash, key, nist[i].keyLen, (const uint8_t *)nist[i].text,
+                      textLen, 5u, mac2);
+        SSF_ASSERT(memcmp(mac, mac2, SSFHMACGetHashSize(nist[i].hash)) == 0);
+    }
+
+    /* Wycheproof: a valid tag equals the leftmost tagLen bytes of the MAC, a modified one not. */
+    for (j = 0; j < (sizeof(wp) / sizeof(wp[0])); j++)
+    {
+        size_t hashSize = SSFHMACGetHashSize(wp[j].hash);
+
+        for (i = 0; i < wp[j].n; i++)
+        {
+            const SSFWycheproofHMACTest_t *t = &wp[j].tests[i];
+
+            SSF_ASSERT(t->tagLen <= hashSize);
+            SSF_ASSERT(SSFHMAC(wp[j].hash, t->key, t->keyLen, t->msg, t->msgLen, mac,
+                               hashSize) == true);
+            SSF_ASSERT(SSFCryptCTMemEq(mac, t->tag, t->tagLen) == t->valid);
+            _UTHMACPieces(wp[j].hash, t->key, t->keyLen, t->msg, t->msgLen, 17u, mac2);
+            SSF_ASSERT(memcmp(mac, mac2, hashSize) == 0);
+        }
+    }
+
+    /* hashlib KATs at key / message lengths around B: one-shot, then pieces of 1, 7, B bytes. */
+    for (i = 0; i < sizeof(key); i++) key[i] = (uint8_t)((i * 29u) + 3u);
+    for (i = 0; i < sizeof(msg); i++) msg[i] = (uint8_t)((i * 131u) + 7u);
+    for (j = 0; j < (sizeof(kat) / sizeof(kat[0])); j++)
+    {
+        size_t hashSize = SSFHMACGetHashSize(kat[j].hash);
+        size_t blockSize = _UTBlockSize(kat[j].hash);
+
+        for (i = 0; i < kat[j].n; i++)
+        {
+            const SSFHMACSHA3KAT_t *k = &kat[j].kats[i];
+
+            SSF_ASSERT(SSFHMAC(kat[j].hash, key, k->keyLen, (k->msgLen == 0u) ? NULL : msg,
+                               k->msgLen, mac, hashSize) == true);
+            SSF_ASSERT(memcmp(mac, k->mac, hashSize) == 0);
+            _UTHMACPieces(kat[j].hash, key, k->keyLen, msg, k->msgLen, 1u, mac2);
+            SSF_ASSERT(memcmp(mac2, k->mac, hashSize) == 0);
+            _UTHMACPieces(kat[j].hash, key, k->keyLen, msg, k->msgLen, 7u, mac2);
+            SSF_ASSERT(memcmp(mac2, k->mac, hashSize) == 0);
+            _UTHMACPieces(kat[j].hash, key, k->keyLen, msg, k->msgLen, blockSize, mac2);
+            SSF_ASSERT(memcmp(mac2, k->mac, hashSize) == 0);
+        }
+    }
+
+    /* RFC 2104 key handling per size: a key of B + 1 bytes is replaced by its hash, a key of    */
+    /* B bytes is used as is, and a shorter key is zero-padded to B (not to the 144 B maximum).  */
+    for (j = 0; j < (sizeof(sizes) / sizeof(sizes[0])); j++)
+    {
+        SSFHMACHash_t h = kat[j].hash;
+        size_t hashSize = SSFHMACGetHashSize(h);
+        size_t blockSize = _UTBlockSize(h);
+        uint8_t digest[SSF_HMAC_MAX_HASH_SIZE];
+        uint8_t padded[SSF_HMAC_MAX_BLOCK_SIZE];
+
+        /* Long key: HMAC(K) == HMAC(SHA3(K)). */
+        SSFSHA3(key, blockSize + 1u, digest, hashSize, sizes[j]);
+        SSF_ASSERT(SSFHMAC(h, key, blockSize + 1u, msg, 3u, mac, hashSize) == true);
+        SSF_ASSERT(SSFHMAC(h, digest, hashSize, msg, 3u, mac2, hashSize) == true);
+        SSF_ASSERT(memcmp(mac, mac2, hashSize) == 0);
+
+        /* Block-sized key is not hashed: HMAC(K) != HMAC(SHA3(K)). */
+        SSFSHA3(key, blockSize, digest, hashSize, sizes[j]);
+        SSF_ASSERT(SSFHMAC(h, key, blockSize, msg, 3u, mac, hashSize) == true);
+        SSF_ASSERT(SSFHMAC(h, digest, hashSize, msg, 3u, mac2, hashSize) == true);
+        SSF_ASSERT(memcmp(mac, mac2, hashSize) != 0);
+
+        /* Zero padding to exactly B: a key of B - 1 bytes == that key followed by one zero. */
+        memcpy(padded, key, blockSize - 1u);
+        padded[blockSize - 1u] = 0u;
+        SSF_ASSERT(SSFHMAC(h, key, blockSize - 1u, msg, 3u, mac, hashSize) == true);
+        SSF_ASSERT(SSFHMAC(h, padded, blockSize, msg, 3u, mac2, hashSize) == true);
+        SSF_ASSERT(memcmp(mac, mac2, hashSize) == 0);
+    }
+
+    /* Contracts: macOutSize must be the SHA-3 hash size exactly. */
+    SSF_ASSERT_TEST(SSFHMAC(SSF_HMAC_HASH_SHA3_256, key, 16u, msg, 3u, mac, 31u));
+    SSF_ASSERT_TEST(SSFHMAC(SSF_HMAC_HASH_SHA3_256, key, 16u, msg, 3u, mac, 33u));
+    SSF_ASSERT_TEST(SSFHMAC(SSF_HMAC_HASH_SHA3_224, key, 16u, msg, 3u, mac, 32u));
+    {
+        SSFHMACContext_t ctx = {0};
+
+        SSFHMACBegin(&ctx, SSF_HMAC_HASH_SHA3_512, key, 16u);
+        SSF_ASSERT_TEST(SSFHMACEnd(&ctx, mac, 48u));
+        SSFHMACDeInit(&ctx);
+    }
+
+    /* DeInit wipes a SHA-3 context mid-message, including the sponge state. */
+    {
+        SSFHMACContext_t ctx = {0};
+        const uint8_t *p = (const uint8_t *)&ctx;
+
+        SSFHMACBegin(&ctx, SSF_HMAC_HASH_SHA3_224, key, 200u);
+        SSFHMACUpdate(&ctx, msg, 50u);
+        SSFHMACDeInit(&ctx);
+        for (i = 0; i < sizeof(ctx); i++) SSF_ASSERT(p[i] == 0u);
+    }
+}
+#endif /* SSF_SHA3_CONFIG_ENABLE */
 
 void SSFHMACUnitTest(void)
 {
@@ -535,6 +864,10 @@ void SSFHMACUnitTest(void)
             SSF_HMAC_HASH_SHA256,
             SSF_HMAC_HASH_SHA384,
             SSF_HMAC_HASH_SHA512
+#if SSF_SHA3_CONFIG_ENABLE == 1
+            , SSF_HMAC_HASH_SHA3_224, SSF_HMAC_HASH_SHA3_256,
+            SSF_HMAC_HASH_SHA3_384, SSF_HMAC_HASH_SHA3_512
+#endif
         };
         uint8_t key[20];
         uint8_t msg[80];
@@ -721,6 +1054,10 @@ void SSFHMACUnitTest(void)
             SSF_HMAC_HASH_SHA256,
             SSF_HMAC_HASH_SHA384,
             SSF_HMAC_HASH_SHA512
+#if SSF_SHA3_CONFIG_ENABLE == 1
+            , SSF_HMAC_HASH_SHA3_224, SSF_HMAC_HASH_SHA3_256,
+            SSF_HMAC_HASH_SHA3_384, SSF_HMAC_HASH_SHA3_512
+#endif
         };
         uint8_t data[256];
         uint8_t key[16];
@@ -924,6 +1261,13 @@ void SSFHMACUnitTest(void)
         SSF_ASSERT_TEST(SSFHMAC(SSF_HMAC_HASH_SHA256, key, 0u,
                                 (const uint8_t *)"abc", 3, mac, 32u));
     }
+
+#if SSF_SHA3_CONFIG_ENABLE == 1
+    _UTHMACSHA3();
+#else
+    /* With SHA-3 off, HMAC keeps the SHA-1 / SHA-2 maximum block size. */
+    SSF_ASSERT(SSF_HMAC_MAX_BLOCK_SIZE == 128u);
+#endif
 
 #if SSF_HMAC_OSSL_VERIFY == 1
     /* Comprehensive cross-validation against OpenSSL: random fuzz plus corner cases. */

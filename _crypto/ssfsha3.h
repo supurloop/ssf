@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfsha3.h                                                                                     */
-/* Provides SHA-3 interface: Keccak-f[1600] permutation (FIPS 202)                               */
+/* Provides SHA-3 interface: Keccak-f[1600], sponge, SHA3-224..512 (FIPS 202)                    */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -58,11 +58,59 @@ extern "C" {
 #define SSF_SHAKE128_RATE_BYTE_SIZE (168u)
 #define SSF_SHAKE256_RATE_BYTE_SIZE (136u)
 
+#define SSF_SHA3_SPONGE_MAX_RATE_BYTE_SIZE (192u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Incremental context type                                                                      */
+/* --------------------------------------------------------------------------------------------- */
+typedef struct
+{
+    uint64_t state[SSF_SHA3_STATE_LANES]; /* Keccak state, lane (x, y) at index x + 5y */
+    uint8_t rate;                         /* Rate in bytes, a multiple of 8 from 8 to 192 */
+    uint8_t pos;                          /* Next byte offset within the rate */
+    uint8_t domain;                       /* Domain bits and first pad bit, e.g. 0x06 */
+    uint8_t squeezing;                    /* 0 while absorbing, 1 once padded */
+    uint16_t digestSize;                  /* SHA-3 digest size in bytes, 0 for the sponge */
+    uint32_t magic;                       /* Context validity marker */
+} SSFSHA3Context_t;
+
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_SHA3_CONFIG_ENABLE == 1
 void SSFSHA3KeccakF1600(uint64_t state[SSF_SHA3_STATE_LANES]);
+
+void SSFSHA3SpongeBegin(SSFSHA3Context_t *context, size_t rateSize, uint8_t domain);
+void SSFSHA3SpongeAbsorb(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen);
+void SSFSHA3SpongeSqueeze(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
+void SSFSHA3SpongeDeInit(SSFSHA3Context_t *context);
+
+void SSFSHA3(const uint8_t *in, size_t inLen, uint8_t *out, size_t outSize,
+             uint16_t hashBitSize);
+#define SSFSHA3_224(in, inLen, out, outSize) SSFSHA3((in), (inLen), (out), (outSize), 224)
+#define SSFSHA3_256(in, inLen, out, outSize) SSFSHA3((in), (inLen), (out), (outSize), 256)
+#define SSFSHA3_384(in, inLen, out, outSize) SSFSHA3((in), (inLen), (out), (outSize), 384)
+#define SSFSHA3_512(in, inLen, out, outSize) SSFSHA3((in), (inLen), (out), (outSize), 512)
+
+void SSFSHA3Begin(SSFSHA3Context_t *context, uint16_t hashBitSize);
+void SSFSHA3Update(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen);
+void SSFSHA3End(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
+
+#define SSFSHA3_224Begin(context)             SSFSHA3Begin((context), 224)
+#define SSFSHA3_224Update(context, in, inLen) SSFSHA3Update((context), (in), (inLen))
+#define SSFSHA3_224End(context, out, outSize) SSFSHA3End((context), (out), (outSize))
+
+#define SSFSHA3_256Begin(context)             SSFSHA3Begin((context), 256)
+#define SSFSHA3_256Update(context, in, inLen) SSFSHA3Update((context), (in), (inLen))
+#define SSFSHA3_256End(context, out, outSize) SSFSHA3End((context), (out), (outSize))
+
+#define SSFSHA3_384Begin(context)             SSFSHA3Begin((context), 384)
+#define SSFSHA3_384Update(context, in, inLen) SSFSHA3Update((context), (in), (inLen))
+#define SSFSHA3_384End(context, out, outSize) SSFSHA3End((context), (out), (outSize))
+
+#define SSFSHA3_512Begin(context)             SSFSHA3Begin((context), 512)
+#define SSFSHA3_512Update(context, in, inLen) SSFSHA3Update((context), (in), (inLen))
+#define SSFSHA3_512End(context, out, outSize) SSFSHA3End((context), (out), (outSize))
 #endif /* SSF_SHA3_CONFIG_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */

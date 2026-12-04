@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfsha3.c                                                                                     */
-/* Provides SHA-3 interface: Keccak-f[1600] permutation (FIPS 202)                               */
+/* Provides SHA-3 interface: Keccak-f[1600], sponge, SHA3-224..512 (FIPS 202)                    */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -31,6 +31,7 @@
 /* --------------------------------------------------------------------------------------------- */
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 #include "ssfport.h"
 #include "ssfassert.h"
 #include "ssfsha3.h"
@@ -56,6 +57,10 @@ void (*_SSFSHA3ScrubTestHook)(const void *buf, size_t len) = NULL;
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_SHA3_ROUNDS (24u)
 #define SSF_SHA3_PI_CYCLE_LANES (24u)
+#define SSF_SHA3_LANE_BYTE_SIZE (8u)
+#define SSF_SHA3_DOMAIN_SHA3 (0x06u)
+#define SSF_SHA3_PAD_LAST_BIT (0x80u)
+#define SSF_SHA3_CONTEXT_MAGIC (0x53484133ul)
 
 /* Rotates a 64-bit lane left by n, 1 <= n <= 63. */
 #define SSF_SHA3_ROL64(v, n) (((v) << (n)) | ((v) >> (64u - (n))))
@@ -175,6 +180,238 @@ void SSFSHA3KeccakF1600(uint64_t state[SSF_SHA3_STATE_LANES])
     SSF_REQUIRE(state != NULL);
 
     _SSFSHA3KeccakF1600(state);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* XORs bytes into the rate part of the state, permuting each time the rate fills.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSHA3AbsorbBytes(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen)
+{
+    uint64_t lane;
+    uint8_t i;
+
+    while (inLen > 0u)
+    {
+        /* Is the position on a lane boundary with a whole lane of input left? */
+        if (((context->pos & 7u) == 0u) && (inLen >= SSF_SHA3_LANE_BYTE_SIZE))
+        {
+            /* Yes, XOR in a whole little-endian lane */
+            lane = 0;
+            for (i = 0; i < SSF_SHA3_LANE_BYTE_SIZE; i++)
+            {
+                lane |= ((uint64_t)in[i]) << (8u * i);
+            }
+            context->state[context->pos >> 3] ^= lane;
+            context->pos = (uint8_t)(context->pos + SSF_SHA3_LANE_BYTE_SIZE);
+            in += SSF_SHA3_LANE_BYTE_SIZE;
+            inLen -= SSF_SHA3_LANE_BYTE_SIZE;
+        }
+        else
+        {
+            /* No, XOR in one byte at its place in its lane */
+            context->state[context->pos >> 3] ^= ((uint64_t)*in) << (8u * (context->pos & 7u));
+            context->pos++;
+            in++;
+            inLen--;
+        }
+
+        /* Is the rate part of the state full? */
+        if (context->pos == context->rate)
+        {
+            /* Yes, permute and start a new block */
+            _SSFSHA3KeccakF1600(context->state);
+            context->pos = 0;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Applies pad10*1 with the domain bits (FIPS 202 B.2), permutes and switches to squeezing.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSHA3Pad(SSFSHA3Context_t *context)
+{
+    uint8_t last = (uint8_t)(context->rate - 1u);
+
+    context->state[context->pos >> 3] ^=
+        ((uint64_t)context->domain) << (8u * (context->pos & 7u));
+    context->state[last >> 3] ^= ((uint64_t)SSF_SHA3_PAD_LAST_BIT) << (8u * (last & 7u));
+    _SSFSHA3KeccakF1600(context->state);
+    context->pos = 0;
+    context->squeezing = 1u;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Copies bytes out of the rate part of the state, permuting each time the rate is used up.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSHA3SqueezeBytes(SSFSHA3Context_t *context, uint8_t *out, size_t outSize)
+{
+    uint64_t lane;
+    uint8_t i;
+
+    while (outSize > 0u)
+    {
+        /* Has all of the rate part been output? */
+        if (context->pos == context->rate)
+        {
+            /* Yes, permute for the next block */
+            _SSFSHA3KeccakF1600(context->state);
+            context->pos = 0;
+        }
+
+        /* Is the position on a lane boundary with room for a whole lane of output? */
+        if (((context->pos & 7u) == 0u) && (outSize >= SSF_SHA3_LANE_BYTE_SIZE))
+        {
+            /* Yes, write a whole little-endian lane */
+            lane = context->state[context->pos >> 3];
+            for (i = 0; i < SSF_SHA3_LANE_BYTE_SIZE; i++)
+            {
+                out[i] = (uint8_t)(lane >> (8u * i));
+            }
+            context->pos = (uint8_t)(context->pos + SSF_SHA3_LANE_BYTE_SIZE);
+            out += SSF_SHA3_LANE_BYTE_SIZE;
+            outSize -= SSF_SHA3_LANE_BYTE_SIZE;
+        }
+        else
+        {
+            /* No, write one byte from its place in its lane */
+            *out = (uint8_t)(context->state[context->pos >> 3] >> (8u * (context->pos & 7u)));
+            context->pos++;
+            out++;
+            outSize--;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Zeroes the whole context, which also invalidates it.                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSHA3Wipe(SSFSHA3Context_t *context)
+{
+    SSFCryptSecureZero(context, sizeof(SSFSHA3Context_t));
+    _SSF_SHA3_SCRUB_HOOK(*context);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Starts a sponge with the given rate in bytes and domain byte (domain bits and first pad bit). */
+/* --------------------------------------------------------------------------------------------- */
+void SSFSHA3SpongeBegin(SSFSHA3Context_t *context, size_t rateSize, uint8_t domain)
+{
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE((rateSize >= SSF_SHA3_LANE_BYTE_SIZE) &&
+                (rateSize <= SSF_SHA3_SPONGE_MAX_RATE_BYTE_SIZE));
+    SSF_REQUIRE((rateSize % SSF_SHA3_LANE_BYTE_SIZE) == 0u);
+    SSF_REQUIRE((domain != 0u) && (domain < SSF_SHA3_PAD_LAST_BIT));
+
+    memset(context, 0, sizeof(SSFSHA3Context_t));
+    context->rate = (uint8_t)rateSize;
+    context->domain = domain;
+    context->magic = SSF_SHA3_CONTEXT_MAGIC;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Absorbs input into a sponge that has not started squeezing.                                   */
+/* --------------------------------------------------------------------------------------------- */
+void SSFSHA3SpongeAbsorb(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen)
+{
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE((in != NULL) || (inLen == 0u));
+    SSF_REQUIRE(context->magic == SSF_SHA3_CONTEXT_MAGIC);
+    SSF_REQUIRE(context->squeezing == 0u);
+
+    _SSFSHA3AbsorbBytes(context, in, inLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Squeezes output from a sponge, padding first if it is still absorbing.                        */
+/* --------------------------------------------------------------------------------------------- */
+void SSFSHA3SpongeSqueeze(SSFSHA3Context_t *context, uint8_t *out, size_t outSize)
+{
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE((out != NULL) || (outSize == 0u));
+    SSF_REQUIRE(context->magic == SSF_SHA3_CONTEXT_MAGIC);
+
+    /* Is the sponge still absorbing? */
+    if (context->squeezing == 0u)
+    {
+        /* Yes, pad the input and switch to squeezing */
+        _SSFSHA3Pad(context);
+    }
+    _SSFSHA3SqueezeBytes(context, out, outSize);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends a sponge and wipes its context.                                                          */
+/* --------------------------------------------------------------------------------------------- */
+void SSFSHA3SpongeDeInit(SSFSHA3Context_t *context)
+{
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(context->magic == SSF_SHA3_CONTEXT_MAGIC);
+
+    _SSFSHA3Wipe(context);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Starts an incremental SHA3-224, SHA3-256, SHA3-384 or SHA3-512 hash.                          */
+/* --------------------------------------------------------------------------------------------- */
+void SSFSHA3Begin(SSFSHA3Context_t *context, uint16_t hashBitSize)
+{
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE((hashBitSize == 224u) || (hashBitSize == 256u) || (hashBitSize == 384u) ||
+                (hashBitSize == 512u));
+
+    SSFSHA3SpongeBegin(context, SSF_SHA3_STATE_BYTE_SIZE - (hashBitSize / 4u),
+                       SSF_SHA3_DOMAIN_SHA3);
+    context->digestSize = (uint16_t)(hashBitSize / 8u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Feeds a chunk of input into an incremental SHA-3 hash.                                        */
+/* --------------------------------------------------------------------------------------------- */
+void SSFSHA3Update(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen)
+{
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE((in != NULL) || (inLen == 0u));
+    SSF_REQUIRE(context->magic == SSF_SHA3_CONTEXT_MAGIC);
+    SSF_REQUIRE(context->digestSize != 0u);
+    SSF_REQUIRE(context->squeezing == 0u);
+
+    _SSFSHA3AbsorbBytes(context, in, inLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Finishes an incremental SHA-3 hash, writes the digest and wipes the context.                  */
+/* --------------------------------------------------------------------------------------------- */
+void SSFSHA3End(SSFSHA3Context_t *context, uint8_t *out, size_t outSize)
+{
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(context->magic == SSF_SHA3_CONTEXT_MAGIC);
+    SSF_REQUIRE(context->digestSize != 0u);
+    SSF_REQUIRE(context->squeezing == 0u);
+    SSF_REQUIRE(outSize >= context->digestSize);
+
+    _SSFSHA3Pad(context);
+    _SSFSHA3SqueezeBytes(context, out, context->digestSize);
+    _SSFSHA3Wipe(context);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Computes SHA3-224, SHA3-256, SHA3-384 or SHA3-512 of a message in one call.                   */
+/* --------------------------------------------------------------------------------------------- */
+void SSFSHA3(const uint8_t *in, size_t inLen, uint8_t *out, size_t outSize,
+             uint16_t hashBitSize)
+{
+    SSFSHA3Context_t context;
+
+    SSF_REQUIRE(in != NULL);
+    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE((hashBitSize == 224u) || (hashBitSize == 256u) || (hashBitSize == 384u) ||
+                (hashBitSize == 512u));
+    SSF_REQUIRE(outSize >= (size_t)(hashBitSize / 8u));
+
+    SSFSHA3Begin(&context, hashBitSize);
+    SSFSHA3Update(&context, in, inLen);
+    SSFSHA3End(&context, out, outSize);
 }
 
 #if SSF_CONFIG_SHA3_UNIT_TEST == 1

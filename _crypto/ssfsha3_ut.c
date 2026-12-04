@@ -37,8 +37,47 @@
 #include "ssfsha3.h"
 #include "ssfprng.h"
 
+#if (SSF_CONFIG_HAVE_OPENSSL == 1) && (SSF_CONFIG_SHA3_UNIT_TEST == 1)
+#define SSF_SHA3_OSSL_VERIFY 1
+#include <openssl/evp.h>
+#else
+#define SSF_SHA3_OSSL_VERIFY 0
+#endif
+
 #if SSF_CONFIG_SHA3_UNIT_TEST == 1
 #if SSF_SHA3_CONFIG_ENABLE == 1
+
+/* 1 runs the NIST CAVP files of that kind; 0 leaves them out (smaller, faster test image). */
+#ifndef SSF_SHA3_UT_CAVS_SHORTMSG
+#define SSF_SHA3_UT_CAVS_SHORTMSG (1u)
+#endif
+#ifndef SSF_SHA3_UT_CAVS_LONGMSG
+#define SSF_SHA3_UT_CAVS_LONGMSG (1u)
+#endif
+#ifndef SSF_SHA3_UT_CAVS_MONTE
+#define SSF_SHA3_UT_CAVS_MONTE (1u)
+#endif
+
+#include "cavs_sha3_kat.h"
+#include "cavs_sha3_boundary.h"
+#if SSF_SHA3_UT_CAVS_SHORTMSG == 1
+#include "cavs_sha3_224_short.h"
+#include "cavs_sha3_256_short.h"
+#include "cavs_sha3_384_short.h"
+#include "cavs_sha3_512_short.h"
+#endif
+#if SSF_SHA3_UT_CAVS_LONGMSG == 1
+#include "cavs_sha3_224_long.h"
+#include "cavs_sha3_256_long.h"
+#include "cavs_sha3_384_long.h"
+#include "cavs_sha3_512_long.h"
+#endif
+#if SSF_SHA3_UT_CAVS_MONTE == 1
+#include "cavs_sha3_224_monte.h"
+#include "cavs_sha3_256_monte.h"
+#include "cavs_sha3_384_monte.h"
+#include "cavs_sha3_512_monte.h"
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Published known-answer data.                                                                  */
@@ -115,6 +154,54 @@ static const uint8_t _nistSHAKE256Msg0[32] = {
     0x46u, 0xB9u, 0xDDu, 0x2Bu, 0x0Bu, 0xA8u, 0x8Du, 0x13u, 0x23u, 0x3Bu, 0x3Fu, 0xEBu,
     0x74u, 0x3Eu, 0xEBu, 0x24u, 0x3Fu, 0xCDu, 0x52u, 0xEAu, 0x62u, 0xB8u, 0x1Bu, 0x82u,
     0xB5u, 0x0Cu, 0x27u, 0x64u, 0x6Eu, 0xD5u, 0x76u, 0x2Fu
+};
+
+/* NIST FIPS 202 example values, SHAKE128 of the 0-bit message, 4096 output bits */
+/* (SHAKE128_Msg0.pdf): crosses three permutations at rate 168. */
+static const uint8_t _nistSHAKE128Msg0Long[512] = {
+    0x7Fu, 0x9Cu, 0x2Bu, 0xA4u, 0xE8u, 0x8Fu, 0x82u, 0x7Du, 0x61u, 0x60u, 0x45u, 0x50u,
+    0x76u, 0x05u, 0x85u, 0x3Eu, 0xD7u, 0x3Bu, 0x80u, 0x93u, 0xF6u, 0xEFu, 0xBCu, 0x88u,
+    0xEBu, 0x1Au, 0x6Eu, 0xACu, 0xFAu, 0x66u, 0xEFu, 0x26u, 0x3Cu, 0xB1u, 0xEEu, 0xA9u,
+    0x88u, 0x00u, 0x4Bu, 0x93u, 0x10u, 0x3Cu, 0xFBu, 0x0Au, 0xEEu, 0xFDu, 0x2Au, 0x68u,
+    0x6Eu, 0x01u, 0xFAu, 0x4Au, 0x58u, 0xE8u, 0xA3u, 0x63u, 0x9Cu, 0xA8u, 0xA1u, 0xE3u,
+    0xF9u, 0xAEu, 0x57u, 0xE2u, 0x35u, 0xB8u, 0xCCu, 0x87u, 0x3Cu, 0x23u, 0xDCu, 0x62u,
+    0xB8u, 0xD2u, 0x60u, 0x16u, 0x9Au, 0xFAu, 0x2Fu, 0x75u, 0xABu, 0x91u, 0x6Au, 0x58u,
+    0xD9u, 0x74u, 0x91u, 0x88u, 0x35u, 0xD2u, 0x5Eu, 0x6Au, 0x43u, 0x50u, 0x85u, 0xB2u,
+    0xBAu, 0xDFu, 0xD6u, 0xDFu, 0xAAu, 0xC3u, 0x59u, 0xA5u, 0xEFu, 0xBBu, 0x7Bu, 0xCCu,
+    0x4Bu, 0x59u, 0xD5u, 0x38u, 0xDFu, 0x9Au, 0x04u, 0x30u, 0x2Eu, 0x10u, 0xC8u, 0xBCu,
+    0x1Cu, 0xBFu, 0x1Au, 0x0Bu, 0x3Au, 0x51u, 0x20u, 0xEAu, 0x17u, 0xCDu, 0xA7u, 0xCFu,
+    0xADu, 0x76u, 0x5Fu, 0x56u, 0x23u, 0x47u, 0x4Du, 0x36u, 0x8Cu, 0xCCu, 0xA8u, 0xAFu,
+    0x00u, 0x07u, 0xCDu, 0x9Fu, 0x5Eu, 0x4Cu, 0x84u, 0x9Fu, 0x16u, 0x7Au, 0x58u, 0x0Bu,
+    0x14u, 0xAAu, 0xBDu, 0xEFu, 0xAEu, 0xE7u, 0xEEu, 0xF4u, 0x7Cu, 0xB0u, 0xFCu, 0xA9u,
+    0x76u, 0x7Bu, 0xE1u, 0xFDu, 0xA6u, 0x94u, 0x19u, 0xDFu, 0xB9u, 0x27u, 0xE9u, 0xDFu,
+    0x07u, 0x34u, 0x8Bu, 0x19u, 0x66u, 0x91u, 0xABu, 0xAEu, 0xB5u, 0x80u, 0xB3u, 0x2Du,
+    0xEFu, 0x58u, 0x53u, 0x8Bu, 0x8Du, 0x23u, 0xF8u, 0x77u, 0x32u, 0xEAu, 0x63u, 0xB0u,
+    0x2Bu, 0x4Fu, 0xA0u, 0xF4u, 0x87u, 0x33u, 0x60u, 0xE2u, 0x84u, 0x19u, 0x28u, 0xCDu,
+    0x60u, 0xDDu, 0x4Cu, 0xEEu, 0x8Cu, 0xC0u, 0xD4u, 0xC9u, 0x22u, 0xA9u, 0x61u, 0x88u,
+    0xD0u, 0x32u, 0x67u, 0x5Cu, 0x8Au, 0xC8u, 0x50u, 0x93u, 0x3Cu, 0x7Au, 0xFFu, 0x15u,
+    0x33u, 0xB9u, 0x4Cu, 0x83u, 0x4Au, 0xDBu, 0xB6u, 0x9Cu, 0x61u, 0x15u, 0xBAu, 0xD4u,
+    0x69u, 0x2Du, 0x86u, 0x19u, 0xF9u, 0x0Bu, 0x0Cu, 0xDFu, 0x8Au, 0x7Bu, 0x9Cu, 0x26u,
+    0x40u, 0x29u, 0xACu, 0x18u, 0x5Bu, 0x70u, 0xB8u, 0x3Fu, 0x28u, 0x01u, 0xF2u, 0xF4u,
+    0xB3u, 0xF7u, 0x0Cu, 0x59u, 0x3Eu, 0xA3u, 0xAEu, 0xEBu, 0x61u, 0x3Au, 0x7Fu, 0x1Bu,
+    0x1Du, 0xE3u, 0x3Fu, 0xD7u, 0x50u, 0x81u, 0xF5u, 0x92u, 0x30u, 0x5Fu, 0x2Eu, 0x45u,
+    0x26u, 0xEDu, 0xC0u, 0x96u, 0x31u, 0xB1u, 0x09u, 0x58u, 0xF4u, 0x64u, 0xD8u, 0x89u,
+    0xF3u, 0x1Bu, 0xA0u, 0x10u, 0x25u, 0x0Fu, 0xDAu, 0x7Fu, 0x13u, 0x68u, 0xECu, 0x29u,
+    0x67u, 0xFCu, 0x84u, 0xEFu, 0x2Au, 0xE9u, 0xAFu, 0xF2u, 0x68u, 0xE0u, 0xB1u, 0x70u,
+    0x0Au, 0xFFu, 0xC6u, 0x82u, 0x0Bu, 0x52u, 0x3Au, 0x3Du, 0x91u, 0x71u, 0x35u, 0xF2u,
+    0xDFu, 0xF2u, 0xEEu, 0x06u, 0xBFu, 0xE7u, 0x2Bu, 0x31u, 0x24u, 0x72u, 0x1Du, 0x4Au,
+    0x26u, 0xC0u, 0x4Eu, 0x53u, 0xA7u, 0x5Eu, 0x30u, 0xE7u, 0x3Au, 0x7Au, 0x9Cu, 0x4Au,
+    0x95u, 0xD9u, 0x1Cu, 0x55u, 0xD4u, 0x95u, 0xE9u, 0xF5u, 0x1Du, 0xD0u, 0xB5u, 0xE9u,
+    0xD8u, 0x3Cu, 0x6Du, 0x5Eu, 0x8Cu, 0xE8u, 0x03u, 0xAAu, 0x62u, 0xB8u, 0xD6u, 0x54u,
+    0xDBu, 0x53u, 0xD0u, 0x9Bu, 0x8Du, 0xCFu, 0xF2u, 0x73u, 0xCDu, 0xFEu, 0xB5u, 0x73u,
+    0xFAu, 0xD8u, 0xBCu, 0xD4u, 0x55u, 0x78u, 0xBEu, 0xC2u, 0xE7u, 0x70u, 0xD0u, 0x1Eu,
+    0xFDu, 0xE8u, 0x6Eu, 0x72u, 0x1Au, 0x3Fu, 0x7Cu, 0x6Cu, 0xCEu, 0x27u, 0x5Du, 0xABu,
+    0xE6u, 0xE2u, 0x14u, 0x3Fu, 0x1Au, 0xF1u, 0x8Du, 0xA7u, 0xEFu, 0xDDu, 0xC4u, 0xC7u,
+    0xB7u, 0x0Bu, 0x5Eu, 0x34u, 0x5Du, 0xB9u, 0x3Cu, 0xC9u, 0x36u, 0xBEu, 0xA3u, 0x23u,
+    0x49u, 0x1Cu, 0xCBu, 0x38u, 0xA3u, 0x88u, 0xF5u, 0x46u, 0xA9u, 0xFFu, 0x00u, 0xDDu,
+    0x4Eu, 0x13u, 0x00u, 0xB9u, 0xB2u, 0x15u, 0x3Du, 0x20u, 0x41u, 0xD2u, 0x05u, 0xB4u,
+    0x43u, 0xE4u, 0x1Bu, 0x45u, 0xA6u, 0x53u, 0xF2u, 0xA5u, 0xC4u, 0x49u, 0x2Cu, 0x1Au,
+    0xDDu, 0x54u, 0x45u, 0x12u, 0xDDu, 0xA2u, 0x52u, 0x98u, 0x33u, 0x46u, 0x2Bu, 0x71u,
+    0xA4u, 0x1Au, 0x45u, 0xBEu, 0x97u, 0x29u, 0x0Bu, 0x6Fu,
 };
 
 /* Keccak team, KeccakF-1600-IntermediateValues.txt: the all-zero state permuted once, then */
@@ -359,6 +446,7 @@ static uint32_t _UTPopCount64(uint64_t v)
 static uint32_t _scrubCalls;
 static uint32_t _scrubDirty;
 static size_t _scrubLen;
+static uint32_t _scrubCtxCalls;
 
 /* Scrub hook: counts calls and flags any nonzero byte. */
 static void _UTScrubCheck(const void *buf, size_t len)
@@ -368,6 +456,7 @@ static void _UTScrubCheck(const void *buf, size_t len)
 
     _scrubCalls++;
     _scrubLen = len;
+    if (len == sizeof(SSFSHA3Context_t)) _scrubCtxCalls++;
     for (i = 0; i < len; i++)
     {
         if (p[i] != 0u) _scrubDirty++;
@@ -390,10 +479,199 @@ static void _UTEmptyMessage(uint8_t domain, uint32_t rate, const uint8_t *expect
     SSF_ASSERT(memcmp(bytes, expected, expectedLen) == 0);
 }
 
+/* SHA-3 sizes in the order 224, 256, 384, 512, with their rates in bytes. */
+static const uint16_t _utBits[4] = { 224u, 256u, 384u, 512u };
+static const size_t _utRates[4] =
+{
+    SSF_SHA3_224_RATE_BYTE_SIZE, SSF_SHA3_256_RATE_BYTE_SIZE, SSF_SHA3_384_RATE_BYTE_SIZE,
+    SSF_SHA3_512_RATE_BYTE_SIZE
+};
+
+/* Returns a pseudo-random chunk size from 1 to 256. */
+static size_t _UTChunk(SSFPRNGContext_t *prng)
+{
+    uint8_t b;
+
+    SSFPRNGGetRandom(prng, &b, 1);
+    return ((size_t)b) + 1u;
+}
+
+/* Hashes msg incrementally in pseudo-random chunk sizes. */
+static void _UTHashChunked(const uint8_t *msg, size_t msgLen, uint8_t *out, size_t outSize,
+                           uint16_t bits, SSFPRNGContext_t *prng)
+{
+    SSFSHA3Context_t ctx;
+    size_t n;
+
+    SSFSHA3Begin(&ctx, bits);
+    while (msgLen > 0u)
+    {
+        n = _UTChunk(prng);
+        if (n > msgLen) n = msgLen;
+        SSFSHA3Update(&ctx, msg, n);
+        msg += n;
+        msgLen -= n;
+    }
+    SSFSHA3End(&ctx, out, outSize);
+}
+
+/* Joins a vector's message parts into one buffer. */
+static void _UTJoin(const SSFCAVSSHA3Msg_t *v, uint8_t *buf, size_t bufSize)
+{
+    size_t left = v->msgLen;
+    size_t n;
+    size_t k = 0;
+
+    SSF_ASSERT(left <= bufSize);
+    while (left > 0u)
+    {
+        n = (left < SSF_CAVS_SHA3_PART_SIZE) ? left : SSF_CAVS_SHA3_PART_SIZE;
+        memcpy(&buf[v->msgLen - left], v->parts[k], n);
+        left -= n;
+        k++;
+    }
+}
+
+/* Checks a table of messages one-shot and, when prngOpt is given, in random chunks. */
+static void _UTCheckMsgs(const SSFCAVSSHA3Msg_t *t, size_t n, uint16_t bits,
+                         SSFPRNGContext_t *prngOpt)
+{
+    static uint8_t msg[SSF_CAVS_SHA3_MAX_MSG_SIZE];
+    uint8_t out[SSF_SHA3_512_BYTE_SIZE];
+    size_t i;
+    size_t mdLen = bits / 8u;
+
+    for (i = 0; i < n; i++)
+    {
+        _UTJoin(&t[i], msg, sizeof(msg));
+        memset(out, 0, sizeof(out));
+        SSFSHA3(msg, t[i].msgLen, out, sizeof(out), bits);
+        SSF_ASSERT(memcmp(out, t[i].md, mdLen) == 0);
+        if (prngOpt != NULL)
+        {
+            memset(out, 0, sizeof(out));
+            _UTHashChunked(msg, t[i].msgLen, out, sizeof(out), bits, prngOpt);
+            SSF_ASSERT(memcmp(out, t[i].md, mdLen) == 0);
+        }
+    }
+}
+
+#if SSF_SHA3_UT_CAVS_MONTE == 1
+/* Runs the SHA3VS section 6.2.3 Monte Carlo test and checks every checkpoint. */
+static void _UTMonte(const SSFCAVSSHA3Monte_t *m, uint16_t bits)
+{
+    uint8_t md[SSF_SHA3_512_BYTE_SIZE];
+    uint8_t next[SSF_SHA3_512_BYTE_SIZE];
+    size_t mdLen = bits / 8u;
+    uint32_t i;
+    uint32_t j;
+
+    memcpy(md, m->seed, mdLen);
+    for (j = 0; j < m->count; j++)
+    {
+        for (i = 0; i < 1000u; i++)
+        {
+            SSFSHA3(md, mdLen, next, sizeof(next), bits);
+            memcpy(md, next, mdLen);
+        }
+        SSF_ASSERT(memcmp(md, m->md[j], mdLen) == 0);
+    }
+}
+#endif /* SSF_SHA3_UT_CAVS_MONTE */
+
+#if SSF_SHA3_OSSL_VERIFY == 1
+/* Hashes with OpenSSL as a black-box oracle. */
+static void _UTOSSLSHA3(uint16_t bits, const uint8_t *in, size_t inLen, uint8_t *out)
+{
+    EVP_MD_CTX *ctx;
+    const EVP_MD *md;
+    unsigned int outLen = 0;
+
+    md = (bits == 224u) ? EVP_sha3_224() : (bits == 256u) ? EVP_sha3_256() :
+         (bits == 384u) ? EVP_sha3_384() : EVP_sha3_512();
+    ctx = EVP_MD_CTX_new();
+    SSF_ASSERT(ctx != NULL);
+    SSF_ASSERT(EVP_DigestInit_ex(ctx, md, NULL) == 1);
+    SSF_ASSERT(EVP_DigestUpdate(ctx, in, inLen) == 1);
+    SSF_ASSERT(EVP_DigestFinal_ex(ctx, out, &outLen) == 1);
+    SSF_ASSERT(outLen == (unsigned int)(bits / 8u));
+    EVP_MD_CTX_free(ctx);
+}
+#endif /* SSF_SHA3_OSSL_VERIFY */
+
 /* Contract checks, kept out of SSFSHA3UnitTest so setjmp does not clobber its locals. */
 static void _UTDBC(void)
 {
+    static SSFSHA3Context_t ctx;
+    static uint8_t out[SSF_SHA3_512_BYTE_SIZE];
+    static const uint8_t msg[4] = { 1u, 2u, 3u, 4u };
+
     SSF_ASSERT_TEST(SSFSHA3KeccakF1600(NULL));
+
+    /* One-shot */
+    SSF_ASSERT_TEST(SSFSHA3(NULL, 0, out, sizeof(out), 256));
+    SSF_ASSERT_TEST(SSFSHA3(NULL, 1, out, sizeof(out), 256));
+    SSF_ASSERT_TEST(SSFSHA3(msg, sizeof(msg), NULL, sizeof(out), 256));
+    SSF_ASSERT_TEST(SSFSHA3(msg, sizeof(msg), out, SSF_SHA3_256_BYTE_SIZE - 1u, 256));
+    SSF_ASSERT_TEST(SSFSHA3(msg, sizeof(msg), out, sizeof(out), 0));
+    SSF_ASSERT_TEST(SSFSHA3(msg, sizeof(msg), out, sizeof(out), 255));
+    SSF_ASSERT_TEST(SSFSHA3(msg, sizeof(msg), out, sizeof(out), 1024));
+
+    /* Hash Begin / Update / End */
+    SSF_ASSERT_TEST(SSFSHA3Begin(NULL, 256));
+    SSF_ASSERT_TEST(SSFSHA3Begin(&ctx, 0));
+    SSF_ASSERT_TEST(SSFSHA3Begin(&ctx, 1024));
+    memset(&ctx, 0, sizeof(ctx));
+    SSF_ASSERT_TEST(SSFSHA3Update(&ctx, msg, sizeof(msg)));
+    SSF_ASSERT_TEST(SSFSHA3End(&ctx, out, sizeof(out)));
+    SSF_ASSERT_TEST(SSFSHA3Update(NULL, msg, sizeof(msg)));
+    SSF_ASSERT_TEST(SSFSHA3End(NULL, out, sizeof(out)));
+    SSFSHA3_256Begin(&ctx);
+    SSFSHA3_256Update(&ctx, NULL, 0);
+    SSF_ASSERT_TEST(SSFSHA3_256Update(&ctx, NULL, 1));
+    SSF_ASSERT_TEST(SSFSHA3_256End(&ctx, NULL, sizeof(out)));
+    SSF_ASSERT_TEST(SSFSHA3_256End(&ctx, out, SSF_SHA3_256_BYTE_SIZE - 1u));
+    SSFSHA3_224Begin(&ctx);
+    SSF_ASSERT_TEST(SSFSHA3_224End(&ctx, out, SSF_SHA3_224_BYTE_SIZE - 1u));
+    SSFSHA3_512Begin(&ctx);
+    SSFSHA3_512End(&ctx, out, sizeof(out));
+    SSF_ASSERT_TEST(SSFSHA3_512Update(&ctx, msg, sizeof(msg)));
+    SSF_ASSERT_TEST(SSFSHA3_512End(&ctx, out, sizeof(out)));
+
+    /* Sponge */
+    SSF_ASSERT_TEST(SSFSHA3SpongeBegin(NULL, 136, 0x06u));
+    SSF_ASSERT_TEST(SSFSHA3SpongeBegin(&ctx, 0, 0x06u));
+    SSF_ASSERT_TEST(SSFSHA3SpongeBegin(&ctx, 7, 0x06u));
+    SSF_ASSERT_TEST(SSFSHA3SpongeBegin(&ctx, 9, 0x06u));
+    SSF_ASSERT_TEST(SSFSHA3SpongeBegin(&ctx, 193, 0x06u));
+    SSF_ASSERT_TEST(SSFSHA3SpongeBegin(&ctx, 200, 0x06u));
+    SSF_ASSERT_TEST(SSFSHA3SpongeBegin(&ctx, 136, 0x00u));
+    SSF_ASSERT_TEST(SSFSHA3SpongeBegin(&ctx, 136, 0x80u));
+    memset(&ctx, 0, sizeof(ctx));
+    SSF_ASSERT_TEST(SSFSHA3SpongeAbsorb(&ctx, msg, sizeof(msg)));
+    SSF_ASSERT_TEST(SSFSHA3SpongeSqueeze(&ctx, out, sizeof(out)));
+    SSF_ASSERT_TEST(SSFSHA3SpongeDeInit(&ctx));
+    SSF_ASSERT_TEST(SSFSHA3SpongeAbsorb(NULL, msg, sizeof(msg)));
+    SSF_ASSERT_TEST(SSFSHA3SpongeSqueeze(NULL, out, sizeof(out)));
+    SSF_ASSERT_TEST(SSFSHA3SpongeDeInit(NULL));
+    SSFSHA3SpongeBegin(&ctx, 8, 0x01u);
+    SSFSHA3SpongeDeInit(&ctx);
+    SSFSHA3SpongeBegin(&ctx, SSF_SHA3_SPONGE_MAX_RATE_BYTE_SIZE, 0x7Fu);
+    SSFSHA3SpongeAbsorb(&ctx, NULL, 0);
+    SSF_ASSERT_TEST(SSFSHA3SpongeAbsorb(&ctx, NULL, 1));
+    SSF_ASSERT_TEST(SSFSHA3SpongeSqueeze(&ctx, NULL, 1));
+    SSFSHA3SpongeSqueeze(&ctx, NULL, 0);
+    SSF_ASSERT_TEST(SSFSHA3SpongeAbsorb(&ctx, msg, sizeof(msg)));
+    SSF_ASSERT_TEST(SSFSHA3Update(&ctx, msg, sizeof(msg)));
+    SSF_ASSERT_TEST(SSFSHA3End(&ctx, out, sizeof(out)));
+    SSFSHA3SpongeDeInit(&ctx);
+    SSF_ASSERT_TEST(SSFSHA3SpongeSqueeze(&ctx, out, sizeof(out)));
+    SSF_ASSERT_TEST(SSFSHA3SpongeDeInit(&ctx));
+
+    /* The hash layer's context is not finished by the sponge layer, and the reverse */
+    SSFSHA3SpongeBegin(&ctx, SSF_SHA3_256_RATE_BYTE_SIZE, 0x06u);
+    SSF_ASSERT_TEST(SSFSHA3Update(&ctx, msg, sizeof(msg)));
+    SSFSHA3SpongeDeInit(&ctx);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -522,7 +800,7 @@ void SSFSHA3UnitTest(void)
         SSF_ASSERT(memcmp(lanes, _keccakZeroTwice, sizeof(lanes)) == 0);
     }
 
-    /* ---- T4: DBC ---- */
+    /* ---- T4, T14: contract checks ---- */
     _UTDBC();
 
     /* ---- T5: temporaries are wiped once per permutation; output unaffected by the hook ---- */
@@ -562,6 +840,230 @@ void SSFSHA3UnitTest(void)
         for (i = 0; i < SSF_SHA3_STATE_LANES; i++) diff += _UTPopCount64(s1[i] ^ s2[i]);
         SSF_ASSERT((diff > 700u) && (diff < 900u));
     }
+
+    /* ---- T7: NIST CAVP ShortMsg and LongMsg, every vector; LongMsg also in random chunks ---- */
+    {
+        SSFPRNGContext_t prng;
+        uint8_t entropy[SSF_PRNG_ENTROPY_SIZE];
+
+        memset(&prng, 0, sizeof(prng));
+        memset(entropy, 0x5C, sizeof(entropy));
+        SSFPRNGInitContext(&prng, entropy, sizeof(entropy));
+#if SSF_SHA3_UT_CAVS_SHORTMSG == 1
+        _UTCheckMsgs(_cavsSHA3_224Short, SSF_CAVS_SHA3_224_SHORT_N, 224, NULL);
+        _UTCheckMsgs(_cavsSHA3_256Short, SSF_CAVS_SHA3_256_SHORT_N, 256, NULL);
+        _UTCheckMsgs(_cavsSHA3_384Short, SSF_CAVS_SHA3_384_SHORT_N, 384, NULL);
+        _UTCheckMsgs(_cavsSHA3_512Short, SSF_CAVS_SHA3_512_SHORT_N, 512, NULL);
+#endif
+#if SSF_SHA3_UT_CAVS_LONGMSG == 1
+        _UTCheckMsgs(_cavsSHA3_224Long, SSF_CAVS_SHA3_224_LONG_N, 224, &prng);
+        _UTCheckMsgs(_cavsSHA3_256Long, SSF_CAVS_SHA3_256_LONG_N, 256, &prng);
+        _UTCheckMsgs(_cavsSHA3_384Long, SSF_CAVS_SHA3_384_LONG_N, 384, &prng);
+        _UTCheckMsgs(_cavsSHA3_512Long, SSF_CAVS_SHA3_512_LONG_N, 512, &prng);
+#endif
+
+        /* ---- T9: block-boundary lengths (hashlib oracle table), one-shot and in chunks ---- */
+        _UTCheckMsgs(_cavsSHA3_224Boundary, SSF_CAVS_SHA3_224_BOUNDARY_N, 224, &prng);
+        _UTCheckMsgs(_cavsSHA3_256Boundary, SSF_CAVS_SHA3_256_BOUNDARY_N, 256, &prng);
+        _UTCheckMsgs(_cavsSHA3_384Boundary, SSF_CAVS_SHA3_384_BOUNDARY_N, 384, &prng);
+        _UTCheckMsgs(_cavsSHA3_512Boundary, SSF_CAVS_SHA3_512_BOUNDARY_N, 512, &prng);
+        SSFPRNGDeInitContext(&prng);
+    }
+
+#if SSF_SHA3_UT_CAVS_MONTE == 1
+    /* ---- T8: NIST CAVP Monte Carlo (SHA3VS 6.2.3) ---- */
+    _UTMonte(&_cavsSHA3_224Monte, 224);
+    _UTMonte(&_cavsSHA3_256Monte, 256);
+    _UTMonte(&_cavsSHA3_384Monte, 384);
+    _UTMonte(&_cavsSHA3_512Monte, 512);
+#endif
+
+    /* ---- T10: every split point and byte-at-a-time equal the one-shot digest ---- */
+    {
+        SSFSHA3Context_t ctx;
+        uint8_t ref[SSF_SHA3_512_BYTE_SIZE];
+        uint8_t out[SSF_SHA3_512_BYTE_SIZE];
+        const uint8_t *msg = _cavsSHA3BoundaryMsg;
+        size_t len;
+        size_t split;
+        size_t v;
+        size_t i;
+
+        for (v = 0; v < 4u; v++)
+        {
+            len = (2u * _utRates[v]) + 3u;
+            SSFSHA3(msg, len, ref, sizeof(ref), _utBits[v]);
+            for (split = 0; split <= len; split++)
+            {
+                SSFSHA3Begin(&ctx, _utBits[v]);
+                SSFSHA3Update(&ctx, msg, split);
+                SSFSHA3Update(&ctx, &msg[split], len - split);
+                SSFSHA3End(&ctx, out, sizeof(out));
+                SSF_ASSERT(memcmp(out, ref, _utBits[v] / 8u) == 0);
+            }
+            SSFSHA3Begin(&ctx, _utBits[v]);
+            for (i = 0; i < len; i++) SSFSHA3Update(&ctx, &msg[i], 1);
+            SSFSHA3End(&ctx, out, sizeof(out));
+            SSF_ASSERT(memcmp(out, ref, _utBits[v] / 8u) == 0);
+        }
+    }
+
+    /* ---- T11: unaligned input and output buffers give the same digests ---- */
+    {
+        uint64_t inBuf[64];
+        uint64_t outBuf[10];
+        uint8_t ref[SSF_SHA3_512_BYTE_SIZE];
+        uint8_t *in;
+        uint8_t *out;
+        size_t len = (3u * SSF_SHA3_384_RATE_BYTE_SIZE) + 7u;
+        size_t off;
+        size_t v;
+
+        for (v = 0; v < 4u; v++)
+        {
+            SSFSHA3(_cavsSHA3BoundaryMsg, len, ref, sizeof(ref), _utBits[v]);
+            for (off = 1; off < 8u; off++)
+            {
+                in = &((uint8_t *)inBuf)[off];
+                out = &((uint8_t *)outBuf)[off];
+                memcpy(in, _cavsSHA3BoundaryMsg, len);
+                SSFSHA3(in, len, out, SSF_SHA3_512_BYTE_SIZE, _utBits[v]);
+                SSF_ASSERT(memcmp(out, ref, _utBits[v] / 8u) == 0);
+            }
+        }
+    }
+
+    /* ---- T12: sponge layer; multi-block squeeze against NIST SHAKE128 of the empty msg ---- */
+    {
+        SSFSHA3Context_t ctx;
+        uint8_t ref[SSF_SHA3_256_BYTE_SIZE];
+        uint8_t out[sizeof(_nistSHAKE128Msg0Long)];
+        static const size_t pieces[5] = { 1u, 7u, 168u, 169u, 167u };
+        size_t i;
+        size_t at;
+
+        SSFSHA3_256(_cavsSHA3BoundaryMsg, 200, ref, sizeof(ref));
+        SSFSHA3SpongeBegin(&ctx, SSF_SHA3_256_RATE_BYTE_SIZE, 0x06u);
+        SSFSHA3SpongeAbsorb(&ctx, _cavsSHA3BoundaryMsg, 200);
+        SSFSHA3SpongeSqueeze(&ctx, out, sizeof(ref));
+        SSF_ASSERT(memcmp(out, ref, sizeof(ref)) == 0);
+        SSFSHA3SpongeDeInit(&ctx);
+
+        memset(out, 0, sizeof(out));
+        SSFSHA3SpongeBegin(&ctx, SSF_SHAKE128_RATE_BYTE_SIZE, 0x1Fu);
+        SSFSHA3SpongeSqueeze(&ctx, out, sizeof(out));
+        SSF_ASSERT(memcmp(out, _nistSHAKE128Msg0Long, sizeof(out)) == 0);
+        SSFSHA3SpongeDeInit(&ctx);
+
+        memset(out, 0, sizeof(out));
+        SSFSHA3SpongeBegin(&ctx, SSF_SHAKE128_RATE_BYTE_SIZE, 0x1Fu);
+        SSFSHA3SpongeAbsorb(&ctx, NULL, 0);
+        at = 0;
+        for (i = 0; i < 5u; i++)
+        {
+            SSFSHA3SpongeSqueeze(&ctx, &out[at], pieces[i]);
+            at += pieces[i];
+            SSFSHA3SpongeSqueeze(&ctx, NULL, 0);
+        }
+        SSF_ASSERT(at == sizeof(out));
+        SSF_ASSERT(memcmp(out, _nistSHAKE128Msg0Long, sizeof(out)) == 0);
+        SSFSHA3SpongeDeInit(&ctx);
+    }
+
+    /* ---- T13: contexts copied mid-absorb and mid-squeeze continue independently ---- */
+    {
+        SSFSHA3Context_t ctx;
+        SSFSHA3Context_t copy;
+        uint8_t ref[SSF_SHA3_256_BYTE_SIZE];
+        uint8_t out[SSF_SHA3_256_BYTE_SIZE];
+        uint8_t tail1[412];
+        uint8_t tail2[412];
+        const uint8_t *msg = _cavsSHA3BoundaryMsg;
+
+        SSFSHA3_256Begin(&ctx);
+        SSFSHA3_256Update(&ctx, msg, 50);
+        copy = ctx;
+        SSFSHA3_256Update(&ctx, &msg[50], 100);
+        SSFSHA3_256End(&ctx, out, sizeof(out));
+        SSFSHA3_256(msg, 150, ref, sizeof(ref));
+        SSF_ASSERT(memcmp(out, ref, sizeof(ref)) == 0);
+        SSFSHA3_256Update(&copy, &msg[50], 20);
+        SSFSHA3_256End(&copy, out, sizeof(out));
+        SSFSHA3_256(msg, 70, ref, sizeof(ref));
+        SSF_ASSERT(memcmp(out, ref, sizeof(ref)) == 0);
+
+        SSFSHA3SpongeBegin(&ctx, SSF_SHAKE128_RATE_BYTE_SIZE, 0x1Fu);
+        SSFSHA3SpongeSqueeze(&ctx, tail1, 100);
+        copy = ctx;
+        SSFSHA3SpongeSqueeze(&ctx, tail1, sizeof(tail1));
+        SSFSHA3SpongeSqueeze(&copy, tail2, sizeof(tail2));
+        SSF_ASSERT(memcmp(tail1, &_nistSHAKE128Msg0Long[100], sizeof(tail1)) == 0);
+        SSF_ASSERT(memcmp(tail2, &_nistSHAKE128Msg0Long[100], sizeof(tail2)) == 0);
+        SSFSHA3SpongeDeInit(&ctx);
+        SSFSHA3SpongeDeInit(&copy);
+    }
+
+    /* ---- T15: End and DeInit wipe the whole context; one-shot leaves no context residue ---- */
+    {
+        SSFSHA3Context_t ctx;
+        SSFSHA3Context_t zero;
+        uint8_t out[SSF_SHA3_512_BYTE_SIZE];
+
+        memset(&zero, 0, sizeof(zero));
+        _scrubCalls = 0;
+        _scrubDirty = 0;
+        _scrubCtxCalls = 0;
+        _SSFSHA3ScrubTestHook = _UTScrubCheck;
+
+        SSFSHA3_384Begin(&ctx);
+        SSFSHA3_384Update(&ctx, _cavsSHA3BoundaryMsg, 300);
+        SSFSHA3_384End(&ctx, out, sizeof(out));
+        SSF_ASSERT(memcmp(&ctx, &zero, sizeof(ctx)) == 0);
+        SSF_ASSERT(_scrubCtxCalls == 1u);
+
+        SSFSHA3SpongeBegin(&ctx, SSF_SHAKE256_RATE_BYTE_SIZE, 0x1Fu);
+        SSFSHA3SpongeAbsorb(&ctx, _cavsSHA3BoundaryMsg, 10);
+        SSFSHA3SpongeSqueeze(&ctx, out, sizeof(out));
+        SSFSHA3SpongeDeInit(&ctx);
+        SSF_ASSERT(memcmp(&ctx, &zero, sizeof(ctx)) == 0);
+        SSF_ASSERT(_scrubCtxCalls == 2u);
+
+        SSFSHA3_512(_cavsSHA3BoundaryMsg, 10, out, sizeof(out));
+        SSF_ASSERT(_scrubCtxCalls == 3u);
+
+        _SSFSHA3ScrubTestHook = NULL;
+        SSF_ASSERT(_scrubDirty == 0u);
+    }
+
+#if SSF_SHA3_OSSL_VERIFY == 1
+    /* ---- T16: every length 0 .. 3 * rate + 9 against OpenSSL, one-shot and in chunks ---- */
+    {
+        SSFPRNGContext_t prng;
+        uint8_t entropy[SSF_PRNG_ENTROPY_SIZE];
+        uint8_t msg[(3u * SSF_SHA3_224_RATE_BYTE_SIZE) + 10u];
+        uint8_t ossl[SSF_SHA3_512_BYTE_SIZE];
+        uint8_t out[SSF_SHA3_512_BYTE_SIZE];
+        size_t len;
+        size_t v;
+
+        memset(&prng, 0, sizeof(prng));
+        memset(entropy, 0xA7, sizeof(entropy));
+        SSFPRNGInitContext(&prng, entropy, sizeof(entropy));
+        for (v = 0; v < 4u; v++)
+        {
+            for (len = 0; len <= ((3u * _utRates[v]) + 9u); len++)
+            {
+                _UTRandom(&prng, msg, sizeof(msg));
+                _UTOSSLSHA3(_utBits[v], msg, len, ossl);
+                SSFSHA3(msg, len, out, sizeof(out), _utBits[v]);
+                SSF_ASSERT(memcmp(out, ossl, _utBits[v] / 8u) == 0);
+                _UTHashChunked(msg, len, out, sizeof(out), _utBits[v], &prng);
+                SSF_ASSERT(memcmp(out, ossl, _utBits[v] / 8u) == 0);
+            }
+        }
+        SSFPRNGDeInitContext(&prng);
+    }
+#endif /* SSF_SHA3_OSSL_VERIFY */
 }
 
 #else /* SSF_SHA3_CONFIG_ENABLE */

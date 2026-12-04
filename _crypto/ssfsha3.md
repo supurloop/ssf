@@ -2,15 +2,26 @@
 
 [SSF](../README.md) | [Cryptography](README.md)
 
-The Keccak-f[1600] permutation of FIPS 202, the building block of SHA-3 and SHAKE.
+SHA3-224, SHA3-256, SHA3-384 and SHA3-512 (FIPS 202), the sponge construction they are built on,
+and the Keccak-f[1600] permutation.
 
-**Status: in development.** This version provides the permutation only. The sponge layer, the
-SHA3-224/256/384/512 hashes and the SHAKE128/256 extendable-output functions follow (plan:
-`sha3_plan.txt` in the repository root). The API below is stable; later versions add to it.
+**Status: in development.** The SHAKE128/256 extendable-output functions and HMAC-SHA3 follow
+(plan: `sha3_plan.txt` in the repository root). The API below is stable; later versions add to
+it.
+
+The module has three layers that share one context type, `SSFSHA3Context_t`:
+
+- Hash: [`SSFSHA3()`](#ssfsha3) one-shot, or [`SSFSHA3Begin()`](#ssfsha3begin) /
+  [`SSFSHA3Update()`](#ssfsha3update) / [`SSFSHA3End()`](#ssfsha3end), with named macros such as
+  `SSFSHA3_256()`.
+- Sponge: [`SSFSHA3SpongeBegin()`](#ssfsha3spongebegin) /
+  [`SSFSHA3SpongeAbsorb()`](#ssfsha3spongeabsorb) /
+  [`SSFSHA3SpongeSqueeze()`](#ssfsha3spongesqueeze) /
+  [`SSFSHA3SpongeDeInit()`](#ssfsha3spongedeinit), for any whole-lane rate and domain byte.
+  Other Keccak-based functions are built on it.
+- Permutation: [`SSFSHA3KeccakF1600()`](#ssfsha3keccakf1600).
 
 The module is written from the FIPS 202 text alone; no code from another implementation was used.
-
-<!-- doccheck: include ssfsha3.h -->
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -21,10 +32,33 @@ The module is written from the FIPS 202 text alone; no code from another impleme
 - [`ssfport.h`](../ssfport.h)
 - [`ssfcrypt`](ssfcrypt.md) (`SSFCryptSecureZero`)
 
+<!-- doccheck: include ssfsha3.h -->
+
 <a id="notes"></a>
 
 ## [↑](#ssfsha3--sha-3-and-shake) Notes
 
+- Use the named macros (`SSFSHA3_256()`, `SSFSHA3_256Begin()`, ...) in preference to passing
+  `hashBitSize` directly. Size output buffers with the `SSF_SHA3_*_BYTE_SIZE` constants.
+- The one-shot [`SSFSHA3()`](#ssfsha3) requires a non-`NULL` `in` even when `inLen` is `0`, as
+  `ssfsha2` does; `SSFSHA3Update()` and `SSFSHA3SpongeAbsorb()` accept `NULL` with a length of
+  `0`.
+- `SSFSHA3Begin()` and `SSFSHA3SpongeBegin()` may be called on any context, including one in use;
+  they restart it. Every other call checks that the context was begun and not yet ended.
+- `SSFSHA3End()` and `SSFSHA3SpongeDeInit()` zero the whole context with `SSFCryptSecureZero`;
+  after that the context is invalid until the next Begin. The one-shot `SSFSHA3()` does the same
+  with its stack context.
+- A context may be copied by plain assignment (`copy = ctx;`) at any point, for example after
+  absorbing a shared prefix. The copy continues independently, and each copy must be ended or
+  deinited on its own to be wiped.
+- Sponge phase rule: absorbing after the first squeeze is a contract violation (FIPS 202 defines
+  no such operation). Squeeze may be called any number of times, with any size including `0`.
+- The sponge rate must be a multiple of 8 bytes from 8 to
+  [`SSF_SHA3_SPONGE_MAX_RATE_BYTE_SIZE`](#ssf-sha3-sponge-max-rate-byte-size) (192), which covers
+  every rate FIPS 202 and SP 800-185 use. The domain byte holds the domain-separation bits and
+  the first padding bit (FIPS 202 Appendix B.2): `0x06` for SHA-3, `0x1F` for SHAKE; it must be
+  `0x01` to `0x7F`.
+- Messages are whole bytes; bit-length messages are not supported.
 - The state is 25 lanes of 64 bits. Lane (x, y) of FIPS 202 section 3.1 is `state[x + 5 * y]`,
   and bit z of a lane is bit z of the `uint64_t`. When a state is converted to or from bytes,
   each lane is little-endian (FIPS 202 Appendix B.1); the permutation itself touches no bytes,
@@ -37,16 +71,27 @@ The module is written from the FIPS 202 text alone; no code from another impleme
 - Constants: the 24 round constants, the 24 rho rotation amounts and the pi lane order are
   stored as tables. The unit test recomputes all three from FIPS 202 Algorithms 2, 3, 5 and 6
   and compares them with the tables.
-- DBC exception (timing-critical): `_SSFSHA3Round` and `_SSFSHA3KeccakF1600` run per round or
-  per permutation and carry no parameter asserts; their callers validate every argument.
-- Validation: the unit test checks the constant tables against the specification, compares every
-  round with a bit-level transcription of FIPS 202 section 3.2 on random states, and checks
-  published known answers from NIST (FIPS 202 example values: SHA3-256 of the empty message
-  after round 0 and after the permutation, and the empty-message SHA3-224/384/512 and SHAKE128/256
-  outputs) and from the Keccak team (the all-zero state permuted once and twice).
+- DBC exception (timing-critical): `_SSFSHA3Round`, `_SSFSHA3KeccakF1600`,
+  `_SSFSHA3AbsorbBytes`, `_SSFSHA3SqueezeBytes`, `_SSFSHA3Pad` and `_SSFSHA3Wipe` run per round,
+  permutation or block and carry no parameter asserts; their callers validate every argument.
+- Validation: the unit test
+  - checks the constant tables against the specification and compares every round with a
+    bit-level transcription of FIPS 202 section 3.2 on random states;
+  - checks published known answers from NIST (FIPS 202 example values) and the Keccak team;
+  - runs every NIST CAVP SHA-3 byte-oriented vector (ShortMsg, LongMsg and the Monte Carlo test
+    of SHA3VS 6.2.3) for all four sizes, from headers generated by `tools/gen_cavs_sha3.py` out
+    of `tools/cavs_data/sha3/*.rsp`;
+  - checks block-boundary lengths against a table computed with Python hashlib, every split
+    point of incremental input, unaligned buffers, context copies, multi-block squeezing
+    (against NIST's 512-byte SHAKE128 example), the contracts and the wiping;
+  - compares every length up to three blocks with OpenSSL when `SSF_CONFIG_HAVE_OPENSSL` is 1.
+- Unit-test size: with every CAVP file compiled in, the test object is about 2.5 MB. Building with
+  `-DSSF_SHA3_UT_CAVS_LONGMSG=0` leaves out the long messages (about 85 KB);
+  `SSF_SHA3_UT_CAVS_SHORTMSG` and `SSF_SHA3_UT_CAVS_MONTE` work the same way.
 - Cost, measured on a 32-bit ARM (Thumb-2 under QEMU, gcc `-Os`): about 51,000 instructions per
-  permutation; 804 bytes of flash and 152 bytes of stack on Cortex-M4. On a host x86-64 at
-  `-O2`, about 0.7 µs per permutation.
+  permutation (one permutation per 72 to 144 bytes of input, by size). On Cortex-M4 at `-Os` the
+  module is about 2 KB of flash; the deepest call, one-shot `SSFSHA3()`, uses about 440 bytes of
+  stack including its context. On a host x86-64 at `-O2`, about 0.7 µs per permutation.
 
 <a id="configuration"></a>
 
@@ -71,6 +116,8 @@ Options are in [`_opt/ssfsha3_opt.h`](../_opt/ssfsha3_opt.h).
 | `SSF_SHA3_224_BYTE_SIZE` / `_256_` / `_384_` / `_512_` | Constant | `28` / `32` / `48` / `64` — SHA-3 digest sizes in bytes |
 | `SSF_SHA3_224_RATE_BYTE_SIZE` / `_256_` / `_384_` / `_512_` | Constant | `144` / `136` / `104` / `72` — SHA-3 rates (block sizes) in bytes |
 | `SSF_SHAKE128_RATE_BYTE_SIZE` / `SSF_SHAKE256_RATE_BYTE_SIZE` | Constant | `168` / `136` — SHAKE rates in bytes |
+| <a id="ssf-sha3-sponge-max-rate-byte-size"></a>`SSF_SHA3_SPONGE_MAX_RATE_BYTE_SIZE` | Constant | `192` — largest sponge rate in bytes |
+| <a id="ssfsha3context-t"></a>`SSFSHA3Context_t` | Struct | Context for the hash and sponge layers (about 212 bytes). Treat as opaque; pass by pointer. May be copied by assignment. |
 
 <a id="functions"></a>
 
@@ -78,11 +125,185 @@ Options are in [`_opt/ssfsha3_opt.h`](../_opt/ssfsha3_opt.h).
 
 | | Function | Description |
 |---|----------|-------------|
+| [e.g.](#ex-sha3) | [`void SSFSHA3(in, inLen, out, outSize, hashBitSize)`](#ssfsha3) | One-shot SHA-3; `SSFSHA3_224/256/384/512(in, inLen, out, outSize)` select the size |
+| [e.g.](#ex-sha3-inc) | [`void SSFSHA3Begin(context, hashBitSize)`](#ssfsha3begin) | Starts an incremental SHA-3; `SSFSHA3_256Begin(context)` etc. |
+| [e.g.](#ex-sha3-inc) | [`void SSFSHA3Update(context, in, inLen)`](#ssfsha3update) | Feeds input; `SSFSHA3_256Update(...)` etc. |
+| [e.g.](#ex-sha3-inc) | [`void SSFSHA3End(context, out, outSize)`](#ssfsha3end) | Writes the digest and wipes the context; `SSFSHA3_256End(...)` etc. |
+| [e.g.](#ex-sponge) | [`void SSFSHA3SpongeBegin(context, rateSize, domain)`](#ssfsha3spongebegin) | Starts a sponge with a rate and domain byte |
+| [e.g.](#ex-sponge) | [`void SSFSHA3SpongeAbsorb(context, in, inLen)`](#ssfsha3spongeabsorb) | Absorbs input |
+| [e.g.](#ex-sponge) | [`void SSFSHA3SpongeSqueeze(context, out, outSize)`](#ssfsha3spongesqueeze) | Pads on the first call, then squeezes any amount of output |
+| [e.g.](#ex-sponge) | [`void SSFSHA3SpongeDeInit(context)`](#ssfsha3spongedeinit) | Ends a sponge and wipes the context |
 | [e.g.](#ex-keccakf1600) | [`void SSFSHA3KeccakF1600(state)`](#ssfsha3keccakf1600) | Applies Keccak-f[1600] to a 25-lane state in place |
 
 <a id="function-reference"></a>
 
 ## [↑](#ssfsha3--sha-3-and-shake) Function Reference
+
+<a id="ssfsha3"></a>
+
+### [↑](#functions) [`void SSFSHA3()`](#functions)
+
+<!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
+```c
+void SSFSHA3(const uint8_t *in, size_t inLen, uint8_t *out, size_t outSize,
+             uint16_t hashBitSize);
+#define SSFSHA3_224(in, inLen, out, outSize) /* hashBitSize 224 */
+#define SSFSHA3_256(in, inLen, out, outSize) /* hashBitSize 256 */
+#define SSFSHA3_384(in, inLen, out, outSize) /* hashBitSize 384 */
+#define SSFSHA3_512(in, inLen, out, outSize) /* hashBitSize 512 */
+```
+
+Computes SHA3-224, SHA3-256, SHA3-384 or SHA3-512 (FIPS 202 section 6.1) of `inLen` bytes in one
+call. Prefer the named macros.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `in` | in | `const uint8_t *` | Message. Must not be `NULL`, even when `inLen` is `0`. |
+| `inLen` | in | `size_t` | Message length in bytes. |
+| `out` | out | `uint8_t *` | Receives the digest. Must not be `NULL`. |
+| `outSize` | in | `size_t` | Size of `out`; at least the digest size (`SSF_SHA3_224_BYTE_SIZE` .. `SSF_SHA3_512_BYTE_SIZE`). |
+| `hashBitSize` | in | `uint16_t` | `224`, `256`, `384` or `512`. |
+
+**Returns:** Nothing.
+
+<a id="ex-sha3"></a>
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+uint8_t md[SSF_SHA3_256_BYTE_SIZE];
+
+SSFSHA3_256((const uint8_t *)"abc", 3, md, sizeof(md));
+/* md == 3a985da74fe225b2 045c172d6bd390bd 855f086e3e9d525b 46bfe24511431532 */
+```
+
+---
+
+<a id="ssfsha3begin"></a>
+
+### [↑](#functions) [`void SSFSHA3Begin()`](#functions)
+
+<!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
+```c
+void SSFSHA3Begin(SSFSHA3Context_t *context, uint16_t hashBitSize);
+```
+
+Starts an incremental SHA-3 hash of size `hashBitSize` (`224`, `256`, `384` or `512`). Restarts
+`context` if it was in use. `SSFSHA3_224Begin(context)` .. `SSFSHA3_512Begin(context)` select the
+size.
+
+<a id="ssfsha3update"></a>
+
+### [↑](#functions) [`void SSFSHA3Update()`](#functions)
+
+<!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
+```c
+void SSFSHA3Update(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen);
+```
+
+Feeds `inLen` bytes into a hash begun with `SSFSHA3Begin()`. Any split of the input gives the
+same digest as the one-shot call. `in` may be `NULL` only when `inLen` is `0`.
+
+<a id="ssfsha3end"></a>
+
+### [↑](#functions) [`void SSFSHA3End()`](#functions)
+
+<!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
+```c
+void SSFSHA3End(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
+```
+
+Writes the digest to `out` (`outSize` at least the digest size) and wipes `context`. The context
+must be begun again before reuse.
+
+<a id="ex-sha3-inc"></a>
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+SSFSHA3Context_t ctx;
+uint8_t md[SSF_SHA3_512_BYTE_SIZE];
+
+SSFSHA3_512Begin(&ctx);
+SSFSHA3_512Update(&ctx, (const uint8_t *)"a", 1);
+SSFSHA3_512Update(&ctx, (const uint8_t *)"bc", 2);
+SSFSHA3_512End(&ctx, md, sizeof(md));
+/* md == SHA3-512("abc"); ctx is now zeroed */
+```
+
+---
+
+<a id="ssfsha3spongebegin"></a>
+
+### [↑](#functions) [`void SSFSHA3SpongeBegin()`](#functions)
+
+<!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
+```c
+void SSFSHA3SpongeBegin(SSFSHA3Context_t *context, size_t rateSize, uint8_t domain);
+```
+
+Starts a Keccak sponge (FIPS 202 section 4) with a rate of `rateSize` bytes (a multiple of 8
+from 8 to 192; the capacity is the rest of the 200-byte state) and the domain byte `domain`
+(`0x01` to `0x7F`), which is XORed in at the end of the input together with the final `0x80`
+padding bit. Restarts `context` if it was in use.
+
+<a id="ssfsha3spongeabsorb"></a>
+
+### [↑](#functions) [`void SSFSHA3SpongeAbsorb()`](#functions)
+
+<!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
+```c
+void SSFSHA3SpongeAbsorb(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen);
+```
+
+Absorbs `inLen` bytes. Must not be called after the first squeeze. `in` may be `NULL` only when
+`inLen` is `0`.
+
+<a id="ssfsha3spongesqueeze"></a>
+
+### [↑](#functions) [`void SSFSHA3SpongeSqueeze()`](#functions)
+
+<!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
+```c
+void SSFSHA3SpongeSqueeze(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
+```
+
+On the first call, pads the input and permutes; then writes the next `outSize` bytes of output.
+Successive calls continue the same output stream, so any split of the requested length gives
+the same bytes. `out` may be `NULL` only when `outSize` is `0`.
+
+<a id="ssfsha3spongedeinit"></a>
+
+### [↑](#functions) [`void SSFSHA3SpongeDeInit()`](#functions)
+
+<!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
+```c
+void SSFSHA3SpongeDeInit(SSFSHA3Context_t *context);
+```
+
+Ends the sponge and wipes `context`.
+
+<a id="ex-sponge"></a>
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+SSFSHA3Context_t ctx;
+uint8_t out[64];
+
+/* SHAKE128 of "abc" through the sponge layer: rate 168, domain byte 0x1F */
+SSFSHA3SpongeBegin(&ctx, SSF_SHAKE128_RATE_BYTE_SIZE, 0x1Fu);
+SSFSHA3SpongeAbsorb(&ctx, (const uint8_t *)"abc", 3);
+SSFSHA3SpongeSqueeze(&ctx, out, 32);
+SSFSHA3SpongeSqueeze(&ctx, &out[32], 32);
+SSFSHA3SpongeDeInit(&ctx);
+/* out == the first 64 bytes of SHAKE128("abc") */
+```
+
+---
 
 <a id="ssfsha3keccakf1600"></a>
 

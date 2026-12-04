@@ -227,6 +227,8 @@
     <ClCompile Include="_crypto\ssfsha1_ut.c" />
     <ClCompile Include="_crypto\ssfsha2.c" />
     <ClCompile Include="_crypto\ssfsha2_ut.c" />
+    <ClCompile Include="_crypto\ssfsha3.c" />
+    <ClCompile Include="_crypto\ssfsha3_ut.c" />
     <ClCompile Include="_crypto\ssftls.c" />
     <ClCompile Include="_crypto\ssftls_ut.c" />
     <ClCompile Include="_crypto\ssfx25519.c" />
@@ -345,6 +347,7 @@
     <ClInclude Include="_crypto\ssfrsa.h" />
     <ClInclude Include="_crypto\ssfsha1.h" />
     <ClInclude Include="_crypto\ssfsha2.h" />
+    <ClInclude Include="_crypto\ssfsha3.h" />
     <ClInclude Include="_crypto\ssftls.h" />
     <ClInclude Include="_crypto\ssfusexport.h" />
     <ClInclude Include="_crypto\ssfx25519.h" />
@@ -411,6 +414,7 @@
     <ClInclude Include="_opt\ssftlv_opt.h" />
     <ClInclude Include="_opt\ssfubjson_opt.h" />
     <ClInclude Include="_opt\ssfvted_opt.h" />
+    <ClInclude Include="_opt\ssfsha3_opt.h" />
     <ClInclude Include="_opt\ssfx25519_opt.h" />
     <ClInclude Include="_opt\ssfx509_opt.h" />
     <ClInclude Include="_osal\ssflptask.h" />

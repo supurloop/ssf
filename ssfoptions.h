@@ -75,6 +75,7 @@ extern "C" {
 #include "ssfrs_opt.h"
 #include "ssfrsa_opt.h"
 #include "ssfrtc_opt.h"
+#include "ssfsha3_opt.h"
 #include "ssfsntpc_opt.h"
 #include "ssfsm_opt.h"
 #include "ssftls_opt.h"

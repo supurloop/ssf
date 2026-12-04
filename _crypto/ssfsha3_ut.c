@@ -1,0 +1,572 @@
+/* --------------------------------------------------------------------------------------------- */
+/* Small System Framework                                                                        */
+/*                                                                                               */
+/* ssfsha3_ut.c                                                                                  */
+/* Provides unit test for the SHA-3 interface                                                    */
+/*                                                                                               */
+/* BSD-3-Clause License                                                                          */
+/* Copyright 2026 Supurloop Software LLC                                                         */
+/*                                                                                               */
+/* Redistribution and use in source and binary forms, with or without modification, are          */
+/* permitted provided that the following conditions are met:                                     */
+/*                                                                                               */
+/* 1. Redistributions of source code must retain the above copyright notice, this list of        */
+/* conditions and the following disclaimer.                                                      */
+/* 2. Redistributions in binary form must reproduce the above copyright notice, this list of     */
+/* conditions and the following disclaimer in the documentation and/or other materials provided  */
+/* with the distribution.                                                                        */
+/* 3. Neither the name of the copyright holder nor the names of its contributors may be used to  */
+/* endorse or promote products derived from this software without specific prior written         */
+/* permission.                                                                                   */
+/*                                                                                               */
+/* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS   */
+/* OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF               */
+/* MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE    */
+/* COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL      */
+/* EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE */
+/* GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED    */
+/* AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING     */
+/* NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED  */
+/* OF THE POSSIBILITY OF SUCH DAMAGE.                                                            */
+/* --------------------------------------------------------------------------------------------- */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "ssfassert.h"
+#include "ssfsha3.h"
+#include "ssfprng.h"
+
+#if SSF_CONFIG_SHA3_UNIT_TEST == 1
+#if SSF_SHA3_CONFIG_ENABLE == 1
+
+/* --------------------------------------------------------------------------------------------- */
+/* Published known-answer data.                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+/* NIST FIPS 202 example values, SHA3-256 of the 0-bit message (SHA3-256_Msg0.pdf): state after */
+/* round 0 and after the full permutation of the padded block. */
+static const uint8_t _nistSHA3_256Msg0Round0[SSF_SHA3_STATE_BYTE_SIZE] = {
+    0x06u, 0x00u, 0x00u, 0x00u, 0x00u, 0x04u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x60u, 0x00u, 0x00u, 0x00u, 0x00u, 0x03u, 0x00u, 0x00u, 0x04u, 0x00u, 0x00u,
+    0x07u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x03u, 0x00u,
+    0x00u, 0x60u, 0x00u, 0x00u, 0x08u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0xC0u, 0x00u, 0x00u, 0xD0u, 0x00u, 0x00u, 0x08u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0xD0u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0xC0u, 0x00u, 0x00u, 0x00u, 0x00u, 0x10u, 0x0Cu, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x20u, 0x0Cu, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x04u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x0Cu, 0x0Cu, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x20u, 0x00u, 0x04u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x18u, 0x00u, 0x60u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x40u, 0x00u, 0x00u,
+    0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x18u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x40u, 0x00u, 0x60u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x10u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x06u, 0x00u, 0x20u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x18u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x06u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x02u, 0x00u, 0x20u,
+    0x18u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+};
+
+static const uint8_t _nistSHA3_256Msg0Final[SSF_SHA3_STATE_BYTE_SIZE] = {
+    0xA7u, 0xFFu, 0xC6u, 0xF8u, 0xBFu, 0x1Eu, 0xD7u, 0x66u, 0x51u, 0xC1u, 0x47u, 0x56u,
+    0xA0u, 0x61u, 0xD6u, 0x62u, 0xF5u, 0x80u, 0xFFu, 0x4Du, 0xE4u, 0x3Bu, 0x49u, 0xFAu,
+    0x82u, 0xD8u, 0x0Au, 0x4Bu, 0x80u, 0xF8u, 0x43u, 0x4Au, 0x52u, 0x66u, 0xBEu, 0xB7u,
+    0x34u, 0x6Bu, 0xF3u, 0xE2u, 0x66u, 0x95u, 0xCCu, 0xCAu, 0x21u, 0x59u, 0x87u, 0xFFu,
+    0x89u, 0xBAu, 0xB3u, 0x76u, 0x57u, 0x7Bu, 0xD9u, 0x80u, 0x3Bu, 0x31u, 0x6Au, 0xFCu,
+    0x55u, 0xBDu, 0xDEu, 0x28u, 0xCCu, 0x8Eu, 0xE4u, 0xF1u, 0x19u, 0x3Du, 0xACu, 0x03u,
+    0xE9u, 0x34u, 0xE4u, 0xC1u, 0xECu, 0x3Au, 0x19u, 0x78u, 0x79u, 0x1Eu, 0xE8u, 0xAFu,
+    0x23u, 0xA9u, 0x87u, 0xC2u, 0x33u, 0x1Fu, 0x60u, 0x01u, 0xE3u, 0x4Au, 0x68u, 0x21u,
+    0x5Fu, 0xE7u, 0x09u, 0x9Eu, 0x46u, 0x7Eu, 0x2Eu, 0x28u, 0xB8u, 0xB6u, 0x82u, 0xC2u,
+    0xD2u, 0x1Eu, 0x7Du, 0xD1u, 0x4Eu, 0x43u, 0xAFu, 0xADu, 0xD2u, 0xE0u, 0x50u, 0xF0u,
+    0xB0u, 0x89u, 0xA9u, 0x6Au, 0xFBu, 0xF6u, 0x75u, 0x53u, 0x1Eu, 0xF1u, 0xFAu, 0x32u,
+    0x60u, 0xB9u, 0xC6u, 0xC2u, 0xB2u, 0xA1u, 0x55u, 0xF0u, 0xD3u, 0x4Du, 0x68u, 0x63u,
+    0xB2u, 0xC2u, 0x8Eu, 0x98u, 0x8Bu, 0x39u, 0x08u, 0xD9u, 0x26u, 0xD3u, 0x0Bu, 0x3Eu,
+    0x90u, 0x10u, 0x3Fu, 0x91u, 0x17u, 0x98u, 0x47u, 0x4Du, 0x66u, 0x34u, 0xFCu, 0x33u,
+    0x58u, 0xDEu, 0x8Fu, 0x07u, 0x1Au, 0x5Cu, 0x71u, 0x2Bu, 0x79u, 0x97u, 0x36u, 0x51u,
+    0x92u, 0x7Cu, 0x0Bu, 0x14u, 0x5Eu, 0xEBu, 0xBDu, 0xAAu, 0xA7u, 0x43u, 0x73u, 0x85u,
+    0xE5u, 0x70u, 0x7Bu, 0xFBu, 0x0Eu, 0x6Eu, 0x13u, 0x92u
+};
+
+/* NIST FIPS 202 example values for the 0-bit message: digests, and the first 32 output bytes */
+/* of SHAKE128 and SHAKE256 (SHA3-224/384/512_Msg0.pdf, SHAKE128/256_Msg0.pdf). */
+static const uint8_t _nistSHA3_224Msg0[SSF_SHA3_224_BYTE_SIZE] = {
+    0x6Bu, 0x4Eu, 0x03u, 0x42u, 0x36u, 0x67u, 0xDBu, 0xB7u, 0x3Bu, 0x6Eu, 0x15u, 0x45u,
+    0x4Fu, 0x0Eu, 0xB1u, 0xABu, 0xD4u, 0x59u, 0x7Fu, 0x9Au, 0x1Bu, 0x07u, 0x8Eu, 0x3Fu,
+    0x5Bu, 0x5Au, 0x6Bu, 0xC7u
+};
+static const uint8_t _nistSHA3_384Msg0[SSF_SHA3_384_BYTE_SIZE] = {
+    0x0Cu, 0x63u, 0xA7u, 0x5Bu, 0x84u, 0x5Eu, 0x4Fu, 0x7Du, 0x01u, 0x10u, 0x7Du, 0x85u,
+    0x2Eu, 0x4Cu, 0x24u, 0x85u, 0xC5u, 0x1Au, 0x50u, 0xAAu, 0xAAu, 0x94u, 0xFCu, 0x61u,
+    0x99u, 0x5Eu, 0x71u, 0xBBu, 0xEEu, 0x98u, 0x3Au, 0x2Au, 0xC3u, 0x71u, 0x38u, 0x31u,
+    0x26u, 0x4Au, 0xDBu, 0x47u, 0xFBu, 0x6Bu, 0xD1u, 0xE0u, 0x58u, 0xD5u, 0xF0u, 0x04u
+};
+static const uint8_t _nistSHA3_512Msg0[SSF_SHA3_512_BYTE_SIZE] = {
+    0xA6u, 0x9Fu, 0x73u, 0xCCu, 0xA2u, 0x3Au, 0x9Au, 0xC5u, 0xC8u, 0xB5u, 0x67u, 0xDCu,
+    0x18u, 0x5Au, 0x75u, 0x6Eu, 0x97u, 0xC9u, 0x82u, 0x16u, 0x4Fu, 0xE2u, 0x58u, 0x59u,
+    0xE0u, 0xD1u, 0xDCu, 0xC1u, 0x47u, 0x5Cu, 0x80u, 0xA6u, 0x15u, 0xB2u, 0x12u, 0x3Au,
+    0xF1u, 0xF5u, 0xF9u, 0x4Cu, 0x11u, 0xE3u, 0xE9u, 0x40u, 0x2Cu, 0x3Au, 0xC5u, 0x58u,
+    0xF5u, 0x00u, 0x19u, 0x9Du, 0x95u, 0xB6u, 0xD3u, 0xE3u, 0x01u, 0x75u, 0x85u, 0x86u,
+    0x28u, 0x1Du, 0xCDu, 0x26u
+};
+static const uint8_t _nistSHAKE128Msg0[32] = {
+    0x7Fu, 0x9Cu, 0x2Bu, 0xA4u, 0xE8u, 0x8Fu, 0x82u, 0x7Du, 0x61u, 0x60u, 0x45u, 0x50u,
+    0x76u, 0x05u, 0x85u, 0x3Eu, 0xD7u, 0x3Bu, 0x80u, 0x93u, 0xF6u, 0xEFu, 0xBCu, 0x88u,
+    0xEBu, 0x1Au, 0x6Eu, 0xACu, 0xFAu, 0x66u, 0xEFu, 0x26u
+};
+static const uint8_t _nistSHAKE256Msg0[32] = {
+    0x46u, 0xB9u, 0xDDu, 0x2Bu, 0x0Bu, 0xA8u, 0x8Du, 0x13u, 0x23u, 0x3Bu, 0x3Fu, 0xEBu,
+    0x74u, 0x3Eu, 0xEBu, 0x24u, 0x3Fu, 0xCDu, 0x52u, 0xEAu, 0x62u, 0xB8u, 0x1Bu, 0x82u,
+    0xB5u, 0x0Cu, 0x27u, 0x64u, 0x6Eu, 0xD5u, 0x76u, 0x2Fu
+};
+
+/* Keccak team, KeccakF-1600-IntermediateValues.txt: the all-zero state permuted once, then */
+/* that output permuted again; lanes in index order x + 5y. */
+static const uint64_t _keccakZeroOnce[SSF_SHA3_STATE_LANES] = {
+    0xF1258F7940E1DDE7ull, 0x84D5CCF933C0478Aull, 0xD598261EA65AA9EEull,
+    0xBD1547306F80494Dull, 0x8B284E056253D057ull, 0xFF97A42D7F8E6FD4ull,
+    0x90FEE5A0A44647C4ull, 0x8C5BDA0CD6192E76ull, 0xAD30A6F71B19059Cull,
+    0x30935AB7D08FFC64ull, 0xEB5AA93F2317D635ull, 0xA9A6E6260D712103ull,
+    0x81A57C16DBCF555Full, 0x43B831CD0347C826ull, 0x01F22F1A11A5569Full,
+    0x05E5635A21D9AE61ull, 0x64BEFEF28CC970F2ull, 0x613670957BC46611ull,
+    0xB87C5A554FD00ECBull, 0x8C3EE88A1CCF32C8ull, 0x940C7922AE3A2614ull,
+    0x1841F924A2C509E4ull, 0x16F53526E70465C2ull, 0x75F644E97F30A13Bull,
+    0xEAF1FF7B5CECA249ull
+};
+static const uint64_t _keccakZeroTwice[SSF_SHA3_STATE_LANES] = {
+    0x2D5C954DF96ECB3Cull, 0x6A332CD07057B56Dull, 0x093D8D1270D76B6Cull,
+    0x8A20D9B25569D094ull, 0x4F9C4F99E5E7F156ull, 0xF957B9A2DA65FB38ull,
+    0x85773DAE1275AF0Dull, 0xFAF4F247C3D810F7ull, 0x1F1B9EE6F79A8759ull,
+    0xE4FECC0FEE98B425ull, 0x68CE61B6B9CE68A1ull, 0xDEEA66C4BA8F974Full,
+    0x33C43D836EAFB1F5ull, 0xE00654042719DBD9ull, 0x7CF8A9F009831265ull,
+    0xFD5449A6BF174743ull, 0x97DDAD33D8994B40ull, 0x48EAD5FC5D0BE774ull,
+    0xE3B8C8EE55B7B03Cull, 0x91A0226E649E42E9ull, 0x900E3129E7BADD7Bull,
+    0x202A9EC5FAA3CCE8ull, 0x5B3402464E1C3DB6ull, 0x609F4E62A44C1059ull,
+    0x20D06CD26A8FBF5Cull
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Test-local helpers.                                                                           */
+/* --------------------------------------------------------------------------------------------- */
+/* Converts 200 bytes to 25 lanes, little-endian per lane (FIPS 202 Appendix B.1). */
+static void _UTBytesToLanes(const uint8_t *in, uint64_t *lanes)
+{
+    uint32_t i;
+    uint32_t j;
+
+    for (i = 0; i < SSF_SHA3_STATE_LANES; i++)
+    {
+        lanes[i] = 0;
+        for (j = 0; j < 8u; j++)
+        {
+            lanes[i] |= ((uint64_t)in[(i * 8u) + j]) << (8u * j);
+        }
+    }
+}
+
+/* Converts 25 lanes to 200 bytes, little-endian per lane. */
+static void _UTLanesToBytes(const uint64_t *lanes, uint8_t *out)
+{
+    uint32_t i;
+    uint32_t j;
+
+    for (i = 0; i < SSF_SHA3_STATE_LANES; i++)
+    {
+        for (j = 0; j < 8u; j++)
+        {
+            out[(i * 8u) + j] = (uint8_t)(lanes[i] >> (8u * j));
+        }
+    }
+}
+
+/* FIPS 202 Algorithm 5: the round-constant bit rc(t). */
+static uint8_t _UTRc(uint32_t t)
+{
+    uint8_t r[9];
+    uint32_t i;
+    uint32_t k;
+
+    if ((t % 255u) == 0u) return 1u;
+    memset(r, 0, sizeof(r));
+    r[0] = 1u;
+    for (i = 1; i <= (t % 255u); i++)
+    {
+        for (k = 8u; k > 0u; k--) r[k] = r[k - 1u];
+        r[0] = 0u;
+        r[0] ^= r[8];
+        r[4] ^= r[8];
+        r[5] ^= r[8];
+        r[6] ^= r[8];
+    }
+    return r[0];
+}
+
+/* FIPS 202 Algorithm 6, step 2-3: the lane constant RC for round ir. */
+static uint64_t _UTRoundConstant(uint32_t ir)
+{
+    uint64_t rc = 0;
+    uint32_t j;
+
+    for (j = 0; j <= 6u; j++)
+    {
+        rc |= ((uint64_t)_UTRc(j + (7u * ir))) << ((1u << j) - 1u);
+    }
+    return rc;
+}
+
+/* Returns bit z of lane (x, y) of a 5x5 state. */
+static uint8_t _UTBit(uint64_t a[5][5], uint32_t x, uint32_t y, uint32_t z)
+{
+    return (uint8_t)((a[x][y] >> z) & 1u);
+}
+
+/* One round of FIPS 202 section 3.3, step by step on bits, as written in Algorithms 1-4, 6. */
+static void _UTOracleRound(uint64_t a[5][5], uint32_t ir)
+{
+    uint64_t b[5][5];
+    uint8_t c[5][64];
+    uint8_t d[5][64];
+    uint32_t x;
+    uint32_t y;
+    uint32_t z;
+    uint32_t t;
+    uint32_t nx;
+
+    /* Algorithm 1, theta */
+    for (x = 0; x < 5u; x++)
+    {
+        for (z = 0; z < 64u; z++)
+        {
+            c[x][z] = (uint8_t)(_UTBit(a, x, 0, z) ^ _UTBit(a, x, 1, z) ^ _UTBit(a, x, 2, z) ^
+                                _UTBit(a, x, 3, z) ^ _UTBit(a, x, 4, z));
+        }
+    }
+    for (x = 0; x < 5u; x++)
+    {
+        for (z = 0; z < 64u; z++)
+        {
+            d[x][z] = (uint8_t)(c[(x + 4u) % 5u][z] ^ c[(x + 1u) % 5u][(z + 63u) % 64u]);
+        }
+    }
+    for (x = 0; x < 5u; x++)
+    {
+        for (y = 0; y < 5u; y++)
+        {
+            b[x][y] = 0;
+            for (z = 0; z < 64u; z++)
+            {
+                b[x][y] |= ((uint64_t)(_UTBit(a, x, y, z) ^ d[x][z])) << z;
+            }
+        }
+    }
+    memcpy(a, b, sizeof(b));
+
+    /* Algorithm 2, rho */
+    b[0][0] = a[0][0];
+    x = 1u;
+    y = 0u;
+    for (t = 0; t < 24u; t++)
+    {
+        b[x][y] = 0;
+        for (z = 0; z < 64u; z++)
+        {
+            b[x][y] |= ((uint64_t)_UTBit(a, x, y,
+                        (uint32_t)((z + (64u * 64u) - (((t + 1u) * (t + 2u)) / 2u)) % 64u))) << z;
+        }
+        nx = y;
+        y = ((2u * x) + (3u * y)) % 5u;
+        x = nx;
+    }
+    memcpy(a, b, sizeof(b));
+
+    /* Algorithm 3, pi */
+    for (x = 0; x < 5u; x++)
+    {
+        for (y = 0; y < 5u; y++)
+        {
+            b[x][y] = a[(x + (3u * y)) % 5u][x];
+        }
+    }
+    memcpy(a, b, sizeof(b));
+
+    /* Algorithm 4, chi */
+    for (x = 0; x < 5u; x++)
+    {
+        for (y = 0; y < 5u; y++)
+        {
+            b[x][y] = 0;
+            for (z = 0; z < 64u; z++)
+            {
+                b[x][y] |= ((uint64_t)(_UTBit(a, x, y, z) ^
+                           ((_UTBit(a, (x + 1u) % 5u, y, z) ^ 1u) &
+                            _UTBit(a, (x + 2u) % 5u, y, z)))) << z;
+            }
+        }
+    }
+    memcpy(a, b, sizeof(b));
+
+    /* Algorithm 6, iota */
+    a[0][0] ^= _UTRoundConstant(ir);
+}
+
+/* Lanes in index order x + 5y to and from the oracle's a[x][y]. */
+static void _UTLanesToXY(const uint64_t *lanes, uint64_t a[5][5])
+{
+    uint32_t x;
+    uint32_t y;
+
+    for (x = 0; x < 5u; x++)
+    {
+        for (y = 0; y < 5u; y++) a[x][y] = lanes[x + (5u * y)];
+    }
+}
+
+static void _UTXYToLanes(uint64_t a[5][5], uint64_t *lanes)
+{
+    uint32_t x;
+    uint32_t y;
+
+    for (x = 0; x < 5u; x++)
+    {
+        for (y = 0; y < 5u; y++) lanes[x + (5u * y)] = a[x][y];
+    }
+}
+
+/* Fills a buffer from the PRNG in chunks of at most SSF_PRNG_RANDOM_MAX_SIZE bytes. */
+static void _UTRandom(SSFPRNGContext_t *prng, uint8_t *out, size_t outSize)
+{
+    size_t n;
+
+    while (outSize > 0u)
+    {
+        n = (outSize < SSF_PRNG_RANDOM_MAX_SIZE) ? outSize : SSF_PRNG_RANDOM_MAX_SIZE;
+        SSFPRNGGetRandom(prng, out, n);
+        out += n;
+        outSize -= n;
+    }
+}
+
+/* Counts set bits. */
+static uint32_t _UTPopCount64(uint64_t v)
+{
+    uint32_t n = 0;
+
+    while (v != 0u)
+    {
+        v &= v - 1u;
+        n++;
+    }
+    return n;
+}
+
+static uint32_t _scrubCalls;
+static uint32_t _scrubDirty;
+static size_t _scrubLen;
+
+/* Scrub hook: counts calls and flags any nonzero byte. */
+static void _UTScrubCheck(const void *buf, size_t len)
+{
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t i;
+
+    _scrubCalls++;
+    _scrubLen = len;
+    for (i = 0; i < len; i++)
+    {
+        if (p[i] != 0u) _scrubDirty++;
+    }
+}
+
+/* Pads an empty message into one block (FIPS 202 B.2), permutes, compares the leading bytes. */
+static void _UTEmptyMessage(uint8_t domain, uint32_t rate, const uint8_t *expected,
+                            uint32_t expectedLen)
+{
+    uint8_t bytes[SSF_SHA3_STATE_BYTE_SIZE];
+    uint64_t lanes[SSF_SHA3_STATE_LANES];
+
+    memset(bytes, 0, sizeof(bytes));
+    bytes[0] = domain;
+    bytes[rate - 1u] ^= 0x80u;
+    _UTBytesToLanes(bytes, lanes);
+    SSFSHA3KeccakF1600(lanes);
+    _UTLanesToBytes(lanes, bytes);
+    SSF_ASSERT(memcmp(bytes, expected, expectedLen) == 0);
+}
+
+/* Contract checks, kept out of SSFSHA3UnitTest so setjmp does not clobber its locals. */
+static void _UTDBC(void)
+{
+    SSF_ASSERT_TEST(SSFSHA3KeccakF1600(NULL));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit test.                                                                                    */
+/* --------------------------------------------------------------------------------------------- */
+void SSFSHA3UnitTest(void)
+{
+    /* ---- T1: constant tables equal values computed by FIPS 202 Algorithms 2, 3, 5, 6 ---- */
+    {
+        const uint64_t *rc;
+        const uint8_t *rho;
+        const uint8_t *pi;
+        uint32_t ir;
+        uint32_t t;
+        uint32_t x;
+        uint32_t y;
+        uint32_t nx;
+        uint32_t sx;
+        uint32_t sy;
+        uint32_t src;
+
+        _SSFSHA3UTGetTables(&rc, &rho, &pi);
+        for (ir = 0; ir < 24u; ir++)
+        {
+            SSF_ASSERT(rc[ir] == _UTRoundConstant(ir));
+        }
+
+        /* Walk the rho order from (1, 0); each step is also pi's destination map. */
+        x = 1u;
+        y = 0u;
+        src = 1u;
+        for (t = 0; t < 24u; t++)
+        {
+            SSF_ASSERT(rho[t] == (((t + 1u) * (t + 2u)) / 2u) % 64u);
+            SSF_ASSERT((rho[t] >= 1u) && (rho[t] <= 63u));
+            nx = y;
+            y = ((2u * x) + (3u * y)) % 5u;
+            x = nx;
+            SSF_ASSERT(pi[t] == (x + (5u * y)));
+
+            /* Algorithm 3: lane (x, y) of the result comes from ((x + 3y) mod 5, x). */
+            sx = (x + (3u * y)) % 5u;
+            sy = x;
+            SSF_ASSERT((sx + (5u * sy)) == src);
+            src = pi[t];
+        }
+        SSF_ASSERT(pi[23] == 1u);
+    }
+
+    /* ---- T2: each round and the whole permutation equal the bit-level spec oracle ---- */
+    {
+        SSFPRNGContext_t prng;
+        uint8_t entropy[SSF_PRNG_ENTROPY_SIZE];
+        uint64_t lanes[SSF_SHA3_STATE_LANES];
+        uint64_t check[SSF_SHA3_STATE_LANES];
+        uint64_t a[5][5];
+        uint32_t ir;
+        uint32_t n;
+
+        memset(&prng, 0, sizeof(prng));
+        memset(entropy, 0x3A, sizeof(entropy));
+        SSFPRNGInitContext(&prng, entropy, sizeof(entropy));
+        for (ir = 0; ir < 24u; ir++)
+        {
+            for (n = 0; n < 1000u; n++)
+            {
+                _UTRandom(&prng, (uint8_t *)lanes, sizeof(lanes));
+                _UTLanesToXY(lanes, a);
+                _UTOracleRound(a, ir);
+                _UTXYToLanes(a, check);
+                _SSFSHA3UTRound(lanes, (uint8_t)ir);
+                SSF_ASSERT(memcmp(lanes, check, sizeof(lanes)) == 0);
+            }
+        }
+        for (n = 0; n < 100u; n++)
+        {
+            _UTRandom(&prng, (uint8_t *)lanes, sizeof(lanes));
+            _UTLanesToXY(lanes, a);
+            for (ir = 0; ir < 24u; ir++) _UTOracleRound(a, ir);
+            _UTXYToLanes(a, check);
+            SSFSHA3KeccakF1600(lanes);
+            SSF_ASSERT(memcmp(lanes, check, sizeof(lanes)) == 0);
+        }
+        SSFPRNGDeInitContext(&prng);
+    }
+
+    /* ---- T3: published known answers ---- */
+    {
+        uint8_t bytes[SSF_SHA3_STATE_BYTE_SIZE];
+        uint64_t lanes[SSF_SHA3_STATE_LANES];
+
+        /* NIST SHA3-256 0-bit message: padded block, after round 0, after the permutation */
+        memset(bytes, 0, sizeof(bytes));
+        bytes[0] = 0x06u;
+        bytes[SSF_SHA3_256_RATE_BYTE_SIZE - 1u] = 0x80u;
+        _UTBytesToLanes(bytes, lanes);
+        _SSFSHA3UTRound(lanes, 0);
+        _UTLanesToBytes(lanes, bytes);
+        SSF_ASSERT(memcmp(bytes, _nistSHA3_256Msg0Round0, sizeof(bytes)) == 0);
+
+        memset(bytes, 0, sizeof(bytes));
+        bytes[0] = 0x06u;
+        bytes[SSF_SHA3_256_RATE_BYTE_SIZE - 1u] = 0x80u;
+        _UTBytesToLanes(bytes, lanes);
+        SSFSHA3KeccakF1600(lanes);
+        _UTLanesToBytes(lanes, bytes);
+        SSF_ASSERT(memcmp(bytes, _nistSHA3_256Msg0Final, sizeof(bytes)) == 0);
+
+        /* NIST 0-bit message digests and XOF outputs, one block each */
+        _UTEmptyMessage(0x06u, SSF_SHA3_224_RATE_BYTE_SIZE, _nistSHA3_224Msg0,
+                        sizeof(_nistSHA3_224Msg0));
+        _UTEmptyMessage(0x06u, SSF_SHA3_384_RATE_BYTE_SIZE, _nistSHA3_384Msg0,
+                        sizeof(_nistSHA3_384Msg0));
+        _UTEmptyMessage(0x06u, SSF_SHA3_512_RATE_BYTE_SIZE, _nistSHA3_512Msg0,
+                        sizeof(_nistSHA3_512Msg0));
+        _UTEmptyMessage(0x1Fu, SSF_SHAKE128_RATE_BYTE_SIZE, _nistSHAKE128Msg0,
+                        sizeof(_nistSHAKE128Msg0));
+        _UTEmptyMessage(0x1Fu, SSF_SHAKE256_RATE_BYTE_SIZE, _nistSHAKE256Msg0,
+                        sizeof(_nistSHAKE256Msg0));
+
+        /* Keccak team: all-zero state permuted once and twice */
+        memset(lanes, 0, sizeof(lanes));
+        SSFSHA3KeccakF1600(lanes);
+        SSF_ASSERT(memcmp(lanes, _keccakZeroOnce, sizeof(lanes)) == 0);
+        SSFSHA3KeccakF1600(lanes);
+        SSF_ASSERT(memcmp(lanes, _keccakZeroTwice, sizeof(lanes)) == 0);
+    }
+
+    /* ---- T4: DBC ---- */
+    _UTDBC();
+
+    /* ---- T5: temporaries are wiped once per permutation; output unaffected by the hook ---- */
+    {
+        uint64_t lanes[SSF_SHA3_STATE_LANES];
+
+        memset(lanes, 0, sizeof(lanes));
+        _scrubCalls = 0;
+        _scrubDirty = 0;
+        _scrubLen = 0;
+        _SSFSHA3ScrubTestHook = _UTScrubCheck;
+        SSFSHA3KeccakF1600(lanes);
+        SSFSHA3KeccakF1600(lanes);
+        _SSFSHA3ScrubTestHook = NULL;
+        SSF_ASSERT(_scrubCalls == 2u);
+        SSF_ASSERT(_scrubDirty == 0u);
+        SSF_ASSERT(_scrubLen >= (11u * sizeof(uint64_t)));
+        SSF_ASSERT(memcmp(lanes, _keccakZeroTwice, sizeof(lanes)) == 0);
+    }
+
+    /* ---- T6: deterministic, and a one-bit input change flips about half the output bits ---- */
+    {
+        uint64_t s1[SSF_SHA3_STATE_LANES];
+        uint64_t s2[SSF_SHA3_STATE_LANES];
+        uint32_t i;
+        uint32_t diff = 0;
+
+        memcpy(s1, _keccakZeroOnce, sizeof(s1));
+        memcpy(s2, _keccakZeroOnce, sizeof(s2));
+        SSFSHA3KeccakF1600(s1);
+        SSFSHA3KeccakF1600(s2);
+        SSF_ASSERT(memcmp(s1, s2, sizeof(s1)) == 0);
+
+        memcpy(s2, _keccakZeroOnce, sizeof(s2));
+        s2[12] ^= 0x0000000100000000ull;
+        SSFSHA3KeccakF1600(s2);
+        for (i = 0; i < SSF_SHA3_STATE_LANES; i++) diff += _UTPopCount64(s1[i] ^ s2[i]);
+        SSF_ASSERT((diff > 700u) && (diff < 900u));
+    }
+}
+
+#else /* SSF_SHA3_CONFIG_ENABLE */
+void SSFSHA3UnitTest(void)
+{
+}
+#endif /* SSF_SHA3_CONFIG_ENABLE */
+#endif /* SSF_CONFIG_SHA3_UNIT_TEST */

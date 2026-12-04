@@ -27,7 +27,8 @@ Status     : DRAFT 2026-12-03. Tradeoff decisions D01..D04 chosen by the user 20
              D05..D12 approved as recommended 2026-12-03. Q2 (HMAC-SHA3 only when SHA-3 is
              enabled) and Q3 (whole CAVP files; D13) answered 2026-12-03.
              T01 detailed plan (section 10) written 2026-12-03: U01..U06 approved 2026-12-03
-             (all as recommended). No code written.
+             (all as recommended). T01 implemented 2026-12-03 (see 10.11); spot-checked
+             with an ssfsha3-only driver; full ./ssf not run; Windows build not compiled.
 
 Layout
   Section 1  Requirements: what FIPS 202 defines, and what dependent modules need.
@@ -311,6 +312,10 @@ Approved by the user 2026-12-03 (asked one at a time):
 
 6. ROUGH SIZE, STACK, RAM AND SPEED (estimates; T06 replaces them with measurements)
 ------------------------------------------------------------------------------------
+  Measured in T01 (permutation only; 10.11): Cortex-M4 -Os 804 B flash, 152 B stack;
+  Cortex-M0+ -Os 720 B, 152 B; Thumb-2 (ARMv7-A, Cortex-M4 proxy) 51,429 instructions per
+  permutation at -Os, 46,837 at -O2; x86-64 0.67 us (-O2) / 1.44 us (-Os) per permutation.
+  The estimates below predate these numbers.
   Flash (Cortex-M4 -Os): permutation 1.0-1.5 KB, sponge/hash/XOF layers and DBC 1.0-1.5 KB,
                          tables 240 B: about 2.5-3.5 KB total. HMAC-SHA3 adds ~0.2-0.4 KB to
                          ssfhmac.
@@ -368,7 +373,7 @@ Approved by the user 2026-12-03 (asked one at a time):
   Q1 D05..D12: approved as recommended 2026-12-03.
   Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4).
   Q3 CAVP vectors: whole files, 2026-12-03 (D13).
-  None open. T01 decisions U01..U06 approved (section 10.10). Next: implement T01.
+  None open. T01 done (section 10.11). Next: the SHA3-T02 detailed plan.
 
 
 10. SHA3-T01 DETAILED PLAN: skeleton, wiring, Keccak-f[1600]
@@ -512,3 +517,30 @@ module files plus integration wiring; no existing module's code changes.
   U06 State argument type. (a) Recommended: uint64_t state[25] (decays to a pointer; DBC can
       only check NULL). (b) typedef struct { uint64_t lane[25]; } SSFSHA3State_t, for type
       safety; the context in T02 would embed it.
+
+10.11 RESULT (2026-12-03)
+  Files: _crypto/ssfsha3.h / .c / .md / _ut.c, _opt/ssfsha3_opt.h; wiring per 10.6.
+  Tests: T1..T6 green on the host (0.33 s), under ASan / UBSan, and under qemu on
+  mips-linux-gnu and powerpc-linux-gnu (big-endian) and arm-linux-gnueabihf and
+  i686-linux-gnu (32-bit), via the ssf-cross image. gcov: 100% of lines of ssfsha3.c.
+  Mutation check: (a)..(g) of 10.7 all fail a test, plus (h) a wrong entry in the mod-5 table.
+  ./build-linux.sh: no warnings. Cortex-M4 and M0+ compile of ssfsha3.c and ssfsha3_ut.c with
+  -Werror: clean. SSF_SHA3_CONFIG_ENABLE 0 builds (module empty, unit test a stub, main.c
+  compiles); a value other than 0 or 1 hits the #error. tools/doccheck on ssfsha3.md: pass.
+  Constant tables were generated from FIPS 202 Algorithms 2, 3, 5, 6 (a scratch script, not
+  committed) and match the Keccak team's published round constants.
+  Measurements (U05): see section 6.
+  Deviations from 10.3 / 10.4, found while implementing:
+    - Theta and chi first used "% 5u" for neighbor indexes. That compiled to UDIV on
+      Cortex-M4 and to __aeabi_uidivmod library calls on Cortex-M0+ and ARMv7-A (about 1,400
+      per permutation). Replaced by a 10-byte (x + k) mod 5 table: 83,541 -> 51,429
+      instructions per permutation at -Os, flash 838 -> 804 B. Still compact loops (D02).
+      Remaining helper calls on M0+ are the 64-bit shifts (__aeabi_llsl / llsr), as D01 expects.
+    - A second unit-test seam, _SSFSHA3UTGetTables, returns the three tables so T1 compares
+      them directly.
+    - The DBC test sits in its own function: SSF_ASSERT_TEST's setjmp in SSFSHA3UnitTest
+      triggered -Wclobbered on Cortex-M0+.
+    - No existing module gates its code on a *_CONFIG_ENABLE flag (ssfx25519's is defined but
+      unused); ssfsha3 does gate both the .c and the header declarations on it.
+  For ML-KEM (section 6): about 55 permutations per ML-KEM-768 encapsulation is about 2.8 M
+  instructions of Keccak on Cortex-M4-class cores at -Os.

@@ -81,6 +81,7 @@
 #include "ssfaesccm.h"
 #include "ssfaesctr.h"
 #include "ssfaescmac.h"
+#include "ssfaessiv.h"
 #include "ssfcrypt.h"
 #include "ssfhmac.h"
 #include "ssfchacha20poly1305.h"
@@ -177,6 +178,9 @@ SSFUnitTest_t unitTests[] =
 #if SSF_CONFIG_AESCMAC_UNIT_TEST == 1
     { "ssfaescmac", "AES-CMAC (RFC 4493, SP 800-38B)", SSFAESCMACUnitTest },
 #endif /* SSF_CONFIG_AESCMAC_UNIT_TEST */
+#if SSF_CONFIG_AESSIV_UNIT_TEST == 1
+    { "ssfaessiv", "AES-SIV (RFC 5297)", SSFAESSIVUnitTest },
+#endif /* SSF_CONFIG_AESSIV_UNIT_TEST */
 #if SSF_CONFIG_CRYPT_UNIT_TEST == 1
     { "ssfcrypt", "Cryptographic Helpers", SSFCryptUnitTest },
 #endif /* SSF_CONFIG_CRYPT_UNIT_TEST */

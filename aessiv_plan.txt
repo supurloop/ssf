@@ -30,7 +30,7 @@ Status     : DRAFT 2026-12-04. Work in worktree ../ssf-aessiv, branch aessiv (of
              2026-12-04; A09..A10 approved 2026-12-04.
              T01 done 2026-12-04 (section 6.11). T02 detailed plan (section 7)
              written 2026-12-04; A11..A12 approved 2026-12-04.
-             Next: implement T02.
+             T02 done 2026-12-04 (section 7.11). Next: T03 (docs, Resources).
 
 Layout
   Section 1  What the file system needs (consumer contract).
@@ -197,7 +197,7 @@ AESSIV-T01  ssfaescmac.  DONE 2026-12-04 (section 6).
            message; tag truncation (if A02 b); context misuse asserts.
   Done   : ssfaescmac tests pass (spot-checked); no other module changes behavior.
 
-AESSIV-T02  ssfaessiv.
+AESSIV-T02  ssfaessiv.  DONE 2026-12-04 (section 7).
   Change : _crypto/ssfaessiv.{h,c,md}, unittest/_crypto/ssfaessiv_ut.c, no opt header (A05),
            wiring. S2V per [5297] 2.4 (dbl, xorend for strings >= 16 bytes, dbl+pad
            otherwise, the zero-component case), CTR from Q via ssfaesctr, API per A06;
@@ -578,5 +578,27 @@ existing module changes (ssfaescmac is used through its A03 API and A09 helpers)
           CTR writes ct.
       (b) Not allowed (ct and pt must be disjoint for Encrypt; only Decrypt may run in place).
 
-7.11 RESULT
-  (filled in when T02 is done)
+7.11 RESULT (2026-12-04)
+  Files: _crypto/ssfaessiv.h / .c / .md, unittest/_crypto/ssfaessiv_ut.c; wiring per 7.6. No
+  existing module code changed.
+  S1: the A11 vectors (384- and 512-bit keys; lengths 0, 15, 16, 47, 100 with AD counts 0, 1,
+  3, 1, 3) come from Python cryptography AESSIV via a scratch generator. Inputs are
+  formula-generated (_FillKey / _FillPt / _FillAd), so only the expected V || C is stored.
+  Tests: T1..T9 green with an ssfaessiv-only driver on the host (0.01 s, including about 2,000
+  tamper decrypts and 600 OpenSSL EVP AES-SIV cross-checks); under ASan / UBSan; with
+  SSF_CONFIG_HAVE_OPENSSL 0; and under qemu (ssf-cross image) on mips, powerpc and i686, all
+  -pedantic -Werror. OpenSSL agrees with the module on empty plaintext as well.
+  Mutation check: (a)..(k) of 7.7 all fail a test, as do two extras, (x) D not wiped and (y)
+  the CTR stream keyed with K1. (i), the xorend threshold, is self-consistent and so passes
+  the round-trip tests; only the A11 fixed vectors (and the OpenSSL cross-check) catch it in
+  T5. That confirms A11 was needed.
+  gcov on ssfaessiv.c: 100% of lines and 100% of branches taken. A NULL / 0 CTRCrypt call was
+  added to T6 to reach the last two.
+  Builds: build-linux.ninja, 0 warnings. With SSF_CONFIG_AESSIV_UNIT_TEST 0, ssfaessiv.c and
+  ssfaessiv_ut.c compile -Werror. Cortex-M4 and M0+ -Os -Werror compiles are clean;
+  ssfaessiv.c text is 1,266 B (M4) and 1,254 B (M0+) with the unit-test hook in.
+  tools/doccheck on ssfaessiv.md: 1 block compiled, pass. Full ./ssf not run.
+  Deviations from 7.3 .. 7.9:
+    - 7.3 listed DBC on every AD component; it is done by a static helper,
+      _SSFAESSIVADValid, called inside SSF_REQUIRE (SSF_REQUIRE is always compiled in).
+    - T7 also checks that one empty AD component gives a different V than no AD.

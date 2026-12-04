@@ -375,12 +375,12 @@ if (SSFURIPctDecode(enc, encLen, dec, sizeof(dec), &decLen))
 
 ## [↑](#ssfuri--rfc-3986-uri-parser-resolver-and-percent-codec) Testing
 
-`_codec/ssfuri_ut.c` uses public vectors where they exist: RFC 3986 1.1.2, 3, 4.2, Appendix B,
+`unittest/_codec/ssfuri_ut.c` uses public vectors where they exist: RFC 3986 1.1.2, 3, 4.2, Appendix B,
 5.2.4 and every 5.4.1 / 5.4.2 example; RFC 2732 and RFC 4291 IPv6 forms; RFC 9110 4.2.3
 equivalent spellings; RFC 3986 2.1 / 2.5 percent-encoding examples. On top of those it tests
 every byte value at every component position against character sets written out independently,
 every path of up to 8 characters over `/.a` against a separate two-buffer `remove_dot_segments`,
 all 65536 two-byte strings through the percent codec, exact-fit and one-short outputs, and an
 `SSF_ASSERT_TEST` per contract check. Line coverage of `ssfuri.c` is 100%; every branch not
-taken is a contract-check failure branch. `tools/fuzz/fuzz_uri.c` checks the same properties on
-arbitrary bytes ([fuzz README](../tools/fuzz/README.md)).
+taken is a contract-check failure branch. `unittest/tools/fuzz/fuzz_uri.c` checks the same properties on
+arbitrary bytes ([fuzz README](../unittest/tools/fuzz/README.md)).

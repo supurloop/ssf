@@ -15,14 +15,14 @@ from one application loop on one thread. No heap use, no floating point, no bloc
 
 > **Validation.** Unit tested: every line, with and without thread support, under ASan and
 > UBSan. Fuzzed: the reply parser against an exact reference, and the client against hostile
-> reply sequences ([`fuzz_sntpc`](../tools/fuzz/README.md)). Run against chronyd and a scripted
+> reply sequences ([`fuzz_sntpc`](../unittest/tools/fuzz/README.md)). Run against chronyd and a scripted
 > server over real UDP sockets, and against pool.ntp.org, Cloudflare, NIST and Google
-> ([sntpc-interop](../tools/sntpc-interop/README.md)). Built and tested with each option at its
+> ([sntpc-interop](../unittest/tools/sntpc-interop/README.md)). Built and tested with each option at its
 > edges (1 and 2 servers, a 2-byte host, a 1 ms and a 16 s root-distance limit, a 1-tick I/O
 > poll, the era pivot at 0 and at its maximum, thread support 0) by
-> [`features.sh`](../tools/config-matrix/features.sh), and with ssfsm's pools at their floor (1
+> [`features.sh`](../unittest/tools/config-matrix/features.sh), and with ssfsm's pools at their floor (1
 > timer, 3 events); unit tested on 12 32-bit, 64-bit and big-endian targets under QEMU
-> ([cross-test](../tools/cross-test/README.md)); compiled without warnings for 16-bit PIC24
+> ([cross-test](../unittest/tools/cross-test/README.md)); compiled without warnings for 16-bit PIC24
 > (XC16) and Cortex-M4. Not compiled or run on Windows: ssfnetsock's Windows datagram paths are
 > untested.
 

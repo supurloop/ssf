@@ -3,7 +3,7 @@
 #
 # Copies the working tree (git stash create, as config-matrix does) to build/stack-usage/<cpu>/
 # with every SSF_CONFIG_*_UNIT_TEST set to 0, compiles every library source of
-# build-linux.ninja except main.c, ssfport.c and ssfnetsock.c (POSIX) with -fstack-usage and
+# unittest/build-linux.ninja except main.c, ssfport.c and ssfnetsock.c (POSIX) with -fstack-usage and
 # -fcallgraph-info=su, then:
 #
 #   stack <entry> ...    worst-case stack of each entry point (stack.py: deepest static call
@@ -55,8 +55,9 @@ if [ ! -f "$d/stamp" ] || [ "$(cat "$d/stamp")" != "$tree $stamp" ]; then
         --include=*.h .; then
         echo "$0: a unit test is still enabled" >&2; exit 1
     fi
-    srcs=$(sed -n 's/.*cc_obj[[:space:]]\{1,\}\([^[:space:]]*\.c\).*/\1/p' build-linux.ninja | \
-           grep -v -e '^main\.c$' -e '^ssfport\.c$' -e '_ut\.c$' -e 'ssfnetsock\.c$')
+    # Library sources are the ../ entries of unittest/build-linux.ninja; the rest are test files
+    srcs=$(sed -n 's/.*cc_obj[[:space:]]\{1,\}\.\.\/\([^[:space:]]*\.c\).*/\1/p' unittest/build-linux.ninja | \
+           grep -v -e '^ssfport\.c$' -e 'ssfnetsock\.c$')
     jobs=$(nproc 2>/dev/null || echo 4)
     # shellcheck disable=SC2086
     if ! echo "$srcs" | xargs -P "$jobs" -I{} sh -c 'b=$(basename {} .c); '"$cc $fl $inc"' \

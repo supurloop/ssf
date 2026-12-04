@@ -176,7 +176,7 @@ Two design choices worth calling out up front:
   `d·G` multiply in `_SSFECDSAScalarMulBase` runs only when a curve's fixed-base table is
   compiled out; measure it with
   `COV_CFLAGS="-DSSF_EC_CONFIG_FIXED_BASE_P256=0 -DSSF_EC_CONFIG_FIXED_BASE_P384=0"
-  ./tools/coverage/run.sh _crypto`.
+  unittest/tools/coverage/run.sh _crypto`.
 
 <a id="configuration"></a>
 

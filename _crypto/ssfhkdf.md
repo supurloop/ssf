@@ -290,11 +290,11 @@ SSFHKDFExpand(SSF_HMAC_HASH_SHA256, prk, sizeof(prk),
 
 The unit test checks HKDF-SHA-1 and HKDF-SHA-256 with the RFC 5869 Appendix A test cases.
 HKDF-SHA3 (when `SSF_HMAC_CONFIG_ENABLE_SHA3` is `1`, as in the `hmacsha3` row of
-`tools/config-matrix/features.sh`) is checked against
-[`hkdf_sha3_kat.h`](hkdf_sha3_kat.h): Extract, Expand and the one-shot for all four SHA-3
+`unittest/tools/config-matrix/features.sh`) is checked against
+[`hkdf_sha3_kat.h`](../unittest/_crypto/hkdf_sha3_kat.h): Extract, Expand and the one-shot for all four SHA-3
 sizes, with absent, short and longer-than-block salts, short and long IKM, and output lengths
 from 1 byte up to the 255 × HashLen limit. The table is generated with Python `hmac` /
-`hashlib` by `tools/gen_hmac_sha3.py`, whose HKDF is first checked on RFC 5869 Appendix A.
+`hashlib` by `unittest/tools/gen_hmac_sha3.py`, whose HKDF is first checked on RFC 5869 Appendix A.
 With OpenSSL linked, every hash is also compared with OpenSSL's HKDF over a sweep of salt,
 IKM, info and output lengths.
 

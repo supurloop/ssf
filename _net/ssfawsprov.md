@@ -749,8 +749,8 @@ bool SSFAWSProvIsRetryable(uint16_t statusCode);
 
 ## [↑](#ssfawsprov--aws-iot-fleet-provisioning) Local Simulator
 
-The unit test (`./ssf`) runs the module against a local AWS IoT Core simulator
-(`_net/ssfawsprov_sim.c`, unit-test builds only, AWSPROV-V00; it needs the default-sized buffers,
+The unit test (`unittest/ssf`) runs the module against a local AWS IoT Core simulator
+(`unittest/_net/ssfawsprov_sim.c`, unit-test builds only, AWSPROV-V00; it needs the default-sized buffers,
 so the `awsprovmin` and `json2k` matrix rows leave it out). It stands where ssftlsc would be
 under ssfmqttc and answers as the AWS endpoint would after TLS:
 
@@ -779,7 +779,7 @@ the device keeps and one byte longer, and the client id and keepAlive limits, an
 device acknowledges every answer. They use `SSF_AWSPROV_MIN_TX_BLOCK_SIZE` and
 `SSF_AWSPROV_MIN_RX_BLOCK_SIZE`, so they also show those minimums are enough.
 
-What only a real account can show is marked ASSUMED in `_net/ssfawsprov_sim.h`, with the task
+What only a real account can show is marked ASSUMED in `unittest/_net/ssfawsprov_sim.h`, with the task
 that is to confirm it: the error codes, the token lifetime and whether a token may be used
 twice, how AWS refuses a long client id, an unauthorized SUBSCRIBE (SUBACK 0x80, or the link
 closed: both are run) or PUBLISH, or a bad certificate, keepAlive clamping (not enforced), and

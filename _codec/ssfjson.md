@@ -99,7 +99,7 @@ editing the options file, e.g. `-DSSF_JSON_CONFIG_MAX_IN_LEN=65534`, or a `#defi
   `SSF_JSON_CONFIG_MAX_IN_LEN` of at least `SSF_AWSPROV_CONFIG_RX_SIZE - 1` (`4095` by
   default) and stops the build with `#error` otherwise.
 - The unit tests run with the defaults, with the length set to `2047` and `65534`, and with
-  the depth set to `4` ([`tools/config-matrix/features.sh`](../tools/config-matrix/features.sh));
+  the depth set to `4` ([`unittest/tools/config-matrix/features.sh`](../unittest/tools/config-matrix/features.sh));
   they assume a length of at least `1024` and a depth of at least `4`.
 
 <a id="api-summary"></a>

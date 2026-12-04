@@ -25,4 +25,4 @@ Dockerfile text eol=lf
 *.rsp -text
 
 # Fuzz seed corpora are raw protocol bytes (CRLF included), kept byte for byte
-tools/fuzz/seed_*/** -text
+unittest/tools/fuzz/seed_*/** -text

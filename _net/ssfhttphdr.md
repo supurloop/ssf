@@ -81,7 +81,7 @@ is framed, decodes the chunked transfer coding, and writes the framing of a chun
 | `SSF_HTTP_CONFIG_MAX_CHUNK_LINE` | `256` | Bytes of a chunk-size line before its CRLF (digits, leading zeros included, and extensions), 1..65535. A longer line makes the body `MALFORMED`. Costs no memory. |
 | `SSF_HTTP_CONFIG_MAX_TRAILER_SIZE` | `1024` | Bytes of trailer field lines, their CRLFs included, 0..65535; 0 refuses any trailer field. More makes the body `MALFORMED`. Costs no memory. |
 
-Each option is tested at its edges by `tools/config-matrix/features.sh` (rows `fields1`, `fields24`,
+Each option is tested at its edges by `unittest/tools/config-matrix/features.sh` (rows `fields1`, `fields24`,
 `fields255`, `trailer0`, `chunkline1`, `chunkline64k`); there, cases that need more than the
 option allows are skipped and the limit itself is still tested. The unit tests need a 32-bit
 `size_t` or wider: `ssfhttphdr_ut.c` holds a buffer larger than 64 KB to test

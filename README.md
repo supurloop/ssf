@@ -76,15 +76,15 @@ The author uses various modules of SSF in several different commercial products 
 
 This framework has been successfully ported and unit tested on the following platforms: Windows Visual Studio 32/64-bit, Linux 32/64-bit (GCC), MAC OS X, PIC32 (XC32), PIC24 (XC16), MSP430 (TI 15.12.3.LTS), and many others. You should only need to change [`ssfport.c` and `ssfport.h`](ssfport.md) to implement a successful port.
 
-The code will compile cleanly and not report any analyzer(Lint) warnings under Windows in Visual Studio using the ssf.sln solution file.
-The code will compile cleanly under Linux. ./build-linux.sh will create the ssf executable in the source directory.
-The code will compile cleanly under OS X. ./build-macos.sh will create the ssf executable in the source directory.
+The code will compile cleanly and not report any analyzer(Lint) warnings under Windows in Visual Studio using the unittest/ssf.sln solution file.
+The code will compile cleanly under Linux. unittest/build-linux.sh will create the ssf executable in the unittest directory.
+The code will compile cleanly under OS X. unittest/build-macos.sh will create the ssf executable in the unittest directory.
 
 The Windows, Linux, and Mac OS builds are setup to output all compiler warnings.
 
 For other platforms there are only a few essential tasks that must be completed:
 
--   Copy the top level source files except main.c and some or all of the submodules into your project sources and add them to your build environment.
+-   Copy the top level source files and some or all of the submodules into your project sources and add them to your build environment.
 -   In ssfport.h make sure SSF_TICKS_PER_SEC is set to the number of system ticks per second on your platform.
 -   Map SSFPortGetTick64() to an existing function that returns the number of system ticks since boot, or
     implement SSFPortGetTick64() in ssfport.c if a simple mapping is not possible.

@@ -102,7 +102,7 @@ the application run in `SSFMQTTCTask()`. Both are driven from one application lo
   waits for `SSFSMTask()`, so PUBLISHes already queued are still offered and their PUBACKs go
   before the DISCONNECT. The order of a SUBACK and a PUBLISH read together also
   differs: with 0 the application sees READY first (wire order), with 1 the PUBLISH is offered
-  first. Both settings are tested (`tools/config-matrix/features.sh`, row `thread0`).
+  first. Both settings are tested (`unittest/tools/config-matrix/features.sh`, row `thread0`).
 - **Back-pressure for QoS 1.** A QoS 1 PUBLISH that finds the rx queue full is held at the front
   of the framing buffer and the transport is not read until the application frees a slot, so TCP
   flow control holds the broker back and no QoS 1 message is lost to a brief burst. A hold lasts

@@ -1741,13 +1741,13 @@ bool ExampleOpenMTLS(SSFHTTPCConn_t **connOut)
   together; a slow handshake (an RSA chain on a small MCU) needs it set accordingly.
 - **Validation so far.** The client is tested by its unit tests (a scripted transport for every
   phase, failure and timeout, both ssfsm threading builds, the sanitizers), RFC 8448 TLS replays,
-  a libFuzzer target (`tools/fuzz`), and an interop set over loopback sockets
-  (`tools/httpc-interop`): scripted servers for every framing and failure, Python `http.server`,
+  a libFuzzer target (`unittest/tools/fuzz`), and an interop set over loopback sockets
+  (`unittest/tools/httpc-interop`): scripted servers for every framing and failure, Python `http.server`,
   OpenSSL `s_server` and `gnutls-serv`, TLS and mutual TLS, and these examples run live; with
   `--public` also against public services (CDNs, echo and JSON APIs, Basic auth, a 1 MB download).
-  `tools/config-matrix/features.sh` builds and tests it with each option at its edges (1 and 64
+  `unittest/tools/config-matrix/features.sh` builds and tests it with each option at its edges (1 and 64
   connections, ssfsm's pools at their floor, alone and with ssfmqttc, 0 and 255 interims, a
-  one-character host, the smallest buffers, thread support 0, TLS compiled out), and `tools/cross-test` runs the
+  one-character host, the smallest buffers, thread support 0, TLS compiled out), and `unittest/tools/cross-test` runs the
   unit suite on 32-bit and big-endian targets under QEMU. The unit tests of timeouts run on real
   time; a case that fails after the host stopped the test (a gap of 10 ms or more between two
   pumps) runs again, up to 10 times, and any other failure is reported at its own line.

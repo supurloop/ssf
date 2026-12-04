@@ -36,7 +36,7 @@ None — `ssfport` is the foundation layer on which all other SSF modules depend
   endian; set `SSF_CONFIG_LITTLE_ENDIAN` to `0` by hand on a big-endian target with such a compiler.
 - `SSF_CONFIG_ENABLE_THREAD_SUPPORT` lets ssfsm events be signalled safely from multiple contexts
   (and optimizes when the state machine thread runs) and lets ssfcfg be called safely from multiple
-  contexts. It is a fall-through default, so a command-line `-D` wins (build-arm.sh passes `0`).
+  contexts. It is a fall-through default, so a command-line `-D` wins (unittest/build-arm.sh passes `0`).
 - `SSF_CONFIG_HAVE_OPENSSL` is `1` on host builds where libcrypto is linked (macOS/Linux native).
   Cross builds (e.g. mipsel under QEMU) pass `-DSSF_CONFIG_HAVE_OPENSSL=0` to skip OpenSSL
   cross-validation in the unit suite.
@@ -44,7 +44,7 @@ None — `ssfport` is the foundation layer on which all other SSF modules depend
   internet access. An unreachable broker is reported and skipped; any other failure asserts.
 - `SSF_CONFIG_UT_VERBOSE` (default `0`) gates diagnostic stdout from unit tests (microbenchmark
   timings, OpenSSL cross-check banners, Wycheproof per-tcId mismatches, zeroization-audit failure
-  details), keeping main.c's "Running ... PASSED in Ns" lines aligned. Pass
+  details), keeping unittest/main.c's "Running ... PASSED in Ns" lines aligned. Pass
   `-DSSF_CONFIG_UT_VERBOSE=1` when profiling or debugging a failure. When disabled,
   `SSF_UT_PRINTF()` wraps the call in an unevaluated `sizeof`, so arguments are type-checked and
   referenced (no unused-variable warnings) but no code is generated; `<stdio.h>` must be in scope.

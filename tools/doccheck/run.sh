@@ -3,7 +3,7 @@
 #
 # Each block that opens with a line of exactly ```c is written to its own .c file under
 # build-cov/doccheck/ and compiled (no link) with the warning flags and include paths of
-# build-linux.ninja plus -Werror. Each file starts with:
+# unittest/build-linux.ninja plus -Werror. Each file starts with:
 #
 #   #include "ssfport.h"
 #   #include "ssf.h"
@@ -29,15 +29,16 @@ if [ $# -lt 1 ]; then
     exit 2
 fi
 
-# Flags from build-linux.ninja (joined across its "$" line continuations).
+# Flags from unittest/build-linux.ninja (joined across its "$" line continuations).
 ninja_var() {
     awk -v name="$1" '
         $0 ~ "^" name " *=" { on = 1; sub("^" name " *= *", "") }
         on { line = $0; cont = sub(/ *\$$/, "", line); out = out " " line; if (!cont) { on = 0 } }
-        END { print out }' build-linux.ninja
+        END { print out }' unittest/build-linux.ninja
 }
 cflags="$(ninja_var cflags_common) -Werror -std=gnu11 -DSSF_CONFIG_HAVE_OPENSSL=0"
-includes=$(ninja_var includes)
+# Its include paths are relative to unittest/: -I.. and -I../_x are the library, -I_x the test fixtures
+includes=$(ninja_var includes | sed -E -e 's#-I_#-Iunittest/_#g' -e 's#-I\.\./#-I#g' -e 's#-I\.\.( |$)#-I.\1#g')
 cc=${CC:-gcc}
 
 out_dir=build-cov/doccheck

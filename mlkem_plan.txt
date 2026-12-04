@@ -50,6 +50,9 @@ Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04,
              T06 detailed plan (section 16) written 2026-12-04: U19..U23 approved 2026-12-04
              (U19 (b), the rest as recommended). Plan committed b50ac7b. T06 implemented
              2026-12-04 (see 16.9); full ./ssf not run; Windows build not compiled.
+             Committed a4d7947.
+             T07 detailed plan (section 17) written 2026-12-04: U24..U27 approved 2026-12-04
+             (all as recommended).
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -68,6 +71,7 @@ Layout
   Section 14 MLKEM-T04 detailed plan (documentation, source style audit).
   Section 15 MLKEM-T05 detailed plan (ssfsha3 fast permutation option).
   Section 16 MLKEM-T06 detailed plan (portability and measurements).
+  Section 17 MLKEM-T07 detailed plan (ssftlsc X25519MLKEM768).
 
 
 1. REQUIREMENTS
@@ -1582,3 +1586,153 @@ tree (HEAD), which already has T05.
   broken "#resources" links into module docs without that anchor (ssfgobj, ssfini, ssfjson,
   _fsm/README, ssfhttpc, ssfmqttc x2, ssfmpool, ssfargv, ssfcli); the other modules' README
   stack figures above.
+
+
+17. MLKEM-T07 DETAILED PLAN: ssftlsc X25519MLKEM768
+===================================================
+Supersedes section 5 and the T07 entry in section 8 where they differ. One commit, TDD.
+Changes ssftlsc (module, header, opt header, unit test, _net/README.md), adds a trace
+generator and its header under unittest/, and the README TLS row. ssfmlkem, ssfsha3 and
+ssftls are not changed (17.2: the key schedule already takes any IKM length).
+
+17.1 SCOPE
+  In : the X25519MLKEM768 group (0x11EC) in ClientHello, ServerHello and HelloRetryRequest
+       handling; the key-share policy option (D06, U26); the 64-byte seed kept in the session
+       (D07); sizes (ClientHello scratch, server share storage, record floors); wiping;
+       unit tests (U27); docs; measurements (flash, session size, stack, handshake
+       instructions on Thumb-2 with both Keccak forms).
+  Out: SecP256r1MLKEM768, SecP384r1MLKEM1024, pure ML-KEM groups (section 9); the server
+       side; interop with real servers (T08, D09); any change to the classical groups'
+       behaviour beyond what U24 decides.
+
+17.2 FINDINGS
+  - Standard: draft-ietf-tls-ecdhe-mlkem is published as RFC 10024 (Standards Track,
+    August 2026; rfc-editor.org text read 2026-12-04). Codepoint 0x11EC; client share ek
+    (1184) || X25519 (32) = 1216 B; server share c (1088) || X25519 (32) = 1120 B; secret
+    K (32) || X25519 secret (32) = 64 B, ML-KEM first throughout (4.1-4.3). Client MUSTs
+    (4.2, 4.3): ciphertext length checked, else illegal_parameter; "If ML-KEM
+    decapsulation fails for any other reason ... internal_error"; the X25519 part checked as
+    in TLS 1.3 including the all-zero secret, else illegal_parameter. The server checks ek
+    (FIPS 203 7.2); the client need not. RFC 9954 3.2 (Informational, July 2026) relaxes
+    "generated independently" so the same key_exchange value for the same algorithm may be
+    reused across KeyShareEntry records in one ClientHello (U25); neither RFC says anything
+    about HelloRetryRequest. Section 1.2 of this plan matches; [HYB] now means RFC 10024.
+  - ssftlsc today (code at a4d7947): ClientHello1 carries an X25519 share and, when P-384 is
+    built, a secp384r1 share; supported_groups lists x25519, secp256r1, secp384r1. An HRR may
+    select only P-256 or P-384 (X25519 is always in ClientHello1). The ClientHello is built
+    in hsScratch (a 768-byte union, SSF_TLSC_CH_SIZE; SSF_TLSC_CH1_MAX_NO_ALPN 543) and sent
+    as one plaintext record (MAX_SEND_RECORD must hold SSF_TLSC_CH_SIZE). The server's share
+    is copied to a 97-byte stack buffer, then to cryptoWork.serverPubKey[133] with a uint8_t
+    length; the key exchange runs on the next pollOpen() call (_SSFTLSCDeriveHSKeysWork), so
+    the share must outlive the hsBuf contents. _SSFTLSCDeriveHandshakeKeys has a 48-byte
+    sharedSecret; SSFHKDFExtract takes any IKM length, so ssftls needs no change.
+    ephemeralPrivKey[80] (X25519 at 0, P-384 at 32) is scrubbed after the key exchange and
+    on de-init. The ServerHello is reassembled in hsBuf (SSF_TLSC_CONFIG_MAX_RECV_RECORD + 1,
+    which may be as small as 64).
+  - Sizes with the hybrid: the share entry adds 1,220 B to ClientHello1 (1,763 B without
+    ALPN, up to about 1,990 B with it); a ServerHello with the hybrid share is about 1,210 B,
+    so MAX_RECV_RECORD needs a floor of about 1,210 and SSF_TLSC_CH_SIZE about 1,990 (both
+    worked out exactly in S1). Session RAM grows by about 1.2 KB (the scratch union) plus the
+    64-byte seed; storing every server share in hsScratch (free once the ServerHello is
+    processed) instead of cryptoWork.serverPubKey avoids another 1.1 KB and saves 133 B.
+  - Cost per hybrid handshake (Thumb-2, T06): KeyGen 2.5 M (compact) / 1.2 M (fast) for
+    ClientHello1, DecapsFromSeed 7.3 M / 3.6 M at the ServerHello; the X25519 work is as today
+    if the key is shared (U25). Stack: DecapsFromSeed needs 4.8 KB (768 + 1024 enabled) under
+    the key-exchange step; ssftlsc's peak is 4.8 KB (min) to 14 KB (max) today, so the min
+    figure will rise.
+  - Unit test: full handshakes replay fixed traces (RFC 8448 3 / HRR traces, ClientHello
+    and ephemeral key injected through _SSFTLSCInjectClientHelloForTest, server flight keyed
+    from the trace's secrets); ServerHello / HRR parsing is tested through
+    _SSFTLSCParseServerHelloExForTest. There is no live scripted server. OpenSSL 4.0.3 on
+    the host has X25519MLKEM768 (s_server, pkeyutl -encap, ML-KEM keys from a seed).
+
+17.3 DESIGN
+  Options (_opt/ssftlsc_opt.h): SSF_TLSC_CONFIG_X25519MLKEM768, values per U26, default 1
+  when SSF_MLKEM_CONFIG_ENABLE_768 is 1 and 0 otherwise; #error if non-zero without
+  ML-KEM-768 or if MAX_RECV_RECORD is below the hybrid ServerHello floor. SSF_TLSC_CH_SIZE
+  grows by the hybrid entry when the option is non-zero (the existing MAX_SEND_RECORD
+  #error then enforces the send floor).
+  ClientHello1: supported_groups lists X25519MLKEM768 first; shares per U24 / U25 / U26;
+  KeyGen(768) writes ek into the hybrid entry and the seed into the session.
+  ServerHello: hybrid group accepted only if offered; key_exchange exactly 1120 B, else
+  illegal_parameter (the existing "key share size" path); the share copied to hsScratch.
+  HRR: selecting the hybrid is refused when ClientHello1 carried it (existing rule); the
+  U26 policy decides whether an HRR to X25519 must be handled (a ClientHello2 with one
+  X25519 share).
+  Key exchange: K = SSFMLKEMDecapsFromSeed(768, seed, c) (false -> internal_error), X25519
+  as today (all-zero -> illegal_parameter, checked against the current alert), IKM = K ||
+  X25519 secret (64 B) into HKDF-Extract; K and the 64-byte secret scrubbed.
+  Session: ephemeralPrivKey grows to hold the seed (existing scrubs then cover it); a test
+  hook injects the seed with the X25519 key.
+
+17.4 TESTS (unittest/_net/ssftlsc_ut.c)
+  T1 ClientHello1 contents per policy: groups list and order, share order, hybrid entry
+     1216 B whose ek equals ExpandKey(seed) and whose X25519 part per U25; the existing
+     ClientHello size tests updated for the new sizes; ALPN and a 255-byte host still fit.
+  T2 ServerHello parsing: hybrid accepted; key_exchange 1119 / 1121 / 0 B -> illegal_parameter
+     or decode_error as the existing rules give; hybrid not offered (policy 0) -> refused.
+  T3 HRR: selecting the hybrid after offering it -> illegal_parameter; the HRR paths U26
+     needs (to X25519, P-256, P-384) build ClientHello2 correctly.
+  T4 Known-answer handshake (U27) with the 64-byte secret, checked against an independent
+     oracle; wrong order K || X vs X || K must fail it (mutation check).
+  T5 Decapsulation and X25519 failures give the RFC 10024 alerts.
+  T6 Wipe: the seed, K and the 64-byte IKM are zero after the key exchange, after a failure
+     and after de-init (the existing scrub hook).
+  T7 Every existing ssftlsc test passes with the option 0 and with it 1 (config-matrix rows).
+  Mutation: secret order swapped; seed not wiped; ciphertext length check off; hybrid
+  dropped from supported_groups; share order swapped.
+
+17.5 CHECKS
+  ssftlsc and the TLS users' unit tests (TLSC, HTTPC, MQTTC, AWSPROV) on the host, ASan /
+  UBSan, gcov of the new code; qemu on one big- and one little-endian target; Cortex-M4 /
+  M0+ -Werror; ninja; config-matrix rows tlscpq0 / tlscpq1 / tlscpq2 (per U26) and the
+  ML-KEM set rows with the TLS tests; doccheck. ranges.py for the new ssftlsc figures.
+  Measurements: session size, flash, ssftlsc stack peak (min / default / max), instructions
+  for ClientHello1 and the key-exchange step, both Keccak forms. Full ./ssf not run unless
+  asked; interop is T08.
+
+17.6 DOCUMENTS
+  _net/README.md ssftlsc: groups offered, the option and policies, sizes, cost, RFC 10024 /
+  9954 references, the stale "X25519 or P-256 ECDH" lines corrected; README TLS row;
+  ssfmlkem.md "Used by" note; the config-matrix header comments.
+
+17.7 SEQUENCE (one commit)
+  S1 Sizes worked out; option, #errors, test hooks; tests T1..T6 written; red.
+  S2 ClientHello / ServerHello / HRR / key exchange; green with the option at each value.
+  S3 Checks (17.5), mutation.
+  S4 Measurements, docs; results into 17.9. Commit.
+
+17.8 DECISIONS FOR THIS TASK (U24..U27 approved 2026-12-04, each as recommended)
+  U24 APPROVED 2026-12-04: (a). ClientHello1 shares with the hybrid on (D06 fixes hybrid +
+      X25519 as the default).
+      (a) Recommended: hybrid, X25519 and, when P-384 is built, secp384r1 as today: the
+          classical behaviour is unchanged (a P-384-only server still avoids an HRR).
+      (b) Hybrid and X25519 only; P-384 and P-256 servers through an HRR. Saves a P-384
+          key generation and 105 B per ClientHello1.
+  U25 APPROVED 2026-12-04: (a). The X25519 key in the hybrid share and the standalone X25519 share.
+      (a) Recommended: one key for both (RFC 9954 3.2 allows it): one key generation, one
+          32-byte private key, and the X25519 computation is the same whichever the server
+          picks.
+      (b) Independent keys (TLS 1.3's original rule): one more X25519 key generation and
+          32 B of session.
+  U26 APPROVED 2026-12-04: (a). The policy option's values (D06: hybrid + X25519 default;
+      hybrid-only; classical).
+      (a) Recommended: 0 classical only (the hybrid not built); 1 hybrid + classical shares
+          (default); 2 hybrid share only in ClientHello1, classical groups still listed, so
+          a server without the hybrid answers with an HRR (adds the HRR-to-X25519 path).
+      (b) As (a), but 2 means post-quantum required: only X25519MLKEM768 is offered and a
+          server without it fails the handshake.
+      (c) Four values: (a)'s three plus (b)'s required mode as 3.
+  U27 APPROVED 2026-12-04: (a). Independent check of the hybrid key schedule (a
+      self-consistent test cannot catch K || X in the wrong order; T08's interop would).
+      (a) Recommended: a generator under unittest/tools/ (Python standard library plus the
+          openssl CLI as the black-box oracle for ML-KEM encapsulation from a fixed key,
+          X25519 and RSA-PSS signing with RFC 8448's published server key; the TLS key
+          schedule in the script) writes a full hybrid handshake trace header (ClientHello1,
+          seed, X25519 key, ServerHello, server flight); the unit test replays it end to
+          end like the RFC 8448 trace and checks the client Finished. The generator
+          rechecks its output before writing, as the ML-KEM generators do.
+      (b) Generator up to the ServerHello only: the unit test checks the client's
+          handshake traffic secrets against it; full handshakes are left to T08.
+      (c) No generator; ordering checked only by T08 interop.
+

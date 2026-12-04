@@ -79,6 +79,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M08 done 2026-12-04 (24.5).
              FS-M09 detailed plan written 2026-12-04 (section 25); D93..D94 approved
              2026-12-04 as recommended.
+             FS-M09 written 2026-12-04 (25.5); awaiting user review.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -2992,3 +2993,28 @@ D94  Resource range levers (ranges.cfg).
 25.4 Done when
   ssffs.md and ssffssim.md written; doccheck passes on them (and on ssfcfg.md if moved);
   README rows and resources filled from ranges.py; links checked; user review.
+
+25.5 Result (2026-12-04)
+  Written; awaiting review (Done = docs reviewed).
+  - _storage/ssfcfg.md: the ssfcfg doc moved from _storage/README.md unchanged (D93).
+    Pre-existing issues left as they were: doccheck fails on its examples (statements at
+    file scope, no doccheck markers), and its nav bar's #resources link has no anchor.
+  - _storage/README.md: category index (ssfcfg, ssffs, ssffssim).
+  - _storage/ssffs.md: Notes (volumes, files, atomic replace, fallback, unchanged writes,
+    Mount reads only, reclaim, sizing, flash rules, outcome table, threads, power); Usage
+    (mount or format-then-mount, read/modify/write, idle reclaim, sizing formula and a
+    maxWriteBytes check); Encryption (construction, keys, reads, R02, what is and is not
+    protected); Porting (macros, ctx/offset, blocking, page splitting, ECC non-fatal,
+    shared-bus lock, geometry, example port with page splitting); Configuration;
+    Resources; API Summary; Function Reference for all 10 functions.
+  - _storage/ssffssim.md: rules, ops, cut/failure/decay/unreadable semantics, counters,
+    threads, a power-cut test example (also built and run on the host: returns true),
+    Configuration, Resources, Function Reference for all 14 functions.
+  - README.md: Storage rows for ssffs and ssffssim (footnotes 66, 67); ssfcfg row links
+    ssfcfg.md.
+  - tools/stack-usage/ranges.cfg: ssffs levers in [min] and [max] (D94).
+  Measured (ranges.py, Cortex-M4 -Os): ssffs flash 9983..10981 B, static RAM 0, stack
+  1544..2496 B (min: WriteFile through reclaim and ssffssim's program path, ~580 B of it
+  the simulator; max: Format/Mount HKDF key derivation); ssffssim flash 1704 B, stack
+  560..576 B. SSFFSVol_t 760 B (min) .. 3296 B (max); SSFFSSim_t 168 B.
+  doccheck: ssffs.md 20 blocks, ssffssim.md 16 blocks, pass. Links and anchors checked.

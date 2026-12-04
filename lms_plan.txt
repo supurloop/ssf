@@ -35,6 +35,8 @@ Status     : DRAFT 2026-12-04. Decisions D01..D06 (section 2) chosen by the user
              T02 detailed plan (section 10) written 2026-12-04: U05..U08 approved 2026-12-04
              (all as recommended; U05 asked again after an accidental selection).
              Plan committed d1e2e35. T02 DONE 2026-12-04 (10.10).
+             T03 detailed plan (section 11) written 2026-12-04: U09, U10 approved 2026-12-04
+             (both as recommended).
 
 Layout
   Section 1  Requirements: what RFC 8554 / SP 800-208 verification needs.
@@ -48,6 +50,7 @@ Layout
   Section 9  LMS-T01 detailed plan (skeleton, wiring, LMS and HSS verification, SHA-256 M32).
   Section 10 LMS-T02 detailed plan (streaming API, SP 800-208 / RFC 9858 families, vectors,
              oracle).
+  Section 11 LMS-T03 detailed plan (README rows, Resources, config matrix, cross targets).
 
 
 1. REQUIREMENTS
@@ -645,3 +648,74 @@ Supersedes the T02 entry in section 6 where they differ. One commit, TDD. Builds
     - ACVP: the two sigVer sets hold 16 SHA-256/192 cases only (4 valid); the other families
       rely on RFC 9858 and the oracle.
   Not done in T02 (as planned): README row, config-matrix rows, Resources (T03).
+
+
+11. LMS-T03 DETAILED PLAN: README rows, Resources, config matrix, cross targets
+================================================================================
+Supersedes the T03 entry in section 6 where they differ. One commit. No change to
+ssflms.c / .h expected; T01 and T02 already wrote most of ssflms.md (API, families, sizes,
+Cost, legal note, "verify only").
+
+11.1 SCOPE
+  In : README.md and _crypto/README.md rows; ssflms.md Resources section and status line;
+       tools/stack-usage/ranges.cfg min / max lines for ssflms; config-matrix rows in
+       unittest/tools/config-matrix/features.sh, and the sha3off row fix (11.2); the LMS
+       test on every cross target.
+  Out: TD01 / TD02 (section 7); open questions Q1..Q3 (section 8) stay open;
+       resources_plan.txt is not edited (another task owns it).
+
+11.2 FINDINGS
+  - features.sh row sha3off sets SSF_SHA3_CONFIG_ENABLE 0 and turns ML-KEM off, but since
+    T02 the LMS SHAKE families default to 1, so the row now stops at ssflms.c's #error.
+    T02's checks built single files, not this row. A regression to fix here (U09).
+  - ranges.py measures the committed tree (HEAD) with ranges.cfg from the working tree;
+    ssflms is committed, so the new cfg lines can be measured before the T03 commit.
+    [min] and [max] are shared by every module, so ssflms's lines must not break another
+    module's floor (they do not: only ssflms reads SSF_LMS_*).
+  - Cross targets: unittest/tools/cross-test has 12 targets; T02 ran the LMS test on five
+    (mips, powerpc, i686, armhf, m68k). The other seven add 64-bit (aarch64, riscv64,
+    mips64 / mips64el) and the n32 ABIs (32-bit pointers on a 64-bit core).
+  - Every other crypto module row reads "Yes" for Reentrant; ssflms has no static state.
+
+11.3 WORK
+  W1 features.sh:
+     - sha3off also sets SSF_LMS_CONFIG_ENABLE_SHAKE_M32 / _M24 0 (per U09).
+     - New rows, running SSFLMSUnitTest (and, for lmsnosha3, the sha3off tests):
+         lmssha256   SHA-256 families only (SHAKE M32 / M24 0)
+         lmsm24      SHA-256/192 only (the CNSA 2.0 parameter family)
+         lmsshake    SHAKE families only
+         lmsoff      every family 0 (module compiles to nothing, test a stub)
+         lmslevels1  SSF_LMS_CONFIG_MAX_LEVELS 1
+         lmsnosha3   SHA-256 families only and SSF_SHA3_CONFIG_ENABLE 0 (ML-KEM off)
+     - The header comment lists them, as for the other rows.
+  W2 ranges.cfg: [min] SHA-256 M32 only, MAX_LEVELS 1; [max] all four families,
+     MAX_LEVELS 8. ranges.py --only min,max for the two figures.
+  W3 ssflms.md: Resources section (table and levers, as ssfmlkem.md), link in the top bar;
+     status line per U10; Cost keeps its per-family instruction table.
+  W4 README.md row in Cryptography (after ML-KEM): "LMS / HSS" with flash, RAM, stack from
+     W2; _crypto/README.md row after ssfmlkem.
+  W5 Cross: the LMS test (not the full suite) on all 12 targets, -pedantic -Werror, under
+     qemu in the ssf-cross image.
+
+11.4 CHECKS
+  features.sh: sha3off red first (shows the regression), then green; every new row green.
+  tools/doccheck on ssflms.md, README.md and _crypto/README.md links resolve. Host LMS test
+  spot run, 0 warnings. ranges.py min / max agree with T02's run.sh figures within the
+  method's differences (ranges links every public function).
+
+11.5 SEQUENCE (one commit)
+  S1 features.sh: run sha3off (red), fix it, add the LMS rows, run them (green).
+  S2 ranges.cfg lines, ranges.py min / max.
+  S3 ssflms.md Resources and status, README rows, doccheck.
+  S4 Cross targets; 11.6 RESULT; status line; T03 marked done in section 6. Commit.
+
+11.6 DECISIONS FOR THIS TASK (U09, U10 approved 2026-12-04, each as recommended)
+  U09 APPROVED 2026-12-04: (a). A SHAKE family enabled while SSF_SHA3_CONFIG_ENABLE is 0.
+      (a) Recommended: keep the #error (as ssfmlkem); a build that turns SHA-3 off also
+          turns the SHAKE families off, and the sha3off row does so.
+      (b) The SHAKE switches default to SSF_SHA3_CONFIG_ENABLE, so turning SHA-3 off
+          quietly drops those families; SHAKE signatures are then rejected at run time.
+  U10 APPROVED 2026-12-04: (a). Module status once T03 is done.
+      (a) Recommended: released, as ssfmlkem and ssfaessiv: the "in development" line goes,
+          no BETA label.
+      (b) BETA in the README rows until signatures from the real signer (Q1) are checked.

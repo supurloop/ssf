@@ -83,7 +83,9 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-V01 detailed plan written 2026-12-04 (section 26); D95 approved 2026-12-04.
              FS-V01 done 2026-12-04 (26.7).
              FS-V02 detailed plan written 2026-12-04 (section 27); D96, D97 approved 2026-12-04.
-             FS-V02 done 2026-12-04 (27.4).
+             FS-V02 done 2026-12-04 (27.4); exhaustive run passed 2026-12-04.
+             FS-V03 detailed plan written 2026-12-04 (section 28); D98..D100 approved
+             2026-12-04 as recommended.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3244,3 +3246,112 @@ D97  Tombstone decay.
   -O3): every bit of the 6-sector decay volume (196,608 flips) on the plain and the
   encrypted volume, plus all other ssffs tests: PASS at P = 16 (57.8 s) and P = 1 (57.9 s).
   The encrypted decay case-count assert now expects the full bit count in that mode.
+
+
+28. FS-V03 DETAILED PLAN: ENDURANCE
+-----------------------------------
+One commit, TDD. Implements D56 (short run in the suite, long run behind an opt-in option).
+
+28.1 Scope
+  In : a short endurance run in the normal suite asserting an erase-count spread bound and a
+       write amplification bound; an opt-in long run (SSF_FS_ENDURANCE_TEST, the D56 name)
+       printing the report (min/max/mean erase count, write amplification, reclaim copies,
+       projected life for a given endurance rating); cross-checks of the file system's own
+       erase counts (headers, Stat min/max) against the simulator's per-sector counts (D69);
+       the long-run report recorded in this plan.
+  Out: static wear leveling (DEFER, section 7); configuration matrix and Cortex-M4 numbers
+       (FS-V04).
+
+28.2 Findings (measured 2026-12-04 with a scratch driver over the public API, -O3)
+  Workloads on an 8-sector volume (32 KB), 50,000 writes each, every write's data different
+  (so R02 never skips one), lazy reclaim only unless noted:
+                                     P = 16                        P = 1
+    workload                         time  erases min/max  WA      erases min/max  WA
+    1 hot 1 KB, no cold              0.25s 1784/1785      1.089    1703/1704      1.065
+    1 hot 1 KB, 3 x 4000 B cold      0.24s    0/3571      1.089       0/2727      1.080
+    same + app SSFFSReclaim every 16 0.23s    0/3571      1.089       0/2727      1.080
+    4 hot 16..3000 B, 2 x 4000 cold  0.25s    0/3490      1.113       0/3302      1.070
+    8 hot 64 B, no cold              0.03s  200/201       1.814     163/164       1.640
+  - Dynamic leveling is close to perfect: every sector that is erased at all ends within 1
+    count of the others (per-sector counts e.g. 0 0 0 0 3571 3571 3570 3570).
+  - Sectors holding only cold files are never erased (0 above). This is the expected cost of
+    deferring static leveling (section 7 worked example), but it means the D56 "spread
+    bound" cannot be max - min over the whole volume: with any cold file it equals the max.
+    See D98.
+  - Write amplification is almost all per-write overhead (slot region, padding to P, the
+    tombstone pair): 64 B files at P = 16 program 64 B slot + 64 B data. Reclaim copies are
+    near zero in these workloads (D28's one active sector leaves fully stale sectors). With
+    mixed sizes, relocation adds a few percent (1.113 vs about 1.04 overhead). See D99.
+  - Lazy reclaim vs app reclaim every 16 writes: same erases and WA (D30 never erases early).
+  - Every FULL seen had len > Stat maxWriteBytes (documented as exact); a 12 KB hot file
+    plus 4 KB cold does not fit 8 sectors (maxWriteBytes 10,784) and does on 16 sectors
+    (2.7 s per 50,000 writes; spread 11308/11309 over 14 cycling sectors, WA 1.049).
+  - Header erase counts (Stat min/max) = simulator count + 1 (Format's erase), as D21 and
+    D37 intend.
+  - Encrypted volume: same erase counts, WA +0.016 (the 16-byte tag), but about 4x slower
+    (0.95 s per 50,000 1 KB writes, AES-SIV twice per write: R02 tag compare and encrypt).
+  - Time budget (D54, 5 s for all ssffs tests): the suite is at 4.0 s (P = 16) and 4.4 s
+    (P = 1) after FS-V02, so about 0.5 s is left. 50,000 plain writes fit (about 0.25 s);
+    an encrypted 50,000 does not. See D100.
+
+D98  Spread bound with cold files.
+     APPROVED 2026-12-04: (a), bound over the cycling sectors plus the never-erased check.
+     (a) Bound over the cycling sectors only (those erased at least once during the run):
+         max - min <= 2; plus every never-erased sector holds only cold data (it held a
+         cold file's extent at the start of the run and still does).
+     (b) max - min over the whole volume, with no cold files in the short run (cold files
+         only in the long-run report).
+     (c) max <= 1.1 x mean over the whole volume (with cold files this fails as well; it
+         would need static leveling).
+     Recommend (a): it checks what dynamic leveling promises (the measured spread is 1), the
+     cold-file workload stays in the suite, and the never-erased check catches a sector
+     that is skipped for any other reason (e.g. a sector wrongly left excluded).
+
+D99  Write amplification bound.
+     APPROVED 2026-12-04: (a), expected-bytes formula with a 1.10 factor.
+     (a) Per-workload expected bytes: the test sums, per write, the slot region(s) plus the
+         data padded to P (plus the tombstone pair for a remove), and asserts bytes
+         programmed (simulator counter, minus header programs counted per erase) <=
+         1.10 x that sum. Catches unneeded relocation, double programs of data, extra
+         slots; independent of P and file size.
+     (b) Fixed constant per workload (e.g. WA <= 1.15 for the 1 KB workloads, <= 2.0 for
+         64 B), taken from the measurements plus margin.
+     Recommend (a): the measured overhead differs a lot by file size and P (1.065 .. 1.814),
+     so a fixed constant is either loose for big files or wrong for small ones; (a) bounds
+     the part that is up to the file system (relocation) at 10% on top of the unavoidable
+     overhead.
+
+D100 Short-run workloads and time.
+     APPROVED 2026-12-04: (a), 50,000 plain writes over three workloads.
+     (a) 50,000 writes in total on an 8-sector plain volume, split over three workloads:
+         1 hot 1 KB with 3 x 4000 B cold (25,000), 4 hot 16..3000 B with 2 x 4000 B cold
+         plus occasional Remove and re-create (20,000), 8 hot 64 B (5,000); a remount every
+         1,000 writes checking contents against a shadow model and erase counts against the
+         simulator; about 0.25 s. Encrypted volume only in the long run.
+     (b) As (a) plus 5,000 writes on an encrypted volume (about +0.1 s).
+     (c) As (a) with fewer writes (e.g. 20,000) to keep more of the budget.
+     Recommend (a): encryption does not change allocation or reclaim (same erase counts
+     measured), and the 0.5 s left in the budget is better kept for FS-V04's variants. The
+     long run covers the encrypted volume.
+
+28.3 Long run (SSF_FS_ENDURANCE_TEST 1, report only; no decision needed)
+  Option in _opt/ssffs_opt.h, default 0, like SSF_FS_EXHAUSTIVE_UNIT_TEST. Workloads:
+  the short-run workloads at 2,000,000 writes; the section 7 worked example (32 sectors,
+  20 holding cold files, 1 KB hot file); a 12 KB hot file on 16 sectors; each plain and
+  encrypted, P = 16 and P = 1 builds. Report per workload: writes, min/max/mean erase
+  count over cycling sectors, never-erased sectors, WA, reclaim copy bytes (programmed
+  bytes beyond the D99 expected sum), erases per write, and projected life at 100,000
+  cycles for 1 write per minute (years = 100,000 / (max erase count per write x 525,600)).
+  Expected time: a few minutes per build natively. The report goes into 28.5.
+
+28.4 Implementation outline
+  - ssffs_ut.c: _SSFFSUTEndurance(workload table, writes, report flag) using the existing
+    simulator with a per-sector erase count array; a seeded generator for names, sizes and
+    contents; the shadow model from FS-V01 for content checks at each remount; the D98 and
+    D99 assertions; FULL allowed only when len > Stat maxWriteBytes, and never in the
+    short-run workloads (sized to fit).
+  - Long run needs 32 sectors: its own static buffer under #if SSF_FS_ENDURANCE_TEST == 1.
+  - ssffs.md: the option row; a sentence in the wear section with the measured spread and
+    the cold-sector note.
+  - Done when: the short run passes at P = 16 and P = 1 within the 5 s budget (module-only
+    driver); the long run passes once with its report recorded in 28.5.

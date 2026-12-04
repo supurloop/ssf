@@ -146,10 +146,13 @@ behavior either side hits on adversarial input also surfaces as an abort.
   fixed PUBACK, PINGREQ and DISCONNECT. Only contract-legal arguments are passed,
   so a failed SSF_REQUIRE is a finding too.
 - `fuzz_mqttc` — the [`ssfmqttc`](../../_net/ssfmqttc.md) client, driven by a
-  hostile broker over a mock transport. An input is a 4-byte control header (recv
+  hostile broker over a mock transport. An input is a 5-byte control header (recv
   split pattern; subscription set, app QoS 0 / QoS 1 publishes once READY, Stop()
   once READY, connections ending in CLOSED or ERROR, 1-byte sends; rxBlockSize;
-  txBlocks), then the broker's stream, cut into one segment per connection at each
+  txBlocks, a will and its QoS and retain, a user name, a password; Stop() also
+  when first CONNECTING, SUBSCRIBING or in RECONNECT_WAIT, the first open() refused
+  or its pollOpen() waiting or failing, shutdown() waiting, failing or reporting
+  CLOSED), then the broker's stream, cut into one segment per connection at each
   `FF FE FD` (up to 8). A connection gets no bytes until its CONNECT is sent; a
   wait in RECONNECT_WAIT is ended by posting its timer event, so nothing sleeps.
   Checked: no SSF assertion; events in range with the reasons the docs give, in a
@@ -158,9 +161,17 @@ behavior either side hits on adversarial input also surfaces as an abort.
   decoder) the client has read, with the same topic, payload, QoS, retain and
   DUP; what the client sends frames cleanly (CONNECT first, DISCONNECT only after
   Stop() and last), and each PUBACK names a QoS 1 PUBLISH it has read, at most
-  once (in any order: see the PUBACK-order trade-off in `ssfmqttc.md`); each app
-  publish completes exactly once, true at QoS 1 only with a PUBACK for its id;
-  bounded pump rounds; `DeInit()` finds every block returned. Inbound deferral,
+  once (in any order: see the PUBACK-order trade-off in `ssfmqttc.md`); the CONNECT
+  carries exactly the client id, keep-alive, will, user name and password given; a
+  refused open() or failed pollOpen() ends the attempt in CONNECT_FAILED with
+  TRANSPORT_ERROR, a waiting one does not; DISCONNECT only once CONNECTED was
+  reported on that connection, shutdown() only after DISCONNECT is sent whole, and
+  no close() while shutdown() last asked to wait unless the link ended;
+  `GetSubResult()` false outside CONNECTED, and at READY and while CONNECTED each
+  filter's result is what the first SUBACK granted (READY's reason agreeing);
+  `TxPublish()` refused when not ready, for an invalid topic, and for a packet
+  larger than a tx block; each app publish completes exactly once, true at QoS 1
+  only with a PUBACK for its id; bounded pump rounds; `DeInit()` finds every block returned. Inbound deferral,
   keep-alive and the timeouts are left to the unit tests (ssfsm's timers run on
   real ticks). Build with `-DFUZZ_MQTTC_TRACE` to print events and deliveries.
 
@@ -283,8 +294,9 @@ topics, a 2-byte length, a non-minimal length, malformed and partial headers),
 `s_` topics and filters, `c_` CONNECT and `u_` SUBSCRIBE argument sets. The mqttc
 seeds (committed) cover each subscription set, refused filters, a refused CONNACK
 then retries, reconnects, stopping with a publish in flight, protocol errors, an
-oversized PUBLISH, a control-packet burst larger than the event pool, and the
-inputs of the findings below. The httphdr seeds (committed) start with the split-seed
+oversized PUBLISH, a topic one byte too long, a control-packet burst larger than
+the event pool, a will with credentials, each open() and shutdown() fault, Stop() in
+each state, mixed SUBACK results, and the inputs of the findings below. The httphdr seeds (committed) start with the split-seed
 byte, then a response. The httpc seeds (committed) are the unit tests' response
 vectors (each framing, interim heads, an early 413, trailers, bad framing, a
 stale kept connection, bytes after a response, idling in READY) and the httphdr
@@ -364,3 +376,18 @@ publish, '+' accepted in an inbound topic, and C03's one-control-event gate remo
 (on the `ctl_burst` seed). A clean 600 s native run: 4,928,304 inputs, 11,252 new
 units, 0 aborts (peak RSS 512 MB); `./tools/fuzz/run.sh mqttc 60` from a clean
 checkout: 754,279 inputs, 0 aborts.
+
+Later the same day the client harness gained the 5th header byte, for what its
+first coverage measurement (gcov, corpus replayed through the harness) showed
+unreached: 87.4% of ssfmqttc.c's lines. Nine more deliberate breaks of ssfmqttc.c
+each abort on the first input: CONNECT without the password, a downgraded filter
+reported as granted, a refused open() reported as PEER_CLOSED, pollOpen()'s
+WANT_READ taken as a failure, shutdown()'s WANT_WRITE taken as done, a best-effort
+DISCONNECT on Stop() while CONNECTING, GetSubResult() answering outside CONNECTED,
+TxPublish() accepting when not ready, and TxPublish() accepting a packet larger than
+a tx block; the seven earlier breaks still abort. A clean 600 s native run:
+4,919,826 inputs, 11,290 new units, 0 aborts (peak RSS 509 MB);
+`./tools/fuzz/run.sh mqttc 60`: 655,653 inputs, 0 aborts. Line coverage of
+ssfmqttc.c is now 90.2% (85.9% from the seeds alone) and of ssfmqttpkt.c 95.5%.
+What is left is mostly what ssfsm's real-tick timers drive (keep-alive, the
+timeouts, the subscribe retry, inbound deferral), which the unit tests cover.

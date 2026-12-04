@@ -2,7 +2,7 @@
 # Compile every C code block of SSF markdown files, so the documentation can't drift from the API.
 #
 # Each block that opens with a line of exactly ```c is written to its own .c file under
-# build-cov/doccheck/ and compiled (no link) with the warning flags and include paths of
+# unittest/build-cov/doccheck/ and compiled (no link) with the warning flags and include paths of
 # unittest/build-linux.ninja plus -Werror. Each file starts with:
 #
 #   #include "ssfport.h"
@@ -41,7 +41,7 @@ cflags="$(ninja_var cflags_common) -Werror -std=gnu11 -DSSF_CONFIG_HAVE_OPENSSL=
 includes=$(ninja_var includes | sed -E -e 's#-I_#-Iunittest/_#g' -e 's#-I\.\./#-I#g' -e 's#-I\.\.( |$)#-I.\1#g')
 cc=${CC:-gcc}
 
-out_dir=build-cov/doccheck
+out_dir=unittest/build-cov/doccheck
 mkdir -p "$out_dir" || exit 2
 
 status=0

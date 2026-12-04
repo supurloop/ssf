@@ -1,7 +1,7 @@
 #!/bin/sh
 # Static stack and linked code size of SSF on bare-metal ARM (Cortex-M, gcc -Os).
 #
-# Copies the working tree (git stash create, as config-matrix does) to build/stack-usage/<cpu>/
+# Copies the working tree (git stash create, as config-matrix does) to unittest/build/stack-usage/<cpu>/
 # with every SSF_CONFIG_*_UNIT_TEST set to 0, compiles every library source of
 # unittest/build-linux.ninja except main.c, ssfport.c and ssfnetsock.c (POSIX) with -fstack-usage and
 # -fcallgraph-info=su, then:
@@ -38,7 +38,7 @@ fl="-mcpu=$cpu -mthumb $fp -std=gnu11 -Os -ffunction-sections -fdata-sections \
 -DSSF_CONFIG_HAVE_OPENSSL=0 -DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0 $defs"
 inc="-I. -I_time -I_codec -I_crypto -I_ecc -I_edc -I_fsm -I_debug -I_storage -I_struct -I_ui \
 -I_osal -I_opt -I_net"
-d=$R/build/stack-usage/$cpu
+d=$R/unittest/build/stack-usage/$cpu
 stamp="$fl"
 
 # Tree and objects, rebuilt when the tree or the flags change

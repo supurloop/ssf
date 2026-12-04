@@ -62,7 +62,9 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M02 implemented 2026-12-04 (18.6), commit c958634.
              FS-M03 detailed plan written 2026-12-04 (section 19); D72..D76 approved
              2026-12-04 (all as recommended).
-             FS-M03 implemented 2026-12-04 (19.6).
+             FS-M03 implemented 2026-12-04 (19.6), commit 8be07be.
+             FS-M04 detailed plan written 2026-12-04 (section 20); D77..D82 approved
+             2026-12-04 (all as recommended).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -98,6 +100,7 @@ Layout
   Section 17 FS-M01 detailed plan (skeleton and wiring).
   Section 18 FS-M02 detailed plan (strict NOR simulator ssffssim).
   Section 19 FS-M03 detailed plan (on-flash format and Format).
+  Section 20 FS-M04 detailed plan (Mount, index, Stat, Size, ListNext).
 
 
 1. FEATURE GROUPS
@@ -2168,3 +2171,152 @@ D76  D58 test builds (P = 16 main, P = 1 variant).
     build-asan.ninja, run by hand next to ./ssf. They reuse the main objects that do not
     depend on P (ssffssim, ssfport, crc32, prng, aes, crypt). macOS build.ninja, the cross
     template and the vcxproj get P = 16 only. .gitignore gains unittest/ssffs-p1*.
+
+
+20. FS-M04 DETAILED PLAN: MOUNT, INDEX, STAT, SIZE, LISTNEXT
+-----------------------------------------------------------
+One commit, TDD. Mount reads only (D26). No writes yet (FS-M05), so tests build volumes by
+hand with the FS-M03 encoders placed straight into simulator memory.
+
+20.1 Scope
+  In : Mount (sector classification, slot scan, version assembly, RAM index, per-sector
+       state, outcomes D39), Unmount (unchanged: zeroize), Stat (D40), Size (D47),
+       ListNext (D43); D71 geometry check at Mount.
+  Out: ReadFile/WriteFile/Remove (FS-M05), Reclaim (FS-M06), lock (FS-M07), key check
+       value (FS-M08: Mount with a key keeps asserting, as Format).
+
+20.2 Findings (checked 2026-12-04)
+  - Already decided: Mount reads every header, scans slots to the first erased slot,
+    skipping torn slots, checks all CRCs, builds the full index, programs nothing (D26);
+    complete version rule (DR03/D23); global sequence (D24); tombstones end a name (D25);
+    Q02 fallback, never resurrecting a removed file; OLDER_VERSION (D47); full index with
+    current + previous extent locations (D48); TOO_MANY_FILES never drops files (D39);
+    read errors are false returns (D35), unreadable status counts as stale (DR11).
+  - Extents per version: an extent is never split by relocation (D27) and the D28 rule
+    starts a new extent only with >= SSF_FS_MIN_EXTENT room, so a version has at most
+    SSF_FS_MAX_EXTENTS = (SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE) /
+    (SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION - SSF_FS_SLOT_REGION) + 2 extents (5 at the
+    defaults). A version claiming more is not one this code wrote: incomplete.
+  - RAM: per entry name 16 + two versions (sequence 4, length 2, count 1, 5 x (sector 2,
+    slot 2)) + tombstone (sequence, location) + flags = about 84 bytes; 32 entries about
+    2.7 KB, plus per sector about 12 bytes. D48 estimated 1.4 KB; the difference is the
+    5-extent location arrays for two versions. Recorded here; measured in FS-V04.
+  - Mount cannot hold every (name, sequence) seen: a frequently saved file leaves many old
+    versions until reclaim. See D81.
+  - The M01 Mount tests pass a dummy ctx; with the simulator they need a real instance
+    (D71), as Format's did in M03.
+
+D77  Version selection at Mount.
+     APPROVED 2026-12-04: as listed.
+     For each name, over all valid slots in data sectors:
+       tombstone sequence T = highest tombstone of the name (0 if none);
+       current = highest-sequence complete version with sequence > T;
+       previous = next complete version below current, also > T (Q02, never resurrects);
+       OLDER_VERSION flag = some valid slot of the name has a sequence above current and
+         above T (newest version torn or decayed);
+       duplicates (same name, sequence, extent index, from an interrupted relocation): any
+         copy whose extent CRC passes;
+       stale bits are ignored for selection (hints only, D25; a stale-marked previous
+         version is still a fallback); they only matter for reclaimable space (FS-M06).
+     Complete = extents 0..n-1 present with one count n <= SSF_FS_MAX_EXTENTS and one
+     whole-file CRC, every extent CRC passes, and the whole-file CRC over the extents in
+     order passes.
+     Recommend as listed.
+
+D78  A name with no complete version (torn first write, or every version decayed).
+     APPROVED 2026-12-04: (a), absent.
+     (a) Absent: no index entry; Size/ReadFile return NOT_FOUND, ListNext skips it. CORRUPT
+         then only arises at read time (data read fails after Mount with no fallback).
+     (b) Kept as a CORRUPT entry: Size/ReadFile return false CORRUPT, ListNext lists it. Uses
+         an index entry, and a torn first write of a new file shows as a corrupt file that
+         never existed (the two cases cannot be told apart).
+     Recommend (a).
+
+D79  Tombstones in RAM.
+     APPROVED 2026-12-04: (a), shared with file entries.
+     Reclaim (FS-M06) must keep a tombstone while an older record of its name exists
+     anywhere (D25), and lookup needs it to suppress older versions.
+     (a) A tombstone lives in the name's index entry (sharing SSF_FS_MAX_FILES): Remove turns
+         the entry into a tombstone (no growth); creating a file needs a free entry, and
+         WriteFile may run reclaim to free one or fail TOO_MANY_FILES (FS-M05/M06). An entry
+         is kept for a tombstone only while older records of the name exist. Mount fails
+         TOO_MANY_FILES only if live files + needed tombstones > SSF_FS_MAX_FILES; names
+         with nothing to keep (D78 a, unneeded tombstones) never count.
+     (b) Separate table, option SSF_FS_MAX_TOMBSTONES (default 8): live files never compete
+         with tombstones; more RAM and a second limit.
+     (c) Not in RAM: reclaim rescans every slot area to decide; lookups still need the
+         sequence, so Mount would still track it per name.
+     Recommend (a).
+
+D80  Sector classification and Mount outcomes.
+     APPROVED 2026-12-04: as listed.
+     Per sector: header read fails -> needs erase; no magic/CRC header: fully erased ->
+     ERASED (blank, header to be written before use, erase count recovered as D21), else
+     needs erase.  G = highest generation among valid headers. A valid header with
+     generation < G, or with its obsolete unit programmed (D27) -> needs erase.
+     Volume outcomes, judged on the generation-G headers:
+       NOT_FORMATTED  no valid header at all
+       MISMATCH       any G header with version != 1, reserved flag bits, program unit,
+                      sector size, name length or sector count != this Mount, sector index
+                      != its position, or G headers that disagree on the encrypted flag
+       KEY            encrypted flag and no key, or a key and no encrypted flag (keyed
+                      Mount asserts until FS-M08)
+       TOO_MANY_FILES per D79
+     On any false return the volume is left unmounted (magic not set).
+     Recommend as listed.
+
+D81  Mount algorithm (RAM-bounded).
+     APPROVED 2026-12-04: (a), descending passes.
+     (a) Descending passes: each pass scans every data sector's slot area once and, for each
+         index entry, collects the extents of the highest sequence below that entry's
+         bound (restarting when a higher one appears), checking extent CRCs as extents are
+         collected; at the end of the pass, complete -> current (then previous), incomplete
+         -> set OLDER_VERSION and lower the bound. Typical 2..3 passes; slot areas are
+         small (about 40..64 bytes per slot). Names beyond the index capacity are handled
+         in further rounds in sorted name order, after entries that end up empty (D78 a,
+         unneeded tombstones) are freed, so only D79's rule can fail Mount.
+     (b) Single pass with a per-name cache of K candidate versions (option, e.g. K = 3):
+         one scan, but more RAM (K x extent arrays per entry) and a fallback rescan anyway
+         when more than K-1 newer versions are incomplete.
+     Recommend (a).
+
+D82  Stat space figures (D40).
+     APPROVED 2026-12-04: (a), all fields now.
+     (a) All fields now; freeBytes and maxWriteBytes come from one space helper that the
+         FS-M05 allocator also uses (D28 placement, slot and P padding, one-sector reserve,
+         tombstone allowance), and FS-M05 tests check that a file of exactly maxWriteBytes
+         writes and one byte more fails FULL.
+     (b) Counts, erase counts and reclaimable now; freeBytes and maxWriteBytes added in
+         FS-M05 with the allocator (0 until then).
+     Recommend (a).
+
+20.3 Sketch (internal, placeholders)
+  per extent location: sector (uint16), slot index (uint16)
+  per version: sequence, stored length, extent count, locations[SSF_FS_MAX_EXTENTS]
+  per entry: name[16], flags (IN_USE, HAS_CURRENT, HAS_PREVIOUS, OLDER_VERSION,
+    HAS_TOMBSTONE), current, previous, tombstone sequence + location
+  per sector: state (DATA, ERASED, NEEDS_ERASE), slot count (incl. torn), data bottom,
+    erase count, used bytes, live bytes
+  vol: magic, ctx, sectorCount, encrypted, next sequence (D24: highest seen + 1, torn
+    versions included), entry[SSF_FS_MAX_FILES], sector[SSF_FS_MAX_SECTORS]
+  Slot scan end: first fully erased slot region (slot + status all 0xFF), or the next slot
+  would reach the lowest data offset described so far. A torn slot (not valid, not
+  erased) is skipped and its position is never reused.
+
+20.4 Tests (P = 16 main build, P = 1 binary)
+  Images built with the encoders: blank (NOT_FORMATTED), formatted empty, one file, files
+  across several sectors, multi-extent file split across sectors, zero-length file,
+  15-character names; incomplete (missing extent, bad extent CRC, bad whole-file CRC,
+  inconsistent count) -> previous version + OLDER_VERSION, or absent (D78); torn slot
+  between valid ones; duplicate extents (one copy bad); tombstone above versions (absent;
+  previous not resurrected); version above tombstone (present); stale-marked previous
+  used as fallback; needs-erase sectors (garbage, older generation, obsolete unit,
+  unreadable header); erased sector without header; MISMATCH for each field; KEY;
+  TOO_MANY_FILES only by D79's rule (ghost names over capacity still mount); more names
+  than capacity resolved across rounds; next sequence = highest seen + 1 (torn included).
+  Mount programs and erases nothing (simulator counters). Stat fields for each image;
+  Size OK / OLDER_VERSION / NOT_FOUND; ListNext order, stability, end NOT_FOUND, fileLen.
+  DBC for every function incl. D71 geometry at Mount.
+
+20.5 Done when
+  Tests pass at P = 16 and P = 1 (spot-checked; ASan/UBSan); full Linux binary builds.

@@ -4,7 +4,7 @@ Plan date  : 2026-12-04
 Scope      : Two new _crypto modules: AES-CMAC (RFC 4493 / NIST SP 800-38B) and AES-SIV
              (RFC 5297). They are the gap task FS-G01 of fs_plan.txt: the file system's
              encryption (fs_plan.txt section 5, decisions D15..D20; task FS-M08) needs
-             deterministic, nonce-misuse-resistant AEAD. Code at commit 5f54afd (branch mqtt).
+             deterministic, nonce-misuse-resistant AEAD. Code at commit 6c7f3f3 (branch mqtt).
              This plan is self-contained so it can be worked by a separate session in
              parallel with the FS tasks.
 Sources    : [4493]  RFC 4493   The AES-CMAC Algorithm (AES-128; test vectors section 4)
@@ -25,7 +25,8 @@ Rules      : claude.ssf (coding and documentation style, DBC, bool/void returns,
                ./ssf only when the user asks.
              - Task and decision numbers are fixed once written; mark done in place.
              - No new target- or toolchain-specific code paths.
-Status     : DRAFT 2026-12-04. Decisions A01..A08 (section 3) not yet asked.
+Status     : DRAFT 2026-12-04. Work in worktree ../ssf-aessiv, branch aessiv (off mqtt 6c7f3f3).
+             Decisions: A01..A08 all decided 2026-12-04. Next: AESSIV-T01 per-task plan.
 
 Layout
   Section 1  What the file system needs (consumer contract).
@@ -87,21 +88,33 @@ A01  Module split.
      (a) Two modules: ssfaescmac (generally useful on its own) and ssfaessiv (uses it).
      (b) One module ssfaessiv with CMAC as private functions.
      Recommend (a).
+     DECIDED 2026-12-04: (a) two modules.
 
 A02  CMAC key sizes and tag length.
      Keys: AES-128/192/256 ([38B]); [4493] covers only AES-128.
      Tag: (a) full 16 bytes only; (b) caller-chosen tagSize 8..16 ([38B] allows truncation;
      below 64 bits needs a careful risk analysis).
      Recommend all three key sizes and (b).
+     DECIDED 2026-12-04: AES-128/192/256 keys; (b) tagSize 8..16 (DBC); S2V uses 16 internally.
 
 A03  CMAC API shape.
      Recommend one-shot SSFAESCMAC(key, keyLen, msg, msgLen, tag, tagSize) plus
      Begin/Update/End/DeInit with a context (S2V uses the incremental form internally;
      the context holds the key schedule, K1/K2 subkeys, a partial block, and a magic).
+     DECIDED 2026-12-04: one-shot + incremental, void returns:
+       void SSFAESCMAC(const uint8_t *key, size_t keyLen, const uint8_t *msg, size_t msgLen,
+                       uint8_t *tag, size_t tagSize);
+       void SSFAESCMACBegin(SSFAESCMACContext_t *ctx, const uint8_t *key, size_t keyLen);
+       void SSFAESCMACUpdate(SSFAESCMACContext_t *ctx, const uint8_t *data, size_t dataLen);
+       void SSFAESCMACEnd(SSFAESCMACContext_t *ctx, uint8_t *tag, size_t tagSize);
+       void SSFAESCMACDeInit(SSFAESCMACContext_t *ctx);
+     Context: key schedule, K1/K2, partial block + fill count, magic. End zeroizes the
+     context; DeInit zeroizes.
 
 A04  SIV key sizes.
      [5297] defines 256, 384 and 512-bit SIV keys (K1 || K2 of AES-128/192/256).
      Recommend all three (the file system uses 512).
+     DECIDED 2026-12-04: all three; keyLen 32, 48 or 64 (DBC).
 
 A05  Associated data components.
      [5297] allows up to 126 components (a nonce, when used, is just the last AD component).
@@ -109,6 +122,10 @@ A05  Associated data components.
          default 4; A.2 needs 3).
      (b) Exactly one AD buffer.
      Recommend (a): needed to run the [5297] A.2 vector, and nonce support comes free.
+     DECIDED 2026-12-04: (a) without an opt header (S2V processes components sequentially,
+     so a compile-time max buys no memory). adCount 0..126 checked by DBC; ad may be NULL
+     only when adCount == 0.
+       typedef struct { const uint8_t *data; size_t dataLen; } SSFAESSIVAD_t;
 
 A06  SIV API shape (covers C3..C5).
      Recommend:
@@ -121,16 +138,40 @@ A06  SIV API shape (covers C3..C5).
      Whether V is returned separately (as above, matching how the file system stores it as
      a prefix) or packed as V || C in one output buffer ([5297] notation) is part of this
      decision; recommend separate.
+     DECIDED 2026-12-04: separate V; Encrypt and Tag return void (DBC-only failures, as
+     SSFAESGCMEncrypt); key first; V is a fixed SSF_AESSIV_V_SIZE (16) buffer. FINAL
+     SIGNATURES (FS-M08 uses these):
+       #define SSF_AESSIV_V_SIZE (16u)
+       void SSFAESSIVEncrypt(const uint8_t *key, size_t keyLen,
+                             const SSFAESSIVAD_t *ad, size_t adCount,
+                             const uint8_t *pt, size_t ptLen,
+                             uint8_t *v, uint8_t *ct, size_t ctSize);
+       bool SSFAESSIVDecrypt(const uint8_t *key, size_t keyLen,
+                             const SSFAESSIVAD_t *ad, size_t adCount,
+                             const uint8_t *ct, size_t ctLen,
+                             const uint8_t *v, uint8_t *pt, size_t ptSize);
+       void SSFAESSIVTag(const uint8_t *key, size_t keyLen,
+                         const SSFAESSIVAD_t *ad, size_t adCount,
+                         const uint8_t *pt, size_t ptLen, uint8_t *v);
+       void SSFAESSIVCTRBegin(SSFAESSIVCTRContext_t *ctx, const uint8_t *key, size_t keyLen,
+                              const uint8_t *v);
+       void SSFAESSIVCTRCrypt(SSFAESSIVCTRContext_t *ctx, const uint8_t *in, uint8_t *out,
+                              size_t len);
+       void SSFAESSIVCTRDeInit(SSFAESSIVCTRContext_t *ctx);
+     Decrypt: in place allowed (ct == pt), partial overlap not allowed; on V mismatch returns
+     false and zeroizes pt[0..ctLen). ctSize >= ptLen and ptSize >= ctLen (DBC).
 
 A07  Incremental S2V over plaintext chunks.
      Not needed by the file system (section 1). It is awkward because S2V treats the last
      16 bytes of the final string specially (xorend), so Update must hold back up to a
      block. Recommend omit; add later only if a user needs it.
+     DECIDED 2026-12-04: omit.
 
 A08  Implementation source rule.
      Recommend: written from [4493], [38B] and [5297] only; other implementations (OpenSSL,
      Python cryptography, libsodium-style SIV, ...) may be used only as black-box test
      oracles, never ported or adapted (same rule as mlkem_plan.txt P01).
+     DECIDED 2026-12-04: specs only.
 
 
 4. TASKS
@@ -149,7 +190,7 @@ AESSIV-T01  ssfaescmac.
   Done   : ssfaescmac tests pass (spot-checked); no other module changes behavior.
 
 AESSIV-T02  ssfaessiv.
-  Change : _crypto/ssfaessiv.{h,c,md}, unittest/_crypto/ssfaessiv_ut.c, opt header if A05 (a),
+  Change : _crypto/ssfaessiv.{h,c,md}, unittest/_crypto/ssfaessiv_ut.c, no opt header (A05),
            wiring. S2V per [5297] 2.4 (dbl, xorend for strings >= 16 bytes, dbl+pad
            otherwise, the zero-component case), CTR from Q via ssfaesctr, API per A06;
            constant-time V compare; zeroize on failure and in DeInit.

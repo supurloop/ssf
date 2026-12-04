@@ -52,13 +52,19 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              All KEEP groups now broken out and approved.
              Task breakdown drafted 2026-12-04 (section 15): FS-G01, FS-M01..M09,
              FS-V01..V04, for review. FS-G01 moved to aessiv_plan.txt 2026-12-04.
+             Blocking first pass approved as a temporary exception to claude.ssf; D59 plain
+             blocking code; G10 non-blocking erase/program is the FOLLOW-ON (section 16).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
              flash program or erase activity.
 Focus      : Config files. File size a few bytes to 8..12 KB. Typical volume: 32 x 4 KB NOR
              sectors (128 KB).
-Constraints: - Do not use ssflptask (no background task; any GC or maintenance work runs inside
+Constraints: - claude.ssf "SSF SHALL NOT BLOCK": the first pass is an approved, documented
+               TEMPORARY EXCEPTION (2026-12-04): calls block on flash operations;
+               non-blocking operation is a planned follow-on (G10, section 16). The module
+               doc states the blocking times until then.
+             - Do not use ssflptask (no background task; any GC or maintenance work runs inside
                API calls or in an explicit app-called step).
              - ssfcfg does not constrain this design. It may continue as a parallel track; no
                requirement to share layout, port macros or sectors with it.
@@ -79,12 +85,13 @@ Layout
   Section 13 G09 Concurrency, detailed breakout for review.
   Section 14 G15 Testability and tooling, detailed breakout for review.
   Section 15 Task breakdown: FS-Gnn (gaps), FS-Mnn (modules), FS-Vnn (validation), order.
+  Section 16 Non-blocking follow-on: D59 and notes.
 
 
 1. FEATURE GROUPS
 -----------------
 Status values: OPEN (not reviewed), REVIEW (breakout written, awaiting review), KEEP, CUT,
-DEFER, DONE. Group numbers are fixed; do not renumber.
+DEFER, FOLLOW-ON (planned after the first pass), DONE. Group numbers are fixed; do not renumber.
 
 G01  Core file I/O (stdio subset)                                   KEEP 2026-12-04 (D09, D10)
      open/close/read/write/seek/tell/eof/flush; open modes; handle model; stdio features to
@@ -127,7 +134,7 @@ G09  Concurrency                                                    KEEP 2026-12
      SSF_CONFIG_ENABLE_THREAD_SUPPORT sync macros. Lock granularity (global vs per volume).
      Multiple handles to one file.
 
-G10  Performance and timing                                         DEFER 2026-12-04 (3.4)
+G10  Performance and timing                                         FOLLOW-ON 2026-12-04 (16)
      Blocking vs cooperative erase (poll, erase-suspend). Write buffering/coalescing, read
      caching. Zero-copy/XIP read pointer into memory-mapped NOR. Pre-erase/reserve for
      predictable latency. Worst-case latency bounds.
@@ -445,6 +452,8 @@ recommendation. Items that depend on other groups are marked with that group.
               SSF_CONFIG_ENABLE_THREAD_SUPPORT; lock held per API call]
   G10  DEFER  Blocking erase is acceptable for config writes; XIP read pointer later.
               [APPROVED 2026-12-04 as recommended]
+              [CHANGED 2026-12-04 to FOLLOW-ON: non-blocking erase/program after the
+              first pass (section 16); XIP read pointer and read caching remain DEFER.]
   G11  KEEP   [APPROVED 2026-12-04 with a change: SSF-style bool return; the distinct
               outcome (OK, UNCHANGED, NOT_FOUND, FULL, BUF_TOO_SMALL, CORRUPT, DEVICE) is
               reported through an optional out-parameter. Programming errors stay DBC
@@ -1654,7 +1663,37 @@ FS-V04  Configuration matrix and measurements.
   FS-V01's oracle and walker can start right after FS-M05 and grow with FS-M06.
 
 15.5 Deferred / out of scope (from section 1 and the breakouts)
-  G10 timing (non-blocking erase, XIP); G13 file types (cut); G14 ssfini/ssfjson helpers;
+  G10 XIP and read caching (non-blocking erase/program is the FOLLOW-ON, section 16); G13 file types (cut); G14 ssfini/ssfjson helpers;
   G16 other media (cut); static wear leveling; ECC (_ecc) and scrubbing; tri-state port
   read (D35 b); secure delete, tamper/rollback protection, key rotation (G12); host image
   tools (G15); non-uniform sector maps (G04); streaming writer (D10).
+
+
+16. NON-BLOCKING FOLLOW-ON (2026-12-04)
+---------------------------------------
+Context: claude.ssf requires that SSF not block; the first pass is a temporary exception
+(header Constraints). Blocking time is dominated by erases (SPI NOR 45 ms typ / 400 ms max
+per sector), then programs (~35 ms typ / ~150 ms max for a 12 KB file); reads are short.
+On single-bank MCU internal flash the CPU stalls during erase whatever the API does, so
+non-blocking pays off fully only on SPI NOR and dual-bank parts.
+
+D59  First-pass code structure.
+     (a) Step engine: per-volume operation context, each step issues at most one port
+         program or erase; the blocking API loops step() until done.
+     (b) Plain blocking code.
+     APPROVED 2026-12-04: (b), plain blocking code. Accepted consequence: the follow-on
+     will likely rewrite WriteFile/Remove/reclaim as state machines. The on-flash format,
+     power-fail rules and recovery (D12..D47) do not depend on this and carry over.
+
+Follow-on tasks: written after the first pass ships, once the blocking code exists
+(decided 2026-12-04); no placeholders in section 15.
+
+Notes for the follow-on (not decisions yet):
+  - Port: add start-erase / is-busy (and possibly start-program) macros; SPI NOR already
+    works as issue-then-poll.
+  - API: a pending outcome plus a task-pump call or callback (ssfsntpc style); the caller's
+    data buffer must stay valid until completion; D52 (lock for the whole call) becomes a
+    question of what reads may do while a write is in flight.
+  - Cheaper middle ground: WriteFile/Remove never erase (reverses D29; they return FULL
+    when reclaim is needed) and only SSFFSReclaim becomes non-blocking; writes then block
+    only for programming.

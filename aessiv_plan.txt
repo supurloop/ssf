@@ -28,7 +28,8 @@ Rules      : claude.ssf (coding and documentation style, DBC, bool/void returns,
 Status     : DRAFT 2026-12-04. Work in worktree ../ssf-aessiv, branch aessiv (off mqtt 6c7f3f3).
              Decisions: A01..A08 all decided 2026-12-04. T01 detailed plan (section 6) written
              2026-12-04; A09..A10 approved 2026-12-04.
-             T01 done 2026-12-04 (section 6.11). Next: T02 detailed plan (ssfaessiv).
+             T01 done 2026-12-04 (section 6.11). T02 detailed plan (section 7)
+             written 2026-12-04; its decisions A11..A12 not yet asked.
 
 Layout
   Section 1  What the file system needs (consumer contract).
@@ -37,6 +38,7 @@ Layout
   Section 4  Tasks AESSIV-T01..T03, V01.
   Section 5  Working in parallel with the FS tasks.
   Section 6  AESSIV-T01 detailed plan (ssfaescmac).
+  Section 7  AESSIV-T02 detailed plan (ssfaessiv).
 
 
 1. CONSUMER CONTRACT (from fs_plan.txt)
@@ -420,3 +422,157 @@ code in existing modules is unchanged, but A10 (a) edits a comment in ssfaes.h.
     - The context has no extra empty-message flag (6.3 already records why).
     - Running the ssf-cross image under podman on this SELinux host needs
       --security-opt label=disable for the bind mounts (no files relabelled).
+
+
+7. AESSIV-T02 DETAILED PLAN: ssfaessiv
+======================================
+Written 2026-12-04, before the task starts. Where this differs from the T02 entry in section 4,
+this section wins. One commit, done TDD (7.9). New module files and wiring; no code in an
+existing module changes (ssfaescmac is used through its A03 API and A09 helpers).
+
+7.1 SCOPE
+  In : _crypto/ssfaessiv.h / .c / .md, unittest/_crypto/ssfaessiv_ut.c, the wiring in 7.6;
+       S2V, SIV-Encrypt / Decrypt, Tag, and the CTR stream API per A04..A06; spec vectors,
+       tamper tests, the chunked-stream tests the file system relies on, DBC and zeroization.
+  Out: full documentation, README rows, Resources (T03); a saved oracle vector header,
+       Wycheproof data, configuration rows (V01); incremental S2V (A07).
+
+7.2 FINDINGS THAT SHAPE THE DESIGN
+  - Vectors: the RFC 5297 A.1 (deterministic, 1 AD, 14-byte plaintext, which takes the pad path)
+    and A.2 (2 AD + nonce as a third component, 47-byte plaintext, which takes the xorend path)
+    values were read from the RFC text, including every S2V intermediate and the CTR blocks.
+    Both full outputs (V || C) were reproduced while writing this plan with Python
+    cryptography's AESSIV, used as a black-box oracle (A08).
+  - Key split ([5297] 2.6): K1 = leftmost half for S2V, K2 = rightmost half for CTR. keyLen
+    32 / 48 / 64 gives AES-128 / 192 / 256 halves.
+  - Q ([5297] 2.6): Q = V bitand (1^64 || 0^1 || 1^31 || 0^1 || 1^31). Bits 63 and 31 (rightmost
+    bit is 0) are the MSBs of bytes 8 and 12, so q[8] &= 0x7f and q[12] &= 0x7f. RFC A.1 shows
+    this: V byte 8 is 0x95 and CTR byte 8 is 0x15. ssfaesctr's 128-bit big-endian counter
+    increment is what [5297] CTR uses (A.2 shows CTR+1 and CTR+2), so SSFAESCTRBegin(K2, Q) is
+    the whole CTR step, and ssfaesctr is in-place safe.
+  - S2V's n = 0 case (V = CMAC(K, <one>)) never arises in SIV: the plaintext is always the last
+    component, even when empty. adCount = 0 means n = 1: D = CMAC(K, <zero>), then the plaintext
+    step. No code path is needed for n = 0.
+  - Component limit ([5297] 2.6 and 7): at most 126 AD components (127 S2V strings). This
+    matches A05's DBC.
+  - S2V with the A09 helpers, under one CMAC context (one key expansion per operation):
+      Begin(K1); Update(0^128); EndRestart -> D
+      for each AD: Update(ad_i); EndRestart -> c; D = dbl(D) xor c
+      ptLen >= 16: Update(pt[0 .. ptLen-16)); Update(pt[ptLen-16 ..) xor D) through a 16-byte
+                   local (the xorend)
+      ptLen <  16: T = dbl(D) xor pad(pt) in a 16-byte local; Update(T)
+      EndRestart -> V; DeInit
+    The plaintext is read in place and never copied, which fits C5 (plaintext const in RAM).
+  - Decrypt order: Q from the received V; CTR(K2, Q) ct -> pt (in place when ct == pt); S2V over
+    pt -> V'; SSFCryptCTMemEq(V', V). On mismatch, zeroize pt[0 .. ctLen) and return false.
+    Encrypt order: S2V reads all of pt first, then CTR writes ct. So Encrypt in place
+    (ct == pt) also works, at no cost (A12).
+  - Partial overlap of pt and ct is not detected by ssfaesgcm either (DBC checks only NULL and
+    sizes). ssfaessiv documents "identical or disjoint" and does not add a pointer-range check.
+  - Stack: the CMAC context (~300 B) and the CTR context (~290 B) are never live together.
+    Keeping S2V and the CTR step in separate static functions lets the compiler reuse the
+    space; T03 measures it.
+  - OpenSSL 3+ supports AES-SIV ("AES-128-SIV" etc., each AAD Update is one component), so the
+    unit test can cross-check against it when libcrypto is linked, as ssfaescmac does. Cross
+    targets build with SSF_CONFIG_HAVE_OPENSSL 0, which leaves the 384- and 512-bit keys with
+    no RFC vector (A11).
+
+7.3 DESIGN (_crypto/ssfaessiv.c)
+  Header types:
+    typedef struct { const uint8_t *data; size_t dataLen; } SSFAESSIVAD_t;            (A05)
+    typedef struct SSFAESSIVCTRContext
+    {
+        SSFAESCTRContext_t ctr;     /* K2 schedule, counter from Q, buffered keystream */
+        uint32_t magic;             /* 'ASIV' */
+    } SSFAESSIVCTRContext_t;
+  Defines: SSF_AESSIV_V_SIZE (16u), SSF_AESSIV_MAX_AD (126u) (a DBC limit, not an opt).
+  static _SSFAESSIVS2V(k1, halfLen, ad, adCount, pt, ptLen, v): per 7.2. Locals D and T are
+    wiped and reported to a scrub hook (_SSFAESSIVScrubTestHook), and the CMAC context is
+    DeInit'd.
+  static _SSFAESSIVQ(v, q): copy, then clear the two bits.
+  SSFAESSIVTag: DBC; S2V.
+  SSFAESSIVEncrypt: DBC (ctSize >= ptLen); S2V -> v; CTR(K2, Q(v)) pt -> ct (one-shot SSFAESCTR).
+  SSFAESSIVDecrypt: DBC (ptSize >= ctLen); CTR(K2, Q(v)) ct -> pt; S2V(pt) -> v'; CT compare;
+    on mismatch SSFCryptSecureZero(pt, ctLen) and return false; wipe v'.
+  SSFAESSIVCTRBegin: DBC (ctx, magic not set, key, keyLen, v); SSFAESCTRBegin(&ctx->ctr,
+    key + half, half, Q(v)); magic set last.
+  SSFAESSIVCTRCrypt: DBC (magic); SSFAESCTRCrypt.
+  SSFAESSIVCTRDeInit: DBC (magic); SSFAESCTRDeInit; zeroize the whole context.
+  Common DBC: key != NULL; keyLen 32 / 48 / 64; ad != NULL || adCount == 0;
+    adCount <= 126; every ad[i].data != NULL || ad[i].dataLen == 0; pt / ct NULL only with
+    length 0; v != NULL.
+
+7.4 API (_crypto/ssfaessiv.h): the A06 final signatures (section 3), plus the unit-test block
+  (void SSFAESSIVUnitTest(void) and the scrub hook pointer).
+
+7.5 CONFIGURATION
+  None (A05: no opt header).
+
+7.6 WIRING (as in 6.6)
+  ssfport.h: SSF_CONFIG_AESSIV_UNIT_TEST (1u) after AESCMAC, and its line in the OR list.
+  unittest/main.c: include and { "ssfaessiv", "AES-SIV (RFC 5297)", SSFAESSIVUnitTest } after
+    ssfaescmac.
+  unittest/build.ninja, build-linux.ninja, build-asan.ninja, build-cross.ninja.in,
+    ssf.vcxproj and .filters: ssfaessiv.c, ssfaessiv_ut.c, ssfaessiv.h.
+
+7.7 TESTS (unittest/_crypto/ssfaessiv_ut.c)
+  T1  RFC 5297 A.1 and A.2: Tag gives V; Encrypt gives V and C; Decrypt gives the plaintext
+      and true. SSFAESSIVCTRBegin with the RFC V leaves ctx.ctr.counter equal to the RFC CTR
+      value (both vectors).
+  T2  In place: Decrypt with ct == pt and Encrypt with ct == pt, both vectors.
+  T3  Tamper, both vectors: every single-bit flip of V, of C, and of each AD component gives
+      false with pt[0 .. ctLen) all zero (pt prefilled with 0xa5, separate and in place). So do
+      dropping the last AD component, swapping two AD components, and an extra empty AD
+      component.
+  T4  Lengths: plaintext 0, 1, 15, 16, 17, 31, 32, 33, 47, 64, 100 with adCount 0, 1 and 3, for
+      all three key sizes: Decrypt(Encrypt) round trip, and Tag equals Encrypt's V. The
+      16-byte case is the xorend threshold.
+  T5  Fixed vectors for 384- and 512-bit keys (A11), so builds without OpenSSL cover them;
+      plus, with OpenSSL linked, a random cross-check against EVP AES-SIV (random key size,
+      AD count 0..4, lengths 0..300).
+  T6  Streaming (C5): Tag, then CTRBegin / Crypt chunks / DeInit equals Encrypt's ciphertext,
+      at every single split point of the A.2 plaintext, byte by byte, and in 64-byte chunks of a
+      300-byte plaintext for each key size. ctx is all zero after DeInit.
+  T7  Edge cases: adCount 0 with ad == NULL; an AD component with data NULL and dataLen 0;
+      empty plaintext with pt / ct NULL; adCount 126 accepted.
+  T8  Zeroization: the scrub hook sees D, T and V' wiped on every path (Tag, Encrypt, Decrypt
+      success and failure).
+  T9  DBC: NULL key / v / ad (adCount > 0) / ad[i].data (dataLen > 0) / pt and ct (length > 0);
+      keyLen 0, 16, 24, 31, 33, 65; adCount 127; ctSize < ptLen; ptSize < ctLen; CTR context
+      double Begin, and Crypt / DeInit unbegun or after DeInit.
+  Mutation check, each must fail a test: (a) xorend onto the first 16 bytes instead of the
+      last, (b) pad path without dbl(D), (c) pad byte 0x80 -> 0x01, (d) Q clears bit 63 only,
+      (e) Q clears bit 31 only, (f) K1 and K2 swapped, (g) Decrypt skips zeroizing on mismatch,
+      (h) AD step without dbl, (i) xorend threshold > 16 instead of >= 16, (j) CMAC(zero) step
+      skipped, (k) Decrypt returns true on mismatch.
+
+7.8 CHECKS (as in 6.8)
+  The ninja build with no warnings; an ssfaessiv-only driver (with ssfaescmac, ssfaesctr,
+  ssfaes, ssfcrypt) on the host, under ASan / UBSan, with OpenSSL off, and under qemu on mips,
+  powerpc and i686; Cortex-M4 / M0+ -Werror compile; gcov on ssfaessiv.c; unit-test-off
+  compile; doccheck. Full ./ssf not run unless asked.
+
+7.9 TDD SEQUENCE (one commit)
+  S1  Generate the A11 vectors with the oracle (scratch script, not committed unless A11 says
+      so). Wiring, header, stub .c, T1..T9 written; red.
+  S2  Implement 7.3; T1..T9 green.
+  S3  Mutation check, gcov, ASan / UBSan, OpenSSL-off run, qemu runs, ARM and unit-test-off
+      compiles.
+  S4  Minimal ssfaessiv.md (purpose, API list, the in-place / disjoint rule, deterministic-use
+      note, sources, A08 statement; full docs in T03); record the result in 7.11. Commit.
+
+7.10 DECISIONS FOR THIS TASK (ask one at a time; not yet asked)
+  A11 Coverage for 384- and 512-bit keys without OpenSSL (RFC 5297 has 256-bit vectors only).
+      (a) Recommended: a few fixed vectors (each key size, lengths 0, 15, 16, 47 and 100, AD
+          counts 0, 1 and 3) generated with Python cryptography's AESSIV as a black-box oracle
+          and pasted into ssfaessiv_ut.c. The generator stays in the scratchpad; V01 commits the
+          generator and a larger header.
+      (b) Commit the generator script under unittest/tools/ now (as gen_cctv_mlkem.py).
+      (c) No fixed vectors in T02: rely on the OpenSSL cross-check on the host, and on V01.
+  A12 Encrypt in place (ct == pt).
+      (a) Recommended: allowed and tested. It costs nothing, because S2V reads all of pt before
+          CTR writes ct.
+      (b) Not allowed (ct and pt must be disjoint for Encrypt; only Decrypt may run in place).
+
+7.11 RESULT
+  (filled in when T02 is done)

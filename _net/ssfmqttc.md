@@ -11,6 +11,8 @@ buffers, two callbacks, and a table of options including the subscription set. P
 and timers run on the [ssfsm](../_fsm/README.md) state machine; transport I/O and delivery to
 the application run in `SSFMQTTCTask()`. Both are driven from one application loop on one thread.
 
+<!-- doccheck: include ssfmqttc.h ssfsm.h ssfnetsock.h -->
+
 [Dependencies](#dependencies) | [Design](#design) | [Lifecycle](#lifecycle) | [Buffers](#buffers) | [Callbacks](#callbacks) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
 
 <a id="dependencies"></a>
@@ -165,7 +167,7 @@ Init ──► STOPPED ──Start()──► CONNECTING ──CONNACK──► 
 | `SSF_MQTTC_STATE_STOPPED` | Initialized, not running. `Start()` and `DeInit()` are valid here only. |
 | `SSF_MQTTC_STATE_CONNECTING` | Transport opening, CONNECT sent, awaiting CONNACK. |
 | `SSF_MQTTC_STATE_SUBSCRIBING` | CONNACK accepted, SUBSCRIBE queued, awaiting SUBACK. Skipped when no subscriptions are configured. |
-| `SSF_MQTTC_STATE_CONNECTED` | Session up and every subscription granted. The only state in which `TxPublish()` succeeds. |
+| `SSF_MQTTC_STATE_CONNECTED` | Session up and the SUBACK received: each filter granted, possibly at a lower QoS, or refused and retried (see `SSFMQTTCGetSubResult()`). The only state in which `TxPublish()` succeeds. |
 | `SSF_MQTTC_STATE_RECONNECT_WAIT` | Attempt failed or connection lost; waiting out the backoff. |
 | `SSF_MQTTC_STATE_STOPPING` | `Stop()` called with a session up; flushing the tx queue, then DISCONNECT, the transport's `shutdown()`, and close. |
 
@@ -292,7 +294,7 @@ brokers may deliver matching and retained packets ahead of SUBACK.
 | Field | Meaning |
 |-------|---------|
 | `topic`, `topicLen` | NUL terminated, shorter than the topic constant. Valid only during the callback. The bytes are as the broker sent them, always well-formed UTF-8 without U+0000, `+` or `#` (a topic that is not ends the connection with `PROTOCOL`). They may hold controls (U+0001 to U+001F, U+007F to U+009F) or noncharacters, which MQTT only advises against; check for them before printing a topic or using it as a name. |
-| `payload`, `payloadLen` | Valid only during the callback. `payload` is NULL when the length is 0. |
+| `payload`, `payloadLen` | Valid only during the callback. `payload` is never NULL; when `payloadLen` is 0 it must not be read. |
 | `qos` | 0 or 1. |
 | `retain` | Set by the broker when delivering a retained message. |
 | `dup` | The wire DUP flag as sent by the broker. |
@@ -452,9 +454,12 @@ static void OnEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason)
     if (event == SSF_MQTTC_EVENT_READY) printf("ready\n");
 }
 
-SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
-SSFNetSockInit(&sock, SSF_NETSOCK_TYPE_TCP);
-SSFMQTTCInit(&sock.transport, 4, 512, 1024, OnRxPublish, &rxPublishCount, OnEvent, NULL);
+void AppInit(void)
+{
+    SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
+    SSFNetSockInit(&sock, SSF_NETSOCK_TYPE_TCP);
+    SSFMQTTCInit(&sock.transport, 4, 512, 1024, OnRxPublish, &rxPublishCount, OnEvent, NULL);
+}
 ```
 
 ---
@@ -528,7 +533,10 @@ static const SSFMQTTCOpts_t opts =
     .reconnectMaxWait = SSF_TICKS_PER_SEC * 60,
 };
 
-SSFMQTTCStart(&opts);
+void AppStart(void)
+{
+    SSFMQTTCStart(&opts);
+}
 ```
 
 <a id="ex-will"></a>
@@ -566,9 +574,12 @@ static void OnEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason)
 /* opts.willOpt = &will; ... SSFMQTTCStart(&opts); */
 
 /* Orderly shutdown: say offline first, since Stop()'s DISCONNECT cancels the will */
-(void)SSFMQTTCTxPublish("devices/0001/status", (const uint8_t *)"offline", 7, SSF_MQTTC_QOS_1,
-                        true, NULL, NULL);
-SSFMQTTCStop();     /* Stop() flushes the queue before DISCONNECT */
+void AppShutdown(void)
+{
+    (void)SSFMQTTCTxPublish("devices/0001/status", (const uint8_t *)"offline", 7,
+                            SSF_MQTTC_QOS_1, true, NULL, NULL);
+    SSFMQTTCStop();     /* Stop() flushes the queue before DISCONNECT */
+}
 ```
 
 ---
@@ -664,13 +675,18 @@ Asserts if not initialized, or if called from inside the rxPublish callback.
 **Example:**
 
 ```c
-for (;;)
-{
-    SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
+void WaitForTransportOrTimeout(SSFPortTick_t to);  /* Platform specific */
 
-    SSFSMTask(&to);
-    SSFMQTTCTask(&to);
-    WaitForTransportOrTimeout(to);                /* platform specific */
+void AppLoop(void)
+{
+    for (;;)
+    {
+        SSFPortTick_t to = SSF_MAX_NEXT_TIMEOUT;
+
+        SSFSMTask(&to);
+        SSFMQTTCTask(&to);
+        WaitForTransportOrTimeout(to);
+    }
 }
 ```
 
@@ -717,16 +733,20 @@ static void OnPublished(void *ctx, bool isPublished)
     printf("publish %u %s\n", (unsigned)(uintptr_t)ctx, isPublished ? "ok" : "lost");
 }
 
-if (SSFMQTTCIsReady())
+void AppPublish(void)
 {
-    const char *msg = "21.5";
-    if (SSFMQTTCTxPublish("sensors/0001/temperature", (const uint8_t *)msg, strlen(msg),
-                          SSF_MQTTC_QOS_1, false, OnPublished, (void *)(uintptr_t)42) == false)
-    { /* no tx block free or packet too large; try again later */ }
+    if (SSFMQTTCIsReady())
+    {
+        const char *msg = "21.5";
+        if (SSFMQTTCTxPublish("sensors/0001/temperature", (const uint8_t *)msg, strlen(msg),
+                              SSF_MQTTC_QOS_1, false, OnPublished, (void *)(uintptr_t)42) ==
+            false)
+        { /* no tx block free or packet too large; try again later */ }
 
-    /* Retained: a dashboard that subscribes later still sees the device's state */
-    (void)SSFMQTTCTxPublish("devices/0001/state", (const uint8_t *)"on", 2, SSF_MQTTC_QOS_1,
-                            true, NULL, NULL);
+        /* Retained: a dashboard that subscribes later still sees the device's state */
+        (void)SSFMQTTCTxPublish("devices/0001/state", (const uint8_t *)"on", 2,
+                                SSF_MQTTC_QOS_1, true, NULL, NULL);
+    }
 }
 ```
 
@@ -786,6 +806,8 @@ than `subCount`.
 allow (a report on a refused topic is dropped silently):
 
 ```c
+extern const SSFMQTTCSub_t subs[2];                           /* The table passed to Start() */
+
 static void ReportSubs(void)
 {
     char msg[160];
@@ -793,7 +815,7 @@ static void ReportSubs(void)
     uint32_t i;
     uint8_t r;
 
-    for (i = 0; i < (sizeof(subs) / sizeof(subs[0])); i++)    /* The table passed to Start() */
+    for (i = 0; i < (sizeof(subs) / sizeof(subs[0])); i++)
     {
         if (SSFMQTTCGetSubResult(i, &r) && (r == SSF_MQTTC_SUB_REFUSED))
         {

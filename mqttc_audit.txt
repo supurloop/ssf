@@ -25,7 +25,7 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              changed.
 Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
              C13 lists what was checked and found sound.
-             Fixed: C01, C02, C03, C04, C05, C06, C07, C08, C09, C10, P01, P02, P03.
+             Fixed: C01 to C11, P01, P02, P03.
 
 Summary
 -------
@@ -374,17 +374,22 @@ C10. Minor ordering and timing nuances                                          
              contract. Checked: SSFMQTTC, SSFAWSProv unit tests; the thread0 row; doccheck (only
              the C11 item 11 failure).
 
-C11. Doc vs code mismatches                                                          INFO
+C11. Doc vs code mismatches                                                          INFO  DONE
     1. ssfmqttc.md:591: "safe to DeInit" from the STOPPED callback (C04). DONE with C04.
     2. ssfmqttc.md:261-262, :651-653: "exactly once, within txPublishTimeout": broken by C01
        (never fires after Stop(); may report true for a publish sent before CONNECT) and C06.
        DONE with C01 and C06.
     3. ssfmqttc.md:163, :389, ssfmqttc.h:205 (and the STATE_CONNECTED comment): "every / all
        subscriptions granted". READY also follows refused filters (SUBSCRIBE_REFUSED, as
-       ssfmqttc.md:174 itself says).
+       ssfmqttc.md:174 itself says). DONE: the CONNECTED state row, the STATE_CONNECTED
+       comment and the IsReady() comment now say the SUBACK was received, each filter granted
+       (possibly at a lower QoS) or refused and retried, with GetSubResult() for refusals.
     4. ssfmqttc.md:282: "payload is NULL when the length is 0". The code always points past
        the topic NUL (ssfmqttc.c:1222). PROVED: ProbeEmptyPayload "payloadLen=0
-       payload=0x39d21984". Harmless; fix the doc or set NULL.
+       payload=0x39d21984". Harmless; fix the doc or set NULL. DONE (doc): payload is never
+       NULL and must not be read when payloadLen is 0. ScenarioRxPublish pins it (the empty QoS 0
+       PUBLISH: payload non-NULL, just past the topic's NUL); a mutation setting it to NULL
+       for an empty payload fails there.
     5. ssfmqttc.md:571, :179, :203: drops after Stop() (C08). DONE with C08.
     6. ssfmqttc.md:335-340: "defaults allow for this with margin" (C03). DONE with C03.
     7. ssfmqttc.md:651 ("valid only when IsReady()") with :181 (GetState() shows the failed
@@ -394,9 +399,16 @@ C11. Doc vs code mismatches                                                     
        accepted (P03). DONE with P03.
     9. ssfmqttc.md:345-346: "does not copy the password" (C05). DONE with C05.
     10. mqtt_rfc_audit.txt MQTT-IOP-05 status text still says "printable ASCII"; code and
-        docs now validate full UTF-8. Stale text, not a regression.
+        docs now validate full UTF-8. Stale text, not a regression. DONE: a dated
+        "Superseded" note under the IOP-05 status names 5badf29 and the current rules.
     11. ssfmqttc.md:249-250: the SSFMQTTCEventFn_t snippet fails doccheck (unknown types
         SSFMQTTCEvent_t, SSFMQTTCReason_t); it fails at 6bdb4a6 too. Found while fixing C03.
+        DONE: ssfmqttc.md had no doccheck include line, so ssfmqttc.h was never included.
+        doccheck stops at the first failing block, so this one hid the rest: with the line
+        added, six examples failed too (bare statements at file scope; an undeclared
+        platform wait; ReportSubs using the subs table of another example). They now wrap
+        their statements in App*() functions, declare WaitForTransportOrTimeout() and the
+        subs table. All 19 blocks compile.
 
 C12. Test coverage gaps                                                              INFO
     ssfmqttc_ut.c has no test for:

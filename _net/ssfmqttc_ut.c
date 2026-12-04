@@ -1266,6 +1266,9 @@ static void _SSFMQTTCUTScenarioRxPublish(void)
     SSF_ASSERT(_utRxPublishCount == 2);
     SSF_ASSERT(strcmp(_utRxTopic, "u") == 0);
     SSF_ASSERT(_utRx.payloadLen == 0);
+    /* An empty payload is not NULL: it points just past the topic's NUL (C11 item 4) */
+    SSF_ASSERT(_utRxPayloadAt != NULL);
+    SSF_ASSERT(_utRxPayloadAt[-1] == 0);
     SSF_ASSERT(_utRx.qos == SSF_MQTTC_QOS_0);
     SSF_ASSERT(_utRx.retain);
     SSF_ASSERT(_utRx.dup == false);

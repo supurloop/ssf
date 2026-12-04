@@ -182,6 +182,11 @@ MQTT-IOP-05  Outbound strings are not checked for UTF-8, wildcards in topic name
                name or will topic (SSFMQTTPktIsValidTopic(), the new SSFMQTTPktIsValidFilter()
                function, and the CONNECT encoder). Client id rules (1..23 of [0-9a-zA-Z]
                guaranteed) are documented, not enforced. Inbound topics are not restricted.
+  Superseded : (2026-11-29, 5badf29, AWSPROV-G11) The printable-ASCII limit is gone: outbound
+               strings may be any well-formed UTF-8 (RFC 3629, checked with ssfutf8) without
+               U+0000, controls or noncharacters, so cafe with an accent is accepted. Inbound
+               topics must be well-formed UTF-8 without U+0000 (else PROTOCOL). The wildcard
+               and filter rules above still hold; ssfmqttc.md "UTF-8 strings" has the detail.
 
 MQTT-IOP-06  PUBACK can be sent after DISCONNECT during Stop()
   Probability: LOW

@@ -73,7 +73,7 @@ typedef enum
     SSF_MQTTC_STATE_STOPPED,         /* Initialized, not running */
     SSF_MQTTC_STATE_CONNECTING,      /* Transport opening / CONNECT sent / awaiting CONNACK */
     SSF_MQTTC_STATE_SUBSCRIBING,     /* CONNACK accepted, SUBSCRIBE queued, awaiting SUBACK */
-    SSF_MQTTC_STATE_CONNECTED,       /* Session up; all declared subscriptions granted */
+    SSF_MQTTC_STATE_CONNECTED,       /* Session up; SUBACK received, refused filters retried */
     SSF_MQTTC_STATE_RECONNECT_WAIT,  /* Attempt failed or connection lost; backoff before retry */
     SSF_MQTTC_STATE_STOPPING,        /* Stop requested; flushing, DISCONNECT sent, closing */
     SSF_MQTTC_STATE_MAX
@@ -202,7 +202,7 @@ bool SSFMQTTCGetSubResult(uint32_t index, uint8_t *resultOut);
 /* SUBSCRIBING or CONNECTED: session is up */
 #define SSFMQTTCIsConnected() ((SSFMQTTCGetState() == SSF_MQTTC_STATE_SUBSCRIBING) || \
                                (SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTED))
-/* CONNECTED, link open: all subscriptions granted, possibly at a lower QoS; may txPublish */
+/* CONNECTED, link open: SUBACK received (see GetSubResult for refusals); may txPublish */
 bool SSFMQTTCIsReady(void);
 
 /* --------------------------------------------------------------------------------------------- */

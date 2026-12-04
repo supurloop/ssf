@@ -30,7 +30,8 @@ Status     : DRAFT 2026-12-04. Work in worktree ../ssf-aessiv, branch aessiv (of
              2026-12-04; A09..A10 approved 2026-12-04.
              T01 done 2026-12-04 (section 6.11). T02 detailed plan (section 7)
              written 2026-12-04; A11..A12 approved 2026-12-04.
-             T02 done 2026-12-04 (section 7.11). Next: T03 (docs, Resources).
+             T02 done 2026-12-04 (section 7.11). T03 detailed plan (section 8)
+             written 2026-12-04; its decision A13 not yet asked.
 
 Layout
   Section 1  What the file system needs (consumer contract).
@@ -40,6 +41,7 @@ Layout
   Section 5  Working in parallel with the FS tasks.
   Section 6  AESSIV-T01 detailed plan (ssfaescmac).
   Section 7  AESSIV-T02 detailed plan (ssfaessiv).
+  Section 8  AESSIV-T03 detailed plan (documentation, Resources, style audit).
 
 
 1. CONSUMER CONTRACT (from fs_plan.txt)
@@ -602,3 +604,112 @@ existing module changes (ssfaescmac is used through its A03 API and A09 helpers)
     - 7.3 listed DBC on every AD component; it is done by a static helper,
       _SSFAESSIVADValid, called inside SSF_REQUIRE (SSF_REQUIRE is always compiled in).
     - T7 also checks that one empty AD component gives a different V than no AD.
+
+
+8. AESSIV-T03 DETAILED PLAN: documentation, Resources, source style audit
+=========================================================================
+Written 2026-12-04, before the task starts. Where this differs from the T03 entry in section 4,
+this section wins. One commit. The source changes are non-functional (comments, DBC on static
+helpers, parentheses), so T01 / T02's tests and mutation checks are the safety net (8.8).
+
+8.1 SCOPE
+  In : full ssfaescmac.md and ssfaessiv.md in SSF style; _crypto/README.md rows; top-level
+       README Interfaces-table rows; Resources measured with tools/stack-usage/ranges.py; a
+       claude.ssf style audit of ssfaescmac.{c,h} and ssfaessiv.{c,h} with the fixes; the
+       ssfusexport.h question (A13).
+  Out: new vectors, the committed generator, configuration rows (V01); ssfversion.h history
+       (release bookkeeping, left to the user); behavior changes of any kind.
+
+8.2 FINDINGS THAT SHAPE THE WORK
+  - Resources method (README "Interfaces"): ranges.py at a commit (the working tree is not
+    used), Cortex-M4, arm-none-eabi-gcc 15.2 -Os, thread support off, unit tests off. Neither
+    module has _opt levers, so there is one figure per module, not a range ("No levers.", as
+    in ssfaesctr.md). A first run at HEAD 0f4617f (default config, 4 s) gives:
+      ssfaescmac  flash 877 B    ram 0  stack 480 B (SSFAESCMAC)
+      ssfaessiv   flash 1,192 B  ram 0  stack 576 B (SSFAESSIVDecrypt)
+    So the CMAC and CTR contexts are not stacked in one frame (7.2's concern). The README rows
+    use these rounded the README way (880 B, 1.2 KB, 480 B, 580 B), re-measured after the audit
+    fixes.
+  - ranges.py can measure the uncommitted audit result with --commit $(git stash create),
+    the same technique run.sh uses, so the figures in the commit describe the committed code.
+  - claude.ssf audit, issues already seen in the T01 / T02 code:
+      S-a Function header comments longer than one line: ssfaescmac.c (_SSFAESCMACDblNoCheck,
+          _SSFAESCMACFinal, SSFAESCMACUpdate, _SSFAESCMACEndRestart) and ssfaessiv.c
+          (_SSFAESSIVS2V, _SSFAESSIVQ, SSFAESSIVEncrypt, SSFAESSIVDecrypt). Shorten to one
+          line; move anything useful to callers into the .md.
+      S-b Inline comments longer than one line: _SSFAESCMACFinal "Hold-back means ..." (2
+          lines); the 3-line "Internal to ssfaessiv" block in ssfaescmac.h (move it to the .md
+          and keep a one-line pointer).
+      S-c Conditionals without the question / "Yes, ..." / "No, ..." comments:
+          _SSFAESCMACFinal (xLen == 16), _SSFAESSIVS2V (ptLen >= 16), SSFAESSIVDecrypt (!ok).
+      S-d DBC on all functions: the static helpers _SSFAESSIVADValid, _SSFAESSIVS2V,
+          _SSFAESSIVQ and _SSFAESSIVCTR run once per operation, not per block, so the
+          timing-critical exception does not apply; add SSF_REQUIRE on their parameters.
+          _SSFAESCMACDblNoCheck runs per S2V component inside checked callers, so it stays
+          without DBC (the exception) and is listed in ssfaescmac.md.
+      S-e Comments naming an audit ("dbc_hot_audit.txt item C", copied from ssfaesctr's
+          pattern) break "comments ... should not indicate ... audits". Reword to intent ("ctx
+          magic checked above; the schedule is valid with it"). ssfaesctr / gcm / ccm and the
+          ssfaes.h line are not touched (other modules, out of scope).
+      S-f Parentheses on non-trivial expressions: pt[ptLen - SSF_AESSIV_BLOCK_SIZE + i] becomes
+          pt[(ptLen - SSF_AESSIV_BLOCK_SIZE) + i]; sweep for others.
+    The audit reads both files line by line against every claude.ssf rule; S-a .. S-f are the
+    starting list, not the limit.
+  - _crypto/ssfusexport.h lists crypto modules for the US export notice. ssfsha3 and ssfmlkem
+    are already missing from it (A13).
+
+8.3 DOCUMENTATION (structure from ssfaesctr.md / ssfaesgcm.md)
+  ssfaescmac.md: title and intro; Dependencies; Notes (tag truncation and SP 800-38B Appendix A
+    guidance, verify with SSFCryptCTMemEq, context lifecycle and zero-init, secrets held,
+    branch-free dbl, sources and the A08 statement, the DBC-exempt helper list per claude.ssf);
+    Internal interface (the A09 helpers, for ssfaessiv only); Configuration (none; the
+    unit-test switch); Resources; API Summary with "e.g." links; Function Reference for the five
+    public functions (signature, parameter table, Returns, an example each, doccheck-compiled).
+  ssfaessiv.md: title and intro; Dependencies; Notes (key split, V as IV and tag, AD components
+    and nonce use, in place vs overlap, deterministic-use leakage, constant-time verify and
+    zeroize on failure, why decrypt releases nothing on failure, sources and A08); Streaming
+    usage (the C5 flow: Tag, then CTRBegin / chunks / DeInit, with the consumer contract C3..C5
+    shown as code); Threat model (what SIV protects, what determinism reveals, key reuse with
+    other modes not allowed); Configuration; Resources; API Summary; Function Reference for the
+    six functions, each with an example.
+  Both: every ```c block compiles under tools/doccheck (or carries a skip marker with a reason).
+
+8.4 READMEs
+  _crypto/README.md: rows for ssfaescmac and ssfaessiv after ssfaesctr, in the existing format.
+  README.md Interfaces table, after AES-CTR:
+    | [AES-CMAC](_crypto/ssfaescmac.md) | AES-CMAC message authentication (RFC 4493, NIST
+      SP 800-38B), AES-128/192/256, one-shot and incremental | <flash> | — | <stack> | — | Yes |
+    | [AES-SIV](_crypto/ssfaessiv.md) | AES-SIV deterministic authenticated encryption (RFC 5297),
+      256/384/512-bit keys, with tag-only and streaming CTR | <flash> | — | <stack> | — | Yes |
+
+8.5 CONFIGURATION
+  None.
+
+8.6 WIRING
+  None beyond A13.
+
+8.7 SEQUENCE (one commit)
+  S1  Style audit of the four files; apply the fixes (S-a .. S-f and anything else found).
+  S2  Re-run both module drivers (host and OpenSSL off), ASan / UBSan, and both mutation
+      scripts. All tests green and all mutants killed shows the edits changed no behavior.
+      ninja build, 0 warnings.
+  S3  ranges.py --only default --commit $(git stash create); record the figures.
+  S4  Write both .md files in full; README rows; doccheck on both; A13 if approved.
+  S5  Record the result in 8.10. Commit.
+
+8.8 CHECKS
+  As in S2 and S4: module drivers green (host, ASan / UBSan, OpenSSL off); all T01 and T02
+  mutants still killed; ninja 0 warnings; Cortex-M4 / M0+ -Werror compile; doccheck pass on
+  both .md files; no line over 100 columns and no non-ASCII in the .c / .h files. qemu runs
+  are not repeated (no behavior change; V01 runs the cross targets). Full ./ssf not run unless
+  asked.
+
+8.9 DECISIONS FOR THIS TASK (ask one at a time; not yet asked)
+  A13 _crypto/ssfusexport.h (US export notice list of crypto modules).
+      (a) Recommended: add ssfaescmac and ssfaessiv lines in the existing format, and leave
+          the existing ssfsha3 / ssfmlkem gap for you to handle separately.
+      (b) Add all four (ssfaescmac, ssfaessiv, ssfsha3, ssfmlkem).
+      (c) Leave ssfusexport.h unchanged.
+
+8.10 RESULT
+  (filled in when T03 is done)

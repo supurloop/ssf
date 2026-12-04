@@ -3130,3 +3130,51 @@ D95  Interrupted erase that leaves the header intact.
   without padding, no obsolete mark (only after D95). Survivors: no read-time extent CRC
   check (equivalent under cuts: Mount rejects torn versions by CRC; decay is FS-V02) and
   0xFF padding (killed by the full suite's WriteRead padding check).
+
+
+27. FS-V02 DETAILED PLAN: DECAY SUITE
+-------------------------------------
+Implements D55 (Q01: R01 also covers decay after a successful write).
+
+27.1 Scope
+  In : normal suite: every bit of one data sector's header region and slot area, plus
+       ~2,000 seeded flips across the whole volume (data, slots, headers, status and
+       obsolete units, erased gaps; both 0->1 and 1->0); opt-in SSF_FS_BITFLIP_FULL_TEST:
+       every bit of the volume; plain and encrypted volumes; oracle per flip.
+  Out: endurance (FS-V03).
+
+27.2 Findings (measured 2026-12-04)
+  - Header region is a single point of failure. Flipping each of the 512 bits of a data
+    sector's header region (P = 16: 36-byte header padded to 48, 16-byte obsolete unit)
+    with 5 files in the sector: 416 flips (every header and obsolete-unit bit) lost all 5
+    files; the 96 padding bits were harmless. A bad header CRC or a programmed obsolete unit
+    retires the whole sector at Mount (D26, D27), so one flipped bit loses every record in
+    it. This breaks Q01 ("the per-record CRC isolates the damage to that file"). See D96.
+  - Slots and data meet Q01 by construction: a flipped slot bit fails that slot's CRC (one
+    extent of one file); a flipped data bit fails that extent's CRC; the file falls back to
+    its previous version (OLDER_VERSION) or reads CORRUPT/missing. Slot status units are
+    only the end-of-slot-area marker (D84): a 1->0 flip there just extends the slot area.
+  - Flips of erased cells (1->0) in a gap make a later program land on a 0 bit. Real NOR
+    leaves the bit 0 and the read-back verify fails (D86 handles it); ssffssim instead
+    asserts (program of a unit that is not fully erased). The simulator must let a program
+    land on bits that SSFFSSimFlipBit cleared: it records flipped offsets (bounded list, like
+    the unreadable list), skips the erased-check for them, and programs with AND. No
+    decision needed unless you object.
+  - The walker (_SSFFSCheckForTest) checks a clean volume; decayed state legitimately
+    breaks its rules (non-0xFF gaps, undecodable slots), so the decay oracle does not use it.
+
+D96  Header-region decay.
+     (a) Two header copies and two obsolete units per sector. Mount uses a sector if either
+         header copy is valid; it is retired only when both obsolete units are programmed
+         (reclaim programs both before the erase). Format and reclaim write both copies.
+         On-flash format v1 changes (not yet released): header region 37 -> 74 bytes at
+         P = 1, 64 -> 128 at P = 16 (capacity -0.9% / -1.6% on 4 KB sectors). One flipped
+         bit then never loses a sector.
+     (b) Mount accepts a sector whose header is bad if its slots decode, taking the
+         volume's geometry and generation from other sectors. No format change, but a
+         sector from an interrupted Format (older generation) or one already retired could
+         then resurrect old or removed files.
+     (c) Accept: a header-region flip loses that sector's files (each falls back to a
+         previous version in another sector if one exists). Amend Q01 to cover slots and
+         data only; document it.
+     Recommend (a): it meets Q01 as approved, at ~1-2% capacity, with no resurrection risk.

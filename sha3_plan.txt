@@ -25,7 +25,9 @@ Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
              P02 Public test vectors are one facet of validation, not all of it (section 5).
 Status     : DRAFT 2026-12-03. Tradeoff decisions D01..D04 chosen by the user 2026-12-03.
              D05..D12 approved as recommended 2026-12-03. Q2 (HMAC-SHA3 only when SHA-3 is
-             enabled) and Q3 (whole CAVP files; D13) answered 2026-12-03. No code written.
+             enabled) and Q3 (whole CAVP files; D13) answered 2026-12-03.
+             T01 detailed plan (section 10) written 2026-12-03: U01..U06 approved 2026-12-03
+             (all as recommended). No code written.
 
 Layout
   Section 1  Requirements: what FIPS 202 defines, and what dependent modules need.
@@ -37,6 +39,7 @@ Layout
   Section 7  Tasks (SHA3-Tnn), order and dependencies.
   Section 8  Out of scope / deferred.
   Section 9  Open questions.
+  Section 10 SHA3-T01 detailed plan (skeleton, wiring, Keccak-f[1600]).
 
 
 1. REQUIREMENTS
@@ -365,4 +368,147 @@ Approved by the user 2026-12-03 (asked one at a time):
   Q1 D05..D12: approved as recommended 2026-12-03.
   Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4).
   Q3 CAVP vectors: whole files, 2026-12-03 (D13).
-  None open. Next: the SHA3-T01 detailed plan.
+  None open. T01 decisions U01..U06 approved (section 10.10). Next: implement T01.
+
+
+10. SHA3-T01 DETAILED PLAN: skeleton, wiring, Keccak-f[1600]
+============================================================
+Supersedes the T01 entry in section 7 where they differ. One commit, done TDD (10.9). New
+module files plus integration wiring; no existing module's code changes.
+
+10.1 SCOPE
+  In : _crypto/ssfsha3.h / .c / .md / _ut.c; _opt/ssfsha3_opt.h; the wiring of 3.3; the
+       public SSFSHA3KeccakF1600; the three constant tables (D11); the per-permutation wipe
+       and its scrub hook (D04); spec-derived and known-answer tests of the permutation;
+       first size / stack / speed numbers for the permutation (U05).
+  Out: the context type and the sponge, hash and XOF layers (T02, T03); lane load/store from
+       bytes (T02); CAVP .rsp files and their generator (T02, D13); HMAC (T05).
+
+10.2 FINDINGS THAT SHAPE THE DESIGN
+  - ssfsha2 (ssfsha2.c:41-45, 212-213): wipes its message schedule with SSFCryptSecureZero and
+    then fires _SSFSHA2ScrubTestHook(buf, len) under the unit test; ssfsha3 copies this shape.
+  - ssfsha2_ut.c: OpenSSL cross-checks behind SSF_CONFIG_HAVE_OPENSSL (ssfport.h:72-73, on by
+    default on hosts); DBC tests with SSF_ASSERT_TEST. OpenSSL has no raw Keccak-f API, so T01
+    has no OpenSSL check; it starts in T02.
+  - Wiring precedent (ssfsha2): ssfport.h flag (line 100) and the unit-test OR list
+    (line 193); main.c table (line 141); build.ninja, build-linux.ninja, build-asan.ninja,
+    tools/cross-test/build-cross.ninja.in, ssf.vcxproj, ssf.vcxproj.filters; _crypto/README.md
+    row. The shell build scripts do not list sources (they run ninja).
+  - CAVP precedent: tools/cavs_data/*.rsp committed, tools/gen_cavs_aes.py emits
+    _crypto/cavs_aes_kat.h (1.4 MB). D13 follows it in T02.
+  - tools/stack-usage/run.sh measures static stack per entry point and linked flash per
+    prefix on Cortex-M -Os: used for U05.
+  - Rho offsets (Algorithm 2) for the 24 non-(0,0) lanes are all in 1..63, so a rotate never
+    needs a shift by 0 or 64 (checked by test T2, not assumed).
+  - FIPS 202 Algorithm 7 (Keccak-p[b, nr]) runs rounds ir = 12+2l-nr .. 12+2l-1; for
+    Keccak-f[1600] (l = 6, nr = 24) that is ir = 0..23. A per-round function (U01) keeps a
+    later Keccak-p[1600, 12] (TurboSHAKE, deferred) a one-line addition.
+
+10.3 DESIGN
+  Permutation (from FIPS 202 3.2.1-3.2.5 and Algorithm 7; lane (x, y) at index x + 5y):
+    static void _SSFSHA3Round(uint64_t *a, _SSFSHA3Temp_t *t, uint8_t ir)
+      theta  t->c[x] = a[x] ^ a[x+5] ^ a[x+10] ^ a[x+15] ^ a[x+20]
+             d = t->c[(x+4)%5] ^ ROL(t->c[(x+1)%5], 1); a[x+5y] ^= d
+      rho+pi walk the 24-lane pi cycle from lane (1,0): carry one lane in t->carry, rotate it
+             by _SSFSHA3Rho[i] and store it at _SSFSHA3Pi[i] (derived per 10.2 and D11)
+      chi    per row: copy the 5 lanes to t->row, a[x] = row[x] ^ ((~row[x+1]) & row[x+2])
+      iota   a[0] ^= _SSFSHA3RC[ir]
+    static void _SSFSHA3KeccakF1600(uint64_t *a)
+      _SSFSHA3Temp_t t; for ir 0..23 _SSFSHA3Round(a, &t, ir);
+      SSFCryptSecureZero(&t, sizeof(t)); _SSF_SHA3_SCRUB_HOOK(t)
+    _SSFSHA3Temp_t: { uint64_t c[5]; uint64_t row[5]; uint64_t carry; } (88 B).
+    ROL64(v, n): ((v << n) | (v >> (64 - n))) for n in 1..63 only; a macro, no branch.
+  Public:
+    void SSFSHA3KeccakF1600(uint64_t state[SSF_SHA3_STATE_LANES])
+      SSF_REQUIRE(state != NULL); _SSFSHA3KeccakF1600(state);
+  DBC-exempt (listed in ssfsha3.md): _SSFSHA3Round, _SSFSHA3KeccakF1600 (claude.ssf
+  timing-critical exception; their only callers validate).
+  No byte access, no table index derived from data, no data-dependent branch: constant time
+  and endian-neutral by construction.
+
+10.4 API ADDED IN T01 (_crypto/ssfsha3.h)
+  SSF_SHA3_STATE_LANES (25u), SSF_SHA3_STATE_BYTE_SIZE (200u), the digest and rate size
+  constants of 3.1 (constants only; used from T02).
+  void SSFSHA3KeccakF1600(uint64_t state[SSF_SHA3_STATE_LANES]);
+  Unit-test block: void SSFSHA3UnitTest(void);
+                   extern void (*_SSFSHA3ScrubTestHook)(const void *buf, size_t len);
+                   void _SSFSHA3UTRound(uint64_t *state, uint8_t ir);   (U01 seam)
+  (U04: the context type and other functions are declared by the tasks that implement them.)
+
+10.5 CONFIGURATION (_opt/ssfsha3_opt.h, included from ssfoptions.h)
+  /* ssfsha3 enabled */
+  #define SSF_SHA3_CONFIG_ENABLE (1u)
+  ssfsha3.c compiles to nothing when it is 0 (pattern of the other *_CONFIG_ENABLE modules).
+
+10.6 WIRING (integration, no module code)
+  ssfoptions.h: #include "ssfsha3_opt.h".
+  ssfport.h: SSF_CONFIG_SHA3_UNIT_TEST (1u) after SHA2, and its line in the unit-test OR list.
+  main.c: include and { "ssfsha3", "SHA3 and SHAKE", SSFSHA3UnitTest }.
+  build.ninja, build-linux.ninja, build-asan.ninja, tools/cross-test/build-cross.ninja.in,
+  ssf.vcxproj, ssf.vcxproj.filters: ssfsha3.c, ssfsha3_ut.c, ssfsha3.h, ssfsha3_opt.h.
+  _crypto/README.md: an ssfsha3 row marked "in development; T01 permutation".
+  Not touched: tools/config-matrix/features.sh (rows come with T06).
+
+10.7 TESTS (_crypto/ssfsha3_ut.c)
+  T1  Constant tables from the specification, computed in the test, compared with the
+      module's tables through the round seam and known-answer behavior:
+        RC[ir] from rc(t) (Algorithm 5) and Algorithm 6 (bit 2^j - 1 = rc(j + 7 ir), j 0..6);
+        rho offsets from Algorithm 2 ((t+1)(t+2)/2 mod 64 along the (x,y) walk);
+        pi mapping from Algorithm 3 (A'[x,y] = A[(x+3y) mod 5, x]).
+  T2  Spec oracle (U02): a literal, unoptimized transcription in the test of theta, rho, pi,
+      chi, iota (Algorithms 1-4 and 6) on a 5x5 array, run on 1000 pseudo-random states
+      (ssfprng with a fixed seed) for each ir 0..23 and compared with _SSFSHA3UTRound; and for
+      the full 24 rounds against SSFSHA3KeccakF1600. Also checks every rho offset is 1..63.
+  T3  Known answers (U03), as published data with the source cited next to each array:
+        - NIST FIPS 202 "examples with intermediate values" for SHA3-256 of the empty message:
+          the padded input state, the state after round 0 and after round 23, the digest.
+        - Empty-message digests of SHA3-224/256/384/512 and the first 32 bytes of
+          SHAKE128/256: build the padded one-block state in the test (byte 0 = 0x06 or 0x1F,
+          byte rate-1 ^= 0x80), permute once, compare the leading bytes.
+        - The Keccak team's KeccakF-1600-IntermediateValues.txt: the all-zero state permuted
+          once and twice.
+      Byte <-> lane conversion in these tests is a test-local little-endian helper.
+  T4  DBC: SSFSHA3KeccakF1600(NULL) asserts.
+  T5  Wipe: the scrub hook fires exactly once per permutation with sizeof(_SSFSHA3Temp_t)
+      bytes, all zero; state output unchanged with the hook set or not.
+  T6  Linearity sanity: permuting the same state twice from copies gives identical results;
+      a one-bit input change flips about half the output bits (a gross-error check only).
+  Mutation check, each must fail a test: (a) one RC bit flipped, (b) two rho offsets swapped,
+  (c) chi using row[x+2] & ~row[x+1], (d) theta rotate by 63 instead of 1, (e) iota skipped
+  on round 23, (f) wipe removed (T5), (g) 23 rounds instead of 24.
+
+10.8 CHECKS
+  ./build-linux.sh with no warnings; an ssfsha3-only driver run on the host, under ASan /
+  UBSan, and under qemu on one big-endian target (ssf-mips or ssf-powerpc) and one 32-bit
+  target (ssf-armhf or ssf-i686); ARM Cortex-M4 and M0+ compile of ssfsha3.c and
+  ssfsha3_ut.c; gcov on ssfsha3.c (100% lines expected: no branches beyond loops);
+  tools/doccheck on ssfsha3.md; U05 measurements. Full ./ssf not run unless asked.
+
+10.9 TDD SEQUENCE (one commit)
+  S1  Wiring, opt file, header, stub permutation (does nothing). T1..T5 written; red.
+  S2  Tables, round, permutation, wipe. T1..T6 green.
+  S3  Mutation check, gcov, ASan / UBSan, qemu big-endian and 32-bit runs.
+  S4  ssfsha3.md (purpose, status "in development", the T01 API, DBC exemptions, sources),
+      README row, ARM compile, doccheck, U05 numbers into section 6. Commit.
+
+10.10 DECISIONS FOR THIS TASK (U01..U06 approved 2026-12-03, each option (a))
+  U01 Round structure. (a) Recommended: a per-round static function with a temporaries
+      struct owned by the permutation; one wipe per permutation; a unit-test seam runs one
+      round, so the NIST per-round values and the spec oracle (T2) test each round directly.
+      (b) One function with the round loop inside; slightly faster (no call per round), but
+      only whole-permutation tests are possible.
+  U02 Spec oracle in the unit test (T2). (a) Recommended: include it (an independent,
+      deliberately literal transcription of FIPS 202 section 3.2, used only in tests).
+      (b) Known answers only.
+  U03 Known-answer sources for T1 (data, not code, so P01 does not apply). (a) Recommended:
+      NIST FIPS 202 example values with intermediate states, plus the Keccak team's
+      KeccakF-1600 intermediate values. (b) NIST example values only.
+  U04 Header contents. (a) Recommended: declare only what each task implements (TDD);
+      T01 declares the permutation and the size constants. (b) Declare the whole API of 3.1
+      now with stubs.
+  U05 Measure the permutation in T01 (flash, stack, instructions per permutation on
+      Cortex-M4 under qemu, x86-64 time). (a) Recommended: yes, so the ML-KEM speed concern
+      (section 6) is checked early. (b) Leave all measurement to T06.
+  U06 State argument type. (a) Recommended: uint64_t state[25] (decays to a pointer; DBC can
+      only check NULL). (b) typedef struct { uint64_t lane[25]; } SSFSHA3State_t, for type
+      safety; the context in T02 would embed it.

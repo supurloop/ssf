@@ -222,6 +222,7 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 |--------|-------------|-------|------------|------------|------|-----------|
 | [SHA-1](_crypto/ssfsha1.md) | SHA-1 hash (RFC 3174; legacy-protocol use only — e.g., RFC 6455 WebSocket handshake) | ~1.5 KB²⁶ | — | ~400 B²⁷ | — | Yes |
 | [SHA-2](_crypto/ssfsha2.md) | SHA-2 hash (SHA-224/256/384/512/512-224/512-256), one-shot and incremental | ~3 KB⁴ | — | ~800 B¹³ | — | Yes |
+| [SHA-3](_crypto/ssfsha3.md) | SHA-3 hash (SHA3-224/256/384/512) and SHAKE128/256 XOF (FIPS 202), one-shot and incremental; public sponge and Keccak-f[1600] for other Keccak functions | ~2.1 KB⁶² | — | ~450 B⁶³ | — | Yes |
 | [AES](_crypto/ssfaes.md) | AES block cipher (128/192/256-bit key) | ~2 KB⁵ | — | ~300 B¹⁴ | — | Yes |
 | [AES-GCM](_crypto/ssfaesgcm.md) | AES-GCM authenticated encryption/decryption | ~3.5 KB⁶ | — | ~128 B | — | Yes |
 | [AES-CCM](_crypto/ssfaesccm.md) | AES-CCM AEAD (RFC 3610, NIST SP 800-38C) | ~1.5 KB³⁶ | — | ~450 B³⁷ | — | Yes |
@@ -295,6 +296,10 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 ⁶⁰ Peak is chain verification: `SSFX509VerifyChainPurpose`, which carries the ssfx509 chain peak (footnote ⁵⁸) and the signature primitives, under a slim verifier frame (the chain arrays). The parsed signer `SSFX509Cert_t` (~1 KB on 32-bit targets, ~1.6 KB on 64-bit) and the `SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN` (default 512 B) re-tagging buffer live only in helpers that run before and after it (OPTIMIZE CMS-01). About 10.2 KB on Cortex-M4 (arm-none-eabi-gcc -Os, reachable call-graph peak) at every RSA cap (the ECDSA check is the deepest); raising `SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN` grows only the signature step's frame, which sits about 0.5 KB below that peak at the defaults. `SSFCMSParse` alone peaks at a few hundred bytes. Requires ASN.1, X.509, SHA-2, crypt and whichever of ECDSA / RSA / Ed25519 the signatures use.
 
 ⁶¹ The only static state is the trace callback, its user pointer, and an internal adapter pointer installed by `SSFCMSSetTraceCtx` (three pointers, compiled out when `SSF_TLS_CONFIG_ENABLE_TRACE` is `0`). Parsing and verification hold all state in caller-supplied structures and on the stack.
+
+⁶² About 250 B of constant tables (24 round constants, the rho and pi orders, a mod-5 table), no other lookup tables. Measured text: Cortex-M4 2.1 KB, Cortex-M0+ 2.0 KB (arm-none-eabi-gcc `-Os`). One Keccak-f[1600] permutation (about 51,000 instructions on Thumb-2 at `-Os`) per 72 to 168 bytes of input or SHAKE output, by rate. Constant time; no static state.
+
+⁶³ Peak is the one-shot `SSFSHA3()` / `SSFSHA3Shake()`: a 216 B `SSFSHA3Context_t` on its own frame plus the permutation's 152 B of temporaries, about 440 B on Cortex-M4 (arm-none-eabi-gcc `-Os`, call graph). The incremental API with a caller-owned context peaks at about 200 B below the caller.
 
 ⁵⁰ Peak is inherited from whichever AEAD backend the active cipher suite selects. All five supported suites now have comparable stack footprints in the few-hundred-byte range: AES-GCM and AES-CCM routes through the AES-backed dispatch (~450 B peak, dominated by the AES key schedule), and the ChaCha20-Poly1305 route (~400 B peak, dominated by the Poly1305 context and the ChaCha20 working state after the 2025 streaming refactor). The key-schedule and transcript-hash primitives on their own stay under ~1 KB. Overall TLS 1.3 record-layer peak is ~1 KB regardless of cipher suite.
 

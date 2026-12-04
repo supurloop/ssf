@@ -73,7 +73,7 @@ typedef struct
 } _SSFSHA3Temp_t;
 
 /* --------------------------------------------------------------------------------------------- */
-/* Local constants (FIPS 202 Algorithms 2, 3, 5 and 6)                                          */
+/* Local constants (FIPS 202 Algorithms 2, 3, 5 and 6)                                           */
 /* --------------------------------------------------------------------------------------------- */
 /* RC[ir] for rounds ir = 0..23 (Algorithm 6). */
 static const uint64_t _SSFSHA3RC[SSF_SHA3_ROUNDS] =
@@ -182,7 +182,7 @@ void SSFSHA3KeccakF1600(uint64_t state[SSF_SHA3_STATE_LANES])
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* XORs bytes into the rate part of the state, permuting each time the rate fills.              */
+/* XORs bytes into the rate part of the state, permuting each time the rate fills.               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSHA3AbsorbBytes(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen)
 {
@@ -240,7 +240,7 @@ static void _SSFSHA3Pad(SSFSHA3Context_t *context)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Copies bytes out of the rate part of the state, permuting each time the rate is used up.     */
+/* Copies bytes out of the rate part of the state, permuting each time the rate is used up.      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSHA3SqueezeBytes(SSFSHA3Context_t *context, uint8_t *out, size_t outSize)
 {
@@ -282,7 +282,7 @@ static void _SSFSHA3SqueezeBytes(SSFSHA3Context_t *context, uint8_t *out, size_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Zeroes the whole context, which also invalidates it.                                         */
+/* Zeroes the whole context, which also invalidates it.                                          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSHA3Wipe(SSFSHA3Context_t *context)
 {

@@ -6,8 +6,7 @@ SHA3-224, SHA3-256, SHA3-384 and SHA3-512 and the SHAKE128 and SHAKE256 extendab
 functions (FIPS 202), the sponge construction they are built on, and the Keccak-f[1600]
 permutation.
 
-**Status: in development.** HMAC-SHA3 follows (plan: `sha3_plan.txt` in the repository root).
-The API below is stable; later versions add to it.
+HMAC-SHA3 is planned as an addition to [`ssfhmac`](ssfhmac.md); it does not change this API.
 
 The module has these layers, which share one context type, `SSFSHA3Context_t`:
 
@@ -27,7 +26,7 @@ The module has these layers, which share one context type, `SSFSHA3Context_t`:
 
 The module is written from the FIPS 202 text alone; no code from another implementation was used.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Usage Examples](#usage-examples) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -42,6 +41,34 @@ The module is written from the FIPS 202 text alone; no code from another impleme
 
 ## [↑](#ssfsha3--sha-3-and-shake) Notes
 
+- Choosing an API:
+  - A fixed-size digest: the SHA-3 hash layer, one-shot [`SSFSHA3_256()`](#ssfsha3) etc., or
+    Begin / Update / End when the input arrives in pieces.
+  - Output of any length, or more output than is known in advance (key or seed expansion,
+    rejection sampling): SHAKE, one-shot [`SSFSHAKE128()`](#ssfsha3shake) /
+    `SSFSHAKE256()`, or the [incremental macros](#ssfshake-macros).
+  - Another Keccak-based function (cSHAKE, KMAC, TurboSHAKE and so on, which this module does
+    not provide): the [sponge layer](#ssfsha3spongebegin) with that function's rate, domain
+    byte and input encoding; see the [custom sponge example](#ex-custom-sponge).
+  - The bare permutation, [`SSFSHA3KeccakF1600()`](#ssfsha3keccakf1600), only for
+    constructions the sponge layer cannot express.
+- Security strength (FIPS 202 Table 4 and Appendix A.1), in bits:
+
+  | Function | Collision | Preimage | Second preimage |
+  |----------|-----------|----------|-----------------|
+  | SHA3-224 / 256 / 384 / 512 | 112 / 128 / 192 / 256 | 224 / 256 / 384 / 512 | 224 / 256 / 384 / 512 |
+  | SHAKE128, d output bits | min(d/2, 128) | min(d, 128) or more | min(d, 128) |
+  | SHAKE256, d output bits | min(d/2, 256) | min(d, 256) or more | min(d, 256) |
+
+- Reentrant: the module has no static or global state; every context is owned by the caller,
+  so different contexts may be used from different threads at once. One context must not be
+  used from two threads at once.
+- Constant time: the permutation has no state-dependent branches or table lookups, and the
+  absorb, pad and squeeze code branches only on lengths and positions, which are public. Run
+  time depends only on the input and output lengths.
+- `SSFSHA3Context_t` is 216 bytes on targets that align `uint64_t` to 8 (64-bit hosts, ARM
+  EABI) and 212 bytes on i386. It is usually on the stack; the one-shots keep one on their
+  own frame.
 - Use the named macros (`SSFSHA3_256()`, `SSFSHA3_256Begin()`, ...) in preference to passing
   `hashBitSize` directly. Size output buffers with the `SSF_SHA3_*_BYTE_SIZE` constants.
 - The one-shots [`SSFSHA3()`](#ssfsha3) and [`SSFSHA3Shake()`](#ssfsha3shake) require a
@@ -102,14 +129,34 @@ The module is written from the FIPS 202 text alone; no code from another impleme
     the contracts and the wiping;
   - compares every input length up to three blocks with OpenSSL when `SSF_CONFIG_HAVE_OPENSSL`
     is 1, for SHAKE with several output lengths and with OpenSSL also squeezing in pieces.
-- Unit-test size: with every CAVP file compiled in, the test object is about 4.5 MB. Building
-  with `-DSSF_SHA3_UT_CAVS_LONGMSG=0` leaves out the long messages (about 550 KB);
-  `SSF_SHA3_UT_CAVS_SHORTMSG`, `SSF_SHA3_UT_CAVS_MONTE` and `SSF_SHA3_UT_CAVS_VARIABLEOUT` work
-  the same way.
+- The unit test's size is set by the CAVP vectors it compiles in; see
+  [Unit-test options](#unit-test-options) and [Test data](#test-data).
 - Cost, measured on a 32-bit ARM (Thumb-2 under QEMU, gcc `-Os`): about 51,000 instructions per
   permutation (one permutation per 72 to 168 bytes of input or SHAKE output, by rate). On
   Cortex-M4 at `-Os` the module is about 2.1 KB of flash; the deepest calls, the one-shots
-  `SSFSHA3()` and `SSFSHA3Shake()`, use about 440 bytes of stack including their context. On a host x86-64 at `-O2`, about 0.7 µs per permutation.
+  `SSFSHA3()` and `SSFSHA3Shake()`, use about 440 bytes of stack including their context. On a
+  host x86-64 at `-O2`, about 0.7 µs per permutation.
+
+<a id="test-data"></a>
+
+### Test data
+
+The NIST CAVP vectors come from the SHA-3 and SHAKE byte-oriented test-vector archives
+(`sha-3bytetestvectors.zip` and `shakebytetestvectors.zip`, CAVS 19.0, 2016-01-28) on the NIST
+CSRC Cryptographic Algorithm Validation Program pages. The 20 `.rsp` files are kept unmodified
+in `tools/cavs_data/sha3/`.
+
+`tools/gen_cavs_sha3.py` (Python 3, standard library only) turns them into the
+`_crypto/cavs_sha3_*.h` and `_crypto/cavs_shake_*.h` headers, which are committed, so building
+needs no Python. To regenerate them, run `python3 tools/gen_cavs_sha3.py` from the repository
+root. Before writing anything the script recomputes every digest and SHAKE output, and both
+kinds of Monte Carlo chain, with Python's `hashlib`, and stops on any mismatch, so a parsing
+error cannot reach the headers. It also writes two block-boundary tables computed with
+`hashlib` (oracle data, not NIST vectors), `cavs_sha3_boundary.h` and `cavs_shake_boundary.h`.
+
+Each message is stored as a list of C string literals of at most 4,000 bytes
+(`SSF_CAVS_SHA3_PART_SIZE`), since ISO C only requires compilers to accept literals of 4,095
+characters; the unit test joins the parts before hashing.
 
 <a id="configuration"></a>
 
@@ -120,6 +167,25 @@ Options are in [`_opt/ssfsha3_opt.h`](../_opt/ssfsha3_opt.h).
 | Option | Default | Description |
 |--------|---------|-------------|
 | `SSF_SHA3_CONFIG_ENABLE` | `1` | `1` builds the module; `0` compiles `ssfsha3.c` to nothing and leaves the functions undeclared. |
+
+<a id="unit-test-options"></a>
+
+### Unit-test options
+
+`SSF_CONFIG_SHA3_UNIT_TEST` in [`ssfport.h`](../ssfport.h) enables the unit test. Each NIST
+CAVP file group can be left out of it by defining its switch to `0` when compiling
+`ssfsha3_ut.c`; the sizes are what each one adds to the test object (Cortex-M4, gcc `-Os`).
+With every group left out the test object is about 25 KB; with all of them, about 4.5 MB.
+
+| Option | Default | Adds | What it runs |
+|--------|---------|------|--------------|
+| `SSF_SHA3_UT_CAVS_SHORTMSG` | `1` | ~176 KB | SHA-3 and SHAKE ShortMsg: every input length up to one (SHA-3) or two (SHAKE) blocks |
+| `SSF_SHA3_UT_CAVS_LONGMSG` | `1` | ~4 MB | SHA-3 and SHAKE LongMsg: 100 long messages per function |
+| `SSF_SHA3_UT_CAVS_MONTE` | `1` | ~43 KB | SHA-3 and SHAKE Monte Carlo tests (100,000 calls per function) |
+| `SSF_SHA3_UT_CAVS_VARIABLEOUT` | `1` | ~310 KB | SHAKE VariableOut: output lengths from 2 to 250 bytes |
+
+The boundary tables, the spec-derived checks and the OpenSSL cross-check (when
+`SSF_CONFIG_HAVE_OPENSSL` is `1`) always run.
 
 <a id="api-summary"></a>
 
@@ -136,7 +202,7 @@ Options are in [`_opt/ssfsha3_opt.h`](../_opt/ssfsha3_opt.h).
 | `SSF_SHAKE128_RATE_BYTE_SIZE` / `SSF_SHAKE256_RATE_BYTE_SIZE` | Constant | `168` / `136` — SHAKE rates in bytes |
 | `SSF_SHA3_DOMAIN_SHA3` / `SSF_SHA3_DOMAIN_SHAKE` | Constant | `0x06` / `0x1F` — sponge domain bytes for SHA-3 and SHAKE |
 | <a id="ssf-sha3-sponge-max-rate-byte-size"></a>`SSF_SHA3_SPONGE_MAX_RATE_BYTE_SIZE` | Constant | `192` — largest sponge rate in bytes |
-| <a id="ssfsha3context-t"></a>`SSFSHA3Context_t` | Struct | Context for the hash, SHAKE and sponge layers (about 212 bytes). Treat as opaque; pass by pointer. May be copied by assignment. |
+| <a id="ssfsha3context-t"></a>`SSFSHA3Context_t` | Struct | Context for the hash, SHAKE and sponge layers (216 bytes; 212 on i386). Treat as opaque; pass by pointer. May be copied by assignment. |
 
 <a id="functions"></a>
 
@@ -158,6 +224,113 @@ Options are in [`_opt/ssfsha3_opt.h`](../_opt/ssfsha3_opt.h).
 | [e.g.](#ex-sponge) | [`void SSFSHA3SpongeSqueeze(context, out, outSize)`](#ssfsha3spongesqueeze) | Pads on the first call, then squeezes any amount of output |
 | [e.g.](#ex-sponge) | [`void SSFSHA3SpongeDeInit(context)`](#ssfsha3spongedeinit) | Ends a sponge and wipes the context |
 | [e.g.](#ex-keccakf1600) | [`void SSFSHA3KeccakF1600(state)`](#ssfsha3keccakf1600) | Applies Keccak-f[1600] to a 25-lane state in place |
+
+<a id="usage-examples"></a>
+
+## [↑](#ssfsha3--sha-3-and-shake) Usage Examples
+
+Patterns for modules built on ssfsha3. Each example is compiled by the documentation check.
+
+<a id="ex-prefix-copy"></a>
+
+### Hash a shared prefix once
+
+When many digests share a prefix, absorb the prefix once and copy the context (plain
+assignment) for each message. Each copy is finished on its own; the prefix context, which is
+never ended, is wiped with `SSFSHA3SpongeDeInit()`, which ends a context of any layer.
+
+<!-- doccheck: body -->
+```c
+SSFSHA3Context_t prefix;
+SSFSHA3Context_t ctx;
+uint8_t mdA[SSF_SHA3_256_BYTE_SIZE];
+uint8_t mdB[SSF_SHA3_256_BYTE_SIZE];
+
+SSFSHA3_256Begin(&prefix);
+SSFSHA3_256Update(&prefix, (const uint8_t *)"header|", 7);
+
+ctx = prefix;
+SSFSHA3_256Update(&ctx, (const uint8_t *)"A", 1);
+SSFSHA3_256End(&ctx, mdA, sizeof(mdA));
+/* mdA == SHA3-256("header|A") */
+
+ctx = prefix;
+SSFSHA3_256Update(&ctx, (const uint8_t *)"B", 1);
+SSFSHA3_256End(&ctx, mdB, sizeof(mdB));
+/* mdB == SHA3-256("header|B") */
+
+SSFSHA3SpongeDeInit(&prefix);
+```
+
+<a id="ex-xof-blocks"></a>
+
+### Read a SHAKE128 stream block by block
+
+Rejection sampling, as in ML-KEM's matrix generation (FIPS 203, SampleNTT), reads an unknown
+amount of SHAKE128 output. Squeezing one rate-sized block at a time keeps the squeeze on its
+whole-lane path and needs only one block of buffer. The seed is absorbed in pieces
+(32 bytes, then two index bytes) without being copied into one buffer.
+
+<!-- doccheck: body -->
+```c
+uint8_t seed[34] = { 0u };   /* 32-byte seed, then two index bytes */
+SSFSHA3Context_t xof;
+uint8_t block[SSF_SHAKE128_RATE_BYTE_SIZE];
+uint16_t coeffs[256];
+uint16_t d1;
+uint16_t d2;
+size_t n = 0;
+size_t i;
+
+SSFSHAKE128Begin(&xof);
+SSFSHAKEAbsorb(&xof, seed, 32);
+SSFSHAKEAbsorb(&xof, &seed[32], 2);
+while (n < 256u)
+{
+    SSFSHAKESqueeze(&xof, block, sizeof(block));
+    for (i = 0; ((i + 3u) <= sizeof(block)) && (n < 256u); i += 3u)
+    {
+        /* Two 12-bit candidates from three bytes; keep those below q = 3329 */
+        d1 = (uint16_t)(block[i] | ((block[i + 1u] & 0x0Fu) << 8));
+        d2 = (uint16_t)((block[i + 1u] >> 4) | (block[i + 2u] << 4));
+        if (d1 < 3329u) coeffs[n++] = d1;
+        if ((d2 < 3329u) && (n < 256u)) coeffs[n++] = d2;
+    }
+}
+SSFSHAKEDeInit(&xof);
+/* coeffs[] holds 256 values below 3329, as many blocks as it took */
+```
+
+<a id="ex-custom-sponge"></a>
+
+### Build another Keccak function on the sponge layer
+
+This module does not provide cSHAKE, KMAC or TurboSHAKE, but each is the sponge with its own
+rate, domain byte and input encoding, so a caller can build one on
+[`SSFSHA3SpongeBegin()`](#ssfsha3spongebegin). The caller is responsible for that function's
+encoding rules. As an illustration, cSHAKE128 (NIST SP 800-185) with an empty function name
+and the customization string "Email Signature" uses rate 168 and domain byte `0x04` (the two
+zero bits that end cSHAKE's input, then the first padding bit), and absorbs
+`bytepad(encode_string(N) || encode_string(S), 168)` before the data.
+
+<!-- doccheck: body -->
+```c
+/* bytepad header: left_encode(168), encode_string(""), left_encode(15 * 8) for S */
+static const uint8_t header[6] = { 0x01u, 0xA8u, 0x01u, 0x00u, 0x01u, 0x78u };
+static const uint8_t zeros[SSF_SHAKE128_RATE_BYTE_SIZE] = { 0u };
+static const uint8_t data[4] = { 0x00u, 0x01u, 0x02u, 0x03u };
+SSFSHA3Context_t ctx;
+uint8_t out[32];
+
+SSFSHA3SpongeBegin(&ctx, SSF_SHAKE128_RATE_BYTE_SIZE, 0x04u);
+SSFSHA3SpongeAbsorb(&ctx, header, sizeof(header));
+SSFSHA3SpongeAbsorb(&ctx, (const uint8_t *)"Email Signature", 15);
+SSFSHA3SpongeAbsorb(&ctx, zeros, sizeof(zeros) - (sizeof(header) + 15u));  /* pad to 168 */
+SSFSHA3SpongeAbsorb(&ctx, data, sizeof(data));
+SSFSHA3SpongeSqueeze(&ctx, out, sizeof(out));
+SSFSHA3SpongeDeInit(&ctx);
+/* out == c1c36925b6409a04 f1b504fcbca9d82b 4017277cb5ed2b20 65fc1d3814d5aaf5 */
+```
 
 <a id="function-reference"></a>
 

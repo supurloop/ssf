@@ -377,7 +377,7 @@ Approved by the user 2026-12-03 (asked one at a time):
   Q1 D05..D12: approved as recommended 2026-12-03.
   Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4).
   Q3 CAVP vectors: whole files, 2026-12-03 (D13).
-  T01 done (10.11). T02 done (11.11). T03 done (12.11). T04 planned (section 13); U17, U18 approved (13.8). Next: implement T04.
+  T01 done (10.11). T02 done (11.11). T03 done (12.11). T04 done (13.9). Next: SHA3-T06 (measurements), or T05 (HMAC-SHA3, needs approval).
 
 
 10. SHA3-T01 DETAILED PLAN: skeleton, wiring, Keccak-f[1600]
@@ -1058,3 +1058,30 @@ building and running the unit test.
           KMAC are not provided.
       (b) Only the first two (no custom-sponge example).
       (c) None beyond the existing per-function examples.
+
+13.9 RESULT (2026-12-04)
+  Source audit (13.4): ssfsha3.c / .h read in full against claude.ssf. Only finding: four
+  banner comment lines one column short of the 99-column frame (Local constants, AbsorbBytes,
+  SqueezeBytes, Wipe headers); fixed. No change history, plan references, multi-line caller
+  comments, non-ASCII or tabs. Unit test re-run: pass.
+  ssfsha3.md: status line removed (U17); new notes: choosing an API, security strengths
+  (FIPS 202 Table 4), reentrancy, module-wide constant time, context size 216 B (212 B on
+  i386); Unit-test options table (SSF_CONFIG_SHA3_UNIT_TEST and the four CAVP switches with
+  measured sizes: ShortMsg ~176 KB, LongMsg ~4 MB, Monte ~43 KB, VariableOut ~310 KB, none
+  ~25 KB, Cortex-M4 -Os); Test data section (sources, generator, verification, parts layout);
+  Usage Examples section (U18): shared prefix with context copy, SHAKE128 block-by-block
+  rejection sampling, cSHAKE128 built on the sponge layer.
+  Example outputs were checked by running each example as a program: prefix copies against
+  one-shot digests, the sampler (at 64 and 256 coefficients) against one long SHAKE128
+  output, and the cSHAKE128 result against OpenSSL 4.0.3's CSHAKE128 (customization
+  "Email Signature", data 00010203): c1c36925...14d5aaf5, which is also the published
+  SP 800-185 cSHAKE128 sample 1 value.
+  README.md: SHA-3 row after SHA-2 with footnotes 62 (flash, tables, cost) and 63 (stack);
+  _crypto/README.md row without "in development"; pqcrypto_survey.txt item 1 marked built.
+  Checks: tools/doccheck 9 examples compiled, pass; anchor / link check (scratchpad script,
+  itself checked against a file with broken links) on ssfsha3.md, README.md and
+  _crypto/README.md: pass; ./build-linux.sh: no warnings.
+  Deviations from 13.3:
+    - Footnote 62 gives about 250 B of constant tables (round constants 192, rho 24, pi 24,
+      mod-5 10), not the 216 B the plan text guessed.
+    - The usage examples are their own section (Usage Examples), linked from the top menu.

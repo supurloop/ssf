@@ -43,7 +43,9 @@ Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04,
              T04 detailed plan (section 14) written 2026-12-04: U13..U15 approved 2026-12-04
              (all as recommended).
              Plan committed 6a401e8. T04 implemented 2026-12-04 (see 14.8); full ./ssf not
-             run; Windows build not compiled.
+             run; Windows build not compiled. Committed bffb303.
+             T05 detailed plan (section 15) written 2026-12-04: U16..U18 approved 2026-12-04
+             (all as recommended).
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -60,6 +62,7 @@ Layout
   Section 12 MLKEM-T02 detailed plan (sampling, K-PKE, internal functions, ACVP).
   Section 13 MLKEM-T03 detailed plan (public API, input checks, remaining vectors, CT review).
   Section 14 MLKEM-T04 detailed plan (documentation, source style audit).
+  Section 15 MLKEM-T05 detailed plan (ssfsha3 fast permutation option).
 
 
 1. REQUIREMENTS
@@ -1230,4 +1233,116 @@ does: source edits are comments and brace layout only, proved by identical objec
   Checks: ninja build no warnings; Cortex-M4 / M0+ -Werror compile clean.
   Deviations: the Cost section's ARM-cycle remark is an estimate (instructions, not cycles);
   the README row's stack range spans the configurations, as for other modules.
+
+
+15. MLKEM-T05 DETAILED PLAN: ssfsha3 SSF_SHA3_CONFIG_FAST_PERMUTATION
+=====================================================================
+Supersedes section 4 where they differ. One commit, TDD. Changes ssfsha3 (module, opt
+header, unit test, doc), the config matrix and the README SHA-3 row; ssfmlkem is untouched.
+
+15.1 SCOPE
+  In : the option (D04, default 0); a fused-round Keccak-f[1600] written from FIPS 202;
+       tests of both forms (U16); the treatment of its temporaries (U17); how its unrolled
+       constants are produced (U18); a config-matrix row; ssfsha3.md Configuration, Cost,
+       Resources and notes; README SHA-3 row; measurements of the permutation.
+  Out: ML-KEM figures with the fast form (T06 measures both forms); bit-interleaved 32-bit
+       lanes (sha3_plan.txt section 8, deferred); any change to the default.
+
+15.2 FINDINGS
+  - The compact form (_SSFSHA3Round, 24 calls) is in place: theta into t->c, rho and pi along
+    the single 24-lane cycle with the _SSFSHA3Rho / _SSFSHA3Pi tables, chi through t->row,
+    iota. Its temporaries struct (c[5], row[5], carry: 88 B) is wiped once per permutation;
+    the scalar locals d and next are not (they are not secret-free, but are register-sized
+    residue of the last round only).
+  - SHA3-T06 V1 (scratchpad, not reused as code per D04): one round = theta into five column
+    parities and five D values, then per output row the five rho-rotated, pi-moved lanes and
+    chi, writing a second 25-lane state; rounds alternate between the two buffers. Measured:
+    Thumb-2 -Os 11,981 instructions per permutation with the 200 B buffer wiped (51,435
+    compact), ARMv6-M 21,589 (74,322); flash 1,778 B vs 770 B (M4), 2,028 B vs 686 B (M0+);
+    stack 304 B vs 168 B. Its 15 round scalars spill to an 88 B frame on M4.
+  - The unit test already checks each round against a bit-level FIPS 202 oracle (T2, 24 x
+    1,000 random states, through _SSFSHA3UTRound) and the whole permutation (100 states),
+    plus the NIST intermediate values and all CAVP files. _SSFSHA3UTGetTables exposes the
+    rho / pi tables, which the fast form does not use.
+  - Keccak is about three quarters of every ML-KEM operation; the fast form is expected to
+    cut ML-KEM-768 Decaps from about 4.0 M to about 2 M instructions (Thumb-2).
+  - ML-KEM's peak stack rises by the permutation's increase (about 136 B) with the option on.
+  - features.sh has hmacsha3 / sha3off rows running HMAC_TESTS (SHA-3, HMAC, HKDF, TLS, TLSC,
+    ECDSA); ML-KEM is not in that list.
+
+15.3 DESIGN
+  _opt/ssfsha3_opt.h: SSF_SHA3_CONFIG_FAST_PERMUTATION (0u), #error unless 0 or 1.
+  ssfsha3.c, with 1: _SSFSHA3KeccakF1600 runs 12 double rounds: round(a -> e), round(e -> a),
+  with e the second state in the temporaries struct; one round function computes the column
+  parities, D, then for each of the five output rows the five source lanes (index, rho
+  offset from FIPS 202 Algorithms 2 and 3), chi and, for row 0, iota. The public
+  SSFSHA3KeccakF1600, the sponge and every hash function are unchanged; the state layout
+  (lane x + 5y, little-endian bytes) is the same.
+  Unit-test seams: _SSFSHA3UTRound applies one round of the configured form (the fast round
+  writes to the second buffer, which is copied back). U16 decides whether the other form is
+  also built in unit-test builds.
+
+15.4 TESTS (unittest/_crypto/ssfsha3_ut.c)
+  All existing tests run unchanged in both settings (oracle per round and per permutation,
+  NIST intermediate values, CAVP, sponge, wipe hook).
+  F1 Both forms agree on 10,000 random states and on the all-zero and all-ones states (U16).
+  F2 Wipe: the scrub hook sees the fast form's temporaries (second state included) zeroed.
+  F3 Contract checks unchanged (NULL state).
+  Mutation check (each must fail a test, fast form): one rho offset wrong; two source lanes
+  of a row swapped; chi's ~ moved to the other operand; iota applied to the wrong row; 22
+  rounds instead of 24; the second buffer not wiped.
+
+15.5 CHECKS
+  Host unit tests with the option 0 and 1: SHA-3, HMAC, HKDF, ML-KEM (every set); ASan /
+  UBSan; gcov of ssfsha3.c in both settings; qemu on mips, powerpc, i686, armhf, m68k with
+  the option 1 (big- and little-endian lanes); Cortex-M4 / M0+ -Werror compile; the ninja
+  build; tools/doccheck on ssfsha3.md. Constant time: the fast form has no branch or table
+  index on data; the ctcheck trace tool from T03, rebuilt with the option 1, on the five ML-KEM
+  cases (gcc, clang x M0+, M23, M3, M4, M33 x -Os, -O2). config-matrix: new row sha3fast
+  (SSF_SHA3_CONFIG_FAST_PERMUTATION=1) running HMAC_TESTS plus SSFMLKEMUnitTest.
+  Measurements (both settings, Thumb-2 and ARMv6-M -Os, harness as in sha3_plan.txt 14.10):
+  instructions per permutation; ssfsha3.o flash; static stack of the one-shots and the
+  sponge functions (stack.py, M4 / M0+); painted stack. Full ./ssf not run unless asked.
+
+15.6 DOCUMENTS
+  ssfsha3.md: Configuration row; Cost table with both forms; Resources range (flash and
+  stack across the new lever); a note on the trade-off (about 4x fewer instructions for
+  about 1 KB more flash and 136 B more stack; worth it for ML-KEM and other heavy users);
+  the existing "fused-round form ... is not part of this module" paragraph replaced. README
+  SHA-3 row: ranges. ssfmlkem.md: one line in Cost pointing at the option (figures in T06).
+  features.sh header comment for the new row.
+
+15.7 SEQUENCE (one commit)
+  S1 Option, #error, empty fast branch that fails (e.g. the compact form with one round
+     dropped) so the new and existing tests go red under option 1; F1..F3 written; red.
+  S2 Fast round written from FIPS 202; green in both settings.
+  S3 Mutation check, gcov, sanitizers, qemu, ARM, ctcheck, config-matrix row.
+  S4 Measurements; docs; results into 15.9. Commit.
+
+15.8 DECISIONS FOR THIS TASK (U16..U18 approved 2026-12-04, each as recommended)
+  U16 APPROVED 2026-12-04: (a). How the default build tests the fast form (default 0, so ./ssf
+      would otherwise test only the compact form).
+      (a) Recommended: in unit-test builds (SSF_CONFIG_SHA3_UNIT_TEST 1) compile both forms;
+          a seam runs the form that is not configured, so the default test compares the two
+          (F1) and runs the per-round oracle check on both. Production builds contain only
+          the configured form. Plus the sha3fast config-matrix row, where the fast form is
+          the live one under every SHA-3, HMAC, HKDF and ML-KEM test.
+      (b) Only the sha3fast row (the hmacsha3 precedent): the default ./ssf never runs the
+          fast form; it is tested when features.sh is run.
+  U17 APPROVED 2026-12-04: (a). The fast form's round temporaries (column parities, D values, the
+      five lanes of a row: 15 lanes, spilled to about 88 B of stack on M4) derive from the state,
+      which may hold secrets (ML-KEM's PRF and G inputs).
+      (a) Recommended: the compact form's rule: the second 200 B state lives in the wiped
+          temporaries struct; the round's scalar locals are not wiped, as the compact form's
+          d and next are not. ssfsha3.md says what residue can remain (register spills of
+          one round's temporaries in freed stack) for both forms. No speed cost.
+      (b) Keep the round temporaries in the wiped struct too, so nothing remains; they then
+          live in memory, costing speed (to be measured, possibly 20% or more).
+      (c) As (a), plus a configurable stack scrub after each permutation (like ssfx25519's);
+          costs a fixed time per permutation.
+  U18 APPROVED 2026-12-04: (a). The fast round's 25 (source lane, rotation) pairs.
+      (a) Recommended: computed from FIPS 202 Algorithms 2 and 3 by a scratchpad script while
+          writing the code and written as literals; not committed. The per-round oracle test
+          checks every one, and the mutation check shows a single wrong offset is caught.
+      (b) Commit the script under unittest/tools/ so the literals can be regenerated.
 

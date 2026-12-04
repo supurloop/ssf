@@ -69,6 +69,8 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M05 detailed plan written 2026-12-04 (section 21); D83..D86 approved
              2026-12-04 (D83..D85 as recommended; D86 (b), keep using the sector).
              FS-M05 done 2026-12-04 (21.6).
+             FS-M06 detailed plan written 2026-12-04 (section 22); D87..D90 approved
+             2026-12-04 as recommended.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -2511,3 +2513,172 @@ D86  Program or verify failure during a write or remove.
   Mutation check: 19 mutants, 18 killed. Survivor: dropping ReadFile's whole-file CRC
   check is equivalent after Mount (every extent CRC is checked and Mount accepts only
   extents whose fileCRC agrees); kept as defense in depth.
+
+
+22. FS-M06 DETAILED PLAN: RECLAIM
+--------------------------------
+One commit, TDD.
+
+22.1 Scope
+  In : SSFFSReclaim (one step, D30); lazy reclaim inside WriteFile and Remove (D29); victim
+       choice and same-sequence relocation (D27); obsolete unit, erase, verify, header with
+       count + 1 (D21); one-sector reserve (DR08); tombstone release (D25, D79); erase
+       failure exclusion and DEVICE (D31); Stat reclaimableBytes and maxWriteBytes made to
+       match reclaim, with the maxWriteBytes test D82 asks for.
+  Out: lock (FS-M07), encryption (FS-M08), the full power-cut and endurance suites
+       (FS-V01..V04; here a cut at every op of one reclaim step, and a seeded random
+       workload against a RAM oracle).
+
+22.2 Findings (checked 2026-12-04)
+  - Already decided: lazy reclaim only when a write or remove does not fit (D29); the app
+    step does at most one unit of useful work and never an unneeded erase, in the priority
+    order needs-erase sector, tombstone release, then a victim when erased sectors are
+    fewer than reserve + 1 (D30); victim = most reclaimable space, ties to lowest erase
+    count; extents relocated with the SAME sequence, slot then data, verified; then the
+    victim's obsolete unit, erase, verify, header with erase count + 1 (D27, D21); an
+    interrupted relocation leaves duplicates and Mount uses any valid copy (D27, D81); a
+    tombstone is kept while older records of its name exist (D25, D79); an erase failure
+    returns DEVICE and excludes the sector in RAM until Mount (D31); no stale marks (D84).
+  - What is live: the RAM index says where every current extent and every needed
+    tombstone is. Previous versions are counted as reclaimable by Stat (20.6). See D87.
+  - Dead gaps: with one active sector (D28) a new write never uses the gap left in a
+    closed sector (normally under SSF_FS_MIN_EXTENT + one slot region, larger after a
+    relocation). Such a gap is only recovered by erasing the sector, so it is reclaimable
+    in effect, and Stat's maxWriteBytes (20.6) ignores it, so it can overstate. The
+    relocation placement decides both. See D88.
+  - Interrupted relocation: after a cut that falls after some extents were copied and
+    before the victim's obsolete unit, Mount may pick the victim's copies (first valid in
+    scan order), so the copies in the destination are garbage and the reserve may now be
+    the only free space, partly used. Reclaim must still be able to finish (DR05, DR08).
+    Fix (no decision needed, follows D27): relocation first looks for a valid copy of each
+    live extent outside the victim (one scan of the other slot areas, matching name,
+    sequence and extent index, data CRC checked) and points RAM at it instead of copying;
+    the destination rule in D88 then finds the partly filled sector, since what is left
+    of the victim fits in its gap. A victim must have at least one slot region of
+    reclaimable space, so a single torn slot left in the destination does not stop it.
+  - Live data that became unreadable (or decayed) after Mount and must be relocated. See
+    D89.
+  - Index entries: an entry held by a needed tombstone is freed only when every older
+    record of the name is erased. A full index plus Remove + create (rename emulation)
+    would fail TOO_MANY_FILES until reclaim happens to erase those sectors. See D90, which
+    also makes D30's "tombstone release" item concrete.
+  - After an erase, a needed tombstone may become unneeded. Relocation already walks the
+    victim's slots, so it notes names with older records there; after the erase it rescans
+    the slot areas for those names only (reads) and frees entries whose tombstone is no
+    longer needed (D79). The tombstone slot itself becomes reclaimable.
+  - Excluded sectors (D31) need a sector state: add SSF_FS_SECTOR_EXCLUDED (never a
+    victim, never allocated, counted in Stat excludedSectors); Mount reclassifies them.
+  - A header program failure right after a verified erase leaves the sector needing
+    erase (as _SSFFSOpenSector does), DEVICE; the erase count is then recovered at Mount
+    as D21 (a).
+  - OLDER_VERSION is a RAM flag set at Mount for a newer incomplete version. Reclaim may
+    erase that version's last slots, after which Mount would no longer set it; the RAM
+    flag stays until the next write of the file (D47 reports, it does not decide). Noted,
+    no change.
+  - Sequence numbers: after reclaim erases every slot of the highest sequence (only
+    possible for an incomplete version or an unneeded tombstone), the next Mount may reuse
+    that sequence. Safe: no record with it remains, and duplicates are matched by name,
+    sequence and extent index together.
+  - Lazy reclaim is bounded: each step strictly increases the free space a write can use
+    (D88), so a write runs at most sectorCount steps; an assert guards the bound.
+
+D87  What reclaim keeps.
+     APPROVED 2026-12-04: (a), current versions and needed tombstones only.
+     (a) Current versions and needed tombstones only. A previous version (Q02 fallback)
+         with an extent in the victim is dropped: RAM clears HAS_PREVIOUS. A later Mount
+         may find an even older complete version as previous; that is still a correct
+         fallback. Matches Stat, which counts previous versions as reclaimable.
+     (b) Also relocate previous versions, so the fallback survives reclaim. Costs copies
+         and space: a replaced file then always holds two copies, and Stat would have to
+         count previous versions as live.
+     Recommend (a).
+
+D88  Relocation placement, victim score and maxWriteBytes.
+     APPROVED 2026-12-04: (a), whole victim to one destination; exact maxWriteBytes.
+     (a) Whole victim to one destination: after the duplicate check, the victim's
+         remaining live records go to the sector (not the victim) with the smallest gap
+         that holds them all: the active sector or a closed sector (relocation can use
+         dead gaps), else the empty sector with the lowest erase count, which then
+         becomes the active sector if its new gap beats the active one. Victim score =
+         the net free space the step gives new writes (counts the victim's dead gap,
+         subtracts any active gap given up), ties to lowest erase count; a step runs only
+         if the score is positive; a needs-erase sector scores its whole capacity and goes
+         first. Stat reclaimableBytes counts dead gaps; maxWriteBytes is computed exactly
+         by running the same choices on a RAM copy of the sector table (about 16 bytes per
+         sector of stack) and then the freeBytes rule. Exact unless a tombstone would be
+         released on the way (only adds space, so never overstated). D82's test becomes:
+         a file of maxWriteBytes writes (after lazy reclaim) and one byte more is FULL.
+     (b) Per extent, placed like a new write (D28: active sector, then empty sectors).
+         Simpler, but extents split into sector-sized pieces cannot be split again (same
+         sequence, same extent index and length), so the active gap is often skipped and
+         left dead; victim score = Stat reclaimable; maxWriteBytes stays an estimate (may
+         overstate, test only that it is never below what fits).
+     Recommend (a).
+
+D89  Live data unreadable during relocation.
+     APPROVED 2026-12-04: (a), verbatim copy; read failure -> DEVICE, victim excluded.
+     A live extent in the victim cannot be read, or fails its extent CRC, although Mount
+     checked it.
+     (a) Copy verbatim and never recompute CRCs: a decayed extent is copied as it is, so
+         it stays detectable (ReadFile falls back per D85). A read failure stops the step:
+         false with DEVICE, the victim is excluded until the next Mount (as D31), nothing
+         is lost; Mount then re-judges the file and the victim reclaims normally.
+     (b) Treat the version as lost: drop it, demote to the previous version in RAM if one
+         is complete (as D85), and continue. Reclaim always progresses but silently gives
+         up a current version that might read fine on a retry.
+     Recommend (a).
+
+D90  Freeing an index entry held by a tombstone.
+     APPROVED 2026-12-04: (a), targeted release.
+     (a) Targeted: when WriteFile must create a name, no entry is free, and some entry is
+         held by a needed tombstone, it reclaims the sectors holding that name's older
+         records (the tombstone with the fewest such live bytes first, read from one slot
+         scan) until the entry is freed, then continues; still none -> TOO_MANY_FILES.
+         SSFFSReclaim's "tombstone release" item (D30) is the same step and is useful only
+         while no entry is free.
+     (b) None: TOO_MANY_FILES until ordinary reclaim happens to erase those sectors; D30's
+         item then means releasing tombstones whenever possible (erases even with free
+         entries).
+     Recommend (a): Remove + create at the file limit works, and no erase is spent while
+     entries are free.
+
+22.3 Behavior sketch
+  Step(vol, need): one unit of work, chosen in order:
+    1. A needs-erase sector: erase, verify, header (generation, count + 1, saturating).
+    2. D90 tombstone release (only when no entry is free, or for WriteFile's creation).
+    3. A victim by score (D88), when the caller needs space (lazy) or erased sectors are
+       fewer than reserve + 1 (SSFFSReclaim, D30).
+    Victim: scan the victim's slots (note older records of tombstoned names); duplicate
+    check (one scan of the other slot areas); copy each remaining live record to the
+    destination (slot, verify, data chunks via the work buffer, verify; tombstone slot
+    only); update RAM locations and live bytes; drop previous versions in the victim
+    (D87); program the victim's obsolete unit (P x 0x00); erase; verify blank; header;
+    sector becomes empty (reserve); rescan for released tombstones (D79).
+    Failure: program/verify -> DEVICE (D86: destination space stays consumed); erase or
+    verify-blank -> DEVICE and EXCLUDED (D31); unreadable source -> D89.
+  WriteFile: after R02 and the entry check (D90 if needed), loop: plan (FS-M05); fits ->
+    write; else Step(need); no useful step -> FULL. Remove: same loop for its tombstone.
+  SSFFSReclaim(vol, moreWorkOpt, outcomeOpt): one Step; true with OK if it did work,
+    true with UNCHANGED and no flash activity if nothing was useful; moreWork = whether a
+    further call would do work; DEVICE on failure.
+  Stat: reclaimableBytes and maxWriteBytes per D88.
+
+22.4 Tests (P = 16 main build, P = 1 binary)
+  Reclaim of a fully stale sector (no copies) and of a mixed sector (copies, same
+  sequence, Mount agrees); a needs-erase sector is erased first; header after erase has
+  count + 1 and the volume generation; SSFFSReclaim with nothing useful -> UNCHANGED, no
+  flash ops, moreWork false; previous version dropped with its sector (D87); fill /
+  replace / remove cycles that need lazy reclaim on every write; D88 maxWriteBytes: from
+  several fragmented states, exactly maxWriteBytes writes and one byte more is FULL;
+  reclaimableBytes counts dead gaps; duplicates image (interrupted relocation): reclaim
+  finishes with no free sector; D89 unreadable source -> DEVICE, excluded, Mount clears;
+  erase failure and verify-blank failure (simulator) -> DEVICE, excludedSectors, Mount
+  reclassifies; D90 Remove + create at the file limit succeeds via release, and a
+  tombstone is dropped once its older records are erased (Mount agrees); a power cut
+  (clean and torn) at every op of one mixed-victim step: after Mount every file is
+  intact and the volume still writes and reclaims; a seeded random workload (writes of
+  random sizes, replaces, removes, Reclaim calls, periodic remounts) on 8 sectors checked
+  against a RAM oracle; DBC.
+
+22.5 Done when
+  Tests pass at P = 16 and P = 1 (spot-checked; ASan/UBSan); full Linux binary builds.

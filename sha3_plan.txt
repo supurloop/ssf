@@ -272,6 +272,10 @@ Approved by the user 2026-12-03 (asked one at a time):
   Decided (Q2, 2026-12-03): the SHA-3 enum values, dispatch cases and the 144 B block size
   are compiled only when SSF_SHA3_CONFIG_ENABLE is 1. With SHA-3 off, ssfhmac is unchanged
   in size and SSF_HMAC_MAX_BLOCK_SIZE stays 128. Tests run in both settings.
+  SUPERSEDED (U27 / U28, 15.12): they are compiled only when SSF_HMAC_CONFIG_ENABLE_SHA3 is 1
+  (default 0; requires SSF_SHA3_CONFIG_ENABLE 1), because with SHA-3 on every HMAC image
+  linked ssfsha3 (15.11). The stack cost measured +48 B, not +32. Both settings, and SHA-3
+  off, are tested by tools/config-matrix/features.sh (hmacsha3, sha3off).
 
 
 5. VALIDATION (P02: vectors are one facet)
@@ -425,9 +429,12 @@ Approved by the user 2026-12-03 (asked one at a time):
 9. OPEN QUESTIONS
 -----------------
   Q1 D05..D12: approved as recommended 2026-12-03.
-  Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4).
+  Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4); superseded by
+     U27 (15.12): only when SSF_HMAC_CONFIG_ENABLE_SHA3 is 1, default 0.
   Q3 CAVP vectors: whole files, 2026-12-03 (D13).
-  T01 done (10.11). T02 done (11.11). T03 done (12.11). T06 done (14.10). T01..T06 and T05b done (15.12 result). Next: ML-KEM plan (pqcrypto_survey.txt).
+  T01 done (10.11). T02 done (11.11). T03 done (12.11). T06 done (14.10). T01..T06 and
+  T05b done (15.12 result). Full ./ssf after T05b (2026-12-04): all 68 module tests PASSED,
+  exit 0, 64 s, no build warnings. Next: ML-KEM plan (pqcrypto_survey.txt).
 
 
 10. SHA3-T01 DETAILED PLAN: skeleton, wiring, Keccak-f[1600]
@@ -1330,7 +1337,8 @@ with the SHA-3 enum values missing, then the code.
   With SHA-3 on, SSF_HMAC_MAX_BLOCK_SIZE 128 -> 144 adds 16 B to every HMAC context (384 B)
   and 32 B to SSFHMACBegin's stack. ssfhmac's tests today are RFC 4231 / RFC 2202 known
   answers plus an OpenSSL cross-check; tools/wycheproof_data has no HMAC files.
-  U22 APPROVED: (a) keep Q2 as is. HMAC-SHA3 is compiled whenever SSF_SHA3_CONFIG_ENABLE is
+  U22 APPROVED (superseded by U27, 15.12): (a) keep Q2 as is.
+      HMAC-SHA3 is compiled whenever SSF_SHA3_CONFIG_ENABLE is
       1; no separate ssfhmac option. (Rejected: SSF_HMAC_CONFIG_ENABLE_SHA3 defaulting to 0
       or to 1.)
   U23 APPROVED: (b) test vectors: NIST's HMAC-SHA3 example values for all four sizes, a
@@ -1461,7 +1469,8 @@ with the SHA-3 enum values missing, then the code.
       the full MAC with SSFCryptCTMemEq; ssfhmac.md notes how callers truncate (leftmost
       bytes, SP 800-107 minimum). (Rejected: (b) accept a shorter macOutSize; (c) a new
       SSFHMACVerify.)
-  U26 APPROVED 2026-12-04: (a) one scratch run. A scratch ssfsha3_opt.h with ENABLE 0 earlier
+  U26 APPROVED 2026-12-04 (repository part superseded by U28, 15.12): (a) one scratch run.
+      A scratch ssfsha3_opt.h with ENABLE 0 earlier
       on the include path (T06 P4 method); ssfhmac, ssfhkdf and ssftls unit tests built and
       run once; sizeof(SSFHMACContext_t) and SSF_HMAC_MAX_BLOCK_SIZE equal today's. Recorded
       in 15.11; no repository change. (Rejected: (b) #ifndef-overridable define; (c) a

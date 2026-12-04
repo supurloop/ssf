@@ -122,11 +122,13 @@ Speed      : ~10-20 k cycles per permutation on Cortex-M4 in C (one permutation 
              about 1 KB more flash.
 Tests      : NIST CAVP SHA-3 and SHAKE vectors (short, long, Monte Carlo, variable output).
 Note       : Useful on its own (SHA-3 HMAC, KMAC, cSHAKE are cheap additions later).
-Built      : 2026-12-03 / 04 (sha3_plan.txt T01..T04): SHA3-224/256/384/512, SHAKE128/256
-             (one-shot SSFSHA3Shake and the SSFSHAKE128Begin / SSFSHAKEAbsorb / SSFSHAKESqueeze
-             macros), public sponge layer and Keccak-f[1600]; 64-bit lanes, compact loops.
-             Figures above are the survey's estimates; the measured ones are in sha3_plan.txt
-             (10.11, 11.11, 12.11) and _crypto/ssfsha3.md, and T06 refines them.
+Built      : 2026-12-03 / 04 (sha3_plan.txt T01..T06, T05b): SHA3-224/256/384/512,
+             SHAKE128/256 (one-shot SSFSHA3Shake and the SSFSHAKE128Begin / SSFSHAKEAbsorb /
+             SSFSHAKESqueeze macros), public sponge layer and Keccak-f[1600]; 64-bit lanes,
+             compact loops. HMAC-SHA3 / HKDF-SHA3 in ssfhmac behind
+             SSF_HMAC_CONFIG_ENABLE_SHA3 (default 0). Figures above are the survey's
+             estimates; the measured ones are in sha3_plan.txt section 6 (T06) and 15.11 /
+             15.12 (HMAC), and in _crypto/ssfsha3.md.
 
 
 4. ML-KEM (FIPS 203): ssfmlkem

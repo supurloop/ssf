@@ -6,7 +6,9 @@ SHA3-224, SHA3-256, SHA3-384 and SHA3-512 and the SHAKE128 and SHAKE256 extendab
 functions (FIPS 202), the sponge construction they are built on, and the Keccak-f[1600]
 permutation.
 
-HMAC-SHA3 is planned as an addition to [`ssfhmac`](ssfhmac.md); it does not change this API.
+HMAC-SHA3 (and so HKDF-SHA3) is provided by [`ssfhmac`](ssfhmac.md) when its
+[`SSF_HMAC_CONFIG_ENABLE_SHA3`](ssfhmac.md#configuration) option is `1` (off by default); it
+does not change this API.
 
 The module has these layers, which share one context type, `SSFSHA3Context_t`:
 

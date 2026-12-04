@@ -17,7 +17,7 @@ includes = -I.. -I../_time -I../_codec -I../_crypto -I../_ecc -I../_edc -I../_fs
     -I_codec -I_crypto -I_net -I/opt/homebrew/include $
     -I/usr/local/include
 
-cflags = $cflags_common -O3
+cflags = $cflags_common -O3 -DSSF_FS_PROGRAM_UNIT=16
 ldflags = -lm -L/opt/homebrew/lib -L/usr/local/lib -lcrypto
 
 builddir = build

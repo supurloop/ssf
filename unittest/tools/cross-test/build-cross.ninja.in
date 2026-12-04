@@ -21,7 +21,7 @@ includes = -I.. -I../_time -I../_codec -I../_crypto -I../_ecc -I../_edc -I../_fs
     -I../_debug -I../_storage -I../_struct -I../_ui -I../_osal -I../_opt -I../_net $
     -I_codec -I_crypto -I_net
 
-cflags = $cflags_common -Wlogical-op @CFLAGS@
+cflags = $cflags_common -Wlogical-op @CFLAGS@ -DSSF_FS_PROGRAM_UNIT=16
 ldflags = @LDFLAGS@
 
 builddir = @BUILDDIR@

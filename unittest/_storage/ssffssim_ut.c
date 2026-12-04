@@ -106,6 +106,19 @@ static void _SSFFSSimUTInitDBC(void)
 
     /* Init erases memory and clears counters; double init asserts; DeInit allows reinit */
     _SSFFSSimUTInit(&sim, 1);
+    {
+        uint16_t sc;
+        size_t ss;
+        size_t pu;
+
+        SSFFSSimGetGeometry(&sim, &sc, &ss, &pu);
+        SSF_ASSERT((sc == SSF_FS_SIM_UT_SECTORS) && (ss == SSF_FS_SIM_UT_SECTOR_SIZE));
+        SSF_ASSERT(pu == 1);
+        SSF_ASSERT_TEST(SSFFSSimGetGeometry(&sim, NULL, &ss, &pu));
+        SSF_ASSERT_TEST(SSFFSSimGetGeometry(&sim, &sc, NULL, &pu));
+        SSF_ASSERT_TEST(SSFFSSimGetGeometry(&sim, &sc, &ss, NULL));
+        SSF_ASSERT_TEST(SSFFSSimGetGeometry(NULL, &sc, &ss, &pu));
+    }
     SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, sizeof(_ssfFSSimUTMem), 0xffu));
     SSFFSSimGetCounters(&sim, &counters);
     SSF_ASSERT((counters.reads == 0) && (counters.programs == 0) && (counters.erases == 0));

@@ -370,6 +370,23 @@ bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the instance's geometry, so a port user can check it matches its build.               */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimGetGeometry(const SSFFSSim_t *sim, uint16_t *sectorCount, size_t *sectorSize,
+                         size_t *programUnit)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+    SSF_REQUIRE(sectorCount != NULL);
+    SSF_REQUIRE(sectorSize != NULL);
+    SSF_REQUIRE(programUnit != NULL);
+
+    *sectorCount = sim->sectorCount;
+    *sectorSize = sim->sectorSize;
+    *programUnit = sim->programUnit;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Copies the op counters to counters.                                                           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimGetCounters(const SSFFSSim_t *sim, SSFFSSimCounters_t *counters)

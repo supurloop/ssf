@@ -100,6 +100,8 @@ void SSFFSSimFailAt(SSFFSSim_t *sim, uint32_t opIndex);
 void SSFFSSimPowerOn(SSFFSSim_t *sim);
 void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset);
+void SSFFSSimGetGeometry(const SSFFSSim_t *sim, uint16_t *sectorCount, size_t *sectorSize,
+                         size_t *programUnit);
 void SSFFSSimGetCounters(const SSFFSSim_t *sim, SSFFSSimCounters_t *counters);
 void SSFFSSimResetCounters(SSFFSSim_t *sim);
 

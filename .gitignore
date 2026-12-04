@@ -8,4 +8,5 @@ build-asan-linux/
 build-cov/
 unittest/ssf
 unittest/ssf-*
+unittest/ssffs-p1*
 unittest/tools/tlsc-interop/.cache/

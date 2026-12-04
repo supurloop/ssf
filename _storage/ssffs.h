@@ -50,6 +50,20 @@ extern "C" {
 #define SSF_FS_TAG_SIZE     (16u)      /* AES-SIV tag stored with each encrypted file */
 #define SSF_FS_MIN_SECTORS  (2u)       /* One reserve sector plus at least one data sector */
 
+/* On-flash format (D72..D74): little endian, records padded to SSF_FS_PROGRAM_UNIT */
+#define SSF_FS_FORMAT_VERSION (1u)
+#define SSF_FS_KCV_SIZE (8u)                    /* Key check value in each sector header */
+#define SSF_FS_ROUND_UP_PU(n) \
+    ((((n) + SSF_FS_PROGRAM_UNIT - 1u) / SSF_FS_PROGRAM_UNIT) * SSF_FS_PROGRAM_UNIT)
+#define SSF_FS_HEADER_SIZE (36u)                /* Encoded header, CRC included */
+#define SSF_FS_HEADER_PROG_SIZE SSF_FS_ROUND_UP_PU(SSF_FS_HEADER_SIZE)
+#define SSF_FS_HEADER_REGION (SSF_FS_HEADER_PROG_SIZE + SSF_FS_PROGRAM_UNIT) /* + obsolete unit */
+#define SSF_FS_SLOT_SIZE (39u)                  /* Encoded slot, CRC included */
+#define SSF_FS_SLOT_PROG_SIZE SSF_FS_ROUND_UP_PU(SSF_FS_SLOT_SIZE)
+#define SSF_FS_SLOT_REGION (SSF_FS_SLOT_PROG_SIZE + SSF_FS_PROGRAM_UNIT)  /* + status unit */
+#define SSF_FS_HEADER_FLAG_ENCRYPTED (0x01u)
+#define SSF_FS_SLOT_FLAG_TOMBSTONE (0x01u)
+
 /* --------------------------------------------------------------------------------------------- */
 /* Typedefs                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
@@ -87,6 +101,35 @@ typedef struct
     bool encrypted;
 } SSFFSStat_t;
 
+/* RAM form of a sector header (D73); the decoder returns version and geometry as stored */
+typedef struct
+{
+    uint8_t version;
+    uint8_t flags;
+    uint8_t programUnit;
+    uint8_t nameMaxLen;
+    uint32_t sectorSize;
+    uint16_t sectorCount;
+    uint16_t sectorIndex;
+    uint32_t generation;
+    uint32_t eraseCount;
+    uint8_t kcv[SSF_FS_KCV_SIZE];
+} SSFFSHeader_t;
+
+/* RAM form of a slot (D74) */
+typedef struct
+{
+    uint8_t flags;
+    uint8_t extIndex;
+    uint8_t extCount;
+    uint32_t sequence;
+    uint16_t offset;
+    uint16_t length;
+    uint32_t extCRC;
+    uint32_t fileCRC;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+} SSFFSSlot_t;
+
 /* Caller allocated; fields are private to ssffs */
 typedef struct
 {
@@ -120,6 +163,10 @@ bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_FS_UNIT_TEST == 1
 void SSFFSUnitTest(void);
+void _SSFFSHeaderEncodeForTest(const SSFFSHeader_t *hdr, uint8_t *buf, size_t bufSize);
+bool _SSFFSHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSHeader_t *hdr);
+void _SSFFSSlotEncodeForTest(const SSFFSSlot_t *slot, uint8_t *buf, size_t bufSize);
+bool _SSFFSSlotDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slot);
 #endif /* SSF_CONFIG_FS_UNIT_TEST */
 
 #ifdef __cplusplus

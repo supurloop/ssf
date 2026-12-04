@@ -38,7 +38,8 @@ includes = -I.. -I../_time -I../_codec -I../_crypto -I../_ecc -I../_edc -I../_fs
 
 san = -fsanitize=address,undefined -fno-omit-frame-pointer
 
-cflags = $cflags_common -O1 -g -DSSF_CONFIG_HAVE_OPENSSL=0 $san
+cflags = $cflags_common -O1 -g -DSSF_CONFIG_HAVE_OPENSSL=0 $san -DSSF_FS_PROGRAM_UNIT=16
+cflags_p1 = $cflags_common -O1 -g -DSSF_CONFIG_HAVE_OPENSSL=0 $san -DSSF_FS_PROGRAM_UNIT=1
 ldflags = -lm $san
 
 builddir = build-asan
@@ -299,4 +300,16 @@ build ssf-asan: link $builddir/main.o $builddir/ssfport.o $
     $builddir/_net/ssfsntpc.o       $builddir/_net/ssfsntpc_ut.o $
     $builddir/_net/ssftlsc.o        $builddir/_net/ssftlsc_ut.o
 
-default ssf-asan
+# ssffs at SSF_FS_PROGRAM_UNIT 1 (D58); the main binary builds ssffs at 16
+build $builddir/p1/ssffs.o:          cc_obj ../_storage/ssffs.c
+    cflags = $cflags_p1
+build $builddir/p1/ssffs_ut.o:       cc_obj _storage/ssffs_ut.c
+    cflags = $cflags_p1
+build $builddir/p1/ssffs_p1_main.o:  cc_obj _storage/ssffs_p1_main.c
+    cflags = $cflags_p1
+build ssffs-p1-asan: link $builddir/p1/ssffs_p1_main.o $builddir/p1/ssffs.o $
+    $builddir/p1/ssffs_ut.o $builddir/_storage/ssffssim.o $builddir/ssfport.o $
+    $builddir/_edc/ssfcrc32.o $builddir/_crypto/ssfprng.o $builddir/_crypto/ssfaes.o $
+    $builddir/_crypto/ssfcrypt.o
+
+default ssf-asan ssffs-p1-asan

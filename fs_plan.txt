@@ -3180,3 +3180,24 @@ D96  Header-region decay.
          previous version in another sector if one exists). Amend Q01 to cover slots and
          data only; document it.
      Recommend (a): it meets Q01 as approved, at ~1-2% capacity, with no resurrection risk.
+
+27.3 Findings from the decay suite (2026-12-04, after D96)
+  - Decayed last slot (fixed, no decision): a slot that no longer decodes hides where its
+    data starts. When it was the sector's last slot, Mount set dataBottom above that data
+    and the next write programmed over it (seen in the encrypted run). Real NOR fails the
+    verify (DEVICE, D86); MCU flash with ECC may forbid reprogramming the word. Fix: in a
+    sector with a lost slot, Mount lowers dataBottom to the lowest programmed or unreadable
+    byte of the gap (_SSFFSGapBottom). A slot torn by a cut has no data yet (D23 slot
+    first), so the scan finds nothing and costs no space.
+  - Decayed tombstone (D97): one flipped bit in a tombstone slot brings back the removed
+    file's older version while that version is still in flash (6 of 5,608 plain cases at
+    P = 16). Q02 says fallback must not resurrect a removed file.
+
+D97  Tombstone decay.
+     (a) Two tombstone slots per remove, programmed as one 2-slot op in the same sector;
+         a file is removed if either decodes. Reclaim copies a tombstone as a pair. Cost:
+         one more slot (40 bytes at P = 1, 64 at P = 16) per needed tombstone, counted in
+         live bytes and in the DR08 tombstone allowance. No header or slot format change.
+     (b) Accept: a decayed tombstone may bring back the removed file's previous version
+         until that version's sector is erased. Amend Q02; document it.
+     Recommend (a): it meets Q02 as approved; tombstones are few and short-lived.

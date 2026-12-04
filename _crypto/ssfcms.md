@@ -186,7 +186,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.4–3.5 KB | — | 3.8–9.9 KB | — |
+| 3.4–3.5 KB | — | 3.9–10.0 KB | — |
 
 - **Peak Stack:** signer chain verification, which follows the [ssfx509](../_codec/ssfx509.md#resources) limits and the largest signature algorithm enabled. One signer and certificate with P-256 and RSA-2048 only is the low end.
 - **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` `1` adds three pointers of static RAM; it is off in every measured configuration.

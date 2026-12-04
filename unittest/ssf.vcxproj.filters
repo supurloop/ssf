@@ -941,6 +941,9 @@
     <ClInclude Include="_crypto\ssflms_ut_oracle.h">
       <Filter>_crypto</Filter>
     </ClInclude>
+    <ClInclude Include="_codec\ssfx509_ut_hss.h">
+      <Filter>_codec</Filter>
+    </ClInclude>
     <ClInclude Include="..\_crypto\ssfaesccm.h">
       <Filter>_crypto</Filter>
     </ClInclude>

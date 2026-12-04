@@ -30,7 +30,8 @@
 #   mlkemall     all three sets
 #
 # LMS / HSS hash families and levels (ssflms; default all four families, 8 levels); these rows
-# run only the LMS test (sha3off above covers the SHA-256 families with SHA-3 off):
+# run the LMS, X.509 and CMS tests (HSS certificates and key files, lms_plan.txt 12;
+# sha3off above covers the SHA-256 families with SHA-3 off):
 #
 #   lmssha256    the SHA-256 families only (SHA-256 and SHA-256/192)
 #   lmsm24       SHA-256/192 only (the CNSA 2.0 parameter family)
@@ -276,10 +277,10 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest $HTTP_TESTS $SNTP_TESTS" ;;
         sntpc*) vt="$SNTP_TESTS" ;;
         hmacsha3) vt="$HMAC_TESTS" ;;
-        sha3off) vt="$HMAC_TESTS SSFLMSUnitTest" ;;
+        sha3off) vt="$HMAC_TESTS SSFLMSUnitTest SSFX509UnitTest" ;;
         sha3fast) vt="$HMAC_TESTS SSFMLKEMUnitTest" ;;
         mlkem*) vt="SSFMLKEMUnitTest" ;;
-        lms*) vt="SSFLMSUnitTest" ;;
+        lms*) vt="SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         tlscpq*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;
         httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin|tls0) vt="$HTTP_TESTS" ;;

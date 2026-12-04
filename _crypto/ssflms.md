@@ -14,6 +14,12 @@ streaming interface for messages that are never held whole.
 The module verifies only. It does not generate keys or sign, so it needs no private key or
 signing state.
 
+HSS keys and signatures in X.509 certificates (RFC 9802) are verified through
+[`ssfx509`](../_codec/ssfx509.md#notes), which calls this module: certificate and chain
+verification, and keys read from a "PUBLIC KEY" file with
+[`SSFX509DecodePubKeyPEM()`](../_codec/ssfx509.md#ssfx509decodepubkeypem) /
+[`SSFX509VerifySignatureKey()`](../_codec/ssfx509.md#ssfx509verifysignaturekey).
+
 The module is written from the RFC 8554 and RFC 9858 texts alone; no code from another
 implementation was used. Other implementations serve only as black-box test oracles, and
 published test vectors are one part of the validation, not all of it (see

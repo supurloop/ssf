@@ -39,6 +39,7 @@
 #include "ssfsha2.h"
 #include "ssftls.h"
 #include "ssfpem.h"
+#include "ssflms.h"
 
 #if SSF_CONFIG_X509_UNIT_TEST == 1
 #include "ssfx509_ut_csr.h"
@@ -67,6 +68,10 @@
 #define _UT_RSA_PSS_SIGN (1u)
 #else
 #define _UT_RSA_PSS_SIGN (0u)
+#endif
+
+#if SSF_CONFIG_X509_UNIT_TEST == 1
+#include "ssfx509_ut_hss.h"                    /* HSS certificates, public key files */
 #endif
 
 /* OpenSSL self-signed P-256 cert, CN=test.ssf.local, SAN test.ssf.local/localhost, 2026-2027 */
@@ -1475,6 +1480,394 @@ static void _UTCSR(void)
     _UTCSRLimits();
     _UTNameUTF8();
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Public key files and HSS / LMS (lms_plan.txt 12.5, X1..X6)                                    */
+/* --------------------------------------------------------------------------------------------- */
+static const uint8_t _utOidHss[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u,
+                                     0x10u, 0x03u, 0x11u };
+static uint8_t _utKeyDer[4096];                 /* DER scratch for the PEM decoder */
+static uint8_t _utCertCopy[4096];               /* Certificates edited by the tests */
+static char _utPemCopy[8192];                   /* PEM files edited by the tests */
+#define _UT_HSS_NOW (1800000000ull)              /* 2027-01-15, within the HSS certificates */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks a public key PEM file: decodes it, and the framing faults the decoder must reject.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTPubKeyFileFaults(const char *pemStr, SSFX509PubKey_t *keyOut)
+{
+    static uint8_t der[4096];
+    SSFX509PubKey_t k;
+    size_t pemLen = strlen(pemStr);
+    size_t pos = 0;
+    size_t derLen;
+    size_t n;
+    const char *label;
+    size_t labelLen;
+
+    SSF_REQUIRE(pemStr != NULL);
+    SSF_REQUIRE(keyOut != NULL);
+
+    /* The PEM and the DER inside it decode to the same key */
+    SSF_ASSERT(SSFX509DecodePubKeyPEM(pemStr, pemLen, _utKeyDer, sizeof(_utKeyDer), keyOut));
+    SSF_ASSERT(SSFPEMDecodeNext(pemStr, pemLen, &pos, &label, &labelLen, der, sizeof(der),
+                                &derLen) == SSF_PEM_BLOCK);
+    SSF_ASSERT(SSFX509DecodePubKeyDER(der, (uint32_t)derLen, &k));
+    SSF_ASSERT((k.pubKeyLen == keyOut->pubKeyLen) && (k.algOidRawLen == keyOut->algOidRawLen));
+    SSF_ASSERT(memcmp(k.pubKey, keyOut->pubKey, k.pubKeyLen) == 0);
+    SSF_ASSERT(memcmp(k.algOidRaw, keyOut->algOidRaw, k.algOidRawLen) == 0);
+
+    /* DER: a trailing byte, one byte short, an outer length one too long, unused bits */
+    SSF_ASSERT(SSFX509DecodePubKeyDER(der, (uint32_t)derLen - 1u, &k) == false);
+    SSF_ASSERT(k.pubKey == NULL);
+    SSF_ASSERT((derLen + 1u) <= sizeof(_utCertCopy));
+    memcpy(_utCertCopy, der, derLen);
+    _utCertCopy[derLen] = 0x00u;
+    SSF_ASSERT(SSFX509DecodePubKeyDER(_utCertCopy, (uint32_t)derLen + 1u, &k) == false);
+    _utCertCopy[(_utCertCopy[1] & 0x80u) ? (1u + (_utCertCopy[1] & 0x7Fu)) : 1u] += 1u;
+    SSF_ASSERT(SSFX509DecodePubKeyDER(_utCertCopy, (uint32_t)derLen + 1u, &k) == false);
+    memcpy(_utCertCopy, der, derLen);
+    n = (size_t)(keyOut->pubKey - _utKeyDer) - 1u;      /* The BIT STRING's unused-bits byte */
+    SSF_ASSERT(_utCertCopy[n] == 0x00u);
+    _utCertCopy[n] = 0x01u;
+    SSF_ASSERT(SSFX509DecodePubKeyDER(_utCertCopy, (uint32_t)derLen, &k) == false);
+
+    /* PEM: another label, two key blocks, the DER buffer one byte short */
+    SSF_ASSERT(SSFPEMEncode("RSA PUBLIC KEY", der, derLen, _utPemCopy, sizeof(_utPemCopy), &n));
+    SSF_ASSERT(SSFX509DecodePubKeyPEM(_utPemCopy, n, _utKeyDer, sizeof(_utKeyDer), &k) == false);
+    SSF_ASSERT(k.pubKey == NULL);
+    SSF_ASSERT(((2u * pemLen) + 1u) <= sizeof(_utPemCopy));
+    memcpy(_utPemCopy, pemStr, pemLen);
+    memcpy(&_utPemCopy[pemLen], pemStr, pemLen);
+    SSF_ASSERT(SSFX509DecodePubKeyPEM(_utPemCopy, 2u * pemLen, _utKeyDer, sizeof(_utKeyDer),
+                                      &k) == false);
+    SSF_ASSERT(SSFX509DecodePubKeyPEM(pemStr, pemLen, _utKeyDer, derLen - 1u, &k) == false);
+
+    /* PEM: another block before the key is checked and skipped */
+    SSF_ASSERT(SSFPEMEncode("CERTIFICATE", der, derLen, _utPemCopy, sizeof(_utPemCopy), &n));
+    SSF_ASSERT((n + pemLen) <= sizeof(_utPemCopy));
+    memcpy(&_utPemCopy[n], pemStr, pemLen);
+    SSF_ASSERT(SSFX509DecodePubKeyPEM(_utPemCopy, n + pemLen, _utKeyDer, sizeof(_utKeyDer),
+                                      &k));
+
+    /* PEM: no "PUBLIC KEY" block at all */
+    SSF_ASSERT(SSFPEMEncode("CERTIFICATE", der, derLen, _utPemCopy, sizeof(_utPemCopy), &n));
+    SSF_ASSERT(SSFX509DecodePubKeyPEM(_utPemCopy, n, _utKeyDer, sizeof(_utKeyDer), &k) == false);
+
+    /* Decode again so keyOut points into _utKeyDer holding this file's key */
+    SSF_ASSERT(SSFX509DecodePubKeyPEM(pemStr, pemLen, _utKeyDer, sizeof(_utKeyDer), keyOut));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* X5: openssl public key files of the other key types verify a signature each.                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTPubKeyFiles(void)
+{
+    static uint8_t sig[600];
+    /* Malformed SubjectPublicKeyInfo: the algorithm not a SEQUENCE, its OID not an OID, a     */
+    /* parameter with a bad tag, a truncated parameter                                         */
+    static const uint8_t badAlg[] = { 0x30u, 0x06u, 0x04u, 0x00u, 0x03u, 0x02u, 0x00u, 0x00u };
+    static const uint8_t badOid[] = { 0x30u, 0x08u, 0x30u, 0x02u, 0x02u, 0x00u, 0x03u, 0x02u,
+                                      0x00u, 0x00u };
+    static const uint8_t badTag[] = { 0x30u, 0x0Bu, 0x30u, 0x05u, 0x06u, 0x02u, 0x2Bu, 0x65u,
+                                      0x1Fu, 0x03u, 0x02u, 0x00u, 0x00u };
+    static const uint8_t badParam[] = { 0x30u, 0x0Bu, 0x30u, 0x05u, 0x06u, 0x02u, 0x2Bu, 0x65u,
+                                        0x05u, 0x03u, 0x02u, 0x00u, 0x00u };
+    static const char badPem[] = "-----BEGIN PUBLIC KEY-----\n!!!!\n-----END PUBLIC KEY-----\n";
+    SSFX509PubKey_t key;
+    uint32_t msgLen = (uint32_t)(sizeof(_utX509KeyMsg) - 1u);
+
+    SSF_ASSERT(SSFX509DecodePubKeyDER(badAlg, sizeof(badAlg), &key) == false);
+    SSF_ASSERT(SSFX509DecodePubKeyDER(badOid, sizeof(badOid), &key) == false);
+    SSF_ASSERT(SSFX509DecodePubKeyDER(badTag, sizeof(badTag), &key) == false);
+    SSF_ASSERT(SSFX509DecodePubKeyDER(badParam, sizeof(badParam), &key) == false);
+    SSF_ASSERT(key.pubKey == NULL);
+    SSF_ASSERT(SSFX509DecodePubKeyPEM(badPem, sizeof(badPem) - 1u, _utKeyDer, sizeof(_utKeyDer),
+                                      &key) == false);
+
+#if SSF_EC_CONFIG_ENABLE_P256 == 1
+    {
+        static const uint8_t alg[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x04u, 0x03u, 0x02u };
+
+        _UTPubKeyFileFaults(_utX509KeyPemP256, &key);
+        SSF_ASSERT(SSFX509VerifySignatureKey(&key, alg, sizeof(alg), NULL, 0, NULL, 0,
+                                             _utX509KeyMsg, msgLen, _utX509KeySigP256,
+                                             sizeof(_utX509KeySigP256)));
+        SSF_ASSERT(SSFX509VerifySignatureKey(&key, alg, sizeof(alg), NULL, 0, NULL, 0,
+                                             _utX509KeyMsg, msgLen - 1u, _utX509KeySigP256,
+                                             sizeof(_utX509KeySigP256)) == false);
+        SSF_ASSERT(SSFX509VerifySignatureKey(&key, _utOidHss, sizeof(_utOidHss), NULL, 0, NULL,
+                                             0, _utX509KeyMsg, msgLen, _utX509KeySigP256,
+                                             sizeof(_utX509KeySigP256)) == false);
+    }
+#endif /* SSF_EC_CONFIG_ENABLE_P256 */
+#if SSF_EC_CONFIG_ENABLE_P384 == 1
+    {
+        static const uint8_t alg[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x04u, 0x03u, 0x03u };
+
+        _UTPubKeyFileFaults(_utX509KeyPemP384, &key);
+        SSF_ASSERT(SSFX509VerifySignatureKey(&key, alg, sizeof(alg), NULL, 0, NULL, 0,
+                                             _utX509KeyMsg, msgLen, _utX509KeySigP384,
+                                             sizeof(_utX509KeySigP384)));
+    }
+#endif /* SSF_EC_CONFIG_ENABLE_P384 */
+    {
+        static const uint8_t alg[] = { 0x2Bu, 0x65u, 0x70u };
+
+        _UTPubKeyFileFaults(_utX509KeyPemEd25519, &key);
+        SSF_ASSERT(SSFX509VerifySignatureKey(&key, alg, sizeof(alg), NULL, 0, NULL, 0,
+                                             _utX509KeyMsg, msgLen, _utX509KeySigEd25519,
+                                             sizeof(_utX509KeySigEd25519)));
+        memcpy(sig, _utX509KeySigEd25519, sizeof(_utX509KeySigEd25519));
+        sig[5] ^= 0x01u;
+        SSF_ASSERT(SSFX509VerifySignatureKey(&key, alg, sizeof(alg), NULL, 0, NULL, 0,
+                                             _utX509KeyMsg, msgLen, sig,
+                                             sizeof(_utX509KeySigEd25519)) == false);
+    }
+#if _UT_RSA_PKCS1_VERIFY == 1
+    {
+        static const uint8_t alg[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u,
+                                       0x0Bu };
+
+        _UTPubKeyFileFaults(_utX509KeyPemRSA, &key);
+        SSF_ASSERT(SSFX509VerifySignatureKey(&key, alg, sizeof(alg), NULL, 0, NULL, 0,
+                                             _utX509KeyMsg, msgLen, _utX509KeySigRSA,
+                                             sizeof(_utX509KeySigRSA)));
+        SSF_ASSERT(sizeof(_utX509KeySigRSA) <= sizeof(sig));
+        memcpy(sig, _utX509KeySigRSA, sizeof(_utX509KeySigRSA));
+        sig[100] ^= 0x01u;
+        SSF_ASSERT(SSFX509VerifySignatureKey(&key, alg, sizeof(alg), NULL, 0, NULL, 0,
+                                             _utX509KeyMsg, msgLen, sig,
+                                             sizeof(_utX509KeySigRSA)) == false);
+    }
+#endif /* _UT_RSA_PKCS1_VERIFY */
+    (void)sig; (void)key; (void)msgLen;
+}
+
+#if SSF_LMS_ENABLE
+static const uint8_t _utOidSha256[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
+                                        0x01u };
+static const uint8_t _utOidSha384[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
+                                        0x02u };
+static const uint8_t _utOidShake256[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u,
+                                          0x02u, 0x0Cu };
+static const uint8_t _utNullParams[] = { 0x05u, 0x00u };
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns VerifySignatureKey's result with cert's key, asserting VerifySignature agrees (X6).   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _UTVerifyBoth(const SSFX509Cert_t *cert, const uint8_t *alg, uint32_t algLen,
+                          const uint8_t *params, uint32_t paramsLen, const uint8_t *dig,
+                          uint32_t digLen, const uint8_t *data, uint32_t dataLen,
+                          const uint8_t *sig, uint32_t sigLen)
+{
+    SSFX509PubKey_t key;
+    bool r;
+
+    SSF_REQUIRE(cert != NULL);
+
+    key.algOidRaw = cert->pubKeyAlgOidRaw;
+    key.algOidRawLen = cert->pubKeyAlgOidRawLen;
+    key.ecCurveOidRaw = cert->ecCurveOidRaw;
+    key.ecCurveOidRawLen = cert->ecCurveOidRawLen;
+    key.pubKey = cert->pubKey;
+    key.pubKeyLen = cert->pubKeyLen;
+    r = SSFX509VerifySignatureKey(&key, alg, algLen, params, paramsLen, dig, digLen, data,
+                                  dataLen, sig, sigLen);
+    SSF_ASSERT(SSFX509VerifySignature(cert, alg, algLen, params, paramsLen, dig, digLen, data,
+                                      dataLen, sig, sigLen) == r);
+    return r;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* X2, X3, X5: one family's root, leaf, NULL-parameter leaf and leaf key file.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTHssFamily(const uint8_t *rootDer, uint32_t rootLen, const uint8_t *leafDer,
+                         uint32_t leafLen, const uint8_t *nullDer, uint32_t nullLen,
+                         const char *keyPem, bool shake)
+{
+    static SSFX509Cert_t root;
+    static SSFX509Cert_t leaf;
+    static SSFX509Cert_t other;
+    static const uint8_t leafCN[] = "SSF HSS Leaf";
+    SSFX509PubKey_t key;
+    SSFX509VerifyErr_t err;
+    const uint8_t *chain[1];
+    uint32_t chainLen[1];
+    const uint8_t *trust[1];
+    uint32_t trustLen[1];
+    uint32_t at;
+    bool rootOk = (SSF_LMS_CONFIG_MAX_LEVELS >= 2u);   /* The root's key has two levels */
+
+    SSF_ASSERT(SSFX509Parse(rootDer, rootLen, &root));
+    SSF_ASSERT(SSFX509Parse(leafDer, leafLen, &leaf));
+    SSF_ASSERT(SSFX509IsKeyHSSLMS(&root) && SSFX509IsSigHSSLMS(&root));
+    SSF_ASSERT(SSFX509IsKeyHSSLMS(&leaf) && SSFX509IsSigHSSLMS(&leaf));
+    SSF_ASSERT((!SSFX509IsKeyRSA(&leaf)) && (!SSFX509IsKeyP256(&leaf)) &&
+               (!SSFX509IsKeyEd25519(&leaf)) && (!SSFX509IsSigECDSASHA256(&leaf)) &&
+               (!SSFX509IsSigEd25519(&leaf)));
+
+    /* X2: the root signs itself and the leaf; the leaf's own key signed neither */
+    SSF_ASSERT(SSFX509VerifyCertSignature(&root, &root) == rootOk);
+    SSF_ASSERT(SSFX509VerifyCertSignature(&leaf, &root) == rootOk);
+    SSF_ASSERT(SSFX509VerifyCertSignature(&leaf, &leaf) == false);
+    SSF_ASSERT(SSFX509VerifyCertSignature(&root, &leaf) == false);
+
+    /* X2: the leaf chains to the root for code signing */
+    chain[0] = leafDer; chainLen[0] = leafLen;
+    trust[0] = rootDer; trustLen[0] = rootLen;
+    SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
+                                         SSF_X509_PURPOSE_CODE_SIGNING, NULL, _UT_HSS_NOW,
+                                         &err) == rootOk);
+
+    /* X2: one changed signature byte, one changed TBS byte (the leaf's CN) */
+    SSF_ASSERT(leafLen <= sizeof(_utCertCopy));
+    memcpy(_utCertCopy, leafDer, leafLen);
+    _utCertCopy[leafLen - 7u] ^= 0x10u;
+    SSF_ASSERT(SSFX509Parse(_utCertCopy, leafLen, &other));
+    SSF_ASSERT(SSFX509VerifyCertSignature(&other, &root) == false);
+    memcpy(_utCertCopy, leafDer, leafLen);
+    SSF_ASSERT(_utFind(_utCertCopy, leafLen, leafCN, sizeof(leafCN) - 1u, &at));
+    _utCertCopy[at + 4u] ^= 0x20u;                       /* "HSS" -> "hSS" */
+    SSF_ASSERT(SSFX509Parse(_utCertCopy, leafLen, &other));
+    SSF_ASSERT(SSFX509VerifyCertSignature(&other, &root) == false);
+    chain[0] = _utCertCopy;
+    SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
+                                         SSF_X509_PURPOSE_CODE_SIGNING, NULL, _UT_HSS_NOW,
+                                         &err) == false);
+
+    /* X2: NULL signature algorithm parameters (RFC 9802 7: absent) */
+    SSF_ASSERT(SSFX509Parse(nullDer, nullLen, &other));
+    SSF_ASSERT(other.sigAlgParamsLen == sizeof(_utNullParams));
+    SSF_ASSERT(SSFX509VerifyCertSignature(&other, &root) == false);
+    chain[0] = nullDer; chainLen[0] = nullLen;
+    SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
+                                         SSF_X509_PURPOSE_CODE_SIGNING, NULL, _UT_HSS_NOW,
+                                         &err) == false);
+
+    /* X3: digest algorithms: none, the tree's hash (RFC 9708 5); not the other or SHA-384 */
+    SSF_ASSERT(_UTVerifyBoth(&root, _utOidHss, sizeof(_utOidHss), NULL, 0, NULL, 0,
+                             leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                             leaf.signatureLen) == rootOk);
+    SSF_ASSERT(_UTVerifyBoth(&root, _utOidHss, sizeof(_utOidHss), NULL, 0, _utOidSha256,
+                             sizeof(_utOidSha256), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                             leaf.signatureLen) == (rootOk && (shake == false)));
+    SSF_ASSERT(_UTVerifyBoth(&root, _utOidHss, sizeof(_utOidHss), NULL, 0, _utOidShake256,
+                             sizeof(_utOidShake256), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                             leaf.signatureLen) == (rootOk && shake));
+    SSF_ASSERT(_UTVerifyBoth(&root, _utOidHss, sizeof(_utOidHss), NULL, 0, _utOidSha384,
+                             sizeof(_utOidSha384), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                             leaf.signatureLen) == false);
+    SSF_ASSERT(_UTVerifyBoth(&root, _utOidHss, sizeof(_utOidHss), _utNullParams,
+                             sizeof(_utNullParams), NULL, 0, leaf.tbsRaw, leaf.tbsRawLen,
+                             leaf.signature, leaf.signatureLen) == false);
+    SSF_ASSERT(_UTVerifyBoth(&root, _utOidHss, sizeof(_utOidHss), NULL, 0, NULL, 0,
+                             leaf.tbsRaw, leaf.tbsRawLen - 1u, leaf.signature,
+                             leaf.signatureLen) == false);
+
+#if SSF_EC_CONFIG_ENABLE_P256 == 1
+    /* X2: an EC key cannot check an HSS signature, nor an HSS key an ECDSA one */
+    SSF_ASSERT(SSFX509Parse(_utTestCertDER, sizeof(_utTestCertDER), &other));
+    SSF_ASSERT((!SSFX509IsKeyHSSLMS(&other)) && (!SSFX509IsSigHSSLMS(&other)));
+    SSF_ASSERT(SSFX509VerifyCertSignature(&leaf, &other) == false);
+    SSF_ASSERT(_UTVerifyBoth(&other, _utOidHss, sizeof(_utOidHss), NULL, 0, NULL, 0,
+                             leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                             leaf.signatureLen) == false);
+    SSF_ASSERT(SSFX509VerifyCertSignature(&other, &root) == false);
+#endif /* SSF_EC_CONFIG_ENABLE_P256 */
+
+    /* X5: the leaf's key file is the leaf certificate's key; it did not sign the leaf */
+    _UTPubKeyFileFaults(keyPem, &key);
+    SSF_ASSERT(key.pubKeyLen == leaf.pubKeyLen);
+    SSF_ASSERT(memcmp(key.pubKey, leaf.pubKey, key.pubKeyLen) == 0);
+    SSF_ASSERT(key.ecCurveOidRaw == NULL);
+    SSF_ASSERT(SSFX509VerifySignatureKey(&key, _utOidHss, sizeof(_utOidHss), NULL, 0, NULL, 0,
+                                         leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                                         leaf.signatureLen) == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* X1..X5 for HSS / LMS keys and signatures (RFC 9802, RFC 9708).                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTHssLms(void)
+{
+#if SSF_LMS_CONFIG_ENABLE_SHA256_M32 == 1
+    {
+        static SSFX509Cert_t c;
+        static SSFX509Cert_t bad;
+        static const uint8_t oidXmss[] = { 0x2Bu, 0x06u, 0x01u, 0x05u, 0x05u, 0x07u, 0x06u,
+                                           0x22u };
+        static const uint8_t oidEd25519[] = { 0x2Bu, 0x65u, 0x70u };
+        static const uint8_t shortKey[4] = { 0x00u, 0x00u, 0x00u, 0x01u };
+        SSFX509PubKey_t key;
+        SSFX509PubKey_t other;
+        uint32_t len = (uint32_t)sizeof(_utX509Rfc9802Cert);
+
+        /* X1: the RFC 9802 Appendix A certificate verifies itself */
+        SSF_ASSERT(SSFX509Parse(_utX509Rfc9802Cert, len, &c));
+        SSF_ASSERT(SSFX509IsKeyHSSLMS(&c) && SSFX509IsSigHSSLMS(&c));
+        SSF_ASSERT((c.pubKeyLen == 60u) && (c.signatureLen == 1296u));
+        SSF_ASSERT(SSFX509VerifyCertSignature(&c, &c));
+        SSF_ASSERT(SSFLMSVerify(c.pubKey, c.pubKeyLen, c.signature, c.signatureLen, c.tbsRaw,
+                                c.tbsRawLen));
+        memcpy(_utCertCopy, _utX509Rfc9802Cert, len);
+        _utCertCopy[len - 100u] ^= 0x01u;                /* A signature byte */
+        SSF_ASSERT(SSFX509Parse(_utCertCopy, len, &bad));
+        SSF_ASSERT(SSFX509VerifyCertSignature(&bad, &c) == false);
+        memcpy(_utCertCopy, _utX509Rfc9802Cert, len);
+        _utCertCopy[20] ^= 0x01u;                        /* A serial number byte */
+        SSF_ASSERT(SSFX509Parse(_utCertCopy, len, &bad));
+        SSF_ASSERT(SSFX509VerifyCertSignature(&bad, &c) == false);
+
+        /* X5: its key file verifies its signature */
+        _UTPubKeyFileFaults(_utX509Rfc9802KeyPem, &key);
+        SSF_ASSERT((key.pubKeyLen == 60u) && (memcmp(key.pubKey, c.pubKey, 60u) == 0));
+        SSF_ASSERT(SSFX509VerifySignatureKey(&key, _utOidHss, sizeof(_utOidHss), NULL, 0,
+                                             _utOidSha256, sizeof(_utOidSha256), c.tbsRaw,
+                                             c.tbsRawLen, c.signature, c.signatureLen));
+
+        /* X3: the HSS key and signature under another signature OID (id-alg-xmss-hashsig) */
+        SSF_ASSERT(SSFX509VerifySignatureKey(&key, oidXmss, sizeof(oidXmss), NULL, 0, NULL, 0,
+                                             c.tbsRaw, c.tbsRawLen, c.signature,
+                                             c.signatureLen) == false);
+        /* X3: the HSS key bytes under another key algorithm (id-Ed25519) */
+        other = key;
+        other.algOidRaw = oidEd25519;
+        other.algOidRawLen = sizeof(oidEd25519);
+        SSF_ASSERT(SSFX509VerifySignatureKey(&other, _utOidHss, sizeof(_utOidHss), NULL, 0, NULL,
+                                             0, c.tbsRaw, c.tbsRawLen, c.signature,
+                                             c.signatureLen) == false);
+        /* X3: a key too short to hold L and the LMS type */
+        other = key;
+        other.pubKey = shortKey;
+        other.pubKeyLen = sizeof(shortKey);
+        SSF_ASSERT(SSFX509VerifySignatureKey(&other, _utOidHss, sizeof(_utOidHss), NULL, 0,
+                                             _utOidShake256, sizeof(_utOidShake256), c.tbsRaw,
+                                             c.tbsRawLen, c.signature, c.signatureLen) == false);
+    }
+#endif /* SSF_LMS_CONFIG_ENABLE_SHA256_M32 */
+#if SSF_LMS_CONFIG_ENABLE_SHA256_M32 == 1
+    _UTHssFamily(_utX509Hss0Root, sizeof(_utX509Hss0Root), _utX509Hss0Leaf,
+                 sizeof(_utX509Hss0Leaf), _utX509Hss0LeafNull, sizeof(_utX509Hss0LeafNull),
+                 _utX509Hss0LeafKeyPem, false);
+#endif
+#if SSF_LMS_CONFIG_ENABLE_SHA256_M24 == 1
+    _UTHssFamily(_utX509Hss1Root, sizeof(_utX509Hss1Root), _utX509Hss1Leaf,
+                 sizeof(_utX509Hss1Leaf), _utX509Hss1LeafNull, sizeof(_utX509Hss1LeafNull),
+                 _utX509Hss1LeafKeyPem, false);
+#endif
+#if SSF_LMS_CONFIG_ENABLE_SHAKE_M32 == 1
+    _UTHssFamily(_utX509Hss2Root, sizeof(_utX509Hss2Root), _utX509Hss2Leaf,
+                 sizeof(_utX509Hss2Leaf), _utX509Hss2LeafNull, sizeof(_utX509Hss2LeafNull),
+                 _utX509Hss2LeafKeyPem, true);
+#endif
+#if SSF_LMS_CONFIG_ENABLE_SHAKE_M24 == 1
+    _UTHssFamily(_utX509Hss3Root, sizeof(_utX509Hss3Root), _utX509Hss3Leaf,
+                 sizeof(_utX509Hss3Leaf), _utX509Hss3LeafNull, sizeof(_utX509Hss3LeafNull),
+                 _utX509Hss3LeafKeyPem, true);
+#endif
+}
+#endif /* SSF_LMS_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Runs the ssfx509 unit tests.                                                                  */
@@ -10225,5 +10618,11 @@ void SSFX509UnitTest(void)
 
     /* ---- CSR (PKCS#10) generation ---- */
     _UTCSR();
+
+    /* ---- Public key files; HSS / LMS keys and signatures ---- */
+    _UTPubKeyFiles();
+#if SSF_LMS_ENABLE
+    _UTHssLms();
+#endif
 }
 #endif /* SSF_CONFIG_X509_UNIT_TEST */

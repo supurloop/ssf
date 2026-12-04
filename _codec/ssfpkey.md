@@ -12,6 +12,8 @@ device can store just the 32 or 48 bytes that [`SSFECDSAKeyGen()`](../_crypto/ss
 produced. It also writes a key back out, as DER or PEM, in the layouts OpenSSL writes
 ([`SSFPKeyEncodeDER()`](#ssfpkeyencodeder), [`SSFPKeyEncodePEM()`](#ssfpkeyencodepem)), so a
 key generated on the device can be stored in a standard format or exported for tools.
+Public key files ("PUBLIC KEY") are decoded by [`ssfx509`](ssfx509.md#ssfx509decodepubkeypem),
+for verification.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 

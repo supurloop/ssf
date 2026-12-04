@@ -39,7 +39,8 @@ Status     : DRAFT 2026-12-04. Decisions D01..D06 (section 2) chosen by the user
              (both as recommended). Plan committed 1eb0d4f. T03 DONE 2026-12-04 (11.7).
              TD01 detailed plan (section 12) written 2026-12-04: U11 approved 2026-12-04 (b),
              after a pros / cons discussion; U12, U13 approved 2026-12-04 (a); U14 approved
-             2026-12-04 (A2), after a pros / cons discussion.
+             2026-12-04 (A2), after a pros / cons discussion. Plan committed a06b1cd.
+             TD01 DONE 2026-12-04 (12.9).
 
 Layout
   Section 1  Requirements: what RFC 8554 / SP 800-208 verification needs.
@@ -237,7 +238,8 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
 7. OUT OF SCOPE / DEFERRED, AND TODO
 ------------------------------------
   TODO (follow-on work the user asked to keep listed, D06; each needs its own plan):
-  TD01 ssfpkey: decode an HSS/LMS public key from SPKI DER / PEM (id-alg-hss-lms-hashsig),
+  TD01 DONE 2026-12-04 (section 12; in ssfx509, not ssfpkey, per U11 / U14).
+       ssfpkey: decode an HSS/LMS public key from SPKI DER / PEM (id-alg-hss-lms-hashsig),
        so a key can come from a certificate or a PEM file instead of raw bytes.
   TD02 ssfcms: SignedData verification with HSS/LMS signers ([RFC9708]), on top of TD01
        and the streaming API.
@@ -916,3 +918,57 @@ ssfpkey). One commit, TDD. Written from RFC 9802 and RFC 9708 only (P01).
           (an RSA key does not fit its buffer and would be a pointer, as rsaDer is).
       (c) ssflms: SSFLMSDecodePubKey(DER / PEM), HSS only; ssflms then depends on
           ssfasn1 and ssfpem.
+
+12.9 RESULT (DONE 2026-12-04)
+  S1 gen_x509_hss.py (pyhsslms venv, -I) extracted the RFC 9802 Appendix A certificate (sha256
+  checked, pyhsslms verifies it) and built per family a root (HSS L = 2, H5 W8 / H5 W8, CA,
+  keyCertSign) and a leaf (L = 1, H5 W4, codeSigning), plus the leaf with NULL signature
+  parameters; every certificate checked with openssl x509 (parse) and pyhsslms (signature).
+  ssfx509_ut_hss.h written (203 KB, each family under its switch). Tests X1..X6 with stubbed
+  declarations: red at the first HSS assertion.
+  S2 _SSFX509ParseSPKI shared by SSFX509Parse and SSFX509DecodePubKeyDER; DecodePubKeyPEM;
+  SSFX509VerifySignatureKey (the old verifier body, keyCert -> key) with VerifySignature as
+  its wrapper; HSS branch under SSF_LMS_ENABLE; IsKeyHSSLMS / IsSigHSSLMS. Green on the first
+  run, 0 warnings; x509, cms, tls, tlsc, pkey and lms tests pass.
+  S3 Mutation (15 mutants over ssfx509.c, x509 and cms tests): the 8 planned plus unused bits
+  accepted, SPKI trailing field accepted, zero PEM key blocks accepted, digest check dropped,
+  IsKeyHSSLMS false, IsSigHSSLMS true, short-key check dropped. All killed: IsSigHSSLMS true
+  after an added assertion (both helpers false on an EC certificate); short-key check dropped
+  only under ASan (global-buffer-overflow reading the typecode of a 4-byte key), so the
+  check stays. gcov: every new line and branch of ParseSPKI, the decoders, the helpers and
+  the HSS branch taken both ways, after added malformed-SPKI tests (algorithm not a
+  SEQUENCE, OID not an OID, bad parameter tag, truncated parameter, bad Base64), except
+  the 64-bit-only DER length guard. ASan / UBSan: x509, cms, tls, pkey, lms clean.
+  Configurations, full warnings (-Werror, no -Wno-unused): LMS all off (ssfx509.o has no
+  ssflms reference; HSS tests compile out), SHA-256 only, SHAKE only, M24 only: x509, cms,
+  lms pass. features.sh: lms* rows now run SSFLMS, SSFX509 and SSFCMS tests, sha3off also
+  SSFX509; lmssha256, lmsm24, lmsshake, lmsoff, lmslevels1, sha3off, p256off, p384off,
+  ecc-p384, ecc-both, pkcs1off, signoff, prof-min: 0 warnings, all pass (clean worktree at
+  HEAD plus these files). qemu: x509, cms and lms tests on all 12 cross targets, -pedantic
+  -Werror: pass, 10..30 s each. Cortex-M4 / M0+ -Os -Werror: ssfx509.c, ssfx509_ut.c clean.
+  ranges.py min / max: ssfx509 flash 14,483 / 15,280 -> 15,162 / 15,995 B (+679 / +715 B),
+  stack 3,664 / 9,880 -> 3,728 / 9,944 B (+64 B, the wrapper's key copy); ssfcms stack
+  3,904 / 10,144 -> 3,968 / 10,208 B; ssflms unchanged.
+  S4 ssfx509.md: intro, dependencies (ssflms, ssfpem), HSS / LMS note (RFC 9802 rules, U12 /
+  U13 unchecked, tree-hash digest pairing), public key files note, SSFX509PubKey_t, helper
+  and API rows, DecodePubKeyDER / PEM and VerifySignatureKey references with an example,
+  Resources 15-16 KB. ssflms.md: certificates and key files via ssfx509. ssfpkey.md:
+  pointer to ssfx509 for public keys. README rows (x509 flash 15-16 KB; cms stack 3.9-10.0
+  KB) and ssfcms.md Resources. doccheck: the new ssfx509.md blocks compile (checked alone:
+  ssfx509.md and ssfcms.md have no doccheck include line and fail at HEAD as well).
+  Deviations from the plan:
+    - X5 other key types: P-256, P-384, Ed25519 and RSA-2048 key files and signatures over
+      one message made by OpenSSL 4.0.3 (oracle) in the generator, instead of the SPKIs of
+      existing test certificates; covers the PEM path for every type.
+    - 12.4 negative certificates: TBS / signature flips, EC key with an HSS signature and
+      HSS key with an EC signature are made in the test from the generated and existing
+      certificates, not stored; only the NULL-parameters leaf is generated.
+    - lmslevels1 (MAX_LEVELS 1): the L = 2 roots are expected to fail there; the X2 / X3
+      root assertions follow SSF_LMS_CONFIG_MAX_LEVELS.
+    - DecodePubKeyPEM's 32-bit DER length guard is compiled only where size_t is wider
+      (#if SIZE_MAX > UINT32_MAX, as ssftls / ssfhmac), since -Wtype-limits rejects it on
+      32-bit targets.
+    - HSS signatures are randomized by pyhsslms, so a rerun of the generator writes
+      different, equally valid certificates.
+  Open: TD02 (ssfcms RFC 9708: SHAKE256 digests, signers without signed attributes), its own
+  plan; section 8 questions.

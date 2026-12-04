@@ -37,6 +37,8 @@
 #include "ssfecdsa.h"
 #include "ssfrsa.h"
 #include "ssfed25519.h"
+#include "ssflms.h"
+#include "ssfpem.h"
 #include "ssfstr.h"
 #include "ssfutf8.h"
 
@@ -144,6 +146,15 @@ static const uint8_t _oidRSAPSS[] = {
     0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x0Au
 };
 
+/* id-alg-hss-lms-hashsig (RFC 9708 3, RFC 9802 4.1): 1.2.840.113549.1.9.16.3.17, for both the */
+/* SPKI and signature algorithm, no parameters                                                  */
+static const uint8_t _oidHSSLMS[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u,
+                                      0x10u, 0x03u, 0x11u };
+#if SSF_LMS_ENABLE
+/* id-shake256 (RFC 8702): 2.16.840.1.101.3.4.2.12, the CMS digest of the SHAKE HSS families */
+static const uint8_t _oidSHAKE256[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
+                                        0x0Cu };
+#endif /* SSF_LMS_ENABLE */
 /* id-Ed25519 (RFC 8410): 1.3.101.112, for both the SPKI and signature algorithm, no parameters */
 static const uint8_t _oidEd25519[] = { 0x2Bu, 0x65u, 0x70u };
 
@@ -957,6 +968,79 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true and the key if a SubjectPublicKeyInfo SEQUENCE is at *cursor, else false.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *key,
+                              SSFASN1Cursor_t *next)
+{
+    SSFASN1Cursor_t spkiInner;
+    SSFASN1Cursor_t pkAlgInner;
+    const uint8_t *pkParam;
+    uint32_t pkParamLen;
+    uint8_t unusedBits;
+    uint16_t tag;
+
+    SSF_REQUIRE(cursor != NULL);
+    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE(next != NULL);
+
+    memset(key, 0, sizeof(*key));
+    if (!SSFASN1DecOpenConstructed(cursor, SSF_ASN1_TAG_SEQUENCE, &spkiInner, next)) return false;
+    if ((!SSFASN1DecOpenConstructed(&spkiInner, SSF_ASN1_TAG_SEQUENCE, &pkAlgInner,
+                                    &spkiInner)) ||
+        (!SSFASN1DecGetOIDRaw(&pkAlgInner, &key->algOidRaw, &key->algOidRawLen, &pkAlgInner)))
+    {
+        /* Malformed */
+        memset(key, 0, sizeof(*key));
+        return false;
+    }
+
+    /* Is there an algorithm parameter? */
+    if (!SSFASN1DecIsEmpty(&pkAlgInner))
+    {
+        /* Yes, is it an EC curve OID? */
+        if ((SSFASN1DecPeekTag(&pkAlgInner, &tag)) && (tag == SSF_ASN1_TAG_OID))
+        {
+            /* Yes, the curve */
+            if (!SSFASN1DecGetOIDRaw(&pkAlgInner, &key->ecCurveOidRaw, &key->ecCurveOidRawLen,
+                                     &pkAlgInner))
+            {
+                /* Malformed */
+                memset(key, 0, sizeof(*key));
+                return false;
+            }
+        }
+        /* No, it must be one other parameter TLV (RSA NULL, RSA-PSS SEQUENCE) */
+        else if (!SSFASN1DecGetTLV(&pkAlgInner, &tag, &pkParam, &pkParamLen, &pkAlgInner))
+        {
+            /* Malformed */
+            memset(key, 0, sizeof(*key));
+            return false;
+        }
+        /* Is anything left after the algorithm parameter? */
+        if (!SSFASN1DecIsEmpty(&pkAlgInner))
+        {
+            /* Yes, malformed */
+            memset(key, 0, sizeof(*key));
+            return false;
+        }
+        /* No */
+    }
+
+    /* Is the public key BIT STRING last, in whole octets (no supported key format is not)? */
+    if ((!SSFASN1DecGetBitString(&spkiInner, &key->pubKey, &key->pubKeyLen, &unusedBits,
+                                 &spkiInner)) ||
+        (!SSFASN1DecIsEmpty(&spkiInner)) || (unusedBits != 0u))
+    {
+        /* No, malformed */
+        memset(key, 0, sizeof(*key));
+        return false;
+    }
+    /* Yes */
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if der is one well-formed X.509 certificate, parsed into cert, else false.       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert)
@@ -966,7 +1050,6 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert)
     SSFASN1Cursor_t tbsInner;
     SSFASN1Cursor_t pos;
     SSFASN1Cursor_t algInner;
-    SSFASN1Cursor_t spkiInner;
     SSFASN1Cursor_t validityInner;
     SSFASN1Cursor_t nameSeq;
     uint16_t tag;
@@ -1074,67 +1157,18 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert)
     }
 
     /* Subject Public Key Info */
-    if (!SSFASN1DecOpenConstructed(&pos, SSF_ASN1_TAG_SEQUENCE, &spkiInner, &pos)) return false;
     {
-        SSFASN1Cursor_t pkAlgInner;
-        if (!SSFASN1DecOpenConstructed(&spkiInner, SSF_ASN1_TAG_SEQUENCE, &pkAlgInner, &spkiInner))
-            return false;
-        if (!SSFASN1DecGetOIDRaw(&pkAlgInner, &cert->pubKeyAlgOidRaw, &cert->pubKeyAlgOidRawLen,
-                                  &pkAlgInner))
-            return false;
-        /* EC curve OID (parameter of the algorithm) */
-        if (!SSFASN1DecIsEmpty(&pkAlgInner))
-        {
-            /* Is the parameter an EC curve OID? */
-            if ((SSFASN1DecPeekTag(&pkAlgInner, &tag)) && (tag == SSF_ASN1_TAG_OID))
-            {
-                /* Yes, does the curve OID decode? */
-                if (!SSFASN1DecGetOIDRaw(&pkAlgInner, &cert->ecCurveOidRaw,
-                                         &cert->ecCurveOidRawLen, &pkAlgInner))
-                {
-                    /* No, malformed */
-                    return false;
-                }
-                /* Yes */
-            }
-            else
-            {
-                const uint8_t *pkParam;
-                uint32_t pkParamLen;
+        SSFX509PubKey_t key;
 
-                /* No, it must be one other parameter TLV (RSA NULL, RSA-PSS SEQUENCE) */
-                if (!SSFASN1DecGetTLV(&pkAlgInner, &tag, &pkParam, &pkParamLen, &pkAlgInner))
-                    return false;
-            }
-            /* Is anything left after the algorithm parameter? */
-            if (!SSFASN1DecIsEmpty(&pkAlgInner))
-            {
-                /* Yes, malformed */
-                return false;
-            }
-            /* No */
-        }
+        if (!_SSFX509ParseSPKI(&pos, &key, &pos)) return false;
+        cert->pubKeyAlgOidRaw = key.algOidRaw;
+        cert->pubKeyAlgOidRawLen = key.algOidRawLen;
+        cert->ecCurveOidRaw = key.ecCurveOidRaw;
+        cert->ecCurveOidRawLen = key.ecCurveOidRawLen;
+        cert->pubKey = key.pubKey;
+        cert->pubKeyLen = key.pubKeyLen;
+        cert->pubKeyUnusedBits = 0;
     }
-    /* Public key BIT STRING */
-    if (!SSFASN1DecGetBitString(&spkiInner, &cert->pubKey, &cert->pubKeyLen,
-                                &cert->pubKeyUnusedBits, &spkiInner))
-        return false;
-
-    /* Is anything left after the public key BIT STRING? */
-    if (!SSFASN1DecIsEmpty(&spkiInner))
-    {
-        /* Yes, malformed */
-        return false;
-    }
-    /* No */
-
-    /* Is the public key a partial octet (no supported key format is)? */
-    if (cert->pubKeyUnusedBits != 0u)
-    {
-        /* Yes, malformed */
-        return false;
-    }
-    /* No */
 
     /* Is an optional issuerUniqueID [1] or subjectUniqueID [2] next? */
     while ((SSFASN1DecPeekTag(&pos, &tag)) &&
@@ -3372,24 +3406,117 @@ static void _SSFX509Digest(SSFRSAHash_t hashId, const uint8_t *data, uint32_t da
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if keyCert's SubjectPublicKeyInfo algorithm OID is oid, else false.              */
+/* Returns true if the subject public key algorithm is id-alg-hss-lms-hashsig, else false.       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509KeyAlgIs(const SSFX509Cert_t *keyCert, const uint8_t *oid, uint32_t oidLen)
+bool SSFX509IsKeyHSSLMS(const SSFX509Cert_t *cert)
 {
-    SSF_REQUIRE(keyCert != NULL);
-    SSF_REQUIRE(oid != NULL);
-
-    return _SSFX509OIDMatch(keyCert->pubKeyAlgOidRaw, keyCert->pubKeyAlgOidRawLen, oid, oidLen);
+    SSF_REQUIRE(cert != NULL);
+    return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
+                            _oidHSSLMS, sizeof(_oidHSSLMS));
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sig over data verifies with keyCert's public key under sigAlg, else false.    */
+/* Returns true if the signature algorithm is id-alg-hss-lms-hashsig, else false.                */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgOidRaw,
-                            uint32_t sigAlgOidRawLen, const uint8_t *sigAlgParamsOpt,
-                            uint32_t sigAlgParamsLen, const uint8_t *digestAlgOidRawOpt,
-                            uint32_t digestAlgOidRawLen, const uint8_t *data, uint32_t dataLen,
-                            const uint8_t *sig, uint32_t sigLen)
+bool SSFX509IsSigHSSLMS(const SSFX509Cert_t *cert)
+{
+    SSF_REQUIRE(cert != NULL);
+    return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
+                            _oidHSSLMS, sizeof(_oidHSSLMS));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Decodes a DER SubjectPublicKeyInfo into keyOut; see ssfx509.md.                               */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509DecodePubKeyDER(const uint8_t *der, uint32_t derLen, SSFX509PubKey_t *keyOut)
+{
+    SSFASN1Cursor_t cursor;
+    SSFASN1Cursor_t next;
+
+    SSF_REQUIRE(der != NULL);
+    SSF_REQUIRE(keyOut != NULL);
+
+    cursor.buf = der;
+    cursor.bufLen = derLen;
+    /* Is der exactly one SubjectPublicKeyInfo? */
+    if ((!_SSFX509ParseSPKI(&cursor, keyOut, &next)) || (!SSFASN1DecIsEmpty(&next)))
+    {
+        /* No */
+        memset(keyOut, 0, sizeof(*keyOut));
+        return false;
+    }
+    /* Yes */
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Decodes the one "PUBLIC KEY" PEM block into derBuf and keyOut; see ssfx509.md.                */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509DecodePubKeyPEM(const char *pem, size_t pemLen, uint8_t *derBuf, size_t derBufSize,
+                            SSFX509PubKey_t *keyOut)
+{
+    SSFPEMResult_t r;
+    const char *label;
+    size_t labelLen;
+    size_t pos = 0;
+    size_t keyPos = 0;
+    size_t derLen;
+    uint32_t keyBlocks = 0;
+
+    SSF_REQUIRE(pem != NULL);
+    SSF_REQUIRE(derBuf != NULL);
+    SSF_REQUIRE(keyOut != NULL);
+
+    memset(keyOut, 0, sizeof(*keyOut));
+
+    /* Find the one "PUBLIC KEY" block; every block must be well formed */
+    while (true)
+    {
+        size_t start = pos;
+
+        r = SSFPEMDecodeNext(pem, pemLen, &pos, &label, &labelLen, NULL, 0, &derLen);
+        if (r == SSF_PEM_END) break;
+        if (r != SSF_PEM_BLOCK) return false;
+        /* Is it a public key block? */
+        if (SSFPEMLabelIs(label, labelLen, "PUBLIC KEY"))
+        {
+            /* Yes */
+            keyPos = start;
+            keyBlocks++;
+        }
+    }
+    if (keyBlocks != 1u) return false;
+
+    /* Decode it into derBuf and parse it there */
+    pos = keyPos;
+    if (SSFPEMDecodeNext(pem, pemLen, &pos, &label, &labelLen, derBuf, derBufSize, &derLen) !=
+        SSF_PEM_BLOCK) return false;
+#if SIZE_MAX > UINT32_MAX
+    /* Is the DER longer than a uint32_t counts (then it cannot be a key)? */
+    if (derLen > (size_t)UINT32_MAX) return false;
+#endif
+    return SSFX509DecodePubKeyDER(derBuf, (uint32_t)derLen, keyOut);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if key's SubjectPublicKeyInfo algorithm OID is oid, else false.                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509KeyAlgIs(const SSFX509PubKey_t *key, const uint8_t *oid, uint32_t oidLen)
+{
+    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE(oid != NULL);
+
+    return _SSFX509OIDMatch(key->algOidRaw, key->algOidRawLen, oid, oidLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sig over data verifies with key under sigAlg, else false.                     */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlgOidRaw,
+                               uint32_t sigAlgOidRawLen, const uint8_t *sigAlgParamsOpt,
+                               uint32_t sigAlgParamsLen, const uint8_t *digestAlgOidRawOpt,
+                               uint32_t digestAlgOidRawLen, const uint8_t *data,
+                               uint32_t dataLen, const uint8_t *sig, uint32_t sigLen)
 {
     SSFECCurve_t curve;
     SSFRSAHash_t hashId;
@@ -3406,7 +3533,7 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
 #endif /* _SSF_X509_RSA_PKCS1 == 1 */
     bool ok;
 
-    SSF_REQUIRE(keyCert != NULL);
+    SSF_REQUIRE(key != NULL);
     SSF_REQUIRE(sigAlgOidRaw != NULL);
     SSF_REQUIRE((sigAlgParamsOpt != NULL) || (sigAlgParamsLen == 0u));
     SSF_REQUIRE((digestAlgOidRawOpt != NULL) || (digestAlgOidRawLen == 0u));
@@ -3414,7 +3541,7 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
     SSF_REQUIRE(sig != NULL);
 
     /* Is the key empty (an untrusted issuer's key can reach here)? */
-    if ((keyCert->pubKey == NULL) || (keyCert->pubKeyLen == 0u))
+    if ((key->pubKey == NULL) || (key->pubKeyLen == 0u))
     {
         /* Yes, nothing to verify with; the verifiers would trap on it */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX, "VerifySig: empty public key");
@@ -3429,7 +3556,7 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
         (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidEcdsaSHA384, sizeof(_oidEcdsaSHA384))))
     {
         /* Yes, is the key an EC key and are the parameters absent (RFC 5758 3.2)? */
-        if ((!_SSFX509KeyAlgIs(keyCert, _oidEcPubKey, sizeof(_oidEcPubKey))) ||
+        if ((!_SSFX509KeyAlgIs(key, _oidEcPubKey, sizeof(_oidEcPubKey))) ||
             (sigAlgParamsLen != 0u))
         {
             /* No */
@@ -3454,7 +3581,8 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
 
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
         /* Is the key on P-256? */
-        if (SSFX509IsKeyP256(keyCert))
+        if (_SSFX509OIDMatch(key->ecCurveOidRaw, key->ecCurveOidRawLen, _oidP256,
+                             sizeof(_oidP256)))
         {
             /* Yes, P-256 */
             curve = SSF_EC_CURVE_P256;
@@ -3463,7 +3591,8 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
 #endif
 #if SSF_EC_CONFIG_ENABLE_P384 == 1
         /* Is the key on P-384? */
-        if (SSFX509IsKeyP384(keyCert))
+        if (_SSFX509OIDMatch(key->ecCurveOidRaw, key->ecCurveOidRawLen, _oidP384,
+                             sizeof(_oidP384)))
         {
             /* Yes, P-384 */
             curve = SSF_EC_CURVE_P384;
@@ -3474,16 +3603,16 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
             /* No, unknown curve or one compiled out of this build; nothing to verify with */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: ECDSA key curve OID not recognized or not enabled (%lu bytes)",
-                (unsigned long)keyCert->ecCurveOidRawLen);
+                (unsigned long)key->ecCurveOidRawLen);
             return false;
         }
 
-        /* keyCert's pubKey is the SEC 1 point; ssfecdsa truncates a long digest (RFC 5758 3.2) */
-        ok = SSFECDSAVerify(curve, keyCert->pubKey, (size_t)keyCert->pubKeyLen, hash, hashLen, sig,
+        /* key's pubKey is the SEC 1 point; ssfecdsa truncates a long digest (RFC 5758 3.2) */
+        ok = SSFECDSAVerify(curve, key->pubKey, (size_t)key->pubKeyLen, hash, hashLen, sig,
                             (size_t)sigLen);
         SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
             "VerifySig: ECDSA curve=%d pubKeyLen=%lu sigLen=%lu -> %s", curve,
-            (unsigned long)keyCert->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
+            (unsigned long)key->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
         return ok;
     }
 
@@ -3500,7 +3629,7 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
                           sizeof(_oidRSAPKCS1SHA512))))
     {
         /* Yes, is the key an rsaEncryption key? */
-        if (!_SSFX509KeyAlgIs(keyCert, _oidRSA, sizeof(_oidRSA)))
+        if (!_SSFX509KeyAlgIs(key, _oidRSA, sizeof(_oidRSA)))
         {
             /* No */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
@@ -3552,7 +3681,7 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
         _SSFX509Digest(hashId, data, dataLen, hash, sizeof(hash), &hashLen);
 
         /* Does the RSA key meet the size and exponent policy? */
-        if (!_SSFX509RSAKeyPolicyOK(keyCert->pubKey, keyCert->pubKeyLen))
+        if (!_SSFX509RSAKeyPolicyOK(key->pubKey, key->pubKeyLen))
         {
             /* No, refuse it even if the signature would verify */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
@@ -3560,12 +3689,12 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
                 (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS);
             return false;
         }
-        /* Yes, verify with keyCert's pubKey, the DER RSAPublicKey from the SPKI BIT STRING */
-        ok = SSFRSAVerifyPKCS1(keyCert->pubKey, (size_t)keyCert->pubKeyLen, hashId, hash, hashLen,
+        /* Yes, verify with key's pubKey, the DER RSAPublicKey from the SPKI BIT STRING */
+        ok = SSFRSAVerifyPKCS1(key->pubKey, (size_t)key->pubKeyLen, hashId, hash, hashLen,
                                sig, (size_t)sigLen);
         SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
             "VerifySig: RSA-PKCS1 hash=%d pubKeyLen=%lu sigLen=%lu -> %s", hashId,
-            (unsigned long)keyCert->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
+            (unsigned long)key->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
         return ok;
     }
 #endif /* _SSF_X509_RSA_PKCS1 == 1 */
@@ -3575,8 +3704,8 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
     if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidRSAPSS, sizeof(_oidRSAPSS)))
     {
         /* Yes, is the key rsaEncryption or id-RSASSA-PSS (RFC 4055 1.2)? */
-        if ((!_SSFX509KeyAlgIs(keyCert, _oidRSA, sizeof(_oidRSA))) &&
-            (!_SSFX509KeyAlgIs(keyCert, _oidRSAPSS, sizeof(_oidRSAPSS))))
+        if ((!_SSFX509KeyAlgIs(key, _oidRSA, sizeof(_oidRSA))) &&
+            (!_SSFX509KeyAlgIs(key, _oidRSAPSS, sizeof(_oidRSAPSS))))
         {
             /* No */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
@@ -3615,7 +3744,7 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
             return false;
         }
         /* No, does the RSA key meet the size and exponent policy? */
-        if (!_SSFX509RSAKeyPolicyOK(keyCert->pubKey, keyCert->pubKeyLen))
+        if (!_SSFX509RSAKeyPolicyOK(key->pubKey, key->pubKeyLen))
         {
             /* No, refuse it even if the signature would verify */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
@@ -3624,11 +3753,11 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
             return false;
         }
         /* Yes, verify the signature */
-        ok = SSFRSAVerifyPSS(keyCert->pubKey, (size_t)keyCert->pubKeyLen, hashId, hash, hashLen,
+        ok = SSFRSAVerifyPSS(key->pubKey, (size_t)key->pubKeyLen, hashId, hash, hashLen,
                              (size_t)saltLen, sig, (size_t)sigLen);
         SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
             "VerifySig: RSA-PSS hash=%d pubKeyLen=%lu sigLen=%lu -> %s", hashId,
-            (unsigned long)keyCert->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
+            (unsigned long)key->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
         return ok;
     }
 #endif /* _SSF_X509_RSA_PSS == 1 */
@@ -3637,7 +3766,7 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
     if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidEd25519, sizeof(_oidEd25519)))
     {
         /* Yes, is the key id-Ed25519 and are the parameters absent (RFC 8410 3)? */
-        if ((!_SSFX509KeyAlgIs(keyCert, _oidEd25519, sizeof(_oidEd25519))) ||
+        if ((!_SSFX509KeyAlgIs(key, _oidEd25519, sizeof(_oidEd25519))) ||
             (sigAlgParamsLen != 0u))
         {
             /* No */
@@ -3656,24 +3785,97 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
         }
 
         /* Are the key and signature the sizes Ed25519 defines? */
-        if ((keyCert->pubKeyLen != SSF_ED25519_PUB_KEY_SIZE) || (sigLen != SSF_ED25519_SIG_SIZE))
+        if ((key->pubKeyLen != SSF_ED25519_PUB_KEY_SIZE) || (sigLen != SSF_ED25519_SIG_SIZE))
         {
             /* No, malformed */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
                 "VerifySig: Ed25519 bad key/sig size (pubKey=%lu sig=%lu)",
-                (unsigned long)keyCert->pubKeyLen, (unsigned long)sigLen);
+                (unsigned long)key->pubKeyLen, (unsigned long)sigLen);
             return false;
         }
-        ok = SSFEd25519Verify(keyCert->pubKey, data, dataLen, sig);
+        ok = SSFEd25519Verify(key->pubKey, data, dataLen, sig);
         SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
             "VerifySig: Ed25519 pubKeyLen=%lu sigLen=%lu -> %s",
-            (unsigned long)keyCert->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
+            (unsigned long)key->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
         return ok;
     }
+
+#if SSF_LMS_ENABLE
+    /* Is it HSS / LMS, which signs the data itself (RFC 9802 7.1, RFC 9708 3)? */
+    if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidHSSLMS, sizeof(_oidHSSLMS)))
+    {
+        const uint8_t *treeDigest;
+        uint32_t treeDigestLen;
+
+        /* Yes, is the key HSS / LMS, with L and the top LMS type, and the parameters absent? */
+        if ((!_SSFX509KeyAlgIs(key, _oidHSSLMS, sizeof(_oidHSSLMS))) || (key->pubKeyLen < 8u) ||
+            (sigAlgParamsLen != 0u))
+        {
+            /* No */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "VerifySig: HSS/LMS needs an HSS/LMS key and absent parameters");
+            return false;
+        }
+        /* Yes, the tree's hash is the digest a CMS signer must name (RFC 9708 5): SHAKE256 */
+        /* for the SHAKE families (LMS types from SHAKE_M32_H5 on), else SHA-256              */
+        if ((((uint32_t)key->pubKey[4] << 24) | ((uint32_t)key->pubKey[5] << 16) |
+             ((uint32_t)key->pubKey[6] << 8) | (uint32_t)key->pubKey[7]) >=
+            SSF_LMS_SHAKE_M32_H5)
+        {
+            treeDigest = _oidSHAKE256;
+            treeDigestLen = (uint32_t)sizeof(_oidSHAKE256);
+        }
+        else
+        {
+            treeDigest = _oidSHA256;
+            treeDigestLen = (uint32_t)sizeof(_oidSHA256);
+        }
+        /* Is the digest algorithm, when given, the tree's hash? */
+        if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, treeDigest,
+                                  treeDigestLen))
+        {
+            /* No */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "VerifySig: digest algorithm is not the HSS/LMS tree's hash");
+            return false;
+        }
+        /* Yes; ssflms checks every type, length and level of the key and signature */
+        ok = SSFLMSVerify(key->pubKey, (size_t)key->pubKeyLen, sig, (size_t)sigLen, data,
+                          (size_t)dataLen);
+        SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
+            "VerifySig: HSS/LMS pubKeyLen=%lu sigLen=%lu -> %s",
+            (unsigned long)key->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
+        return ok;
+    }
+#endif /* SSF_LMS_ENABLE */
 
     SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX, "VerifySig: unsupported sigAlg OID (%lu bytes)",
                              (unsigned long)sigAlgOidRawLen);
     return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sig over data verifies with keyCert's public key under sigAlg, else false.    */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgOidRaw,
+                            uint32_t sigAlgOidRawLen, const uint8_t *sigAlgParamsOpt,
+                            uint32_t sigAlgParamsLen, const uint8_t *digestAlgOidRawOpt,
+                            uint32_t digestAlgOidRawLen, const uint8_t *data, uint32_t dataLen,
+                            const uint8_t *sig, uint32_t sigLen)
+{
+    SSFX509PubKey_t key;
+
+    SSF_REQUIRE(keyCert != NULL);
+
+    key.algOidRaw = keyCert->pubKeyAlgOidRaw;
+    key.algOidRawLen = keyCert->pubKeyAlgOidRawLen;
+    key.ecCurveOidRaw = keyCert->ecCurveOidRaw;
+    key.ecCurveOidRawLen = keyCert->ecCurveOidRawLen;
+    key.pubKey = keyCert->pubKey;
+    key.pubKeyLen = keyCert->pubKeyLen;
+    return SSFX509VerifySignatureKey(&key, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt,
+                                     sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen,
+                                     data, dataLen, sig, sigLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */

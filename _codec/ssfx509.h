@@ -201,6 +201,8 @@ bool SSFX509IsSigRSAPKCS1SHA256(const SSFX509Cert_t *cert); /* sha256WithRSAEncr
 bool SSFX509IsSigRSAPKCS1SHA384(const SSFX509Cert_t *cert); /* sha384WithRSAEncryption */
 bool SSFX509IsSigRSAPKCS1SHA512(const SSFX509Cert_t *cert); /* sha512WithRSAEncryption */
 bool SSFX509IsSigEd25519(const SSFX509Cert_t *cert);        /* id-Ed25519 */
+bool SSFX509IsKeyHSSLMS(const SSFX509Cert_t *cert);    /* id-alg-hss-lms-hashsig (RFC 9802) */
+bool SSFX509IsSigHSSLMS(const SSFX509Cert_t *cert);         /* id-alg-hss-lms-hashsig */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Certificate generation                                                                        */
@@ -338,6 +340,31 @@ typedef struct SSFX509VerifyErr
     SSFX509VerifyCode_t code;
     uint8_t certIdx;
 } SSFX509VerifyErr_t;
+
+/* A public key from a SubjectPublicKeyInfo; every pointer references the decoded DER. */
+typedef struct SSFX509PubKey
+{
+    const uint8_t *algOidRaw;     /* Public key algorithm OID (raw DER content) */
+    uint32_t algOidRawLen;
+    const uint8_t *ecCurveOidRaw; /* EC curve OID (NULL for non-EC) */
+    uint32_t ecCurveOidRawLen;
+    const uint8_t *pubKey;        /* subjectPublicKey BIT STRING contents */
+    uint32_t pubKeyLen;
+} SSFX509PubKey_t;
+
+/* Decode a DER SubjectPublicKeyInfo (a public key file); keyOut points into der[]. */
+bool SSFX509DecodePubKeyDER(const uint8_t *der, uint32_t derLen, SSFX509PubKey_t *keyOut);
+
+/* Decode the one "PUBLIC KEY" block of a PEM buffer into derBuf, then as the DER form. */
+bool SSFX509DecodePubKeyPEM(const char *pem, size_t pemLen, uint8_t *derBuf, size_t derBufSize,
+                            SSFX509PubKey_t *keyOut);
+
+/* Verify sig over data with key under sigAlg; as SSFX509VerifySignature, from a key alone. */
+bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlgOidRaw,
+                               uint32_t sigAlgOidRawLen, const uint8_t *sigAlgParamsOpt,
+                               uint32_t sigAlgParamsLen, const uint8_t *digestAlgOidRawOpt,
+                               uint32_t digestAlgOidRawLen, const uint8_t *data,
+                               uint32_t dataLen, const uint8_t *sig, uint32_t sigLen);
 
 /* Verify sig over data with keyCert's key under sigAlg; see ssfx509.md for the digest rules. */
 bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgOidRaw,

@@ -2710,4 +2710,153 @@ bool _SSFFSChooseStepForTest(const SSFFSSector_t *sector, uint16_t count, uint16
     *victim = step.victim;
     return true;
 }
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if len bytes of the volume at offset all read 0xFF.                              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSCheckErased(const SSFFSVol_t *vol, uint32_t offset, uint32_t len)
+{
+    uint8_t work[SSF_FS_WORK_BUF_SIZE];
+    uint32_t done;
+    uint32_t chunk;
+
+    for (done = 0; done < len; done += chunk)
+    {
+        chunk = SSF_MIN(len - done, (uint32_t)sizeof(work));
+        if (SSF_FS_PORT_READ(vol->ctx, offset + done, work, chunk) == false) return false;
+        if (_SSFFSIsErased(work, chunk) == false) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if every extent of ver decodes as part of nameStr's version ver (section 26.3).  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSCheckVersion(const SSFFSVol_t *vol, const char *nameStr,
+                               const SSFFSVersion_t *ver)
+{
+    SSFFSSlot_t slot;
+    uint32_t total = 0;
+    uint8_t x;
+
+    if ((ver->extCount == 0) || (ver->extCount > SSF_FS_MAX_EXTENTS)) return false;
+    for (x = 0; x < ver->extCount; x++)
+    {
+        if (ver->ext[x].sector >= vol->sectorCount) return false;
+        if (vol->sector[ver->ext[x].sector].state != SSF_FS_SECTOR_DATA) return false;
+        if (ver->ext[x].slot >= vol->sector[ver->ext[x].sector].slotCount) return false;
+        if (_SSFFSReadSlot(vol, ver->ext[x].sector, ver->ext[x].slot, &slot) == false)
+        { return false; }
+        if ((strcmp(slot.name, nameStr) != 0) || (slot.sequence != ver->sequence) ||
+            (slot.extIndex != x) || (slot.extCount != ver->extCount) ||
+            (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE)) return false;
+        total += slot.length;
+    }
+    return (total == ver->length);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the flash and the RAM state of a mounted volume are consistent (section 26.3):*/
+/* erased sectors blank; in data sectors the header current, status and obsolete units unused,   */
+/* every programmed byte described by a slot, data allocated downward; liveBytes as recomputed   */
+/* from the index; every indexed version's slots present.                                        */
+/* --------------------------------------------------------------------------------------------- */
+bool _SSFFSCheckForTest(SSFFSVol_t *vol)
+{
+    SSFFSHeader_t hdr;
+    SSFFSSlot_t slot;
+    const SSFFSSector_t *sec;
+    const SSFFSEntry_t *ent;
+    uint32_t live[SSF_FS_MAX_SECTORS];
+    uint32_t base;
+    uint32_t top;
+    uint32_t end;
+    uint32_t padded;
+    uint16_t i;
+    uint16_t k;
+    uint16_t e;
+    uint8_t x;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+
+    if ((vol->activeSector != SSF_FS_NO_SECTOR) &&
+        ((vol->activeSector >= vol->sectorCount) ||
+         ((vol->sector[vol->activeSector].state != SSF_FS_SECTOR_DATA) &&
+          (vol->sector[vol->activeSector].state != SSF_FS_SECTOR_ERASED)))) return false;
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        sec = &vol->sector[i];
+        base = SSF_FS_SECTOR_OFFSET(i);
+        if (sec->state == SSF_FS_SECTOR_ERASED)
+        {
+            if (_SSFFSCheckErased(vol, base, SSF_FS_SECTOR_SIZE) == false) return false;
+            continue;
+        }
+        if (sec->state != SSF_FS_SECTOR_DATA) continue;
+
+        /* Header of this volume, obsolete unit unused */
+        if ((_SSFFSReadHeader(vol->ctx, i, &hdr) == false) ||
+            (hdr.generation != vol->generation) || (hdr.sectorIndex != i) ||
+            (hdr.sectorCount != vol->sectorCount) ||
+            (((hdr.flags & SSF_FS_HEADER_FLAG_ENCRYPTED) != 0) != vol->encrypted)) return false;
+        if (_SSFFSCheckErased(vol, base + SSF_FS_HEADER_PROG_SIZE, SSF_FS_PROGRAM_UNIT) == false)
+        { return false; }
+
+        /* Slots: status units never programmed (D84); data below the previous slot's, the gaps */
+        /* between erased (D23) */
+        end = SSF_FS_SLOT_OFFSET(i, sec->slotCount) - base;
+        if (end > SSF_FS_SECTOR_SIZE) return false;
+        top = SSF_FS_SECTOR_SIZE;
+        for (k = 0; k < sec->slotCount; k++)
+        {
+            if (_SSFFSCheckErased(vol, SSF_FS_SLOT_OFFSET(i, k) + SSF_FS_SLOT_PROG_SIZE,
+                                  SSF_FS_PROGRAM_UNIT) == false) return false;
+            if (_SSFFSReadSlot(vol, i, k, &slot) == false) continue;
+            if (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) continue;
+            padded = SSF_FS_ROUND_UP_PU((uint32_t)slot.length);
+            if ((slot.offset < end) || ((slot.offset + padded) > top)) return false;
+            if (_SSFFSCheckErased(vol, base + slot.offset + padded,
+                                  top - (slot.offset + padded)) == false) return false;
+            top = slot.offset;
+        }
+        if (sec->dataBottom > top) return false;
+        if (_SSFFSCheckErased(vol, base + end, top - end) == false) return false;
+    }
+
+    /* Index: versions present, live bytes as recomputed (D87) */
+    memset(live, 0, sizeof(live));
+    for (e = 0; e < SSF_FS_MAX_FILES; e++)
+    {
+        ent = &vol->entry[e];
+        if ((ent->flags & SSF_FS_ENTRY_IN_USE) == 0) continue;
+        if (ent->flags & SSF_FS_ENTRY_HAS_CURRENT)
+        {
+            if (_SSFFSCheckVersion(vol, ent->name, &ent->current) == false) return false;
+            for (x = 0; x < ent->current.extCount; x++)
+            {
+                SSF_ASSERT(_SSFFSReadSlot(vol, ent->current.ext[x].sector,
+                                          ent->current.ext[x].slot, &slot));
+                live[ent->current.ext[x].sector] += SSF_FS_SLOT_REGION +
+                                                    SSF_FS_ROUND_UP_PU((uint32_t)slot.length);
+            }
+        }
+        if ((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) &&
+            ((_SSFFSCheckVersion(vol, ent->name, &ent->previous) == false) ||
+             (ent->previous.sequence >= ent->current.sequence))) return false;
+        if (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED)
+        {
+            if (ent->tomb.sector >= vol->sectorCount) return false;
+            if ((_SSFFSReadSlot(vol, ent->tomb.sector, ent->tomb.slot, &slot) == false) ||
+                ((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) ||
+                (strcmp(slot.name, ent->name) != 0)) return false;
+            live[ent->tomb.sector] += SSF_FS_SLOT_REGION;
+        }
+    }
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        if (vol->sector[i].state != SSF_FS_SECTOR_DATA) continue;
+        if (vol->sector[i].liveBytes != live[i]) return false;
+    }
+    return true;
+}
 #endif /* SSF_CONFIG_FS_UNIT_TEST */

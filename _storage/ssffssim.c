@@ -43,6 +43,7 @@
 /* Defines                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_FS_SIM_MAGIC (0x4e4f5253ul)    /* 'NORS' */
+#define SSF_FS_SIM_SPARSE_SPAN (64u)        /* A sparse cut changes one bit per this many bytes */
 
 typedef enum
 {
@@ -205,6 +206,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     SSFFSSim_t *sim = _SSFFSSimFromCtx(ctx);
     uint8_t mask[SSF_PRNG_RANDOM_MAX_SIZE];
     size_t i;
+    size_t k;
 
     SSF_REQUIRE(data != NULL);
     SSF_REQUIRE(len > 0);
@@ -220,11 +222,24 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     case SSF_FS_SIM_OP_CUT:
         sim->isPoweredOff = true;
         if (sim->cutKind == SSF_FS_SIM_CUT_CLEAN) return false;
-        /* Torn: clear a seeded subset of the bits the op would clear */
-        for (i = 0; i < len; i++)
+        if (sim->cutKind == SSF_FS_SIM_CUT_SPARSE)
         {
-            if ((i % sizeof(mask)) == 0) _SSFFSSimRandom(sim, mask, sizeof(mask));
-            sim->mem[offset + i] &= (uint8_t)(data[i] | (uint8_t)~mask[i % sizeof(mask)]);
+            /* Sparse: at most one bit the op would clear per span, an op cut early (D95) */
+            for (i = 0; i < len; i += SSF_FS_SIM_SPARSE_SPAN)
+            {
+                _SSFFSSimRandom(sim, mask, 2);
+                k = i + (mask[0] % SSF_MIN((size_t)SSF_FS_SIM_SPARSE_SPAN, len - i));
+                sim->mem[offset + k] &= (uint8_t)(data[k] | (uint8_t)~(1u << (mask[1] & 7u)));
+            }
+        }
+        else
+        {
+            /* Torn: clear a seeded subset of the bits the op would clear */
+            for (i = 0; i < len; i++)
+            {
+                if ((i % sizeof(mask)) == 0) _SSFFSSimRandom(sim, mask, sizeof(mask));
+                sim->mem[offset + i] &= (uint8_t)(data[i] | (uint8_t)~mask[i % sizeof(mask)]);
+            }
         }
         sim->counters.programs++;
         sim->counters.bytesProgrammed += len;
@@ -268,11 +283,25 @@ bool SSFFSSimErase(void *ctx, uint32_t offset)
     case SSF_FS_SIM_OP_CUT:
         sim->isPoweredOff = true;
         if (sim->cutKind == SSF_FS_SIM_CUT_CLEAN) return false;
-        /* Torn: set a seeded subset of the sector's 0 bits to 1 */
-        for (k = 0; k < sim->sectorSize; k++)
+        if (sim->cutKind == SSF_FS_SIM_CUT_SPARSE)
         {
-            if ((k % sizeof(mask)) == 0) _SSFFSSimRandom(sim, mask, sizeof(mask));
-            sim->mem[offset + k] |= mask[k % sizeof(mask)];
+            /* Sparse: one bit set to 1 per span, an erase cut early (D95) */
+            for (k = 0; k < sim->sectorSize; k += SSF_FS_SIM_SPARSE_SPAN)
+            {
+                _SSFFSSimRandom(sim, mask, 2);
+                sim->mem[offset + k + (mask[0] % SSF_MIN((size_t)SSF_FS_SIM_SPARSE_SPAN,
+                                                         sim->sectorSize - k))] |=
+                    (uint8_t)(1u << (mask[1] & 7u));
+            }
+        }
+        else
+        {
+            /* Torn: set a seeded subset of the sector's 0 bits to 1 */
+            for (k = 0; k < sim->sectorSize; k++)
+            {
+                if ((k % sizeof(mask)) == 0) _SSFFSSimRandom(sim, mask, sizeof(mask));
+                sim->mem[offset + k] |= mask[k % sizeof(mask)];
+            }
         }
         sim->counters.erases++;
         if (sim->eraseCounts != NULL) sim->eraseCounts[sector]++;

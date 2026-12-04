@@ -6,7 +6,7 @@ A RAM-backed NOR flash device for host builds and tests of [`ssffs`](ssffs.md). 
 rules of real NOR strictly: a program can only clear bits, and only in units that are fully
 erased. It asserts on any misaligned, out-of-range or repeated program, so file system bugs that
 a plain RAM buffer would hide fail at once. It counts reads, programs and erases, and injects
-faults: power cuts (clean or torn), device failures, bit decay and unreadable units. With
+faults: power cuts (clean, torn or sparse), device failures, bit decay and unreadable units. With
 `SSF_FS_ENABLE_STORAGE_SIM` set to `1` (the default) it is the port of `ssffs`.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
@@ -35,10 +35,16 @@ faults: power cuts (clean or torn), device failures, bit decay and unreadable un
   sector-aligned offsets. There are no pages: a program may be any length.
 - **Ops.** A *program/erase op* is one `SSFFSSimProgram()` or `SSFFSSimErase()` call. Fault
   hooks count these ops, not reads.
-- **Power cut.** `SSFFSSimCutAt()` arms a cut at the n-th op from now (0 = the next). A clean cut
-  leaves the device unchanged; a torn cut applies a seeded, random part of the op: a program
-  clears some of the bits it would clear, an erase sets some of the sector's 0 bits to 1. The
-  op returns `false` and the device stays powered off: every read, program and erase then
+- **Power cut.** `SSFFSSimCutAt()` arms a cut at the n-th op from now (0 = the next). There are
+  three kinds:
+  - A clean cut leaves the device unchanged.
+  - A torn cut applies a seeded, random part of the op: a program clears about half of the
+    bits it would clear, and an erase sets about half of the sector's 0 bits to 1.
+  - A sparse cut is an op cut just after it started. A program clears at most one of the bits
+    it would clear per 64 bytes, and an erase sets one bit to 1 per 64 bytes. A sparse erase
+    can leave a sector whose header still reads as valid.
+
+  The cut op returns `false` and the device stays powered off: every read, program and erase then
   returns `false` with no effect until `SSFFSSimPowerOn()`. Contents survive power-off.
 - **Device failure.** `SSFFSSimFailAt()` makes the n-th op from now return `false` with no
   effect, and leaves power on. A cut armed for the same op wins.
@@ -49,7 +55,7 @@ faults: power cuts (clean or torn), device failures, bit decay and unreadable un
   `SSFFSSimSetSeed()` picks another sequence. A run is fully reproducible from its seed and op
   indexes.
 - **Counters.** Reads, bytes read, programs, bytes programmed and erases since init or the
-  last `SSFFSSimResetCounters()`. A torn op counts; a clean cut, a failure and an op while
+  last `SSFFSSimResetCounters()`. A torn or sparse op counts; a clean cut, a failure and an op while
   powered off do not. Per-sector erase counts accumulate in an optional caller array.
 - **Threads.** An instance has no lock. `ssffs` calls it under the volume lock, so one volume
   per instance is safe; for two volumes on one instance, or test code driving the hooks from
@@ -136,7 +142,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | `SSFFSSim_t` | Struct | One simulated device; caller-owned, fields private |
-| `SSFFSSimCut_t` | Enum | `SSF_FS_SIM_CUT_CLEAN` (no effect) or `SSF_FS_SIM_CUT_TORN` (partial, seeded effect) |
+| `SSFFSSimCut_t` | Enum | `SSF_FS_SIM_CUT_CLEAN` (no effect), `SSF_FS_SIM_CUT_TORN` (partial, seeded effect) or `SSF_FS_SIM_CUT_SPARSE` (one seeded bit per 64 bytes) |
 | `SSFFSSimCounters_t` | Struct | `reads`, `bytesRead`, `programs`, `bytesProgrammed`, `erases` |
 
 <a id="functions"></a>
@@ -242,7 +248,7 @@ program-unit multiples inside the device and every byte in the range reads `0xFF
 | `data` | in | `const uint8_t *` | Bytes to program. Must not be `NULL`. |
 | `len` | in | `size_t` | At least 1. |
 
-**Returns:** `true` if programmed. `false` on an armed cut (torn: partly programmed), an armed
+**Returns:** `true` if programmed. `false` on an armed cut (torn or sparse: partly programmed), an armed
 failure (no effect) or while powered off (no effect).
 
 <a id="ssffssimerase"></a>
@@ -261,7 +267,7 @@ unreadable marks.
 | `ctx` | in | `void *` | The `SSFFSSim_t *`. |
 | `offset` | in | `uint32_t` | Sector-aligned byte offset in the device. |
 
-**Returns:** `true` if erased. `false` on an armed cut (torn: partly erased), an armed failure
+**Returns:** `true` if erased. `false` on an armed cut (torn or sparse: partly erased), an armed failure
 or while powered off (no effect).
 
 <a id="ssffssimsetseed"></a>
@@ -297,7 +303,7 @@ armed.
 |-----------|-----------|------|-------------|
 | `sim` | in-out | `SSFFSSim_t *` | An initialized instance. |
 | `opIndex` | in | `uint32_t` | 0 = the next op. |
-| `kind` | in | `SSFFSSimCut_t` | `SSF_FS_SIM_CUT_CLEAN` or `SSF_FS_SIM_CUT_TORN`. |
+| `kind` | in | `SSFFSSimCut_t` | `SSF_FS_SIM_CUT_CLEAN`, `SSF_FS_SIM_CUT_TORN` or `SSF_FS_SIM_CUT_SPARSE`. |
 
 **Returns:** Nothing.
 

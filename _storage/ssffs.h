@@ -248,6 +248,7 @@ bool _SSFFSStepPlanForTest(const SSFFSSector_t *sector, uint16_t count, uint16_t
                            uint16_t victim, uint16_t *dest, uint16_t *newActive);
 bool _SSFFSChooseStepForTest(const SSFFSSector_t *sector, uint16_t count, uint16_t active,
                              uint16_t *victim);
+bool _SSFFSCheckForTest(SSFFSVol_t *vol);
 #endif /* SSF_CONFIG_FS_UNIT_TEST */
 
 #ifdef __cplusplus

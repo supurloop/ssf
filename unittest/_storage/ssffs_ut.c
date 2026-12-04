@@ -1365,6 +1365,7 @@ static void _SSFFSUTRemount(SSFFSVol_t *vol)
 
     SSFFSUnmount(vol);
     SSF_ASSERT(_SSFFSUTMount(vol, count, &outcome));
+    SSF_ASSERT(_SSFFSCheckForTest(vol));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2190,6 +2191,7 @@ static void _SSFFSUTOracleCheck(SSFFSVol_t *vol, const bool *exists, const size_
     char name[SSF_FS_NAME_MAX_LEN + 1];
     uint8_t j;
 
+    SSF_ASSERT(_SSFFSCheckForTest(vol));
     for (j = 0; j < 6u; j++)
     {
         _SSFFSUTName(name, 'w', j);
@@ -2816,6 +2818,377 @@ static void _SSFFSUTEncrypt(void)
 #endif /* SSF_FS_ENABLE_ENCRYPTION */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Power-cut suite (D54, fs_plan section 26): the D54 workload on its own 12-sector device, a    */
+/* single cut (clean, torn, sparse) at every program/erase op of every step, a seeded double cut */
+/* during the retry, and the section 14 oracle with the _SSFFSCheckForTest walker after each.    */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_CUT_SECTORS (12u)
+#define SSF_FS_UT_CUT_NAMES (24u)            /* f0..f6, then x00.. for the fill */
+#define SSF_FS_UT_CUT_FILES (7u)
+#define SSF_FS_UT_CUT_FILL_LEN (3000u)
+#define SSF_FS_UT_CUT_OP_WRITE (0u)
+#define SSF_FS_UT_CUT_OP_REMOVE (1u)
+#define SSF_FS_UT_CUT_OP_RECLAIM (2u)
+#define SSF_FS_UT_CUT_NO_CUT (0xfffffffful)  /* Arms a cut that never fires */
+
+typedef struct
+{
+    uint8_t op;
+    uint8_t name;
+    uint16_t len;
+    uint8_t seed;
+} SSFFSUTStep_t;
+
+typedef struct
+{
+    bool exists[SSF_FS_UT_CUT_NAMES];
+    uint16_t len[SSF_FS_UT_CUT_NAMES];
+    uint8_t seed[SSF_FS_UT_CUT_NAMES];
+} SSFFSUTModel_t;
+
+static SSFFSSim_t _ssfFSUTCutSim;
+static uint8_t _ssfFSUTCutMem[SSF_FS_UT_CUT_SECTORS * SSF_FS_SECTOR_SIZE];
+static uint8_t _ssfFSUTCutPre[SSF_FS_UT_CUT_SECTORS * SSF_FS_SECTOR_SIZE];
+static uint8_t _ssfFSUTCutPost[SSF_FS_UT_CUT_SECTORS * SSF_FS_SECTOR_SIZE];
+static const uint16_t _ssfFSUTCutLens[SSF_FS_UT_CUT_FILES] = { 0, 1, 255, 256, 4000, 4096, 12288 };
+
+/* --------------------------------------------------------------------------------------------- */
+/* Names cut-suite file n: "f0".."f6", then "x00".."x16".                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCutName(char *nameStr, uint8_t n)
+{
+    if (n < SSF_FS_UT_CUT_FILES)
+    {
+        nameStr[0] = 'f';
+        nameStr[1] = (char)('0' + n);
+        nameStr[2] = 0;
+    }
+    else _SSFFSUTName(nameStr, 'x', (uint16_t)(n - SSF_FS_UT_CUT_FILES));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Mounts vol on the cut-suite device with the suite key; asserts that Mount succeeds.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCutMount(SSFFSVol_t *vol)
+{
+    SSFFSOutcome_t outcome = SSF_FS_OUTCOME_MAX;
+
+    memset(vol, 0, sizeof(SSFFSVol_t));
+    SSF_ASSERT(SSFFSMount(vol, &_ssfFSUTCutSim, SSF_FS_UT_CUT_SECTORS, _ssfFSUTKeyOpt,
+                          SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), &outcome));
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the result of running step st on vol; *moreWork is reclaim's more-work flag.          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSUTCutDo(SSFFSVol_t *vol, const SSFFSUTStep_t *st, bool *moreWork,
+                          SSFFSOutcome_t *outcome)
+{
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+
+    *moreWork = false;
+    _SSFFSUTCutName(name, st->name);
+    switch (st->op)
+    {
+    case SSF_FS_UT_CUT_OP_WRITE:
+        return SSFFSWriteFile(vol, name, _SSFFSUTPattern(st->len, st->seed), st->len, outcome);
+    case SSF_FS_UT_CUT_OP_REMOVE:
+        return SSFFSRemove(vol, name, outcome);
+    default:
+        return SSFFSReclaim(vol, moreWork, outcome);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the file just read holds len bytes of pattern seed.                           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSUTCutIs(size_t readLen, uint16_t len, uint8_t seed)
+{
+    return (readLen == len) && (memcmp(_ssfFSUTRead, _SSFFSUTPattern(len, seed), len) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* The section 14 oracle on a freshly mounted vol. stOpt is the step that was cut (NULL if none):*/
+/* its file may show the old or the new state, and m adopts what the volume shows. Every other   */
+/* file must match m exactly.                                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCutCheck(SSFFSVol_t *vol, SSFFSUTModel_t *m, const SSFFSUTStep_t *stOpt)
+{
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    SSFFSOutcome_t outcome;
+    SSFFSStat_t stat;
+    size_t readLen;
+    size_t len;
+    uint16_t count = 0;
+    uint16_t listed = 0;
+    uint8_t n;
+    bool isRead;
+    bool isOld;
+
+    SSF_ASSERT(_SSFFSCheckForTest(vol));
+    for (n = 0; n < SSF_FS_UT_CUT_NAMES; n++)
+    {
+        _SSFFSUTCutName(name, n);
+        readLen = 0;
+        isRead = SSFFSReadFile(vol, name, _ssfFSUTRead, SSF_FS_MAX_FILE_SIZE, &readLen,
+                               &outcome);
+        SSF_ASSERT(isRead || (outcome == SSF_FS_OUTCOME_NOT_FOUND));
+        isOld = (isRead == m->exists[n]) &&
+                ((isRead == false) || _SSFFSUTCutIs(readLen, m->len[n], m->seed[n]));
+        if ((stOpt != NULL) && (stOpt->op != SSF_FS_UT_CUT_OP_RECLAIM) && (stOpt->name == n))
+        {
+            /* The interrupted step's file: old state (fallback allowed) or the new state */
+            if (isOld == false)
+            {
+                SSF_ASSERT(outcome == (isRead ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_NOT_FOUND));
+                if (stOpt->op == SSF_FS_UT_CUT_OP_WRITE)
+                {
+                    SSF_ASSERT(isRead && _SSFFSUTCutIs(readLen, stOpt->len, stOpt->seed));
+                    m->exists[n] = true;
+                    m->len[n] = stOpt->len;
+                    m->seed[n] = stOpt->seed;
+                }
+                else
+                {
+                    SSF_ASSERT(isRead == false);
+                    m->exists[n] = false;
+                }
+            }
+            else SSF_ASSERT((isRead == false) || (outcome == SSF_FS_OUTCOME_OK) ||
+                            (outcome == SSF_FS_OUTCOME_OLDER_VERSION));
+        }
+        else
+        {
+            SSF_ASSERT(isOld);
+            SSF_ASSERT((isRead == false) || (outcome == SSF_FS_OUTCOME_OK));
+        }
+        if (m->exists[n]) count++;
+    }
+
+    /* Listing and Stat agree with the model */
+    name[0] = 0;
+    while (SSFFSListNext(vol, name, sizeof(name), &len, NULL)) listed++;
+    SSF_ASSERT(listed == count);
+    SSFFSStat(vol, &stat);
+    SSF_ASSERT((stat.fileCount == count) && (stat.freeBytes <= stat.totalBytes) &&
+               (stat.maxWriteBytes <= SSF_FS_MAX_FILE_SIZE));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Seeds the torn patterns from the cut's coordinates, so each case is reproducible.             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCutSeed(uint16_t s, uint32_t k, uint32_t extra)
+{
+    uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+
+    memset(seed, 0, sizeof(seed));
+    SSF_PUTU32LE(&seed[0], ((uint32_t)s << 16) ^ k);
+    SSF_PUTU32LE(&seed[4], extra);
+    SSFFSSimSetSeed(&_ssfFSUTCutSim, seed, sizeof(seed));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Cuts step st at op k (kind), remounts and checks; for a seeded sample the app's retry is cut  */
+/* again. Starts from _ssfFSUTCutPre and model pre.                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCutCase(const SSFFSUTModel_t *pre, const SSFFSUTStep_t *st, uint16_t s,
+                            uint32_t k, SSFFSSimCut_t kind, uint32_t *state)
+{
+    SSFFSUTModel_t m;
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSSimCounters_t counters;
+    uint64_t before;
+    uint32_t j;
+    bool moreWork;
+
+    memcpy(&m, pre, sizeof(m));
+    memcpy(_ssfFSUTCutMem, _ssfFSUTCutPre, sizeof(_ssfFSUTCutMem));
+    _SSFFSUTCutMount(&vol);
+    _SSFFSUTCutSeed(s, k, (uint32_t)kind);
+    SSFFSSimCutAt(&_ssfFSUTCutSim, k, kind);
+    SSF_ASSERT(_SSFFSUTCutDo(&vol, st, &moreWork, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+    SSFFSSimPowerOn(&_ssfFSUTCutSim);
+    SSFFSUnmount(&vol);
+    _SSFFSUTCutMount(&vol);
+    _SSFFSUTCutCheck(&vol, &m, st);
+
+    /* Double cut: the app retries the step and power fails again (D54) */
+    if ((_SSFFSUTRand(state) & 7u) == 0)
+    {
+        SSFFSSimGetCounters(&_ssfFSUTCutSim, &counters);
+        before = counters.programs + counters.erases;
+        j = _SSFFSUTRand(state) % (k + 8u);
+        _SSFFSUTCutSeed(s, k, 0x80000000ul | j);
+        SSFFSSimCutAt(&_ssfFSUTCutSim, j, (SSFFSSimCut_t)(j % (uint32_t)SSF_FS_SIM_CUT_MAX));
+        (void)_SSFFSUTCutDo(&vol, st, &moreWork, &outcome);
+        SSFFSSimGetCounters(&_ssfFSUTCutSim, &counters);
+        if ((counters.programs + counters.erases - before) <= j)
+        { SSFFSSimCutAt(&_ssfFSUTCutSim, SSF_FS_UT_CUT_NO_CUT, SSF_FS_SIM_CUT_CLEAN); }
+        SSFFSSimPowerOn(&_ssfFSUTCutSim);
+        SSFFSUnmount(&vol);
+        _SSFFSUTCutMount(&vol);
+        _SSFFSUTCutCheck(&vol, &m, st);
+    }
+
+    /* The volume still takes a write and reads it back */
+    SSF_ASSERT(SSFFSWriteFile(&vol, "zz", _SSFFSUTPattern(40, 0x77u), 40, &outcome));
+    _SSFFSUTCheckRead(&vol, "zz", 40, 0x77u, SSF_FS_OUTCOME_OK);
+    SSF_ASSERT(_SSFFSCheckForTest(&vol));
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true with the workload's next step (D54), given the last clean step's result.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSUTCutNext(uint16_t s, bool lastResult, SSFFSOutcome_t lastOutcome,
+                            bool lastMore, uint8_t *phase, uint8_t *index, SSFFSUTStep_t *st)
+{
+    memset(st, 0, sizeof(SSFFSUTStep_t));
+    if (s > 0)
+    {
+        /* Advance past the step just done */
+        switch (*phase)
+        {
+        case 0:
+        case 1:
+            (*index)++;
+            if (*index == SSF_FS_UT_CUT_FILES) { (*phase)++; *index = 0; }
+            break;
+        case 3:
+            SSF_ASSERT(lastResult || (lastOutcome == SSF_FS_OUTCOME_FULL));
+            (*index)++;
+            if (lastResult == false) (*phase)++;
+            break;
+        case 5:
+            if (lastMore == false) (*phase)++;
+            break;
+        default:
+            (*phase)++;
+            break;
+        }
+    }
+    switch (*phase)
+    {
+    case 0: /* Create each size, then replace each (D54) */
+    case 1:
+        st->op = SSF_FS_UT_CUT_OP_WRITE;
+        st->name = *index;
+        st->len = _ssfFSUTCutLens[*index];
+        st->seed = (uint8_t)(*phase + 1u);
+        return true;
+    case 2: /* Remove */
+        st->op = SSF_FS_UT_CUT_OP_REMOVE;
+        st->name = 3;
+        return true;
+    case 3: /* Fill until FULL */
+        SSF_ASSERT((SSF_FS_UT_CUT_FILES + *index) < SSF_FS_UT_CUT_NAMES);
+        st->op = SSF_FS_UT_CUT_OP_WRITE;
+        st->name = (uint8_t)(SSF_FS_UT_CUT_FILES + *index);
+        st->len = SSF_FS_UT_CUT_FILL_LEN;
+        st->seed = (uint8_t)(0x40u + *index);
+        return true;
+    case 4: /* Remove on the full volume */
+        st->op = SSF_FS_UT_CUT_OP_REMOVE;
+        st->name = 5;
+        return true;
+    case 5: /* App reclaim until no more work */
+        st->op = SSF_FS_UT_CUT_OP_RECLAIM;
+        return true;
+    case 6: /* A replace that has to reclaim: the caller sizes it to maxWriteBytes */
+        st->op = SSF_FS_UT_CUT_OP_WRITE;
+        st->name = 6;
+        st->seed = 7;
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs the power-cut suite on a volume formatted with keyOpt; returns the cut cases run.        */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSUTPowerCuts(const uint8_t *keyOpt)
+{
+    SSFFSUTModel_t m;
+    SSFFSUTStep_t st;
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome = SSF_FS_OUTCOME_OK;
+    SSFFSSimCounters_t counters;
+    SSFFSStat_t stat;
+    SSFFSSimCut_t kind;
+    uint32_t state = 0x2545f491ul;
+    uint32_t cases = 0;
+    uint32_t n;
+    uint32_t k;
+    uint16_t s;
+    uint8_t phase = 0;
+    uint8_t index = 0;
+    bool result = true;
+    bool moreWork = false;
+    bool hasFull = false;
+    bool hasReclaimWrite = false;
+
+    _ssfFSUTKeyOpt = keyOpt;
+    memset(&m, 0, sizeof(m));
+    memset(&_ssfFSUTCutSim, 0, sizeof(_ssfFSUTCutSim));
+    SSFFSSimInit(&_ssfFSUTCutSim, _ssfFSUTCutMem, sizeof(_ssfFSUTCutMem), SSF_FS_UT_CUT_SECTORS,
+                 SSF_FS_SECTOR_SIZE, SSF_FS_PROGRAM_UNIT, NULL);
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTCutSim, SSF_FS_UT_CUT_SECTORS, keyOpt,
+                           SSF_FS_UT_KEY_LEN(keyOpt), NULL));
+
+    for (s = 0; _SSFFSUTCutNext(s, result, outcome, moreWork, &phase, &index, &st); s++)
+    {
+        /* Clean run of the step from a fresh Mount: its op count n, result and new state */
+        memcpy(_ssfFSUTCutPre, _ssfFSUTCutMem, sizeof(_ssfFSUTCutPre));
+        _SSFFSUTCutMount(&vol);
+        if (phase == 6u)
+        {
+            SSFFSStat(&vol, &stat);
+            SSF_ASSERT(stat.maxWriteBytes > stat.freeBytes);
+            st.len = (uint16_t)stat.maxWriteBytes;
+        }
+        SSFFSSimResetCounters(&_ssfFSUTCutSim);
+        result = _SSFFSUTCutDo(&vol, &st, &moreWork, &outcome);
+        SSFFSSimGetCounters(&_ssfFSUTCutSim, &counters);
+        n = (uint32_t)(counters.programs + counters.erases);
+        SSFFSUnmount(&vol);
+        memcpy(_ssfFSUTCutPost, _ssfFSUTCutMem, sizeof(_ssfFSUTCutPost));
+        if ((st.op == SSF_FS_UT_CUT_OP_WRITE) && (result == false)) hasFull = true;
+        if (phase == 6u) hasReclaimWrite = result && (counters.erases > 0);
+
+        /* A cut at every op, clean and torn */
+        for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
+        {
+            for (k = 0; k < n; k++)
+            {
+                _SSFFSUTCutCase(&m, &st, s, k, kind, &state);
+                cases++;
+            }
+        }
+
+        /* Continue from the clean run's state */
+        memcpy(_ssfFSUTCutMem, _ssfFSUTCutPost, sizeof(_ssfFSUTCutMem));
+        _SSFFSUTCutMount(&vol);
+        if (result && (st.op == SSF_FS_UT_CUT_OP_WRITE))
+        {
+            m.exists[st.name] = true;
+            m.len[st.name] = st.len;
+            m.seed[st.name] = st.seed;
+        }
+        else if (st.op == SSF_FS_UT_CUT_OP_REMOVE) m.exists[st.name] = false;
+        _SSFFSUTCutCheck(&vol, &m, NULL);
+        SSFFSUnmount(&vol);
+    }
+    SSF_ASSERT(hasFull && hasReclaimWrite);
+    SSFFSSimDeInit(&_ssfFSUTCutSim);
+    _ssfFSUTKeyOpt = NULL;
+    return cases;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a device failure (D86) and a power cut (R01) at every op of a replace and remove.  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTWriteFaults(void)
@@ -2999,6 +3372,10 @@ void SSFFSUnitTest(void)
     _SSFFSUTReclaimFaults();
     _SSFFSUTReclaimCuts();
     _SSFFSUTReclaimSpace();
+    SSF_ASSERT(_SSFFSUTPowerCuts(NULL) > 1000u);
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    SSF_ASSERT(_SSFFSUTPowerCuts(_ssfFSUTKey) > 1000u);
+#endif
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     _SSFFSUTEncrypt();
 #endif

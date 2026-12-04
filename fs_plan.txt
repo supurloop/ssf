@@ -81,6 +81,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              2026-12-04 as recommended.
              FS-M09 written 2026-12-04 (25.5); awaiting user review.
              FS-V01 detailed plan written 2026-12-04 (section 26); D95 approved 2026-12-04.
+             FS-V01 done 2026-12-04 (26.7).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3107,3 +3108,25 @@ D95  Interrupted erase that leaves the header intact.
   a lost previous version, and a liveBytes drift. Done: all pass at P = 16 and P = 1
   (ASan/UBSan spot check), all ssffs tests within 5 s natively at -O3 for each binary
   (timing recorded here).
+
+26.7 Result (2026-12-04)
+  Done. Changes:
+  - ssffs.c/.h: _SSFFSCheckForTest walker (26.3). The active sector may also be none
+    (SSF_FS_NO_SECTOR) before the first write. Data was confirmed to be allocated strictly
+    downward by slot index, so the walker checks every DATA sector in one pass.
+  - ssffssim: SSF_FS_SIM_CUT_SPARSE (D95), unit-tested (exactly one bit per 64 bytes for
+    all-zero data and for a zeroed sector); ssffssim.md updated.
+  - ssffs_ut.c: the walker runs at every remount (_SSFFSUTRemount) and every workload
+    oracle check; _SSFFSUTPowerCuts on its own 12-sector device for a plain and an
+    encrypted volume: 27 steps (create 7 sizes, replace 7 (the empty file is UNCHANGED, no
+    ops), remove, 7 fill writes and a FULL one, remove on the full volume, 2 app reclaim
+    steps, a replace sized to maxWriteBytes that reclaims one sector and succeeds);
+    clean, torn and sparse cuts at every op: 3,831 cases (plain) and 3,867 (encrypted),
+    about 1 in 8 with a second cut during the retry (any kind).
+  Timing (all ssffs tests, native, -O3): 3.8 s at P = 16, 4.0 s at P = 1 (ssffs-p1 3.9 s);
+  within the 5 s budget. ASan/UBSan pass at P = 16 and P = 1; encryption 0 passes; ssf and
+  ssffs-p1 link.
+  Mutation (cut suite alone): killed data-before-slot, programmed status unit, live bytes
+  without padding, no obsolete mark (only after D95). Survivors: no read-time extent CRC
+  check (equivalent under cuts: Mount rejects torn versions by CRC; decay is FS-V02) and
+  0xFF padding (killed by the full suite's WriteRead padding check).

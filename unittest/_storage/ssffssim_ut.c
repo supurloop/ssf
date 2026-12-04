@@ -56,6 +56,22 @@ static uint8_t _ssfFSSimUTMem[SSF_FS_SIM_UT_MEM_SIZE];
 static uint32_t _ssfFSSimUTEraseCounts[SSF_FS_SIM_UT_SECTORS];
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the number of 1 bits in len bytes at buf.                                             */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSSimUTBits(const uint8_t *buf, size_t len)
+{
+    uint32_t count = 0;
+    size_t i;
+    uint8_t b;
+
+    for (i = 0; i < len; i++)
+    {
+        for (b = buf[i]; b != 0; b &= (uint8_t)(b - 1u)) count++;
+    }
+    return count;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if len bytes at buf all equal val.                                               */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSSimUTAllEqual(const uint8_t *buf, size_t len, uint8_t val)
@@ -260,6 +276,30 @@ static void _SSFFSSimUTFaults(size_t pu)
     SSFFSSimPowerOn(&sim);
     SSF_ASSERT(SSFFSSimErase(&sim, 0));
     SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu));
+    SSFFSSimDeInit(&sim);
+
+    /* Sparse program clears one bit per 64 bytes, at a seeded place (D95) */
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_SPARSE);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, sizeof(zeros)) == false);
+    SSF_ASSERT(_SSFFSSimUTBits(_ssfFSSimUTMem, sizeof(zeros)) == ((sizeof(zeros) * 8u) - 1u));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[sizeof(zeros)],
+                                   SSF_FS_SIM_UT_SECTOR_SIZE - sizeof(zeros), 0xffu));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, 16) == false);
+    SSFFSSimPowerOn(&sim);
+    SSFFSSimDeInit(&sim);
+
+    /* Sparse erase sets one 0 bit to 1 per 64 bytes of the sector */
+    _SSFFSSimUTInit(&sim, pu);
+    for (i = 0; i < SSF_FS_SIM_UT_SECTOR_SIZE; i += (uint32_t)sizeof(zeros))
+    { SSF_ASSERT(SSFFSSimProgram(&sim, i, zeros, sizeof(zeros))); }
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_SPARSE);
+    SSF_ASSERT(SSFFSSimErase(&sim, 0) == false);
+    SSF_ASSERT(_SSFFSSimUTBits(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE) ==
+               (SSF_FS_SIM_UT_SECTOR_SIZE / 64u));
+    for (i = 0; i < SSF_FS_SIM_UT_SECTOR_SIZE; i += 64u)
+    { SSF_ASSERT(_SSFFSSimUTBits(&_ssfFSSimUTMem[i], 64u) == 1u); }
+    SSF_ASSERT(_ssfFSSimUTEraseCounts[0] == 1);
     SSFFSSimDeInit(&sim);
 
     /* Device failure: the op fails with no change, power stays on */

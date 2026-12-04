@@ -1,0 +1,239 @@
+SSF LMS PLAN: ssflms, LMS / HSS signature verification
+======================================================
+Plan date  : 2026-12-04
+Scope      : A new _crypto module verifying LMS and HSS hash-based signatures (RFC 8554, NIST
+             SP 800-208): post-quantum signature checks for firmware and update images
+             (pqcrypto_survey.txt item 3). Code at commit 35be1bd (branch mqtt): module sources
+             in _crypto/ and _opt/, unit tests, vector headers and generators under unittest/.
+Sources    : [RFC8554]  Leighton-Micali Hash-Based Signatures (April 2019)
+             [SP800208] NIST SP 800-208, Recommendation for Stateful Hash-Based Signature
+                        Schemes (October 2020): SHA-256/192 and SHAKE256 parameter sets
+             [RFC9708]  Use of the HSS/LMS Hash-Based Signature Algorithm in CMS (January
+                        2025); the reference for the X.509 public key form is confirmed
+                        only if D06 brings ssfpkey in
+             [FIPS180]  SHA-256 (ssfsha2); [FIPS202] SHAKE256 (ssfsha3)
+             Section numbers and type codes below are from the sources as recalled for this
+             draft; each is checked against the text when its task starts.
+Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
+             P01 Written from the specification only. No code is ported, copied or adapted
+                 from any other implementation (Cisco hash-sigs, pyhsslms, Bouncy Castle,
+                 OpenSSL, wolfSSL, ...). Other implementations may be used only as black-box
+                 oracles in tests.
+             P02 Public test vectors are one facet of validation, not all of it (section 6).
+             Legal: the base patent (US 5,432,852) has expired; SP 800-208 restricts SIGNING
+             to hardware modules, which verify-only avoids (pqcrypto_survey.txt 11.5). Docs
+             say "implements RFC 8554 / SP 800-208 verification", never "validated".
+             Working rules: TDD; spot checks only, full ./ssf only when the user asks; commit
+             only as an approved plan step; decisions asked one at a time; task and decision
+             numbers are fixed once written, marked done in place; no new target- or
+             toolchain-specific code paths.
+Status     : DRAFT 2026-12-04. Decisions D01..D06 (section 2) chosen by the user 2026-12-04,
+             asked one at a time (D02 (b), D06 (a) with ssfpkey and ssfcms added to the TODO
+             list in section 7, the rest as recommended).
+
+Layout
+  Section 1  Requirements: what RFC 8554 / SP 800-208 verification needs.
+  Section 2  Design decisions (D01..D06).
+  Section 3  The module: API sketch, internals, configuration.
+  Section 4  Validation.
+  Section 5  Rough size, stack and speed.
+  Section 6  Tasks (LMS-Tnn), order and dependencies.
+  Section 7  Out of scope / deferred.
+  Section 8  Open questions.
+  (Each task's detailed plan is added as its own section, 9 onward.)
+
+
+1. REQUIREMENTS
+---------------
+1.1 What a verifier does
+  LMS: a Merkle tree of height H over 2^H one-time (LM-OTS) keys; the public key is the tree
+  root T[1] with the identifier I. An LMS signature is q (the leaf index), the LM-OTS
+  signature (C, y[0..p-1]) and the H sibling hashes of leaf q. Verification ([RFC8554] 4.6,
+  5.4.2): hash the message with the randomizer C into Q, append the checksum, run each of the
+  p Winternitz chains from y[i] up to 2^w - 1 steps to get the candidate OTS public key,
+  hash it into the leaf, climb the H levels with the siblings, and compare with T[1].
+  HSS ([RFC8554] 6.3): L levels (1..8). The top public key verifies the first level's
+  signature over the next level's LMS public key, and so on; the last level's signature is
+  over the message. The HSS public key is L || the top LMS public key; the signature is
+  Nspk = L - 1 || (sig_0, pub_1) .. (sig_{L-2}, pub_{L-1}) || sig_{L-1}.
+  Everything a verifier handles is public: no secret data, so no constant-time requirement
+  and nothing to wipe (stated in the docs so a reviewer does not look for it).
+
+1.2 Parameter sets (type codes; check each against the tables when T01 starts)
+  LMS (tree):    SHA-256 M32 H5/10/15/20/25 = 0x05..0x09 [RFC8554]
+                 SHA-256/192 M24 H5..H25   = 0x0A..0x0E [SP800208]
+                 SHAKE256 M32 H5..H25      = 0x0F..0x13 [SP800208]
+                 SHAKE256 M24 H5..H25      = 0x14..0x18 [SP800208]
+  LM-OTS:        SHA-256 N32 W1/2/4/8      = 0x01..0x04 [RFC8554]
+                 SHA-256/192 N24 W1..W8    = 0x05..0x08 [SP800208]
+                 SHAKE256 N32 W1..W8       = 0x09..0x0C [SP800208]
+                 SHAKE256 N24 W1..W8       = 0x0D..0x10 [SP800208]
+  p (chains): n=32: W1 265, W2 133, W4 67, W8 34; n=24: W1 200, W2 101, W4 51, W8 26.
+  Sizes: LM-OTS signature 4 + n + p*n; LMS signature 4 + OTS sig + 4 + H*m; LMS public key
+  24 + m; HSS public key 4 + LMS public key (60 B at m=32). Example, SHA-256 M32, W4, H10,
+  L=1: signature 2,512 B, about 550 SHA-256 compressions.
+  SP 800-208 requires that within one tree the OTS hash and n match the tree's hash and m;
+  levels of an HSS key may use different parameter sets.
+
+1.3 Rejection rules a verifier must apply
+  Unknown or disabled type codes; an LM-OTS type in the signature that differs from the
+  public key's; any length other than the exact one the types imply (signature and public
+  key, at every level); q >= 2^H; Nspk + 1 != L of the public key; L above the configured
+  maximum; a hash family mix inside one tree. Each returns false, never asserts: signature
+  and key bytes come from outside (DBC asserts only on caller errors: NULL pointers,
+  out-of-order streaming calls).
+
+
+2. DESIGN DECISIONS (D01..D06, chosen by the user 2026-12-04, asked one at a time)
+----------------------------------------------------------------------------------
+  D01 CHOSEN 2026-12-04: (a). Scope of the module.
+      (a) Recommended: verify only (survey recommendation): LMS and HSS. Test signatures
+          come from vectors and an oracle (D05), never from SSF code.
+      (b) Verify, plus a test-only signer under unittest/ (written from the RFC) to make
+          negative cases; still no signing in the library.
+      (c) Verify and sign in the library, signing behind a config switch defaulting off
+          (SP 800-208 restricts signing to hardware modules; state handling is the
+          caller's).
+  D02 CHOSEN 2026-12-04: (b). Hash families and defaults (CNSA 2.0, survey Q3, would want
+      SHA-256/192).
+      (a) Recommended: all four families compiled per family
+          (SSF_LMS_CONFIG_ENABLE_SHA256_M32 / _SHA256_M24 / _SHAKE_M32 / _SHAKE_M24); defaults
+          SHA-256 M32 and M24 on (ssfsha2 only), SHAKE off (pulls in ssfsha3).
+      (b) As (a) but all four on by default.
+      (c) SHA-256 M32 only ([RFC8554]); SP 800-208 sets later.
+  D03 CHOSEN 2026-12-04: (a). API shape.
+      (a) Recommended: one-shot SSFLMSVerify(pub, sig, msg) and a streaming form
+          (Begin(pub, sig) checks and parses the signature, Update(msg chunk), End() returns
+          the verdict), so an image in flash or arriving over the network is never held
+          whole; both share one implementation.
+      (b) One-shot only (the caller holds the whole message).
+  D04 CHOSEN 2026-12-04: (a). Configured HSS depth.
+      (a) Recommended: SSF_LMS_CONFIG_MAX_LEVELS default 8 (the RFC maximum); stack does not
+          grow with L (levels are verified one after another), so 8 costs nothing but the
+          accepted input range.
+      (b) Default 2 (typical firmware signers: a long-lived top tree and a working tree),
+          raised by the integrator.
+  D05 CHOSEN 2026-12-04: (a). Independent signer used as a test oracle (P02); the vectors
+      alone have few cases.
+      (a) Recommended: pyhsslms (PyPI, pure Python, third party) driven by a generator under
+          unittest/tools/, run with python -I, the package downloaded into its own
+          scratchpad directory; covers SHA-256 M32 / M24 and SHAKE (to be confirmed when
+          T02 starts); it writes signatures for many parameter mixes plus mutated ones.
+      (b) Cisco hash-sigs (C, built in the scratchpad) as the oracle; covers SHA-256 M32 (and
+          M24 in newer versions).
+      (c) No oracle: RFC 8554 Appendix F and ACVP sigVer vectors only.
+      The OpenSSL on this host (4.0.3) has no LMS (checked 2026-12-04: no LMS or HSS in
+      `openssl list -all-algorithms`); pyca/cryptography 50.0.0 has none either.
+  D06 CHOSEN 2026-12-04: (a), with ssfpkey and ssfcms put on the TODO list (section 7,
+      TD01, TD02). Integration in this plan.
+      (a) Recommended: module only; the public key as raw bytes. ssfpkey (SPKI with
+          id-alg-hss-lms-hashsig) and ssfcms SignedData with HSS/LMS ([RFC9708]) become a
+          later plan when a user needs them.
+      (b) Also ssfpkey: decode an HSS/LMS public key from SPKI DER / PEM.
+      (c) Also ssfpkey and ssfcms ([RFC9708] SignedData verification).
+
+Settled by the standard or by SSF convention (not choices; listed so they can be checked):
+  - Naming: SSFLMS prefix; _crypto/ssflms.c/.h/.md, _opt/ssflms_opt.h,
+    unittest/_crypto/ssflms_ut.c; SSF_LMS_CONFIG_* options; size macros per type
+    (SSF_LMS_HSS_PUB_SIZE_MAX, ...).
+  - Caller-owned buffers, no heap, no static state; the streaming context is caller owned.
+  - Input errors return false; DBC asserts only on programming errors (1.3).
+  - Every H and W of an enabled family is supported: the code is the same, only loop
+    bounds differ.
+  - Hashing: each Winternitz step hashes I || q || i || j || tmp (55 B at n=32, one SHA-256
+    block), so the cost is counted in compressions; no other fast path is planned.
+
+
+3. THE MODULE
+-------------
+3.1 API sketch (subject to D01, D03)
+  bool SSFLMSVerify(const uint8_t *pub, size_t pubLen, const uint8_t *sig, size_t sigLen,
+                    const uint8_t *msg, size_t msgLen);              HSS (L=1 covers LMS)
+  bool SSFLMSVerifyBegin(SSFLMSContext_t *ctx, const uint8_t *pub, size_t pubLen,
+                         const uint8_t *sig, size_t sigLen);         all levels but the last
+                                                                     checked here
+  void SSFLMSVerifyUpdate(SSFLMSContext_t *ctx, const uint8_t *msg, size_t msgLen);
+  bool SSFLMSVerifyEnd(SSFLMSContext_t *ctx);                        last level, the verdict
+  bool SSFLMSSigInfo(...)  (maybe: parse types, L and sizes, for callers sizing buffers)
+  Whether the raw LMS (non-HSS) public key form is also accepted is checked in T01: [RFC8554]
+  defines both; HSS with L=1 is what signers emit for firmware.
+
+3.2 Internals
+  Parse with bounds checks into views (no copies); per-level: LM-OTS candidate key
+  (Algorithm 4b), leaf and path (Algorithm 6a); hash abstraction over SHA-256 (truncated to
+  24 bytes for M24/N24) and SHAKE256 (squeezed to m), selected by the type code. The context
+  holds the hash state for Q, the last level's parsed view and the expected root.
+
+3.3 Configuration (_opt/ssflms_opt.h; per D02 (b), D04 (a))
+  SSF_LMS_CONFIG_ENABLE_SHA256_M32 / _SHA256_M24 / _SHAKE_M32 / _SHAKE_M24, all 1 by default
+  (the SHAKE families link ssfsha3); SSF_LMS_CONFIG_MAX_LEVELS, default 8. #error if no
+  family is on, if a SHAKE family is on without ssfsha3, or MAX_LEVELS outside 1..8.
+
+
+4. VALIDATION
+-------------
+  - [RFC8554] Appendix F test cases (HSS, SHA-256 M32), transcribed into a header by a
+    generator that parses the RFC text, as the earlier vector generators do.
+  - NIST ACVP LMS sigVer vectors (gen-val JSON; all four families), converted into a header;
+    the source files kept under unittest/tools/acvp_data/ like the ML-KEM ones.
+  - Oracle signatures (D05): many parameter mixes per level, L = 1..max, H and W at their
+    extremes, messages of 0, 1, 55, 64 and 1 MB bytes through the streaming API in uneven
+    chunks.
+  - Negative cases, each expected false: every 1.3 rule; a flip of each field class (q, C, y,
+    a path node, an inner public key, Nspk); truncation and extension by one byte; the OTS
+    type of the signature swapped for the key's other W; every byte of a small signature
+    flipped in turn.
+  - Mutation of the implementation (checksum dropped, chain bound off by one, path order
+    swapped, M24 truncation off, wrong domain constants D_PBLC / D_MESG / D_LEAF / D_INTR):
+    each killed by the tests.
+  - Config-matrix rows per family and MAX_LEVELS; ASan / UBSan; gcov; qemu big- and
+    little-endian; Cortex-M4 / M0+ -Werror; doccheck.
+
+
+5. ROUGH SIZE, STACK AND SPEED (estimates; measured in T03)
+-------------------------------------------------------------
+  Flash 2-3 KB (one family) to about 4 KB (all four, the default per D02; SHAKE glue only,
+  ssfsha3 itself is counted separately: about 2 KB more in an image without it). Stack
+  under 1 KB (a hash context, two n-byte buffers, the Q hash state in the context). Speed
+  per level, SHA-256: W4 about 550 compressions, W8 about 4,400; SHAKE costs more per step.
+  Cortex-M4 cycles from T03's instruction counts.
+
+
+6. TASKS
+--------
+  LMS-T01 Skeleton, options, parsing and LMS verification (SHA-256 M32)
+          Module, opt header, build wiring, LM-OTS and LMS verify, HSS with L=1, the 1.3
+          checks for those types; RFC 8554 Appendix F vectors.
+  LMS-T02 HSS, streaming API and the SP 800-208 families
+          L up to MAX_LEVELS, the streaming form (D03), SHA-256/192 and SHAKE256 (D02);
+          ACVP sigVer vectors; the oracle generator (D05); negative cases and mutation.
+  LMS-T03 Documentation, portability and measurements
+          ssflms.md (API, parameter tables, sizes, legal note, "verify only"), README row,
+          Resources section; cross targets; flash, stack and speed per family;
+          config-matrix rows.
+  (LMS-T04 is not used: D06 (a) moved integration to the TODO list, section 7.)
+  Order: T01 -> T02 -> T03. Each task gets a detailed plan (U-numbered points) for
+  approval before it starts.
+
+
+7. OUT OF SCOPE / DEFERRED, AND TODO
+------------------------------------
+  TODO (follow-on work the user asked to keep listed, D06; each needs its own plan):
+  TD01 ssfpkey: decode an HSS/LMS public key from SPKI DER / PEM (id-alg-hss-lms-hashsig),
+       so a key can come from a certificate or a PEM file instead of raw bytes.
+  TD02 ssfcms: SignedData verification with HSS/LMS signers ([RFC9708]), on top of TD01
+       and the streaming API.
+  Out of scope:
+  - Signing and key generation in the library (unless D01 (c)); state management.
+  - XMSS / XMSS^MT ([RFC8391]): more complex verify for little extra use (survey 7).
+  - ML-DSA and SLH-DSA (survey items 4 and 5): their own plans.
+  - Firmware-update containers or boot integration: SSF has no update module; the caller
+    feeds the image to the streaming API.
+
+
+8. OPEN QUESTIONS
+-----------------
+  Q1 Which signer will produce the firmware signatures (an HSM, a build server tool), and
+     with which parameter sets? Decides D02's defaults in practice (survey Q4).
+  Q2 Is CNSA 2.0 a requirement (survey Q3)? If so SHA-256/192 is the preferred family.
+  Q3 Does any consumer need HSS/LMS in X.509 or CMS soon (D06)?

@@ -31,6 +31,9 @@ Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04,
              T01 detailed plan (section 11) written 2026-12-04: U01..U03 approved 2026-12-04
              (all as recommended). T01 implemented 2026-12-04 (see 11.11); spot-checked with
              an ssfmlkem-only driver; full ./ssf not run; Windows build not compiled.
+             Committed 1a7dfb5.
+             T02 detailed plan (section 12) written 2026-12-04: U04..U08 approved 2026-12-04
+             (U04 (b), the rest as recommended).
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -44,6 +47,7 @@ Layout
   Section 9  Out of scope / deferred.
   Section 10 Open questions.
   Section 11 MLKEM-T01 detailed plan (skeleton, wiring, arithmetic).
+  Section 12 MLKEM-T02 detailed plan (sampling, K-PKE, internal functions, ACVP).
 
 
 1. REQUIREMENTS
@@ -531,3 +535,187 @@ module files plus integration wiring; no existing module's code changes.
     - SSF_MLKEM_UT_CCTV_INTERMEDIATE (default 1) gates T6 and its data, per D08.
     - The plan's draft Barrett constant 40318 was wrong; 40317 = floor(2^27 / q) is the one
       whose estimate is never high (11.3 corrected before implementing).
+
+
+12. MLKEM-T02 DETAILED PLAN: sampling, K-PKE, internal functions, ACVP
+======================================================================
+Supersedes the T02 entry in section 8 where they differ. One commit, done TDD (12.9). Adds to
+the T01 module; no other module's code changes.
+
+12.1 SCOPE
+  In : SampleNTT and SamplePolyCBD (Algorithms 7, 8); the hash functions G, H, J, PRF, XOF on
+       ssfsha3 (4.1); K-PKE.KeyGen / Encrypt / Decrypt (Algorithms 13..15) in the low-stack
+       form of U04..U06; ML-KEM.KeyGen_internal / Encaps_internal / Decaps_internal
+       (Algorithms 16..18) including implicit rejection; the wipe of secret intermediates
+       (3.3) with a scrub hook; the parameter-set enum; the rest of the CCTV intermediate
+       values; the ACVP keyGen and encapDecap vectors (encapsulation and decapsulation
+       groups); the OpenSSL cross-check (U07); measurements (U08).
+  Out: the public API, the 7.2 / 7.3 key checks and their ACVP groups, the ACVP "tr1"
+       seed / expanded key-format file, Wycheproof, the other CCTV sets, DBC on public
+       functions (T03); docs beyond status updates (T04).
+
+12.2 FINDINGS THAT SHAPE THE DESIGN
+  - ACVP-Server gen-val/json-files (fetched 2026-12-04), internalProjection.json holds
+    inputs and expected outputs together:
+      ML-KEM-keyGen-FIPS203      AFT, 25 per set: d, z -> ek, dk                    (559 KB)
+      ML-KEM-encapDecap-FIPS203  encapsulation AFT, 25 per set: ek, m -> c, k;
+                                 decapsulation VAL, 10 per set: dk, c -> k, 5 valid and
+                                 5 "modified ciphertext" (implicit rejection);
+                                 encapsulationKeyCheck / decapsulationKeyCheck VAL,
+                                 10 per set (T03)                                     (1.5 MB)
+      ML-KEM-encapDecap-FIPS203-tr1  the same functions with keyFormats seed / expanded
+                                 (T03, D05)                                           (2.4 MB)
+  - OpenSSL 4.0.3 reproduces ACVP exactly through the CLI: genpkey -pkeyopt hexseed:<d||z>
+    (keyGen), pkeyutl -encap -pkeyopt hexikme:<m> on an SPKI-wrapped ek (encapsulation),
+    pkeyutl -decap with a PKCS #8 key holding the expanded dk (all 10 ML-KEM-768
+    decapsulation cases, both kinds). So the generator can recheck every vector (P02), and
+    EVP can serve the unit test's cross-check (U07). The EVP parameter names (seed, ikme)
+    are checked against the OpenSSL headers when T02 starts.
+  - Every ACVP field fits a C string literal (largest: a 1024 dk, 3,168 bytes < 4,095), so
+    the ACVP header can use string literals (4 source characters per byte), not the brace
+    lists the CCTV matrix needed. dk already contains ek and H(ek) (dk = dkPKE || ek ||
+    H(ek) || z), so keyGen entries store d, z and dk only and point ek into dk.
+  - Test-image size (Cortex-M4 data, default sets 768 + 1024): keyGen 25 x (64 + dk), encaps
+    25 x (ek + m + c + K), decaps 10 x (dk + c + K): about 155 KB for 768 and 205 KB for 1024;
+    ML-KEM-512 about 105 KB when enabled. Behind SSF_MLKEM_UT_ACVP (D08).
+  - FIPS 203 final, Algorithm 13: (rho, sigma) = G(d || k) with the one-byte k appended
+    (domain separation added after the draft); A-hat[i, j] = SampleNTT(rho || j || i), i.e.
+    the XOF input is rho, then the column index, then the row index (CCTV's README notes the
+    same order change from the draft). Encrypt uses A-hat transposed: entry (i, j) of A^T is
+    SampleNTT(rho || i || j).
+  - PRF counters (Algorithms 13, 14): KeyGen s[i] N = i, e[i] N = k + i (eta1); Encrypt
+    y[i] N = i (eta1), e1[i] N = k + i (eta2), e2 N = 2k (eta2). Each is an independent
+    SHAKE256(sigma or r || N) stream, so any vector entry can be generated when it is needed.
+  - SampleNTT consumes public data only (rho), so its variable number of XOF reads leaks
+    nothing; CBD, NTT, multiplication, Compress and the decaps comparison see secrets and
+    use only the constant-time T01 primitives and branch-free masks.
+  - ssfsha3: one-shot SSFSHA3_256 / _512 and SSFSHAKE256 for H, G, J, PRF; incremental
+    SSFSHAKE128Begin / Absorb / Squeeze for the XOF (squeezed one 168-byte block at a time);
+    SSFSHA3_512Begin / Update / End for the two-part inputs of G (m || H(ek)) and J (z || c)
+    with SSFSHAKE256Begin. The context is SSFSHA3Context_t (about 216 B).
+
+12.3 DESIGN
+  Internal parameter record (static const per enabled set): k, eta1, eta2, du, dv and the
+    derived sizes; selected from SSFMLKEMParam_t.
+  Workspace: one struct, a local of each top-level internal function, holding everything
+    secret, wiped once at the end with SSFCryptSecureZero and reported to the scrub hook:
+      poly[_SSF_MLKEM_KMAX + 2]   KMAX = the largest enabled k (4 if 1024 is enabled, else 3,
+                                  else 2), so the stack is set by the largest enabled set
+      a union of: the 168-byte XOF block | the 64 eta-byte PRF output | one encoded row
+                                  (32 du, at most 352 B, for the U06 comparison)
+      SSFSHA3Context_t, the 64-byte G output, small scalars.
+  K-PKE.KeyGen (U04: s-hat on the stack): s-hat[j] = NTT(CBD(PRF(sigma, j))) for every j
+    into poly[0..k-1]; then per row i: acc = sum_j A-hat[i, j] o s-hat[j], each A-hat entry
+    sampled into one buffer and multiplied-accumulated (an internal MultiplyNTTsAcc, h += f o
+    g, so no product buffer); e[i] sampled into the A buffer, NTT, added; ek row i =
+    ByteEncode_12(acc). dkPKE = ByteEncode_12(s-hat). Peak: k + 2 polynomials.
+  K-PKE.Encrypt (U05): y-hat[j] for every j on the stack; per row i: acc = sum_j
+    A^T[i, j] o y-hat[j], InvNTT, + e1[i] (sampled into the A buffer), then c1 row i =
+    ByteEncode_du(Compress_du(acc)). v = InvNTT(sum_i t-hat[i] o y-hat[i]) + e2 + mu, with
+    t-hat[i] decoded from ek into the A buffer just before use and mu =
+    Decompress_1(ByteDecode_1(m)) added coefficient by coefficient. Peak: k + 2 polynomials.
+    Compare mode (U06): each encoded row is XORed into a difference accumulator against the
+    matching bytes of the given c instead of being written.
+  K-PKE.Decrypt (U04): s-hat decoded from dk into poly[0..k-1]; per i, u'[i] =
+    Decompress_du(ByteDecode_du(c1 row i)), NTT, accumulated with s-hat[i]; w = v' -
+    InvNTT(acc); m = ByteEncode_1(Compress_1(w)). Peak: k + 2 polynomials.
+  KeyGen_internal(d, z): K-PKE.KeyGen(d) writing ek and the dkPKE part of dk; then
+    dk = dkPKE || ek || H(ek) || z.
+  Encaps_internal(ek, m): (K, r) = G(m || H(ek)); c = K-PKE.Encrypt(ek, m, r).
+  Decaps_internal(dk, c): m' = Decrypt(dkPKE, c); (K', r') = G(m' || h); K-bar = J(z || c);
+    Encrypt(ek, m', r') in compare mode against c; diff = OR of all XORs; mask =
+    0 - ((diff | (0 - diff)) >> 31) (all ones when they differ); K = (K' & ~mask) |
+    (K-bar & mask) bytewise. Peak: Encrypt's, since Decrypt's polynomials are reused.
+  Estimated peak stack, polynomials plus the workspace extras (about 0.8 KB):
+    ML-KEM-768 build (KMAX 3) about 3.3 KB, with 1024 enabled (KMAX 4) about 3.8 KB, in the
+    D03 2-4 KB range; measured in U08.
+  Internal functions are DBC-exempt (timing-critical, called only by T03's validating
+  public functions), except the seams' parameter-set check (SSF_REQUIRE) in unit tests.
+
+12.4 API ADDED IN T02 (_crypto/ssfmlkem.h)
+  typedef enum { SSF_MLKEM_PARAM_MIN = -1, SSF_MLKEM_512, SSF_MLKEM_768, SSF_MLKEM_1024,
+                 SSF_MLKEM_PARAM_MAX } SSFMLKEMParam_t;  (entries for disabled sets stay
+                 defined, so values are stable; using one is a T03 contract violation)
+  Unit-test block: extern void (*_SSFMLKEMScrubTestHook)(const void *buf, size_t len);
+    void _SSFMLKEMUTKeyGenInternal(SSFMLKEMParam_t p, const uint8_t d[32],
+                                   const uint8_t z[32], uint8_t *ek, uint8_t *dk);
+    void _SSFMLKEMUTEncapsInternal(SSFMLKEMParam_t p, const uint8_t *ek,
+                                   const uint8_t m[32], uint8_t k[32], uint8_t *c);
+    void _SSFMLKEMUTDecapsInternal(SSFMLKEMParam_t p, const uint8_t *dk, const uint8_t *c,
+                                   uint8_t k[32]);
+    void _SSFMLKEMUTSampleNTT(uint16_t a[256], const uint8_t rho[32], uint8_t j, uint8_t i);
+    void _SSFMLKEMUTSampleCBD(uint16_t f[256], const uint8_t s[32], uint8_t n, uint8_t eta);
+  The arithmetic stays built only with the unit test (T01 11.11) until T03 adds callers.
+
+12.5 CONFIGURATION
+  No new options. Unit-test switch SSF_MLKEM_UT_ACVP (1u) next to
+  SSF_MLKEM_UT_CCTV_INTERMEDIATE.
+
+12.6 WIRING
+  ssfmlkem.c includes ssfsha3.h and ssfcrypt.h (SSFCryptSecureZero). New test data:
+  unittest/tools/acvp_data/mlkem/ML-KEM-keyGen-FIPS203/internalProjection.json and
+  .../ML-KEM-encapDecap-FIPS203/internalProjection.json (public data, kept unmodified),
+  unittest/tools/gen_acvp_mlkem.py -> unittest/_crypto/acvp_mlkem.h; the CCTV generator
+  gains the remaining fields. Build files and .vcxproj / .filters: acvp_mlkem.h. The unit
+  test links ssfsha3 and ssfcrypt (already in every build).
+
+12.7 TESTS (additions to unittest/_crypto/ssfmlkem_ut.c)
+  T7  SampleNTT against a literal transcription of Algorithm 7 in the test (3 bytes per
+      XOF squeeze, through ssfsha3) on random rho and every (j, i) in 0..3; all outputs
+      below q. SamplePolyCBD against a literal bit-array Algorithm 8 for eta 2 and 3 on
+      random seeds and N; coefficient distribution over 2^16 samples per eta within a
+      chi-square bound of the binomial (catches a wrong bit pairing the KATs might share).
+  T8  CCTV intermediate values, the parts T01 could not check: (rho, sigma) = G(d || k);
+      A-hat and A^T from SampleNTT; s, e from CBD(sigma); r-vector, e1, e2 from CBD(r);
+      ek, dk, H(ek) from KeyGen_internal; K, r, c from Encaps_internal(m); K from
+      Decaps_internal; K-bar = J(z || c).
+  T9  ACVP (SSF_MLKEM_UT_ACVP), per enabled set: keyGen 25 (d, z -> ek, dk);
+      encapsulation 25 (ek, m -> c, K); decapsulation 10 (dk, c -> K; 5 modified
+      ciphertexts give the implicit-rejection K).
+  T10 Round trips on random d, z, m, 50 per enabled set: Decaps(Encaps) gives the same K;
+      a ciphertext with one bit flipped (every byte position across the cases, including
+      the first and last bytes of c1 and c2) gives J(z || c) computed independently in the
+      test with ssfsha3.
+  T11 OpenSSL cross-check (SSF_CONFIG_HAVE_OPENSSL 1, U07), 100 random cases per enabled
+      set: EVP keygen from seed d || z equals KeyGen_internal's ek and dk; EVP encapsulation
+      with ikme = m equals Encaps_internal; EVP decapsulation of SSF's c, and of a corrupted
+      c, equals Decaps_internal.
+  T12 Wipe: the scrub hook fires once per top-level internal call with the workspace size,
+      all zero; outputs unchanged with the hook set or not.
+  Mutation check, each must fail a test: (a) A-hat with (i, j) swapped in the XOF input,
+  (b) G(d) without the k byte, (c) e[i] PRF counter i instead of k + i, (d) e2 counter
+  2k - 1, (e) CBD halves swapped (y - x), (f) SampleNTT d2 accepted without the j < 256
+  check, (g) SampleNTT d1 bound <= q, (h) decaps mask inverted, (i) compare mode skipping
+  c2, (j) H(ek) left out of G in Encaps, (k) workspace wipe removed (T12), (l) eta1 of 512
+  set to 2.
+
+12.8 CHECKS
+  As T01 (11.8): host, ASan / UBSan, qemu mips / powerpc / i686 / armhf / m68k with
+  -pedantic -Werror, every set combination, gcov, Cortex-M4 / M0+ -Werror compile, the
+  ninja build, doccheck. Generators: each re-run reproduces its committed header byte for
+  byte. U08 measurements: static stack per internal function (-fstack-usage, M4 and M0+),
+  painted peak under qemu (ARMv7-A Thumb-2) per top-level function and set, instructions per
+  KeyGen / Encaps / Decaps per set with the Keccak permutation's share counted separately.
+  Full ./ssf not run unless asked.
+
+12.9 TDD SEQUENCE (one commit)
+  S1  Enum, seams as stubs, hook; generators and headers (ACVP rechecked with openssl);
+      T7..T12 written; red.
+  S2  Hash wrappers, SampleNTT, CBD; T7 green. K-PKE and the internal functions; T8..T12
+      green.
+  S3  Mutation check, gcov, ASan / UBSan, qemu runs, configurations, ARM compile.
+  S4  U08 measurements; ssfmlkem.md status, Test data and Cost; plan result. Commit.
+
+12.10 DECISIONS FOR THIS TASK (U04..U08 approved 2026-12-04)
+  U04 Where K-PKE keeps s-hat (KeyGen, Decrypt). (a) Decode on use from the caller's dk / ek
+      buffers: 3 polynomials for every set. (b) Chosen: on the stack, k polynomials:
+      (k + 2) polynomials peak, slightly faster, no use of output buffers as scratch.
+  U05 Encrypt's vectors. (a) Chosen: y-hat on the stack, t-hat decoded from ek on use
+      (k + 2 polynomials). (b) Both on the stack (2k + 2). (c) Regenerate y-hat for every use
+      (3 polynomials, about +28% encapsulation CPU for ML-KEM-768).
+  U06 Decaps re-encryption comparison. (a) Chosen: streamed, no c' buffer. (b) A full c'
+      buffer (+1,088 / 1,568 B).
+  U07 OpenSSL cross-check. (a) Chosen: in T02 on the internal functions, plus the
+      generator's openssl CLI recheck. (b) Generator only; unit-test check in T03.
+  U08 Measurements. (a) Chosen: in T02 (stack static and painted, instructions with the
+      Keccak share). (b) Leave to T06.

@@ -427,7 +427,7 @@ Approved by the user 2026-12-03 (asked one at a time):
   Q1 D05..D12: approved as recommended 2026-12-03.
   Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4).
   Q3 CAVP vectors: whole files, 2026-12-03 (D13).
-  T01 done (10.11). T02 done (11.11). T03 done (12.11). T06 done (14.10). Remaining: T05 (HMAC-SHA3 in ssfhmac; needs its own approval).
+  T01 done (10.11). T02 done (11.11). T03 done (12.11). T06 done (14.10). T05 planned (section 15); U22..U26 approved (15.1, 15.10). Next: implement T05.
 
 
 10. SHA3-T01 DETAILED PLAN: skeleton, wiring, Keccak-f[1600]
@@ -1317,3 +1317,152 @@ those for other modules.
       6 KB of the provided stack, deeper than any SHA-3 call.
     - Z2 subsets measured with stand-alone apps, since tools/stack-usage size selects by name
       prefix and SSFSHA3_256() is a macro for SSFSHA3().
+
+
+15. SHA3-T05 DETAILED PLAN: HMAC-SHA3 in ssfhmac, HKDF-SHA3 tests in ssfhkdf
+===========================================================================
+Supersedes section 4 and the T05 entry in section 7 where they differ. One commit. Changes
+ssfhmac (code, tests, docs) and ssfhkdf (tests, docs only). TDD: tests first, seen to fail
+with the SHA-3 enum values missing, then the code.
+15.1 DECISIONS (asked one at a time, 2026-12-04)
+  Context found while preparing them: SSFHMACContext_t is 368 B on x86-64; its hash union
+  is sized by SSFSHA2_64Context_t (224 B), so SSFSHA3Context_t (216 B) does not grow it.
+  With SHA-3 on, SSF_HMAC_MAX_BLOCK_SIZE 128 -> 144 adds 16 B to every HMAC context (384 B)
+  and 32 B to SSFHMACBegin's stack. ssfhmac's tests today are RFC 4231 / RFC 2202 known
+  answers plus an OpenSSL cross-check; tools/wycheproof_data has no HMAC files.
+  U22 APPROVED: (a) keep Q2 as is. HMAC-SHA3 is compiled whenever SSF_SHA3_CONFIG_ENABLE is
+      1; no separate ssfhmac option. (Rejected: SSF_HMAC_CONFIG_ENABLE_SHA3 defaulting to 0
+      or to 1.)
+  U23 APPROVED: (b) test vectors: NIST's HMAC-SHA3 example values for all four sizes, a
+      hashlib-generated table at block-boundary key and message lengths, and Google
+      Wycheproof's hmac_sha3_224/256/384/512 files through a new generator (including the
+      truncated-tag cases); plus the host OpenSSL cross-check and spec-derived tests.
+      (Rejected: (a) without Wycheproof; (c) NIST examples only.)
+  U24 APPROVED: (a) HKDF-SHA3 tests in ssfhkdf_ut.c: Extract, Expand and the one-shot for
+      all four sizes against OpenSSL on the host and a table generated with Python hmac /
+      hashlib (HKDF written from RFC 5869 in the generator) for targets without OpenSSL,
+      plus the Expand length limit (255 x hash size). No ssfhkdf code change.
+      (Rejected: OpenSSL only; no HKDF tests.)
+
+15.2 SCOPE
+  In : SSF_HMAC_HASH_SHA3_224 / _256 / _384 / _512 in ssfhmac under SSF_SHA3_CONFIG_ENABLE
+       (Q2, U22); HMAC-SHA3 tests (U23); HKDF-SHA3 tests (U24); two generators and their
+       data; ssfhmac.md, ssfhkdf.md, README rows 28 / 29 / 30 / 31 footnotes if figures move;
+       stack / size before and after; the SHA-3-off check (U26).
+  Out: ssftls (requires SHA-256 / SHA-384, ssftls.c:174, and its switches have defaults);
+       ssfecdsa's hash-by-size mapping (ssfecdsa.c:164; SHA3-256 is also 32 B but ECDSA
+       with SHA-3 is not asked for); KMAC (a different construction, FIPS SP 800-185); a
+       MAC-verify API or shorter MAC output (U25).
+
+15.3 FINDINGS THAT SHAPE THE PLAN
+  - ssfhmac dispatches on the enum in five switches (_SSFHMACGetBlockSize,
+    SSFHMACGetHashSize, _SSFHMACHashBegin / UpdateChunk / End), each with a default
+    SSF_ASSERT. Range checks use SSF_HMAC_HASH_MAX, so ssfhkdf picks up new values with no
+    change (ssfhkdf.c:49, 83, 154).
+  - SSFHMACEnd requires macOutSize == hash size ("truncation is the caller's job"). NIST's
+    HMAC-SHA3 samples #4 and half of Wycheproof's tests use a tag of half the hash size.
+  - SSFHMACBegin with a key longer than the block puts a whole SSFHMACContext_t (tmpCtx) on
+    its frame as well as keyPrime / iKeyPad; with SHA-3 on those grow by 16 + 32 B. The
+    SHA-3 backend's own stack (~210 B below the context) is far below SHA-512's (~1 KB), so
+    the README HMAC peak (SHA-512 path) should not move; to be measured.
+  - SSFSHA3Update / End take a size_t length (no uint32_t chunking needed), but the HMAC
+    chunking wrapper is shared and harmless; the SHA-3 case goes through it unchanged.
+  - NIST HMAC-SHA3 example files (csrc.nist.gov, Examples with Intermediate Values,
+    HMAC_SHA3-224/256/384/512.pdf): 4 samples each, key < block, = block, > block, and a
+    truncated tag. All 16 checked against Python hmac + hashlib.
+  - Wycheproof (C2SP/wycheproof testvectors_v1, mac_test_schema_v1) hmac_sha3_224 / 256 /
+    384 / 512: 172 / 174 / 174 / 174 tests, 66 valid and the rest ModifiedTag invalid; tags
+    full size or half size; keys of hash size, half size and 65 B; messages up to 255 B;
+    about 64 KB of data in all. Existing Wycheproof headers in SSF are included by their
+    unit tests without a size switch; HMAC follows that.
+  - SSF_SHA3_CONFIG_ENABLE is defined unconditionally in _opt/ssfsha3_opt.h (included from
+    ssfoptions.h), so a SHA-3-off build needs a different options header (T06 P4 used a
+    scratch copy earlier on the include path).
+
+15.4 CODE CHANGES (ssfhmac only)
+  C1 ssfhmac.h: #include "ssfsha3.h"; under #if SSF_SHA3_CONFIG_ENABLE == 1:
+     SSF_HMAC_MAX_BLOCK_SIZE 144 (SHA3-224 rate), else 128 as today; enum values
+     SSF_HMAC_HASH_SHA3_224 .. _SHA3_512 appended before SSF_HMAC_HASH_MAX with comments
+     giving hash / block sizes; SSFSHA3Context_t sha3 added to the hashCtx union.
+  C2 ssfhmac.c: SHA-3 cases in the five switches, under the same #if: block sizes 144 /
+     136 / 104 / 72 (SSF_SHA3_*_RATE_BYTE_SIZE), hash sizes 28 / 32 / 48 / 64;
+     Begin -> SSFSHA3Begin(&sha3, bits), Update -> SSFSHA3Update, End -> SSFSHA3End.
+     Static asserts: 144 <= SSF_HMAC_MAX_BLOCK_SIZE, and sizeof(SSFSHA3Context_t) <=
+     sizeof(SSFSHA2_64Context_t) so the union does not grow (fails loudly if it ever does).
+  C3 No change to the HMAC algorithm, the strict output size or any other module.
+
+15.5 TESTS (ssfhmac_ut.c, under #if SSF_SHA3_CONFIG_ENABLE == 1 unless noted)
+  H1 NIST samples: the 16 HMAC-SHA3 examples as literals beside the RFC 4231 cases; sample
+     #4 compares the leftmost tag bytes (U25).
+  H2 Wycheproof: tools/gen_wycheproof_hmac.py reads the four JSON files (stored in
+     tools/wycheproof_data/) and writes _crypto/wycheproof_hmac_sha3.h (per-size tables:
+     key, msg, tag, tagLen, valid). The generator checks every valid test against Python
+     hmac + hashlib and every invalid one differs, before writing. The test computes the
+     full MAC (one-shot and incremental), and for valid cases requires the tag to match,
+     for invalid ones requires a mismatch; half-size tags against the leftmost bytes
+     (U25). Comparisons with SSFCryptCTMemEq.
+  H3 Boundary table: tools/gen_hmac_sha3.py writes _crypto/hmac_sha3_kat.h from Python
+     hmac + hashlib: for each size, key lengths 1, hash size, rate - 1, rate, rate + 1,
+     2 x rate + 1, and message lengths 0, 1, rate - 1, rate, rate + 1, 2 x rate (the inner
+     hash sees one ipad block then the message, so these put the padding at every block
+     edge, including the single 0x86 pad byte).
+  H4 Spec-derived: incremental in 1-byte, prime-sized and rate-sized pieces equals
+     one-shot; empty message; key exactly one block is used as is (not hashed), one byte
+     more is hashed (by comparing with HMAC under key = SHA3(key)); SSFHMACGetHashSize for
+     the new values; contract checks (wrong macOutSize, enum out of range) via the existing
+     assert-expect pattern; DeInit wipes the context.
+  H5 OpenSSL cross-check (host): the existing random and corner-case loops gain the four
+     SHA-3 values (EVP_sha3_*), so they run with the same key / message length sweep.
+  H6 SHA-3-off (U26): with SSF_SHA3_CONFIG_ENABLE 0 the HMAC tests still pass and
+     sizeof(SSFHMACContext_t) and SSF_HMAC_MAX_BLOCK_SIZE equal today's.
+
+15.6 TESTS (ssfhkdf_ut.c, under #if SSF_SHA3_CONFIG_ENABLE == 1)
+  K1 OpenSSL: the existing random sweep (Extract, Expand, one-shot) over the four SHA-3
+     values (digest names "SHA3-224" .. "SHA3-512").
+  K2 Table: tools/gen_hmac_sha3.py also writes _crypto/hkdf_sha3_kat.h, from an HKDF
+     written from RFC 5869 in the generator over Python hmac + hashlib (the generator
+     first checks its HKDF on RFC 5869 Appendix A cases 1..3, SHA-256); per size: salt
+     absent / short / longer than rate, IKM short / long, info empty / 80 B, L = 1, hash
+     size, hash size + 1, 255 x hash size.
+  K3 Expand limit: L = 255 x hash size succeeds and matches the table; L = 255 x hash size
+     + 1 fails the module's existing check, for each SHA-3 size.
+
+15.7 OTHER CHECKS
+  X1 Mutants (scratchpad, as in T02 / T03): swap two rates in the block-size switch, swap
+     two Begin bit sizes, drop the 144 to 136 in SSF_HMAC_MAX_BLOCK_SIZE, wrong
+     SSF_HMAC_HASH_SHA3_* in one dispatch case; each must be killed by H1..H5 with OpenSSL
+     off (so the KATs alone catch them).
+  X2 Cross: ssfhmac and ssfhkdf unit tests (OpenSSL off) on mips (big-endian 32-bit) and
+     i686 (212 B SHA-3 context) under qemu.
+  X3 Size / stack, tools/stack-usage, Cortex-M4 and M0+, before and after: size SSFHMAC
+     SSFHKDF; stack SSFHMAC, SSFHMACBegin, SSFHMACEnd, SSFHKDF, SSFHKDFExpand.
+     sizeof(SSFHMACContext_t) on x86-64 and i386.
+  X4 Spot runs only (ssfhmac, ssfhkdf, ssfsha3, ssftls unit tests via a driver); no full
+     ./ssf unless asked.
+
+15.8 DOCUMENTATION
+  ssfhmac.md: new enum values, block / hash size table, "compiled when SSF_SHA3_CONFIG_ENABLE
+  is 1", context size growth, truncation note (U25), test data section. ssfhkdf.md:
+  HKDF-SHA3 available through the enum, Expand limits per size. README: HMAC / HKDF rows say
+  SHA-3; footnotes 28..31 updated if X3 moves them. _crypto/README.md HMAC row. Generator
+  usage in the generated headers' banners. ssf.vcxproj / .filters: the three new headers.
+  doccheck and the anchor check on the changed .md files.
+
+15.9 SEQUENCE (one commit)
+  S1 Data and generators (H2, H3, K2); vcxproj entries.
+  S2 Tests H1..H6, K1..K3 written; seen to fail to compile (no SHA-3 enum values).
+  S3 Code C1, C2; tests pass on the host with and without OpenSSL.
+  S4 X1..X3; H6 per U26.
+  S5 Docs (15.8); results into 15.11; commit.
+
+15.10 DECISIONS FOR THIS TASK (asked one at a time)
+  U25 APPROVED 2026-12-04: (a) truncate in the tests. No API change, matching SHA-2 / SHA-3
+      (the module always writes the full output). Tests compare the leftmost tagLen bytes of
+      the full MAC with SSFCryptCTMemEq; ssfhmac.md notes how callers truncate (leftmost
+      bytes, SP 800-107 minimum). (Rejected: (b) accept a shorter macOutSize; (c) a new
+      SSFHMACVerify.)
+  U26 APPROVED 2026-12-04: (a) one scratch run. A scratch ssfsha3_opt.h with ENABLE 0 earlier
+      on the include path (T06 P4 method); ssfhmac, ssfhkdf and ssftls unit tests built and
+      run once; sizeof(SSFHMACContext_t) and SSF_HMAC_MAX_BLOCK_SIZE equal today's. Recorded
+      in 15.11; no repository change. (Rejected: (b) #ifndef-overridable define; (c) a
+      permanent second build configuration.)

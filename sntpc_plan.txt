@@ -41,7 +41,8 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              V03 committed bf528a1 (see 17.7). All SNTPC tasks done; Windows left uncompiled
              (U41 (b)).
              G02 taken up 2026-12-03 on request (best effort, compile-only; section 18):
-             U42..U45 approved 2026-12-03.
+             U42..U45 approved 2026-12-03. G02 done in the local, untracked ssfnettreck files
+             (U45 (a)); compiled with gcc and XC32, never run (see 18.7).
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -334,6 +335,7 @@ SNTPC-G02  ssfnettreck datagram mode (same contract as G01).
            Treck target.
   Done   : Builds with the Treck stub headers if present.
   Status : DEFERRED 2026-12-03 (no Treck target to test against). See section 6.
+           Taken up 2026-12-03 on request, best effort and compile-only: section 18.
 
 
 =====================================================================================================
@@ -449,6 +451,7 @@ SNTPC-V03  Cross targets: build plus the unit tests on the existing cross runner
     modes; server mode.
   - IPv6 (needs ssfnet IPv6 first).
   - SNTPC-G02, ssfnettreck datagram mode (deferred 2026-12-03; no Treck target to test).
+    Done compile-only 2026-12-03 (section 18); a run on a Treck target is still out of scope.
   - NTPv5 (draft only).
   - Getting NTP servers from DHCP (option 42 / DHCPv6 [RFC 5908]): the app passes them in.
 
@@ -2077,3 +2080,37 @@ written from wiki.treck.com and only compiled, against a stand-in trsocket.h, wi
       (b) Start tracking ssfnettreck.{c,h}, _opt/ssfnettreck_opt.h and the stand-in (a public
           SSF module, labelled untested on Treck).
       APPROVED 2026-12-03: (a).
+
+18.7 AS BUILT (local files; nothing of ssfnettreck committed, per U45 (a))
+  - _net/ssfnettreck.h: SSFNetTreckType_t (TCP, UDP, with MIN / MAX bounds), a type field, and
+    SSFNetTreckInit(s, type) (U42 (a)); its comment states the one UDP limit.
+  - _net/ssfnettreck.c, UDP only (TCP paths unchanged apart from the extra type argument):
+    socket(PF_INET, SOCK_DGRAM, IPPROTO_UDP); send all or nothing (a count other than the
+    whole datagram is ERROR, as is bufLen > INT_MAX); every error but TM_EWOULDBLOCK / TM_EAGAIN
+    is ERROR, never CLOSED (pollOpen too); no close drain; recv through
+    _SSFNetTreckRecvDgram() (U43 (a)): a buffer shorter than SSF_NETTRECK_CONFIG_UDP_RX_MAX
+    reads into a stack buffer of that size and copies out at most bufSize, 0 is an empty
+    datagram (WANT_READ). The ASSUMPTION comment above _SSFNetTreckRecvDgram() quotes the
+    wiki's two readings, as asked under U43. The header comment says it was compiled only
+    against the stand-in.
+  - _opt/ssfnettreck_opt.h: #ifndef around every option (MAX_HOST_SIZE, USE_DNS and
+    CLOSE_DRAIN_MAX had none, so -D overrides failed); new SSF_NETTRECK_CONFIG_UDP_RX_MAX,
+    default 576, range 1..65507 checked at compile time.
+  - _net/ssfnettreck_stub/ (U44 (a); added to .git/info/exclude): trsocket.h, the stand-in
+    (wiki prototypes and structs, made-up constants; TM_EAGAIN, TM_ECONNRESET, TM_ECONNABORTED,
+    TM_EPIPE only with -DSSF_TRECK_STUB_EXTRA_ERRNOS), and app_check.c (ssfsntpc on a UDP
+    instance, ssfmqttc on a TCP one).
+  - _net/ssfnettreck.txt: both examples pass SSF_NETTRECK_TYPE_TCP; new COMPILE CHECK section
+    (the commands, run as written) and UDP AND SNTP section (example, how each call maps onto
+    Treck, the recv() assumption, the receive queue, what to watch on a first run).
+  - Change from 18.4: XC32 v6.00 refuses -mprocessor without a device family pack and none is
+    installed, so v6.00 compiles for its generic PIC32M core and v4.45 for 32MZ2048EFH144.
+  - Compiles (-std=c99 -Wall -Wextra -Werror, thread support 0): ssfnettreck.c, app_check.c and
+    ssfsntpc.c with gcc, XC32 v6.00 and XC32 v4.45 -mprocessor=32MZ2048EFH144, each at the
+    default, USE_DNS 0 and with the extra error codes: 27 of 27 with 0 warnings. ssfnettreck.c
+    also at UDP_RX_MAX 1 and 65507 and MAX_HOST_SIZE 2 (gcc and XC32 v4.45): clean; UDP_RX_MAX
+    0 stops at the range #error. Before the change the TCP-only file compiled clean against the
+    same stand-in (the baseline).
+  - Not done: any run (no Treck SDK or target). On a first run, see ssfnettreck.txt: an NTP
+    reply over 48 bytes, ICMP port unreachable reported at once or at the reply timeout, a
+    non-blocking UDP connect().

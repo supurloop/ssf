@@ -387,6 +387,7 @@
     <ClInclude Include="_crypto\hmac_sha3_kat.h" />
     <ClInclude Include="_crypto\wycheproof_hmac_sha3.h" />
     <ClInclude Include="_crypto\cctv_mlkem_intermediate.h" />
+    <ClInclude Include="_crypto\acvp_mlkem.h" />
     <ClInclude Include="..\_debug\ssftrace.h" />
     <ClInclude Include="..\_ecc\ssfrs.h" />
     <ClInclude Include="..\_edc\ssfcrc16.h" />

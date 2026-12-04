@@ -33,7 +33,9 @@ Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04,
              an ssfmlkem-only driver; full ./ssf not run; Windows build not compiled.
              Committed 1a7dfb5.
              T02 detailed plan (section 12) written 2026-12-04: U04..U08 approved 2026-12-04
-             (U04 (b), the rest as recommended).
+             (U04 (b), the rest as recommended). Plan committed b0a84a7. T02 implemented
+             2026-12-04 (see 12.11); spot-checked with an ssfmlkem-only driver; full ./ssf not
+             run; Windows build not compiled.
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -719,3 +721,66 @@ the T01 module; no other module's code changes.
       generator's openssl CLI recheck. (b) Generator only; unit-test check in T03.
   U08 Measurements. (a) Chosen: in T02 (stack static and painted, instructions with the
       Keccak share). (b) Leave to T06.
+
+12.11 RESULT (2026-12-04)
+  Files: _crypto/ssfmlkem.c / .h / .md; unittest/_crypto/ssfmlkem_ut.c, acvp_mlkem.h (new,
+  2.1 MB), cctv_mlkem_intermediate.h (more fields); unittest/tools/gen_acvp_mlkem.py (new),
+  gen_cctv_mlkem.py; the two ACVP internalProjection.json files under
+  unittest/tools/acvp_data/mlkem/; acvp_mlkem.h in the .vcxproj / .filters.
+  Tests: T1..T12 plus contract checks of the seams green on the host (0.11 s; 0.24 s with the
+  OpenSSL cross-check), under ASan / UBSan with OpenSSL, and under qemu on mips, powerpc,
+  i686, armhf and m68k with -pedantic -Werror. Red step: with the five new seams stubbed the
+  test fails at T7. gcov: 100% of lines, branches and calls of ssfmlkem.c. Mutation check:
+  (a)..(l) of 12.7 all fail a test (after the T7 sentinel below); the ten T01 mutants still
+  fail. The ninja build: no warnings. Cortex-M4 / M0+ -Werror compile of both files: clean.
+  Configurations: every combination of the three sets (each alone, all three, all off), each
+  with the OpenSSL check, passes; SSF_MLKEM_UT_ACVP and SSF_MLKEM_UT_CCTV_INTERMEDIATE 0
+  (each and both) pass; with SSF_CONFIG_MLKEM_UNIT_TEST 0 both files compile -Werror.
+  Generators: the ACVP generator rechecks all 180 vectors with openssl (about 1 s); a tampered
+  dk (in dkPKE and in z), c and k each stop it. Both generators reproduce their headers byte
+  for byte. tools/doccheck on ssfmlkem.md: pass.
+  Measurements (U08), gcc -Os:
+    flash, ssfmlkem.c without seams      Cortex-M4 3,171 B    Cortex-M0+ 3,319 B
+    static worst-case stack (stack.py, any internal function; seam frame included):
+      default sets (768 + 1024, KMAX 4)  4,104 B              4,096 B
+      ML-KEM-768 only (KMAX 3)           3,592 B              3,584 B
+    painted under qemu (all three sets, KMAX 4): 4,016 .. 4,096 B (Thumb-2 and ARMv6-M).
+    instructions per operation (qemu-arm, harness as in 11.11), thousands, Keccak share in ():
+                     KeyGen          Encaps          Decaps
+      512  Thumb-2   1,821 (1,385)   1,913 (1,333)   2,132 (1,333)
+      768  Thumb-2   2,907 (2,205)   3,149 (2,257)   3,444 (2,257)
+      1024 Thumb-2   4,595 (3,539)   4,873 (3,590)   5,248 (3,590)
+      512  ARMv6-M   2,576           2,679           2,931
+      768  ARMv6-M   4,101           4,416           4,752
+      1024 ARMv6-M   6,491           6,850           7,278
+    The Keccak share counts instructions in _SSFSHA3KeccakF1600 itself: on Thumb-2 that is
+    43 / 44 / 44 permutations for 768 at 51.3 K each (matching sha3_plan.txt section 6); on
+    ARMv6-M the permutation's 64-bit shift helper calls fall outside that range, so no share
+    is given (about 74 K per permutation per SHA3-T06, i.e. roughly 3.2 M of the 768 KeyGen).
+    Keccak is about three quarters of every operation on Thumb-2, so T05's fast permutation
+    (about 0.6 M instead of 2.3 M for 768 Encaps) would cut each operation roughly in half.
+  Test object (Cortex-M4): ACVP adds about 367 KB, CCTV about 70 KB (default sets).
+  Findings and deviations from 12.2 .. 12.7:
+    - The CCTV intermediate files follow the FIPS 203 draft's key generation: (rho, sigma) =
+      G(d), without the final k byte. T8 therefore confirms G(d) = rho, checks that G(d || k)
+      differs, checks everything downstream of rho and sigma (sampling, ek and dk structure,
+      Encaps_internal and Decaps_internal on the files' keys, K-bar), and does not compare
+      KeyGen_internal with the files' ek / dk. Final key generation is covered by ACVP (T9)
+      and OpenSSL (T11).
+    - Stack: the first build peaked at 4,368 B (1024 enabled) because KeyGen and Encaps
+      computed H(ek) with the one-shot SSFSHA3_256, stacking a second hash context on the
+      workspace, and the union held a 352-byte row buffer. H now uses the workspace's context
+      and each ciphertext row is encoded into the scratch polynomial, which is free once e1,
+      e2 and mu are added: 4,104 B. The default build sits at the top of D03's 2..4 KB range;
+      a 768-only build is at 3.6 KB.
+    - Mutant (f) (SampleNTT accepting d2 without the n < 256 check) first survived: it writes
+      one coefficient past the output and leaves the 256 outputs unchanged. T7 now samples into
+      a buffer with a sentinel after coefficient 255.
+    - The enum values are SSF_MLKEM_PARAM_512 / _768 / _1024 (MIN / MAX), following
+      SSFECCurve_t, not SSF_MLKEM_512 as 12.4 sketched (that prefix is the size macros').
+    - K-PKE.Encrypt takes an output pointer and a separate compare pointer (exactly one non-NULL)
+      rather than a compare flag, so Decaps passes the received c without casting away const.
+    - The ACVP header casts each string literal to (const uint8_t *), as the other generated
+      headers do (-Wpointer-sign).
+    - Contract checks of the seams (bad and disabled parameter sets, bad eta) were added to
+      cover the SSF_REQUIRE paths.

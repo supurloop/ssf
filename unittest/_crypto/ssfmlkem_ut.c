@@ -34,6 +34,16 @@
 #include <string.h>
 #include "ssfassert.h"
 #include "ssfmlkem.h"
+#include "ssfsha3.h"
+
+#if (SSF_CONFIG_HAVE_OPENSSL == 1) && (SSF_CONFIG_MLKEM_UNIT_TEST == 1)
+#define SSF_MLKEM_OSSL_VERIFY 1
+#include <openssl/evp.h>
+#include <openssl/params.h>
+#include <openssl/core_names.h>
+#else
+#define SSF_MLKEM_OSSL_VERIFY 0
+#endif
 
 #if SSF_CONFIG_MLKEM_UNIT_TEST == 1
 #if SSF_MLKEM_ENABLE
@@ -43,8 +53,16 @@
 #define SSF_MLKEM_UT_CCTV_INTERMEDIATE (1u)
 #endif
 
+/* 1 runs the NIST ACVP keyGen / encapsulation / decapsulation vectors (T9); 0 leaves them out. */
+#ifndef SSF_MLKEM_UT_ACVP
+#define SSF_MLKEM_UT_ACVP (1u)
+#endif
+
 #if SSF_MLKEM_UT_CCTV_INTERMEDIATE == 1
 #include "cctv_mlkem_intermediate.h"
+#endif
+#if SSF_MLKEM_UT_ACVP == 1
+#include "acvp_mlkem.h"
 #endif
 
 #define UT_N (SSF_MLKEM_N)
@@ -197,6 +215,332 @@ static bool _UTPolyEq(const uint16_t *a, const uint16_t *b)
     return memcmp(a, b, UT_N * sizeof(uint16_t)) == 0;
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Parameter sets enabled in this build (FIPS 203 Table 2) and their sizes.                     */
+/* --------------------------------------------------------------------------------------------- */
+typedef struct
+{
+    uint16_t n;
+    SSFMLKEMParam_t p;
+    uint8_t k;
+    uint8_t eta1;
+    uint8_t eta2;
+    uint8_t du;
+    uint8_t dv;
+    uint16_t ekLen;
+    uint16_t dkLen;
+    uint16_t cLen;
+} _UTSet_t;
+
+static const _UTSet_t _utSets[] =
+{
+#if SSF_MLKEM_CONFIG_ENABLE_512 == 1
+    { 512u, SSF_MLKEM_PARAM_512, 2u, 3u, 2u, 10u, 4u, 800u, 1632u, 768u },
+#endif
+#if SSF_MLKEM_CONFIG_ENABLE_768 == 1
+    { 768u, SSF_MLKEM_PARAM_768, 3u, 2u, 2u, 10u, 4u, 1184u, 2400u, 1088u },
+#endif
+#if SSF_MLKEM_CONFIG_ENABLE_1024 == 1
+    { 1024u, SSF_MLKEM_PARAM_1024, 4u, 2u, 2u, 11u, 5u, 1568u, 3168u, 1568u },
+#endif
+};
+#define UT_SET_COUNT (sizeof(_utSets) / sizeof(_utSets[0]))
+
+#if (SSF_MLKEM_UT_CCTV_INTERMEDIATE == 1) || (SSF_MLKEM_UT_ACVP == 1)
+/* Returns the enabled set with parameter-set number n (512, 768, 1024). */
+static const _UTSet_t *_UTFindSet(uint16_t n)
+{
+    uint32_t i;
+    for (i = 0; i < UT_SET_COUNT; i++)
+    {
+        if (_utSets[i].n == n) return &_utSets[i];
+    }
+    SSF_ASSERT(false);
+    return NULL;
+}
+#endif /* SSF_MLKEM_UT_CCTV_INTERMEDIATE || SSF_MLKEM_UT_ACVP */
+
+static uint8_t _utEk[SSF_MLKEM_1024_EK_SIZE];
+static uint8_t _utDk[SSF_MLKEM_1024_DK_SIZE];
+static uint8_t _utC[SSF_MLKEM_1024_CT_SIZE];
+static uint8_t _utC2[SSF_MLKEM_1024_CT_SIZE];
+
+/* Fills buf with len bytes from the test generator. */
+static void _UTRandBytes(uint8_t *buf, size_t len)
+{
+    size_t i;
+    for (i = 0; i < len; i++) buf[i] = (uint8_t)_UTRand();
+}
+
+/* SampleNTT as written in FIPS 203 Algorithm 7: three XOF bytes per step. */
+static void _UTSampleNTTDef(uint16_t *a, const uint8_t *rho, uint8_t j, uint8_t i)
+{
+    SSFSHA3Context_t ctx;
+    uint8_t in[34];
+    uint8_t c[3];
+    uint32_t n = 0;
+
+    memcpy(in, rho, 32u);
+    in[32] = j;
+    in[33] = i;
+    SSFSHAKE128Begin(&ctx);
+    SSFSHAKEAbsorb(&ctx, in, sizeof(in));
+    while (n < UT_N)
+    {
+        uint32_t d1;
+        uint32_t d2;
+        SSFSHAKESqueeze(&ctx, c, 3u);
+        d1 = c[0] + (256u * (c[1] % 16u));
+        d2 = (c[1] / 16u) + (16u * c[2]);
+        if (d1 < UT_Q) { a[n] = (uint16_t)d1; n++; }
+        if ((d2 < UT_Q) && (n < UT_N)) { a[n] = (uint16_t)d2; n++; }
+    }
+    SSFSHAKEDeInit(&ctx);
+}
+
+/* SamplePolyCBD_eta(PRF_eta(s, n)) as written in FIPS 203 Algorithm 8 and section 4.1. */
+static void _UTSampleCBDDef(uint16_t *f, const uint8_t *s, uint8_t n, uint32_t eta)
+{
+    static uint8_t bits[64u * 3u * 8u];
+    uint8_t in[33];
+    uint8_t b[64u * 3u];
+    uint32_t i;
+    uint32_t j;
+
+    memcpy(in, s, 32u);
+    in[32] = n;
+    SSFSHAKE256(in, sizeof(in), b, 64u * eta);
+    for (i = 0; i < (64u * eta); i++)
+    {
+        for (j = 0; j < 8u; j++) bits[(8u * i) + j] = (uint8_t)((b[i] >> j) & 1u);
+    }
+    for (i = 0; i < UT_N; i++)
+    {
+        uint32_t x = 0;
+        uint32_t y = 0;
+        for (j = 0; j < eta; j++)
+        {
+            x += bits[(2u * i * eta) + j];
+            y += bits[(2u * i * eta) + eta + j];
+        }
+        f[i] = (uint16_t)((x + UT_Q - y) % UT_Q);
+    }
+}
+
+/* Returns J(z || c) = SHAKE256(z || c, 32) (FIPS 203 section 4.1), computed in the test. */
+static void _UTJ(uint8_t out[32], const uint8_t *z, const uint8_t *c, size_t cLen)
+{
+    SSFSHA3Context_t ctx;
+    SSFSHAKE256Begin(&ctx);
+    SSFSHAKEAbsorb(&ctx, z, 32u);
+    SSFSHAKEAbsorb(&ctx, c, cLen);
+    SSFSHAKESqueeze(&ctx, out, 32u);
+    SSFSHAKEDeInit(&ctx);
+}
+
+/* T12: scrub hook recorder */
+static uint32_t _utScrubCount;
+static size_t _utScrubLen;
+static bool _utScrubAllZero;
+
+static void _UTScrubHook(const void *buf, size_t len)
+{
+    const uint8_t *b = (const uint8_t *)buf;
+    size_t i;
+    _utScrubCount++;
+    _utScrubLen = len;
+    for (i = 0; i < len; i++)
+    {
+        if (b[i] != 0u) _utScrubAllZero = false;
+    }
+}
+
+/* Starts recording scrub-hook calls. */
+static void _UTScrubStart(void)
+{
+    _utScrubCount = 0;
+    _utScrubLen = 0;
+    _utScrubAllZero = true;
+    _SSFMLKEMScrubTestHook = _UTScrubHook;
+}
+
+/* Stops recording; asserts exactly one wipe of an all-zero workspace of at least minLen bytes. */
+static void _UTScrubCheck(size_t minLen)
+{
+    _SSFMLKEMScrubTestHook = NULL;
+    SSF_ASSERT(_utScrubCount == 1u);
+    SSF_ASSERT(_utScrubLen >= minLen);
+    SSF_ASSERT(_utScrubAllZero);
+}
+
+#if SSF_MLKEM_OSSL_VERIFY == 1
+/* T11: OpenSSL ML-KEM as a black-box oracle on the internal functions of one set. */
+static void _UTOpenSSLSet(const _UTSet_t *st)
+{
+    char name[16];
+    uint32_t n;
+
+    snprintf(name, sizeof(name), "ML-KEM-%u", (unsigned)st->n);
+    for (n = 0; n < 100u; n++)
+    {
+        uint8_t seed[64];
+        uint8_t m[32];
+        uint8_t k1[32];
+        uint8_t k2[32];
+        static uint8_t buf[SSF_MLKEM_1024_DK_SIZE];
+        size_t len;
+        size_t klen;
+        EVP_PKEY_CTX *ctx;
+        EVP_PKEY *pkey = NULL;
+        OSSL_PARAM params[2];
+
+        _UTRandBytes(seed, sizeof(seed));
+        _UTRandBytes(m, sizeof(m));
+
+        /* Key generation from the seed d || z */
+        ctx = EVP_PKEY_CTX_new_from_name(NULL, name, NULL);
+        SSF_ASSERT(ctx != NULL);
+        SSF_ASSERT(EVP_PKEY_keygen_init(ctx) == 1);
+        params[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED, seed, 64u);
+        params[1] = OSSL_PARAM_construct_end();
+        SSF_ASSERT(EVP_PKEY_CTX_set_params(ctx, params) == 1);
+        SSF_ASSERT(EVP_PKEY_generate(ctx, &pkey) == 1);
+        EVP_PKEY_CTX_free(ctx);
+        _SSFMLKEMUTKeyGenInternal(st->p, seed, &seed[32], _utEk, _utDk);
+        SSF_ASSERT(EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY, buf,
+                                                   sizeof(buf), &len) == 1);
+        SSF_ASSERT((len == st->ekLen) && (memcmp(buf, _utEk, len) == 0));
+        SSF_ASSERT(EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PRIV_KEY, buf,
+                                                   sizeof(buf), &len) == 1);
+        SSF_ASSERT((len == st->dkLen) && (memcmp(buf, _utDk, len) == 0));
+
+        /* Encapsulation with m */
+        ctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+        SSF_ASSERT(ctx != NULL);
+        params[0] = OSSL_PARAM_construct_octet_string(OSSL_KEM_PARAM_IKME, m, 32u);
+        SSF_ASSERT(EVP_PKEY_encapsulate_init(ctx, params) == 1);
+        len = sizeof(buf);
+        klen = sizeof(k1);
+        SSF_ASSERT(EVP_PKEY_encapsulate(ctx, buf, &len, k1, &klen) == 1);
+        EVP_PKEY_CTX_free(ctx);
+        _SSFMLKEMUTEncapsInternal(st->p, _utEk, m, k2, _utC);
+        SSF_ASSERT((len == st->cLen) && (memcmp(buf, _utC, len) == 0));
+        SSF_ASSERT((klen == 32u) && (memcmp(k1, k2, 32u) == 0));
+
+        /* Decapsulation of SSF's ciphertext, then of a corrupted one */
+        ctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+        SSF_ASSERT(ctx != NULL);
+        SSF_ASSERT(EVP_PKEY_decapsulate_init(ctx, NULL) == 1);
+        _utC[_UTRand() % st->cLen] ^= (uint8_t)(1u << (n % 8u));
+        klen = sizeof(k1);
+        SSF_ASSERT(EVP_PKEY_decapsulate(ctx, k1, &klen, _utC, st->cLen) == 1);
+        _SSFMLKEMUTDecapsInternal(st->p, _utDk, _utC, k2);
+        SSF_ASSERT((klen == 32u) && (memcmp(k1, k2, 32u) == 0));
+        EVP_PKEY_CTX_free(ctx);
+        EVP_PKEY_free(pkey);
+    }
+}
+#endif /* SSF_MLKEM_OSSL_VERIFY */
+
+/* --------------------------------------------------------------------------------------------- */
+/* T7..T12 of one enabled parameter set.                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTSet(const _UTSet_t *st)
+{
+    uint8_t d[32];
+    uint8_t z[32];
+    uint8_t m[32];
+    uint8_t k1[32];
+    uint8_t k2[32];
+    uint8_t kb[32];
+    uint32_t c1Len = 32u * st->du * st->k;
+    uint32_t n;
+
+    /* ---- T10: round trips; one flipped ciphertext bit gives J(z || c) ---- */
+    for (n = 0; n < 50u; n++)
+    {
+        uint32_t pos;
+
+        _UTRandBytes(d, sizeof(d));
+        _UTRandBytes(z, sizeof(z));
+        _UTRandBytes(m, sizeof(m));
+        _SSFMLKEMUTKeyGenInternal(st->p, d, z, _utEk, _utDk);
+        SSF_ASSERT(memcmp(&_utDk[384u * st->k], _utEk, st->ekLen) == 0);
+        SSF_ASSERT(memcmp(&_utDk[st->dkLen - 32u], z, 32u) == 0);
+        _SSFMLKEMUTEncapsInternal(st->p, _utEk, m, k1, _utC);
+        _SSFMLKEMUTDecapsInternal(st->p, _utDk, _utC, k2);
+        SSF_ASSERT(memcmp(k1, k2, 32u) == 0);
+
+        if (n == 0u) pos = 0;
+        else if (n == 1u) pos = c1Len - 1u;
+        else if (n == 2u) pos = c1Len;
+        else if (n == 3u) pos = st->cLen - 1u;
+        else pos = _UTRand() % st->cLen;
+        memcpy(_utC2, _utC, st->cLen);
+        _utC2[pos] ^= (uint8_t)(1u << (n % 8u));
+        _SSFMLKEMUTDecapsInternal(st->p, _utDk, _utC2, k2);
+        _UTJ(kb, z, _utC2, st->cLen);
+        SSF_ASSERT(memcmp(k2, kb, 32u) == 0);
+        SSF_ASSERT(memcmp(k2, k1, 32u) != 0);
+    }
+
+    /* ---- T12: each internal function wipes its workspace once; outputs unchanged ---- */
+    {
+        uint8_t k3[32];
+        size_t minLen = (size_t)(st->k + 2u) * UT_N * sizeof(uint16_t);
+
+        memcpy(_utC2, _utC, st->cLen);
+        _UTScrubStart();
+        _SSFMLKEMUTKeyGenInternal(st->p, d, z, _utEk, _utDk);
+        _UTScrubCheck(minLen);
+        _UTScrubStart();
+        _SSFMLKEMUTEncapsInternal(st->p, _utEk, m, k3, _utC);
+        _UTScrubCheck(minLen);
+        SSF_ASSERT(memcmp(_utC, _utC2, st->cLen) == 0);
+        SSF_ASSERT(memcmp(k3, k1, 32u) == 0);
+        _UTScrubStart();
+        _SSFMLKEMUTDecapsInternal(st->p, _utDk, _utC, k3);
+        _UTScrubCheck(minLen);
+        SSF_ASSERT(memcmp(k3, k1, 32u) == 0);
+    }
+
+#if SSF_MLKEM_OSSL_VERIFY == 1
+    /* ---- T11: OpenSSL cross-check ---- */
+    _UTOpenSSLSet(st);
+#endif
+}
+
+#if SSF_MLKEM_UT_ACVP == 1
+/* ---- T9: NIST ACVP vectors of one set ---- */
+static void _UTACVPSet(const SSFMLKEMACVPSet_t *vs)
+{
+    const _UTSet_t *st = _UTFindSet(vs->paramSet);
+    uint8_t k[32];
+    uint32_t i;
+
+    for (i = 0; i < vs->keyGenCount; i++)
+    {
+        const SSFMLKEMACVPKeyGen_t *t = &vs->keyGen[i];
+        _SSFMLKEMUTKeyGenInternal(st->p, t->d, t->z, _utEk, _utDk);
+        SSF_ASSERT(memcmp(_utDk, t->dk, st->dkLen) == 0);
+        SSF_ASSERT(memcmp(_utEk, &t->dk[384u * st->k], st->ekLen) == 0);
+    }
+    for (i = 0; i < vs->encapCount; i++)
+    {
+        const SSFMLKEMACVPEncap_t *t = &vs->encap[i];
+        _SSFMLKEMUTEncapsInternal(st->p, t->ek, t->m, k, _utC);
+        SSF_ASSERT(memcmp(_utC, t->c, st->cLen) == 0);
+        SSF_ASSERT(memcmp(k, t->k, 32u) == 0);
+    }
+    for (i = 0; i < vs->decapCount; i++)
+    {
+        const SSFMLKEMACVPDecap_t *t = &vs->decap[i];
+        _SSFMLKEMUTDecapsInternal(st->p, t->dk, t->c, k);
+        SSF_ASSERT(memcmp(k, t->k, 32u) == 0);
+    }
+}
+#endif /* SSF_MLKEM_UT_ACVP */
+
 #if SSF_MLKEM_UT_CCTV_INTERMEDIATE == 1
 /* --------------------------------------------------------------------------------------------- */
 /* T6 helpers: K-PKE arithmetic steps on the CCTV intermediate values.                           */
@@ -335,7 +679,116 @@ static void _UTCCTVSet(const SSFMLKEMCCTVInt_t *tv)
     _SSFMLKEMUTByteEncode(_utEnc, _utAcc, 1u);
     SSF_ASSERT(memcmp(_utEnc, tv->m, 32u) == 0);
 }
+
+/* T8: the sampling and the ML-KEM internal functions on one CCTV set. */
+static void _UTCCTVSet2(const SSFMLKEMCCTVInt_t *tv)
+{
+    const _UTSet_t *st = _UTFindSet(tv->paramSet);
+    uint32_t k = tv->k;
+    uint32_t i;
+    uint32_t j;
+    uint8_t in[64u + 32u];
+    uint8_t g[64];
+    uint8_t kk[32];
+
+    /* The CCTV files follow the FIPS 203 draft's key generation, (rho, sigma) = G(d), without  */
+    /* the final standard's k byte (G(d || k), Algorithm 13). Confirm that, so the checks below */
+    /* start from the files' own rho and sigma; final key generation is checked by T9 (ACVP)  */
+    /* and T11 (OpenSSL), and KeyGen_internal must not match these ek and dk.                 */
+    SSFSHA3_512(tv->d, 32u, g, sizeof(g));
+    SSF_ASSERT(memcmp(g, tv->rho, 32u) == 0);
+    SSF_ASSERT(memcmp(&g[32], tv->sigma, 32u) == 0);
+    memcpy(in, tv->d, 32u);
+    in[32] = (uint8_t)k;
+    SSFSHA3_512(in, 33u, g, sizeof(g));
+    SSF_ASSERT(memcmp(g, tv->rho, 32u) != 0);
+
+    /* A-hat[i, j] = SampleNTT(rho || j || i); A^T[i, j] = SampleNTT(rho || i || j) */
+    for (i = 0; i < k; i++)
+    {
+        for (j = 0; j < k; j++)
+        {
+            _SSFMLKEMUTSampleNTT(_utTmp, tv->rho, (uint8_t)j, (uint8_t)i);
+            _SSFMLKEMUTByteEncode(_utEnc, _utTmp, 12u);
+            SSF_ASSERT(memcmp(_utEnc, &tv->A[384u * ((i * k) + j)], 384u) == 0);
+            _SSFMLKEMUTSampleNTT(_utTmp, tv->rho, (uint8_t)i, (uint8_t)j);
+            _SSFMLKEMUTByteEncode(_utEnc, _utTmp, 12u);
+            SSF_ASSERT(memcmp(_utEnc, &tv->AT[384u * ((i * k) + j)], 384u) == 0);
+        }
+    }
+
+    /* s, e from sigma (N = i, k + i, eta1); y, e1, e2 from r (N = i, k + i, 2k) */
+    for (i = 0; i < k; i++)
+    {
+        _SSFMLKEMUTSampleCBD(_utTmp, tv->sigma, (uint8_t)i, st->eta1);
+        _SSFMLKEMUTByteEncode(_utEnc, _utTmp, 12u);
+        SSF_ASSERT(memcmp(_utEnc, &tv->s[384u * i], 384u) == 0);
+        _SSFMLKEMUTSampleCBD(_utTmp, tv->sigma, (uint8_t)(k + i), st->eta1);
+        _SSFMLKEMUTByteEncode(_utEnc, _utTmp, 12u);
+        SSF_ASSERT(memcmp(_utEnc, &tv->e[384u * i], 384u) == 0);
+        _SSFMLKEMUTSampleCBD(_utTmp, tv->rSeed, (uint8_t)i, st->eta1);
+        _SSFMLKEMUTByteEncode(_utEnc, _utTmp, 12u);
+        SSF_ASSERT(memcmp(_utEnc, &tv->r[384u * i], 384u) == 0);
+        _SSFMLKEMUTSampleCBD(_utTmp, tv->rSeed, (uint8_t)(k + i), st->eta2);
+        _SSFMLKEMUTByteEncode(_utEnc, _utTmp, 12u);
+        SSF_ASSERT(memcmp(_utEnc, &tv->e1[384u * i], 384u) == 0);
+    }
+    _SSFMLKEMUTSampleCBD(_utTmp, tv->rSeed, (uint8_t)(2u * k), st->eta2);
+    _SSFMLKEMUTByteEncode(_utEnc, _utTmp, 12u);
+    SSF_ASSERT(memcmp(_utEnc, tv->e2, 384u) == 0);
+
+    /* The files' ek and dk follow from their rho and sigma: t-hat (T6) and s-hat encoded, and */
+    /* dk = dkPKE || ek || H(ek) || z                                                        */
+    SSF_ASSERT(memcmp(tv->ek, tv->t, 384u * k) == 0);
+    SSF_ASSERT(memcmp(&tv->ek[384u * k], tv->rho, 32u) == 0);
+    SSF_ASSERT(memcmp(tv->dk, tv->NTTs, 384u * k) == 0);
+    SSF_ASSERT(memcmp(&tv->dk[384u * k], tv->ek, st->ekLen) == 0);
+    SSFSHA3_256(tv->ek, st->ekLen, kk, sizeof(kk));
+    SSF_ASSERT(memcmp(kk, tv->Hek, 32u) == 0);
+    SSF_ASSERT(memcmp(&tv->dk[st->dkLen - 64u], tv->Hek, 32u) == 0);
+    SSF_ASSERT(memcmp(&tv->dk[st->dkLen - 32u], tv->z, 32u) == 0);
+
+    /* (K, r) = G(m || H(ek)); Encaps_internal(ek, m) -> K, c */
+    memcpy(in, tv->m, 32u);
+    memcpy(&in[32], tv->Hek, 32u);
+    SSFSHA3_512(in, 64u, g, sizeof(g));
+    SSF_ASSERT(memcmp(g, tv->K, 32u) == 0);
+    SSF_ASSERT(memcmp(&g[32], tv->rSeed, 32u) == 0);
+    _SSFMLKEMUTEncapsInternal(st->p, tv->ek, tv->m, kk, _utC);
+    SSF_ASSERT(memcmp(kk, tv->K, 32u) == 0);
+    SSF_ASSERT(memcmp(_utC, tv->c, st->cLen) == 0);
+
+    /* Decaps_internal(dk, c) -> K; K-bar = J(z || c) */
+    _SSFMLKEMUTDecapsInternal(st->p, tv->dk, tv->c, kk);
+    SSF_ASSERT(memcmp(kk, tv->K, 32u) == 0);
+    _UTJ(kk, tv->z, tv->c, st->cLen);
+    SSF_ASSERT(memcmp(kk, tv->KBar, 32u) == 0);
+}
 #endif /* SSF_MLKEM_UT_CCTV_INTERMEDIATE */
+
+/* Contract checks of the seams, kept out of SSFMLKEMUnitTest so setjmp does not clobber its   */
+/* locals.                                                                                       */
+static void _UTDBC(void)
+{
+    static uint8_t seed[32];
+    static uint16_t f[UT_N];
+
+    SSF_ASSERT_TEST(_SSFMLKEMUTKeyGenInternal(SSF_MLKEM_PARAM_MIN, seed, seed, _utEk, _utDk));
+    SSF_ASSERT_TEST(_SSFMLKEMUTKeyGenInternal(SSF_MLKEM_PARAM_MAX, seed, seed, _utEk, _utDk));
+    SSF_ASSERT_TEST(_SSFMLKEMUTEncapsInternal(SSF_MLKEM_PARAM_MAX, _utEk, seed, seed, _utC));
+    SSF_ASSERT_TEST(_SSFMLKEMUTDecapsInternal(SSF_MLKEM_PARAM_MIN, _utDk, _utC, seed));
+#if SSF_MLKEM_CONFIG_ENABLE_512 != 1
+    SSF_ASSERT_TEST(_SSFMLKEMUTKeyGenInternal(SSF_MLKEM_PARAM_512, seed, seed, _utEk, _utDk));
+#endif
+#if SSF_MLKEM_CONFIG_ENABLE_768 != 1
+    SSF_ASSERT_TEST(_SSFMLKEMUTKeyGenInternal(SSF_MLKEM_PARAM_768, seed, seed, _utEk, _utDk));
+#endif
+#if SSF_MLKEM_CONFIG_ENABLE_1024 != 1
+    SSF_ASSERT_TEST(_SSFMLKEMUTKeyGenInternal(SSF_MLKEM_PARAM_1024, seed, seed, _utEk, _utDk));
+#endif
+    SSF_ASSERT_TEST(_SSFMLKEMUTSampleCBD(f, seed, 0, 1u));
+    SSF_ASSERT_TEST(_SSFMLKEMUTSampleCBD(f, seed, 0, 4u));
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* Performs ML-KEM unit test.                                                                    */
@@ -493,6 +946,86 @@ void SSFMLKEMUnitTest(void)
     /* ---- T6: CCTV intermediate values, every K-PKE arithmetic step ---- */
     for (i = 0; i < SSF_CCTV_MLKEM_INT_COUNT; i++) _UTCCTVSet(&_cctvMLKEMInt[i]);
 #endif /* SSF_MLKEM_UT_CCTV_INTERMEDIATE */
+
+    /* ---- T7: SampleNTT and SamplePolyCBD against FIPS 203 Algorithms 7 and 8 ---- */
+    for (n = 0; n < 8u; n++)
+    {
+        uint8_t seed[32];
+        uint8_t a;
+        uint8_t bb;
+
+        _UTRandBytes(seed, sizeof(seed));
+        for (a = 0; a < 4u; a++)
+        {
+            for (bb = 0; bb < 4u; bb++)
+            {
+                /* A sentinel after the output catches a write past coefficient 255, which   */
+                /* would leave the 256 outputs unchanged                                      */
+                static uint16_t fs[UT_N + 1u];
+                fs[UT_N] = 0xA5A5u;
+                _SSFMLKEMUTSampleNTT(fs, seed, a, bb);
+                SSF_ASSERT(fs[UT_N] == 0xA5A5u);
+                _UTSampleNTTDef(g, seed, a, bb);
+                SSF_ASSERT(_UTPolyEq(fs, g));
+                for (i = 0; i < UT_N; i++) SSF_ASSERT(fs[i] < UT_Q);
+            }
+        }
+        for (j = 2; j <= 3u; j++)
+        {
+            uint8_t nn = (uint8_t)_UTRand();
+            _SSFMLKEMUTSampleCBD(f, seed, nn, (uint8_t)j);
+            _UTSampleCBDDef(g, seed, nn, j);
+            SSF_ASSERT(_UTPolyEq(f, g));
+        }
+    }
+    for (j = 2; j <= 3u; j++)
+    {
+        /* Coefficient distribution of CBD_eta over 2^16 samples: chi-square against the */
+        /* binomial P(v) = C(2 eta, eta + v) / 2^(2 eta), v in [-eta, eta]               */
+        static const uint32_t binom[7] = { 1u, 6u, 15u, 20u, 15u, 6u, 1u }; /* C(6, x) */
+        static const uint32_t binom4[5] = { 1u, 4u, 6u, 4u, 1u };          /* C(4, x) */
+        uint32_t count[7];
+        double chi = 0.0;
+        uint8_t seed[32];
+        uint32_t v;
+
+        memset(count, 0, sizeof(count));
+        _UTRandBytes(seed, sizeof(seed));
+        for (n = 0; n < 256u; n++)
+        {
+            _SSFMLKEMUTSampleCBD(f, seed, (uint8_t)n, (uint8_t)j);
+            for (i = 0; i < UT_N; i++)
+            {
+                v = (f[i] <= j) ? (f[i] + j) : (f[i] + j - UT_Q);
+                SSF_ASSERT(v <= (2u * j));
+                count[v]++;
+            }
+        }
+        for (v = 0; v <= (2u * j); v++)
+        {
+            double e = 65536.0 * (double)((j == 3u) ? binom[v] : binom4[v]) /
+                       (double)(1u << (2u * j));
+            chi += ((double)count[v] - e) * ((double)count[v] - e) / e;
+        }
+        /* 4 or 6 degrees of freedom: 30 is far beyond the 99.99th percentile (about 23) */
+        SSF_ASSERT(chi < 30.0);
+    }
+
+#if SSF_MLKEM_UT_CCTV_INTERMEDIATE == 1
+    /* ---- T8: CCTV intermediate values, sampling and the ML-KEM internal functions ---- */
+    for (i = 0; i < SSF_CCTV_MLKEM_INT_COUNT; i++) _UTCCTVSet2(&_cctvMLKEMInt[i]);
+#endif /* SSF_MLKEM_UT_CCTV_INTERMEDIATE */
+
+#if SSF_MLKEM_UT_ACVP == 1
+    /* ---- T9: NIST ACVP keyGen, encapsulation and decapsulation vectors ---- */
+    for (i = 0; i < SSF_ACVP_MLKEM_SET_COUNT; i++) _UTACVPSet(&_acvpMLKEMSets[i]);
+#endif /* SSF_MLKEM_UT_ACVP */
+
+    /* ---- T10..T12 per enabled set ---- */
+    for (i = 0; i < UT_SET_COUNT; i++) _UTSet(&_utSets[i]);
+
+    /* ---- Contract checks of the seams ---- */
+    _UTDBC();
 }
 
 #else /* SSF_MLKEM_ENABLE */

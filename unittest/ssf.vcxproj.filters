@@ -866,6 +866,9 @@
     <ClInclude Include="_crypto\cctv_mlkem_intermediate.h">
       <Filter>_crypto</Filter>
     </ClInclude>
+    <ClInclude Include="_crypto\acvp_mlkem.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
     <ClInclude Include="..\_crypto\ssfaesccm.h">
       <Filter>_crypto</Filter>
     </ClInclude>

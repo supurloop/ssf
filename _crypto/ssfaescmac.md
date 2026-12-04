@@ -29,8 +29,9 @@ CMAC is also the building block of [`ssfaessiv`](ssfaessiv.md).
 - **Key use.** Use a CMAC key for CMAC only. The subkeys are derived from the AES encryption
   of the all-zero block, so any other use of the same key that can reveal that block (ECB,
   CBC, a CTR or GCM keystream) lets an attacker forge tags.
-- **Key lifetime.** SP 800-38B Appendix B recommends authenticating no more than 2^48 message
-  blocks (16 bytes each) in total under one AES key. The module does not count them.
+- **Key lifetime.** SP 800-38B Appendix B recommends authenticating no more than 2^48
+  messages under one AES key, or, where higher confidence is required, no more than 2^48
+  message blocks (16 bytes each) in total. The module does not count them.
 - **Verifying a tag.** There is no verify function. Compute the expected tag and compare it with
   the received one using [`SSFCryptCTMemEq()`](ssfcrypt.md), which runs in constant time.
   Never use `memcmp()`, because it returns early on the first differing byte.

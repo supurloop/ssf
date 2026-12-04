@@ -34,6 +34,7 @@
 #include <string.h>
 #include "ssfassert.h"
 #include "ssfaessiv.h"
+#include "ssfaescmac.h"
 #include "ssfcrypt.h"
 #include "wycheproof_aessiv.h"
 #include "aessiv_oracle.h"
@@ -190,10 +191,12 @@ static bool _IsZero(const void *p, size_t n)
 
 static uint32_t _scrubCalls;
 static uint32_t _scrubDirty;
+static uint32_t _scrubCmacCalls;
 
 static void _ScrubCheck(const void *buf, size_t len)
 {
     _scrubCalls++;
+    if (len == sizeof(SSFAESCMACContext_t)) _scrubCmacCalls++;
     if (!_IsZero(buf, len)) _scrubDirty++;
 }
 
@@ -625,33 +628,35 @@ void SSFAESSIVUnitTest(void)
         SSF_ASSERT(memcmp(out, _a1Pt, sizeof(_a1Pt)) == 0);
     }
 
-    /* T8: secret locals are wiped on every path. */
+    /* T8: secret locals and the S2V CMAC context are wiped on every path. */
     {
         uint8_t v[16];
         uint8_t buf[64];
-        uint32_t calls;
 
+        /* Each S2V wipes d, t and its CMAC context; Decrypt also wipes its recomputed V. */
         _scrubCalls = 0u;
         _scrubDirty = 0u;
+        _scrubCmacCalls = 0u;
         _SSFAESSIVScrubTestHook = _ScrubCheck;
         SSFAESSIVTag(_a2Key, 32u, _a2AdList, 3u, _a2Pt, sizeof(_a2Pt), v);
-        SSF_ASSERT(_scrubCalls > 0u);
-        calls = _scrubCalls;
+        SSF_ASSERT(_scrubCalls == 3u);
+        SSF_ASSERT(_scrubCmacCalls == 1u);
         SSFAESSIVTag(_a1Key, 32u, _a1AdList, 1u, _a1Pt, sizeof(_a1Pt), v);
-        SSF_ASSERT(_scrubCalls > calls);
-        calls = _scrubCalls;
+        SSF_ASSERT(_scrubCalls == 6u);
+        SSF_ASSERT(_scrubCmacCalls == 2u);
         SSFAESSIVEncrypt(_a2Key, 32u, _a2AdList, 3u, _a2Pt, sizeof(_a2Pt), v, buf, sizeof(buf));
-        SSF_ASSERT(_scrubCalls > calls);
-        calls = _scrubCalls;
+        SSF_ASSERT(_scrubCalls == 9u);
+        SSF_ASSERT(_scrubCmacCalls == 3u);
         SSF_ASSERT(SSFAESSIVDecrypt(_a2Key, 32u, _a2AdList, 3u, _a2Ct, sizeof(_a2Ct), _a2V, buf,
                                     sizeof(buf)) == true);
-        SSF_ASSERT(_scrubCalls > calls);
-        calls = _scrubCalls;
+        SSF_ASSERT(_scrubCalls == 13u);
+        SSF_ASSERT(_scrubCmacCalls == 4u);
         memcpy(v, _a2V, 16u);
         v[15] ^= 1u;
         SSF_ASSERT(SSFAESSIVDecrypt(_a2Key, 32u, _a2AdList, 3u, _a2Ct, sizeof(_a2Ct), v, buf,
                                     sizeof(buf)) == false);
-        SSF_ASSERT(_scrubCalls > calls);
+        SSF_ASSERT(_scrubCalls == 17u);
+        SSF_ASSERT(_scrubCmacCalls == 5u);
         _SSFAESSIVScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
     }
@@ -717,6 +722,27 @@ void SSFAESSIVUnitTest(void)
         SSFAESSIVCTRDeInit(&cctx);
         SSF_ASSERT_TEST(SSFAESSIVCTRCrypt(&cctx, pt, ct, 16u));
         SSF_ASSERT_TEST(SSFAESSIVCTRDeInit(&cctx));
+    }
+
+    /* T11: CTRBegin fully re-initializes a context that is not live but not zero. */
+    {
+        SSFAESSIVCTRContext_t cctx = {0};
+        SSFAESSIVCTRContext_t stale;
+        uint8_t ct[sizeof(_a2Ct)];
+
+        SSFAESSIVCTRBegin(&cctx, _a1Key, 32u, _a1V);
+        SSFAESSIVCTRCrypt(&cctx, _a1Pt, ct, 5u);
+        memcpy(&stale, &cctx, sizeof(cctx));
+        SSFAESSIVCTRDeInit(&cctx);
+
+        /* Stale inner CTR context (its magic still set); only the outer magic cleared. */
+        memcpy(&cctx, &stale, sizeof(cctx));
+        cctx.magic = 0u;
+        SSFAESSIVCTRBegin(&cctx, _a2Key, 32u, _a2V);
+        SSFAESSIVCTRCrypt(&cctx, _a2Pt, ct, sizeof(_a2Pt));
+        SSFAESSIVCTRDeInit(&cctx);
+        SSF_ASSERT(memcmp(ct, _a2Ct, sizeof(_a2Ct)) == 0);
+        SSFCryptSecureZero(&stale, sizeof(stale));
     }
 
 #if SSF_AESSIV_OSSL_VERIFY == 1

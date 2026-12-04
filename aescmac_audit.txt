@@ -121,12 +121,16 @@ A03. No key-separation or key-lifetime guidance                                 
                  seed is L = AES-K(0^128), so any other use of the same key that can reveal
                  the encryption of the zero block (ECB, CBC with a zero first block, CTR /
                  GCM keystream at counter 0) gives K1 and K2 away and allows forgeries.
-             (b) SP 800-38B Appendix B limits how much one key may authenticate: for AES no
-                 more than 2^48 message blocks in total is the recommended default.
+             (b) SP 800-38B Appendix B limits how much one key may authenticate: for AES the
+                 default recommendation is no more than 2^48 messages, and where higher
+                 confidence is required no more than 2^48 message blocks in total.
     Impact : None in the code. An integrator reusing an existing AES key for CMAC is the
              likely mistake.
     Fix    : Two short bullets in Notes. Documentation only.
-    Result : Fixed. ssfaescmac.md Notes: "Key use" and "Key lifetime" bullets.
+    Result : Fixed. ssfaescmac.md Notes: "Key use" and "Key lifetime" bullets. Corrected
+             after the fix was first committed: the bullet (and (b) above) gave the 2^48
+             message-block figure as the default; SP 800-38B's default is 2^48 messages and
+             the block figure is its stricter option. Both are now stated.
 
 A04. Cosmetic                                                                         INFO  DONE
     (a) ssfaescmac.c:72-73: clang -Wsign-conversion ("int to unsigned int"): the promoted
@@ -140,6 +144,14 @@ A04. Cosmetic                                                                   
              ssfport.h, which the header includes, already provides bool. ssfaessiv.c
              still compiles clean, tools/doccheck passes, and the differential harness
              rerun on x86-64 (ASan + UBSan) gives 0 mismatches in 8,917 cases.
+
+    Correction to Method (found during the ssfaessiv audit): the harness builds made during
+    this audit were meant to be the production config but were compiled with
+    SSF_CONFIG_AESCMAC_UNIT_TEST 1 (the scrub hook compiled in and left NULL). The harness
+    was rerun on the fixed code in the true production config, confirmed by the hook symbol
+    being absent from every binary: 0 mismatches in 8,917 cases on each of x86-64 (ASan +
+    UBSan), i686, MIPS32, PowerPC32 and m68k. The gcc and clang warning checks were repeated
+    in that config and are clean.
 
 
 SECTION 2. CHECKED AND FOUND SOUND (S01)

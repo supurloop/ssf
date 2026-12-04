@@ -51,8 +51,12 @@ typedef char _ssf_aessiv_sa_v_size[(SSF_AESSIV_V_SIZE == SSF_AESSIV_BLOCK_SIZE) 
 void (*_SSFAESSIVScrubTestHook)(const void *buf, size_t len) = NULL;
 #define _SSF_AESSIV_SCRUB_HOOK(b) \
     do { if (_SSFAESSIVScrubTestHook != NULL) _SSFAESSIVScrubTestHook((b), sizeof(b)); } while (0)
+/* As above for a wiped object that is not an array. */
+#define _SSF_AESSIV_SCRUB_HOOK_OBJ(o) \
+    do { if (_SSFAESSIVScrubTestHook != NULL) _SSFAESSIVScrubTestHook(&(o), sizeof(o)); } while (0)
 #else
 #define _SSF_AESSIV_SCRUB_HOOK(b) do { } while (0)
+#define _SSF_AESSIV_SCRUB_HOOK_OBJ(o) do { } while (0)
 #endif /* SSF_CONFIG_AESSIV_UNIT_TEST */
 
 /* Arguments shared by Encrypt, Decrypt and Tag. */
@@ -143,6 +147,7 @@ static void _SSFAESSIVS2V(const uint8_t *k1, size_t halfLen, const SSFAESSIVAD_t
     /* V = AES-CMAC(K, T) */
     _SSFAESCMACEndRestart(&cmac, v);
     SSFAESCMACDeInit(&cmac);
+    _SSF_AESSIV_SCRUB_HOOK_OBJ(cmac);
     SSFCryptSecureZero(d, sizeof(d));
     _SSF_AESSIV_SCRUB_HOOK(d);
     SSFCryptSecureZero(t, sizeof(t));
@@ -268,7 +273,7 @@ void SSFAESSIVCTRBegin(SSFAESSIVCTRContext_t *ctx, const uint8_t *key, size_t ke
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Encrypts (or decrypts) the next len bytes of the stream; in == out allowed.                   */
+/* Encrypts the next len bytes of the stream; in == out allowed. Authenticates nothing.          */
 /* --------------------------------------------------------------------------------------------- */
 void SSFAESSIVCTRCrypt(SSFAESSIVCTRContext_t *ctx, const uint8_t *in, uint8_t *out, size_t len)
 {

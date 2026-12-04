@@ -1,0 +1,237 @@
+SSFAESSIV: SECURITY AND CORRECTNESS AUDIT
+===============================================================================
+Audit date : 2026-12-04
+Scope      : _crypto/ssfaessiv.c / .h against _crypto/ssfaessiv.md and RFC 5297; the parts of
+             _crypto/ssfaescmac.c, _crypto/ssfaesctr.c and _crypto/ssfaes.c it calls. Code at
+             commit 01dfd3a (branch mqtt); ssfaessiv.c / .h were last changed in cd38532.
+             Line numbers are at that commit.
+Threat     : The ciphertext, V and the associated data may be attacker-controlled (any length,
+             any component count up to the limit). The key, the S2V intermediates, the
+             recomputed V, the CTR keystream and any plaintext not yet authenticated are
+             secret. The app is trusted but can make mistakes. A contract check (SSF_REQUIRE)
+             halting on an app mistake is by design; SSF_REQUIRE is never compiled out.
+Method     : - Read the code end to end against RFC 5297 sections 2.3 to 2.7 and 7 (fetched
+               from rfc-editor.org for this audit): S2V including xorend and the short-string
+               padding, the K1 / K2 split, Q, the 128-bit counter increment, the decrypt
+               order, the buffer bounds (the pad index is < 16; xorend reads only inside pt)
+               and what is left on the stack on every path.
+             - Differential harness (scratch, not in the repo): a C driver over the public
+               API and a Python oracle with its own S2V and CTR written from RFC 5297 on top
+               of the "cryptography" package's CMAC and AES-CTR. The oracle was first checked
+               against RFC 5297 A.1 and A.2 and 300 random cases of that package's AESSIV.
+               2,844 cases per build:
+                 - AES-SIV-256/384/512; plaintext lengths 0..69, 95..97, 255..257; 0 to 12
+                   AD components of boundary and random lengths, empty ones passed both as
+                   NULL and as a non-NULL pointer; also 125 and 126 components, 126 empty
+                   components with an empty plaintext, and 4 KB, 64 KB and 1 MB plaintexts;
+                 - each case: Encrypt (separate or in place), Tag (must equal Encrypt's V),
+                   the CTR stream from that V in random chunks including 0 (must equal the
+                   ciphertext; context all zero after CTRDeInit), then Decrypt (separate or
+                   in place, guard bytes after pt);
+                 - one tampered Decrypt per case, which must return false with pt all zero:
+                   a bit flipped in V, the ciphertext, an AD component or the key; an AD
+                   component added, dropped, swapped or merged with its neighbour; the
+                   ciphertext truncated or extended; and bit 31 or 63 of V flipped (same
+                   keystream, must still fail);
+                 - 135 CTR streams from chosen V values, including ones whose counter
+                   carries through the low four bytes, started on a non-zero context.
+               Builds, production config (SSF_CONFIG_AESSIV_UNIT_TEST 0):
+                 x86-64 gcc -O1 -fsanitize=address,undefined   0 mismatches, 0 reports
+                 i686 -O2                                      0 mismatches
+                 MIPS32 big-endian -O2 (qemu-user)             0 mismatches
+                 PowerPC32 big-endian -O2 (qemu-user)          0 mismatches
+                 m68k big-endian -O2 (qemu-user)               0 mismatches
+               The harness was checked by seeding one defect (Q without the byte 8 mask):
+               985 mismatches.
+             - ssfaessiv_ut.c built on its own (with ssfaescmac, ssfaesctr, ssfaes, ssfcrypt,
+               ssfport; OpenSSL cross-check on) under ASan + UBSan: passes. The full suite
+               was not run.
+             - Mutation check of the unit test: 35 single-line defects seeded into a copy of
+               ssfaessiv.c, one at a time. 26 are caught, 7 are equivalent (a removed check
+               or wipe that a callee or the next line repeats), 2 survive: A03 and A04.
+             - Warnings: gcc -O2 -Wall -Wextra -pedantic -Wconversion -Wsign-conversion
+               -Wundef -Wshadow -Wcast-align -Wcast-qual -Wstrict-prototypes
+               -Wmissing-prototypes: clean. clang -Weverything: only the project's
+               reserved-identifier naming, struct padding and -Wunsafe-buffer-usage.
+             - ssfaessiv.md: tools/doccheck passes (9 examples compiled). Flash is 1,356 B
+               (stated 1.4 KB); SSFAESSIVCTRContext_t is 292 bytes on ARM EABI and i686, 290
+               on m68k, 304 on AArch64 (stated: 292 on Cortex-M4); the -fstack-usage frames
+               are consistent with the stated 580 B peak in SSFAESSIVDecrypt().
+             No library or test file was changed by the audit; the fixes came afterwards.
+Status     : 5 findings: 3 low, 2 info. Fixed: A01..A05. No correctness defect, no memory-safety
+             defect, no way found to make Decrypt accept a modified input or to leave
+             unauthenticated plaintext in pt. S01 lists what was checked and found sound.
+
+Summary
+-------
+  AES-SIV is correct for all three key sizes, every plaintext length and AD shape tried, on
+  little- and big-endian targets, and every tampered input is rejected with the plaintext
+  zeroized. The open items are two documentation gaps that matter to an integrator (no AES
+  timing warning; the CTR stream is described as usable for decryption with no warning that
+  doing so releases unauthenticated plaintext) and one security-relevant line that no test
+  covers (the wipe of the S2V CMAC context, which holds the K1 key schedule).
+
+  ID   Sev     Area             Title
+  A01  low     documentation    No timing attack warning for the table-based AES underneath   DONE
+  A02  low     documentation    CTR stream offered for decryption with no authentication note DONE
+  A03  low     unit test        The wipe of the S2V CMAC context (K1 schedule) is untested    DONE
+  A04  info    unit test        CTRBegin's clearing of a stale inner context is untested      DONE
+  A05  info    documentation    Key-use limit and buffer-overlap rules are under-specified    DONE
+
+
+SECTION 1. FINDINGS
+===============================================================================
+
+A01. No timing attack warning for the table-based AES underneath                       LOW  DONE
+    Where  : ssfaessiv.md Notes and Threat model; ssfaes.c:167-185 (sbox[]).
+    Defect : S2V (CMAC) and CTR both run every block through ssfaes, whose SubBytes step is
+             a table lookup indexed by secret state. ssfaes.md, ssfaesgcm.md, ssfaesccm.md
+             and (since aescmac_audit.txt A01) ssfaescmac.md carry a timing attack warning
+             for this; ssfaessiv.md does not, and its Threat model section reads as complete.
+    Impact : Low, and none on cacheless microcontrollers. Where an attacker can measure
+             timing or share a cache, table-based AES is open to the known cache-timing
+             key-recovery attacks, and a reader of this page would not know it applies. This
+             module's own code has no secret-dependent branch or lookup (see S01).
+    Fix    : Add the warning to Notes, worded like ssfaescmac.md's, and one line to the
+             Threat model. Documentation only.
+    Result : Fixed. ssfaessiv.md Notes opens with the timing attack warning, and the Threat
+             model has a "Timing" bullet saying what this module's own code does.
+
+A02. CTR stream offered for decryption without an authentication warning               LOW  DONE
+    Where  : ssfaessiv.md, SSFAESSIVCTRCrypt reference ("Encrypts (or, symmetrically,
+             decrypts) the next len bytes"); ssfaessiv.c:271 (same wording).
+    Defect : SSFAESSIVCTRBegin() accepts any V, and the CTR stream decrypts as readily as it
+             encrypts, but it authenticates nothing. The Streaming usage section does say to
+             read a record back with SSFAESSIVDecrypt(), but the function reference invites
+             decrypting with the stream and nothing says that the output is then
+             unauthenticated. That is the one way to get plaintext out of this module
+             without the check that "no unauthenticated plaintext is ever released" (Notes,
+             Failed decryption) promises.
+    Impact : Low; a documentation trap, not a code defect. An integrator who stream-decrypts
+             a large record to avoid holding it in RAM acts on forged or corrupted data
+             unless they recompute V over the whole plaintext afterwards and compare it.
+    Fix    : In the SSFAESSIVCTRCrypt reference and the Streaming usage section, state that
+             the stream is for encryption after SSFAESSIVTag(); that decryption should use
+             SSFAESSIVDecrypt(); and that output obtained by running the stream over
+             ciphertext is unauthenticated until SSFAESSIVTag() over all of it equals the
+             received V (compared with SSFCryptCTMemEq). Documentation and one comment.
+    Result : Fixed. The SSFAESSIVCTRCrypt reference no longer offers decryption and states
+             the rule; the Streaming usage section has a paragraph on it; the comment at
+             ssfaessiv.c:271 now reads "Encrypts ... Authenticates nothing." The code is
+             unchanged: the stream is still symmetric.
+
+A03. The wipe of the S2V CMAC context (K1 schedule) is untested                        LOW  DONE
+    Where  : ssfaessiv.c:145 (SSFAESCMACDeInit(&cmac) in _SSFAESSIVS2V);
+             unittest/_crypto/ssfaessiv_ut.c T8.
+    Defect : _SSFAESSIVS2V keeps a CMAC context on its stack: the expanded K1 key schedule,
+             the CMAC subkeys and the chaining value. SSFAESCMACDeInit() wipes it, and
+             ssfaessiv.md says so ("The CMAC context is zeroized after each operation").
+             Removing that line passes the whole unit test. T8's scrub hook covers the three
+             16-byte locals (d, t, and Decrypt's t) but not the context.
+    Impact : None in the code as written. It is the largest secret this module puts on the
+             stack (304 bytes including the whole K1 schedule), on every Encrypt, Decrypt
+             and Tag, and a later edit that dropped or bypassed the wipe (an early return,
+             say) would go unnoticed.
+    Fix    : Fire the scrub hook on the context after the DeInit (the hook macro takes an
+             array; the context needs its address and size passed, so either a second macro
+             or a direct call under the unit-test #if) and raise T8's expected call counts by
+             one per S2V. Test-only code in the library plus the test.
+    Result : Fixed. ssfaessiv.c: _SSF_AESSIV_SCRUB_HOOK_OBJ (empty in production builds)
+             fires on the CMAC context after SSFAESCMACDeInit(). ssfaessiv_ut.c T8 now
+             asserts exact hook counts (3 per Tag / Encrypt, 4 per Decrypt) and one
+             context-sized call per S2V, all clean. Checked: removing the DeInit, or the
+             hook call, or the wipe of d each fails T8. The production object (x86-64 -O2)
+             is instruction-for-instruction the same as before apart from the line numbers
+             passed to the assert handler.
+
+A04. CTRBegin's clearing of a stale inner context is untested                         INFO  DONE
+    Where  : ssfaessiv.c:263 (memset(&ctx->ctr, 0, sizeof(ctx->ctr))).
+    Defect : SSFAESSIVCTRBegin() clears the inner CTR context so that SSFAESCTRBegin(), which
+             asserts if its context looks live, accepts it. Every test begins a context that
+             is all zero, so removing the memset passes the unit test. (Same shape as
+             aescmac_audit.txt A02.)
+    Impact : None in the code as written; the documented contract is a zeroed context.
+    Fix    : One test: begin a context, copy it, CTRDeInit it, copy the stale bytes back with
+             the outer magic cleared, then CTRBegin and check the stream against Encrypt.
+    Result : Fixed as proposed: ssfaessiv_ut.c T11 (checked against the RFC 5297 A.2
+             ciphertext). Removing the memset now fails it, at ssfaesctr's live-context
+             check.
+
+A05. Key-use limit and buffer-overlap rules are under-specified                       INFO  DONE
+    Where  : ssfaessiv.md Threat model "Limits"; Notes "In place".
+    Defect : (a) "Limits" gives no figure. RFC 5297 section 7 does: no more than 2^48
+                 distinct invocations of SIV under one key (following the CMAC
+                 recommendation), with the plaintext per invocation bounded only by the
+                 2^128-block counter space.
+             (b) "In place" covers ct against pt only. Nothing says that v and the AD
+                 buffers must not overlap the output buffer. If they do: Encrypt reads pt
+                 and AD before it writes v, then encrypts whatever is in pt, so a v that
+                 overlaps pt silently produces a ciphertext that will not decrypt; Decrypt
+                 writes pt before it reads the AD and compares v, so an overlap makes it
+                 return false. Both fail closed (no forgery is accepted), but neither is
+                 detected as the caller's mistake.
+    Impact : None in the code. (b) is a data-loss trap for a caller packing V next to the
+             record in one buffer and getting the offsets wrong.
+    Fix    : State the 2^48 figure with its source, and extend the "In place" bullet: v and
+             every AD component must not overlap pt / ct. Documentation only.
+    Result : Fixed. ssfaessiv.md: "Limits" cites RFC 5297 section 7's 2^48 invocations;
+             "In place" now covers v and the AD components and says what an overlap does.
+
+    After the fixes: ssfaessiv_ut.c built on its own under ASan + UBSan passes; gcc with
+    the warning set above is clean in both the production and the unit-test config;
+    tools/doccheck passes; the differential harness rerun on all five builds (x86-64 with
+    ASan + UBSan, i686, MIPS32, PowerPC32, m68k) gives 0 mismatches in 2,844 cases each. The
+    full suite was not run.
+
+    Correction to Method: the harness builds made during the audit were meant to be the
+    production config but were compiled with SSF_CONFIG_AESSIV_UNIT_TEST 1 (the scrub hook
+    compiled in and left NULL; the shadow ssfport.h was not the one ssfassert.h picked up).
+    The rerun above is the true production config, confirmed by the hook symbol being absent
+    from every binary, and so are the warning checks, which were repeated and are clean.
+
+
+SECTION 2. CHECKED AND FOUND SOUND (S01)
+===============================================================================
+
+  Algorithm
+    - Key split: K1 = left half drives S2V, K2 = right half drives CTR (RFC 5297 2.6).
+    - S2V: D = CMAC(K1, 0^128); for each AD component D = dbl(D) xor CMAC(K1, S_i); the
+      plaintext is always the last string: 16 bytes or more gives pt xorend D, fewer gives
+      dbl(D) xor pad(pt) with 0x80 at index ptLen < 16; V = CMAC(K1, T). Components are
+      processed in order, an empty component is still a component, and at most 126 are
+      accepted (RFC 5297 2.6 and 7), checked before any work is done.
+    - Q clears bit 63 and bit 31 of V (the top bits of bytes 8 and 12). ssfaesctr increments
+      the counter as a 128-bit big-endian integer, which RFC 5297 2.5 defines as the
+      reference behaviour (32- and 64-bit increments are permitted shortcuts that the
+      cleared bits make indistinguishable).
+    - Tag equals Encrypt's V; the CTR stream from that V equals Encrypt's ciphertext for any
+      chunking (harness, every case).
+  Decrypt
+    - CTR-decrypts, recomputes V over the result, compares all 16 bytes with
+      SSFCryptCTMemEq, and on mismatch zeroes pt[0 .. ctLen) before returning false. The
+      recomputed V is wiped on both paths. Bits 31 and 63 of the received V do not affect
+      the keystream but are part of the comparison, so flipping them is rejected.
+    - A bad AD list (NULL data with a length) is rejected before the CTR pass, so the halt
+      happens before any plaintext is written.
+  Memory safety
+    - Outputs are bounded by ctSize >= ptLen and ptSize >= ctLen; exactly ptLen / ctLen
+      bytes are written (guard bytes in the harness). No length is accumulated.
+    - In place (ct == pt): Encrypt finishes S2V over pt before CTR writes; Decrypt's CTR is
+      byte-wise forward. Explicit byte arithmetic only: endian-neutral, no unaligned access.
+  Secrets
+    - S2V wipes d and t and deinits its CMAC context; the one-shot CTR context (K2
+      schedule, keystream) is wiped by SSFAESCTR; SSFAESSIVCTRDeInit zeroes the whole
+      stream context. Q is derived from V only and is not secret.
+  Timing (this module's code)
+    - Branches depend on lengths, the component count and the public accept / reject
+      result only. The tag comparison is constant time.
+  Contracts
+    - Every public function validates all of its arguments before doing any work; the
+      stream context's magic is set last in CTRBegin and rejects use before Begin, after
+      DeInit and a second Begin on a live context.
+  Unit test
+    - RFC 5297 A.1 and A.2 including the CTR start value, in place both ways, every
+      single-bit flip of V, C and each AD component, lengths around the xorend threshold
+      for all key sizes, generated oracle vectors with 0..5 AD components, 442 Wycheproof
+      vectors, streaming against one-shot, secret-local wiping, 43 contract checks, and an
+      OpenSSL cross-check.

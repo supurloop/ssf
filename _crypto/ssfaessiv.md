@@ -26,6 +26,10 @@ it suitable for key wrapping, storage encryption, and deduplication-friendly rec
 
 ## [↑](#ssfaessiv--aes-siv-deterministic-authenticated-encryption) Notes
 
+- **Timing attack warning.** This module relies on the [`ssfaes`](ssfaes.md) block cipher,
+  which is not hardened against timing attacks on its S-box lookups. Do not use it where an
+  attacker can observe precise execution times or share a cache (network servers, shared
+  hosts). This is a property of the block cipher, not of SIV itself.
 - **Key.** `keyLen` is 32, 48 or 64 bytes (AES-SIV-256, -384 or -512), so each half is an
   AES-128, AES-192 or AES-256 key. The key is `K1 || K2`: the left half K1 drives S2V and the
   right half K2 drives CTR (RFC 5297 §2.6). Generate it randomly or derive it, for example with
@@ -41,7 +45,9 @@ it suitable for key wrapping, storage encryption, and deduplication-friendly rec
 - **Nonce-based use.** Pass the nonce as the last AD component, as in RFC 5297 A.2. SIV then hides
   repeated plaintexts, and a nonce that is accidentally reused reveals only that repetition.
 - **In place.** `ct == pt` is allowed for both `SSFAESSIVEncrypt()` and `SSFAESSIVDecrypt()`.
-  Buffers that partly overlap are not allowed and are not detected.
+  Buffers that partly overlap are not allowed and are not detected. `v` and every AD
+  component must not overlap `pt` or `ct` at all: an overlap is not detected either, and
+  gives a ciphertext that will not decrypt, or a decryption that returns `false`.
 - **Failed decryption.** `SSFAESSIVDecrypt()` decrypts first, recomputes `V` over the result,
   and compares it with the received `V` in constant time. On mismatch it zeroizes
   `pt[0 .. ctLen)` and returns `false`, so no unauthenticated plaintext is ever released.
@@ -98,6 +104,12 @@ collision). So a writer can skip rewriting identical content by comparing a fres
 the stored `V`. To read such a record back, load `V` and the ciphertext and call
 `SSFAESSIVDecrypt()`, in place if you like.
 
+The CTR stream authenticates nothing; it is for encryption after `SSFAESSIVTag()`. CTR is
+symmetric, so running the stream over ciphertext does give back plaintext, but that plaintext
+is unauthenticated: it may be forged or corrupted. Don't act on it until `SSFAESSIVTag()` over
+all of it equals the received `V` (compare with [`SSFCryptCTMemEq()`](ssfcrypt.md)). Use
+`SSFAESSIVDecrypt()` whenever the record fits in RAM.
+
 <a id="threat-model"></a>
 
 ## [↑](#ssfaessiv--aes-siv-deterministic-authenticated-encryption) Threat model
@@ -113,8 +125,11 @@ the stored `V`. To read such a record back, load `V` and the ciphertext and call
   exposes the authentication key.
 - **Key separation.** Use a SIV key only with this module. Don't use K1 or K2 as an AES-CMAC
   or AES-CTR key elsewhere.
-- **Limits.** As with any 128-bit block cipher mode, a key is not meant for an unbounded
-  number of messages; rotate keys on a schedule that fits your security requirements.
+- **Limits.** RFC 5297 §7 recommends no more than 2^48 distinct invocations of SIV under one
+  key. The module does not count them; rotate keys on a schedule that stays inside that.
+- **Timing.** The AES block cipher underneath is not constant time; see the timing attack
+  warning in [Notes](#notes). This module's own code branches only on lengths, the component
+  count and the accept / reject result, and compares `V` in constant time.
 
 <a id="configuration"></a>
 
@@ -317,8 +332,10 @@ void SSFAESSIVCTRCrypt(SSFAESSIVCTRContext_t *ctx, const uint8_t *in, uint8_t *o
                        size_t len);
 ```
 
-Encrypts (or, symmetrically, decrypts) the next `len` bytes of the stream. Chunks may be any
-size.
+Encrypts the next `len` bytes of the stream. Chunks may be any size. The stream authenticates
+nothing: run over ciphertext it returns plaintext that is unauthenticated until
+`SSFAESSIVTag()` over all of it equals the received `V`; see
+[Streaming usage](#streaming-usage). Prefer `SSFAESSIVDecrypt()` for decryption.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

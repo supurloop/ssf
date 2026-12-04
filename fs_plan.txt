@@ -56,7 +56,9 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              blocking code; G10 non-blocking erase/program is the FOLLOW-ON (section 16).
              FS-M01 detailed plan written 2026-12-04 (section 17); D60..D65 approved
              2026-12-04 (ssffs; API as sketched; struct in header; DBC-then-assert stubs;
-             outcome enum; no doc until FS-M09). FS-M01 implemented 2026-12-04 (17.6).
+             outcome enum; no doc until FS-M09). FS-M01 implemented 2026-12-04 (17.6),
+             commit c3169b8. FS-M02 detailed plan written 2026-12-04 (section 18);
+             D66..D71 approved 2026-12-04 (all as recommended).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -90,6 +92,7 @@ Layout
   Section 15 Task breakdown: FS-Gnn (gaps), FS-Mnn (modules), FS-Vnn (validation), order.
   Section 16 Non-blocking follow-on: D59 and notes.
   Section 17 FS-M01 detailed plan (skeleton and wiring).
+  Section 18 FS-M02 detailed plan (strict NOR simulator ssffssim).
 
 
 1. FEATURE GROUPS
@@ -1840,3 +1843,120 @@ D65  Documentation in FS-M01.
   - The unit test build still uses the default SSF_FS_PROGRAM_UNIT 1; switching the main
     test build to 16 and adding the P = 1 variant (D58) is done when flash code arrives
     (FS-M02/M03, finished in FS-V04).
+
+
+18. FS-M02 DETAILED PLAN: STRICT NOR SIMULATOR ssffssim
+-------------------------------------------------------
+One commit, TDD. New module _storage/ssffssim.{h,c} (doc in FS-M09 per D65),
+unittest/_storage/ssffssim_ut.c, wiring; ssffs.c gains only the port-macro selection.
+
+18.1 Scope
+  In : simulator instance, NOR semantics, rule enforcement, op counters, fault hooks, its own
+       unit test, wiring, and the port-macro selection in ssffs/opt.
+  Out: any use of the port by ssffs (FS-M03 onward); the D58 switch of the main test build
+       to SSF_FS_PROGRAM_UNIT 16 (FS-M03, when alignment code exists).
+
+18.2 Findings (checked 2026-12-04)
+  - Already decided: strict simulator with op counts and fault hooks (D36); shipped module
+    selected by SSF_FS_ENABLE_STORAGE_SIM (D53); no page model, ports split pages (D34
+    revision); port macros SSF_FS_PORT_READ/PROGRAM/ERASE(ctx, offset, ...) returning bool
+    (D32); read errors are a false return (D35).
+  - ssfcfg's RAM backend lives as inline macros in _opt/ssfcfg_opt.h with a static array,
+    default enabled (SSF_CFG_ENABLE_STORAGE_RAM 1) so the module runs out of the box.
+  - claude.ssf: use SSF modules before ad-hoc code; ssfprng (SSFPRNGInitContext /
+    SSFPRNGGetRandom, AES-CTR based, deterministic for a given entropy input) is available
+    for seeded torn-bit patterns.
+  - Including a module header from an _opt header would loop (ssffssim.h -> ssfport.h ->
+    ssfoptions.h -> ssffs_opt.h).
+
+D66  Simulator instance and storage.
+     APPROVED 2026-12-04: (a), caller instance and caller memory.
+     (a) Caller-allocated SSFFSSim_t holding a pointer to caller-supplied memory
+         (sectorCount x SSF_FS_SECTOR_SIZE bytes), geometry, counters and fault settings.
+         The SSFFSSim_t pointer is the ctxOpt given to SSFFSFormat/SSFFSMount, so several
+         simulated devices can coexist.
+     (b) One static simulated device sized by options (ssfcfg style).
+     Recommend (a). Offsets are uint32_t (a volume above 4 GB is not a NOR config store).
+
+D67  NOR rule violations.
+     APPROVED 2026-12-04: (a), assert at the violation.
+     Rules: offset and length aligned to the program unit and in range; a program unit may
+     be programmed only when it is fully erased (covers both "program twice between
+     erases" and "program a 0 bit back to 1"); erase offset on a sector boundary.
+     (a) SSF_ASSERT at the violation (fails the test at the exact call; SSF DBC style).
+     (b) Count violations and continue; tests check the counter.
+     Recommend (a). The simulator's own tests check each rule with SSF_ASSERT_TEST.
+
+D68  Fault hooks.
+     APPROVED 2026-12-04: hooks as listed; seeded patterns from ssfprng.
+     Recommend:
+     - Power cut at program/erase op index k (reads are not counted), kind CLEAN (op has no
+       effect), TORN_PROGRAM (a seeded subset of the bits the op would clear are cleared),
+       TORN_ERASE (a seeded subset of the sector's 0 bits become 1). From the cut on, every
+       op returns false and changes nothing until SSFFSSimPowerOn() (the test's "reboot").
+     - Device failure at op index k: that op returns false with no change; power stays on
+       (for DEVICE and D31 tests).
+     - Bit flip at (offset, bit) (decay, Q01).
+     - Unreadable unit at offset (ECC error, D35/DR11): reads covering it return false
+       until its sector is erased; a small fixed list (option SSF_FS_SIM_MAX_UNREADABLE,
+       default 8).
+     - Seeded patterns from ssfprng with a seed the test sets (claude.ssf: reuse SSF
+       modules).
+     Alternative to ssfprng: a few-line xorshift inside the simulator (no AES dependency,
+     faster), justified as test-support code.
+
+D69  Counters.
+     APPROVED 2026-12-04: totals plus optional per-sector erase counts.
+     Recommend: reads, bytes read, programs, bytes programmed, erases (totals, resettable);
+     plus an optional caller-supplied per-sector erase count array (for the FS-V03
+     endurance checks, independent of the file system's own counts). A snapshot struct
+     lets tests assert "no flash activity" (R02) by comparing before/after.
+
+D70  How ssffs selects the port.
+     APPROVED 2026-12-04: (a), SSF_FS_ENABLE_STORAGE_SIM default 1, mapped in ssffs.c.
+     (a) _opt/ssffs_opt.h sets SSF_FS_ENABLE_STORAGE_SIM (default 1, so the module runs out
+         of the box like ssfcfg); ssffs.c includes ssffssim.h and defines SSF_FS_PORT_* to
+         the simulator functions when it is 1; when 0, the app defines SSF_FS_PORT_* in
+         ssffs_opt.h, and ssffs.c #errors if any is missing.
+     (b) Port macros always defined in ssffs_opt.h, calling simulator functions through
+         prototypes declared there (avoids the include loop, but duplicates prototypes).
+     Recommend (a).
+
+D71  Simulator geometry.
+     APPROVED 2026-12-04: (a), per instance.
+     (a) Per instance: program unit and sector size passed to SSFFSSimInit, so the
+         simulator's own tests cover P = 1 and 16 in one build and apps can model a
+         device; SSFFSSimInit asserts they match SSF_FS_PROGRAM_UNIT/SECTOR_SIZE when the
+         instance is used as the ssffs port (checked at Format/Mount in FS-M03).
+     (b) Compile-time only (SSF_FS_PROGRAM_UNIT, SSF_FS_SECTOR_SIZE).
+     Recommend (a).
+
+18.3 Sketch (names placeholders; final per approved decisions)
+  void SSFFSSimInit(SSFFSSim_t *sim, uint8_t *mem, size_t memSize, uint16_t sectorCount,
+                    size_t sectorSize, size_t programUnit, uint32_t *eraseCountsOpt);
+  void SSFFSSimDeInit(SSFFSSim_t *sim);
+  bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *buf, size_t len);
+  bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
+  bool SSFFSSimErase(void *ctx, uint32_t offset);
+  void SSFFSSimSetSeed(SSFFSSim_t *sim, const uint8_t *seed, size_t seedLen);
+  void SSFFSSimCutAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimCut_t kind);
+  void SSFFSSimFailAt(SSFFSSim_t *sim, uint32_t opIndex);
+  void SSFFSSimPowerOn(SSFFSSim_t *sim);
+  void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
+  bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset);
+  void SSFFSSimGetCounters(const SSFFSSim_t *sim, SSFFSSimCounters_t *counters);
+  void SSFFSSimResetCounters(SSFFSSim_t *sim);
+  Init erases all memory to 0xFF.
+
+18.4 Tests (unittest/_storage/ssffssim_ut.c)
+  For P = 1 and P = 16: program clears bits only; programming a non-erased unit asserts;
+  misaligned/out-of-range program, read and erase assert; erase restores 0xFF and clears
+  unreadable marks; counters (including per-sector erase counts) and reset; cut at k for
+  each kind (state before/after, all later ops fail, PowerOn restores operation); torn
+  patterns differ by seed and repeat for the same seed; FailAt; FlipBit; unreadable unit
+  read fails, neighbouring units read; DBC on every function.
+
+18.5 Done when
+  ssffssim tests pass (spot-checked with a module-only driver, plus ASan/UBSan); ssffs
+  still builds with SSF_FS_ENABLE_STORAGE_SIM 0 and app-defined port macros (compile
+  check) and 1; other modules unchanged.

@@ -87,6 +87,8 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-V03 detailed plan written 2026-12-04 (section 28); D98..D100 approved
              2026-12-04 as recommended.
              FS-V03 done 2026-12-04 (28.5); D98 amended twice (28.2).
+             FS-V04 detailed plan written 2026-12-04 (section 29); D101..D103 approved
+             2026-12-04 as recommended.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3422,3 +3424,115 @@ D100 Short-run workloads and time.
   on 16 sectors wears the volume out in under a year (3.1 to 3.2 erases per save); the
   static-leveling question (DEFER) does not change that, only a bigger volume or fewer
   saves does.
+
+
+29. FS-V04 DETAILED PLAN: CONFIGURATION MATRIX AND MEASUREMENTS
+---------------------------------------------------------------
+One commit (plus the fix in D101, TDD). Implements FS-V04 (15.3).
+
+29.1 Scope
+  Already done by earlier tasks (checked 2026-12-04): the P = 1 test binary ssffs-p1 and
+  ssffs-p1-asan (D76, run by build-linux.sh / build-macos.sh); encryption 1 in the unit
+  test build and 0 spot-checked every task; thread support 1 (two-thread smoke test,
+  FS-M07); ASan/UBSan at P = 1 and 16; the Resources section (Cortex-M4 -Os flash, peak
+  stack, SSFFSVol_t size; FS-M09, refreshed after FS-V02; FS-V03 changed only tests).
+  In : the D101 fix; ssffs rows in unittest/tools/config-matrix/features.sh (D102); a
+       geometry-independent model test in ssffs_ut.c (D102); coverage of _storage and the
+       cross targets (D103); build-arm.sh (cortex-m4, cortex-m0plus, thread support 0);
+       Resources rechecked after D101.
+  Out: the non-blocking follow-on (section 16).
+
+29.2 Findings (measured 2026-12-04)
+  - The unit test runs only at the default geometry. Module-only builds at option edges:
+    pass at P = 2, 4, 8; encryption 0; thread support 0; SSF_FS_MAX_SECTORS 12 and 64;
+    SSF_FS_WORK_BUF_SIZE 16. Assert at sector size 512, 1024, 8192, 32768; MAX_SECTORS 2;
+    MAX_FILES 1, 8, 64; MAX_FILE_SIZE 1, 4096; MIN_EXTENT 64, 2048; WORK_BUF_SIZE 1, 4096.
+    Every one of those traced to a test written for 4 KB sectors, 8 or 12 test sectors,
+    32 files, 4000 B / 12 KB files, or op counts per 64-byte chunk (including the two
+    asserts inside ssffs.c: a pinned test slot record, and an 8-sector test volume over
+    MAX_SECTORS 2). So nothing tests ssffs away from the defaults.
+  - A geometry-independent randomized check (scratch, public API: seeded writes, removes,
+    app reclaims; sizes scaled to the volume; 1 in 8 ops cut cleanly at a seeded op;
+    remount, shadow model with old-or-new for the cut file, OLDER_VERSION accepted, the
+    _SSFFSCheckForTest walker; after every op, whether reclaim on a snapshot can restore
+    an empty sector) passes 50,000 ops / 6,230 cuts at: P = 1, 2, 4, 8, 16; sector size
+    512, 1024, 8192, 32768; MAX_SECTORS 3, 4, 8; MAX_FILES 1, 2; MAX_FILE_SIZE 1, 4096;
+    MIN_EXTENT 1, 64, 2048; WORK_BUF_SIZE 1, 16, 4096; and at default geometry with the
+    live set up to the whole volume. Except MAX_SECTORS 2 (D101).
+  - Bug (D101): after a power cut during reclaim (copies made into the reserve, victim not
+    yet erased) Mount finds no empty sector. _SSFFSPlan keeps the one-sector reserve only
+    for pieces placed in empty sectors; a write that fits the active sector's room goes
+    ahead with no reserve at all. Mount had made the fully stale victim the active sector,
+    so writes filled it instead of lazy reclaim erasing it. With 2 sectors (allowed:
+    SSF_FS_MIN_SECTORS 2) each sector's only destination is the other one, and within a
+    few writes both hold live data with no room for the other's: no reclaim is possible,
+    every write is FULL for good (seen: 1,360 live bytes in 8 KB). Files stay readable.
+    With 3 or more sectors the checker found no unrecoverable state (reclaim can move a
+    victim into the active sector's room), but writes still run without a reserve until
+    reclaim happens to restore it.
+    A flat rule (no write while no empty sector) breaks D31: after an erase failure the
+    excluded victim leaves no empty sector until the next Mount, and writes are meant to
+    go on. Prototype that passes everything (unit test at P = 1 and 16, the randomized
+    check at every geometry above including MAX_SECTORS 2 at P = 1 and 16): in
+    _SSFFSMakeRoom, while a write (not a tombstone) finds no empty sector, run lazy
+    reclaim steps first; if none is possible, go on as today.
+  - Stat maxWriteBytes 0 is ambiguous: a 0-byte file still needs a slot, so a 0-byte write
+    can be FULL with maxWriteBytes 0. Doc note (no decision): maxWriteBytes 0 can mean no
+    file fits at all.
+  - 512-byte sectors at P = 16 are mostly overhead (header region 128 B, 64 B per slot):
+    with 6 files of up to 227 B on 8 sectors, 72% of writes were FULL (no wedge). Doc note
+    (no decision): the sizing section gives the per-sector overhead so small-sector users
+    can check.
+  - Cross: build-cross.ninja.in builds ssffs at P = 16 inside the full ssf binary only. The
+    cross runner runs the whole suite per architecture (12 targets, about 10 minutes each,
+    run one at a time per its README; run in parallel the real-time tests starve). Coverage
+    (tools/coverage/run.sh _storage) also runs the whole instrumented suite. See D103.
+
+D101 Reserve after an interrupted reclaim.
+     APPROVED 2026-12-04: (a), restore the reserve first in _SSFFSMakeRoom.
+     (a) _SSFFSMakeRoom: while a write finds no empty sector, run lazy reclaim steps before
+         planning (bounded as today); if no step is possible, plan as today (keeps D31).
+         Stat's maxWriteBytes models the same steps (stays exact). Tombstones unchanged
+         (Remove still works on a volume with no reserve, and frees space). Regression
+         tests: a 2-sector volume with a cut at every op of an app reclaim, then writes
+         must keep working; the same at 4 sectors; unit test unchanged otherwise.
+     (b) As (a), and raise SSF_FS_MIN_SECTORS to 3 (a 2-sector volume has no slack at all:
+         one data sector and the reserve).
+     (c) Raise SSF_FS_MIN_SECTORS to 3 only, and document that writes may run without a
+         reserve after a cut until reclaim restores it.
+     Recommend (a): it fixes the cause at every size; 2 sectors then works (checked at
+     P = 1 and 16), so there is no reason to forbid it.
+
+D102 Coverage of non-default options.
+     APPROVED 2026-12-04: (a), model test in ssffs_ut.c, gated fixed tests, matrix rows.
+     (a) Add the randomized model test (29.2, with the D101 checks) to ssffs_ut.c, sizes
+         scaled to the build's geometry, run in every build (budget about 0.2 s); compile
+         each fixed-geometry test only when the options it was written for hold (e.g.
+         #if SSF_FS_SECTOR_SIZE == 4096u around the tests with 4 KB-specific layouts); add
+         features.sh rows that run SSFFSUnitTest (and SSFFSSimUnitTest): fsp2, fsp4, fsp8,
+         fsenc0, fssec512, fssec32k, fsmaxsec2, fsfiles1, fsfsize1, fsminext1, fswb1,
+         fswb4k; add SSFFSUnitTest to the thread0 row.
+     (b) Rewrite the fixed-geometry tests to scale with the options (much larger change; the
+         layout-pinning tests, e.g. pinned encodings, cannot scale).
+     (c) Keep the unit test default-only; record the randomized check's results here as a
+         one-off, no matrix rows.
+     Recommend (a): option edges get tested on every matrix run, at small cost, and the
+     default build loses nothing.
+
+D103 Cross targets and coverage (both run the whole suite).
+     APPROVED 2026-12-04: (b), ssffs-only cross program; module-only coverage.
+     (a) Run them as they are: tools/coverage/run.sh _storage once, and the 12 cross
+         targets one at a time via --docker (about 2 hours of machine time, unattended);
+         record results here.
+     (b) Module-only: add an ssffs-only program to build-cross.ninja.in (as ssffs-p1 in
+         build-linux.ninja) and run just it per target under qemu (minutes); coverage from a
+         module-only --coverage build in the scratchpad.
+     (c) (a) for coverage, (b) for cross.
+     Recommend (b): ssffs is what changed; the other modules' cross results do not depend
+     on it, and the ssffs-only program keeps future ssffs cross runs cheap. Costs one more
+     target in the cross template.
+
+29.3 Done when
+  D101 fixed TDD with its regression tests; D102 and D103 as decided; build-arm.sh clean
+  for cortex-m4 and cortex-m0plus; ssffs tests within the 5 s budget at P = 16 and 1;
+  ASan/UBSan pass; Resources rechecked (and the docs notes above); results in 29.4.

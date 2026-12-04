@@ -80,6 +80,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M09 detailed plan written 2026-12-04 (section 25); D93..D94 approved
              2026-12-04 as recommended.
              FS-M09 written 2026-12-04 (25.5); awaiting user review.
+             FS-V01 detailed plan written 2026-12-04 (section 26); no new decisions.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3018,3 +3019,77 @@ D94  Resource range levers (ranges.cfg).
   the simulator; max: Format/Mount HKDF key derivation); ssffssim flash 1704 B, stack
   560..576 B. SSFFSVol_t 760 B (min) .. 3296 B (max); SSFFSSim_t 168 B.
   doccheck: ssffs.md 20 blocks, ssffssim.md 16 blocks, pass. Links and anchors checked.
+
+
+26. FS-V01 DETAILED PLAN: POWER-CUT SUITE
+-----------------------------------------
+One commit, TDD. Implements D54 with the section 14 oracle.
+
+26.1 Scope
+  In : _SSFFSCheckForTest walker in ssffs.c (unit test build only); a shadow-model oracle
+       in ssffs_ut.c; the D54 workload on an unencrypted and an encrypted volume; for every
+       step, an exhaustive single cut at every program/erase op k, clean and torn (a torn
+       cut at a program op is a torn program, at an erase op a torn erase); a seeded double
+       cut (cut during the app's retry of the interrupted step); timing against the 5 s
+       budget (all ssffs tests, native Linux, -O3) for both the P = 16 and P = 1 binaries.
+  Out: decay (FS-V02), endurance (FS-V03).
+
+26.2 Findings (measured 2026-12-04, -O3, P = 16)
+  - Existing cut coverage: Format cut (FormatCut), replace and remove of one file
+    (WriteFaults), reclaim cut sequences (ReclaimCuts). They stay; V01 adds the full
+    workload and the oracle.
+  - Cost per check: Mount 72 us (plain) / 76 us (encrypted); reading 7 files (~21 KB)
+    65 us / 282 us. The whole ssffs suite takes 0.26 s today.
+  - The D54 workload (create 0, 1, 255, 256, 4000, 4096, 12288; replace each; remove; fill
+    to FULL; Remove on the full volume; app reclaim to completion; a WriteFile that
+    triggers reclaim) is ~630 ops on 8 sectors, but there the 12288-byte replace and the
+    fill hit FULL early. The suite uses its own 12-sector simulator so every step does
+    its job (estimate ~1,500 ops per volume, ~6,000 single-cut checks in all).
+  - Torn kind: the simulator's TORN applies to whichever op is cut, so the clean + torn
+    passes at every k cover clean cut, torn program and torn erase.
+
+26.3 Walker: bool _SSFFSCheckForTest(SSFFSVol_t *vol) (no decision needed)
+  For every sector, from flash through the port and the RAM state:
+  - ERASED: the whole sector reads 0xFF.
+  - DATA: header decodes with the volume's generation; obsolete unit erased; slots
+    0..slotCount-1 present (a torn one may fail to decode); every slot status unit and
+    every slot after slotCount fully erased (D84: status never programmed); every byte
+    from the end of the slot area to SSF_FS_SECTOR_SIZE that is not 0xFF lies inside the
+    padded data range of a decodable slot (D23: data only after its slot); dataBottom is
+    at or below every decodable slot's offset.
+  - NEEDS_ERASE / EXCLUDED: not inspected.
+  - RAM: each sector's liveBytes equals the sum recomputed from the index (current
+    versions and needed tombstones, D87); each current version's slots decode with the
+    entry's name, sequence and extent order; fileCount fits SSF_FS_MAX_FILES; the active
+    sector is a DATA or ERASED sector.
+  Called by the oracle after every remount and after the follow-up write.
+
+26.4 Oracle (section 14)
+  Model: per name, committed content (seed, length) or absent; the step in progress
+  records the name and the new content (or removal). After a cut, power-on and Mount:
+  - Mount succeeds (OK); the walker passes;
+  - each untouched name reads byte-identical to the model (OK or OLDER_VERSION only if the
+    model allows it), each absent name is NOT_FOUND;
+  - the name being written reads old content (OK or OLDER_VERSION), new content (OK), or
+    NOT_FOUND only if it was new / being removed;
+  - ListNext returns exactly the model's names (plus the in-progress name if present);
+    Stat: fileCount matches, freeBytes <= totalBytes, maxWriteBytes <= SSF_FS_MAX_FILE_SIZE;
+  - a follow-up WriteFile of a small file succeeds and reads back, then the walker again;
+  - the simulator asserted no NOR rule violation (it is strict, D36).
+  The model then adopts what the volume shows for the in-progress name.
+
+26.5 Procedure per volume (plain, encrypted)
+  Run the workload once clean, snapshotting the device before each step and recording the
+  step's op count n. For each step and k in 0..n-1, for clean and torn: restore the
+  snapshot, Mount, arm the cut at k, run the step (it must return false), power on,
+  remount, oracle. Double cut: for a seeded 1 in 8 of those (step, k, kind), after the
+  oracle the app retries the step with a second cut at a seeded j within the retry's op
+  count, then power on, remount, oracle. Torn patterns are seeded per (step, k) so every
+  run is reproducible; a failure prints step, k, kind and j.
+
+26.6 Tests and done
+  _SSFFSUTPowerCuts (plain and encrypted) added to SSFFSUnitTest. Mutation check: the
+  walker and oracle must catch a skipped slot-before-data order, a programmed status unit,
+  a lost previous version, and a liveBytes drift. Done: all pass at P = 16 and P = 1
+  (ASan/UBSan spot check), all ssffs tests within 5 s natively at -O3 for each binary
+  (timing recorded here).

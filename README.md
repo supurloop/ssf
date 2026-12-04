@@ -141,7 +141,7 @@ This library has added support to deinitialize interfaces that have initializati
 > function pointer (an application callback, a transport) adds that function's own stack.
 > **Heap** says whether the module allocates at run time; its module doc gives the typical
 > amount and the formula.
-> **n/a** marks a module that needs an operating system (pthreads or Win32) and is not measured.
+> **n/a** marks a module that needs an operating system (threads or sockets) and is not measured.
 > **Reentrant** indicates whether the module can be safely called from independent execution
 > contexts simultaneously — i.e., it holds no shared mutable state between calls.
 
@@ -233,6 +233,27 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 | [PRNG](_crypto/ssfprng.md) | Cryptographically capable pseudo-random number generator | 360–390 B | — | 510–530 B | — | Yes |
 
 ⁶¹ The only static state is the trace callback, its user pointer, and an internal adapter pointer installed by `SSFCMSSetTraceCtx` (three pointers, compiled out when `SSF_TLS_CONFIG_ENABLE_TRACE` is `0`). Parsing and verification hold all state in caller-supplied structures and on the stack.
+
+#### [Network](_net/README.md)
+
+Non-blocking network protocol clients and the byte stream transports they run on (TCP/UDP, TLS 1.3, WebSocket).
+
+| Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
+|--------|-------------|-------|------------|------------|------|-----------|
+| [Transport Interface](_net/README.md#ssfnet-transport-interface) | Non-blocking byte stream transport interface every client and transport implements (header only) | — | — | — | — | — |
+| [TCP/UDP Transport](_net/README.md#ssfnetsock-tcp-and-udp-transport) | Plaintext TCP or UDP over BSD sockets or Winsock, with non-blocking name resolution | n/a | n/a | n/a | — | No⁶⁵ |
+| [TLS 1.3 Client](_net/README.md#ssftlsc-tls-13-client) | TLS 1.3 client transport (RFC 8446) over another transport; server and optional client certificates | 13–14 KB | — | 4.7–14 KB | — | Yes |
+| [WebSocket](_net/ssfnetws.md) | WebSocket client transport (RFC 6455): ws:// over TCP, wss:// over TLS | 3.6–3.7 KB | — | 770 B–2.2 KB | — | Yes |
+| [HTTP Header](_net/ssfhttphdr.md) | HTTP/1.1 request head builder, strict response head parser (RFC 9112), body framing checks and chunked codec | 4.5 KB | — | 230 B | — | Yes |
+| [HTTP Client](_net/ssfhttpc.md) | HTTP/1.1 client: several connections, plaintext, TLS or mutual TLS; keep-alive, retry, streamed bodies | 8.4–8.6 KB | 340 B–21 KB | 1.1–4.6 KB | [Yes](_net/ssfhttpc.md#resources) | No⁶⁴ |
+| [MQTT Packet](_net/ssfmqttc.md#resources) | MQTT 3.1.1 control packet framing, encoding and decoding | 2.8 KB | — | 170 B | — | Yes |
+| [MQTT Client](_net/ssfmqttc.md) | MQTT 3.1.1 client, QoS 0 and 1, single connection | 8.2 KB | 380 B | 480–510 B | [Yes](_net/ssfmqttc.md#resources) | No⁶⁴ |
+| [SNTP Client](_net/ssfsntpc.md) | SNTPv4 client (RFC 5905) over UDP: up to 3 servers, failover, retry backoff, Kiss-o'-Death | 3.8–3.9 KB | 330 B–1.1 KB | 730–740 B | — | No⁶⁴ |
+| [AWS Fleet Provisioning](_net/ssfawsprov.md) | AWS IoT Core Fleet Provisioning over MQTT (CreateCertificateFromCsr, RegisterThing) | 8.7–8.9 KB | 32 B | 3.7–9.0 KB | — | No⁶⁴ |
+
+⁶⁴ Singleton client driven by [ssfsm](_fsm/README.md): call it from the thread that runs `SSFSMTask()`.
+
+⁶⁵ Instances share static name-lookup slots: use every instance from one thread.
 
 #### [Storage](_storage/README.md)
 

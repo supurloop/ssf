@@ -37,7 +37,9 @@ Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04,
              2026-12-04 (see 12.11); spot-checked with an ssfmlkem-only driver; full ./ssf not
              run; Windows build not compiled. Committed e1b8420.
              T03 detailed plan (section 13) written 2026-12-04: U09..U12 approved 2026-12-04
-             (all as recommended).
+             (all as recommended). Plan committed f44b270. T03 implemented 2026-12-04 (see
+             13.11); spot-checked with an ssfmlkem-only driver; full ./ssf not run; Windows
+             build not compiled.
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -987,3 +989,81 @@ done TDD (13.9). Changes only the ML-KEM module, its unit test, generators and d
   U12 CCTV accumulated cases per enabled set. (a) Chosen: 1,000 by default (about 0.7 s on the
       host for the default sets), 10,000 with the switch; expected hashes for both from SSF
       and OpenSSL. (b) 10,000 always (about 6.6 s). (c) 100.
+
+13.11 RESULT (2026-12-04)
+  Files: _crypto/ssfmlkem.c / .h / .md, _crypto/README.md row; unittest/_crypto/
+  ssfmlkem_ut.c, acvp_mlkem.h (5.4 MB), wycheproof_mlkem.h (new, 8.0 MB), cctv_mlkem.h (new,
+  167 KB); unittest/tools/gen_acvp_mlkem.py, gen_wycheproof_mlkem.py (new),
+  gen_cctv_mlkem_vectors.py (new); data kept unmodified: the tr1 internalProjection.json,
+  twelve Wycheproof mlkem_*.json files in unittest/tools/wycheproof_data/ (beside the existing
+  Wycheproof data), CCTV modulus / strcmp / unluckysample; the two new headers in the
+  .vcxproj / .filters.
+  Tests: T13..T21 green on the host (1.1 s default sets; 1.3 s with the OpenSSL checks; all three
+  sets 1.6 s; with 10,000 accumulated cases 7.7 s, 9.8 s with all three sets), under ASan / UBSan
+  with OpenSSL, and under qemu on mips, powerpc, i686, armhf and m68k (about 10 s each, 17 s
+  m68k). Red step: with the stubs the test fails at the first ACVP key check (T14). gcov: 100% of
+  lines, branches and calls of ssfmlkem.c. Mutation check: (a)..(i) of 13.7 plus seven more ((c)
+  for both Decaps and DecapsFromSeed, (h) for KeyGen and ExpandKey, J over d instead of z, rho
+  missing from the streamed H(ek), CheckEncapsKey without its length check, KeyGen seed not
+  zeroed on failure, DecapsFromSeed wipe removed) all fail a test; the ten T01 and twelve T02
+  mutants, patterns updated for the new code, still fail. The ninja build: no warnings. Cortex-M4
+  / M0+ -Werror compile of both files: clean. Configurations: every combination of the three sets
+  passes; each new switch at 0 passes, and all five vector switches at 0 together; with
+  SSF_CONFIG_MLKEM_UNIT_TEST 0 both files compile -Werror for all three sets, one set and none.
+  Generators: all four reproduce their headers byte for byte. Tampering stops each: a
+  Wycheproof K and a Wycheproof invalid ek marked valid; a CCTV strcmp K and a modulus line
+  made valid; an ACVP key-check verdict and a tr1 seed-form k.
+  Constant time (13.8): scratch tool ctcheck (driver, qemu-arm -d exec,nochain, a script that
+  hashes the block sequence between markers). Cases as 13.8 with ExpandKey in place of
+  KeyGen_internal (it calls KeyGen_internal) and a Decaps_internal case on all-zero and
+  all-ones m. Red: with no barrier, gcc was clean on M0+, but clang -Os and -O2 branched in
+  Decaps, DecapsFromSeed, Encaps_internal and Decaps_internal. With the barrier on the
+  select mask only, clang still branched: on the conditional subtractions of _SSFMLKEMAdd /
+  _SSFMLKEMSub (secret coefficients) and on the select, whose (diff | -diff) >> 31 it
+  rewrote as a compare. Fix: one helper _SSFMLKEMSignMask (sign bit to 0 / all ones through
+  SSF_CT_VALUE_BARRIER) used by DivQ, Add, Sub, the 12-bit decode and the select, and a
+  barrier on -diff. Green: all 20 builds (gcc, clang x M0+, M23, M3, M4, M33 x -Os, -O2), all
+  five cases identical.
+  Measurements, gcc -Os, unit test off:
+    flash, ssfmlkem.c                   Cortex-M4 4,688 B    Cortex-M0+ 4,958 B
+    static stack (stack.py), default sets (768 + 1024):
+      KeyGen / ExpandKey / Encaps / Decaps  3,992 / 4,000 / 4,064 / 4,072 B (M4),
+                                            4,024 / 4,032 / 4,096 / 4,104 B (M0+)
+      DecapsFromSeed                        4,816 B (M4), 4,848 B (M0+)
+      CheckEncapsKey / CheckDecapsKey       32 / 488 B (M4), 36 / 520 B (M0+)
+    ML-KEM-768 only: 512 B less for each workspace user (Decaps 3,560 B, DecapsFromSeed
+      4,304 B on M4).
+    painted under qemu (all three sets): 4,016 .. 4,112 B; DecapsFromSeed 4,860 .. 4,868 B.
+    instructions per public call (qemu-arm, harness as in 11.11), thousands:
+                   KeyGen  ExpandKey  Encaps  Decaps  FromSeed  CheckEk  CheckDk
+      512  Thumb-2  1,499    1,820    1,941   2,495    4,702      4.1     311
+      768  Thumb-2  2,428    2,909    3,184   3,975    7,130      6.2     465
+      1024 Thumb-2  3,948    4,589    4,905   5,939   10,857      8.2     620
+      512  ARMv6-M  2,099    2,581    2,701   3,431    6,484      5.4     468
+      768  ARMv6-M  3,386    4,108    4,443   5,493    9,805      8.1     701
+      1024 ARMv6-M  5,535    6,496    6,880   8,257   15,028     10.8     933
+    KeyGen is below T02's KeyGen_internal (no dk, no H(ek)); ExpandKey matches it. The 7.3
+    hash check adds about 15% to Decaps (13.2 estimated 20%); the 7.2 check about 0.2% to
+    Encaps. DecapsFromSeed is about one KeyGen plus one Decaps, as 13.3 expected, and its
+    stack is 744 B over Decaps (13.3: about 0.8 KB).
+  Test object (Cortex-M4, default sets): ACVP adds about 943 KB, Wycheproof 1.3 MB, CCTV
+  30 KB, the accumulated test 1 KB, the intermediate values 70 KB.
+  Findings and deviations from 13.2 .. 13.8:
+    - ACVP tr1 also has encapsulation and key-check groups that differ from the main file's;
+      they are included too (per set: encapsulation 50, decapsulation 37 expanded and 15
+      seed, key checks 20 + 20). The decapsulation entries carry a `rejected` flag (K is the
+      implicit-rejection key) in place of the sketched `modified`.
+    - The tr1 "m' mismatch" keys have a K-PKE part inconsistent with ek but a valid hash;
+      OpenSSL refuses them on import with its pair-wise test, so the generator rechecks
+      decapsulation with -provparam ml-kem.import_pct_type=none.
+    - Wycheproof seed-length cases (20 per set) are left out: the API takes a 64-byte array.
+      The generator checks that OpenSSL refuses each.
+    - Workspace ownership moved from the internal functions to their callers: each internal
+      function takes the workspace, and the public function (or test seam) wipes it once and
+      fires the scrub hook once. K-PKE.Encrypt is split into row and v steps so
+      DecapsFromSeed can interleave the s-hat products (13.3).
+    - The barrier went further than 13.3 planned (the select only): see Constant time.
+    - Wycheproof data sits in the existing unittest/tools/wycheproof_data/, flat, as the
+      other Wycheproof files do.
+    - gen_cctv_mlkem_vectors.py is a sibling of gen_cctv_mlkem.py rather than an extension
+      of it; the intermediate-values generator is unchanged.

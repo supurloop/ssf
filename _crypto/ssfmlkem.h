@@ -38,6 +38,7 @@ extern "C" {
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include "ssfport.h"
 
 /* --------------------------------------------------------------------------------------------- */
@@ -75,6 +76,24 @@ typedef enum
 } SSFMLKEMParam_t;
 
 /* --------------------------------------------------------------------------------------------- */
+/* External interface                                                                            */
+/* --------------------------------------------------------------------------------------------- */
+#if SSF_MLKEM_ENABLE
+bool SSFMLKEMKeyGen(SSFMLKEMParam_t p, uint8_t *ek, size_t ekSize,
+                    uint8_t seed[SSF_MLKEM_SEED_SIZE]);
+void SSFMLKEMExpandKey(SSFMLKEMParam_t p, const uint8_t seed[SSF_MLKEM_SEED_SIZE], uint8_t *ek,
+                       size_t ekSize, uint8_t *dk, size_t dkSize);
+bool SSFMLKEMEncaps(SSFMLKEMParam_t p, const uint8_t *ek, size_t ekLen, uint8_t *c, size_t cSize,
+                    uint8_t key[SSF_MLKEM_SHARED_SIZE]);
+bool SSFMLKEMDecaps(SSFMLKEMParam_t p, const uint8_t *dk, size_t dkLen, const uint8_t *c,
+                    size_t cLen, uint8_t key[SSF_MLKEM_SHARED_SIZE]);
+bool SSFMLKEMDecapsFromSeed(SSFMLKEMParam_t p, const uint8_t seed[SSF_MLKEM_SEED_SIZE],
+                            const uint8_t *c, size_t cLen, uint8_t key[SSF_MLKEM_SHARED_SIZE]);
+bool SSFMLKEMCheckEncapsKey(SSFMLKEMParam_t p, const uint8_t *ek, size_t ekLen);
+bool SSFMLKEMCheckDecapsKey(SSFMLKEMParam_t p, const uint8_t *dk, size_t dkLen);
+#endif /* SSF_MLKEM_ENABLE */
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_MLKEM_UNIT_TEST == 1
@@ -107,6 +126,9 @@ void _SSFMLKEMUTEncapsInternal(SSFMLKEMParam_t p, const uint8_t *ek, const uint8
                                uint8_t k[SSF_MLKEM_SHARED_SIZE], uint8_t *c);
 void _SSFMLKEMUTDecapsInternal(SSFMLKEMParam_t p, const uint8_t *dk, const uint8_t *c,
                                uint8_t k[SSF_MLKEM_SHARED_SIZE]);
+
+/* Test-only: true makes the module's entropy requests fail (KeyGen / Encaps error paths). */
+extern bool _SSFMLKEMUTEntropyFail;
 #endif /* SSF_MLKEM_ENABLE */
 #endif /* SSF_CONFIG_MLKEM_UNIT_TEST */
 

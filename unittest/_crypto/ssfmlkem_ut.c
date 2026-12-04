@@ -58,11 +58,37 @@
 #define SSF_MLKEM_UT_ACVP (1u)
 #endif
 
+/* 1 runs the C2SP Wycheproof ML-KEM vectors (T17); 0 leaves them out. */
+#ifndef SSF_MLKEM_UT_WYCHEPROOF
+#define SSF_MLKEM_UT_WYCHEPROOF (1u)
+#endif
+
+/* 1 runs the C2SP CCTV modulus, strcmp and unluckysample vectors (T14, T18); 0 leaves them out. */
+#ifndef SSF_MLKEM_UT_CCTV
+#define SSF_MLKEM_UT_CCTV (1u)
+#endif
+
+/* Cases per enabled set of the CCTV accumulated test (T18): 1000 or 10000 (the CCTV count), */
+/* the two counts whose digests are known; 0 leaves the test out.                            */
+#ifndef SSF_MLKEM_UT_ACCUMULATED_COUNT
+#define SSF_MLKEM_UT_ACCUMULATED_COUNT (1000u)
+#endif
+#if (SSF_MLKEM_UT_ACCUMULATED_COUNT != 0u) && (SSF_MLKEM_UT_ACCUMULATED_COUNT != 1000u) && \
+    (SSF_MLKEM_UT_ACCUMULATED_COUNT != 10000u)
+#error SSF_MLKEM_UT_ACCUMULATED_COUNT must be 0, 1000 or 10000.
+#endif
+
 #if SSF_MLKEM_UT_CCTV_INTERMEDIATE == 1
 #include "cctv_mlkem_intermediate.h"
 #endif
 #if SSF_MLKEM_UT_ACVP == 1
 #include "acvp_mlkem.h"
+#endif
+#if SSF_MLKEM_UT_WYCHEPROOF == 1
+#include "wycheproof_mlkem.h"
+#endif
+#if SSF_MLKEM_UT_CCTV == 1
+#include "cctv_mlkem.h"
 #endif
 
 #define UT_N (SSF_MLKEM_N)
@@ -246,7 +272,8 @@ static const _UTSet_t _utSets[] =
 };
 #define UT_SET_COUNT (sizeof(_utSets) / sizeof(_utSets[0]))
 
-#if (SSF_MLKEM_UT_CCTV_INTERMEDIATE == 1) || (SSF_MLKEM_UT_ACVP == 1)
+#if (SSF_MLKEM_UT_CCTV_INTERMEDIATE == 1) || (SSF_MLKEM_UT_ACVP == 1) || \
+    (SSF_MLKEM_UT_WYCHEPROOF == 1) || (SSF_MLKEM_UT_CCTV == 1)
 /* Returns the enabled set with parameter-set number n (512, 768, 1024). */
 static const _UTSet_t *_UTFindSet(uint16_t n)
 {
@@ -258,7 +285,7 @@ static const _UTSet_t *_UTFindSet(uint16_t n)
     SSF_ASSERT(false);
     return NULL;
 }
-#endif /* SSF_MLKEM_UT_CCTV_INTERMEDIATE || SSF_MLKEM_UT_ACVP */
+#endif /* any vector source */
 
 static uint8_t _utEk[SSF_MLKEM_1024_EK_SIZE];
 static uint8_t _utDk[SSF_MLKEM_1024_DK_SIZE];
@@ -535,7 +562,38 @@ static void _UTACVPSet(const SSFMLKEMACVPSet_t *vs)
     for (i = 0; i < vs->decapCount; i++)
     {
         const SSFMLKEMACVPDecap_t *t = &vs->decap[i];
-        _SSFMLKEMUTDecapsInternal(st->p, t->dk, t->c, k);
+        _SSFMLKEMUTDecapsInternal(st->p, t->key, t->c, k);
+        SSF_ASSERT(memcmp(k, t->k, 32u) == 0);
+    }
+
+    /* T14 / T15: the encapsulation- and decapsulation-key check groups */
+    for (i = 0; i < vs->ekCheckCount; i++)
+    {
+        const SSFMLKEMACVPKeyCheck_t *t = &vs->ekCheck[i];
+        SSF_ASSERT(SSFMLKEMCheckEncapsKey(st->p, t->key, st->ekLen) == (t->pass != 0u));
+        SSF_ASSERT(SSFMLKEMEncaps(st->p, t->key, st->ekLen, _utC, sizeof(_utC), k) ==
+                   (t->pass != 0u));
+    }
+    for (i = 0; i < vs->dkCheckCount; i++)
+    {
+        const SSFMLKEMACVPKeyCheck_t *t = &vs->dkCheck[i];
+        SSF_ASSERT(SSFMLKEMCheckDecapsKey(st->p, t->key, st->dkLen) == (t->pass != 0u));
+    }
+
+    /* T16: decapsulation through the public functions, expanded keys and seeds (tr1) */
+    for (i = 0; i < vs->decapCount; i++)
+    {
+        const SSFMLKEMACVPDecap_t *t = &vs->decap[i];
+        SSF_ASSERT(SSFMLKEMDecaps(st->p, t->key, st->dkLen, t->c, st->cLen, k));
+        SSF_ASSERT(memcmp(k, t->k, 32u) == 0);
+    }
+    for (i = 0; i < vs->decapSeedCount; i++)
+    {
+        const SSFMLKEMACVPDecap_t *t = &vs->decapSeed[i];
+        SSF_ASSERT(SSFMLKEMDecapsFromSeed(st->p, t->key, t->c, st->cLen, k));
+        SSF_ASSERT(memcmp(k, t->k, 32u) == 0);
+        SSFMLKEMExpandKey(st->p, t->key, _utEk, sizeof(_utEk), _utDk, sizeof(_utDk));
+        SSF_ASSERT(SSFMLKEMDecaps(st->p, _utDk, st->dkLen, t->c, st->cLen, k));
         SSF_ASSERT(memcmp(k, t->k, 32u) == 0);
     }
 }
@@ -765,6 +823,513 @@ static void _UTCCTVSet2(const SSFMLKEMCCTVInt_t *tv)
     SSF_ASSERT(memcmp(kk, tv->KBar, 32u) == 0);
 }
 #endif /* SSF_MLKEM_UT_CCTV_INTERMEDIATE */
+
+/* --------------------------------------------------------------------------------------------- */
+/* T13..T21 helpers: the public API.                                                             */
+/* --------------------------------------------------------------------------------------------- */
+#if SSF_MLKEM_UT_WYCHEPROOF == 1
+/* Returns true if SHA3-256(data) equals digest. */
+static bool _UTSha3Eq(const uint8_t *data, size_t len, const uint8_t *digest)
+{
+    uint8_t h[32];
+    SSFSHA3_256(data, len, h, sizeof(h));
+    return memcmp(h, digest, sizeof(h)) == 0;
+}
+#endif /* SSF_MLKEM_UT_WYCHEPROOF */
+
+/* Returns true if the len bytes at b are all zero. */
+static bool _UTIsZero(const uint8_t *b, size_t len)
+{
+    size_t i;
+    for (i = 0; i < len; i++)
+    {
+        if (b[i] != 0u) return false;
+    }
+    return true;
+}
+
+/* Sets 12-bit coefficient i of a ByteEncode_12 string to v. */
+static void _UTSet12(uint8_t *b, uint32_t i, uint16_t v)
+{
+    uint8_t *p = &b[3u * (i >> 1)];
+    if ((i & 1u) == 0u)
+    {
+        p[0] = (uint8_t)v;
+        p[1] = (uint8_t)((p[1] & 0xF0u) | (v >> 8));
+    }
+    else
+    {
+        p[1] = (uint8_t)((p[1] & 0x0Fu) | ((v & 0x0Fu) << 4));
+        p[2] = (uint8_t)(v >> 4);
+    }
+}
+
+/* Returns 12-bit coefficient i of a ByteEncode_12 string. */
+static uint16_t _UTGet12(const uint8_t *b, uint32_t i)
+{
+    const uint8_t *p = &b[3u * (i >> 1)];
+    if ((i & 1u) == 0u) return (uint16_t)(p[0] | ((p[1] & 0x0Fu) << 8));
+    return (uint16_t)((p[1] >> 4) | (p[2] << 4));
+}
+
+/* Asserts that Encaps refuses ek (ekLen bytes) and zeroes its outputs, and that */
+/* CheckEncapsKey agrees.                                                        */
+static void _UTEkBad(const _UTSet_t *st, const uint8_t *ek, size_t ekLen)
+{
+    uint8_t k[32];
+
+    SSF_ASSERT(SSFMLKEMCheckEncapsKey(st->p, ek, ekLen) == false);
+    memset(_utC2, 0xA5, sizeof(_utC2));
+    memset(k, 0xA5, sizeof(k));
+    SSF_ASSERT(SSFMLKEMEncaps(st->p, ek, ekLen, _utC2, sizeof(_utC2), k) == false);
+    SSF_ASSERT(_UTIsZero(_utC2, st->cLen) && _UTIsZero(k, sizeof(k)));
+}
+
+/* Asserts that Decaps refuses (dk, c) and zeroes the key. */
+static void _UTDecapsBad(const _UTSet_t *st, const uint8_t *dk, size_t dkLen, const uint8_t *c,
+                         size_t cLen)
+{
+    uint8_t k[32];
+
+    memset(k, 0xA5, sizeof(k));
+    SSF_ASSERT(SSFMLKEMDecaps(st->p, dk, dkLen, c, cLen, k) == false);
+    SSF_ASSERT(_UTIsZero(k, sizeof(k)));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T13, T14, T15, T21 of one enabled parameter set.                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTPublicSet(const _UTSet_t *st)
+{
+    static uint8_t ek2[SSF_MLKEM_1024_EK_SIZE];
+    static uint8_t dk2[SSF_MLKEM_1024_DK_SIZE];
+    uint8_t seed[SSF_MLKEM_SEED_SIZE];
+    uint8_t seed2[SSF_MLKEM_SEED_SIZE];
+    uint8_t k1[32];
+    uint8_t k2[32];
+    uint8_t k3[32];
+    uint8_t kb[32];
+    uint32_t i;
+    uint32_t n;
+    uint16_t v;
+
+    /* ---- T13: KeyGen -> Encaps -> Decaps / DecapsFromSeed; ExpandKey; rejection ---- */
+    for (n = 0; n < 50u; n++)
+    {
+        uint32_t pos = _UTRand() % st->cLen;
+
+        SSF_ASSERT(SSFMLKEMKeyGen(st->p, _utEk, sizeof(_utEk), seed));
+        if (n == 0u) memcpy(seed2, seed, sizeof(seed));
+        else if (n == 1u) SSF_ASSERT(memcmp(seed, seed2, sizeof(seed)) != 0);
+        SSFMLKEMExpandKey(st->p, seed, ek2, sizeof(ek2), _utDk, sizeof(_utDk));
+        SSF_ASSERT(memcmp(ek2, _utEk, st->ekLen) == 0);
+        _SSFMLKEMUTKeyGenInternal(st->p, seed, &seed[32], ek2, dk2);
+        SSF_ASSERT(memcmp(dk2, _utDk, st->dkLen) == 0);
+        SSF_ASSERT(SSFMLKEMCheckEncapsKey(st->p, _utEk, st->ekLen));
+        SSF_ASSERT(SSFMLKEMCheckDecapsKey(st->p, _utDk, st->dkLen));
+
+        SSF_ASSERT(SSFMLKEMEncaps(st->p, _utEk, st->ekLen, _utC, sizeof(_utC), k1));
+        SSF_ASSERT(SSFMLKEMDecaps(st->p, _utDk, st->dkLen, _utC, st->cLen, k2));
+        SSF_ASSERT(memcmp(k1, k2, 32u) == 0);
+        SSF_ASSERT(SSFMLKEMDecapsFromSeed(st->p, seed, _utC, st->cLen, k3));
+        SSF_ASSERT(memcmp(k1, k3, 32u) == 0);
+
+        memcpy(_utC2, _utC, st->cLen);
+        _utC2[pos] ^= (uint8_t)(1u << (n % 8u));
+        _UTJ(kb, &seed[32], _utC2, st->cLen);
+        SSF_ASSERT(SSFMLKEMDecaps(st->p, _utDk, st->dkLen, _utC2, st->cLen, k2));
+        SSF_ASSERT(memcmp(k2, kb, 32u) == 0);
+        SSF_ASSERT(SSFMLKEMDecapsFromSeed(st->p, seed, _utC2, st->cLen, k3));
+        SSF_ASSERT(memcmp(k3, kb, 32u) == 0);
+    }
+
+    /* Random ciphertexts: DecapsFromSeed agrees with Decaps */
+    for (n = 0; n < 20u; n++)
+    {
+        _UTRandBytes(_utC2, st->cLen);
+        SSF_ASSERT(SSFMLKEMDecaps(st->p, _utDk, st->dkLen, _utC2, st->cLen, k2));
+        SSF_ASSERT(SSFMLKEMDecapsFromSeed(st->p, seed, _utC2, st->cLen, k3));
+        SSF_ASSERT(memcmp(k2, k3, 32u) == 0);
+    }
+
+    /* Entropy failure: KeyGen and Encaps return false with their outputs zeroed */
+    _SSFMLKEMUTEntropyFail = true;
+    memset(ek2, 0xA5, sizeof(ek2));
+    memset(seed2, 0xA5, sizeof(seed2));
+    SSF_ASSERT(SSFMLKEMKeyGen(st->p, ek2, sizeof(ek2), seed2) == false);
+    SSF_ASSERT(_UTIsZero(ek2, st->ekLen) && _UTIsZero(seed2, sizeof(seed2)));
+    memset(_utC2, 0xA5, sizeof(_utC2));
+    memset(k1, 0xA5, sizeof(k1));
+    SSF_ASSERT(SSFMLKEMEncaps(st->p, _utEk, st->ekLen, _utC2, sizeof(_utC2), k1) == false);
+    SSF_ASSERT(_UTIsZero(_utC2, st->cLen) && _UTIsZero(k1, sizeof(k1)));
+    _SSFMLKEMUTEntropyFail = false;
+
+    /* ---- T14: FIPS 203 7.2 on a valid ek ---- */
+    memcpy(ek2, _utEk, st->ekLen);
+    for (i = 0; i < 256u * st->k; i++)
+    {
+        uint16_t old = _UTGet12(ek2, i);
+
+        _UTSet12(ek2, i, (uint16_t)(UT_Q - 1u));
+        SSF_ASSERT(SSFMLKEMCheckEncapsKey(st->p, ek2, st->ekLen));
+        _UTSet12(ek2, i, (uint16_t)UT_Q);
+        SSF_ASSERT(SSFMLKEMCheckEncapsKey(st->p, ek2, st->ekLen) == false);
+        _UTSet12(ek2, i, 4095u);
+        SSF_ASSERT(SSFMLKEMCheckEncapsKey(st->p, ek2, st->ekLen) == false);
+        _UTSet12(ek2, i, old);
+    }
+    SSF_ASSERT(memcmp(ek2, _utEk, st->ekLen) == 0);
+    for (v = (uint16_t)UT_Q; v < 4096u; v++)
+    {
+        _UTSet12(ek2, 0, v);
+        _UTEkBad(st, ek2, st->ekLen);
+        _UTSet12(ek2, 0, _UTGet12(_utEk, 0));
+        _UTSet12(ek2, (256u * st->k) - 1u, v);
+        _UTEkBad(st, ek2, st->ekLen);
+        _UTSet12(ek2, (256u * st->k) - 1u, _UTGet12(_utEk, (256u * st->k) - 1u));
+    }
+    _UTEkBad(st, _utEk, st->ekLen - 1u);
+    _UTEkBad(st, _utEk, st->ekLen + 1u);
+    _UTEkBad(st, _utEk, 0);
+
+    /* ---- T15: FIPS 203 7.3: H(ek) in dk, dk and c lengths ---- */
+    SSF_ASSERT(SSFMLKEMEncaps(st->p, _utEk, st->ekLen, _utC, sizeof(_utC), k1));
+    memcpy(dk2, _utDk, st->dkLen);
+    for (i = 768u * st->k + 32u; i < 768u * st->k + 64u; i++)
+    {
+        dk2[i] ^= 0x01u;
+        SSF_ASSERT(SSFMLKEMCheckDecapsKey(st->p, dk2, st->dkLen) == false);
+        _UTDecapsBad(st, dk2, st->dkLen, _utC, st->cLen);
+        dk2[i] ^= 0x01u;
+    }
+    dk2[384u * st->k] ^= 0x80u;   /* First byte of the embedded ek */
+    SSF_ASSERT(SSFMLKEMCheckDecapsKey(st->p, dk2, st->dkLen) == false);
+    _UTDecapsBad(st, dk2, st->dkLen, _utC, st->cLen);
+    dk2[384u * st->k] ^= 0x80u;
+    SSF_ASSERT(SSFMLKEMCheckDecapsKey(st->p, dk2, st->dkLen));
+    SSF_ASSERT(SSFMLKEMCheckDecapsKey(st->p, dk2, st->dkLen - 1u) == false);
+    SSF_ASSERT(SSFMLKEMCheckDecapsKey(st->p, dk2, st->dkLen + 1u) == false);
+    _UTDecapsBad(st, dk2, st->dkLen - 1u, _utC, st->cLen);
+    _UTDecapsBad(st, dk2, st->dkLen + 1u, _utC, st->cLen);
+    _UTDecapsBad(st, dk2, st->dkLen, _utC, st->cLen - 1u);
+    _UTDecapsBad(st, dk2, st->dkLen, _utC, st->cLen + 1u);
+    _UTDecapsBad(st, dk2, st->dkLen, _utC, 0);
+    memset(k3, 0xA5, sizeof(k3));
+    SSF_ASSERT(SSFMLKEMDecapsFromSeed(st->p, seed, _utC, st->cLen - 1u, k3) == false);
+    SSF_ASSERT(_UTIsZero(k3, sizeof(k3)));
+    SSF_ASSERT(SSFMLKEMDecapsFromSeed(st->p, seed, _utC, st->cLen + 1u, k3) == false);
+    SSF_ASSERT(SSFMLKEMDecapsFromSeed(st->p, seed, _utC, 0, k3) == false);
+    SSF_ASSERT(SSFMLKEMDecaps(st->p, dk2, st->dkLen, _utC, st->cLen, k2));
+    SSF_ASSERT(memcmp(k1, k2, 32u) == 0);
+
+    /* ---- T21: each public call wipes one workspace; outputs as without the hook ---- */
+    {
+        size_t minLen = (size_t)(st->k + 2u) * UT_N * sizeof(uint16_t);
+
+        _UTScrubStart();
+        SSFMLKEMExpandKey(st->p, seed, ek2, sizeof(ek2), dk2, sizeof(dk2));
+        _UTScrubCheck(minLen);
+        SSF_ASSERT(memcmp(dk2, _utDk, st->dkLen) == 0);
+        _UTScrubStart();
+        SSF_ASSERT(SSFMLKEMKeyGen(st->p, ek2, sizeof(ek2), seed2));
+        _UTScrubCheck(minLen);
+        _UTScrubStart();
+        SSF_ASSERT(SSFMLKEMEncaps(st->p, _utEk, st->ekLen, _utC, sizeof(_utC), k1));
+        _UTScrubCheck(minLen);
+        _UTScrubStart();
+        SSF_ASSERT(SSFMLKEMDecaps(st->p, _utDk, st->dkLen, _utC, st->cLen, k2));
+        _UTScrubCheck(minLen);
+        _UTScrubStart();
+        SSF_ASSERT(SSFMLKEMDecapsFromSeed(st->p, seed, _utC, st->cLen, k3));
+        _UTScrubCheck(minLen + (UT_N * sizeof(uint16_t)));
+        SSF_ASSERT((memcmp(k1, k2, 32u) == 0) && (memcmp(k1, k3, 32u) == 0));
+    }
+}
+
+#if SSF_MLKEM_UT_WYCHEPROOF == 1
+/* --------------------------------------------------------------------------------------------- */
+/* T17: C2SP Wycheproof vectors of one set.                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTWPSet(const SSFMLKEMWPSet_t *vs)
+{
+    const _UTSet_t *st = _UTFindSet(vs->paramSet);
+    uint8_t k[32];
+    uint32_t i;
+
+    for (i = 0; i < vs->decapsCount; i++)
+    {
+        const SSFMLKEMWPDecaps_t *t = &vs->decaps[i];
+        if (t->valid != 0u)
+        {
+            SSF_ASSERT(SSFMLKEMDecapsFromSeed(st->p, t->seed, t->c, t->cLen, k));
+            SSF_ASSERT(memcmp(k, t->k, 32u) == 0);
+            SSFMLKEMExpandKey(st->p, t->seed, _utEk, sizeof(_utEk), _utDk, sizeof(_utDk));
+            SSF_ASSERT(_UTSha3Eq(_utEk, st->ekLen, t->ekHash));
+            SSF_ASSERT(SSFMLKEMDecaps(st->p, _utDk, st->dkLen, t->c, t->cLen, k));
+            SSF_ASSERT(memcmp(k, t->k, 32u) == 0);
+        }
+        else
+        {
+            memset(k, 0xA5, sizeof(k));
+            SSF_ASSERT(SSFMLKEMDecapsFromSeed(st->p, t->seed, t->c, t->cLen, k) == false);
+            SSF_ASSERT(_UTIsZero(k, sizeof(k)));
+            SSFMLKEMExpandKey(st->p, t->seed, _utEk, sizeof(_utEk), _utDk, sizeof(_utDk));
+            _UTDecapsBad(st, _utDk, st->dkLen, t->c, t->cLen);
+        }
+    }
+    for (i = 0; i < vs->encapsCount; i++)
+    {
+        const SSFMLKEMWPEncaps_t *t = &vs->encaps[i];
+        if (t->valid != 0u)
+        {
+            SSF_ASSERT(SSFMLKEMCheckEncapsKey(st->p, t->ek, t->ekLen));
+            _SSFMLKEMUTEncapsInternal(st->p, t->ek, t->m, k, _utC);
+            SSF_ASSERT(_UTSha3Eq(_utC, st->cLen, t->cHash));
+            SSF_ASSERT(memcmp(k, t->k, 32u) == 0);
+            SSF_ASSERT(SSFMLKEMEncaps(st->p, t->ek, t->ekLen, _utC, sizeof(_utC), k));
+        }
+        else
+        {
+            _UTEkBad(st, t->ek, t->ekLen);
+        }
+    }
+    for (i = 0; i < vs->keyGenCount; i++)
+    {
+        const SSFMLKEMWPKeyGen_t *t = &vs->keyGen[i];
+        SSFMLKEMExpandKey(st->p, t->seed, _utEk, sizeof(_utEk), _utDk, sizeof(_utDk));
+        SSF_ASSERT(_UTSha3Eq(_utEk, st->ekLen, t->ekHash));
+        SSF_ASSERT(_UTSha3Eq(_utDk, st->dkLen, t->dkHash));
+    }
+    for (i = 0; i < vs->semiCount; i++)
+    {
+        const SSFMLKEMWPSemi_t *t = &vs->semi[i];
+        if (t->valid != 0u)
+        {
+            SSF_ASSERT(SSFMLKEMDecaps(st->p, t->dk, t->dkLen, t->c, t->cLen, k));
+            SSF_ASSERT(memcmp(k, t->k, 32u) == 0);
+        }
+        else
+        {
+            _UTDecapsBad(st, t->dk, t->dkLen, t->c, t->cLen);
+        }
+    }
+}
+#endif /* SSF_MLKEM_UT_WYCHEPROOF */
+
+#if SSF_MLKEM_UT_CCTV == 1
+/* --------------------------------------------------------------------------------------------- */
+/* T14 / T18: C2SP CCTV modulus, strcmp and unluckysample vectors of one set.                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTCCTVVecSet(const SSFMLKEMCCTV_t *vs)
+{
+    static uint8_t ek[SSF_MLKEM_1024_EK_SIZE];
+    const _UTSet_t *st = _UTFindSet(vs->paramSet);
+    uint8_t k[32];
+    uint32_t i;
+
+    SSF_ASSERT(SSFMLKEMDecaps(st->p, vs->strcmpDk, st->dkLen, vs->strcmpC, st->cLen, k));
+    SSF_ASSERT(memcmp(k, vs->strcmpK, 32u) == 0);
+
+    SSF_ASSERT(SSFMLKEMCheckEncapsKey(st->p, vs->unluckyEk, st->ekLen));
+    _SSFMLKEMUTEncapsInternal(st->p, vs->unluckyEk, vs->unluckyM, k, _utC);
+    SSF_ASSERT(memcmp(_utC, vs->unluckyC, st->cLen) == 0);
+    SSF_ASSERT(memcmp(k, vs->unluckyK, 32u) == 0);
+    SSF_ASSERT(SSFMLKEMDecaps(st->p, vs->unluckyDk, st->dkLen, vs->unluckyC, st->cLen, k));
+    SSF_ASSERT(memcmp(k, vs->unluckyK, 32u) == 0);
+
+    SSF_ASSERT(SSFMLKEMCheckEncapsKey(st->p, vs->modBaseEk, st->ekLen));
+    for (i = 0; i < vs->modCount; i++)
+    {
+        memcpy(ek, vs->modBaseEk, st->ekLen);
+        _UTSet12(ek, vs->modPairs[2u * i], vs->modPairs[(2u * i) + 1u]);
+        _UTEkBad(st, ek, st->ekLen);
+    }
+}
+#endif /* SSF_MLKEM_UT_CCTV */
+
+#if SSF_MLKEM_UT_ACCUMULATED_COUNT != 0u
+/* --------------------------------------------------------------------------------------------- */
+/* T18: the C2SP CCTV accumulated test of one set. A SHAKE128 stream with empty input draws d,  */
+/* z, m and a random ciphertext per case; ek, dk, c, K and the K of the random ciphertext go    */
+/* into a running SHAKE128 whose first 32 bytes are compared at the end. CCTV publishes digests */
+/* for the FIPS 203 draft's key generation; these are for the final standard, computed by SSF  */
+/* and by OpenSSL (black box), which agree.                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTAccumulated(const _UTSet_t *st)
+{
+#if SSF_MLKEM_UT_ACCUMULATED_COUNT == 1000u
+    static const char *expect[3] = {
+        "9144b1054d29546b0f7fdd2e48dbb6d68c573dd468845c5e97eb2dba77a8f1e9",
+        "5706194c22e3e0977b570e636de7364abce0609b341433cc4eb48062080b7c76",
+        "df23d235ef494a38b2de2deda2704bb1312dd88ef6987ec4fc6f08fe5963ed7f" };
+#else
+    static const char *expect[3] = {
+        "705dcffc87f4e67e35a09dcaa31772e86f3341bd3ccf1e78a5fef99ae6a35a13",
+        "f959d18d3d1180121433bf0e05f11e7908cf9d03edc150b2b07cb90bef5bc1c1",
+        "e3bf82b013307b2e9d47dde791ff6dfc82e694e6382404abdb948b908b75bad5" };
+#endif
+    static SSFSHA3Context_t rng;
+    static SSFSHA3Context_t acc;
+    uint8_t seed[64];
+    uint8_t m[32];
+    uint8_t k1[32];
+    uint8_t k2[32];
+    uint8_t h[32];
+    char hex[65];
+    uint32_t n;
+
+    SSFSHAKE128Begin(&rng);
+    SSFSHAKE128Begin(&acc);
+    for (n = 0; n < SSF_MLKEM_UT_ACCUMULATED_COUNT; n++)
+    {
+        SSFSHAKESqueeze(&rng, seed, sizeof(seed));
+        SSFSHAKESqueeze(&rng, m, sizeof(m));
+        SSFSHAKESqueeze(&rng, _utC2, st->cLen);
+        SSFMLKEMExpandKey(st->p, seed, _utEk, sizeof(_utEk), _utDk, sizeof(_utDk));
+        _SSFMLKEMUTEncapsInternal(st->p, _utEk, m, k1, _utC);
+        SSF_ASSERT(SSFMLKEMDecaps(st->p, _utDk, st->dkLen, _utC, st->cLen, k2));
+        SSF_ASSERT(memcmp(k1, k2, 32u) == 0);
+        SSFSHAKEAbsorb(&acc, _utEk, st->ekLen);
+        SSFSHAKEAbsorb(&acc, _utDk, st->dkLen);
+        SSFSHAKEAbsorb(&acc, _utC, st->cLen);
+        SSFSHAKEAbsorb(&acc, k1, 32u);
+        SSF_ASSERT(SSFMLKEMDecaps(st->p, _utDk, st->dkLen, _utC2, st->cLen, k2));
+        if ((n % 8u) == 0u)
+        {
+            SSF_ASSERT(SSFMLKEMDecapsFromSeed(st->p, seed, _utC2, st->cLen, k1));
+            SSF_ASSERT(memcmp(k1, k2, 32u) == 0);
+        }
+        SSFSHAKEAbsorb(&acc, k2, 32u);
+    }
+    SSFSHAKESqueeze(&acc, h, sizeof(h));
+    SSFSHAKEDeInit(&acc);
+    SSFSHAKEDeInit(&rng);
+    for (n = 0; n < 32u; n++) snprintf(&hex[2u * n], 3, "%02x", h[n]);
+    SSF_ASSERT(strcmp(hex, expect[(st->n == 512u) ? 0 : ((st->n == 768u) ? 1 : 2)]) == 0);
+}
+#endif /* SSF_MLKEM_UT_ACCUMULATED_COUNT */
+
+#if SSF_MLKEM_OSSL_VERIFY == 1
+/* --------------------------------------------------------------------------------------------- */
+/* T19: OpenSSL encapsulates to SSF's keys and decapsulates SSF's ciphertexts.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTOpenSSLPublicSet(const _UTSet_t *st)
+{
+    char name[16];
+    uint32_t n;
+
+    snprintf(name, sizeof(name), "ML-KEM-%u", (unsigned)st->n);
+    for (n = 0; n < 100u; n++)
+    {
+        uint8_t seed[64];
+        uint8_t k1[32];
+        uint8_t k2[32];
+        static uint8_t buf[SSF_MLKEM_1024_DK_SIZE];
+        size_t len;
+        size_t klen;
+        EVP_PKEY_CTX *ctx;
+        EVP_PKEY *pkey = NULL;
+        OSSL_PARAM params[2];
+
+        /* OpenSSL encapsulates to SSF's ek; SSF decapsulates */
+        SSF_ASSERT(SSFMLKEMKeyGen(st->p, _utEk, sizeof(_utEk), seed));
+        ctx = EVP_PKEY_CTX_new_from_name(NULL, name, NULL);
+        SSF_ASSERT((ctx != NULL) && (EVP_PKEY_fromdata_init(ctx) == 1));
+        params[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, _utEk, st->ekLen);
+        params[1] = OSSL_PARAM_construct_end();
+        SSF_ASSERT(EVP_PKEY_fromdata(ctx, &pkey, EVP_PKEY_PUBLIC_KEY, params) == 1);
+        EVP_PKEY_CTX_free(ctx);
+        ctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+        SSF_ASSERT((ctx != NULL) && (EVP_PKEY_encapsulate_init(ctx, NULL) == 1));
+        len = sizeof(buf);
+        klen = sizeof(k1);
+        SSF_ASSERT(EVP_PKEY_encapsulate(ctx, buf, &len, k1, &klen) == 1);
+        SSF_ASSERT((len == st->cLen) && (klen == 32u));
+        EVP_PKEY_CTX_free(ctx);
+        EVP_PKEY_free(pkey);
+        pkey = NULL;
+        SSF_ASSERT(SSFMLKEMDecapsFromSeed(st->p, seed, buf, len, k2));
+        SSF_ASSERT(memcmp(k1, k2, 32u) == 0);
+        SSFMLKEMExpandKey(st->p, seed, _utEk, sizeof(_utEk), _utDk, sizeof(_utDk));
+        SSF_ASSERT(SSFMLKEMDecaps(st->p, _utDk, st->dkLen, buf, len, k2));
+        SSF_ASSERT(memcmp(k1, k2, 32u) == 0);
+
+        /* SSF encapsulates to OpenSSL's ek; OpenSSL decapsulates */
+        ctx = EVP_PKEY_CTX_new_from_name(NULL, name, NULL);
+        SSF_ASSERT((ctx != NULL) && (EVP_PKEY_keygen_init(ctx) == 1));
+        SSF_ASSERT(EVP_PKEY_generate(ctx, &pkey) == 1);
+        EVP_PKEY_CTX_free(ctx);
+        SSF_ASSERT(EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY, buf,
+                                                   sizeof(buf), &len) == 1);
+        SSF_ASSERT(SSFMLKEMEncaps(st->p, buf, len, _utC, sizeof(_utC), k1));
+        ctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+        SSF_ASSERT((ctx != NULL) && (EVP_PKEY_decapsulate_init(ctx, NULL) == 1));
+        klen = sizeof(k2);
+        SSF_ASSERT(EVP_PKEY_decapsulate(ctx, k2, &klen, _utC, st->cLen) == 1);
+        SSF_ASSERT((klen == 32u) && (memcmp(k1, k2, 32u) == 0));
+        EVP_PKEY_CTX_free(ctx);
+        EVP_PKEY_free(pkey);
+    }
+}
+#endif /* SSF_MLKEM_OSSL_VERIFY */
+
+/* T20: contract checks of the public functions on one enabled set. */
+static void _UTDBCPublic(const _UTSet_t *st)
+{
+    static uint8_t seed[SSF_MLKEM_SEED_SIZE];
+    static uint8_t k[32];
+    SSFMLKEMParam_t p = st->p;
+    size_t ekS = sizeof(_utEk);
+    size_t dkS = sizeof(_utDk);
+    size_t cS = sizeof(_utC);
+
+    SSF_ASSERT_TEST(SSFMLKEMKeyGen(SSF_MLKEM_PARAM_MIN, _utEk, ekS, seed));
+    SSF_ASSERT_TEST(SSFMLKEMKeyGen(SSF_MLKEM_PARAM_MAX, _utEk, ekS, seed));
+    SSF_ASSERT_TEST(SSFMLKEMKeyGen(p, NULL, ekS, seed));
+    SSF_ASSERT_TEST(SSFMLKEMKeyGen(p, _utEk, st->ekLen - 1u, seed));
+    SSF_ASSERT_TEST(SSFMLKEMKeyGen(p, _utEk, ekS, NULL));
+
+    SSF_ASSERT_TEST(SSFMLKEMExpandKey(SSF_MLKEM_PARAM_MAX, seed, _utEk, ekS, _utDk, dkS));
+    SSF_ASSERT_TEST(SSFMLKEMExpandKey(p, NULL, _utEk, ekS, _utDk, dkS));
+    SSF_ASSERT_TEST(SSFMLKEMExpandKey(p, seed, NULL, ekS, _utDk, dkS));
+    SSF_ASSERT_TEST(SSFMLKEMExpandKey(p, seed, _utEk, st->ekLen - 1u, _utDk, dkS));
+    SSF_ASSERT_TEST(SSFMLKEMExpandKey(p, seed, _utEk, ekS, NULL, dkS));
+    SSF_ASSERT_TEST(SSFMLKEMExpandKey(p, seed, _utEk, ekS, _utDk, st->dkLen - 1u));
+
+    SSF_ASSERT_TEST(SSFMLKEMEncaps(SSF_MLKEM_PARAM_MIN, _utEk, st->ekLen, _utC, cS, k));
+    SSF_ASSERT_TEST(SSFMLKEMEncaps(p, NULL, st->ekLen, _utC, cS, k));
+    SSF_ASSERT_TEST(SSFMLKEMEncaps(p, _utEk, st->ekLen, NULL, cS, k));
+    SSF_ASSERT_TEST(SSFMLKEMEncaps(p, _utEk, st->ekLen, _utC, st->cLen - 1u, k));
+    SSF_ASSERT_TEST(SSFMLKEMEncaps(p, _utEk, st->ekLen, _utC, cS, NULL));
+
+    SSF_ASSERT_TEST(SSFMLKEMDecaps(SSF_MLKEM_PARAM_MAX, _utDk, st->dkLen, _utC, st->cLen, k));
+    SSF_ASSERT_TEST(SSFMLKEMDecaps(p, NULL, st->dkLen, _utC, st->cLen, k));
+    SSF_ASSERT_TEST(SSFMLKEMDecaps(p, _utDk, st->dkLen, NULL, st->cLen, k));
+    SSF_ASSERT_TEST(SSFMLKEMDecaps(p, _utDk, st->dkLen, _utC, st->cLen, NULL));
+
+    SSF_ASSERT_TEST(SSFMLKEMDecapsFromSeed(SSF_MLKEM_PARAM_MIN, seed, _utC, st->cLen, k));
+    SSF_ASSERT_TEST(SSFMLKEMDecapsFromSeed(p, NULL, _utC, st->cLen, k));
+    SSF_ASSERT_TEST(SSFMLKEMDecapsFromSeed(p, seed, NULL, st->cLen, k));
+    SSF_ASSERT_TEST(SSFMLKEMDecapsFromSeed(p, seed, _utC, st->cLen, NULL));
+
+    SSF_ASSERT_TEST(SSFMLKEMCheckEncapsKey(SSF_MLKEM_PARAM_MAX, _utEk, st->ekLen));
+    SSF_ASSERT_TEST(SSFMLKEMCheckEncapsKey(p, NULL, st->ekLen));
+    SSF_ASSERT_TEST(SSFMLKEMCheckDecapsKey(SSF_MLKEM_PARAM_MIN, _utDk, st->dkLen));
+    SSF_ASSERT_TEST(SSFMLKEMCheckDecapsKey(p, NULL, st->dkLen));
+
+#if SSF_MLKEM_CONFIG_ENABLE_512 != 1
+    SSF_ASSERT_TEST(SSFMLKEMKeyGen(SSF_MLKEM_PARAM_512, _utEk, ekS, seed));
+    SSF_ASSERT_TEST(SSFMLKEMDecaps(SSF_MLKEM_PARAM_512, _utDk, 1632u, _utC, 768u, k));
+#endif
+#if SSF_MLKEM_CONFIG_ENABLE_768 != 1
+    SSF_ASSERT_TEST(SSFMLKEMEncaps(SSF_MLKEM_PARAM_768, _utEk, 1184u, _utC, cS, k));
+    SSF_ASSERT_TEST(SSFMLKEMDecapsFromSeed(SSF_MLKEM_PARAM_768, seed, _utC, 1088u, k));
+#endif
+#if SSF_MLKEM_CONFIG_ENABLE_1024 != 1
+    SSF_ASSERT_TEST(SSFMLKEMExpandKey(SSF_MLKEM_PARAM_1024, seed, _utEk, ekS, _utDk, dkS));
+    SSF_ASSERT_TEST(SSFMLKEMCheckEncapsKey(SSF_MLKEM_PARAM_1024, _utEk, 1568u));
+#endif
+}
 
 /* Contract checks of the seams, kept out of SSFMLKEMUnitTest so setjmp does not clobber its   */
 /* locals.                                                                                       */
@@ -1024,8 +1589,32 @@ void SSFMLKEMUnitTest(void)
     /* ---- T10..T12 per enabled set ---- */
     for (i = 0; i < UT_SET_COUNT; i++) _UTSet(&_utSets[i]);
 
-    /* ---- Contract checks of the seams ---- */
+    /* ---- T13..T15, T21: the public functions per enabled set ---- */
+    for (i = 0; i < UT_SET_COUNT; i++) _UTPublicSet(&_utSets[i]);
+
+#if SSF_MLKEM_UT_WYCHEPROOF == 1
+    /* ---- T17: C2SP Wycheproof ---- */
+    for (i = 0; i < SSF_WP_MLKEM_SET_COUNT; i++) _UTWPSet(&_wpMLKEMSets[i]);
+#endif /* SSF_MLKEM_UT_WYCHEPROOF */
+
+#if SSF_MLKEM_UT_CCTV == 1
+    /* ---- T14, T18: C2SP CCTV modulus, strcmp, unluckysample ---- */
+    for (i = 0; i < SSF_CCTV_MLKEM_SET_COUNT; i++) _UTCCTVVecSet(&_cctvMLKEMSets[i]);
+#endif /* SSF_MLKEM_UT_CCTV */
+
+#if SSF_MLKEM_UT_ACCUMULATED_COUNT != 0u
+    /* ---- T18: C2SP CCTV accumulated test, final-standard digests ---- */
+    for (i = 0; i < UT_SET_COUNT; i++) _UTAccumulated(&_utSets[i]);
+#endif /* SSF_MLKEM_UT_ACCUMULATED_COUNT */
+
+#if SSF_MLKEM_OSSL_VERIFY == 1
+    /* ---- T19: OpenSSL with the public functions ---- */
+    for (i = 0; i < UT_SET_COUNT; i++) _UTOpenSSLPublicSet(&_utSets[i]);
+#endif
+
+    /* ---- T20 and the seams: contract checks ---- */
     _UTDBC();
+    _UTDBCPublic(&_utSets[0]);
 }
 
 #else /* SSF_MLKEM_ENABLE */

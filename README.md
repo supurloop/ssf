@@ -266,8 +266,8 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
 | [Storage](_storage/ssfcfg.md) | Version-controlled interface for reliably storing configuration to NV storage | 450–480 B | 4.0–12 KB | 100 B | — | Yes |
-| [Flash File System](_storage/ssffs.md) | Power-fail-safe file system for small configuration files on NOR flash: atomic replace, previous-version fallback, wear levelling, optional AES-SIV encryption | 9.7–11 KB | — | 1.5–2.4 KB | — | Yes⁶⁶ |
-| [NOR Flash Simulator](_storage/ssffssim.md) | Strict NOR flash simulator with power-cut and fault injection, for host builds and tests of the file system | 1.7 KB | — | 560–580 B | — | No⁶⁷ |
+| [Flash File System](_storage/ssffs.md) | Power-fail-safe file system for small configuration files on NOR flash: atomic replace, previous-version fallback, wear levelling, optional AES-SIV encryption | 10–11 KB | — | 1.6–2.4 KB | — | Yes⁶⁶ |
+| [NOR Flash Simulator](_storage/ssffssim.md) | Strict NOR flash simulator with power-cut and fault injection, for host builds and tests of the file system | 2.0 KB | — | 580–600 B | — | No⁶⁷ |
 
 ⁶⁶ Each mounted volume has its own lock with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` enabled; `SSFFSFormat()` takes none, and two volumes on one device need the port to lock the bus. See [ssffs Threads](_storage/ssffs.md#notes).
 

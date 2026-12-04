@@ -128,10 +128,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 1.7 KB | — | 560–580 B | — |
+| 2.0 KB | — | 580–600 B | — |
 
 - No levers.
-- Peak stack is reached in `SSFFSSimErase()` drawing a torn pattern from `ssfprng`.
+- Peak stack is reached in `SSFFSSimProgram()` drawing a torn pattern from `ssfprng`.
 - `SSFFSSim_t` is caller-owned: 208 bytes on Cortex-M4 with the default
   `SSF_FS_SIM_MAX_UNREADABLE`, plus the device memory (`sectorCount x sectorSize`) and the
   optional erase-count array (4 bytes per sector).

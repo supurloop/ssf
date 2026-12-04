@@ -374,7 +374,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 9.7–11 KB | — | 1.5–2.4 KB | — |
+| 10–11 KB | — | 1.6–2.4 KB | — |
 
 - Levers: the low end is `SSF_FS_ENABLE_ENCRYPTION` `0`, `SSF_FS_MAX_SECTORS` `4`,
   `SSF_FS_MAX_FILES` `8`. The high end is encryption on, 32 sectors and 32 files. Encryption

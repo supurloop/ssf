@@ -26,7 +26,8 @@ Rules      : claude.ssf (coding and documentation style, DBC, bool/void returns,
              - Task and decision numbers are fixed once written; mark done in place.
              - No new target- or toolchain-specific code paths.
 Status     : DRAFT 2026-12-04. Work in worktree ../ssf-aessiv, branch aessiv (off mqtt 6c7f3f3).
-             Decisions: A01..A08 all decided 2026-12-04. Next: AESSIV-T01 per-task plan.
+             Decisions: A01..A08 all decided 2026-12-04. T01 detailed plan (section 6) written
+             2026-12-04; its decisions A09..A10 not yet asked.
 
 Layout
   Section 1  What the file system needs (consumer contract).
@@ -34,6 +35,7 @@ Layout
   Section 3  Design decisions A01..A08 (ask one at a time).
   Section 4  Tasks AESSIV-T01..T03, V01.
   Section 5  Working in parallel with the FS tasks.
+  Section 6  AESSIV-T01 detailed plan (ssfaescmac).
 
 
 1. CONSUMER CONTRACT (from fs_plan.txt)
@@ -228,3 +230,163 @@ AESSIV-V01  Cross-check and configurations.
     new _crypto files or this plan.
   - The FS session depends only on the A06 API (section 1 contract). If A06 changes from
     the recommendation, record the final signatures here so FS-M08 can pick them up.
+
+
+6. AESSIV-T01 DETAILED PLAN: ssfaescmac
+=======================================
+Written 2026-12-04, before the task starts. Where this differs from the T01 entry in section 4,
+this section wins. One commit, done TDD (6.9). Adds new module files and the wiring for them;
+code in existing modules is unchanged, but A10 (a) edits a comment in ssfaes.h.
+
+6.1 SCOPE
+  In : _crypto/ssfaescmac.h / .c / .md, unittest/_crypto/ssfaescmac_ut.c, the wiring in 6.6;
+       subkey generation, one-shot and incremental CMAC per A02/A03; the internal helpers S2V
+       needs (A09); spec vectors, incremental-equals-one-shot tests, DBC and zeroization tests.
+  Out: anything SIV (T02); full documentation, README rows and Resources figures (T03);
+       oracle-generated extra vectors, Wycheproof data, a fuzz harness (V01 or later); a
+       CMAC verify function (not in A03; callers compare tags with SSFCryptCTMemEq, and
+       ssfaescmac.md says so).
+
+6.2 FINDINGS THAT SHAPE THE DESIGN
+  - Vectors were checked while writing this plan, against OpenSSL 4.0.3 "openssl mac ... CMAC"
+    used as a black-box oracle (A08): the [4493] section 4 example (AES-128, key
+    2b7e1516..., message lengths 0, 16, 40, 64; tags bb1d6929..., 070a16b4..., dfa66747...,
+    51f0bebf...) and the [38B] AES-192 / AES-256 examples (same message; tags d17ddf46...,
+    9e99a7bf..., 8a1de5be..., a1d5df0e... and 028962f6..., 28a7023f..., aaf3d8f1...,
+    e1992190...). All 12 agree. The vectors still get checked against the RFC and NIST text
+    in S1, as the plan's Sources line requires.
+  - The [4493] example covers both branches of dbl: L = 7df76b0c... has its MSB clear
+    (K1 = L << 1), and K1 = fbeed618... has it set (K2 = (K1 << 1) xor Rb). T1 checks both.
+  - L = AES_K(0^128) is secret, so dbl must not branch on the MSB. It builds a mask from the
+    top bit, 0 - (b[0] >> 7), and XORs Rb & mask into the last byte.
+  - Hold-back: CMAC applies K1 or K2 to the final block, so Update must not encrypt a full
+    block until it knows more data follows. The running state is a single 16-byte
+    x = C_{i-1} xor (bytes of M_i received so far), plus a fill count. When the count is 16
+    and more data arrives, x = E_K(x) and the count resets to 0. End computes x xor K1 when
+    the count is 16; otherwise it XORs 0x80 into x[count], then
+    x xor K2. That gives E_K(x), and the tag is its first tagSize bytes ([38B]: T =
+    MSB_Tlen). No separate partial-block buffer is needed. The empty message (count 0, no
+    blocks) takes the padded path, as [4493] requires.
+  - S2V (T02) runs n + 2 CMACs under one key (zero block, each AD, final T). The A03 API
+    zeroizes on End, which would force a key schedule expansion per string. A09 covers this.
+  - The fast block call _SSFAESKSBlockEncryptNoCheck is commented in ssfaes.h as "Internal
+    to ssfaesgcm, ssfaesccm and ssfaesctr" (dbc_hot_audit.txt item C). A10 covers this.
+  - Wiring precedent: ssfmlkem T01 (commit 1a7dfb5). build-*.sh do not list sources, so no
+    change is needed there. ssfaesctr has no _opt header and no enable switch. ssfaescmac
+    needs neither, since A03 has no options.
+  - _crypto/ssfusexport.h lists the crypto modules for the export notice, but it lacks
+    ssfsha3 and ssfmlkem. That list is left alone here; raise it separately.
+
+6.3 DESIGN (_crypto/ssfaescmac.c)
+  Defines: SSF_AESCMAC_BLOCK_SIZE (SSF_AES_BLOCK_SIZE), SSF_AESCMAC_TAG_MIN_SIZE (8u),
+    SSF_AESCMAC_TAG_MAX_SIZE (16u), context magic 'ACMC' (0x41434D43ul).
+  Context (header, public struct as in ssfaesctr):
+    typedef struct SSFAESCMACContext
+    {
+        SSFAESKeySchedule_t sched;   /* expanded once at Begin (secret) */
+        uint8_t k1[16];              /* subkeys (secret) */
+        uint8_t k2[16];
+        uint8_t x[16];               /* chain value xor partial block (secret) */
+        size_t  xLen;                /* bytes of the current block in x, 0..16 */
+        uint32_t magic;
+    } SSFAESCMACContext_t;
+    Because of the hold-back, xLen at End is 0 only for the empty message (after a block is
+    encrypted, the byte that triggered it makes xLen >= 1), so no extra flag is needed.
+  static void _SSFAESCMACDblNoCheck(uint8_t b[16]): branch-free, as in 6.2.
+  Begin: DBC (ctx, magic not set, key, keyLen 16/24/32); key schedule; L = E_K(0); K1 = dbl(L);
+    K2 = dbl(K1); wipe L; x = 0, xLen = 0; magic set last (as in ssfaesctr).
+  Update: DBC (ctx, magic, data != NULL || dataLen == 0); hold-back loop per 6.2, encrypting
+    whole blocks straight from the input when x is empty and more than 16 bytes remain.
+  End: DBC (ctx, magic, tag, tagSize 8..16); final block per 6.2; copy tagSize bytes; wipe the
+    local full tag; SSFCryptSecureZero(ctx) (magic cleared with it).
+  DeInit: DBC (ctx, magic); SSFCryptSecureZero(ctx).
+  One-shot SSFAESCMAC: DBC as Begin + Update + End; local context zero-initialized; Begin /
+    Update / End (End wipes it).
+  Scrub hook: _SSFAESCMACScrubTestHook under SSF_CONFIG_AESCMAC_UNIT_TEST, fired after each
+    secret local (L, full tag) is wiped, the same pattern as ssfaesgcm.
+  Internal helpers for ssfaessiv (A09 (a)), declared in ssfaescmac.h under a "not a public
+    API" comment like _SSFAESKSBlockEncryptNoCheck:
+    void _SSFAESCMACDbl(uint8_t block[16]);
+    void _SSFAESCMACEndRestart(SSFAESCMACContext_t *ctx, uint8_t tag[16]);
+      Writes the full 16-byte tag, then resets x and xLen and keeps sched, k1, k2 and
+      magic, so the next Update starts a new message under the same key.
+
+6.4 API (_crypto/ssfaescmac.h), as decided in A03
+  void SSFAESCMAC(const uint8_t *key, size_t keyLen, const uint8_t *msg, size_t msgLen,
+                  uint8_t *tag, size_t tagSize);
+  void SSFAESCMACBegin(SSFAESCMACContext_t *ctx, const uint8_t *key, size_t keyLen);
+  void SSFAESCMACUpdate(SSFAESCMACContext_t *ctx, const uint8_t *data, size_t dataLen);
+  void SSFAESCMACEnd(SSFAESCMACContext_t *ctx, uint8_t *tag, size_t tagSize);
+  void SSFAESCMACDeInit(SSFAESCMACContext_t *ctx);
+  Plus the two internal helpers of 6.3, and, when SSF_CONFIG_AESCMAC_UNIT_TEST == 1,
+  void SSFAESCMACUnitTest(void) and the scrub hook pointer.
+
+6.5 CONFIGURATION
+  None: no _opt header and no ssfoptions.h change.
+
+6.6 WIRING (integration only, no module code)
+  ssfport.h: SSF_CONFIG_AESCMAC_UNIT_TEST (1u) next to AESCTR, and its line in the unit-test
+    OR list.
+  unittest/main.c: #include "ssfaescmac.h" and
+    { "ssfaescmac", "AES-CMAC (RFC 4493, SP 800-38B)", SSFAESCMACUnitTest } after ssfaesctr.
+  unittest/build.ninja, build-linux.ninja, build-asan.ninja,
+    unittest/tools/cross-test/build-cross.ninja.in: ssfaescmac.o, ssfaescmac_ut.o and the link
+    lists. unittest/ssf.vcxproj and .filters: ssfaescmac.c, ssfaescmac_ut.c, ssfaescmac.h.
+  _crypto/ssfaes.h: comment-only edit adding ssfaescmac to the
+    _SSFAESKSBlockEncryptNoCheck user list (if A10 (a)).
+  _crypto/README.md row and top-level README row: T03.
+
+6.7 TESTS (unittest/_crypto/ssfaescmac_ut.c)
+  T1  Subkeys [4493] 2.4 example: after Begin with the example key, ctx.k1 = fbeed618
+      35713366 7c85e08f 7236a8de and ctx.k2 = f7ddac30 6ae266cc f90bc11e e46d513b;
+      _SSFAESCMACDbl on 0x80 00..00 gives 00..87, and on 0x00..01 gives 00..02.
+  T2  [4493] section 4 examples 1..4 (one-shot).
+  T3  [38B] AES-192 and AES-256 examples, lengths 0, 16, 40, 64 (one-shot).
+  T4  Incremental equals one-shot, for all three keys: every single split point of the
+      64-byte message (and of lengths 0..64), every pair of split points of the 64-byte message
+      (2,145 cases per key), byte-at-a-time, and zero-length Updates interleaved.
+  T5  Truncation: for tagSize 8..16 the output equals the first tagSize bytes of the full tag,
+      and bytes past tagSize in the caller's buffer are untouched (guard bytes).
+  T6  Zeroization: after End and after DeInit, every byte of the context is 0; the scrub hook
+      sees L and the local full tag zeroed; one-shot leaves no state (hook check).
+  T7  _SSFAESCMACEndRestart: Begin, then for each [4493] message Update / EndRestart, gives the
+      four RFC tags in sequence under one key schedule; magic, k1 and k2 are unchanged
+      after each.
+  T8  DBC (SSF_ASSERT_TEST): NULL ctx / key / tag; keyLen 0, 8, 17, 25, 33; tagSize 7, 17;
+      data NULL with dataLen > 0; Begin on a begun context; Update / End / DeInit on a context
+      never begun, after End, and after DeInit; one-shot with the same bad arguments.
+  Mutation check, each must fail a test: (a) Rb 0x87 -> 0x86, (b) dbl drops the carry between
+      bytes, (c) K1 and K2 swapped, (d) pad byte 0x80 -> 0x01, (e) no hold-back (last full
+      block encrypted in Update), (f) empty message takes the K1 path, (g) tag copied from
+      the end of the block, (h) End does not zeroize, (i) EndRestart clears k1.
+
+6.8 CHECKS
+  The ninja build with no warnings. An ssfaescmac-only driver on the host and under ASan /
+  UBSan; under qemu on one big-endian and one 32-bit target (ssf-cross image). Cortex-M4 and
+  M0+ -Werror compile of ssfaescmac.c and ssfaescmac_ut.c. gcov on ssfaescmac.c, aiming for
+  100% lines and branches. SSF_CONFIG_AESCMAC_UNIT_TEST 0 compiles -Werror. Full ./ssf not run
+  unless asked.
+
+6.9 TDD SEQUENCE (one commit)
+  S1  Check the 6.2 vectors and citations against the [4493] / [38B] text. Wiring, header,
+      stub .c, T1..T8 written; red.
+  S2  Implement 6.3; T1..T8 green.
+  S3  Mutation check, gcov, ASan / UBSan, qemu runs, ARM compile, unit-test-off compile.
+  S4  Minimal ssfaescmac.md (purpose, API list, the SSFCryptCTMemEq note, sources, A08
+      statement; full docs in T03); record the result in 6.11. Commit.
+
+6.10 DECISIONS FOR THIS TASK (ask one at a time; not yet asked)
+  A09 Key reuse across messages, for S2V.
+      (a) Recommended: internal _SSFAESCMACEndRestart and _SSFAESCMACDbl (6.3), declared
+          as not public. The A03 API stays as decided.
+      (b) A public SSFAESCMACReset(ctx), useful to anyone MACing many messages under one key.
+          This adds to the A03 API.
+      (c) No reuse: S2V calls Begin per string (n + 2 key expansions per SIV operation) and
+          carries its own dbl.
+  A10 Block-encrypt call inside CMAC.
+      (a) Recommended: _SSFAESKSBlockEncryptNoCheck (the hot-path pattern of item C; the
+          context magic already guards the schedule), plus the comment-only edit to ssfaes.h.
+      (b) Public SSFAESKSBlockEncrypt with its DBC on every block; ssfaes.h unchanged.
+
+6.11 RESULT
+  (filled in when T01 is done)

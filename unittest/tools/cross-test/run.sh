@@ -58,7 +58,7 @@ if [ "$arch" = "all" ]; then
     for env in "$script_dir"/targets/*.env; do
         a=$(basename "$env" .env)
         log="build/cross/logs/$a.log"
-        ( "$0" "$a" >"$log" 2>&1 ) &
+        ( "$script_dir/run.sh" "$a" >"$log" 2>&1 ) &
         pid=$!
         printf '[run.sh] === %s spawned (pid %d) -> %s ===\n' "$a" "$pid" "$log"
         pids="$pids $a:$pid"

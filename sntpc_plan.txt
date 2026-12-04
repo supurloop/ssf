@@ -38,6 +38,8 @@ Status     : DRAFT 2026-12-03. Design decisions D01..D12 (section 2) approved 20
              V02 detailed plan (section 16) written 2026-12-03: U34..U37 approved 2026-12-03.
              V02 committed c31782b, with the stack-usage fix 1ab8b84 (U38; see 16.7).
              V03 detailed plan (section 17) written 2026-12-03: U39..U41 approved 2026-12-03.
+             V03 committed bf528a1 (see 17.7). All SNTPC tasks done; Windows left uncompiled
+             (U41 (b)).
 
 Layout
   Section 1  Requirements and the RFC rules that shape the design.
@@ -1926,3 +1928,45 @@ paths of G01's datagram mode (8.9, 9.12) and ssfnetsock's ECONNREFUSED on Window
       APPROVED 2026-12-03: (b), "Skip windows". ssfsntpc.md and this plan say the Windows paths
       of ssfnetsock's datagram mode are uncompiled; S4 dropped.
 
+17.7 AS BUILT (bf528a1)
+  - features.sh: rows sntpc1, sntpc2, sntpchost2, sntpchost256, sntpcdist1, sntpcdist16k,
+    sntpcpoll1, sntpcpivot0, sntpcpivotmax (SNTP_TESTS="SSFSNTPCUnitTest"); _opt_header maps
+    SSF_SNTPC_CONFIG_ to _opt/ssfsntpc_opt.h; thread0 also runs SSFSNTPCUnitTest. All nine and
+    thread0 build with 0 warnings and pass.
+  - Change from 17.3: no sntpcfloor row. ssfhttpc.c:89 refuses at compile time ssfsm pools
+    below its own floor, so the row cannot build in the full tree. Run apart instead (a copied
+    _opt with 1 timer, 3 events, ssfsntpc tests only): passes at thread support 1 and 0; 2
+    events trips ssfsntpc.c's own compile-time guard. The features.sh header says why.
+  - ssfsntpc_ut.c (U39 (a)): short host names when MAX_HOST_SIZE <= 16; test times moved one
+    era on when the pivot is past them; root-distance edges derived from the limit (the C8
+    edge at any limit >= 40 ms, a new check at any limit: a round trip of 20 + 2*DIST is
+    accepted with uncertainty exactly DIST, 21 + 2*DIST is BAD_DISTANCE; the time math cases
+    only where the limit allows); fake replies carry no latency (T3 = T2 + the ticks since
+    the request) so a 1 ms limit is testable; T30..T37 only at 3 servers, and a new T40 for
+    any count (one pass, ALL_SERVERS_FAILED, 64 s then 128 s backoff, the last server kept;
+    all DENY gives ALL_SERVERS_DISABLED); T39's wait-state loop uses MAX_SERVERS.
+  - Robustness: the default and every edge pass at thread support 1 and 0 and under ASan /
+    UBSan; dist1 passed 5 of 5 runs, and 3 of 3 with two CPU hogs on its CPU.
+  - Mutations of the time math (M1..M5) are caught at the default and at 1 server; two that
+    first survived at dist1 (time without delay/2; the limit off by one tick) are caught by
+    the new any-limit check.
+  - Coverage (scratch gcov, ssfsntpc tests): 100% of 469 lines at thread support 1 and 0;
+    branches taken 88.0% (1) and 86.2% (0). Untaken: DbC macros (34 of 43 lines at 1, 36 of
+    47 at 0); line 432, the nonce == 0 retry (probability 2^-64); line 394, data != NULL
+    false only at thread support 0 and isStarted false only at 1 (the two builds cover both;
+    the isStarted mutation is killed by T39); lines 694, 793, 823, the U26 Stop guards,
+    reachable only with thread support.
+  - XC16 v2.10 (PIC24FJ256GA705, thread support 0): ssfsntpc.c and ssfsntpc_ut.c 0 warnings at
+    the default, MAX_SERVERS 1, MAX_HOST_SIZE 2, MAX_ROOT_DIST_MS 1 and the pivot maximum.
+    Cortex-M4 (arm-none-eabi) compile of both files: 0 warnings.
+  - Cross targets (U40 (a)), one at a time: aarch64, armhf, i686, m68k, mips, mips64,
+    mips64el, mipsel, mipsn32, mipsn32el, powerpc, riscv64: all 12 pass the whole unit suite,
+    ssfsntpc included (248 to 685 s each). No warning in ssfsntpc, ssfnetsock or ssfsm.
+    Reported, not fixed (outside this task): -Wclobbered in ssfbn_ut.c (5765, 6455),
+    ssflptask_ut.c:79 and ssfmqttc_ut.c:4050 (m68k; the tree then held another session's
+    uncommitted ssfmqttc_ut.c), and glibc's static getaddrinfo link note.
+  - Windows (U41 (b)): not compiled; ssfsntpc.md's Validation note says ssfnetsock's Windows
+    datagram paths are untested. macOS not built (17.1).
+  - ssfsntpc.md: the Validation note (no "Still to do") and the MAX_ROOT_DIST_MS row (a limit
+    under half the round trip accepts nothing). doccheck: 9 compiled, 8 skipped, pass.
+  - No finding in ssfsntpc.c; no change to its code.

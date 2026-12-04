@@ -377,7 +377,7 @@ Approved by the user 2026-12-03 (asked one at a time):
   Q1 D05..D12: approved as recommended 2026-12-03.
   Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4).
   Q3 CAVP vectors: whole files, 2026-12-03 (D13).
-  T01 done (10.11). T02 done (11.11). T03 done (12.11). T04 done (13.9). Next: SHA3-T06 (measurements), or T05 (HMAC-SHA3, needs approval).
+  T01 done (10.11). T02 done (11.11). T03 done (12.11). T04 done (13.9). T06 planned (section 14); U19..U21 approved (14.9). Next: implement T06.
 
 
 10. SHA3-T01 DETAILED PLAN: skeleton, wiring, Keccak-f[1600]
@@ -1050,7 +1050,8 @@ building and running the unit test.
           tables). The SHA-3 / SHAKE / sponge API is complete and validated; T05 is an
           ssfhmac feature and T06 only refines figures, neither changes ssfsha3's API.
       (b) Keep "in development" until T06 is done.
-  U18 APPROVED 2026-12-04: (a). Usage examples for dependent modules (each doc-checked, added to ssfsha3.md).
+  U18 APPROVED 2026-12-04: (a). Usage examples for dependent modules (each doc-checked,
+      added to ssfsha3.md).
       (a) Recommended: three short examples: hashing a shared prefix once and copying the
           context (D09); a SHAKE128 XOF read block by block, as rejection sampling in ML-KEM /
           ML-DSA does; and building another Keccak function on the sponge layer (rate, domain
@@ -1085,3 +1086,130 @@ building and running the unit test.
     - Footnote 62 gives about 250 B of constant tables (round constants 192, rho 24, pi 24,
       mod-5 10), not the 216 B the plan text guessed.
     - The usage examples are their own section (Usage Examples), linked from the top menu.
+
+
+14. SHA3-T06 DETAILED PLAN: portability spot checks and measurements
+====================================================================
+Supersedes the T06 entry in section 7 where they differ. One commit. Measures and records; no
+module code changes unless U19 (b) is chosen, and even then any prototype stays in the
+scratchpad. Methods follow the repository's existing reports, so figures are comparable with
+those for other modules.
+
+14.1 SCOPE
+  In : portability runs on the cross targets not yet used for ssfsha3 (14.3); flash, stack
+       and RAM per entry point and per typical use; instructions per byte for each function
+       on 32-bit ARM (Thumb-2 and ARMv6-M), x86-64 time per byte; the same for SHA-256 /
+       SHA-512 from ssfsha2 on the same harness; what that means for ML-KEM / ML-DSA; update
+       section 6 of this plan, ssfsha3.md, the README footnotes 62 / 63 and the survey.
+  Out: HMAC-SHA3 (T05); committing any speed variant (section 8; U19 decides only whether
+       to measure one).
+
+14.2 FINDINGS THAT SHAPE THE PLAN
+  - tools/stack-usage/run.sh already does both size and stack for bare-metal ARM: "stack
+    <entry> ..." gives the deepest static call path of each entry point, "size <prefix> ..."
+    links an image that references every public function with a prefix and prints flash,
+    RAM and flash per module (unit tests off, -Os, --gc-sections, Cortex-M4 or M0+).
+  - Instruction counts in rsa_bn_perf_audit.txt / bnzero_report.txt: arm-linux-gnueabihf-gcc
+    -mthumb -march=armv7-a+fp -Os, static, run under qemu-arm -d in_asm,exec,nochain, executed
+    instructions summed on the host (the image has no python3). ARMv6-M (Cortex-M0+) counts:
+    compile the measured module with arm-none-eabi-gcc -mcpu=cortex-m0plus and link it into
+    the same qemu harness with ARMv6-M libgcc helpers; the rest of the program stays ARMv7.
+    T01 used the Thumb-2 method for the permutation only (51,429 instructions at -Os).
+  - Instruction counts are not cycles; on Cortex-M4 most ALU instructions take one cycle and
+    loads one or two, so ratios between functions are a fair guide (the caveat the existing
+    reports state). ssfsha3 on a 32-bit core does 64-bit shifts and XORs as instruction pairs;
+    on M0+ the 64-bit shifts are __aeabi_llsl / llsr calls (10.11), so M0+ is expected to be
+    several times slower per byte than M4.
+  - Cross targets in tools/cross-test/targets: aarch64, armhf, i686, m68k, mips, mipsel,
+    mips64, mips64el, mipsn32, mipsn32el, powerpc, riscv64. T01..T03 ran mips, powerpc,
+    armhf and i686. Not yet run: a 64-bit big-endian target (mips64), 64-bit little-endian
+    non-x86 (aarch64, riscv64), m68k (16-bit-aligned 32-bit, big-endian, the oddest
+    alignment of the set) and the n32 ABI (64-bit registers, 32-bit pointers).
+  - D01 / D02 chose 64-bit lanes and compact loops for size; section 8 defers a fused-round
+    (unrolled) permutation and bit-interleaved 32-bit lanes "if T06 or ML-KEM measurements
+    call for speed". T06 is the first point with the numbers to judge that (U19).
+  - The per-function contract checks run once per call, not per block, so DBC cost is
+    proportional to the number of calls; for SLH-DSA-style workloads (thousands of short
+    SHAKE256 calls) the per-call overhead matters and is worth one measurement (14.5 M4).
+  - SSF_SHA3_CONFIG_ENABLE 0 was last built in T01; T02 / T03 added declarations under it.
+
+14.3 PORTABILITY RUNS (module-only driver, unit test with OpenSSL off)
+  P1 mips64, aarch64, riscv64, m68k, mipsn32 under qemu via the ssf-cross image, -pedantic
+     -Werror, -O2; same driver as the earlier runs. Record pass and run time.
+  P2 One target at -O0 and one at -O3 (armhf), since optimization changes the 64-bit shift
+     code paths.
+  P3 clang on the host (-Weverything minus the warnings SSF already accepts, -O2) and
+     clang's UBSan with -fsanitize=integer as well, to catch implicit conversions gcc misses.
+  P4 SSF_SHA3_CONFIG_ENABLE 0: the module, the unit test stub and main.c build; ssfsha3.h
+     still compiles for a C++ includer (extern "C" guards) under g++ -fsyntax-only.
+  P5 The full ./ssf host suite once, at the end of T06 (U21 (a)).
+
+14.4 SIZE, STACK AND RAM (Cortex-M4 and Cortex-M0+, -Os, unit tests off)
+  Z1 tools/stack-usage size SSFSHA3: whole module linked.
+  Z2 Flash of typical subsets, with --gc-sections, from small apps that call only:
+     SSFSHA3_256 one-shot; SHA-3 incremental; SSFSHAKE128/256 one-shot; SHAKE incremental
+     macros; everything. Shows what a user of one function pays.
+  Z3 tools/stack-usage stack for every public entry point (SSFSHA3, SSFSHA3Begin / Update /
+     End, SSFSHA3Shake, SSFSHA3Sponge*, SSFSHA3KeccakF1600).
+  Z4 Painted peak stack in the qemu harness for the one-shots, to confirm Z3.
+  Z5 sizeof(SSFSHA3Context_t) per ABI from the cross builds (expected 216, 212 on i386 and
+     m68k).
+  Z6 Same Z1 / Z3 for ssfsha2 (SSFSHA2), so the README rows compare like with like.
+
+14.5 SPEED
+  M1 Thumb-2 (-Os and -O2) instruction counts, qemu harness: one permutation; SHA3-224 /
+     256 / 384 / 512 and SHAKE128 / 256 per byte on long input (16 KB, difference between two
+     lengths so start-up cancels); SHAKE128 / 256 squeeze per byte; short messages (0, 32,
+     64 bytes) per call.
+  M2 ARMv6-M counts for the same, ssfsha3.c built for cortex-m0plus (14.2 method).
+  M3 x86-64 time per byte (-O2, -Os), median of repeated runs, same cases.
+  M4 Per-call overhead: SSFSHAKE256(32 B in, 32 B out) repeated, against one permutation, to
+     show the DBC and context set-up / wipe cost.
+  M5 ssfsha2 SHA-256 / SHA-512 per byte on the same harnesses (M1..M3), for comparison.
+  M6 Derived: estimated Keccak instructions for one ML-KEM-768 keygen / encaps / decaps and
+     ML-DSA-65 sign / verify, from FIPS 203 / 204 permutation counts worked out from the
+     algorithms (counts only, no code), times the M1 / M2 per-permutation figures.
+  Every measured run checks its output against the one-shot result (a wrong-output run is
+  discarded).
+
+14.6 SPEED-VARIANT EXPERIMENT (U19 (b): V1 only)
+  Written from FIPS 202 in the scratchpad, not committed: (V1) a fused-round permutation
+  with the five lanes of a row in locals and rho / pi unrolled into straight-line code;
+  (V2, U19 (c) only) bit-interleaved 32-bit lanes. Each checked against ssfsha3's
+  permutation on random states; flash and instructions per permutation on M4 and M0+
+  recorded next to the shipped code, as data for a later SSF_SHA3_CONFIG_* option.
+
+14.7 RECORDING
+  sha3_plan.txt section 6 rewritten with measured figures (estimates removed);
+  ssfsha3.md "Cost" note replaced by a short table (flash per subset, stack per entry
+  point, instructions / byte on M4 and M0+, x86-64 ns / byte, SHA-2 comparison);
+  README footnotes 62 / 63 updated if the figures moved; pqcrypto_survey.txt section 3 and
+  the ML-KEM / ML-DSA speed estimates updated from M6. Results into 14.10.
+  The measurement harness (driver, size apps, counting script) stays in the scratchpad
+  (U20 (b)); 14.10 records the method in enough detail to rebuild it.
+
+14.8 SEQUENCE (one commit)
+  S1 Portability runs P1..P4.
+  S2 Size / stack Z1..Z6.
+  S3 Speed M1..M6.
+  S4 Speed variant V1 (U19 (b)).
+  S5 Records (14.7); full ./ssf (P5); results into 14.10; commit.
+
+14.9 DECISIONS FOR THIS TASK (U19..U21 approved 2026-12-04, asked one at a time)
+  U19 APPROVED 2026-12-04: (b). Speed-variant experiment.
+      (a) Measure the shipped code only; leave speed variants for the ML-KEM plan.
+      (b) Recommended: also prototype a fused-round permutation (V1) in the scratchpad and
+          measure its flash and speed on M4 and M0+, so the ML-KEM plan starts with data on
+          the size / speed trade-off. Nothing is committed but the numbers.
+      (c) As (b), plus bit-interleaved 32-bit lanes (V2): the larger change, usually the
+          fastest pure-C form on 32-bit cores; roughly doubles the experiment's effort.
+  U20 APPROVED 2026-12-04: (b). The measurement harness.
+      (a) Recommended: commit it under tools/sha3-perf/ (driver, size apps, a counting script
+          that runs inside the ssf-cross image without python3, a README), so T06 can be
+          re-run when the code changes or when ML-KEM lands.
+      (b) Keep it in the scratchpad; record only the method and results in this plan, as
+          bnzero_report.txt did.
+  U21 APPROVED 2026-12-04: (a). Full host suite.
+      (a) Recommended: run ./ssf once at the end of T06, since T01..T04 added a module, a
+          main.c entry and 23 headers and only module-only runs were done.
+      (b) Do not run it (targeted runs only).

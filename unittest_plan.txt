@@ -1,0 +1,125 @@
+SSF UNIT TEST SEPARATION PLAN: unittest/
+=========================================
+Plan date  : 2026-12-04
+Scope      : Move every unit test and test-support source, fixture, script and build file out of
+             the _module directories and the repo root into a new unittest/ folder at the repo
+             root, so a project can copy the _module directories and the root library files
+             without picking up any test files. Code at commit d2bfdd0 (branch mqtt).
+Rules      : claude.ssf ("SSF modules SHALL NOT BE MODIFIED without explicit approval"): the user's
+             approval of this plan is the approval to move test files out of the modules. No
+             production code is changed; only files move and path references are edited.
+Status     : DRAFT 2026-12-04. Decisions D01..D06 chosen by the user 2026-12-04 (all as
+             recommended). Not started. Waiting on step 0 (commit the HMAC/HKDF-SHA3 work).
+
+Layout
+  Section 1  Inventory: what is test support today.
+  Section 2  Decisions (D01..D06).
+  Section 3  Steps.
+  Section 4  What stays put.
+  Section 5  Verification.
+
+
+1. INVENTORY
+------------
+1.1 In the _module directories (118 files, counting the 3 uncommitted SHA3 vector headers)
+  - 69 *_ut.c unit test files.
+  - Test fixtures: *_ut_*.h (ssfpkey_ut_fix.h, ssfx509_ut_csr.h, ssfcms_ut_fix*.h,
+    ssfecdsa_ut_sign.h, ssfawsprov_ut_fix.h, ssftlsc_ut_client.h, ssftlsc_ut_rfc8448.h).
+  - Vector headers: _crypto/cavs_*.h, _crypto/wycheproof_*.h, _crypto/*_kat.h
+    (hmac_sha3_kat.h, hkdf_sha3_kat.h).
+  - _net/ssfawsprov_sim.c/.h (its own header says it is unit-test only).
+  - _crypto/ssfcms_ut_fixtures/ (gen.sh, gen_modeled.pl, gen_rollover.sh, toc.sh, .gitignore).
+  Per module: _codec 19, _crypto 65, _net 15, _struct 5, _edc 3, _time 3, _ui 3, and 1 each in
+  _debug, _ecc, _fsm, _osal, _storage.
+
+1.2 At the repo root
+  - main.c: the unit test runner.
+  - Build files: build.ninja, build-linux.ninja, build-asan.ninja, build-linux.sh,
+    build-macos.sh, build-arm.sh, ssf.sln, ssf.vcxproj, ssf.vcxproj.filters, ssf.vcxproj.user.
+
+1.3 In tools/
+  A. Test-vector generators and their data: gen_cavs_aes.py, gen_cavs_sha3.py, gen_wycheproof.py,
+     gen_wycheproof_ecdh.py, gen_wycheproof_ed25519.py, gen_wycheproof_x25519.py,
+     gen_wycheproof_rsa.py, gen_wycheproof_hmac.py, gen_hmac_sha3.py, cavs_data/ (9.1 MB),
+     wycheproof_data/ (6.5 MB).
+  B. Test harnesses: fuzz/ (libFuzzer, 10 targets, seed corpora), cross-test/ (qemu-user runs
+     for about 12 architectures; build-cross.ninja.in lists every source), coverage/ (gcov),
+     config-matrix/ (8 crypto config permutations), tlsc-interop/, httpc-interop/,
+     sntpc-interop/ (real-server interop).
+  C. Library checks: doccheck/ (compiles the ```c blocks of the .md files), stack-usage/
+     (bare-metal Cortex-M stack and code size).
+  D. Production generator: gen_comb.py (P-256/P-384 comb tables in _crypto). Its default output
+     dir is a stale macOS path (/Users/jhiggins/ssf/_crypto).
+
+1.4 No blockers found
+  - No production source includes a test file.
+  - _ut.c files find module headers through -I paths, and each fixture is included only by
+    tests in its own module, so moving a module's fixtures together keeps their includes
+    working.
+  - The test seams in production code do not reference any symbol defined in a _ut.c file.
+
+
+2. DECISIONS
+------------
+D01 Layout inside unittest/: mirror the module dirs (unittest/_crypto/ssfhmac_ut.c,
+    unittest/_net/ssfawsprov_sim.c, unittest/_crypto/ssfcms_ut_fixtures/, ...).
+D02 Root runner and build files (section 1.2): all move into unittest/. Build from unittest/;
+    the binaries (ssf, ssf-asan, ssf-cov, ssf-<arch>) and the build*/ dirs end up in unittest/.
+D03 tools/: groups A and B move to unittest/tools/. Groups C (doccheck, stack-usage) and D
+    (gen_comb.py) stay in tools/, with path fixes only.
+D04 Test hooks in production files stay as they are: UnitTest() prototypes in 69 module
+    headers, test seams in about 10 module .c files, the SSF_CONFIG_*_UNIT_TEST switches in
+    ssfport.h (default 1), and the jmp_buf/assert longjmp support in ssf.h and ssfport.c. They
+    compile out when the switches are 0; a project sets them to 0 in its own ssfport.h.
+D05 .md files stay where they are. Only path strings and commands in them are updated (README.md,
+    the 4 module .md files that cite *_ut.c paths, and the READMEs of the moved tools). No other
+    wording changes.
+D06 The uncommitted HMAC/HKDF-SHA3 work is committed first, so the move commit contains only
+    renames and path edits (git log --follow and blame stay clean).
+
+
+3. STEPS
+--------
+S0 (user) Commit the HMAC/HKDF-SHA3 work in progress (D06). Working tree clean.
+S1 git mv the 118 module test files (section 1.1) into unittest/_<module>/ (D01).
+S2 git mv main.c and the build files (section 1.2) into unittest/ (D02).
+   - Ninja files: library sources become ../_xxx/ssfyyy.c and ../ssfport.c; test sources become
+     _xxx/ssfyyy_ut.c and main.c. Include paths become -I.. -I../_xxx for the library plus
+     -I_xxx for the test fixtures.
+   - build-*.sh: run from their own directory (unittest/).
+   - build-arm.sh: library and test source lists from the moved ninja file.
+   - ssf.vcxproj / .filters: same path changes as the ninja files.
+   - .gitignore: build dirs and binaries now under unittest/.
+S3 git mv tools groups A and B into unittest/tools/ (D03).
+S4 Update path references:
+   - unittest/tools/cross-test/build-cross.ninja.in (209 references) and gen-ninja.sh.
+   - fuzz, coverage, config-matrix and the three interop run.sh scripts and C sources.
+   - Generator output dirs (_crypto -> unittest/_crypto) and input dirs (tools/cavs_data ->
+     unittest/tools/cavs_data, tools/wycheproof_data -> unittest/tools/wycheproof_data).
+   - _crypto/ssfcms_ut_fixtures scripts, if they write to fixed paths.
+   - tools/doccheck/run.sh and tools/stack-usage/ (they read build-linux.ninja).
+   - .gitattributes: fuzz seed rule becomes unittest/tools/fuzz/seed_*/**.
+   - .md path strings (D05).
+S5 Verification (section 5).
+
+
+4. WHAT STAYS PUT
+-----------------
+  - All production module sources and headers, including _crypto/ssfusexport.h and the comb
+    tables ssfec_p256/p384_comb_table_h{4,5,6}.h.
+  - All _opt/*.h configuration headers.
+  - Root library files: ssf.h, ssfport.c, ssfport.h, ssfassert.h, ssfoptions.h, ssfversion.h.
+  - All .md documentation files (paths inside them updated only, D05).
+  - tools/doccheck/, tools/stack-usage/, tools/gen_comb.py.
+  - The test hooks inside production files (D04).
+
+
+5. VERIFICATION
+---------------
+V1 Rebuild from unittest/ (build-linux.sh) with no warnings; run unittest/ssf (always runs the
+   full suite) and confirm it passes.
+V2 git ls-files '_*' lists no *_ut*, cavs_*, wycheproof_*, *_kat.h or *_sim* files, and no
+   test files remain at the repo root.
+V3 Build tools/doccheck and tools/stack-usage, since their paths changed.
+V4 cross-test, coverage, config-matrix, fuzz and interop: run only when the user asks.
+V5 Windows (ssf.vcxproj) build not compiled here; flag for the user to check.

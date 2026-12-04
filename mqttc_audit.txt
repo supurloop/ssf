@@ -25,7 +25,7 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              changed.
 Status     : 15 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 5 low, 5 info;
              C13 lists what was checked and found sound.
-             Fixed: C01 to C11, P01, P02, P03.
+             Fixed: C01 to C12, P01, P02, P03.
 
 Summary
 -------
@@ -410,7 +410,7 @@ C11. Doc vs code mismatches                                                     
         their statements in App*() functions, declare WaitForTransportOrTimeout() and the
         subs table. All 19 blocks compile.
 
-C12. Test coverage gaps                                                              INFO
+C12. Test coverage gaps                                                              INFO  DONE
     ssfmqttc_ut.c has no test for:
       - TxPublish() or Stop() from the DISCONNECTED / CONNECT_FAILED callbacks, or from a
         txFn(false) during teardown (C01, C02);
@@ -432,6 +432,26 @@ C12. Test coverage gaps                                                         
     and an encode -> frame -> decode round trip) found nothing on 64-bit in 5.1M runs; it is
     a candidate for tools/fuzz (scratch: $CLAUDE_JOB_DIR/tmp/rv_pkt/probe/fuzz_mqttpkt.c,
     not durable).
+    Result : Fixed with (a). Already covered by tests added with C01 to P03: TeardownTxPublish
+             (C01, C02), StoppedCallback (C04), CtlBurst (C03), StopPubAck and StopRxDiscard
+             (C07, C08), StopCompletionBound (C06), Wipe (C05), RxPublish's empty payload (C11
+             item 4), and the SSFMQTTPkt size and length cases (P01 to P03). New:
+             ScenarioConnAckCodes (codes 1 to 5, reserved 6 and 0xFF to CONNACK_UNKNOWN, Session
+             Present with code 0 to PROTOCOL; each CONNECT_FAILED, link closed, no DISCONNECT);
+             ScenarioBackoffDoubling (waits of 1, 2, 4 and 4 times reconnectMinWait after
+             refused CONNACKs, then READY resets it: the next wait is under twice the minimum);
+             ScenarioPacketIdWrap (65,534 acknowledged QoS 1 publishes after SUBSCRIBE's id 1
+             run the ids to 65535, then 1 and 2; 0.07 s); ScenarioTxPublishTimeoutStaggered (A,
+             then B 30 ticks later, A acknowledged: TX_PUBLISH_TIMEOUT comes no sooner than B's
+             deadline). Green from the start, as no bug was suspected; seven mutations each fail
+             them: CONNACK codes 1 and 2 swapped, the Session Present check removed, no
+             reconnectMaxWait cap, no doubling, no reset on READY, packet id 0 not skipped (the
+             codec's id != 0 assert), and the timeout failing without checking the earliest
+             deadline. The SSFMQTTC unit test takes about 63 s, 60.5 s of it already at HEAD;
+             the new tests add about 3 s, mostly real backoff waits. Not done: a tools/fuzz
+             harness for ssfmqttpkt / ssfmqttc; tools/fuzz is maintained in another session, so
+             it stays a candidate. Checked: SSFMQTTC unit test, thread support 1 and the thread0
+             row.
 
 ===============================================================================
 SECTION 2. SSFMQTTPKT FINDINGS

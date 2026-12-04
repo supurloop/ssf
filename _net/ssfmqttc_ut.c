@@ -402,6 +402,7 @@ static uint32_t _utTxDoneRetries;             /* txFn(false) republishes this ma
 static uint32_t _utTxDoneRetryOk;             /* Republishes accepted */
 static bool _utTxDoneRetryReady;              /* IsReady() was true in a txFn(false) */
 static void _SSFMQTTCUTTxDone(void *ctx, bool isPublished);
+static SSFPortTick_t _SSFMQTTCUTPumpUntilTx(size_t len, SSFPortTick_t ticks);
 static uint32_t _utRxPublishCtx;
 
 static uint32_t _utTxDoneCount;
@@ -1407,6 +1408,220 @@ static void _SSFMQTTCUTScenarioConnAckRefused(void)
     SSF_ASSERT(_utMock.openCount == 2);
     SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_CONNECTING);
     _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktConnect));
+    _SSFMQTTCUTEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests each refused or invalid CONNACK maps to its reason and fails the attempt (C12).         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioConnAckCodes(void)
+{
+    static const struct
+    {
+        uint8_t flags;
+        uint8_t code;
+        SSFMQTTCReason_t reason;
+    } cases[] =
+    {
+        { 0x00, 0x01, SSF_MQTTC_REASON_CONNACK_PROTOCOL_VERSION },
+        { 0x00, 0x02, SSF_MQTTC_REASON_CONNACK_CLIENT_ID },
+        { 0x00, 0x03, SSF_MQTTC_REASON_CONNACK_SERVER_UNAVAILABLE },
+        { 0x00, 0x04, SSF_MQTTC_REASON_CONNACK_BAD_CREDENTIALS },
+        { 0x00, 0x05, SSF_MQTTC_REASON_CONNACK_NOT_AUTHORIZED },
+        { 0x00, 0x06, SSF_MQTTC_REASON_CONNACK_UNKNOWN },
+        { 0x00, 0xFF, SSF_MQTTC_REASON_CONNACK_UNKNOWN },
+        { 0x01, 0x00, SSF_MQTTC_REASON_PROTOCOL },     /* Session Present on a clean session */
+    };
+    SSFMQTTCUTEventRec_t failed;
+    SSFMQTTCOpts_t opts;
+    uint8_t connAck[4];
+    uint32_t i;
+
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        connAck[0] = 0x20;
+        connAck[1] = 0x02;
+        connAck[2] = cases[i].flags;
+        connAck[3] = cases[i].code;
+        failed.event = SSF_MQTTC_EVENT_CONNECT_FAILED;
+        failed.reason = cases[i].reason;
+
+        _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+        _SSFMQTTCUTOptsInit(&opts);
+        SSFMQTTCStart(&opts);
+        _SSFMQTTCUTPump();
+        _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktConnect));
+        _SSFMQTTCUTInject(connAck, sizeof(connAck));
+        _SSFMQTTCUTPump();
+        SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_RECONNECT_WAIT);
+        SSF_ASSERT(_utMock.closeCount == 1);
+        _SSFMQTTCUTExpectTx(NULL, 0);
+        _SSFMQTTCUTExpectEvents(&failed, 1);
+        _SSFMQTTCUTEnd();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Fails the CONNECT just sent with CONNACK 3; returns ticks until the next CONNECT is sent.     */
+/* --------------------------------------------------------------------------------------------- */
+static SSFPortTick_t _SSFMQTTCUTBackoffAfterRefusal(void)
+{
+    static const uint8_t connAckUnavailable[] = { 0x20, 0x02, 0x00, 0x03 };
+    static const SSFMQTTCUTEventRec_t failed[] =
+    { { SSF_MQTTC_EVENT_CONNECT_FAILED, SSF_MQTTC_REASON_CONNACK_SERVER_UNAVAILABLE } };
+    SSFPortTick_t failedAt;
+    SSFPortTick_t sentAt;
+
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(connAckUnavailable));
+    _SSFMQTTCUTPump();
+    failedAt = SSFPortGetTick64();
+    _SSFMQTTCUTExpectEvents(failed, 1);
+    sentAt = _SSFMQTTCUTPumpUntilTx(sizeof(_utPktConnect),
+                                    (SSF_MQTTC_UT_BACKOFF_TICKS * 4u) + SSF_MQTTC_UT_LOAD_TICKS);
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktConnect));
+    return sentAt - failedAt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests the reconnect wait doubles up to reconnectMaxWait and READY resets it (C12).            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioBackoffDoubling(void)
+{
+    static const SSFMQTTCUTEventRec_t lost[] =
+    { { SSF_MQTTC_EVENT_DISCONNECTED, SSF_MQTTC_REASON_PEER_CLOSED } };
+    static const SSFMQTTCUTEventRec_t ready[] =
+    {
+        { SSF_MQTTC_EVENT_CONNECTED, SSF_MQTTC_REASON_NONE },
+        { SSF_MQTTC_EVENT_READY, SSF_MQTTC_REASON_NONE },
+    };
+    /* reconnectMinWait is BACKOFF_TICKS and reconnectMaxWait four times that */
+    static const uint32_t multiple[] = { 1u, 2u, 4u, 4u };
+    SSFMQTTCOpts_t opts;
+    SSFPortTick_t waited;
+    SSFPortTick_t lostAt;
+    uint32_t i;
+
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    SSFMQTTCStart(&opts);
+    _SSFMQTTCUTPump();
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktConnect));
+    for (i = 0; i < (sizeof(multiple) / sizeof(multiple[0])); i++)
+    {
+        SSFPortTick_t want = SSF_MQTTC_UT_BACKOFF_TICKS * multiple[i];
+
+        waited = _SSFMQTTCUTBackoffAfterRefusal();
+        SSF_ASSERT(waited >= want);
+        SSF_ASSERT(waited <= (want + SSF_MQTTC_UT_LOAD_TICKS));
+    }
+
+    /* A connection that reaches READY resets the wait to reconnectMinWait */
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktConnAckOk));
+    _SSFMQTTCUTPump();
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktSubscribe1));
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktSubAckOk1));
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(SSFMQTTCIsReady());
+    _SSFMQTTCUTExpectEvents(ready, 2);
+    _utMock.recvEmptyResult = SSF_NET_IO_CLOSED;
+    _SSFMQTTCUTPump();
+    _utMock.recvEmptyResult = SSF_NET_IO_WANT_READ;
+    lostAt = SSFPortGetTick64();
+    _SSFMQTTCUTExpectEvents(lost, 1);
+    waited = _SSFMQTTCUTPumpUntilTx(sizeof(_utPktConnect),
+                                    (SSF_MQTTC_UT_BACKOFF_TICKS * 4u) + SSF_MQTTC_UT_LOAD_TICKS) -
+             lostAt;
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(_utPktConnect));
+    SSF_ASSERT(waited >= SSF_MQTTC_UT_BACKOFF_TICKS);
+    SSF_ASSERT(waited < (SSF_MQTTC_UT_BACKOFF_TICKS * 2u));
+    _SSFMQTTCUTEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sends one QoS 1 "x" to a/b, expects it with packet id, then PUBACKs it.                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTPublishAcked(uint16_t id)
+{
+    uint8_t pub[] = { 0x32, 0x08, 0x00, 0x03, 'a', '/', 'b', 0x00, 0x00, 'x' };
+    uint8_t ack[] = { 0x40, 0x02, 0x00, 0x00 };
+    uint32_t done = _utTxDoneTrueCount;
+
+    pub[7] = (uint8_t)(id >> 8);
+    pub[8] = (uint8_t)id;
+    ack[2] = pub[7];
+    ack[3] = pub[8];
+    SSF_ASSERT(SSFMQTTCTxPublish("a/b", (const uint8_t *)"x", 1, SSF_MQTTC_QOS_1, false,
+                                 _SSFMQTTCUTTxDone, NULL));
+    _SSFMQTTCUTPump();
+    _SSFMQTTCUTExpectTx(pub, sizeof(pub));
+    /* Rewind the mock's receive buffer once read, so 65535 PUBACKs fit */
+    SSF_ASSERT((_utMock.rxPos == _utMock.rxLen) && (_utMock.rxPadLeft == 0));
+    _utMock.rxPos = 0;
+    _utMock.rxLen = 0;
+    _SSFMQTTCUTInject(ack, sizeof(ack));
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(_utTxDoneTrueCount == (done + 1u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests packet ids run to 65535 and wrap to 1, never 0 (C12).                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioPacketIdWrap(void)
+{
+    SSFMQTTCOpts_t opts;
+    uint32_t id;
+
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);
+    _SSFMQTTCUTGoReady(&opts);                                  /* SUBSCRIBE took id 1 */
+    for (id = 2; id <= 65535u; id++) _SSFMQTTCUTPublishAcked((uint16_t)id);
+    _SSFMQTTCUTPublishAcked(1);
+    _SSFMQTTCUTPublishAcked(2);
+    SSF_ASSERT(_utEventCount == 0);
+    _SSFMQTTCUTEnd();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests txPublishTimeout runs per publish: acking the first defers the timeout to the second.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTScenarioTxPublishTimeoutStaggered(void)
+{
+    static const uint8_t ackA[] = { 0x40, 0x02, 0x00, 0x02 };
+    static const SSFMQTTCUTEventRec_t timedOut[] =
+    { { SSF_MQTTC_EVENT_DISCONNECTED, SSF_MQTTC_REASON_TX_PUBLISH_TIMEOUT } };
+    SSFMQTTCOpts_t opts;
+    SSFPortTick_t bAt;
+    SSFPortTick_t failedAt;
+
+    _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+    _SSFMQTTCUTOptsInit(&opts);                       /* txPublishTimeout is SHORT_TICKS */
+    _SSFMQTTCUTGoReady(&opts);
+
+    /* A (id 2), then B (id 3) most of a timeout later; A is acknowledged, B never is */
+    SSF_ASSERT(SSFMQTTCTxPublish("a/b", (const uint8_t *)"x", 1, SSF_MQTTC_QOS_1, false,
+                                 _SSFMQTTCUTTxDone, NULL));
+    _SSFMQTTCUTPump();
+    _SSFMQTTCUTPumpFor((SSF_MQTTC_UT_SHORT_TICKS * 3u) / 5u);
+    bAt = SSFPortGetTick64();
+    SSF_ASSERT(SSFMQTTCTxPublish("a/b", (const uint8_t *)"y", 1, SSF_MQTTC_QOS_1, false,
+                                 _SSFMQTTCUTTxDone, NULL));
+    _SSFMQTTCUTPump();
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(ackA));
+    _SSFMQTTCUTPump();
+    SSF_ASSERT(_utTxDoneCount == 1);
+    SSF_ASSERT(_utTxDoneTrueCount == 1);
+    SSF_ASSERT(SSFMQTTCIsReady());
+
+    /* A's deadline passes without failing; B's then fails the connection */
+    _SSFMQTTCUTPumpUntilState(SSF_MQTTC_STATE_RECONNECT_WAIT,
+                              SSF_MQTTC_UT_SHORT_TICKS + SSF_MQTTC_UT_LOAD_TICKS);
+    failedAt = SSFPortGetTick64();
+    SSF_ASSERT((failedAt - bAt) >= SSF_MQTTC_UT_SHORT_TICKS);
+    SSF_ASSERT((failedAt - bAt) <= (SSF_MQTTC_UT_SHORT_TICKS + SSF_MQTTC_UT_LOAD_TICKS));
+    _SSFMQTTCUTExpectEvents(timedOut, 1);
+    SSF_ASSERT(_utTxDoneCount == 2);
+    SSF_ASSERT(_utTxDoneTrueCount == 1);
+    _utMock.txLen = 0;
     _SSFMQTTCUTEnd();
 }
 
@@ -5614,6 +5829,10 @@ void SSFMQTTCUnitTest(void)
     _SSFMQTTCUTScenarioRxDefer();
     _SSFMQTTCUTScenarioRxQueueFull();
     _SSFMQTTCUTScenarioConnAckRefused();
+    _SSFMQTTCUTScenarioConnAckCodes();
+    _SSFMQTTCUTScenarioBackoffDoubling();
+    _SSFMQTTCUTScenarioPacketIdWrap();
+    _SSFMQTTCUTScenarioTxPublishTimeoutStaggered();
     _SSFMQTTCUTScenarioSubAckRefused();
     _SSFMQTTCUTScenarioSubAckDowngraded();
     _SSFMQTTCUTScenarioSubAckQoSExceeded();

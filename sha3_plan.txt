@@ -427,7 +427,7 @@ Approved by the user 2026-12-03 (asked one at a time):
   Q1 D05..D12: approved as recommended 2026-12-03.
   Q2 HMAC-SHA3 only when SHA-3 is enabled: approved 2026-12-03 (section 4).
   Q3 CAVP vectors: whole files, 2026-12-03 (D13).
-  T01 done (10.11). T02 done (11.11). T03 done (12.11). T06 done (14.10). T01..T06 done (T05: 15.11). U22 cost finding in 15.11 for the user to confirm.
+  T01 done (10.11). T02 done (11.11). T03 done (12.11). T06 done (14.10). T01..T06 done. U27 / U28 (15.12) revise U22 / U26; T05b planned (15.12). Next: implement T05b.
 
 
 10. SHA3-T01 DETAILED PLAN: skeleton, wiring, Keccak-f[1600]
@@ -1528,4 +1528,35 @@ with the SHA-3 enum values missing, then the code.
   Deviations: the HKDF table holds 7 cases per size, chosen from the K2 ranges rather than
   their full product (OKMs of 255 x HashLen as SHA3-256 digests); doccheck markers added to
   ssfhmac.md / ssfhkdf.md (not in 15.8, needed for its doccheck step).
+
+15.12 T05b: SEPARATE HMAC-SHA3 SWITCH (after the 15.11 cost finding; one commit)
+  Decisions (asked one at a time, 2026-12-04):
+  U27 APPROVED (supersedes U22 (a)): (b) a separate switch, default off.
+      SSF_HMAC_CONFIG_ENABLE_SHA3 (0u); HMAC-SHA3 / HKDF-SHA3 are compiled only when it is 1,
+      which requires SSF_SHA3_CONFIG_ENABLE 1. Default builds get back the pre-T05 HMAC
+      flash, stack and context size. (Rejected: switch default on; keep as built.)
+  U28 APPROVED (supersedes U26's "no repository change"): (a) config-matrix rows.
+      tools/config-matrix/features.sh gains hmacsha3 (SSF_HMAC_CONFIG_ENABLE_SHA3=1) and
+      sha3off (SSF_SHA3_CONFIG_ENABLE=0). ./ssf tests the default configuration; the matrix
+      tests HMAC-SHA3 and the SHA-3-off build. (Rejected: hmacsha3 row only; turning the
+      switch on in the host test build.)
+  Changes:
+    B1 _opt/ssfhmac_opt.h (new, module convention): SSF_HMAC_CONFIG_ENABLE_SHA3 (0u);
+       included from ssfoptions.h after ssfsha3_opt.h. ssfhmac.h: #error if the switch is 1
+       while SSF_SHA3_CONFIG_ENABLE is 0.
+    B2 ssfhmac.h / ssfhmac.c / ssfhmac_ut.c / ssfhkdf_ut.c: every #if SSF_SHA3_CONFIG_ENABLE
+       == 1 that guards HMAC-SHA3 becomes #if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1 (ssfhmac.h
+       includes ssfsha3.h only then). The SHA-3-off assertion in ssfhmac_ut.c
+       (SSF_HMAC_MAX_BLOCK_SIZE == 128) follows the new switch.
+    B3 features.sh: _opt_header maps SSF_HMAC_CONFIG_* and SSF_SHA3_CONFIG_*; HMAC_TESTS =
+       SSFSHA3UnitTest SSFHMACUnitTest SSFHKDFUnitTest SSFTLSUnitTest SSFTLSCUnitTest
+       SSFECDSAUnitTest; rows hmacsha3 and sha3off run HMAC_TESTS; header comment lists both.
+    B4 Docs: ssfhmac.md (Configuration section documents the switch; the cost note says what
+       turning it on costs), ssfhkdf.md and README footnote 28 / row, _crypto/README.md,
+       ssf.vcxproj / .filters (ssfhmac_opt.h).
+  Checks: default host build: HMAC tests pass and sizeof(SSFHMACContext_t) 368,
+  SSF_HMAC_MAX_BLOCK_SIZE 128, and stack-usage flash / stack for SSFHMAC / SSFHKDF equal the
+  pre-T05 figures (15.11 X3 "before"), with ssfsha3 no longer linked by HMAC; features.sh
+  hmacsha3 and sha3off rows pass; switch 1 with SHA-3 0 stops the build with the #error;
+  doccheck and the anchor check on changed .md files. Spot runs only.
 

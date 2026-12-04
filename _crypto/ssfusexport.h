@@ -47,11 +47,13 @@
 /* ssfed25519.c/hh         - Ed25519 digital signature.                                          */
 /* ssfhkdf.c/h             - HMAC-based key derivation.                                          */
 /* ssfhmac.c/h             - HMAC keyed-hash message authentication.                             */
+/* ssfmlkem.c/h            - ML-KEM post-quantum key encapsulation.                              */
 /* ssfpoly1305.c/h         - Poly1305 message authentication.                                    */
 /* ssfprng.c/h             - Cryptographically secure PRNG.                                      */
 /* ssfrsa.c/h              - RSA digital signature and key generation.                           */
 /* ssfsha1.c/h             - SHA-1 hash.                                                         */
 /* ssfsha2.c/h             - SHA-2 hash.                                                         */
+/* ssfsha3.c/h             - SHA-3 hash and SHAKE extendable-output functions.                   */
 /* ssftls.c/h              - TLS 1.3 core: key schedule, record layer, handshake message codec.  */
 /* ssfx25519.c/h           - X25519 Diffie-Hellman key exchange.                                 */
 /*                                                                                               */

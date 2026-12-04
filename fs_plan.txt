@@ -3240,3 +3240,7 @@ D97  Tombstone decay.
   ASan/UBSan pass at P = 1 and 16; encryption 0 passes; ssf and ssffs-p1 build.
   Mutation: 6 D96, 9 D97/gap-scan and 3 simulator mutants all killed (two only after added
   tests: an unaligned gap bottom, and a clean cut forgetting a decayed byte).
+  Exhaustive run (2026-12-04, SSF_FS_EXHAUSTIVE_UNIT_TEST 1, module-only driver, native
+  -O3): every bit of the 6-sector decay volume (196,608 flips) on the plain and the
+  encrypted volume, plus all other ssffs tests: PASS at P = 16 (57.8 s) and P = 1 (57.9 s).
+  The encrypted decay case-count assert now expects the full bit count in that mode.

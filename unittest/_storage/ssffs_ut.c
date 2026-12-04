@@ -3812,7 +3812,12 @@ void SSFFSUnitTest(void)
 #endif
     SSF_ASSERT(_SSFFSUTDecay(NULL, true, 500u) > 3000u);
 #if SSF_FS_ENABLE_ENCRYPTION == 1
+#if SSF_FS_EXHAUSTIVE_UNIT_TEST == 1
+    SSF_ASSERT(_SSFFSUTDecay(_ssfFSUTKey, false, 400u) ==
+               (SSF_FS_UT_DECAY_SECTORS * SSF_FS_SECTOR_SIZE * 8u));
+#else
     SSF_ASSERT(_SSFFSUTDecay(_ssfFSUTKey, false, 400u) == 800u);
+#endif
 #endif
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     _SSFFSUTEncrypt();

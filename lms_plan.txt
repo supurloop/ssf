@@ -29,7 +29,9 @@ Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
              toolchain-specific code paths.
 Status     : DRAFT 2026-12-04. Decisions D01..D06 (section 2) chosen by the user 2026-12-04,
              asked one at a time (D02 (b), D06 (a) with ssfpkey and ssfcms added to the TODO
-             list in section 7, the rest as recommended).
+             list in section 7, the rest as recommended). Plan committed b790f90.
+             T01 detailed plan (section 9) written 2026-12-04: U01..U04 approved 2026-12-04
+             (all as recommended).
 
 Layout
   Section 1  Requirements: what RFC 8554 / SP 800-208 verification needs.
@@ -40,7 +42,7 @@ Layout
   Section 6  Tasks (LMS-Tnn), order and dependencies.
   Section 7  Out of scope / deferred.
   Section 8  Open questions.
-  (Each task's detailed plan is added as its own section, 9 onward.)
+  Section 9  LMS-T01 detailed plan (skeleton, wiring, LMS and HSS verification, SHA-256 M32).
 
 
 1. REQUIREMENTS
@@ -237,3 +239,126 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
      with which parameter sets? Decides D02's defaults in practice (survey Q4).
   Q2 Is CNSA 2.0 a requirement (survey Q3)? If so SHA-256/192 is the preferred family.
   Q3 Does any consumer need HSS/LMS in X.509 or CMS soon (D06)?
+
+
+9. LMS-T01 DETAILED PLAN: skeleton, wiring, LMS and HSS verification (SHA-256 M32)
+====================================================================================
+Supersedes the T01 entry in section 6 where they differ. One commit, TDD. New module files
+plus integration wiring; no existing module's code changes.
+
+9.1 SCOPE
+  In : _crypto/ssflms.h / .c / .md, _opt/ssflms_opt.h, unittest/_crypto/ssflms_ut.c; the
+       wiring of 9.5; LM-OTS candidate key (Algorithm 4b), LMS candidate root (Algorithm 6a)
+       and verification (Algorithm 6), HSS verification (6.3) per U01, for the RFC 8554
+       types (LMS_SHA256_M32_H5..H25, LMOTS_SHA256_N32_W1..W8); the 1.3 rejection rules for
+       them; RFC 8554 Appendix F vectors (U03); first measurements.
+  Out: the streaming API, SHA-256/192 and SHAKE256 families, ACVP vectors and the pyhsslms
+       oracle (all T02); the full document, cross targets and config-matrix rows (T03).
+
+9.2 FINDINGS (RFC 8554 text fetched 2026-12-04, sha256 d5bfdbd4...c2c055, 3,419 lines)
+  - Section 1's citations hold: type codes (Tables 4, 5: LM-OTS 1..4, LMS 5..9), p and ls
+    (Table 1: W1 265/7, W2 133/6, W4 67/4, W8 34/0), LM-OTS signature 4 + n(p+1) bytes,
+    LMS public key u32str(type) || u32str(otstype) || I || T[1] (24 + m bytes), LMS
+    signature q || lmots_sig || type || path[0..h-1] (exact length 12 + n(p+1) + m*h),
+    D_PBLC 0x8080, D_MESG 0x8181, D_LEAF 0x8282, D_INTR 0x8383.
+  - Algorithm 6a checks: the signature's OTS type equals the key's; its LMS type equals the
+    key's; q < 2^h; exact length. HSS (6.3): Nspk + 1 must equal the key's L; L is "between
+    one and eight, inclusive" (section 6); levels may use different parameter sets (6.2).
+    The HSS public key is u32str(L) || pub[0].
+  - 6.3 parses each LMS signature from "a string ... with an arbitrary string appended";
+    trailing bytes after the last level's signature are not mentioned. Each LMS signature's
+    length is exact by 6a step 2i, so the HSS signature length is fully determined: extra
+    bytes after sig[Nspk] are rejected (a stricter reading; noted in the docs).
+  - Errata (rfc-editor.org, 2026-12-04): 7409 (verified; Table 3 sizes, informational),
+    7994 (held; _n32_ -> _m32_ names in the XDR), 8907 rejected. None changes verification.
+  - Appendix F: Test Case 1 (HSS L=2, both levels LMS_SHA256_M32_H5 / LMOTS_SHA256_N32_W8)
+    and Test Case 2 (L=2, top LMS_SHA256_M32_H10 / W4, second H5 / W8), each a public key,
+    message and signature. Both are two-level: LMS alone (L=1) has no RFC vector, so U01.
+  - Hash: each chain step hashes I || u32str(q) || u16str(i) || u8str(j) || tmp = 55 bytes,
+    one SHA-256 block through ssfsha2's one-shot SSFSHA2_32(); the leaf and node hashes are
+    54 and 86 bytes (one and two blocks). Q is the only variable-length hash (the message).
+
+9.3 API (T01, per U02 (a); the streaming form is added in T02 next to these)
+  bool SSFLMSVerify(const uint8_t *pub, size_t pubLen, const uint8_t *sig, size_t sigLen,
+                    const uint8_t *msgOpt, size_t msgLen);         HSS key and signature
+  bool SSFLMSVerifyTree(const uint8_t *pub, size_t pubLen, const uint8_t *sig, size_t sigLen,
+                        const uint8_t *msgOpt, size_t msgLen);     bare LMS key and signature
+  Both return true only for a valid signature; every malformed input returns false.
+
+9.4 CONFIGURATION (_opt/ssflms_opt.h, included from ssfoptions.h)
+  SSF_LMS_CONFIG_ENABLE_SHA256_M32 (1u) and SSF_LMS_CONFIG_MAX_LEVELS (8u) in T01 (the other
+  families' switches arrive with their code in T02). ssflms.c: #error unless the switch is 0
+  or 1 and MAX_LEVELS is 1..8; with every family 0 the module compiles to nothing.
+
+9.5 WIRING (integration, no module code)
+  ssfoptions.h: #include "ssflms_opt.h". ssfport.h: SSF_CONFIG_LMS_UNIT_TEST (1u) and its line
+  in the unit-test OR list. unittest/main.c: include and { "ssflms", "LMS / HSS verify
+  (RFC 8554)", SSFLMSUnitTest }. unittest/build.ninja, build-linux.ninja, build-asan.ninja,
+  unittest/tools/cross-test/build-cross.ninja.in, unittest/ssf.vcxproj and .filters: the new
+  sources and headers. unittest/tools/config-matrix/features.sh: SSF_LMS_CONFIG_* ->
+  _opt/ssflms_opt.h.
+
+9.6 TESTS (unittest/_crypto/ssflms_ut.c)
+  T1 Appendix F Test Cases 1 and 2 verify (U03); each level's LMS signature also verifies
+     on its own through the single-tree entry point (U02 (a)) with the key and message the
+     HSS layer would pass it.
+  T2 Every 1.3 rule, built by editing the Appendix F data: unknown / reserved / private-use
+     type codes at the key and at each signature level; OTS or LMS type differing from the
+     key's; q = 2^h and 0xFFFFFFFF; Nspk + 1 != L; L = 0 and 9; L above MAX_LEVELS (built
+     with MAX_LEVELS 1); each length one byte short and one long (key, each level's
+     signature, the whole HSS signature, trailing bytes).
+  T3 Every field class flipped in turn: L, Nspk, q, each type, C, a y[i] near each end, a
+     path node at each end, the inner public key's I and T[1], the message's first and last
+     byte, and each top-level key byte: all false.
+  T4 Edge forms: an empty message (msg NULL, len 0) against the Appendix F signatures is
+     false and safe (a valid empty-message signature needs the T02 oracle); the same
+     signature against a different message; DBC asserts on NULL pointers with non-zero
+     lengths (SSF_ASSERT_TEST).
+  Mutation (S3): checksum omitted; ls ignored; chain bound 2^w - 1 off by one; odd / even
+  node order swapped; D_LEAF / D_INTR / D_PBLC / D_MESG swapped pairwise; q not checked;
+  trailing bytes accepted. Each must fail T1..T4.
+
+9.7 CHECKS
+  Host build 0 warnings; ssflms unit test spot run; ASan / UBSan; gcov of ssflms.c;
+  qemu on one big- and one little-endian target; Cortex-M4 / M0+ -Wall -Wextra -pedantic
+  -Werror; SSF_CONFIG_LMS_UNIT_TEST 0 compiles; the module off (switch 0) compiles to
+  nothing. First measurements: run.sh size and stack.py for SSFLMSVerify (M4 -Os), and the
+  instruction count of Test Case 2 on Thumb-2 (qemu). Full ./ssf not run unless asked.
+
+9.8 SEQUENCE (one commit)
+  S1 Wiring, opt file, header, stubs returning false, vector generator and header, T1..T4
+     written; red (T1 fails, the negative tests pass trivially and are noted as such).
+  S2 Parsing, LM-OTS, LMS, HSS; green.
+  S3 Mutation, gcov, ASan / UBSan, qemu, -Werror, configuration checks.
+  S4 ssflms.md first version (purpose, status "in development", T01 scope, sources, legal
+     note, API so far); measurements; results into 9.10; status line. Commit.
+
+9.9 DECISIONS FOR THIS TASK (U01..U04 approved 2026-12-04, each as recommended)
+  U01 APPROVED 2026-12-04: (a). Where multi-level HSS verification goes (the RFC vectors
+      are all L=2).
+      (a) Recommended: in T01: the HSS loop is small and lets T01 verify the RFC vectors
+          end to end; T02 keeps streaming, the SP 800-208 families, ACVP and the oracle.
+      (b) T01 stays single-tree (L=1) and tests each Appendix F level's LMS signature on its
+          own; the full HSS check waits for T02.
+  U02 APPROVED 2026-12-04: (a). Public entry points.
+      (a) Recommended: SSFLMSVerify(pub, pubLen, sig, sigLen, msg, msgLen) for HSS keys and
+          signatures (what signers such as hash-sigs emit for firmware), and
+          SSFLMSVerifyTree(...) with the same arguments for a bare LMS key and signature
+          (SP 800-208 single trees; ACVP's LMS vectors use this form).
+      (b) HSS only; a single tree is passed as HSS with L=1 (the caller prefixes 4 bytes
+          to the key and the signature).
+  U03 APPROVED 2026-12-04: (a). Source of the Appendix F vectors.
+      (a) Recommended: a generator, unittest/tools/gen_rfc8554_lms.py, reads the RFC text
+          from a path given on its command line, checks its sha256, parses Appendix F and
+          writes unittest/_crypto/ssflms_ut_rfc8554.h; only the generator and the header
+          are committed (a rerun downloads the RFC from rfc-editor.org into a scratch
+          directory; the URL and hash are in the header's comment).
+      (b) As (a), and the Appendix F text is also committed under unittest/tools/rfc_data/.
+      (c) The header written by hand from the RFC text (no generator).
+  U04 APPROVED 2026-12-04: (a). Single-tree vectors in T01, since the RFC has none for L=1
+      (U02 (a) adds that entry point).
+      (a) Recommended: T01 tests SSFLMSVerifyTree with the Appendix F levels extracted as
+          bare LMS key / signature / message triples (exact by construction: the HSS
+          layer hands those bytes to the same check); independent single-tree cases come
+          with ACVP and the oracle in T02.
+      (b) T01 also brings the ACVP LMS sigVer vectors for SHA-256 M32 forward from T02.

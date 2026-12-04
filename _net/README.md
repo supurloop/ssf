@@ -359,8 +359,10 @@ ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
   end-entity certificate, then any intermediates, each `chainLensOpt[i]` bytes of DER; `keyOpt` is
   its private key (ssfpkey). Nothing is copied: the arrays, certificates and key must stay valid
   while the session can connect. Returns false, leaving no certificate set, if the chain is
-  malformed, the leaf does not parse, or its public key is not the key's. Pass NULL, NULL, 0, NULL
-  to clear. Call while the session is not open.
+  malformed, the leaf does not parse, its public key is not the key's, or the build cannot sign
+  with the key's type: a P-256 / P-384 key needs `SSF_ECDSA_CONFIG_ENABLE_SIGN` 1 (the
+  `SSF_CRYPT_PROFILE_MIN_MEMORY` profile sets it to 0), an RSA key RSA-PSS. Pass NULL, NULL, 0,
+  NULL to clear. Call while the session is not open.
   - The key must come from `SSFPKeyDecodeDER()` / `SSFPKeyDecodePEM()` / `SSFPKeyFromECPriv()`,
     which validate it and fill every field consistently. Only the type and public key are
     compared here; a hand-built `SSFPKey_t` whose other fields disagree (e.g. a scalar length

@@ -4321,6 +4321,21 @@ void SSFTLSCSetUnauthenticated(SSFTLSCSession_t *session, bool allow)
 #endif /* SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Internal: true if this build can sign a CertificateVerify with a key of type.                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCCanSignWithKey(SSFPKeyType_t type)
+{
+    switch (type)
+    {
+    case SSF_PKEY_TYPE_P256:    return (_SSF_TLSC_P256 && _SSF_TLSC_ECDSA_SIGN);
+    case SSF_PKEY_TYPE_P384:    return (_SSF_TLSC_P384 && _SSF_TLSC_ECDSA_SIGN);
+    case SSF_PKEY_TYPE_RSA:     return _SSF_TLSC_PSS;
+    case SSF_PKEY_TYPE_ED25519: return true;
+    default:                    return false;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Sets, or clears, the client certificate and key; see _net/README.md.                          */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFTLSCSetClientCert(SSFTLSCSession_t *session, const uint8_t *const *chainDerOpt,
@@ -4357,6 +4372,13 @@ bool SSFTLSCSetClientCert(SSFTLSCSession_t *session, const uint8_t *const *chain
         }
         total += ((3u + ((size_t)chainLensOpt[i])) + 2u);
         if (total > 0xFFFFFFu) return false;
+    }
+    /* Is the key one this build cannot sign with (ECDSA or RSA-PSS signing compiled out)? */
+    if (!_SSFTLSCCanSignWithKey(keyOpt->type))
+    {
+        /* Yes, refuse it now rather than send an empty Certificate at the handshake */
+        SSF_TLS_TRACE_CERT_ERROR(&session->trace, "Client key type cannot be signed with here");
+        return false;
     }
     /* Does the leaf's public key differ from the key? */
     if (!_SSFTLSCClientCertMatchesKey(chainDerOpt[0], chainLensOpt[0], keyOpt))

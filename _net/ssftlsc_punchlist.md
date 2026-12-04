@@ -437,7 +437,7 @@ is rejected.
       by design); via `shutdown()` all 20,000 and `close_notify` (5/5). End to end, ssfmqttc over
       TLS to a Python TLS broker, 4 x 5000-byte QoS 0 publishes then `Stop()`: `close_notify`
       now arrives (3/3; before, never). Exhaustive run pending.
-- [ ] `SSF_CRYPT_PROFILE_MIN_MEMORY` builds fail to compile `ssftlsc.c`: the profile defaults
+- [x] `SSF_CRYPT_PROFILE_MIN_MEMORY` builds fail to compile `ssftlsc.c`: the profile defaults
       `SSF_ECDSA_CONFIG_ENABLE_SIGN` to 0, and the client calls `SSFECDSASign()` to sign its
       CertificateVerify (`ssftlsc.c:2213`, an implicit-declaration error). Found 2026-11-25
       while measuring OPTIMIZE BN-03 (the profile's 3-bit ModExp window); HEAD fails the same
@@ -445,6 +445,12 @@ is rejected.
       paths that need it) on `SSF_ECDSA_CONFIG_ENABLE_SIGN`, refusing an ECDSA client key when
       it is off; or an `#error` in `ssftlsc.c` naming the setting to override. Either way a
       MIN_MEMORY build should compile (a server-authenticated-only client needs no signing).
+      Done: the compile failure was fixed by 7ea7140 (2026-11-26; the client's ECDSA signing and
+      its ECDSA schemes are built only with `SSF_ECDSA_CONFIG_ENABLE_SIGN` 1); the config-matrix
+      rows prof-min and signoff build and pass. Chosen 2026-12-04 (the first option):
+      `SSFTLSCSetClientCert()` returns false for a key the build cannot sign with (P-256 / P-384
+      without ECDSA signing, RSA without RSA-PSS) instead of accepting it and sending an empty
+      Certificate at the handshake; `_SSFTLSCUTClientCertNoSign` tests it in those rows.
 
 ## Step 4 — Features
 

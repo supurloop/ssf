@@ -96,6 +96,10 @@
 #define _UT_TLSC_HAS_PKCS1 ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1))
 /* The RSA fixtures (trace server, client key) are RSA-2048 */
 #define _UT_TLSC_RSA_CLIENT (_UT_TLSC_HAS_PSS && (SSF_RSA_CONFIG_ENABLE_2048 == 1))
+/* Client keys the build cannot sign a CertificateVerify with */
+#define _UT_TLSC_NOSIGN_EC ((SSF_EC_CONFIG_ENABLE_P256 == 1) && \
+                            (SSF_ECDSA_CONFIG_ENABLE_SIGN != 1))
+#define _UT_TLSC_NOSIGN_RSA ((SSF_RSA_CONFIG_ENABLE_2048 == 1) && !_UT_TLSC_HAS_PSS)
 #define _UT_TLSC_TRACES (_UT_TLSC_RSA_CLIENT && (SSF_EC_CONFIG_ENABLE_P256 == 1) && \
                          (SSF_EC_CONFIG_ENABLE_P384 == 1))  /* Fixed ClientHellos offer both */
 #define _UT_TLSC_P256_CLIENT ((SSF_EC_CONFIG_ENABLE_P256 == 1) && \
@@ -2416,7 +2420,12 @@ static void _SSFTLSCUTClientCert(void)
     SSF_ASSERT((s->clientChainCount == 1u) && (s->clientKey == &kP256));
     SSF_ASSERT(_SSFTLSCUTSetOne(s, _utClientP384Cert, sizeof(_utClientP384Cert), &kP384));
     SSF_ASSERT(_SSFTLSCUTSetOne(s, _utClientEd25519Cert, sizeof(_utClientEd25519Cert), &kEd));
+#if _UT_TLSC_HAS_PSS
     SSF_ASSERT(_SSFTLSCUTSetOne(s, _utClientRSA2048Cert, sizeof(_utClientRSA2048Cert), &kRsa));
+#else
+    SSF_ASSERT(_SSFTLSCUTSetOne(s, _utClientRSA2048Cert, sizeof(_utClientRSA2048Cert), &kRsa) ==
+               false);                                      /* No RSA-PSS signing to use it */
+#endif
     chain2[0] = _utClientP256Cert;
     lens2[0] = (uint32_t)sizeof(_utClientP256Cert);
     chain2[1] = _utClientIntCert;
@@ -2613,6 +2622,42 @@ static void _SSFTLSCUTClientCert(void)
     SSFPKeyWipe(&kEd);
     SSFPKeyWipe(&kRsa);
 }
+
+#if _UT_TLSC_NOSIGN_EC || _UT_TLSC_NOSIGN_RSA
+/* --------------------------------------------------------------------------------------------- */
+/* Client certificate: a key the build cannot sign a CertificateVerify with is refused.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCUTClientCertNoSign(void)
+{
+    static SSFPKey_t kEd;
+    static SSFPKey_t k;
+    SSFTLSCSession_t *s = &_utSession2;
+
+    SSF_ASSERT(SSFPKeyDecodeDER(_utClientEd25519Key, sizeof(_utClientEd25519Key), &kEd));
+    SSFTLSCInit(s, &_utSock.transport, NULL);
+
+    /* Refused, and what was set before is cleared, as for any refusal */
+#define SSF_TLSC_UT_NOSIGN(cert, keyDer) do { \
+    SSF_ASSERT(SSFPKeyDecodeDER((keyDer), sizeof(keyDer), &k)); \
+    SSF_ASSERT(_SSFTLSCUTSetOne(s, _utClientEd25519Cert, sizeof(_utClientEd25519Cert), &kEd)); \
+    SSF_ASSERT(_SSFTLSCUTSetOne(s, (cert), sizeof(cert), &k) == false); \
+    SSF_ASSERT((s->clientChainCount == 0u) && (s->clientKey == NULL)); \
+    SSFPKeyWipe(&k); } while (0)
+#if _UT_TLSC_NOSIGN_EC
+    SSF_TLSC_UT_NOSIGN(_utClientP256Cert, _utClientP256Key);       /* No ECDSA signing */
+#if SSF_EC_CONFIG_ENABLE_P384 == 1
+    SSF_TLSC_UT_NOSIGN(_utClientP384Cert, _utClientP384Key);
+#endif
+#endif
+#if _UT_TLSC_NOSIGN_RSA
+    SSF_TLSC_UT_NOSIGN(_utClientRSA2048Cert, _utClientRSA2048Key); /* No RSA-PSS signing */
+#endif
+#undef SSF_TLSC_UT_NOSIGN
+
+    SSFTLSCDeInit(s);
+    SSFPKeyWipe(&kEd);
+}
+#endif /* _UT_TLSC_NOSIGN_EC || _UT_TLSC_NOSIGN_RSA */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Item D: each chain verification failure gets its RFC 8446 6.2 alert.                          */
@@ -6177,6 +6222,9 @@ void SSFTLSCUnitTest(void)
     }
 #if _UT_TLSC_EC_CLIENT
     _SSFTLSCUTClientCert();
+#endif
+#if _UT_TLSC_NOSIGN_EC || _UT_TLSC_NOSIGN_RSA
+    _SSFTLSCUTClientCertNoSign();
 #endif
 #if _UT_TLSC_P256_CLIENT
     _SSFTLSCUTSendFlight();

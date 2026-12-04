@@ -94,7 +94,9 @@ ladder fallback) and `SSFECScalarMulDualBase` auto-falls-back to the
 Shamir's-trick path. Also sets `SSF_ECDSA_CONFIG_ENABLE_SIGN` to `0`, dropping
 `SSFECDSASign()` and the DER-encode helper; the verify-only path is
 `ssfasn1`-free, so a MIN_MEMORY build with this default can omit the entire
-`ssfasn1` module; targets that need on-device signing override it back to `1`.
+`ssfasn1` module; targets that need on-device signing override it back to `1`
+(ssftlsc then refuses a P-256 / P-384 client certificate key, see
+[`SSFTLSCSetClientCert()`](../_net/README.md#ssftlsc-tls-13-client)).
 Also sets `SSF_BN_MODEXP_WIN_K` to `3` (8-entry ModExp window table instead of
 16: RSA keygen peak -4.2 KB and sign peak -1.1 KB at the RSA-4096 cap, RSA
 private ops ~5 % slower). Suited to verify-only signers on Cortex-M0/M3-class

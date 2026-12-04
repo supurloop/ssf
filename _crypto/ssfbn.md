@@ -22,7 +22,7 @@ higher-level modules. Direct use is appropriate when implementing a protocol not
 covered by SSF (e.g., a custom Diffie-Hellman group) or when porting algorithms out of
 other big-integer libraries.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -192,6 +192,17 @@ The `ssfrsa` and `ssfbn` modules sanity-check against this macro at compile time
 `SSFBNSquare`).
 
 <a id="api-summary"></a>
+
+## [↑](#ssfbn--multi-precision-big-number-arithmetic) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 18–19 KB | — | 4.9–21 KB | — |
+
+- **Peak Stack:** set by the largest RSA size enabled in ssfrsa (the big-number width) and by [`SSF_BN_MODEXP_WIN_K`](#ssf-bn-modexp-win-k), whose table holds 2^k numbers of that width. Min: RSA-2048 only, window 1. Default: RSA-4096 with key generation, window 4 (12.5 KB). Max: window 5 (21 KB).
+- **Flash:** nearly fixed; `SSF_BN_KARATSUBA_THRESHOLD` and key generation move it by about 0.3 KB.
 
 ## [↑](#ssfbn--multi-precision-big-number-arithmetic) API Summary
 

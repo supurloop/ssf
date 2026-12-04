@@ -17,7 +17,7 @@ deterministic for a given seed (the same seed produces the same output stream on
 the counter advances by one per call. Security depends entirely on the quality of the entropy
 supplied to `SSFPRNGInitContext()`.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -94,6 +94,16 @@ of a 128-bit key (three AES-256 block encryptions instead of two AES-128 ones), 
 context, and 32 rather than 16 bytes from the platform entropy source per seed.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfprng--pseudo-random-number-generator) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 360–390 B | — | 510–530 B | — |
+
+- **Flash and Peak Stack:** `SSF_PRNG_CONFIG_KEY_BITS` 256 (forced by P-384 or RSA-4096) adds about 24 B of code and 16 B of stack over 128.
 
 ## [↑](#ssfprng--pseudo-random-number-generator) API Summary
 

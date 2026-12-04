@@ -28,7 +28,7 @@ from one application loop on one thread. No heap use, no floating point, no bloc
 
 <!-- doccheck: include ssfsm.h ssfnetsock.h ssfsntpc.h ssfrtc.h -->
 
-[Dependencies](#dependencies) | [Design](#design) | [Lifecycle](#lifecycle) | [Replies and Time](#replies-and-time) | [Accuracy](#accuracy) | [Security](#security) | [Stack and Size](#stack-and-size) | [Callbacks](#callbacks) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs) | [Example](#example)
+[Dependencies](#dependencies) | [Design](#design) | [Lifecycle](#lifecycle) | [Replies and Time](#replies-and-time) | [Accuracy](#accuracy) | [Security](#security) | [Callbacks](#callbacks) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs) | [Example](#example)
 
 <a id="dependencies"></a>
 
@@ -275,65 +275,6 @@ Security (RFC 8915) are supported.
   When the time feeds certificate checks, a wrong clock can make an expired certificate look
   valid: confirm the time from more than one source before relying on it for that.
 
-<a id="stack-and-size"></a>
-
-## [↑](#ssfsntpc--sntpv4-client) Stack and Size
-
-Measured 2026-12-03 at commit 1ab8b84 on Cortex-M4 with arm-none-eabi-gcc 15.2 `-Os`, thread
-support 0 and the default options, by [`tools/stack-usage/run.sh`](../tools/stack-usage/run.sh).
-Stack is the sum of frames along the deepest static call path, including the handlers ssfsm
-dispatches. Size is a linked image (`--gc-sections`) that keeps every public function of the
-modules named. Other compilers and options give other numbers.
-
-**Stack, bytes.** Each figure covers the call and everything it calls directly, but not the
-transport and the app callbacks, which are called through pointers (next table). A posted event
-runs inside the call that posts it when ssfsm is idle, so `Start()`, `Stop()` and
-`SSFSNTPCTask()` include a state handler. Every peak ends in the same place: a handler entering
-a wait draws its jitter from [ssfprng](../_crypto/ssfprng.md) (AES), about 540 bytes of the
-total. `Init()` and `DeInit()` run a state's entry or exit, which the analysis counts as any
-handler.
-
-| Call | Peak |
-|---|---|
-| `SSFSNTPCTask()` | 744 |
-| `SSFSMTask()` running the client's handler | 736 |
-| `SSFSNTPCStart()` | 712 |
-| `SSFSNTPCInit()` | 696 |
-| `SSFSNTPCStop()` | 672 |
-| `SSFSNTPCDeInit()` | 648 |
-| `SSFSNTPCGetState()` | 8 |
-
-**Stack in use where a pointer is called.** Add the callee's own need to these:
-
-| Called | Under `SSFSNTPCTask()` | Under `SSFSMTask()` |
-|---|---|---|
-| transport `open()` | 240 | 232 |
-| `eventFn` | 216 | 208 |
-| transport `close()` | 208 | 200 |
-| `timeFn` | 176 | 168 |
-| transport `pollOpen()`, `send()`, `recv()` | 72 | — |
-
-`Start()` and `Stop()` reach the same pointers with less in use (32 and 72 bytes less than
-`SSFSNTPCTask()`). So the application's main loop needs the largest of 744, 240 plus the
-transport's `open()` (name resolution, on most stacks the heaviest), and 216 plus its own
-`eventFn`.
-
-**Size, bytes** (flash = text + data, RAM = bss; ssfsntpc allocates no heap, and ssfsm's event
-and timer pools are allocated by `SSFSMInit()`):
-
-| Image | Flash | RAM |
-|---|---|---|
-| ssfsntpc alone | 11,390 | 1,240 |
-| ssfmqttc and ssftlsc | 106,767 | 1,116 |
-| the same with ssfsntpc | 110,679 | 1,648 |
-
-On its own ssfsntpc links ssfsm (2,013), ssfaes (1,536, for ssfprng), ssfll, ssfprng,
-ssfmpool, ssfstr and ssfcrypt; the module itself is 3,778 bytes. The rest is the C library:
-libgcc's 64-bit divide and the allocator and startup code ssfmpool brings. Added to an
-MQTT-over-TLS image, which already has those, it costs 3,912 bytes of flash and 532 of RAM
-(its context, 528 bytes, which holds a copy of each server's host name, 64 bytes
-each by default).
-
 <a id="callbacks"></a>
 
 ## [↑](#ssfsntpc--sntpv4-client) Callbacks
@@ -438,6 +379,18 @@ application combining modules sizes the pools for the sum of their needs; the de
 connections and ssfsntpc together.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfsntpc--sntpv4-client) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 3.8–3.9 KB | 330 B–1.1 KB | 730–740 B | — |
+
+- **Static RAM:** the server list: `SSF_SNTPC_CONFIG_MAX_SERVERS` × `SSF_SNTPC_CONFIG_MAX_HOST_SIZE` plus fixed state. One 32-byte host is the low end, 3 × 256 the high.
+- **Peak Stack:** `SSFSNTPCTask()` running the client's handler; about 540 B of it is the ssfprng draw for the retry jitter. The transport's `open()` (name resolution) and `eventFn` run on top of up to about 240 B.
+- No heap of its own; the ssfsm event and timer pools come from `SSFSMInit()` ([ssfsm](../_fsm/README.md#resources)).
 
 ## [↑](#ssfsntpc--sntpv4-client) API Summary
 

@@ -10,7 +10,7 @@ analogues (`memcmp()`, `memset()`) are unsafe — `memcmp()` short-circuits on t
 differing byte and leaks timing information, and `memset()` may be elided by an optimizing
 compiler when the target buffer is never read again.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -119,6 +119,16 @@ in its per-module opt file, so individual overrides still win after the
 profile sets its defaults.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfcrypt--cryptographic-helpers) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 160 B | — | 24 B | — |
+
+- No levers.
 
 ## [↑](#ssfcrypt--cryptographic-helpers) API Summary
 

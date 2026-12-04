@@ -99,7 +99,7 @@ for md in "$@"; do
                 fi ;;
         esac
     done || status=1
-    total=$((total + $(echo "$list" | grep -c '^[^su]')))
+    total=$((total + $(echo "$list" | grep -c '^[^ ]*\.c ')))
     skipped=$((skipped + $(echo "$list" | grep -c '^skip')))
 done
 

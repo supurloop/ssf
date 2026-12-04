@@ -15,7 +15,7 @@ allowing RAM usage to be traded against ECC overhead and throughput.
 converge on a plausible but incorrect solution without detecting the failure. See
 [`ssfcrc16`](../_edc/ssfcrc16.md) or [`ssfcrc32`](../_edc/ssfcrc32.md).
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -78,6 +78,18 @@ Use `SSF_RS_MAX_SYMBOLS * SSF_RS_MAX_CHUNKS` to size the ECC buffer and
 buffer.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfrs--reed-solomon-fec-encoderdecoder) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 1.8–7.2 KB | — | 800 B–2.3 KB | — |
+
+- **Flash and Peak Stack:** `SSF_RS_ENABLE_DECODING` adds the decoder, most of both: an encode-only build (decoding and `SSF_RS_ENABLE_GF_MUL_OPT` off) is the low end.
+- **Peak Stack:** the decoder holds four working polynomials of `SSF_RS_MAX_CHUNK_SIZE` + `SSF_RS_MAX_SYMBOLS` bytes each, so it grows by 4 B per byte of either.
+- **Flash:** `SSF_RS_ENABLE_GF_MUL_OPT` `1` adds GF(256) lookup tables for a faster multiply.
 
 ## [↑](#ssfrs--reed-solomon-fec-encoderdecoder) API Summary
 

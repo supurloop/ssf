@@ -19,7 +19,7 @@ The private key never leaves the device: AWS sees only a PKCS#10 CSR. The module
 [ssfsm](../_fsm/README.md) state machine for its timers, and allocates no memory: the caller owns
 the work set and the credentials.
 
-[Dependencies](#dependencies) | [Design](#design) | [AWS Setup](#aws-setup) | [Application Flow](#application-flow) | [Buffers and Memory](#buffers-and-memory) | [Security](#security) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Local Simulator](#local-simulator) | [Known Limitations](#known-limitations)
+[Dependencies](#dependencies) | [Design](#design) | [AWS Setup](#aws-setup) | [Application Flow](#application-flow) | [Buffers and Memory](#buffers-and-memory) | [Security](#security) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Local Simulator](#local-simulator) | [Known Limitations](#known-limitations)
 
 <!-- doccheck: include ssfawsprov.h ssfnetsock.h ssfsm.h ssfecdsa.h ssfrtc.h ssfpkey.h -->
 
@@ -427,8 +427,6 @@ Notes on the example:
 | Credentials blob | at most `SSF_AWSPROV_CRED_BLOB_MAX_SIZE` (1,790 B) | Fits one ssfcfg record |
 | ssfmqttc `rxBlockSize` | at least `SSF_AWSPROV_MIN_RX_BLOCK_SIZE` (4,190 B) | A response payload of `SSF_AWSPROV_CONFIG_RX_SIZE` - 1 bytes on the longest topic at QoS 1: no response the parsers could take is dropped |
 | ssfmqttc `txBlockSize` | at least `SSF_AWSPROV_MIN_TX_BLOCK_SIZE` (2,645 B) | The largest request the builders make |
-| ssfawsprov static RAM | 32 B | |
-| ssfawsprov code | 8,464 B (Cortex-M4), 9,384 B (Cortex-M0+), -Os | Not counting its dependencies |
 
 - ssfmqttc allocates `SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH + 1` rx blocks (5 at the default
   depth 4), so the provisioning connection's rx pool is about 21 KB at the default rx block size.
@@ -517,6 +515,18 @@ Every timeout is at most 2^62 ticks.
 | `maxAttempts` | tries per step; 0 for none; `maxAttempts` or `deadline` > 0 | `SSF_AWSPROV_DEFAULT_MAX_ATTEMPTS` (8) |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfawsprov--aws-iot-fleet-provisioning) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 8.7–8.9 KB | 32 B | 3.7–9.0 KB | — |
+
+- **Peak Stack:** parsing the service's JSON responses (about 220 B per level of `SSF_JSON_CONFIG_MAX_IN_DEPTH`) and checking the issued certificate (ssfx509, ssfecdsa). Min: JSON depth 4, P-256 and RSA-2048 only; max: JSON depth 10, every RSA size and P-384.
+- ssfawsprov needs `SSF_ECDSA_CONFIG_ENABLE_SIGN` `1` (it signs the CSR); without it the provisioning flow is compiled out.
+- Caller-owned buffers and the ssfmqttc block sizes are in [Buffers and Memory](#buffers-and-memory).
 
 ## [↑](#ssfawsprov--aws-iot-fleet-provisioning) API Summary
 

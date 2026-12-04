@@ -63,7 +63,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 890 B | — | 24 B | — |
+| 910 B | — | 24 B | — |
 
 - No levers. Each list and its items belong to the caller.
 - **Peak Stack:** add the frame of the caller's compare function, called during insertion.

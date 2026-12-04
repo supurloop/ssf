@@ -5,8 +5,8 @@ Scope      : Replace the detailed flash / static RAM / peak stack / heap figures
              documentation with min-max ranges driven by the configuration levers in _opt (and
              the SSF_* options in ssfport.h / ssfoptions.h), and put heap detail (typical range
              plus a scaling formula) in the module docs. Code at commit 42409c6 (branch mqtt).
-Status     : IN PROGRESS 2026-12-04. D01..D10 chosen by the user. S1..S3 done (sections 5, 6);
-             S4..S6 next. ssfmlkem excluded while its work is ongoing.
+Status     : DONE 2026-12-04 except ssfmlkem, excluded while its work is ongoing (add its
+             row and Resources section when it lands). D01..D10 chosen by the user.
 
 Layout
   Section 1  Current state.
@@ -80,6 +80,15 @@ S2 Measurement script: tools/stack-usage/ranges.py with the configurations in
    peak stack from stack.py over its public functions. Recursion is followed to its bound
    (stack.py UNROLL: JSON / UBJSON / GOBJ depth from the tree's levers, ssfdec 5 levels).
    Output: unittest/build/ranges/<cpu>/ranges.tsv.
+   Found while measuring:
+   - Static functions reached only through the SSFNetTransport_t table (ssftlsc, ssfnetws) are
+     added as stack entry points; without them ssftlsc's handshake was never reached.
+   - Merged string sections (.rodata.*.str*): the map gives the whole merged pool to the first
+     object that contributes (it put about 3.3 KB of other modules' strings on ssfaesccm). Each
+     object's own pre-merge section size is counted instead.
+   - ranges.cfg directives: @base=NAME, @modules=..., @skip=.... [min-awsprov] measures
+     ssfawsprov with ECDSA signing on: without it its provisioning flow compiles out, so [min]
+     skips it. ssfmlkem is skipped everywhere for now.
 S3 Heap figures. For the five heap users, derive the formula from the code and sizeof values
    on Cortex-M4, and pick a typical range from stated representative cases (e.g. httpc: one
    plain-HTTP connection with small buffers up to TLS with default buffers).
@@ -156,6 +165,10 @@ ssfrs             ENABLE_DECODING, GF_MUL_OPT             0        1
 ssftlv            SSF_TLV_ENABLE_FIXED_MODE               1        0        Fixed mode is smaller
 Debug (D10)       HEAP_SET_BLOCK_CHECK, MPOOL_DEBUG,      0        0
                   TLS TRACE, TLSC ALLOW_UNAUTHENTICATED
+Not measured: ssflptask (needs pthreads or Win32; README shows n/a) and ssfnetsock (hosted
+sockets). ssfcfg static RAM is measured with the RAM storage backend (1 to 3 sectors of 4 KB);
+a port that stores to flash holds none. x25519 and ed25519 flash include the shared ssffe25519,
+which has no README row.
 Modules with no resource levers (aes*, sha*, chacha*, crc*, hex, base64, str, utf8, ll, sll,
 mpool, heap, match, uri, pem, asn1, fcsum, trace, vted, rtc, ...) report one figure.
 The reported range is the smallest and largest of the three configurations (default included),

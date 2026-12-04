@@ -13,7 +13,7 @@ the application run in `SSFMQTTCTask()`. Both are driven from one application lo
 
 <!-- doccheck: include ssfmqttc.h ssfsm.h ssfnetsock.h -->
 
-[Dependencies](#dependencies) | [Design](#design) | [Lifecycle](#lifecycle) | [Buffers](#buffers) | [Callbacks](#callbacks) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
+[Dependencies](#dependencies) | [Design](#design) | [Lifecycle](#lifecycle) | [Buffers](#buffers) | [Callbacks](#callbacks) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
 
 <a id="dependencies"></a>
 
@@ -383,6 +383,18 @@ copy of the user name and password, which the client wipes once the CONNECT is s
 | `willOpt` | `SSFMQTTCWill_t` (`topic`, `payloadOpt`, `payloadLen`, `qos`, `retain`), or NULL for none. `topic` is a topic name shorter than `MAX_TOPIC_SIZE` bytes, UTF-8 as in [UTF-8 strings](#design), with no `+` or `#`; `qos` is 0 or 1; `payloadOpt` may be NULL only with `payloadLen` 0. The whole CONNECT must fit `txBlockSize`. A broker whose ACL does not allow the will topic may refuse every CONNECT (`CONNACK_NOT_AUTHORIZED`) or drop the will silently. The will is sent in every CONNECT, so it is as exposed on the wire as the credentials; use TLS if it matters. |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfmqttc--mqtt-311-client) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 8.2 KB | 380 B | 480–510 B | Yes |
+
+- **Static RAM:** the client state; `SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS` adds 2 B per subscription.
+- **Heap:** `SSFMQTTCInit()` builds three [ssfmpool](../_struct/ssfmpool.md#resources) pools: txBlocks × (txBlockSize + 68 B) + (`SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH` + 1) × (rxBlockSize + 68 B) + (depth + 2) × 72 B. Typical: 4 KB (2 × 256 B tx, 512 B rx, depth 4) to 15 KB (4 × 1 KB tx, 2 KB rx).
+- **ssfmqttpkt** (packet codec): 2.8 KB flash, no static RAM, 170 B peak stack.
 
 ## [↑](#ssfmqttc--mqtt-311-client) API Summary
 

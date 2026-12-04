@@ -15,7 +15,7 @@ ssfmqttc ──► ssfnetws ──► ssftlsc ──► ssfnetsock      wss://ho
 ssfmqttc ──► ssfnetws ──► ssfnetsock                  ws://host:8080/mqtt
 ```
 
-[Dependencies](#dependencies) | [Design](#design) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
+[Dependencies](#dependencies) | [Design](#design) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
 
 <a id="dependencies"></a>
 
@@ -109,6 +109,17 @@ Options live in [`_opt/ssfnetws_opt.h`](../_opt/ssfnetws_opt.h); each can be ove
 defaults, about 2 KB.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfnetws--websocket-client-transport) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 3.6–3.7 KB | — | 770 B–2.2 KB | — |
+
+- **Peak Stack:** the opening handshake, which parses the server's response head into an `SSFHTTPHdrResponse_t` on the stack (8 B per `SSF_HTTP_CONFIG_MAX_FIELDS`: 2.2 KB at 255). Add the inner transport's own stack (ssftlsc for wss).
+- The handshake buffer (`SSF_NETWS_CONFIG_HS_BUF_SIZE`) and frame buffers are in the caller's session object.
 
 ## [↑](#ssfnetws--websocket-client-transport) API Summary
 

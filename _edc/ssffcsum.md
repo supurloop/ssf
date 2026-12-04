@@ -10,7 +10,7 @@ covers a contiguous buffer; successive calls with the previous return value as `
 accumulate across non-contiguous or streaming chunks and produce the same result as one call
 over the whole dataset.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -35,6 +35,16 @@ over the whole dataset.
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssffcsum--16-bit-fletcher-checksum) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 88 B | — | 16 B | — |
+
+- No levers.
 
 ## [↑](#ssffcsum--16-bit-fletcher-checksum) API Summary
 

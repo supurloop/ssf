@@ -21,7 +21,7 @@ This module exposes both steps individually ([`SSFHKDFExtract`](#ssfhkdfextract)
 [`SSFHKDFExpand`](#ssfhkdfexpand)) and a combined one-shot entry point
 ([`SSFHKDF`](#ssfhkdf)) that performs Extract-then-Expand in a single call.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Test Data](#test-data)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Test Data](#test-data)
 
 <!-- doccheck: include ssfhkdf.h -->
 
@@ -87,6 +87,16 @@ This module exposes both steps individually ([`SSFHKDFExtract`](#ssfhkdfextract)
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfhkdf--hkdf-key-derivation) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 570 B | — | 2.1–2.2 KB | — |
+
+- **Peak Stack:** follows [ssfhmac](ssfhmac.md#resources): HMAC-SHA3 adds 48 B.
 
 ## [↑](#ssfhkdf--hkdf-key-derivation) API Summary
 

@@ -14,7 +14,7 @@ YYYY-MM-DDTHH:MM:SS[.FFF|.FFFFFF|.FFFFFFFFF][Z|+HH|+HH:MM|-HH|-HH:MM|(absent)]
 The fractional-seconds field width is determined by `SSF_TICKS_PER_SEC` (3 digits for ms,
 6 for µs, 9 for ns). This is the only SSF time interface that handles local time zones.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -54,6 +54,16 @@ Options live in [`_opt/ssfiso8601_opt.h`](../_opt/ssfiso8601_opt.h) (aggregated 
 | `SSF_ISO8601_EXHAUSTIVE_UNIT_TEST` | `0` | `1` to run an exhaustive unit test over every possible second (slow) |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfiso8601--iso-8601-datetime-string-interface) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 1.7 KB | — | 250–260 B | — |
+
+- No levers move these figures.
 
 ## [↑](#ssfiso8601--iso-8601-datetime-string-interface) API Summary
 

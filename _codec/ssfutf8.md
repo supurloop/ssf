@@ -57,7 +57,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 540 B | — | 56 B | — |
+| 550 B | — | 56 B | — |
 
 - No levers. A validator-only build (`SSFUTF8DecodeNext()` and `SSFUTF8IsValid()`) links about 290 B with `--gc-sections`.
 

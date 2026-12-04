@@ -10,7 +10,7 @@ SHA-1 is included in SSF only to satisfy protocols that mandate it — most nota
 §4.2.2. **Do not use SHA-1 for new cryptographic purposes.** Use [`ssfsha2`](ssfsha2.md) instead
 whenever the protocol you are implementing allows a choice of hash.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -55,6 +55,16 @@ whenever the protocol you are implementing allows a choice of hash.
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfsha1--sha-1-hash) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 840 B | — | 520 B | — |
+
+- No levers.
 
 ## [↑](#ssfsha1--sha-1-hash) API Summary
 

@@ -8,7 +8,7 @@ All time values are UTC. System ticks are whole seconds scaled by `SSF_TICKS_PER
 (milliseconds, microseconds, or nanoseconds depending on the port). The supported date range is
 `1970-01-01T00:00:00Z` through `2199-12-31T23:59:59Z`.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -52,6 +52,16 @@ Options live in [`_opt/ssfdtime_opt.h`](../_opt/ssfdtime_opt.h) (aggregated into
 | `SSF_DTIME_EXHAUSTIVE_UNIT_TEST` | `0` | `1` to run an exhaustive unit test over every possible second (slow) |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfdtime--datetime-struct-conversion) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 940 B–1.0 KB | — | 32–64 B | — |
+
+- **Flash and Peak Stack:** `SSF_DTIME_STRUCT_STRICT_CHECK` `1` adds about 100 B of code and 32 B of stack.
 
 ## [↑](#ssfdtime--datetime-struct-conversion) API Summary
 

@@ -78,7 +78,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 480–490 B | — | 400 B–1.1 KB | — |
+| 500–510 B | — | 400 B–1.1 KB | — |
 
 - **Peak Stack:** [`SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN`](#cfg-max-encoded-len) sizes `SSFBase64URLDecode()`'s scratch buffer, 1 B per byte: 256 gives 400 B, the default 1024 gives 1.1 KB. Encoding stays under 100 B.
 

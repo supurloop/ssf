@@ -10,7 +10,7 @@ mode like [`ssfaesgcm`](ssfaesgcm.md) or [`ssfaesccm`](ssfaesccm.md) when integr
 CTR turns AES into a stream cipher: the keystream is `AES(key, counter) ‖ AES(key, counter+1) ‖ …`,
 XORed against the plaintext. Encryption and decryption are the same operation.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Counter convention](#counter-convention) | [Streaming usage](#streaming-usage) | [Threat model](#threat-model) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Counter convention](#counter-convention) | [Streaming usage](#streaming-usage) | [Threat model](#threat-model) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -171,6 +171,16 @@ This module has no compile-time configuration options in `ssfoptions.h`. Unit-te
 gated by `SSF_CONFIG_AESCTR_UNIT_TEST` in `ssfport.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfaesctr--aes-ctr-stream-cipher) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 500 B | — | 460 B | — |
+
+- No levers.
 
 ## [↑](#ssfaesctr--aes-ctr-stream-cipher) API Summary
 

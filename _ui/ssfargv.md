@@ -12,7 +12,7 @@ The grammar uses DOS-like single-slash `/opt value` and double-slash `//opt` (no
 forms, with backslash escape sequences for embedding spaces and literal backslashes inside
 arguments.
 
-[Dependencies](#dependencies) | [Grammar](#grammar) | [Result Tree](#result-tree) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Grammar](#grammar) | [Result Tree](#result-tree) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -103,6 +103,17 @@ The following option is defined in [`ssfport.h`](../ssfport.h):
 | `SSF_CONFIG_ARGV_UNIT_TEST` | `1` | Set to `1` to compile the [`SSFArgvUnitTest()`](#ssfargvunittest) entry point and enable assertion-test coverage. |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfargv--command-line-argv-parser) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 950 B | — | 170–190 B | Yes |
+
+- **Heap:** `SSFArgvInit()` builds a gobj tree: 4 fixed nodes (about 230 B with their labels) plus a node per option and per argument with its text, and a temporary copy of the command line (its length + 1) freed before return. Each [ssfgobj](../_codec/ssfgobj.md#resources) node takes 52 B plus its label and value, plus the allocator's per-block overhead. Typical: 0.3 to 1 KB (5 options, 5 arguments, 80 characters).
+- **Peak Stack:** tree teardown follows `SSF_GOBJ_CONFIG_MAX_IN_DEPTH` (about 56 B per level).
 
 ## [↑](#ssfargv--command-line-argv-parser) API Summary
 

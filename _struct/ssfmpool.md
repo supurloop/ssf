@@ -61,9 +61,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 640 B | — | 56 B | blocks × (blockSize + 20 B) |
+| 670 B | — | 56 B | blocks × (blockSize + 20 B) |
 
-- **Needs:** [ssfll](ssfll.md) (680 B).
+- **Needs:** [ssfll](ssfll.md) (700 B).
 - **Heap:** `SSFMPoolInit()` allocates every block at once: the block plus a 16 B header and a 4 B guard. Nothing is allocated after init, and `SSFMPoolDeInit()` frees it all. Example: 8 blocks of 64 B take 8 × 84 = 672 B.
 - **Debug:** [`SSF_MPOOL_DEBUG`](#opt-mpool-debug) `1` adds one tracking record per block on the heap; it is off in every measured configuration.
 

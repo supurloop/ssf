@@ -10,7 +10,7 @@ family). Convenience macros select the variant without exposing the `hashBitSize
 `truncationBitSize` parameters. Both one-shot and incremental (Begin / Update / End) interfaces
 are provided.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -54,6 +54,16 @@ are provided.
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfsha2--sha-2-hash) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 3.8 KB | — | 1.2 KB | — |
+
+- No levers. The peak is SHA-384/512 block processing; SHA-224/256 need about half.
 
 ## [↑](#ssfsha2--sha-2-hash) API Summary
 

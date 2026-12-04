@@ -106,6 +106,89 @@ ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
   (RST) rather than closed (FIN), and the peer may then drop the last bytes sent, such as a TLS
   alert. 0 disables the drain.
 
+ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
+
+## ssftlsc TLS 1.3 Client
+
+### Design
+
+- TLS 1.3 client (RFC 8446) over any byte-stream `SSFNetTransport_t`, normally ssfnetsock. The
+  session is itself an `SSFNetTransport_t`: pass `&session->transport` to a client such as
+  ssfmqttc. `open()` opens the inner transport; `pollOpen()` drives the inner open and then the
+  handshake; `send()`/`recv()` carry application data; `shutdown()` writes out a partly written
+  record and close_notify; `close()` ends both and never waits, so bytes `send()` accepted can be
+  lost without a `shutdown()` first.
+- No I/O blocks and no threads are used. Public-key work runs inline in `pollOpen()`, in three
+  steps: key exchange (X25519 or P-256 ECDH), certificate chain verification, and the
+  CertificateVerify signature. A call runs at most one step, then returns `WANT_READ`; the call
+  that completes the triggering message (ServerHello, Certificate, CertificateVerify) also runs its
+  step. Each step occupies the caller for the whole computation: there is no finer split. Chain
+  verification is the longest: it checks every signature in the chain plus the trust anchor's in
+  one call, so its time grows with the chain length and is set by the slowest algorithms involved
+  (P-384 and RSA-3072/4096 well above P-256, Ed25519 and RSA-2048). Size a single-threaded
+  application's latency budget for that call.
+- RSA keys are 2048 to 4096 bits ([ssfrsa.md](../_crypto/ssfrsa.md)): a server or CA key larger
+  than 4096 bits fails the handshake. The largest size enabled in `ssfrsa_opt.h` sets the RSA
+  verify stack, whatever key size the server uses.
+
+<a id="tlsc-resources"></a>
+
+### Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 13–14 KB | — | 4.7–14 KB | — |
+
+- **Peak Stack:** `pollOpen()` running chain verification: two parsed certificates (sized by the
+  ssfx509 limits) over a signature check. The largest RSA size enabled sets the high end; a
+  P-256 and RSA-2048 only build peaks at 4.7 KB. Not included: the inner transport, the trace
+  callback, libc and the port layer.
+- **Session:** `SSFTLSCSession_t` is caller owned, about 27 KB at the default record sizes; it is
+  mostly the receive and send record buffers (`SSF_TLSC_CONFIG_MAX_RECV_RECORD`,
+  `SSF_TLSC_CONFIG_MAX_SEND_RECORD`).
+- **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` and `SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED` are off in
+  every measured configuration.
+
+## ssfnetsock TCP and UDP Transport
+
+- Plaintext TCP or UDP: no TLS, no authentication. For hosted builds (Windows, Linux, macOS) and
+  as the reference for porting the transport to an embedded IP stack.
+- `SSFNetSockInit(s, type)` fixes the type for the life of the instance: `SSF_NETSOCK_TYPE_TCP`
+  (byte stream) or `SSF_NETSOCK_TYPE_UDP` (datagrams; see the rules above). A UDP instance
+  connects its socket to the first resolved address, which needs no round trip, so `pollOpen()`
+  reports `SUCCESS` as soon as the name is resolved; a connect refused at once (no route) moves
+  to the next address. Each `open()` gets a new OS-chosen source port.
+- TCP and UDP instances share the lookup slots.
+- A literal IPv4 address is parsed in `open()`. Because names resolve to IPv4 addresses only, a
+  dual-stack host never connects over IPv6.
+- A host name is resolved with the OS asynchronous resolver and polled by `pollOpen()`:
+  `GetAddrInfoExW` with an event on Windows, `DNSServiceGetAddrInfo` on macOS, `getaddrinfo_a` on
+  glibc. Elsewhere only literal addresses are accepted and `open()` of a name returns false.
+- `close()` during a lookup returns at once. A lookup the OS cannot cancel keeps its slot until it
+  finishes and is reclaimed by a later call.
+- One socket per instance. The instance must outlive the client that holds its transport.
+- `close()` of a UDP instance discards any queued datagrams; the drain below is TCP only.
+- On Windows, Winsock is started by the first `SSFNetSockInit()` and stopped once the last instance
+  is deinitialized and no abandoned lookup remains.
+
+ssfnetsock is configured in `_opt/ssfnetsock_opt.h`:
+
+- `SSF_NETSOCK_CONFIG_MAX_HOST_SIZE` bounds the host string, NUL included (2..256). A DNS name is
+  at most 253 characters; a longer host makes `open()` return false.
+- `SSF_NETSOCK_CONFIG_MAX_ADDRS` is the number of resolved addresses kept per `open()` (1..255).
+  Connect attempts walk them in order, moving to the next when one fails; addresses beyond this
+  are ignored.
+- `SSF_NETSOCK_CONFIG_MAX_LOOKUPS` is the number of name lookups that may be in progress at once
+  across all instances (1..255), including lookups still finishing after `close()` abandoned them
+  because the OS could not cancel them. When all are in use, `open()` of a host name returns false.
+- `SSF_NETSOCK_CONFIG_CLOSE_DRAIN_MAX` is the number of bytes `close()` reads and discards, without
+  blocking, before closing a connected TCP socket. A socket closed with received data unread is reset
+  (RST) rather than closed (FIN), and the peer may then drop the last bytes sent, such as a TLS
+  alert. 0 disables the drain.
+
 ## ssftlsc TLS 1.3 Client
 
 ### Design

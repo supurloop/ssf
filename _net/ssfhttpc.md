@@ -14,7 +14,7 @@ machine handler, where the client may be called back safely.
 
 <!-- doccheck: include ssfhttpc.h ssfsm.h ssfnetsock.h ssfjson.h ssfmqttc.h -->
 
-[Dependencies](#dependencies) | [Design](#design) | [Lifecycle](#lifecycle) | [Buffers and Memory](#buffers-and-memory) | [Stack and Size](#stack-and-size) | [Callbacks](#callbacks) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
+[Dependencies](#dependencies) | [Design](#design) | [Lifecycle](#lifecycle) | [Buffers and Memory](#buffers-and-memory) | [Callbacks](#callbacks) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
 
 <a id="dependencies"></a>
 
@@ -481,65 +481,6 @@ the transport gracefully first.
   use `open()` refuses and the request ends `SSF_HTTPC_RESULT_CONNECT_FAILED`. Size it for the
   connections that may open at the same moment (ssfmqttc's included), or use IPv4 literals.
 
-<a id="stack-and-size"></a>
-
-## [↑](#ssfhttpc--http11-client) Stack and Size
-
-Measured 2026-12-03 on Cortex-M4 with arm-none-eabi-gcc 15.2 `-Os`, thread support 0 and the
-default options, by [`tools/stack-usage/run.sh`](../tools/stack-usage/run.sh): stack is the sum
-of frames along the deepest static call path (the handlers ssfsm dispatches included; calls
-the code cannot make pruned); size is a linked image (`--gc-sections`) that keeps every public
-function of the modules named. Other compilers and options give other numbers.
-
-**Stack, bytes**, each call and everything it calls directly; not the transport and app
-callbacks, which are called through pointers (next table). A posted event runs inside the call
-that posts it when ssfsm is idle, so `Request()`, `Close()`, `Cancel()` and `SSFHTTPCTask()`
-include a state handler.
-
-| Call | Peak | With `SSF_HTTPC_CONFIG_ENABLE_TLS` 0 |
-|---|---|---|
-| `SSFHTTPCTask()` | 1,408 | 1,368 |
-| `SSFHTTPCOpen()` | 1,528 (checks a client certificate against its key) | 168 |
-| `SSFHTTPCRequest()` | 992 | 952 |
-| `SSFHTTPCClose()`, `SSFHTTPCCancel()` | 896, 904 | 856, 864 |
-| `SSFHTTPCDeInit()` | 792 | 168 |
-| `SSFSMTask()` running a connection's handler | 952 | 912 |
-| `SSFHTTPCInit()`, `BasicAuth()`, `BodyToBuf()`, `GetState()`, `IsBusy()` | 128 at most | 128 at most |
-
-**Stack in use where a pointer is called**, to add to the callee's own need:
-
-| Called | Under `SSFHTTPCTask()` | Under `SSFSMTask()` |
-|---|---|---|
-| `doneFn`, `eventFnOpt` | 1,176 | 720 |
-| `headFnOpt` | 1,136 | 680 |
-| `bodyOutFnOpt`, `bodyInFnOpt` | 704, 664 | 248, 208 |
-| transport `close()`, `open()` | 1,168, 752 | 712, 296 |
-| transport `pollOpen()`, `send()`, `recv()`, `shutdown()` | 56 to 88 | — |
-
-`Request()`, `Close()` and `Cancel()` call the same pointers with at most 40 bytes more than
-`SSFSMTask()`. Over https the transport is ssftlsc's: `pollOpen()` 10,304 (chain verification),
-`recv()` 2,664, `send()` 2,624, `close()` and `shutdown()` 736 each. So `SSFHTTPCTask()` over
-https needs about 10.4 KB (56 + 10,304) plus the TCP transport under ssftlsc and libc;
-ssfhttpc adds 56 bytes to the handshake's own peak. Over plain TCP it needs the largest of
-1,408, 1,176 plus the heaviest of `doneFn` / `eventFnOpt`, and 88 plus the TCP transport's
-`recv()`.
-
-**Size, bytes** (flash = text + data, RAM = bss; the heap each connection allocates is in
-[Buffers and Memory](#buffers-and-memory)):
-
-| Image | Flash | RAM |
-|---|---|---|
-| ssfmqttc and ssftlsc | 106,263 | 1,108 |
-| the same with ssfhttpc | 121,719 | 2,396 |
-| ssfhttpc alone | 108,351 | 2,012 |
-| ssfhttpc alone, `SSF_HTTPC_CONFIG_ENABLE_TLS` 0 | 20,874 | 1,988 |
-
-Added to the MQTT-over-TLS image, ssfhttpc costs 15,456 bytes of flash (ssfhttpc 8,119,
-ssfhttphdr 4,178, ssfdec 1,536, ssfhex 464, ssfbase64 328, strings and small helpers the rest)
-and 1,288 of RAM (the slot table). On its own it links ssftlsc and the crypto ssftlsc needs,
-about 87 KB, even if no connection uses https: an application that only opens plain TCP sets
-`SSF_HTTPC_CONFIG_ENABLE_TLS` to 0.
-
 <a id="callbacks"></a>
 
 ## [↑](#ssfhttpc--http11-client) Callbacks
@@ -641,7 +582,7 @@ ssfhttpc is configured in [`_opt/ssfhttpc_opt.h`](../_opt/ssfhttpc_opt.h):
 | `SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE` | `256` | Smallest `rxBufSize` accepted. |
 | `SSF_HTTPC_CONFIG_MAX_INTERIM` | `8` | Interim (1xx) response heads skipped per request, 0..255; one more fails the request as malformed. |
 | `SSF_HTTPC_CONFIG_SHUTDOWN_TICKS` | `SSF_TICKS_PER_SEC * 2` | Longest a graceful close may wait for `shutdown()` before it is cut off with `close()`. |
-| `SSF_HTTPC_CONFIG_ENABLE_TLS` | `1` | 1 allows https connections (`tlsOpt`). 0 compiles the TLS calls out: `tlsOpt` must be NULL, and a build that opens only plain TCP does not link ssftlsc and its crypto (about 87 KB on Cortex-M4; see [Stack and Size](#stack-and-size)). |
+| `SSF_HTTPC_CONFIG_ENABLE_TLS` | `1` | 1 allows https connections (`tlsOpt`). 0 compiles the TLS calls out: `tlsOpt` must be NULL, and a build that opens only plain TCP does not link ssftlsc and its crypto (about 87 KB on Cortex-M4; see [Resources](#resources)). |
 | `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Longest wait between `pollOpen()` calls while connecting, and between `send()` calls while sending is blocked; `SSFHTTPCTask()` lowers `*nextTimeoutOpt` to it. |
 
 The response head parser's limits are ssfhttphdr's, in [`_opt/ssfhttp_opt.h`](../_opt/ssfhttp_opt.h):
@@ -650,6 +591,19 @@ The response head parser's limits are ssfhttphdr's, in [`_opt/ssfhttp_opt.h`](..
 is covered in [Buffers and Memory](#buffers-and-memory).
 
 <a id="api-summary"></a>
+
+## [↑](#ssfhttpc--http11-client) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 8.4–8.6 KB | 340 B–21 KB | 1.1–4.6 KB | Yes |
+
+- **Static RAM:** the connection slot table, about 330 B per slot of `SSF_HTTPC_CONFIG_MAX_CONNS` (1 slot is the low end, 64 the high).
+- **Peak Stack:** `SSFHTTPCTask()` running a connection's handler. With `SSF_HTTPC_CONFIG_ENABLE_TLS` `1` and `SSF_HTTP_CONFIG_MAX_FIELDS` 255 (the response head it parses) it reaches 4.6 KB. Callbacks and the transport run on top of up to about 1.2 KB; over https add ssftlsc's peak ([4.7 to 14 KB](README.md#tlsc-resources)).
+- **Flash:** `SSF_HTTPC_CONFIG_ENABLE_TLS` `0` also keeps ssftlsc and its crypto (about 87 KB) out of an application that only uses plain TCP.
+- **Heap:** one block per open connection: `txBufSize` + `rxBufSize` + host length + 1, plus 26,920 B for the `SSFTLSCSession_t` over https (default record sizes). Typical: 1.5 KB (http, 512 / 1024 B buffers) to 30 KB (https, 1 / 2 KB buffers) per connection. See [Buffers and Memory](#buffers-and-memory).
 
 ## [↑](#ssfhttpc--http11-client) API Summary
 

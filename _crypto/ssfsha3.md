@@ -28,7 +28,7 @@ The module has these layers, which share one context type, `SSFSHA3Context_t`:
 
 The module is written from the FIPS 202 text alone; no code from another implementation was used.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Usage Examples](#usage-examples) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Usage Examples](#usage-examples) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -133,30 +133,13 @@ The module is written from the FIPS 202 text alone; no code from another impleme
     is 1, for SHAKE with several output lengths and with OpenSSL also squeezing in pieces.
 - The unit test's size is set by the CAVP vectors it compiles in; see
   [Unit-test options](#unit-test-options) and [Test data](#test-data).
-- Size, stack and speed are in [Cost](#cost).
+- Speed is in [Cost](#cost); flash and stack in [Resources](#resources).
 
 <a id="cost"></a>
 
 ### Cost
 
-Measured with arm-none-eabi-gcc 15.2 `-Os`, `--gc-sections`, unit tests off. Flash counts
-ssfsha3 and the `SSFCryptSecureZero` it uses; there is no static RAM.
-
-| Flash | Cortex-M4 | Cortex-M0+ |
-|-------|-----------|------------|
-| Whole module | 2,080 B | 1,972 B |
-| `SSFSHA3_256()` only | 1,828 B | 1,684 B |
-| SHA-3 Begin / Update / End only | 1,720 B | 1,564 B |
-| `SSFSHAKE128()` only | 1,760 B | 1,612 B |
-| SHAKE incremental macros only | 1,652 B | 1,492 B |
-| `SSFSHA3KeccakF1600()` only | 870 B | 790 B |
-
-| Peak stack (static call graph) | Cortex-M4 | Cortex-M0+ |
-|--------------------------------|-----------|------------|
-| `SSFSHA3()`, `SSFSHA3Shake()` (context on their own frame) | 456 B | 464 B |
-| `SSFSHA3Update()`, `SSFSHA3SpongeAbsorb()`, `SSFSHAKEAbsorb()` | 208 B | 216 B |
-| `SSFSHA3End()`, `SSFSHA3SpongeSqueeze()`, `SSFSHAKESqueeze()` | 216 B | 224 B |
-| `SSFSHA3KeccakF1600()` | 176 B | 176 B |
+Flash and stack are in [Resources](#resources). Speed:
 
 Speed is given as executed instructions, counted under QEMU: Thumb-2 (ARMv7-A, a stand-in for
 Cortex-M4) and ARMv6-M (the module built for Cortex-M0+); x86-64 is time on a desktop CPU.
@@ -232,6 +215,16 @@ The boundary tables, the spec-derived checks and the OpenSSL cross-check (when
 `SSF_CONFIG_HAVE_OPENSSL` is `1`) always run.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfsha3--sha-3-and-shake) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 2.0 KB | — | 460 B | — |
+
+- No levers. Speed is in [Cost](#cost).
 
 ## [↑](#ssfsha3--sha-3-and-shake) API Summary
 

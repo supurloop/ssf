@@ -20,7 +20,7 @@ Three helper functions —
 [`SSFCLIGObjGetArgStrRef()`](#ssfcligobjgetargstrref) — simplify extracting option values
 and positional arguments inside command handlers.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Complete Example](#complete-example)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Complete Example](#complete-example)
 
 <a id="dependencies"></a>
 
@@ -96,6 +96,17 @@ The following option is defined in [`ssfport.h`](../ssfport.h):
 | `SSF_CONFIG_CLI_UNIT_TEST` | `1` | Set to `1` to compile the [`SSFCLIUnitTest()`](#ssfcliunittest) entry point and enable assertion-test coverage |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfcli--cli-framework) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 2.2 KB | — | 290–320 B | Yes |
+
+- **Heap:** each processed line is parsed by [ssfargv](ssfargv.md#resources) (0.3 to 1 KB at the `SSF_CLI_MAX_OPTS` / `MAX_ARGS` / `MAX_CMD_LINE_SIZE` defaults), freed after the command handler returns.
+- **Peak Stack:** add the command handler's own stack.
 
 ## [↑](#ssfcli--cli-framework) API Summary
 

@@ -10,7 +10,7 @@ All subsequent calls to `SSFRTCGetUnixNow()` derive the current time from the el
 count without touching hardware. `SSFRTCSet()` writes a new time through to the hardware RTC
 and resets the tick baseline.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -56,6 +56,16 @@ Options live in [`_opt/ssfrtc_opt.h`](../_opt/ssfrtc_opt.h) (aggregated into the
 | <a id="opt-sim"></a>`SSF_RTC_ENABLE_SIM` | `1` | `1` to use a RAM-based simulated RTC (suitable for unit tests and platforms without hardware RTC); `0` to use real hardware via `SSF_RTC_WRITE` and `SSF_RTC_READ` macros |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfrtc--unix-time-rtc-interface) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 380 B | 26 B | 24 B | — |
+
+- No levers. Static RAM holds the initialization flags and two 64-bit tick references.
 
 ## [↑](#ssfrtc--unix-time-rtc-interface) API Summary
 

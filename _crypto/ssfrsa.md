@@ -17,7 +17,7 @@ long-tail of legacy protocols that still mandate RSA; otherwise, prefer one of t
 elliptic-curve primitives — EC-family signatures are ~100× smaller on the wire for
 comparable security.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -292,6 +292,17 @@ the hash of every signature scheme) and `SSFRSAUnitTest` (main.c references it u
 `SSF_CONFIG_RSA_UNIT_TEST`).
 
 <a id="api-summary"></a>
+
+## [↑](#ssfrsa--rsa-signatures-and-key-generation) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 3.5–6.8 KB | — | 4.8–13 KB | — |
+
+- **Flash:** `SSF_RSA_CONFIG_ENABLE_KEYGEN`, `ENABLE_PSS` and the 3072 / 4096 sizes make the range; PKCS#1 v1.5 at 2048 only, no key generation, is the low end.
+- **Peak Stack:** signing (PSS when enabled) at the largest enabled size, through ssfbn: RSA-2048 4.8 KB, RSA-4096 9.1 KB at the default window, 13 KB with `SSF_BN_MODEXP_WIN_K` 5 (see [ssfbn](ssfbn.md#resources)).
 
 ## [↑](#ssfrsa--rsa-signatures-and-key-generation) API Summary
 

@@ -9,7 +9,7 @@ handshake in [`ssfnetws`](ssfnetws.md) and the HTTP/1.1 client [`ssfhttpc`](ssfh
 Message bodies themselves are read and written by the caller; this module tells it how a body
 is framed, decodes the chunked transfer coding, and writes the framing of a chunked body.
 
-[Dependencies](#dependencies) | [Design](#design) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
+[Dependencies](#dependencies) | [Design](#design) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
 
 <!-- doccheck: include ssfhttphdr.h -->
 
@@ -89,6 +89,16 @@ option allows are skipped and the limit itself is still tested. The unit tests n
 `size_t`).
 
 <a id="api-summary"></a>
+
+## [↑](#ssfhttphdr--http11-message-head-codec) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 4.5 KB | — | 230 B | — |
+
+- No levers move these figures. `SSF_HTTP_CONFIG_MAX_FIELDS` sizes the caller's `SSFHTTPHdrResponse_t` (8 B per field).
 
 ## [↑](#ssfhttphdr--http11-message-head-codec) API Summary
 

@@ -17,7 +17,7 @@ block counter `0` on an all-zero plaintext under the given `(key, nonce)`; the b
 starts at block counter `1`. Callers of this module should not need to invoke the underlying
 ChaCha20 or Poly1305 primitives directly.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -74,6 +74,16 @@ ChaCha20 or Poly1305 primitives directly.
 This module has no compile-time configuration options.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfchacha20poly1305--chacha20-poly1305-aead) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 710 B | — | 430 B | — |
+
+- No levers.
 
 ## [↑](#ssfchacha20poly1305--chacha20-poly1305-aead) API Summary
 

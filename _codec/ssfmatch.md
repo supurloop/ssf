@@ -99,7 +99,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 580 B | — | 32 B | — |
+| 600 B | — | 32 B | — |
 
 - No levers. Every function is iterative, so the stack does not grow with the pattern or input.
 

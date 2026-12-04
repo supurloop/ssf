@@ -17,7 +17,7 @@ on every call — useful for callers that chain many blocks, such as counter or 
 modes. The one-shot block functions and macros above are thin wrappers that expand a schedule,
 process the single block, then securely wipe the schedule.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -60,6 +60,16 @@ process the single block, then securely wipe the schedule.
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfaes--aes-block-cipher) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 2.9 KB | — | 420 B | — |
+
+- No levers. Flash includes the 512 B S-box tables.
 
 ## [↑](#ssfaes--aes-block-cipher) API Summary
 

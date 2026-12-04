@@ -10,7 +10,7 @@ automatically on state transitions triggered by `SSFSMTran()`. Timers post event
 configurable delay. One level of state hierarchy is supported: a child handler names its parent
 with `SSF_SM_SUPER()` in its `default` case, and unhandled events are forwarded automatically.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Detailed Example](#detailed-example)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Detailed Example](#detailed-example)
 
 <a id="dependencies"></a>
 
@@ -119,6 +119,18 @@ a counting semaphore capped at 1:
 | `SSF_SM_THREAD_WAKE_WAIT(timeout)` | Block the FSM thread until an event arrives or `timeout` elapses |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfsm--finite-state-machine-framework) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 2.8 KB | 170–670 B | 250 B | Yes |
+
+- **Static RAM:** 8 B per state machine (`SSF_SM_MAX`, the number of entries in the state machine enum), plus the pool bookkeeping. 64 ssfhttpc connections bring it to 670 B.
+- **Heap:** `SSFSMInit(maxEvents, maxTimers)` builds the event and timer pools through [ssfmpool](../_struct/ssfmpool.md#resources): (maxEvents + maxTimers) × 44 B + maxTimers × 52 B. The defaults (`SSF_SM_MAX_ACTIVE_EVENTS` 27, `SSF_SM_MAX_ACTIVE_TIMERS` 13) take 2.4 KB. An event whose data is larger than a pointer also holds a heap copy of it while queued. Typical: 0.7 to 2.5 KB.
+- **Peak Stack:** add the deepest state handler, which `SSFSMTask()` calls.
 
 ## [↑](#ssfsm--finite-state-machine-framework) API Summary
 

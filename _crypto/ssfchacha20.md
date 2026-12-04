@@ -11,7 +11,7 @@ is exposed; [`SSFChaCha20Decrypt`](#ssfchacha20decrypt) is a convenience alias. 
 authenticated encryption, pair this module with [`ssfpoly1305`](ssfpoly1305.md) via the
 `ssfchacha20poly1305` AEAD wrapper rather than rolling your own authentication.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -70,6 +70,16 @@ authenticated encryption, pair this module with [`ssfpoly1305`](ssfpoly1305.md) 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfchacha20--chacha20-stream-cipher) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 890 B | — | 290 B | — |
+
+- No levers.
 
 ## [↑](#ssfchacha20--chacha20-stream-cipher) API Summary
 

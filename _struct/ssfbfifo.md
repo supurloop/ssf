@@ -45,7 +45,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 490–760 B | — | 16 B | — |
+| 510–780 B | — | 16 B | — |
 
 - **Flash:** [`SSF_BFIFO_MULTI_BYTE_ENABLE`](#opt-multi-byte-enable) `1` adds the multi-byte put, peek and get (about 280 B).
 - **Static RAM:** none; each FIFO and its buffer belong to the caller.

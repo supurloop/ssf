@@ -19,7 +19,7 @@ interactive UI where the user is at a VT100-compatible terminal (xterm, PuTTY, s
 Windows Terminal, etc.) and the firmware wants line-editing behavior without pulling in a
 full `readline`-style library.
 
-[Dependencies](#dependencies) | [Input Sequences](#input-sequences) | [Output Sequences](#output-sequences) | [State Machine](#state-machine) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Input Sequences](#input-sequences) | [Output Sequences](#output-sequences) | [State Machine](#state-machine) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -189,6 +189,16 @@ And in [`ssfport.h`](../ssfport.h):
 | `SSF_CONFIG_VTED_UNIT_TEST` | `1` | Set to `1` to compile the [`SSFVTEdUnitTest()`](#ssfvtedunittest) entry point and enable assertion-test coverage. |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfvted--vt100-terminal-line-editor) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 910 B | — | 32 B | — |
+
+- No levers. Each editor context and its line buffer belong to the caller.
 
 ## [↑](#ssfvted--vt100-terminal-line-editor) API Summary
 

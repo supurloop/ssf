@@ -50,7 +50,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 2.1 KB | — | 170 B | — |
+| 2.3 KB | — | 170 B | — |
 
 - No levers.
 

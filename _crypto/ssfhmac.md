@@ -13,7 +13,7 @@ interfaces are provided. The hash algorithm is selected at runtime via the
 [`SSFHMACGetHashSize()`](#ssfhmacgethashsize) returns the MAC output length for a given hash
 so callers can size their MAC buffer without hard-coding a constant.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Test Data](#test-data)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Test Data](#test-data)
 
 <!-- doccheck: include ssfhmac.h ssfcrypt.h -->
 
@@ -109,6 +109,16 @@ Options are in [`ssfhmac_opt.h`](../_opt/ssfhmac_opt.h).
 | `SSF_HMAC_CONFIG_ENABLE_SHA3` | `0` | `1` adds the HMAC-SHA3 selectors (and so HKDF-SHA3). Requires `SSF_SHA3_CONFIG_ENABLE` `1` ([`ssfsha3`](ssfsha3.md#configuration)); the build stops with an `#error` otherwise. Costs are in the [notes](#notes). |
 
 <a id="api-summary"></a>
+
+## [↑](#ssfhmac--hmac-keyed-hash-mac) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 950 B–1.0 KB | — | 1.9 KB | — |
+
+- **Flash and Peak Stack:** [`SSF_HMAC_CONFIG_ENABLE_SHA3`](#configuration) `1` adds about 90 B of code and 48 B of stack.
 
 ## [↑](#ssfhmac--hmac-keyed-hash-mac) API Summary
 

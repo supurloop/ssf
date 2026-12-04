@@ -9,7 +9,7 @@ counters) in a fixed-size ring buffer. When the buffer is full, the oldest byte 
 discarded to make room for the newest. The high-performance macros minimize the time spent with
 interrupts disabled or mutexes held.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -46,6 +46,16 @@ The underlying FIFO capacity and index sizing are controlled by the
 [`ssfbfifo` configuration options](../_struct/ssfbfifo.md#configuration).
 
 <a id="api-summary"></a>
+
+## [↑](#ssftrace--high-performance-debug-trace) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 150 B | — | 24 B | — |
+
+- No levers. Each trace buffer belongs to the caller.
 
 ## [↑](#ssftrace--high-performance-debug-trace) API Summary
 

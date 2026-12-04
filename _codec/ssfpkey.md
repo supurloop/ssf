@@ -123,7 +123,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.4–3.5 KB | — | 4.6–8.5 KB | — |
+| 3.4–3.6 KB | — | 4.6–8.5 KB | — |
 
 - **Peak Stack:** loading a private key. An RSA key is checked at the largest RSA size enabled in ssfrsa (8.4 KB at RSA-4096); an EC key costs a public-key derivation. An RSA-2048-only build peaks at 4.6 KB.
 - Encoding needs no key operation and stays under 0.5 KB.

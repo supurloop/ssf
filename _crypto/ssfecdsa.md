@@ -26,7 +26,7 @@ Two design choices worth calling out up front:
   lengths from 1 to 64 bytes are accepted (a longer digest is truncated to the curve size);
   see [Notes](#notes).
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -196,6 +196,16 @@ The [`SSF_CRYPT_PROFILE_MIN_MEMORY`](ssfcrypt.md#configuration) profile defaults
 verifier) needs verify but not on-device signing.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfecdsa--ecdsa-signatures-and-ecdh-key-agreement) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 1.8–3.8 KB | — | 3.6–8.6 KB | — |
+
+- **Flash and Peak Stack:** `SSF_ECDSA_CONFIG_ENABLE_SIGN` (signing, RFC 6979 nonces), `SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN` and P-384 in ssfec. Verify and ECDH on P-256 only is the low end.
 
 ## [↑](#ssfecdsa--ecdsa-signatures-and-ecdh-key-agreement) API Summary
 

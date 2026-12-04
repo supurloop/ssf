@@ -14,7 +14,7 @@ Poly1305 is almost always used as part of the ChaCha20-Poly1305 AEAD constructio
 key from a long-term key and a nonce. Use this module directly only when you are building a
 construction that supplies its own per-message one-time key.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -85,6 +85,16 @@ construction that supplies its own per-message one-time key.
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfpoly1305--poly1305-one-time-mac) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 1.5 KB | — | 280 B | — |
+
+- No levers.
 
 ## [↑](#ssfpoly1305--poly1305-one-time-mac) API Summary
 

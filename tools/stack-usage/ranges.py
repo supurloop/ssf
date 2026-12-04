@@ -4,6 +4,9 @@
 Usage: tools/stack-usage/ranges.py [--commit REV] [--cpu CPU] [--only CFG,...] [--keep]
 Env:   ARM_CC   compiler (default arm-none-eabi-gcc)
 
+ranges.cfg directives inside a section: @base=NAME starts from section NAME's settings (later
+lines override); @modules=a b ... reports only those modules; @skip=a b ... leaves them out.
+
 For each configuration ([name] section of ranges.cfg: MACRO=value lines) the committed tree at
 REV (default HEAD; the working tree is not used) is exported to
 unittest/build/ranges/<cpu>/<name>/, every SSF_CONFIG_*_UNIT_TEST is set to 0, each MACRO's
@@ -71,7 +74,8 @@ def sh(cmd, **kw):
 
 
 def read_cfg(path):
-    cfgs, cur = {}, None
+    """({config: [(macro, value)]}, {config: (only modules, skipped modules)})."""
+    cfgs, scope, cur = {}, {}, None
     for line in open(path):
         line = line.split('#', 1)[0].strip()
         if not line:
@@ -79,10 +83,17 @@ def read_cfg(path):
         m = re.match(r'^\[(\S+)\]$', line)
         if m:
             cur = cfgs.setdefault(m.group(1), [])
+            scope[m.group(1)] = (set(), set())
             continue
         mac, val = line.split('=', 1)
+        if mac.strip() == '@base':
+            cur.extend(cfgs[val.strip()])
+            continue
+        if mac.strip() in ('@modules', '@skip'):
+            scope[list(cfgs)[-1]][mac.strip() == '@skip'].update(val.split())
+            continue
         cur.append((mac.strip(), val.strip()))
-    return cfgs
+    return cfgs, scope
 
 
 def export(rev, d):
@@ -178,6 +189,18 @@ def link(tree, cc, fl, mods):
        '-o app.elf app.o o/*.o -lm' % (cc, fl), cwd=tree)
 
 
+def obj_sections(obj):
+    """{section name: size} of an object file."""
+    out = subprocess.run(['arm-none-eabi-readelf', '-S', '-W', obj], capture_output=True,
+                         text=True).stdout
+    secs = {}
+    for l in out.splitlines():
+        m = re.match(r'\s*\[\s*\d+\]\s+(\S+)\s+\S+\s+[0-9a-f]+\s+[0-9a-f]+\s+([0-9a-f]+)', l)
+        if m:
+            secs[m.group(1)] = int(m.group(2), 16)
+    return secs
+
+
 def map_sizes(tree):
     """{module: [flash, ram]} from the kept input sections of the link map."""
     text = open(os.path.join(tree, 'app.map')).read()
@@ -185,8 +208,15 @@ def map_sizes(tree):
     sizes = {}
     pat = re.compile(r'^ (\.(?:text|rodata|data|bss)[^\s]*|COMMON)\s*\n?\s+0x[0-9a-f]+\s+'
                      r'(0x[0-9a-f]+)\s+o/(\w+)\.o$', re.M)
+    own = {}
     for m in pat.finditer(text):
         sec, size, mod = m.group(1), int(m.group(2), 16), m.group(3)
+        if '.str' in sec:
+            # Merged string sections: the map gives the whole merged pool to the first object
+            # that contributes; count the object's own (pre-merge) section size instead.
+            if mod not in own:
+                own[mod] = obj_sections(os.path.join(tree, 'o', mod + '.o'))
+            size = own[mod].get(sec, 0)
         s = sizes.setdefault(mod, [0, 0])
         if sec.startswith(('.text', '.rodata')):
             s[0] += size
@@ -241,7 +271,7 @@ def main():
     ap.add_argument('--keep', action='store_true', help='reuse an existing build of each tree')
     a = ap.parse_args()
     cc = os.environ.get('ARM_CC', 'arm-none-eabi-gcc')
-    cfgs = read_cfg(os.path.join(HERE, 'ranges.cfg'))
+    cfgs, scope = read_cfg(os.path.join(HERE, 'ranges.cfg'))
     want = [c for c in cfgs if not a.only or c in a.only.split(',')]
     base = os.path.join(ROOT, 'unittest', 'build', 'ranges', a.cpu)
     rows = []
@@ -256,7 +286,10 @@ def main():
         mods = publics(tree, cc)
         sizes = map_sizes(tree)
         unr = unroll(tree)
+        only, skip = scope[name]
         for mod in sorted(mods):
+            if (only and mod not in only) or mod in skip:
+                continue
             peak, who, cyc = stacks(tree, mod, mods[mod], unr)
             note = ('recursion cut: ' + '; '.join(cyc)) if cyc else ''
             fl_, ram = sizes.get(mod, [0, 0])

@@ -7,7 +7,7 @@ signatures, firmware manifests, S/MIME and PKCS#7. The parser is zero-copy over 
 and the verifier checks each signer's digest, signed attributes, signature and certificate chain
 against a caller-supplied trust store. There is no encoder: the module verifies, it does not sign.
 
-[Dependencies](#dependencies) | [Limitations](#limitations) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Limitations](#limitations) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -179,6 +179,17 @@ Options live in [`_opt/ssfcms_opt.h`](../_opt/ssfcms_opt.h).
 The unit-test entry point is gated by `SSF_CONFIG_CMS_UNIT_TEST` in `ssfport.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfcms--cms-signeddata-verifier) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 3.4–3.5 KB | — | 3.8–9.9 KB | — |
+
+- **Peak Stack:** signer chain verification, which follows the [ssfx509](../_codec/ssfx509.md#resources) limits and the largest signature algorithm enabled. One signer and certificate with P-256 and RSA-2048 only is the low end.
+- **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` `1` adds three pointers of static RAM; it is off in every measured configuration.
 
 ## [↑](#ssfcms--cms-signeddata-verifier) API Summary
 

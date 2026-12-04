@@ -151,11 +151,11 @@ Efficient data structure primitives for embedded systems, designed to avoid dyna
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
-| [Byte FIFO](_struct/ssfbfifo.md) | Interrupt-safe byte FIFO with single-byte and multi-byte put/get | 490–760 B | — | 16 B | — | Yes |
-| [Linked List](_struct/ssfll.md) | Doubly-linked list supporting FIFO and stack behaviors | 680 B | — | 24 B | — | Yes |
-| [Sorted Linked List](_struct/ssfsll.md) | Doubly-linked list with caller-supplied comparison + ascending/descending sort order | 890 B | — | 24 B | — | Yes |
-| [Memory Pool](_struct/ssfmpool.md) | Fixed-size block memory pool with no fragmentation | 640 B | — | 56 B | [Yes](_struct/ssfmpool.md#resources) | Yes |
-| [Heap](_struct/ssfheap.md) | Integrity-checked heap with double-free detection and mark-based ownership tracking | 1.7 KB | — | 160 B | — | No¹⁹ |
+| [Byte FIFO](_struct/ssfbfifo.md) | Interrupt-safe byte FIFO with single-byte and multi-byte put/get | 510–780 B | — | 16 B | — | Yes |
+| [Linked List](_struct/ssfll.md) | Doubly-linked list supporting FIFO and stack behaviors | 700 B | — | 24 B | — | Yes |
+| [Sorted Linked List](_struct/ssfsll.md) | Doubly-linked list with caller-supplied comparison + ascending/descending sort order | 910 B | — | 24 B | — | Yes |
+| [Memory Pool](_struct/ssfmpool.md) | Fixed-size block memory pool with no fragmentation | 670 B | — | 56 B | [Yes](_struct/ssfmpool.md#resources) | Yes |
+| [Heap](_struct/ssfheap.md) | Integrity-checked heap with double-free detection and mark-based ownership tracking | 1.8 KB | — | 160 B | — | No¹⁹ |
 
 #### [Codecs](_codec/README.md)
 
@@ -165,20 +165,20 @@ Encoding and decoding interfaces for common data formats, all with strict buffer
 |--------|-------------|-------|------------|------------|------|-----------|
 | [ASN.1 DER](_codec/ssfasn1.md) | ASN.1 DER encoder/decoder (zero-copy decode + measure-then-write encode; X.509 / PKCS#1 / SEC 1 wire formats) | 4.9 KB | — | 200–220 B | — | Yes |
 | [X.509](_codec/ssfx509.md) | X.509 v3 certificate parser (zero-copy), generator, PKCS#10 CSR generator, and RFC 5280 chain verifier (ECDSA / RSA / Ed25519, name constraints, hostname matching) | 14–15 KB | — | 3.6–9.7 KB | — | Yes⁵⁹ |
-| [PEM](_codec/ssfpem.md) | RFC 7468 PEM block decoder and encoder (multi-block buffers, strict Base64, OpenSSL line layout, output wiped on failure) | 1.1 KB | — | 150 B | — | Yes |
-| [Private Key](_codec/ssfpkey.md) | Private key codec: PKCS#8 / SEC 1 / PKCS#1 in PEM or DER (RSA, P-256, P-384, Ed25519), validated, public key checked; EC key from a raw scalar; encoder writes the OpenSSL layouts | 3.4–3.5 KB | — | 4.6–8.5 KB | — | Yes |
-| [Base64](_codec/ssfbase64.md) | Base64 encoder/decoder | 750 B | — | 76 B | — | Yes |
-| [Base64URL](_codec/ssfbase64url.md) | RFC 4648 §5 URL-safe Base64 encoder/decoder (unpadded output, strict decode; JWT convention) | 480–490 B | — | 400 B–1.1 KB | — | Yes |
-| [Hex ASCII](_codec/ssfhex.md) | Binary-to-hex ASCII encoder/decoder | 460 B | — | 48 B | — | Yes |
-| [JSON](_codec/ssfjson.md) | JSON parser/generator with path-based field access and in-place update | 4.1–6.0 KB | — | 1.1–3.6 KB | [Yes](_codec/ssfjson.md#resources) | Yes |
-| [TLV](_codec/ssftlv.md) | Type-Length-Value encoder/decoder | 410–890 B | — | 32–40 B | — | Yes |
+| [PEM](_codec/ssfpem.md) | RFC 7468 PEM block decoder and encoder (multi-block buffers, strict Base64, OpenSSL line layout, output wiped on failure) | 1.2 KB | — | 150 B | — | Yes |
+| [Private Key](_codec/ssfpkey.md) | Private key codec: PKCS#8 / SEC 1 / PKCS#1 in PEM or DER (RSA, P-256, P-384, Ed25519), validated, public key checked; EC key from a raw scalar; encoder writes the OpenSSL layouts | 3.4–3.6 KB | — | 4.6–8.5 KB | — | Yes |
+| [Base64](_codec/ssfbase64.md) | Base64 encoder/decoder | 760 B | — | 76 B | — | Yes |
+| [Base64URL](_codec/ssfbase64url.md) | RFC 4648 §5 URL-safe Base64 encoder/decoder (unpadded output, strict decode; JWT convention) | 500–510 B | — | 400 B–1.1 KB | — | Yes |
+| [Hex ASCII](_codec/ssfhex.md) | Binary-to-hex ASCII encoder/decoder | 480 B | — | 48 B | — | Yes |
+| [JSON](_codec/ssfjson.md) | JSON parser/generator with path-based field access and in-place update | 4.1–6.1 KB | — | 1.1–3.6 KB | [Yes](_codec/ssfjson.md#resources) | Yes |
+| [TLV](_codec/ssftlv.md) | Type-Length-Value encoder/decoder | 420–900 B | — | 32–40 B | — | Yes |
 | [INI](_codec/ssfini.md) | INI file parser/generator | 2.0–2.8 KB | — | 220 B–1.1 KB | [Yes](_codec/ssfini.md#resources) | Yes |
 | [UBJSON](_codec/ssfubjson.md) | Universal Binary JSON parser/generator | 4.7 KB | — | 1.4 KB | — | Yes |
-| [Decimal](_codec/ssfdec.md) | Integer-to-decimal string converter | 2.1 KB | — | 170 B | — | Yes |
-| [Safe Strings](_codec/ssfstr.md) | Safe C string interface replacing crash-prone standard functions | 810 B | — | 48 B | — | Yes |
-| [UTF-8](_codec/ssfutf8.md) | Strict RFC 3629 UTF-8 validator, decoder and encoder; UTF-16 surrogate pair joining | 540 B | — | 56 B | — | Yes |
-| [URI](_codec/ssfuri.md) | Strict RFC 3986 URI parser (zero-copy components, IPv4/IPv6 hosts), http(s) URI to host/port/target (RFC 9110 4.2), reference resolution, dot-segment removal, percent codec | 3.6 KB | — | 240 B | — | Yes |
-| [Pattern Matching](_codec/ssfmatch.md) | Case-insensitive compare, `*`/`?` glob, URI path templates with `{param}` extraction | 580 B | — | 32 B | — | Yes |
+| [Decimal](_codec/ssfdec.md) | Integer-to-decimal string converter | 2.3 KB | — | 170 B | — | Yes |
+| [Safe Strings](_codec/ssfstr.md) | Safe C string interface replacing crash-prone standard functions | 830 B | — | 48 B | — | Yes |
+| [UTF-8](_codec/ssfutf8.md) | Strict RFC 3629 UTF-8 validator, decoder and encoder; UTF-16 surrogate pair joining | 550 B | — | 56 B | — | Yes |
+| [URI](_codec/ssfuri.md) | Strict RFC 3986 URI parser (zero-copy components, IPv4/IPv6 hosts), http(s) URI to host/port/target (RFC 9110 4.2), reference resolution, dot-segment removal, percent codec | 3.7 KB | — | 240 B | — | Yes |
+| [Pattern Matching](_codec/ssfmatch.md) | Case-insensitive compare, `*`/`?` glob, URI path templates with `{param}` extraction | 600 B | — | 32 B | — | Yes |
 | [Generic Object](_codec/ssfgobj.md) | BETA: Hierarchical generic object parser/generator for cross-codec in-memory representation | 2.3 KB | — | 220–280 B | [Yes](_codec/ssfgobj.md#resources) | Yes¹⁷ |
 
 ⁵⁹ The only static state is the trace callback, its user pointer, and an internal adapter pointer installed by `SSFX509SetTraceCtx` (three pointers, compiled out when `SSF_TLS_CONFIG_ENABLE_TRACE` is `0`). Parsing, generation, and verification hold all state in caller-supplied structures and on the stack, so they are safe to run concurrently as long as the trace callback is not changed while verifications are in flight.
@@ -191,8 +191,8 @@ Data integrity interfaces for detecting transmission and storage errors.
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
-| [Fletcher Checksum](_edc/ssffcsum.md) | 16-bit Fletcher checksum | 72 B | — | 16 B | — | Yes |
-| [CRC-16](_edc/ssfcrc16.md) | 16-bit CRC (XMODEM/CCITT-16) | 570 B | — | 8 B | — | Yes |
+| [Fletcher Checksum](_edc/ssffcsum.md) | 16-bit Fletcher checksum | 88 B | — | 16 B | — | Yes |
+| [CRC-16](_edc/ssfcrc16.md) | 16-bit CRC (XMODEM/CCITT-16) | 580 B | — | 8 B | — | Yes |
 | [CRC-32](_edc/ssfcrc32.md) | 32-bit CRC (CCITT-32) | 1.1 KB | — | 8 B | — | Yes |
 
 #### [Error Correction Codes (ECC)](_ecc/README.md)
@@ -201,7 +201,7 @@ Forward error correction for recovering data corrupted during transmission or st
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
-| [Reed-Solomon](_ecc/README.md) | Reed-Solomon forward error correction encoder/decoder | 1.7–7.2 KB | — | 800 B–2.3 KB | — | Yes |
+| [Reed-Solomon](_ecc/README.md) | Reed-Solomon forward error correction encoder/decoder | 1.8–7.2 KB | — | 800 B–2.3 KB | — | Yes |
 
 #### [Cryptography](_crypto/README.md)
 
@@ -209,28 +209,28 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
-| [SHA-1](_crypto/ssfsha1.md) | SHA-1 hash (RFC 3174; legacy-protocol use only — e.g., RFC 6455 WebSocket handshake) | 820 B | — | 520 B | — | Yes |
+| [SHA-1](_crypto/ssfsha1.md) | SHA-1 hash (RFC 3174; legacy-protocol use only — e.g., RFC 6455 WebSocket handshake) | 840 B | — | 520 B | — | Yes |
 | [SHA-2](_crypto/ssfsha2.md) | SHA-2 hash (SHA-224/256/384/512/512-224/512-256), one-shot and incremental | 3.8 KB | — | 1.2 KB | — | Yes |
 | [SHA-3](_crypto/ssfsha3.md) | SHA-3 hash (SHA3-224/256/384/512) and SHAKE128/256 XOF (FIPS 202), one-shot and incremental; public sponge and Keccak-f[1600] for other Keccak functions | 2.0 KB | — | 460 B | — | Yes |
 | [AES](_crypto/ssfaes.md) | AES block cipher (128/192/256-bit key) | 2.9 KB | — | 420 B | — | Yes |
 | [AES-GCM](_crypto/ssfaesgcm.md) | AES-GCM authenticated encryption/decryption | 2.9 KB | — | 540 B | — | Yes |
-| [AES-CCM](_crypto/ssfaesccm.md) | AES-CCM AEAD (RFC 3610, NIST SP 800-38C) | 4.5–4.9 KB | — | 530 B | — | Yes |
-| [AES-CTR](_crypto/ssfaesctr.md) | AES-CTR confidentiality-only stream cipher (NIST SP 800-38A §6.5) | 480 B | — | 460 B | — | Yes |
-| [HMAC](_crypto/ssfhmac.md) | HMAC (RFC 2104) keyed-hash MAC over SHA-1 / SHA-256 / SHA-384 / SHA-512, optionally SHA3-224..512 | 930 B–1.0 KB | — | 1.9 KB | — | Yes |
-| [HKDF](_crypto/ssfhkdf.md) | HKDF (RFC 5869) HMAC-based extract-and-expand key derivation | 550 B | — | 2.1–2.2 KB | — | Yes |
+| [AES-CCM](_crypto/ssfaesccm.md) | AES-CCM AEAD (RFC 3610, NIST SP 800-38C) | 1.4 KB | — | 530 B | — | Yes |
+| [AES-CTR](_crypto/ssfaesctr.md) | AES-CTR confidentiality-only stream cipher (NIST SP 800-38A §6.5) | 500 B | — | 460 B | — | Yes |
+| [HMAC](_crypto/ssfhmac.md) | HMAC (RFC 2104) keyed-hash MAC over SHA-1 / SHA-256 / SHA-384 / SHA-512, optionally SHA3-224..512 | 950 B–1.0 KB | — | 1.9 KB | — | Yes |
+| [HKDF](_crypto/ssfhkdf.md) | HKDF (RFC 5869) HMAC-based extract-and-expand key derivation | 570 B | — | 2.1–2.2 KB | — | Yes |
 | [Poly1305](_crypto/ssfpoly1305.md) | Poly1305 one-time MAC (RFC 7539/8439) | 1.5 KB | — | 280 B | — | Yes |
-| [ChaCha20](_crypto/ssfchacha20.md) | ChaCha20 stream cipher (RFC 7539/8439) | 860 B | — | 290 B | — | Yes |
-| [ChaCha20-Poly1305](_crypto/ssfchacha20poly1305.md) | ChaCha20-Poly1305 AEAD (RFC 7539/8439) | 680 B | — | 430 B | — | Yes |
-| [Crypto Helpers](_crypto/ssfcrypt.md) | Constant-time byte-buffer equality and secure zeroize for sensitive memory | 140 B | — | 24 B | — | Yes |
+| [ChaCha20](_crypto/ssfchacha20.md) | ChaCha20 stream cipher (RFC 7539/8439) | 890 B | — | 290 B | — | Yes |
+| [ChaCha20-Poly1305](_crypto/ssfchacha20poly1305.md) | ChaCha20-Poly1305 AEAD (RFC 7539/8439) | 710 B | — | 430 B | — | Yes |
+| [Crypto Helpers](_crypto/ssfcrypt.md) | Constant-time byte-buffer equality and secure zeroize for sensitive memory | 160 B | — | 24 B | — | Yes |
 | [Big Number](_crypto/ssfbn.md) | Multi-precision big-number arithmetic; foundation for RSA, ECC, and DH | 18–19 KB | — | 4.9–21 KB | — | Yes |
-| [Elliptic Curve](_crypto/ssfec.md) | NIST P-256 / P-384 point arithmetic (constant-time scalar mul, SEC 1 codec) | 5.3–20 KB | — | 3.3–6.9 KB | — | Yes |
-| [ECDSA / ECDH](_crypto/ssfecdsa.md) | ECDSA signatures (RFC 6979 deterministic) + ECDH over NIST P-256 / P-384 | 1.8–3.7 KB | — | 3.6–8.6 KB | — | Yes |
+| [Elliptic Curve](_crypto/ssfec.md) | NIST P-256 / P-384 point arithmetic (constant-time scalar mul, SEC 1 codec) | 5.4–20 KB | — | 3.3–6.9 KB | — | Yes |
+| [ECDSA / ECDH](_crypto/ssfecdsa.md) | ECDSA signatures (RFC 6979 deterministic) + ECDH over NIST P-256 / P-384 | 1.8–3.8 KB | — | 3.6–8.6 KB | — | Yes |
 | [X25519](_crypto/ssfx25519.md) | X25519 key agreement over Curve25519 (RFC 7748) — constant-time, no ssfbn dependency | 2.0 KB | — | 860 B–1.5 KB | — | Yes |
-| [Ed25519](_crypto/ssfed25519.md) | Ed25519 signatures (RFC 8032 pure mode) — deterministic; uses SHA-512 from ssfsha2 | 4.3 KB | — | 2.5 KB | — | Yes |
+| [Ed25519](_crypto/ssfed25519.md) | Ed25519 signatures (RFC 8032 pure mode) — deterministic; uses SHA-512 from ssfsha2 | 4.4 KB | — | 2.5 KB | — | Yes |
 | [RSA](_crypto/ssfrsa.md) | RSA-2048/3072/4096 signatures (PKCS#1 v1.5 and PSS) + key generation; PKCS#1 DER key format | 3.5–6.8 KB | — | 4.8–13 KB | — | Yes |
 | [CMS](_crypto/ssfcms.md) | RFC 5652 CMS SignedData verifier (zero-copy parse; detached file signatures verified by digest; ECDSA / RSA / Ed25519; RFC 6211 algorithm protection) | 3.4–3.5 KB | — | 3.8–9.9 KB | — | Yes⁶¹ |
 | [TLS 1.3](_crypto/ssftls.md) | TLS 1.3 core building blocks (key schedule, transcript hash, record layer); not a full TLS stack | 1.9 KB | — | 2.5 KB | — | Yes |
-| [PRNG](_crypto/ssfprng.md) | Cryptographically capable pseudo-random number generator | 340–370 B | — | 510–530 B | — | Yes |
+| [PRNG](_crypto/ssfprng.md) | Cryptographically capable pseudo-random number generator | 360–390 B | — | 510–530 B | — | Yes |
 
 ⁶¹ The only static state is the trace callback, its user pointer, and an internal adapter pointer installed by `SSFCMSSetTraceCtx` (three pointers, compiled out when `SSF_TLS_CONFIG_ENABLE_TRACE` is `0`). Parsing and verification hold all state in caller-supplied structures and on the stack.
 
@@ -240,7 +240,7 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
-| [Storage](_storage/README.md) | Version-controlled interface for reliably storing configuration to NV storage | 430–460 B | 0–12 KB | 100 B | — | Yes |
+| [Storage](_storage/README.md) | Version-controlled interface for reliably storing configuration to NV storage | 450–480 B | 4.0–12 KB | 100 B | — | Yes |
 
 #### [Finite State Machine](_fsm/README.md)
 
@@ -248,7 +248,7 @@ Event-driven state machine framework suitable for both bare-metal and RTOS envir
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
-| [Finite State Machine](_fsm/README.md) | Event-driven finite state machine framework with optional RTOS integration | 2.8 KB | 170–670 B | 250 B | [Yes](_fsm/README.md) | No¹⁹ |
+| [Finite State Machine](_fsm/README.md) | Event-driven finite state machine framework with optional RTOS integration | 2.8 KB | 170–670 B | 250 B | [Yes](_fsm/README.md#resources) | No¹⁹ |
 
 ¹⁹ Enable `SSF_CONFIG_ENABLE_THREAD_SUPPORT` and implement the corresponding synchronization macros in `ssfport.h` to make this module safe for concurrent multi-context use.
 
@@ -258,7 +258,7 @@ Debug and diagnostic interfaces for runtime tracing.
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
-| [Debug Trace](_debug/ssftrace.md) | FIFO-backed debug trace buffer with automatic oldest-byte discard and optional mutex protection | 130 B | — | 24 B | — | Yes²⁰ |
+| [Debug Trace](_debug/ssftrace.md) | FIFO-backed debug trace buffer with automatic oldest-byte discard and optional mutex protection | 150 B | — | 24 B | — | Yes²⁰ |
 
 ²⁰ Each `SSFTrace_t` instance is independent. When `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`, the macros acquire and release a per-instance mutex around each access, making concurrent use from multiple contexts safe.
 
@@ -278,9 +278,9 @@ Time management interfaces covering raw tick time, calendar conversion, and ISO 
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
-| [RTC](_time/ssfrtc.md) | Unix time real-time clock interface | 370 B | 26 B | 24 B | — | Yes¹⁸ |
-| [Date/Time](_time/ssfdtime.md) | Unix time to calendar date/time struct conversion | 920 B–1.0 KB | — | 32–64 B | — | Yes |
-| [ISO 8601](_time/ssfiso8601.md) | ISO 8601 date/time string formatting and parsing with timezone support | 1.6 KB | — | 250–260 B | — | Yes |
+| [RTC](_time/ssfrtc.md) | Unix time real-time clock interface | 380 B | 26 B | 24 B | — | Yes¹⁸ |
+| [Date/Time](_time/ssfdtime.md) | Unix time to calendar date/time struct conversion | 940 B–1.0 KB | — | 32–64 B | — | Yes |
+| [ISO 8601](_time/ssfiso8601.md) | ISO 8601 date/time string formatting and parsing with timezone support | 1.7 KB | — | 250–260 B | — | Yes |
 
 #### [User Interface](_ui/README.md)
 
@@ -288,9 +288,9 @@ User-facing input parsing and presentation interfaces.
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
-| [Argv Parser](_ui/ssfargv.md) | BETA: Command line string to gobj parser with `/opt val`, `//opt`, and backslash-escaped argument support | 920 B | — | 170–190 B | [Yes](_ui/ssfargv.md) | Yes |
-| [CLI Framework](_ui/ssfcli.md) | BETA: Interactive CLI with command registration, argv dispatch, command history, and built-in help | 1.7 KB | — | 290–320 B | [Yes](_ui/ssfcli.md) | Yes²⁴ |
-| [VT100 Line Editor](_ui/ssfvted.md) | BETA: ANSI/VT100 terminal line editor with cursor movement, character insert/delete, backspace, and configurable prompt | 890 B | — | 32 B | — | Yes²⁴ |
+| [Argv Parser](_ui/ssfargv.md) | BETA: Command line string to gobj parser with `/opt val`, `//opt`, and backslash-escaped argument support | 950 B | — | 170–190 B | [Yes](_ui/ssfargv.md#resources) | Yes |
+| [CLI Framework](_ui/ssfcli.md) | BETA: Interactive CLI with command registration, argv dispatch, command history, and built-in help | 2.2 KB | — | 290–320 B | [Yes](_ui/ssfcli.md#resources) | Yes²⁴ |
+| [VT100 Line Editor](_ui/ssfvted.md) | BETA: ANSI/VT100 terminal line editor with cursor movement, character insert/delete, backspace, and configurable prompt | 910 B | — | 32 B | — | Yes²⁴ |
 
 ²⁴ Each `SSFVTEdContext_t` is fully self-contained and holds no shared state. Multiple independent contexts can be driven concurrently from separate threads; a single context must be accessed from only one thread at a time.
 

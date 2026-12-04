@@ -110,7 +110,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 4.1–6.0 KB | — | 1.1–3.6 KB | Yes |
+| 4.1–6.1 KB | — | 1.1–3.6 KB | Yes |
 
 - **Peak Stack:** parsing recurses once per `{` or `[` level, about 220 B per level of `SSF_JSON_CONFIG_MAX_IN_DEPTH` (min 4, max and default 10). `SSFJsonGObjCreate()` also holds a `SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE` string buffer and peaks highest.
 - **Flash:** `SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE`, `ENABLE_FLOAT_GEN`, `ASCII_OUTPUT` and `SSF_JSON_GOBJ_ENABLE` add about 2 KB together.

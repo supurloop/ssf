@@ -13,7 +13,7 @@ The whole module is one process-wide queue. There is no per-instance handle on t
 API: `Init()` / `DeInit()` initialize a static singleton, and `Queue()` returns a token
 that is meaningful only to `Cancel()`.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -106,6 +106,17 @@ be enabled or the module's public functions degrade to `SSF_ERROR()` stubs.
 The unit-test entry point is gated by `SSF_CONFIG_LPTASK_UNIT_TEST` in `ssfport.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssflptask--low-priority-task-queue) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| n/a | n/a | n/a | — |
+
+- Not measured: the module needs an operating system (pthreads or Win32) and does not build for a bare-metal Cortex-M4.
+- **Static RAM** grows with `SSF_LPTASK_CONFIG_MAX_QUEUE_DEPTH` (one queue entry each) plus the OS mutex and wake primitive. The work and completion functions add their own stack in the worker thread.
 
 ## [↑](#ssflptask--low-priority-task-queue) API Summary
 

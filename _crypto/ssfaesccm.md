@@ -17,7 +17,7 @@ with those standards is required and/or when a tag length shorter than 16 bytes 
 (see below); for new designs without a protocol mandate, prefer
 [`ssfaesgcm`](ssfaesgcm.md) or [`ssfchacha20poly1305`](ssfchacha20poly1305.md).
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -99,6 +99,16 @@ with those standards is required and/or when a tag length shorter than 16 bytes 
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfaesccm--aes-ccm-aead) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 1.4 KB | — | 530 B | — |
+
+- No levers.
 
 ## [↑](#ssfaesccm--aes-ccm-aead) API Summary
 

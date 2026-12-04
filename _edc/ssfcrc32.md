@@ -8,7 +8,7 @@ The computation uses a 1024-byte lookup table for speed. A single call covers a 
 buffer; successive calls with the previous return value as `crc` accumulate across non-contiguous
 or streaming chunks and produce the same result as one call over the whole dataset.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -35,6 +35,16 @@ or streaming chunks and produce the same result as one call over the whole datas
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfcrc32--32-bit-ccitt-32-crc) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 1.1 KB | — | 8 B | — |
+
+- No levers. Flash includes a 1 KB lookup table.
 
 ## [↑](#ssfcrc32--32-bit-ccitt-32-crc) API Summary
 

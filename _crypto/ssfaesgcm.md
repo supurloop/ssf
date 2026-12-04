@@ -10,7 +10,7 @@ generation over an empty message, tag generation over additional authenticated d
 authenticated encryption without AAD, and authenticated encryption with AAD. Pass `NULL` and `0`
 for any unused field.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -70,6 +70,16 @@ for any unused field.
 This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="api-summary"></a>
+
+## [↑](#ssfaesgcm--aes-gcm-authenticated-encryption) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 2.9 KB | — | 540 B | — |
+
+- No levers.
 
 ## [↑](#ssfaesgcm--aes-gcm-authenticated-encryption) API Summary
 

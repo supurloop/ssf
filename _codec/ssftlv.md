@@ -58,9 +58,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 410–890 B | — | 32–40 B | — |
+| 420–900 B | — | 32–40 B | — |
 
-- **Flash:** `SSF_TLV_ENABLE_FIXED_MODE` `1` (fixed 1-byte tag and length) is the 410 B build; `0` (variable-length fields) is 890 B.
+- **Flash:** `SSF_TLV_ENABLE_FIXED_MODE` `1` (fixed 1-byte tag and length) is the 420 B build; `0` (variable-length fields) is 900 B.
 
 ## [↑](#ssftlv--tlv-encoderdecoder) API Summary
 

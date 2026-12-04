@@ -56,7 +56,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 1.7 KB | — | 160 B | — |
+| 1.8 KB | — | 160 B | — |
 
 - No resource levers. The heap's memory is the region the caller hands to `SSFHeapInit()`; the module never calls `malloc`.
 - **Debug:** [`SSF_HEAP_SET_BLOCK_CHECK`](#opt-heap-set-block-check) `1` re-checks block headers after every change (more code and time); it is off in every measured configuration.

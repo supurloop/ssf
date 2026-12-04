@@ -21,7 +21,7 @@ This module is a back-end primitive. Most callers will use it indirectly through
 `ssfecdsa`; use it directly only when implementing an EC-based protocol that SSF does not
 already cover.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -113,6 +113,17 @@ comb table, and compiles out any code paths that reference it. Disabling both pr
 `#error At least one EC curve must be enabled.`
 
 <a id="api-summary"></a>
+
+## [↑](#ssfec--elliptic-curve-point-arithmetic) Resources
+
+Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces). Flash counts this module only; the modules under [Dependencies](#dependencies) add their own.
+
+| Flash | Static RAM | Peak Stack | Heap |
+|-------|------------|------------|------|
+| 5.4–20 KB | — | 3.3–6.9 KB | — |
+
+- **Flash:** the fixed-base comb tables (`SSF_EC_CONFIG_FIXED_BASE_P256`, `_P384`, size set by `SSF_EC_FIXED_BASE_COMB_H`) and P-384 (`SSF_EC_CONFIG_ENABLE_P384`) make most of the range: P-256 alone without tables is the low end.
+- **Peak Stack:** P-384 roughly doubles the P-256 figure.
 
 ## [↑](#ssfec--elliptic-curve-point-arithmetic) API Summary
 

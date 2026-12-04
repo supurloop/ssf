@@ -72,6 +72,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M06 detailed plan written 2026-12-04 (section 22); D87..D90 approved
              2026-12-04 as recommended.
              FS-M06 done 2026-12-04 (22.6).
+             FS-M07 detailed plan written 2026-12-04 (section 23); no new decisions.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -2726,3 +2727,48 @@ D90  Freeing an index entry held by a tombstone.
   M05 tests changed as planned: write after Remove on a full volume now succeeds; at the
   file limit a new name is created by releasing a tombstone. Pass at P = 16 and P = 1 with
   ASan/UBSan and at -O3; full Linux build links. Mutation check: 21 mutants, all killed.
+
+
+23. FS-M07 DETAILED PLAN: THREAD SYNC
+------------------------------------
+One commit, TDD. No new decisions: D51, D52 and the section 13 rules settle the design.
+
+23.1 Scope
+  In : SSF_FS_THREAD_SYNC_* macros, mutex in SSFFSVol_t, lock around each volume call,
+       init at Mount, deinit at Unmount; a multi-thread test on Linux and Windows.
+  Out: bus locking for two volumes on one device (port's job, section 13); Format has no
+       volume and takes no lock (section 13).
+
+23.2 Findings (checked 2026-12-04)
+  - SSF_MUTEX_* (ssfport.h) exist for pthreads (recursive) and Win32 only when
+    SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1. ssfheap defines its sync macros only then and
+    wraps every call site in #if; section 13 says the FS macros are empty at 0, so the
+    call sites need no #if. The macros take the volume:
+      SSF_FS_THREAD_SYNC_DECLARATION, _INIT(vol), _DEINIT(vol), _ACQUIRE(vol),
+      _RELEASE(vol) in _opt/ssffs_opt.h (empty when thread support is 0).
+  - The volume calls have several returns each. Each public call becomes DBC, ACQUIRE,
+    call of the existing body (renamed static), RELEASE, so no return can skip RELEASE.
+  - DBC reads vol->magic before the lock; magic changes only in Mount and Unmount, which
+    no other call may overlap (section 13), so this is not a race.
+  - Mount: the mutex is initialized only when Mount succeeds (a failed Mount leaves the
+    struct zeroed, nothing to deinit). Unmount: deinit, then clear the struct; a pthread
+    mutex must not be destroyed while held, so Unmount must not overlap another call
+    (section 13 rule, documented in the header).
+  - The simulator is not thread-safe; every simulator call happens under the volume lock.
+    Test threads must not share the unit test's global pattern buffers.
+  - ssfiso8601_ut.c shows the SSF way to start threads on Win32 and pthreads in a unit
+    test (guarded by SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1).
+
+23.3 Tests
+  With thread support 1 and the simulator: four threads on one mounted volume for a fixed
+  number of rounds: two writers (each owns names, writes seeded patterns of varied size,
+  removes, keeps a private oracle), one reader (reads the writers' names; every read must
+  be a whole pattern of some seed: first byte gives the seed, readLen the length; or
+  NOT_FOUND), one housekeeper (SSFFSReclaim, SSFFSStat, SSFFSSize, SSFFSListNext). After
+  join: every writer's oracle matches, remount matches. Run under ThreadSanitizer as part
+  of the spot check (no data race reported). Build with SSF_CONFIG_ENABLE_THREAD_SUPPORT 0
+  and the existing tests pass.
+
+23.4 Done when
+  Tests pass at P = 16 and P = 1 (ASan/UBSan, and TSan for the threaded test); builds with
+  thread support 0; full Linux binary builds.

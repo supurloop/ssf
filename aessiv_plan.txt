@@ -28,7 +28,7 @@ Rules      : claude.ssf (coding and documentation style, DBC, bool/void returns,
 Status     : DRAFT 2026-12-04. Work in worktree ../ssf-aessiv, branch aessiv (off mqtt 6c7f3f3).
              Decisions: A01..A08 all decided 2026-12-04. T01 detailed plan (section 6) written
              2026-12-04; A09..A10 approved 2026-12-04.
-             Next: implement T01.
+             T01 done 2026-12-04 (section 6.11). Next: T02 detailed plan (ssfaessiv).
 
 Layout
   Section 1  What the file system needs (consumer contract).
@@ -182,7 +182,7 @@ A08  Implementation source rule.
 Every task: one commit that builds and leaves every other module unchanged in behavior;
 TDD; detailed per-task plan written when the task starts; spot-checked.
 
-AESSIV-T01  ssfaescmac.
+AESSIV-T01  ssfaescmac.  DONE 2026-12-04 (section 6).
   Change : _crypto/ssfaescmac.{h,c,md}, unittest/_crypto/ssfaescmac_ut.c, wiring. Subkey
            generation (dbl in GF(2^128), constant Rb = 0x87), padding of the last block,
            one-shot and incremental API per A02/A03; DBC on all public entries; DeInit
@@ -390,5 +390,33 @@ code in existing modules is unchanged, but A10 (a) edits a comment in ssfaes.h.
           context magic already guards the schedule), plus the comment-only edit to ssfaes.h.
       (b) Public SSFAESKSBlockEncrypt with its DBC on every block; ssfaes.h unchanged.
 
-6.11 RESULT
-  (filled in when T01 is done)
+6.11 RESULT (2026-12-04)
+  Files: _crypto/ssfaescmac.h / .c / .md, unittest/_crypto/ssfaescmac_ut.c; wiring per 6.6
+  (ssfport.h, unittest/main.c, the three ninja files, build-cross.ninja.in, ssf.vcxproj and
+  .filters), plus the A10 comment-only edit to _crypto/ssfaes.h.
+  S1 source check: the RFC 4493 Section 4 values (L, K1, K2, the four examples), const_Rb and the
+  padding definition match the plan. The NIST CMAC examples document (AES_CMAC.pdf) uses
+  lengths 0, 16, 20 and 64 (not 40). The tests use 0, 16, 20, 40 and 64 for every key size;
+  the AES-192 / AES-256 40-byte tags come from the SP 800-38B (2005) appendix and are confirmed
+  by OpenSSL. That document also gives L, K1 and K2 for AES-192 and AES-256, so T1 checks
+  subkeys for all three key sizes.
+  Tests: T1..T8 green with an ssfaescmac-only driver on the host (0.01 s); under ASan / UBSan;
+  with SSF_CONFIG_HAVE_OPENSSL 0; and under qemu (ssf-cross image) on mips and powerpc
+  (32-bit big-endian) and i686, all -pedantic -Werror. Mutation check: (a)..(i) of 6.7 all fail
+  a test, as do two extras, (x) L not wiped and (y) the dbl mask inverted.
+  gcov on ssfaescmac.c: 100% of lines, 100% of branches executed, 96.4% taken. The only
+  untaken branches are the defensive DBC checks in the static _SSFAESCMACFinal, which its
+  callers have already checked (as in ssfaesctr's static helper).
+  Builds: build-linux.ninja, 0 warnings. With SSF_CONFIG_AESCMAC_UNIT_TEST 0, ssfaescmac.c and
+  ssfaescmac_ut.c compile -Werror. Cortex-M4 and M0+ -Os -Werror compile of both files is
+  clean; ssfaescmac.c text is 935 B (M4) and 975 B (M0+) with the unit-test hook in (Resources
+  without it come in T03). tools/doccheck on ssfaescmac.md: 1 block compiled, pass.
+  Full ./ssf not run.
+  Deviations from 6.3 .. 6.9:
+    - The unit test also cross-checks against OpenSSL EVP_MAC "CMAC" when libcrypto is linked
+      (600 random keys, lengths 0..300 and two split points, all key sizes), the same pattern
+      as ssfaesctr / ssfpoly1305. This is a black-box oracle (A08). V01 still adds the saved
+      vector header.
+    - The context has no extra empty-message flag (6.3 already records why).
+    - Running the ssf-cross image under podman on this SELinux host needs
+      --security-opt label=disable for the bind mounts (no files relabelled).

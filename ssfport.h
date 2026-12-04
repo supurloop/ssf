@@ -76,6 +76,7 @@ extern "C" {
 /* _crypto */
 #define SSF_CONFIG_AES_UNIT_TEST     (1u)
 #define SSF_CONFIG_AESCCM_UNIT_TEST  (1u)
+#define SSF_CONFIG_AESCMAC_UNIT_TEST (1u)
 #define SSF_CONFIG_AESCTR_UNIT_TEST  (1u)
 #define SSF_CONFIG_AESGCM_UNIT_TEST  (1u)
 #define SSF_CONFIG_BN_UNIT_TEST      (1u)
@@ -175,6 +176,7 @@ extern "C" {
     /* _crypto */ \
     (SSF_CONFIG_AES_UNIT_TEST == 1) || \
     (SSF_CONFIG_AESCCM_UNIT_TEST == 1) || \
+    (SSF_CONFIG_AESCMAC_UNIT_TEST == 1) || \
     (SSF_CONFIG_AESCTR_UNIT_TEST == 1) || \
     (SSF_CONFIG_AESGCM_UNIT_TEST == 1) || \
     (SSF_CONFIG_BN_UNIT_TEST == 1) || \

@@ -74,6 +74,8 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M06 done 2026-12-04 (22.6).
              FS-M07 detailed plan written 2026-12-04 (section 23); no new decisions.
              FS-M07 done 2026-12-04 (23.5).
+             FS-M08 detailed plan written 2026-12-04 (section 24); D91..D92 approved
+             2026-12-04 as recommended.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -757,6 +759,8 @@ Constraints from earlier decisions that shape G12:
 
 D15  What is encrypted.
      APPROVED 2026-12-04: (a), file data only; metadata bound as associated data.
+     [Amended 2026-12-04 by D92: the associated data is the file name only; length is
+     covered by S2V over the plaintext; sequence not bound (R02 tag compare).]
      (a) File data only. Names, sizes, sequence numbers stay plaintext in the slots but are
          bound to the data as associated data (moving or renaming a record is detected).
      (b) File data and names (deterministic name encryption so lookups still work).
@@ -2791,3 +2795,95 @@ One commit, TDD. No new decisions: D51, D52 and the section 13 rules settle the 
   TSan reports data races and the plain build fails an assertion. All tests pass at P = 16
   and P = 1 with ASan/UBSan, at -O3, and with SSF_CONFIG_ENABLE_THREAD_SUPPORT 0; full
   Linux and ASan builds link.
+
+
+24. FS-M08 DETAILED PLAN: ENCRYPTION
+-----------------------------------
+One commit, TDD. Uses _crypto/ssfaessiv (FS-G01, merged) and ssfhkdf.
+
+24.1 Scope
+  In : SSF_FS_ENABLE_ENCRYPTION 1 path: keyed Format (encrypted flag, key check value in
+       every header) and keyed Mount (KEY outcomes); key material in the volume, zeroized
+       at Unmount and on a failed Mount; AES-SIV of file data on write, check and decrypt
+       on read; R02 by tag compare; AUTH_FAIL; headers written later (lazy open, reclaim)
+       carry the KCV; Size/ListNext/Stat report plaintext sizes.
+  Out: rollback protection, secure delete, key rotation (G12 DEFER).
+
+24.2 Findings (checked 2026-12-04)
+  - Already decided: file data only, metadata as associated data (D15); AES-SIV (D16);
+    key passed to Mount and Format, subkeys via HKDF, KCV in sector headers, no key in
+    flash (D17); per volume (D18); 16-byte tag as prefix of the stored data, CRC-32s over
+    stored bytes (D19); AUTH_FAIL, buffer zeroized, no fallback (D20); tags checked on read
+    only (D41); 8-byte KCV at header offset 24 (D72); tests (D57).
+  - ssfaessiv: SIV keys of 32, 48 or 64 bytes (AES-128/192/256-SIV); one-shot Encrypt and
+    Decrypt (in place allowed; Decrypt compares V in constant time and zeroizes on
+    mismatch), Tag (S2V only) and a streaming CTR from a known V. SSF_FS_KEY_SIZE is 32.
+    See D91.
+  - Associated data: D15 binds "names, sizes, sequence numbers". Binding the sequence
+    makes the tag differ between versions with identical content, which breaks R02's tag
+    compare (the new sequence is not the stored one). Length is already bound (S2V covers
+    the whole plaintext). See D92.
+  - RAM: only the derived SIV key (and the 8-byte KCV, which headers written after Mount
+    need) is kept in SSFFSVol_t; the app key is not stored. Zeroized with
+    SSFCryptSecureZero at Unmount and when Mount fails.
+  - Write with const data and no ciphertext buffer: S2V pass over the plaintext gives the
+    tag; a CTR pass computes the stored bytes' CRCs (slot first, D23, needs extCRC and
+    fileCRC before any data is programmed); a second CTR pass produces the bytes as they are
+    programmed, chunk by chunk through the work buffer. Three passes over at most 12 KB.
+  - Read: tag (first 16 stored bytes) to a local, ciphertext into the caller's buffer, CRCs
+    checked over stored bytes (D85 fallback on CRC failure as today), then SSFAESSIVDecrypt
+    in place. Tag failure -> false AUTH_FAIL, buffer zeroized, no fallback (D20), also when
+    the version being read is already the fallback.
+  - R02: same plaintext length and S2V tag of the new data equal to the stored tag ->
+    UNCHANGED, no program/erase (16-byte read + one S2V pass; no decryption).
+  - Mount: KEY when the G headers are encrypted and no key is given, a key is given and
+    they are not, or any G header's KCV differs from the key's. With
+    SSF_FS_ENABLE_ENCRYPTION 0 a non-NULL key is a DBC failure (17.x), and an encrypted
+    volume mounts as KEY.
+  - Reclaim copies stored bytes verbatim; no key needed (D19).
+  - Sizes: stored length = plaintext + 16. Size, ListNext and maxWriteBytes already subtract
+    the tag; freeBytes does not yet (fix: subtract when encrypted); Mount already requires
+    stored length >= 16 on encrypted volumes.
+  - Test build: D57 sets encryption 1. _opt/ssffs_opt.h defaults SSF_FS_ENABLE_ENCRYPTION
+    to 1 when SSF_CONFIG_FS_UNIT_TEST is 1, else 0 (still overridable with -D). The P = 1
+    binaries then link ssfaessiv, ssfaescmac, ssfaesctr, ssfhkdf, ssfhmac and ssfsha2 (link
+    lists in the ninja files). The spot check also builds with -DSSF_FS_ENABLE_ENCRYPTION=0.
+
+D91  SIV key size and derivation.
+     APPROVED 2026-12-04: (a), AES-256-SIV.
+     (a) AES-256-SIV: HKDF-SHA256 (no salt, IKM = the 32-byte app key) expands two outputs
+         with distinct info labels: a 64-byte SIV key ("ssffs v1 siv") and the 8-byte KCV
+         ("ssffs v1 kcv"). 256-bit strength, matching D17's "AES-256"; 64 bytes of RAM.
+     (b) AES-128-SIV: same derivation with a 32-byte SIV key. About 25% faster AES, 128-bit
+         strength, 32 bytes of RAM.
+     Recommend (a). The labels and lengths become part of the on-flash format (version 1).
+
+D92  Associated data.
+     APPROVED 2026-12-04: (a), the file name only; amends D15's wording.
+     (a) The file name only (its exact bytes, no padding). The tag then depends on name and
+         content alone, so R02 works by tag compare and relocation never touches it. A
+         record moved to another name fails (D57 swap test). An old version's record
+         replayed under a newer sequence would verify: rollback is outside scope (G12
+         DEFER).
+     (b) Name and sequence. Binds each version, so a replayed old record with a forged
+         higher sequence fails; R02 must then decrypt and compare the stored data (a full
+         CTR + S2V pass) instead of comparing tags. Amends the R02 note in section 5.
+     Recommend (a). Amends D15's wording ("sequence numbers") to the name.
+
+24.3 Tests (P = 16 main build, P = 1 binary; encryption 1)
+  Keyed Format then keyed Mount; round trips for 0, 1, 255, 256, 4000, 12288 bytes, again
+  after remount; stored bytes are not the plaintext; Size/ListNext/Stat report plaintext
+  sizes; maxWriteBytes exact (writes, one more byte FULL); R02 by tag (UNCHANGED, no
+  program/erase), and an equal-length change writes; KEY: no key on an encrypted volume,
+  a key on a plain one, a wrong key; Format without a key over an encrypted volume and the
+  reverse; tamper (D57): ciphertext byte changed with CRCs fixed -> AUTH_FAIL, buffer
+  zeroed, no fallback; slot name swapped (CRC fixed) -> AUTH_FAIL; tag changed -> AUTH_FAIL;
+  CRC failure on an encrypted file still falls back (D85); reclaim and the random
+  workload on an encrypted volume (oracle holds); headers written by lazy open and reclaim
+  carry the KCV (Mount with the key succeeds afterwards); key material zeroed after Unmount
+  and after a failed keyed Mount; the threaded test on an encrypted volume. Build and pass
+  with SSF_FS_ENABLE_ENCRYPTION 0 (keyed paths then DBC).
+
+24.4 Done when
+  Tests pass at P = 16 and P = 1 (ASan/UBSan) with encryption 1, and pass with encryption 0;
+  full Linux binary builds.

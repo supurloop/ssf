@@ -1,0 +1,324 @@
+SSF ML-KEM PLAN: ssfmlkem, and X25519MLKEM768 in ssftlsc
+=========================================================
+Plan date  : 2026-12-04
+Scope      : A new _crypto module implementing ML-KEM (FIPS 203) for the three parameter sets,
+             an optional fast Keccak permutation in ssfsha3, and the X25519MLKEM768 hybrid key
+             exchange in the TLS 1.3 client ssftlsc (pqcrypto_survey.txt item 2). Code at
+             commit 257df3a (branch mqtt), after the unittest/ separation (unittest_plan.txt):
+             unit tests, vector headers, generators, build files and main.c live under
+             unittest/; module sources stay in _crypto/ and _net/.
+Sources    : [FIPS203] NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism
+                       Standard (Aug 2024)
+             [FIPS202] SHA-3 (ssfsha3 provides it)
+             [HYB]     draft-ietf-tls-ecdhe-mlkem, Post-quantum hybrid ECDHE-MLKEM key
+                       agreement for TLS 1.3 (check whether published as an RFC when T07
+                       starts)
+             [RFC8446] TLS 1.3; [RFC7748] X25519
+             Section and algorithm numbers below are from [FIPS203] unless stated. Text was not
+             re-fetched for this draft; check each citation against the standard when its task
+             starts.
+Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
+             P01 Written from the specification only. No code is ported, copied or adapted
+                 from any other implementation (the pq-crystals reference code, PQClean,
+                 mlkem-native, pqm4, OpenSSL, BoringSSL, ...). Other implementations may be
+                 used only as black-box oracles in tests.
+             P02 Public test vectors are one facet of validation, not all of it (section 6).
+             Legal: implement FIPS 203 exactly, with no Kyber round-3 variants and no parameter
+             changes (pqcrypto_survey.txt 11.2: the NIST patent licenses cover the standard
+             as published). Docs say "implements FIPS 203", never "FIPS validated".
+Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04, asked one at
+             a time (section 2). No task started.
+
+Layout
+  Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
+  Section 2  Design decisions (D01..).
+  Section 3  The module: API sketch, internals, configuration.
+  Section 4  ssfsha3 fast permutation option (D04).
+  Section 5  ssftlsc: X25519MLKEM768 (D01, D06, D07).
+  Section 6  Validation.
+  Section 7  Rough size, stack, RAM and speed.
+  Section 8  Tasks (MLKEM-Tnn), order and dependencies.
+  Section 9  Out of scope / deferred.
+  Section 10 Open questions.
+
+
+1. REQUIREMENTS
+---------------
+1.1 What FIPS 203 defines
+  - Ring R_q = Z_q[X] / (X^256 + 1), q = 3329, n = 256; NTT with zeta = 17, a primitive
+    256th root of unity mod q (section 4.3). NTT, inverse NTT (Algorithms 9, 10) with the
+    zeta^BitRev7(i) table; MultiplyNTTs and BaseCaseMultiply (Algorithms 11, 12) using
+    zeta^(2 BitRev7(i) + 1).
+  - Encoding: BitsToBytes, BytesToBits, ByteEncode_d, ByteDecode_d (Algorithms 3..6);
+    Compress_d / Decompress_d (section 4.2.1).
+  - Sampling: SampleNTT (Algorithm 7, rejection sampling of SHAKE128(rho || j || i) output,
+    12-bit candidates below q) and SamplePolyCBD_eta (Algorithm 8, from PRF output).
+  - Hash functions (section 4.1): H = SHA3-256, J = SHAKE256(.., 32 bytes), G = SHA3-512,
+    PRF_eta = SHAKE256(s || b, 64 eta bytes), XOF = SHAKE128.
+  - K-PKE KeyGen / Encrypt / Decrypt (Algorithms 13..15); ML-KEM internal functions
+    KeyGen_internal(d, z), Encaps_internal(ek, m), Decaps_internal(dk, c) (Algorithms 16..18);
+    the external functions ML-KEM.KeyGen, Encaps, Decaps (Algorithms 19..21) draw the random
+    d, z, m from an approved RBG.
+  - Parameter sets (section 8, Tables 2 and 3):
+                     k  eta1 eta2 du dv     ek     dk     c   K
+      ML-KEM-512     2   3    2   10  4    800   1632   768  32
+      ML-KEM-768     3   2    2   10  4   1184   2400  1088  32
+      ML-KEM-1024    4   2    2   11  5   1568   3168  1568  32
+  - Input checking (section 7): encapsulation-key check (7.2: length, and every encoded
+    coefficient below q, i.e. ByteEncode_12(ByteDecode_12(ek)) == ek); decapsulation-key
+    check (7.3: lengths, and H(ek part of dk) equals the stored hash). Ciphertext length is
+    checked. Decapsulation uses implicit rejection: on a ciphertext mismatch it returns
+    J(z || c), never an error, and the selection must not leak which case happened.
+  - Internal functions shall not be exposed to applications except for testing (section 6);
+    storing the seed (d, z) and re-running KeyGen_internal is allowed (section 3.3; check the
+    exact wording when T03 starts).
+  - Destruction of intermediate values (section 3.3): randomness, seeds, s, e, and other
+    secret intermediates are zeroed after use.
+
+1.2 What X25519MLKEM768 needs ([HYB])
+  - Named group X25519MLKEM768 = 0x11EC.
+  - Client key_share: ek (1184 B) || X25519 public key (32 B) = 1216 B.
+  - Server key_share: ML-KEM ciphertext (1088 B) || X25519 public key (32 B) = 1120 B.
+  - Shared secret: ML-KEM K (32 B) || X25519 shared secret (32 B) = 64 B, used where the
+    ECDHE secret goes today (HKDF-Extract in the TLS 1.3 key schedule). For this group the
+    ML-KEM part comes first in both the shares and the secret (the NIST-curve hybrids put the
+    ECDH part first; they are out of scope, section 9).
+  - The client checks the server share length exactly and the X25519 all-zero result, as
+    today; the ML-KEM ciphertext needs no further check (decaps uses implicit rejection).
+
+
+2. DESIGN DECISIONS
+-------------------
+Chosen by the user 2026-12-04 (asked one at a time):
+  D01 Scope: ssfmlkem, then X25519MLKEM768 in ssftlsc. The TLS tasks get their own detailed
+      plan and approval before ssftlsc is touched, as SHA3-T05 did for ssfhmac. (Rejected:
+      all three hybrids; module only.)
+  D02 Parameter sets: SSF_MLKEM_CONFIG_ENABLE_512 / _768 / _1024 in _opt/ssfmlkem_opt.h,
+      defaults 512 off, 768 on, 1024 on. Every set is tested through config-matrix rows.
+      (Rejected: 768 only on; all on.)
+  D03 Memory form: low-stack only. Each matrix entry A[i][j] is generated from SHAKE128 when
+      it is used and accumulated in place; the matrix is never held. Target peak stack about
+      2-4 KB for ML-KEM-768, below SSF's current P-256 verify peak (~6.3 KB). (Rejected:
+      matrix in memory; a switch between the two.)
+  D04 Keccak speed: a task adds SSF_SHA3_CONFIG_FAST_PERMUTATION to ssfsha3, default 0: a
+      fused-round Keccak-f[1600] written from FIPS 202 (like the SHA3-T06 V1 prototype, which
+      is not reused as code), same API, both forms tested. ML-KEM measurements report both.
+      (Rejected: option default on; no change.)
+  D05 Key forms: both. KeyGen returns ek and the 64-byte seed (d || z); SSFMLKEMExpandKey
+      turns a seed into ek and the expanded dk; Decaps takes an expanded dk;
+      SSFMLKEMDecapsFromSeed expands internally then decapsulates. The 7.3 check applies to
+      expanded keys given by the caller. (Rejected: expanded only; seed only.)
+  D06 ClientHello key shares: X25519MLKEM768 and X25519 by default (no extra round trip
+      with servers lacking PQ, ClientHello about 1.25 KB larger, two key generations), with
+      an option for hybrid-only or classical-only. (Rejected: hybrid only; classical default
+      with PQ opt-in.)
+  D07 TLS client key storage: the session keeps the 64-byte ML-KEM seed between ClientHello
+      and ServerHello and re-expands it before decapsulation (about one KeyGen of extra CPU
+      per PQ handshake). (Rejected: keep the 2400 B expanded dk; a config option.)
+  D08 Test vectors: NIST ACVP ML-KEM keyGen and encapDecap (whole files), C2SP Wycheproof
+      mlkem_512/768/1024 (all file kinds), C2SP CCTV (modulus, strcmp, unluckysample,
+      intermediate, and the accumulated test, which needs no stored data), and OpenSSL
+      cross-checks on the host. Each source behind its own SSF_MLKEM_UT_* switch so small
+      targets can drop the large ones. (Rejected: ACVP + Wycheproof; ACVP only.)
+  D09 TLS interop: scripted handshakes against a local openssl s_server on the host (hybrid
+      only, hybrid + X25519, and a server without PQ to force HelloRetryRequest). A live
+      check against a public endpoint only if the user approves it when that task starts.
+      (Rejected: local only; local + public without asking.)
+
+Settled by the standard or by SSF convention (not choices; listed so they can be checked):
+  - Naming: every function starts with SSFMLKEM (claude.ssf); a parameter-set enum
+    SSFMLKEMParam_t (SSF_MLKEM_512 / _768 / _1024, MIN / MAX sentinels) selects the set at run
+    time, as SSFECCurve_t does; size macros per set (SSF_MLKEM_768_EK_SIZE, ...).
+  - Caller-owned buffers, no heap, no static state; one-shot functions (no context).
+  - KeyGen and Encaps draw randomness with SSFPortGetEntropy and return false if it fails,
+    as SSFX25519KeyGen / SSFECDSAKeyGen do.
+  - Encaps_internal (explicit m) is declared only when the unit test is built (FIPS 203
+    section 6); KeyGen_internal is reachable through SSFMLKEMExpandKey (allowed, 1.1).
+  - The 7.2 and 7.3 checks always run; they are cheap. Decaps of a malformed ciphertext
+    length is a contract violation (SSF_REQUIRE); a well-formed but wrong ciphertext gets
+    implicit rejection.
+  - Constant time in all secret-dependent paths (ct_branch_audit.txt rules); the decaps
+    comparison and the K / K-bar selection are branch-free.
+  - Secret intermediates wiped with SSFCryptSecureZero before return (FIPS 203 3.3).
+  - Sizes: size_t lengths; DBC with SSF_REQUIRE as elsewhere.
+
+
+3. THE MODULE: _crypto/ssfmlkem.h / .c / .md, unittest/_crypto/ssfmlkem_ut.c
+-----------------------------------------------------------------------------
+3.1 API sketch (names final in MLKEM-T03's detailed plan)
+    bool SSFMLKEMKeyGen(SSFMLKEMParam_t p, uint8_t *ek, size_t ekSize,
+                        uint8_t seed[SSF_MLKEM_SEED_SIZE]);            64-byte d || z
+    void SSFMLKEMExpandKey(SSFMLKEMParam_t p, const uint8_t seed[64],
+                           uint8_t *ek, size_t ekSize, uint8_t *dk, size_t dkSize);
+    bool SSFMLKEMEncaps(SSFMLKEMParam_t p, const uint8_t *ek, size_t ekLen,
+                        uint8_t *c, size_t cSize, uint8_t k[SSF_MLKEM_SHARED_SIZE]);
+                        false on entropy failure or a failed 7.2 check
+    bool SSFMLKEMDecaps(SSFMLKEMParam_t p, const uint8_t *dk, size_t dkLen,
+                        const uint8_t *c, size_t cLen, uint8_t k[32]);
+                        false only on a failed 7.3 check; implicit rejection otherwise
+    bool SSFMLKEMDecapsFromSeed(SSFMLKEMParam_t p, const uint8_t seed[64],
+                                const uint8_t *c, size_t cLen, uint8_t k[32]);
+    bool SSFMLKEMCheckEncapsKey(p, ek, ekLen) / SSFMLKEMCheckDecapsKey(p, dk, dkLen):
+                        the 7.2 / 7.3 checks on their own, for keys received or loaded.
+    Unit test only: _SSFMLKEMEncapsInternal(p, ek, m, c, k) for ACVP / Wycheproof vectors.
+3.2 Internals (each a static function, tested through test hooks where useful)
+  - Coefficients int16_t / uint16_t in [0, q); reduction method (Barrett and / or Montgomery)
+    chosen in the T01 plan, written from the arithmetic, not from any implementation.
+  - Zeta tables (128 + 128 entries) in flash; the unit tests recompute them from zeta = 17 and
+    BitRev7 (spec-derived, as ssfsha3 does for its round constants).
+  - Low-stack structure (D03): K-PKE.KeyGen computes t_hat[i] = sum_j A[i][j] o s_hat[j] + e
+    with A[i][j] sampled into one polynomial buffer at a time; Encrypt computes u and v with
+    A^T entries the same way. Live buffers: s_hat (k polys), the accumulator, one A entry, and
+    the e / y / u parts as needed; worked out per function in T02's plan.
+  - SHAKE through ssfsha3's SSFSHAKE* incremental API (rejection sampling squeezes 168 B
+    blocks); G / H through SSFSHA3_512 / SSFSHA3_256 one-shots or Begin / Update / End for
+    multi-part inputs.
+3.3 Configuration (_opt/ssfmlkem_opt.h, included from ssfoptions.h)
+    SSF_MLKEM_CONFIG_ENABLE_512 (0u), _768 (1u), _1024 (1u); #error if any is 1 while
+    SSF_SHA3_CONFIG_ENABLE is 0. All 0 compiles the module to nothing.
+    SSF_CONFIG_MLKEM_UNIT_TEST in ssfport.h; SSF_MLKEM_UT_ACVP / _WYCHEPROOF / _CCTV switches.
+3.4 Wiring: unittest/build-linux.ninja and the other build files, the unittest/main.c entry,
+    unittest/ssf.vcxproj / .filters, README and _crypto/README.md rows, tools/stack-usage
+    entries. Vector headers in unittest/_crypto/, generators in unittest/tools/ (paths as
+    unittest_plan.txt leaves them when T01 starts).
+
+
+4. ssfsha3: SSF_SHA3_CONFIG_FAST_PERMUTATION (D04)
+--------------------------------------------------
+  - _opt/ssfsha3_opt.h gains SSF_SHA3_CONFIG_FAST_PERMUTATION (0u). With 1,
+    SSFSHA3KeccakF1600 uses a fused-round form: theta, then per output row rho + pi + chi
+    into a second state, iota; rounds alternate between the two buffers. Written from
+    FIPS 202 section 3.2 (Algorithms 1..6); the rho offsets and pi mapping are expanded at
+    code-writing time by a script from the same algorithms, and the unit test's existing
+    spec-derived table checks still apply.
+  - Measured in SHA3-T06: Thumb-2 -Os 11,981 instructions per permutation with the wipe
+    (51,435 compact), ARMv6-M 21,589 (74,322); about +1 KB flash, +136 B stack.
+  - Tests: the whole ssfsha3 unit test runs in both settings (a config-matrix row
+    sha3fast in unittest/tools/config-matrix/features.sh); compact vs fast compared on random
+    states; mutation check that the KATs catch
+    a single wrong rho offset in the fast form.
+  - Docs: ssfsha3.md Configuration and Cost sections; README footnote 62.
+
+
+5. ssftlsc: X25519MLKEM768 (D01, D06, D07; detailed plan in MLKEM-T07)
+----------------------------------------------------------------------
+  - Option SSF_TLSC_CONFIG_ENABLE_X25519MLKEM768, default 1 when SSF_MLKEM_CONFIG_ENABLE_768
+    is 1 (#error if set without it); key-share policy option per D06 (hybrid + X25519
+    default, hybrid only, classical only).
+  - ClientHello: supported_groups lists X25519MLKEM768 first; key_share carries the hybrid
+    share (ek || X25519 public) and, by default, the X25519 share. The ClientHello build
+    buffer and SSF_TLSC_CONFIG_MAX_SEND_RECORD must hold about 1.5 KB more: today's minimum
+    MAX_SEND_RECORD is 768, so the option's #error checks a floor (value worked out in T07).
+  - Session: keeps the 64-byte ML-KEM seed (D07) next to the X25519 private key; wiped once
+    the handshake secret is derived, on failure, and on session de-init.
+  - ServerHello: if the server picks X25519MLKEM768, its share must be exactly 1120 B;
+    K = DecapsFromSeed(seed, c), X25519 secret as today, shared secret K || X25519 (64 B)
+    into the key schedule where the ECDHE secret goes. HelloRetryRequest naming the hybrid
+    (when it was not sent) or X25519 works as for the existing groups.
+  - Tests: unit tests with a scripted server side (ssftlsc_ut's existing harness), the
+    key schedule with the 64-byte secret, length errors, HRR both ways; interop per D09.
+  - ssftls (the shared TLS primitives) changes only if the key-schedule helper assumes a
+    32..97-byte ECDHE secret; to be checked in T07.
+
+
+6. VALIDATION (P02: vectors are one facet)
+------------------------------------------
+6.1 Public vectors (D08), each set where the source has it
+  - NIST ACVP ML-KEM keyGen (d, z -> ek, dk) and encapDecap (encapsulation with m;
+    decapsulation including modified ciphertexts; the encapsulation- and decapsulation-key
+    check groups), from usnistgov/ACVP-Server gen-val/json-files (ML-KEM-keyGen-FIPS203,
+    ML-KEM-encapDecap-FIPS203).
+  - C2SP Wycheproof testvectors_v1 mlkem_<set>_test, _keygen_seed_test, _encaps_test,
+    _semi_expanded_decaps_test (invalid keys, ciphertexts, lengths).
+  - C2SP CCTV ML-KEM: modulus (ek with a coefficient >= q, must fail 7.2), strcmp and
+    unluckysample (implicit-rejection and rare-sampling edge cases), intermediate (FIPS 203
+    intermediate values, for debugging NTT / sampling step by step), and the accumulated
+    test (10,000 deterministic cases from a SHAKE128 stream, one final hash compared).
+  - Converters under unittest/tools/ (gen_acvp_mlkem.py, gen_wycheproof_mlkem.py,
+    gen_cctv_mlkem.py or one script), each rechecking its data against OpenSSL's ML-KEM
+    through the openssl CLI before writing; source files stored beside the existing vector
+    data, as for SHA-3.
+6.2 Spec-derived checks
+  - Zeta tables recomputed from zeta = 17 and BitRev7; NTT then inverse NTT is the identity
+    on random polynomials; MultiplyNTTs equals schoolbook multiplication mod X^256 + 1;
+    ByteDecode(ByteEncode(x)) == x for every d; Compress / Decompress error bounds
+    (section 4.2.1); SampleNTT output all below q; CBD output in [-eta, eta] with the
+    expected distribution over many samples.
+6.3 SSF unit tests of its own
+  - KeyGen -> Encaps -> Decaps round trip for every enabled set, with random and edge
+    seeds; ExpandKey(seed) equals KeyGen's keys; DecapsFromSeed equals Decaps.
+  - Implicit rejection: one flipped bit anywhere in c gives J(z || c), checked against an
+    independent computation of J with ssfsha3.
+  - 7.2 / 7.3: every coefficient position set to q, 4095; wrong H(ek) in dk; wrong lengths.
+  - DBC: NULLs, out-of-range parameter set, disabled set, wrong buffer sizes.
+  - Wipe: a scrub hook confirms the secret intermediates are cleared.
+  - Stack painting under qemu confirms the low-stack target.
+6.4 Cross-checks (black-box oracles only, P01)
+  - With SSF_CONFIG_HAVE_OPENSSL 1: OpenSSL ML-KEM keygen from seed, encaps with chosen m
+    (if the EVP API exposes it; else SSF-encaps / OpenSSL-decaps and the reverse), on random
+    inputs.
+6.5 Constant-time review
+  - ct_branch_audit.txt rules applied to every function touching secrets; a check that the
+    compiled decaps selection is branch-free at -O2 / -Os on x86-64 and Thumb-2.
+6.6 Portability: big-endian (mips) and 32-bit (i686, armhf) qemu runs, m68k for alignment.
+
+
+7. ROUGH SIZE, STACK, RAM AND SPEED (estimates; measured in MLKEM-T06)
+----------------------------------------------------------------------
+  Flash      : ssfmlkem 6-10 KB on Cortex-M4 (NTT, sampling, encode / decode, three sets)
+               plus ssfsha3 (2.1 KB measured; +1 KB with the fast permutation).
+  Stack      : 2-4 KB peak for ML-KEM-768 low-stack (D03); ML-KEM-1024 somewhat more.
+  RAM        : no static state. ssftlsc session +64 B seed (D07).
+  Speed      : Keccak alone per ML-KEM-768 operation (sha3_plan.txt section 6): about 43-53
+               permutations; 2.3 M Thumb-2 instructions per encaps with the compact
+               permutation, 0.6 M with the fast one. The NTT, sampling and encoding add an
+               unknown amount, to be measured. D07 adds about one KeyGen per PQ handshake.
+  TLS        : ClientHello +1216 B (hybrid share) by default; ServerHello +1088 B.
+
+
+8. TASKS
+--------
+  MLKEM-T01 Skeleton, wiring, arithmetic
+            Module files, opt header, build / main.c wiring; mod-q arithmetic, zeta tables,
+            NTT / inverse NTT, MultiplyNTTs, ByteEncode / ByteDecode, Compress / Decompress;
+            spec-derived tests (6.2). TDD.
+  MLKEM-T02 Sampling, K-PKE and the internal functions
+            SampleNTT, SamplePolyCBD, K-PKE KeyGen / Encrypt / Decrypt in the low-stack form,
+            KeyGen_internal / Encaps_internal / Decaps_internal; CCTV intermediate values,
+            ACVP keyGen and encapDecap vectors.
+  MLKEM-T03 Public API and input checks
+            KeyGen, ExpandKey, Encaps, Decaps, DecapsFromSeed, the 7.2 / 7.3 checks,
+            implicit rejection; Wycheproof and the other CCTV vectors, OpenSSL cross-checks,
+            DBC, wipe, constant-time review (6.5).
+  MLKEM-T04 Documentation
+            ssfmlkem.md (API, key forms, sizes, legal note with the NIST license link,
+            "implements FIPS 203"), README rows; every doc example compiles.
+  MLKEM-T05 ssfsha3 SSF_SHA3_CONFIG_FAST_PERMUTATION (section 4)
+  MLKEM-T06 Portability and measurements
+            Cross targets; flash per set, stack per entry point, speed with both Keccak
+            forms on Thumb-2 / ARMv6-M / x86-64; config-matrix rows for the sets.
+  MLKEM-T07 ssftlsc X25519MLKEM768 (section 5; needs its own approval)
+  MLKEM-T08 TLS interop and handshake measurements (D09); live check only if approved.
+  Order: T01 -> T02 -> T03 -> T04; T05 any time (before T06 so T06 measures both forms);
+  T06 after T03 and T05; T07 after T03; T08 after T07.
+  Each task gets a detailed plan (U-numbered points) for approval before it starts.
+
+
+9. OUT OF SCOPE / DEFERRED
+--------------------------
+  - SecP256r1MLKEM768 and SecP384r1MLKEM1024 hybrids (D01); pure ML-KEM TLS groups
+    (MLKEM512 / 768 / 1024 codepoints). Small additions once X25519MLKEM768 exists.
+  - Server-side TLS use of ML-KEM (ssftls has no server handshake).
+  - HPKE with ML-KEM, CMS KEMRecipientInfo, ML-KEM keys in X.509 / PKCS #8 (ASN.1 OIDs and
+    the private-key CHOICE); added when a user needs stored ML-KEM keys.
+  - A matrix-in-memory fast path (D03).
+  - Bit-interleaved 32-bit Keccak lanes (sha3_plan.txt section 8).
+
+
+10. OPEN QUESTIONS
+------------------
+  Q1 Legal review of the patent position before shipping (pqcrypto_survey.txt 10 Q7): the
+     user's call; the plan only records the NIST license summary in ssfmlkem.md.
+  Q2 [HYB] status: confirm the codepoint and the share / secret order against the published
+     text when T07 starts (1.2 is from the draft as surveyed 2026-12-03).
+  Q3 Which servers to interoperate with live (pqcrypto_survey.txt 10 Q1): asked at T08 (D09).

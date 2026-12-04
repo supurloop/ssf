@@ -556,6 +556,27 @@ void SSFAESCMACUnitTest(void)
         }
     }
 
+    /* T10: Begin fully re-initializes a context that is not live but not zero. */
+    {
+        SSFAESCMACContext_t ctx = {0};
+        SSFAESCMACContext_t stale;
+        uint8_t tag[16];
+
+        SSFAESCMACBegin(&ctx, _vectors[2].key, 32u);
+        SSFAESCMACUpdate(&ctx, _msg, 20u);
+        memcpy(&stale, &ctx, sizeof(ctx));
+        SSFAESCMACDeInit(&ctx);
+
+        /* Stale schedule (its magic still set), subkeys, x and xLen; only the magic cleared. */
+        memcpy(&ctx, &stale, sizeof(ctx));
+        ctx.magic = 0u;
+        SSFAESCMACBegin(&ctx, _vectors[0].key, 16u);
+        SSFAESCMACUpdate(&ctx, _msg, 40u);
+        SSFAESCMACEnd(&ctx, tag, sizeof(tag));
+        SSF_ASSERT(memcmp(tag, _vectors[0].tag[3], 16u) == 0);
+        SSFCryptSecureZero(&stale, sizeof(stale));
+    }
+
 #if SSF_AESCMAC_OSSL_VERIFY == 1
     _VerifyAESCMACAgainstOpenSSLRandom();
 #endif

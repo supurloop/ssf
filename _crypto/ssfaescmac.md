@@ -22,6 +22,15 @@ CMAC is also the building block of [`ssfaessiv`](ssfaessiv.md).
 
 ## [↑](#ssfaescmac--aes-cmac-message-authentication) Notes
 
+- **Timing attack warning.** This module relies on the [`ssfaes`](ssfaes.md) block cipher,
+  which is not hardened against timing attacks on its S-box lookups. Do not use it where an
+  attacker can observe precise execution times or share a cache (network servers, shared
+  hosts). This is a property of the block cipher, not of CMAC itself.
+- **Key use.** Use a CMAC key for CMAC only. The subkeys are derived from the AES encryption
+  of the all-zero block, so any other use of the same key that can reveal that block (ECB,
+  CBC, a CTR or GCM keystream) lets an attacker forge tags.
+- **Key lifetime.** SP 800-38B Appendix B recommends authenticating no more than 2^48 message
+  blocks (16 bytes each) in total under one AES key. The module does not count them.
 - **Verifying a tag.** There is no verify function. Compute the expected tag and compare it with
   the received one using [`SSFCryptCTMemEq()`](ssfcrypt.md), which runs in constant time.
   Never use `memcmp()`, because it returns early on the first differing byte.
@@ -36,8 +45,10 @@ CMAC is also the building block of [`ssfaessiv`](ssfaessiv.md).
 - **Secrets.** The context holds the expanded key schedule, the subkeys K1 and K2, and the
   chaining value, all of them secret. The subkey seed L and the full tag are wiped from the
   stack after use.
-- **Constant time.** Doubling in GF(2^128) (subkey generation) builds the reduction mask from
-  the top bit instead of branching on it. Processing does not depend on secret data.
+- **Constant time, this module's own code only.** Doubling in GF(2^128) (subkey generation)
+  builds the reduction mask from the top bit instead of branching on it, and the rest
+  branches only on lengths. The AES block encryption underneath is not constant time; see the
+  timing attack warning above.
 - **Incremental input.** `SSFAESCMACUpdate()` may be called any number of times with chunks of
   any size, including 0. The result equals the one-shot tag of the concatenated input.
 - **DBC exception (claude.ssf).** `_SSFAESCMACDblNoCheck()` (static) has no DBC assertions.

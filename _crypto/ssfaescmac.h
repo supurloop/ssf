@@ -40,7 +40,6 @@ extern "C" {
 #endif
 
 #include <stdint.h>
-#include <stdbool.h>
 #include <stddef.h>
 #include "ssfport.h"
 #include "ssfaes.h"

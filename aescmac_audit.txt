@@ -1,0 +1,187 @@
+SSFAESCMAC: SECURITY AND CORRECTNESS AUDIT
+===============================================================================
+Audit date : 2026-12-04
+Scope      : _crypto/ssfaescmac.c / .h against _crypto/ssfaescmac.md, RFC 4493 and
+             NIST SP 800-38B; the parts of _crypto/ssfaes.c it calls (key schedule, block
+             encrypt); the caller _crypto/ssfaessiv.c for API use. Code at commit e7e31bc
+             (branch mqtt); the module files were last changed in cd38532. Line numbers are
+             at that commit.
+Threat     : Message bytes may be attacker-controlled (any length, any split across calls).
+             The key, the subkeys K1 / K2, the chaining value and the untruncated tag are
+             secret. The app is trusted but can make mistakes. A contract check (SSF_REQUIRE)
+             halting on an app mistake is by design; SSF_REQUIRE is never compiled out.
+Method     : - Read the code end to end against RFC 4493 section 2 and SP 800-38B section 6;
+               re-derived the buffer bounds (xLen <= 16 always; the pad index is < 16), the
+               held-back last block rule, the integer promotions in the doubling, and the
+               in-place use of the AES block function (it loads the whole input before it
+               writes any output, so pt == ct is safe).
+             - Differential harness (scratch, not in the repo): a C driver over the public
+               and internal API, with the Python "cryptography" package's CMAC as the oracle
+               (checked first against the RFC 4493 example). 8,917 cases per build:
+                 - AES-128/192/256, every message length 0..130, three random keys each:
+                   one-shot and incremental with random splits (including 0-length and NULL
+                   chunks), random tag size 8..16, random buffer misalignment; one-shot with
+                   the tag written over the message;
+                 - every tag size 8..16; every two-way split of every length 0..48;
+                 - 450 _SSFAESCMACEndRestart sequences of 1..12 messages under one key (the
+                   S2V pattern), each tag checked;
+                 - 4 KB, 64 KB and 1 MB messages;
+                 - 2,005 GF(2^128) doublings against integer arithmetic;
+                 - an all-zero check of the context after End and DeInit.
+               Builds, production config (SSF_CONFIG_AESCMAC_UNIT_TEST 0):
+                 x86-64 gcc -O1 -fsanitize=address,undefined   0 mismatches, 0 reports
+                 i686 -O2                                      0 mismatches
+                 MIPS32 big-endian -O2 (qemu-user)             0 mismatches
+                 PowerPC32 big-endian -O2 (qemu-user)          0 mismatches
+                 m68k big-endian -O2 (qemu-user)               0 mismatches
+               The harness was checked by seeding one defect (Rb 0x86): 3,311 mismatches.
+             - ssfaescmac_ut.c built on its own (with ssfaes, ssfcrypt, ssfport; OpenSSL
+               cross-check on) under ASan + UBSan: passes. The full suite was not run.
+             - Mutation check of the unit test: 30 single-line defects seeded into a copy of
+               ssfaescmac.c, one at a time. 21 are caught, 6 are equivalent (a removed check
+               that a callee repeats), 3 survive: A02.
+             - Generated code (Cortex-M4 -Os): the doubling has one conditional branch, the
+               loop counter; the reduction mask is not turned into a branch.
+             - Warnings: gcc -O2 -Wall -Wextra -pedantic -Wconversion -Wsign-conversion
+               -Wundef -Wshadow -Wcast-align -Wcast-qual -Wstrict-prototypes
+               -Wmissing-prototypes: clean. clang -Weverything: the project's
+               reserved-identifier naming, and A04(a).
+             - ssfaescmac.md: tools/doccheck passes (8 examples compiled). Flash is 877 B
+               (stated 880 B); the context is 304 bytes on ARM EABI, MIPS and i686, 302 on
+               m68k, 312 on AArch64 (stated: 304 on Cortex-M4).
+             No library or test file was changed by the audit; the fixes came afterwards.
+Status     : 4 findings: 1 low, 3 info. Fixed: A01, A02, A03, A04. No correctness defect,
+             no memory-safety defect. The module's own code is constant time; the AES it
+             calls is not (A01). S01 lists what was checked and found sound.
+
+Summary
+-------
+  CMAC itself is correct for all three key sizes, every message length and split, and every
+  tag size, on little- and big-endian targets. The one security item is in the documentation:
+  it says processing does not depend on secret data, but the AES block function underneath
+  uses S-box table lookups indexed by secret state, and ssfaescmac.md carries no warning.
+
+  ID   Sev     Area             Title
+  A01  low     documentation    Constant-time claim ignores the table-based AES underneath  DONE
+  A02  info    unit test        Begin's re-initialisation of a stale context is untested    DONE
+  A03  info    documentation    No key-separation or key-lifetime guidance                  DONE
+  A04  info    cosmetic         One clang sign-conversion warning; unused <stdbool.h>       DONE
+
+
+SECTION 1. FINDINGS
+===============================================================================
+
+A01. Constant-time claim ignores the table-based AES underneath                        LOW  DONE
+    Where  : ssfaescmac.md Notes, "Constant time" bullet ("Processing does not depend on
+             secret data"); ssfaes.c:167-185 (sbox[]), _SSFAESEncryptRounds.
+    Defect : Every block CMAC processes goes through _SSFAESKSBlockEncryptNoCheck, whose
+             SubBytes step is a 256-byte table lookup indexed by the secret state (and the
+             key expansion likewise, indexed by key bytes). The address of each lookup
+             depends on the key and the chaining value, so on a target with a data cache the
+             run time and cache footprint depend on secrets. ssfaes.md (line 32),
+             ssfaesgcm.md (line 26) and ssfaesccm.md (line 82) each carry a "Timing attack
+             warning" for this; ssfaescmac.md does not, and its bullet reads as a claim that
+             the whole operation is constant time. Only the module's own code is: the
+             doubling, the XOR loops and the branches (which depend on lengths only).
+    Impact : Low, and none on cacheless microcontrollers. Where an attacker can measure
+             timing or share a cache (a network server, a multi-tenant host), table-based
+             AES is open to the known cache-timing key-recovery attacks, and a reader of
+             this page would not know it applies. ssfaessiv.md has the same gap (outside
+             this audit's scope).
+    Fix    : Reword the bullet to say what is constant time (subkey doubling; no branch or
+             length depends on secret data) and add the same timing warning the other AES
+             mode pages carry, pointing at ssfaes.md. Documentation only.
+    Result : Fixed. ssfaescmac.md Notes now opens with a timing attack warning worded like
+             ssfaesccm.md's, and the constant-time bullet is limited to this module's own
+             code and points at the warning. ssfaessiv.md was not changed.
+
+A02. Begin's re-initialisation of a stale context is untested                         INFO  DONE
+    Where  : ssfaescmac.c:121 (ctx->sched.magic = 0u), :134-135 (memset(ctx->x), xLen = 0);
+             unittest/_crypto/ssfaescmac_ut.c.
+    Defect : SSFAESCMACBegin() does not rely on the context being zeroed: it clears the
+             schedule's magic so SSFAESKeyScheduleInit() accepts it, and resets x and xLen.
+             Every test begins a context that is all zero (fresh, or wiped by End / DeInit),
+             so removing any of these three lines passes the whole unit test.
+    Impact : None in the code as written; the documented contract is a zeroed context. A
+             later edit could drop the reset and Begin would then compute wrong tags (or
+             assert in the key schedule) for a context that is not live but not zero,
+             without a test failing.
+    Fix    : One test: begin a context, copy it, DeInit it, copy the stale bytes back with
+             magic cleared (stale schedule magic, and after an Update a non-zero x / xLen),
+             then Begin with another key and check an RFC 4493 vector.
+    Result : Fixed as proposed: ssfaescmac_ut.c T10. Checked: the unit test built on its
+             own under ASan + UBSan passes, and the three surviving mutants now fail (two
+             at T10's tag compare, one at the key schedule's own magic check). The full
+             suite was not run.
+
+A03. No key-separation or key-lifetime guidance                                       INFO  DONE
+    Where  : ssfaescmac.md Notes.
+    Defect : Two usage rules that decide whether CMAC is secure are not stated:
+             (a) The CMAC key must not be used for anything else. In particular the subkey
+                 seed is L = AES-K(0^128), so any other use of the same key that can reveal
+                 the encryption of the zero block (ECB, CBC with a zero first block, CTR /
+                 GCM keystream at counter 0) gives K1 and K2 away and allows forgeries.
+             (b) SP 800-38B Appendix B limits how much one key may authenticate: for AES no
+                 more than 2^48 message blocks in total is the recommended default.
+    Impact : None in the code. An integrator reusing an existing AES key for CMAC is the
+             likely mistake.
+    Fix    : Two short bullets in Notes. Documentation only.
+    Result : Fixed. ssfaescmac.md Notes: "Key use" and "Key lifetime" bullets.
+
+A04. Cosmetic                                                                         INFO  DONE
+    (a) ssfaescmac.c:72-73: clang -Wsign-conversion ("int to unsigned int"): the promoted
+        (block[15] << 1) is int and is XORed with the unsigned (SSF_AESCMAC_RB & mask). The
+        value is never negative and the result is cast to uint8_t, so the result is right;
+        gcc does not warn. Making both operands the same signedness silences it.
+    (b) ssfaescmac.h:43 includes <stdbool.h>, which the header does not use.
+    Impact : None.
+    Result : Fixed. (a) The reduction term is cast to uint8_t, so both operands are int;
+             clang no longer warns and gcc is still clean. (b) The include is removed;
+             ssfport.h, which the header includes, already provides bool. ssfaessiv.c
+             still compiles clean, tools/doccheck passes, and the differential harness
+             rerun on x86-64 (ASan + UBSan) gives 0 mismatches in 8,917 cases.
+
+
+SECTION 2. CHECKED AND FOUND SOUND (S01)
+===============================================================================
+
+  Algorithm
+    - Subkeys: L = AES-K(0^128), K1 = dbl(L), K2 = dbl(K1), big-endian bit order, Rb = 0x87
+      (RFC 4493 2.3). The unit test checks K1 / K2 for all three RFC key sizes.
+    - Last block: a complete held block is XORed with K1; an incomplete one (including the
+      empty message, xLen 0) gets 0x80 at x[xLen] then K2 (RFC 4493 2.4). xLen < 16 on that
+      path, so the pad index is in bounds.
+    - Update holds the last block back: it encrypts only when the block is full and more
+      data follows, so a message ending on a block boundary still takes the K1 path. Any
+      split gives the same tag (harness: every two-way split of 0..48 bytes).
+    - Truncation takes the leading tagSize bytes (SP 800-38B 6.2); 8 <= tagSize <= 16.
+    - _SSFAESCMACEndRestart writes the full tag, zeroes x and xLen and keeps the schedule
+      and subkeys; a following message gets the tag a fresh context would give.
+  Memory safety
+    - x is written only at xLen + i < 16; take is at most 16 - xLen. No length is
+      accumulated, so nothing overflows on any size_t width.
+    - Explicit byte arithmetic only: endian-neutral, no unaligned access, no type punning.
+    - The tag may alias the message (the message is consumed before the tag is written).
+  Secrets
+    - L and the full tag t are wiped from the stack (SSFCryptSecureZero, volatile stores);
+      End and DeInit zero the whole context including the key schedule and the magic; the
+      one-shot's stack context is wiped by its End. The AES round state is wiped inside
+      _SSFAESEncryptRounds.
+    - The tag is written to a local and only tagSize bytes are copied out, so a truncated
+      tag never exposes the rest.
+  Timing (this module's code)
+    - The doubling builds its reduction mask from the top bit, no branch (confirmed in the
+      Cortex-M4 code). Update, Final and End branch on lengths and xLen only.
+    - There is no verify function; the doc tells the caller to compare with
+      SSFCryptCTMemEq and its example does.
+  Contracts
+    - Magic rejects use before Begin, after End / DeInit, and a second Begin on a live
+      context; it is set last in Begin, so an assert part way leaves the context unusable.
+    - The one-shot validates every argument before it builds any state.
+  Caller
+    - ssfaessiv (S2V) begins one context, uses Update / _SSFAESCMACEndRestart per component
+      and DeInits it; sizes are correct.
+  Unit test
+    - RFC 4493 and NIST vectors for all key sizes, every split point, truncation with guard
+      bytes, wiping, EndRestart state, 35 contract checks, 307 Wycheproof vectors, and an
+      OpenSSL cross-check.

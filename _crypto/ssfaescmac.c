@@ -70,7 +70,7 @@ static void _SSFAESCMACDblNoCheck(uint8_t block[SSF_AESCMAC_BLOCK_SIZE])
         block[i] = (uint8_t)((block[i] << 1) | (block[i + 1u] >> 7));
     }
     block[SSF_AESCMAC_BLOCK_SIZE - 1u] = (uint8_t)((block[SSF_AESCMAC_BLOCK_SIZE - 1u] << 1) ^
-                                                   (SSF_AESCMAC_RB & mask));
+                                                   (uint8_t)(SSF_AESCMAC_RB & mask));
 }
 
 /* --------------------------------------------------------------------------------------------- */

@@ -18,7 +18,8 @@
 #
 #   hmacsha3     SSF_HMAC_CONFIG_ENABLE_SHA3 1 (HMAC-SHA3 and HKDF-SHA3; off by default)
 #   sha3off      SSF_SHA3_CONFIG_ENABLE 0 (ssfsha3 compiled to nothing; ML-KEM and the LMS
-#                SHAKE families, which need it, off too; also runs the LMS test)
+#                SHAKE families, which need it, off too; also runs the LMS, X.509 and CMS
+#                tests)
 #   sha3fast     SSF_SHA3_CONFIG_FAST_PERMUTATION 1 (the fused-round Keccak-f[1600] under every
 #                SHA-3 user; also runs the ML-KEM test)
 #
@@ -277,7 +278,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest $HTTP_TESTS $SNTP_TESTS" ;;
         sntpc*) vt="$SNTP_TESTS" ;;
         hmacsha3) vt="$HMAC_TESTS" ;;
-        sha3off) vt="$HMAC_TESTS SSFLMSUnitTest SSFX509UnitTest" ;;
+        sha3off) vt="$HMAC_TESTS SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         sha3fast) vt="$HMAC_TESTS SSFMLKEMUnitTest" ;;
         mlkem*) vt="SSFMLKEMUnitTest" ;;
         lms*) vt="SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;

@@ -40,17 +40,21 @@ extern "C" {
 #include <stdbool.h>
 #include "ssfport.h"
 #include "ssfx509.h"
+#include "ssfsha2.h"
+#include "ssfsha3.h"
+#include "ssflms.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines and typedefs                                                                          */
 /* --------------------------------------------------------------------------------------------- */
-/* Digest algorithms a signer may use (RFC 5754) */
+/* Digest algorithms a signer may use (RFC 5754; SHAKE256 RFC 8702, 64 bytes, needs ssfsha3) */
 typedef enum SSFCMSDigestAlg
 {
     SSF_CMS_DIGEST_MIN = -1,
     SSF_CMS_DIGEST_SHA256,
     SSF_CMS_DIGEST_SHA384,
     SSF_CMS_DIGEST_SHA512,
+    SSF_CMS_DIGEST_SHAKE256,
     SSF_CMS_DIGEST_MAX
 } SSFCMSDigestAlg_t;
 
@@ -123,6 +127,31 @@ typedef struct SSFCMSVerifyResult
     uint64_t signingTime;
 } SSFCMSVerifyResult_t;
 
+/* Streaming verification of detached content; caller owned, zero it before the first Begin.    */
+/* The SignedData, its DER, the trust anchors and the signer certificate must stay valid to End. */
+typedef struct SSFCMSStreamContext
+{
+    const SSFCMSSignedData_t *sd;
+    const uint8_t *signerDer;          /* chain-verified signer certificate */
+    uint32_t signerDerLen;
+    SSFCMSDigestAlg_t alg;
+    uint8_t signerIndex;
+    bool direct;                       /* HSS / LMS without signed attributes: ssflms streams */
+    bool failed;                       /* Begin returned false; End will too */
+    union
+    {
+        SSFSHA2_32Context_t sha256;
+        SSFSHA2_64Context_t sha2_64;   /* SHA-384, SHA-512 */
+#if SSF_SHA3_CONFIG_ENABLE == 1
+        SSFSHA3Context_t shake;
+#endif
+#if SSF_LMS_ENABLE
+        SSFLMSContext_t lms;
+#endif
+    } u;
+    uint32_t magic;                    /* Context validity marker */
+} SSFCMSStreamContext_t;
+
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
@@ -136,6 +165,14 @@ bool SSFCMSVerifyDigest(const SSFCMSSignedData_t *sd, const uint8_t *digest, uin
 bool SSFCMSVerifyAttached(const SSFCMSSignedData_t *sd, const uint8_t **trustDer,
                           const uint32_t *trustDerLen, uint8_t trustCount, uint64_t nowUnixSec,
                           SSFCMSVerifyResult_t *resultOut);
+bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_t *sd,
+                             uint8_t signerIndex, const uint8_t **trustDer,
+                             const uint32_t *trustDerLen, uint8_t trustCount,
+                             uint64_t nowUnixSec);
+void SSFCMSVerifyStreamUpdate(SSFCMSStreamContext_t *ctx, const uint8_t *dataOpt,
+                              uint32_t dataLen);
+bool SSFCMSVerifyStreamEnd(SSFCMSStreamContext_t *ctx, SSFCMSVerifyResult_t *resultOut);
+void SSFCMSVerifyStreamDeInit(SSFCMSStreamContext_t *ctx);
 #if SSF_TLS_CONFIG_ENABLE_TRACE == 1
 void SSFCMSSetTraceCtx(void (*fnOpt)(int, int, const char *, void *), void *userCtxOpt);
 #else

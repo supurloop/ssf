@@ -32,7 +32,7 @@ Cryptographic interfaces.
 | ssffe25519 | GF(2²⁵⁵ − 19) field arithmetic shared by ssfx25519 and ssfed25519 (internal) | ssffe25519.c, ssffe25519.h | [ssffe25519.md](ssffe25519.md) |
 | ssfrsa | RSA signatures (PKCS#1 v1.5 and PSS) + key generation over 2048/3072/4096-bit keys | ssfrsa.c, ssfrsa.h | [ssfrsa.md](ssfrsa.md) |
 | ssftls | TLS 1.3 core building blocks: key schedule, transcript hash, record layer (no handshake state machine) | ssftls.c, ssftls.h | [ssftls.md](ssftls.md) |
-| ssfcms | RFC 5652 CMS SignedData verifier (zero-copy parse, detached file signatures by digest, ECDSA / RSA / Ed25519, RFC 6211 algorithm protection) | ssfcms.c, ssfcms.h | [ssfcms.md](ssfcms.md) |
+| ssfcms | RFC 5652 CMS SignedData verifier (zero-copy parse, detached file signatures by digest or streamed, ECDSA / RSA / Ed25519 / HSS-LMS (RFC 9708), SHAKE256 digests, RFC 6211 algorithm protection) | ssfcms.c, ssfcms.h | [ssfcms.md](ssfcms.md) |
 
 <a id="constant-time"></a>
 

@@ -5,7 +5,9 @@
 Verifies RFC 5652 Cryptographic Message Syntax `SignedData`, the format behind detached file
 signatures, firmware manifests, S/MIME and PKCS#7. The parser is zero-copy over the caller's DER
 and the verifier checks each signer's digest, signed attributes, signature and certificate chain
-against a caller-supplied trust store. There is no encoder: the module verifies, it does not sign.
+against a caller-supplied trust store. HSS / LMS hash-based signers (RFC 9708) are verified as
+well, and detached content of any size can be streamed through one signer. There is no encoder:
+the module verifies, it does not sign.
 
 [Dependencies](#dependencies) | [Limitations](#limitations) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -17,7 +19,10 @@ against a caller-supplied trust store. There is no encoder: the module verifies,
 - [`ssfasn1`](../_codec/ssfasn1.md) — DER decoding
 - [`ssfx509`](../_codec/ssfx509.md) — certificate parsing, `SSFX509VerifySignature()` for the
   signature itself and `SSFX509VerifyChainPurpose()` for the signer's chain
-- [`ssfsha2`](ssfsha2.md) — SHA-256 / SHA-384 / SHA-512 digests of attached content
+- [`ssfsha2`](ssfsha2.md) — SHA-256 / SHA-384 / SHA-512 digests of attached or streamed content
+- [`ssfsha3`](ssfsha3.md) — SHAKE256 digests (RFC 8702), when `SSF_SHA3_CONFIG_ENABLE` is `1`
+- [`ssflms`](ssflms.md) — the streaming verifier of HSS / LMS signers without signed attributes,
+  when any LMS family is enabled (certificates and the other HSS signatures go through `ssfx509`)
 - [`ssfcrypt`](ssfcrypt.md) — `SSFCryptCTMemEq()` for the constant-time message-digest comparison
 - [`ssftls`](ssftls.md) — trace callback type and `SSF_TLS_TRACE_CERT_*` macros
 
@@ -37,19 +42,23 @@ against a caller-supplied trust store. There is no encoder: the module verifies,
   these fails the parse, since an unretained signer or certificate would be invisible to the
   verifier. A signer whose `signedAttrs` encoding exceeds
   [`SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN`](#cfg-max-signed-attrs-len) parses but cannot verify.
-- **Algorithms.** Digests SHA-256, SHA-384 and SHA-512 (RFC 5754). Signatures as
+- **Algorithms.** Digests SHA-256, SHA-384 and SHA-512 (RFC 5754), and SHAKE256 with a 64-byte
+  output (RFC 8702) when [`ssfsha3`](ssfsha3.md) is built. Signatures as
   [`ssfx509`](../_codec/ssfx509.md) supports them: `ecdsa-with-SHA256` / `-SHA384` on P-256 or
   P-384 keys (the hash may not be longer than the curve order), `rsaEncryption` with the hash taken
   from the digest algorithm (RFC 3370), `sha256/384/512WithRSAEncryption`, `id-RSASSA-PSS` with
-  parameters (RFC 4056), and `id-Ed25519` paired with SHA-512 (RFC 8419). SHA-1 and MD5 are
-  rejected.
+  parameters (RFC 4056), `id-Ed25519` paired with SHA-512 (RFC 8419), and
+  `id-alg-hss-lms-hashsig` paired with the tree's hash (RFC 9708; see **HSS / LMS signers** in
+  [Notes](#notes)). SHA-1 and MD5 are rejected.
 - **Versions.** `SignedData` version 1 or 3; `SignerInfo` version 1 with `issuerAndSerialNumber`
   or version 3 with `subjectKeyIdentifier`. A version that disagrees with the identifier form
   fails the parse.
 - **Not implemented.** Revocation (`crls` is skipped), countersignatures and timestamp tokens in
   `unsignedAttrs` (skipped unread), attribute certificates and other `CertificateChoices`
   (skipped), and verification of a signer that has no signed attributes from a bare digest
-  (see [Notes](#notes)).
+  (see [Notes](#notes)). The [streaming verifier](#ssfcmsverifystreambegin) takes one signer per
+  pass, and over detached content without signed attributes only HSS / LMS signers: RSA, ECDSA
+  and Ed25519 signers without signed attributes verify only attached content.
 
 <a id="notes"></a>
 
@@ -62,7 +71,7 @@ against a caller-supplied trust store. There is no encoder: the module verifies,
 - **Parse is strict.** Any structural DER error, trailing bytes at any level, an unexpected
   `contentType`, an unsupported version, a digest `AlgorithmIdentifier` (in `digestAlgorithms`,
   a SignerInfo, or a `CMSAlgorithmProtection` attribute) whose parameters are anything but
-  absent or `NULL`, a `signedAttrs` set missing `content-type` or `message-digest`
+  absent or `NULL` (absent only, for `id-shake256`; RFC 8702 §2), a `signedAttrs` set missing `content-type` or `message-digest`
   (RFC 5652 §5.3) or carrying any of `content-type`, `message-digest`, `signing-time` or
   `CMSAlgorithmProtection` more than once or with other than exactly one value (§11), or a
   `CMSAlgorithmProtection` without its `signatureAlgorithm` (RFC 6211 §2) returns `false`.
@@ -103,6 +112,36 @@ against a caller-supplied trust store. There is no encoder: the module verifies,
   through `SSFX509VerifySignature()`, so a public key taken from the message is never used before
   its certificate is trusted (the same order as OpenSSL `CMS_verify`). The first signer that
   passes every step wins; the result reports which one.
+- **Streaming detached content.** [`SSFCMSVerifyStreamBegin()`](#ssfcmsverifystreambegin),
+  [`SSFCMSVerifyStreamUpdate()`](#ssfcmsverifystreamupdate) and
+  [`SSFCMSVerifyStreamEnd()`](#ssfcmsverifystreamend) verify detached content fed in chunks of
+  any size, for a firmware image that does not fit in RAM. The caller names the signer. Begin
+  runs every check that does not need the content, in the order above: digest algorithm
+  supported and listed, `CMSAlgorithmProtection`, `content-type` and the attribute length (or,
+  without signed attributes, an HSS / LMS signature algorithm with absent parameters over
+  `id-data`), the signer certificate and its chain, and for HSS / LMS without signed attributes
+  the key type, the digest-to-tree pairing and the signature's form. So a message that cannot
+  verify is refused before any content is read. End compares `message-digest` with the stream's
+  digest in constant time and verifies the signature. A signer with signed attributes may use
+  any algorithm above, since only the digest of the content is needed; a signer without them
+  signs the content itself, which only HSS / LMS can take in a stream, through
+  [`ssflms`](ssflms.md)'s streaming verifier. A message with attached content is refused by
+  Begin ([`SSFCMSVerifyAttached()`](#ssfcmsverifyattached) checks it). A Begin that returns
+  `false` still leaves a context that Update ignores and End rejects, so a caller may check
+  only End's result; End and [`SSFCMSVerifyStreamDeInit()`](#ssfcmsverifystreamdeinit) zero
+  the context. The `SSFCMSSignedData_t`, the message DER, the trust anchors and the signer
+  certificate (embedded or an anchor) must stay valid until End, since the context points into
+  them. To try another signer, stream the content again.
+- **HSS / LMS signers (RFC 9708).** `signatureAlgorithm` is `id-alg-hss-lms-hashsig` with
+  parameters absent and the signer's key an HSS public key (RFC 9802 certificates, decoded by
+  [`ssfx509`](../_codec/ssfx509.md)). `digestAlgorithm` must be the tree's hash (§5):
+  `id-sha256` for the SHA-256 and SHA-256/192 families, `id-shake256` for the two SHAKE256
+  families, read from the key's top LMS type. With signed attributes the signature covers them
+  as for any other algorithm, and `message-digest` is that hash of the content (64 bytes for
+  SHAKE256). Without signed attributes the signature covers the content itself, not a digest of
+  it, so such a signer verifies through [`SSFCMSVerifyAttached()`](#ssfcmsverifyattached) or the
+  streaming verifier, never through [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest). The
+  [`ssflms`](ssflms.md) families and level limit in the build decide which keys verify.
 - **Trust anchors.** The anchor is typically the root or an intermediate the caller trusts and is
   not usually embedded in the message. A signer certificate that is itself a trust anchor is
   accepted when it is self-signed. Anchors sharing a subject name are distinguished by the key
@@ -160,7 +199,20 @@ against a caller-supplied trust store. There is no encoder: the module verifies,
   content with no digest supplied" refusal cannot be reached through the public API:
   `SSFCMSVerifyDigest()` requires a digest and `SSFCMSVerifyAttached()` refuses detached
   content first. The signer certificate re-parse failure fires only if a certificate that
-  already parsed during chain verification fails to parse again. Both are kept fail-closed.
+  already parsed during chain verification fails to parse again; the streaming verifier's two
+  re-parses (the HSS key at Begin, the subject at End) are the same case. All are kept
+  fail-closed. The streaming verifier's check that an HSS signer certificate holds an HSS key is
+  not observable on its own: a non-HSS key also fails the digest pairing or
+  [`ssflms`](ssflms.md)'s key checks. It is kept as the explicit RFC 9708 rule.
+- **HSS / LMS fixtures.** `ssfcms_ut_hss.h` is written by `unittest/tools/gen_cms_hss.py`
+  (pyhsslms, used as a black-box signer; OpenSSL has no LMS). Per family it holds an HSS root
+  and code-signing leaf (each one level, H5 W8) and four messages signed by the leaf over a
+  1,000-byte content: signed attributes detached and attached, no signed attributes detached and
+  attached. Negative messages are each signed so that one field alone is wrong: `id-shake256`
+  with `NULL` parameters, a digest algorithm that is not the tree's hash, signature parameters
+  `NULL`, no signed attributes over non-`id-data` content, a `CMSAlgorithmProtection` naming
+  another algorithm, and signer certificates with a P-256 key or a 4-byte HSS key. Every
+  signature is checked with pyhsslms and every message parsed by `openssl cms`.
 
 <a id="configuration"></a>
 
@@ -170,7 +222,7 @@ Options live in [`_opt/ssfcms_opt.h`](../_opt/ssfcms_opt.h).
 
 | Macro | Default | Description |
 |-------|---------|-------------|
-| <a id="cfg-max-der-len"></a>`SSF_CMS_CONFIG_MAX_DER_LEN` | `8192` | Longest `ContentInfo` [`SSFCMSParse()`](#ssfcmsparse) accepts. A detached signature with a three-certificate chain is about 4 KB. |
+| <a id="cfg-max-der-len"></a>`SSF_CMS_CONFIG_MAX_DER_LEN` | `8192` | Longest `ContentInfo` [`SSFCMSParse()`](#ssfcmsparse) accepts. A detached signature with a three-certificate chain is about 4 KB; one with an HSS signer (H5 W8) and its certificate about 3 KB, more with taller trees, larger `w` or more levels. |
 | <a id="cfg-max-signers"></a>`SSF_CMS_CONFIG_MAX_SIGNERS` | `2` | `SignerInfo` entries retained; more fail the parse. |
 | <a id="cfg-max-certs"></a>`SSF_CMS_CONFIG_MAX_CERTS` | `4` | Embedded certificates retained; more fail the parse. Sizes the chain the verifier can assemble, at most this + 1. [`SSF_X509_CONFIG_MAX_CHAIN_DEPTH`](../_codec/ssfx509.md#cfg-max-chain-depth) must be at least this + 1 (a compile-time `#error`); see **Chain depth sizing** in [Notes](#notes). |
 | <a id="cfg-max-digest-algs"></a>`SSF_CMS_CONFIG_MAX_DIGEST_ALGS` | `2` | `digestAlgorithms` entries retained; more fail the parse. |
@@ -186,22 +238,26 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.4–3.5 KB | — | 3.9–10.0 KB | — |
+| 4.7–4.9 KB | — | 3.9–10.0 KB | — |
 
 - **Peak Stack:** signer chain verification, which follows the [ssfx509](../_codec/ssfx509.md#resources) limits and the largest signature algorithm enabled. One signer and certificate with P-256 and RSA-2048 only is the low end.
+- **Streaming context:** the caller's [`SSFCMSStreamContext_t`](#type-stream) is 256 bytes on Cortex-M with every LMS family and SHA-3 enabled (280 on x86-64); it holds one hash or `ssflms` context.
 - **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` `1` adds three pointers of static RAM; it is off in every measured configuration.
 
 ## [↑](#ssfcms--cms-signeddata-verifier) API Summary
+
+<!-- doccheck: include ssfcms.h -->
 
 ### Types
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| <a id="type-digest"></a>`SSFCMSDigestAlg_t` | Enum | `SSF_CMS_DIGEST_SHA256`, `SSF_CMS_DIGEST_SHA384`, `SSF_CMS_DIGEST_SHA512`, bracketed by `_MIN` and `_MAX`. |
+| <a id="type-digest"></a>`SSFCMSDigestAlg_t` | Enum | `SSF_CMS_DIGEST_SHA256`, `SSF_CMS_DIGEST_SHA384`, `SSF_CMS_DIGEST_SHA512`, `SSF_CMS_DIGEST_SHAKE256` (64 bytes; reported only when `ssfsha3` is built), bracketed by `_MIN` and `_MAX`. |
 | <a id="type-cert"></a>`SSFCMSCert_t` | Struct | One embedded certificate as a DER span: `der` / `derLen`. |
 | <a id="type-signer"></a>`SSFCMSSignerInfo_t` | Struct | One `SignerInfo`: `version`; the identifier as `sidIssuerRaw` / `sidSerial` (version 1) or `sidSkid` (version 3); `digestAlgOidRaw`; the whole `signedAttrs` TLV (`NULL` if absent) with the decoded `contentTypeOidRaw`, `messageDigest`, `hasSigningTime` / `signingTime`, and `hasAlgProtection` with `apDigestAlgOidRaw`, `apSigAlgOidRaw`, `apSigAlgParams`; `sigAlgOidRaw` / `sigAlgParams`; `signature`. Each pointer has its `Len`. |
 | <a id="type-signeddata"></a>`SSFCMSSignedData_t` | Struct | Parsed `SignedData`: `version`; `digestAlgOidRaw[]` / `digestAlgsLen`; `eContentTypeOidRaw`; `hasEContent` with `eContent` / `eContentLen`; `certs[]` / `certsLen`; `signers[]` / `signersLen`. |
 | <a id="type-result"></a>`SSFCMSVerifyResult_t` | Struct | `signerIndex`, `signerSubject` (an [`SSFX509Name_t`](../_codec/ssfx509.md#type-name) into the signer certificate), `hasSigningTime` / `signingTime`. |
+| <a id="type-stream"></a>`SSFCMSStreamContext_t` | Struct | Caller-owned state of one streaming verification; zero it before the first Begin. Its fields are private. |
 
 <a id="functions"></a>
 
@@ -213,6 +269,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | [e.g.](#ex-verify) | [`bool SSFCMSGetDigestAlg(sd, signerIndex, algOut)`](#ssfcmsgetdigestalg) | Digest algorithm a signer used, so the caller can hash the file |
 | [e.g.](#ex-verify) | [`bool SSFCMSVerifyDigest(sd, digest, digestLen, digestAlg, trustDer, trustDerLen, trustCount, nowUnixSec, resultOut)`](#ssfcmsverifydigest) | Verify against the caller's content digest |
 | | [`bool SSFCMSVerifyAttached(sd, trustDer, trustDerLen, trustCount, nowUnixSec, resultOut)`](#ssfcmsverifyattached) | Verify against content carried in the message |
+| [e.g.](#ex-stream) | [`bool SSFCMSVerifyStreamBegin(ctx, sd, signerIndex, trustDer, trustDerLen, trustCount, nowUnixSec)`](#ssfcmsverifystreambegin) | Start streaming detached content through one signer |
+| [e.g.](#ex-stream) | [`void SSFCMSVerifyStreamUpdate(ctx, dataOpt, dataLen)`](#ssfcmsverifystreamupdate) | Feed the next chunk of content |
+| [e.g.](#ex-stream) | [`bool SSFCMSVerifyStreamEnd(ctx, resultOut)`](#ssfcmsverifystreamend) | Finish and report whether the signer verified |
+| | [`void SSFCMSVerifyStreamDeInit(ctx)`](#ssfcmsverifystreamdeinit) | Abandon a stream without a result |
 | | [`void SSFCMSSetTraceCtx(fnOpt, userCtxOpt)`](#ssfcmssettracectx) | Install the diagnostic trace callback |
 
 <a id="function-reference"></a>
@@ -296,20 +356,26 @@ reported through the trace callback when one is installed.
 <a id="ex-verify"></a>
 
 ```c
-SSFCMSSignedData_t sd;
-SSFCMSDigestAlg_t alg;
-SSFCMSVerifyResult_t res;
-uint8_t digest[SSF_SHA2_512_BYTE_SIZE];
-const uint8_t *trust[1]   = { rootDer };
-uint32_t trustLen[1]      = { rootDerLen };
-
-if (SSFCMSParse(sigDer, sigDerLen, &sd) && SSFCMSGetDigestAlg(&sd, 0u, &alg))
+void VerifyFile(const uint8_t *sigDer, uint32_t sigDerLen, const uint8_t *rootDer,
+                uint32_t rootDerLen, uint64_t nowUnixSec)
 {
-    /* Hash the file with alg using ssfsha2's Begin/Update/End, chunk by chunk, into digest */
-    if (SSFCMSVerifyDigest(&sd, digest, SSF_SHA2_256_BYTE_SIZE, alg, trust, trustLen, 1u,
-                           nowUnixSec, &res))
+    SSFCMSSignedData_t sd;
+    SSFCMSDigestAlg_t alg;
+    SSFCMSVerifyResult_t res;
+    uint8_t digest[SSF_SHA2_512_BYTE_SIZE] = { 0 };
+    uint32_t digestLen = SSF_SHA2_256_BYTE_SIZE;
+    const uint8_t *trust[1] = { rootDer };
+    uint32_t trustLen[1] = { rootDerLen };
+
+    if (SSFCMSParse(sigDer, sigDerLen, &sd) && SSFCMSGetDigestAlg(&sd, 0u, &alg))
     {
-        /* file is signed by res.signerSubject, trusted via rootDer; res.signingTime if present */
+        /* Hash the file with alg (ssfsha2 or ssfsha3 Begin / Update / End, chunk by chunk) */
+        /* into digest, and set digestLen to that algorithm's size (SHAKE256: 64 bytes)     */
+        if (SSFCMSVerifyDigest(&sd, digest, digestLen, alg, trust, trustLen, 1u, nowUnixSec,
+                               &res))
+        {
+            /* Signed by res.signerSubject, trusted via rootDer; res.signingTime if present */
+        }
     }
 }
 ```
@@ -331,6 +397,125 @@ signer's algorithm. Returns `false` without verifying anything when the content 
 Parameters are as for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest) without the digest.
 
 **Returns:** `true` if some signer verifies completely; `false` otherwise.
+
+---
+
+<a id="ssfcmsverifystreambegin"></a>
+
+### [↑](#functions) [`bool SSFCMSVerifyStreamBegin()`](#functions)
+
+```c
+bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_t *sd,
+                             uint8_t signerIndex, const uint8_t **trustDer,
+                             const uint32_t *trustDerLen, uint8_t trustCount,
+                             uint64_t nowUnixSec);
+```
+
+Starts verifying detached content through signer `signerIndex`, running every check that does
+not need the content (see **Streaming detached content** in [Notes](#notes)).
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | out | `SSFCMSStreamContext_t *` | Stream state. Must not be `NULL` and must not be in use (zeroed, or after End or DeInit). |
+| `sd` | in | `const SSFCMSSignedData_t *` | Parsed message with detached content. Must not be `NULL`; it, its DER and the trust anchors must stay valid until End. |
+| `signerIndex` | in | `uint8_t` | Signer to verify; an index at or past `sd->signersLen` makes Begin return `false`. |
+| `trustDer` | in | `const uint8_t **` | As for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest). |
+| `trustDerLen` | in | `const uint32_t *` | As for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest). |
+| `trustCount` | in | `uint8_t` | Number of anchors; must be at least `1`. |
+| `nowUnixSec` | in | `uint64_t` | Time at which every certificate must be valid. |
+
+**Returns:** `true` if the content may be streamed; `false` if the signer cannot verify, in
+which case Update ignores data and End returns `false`. Either way the context must be ended
+with End or released with DeInit.
+
+---
+
+<a id="ssfcmsverifystreamupdate"></a>
+
+### [↑](#functions) [`void SSFCMSVerifyStreamUpdate()`](#functions)
+
+```c
+void SSFCMSVerifyStreamUpdate(SSFCMSStreamContext_t *ctx, const uint8_t *dataOpt,
+                              uint32_t dataLen);
+```
+
+Feeds the next `dataLen` bytes of the content. Chunks may be of any size, including `0`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in-out | `SSFCMSStreamContext_t *` | A context Begin set up. Must not be `NULL`. |
+| `dataOpt` | in | `const uint8_t *` | The next bytes; may be `NULL` only when `dataLen` is `0`. |
+| `dataLen` | in | `uint32_t` | Number of bytes. |
+
+---
+
+<a id="ssfcmsverifystreamend"></a>
+
+### [↑](#functions) [`bool SSFCMSVerifyStreamEnd()`](#functions)
+
+```c
+bool SSFCMSVerifyStreamEnd(SSFCMSStreamContext_t *ctx, SSFCMSVerifyResult_t *resultOut);
+```
+
+Finishes the stream: with signed attributes, compares `message-digest` with the content's digest
+and verifies the signature over the attributes; without them, finishes the HSS / LMS
+verification of the content. Zeroes the context.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in-out | `SSFCMSStreamContext_t *` | A context Begin set up. Must not be `NULL`. |
+| `resultOut` | out | `SSFCMSVerifyResult_t *` | As for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest); `hasSigningTime` is `false` for a signer without signed attributes. Must not be `NULL`. |
+
+**Returns:** `true` if the signer verifies the streamed content completely; `false` otherwise.
+
+<a id="ex-stream"></a>
+
+```c
+uint32_t ReadImage(uint8_t *buf, uint32_t bufSize);  /* The application's reader, 0 at the end */
+
+void VerifyImage(const uint8_t *sigDer, uint32_t sigDerLen, const uint8_t *rootDer,
+                 uint32_t rootDerLen, uint64_t nowUnixSec)
+{
+    SSFCMSSignedData_t sd;
+    SSFCMSStreamContext_t ctx;
+    SSFCMSVerifyResult_t res;
+    const uint8_t *trust[1] = { rootDer };
+    uint32_t trustLen[1] = { rootDerLen };
+    uint8_t chunk[256];
+    uint32_t n;
+
+    if (!SSFCMSParse(sigDer, sigDerLen, &sd)) return;
+    memset(&ctx, 0, sizeof(ctx));
+    if (SSFCMSVerifyStreamBegin(&ctx, &sd, 0u, trust, trustLen, 1u, nowUnixSec))
+    {
+        while ((n = ReadImage(chunk, sizeof(chunk))) > 0u)
+        {
+            SSFCMSVerifyStreamUpdate(&ctx, chunk, n);
+        }
+    }
+    if (SSFCMSVerifyStreamEnd(&ctx, &res))
+    {
+        /* The image is signed by res.signerSubject, trusted via rootDer */
+    }
+}
+```
+
+---
+
+<a id="ssfcmsverifystreamdeinit"></a>
+
+### [↑](#functions) [`void SSFCMSVerifyStreamDeInit()`](#functions)
+
+```c
+void SSFCMSVerifyStreamDeInit(SSFCMSStreamContext_t *ctx);
+```
+
+Releases a context Begin set up without producing a result, for a caller that abandons the
+content part way. Zeroes the context.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in-out | `SSFCMSStreamContext_t *` | A context Begin set up. Must not be `NULL`. |
 
 ---
 

@@ -19,6 +19,9 @@ HSS keys and signatures in X.509 certificates (RFC 9802) are verified through
 verification, and keys read from a "PUBLIC KEY" file with
 [`SSFX509DecodePubKeyPEM()`](../_codec/ssfx509.md#ssfx509decodepubkeypem) /
 [`SSFX509VerifySignatureKey()`](../_codec/ssfx509.md#ssfx509verifysignaturekey).
+CMS `SignedData` with HSS signers (RFC 9708) is verified through
+[`ssfcms`](ssfcms.md#notes), including detached firmware images streamed through this module's
+streaming verifier when the signer has no signed attributes.
 
 The module is written from the RFC 8554 and RFC 9858 texts alone; no code from another
 implementation was used. Other implementations serve only as black-box test oracles, and

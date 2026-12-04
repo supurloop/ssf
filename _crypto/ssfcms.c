@@ -34,12 +34,20 @@
 #include "ssfasn1.h"
 #include "ssfx509.h"
 #include "ssfsha2.h"
+#include "ssfsha3.h"
+#include "ssflms.h"
 #include "ssfcrypt.h"
 #include "ssftls.h"
 
 #if SSF_X509_CONFIG_MAX_CHAIN_DEPTH < (SSF_CMS_CONFIG_MAX_CERTS + 1u)
 #error SSF_X509_CONFIG_MAX_CHAIN_DEPTH must be >= SSF_CMS_CONFIG_MAX_CERTS + 1.
 #endif
+
+/* Streaming context validity marker */
+#define _SSF_CMS_STREAM_MAGIC (0x434D5331ul)
+
+/* Output size of SHAKE256 as a CMS message digest (RFC 8702 Sec. 3.1: d = 512 bits) */
+#define _SSF_CMS_SHAKE256_BYTE_SIZE (64u)
 
 #if SSF_TLS_CONFIG_ENABLE_TRACE == 1
 /* Module-scope trace context for verification diagnostics */
@@ -88,6 +96,16 @@ static const uint8_t _oidSHA384[] = {
 static const uint8_t _oidSHA512[] = {
     0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u, 0x03u
 };
+/* id-shake256 2.16.840.1.101.3.4.2.12 (RFC 8702) */
+static const uint8_t _oidSHAKE256[] = {
+    0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u, 0x0Cu
+};
+#if SSF_LMS_ENABLE
+/* id-alg-hss-lms-hashsig 1.2.840.113549.1.9.16.3.17 (RFC 9708) */
+static const uint8_t _oidHSSLMS[] = {
+    0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u, 0x10u, 0x03u, 0x11u
+};
+#endif /* SSF_LMS_ENABLE */
 
 /* DER NULL, the one parameter encoding RFC 5754 tolerates on a digest AlgorithmIdentifier */
 static const uint8_t _derNull[] = { 0x05u, 0x00u };
@@ -137,7 +155,7 @@ static bool _SSFCMSSpanEquals(const uint8_t *a, uint32_t aLen, const uint8_t *b,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if oid names SHA-256, SHA-384 or SHA-512 with *algOut set, else false.           */
+/* Returns true if oid names SHA-256/384/512 or SHAKE256 (with ssfsha3), *algOut set, else false. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFCMSDigestAlgFromOID(const uint8_t *oid, uint32_t oidLen, SSFCMSDigestAlg_t *algOut)
 {
@@ -156,6 +174,12 @@ static bool _SSFCMSDigestAlgFromOID(const uint8_t *oid, uint32_t oidLen, SSFCMSD
     {
         *algOut = SSF_CMS_DIGEST_SHA512;
     }
+#if SSF_SHA3_CONFIG_ENABLE == 1
+    else if (_SSFCMSSpanEquals(oid, oidLen, _oidSHAKE256, sizeof(_oidSHAKE256)))
+    {
+        *algOut = SSF_CMS_DIGEST_SHAKE256;
+    }
+#endif /* SSF_SHA3_CONFIG_ENABLE */
     else return false;
     return true;
 }
@@ -169,6 +193,7 @@ static uint32_t _SSFCMSDigestLen(SSFCMSDigestAlg_t alg)
 
     if (alg == SSF_CMS_DIGEST_SHA384) return SSF_SHA2_384_BYTE_SIZE;
     if (alg == SSF_CMS_DIGEST_SHA512) return SSF_SHA2_512_BYTE_SIZE;
+    if (alg == SSF_CMS_DIGEST_SHAKE256) return _SSF_CMS_SHAKE256_BYTE_SIZE;
     return SSF_SHA2_256_BYTE_SIZE;
 }
 
@@ -185,6 +210,12 @@ static void _SSFCMSDigest(SSFCMSDigestAlg_t alg, const uint8_t *data, uint32_t d
 
     if (alg == SSF_CMS_DIGEST_SHA384) SSFSHA384(data, dataLen, out, outSize);
     else if (alg == SSF_CMS_DIGEST_SHA512) SSFSHA512(data, dataLen, out, outSize);
+#if SSF_SHA3_CONFIG_ENABLE == 1
+    else if (alg == SSF_CMS_DIGEST_SHAKE256)
+    {
+        SSFSHAKE256(data, (size_t)dataLen, out, (size_t)_SSF_CMS_SHAKE256_BYTE_SIZE);
+    }
+#endif /* SSF_SHA3_CONFIG_ENABLE */
     else SSFSHA256(data, dataLen, out, outSize);
 }
 
@@ -197,6 +228,20 @@ static bool _SSFCMSParamsAbsentOrNull(const uint8_t *paramsOpt, uint32_t paramsL
 
     if (paramsLen == 0u) return true;
     return _SSFCMSSpanEquals(paramsOpt, paramsLen, _derNull, sizeof(_derNull));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a digest AlgorithmIdentifier's parameters are allowed for its OID, else false: */
+/* absent for id-shake256 (RFC 8702 Sec. 2), absent or DER NULL otherwise (RFC 5754 Sec. 2).      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSDigestParamsOk(const uint8_t *oid, uint32_t oidLen, const uint8_t *paramsOpt,
+                                  uint32_t paramsLen)
+{
+    SSF_REQUIRE((oid != NULL) || (oidLen == 0u));
+    SSF_REQUIRE((paramsOpt != NULL) || (paramsLen == 0u));
+
+    if (_SSFCMSSpanEquals(oid, oidLen, _oidSHAKE256, sizeof(_oidSHAKE256))) return (paramsLen == 0u);
+    return _SSFCMSParamsAbsentOrNull(paramsOpt, paramsLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -262,8 +307,9 @@ static bool _SSFCMSParseAlgProtection(SSFASN1Cursor_t *pos, SSFCMSSignerInfo_t *
     if (!_SSFCMSParseAlgId(&inner, &si->apDigestAlgOidRaw, &si->apDigestAlgOidRawLen,
                            &digestParams, &digestParamsLen)) return false;
 
-    /* Are the digest params other than absent or NULL, as the SignerInfo's must be (RFC 6211)? */
-    if (!_SSFCMSParamsAbsentOrNull(digestParams, digestParamsLen))
+    /* Are the digest params other than the SignerInfo's must be (RFC 6211)? */
+    if (!_SSFCMSDigestParamsOk(si->apDigestAlgOidRaw, si->apDigestAlgOidRawLen, digestParams,
+                               digestParamsLen))
     {
         /* Yes, the protected digestAlgorithm cannot match the SignerInfo's */
         return false;
@@ -413,10 +459,11 @@ static bool _SSFCMSParseSignerInfo(SSFASN1Cursor_t *pos, SSFCMSSignerInfo_t *si)
     }
     else return false;
 
-    /* digestAlgorithm with parameters absent or NULL (RFC 5754 Sec. 2) */
+    /* digestAlgorithm with parameters absent or NULL (RFC 5754 Sec. 2; absent for SHAKE256) */
     if (!_SSFCMSParseAlgId(&inner, &si->digestAlgOidRaw, &si->digestAlgOidRawLen, &digestParams,
                            &digestParamsLen)) return false;
-    if (!_SSFCMSParamsAbsentOrNull(digestParams, digestParamsLen)) return false;
+    if (!_SSFCMSDigestParamsOk(si->digestAlgOidRaw, si->digestAlgOidRawLen, digestParams,
+                               digestParamsLen)) return false;
 
     /* Is signedAttrs [0] IMPLICIT SET OF Attribute present? */
     if ((SSFASN1DecPeekTag(&inner, &tag)) && (tag == _TAG_CTX0_CONSTRUCTED))
@@ -547,7 +594,9 @@ bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
         if (!_SSFCMSParseAlgId(&set, &sdOut->digestAlgOidRaw[sdOut->digestAlgsLen],
                                &sdOut->digestAlgOidRawLen[sdOut->digestAlgsLen], &params,
                                &paramsLen)) return false;
-        if (!_SSFCMSParamsAbsentOrNull(params, paramsLen)) return false;
+        if (!_SSFCMSDigestParamsOk(sdOut->digestAlgOidRaw[sdOut->digestAlgsLen],
+                                   sdOut->digestAlgOidRawLen[sdOut->digestAlgsLen], params,
+                                   paramsLen)) return false;
         sdOut->digestAlgsLen++;
     }
 
@@ -768,39 +817,23 @@ static bool _SSFCMSVerifySignerSig(const SSFCMSSignedData_t *sd, uint8_t idx,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if signer idx verifies against the content digest and the trust anchors.         */
+/* Returns true if signer idx's digest algorithm is supported and listed in digestAlgorithms.    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFCMSVerifySigner(const SSFCMSSignedData_t *sd, uint8_t idx, const uint8_t *digestOpt,
-                                uint32_t digestLen, SSFCMSDigestAlg_t digestAlg,
-                                const uint8_t **trustDer, const uint32_t *trustDerLen,
-                                uint8_t trustCount, uint64_t nowUnixSec,
-                                SSFCMSVerifyResult_t *resultOut)
+static bool _SSFCMSSignerDigestAlg(const SSFCMSSignedData_t *sd, uint8_t idx,
+                                   SSFCMSDigestAlg_t *algOut)
 {
     const SSFCMSSignerInfo_t *si;
-    SSFCMSDigestAlg_t alg;
-    uint8_t computed[SSF_SHA2_512_BYTE_SIZE];
-    const uint8_t *contentDigest;
-    const uint8_t *signerDer;
-    uint32_t signerDerLen;
-    const uint8_t *chain[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
-    uint32_t chainLen[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
-    uint8_t chainN;
-    SSFX509VerifyErr_t verifyErr;
-    uint32_t hashLen;
     uint8_t i;
     bool listed = false;
 
     SSF_REQUIRE(sd != NULL);
     SSF_REQUIRE(idx < sd->signersLen);
-    SSF_REQUIRE((digestOpt != NULL) || (digestLen == 0u));
-    SSF_REQUIRE(trustDer != NULL);
-    SSF_REQUIRE(trustDerLen != NULL);
-    SSF_REQUIRE(resultOut != NULL);
+    SSF_REQUIRE(algOut != NULL);
 
     si = &sd->signers[idx];
 
     /* Is the signer's digest algorithm unsupported? */
-    if (!_SSFCMSDigestAlgFromOID(si->digestAlgOidRaw, si->digestAlgOidRawLen, &alg))
+    if (!_SSFCMSDigestAlgFromOID(si->digestAlgOidRaw, si->digestAlgOidRawLen, algOut))
     {
         /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: signer[%u] digest algorithm unsupported",
@@ -819,6 +852,188 @@ static bool _SSFCMSVerifySigner(const SSFCMSSignedData_t *sd, uint8_t idx, const
         /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
                                  "CMS: signer[%u] digest algorithm not in digestAlgorithms", idx);
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true unless a CMSAlgorithmProtection attribute names other algorithms (RFC 6211).     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSAlgProtectionOk(const SSFCMSSignedData_t *sd, uint8_t idx)
+{
+    const SSFCMSSignerInfo_t *si;
+
+    SSF_REQUIRE(sd != NULL);
+    SSF_REQUIRE(idx < sd->signersLen);
+
+    si = &sd->signers[idx];
+
+    /* Does a CMSAlgorithmProtection attribute name other algorithms than in use? */
+    if ((si->hasAlgProtection) &&
+        ((!_SSFCMSSpanEquals(si->apDigestAlgOidRaw, si->apDigestAlgOidRawLen, si->digestAlgOidRaw,
+                             si->digestAlgOidRawLen)) ||
+         (!_SSFCMSSpanEquals(si->apSigAlgOidRaw, si->apSigAlgOidRawLen, si->sigAlgOidRaw,
+                             si->sigAlgOidRawLen)) ||
+         (!_SSFCMSParamsEquivalent(si->apSigAlgParams, si->apSigAlgParamsLen, si->sigAlgParams,
+                                   si->sigAlgParamsLen))))
+    {
+        /* Yes, an algorithm was substituted after signing */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
+                                 "CMS: signer[%u] CMSAlgorithmProtection disagrees with SignerInfo",
+                                 idx);
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if signer idx's content-type attribute is eContentType and the attributes fit.   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSSignedAttrsOk(const SSFCMSSignedData_t *sd, uint8_t idx)
+{
+    const SSFCMSSignerInfo_t *si;
+
+    SSF_REQUIRE(sd != NULL);
+    SSF_REQUIRE(idx < sd->signersLen);
+    SSF_REQUIRE(sd->signers[idx].signedAttrs != NULL);
+
+    si = &sd->signers[idx];
+
+    /* Does the content-type attribute differ from eContentType? */
+    if (!_SSFCMSSpanEquals(si->contentTypeOidRaw, si->contentTypeOidRawLen,
+                           sd->eContentTypeOidRaw, sd->eContentTypeOidRawLen))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
+                                 "CMS: signer[%u] content-type attribute != eContentType", idx);
+        return false;
+    }
+
+    /* Are the attributes too long for the re-tagging buffer? */
+    if (si->signedAttrsLen > (uint32_t)SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
+                                 "CMS: signer[%u] signedAttrs %lu bytes exceed limit %u", idx,
+                                 (unsigned long)si->signedAttrsLen,
+                                 (unsigned int)SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN);
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the message-digest attribute of signer idx equals digest (constant time).     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSMessageDigestOk(const SSFCMSSignedData_t *sd, uint8_t idx, const uint8_t *digest,
+                                   uint32_t digestLen)
+{
+    const SSFCMSSignerInfo_t *si;
+
+    SSF_REQUIRE(sd != NULL);
+    SSF_REQUIRE(idx < sd->signersLen);
+    SSF_REQUIRE(digest != NULL);
+
+    si = &sd->signers[idx];
+
+    /* Does the message-digest attribute differ from the content digest? */
+    if ((si->messageDigestLen != digestLen) ||
+        (!SSFCryptCTMemEq(si->messageDigest, digest, digestLen)))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
+                                 "CMS: signer[%u] message-digest does not match the content", idx);
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if signer idx's certificate is found and its chain verifies for code signing.    */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static bool _SSFCMSSignerChain(const SSFCMSSignedData_t *sd, uint8_t idx, const uint8_t **trustDer,
+                               const uint32_t *trustDerLen, uint8_t trustCount,
+                               uint64_t nowUnixSec, const uint8_t **signerDerOut,
+                               uint32_t *signerDerLenOut)
+{
+    const uint8_t *chain[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
+    uint32_t chainLen[SSF_X509_CONFIG_MAX_CHAIN_DEPTH];
+    uint8_t chainN;
+    SSFX509VerifyErr_t verifyErr;
+    uint8_t i;
+
+    SSF_REQUIRE(sd != NULL);
+    SSF_REQUIRE(idx < sd->signersLen);
+    SSF_REQUIRE(trustDer != NULL);
+    SSF_REQUIRE(trustDerLen != NULL);
+    SSF_REQUIRE(signerDerOut != NULL);
+    SSF_REQUIRE(signerDerLenOut != NULL);
+
+    /* Is the signer certificate missing? */
+    if (!_SSFCMSFindSignerDer(sd, &sd->signers[idx], trustDer, trustDerLen, trustCount,
+                              signerDerOut, signerDerLenOut))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: signer[%u] certificate not found", idx);
+        return false;
+    }
+
+    /* Signer first, then every other embedded certificate in any order for path building */
+    chain[0] = *signerDerOut;
+    chainLen[0] = *signerDerLenOut;
+    chainN = 1u;
+    for (i = 0; i < sd->certsLen; i++)
+    {
+        if (sd->certs[i].der == *signerDerOut) continue;
+        chain[chainN] = sd->certs[i].der;
+        chainLen[chainN] = sd->certs[i].derLen;
+        chainN++;
+    }
+    /* Is the signer chain untrusted (checked before the signer key is used)? */
+    if (!SSFX509VerifyChainPurpose(chain, chainLen, chainN, trustDer, trustDerLen, trustCount,
+                                   SSF_X509_PURPOSE_CODE_SIGNING, NULL, nowUnixSec, &verifyErr))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
+                                 "CMS: signer[%u] certificate chain FAILED (code %d, cert[%u])",
+                                 idx, (int)verifyErr.code, verifyErr.certIdx);
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if signer idx verifies against the content digest and the trust anchors.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSVerifySigner(const SSFCMSSignedData_t *sd, uint8_t idx, const uint8_t *digestOpt,
+                                uint32_t digestLen, SSFCMSDigestAlg_t digestAlg,
+                                const uint8_t **trustDer, const uint32_t *trustDerLen,
+                                uint8_t trustCount, uint64_t nowUnixSec,
+                                SSFCMSVerifyResult_t *resultOut)
+{
+    const SSFCMSSignerInfo_t *si;
+    SSFCMSDigestAlg_t alg;
+    uint8_t computed[SSF_SHA2_512_BYTE_SIZE];
+    const uint8_t *contentDigest;
+    const uint8_t *signerDer;
+    uint32_t signerDerLen;
+    uint32_t hashLen;
+
+    SSF_REQUIRE(sd != NULL);
+    SSF_REQUIRE(idx < sd->signersLen);
+    SSF_REQUIRE((digestOpt != NULL) || (digestLen == 0u));
+    SSF_REQUIRE(trustDer != NULL);
+    SSF_REQUIRE(trustDerLen != NULL);
+    SSF_REQUIRE(resultOut != NULL);
+
+    si = &sd->signers[idx];
+
+    /* Is the signer's digest algorithm unsupported or unlisted? */
+    if (!_SSFCMSSignerDigestAlg(sd, idx, &alg))
+    {
+        /* Yes */
         return false;
     }
     hashLen = _SSFCMSDigestLen(alg);
@@ -850,54 +1065,21 @@ static bool _SSFCMSVerifySigner(const SSFCMSSignedData_t *sd, uint8_t idx, const
         return false;
     }
 
-    /* Does a CMSAlgorithmProtection attribute name other algorithms than in use (RFC 6211)? */
-    if ((si->hasAlgProtection) &&
-        ((!_SSFCMSSpanEquals(si->apDigestAlgOidRaw, si->apDigestAlgOidRawLen, si->digestAlgOidRaw,
-                             si->digestAlgOidRawLen)) ||
-         (!_SSFCMSSpanEquals(si->apSigAlgOidRaw, si->apSigAlgOidRawLen, si->sigAlgOidRaw,
-                             si->sigAlgOidRawLen)) ||
-         (!_SSFCMSParamsEquivalent(si->apSigAlgParams, si->apSigAlgParamsLen, si->sigAlgParams,
-                                   si->sigAlgParamsLen))))
+    /* Does a CMSAlgorithmProtection attribute name other algorithms than in use? */
+    if (!_SSFCMSAlgProtectionOk(sd, idx))
     {
-        /* Yes, an algorithm was substituted after signing */
-        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
-                                 "CMS: signer[%u] CMSAlgorithmProtection disagrees with SignerInfo",
-                                 idx);
+        /* Yes */
         return false;
     }
 
     /* Are signed attributes present? */
     if (si->signedAttrs != NULL)
     {
-        /* Yes, does the content-type attribute differ from eContentType? */
-        if (!_SSFCMSSpanEquals(si->contentTypeOidRaw, si->contentTypeOidRawLen,
-                               sd->eContentTypeOidRaw, sd->eContentTypeOidRawLen))
+        /* Yes, do content-type, the length or message-digest disagree? */
+        if ((!_SSFCMSSignedAttrsOk(sd, idx)) ||
+            (!_SSFCMSMessageDigestOk(sd, idx, contentDigest, hashLen)))
         {
             /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
-                                     "CMS: signer[%u] content-type attribute != eContentType", idx);
-            return false;
-        }
-
-        /* Does the message-digest attribute differ from the content digest (constant time)? */
-        if ((si->messageDigestLen != hashLen) ||
-            (!SSFCryptCTMemEq(si->messageDigest, contentDigest, hashLen)))
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
-                                     "CMS: signer[%u] message-digest does not match the content",
-                                     idx);
-            return false;
-        }
-
-        /* Are the attributes too long for the re-tagging buffer? */
-        if (si->signedAttrsLen > (uint32_t)SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN)
-        {
-            /* Yes */
-            SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
-                                     "CMS: signer[%u] signedAttrs %lu bytes exceed limit %u", idx,
-                                     (unsigned long)si->signedAttrsLen,
-                                     (unsigned int)SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN);
             return false;
         }
     }
@@ -930,34 +1112,11 @@ static bool _SSFCMSVerifySigner(const SSFCMSSignedData_t *sd, uint8_t idx, const
         }
     }
 
-    /* Is the signer certificate missing? */
-    if (!_SSFCMSFindSignerDer(sd, si, trustDer, trustDerLen, trustCount, &signerDer,
-                              &signerDerLen))
+    /* Is the signer certificate missing or its chain untrusted? */
+    if (!_SSFCMSSignerChain(sd, idx, trustDer, trustDerLen, trustCount, nowUnixSec, &signerDer,
+                            &signerDerLen))
     {
         /* Yes */
-        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: signer[%u] certificate not found", idx);
-        return false;
-    }
-
-    /* Signer first, then every other embedded certificate in any order for path building */
-    chain[0] = signerDer;
-    chainLen[0] = signerDerLen;
-    chainN = 1u;
-    for (i = 0; i < sd->certsLen; i++)
-    {
-        if (sd->certs[i].der == signerDer) continue;
-        chain[chainN] = sd->certs[i].der;
-        chainLen[chainN] = sd->certs[i].derLen;
-        chainN++;
-    }
-    /* Is the signer chain untrusted (checked before the signer key is used)? */
-    if (!SSFX509VerifyChainPurpose(chain, chainLen, chainN, trustDer, trustDerLen, trustCount,
-                                   SSF_X509_PURPOSE_CODE_SIGNING, NULL, nowUnixSec, &verifyErr))
-    {
-        /* Yes */
-        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
-                                 "CMS: signer[%u] certificate chain FAILED (code %d, cert[%u])",
-                                 idx, (int)verifyErr.code, verifyErr.certIdx);
         return false;
     }
 
@@ -1027,4 +1186,282 @@ bool SSFCMSVerifyAttached(const SSFCMSSignedData_t *sd, const uint8_t **trustDer
     SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: no signer verified (%u present)",
                              sd->signersLen);
     return false;
+}
+
+#if SSF_LMS_ENABLE
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if signer idx is an HSS / LMS signer whose stream ssflms has begun, else false.  */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static bool _SSFCMSStreamBeginDirect(SSFCMSStreamContext_t *ctx)
+{
+    const SSFCMSSignerInfo_t *si;
+    SSFX509Cert_t cert;
+    SSFCMSDigestAlg_t treeAlg;
+    uint32_t lmsType;
+
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->signerDer != NULL);
+
+    si = &ctx->sd->signers[ctx->signerIndex];
+
+    /* Does the chain-verified signer certificate fail to parse again, or hold no HSS key? */
+    if ((!SSFX509Parse(ctx->signerDer, ctx->signerDerLen, &cert)) || (!SSFX509IsKeyHSSLMS(&cert)) ||
+        (cert.pubKeyLen < 8u))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: signer[%u] key is not HSS/LMS",
+                                 ctx->signerIndex);
+        return false;
+    }
+
+    /* Is the digest algorithm other than the tree's hash (RFC 9708 Sec. 5)? The top LMS type */
+    /* (after L) names it: SHAKE256 for the SHAKE families (from SHAKE_M32_H5 on), else SHA-256 */
+    lmsType = ((uint32_t)cert.pubKey[4] << 24) | ((uint32_t)cert.pubKey[5] << 16) |
+              ((uint32_t)cert.pubKey[6] << 8) | (uint32_t)cert.pubKey[7];
+    treeAlg = (lmsType >= SSF_LMS_SHAKE_M32_H5) ? SSF_CMS_DIGEST_SHAKE256 : SSF_CMS_DIGEST_SHA256;
+    if (ctx->alg != treeAlg)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
+                                 "CMS: signer[%u] digest algorithm is not the HSS/LMS tree's hash",
+                                 ctx->signerIndex);
+        return false;
+    }
+
+    /* Does ssflms reject the key or signature before any content (ctx->u.lms needs End)? */
+    ctx->direct = true;
+    if (!SSFLMSVerifyBegin(&ctx->u.lms, cert.pubKey, (size_t)cert.pubKeyLen, si->signature,
+                           (size_t)si->signatureLen))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: signer[%u] HSS/LMS signature malformed",
+                                 ctx->signerIndex);
+        return false;
+    }
+    return true;
+}
+#endif /* SSF_LMS_ENABLE */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if detached content may stream through signer signerIndex, else false.           */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_t *sd,
+                             uint8_t signerIndex, const uint8_t **trustDer,
+                             const uint32_t *trustDerLen, uint8_t trustCount,
+                             uint64_t nowUnixSec)
+{
+    const SSFCMSSignerInfo_t *si;
+
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->magic != _SSF_CMS_STREAM_MAGIC);
+    SSF_REQUIRE(sd != NULL);
+    SSF_REQUIRE(trustDer != NULL);
+    SSF_REQUIRE(trustDerLen != NULL);
+    SSF_REQUIRE(trustCount >= 1u);
+
+    /* Failed until every pre-content check passes; Update and End accept the context either way */
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->sd = sd;
+    ctx->signerIndex = signerIndex;
+    ctx->failed = true;
+    ctx->magic = _SSF_CMS_STREAM_MAGIC;
+
+    /* Is there no such signer? */
+    if (signerIndex >= sd->signersLen)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: stream signer[%u] of %u", signerIndex,
+                                 sd->signersLen);
+        return false;
+    }
+    si = &sd->signers[signerIndex];
+
+    /* Is the content attached (SSFCMSVerifyAttached checks it; a stream could disagree with it)? */
+    if (sd->hasEContent)
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
+                                 "CMS: content is attached, use SSFCMSVerifyAttached");
+        return false;
+    }
+
+    /* Is the digest algorithm unsupported or unlisted, or an algorithm substituted? */
+    if ((!_SSFCMSSignerDigestAlg(sd, signerIndex, &ctx->alg)) ||
+        (!_SSFCMSAlgProtectionOk(sd, signerIndex)))
+    {
+        /* Yes */
+        return false;
+    }
+
+    /* Are signed attributes present? */
+    if (si->signedAttrs != NULL)
+    {
+        /* Yes, do content-type or the length disagree? (message-digest is checked at End) */
+        if (!_SSFCMSSignedAttrsOk(sd, signerIndex)) return false;
+    }
+    else
+    {
+        /* No, the signature covers the content itself (RFC 9708 Sec. 5): only HSS / LMS */
+        /* streams it, under id-alg-hss-lms-hashsig with absent parameters, over id-data   */
+#if SSF_LMS_ENABLE
+        if ((!_SSFCMSSpanEquals(si->sigAlgOidRaw, si->sigAlgOidRawLen, _oidHSSLMS,
+                                sizeof(_oidHSSLMS))) || (si->sigAlgParamsLen != 0u) ||
+            (!_SSFCMSSpanEquals(sd->eContentTypeOidRaw, sd->eContentTypeOidRawLen, _oidData,
+                                sizeof(_oidData))))
+#endif /* SSF_LMS_ENABLE */
+        {
+            /* Not HSS / LMS over id-data */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
+                "CMS: signer[%u] without signedAttrs streams only HSS/LMS over id-data",
+                signerIndex);
+            return false;
+        }
+    }
+
+    /* Is the signer certificate missing or its chain untrusted? */
+    if (!_SSFCMSSignerChain(sd, signerIndex, trustDer, trustDerLen, trustCount, nowUnixSec,
+                            &ctx->signerDer, &ctx->signerDerLen))
+    {
+        /* Yes */
+        return false;
+    }
+
+    /* Start the content digest, or ssflms's stream over the content itself */
+    if (si->signedAttrs != NULL)
+    {
+        if (ctx->alg == SSF_CMS_DIGEST_SHA384) SSFSHA384Begin(&ctx->u.sha2_64);
+        else if (ctx->alg == SSF_CMS_DIGEST_SHA512) SSFSHA512Begin(&ctx->u.sha2_64);
+#if SSF_SHA3_CONFIG_ENABLE == 1
+        else if (ctx->alg == SSF_CMS_DIGEST_SHAKE256) SSFSHAKE256Begin(&ctx->u.shake);
+#endif /* SSF_SHA3_CONFIG_ENABLE */
+        else SSFSHA256Begin(&ctx->u.sha256);
+    }
+#if SSF_LMS_ENABLE
+    else if (!_SSFCMSStreamBeginDirect(ctx))
+    {
+        return false;
+    }
+#endif /* SSF_LMS_ENABLE */
+    ctx->failed = false;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Feeds the next dataLen bytes of the detached content; ignored after a failed Begin.           */
+/* --------------------------------------------------------------------------------------------- */
+void SSFCMSVerifyStreamUpdate(SSFCMSStreamContext_t *ctx, const uint8_t *dataOpt,
+                              uint32_t dataLen)
+{
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->magic == _SSF_CMS_STREAM_MAGIC);
+    SSF_REQUIRE((dataOpt != NULL) || (dataLen == 0u));
+
+    if (ctx->failed) return;
+#if SSF_LMS_ENABLE
+    if (ctx->direct)
+    {
+        SSFLMSVerifyUpdate(&ctx->u.lms, dataOpt, (size_t)dataLen);
+        return;
+    }
+#endif /* SSF_LMS_ENABLE */
+    if ((ctx->alg == SSF_CMS_DIGEST_SHA384) || (ctx->alg == SSF_CMS_DIGEST_SHA512))
+    {
+        SSFSHA2_64Update(&ctx->u.sha2_64, dataOpt, dataLen);
+    }
+#if SSF_SHA3_CONFIG_ENABLE == 1
+    else if (ctx->alg == SSF_CMS_DIGEST_SHAKE256)
+    {
+        SSFSHA3SpongeAbsorb(&ctx->u.shake, dataOpt, (size_t)dataLen);
+    }
+#endif /* SSF_SHA3_CONFIG_ENABLE */
+    else SSFSHA256Update(&ctx->u.sha256, dataOpt, dataLen);
+}
+
+#if SSF_LMS_ENABLE
+/* --------------------------------------------------------------------------------------------- */
+/* Fills resultOut for an HSS / LMS signer without signed attributes; true if the cert parses.   */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static bool _SSFCMSStreamDirectResult(const SSFCMSStreamContext_t *ctx,
+                                      SSFCMSVerifyResult_t *resultOut)
+{
+    SSFX509Cert_t cert;
+
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(resultOut != NULL);
+
+    if (!SSFX509Parse(ctx->signerDer, ctx->signerDerLen, &cert)) return false;
+    resultOut->signerIndex = ctx->signerIndex;
+    resultOut->signerSubject = cert.subject;
+    resultOut->hasSigningTime = false;
+    return true;
+}
+#endif /* SSF_LMS_ENABLE */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the streamed content verifies under the Begin's signer; releases the context. */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFCMSVerifyStreamEnd(SSFCMSStreamContext_t *ctx, SSFCMSVerifyResult_t *resultOut)
+{
+    uint8_t digest[SSF_SHA2_512_BYTE_SIZE];
+    uint32_t digestLen;
+    bool ok = false;
+
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->magic == _SSF_CMS_STREAM_MAGIC);
+    SSF_REQUIRE(resultOut != NULL);
+
+    memset(resultOut, 0, sizeof(*resultOut));
+#if SSF_LMS_ENABLE
+    /* Was ssflms's stream begun (it needs End whether or not its Begin succeeded)? */
+    if (ctx->direct)
+    {
+        /* Yes, ssflms verifies the content itself; its End fails after its failed Begin, the */
+        /* only failure that can follow setting direct                                        */
+        ok = SSFLMSVerifyEnd(&ctx->u.lms) && _SSFCMSStreamDirectResult(ctx, resultOut);
+    }
+    else
+#endif /* SSF_LMS_ENABLE */
+    if (!ctx->failed)
+    {
+        /* No, finish the content digest, then message-digest and the signature over the attrs */
+        digestLen = _SSFCMSDigestLen(ctx->alg);
+        if ((ctx->alg == SSF_CMS_DIGEST_SHA384) || (ctx->alg == SSF_CMS_DIGEST_SHA512))
+        {
+            SSFSHA2_64End(&ctx->u.sha2_64, digest, sizeof(digest));
+        }
+#if SSF_SHA3_CONFIG_ENABLE == 1
+        else if (ctx->alg == SSF_CMS_DIGEST_SHAKE256)
+        {
+            SSFSHA3SpongeSqueeze(&ctx->u.shake, digest, (size_t)digestLen);
+        }
+#endif /* SSF_SHA3_CONFIG_ENABLE */
+        else SSFSHA256End(&ctx->u.sha256, digest, sizeof(digest));
+        ok = _SSFCMSMessageDigestOk(ctx->sd, ctx->signerIndex, digest, digestLen) &&
+             _SSFCMSVerifySignerSig(ctx->sd, ctx->signerIndex, ctx->signerDer, ctx->signerDerLen,
+                                    resultOut);
+    }
+    if (!ok)
+    {
+        memset(resultOut, 0, sizeof(*resultOut));
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: stream signer[%u] FAILED",
+                                 ctx->signerIndex);
+    }
+    memset(ctx, 0, sizeof(*ctx));
+    return ok;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Releases a begun stream without a result, e.g. when the caller abandons the content.          */
+/* --------------------------------------------------------------------------------------------- */
+void SSFCMSVerifyStreamDeInit(SSFCMSStreamContext_t *ctx)
+{
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->magic == _SSF_CMS_STREAM_MAGIC);
+
+#if SSF_LMS_ENABLE
+    if (ctx->direct) SSFLMSVerifyDeInit(&ctx->u.lms);
+#endif /* SSF_LMS_ENABLE */
+    memset(ctx, 0, sizeof(*ctx));
 }

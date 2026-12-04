@@ -42,7 +42,8 @@ Status     : DRAFT 2026-12-04. Decisions D01..D06 (section 2) chosen by the user
              2026-12-04 (A2), after a pros / cons discussion. Plan committed a06b1cd.
              TD01 DONE 2026-12-04 (12.9).
              TD02 detailed plan (section 13) written 2026-12-04: U15, U16 approved 2026-12-04
-             (a); U17 approved 2026-12-04 (a), after a pros / cons discussion.
+             (a); U17 approved 2026-12-04 (a), after a pros / cons discussion. Plan committed
+             97dbc6c. TD02 DONE 2026-12-04 (13.9); full ./ssf not run.
 
 Layout
   Section 1  Requirements: what RFC 8554 / SP 800-208 verification needs.
@@ -245,7 +246,7 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
   TD01 DONE 2026-12-04 (section 12; in ssfx509, not ssfpkey, per U11 / U14).
        ssfpkey: decode an HSS/LMS public key from SPKI DER / PEM (id-alg-hss-lms-hashsig),
        so a key can come from a certificate or a PEM file instead of raw bytes.
-  TD02 (detailed plan: section 13)
+  TD02 DONE 2026-12-04 (section 13; SHAKE256 digests, HSS / LMS signers, streaming verifier).
        ssfcms: SignedData verification with HSS/LMS signers ([RFC9708]), on top of TD01
        and the streaming API.
   Out of scope:
@@ -1173,5 +1174,59 @@ One commit, TDD. Written from RFC 9708, RFC 8702 and RFC 5652 only (P01).
       (c) As (a), plus RSA / ECDSA without signed attributes through a new ssfx509
           verify-from-digest entry point.
 
-13.9 RESULT
-  (filled in at S4)
+13.9 RESULT (DONE 2026-12-04)
+  S1 gen_cms_hss.py (pyhsslms 2.0.1 in a scratch venv, -I; gen_x509_hss.py's helpers loaded by
+  path) wrote ssfcms_ut_hss.h: per family a root and leaf, M1..M4, and the 13.4 negatives plus
+  ShortKey (88,175 B of DER, 548 KB header); every message parsed by openssl cms, every
+  signature rechecked with pyhsslms. Tests C1..C6 with stubbed stream functions: red at the
+  first stream assertion. The VerifyDigest assertions before it already passed: a SHA-256
+  family HSS signer with signed attributes verified through TD01 alone.
+  S2 SSF_CMS_DIGEST_SHAKE256 (64 bytes, mapped only with SSF_SHA3_CONFIG_ENABLE); id-shake256
+  parameters must be absent in digestAlgorithms, a SignerInfo and CMSAlgorithmProtection
+  (_SSFCMSDigestParamsOk; SSFCMSParse returns false). _SSFCMSVerifySigner split into
+  _SSFCMSSignerDigestAlg, _SSFCMSAlgProtectionOk, _SSFCMSSignedAttrsOk,
+  _SSFCMSMessageDigestOk and _SSFCMSSignerChain (SSF_NOINLINE), shared with
+  SSFCMSVerifyStreamBegin / Update / End / DeInit; the direct HSS branch
+  (_SSFCMSStreamBeginDirect, _SSFCMSStreamDirectResult) under SSF_LMS_ENABLE. Green on the
+  first run, 0 warnings; x509, lms and tls spot tests pass.
+  S3 Mutation (26 mutants over the new ssfcms.c code, cms test): 22 killed at first. Survivors:
+  the signed-attributes checks at Begin (killed after adding a content-type mismatch and an
+  over-long signedAttrs through the stream); End's failed check on the direct path (redundant,
+  since ssflms's End fails after its own failed Begin, the only failure that can follow
+  setting direct; removed); the signer-key-is-HSS check and the SSFLMSVerifyDeInit call in
+  StreamDeInit (equivalent: a non-HSS key fails the digest pairing or ssflms's key checks, and
+  the context memset wipes the LMS context; both kept, as the explicit RFC 9708 rule and the
+  ssflms contract). gcov: every new line except the signer-certificate re-parse failures
+  (unreachable by construction, as the existing one); added the ShortKey negative and a
+  SHA-512 stream (the generated Ed25519 message) for the two untaken branches. ASan / UBSan:
+  cms, x509, lms clean. features.sh: sha3off now also runs SSFCMS (it did not; 13.6 assumed
+  it did); lmssha256, lmsm24, lmsshake, lmsoff, lmslevels1, sha3off, p256off, p384off,
+  pkcs1off, signoff: 0 warnings, all pass. qemu: lms, x509 and cms tests on all 12 cross
+  targets (ssf-cross image), -pedantic -Werror driver: pass, 19..46 s each. Cortex-M4 / M0+
+  -Os -Werror: ssfcms.c, ssfcms_ut.c clean. ranges.py min / max (HEAD vs a git stash create
+  snapshot): ssfcms flash 3,460 / 3,608 -> 4,852 / 5,032 B (+1,392 / +1,424 B), stack 3,968 /
+  10,208 -> 4,016 / 10,256 B (+48 B, the chain helper's frame; peak still
+  SSFCMSVerifyDigest); ssfx509 and ssflms unchanged. SSFCMSStreamContext_t: 256 B on
+  Cortex-M4 / M0+ (SSFLMSContext_t 232 B), 280 B on x86-64.
+  S4 ssfcms.md: intro, dependencies (ssfsha3, ssflms), algorithms (SHAKE256, HSS / LMS),
+  limitations (one signer per stream; non-HSS without signed attributes attached only), parse
+  rule for id-shake256, notes "Streaming detached content" and "HSS / LMS signers", fixtures,
+  MAX_DER_LEN sizing, Resources 4.7-4.9 KB and the context size, SSFCMSStreamContext_t, the
+  four functions with an example. ssflms.md: CMS via ssfcms. README rows. doccheck: ssfcms.md
+  had no include line (failing at HEAD, 12.9); added, and its two examples rewritten as
+  functions: all 15 blocks of ssfcms.md and ssflms.md compile.
+  Deviations from the plan:
+    - 13.4: root and leaf are both one level, H5 W8 (the plan's L = 2 root and the x509
+      fixtures' W4 leaf would add about 1.3 KB to every message; ssfx509's tests cover L = 2).
+      ShortKey added (a 4-byte HSS key), for the key-length check.
+    - C5: DigSha256 (SHAKE tree, id-sha256, signed attributes) passes Begin and fails at End
+      and in VerifyDigest, through ssfx509's tree-hash pairing; Begin checks the pairing only
+      for signers without signed attributes, whose key it reads itself.
+    - VerifyDigest / VerifyAttached order: the signedAttrs length check now runs before the
+      message-digest comparison (shared helper). Both fail closed; only the trace message of a
+      message with both faults changes.
+    - C6 DBC: the stream functions assert on NULL pointers, a context in use (Begin) or not
+      begun (Update, End, DeInit), and NULL data with a nonzero length.
+    - The -Wshadow warning ssfcms_ut.c gives (an inner i at line 2897) predates TD02 and is
+      not in the project's flag set.
+  Open: section 8 questions.

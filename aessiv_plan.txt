@@ -31,7 +31,8 @@ Status     : DRAFT 2026-12-04. Work in worktree ../ssf-aessiv, branch aessiv (of
              T01 done 2026-12-04 (section 6.11). T02 detailed plan (section 7)
              written 2026-12-04; A11..A12 approved 2026-12-04.
              T02 done 2026-12-04 (section 7.11). T03 detailed plan (section 8)
-             written 2026-12-04; its decision A13 not yet asked.
+             written 2026-12-04; A13 approved 2026-12-04.
+             Next: implement T03.
 
 Layout
   Section 1  What the file system needs (consumer contract).
@@ -686,7 +687,7 @@ helpers, parentheses), so T01 / T02's tests and mutation checks are the safety n
   None.
 
 8.6 WIRING
-  None beyond A13.
+  _crypto/ssfusexport.h: ssfaescmac and ssfaessiv lines (A13), in alphabetical position.
 
 8.7 SEQUENCE (one commit)
   S1  Style audit of the four files; apply the fixes (S-a .. S-f and anything else found).
@@ -704,9 +705,9 @@ helpers, parentheses), so T01 / T02's tests and mutation checks are the safety n
   are not repeated (no behavior change; V01 runs the cross targets). Full ./ssf not run unless
   asked.
 
-8.9 DECISIONS FOR THIS TASK (ask one at a time; not yet asked)
-  A13 _crypto/ssfusexport.h (US export notice list of crypto modules).
-      (a) Recommended: add ssfaescmac and ssfaessiv lines in the existing format, and leave
+8.9 DECISIONS FOR THIS TASK (A13 approved 2026-12-04, as recommended)
+  A13 _crypto/ssfusexport.h (US export notice list of crypto modules). APPROVED 2026-12-04: (a).
+      (a) Chosen: add ssfaescmac and ssfaessiv lines in the existing format, and leave
           the existing ssfsha3 / ssfmlkem gap for you to handle separately.
       (b) Add all four (ssfaescmac, ssfaessiv, ssfsha3, ssfmlkem).
       (c) Leave ssfusexport.h unchanged.

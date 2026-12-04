@@ -1,0 +1,552 @@
+SSF POST-QUANTUM CRYPTOGRAPHY SURVEY
+====================================
+Survey date: 2026-12-03
+Scope      : Which post-quantum (PQ) algorithms could be added to SSF, what each one does, how it
+             would fit with the existing _crypto modules, where each one is on the standards track,
+             and rough code, stack, RAM and speed estimates. Code at commit 296a7c9 (branch mqtt).
+Status     : DRAFT. Survey only: nothing designed, approved or built yet.
+Decisions  : P01 (2026-12-03) Write every PQ module from the specification only (FIPS 202-206,
+             SP 800-208, RFC 8554 / 8391, the IETF TLS / LAMPS documents). Do not port, copy or
+             adapt code from any implementation (reference code, PQClean, pqm4, mlkem-native,
+             XKCP, liboqs, OpenSSL, ...). Other implementations may be used only as black-box
+             oracles in tests, never as a source of code.
+             P02 (2026-12-03) Public test vectors are ONE facet of validation, not all of it. Each
+             module also needs SSF unit tests of its own (edge cases, bad inputs, length checks,
+             API misuse), constant-time review (ct_branch_audit.txt rules), stack / size / speed
+             measurement, fuzzing of every parser and decoder, and, where it applies, live
+             interop (TLS hybrid groups, ML-DSA chains) and cross-checks against an independent
+             implementation. Public vector sources per module: NIST ACVP / CAVP, the FIPS
+             intermediate values, Wycheproof, RFC example vectors.
+Estimates  : The size and speed figures are ROUGH. They come from published portable-C
+             implementations (the NIST reference code, PQClean, pqm4 C builds, mlkem-native C),
+             mostly on Cortex-M4. None were measured in SSF. Every figure is meant for ordering the
+             options, not for budgeting. Measure each module once it exists (method as in
+             codesize_audit.txt and bnzero_report.txt).
+             SSF adds no target-specific code (no assembly), so the figures below are for portable
+             C. The pqm4 assembly figures are 1.5x to 3x faster, and SSF should not plan on them.
+Standards  : Checked by web search on 2026-12-03 (see section 9). Re-check each one at the
+             datatracker or NIST CSRC before its task starts.
+
+Layout
+  Section 1  Summary and suggested order.
+  Section 2  What SSF already has, and what it is missing.
+  Section 3  Prerequisite: SHA-3 / SHAKE (Keccak).
+  Section 4  ML-KEM (FIPS 203): key encapsulation, and hybrid TLS key exchange.
+  Section 5  ML-DSA (FIPS 204): general-purpose signatures.
+  Section 6  SLH-DSA (FIPS 205): hash-based stateless signatures.
+  Section 7  LMS / HSS and XMSS (SP 800-208): hash-based stateful signatures.
+  Section 8  Later or not recommended: FN-DSA, HQC, others.
+  Section 9  Standards status table and sources.
+  Section 10 Open questions.
+  Section 11 Patents, licenses and other legal restrictions.
+
+
+1. SUMMARY AND SUGGESTED ORDER
+------------------------------
+  #  Item                                  Why                                    Rough flash
+  1  ssfsha3: SHA3-256/512, SHAKE128/256  needed by ML-KEM, ML-DSA (and SHAKE     2-4 KB
+                                          variants of SLH-DSA / LMS)
+  2  ssfmlkem + TLS hybrid groups         stops "harvest now, decrypt later"      6-10 KB
+       X25519MLKEM768 first                against recorded MQTT/HTTPS traffic.   + 1-2 KB TLS
+       SecP256r1MLKEM768, SecP384r1MLKEM1024 Standard is final, servers deploy it.
+  3  ssflms: LMS/HSS verify only          PQ firmware/update signature check.     2-3 KB
+                                          Tiny, reuses SHA-256, final standard,
+                                          CNSA 2.0 names it for firmware.
+  4  ssfmldsa: verify first, sign later   PQ TLS certificates and CMS signed      8-14 KB verify
+                                          data. TLS codepoints not yet an RFC;    +6-10 KB sign
+                                          public CAs and AWS IoT do not issue
+                                          ML-DSA certificates yet.
+  5  ssfslhdsa: SHA2 sets, verify first   conservative PQ signature (hash only),  3-6 KB
+                                          stateless; good for root keys and
+                                          firmware when LMS state is a problem.
+  6  FN-DSA verify, HQC                   wait for FIPS 206 / FIPS 207 to be      -
+                                          final (section 8).
+
+  Legal risk per item (details in section 11; none of this is legal advice):
+    1 ssfsha3   low: no known patents.
+    2 ssfmlkem  low if FIPS 203 is implemented exactly: NIST's 2022 licenses cover the known
+                CNRS and Ding patents, but the Ding license covers only UNMODIFIED ML-KEM.
+    3 ssflms    low: base patent (US 5,432,852) long expired. SP 800-208 restricts SIGNING to
+                hardware modules; verify-only avoids that.
+    4 ssfmldsa  low: no patent claims found (not fully checked).
+    5 ssfslhdsa low: hash-only, no known patents.
+    6 FN-DSA    unclear (NTRU-family patents; wait for the FIPS 206 IP statement).
+      HQC       unclear (same CNRS inventors; whether the 2022 license covers FIPS 207 is not
+                known). Both are "non-standard cryptography" for US export rules until final.
+
+Recommendation: do 1 and 2 first. Key exchange is the only part where quantum risk exists today:
+traffic recorded now can be decrypted later, whereas a signature only has to hold until the
+handshake ends. mips_audit.txt already lists this ("Post-quantum key exchange (ML-KEM, or an
+X25519 + ML-KEM hybrid) ... ssftlsc does not support it yet"). Item 3 is the cheapest PQ
+signature and covers the firmware case. Items 4 and 5 can wait until the servers SSF talks to
+(AWS IoT, the user's brokers) offer PQ certificates.
+
+
+2. WHAT SSF ALREADY HAS
+-----------------------
+  Have, and reusable:
+    ssfsha2      SHA-224/256/384/512, SHA-512/224, /256: SLH-DSA SHA2 sets, LMS, HKDF
+    ssfhmac, ssfhkdf  TLS 1.3 key schedule; PQ only changes the length of the ECDHE input secret
+    ssfprng      randomness for keygen, encapsulation, hedged signing
+    ssfx25519, ssfec (P-256, P-384)  the classical half of each hybrid group
+    ssftls, ssftlsc  key_share / supported_groups / signature_algorithms already table-driven
+                     (SSF_TLS_GROUP_*, SSF_TLS_SIG_* in _crypto/ssftls.h)
+    ssfasn1, ssfpkey, ssfpem  OIDs and key formats for the new key types
+    ssfcms       signed data: the natural home for PQ firmware/update signatures
+    Low Priority Task Queue (claude.ssf): to run slow signs (SLH-DSA, ML-DSA on slow MCUs) in
+                 the background
+  Missing:
+    No Keccak / SHA-3 / SHAKE anywhere in the tree. ML-KEM and ML-DSA cannot be built without it.
+    No KEM interface (encaps/decaps) in ssftls; key exchange assumes a DH shape (both sides send
+    a public value). ML-KEM is asymmetric: client sends a public key, server sends a ciphertext.
+
+
+3. PREREQUISITE: ssfsha3 (KECCAK, SHA-3, SHAKE)
+-----------------------------------------------
+What       : FIPS 202. Keccak-f[1600] permutation; SHA3-256 / SHA3-512 hashes and the
+             SHAKE128 / SHAKE256 extendable-output functions (XOF).
+Standard   : FIPS 202, final (2015). Stable.
+API sketch : SSFSHA3_256(), SSFSHA3_512() one-shot; SSFSHAKE{128,256}Begin / Absorb / Finalize /
+             Squeeze for the XOF (squeeze called many times; ML-KEM and ML-DSA sample from it
+             block by block). Same Begin/Update/End shape as ssfsha2.
+Flash      : 2-4 KB portable C. The 32-bit "bit-interleaved" form is the faster one on 32-bit
+             targets; the plain 64-bit-lane form is smaller and fine on 64-bit hosts. Pick one
+             portable form; both are plain C.
+RAM/stack  : 200 B state + ~8 B position per context; < 300 B stack.
+Speed      : ~10-20 k cycles per permutation on Cortex-M4 in C (one permutation per 168 B of
+             SHAKE128 or 136 B of SHAKE256/SHA3-256). Keccak is the main cost in ML-KEM and ML-DSA
+             (often 50-70% of the cycles), so tuning it pays off in both.
+Tests      : NIST CAVP SHA-3 and SHAKE vectors (short, long, Monte Carlo, variable output).
+Note       : Useful on its own (SHA-3 HMAC, KMAC, cSHAKE are cheap additions later).
+
+
+4. ML-KEM (FIPS 203): ssfmlkem
+------------------------------
+What it does
+  A key encapsulation mechanism (KEM), formerly CRYSTALS-Kyber. Based on Module-LWE lattices.
+  KeyGen -> (encaps key ek, decaps key dk). Encaps(ek) -> (shared secret K, ciphertext c).
+  Decaps(dk, c) -> K. K is 32 bytes. Replaces ECDH for key exchange; it does not sign.
+
+Parameter sets ("modes")
+                 security   ek (pub)  dk (priv)  ciphertext  shared
+  ML-KEM-512     cat 1        800      1632         768       32
+  ML-KEM-768     cat 3       1184      2400        1088       32     <- TLS default (X25519MLKEM768)
+  ML-KEM-1024    cat 5       1568      3168        1568       32     <- CNSA 2.0 requires this one
+  Recommend: compile-time switches for each set (like the TLS algorithm switches in
+  codesize_audit.txt #5); default 768 on, 1024 on when P-384 is on, 512 off.
+
+Other modes and options to support
+  - Seed-form private key: dk can be stored as the 64-byte seed (d || z) and expanded when
+    needed. For a TLS client the ephemeral dk can be kept as 64 bytes instead of 2400 between
+    ClientHello and ServerHello, at the cost of a second keygen (~ +50% CPU on decaps). Offer
+    both: SSF_MLKEM_CONFIG_STORE_SEED.
+  - Deterministic internal functions (ML-KEM.KeyGen_internal / Encaps_internal with explicit
+    randomness): needed for KAT and ACVP vectors; keep them in the API, marked test-only.
+  - FIPS 203 input checks: encaps-key modulus check (section 7.2) and decaps-key hash check
+    (section 7.3). Required for FIPS conformance; cheap.
+  - Implicit rejection: decaps of a bad ciphertext returns a pseudo-random K, never an error.
+    Must be constant time (compare c with the re-encryption without branches; see
+    ct_branch_audit.txt).
+  - Key formats: the LAMPS ML-KEM-in-X.509 private-key CHOICE (seed / expanded / both).
+    Only needed if keys are stored in PEM/DER; not needed for TLS ephemeral keys.
+
+How it would integrate
+  a) ssfmlkem module: KeyGen / Encaps / Decaps, all caller-buffer, no heap (claude.ssf).
+  b) ssftls / ssftlsc hybrid groups (draft-ietf-tls-ecdhe-mlkem; see section 9):
+       group                 code    client key_share             server key_share
+       X25519MLKEM768        0x11EC  ek 1184 || X25519 32 = 1216  c 1088 || X25519 32 = 1120
+       SecP256r1MLKEM768     0x11EB  P-256 65 || ek 1184 = 1249   P-256 65 || c 1088 = 1153
+       SecP384r1MLKEM1024    0x11ED  P-384 97 || ek 1568 = 1665   P-384 97 || c 1568 = 1665
+     Note the order: for X25519MLKEM768 the ML-KEM part comes FIRST; for the two NIST-curve
+     groups the ECDH part comes first. The shared secret is the two secrets concatenated in the
+     same order (64 or 80 bytes) and goes into HKDF-Extract exactly where the ECDHE secret goes
+     today. The rest of the key schedule does not change.
+     Work in ssftlsc:
+       - Key-share build/parse becomes per-group (KEM side: client sends ek, server returns c).
+       - ClientHello grows by ~1.2-1.7 KB per hybrid share. SSF_TLSC_CONFIG_MAX_SEND_RECORD is
+         8192, so it fits; check the ClientHello build buffer, which may be sized for 32-97 B
+         shares.
+       - Key-share policy: send only the hybrid share (smallest), or hybrid + X25519 (no extra
+         round trip with servers that do not support PQ, but a ~1.25 KB larger ClientHello and
+         two keygens). Recommend: hybrid + X25519 by default, configurable. HelloRetryRequest
+         already covers the fallback.
+       - Validate the server's share length exactly; check X25519 all-zero output as today.
+       - Pure ML-KEM groups (draft-ietf-tls-mlkem: MLKEM512 0x0200, MLKEM768 0x0201,
+         MLKEM1024 0x0202) are nearly free once the hybrid exists. Optional; hybrid is what
+         servers deploy.
+     Server side (if ssftls server mode is used): encaps instead of keygen + decaps.
+  c) Optional: HPKE-style or CMS KEMRecipientInfo use (encrypt a firmware key to a device's
+     ML-KEM key). Later; not needed for MQTT/HTTPS.
+
+Rough size and speed (portable C, Cortex-M4, ML-KEM-768; 512 is ~0.6x and 1024 ~1.5x)
+  Flash      : 6-10 KB (NTT, sampling, compression, encode/decode) + ssfsha3.
+  Stack      : straightforward C 6-12 KB per operation (matrix A of 9 polynomials = 4.6 KB
+               held as 16-bit). Low-stack form (generate each A entry when it is used,
+               accumulate in place) 2-4 KB, ~10-20% slower. Choose low-stack for SSF; the
+               current P-256 verify peak is ~6.3 KB (codesize_audit.txt), so this would not be
+               the new peak.
+  RAM (ctx)  : TLS client handshake state + dk 2400 B (or 64 B seed) + ek kept only until it is
+               sent.
+  Speed      : keygen ~1.0-1.5 M cycles, encaps ~1.2-1.8 M, decaps ~1.4-2.0 M (C).
+               For comparison, X25519 in portable C on M4 is in the same order of magnitude.
+               The hybrid roughly doubles the key-exchange CPU; it does not change the
+               handshake cost much, which is dominated by certificate verification
+               (mips_audit.txt). Network bytes (+2.3 KB per handshake) matter more than CPU.
+  Tests      : NIST ACVP ML-KEM vectors (keyGen, encapDecap), FIPS 203 intermediate values,
+               Wycheproof ML-KEM tests if available; live interop against a server with
+               X25519MLKEM768 (Cloudflare, Google, OpenSSL 3.5+ s_server, AWS endpoints that
+               offer it).
+
+
+5. ML-DSA (FIPS 204): ssfmldsa
+------------------------------
+What it does
+  A lattice signature (formerly CRYSTALS-Dilithium). KeyGen, Sign, Verify. The general-purpose
+  replacement for ECDSA / Ed25519 / RSA signatures.
+
+Parameter sets
+                 security   pub key   priv key   signature
+  ML-DSA-44      cat 2        1312      2560       2420
+  ML-DSA-65      cat 3        1952      4032       3309
+  ML-DSA-87      cat 5        2592      4896       4627     <- CNSA 2.0
+  Private key can be stored as the 32-byte seed xi (recommended for devices).
+
+Modes to support
+  - Pure ML-DSA (message signed directly) with a context string of 0..255 bytes. TLS uses an
+    empty context.
+  - HashML-DSA (pre-hash with SHA-256/384/512 or SHAKE; the hash OID goes in the input). Useful
+    for large signed objects; uses ssfsha2.
+  - "External mu": the caller computes mu = SHAKE256(tr || M') while streaming a large message,
+    then signs/verifies mu. Lets SSF verify a large firmware image without buffering it, and
+    splits signing between device and HSM. Offer as an API.
+  - Hedged signing (default; uses ssfprng) and deterministic signing (for KATs and for targets
+    without good entropy).
+  - Seed-only private key, expanded private key, or both (LAMPS ML-DSA-in-X.509 format).
+
+How it would integrate
+  a) ssfmldsa: Verify first (smaller, constant work, no secrets), Sign second.
+  b) ssftlsc: SignatureScheme mldsa44 0x0904, mldsa65 0x0905, mldsa87 0x0906
+     (draft-ietf-tls-mldsa). Verify the server CertificateVerify and certificate chain;
+     sign CertificateVerify for mutual TLS (AWS IoT client certificates) when a device key
+     is ML-DSA.
+     Watch out for size: each ML-DSA-65 certificate is ~5.5 KB (key + signature). A 2-3
+     certificate chain is 11-17 KB, which can exceed SSF_TLSC_CONFIG_MAX_RECV_RECORD (16384)
+     and the buffer ssftlsc uses to collect the Certificate message. Either stream-parse the
+     Certificate message or raise the buffer per config.
+     The X.509 parser needs the OIDs id-ml-dsa-44/65/87 (2.16.840.1.101.3.4.3.17/18/19), with
+     absent parameters.
+  c) ssfcms: ML-DSA signers in SignedData (LAMPS ML-DSA-in-CMS). Firmware and config signing.
+  d) ssfpkey/ssfpem: ML-DSA public/private key import.
+
+Rough size and speed (portable C, Cortex-M4, ML-DSA-65)
+  Flash      : verify only 8-14 KB; with sign and keygen 14-24 KB. Plus ssfsha3.
+  Stack      : straightforward reference code: verify ~30-50 KB, sign ~50-80 KB (ML-DSA-87
+               more). Too much for SSF targets. Low-stack forms (generate matrix entries on
+               demand, decompress the signature one polynomial at a time, compress w1 while
+               it is computed): verify 3-6 KB, sign 6-12 KB, at ~1.5-3x the cycles. SSF should
+               use the low-stack form and make that a design decision up front.
+  Speed      : verify ~1.5-2.5 M cycles (constant work). Sign ~5-15 M cycles on average with a
+               long tail (rejection sampling repeats the loop; the expected count is ~4-5 for
+               ML-DSA-65). Keygen ~2-4 M. Low-stack forms add the 1.5-3x above, mostly to sign.
+               Verify is several times cheaper than a P-256 ECDSA verify in C, so a PQ chain
+               verifies faster than today's ECDSA chain; the cost is bytes, not CPU.
+  Tests      : ACVP ML-DSA (keyGen, sigGen, sigVer, including external mu and pre-hash),
+               Wycheproof ML-DSA vectors.
+  Constant time: sign handles secrets and must follow ct_branch_audit.txt rules; the
+               rejection loop leaks only the iteration count, which FIPS 204 allows.
+
+
+6. SLH-DSA (FIPS 205): ssfslhdsa
+--------------------------------
+What it does
+  A stateless hash-based signature (formerly SPHINCS+). Security rests only on the hash
+  function, so it is the most conservative choice. Tiny keys, large signatures, slow signing.
+
+Parameter sets (12 total: hash SHA2 or SHAKE x 128/192/256 x s "small" or f "fast")
+                         pub key   signature    verify cost   sign cost
+  SLH-DSA-SHA2-128s         32        7,856      low           very high
+  SLH-DSA-SHA2-128f         32       17,088      medium        high
+  SLH-DSA-SHA2-192s         48       16,224      low           very high
+  SLH-DSA-SHA2-256s         64       29,792      low/medium    very high
+  (SHAKE sets have the same sizes.)
+  Recommend: SHA2 sets only to start, since ssfsha2 already exists and no Keccak is needed;
+  "s" sets, since devices mostly verify. CNSA 2.0 does not list SLH-DSA; NIST and BSI do.
+
+Modes
+  - Pure SLH-DSA with context string; HashSLH-DSA (pre-hash); randomized (default) or
+    deterministic signing.
+  - Verify only, for the first version. Signing a 128s signature takes seconds to tens of
+    seconds on an MCU; if it is ever needed, run it on the Low Priority Task Queue.
+
+How it would integrate
+  ssfcms (SignedData, LAMPS SLH-DSA-in-CMS), ssfpkey (OIDs 2.16.840.1.101.3.4.3.20..31),
+  firmware/update verification. Not a good fit for TLS (signature sizes), though TLS
+  codepoints are being drafted.
+
+Rough size and speed (portable C, Cortex-M4)
+  Flash      : 3-6 KB on top of ssfsha2 (WOTS+, FORS, hypertree, address handling).
+  Stack      : 1-3 KB (verify); sign 2-4 KB. RAM: nothing kept between calls.
+  Speed      : 128s verify ~5-10 M cycles (a few thousand SHA-256 compressions); 128f verify
+               ~15-30 M. 128s sign ~1-5 G cycles (seconds to tens of seconds at 100 MHz);
+               128f sign ~200-500 M. SHA-256 speed sets everything here; the SHA-256
+               compression function is the thing to tune.
+  Tests      : ACVP SLH-DSA (keyGen, sigGen, sigVer) for the SHA2 sets.
+
+
+7. LMS / HSS AND XMSS (SP 800-208): ssflms
+------------------------------------------
+What it does
+  Stateful hash-based signatures. The signer has a fixed number of one-time keys (2^H) and
+  MUST never reuse one: the private key is a counter that has to be updated in storage before
+  every signature. This makes signing dangerous on a device (a power loss or a restored
+  backup can reuse a key) but verification is simple, small, fast and stateless.
+  Recommend: VERIFY ONLY in SSF. Signing stays in an HSM or a build server.
+
+Standards
+  LMS: RFC 8554; HSS/LMS in CMS: RFC 9708; NIST SP 800-208 (final, 2020) adds SHA-256/192 and
+  SHAKE variants. XMSS: RFC 8391. CNSA 2.0 lists LMS and XMSS for software/firmware signing
+  and wants them in use now, exclusive by 2030 (check the current NSA timeline).
+
+Parameter sets ("modes")
+  LMS tree height H = 5, 10, 15, 20, 25 (2^H signatures per key). LM-OTS Winternitz W = 1, 2,
+  4, 8 (trades signature size against hashing). Hash: SHA-256 (m=32), SHA-256/192 (m=24),
+  SHAKE256 (m=32, 24). HSS: 1-8 levels of LMS trees.
+  Example sizes, SHA-256 m=32, one level:
+    W=4, H=10: signature 2,512 B, verify ~550 SHA-256 calls
+    W=8, H=10: signature 1,452 B, verify ~4,400 SHA-256 calls
+  Public key 56 B (LMS) / 60 B (HSS).
+  Recommend: SHA-256 m=32 and m=24, all H and W (verify code is the same for all), HSS up to a
+  config maximum of levels. SHAKE variants once ssfsha3 exists.
+
+How it would integrate
+  ssflms verify; ssfcms SignedData with HSS/LMS (RFC 9708); ssfpkey for the public key.
+  Uses ssfsha2 only.
+
+Rough size and speed (portable C, Cortex-M4)
+  Flash      : 2-3 KB. Stack: < 1 KB. RAM: none kept.
+  Speed      : W=4: ~1.5-3 M cycles per level; W=8: ~10-20 M. Message hashing is extra and the
+               same as for any signature.
+  Tests      : RFC 8554 appendix F vectors, ACVP LMS sigVer, Wycheproof if available, plus
+               vectors from an independent signer used as an oracle (P02).
+  XMSS       : similar verify size and speed but more complex (bitmasks, L-trees). Lower
+               priority; add only if a user needs it. LMS is simpler and more widely used.
+
+
+8. LATER, OR NOT RECOMMENDED
+----------------------------
+FN-DSA (Falcon, FIPS 206)
+  Compact lattice signature: ML-DSA-level security with 897 B public key and ~666 B signature
+  (FN-DSA-512), the smallest PQ signature for TLS certificates. Verify is cheap: ~0.5-1 M
+  cycles, ~2-4 KB flash, ~1-2 KB stack. Signing needs constant-time floating point (or an
+  emulation of it, which is slow and large on MCUs without a double-precision FPU); hard to
+  do safely.
+  Status: FIPS 206 draft sent for approval August 2025; still not final as of late 2026 by
+  the sources found (section 9). IETF drafts exist for certificates and TLS.
+  Recommend: verify only, after FIPS 206 is final.
+
+HQC (FIPS 207, planned)
+  Code-based KEM chosen in March 2025 as a backup to ML-KEM (different math). Larger keys and
+  ciphertexts (HQC-128: ~2.2 KB public key, ~4.4 KB ciphertext) and slower than ML-KEM.
+  Status: draft FIPS 207 not published as of October 2026; final expected 2027.
+  Recommend: wait. Only worth adding if a customer requires algorithm diversity.
+
+Not recommended for SSF
+  Classic McEliece (ISO/BSI track): public keys 261 KB to 1.3 MB. Not an embedded algorithm.
+  FrodoKEM (ISO/BSI track): 10-20 KB keys and ciphertexts, slow. Only for very conservative
+  deployments; no TLS deployment to interoperate with.
+  NIST additional-signature round 2 candidates (MAYO, UOV, SQIsign, HAWK, ...): not standards
+  yet; revisit when NIST picks.
+  Pure (non-hybrid) PQ-only TLS by default: interop is thin today; keep hybrid as the default.
+
+
+9. STANDARDS STATUS TABLE (as found 2026-12-03)
+-----------------------------------------------
+  Algorithm / use                 Document                         Status
+  SHA-3 / SHAKE                   FIPS 202                         final (2015)
+  ML-KEM                          FIPS 203                         final (Aug 2024)
+  ML-DSA                          FIPS 204                         final (Aug 2024)
+  SLH-DSA                         FIPS 205                         final (Aug 2024)
+  LMS / HSS, XMSS                 RFC 8554, RFC 8391, SP 800-208   final (2019, 2018, 2020)
+  HSS/LMS in CMS                  RFC 9708                         final
+  FN-DSA                          FIPS 206                         draft; not final as of
+                                                                   late 2026 (vendor sources)
+  HQC                             FIPS 207                         not yet published as draft
+                                                                   (Oct 2026); final ~2027
+  Hybrid ECDHE+ML-KEM in TLS 1.3  draft-ietf-tls-ecdhe-mlkem      in RFC Editor queue mid-2026;
+                                  (X25519MLKEM768 etc.)            datatracker says published
+                                                                   as RFC 10024 (CONFIRM)
+                                                                   Codepoints stable and widely
+                                                                   deployed (browsers, CDNs,
+                                                                   OpenSSL 3.5+, AWS).
+  Pure ML-KEM in TLS 1.3          draft-ietf-tls-mlkem             draft (check)
+  ML-DSA in TLS 1.3               draft-ietf-tls-mldsa-06          submitted to IESG (Sep 2026),
+                                                                   Informational, IANA "N"
+  ML-DSA / ML-KEM / SLH-DSA in    IETF LAMPS documents             several published as RFCs
+    X.509 and CMS                                                  2025-2026; confirm numbers
+                                                                   before citing
+  CNSA 2.0 (US NSS)               NSA CNSA 2.0                     ML-KEM-1024, ML-DSA-87,
+                                                                   LMS/XMSS; firmware signing
+                                                                   first; exclusive by ~2030-33
+
+Sources (web search 2026-12-03):
+  https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/
+  https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/05/
+  https://www.ietf.org/archive/id/draft-ietf-tls-ecdhe-mlkem-05.html
+  https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/06/
+  https://www.ietf.org/archive/id/draft-ietf-tls-mldsa-05.html
+  https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/1HXzjlMUU6Y/m/HUXz-ml0AQAJ  (FIPS 206)
+  https://datatracker.ietf.org/doc/draft-ietf-lamps-fn-dsa-certificates/
+  https://www.digicert.com/blog/quantum-ready-fndsa-nears-draft-approval-from-nist
+  https://www.nist.gov/news-events/news/2025/03/nist-selects-hqc-fifth-algorithm-post-quantum-encryption
+  https://www.ietf.org/archive/id/draft-preussmattsson-tls-hqckem-03.html  (FIPS 207 not yet out)
+  https://csrc.nist.gov/pqc-standardization
+  Not re-checked (from prior knowledge): FIPS 202-205 dates, RFC 8554/8391/9708, SP 800-208,
+  CNSA 2.0 timeline, all size and cycle figures.
+
+
+10. OPEN QUESTIONS
+------------------
+  Q1 Which servers must SSF interoperate with using PQ? (AWS IoT Core MQTT endpoints, the
+     user's brokers.) Determines whether hybrid KEM is testable live, and whether ML-DSA
+     certificates matter in the next year.
+  Q2 Smallest target RAM/stack budget? Decides low-stack ML-KEM/ML-DSA (recommended) versus
+     faster high-stack forms, or a config switch between them.
+  Q3 Is CNSA 2.0 a requirement for any user? If yes: ML-KEM-1024 + SecP384r1MLKEM1024,
+     ML-DSA-87, LMS; ML-KEM-512 / ML-DSA-44 can be left out.
+  Q4 Firmware signing: LMS (stateful, needs a signing service that tracks state) or SLH-DSA
+     (stateless, ~8 KB signatures) or ML-DSA? SSF can verify all three; the choice is the
+     signer's.
+  Q7 Is a legal review of the patent position wanted before shipping ML-KEM (section 11.2)?
+     (Porting third-party code is ruled out by P01.)
+  Q5 Default key-share policy in ssftlsc: hybrid + X25519 (no extra round trip, bigger
+     ClientHello) or hybrid only (smaller, HRR with old servers).
+  Q6 Does the ssftlsc Certificate-message buffer need to become streaming before ML-DSA
+     chains (11-17 KB) are supported?
+
+
+11. PATENTS, LICENSES AND OTHER LEGAL RESTRICTIONS
+--------------------------------------------------
+Caveat     : An engineering summary from public sources (web search 2026-12-03 plus prior
+             knowledge, marked). It is not legal advice and not a freedom-to-operate opinion.
+             Get counsel to review before shipping PQ code in a product, especially ML-KEM.
+             SSF itself is BSD-3-Clause (LICENSE).
+
+11.1 ssfsha3 (Keccak / SHA-3 / SHAKE)
+  Patents  : none known. The Keccak team released the design royalty free; FIPS 202 carries no
+             patent notice. (Prior knowledge.)
+  Code     : XKCP (Keccak team reference code) is CC0 / public domain. Low risk.
+
+11.2 ssfmlkem (ML-KEM, FIPS 203)
+  Patents  : two patent families were raised during the NIST process as possibly reading on
+             Kyber/ML-KEM:
+             - CNRS / University of Limoges, inventors Gaborit and Aguilar-Melchor
+               (US 9,094,189 and EP/FR family, filed 2010).
+             - Jintai Ding (US 9,246,675 and family).
+             Lyubashevsky and Stehle argued on pqc-forum (2021) that the CNRS patent does not
+             apply to Kyber; that view was never tested in court.
+  Licenses : NIST signed license agreements in 2022 with CNRS/Limoges and with Ding (announced
+             with the selection, July 2022). Implementers and users of the resulting standard
+             need no separate license; the terms are royalty free / non-enforcement.
+  Limits   : - The licenses cover implementing the NIST standard. The Ding license reportedly
+               covers only UNMODIFIED ML-KEM. So SSF should implement FIPS 203 exactly: no
+               pre-standard Kyber round-3 variants, no parameter tweaks, no "Kyber-like" custom
+               KEMs. The TLS hybrids use ML-KEM unchanged, so they are inside the license.
+             - Commentators note the licenses neutralize the licensed families only; they are
+               not a blanket clearance. Other claims have been raised (e.g., a "Zhao" patent,
+               per D. J. Bernstein's 2025 patent timeline); it is unclear whether NIST
+               evaluated them.
+  Action   : implement FIPS 203 to the letter; record the NIST license summary link in
+             ssfmlkem.md; have counsel look at the residual claims if shipping commercially.
+
+11.3 ssfmldsa (ML-DSA, FIPS 204)
+  Patents  : no asserted patents or license agreements found for Dilithium/ML-DSA in this
+             search (one search; not exhaustive). NIST did not announce any license for it,
+             which suggests none was considered needed. Verify against the NIST PQC IP
+             statements before shipping.
+
+11.4 ssfslhdsa (SLH-DSA, FIPS 205)
+  Patents  : none known. SPHINCS+ submitters declared no patents (prior knowledge); the
+             construction uses only hash functions and long-published techniques.
+  Code     : SPHINCS+ reference code is CC0 / MIT (prior knowledge; check before porting).
+
+11.5 ssflms (LMS / HSS, and XMSS; SP 800-208)
+  Patents  : LMS is the Leighton-Micali scheme of US 5,432,852 (cited in RFC 8554). Filed in
+             the early 1990s, granted 1995: expired (verify at USPTO). SP 800-208 says no patent
+             claims were identified to NIST, without promising none exist. XMSS (RFC 8391): no
+             patents found; not fully checked.
+  Other    : SP 800-208 (section 8) requires key generation and SIGNING for stateful hash
+             signatures to be done in a hardware cryptographic module (FIPS 140 level 3 or
+             higher) that never exports the private key, because state reuse is catastrophic.
+             This is a compliance restriction, not a patent one. Verify-only in SSF avoids it;
+             do not offer LMS/XMSS signing in SSF for FIPS or CNSA users.
+
+11.6 FN-DSA (Falcon, FIPS 206)
+  Patents  : unclear. Falcon is built on NTRU lattices; NTRU-family patents (Security
+             Innovation / NTRU Cryptosystems) existed, and at least the early ones have expired.
+             No search result confirmed the status of the signature-related ones or gave a
+             Falcon patent statement. Wait for FIPS 206 and its IP notice.
+  Export   : until FIPS 206 is final, FN-DSA may count as "non-standard cryptography" for US
+             export rules (11.8).
+
+11.7 HQC (FIPS 207, planned)
+  Patents  : HQC's inventors (Gaborit, Aguilar-Melchor et al.) are the inventors of the CNRS /
+             Limoges patent family in 11.2, and the HQC spec lists the submitters as owners.
+             The 2022 NIST-CNRS license is worded for standards "derived from the selected PQC
+             algorithms"; whether it explicitly covers HQC / FIPS 207 was not found. Wait for
+             the FIPS 207 IP statement.
+  Export   : same as FN-DSA while it is not final.
+
+11.8 Cross-cutting
+  US export control (EAR):
+    - SSF is published open source. Since the BIS rule of 2021-03-29 (86 FR 16482), publicly
+      available encryption source code under 5D002 that uses STANDARD cryptography needs no
+      email notification to BIS/NSA; it is not subject to the EAR once published (EAR 734.3(b)(3),
+      734.7).
+    - Publicly available source that uses "non-standard cryptography" still needs the email
+      notification to BIS and the ENC coordinator (EAR 742.15(b)), and again whenever the
+      cryptographic functionality changes. FIPS 202-205 and SP 800-208 algorithms are
+      published standards, so ML-KEM, ML-DSA, SLH-DSA, LMS and SHA-3 should count as standard.
+      FN-DSA and HQC before their FIPS are final may not: if SSF adds either one early,
+      decide on notification first (or keep it out of the public tree until final).
+    - Products that embed SSF in binary form are classified by their maker (usually mass-market
+      5A992/5D992 under License Exception ENC 740.17); PQ algorithms do not change that, but
+      users should know SSF's crypto feature list grew. Other countries have their own rules
+      (EU dual-use regulation, etc.).
+  FIPS 140-3 / CAVP / CNSA claims:
+    - Implementing a FIPS algorithm does not make SSF "FIPS validated". Algorithm validation
+      (ACVP/CAVP certificate) and module validation (CMVP) are separate, paid processes. Docs
+      should say "implements FIPS 203", never "FIPS compliant/validated", unless a product
+      has the certificates.
+    - CNSA 2.0 is a procurement requirement for US National Security Systems, not a legal
+      restriction on SSF, but it constrains parameter choices for those users (section 10 Q3).
+  Third-party code licenses: moot for SSF code, since modules are written from the spec only
+  (decision P01). Listed for reference, because test tooling and oracles may use them:
+    pq-crystals Kyber / Dilithium reference   public domain (CC0) / Apache-2.0  (prior knowledge)
+    PQClean                                    mostly CC0 / public domain / MIT   (per scheme)
+    mlkem-native, mldsa-native                 Apache-2.0 / ISC / MIT             (prior knowledge)
+    pqm4                                       per scheme, mostly CC0 / MIT       (prior knowledge)
+    XKCP (Keccak)                              CC0
+    SPHINCS+ reference                         CC0 / MIT
+    Cisco hash-sigs (LMS)                      check
+    All of these are compatible with BSD-3-Clause, but Apache-2.0 code brings NOTICE and
+    patent-termination terms. Per P01 none of this code is ported; SSF code is written from
+    the FIPS / RFC text, and each module's .md file states that (and lists the vector sources
+    used for validation, per P02).
+
+Sources (web search 2026-12-03, for section 11):
+  https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/2Xv0mrF9lVo/m/e0oKQhIIBwAJ  (CNRS
+      patent non-applicability argument)
+  https://datatracker.ietf.org/ipr/7227/  (IETF IPR disclosure citing the NIST license summary)
+  https://www.cnrs.fr/en/press/license-agreement-between-nist-cnrs-and-university-limoges-international-impact-french
+  https://news.cnrs.fr/ZG8
+  https://natlawreview.com/article/navigating-legal-safety-net-nists-post-quantum-cryptography-patent-licenses
+  https://www.sheppard.com/insights/blogs/navigating-the-legal-safety-net-of-nists-postquantum-cryptography-patent-licenses
+  https://cr.yp.to/2025/patent-timeline.html
+  https://en.wikipedia.org/wiki/ML-KEM
+  https://www.pqc-hqc.org/doc/hqc_specifications_2025_08_22.pdf
+  https://csrc.nist.gov/projects/post-quantum-cryptography/selected-algorithms
+  https://www.rfc-editor.org/rfc/rfc8554
+  https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-208.pdf
+  https://www.bis.gov/learn-support/encryption-controls/encryption-items-not-subject-to-ear
+  https://www.linuxfoundation.org/blog/blog/understanding-us-export-controls-and-open-source-projects-2021-update
+  https://bestpractices.linuxfoundation.org/export/non-standard-cryptography.html

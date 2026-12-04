@@ -82,6 +82,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M09 written 2026-12-04 (25.5); awaiting user review.
              FS-V01 detailed plan written 2026-12-04 (section 26); D95 approved 2026-12-04.
              FS-V01 done 2026-12-04 (26.7).
+             FS-V02 detailed plan written 2026-12-04 (section 27); D96 approved 2026-12-04.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3164,6 +3165,7 @@ Implements D55 (Q01: R01 also covers decay after a successful write).
     breaks its rules (non-0xFF gaps, undecodable slots), so the decay oracle does not use it.
 
 D96  Header-region decay.
+     APPROVED 2026-12-04: (a), two header copies and two obsolete units per sector.
      (a) Two header copies and two obsolete units per sector. Mount uses a sector if either
          header copy is valid; it is retired only when both obsolete units are programmed
          (reclaim programs both before the erase). Format and reclaim write both copies.

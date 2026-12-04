@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfsha3.h                                                                                     */
-/* Provides SHA-3 interface: Keccak-f[1600], sponge, SHA3-224..512 (FIPS 202)                    */
+/* Provides SHA-3 interface: Keccak-f[1600], sponge, SHA3-224..512, SHAKE (FIPS 202)             */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */

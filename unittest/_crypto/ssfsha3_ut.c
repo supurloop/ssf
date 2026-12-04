@@ -556,19 +556,23 @@ static void _UTCheckMsgs(const SSFCAVSSHA3Msg_t *t, size_t n, uint16_t bits,
     static uint8_t msg[SSF_CAVS_SHA3_MAX_MSG_SIZE];
     uint8_t out[SSF_SHA3_512_BYTE_SIZE];
     size_t i;
+    size_t j;
     size_t mdLen = bits / 8u;
 
     for (i = 0; i < n; i++)
     {
         _UTJoin(t[i].parts, t[i].msgLen, msg, sizeof(msg));
-        memset(out, 0, sizeof(out));
+        memset(out, 0xA5, sizeof(out));
         SSFSHA3(msg, t[i].msgLen, out, sizeof(out), bits);
         SSF_ASSERT(memcmp(out, t[i].md, mdLen) == 0);
+        /* Only the digest bytes are written, even though outSize is larger */
+        for (j = mdLen; j < sizeof(out); j++) SSF_ASSERT(out[j] == 0xA5u);
         if (prngOpt != NULL)
         {
-            memset(out, 0, sizeof(out));
+            memset(out, 0xA5, sizeof(out));
             _UTHashChunked(msg, t[i].msgLen, out, sizeof(out), bits, prngOpt);
             SSF_ASSERT(memcmp(out, t[i].md, mdLen) == 0);
+            for (j = mdLen; j < sizeof(out); j++) SSF_ASSERT(out[j] == 0xA5u);
         }
     }
 }

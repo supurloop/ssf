@@ -66,7 +66,6 @@ void (*_SSFSHA3ScrubTestHook)(const void *buf, size_t len) = NULL;
 /* Local defines                                                                                 */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_SHA3_ROUNDS (24u)
-#define SSF_SHA3_PI_CYCLE_LANES (24u)
 #define SSF_SHA3_LANE_BYTE_SIZE (8u)
 #define SSF_SHA3_PAD_LAST_BIT (0x80u)
 #define SSF_SHA3_CONTEXT_MAGIC (0x53484133ul)
@@ -107,6 +106,8 @@ static const uint64_t _SSFSHA3RC[SSF_SHA3_ROUNDS] =
 };
 
 #if SSF_SHA3_BUILD_COMPACT
+#define SSF_SHA3_PI_CYCLE_LANES (24u)
+
 /* Rho rotation of the t-th lane of the walk from (1, 0): (t + 1)(t + 2) / 2 mod 64 (Alg. 2). */
 static const uint8_t _SSFSHA3Rho[SSF_SHA3_PI_CYCLE_LANES] =
 {

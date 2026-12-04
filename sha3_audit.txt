@@ -32,6 +32,9 @@ Method     : One review reading the code end to end against FIPS 202, with the c
 Status     : 2 findings: 1 low, 1 info. Fixed: A01 (documentation), A02. No correctness
              defect, no memory-safety defect, no timing leak. S01 lists what was checked
              and found sound.
+             Second pass (Section 3, same day, code at 5988085): 2 more findings, both info,
+             both fixed: A03 (a unit-test gap), A04 (two cosmetic items). No defect in the
+             library code.
 
 Summary
 -------
@@ -42,6 +45,8 @@ Summary
   ID   Sev     Area             Title
   A01  low     scrubbing        Secret-bearing locals not wiped; ssfsha3.md understates it  DONE
   A02  info    API contract     Sponge Absorb/Squeeze accept a context begun as SHA-3       DONE
+  A03  info    unit test        No test that End / one-shot write only the digest bytes     DONE
+  A04  info    cosmetic         ssfsha3.h banner omits SHAKE; unused macro in the fast form DONE
 
 
 SECTION 1. FINDINGS
@@ -140,3 +145,109 @@ SECTION 2. CHECKED AND FOUND SOUND (S01)
   Callers
     - ssfhmac (SHA3-224..512 Begin/Update/End) and ssfmlkem (SHAKE128/256 incremental,
       SHA3-256/512) pass correct sizes and end or deinit every context they begin.
+
+
+SECTION 3. SECOND PASS (2026-12-04, code at 5988085)
+===============================================================================
+An independent re-audit after A01 / A02, by a different reviewer with nothing carried over from
+the first pass except this file. Line numbers in this section are at 5988085. The audit
+changed nothing but this file; the A03 / A04 fixes came afterwards.
+
+Method
+  - Read ssfsha3.c / .h / _opt and ssfsha3.md end to end against FIPS 202; re-derived the index
+    bounds (state index <= 23 for every rate 8..192), the uint8_t position arithmetic, the
+    integer promotions on a 16-bit int, and the pad / domain overlap cases.
+  - New differential harness (scratch, not in the repo), written without reference to the first
+    one: a C driver over the public API and a Python oracle whose Keccak computes the rho
+    offsets (Algorithm 2) and the round constants (Algorithm 5 LFSR) itself, plus hashlib.
+    9,004 cases per build:
+      - 302 permutations (all-zero, all-ones, random);
+      - SHA3-224/256/384/512 at every length 0 .. 2 * rate + 9: one-shot, incremental with
+        random splits (including 0-length and NULL chunks) at a random buffer misalignment, and
+        one-shot with out == in (digest written over the message);
+      - SHAKE128/256 at every input length 0 .. 2 * rate + 9, every output length
+        1 .. 3 * rate + 2, and every two-call squeeze split of 2 * rate + 1 bytes;
+      - the sponge at every rate 8..192 and every domain byte 0x01..0x7F with boundary input
+        and output lengths, a context copied before the first squeeze, and an all-zero check
+        of the context after End / DeInit;
+      - 4 KB, 64 KB and 1 MB messages for all six functions.
+    Builds, production config (SSF_CONFIG_SHA3_UNIT_TEST 0), each with FAST_PERMUTATION 0 and 1:
+      x86-64 gcc -O1 with -fsanitize=address,undefined    0 mismatches, 0 sanitizer reports
+      i686 -O2 (32-bit, uint64_t aligned to 4)            0 mismatches
+      MIPS32 big-endian -O2 (qemu-user)                   0 mismatches
+      PowerPC32 big-endian -O2 (qemu-user)                0 mismatches
+      m68k big-endian -O2 (qemu-user, 2-byte alignment)   0 mismatches
+    This covers the big-endian runs the first pass did not redo.
+  - ssfsha3_ut.c built on its own (with ssfprng, ssfaes, ssfcrypt, ssfport; OpenSSL
+    cross-check on) under ASan + UBSan and run once per FAST_PERMUTATION setting: passes both.
+    The full unit-test suite was not run.
+  - Mutation check of the unit test: 30 single-line defects seeded into a copy of ssfsha3.c,
+    one at a time (rho / pi / RC table entries; fused-round rotation, source lane, chi and theta
+    terms, round-constant index; pad position; domain byte position; lane byte order; SHAKE
+    rate; each wipe removed; Begin without the memset; nine contract checks removed, loosened
+    or tightened). 27 are caught, 2 are equivalent (they change no behaviour), 1 survives: A03.
+  - Generated code, arm-none-eabi-gcc -Os and -O2, Cortex-M4 and Cortex-M0+, both forms: the
+    only conditional branches in the permutation are loop counters; the fast form at -O2 has
+    none. The only helper calls are SSFCryptSecureZero, and on Cortex-M0+ compact -Os
+    __aeabi_llsl / __aeabi_llsr (shift amount from the rho table, not from the state) and
+    memcpy (fixed length). No state-dependent branch or lookup.
+  - Warnings: gcc -O2 -Wall -Wextra -pedantic -Wconversion -Wsign-conversion -Wundef -Wshadow
+    -Wcast-align -Wcast-qual -Wstrict-prototypes -Wmissing-prototypes, both forms: clean.
+    clang -Weverything: only the project's reserved-identifier naming and A04(b).
+  - ssfsha3.md: tools/doccheck passes (9 examples compiled). Checked by running: the cSHAKE128
+    example value (c1c36925...), SHA3-256("abc"), SHAKE128("abc"), state[0] of the permuted
+    zero state. Checked by building: sizeof(SSFSHA3Context_t) is 216 (MIPS, PowerPC, ARM EABI,
+    AArch64, RISC-V 64), 212 (i686), 210 (m68k); Cortex-M4 -Os flash is 2,118 B compact and
+    3,130 B fast, Cortex-M0+ fast 3,426 B; the -fstack-usage frames are consistent with 460 / 590 B.
+  - Callers: ssfhmac uses the rate as the HMAC block size (144 / 136 / 104 / 72), which is
+    what NIST specifies for HMAC-SHA3; ssfmlkem ends or deinits every context it begins.
+
+A03. No test that SSFSHA3End() / SSFSHA3() write only the digest bytes               INFO  DONE
+    Where  : unittest/_crypto/ssfsha3_ut.c:553-575 (_UTCheckMsgs) and the other SHA-3 checks;
+             the property is ssfsha3.c:537 (_SSFSHA3SqueezeBytes(context, out,
+             context->digestSize)).
+    Defect : S01 relies on "End writes exactly digestSize even when outSize is larger", but no
+             test checks it. Changing that line to squeeze outSize bytes passes the whole unit
+             test: every SHA-3 check either passes outSize == digest size or compares only the
+             first digest-size bytes of a 64-byte buffer. The SHAKE checks do have this guard
+             (ssfsha3_ut.c:645-654, out[outLen] == 0xA5).
+    Impact : None in the code as written. A later edit could make the hash layer write past the
+             digest (up to outSize bytes, which the caller owns, so not a memory-safety issue,
+             but extra sponge output where callers expect untouched bytes) without a test
+             failing.
+    Fix    : In _UTCheckMsgs, fill out with a marker instead of 0 before each call and assert
+             out[mdLen .. sizeof(out) - 1] still hold it (224 / 256 / 384 exercise it; 512 has
+             no spare bytes in that buffer). One loop, no new vectors.
+    Result : Fixed as proposed. _UTCheckMsgs fills out with 0xA5 before the one-shot and the
+             chunked call and asserts every byte past the digest still holds it, so both
+             SSFSHA3() and SSFSHA3End() are covered on every CAVP and boundary vector.
+             Checked: ssfsha3_ut.c built on its own under ASan + UBSan passes in both
+             permutation forms, and the surviving mutant (End squeezing outSize bytes) now
+             fails at the new assert. The full suite was not run.
+
+A04. Cosmetic                                                                        INFO  DONE
+    (a) ssfsha3.h:5 banner reads "Keccak-f[1600], sponge, SHA3-224..512 (FIPS 202)"; the .c
+        banner and the header's contents include SHAKE.
+    (b) ssfsha3.c:69 SSF_SHA3_PI_CYCLE_LANES is unused when SSF_SHA3_CONFIG_FAST_PERMUTATION
+        is 1 in a non-unit-test build (clang -Wunused-macros, part of -Weverything only). It
+        could move inside #if SSF_SHA3_BUILD_COMPACT next to the tables that use it.
+    Impact : None.
+    Result : Fixed. (a) The ssfsha3.h banner now names SHAKE. (b) SSF_SHA3_PI_CYCLE_LANES is
+             defined inside #if SSF_SHA3_BUILD_COMPACT, above the tables that use it.
+             clang -Weverything no longer reports an unused macro in either form; gcc with
+             the first pass's warning set is still clean.
+
+Also considered, no finding
+  - A context whose bytes are garbage but whose magic field happens to match would pass the
+    checks with an unvalidated rate. That needs a 1-in-2^32 accident on memory the app never
+    began; the magic is a misuse detector, not a defence, and the doc says so by requiring
+    Begin first.
+  - SSFSHA3SpongeSqueeze(ctx, NULL, 0) on an absorbing context pads and ends the absorb phase.
+    Documented ("pads on the first call", "any size including 0") and tested.
+  - The scrub test hook (a writable function pointer) and the second permutation form exist
+    only when SSF_CONFIG_SHA3_UNIT_TEST is 1, the same convention as ssfsha2, ssfhmac, ssfaesgcm
+    and others.
+  - The two equivalent mutants: the rate upper bound written as 199 instead of 192 (no
+    multiple of 8 lies between), and the squeeze whole-lane test using > instead of >= (falls
+    to the byte path, same output).
+

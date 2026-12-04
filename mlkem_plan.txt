@@ -35,7 +35,9 @@ Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04,
              T02 detailed plan (section 12) written 2026-12-04: U04..U08 approved 2026-12-04
              (U04 (b), the rest as recommended). Plan committed b0a84a7. T02 implemented
              2026-12-04 (see 12.11); spot-checked with an ssfmlkem-only driver; full ./ssf not
-             run; Windows build not compiled.
+             run; Windows build not compiled. Committed e1b8420.
+             T03 detailed plan (section 13) written 2026-12-04: U09..U12 approved 2026-12-04
+             (all as recommended).
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -50,6 +52,7 @@ Layout
   Section 10 Open questions.
   Section 11 MLKEM-T01 detailed plan (skeleton, wiring, arithmetic).
   Section 12 MLKEM-T02 detailed plan (sampling, K-PKE, internal functions, ACVP).
+  Section 13 MLKEM-T03 detailed plan (public API, input checks, remaining vectors, CT review).
 
 
 1. REQUIREMENTS
@@ -784,3 +787,203 @@ the T01 module; no other module's code changes.
       headers do (-Wpointer-sign).
     - Contract checks of the seams (bad and disabled parameter sets, bad eta) were added to
       cover the SSF_REQUIRE paths.
+
+
+13. MLKEM-T03 DETAILED PLAN: public API, input checks, remaining vectors, CT review
+===================================================================================
+Supersedes the T03 entry in section 8 and the API sketch in 3.1 where they differ. One commit,
+done TDD (13.9). Changes only the ML-KEM module, its unit test, generators and data.
+
+13.1 SCOPE
+  In : the public functions (13.4) with the FIPS 203 section 7 input checks; randomness from
+       SSFPortGetEntropy; DecapsFromSeed (U10); removal of the T01 build guard, so the module
+       builds without the unit test; the ACVP key-check groups and the tr1 decapsulation
+       groups; Wycheproof (all four ML-KEM file kinds, U11); CCTV modulus, strcmp,
+       unluckysample and the accumulated test (U12); OpenSSL cross-checks on the public API;
+       DBC; wipe; the constant-time review (6.5) with a trace-equality check (13.8);
+       measurements of the public entry points.
+  Out: the key-pair check of section 7.1 (seed consistency, pair-wise consistency): no
+       caller needs it yet, added on request; docs beyond status updates (T04); the fast
+       permutation (T05); tools/stack-usage entries (not this task's files; T06).
+
+13.2 FINDINGS THAT SHAPE THE DESIGN
+  - FIPS 203 wording (checked 2026-12-04 against the final PDF):
+      3.3   "The interfaces for these [internal] functions should not be made available to
+            applications other than for testing purposes." The seed (d, z) "can be stored
+            for later expansion using ML-KEM.KeyGen_internal" and "shall be treated with the
+            same safeguards as a decapsulation key". Only the designated outputs may remain
+            after KeyGen / Encaps / Decaps terminate. RBG strength at least 128 / 192 / 256
+            bits for 512 / 768 / 1024 (the port's SSFPortGetEntropy; a doc note, T04).
+      7.2   Type check (length 384k + 32) and modulus check; Encaps "shall not be run" with
+            an unchecked ek, but the check "need not be performed by the encapsulating party,
+            nor with every execution" if assurance comes from elsewhere.
+      7.3   Ciphertext type check, dk type check, hash check. The dk check may be skipped
+            with assurance from elsewhere; "Ciphertext checking shall be performed with
+            every execution of ML-KEM.Decaps." A failed check is "input checking failed",
+            an error, not implicit rejection. (Section 2 made a wrong c length an
+            SSF_REQUIRE; U09.)
+      19-21 KeyGen / Encaps return an error indication when random bit generation fails.
+  - The section 2 setting stands: the 7.2 and 7.3 checks always run inside Encaps and Decaps
+    and are also public (CheckEncapsKey / CheckDecapsKey). Cost: the 7.2 check is a decode
+    and compare (no hash); the 7.3 hash check is H over ek, 9 / 12 permutations for 768 /
+    1024, about +20% on Decaps.
+  - CCTV accumulated test (README: SHAKE128 RNG with empty input draws d, z, m and a random
+    ct; ek, dk, ct, K, K(random ct) are absorbed into a running SHAKE128): the published
+    hashes are for the FIPS 203 draft key generation. A scratch build of ssfmlkem.c with
+    G(d) instead of G(d || k) reproduces all three published 10,000-case hashes exactly
+    (512 845913ea.., 768 f7db260e.., 1024 47ac888f..), which validates everything but the k
+    byte over 30,000 cases. For the final standard, SSF and OpenSSL 4.0.3 (EVP, black box)
+    agree on 10,000 cases: 512 705dcffc87f4e67e.., 768 f959d18d3d118012.., 1024
+    e3bf82b013307b2e.. (full values in the test). 10,000 cases take 1.7 / 2.6 / 4.0 s on the
+    host per set.
+  - CCTV unluckysample: d, z, ek, dk, m, K, c per set; also draft key generation (OpenSSL's
+    final keygen from d || z gives a different ek, checked). Encaps (ek, m -> c, K) and
+    Decaps (dk, c -> K) do not depend on the change, and the file's ek still forces the long
+    SampleNTT rejection runs, so those two are used; the keygen fields are not.
+  - CCTV strcmp: dk, c, K per set (a re-encryption equal to c up to an early zero byte):
+    Decaps only. CCTV modulus: 775 / 780 / 1040 invalid eks per set; each differs from one
+    base key in exactly one coefficient (>= q), covering every position and every value
+    q..4095. Stored as the base ek plus (position, value) pairs: about 3 KB per set instead
+    of 0.6..1.6 MB; the generator checks that each line is exactly the patched base.
+  - ACVP: the encapDecap file already in the tree has encapsulationKeyCheck and
+    decapsulationKeyCheck groups (10 per set, 5 pass / 5 fail). The tr1 file
+    (ML-KEM-encapDecap-FIPS203-tr1, 2.4 MB) adds decapsulation with keyFormat seed (15 per
+    set: d, z, c -> K) and expanded (27 per set, including "decrypt pass decapsulation
+    fail" and "m' mismatch off by one term"), the cases DecapsFromSeed and Decaps need.
+  - Wycheproof testvectors_v1 (C2SP): per set mlkem_<n>_test (seed, c -> K; includes
+    CCTV strcmp, malleable ciphertexts, and wrong c lengths as "invalid"), _encaps_test
+    (ek, m -> c, K; 100 unreduced eks, CCTV modulus subset, overlong ek), _keygen_seed_test
+    (100: seed -> ek, dk), _semi_expanded_decaps_test (9: dk / c length errors, corrupted
+    hash, corrupted embedded ek). Full binary size: about 0.8 / 1.2 / 1.6 MB per set (U11).
+  - ct_branch_audit.txt C1: GCC on ARMv6-M turns a 0 / all-ones mask select into a branch
+    unless the mask passes SSF_CT_VALUE_BARRIER. The T02 decaps mask has no barrier.
+  - SSFPortGetEntropy has no failure hook; a unit-test-only switch in ssfmlkem.c makes the
+    entropy call fail so the error paths can be tested.
+
+13.3 DESIGN
+  Public functions validate everything (DBC with SSF_REQUIRE for caller errors: NULL
+  pointers, out-of-range or disabled parameter set, output buffer too small), run the section
+  7 checks on inputs, and call the T02 internal functions. On any false return every output
+  is zeroed.
+  KeyGen: d || z from SSFPortGetEntropy (64 bytes) into the caller's seed buffer, then the
+    K-PKE key generation writing ek only (dkPKE is not needed: the seed is the key, D05).
+  ExpandKey: KeyGen_internal(d, z) -> ek, dk.
+  Encaps: 7.2 check on ek, m from SSFPortGetEntropy (in the workspace), Encaps_internal.
+  Decaps: c length check, 7.3 check (dk length, H(ek part) == stored h), Decaps_internal.
+    The mask passes SSF_CT_VALUE_BARRIER before the select (13.2).
+  DecapsFromSeed (U10 (a)): no dk anywhere. Pass 1 recomputes K-PKE.KeyGen with s-hat in
+    poly[0..k-1], encoding each t-hat row into the scratch polynomial's bytes and absorbing
+    it into a second hash context for H(ek) (the first one is busy with SampleNTT);
+    rho, sigma kept (64 B). Pass 2 Decrypt with the s-hat already there. Pass 3 re-encrypts in
+    compare mode without t-hat, using v-hat = sum_l s-hat[l] o acc_l + sum_i e-hat[i] o
+    y-hat[i], where acc_l is the u accumulator of row l before InvNTT (sum_j A-hat[j, l] o
+    y-hat[j]); s-hat[l] and e-hat[i] are regenerated from sigma (2k CBD + NTT). The identity
+    is exact in T_q (FIPS 203 3.3 "equivalent implementations"); the tests compare it with
+    Decaps(ExpandKey(seed)) and the vectors. Peak: k + 3 polynomials plus a second hash
+    context (about +0.8 KB over Decaps). CPU about one KeyGen plus one Decaps.
+  Build guard: the module builds whenever a set is enabled (SSF_MLKEM_ENABLE), unit test or
+  not; the seams stay under SSF_CONFIG_MLKEM_UNIT_TEST.
+
+13.4 API ADDED IN T03 (_crypto/ssfmlkem.h; replaces 3.1)
+    bool SSFMLKEMKeyGen(SSFMLKEMParam_t p, uint8_t *ek, size_t ekSize,
+                        uint8_t seed[SSF_MLKEM_SEED_SIZE]);
+        false only if SSFPortGetEntropy fails.
+    void SSFMLKEMExpandKey(SSFMLKEMParam_t p, const uint8_t seed[SSF_MLKEM_SEED_SIZE],
+                           uint8_t *ek, size_t ekSize, uint8_t *dk, size_t dkSize);
+    bool SSFMLKEMEncaps(SSFMLKEMParam_t p, const uint8_t *ek, size_t ekLen, uint8_t *c,
+                        size_t cSize, uint8_t key[SSF_MLKEM_SHARED_SIZE]);
+        false if ek fails 7.2 (length or modulus) or SSFPortGetEntropy fails.
+    bool SSFMLKEMDecaps(SSFMLKEMParam_t p, const uint8_t *dk, size_t dkLen, const uint8_t *c,
+                        size_t cLen, uint8_t key[SSF_MLKEM_SHARED_SIZE]);
+        false if 7.3 fails (U09: including the c length); implicit rejection otherwise.
+    bool SSFMLKEMDecapsFromSeed(SSFMLKEMParam_t p, const uint8_t seed[SSF_MLKEM_SEED_SIZE],
+                                const uint8_t *c, size_t cLen,
+                                uint8_t key[SSF_MLKEM_SHARED_SIZE]);
+        false only on a wrong c length (U09).
+    bool SSFMLKEMCheckEncapsKey(SSFMLKEMParam_t p, const uint8_t *ek, size_t ekLen);
+    bool SSFMLKEMCheckDecapsKey(SSFMLKEMParam_t p, const uint8_t *dk, size_t dkLen);
+    Sizes are caller buffer sizes (SSF_REQUIRE size >= the set's size); lengths of inputs
+    must equal the set's size or the check fails. The T02 seams stay test-only (3.3).
+
+13.5 CONFIGURATION
+  No new options. Unit-test switches next to the T02 ones: SSF_MLKEM_UT_WYCHEPROOF (1u),
+  SSF_MLKEM_UT_CCTV (1u: modulus, strcmp, unluckysample), SSF_MLKEM_UT_ACCUMULATED_COUNT
+  (U12: 1000u, or 10000u). SSF_MLKEM_UT_ACVP gains the key-check and tr1 groups.
+
+13.6 WIRING
+  New data, kept unmodified: unittest/tools/acvp_data/mlkem/ML-KEM-encapDecap-FIPS203-tr1/
+  internalProjection.json; unittest/tools/wycheproof_data/mlkem/ (12 files, or beside the
+  existing Wycheproof data if the tree has a place for it); unittest/tools/cctv_data/mlkem/
+  {modulus (.txt.gz as published), strcmp, unluckysample}/. Generators: gen_acvp_mlkem.py
+  (more groups), new gen_wycheproof_mlkem.py, gen_cctv_mlkem.py (or a sibling) for the three
+  CCTV sets; each rechecks against the openssl CLI before writing (modulus: every key
+  rejected by openssl's encapsulation). Headers in unittest/_crypto/, added to the .vcxproj /
+  .filters. features.sh: the build of the module without the unit test is covered by the
+  existing rows once the guard is gone.
+
+13.7 TESTS (additions to unittest/_crypto/ssfmlkem_ut.c)
+  T13 Public round trips, 50 per enabled set: KeyGen -> Encaps -> Decaps and
+      DecapsFromSeed give the same K; ExpandKey(seed) gives KeyGen's ek; DecapsFromSeed(seed,
+      c') equals Decaps(ExpandKey(seed), c') for corrupted c'. Entropy failure (test switch):
+      KeyGen and Encaps return false with outputs zeroed.
+  T14 7.2: every coefficient position set to q and to 4095, every value q..4095 at the first
+      and last positions; ek one byte short / long; CCTV modulus (all keys); Wycheproof
+      encaps invalid cases; ACVP encapsulationKeyCheck. Encaps fails on each, and
+      CheckEncapsKey agrees.
+  T15 7.3: wrong H(ek) (each byte), dk one byte short / long, c one byte short / long and 0;
+      ACVP decapsulationKeyCheck; Wycheproof semi-expanded. Decaps fails, CheckDecapsKey
+      agrees on the dk cases.
+  T16 ACVP tr1 decapsulation: seed format through DecapsFromSeed, expanded through Decaps.
+  T17 Wycheproof: _test through DecapsFromSeed (and ExpandKey + Decaps), _encaps_test,
+      _keygen_seed_test through ExpandKey, _semi_expanded through Decaps (U11 form).
+  T18 CCTV: strcmp (Decaps), unluckysample (Encaps_internal with m, Decaps), accumulated
+      (U12) through the seams for KeyGen / Encaps and the public Decaps.
+  T19 OpenSSL (SSF_CONFIG_HAVE_OPENSSL 1), 100 per set: OpenSSL encapsulates to SSF's
+      KeyGen ek, SSF Decaps / DecapsFromSeed agree; SSF Encaps to OpenSSL's ek, OpenSSL
+      decapsulates.
+  T20 DBC: NULL for every pointer, MIN / MAX / disabled sets, each output size one short.
+  T21 Wipe: the scrub hook fires once per public call (DecapsFromSeed's workspace included)
+      with all-zero contents; outputs zeroed on every false return.
+  Mutation check, each must fail a test: (a) 7.2 check skips the last coefficient, (b) 7.3
+  compares 31 hash bytes, (c) c length check removed, (d) DecapsFromSeed without the
+  e-hat o y-hat term, (e) DecapsFromSeed s-hat[l] paired with acc of row l + 1, (f) entropy
+  result ignored in Encaps, (g) Encaps skips the 7.2 check, (h) KeyGen seed d and z
+  swapped, (i) outputs not zeroed on failure.
+
+13.8 CHECKS
+  As T02 (12.8), plus:
+  Constant time (6.5): the trace-equality method of ct_branch_audit.txt (scratch tool, not
+    committed; gcc and clang; cortex-m0plus, m23, m3, m4, m33; -Os and -O2; qemu-arm -d
+    exec,nochain). Cases with inputs that differ only in secrets: Decaps with one dk and
+    a valid c, a corrupted c, another valid c; DecapsFromSeed the same; Encaps_internal with
+    one ek and different m; KeyGen_internal with one d and different z. Every call of a case
+    must run the same block sequence. Red first: without the barrier, the decaps select is
+    expected to branch on M0+ (to be confirmed, not assumed).
+  Measurements: flash with the public API; static stack per public function (M4, M0+);
+    painted stack and instructions per public call per set (Thumb-2, ARMv6-M), including
+    DecapsFromSeed and the check costs.
+  Full ./ssf not run unless asked.
+
+13.9 TDD SEQUENCE (one commit)
+  S1  Public declarations, stubs returning false / zero; data, generators, headers; T13..T21
+      written; red.
+  S2  Checks, KeyGen, ExpandKey, Encaps, Decaps; then DecapsFromSeed; green.
+  S3  ctcheck red (as found) then barrier, green; mutation check, gcov, ASan / UBSan, qemu,
+      configurations (with the unit test off the module now builds), ARM compile.
+  S4  Measurements; ssfmlkem.md status, Test data, Cost; plan result. Commit.
+
+13.10 DECISIONS FOR THIS TASK (U09..U12 approved 2026-12-04, each as recommended)
+  U09 A ciphertext of the wrong length in Decaps / DecapsFromSeed. (a) Chosen: return false,
+      as the 7.3 checks do ("input checking has failed"; c comes from the peer) and as SSF
+      does for peer data of the wrong length (ECDSA signature and public key, ECDH peer key,
+      RSA signature; caller-controlled lengths stay SSF_REQUIRE). (b) SSF_REQUIRE, as
+      section 2 has it.
+  U10 DecapsFromSeed memory. (a) Chosen: streamed, no dk (13.3): k + 3 polynomials and a
+      second hash context, about +0.8 KB stack over Decaps. (b) Expand into a dk on the stack
+      (+2.4 / 3.2 KB). (c) The caller passes a dk-sized scratch buffer.
+  U11 Wycheproof storage. (a) Chosen: inputs in full, outputs the test computes (ek, dk, c)
+      stored as SHA3-256 digests: about half the size (~0.6 MB for 768). (b) Everything in
+      full (~1.2 MB for 768, 2.7 MB with the default sets).
+  U12 CCTV accumulated cases per enabled set. (a) Chosen: 1,000 by default (about 0.7 s on the
+      host for the default sets), 10,000 with the switch; expected hashes for both from SSF
+      and OpenSSL. (b) 10,000 always (about 6.6 s). (c) 100.

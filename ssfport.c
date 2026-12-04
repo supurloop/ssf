@@ -96,6 +96,13 @@ bool SSFPortGetEntropy(uint8_t *buf, uint16_t bufLen)
         /* No, cannot satisfy the entropy request. */
         return false;
     }
+    /* Yes, was buffering turned off, so no copy of the bytes is left in a stream buffer? */
+    if (setvbuf(f, NULL, _IONBF, 0) != 0)
+    {
+        /* No, do not read through a buffer that is freed without being cleared. */
+        fclose(f);
+        return false;
+    }
     /* Yes, draw bufLen bytes from it. */
     n = fread(buf, 1, (size_t)bufLen, f);
     fclose(f);

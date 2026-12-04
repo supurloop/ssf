@@ -96,6 +96,11 @@ are one part of the validation, not all of it (see [Test data](#test-data)).
 - Outputs on failure. Every function that returns `false` first zeroes all of its outputs
   (the key, the ciphertext, the seed), so a caller that ignores the result never uses stale
   or partial secrets.
+- No overlap. No output buffer of any function may overlap any of its inputs or another of
+  its outputs, even partly; an overlap is not detected. In particular
+  [`SSFMLKEMEncaps()`](#ssfmlkemencaps) must not write `c` over `ek`: it would return `true`
+  with a ciphertext computed from a damaged key, which the receiver cannot decapsulate to the
+  same secret and which has no security guarantee.
 - Constant time: coefficients are always kept in [0, q), q = 3329, and the arithmetic uses no
   division and no branch that depends on a value. The quotient by q, needed for reduction and
   for Compress (which is applied to secret values), comes from a multiply-and-shift step that
@@ -108,7 +113,11 @@ are one part of the validation, not all of it (see [Test data](#test-data)).
   decapsulation from the seed, encapsulation and key expansion execute the same instruction
   sequence for inputs that differ only in secret data. Only public data steers a branch or a
   loop count: lengths, the encapsulation key (its check and the SampleNTT rejection loop) and
-  the H(ek) comparison.
+  the H(ek) comparison. All of this assumes that the core's 32 × 32 → 32-bit multiply takes the
+  same time for every operand, because every reduction and every Compress multiplies a secret
+  value. That holds on the Cortex-M cores above and on common 32- and 64-bit hosts. It does not
+  hold on cores whose multiply finishes early for small operands (ARM7TDMI and ARM9 class
+  cores, the 68000, some PowerPC cores), where timing can leak secret coefficients.
 - Secret intermediates (FIPS 203 section 3.3): each public function keeps everything it
   computes in one workspace on its stack, which it zeroes with `SSFCryptSecureZero` before
   returning.

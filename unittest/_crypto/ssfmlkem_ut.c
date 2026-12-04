@@ -897,6 +897,22 @@ static void _UTDecapsBad(const _UTSet_t *st, const uint8_t *dk, size_t dkLen, co
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Fills the stack below the caller with non-zero bytes, so the next call's uninitialized      */
+/* workspace does not start out zero (as the previous call's wipe would otherwise leave it).   */
+/* --------------------------------------------------------------------------------------------- */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static void _UTDirtyStack(void)
+{
+    volatile uint8_t fill[8192];
+    size_t i;
+
+    for (i = 0; i < sizeof(fill); i++) fill[i] = 0xA5u;
+    SSF_ASSERT(fill[_UTRand() % sizeof(fill)] == 0xA5u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* T13, T14, T15, T21 of one enabled parameter set.                                             */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTPublicSet(const _UTSet_t *st)
@@ -929,8 +945,11 @@ static void _UTPublicSet(const _UTSet_t *st)
         SSF_ASSERT(SSFMLKEMCheckDecapsKey(st->p, _utDk, st->dkLen));
 
         SSF_ASSERT(SSFMLKEMEncaps(st->p, _utEk, st->ekLen, _utC, sizeof(_utC), k1));
+        /* A genuine ciphertext is accepted whatever the stack held before the call */
+        _UTDirtyStack();
         SSF_ASSERT(SSFMLKEMDecaps(st->p, _utDk, st->dkLen, _utC, st->cLen, k2));
         SSF_ASSERT(memcmp(k1, k2, 32u) == 0);
+        _UTDirtyStack();
         SSF_ASSERT(SSFMLKEMDecapsFromSeed(st->p, seed, _utC, st->cLen, k3));
         SSF_ASSERT(memcmp(k1, k3, 32u) == 0);
 

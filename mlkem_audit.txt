@@ -1,0 +1,258 @@
+SSFMLKEM: SECURITY AND CORRECTNESS AUDIT
+===============================================================================
+Audit date : 2026-12-04
+Scope      : _crypto/ssfmlkem.c / .h and _opt/ssfmlkem_opt.h against _crypto/ssfmlkem.md and
+             FIPS 203; the entropy call it makes into ssfport.c. Code at commit afc711f
+             (branch mqtt); ssfmlkem.c / .h were last changed in bffb303. Line numbers are at
+             that commit. ssfsha3 has its own audit (sha3_audit.txt); the TLS hybrid group in
+             ssftlsc is out of scope (its two call sites were read, nothing found).
+Threat     : The encapsulation key given to Encaps and the ciphertext given to Decaps come
+             from the peer (any bytes, any length). The seed d || z, the decapsulation key's
+             s-hat and z, the message m, (K, r), the rejection key and every polynomial
+             derived from them are secret. rho, the encapsulation key, H(ek) and the
+             ciphertext are public. A local attacker can time the operations. The app is
+             trusted but can make mistakes. A contract check (SSF_REQUIRE) halting on an app
+             mistake is by design; SSF_REQUIRE is never compiled out.
+Method     : - Read the code end to end against FIPS 203 Algorithms 3 to 21, section 4.2.1,
+               Table 2 and the input checks of section 7: every index, counter and eta of
+               the samplers, the A / A^T index order, the value ranges entering each
+               multiply (x < 2^24 holds even for unreduced 12-bit inputs), the three-pass
+               DecapsFromSeed against Algorithms 16 and 18, buffer bounds, and what is left
+               on the stack on every path. The expressions were also read for a 16-bit int
+               (no toolchain here to build one).
+             - Differential harness (scratch, not in the repo): a C driver over the seven
+               public functions and an independent FIPS 203 implementation in Python written
+               for this audit, first checked against OpenSSL 4.0.3 (key from seed, both
+               directions of encapsulation, a tampered ciphertext; 12 key pairs). 6,060
+               cases per build over ML-KEM-512 / -768 / -1024:
+                 - KeyGen: ek must equal the oracle's for the returned seed; ExpandKey for 8
+                   seeds per set, all-zero and all-ones included;
+                 - Encaps: the oracle decapsulates, recovers m and must reproduce c and K
+                   bit for bit;
+                 - Decaps and DecapsFromSeed on every ciphertext: genuine, single bit flips
+                   in each u row and in v, all-zero, all-ones and random ciphertexts (the
+                   implicit-rejection key must match), wrong lengths (false, key zero);
+                 - decapsulation keys: a bit flipped in the ek part or in H(ek), first and
+                   last bytes included (false), in s-hat or z (accepted, result per the
+                   oracle), s-hat and t-hat coefficients raised by q (same result as reduced);
+                 - encapsulation keys: wrong lengths, a coefficient set to q, 4095 or a
+                   random value above q at the first, last and random positions (false,
+                   outputs zero), 0 and q - 1 (accepted), random bytes;
+                 - guard bytes after every output buffer.
+               Builds, production config (SSF_CONFIG_MLKEM_UNIT_TEST 0, confirmed by the
+               hook and seam symbols being absent from every binary):
+                 x86-64 gcc -O1 -fsanitize=address,undefined   0 mismatches, 0 reports
+                 i686 -O2                                      0 mismatches
+                 MIPS32 big-endian -O2 (qemu-user)             0 mismatches
+                 PowerPC32 big-endian -O2 (qemu-user)          0 mismatches
+                 m68k big-endian -O2 (qemu-user)               0 mismatches
+               Also x86-64 with ASan + UBSan in the default config (512 off; 4,104 cases)
+               and with each set enabled alone (1,956 to 2,084 cases): 0 mismatches. The
+               harness was checked with four seeded defects (156 to 2,928 mismatches each).
+             - Constant time, by trace comparison: each operation run under qemu-user with
+               execution tracing, on inputs that differ only in secret data, and the
+               sequences of executed blocks compared. Decaps: genuine key and ciphertext
+               (accept), a different s-hat (reject), a different z with a tampered
+               ciphertext, zero s-hat with a random ciphertext, unreduced s-hat with an
+               all-ones ciphertext. DecapsFromSeed: z and the ciphertext varied. Encaps:
+               three runs (a fresh m each). ExpandKey: z varied. gcc -O2, -Os and -O3 on
+               ARM Thumb-2, AArch64, i686, MIPS32, PowerPC32, m68k and RISC-V 64: all 252
+               groups (21 builds, 4 operations, 3 sets) execute identical sequences. The
+               check was verified with three seeded leaks (a branch in the modular
+               subtraction, memcmp for the re-encryption compare, a branch for the key
+               select): each is detected on ARM, MIPS and m68k. Limits: d cannot be varied
+               (it fixes the public rho, which steers SampleNTT); this is gcc only (the
+               module's own .md reports gcc and clang on Cortex-M); it shows control flow,
+               not per-instruction timing (A03).
+               MemorySanitizer with poisoned secrets was tried first and dropped: its
+               add / multiply shadow rules lose the secret marking in this arithmetic, so
+               it missed the seeded leaks.
+             - Compiled code: no division or remainder instruction and no compiler runtime
+               call in ssfmlkem.o on any of those seven targets at -O2 / -Os / -O3, nor on
+               Cortex-M4 and Cortex-M0+ -Os; .data and .bss are empty.
+             - The quotient step was recomputed for all 2^24 inputs: exact.
+             - ssfmlkem_ut.c built on its own (with ssfsha3, ssfcrypt, ssfport; OpenSSL
+               cross-check on) under ASan + UBSan: passes in the default config, with all
+               three sets, and with each set alone. The full suite was not run.
+             - Mutation check of the unit test: 109 single-line defects seeded into a copy
+               of ssfmlkem.c, one at a time (arithmetic, samplers, counters, parameters,
+               input checks, failure outputs, wipes, contract checks). 101 are caught. 8
+               survive: 6 are equivalent or cannot be seen by a functional test (see S14),
+               2 are A04.
+             - Warnings: gcc -O2 -Wall -Wextra -pedantic -Wundef -Wshadow -Wcast-align
+               -Wcast-qual -Wstrict-prototypes -Wmissing-prototypes -Wsign-conversion:
+               clean; -Wconversion: A05. clang -Weverything: A05, plus only the project's
+               reserved-identifier naming, struct padding and -Wunsafe-buffer-usage.
+             - ssfmlkem.md: tools/doccheck passes (9 examples compiled). Cortex-M4 -Os
+               object text is 4,664 B (stated 4.6 to 4.7 KB), Cortex-M0+ 4,934 B; the
+               -fstack-usage frames (3,704 B Decaps, 4,504 B DecapsFromSeed with ML-KEM-1024
+               enabled) are consistent with the stated peaks. The instruction counts under
+               Cost were not remeasured.
+             No library or test file was changed by the audit.
+Status     : No defect found in the ML-KEM computation, its input checks, its memory use or
+             its constant-time behaviour. Five findings, none in the algorithm: A01 is in
+             the POSIX entropy port, A02 and A03 are documentation, A04 is a test gap, A05
+             is a compiler warning. All DONE 2026-12-04 (results under each
+             finding, and "After the fixes" at the end of section 1).
+
+
+SUMMARY
+-------
+  ID   Severity  Where                         Finding                              State
+  A01  Low       ssfport.c:90-102              Entropy read leaves a copy of the    DONE
+                                               seed in a freed stdio buffer
+  A02  Low       ssfmlkem.md (all functions)   Buffer overlap rule not stated;      DONE
+                                               Encaps with c over ek returns true
+                                               with an unusable ciphertext
+  A03  Low       ssfmlkem.md:99-112            Constant-time claim does not say it  DONE
+                                               needs a data-independent multiply
+  A04  Low       ssfmlkem_ut.c;                Unit test does not cover the reset   DONE
+                 ssfmlkem.c:799, 843           of the re-encryption difference
+  A05  Nit       ssfmlkem.c:307, 331           Two -Wconversion warnings on LP64    DONE
+
+
+SECTION 1: FINDINGS
+===================
+
+A01  Low  Entropy read leaves a copy of the seed in a freed stdio buffer         DONE
+  Where  : ssfport.c:90-102 (SSFPortGetEntropy, POSIX branch), reached from
+           ssfmlkem.c:913 (_SSFMLKEMEntropy) for the seed d || z in KeyGen and m in Encaps.
+  Defect : The POSIX port reads /dev/urandom with fopen / fread / fclose. The stream is
+           buffered, so the C library reads a whole buffer (4,096 bytes with glibc), hands
+           out the first bufLen and frees the buffer on fclose without clearing it. The
+           bytes just returned as key material stay in freed heap memory until something
+           reuses the block. Checked by interposing free(): the freed 4 KB block's first 64
+           bytes equal the 64 bytes returned.
+  Impact : The module wipes every secret it holds itself (S09), but on a POSIX host a copy
+           of the ML-KEM seed (the whole decapsulation key) or of m (from which K follows)
+           is left where a heap disclosure can read it. Every other caller of
+           SSFPortGetEntropy is affected the same way. Embedded targets that port the
+           function to a TRNG or DRBG are not. Windows (BCryptGenRandom) is not.
+  Fix    : Turn buffering off before the read: setvbuf(f, NULL, _IONBF, 0) after fopen
+           (standard C, no new target-specific code); the read then goes straight into the
+           caller's buffer.
+  Result : DONE 2026-12-04. SSFPortGetEntropy calls setvbuf(f, NULL, _IONBF, 0) after
+           fopen and returns false if that fails. The free() interposer no longer sees a
+           stream buffer freed at all. Every module's entropy now comes this way; only the
+           ML-KEM callers were retested.
+
+A02  Low  Buffer overlap rule not stated                                         DONE
+  Where  : ssfmlkem.md Notes and Function Reference; ssfmlkem.c:668-690 (K-PKE.Encrypt).
+  Defect : The .md does not say whether inputs and outputs may share memory. They may not
+           in general: Encaps writes the u rows of c while t-hat is still to be read from
+           ek, and ExpandKey reads z from the seed after ek and dk are written (and uses
+           memcpy between them).
+  Impact : SSFMLKEMEncaps with c placed over ek returns true, but the ciphertext was
+           computed with a damaged key: the receiver derives a different secret (tried on
+           ML-KEM-768), and the hardness argument no longer applies to that ciphertext. A
+           caller short of RAM could plausibly try it (c is no larger than ek). Decaps with
+           key over c happens to work, which makes the missing rule easier to trip over.
+  Fix    : State in Notes that no output buffer may overlap any input or other output, for
+           every function. Optionally add the overlap to Encaps's contract checks.
+  Result : DONE 2026-12-04. ssfmlkem.md Notes has a "No overlap" bullet covering every
+           function and naming the Encaps case. No contract check was added (the module
+           detects no other overlap either, and ssfaessiv documents its rule the same way).
+
+A03  Low  Constant-time claim does not name its multiply assumption              DONE
+  Where  : ssfmlkem.md:99-112 ("Constant time").
+  Defect : The claim rests on no division and no secret-dependent branch, both confirmed
+           (S06, S07). It also needs the core's 32 x 32 -> 32 multiply to take the same
+           time for every operand: every reduction and every Compress multiplies a secret
+           value. The .md does not say so. ssfpoly1305.md states the equivalent caveat.
+  Impact : On cores whose multiply finishes early for small operands (ARM7TDMI / ARM9
+           class, the 68000's MULU, some PowerPC cores) timing can depend on secret
+           coefficients, the same class of leak as KyberSlash. The
+           Cortex-M parts the .md measures are not affected (single-cycle or fixed
+           32-cycle multipliers).
+  Fix    : One sentence in the Constant time bullet naming the assumption and the kind of
+           core where it fails.
+  Result : DONE 2026-12-04. The Constant time bullet ends with the assumption, where it
+           holds and the cores where it does not.
+
+A04  Low  Unit test does not cover the reset of the re-encryption difference     DONE
+  Where  : ssfmlkem.c:799 (Decaps) and :843 (DecapsFromSeed), "w->diff = 0";
+           unittest/_crypto/ssfmlkem_ut.c.
+  Defect : Removing either line leaves the unit test passing. w is an uninitialized stack
+           workspace, and in the test the same stack bytes were zeroed by the previous
+           call's wipe, so diff starts at 0 by accident.
+  Impact : None in the code as written. If the reset were lost, genuine ciphertexts would
+           be rejected whenever the stack held anything else, and no test would show it.
+  Fix    : A test helper that fills the stack with non-zero bytes immediately before a
+           Decaps and a DecapsFromSeed of a genuine ciphertext.
+  Result : DONE 2026-12-04. _UTDirtyStack() fills 8 KB of stack with 0xA5; T13 calls it
+           before each Decaps and DecapsFromSeed of the 50 round trips per set. Removing
+           either reset line now fails the test with gcc and clang at -O0, -O1, -O3 and
+           -Os. Under AddressSanitizer both still pass (ASan lays the frames out
+           differently), so the check works in the normal build, not the ASan one.
+
+A05  Nit  Two -Wconversion warnings on LP64                                      DONE
+  Where  : ssfmlkem.c:307 (_SSFMLKEMByteEncode), :331 (_SSFMLKEMByteDecode):
+           "uint32_t mask = (1ul << d) - 1u;".
+  Defect : unsigned long is 64 bits on LP64, so gcc -Wconversion and clang
+           -Wshorten-64-to-32 warn. The value always fits (d <= 12).
+  Fix    : (uint32_t)((1ul << d) - 1u).
+  Result : DONE 2026-12-04. Both lines cast; gcc -Wconversion and clang
+           -Wshorten-64-to-32 are clean.
+
+After the fixes: ssfmlkem_ut.c built on its own passes under ASan + UBSan (default config
+and all three sets) and without sanitizers at -O2; the differential harness rerun on x86-64
+(ASan + UBSan, production config, all three sets) gives 0 mismatches in 6,060 cases;
+tools/doccheck passes. The cross targets, the trace comparison and the full suite were not
+rerun (the code change is the A05 cast only).
+
+
+SECTION 2: CHECKED AND FOUND SOUND
+==================================
+  S01  FIPS 203 conformance. KeyGen, Encaps, Decaps and DecapsFromSeed agree with an
+       independent implementation on every case of the harness, on five builds, and with
+       OpenSSL through that implementation and through the unit test's own cross-check.
+       G(d || k) carries the k byte of the final standard; no pre-standard Kyber variant.
+  S02  Input checks (FIPS 203 section 7). Encaps rejects a wrong length and any coefficient
+       >= q before drawing entropy; Decaps rejects wrong ciphertext and key lengths and a
+       wrong H(ek); DecapsFromSeed rejects a wrong ciphertext length. The length test
+       comes first in each condition, so a short buffer is never read. Each failure
+       returns false with every output zeroed (driver-checked on every failing case).
+  S03  Memory safety. No report from ASan or UBSan over the harness and the unit test, in
+       the default config, with all sets, and with each set alone (the workspace is sized
+       by the largest enabled set). Guard bytes after every output are intact. The byte
+       scratch reuse of a polynomial ((uint8_t *)tmp) holds at most 384 of its 512 bytes.
+  S04  Value ranges. The quotient step is exact for all x < 2^24, and every product
+       entering it is below 2^24 even when a 12-bit input is not reduced (4095^2 < 2^24).
+       Unreduced s-hat or t-hat in a decapsulation key gives the same result as the
+       reduced key.
+  S05  Implicit rejection. The rejection key J(z || c) is always computed; the
+       re-encryption is compared by ORing byte differences over all of c (both u rows and
+       v; mutants that skip a part are caught); the select is a masked XOR behind
+       SSF_CT_VALUE_BARRIER.
+  S06  No secret-dependent control flow: 252 trace groups identical (Method). Public data
+       only steers a branch: lengths, the ek modulus check, SampleNTT's rejection loop on
+       rho, the H(ek) memcmp.
+  S07  No division: no divide instruction or runtime call on nine targets; no table is
+       indexed by a secret.
+  S08  Randomness. d || z (64 bytes) and m (32 bytes) each come from one
+       SSFPortGetEntropy call whose failure is propagated as false with zeroed outputs
+       (both mutants that ignore the failure are caught). The .md states the RBG strength
+       requirement of FIPS 203 section 3.3.
+  S09  Wiping. Each public function keeps all intermediates in one workspace and wipes it
+       with SSFCryptSecureZero on every path that used it; KeyGen's entropy-failure path
+       wipes the seed. Removing any wipe or scrub hook fails the unit test. The two check
+       functions leave only public data (H(ek)) on the stack.
+  S10  Contract checks. 25 SSF_REQUIRE lines; the unit test has 43 contract cases. A NULL
+       pointer, an out-of-range or disabled parameter set and an output buffer one byte
+       short each halt.
+  S11  Reentrancy: no static or global state in the production build (.data and .bss are
+       0 bytes).
+  S12  Portability. Bytes are assembled and split explicitly; big-endian MIPS, PowerPC and
+       m68k give the same results. Only uint32_t arithmetic is used; no 64-bit multiply;
+       the shifts and promotions are written so a 16-bit int would not truncate (read, not
+       built).
+  S13  SampleNTT has no iteration bound. FIPS 203 Algorithm 7 has none either; the chance
+       of needing many more blocks than the usual three is negligible, and the input is
+       public.
+  S14  Mutants that survive without a finding: the quotient multiplier 40316 in place of
+       40317 (also exact for all 2^24 inputs); v - s.u computed with the operands swapped
+       (Compress_1 is symmetric, checked for all q values); the three seed != NULL checks
+       (the callee asserts on the same pointer); an entropy request one byte short (a
+       functional test cannot tell a random byte from a stale one).
+  S15  ssfmlkem.md matches the code on the points checked: sizes, key forms, failure
+       outputs, the checks that run, "7.1 not provided", flash and stack figures.

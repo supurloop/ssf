@@ -304,7 +304,7 @@ static void _SSFMLKEMPolyAdd(uint16_t f[SSF_MLKEM_N], const uint16_t g[SSF_MLKEM
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMByteEncode(uint8_t *b, const uint16_t f[SSF_MLKEM_N], uint8_t d)
 {
-    uint32_t mask = (1ul << d) - 1u;
+    uint32_t mask = (uint32_t)((1ul << d) - 1u);
     uint32_t acc = 0;
     uint32_t bits = 0;
     uint32_t i;
@@ -328,7 +328,7 @@ static void _SSFMLKEMByteEncode(uint8_t *b, const uint16_t f[SSF_MLKEM_N], uint8
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLKEMByteDecode(uint16_t f[SSF_MLKEM_N], const uint8_t *b, uint8_t d)
 {
-    uint32_t mask = (1ul << d) - 1u;
+    uint32_t mask = (uint32_t)((1ul << d) - 1u);
     uint32_t acc = 0;
     uint32_t bits = 0;
     uint32_t i;

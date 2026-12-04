@@ -27,7 +27,8 @@ Rules      : claude.ssf (coding and documentation style, DBC, bool/void returns,
              - No new target- or toolchain-specific code paths.
 Status     : DRAFT 2026-12-04. Work in worktree ../ssf-aessiv, branch aessiv (off mqtt 6c7f3f3).
              Decisions: A01..A08 all decided 2026-12-04. T01 detailed plan (section 6) written
-             2026-12-04; its decisions A09..A10 not yet asked.
+             2026-12-04; A09..A10 approved 2026-12-04.
+             Next: implement T01.
 
 Layout
   Section 1  What the file system needs (consumer contract).
@@ -333,7 +334,7 @@ code in existing modules is unchanged, but A10 (a) edits a comment in ssfaes.h.
     unittest/tools/cross-test/build-cross.ninja.in: ssfaescmac.o, ssfaescmac_ut.o and the link
     lists. unittest/ssf.vcxproj and .filters: ssfaescmac.c, ssfaescmac_ut.c, ssfaescmac.h.
   _crypto/ssfaes.h: comment-only edit adding ssfaescmac to the
-    _SSFAESKSBlockEncryptNoCheck user list (if A10 (a)).
+    _SSFAESKSBlockEncryptNoCheck user list (A10).
   _crypto/README.md row and top-level README row: T03.
 
 6.7 TESTS (unittest/_crypto/ssfaescmac_ut.c)
@@ -375,16 +376,17 @@ code in existing modules is unchanged, but A10 (a) edits a comment in ssfaes.h.
   S4  Minimal ssfaescmac.md (purpose, API list, the SSFCryptCTMemEq note, sources, A08
       statement; full docs in T03); record the result in 6.11. Commit.
 
-6.10 DECISIONS FOR THIS TASK (ask one at a time; not yet asked)
-  A09 Key reuse across messages, for S2V.
-      (a) Recommended: internal _SSFAESCMACEndRestart and _SSFAESCMACDbl (6.3), declared
+6.10 DECISIONS FOR THIS TASK (A09..A10 approved 2026-12-04, each as recommended)
+  A09 Key reuse across messages, for S2V. APPROVED 2026-12-04: (a).
+      (a) Chosen: internal _SSFAESCMACEndRestart and _SSFAESCMACDbl (6.3), declared
           as not public. The A03 API stays as decided.
       (b) A public SSFAESCMACReset(ctx), useful to anyone MACing many messages under one key.
           This adds to the A03 API.
       (c) No reuse: S2V calls Begin per string (n + 2 key expansions per SIV operation) and
           carries its own dbl.
-  A10 Block-encrypt call inside CMAC.
-      (a) Recommended: _SSFAESKSBlockEncryptNoCheck (the hot-path pattern of item C; the
+  A10 Block-encrypt call inside CMAC. APPROVED 2026-12-04: (a), including the ssfaes.h
+      comment-only edit.
+      (a) Chosen: _SSFAESKSBlockEncryptNoCheck (the hot-path pattern of item C; the
           context magic already guards the schedule), plus the comment-only edit to ssfaes.h.
       (b) Public SSFAESKSBlockEncrypt with its DBC on every block; ssfaes.h unchanged.
 

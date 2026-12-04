@@ -65,7 +65,9 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M03 implemented 2026-12-04 (19.6), commit 8be07be.
              FS-M04 detailed plan written 2026-12-04 (section 20); D77..D82 approved
              2026-12-04 (all as recommended).
-             FS-M04 implemented 2026-12-04 (20.6).
+             FS-M04 implemented 2026-12-04 (20.6), commit 1eaaa4c.
+             FS-M05 detailed plan written 2026-12-04 (section 21); D83..D86 approved
+             2026-12-04 (D83..D85 as recommended; D86 (b), keep using the sector).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -102,6 +104,7 @@ Layout
   Section 18 FS-M02 detailed plan (strict NOR simulator ssffssim).
   Section 19 FS-M03 detailed plan (on-flash format and Format).
   Section 20 FS-M04 detailed plan (Mount, index, Stat, Size, ListNext).
+  Section 21 FS-M05 detailed plan (WriteFile, ReadFile, Remove; no reclaim).
 
 
 1. FEATURE GROUPS
@@ -599,13 +602,17 @@ R01  A corrupted write of a single file MUST NEVER corrupt the file system. The 
        out first (DR04).
 
   Rules that keep stale marking within R01:
-  DR09  Status field. Each record header has a status field occupying its own program unit
+  DR09  [Amended 2026-12-04 by D84: the status unit is kept in the format but never
+        programmed; reserved for a later reader.]
+        Status field. Each record header has a status field occupying its own program unit
         (and own ECC word, where the device has internal ECC). It is left erased when the
         record is written and is only ever programmed once, to mark the record stale. It
         never shares a program unit with any other field or record (extends DR06), so
         clearing it cannot disturb other data, including on parts that forbid reprogramming
         a programmed word.
-  DR10  Order and truth. A replace commits the new record first, then marks the old one
+  DR10  [Amended 2026-12-04 by D84: no stale marks are written; replacement and removal
+        rest on sequences (DR07/D24) and tombstones (D25) alone.]
+        Order and truth. A replace commits the new record first, then marks the old one
         stale. The stale mark is a hint for mount and reclaim; the sequence number (DR07)
         stays authoritative. An interruption between the two steps leaves two committed
         versions, and the higher sequence wins. Remove has no newer version, so for remove
@@ -2349,3 +2356,130 @@ D82  Stat space figures (D40).
     reclaimable). These formulas are provisional: FS-M05/M06 make the allocator and
     reclaim match them, or adjust them, and test maxWriteBytes as D82 says.
   - An encrypted volume's version must be at least SSF_FS_TAG_SIZE long to be complete.
+
+
+21. FS-M05 DETAILED PLAN: WRITEFILE, READFILE, REMOVE (NO RECLAIM)
+-----------------------------------------------------------------
+One commit, TDD. Reclaim is FS-M06: here a write that does not fit returns FULL.
+
+21.1 Scope
+  In : WriteFile (R02 check, space check with reserve and tombstone allowance, allocation
+       D28, slot-first program + verify D23/G07, index and sector state update), ReadFile
+       (D46, D47, CORRUPT), Remove (tombstone D25, D44), stale marks per D84, program
+       failure handling per D86; Stat freeBytes checked against the allocator.
+  Out: reclaim (FS-M06; maxWriteBytes, which counts reclaim, is tested there), lock
+       (FS-M07), encryption (FS-M08), the full power-cut suite (FS-V01; here a first cut
+       at every op of one write and one remove).
+
+21.2 Findings (checked 2026-12-04)
+  - Already decided: one active sector, next = empty sector with the lowest erase count,
+    minimum extent 256 (D28); slot then data per extent, each verified (D23, G07); global
+    sequence (D24); tombstone Remove, Remove of a missing file true/NOT_FOUND with no flash
+    activity (D25, D44); R02 check before the space check, never "unchanged" in fallback
+    (4.7, D47); one-sector reserve (D27/DR08); tombstone allowance so Remove does not fail
+    FULL (section 11); BUF_TOO_SMALL copies nothing and sets readLen (D46); unreadable data
+    is CORRUPT for that file only (D35); TOO_MANY_FILES only on creating a name (G02).
+  - Mount (FS-M04) ignores stale bits entirely, and Stat computes reclaimable space from
+    RAM (live bytes), so with the current design no code reads a stale mark. See D84.
+  - Mount checks every CRC, but data can decay or become unreadable after Mount (Q01).
+    See D85.
+  - D31 covers erase failures only; a program or verify failure is not yet decided. See D86.
+  - Opening an ERASED sector (blank, no header) needs a header first: volume generation
+    (add to SSFFSVol_t at Mount), erase count as recovered at Mount (D21), no +1.
+  - Write order per file: extent 0 first; per extent slot, verify, data, verify. Nothing in
+    RAM changes until the last extent verifies, except the sector space consumed.
+  - freeBytes (20.6) assumes the D28 minimum-extent rule for the active sector; D83 decides
+    whether a short final extent may still go there.
+
+D83  Short final extent in the active sector.
+     APPROVED 2026-12-04: (a), the minimum does not apply to a final extent.
+     The D28 sub-rule: do not start an extent in the active sector if fewer than
+     SSF_FS_MIN_EXTENT data bytes fit after its slot.
+     (a) Apply it only to extents that do not finish the file: if the rest of the file fits
+         in the active sector, it goes there even when that is under the minimum (small
+         files fill small gaps; no sliver is created because nothing follows).
+     (b) Strict: never start any extent with less than the minimum room, so a 10-byte file
+         opens a new sector when the active gap is 200 bytes.
+     Recommend (a). Stat freeBytes stays as in 20.6 (it describes the largest file that
+     fits, where the rule applies); small-file placement just packs better.
+
+D84  Stale marks (DR09/DR10).
+     APPROVED 2026-12-04: (b), stale marks dropped; status unit stays in the format,
+     reserved and erased. Amends DR09, DR10 and D12's marking mechanism.
+     D12 (by request) marks a replaced or removed record stale by clearing a bit in its
+     slot's status unit. Since D25 and D77 the stale bit is a hint only and nothing reads
+     it: Mount picks versions by sequence and Stat counts reclaimable space from RAM.
+     (a) Keep: after a write or remove commits, program the status unit of each slot of
+         the superseded version (one program + verify per extent). Costs flash ops and
+         power-cut cases; useful later only if a reader is added (e.g. a faster Mount).
+     (b) Drop: never program status units; the field stays in the format (reserved,
+         erased) so a later version can use it. Amends DR09/DR10 and D12's mechanism;
+         replacement and removal still work through sequences and tombstones.
+     Recommend (b): fewer program operations per write (one fewer per old extent), and
+     nothing in the design depends on the mark. (a) is the original D12 request.
+
+D85  Checking data on ReadFile.
+     APPROVED 2026-12-04: (a), check on every read, demote in RAM.
+     (a) ReadFile copies the current version into the caller's buffer and checks every
+         extent CRC and the whole-file CRC on the way. On failure it tries the previous
+         version the same way; if that passes, it returns true with OLDER_VERSION and
+         demotes in RAM (previous becomes current, OLDER_VERSION set, so Size and the R02
+         rule agree); if no version passes, false with CORRUPT and the buffer zeroed. RAM
+         only; nothing is written.
+     (b) Trust Mount: copy without checking. Faster (no CRC on read) but returns decayed or
+         misread data silently after Mount.
+     Recommend (a): CRC-32 over at most 12 KB per read is cheap next to the flash reads.
+
+D86  Program or verify failure during a write or remove.
+     APPROVED 2026-12-04: (b), keep using the sector (consumed space still never reused
+     before reclaim).
+     The operation returns false with DEVICE and the previous version stays (atomic
+     replace). The space already consumed is never reused before reclaim (RAM layout
+     updated as if written).
+     (a) Also exclude the sector from new allocation until the next Mount (like D31 for
+         erase failures; counted in Stat excludedSectors). A sector that fails to program
+         is likely worn or faulty.
+     (b) Keep using the sector; a retry may succeed.
+     Recommend (a).
+
+21.3 Behavior sketch
+  WriteFile(name, data, len):
+    1. Look up name. If it has a current version, no OLDER_VERSION flag, the same length
+       and the same whole-file CRC (computed over data; stored CRC read from the current
+       version's first slot), compare bytes with flash chunk by chunk; equal -> true,
+       UNCHANGED, no flash activity (R02).
+    2. New name: needs a free index entry or an entry holding only a tombstone; else
+       TOO_MANY_FILES.
+    3. Plan placement: extents in the active sector (per D28/D83), then in empty sectors by
+       lowest erase count, never using the last empty sector (reserve), and leaving room
+       for one tombstone slot outside the reserve (allowance). Does not fit -> FULL, no
+       flash activity.
+    4. sequence = nextSequence++; per extent: open sector if ERASED (header, verify), slot,
+       verify, data (padded to P with 0x00), verify. Failure -> DEVICE (D86).
+    5. Commit in RAM: previous = old current, current = new, OLDER_VERSION cleared; live
+       bytes moved; active sector = last used; stale marks per D84.
+  ReadFile(name, buf, bufSize, readLen): NOT_FOUND; len > bufSize -> BUF_TOO_SMALL with
+    readLen = len, nothing copied; else copy and check per D85.
+  Remove(name): missing (no current) -> true NOT_FOUND, no flash activity; else tombstone
+    slot (sequence = nextSequence++) in the active sector or an empty non-reserve sector,
+    verify; entry becomes tombstone-only (TOMB_NEEDED, current/previous cleared); live
+    bytes moved. No room -> FULL (reclaim makes room in FS-M06).
+
+21.4 Tests (P = 16 main build, P = 1 binary)
+  Round trips for 0, 1, 255, 256, 4000, 4096, 12288 bytes (multi-extent across sectors),
+  every file checked again after a fresh Mount; replace keeps the previous version and
+  Mount agrees; R02: identical write -> UNCHANGED with zero program/erase/read-count
+  changes to programs and erases, but a write in fallback writes; ReadFile BUF_TOO_SMALL
+  (readLen, buffer untouched), OLDER_VERSION after decay (simulator bit flip) with RAM
+  demotion, CORRUPT with zeroed buffer, unreadable data (simulator) -> CORRUPT/fallback;
+  Remove: tombstone, NOT_FOUND without flash activity, re-create after remove, Mount
+  agrees; TOO_MANY_FILES on creation only; FULL with no flash activity; a file of exactly
+  freeBytes fits and one byte more is FULL (when the active gap allows the minimum);
+  Remove still succeeds after a write that filled the volume (allowance); opening a blank
+  sector writes its header; D86 device failure at each op of a write (DEVICE, previous
+  intact, a retry succeeds, Mount agrees); a power cut (clean and torn) at every op of one
+  multi-extent replace and one remove: after Mount the file is old or new (or absent/old
+  for remove) and every other file is unchanged; DBC.
+
+21.5 Done when
+  Tests pass at P = 16 and P = 1 (spot-checked; ASan/UBSan); full Linux binary builds.

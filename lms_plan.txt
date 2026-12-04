@@ -32,6 +32,8 @@ Status     : DRAFT 2026-12-04. Decisions D01..D06 (section 2) chosen by the user
              list in section 7, the rest as recommended). Plan committed b790f90.
              T01 detailed plan (section 9) written 2026-12-04: U01..U04 approved 2026-12-04
              (all as recommended). Plan committed aa9ff8b. T01 DONE 2026-12-04 (9.10).
+             T02 detailed plan (section 10) written 2026-12-04: U05..U08 approved 2026-12-04
+             (all as recommended; U05 asked again after an accidental selection).
 
 Layout
   Section 1  Requirements: what RFC 8554 / SP 800-208 verification needs.
@@ -43,6 +45,8 @@ Layout
   Section 7  Out of scope / deferred.
   Section 8  Open questions.
   Section 9  LMS-T01 detailed plan (skeleton, wiring, LMS and HSS verification, SHA-256 M32).
+  Section 10 LMS-T02 detailed plan (streaming API, SP 800-208 / RFC 9858 families, vectors,
+             oracle).
 
 
 1. REQUIREMENTS
@@ -414,3 +418,170 @@ plus integration wiring; no existing module's code changes.
   chain hashes, a W4 level about 500, so W8 dominates both cases.
   Not done in T01 (as planned): the streaming API, SP 800-208 families, ACVP and oracle
   vectors (T02); README row, config-matrix rows, Resources (T03).
+
+
+10. LMS-T02 DETAILED PLAN: streaming API, the RFC 9858 families, ACVP and oracle vectors
+-----------------------------------------------------------------------------------------
+Supersedes the T02 entry in section 6 where they differ. One commit, TDD. Builds on T01
+(commit 8a3f7c8): the one-shot entry points keep their signatures and behaviour.
+
+10.1 SCOPE
+  In:  the three further hash families (SHA-256/192, SHAKE256/256, SHAKE256/192) for LMS and
+       LM-OTS; the family rules (10.4); the streaming API (U05); size macros (U08);
+       RFC 9858 Appendix A vectors; NIST ACVP LMS sigVer vectors; the pyhsslms oracle
+       (U07); negative cases, mutation; ssflms.md updated for the new API and families.
+  Out: README row, Resources section, config-matrix rows (T03); ssfpkey / ssfcms (TD01,
+       TD02); any change to ssfsha2 or ssfsha3.
+
+10.2 FINDINGS (fetched 2026-12-04)
+  - Typecodes: the IANA "Leighton-Micali Signatures" registry (updated 2025-10-14) assigns
+    the SP 800-208 "TBD" codes through [RFC9858] (Additional Parameter Sets for HSS/LMS,
+    October 2025). They equal section 1.2 exactly: LMS 0x0A..0x0E SHA-256/192 M24,
+    0x0F..0x13 SHAKE M32, 0x14..0x18 SHAKE M24; LM-OTS 0x05..0x08 SHA-256 N24, 0x09..0x0C
+    SHAKE N32, 0x0D..0x10 SHAKE N24. RFC 9858 Table 1 gives p and ls: n = 24: W1 200 / 8,
+    W2 101 / 6, W4 51 / 4, W8 26 / 0 (recomputed from RFC 8554 Appendix B: agree); n = 32
+    as RFC 8554.
+  - Hashes ([RFC9858] 2, [SP800208] 2.3): SHA-256/192 = the leftmost 24 bytes of SHA-256
+    with the standard SHA-256 IV (not SHA-224); SHAKE256/256 and SHAKE256/192 = the first
+    32 / 24 bytes of SHAKE256. I stays 16 bytes; C is n bytes.
+  - Family rules ([SP800208] 4): within one tree the LM-OTS hash equals the LMS hash; in an
+    HSS key every level uses level 0's hash; different LMS / LM-OTS parameter sets per level
+    are allowed. RFC 8554 / 9858 do not require the cross-level rule (U06).
+  - [SP800208] 8.1: signing only in FIPS 140 Level 3+ hardware modules, no key export, the
+    leaf index stored before a signature leaves the module. Verify-only is unaffected.
+  - RFC 9858 text: https://www.rfc-editor.org/rfc/rfc9858.txt, 1,163 lines, sha256
+    87562eee1657467b218c448c608e4605aa1149583e4f2fbf6f3fedfbd000360d. Appendix A has four
+    HSS L = 1 cases: A.1 SHA-256/192 H5 W8, A.2 SHAKE256/192 H5 W8, A.3 SHAKE256/256 H5 W8,
+    A.4 SHA-256/192 H20 W4 (the only H20 vector anywhere). Errata: 8749 (verified) A.3's
+    title "SHA-256/256" should read SHAKE256/256 (its typecodes are 0x0F / 0x0C); 8896
+    (reported) corrects only the ASCII annotations of the messages. Neither changes a hex
+    value.
+  - ACVP-Server gen-val/json-files: LMS-sigVer-1.0 and LMS-sigVer-SP800-208 (internal
+    projections 65 KB and 116 KB). Each: 8 tests, bare LMS keys (VerifyTree form),
+    SHA-256/192 only (M24 H5 with N24 W1, M24 H10 with N24 W2), 2 valid and 6 invalid
+    ("modify signature", "modify signature header", "modify message"). Narrow, but the only
+    third-party negative vectors.
+  - pyhsslms 2.0.1 (PyPI wheel sha256 78e596b09f7c...71f56219): all four families, all H and
+    W, per-tree classes (LmsPrivateKey with SEED, I, q) besides HSS genkey, which takes one
+    type pair for all levels, so mixed-level HSS signatures are assembled by the generator
+    from per-tree signatures (the HSS format is concatenation). Used as a black box only
+    (P01): its public API and docstrings were read, not its code. It verifies RFC 8554 TC1 /
+    TC2 and rejects a changed message. Measured key generation: H5 0.1 s, H10 0.6 s, H15 W1
+    8.8 s; H20 about 5 min at W1 (extrapolated), H25 hours.
+  - ssfsha2: SSFSHA2_32End asserts outSize >= 32, so SHA-256/192 hashes into a 32-byte
+    buffer and copies 24 (no ssfsha2 change). ssfsha3: SSFSHAKE256 one-shot and
+    SSFSHAKE256Begin / SSFSHAKEAbsorb / SSFSHAKESqueeze / SSFSHAKEDeInit streaming.
+    Context sizes (x86-64): SHA-256 120 B, SHA-3 216 B.
+  - SSF precedent for U05: ssfx509 / ssfcms keep pointers into caller DER ("must remain
+    valid and unmodified"); ssfsha2 / ssfhmac / ssfaescmac streams set magic last in Begin,
+    assert it in Update / End, wipe the context in End, and DeInit abandons a stream.
+
+10.3 API (additions; T01's SSFLMSVerify / SSFLMSVerifyTree unchanged, now built on these)
+  typedef struct { ... } SSFLMSContext_t;    caller owned; about 300 B with SHAKE enabled
+  bool SSFLMSVerifyBegin(SSFLMSContext_t *ctx, const uint8_t *pub, size_t pubLen,
+                         const uint8_t *sig, size_t sigLen);              HSS
+  bool SSFLMSVerifyTreeBegin(SSFLMSContext_t *ctx, const uint8_t *pub, size_t pubLen,
+                             const uint8_t *sig, size_t sigLen);          bare LMS
+  void SSFLMSVerifyUpdate(SSFLMSContext_t *ctx, const uint8_t *msg, size_t msgLen);
+  bool SSFLMSVerifyEnd(SSFLMSContext_t *ctx);
+  void SSFLMSVerifyDeInit(SSFLMSContext_t *ctx);
+  Per U05 (a): Begin checks the key, every type, length and family rule and verifies every
+  level but the last; it keeps pointers to pub and sig (unchanged until End or DeInit) and
+  starts Q = H(I || q || D_MESG || C || ...). A false Begin is remembered: Update ignores
+  data, End returns false. magic set last in Begin; Begin asserts on a context in use;
+  Update / End / DeInit assert on one not begun; End and DeInit wipe the context. The
+  one-shot calls are Begin + Update + End on a stack context (D03: one implementation).
+  SSFLMSVerifyTreeBegin is the streaming twin of SSFLMSVerifyTree (U02 symmetry).
+  Size macros (U08 (a)): per parameter set, compile-time arithmetic
+  SSF_LMS_TREE_SIG_SIZE(n, p, m, h) and SSF_LMS_TREE_PUB_SIZE(m); maxima over the enabled
+  families and SSF_LMS_CONFIG_MAX_LEVELS: SSF_LMS_TREE_SIG_SIZE_MAX,
+  SSF_LMS_HSS_PUB_SIZE_MAX, SSF_LMS_HSS_SIG_SIZE_MAX. Maxima: n = 32 LMS signature 9,324 B
+  (W1, H25), HSS signature at L = 8 74,988 B; n = 24 5,436 B and 43,828 B; public keys
+  60 / 52 B (HSS).
+
+10.4 FAMILIES AND RULES
+  - Options: SSF_LMS_CONFIG_ENABLE_SHA256_M24, _SHAKE_M32, _SHAKE_M24 added, each 1 by
+    default (D02 (b)); #error if a SHAKE family is 1 while SSF_SHA3_CONFIG_ENABLE is 0, if
+    any switch is not 0 / 1. All four 0: module empty (as T01).
+  - Typecodes of a disabled family are rejected like unknown ones.
+  - Within a tree: the LM-OTS type's family must equal the LMS type's (n = m follows).
+  - Across levels (U06 (a)): every level's family equals level 0's, else false;
+    documented as the stricter SP 800-208 reading, like the trailing-bytes rule.
+  - Internals: a family index from the typecode selects the hash; a small hash shim
+    (begin / update / end and a one-shot for the chain, leaf and node steps) over a union of
+    the SHA-256 and SHAKE contexts holding only the enabled ones; n / m from the tables.
+
+10.5 VECTORS AND TOOLS (committed: generators, headers, ACVP JSON; not committed: the RFC
+     text, pyhsslms, its venv)
+  - unittest/tools/gen_rfc9858_lms.py: as gen_rfc8554_lms.py (U03 pattern): RFC path on the
+    command line, sha256 checked, Appendix A parsed by its value column, every length checked
+    by walking the structure; writes unittest/_crypto/ssflms_ut_rfc9858.h with the four
+    cases, each also as a bare LMS triple.
+  - unittest/tools/acvp_data/lms/LMS-sigVer-1.0/ and LMS-sigVer-SP800-208/
+    internalProjection.json (as acvp_data/mlkem/), and unittest/tools/gen_acvp_lms.py
+    writing unittest/_crypto/ssflms_ut_acvp.h (key, message, signature, expected result);
+    before writing, each case is rechecked against the pyhsslms oracle and any disagreement
+    stops the script.
+  - unittest/tools/gen_lms_oracle.py (U07 (a)): pyhsslms in a scratch venv, run with
+    python -I; fixed SEED / I per case so reruns are reproducible; writes
+    unittest/_crypto/ssflms_ut_oracle.h. Cases, per family: W1, W2, W4, W8 at H5; one H10
+    and one H15 (W rotated across families); HSS L = 1, 2, 3 and 8 with H and W varying per
+    level inside one family; messages of 0, 1, 55 and 64 bytes stored, and a 1 MB message
+    generated in C by a fixed formula that the generator reproduces. About 140 KB of data.
+    H20 only from RFC 9858 A.4; H25 only through the rejection tests.
+
+10.6 TESTS (unittest/_crypto/ssflms_ut.c; T1..T4 kept)
+  T5 RFC 9858 A.1..A.4 verify one-shot and streamed, and each as a bare tree.
+  T6 ACVP sigVer, both revisions: every case gives its expected result.
+  T7 Oracle cases one-shot and streamed in uneven chunks (1, 7, 64, 1000 B, the rest),
+     including the 1 MB message; each also with one byte of its signature flipped.
+  T8 Family rules: within-tree OTS / LMS family mismatch; cross-level mix (U06); a
+     disabled family's types rejected (configuration builds, 10.7).
+  T9 Streaming lifecycle: false Begin is sticky (Update ignored, End false); End and DeInit
+     wipe; a second Begin after End works; asserts (SSF_ASSERT_TEST) for Begin on a context
+     in use, Update / End / DeInit before Begin, NULL pointers; T1..T4 rerun through the
+     streaming calls.
+  T10 Size macros equal the lengths of the vectors of each family.
+  Mutation (S3): SHA-256/192 not truncated; SHAKE length 32 for n = 24; family dispatch
+  swapped; U06 check removed; within-tree family check removed; sticky failure removed;
+  Begin skips the upper levels; plus T01's list rerun. Each must fail a test.
+
+10.7 CHECKS
+  As T01 (9.7): host 0 warnings, spot run, ASan / UBSan, gcov, qemu mips / powerpc / i686 /
+  armhf / m68k -pedantic -Werror, Cortex-M4 / M0+ -Werror, SSF_CONFIG_LMS_UNIT_TEST 0.
+  Configurations: each family alone, all four, none; MAX_LEVELS 1; a SHAKE family with
+  SSF_SHA3_CONFIG_ENABLE 0 hits its #error. Measurements: flash with all four families and
+  with SHA-256 only (run.sh size), stack of each entry point (stack.py), context size, and
+  Thumb-2 instructions per family for one H5 W8 level (qemu, as 9.10).
+
+10.8 SEQUENCE (one commit)
+  S1 Options, families, size macros, streaming declarations with stubs; generators run,
+     headers written; T5..T10 written; red.
+  S2 Hash shim, family tables and rules, streaming implementation, one-shot calls moved
+     onto it; green.
+  S3 Mutation, gcov, ASan / UBSan, qemu, -Werror, configuration checks.
+  S4 ssflms.md (API, families, rules, sizes, measurements); 10.10 RESULT; status line.
+     Commit.
+
+10.9 DECISIONS FOR THIS TASK (U05..U08 approved 2026-12-04, each as recommended)
+  U05 APPROVED 2026-12-04: (a). Streaming context and when levels are checked (asked again
+      after an accidental selection of (d)).
+      (a) Recommended: pointers into pub and sig (kept unchanged until End, as ssfx509 /
+          ssfcms); Begin verifies every level but the last; a false Begin is sticky (Update
+          ignores, End false); magic / End wipe / DeInit as ssfaescmac. About 300 B.
+      (b) Pointers; every level checked at End.
+      (c) Pointers; after a false Begin the context is not begun, so Update / End assert.
+      (d) Copy into the context; about 8.8 KB.
+  U06 APPROVED 2026-12-04: (a). Hash mix across HSS levels.
+      (a) Recommended: reject (SP 800-208 4: level 0's hash at every level).
+      (b) Accept (RFC 8554 / 9858 literally).
+      (c) Config switch SSF_LMS_CONFIG_SP800208_STRICT, default 1.
+  U07 APPROVED 2026-12-04: (a). Oracle coverage.
+      (a) Recommended: per family W1..W8 at H5, one H10 and one H15; HSS L = 1, 2, 3, 8;
+          messages 0, 1, 55, 64 B and 1 MB; H20 from RFC 9858 A.4 only. About 140 KB.
+      (b) As (a) plus one H20 per family at W1 (about 20 min generation).
+      (c) H5 and H10 only, fewer HSS mixes; about 70 KB.
+  U08 APPROVED 2026-12-04: (a). Buffer sizing.
+      (a) Recommended: size macros only; SSFLMSSigInfo later if a user needs it.
+      (b) Macros plus SSFLMSSigInfo.
+      (c) Neither.

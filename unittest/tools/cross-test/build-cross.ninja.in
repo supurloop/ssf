@@ -22,6 +22,7 @@ includes = -I.. -I../_time -I../_codec -I../_crypto -I../_ecc -I../_edc -I../_fs
     -I_codec -I_crypto -I_net
 
 cflags = $cflags_common -Wlogical-op @CFLAGS@ -DSSF_FS_PROGRAM_UNIT=16
+cflags_p1 = $cflags_common -Wlogical-op @CFLAGS@ -DSSF_FS_PROGRAM_UNIT=1
 ldflags = @LDFLAGS@
 
 builddir = @BUILDDIR@
@@ -291,4 +292,27 @@ build @OUTBIN@: link $builddir/main.o $builddir/ssfport.o $
     $builddir/_net/ssfsntpc.o       $builddir/_net/ssfsntpc_ut.o $
     $builddir/_net/ssftlsc.o        $builddir/_net/ssftlsc_ut.o
 
-default @OUTBIN@
+# ssffs-only programs (fs_plan D103): the ssffs unit test at SSF_FS_PROGRAM_UNIT 16 (the main
+# binary's objects) and 1 (as ssffs-p1 in build-linux.ninja); run.sh --ssffs runs just these
+build $builddir/fs16/ssffs_p1_main.o: cc_obj _storage/ssffs_p1_main.c
+build @OUTBIN@-ssffs16: link $builddir/fs16/ssffs_p1_main.o $builddir/_storage/ssffs.o $
+    $builddir/_storage/ssffs_ut.o $builddir/_storage/ssffssim.o $builddir/ssfport.o $
+    $builddir/_edc/ssfcrc32.o $builddir/_crypto/ssfprng.o $builddir/_crypto/ssfaes.o $
+    $builddir/_crypto/ssfcrypt.o $builddir/_crypto/ssfaessiv.o $builddir/_crypto/ssfaescmac.o $
+    $builddir/_crypto/ssfaesctr.o $builddir/_crypto/ssfhkdf.o $builddir/_crypto/ssfhmac.o $
+    $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o
+
+build $builddir/p1/ssffs.o:          cc_obj ../_storage/ssffs.c
+    cflags = $cflags_p1
+build $builddir/p1/ssffs_ut.o:       cc_obj _storage/ssffs_ut.c
+    cflags = $cflags_p1
+build $builddir/p1/ssffs_p1_main.o:  cc_obj _storage/ssffs_p1_main.c
+    cflags = $cflags_p1
+build @OUTBIN@-ssffs1: link $builddir/p1/ssffs_p1_main.o $builddir/p1/ssffs.o $
+    $builddir/p1/ssffs_ut.o $builddir/_storage/ssffssim.o $builddir/ssfport.o $
+    $builddir/_edc/ssfcrc32.o $builddir/_crypto/ssfprng.o $builddir/_crypto/ssfaes.o $
+    $builddir/_crypto/ssfcrypt.o $builddir/_crypto/ssfaessiv.o $builddir/_crypto/ssfaescmac.o $
+    $builddir/_crypto/ssfaesctr.o $builddir/_crypto/ssfhkdf.o $builddir/_crypto/ssfhmac.o $
+    $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o
+
+default @OUTBIN@ @OUTBIN@-ssffs16 @OUTBIN@-ssffs1

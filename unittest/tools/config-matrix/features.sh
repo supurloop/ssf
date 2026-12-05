@@ -70,8 +70,8 @@
 #                no inbound topic is too long, so the too-long-topic tests are skipped)
 #   mqttctopic64k topic 65535, the largest at which an inbound topic can still be too long
 #
-# Bare metal (SSF_CONFIG_ENABLE_THREAD_SUPPORT in ssfport.h), also runs the MQTT, ssfsm, HTTP and
-# SNTP tests:
+# Bare metal (SSF_CONFIG_ENABLE_THREAD_SUPPORT in ssfport.h), also runs the MQTT, ssfsm, HTTP,
+# SNTP and ssffs tests:
 #
 #   thread0      SSF_CONFIG_ENABLE_THREAD_SUPPORT 0 (ssfsm handles an event at once when no
 #                handler is running; build-arm.sh builds this way but runs no tests)
@@ -103,6 +103,23 @@
 # (ssfsm's pools at ssfsntpc's own floor, 1 timer and 3 events, cannot be a row: ssfhttpc in the
 # same build refuses pools below its floor at compile time. sntpc_plan.txt 17.7 runs it apart.)
 #
+# ssffs options at their edges (fs_plan.txt 29, FS-V04); these rows run the ssffs and ssffssim
+# tests. Each fixed-geometry ssffs test runs only where the options it was written for hold; the
+# model test runs at any options (D102):
+#
+#   fsp2, fsp4, fsp8   SSF_FS_PROGRAM_UNIT 2, 4, 8 (the main build's -D in the ninja file; the
+#                      ssffs-p1 program covers 1)
+#   fswb1        SSF_FS_WORK_BUF_SIZE 1 at program unit 1 (the buffer must hold a unit)
+#   fswb16, fswb4k     SSF_FS_WORK_BUF_SIZE 16 and 4096
+#   fsenc0       SSF_FS_ENABLE_ENCRYPTION 0
+#   fssec512     SSF_FS_SECTOR_SIZE 512, SSF_FS_MAX_FILE_SIZE 1536, SSF_FS_MIN_EXTENT 32 (the
+#                default file size and extent do not fit 512-byte sectors)
+#   fssec32k     SSF_FS_SECTOR_SIZE 32768, the largest
+#   fsmaxsec2    SSF_FS_MAX_SECTORS 2, the smallest
+#   fsfiles1     SSF_FS_MAX_FILES 1
+#   fsfsize1     SSF_FS_MAX_FILE_SIZE 1
+#   fsminext64   SSF_FS_MIN_EXTENT 64
+#
 # The curve / RSA-size combinations and crypto profiles of run.sh (which needs MSBuild on
 # Windows and runs the full suite), here with the targeted tests:
 #
@@ -133,6 +150,7 @@ TESTS="SSFRSAUnitTest SSFECUnitTest SSFECDSAUnitTest SSFX509UnitTest SSFCMSUnitT
 MQTTC_TESTS="SSFMQTTPktUnitTest SSFMQTTCUnitTest"
 HTTP_TESTS="SSFHTTPHdrUnitTest SSFHTTPCUnitTest"
 SNTP_TESTS="SSFSNTPCUnitTest"
+FS_TESTS="SSFFSUnitTest SSFFSSimUnitTest"
 HMAC_TESTS="SSFSHA3UnitTest SSFHMACUnitTest SSFHKDFUnitTest SSFTLSUnitTest SSFTLSCUnitTest SSFECDSAUnitTest"
 
 case "$(uname -s)" in
@@ -178,6 +196,19 @@ jsonascii|SSF_JSON_CONFIG_ASCII_OUTPUT=1
 mqttcsmall|SSF_AWSPROV_CONFIG_THING_NAME_SIZE=64 SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE=64 SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE=128 SSF_MQTTC_CONFIG_MAX_HOST_SIZE=64 SSF_MQTTC_CONFIG_MAX_USERNAME_SIZE=64 SSF_MQTTC_CONFIG_MAX_PASSWORD_LEN=64
 mqttctopic64k|SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE=65535
 thread0|SSF_CONFIG_ENABLE_THREAD_SUPPORT=0
+fsp2|SSF_FS_PROGRAM_UNIT=2
+fsp4|SSF_FS_PROGRAM_UNIT=4
+fsp8|SSF_FS_PROGRAM_UNIT=8
+fswb1|SSF_FS_PROGRAM_UNIT=1 SSF_FS_WORK_BUF_SIZE=1
+fswb16|SSF_FS_WORK_BUF_SIZE=16
+fswb4k|SSF_FS_WORK_BUF_SIZE=4096
+fsenc0|SSF_FS_ENABLE_ENCRYPTION=0
+fssec512|SSF_FS_SECTOR_SIZE=512 SSF_FS_MAX_FILE_SIZE=1536 SSF_FS_MIN_EXTENT=32
+fssec32k|SSF_FS_SECTOR_SIZE=32768
+fsmaxsec2|SSF_FS_MAX_SECTORS=2
+fsfiles1|SSF_FS_MAX_FILES=1
+fsfsize1|SSF_FS_MAX_FILE_SIZE=1
+fsminext64|SSF_FS_MIN_EXTENT=64
 mqttcbig|SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE=65536 SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE=65536 SSF_MQTTC_CONFIG_MAX_USERNAME_SIZE=65536 SSF_MQTTC_CONFIG_MAX_PASSWORD_LEN=65535
 ecc-both|$RSA_OFF
 ecc-p256|$RSA_OFF SSF_EC_CONFIG_ENABLE_P384=0
@@ -233,6 +264,7 @@ _opt_header() {
         SSF_LMS_CONFIG_*) echo _opt/ssflms_opt.h ;;
         SSF_TLSC_CONFIG_*)  echo _opt/ssftlsc_opt.h ;;
         SSF_SM_MAX_ACTIVE_*) echo _opt/ssfsm_opt.h ;;
+        SSF_FS_*)           echo _opt/ssffs_opt.h ;;
         SSF_CONFIG_*)       echo ssfport.h ;;
         *)                  echo "" ;;
     esac
@@ -255,6 +287,14 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
     bad=""
     for kv in $edits; do
         mac=${kv%%=*}; val=${kv#*=}
+        # The main build sets the ssffs program unit on its command line, over the header
+        if [ "$mac" = SSF_FS_PROGRAM_UNIT ]; then
+            nf=$d/unittest/$ninja_file
+            sed -i.bak "s/^\(cflags = .*\)-DSSF_FS_PROGRAM_UNIT=16/\1-DSSF_FS_PROGRAM_UNIT=$val/" "$nf" &&
+                rm -f "$nf.bak"
+            grep -q "^cflags = .*-DSSF_FS_PROGRAM_UNIT=$val\$" "$nf" || bad="$bad $mac"
+            continue
+        fi
         case "$val" in [0-9]*) val="(${val}u)" ;; esac
         hdr=$(_opt_header "$mac")
         if [ -z "$hdr" ] || ! grep -q "^#define $mac " "$d/$hdr"; then bad="$bad $mac"; continue; fi
@@ -276,7 +316,8 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
     vt=$TESTS
     case "$name" in
         mqttc*)  vt="$TESTS $MQTTC_TESTS" ;;
-        thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest $HTTP_TESTS $SNTP_TESTS" ;;
+        thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest $HTTP_TESTS $SNTP_TESTS $FS_TESTS" ;;
+        fs*) vt="$FS_TESTS" ;;
         sntpc*) vt="$SNTP_TESTS" ;;
         hmacsha3) vt="$HMAC_TESTS" ;;
         sha3off) vt="$HMAC_TESTS SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;

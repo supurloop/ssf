@@ -526,7 +526,7 @@ Fills `*stat`:
 | `totalBytes` | Data capacity: all sectors but the reserve, less their headers. |
 | `freeBytes` | Writable now without reclaim (plaintext bytes on encrypted volumes). |
 | `reclaimableBytes` | Space reclaim can recover: superseded and deleted data, sectors waiting for erase. |
-| `maxWriteBytes` | The largest file `SSFFSWriteFile()` can store now, counting the reclaim it would run. Exact. |
+| `maxWriteBytes` | The largest file `SSFFSWriteFile()` can store now, counting the reclaim it would run. Exact. `0` can also mean no file fits at all, since a 0-byte file still needs a record. |
 | `fileCount`, `maxFiles` | Files on the volume, and `SSF_FS_MAX_FILES`. |
 | `minEraseCount`, `maxEraseCount` | Lowest and highest sector erase counts. |
 | `needsEraseSectors` | Sectors waiting for erase. |

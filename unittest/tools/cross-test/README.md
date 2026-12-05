@@ -61,6 +61,14 @@ for t in unittest/tools/cross-test/targets/*.env; do
 done
 ```
 
+To build and run only the ssffs unit test, at `SSF_FS_PROGRAM_UNIT` 16 and 1
+(`ssf-<arch>-ssffs16`, `ssf-<arch>-ssffs1`), add `--ssffs` before the arch.
+It checks no real time, so `all` is reliable here and takes about a minute:
+
+```sh
+unittest/tools/cross-test/run.sh --docker --ssffs all
+```
+
 ## Layout
 
 ```

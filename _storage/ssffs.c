@@ -1178,11 +1178,16 @@ static uint32_t _SSFFSFreeOf(uint16_t empties, int32_t activeRoom)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns a step score key: having an empty sector (the reserve, DR08) ranks above free bytes.  */
+/* Returns a step score key: having an empty sector (the reserve, DR08) ranks above free bytes,  */
+/* and free bytes above the active room, which counts below a minimum extent too (D104): a       */
+/* tombstone or a small file fits there.                                                         */
 /* --------------------------------------------------------------------------------------------- */
 static uint64_t _SSFFSKeyOf(uint16_t empties, int32_t activeRoom)
 {
-    return ((uint64_t)((empties > 0) ? 1u : 0u) << 32) | _SSFFSFreeOf(empties, activeRoom);
+    SSF_REQUIRE(activeRoom >= -1);
+
+    return ((uint64_t)((empties > 0) ? 1u : 0u) << 48) |
+           ((uint64_t)_SSFFSFreeOf(empties, activeRoom) << 16) | (uint64_t)(activeRoom + 1);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2173,6 +2178,16 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSFFSVol_t *vol, uint32_t len, bool isTomb,
 
     SSF_REQUIRE((vol != NULL) && (pieces != NULL) && (n != NULL));
 
+    /* No empty sector, as after an interrupted reclaim: restore the reserve (DR08) before a  */
+    /* write uses any space; if no step is possible (an excluded sector, D31) go on as before */
+    for (steps = 0; (isTomb == false) && (_SSFFSEmptiesOf(vol->sector, vol->sectorCount) == 0) &&
+                    (steps < SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount)); steps++)
+    {
+        result = _SSFFSSpaceStep(vol, true);
+        if (result == SSF_FS_OUTCOME_UNCHANGED) break;
+        if (result != SSF_FS_OUTCOME_OK) return result;
+    }
+
     for (steps = 0; ; steps++)
     {
         *n = _SSFFSPlan(vol, len, isTomb, pieces);
@@ -2688,8 +2703,8 @@ bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOp
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true with the name after nameStr in sorted order, else false at the end.              */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSListNextBody(SSFFSVol_t *vol, char *nameStr, size_t nameStrSize,
-                               size_t *fileLenOpt, SSFFSOutcome_t *outcomeOpt)
+static bool _SSFFSListNextBody(SSFFSVol_t *vol, char *nameStr, size_t *fileLenOpt,
+                               SSFFSOutcome_t *outcomeOpt)
 {
     const SSFFSEntry_t *ent;
     int16_t next = -1;
@@ -2733,7 +2748,7 @@ bool SSFFSListNext(SSFFSVol_t *vol, char *nameStr, size_t nameStrSize, size_t *f
     SSF_REQUIRE((nameStr[0] == 0) || _SSFFSIsNameValid(nameStr));
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
-    result = _SSFFSListNextBody(vol, nameStr, nameStrSize, fileLenOpt, outcomeOpt);
+    result = _SSFFSListNextBody(vol, nameStr, fileLenOpt, outcomeOpt);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
     return result;
 }

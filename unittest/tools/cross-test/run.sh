@@ -4,6 +4,8 @@
 # Usage:  unittest/tools/cross-test/run.sh <arch>           # native (Linux host w/ tools)
 #         unittest/tools/cross-test/run.sh --docker <arch>  # via the cross-test image
 #         unittest/tools/cross-test/run.sh [--docker] all   # iterate every targets/*.env (parallel)
+#         --ssffs (after --docker, before the arch) builds and runs only the ssffs unit test, at
+#         SSF_FS_PROGRAM_UNIT 16 and 1 (fs_plan D103; minutes instead of the whole suite)
 #
 # Exit:   matches the unit suite's exit code (0 on success, non-zero on any failure).
 #         In `all` mode, exits 0 only if every target passes.
@@ -20,9 +22,14 @@ if [ $# -ge 1 ] && [ "$1" = "--docker" ]; then
     use_docker=1
     shift
 fi
+ssffs_only=""
+if [ $# -ge 1 ] && [ "$1" = "--ssffs" ]; then
+    ssffs_only="--ssffs"
+    shift
+fi
 
 if [ $# -ne 1 ]; then
-    echo "usage: $0 [--docker] <arch|all>" >&2
+    echo "usage: $0 [--docker] [--ssffs] <arch|all>" >&2
     exit 64
 fi
 
@@ -41,7 +48,7 @@ if [ "$use_docker" = "1" ]; then
     exec docker run --rm \
         -v "$repo_root":/work -w /work \
         "$image" \
-        sh unittest/tools/cross-test/run.sh "$arch"
+        sh unittest/tools/cross-test/run.sh $ssffs_only "$arch"
 fi
 
 # --- inside the build environment from here on ---
@@ -58,7 +65,7 @@ if [ "$arch" = "all" ]; then
     for env in "$script_dir"/targets/*.env; do
         a=$(basename "$env" .env)
         log="build/cross/logs/$a.log"
-        ( "$script_dir/run.sh" "$a" >"$log" 2>&1 ) &
+        ( "$script_dir/run.sh" $ssffs_only "$a" >"$log" 2>&1 ) &
         pid=$!
         printf '[run.sh] === %s spawned (pid %d) -> %s ===\n' "$a" "$pid" "$log"
         pids="$pids $a:$pid"
@@ -95,6 +102,15 @@ ninja_file=$("$script_dir/gen-ninja.sh" "$arch")
 echo "[run.sh] generated $ninja_file"
 
 cd "$ut_dir"
+if [ -n "$ssffs_only" ]; then
+    ninja ${SSF_NINJA_JOBS:+-j "$SSF_NINJA_JOBS"} -f "$ninja_file" "ssf-$ARCH-ssffs16" \
+        "ssf-$ARCH-ssffs1"
+    for p in 16 1; do
+        echo "[run.sh] running: $QEMU $ut_dir/ssf-$ARCH-ssffs$p"
+        "$QEMU" "$ut_dir/ssf-$ARCH-ssffs$p"
+    done
+    exit 0
+fi
 ninja ${SSF_NINJA_JOBS:+-j "$SSF_NINJA_JOBS"} -f "$ninja_file"
 
 binary="$ut_dir/ssf-$ARCH"

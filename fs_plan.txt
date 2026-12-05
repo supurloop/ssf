@@ -88,7 +88,9 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              2026-12-04 as recommended.
              FS-V03 done 2026-12-04 (28.5); D98 amended twice (28.2).
              FS-V04 detailed plan written 2026-12-04 (section 29); D101..D103 approved
-             2026-12-04 as recommended.
+             2026-12-04 as recommended. D104 approved 2026-12-04 as recommended (the model
+             test found full-volume gaps; FS-M10 added for the rest, 15.3).
+             FS-V04 done 2026-12-04 (29.4).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -1702,9 +1704,19 @@ FS-V04  Configuration matrix and measurements.
            section (G08).
   Done   : All configurations build and pass; Resources numbers recorded.
 
+FS-M10  Full-volume guarantees (D104, added 2026-12-04 from FS-V04's model test).
+  Change : Remove never fails FULL however many files are removed in a row (section 11's
+           intent: the tombstone allowance today covers one Remove); a volume filled close
+           to capacity recovers after power cuts during lazy reclaim (today it can be left
+           with no empty sector and no possible reclaim step, every write and Remove FULL
+           until a reformat; reads still work). Detailed plan first (section 29.5 has the
+           repro shapes).
+  Done   : The model test's whole-volume run asserts every Remove succeeds and every write
+           leaves an empty sector, at every option row of D102.
+
 15.4 Suggested order
   FS-M01 -> FS-M02 -> FS-M03 -> FS-M04 -> FS-M05 -> FS-M06 -> FS-M07 -> FS-M08 -> FS-V01
-  -> FS-V02 -> FS-V03 -> FS-V04 -> FS-M09.
+  -> FS-V02 -> FS-V03 -> FS-V04 -> FS-M10 -> FS-M09.
   FS-G01 is independent and can be done any time before FS-M08.
   FS-V01's oracle and walker can start right after FS-M05 and grow with FS-M06.
 
@@ -3532,7 +3544,70 @@ D103 Cross targets and coverage (both run the whole suite).
      on it, and the ssffs-only program keeps future ssffs cross runs cheap. Costs one more
      target in the cross template.
 
+D104 Full-volume gaps the model test found (after D101).
+     APPROVED 2026-12-04: (a), fix 1 now, plan 2 and 3 next.
+     Found with D102's model test at files up to the whole volume:
+     1. Reclaim's score key counts the active sector's room only when it holds a slot and a
+        minimum extent, so a step whose gain is a smaller room (enough for a tombstone or a
+        small file) scores no gain and never runs: Remove FULL with a step available
+        (cut-free; 1 KB sectors, and a 3-sector default-geometry repro of 5 ops).
+     2. The tombstone allowance covers one Remove; nothing restores it, so a second Remove
+        on a volume filled with large files can be FULL (cut-free, mostly 512 B sectors).
+     3. Power cuts during lazy reclaim on a nearly full volume can leave no empty sector and
+        no possible step (default 4 KB geometry: 2 of 12 seeds with files up to the whole
+        volume); every write and Remove is then FULL. Reads still work.
+     (a) Fix 1 in FS-V04: break key ties on the active room. The model test asserts every
+         Remove and the reserve after every write on its normal run, not on its whole-volume
+         run; a new task (FS-M10) plans and fixes 2 and 3 right after FS-V04.
+     (b) Fix all three in FS-V04 (open-ended design inside the matrix task).
+     (c) Pause FS-V04: commit D101 only, plan the full-volume work first.
+     Recommend (a): FS-V04 stays the matrix task with clean commits; 2 and 3 get their own
+     plan.
+
 29.3 Done when
   D101 fixed TDD with its regression tests; D102 and D103 as decided; build-arm.sh clean
   for cortex-m4 and cortex-m0plus; ssffs tests within the 5 s budget at P = 16 and 1;
   ASan/UBSan pass; Resources rechecked (and the docs notes above); results in 29.4.
+
+29.4 Results (2026-12-04)
+  - D101: _SSFFSMakeRoom restores the reserve first. Regression test _SSFFSUTReclaimCutReserve
+    (2-sector and 3-sector scripts, clean and torn cut at every op of an app reclaim, then
+    writes keep an empty sector) failed before the fix, passes after.
+  - D104 (1): _SSFFSKeyOf ranks the active room (+1, so none is 0) below the reserve and
+    free bytes. Regression test _SSFFSUTRemoveSmallRoom (3 sectors: a 0-byte file, two
+    files filling a sector each to the allowance, remove the first, then the second needs
+    a step whose gain is 3 slots of room) fails before the fix at P = 16 and 1, passes
+    after. Stat's maxWriteBytes models the same key, so it stays exact.
+  - D102: _SSFFSUTModel (seeded writes, removes and app reclaims at the build's options; 1
+    op in 8 cut clean, torn or sparse; remount checks against a shadow model and the
+    walker; FULL only above maxWriteBytes) runs at any options: 3,000 ops with files up to
+    1/18 of the volume (every Remove succeeds, every write leaves an empty sector), then
+    2,000 ops with files up to the whole volume (those two not asserted, D104 2 and 3,
+    FS-M10). Each fixed-geometry test is compiled into SSFFSUnitTest only where its
+    options hold (SSF_FS_UT_SECTOR_4K, _SECTORS_12, _FILES_32, _FILE_12K, _MIN_EXT_256,
+    _WORK_64; SSF_FS_UT_STD is the first four). Runaway bounds on the cut sweeps are
+    SSF_FS_UT_MAX_OPS (100,000; a 1-byte work buffer needs more than 1,000 ops).
+    features.sh rows (SSFFSUnitTest, SSFFSSimUnitTest; the program unit row edits the
+    ninja file's -D, which overrides the header): fsp2, fsp4, fsp8, fswb1 (at P = 1),
+    fswb16, fswb4k, fsenc0, fssec512 (file size 1536, extent 32), fssec32k, fsmaxsec2,
+    fsfiles1, fsfsize1, fsminext64, and thread0 now runs the ssffs tests: all 14 build with 0
+    warnings and pass.
+  - D103: build-cross.ninja.in builds ssf-<arch>-ssffs16 and ssf-<arch>-ssffs1; run.sh
+    --ssffs runs only those. All 12 targets pass both (run.sh --docker --ssffs all, 51 s).
+    Coverage of ssffs.c, module-only --coverage build, union of P = 16 and 1: lines
+    1374 / 1395 (98.5%), branches taken 1199 / 1444 (83.0%). The 21 lines not run are
+    mostly port read failures on paths the read-failure tests do not reach, walker
+    (_SSFFSCheckForTest) failure returns, StepPlan refusals, and the release step inside
+    _SSFFSSpaceStep (index full of tombstone-only entries at a space step).
+  - build-arm.sh: cortex-m4 and cortex-m0plus 0 warnings (fixed one already there:
+    _SSFFSListNextBody's unused nameStrSize parameter, removed). The 3 failed files are
+    the POSIX socket modules, as before.
+  - Timing (native, -O3, quiet machine): P = 16 4.35 s, P = 1 4.78 s (budget 5 s).
+    ASan/UBSan at P = 16 and 1 pass.
+  - Resources (ranges.py on the working tree): flash 10,431 / 10,499 / 11,353 B
+    (min / default / max), stack 1,624 / 1,688 / 2,488 B; ssffs.md's 10-11 KB and
+    1.6-2.4 KB stand.
+  - Docs: ssffs.md maxWriteBytes notes that 0 can mean no file fits at all. Correction to
+    29.2: the 512-byte FULLs were not overhead but the D101 bug (with the fix, FULLs in the
+    same 50,000-op run fell from 35,769 to 29), so no sizing note is needed; and the whole-volume
+    result in 29.2 held for one seed only (D104).

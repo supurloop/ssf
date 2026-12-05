@@ -1604,6 +1604,20 @@ static void _SSFFSSrcRead(SSFFSSrc_t *src, uint8_t *out, uint32_t n)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the next stored bytes in place when they are the caller's data unchanged (not        */
+/* encrypted), else NULL: such bytes can be programmed directly (D110).                          */
+/* --------------------------------------------------------------------------------------------- */
+static const uint8_t *_SSFFSSrcPlain(const SSFFSSrc_t *src)
+{
+    SSF_REQUIRE(src != NULL);
+
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    if (src->isEnc) return NULL;
+#endif
+    return &src->data[src->pos];
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Ends src, wiping its keystream state.                                                         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSrcEnd(SSFFSSrc_t *src)
@@ -1642,16 +1656,19 @@ static bool _SSFFSIsSlotErased(const SSFFSVol_t *vol, uint16_t i, uint16_t k)
 /* not live under a header write, D108), slot first (D23); *loc receives its location. The space */
 /* is consumed in RAM before programming, so a failure never reuses it (D86), except a slot that */
 /* still reads fully erased: Mount would end the slot area there, so it is given back with its   */
-/* (unwritten) data space. Bytes come from srcOpt, or verbatim from flash at srcAddr.           */
+/* (unwritten) data space. Bytes come from srcOpt, or verbatim from flash at srcAddr; plain     */
+/* srcOpt bytes are programmed straight from the caller's buffer up to the last whole unit, only */
+/* the padded tail through work (D110).                                                          */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slot, SSFFSSrc_t *srcOpt,
                               uint32_t srcAddr, SSFFSLoc_t *loc)
 {
     uint8_t buf[SSF_FS_SLOT_PROG_SIZE];
     uint8_t work[SSF_FS_WORK_BUF_SIZE];
+    const uint8_t *plain = NULL;
     SSFFSSector_t *sec;
     uint32_t padded;
-    uint32_t done;
+    uint32_t done = 0;
     uint32_t chunk;
     uint32_t copy;
 
@@ -1680,7 +1697,15 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slot, SS
         }
         return false;
     }
-    for (done = 0; done < padded; done += chunk)
+    if (srcOpt != NULL) plain = _SSFFSSrcPlain(srcOpt);
+    if (plain != NULL)
+    {
+        done = (uint32_t)slot->length - ((uint32_t)slot->length % SSF_FS_PROGRAM_UNIT);
+        if ((done > 0) && (_SSFFSProgramVerify(vol->ctx, SSF_FS_SECTOR_OFFSET(i) + slot->offset,
+                                               plain, done) == false)) return false;
+        srcOpt->pos += done;
+    }
+    for (; done < padded; done += chunk)
     {
         chunk = SSF_MIN(padded - done, (uint32_t)sizeof(work));
         copy = (done < slot->length) ? SSF_MIN(chunk, (uint32_t)slot->length - done) : 0;

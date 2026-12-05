@@ -2575,6 +2575,40 @@ static void _SSFFSUTCutSplit(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests direct programming (D110): an unencrypted extent's unit-aligned bulk is one        */
+/* program from the caller's buffer, only the padded tail goes through the work buffer.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTDirectProgram(void)
+{
+    SSFFSSimCounters_t counters;
+    SSFFSVol_t vol;
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    size_t len;
+    uint32_t want;
+
+    _ssfFSUTKeyOpt = NULL;
+    /* Lengths across several work buffers, each one extent (a 512 B sector holds 197 + slot) */
+    for (len = 1; len <= SSF_MIN((3u * SSF_FS_WORK_BUF_SIZE) + 5u, 197u); len += 7u)
+    {
+        _SSFFSUTFresh(&vol, 3);
+        SSFFSSimResetCounters(&_ssfFSUTSim);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "d", len, (uint8_t)len, SSF_FS_OUTCOME_OK));
+        SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+
+        /* Slot, bulk if any, padded tail if any (Format wrote every header) */
+        want = 1u + (((len / SSF_FS_PROGRAM_UNIT) > 0u) ? 1u : 0u) +
+               (((len % SSF_FS_PROGRAM_UNIT) > 0u) ? 1u : 0u);
+        SSF_ASSERT(counters.programs == want);
+        SSF_ASSERT(counters.bytesProgrammed ==
+                   (SSF_FS_SLOT_PROG_SIZE + SSF_FS_ROUND_UP_PU((uint32_t)len)));
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "d", len, (uint8_t)len, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns the copy generation of the slot at loc (D105).                                        */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFFSUTGenAt(const SSFFSLoc_t *loc)
@@ -3966,7 +4000,7 @@ static void _SSFFSUTWriteFaults(void)
         _SSFFSUTCheckRead(&vol, "o", 50, 9, SSF_FS_OUTCOME_OK);
         SSFFSUnmount(&vol);
     }
-    SSF_ASSERT(k > 4u);
+    SSF_ASSERT(k > 3u);                    /* Two extents: slot and data each (D110) */
 
     /* Power cut at op k of a replace: after Mount "f" is old or new, "o" unchanged, and the */
     /* volume still takes writes */
@@ -3996,7 +4030,7 @@ static void _SSFFSUTWriteFaults(void)
             _SSFFSUTCheckRead(&vol, "f", big, 3, SSF_FS_OUTCOME_OK);
             SSFFSUnmount(&vol);
         }
-        SSF_ASSERT(k > 4u);
+        SSF_ASSERT(k > 3u);
 
         /* Power cut at op k of a remove: "f" is old or absent */
         for (k = 0; ; k++)
@@ -4674,6 +4708,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTCopyGen();
     _SSFFSUTRemoveRepeat();
     _SSFFSUTRemoveZeroLive();
+    _SSFFSUTDirectProgram();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_MIN_EXT_256
     _SSFFSUTCutSplit();
@@ -4682,7 +4717,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTReclaimSpace();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_WORK_64
-    SSF_ASSERT(_SSFFSUTPowerCuts(NULL) > 1000u);
+    SSF_ASSERT(_SSFFSUTPowerCuts(NULL) > 600u);   /* Plain data is one program per extent, D110 */
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     SSF_ASSERT(_SSFFSUTPowerCuts(_ssfFSUTKey) > 1000u);
 #endif

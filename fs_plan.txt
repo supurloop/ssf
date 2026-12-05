@@ -95,6 +95,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              2026-12-05 as recommended.
              FS-M10 done 2026-12-05 (30.5).
              FS-M11 added 2026-12-05 (blocking implementation review, 15.3).
+             FS-M11 audit written 2026-12-05 (section 31); D108..D113 for review.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3789,3 +3790,122 @@ D107 Restore the reserve first for tombstones too (amends D101's "tombstones unc
   - ssffs.md: Remove on a full volume (the tombstone goes in the reserve; FULL only after a
     device failure has left no erased sector). ssffs.md documents no on-flash slot layout,
     so the format change is recorded here only.
+
+
+31. FS-M11 AUDIT: BLOCKING IMPLEMENTATION REVIEW
+------------------------------------------------
+Audit of ssffs.c at a8e6786 (behaviour as of FS-M10). Findings first; each candidate is a
+decision (D108..D113) taken one at a time before any code. All candidates keep the on-flash
+format and every documented behaviour.
+
+31.1 Baseline (2026-12-05)
+  Cortex-M4 -Os (ranges.py): flash 10,515 / 10,583 / 11,497 B (min / default / max), static
+  RAM 0, peak stack 1,616 / 1,680 / 2,488 B. SSFFSVol_t 760..3,300 B (entry 84 B, sector
+  16 B). Largest functions: _SSFFSMountIndex 1,364 B (Resolve inlined), SSFFSMount 944,
+  _SSFFSWriteFileBody 924, _SSFFSReclaimSector 728, SSFFSReadFile 644.
+  Largest frames: _SSFFSMountIndex 872 (scratch 20 B x 32 files), _SSFFSStatBody 568 (RAM
+  model of the sector table, 16 B x 32), _SSFFSWriteFileBody 288 (640 encrypted).
+  Worst stack paths (default, from the .su/.ci call graph):
+    WriteFile 1,680 = WriteFile 24 > Body 288 > ReleaseStep 152 > ReclaimSector 152 >
+      CopyRecord 64 > WriteExtent 152 > WriteHeader 56 > ProgramHeaders 96 >
+      ProgramVerify 96 > ssffssim program with its torn-cut PRNG ~600.
+    ssffs's own frames on that path: 1,080 B; the rest is the simulator.
+    Remove 1,400 and Reclaim 1,408 (same tail); Mount 1,200; Format 952; Stat 728;
+    ReadFile 304.
+  Flash traffic, 16 sectors, 12 config files 40..3,000 B (9.8 KB), 2,000 random rewrites
+  (scratch harness m11/perf.c):
+    Mount       1,984 reads, 106 KB (slot reads 356, data CRC reads 1,414 x 64 B = 90 KB)
+    ReadFile    12 files: 30 reads, 10.3 KB (one pass, no waste)
+    WriteFile   900 B: 16 programs (slot + 15 x 64 B chunks), 19 verify reads
+    Remove      2 programs, 4 reads
+    Reclaim     one step: 1 erase, 147 reads (64 of them the 4 KB blank check)
+    Stat        4 us on the host, no flash access
+
+31.2 Findings
+  F1 Stack: two nestings hold dead frames on the deepest path.
+     (a) _SSFFSWriteExtent opens the sector (header write) after its own buf + work are
+         allocated: WriteExtent 152 stays live under WriteHeader > ProgramHeaders >
+         ProgramVerify (248).
+     (b) _SSFFSReleaseStep (152: mark[], slot) stays live under _SSFFSReclaimSector; it
+         only chooses the victim.
+     Opening the sector in the callers before WriteExtent, and having ReleaseStep return
+     its victim for the caller to reclaim (as SpaceStep could), takes the ssffs path from
+     1,080 to ~850 B (-230, ~21%); reported peak ~1,450 with the simulator.
+  F2 RAM: SSFFSSector_t keeps dataBottom and liveBytes as uint32_t, but both are at most
+     SSF_FS_SECTOR_SIZE (<= 32,768): uint16_t makes it 12 B (from 16). -4 B per sector in
+     SSFFSVol_t (-128 B at 32 sectors) and the same in Stat's stack model (-128 B).
+     SSFFSMountScratch_t has five bools: one flags byte makes it 16 B (from 20), -128 B of
+     Mount stack at 32 files (Mount is not the peak).
+     Not proposed: the 84 B entry. SSFFSLoc_t cannot be packed (sector and slot limits
+     allow 65,535 sectors), previous and tombstone fields coexist (a write after a Remove
+     reuses the entry, D79); padding is 3 B.
+  F3 Write calls: WriteExtent copies every extent through the 64 B work buffer, so a 900 B
+     write is 15 data programs. Unencrypted data is contiguous in the caller's buffer: the
+     unit-aligned bulk can be programmed in one call and only the padded tail through work
+     (900 B: 16 -> 3 programs; bytes and verify reads unchanged). The gain is the per-call
+     cost (SPI NOR: WREN, command, status poll; ~10-20% of program time at 64 B chunks,
+     datasheet estimate) and port call count. Encrypted writes and relocation copies stay
+     chunked (ciphertext is produced in work; a copy reads flash).
+  F4 Mount data reads: Resolve CRCs each slot's extent whenever it is the best candidate
+     seen so far in the pass, so stale versions met earlier in sector order are CRC'd too
+     (105 extent CRCs for 29 extents kept); _SSFFSIsVersionComplete then reads every
+     extent again for the whole-file CRC. Proposed: per pass, a slot-only scan for each
+     entry's best sequence, then CRC only that sequence's extents; for a one-extent version
+     the file CRC equals the extent CRC already checked, so no second read. Estimated data
+     reads 90 KB -> ~20 KB on the workload above, plus one slot scan per pass (~3 KB).
+     Duplicate (relocation) copies keep today's rule: any copy whose CRC passes, the
+     source of two (D105).
+  F5 Simplifications (behaviour-preserving, small flash):
+     - _SSFFSEraseVerify repeats _SSFFSIsSectorBlank's loop.
+     - _SSFFSFormatSector and _SSFFSWriteHeader build the header the same way.
+     - The saturating liveBytes subtract is written out four times.
+     - _SSFFSIsSectorEmpty only wraps _SSFFSIsEmpty.
+     - The comment box above _SSFFSGapBottom belongs to _SSFFSMountSectors (whose own box
+       is empty).
+     Estimated -100..200 B flash, fewer duplicate loops to keep in step.
+  F6 Measurement: the published 1.6-2.4 KB peak includes ~600 B of ssffssim's torn-write
+     PRNG path (default and min); a real port adds its own program call instead. ssffs.md
+     states "plus your port's program call" but the figure itself includes the simulator.
+
+  Looked at, not proposed:
+  - Encrypted writes run AES-CTR twice (CRC pre-pass, then write): slot-first ordering
+    (D23) needs the CRCs before any data; a ciphertext buffer would cost up to 12 KB.
+  - Mount/Format read each header two or three times: 36 B reads, rare calls.
+  - MountLayout reads slot body and status unit separately: an unreadable status unit must
+    not hide a readable body.
+  - ProgramHeaders programs both copies in one call (D96): one op, kept.
+  - Raising SSF_FS_WORK_BUF_SIZE: costs stack on every chunked path; F3 removes the main
+    reason.
+  - Stat's RAM model (O(sectors^2) per step): 4 us on the host, ~0.3 ms estimated on M4.
+  - Moving the unit-test hooks out of ssffs.c (2026-12-05: left for now).
+
+31.3 Decisions
+D108  Stack nesting (F1).
+      (a) Open the sector in WriteExtent's callers; ReleaseStep returns its victim and the
+          caller reclaims it. ~-230 B on the WriteFile/Remove/Reclaim paths.
+      (b) Leave as is.
+D109  Sector and Mount scratch sizes (F2).
+      (a) uint16_t dataBottom and liveBytes; one flags byte in the Mount scratch.
+          -128 B volume RAM and -128 B Stat stack at 32 sectors; -128 B Mount stack.
+      (b) Sector struct only.  (c) Leave as is.
+D110  Direct programming of unencrypted extents (F3).
+      (a) Bulk from the caller's buffer, padded tail through work.
+      (b) Leave as is (64 B chunks everywhere).
+D111  Mount candidate selection (F4).
+      (a) Slot-only best-sequence scan, then CRC only that version; one-extent file CRC
+          shortcut.
+      (b) Only the one-extent shortcut (removes the second read for most config files).
+      (c) Leave as is.
+D112  Simplifications (F5).
+      (a) All five.  (b) Leave as is.
+D113  Published stack figure (F6).
+      (a) Report ssffs's own peak and the simulator's share separately in ssffs.md and the
+          README row (ranges.py unchanged; figures from the call graph as in 31.1).
+      (b) Leave as is.
+
+31.4 Method
+  One commit per approved decision, TDD where behaviour is observable (D110: program call
+  counts through the simulator counters; D111: read counts and every Mount/cut/decay test;
+  D108, D109, D112: existing suite, before/after figures). After each: P = 16 and P = 1
+  module builds, ARM figures; at the end every features.sh ssffs row, cross --ssffs,
+  ASan/UBSan, coverage, timing. Results in 31.5.

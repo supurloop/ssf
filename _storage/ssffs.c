@@ -332,23 +332,30 @@ static bool _SSFFSProgramVerify(void *ctx, uint32_t offset, const uint8_t *data,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sector i was erased and reads back fully erased (G07).                        */
+/* Returns true if the sector at offset reads back fully erased.                                 */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSEraseVerify(void *ctx, uint16_t i)
+static bool _SSFFSIsSectorBlank(void *ctx, uint32_t offset)
 {
     uint8_t work[SSF_FS_WORK_BUF_SIZE];
     uint32_t done;
     size_t chunk;
 
-    if (SSF_FS_PORT_ERASE(ctx, SSF_FS_SECTOR_OFFSET(i)) == false) return false;
     for (done = 0; done < SSF_FS_SECTOR_SIZE; done += (uint32_t)chunk)
     {
         chunk = SSF_MIN((size_t)(SSF_FS_SECTOR_SIZE - done), sizeof(work));
-        if (SSF_FS_PORT_READ(ctx, SSF_FS_SECTOR_OFFSET(i) + done, work, chunk) == false)
-        { return false; }
+        if (SSF_FS_PORT_READ(ctx, offset + done, work, chunk) == false) return false;
         if (_SSFFSIsErased(work, chunk) == false) return false;
     }
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i was erased and reads back fully erased (G07).                        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSEraseVerify(void *ctx, uint16_t i)
+{
+    if (SSF_FS_PORT_ERASE(ctx, SSF_FS_SECTOR_OFFSET(i)) == false) return false;
+    return _SSFFSIsSectorBlank(ctx, SSF_FS_SECTOR_OFFSET(i));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -577,24 +584,6 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the sector at offset reads back fully erased.                                 */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSIsSectorBlank(void *ctx, uint32_t offset)
-{
-    uint8_t work[SSF_FS_WORK_BUF_SIZE];
-    uint32_t done;
-    size_t chunk;
-
-    for (done = 0; done < SSF_FS_SECTOR_SIZE; done += (uint32_t)chunk)
-    {
-        chunk = SSF_MIN((size_t)(SSF_FS_SECTOR_SIZE - done), sizeof(work));
-        if (SSF_FS_PORT_READ(ctx, offset + done, work, chunk) == false) return false;
-        if (_SSFFSIsErased(work, chunk) == false) return false;
-    }
-    return true;
-}
-
-/* --------------------------------------------------------------------------------------------- */
 /* Returns true if slot k of sector i reads as a valid slot, decoded to slot.                    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSReadSlot(const SSFFSVol_t *vol, uint16_t i, uint16_t k, SSFFSSlot_t *slot)
@@ -679,8 +668,6 @@ static int16_t _SSFFSFind(const SSFFSVol_t *vol, const char *nameStr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Classifies every sector (D80); returns OK or the reason the volume cannot be mounted.         */
-/* --------------------------------------------------------------------------------------------- */
 /* Returns the program-unit aligned offset of the lowest programmed or unreadable byte in        */
 /* [start, bottom) of sector i, or bottom if all of it reads erased.                             */
 /* --------------------------------------------------------------------------------------------- */
@@ -720,6 +707,8 @@ static uint32_t _SSFFSGapBottom(SSFFSVol_t *vol, uint16_t i, uint32_t start, uin
     return bottom;
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Classifies every sector (D80); returns OK or the reason the volume cannot be mounted.         */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uint8_t *keyOpt)
 {
@@ -1094,6 +1083,16 @@ static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Subtracts bytes from sec's liveBytes, stopping at 0.                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSubLive(SSFFSSector_t *sec, uint32_t bytes)
+{
+    SSF_REQUIRE(sec != NULL);
+
+    sec->liveBytes = (sec->liveBytes > bytes) ? (sec->liveBytes - bytes) : 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Adds (isAdd) or removes the slots and padded data of ver to/from its sectors' liveBytes. An   */
 /* extent whose slot cannot be read counts its slot only (live is never understated on add, and  */
 /* on remove a shortfall only overstates live, which is the safe side).                          */
@@ -1115,7 +1114,7 @@ static void _SSFFSAdjustLive(SSFFSVol_t *vol, const SSFFSVersion_t *ver, bool is
         if (_SSFFSReadSlot(vol, ver->ext[x].sector, ver->ext[x].slot, &slot))
         { bytes += SSF_FS_ROUND_UP_PU((uint32_t)slot.length); }
         if (isAdd) sec->liveBytes += bytes;
-        else sec->liveBytes = (sec->liveBytes > bytes) ? (sec->liveBytes - bytes) : 0;
+        else _SSFFSSubLive(sec, bytes);
     }
 }
 
@@ -1147,16 +1146,6 @@ static bool _SSFFSIsEmpty(const SSFFSSector_t *sec)
 
     return (sec->state == SSF_FS_SECTOR_ERASED) ||
            ((sec->state == SSF_FS_SECTOR_DATA) && (sec->slotCount == 0));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if sector i holds no slots and can take a full-sector extent.                    */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSIsSectorEmpty(const SSFFSVol_t *vol, uint16_t i)
-{
-    SSF_REQUIRE(vol != NULL);
-
-    return _SSFFSIsEmpty(&vol->sector[i]);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1409,7 +1398,7 @@ static uint16_t _SSFFSNextEmpty(const SSFFSVol_t *vol, const bool *used)
 
     for (i = 0; i < vol->sectorCount; i++)
     {
-        if (used[i] || (_SSFFSIsSectorEmpty(vol, i) == false)) continue;
+        if (used[i] || (_SSFFSIsEmpty(&vol->sector[i]) == false)) continue;
         if ((best == SSF_FS_NO_SECTOR) ||
             (vol->sector[i].eraseCount < vol->sector[best].eraseCount)) best = i;
     }
@@ -1464,7 +1453,7 @@ static uint8_t _SSFFSPlan(const SSFFSVol_t *vol, uint32_t len, bool isTomb, uint
         if (n > 0)
         {
             used[i] = true;
-            if (_SSFFSIsSectorEmpty(vol, i)) usedEmpties++;
+            if (_SSFFSIsEmpty(&vol->sector[i])) usedEmpties++;
         }
     }
 
@@ -1487,7 +1476,7 @@ static uint8_t _SSFFSPlan(const SSFFSVol_t *vol, uint32_t len, bool isTomb, uint
     /* Tombstone allowance: two slots (D97) in the last sector used, or another non-reserve */
     /* empty sector */
     i = pieces[n - 1u].sector;
-    gap = _SSFFSIsSectorEmpty(vol, i) ? (int32_t)SSF_FS_SECTOR_CAP : _SSFFSRoom(&vol->sector[i]);
+    gap = _SSFFSIsEmpty(&vol->sector[i]) ? (int32_t)SSF_FS_SECTOR_CAP : _SSFFSRoom(&vol->sector[i]);
     gap -= (int32_t)(SSF_FS_SLOT_REGION + SSF_FS_ROUND_UP_PU((uint32_t)pieces[n - 1u].length));
     if (gap >= (int32_t)SSF_FS_TOMB_REGION) return n;
     if ((usedEmpties + 2u) <= empties) return n;
@@ -1926,7 +1915,6 @@ static int16_t _SSFFSFreeEntry(const SSFFSVol_t *vol)
 static void _SSFFSMoveLive(SSFFSVol_t *vol, uint16_t from, uint16_t to, uint32_t bytes)
 {
     SSFFSSector_t *sec;
-
     SSF_REQUIRE(vol != NULL);
 
     sec = &vol->sector[from];
@@ -1942,7 +1930,6 @@ static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
     bool needed[SSF_FS_MAX_FILES];
     SSFFSSlot_t slot;
     SSFFSEntry_t *ent;
-    SSFFSSector_t *sec;
     uint16_t i = 0;
     uint16_t k = 0;
     uint16_t e;
@@ -1968,9 +1955,7 @@ static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
     {
         ent = &vol->entry[e];
         if (((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) == 0) || needed[e]) continue;
-        sec = &vol->sector[ent->tomb.sector];
-        sec->liveBytes = (sec->liveBytes > SSF_FS_TOMB_REGION) ?
-                         (sec->liveBytes - SSF_FS_TOMB_REGION) : 0;
+        _SSFFSSubLive(&vol->sector[ent->tomb.sector], SSF_FS_TOMB_REGION);
         ent->flags &= (uint8_t)~SSF_FS_ENTRY_TOMB_NEEDED;
         if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) memset(ent, 0, sizeof(SSFFSEntry_t));
     }
@@ -2687,7 +2672,6 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     SSFFSPiece_t pieces[SSF_FS_MAX_EXTENTS];
     SSFFSSlot_t slot;
     SSFFSEntry_t *ent;
-    SSFFSSector_t *sec;
     SSFFSOutcome_t result;
     SSFFSLoc_t loc;
     SSFFSLoc_t copyLoc;
@@ -2731,11 +2715,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     /* Commit in RAM: tombstone-only entry, kept while the removed records exist (D79) */
     _SSFFSAdjustLive(vol, &ent->current, false);
     if (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED)
-    {
-        sec = &vol->sector[ent->tomb.sector];
-        sec->liveBytes = (sec->liveBytes > SSF_FS_TOMB_REGION) ?
-                         (sec->liveBytes - SSF_FS_TOMB_REGION) : 0;
-    }
+    { _SSFFSSubLive(&vol->sector[ent->tomb.sector], SSF_FS_TOMB_REGION); }
     memset(&ent->current, 0, sizeof(SSFFSVersion_t));
     memset(&ent->previous, 0, sizeof(SSFFSVersion_t));
     ent->flags = SSF_FS_ENTRY_IN_USE | SSF_FS_ENTRY_HAS_TOMB | SSF_FS_ENTRY_TOMB_NEEDED;

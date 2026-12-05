@@ -91,6 +91,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              2026-12-04 as recommended. D104 approved 2026-12-04 as recommended (the model
              test found full-volume gaps; FS-M10 added for the rest, 15.3).
              FS-V04 done 2026-12-04 (29.4).
+             FS-M10 detailed plan written 2026-12-04 (section 30).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3611,3 +3612,110 @@ D104 Full-volume gaps the model test found (after D101).
     29.2: the 512-byte FULLs were not overhead but the D101 bug (with the fix, FULLs in the
     same 50,000-op run fell from 35,769 to 29), so no sizing note is needed; and the whole-volume
     result in 29.2 held for one seed only (D104).
+
+30. FS-M10 DETAILED PLAN: FULL-VOLUME GUARANTEES
+------------------------------------------------
+One commit, TDD. Implements FS-M10 (15.3): D104 items 2 and 3.
+
+30.1 Scope
+  In : Remove never fails FULL however many files are removed in a row; a volume filled
+       close to capacity recovers from power cuts during reclaim; the model test's
+       whole-volume run asserts both (every Remove succeeds, every write leaves an empty
+       sector) at every D102 option row; deterministic regression tests for each repro.
+  Out: static wear leveling (15.5); non-blocking follow-on (section 16).
+  Budget: the 5 s per build may be raised if the stronger tests need it (user,
+          2026-12-04); the new figure is recorded in 30.5.
+
+30.2 Findings (measured 2026-12-04, scratch searches and the model checker)
+  - Wedge after a cut, default geometry, 3 sectors, 4 ops (P = 16): f0 2855 B; f0 3609 B
+    (two extents, s0 and s1); f2 3700 B (reclaim gathers f0's extents into s1, f2 in s2,
+    s0 the empty reserve); f1 1083 B with a torn cut at op 25. The write's lazy reclaim
+    relocates s1 into s0: extent 1 is copied, the cut tears extent 2's data after its slot
+    is valid. Mount takes the first valid copy in sector order, so extent 1 resolves to the
+    copy in s0 and extent 2 to s1: f0 is split, s0 holds 1040 live bytes and extent 2's
+    dead copy, s1 2704. Rooms are 224, 224 and 192 B, so no reclaim step has a destination
+    and there is no empty sector: every write and Remove is FULL for good.
+    Cause: FS-M06 removed 22.2's duplicate check (22.6 findings) on the
+    argument that the destination's copies winning leaves the victim's remainder room in
+    the destination "within the torn-slot margin". That margin covers a torn slot, not a
+    valid slot whose data was torn: that copy's whole extent is dead space there.
+  - Repeated Remove, cut-free, 3 sectors, 7 ops (P = 16): f2 3500 B and f1 3936 B (one
+    extent spills) fill two sectors; removing f0 (0 B) uses the active sector's tombstone
+    allowance; removing f2 then needs 128 contiguous bytes outside the reserve and the only
+    dead space on the volume is f0's 64-byte slot. No step can make room, so FULL. If the
+    tombstone may go in the reserve, f2's 3.5 KB is dead and one reclaim restores an empty
+    sector. A P = 1 repro has 10 ops.
+  - 2 sectors with cuts (prototype of D105 and D106): an interrupted relocation leaves the
+    destination zero-live, but Mount makes it the active sector (highest sequences) and the
+    next Remove puts its tombstone there, so it can no longer be erased for free; D101's
+    restore-first loop skips tombstones.
+  - Model checker, files up to the whole volume, 16 seeds x 30,000 ops (cuts 1 in 8, and
+    cut-free), FULL counts as failure for Remove, no empty sector after a write as failure:
+      current code: default P = 16 3/16 and P = 1 1/16 seeds fail with cuts; 512 B sectors
+      14/16; 2 sectors 16/16.
+      D105 + D106 + D107 prototypes (below): 0 failures at default P = 16 and 1, sector
+      512 (P = 16 and 1), 1 K, 8 K, MAX_SECTORS 2 (P = 16 and 1) and 3, cut and cut-free.
+      The module tests pass on the prototype at P = 16 and 1 (slot codec test adjusted for
+      the new flag bits). Timing not yet measured on a quiet machine.
+
+D105 Duplicates after an interrupted relocation (the wedge).
+     (a) Copy generation in the slot: flags bits 1-2 (mask 0x06) count relocations mod 4;
+         a relocated copy gets its source's generation + 1. When Mount finds two valid
+         copies of one extent (same name, sequence, extent index) or of one tombstone, it
+         keeps the one a generation older (the source), else the first in sector order as
+         today. An interrupted relocation is then always undone: the destination's copies
+         are dead, so an emptied reserve is zero-live and is erased again; a completed one
+         has the victim's obsolete unit programmed, so only the copies are scanned.
+         Format v1 (unreleased, as D96) change: two more valid slot flag bits. No RAM.
+     (b) Sector open sequence in the header (nextSequence taken when a sector is opened);
+         Mount keeps the copy in the earlier-opened sector. Header field and 4 bytes of
+         RAM per sector; same effect.
+     (c) Restore 22.2's duplicate check: reclaim points RAM at a valid copy outside the
+         victim instead of copying. Needs the alternate location of every duplicated
+         extent in RAM (about 1.3 KB at the default options) or a slot scan in every
+         step plan and in Stat's model.
+     (d) Relocation margin: a step into an empty sector needs room for the victim's live
+         bytes plus its largest record. Costs capacity (a sector more than half full of one
+         file's extents cannot be relocated) and does not cover repeated cuts.
+     Recommend (a): smallest change, no RAM, prototype passes everything above.
+
+D106 Remove when only the reserve has room.
+     (a) When no reclaim step can make room for a tombstone, it may use the reserve (the
+         empty sector with the lowest erase count). The removed file's data is then dead,
+         so lazy reclaim on the next write (D101 loop) or SSFFSReclaim restores the
+         reserve; until then writes find no empty sector and work as after a cut (D101).
+     (b) WriteFile keeps a tombstone allowance per file (2 slots x fileCount: 4 KB at 32
+         files, P = 16, about a sector). Costs capacity, and the allowance can be split
+         over sectors in pieces too small for a tombstone pair.
+     (c) Keep as is: document that a Remove right after another on a full volume can be
+         FULL; the app then frees space some other way (it cannot: deleting is the way).
+     Recommend (a): no capacity cost; Remove frees more than it uses except for a 0-byte
+     file, and that case still converges (the tombstone becomes reclaimable once the old
+     slot's sector is erased).
+
+D107 Restore the reserve first for tombstones too (amends D101's "tombstones unchanged").
+     (a) _SSFFSMakeRoom runs the restore-first loop for Remove as for WriteFile.
+     (b) Instead, Mount never makes a zero-live sector the active one.
+     (c) Both.
+     Recommend (a): it is the prototype that passes; with D105 the zero-live destination is
+     erased before the tombstone is placed. (b) alone still lets a tombstone land in a
+     zero-live sector picked as active for another reason.
+
+30.3 Tests
+  - _SSFFSUTCutSplit: the 4-op wedge (sizes from the region macros so P = 1 hits it too),
+    torn and clean cut at every op of the last write; after each, remount, reclaim, then
+    a write and a Remove succeed and an empty sector exists. Fails before D105.
+  - _SSFFSUTRemoveRepeat: the 7-op repeated Remove (sizes from the region macros); every
+    Remove succeeds, then a reclaim restores an empty sector and the remaining file reads.
+    Fails before D106.
+  - _SSFFSUTRemoveZeroLive: 2 sectors, cut at every op of a relocation into the reserve,
+    then Remove: an empty sector exists after it. Fails before D107.
+  - Slot codec: generation bits 1-2 valid, bits 3-7 still rejected; a relocated copy has
+    generation + 1, wrapping at 4.
+  - Model test whole-volume run asserts every Remove and the reserve after every write;
+    mutation check (each of D105, D106, D107 reverted alone fails some test).
+  - All D102 rows, ASan/UBSan, cross --ssffs, build-arm.sh, Resources, timing.
+
+30.4 Done when
+  The tests above pass at P = 16 and 1 and in every features.sh ssffs row; ssffs.md
+  updated (Remove never FULL, slot format bits); results in 30.5.

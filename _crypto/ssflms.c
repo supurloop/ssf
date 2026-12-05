@@ -233,7 +233,7 @@ static size_t _SSFLMSPubLen(const uint8_t *pub, size_t avail, SSFLMSOtsParams_t 
 static uint8_t _SSFLMSCoef(const uint8_t *s, size_t i, uint8_t w)
 {
     uint8_t perByte = (uint8_t)(8u / w);
-    uint8_t shift = (uint8_t)(8u - ((w * (uint8_t)(i % perByte)) + w));
+    uint8_t shift = (uint8_t)(8u - (((uint32_t)w * (uint32_t)(i % perByte)) + w));
 
     SSF_REQUIRE(s != NULL);
 
@@ -315,7 +315,9 @@ static void _SSFLMSHashEnd(SSFLMSContext_t *ctx, uint8_t family, uint8_t *out, u
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: out[0..n) = the family's hash of in[0..len) (len > 0).                              */
+/* Internal: out[0..n) = the family's hash of in[0..len) (len > 0). out may lie inside in: the   */
+/* callers hash a buffer into its own tail. SHA-256 goes through a local; SSFSHAKE256 absorbs    */
+/* all of in before it writes out, which this depends on (see ssfsha3.md).                       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFLMSHash(uint8_t family, const uint8_t *in, size_t len, uint8_t *out, uint8_t n)
 {
@@ -451,7 +453,7 @@ static bool _SSFLMSRoot(SSFLMSContext_t *ctx, const SSFLMSOtsParams_t *op,
 
     /* The leaf: H(I || u32str(r) || u16str(D_LEAF) || Kc), r = 2^h + q (Algorithm 6a) */
     memcpy(node, &key[8], SSF_LMS_I_SIZE);
-    r = (1ul << tp->h) + _SSFLMSGet32(sig);
+    r = (uint32_t)((1ul << tp->h) + _SSFLMSGet32(sig));
     _SSFLMSPut32(&node[SSF_LMS_I_SIZE], r);
     node[SSF_LMS_I_SIZE + 4u] = (uint8_t)(SSF_LMS_D_LEAF >> 8);
     node[SSF_LMS_I_SIZE + 5u] = (uint8_t)SSF_LMS_D_LEAF;
@@ -560,8 +562,11 @@ static bool _SSFLMSBegin(SSFLMSContext_t *ctx, bool hss, const uint8_t *pub, siz
     /* The last level's signature is the rest of the signature, exactly; start its Q */
     if (!_SSFLMSPrepare(key, keyLen, &sig[at], sigLen - at, &op, &tp)) goto done;
     ctx->family = op.family;
-    _SSFLMSQBegin(ctx, &op, key, &sig[at]);
-    ctx->pub = key;
+    /* End checks against this copy of the key, not the caller's memory: when L > 1 the key lies */
+    /* in sig, and whoever could write there after Begin would choose the key (lms_audit A01)    */
+    SSF_ASSERT(keyLen <= sizeof(ctx->key));
+    memcpy(ctx->key, key, keyLen);
+    _SSFLMSQBegin(ctx, &op, ctx->key, &sig[at]);
     ctx->sig = &sig[at];
     ctx->failed = false;
 done:
@@ -609,6 +614,7 @@ bool SSFLMSVerifyEnd(SSFLMSContext_t *ctx)
     SSFLMSTreeParams_t tp;
     uint8_t q[SSF_LMS_MAX_N];
     bool valid = false;
+    bool known;
 
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->magic == SSF_LMS_CONTEXT_MAGIC);
@@ -616,10 +622,13 @@ bool SSFLMSVerifyEnd(SSFLMSContext_t *ctx)
     /* Did Begin succeed? */
     if (ctx->failed == false)
     {
-        /* Yes, finish Q and check the last level (its key was checked by Begin) */
-        (void)_SSFLMSPubLen(ctx->pub, SSF_LMS_TREE_PUB_SIZE_MAX, &op, &tp);
+        /* Yes, finish Q and check the last level with the key Begin checked and kept. Every  */
+        /* length comes from that key: the signature memory is only read within the bounds    */
+        /* Begin checked, and a change to it can only make the result false                   */
+        known = (_SSFLMSPubLen(ctx->key, sizeof(ctx->key), &op, &tp) != 0u);
+        SSF_ASSERT(known);
         _SSFLMSHashEnd(ctx, ctx->family, q, op.n);
-        valid = _SSFLMSRoot(ctx, &op, &tp, ctx->pub, ctx->sig, q);
+        valid = _SSFLMSRoot(ctx, &op, &tp, ctx->key, ctx->sig, q);
     }
     memset(ctx, 0, sizeof(*ctx));
     return valid;

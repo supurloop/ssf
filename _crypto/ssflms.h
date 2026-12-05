@@ -131,8 +131,8 @@ typedef struct
         SSFSHA3Context_t sha3;
 #endif
     } hash;                                     /* Q of the last level, then scratch */
-    const uint8_t *pub;                         /* Last level's LMS public key, in pub or sig */
     const uint8_t *sig;                         /* Last level's LMS signature, in sig */
+    uint8_t key[SSF_LMS_TREE_PUB_SIZE_MAX];     /* Last level's LMS public key, copied by Begin */
     uint8_t family;                             /* Hash family of every level */
     bool failed;                                /* Begin returned false; End will too */
     uint32_t magic;                             /* Context validity marker */

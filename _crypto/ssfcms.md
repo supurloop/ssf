@@ -130,8 +130,8 @@ the module verifies, it does not sign.
   `false` still leaves a context that Update ignores and End rejects, so a caller may check
   only End's result; End and [`SSFCMSVerifyStreamDeInit()`](#ssfcmsverifystreamdeinit) zero
   the context. The `SSFCMSSignedData_t`, the message DER, the trust anchors and the signer
-  certificate (embedded or an anchor) must stay valid until End, since the context points into
-  them. To try another signer, stream the content again.
+  certificate (embedded or an anchor) must stay valid and unmodified until End, since the
+  context points into them. To try another signer, stream the content again.
 - **HSS / LMS signers (RFC 9708).** `signatureAlgorithm` is `id-alg-hss-lms-hashsig` with
   parameters absent and the signer's key an HSS public key (RFC 9802 certificates, decoded by
   [`ssfx509`](../_codec/ssfx509.md)). `digestAlgorithm` must be the tree's hash (§5):
@@ -241,7 +241,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | 4.7–4.9 KB | — | 3.9–10.0 KB | — |
 
 - **Peak Stack:** signer chain verification, which follows the [ssfx509](../_codec/ssfx509.md#resources) limits and the largest signature algorithm enabled. One signer and certificate with P-256 and RSA-2048 only is the low end.
-- **Streaming context:** the caller's [`SSFCMSStreamContext_t`](#type-stream) is 256 bytes on Cortex-M with every LMS family and SHA-3 enabled (280 on x86-64); it holds one hash or `ssflms` context.
+- **Streaming context:** the caller's [`SSFCMSStreamContext_t`](#type-stream) is 312 bytes on Cortex-M with every LMS family and SHA-3 enabled (328 on x86-64); it holds one hash or `ssflms` context.
 - **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` `1` adds three pointers of static RAM; it is off in every measured configuration.
 
 <a id="api-summary"></a>
@@ -419,7 +419,7 @@ not need the content (see **Streaming detached content** in [Notes](#notes)).
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctx` | out | `SSFCMSStreamContext_t *` | Stream state. Must not be `NULL` and must not be in use (zeroed, or after End or DeInit). |
-| `sd` | in | `const SSFCMSSignedData_t *` | Parsed message with detached content. Must not be `NULL`; it, its DER and the trust anchors must stay valid until End. |
+| `sd` | in | `const SSFCMSSignedData_t *` | Parsed message with detached content. Must not be `NULL`; it, its DER and the trust anchors must stay valid and unmodified until End. |
 | `signerIndex` | in | `uint8_t` | Signer to verify; an index at or past `sd->signersLen` makes Begin return `false`. |
 | `trustDer` | in | `const uint8_t **` | As for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest). |
 | `trustDerLen` | in | `const uint32_t *` | As for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest). |

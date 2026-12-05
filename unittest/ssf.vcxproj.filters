@@ -938,6 +938,9 @@
     <ClInclude Include="_crypto\ssflms_ut_acvp.h">
       <Filter>_crypto</Filter>
     </ClInclude>
+    <ClInclude Include="_crypto\ssflms_ut_oneleaf.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
     <ClInclude Include="_crypto\ssflms_ut_oracle.h">
       <Filter>_crypto</Filter>
     </ClInclude>

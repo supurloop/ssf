@@ -40,9 +40,49 @@
 #include "ssflms_ut_rfc9858.h"
 #include "ssflms_ut_acvp.h"
 #include "ssflms_ut_oracle.h"
+#include "ssflms_ut_oneleaf.h"
 
 static uint8_t _utChunk[1000];
 static uint8_t _utCopy[16384];
+static uint8_t _utKey[SSF_LMS_HSS_M32_PUB_SIZE];
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns a copy of in[0..len) at the END of _utCopy: a read past the input leaves the array,   */
+/* which the ASan build of the suite reports (lms_audit.txt A03).                                */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t *_UTAtEnd(const uint8_t *in, size_t len)
+{
+    SSF_ASSERT(len <= sizeof(_utCopy));
+
+    if (len > 0u) memcpy(&_utCopy[sizeof(_utCopy) - len], in, len);
+    return &_utCopy[sizeof(_utCopy) - len];
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* The same for a public key, at the end of _utKey.                                              */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t *_UTKeyAtEnd(const uint8_t *in, size_t len)
+{
+    SSF_ASSERT(len <= sizeof(_utKey));
+
+    if (len > 0u) memcpy(&_utKey[sizeof(_utKey) - len], in, len);
+    return &_utKey[sizeof(_utKey) - len];
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if hash family 0..3 (SHA-256 M32, M24, SHAKE M32, M24) is enabled in this build. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _UTFamilyOn(uint8_t family)
+{
+    static const bool on[4] = { SSF_LMS_CONFIG_ENABLE_SHA256_M32 == 1,
+                                SSF_LMS_CONFIG_ENABLE_SHA256_M24 == 1,
+                                SSF_LMS_CONFIG_ENABLE_SHAKE_M32 == 1,
+                                SSF_LMS_CONFIG_ENABLE_SHAKE_M24 == 1 };
+
+    SSF_ASSERT(family < 4u);
+
+    return on[family];
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns byte i of the generated oracle message (gen_lms_oracle.py).                           */
@@ -605,6 +645,232 @@ static void _SSFLMSUTSizes(void)
         SSF_ASSERT(c->sigLen <= SSF_LMS_HSS_SIG_SIZE_MAX);
     }
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* T11: one-leaf vectors of every family, H5 and H25: each verifies exactly when its family is   */
+/* enabled (lms_audit.txt A02, A04).                                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFLMSUTOneLeaf(void)
+{
+    const SSFLMSUTOneLeaf_t *c;
+    uint8_t hssPub[SSF_LMS_HSS_M32_PUB_SIZE];
+    uint8_t *sig;
+    size_t i;
+    bool on;
+
+    for (i = 0; i < (sizeof(_utOneLeaf) / sizeof(_utOneLeaf[0])); i++)
+    {
+        c = &_utOneLeaf[i];
+        on = _UTFamilyOn(c->family);
+
+        /* As a bare tree, one-shot and streamed, key and signature at the end of their buffers */
+        sig = _UTAtEnd(c->sig, c->sigLen);
+        SSF_ASSERT(_UTOneShot(false, _UTKeyAtEnd(c->pub, c->pubLen), c->pubLen, sig, c->sigLen,
+                              _utOneLeafMsg, sizeof(_utOneLeafMsg)) == on);
+        SSF_ASSERT(_UTStream(false, c->pub, c->pubLen, sig, c->sigLen, _utOneLeafMsg,
+                             sizeof(_utOneLeafMsg)) == on);
+        /* As an HSS key of one level */
+        memset(hssPub, 0, 4u); hssPub[3] = 1u;
+        memcpy(&hssPub[4], c->pub, c->pubLen);
+        sig = _UTAtEnd(c->sig, c->sigLen) - 4u;
+        memset(sig, 0, 4u);
+        SSF_ASSERT(_UTOneShot(true, hssPub, 4u + c->pubLen, sig, 4u + c->sigLen, _utOneLeafMsg,
+                              sizeof(_utOneLeafMsg)) == on);
+        if (on == false) continue;
+
+        /* Another message; q changed inside the tree and to the first value outside it */
+        sig = _UTAtEnd(c->sig, c->sigLen);
+        SSF_ASSERT(_UTOneShot(false, c->pub, c->pubLen, sig, c->sigLen, _utOneLeafMsg,
+                              sizeof(_utOneLeafMsg) - 1u) == false);
+        sig[3] ^= 0x01u;
+        SSF_ASSERT(_UTOneShot(false, c->pub, c->pubLen, sig, c->sigLen, _utOneLeafMsg,
+                              sizeof(_utOneLeafMsg)) == false);
+        sig[0] = (uint8_t)((1ul << c->h) >> 24); sig[1] = (uint8_t)((1ul << c->h) >> 16);
+        sig[2] = (uint8_t)((1ul << c->h) >> 8); sig[3] = (uint8_t)(1ul << c->h);
+        SSF_ASSERT(_UTOneShot(false, c->pub, c->pubLen, sig, c->sigLen, _utOneLeafMsg,
+                              sizeof(_utOneLeafMsg)) == false);
+        /* The last path node changed: the top of the tree is checked */
+        sig = _UTAtEnd(c->sig, c->sigLen);
+        sig[c->sigLen - 1u] ^= 0x80u;
+        SSF_ASSERT(_UTOneShot(false, c->pub, c->pubLen, sig, c->sigLen, _utOneLeafMsg,
+                              sizeof(_utOneLeafMsg)) == false);
+    }
+}
+
+#if SSF_LMS_CONFIG_MAX_LEVELS >= 2u
+/* --------------------------------------------------------------------------------------------- */
+/* Streams msg after Begin, changing the buffers in between as "how" says; returns End's result. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _UTBindCase(const SSFLMSUTBind_t *b, uint8_t how, const uint8_t *msg, size_t msgLen)
+{
+    SSFLMSContext_t ctx;
+    uint8_t *sig = _UTAtEnd(b->sig, b->sigLen);
+    uint8_t *key = &sig[b->swapOff];            /* The last level's public key, inside sig */
+
+    memset(&ctx, 0, sizeof(ctx));
+    SSF_ASSERT(SSFLMSVerifyBegin(&ctx, b->pub, b->pubLen, sig, b->sigLen));
+    switch (how)
+    {
+    case 0u: break;                                                     /* Unchanged */
+    case 1u: memcpy(key, b->swap, b->swapLen); break;                   /* Attacker's key, sig */
+    case 2u: memcpy(key, b->swap, b->swapLen);                          /* Changed and restored */
+             memcpy(sig, b->sig, b->sigLen); break;
+    case 3u: key[3] = 0x77u; break;                                     /* Unknown LMS type */
+    case 4u: key[3] = (uint8_t)(9u + (5u * b->family)); break;          /* H5 becomes H25 */
+    case 5u: key[7] = (uint8_t)(1u + (4u * b->family)); break;          /* W8 becomes W1 */
+    case 6u: key[7] = 0u; break;                                        /* Unknown LM-OTS type */
+    case 7u: sig[b->sigLen - 1u] ^= 0x01u; break;                       /* Last path byte */
+    case 8u: key[8] ^= 0x01u; break;                                    /* I */
+    default: SSF_ASSERT(false); break;
+    }
+    SSFLMSVerifyUpdate(&ctx, msg, msgLen);
+    return SSFLMSVerifyEnd(&ctx);
+}
+#endif /* SSF_LMS_CONFIG_MAX_LEVELS >= 2u */
+
+/* --------------------------------------------------------------------------------------------- */
+/* T12: the key or signature memory changed between Begin and End: End judges by the key Begin   */
+/* saw, never accepts another message, and reads nothing outside what Begin checked              */
+/* (lms_audit.txt A01).                                                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFLMSUTBind(void)
+{
+    SSFLMSContext_t ctx;
+    const SSFLMSUTOneLeaf_t *c;
+    uint8_t *sig;
+    uint8_t *key;
+    size_t i;
+    uint8_t how;
+#if SSF_LMS_CONFIG_MAX_LEVELS >= 2u
+    const SSFLMSUTBind_t *b;
+
+    for (i = 0; i < (sizeof(_utBind) / sizeof(_utBind[0])); i++)
+    {
+        b = &_utBind[i];
+        /* Is the family enabled? */
+        if (_UTFamilyOn(b->family) == false)
+        {
+            /* No, the key is refused */
+            SSF_ASSERT(SSFLMSVerify(b->pub, b->pubLen, b->sig, b->sigLen, _utBindGood,
+                                    sizeof(_utBindGood)) == false);
+            continue;
+        }
+        /* One-shot: the genuine message only; the attacker's bytes in place are refused */
+        SSF_ASSERT(SSFLMSVerify(b->pub, b->pubLen, b->sig, b->sigLen, _utBindGood,
+                                sizeof(_utBindGood)));
+        SSF_ASSERT(SSFLMSVerify(b->pub, b->pubLen, b->sig, b->sigLen, _utBindEvil,
+                                sizeof(_utBindEvil)) == false);
+        sig = _UTAtEnd(b->sig, b->sigLen);
+        memcpy(&sig[b->swapOff], b->swap, b->swapLen);
+        SSF_ASSERT(SSFLMSVerify(b->pub, b->pubLen, sig, b->sigLen, _utBindEvil,
+                                sizeof(_utBindEvil)) == false);
+        /* The attacker's key and signature do verify the attacker's message on their own */
+        SSF_ASSERT(SSFLMSVerifyTree(b->swap, SSF_LMS_TREE_PUB_SIZE((b->family & 1u) ? 24u : 32u),
+                                    &b->swap[SSF_LMS_TREE_PUB_SIZE((b->family & 1u) ? 24u : 32u)],
+                                    b->swapLen -
+                                    SSF_LMS_TREE_PUB_SIZE((b->family & 1u) ? 24u : 32u),
+                                    _utBindEvil, sizeof(_utBindEvil)));
+
+        /* Streamed: End checks against the key Begin saw. The attacker's message fails       */
+        /* whatever is written over the key and signature afterwards; the genuine one fails    */
+        /* only when the signature itself is changed (how 1 and 7)                             */
+        for (how = 0u; how <= 8u; how++)
+        {
+            SSF_ASSERT(_UTBindCase(b, how, _utBindEvil, sizeof(_utBindEvil)) == false);
+            SSF_ASSERT(_UTBindCase(b, how, _utBindGood, sizeof(_utBindGood)) ==
+                       ((how != 1u) && (how != 7u)));
+        }
+    }
+#endif /* SSF_LMS_CONFIG_MAX_LEVELS >= 2u */
+
+    /* A bare tree: the key is the caller's pub, not needed after Begin; changed or cleared */
+    for (i = 0; i < (sizeof(_utOneLeaf) / sizeof(_utOneLeaf[0])); i++)
+    {
+        c = &_utOneLeaf[i];
+        if ((_UTFamilyOn(c->family) == false) || (c->h != 5u)) continue;
+
+        for (how = 0u; how <= 4u; how++)
+        {
+            sig = _UTAtEnd(c->sig, c->sigLen);
+            key = _UTKeyAtEnd(c->pub, c->pubLen);
+            memset(&ctx, 0, sizeof(ctx));
+            SSF_ASSERT(SSFLMSVerifyTreeBegin(&ctx, key, c->pubLen, sig, c->sigLen));
+            if (how == 1u) key[3] = 0x77u;                              /* Unknown LMS type */
+            if (how == 2u) key[3] = (uint8_t)(9u + (5u * c->family));   /* H5 becomes H25 */
+            if (how == 3u) key[7] = (uint8_t)(1u + (4u * c->family));   /* W8 becomes W1 */
+            if (how == 4u) memset(key, 0, c->pubLen);
+            SSFLMSVerifyUpdate(&ctx, _utOneLeafMsg, sizeof(_utOneLeafMsg));
+            SSF_ASSERT(SSFLMSVerifyEnd(&ctx));
+            /* The signature changed after Begin: false */
+            memset(&ctx, 0, sizeof(ctx));
+            key = _UTKeyAtEnd(c->pub, c->pubLen);
+            SSF_ASSERT(SSFLMSVerifyTreeBegin(&ctx, key, c->pubLen, sig, c->sigLen));
+            /* q, or a path byte (C is not read again: Begin has hashed it) */
+            if (how == 0u) { sig[3] ^= 0x01u; }
+            else { sig[c->sigLen - how] ^= 0x10u; }
+            SSFLMSVerifyUpdate(&ctx, _utOneLeafMsg, sizeof(_utOneLeafMsg));
+            SSF_ASSERT(SSFLMSVerifyEnd(&ctx) == false);
+        }
+    }
+}
+
+#if (SSF_LMS_CONFIG_ENABLE_SHA256_M32 == 1) && (SSF_LMS_CONFIG_MAX_LEVELS >= 2u)
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if length n is one this test tries: the first bytes, around each field boundary  */
+/* in marks[], and a spread in between.                                                          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _UTShortPick(size_t n, const size_t *marks, size_t marksLen)
+{
+    size_t i;
+
+    if ((n < 24u) || ((n % 131u) == 0u)) return true;
+    for (i = 0; i < marksLen; i++)
+    {
+        if (((n + 10u) >= marks[i]) && (n <= (marks[i] + 10u))) return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T13: keys and signatures cut short, each at the END of its buffer so that the ASan build sees */
+/* a read past it (lms_audit.txt A03).                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFLMSUTShort(void)
+{
+    /* In the HSS signature: level 0's LMS type, the inner key, level 1 and its LMS type */
+    static const size_t hssMarks[] = { _UT_L0 + _UT_LMS_TYPE(_UT_P_W8), _UT_TC1_PUB1, _UT_TC1_L1,
+                                       _UT_TC1_L1 + _UT_LMS_TYPE(_UT_P_W8) };
+    static const size_t treeMarks[] = { _UT_LMS_TYPE(_UT_P_W8) };
+    size_t n;
+
+    for (n = 0; n < sizeof(_utRfc8554Tc1Sig); n++)
+    {
+        if (_UTShortPick(n, hssMarks, sizeof(hssMarks) / sizeof(hssMarks[0])) == false) continue;
+        SSF_ASSERT(_UTOneShot(true, _utRfc8554Tc1Pub, sizeof(_utRfc8554Tc1Pub),
+                              _UTAtEnd(_utRfc8554Tc1Sig, n), n, _utRfc8554Tc1Msg,
+                              sizeof(_utRfc8554Tc1Msg)) == false);
+    }
+    for (n = 0; n < sizeof(_utRfc8554Tc1Pub); n++)
+    {
+        SSF_ASSERT(_UTOneShot(true, _UTKeyAtEnd(_utRfc8554Tc1Pub, n), n, _utRfc8554Tc1Sig,
+                              sizeof(_utRfc8554Tc1Sig), _utRfc8554Tc1Msg,
+                              sizeof(_utRfc8554Tc1Msg)) == false);
+    }
+    for (n = 0; n < sizeof(_utRfc8554Tc1L1Sig); n++)
+    {
+        if (_UTShortPick(n, treeMarks, sizeof(treeMarks) / sizeof(treeMarks[0])) == false) continue;
+        SSF_ASSERT(_UTOneShot(false, _utRfc8554Tc1L1Pub, sizeof(_utRfc8554Tc1L1Pub),
+                              _UTAtEnd(_utRfc8554Tc1L1Sig, n), n, _utRfc8554Tc1Msg,
+                              sizeof(_utRfc8554Tc1Msg)) == false);
+    }
+    for (n = 0; n < sizeof(_utRfc8554Tc1L1Pub); n++)
+    {
+        SSF_ASSERT(_UTOneShot(false, _UTKeyAtEnd(_utRfc8554Tc1L1Pub, n), n, _utRfc8554Tc1L1Sig,
+                              sizeof(_utRfc8554Tc1L1Sig), _utRfc8554Tc1Msg,
+                              sizeof(_utRfc8554Tc1Msg)) == false);
+    }
+}
+#endif /* SHA-256 M32 and two levels */
 #endif /* SSF_LMS_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -626,6 +892,11 @@ void SSFLMSUnitTest(void)
     _SSFLMSUTOracle();
     _SSFLMSUTStream();
     _SSFLMSUTSizes();
+    _SSFLMSUTOneLeaf();
+    _SSFLMSUTBind();
+#if (SSF_LMS_CONFIG_ENABLE_SHA256_M32 == 1) && (SSF_LMS_CONFIG_MAX_LEVELS >= 2u)
+    _SSFLMSUTShort();
+#endif
 #endif /* SSF_LMS_ENABLE */
 }
 #endif /* SSF_CONFIG_LMS_UNIT_TEST */

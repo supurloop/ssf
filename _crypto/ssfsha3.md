@@ -78,6 +78,8 @@ The module is written from the FIPS 202 text alone; no code from another impleme
   `outLen` of at least 1. `SSFSHA3Update()`, `SSFSHA3SpongeAbsorb()` and
   `SSFSHA3SpongeSqueeze()` (so also `SSFSHAKEAbsorb()` and `SSFSHAKESqueeze()`) accept `NULL`
   with a length of `0`.
+- The one-shots absorb all of `in` before they write `out`, so `out` may overlap `in` (a
+  buffer hashed into itself); [`ssflms`](ssflms.md) relies on this for its hash chains.
 - SHAKE output is a stream: any split of the requested length across `SSFSHAKESqueeze()` calls
   gives the same bytes, and a shorter output is a prefix of a longer one from the same input.
   SHAKE128 gives 128-bit and SHAKE256 256-bit security when the output is at least twice that

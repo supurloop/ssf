@@ -1,0 +1,413 @@
+SSFLMS: SECURITY AND CORRECTNESS AUDIT
+===============================================================================
+Audit date : 2026-12-04
+Scope      : _crypto/ssflms.c / .h and _opt/ssflms_opt.h against _crypto/ssflms.md, RFC 8554,
+             RFC 9858 and NIST SP 800-208; unittest/_crypto/ssflms_ut.c as the module's
+             regression test. Code at commit 4830a0c (branch mqtt); ssflms.c / .h were last
+             changed in 9e3dfe6. Line numbers are at that commit. ssfsha2 and ssfsha3 are
+             used as they stand (ssfsha3 has its own audit, sha3_audit.txt); the callers in
+             ssfx509 and ssfcms were read at their call sites only.
+Threat     : The signature and the message come from the attacker (any bytes, any length).
+             The public key is trusted. Nothing is secret: the module only verifies, so
+             timing does not matter and there is nothing to wipe for secrecy. A forged
+             accept is the failure that matters; a crash or an out-of-bounds read on
+             attacker input comes next. The app is trusted but can make mistakes. A contract
+             check (SSF_REQUIRE) halting on an app mistake is by design; SSF_REQUIRE is never
+             compiled out.
+Method     : - Read the code end to end against RFC 8554 Algorithms 2, 4b, 6a and section
+               6.3, the parameter tables of RFC 8554 and RFC 9858, and SP 800-208 section
+               4: every typecode, n, p and ls, the checksum range (it fits 16 bits for every
+               set), coef's byte index for the last chain of each set, every offset into a
+               key and a signature, every length test and the order it runs in (the test
+               always precedes the read), the node numbering up the path, and the stream
+               lifecycle. The expressions were also read for a 16-bit int.
+             - Reference implementation (scratch, not in the repo): LMS / HSS verification
+               in Python written for this audit from the RFCs, sharing no code with
+               ssflms.c or pyhsslms. Checked first against the six RFC 8554 / RFC 9858
+               test vectors and against pyhsslms in both directions (136 cases: pyhsslms
+               verifies the reference's signatures, the reference verifies pyhsslms's).
+               It includes a one-leaf signer: a key whose root is computed from a random
+               authentication path, so any height and any q cost one path of hashes
+               (pyhsslms accepts these signatures, H20 and H25 included).
+             - Differential harness (scratch): a C driver that copies each key, signature
+               and message into an exact-size heap block and runs the one-shot call, the
+               stream (random piece sizes, empty pieces included; the context must be all
+               zero after End) and Begin / DeInit, and compares with the reference's
+               verdict. 22,243 cases, 618 valid:
+                 - all 80 parameter sets (4 families, 4 widths, 5 heights), q at 0, at
+                   2^h - 1 and inside, as a bare tree and as HSS L = 1; each key and
+                   signature also given to the other entry point; a changed message;
+                 - HSS of 2 to 8 levels with mixed widths and heights, per family;
+                 - one bit flipped in every byte of a key, a signature and a message (bare
+                   tree), and of a 3-level HSS key and 564 bytes of its signature;
+                 - every prefix of a signature and of a key, and extra bytes after each;
+                 - every typecode 0..0x21 and six large values in each of the four type
+                   fields, alone and in the key and signature together; q outside the tree;
+                 - L and Nspk at 0, 1, 2, 3, 7, 8, 9 and large values; a level dropped,
+                   repeated, swapped; a signature with no last level; a real sub-chain;
+                 - levels of different hash families, and keys whose LM-OTS and LMS types
+                   differ in family (valid by RFC 8554 alone, refused here);
+                 - 4,500 random inputs, 1,500 of them random bodies under valid types with
+                   exact lengths;
+                 - messages of 65,537 and 300,000 bytes.
+               Builds (ssflms.c has no test seam, so this is the production code):
+                 x86-64 gcc -O1 -fsanitize=address,undefined   0 mismatches, 0 reports
+                 x86-64 clang -O2 -fsanitize=address,undefined 0 mismatches, 0 reports
+                 x86-64 clang -O1 -fsanitize=memory            0 mismatches, 0 reports
+                 x86-64 gcc -O3                                0 mismatches
+                 i686 -O2 (qemu-user)                          0 mismatches
+                 MIPS32 big-endian -O2 (qemu-user)             0 mismatches
+                 PowerPC32 big-endian -O2 (qemu-user)          0 mismatches
+                 m68k big-endian -O2 (qemu-user)               0 mismatches
+               Also x86-64 gcc ASan + UBSan with each family enabled alone and with
+               SSF_LMS_CONFIG_MAX_LEVELS 1 and 3, against the reference set the same way
+               (148 to 572 valid): 0 mismatches, 0 reports. The harness was checked with
+               ten seeded defects: six out-of-bounds reads (ASan stops each) and four logic
+               defects (32 to 618 mismatches each).
+             - Long messages (scratch): all-zero messages of 2^31 + 17 and 2^32 + 5 bytes,
+               SHA-256, SHA-256/192 and SHAKE256/192, signed by the reference: valid in one
+               call and streamed, invalid one byte short. This is the only test of the
+               SHA-256 length chunking (ssflms.c:279); a defect seeded there hangs it.
+             - Mutation check of the unit test: 125 single defects seeded into a copy of
+               ssflms.c, one at a time (parameter tables, typecode ranges, lengths, the
+               checksum, chains, the path, hash dispatch, HSS level rules, the stream
+               lifecycle, contract checks), unit test built on its own, plain and then
+               under ASan + UBSan. 98 are caught (one only by the ASan build). 27 survive: 6
+               are A03; 2 are A02; 1 (the level limit) shows only with a limit below 8 and
+               is caught with SSF_LMS_CONFIG_MAX_LEVELS 1; 1 needs a message above 4 GiB
+               (above); 17 give the same verdict as the unchanged code on every harness
+               case (S13). Two further mutants were written after the first results: A02
+               (both checks removed) and A04.
+             - Unit test coverage (gcov, -O0): 247 of 247 lines, every branch executed,
+               83% of branch outcomes taken.
+             - Warnings: gcc -O2 -Wall -Wextra -pedantic -Wundef -Wshadow -Wcast-align
+               -Wcast-qual -Wstrict-prototypes -Wmissing-prototypes -Wformat=2
+               -Wnull-dereference: clean; -Wconversion -Wsign-conversion: A05. gcc
+               -fanalyzer: clean. clang -Weverything: A05, plus only the project's
+               reserved-identifier naming, struct padding and -Wunsafe-buffer-usage. The
+               five reduced configurations give the same two warnings and no others.
+               Cortex-M4 and Cortex-M0+ -Os -Wall -Wextra -pedantic -Werror: clean.
+             - Compiled code: Cortex-M4 -Os object text 2,397 B, Cortex-M0+ 2,511 B, 2,221 B
+               with the SHAKE families off; .data and .bss empty; SSFLMSContext_t 232 B
+               (136 B without SHAKE). The -fstack-usage frames (272 B SSFLMSVerify, 248 B
+               _SSFLMSRoot, 128 B _SSFLMSBegin) are consistent with the stated peaks; the
+               peaks and the instruction counts under Cost were not remeasured.
+             - ssflms.md: tools/doccheck passes (4 examples compiled); every rule under
+               "Rejections" has harness cases.
+             No library or test file was changed by the audit itself; the fixes that
+             followed are recorded under each finding. The full suite was not run.
+Status     : No defect found in the verification itself: on attacker-chosen signatures and
+             messages the module agrees with the reference on every case, on eight builds,
+             with no out-of-bounds read, no undefined behaviour and no use of an
+             uninitialised value. One finding concerns the stream when the application
+             breaks a documented rule (A01); three are gaps in the unit test (A02 to A04);
+             three are nits (A05 to A07). All DONE 2026-12-04 (results under each finding,
+             and "After the fixes" at the end of section 1). One observation outside the
+             scope is left open for the user: see the end of section 1.
+
+
+SUMMARY
+-------
+  ID   Severity  Where                         Finding                              State
+  A01  Medium    ssflms.c:606-626 (End);       If the key or signature memory       DONE
+                 ssflms.md, ssfcms.md          changes between Begin and End, End
+                                               reads out of bounds or accepts a
+                                               forged message
+  A02  Low       ssflms_ut.c,                  No test that a disabled hash family  DONE
+                 ssflms_ut_oracle.h;           is refused: both checks can be
+                 ssflms.c:142, 163             removed and every test passes
+  A03  Low       ssflms_ut.c;                  The length checks that stop reads    DONE
+                 ssflms.c:192-202, 219-227,    past a short input are not covered
+                 358                           (6 mutants survive, ASan included)
+  A04  Low       ssflms_ut.c; ssflms.md        H25 has no test; the .md says a      DONE
+                 "Test data"                   vector takes hours, a one-leaf key
+                                               makes one at once
+  A05  Nit       ssflms.c:236, 454             Two conversion warnings              DONE
+  A06  Nit       ssflms.md "Cost"              Flash figures 17 B below the code    DONE
+  A07  Nit       ssflms.c:445, 458, 479        SHAKE256 output written over its     DONE
+                                               own input: relied on, not stated
+
+
+SECTION 1: FINDINGS
+===================
+
+A01  Medium  A key or signature changed between Begin and End                    DONE
+  Where  : ssflms.c:606-626 (SSFLMSVerifyEnd), :561-565 (the context keeps pointers into
+           pub and sig); ssflms.md Notes "Streaming" and the API text; ssfcms.md:133, :422
+           (the CMS stream sits on this one).
+  Defect : After Begin the context holds two pointers: the last level's public key (in pub
+           when L = 1, otherwise inside sig) and the last level's signature (inside sig).
+           End reads both again. It parses the key a second time and ignores the result
+           (line 620, "(void)_SSFLMSPubLen(...)"), then uses the parameters to index the
+           signature. Nothing that Begin validated is kept. The .md says pub and sig "must
+           stay valid and unmodified until End"; it does not say what happens otherwise,
+           and ssfcms.md says only "stay valid".
+           Tried on the unchanged module:
+           (a) the last level's key given an unknown LMS type after Begin: End runs with
+               uninitialised parameters (UBSan: division by zero at line 420; any value is possible,
+               n included, which sizes a copy into a 34-byte stack array);
+           (b) its type changed from H5 to H25 after Begin: End reads 640 bytes past
+               the end of the signature (ASan: heap-buffer-overflow at line 475);
+           (c) a 2-level HSS signature, genuine at Begin; the part of sig holding the last
+               level's key and signature then overwritten with an attacker's one-leaf key
+               and signature that reuse the genuine I, q and C (all public): End returns
+               true for the attacker's message. The one-shot call refuses the same bytes.
+  Impact : None while the rule is kept, and ssfx509 keeps it (one-shot only). The mistake
+           is an easy one on a small device: the signature arrives in a receive buffer,
+           Begin succeeds, and the same buffer is reused for the image chunks that Update
+           is fed. The chunks are the attacker's, so the attacker then writes the key the
+           image is checked against: a complete bypass of the signature (c), or a read
+           outside the buffer (a, b). This needs two or more levels, where the last
+           level's key lies inside sig. With L = 1 or a bare tree the key is the caller's
+           pub: if only sig changes, the lengths stay those Begin checked and the worst
+           case is a false verdict.
+  Fix    : 1. Keep the validated parameters in the context (the LM-OTS and LMS parameter
+              structs, about 12 bytes) and use them in End instead of parsing the key
+              again. Lengths then cannot change after Begin: no uninitialised use, no read
+              outside what Begin checked, whatever the buffers hold. Covers (a) and (b).
+           2. Say in ssflms.md what a change means (the verdict is then worthless and can
+              be a forged accept) and name the receive-buffer case; say "unmodified" in
+              ssfcms.md as well.
+           3. Optional, covers (c) for a change made before End starts: Begin stores a
+              digest of the last level's key and signature (the family's hash, n bytes),
+              End recomputes it first and returns false on a difference. Cost: two more
+              hash passes over at most 9.4 KB (1.3 KB for W8), 32 bytes of context. A
+              change made while End runs (a DMA or interrupt-driven receive) is still not
+              caught; no check can close that, only the rule.
+           The user's choice between 1 + 2 and 1 + 2 + 3.
+  Result : DONE 2026-12-04, by a third way the user chose once it was found (the digest
+           of option 3 was built first and replaced): Begin copies the last level's public
+           key (at most 56 bytes) into the context, and End checks against that copy.
+           SSFLMSContext_t has "key" in place of the "pub" pointer; End parses the copy
+           (and asserts it parses), so every length is the one Begin checked.
+           - (a), (b): the key memory is not read after Begin. pub is no longer needed
+             after Begin at all.
+           - (c): the attacker's key is never used. A change to the signature bytes alone
+             cannot produce an accept: End then checks (q', y', path') against the genuine
+             root with Q fixed at Begin, which is an LMS forgery when q' is the q Begin
+             hashed and a second preimage on Q otherwise. It can only turn a genuine
+             message into false. This also holds for a change made while End runs, which
+             the digest could not cover, and costs no hashing.
+           - Binding the signature (option 3) was dropped for that reason: with the key
+             fixed it adds nothing a test or an attacker can see (the digest build had
+             five surviving mutants in exactly that part).
+           - Cost: the context grows by 56 bytes (288 B on Cortex-M4 with a SHAKE family,
+             192 B without; SSFCMSStreamContext_t 312 B). SSFLMSVerify's stack is 1,368 B
+             (was 1,312 B); Begin, Update and End are unchanged (1,040 / 416 / 968 B).
+           - Unit test T12 (_SSFLMSUTBind) with vectors from the new
+             unittest/tools/gen_lms_oneleaf.py: per enabled family, a 2-level signature
+             whose buffer is changed between Begin and End in eight ways (the attacker's
+             key and signature written in, unknown and other types, I, a path byte); the
+             attacker's message is refused in every one, the genuine one accepted unless
+             the signature itself changed; bare trees with the key changed or cleared
+             after Begin. Before the fix T12 failed at the forged accept. Mutants that go
+             back to the caller's key memory in End, or copy the key without its root, are
+             caught.
+           - ssflms.md: a "Buffers while streaming" note with the rule (sig valid and
+             unmodified; pub not needed), what a change does and does not do, and the
+             receive-buffer case. ssfcms.md says "valid and unmodified".
+
+A02  Low  No test that a disabled hash family is refused                         DONE
+  Where  : unittest/_crypto/ssflms_ut.c:98, 387-423; ssflms_ut_oracle.h (each family's
+           vectors sit inside #if of its switch); ssflms.c:142, :163 (_SSFLMSFamilyOn).
+  Defect : The four family switches are a security control ("typecodes of a disabled
+           family are rejected like unknown ones"). The unit test compiles a disabled
+           family's vectors out instead of asserting that they fail. With either check
+           removed the other still refuses the key (the two types of a key must agree).
+           With both removed, a build with only SSF_LMS_CONFIG_ENABLE_SHA256_M32 accepts
+           SHA-256/192 keys and signatures (148 wrong verdicts in the harness), and the
+           unit test passes in that configuration and with the SHAKE families off. The
+           lms* config-matrix rows run this same test.
+  Impact : None in the code as written. A later change that lost the checks would let a
+           product that chose one family accept another (192-bit sets in a build meant for
+           256-bit ones), and nothing would show it.
+  Fix    : Keep one small vector per family compiled in always (an H5 W8 key, signature
+           and message, about 1.3 KB each) and assert that it verifies exactly when its
+           family is enabled.
+  Result : DONE 2026-12-04. ssflms_ut_oneleaf.h (gen_lms_oneleaf.py, each vector checked
+           by pyhsslms) is compiled into every build; T11 (_SSFLMSUTOneLeaf) asserts that
+           each family's H5 and H25 vectors verify exactly when the family is enabled, as a
+           bare tree, streamed and as HSS L = 1, and T12 that a disabled family's HSS key
+           is refused. With both checks removed the unit test now fails in the builds with
+           one family enabled (each of the four); with only the SHAKE families off it
+           still passes, because there the removal changes no verdict: a SHAKE key is then
+           hashed with SHA-256 and cannot verify.
+
+A03  Low  Length checks against short input are not covered                      DONE
+  Where  : ssflms.c:192 and :195 (_SSFLMSSigLen: "avail < 8", "avail < 8 + otsLen"), :202
+           (its fit test), :219 (_SSFLMSPubLen: "avail < 8"), :227 (its fit test), :358
+           (_SSFLMSPrepare: the least signature length); unittest/_crypto/ssflms_ut.c.
+  Defect : Six mutants that weaken or remove one of these tests survive the unit test,
+           under ASan + UBSan as well. Each reads past the end of a short signature or of
+           an inner key (4 bytes for the "avail" ones, a whole key or more for the fit
+           tests). The unit test does cut inputs short, but they sit in arrays larger than
+           the data (_utSig, _utCopy), so the read lands in the same array and the verdict
+           is still false. The audit's driver, which copies every input into an exact-size
+           block, stops all six.
+  Impact : None in the code as written; these are the checks that keep a truncated or
+           malformed signature from being read past its end, and the test would not notice
+           losing one.
+  Fix    : In the rejection test, place each shortened input at the END of its buffer (or
+           in an exact-size block), so the ASan build of the suite sees a read past it:
+           an HSS signature cut inside the first level's q, type and LMS type, after a
+           level's signature, and inside the inner key; a bare signature cut before its
+           LMS type.
+  Result : DONE 2026-12-04. T13 (_SSFLMSUTShort): prefixes of the RFC 8554 Test Case 1 HSS
+           signature and of its level 1 signature (the first 24 bytes, 10 bytes either
+           side of each field boundary, every 131st length), and every prefix of both
+           keys, each placed at the end of its buffer. T11 and T12 place their inputs the
+           same way. All six mutants are now caught by the ASan + UBSan build of the unit
+           test (they still pass a build without ASan, as an out-of-bounds read does).
+
+A04  Low  H25 has no test                                                        DONE
+  Where  : unittest/_crypto/ssflms_ut.c; ssflms.md "Test data" ("H25 has no vector (no
+           published one exists, and generating one takes hours)").
+  Defect : No unit test uses an H25 typecode. A mutant that gives the H25 codes a height of
+           24 passes the unit test. A valid H25 signature does not need the 2^25-leaf
+           tree: for one leaf, pick the authentication path at random and compute the root
+           from it. The audit's harness does this for all four families and four widths
+           at H25 (q = 0, 2^25 - 1 and inside; pyhsslms accepts them), and the module
+           passes.
+  Impact : None in the code as written. H25 differs only in the height table, the q bound
+           and the loop count, but those are exactly what is untested.
+  Fix    : Add one-leaf H25 vectors (W8, q = 0 and q = 2^25 - 1; one family is enough,
+           each family if the size is acceptable: about 2 KB a case) from a generator
+           script, checked by pyhsslms before they are written; correct the "Test data"
+           sentence.
+  Result : DONE 2026-12-04. H25 W8 one-leaf vectors at q = 0 and q = 2^25 - 1 for each of
+           the four families (T11), with q = 2^25, a changed q and a changed top path node
+           refused. The H25-as-24 mutant is caught. "Test data" in ssflms.md describes the
+           one-leaf vectors.
+
+A05  Nit  Two conversion warnings                                                DONE
+  Where  : ssflms.c:236 (_SSFLMSCoef: "8u - ((w * (uint8_t)(i % perByte)) + w)", the
+           product is an int: -Wsign-conversion); :454 (_SSFLMSRoot: "r = (1ul << tp->h)
+           + _SSFLMSGet32(sig)", unsigned long is 64 bits on LP64: gcc -Wconversion,
+           clang -Wshorten-64-to-32).
+  Defect : The values always fit (w <= 8; h <= 25 and q < 2^h).
+  Fix    : Cast: (uint8_t)(8u - (((uint32_t)w * (uint32_t)(i % perByte)) + w)) and
+           (uint32_t)((1ul << tp->h) + _SSFLMSGet32(sig)).
+  Result : DONE 2026-12-04. Both lines cast; gcc -Wconversion -Wsign-conversion and clang
+           -Weverything (less the project-wide ones named under Method) are clean.
+
+A06  Nit  Cost table flash figures are stale                                     DONE
+  Where  : ssflms.md "Cost": "Flash, ssflms.c 2,380 B" (Cortex-M4), "2,494 B" (M0+).
+  Defect : The objects are 2,397 B and 2,511 B (gcc 15.2.0 -Os). The Resources section of
+           the same file already says 2,397 B.
+  Fix    : Update the two cells.
+  Result : DONE 2026-12-04, with the figures after A01: the Cost table and Resources now
+           give 2,433 B (Cortex-M4) and 2,543 B (M0+), about 2,240 B with the SHA-256
+           families only, the 288 B / 192 B context and the 1,368 B / 1,352 B one-shot
+           stack; the range is 1,699 to 2,433 B of flash and 1,144 to 1,368 B of stack
+           (ranges.py), so the README row reads 1.7-2.4 KB and 1.1-1.4 KB.
+
+A07  Nit  SHAKE256 written over its own input                                    DONE
+  Where  : ssflms.c:445 (chain step), :458 (leaf), :479 (path node): _SSFLMSHash with out
+           inside in.
+  Defect : For the SHA-256 families _SSFLMSHash hashes into a local and copies, so the
+           overlap is harmless by construction. For the SHAKE families it passes the
+           overlapping pointers to SSFSHAKE256, which is safe only because that function
+           absorbs all input before it writes any output. Neither ssflms.c nor ssfsha3.md
+           says so. ssfsha3.c was reworked while this audit ran (4830a0c) and still
+           behaves that way; the SHAKE vectors would fail if it stopped.
+  Fix    : A comment at _SSFLMSHash naming the dependence, and one sentence in ssfsha3.md
+           that the one-shot output may overlap the input.
+  Result : DONE 2026-12-04. Both written (ssfsha3.md Notes; the header comment of
+           _SSFLMSHash).
+
+After the fixes:
+  - Unit test built on its own: passes at -O2 and under ASan + UBSan in the default
+    configuration, with each family enabled alone, with the SHAKE families off and with
+    SSF_LMS_CONFIG_MAX_LEVELS 1 and 3; gcc -Wall -Wextra -pedantic clean in each. gcov:
+    249 of 249 lines of ssflms.c, every branch executed. It runs in about 2 s.
+  - Differential harness, all 22,243 cases against the fixed module: 0 mismatches and 0
+    reports on x86-64 gcc ASan + UBSan (default, each family alone, 1 and 3 levels) and
+    clang ASan + UBSan; under clang MemorySanitizer; and on i686, MIPS, PowerPC and
+    m68k (the last three big-endian, under qemu).
+  - The three demonstrations of A01 rerun: (a) and (b) return the genuine verdict with no
+    report, (c) returns false.
+  - Mutation check rerun with 131 mutants (the 125, the A02 and A04 ones, four aimed at
+    the key copy): 108 caught, 7 of them only by the ASan build (the six of A03 and the
+    L / Nspk presence check). 23 survive: the 17 of S13; the two single family checks
+    (either one alone still refuses the key); both removed together and the level limit,
+    which a default build cannot show and the reduced builds catch (above; the level
+    limit with SSF_LMS_CONFIG_MAX_LEVELS 1); the 4 GiB chunking (S10); and Q begun from
+    the caller's key instead of the copy, which are the same bytes at that point.
+  - Config-matrix rows lmssha256, lmsm24, lmsshake, lmsoff, lmslevels1, sha3off and
+    p384off: 0 warnings, SSFLMS / SSFX509 / SSFCMS pass. tools/doccheck passes on
+    ssflms.md, ssfcms.md and ssfsha3.md; anchors resolve.
+  - Not rerun: the full suite, the long-message test (that code is unchanged), the
+    instruction counts under Cost (the one-shot path gains one 56-byte copy).
+
+Outside the scope, left for the user:
+  O1  ssfcms streaming has the same exposure where it does not go through ssflms. For a
+      signer with signed attributes, SSFCMSVerifyStreamBegin verifies the signer's chain and
+      SSFCMSVerifyStreamEnd then parses the signer certificate again from the message memory
+      (ssfcms.c:775, _SSFCMSVerifySignerSig) to get the key, and reads the signed attributes
+      and signature from it. If the message buffer changed after Begin, End would take the
+      key from whatever certificate bytes are then there. ssfcms.md states the rule
+      ("valid and unmodified until End", wording tightened under A01). Not tested here;
+      it would need its own fix (keeping the verified key, or a digest of the certificate)
+      and its own tests. The HSS path without signed attributes goes through
+      SSFLMSVerifyBegin, which reads the key only during Begin, and is covered by A01.
+
+
+SECTION 2: CHECKED AND FOUND SOUND
+==================================
+  S01  RFC 8554 / RFC 9858 conformance. Agrees with the reference on all 22,243 cases on
+       eight builds, with the RFC vectors through the unit test, and with pyhsslms through
+       the reference. All 80 parameter sets verify, H20 and H25 included, at both ends of
+       the leaf range.
+  S02  Parameter tables. Typecodes, n, p and ls match RFC 8554 Table 1 / 2 and RFC 9858
+       Table 1 / 2 for all 16 LM-OTS and 20 LMS codes; every wrong table entry tried is
+       caught by the unit test (16 mutants). SHA-256/192 is the leftmost 24 bytes of
+       SHA-256, SHAKE256/192 the first 24 bytes of SHAKE256.
+  S03  Memory safety on attacker input. No ASan, UBSan or MemorySanitizer report over the
+       harness, with inputs in exact-size blocks. Every read is preceded by its length
+       test; "sigLen - at" cannot wrap (each level's lengths are bounded by what is left).
+       The largest index into Q || Cksm(Q) is n + 1 for every set; the checksum is at
+       most 49,152.
+  S04  Exact lengths. A key or signature with bytes missing or added is refused at every
+       prefix length tried and with 1 to 2,000 extra bytes; so is an HSS signature whose
+       levels do not use it up exactly.
+  S05  HSS rules. L outside 1 .. SSF_LMS_CONFIG_MAX_LEVELS, Nspk != L - 1, a level
+       dropped, repeated or swapped: refused. Every upper level is verified before the
+       next key is used (removing or inverting that check is caught by the unit test).
+  S06  Hash family rules (SP 800-208 section 4). A key whose two types differ in family,
+       and an HSS signature whose levels differ in family, are refused in every
+       combination of the four families.
+  S07  q. A q of 2^h or more is refused. The explicit test is backed by the hash: without
+       it the leaf number differs from any real one and the root cannot match.
+  S08  Cost of a bad signature. The top level's parameters come from the trusted key, and
+       a lower level is reached only after the level above verified, so an attacker's
+       signature costs at most one LMS verification of the top key's parameters.
+  S09  Stream lifecycle. A false Begin is sticky; End and DeInit leave the context all
+       zero (checked on every harness case); a context can be begun again. Begin on a
+       context in use, and Update, End or DeInit on one not begun, halt.
+  S10  Long messages. SHA-256 input is fed in pieces of at most 2^31 bytes and its bit
+       count is 64 bits wide; 2^31 + 17 and 2^32 + 5 byte messages verify (Method).
+  S11  Contract checks. 43 SSF_REQUIRE lines; the unit test has 23 contract cases. The
+       four whose removal the unit test does not see (Update and End on a context not
+       begun; a NULL message with a length in the two one-shot calls) are backed by a
+       check further down that halts on the same input.
+  S12  Portability. Bytes are assembled and split explicitly; big-endian MIPS, PowerPC and
+       m68k and 32-bit i686 give the same results. No 64-bit arithmetic of its own; no
+       static or global state (.data and .bss are 0 bytes); the shifts and products are
+       written so a 16-bit int would not truncate (read, not built). On a 16-bit target
+       SSF_LMS_HSS_SIG_SIZE_MAX (74,988 at the defaults) does not fit an unsigned int.
+  S13  Mutants that survive without a finding (same verdict as the unchanged code on every
+       harness case): each typecode range bound, lower and upper, for both types (the
+       out-of-range code maps to a family no other type can match); "<" for "<=" in the
+       signature fit test (an exact fit leaves no room for the key that must follow); the
+       keyLen == 0 test in _SSFLMSPrepare (Begin has refused an empty key already); the q
+       test (S07); L = 0 (Nspk would have to be 2^32 - 1 levels); the top key test in
+       Begin (the same key is checked again before use, though the mutant reads an
+       uninitialised family first); the memset at the start of Begin (the caller zeroes
+       the context); the second "ctx->family ="; SSFSHAKEDeInit after each squeeze (the
+       next Begin re-initialises); the four contract checks of S11.
+  S14  The uninitialised-context rule. Begin's "not in use" check reads the context before
+       writing it, which is why the .md tells the caller to zero it first. A caller that
+       forgets has a 2^-32 chance of a spurious halt and no other effect.
+  S15  ssflms.md matches the code on the points checked: typecodes, formats, the rejection
+       list, sizes and size macros, the context size, the stack frames, the API contract.
+       A06 is the one difference found.

@@ -72,9 +72,16 @@ published test vectors are one part of the validation, not all of it (see
   - L is within 1 .. `SSF_LMS_CONFIG_MAX_LEVELS` and matches the signature's level count;
   - every length is exact; trailing bytes after the last signature are rejected.
 - Streaming: `SSFLMSVerifyBegin` checks the key, every type and length and every level but the
-  last, so a bad signature fails before any message byte is fed. The context then points into
-  `pub` and `sig`, which must stay valid and unmodified until `SSFLMSVerifyEnd` or
-  `SSFLMSVerifyDeInit`. After a false Begin, Update ignores its data and End returns false.
+  last, so a bad signature fails before any message byte is fed. After a false Begin, Update
+  ignores its data and End returns false.
+- Buffers while streaming: Begin copies the last level's public key into the context, so `pub`
+  is not needed after Begin. The context still points at the last level's signature inside
+  `sig`, which End reads: `sig` must stay valid (readable) until `SSFLMSVerifyEnd` or
+  `SSFLMSVerifyDeInit`. Keep it unmodified too: if its bytes change after Begin, End returns
+  false for a message that was genuine. A change cannot make End accept another message (the
+  key End checks against is the copy Begin verified) and cannot make it read outside the
+  `sigLen` bytes Begin checked. The usual way to get this wrong is to receive the signature
+  into a buffer and then reuse that buffer for the image chunks.
 - Signatures are public, so verification does not need to run in constant time.
 - Cost grows with the Winternitz width: each chain takes up to 2^w - 1 hash steps, so W8 keys
   give the smallest signatures and the slowest verification. The SHAKE families cost about 13
@@ -92,13 +99,13 @@ Measured for this version, gcc `-Os`, all four families enabled unless stated:
 
 | | Cortex-M4 (Thumb-2) | Cortex-M0+ (ARMv6-M) |
 |---|---|---|
-| Flash, `ssflms.c` | 2,380 B | 2,494 B |
-| Flash, `ssflms.c`, SHA-256 families only | about 2,210 B | |
+| Flash, `ssflms.c` | 2,433 B | 2,543 B |
+| Flash, `ssflms.c`, SHA-256 families only | about 2,240 B | |
 | Flash, `ssfsha2.c` / `ssfsha3.c` it uses | 1,330 / 1,708 B | 1,398 / 1,576 B |
 | Static RAM, `ssflms.c` | 0 B | 0 B |
-| `SSFLMSContext_t` | 232 B (136 B without SHAKE) | |
-| Stack, `SSFLMSVerify` or `SSFLMSVerifyTree` (context included) | 1,312 B | 1,296 B |
-| Stack, `SSFLMSVerifyBegin` / `Update` / `End` (context not included) | 1,040 / 416 / 968 B | 1,032 / 416 / 976 B |
+| `SSFLMSContext_t` | 288 B (192 B without SHAKE) | |
+| Stack, `SSFLMSVerify` or `SSFLMSVerifyTree` (context included) | 1,368 B | 1,352 B |
+| Stack, `SSFLMSVerifyBegin` / `Update` / `End` (context not included) | 1,040 / 416 / 968 B | 1,032 / 416 / 984 B |
 
 Instructions per verification (ARMv7-A Thumb-2 under qemu-arm, standing in for Cortex-M4):
 
@@ -139,14 +146,14 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 1.7–2.4 KB | — | 1.1–1.3 KB | — |
+| 1.7–2.4 KB | — | 1.1–1.4 KB | — |
 
 - **Levers:** the four family switches and `SSF_LMS_CONFIG_MAX_LEVELS` in
   [Configuration](#configuration). The low end is the SHA-256 family alone with one level
-  (1,703 B, 1,096 B of stack); the high end all four families and 8 levels (2,397 B,
-  1,312 B). The levels limit changes neither: levels are checked one after another.
+  (1,699 B, 1,144 B of stack); the high end all four families and 8 levels (2,433 B,
+  1,368 B). The levels limit changes neither: levels are checked one after another.
 - **Peak Stack** is `SSFLMSVerify()` or `SSFLMSVerifyTree()`, which hold an
-  `SSFLMSContext_t` (232 B with a SHAKE family enabled, 136 B without) in their frame. The
+  `SSFLMSContext_t` (288 B with a SHAKE family enabled, 192 B without) in their frame. The
   streaming calls need less, the context being the caller's: Begin 1,040 B, Update 416 B,
   End 968 B (all four families).
 - On Cortex-M0+ flash is about 5% larger and the stack within 16 B of these figures; see
@@ -190,8 +197,8 @@ signature that cannot verify; the message is then not needed, though Update and 
 be called (End returns false). Update feeds the message in pieces of any size. End returns the
 verdict and wipes the context, which may then be begun again; DeInit abandons a stream and wipes
 it. Calling Begin on a context in use, or Update, End or DeInit on one not begun, is a
-programming error and asserts. `pub` and `sig` must stay valid and unmodified until End or
-DeInit.
+programming error and asserts. `sig` must stay valid and unmodified until End or DeInit (see
+"Buffers while streaming" under [Notes](#notes)); `pub` is not used after Begin.
 
 ```c
 size_t ReadImage(uint8_t *buf, size_t bufSize);  /* The application's reader, 0 at the end */
@@ -249,5 +256,15 @@ Size macros, for buffers sized at compile time:
   that the oracle accepts but this module must refuse check the family rules.
 - Every rejection rule, built by editing the vectors, plus bit flips across keys, messages and
   signatures; every case also goes through the streaming calls in uneven pieces.
-- H25 has no vector (no published one exists, and generating one takes hours); it differs from
-  the other heights only in the loop bound and the q check.
+- One-leaf keys (`unittest/tools/gen_lms_oneleaf.py`, writing
+  `unittest/_crypto/ssflms_ut_oneleaf.h`): the key signs at one leaf and takes its authentication
+  path at random, the root being computed from it, so a valid signature of any height costs one
+  path of hashes. For each family an H5 tree and H25 trees at the first and the last leaf, each
+  checked by pyhsslms before it is written. These vectors are compiled into every build: the
+  test asserts that each verifies exactly when its family is enabled.
+- The same script writes, per family, a two-level HSS signature and the bytes an attacker would
+  put over its last level to have a stream accept another message; the test overwrites the
+  signature buffer between Begin and End in several ways and checks the rule under
+  "Buffers while streaming".
+- Keys and signatures cut short are placed at the end of their buffer, so that the
+  AddressSanitizer build of the suite reports any read past a truncated input.

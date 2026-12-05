@@ -59,8 +59,8 @@ are one part of the validation, not all of it (see [Test data](#test-data)).
 
   | | Stored secret | `ML-KEM-768` decapsulation (Thumb-2) | Extra stack |
   |---|---|---|---|
-  | Seed, [`SSFMLKEMDecapsFromSeed()`](#ssfmlkemdecapsfromseed) | 64 B | 7.1 M instructions | about 750 B more than `Decaps` |
-  | Expanded key, [`SSFMLKEMExpandKey()`](#ssfmlkemexpandkey) once, then [`SSFMLKEMDecaps()`](#ssfmlkemdecaps) | 1632 / 2400 / 3168 B | 4.0 M instructions | — |
+  | Seed, [`SSFMLKEMDecapsFromSeed()`](#ssfmlkemdecapsfromseed) | 64 B | 5.0 M instructions | about 750 B more than `Decaps` |
+  | Expanded key, [`SSFMLKEMExpandKey()`](#ssfmlkemexpandkey) once, then [`SSFMLKEMDecaps()`](#ssfmlkemdecaps) | 1632 / 2400 / 3168 B | 2.8 M instructions | — |
 
   The seed form suits a device that decapsulates rarely or keeps keys in small secure storage;
   the expanded form a device that decapsulates often and can hold the larger key.
@@ -165,35 +165,37 @@ each cell with `ssfsha3`'s default compact permutation, then its fast one
 
 | Set | KeyGen | ExpandKey | Encaps | Decaps | DecapsFromSeed | CheckEncapsKey | CheckDecapsKey |
 |-----|--------|-----------|--------|--------|----------------|----------------|----------------|
-| ML-KEM-512, Thumb-2 | 1,537 / 711 | 1,869 / 807 | 1,988 / 965 | 2,553 / 1,293 | 4,814 / 2,412 | 4.1 | 322 / 86 |
-| ML-KEM-768, Thumb-2 | 2,491 / 1,152 | 2,988 / 1,295 | 3,264 / 1,532 | 4,072 / 1,986 | 7,300 / 3,639 | 6.2 | 482 / 128 |
-| ML-KEM-1024, Thumb-2 | 4,053 / 1,809 | 4,715 / 1,999 | 5,034 / 2,278 | 6,089 / 2,861 | 11,126 / 5,339 | 8.2 | 642 / 170 |
-| ML-KEM-512, ARMv6-M | 2,114 / 1,015 | 2,600 / 1,187 | 2,719 / 1,359 | 3,454 / 1,780 | 6,528 / 3,335 | 5.4 | 472 / 158 |
-| ML-KEM-768, ARMv6-M | 3,411 / 1,631 | 4,139 / 1,888 | 4,475 / 2,172 | 5,531 / 2,757 | 9,872 / 5,005 | 8.1 | 707 / 236 |
-| ML-KEM-1024, ARMv6-M | 5,576 / 2,593 | 6,546 / 2,935 | 6,930 / 3,267 | 8,316 / 4,024 | 15,133 / 7,440 | 10.8 | 942 / 314 |
+| ML-KEM-512, Thumb-2 | 1,034 / 689 | 1,222 / 778 | 1,365 / 938 | 1,781 / 1,255 | 3,346 / 2,343 | 4.4 | 175 / 76 |
+| ML-KEM-768, Thumb-2 | 1,668 / 1,109 | 1,950 / 1,243 | 2,204 / 1,480 | 2,788 / 1,916 | 5,048 / 3,518 | 6.6 | 261 / 113 |
+| ML-KEM-1024, Thumb-2 | 2,671 / 1,733 | 3,046 / 1,911 | 3,342 / 2,191 | 4,097 / 2,748 | 7,557 / 5,139 | 8.7 | 348 / 150 |
+| ML-KEM-512, ARMv6-M | 1,443 / 965 | 1,736 / 1,121 | 1,886 / 1,294 | 2,421 / 1,693 | 4,571 / 3,183 | 5.4 | 275 / 138 |
+| ML-KEM-768, ARMv6-M | 2,308 / 1,534 | 2,747 / 1,768 | 3,053 / 2,051 | 3,810 / 2,604 | 6,857 / 4,740 | 8.1 | 411 / 206 |
+| ML-KEM-1024, ARMv6-M | 3,722 / 2,424 | 4,305 / 2,735 | 4,660 / 3,066 | 5,643 / 3,776 | 10,350 / 7,004 | 10.8 | 547 / 274 |
 
 On x86-64 (gcc `-O2`, time on a desktop CPU), microseconds per call, compact / fast:
 
 | Set | KeyGen | ExpandKey | Encaps | Decaps | DecapsFromSeed | CheckEncapsKey | CheckDecapsKey |
 |-----|--------|-----------|--------|--------|----------------|----------------|----------------|
-| ML-KEM-512 | 26 / 16 | 29 / 17 | 33 / 21 | 44 / 29 | 81 / 54 | 0.1 | 3.9 / 1.2 |
-| ML-KEM-768 | 41 / 26 | 48 / 28 | 52 / 34 | 69 / 45 | 121 / 83 | 0.1 | 5.6 / 1.8 |
-| ML-KEM-1024 | 66 / 41 | 75 / 44 | 81 / 51 | 101 / 65 | 185 / 121 | 0.2 | 7.8 / 2.5 |
+| ML-KEM-512 | 29 / 17 | 32 / 17 | 37 / 21 | 47 / 29 | 88 / 52 | 0.1 | 4.6 / 1.1 |
+| ML-KEM-768 | 48 / 29 | 53 / 27 | 59 / 34 | 75 / 44 | 134 / 80 | 0.2 | 6.9 / 1.6 |
+| ML-KEM-1024 | 78 / 45 | 83 / 42 | 90 / 50 | 111 / 63 | 203 / 117 | 0.2 | 9.2 / 2.2 |
 
-Instructions were counted under qemu-arm, gcc `-Os`, with ARMv7-A Thumb-2 standing in for
-Cortex-M4 and the module built for Cortex-M0+ in the same harness. Instructions are not cycles,
-but on Cortex-M4 most of these take one cycle: a whole ML-KEM-768 exchange (receiver key
-generation and decapsulation from the seed, sender encapsulation) is about 13.1 M instructions
-with the compact permutation, of the order of 80 ms at 168 MHz, and about 6.3 M (about 40 ms)
-with the fast one. The Keccak permutation is about two thirds of the time with the compact form
-and about a third with the fast one, so the fast form, for about 1 KB more flash in `ssfsha3`
-and 136 B (Cortex-M4) to 184 B (Cortex-M0+) more stack, halves every operation; it is the
-better choice wherever ML-KEM runs often or the flash is there.
-[`SSFMLKEMKeyGen()`](#ssfmlkemkeygen) is cheaper than
-[`SSFMLKEMExpandKey()`](#ssfmlkemexpandkey) because it produces only the encapsulation key.
-The H(ek) check makes [`SSFMLKEMDecaps()`](#ssfmlkemdecaps) about 15% dearer than the bare
+Instructions were counted under qemu-arm, gcc `-Os`, with the module built for Cortex-M4
+(the Thumb-2 rows) and for Cortex-M0+ (the ARMv6-M rows). Instructions are not cycles, but on
+Cortex-M4 most of these take one cycle: a whole ML-KEM-768 exchange (receiver key generation
+and decapsulation from the seed, sender encapsulation) is about 8.9 M instructions with the
+compact permutation, of the order of 55 ms at 168 MHz, and about 6.1 M (about 37 ms) with the
+fast one. The Keccak permutation is a little over half of the time with the compact form and
+about a third with the fast one, so the fast form, for about 1 KB more flash in `ssfsha3` and
+136 B (Cortex-M4) to 184 B (Cortex-M0+) more stack, takes about a third off every operation;
+it is the better choice wherever ML-KEM runs often or the flash is there. On x86-64 the
+compact permutation, which is written for 32-bit cores, costs more, and the fast form saves
+about 40%. [`SSFMLKEMKeyGen()`](#ssfmlkemkeygen) is cheaper than
+[`SSFMLKEMExpandKey()`](#ssfmlkemexpandkey) on the ARM cores because it produces only the
+encapsulation key; on x86-64 its call for entropy takes that back.
+The H(ek) check makes [`SSFMLKEMDecaps()`](#ssfmlkemdecaps) about 10% dearer than the bare
 decapsulation with the compact permutation (about 6% with the fast one); the 7.2 check in
-[`SSFMLKEMEncaps()`](#ssfmlkemencaps) costs about 0.2%.
+[`SSFMLKEMEncaps()`](#ssfmlkemencaps) costs about 0.3%.
 
 <a id="test-data"></a>
 
@@ -465,7 +467,7 @@ SSFCryptSecureZero(senderSecret, sizeof(senderSecret));
 ### Keeping the expanded key
 
 A receiver that decapsulates often expands the seed once and keeps the 2,400-byte key in RAM;
-each decapsulation then takes about 44% fewer instructions (see [Key forms](#key-forms)).
+each decapsulation then takes about 45% fewer instructions (see [Key forms](#key-forms)).
 
 <!-- doccheck: body -->
 ```c

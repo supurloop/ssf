@@ -3043,6 +3043,25 @@ D94  Resource range levers (ranges.cfg).
   560..576 B. SSFFSVol_t 760 B (min) .. 3296 B (max); SSFFSSim_t 168 B.
   doccheck: ssffs.md 20 blocks, ssffssim.md 16 blocks, pass. Links and anchors checked.
 
+25.6 Review pass (2026-12-05, after FS-V04 and FS-M10)
+  Checked against the code at 2b7f4b7: every public function, option (defaults and limits),
+  outcome, Stat field and reclaim step order matches; resources re-measured and unchanged
+  (ssffs 10,515..11,497 B flash, 1,616..2,488 B stack; ssffssim 2,078 B, 584..600 B;
+  SSFFSVol_t 760..3,300 B; SSFFSSim_t 208 B); internal links and anchors resolve.
+  Fixed:
+  - ssffs.md sizing formula was short in ~5% of random file sets (132 / 3000 at P = 1,
+    172 / 3000 at P = 16; extent records and the gap below SSF_FS_MIN_EXTENT were not
+    counted). The divisor is now SECTOR_SIZE - H - R - MIN_EXTENT: 0 short in 3000 + 3000,
+    one sector more than needed in ~24%. Harness: up to 12 files, 0..600 or 0..6000 bytes,
+    300 random rewrites, then maxWriteBytes >= largest.
+  - ssffs.md: Remove on a full volume (FS-M10, D106).
+  - ssffssim.md: a cut or failure no op reaches stays armed (isCutArmed / isFailArmed);
+    clear it before reusing the device.
+  Not documented, on purpose: the SSF_FS_THREAD_SYNC_* macros (internal, derived from
+  SSF_CONFIG_ENABLE_THREAD_SUPPORT); the on-flash record layout (ssffs.md has no format
+  section).
+  Awaiting the user's review (Done = docs reviewed).
+
 
 26. FS-V01 DETAILED PLAN: POWER-CUT SUITE
 -----------------------------------------

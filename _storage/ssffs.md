@@ -189,15 +189,20 @@ void AppFSIdle(SSFFSVol_t *vol)
 on top of every file's current version and the reserve sector. As a starting point:
 
 ```text
-sectors  >= 1 + ceil((sum of all files + largest file + overhead) / (SSF_FS_SECTOR_SIZE - H))
+sectors  >= 1 + ceil((sum of all files + largest file + overhead) / D)
 overhead  = R x (number of files + 2), plus 16 bytes per file on encrypted volumes,
             plus each file's padding to SSF_FS_PROGRAM_UNIT
+D         = SSF_FS_SECTOR_SIZE - H - R - SSF_FS_MIN_EXTENT
 H, R      = 74 and 40 bytes at SSF_FS_PROGRAM_UNIT 1; 128 and 64 at 16 (sector header, record)
 ```
 
-A file larger than one sector's free space is split into extents, each with its own R-byte
-record. Check the result on the host before choosing: load the worst-case set of files
-into an `ssffssim` volume, then confirm that `maxWriteBytes` still covers the largest file:
+D allows, in every sector, for one more record and a gap below `SSF_FS_MIN_EXTENT`: a file
+larger than one sector's free space is split into extents, each with its own R-byte record,
+and a piece smaller than the minimum extent goes to a fresh sector. Against random sets of up
+to 12 files, rewritten at random, the formula was never short and was one sector more than
+needed about a quarter of the time. Check the result on the host before choosing: load the
+worst-case set of files into an `ssffssim` volume, then confirm that `maxWriteBytes` still
+covers the largest file:
 
 <!-- doccheck: include ssffs.h -->
 ```c

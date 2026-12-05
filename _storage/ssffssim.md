@@ -47,8 +47,14 @@ faults: power cuts (clean, torn or sparse), device failures, bit decay and unrea
 
   The cut op returns `false` and the device stays powered off: every read, program and erase then
   returns `false` with no effect until `SSFFSSimPowerOn()`. Contents survive power-off.
+
+  A cut that no op reaches stays armed and keeps counting down through later calls, until it
+  fires or another `SSFFSSimCutAt()` replaces it. `sim->isCutArmed` reads `false` once it has
+  fired. A sweep that ends when the op under test completes should clear a leftover cut, for
+  example by arming one at `UINT32_MAX`, before it goes on using the device.
 - **Device failure.** `SSFFSSimFailAt()` makes the n-th op from now return `false` with no
-  effect, and leaves power on. A cut armed for the same op wins.
+  effect, and leaves power on. A cut armed for the same op wins. A failure no op reaches stays armed
+  in the same way (`sim->isFailArmed`).
 - **Decay and read errors.** `SSFFSSimFlipBit()` inverts one stored bit (charge loss, a
   disturbed cell). A program may land on an erased byte that decayed; the instance tracks up
   to `SSF_FS_SIM_MAX_DECAYED` (8) such bytes until they are programmed or their sector is

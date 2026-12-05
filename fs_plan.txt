@@ -93,6 +93,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-V04 done 2026-12-04 (29.4).
              FS-M10 detailed plan written 2026-12-04 (section 30); D105..D107 approved
              2026-12-05 as recommended.
+             FS-M10 done 2026-12-05 (30.5).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3723,3 +3724,32 @@ D107 Restore the reserve first for tombstones too (amends D101's "tombstones unc
 30.4 Done when
   The tests above pass at P = 16 and 1 and in every features.sh ssffs row; ssffs.md
   updated (Remove never FULL, slot format bits); results in 30.5.
+
+30.5 Results (2026-12-05)
+  - D105: SSF_FS_SLOT_FLAG_GEN_MASK (0x06) / _GEN_ONE in ssffs.h; _SSFFSIsSlotValid accepts
+    the two bits; _SSFFSCopyRecord writes generation + 1 mod 4; _SSFFSIsSourceOf picks the
+    relocation source for duplicate extents and duplicate tombstones in _SSFFSMountResolve.
+    Format v1 (unreleased): slot flags bits 1-2 now valid. No RAM change.
+  - D106: _SSFFSPlan takes keep (empty sectors to keep); _SSFFSMakeRoom, when no step makes
+    room for a tombstone, plans it with keep 0 (the reserve).
+  - D107: the restore-first loop in _SSFFSMakeRoom runs for tombstones too.
+  - Tests (TDD; each failed before its fix at P = 16 and 1): _SSFFSUTCutSplit (sizes from
+    the region macros; clean, torn and sparse cut at every op of the write; gated on
+    SSF_FS_UT_STD and _MIN_EXT_256, its layout needs the 256-byte minimum extent),
+    _SSFFSUTRemoveRepeat, _SSFFSUTRemoveZeroLive (2 sectors), _SSFFSUTCopyGen (6 moves,
+    wraps, survives remount); slot codec accepts 0x02 / 0x06, rejects 0x08. The model test's
+    whole-volume run now asserts every Remove and an empty sector after every write.
+    Mutation check: D105, D106, D107 each reverted alone fail CutSplit, RemoveRepeat and
+    RemoveZeroLive respectively, at P = 16 and 1.
+  - features.sh ssffs rows (14, thread0 included): all build with 0 warnings and pass.
+    Cross --ssffs: 12 targets pass at P = 16 and 1. ASan/UBSan pass at P = 16 and 1.
+    build-arm.sh: 0 warnings (the 3 POSIX socket files as before).
+  - Coverage (module-only, P = 16 and 1 union): lines 1388 / 1409 (98.5%), branches taken
+    1210 / 1460 (82.9%); every new line runs; the 21 lines not run are the same as 29.4.
+  - Resources: flash 10,515 / 10,583 / 11,497 B (min / default / max, +68..144 B), stack
+    unchanged (1,616 / 1,680 / 2,488 B); ssffs.md's 10-11 KB and 1.6-2.4 KB stand.
+  - Timing (CPU, loaded machine): P = 16 4.42 s (was 4.28), P = 1 4.60 s (was 4.65); the
+    5 s budget stands, not raised.
+  - ssffs.md: Remove on a full volume (the tombstone goes in the reserve; FULL only after a
+    device failure has left no erased sector). ssffs.md documents no on-flash slot layout,
+    so the format change is recorded here only.

@@ -68,6 +68,8 @@ extern "C" {
 #define SSF_FS_SLOT_REGION (SSF_FS_SLOT_PROG_SIZE + SSF_FS_PROGRAM_UNIT)  /* + status unit */
 #define SSF_FS_HEADER_FLAG_ENCRYPTED (0x01u)
 #define SSF_FS_SLOT_FLAG_TOMBSTONE (0x01u)
+#define SSF_FS_SLOT_FLAG_GEN_MASK (0x06u)   /* Copy generation, + 1 mod 4 per relocation (D105) */
+#define SSF_FS_SLOT_FLAG_GEN_ONE (0x02u)
 
 /* Most extents in one file version (section 20.2): relocation never splits an extent */
 #define SSF_FS_EXTENT_MAX_LEN (SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION - SSF_FS_SLOT_REGION)

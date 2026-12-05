@@ -60,6 +60,7 @@
 #define SSF_FS_UT_WORK_64 (SSF_FS_WORK_BUF_SIZE <= 64u)
 /* Runaway bound on a cut or fail-at sweep; small work buffers take many ops per write */
 #define SSF_FS_UT_MAX_OPS (100000ul)
+#define SSF_FS_UT_NO_CUT (0xfffffffful)       /* A cut op index never reached: disarms */
 #define SSF_FS_UT_STD (SSF_FS_UT_SECTOR_4K && SSF_FS_UT_SECTORS_12 && SSF_FS_UT_FILES_32 && \
                        SSF_FS_UT_FILE_12K)
 
@@ -323,7 +324,9 @@ static void _SSFFSUTSlotCodec(void)
     /* Malformed fields rejected even with a good CRC */
     SSF_ASSERT(_SSFFSUTSlotModDecodes(0, 0x5au));
     SSF_ASSERT(_SSFFSUTSlotModDecodes(0, 0x5bu) == false);
-    SSF_ASSERT(_SSFFSUTSlotModDecodes(1, 0x02u) == false);
+    SSF_ASSERT(_SSFFSUTSlotModDecodes(1, 0x02u));          /* Copy generations (D105) */
+    SSF_ASSERT(_SSFFSUTSlotModDecodes(1, 0x06u));
+    SSF_ASSERT(_SSFFSUTSlotModDecodes(1, 0x08u) == false);
     SSF_ASSERT(_SSFFSUTSlotModDecodes(1, 0x80u) == false);
     SSF_ASSERT(_SSFFSUTSlotModDecodes(2, 3) == false);
     SSF_ASSERT(_SSFFSUTSlotModDecodes(3, 0) == false);
@@ -381,7 +384,7 @@ static void _SSFFSUTSlotCodec(void)
     slot.extIndex = slot.extCount;
     SSF_ASSERT_TEST(_SSFFSSlotEncodeForTest(&slot, buf, sizeof(buf)));
     _SSFFSUTKnownSlot(&slot);
-    slot.flags = 0x02u;
+    slot.flags = 0x08u;
     SSF_ASSERT_TEST(_SSFFSSlotEncodeForTest(&slot, buf, sizeof(buf)));
     _SSFFSUTKnownSlot(&slot);
     slot.offset = (uint16_t)(SSF_FS_HEADER_REGION - SSF_FS_PROGRAM_UNIT);
@@ -2507,6 +2510,192 @@ static void _SSFFSUTReclaimCutReserve(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Runs app reclaim until it has nothing more to do (bounded).                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTReclaimAll(SSFFSVol_t *vol)
+{
+    bool more = true;
+    uint16_t n;
+
+    for (n = 0; more && (n < 64u); n++) SSF_ASSERT(SSFFSReclaim(vol, &more, NULL));
+    SSF_ASSERT(more == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a cut while relocating a file's two extents into the reserve (D105): Mount keeps   */
+/* the source copies, so the reserve comes back and the volume keeps working.                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCutSplit(void)
+{
+    /* f0 leaves 1040 B in the first sector; rewritten, it puts a piece there and the rest in */
+    /* the second, leaving that 1040 + 224 B; the next write's lazy reclaim gathers f0 into  */
+    /* the second (224 B left) and f2 fills the third but 192 B. Writing f1 then relocates  */
+    /* f0's two extents into the reserve, since that leaves 224 B of active room over 192.  */
+    const size_t cap = SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION;
+    const SSFFSUTWrite_t w[] =
+    {
+        { "f0", cap - SSF_FS_SLOT_REGION - 1040u, 1 },
+        { "f0", cap - (2u * SSF_FS_SLOT_REGION) - 224u, 2 },
+        { "f2", cap - SSF_FS_SLOT_REGION - 192u, 3 }
+    };
+    SSFFSVol_t vol;
+    SSFFSSimCut_t kind;
+    uint32_t k;
+    bool isDone;
+
+    _SSFFSUTScript(w, SSF_FS_UT_COUNT(w), 3);
+    for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
+    {
+        for (k = 0; ; k++)
+        {
+            SSF_ASSERT(k < SSF_FS_UT_MAX_OPS);
+            _SSFFSUTRestoreN(&vol, 3);
+            SSFFSSimCutAt(&_ssfFSUTSim, k, kind);
+            (void)SSFFSWriteFile(&vol, "f1", _SSFFSUTPattern(1083, 4), 1083, NULL);
+            isDone = _ssfFSUTSim.isCutArmed;  /* The write ended before op k */
+            SSFFSSimCutAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT, SSF_FS_SIM_CUT_CLEAN);
+            SSFFSSimPowerOn(&_ssfFSUTSim);
+            SSFFSUnmount(&vol);
+            if (isDone) break;
+            _SSFFSUTRemountRaw(&vol, 3);
+            _SSFFSUTCheckRead(&vol, "f0", w[1].len, 2, SSF_FS_OUTCOME_OK);
+            _SSFFSUTCheckRead(&vol, "f2", w[2].len, 3, SSF_FS_OUTCOME_OK);
+            _SSFFSUTReclaimAll(&vol);
+            SSF_ASSERT(_SSFFSUTEmpties(&vol) >= 1u);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "m", 16, 5, SSF_FS_OUTCOME_OK));
+            SSF_ASSERT(SSFFSRemove(&vol, "f0", NULL));
+            _SSFFSUTRemount(&vol);
+            _SSFFSUTCheckAbsent(&vol, "f0");
+            _SSFFSUTCheckRead(&vol, "f2", w[2].len, 3, SSF_FS_OUTCOME_OK);
+            _SSFFSUTCheckRead(&vol, "m", 16, 5, SSF_FS_OUTCOME_OK);
+            SSFFSUnmount(&vol);
+        }
+        SSF_ASSERT(k > 6u);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the copy generation of the slot at loc (D105).                                        */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFFSUTGenAt(const SSFFSLoc_t *loc)
+{
+    uint8_t buf[SSF_FS_SLOT_PROG_SIZE];
+    SSFFSSlot_t slot;
+
+    SSF_ASSERT(SSFFSSimRead(&_ssfFSUTSim, ((uint32_t)loc->sector * SSF_FS_SECTOR_SIZE) +
+                            SSF_FS_HEADER_REGION + ((uint32_t)loc->slot * SSF_FS_SLOT_REGION),
+                            buf, sizeof(buf)));
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(buf, sizeof(buf), &slot));
+    return (uint8_t)((slot.flags & SSF_FS_SLOT_FLAG_GEN_MASK) / SSF_FS_SLOT_FLAG_GEN_ONE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests copy generations (D105): a written record is generation 0 and each relocation adds */
+/* 1 mod 4, surviving a remount.                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCopyGen(void)
+{
+    SSFFSVol_t vol;
+    SSFFSLoc_t at;
+    uint8_t gen = 0;
+    uint8_t moves = 0;
+    uint16_t n;
+
+    /* A cold file "g" moves whenever lazy reclaim takes its sector for the hot file's space */
+    _SSFFSUTFresh(&vol, 3);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "g", 100, 1, SSF_FS_OUTCOME_OK));
+    at = _SSFFSUTEntry(&vol, "g")->current.ext[0];
+    SSF_ASSERT(_SSFFSUTGenAt(&at) == 0);
+    for (n = 0; (moves < 6u) && (n < 2000u); n++)
+    {
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "h", 1500, (uint8_t)n, SSF_FS_OUTCOME_OK));
+        if (memcmp(&at, &_SSFFSUTEntry(&vol, "g")->current.ext[0], sizeof(at)) == 0) continue;
+        at = _SSFFSUTEntry(&vol, "g")->current.ext[0];
+        gen = (uint8_t)((gen + 1u) & 3u);
+        SSF_ASSERT(_SSFFSUTGenAt(&at) == gen);
+        moves++;
+    }
+    SSF_ASSERT(moves == 6u);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckRead(&vol, "g", 100, 1, SSF_FS_OUTCOME_OK);
+    SSF_ASSERT(_SSFFSUTGenAt(&_SSFFSUTEntry(&vol, "g")->current.ext[0]) == gen);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests Removes in a row on a full volume (D106): when no reclaim step makes room, the     */
+/* tombstone uses the reserve, and reclaim then restores it.                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTRemoveRepeat(void)
+{
+    /* "z" (0 B) and "a" leave the first sector a slot and a minimum extent (+16) of room;  */
+    /* "b" puts a minimum extent there and the rest in the second sector, leaving the       */
+    /* allowance plus a slot. Removing "z" uses that allowance; then the only dead space is */
+    /* z's slot, so removing "a" has room only in the reserve                               */
+    const size_t cap = SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION;
+    const size_t aLen = cap - (3u * SSF_FS_SLOT_REGION) - SSF_FS_MIN_EXTENT - 16u;
+    const size_t bLen = SSF_FS_MIN_EXTENT + 16u + cap - (4u * SSF_FS_SLOT_REGION);
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+
+    _SSFFSUTFresh(&vol, 3);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", aLen, 1, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "z", 0, 2, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "b", bLen, 3, SSF_FS_OUTCOME_OK));
+    outcome = SSF_FS_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSRemove(&vol, "z", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    outcome = SSF_FS_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    _SSFFSUTReclaimAll(&vol);
+    SSF_ASSERT(_SSFFSUTEmpties(&vol) >= 1u);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckAbsent(&vol, "z");
+    _SSFFSUTCheckAbsent(&vol, "a");
+    _SSFFSUTCheckRead(&vol, "b", bLen, 3, SSF_FS_OUTCOME_OK);
+    outcome = SSF_FS_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSRemove(&vol, "b", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckAbsent(&vol, "b");
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a Remove right after a cut while relocating into the reserve of a 2-sector volume  */
+/* (D107): the zero-live destination is erased before the tombstone is placed.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTRemoveZeroLive(void)
+{
+    SSFFSVol_t vol;
+    SSFFSSimCut_t kind;
+    uint32_t k;
+    bool result;
+
+    _SSFFSUTScript(_ssfFSUTTwoSec, SSF_FS_UT_COUNT(_ssfFSUTTwoSec), 2);
+    for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
+    {
+        for (k = 0; ; k++)
+        {
+            SSF_ASSERT(k < SSF_FS_UT_MAX_OPS);
+            _SSFFSUTRestoreN(&vol, 2);
+            SSFFSSimCutAt(&_ssfFSUTSim, k, kind);
+            result = SSFFSReclaim(&vol, NULL, NULL);
+            SSFFSSimPowerOn(&_ssfFSUTSim);
+            SSFFSUnmount(&vol);
+            if (result) break;
+            _SSFFSUTRemountRaw(&vol, 2);
+            SSF_ASSERT(SSFFSRemove(&vol, "c", NULL));
+            SSF_ASSERT(_SSFFSUTEmpties(&vol) >= 1u);
+            _SSFFSUTRemount(&vol);
+            _SSFFSUTCheckAbsent(&vol, "c");
+            _SSFFSUTCheckRead(&vol, "a", 600, 3, SSF_FS_OUTCOME_OK);
+            _SSFFSUTCheckRead(&vol, "b", 600, 4, SSF_FS_OUTCOME_OK);
+            SSFFSUnmount(&vol);
+        }
+        SSF_ASSERT(k > 6u);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns the next value of a test xorshift32 generator.                                        */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFFSUTRand(uint32_t *state)
@@ -4263,12 +4452,11 @@ static void _SSFFSUTEndurance(void)
 /* scaled to the volume, one op in 8 cut (clean, torn or sparse) at a seeded op; after each cut  */
 /* and every 500 ops a remount checks every file against a shadow model (the cut op's file old   */
 /* or new) and the _SSFFSCheckForTest walker; FULL only when the file does not fit (Stat         */
-/* maxWriteBytes). Unless isWhole (files up to the whole volume), every write leaves an empty    */
-/* sector (DR08, D101) and every Remove succeeds; at whole-volume fill neither holds yet (D104). */
+/* maxWriteBytes); every write leaves an empty sector (DR08, D101, D105) and every Remove        */
+/* succeeds (D106, D107), with files up to the whole volume too.                                 */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_FS_UT_MODEL_SECTORS ((SSF_FS_MAX_SECTORS < 8u) ? SSF_FS_MAX_SECTORS : 8u)
 #define SSF_FS_UT_MODEL_FILES ((SSF_FS_MAX_FILES < 6u) ? SSF_FS_MAX_FILES : 6u)
-#define SSF_FS_UT_MODEL_NO_CUT (0xfffffffful)
 
 typedef struct
 {
@@ -4300,7 +4488,7 @@ static void _SSFFSUTModelRemount(SSFFSVol_t *vol, SSFFSUTModelFiles_t *m, int16_
     uint8_t f;
     bool ok;
 
-    SSFFSSimCutAt(&_ssfFSUTEndSim, SSF_FS_UT_MODEL_NO_CUT, SSF_FS_SIM_CUT_CLEAN);
+    SSFFSSimCutAt(&_ssfFSUTEndSim, SSF_FS_UT_NO_CUT, SSF_FS_SIM_CUT_CLEAN);
     SSFFSSimPowerOn(&_ssfFSUTEndSim);
     SSFFSUnmount(vol);
     memset(vol, 0, sizeof(SSFFSVol_t));
@@ -4333,8 +4521,7 @@ static void _SSFFSUTModelRemount(SSFFSVol_t *vol, SSFFSUTModelFiles_t *m, int16_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Runs ops seeded ops on a fresh volume with files of up to the volume / (files x div) bytes;   */
-/* isWhole is div 1.                                                                             */
+/* Runs ops seeded ops on a fresh volume with files of up to the volume / (files x div) bytes.   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState)
 {
@@ -4350,7 +4537,6 @@ static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState)
     uint32_t i;
     uint8_t seed;
     uint8_t f;
-    bool isWhole = (div == 1u);
     bool isCut;
     bool more;
     bool ok;
@@ -4387,7 +4573,7 @@ static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState)
                 m.exists[f] = true;
                 m.len[f] = len;
                 m.seed[f] = seed;
-                SSF_ASSERT(isCut || isWhole || (_SSFFSUTEmpties(&vol) >= 1u));
+                SSF_ASSERT(isCut || (_SSFFSUTEmpties(&vol) >= 1u));
             }
             else if (outcome == SSF_FS_OUTCOME_FULL)
             {
@@ -4402,7 +4588,7 @@ static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState)
         {
             ok = SSFFSRemove(&vol, name, &outcome);
             if (ok) m.exists[f] = false;
-            else SSF_ASSERT(isCut || (isWhole && (outcome == SSF_FS_OUTCOME_FULL)));
+            else SSF_ASSERT(isCut);
             if (isCut) _SSFFSUTModelRemount(&vol, &m, ok ? -1 : (int16_t)f, false, 0, 0);
         }
         else
@@ -4483,6 +4669,14 @@ void SSFFSUnitTest(void)
 #if SSF_FS_UT_STD && SSF_FS_UT_WORK_64
     _SSFFSUTReclaimCuts();
     _SSFFSUTReclaimCutReserve();
+#endif
+#if SSF_FS_UT_STD
+    _SSFFSUTCopyGen();
+    _SSFFSUTRemoveRepeat();
+    _SSFFSUTRemoveZeroLive();
+#endif
+#if SSF_FS_UT_STD && SSF_FS_UT_MIN_EXT_256
+    _SSFFSUTCutSplit();
 #endif
 #if SSF_FS_UT_STD
     _SSFFSUTReclaimSpace();

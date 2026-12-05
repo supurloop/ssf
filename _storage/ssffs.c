@@ -232,7 +232,8 @@ static bool _SSFFSIsSlotValid(const SSFFSSlot_t *slot)
 {
     SSF_REQUIRE(slot != NULL);
 
-    if ((slot->flags & (uint8_t)~SSF_FS_SLOT_FLAG_TOMBSTONE) != 0) return false;
+    if ((slot->flags & (uint8_t)~(SSF_FS_SLOT_FLAG_TOMBSTONE | SSF_FS_SLOT_FLAG_GEN_MASK)) != 0)
+    { return false; }
     if (_SSFFSIsNameValid(slot->name) == false) return false;
     if (slot->flags & SSF_FS_SLOT_FLAG_TOMBSTONE)
     {
@@ -886,6 +887,21 @@ static bool _SSFFSIsVersionComplete(const SSFFSVol_t *vol, SSFFSVersion_t *ver,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if slot is the relocation source of the copy at loc, one copy generation older   */
+/* (D105): an interrupted relocation is then undone. Also true if loc cannot be read.            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsSourceOf(const SSFFSVol_t *vol, const SSFFSSlot_t *slot, const SSFFSLoc_t *loc)
+{
+    SSFFSSlot_t copy;
+
+    SSF_REQUIRE((vol != NULL) && (slot != NULL) && (loc != NULL));
+
+    if (_SSFFSReadSlot(vol, loc->sector, loc->slot, &copy) == false) return true;
+    return (((uint8_t)(copy.flags - slot->flags) & SSF_FS_SLOT_FLAG_GEN_MASK) ==
+            SSF_FS_SLOT_FLAG_GEN_ONE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Resolves current, previous and tombstone of every pending entry by descending passes (D81).   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
@@ -913,7 +929,8 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
         f = _SSFFSFind(vol, slot.name);
         if ((f < 0) || (scr[f].isPending == false)) continue;
         ent = &vol->entry[f];
-        if (((ent->flags & SSF_FS_ENTRY_HAS_TOMB) == 0) || (slot.sequence > ent->tombSequence))
+        if (((ent->flags & SSF_FS_ENTRY_HAS_TOMB) == 0) || (slot.sequence > ent->tombSequence) ||
+            ((slot.sequence == ent->tombSequence) && _SSFFSIsSourceOf(vol, &slot, &ent->tomb)))
         {
             ent->flags |= SSF_FS_ENTRY_HAS_TOMB;
             ent->tombSequence = slot.sequence;
@@ -954,9 +971,12 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
             else if (slot.sequence < ver->sequence) continue;
             if ((slot.extCount != ver->extCount) || (slot.fileCRC != sc->fileCRC))
             { sc->isBad = true; }
-            if (sc->isBad || (sc->mask & (1ul << slot.extIndex))) continue;
+            if (sc->isBad) continue;
 
-            /* Any copy whose extent CRC passes (duplicates from relocation, D27) */
+            /* Any copy whose extent CRC passes (duplicates from relocation, D27); of two, the */
+            /* relocation source (D105)                                                         */
+            if ((sc->mask & (1ul << slot.extIndex)) &&
+                (_SSFFSIsSourceOf(vol, &slot, &ver->ext[slot.extIndex]) == false)) continue;
             crc = SSF_CRC32_INITIAL;
             if (_SSFFSCRCData(vol, i, slot.offset, slot.length, &crc) && (crc == slot.extCRC))
             {
@@ -1398,11 +1418,13 @@ static uint16_t _SSFFSNextEmpty(const SSFFSVol_t *vol, const bool *used)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Plans where len stored bytes go (D28, D83): the active sector first, then empty sectors by    */
-/* lowest erase count, never the last empty sector (reserve, DR08). For a file (not isTomb) the  */
-/* plan must also leave room for one tombstone (two slots, D97) outside the reserve. Returns     */
-/* the number of pieces, 0 if it does not fit.                                                   */
+/* lowest erase count, keeping keep of them (1: the reserve, DR08; 0 only for a tombstone that  */
+/* no reclaim step can make room for, D106). For a file (not isTomb) the plan must also leave    */
+/* room for one tombstone (two slots, D97) outside the reserve. Returns the number of pieces, 0  */
+/* if it does not fit.                                                                           */
 /* --------------------------------------------------------------------------------------------- */
-static uint8_t _SSFFSPlan(const SSFFSVol_t *vol, uint32_t len, bool isTomb, SSFFSPiece_t *pieces)
+static uint8_t _SSFFSPlan(const SSFFSVol_t *vol, uint32_t len, bool isTomb, uint16_t keep,
+                          SSFFSPiece_t *pieces)
 {
     bool used[SSF_FS_MAX_SECTORS];
     uint32_t rem = len;
@@ -1449,7 +1471,7 @@ static uint8_t _SSFFSPlan(const SSFFSVol_t *vol, uint32_t len, bool isTomb, SSFF
     /* Empty sectors, keeping one in reserve */
     while ((n == 0) || (rem > 0))
     {
-        if ((usedEmpties + 1u) >= empties) return 0;
+        if ((usedEmpties + keep) >= empties) return 0;
         if (n >= SSF_FS_MAX_EXTENTS) return 0;
         i = _SSFFSNextEmpty(vol, used);
         piece = SSF_MIN(rem, (uint32_t)SSF_FS_EXTENT_MAX_LEN);
@@ -1970,6 +1992,9 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
     if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) &&
         (_SSFFSCRCData(vol, v, slot.offset, slot.length, &crc) == false))
     { return SSF_FS_OUTCOME_CORRUPT; }
+    /* The copy is one generation newer, so Mount keeps the source until v is obsolete (D105) */
+    slot.flags = (uint8_t)((slot.flags & (uint8_t)~SSF_FS_SLOT_FLAG_GEN_MASK) |
+                           ((slot.flags + SSF_FS_SLOT_FLAG_GEN_ONE) & SSF_FS_SLOT_FLAG_GEN_MASK));
     if (_SSFFSWriteExtent(vol, dest, &slot, NULL, SSF_FS_SECTOR_OFFSET(v) + slot.offset, loc) ==
         false) return SSF_FS_OUTCOME_DEVICE;
     _SSFFSMoveLive(vol, v, dest, SSF_FS_SLOT_REGION +
@@ -2167,8 +2192,9 @@ static SSFFSOutcome_t _SSFFSAppStep(SSFFSVol_t *vol, bool isDo)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Plans len stored bytes (_SSFFSPlan), running lazy reclaim steps until they fit (D29).        */
-/* Returns OK with *n pieces, FULL, or DEVICE.                                                   */
+/* Plans len stored bytes (_SSFFSPlan), running lazy reclaim steps until they fit (D29); a      */
+/* tombstone no step can make room for uses the reserve (D106). Returns OK with *n pieces,       */
+/* FULL, or DEVICE.                                                                              */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSMakeRoom(SSFFSVol_t *vol, uint32_t len, bool isTomb,
                                      SSFFSPiece_t *pieces, uint8_t *n)
@@ -2179,8 +2205,10 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSFFSVol_t *vol, uint32_t len, bool isTomb,
     SSF_REQUIRE((vol != NULL) && (pieces != NULL) && (n != NULL));
 
     /* No empty sector, as after an interrupted reclaim: restore the reserve (DR08) before a  */
-    /* write uses any space; if no step is possible (an excluded sector, D31) go on as before */
-    for (steps = 0; (isTomb == false) && (_SSFFSEmptiesOf(vol->sector, vol->sectorCount) == 0) &&
+    /* write or tombstone uses any space (D101, D107: else a tombstone can land in a zero-live */
+    /* sector and keep it from being erased); if no step is possible (an excluded sector,      */
+    /* D31) go on as before                                                                     */
+    for (steps = 0; (_SSFFSEmptiesOf(vol->sector, vol->sectorCount) == 0) &&
                     (steps < SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount)); steps++)
     {
         result = _SSFFSSpaceStep(vol, true);
@@ -2190,13 +2218,22 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSFFSVol_t *vol, uint32_t len, bool isTomb,
 
     for (steps = 0; ; steps++)
     {
-        *n = _SSFFSPlan(vol, len, isTomb, pieces);
+        *n = _SSFFSPlan(vol, len, isTomb, 1u, pieces);
         if (*n > 0) return SSF_FS_OUTCOME_OK;
-        if (steps >= SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount)) return SSF_FS_OUTCOME_FULL;
+        if (steps >= SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount)) break;
         result = _SSFFSSpaceStep(vol, true);
-        if (result == SSF_FS_OUTCOME_UNCHANGED) return SSF_FS_OUTCOME_FULL;
+        if (result == SSF_FS_OUTCOME_UNCHANGED) break;
         if (result != SSF_FS_OUTCOME_OK) return result;
     }
+
+    /* Remove never fails FULL: its tombstone may use the reserve, which reclaim restores once */
+    /* the removed file's space is dead (D106)                                                  */
+    if (isTomb)
+    {
+        *n = _SSFFSPlan(vol, len, true, 0u, pieces);
+        if (*n > 0) return SSF_FS_OUTCOME_OK;
+    }
+    return SSF_FS_OUTCOME_FULL;
 }
 
 /* --------------------------------------------------------------------------------------------- */

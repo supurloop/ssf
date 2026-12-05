@@ -82,7 +82,7 @@ module uses no heap: all state lives in a caller-owned volume struct.
   | `UNCHANGED` | `WriteFile` (true), `Reclaim` (true) | Data already stored; no flash activity. `Reclaim`: nothing to do. |
   | `OLDER_VERSION` | `ReadFile`, `Size` (true) | The newest version is unreadable; the previous version is returned. |
   | `NOT_FOUND` | `ReadFile`, `Size`, `ListNext` (false); `Remove` (true) | No such file (`ListNext`: no more files). |
-  | `FULL` | `WriteFile`, `Remove` (false) | Not enough space, even after reclaim. |
+  | `FULL` | `WriteFile`, `Remove` (false) | Not enough space, even after reclaim. `Remove` only after a device failure has left no erased sector. |
   | `TOO_MANY_FILES` | `WriteFile`, `Mount` (false) | The index holds `SSF_FS_MAX_FILES` files already. |
   | `BUF_TOO_SMALL` | `ReadFile` (false) | Nothing copied; `*readLen` is the file size. |
   | `CORRUPT` | `ReadFile` (false) | The file's content is lost; other files are unaffected. |
@@ -642,6 +642,11 @@ by reclaim. Removing a missing file programs nothing.
 **Returns:** `true` with `OK`, or `NOT_FOUND` when there was no such file. `false` with `FULL`
 or `DEVICE` (the file is still there). If only the copy of the deletion record fails, the file
 is removed and the call returns `true`; reclaim rewrites the pair later.
+
+A full volume does not stop deletes: when reclaim cannot make room for the deletion record, it
+goes in the reserve sector, and the next write's reclaim (or `SSFFSReclaim()`) restores the
+reserve from the space the delete freed. `FULL` is left only for a volume that a device failure
+has left with no erased sector.
 
 <!-- doccheck: include ssffs.h -->
 ```c

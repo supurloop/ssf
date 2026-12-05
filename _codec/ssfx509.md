@@ -175,7 +175,9 @@ X.509 v3 certificate support per RFC 5280, built on [`ssfasn1`](ssfasn1.md):
   must also match the signing key's algorithm: ECDSA needs an `id-ecPublicKey` key, RSA PKCS#1
   v1.5 an `rsaEncryption` key, RSA-PSS an `rsaEncryption` or `id-RSASSA-PSS` key, and Ed25519 an
   `id-Ed25519` key; ECDSA and Ed25519 algorithm parameters must be absent (RFC 5758 §3.2,
-  RFC 8410 §3), so a NULL there fails verification.
+  RFC 8410 §3), so a NULL there fails verification. RSA PKCS#1 v1.5 parameters
+  (`rsaEncryption` and `sha256/384/512WithRSAEncryption`) must be NULL (RFC 4055 §5) or
+  absent, which some signers write; anything else fails verification.
 - **Trust anchors.** An anchor's own Basic Constraints and Key Usage are not checked (RFC 5280
   leaves anchor constraints to policy), so put only CA certificates in the trust store. A copy of
   an anchor sent in the chain, as many TLS servers send the root, is never on the path (the path

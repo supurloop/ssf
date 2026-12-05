@@ -124,6 +124,8 @@ typedef struct SSFCMSVerifyResult
     uint8_t signerIndex;
     SSFX509Name_t signerSubject;       /* views into the signer certificate DER */
     bool hasSigningTime;
+    bool hasSignedAttrs;               /* true: signature covers the signed attributes, which */
+                                       /* bind the content; false: it covers the content      */
     uint64_t signingTime;
 } SSFCMSVerifyResult_t;
 

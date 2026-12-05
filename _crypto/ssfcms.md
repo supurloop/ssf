@@ -45,11 +45,12 @@ the module verifies, it does not sign.
 - **Algorithms.** Digests SHA-256, SHA-384 and SHA-512 (RFC 5754), and SHAKE256 with a 64-byte
   output (RFC 8702) when [`ssfsha3`](ssfsha3.md) is built. Signatures as
   [`ssfx509`](../_codec/ssfx509.md) supports them: `ecdsa-with-SHA256` / `-SHA384` on P-256 or
-  P-384 keys (the hash may not be longer than the curve order), `rsaEncryption` with the hash taken
-  from the digest algorithm (RFC 3370), `sha256/384/512WithRSAEncryption`, `id-RSASSA-PSS` with
-  parameters (RFC 4056), `id-Ed25519` paired with SHA-512 (RFC 8419), and
-  `id-alg-hss-lms-hashsig` paired with the tree's hash (RFC 9708; see **HSS / LMS signers** in
-  [Notes](#notes)). SHA-1 and MD5 are rejected.
+  P-384 keys (a hash longer than the curve order is truncated, as `ssfx509` does for
+  certificates), `rsaEncryption` with the hash taken from the digest algorithm (RFC 3370),
+  `sha256/384/512WithRSAEncryption` (for these four the parameters must be `NULL` or
+  absent), `id-RSASSA-PSS` with parameters (RFC 4056),
+  `id-Ed25519` paired with SHA-512 (RFC 8419), and `id-alg-hss-lms-hashsig` paired with the
+  tree's hash (RFC 9708; see **HSS / LMS signers** in [Notes](#notes)). SHA-1 and MD5 are rejected.
 - **Versions.** `SignedData` version 1 or 3; `SignerInfo` version 1 with `issuerAndSerialNumber`
   or version 3 with `subjectKeyIdentifier`. A version that disagrees with the identifier form
   fails the parse.
@@ -75,11 +76,17 @@ the module verifies, it does not sign.
   (RFC 5652 §5.3) or carrying any of `content-type`, `message-digest`, `signing-time` or
   `CMSAlgorithmProtection` more than once or with other than exactly one value (§11), or a
   `CMSAlgorithmProtection` without its `signatureAlgorithm` (RFC 6211 §2) returns `false`.
-  Unknown attributes such as S/MIME capabilities are left unread. Two places inside
+  Unknown attributes such as S/MIME capabilities are left unread. Three places inside
   `signedAttrs` are not held to this: bytes after an `Attribute`'s value `SET` are not
-  rejected, and an unknown attribute is not checked for at least one value or for being
-  repeated. Both lie inside the signed bytes, which are hashed verbatim, so they cannot alter
-  what the signature covers.
+  rejected; an unknown attribute is not checked for at least one value or for being
+  repeated; and bytes after the `signatureAlgorithm` of a `CMSAlgorithmProtection`, such as
+  a `macAlgorithm` beside it, are not rejected. All three lie inside the signed bytes, which
+  are hashed verbatim, so they cannot alter what the signature covers. Two more are in the
+  `certificates` set, which no signature covers: an entry with any tag other than `SEQUENCE`
+  is skipped, not only the `[0]` to `[3]` of `CertificateChoices`; and a `SEQUENCE` that is
+  not a certificate is retained, counts toward
+  [`SSF_CMS_CONFIG_MAX_CERTS`](#cfg-max-certs), and is passed over when the signer is
+  looked up and the chain is built. Neither changes which certificates are trusted.
 - **The content digest comes from the caller.** The primary use is a detached signature over a
   file the caller has already hashed. [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest) takes that
   digest and its algorithm; [`SSFCMSGetDigestAlg()`](#ssfcmsgetdigestalg) says which algorithm a
@@ -112,6 +119,16 @@ the module verifies, it does not sign.
   through `SSFX509VerifySignature()`, so a public key taken from the message is never used before
   its certificate is trusted (the same order as OpenSSL `CMS_verify`). The first signer that
   passes every step wins; the result reports which one.
+- **Accept only the form your signer issues.** A signature covers either the signed attributes
+  or the content, and nothing in it says which (RFC 5652 §5.4). So anyone holding a genuine
+  message with signed attributes can build a second one: remove `signedAttrs` and give the
+  attributes, encoded as a `SET`, as the content. The same signature verifies, for content the
+  signer never issued as content. That content is not the attacker's choice (it is the 80 to
+  200 bytes of attributes of one genuine signature), but it is not an image either. The module
+  accepts both forms, as OpenSSL does, so the application makes the choice: after a verify
+  returns `true`, compare `hasSignedAttrs` in the [result](#type-result) with the form its
+  signer issues, and refuse the other. For a stream the same can be done before Begin, on
+  `sd.signers[signerIndex].signedAttrs` being `NULL` or not.
 - **Streaming detached content.** [`SSFCMSVerifyStreamBegin()`](#ssfcmsverifystreambegin),
   [`SSFCMSVerifyStreamUpdate()`](#ssfcmsverifystreamupdate) and
   [`SSFCMSVerifyStreamEnd()`](#ssfcmsverifystreamend) verify detached content fed in chunks of
@@ -232,9 +249,9 @@ Options live in [`_opt/ssfcms_opt.h`](../_opt/ssfcms_opt.h).
 | Macro | Default | Description |
 |-------|---------|-------------|
 | <a id="cfg-max-der-len"></a>`SSF_CMS_CONFIG_MAX_DER_LEN` | `8192` | Longest `ContentInfo` [`SSFCMSParse()`](#ssfcmsparse) accepts. A detached signature with a three-certificate chain is about 4 KB; one with an HSS signer (H5 W8) and its certificate about 3 KB, more with taller trees, larger `w` or more levels. |
-| <a id="cfg-max-signers"></a>`SSF_CMS_CONFIG_MAX_SIGNERS` | `2` | `SignerInfo` entries retained; more fail the parse. |
+| <a id="cfg-max-signers"></a>`SSF_CMS_CONFIG_MAX_SIGNERS` | `2` | `SignerInfo` entries retained; more fail the parse. 1 to 255, checked at compile time. |
 | <a id="cfg-max-certs"></a>`SSF_CMS_CONFIG_MAX_CERTS` | `4` | Embedded certificates retained; more fail the parse. Sizes the chain the verifier can assemble, at most this + 1. [`SSF_X509_CONFIG_MAX_CHAIN_DEPTH`](../_codec/ssfx509.md#cfg-max-chain-depth) must be at least this + 1 (a compile-time `#error`); see **Chain depth sizing** in [Notes](#notes). |
-| <a id="cfg-max-digest-algs"></a>`SSF_CMS_CONFIG_MAX_DIGEST_ALGS` | `2` | `digestAlgorithms` entries retained; more fail the parse. |
+| <a id="cfg-max-digest-algs"></a>`SSF_CMS_CONFIG_MAX_DIGEST_ALGS` | `2` | `digestAlgorithms` entries retained; more fail the parse. 1 to 255, checked at compile time. |
 | <a id="cfg-max-signed-attrs-len"></a>`SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN` | `512` | Largest `signedAttrs` encoding the verifier can re-tag; sizes an on-stack buffer. OpenSSL's default set is about 150 bytes. |
 
 The unit-test entry point is gated by `SSF_CONFIG_CMS_UNIT_TEST` in `ssfport.h`.
@@ -267,7 +284,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | <a id="type-cert"></a>`SSFCMSCert_t` | Struct | One embedded certificate as a DER span: `der` / `derLen`. |
 | <a id="type-signer"></a>`SSFCMSSignerInfo_t` | Struct | One `SignerInfo`: `version`; the identifier as `sidIssuerRaw` / `sidSerial` (version 1) or `sidSkid` (version 3); `digestAlgOidRaw`; the whole `signedAttrs` TLV (`NULL` if absent) with the decoded `contentTypeOidRaw`, `messageDigest`, `hasSigningTime` / `signingTime`, and `hasAlgProtection` with `apDigestAlgOidRaw`, `apSigAlgOidRaw`, `apSigAlgParams`; `sigAlgOidRaw` / `sigAlgParams`; `signature`. Each pointer has its `Len`. |
 | <a id="type-signeddata"></a>`SSFCMSSignedData_t` | Struct | Parsed `SignedData`: `version`; `digestAlgOidRaw[]` / `digestAlgsLen`; `eContentTypeOidRaw`; `hasEContent` with `eContent` / `eContentLen`; `certs[]` / `certsLen`; `signers[]` / `signersLen`. |
-| <a id="type-result"></a>`SSFCMSVerifyResult_t` | Struct | `signerIndex`, `signerSubject` (an [`SSFX509Name_t`](../_codec/ssfx509.md#type-name) into the signer certificate), `hasSigningTime` / `signingTime`. |
+| <a id="type-result"></a>`SSFCMSVerifyResult_t` | Struct | `signerIndex`, `signerSubject` (an [`SSFX509Name_t`](../_codec/ssfx509.md#type-name) into the signer certificate), `hasSigningTime` / `signingTime`, and `hasSignedAttrs`: `true` when the signature covered the signed attributes, `false` when it covered the content itself (see **Accept only the form your signer issues** in [Notes](#notes)). |
 | <a id="type-stream"></a>`SSFCMSStreamContext_t` | Struct | Caller-owned state of one streaming verification; zero it before the first Begin. Its fields are private. |
 
 <a id="functions"></a>
@@ -386,6 +403,7 @@ void VerifyFile(const uint8_t *sigDer, uint32_t sigDerLen, const uint8_t *rootDe
                                &res))
         {
             /* Signed by res.signerSubject, trusted via rootDer; res.signingTime if present */
+            /* A signer that always signs attributes: also require res.hasSignedAttrs       */
         }
     }
 }
@@ -506,7 +524,8 @@ void VerifyImage(const uint8_t *sigDer, uint32_t sigDerLen, const uint8_t *rootD
     }
     if (SSFCMSVerifyStreamEnd(&ctx, &res))
     {
-        /* The image is signed by res.signerSubject, trusted via rootDer */
+        /* The image is signed by res.signerSubject, trusted via rootDer; refuse it if */
+        /* res.hasSignedAttrs is not the form the signer issues                        */
     }
 }
 ```

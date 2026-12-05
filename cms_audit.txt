@@ -1,0 +1,381 @@
+SSFCMS: SECURITY AND CORRECTNESS AUDIT
+===============================================================================
+Audit date : 2026-12-04
+Scope      : _crypto/ssfcms.c / .h and _opt/ssfcms_opt.h against _crypto/ssfcms.md, RFC 5652
+             (SignedData), RFC 5754, RFC 6211, RFC 8419, RFC 8702 and RFC 9708;
+             unittest/_crypto/ssfcms_ut.c as the module's regression test. Code at commit
+             bc302c6 (branch mqtt), which already holds the stream fix of lms_audit.txt O1.
+             Line numbers are at that commit. ssfasn1, ssfx509, the hashes and the
+             signature modules are used as they stand; ssfx509 was read where ssfcms calls
+             it (SSFX509VerifySignatureKey) and is otherwise tested here only through
+             ssfcms.
+Threat     : The message comes from the attacker (any bytes, up to the configured length),
+             and so does the content. The trust anchors, the time and the caller's
+             structures are trusted. Nothing is secret: the module only verifies. A forged
+             accept is the failure that matters: content, a signer or a signer name the
+             anchors do not vouch for. A crash or an out-of-bounds read on attacker input
+             comes next. A contract check (SSF_REQUIRE) halting on an app mistake is by
+             design.
+Method     : - Read ssfcms.c end to end against the RFCs and ssfcms.md: every tag, every
+               "is empty" test, the order of the checks per signer (chain before key use),
+               every length that sizes a copy or a compare, the stream lifecycle, and the
+               expressions for a 16-bit int.
+             - Message builder (scratch, not in the repo): Python DER encoder and CMS
+               SignedData builder written for this audit from RFC 5652, sharing no code
+               with ssfcms.c. Keys and certificates from the openssl CLI (P-256 root and
+               intermediate; P-256, P-384, RSA-2048 and Ed25519 code-signing leaves; leaves
+               with each Key Usage / EKU variant, expired, not yet valid, self-signed,
+               serials of several forms); signatures from "openssl pkeyutl". Every message
+               has one thing wrong, or nothing.
+             - Oracle: OpenSSL 4.0.3 CMS_verify in the same process (purpose "any" and
+               "code signing"), on every case that has no HSS signer. OpenSSL is laxer in
+               some places and stricter in others, so the rule checked is: every message
+               ssfcms accepts and OpenSSL does not, and every one the other way round, is
+               explained (lists under "Checked and found correct").
+             - Driver (scratch): copies each message and each content piece into an
+               exact-size heap block; runs SSFCMSParse, SSFCMSVerifyDigest with each of
+               the four digests of the content, SSFCMSVerifyAttached, and the stream for
+               every signer index and one past the last (random piece sizes, empty pieces,
+               Begin / DeInit / Begin); checks that a false result is all zero, that the
+               context is all zero after End and DeInit, that End is false after a false
+               Begin, and that the reported signer index is the one streamed.
+                 - 255 built cases: 68 expected valid, 128 expected invalid, 59 compared
+                   with OpenSSL only. Algorithms and forms; attribute rules (missing,
+                   repeated, several values, wrong type, bad time); CMSAlgorithmProtection;
+                   digest and signature algorithm pairings; signer identifier and version
+                   rules; limits (signers, certificates, digest algorithms, signedAttrs at
+                   504 to 513 bytes); trailing bytes at each level; certificate policy
+                   (Key Usage, EKU, validity, anchors, a CA as signer, two certificates
+                   with one issuer and serial); two signers with either one bad.
+                 - 49,679 mutants of 19 valid messages (7 built here; 12 of the
+                   repository's HSS fixtures, all four families, with and without signed
+                   attributes, attached and detached). Each element of the DER tree, the
+                   certificates included, is in turn deleted, duplicated, emptied, swapped
+                   with its neighbour, given a NULL before or after, a long-form or
+                   indefinite length, another tag, one byte less, one byte more; one bit
+                   is flipped in every byte (every third byte for 10 of the HSS messages);
+                   every prefix of two messages, and bytes appended.
+               Builds:
+                 x86-64 gcc -O2                                  baseline
+                 x86-64 gcc -O1 -fsanitize=address,undefined     same verdicts, 0 reports
+                 x86-64 gcc -O3, tracing compiled out            same verdicts
+                 i686, MIPS32 big-endian, PowerPC32 big-endian   same verdicts on 237 built
+                   -O2 (qemu-user, project cross-test image)     cases and 3,806 mutants
+             - Fuzzing (scratch): libFuzzer target over Parse and every verify entry
+               point, clang ASan + UBSan, seeded with 264 of the messages above:
+               4,090,388 runs on 10 workers, 0 crashes, 0 reports.
+             - Mutation check of the unit test: 140 single defects seeded into a copy of
+               ssfcms.c, one at a time, unit test built on its own, plain and then under
+               ASan + UBSan. 113 are caught. 27 survive: A03.
+             - Unit test coverage (gcov, -O0): 576 of 580 lines; the 4 are the two
+               refusals ssfcms.md lists as unreachable. Every branch but 12 executed, 77%
+               of branch outcomes taken.
+             - Warnings: gcc -O2 -Wall -Wextra -pedantic -Wundef -Wshadow -Wcast-align
+               -Wcast-qual -Wstrict-prototypes -Wmissing-prototypes -Wformat=2
+               -Wnull-dereference -Wconversion -Wsign-conversion: clean, with tracing on
+               and off. gcc -fanalyzer: clean. clang -Weverything: clean apart from the
+               project's reserved-identifier naming, struct padding and
+               -Wunsafe-buffer-usage. Cortex-M4 and Cortex-M0+ -Os -Wall -Wextra -pedantic
+               -Werror: clean.
+             Not done: the full suite was not run. The configuration rows, tools/doccheck
+             and the size and stack figures were checked on this same code for commit
+             bc302c6 and were not repeated. No library or test file was changed.
+Status     : No defect found in the verification: no forged signer, signer name or
+             attacker-chosen content is accepted on any case, on any build, with no
+             out-of-bounds read and no undefined behaviour. One finding is a property of
+             CMS that the module inherits and does not mention (A01). One is a missing
+             check in ssfx509 that ssfcms relies on (A02). One is gaps in the unit test
+             (A03). Three are nits (A04 to A06). All DONE 2026-12-05 (results under each
+             finding).
+
+
+SUMMARY
+-------
+  ID   Severity  Where                         Finding                              State
+  A01  Low       ssfcms.c:793-798, 1086-1096,  The signed attributes of a genuine   DONE
+                 1334-1351; ssfcms.md          signature verify as the content of
+                                               a message without signed attributes
+  A02  Low       ssfx509.c:3620-3699           RSA PKCS#1 v1.5 signature algorithm  DONE
+                 (called at ssfcms.c:801)      parameters are not checked: any
+                                               bytes are accepted
+  A03  Low       ssfcms_ut.c                   16 seeded defects that change a      DONE
+                                               verdict or a result pass the unit
+                                               test; 3 contract checks untested
+  A04  Nit       ssfcms.md:47-48               Says a hash longer than the curve    DONE
+                                               order is refused; it is accepted
+  A05  Nit       ssfcms.c:324-332, 513-519,    Three lenient places in Parse that   DONE
+                 703; ssfcms.md:71-82          ssfcms.md does not list
+  A06  Nit       ssfcms.c:42-44;               No compile-time bound on the         DONE
+                 ssfcms.h:109, 118             signer and digest-algorithm limits
+
+
+SECTION 1: FINDINGS
+===================
+
+A01  Low  Signed attributes accepted as content                                  DONE
+  Where  : ssfcms.c:793-798 (the signature covers eContent when there are no signed
+           attributes), :1086-1096 (one-shot rule for that form), :1334-1351 (stream rule
+           for that form); ssfcms.md "Verification order" and "HSS / LMS signers".
+  What   : With signed attributes the signature covers the attributes re-tagged as a SET.
+           Without them it covers the content. Nothing in the signature says which form
+           it was made for. So anyone holding a genuine message with signed attributes can
+           build a second message: remove signedAttrs, and give the DER SET of those
+           attributes as the content. The same signature verifies, and the module reports
+           the genuine signer for a "content" the signer never issued as content.
+  Shown  : - ECDSA P-256: the built message verifies through SSFCMSVerifyAttached and
+             SSFCMSVerifyDigest. OpenSSL CMS_verify accepts it too.
+           - HSS / LMS, all four families, from the repository's own fixture M1 (signed
+             attributes, detached): with signedAttrs removed, the stream verifies the
+             attribute SET fed as detached content, and SSFCMSVerifyAttached verifies it as
+             attached content. The real content then fails, as it should.
+  Limits : The content is not chosen by the attacker: it is the 80 to 200 bytes of
+           attributes of one genuine signature (content type, message digest, signing
+           time). It is not a firmware image, and a loader that checks any image header
+           refuses it. The reverse (a signature made without attributes re-used as one
+           with attributes) needs the signer to sign content that is itself a DER
+           attribute set naming the attacker's digest; a signer who signs that for an
+           attacker can be given the attacker's image directly.
+  Why    : This is a known property of RFC 5652 section 5.4 and OpenSSL behaves the same.
+           It matters here because the module's use is firmware, both forms are accepted
+           by default, and the document says nothing of it. An application that issues
+           only one form has no reason to accept the other.
+  Fix    : (a) ssfcms.md: state the property and tell the application to accept only
+               the form its signer issues: sd.signers[i].signedAttrs is NULL or not,
+               checked before Begin for a stream or on res.signerIndex after a one-shot
+               call.
+           (b) In addition, report the form in SSFCMSVerifyResult_t (a bool), so the
+               check is one comparison on the result.
+           Recommended: (a) and (b). A policy argument on every verify call would change
+           the interface for little more.
+  Result : DONE 2026-12-05, (a) and (b) as the user chose. Both forms are still accepted.
+           - ssfcms.h: SSFCMSVerifyResult_t gains bool hasSignedAttrs, true when the
+             signature covered the signed attributes, false when it covered the content.
+             ssfcms.c sets it where the result is filled (the signature check and the HSS
+             stream without attributes); it is false on a failed verify.
+           - ssfcms_ut.c: asserted true for ECDSA and HSS with attributes (one-shot and
+             stream, and over a result preset to 0xA5), false for ECDSA without
+             attributes (attached, VerifyAttached and VerifyDigest) and the HSS stream
+             without. Before the code change the test failed at the first HSS assert. A
+             mutant that always reports true is caught.
+           - ssfcms.md: a note "Accept only the form your signer issues" with the
+             property and the check; the field in the type table; a line in each example.
+           Checked with the CMS unit test alone (gcc -O2); the full suite was not run.
+
+A02  Low  RSA PKCS#1 v1.5 signature parameters are not checked                   DONE
+  Where  : ssfx509.c:3620-3699 (SSFX509VerifySignatureKey, the rsaEncryption and
+           sha256/384/512WithRSAEncryption branch never reads sigAlgParamsOpt); reached
+           from ssfcms.c:801.
+  What   : For these four algorithms the parameters must be NULL (RFC 4055 section 5;
+           absent is tolerated in practice). The ECDSA, Ed25519 and HSS branches require
+           them absent and the RSA-PSS branch parses them. The PKCS#1 branch accepts
+           anything.
+  Shown  : A valid RSA-2048 message verifies unchanged with the parameters replaced by an
+           empty SEQUENCE, an OID, two NULLs, "05 81 00" (a NULL with a long-form length),
+           and a 64-byte OCTET STRING, under rsaEncryption and under
+           sha256WithRSAEncryption. OpenSSL accepts four of the five.
+  Effect : No forged accept: the key, the hash and the signed bytes are unchanged. The
+           SignerInfo's signatureAlgorithm is outside the signature unless
+           CMSAlgorithmProtection is present, so the same signature has many accepted
+           encodings; an application that identifies a message by a hash of its bytes
+           (a deny list, a replay record) can be given a different-looking copy. With
+           CMSAlgorithmProtection a difference from the protected copy is refused (shown).
+           The same branch verifies certificate signatures, where the algorithm is inside
+           the signed TBS.
+  Fix    : In that branch, refuse parameters that are neither absent nor the two bytes
+           05 00. The change is in ssfx509.c and needs a test there and one here.
+  Result : DONE 2026-12-05, as recommended.
+           - ssfx509.c: the PKCS#1 v1.5 branch of SSFX509VerifySignatureKey refuses
+             parameters that are neither absent nor exactly 05 00, before any hashing.
+             This holds for every caller (CMS signers, certificate signatures).
+           - ssfx509_ut.c: for rsaEncryption and sha256WithRSAEncryption, 05 00 and
+             absent verify; an empty SEQUENCE, an OID, two NULLs, 05 81 00, an OCTET
+             STRING, a lone 05 and 05 01 do not. Mutants with the check off, the tag
+             unchecked, the length byte unchecked or longer parameters accepted are all
+             caught.
+           - ssfcms_ut.c: the RSA PKCS#1 fixture with its parameters changed to 30 00
+             and to 04 00 parses and is refused. Before the code change it verified.
+           - ssfx509.md and ssfcms.md state the rule.
+           Checked with the CMS, X.509 and TLS unit tests alone (gcc -O2); the full
+           suite was not run.
+
+A03  Low  Unit-test gaps                                                         DONE
+  Where  : unittest/_crypto/ssfcms_ut.c.
+  What   : Of 140 seeded defects the unit test catches 113. Of the 27 survivors, 16
+           change a verdict or a result, 3 remove a contract check, and 8 change nothing
+           (listed under "Checked and found correct"). The audit driver sees every one of
+           the 16.
+             ssfcms.c  Seeded defect                                   Missing test
+             :152      a span equal to a prefix of the other compares  an OID, issuer or
+                       equal                                           serial one byte short
+             :211      attached content digested with SHA-512 for a    SHA-384 signer,
+                       SHA-384 signer                                  attached content
+             :212      attached content digested with SHA-256 for a    SHA-512 signer,
+                       SHA-512 signer                                  attached content
+             :370      message-digest attribute allowed twice          two message-digest
+             :373      message-digest with several values              two values in one
+             :381      signing-time with several values                two values in one
+             :390      CMSAlgorithmProtection with several values      two values in one
+             :450      bytes after issuerAndSerialNumber's serial      one element more
+             :618      bytes after eContent in EncapsulatedContentInfo one element more
+             :645      bytes after signerInfos in SignedData           one element more
+             :703      an embedded certificate that does not parse     junk SEQUENCE before
+                       ends the search for the signer                  the signer's
+             :717      an anchor that does not parse ends the search   junk anchor before
+                                                                       a self-signed signer
+             :843      only the first digestAlgorithms entry is        signer's digest
+                       compared                                        listed second
+             :941      message-digest length not compared              a 31-byte digest
+             :1181     SSFCMSVerifyAttached tries the first signer     two signers,
+                       only                                            attached, first bad
+             :1428     stream result always reports signer 0 for an    HSS signer without
+                       HSS signer without attributes                   attributes, index 1
+           Contract checks with no test: SSFCMSVerifyDigest trustCount 0 (:1143), the
+           context marker in SSFCMSVerifyStreamUpdate (:1390) and SSFCMSVerifyStreamEnd
+           (:1446).
+  Fix    : One test per row; the in-test builder (_utBuildCms) makes all but the two
+           attached-digest rows directly, and those need a SHA-384 and a SHA-512 signer
+           with attached content. Then rerun the seeded defects.
+  Result : DONE 2026-12-05. Tests only; no library change.
+           - ssfcms_ut.c: one test for each of the 16 rows and each of the 3 contract
+             checks, marked "cms_audit A03". The builder gained the fields they need
+             (two message-digest attributes; two values in message-digest, signing-time
+             and CMSAlgorithmProtection; a message-digest one byte long; junk after the
+             serial, after the eContent [0] and after signerInfos; certificates ahead of
+             the signer's; a chosen second digestAlgorithms entry) and signs with SHA-384
+             when the signature algorithm is ecdsa-with-SHA384.
+           - Where a row was tested differently from the table: :152 by a
+             digestAlgorithms entry one byte short of the signer's OID; :211 by an
+             ecdsa-with-SHA384 signer and :212 by an Ed25519 signer, both built in the
+             test with attached content and signed attributes, so no new fixture; :941
+             by a 33-byte message-digest that starts with the right digest (a short one
+             cannot show it); :1428 by the HSS fixture M3 with its signer repeated,
+             streamed through signer 1, in all four families.
+           - The 3 contract checks had tests that the next check down also satisfied.
+             They are now reached with nothing else wrong: trustCount 0 on a message
+             with no signers, and Update, End and DeInit on a begun context whose marker
+             alone is changed.
+           - Seeded defects rerun: 132 of 140 caught (113 before). The 8 left are the
+             ones that change nothing (S11). Plain and under ASan + UBSan.
+           Checked with the CMS unit test alone (gcc -O2, and -O1 with ASan + UBSan);
+           the full suite was not run.
+
+A04  Nit  ssfcms.md on ECDSA hash length                                         DONE
+  Where  : ssfcms.md:47-48, "(the hash may not be longer than the curve order)".
+  What   : ecdsa-with-SHA384 over a P-256 key verifies (the digest is truncated to the
+           order, FIPS 186-5), as ssfx509.md:231 says and as OpenSSL does. Shown by a
+           built case. The sentence in ssfcms.md is wrong, not the code.
+  Fix    : Replace the parenthesis with "(a hash longer than the curve order is
+           truncated, as ssfx509 does for certificates)".
+  Result : DONE 2026-12-05. ssfcms.md says so; the code is unchanged.
+
+A05  Nit  Lenient places in Parse that ssfcms.md does not list                   DONE
+  Where  : ssfcms.c:324-332, :513-519, :703; ssfcms.md:71-82 ("Parse is strict ... Two
+           places inside signedAttrs are not held to this").
+  What   : - CMSAlgorithmProtection: bytes after signatureAlgorithm are not rejected, so
+             a trailing element, or a macAlgorithm [2] beside the signatureAlgorithm [1]
+             (RFC 6211 allows exactly one of the two), is accepted. Inside the signed
+             bytes, like the two places the document does list.
+           - CertificateSet: an element with any tag other than SEQUENCE is skipped, a
+             universal tag included (a NULL is accepted between certificates), where
+             CertificateChoices allows only [0] to [3].
+           - CertificateSet: a SEQUENCE that is not a certificate is retained, counts
+             toward SSF_CMS_CONFIG_MAX_CERTS, and is passed over by the signer search and
+             the chain builder. OpenSSL fails to parse such a message.
+           The certificate set is outside every signature, so none of this changes what
+           is verified.
+  Fix    : Add the three to the paragraph in ssfcms.md, or reject them: test the
+           protection cursor for empty after signatureAlgorithm, and skip only context
+           tags [0] to [3] in the set.
+  Result : DONE 2026-12-05, by the document: the three are added to "Parse is strict"
+           in ssfcms.md. The code is unchanged, and the unit test already holds the
+           macAlgorithm case ("tolerated unread") and the non-certificate SEQUENCE.
+
+A06  Nit  No compile-time bounds on two limits                                   DONE
+  Where  : ssfcms.c:42-44 (the only #error); ssfcms.h:109 (digestAlgsLen), :118
+           (signersLen), both uint8_t.
+  What   : SSF_CMS_CONFIG_MAX_SIGNERS and SSF_CMS_CONFIG_MAX_DIGEST_ALGS may be set above
+           255, or to 0, without a diagnostic. Above 255 the count wraps at 256 and the
+           limit test never fires: the 257th entry overwrites the first (still inside the
+           array, so no out-of-bounds write) and earlier entries are lost, which the
+           document's own rule ("an unretained signer would be invisible") forbids. 256
+           digest algorithms fit in 3.4 KB, under the default message limit; 256 signers
+           need a larger SSF_CMS_CONFIG_MAX_DER_LEN. SSF_CMS_CONFIG_MAX_CERTS is bounded
+           already, through the chain-depth #error and ssfx509's own limit of 255. With
+           the defaults (2 and 2) nothing is wrong.
+  Fix    : #error unless each of the two is 1 to 255, beside the existing check.
+  Result : DONE 2026-12-05. ssfcms.c has the two #error checks; ssfcms_opt.h and the
+           configuration table in ssfcms.md give the range. Compiled with each limit at
+           0 and at 256: all four stop at the #error; 1 and 255 compile.
+
+
+SECTION 2: CHECKED AND FOUND CORRECT
+====================================
+  S01  Signed bytes. Of the 45,497 mutants of the 18 single-signer messages, the only
+       ones accepted lie where no signature reaches, 206 in all: a digestAlgorithms entry
+       repeated or given NULL parameters; NULL parameters added to a SHA-2 digest
+       algorithm; certificates repeated, reordered or joined by a skipped element (A05);
+       the SignerInfo repeated; unsignedAttrs changed in any way; SignedData version 1
+       changed to 3; RSA signature parameters (A02). No change to the content type, the
+       attributes, the digest, the signature, the signer identifier or a certificate in
+       the path is accepted.
+  S02  Two signers. 2,702 mutants of the two-signer message are accepted, each through
+       the signer whose own SignerInfo and certificate are untouched (checked per signer
+       from the stream verdicts). Any one signer is enough, as ssfcms.md says; OpenSSL
+       wants all of them.
+  S03  Order. The chain is verified for code signing before the signer's key is used, in
+       the one-shot calls and at stream Begin. A signer whose certificate is an anchor is
+       accepted only when self-signed; a CA certificate with Key Usage keyCertSign is
+       refused as a signer, embedded or as an anchor.
+  S04  Attribute rules: content-type and message-digest required, each of the four known
+       attributes at most once with exactly one value, content-type equal to
+       eContentType, message-digest compared over the digest length only after the
+       lengths match, signedAttrs of 512 bytes accepted and 513 refused, a signature
+       over the [0]-tagged form refused.
+  S05  Algorithm pairings: the digest algorithm must be listed, must be the one the
+       signature algorithm implies (ECDSA, RSA with a named hash, RSA-PSS parameters,
+       Ed25519 with SHA-512, HSS with the tree's hash), and CMSAlgorithmProtection must
+       agree on all three fields, absent and NULL parameters counting as equal.
+  S06  Without signed attributes: attached id-data only in the one-shot calls; a supplied
+       digest must equal the attached content's; in a stream only HSS / LMS with absent
+       parameters over id-data.
+  S07  DER strictness: long-form and indefinite lengths, wrong tags, truncations and
+       trailing bytes are refused at every level that Parse reads (not inside
+       unsignedAttrs, crls and skipped certificate choices, which are skipped as one
+       element each).
+  S08  Results and contexts: every false result is all zero; the stream context is all
+       zero after End and DeInit; End is false after a false Begin; an index one past the
+       last signer makes Begin false.
+  S09  Stricter than OpenSSL, by design (827 cases): long-form and indefinite lengths,
+       which OpenSSL reads as BER; SignedData and SignerInfo versions and their
+       identifier forms; CMSAlgorithmProtection; content-type against eContentType;
+       repeated or malformed known attributes; a signature algorithm OID that is unknown
+       or does not fit the key (OpenSSL goes by the key type); SHA-224, ecdsa-with-SHA512,
+       non-absent ECDSA parameters, digest parameters other than absent or NULL;
+       constructed eContent; the configured limits; EKU and Key Usage of the signer
+       (OpenSSL at purpose "any"); no signed attributes over detached or non-id-data
+       content; the 21-byte serial of O1.
+  S10  Laxer than OpenSSL, explained (64 cases, the two-signer mutants of S02 apart): one
+       of two signers bad (S02); an
+       anchor that is an intermediate or a self-signed leaf not embedded in the message
+       (OpenSSL needs a flag or the certificate in the message); Ed25519 without signed
+       attributes (RFC 8419 allows it); junk in unsignedAttrs, crls or the certificate
+       set, which ssfcms skips unread and OpenSSL parses (A05); RSA parameters (A02).
+  S11  Seeded defects that change nothing (8): SignerInfo version 2 let through the
+       first test (the identifier-form test refuses it); the per-signer clear (the whole
+       structure is cleared first); SSFCMSVerifyAttached's own detached test (the signer
+       check refuses it, the line ssfcms.md lists as unreachable); the HSS key type and
+       key length tests at stream Begin (ssfcms.md: not observable; a short key is read
+       inside the certificate and then refused by ssflms); either one of End's two
+       clears of the result; ssflms's DeInit before the context is zeroed.
+  S12  16-bit int: no arithmetic on promoted operands that could overflow; lengths are
+       uint32_t, counts uint8_t, shifts are on uint32_t.
+
+
+SECTION 3: OUTSIDE THE SCOPE
+============================
+  O1  ssfx509 refuses a certificate whose serial number is encoded in 21 bytes (a 20-byte
+      value with the top bit set, so a leading 00). ssfx509.md:491 states the 20-byte
+      limit, and RFC 5280 forbids more than 20 octets, but CAs that draw 160 random bits
+      issue these and OpenSSL accepts them. A CMS message signed with such a certificate
+      fails with "certificate not found". Serials of 4, 19 and 20 encoded bytes with the
+      top bit set or clear verify.

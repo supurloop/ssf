@@ -3636,7 +3636,18 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
                 "VerifySig: RSA PKCS#1 v1.5 needs an rsaEncryption key");
             return false;
         }
-        /* Yes, plain rsaEncryption? */
+        /* Yes, are the parameters something other than absent or NULL (RFC 4055 5)? */
+        if ((sigAlgParamsLen != 0u) &&
+            ((sigAlgParamsLen != 2u) || (sigAlgParamsOpt[0] != 0x05u) ||
+             (sigAlgParamsOpt[1] != 0x00u)))
+        {
+            /* Yes */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "VerifySig: RSA PKCS#1 v1.5 parameters must be NULL or absent (%lu bytes)",
+                (unsigned long)sigAlgParamsLen);
+            return false;
+        }
+        /* No, plain rsaEncryption? */
         if (isRsaPlain)
         {
             /* Yes, does the digest algorithm, which alone names the hash, name a supported one? */

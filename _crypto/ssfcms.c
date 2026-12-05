@@ -42,6 +42,13 @@
 #if SSF_X509_CONFIG_MAX_CHAIN_DEPTH < (SSF_CMS_CONFIG_MAX_CERTS + 1u)
 #error SSF_X509_CONFIG_MAX_CHAIN_DEPTH must be >= SSF_CMS_CONFIG_MAX_CERTS + 1.
 #endif
+/* The counts are uint8_t: past 255 they would wrap and entries would be lost unseen */
+#if (SSF_CMS_CONFIG_MAX_SIGNERS < 1u) || (SSF_CMS_CONFIG_MAX_SIGNERS > 255u)
+#error SSF_CMS_CONFIG_MAX_SIGNERS must be 1 to 255.
+#endif
+#if (SSF_CMS_CONFIG_MAX_DIGEST_ALGS < 1u) || (SSF_CMS_CONFIG_MAX_DIGEST_ALGS > 255u)
+#error SSF_CMS_CONFIG_MAX_DIGEST_ALGS must be 1 to 255.
+#endif
 
 /* Streaming context validity marker */
 #define _SSF_CMS_STREAM_MAGIC (0x434D5331ul)
@@ -811,6 +818,7 @@ static bool _SSFCMSVerifySignerSig(const SSFCMSSignedData_t *sd, uint8_t idx,
     resultOut->signerIndex = idx;
     resultOut->signerSubject = signerCert.subject;
     resultOut->hasSigningTime = si->hasSigningTime;
+    resultOut->hasSignedAttrs = (si->signedAttrs != NULL);
     resultOut->signingTime = si->signingTime;
     SSF_TLS_TRACE_CERT_DEBUG(_SSF_CMS_TRACE_CTX, "CMS: signer[%u] verified", idx);
     return true;
@@ -1428,6 +1436,7 @@ static bool _SSFCMSStreamDirectResult(const SSFCMSStreamContext_t *ctx,
     resultOut->signerIndex = ctx->signerIndex;
     resultOut->signerSubject = cert.subject;
     resultOut->hasSigningTime = false;
+    resultOut->hasSignedAttrs = false;
     return true;
 }
 #endif /* SSF_LMS_ENABLE */

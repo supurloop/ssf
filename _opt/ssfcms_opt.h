@@ -12,6 +12,7 @@ extern "C" {
 #define SSF_CMS_CONFIG_MAX_DER_LEN           (8192u)
 
 /* Maximum SignerInfo entries retained; a SignedData with more fails to parse.                   */
+/* 1 to 255 (enforced by ssfcms.c).                                                              */
 #define SSF_CMS_CONFIG_MAX_SIGNERS           (2u)
 
 /* Maximum embedded certificates retained; a SignedData with more fails to parse.                */
@@ -19,6 +20,7 @@ extern "C" {
 #define SSF_CMS_CONFIG_MAX_CERTS             (4u)
 
 /* Maximum digestAlgorithms entries retained; a SignedData with more fails to parse.             */
+/* 1 to 255 (enforced by ssfcms.c).                                                              */
 #define SSF_CMS_CONFIG_MAX_DIGEST_ALGS       (2u)
 
 /* Largest signedAttrs encoding, header included, that can be re-tagged for signature checking;  */

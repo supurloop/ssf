@@ -9599,6 +9599,43 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(SSFX509VerifySignature(&c, rsaSha384Oid, sizeof(rsaSha384Oid), NULL, 0u, NULL,
                                           0u, data, sizeof(data), sig, (uint32_t)sigLen) == false);
 
+        /* cms_audit A02: PKCS#1 v1.5 parameters are absent (above) or NULL, nothing else */
+        {
+            static const uint8_t pNull[] = { 0x05u, 0x00u };
+            static const uint8_t pSeq[] = { 0x30u, 0x00u };
+            static const uint8_t pOid[] = { 0x06u, 0x03u, 0x55u, 0x1Du, 0x0Eu };
+            static const uint8_t pTwoNull[] = { 0x05u, 0x00u, 0x05u, 0x00u };
+            static const uint8_t pLongNull[] = { 0x05u, 0x81u, 0x00u };
+            static const uint8_t pOcts[] = { 0x04u, 0x01u, 0x00u };
+            static const uint8_t pOne[] = { 0x05u };
+            static const uint8_t pNullLen1[] = { 0x05u, 0x01u };
+            const struct { const uint8_t *p; uint32_t len; } bad[] = {
+                { pSeq, sizeof(pSeq) }, { pOid, sizeof(pOid) }, { pTwoNull, sizeof(pTwoNull) },
+                { pLongNull, sizeof(pLongNull) }, { pOcts, sizeof(pOcts) },
+                { pOne, sizeof(pOne) }, { pNullLen1, sizeof(pNullLen1) } };
+            const struct { const uint8_t *oid; uint32_t oidLen; const uint8_t *dig;
+                           uint32_t digLen; } algs[] = {
+                { rsaEncryptionOid, sizeof(rsaEncryptionOid), sha256Oid, sizeof(sha256Oid) },
+                { rsaSha256Oid, sizeof(rsaSha256Oid), NULL, 0u } };
+            uint32_t ai;
+            uint32_t bi;
+
+            for (ai = 0; ai < (sizeof(algs) / sizeof(algs[0])); ai++)
+            {
+                SSF_ASSERT(SSFX509VerifySignature(&c, algs[ai].oid, algs[ai].oidLen, pNull,
+                                                  sizeof(pNull), algs[ai].dig, algs[ai].digLen,
+                                                  data, sizeof(data), sig,
+                                                  (uint32_t)sigLen) == true);
+                for (bi = 0; bi < (sizeof(bad) / sizeof(bad[0])); bi++)
+                {
+                    SSF_ASSERT(SSFX509VerifySignature(&c, algs[ai].oid, algs[ai].oidLen,
+                                                      bad[bi].p, bad[bi].len, algs[ai].dig,
+                                                      algs[ai].digLen, data, sizeof(data), sig,
+                                                      (uint32_t)sigLen) == false);
+                }
+            }
+        }
+
         /* The same key with SHA-384 */
         SSFSHA384(data, sizeof(data), hash, SSF_SHA2_384_BYTE_SIZE);
         SSF_ASSERT(SSFRSASignPKCS1(rsaPriv, rsaPrivLen, SSF_RSA_HASH_SHA384, hash,

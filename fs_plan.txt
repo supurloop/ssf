@@ -94,6 +94,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M10 detailed plan written 2026-12-04 (section 30); D105..D107 approved
              2026-12-05 as recommended.
              FS-M10 done 2026-12-05 (30.5).
+             FS-M11 added 2026-12-05 (blocking implementation review, 15.3).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -1717,9 +1718,25 @@ FS-M10  Full-volume guarantees (D104, added 2026-12-04 from FS-V04's model test)
   Done   : The model test's whole-volume run asserts every Remove succeeds and every write
            leaves an empty sector, at every option row of D102.
 
+FS-M11  Blocking implementation review (added 2026-12-05).
+  Change : Review the first-pass (blocking) ssffs.c for reductions in complexity, code size,
+           stack and RAM use, and run time, before the non-blocking follow-on (section 16)
+           builds on it. Baseline first (Cortex-M4 -Os flash and stack per ranges.py
+           min/default/max, SSFFSVol_t size, host time of the P = 16 and P = 1 test
+           binaries and of fixed workloads with ssffssim op counts). Candidates come from
+           a read of the whole module: duplicated scans and helpers, passes that could
+           merge, stack peaks (WriteFile through reclaim, Mount's HKDF), per-entry index
+           size (84 B), read/verify chunking, Mount and Stat cost. Each change is behaviour-
+           and format-preserving unless a decision says otherwise; candidates go to the
+           user as decisions (one at a time) before code. The test-hook layout stays as is
+           (moving test code out of ssffs.c was considered 2026-12-05 and left for now).
+  Done   : Findings and approved changes recorded with before/after figures; every
+           features.sh ssffs row, cross --ssffs, ASan/UBSan and coverage pass.
+
 15.4 Suggested order
   FS-M01 -> FS-M02 -> FS-M03 -> FS-M04 -> FS-M05 -> FS-M06 -> FS-M07 -> FS-M08 -> FS-V01
-  -> FS-V02 -> FS-V03 -> FS-V04 -> FS-M10 -> FS-M09.
+  -> FS-V02 -> FS-V03 -> FS-V04 -> FS-M10 -> FS-M09 -> FS-M11.
+  FS-M11 comes before any non-blocking follow-on work (section 16).
   FS-G01 is independent and can be done any time before FS-M08.
   FS-V01's oracle and walker can start right after FS-M05 and grow with FS-M06.
 

@@ -91,7 +91,8 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              2026-12-04 as recommended. D104 approved 2026-12-04 as recommended (the model
              test found full-volume gaps; FS-M10 added for the rest, 15.3).
              FS-V04 done 2026-12-04 (29.4).
-             FS-M10 detailed plan written 2026-12-04 (section 30).
+             FS-M10 detailed plan written 2026-12-04 (section 30); D105..D107 approved
+             2026-12-05 as recommended.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3659,6 +3660,7 @@ One commit, TDD. Implements FS-M10 (15.3): D104 items 2 and 3.
       the new flag bits). Timing not yet measured on a quiet machine.
 
 D105 Duplicates after an interrupted relocation (the wedge).
+     APPROVED 2026-12-05: (a), copy generation in the slot flags.
      (a) Copy generation in the slot: flags bits 1-2 (mask 0x06) count relocations mod 4;
          a relocated copy gets its source's generation + 1. When Mount finds two valid
          copies of one extent (same name, sequence, extent index) or of one tombstone, it
@@ -3680,6 +3682,7 @@ D105 Duplicates after an interrupted relocation (the wedge).
      Recommend (a): smallest change, no RAM, prototype passes everything above.
 
 D106 Remove when only the reserve has room.
+     APPROVED 2026-12-05: (a), a tombstone may use the reserve as a last resort.
      (a) When no reclaim step can make room for a tombstone, it may use the reserve (the
          empty sector with the lowest erase count). The removed file's data is then dead,
          so lazy reclaim on the next write (D101 loop) or SSFFSReclaim restores the
@@ -3694,6 +3697,7 @@ D106 Remove when only the reserve has room.
      slot's sector is erased).
 
 D107 Restore the reserve first for tombstones too (amends D101's "tombstones unchanged").
+     APPROVED 2026-12-05: (a), Remove runs the restore-first loop too.
      (a) _SSFFSMakeRoom runs the restore-first loop for Remove as for WriteFile.
      (b) Instead, Mount never makes a zero-live sector the active one.
      (c) Both.

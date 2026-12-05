@@ -1649,7 +1649,8 @@ static bool _SSFFSIsSlotErased(const SSFFSVol_t *vol, uint16_t i, uint16_t k)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if slot (and its len data bytes, padded with 0x00 to the program unit) were     */
-/* programmed and verified in sector i, slot first (D23); *loc receives its location. The space  */
+/* programmed and verified in the open sector i (_SSFFSOpenSector, called first so this frame is */
+/* not live under a header write, D108), slot first (D23); *loc receives its location. The space */
 /* is consumed in RAM before programming, so a failure never reuses it (D86), except a slot that */
 /* still reads fully erased: Mount would end the slot area there, so it is given back with its   */
 /* (unwritten) data space. Bytes come from srcOpt, or verbatim from flash at srcAddr.           */
@@ -1668,8 +1669,8 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slot, SS
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE((slot != NULL) && (loc != NULL));
 
-    if (_SSFFSOpenSector(vol, i) == false) return false;
     sec = &vol->sector[i];
+    SSF_REQUIRE(sec->state == SSF_FS_SECTOR_DATA);
     padded = SSF_FS_ROUND_UP_PU((uint32_t)slot->length);
     if ((slot->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0)
     {
@@ -1995,8 +1996,9 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
     /* The copy is one generation newer, so Mount keeps the source until v is obsolete (D105) */
     slot.flags = (uint8_t)((slot.flags & (uint8_t)~SSF_FS_SLOT_FLAG_GEN_MASK) |
                            ((slot.flags + SSF_FS_SLOT_FLAG_GEN_ONE) & SSF_FS_SLOT_FLAG_GEN_MASK));
-    if (_SSFFSWriteExtent(vol, dest, &slot, NULL, SSF_FS_SECTOR_OFFSET(v) + slot.offset, loc) ==
-        false) return SSF_FS_OUTCOME_DEVICE;
+    if ((_SSFFSOpenSector(vol, dest) == false) ||
+        (_SSFFSWriteExtent(vol, dest, &slot, NULL, SSF_FS_SECTOR_OFFSET(v) + slot.offset, loc) ==
+         false)) return SSF_FS_OUTCOME_DEVICE;
     _SSFFSMoveLive(vol, v, dest, SSF_FS_SLOT_REGION +
                    (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) ?
                     SSF_FS_ROUND_UP_PU((uint32_t)slot.length) : 0u));
@@ -2104,32 +2106,41 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reclaims victim v (_SSFFSReclaimSector): OK, UNCHANGED if no destination fits, or DEVICE.    */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSReclaimVictim(SSFFSVol_t *vol, uint16_t v)
+{
+    SSFFSOutcome_t result;
+
+    result = _SSFFSReclaimSector(vol, v);
+    return (result == SSF_FS_OUTCOME_FULL) ? SSF_FS_OUTCOME_UNCHANGED : result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* One space step (lazy reclaim, D29): OK if done, UNCHANGED if none is useful, else DEVICE.     */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSSpaceStep(SSFFSVol_t *vol, bool isDo)
 {
     SSFFSStep_t step;
-    SSFFSOutcome_t result;
 
     SSF_REQUIRE(vol != NULL);
 
     if (_SSFFSChooseStep(vol->sector, vol->sectorCount, vol->activeSector, &step) == false)
     { return SSF_FS_OUTCOME_UNCHANGED; }
     if (isDo == false) return SSF_FS_OUTCOME_OK;
-    result = _SSFFSReclaimSector(vol, step.victim);
-    return (result == SSF_FS_OUTCOME_FULL) ? SSF_FS_OUTCOME_UNCHANGED : result;
+    return _SSFFSReclaimVictim(vol, step.victim);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* One tombstone release step (D90): reclaims the feasible sector with the fewest live bytes     */
-/* that holds an older record of a needed tombstone's name. OK, UNCHANGED or DEVICE.             */
+/* Returns the tombstone release victim (D90): the feasible sector with the fewest live bytes    */
+/* that holds an older record of a needed tombstone's name, or SSF_FS_NO_SECTOR. Never inlined: */
+/* its scan buffers must not be live while the caller reclaims the victim (D108).                */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSReleaseStep(SSFFSVol_t *vol, bool isDo)
+static SSF_NOINLINE uint16_t _SSFFSReleaseVictim(const SSFFSVol_t *vol)
 {
     bool mark[SSF_FS_MAX_SECTORS];
     SSFFSSlot_t slot;
     SSFFSStep_t step;
-    SSFFSOutcome_t result;
     uint64_t after;
     uint16_t best = SSF_FS_NO_SECTOR;
     uint16_t i = 0;
@@ -2155,10 +2166,23 @@ static SSFFSOutcome_t _SSFFSReleaseStep(SSFFSVol_t *vol, bool isDo)
         if ((best == SSF_FS_NO_SECTOR) || (vol->sector[i].liveBytes < vol->sector[best].liveBytes))
         { best = i; }
     }
-    if (best == SSF_FS_NO_SECTOR) return SSF_FS_OUTCOME_UNCHANGED;
+    return best;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* One tombstone release step (D90): OK, UNCHANGED or DEVICE; with isDo false only reports       */
+/* whether there is one.                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSReleaseStep(SSFFSVol_t *vol, bool isDo)
+{
+    uint16_t v;
+
+    SSF_REQUIRE(vol != NULL);
+
+    v = _SSFFSReleaseVictim(vol);
+    if (v == SSF_FS_NO_SECTOR) return SSF_FS_OUTCOME_UNCHANGED;
     if (isDo == false) return SSF_FS_OUTCOME_OK;
-    result = _SSFFSReclaimSector(vol, best);
-    return (result == SSF_FS_OUTCOME_FULL) ? SSF_FS_OUTCOME_UNCHANGED : result;
+    return _SSFFSReclaimVictim(vol, v);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2563,7 +2587,8 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
         slot.length = pieces[x].length;
         slot.extCRC = extCRC[x];
         vol->activeSector = pieces[x].sector;
-        if (_SSFFSWriteExtent(vol, pieces[x].sector, &slot, &src, 0, &ver.ext[x]) == false)
+        if ((_SSFFSOpenSector(vol, pieces[x].sector) == false) ||
+            (_SSFFSWriteExtent(vol, pieces[x].sector, &slot, &src, 0, &ver.ext[x]) == false))
         {
             _SSFFSSrcEnd(&src);
             _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_DEVICE);
@@ -2692,7 +2717,8 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     slot.sequence = vol->nextSequence;
     if (vol->nextSequence < 0xfffffffful) vol->nextSequence++;
     vol->activeSector = pieces[0].sector;
-    if (_SSFFSWriteExtent(vol, pieces[0].sector, &slot, NULL, 0, &loc) == false)
+    if ((_SSFFSOpenSector(vol, pieces[0].sector) == false) ||
+        (_SSFFSWriteExtent(vol, pieces[0].sector, &slot, NULL, 0, &loc) == false))
     {
         _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_DEVICE);
         return false;

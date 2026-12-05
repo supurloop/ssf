@@ -2575,6 +2575,50 @@ static void _SSFFSUTCutSplit(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the bytes Mount reads on the current simulator memory (sectorCount sectors).          */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSUTMountBytes(uint16_t sectorCount)
+{
+    SSFFSSimCounters_t counters;
+    SSFFSVol_t vol;
+
+    SSFFSSimResetCounters(&_ssfFSUTSim);
+    _SSFFSUTRemountRaw(&vol, sectorCount);
+    SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+    SSFFSUnmount(&vol);
+    return counters.bytesRead;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests Mount's reads (D111): versions older than a file's previous one cost slot reads    */
+/* only; their data is never read.                                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTMountReads(void)
+{
+    SSFFSVol_t vol;
+    const size_t len = (SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION) / 4u;
+    uint32_t one;
+    uint32_t many;
+    uint8_t w;
+
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "f", len, 0, SSF_FS_OUTCOME_OK));
+    SSFFSUnmount(&vol);
+    one = _SSFFSUTMountBytes(SSF_FS_UT_SECTORS);
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+    for (w = 1; w < 8u; w++) SSF_ASSERT(_SSFFSUTWrite(&vol, "f", len, w, SSF_FS_OUTCOME_OK));
+    SSFFSUnmount(&vol);
+    many = _SSFFSUTMountBytes(SSF_FS_UT_SECTORS);
+
+    /* Seven more versions: the previous version's data once, slot scans for the rest */
+    SSF_ASSERT(many > one);
+    SSF_ASSERT((many - one) < ((3u * len) + (7u * 8u * SSF_FS_SLOT_REGION)));
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTCheckRead(&vol, "f", len, 7, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests direct programming (D110): an unencrypted extent's unit-aligned bulk is one        */
 /* program from the caller's buffer, only the padded tail goes through the work buffer.          */
 /* --------------------------------------------------------------------------------------------- */
@@ -4709,6 +4753,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTRemoveRepeat();
     _SSFFSUTRemoveZeroLive();
     _SSFFSUTDirectProgram();
+    _SSFFSUTMountReads();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_MIN_EXT_256
     _SSFFSUTCutSplit();

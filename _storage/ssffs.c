@@ -845,7 +845,8 @@ static void _SSFFSMountLayout(SSFFSVol_t *vol)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the candidate version is complete (D77): every extent present, whole-file     */
-/* CRC good, length in range; sets ver->length.                                                  */
+/* CRC good, length in range; sets ver->length. A one-extent version's file CRC is its extent    */
+/* CRC, already checked over the data (D111), so its data is not read again.                     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSIsVersionComplete(const SSFFSVol_t *vol, SSFFSVersion_t *ver,
                                     const SSFFSMountScratch_t *scr)
@@ -864,7 +865,8 @@ static bool _SSFFSIsVersionComplete(const SSFFSVol_t *vol, SSFFSVersion_t *ver,
     {
         if (_SSFFSReadSlot(vol, ver->ext[e].sector, ver->ext[e].slot, &slot) == false)
         { return false; }
-        if (_SSFFSCRCData(vol, ver->ext[e].sector, slot.offset, slot.length, &crc) == false)
+        if (ver->extCount == 1u) crc = slot.extCRC;
+        else if (_SSFFSCRCData(vol, ver->ext[e].sector, slot.offset, slot.length, &crc) == false)
         { return false; }
         length += slot.length;
     }
@@ -888,6 +890,31 @@ static bool _SSFFSIsSourceOf(const SSFFSVol_t *vol, const SSFFSSlot_t *slot, con
     if (_SSFFSReadSlot(vol, loc->sector, loc->slot, &copy) == false) return true;
     return (((uint8_t)(copy.flags - slot->flags) & SSF_FS_SLOT_FLAG_GEN_MASK) ==
             SSF_FS_SLOT_FLAG_GEN_ONE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the entry index whose unresolved version slot may belong to (pending, not done, newer */
+/* than its tombstone, below its bound), else -1. Older records keep the tombstone needed (D25). */
+/* --------------------------------------------------------------------------------------------- */
+static int16_t _SSFFSResolveTarget(SSFFSVol_t *vol, const SSFFSMountScratch_t *scr,
+                                   const SSFFSSlot_t *slot)
+{
+    SSFFSEntry_t *ent;
+    int16_t f;
+
+    SSF_REQUIRE((vol != NULL) && (scr != NULL) && (slot != NULL));
+
+    if (slot->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) return -1;
+    f = _SSFFSFind(vol, slot->name);
+    if ((f < 0) || (scr[f].isPending == false) || scr[f].isDone) return -1;
+    ent = &vol->entry[f];
+    if ((ent->flags & SSF_FS_ENTRY_HAS_TOMB) && (slot->sequence <= ent->tombSequence))
+    {
+        if (slot->sequence < ent->tombSequence) ent->flags |= SSF_FS_ENTRY_TOMB_NEEDED;
+        return -1;
+    }
+    if (scr[f].hasBound && (slot->sequence >= scr[f].bound)) return -1;
+    return f;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -930,22 +957,14 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
 
     do
     {
-        /* One pass: collect the highest candidate below each entry's bound */
+        /* One pass, slots only: the highest candidate below each entry's bound (D111) */
         i = 0; k = 0; isFirst = true;
         while (_SSFFSNextSlot(vol, &i, &k, &isFirst, &slot))
         {
-            if (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) continue;
-            f = _SSFFSFind(vol, slot.name);
-            if ((f < 0) || (scr[f].isPending == false) || scr[f].isDone) continue;
+            f = _SSFFSResolveTarget(vol, scr, &slot);
+            if (f < 0) continue;
             ent = &vol->entry[f];
             sc = &scr[f];
-            if ((ent->flags & SSF_FS_ENTRY_HAS_TOMB) && (slot.sequence <= ent->tombSequence))
-            {
-                /* Older records keep the tombstone needed (D25) */
-                if (slot.sequence < ent->tombSequence) ent->flags |= SSF_FS_ENTRY_TOMB_NEEDED;
-                continue;
-            }
-            if (sc->hasBound && (slot.sequence >= sc->bound)) continue;
             ver = (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) ? &ent->previous : &ent->current;
             if ((sc->hasCandidate == false) || (slot.sequence > ver->sequence))
             {
@@ -960,7 +979,19 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
             else if (slot.sequence < ver->sequence) continue;
             if ((slot.extCount != ver->extCount) || (slot.fileCRC != sc->fileCRC))
             { sc->isBad = true; }
-            if (sc->isBad) continue;
+        }
+
+        /* Then the extents of those candidates only, so older versions' data is never read */
+        i = 0; k = 0; isFirst = true;
+        while (_SSFFSNextSlot(vol, &i, &k, &isFirst, &slot))
+        {
+            f = _SSFFSResolveTarget(vol, scr, &slot);
+            if (f < 0) continue;
+            ent = &vol->entry[f];
+            sc = &scr[f];
+            ver = (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) ? &ent->previous : &ent->current;
+            if ((sc->hasCandidate == false) || sc->isBad || (slot.sequence != ver->sequence))
+            { continue; }
 
             /* Any copy whose extent CRC passes (duplicates from relocation, D27); of two, the */
             /* relocation source (D105)                                                         */

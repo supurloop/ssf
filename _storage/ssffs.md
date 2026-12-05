@@ -383,18 +383,20 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 10–11 KB | — | 1.6–2.4 KB | — |
+| 11–12 KB | — | 0.8–2.5 KB | — |
 
 - Levers: the low end is `SSF_FS_ENABLE_ENCRYPTION` `0`, `SSF_FS_MAX_SECTORS` `4`,
   `SSF_FS_MAX_FILES` `8`. The high end is encryption on, 32 sectors and 32 files. Encryption
   adds about 1 KB here, plus AES-SIV, AES-CMAC, AES-CTR, HKDF, HMAC and SHA-2 in their own
   rows.
-- Peak stack is measured with `ssffssim` as the port. Without encryption the peak is in
-  `SSFFSWriteFile()` running reclaim, and about 580 B of it is the simulator's program path
-  (its PRNG draws torn-write patterns). With a real port, count about 1.0 KB (1.4 KB with
-  encryption and 32 sectors) plus your port's program call. With encryption the peak is in
-  `SSFFSFormat()` and `SSFFSMount()` deriving keys through HKDF. Static analysis takes the SHA-512 path of HMAC there; the
-  SHA-256 path used is shallower.
+- Peak stack is ssffs's own: add your port's program call. At the low end the peak is
+  `SSFFSWriteFile()` running reclaim (832 B); with 32 files it is `SSFFSMount()` (1.2 KB, a
+  20-byte scratch per file while versions are resolved). With encryption it is
+  `SSFFSFormat()` and `SSFFSMount()` deriving keys through HKDF (2.5 KB). Static analysis
+  takes the SHA-512 path of HMAC there; the SHA-256 path used is shallower.
+- With `ssffssim` as the port, its program path adds about 580 B (its PRNG draws torn-write
+  patterns): the repository's measurement of that build
+  ([`ranges.py`](../tools/stack-usage/ranges.py)) is 1.4–2.5 KB.
 - `SSFFSStat()` copies the per-sector state onto the stack: 16 bytes x `SSF_FS_MAX_SECTORS`.
 - `SSFFSVol_t` is caller-owned: about 24 + 84 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
   bytes on Cortex-M4 with the default file and sector sizes, plus 72 with encryption and a

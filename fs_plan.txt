@@ -97,6 +97,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M11 added 2026-12-05 (blocking implementation review, 15.3).
              FS-M11 audit written 2026-12-05 (section 31); D108..D113 for review.
              D108, D110..D113 approved 2026-12-05 as recommended; D109 left as is.
+             FS-M11 done 2026-12-05 (31.5).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3916,3 +3917,35 @@ D113  Published stack figure (F6).
   D108, D109, D112: existing suite, before/after figures). After each: P = 16 and P = 1
   module builds, ARM figures; at the end every features.sh ssffs row, cross --ssffs,
   ASan/UBSan, coverage, timing. Results in 31.5.
+
+31.5 Results (2026-12-05)
+  Commits: 31cf2cd D108, 0046c3e D112, 610421d D110, 11f101f D111, then D113 with this
+  record. D109 left as is.
+  - D108: WriteExtent's callers open the sector; _SSFFSReleaseVictim (SSF_NOINLINE)
+    returns the release victim and the caller reclaims it. ssffs frames on the deepest
+    WriteFile path 1,080 -> 856 B.
+  - D112: four of five applied. The shared header builder was measured and dropped (no
+    flash saved, +16 B stack in _SSFFSWriteHeader on the deepest path); _SSFFSSubLive is
+    not used in _SSFFSMoveLive (+8 B stack in _SSFFSCopyRecord there). Text -32 B.
+  - D110: _SSFFSSrcPlain; a plain extent's unit-aligned bulk is one program from the
+    caller's buffer. 900 B write 16 -> 2 programs, same bytes and verify reads. Text +48 B.
+    Test _SSFFSUTDirectProgram (red first). Sweep floors lowered for fewer ops (unencrypted
+    power cuts 711 / 837 at P = 16 / 1, floor 600; write faults and cuts k > 3).
+  - D111: _SSFFSResolveTarget; each pass a slot-only best-candidate scan, then CRC of that
+    candidate's extents only; one-extent file CRC from the extent CRC. Mount reads: 1,000 B
+    file with 8 versions 20.0 -> 6.8 KB; 12 files / 16 sectors 106 -> 55 KB (extent CRCs
+    105 -> 29; data 90 -> 32 KB, slot reads 14 -> 20 KB; multi-extent versions are still
+    read twice). Text +196 B. Test _SSFFSUTMountReads (red first). Exhaustive decay test
+    (every bit, P = 16) passes, 54 s.
+  - D113: ssffs.md Resources and the README row give ssffs's own peak (0.8-2.5 KB) plus
+    the port's program call; footnote 68 gives the ssffssim build's 1.4-2.5 KB.
+  Figures (Cortex-M4 -Os, ranges.py at 11f101f):
+    flash 10,819 / 10,899 / 11,797 B (min / default / max; was 10,515 / 10,583 / 11,497)
+    ranges.py peak (with ssffssim) 1,360 / 1,400 / 2,488 B (was 1,616 / 1,680 / 2,488)
+    ssffs-only peak 832 (WriteFile) / 1,184 (Mount) / 2,488 (Mount, HKDF) B
+    SSFFSVol_t unchanged.
+  Checks: all 14 features.sh ssffs rows (0 warnings), 16 scratch option rows, cross
+  --ssffs 12 targets at P = 16 and 1, ASan/UBSan at P = 16 and 1, build-arm.sh 0 warnings
+  (the 3 POSIX socket files as before). Coverage (P = 16 and 1 union): lines 1,416 / 1,436
+  (98.6%), branches taken 1,235 / 1,490 (82.9%).
+  Timing (quiet machine, CPU): P = 16 3.12 s (was 4.05), P = 1 3.51 s (was 4.49).

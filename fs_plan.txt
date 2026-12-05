@@ -96,6 +96,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M10 done 2026-12-05 (30.5).
              FS-M11 added 2026-12-05 (blocking implementation review, 15.3).
              FS-M11 audit written 2026-12-05 (section 31); D108..D113 for review.
+             D108, D110..D113 approved 2026-12-05 as recommended; D109 left as is.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -3884,24 +3885,30 @@ D108  Stack nesting (F1).
       (a) Open the sector in WriteExtent's callers; ReleaseStep returns its victim and the
           caller reclaims it. ~-230 B on the WriteFile/Remove/Reclaim paths.
       (b) Leave as is.
+      APPROVED 2026-12-05: (a).
 D109  Sector and Mount scratch sizes (F2).
       (a) uint16_t dataBottom and liveBytes; one flags byte in the Mount scratch.
           -128 B volume RAM and -128 B Stat stack at 32 sectors; -128 B Mount stack.
       (b) Sector struct only.  (c) Leave as is.
+      DECIDED 2026-12-05: (c), leave as is.
 D110  Direct programming of unencrypted extents (F3).
       (a) Bulk from the caller's buffer, padded tail through work.
       (b) Leave as is (64 B chunks everywhere).
+      APPROVED 2026-12-05: (a).
 D111  Mount candidate selection (F4).
       (a) Slot-only best-sequence scan, then CRC only that version; one-extent file CRC
           shortcut.
       (b) Only the one-extent shortcut (removes the second read for most config files).
       (c) Leave as is.
+      APPROVED 2026-12-05: (a).
 D112  Simplifications (F5).
       (a) All five.  (b) Leave as is.
+      APPROVED 2026-12-05: (a).
 D113  Published stack figure (F6).
       (a) Report ssffs's own peak and the simulator's share separately in ssffs.md and the
           README row (ranges.py unchanged; figures from the call graph as in 31.1).
       (b) Leave as is.
+      APPROVED 2026-12-05: (a).
 
 31.4 Method
   One commit per approved decision, TDD where behaviour is observable (D110: program call

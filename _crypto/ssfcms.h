@@ -128,12 +128,14 @@ typedef struct SSFCMSVerifyResult
 } SSFCMSVerifyResult_t;
 
 /* Streaming verification of detached content; caller owned, zero it before the first Begin.    */
-/* The SignedData, its DER, the trust anchors and the signer certificate must stay valid to End. */
+/* The SignedData, its DER, the trust anchors and the signer certificate must stay valid and     */
+/* unmodified to End: End returns false if the bytes Begin checked have changed (bind).          */
 typedef struct SSFCMSStreamContext
 {
     const SSFCMSSignedData_t *sd;
     const uint8_t *signerDer;          /* chain-verified signer certificate */
     uint32_t signerDerLen;
+    uint8_t bind[SSF_SHA2_256_BYTE_SIZE]; /* SHA-256 of what Begin checked and End reads again */
     SSFCMSDigestAlg_t alg;
     uint8_t signerIndex;
     bool direct;                       /* HSS / LMS without signed attributes: ssflms streams */

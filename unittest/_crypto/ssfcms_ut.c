@@ -1976,6 +1976,21 @@ static const uint8_t _utOidShake256[] = {
     0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u, 0x0Cu
 };
 
+/* The first enabled family's fixtures, for _utStreamTamperTest */
+#if SSF_LMS_CONFIG_ENABLE_SHA256_M32 == 1
+#define _UT_TAMPER_HSS_M3 _utCmsHss0M3
+#define _UT_TAMPER_HSS_ROOT _utCmsHss0Root
+#elif SSF_LMS_CONFIG_ENABLE_SHA256_M24 == 1
+#define _UT_TAMPER_HSS_M3 _utCmsHss1M3
+#define _UT_TAMPER_HSS_ROOT _utCmsHss1Root
+#elif SSF_LMS_CONFIG_ENABLE_SHAKE_M32 == 1
+#define _UT_TAMPER_HSS_M3 _utCmsHss2M3
+#define _UT_TAMPER_HSS_ROOT _utCmsHss2Root
+#else
+#define _UT_TAMPER_HSS_M3 _utCmsHss3M3
+#define _UT_TAMPER_HSS_ROOT _utCmsHss3Root
+#endif
+
 typedef struct
 {
     uint8_t family;
@@ -2334,6 +2349,222 @@ static void _utHssTest(void)
 }
 #endif /* SSF_LMS_ENABLE */
 
+/* --------------------------------------------------------------------------------------------- */
+/* Stream of content through signer 0 of the message parsed from buf, whose bytes change after   */
+/* Begin: swapLen bytes at buf[at] are written from swap (restored before End when restore).     */
+/* Begin must accept; returns End's result.                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _utStreamSwap(uint8_t *buf, const SSFCMSSignedData_t *sd, const uint8_t *anchor,
+                          uint32_t anchorLen, const uint8_t *swap, uint32_t at, uint32_t swapLen,
+                          bool restore, const uint8_t *content, uint32_t contentLen,
+                          SSFCMSVerifyResult_t *res)
+{
+    static uint8_t saved[SSF_CMS_CONFIG_MAX_DER_LEN];
+    SSFCMSStreamContext_t ctx;
+    const uint8_t *trust[1];
+    uint32_t trustLen[1];
+
+    SSF_REQUIRE(swapLen <= sizeof(saved));
+
+    trust[0] = anchor;
+    trustLen[0] = anchorLen;
+    memset(&ctx, 0, sizeof(ctx));
+    SSF_ASSERT(SSFCMSVerifyStreamBegin(&ctx, sd, 0u, trust, trustLen, 1u, 1800000000ull) == true);
+    memcpy(saved, &buf[at], swapLen);
+    memcpy(&buf[at], swap, swapLen);
+    SSFCMSVerifyStreamUpdate(&ctx, content, contentLen);
+    if (restore) memcpy(&buf[at], saved, swapLen);
+    return SSFCMSVerifyStreamEnd(&ctx, res);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* The message memory changed between Begin and End (lms_audit.txt O1): End never accepts        */
+/* content, a signer or attributes other than the ones Begin checked.                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _utStreamTamperTest(void)
+{
+    static const uint8_t good[] = "genuine image genuine image genuine image";
+    static const uint8_t evil[] = "attacker image attacker image attacker image";
+    static uint8_t caCert[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t evilCaCert[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t leafCert[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t evilCert[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static uint8_t buf[SSF_CMS_CONFIG_MAX_DER_LEN];
+    static uint8_t other[SSF_CMS_CONFIG_MAX_DER_LEN];
+    uint8_t caPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t evilCaPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t leafPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t evilPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t pub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    SSFCMSSignedData_t sd;
+    SSFCMSVerifyResult_t res;
+    _utCmsSpec_t s;
+    const uint8_t *trust[1];
+    uint32_t caLen;
+    uint32_t evilCaLen;
+    uint32_t leafLen;
+    uint32_t evilLen = 0;
+    uint32_t len;
+    uint32_t otherLen;
+    uint32_t at;
+    uint32_t i;
+    uint8_t flip;
+
+    /* A CA (the anchor) and its signer; an attacker's CA and signer under the same names, the  */
+    /* attacker's certificate as long as the genuine one (ECDSA signatures vary in length)      */
+    SSF_ASSERT(_utMakeCert(false, true, "tamper ca", NULL, NULL, caPriv, pub, caCert,
+                           sizeof(caCert), &caLen) == true);
+    SSF_ASSERT(_utMakeCert(false, false, "tamper signer", "tamper ca", caPriv, leafPriv, pub,
+                           leafCert, sizeof(leafCert), &leafLen) == true);
+    SSF_ASSERT(_utMakeCert(false, true, "tamper ca", NULL, NULL, evilCaPriv, pub, evilCaCert,
+                           sizeof(evilCaCert), &evilCaLen) == true);
+    for (i = 0; (i < 200u) && (evilLen != leafLen); i++)
+    {
+        SSF_ASSERT(_utMakeCert(false, false, "tamper signer", "tamper ca", evilCaPriv, evilPriv,
+                               pub, evilCert, sizeof(evilCert), &evilLen) == true);
+    }
+    SSF_ASSERT(evilLen == leafLen);
+    trust[0] = caCert;
+
+    /* ---- The genuine message ---- */
+    memset(&s, 0, sizeof(s));
+    s.priv = leafPriv;
+    s.certDer = leafCert;
+    s.certDerLen = leafLen;
+    s.content = good;
+    s.contentLen = sizeof(good);
+    SSF_ASSERT(_utBuildCms(&s, buf, sizeof(buf), &len) == true);
+    SSF_ASSERT(SSFCMSParse(buf, len, &sd) == true);
+    SSF_ASSERT(sd.certsLen == 1u);
+
+    /* Unchanged, and changed then restored before End: verifies */
+    flip = (uint8_t)(buf[0] ^ 0xFFu);
+    SSF_ASSERT(_utStreamSwap(buf, &sd, caCert, caLen, buf, 0u, len, false, good, sizeof(good),
+                             &res) == true);
+    SSF_ASSERT(memcmp(res.signerSubject.cn, "tamper signer", 13u) == 0);
+    memset(other, 0xA5, len);
+    SSF_ASSERT(_utStreamSwap(buf, &sd, caCert, caLen, other, 0u, len, true, good, sizeof(good),
+                             &res) == true);
+
+    /* One byte left changed in the signer certificate, the signed attributes or the signature */
+    at = (uint32_t)(sd.certs[0].der - buf) + (sd.certs[0].derLen / 2u);
+    flip = (uint8_t)(buf[at] ^ 0x01u);
+    SSF_ASSERT(_utStreamSwap(buf, &sd, caCert, caLen, &flip, at, 1u, false, good, sizeof(good),
+                             &res) == false);
+    buf[at] ^= 0x01u;
+    at = (uint32_t)(sd.signers[0].messageDigest - buf);
+    flip = (uint8_t)(buf[at] ^ 0x01u);
+    SSF_ASSERT(_utStreamSwap(buf, &sd, caCert, caLen, &flip, at, 1u, false, good, sizeof(good),
+                             &res) == false);
+    buf[at] ^= 0x01u;
+    at = (uint32_t)(sd.signers[0].signature - buf) + (sd.signers[0].signatureLen - 1u);
+    flip = (uint8_t)(buf[at] ^ 0x01u);
+    SSF_ASSERT(_utStreamSwap(buf, &sd, caCert, caLen, &flip, at, 1u, false, good, sizeof(good),
+                             &res) == false);
+    buf[at] ^= 0x01u;
+    SSF_ASSERT(_utStreamSwap(buf, &sd, caCert, caLen, buf, 0u, len, false, good, sizeof(good),
+                             &res) == true);
+
+    /* ---- The signer replaced: the attacker's whole message, valid under the attacker's key, */
+    /* written over one that differs from it only in carrying the genuine certificate (Begin   */
+    /* checks the chain, not the signature, so the attacker can supply that one first)         */
+    s.priv = evilPriv;
+    s.certDer = evilCert;
+    s.content = evil;
+    s.contentLen = sizeof(evil);
+    SSF_ASSERT(_utBuildCms(&s, other, sizeof(other), &otherLen) == true);
+    SSF_ASSERT(SSFCMSParse(other, otherLen, &sd) == true);
+    SSF_ASSERT((sd.certsLen == 1u) && (sd.certs[0].derLen == leafLen));
+    at = (uint32_t)(sd.certs[0].der - other);
+    memcpy(buf, other, otherLen);
+    memcpy(&buf[at], leafCert, leafLen);
+    SSF_ASSERT(SSFCMSParse(buf, otherLen, &sd) == true);
+    /* Left alone it fails (the signature is the attacker's); so must the swapped one */
+    SSF_ASSERT(_utStreamSwap(buf, &sd, caCert, caLen, buf, 0u, otherLen, false, evil,
+                             sizeof(evil), &res) == false);
+    SSF_ASSERT(_utStreamSwap(buf, &sd, caCert, caLen, other, 0u, otherLen, false, evil,
+                             sizeof(evil), &res) == false);
+    SSF_ASSERT(res.signerSubject.cn == NULL);
+    memcpy(buf, other, otherLen);
+    memcpy(&buf[at], leafCert, leafLen);
+    SSF_ASSERT(_utStreamSwap(buf, &sd, caCert, caLen, other, 0u, otherLen, false, good,
+                             sizeof(good), &res) == false);
+
+    /* ---- A check Begin made, undone: a message the genuine signer signed with a content-type */
+    /* attribute that is not eContentType (refused by Begin and by SSFCMSVerifyDigest), written */
+    /* over one that differs only in naming eContentType there                                  */
+    memset(&s, 0, sizeof(s));
+    s.priv = leafPriv;
+    s.certDer = leafCert;
+    s.certDerLen = leafLen;
+    s.content = good;
+    s.contentLen = sizeof(good);
+    s.attrContentType = _utOidOtherContent;
+    s.attrContentTypeLen = sizeof(_utOidOtherContent);
+    SSF_ASSERT(_utBuildCms(&s, other, sizeof(other), &otherLen) == true);
+    SSF_ASSERT(SSFCMSParse(other, otherLen, &sd) == true);
+    SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, &caLen, 1u, 1800000000ull) == false);
+    at = (uint32_t)(sd.signers[0].contentTypeOidRaw - other);
+    SSF_ASSERT(sd.signers[0].contentTypeOidRawLen == sizeof(_utOidData));
+    memcpy(buf, other, otherLen);
+    memcpy(&buf[at], _utOidData, sizeof(_utOidData));
+    SSF_ASSERT(SSFCMSParse(buf, otherLen, &sd) == true);
+    SSF_ASSERT(_utStreamSwap(buf, &sd, caCert, caLen, other, 0u, otherLen, false, good,
+                             sizeof(good), &res) == false);
+
+    /* The same with CMSAlgorithmProtection: the genuine signer's message protects another     */
+    /* signature algorithm than the one it carries and verifies under (refused by Begin),      */
+    /* written over one that differs only in carrying the protected algorithm                  */
+    s.attrContentType = NULL;
+    s.attrContentTypeLen = 0;
+    s.algProt = true;
+    s.apSigOid = _utOidEcdsaSha384;
+    s.apSigOidLen = sizeof(_utOidEcdsaSha384);
+    SSF_ASSERT(_utBuildCms(&s, other, sizeof(other), &otherLen) == true);
+    SSF_ASSERT(SSFCMSParse(other, otherLen, &sd) == true);
+    SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, &caLen, 1u, 1800000000ull) == false);
+    at = (uint32_t)(sd.signers[0].sigAlgOidRaw - other);
+    SSF_ASSERT(sd.signers[0].sigAlgOidRawLen == sizeof(_utOidEcdsaSha384));
+    memcpy(buf, other, otherLen);
+    memcpy(&buf[at], _utOidEcdsaSha384, sizeof(_utOidEcdsaSha384));
+    SSF_ASSERT(SSFCMSParse(buf, otherLen, &sd) == true);
+    SSF_ASSERT(_utStreamSwap(buf, &sd, caCert, caLen, other, 0u, otherLen, false, good,
+                             sizeof(good), &res) == false);
+
+    /* eContentType changed after Begin compared the content-type attribute with it: the       */
+    /* caller would read a content type the signer did not sign                                */
+    s.algProt = false;
+    s.apSigOid = NULL;
+    s.apSigOidLen = 0;
+    SSF_ASSERT(_utBuildCms(&s, buf, sizeof(buf), &len) == true);
+    SSF_ASSERT(SSFCMSParse(buf, len, &sd) == true);
+    at = (uint32_t)(sd.eContentTypeOidRaw - buf) + (sd.eContentTypeOidRawLen - 1u);
+    flip = (uint8_t)(buf[at] ^ 0x04u);
+    SSF_ASSERT(_utStreamSwap(buf, &sd, caCert, caLen, &flip, at, 1u, false, good, sizeof(good),
+                             &res) == false);
+    buf[at] ^= 0x04u;
+    SSF_ASSERT(_utStreamSwap(buf, &sd, caCert, caLen, &flip, at, 1u, true, good, sizeof(good),
+                             &res) == true);
+
+#if SSF_LMS_ENABLE
+    /* ---- HSS / LMS without signed attributes: the result names the signer from the          */
+    /* certificate, so a certificate changed after Begin must not supply the name              */
+    memcpy(buf, _UT_TAMPER_HSS_M3, sizeof(_UT_TAMPER_HSS_M3));
+    len = (uint32_t)sizeof(_UT_TAMPER_HSS_M3);
+    SSF_ASSERT(SSFCMSParse(buf, len, &sd) == true);
+    SSF_ASSERT(_utStreamSwap(buf, &sd, _UT_TAMPER_HSS_ROOT, sizeof(_UT_TAMPER_HSS_ROOT), buf, 0u,
+                             len, false, _utCmsHssContent, sizeof(_utCmsHssContent),
+                             &res) == true);
+    SSF_ASSERT(_utSpanIn(res.signerSubject.cn, res.signerSubject.cnLen, buf, len) == true);
+    at = (uint32_t)(res.signerSubject.cn - buf);
+    flip = (uint8_t)(buf[at] ^ 0x02u);
+    SSF_ASSERT(_utStreamSwap(buf, &sd, _UT_TAMPER_HSS_ROOT, sizeof(_UT_TAMPER_HSS_ROOT), &flip,
+                             at, 1u, false, _utCmsHssContent, sizeof(_utCmsHssContent),
+                             &res) == false);
+    SSF_ASSERT(res.signerSubject.cn == NULL);
+#endif /* SSF_LMS_ENABLE */
+}
+
 void SSFCMSUnitTest(void)
 {
     static uint8_t buf[SSF_CMS_CONFIG_MAX_DER_LEN + 1u];
@@ -2363,6 +2594,7 @@ void SSFCMSUnitTest(void)
     SSF_UT_PRINTF("%s skipped: needs SSF_ECDSA_CONFIG_ENABLE_SIGN or OpenSSL\n", __func__);
     return;
 #endif
+    _utStreamTamperTest();
 
     SSFSHA256(_utFixContent, sizeof(_utFixContent), sha256, sizeof(sha256));
     SSFSHA384(_utFixContent, sizeof(_utFixContent), sha384, sizeof(sha384));

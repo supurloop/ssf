@@ -103,7 +103,7 @@ Status     : No defect found in the verification itself: on attacker-chosen sign
              breaks a documented rule (A01); three are gaps in the unit test (A02 to A04);
              three are nits (A05 to A07). All DONE 2026-12-04 (results under each finding,
              and "After the fixes" at the end of section 1). One observation outside the
-             scope is left open for the user: see the end of section 1.
+             scope (O1, the CMS stream) was fixed afterwards: see the end of section 1.
 
 
 SUMMARY
@@ -339,7 +339,7 @@ After the fixes:
   - Not rerun: the full suite, the long-message test (that code is unchanged), the
     instruction counts under Cost (the one-shot path gains one 56-byte copy).
 
-Outside the scope, left for the user:
+Outside the scope:
   O1  ssfcms streaming has the same exposure where it does not go through ssflms. For a
       signer with signed attributes, SSFCMSVerifyStreamBegin verifies the signer's chain and
       SSFCMSVerifyStreamEnd then parses the signer certificate again from the message memory
@@ -350,6 +350,38 @@ Outside the scope, left for the user:
       it would need its own fix (keeping the verified key, or a digest of the certificate)
       and its own tests. The HSS path without signed attributes goes through
       SSFLMSVerifyBegin, which reads the key only during Begin, and is covered by A01.
+      Result : DONE 2026-12-04, test first. _utStreamTamperTest (ssfcms_ut.c) changes the
+      message memory between Begin and End; on the unfixed code three of its cases failed:
+      (1) the attacker's certificate, attributes and signature written in after Begin: End
+          returned true for the attacker's content (Begin checks the chain, not the
+          signature, so the attacker can supply the first message as well);
+      (2) a message whose content-type attribute is not eContentType, which Begin refuses,
+          written in after Begin: accepted (a check Begin made, undone);
+      (3) HSS without signed attributes: a byte of the certificate's subject changed after
+          Begin: End returned true with the changed name in the result (so that path was
+          not fully covered by A01, as said above: the key was, the name was not).
+      Fix, the user's choice of three: Begin stores a SHA-256 (ctx->bind) of the bytes it
+      checked and End reads again (signer certificate, signed attributes, the signer's
+      digest and signature algorithm identifiers and parameters, eContentType); End
+      recomputes it first and returns false on a difference. The signature is not
+      included: with the rest fixed a changed one can only fail. Two more cases were
+      added after the fix: (4) a CMSAlgorithmProtection mismatch hidden from Begin the
+      same way as (2); (5) eContentType changed after Begin. All refuse now; an unchanged
+      message and one changed and restored before End verify; one changed byte in the
+      certificate, the attributes or the signature gives false.
+      Seeded defects in the fix: 9 of 11 caught (compare removed, either path ignoring
+      it, Begin not storing it, and the certificate, attributes, signature algorithm or
+      eContentType left out). Two survive and change no verdict that could be built: the
+      digest algorithm identifier left out (the content digest algorithm is fixed at
+      Begin, so another identifier only fails) and the signature parameters left out
+      (RSA-PSS only; the test builder signs ECDSA and Ed25519).
+      Cost: SSFCMSStreamContext_t 344 B on Cortex-M4 (was 312), 360 B on x86-64; flash
+      +228 B (5,080 to 5,256 B over the configurations); stack unchanged (Begin 10,128 B,
+      End 9,576 B). Checked: unit test alone at -O2 and under ASan + UBSan; config rows
+      lmssha256, lmsshake, lmsoff, lmslevels1, sha3off, p256off, p384off, signoff,
+      pkcs1off with 0 warnings. Not run: the full suite.
+      Limits, in ssfcms.md "Buffers while streaming": the caller's SSFCMSSignedData_t is
+      not checked, and a change made while End runs is not seen.
 
 
 SECTION 2: CHECKED AND FOUND SOUND

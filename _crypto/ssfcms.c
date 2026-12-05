@@ -1188,6 +1188,37 @@ bool SSFCMSVerifyAttached(const SSFCMSSignedData_t *sd, const uint8_t **trustDer
     return false;
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* out = SHA-256 of the message and certificate bytes that Begin checks and End reads again: the */
+/* signer certificate, the signed attributes, the algorithm identifiers and eContentType. The    */
+/* stream runs between two calls, so this memory can change after its checks (the easy mistake   */
+/* is to reuse the buffer the message arrived in for the content); End compares the digest       */
+/* before it trusts the key, the attributes or the signer's name again (lms_audit.txt O1). The   */
+/* signature is left out: with the rest fixed, a changed signature can only fail. The lengths    */
+/* are the caller's SSFCMSSignedData_t's, which is not message memory and must not change.       */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static void _SSFCMSStreamBind(const SSFCMSStreamContext_t *ctx, uint8_t *out, uint32_t outSize)
+{
+    const SSFCMSSignerInfo_t *si;
+    SSFSHA2_32Context_t hash;
+
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->signerDer != NULL);
+    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(outSize >= SSF_SHA2_256_BYTE_SIZE);
+
+    si = &ctx->sd->signers[ctx->signerIndex];
+    SSFSHA256Begin(&hash);
+    SSFSHA256Update(&hash, ctx->signerDer, ctx->signerDerLen);
+    if (si->signedAttrs != NULL) SSFSHA256Update(&hash, si->signedAttrs, si->signedAttrsLen);
+    SSFSHA256Update(&hash, si->digestAlgOidRaw, si->digestAlgOidRawLen);
+    SSFSHA256Update(&hash, si->sigAlgOidRaw, si->sigAlgOidRawLen);
+    if (si->sigAlgParamsLen != 0u) SSFSHA256Update(&hash, si->sigAlgParams, si->sigAlgParamsLen);
+    SSFSHA256Update(&hash, ctx->sd->eContentTypeOidRaw, ctx->sd->eContentTypeOidRawLen);
+    SSFSHA256End(&hash, out, outSize);
+}
+
 #if SSF_LMS_ENABLE
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if signer idx is an HSS / LMS signer whose stream ssflms has begun, else false.  */
@@ -1343,6 +1374,8 @@ bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_
         return false;
     }
 #endif /* SSF_LMS_ENABLE */
+    /* End will accept nothing but the bytes checked above */
+    _SSFCMSStreamBind(ctx, ctx->bind, sizeof(ctx->bind));
     ctx->failed = false;
     return true;
 }
@@ -1407,23 +1440,40 @@ bool SSFCMSVerifyStreamEnd(SSFCMSStreamContext_t *ctx, SSFCMSVerifyResult_t *res
     uint8_t digest[SSF_SHA2_512_BYTE_SIZE];
     uint32_t digestLen;
     bool ok = false;
+    bool bound = false;
 
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->magic == _SSF_CMS_STREAM_MAGIC);
     SSF_REQUIRE(resultOut != NULL);
 
     memset(resultOut, 0, sizeof(*resultOut));
+
+    /* Did Begin succeed? */
+    if (!ctx->failed)
+    {
+        /* Yes, are the bytes it checked still the ones in memory? */
+        _SSFCMSStreamBind(ctx, digest, sizeof(digest));
+        bound = (memcmp(digest, ctx->bind, sizeof(ctx->bind)) == 0);
+        if (!bound)
+        {
+            /* No, nothing read from them now can be trusted */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
+                                     "CMS: stream signer[%u] message changed after Begin",
+                                     ctx->signerIndex);
+        }
+    }
 #if SSF_LMS_ENABLE
     /* Was ssflms's stream begun (it needs End whether or not its Begin succeeded)? */
     if (ctx->direct)
     {
         /* Yes, ssflms verifies the content itself; its End fails after its failed Begin, the */
         /* only failure that can follow setting direct                                        */
-        ok = SSFLMSVerifyEnd(&ctx->u.lms) && _SSFCMSStreamDirectResult(ctx, resultOut);
+        ok = SSFLMSVerifyEnd(&ctx->u.lms) && bound &&
+             _SSFCMSStreamDirectResult(ctx, resultOut);
     }
     else
 #endif /* SSF_LMS_ENABLE */
-    if (!ctx->failed)
+    if (bound)
     {
         /* No, finish the content digest, then message-digest and the signature over the attrs */
         digestLen = _SSFCMSDigestLen(ctx->alg);

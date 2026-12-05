@@ -132,6 +132,15 @@ the module verifies, it does not sign.
   the context. The `SSFCMSSignedData_t`, the message DER, the trust anchors and the signer
   certificate (embedded or an anchor) must stay valid and unmodified until End, since the
   context points into them. To try another signer, stream the content again.
+- **Buffers while streaming.** The usual way to break that rule is to receive the message
+  into a buffer, call Begin, and then reuse the buffer for the content chunks. Begin keeps a
+  SHA-256 of the bytes it checked and End reads again (the signer certificate, the signed
+  attributes, the signer's algorithm identifiers and `eContentType`); End computes it again
+  first and returns `false` if any of them differ, so a change cannot make End accept another
+  signer, other attributes or other content, or report another signer name. A changed
+  signature fails on its own. Two limits remain: the `SSFCMSSignedData_t` itself is the
+  caller's and is not checked, and a change made while End is running (a receive interrupt
+  writing the buffer) is not seen, as with the one-shot calls.
 - **HSS / LMS signers (RFC 9708).** `signatureAlgorithm` is `id-alg-hss-lms-hashsig` with
   parameters absent and the signer's key an HSS public key (RFC 9802 certificates, decoded by
   [`ssfx509`](../_codec/ssfx509.md)). `digestAlgorithm` must be the tree's hash (§5):
@@ -238,10 +247,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 4.7–4.9 KB | — | 3.9–10.0 KB | — |
+| 5.0–5.1 KB | — | 3.9–10.0 KB | — |
 
 - **Peak Stack:** signer chain verification, which follows the [ssfx509](../_codec/ssfx509.md#resources) limits and the largest signature algorithm enabled. One signer and certificate with P-256 and RSA-2048 only is the low end.
-- **Streaming context:** the caller's [`SSFCMSStreamContext_t`](#type-stream) is 312 bytes on Cortex-M with every LMS family and SHA-3 enabled (328 on x86-64); it holds one hash or `ssflms` context.
+- **Streaming context:** the caller's [`SSFCMSStreamContext_t`](#type-stream) is 344 bytes on Cortex-M with every LMS family and SHA-3 enabled (360 on x86-64); it holds one hash or `ssflms` context and the 32-byte digest of what Begin checked.
 - **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` `1` adds three pointers of static RAM; it is off in every measured configuration.
 
 <a id="api-summary"></a>

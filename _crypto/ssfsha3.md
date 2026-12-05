@@ -166,8 +166,8 @@ Flash and stack are in [Resources](#resources). Speed:
 
 Speed is given as executed instructions, counted under QEMU: Thumb-2 (the module built for
 Cortex-M4) and ARMv6-M (the module built for Cortex-M0+), arm-none-eabi-gcc 15.2; x86-64 is
-time on a desktop CPU. Instructions are not cycles, but on Cortex-M4 most of these take one
-cycle and loads one or two.
+time on a desktop CPU; `tools/sha3-cost/run.sh` reproduces the figures. Instructions are not
+cycles, but on Cortex-M4 most of these take one cycle and loads one or two.
 
 Each cell gives the compact form, then the fast form (`SSF_SHA3_CONFIG_FAST_PERMUTATION` 1).
 

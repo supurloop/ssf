@@ -35,6 +35,9 @@ Status     : 2 findings: 1 low, 1 info. Fixed: A01 (documentation), A02. No corr
              Second pass (Section 3, same day, code at 5988085): 2 more findings, both info,
              both fixed: A03 (a unit-test gap), A04 (two cosmetic items). No defect in the
              library code.
+             Performance pass (Section 4, 2026-12-04): P01, P02 and P04 done (commit 4830a0c),
+             P03 measured and skipped. The compact permutation takes 43% fewer instructions
+             on Cortex-M4 and Cortex-M0+. No change to any output.
 
 Summary
 -------
@@ -251,3 +254,109 @@ Also considered, no finding
     multiple of 8 lies between), and the squeeze whole-lane test using > instead of >= (falls
     to the byte path, same output).
 
+
+
+SECTION 4. PERFORMANCE PASS (2026-12-04, code at e7e31bc; result in 4830a0c)
+===============================================================================
+A review of ssfsha3.c for speed only, with the 32-bit microcontroller as the main target (user
+decision). Every change keeps the output bit for bit and the wipe policy (permutation
+temporaries wiped once per permutation with SSFCryptSecureZero).
+
+Method
+  - Instructions: arm-none-eabi-gcc 15.2 -Os for cortex-m4 and cortex-m0plus, run under
+    qemu-arm (-cpu cortex-a15 -one-insn-per-tb -d exec,nochain), counting executed
+    instructions as the difference of two run lengths. x86-64: gcc -O2, best of N timing.
+    The harness is tools/sha3-cost (kept in the repo after this pass).
+  - Flash and stack: tools/stack-usage/ranges.py.
+  - Equivalence: a differential run of 23,608 outputs (SHA3-224/256/384/512 at every length
+    0..450, random sponge rates, domains and absorb / squeeze splits) against the pre-change
+    code, both permutation forms, under ASan + UBSan: identical after every step. That
+    harness was scratch and is not in the repo.
+  - TDD: test first where a failing test was possible (P01 scrub size); otherwise a
+    characterization test plus seeded single-line bugs (P02: 12 mutants, P04: 9 mutants, all
+    caught).
+
+  ID   Area              Title                                                         State
+  P01  compact form      Chi in place, two saved lanes per row; 32-bit loop counters   DONE
+  P02  sponge            Absorb / squeeze: locals for pos and rate, whole-lane loop    DONE
+  P03  both forms        Wipe temporaries once per API call, not once per permutation  SKIPPED
+  P04  compact form      Theta inner loop unrolled; rho rotation on 32-bit halves      DONE
+  (P04 is "32-bit rho" in the commit message of 4830a0c.)
+
+P01. Compact chi copied the whole row and indexed through _SSFSHA3Mod5                      DONE
+    Change : _SSFSHA3Round updates each row in place and saves only its first two lanes;
+             _SSFSHA3Temp_t.row is [2] (the wiped temporaries go from 11 lanes to 8); loop
+             counters are uint32_t. _SSFSHA3Mod5 stays: theta uses it.
+    Test   : T5 / T27 scrub-size expectations changed from 11 to 8 lanes first (failed at
+             ssfsha3_ut.c:1050), then the code. T2 (round against the specification) covers
+             the new chi.
+    Result : per permutation, Cortex-M4 50,169 -> 33,741 instructions (-33%), Cortex-M0+
+             78,111 -> 61,398 (-21%); flash +43 / +111 B.
+
+P02. Sponge loops reloaded context->pos and re-tested three conditions per lane             DONE
+    Change : _SSFSHA3AbsorbBytes runs head bytes to a lane boundary, then whole lanes
+             (explicit little-endian load), then tail bytes, with state, pos and rate in
+             locals; _SSFSHA3SqueezeBytes keeps its structure with the same locals and
+             explicit byte stores.
+    Test   : no observable change, so no red was possible. T28 added first: absorb and squeeze
+             in three pieces at rates 8, 16, 72, 136, 168, 192, two total lengths (one ending
+             on a block boundary), against a byte-at-a-time reference sponge in the test
+             file. 12 seeded bugs in the new loops: the older tests catch all 12, and so does
+             T28 alone.
+    Result : fast form, long SHA3-256: Cortex-M4 -12%, Cortex-M0+ -13% instructions; compact
+             form -5%; flash +59 / +95 B in both forms.
+
+P03. Wipe the temporaries once per API call                                              SKIPPED
+    Measured on a prototype: fast form -2.1% (Cortex-M4) and -1.3% (Cortex-M0+) on a long
+    SHA3-256, nothing on short calls; +78 B flash, +8 B stack; the compact form becomes 11%
+    slower on Cortex-M4 (the compiler generates a worse round loop once the temporaries are
+    passed in). It also moves where secrets are wiped. Skipped by the user 2026-12-04.
+
+P04. Compact theta and rho cost most on a 32-bit core                                       DONE
+    Found while exploring bit-interleaving (below). A 64-bit rotate by a table-driven amount
+    is expensive on a 32-bit core (two library calls per lane on Cortex-M0+).
+    Change : theta's inner loop is five statements; rho splits the lane into 32-bit halves,
+             swaps them when the amount is 32 or more, then shifts by the amount modulo 32.
+             Applied on every build (user decision, option 1 of 3: no _opt switch, no
+             target-keyed path).
+    Test   : T1 asserts no rho amount is a multiple of 32 (a 32-bit shift by 32 would be
+             undefined). 9 seeded bugs in the new theta and rho, all caught by T2.
+    Result : per permutation, Cortex-M4 33,741 -> 28,533 (-15%), Cortex-M0+ 61,398 -> 44,763
+             (-27%); flash +8 / +36 B.
+    Cost   : on x86-64 the compact permutation is slower, 482 -> 770 ns, where the old code
+             was one rotate instruction. Accepted: 64-bit builds that want speed use the fast
+             form (157 ns). ssfsha3.md says so.
+
+Overall (compact / fast, -Os)
+  Per permutation : Cortex-M4 50,169 -> 28,533 (-43%) / 12,084 unchanged;
+                    Cortex-M0+ 78,111 -> 44,763 (-43%) / 22,001 unchanged.
+  Flash           : Cortex-M4 2,234 / 3,182 B; Cortex-M0+ 2,366 / 3,550 B.
+  Peak stack      : Cortex-M4 456 / 592 B.
+  The fast permutation itself is untouched; its gain is P02's.
+
+Explored, not done
+  - Lane complementing: its point is to remove NOT operations; gcc already emits and-not
+    (bic) on both cores.
+  - Bit-interleaved 32-bit lanes: the permutation alone is 1.6% (Cortex-M4) and 5.8%
+    (Cortex-M0+) faster, but converting lanes in and out costs about 45 / 75 instructions
+    per lane, which cancels it for hashing.
+  - Building the fast form at -O2 / -O3: slower on both cores (Cortex-M4 12,084 -> 13,376 ->
+    14,485) and up to four times larger.
+  - Computing the next round's column parities while producing each row: Cortex-M4 +27%.
+  - Keeping the moving rho lane in a local instead of the wiped struct: a little faster on
+    Cortex-M0+, but it moves a state lane out of the wiped temporaries.
+
+Verification (clean export of 4830a0c)
+  - Host suite unittest/ssf: 74 of 74 pass, no build warning.
+  - Cross matrix, 12 targets run in parallel: ssfsha3, ssfhmac and ssfmlkem pass on all 12.
+    Each target had 1 to 6 failures in ssfsm, ssfmqttc, ssfawsprov, ssftlsc, ssfhttpc,
+    ssfnetsock, ssflptask (deadline assertions; load average 55 to 79). mips (big-endian)
+    and armhf rerun alone: 74 of 74 each. The other ten were not rerun alone.
+  - ASan + UBSan suite: no sanitizer report. Run alone, 73 pass and ssfsm fails
+    (_fsm/ssfsm_ut.c:808; a different line, 977, in the loaded run). ssfsm does not use
+    SHA-3. Not checked: whether it also fails at the commit before 4830a0c.
+
+Documentation
+  ssfsha3.md Cost and Resources, the _opt/ssfsha3_opt.h comment and the README row refreshed
+  in 4830a0c; ssfmlkem.md Cost re-measured in 3cfe81d (every set, core and form).
+  tools/doccheck passes on ssfsha3.md, ssfmlkem.md and README.md.

@@ -181,7 +181,8 @@ On x86-64 (gcc `-O2`, time on a desktop CPU), microseconds per call, compact / f
 | ML-KEM-1024 | 78 / 45 | 83 / 42 | 90 / 50 | 111 / 63 | 203 / 117 | 0.2 | 9.2 / 2.2 |
 
 Instructions were counted under qemu-arm, gcc `-Os`, with the module built for Cortex-M4
-(the Thumb-2 rows) and for Cortex-M0+ (the ARMv6-M rows). Instructions are not cycles, but on
+(the Thumb-2 rows) and for Cortex-M0+ (the ARMv6-M rows); `tools/sha3-cost/run.sh` reproduces
+these tables. Instructions are not cycles, but on
 Cortex-M4 most of these take one cycle: a whole ML-KEM-768 exchange (receiver key generation
 and decapsulation from the seed, sender encapsulation) is about 8.9 M instructions with the
 compact permutation, of the order of 55 ms at 168 MHz, and about 6.1 M (about 37 ms) with the

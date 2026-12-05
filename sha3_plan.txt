@@ -32,6 +32,7 @@ Status     : DRAFT 2026-12-03. Tradeoff decisions D01..D04 chosen by the user 20
              T02 detailed plan (section 11) written 2026-12-03: U07..U13 approved 2026-12-03
              (U07 (b), the rest (a)). T02 implemented 2026-12-03 (see 11.11); U09 follow-up
              U14 approved 2026-12-03; spot-checked as T01; full ./ssf not run.
+             Performance pass 2026-12-04, after the plan's tasks: section 16.
 
 Layout
   Section 1  Requirements: what FIPS 202 defines, and what dependent modules need.
@@ -1589,3 +1590,22 @@ with the SHA-3 enum values missing, then the code.
     ssfhkdf.md; README row and footnotes 28 / 29; _crypto/README.md; vcxproj / .filters.
     doccheck and the anchor check pass. Spot runs only; full ./ssf not run.
 
+
+
+16. PERFORMANCE PASS (2026-12-04, after the plan's tasks)
+=========================================================
+Not a planned task. Recorded in sha3_audit.txt Section 4; summary here because it revisits
+this plan's choices.
+  - U19 (c), bit-interleaved 32-bit lanes, was measured and not done: the conversion in and
+    out of the interleaved form cancels the gain in portable C.
+  - The compact permutation was rewritten for 32-bit cores instead (chi in place, theta
+    unrolled, rho on 32-bit halves): 43% fewer instructions on Cortex-M4 and Cortex-M0+,
+    slower on x86-64 (accepted by the user; the fast form is the answer there).
+  - The sponge absorb / squeeze loops work a whole lane at a time: about 12% off the fast
+    form on long inputs.
+  - Test T28 (split absorb / squeeze against a byte-wise reference sponge) and one T1 assert
+    were added; the compact scrub size in T5 / T27 is 8 lanes.
+  - Decisions by the user: skip "wipe once per API call" (P03); apply the 32-bit rho on every
+    build, with no option and no target-keyed path.
+  - The measurement harness is tools/sha3-cost. Commits 4830a0c (code, tests, ssfsha3.md),
+    3cfe81d (ssfmlkem.md Cost).

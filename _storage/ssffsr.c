@@ -421,17 +421,48 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Sets vol's window (oldest, windowCount, startOffset) by walking back from the head while each */
+/* sector continues the ring (S30 b: stop at a sector with no header). Used by Mount and Open.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRScanWindow(SSFFSRVol_t *vol)
+{
+    SSFFSRHeader_t h;
+    uint64_t nextStart;
+    uint8_t flags;
+    uint16_t n;
+    uint16_t j;
+    uint16_t k;
+
+    SSF_REQUIRE(vol != NULL);
+
+    n = vol->sectorCount;
+    flags = vol->encrypted ? SSF_FSR_HEADER_FLAG_ENCRYPTED : 0;
+    vol->oldest = vol->head;
+    vol->windowCount = 1;
+    nextStart = vol->headStart;
+    for (k = 1; ((k + 1u) < n) && (k < vol->headSequence); k++)
+    {
+        j = (uint16_t)((vol->head + n - k) % n);
+        if ((_SSFFSRReadHeader(vol->ctx, j, &h) == false) ||
+            (_SSFFSRIsHeaderOurs(&h, j, n) == false) || (h.flags != flags) ||
+            (h.sequence != (vol->headSequence - k)) || (h.sectorStart < vol->streamStart) ||
+            (h.sectorStart > nextStart)) break;   /* Equal: an empty, closed sector */
+        vol->oldest = j;
+        vol->windowCount++;
+        nextStart = h.sectorStart;
+    }
+    vol->startOffset = nextStart;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Rebuilds vol's ring from flash: head, window and head sector (section 15.2). Writes nothing.  */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, bool isKey)
 {
     SSFFSRHeader_t hdr;
     SSFFSRHeader_t h;
-    uint64_t nextStart;
     uint16_t n;
     uint16_t i;
-    uint16_t j;
-    uint16_t k;
     bool isAny = false;
 
     SSF_REQUIRE(vol != NULL);
@@ -458,28 +489,181 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, bool isKey)
     vol->streamStart = hdr.streamStart;
     memcpy(vol->serviceCursor, hdr.cursor, sizeof(vol->serviceCursor));
 
-    /* Window: back from the head while each sector continues the ring (S30: stop at a hole) */
-    vol->oldest = vol->head;
-    vol->windowCount = 1;
-    nextStart = hdr.sectorStart;
-    for (k = 1; ((k + 1u) < n) && (k < hdr.sequence); k++)
-    {
-        j = (uint16_t)((vol->head + n - k) % n);
-        if ((_SSFFSRReadHeader(vol->ctx, j, &h) == false) ||
-            (_SSFFSRIsHeaderOurs(&h, j, n) == false) || (h.flags != hdr.flags) ||
-            (h.sequence != (hdr.sequence - k)) || (h.sectorStart < hdr.streamStart) ||
-            (h.sectorStart >= nextStart)) break;
-        vol->oldest = j;
-        vol->windowCount++;
-        nextStart = h.sectorStart;
-    }
-    vol->startOffset = nextStart;
+    _SSFFSRScanWindow(vol);
 
     /* Head sector: end, torn tail, service records */
     _SSFFSRScanHead(vol);
     vol->endOffset = vol->headStart + (vol->headPos - SSF_FSR_RECORD_AREA);
     vol->isSpareBlank = false;
     return SSF_FSR_OUTCOME_OK;
+}
+
+/* Assembles a record into program-unit aligned, verified programs (section 16.2) */
+typedef struct
+{
+    void *ctx;
+    uint32_t offset;                   /* Flash offset of the next program */
+    size_t wLen;                       /* Bytes waiting in w */
+    uint8_t w[SSF_FSR_WORK_BUF_SIZE];
+} SSFFSRRecWriter_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Programs and verifies the bytes waiting in the writer; returns false on a device failure.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRWriterFlush(SSFFSRRecWriter_t *wr)
+{
+    SSF_REQUIRE(wr != NULL);
+    SSF_REQUIRE((wr->wLen % SSF_FSR_PROGRAM_UNIT) == 0);
+
+    if (wr->wLen == 0) return true;
+    if (_SSFFSRProgramVerify(wr->ctx, wr->offset, wr->w, wr->wLen) == false) return false;
+    wr->offset += (uint32_t)wr->wLen;
+    wr->wLen = 0;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Adds n bytes of src to the record; with isDirect, whole program units are programmed straight */
+/* from src (as ssffs D110) once the bytes before them are flushed. False on a device failure.   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRWriterPut(SSFFSRRecWriter_t *wr, const uint8_t *src, size_t n, bool isDirect)
+{
+    size_t chunk;
+    size_t partial;
+
+    SSF_REQUIRE(wr != NULL);
+    SSF_REQUIRE((src != NULL) || (n == 0));
+
+    while (n > 0)
+    {
+        partial = wr->wLen % SSF_FSR_PROGRAM_UNIT;
+        if (isDirect && (partial == 0) && (n >= SSF_FSR_PROGRAM_UNIT))
+        {
+            /* Whole units straight from the caller's buffer */
+            if (_SSFFSRWriterFlush(wr) == false) return false;
+            chunk = n - (n % SSF_FSR_PROGRAM_UNIT);
+            if (_SSFFSRProgramVerify(wr->ctx, wr->offset, src, chunk) == false) return false;
+            wr->offset += (uint32_t)chunk;
+        }
+        else
+        {
+            /* Into the work buffer (a direct run resumes once it ends on a unit boundary) */
+            chunk = SSF_MIN(n, sizeof(wr->w) - wr->wLen);
+            memcpy(&wr->w[wr->wLen], src, chunk);
+            wr->wLen += chunk;
+            if ((wr->wLen == sizeof(wr->w)) && (_SSFFSRWriterFlush(wr) == false)) return false;
+        }
+        src += chunk;
+        n -= chunk;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Programs one record (header, payload, CRC-32, zero padding) at the head's position and moves  */
+/* the head and end past it. On a device failure the head is closed (S29) and false returned.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRProgramRecord(SSFFSRVol_t *vol, uint8_t type, uint8_t consumer,
+                                 const uint8_t *data, uint16_t len)
+{
+    static const uint8_t pad[SSF_FSR_PROGRAM_UNIT] = { 0 };
+    SSFFSRRecWriter_t wr;
+    SSFFSRRecHdr_t rec;
+    uint8_t hdr[SSF_FSR_REC_HDR_SIZE];
+    uint8_t check[SSF_FSR_REC_CRC_SIZE];
+    uint32_t size = SSF_FSR_RECORD_SIZE((uint32_t)len, SSF_FSR_REC_CRC_SIZE);
+    uint32_t used = SSF_FSR_REC_HDR_SIZE + (uint32_t)len + SSF_FSR_REC_CRC_SIZE;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(vol->encrypted == false);   /* Tags arrive with encryption (SS-M07) */
+    SSF_REQUIRE(vol->isHeadClosed == false);
+    SSF_REQUIRE(size <= (SSF_FSR_SECTOR_SIZE - vol->headPos));
+
+    rec.length = len;
+    rec.type = type;
+    rec.consumer = consumer;
+    _SSFFSRRecHdrEncode(&rec, hdr, sizeof(hdr));
+    SSF_PUTU32LE(check, SSFCRC32(data, len, SSFCRC32(hdr, sizeof(hdr), SSF_CRC32_INITIAL)));
+
+    wr.ctx = vol->ctx;
+    wr.offset = SSF_FSR_SECTOR_OFFSET(vol->head) + vol->headPos;
+    wr.wLen = 0;
+    if ((_SSFFSRWriterPut(&wr, hdr, sizeof(hdr), false) == false) ||
+        (_SSFFSRWriterPut(&wr, data, len, true) == false) ||
+        (_SSFFSRWriterPut(&wr, check, sizeof(check), false) == false) ||
+        (_SSFFSRWriterPut(&wr, pad, size - used, false) == false) ||
+        (_SSFFSRWriterFlush(&wr) == false))
+    {
+        /* The rest of the head cannot be programmed again before an erase */
+        vol->isHeadClosed = true;
+        return false;
+    }
+    vol->headPos += size;
+    vol->endOffset += size;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Opens the sector after the head with the given stream start and cursors (section 16.2): erase */
+/* it unless known blank, program its header, re-walk the window. The new spare is not erased.   */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
+                                         const uint64_t *cursors)
+{
+    SSFFSRHeader_t hdr;
+    uint8_t buf[SSF_FSR_RECORD_AREA];
+    uint16_t s;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(cursors != NULL);
+
+    /* A sequence or start offset that cannot rise would reuse nonces: no flash activity */
+    if ((vol->headSequence == 0xfffffffful) ||
+        (vol->endOffset > (0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE)))
+    { return SSF_FSR_OUTCOME_MISMATCH; }
+
+    s = (uint16_t)((vol->head + 1u) % vol->sectorCount);
+    if ((vol->isSpareBlank == false) && (_SSFFSREraseVerify(vol->ctx, s) == false))
+    { return SSF_FSR_OUTCOME_DEVICE; }
+    vol->isSpareBlank = false;
+
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.version = SSF_FSR_FORMAT_VERSION;
+    hdr.flags = vol->encrypted ? SSF_FSR_HEADER_FLAG_ENCRYPTED : 0;
+    hdr.programUnit = SSF_FSR_PROGRAM_UNIT;
+    hdr.sectorSize = SSF_FSR_SECTOR_SIZE;
+    hdr.sectorCount = vol->sectorCount;
+    hdr.sectorIndex = s;
+    hdr.sequence = vol->headSequence + 1u;
+    hdr.sectorStart = vol->endOffset;
+    hdr.streamStart = streamStart;
+    memcpy(hdr.cursor, cursors, sizeof(hdr.cursor));
+    _SSFFSRHeaderEncode(&hdr, buf, sizeof(buf));
+    if (_SSFFSRProgramVerify(vol->ctx, SSF_FSR_SECTOR_OFFSET(s), buf, sizeof(buf)) == false)
+    { return SSF_FSR_OUTCOME_DEVICE; }
+
+    /* From the header program on, Mount takes s as the head: RAM follows */
+    vol->head = s;
+    vol->headSequence = hdr.sequence;
+    vol->headStart = hdr.sectorStart;
+    vol->headPos = SSF_FSR_RECORD_AREA;
+    vol->isHeadClosed = false;
+    vol->streamStart = streamStart;
+    memcpy(vol->serviceCursor, cursors, sizeof(vol->serviceCursor));
+    _SSFFSRScanWindow(vol);
+    return SSF_FSR_OUTCOME_OK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Erases the sector after the head as the erase-ahead spare (S07); a failure leaves it marked   */
+/* not blank, so the next open erases it.                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSREraseAhead(SSFFSRVol_t *vol)
+{
+    SSF_REQUIRE(vol != NULL);
+
+    vol->isSpareBlank = _SSFFSREraseVerify(vol->ctx,
+                                           (uint16_t)((vol->head + 1u) % vol->sectorCount));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -683,14 +867,39 @@ void SSFFSRUnmount(SSFFSRVol_t *vol)
 bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
                   SSFFSROutcome_t *outcomeOpt)
 {
+    SSFFSROutcome_t outcome;
+    uint32_t size;
+    bool isOpened = false;
+
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
     SSF_REQUIRE(data != NULL);
     SSF_REQUIRE((dataLen > 0) && (dataLen <= SSF_FSR_MAX_RECORD));
+    SSF_REQUIRE(vol->encrypted == false);   /* Encrypted records arrive with SS-M07 */
 
-    SSF_UNUSED_PTR(outcomeOpt);
-    SSF_ERROR();
-    return false;
+    /* A closed head, or one without room for the record: open the next sector first */
+    size = SSF_FSR_RECORD_SIZE((uint32_t)dataLen, SSF_FSR_REC_CRC_SIZE);
+    if (vol->isHeadClosed || (size > (SSF_FSR_SECTOR_SIZE - vol->headPos)))
+    {
+        outcome = _SSFFSROpenSector(vol, vol->streamStart, vol->serviceCursor);
+        if (outcome != SSF_FSR_OUTCOME_OK)
+        {
+            _SSFFSRSetOutcome(outcomeOpt, outcome);
+            return false;
+        }
+        isOpened = true;
+    }
+
+    if (_SSFFSRProgramRecord(vol, SSF_FSR_REC_TYPE_DATA, 0, data, (uint16_t)dataLen) == false)
+    {
+        _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_DEVICE);
+        return false;
+    }
+
+    /* Erase-ahead after the record, so the record is durable first (S31) */
+    if (isOpened) _SSFFSREraseAhead(vol);
+    _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_OK);
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -698,12 +907,37 @@ bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
 {
+    SSFFSROutcome_t outcome;
+    uint64_t cursors[SSF_FSR_CURSOR_SLOTS];
+    uint8_t c;
+    bool isEmpty;
+
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
 
-    SSF_UNUSED_PTR(outcomeOpt);
-    SSF_ERROR();
-    return false;
+    /* Nothing to drop and every cursor already at the end: nothing written (S32) */
+    isEmpty = (vol->startOffset == vol->endOffset);
+    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
+    {
+        cursors[c] = vol->endOffset;
+        if (vol->serviceCursor[c] != vol->endOffset) isEmpty = false;
+    }
+    if (isEmpty)
+    {
+        _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_UNCHANGED);
+        return true;
+    }
+
+    /* A sector whose stream starts at its own start: every older sector leaves the window */
+    outcome = _SSFFSROpenSector(vol, vol->endOffset, cursors);
+    if (outcome != SSF_FSR_OUTCOME_OK)
+    {
+        _SSFFSRSetOutcome(outcomeOpt, outcome);
+        return false;
+    }
+    _SSFFSREraseAhead(vol);
+    _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_OK);
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */

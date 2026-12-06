@@ -29,6 +29,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              S30 (b) by request (the window starts after a sector with no header).
              SS-M03 implemented 2026-12-06 (15.5).
              SS-M04 detailed plan written 2026-12-06 (section 16); S31 (a), S32 (a) approved.
+             SS-M04 implemented 2026-12-06 (16.5).
 
 Contents
   1. Use cases
@@ -1168,3 +1169,39 @@ S32  Reset when the stream is already empty (start = end) and every cursor is at
 
 16.4 Done when
   Tests pass in both builds and with ASan/UBSan (spot-checked); full Linux build.
+
+16.5 Result (2026-12-06)
+  Implemented as planned: Append (unencrypted) with D110-style programs, sector open
+  (erase unless known blank, header, window re-walk), erase-ahead after the record (S31),
+  Reset (UNCHANGED when empty with every cursor at end, S32). The window walk is shared by
+  Mount and the open, so RAM and Mount cannot drift.
+  Bug found and fixed (SS-M03 code): the window walk required strictly rising sector
+  starts. A sector opened and closed before its first record (a failed or cut record
+  program) has its successor's start, so the walk stopped there and every older record
+  left the window. Equal starts are now accepted; the SS-M03 test for a non-rising start
+  now uses a start beyond the next sector's, and an empty-sector image is tested.
+  Writer simplified while testing: the clamp to the next program-unit boundary before a
+  direct run was dropped (the same program count either way; the buffer flushes when full
+  and the direct run resumes on a unit boundary).
+  Tests: record images (every length up to 3 work buffers + 1, then the largest)
+  checked byte for byte against the test's own encoder; RAM equal to a fresh Mount after
+  every Append and Reset; op counts (in-head, first open after Mount, later opens); exact
+  sector fill; four ring wraps with varied lengths, Stat.freeLen each step, every window
+  record read back from flash by an independent walker; first Append after a torn tail;
+  sequence and offset exhaustion (MISMATCH, no flash activity); FailAt at each op of an
+  opening Append (erase, header, each record program, erase-ahead), of an in-head Append,
+  and of each program of the largest record; clean, torn and sparse cuts at each op of an
+  opening Append (Mount's end is old end or includes the record; always if Append returned
+  true); Reset: empty, multi-sector, records with every cursor at end, a cursor behind in
+  any slot, failures at each op, Append after Reset.
+  Note: a failed program that wrote nothing leaves Mount seeing the head open while RAM
+  keeps it closed; both are safe (RAM costs one sector open), and on real parts the failed
+  program may have written part of the record, which Mount sees as a torn tail.
+  Checks: module-only driver (-Werror) at P = 16 / 4 KB, P = 1 / 64 KB, P = 16 encryption 0,
+  P = 8 / 512 B, P = 16 with 4 consumers, P = 2 with a 16-byte work buffer; ASan/UBSan at
+  P = 16, 1, 8 and 2; ninja build of ssf, ssffsr-p1 and ssffsr-p1-asan, both p1 binaries
+  pass; full ./ssf not run.
+  Mutations: 33 run at P = 16 and P = 1; all caught in at least one. Equivalent where they
+  survive: the direct path disabled or the end advanced by size - P + 1 (P = 1 or 16 only
+  changes batching or nothing), a work-buffer flush failure or padding change at P = 1 (no
+  padding, the buffer never fills).

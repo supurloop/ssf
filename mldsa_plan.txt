@@ -33,7 +33,10 @@ Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
              No new target-specific code: one portable C form; speed options are build
              settings of ssfsha3 that already exist.
 Status     : DRAFT 2026-12-06. Decisions D01..D10 chosen by the user 2026-12-06, asked one at
-             a time (section 2). Not committed. Nothing is built.
+             a time (section 2). Plan committed d8f1718.
+             T01..T07 detailed plan (section 12) written 2026-12-06: U01..U07 chosen
+             2026-12-06, asked one at a time (U01 and U03 not as recommended). Nothing is
+             built.
 
 Layout
   Section 1  Requirements: what FIPS 204 defines; what X.509, CMS and TLS need.
@@ -47,7 +50,8 @@ Layout
   Section 9  Tasks (MLDSA-Tnn), order and dependencies.
   Section 10 Out of scope / deferred.
   Section 11 Open questions.
-  (Detailed plans are added as sections 12.. when their tasks are planned.)
+  Section 12 MLDSA-T01..T07 detailed plan (the module).
+  (Further detailed plans are added as sections 13.. when their tasks are planned.)
 
 
 1. REQUIREMENTS
@@ -441,7 +445,7 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
 11. OPEN QUESTIONS
 ------------------
   Q1 Can signing and key generation be compiled out (a verify-only build of about half the
-     flash)? Recommended yes, one switch; settled in the T01..T07 detailed plan.
+     flash)? Answered 2026-12-06 by U04: yes, SSF_MLDSA_CONFIG_ENABLE_SIGN.
   Q2 How does a device ML-DSA key reach the TLS client: raw seed / expanded bytes given by
      the application (enough for D09), or also PKCS #8 / PEM import through ssfpkey? Asked
      when T10 is planned.
@@ -452,3 +456,345 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
      Q4)? Decides which sets and digests matter in T09 and whether T11 has a live target.
   Q5 Is CNSA 2.0 a requirement for any user (survey Q3)? If yes ML-DSA-87 with SHA-384 or
      SHA-512 digests is the path to measure first.
+
+
+12. MLDSA-T01..T07 DETAILED PLAN: the module
+============================================
+Supersedes the T01..T07 entries in section 9 and the sketches in section 3 where they
+differ. One plan and one approval for the seven tasks (D01); one commit per task, each done
+TDD. New module files plus integration wiring; no existing module's code changes.
+
+12.1 SCOPE
+  In : _crypto/ssfmldsa.h / .c / .md, _opt/ssfmldsa_opt.h, unittest/_crypto/ssfmldsa_ut.c,
+       the vector headers and generators of 12.8, the wiring of 12.6, tools/stack-usage and
+       tools/sha3-cost entries, config-matrix rows, mldsa_audit.txt.
+  Out: ssfx509, ssfcms, ssftlsc, ssfpkey / ssfpem (T08..T11); HashML-DSA (D04).
+
+12.2 FINDINGS THAT SHAPE THE DESIGN
+  - FIPS 204 gives Montgomery multiplication itself (Appendix A, MontgomeryReduce,
+    Algorithm 49, recalled), so U01 is implemented from the standard's text.
+    Constants, computed and checked in Python while planning: R = 2^32; R mod q = 4193792;
+    R^2 mod q = 2365951; q^-1 mod 2^32 = 58728449; 256^-1 mod q = 8347681. For a 64-bit
+    signed a with |a| < 2^31 q the result r = (a - ((int32)(a * qinv)) q) / 2^32 has
+    |r| < q (checked on 300,000 random values and the extremes). 2^31 / q is about 256, so
+    a product of two values is in range when |x| |y| < 256 q^2.
+  - Lazy reduction: a Montgomery product is in (-q, q), so each NTT layer grows a
+    coefficient by less than q. Eight layers on inputs below q in magnitude end below 9q
+    = 7.5e7, far inside int32, and 9q * q is inside the product bound. So the forward NTT
+    needs no reduction inside it; the inverse NTT's additions are bounded the same way
+    (worked out per layer in the code comments and asserted under unit test).
+  - Scaling: A is sampled as plain values and used as NTT-domain values, so a coefficient
+    product a o y-hat leaves the Montgomery routine as a y-hat / R. Every inverse NTT in
+    ML-DSA is applied to such a product (w = A y; c s1, c s2, c t0; A z - c t1 2^d), so the
+    inverse NTT's final constant is R^2 / 256 mod q = 41978, which removes that factor and
+    the 1/256 together. The unit test also needs a plain inverse (constant R / 256 mod q
+    = 16382) for the NTT identity checks; it is a test seam only. The zeta table holds
+    zeta^BitRev8(i) R mod q; the test recomputes every entry from zeta = 1753.
+  - Reduce32(a) = a - ((a + 2^22) >> 23) q gives |r| <= 6283008 < q for every int32 a up
+    to 2^31 - 2^22 (checked at the extremes and on 400,000 random values); adding q where
+    the result is negative gives the canonical value the packing and rounding functions
+    use.
+  - Signed shifts: right shifts of negative values are implementation-defined in C before
+    C23. The module forms sign masks and the Montgomery high half through unsigned
+    arithmetic and casts where that costs nothing, and the unit test asserts the behaviour
+    it relies on (as ct_branch_audit.txt C1 did for ssfcrypt).
+  - Multiply timing: every 32x32 -> 64 product of a secret goes through SSF_CT_SMUL32
+    (ssfcrypt.h), which on ARMv6-M / ARMv8-M baseline is the constant-time helper in place
+    of libgcc's __aeabi_lmul (ct_branch_audit.txt). The Cortex-M3 UMULL early termination
+    is outside what SSF controls and is stated in ssfmldsa.md, as for the other modules.
+  - Division: Decompose divides by 2 gamma2 and RejBoundedPoly takes b mod 5, both on
+    secret values when signing. Neither uses "/" or "%". 2 gamma2 = 186 * 2^10
+    (gamma2 = (q-1)/88) or 1023 * 2^9 (gamma2 = (q-1)/32), so
+      r1 = (((r >> 10) * 2819) >> 19)   or   r1 = (((r >> 9) * 16401) >> 24)
+    is floor(r / 2 gamma2) for every r in [0, q); the products stay below 2^29. With
+    r0 = r - r1 * 2 gamma2, then (r0 > gamma2: r0 -= 2 gamma2, r1 += 1) and (r - r0 = q - 1:
+    r1 = 0, r0 -= 1) done with masks, this equals Decompose for all 8,380,417 values of r,
+    for both gamma2 (checked exhaustively in Python while planning; the unit test checks
+    it again in C, and the opt-in CCTV field vector does so independently).
+  - Verification needs three polynomials. For row i: an accumulator, one working
+    polynomial (z[j], then t1[i] 2^d), and c-hat. A[i][j] is never stored: each coefficient
+    is multiplied into the accumulator as RejNTTPoly accepts it. z[j] is unpacked from the
+    signature and transformed for every row, so verify does k l + k + 1 forward and k
+    inverse transforms where a matrix-in-memory verifier does l + k + 1 and k: for
+    ML-DSA-65, 37 forward against 12. Keccak (about 175 permutations for ML-DSA-65) is
+    unchanged and dominates.
+  - Signing (U02) builds w by columns: for column j, y[j] is expanded once and
+    transformed, then every row i adds A[i][j] o y-hat[j] to its accumulator w[i]. After
+    the inverse transforms the k polynomials hold w itself, and stay until the row tests
+    are done. Each attempt costs k l matrix entries (5 permutations each), l mask
+    polynomials twice (once here, once for z[j] = y[j] + c s1[j]; 5 permutations each), the
+    w1 hash and SampleInBall: 128 / 208 / 360 permutations for ML-DSA-44 / 65 / 87, times
+    4.25 / 5.1 / 3.85 expected attempts.
+  - Rejected candidates are secret (z of a rejected attempt leaks s1). z[j] is written
+    into the caller's signature buffer as it is made; on any rejection, and on every
+    false return, the buffer is cleared before the next attempt or the return.
+  - The z test may stop at the first polynomial that fails and the r0 / c t0 / hint tests
+    at the first row that fails: which test and which index failed is a function of
+    values that the rejection step makes independent of the key (FIPS 204 3.x on the
+    signing loop; the exact statement is quoted in the constant-time review, and if the
+    text does not support stopping early inside a vector the tests run to the end).
+  - Stream binding (U05): mu = H(tr || M') already covers tr = H(pk). A verifier with the
+    signer's cooperation is not the threat; the threat is a key buffer changed between
+    Begin and End, after which an attacker's key and a signature over the same mu would
+    verify (anyone can sign a given mu with their own key). So the context keeps tr from
+    Begin and End recomputes H(pk) from the key it is given and compares.
+  - ACVP layout (fetched 2026-12-06): sigVer has per set an external pure group, an
+    external pre-hash group (skipped, D04), an internal group with mu and an internal
+    group with M' given directly, 15 tests each, with five reasons (valid, modified
+    message, z, hint, commitment). sigGen revision FIPS204-tr1 has the same four
+    interfaces by deterministic / not (rnd given) by key format seed / expanded: 48
+    groups, 36 used. Revision FIPS204 of sigGen is the tr1 file without the seed and is
+    not stored. The internal M' groups need the test hooks for Sign_internal and
+    Verify_internal. keyGen has 25 tests per set.
+  - C2SP CCTV has an ML-DSA accumulated test: seeds read from SHAKE128, and for each the
+    public key and the deterministic signature of the empty message written to a second
+    SHAKE128; published results for 100, 10,000 and 60,000,000 iterations per set. It also
+    has an exhaustive field vector: for every r in [0, q), twelve values (r mod+- q, its
+    norm, Power2Round, and for each gamma2 HighBits, UseHint(1, r), LowBits and its norm)
+    written as decimal lines to SHAKE128, one published result.
+  - Wycheproof (C2SP, testvectors_v1) has per set mldsa_<n>_verify_test,
+    mldsa_<n>_sign_seed_test and mldsa_<n>_sign_noseed_test.
+
+12.3 DESIGN (internals static; the public functions validate their inputs)
+  Types: a polynomial is int32_t[256] (1024 B).
+  Arithmetic
+    MontReduce(int64) per 12.2; MontMul(a, b) = MontReduce(SSF_CT_SMUL32(a, b)).
+    Reduce32, CondAddQ (canonical value), a centred form where a norm is taken.
+    NTT (Algorithm 41) and inverse NTT (Algorithm 42) in place with the Montgomery zeta
+    table (256 x 4 B = 1 KB flash); inverse NTT ends with 41978.
+    AccMul(acc, a, b): acc[n] += MontMul(a[n], b[n]) with a Reduce32 where the bound
+    needs one (l products of less than q each fit without it; stated in the code).
+  Rounding, on canonical values, branch-free: Power2Round, Decompose (12.2), HighBits,
+    LowBits, MakeHint, UseHint; InfNorm tests as comparisons of centred magnitudes.
+  Sampling, all streaming from the sponge with small chunk buffers (no 640 B squeeze):
+    RejNTTPoly as a generator that yields the next accepted coefficient (SHAKE128 of
+    rho || j || i), so the caller multiplies as it goes; RejBoundedPoly into a polynomial
+    (b mod 5 by multiply and shift); ExpandMask for one index into a polynomial (18- or
+    20-bit fields, gamma1 - value); SampleInBall into a polynomial.
+  Encodings: one bit-packing writer and reader with a 32-bit accumulator serve t1 (10
+    bits), t0 (13), s (3 or 4), z (18 or 20), w1 (6 or 4). The readers that take outside
+    data (z from a signature, s from a secret key) range-check as they decode. The hint is
+    checked whole once (count bytes non-decreasing and at most omega, indices strictly
+    increasing inside a polynomial, unused index bytes zero) and then read per row.
+  Parameters: a const table per enabled set (k, l, eta, tau, beta, gamma1 bits, gamma2,
+    omega, c~ length, sizes), selected by SSFMLDSAParam_t.
+  Verify_internal(pk, mu, sig): length checks; hint check; z range check on every
+    coefficient (|z| < gamma1 - beta); c = SampleInBall(c~), NTT; start
+    H(mu || ...); for each row: accumulate A[i][j] o NTT(z[j]) over j, subtract
+    c-hat o NTT(t1[i] 2^13), inverse NTT, canonical, UseHint with row i, pack w1 into a
+    192 B buffer, absorb; squeeze c~' and compare (not secret, plain compare).
+  KeyGen_internal(xi -> pk, sk; either output may be omitted): (rho, rho', K) from
+    H(xi || k || l); for each row i: accumulate A[i][j] o NTT(s1[j]) with s1[j] sampled
+    from rho' each time, inverse NTT, add s2[i], Power2Round, pack t1 into pk and into
+    the running tr hash, pack t0 into sk; s1 and s2 are packed into sk on their first
+    sampling; tr = H(pk) finishes sk. Two polynomials live.
+  Sign_internal(sk, mu, rnd, sig): range-check s1, s2 on decode (the result is one
+    accumulated flag, tested once); rho'' = H(K || rnd || mu); then per attempt, with
+    kappa counting up by l:
+      pass A  w[0..k) = 0; for each j: y = ExpandMask(rho'', kappa + j), NTT; for each i:
+              w[i] += A[i][j] o y-hat. Then for each i: inverse NTT, canonical, pack
+              HighBits into the w1 hash. c~ and c-hat follow.
+      pass B  for each j: unpack s1[j], NTT, multiply by c-hat, inverse NTT, add y[j]
+              (expanded again), test |z| < gamma1 - beta, pack into sig.
+      pass C  for each i: c s2[i] as in B; r = w[i] - c s2[i]; test |LowBits(r)| < gamma2 -
+              beta; c t0[i] likewise; test |c t0| < gamma2; hints from MakeHint(-c t0,
+              r + c t0), written into sig while the count stays at most omega.
+    Live: k polynomials of w, one working polynomial, c-hat: (k + 2) KB (U02).
+    A cap on attempts is not in FIPS 204's Algorithm 7; Appendix C (recalled) allows an
+    implementation to stop after a stated number and report failure. The module stops
+    after 814 attempts (the figure recalled from that appendix, to be confirmed) and
+    returns false; the test hook can lower the cap to exercise that path.
+  SignFromSeed (U03): a local buffer of the set's expanded key size, KeyGen_internal into
+    it, Sign, wipe.
+  Messages (U05): SSFMLDSAContext_t { SSFSHA3Context_t shake; uint8_t tr[64]; param;
+    role (verify / sign); magic }. VerifyBegin hashes pk into tr; SignBegin copies tr
+    from sk; both absorb tr, 0x00, len(ctx), ctx. Update absorbs. VerifyEnd / SignEnd
+    squeeze mu, recompute tr from the key given (verify: H(pk); sign: the tr field of sk,
+    and K, s1, s2, t0 are read only now), compare with the stored tr, then run the
+    internal function. MuEnd squeezes mu and releases the context. Every End and DeInit
+    zero the context. The one-shot calls use a local context and skip the second key
+    hash, since the key cannot change inside one call.
+  Key checks: CheckPublicKey: length and set. CheckSecretKey: length, s1 / s2 ranges,
+    and (with signing built) a full consistency check that re-derives t from rho, s1, s2
+    and compares t0 and tr.
+  Wipe: every function that held secrets clears its polynomials, sponge contexts and
+    seeds through one exit path with SSFCryptSecureZero; a unit-test hook counts the
+    calls and sizes, as ssfmlkem's does.
+
+12.4 API (_crypto/ssfmldsa.h)
+  Constants: SSF_MLDSA_SEED_SIZE (32u), SSF_MLDSA_MU_SIZE (64u), SSF_MLDSA_CTX_MAX_SIZE
+  (255u); SSF_MLDSA_<n>_PK_SIZE / _SK_SIZE / _SIG_SIZE; SSF_MLDSA_MAX_PK_SIZE / _SK_SIZE /
+  _SIG_SIZE over the enabled sets.
+  Always built (any set enabled):
+    bool SSFMLDSAVerify(p, pk, pkLen, msg, msgLen, ctxOpt, ctxLen, sig, sigLen);
+    void SSFMLDSAVerifyBegin(c, p, pk, pkLen, ctxOpt, ctxLen);
+    void SSFMLDSAUpdate(c, dataOpt, dataLen);
+    bool SSFMLDSAVerifyEnd(c, pk, pkLen, sig, sigLen);
+    void SSFMLDSAMuEnd(c, mu[64]);
+    bool SSFMLDSAVerifyMu(p, pk, pkLen, mu, sig, sigLen);
+    bool SSFMLDSACheckPublicKey(p, pk, pkLen);
+    void SSFMLDSADeInit(c);
+  With SSF_MLDSA_CONFIG_ENABLE_SIGN 1 (U04):
+    bool SSFMLDSAKeyGen(p, pk, pkSize, seed[32]);
+    void SSFMLDSAExpandKey(p, seed, pkOpt, pkSize, skOpt, skSize);
+    bool SSFMLDSASign(p, sk, skLen, msg, msgLen, ctxOpt, ctxLen, sig, sigSize);
+    bool SSFMLDSASignDeterministic(same);
+    bool SSFMLDSASignFromSeed(p, seed, msg, msgLen, ctxOpt, ctxLen, sig, sigSize);
+    void SSFMLDSASignBegin(c, p, sk, skLen, ctxOpt, ctxLen);
+    bool SSFMLDSASignEnd(c, sk, skLen, sig, sigSize);
+    bool SSFMLDSASignEndDeterministic(c, sk, skLen, sig, sigSize);
+    bool SSFMLDSASignMu(p, sk, skLen, mu, sig, sigSize);
+    bool SSFMLDSASignMuDeterministic(same);
+    bool SSFMLDSACheckSecretKey(p, sk, skLen);
+  Returns: Verify* false for any wrong length, malformed or non-verifying input; Sign*
+  false on entropy failure, a key whose s1 / s2 are out of range, a key that differs from
+  the one given at Begin, or the attempt cap; the signature buffer is zero on false.
+  Contract (SSF_REQUIRE): NULL pointers, an out-of-range or disabled set, a context string
+  over 255 bytes, an output buffer smaller than the set's size, a context used without
+  Begin or in the wrong role.
+  Unit-test block: SSFMLDSAUnitTest; seams for MontReduce, Reduce32, the zeta table, NTT,
+  inverse NTT (both constants), the rounding functions, the samplers, the pack / unpack
+  pairs, KeyGen_internal(xi), Sign_internal(sk, M', rnd) and Verify_internal(pk, M', sig)
+  with M' given directly, the attempt counter and cap, and the wipe hook.
+
+12.5 CONFIGURATION (_opt/ssfmldsa_opt.h, included from ssfoptions.h after ssfsha3_opt.h)
+  SSF_MLDSA_CONFIG_ENABLE_44 (0u), _65 (1u), _87 (1u), SSF_MLDSA_CONFIG_ENABLE_SIGN (1u).
+  ssfmldsa.c: #error unless each is 0 or 1; #error if any set is 1 while
+  SSF_SHA3_CONFIG_ENABLE is not 1; all sets 0 compiles the module to nothing.
+  ssfport.h: SSF_CONFIG_MLDSA_UNIT_TEST. Test switches in ssfmldsa_ut.c:
+  SSF_MLDSA_UT_ACVP (1), SSF_MLDSA_UT_WYCHEPROOF (1), SSF_MLDSA_UT_CCTV_ITERATIONS (100;
+  10000 for the long run), SSF_MLDSA_UT_CCTV_FIELD (0) (U07).
+
+12.6 WIRING
+  ssfoptions.h, ssfport.h (flag and the unit-test OR list), unittest/main.c entry
+  { "ssfmldsa", "ML-DSA (FIPS 204)", SSFMLDSAUnitTest }, unittest/build.ninja,
+  build-linux.ninja, build-asan.ninja, tools/cross-test/build-cross.ninja.in,
+  ssf.vcxproj and .filters; config-matrix features.sh (the sha3off row also turns the
+  ML-DSA sets off; rows mldsa44, mldsa65only, mldsa87only, mldsaall, mldsaverify);
+  README and _crypto/README.md rows; tools/stack-usage ranges; tools/sha3-cost gains an
+  mldsa.c driver.
+
+12.7 TESTS (unittest/_crypto/ssfmldsa_ut.c), by task
+  T01 Arithmetic
+    A1 Constants from their definitions: 1753 has order 512; each zeta entry equals
+       1753^BitRev8(i) R mod q; qinv q = 1 mod 2^32; 41978 and 16382 from R and 256.
+    A2 MontReduce against plain arithmetic at the range extremes and on 10^6 random
+       values; the int32 bound asserts of the lazy NTT on worst-case inputs.
+    A3 NTT by its definition (f-hat[i] = f(zeta^(2 BitRev8(i) + 1))) on unit vectors and
+       random polynomials; inverse of NTT is the identity; product through the transforms
+       equals schoolbook multiplication mod (X^256 + 1, q), edge cases included.
+    A4 Rounding, exhaustive over r in [0, q) for both gamma2: Power2Round, Decompose
+       against a reference using "/" and "%", HighBits, LowBits; MakeHint / UseHint
+       identity for every r at the z values around each boundary and on a dense sample.
+    A5 (opt-in, U07) the CCTV exhaustive field vector, one hash compared.
+  T02 Sampling and encodings
+    B1 RejNTTPoly, RejBoundedPoly (both eta), ExpandMask (both gamma1), SampleInBall (each
+       tau) against a literal transcription of the algorithms working on a bit array;
+       ranges; exactly tau non-zero coefficients; b mod 5 for every byte value.
+    B2 Every pack / unpack pair round-trips at both ends of its range; readers reject
+       out-of-range fields.
+    B3 Hint decoding: every malformed class rejected (count above omega, count decreasing,
+       index equal or decreasing, non-zero padding), boundary cases accepted (omega ones
+       in one row, zero hints).
+  T03 Verification
+    C1 ACVP sigVer: external pure, mu and M' groups, every test, expected result.
+    C2 Wycheproof verify files, every test.
+    C3 A fixed valid signature per set, then each refusal of 6.3 (changed bytes, z at the
+       bound, lengths, another set, another context).
+    C4 One-shot, stream in six chunkings, and MuEnd + VerifyMu agree; a key changed
+       after Begin is refused (and mutants that skip the tr compare are caught).
+    C5 DBC and context-lifecycle contract cases.
+  T04 Key generation
+    D1 ACVP keyGen, every test (keys compared through hashes, U06).
+    D2 ExpandKey with either output omitted; KeyGen output verifies CheckPublicKey and
+       CheckSecretKey; CheckSecretKey refuses each field changed.
+    D3 OpenSSL: keys from the same seed are byte-identical (100 per set).
+  T05 Signing
+    E1 ACVP sigGen tr1: all 36 used groups, deterministic and with the given rnd, seed and
+       expanded keys, mu and M' forms (signatures compared through hashes, U06).
+    E2 Wycheproof sign_seed and sign_noseed files.
+    E3 CCTV accumulated, SSF_MLDSA_UT_CCTV_ITERATIONS per enabled set.
+    E4 OpenSSL both ways and deterministic equality (100 per set).
+    E5 Each of the four rejection tests fires: seeds found by the generator, attempt
+       counts checked; the attempt cap returns false with a zero buffer.
+    E6 Hedged signatures differ between calls and verify; entropy failure returns false.
+    E7 Wipe hook on every exit path; the signature buffer is zero after a refused key.
+    E8 Stream: SignBegin / Update / End equals one-shot (deterministic); a secret key
+       changed after Begin is refused.
+  T06 Config-matrix rows, cross targets, stack painting against the 12.9 targets.
+  T07 Seeded defects: at least one per function of 12.3, each caught; fuzzing.
+
+12.8 VECTORS AND GENERATORS (U06)
+  Sources committed under unittest/tools/: acvp_data/mldsa/ (the three internalProjection
+  files), wycheproof_data/mldsa_*.json (nine files), cctv_data/mldsa/ (the README with
+  the published hashes).
+  unittest/tools/gen_acvp_mldsa.py -> unittest/_crypto/acvp_mldsa.h and
+  unittest/tools/gen_wycheproof_mldsa.py -> unittest/_crypto/wycheproof_mldsa.h, one #if
+  block per set. Compact form: a signing test stores the seed in place of sk where the
+  file has one, and SHA-256 of the expected signature; a keyGen test stores the seed and
+  SHA-256 of pk and of sk; verify tests are stored whole. Before dropping anything the
+  generator confirms, with OpenSSL's ML-DSA as the oracle, that the seed gives the file's
+  keys and that the file's signature verifies. Counts of tests written and skipped (the
+  pre-hash groups) are printed and recorded in the result.
+
+12.9 TARGETS AND CHECKS
+  Stack (Cortex-M4, painted under qemu): Verify at most 6 KB every set; KeyGen /
+  ExpandKey at most 5 KB; Sign at most 8 / 10 / 12 KB and SignFromSeed at most 11 / 14 /
+  17 KB for ML-DSA-44 / 65 / 87 (U02, U03; the SignFromSeed figures exceed D03's 12 KB
+  and are stated in ssfmldsa.md).
+  Checks per task: ninja build with no warnings; an ssfmldsa-only driver on the host,
+  under ASan / UBSan and under qemu on mips, powerpc, i686, armhf and m68k; Cortex-M4 and
+  M0+ -Werror compiles; gcov; doccheck; the configuration cases of 12.5. Full ./ssf when
+  asked.
+  Constant-time review (T05): the 12.2 points, RejBoundedPoly's rejection loop, the
+  compiled signing path at -O2 / -Os on x86-64 and Thumb-2 searched for conditional
+  branches and divisions on secret values, and the ct_branch_audit.txt harness if it
+  applies.
+  Measurements (T06): flash per set and for the verify-only build; stack per entry
+  point; instructions per KeyGen, Sign (mean over 100 keys, and the attempt
+  distribution), Verify on Thumb-2 and ARMv6-M with both Keccak forms; x86-64 times.
+
+12.10 TASK SEQUENCE (one commit each)
+  T01 wiring, opt file, header constants, seams; A1..A4 red, then the arithmetic green.
+  T02 samplers and encodings; B1..B3.
+  T03 parameter table, Verify_internal, the context, the verify API; vectors C1, C2;
+      generators for the verify data. The module is usable for verification here.
+  T04 KeyGen_internal, KeyGen, ExpandKey, key checks; D1..D3.
+  T05 Sign_internal and the signing API; E1..E8; constant-time review.
+  T06 portability, stack, measurements, config rows; tuning only where a target of 12.9
+      is missed.
+  T07 ssfmldsa.md, README rows, doc examples compile; seeded defects, fuzzing;
+      mldsa_audit.txt in the lms_audit.txt form, findings fixed or listed.
+
+12.11 DECISIONS FOR THESE TASKS (chosen by the user 2026-12-06, asked one at a time)
+  U01 Arithmetic mod q: Montgomery with signed int32_t coefficients and the zeta table in
+      Montgomery form. (Rejected, though recommended: canonical values with a fold
+      reduction using 2^23 = 2^13 - 1 mod q.)
+  U02 Signing memory: keep the k polynomials of w between the passes, built by columns.
+      (Rejected: w stored packed at 23 bits; w recomputed.)
+  U03 SignFromSeed: the whole expanded key in a local buffer, then the normal Sign.
+      (Rejected, though recommended: t0 only with s1 / s2 re-sampled; a caller buffer.)
+  U04 SSF_MLDSA_CONFIG_ENABLE_SIGN, default 1; 0 gives a verify-only module. Answers Q1.
+      (Rejected: no switch.)
+  U05 Streaming: VerifyBegin / SignBegin, Update, VerifyEnd / SignEnd on a context that
+      keeps tr; End refuses a key that differs from Begin's; MuEnd, VerifyMu and SignMu
+      for external mu. (Rejected: mu calls only.)
+  U06 Vectors: whole files in compact form (seeds for keys, hashes for expected
+      signatures and generated keys; verify tests whole). (Rejected: as is; sampled.)
+  U07 CCTV accumulated: 100 iterations per enabled set in every run; 10,000 and the
+      exhaustive field vector behind switches, run on the host for the task result and
+      the audit. (Rejected: 10,000 always; 100 only.)
+
+12.12 ESTIMATES TO CHECK IN T06 (Keccak permutations; 51.4 K Thumb-2 instructions each
+      with the compact form, about 12 K with the fast one; arithmetic extra)
+                        ML-DSA-44   ML-DSA-65   ML-DSA-87
+    Verify                 100         175         310
+    KeyGen                 130         240         430
+    Sign, per attempt      128         208         360
+    Sign, expected         545        1060        1385
+  (Matrix entry 5, mask polynomial 5, bounded polynomial 2, H(pk) 10 / 15 / 20, the w1
+  hash 7 / 7 / 9; "expected" is per attempt times 4.25 / 5.1 / 3.85 and is an upper
+  figure, since an attempt rejected in pass B skips part of it.)
+  So an expected ML-DSA-65 signature is about 54 M instructions of Keccak with the
+  compact permutation and 13 M with the fast one, a verify about 9 M and 2 M. Transforms:
+  about 46 per ML-DSA-65 signing attempt and 43 per verify.

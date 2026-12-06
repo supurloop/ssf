@@ -40,6 +40,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-V01 implemented 2026-12-06 (20.7).
              SS-V02 detailed plan written 2026-12-06 (section 21); S37 approved 2026-12-06 (b).
              SS-V02 implemented 2026-12-06 (21.6).
+             SS-V03 detailed plan written 2026-12-06 (section 22); S38 open.
 
 Contents
   1. Use cases
@@ -1746,4 +1747,79 @@ S37  Decay of the head sector's header (sequence reuse).
   and a later decay of the flagged header itself.
   All tests pass at P = 16, 8, 2 and 1, ASan/UBSan at P = 16 and 1, encryption 0 (P = 16
   and 1), thread support 0; ssf, ssffsr-p1 and ssffsr-p1-asan build and pass.
+
+
+22. SS-V03 DETAILED PLAN: ROTATION AND ENDURANCE
+------------------------------------------------
+One commit, TDD, test (plus S38 if (b) or (c)). As ssffs FS-V03 (fs_plan section 28, D56):
+a short run in the normal suite with asserted bounds, a long run behind an opt-in option
+that prints a report. S10 tracks no wear in the module, so this test is what shows the
+rotation keeps wear even (section 7).
+
+22.1 Scope
+  In : short workloads asserting per-sector erase counts (simulator) and bytes programmed
+       against exact expectations; SSF_FSR_ENDURANCE_TEST (0) in _opt/ssffsr_opt.h for the
+       long run and its report (min / max / mean erases, write amplification, projected
+       life at a rated cycle count), recorded here.
+  Out: configuration matrix and Cortex-M4 numbers (SS-V04); docs (SS-M08).
+
+22.2 Findings (scratch driver over the public API, 4 sectors, 50,000 Appends each, -O3)
+                                       P = 16 / 4 KB / 1 KB max     P = 1 / 64 KB / 4 KB max
+    workload                           time  erases min..max  WA     time  erases      WA
+    1 KB records                       0.12s 4166..4167     1.047   0.12s  198..199   1.013
+    random 1..max, Service every 7     0.06s 1827..1828     1.074   0.22s  402..403   1.009
+    random, Reset every 50             0.06s 1918..1918     1.067   0.23s  500..501   1.008
+    random, remount every 50           0.06s 2052..2071     1.065   0.25s  646..664   1.007
+    random, Format every 500           0.06s 1869..1876     1.066   0.22s  455..473   1.007
+  (WA = bytes programmed / payload bytes: record header, check, padding to P, sector
+  headers, service records.)
+  - Appends, Services and Resets rotate strictly: every sector within 1 erase of the others.
+  - A Mount costs one extra erase: Mount does not know the spare is blank (isSpareBlank
+    false, S28 read only), so the first open after it erases the spare again before the
+    normal erase-ahead. Measured exactly +999 erases for 1,000 remounts against the same
+    run without them (P = 16: 8,252 vs 7,253; P = 1: 2,608 vs 1,609), and the spread
+    widens (19 at P = 16, 18 at P = 1) because the extra erase lands wherever the spare is
+    at that moment. A volume that mounts often relative to how fast it fills (e.g. a daily
+    reboot with a slow log) can come close to 2 erases per sector per ring turn.
+  - Format erases its head (usually the already-blank spare) and the next sector: also one
+    redundant erase per Format; Format is rare.
+  - Rationale for the re-erase: a cut during an erase-ahead can leave a sector that reads
+    all 0xFF but is only partly erased (weak cells); programming it risks early decay. The
+    module cannot tell that sector from a completed erase. Decision S38.
+
+S38  Re-erasing the spare after every Mount.
+     (a) Keep it and document: at most one extra erase per Mount (only when a sector is
+         opened before the next Mount); the test bounds it exactly (erases = opens +
+         Mounts followed by an open, per sector within 1 + its share of those).
+     (b) Mount blank-reads the spare (one sector read, 1..5 ms at 64 KB, as S06's scan) and
+         trusts it when blank; no extra erase. Risk: a spare whose erase-ahead was cut can
+         read blank yet be weakly erased, and records go into it.
+     (c) As (b), but trust a blank spare only when the head shows the erase-ahead finished:
+         the head holds a record written by an Append after the one that opened it (that
+         Append returned only after its erase-ahead) and no Mount found the head closed
+         since. Needs a flag in RAM only, but it cannot be known across a Mount without a
+         marker on flash, so it rarely applies; adds a format field to make it exact.
+     Recommend (a): the cost is bounded (one erase per boot that is followed by a sector
+     open) and the alternative trades it for silent weak-erase risk; apps that reboot very
+     often on a slow log can size for it (docs: lifetime formula with boots).
+
+22.3 Short run (normal suite; plain volume; about 0.5 s at P = 1)
+  Workloads, each from a fresh Format, 4 sectors, one shadow-model readback at the end:
+  1 KB records; random sizes with Service every 7; Reset every 50; remount every 50;
+  Format every 500. Assertions per workload: the simulator's total erases equal the
+  expected count (one per open, plus Format's 2, plus one per open that follows a Mount
+  under S38 a); per-sector counts within 1 of each other where only opens erase, and
+  within 1 + extra erases otherwise; bytes programmed equal the exact sum of encoded
+  record sizes, sector headers and service records (no slack: the layout is fixed, so any
+  extra program is a bug).
+
+22.4 Long run (SSF_FSR_ENDURANCE_TEST 1)
+  Plain and encrypted, 2,000,000 Appends of mixed sizes with services, a remount every
+  10,000; prints the report; asserts the same exact counts. Run once at P = 16 and P = 1;
+  the report goes in 22.6.
+
+22.5 Done when
+  Passes at P = 16 and P = 1, ASan/UBSan, encryption 0, full Linux build; timing recorded;
+  mutation check (an extra erase-ahead, a skipped erase-ahead, Reset opening sector 0,
+  Format choosing sector 0, a record programmed twice).
 

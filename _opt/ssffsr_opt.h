@@ -61,6 +61,11 @@ extern "C" {
 #define SSF_FSR_EXHAUSTIVE_UNIT_TEST (0u)
 #endif
 
+/* 1 to run the long endurance unit test and print its report (slow), else 0 (stream_plan 22) */
+#ifndef SSF_FSR_ENDURANCE_TEST
+#define SSF_FSR_ENDURANCE_TEST (0u)
+#endif
+
 /* Volume lock (stream_plan 18, as ssffs D51, D52): one mutex per mounted volume, held for each */
 /* whole call; empty without thread support. The member is declared only with thread support.   */
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
@@ -103,6 +108,9 @@ extern "C" {
 #endif
 #if (SSF_FSR_EXHAUSTIVE_UNIT_TEST != 0u) && (SSF_FSR_EXHAUSTIVE_UNIT_TEST != 1u)
 #error SSF_FSR_EXHAUSTIVE_UNIT_TEST must be 0 or 1.
+#endif
+#if (SSF_FSR_ENDURANCE_TEST != 0u) && (SSF_FSR_ENDURANCE_TEST != 1u)
+#error SSF_FSR_ENDURANCE_TEST must be 0 or 1.
 #endif
 
 #ifdef __cplusplus

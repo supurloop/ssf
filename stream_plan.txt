@@ -41,6 +41,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-V02 detailed plan written 2026-12-06 (section 21); S37 approved 2026-12-06 (b).
              SS-V02 implemented 2026-12-06 (21.6).
              SS-V03 detailed plan written 2026-12-06 (section 22); S38 approved 2026-12-06 (a).
+             SS-V03 implemented 2026-12-06 (22.6).
 
 Contents
   1. Use cases
@@ -1823,4 +1824,36 @@ S38  Re-erasing the spare after every Mount.
   Passes at P = 16 and P = 1, ASan/UBSan, encryption 0, full Linux build; timing recorded;
   mutation check (an extra erase-ahead, a skipped erase-ahead, Reset opening sector 0,
   Format choosing sector 0, a record programmed twice).
+
+22.6 Result (2026-12-06)
+  Done; test only (no change to ssffsr.c; S38 a). SSF_FSR_ENDURANCE_TEST (0) added to
+  _opt/ssffsr_opt.h.
+  Short run (_SSFFSRUTEndurance, normal suite, plain): five workloads of 10,000 Appends
+  (1 KB; random sizes with Service every 7; Reset every 50; remount every 50; Format every
+  500). The accounting is exact, not a bound: every 1,000 Appends and at the end the
+  simulator's erases per sector equal the test's prediction (each open: the erase-ahead of
+  the sector after it, plus the opened sector itself when a Mount came since the last open,
+  S38; each Format: the two sectors after the old head) and bytes programmed equal the sum
+  of encoded record sizes, sector header programs and service records. Every open goes to
+  the next sector (strict rotation). Workloads without remounts or Formats keep every
+  sector within 1 erase. Every record left reads back; the Reset workload ends empty.
+  Long run (SSF_FSR_ENDURANCE_TEST 1, module driver, -O3): 2,000,000 Appends of 1..max
+  bytes, Service every 7, remount every 10,000, same exact accounting, 4 sectors:
+                    erases per sector min..max (mean)   WA     payload per 100k cycles
+    P = 16 plain       73,249..73,260 (73,255)          1.074     1.40 GB
+    P = 16 encrypted   75,020..75,037 (75,025)          1.098     1.37 GB
+    P = 1 plain        16,146..16,156 (16,152)          1.009    25.4 GB
+    P = 1 encrypted    16,250..16,269 (16,260)          1.015    25.2 GB
+  (P = 16 is 4 KB sectors and 1 KB records, so headers and padding cost more; the life
+  column scales with volume size.) The spread (11..19) is the 200 remounts' extra erases
+  (S38), each landing on whichever sector was opened next. Time: 14.4 s (P = 16, both
+  volumes), 52.8 s (P = 1).
+  Timing (whole ssffsr test, -O3): 0.36 s at P = 16, 3.1 s at P = 1.
+  Mutation (6, endurance test alone, P = 16 and 1): all killed: an erase-ahead on every
+  Append, no erase-ahead, an open that always erases the spare, Mount trusting the spare
+  as blank, Format at sector 0, Reset opening sector 0.
+  All tests pass at P = 16, 8, 2 and 1, ASan/UBSan at P = 16 and 1, encryption 0 (P = 16
+  and 1), thread support 0; ssf, ssffsr-p1 and ssffsr-p1-asan build and pass.
+  Docs (SS-M08): lifetime formula with boots: erases per sector over a period = ring turns
+  + (Mounts followed by an open) / N.
 

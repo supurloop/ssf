@@ -2703,6 +2703,201 @@ static void _SSFFSRUTDecay(uint32_t seeded, bool isRegions)
     _SSFFSRUTSimDeInit();
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Rotation and endurance (stream_plan 22).                                                      */
+/* --------------------------------------------------------------------------------------------- */
+typedef enum
+{
+    SSF_FSR_UT_WEAR_1K,                /* 1 KB records (or the maximum if smaller) */
+    SSF_FSR_UT_WEAR_SERVICE,           /* Random sizes, Service every 7 */
+    SSF_FSR_UT_WEAR_RESET,             /* Random sizes, Reset every 50 */
+    SSF_FSR_UT_WEAR_REMOUNT,           /* Random sizes, remount every 50 */
+    SSF_FSR_UT_WEAR_FORMAT,            /* Random sizes, Format every 500 */
+    SSF_FSR_UT_WEAR_MIXED              /* Long run: random sizes, Service every 7, remount */
+                                       /* every 10,000                                      */
+} SSFFSRUTWear_t;
+
+static uint32_t _ssfFSRUTWearExpect[SSF_FSR_UT_SECTORS];  /* Expected erases per sector */
+static uint64_t _ssfFSRUTWearBytes;    /* Expected bytes programmed */
+static bool _ssfFSRUTWearMounted;      /* Mounted since the last open: it re-erases the spare */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Accounts for a sector open by the call that ran from (seq, head): the spare's erase after a   */
+/* Mount (S38), the header, the erase-ahead (S31). Strict rotation: the open is the next sector. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTWearOpened(const SSFFSRVol_t *vol, uint32_t seq, uint16_t head)
+{
+    if (vol->headSequence == seq) return;
+    SSF_ASSERT(vol->headSequence == (seq + 1u));
+    SSF_ASSERT(vol->head == ((head + 1u) % SSF_FSR_UT_SECTORS));
+    if (_ssfFSRUTWearMounted) _ssfFSRUTWearExpect[vol->head]++;
+    _ssfFSRUTWearExpect[(vol->head + 1u) % SSF_FSR_UT_SECTORS]++;
+    _ssfFSRUTWearMounted = false;
+    _ssfFSRUTWearBytes += SSF_FSR_RECORD_AREA;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts the simulator's per-sector erases and bytes programmed are exactly as expected.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTWearCheck(void)
+{
+    SSFFSSimCounters_t c;
+    uint16_t i;
+
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &c);
+    SSF_ASSERT(c.bytesProgrammed == _ssfFSRUTWearBytes);
+    for (i = 0; i < SSF_FSR_UT_SECTORS; i++)
+    { SSF_ASSERT(_ssfFSRUTEraseCounts[i] == _ssfFSRUTWearExpect[i]); }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests one wear workload of n Appends on the volume the helpers make (22.3, 22.4): exact  */
+/* erases per sector and bytes programmed, then every record left reads back. With isReport the  */
+/* report is printed.                                                                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTWear(SSFFSRUTWear_t mode, uint32_t n, bool isReport)
+{
+    static uint8_t data[SSF_FSR_MAX_RECORD];
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    uint64_t payload = 0;
+    uint64_t at;
+    uint32_t rng = 0x9e3779b9ul + (uint32_t)mode;
+    uint32_t mn = 0xfffffffful;
+    uint32_t mx = 0;
+    uint32_t sum = 0;
+    uint32_t seq;
+    uint32_t i;
+    size_t len;
+    size_t j;
+    uint16_t head;
+
+    _SSFFSRUTFreshVolume(&vol);
+    memset(_ssfFSRUTEraseCounts, 0, sizeof(_ssfFSRUTEraseCounts));
+    memset(_ssfFSRUTWearExpect, 0, sizeof(_ssfFSRUTWearExpect));
+    SSFFSSimResetCounters(&_ssfFSRUTSim);
+    _ssfFSRUTWearBytes = 0;
+    _ssfFSRUTWearMounted = true;
+    for (i = 0; i < n; i++)
+    {
+        /* An Append of a pattern record (the open, if any, keeps the end: offset known) */
+        rng = (rng * 1103515245u) + 12345u;
+        len = (mode == SSF_FSR_UT_WEAR_1K) ? SSF_MIN(1024u, SSF_FSR_MAX_RECORD) :
+              (1u + ((rng >> 8) % SSF_FSR_MAX_RECORD));
+        at = vol.endOffset;
+        for (j = 0; j < len; j++) data[j] = _SSFFSRUTPattern(at, len, j);
+        seq = vol.headSequence;
+        head = vol.head;
+        SSF_ASSERT(SSFFSRAppend(&vol, data, len, NULL));
+        payload += len;
+        _ssfFSRUTWearBytes += SSF_FSR_RECORD_SIZE((uint32_t)len, _SSFFSRUTCheckSize());
+        _SSFFSRUTWearOpened(&vol, seq, head);
+
+        /* A Service: a record, or a new sector's header when the head has no room (S33) */
+        if (((mode == SSF_FSR_UT_WEAR_SERVICE) || (mode == SSF_FSR_UT_WEAR_MIXED)) &&
+            ((i % 7u) == 0))
+        {
+            seq = vol.headSequence;
+            head = vol.head;
+            SSF_ASSERT(SSFFSRService(&vol, 0, vol.endOffset, NULL));
+            if (vol.headSequence == seq)
+            {
+                _ssfFSRUTWearBytes += SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN,
+                                                          _SSFFSRUTCheckSize());
+            }
+            _SSFFSRUTWearOpened(&vol, seq, head);
+        }
+        if ((mode == SSF_FSR_UT_WEAR_RESET) && ((i % 50u) == 49u))
+        {
+            seq = vol.headSequence;
+            head = vol.head;
+            SSF_ASSERT(SSFFSRReset(&vol, NULL));
+            SSF_ASSERT(vol.headSequence != seq);
+            _SSFFSRUTWearOpened(&vol, seq, head);
+        }
+        if (((mode == SSF_FSR_UT_WEAR_REMOUNT) && ((i % 50u) == 49u)) ||
+            ((mode == SSF_FSR_UT_WEAR_MIXED) && ((i % 10000u) == 9999u)))
+        {
+            SSFFSRUnmount(&vol);
+            SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+            _ssfFSRUTWearMounted = true;
+        }
+        if ((mode == SSF_FSR_UT_WEAR_FORMAT) && ((i % 500u) == 499u))
+        {
+            /* Format erases the sector after the head and the one after that (S24) */
+            head = vol.head;
+            SSFFSRUnmount(&vol);
+            SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKeyOpt,
+                                    (_ssfFSRUTKeyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
+                                    (_ssfFSRUTKeyOpt == NULL) ? NULL : _ssfFSRUTSalt, NULL));
+            _ssfFSRUTWearExpect[(head + 1u) % SSF_FSR_UT_SECTORS]++;
+            _ssfFSRUTWearExpect[(head + 2u) % SSF_FSR_UT_SECTORS]++;
+            _ssfFSRUTWearBytes += SSF_FSR_RECORD_AREA;
+            SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+            _ssfFSRUTWearMounted = true;
+        }
+        if ((i % 1000u) == 999u) _SSFFSRUTWearCheck();
+    }
+    _SSFFSRUTWearCheck();
+
+    /* Only opens erase: strict rotation keeps every sector within 1 of the others */
+    for (i = 0; i < SSF_FSR_UT_SECTORS; i++)
+    {
+        mn = SSF_MIN(mn, _ssfFSRUTEraseCounts[i]);
+        mx = SSF_MAX(mx, _ssfFSRUTEraseCounts[i]);
+        sum += _ssfFSRUTEraseCounts[i];
+    }
+    if ((mode == SSF_FSR_UT_WEAR_1K) || (mode == SSF_FSR_UT_WEAR_SERVICE) ||
+        (mode == SSF_FSR_UT_WEAR_RESET))
+    { SSF_ASSERT((mx - mn) <= 1u); }
+
+    /* Every record left reads back */
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    for (i = 0; SSFFSRReadRecord(&vol, &reader, data, sizeof(data), &len, &outcome); i++)
+    {
+        at = SSFFSRTell(&reader) - SSF_FSR_RECORD_SIZE(len, _SSFFSRUTCheckSize());
+        for (j = 0; j < len; j++) SSF_ASSERT(data[j] == _SSFFSRUTPattern(at, len, j));
+    }
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_END);
+    SSF_ASSERT((i > 0) == (vol.startOffset != vol.endOffset));   /* Reset may end the run */
+    if (isReport)
+    {
+        printf("ssffsr endurance: P %u, sector %lu, %u sectors, %s, workload %d, %lu Appends\n",
+               (unsigned)SSF_FSR_PROGRAM_UNIT, (unsigned long)SSF_FSR_SECTOR_SIZE,
+               (unsigned)SSF_FSR_UT_SECTORS, (_ssfFSRUTKeyOpt == NULL) ? "plain" : "encrypted",
+               (int)mode, (unsigned long)n);
+        printf("  erases per sector min %lu max %lu mean %.1f; write amplification %.3f\n",
+               (unsigned long)mn, (unsigned long)mx, (double)sum / SSF_FSR_UT_SECTORS,
+               (double)_ssfFSRUTWearBytes / (double)payload);
+        printf("  payload per 100k-cycle volume life: %.1f MB\n",
+               ((double)payload / (double)mx) * 100000.0 / 1e6);
+    }
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests rotation and endurance: the short workloads (22.3), and with                       */
+/* SSF_FSR_ENDURANCE_TEST the long run and its report (22.4).                                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTEndurance(void)
+{
+    _SSFFSRUTWear(SSF_FSR_UT_WEAR_1K, 10000u, false);
+    _SSFFSRUTWear(SSF_FSR_UT_WEAR_SERVICE, 10000u, false);
+    _SSFFSRUTWear(SSF_FSR_UT_WEAR_RESET, 10000u, false);
+    _SSFFSRUTWear(SSF_FSR_UT_WEAR_REMOUNT, 10000u, false);
+    _SSFFSRUTWear(SSF_FSR_UT_WEAR_FORMAT, 10000u, false);
+#if SSF_FSR_ENDURANCE_TEST == 1
+    _SSFFSRUTWear(SSF_FSR_UT_WEAR_MIXED, 2000000ul, true);
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+    _SSFFSRUTWear(SSF_FSR_UT_WEAR_MIXED, 2000000ul, true);
+    _ssfFSRUTKeyOpt = NULL;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+#endif /* SSF_FSR_ENDURANCE_TEST */
+}
+
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
 /* --------------------------------------------------------------------------------------------- */
 /* Encryption tests (stream_plan 19).                                                            */
@@ -3624,6 +3819,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTPowerCuts();
     _ssfFSRUTKeyOpt = NULL;
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
+    _SSFFSRUTEndurance();
     _ssfFSRUTDecayCases = 0;
     _SSFFSRUTDecay(500u, true);
 #if SSF_FSR_ENABLE_ENCRYPTION == 1

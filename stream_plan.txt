@@ -42,7 +42,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-V02 implemented 2026-12-06 (21.6).
              SS-V03 detailed plan written 2026-12-06 (section 22); S38 approved 2026-12-06 (a).
              SS-V03 implemented 2026-12-06 (22.6).
-             SS-V04 detailed plan written 2026-12-06 (section 23); S39 open.
+             SS-V04 detailed plan written 2026-12-06 (section 23); S39 approved 2026-12-06 (a).
 
 Contents
   1. Use cases
@@ -1894,6 +1894,7 @@ One commit (two fixes below, TDD). As ssffs FS-V04 (fs_plan section 29, D102, D1
   - ranges.cfg has no ssffsr lines; Resources not yet measured.
 
 S39  Coverage of non-default options.
+     APPROVED 2026-12-06: (a), make the tests scale with the options.
      (a) Make the tests scale with the options: lengths clipped to SSF_FSR_MAX_RECORD, model
          capacity from the geometry, op counts and cut positions computed from
          SSF_FSR_WORK_BUF_SIZE and the program unit, codec lengths chosen in range; pinned

@@ -1,4 +1,4 @@
-SSF STREAM STORAGE PLAN: ssffss
+SSF STREAM STORAGE PLAN: ssffsr
 ===============================
 Plan date  : 2026-12-06
 Scope      : A parallel track to ssffs (fs_plan.txt): append-only byte streams on NOR flash,
@@ -7,16 +7,16 @@ Scope      : A parallel track to ssffs (fs_plan.txt): append-only byte streams o
 Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format sketch, API
              sketch and decisions S01..S12 written for review (sections 1..8).
              S01..S08 (a) approved 2026-12-06. S09, S10 decided by request 2026-12-06:
-             erase failures assumed not to occur; no wear tracking. S11 by request: ssffss.
+             erase failures assumed not to occur; no wear tracking. S11 by request: ssffsr.
              S12 (a) approved 2026-12-06. All decisions settled.
-             2026-12-06: ssffss goes before the ssffs non-blocking follow-on (fs_plan.txt
+             2026-12-06: ssffsr goes before the ssffs non-blocking follow-on (fs_plan.txt
              section 16). Task breakdown SS-M01..M08, SS-V01..V04 written (section 11).
              SS-M01 detailed plan written 2026-12-06 (section 12); S13 (c) approved.
              2026-12-06 by request: record access and non-volatile service tracking
              (SR12..SR15, section 13, decisions S17..S22). S03 reopened; S14, S15 on hold
              until section 13 is settled. S17 (a), S18 (b), S19 (a) approved 2026-12-06.
              2026-12-06 by request: firmware (U3) out of scope, to a raw bootloader slot;
-             ssffss is for logs only. RING is the only mode (S02, S20); record view only
+             ssffsr is for logs only. RING is the only mode (S02, S20); record view only
              (S22 dropped); an Append is one record (S05 amended). S21 (a) approved; Seek
              dropped (S04 amended). S14R, S15R, S16 (a) approved 2026-12-06. SS-M01 plan
              (section 12) updated for section 13; ready to implement.
@@ -87,7 +87,7 @@ SR13 The oldest record (oldest not yet serviced, SR15) can be read without the c
 SR14 Several of the oldest records can be read in one go.
 SR15 Service tracking: a helper records which records have been serviced (e.g. uploaded).
      The tracking is non-volatile and power-fail safe. It may use its own sectors or be
-     integrated into ssffss's records and headers.
+     integrated into ssffsr's records and headers.
 
 
 3. MODEL
@@ -122,7 +122,7 @@ Sector header, two copies (as ssffs), each with its own CRC-32:
   sector start offset (u64): logical offset of the sector's first record byte
   stream start offset (u64): the window's start when this sector opened (lets Reset and
                              move start without erasing; section 5)
-  service cursors (u64 x SSF_FSS_MAX_CONSUMERS) as of the sector's opening (S19)
+  service cursors (u64 x SSF_FSR_MAX_CONSUMERS) as of the sector's opening (S19)
   key check value (8 bytes, encryption only)
 About 48 bytes per copy; about 0.15% of a 64 KB sector.
 
@@ -253,7 +253,7 @@ S04  Reset and Seek.
 
 S05  Record size and Append atomicity.
      AMENDED 2026-12-06 (SR12, U3 out of scope): an Append is exactly one record; dataLen
-     above SSF_FSS_MAX_RECORD is an SSF_REQUIRE failure (as ssffs WriteFile), no splitting.
+     above SSF_FSR_MAX_RECORD is an SSF_REQUIRE failure (as ssffs WriteFile), no splitting.
      APPROVED 2026-12-06: (a), maximum record an _opt option (default 4 KB).
      (a) Maximum record length an _opt option (default 4 KB, u16 length). An Append up to
          the maximum is atomic; a longer Append is split and a cut keeps a whole-record
@@ -312,9 +312,9 @@ S10  Wear reporting.
      Recommend (a). Exact enough for a strictly rotating ring, and costs nothing.
 
 S11  Module name.
-     DECIDED 2026-12-06 by request: ssffss (SSFFSS... functions, ssffss.c/.h/.md,
-     _storage/). Note: the prefix overlaps the simulator's SSFFSSim...; names such as
-     SSFFSSInit vs SSFFSSimInit need care in docs and greps.
+     DECIDED 2026-12-06 by request: ssffsr (SSFFSR... functions, ssffsr.c/.h/.md,
+     _storage/). RENAMED 2026-12-06 by request: ssffsr (SSFFSR..., SSF_FSR_...,
+     ssffsr.c/.h/.md); no longer overlaps the simulator's SSFFSSim... prefix.
      (a) ssfstream (SSFStream..., ssfstream.c/.h/.md)
      (b) ssflog
      (c) ssfring
@@ -355,31 +355,31 @@ S12  Port and geometry configuration.
 
 11. TASK BREAKDOWN (DRAFT 2026-12-06)
 -------------------------------------
-Names: module ssffss (_storage/ssffss.{h,c,md}, _opt/ssffss_opt.h,
-unittest/_storage/ssffss_ut.c). Simulator: ssffssim, shared with ssffs.
+Names: module ssffsr (_storage/ssffsr.{h,c,md}, _opt/ssffsr_opt.h,
+unittest/_storage/ssffsr_ut.c). Simulator: ssffssim, shared with ssffs.
 
 Rules for every task, as fs_plan.txt section 15: one commit that builds and leaves every
 other module unchanged in behaviour; TDD; a detailed per-task plan written when the task
 starts, its open points asked one at a time; done means spot-checked with a module-only
 driver, the full ./ssf run only when asked.
-Wiring points (as ssffs): ssfport.h (SSF_CONFIG_FSS_UNIT_TEST), ssfoptions.h, unittest/main.c,
+Wiring points (as ssffs): ssfport.h (SSF_CONFIG_FSR_UNIT_TEST), ssfoptions.h, unittest/main.c,
 unittest build scripts, unittest/tools/config-matrix rows, _storage/README.md, top-level
 README Storage row.
 
 Known points for the per-task plans:
-- ssffs limits SSF_FS_SECTOR_SIZE to 512..32 KB; ssffss needs 64 KB (and the simulator at
+- ssffs limits SSF_FS_SECTOR_SIZE to 512..32 KB; ssffsr needs 64 KB (and the simulator at
   64 KB). Port offsets are uint32_t (volumes up to 4 GB).
 - The simulator is enabled and its program unit set through ssffs options
-  (SSF_FS_ENABLE_STORAGE_SIM, SSF_FS_PROGRAM_UNIT). ssffss's port macros default to the
-  ssffs ones (S12); whether ssffss needs its own program unit option is an SS-M01 point.
+  (SSF_FS_ENABLE_STORAGE_SIM, SSF_FS_PROGRAM_UNIT). ssffsr's port macros default to the
+  ssffs ones (S12); whether ssffsr needs its own program unit option is an SS-M01 point.
 
 11.1 The module
 
 SS-M01  Skeleton and wiring.
-  Change : ssffss.h/.c with the public API as stubs (Format, Mount, Unmount, Append,
+  Change : ssffsr.h/.c with the public API as stubs (Format, Mount, Unmount, Append,
            Reset, Stat, ReaderInit, ReadRecord, Tell, Service, ServiceTell, per S14R);
            volume, reader, outcome (S15R), from and stat types;
-           _opt/ssffss_opt.h (sector size default 64 KB, max sectors, max record S05,
+           _opt/ssffsr_opt.h (sector size default 64 KB, max sectors, max record S05,
            encryption enable, port macros defaulting to ssffs's, S12); all wiring points.
   Test   : Builds; DBC asserts on bad arguments; test registered and running.
 
@@ -425,7 +425,7 @@ SS-M07  Encryption and authentication (S08).
            records all rejected; nonce uniqueness across wraps and torn appends.
 
 SS-M08  Documentation.
-  Change : ssffss.md (as ssffs.md: API, outcomes, sizing and lifetime formula from section 7,
+  Change : ssffsr.md (as ssffs.md: API, outcomes, sizing and lifetime formula from section 7,
            use-case examples for logs and firmware, resources); README rows.
 
 11.2 Verification
@@ -452,8 +452,8 @@ unittest/main.c, build files, config matrix, ranges.cfg); approving this plan ap
 edits. No existing module changes behaviour.
 
 12.1 Scope
-  In : ssffss.h with the complete API (prototypes, types, outcome enum); _opt/ssffss_opt.h
-       with the S13 options and #error range checks; ssffss.c with full argument DBC on
+  In : ssffsr.h with the complete API (prototypes, types, outcome enum); _opt/ssffsr_opt.h
+       with the S13 options and #error range checks; ssffsr.c with full argument DBC on
        every function, volume and reader init tracking (magic), stubs per S16; unit test
        registered and running; build wiring.
   Out: anything touching flash (port selection arrives with SS-M02, the first flash code),
@@ -463,17 +463,17 @@ edits. No existing module changes behaviour.
   - FS-M01 conventions apply unchanged (fs_plan.txt 17.2): bool for fallible calls, Opt /
     Str / Size / Len suffixes, full DBC, magic init tracking, SSF enum MIN/MAX pattern,
     caller-allocated structs in the header, ctxOpt for single-device ports.
-  - ssfoptions.h always includes ssffs_opt.h, so SSF_FS_* options are visible to ssffss
+  - ssfoptions.h always includes ssffs_opt.h, so SSF_FS_* options are visible to ssffsr
     whether or not ssffs is linked; defaults can refer to them (S12).
   - ssffs selects its port in ssffs.c: with SSF_FS_ENABLE_STORAGE_SIM 1 it includes
     ssffssim.h and maps SSF_FS_PORT_* to SSFFSSim*; with 0 the app defines SSF_FS_PORT_*.
   - ssffssim takes its geometry at run time (any sector size, program unit 1..16, volume up
     to 4 GB), so 64 KB sectors need no simulator change. Its only compile-time options are
     SSF_FS_SIM_MAX_UNREADABLE / _DECAYED.
-  - ssffs caps SSF_FS_SECTOR_SIZE at 32 KB; ssffss has its own sector size option (S13).
-  - features.sh maps options to headers by prefix: SSF_FS_* -> ssffs_opt.h. SSF_FSS_* does
-    not match that pattern (FSS vs FS_), so a new SSF_FSS_* -> ssffss_opt.h line is needed.
-  - Wiring files: ssfport.h (SSF_CONFIG_FSS_UNIT_TEST, and the unit-test OR list),
+  - ssffs caps SSF_FS_SECTOR_SIZE at 32 KB; ssffsr has its own sector size option (S13).
+  - features.sh maps options to headers by prefix: SSF_FS_* -> ssffs_opt.h. SSF_FSR_* does
+    not match that pattern (FSR vs FS_), so a new SSF_FSR_* -> ssffsr_opt.h line is needed.
+  - Wiring files: ssfport.h (SSF_CONFIG_FSR_UNIT_TEST, and the unit-test OR list),
     ssfoptions.h, unittest/main.c (test table), unittest/build-linux.ninja, build.ninja
     (macOS), build-asan.ninja, tools/cross-test/build-cross.ninja.in,
     tools/config-matrix/features.sh, tools/stack-usage/ranges.cfg.
@@ -483,22 +483,22 @@ edits. No existing module changes behaviour.
     sector count, and no MAX_SECTORS option is needed (SR01).
 
 S13  Options, prefixes and port selection.
-     APPROVED 2026-12-06: (c), fully independent SSF_FSS_* options with no defaults from
-     ssffs: SSF_FSS_PROGRAM_UNIT default 1, SSF_FSS_ENABLE_STORAGE_SIM default 1, and with
-     the simulator off the app defines SSF_FSS_PORT_READ/PROGRAM/ERASE itself (it may map
+     APPROVED 2026-12-06: (c), fully independent SSF_FSR_* options with no defaults from
+     ssffs: SSF_FSR_PROGRAM_UNIT default 1, SSF_FSR_ENABLE_STORAGE_SIM default 1, and with
+     the simulator off the app defines SSF_FSR_PORT_READ/PROGRAM/ERASE itself (it may map
      them to the same functions as ssffs's port). Amends S12: no defaults shared.
-     (a) Own options, prefix SSF_FSS_ (macros, enums) and SSFFSS (functions, types), in
-         _opt/ssffss_opt.h, with chip-level defaults taken from ssffs:
-           SSF_FSS_SECTOR_SIZE         65536   512..16 MB, multiple of the program unit
-           SSF_FSS_PROGRAM_UNIT        = SSF_FS_PROGRAM_UNIT   1, 2, 4, 8 or 16
-           SSF_FSS_MAX_RECORD          4096    1..65535 and <= sector - header - overhead (S05)
-           SSF_FSS_WORK_BUF_SIZE       64      multiple of the program unit
-           SSF_FSS_ENABLE_ENCRYPTION   0 (1 in the unit test build, as ssffs D57)
-           SSF_FSS_ENABLE_STORAGE_SIM  = SSF_FS_ENABLE_STORAGE_SIM
-           SSF_FSS_MAX_CONSUMERS       1       1..4 (S18, added 2026-12-06)
-         Port: with the simulator, ssffss.c maps SSF_FSS_PORT_* to SSFFSSim*; without it,
-         SSF_FSS_PORT_* default to the app's SSF_FS_PORT_* when defined (one port for both
-         modules), else the app defines SSF_FSS_PORT_*.
+     (a) Own options, prefix SSF_FSR_ (macros, enums) and SSFFSS (functions, types), in
+         _opt/ssffsr_opt.h, with chip-level defaults taken from ssffs:
+           SSF_FSR_SECTOR_SIZE         65536   512..16 MB, multiple of the program unit
+           SSF_FSR_PROGRAM_UNIT        = SSF_FS_PROGRAM_UNIT   1, 2, 4, 8 or 16
+           SSF_FSR_MAX_RECORD          4096    1..65535 and <= sector - header - overhead (S05)
+           SSF_FSR_WORK_BUF_SIZE       64      multiple of the program unit
+           SSF_FSR_ENABLE_ENCRYPTION   0 (1 in the unit test build, as ssffs D57)
+           SSF_FSR_ENABLE_STORAGE_SIM  = SSF_FS_ENABLE_STORAGE_SIM
+           SSF_FSR_MAX_CONSUMERS       1       1..4 (S18, added 2026-12-06)
+         Port: with the simulator, ssffsr.c maps SSF_FSR_PORT_* to SSFFSSim*; without it,
+         SSF_FSR_PORT_* default to the app's SSF_FS_PORT_* when defined (one port for both
+         modules), else the app defines SSF_FSR_PORT_*.
      (b) Share ssffs's SSF_FS_PROGRAM_UNIT, SSF_FS_ENABLE_STORAGE_SIM and SSF_FS_PORT_*
          directly; only stream-specific options are new.
      (c) Fully independent options with no defaults from ssffs.
@@ -510,28 +510,28 @@ S13  Options, prefixes and port selection.
 S14  Public API signatures.
      SUPERSEDED 2026-12-06 by S14R (section 13).
      Recommend:
-       bool SSFFSSFormat(void *ctxOpt, uint16_t sectorCount, SSFFSSMode_t mode,
-                         const uint8_t *keyOpt, size_t keyLen, SSFFSSOutcome_t *outcomeOpt);
-       bool SSFFSSMount(SSFFSSVol_t *vol, void *ctxOpt, uint16_t sectorCount,
-                        const uint8_t *keyOpt, size_t keyLen, SSFFSSOutcome_t *outcomeOpt);
-       void SSFFSSUnmount(SSFFSSVol_t *vol);
-       bool SSFFSSAppend(SSFFSSVol_t *vol, const uint8_t *data, size_t dataLen,
-                         SSFFSSOutcome_t *outcomeOpt);
-       bool SSFFSSReset(SSFFSSVol_t *vol, SSFFSSOutcome_t *outcomeOpt);
-       void SSFFSSStat(SSFFSSVol_t *vol, SSFFSSStat_t *stat);
-       void SSFFSSReaderInit(SSFFSSVol_t *vol, SSFFSSReader_t *reader, bool isAtEnd);
-       bool SSFFSSRead(SSFFSSVol_t *vol, SSFFSSReader_t *reader, uint8_t *buf,
-                       size_t bufSize, size_t *readLen, SSFFSSOutcome_t *outcomeOpt);
-       bool SSFFSSSeek(SSFFSSVol_t *vol, SSFFSSReader_t *reader, uint64_t offset,
-                       SSFFSSOutcome_t *outcomeOpt);
-       uint64_t SSFFSSTell(const SSFFSSReader_t *reader);
+       bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, SSFFSRMode_t mode,
+                         const uint8_t *keyOpt, size_t keyLen, SSFFSROutcome_t *outcomeOpt);
+       bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount,
+                        const uint8_t *keyOpt, size_t keyLen, SSFFSROutcome_t *outcomeOpt);
+       void SSFFSRUnmount(SSFFSRVol_t *vol);
+       bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
+                         SSFFSROutcome_t *outcomeOpt);
+       bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt);
+       void SSFFSRStat(SSFFSRVol_t *vol, SSFFSRStat_t *stat);
+       void SSFFSRReaderInit(SSFFSRVol_t *vol, SSFFSRReader_t *reader, bool isAtEnd);
+       bool SSFFSRRead(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf,
+                       size_t bufSize, size_t *readLen, SSFFSROutcome_t *outcomeOpt);
+       bool SSFFSRSeek(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint64_t offset,
+                       SSFFSROutcome_t *outcomeOpt);
+       uint64_t SSFFSRTell(const SSFFSRReader_t *reader);
      Notes:
-     - SSFFSSMode_t: SSF_FSS_MODE_RING, SSF_FSS_MODE_BOUNDED (S02).
+     - SSFFSRMode_t: SSF_FSR_MODE_RING, SSF_FSR_MODE_BOUNDED (S02).
      - Logical offsets are uint64_t: they never wrap in a device's life.
-     - SSFFSSStat_t: startOffset, endOffset (the window), mode, sectorCount, freeLen (bytes
+     - SSFFSRStat_t: startOffset, endOffset (the window), mode, sectorCount, freeLen (bytes
        Append can take before the oldest data is dropped (ring) or FULL (bounded),
        counting record overhead for maximum-size records).
-     - sectorCount must be SSF_FSS_MIN_SECTORS (3) .. 65535 and the volume at most 4 GB
+     - sectorCount must be SSF_FSR_MIN_SECTORS (3) .. 65535 and the volume at most 4 GB
        (32-bit port offsets). 3 because one sector is the erase-ahead spare (S07) and a
        ring of N keeps at least N - 2 full sectors of history after a roll-over.
      - Read: returns true with *readLen bytes (0 at end, outcome OK). A lost or bad span ends
@@ -540,7 +540,7 @@ S14  Public API signatures.
        extra output is needed. The next call continues reading.
      - A reader is tied to the volume it was initialized on and to that mount; a Read
        through an unmounted or different volume asserts. Readers need no deinit.
-     - keyOpt NULL requires keyLen 0, else keyLen must be SSF_FSS_KEY_SIZE (32), as ssffs.
+     - keyOpt NULL requires keyLen 0, else keyLen must be SSF_FSR_KEY_SIZE (32), as ssffs.
      Alternatives: ReaderInit taking a start offset (folds in Seek; but Seek is still
      needed to move a live reader); Read reporting the skipped length through an extra
      output (redundant with Tell).
@@ -548,8 +548,8 @@ S14  Public API signatures.
 S15  Outcome enum.
      SUPERSEDED 2026-12-06 by S15R (section 13).
      Recommend:
-       SSF_FSS_OUTCOME_MIN = -1, OK, FULL, LOST, CORRUPT, AUTH_FAIL, RANGE, DEVICE,
-       NOT_FORMATTED, MISMATCH, KEY, SSF_FSS_OUTCOME_MAX.
+       SSF_FSR_OUTCOME_MIN = -1, OK, FULL, LOST, CORRUPT, AUTH_FAIL, RANGE, DEVICE,
+       NOT_FORMATTED, MISMATCH, KEY, SSF_FSR_OUTCOME_MAX.
      - FULL: bounded volume cannot take the Append (nothing written).
      - LOST: the reader's position was overwritten (Read, Seek below start); it moves to
        start.
@@ -565,33 +565,33 @@ S16  Follow the FS-M01 precedents.
      (a) All three: full structs in the public header, fields private (as D62); real DBC
          then SSF_ERROR() in unfinished functions, Mount/Unmount/ReaderInit/Tell real
          where they need no flash (as D63; Mount fills the struct without flash access
-         until SS-M03); no ssffss.md until SS-M08 (as D65).
-     (b) As (a) but with a first ssffss.md now, checked by doccheck from the first commit.
+         until SS-M03); no ssffsr.md until SS-M08 (as D65).
+     (b) As (a) but with a first ssffsr.md now, checked by doccheck from the first commit.
      Recommend (a), as decided for ssffs.
 
 12.3 Constants defined in SS-M01
-  SSF_FSS_KEY_SIZE 32; SSF_FSS_TAG_SIZE 16 (S08); SSF_FSS_MIN_SECTORS 3 (S14R).
+  SSF_FSR_KEY_SIZE 32; SSF_FSR_TAG_SIZE 16 (S08); SSF_FSR_MIN_SECTORS 3 (S14R).
   Options per S13 (c): no defaults from ssffs (PROGRAM_UNIT 1, ENABLE_STORAGE_SIM 1), plus
-  SSF_FSS_MAX_CONSUMERS 1 (1..4).
+  SSF_FSR_MAX_CONSUMERS 1 (1..4).
 
-12.4 Tests (unittest/_storage/ssffss_ut.c)
+12.4 Tests (unittest/_storage/ssffsr_ut.c)
   DBC for every function: NULL vol, reader, buffers and outputs; unmounted volume; reader
   not initialized or initialized on another volume or an earlier mount; keyOpt / keyLen
   mismatch; a key with encryption compiled out; sectorCount below 3 or a volume over 4 GB;
-  data NULL, dataLen 0 or above SSF_FSS_MAX_RECORD; consumer >= SSF_FSS_MAX_CONSUMERS;
+  data NULL, dataLen 0 or above SSF_FSR_MAX_RECORD; consumer >= SSF_FSR_MAX_CONSUMERS;
   invalid from; Service offset above end. Mount then Unmount; double Mount and Unmount of
   an unmounted volume assert; ReaderInit and Tell on a fresh mount (0).
 
 12.5 Done when
-  Linux build with the build-linux warning flags; the ssffss test runs and passes with a
+  Linux build with the build-linux warning flags; the ssffsr test runs and passes with a
   module-only driver (spot-checked); the full binary builds and links; features.sh maps
-  SSF_FSS_* to ssffss_opt.h; other modules unchanged.
+  SSF_FSR_* to ssffsr_opt.h; other modules unchanged.
 
 
 13. RECORD ACCESS AND SERVICE TRACKING (SR12..SR15, 2026-12-06)
 --------------------------------------------------------------
 Effect on the model: for U1 and U2 the record becomes the unit the app sees. An Append is
-one record (at most SSF_FSS_MAX_RECORD, atomic by S05); a reader reads whole records. A
+one record (at most SSF_FSR_MAX_RECORD, atomic by S05); a reader reads whole records. A
 tracked position, the service cursor, survives power cuts: records before it are
 serviced, records from it on are not. "Read the oldest record" means read at the service
 cursor. Reading does not service a record; the app services records after it has handled
@@ -610,9 +610,9 @@ S17  Order of servicing.
      the oldest to find unserviced ones after a reboot (up to the whole volume).
 
 S18  How many consumers are tracked.
-     APPROVED 2026-12-06: (b), SSF_FSS_MAX_CONSUMERS, default 1, max 4.
+     APPROVED 2026-12-06: (b), SSF_FSR_MAX_CONSUMERS, default 1, max 4.
      (a) One service cursor per volume.
-     (b) Up to SSF_FSS_MAX_CONSUMERS (_opt, e.g. default 1, max 4), each with its own
+     (b) Up to SSF_FSR_MAX_CONSUMERS (_opt, e.g. default 1, max 4), each with its own
          cursor (e.g. a cloud uploader and a local diagnostic port).
      Recommend (b) with default 1. Costs 8 bytes per consumer in the sector header and in
      RAM; a second consumer later needs no format change if the header reserves the
@@ -673,8 +673,8 @@ S22  Byte reads for firmware (U3).
      read path (shared record walking underneath).
 
 Servicing API sketch (final form in the revised S14 after S17..S22):
-  bool SSFFSSService(vol, consumer, throughOffset, &outcome)   // persist "serviced through"
-  uint64_t SSFFSSServiceTell(vol, consumer)                     // the service cursor
+  bool SSFFSRService(vol, consumer, throughOffset, &outcome)   // persist "serviced through"
+  uint64_t SSFFSRServiceTell(vol, consumer)                     // the service cursor
   ReaderInit(vol, reader, from)   from: oldest, end, or a consumer's service cursor
   An app reads with ReadRecord(s) from its reader, handles the records, then calls Service
   with Tell(reader).
@@ -682,28 +682,28 @@ Servicing API sketch (final form in the revised S14 after S17..S22):
 S14R Public API, revised for section 13 (replaces S14).
      APPROVED 2026-12-06: as revised.
      Recommend:
-       bool SSFFSSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
-                         size_t keyLen, SSFFSSOutcome_t *outcomeOpt);
-       bool SSFFSSMount(SSFFSSVol_t *vol, void *ctxOpt, uint16_t sectorCount,
-                        const uint8_t *keyOpt, size_t keyLen, SSFFSSOutcome_t *outcomeOpt);
-       void SSFFSSUnmount(SSFFSSVol_t *vol);
-       bool SSFFSSAppend(SSFFSSVol_t *vol, const uint8_t *data, size_t dataLen,
-                         SSFFSSOutcome_t *outcomeOpt);
-       bool SSFFSSReset(SSFFSSVol_t *vol, SSFFSSOutcome_t *outcomeOpt);
-       void SSFFSSStat(SSFFSSVol_t *vol, SSFFSSStat_t *stat);
-       void SSFFSSReaderInit(SSFFSSVol_t *vol, SSFFSSReader_t *reader, SSFFSSFrom_t from,
+       bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
+                         size_t keyLen, SSFFSROutcome_t *outcomeOpt);
+       bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount,
+                        const uint8_t *keyOpt, size_t keyLen, SSFFSROutcome_t *outcomeOpt);
+       void SSFFSRUnmount(SSFFSRVol_t *vol);
+       bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
+                         SSFFSROutcome_t *outcomeOpt);
+       bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt);
+       void SSFFSRStat(SSFFSRVol_t *vol, SSFFSRStat_t *stat);
+       void SSFFSRReaderInit(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t from,
                              uint8_t consumer);
-       bool SSFFSSReadRecord(SSFFSSVol_t *vol, SSFFSSReader_t *reader, uint8_t *buf,
-                             size_t bufSize, size_t *recordLen, SSFFSSOutcome_t *outcomeOpt);
-       uint64_t SSFFSSTell(const SSFFSSReader_t *reader);
-       bool SSFFSSService(SSFFSSVol_t *vol, uint8_t consumer, uint64_t throughOffset,
-                          SSFFSSOutcome_t *outcomeOpt);
-       uint64_t SSFFSSServiceTell(SSFFSSVol_t *vol, uint8_t consumer);
+       bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf,
+                             size_t bufSize, size_t *recordLen, SSFFSROutcome_t *outcomeOpt);
+       uint64_t SSFFSRTell(const SSFFSRReader_t *reader);
+       bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
+                          SSFFSROutcome_t *outcomeOpt);
+       uint64_t SSFFSRServiceTell(SSFFSRVol_t *vol, uint8_t consumer);
      Notes:
-     - SSFFSSFrom_t: SSF_FSS_FROM_OLDEST, SSF_FSS_FROM_END, SSF_FSS_FROM_SERVICE (the
+     - SSFFSRFrom_t: SSF_FSR_FROM_OLDEST, SSF_FSR_FROM_END, SSF_FSR_FROM_SERVICE (the
        consumer's service cursor; consumer is ignored otherwise). consumer is
-       0..SSF_FSS_MAX_CONSUMERS - 1.
-     - Append: dataLen 1..SSF_FSS_MAX_RECORD (S05 amended), one record, atomic.
+       0..SSF_FSR_MAX_CONSUMERS - 1.
+     - Append: dataLen 1..SSF_FSR_MAX_RECORD (S05 amended), one record, atomic.
      - ReadRecord: true with the whole record and *recordLen. Otherwise false with: END
        (nothing more yet; reader not moved), BUF_TOO_SMALL (*recordLen set, nothing copied,
        not moved; bufSize 0 asks a record's length), LOST (the reader's record was dropped;
@@ -717,7 +717,7 @@ S14R Public API, revised for section 13 (replaces S14).
        end (DBC). At or below the current cursor: true, UNCHANGED, nothing written.
      - ServiceTell: the consumer's cursor; below Stat's startOffset means records it had not
        serviced were dropped (a reader FROM_SERVICE then gets LOST first).
-     - SSFFSSStat_t: startOffset, endOffset, sectorCount, freeLen (bytes of records that fit
+     - SSFFSRStat_t: startOffset, endOffset, sectorCount, freeLen (bytes of records that fit
        before the oldest sector is dropped).
      - Logical offsets are uint64_t; Tell and service cursors are record boundaries.
      - sectorCount 3..65535 and the volume at most 4 GB (as S14). Readers as S14 (tied to
@@ -726,7 +726,7 @@ S14R Public API, revised for section 13 (replaces S14).
 S15R Outcome enum, revised (replaces S15).
      APPROVED 2026-12-06: as listed.
      Recommend:
-       SSF_FSS_OUTCOME_MIN = -1, OK, UNCHANGED, END, BUF_TOO_SMALL, LOST, CORRUPT,
-       AUTH_FAIL, DEVICE, NOT_FORMATTED, MISMATCH, KEY, SSF_FSS_OUTCOME_MAX.
+       SSF_FSR_OUTCOME_MIN = -1, OK, UNCHANGED, END, BUF_TOO_SMALL, LOST, CORRUPT,
+       AUTH_FAIL, DEVICE, NOT_FORMATTED, MISMATCH, KEY, SSF_FSR_OUTCOME_MAX.
      FULL and RANGE are gone (RING only, no Seek); UNCHANGED (Service with nothing new),
      END and BUF_TOO_SMALL are new. Each function sets *outcomeOpt on every path.

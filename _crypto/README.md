@@ -10,6 +10,7 @@ Cryptographic interfaces.
 | ssfsha2 | SHA-2 hash (SHA-224/256/384/512 family) | ssfsha2.c, ssfsha2.h | [ssfsha2.md](ssfsha2.md) |
 | ssfsha3 | SHA-3 / SHAKE (FIPS 202): SHA3-224/256/384/512, SHAKE128/256, sponge, Keccak-f[1600] | ssfsha3.c, ssfsha3.h | [ssfsha3.md](ssfsha3.md) |
 | ssfmlkem | ML-KEM (FIPS 203) post-quantum key encapsulation, ML-KEM-512/768/1024, with the FIPS 203 input checks; keys as a 64-byte seed or expanded | ssfmlkem.c, ssfmlkem.h | [ssfmlkem.md](ssfmlkem.md) |
+| ssfmldsa | ML-DSA (FIPS 204) post-quantum digital signatures, ML-DSA-44/65/87: key generation, hedged and deterministic signing, verification; one-shot, streaming and external mu; keys as a 32-byte seed or expanded; verify-only build option | ssfmldsa.c, ssfmldsa.h | [ssfmldsa.md](ssfmldsa.md) |
 | ssflms | LMS / HSS hash-based signature verification (RFC 8554, RFC 9858, NIST SP 800-208), SHA-256 and SHAKE256 families, one-shot and streaming | ssflms.c, ssflms.h | [ssflms.md](ssflms.md) |
 | ssfhmac | HMAC (RFC 2104) over SHA-1 / SHA-256 / SHA-384 / SHA-512, optionally SHA3-224..512 | ssfhmac.c, ssfhmac.h | [ssfhmac.md](ssfhmac.md) |
 | ssfhkdf | HKDF (RFC 5869) HMAC-based extract-and-expand key derivation | ssfhkdf.c, ssfhkdf.h | [ssfhkdf.md](ssfhkdf.md) |

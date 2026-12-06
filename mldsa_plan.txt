@@ -40,7 +40,8 @@ Status     : DRAFT 2026-12-06. Decisions D01..D10 chosen by the user 2026-12-06,
              d69934e). T03 DONE 2026-12-06 (12.15, commit 19d9b20).
              T04 DONE 2026-12-06 (12.16, commit 3d8f5e5).
              T05 DONE 2026-12-06 (12.17, commit 4e174d1).
-             T06 DONE 2026-12-06 (12.18). T07 not started.
+             T06 DONE 2026-12-06 (12.18, commit 1553e42).
+             T07 DONE 2026-12-06 (12.19).
 
 Layout
   Section 1  Requirements: what FIPS 204 defines; what X.509, CMS and TLS need.
@@ -1158,4 +1159,41 @@ TDD. New module files plus integration wiring; no existing module's code changes
   and [max] (all sets, signing). Not run: ranges.py does not link at present for a
   reason outside this module (ssffsr; set aside at the user's direction).
   Full ./ssf not run. To T07: the Cost and Resources figures above go into ssfmldsa.md.
+
+12.19 T07 RESULT (2026-12-06)
+  _crypto/ssfmldsa.md written in the form of ssfmlkem.md; its 15 examples compile
+  (tools/doccheck). Rows added to README.md and _crypto/README.md.
+  mldsa_audit.txt: an independent read against FIPS 204 by a reviewer given the code and
+  the standard, not the author's conclusions. No High or Medium finding. Nine findings,
+  A01..A09, all DONE except two parts of A04, ACCEPTED:
+    A01 SignMu with mu inside sig returns true with a bad signature: overlap rule stated.
+    A02 A wrong key length at SignBegin was forgotten (SignEnd accepted a key with a zero
+        tr): the context now records it (keyOk); End refuses.
+    A03 SignFromSeed expanded the key before checking its other arguments: checks first.
+    A04 SampleInBall's sign bits wiped and the timing comment corrected (DONE); the hint
+        store's index and SampleInBall's indices depend on a candidate that may be
+        rejected (ACCEPTED: they expose nothing about s1 or s2; the hint store can expose
+        information about t0 only).
+    A05 Verification wipes its intermediates (FIPS 204 3.6.3); _SSFMLDSAVerifyRows split
+        from _SSFMLDSAVerifyInternal.
+    A06 Static assert for the uint32 to int32 conversion in MontReduce.
+    A07 VerifyEnd tests the lengths before hashing the key.
+    A08 Unit test read 4 bytes past a 1-byte message (found by ASan).
+    A09 The document's draft said DeInit is harmless on a zeroed context; it asserts.
+  New unit tests for A02, A03 and A05; four seeded defects undoing the fixes, each caught.
+  Seeded defects in all: 241 over T01..T05 (12.13 to 12.17) and these four; the earlier
+  ones were not rerun.
+  Fuzzing: unittest/tools/fuzz/fuzz_mldsa.c (new; in run.sh; 32 seeds), differential
+  against OpenSSL 4.0.3 and against the module's contract. 900 s native: 20,667 inputs,
+  0 aborts. Four breaks of ssfmldsa.c each abort on the seeds. Not run through run.sh's
+  container.
+  After the fixes: unit test passes, also under ASan + UBSan (default sets and all
+  three); 12 cross targets pass; the five ML-DSA feature-matrix rows build with 0
+  warnings and pass. Flash (Cortex-M4 -Os): 8,037 to 8,205 B with signing, 3,821 to 3,853
+  verify-only (12.18: 7,789 to 7,917 and 3,637 to 3,641); Cortex-M0+ 8,519 to 8,671 and
+  4,029 to 4,049. Painted stack as 12.18 except SignFromSeed, +16 B (10,392 / 13,912 /
+  16,824), all within 12.9. With the fast permutation the stack is 144 B higher
+  (Cortex-M4). The instruction counts of 12.18 were not retaken (the fixes add wipes).
+  Full ./ssf not run. The module tasks T01..T07 are complete; next are the integration
+  tasks of section 9 (T08 on).
 

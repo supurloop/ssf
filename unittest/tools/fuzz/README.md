@@ -174,6 +174,20 @@ behavior either side hits on adversarial input also surfaces as an abort.
   only with a PUBACK for its id; bounded pump rounds; `DeInit()` finds every block returned. Inbound deferral,
   keep-alive and the timeouts are left to the unit tests (ssfsm's timers run on
   real ticks). Build with `-DFUZZ_MQTTC_TRACE` to print events and deliveries.
+- `fuzz_mldsa` — [`ssfmldsa`](../../../_crypto/ssfmldsa.md) (ML-DSA, FIPS 204)
+  against OpenSSL (3.5 or later) and against its own contract. Random bytes are
+  never a valid signature, so the harness makes a key pair and a signature per
+  enabled parameter set once and lets the fuzzer damage them; every buffer is a
+  heap block of exactly its length. Byte 0 bits 0..1 pick the mode, the other bits
+  the set. 0: 4-byte patch records change the public key, signature, message or
+  context string; `SSFMLDSAVerify`, Begin / Update / End, MuEnd + `SSFMLDSAVerifyMu`
+  and OpenSSL must agree, and no patch must verify. 1: the data, at any length, as
+  the signature or the public key; SSF and OpenSSL must agree. 2: a seed, context
+  string and message; the keys and the deterministic signature must equal
+  OpenSSL's byte for byte, and a hedged `SSFMLDSASignFromSeed` signature must
+  verify on both sides. 3: 3-byte patch records change the expanded secret key;
+  `SSFMLDSACheckSecretKey` must accept exactly when nothing outside K changed, a
+  refused signature must be zero and an accepted key's signature must verify.
 
 ## Running
 
@@ -287,8 +301,9 @@ tested.
 
 `unittest/tools/fuzz/seed_aes_ctr/`, `unittest/tools/fuzz/seed_ecdsa_verify/`,
 `unittest/tools/fuzz/seed_utf8/`, `unittest/tools/fuzz/seed_awsprov/`, `unittest/tools/fuzz/seed_uri/`,
-`unittest/tools/fuzz/seed_httphdr/`, `unittest/tools/fuzz/seed_httpc/`, `unittest/tools/fuzz/seed_mqttpkt/`
-and `unittest/tools/fuzz/seed_mqttc/` hold seed inputs the fuzzer mutates from. The mqttpkt
+`unittest/tools/fuzz/seed_httphdr/`, `unittest/tools/fuzz/seed_httpc/`, `unittest/tools/fuzz/seed_mqttpkt/`,
+`unittest/tools/fuzz/seed_mqttc/` and `unittest/tools/fuzz/seed_mldsa/` (committed; `p_` patches, `r_` raw,
+`s_` signing, `k_` secret key) hold seed inputs the fuzzer mutates from. The mqttpkt
 seeds (committed) are named by mode: `f_` streams (a session's packets, UTF-8
 topics, a 2-byte length, a non-minimal length, malformed and partial headers),
 `s_` topics and filters, `c_` CONNECT and `u_` SUBSCRIBE argument sets. The mqttc
@@ -391,3 +406,13 @@ a tx block; the seven earlier breaks still abort. A clean 600 s native run:
 ssfmqttc.c is now 90.2% (85.9% from the seeds alone) and of ssfmqttpkt.c 95.5%.
 What is left is mostly what ssfsm's real-tick timers drive (keep-alive, the
 timeouts, the subscribe retry, inbound deferral), which the unit tests cover.
+
+`fuzz_mldsa` (2026-12-06; x86-64 Linux, clang 23 native, OpenSSL 4.0.3; default
+sets ML-DSA-65 and -87; `mldsa_audit.txt`). Four deliberate breaks of ssfmldsa.c
+each abort on the committed seeds: unused hint bytes not checked, the secret-key
+check ignoring tr, the context string left out of mu, and a non-zero rnd in
+deterministic signing. The unmodified code replays every seed clean. A clean
+900 s native run: 20,667 inputs, 22 exec/s (each input is a signature, a key
+generation or several verifications on both sides, under ASan), 330 new units,
+0 aborts (peak RSS 382 MB). Not yet run through `run.sh` (the container image
+must carry OpenSSL 3.5 or later).

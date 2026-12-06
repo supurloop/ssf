@@ -1,0 +1,305 @@
+SSFMLDSA: SECURITY AND CORRECTNESS AUDIT
+===============================================================================
+Audit date : 2026-12-06
+Scope      : _crypto/ssfmldsa.c / .h and _opt/ssfmldsa_opt.h against _crypto/ssfmldsa.md and
+             FIPS 204; unittest/_crypto/ssfmldsa_ut.c where a finding concerns it. Code as
+             left by MLDSA-T06 (commit 1553e42, branch mqtt); the line numbers under "Where"
+             are at that commit, those under "Result" after the fixes. ssfsha3 has its own
+             audit (sha3_audit.txt). Nothing else uses the module yet (X.509, CMS and TLS
+             integration are later tasks of mldsa_plan.txt).
+Threat     : The public key, signature, message and context string given to the verify
+             functions come from an attacker (any bytes, any length). The seed, the expanded
+             secret key (K, s1, s2, t0), rnd, rho'', y, w and every rejected candidate are
+             secret. A local attacker can time the operations. The app is trusted but can
+             make mistakes. A contract check (SSF_REQUIRE) halting on an app mistake is by
+             design; SSF_REQUIRE is never compiled out.
+Method     : - An independent read of the code end to end against the FIPS 204 text by a
+               reviewer that had not written it and was given the code and the standard, not
+               the author's conclusions: the value ranges entering every multiply, reduction,
+               transform and rounding function, the verification input checks, secret
+               handling on every return path, the contract checks, and the comments. It
+               wrote its own checks (scratch, not in the repo): Reduce32 and Freeze over all
+               2^32 inputs; the rounding functions over every r in [0, q) and both gamma2
+               against a transcription of Algorithms 35 to 40; hint decoding on 30 M random
+               and near-valid encodings against a literal Algorithm 21; the zeta table; and
+               drivers for the two misuse findings (A01, A02). No other implementation's
+               source was read (plan rule P01).
+             - Fuzzing: unittest/tools/fuzz/fuzz_mldsa.c (new), libFuzzer with ASan and
+               UBSan, OpenSSL 4.0.3 as the oracle. Valid keys and signatures damaged by the
+               fuzzer and verified by SSFMLDSAVerify, Begin / Update / End, MuEnd +
+               VerifyMu and OpenSSL, which must all agree; raw bytes of any length as
+               signature or public key; keys and deterministic signatures from fuzzed
+               seeds, messages and context strings compared with OpenSSL's byte for byte,
+               and a hedged SignFromSeed signature verified by both; a damaged secret key,
+               which SSFMLDSACheckSecretKey must accept exactly when nothing outside K
+               changed, and whose refused signature must be zero. Every buffer is a heap
+               block of its exact length. 900 s native (clang 23, default sets) after the
+               fixes: 20,667 inputs (22 per second: each is a signature, a key generation
+               or several verifications on both sides), 330 new units, 0 aborts.
+               The harness's oracles were shown to fire with seeded defects (S13).
+             - The unit test under ASan + UBSan (gcc, -O1) in the default configuration;
+               the 12 qemu cross targets (aarch64, armhf, i686, m68k, mips, mipsel, mips64,
+               mips64el, mipsn32, mipsn32el, powerpc, riscv64); the five ML-DSA rows of
+               tools/config-matrix/features.sh (each set alone, all sets, verify-only).
+               All after the fixes.
+             - Seeded defects: 241 over MLDSA-T01..T05, one at a time, at least one in every
+               function (mldsa_plan.txt 12.13 to 12.17: the survivors are equivalent
+               mutants or duplicate contract checks, or were closed with new tests); four
+               more here, one undoing each code fix below, each caught by its new test.
+             - tools/doccheck compiles the 15 examples of ssfmldsa.md; each statement of
+               the document about behaviour, sizes and cost was checked against the code or
+               a measurement while it was written (S14).
+Not done   : No trace comparison of executed instructions on inputs differing only in
+             secrets (done for ML-KEM): signing's control flow depends on secrets by design
+             (the rejection loop), so traces differ; the compiled code was instead searched
+             for secret-dependent branches and divisions in T05 (Cortex-M0+, Cortex-M4,
+             x86-64; -Os and -O2), not repeated after these fixes, which add no arithmetic.
+             No power or electromagnetic analysis, no fault injection. No 16-bit-int build
+             (read only). The instruction counts of mldsa_plan.txt 12.18 were taken before
+             the fixes; they add wipes only (under 1% of a verification).
+
+
+SUMMARY
+-------
+  ID   Severity  Where                         Finding                              State
+  A01  Low       ssfmldsa.h; ssfmldsa.c:1299,  SignMu with mu inside sig returns    DONE
+                 1312                          true with an invalid signature;
+                                               overlap rule not stated
+  A02  Low       ssfmldsa.c:1590-1596,         A wrong key length at SignBegin is   DONE
+                 1623-1627                     forgotten: SignEnd accepts a key
+                                               whose tr field is zero
+  A03  Low       ssfmldsa.c:1531-1535          SignFromSeed expands the key before  DONE
+                                               it checks its other arguments
+  A04  Low       ssfmldsa.c:641-653,           Signing leaves SampleInBall's sign   DONE (c, d)
+                 1230-1233, 1393-1399          bits unwiped and its comment claims  ACCEPTED
+                                               more than timing hides; two          (a, b)
+                                               secret-dependent memory indices
+  A05  Low       ssfmldsa.c:743-758, 856,      Verification wipes none of its       DONE
+                 918-919                       intermediates (FIPS 204 3.6.3)
+  A06  Nit       ssfmldsa.c:218                MontReduce relies on an              DONE
+                                               implementation-defined conversion
+                                               no static assert covers
+  A07  Nit       ssfmldsa.c:930-934            VerifyEnd hashes a key of the wrong  DONE
+                                               length before refusing it
+  A08  Low       ssfmldsa_ut.c:1339            Unit test reads 4 bytes past a       DONE
+                                               1-byte message
+  A09  Nit       ssfmldsa.md (draft)           SSFMLDSADeInit described as harmless DONE
+                                               on a zeroed context; it asserts
+
+
+SECTION 1: FINDINGS
+===================
+
+A01  Low  SignMu with mu inside sig returns true with an invalid signature      DONE
+  Where  : ssfmldsa.c:1299 (mu absorbed on every attempt), 1312 (c~ squeezed into sig at
+           the start of every attempt); SSFMLDSASignMu, SSFMLDSASignMuDeterministic. No
+           overlap rule in the .h.
+  Defect : The first attempt hashes mu before sig is written. A later attempt hashes a mu
+           the previous attempt's c~ and z have overwritten, and the function still returns
+           true. Shown by running: mu at sig[0..63], ML-DSA-65, 40 values of mu: 40 return
+           true, 8 verify (the 8 that took one attempt).
+  Impact : An app mistake, and the result fails closed (the signature does not verify), but
+           silently. Sign, SignEnd and SignFromSeed keep mu in a local and are not affected.
+  Fix    : State the rule, as ssfmlkem does (mlkem_audit.txt A02); a copy of mu would cost
+           64 bytes of stack on every signature for a case the contract excludes.
+  Result : DONE 2026-12-06. ssfmldsa.h states above the interface that no output may overlap
+           an input, naming mu and sig; ssfmldsa.md Notes ("No overlap") says what happens.
+
+A02  Low  A wrong key length at SignBegin is forgotten                          DONE
+  Where  : ssfmldsa.c:1590-1596 (SSFMLDSASignBegin), 1623-1627 (_SSFMLDSASignEndCommon),
+           943-951 (SSFMLDSAMuEnd).
+  Defect : SignBegin with skLen != the set's size hashes with tr = 64 zero bytes and marks
+           the context begun; its comment said SignEnd then returns false. SignEnd compared
+           only the tr field, so a key of the right length whose bytes 64..127 are zero
+           passed and was signed with (shown by running). MuEnd returns the mu of such a
+           context with no indication; SignMu then signs it and the signature verifies
+           under no key. The same shape exists for VerifyBegin with a wrong pkLen and
+           MuEnd, where VerifyMu then simply fails.
+  Impact : Needs an app that passes a wrong length at Begin and a key with a zero tr field
+           at End; such a key fails SSFMLDSACheckSecretKey. No signature under a real key
+           results. The comment was wrong.
+  Fix    : Record in the context whether the key given at Begin had the set's length; End
+           refuses if not. Document that a mu from such a context belongs to no key (MuEnd
+           returns nothing, and a zero mu is as signable as any other).
+  Result : DONE 2026-12-06. SSFMLDSAContext_t has keyOk (set by VerifyBegin and SignBegin;
+           the struct's size is unchanged, 288 bytes); _SSFMLDSASignEndCommon and
+           SSFMLDSAVerifyEnd refuse when it is 0. New unit test: Begin with skLen - 1, End
+           with a key whose tr is zero, refused with a zero signature; the mutant that drops
+           the keyOk test fails it. ssfmldsa.md says so under both Begin functions.
+
+A03  Low  SignFromSeed expands the key before it checks its other arguments     DONE
+  Where  : ssfmldsa.c:1531-1535.
+  Defect : Only p and seed were checked before the secret key was expanded into the stack
+           frame; msgOpt, ctxOpt, ctxLen, sig and sigSize were checked later, in
+           _SSFMLDSASignCommon. An SSF_REQUIRE that fires there does not return, so the
+           wipe after the call is skipped and K, s1, s2 and t0 (up to 4,896 bytes) stay in
+           the abandoned frame. Every other function asserts before a secret is on its
+           stack.
+  Impact : Only with a port whose assert handler continues, logs or soft-resets without
+           clearing RAM, and only on an app contract violation.
+  Fix    : Check every argument first.
+  Result : DONE 2026-12-06. SSFMLDSASignFromSeed asserts on all its arguments before
+           _SSFMLDSAKeyGenInternal. New unit test: the scrub hook sees no workspace wiped
+           across the five contract cases (so none was filled); the mutant that moves two
+           checks back fails it.
+
+A04  Low  Signing: unwiped sign bits, an overstated comment, two secret indices  DONE / ACCEPTED
+  Where  : ssfmldsa.c:641-653 (_SSFMLDSASampleInBall), 1230-1233 (comment on
+           _SSFMLDSASignInternal), 1393-1399 (hint store in pass D).
+  Defect : (a) Pass D writes each hint position at h[pos], pos being the running hint count:
+               the address depends on the hints of a candidate that the ||c t0|| test (a
+               later row) or the hint count can still reject. The value is masked, the
+               index is not.
+           (b) SampleInBall runs on every attempt's c~, rejected ones included; its
+               rejection loop and the indices c[j] it reads and writes depend on c~.
+           (c) SampleInBall's signs[8] and j were not wiped; after a refused signature
+               they hold bits of a rejected challenge (FIPS 204 Appendix C: a signer that
+               stops at the limit "shall destroy all intermediate results").
+           (d) The comment said timing shows "at most which of the standard's tests
+               rejected an attempt, not which coefficient"; (a) and (b) show more.
+  Impact : (c) is a wipe the standard asks for. For (a) and (b) no attack is known to the
+           audit, and what they expose is narrow:
+           (b) c is a function of c~ = H(mu || w1), and w1 of y and the public key only.
+               y is drawn independently of s1 and s2, so the challenge of a rejected
+               attempt carries nothing about the key; this is why mldsa_plan.txt accepted
+               the branch in T05.
+           (a) Pass D runs only for a candidate that passed the tests on z and r0, the two
+               tests that make (z, c) independent of s1 and s2. Its hints are a function
+               of z, c, the public key and t0 (w - c s2 = A z - c t, and t = t1 2^d + t0),
+               so the store's addresses can expose information about t0 and nothing else.
+               In ML-DSA-65 and -87 the ||c t0|| test cannot fail (12.17), so the candidate
+               is rejected after pass D only for its hint count (none in 100 keys; 1 in
+               449 attempts for ML-DSA-44).
+  Fix    : Wipe (c); correct the comment (d); record (a) and (b). Making the hint store
+           index-independent would cost about omega masked writes per coefficient (of the
+           order of 1 M instructions per attempt for ML-DSA-87) or a second pass over
+           c t0; not done without a demonstrated leak.
+  Result : (c), (d) DONE 2026-12-06: signs and j are wiped; the comment and the
+           "Constant time" note of ssfmldsa.md list what timing and memory access show.
+           (a), (b) ACCEPTED, as reasoned above; reopen if t0 is to be treated as fully
+           secret against a cache-timing attacker.
+
+A05  Low  Verification wipes none of its intermediates                          DONE
+  Where  : ssfmldsa.c:743-758 (_SSFMLDSAVerifyInternal, "Everything here is public"), 856
+           (SSFMLDSAVerify), 918-919 (SSFMLDSAVerifyEnd).
+  Defect : FIPS 204 section 3.6.3 says a verifier's intermediate values can be sensitive in
+           some applications and "shall" be destroyed. The challenge, the two work
+           polynomials, the recomputed c~', mu and tr were left on the stack.
+  Impact : Compliance with the standard's text; outside this audit's threat model (all of
+           it derives from public inputs, unless the message itself is confidential).
+  Fix    : Wipe them on every path.
+  Result : DONE 2026-12-06. _SSFMLDSAVerifyInternal makes the hint and z checks, calls the
+           new _SSFMLDSAVerifyRows for the rest and wipes cHat, acc, work and buf on every
+           path; SSFMLDSAVerify and SSFMLDSAVerifyEnd wipe mu (and tr). New unit test
+           counts the wipes on the accept path, the malformed-hint path and through
+           VerifyEnd; mutants dropping one polynomial's wipe or mu's fail it. Cost: flash
+           +180 B verify-only (below); stack unchanged (4,456 B).
+
+A06  Nit  MontReduce relies on an implementation-defined conversion             DONE
+  Where  : ssfmldsa.c:218, (int32_t)((uint32_t)(uint64_t)a * SSF_MLDSA_QINV).
+  Defect : Converting a uint32_t above INT32_MAX to int32_t is implementation-defined
+           (C99 6.3.1.3), not undefined; the file's static asserts covered only the right
+           shifts. It wraps on every target built here.
+  Result : DONE 2026-12-06. _SSFMLDSAConvCheck32 refuses to build where
+           (int32_t)0xFFFFFFFFu is not -1.
+
+A07  Nit  VerifyEnd hashes a key of the wrong length before refusing it         DONE
+  Where  : ssfmldsa.c:930-934.
+  Defect : No out-of-bounds read (it hashed what the caller declared), and the result was
+           right; a wrong length cost a hash first.
+  Result : DONE 2026-12-06, with A02: the lengths and keyOk are tested before the hash.
+
+A08  Low  Unit test reads 4 bytes past a 1-byte message                         DONE
+  Where  : ssfmldsa_ut.c:1339 (_UTVerifyRefusals), SSFMLDSAUpdate(&context, t->msg, 5u).
+  Defect : The abandoned-context case fed 5 bytes of the first Wycheproof vector's
+           message, which has 1 byte for ML-DSA-65: a read past a string literal, found by
+           ASan in the default configuration. Why the T03 and T05 sanitizer runs did not
+           report it was not established. Test code only; the module read what it
+           was told to.
+  Result : DONE 2026-12-06. The length is min(msgLen, 5). The unit test is clean under
+           ASan + UBSan in the default configuration and with all sets.
+
+A09  Nit  SSFMLDSADeInit described as harmless on a zeroed context              DONE
+  Where  : ssfmldsa.md (draft of this task), SSFMLDSADeInit.
+  Defect : The draft said DeInit is harmless on a context that is already zero. It asserts
+           on the magic, like every function that takes a context.
+  Result : DONE 2026-12-06. The document says not to call it after an End function or
+           MuEnd.
+
+After the fixes: the unit test passes (default configuration, 7 s; under ASan + UBSan);
+the 12 cross targets pass; the five feature-matrix rows build with 0 warnings and pass;
+tools/doccheck passes. ssfmldsa.o, text + rodata, Cortex-M4 -Os: 8,037 to 8,205 B with
+signing (was 7,789 to 7,917), 3,821 to 3,853 B verify-only (was 3,637 to 3,641);
+Cortex-M0+ 8,519 to 8,671 and 4,029 to 4,049. Painted stack unchanged except
+SignFromSeed, +16 B (10,392 / 13,912 / 16,824). The full ./ssf suite was not run.
+
+
+SECTION 2: CHECKED AND FOUND SOUND
+==================================
+  S01  FIPS 204 conformance. All NIST ACVP keyGen, sigGen and sigVer vectors of the
+       interfaces the module has, Wycheproof sign and verify, the C2SP CCTV accumulated
+       test at 10,000 iterations per set, byte equality with OpenSSL on keys and
+       deterministic signatures (unit test and fuzzer), on x86-64 and 12 cross targets,
+       big-endian and m68k included. No pre-standard Dilithium variant; HashML-DSA is
+       not provided and the document says so.
+  S02  Montgomery reduction. |a - t q| < 2^32 q, about 3.6e16, below 2^63; |r| < q for
+       |a| < 2^31 q. Reduce32 over all 2^32 inputs: congruent, range exactly
+       [-2096896, 10477312]. Freeze gives [0, q) for every int32_t.
+  S03  Transforms. NTT inputs are below q in magnitude at every call (z and y at most
+       2^19, s within [eta - 15, eta] even for a bad key, t0 within [-4095, 4096],
+       t1 2^13 at most q - 1, c in {0, +-1}); each layer adds a product below q, so
+       outputs are below 9 q and a butterfly product below 9 q^2 = 6.3e14 (measured worst
+       4.59 q). Inverse NTT inputs are Freeze output or a MontMul result; the bound
+       doubles per layer to 256 q = 2,145,386,752, under 2^31 by 2,096,896.
+  S04  Accumulators. A sampled a < q times b < 9 q is below 6.3e14; an accumulator of l
+       products is at most 7 q; verification's acc - MontMul is below 8 q; cHat times a
+       transformed polynomial is below 81 q^2 = 5.7e15, under 2^31 q = 1.8e16.
+  S05  Rounding. Power2Round, Decompose, HighBits, LowBits and UseHint agree with
+       Algorithms 35 to 40 for every r in [0, q) and both gamma2 (r1 at most 43 / 15, r0
+       within [-gamma2, gamma2]); MakeHint on 40 M pairs. The zeta table is
+       1753^BitRev8(i) 2^32 mod q for all 256 entries; QINV q = 1 mod 2^32.
+  S06  Packing. Every packed value fits its field on the accepting path. A rejected z can
+       exceed its field; that only garbles bits later overwritten or wiped, with no
+       undefined behaviour and no extra bytes. Unpack reads exactly n bits / 8 bytes.
+  S07  Verification inputs. The pk and sig lengths are checked before any read in Verify,
+       VerifyMu and VerifyEnd. Hint decoding is identical to Algorithm 21 on 30 M
+       encodings and never reads outside omega + k bytes. ||z|| is tested for every
+       polynomial before use; c~ is compared over lambda / 4 bytes; every t1 bit pattern
+       is accepted, as the standard requires. No input found where the result differs
+       from Algorithms 3 and 8 (review, and the fuzzer against OpenSSL), apart from a
+       context string over 255 bytes, which is an assert by design.
+  S08  Secret handling. No secret-dependent division; no early exit other than the four
+       rejection tests of Algorithm 7 and the s1 / s2 range failure, and each test runs
+       over its whole vector. w, cHat, work, rho'', rnd, mu, the seeds, the expanded key
+       of SignFromSeed, the sampler buffers and every SHAKE context that absorbed secrets
+       are wiped on every return path; each wipe is on an array, not a pointer. The limit
+       and bad-key paths return the same value. See A04 for what remains observable.
+  S09  The signature buffer. Zeroed over the set's size on every false path; on success
+       c~, all of z and all omega + k hint bytes are written by the accepted attempt.
+  S10  Contract checks. 69 SSF_REQUIRE lines; the unit test has 102 contract cases. No
+       public function reads or writes through a buffer before its length check. A
+       context used after End, MuEnd or DeInit asserts (the magic is wiped); a context
+       begun for the other role asserts in VerifyEnd and SignEnd. An uninitialized context
+       is caught only by the 32-bit magic.
+  S11  Key binding. VerifyEnd hashes the key again and compares with the hash from Begin.
+       SignEnd compares the secret key's tr field in constant time; it does not prove
+       the rest of the key is unchanged (CheckSecretKey does), as the document says.
+  S12  Portability and state. No static or global data in the production build (.data
+       and .bss are 0 bytes). Right shifts of negative values are on int32_t or on
+       int64_t >> 32, both covered by static asserts, as is the conversion of A06. Every
+       shift or multiply that could exceed 15 bits has a 32-bit or wider operand (read
+       for a 16-bit int, not built). Bytes are assembled explicitly; big-endian targets
+       agree.
+  S13  The fuzz harness's oracles fire. With the committed seeds alone, each of four breaks of
+       ssfmldsa.c aborts: unused hint bytes not checked (SSF accepts, OpenSSL refuses);
+       CheckSecretKey ignoring tr; the context string left out of mu; a non-zero rnd in
+       deterministic signing. The unmodified code replays every seed clean.
+  S14  ssfmldsa.md against the code and measurements: sizes, key forms, failure outputs,
+       option names and defaults, vector counts, the 48-byte sampler block, the Decompose
+       constants, the FIPS 204 section numbers cited, flash and stack (re-measured after
+       the fixes), the context's size, and the Keccak share of a verification (174
+       permutations, from the compact / fast difference: 72% and 52%). Corrected while
+       checking: A09; the cost of a rejected attempt (75% to 95% of a full one, not 85% to
+       95%); the tail of the attempt distribution; the stack the fast permutation adds
+       (144 B measured); and a patent statement carried over from ssfmlkem.md that could
+       not be supported for this algorithm, replaced by "no statement".

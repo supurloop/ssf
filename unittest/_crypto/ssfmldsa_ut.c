@@ -1336,7 +1336,7 @@ static void _UTVerifyRefusals(const _UTSet_t *set)
 
         /* A context abandoned with DeInit is wiped too, and can be begun again */
         SSFMLDSAVerifyBegin(&context, set->p, _utPk, set->pkSize, t->ctx, t->ctxLen);
-        SSFMLDSAUpdate(&context, t->msg, 5u);
+        SSFMLDSAUpdate(&context, t->msg, (t->msgLen < 5u) ? t->msgLen : 5u);
         SSFMLDSADeInit(&context);
         for (pos = 0; pos < sizeof(context); pos++)
         {
@@ -2290,6 +2290,34 @@ static void _UTSign(const _UTSet_t *set)
     SSFMLDSASignBegin(&context, p, _utSk, set->skSize, NULL, 0);
     UT_REFUSED(SSFMLDSASignEndDeterministic(&context, _utSk, set->skSize - 1u, _utSig,
                                             set->sigSize));
+    /* A wrong length at Begin is remembered: a key whose tr field is zero, which is what */
+    /* the context then holds, is refused too                                             */
+    memcpy(_utSk2, _utSk, set->skSize);
+    memset(&_utSk2[64], 0, 64u);
+    SSFMLDSASignBegin(&context, p, _utSk2, set->skSize - 1u, NULL, 0);
+    UT_REFUSED(SSFMLDSASignEndDeterministic(&context, _utSk2, set->skSize, _utSig,
+                                            set->sigSize));
+
+    /* Verification wipes its three polynomials and mu on each path past the length check */
+    UT_SIGNED(_utSig, SSFMLDSASignDeterministic(p, _utSk, set->skSize, msg, sizeof(msg), NULL,
+                                                0, _utSig, set->sigSize));
+    _SSFMLDSAScrubTestHook = _UTScrubHook;
+    _UTScrubReset();
+    SSF_ASSERT(SSFMLDSAVerify(p, _utPk, set->pkSize, msg, sizeof(msg), NULL, 0, _utSig,
+                              set->sigSize));
+    SSF_ASSERT((_UTScrubbed(1024u) == 3u) && (_UTScrubbed(64u) == 1u));
+    _utSig[set->sigSize - 1u] ^= 0x80u;     /* Malformed hint: refused before the rows */
+    _UTScrubReset();
+    SSF_ASSERT(!SSFMLDSAVerify(p, _utPk, set->pkSize, msg, sizeof(msg), NULL, 0, _utSig,
+                               set->sigSize));
+    SSF_ASSERT((_UTScrubbed(1024u) == 3u) && (_UTScrubbed(64u) == 1u));
+    _utSig[set->sigSize - 1u] ^= 0x80u;
+    SSFMLDSAVerifyBegin(&context, p, _utPk, set->pkSize, NULL, 0);
+    SSFMLDSAUpdate(&context, msg, sizeof(msg));
+    _UTScrubReset();
+    SSF_ASSERT(SSFMLDSAVerifyEnd(&context, _utPk, set->pkSize, _utSig, set->sigSize));
+    SSF_ASSERT((_UTScrubbed(1024u) == 3u) && (_UTScrubbed(64u) == 2u));
+    _SSFMLDSAScrubTestHook = NULL;
     SSFMLDSASignBegin(&context, p, _utSk, set->skSize, NULL, 0);
     UT_REFUSED(SSFMLDSASignEndDeterministic(&context, _utSk, set->skSize + 1u, _utSig,
                                             set->sigSize));
@@ -2432,10 +2460,15 @@ static void _UTSignDBC(const _UTSet_t *set)
     SSF_ASSERT_TEST(SSFMLDSASignFromSeed(SSF_MLDSA_PARAM_MAX, seed, mu, 1, mu, 1, _utSig,
                                          sigLen));
     SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, NULL, mu, 1, mu, 1, _utSig, sigLen));
+    /* SignFromSeed checks every argument before it expands the key: nothing is wiped */
+    _SSFMLDSAScrubTestHook = _UTScrubHook;
+    _UTScrubReset();
     SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, NULL, 1, mu, 1, _utSig, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, mu, 1, _utSk, 256, _utSig, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, mu, 1, mu, 1, NULL, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, mu, 1, mu, 1, _utSig, sigLen - 1u));
+    SSF_ASSERT((_UTScrubbed(1024u) == 0u) && (_UTScrubbed(SSF_MLDSA_MAX_SK_SIZE) == 0u));
+    _SSFMLDSAScrubTestHook = NULL;
     SSF_ASSERT_TEST(SSFMLDSASignMu(SSF_MLDSA_PARAM_MIN, _utSk, skLen, mu, _utSig, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASignMu(p, NULL, skLen, mu, _utSig, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASignMu(p, _utSk, skLen, NULL, _utSig, sigLen));

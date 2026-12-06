@@ -97,12 +97,15 @@ typedef struct
     SSFSHA3Context_t shake;             /* H(tr || 0 || len(ctx) || ctx || M) so far */
     uint8_t tr[SSF_MLDSA_MU_SIZE];      /* Hash of the public key given at Begin */
     uint8_t param;                      /* SSFMLDSAParam_t given at Begin */
+    uint8_t keyOk;                      /* The key given at Begin had the set's length */
     uint8_t role;                       /* Verifying or signing */
     uint32_t magic;
 } SSFMLDSAContext_t;
 
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
+/* No output buffer of any function may overlap any of its inputs, even partly (in particular    */
+/* mu and sig of the SignMu functions); an overlap is not detected.                              */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSAVerify(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen, const uint8_t *msgOpt,
                     size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, const uint8_t *sig,

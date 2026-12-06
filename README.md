@@ -213,6 +213,7 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 | [SHA-2](_crypto/ssfsha2.md) | SHA-2 hash (SHA-224/256/384/512/512-224/512-256), one-shot and incremental | 3.8 KB | — | 1.2 KB | — | Yes |
 | [SHA-3](_crypto/ssfsha3.md) | SHA-3 hash (SHA3-224/256/384/512) and SHAKE128/256 XOF (FIPS 202), one-shot and incremental; public sponge and Keccak-f[1600] for other Keccak functions | 2.2–3.2 KB | — | 460–590 B | — | Yes |
 | [ML-KEM](_crypto/ssfmlkem.md) | ML-KEM post-quantum key encapsulation (FIPS 203), ML-KEM-512/768/1024, with the FIPS 203 input checks; keys as a 64-byte seed or expanded | 4.6–4.7 KB | — | 3.8–5.0 KB | — | Yes |
+| [ML-DSA](_crypto/ssfmldsa.md) | ML-DSA post-quantum digital signatures (FIPS 204), ML-DSA-44/65/87: key generation, signing and verification, one-shot and streaming; keys as a 32-byte seed or expanded; verify-only option | 3.8–8.2 KB | — | 4.5–17.0 KB | — | Yes |
 | [LMS / HSS](_crypto/ssflms.md) | LMS / HSS post-quantum hash-based signature verification (RFC 8554, RFC 9858, NIST SP 800-208), SHA-256, SHA-256/192 and SHAKE256 families, up to 8 levels, one-shot and streaming | 1.7–2.4 KB | — | 1.1–1.4 KB | — | Yes |
 | [AES](_crypto/ssfaes.md) | AES block cipher (128/192/256-bit key) | 2.9 KB | — | 420 B | — | Yes |
 | [AES-GCM](_crypto/ssfaesgcm.md) | AES-GCM authenticated encryption/decryption | 2.9 KB | — | 540 B | — | Yes |

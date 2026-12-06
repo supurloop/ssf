@@ -31,6 +31,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M04 detailed plan written 2026-12-06 (section 16); S31 (a), S32 (a) approved.
              SS-M04 implemented 2026-12-06 (16.5).
              SS-M05 detailed plan written 2026-12-06 (section 17); S33 (a), S34 (b) approved.
+             SS-M05 implemented 2026-12-06 (17.5).
 
 Contents
   1. Use cases
@@ -1287,3 +1288,37 @@ S34  Checking that throughOffset is a record boundary.
 
 17.4 Done when
   Tests pass in both builds and with ASan/UBSan (spot-checked); full Linux build.
+
+17.5 Result (2026-12-06)
+  Implemented as planned: ReadRecord with the cached position (reader struct gains
+  sectorEnd, pos, sequence, sector, isPosValid), Service with service records, the
+  no-room path (S33) and the boundary check (S34, decay-tolerant).
+  Differences from 17.2:
+  - END moves the reader past trailing service records (never past data), so they are
+    not read again; Tell stays a record boundary.
+  - Bug found in testing and fixed before commit: a reader moving on normally past a
+    sector whose header had become unreadable skipped that sector's records silently;
+    it now reports CORRUPT (the skip helper says whether it skipped).
+  Tests: a model run of 6000 random operations (Appends 1..MAX, reads by 4 readers,
+  Services by every consumer, Resets, reader restarts from every origin, remounts with
+  readers resumed FROM_SERVICE) checking every ReadRecord (data, END, LOST, Tell), every
+  cursor, and RAM against Mount at each remount; the ring wraps several times. Directed:
+  BUF_TOO_SMALL (bufSize 0, one byte short), CORRUPT for a flipped payload bit, a broken
+  record header in the head and in a closed sector, a record running past its sector's
+  logical end, an unreadable sector header while locating and while moving on, an empty
+  sector crossed by a reader; Service: record, UNCHANGED (no flash activity), servicing
+  the end, the no-room path (cursor in the header), a failed program, clean/torn/sparse
+  cuts at each op of an in-head and of an opening Service (cursor after Mount old or new,
+  new whenever Service returned true), S34 (inside a record asserts; past an undecodable
+  header accepted), an offset below the window accepted (then LOST for FROM_SERVICE).
+  Checks: module-only driver (-Werror) at P = 16 / 4 KB, P = 1 / 64 KB, P = 16 encryption 0,
+  P = 8 / 512 B, P = 16 with 4 consumers, P = 2 with a 16-byte work buffer; ASan/UBSan at
+  P = 16, 1, 8, 2 and with 4 consumers; ninja build of ssf, ssffsr-p1 and ssffsr-p1-asan,
+  both p1 binaries pass; full ./ssf not run.
+  Mutations: 34 run at P = 16 and P = 1. Caught after three tests were added (overrun past
+  the logical end, a buffer one byte short, Service below the window). Equivalent
+  survivors, kept as cheap guards: the cached-sequence validity check and the window
+  header's sequence check (a window sector cannot hold another sequence without first
+  leaving the window, which makes the reader LOST), clearing the cached position on LOST
+  (relocated anyway), the head shortcut for a sector's end (saves one header read), and
+  locate with >= (finds an earlier sector, then moves on to the same place).

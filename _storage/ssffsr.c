@@ -667,6 +667,125 @@ static void _SSFFSREraseAhead(SSFFSRVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads the header of window sector i and returns true if it is ours with sequence seq.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRReadWindowHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq,
+                                    SSFFSRHeader_t *hdr)
+{
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(hdr != NULL);
+
+    return _SSFFSRReadHeader(vol->ctx, i, hdr) && _SSFFSRIsHeaderOurs(hdr, i, vol->sectorCount) &&
+           (hdr->sequence == seq);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Finds the window sector holding offset (start <= offset < end): the newest sector starting at */
+/* or before it, searched back from the head. Returns true with its index, sequence and start.   */
+/* False if a header on the way cannot be read: the outputs then describe the sector after it.   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRFindSector(const SSFFSRVol_t *vol, uint64_t offset, uint16_t *sector,
+                              uint32_t *seq, uint64_t *start)
+{
+    SSFFSRHeader_t hdr;
+    uint16_t n;
+    uint16_t k;
+    uint16_t j;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE((offset >= vol->startOffset) && (offset < vol->endOffset));
+    SSF_REQUIRE((sector != NULL) && (seq != NULL) && (start != NULL));
+
+    n = vol->sectorCount;
+    *sector = vol->head;
+    *seq = vol->headSequence;
+    *start = vol->headStart;
+    for (k = 1; (k < vol->windowCount) && (*start > offset); k++)
+    {
+        j = (uint16_t)((vol->head + n - k) % n);
+        if (_SSFFSRReadWindowHeader(vol, j, vol->headSequence - k, &hdr) == false) return false;
+        *sector = j;
+        *seq = vol->headSequence - k;
+        *start = hdr.sectorStart;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Points reader at the first record of window sector i (sequence seq, logical start).           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRReaderAt(SSFFSRReader_t *reader, uint16_t i, uint32_t seq, uint64_t start)
+{
+    SSF_REQUIRE(reader != NULL);
+
+    reader->offset = start;
+    reader->sector = i;
+    reader->sequence = seq;
+    reader->pos = SSF_FSR_RECORD_AREA;
+    reader->sectorEnd = 0;
+    reader->isPosValid = true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Moves reader to the start of the first readable window sector after its own (the head's start */
+/* is in RAM, so the head always qualifies). Returns false if a sector was skipped on the way.   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRReaderSkipSector(const SSFFSRVol_t *vol, SSFFSRReader_t *reader)
+{
+    SSFFSRHeader_t hdr;
+    uint16_t i = reader->sector;
+    uint32_t seq = reader->sequence;
+    bool isNext = true;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(reader != NULL);
+    SSF_REQUIRE(reader->sector != vol->head);
+
+    for (;;)
+    {
+        i = (uint16_t)((i + 1u) % vol->sectorCount);
+        seq++;
+        if (i == vol->head) { _SSFFSRReaderAt(reader, i, seq, vol->headStart); break; }
+        if (_SSFFSRReadWindowHeader(vol, i, seq, &hdr))
+        {
+            _SSFFSRReaderAt(reader, i, seq, hdr.sectorStart);
+            break;
+        }
+        isNext = false;
+    }
+    return isNext;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts throughOffset is a record boundary (S34). Accepted when it cannot be checked: below   */
+/* the window, or a header on the way unreadable (decay must not turn a good call into an        */
+/* assert). Asserts only when the offset is found inside a record.                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRRequireBoundary(const SSFFSRVol_t *vol, uint64_t throughOffset)
+{
+    uint8_t buf[SSF_FSR_REC_HDR_SIZE];
+    SSFFSRRecHdr_t rec;
+    uint64_t start;
+    uint64_t cur;
+    uint32_t seq;
+    uint32_t pos = SSF_FSR_RECORD_AREA;
+    uint16_t i;
+
+    SSF_REQUIRE(vol != NULL);
+
+    if ((throughOffset < vol->startOffset) || (throughOffset >= vol->endOffset)) return;
+    if (_SSFFSRFindSector(vol, throughOffset, &i, &seq, &start) == false) return;
+    for (cur = start; cur < throughOffset;)
+    {
+        if ((SSF_FSR_PORT_READ(vol->ctx, SSF_FSR_SECTOR_OFFSET(i) + pos, buf, sizeof(buf)) ==
+             false) || (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false)) return;
+        pos += SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
+        cur = start + (pos - SSF_FSR_RECORD_AREA);
+    }
+    SSF_REQUIRE(cur == throughOffset);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Asserts the port instance matches this build's geometry and holds sectorCount sectors.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRRequirePortGeometry(void *ctxOpt, uint16_t sectorCount)
@@ -991,15 +1110,135 @@ void SSFFSRReaderInit(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t fro
 bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf, size_t bufSize,
                       size_t *recordLen, SSFFSROutcome_t *outcomeOpt)
 {
+    uint8_t work[SSF_FSR_REC_HDR_SIZE + SSF_FSR_REC_CRC_SIZE];
+    SSFFSRHeader_t hdr;
+    SSFFSRRecHdr_t rec;
+    uint64_t offset;
+    uint64_t start;
+    uint64_t bound;
+    uint32_t base;
+    uint32_t size;
+    uint32_t seq;
+    uint16_t i;
+    uint16_t next;
+    bool isGood;
+
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
     SSF_REQUIRE(_SSFFSRIsReaderOf(reader, vol));
     SSF_REQUIRE((buf != NULL) || (bufSize == 0));
     SSF_REQUIRE(recordLen != NULL);
+    SSF_REQUIRE(vol->encrypted == false);   /* Decryption arrives with SS-M07 */
 
-    SSF_UNUSED_PTR(outcomeOpt);
-    SSF_ERROR();
-    return false;
+    *recordLen = 0;
+    for (;;)
+    {
+        /* Dropped by the ring or a Reset: LOST, moved to the oldest record (S15R) */
+        if (reader->offset < vol->startOffset)
+        {
+            reader->offset = vol->startOffset;
+            reader->isPosValid = false;
+            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_LOST);
+            return false;
+        }
+        if (reader->offset >= vol->endOffset)
+        {
+            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_END);
+            return false;
+        }
+
+        /* The cached position holds while its sector is in the window; else find the sector */
+        if ((reader->isPosValid == false) ||
+            (reader->sequence < (vol->headSequence - (vol->windowCount - 1u))))
+        {
+            if (_SSFFSRFindSector(vol, reader->offset, &i, &seq, &start) == false)
+            {
+                _SSFFSRReaderAt(reader, i, seq, start);
+                _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_CORRUPT);
+                return false;
+            }
+            offset = reader->offset;
+            _SSFFSRReaderAt(reader, i, seq, start);
+            reader->offset = offset;
+            reader->pos = SSF_FSR_RECORD_AREA + (uint32_t)(offset - start);
+        }
+
+        /* The sector's logical end: the stream end for the head, else the next sector's start */
+        if (reader->sector == vol->head) bound = vol->endOffset;
+        else
+        {
+            if (reader->sectorEnd == 0)
+            {
+                next = (uint16_t)((reader->sector + 1u) % vol->sectorCount);
+                if (next == vol->head) reader->sectorEnd = vol->headStart;
+                else if (_SSFFSRReadWindowHeader(vol, next, reader->sequence + 1u, &hdr))
+                { reader->sectorEnd = hdr.sectorStart; }
+                else
+                {
+                    (void)_SSFFSRReaderSkipSector(vol, reader);
+                    _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_CORRUPT);
+                    return false;
+                }
+            }
+            bound = reader->sectorEnd;
+        }
+        if (reader->offset >= bound)
+        {
+            /* The next sector; a sector skipped because its header is unreadable: CORRUPT */
+            if (_SSFFSRReaderSkipSector(vol, reader)) continue;
+            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_CORRUPT);
+            return false;
+        }
+
+        /* A record header that cannot be read or does not fit: skip the sector (S26 b) */
+        base = SSF_FSR_SECTOR_OFFSET(reader->sector) + reader->pos;
+        if ((SSF_FSR_PORT_READ(vol->ctx, base, work, SSF_FSR_REC_HDR_SIZE) == false) ||
+            (_SSFFSRRecHdrDecode(work, SSF_FSR_REC_HDR_SIZE, &rec) == false) ||
+            ((size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, SSF_FSR_REC_CRC_SIZE)) >
+             (bound - reader->offset)))
+        {
+            if (reader->sector == vol->head)
+            {
+                reader->offset = vol->endOffset;
+                reader->isPosValid = false;
+            }
+            else (void)_SSFFSRReaderSkipSector(vol, reader);
+            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_CORRUPT);
+            return false;
+        }
+
+        /* Service records are never returned (S14R) */
+        if (rec.type == SSF_FSR_REC_TYPE_SERVICE)
+        {
+            reader->offset += size;
+            reader->pos += size;
+            continue;
+        }
+
+        /* Data record: report its length if buf is too small, else read and check it */
+        if (bufSize < rec.length)
+        {
+            *recordLen = rec.length;
+            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_BUF_TOO_SMALL);
+            return false;
+        }
+        isGood = SSF_FSR_PORT_READ(vol->ctx, base + SSF_FSR_REC_HDR_SIZE, buf, rec.length) &&
+                 SSF_FSR_PORT_READ(vol->ctx, base + SSF_FSR_REC_HDR_SIZE + rec.length,
+                                   &work[SSF_FSR_REC_HDR_SIZE], SSF_FSR_REC_CRC_SIZE) &&
+                 (SSF_GETU32LE(&work[SSF_FSR_REC_HDR_SIZE]) ==
+                  SSFCRC32(buf, rec.length, SSFCRC32(work, SSF_FSR_REC_HDR_SIZE,
+                                                     SSF_CRC32_INITIAL)));
+        reader->offset += size;
+        reader->pos += size;
+        if (isGood == false)
+        {
+            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_CORRUPT);
+            return false;
+        }
+        *recordLen = rec.length;
+        _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_OK);
+        return true;
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1020,14 +1259,53 @@ uint64_t SSFFSRTell(const SSFFSRReader_t *reader)
 bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
                    SSFFSROutcome_t *outcomeOpt)
 {
+    SSFFSROutcome_t outcome;
+    uint64_t cursors[SSF_FSR_CURSOR_SLOTS];
+    uint8_t payload[SSF_FSR_SERVICE_LEN];
+    uint32_t size;
+
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
     SSF_REQUIRE(consumer < SSF_FSR_MAX_CONSUMERS);
     SSF_REQUIRE(throughOffset <= vol->endOffset);
+    SSF_REQUIRE(vol->encrypted == false);   /* Tags arrive with SS-M07 */
+    _SSFFSRRequireBoundary(vol, throughOffset);
 
-    SSF_UNUSED_PTR(outcomeOpt);
-    SSF_ERROR();
-    return false;
+    /* Nothing new: nothing written */
+    if (throughOffset <= vol->serviceCursor[consumer])
+    {
+        _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_UNCHANGED);
+        return true;
+    }
+
+    size = SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, SSF_FSR_REC_CRC_SIZE);
+    if (vol->isHeadClosed || (size > (SSF_FSR_SECTOR_SIZE - vol->headPos)))
+    {
+        /* No room: the new sector's header carries the new cursor, no record (S33) */
+        memcpy(cursors, vol->serviceCursor, sizeof(cursors));
+        cursors[consumer] = throughOffset;
+        outcome = _SSFFSROpenSector(vol, vol->streamStart, cursors);
+        if (outcome != SSF_FSR_OUTCOME_OK)
+        {
+            _SSFFSRSetOutcome(outcomeOpt, outcome);
+            return false;
+        }
+        _SSFFSREraseAhead(vol);
+    }
+    else
+    {
+        /* A service record; the cursor moves only once it is on flash (S19) */
+        _SSFFSRPutU64(payload, throughOffset);
+        if (_SSFFSRProgramRecord(vol, SSF_FSR_REC_TYPE_SERVICE, consumer, payload,
+                                 SSF_FSR_SERVICE_LEN) == false)
+        {
+            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_DEVICE);
+            return false;
+        }
+        vol->serviceCursor[consumer] = throughOffset;
+    }
+    _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_OK);
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */

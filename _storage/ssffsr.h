@@ -166,7 +166,12 @@ typedef struct
 {
     const SSFFSRVol_t *vol;
     uint64_t offset;                   /* Logical offset of the next record */
+    uint64_t sectorEnd;                /* Cached sector's logical end, 0 if not known yet */
+    uint32_t pos;                      /* Byte in the cached sector at offset */
+    uint32_t sequence;                 /* Cached sector's sequence */
     uint32_t mountId;
+    uint16_t sector;                   /* Cached sector index */
+    bool isPosValid;                   /* sector, pos and sequence describe offset */
     uint32_t magic;
 } SSFFSRReader_t;
 

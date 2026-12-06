@@ -28,6 +28,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M03 detailed plan written 2026-12-06 (section 15); S28 (a), S29 (a) approved,
              S30 (b) by request (the window starts after a sector with no header).
              SS-M03 implemented 2026-12-06 (15.5).
+             SS-M04 detailed plan written 2026-12-06 (section 16); S31, S32 for review.
 
 Contents
   1. Use cases
@@ -45,6 +46,7 @@ Contents
  13. Record access and service tracking (SR12..SR15)
  14. SS-M02 detailed plan: on-flash format and Format
  15. SS-M03 detailed plan: Mount, Stat, Unmount
+ 16. SS-M04 detailed plan: Append, sector open and roll-over, Reset
 
 
 1. USE CASES
@@ -1072,3 +1074,95 @@ S30  A sector inside the window has no readable header (decayed; S23 one copy).
     (sector size - record area).
   - Service records are read only from the head sector; older sectors' service records
     are already folded into the head header's cursors when SS-M04 opens a sector.
+
+
+16. SS-M04 DETAILED PLAN: APPEND, SECTOR OPEN AND ROLL-OVER, RESET
+------------------------------------------------------------------
+One commit, TDD. After every Append and Reset, the volume in RAM equals what Mount would
+rebuild from flash (the SS-V01 invariant starts here).
+
+16.1 Scope
+  In : Append (unencrypted), sector open with roll-over and erase-ahead, Reset.
+  Out: Service records written by Service (SS-M05; the open path already carries every
+       cursor slot into the new header), encryption (SS-M07: Append asserts on an encrypted
+       volume until then, which cannot be mounted yet anyway).
+
+16.2 Model checked against the format and Mount (2026-12-06)
+  - Append(data, len): size = RECORD_SIZE(len, 4). If the head is closed (torn tail, S28)
+    or size > SECTOR_SIZE - headPos, open a sector first. Then program the record at
+    headPos and advance headPos and end by size.
+  - Record program (D110 style): the CRC-32 is computed over the record header and the
+    caller's payload first; then programs, each verified: the first unit(s) built in the
+    work buffer (record header + start of the payload, to a program-unit boundary), the
+    aligned middle directly from the caller's buffer, and the last unit(s) built in the
+    work buffer (payload tail, CRC, zero padding). At P = 1 that is header, payload, CRC.
+    No record-sized RAM.
+  - Open (sector s = head + 1, the spare):
+    1. Erase s unless known blank (isSpareBlank).
+    2. Program s's header: sequence + 1, sectorStart = end, streamStart and every cursor
+       slot from RAM. From this program on, Mount takes s as the head, and the sector
+       after s (the oldest when the window is full) leaves the window: Mount walks back
+       at most N - 2 sectors.
+    3. RAM: head = s, headPos = record area, not closed; the window is re-walked with
+       Mount's walk (up to N - 2 header reads, 80 bytes each) so RAM never drifts from
+       what Mount computes (a decayed header inside the window, S30 b, included).
+    4. Erase s + 1 as the new spare, per S31.
+    Opening costs one erase (two if the spare was not known blank: after Mount, a torn
+    open, or a failed erase).
+  - Failures (DEVICE, S09: erases are assumed to work, but a failure must still be safe):
+    - Erase of s fails: nothing changed; isSpareBlank stays false; the next call retries.
+    - Header program fails: the head stays the old one in RAM; s is not blank. If the
+      header did decode on flash a later Mount takes s as the head with no records: same
+      stream, no loss. The sequence is reused by the retry; s held no record, so no
+      nonce is reused (section 6).
+    - Record program fails: the head is closed (it cannot be programmed twice); end does
+      not move; the next Append opens a sector. A later Mount finds the torn tail (S29).
+  - Sequence 0xFFFFFFFF or a sector start that would overflow 64 bits: the open returns
+    MISMATCH with no flash activity (as Format; 4 billion opens, not reachable in
+    practice).
+  - Reset: opens a sector as above with streamStart = its own sectorStart (= end) and
+    every cursor slot = end (S04 amended). Mount then excludes every older sector
+    (start below stream start), so start = end; readers before it get LOST (SS-M05).
+    Reset with nothing to drop is per S32.
+
+S31  When the erase-ahead of the new spare runs in an Append that opens a sector.
+     (a) After the record is programmed: header, record, then erase. The record is on
+         flash before the long erase, so a power loss during the erase (or a brown-out
+         "last gasp" Append) keeps it. An erase failure there does not fail the Append
+         (the record is safe); the spare stays not-blank and the next open erases it.
+     (b) Before the record: header, erase, record. Append returns true only when the ring
+         is fully ready again; a failed erase fails the Append (DEVICE).
+     Recommend (a). Both Appends take the same time; (a) makes the record durable
+     ~0.1..0.5 s sooner (one 64 KB erase), which is what a log written just before power
+     fails needs, and S09 already assumes erases succeed.
+
+S32  Reset when the stream is already empty (start = end) and every cursor is at end.
+     (a) Return true with UNCHANGED, nothing written.
+     (b) Always open a new sector (one erase each call).
+     Recommend (a), as Service returns UNCHANGED for nothing new. A Reset called on every
+     boot (e.g. by a test mode) then wears nothing.
+
+16.3 Tests (both S27 builds)
+  - Append one record, Mount, compare: end, Stat, the record bytes on flash (header, payload,
+    CRC, padding) checked against an independent encoder in the test.
+  - Lengths 1..MAX in steps around program-unit and work-buffer boundaries (the three
+    program pieces).
+  - Fill to the exact end of a sector and one more (open), fill and wrap the ring several
+    times: start drops by whole sectors, Stat.freeLen and window follow; after each Append
+    the RAM volume equals a fresh Mount's (every field but mountId).
+  - Op counts: an Append in the head is the record programs only; an opening Append is
+    header + record + one erase; after Mount, two erases.
+  - Torn head after Mount (S28): the first Append opens a sector.
+  - Failures: FailAt each op of an opening Append (erase, header, record, spare erase) and
+    of a plain Append: outcome, RAM state, Mount afterwards, and the next Append succeeds.
+  - Cut sweep (clean, torn, sparse) over every op of an opening Append: after power on,
+    Mount's end is the old end or includes the record, and every earlier record is intact.
+    (The full sweep over many operations is SS-V01.)
+  - Reset: start = end afterwards, cursors at end, older sectors out of the window after
+    Mount; S32 case; Reset then Append; Reset failures.
+  - Sequence exhaustion: MISMATCH with no flash activity.
+  - DBC: an encrypted volume's Append asserts until SS-M07 (not reachable yet: no keyed
+    Mount); the existing argument checks.
+
+16.4 Done when
+  Tests pass in both builds and with ASan/UBSan (spot-checked); full Linux build.

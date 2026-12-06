@@ -42,7 +42,8 @@ Status     : DRAFT 2026-12-06. Decisions D01..D10 chosen by the user 2026-12-06,
              T05 DONE 2026-12-06 (12.17, commit 4e174d1).
              T06 DONE 2026-12-06 (12.18, commit 1553e42).
              T07 DONE 2026-12-06 (12.19, commit e6fed6b).
-             T08 DONE 2026-12-06 (13.9).
+             T08 DONE 2026-12-06 (13.9, commit 8651a5b). T09 DONE 2026-12-06
+             (14.9).
 
 Layout
   Section 1  Requirements: what FIPS 204 defines; what X.509, CMS and TLS need.
@@ -1378,3 +1379,163 @@ Supersedes section 4 and the T08 entry of section 9 where they differ.
   Not done: full ./ssf suite; ssftlsc's documented minimum stack (left for T10); the cross
   targets with ML-DSA-44 on; ML-DSA private key files (RFC 9881 section 6) are not read by
   any module (out of scope, 13.1).
+
+
+14. MLDSA-T09 DETAILED PLAN: ssfcms ML-DSA SIGNERS (RFC 9882)
+-------------------------------------------------------------
+14.1 SCOPE
+  In : ssfcms verifies SignerInfos signed with id-ml-dsa-44 / 65 / 87 (pure ML-DSA, empty
+       context): with signed attributes (attached, by digest, streamed) and without
+       (attached; detached content streamed through ssfmldsa); the digest rules of RFC 9882
+       3.3; the size limits; tests, documents, feature rows.
+  Out: Signing CMS (ssfcms only verifies). HashML-DSA (RFC 9882 3.1 does not specify it).
+       TLS (T10).
+
+14.2 FINDINGS (2026-12-06)
+  - [CMS] is RFC 9882 (Standards Track, 2025), confirmed; text sha256 0f37a65c...628c4ea3.
+    OIDs and "parameters MUST be omitted" as RFC 9881. Signature over the DER SignedAttrs
+    (as a SET) when present, else over the eContent octets. Context empty.
+  - Digest (3.3): SHA-512 MUST be supported; SHAKE256 (64-byte output) SHOULD; others MAY.
+    Table 1 lists suitable digests per set (44: SHA-256 and up; 65: SHA-384 and up; 87:
+    512-bit only); a verifier MAY reject a weaker one. Without signed attributes the
+    signer MUST write SHA-512 and the verifier MUST ignore the field.
+  - T08 already changed ssfcms's behaviour, contrary to 13.1 ("keeps refusing"): ssfcms
+    passes every signature to SSFX509VerifySignature, so since 8651a5b the three RFC 9882
+    Appendix B examples (signed attributes, SHA-512, no embedded certificate, signer = the
+    RFC 9881 C.3 certificate) parse and verify with SSFCMSVerifyAttached. Probed.
+  - What does not work yet: a digest other than SHA-512 with signed attributes (T08's
+    rule in ssfx509 is "SHA-512 when given"); a stream without signed attributes
+    (SSFCMSVerifyStreamBegin allows only HSS there); a message over
+    SSF_CMS_CONFIG_MAX_DER_LEN (8192; a bound check in SSFCMSParse, no buffer): an
+    ML-DSA-65 signature with its signer certificate embedded is about 9 KB, ML-DSA-87 with
+    signer and one CA about 20 KB.
+  - SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN (512) needs no change: the attributes hold a
+    64-byte digest at most.
+  - sizeof(SSFMLDSAContext_t) 288, SSFCMSStreamContext_t 360 on x86-64: the stream context
+    grows little or not at all when it gains an ML-DSA member.
+  - T08's 13.6 listed spot runs of the cms and tls tests that 13.9 did not report; run now
+    at 8651a5b: both pass.
+
+14.3 DESIGN
+  - ssfx509 SSFX509VerifySignatureKey, ML-DSA branch: the digest rule becomes W01's (the
+    digest names the hash of the content inside signed attributes; it is never an input to
+    ML-DSA itself).
+  - ssfcms without signed attributes: the digestAlgorithm is not passed to the signature
+    check (W02 decides how far "ignore" goes). Attached: as today through
+    _SSFCMSVerifySignerSig. Streamed: _SSFCMSStreamBeginDirect gains an ML-DSA case
+    (signer key of the signature's set, parameters absent, id-data), with
+    SSFMLDSAVerifyBegin / SSFMLDSAUpdate / SSFMLDSAVerifyEnd on a context in the stream
+    union, DeInit on abandon; End re-parses the bound certificate for the key as the HSS
+    path does. SSFCMSVerifyDigest without signed attributes stays refused (a digest cannot
+    stand for the content of a pure signature).
+  - Limits per W03.
+  - No new public function or type; no new option beyond W03's default.
+
+14.4 VECTORS AND TOOLS
+  unittest/tools/gen_cms_mldsa.py (python3 -I, stdlib + openssl CLI as a black-box oracle,
+  P01) writes unittest/_crypto/ssfcms_ut_mldsa.h: the three RFC 9882 Appendix B messages
+  (text sha256-checked, not committed); per set, made with openssl cms -sign from the T08
+  style root and a code-signing leaf: attached and detached, with signed attributes under
+  SHA-512 and SHAKE256 and each other digest W01 concerns, without signed attributes
+  (-noattr), with and without the certificates embedded; each checked with openssl cms
+  -verify. Negatives are edits the test makes.
+
+14.5 TESTS (unittest/_crypto/ssfcms_ut.c, block under SSF_MLDSA_ENABLE)
+  C1 RFC 9882 examples verify per enabled set; a disabled set parses and is refused.
+  C2 Per set: attached and detached (by digest and streamed, in one piece and in small
+     pieces) with signed attributes; hasSignedAttrs true; changed content, signature,
+     attribute byte each fail.
+  C3 Without signed attributes: attached verifies; detached streams and verifies;
+     VerifyDigest refused; changed content fails; hasSignedAttrs false; stream abandoned
+     with DeInit; message memory changed after Begin fails (the bind).
+  C4 Digest rules of W01 and W02, accept and refuse sides, per set.
+  C5 Algorithm rules: NULL signature parameters; signer key of another set or type; the
+     signature OID of another set; RFC 6211 algorithm protection with ML-DSA.
+  C6 Limits per W03.
+  Mutation of every new or changed line; gcov.
+
+14.6 CHECKS
+  Spot runs of the cms and x509 tests (default sets; all sets with ASan + UBSan); the
+  mldsa* feature rows extended to run the CMS test; 12 cross targets for the cms test;
+  flash, stack and context size before and after (ssfcms, ssfx509); doccheck; the cms fuzz
+  harness seeds if it takes messages. Full ./ssf only when asked.
+
+14.7 SEQUENCE (one commit)
+  S1 Generator, header, tests (red where the behaviour is new).
+  S2 ssfx509 digest rule, ssfcms direct stream and limits (green).
+  S3 Mutation, gcov, ASan, feature rows, cross targets, sizes.
+  S4 ssfcms.md, ssfx509.md, ssfmldsa.md, opt header comment, README rows; 14.9 RESULT.
+
+14.8 DECISIONS FOR THIS TASK (asked one at a time)
+  W01 APPROVED 2026-12-06: (a).
+      Digest algorithms accepted with an ML-DSA signature over signed attributes.
+      (a) Recommended: RFC 9882 Table 1 among the digests ssfcms has: ML-DSA-44 SHA-256,
+          SHA-384, SHA-512, SHAKE256; ML-DSA-65 SHA-384, SHA-512, SHAKE256; ML-DSA-87
+          SHA-512, SHAKE256. A weaker digest is refused (the RFC's MAY).
+      (b) SHA-512 and SHAKE256 only, for every set.
+      (c) Any digest ssfcms supports, for every set.
+  W02 APPROVED 2026-12-06: (a).
+      digestAlgorithm of an ML-DSA SignerInfo without signed attributes (RFC 9882:
+      signer MUST write SHA-512, verifier MUST ignore it).
+      (a) Recommended: not compared with anything, but still one ssfcms recognises and
+          lists, as for every signer (an unknown OID fails as today).
+      (b) Fully ignored: any OID accepted, known or not (a special case in the parser's
+          digest checks).
+      (c) Required to be SHA-512 (stricter than the RFC allows a verifier to be).
+  W03 APPROVED 2026-12-06: (a). Default SSF_CMS_CONFIG_MAX_DER_LEN (8192 today, a bound check only).
+      (a) Recommended: 24576: holds an ML-DSA-87 signature with its signer and one CA
+          certificate (about 20 KB).
+      (b) Keep 8192; document that ML-DSA messages with embedded certificates need more.
+      (c) 16384: holds ML-DSA-65 with two certificates, ML-DSA-87 with one.
+
+14.9 RESULT (2026-12-06)
+  Done as designed in 14.3, with W01, W02 and W03 as approved.
+  - _codec/ssfx509.c: _SSFX509MLDSADigestOk replaces T08's "SHA-512 when given": none,
+    SHA-512 or SHAKE256 for any set; SHA-384 for ML-DSA-44 and -65; SHA-256 for ML-DSA-44.
+  - _crypto/ssfcms.c: _SSFCMSMLDSASet (signature OID to enabled set and signature size);
+    _SSFCMSVerifySignerSig passes no digest for an ML-DSA signer without signed attributes;
+    SSFCMSVerifyStreamBegin allows ML-DSA beside HSS without signed attributes
+    (_SSFCMSStreamBeginMLDSA: set on, key labelled with the signature's OID, signature of
+    the set's length, then SSFMLDSAVerifyBegin with the empty context); Update, End
+    (bind, certificate re-parse for the key, SSFMLDSAVerifyEnd; SSFMLDSADeInit when the
+    bind or the parse fails) and DeInit follow. SSFCMSStreamContext_t gains bool mldsa and a
+    union member. No new function.
+  - _opt/ssfcms_opt.h: SSF_CMS_CONFIG_MAX_DER_LEN 8192 -> 24576. The CMS test's builder
+    buffers, fixed near 8 KB, are now sized by the option.
+  Differences from 14.3 .. 14.5:
+    - A key of the wrong length under the right label is not refused at Begin; ssfmldsa
+      refuses it at End. (A Begin check for it could not be told apart from the label check
+      by any test, so it was removed.)
+    - Generated per set: AC (attributes, SHA-512, attached, leaf and root embedded), K
+      (SHAKE256), S256, S384 (detached), N and ND (no attributes, attached and detached);
+      the leaf and root are taken from AC. NULL parameters and a wrong signature length
+      are set in the parsed structure; other negatives are byte edits. Header 829 KB.
+    - RFC 6211 with ML-DSA is not tested: openssl cms writes no CMSAlgorithmProtection
+      attribute and the RFC 9882 examples have none. The check is not ML-DSA specific.
+    - The cms fuzz harness was not looked at (14.6).
+  Checks:
+    - CMS and X.509 unit tests pass: default sets; all three sets with ASan + UBSan.
+    - 31 seeded defects (8 in ssfx509.c's digest rule, 23 in ssfcms.c), all sets, ASan:
+      29 caught at first. One gap found and closed: the key-label check in the stream
+      Begin was masked by the signature-length check; a test with the other set's OID and
+      length now isolates it (caught on rerun). Two survive and are not observable: the
+      OID stem compare and the OID length check in _SSFCMSMLDSASet, because ssfx509 and
+      the key-label check compare the whole OID again. Kept as written.
+    - gcov, all sets: the new ssfx509 function fully executed; in the new ssfcms code the
+      one line not executed with all sets on (stem matches, no set) is reached in the
+      default sets and now also by a test (set byte 0x14).
+    - features.sh mldsa44, mldsa65only, mldsa87only, mldsaall, mldsaverify, mldsaoff (now
+      running the CMS test too) and lmsoff: 0 warnings, all pass.
+    - 12 qemu cross targets, -Werror: CMS and X.509 tests pass, default sets. (Two test
+      additions were made after that run started: the key-label and 0x14 cases.)
+    - doccheck: ssfcms.md 11, ssfx509.md 24, ssfmldsa.md 15 examples compile.
+    - ranges.py, HEAD 8651a5b against this change (Cortex-M4): ssfcms flash min 5,096 ->
+      5,540, default 5,272 -> 5,736, max 5,272 -> 5,748; ssfx509 flash min 15,585 ->
+      15,653, default 16,410 -> 16,474, max 16,442 -> 16,522. Stack unchanged (ssfcms
+      6,088 / 10,296 / 10,256; ssfx509 5,800 / 9,984 / 9,944). No other module moves.
+      SSFCMSStreamContext_t 344 -> 352 bytes on Cortex-M4; 360 on x86-64, unchanged.
+  Documents: ssfcms.md (ML-DSA signers with the digest table, stream text, fixtures, the
+  limit, resources), ssfx509.md (digest rule, resources), ssfmldsa.md, README rows,
+  ssfcms_opt.h comment, features.sh header.
+  Not done: full ./ssf suite; Cortex-M0+ figures; the stream's own peak stack (ranges.py
+  reports the module maximum, SSFCMSVerifyDigest).

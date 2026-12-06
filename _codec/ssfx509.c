@@ -151,11 +151,12 @@ static const uint8_t _oidRSAPSS[] = {
 /* SPKI and signature algorithm, no parameters                                                  */
 static const uint8_t _oidHSSLMS[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u,
                                       0x10u, 0x03u, 0x11u };
-#if SSF_LMS_ENABLE
+#if SSF_LMS_ENABLE || SSF_MLDSA_ENABLE
 /* id-shake256 (RFC 8702): 2.16.840.1.101.3.4.2.12, the CMS digest of the SHAKE HSS families */
+/* and one of ML-DSA's (RFC 9882 3.3)                                                         */
 static const uint8_t _oidSHAKE256[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
                                         0x0Cu };
-#endif /* SSF_LMS_ENABLE */
+#endif /* SSF_LMS_ENABLE || SSF_MLDSA_ENABLE */
 /* id-ml-dsa-44 / 65 / 87 (RFC 9881 2): 2.16.840.1.101.3.4.3.17 / .18 / .19, each for both the */
 /* SPKI and signature algorithm, no parameters                                                  */
 static const uint8_t _oidMLDSA44[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u,
@@ -3532,6 +3533,40 @@ static bool _SSFX509MLDSASet(const uint8_t *oid, uint32_t oidLen, SSFMLDSAParam_
 #endif /* SSF_MLDSA_CONFIG_ENABLE_87 */
     return false;
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a CMS digest algorithm may accompany a signature of ML-DSA set p (RFC 9882    */
+/* 3.3 Table 1: a digest at least as strong as the set), or none is given, else false.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509MLDSADigestOk(SSFMLDSAParam_t p, const uint8_t *digestOidOpt,
+                                  uint32_t digestOidLen)
+{
+    SSF_REQUIRE((digestOidOpt != NULL) || (digestOidLen == 0u));
+
+    /* Is no digest algorithm given, or one with 512 bits of output? */
+    if ((digestOidOpt == NULL) || (digestOidLen == 0u) ||
+        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHA512, sizeof(_oidSHA512)) ||
+        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHAKE256, sizeof(_oidSHAKE256)))
+    {
+        /* Yes, suitable for every set */
+        return true;
+    }
+
+    /* No, is it SHA-384? */
+    if (_SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHA384, sizeof(_oidSHA384)))
+    {
+        /* Yes, suitable for ML-DSA-44 and ML-DSA-65 */
+        return (p != SSF_MLDSA_PARAM_87);
+    }
+
+    /* No, is it SHA-256? */
+    if (_SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHA256, sizeof(_oidSHA256)))
+    {
+        /* Yes, suitable for ML-DSA-44 only */
+        return (p == SSF_MLDSA_PARAM_44);
+    }
+    return false;
+}
 #endif /* SSF_MLDSA_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3986,13 +4021,12 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
                 "VerifySig: ML-DSA needs a key of the same set and absent parameters");
             return false;
         }
-        /* Yes, is the digest algorithm, when given, SHA-512? */
-        if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, _oidSHA512,
-                                  sizeof(_oidSHA512)))
+        /* Yes, is the digest algorithm, when given, suitable for the set (RFC 9882 3.3)? */
+        if (!_SSFX509MLDSADigestOk(mldsaSet, digestAlgOidRawOpt, digestAlgOidRawLen))
         {
             /* No */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
-                "VerifySig: ML-DSA requires the SHA-512 digest algorithm");
+                "VerifySig: digest algorithm too weak for the ML-DSA set, or unknown");
             return false;
         }
         /* Yes; pure ML-DSA with the empty context string; ssfmldsa checks both lengths */

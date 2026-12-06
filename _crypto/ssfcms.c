@@ -36,6 +36,7 @@
 #include "ssfsha2.h"
 #include "ssfsha3.h"
 #include "ssflms.h"
+#include "ssfmldsa.h"
 #include "ssfcrypt.h"
 #include "ssftls.h"
 
@@ -113,6 +114,12 @@ static const uint8_t _oidHSSLMS[] = {
     0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u, 0x10u, 0x03u, 0x11u
 };
 #endif /* SSF_LMS_ENABLE */
+#if SSF_MLDSA_ENABLE
+/* id-ml-dsa-44 / 65 / 87 2.16.840.1.101.3.4.3.17 / .18 / .19 (RFC 9882 2) less the last byte */
+static const uint8_t _oidMLDSAStem[] = {
+    0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u
+};
+#endif /* SSF_MLDSA_ENABLE */
 
 /* DER NULL, the one parameter encoding RFC 5754 tolerates on a digest AlgorithmIdentifier */
 static const uint8_t _derNull[] = { 0x05u, 0x00u };
@@ -160,6 +167,53 @@ static bool _SSFCMSSpanEquals(const uint8_t *a, uint32_t aLen, const uint8_t *b,
     if (aLen == 0u) return true;
     return (memcmp(a, b, aLen) == 0);
 }
+
+#if SSF_MLDSA_ENABLE
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if oid is the id-ml-dsa OID of an enabled parameter set, with the set in pOut    */
+/* and its signature size in sigSizeOut, else false.                                             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFCMSMLDSASet(const uint8_t *oid, uint32_t oidLen, SSFMLDSAParam_t *pOut,
+                            uint32_t *sigSizeOut)
+{
+    SSF_REQUIRE((oid != NULL) || (oidLen == 0u));
+    SSF_REQUIRE(pOut != NULL);
+    SSF_REQUIRE(sigSizeOut != NULL);
+
+    /* Is it other than the common stem and one more byte? */
+    if ((oidLen != (sizeof(_oidMLDSAStem) + 1u)) ||
+        (memcmp(oid, _oidMLDSAStem, sizeof(_oidMLDSAStem)) != 0))
+    {
+        /* Yes */
+        return false;
+    }
+#if SSF_MLDSA_CONFIG_ENABLE_44 == 1
+    if (oid[sizeof(_oidMLDSAStem)] == 0x11u)
+    {
+        *pOut = SSF_MLDSA_PARAM_44;
+        *sigSizeOut = SSF_MLDSA_44_SIG_SIZE;
+        return true;
+    }
+#endif /* SSF_MLDSA_CONFIG_ENABLE_44 */
+#if SSF_MLDSA_CONFIG_ENABLE_65 == 1
+    if (oid[sizeof(_oidMLDSAStem)] == 0x12u)
+    {
+        *pOut = SSF_MLDSA_PARAM_65;
+        *sigSizeOut = SSF_MLDSA_65_SIG_SIZE;
+        return true;
+    }
+#endif /* SSF_MLDSA_CONFIG_ENABLE_65 */
+#if SSF_MLDSA_CONFIG_ENABLE_87 == 1
+    if (oid[sizeof(_oidMLDSAStem)] == 0x13u)
+    {
+        *pOut = SSF_MLDSA_PARAM_87;
+        *sigSizeOut = SSF_MLDSA_87_SIG_SIZE;
+        return true;
+    }
+#endif /* SSF_MLDSA_CONFIG_ENABLE_87 */
+    return false;
+}
+#endif /* SSF_MLDSA_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if oid names SHA-256/384/512 or SHAKE256 (with ssfsha3), *algOut set, else false. */
@@ -770,6 +824,12 @@ static bool _SSFCMSVerifySignerSig(const SSFCMSSignedData_t *sd, uint8_t idx,
     uint8_t attrs[SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN];
     const uint8_t *covered;
     uint32_t coveredLen;
+    const uint8_t *digestOid;
+    uint32_t digestOidLen;
+#if SSF_MLDSA_ENABLE
+    SSFMLDSAParam_t mldsaSet;
+    uint32_t mldsaSigSize;
+#endif /* SSF_MLDSA_ENABLE */
 
     SSF_REQUIRE(sd != NULL);
     SSF_REQUIRE(idx < sd->signersLen);
@@ -777,6 +837,8 @@ static bool _SSFCMSVerifySignerSig(const SSFCMSSignedData_t *sd, uint8_t idx,
     SSF_REQUIRE(resultOut != NULL);
 
     si = &sd->signers[idx];
+    digestOid = si->digestAlgOidRaw;
+    digestOidLen = si->digestAlgOidRawLen;
 
     /* Does the chain-verified signer certificate fail to parse again? */
     if (!SSFX509Parse(signerDer, signerDerLen, &signerCert))
@@ -802,13 +864,21 @@ static bool _SSFCMSVerifySignerSig(const SSFCMSSignedData_t *sd, uint8_t idx,
         /* No, the signature covers the attached content itself (checked by the caller) */
         covered = sd->eContent;
         coveredLen = sd->eContentLen;
+#if SSF_MLDSA_ENABLE
+        /* Is it an ML-DSA signature, which has no digest of its own to agree with? */
+        if (_SSFCMSMLDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &mldsaSet, &mldsaSigSize))
+        {
+            /* Yes, the digest algorithm means nothing here and is ignored (RFC 9882 3.3) */
+            digestOid = NULL;
+            digestOidLen = 0u;
+        }
+#endif /* SSF_MLDSA_ENABLE */
     }
 
     /* Does the signature fail with the signer's key under the declared algorithms? */
     if (!SSFX509VerifySignature(&signerCert, si->sigAlgOidRaw, si->sigAlgOidRawLen,
-                                si->sigAlgParams, si->sigAlgParamsLen, si->digestAlgOidRaw,
-                                si->digestAlgOidRawLen, covered, coveredLen, si->signature,
-                                si->signatureLen))
+                                si->sigAlgParams, si->sigAlgParamsLen, digestOid, digestOidLen,
+                                covered, coveredLen, si->signature, si->signatureLen))
     {
         /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: signer[%u] signature FAILED", idx);
@@ -1282,6 +1352,56 @@ static bool _SSFCMSStreamBeginDirect(SSFCMSStreamContext_t *ctx)
 }
 #endif /* SSF_LMS_ENABLE */
 
+#if SSF_MLDSA_ENABLE
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if signer idx is an ML-DSA signer whose stream ssfmldsa has begun, else false.   */
+/* The digest algorithm is not looked at (RFC 9882 3.3).                                         */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static bool _SSFCMSStreamBeginMLDSA(SSFCMSStreamContext_t *ctx)
+{
+    const SSFCMSSignerInfo_t *si;
+    SSFX509Cert_t cert;
+    SSFMLDSAParam_t p;
+    uint32_t sigSize;
+
+    SSF_REQUIRE(ctx != NULL);
+    SSF_REQUIRE(ctx->signerDer != NULL);
+
+    si = &ctx->sd->signers[ctx->signerIndex];
+
+    /* Is the set unknown or off, does the chain-verified signer certificate fail to parse */
+    /* again, or is its key not labelled with the signature's set? (A key of the wrong      */
+    /* length under the right label fails at End: ssfmldsa remembers it.)                   */
+    if ((!_SSFCMSMLDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &p, &sigSize)) ||
+        (!SSFX509Parse(ctx->signerDer, ctx->signerDerLen, &cert)) ||
+        (!_SSFCMSSpanEquals(cert.pubKeyAlgOidRaw, cert.pubKeyAlgOidRawLen, si->sigAlgOidRaw,
+                            si->sigAlgOidRawLen)))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
+                                 "CMS: signer[%u] key is not of the signature's ML-DSA set",
+                                 ctx->signerIndex);
+        return false;
+    }
+
+    /* Is the signature not the set's size? */
+    if (si->signatureLen != sigSize)
+    {
+        /* Yes, it cannot verify */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX, "CMS: signer[%u] ML-DSA signature malformed",
+                                 ctx->signerIndex);
+        return false;
+    }
+
+    /* ctx->u.mldsa needs End or DeInit from here on */
+    ctx->direct = true;
+    ctx->mldsa = true;
+    SSFMLDSAVerifyBegin(&ctx->u.mldsa, p, cert.pubKey, (size_t)cert.pubKeyLen, NULL, 0);
+    return true;
+}
+#endif /* SSF_MLDSA_ENABLE */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if detached content may stream through signer signerIndex, else false.           */
 /* --------------------------------------------------------------------------------------------- */
@@ -1291,6 +1411,12 @@ bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_
                              uint64_t nowUnixSec)
 {
     const SSFCMSSignerInfo_t *si;
+    bool pure = false;
+#if SSF_MLDSA_ENABLE
+    SSFMLDSAParam_t mldsaSet;
+    uint32_t mldsaSigSize;
+    bool isMldsa = false;
+#endif /* SSF_MLDSA_ENABLE */
 
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->magic != _SSF_CMS_STREAM_MAGIC);
@@ -1341,18 +1467,26 @@ bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_
     }
     else
     {
-        /* No, the signature covers the content itself (RFC 9708 Sec. 5): only HSS / LMS */
-        /* streams it, under id-alg-hss-lms-hashsig with absent parameters, over id-data   */
+        /* No, the signature covers the content itself: only HSS / LMS (RFC 9708 Sec. 5) and */
+        /* ML-DSA (RFC 9882 Sec. 3.2) stream it, with absent parameters, over id-data          */
 #if SSF_LMS_ENABLE
-        if ((!_SSFCMSSpanEquals(si->sigAlgOidRaw, si->sigAlgOidRawLen, _oidHSSLMS,
-                                sizeof(_oidHSSLMS))) || (si->sigAlgParamsLen != 0u) ||
+        if (_SSFCMSSpanEquals(si->sigAlgOidRaw, si->sigAlgOidRawLen, _oidHSSLMS,
+                              sizeof(_oidHSSLMS))) pure = true;
+#endif /* SSF_LMS_ENABLE */
+#if SSF_MLDSA_ENABLE
+        if (_SSFCMSMLDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &mldsaSet, &mldsaSigSize))
+        {
+            pure = true;
+            isMldsa = true;
+        }
+#endif /* SSF_MLDSA_ENABLE */
+        if ((!pure) || (si->sigAlgParamsLen != 0u) ||
             (!_SSFCMSSpanEquals(sd->eContentTypeOidRaw, sd->eContentTypeOidRawLen, _oidData,
                                 sizeof(_oidData))))
-#endif /* SSF_LMS_ENABLE */
         {
-            /* Not HSS / LMS over id-data */
+            /* Not HSS / LMS or ML-DSA over id-data */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
-                "CMS: signer[%u] without signedAttrs streams only HSS/LMS over id-data",
+                "CMS: signer[%u] without signedAttrs streams only HSS/LMS or ML-DSA over id-data",
                 signerIndex);
             return false;
         }
@@ -1366,7 +1500,7 @@ bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_
         return false;
     }
 
-    /* Start the content digest, or ssflms's stream over the content itself */
+    /* Start the content digest, or ssflms's or ssfmldsa's stream over the content itself */
     if (si->signedAttrs != NULL)
     {
         if (ctx->alg == SSF_CMS_DIGEST_SHA384) SSFSHA384Begin(&ctx->u.sha2_64);
@@ -1376,6 +1510,12 @@ bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_
 #endif /* SSF_SHA3_CONFIG_ENABLE */
         else SSFSHA256Begin(&ctx->u.sha256);
     }
+#if SSF_MLDSA_ENABLE
+    else if (isMldsa)
+    {
+        if (!_SSFCMSStreamBeginMLDSA(ctx)) return false;
+    }
+#endif /* SSF_MLDSA_ENABLE */
 #if SSF_LMS_ENABLE
     else if (!_SSFCMSStreamBeginDirect(ctx))
     {
@@ -1399,6 +1539,13 @@ void SSFCMSVerifyStreamUpdate(SSFCMSStreamContext_t *ctx, const uint8_t *dataOpt
     SSF_REQUIRE((dataOpt != NULL) || (dataLen == 0u));
 
     if (ctx->failed) return;
+#if SSF_MLDSA_ENABLE
+    if (ctx->direct && ctx->mldsa)
+    {
+        SSFMLDSAUpdate(&ctx->u.mldsa, dataOpt, (size_t)dataLen);
+        return;
+    }
+#endif /* SSF_MLDSA_ENABLE */
 #if SSF_LMS_ENABLE
     if (ctx->direct)
     {
@@ -1419,27 +1566,33 @@ void SSFCMSVerifyStreamUpdate(SSFCMSStreamContext_t *ctx, const uint8_t *dataOpt
     else SSFSHA256Update(&ctx->u.sha256, dataOpt, dataLen);
 }
 
-#if SSF_LMS_ENABLE
+#if SSF_LMS_ENABLE || SSF_MLDSA_ENABLE
 /* --------------------------------------------------------------------------------------------- */
-/* Fills resultOut for an HSS / LMS signer without signed attributes; true if the cert parses.   */
+/* Fills resultOut for an HSS / LMS or ML-DSA signer without signed attributes, and keyOut /     */
+/* keyLenOut with the signer's key inside its certificate; true if the cert parses.              */
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
 static bool _SSFCMSStreamDirectResult(const SSFCMSStreamContext_t *ctx,
-                                      SSFCMSVerifyResult_t *resultOut)
+                                      SSFCMSVerifyResult_t *resultOut, const uint8_t **keyOut,
+                                      uint32_t *keyLenOut)
 {
     SSFX509Cert_t cert;
 
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(resultOut != NULL);
+    SSF_REQUIRE(keyOut != NULL);
+    SSF_REQUIRE(keyLenOut != NULL);
 
     if (!SSFX509Parse(ctx->signerDer, ctx->signerDerLen, &cert)) return false;
+    *keyOut = cert.pubKey;
+    *keyLenOut = cert.pubKeyLen;
     resultOut->signerIndex = ctx->signerIndex;
     resultOut->signerSubject = cert.subject;
     resultOut->hasSigningTime = false;
     resultOut->hasSignedAttrs = false;
     return true;
 }
-#endif /* SSF_LMS_ENABLE */
+#endif /* SSF_LMS_ENABLE || SSF_MLDSA_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the streamed content verifies under the Begin's signer; releases the context. */
@@ -1450,6 +1603,10 @@ bool SSFCMSVerifyStreamEnd(SSFCMSStreamContext_t *ctx, SSFCMSVerifyResult_t *res
     uint32_t digestLen;
     bool ok = false;
     bool bound = false;
+#if SSF_LMS_ENABLE || SSF_MLDSA_ENABLE
+    const uint8_t *key = NULL;
+    uint32_t keyLen = 0;
+#endif /* SSF_LMS_ENABLE || SSF_MLDSA_ENABLE */
 
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->magic == _SSF_CMS_STREAM_MAGIC);
@@ -1471,6 +1628,27 @@ bool SSFCMSVerifyStreamEnd(SSFCMSStreamContext_t *ctx, SSFCMSVerifyResult_t *res
                                      ctx->signerIndex);
         }
     }
+#if SSF_MLDSA_ENABLE
+    /* Was ssfmldsa's stream begun (it needs End or DeInit)? */
+    if (ctx->direct && ctx->mldsa)
+    {
+        /* Yes, is the message unchanged and does the signer certificate still parse? */
+        if (bound && _SSFCMSStreamDirectResult(ctx, resultOut, &key, &keyLen))
+        {
+            /* Yes, ssfmldsa verifies the content itself with the key Begin gave it (it */
+            /* refuses another) and the signature, whose change can only fail           */
+            ok = SSFMLDSAVerifyEnd(&ctx->u.mldsa, key, (size_t)keyLen,
+                                   ctx->sd->signers[ctx->signerIndex].signature,
+                                   (size_t)ctx->sd->signers[ctx->signerIndex].signatureLen);
+        }
+        else
+        {
+            /* No */
+            SSFMLDSADeInit(&ctx->u.mldsa);
+        }
+    }
+    else
+#endif /* SSF_MLDSA_ENABLE */
 #if SSF_LMS_ENABLE
     /* Was ssflms's stream begun (it needs End whether or not its Begin succeeded)? */
     if (ctx->direct)
@@ -1478,7 +1656,7 @@ bool SSFCMSVerifyStreamEnd(SSFCMSStreamContext_t *ctx, SSFCMSVerifyResult_t *res
         /* Yes, ssflms verifies the content itself; its End fails after its failed Begin, the */
         /* only failure that can follow setting direct                                        */
         ok = SSFLMSVerifyEnd(&ctx->u.lms) && bound &&
-             _SSFCMSStreamDirectResult(ctx, resultOut);
+             _SSFCMSStreamDirectResult(ctx, resultOut, &key, &keyLen);
     }
     else
 #endif /* SSF_LMS_ENABLE */
@@ -1519,8 +1697,11 @@ void SSFCMSVerifyStreamDeInit(SSFCMSStreamContext_t *ctx)
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->magic == _SSF_CMS_STREAM_MAGIC);
 
+#if SSF_MLDSA_ENABLE
+    if (ctx->direct && ctx->mldsa) SSFMLDSADeInit(&ctx->u.mldsa);
+#endif /* SSF_MLDSA_ENABLE */
 #if SSF_LMS_ENABLE
-    if (ctx->direct) SSFLMSVerifyDeInit(&ctx->u.lms);
+    if (ctx->direct && (!ctx->mldsa)) SSFLMSVerifyDeInit(&ctx->u.lms);
 #endif /* SSF_LMS_ENABLE */
     memset(ctx, 0, sizeof(*ctx));
 }

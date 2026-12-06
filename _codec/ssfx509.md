@@ -285,7 +285,8 @@ X.509 v3 certificate support per RFC 5280, built on [`ssfasn1`](ssfasn1.md):
   set is refused even when its bytes would fit) and the signature AlgorithmIdentifier has no
   parameters (NULL is refused, as RFC 9881 requires them absent). An issuer and a subject may
   use different sets, or different algorithms altogether. A digest algorithm given alongside it
-  (CMS) must be `id-sha512`. Which sets are accepted follows
+  (CMS, RFC 9882 Table 1) must be at least as strong as the set: `id-sha512` or `id-shake256`
+  for any set, `id-sha384` for ML-DSA-44 and -65, `id-sha256` for ML-DSA-44 only. Which sets are accepted follows
   [`ssfmldsa`'s configuration](../_crypto/ssfmldsa.md#configuration): the OID of a set that is
   off is treated as unsupported, and with every set off ssfmldsa is not linked. Two RFC 9881
   rules are not checked, as for the other key types: the key usage bits a certificate with an
@@ -385,11 +386,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 16 KB | — | 5.8–10.0 KB | — |
+| 15.7–16.5 KB | — | 5.8–10.0 KB | — |
 
 - **Peak Stack:** chain verification holds two parsed certificates, whose size follows [`SSF_X509_CONFIG_MAX_EXTENSIONS`](#configuration), `MAX_SAN_ENTRIES` and `MAX_NAME_CONSTRAINTS`, plus the signature check, which follows the largest RSA key size enabled in ssfrsa and P-384 in ssfec. Min: P-256, RSA-2048 and ML-DSA-44 only, 8 extensions, 1 SAN entry, 1 name constraint; the ML-DSA check is the deepest there (with every ML-DSA set off the minimum is 3.7 KB). Max: every RSA size and P-384, the default limits; the RSA check is the deepest, above ML-DSA-87's.
-- **Flash:** 15.6 KB at the minimum, 16.4 KB with RSA-3072/4096, P-384, every ML-DSA set and the
-  larger limits. ML-DSA verification and its six helpers are 0.4 KB of that, plus
+- **Flash:** 15.7 KB at the minimum, 16.5 KB with RSA-3072/4096, P-384, every ML-DSA set and the
+  larger limits. ML-DSA verification and its six helpers are 0.5 KB of that, plus
   [`ssfmldsa`](../_crypto/ssfmldsa.md#resources) itself. HSS / LMS
   verification and the public key file decoder add about 0.7 KB to these figures, plus
   [`ssflms`](../_crypto/ssflms.md#resources) itself; the HSS check's stack (ssflms's, at most

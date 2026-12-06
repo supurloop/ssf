@@ -980,6 +980,9 @@
     <ClInclude Include="_codec\ssfx509_ut_mldsa.h">
       <Filter>_codec</Filter>
     </ClInclude>
+    <ClInclude Include="_crypto\ssfcms_ut_mldsa.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
     <ClInclude Include="..\_crypto\ssfaesccm.h">
       <Filter>_crypto</Filter>
     </ClInclude>

@@ -5,8 +5,8 @@
 Verifies RFC 5652 Cryptographic Message Syntax `SignedData`, the format behind detached file
 signatures, firmware manifests, S/MIME and PKCS#7. The parser is zero-copy over the caller's DER
 and the verifier checks each signer's digest, signed attributes, signature and certificate chain
-against a caller-supplied trust store. HSS / LMS hash-based signers (RFC 9708) are verified as
-well, and detached content of any size can be streamed through one signer. There is no encoder:
+against a caller-supplied trust store. HSS / LMS hash-based signers (RFC 9708) and ML-DSA
+signers (RFC 9882) are verified as well, and detached content of any size can be streamed through one signer. There is no encoder:
 the module verifies, it does not sign.
 
 [Dependencies](#dependencies) | [Limitations](#limitations) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
@@ -23,6 +23,9 @@ the module verifies, it does not sign.
 - [`ssfsha3`](ssfsha3.md) — SHAKE256 digests (RFC 8702), when `SSF_SHA3_CONFIG_ENABLE` is `1`
 - [`ssflms`](ssflms.md) — the streaming verifier of HSS / LMS signers without signed attributes,
   when any LMS family is enabled (certificates and the other HSS signatures go through `ssfx509`)
+- [`ssfmldsa`](ssfmldsa.md) — the streaming verifier of ML-DSA signers without signed
+  attributes, when any ML-DSA parameter set is enabled (certificates and the other ML-DSA
+  signatures go through `ssfx509`)
 - [`ssfcrypt`](ssfcrypt.md) — `SSFCryptCTMemEq()` for the constant-time message-digest comparison
 - [`ssftls`](ssftls.md) — trace callback type and `SSF_TLS_TRACE_CERT_*` macros
 
@@ -49,8 +52,10 @@ the module verifies, it does not sign.
   certificates), `rsaEncryption` with the hash taken from the digest algorithm (RFC 3370),
   `sha256/384/512WithRSAEncryption` (for these four the parameters must be `NULL` or
   absent), `id-RSASSA-PSS` with parameters (RFC 4056),
-  `id-Ed25519` paired with SHA-512 (RFC 8419), and `id-alg-hss-lms-hashsig` paired with the
-  tree's hash (RFC 9708; see **HSS / LMS signers** in [Notes](#notes)). SHA-1 and MD5 are rejected.
+  `id-Ed25519` paired with SHA-512 (RFC 8419), `id-alg-hss-lms-hashsig` paired with the
+  tree's hash (RFC 9708; see **HSS / LMS signers** in [Notes](#notes)), and `id-ml-dsa-44` /
+  `-65` / `-87` paired with a digest at least as strong as the set (RFC 9882; see **ML-DSA
+  signers**). SHA-1 and MD5 are rejected.
 - **Versions.** `SignedData` version 1 or 3; `SignerInfo` version 1 with `issuerAndSerialNumber`
   or version 3 with `subjectKeyIdentifier`. A version that disagrees with the identifier form
   fails the parse.
@@ -58,8 +63,8 @@ the module verifies, it does not sign.
   `unsignedAttrs` (skipped unread), attribute certificates and other `CertificateChoices`
   (skipped), and verification of a signer that has no signed attributes from a bare digest
   (see [Notes](#notes)). The [streaming verifier](#ssfcmsverifystreambegin) takes one signer per
-  pass, and over detached content without signed attributes only HSS / LMS signers: RSA, ECDSA
-  and Ed25519 signers without signed attributes verify only attached content.
+  pass, and over detached content without signed attributes only HSS / LMS and ML-DSA signers:
+  RSA, ECDSA and Ed25519 signers without signed attributes verify only attached content.
 
 <a id="notes"></a>
 
@@ -135,14 +140,15 @@ the module verifies, it does not sign.
   any size, for a firmware image that does not fit in RAM. The caller names the signer. Begin
   runs every check that does not need the content, in the order above: digest algorithm
   supported and listed, `CMSAlgorithmProtection`, `content-type` and the attribute length (or,
-  without signed attributes, an HSS / LMS signature algorithm with absent parameters over
-  `id-data`), the signer certificate and its chain, and for HSS / LMS without signed attributes
-  the key type, the digest-to-tree pairing and the signature's form. So a message that cannot
+  without signed attributes, an HSS / LMS or ML-DSA signature algorithm with absent parameters
+  over `id-data`), the signer certificate and its chain, and without signed attributes the key
+  type and the signature's form (for HSS / LMS also the digest-to-tree pairing; for ML-DSA
+  the signature's length and that the key is labelled with the signature's parameter set). So a message that cannot
   verify is refused before any content is read. End compares `message-digest` with the stream's
   digest in constant time and verifies the signature. A signer with signed attributes may use
   any algorithm above, since only the digest of the content is needed; a signer without them
-  signs the content itself, which only HSS / LMS can take in a stream, through
-  [`ssflms`](ssflms.md)'s streaming verifier. A message with attached content is refused by
+  signs the content itself, which only HSS / LMS and ML-DSA can take in a stream, through
+  [`ssflms`](ssflms.md)'s or [`ssfmldsa`](ssfmldsa.md)'s streaming verifier. A message with attached content is refused by
   Begin ([`SSFCMSVerifyAttached()`](#ssfcmsverifyattached) checks it). A Begin that returns
   `false` still leaves a context that Update ignores and End rejects, so a caller may check
   only End's result; End and [`SSFCMSVerifyStreamDeInit()`](#ssfcmsverifystreamdeinit) zero
@@ -168,6 +174,30 @@ the module verifies, it does not sign.
   it, so such a signer verifies through [`SSFCMSVerifyAttached()`](#ssfcmsverifyattached) or the
   streaming verifier, never through [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest). The
   [`ssflms`](ssflms.md) families and level limit in the build decide which keys verify.
+- **ML-DSA signers (RFC 9882).** `signatureAlgorithm` is `id-ml-dsa-44`, `-65` or `-87` with
+  parameters absent, and the signer's key must carry that same OID (RFC 9881 certificates,
+  decoded by [`ssfx509`](../_codec/ssfx509.md)). The signature is pure ML-DSA with an empty
+  context string; HashML-DSA is not defined for CMS. With signed attributes the signature
+  covers them and `digestAlgorithm` names the hash of the content in `message-digest`; it must
+  be one RFC 9882 Table 1 lists for the set among those built here, so that the digest is not
+  weaker than the signature:
+
+  | Signer | Digest algorithms accepted with signed attributes |
+  |--------|---------------------------------------------------|
+  | ML-DSA-44 | SHA-256, SHA-384, SHA-512, SHAKE256 |
+  | ML-DSA-65 | SHA-384, SHA-512, SHAKE256 |
+  | ML-DSA-87 | SHA-512, SHAKE256 |
+
+  Without signed attributes the signature covers the content itself, so such a signer verifies
+  through [`SSFCMSVerifyAttached()`](#ssfcmsverifyattached) or the streaming verifier, never
+  through [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest). `digestAlgorithm` then has no meaning
+  (the RFC has signers write SHA-512 and verifiers ignore it): it is not compared with the set,
+  but it must still be an algorithm this module knows and that `digestAlgorithms` lists, as
+  for every signer, so a message naming, say, SHA3-256 there is refused. A parameter set
+  that [`ssfmldsa`](ssfmldsa.md#configuration) does not build is an unsupported algorithm.
+  The messages are large: an ML-DSA-87 signature is 4.6 KB and each ML-DSA-87 certificate
+  7.5 KB, which is what the default [`SSF_CMS_CONFIG_MAX_DER_LEN`](#cfg-max-der-len) allows
+  for.
 - **Trust anchors.** The anchor is typically the root or an intermediate the caller trusts and is
   not usually embedded in the message. A signer certificate that is itself a trust anchor is
   accepted when it is self-signed. Anchors sharing a subject name are distinguished by the key
@@ -230,6 +260,14 @@ the module verifies, it does not sign.
   fail-closed. The streaming verifier's check that an HSS signer certificate holds an HSS key is
   not observable on its own: a non-HSS key also fails the digest pairing or
   [`ssflms`](ssflms.md)'s key checks. It is kept as the explicit RFC 9708 rule.
+- **ML-DSA fixtures.** `ssfcms_ut_mldsa.h` is written by `unittest/tools/gen_cms_mldsa.py`
+  (OpenSSL's command line tool as a black-box signer and checker). It holds the three RFC 9882
+  Appendix B messages with the RFC 9881 certificates that signed them, and per parameter set
+  six messages signed by a code-signing leaf under its own root: signed attributes under
+  SHA-512 (attached, both certificates embedded), SHAKE256, SHA-256 and SHA-384 (detached),
+  and no signed attributes attached and detached. The other negative cases are edits the test
+  makes to these. OpenSSL's tool writes no `CMSAlgorithmProtection` attribute, so that check
+  is exercised only by the other signers' tests.
 - **HSS / LMS fixtures.** `ssfcms_ut_hss.h` is written by `unittest/tools/gen_cms_hss.py`
   (pyhsslms, used as a black-box signer; OpenSSL has no LMS). Per family it holds an HSS root
   and code-signing leaf (each one level, H5 W8) and four messages signed by the leaf over a
@@ -248,7 +286,7 @@ Options live in [`_opt/ssfcms_opt.h`](../_opt/ssfcms_opt.h).
 
 | Macro | Default | Description |
 |-------|---------|-------------|
-| <a id="cfg-max-der-len"></a>`SSF_CMS_CONFIG_MAX_DER_LEN` | `8192` | Longest `ContentInfo` [`SSFCMSParse()`](#ssfcmsparse) accepts. A detached signature with a three-certificate chain is about 4 KB; one with an HSS signer (H5 W8) and its certificate about 3 KB, more with taller trees, larger `w` or more levels. |
+| <a id="cfg-max-der-len"></a>`SSF_CMS_CONFIG_MAX_DER_LEN` | `24576` | Longest `ContentInfo` [`SSFCMSParse()`](#ssfcmsparse) accepts; a bound only, it sizes nothing. The default holds an ML-DSA-87 signature with its signer and one CA certificate (about 20 KB); without ML-DSA `8192` is ample. A detached signature with a three-certificate chain is about 4 KB; one with an HSS signer (H5 W8) and its certificate about 3 KB, more with taller trees, larger `w` or more levels. |
 | <a id="cfg-max-signers"></a>`SSF_CMS_CONFIG_MAX_SIGNERS` | `2` | `SignerInfo` entries retained; more fail the parse. 1 to 255, checked at compile time. |
 | <a id="cfg-max-certs"></a>`SSF_CMS_CONFIG_MAX_CERTS` | `4` | Embedded certificates retained; more fail the parse. Sizes the chain the verifier can assemble, at most this + 1. [`SSF_X509_CONFIG_MAX_CHAIN_DEPTH`](../_codec/ssfx509.md#cfg-max-chain-depth) must be at least this + 1 (a compile-time `#error`); see **Chain depth sizing** in [Notes](#notes). |
 | <a id="cfg-max-digest-algs"></a>`SSF_CMS_CONFIG_MAX_DIGEST_ALGS` | `2` | `digestAlgorithms` entries retained; more fail the parse. 1 to 255, checked at compile time. |
@@ -264,10 +302,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 5.0–5.1 KB | — | 6.1–10.0 KB | — |
+| 5.5–5.7 KB | — | 6.1–10.3 KB | — |
 
 - **Peak Stack:** signer chain verification, which follows the [ssfx509](../_codec/ssfx509.md#resources) limits and the largest signature algorithm enabled. One signer and certificate with P-256, RSA-2048 and ML-DSA-44 only is the low end, where ssfx509's ML-DSA check is the deepest (3.9 KB with every ML-DSA set off).
-- **Streaming context:** the caller's [`SSFCMSStreamContext_t`](#type-stream) is 344 bytes on Cortex-M with every LMS family and SHA-3 enabled (360 on x86-64); it holds one hash or `ssflms` context and the 32-byte digest of what Begin checked.
+- **Streaming context:** the caller's [`SSFCMSStreamContext_t`](#type-stream) is 352 bytes on Cortex-M with every LMS family, ML-DSA and SHA-3 enabled (360 on x86-64); it holds one hash, `ssflms` or `ssfmldsa` context and the 32-byte digest of what Begin checked.
 - **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` `1` adds three pointers of static RAM; it is off in every measured configuration.
 
 <a id="api-summary"></a>
@@ -487,8 +525,8 @@ bool SSFCMSVerifyStreamEnd(SSFCMSStreamContext_t *ctx, SSFCMSVerifyResult_t *res
 ```
 
 Finishes the stream: with signed attributes, compares `message-digest` with the content's digest
-and verifies the signature over the attributes; without them, finishes the HSS / LMS
-verification of the content. Zeroes the context.
+and verifies the signature over the attributes; without them, finishes the HSS / LMS or
+ML-DSA verification of the content. Zeroes the context.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

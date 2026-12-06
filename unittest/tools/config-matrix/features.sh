@@ -32,7 +32,8 @@
 #   mlkemall     all three sets
 #
 # ML-DSA parameter sets (ssfmldsa; default 65 and 87, signing built); these rows run the
-# ML-DSA and X.509 tests (ML-DSA certificates and key files, mldsa_plan.txt 13):
+# ML-DSA, X.509 and CMS tests (ML-DSA certificates, key files and signers, mldsa_plan.txt 13
+# and 14):
 #
 #   mldsa44      SSF_MLDSA_CONFIG_ENABLE_44 1, 65 0, 87 0
 #   mldsa65only  SSF_MLDSA_CONFIG_ENABLE_65 1, 44 0, 87 0
@@ -342,7 +343,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         sha3off) vt="$HMAC_TESTS SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         sha3fast) vt="$HMAC_TESTS SSFMLKEMUnitTest SSFMLDSAUnitTest" ;;
         mlkem*) vt="SSFMLKEMUnitTest" ;;
-        mldsa*) vt="SSFMLDSAUnitTest SSFX509UnitTest" ;;
+        mldsa*) vt="SSFMLDSAUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         lms*) vt="SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         p256off) vt="$TESTS $HTTP_TESTS" ;;
         tlscpq*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;

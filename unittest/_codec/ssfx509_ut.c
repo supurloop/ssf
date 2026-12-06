@@ -2028,7 +2028,8 @@ static void _UTMldsaSet(uint32_t n, SSFMLDSAParam_t p, const uint8_t *rootDer, u
                                          SSF_X509_PURPOSE_SERVER_AUTH, host, _UT_MLDSA_NOW,
                                          &err) == false);
 
-    /* X3: digest algorithms: none or SHA-512; not SHA-256, SHA-384 or SHAKE256 */
+    /* X3: digest algorithms (RFC 9882 Table 1): none, SHA-512, SHAKE256; SHA-384 but for */
+    /* ML-DSA-87; SHA-256 for ML-DSA-44 only                                               */
     SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_MLDSA_OID_LEN, NULL, 0, NULL, 0, leaf.tbsRaw,
                              leaf.tbsRawLen, leaf.signature, leaf.signatureLen));
     SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_MLDSA_OID_LEN, NULL, 0, _utOidSha512,
@@ -2036,12 +2037,15 @@ static void _UTMldsaSet(uint32_t n, SSFMLDSAParam_t p, const uint8_t *rootDer, u
                              leaf.signatureLen));
     SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_MLDSA_OID_LEN, NULL, 0, _utOidSha256,
                              sizeof(_utOidSha256), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
-                             leaf.signatureLen) == false);
+                             leaf.signatureLen) == (n == 44u));
     SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_MLDSA_OID_LEN, NULL, 0, _utOidSha384,
                              sizeof(_utOidSha384), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
-                             leaf.signatureLen) == false);
+                             leaf.signatureLen) == (n != 87u));
     SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_MLDSA_OID_LEN, NULL, 0, _utOidShake256,
                              sizeof(_utOidShake256), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                             leaf.signatureLen));
+    SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_MLDSA_OID_LEN, NULL, 0, _utOidHss,
+                             sizeof(_utOidHss), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
                              leaf.signatureLen) == false);
     /* X3: parameters present; the data or the signature one byte short */
     SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_MLDSA_OID_LEN, _utNullParams,

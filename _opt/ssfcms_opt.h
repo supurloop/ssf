@@ -8,8 +8,10 @@
 extern "C" {
 #endif
 
-/* Longest CMS ContentInfo DER SSFCMSParse accepts, in bytes; longer inputs fail to parse.        */
-#define SSF_CMS_CONFIG_MAX_DER_LEN           (8192u)
+/* Longest CMS ContentInfo DER SSFCMSParse accepts, in bytes; longer inputs fail to parse. It   */
+/* sizes nothing. The default holds an ML-DSA-87 signature (4.6 KB) with its signer and one CA  */
+/* certificate (7.5 KB each); 8192 is ample without ML-DSA.                                     */
+#define SSF_CMS_CONFIG_MAX_DER_LEN           (24576u)
 
 /* Maximum SignerInfo entries retained; a SignedData with more fails to parse.                   */
 /* 1 to 255 (enforced by ssfcms.c).                                                              */

@@ -43,6 +43,7 @@ extern "C" {
 #include "ssfsha2.h"
 #include "ssfsha3.h"
 #include "ssflms.h"
+#include "ssfmldsa.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines and typedefs                                                                          */
@@ -140,7 +141,8 @@ typedef struct SSFCMSStreamContext
     uint8_t bind[SSF_SHA2_256_BYTE_SIZE]; /* SHA-256 of what Begin checked and End reads again */
     SSFCMSDigestAlg_t alg;
     uint8_t signerIndex;
-    bool direct;                       /* HSS / LMS without signed attributes: ssflms streams */
+    bool direct;                       /* No signed attributes: ssflms or ssfmldsa streams */
+    bool mldsa;                        /* The direct stream is ssfmldsa's */
     bool failed;                       /* Begin returned false; End will too */
     union
     {
@@ -151,6 +153,9 @@ typedef struct SSFCMSStreamContext
 #endif
 #if SSF_LMS_ENABLE
         SSFLMSContext_t lms;
+#endif
+#if SSF_MLDSA_ENABLE
+        SSFMLDSAContext_t mldsa;
 #endif
     } u;
     uint32_t magic;                    /* Context validity marker */

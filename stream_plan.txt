@@ -38,7 +38,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M07 implemented 2026-12-06 (19.5).
              SS-V01 detailed plan written 2026-12-06 (section 20); no new decisions.
              SS-V01 implemented 2026-12-06 (20.7).
-             SS-V02 detailed plan written 2026-12-06 (section 21); S37 open.
+             SS-V02 detailed plan written 2026-12-06 (section 21); S37 approved 2026-12-06 (b).
 
 Contents
   1. Use cases
@@ -1659,6 +1659,7 @@ remount and an oracle check; exhaustive whole-volume run opt-in. Plain and encry
   - Mount never writes (S28), so a flip never costs a program or erase at Mount.
 
 S37  Decay of the head sector's header (sequence reuse).
+     APPROVED 2026-12-06: (b), skip the lost sequence.
      (a) Two header copies per sector (revisit S23): Mount takes copy 0, else copy 1; opens
          program both. One flipped bit then never loses a sector or its sequence; S30's
          loss of older sectors also needs two flips in one header region. Format change

@@ -21,7 +21,9 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              dropped (S04 amended). S14R, S15R, S16 (a) approved 2026-12-06. SS-M01 plan
              (section 12) updated for section 13; ready to implement.
              2026-12-06: module renamed ssffsr. SS-M01 implemented (12.6).
-             SS-M02 detailed plan written 2026-12-06 (section 14); S23..S27 for review.
+             SS-M02 detailed plan written 2026-12-06 (section 14). S23 (one header copy),
+             S24 (a), S25, S27 (a) approved; S26 (b) by request (readers skip to the next
+             sector), so S06 amended (a torn tail opens a new sector).
 
 Contents
   1. Use cases
@@ -267,6 +269,11 @@ S05  Record size and Append atomicity.
      firmware chunks resume from end after a cut.
 
 S06  Writer continuation after a torn record header.
+     AMENDED 2026-12-06 (follows S26 b, confirmed by request): Mount opens a new sector
+     instead; the rest of the head sector stays unused, so every record written after a cut
+     stays readable. Mount (SS-M03) also checks that the head sector is blank from the end
+     of its last good record to the sector end (a torn program can clear bits after a
+     header that still reads blank); anything not blank is treated as torn the same way.
      APPROVED 2026-12-06: (a), blank scan of the head sector at Mount.
      (a) Blank scan: from the torn position, find the first program unit after which the
          rest of the head sector is blank, continue there. Mount reads up to one sector.
@@ -794,6 +801,11 @@ One commit, TDD. First ssffsr code that touches flash, through SSF_FSR_PORT_*.
     sector's write position, so offsets stay contiguous across sectors.
 
 S23  Sector header layout (byte offsets, little endian; two copies, as ssffs).
+     APPROVED 2026-12-06: as listed but ONE copy. The record area starts at roundup(80, P).
+     A cut while the header is programmed leaves a sector with no valid header and no
+     records (records are written only after the header verifies), so it is simply
+     erased again. A header that decays later hides that sector's records: Mount (SS-M03)
+     treats such a sector inside the ring as a hole and readers report the skipped span.
        0  magic                 4   0x52534653 ('S','F','S','R' on flash)
        4  format version        1   1
        5  flags                 1   bit 0 encrypted; other bits 0
@@ -818,6 +830,7 @@ S23  Sector header layout (byte offsets, little endian; two copies, as ssffs).
      Recommend as listed.
 
 S24  What Format does.
+     APPROVED 2026-12-06: (a), atomic and cheap (one head header, then the spare erased).
      (a) Atomic and cheap: Format reads every header (read only), then erases one sector
          (the old erase-ahead spare if one is blank, else the oldest) and writes its header
          with sequence = highest found + 1 and stream start = sector start = a value beyond
@@ -835,6 +848,7 @@ S24  What Format does.
      stays readable on flash until overwritten (as Reset; S04 chose no sanitize).
 
 S25  Record layout.
+     APPROVED 2026-12-06: as listed.
        0  length                2   payload bytes, 1..SSF_FSR_MAX_RECORD
        2  type                  1   0xA5 data, 0x5C service; any other value invalid
        3  consumer              1   service records: consumer index; data: 0
@@ -854,12 +868,15 @@ S25  Record layout.
      Recommend as listed.
 
 S26  Finding the next record after a bad record header.
+     DECIDED 2026-12-06 by request: (b), a reader skips to the next sector after a bad record
+     header (CORRUPT; the skipped bytes are the change in Tell). A record whose header is
+     good but payload or check is bad is still skipped by its length (CORRUPT / AUTH_FAIL).
      (a) Resync scan: from the bad header, test every P-aligned position up to the end of
          the sector's written area for a header that decodes (type byte, then CRC); the
          reader continues there (CORRUPT reported once, the skipped bytes are the change in
          Tell). Mount uses the same scan at the head sector's tail; if no header follows,
          the writer resumes at the first P-aligned position after which the sector is blank
-         (S06's blank scan, now a special case). False match per position: about 2^-40.
+         (S06's blank scan, now a special case). False match per position: about 2^-39.
      (b) Readers abandon the rest of the sector after a bad header (skip to the next
          sector); only Mount does the blank scan for the writer.
      Recommend (a). (b) turns one decayed bit or one torn cut into the loss of up to a whole
@@ -867,6 +884,7 @@ S26  Finding the next record after a bad record header.
      reads the rest of the sector once (rare: only after decay or a torn cut).
 
 S27  Test builds.
+     APPROVED 2026-12-06: (a), main P = 16 / 4 KB / 1 KB records, plus ssffsr-p1 at the defaults.
      (a) Main unit test binary: SSF_FSR_PROGRAM_UNIT 16, SSF_FSR_SECTOR_SIZE 4096 and
          SSF_FSR_MAX_RECORD 1024 (small sectors so tests roll over many times and the power-
          cut sweeps stay fast); plus an ssffsr-p1 binary (as ssffs-p1, D76) at program unit
@@ -887,7 +905,7 @@ S27  Test builds.
   bool _SSFFSRHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRHeader_t *h);
   void _SSFFSRRecHdrEncodeForTest(const SSFFSRRecHdr_t *r, uint8_t *buf, size_t bufSize);
   bool _SSFFSRRecHdrDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_t *r);
-  SSF_FSR_HEADER_SIZE 80, SSF_FSR_RECORD_AREA (2 x roundup(80, P)),
+  SSF_FSR_HEADER_SIZE 80, SSF_FSR_RECORD_AREA (roundup(80, P), S23 one copy),
   SSF_FSR_REC_HDR_SIZE 8, SSF_FSR_RECORD_SIZE(len), and the exact #error bound:
   roundup(24 + SSF_FSR_MAX_RECORD, P) <= SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA.
   static bool _SSFFSRProgramVerify(ctx, offset, data, len); _SSFFSREraseVerify(ctx, i).

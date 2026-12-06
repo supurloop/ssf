@@ -1920,6 +1920,231 @@ static void _SSFFSRUTService(void)
     _SSFFSRUTSimDeInit();
 }
 
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Multi-thread test (stream_plan 18): a writer, two readers and a servicer on one volume.       */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FSR_UT_THREADS (4u)
+#define SSF_FSR_UT_THREAD_ROUNDS (1500u)
+
+typedef struct
+{
+    SSFFSRVol_t *vol;
+    uint32_t rand;
+    uint32_t records;                  /* Data records read (readers), Services (servicer) */
+    uint8_t id;
+    uint8_t buf[SSF_FSR_MAX_RECORD];
+} SSFFSRUTThread_t;
+static SSFFSRUTThread_t _ssfFSRUTThread[SSF_FSR_UT_THREADS];
+static bool _ssfFSRUTWriterDone;
+static SSF_MUTEX_DECLARATION(_ssfFSRUTDoneMutex);
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets, or returns, whether the writer is done; the flag is shared, so it is under a lock.      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRUTWriterDone(bool isSet)
+{
+    bool isDone;
+
+    SSF_MUTEX_ACQUIRE(_ssfFSRUTDoneMutex);
+    if (isSet) _ssfFSRUTWriterDone = true;
+    isDone = _ssfFSRUTWriterDone;
+    SSF_MUTEX_RELEASE(_ssfFSRUTDoneMutex);
+    return isDone;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the next value of the thread's own generator.                                         */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSRUTThreadRand(SSFFSRUTThread_t *t)
+{
+    t->rand = (t->rand * 1103515245u) + 12345u;
+    return t->rand >> 8;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Fills (or checks, returning false on a mismatch) a self-describing record: the first bytes    */
+/* hold a seed and the rest is a pattern of seed and length (service records from other threads  */
+/* move the end, so the writer cannot know its record's offset).                                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRUTThreadPattern(uint8_t *buf, size_t len, uint32_t seed, bool isFill)
+{
+    uint8_t b;
+    size_t i;
+
+    if (isFill == false)
+    {
+        seed = 0;
+        for (i = 0; (i < len) && (i < 4u); i++) seed |= (uint32_t)buf[i] << (8u * i);
+    }
+    for (i = 0; i < len; i++)
+    {
+        b = (i < 4u) ? (uint8_t)(seed >> (8u * i)) : _SSFFSRUTPattern(seed, len, i);
+        if (isFill) buf[i] = b;
+        else if (buf[i] != b) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writer: self-describing records of varied length, an occasional Reset.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTWriter(SSFFSRUTThread_t *t)
+{
+    uint32_t round;
+    uint32_t r;
+    size_t len;
+
+    for (round = 0; round < SSF_FSR_UT_THREAD_ROUNDS; round++)
+    {
+        r = _SSFFSRUTThreadRand(t);
+        if ((r % 200u) == 0) { SSF_ASSERT(SSFFSRReset(t->vol, NULL)); continue; }
+        len = 1u + (r % SSF_FSR_MAX_RECORD);
+        (void)_SSFFSRUTThreadPattern(t->buf, len, _SSFFSRUTThreadRand(t), true);
+        SSF_ASSERT(SSFFSRAppend(t->vol, t->buf, len, NULL));
+    }
+    (void)_SSFFSRUTWriterDone(true);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads one record with reader; an OK record must be a whole self-describing record. Returns    */
+/* the outcome.                                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSROutcome_t _SSFFSRUTThreadRead(SSFFSRUTThread_t *t, SSFFSRReader_t *reader)
+{
+    SSFFSROutcome_t outcome = SSF_FSR_OUTCOME_MAX;
+    size_t len;
+
+    if (SSFFSRReadRecord(t->vol, reader, t->buf, sizeof(t->buf), &len, &outcome))
+    {
+        SSF_ASSERT(_SSFFSRUTThreadPattern(t->buf, len, 0, false));
+        t->records++;
+    }
+    else SSF_ASSERT((outcome == SSF_FSR_OUTCOME_END) || (outcome == SSF_FSR_OUTCOME_LOST));
+    return outcome;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reader: reads from the oldest record while the writer runs, then drains to the end.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTReaderThread(SSFFSRUTThread_t *t)
+{
+    SSFFSRReader_t reader;
+
+    SSFFSRReaderInit(t->vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    while (_SSFFSRUTWriterDone(false) == false) (void)_SSFFSRUTThreadRead(t, &reader);
+    while (_SSFFSRUTThreadRead(t, &reader) != SSF_FSR_OUTCOME_END) { }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Servicer: reads a few records from consumer 0's cursor, then Services through its Tell; the   */
+/* cursor never moves back (a Reset moves it to the end, beyond any earlier value).              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTServicer(SSFFSRUTThread_t *t)
+{
+    SSFFSRReader_t reader;
+    SSFFSRStat_t stat;
+    uint64_t cursor;
+    uint64_t tell;
+    uint32_t n;
+
+    while (_SSFFSRUTWriterDone(false) == false)
+    {
+        SSFFSRReaderInit(t->vol, &reader, SSF_FSR_FROM_SERVICE, 0);
+        for (n = (_SSFFSRUTThreadRand(t) % 4u) + 1u; n > 0; n--)
+        { if (_SSFFSRUTThreadRead(t, &reader) == SSF_FSR_OUTCOME_END) break; }
+        cursor = SSFFSRServiceTell(t->vol, 0);
+        tell = SSFFSRTell(&reader);
+        SSF_ASSERT(SSFFSRService(t->vol, 0, tell, NULL));
+        SSF_ASSERT(SSFFSRServiceTell(t->vol, 0) >= SSF_MAX(cursor, tell));
+        cursor = SSFFSRServiceTell(t->vol, 0);
+
+        /* The cursor may fall below the start (dropped by the ring), never past the end */
+        SSFFSRStat(t->vol, &stat);
+        SSF_ASSERT(cursor <= stat.endOffset);
+        t->records++;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Thread entry point: runs the role of the thread record passed in arg.                         */
+/* --------------------------------------------------------------------------------------------- */
+#ifdef _WIN32
+static DWORD WINAPI _SSFFSRUTThreadMain(LPVOID arg)
+#else /* _WIN32 */
+static void *_SSFFSRUTThreadMain(void *arg)
+#endif /* _WIN32 */
+{
+    SSFFSRUTThread_t *t = (SSFFSRUTThread_t *)arg;
+
+    SSF_REQUIRE(t != NULL);
+
+    if (t->id == 0) _SSFFSRUTWriter(t);
+    else if (t->id < 3u) _SSFFSRUTReaderThread(t);
+    else _SSFFSRUTServicer(t);
+#ifdef _WIN32
+    return 0;
+#else /* _WIN32 */
+    return NULL;
+#endif /* _WIN32 */
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests concurrent calls on one volume; RAM equals Mount after join and cursors survive.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTThreads(void)
+{
+    SSFFSRVol_t vol;
+    uint64_t cursor;
+    uint8_t i;
+#ifdef _WIN32
+    HANDLE handle[SSF_FSR_UT_THREADS];
+#else /* _WIN32 */
+    pthread_t handle[SSF_FSR_UT_THREADS];
+#endif /* _WIN32 */
+
+    _SSFFSRUTFreshVolume(&vol);
+    _ssfFSRUTWriterDone = false;
+    SSF_MUTEX_INIT(_ssfFSRUTDoneMutex);
+    for (i = 0; i < SSF_FSR_UT_THREADS; i++)
+    {
+        memset(&_ssfFSRUTThread[i], 0, sizeof(SSFFSRUTThread_t));
+        _ssfFSRUTThread[i].vol = &vol;
+        _ssfFSRUTThread[i].id = i;
+        _ssfFSRUTThread[i].rand = 0x9e3779b9ul * (i + 1u);
+#ifdef _WIN32
+        handle[i] = CreateThread(NULL, 0, _SSFFSRUTThreadMain, &_ssfFSRUTThread[i], 0, NULL);
+        SSF_ASSERT(handle[i] != NULL);
+#else /* _WIN32 */
+        SSF_ASSERT(pthread_create(&handle[i], NULL, _SSFFSRUTThreadMain,
+                                  &_ssfFSRUTThread[i]) == 0);
+#endif /* _WIN32 */
+    }
+    for (i = 0; i < SSF_FSR_UT_THREADS; i++)
+    {
+#ifdef _WIN32
+        SSF_ASSERT(WaitForSingleObject(handle[i], INFINITE) == WAIT_OBJECT_0);
+        CloseHandle(handle[i]);
+#else /* _WIN32 */
+        SSF_ASSERT(pthread_join(handle[i], NULL) == 0);
+#endif /* _WIN32 */
+    }
+    SSF_MUTEX_DEINIT(_ssfFSRUTDoneMutex);
+
+    /* Everyone did work; the ring wrapped; RAM equals Mount; the cursor survives a remount */
+    SSF_ASSERT((_ssfFSRUTThread[1].records > 0) && (_ssfFSRUTThread[2].records > 0));
+    SSF_ASSERT(_ssfFSRUTThread[3].records > 0);
+    SSF_ASSERT(vol.headSequence > (2u * SSF_FSR_UT_SECTORS));
+    _SSFFSRUTCheckSameAsMount(&vol);
+    cursor = SSFFSRServiceTell(&vol, 0);
+    SSFFSRUnmount(&vol);
+    SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL));
+    SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == cursor);
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+#endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests the argument contracts of SSFFSRFormat().                                          */
 /* --------------------------------------------------------------------------------------------- */
@@ -2133,6 +2358,9 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTReadModel();
     _SSFFSRUTReadEdges();
     _SSFFSRUTService();
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    _SSFFSRUTThreads();
+#endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
     _SSFFSRUTFormatDBC();
     _SSFFSRUTMountDBC();
     _SSFFSRUTRecordDBC();

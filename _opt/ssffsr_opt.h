@@ -4,7 +4,7 @@
 #ifndef SSF_FSR_OPT_H_INCLUDE
 #define SSF_FSR_OPT_H_INCLUDE
 
-#include "ssfport.h"        /* SSF_CONFIG_FSR_UNIT_TEST */
+#include "ssfport.h"        /* SSF_CONFIG_FSR_UNIT_TEST, SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 
 #ifdef __cplusplus
 extern "C" {
@@ -55,6 +55,21 @@ extern "C" {
 /* bool SSF_FSR_PORT_PROGRAM(void *ctx, uint32_t offset, const uint8_t *data, size_t len)  */
 /* bool SSF_FSR_PORT_ERASE(void *ctx, uint32_t offset)                                     */
 #endif
+
+/* Volume lock (stream_plan 18, as ssffs D51, D52): one mutex per mounted volume, held for each */
+/* whole call; empty without thread support. The member is declared only with thread support.   */
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+#define SSF_FSR_THREAD_SYNC_DECLARATION SSF_MUTEX_DECLARATION(mutex)
+#define SSF_FSR_THREAD_SYNC_INIT(vol) SSF_MUTEX_INIT(((vol)->mutex))
+#define SSF_FSR_THREAD_SYNC_DEINIT(vol) SSF_MUTEX_DEINIT(((vol)->mutex))
+#define SSF_FSR_THREAD_SYNC_ACQUIRE(vol) SSF_MUTEX_ACQUIRE(((vol)->mutex))
+#define SSF_FSR_THREAD_SYNC_RELEASE(vol) SSF_MUTEX_RELEASE(((vol)->mutex))
+#else /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
+#define SSF_FSR_THREAD_SYNC_INIT(vol)
+#define SSF_FSR_THREAD_SYNC_DEINIT(vol)
+#define SSF_FSR_THREAD_SYNC_ACQUIRE(vol)
+#define SSF_FSR_THREAD_SYNC_RELEASE(vol)
+#endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 
 #if (SSF_FSR_PROGRAM_UNIT != 1u) && (SSF_FSR_PROGRAM_UNIT != 2u) && \
     (SSF_FSR_PROGRAM_UNIT != 4u) && (SSF_FSR_PROGRAM_UNIT != 8u) && (SSF_FSR_PROGRAM_UNIT != 16u)

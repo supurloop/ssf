@@ -757,11 +757,11 @@ static bool _SSFFSRReaderSkipSector(const SSFFSRVol_t *vol, SSFFSRReader_t *read
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Asserts throughOffset is a record boundary (S34). Accepted when it cannot be checked: below   */
-/* the window, or a header on the way unreadable (decay must not turn a good call into an        */
-/* assert). Asserts only when the offset is found inside a record.                               */
+/* Returns false if throughOffset is found inside a record (S34); true when it cannot be checked */
+/* (below the window, or a header on the way unreadable: decay must not turn a good call into an */
+/* assert).                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRRequireBoundary(const SSFFSRVol_t *vol, uint64_t throughOffset)
+static bool _SSFFSRIsBoundary(const SSFFSRVol_t *vol, uint64_t throughOffset)
 {
     uint8_t buf[SSF_FSR_REC_HDR_SIZE];
     SSFFSRRecHdr_t rec;
@@ -773,16 +773,16 @@ static void _SSFFSRRequireBoundary(const SSFFSRVol_t *vol, uint64_t throughOffse
 
     SSF_REQUIRE(vol != NULL);
 
-    if ((throughOffset < vol->startOffset) || (throughOffset >= vol->endOffset)) return;
-    if (_SSFFSRFindSector(vol, throughOffset, &i, &seq, &start) == false) return;
+    if ((throughOffset < vol->startOffset) || (throughOffset >= vol->endOffset)) return true;
+    if (_SSFFSRFindSector(vol, throughOffset, &i, &seq, &start) == false) return true;
     for (cur = start; cur < throughOffset;)
     {
         if ((SSF_FSR_PORT_READ(vol->ctx, SSF_FSR_SECTOR_OFFSET(i) + pos, buf, sizeof(buf)) ==
-             false) || (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false)) return;
+             false) || (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false)) return true;
         pos += SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
         cur = start + (pos - SSF_FSR_RECORD_AREA);
     }
-    SSF_REQUIRE(cur == throughOffset);
+    return cur == throughOffset;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -964,6 +964,7 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
     _ssfFSRMountCount++;
     if (_ssfFSRMountCount == 0) _ssfFSRMountCount++;
     vol->mountId = _ssfFSRMountCount;
+    SSF_FSR_THREAD_SYNC_INIT(vol);
     vol->magic = SSF_FSR_INIT_MAGIC;
     _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_OK);
     return true;
@@ -977,24 +978,19 @@ void SSFFSRUnmount(SSFFSRVol_t *vol)
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
 
+    SSF_FSR_THREAD_SYNC_DEINIT(vol);
     memset(vol, 0, sizeof(SSFFSRVol_t));
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if data was appended as one record, else false with the reason in *outcomeOpt.   */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
-                  SSFFSROutcome_t *outcomeOpt)
+static bool _SSFFSRAppendBody(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
+                              SSFFSROutcome_t *outcomeOpt)
 {
     SSFFSROutcome_t outcome;
     uint32_t size;
     bool isOpened = false;
-
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
-    SSF_REQUIRE(data != NULL);
-    SSF_REQUIRE((dataLen > 0) && (dataLen <= SSF_FSR_MAX_RECORD));
-    SSF_REQUIRE(vol->encrypted == false);   /* Encrypted records arrive with SS-M07 */
 
     /* A closed head, or one without room for the record: open the next sector first */
     size = SSF_FSR_RECORD_SIZE((uint32_t)dataLen, SSF_FSR_REC_CRC_SIZE);
@@ -1022,17 +1018,34 @@ bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Locked entry point: argument checks, then the body under the volume lock.                     */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
+                  SSFFSROutcome_t *outcomeOpt)
+{
+    bool result;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
+    SSF_REQUIRE(data != NULL);
+    SSF_REQUIRE((dataLen > 0) && (dataLen <= SSF_FSR_MAX_RECORD));
+    SSF_REQUIRE(vol->encrypted == false);   /* Encrypted records arrive with SS-M07 */
+
+    SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+    result = _SSFFSRAppendBody(vol, data, dataLen, outcomeOpt);
+    SSF_FSR_THREAD_SYNC_RELEASE(vol);
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the volume was emptied, else false with the reason in *outcomeOpt.            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
+static bool _SSFFSRResetBody(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
 {
     SSFFSROutcome_t outcome;
     uint64_t cursors[SSF_FSR_CURSOR_SLOTS];
     uint8_t c;
     bool isEmpty;
-
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
 
     /* Nothing to drop and every cursor already at the end: nothing written (S32) */
     isEmpty = (vol->startOffset == vol->endOffset);
@@ -1060,15 +1073,27 @@ bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Fills stat with the volume's window and free space.                                           */
+/* Locked entry point: argument checks, then the body under the volume lock.                     */
 /* --------------------------------------------------------------------------------------------- */
-void SSFFSRStat(SSFFSRVol_t *vol, SSFFSRStat_t *stat)
+bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
 {
-    uint64_t freeLen;
+    bool result;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
-    SSF_REQUIRE(stat != NULL);
+
+    SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+    result = _SSFFSRResetBody(vol, outcomeOpt);
+    SSF_FSR_THREAD_SYNC_RELEASE(vol);
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Fills stat with the volume's window and free space.                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRStatBody(SSFFSRVol_t *vol, SSFFSRStat_t *stat)
+{
+    uint64_t freeLen;
 
     /* The head's room, plus whole sectors that can open before a roll-over drops data */
     freeLen = vol->isHeadClosed ? 0 : (uint64_t)(SSF_FSR_SECTOR_SIZE - vol->headPos);
@@ -1083,17 +1108,25 @@ void SSFFSRStat(SSFFSRVol_t *vol, SSFFSRStat_t *stat)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Initializes reader on vol at the oldest record, the end, or consumer's service cursor.        */
+/* Locked entry point: argument checks, then the body under the volume lock.                     */
 /* --------------------------------------------------------------------------------------------- */
-void SSFFSRReaderInit(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t from,
-                      uint8_t consumer)
+void SSFFSRStat(SSFFSRVol_t *vol, SSFFSRStat_t *stat)
 {
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
-    SSF_REQUIRE(reader != NULL);
-    SSF_REQUIRE((from > SSF_FSR_FROM_MIN) && (from < SSF_FSR_FROM_MAX));
-    SSF_REQUIRE((from != SSF_FSR_FROM_SERVICE) || (consumer < SSF_FSR_MAX_CONSUMERS));
+    SSF_REQUIRE(stat != NULL);
 
+    SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+    _SSFFSRStatBody(vol, stat);
+    SSF_FSR_THREAD_SYNC_RELEASE(vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Initializes reader on vol at the oldest record, the end, or consumer's service cursor.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRReaderInitBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t from,
+                                  uint8_t consumer)
+{
     memset(reader, 0, sizeof(SSFFSRReader_t));
     reader->vol = vol;
     reader->mountId = vol->mountId;
@@ -1104,11 +1137,28 @@ void SSFFSRReaderInit(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t fro
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Locked entry point: argument checks, then the body under the volume lock.                     */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSRReaderInit(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t from,
+                      uint8_t consumer)
+{
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
+    SSF_REQUIRE(reader != NULL);
+    SSF_REQUIRE((from > SSF_FSR_FROM_MIN) && (from < SSF_FSR_FROM_MAX));
+    SSF_REQUIRE((from != SSF_FSR_FROM_SERVICE) || (consumer < SSF_FSR_MAX_CONSUMERS));
+
+    SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+    _SSFFSRReaderInitBody(vol, reader, from, consumer);
+    SSF_FSR_THREAD_SYNC_RELEASE(vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true with the next whole record in buf, else false with the reason in *outcomeOpt.    */
 /* bufSize 0 (buf may then be NULL) asks the next record's length.                               */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf, size_t bufSize,
-                      size_t *recordLen, SSFFSROutcome_t *outcomeOpt)
+static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf,
+                                  size_t bufSize, size_t *recordLen, SSFFSROutcome_t *outcomeOpt)
 {
     uint8_t work[SSF_FSR_REC_HDR_SIZE + SSF_FSR_REC_CRC_SIZE];
     SSFFSRHeader_t hdr;
@@ -1122,13 +1172,6 @@ bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf, si
     uint16_t i;
     uint16_t next;
     bool isGood;
-
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
-    SSF_REQUIRE(_SSFFSRIsReaderOf(reader, vol));
-    SSF_REQUIRE((buf != NULL) || (bufSize == 0));
-    SSF_REQUIRE(recordLen != NULL);
-    SSF_REQUIRE(vol->encrypted == false);   /* Decryption arrives with SS-M07 */
 
     *recordLen = 0;
     for (;;)
@@ -1242,6 +1285,27 @@ bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf, si
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Locked entry point: argument checks, then the body under the volume lock.                     */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf, size_t bufSize,
+                      size_t *recordLen, SSFFSROutcome_t *outcomeOpt)
+{
+    bool result;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
+    SSF_REQUIRE(_SSFFSRIsReaderOf(reader, vol));
+    SSF_REQUIRE((buf != NULL) || (bufSize == 0));
+    SSF_REQUIRE(recordLen != NULL);
+    SSF_REQUIRE(vol->encrypted == false);   /* Decryption arrives with SS-M07 */
+
+    SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+    result = _SSFFSRReadRecordBody(vol, reader, buf, bufSize, recordLen, outcomeOpt);
+    SSF_FSR_THREAD_SYNC_RELEASE(vol);
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns the logical offset of the reader's next record.                                       */
 /* --------------------------------------------------------------------------------------------- */
 uint64_t SSFFSRTell(const SSFFSRReader_t *reader)
@@ -1256,20 +1320,13 @@ uint64_t SSFFSRTell(const SSFFSRReader_t *reader)
 /* Returns true if consumer's records before throughOffset are recorded as serviced, else false  */
 /* with the reason in *outcomeOpt.                                                               */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
-                   SSFFSROutcome_t *outcomeOpt)
+static bool _SSFFSRServiceBody(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
+                               SSFFSROutcome_t *outcomeOpt)
 {
     SSFFSROutcome_t outcome;
     uint64_t cursors[SSF_FSR_CURSOR_SLOTS];
     uint8_t payload[SSF_FSR_SERVICE_LEN];
     uint32_t size;
-
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
-    SSF_REQUIRE(consumer < SSF_FSR_MAX_CONSUMERS);
-    SSF_REQUIRE(throughOffset <= vol->endOffset);
-    SSF_REQUIRE(vol->encrypted == false);   /* Tags arrive with SS-M07 */
-    _SSFFSRRequireBoundary(vol, throughOffset);
 
     /* Nothing new: nothing written */
     if (throughOffset <= vol->serviceCursor[consumer])
@@ -1309,15 +1366,51 @@ bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Locked entry point: argument checks, then the body under the volume lock.                     */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
+                   SSFFSROutcome_t *outcomeOpt)
+{
+    bool result = false;
+    bool isValid;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
+    SSF_REQUIRE(consumer < SSF_FSR_MAX_CONSUMERS);
+    SSF_REQUIRE(vol->encrypted == false);   /* Tags arrive with SS-M07 */
+
+    /* The offset checks read state Append changes: under the lock, released before asserting */
+    SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+    isValid = (throughOffset <= vol->endOffset) && _SSFFSRIsBoundary(vol, throughOffset);
+    if (isValid) result = _SSFFSRServiceBody(vol, consumer, throughOffset, outcomeOpt);
+    SSF_FSR_THREAD_SYNC_RELEASE(vol);
+    SSF_REQUIRE(isValid);
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns consumer's service cursor: the logical offset of its oldest unserviced record.        */
+/* --------------------------------------------------------------------------------------------- */
+static uint64_t _SSFFSRServiceTellBody(SSFFSRVol_t *vol, uint8_t consumer)
+{
+    return vol->serviceCursor[consumer];
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Locked entry point: argument checks, then the body under the volume lock.                     */
 /* --------------------------------------------------------------------------------------------- */
 uint64_t SSFFSRServiceTell(SSFFSRVol_t *vol, uint8_t consumer)
 {
+    uint64_t result;
+
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
     SSF_REQUIRE(consumer < SSF_FSR_MAX_CONSUMERS);
 
-    return vol->serviceCursor[consumer];
+    SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+    result = _SSFFSRServiceTellBody(vol, consumer);
+    SSF_FSR_THREAD_SYNC_RELEASE(vol);
+    return result;
 }
 
 #if SSF_CONFIG_FSR_UNIT_TEST == 1

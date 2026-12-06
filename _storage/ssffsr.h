@@ -158,6 +158,9 @@ typedef struct
     bool encrypted;
     bool isHeadClosed;                 /* Torn tail found: the next Append opens a new sector */
     bool isSpareBlank;                 /* The sector after the head is known erased */
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    SSF_FSR_THREAD_SYNC_DECLARATION;   /* Volume lock (stream_plan 18) */
+#endif
     uint32_t magic;
 } SSFFSRVol_t;
 
@@ -177,6 +180,13 @@ typedef struct
 
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
+/*                                                                                               */
+/* Threads (SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1): every call on a mounted volume holds that    */
+/* volume's lock for the whole call, so calls from several threads are safe. No call on a       */
+/* volume may overlap its Mount or Unmount. A reader is used by one thread at a time; it may be  */
+/* handed to another thread between calls. Format takes no lock: never Format a device range    */
+/* while a volume is mounted on it. Two volumes on one device need the port to lock the bus.     */
+/* No call may be made from an interrupt handler (calls block on flash).                         */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
                   SSFFSROutcome_t *outcomeOpt);

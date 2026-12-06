@@ -33,6 +33,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M05 detailed plan written 2026-12-06 (section 17); S33 (a), S34 (b) approved.
              SS-M05 implemented 2026-12-06 (17.5).
              SS-M06 detailed plan written 2026-12-06 (section 18); S35 (a) approved.
+             SS-M06 implemented 2026-12-06 (18.5).
 
 Contents
   1. Use cases
@@ -1377,3 +1378,29 @@ S35  Readers shared between threads.
 18.4 Done when
   Tests pass in both builds (ASan/UBSan, TSan for the threaded test); thread support 0
   builds and passes; full Linux build.
+
+18.5 Result (2026-12-06)
+  Done. SSF_FSR_THREAD_SYNC_* in _opt/ssffsr_opt.h (empty without thread support; the
+  mutex member is declared only with it); Mount inits the lock on success, Unmount deinits
+  it. Append, Reset, Stat, ReaderInit, ReadRecord, Service and ServiceTell are locked entry
+  points around static bodies (_SSFFSRXxxBody), argument checks before the lock. Service's
+  offset checks (through <= end, record boundary S34) read state Append changes, so they run
+  under the lock (_SSFFSRIsBoundary now returns a bool) and the assert fires after the
+  release. Thread rules, including S35, documented above the API in ssffsr.h.
+  Tests: _SSFFSRUTThreads (a writer of self-describing records with occasional Resets, two
+  FROM_OLDEST readers checking every record is whole, a servicer reading FROM_SERVICE and
+  Servicing through its Tell: the cursor never moves back nor past the end; 1500 writer
+  rounds, the ring wraps; RAM equals Mount after join and the cursor survives a remount;
+  Win32 and pthreads). Records carry their own seed because other threads' service records
+  move the end, so the writer cannot know a record's offset.
+  ThreadSanitizer (clang, driver running only this test): no race at P = 16 and P = 1.
+  Mutation check, 12 mutants: removing the lock from each of the 7 entry points is killed
+  by TSan (Append, Reset, ReadRecord, Service also by the plain test; Stat after a Stat
+  call was added to the servicer); dropping either Service offset check, or asserting
+  inside the lock (leaves the mutex held for Unmount), is killed by the DBC tests. Two
+  survive as equivalent on glibc: Mount without INIT (a zeroed pthread mutex is a valid
+  default mutex) and Unmount without DEINIT (destroying it is a no-op); on Win32 they
+  would be a NULL handle and a handle leak.
+  All tests pass at P = 16, 2 and 1, with ASan/UBSan, at -O3, and with
+  SSF_CONFIG_ENABLE_THREAD_SUPPORT 0; full Linux binary, ssffsr-p1 and ssffsr-p1-asan
+  build and pass.

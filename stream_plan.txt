@@ -34,6 +34,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M05 implemented 2026-12-06 (17.5).
              SS-M06 detailed plan written 2026-12-06 (section 18); S35 (a) approved.
              SS-M06 implemented 2026-12-06 (18.5).
+             SS-M07 detailed plan written 2026-12-06 (section 19); S36 for review.
 
 Contents
   1. Use cases
@@ -54,6 +55,7 @@ Contents
  16. SS-M04 detailed plan: Append, sector open and roll-over, Reset
  17. SS-M05 detailed plan: readers and servicing
  18. SS-M06 detailed plan: thread sync
+ 19. SS-M07 detailed plan: encryption and authentication
 
 
 1. USE CASES
@@ -1404,3 +1406,78 @@ S35  Readers shared between threads.
   All tests pass at P = 16, 2 and 1, with ASan/UBSan, at -O3, and with
   SSF_CONFIG_ENABLE_THREAD_SUPPORT 0; full Linux binary, ssffsr-p1 and ssffsr-p1-asan
   build and pass.
+
+
+19. SS-M07 DETAILED PLAN: ENCRYPTION AND AUTHENTICATION
+------------------------------------------------------
+One commit, TDD. S08 (a): AES-CTR + AES-CMAC, encrypt-then-MAC, 16-byte tag; section 6.
+
+19.1 Scope
+  In : keyed Format and Mount (KEY on a wrong key); subkeys and key check value; encrypted
+       Append, ReadRecord, Service and Mount's head scan; AUTH_FAIL; keys zeroized at
+       Unmount and on a failed Mount; the SS-M01..M05 "until SS-M07" asserts removed.
+  Out: the power-cut and decay suites (SS-V01, SS-V02), docs (SS-M08).
+
+19.2 Findings (checked 2026-12-06)
+  - AES-SIV (ssffs's choice) was considered again now that ssfaessiv exists: its tag is
+    over the plaintext and S2V does not stream, so Mount's check of the head's last record
+    would need a record-sized buffer. S08 stands: CMAC streams over ciphertext on flash.
+  - Keys (as ssffs D17): HKDF-SHA256 of the 32-byte volume key, labels "ssffsr v1 enc"
+    (AES-256 CTR key), "ssffsr v1 mac" (AES-256 CMAC key), "ssffsr v1 kcv" (8 bytes).
+    Different labels from ssffs, so one key on both modules gives unrelated subkeys.
+  - Counter block (16 bytes): sequence (4) || position in sector (4) || 0 (4) || block
+    counter (4, from 0), big endian as ssfaesctr increments; a record of at most 65535
+    bytes uses at most 4096 blocks, so the counter never reaches the position field.
+  - Tag: CMAC over sequence (4) || logical offset (8) || the 8-byte record header (length,
+    type, consumer, CRC) || ciphertext. A record moved, reordered, replayed in another
+    sector, or with its header changed fails. The record's CRC-32 is replaced by the tag;
+    the header CRC stays, so walks and decay checks still work without the key.
+  - Service records use the same path (payload encrypted, type bound by the header).
+  - ReadRecord reads the ciphertext into the caller's buffer, checks the tag over it, then
+    decrypts in place: one flash read. On AUTH_FAIL the buffer is zeroized and the record
+    skipped (as ssffs D20). A bad header CRC stays CORRUPT.
+  - Append cannot program straight from the caller's buffer when encrypting: payload goes
+    through the work buffer in chunks (encrypt, CMAC, program). Unencrypted volumes keep
+    the direct programs.
+  - Mount: the head header's KCV must match the key's (else KEY); window sectors must
+    carry the same KCV (and salt, per S36), else they end the window as a hole would.
+  - Stack: CTR and CMAC contexts hold AES-256 schedules (~250 bytes each) during a record.
+  - The nonce is unique only while the sequence never repeats under the key. Format and
+    Reset keep the sequence rising, but two cases restart it: one key used for two volumes,
+    and a volume's flash erased outside ssffsr (chip erase, reflash) then formatted again
+    with the same key. Either reuses keystream, which reveals the XOR of two plaintexts
+    to anyone holding both ciphertexts. S36.
+
+S36  Keystream reuse after a wipe or with a shared key.
+     (a) Document it: one key per volume, and a new key after the volume's flash is erased
+         outside ssffsr. No API or format change; the app derives per-volume keys (e.g.
+         HKDF of a device key with a volume label).
+     (b) Per-format salt: a keyed Format also takes 16 random bytes from the app, stored in
+         every header (header 80 -> 96 bytes); subkeys and KCV derive from key and salt.
+         Reuse then needs a wipe or shared key and a repeated salt. Format gains a salt
+         argument (NULL without a key); the app needs entropy at Format time only.
+     (c) As (b) with ssffsr drawing the salt from ssfprng: the app still has to seed it, so
+         the API change is the same and ssffsr depends on ssfprng.
+     Recommend (b). The failure is silent and the wipe case is easy to hit with a
+     device-unique key (a factory reflash erases the log, the key stays). (a) leaves it to
+     every integrator to know. The cost is 16 bytes per header and one Format argument.
+
+19.3 Tests
+  Round trips (data and service records) at P = 16 and 1; record bytes checked against an
+  independent CTR/CMAC computation from the plan's layout. Keyed Format then Mount: no key
+  KEY, wrong key KEY, key on an unencrypted volume KEY. Tampering, each AUTH_FAIL with the
+  buffer zeroized and the next record still read: a flipped payload bit, a flipped tag
+  bit, a record header changed with a fixed CRC (length kept), two equal-length records
+  swapped, a whole sector copied into another sector's place with its header fixed up
+  (index, sequence, start), a record replayed from another sector; a bad header CRC stays
+  CORRUPT. Mount: a torn last record (bad tag) closes the head; a service record with a
+  bad tag does not raise the cursor. Nonce uniqueness: many appends with cuts (TORN,
+  SPARSE) and remounts, every counter block used logged through a test hook; no block is
+  used for two different ciphertexts. S36 (b): two Formats with the same key and different
+  salts give different ciphertext for the same records; the salt is checked across the
+  window. Keys zeroized after Unmount and after a failed Mount. Encryption 0 build still
+  passes; DBC for the Format salt argument.
+
+19.4 Done when
+  All tests pass at P = 16 and P = 1 with ASan/UBSan, P = 16 with encryption 0, TSan on the
+  threaded test; full Linux build; mutation check run and recorded.

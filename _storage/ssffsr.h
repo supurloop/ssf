@@ -145,9 +145,19 @@ typedef struct
     void *ctx;
     uint64_t startOffset;              /* Logical offset of the oldest record */
     uint64_t endOffset;                /* Logical offset after the newest record */
-    uint64_t serviceCursor[SSF_FSR_MAX_CONSUMERS];
+    uint64_t streamStart;              /* Head header's stream start (carried to new sectors) */
+    uint64_t headStart;                /* Head sector's start offset */
+    uint64_t serviceCursor[SSF_FSR_CURSOR_SLOTS];  /* Every slot, carried to new sectors */
+    uint32_t headSequence;
+    uint32_t headPos;                  /* Byte in the head sector where the next record goes */
     uint32_t mountId;                  /* Ties readers to this mount */
     uint16_t sectorCount;
+    uint16_t head;                     /* Sector being written */
+    uint16_t oldest;                   /* Oldest sector in the window */
+    uint16_t windowCount;              /* Sectors in the window, head included */
+    bool encrypted;
+    bool isHeadClosed;                 /* Torn tail found: the next Append opens a new sector */
+    bool isSpareBlank;                 /* The sector after the head is known erased */
     uint32_t magic;
 } SSFFSRVol_t;
 

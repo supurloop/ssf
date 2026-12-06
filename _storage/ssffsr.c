@@ -284,6 +284,205 @@ static bool _SSFFSRReadHeader(void *ctx, uint16_t i, SSFFSRHeader_t *hdr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if len bytes at offset read back erased.                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsBlank(void *ctx, uint32_t offset, uint32_t len)
+{
+    uint8_t work[SSF_FSR_WORK_BUF_SIZE];
+    uint32_t done;
+    size_t chunk;
+
+    for (done = 0; done < len; done += (uint32_t)chunk)
+    {
+        chunk = SSF_MIN((size_t)(len - done), sizeof(work));
+        if (SSF_FSR_PORT_READ(ctx, offset + done, work, chunk) == false) return false;
+        if (_SSFFSRIsErased(work, chunk) == false) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the size of the check stored after each record's payload on vol.                      */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSRCheckSize(const SSFFSRVol_t *vol)
+{
+    SSF_REQUIRE(vol != NULL);
+
+    return vol->encrypted ? SSF_FSR_TAG_SIZE : SSF_FSR_REC_CRC_SIZE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if hdr is a version-1 header of this build's geometry for sector i of n.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsHeaderOurs(const SSFFSRHeader_t *hdr, uint16_t i, uint16_t n)
+{
+    SSF_REQUIRE(hdr != NULL);
+
+    return (hdr->version == SSF_FSR_FORMAT_VERSION) &&
+           ((hdr->flags & (uint8_t)~SSF_FSR_HEADER_FLAG_ENCRYPTED) == 0) &&
+           (hdr->programUnit == SSF_FSR_PROGRAM_UNIT) &&
+           (hdr->sectorSize == SSF_FSR_SECTOR_SIZE) && (hdr->sectorCount == n) &&
+           (hdr->sectorIndex == i);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the check of the record at pos in sector i (header rec) is good.              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t pos,
+                                const SSFFSRRecHdr_t *rec)
+{
+    uint8_t work[SSF_FSR_WORK_BUF_SIZE];
+    uint32_t offset = SSF_FSR_SECTOR_OFFSET(i) + pos;
+    uint32_t len = SSF_FSR_REC_HDR_SIZE + rec->length;
+    uint32_t done;
+    uint32_t crc = SSF_CRC32_INITIAL;
+    size_t chunk;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(rec != NULL);
+    SSF_REQUIRE(vol->encrypted == false);   /* Tags arrive with encryption (SS-M07) */
+
+    /* CRC-32 over the record header and the payload, then compare with the stored check */
+    for (done = 0; done < len; done += (uint32_t)chunk)
+    {
+        chunk = SSF_MIN((size_t)(len - done), sizeof(work));
+        if (SSF_FSR_PORT_READ(vol->ctx, offset + done, work, chunk) == false) return false;
+        crc = SSFCRC32(work, chunk, crc);
+    }
+    if (SSF_FSR_PORT_READ(vol->ctx, offset + len, work, SSF_FSR_REC_CRC_SIZE) == false)
+    { return false; }
+    return SSF_GETU32LE(work) == crc;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Walks the head sector's records: sets headPos and isHeadClosed and raises the service         */
+/* cursors from good service records. A torn tail (undecodable header, record past the sector    */
+/* end, bad last check, or anything not blank after the last record) closes the head (S28, S29). */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRScanHead(SSFFSRVol_t *vol)
+{
+    uint8_t buf[SSF_FSR_REC_HDR_SIZE];
+    SSFFSRRecHdr_t rec;
+    uint32_t base;
+    uint32_t pos = SSF_FSR_RECORD_AREA;
+    uint32_t lastPos = 0;
+    uint32_t size;
+    uint64_t through;
+    bool isLast = false;
+    bool isLastGood = false;
+    bool isTorn = false;
+
+    SSF_REQUIRE(vol != NULL);
+
+    base = SSF_FSR_SECTOR_OFFSET(vol->head);
+    memset(&rec, 0, sizeof(rec));
+    while ((SSF_FSR_SECTOR_SIZE - pos) >= SSF_FSR_REC_HDR_SIZE)
+    {
+        /* Erased header: the end; anything else must be a record that fits the sector */
+        if (SSF_FSR_PORT_READ(vol->ctx, base + pos, buf, sizeof(buf)) == false)
+        { isTorn = true; break; }
+        if (_SSFFSRIsErased(buf, sizeof(buf))) break;
+        if (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false) { isTorn = true; break; }
+        size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
+        if (size > (SSF_FSR_SECTOR_SIZE - pos)) { isTorn = true; break; }
+        isLast = true;
+        lastPos = pos;
+        isLastGood = false;
+
+        /* A good service record raises its consumer's cursor (never lowers it) */
+        if (rec.type == SSF_FSR_REC_TYPE_SERVICE)
+        {
+            isLastGood = _SSFFSRIsRecordGood(vol, vol->head, pos, &rec);
+            if (isLastGood && SSF_FSR_PORT_READ(vol->ctx, base + pos + SSF_FSR_REC_HDR_SIZE, buf,
+                                                SSF_FSR_SERVICE_LEN))
+            {
+                through = _SSFFSRGetU64(buf);
+                if (through > vol->serviceCursor[rec.consumer])
+                { vol->serviceCursor[rec.consumer] = through; }
+            }
+        }
+        pos += size;
+    }
+
+    /* A cut inside the last record's program leaves its check bad: end before it (S29) */
+    if ((isTorn == false) && isLast)
+    {
+        if (rec.type == SSF_FSR_REC_TYPE_DATA)
+        { isLastGood = _SSFFSRIsRecordGood(vol, vol->head, lastPos, &rec); }
+        if (isLastGood == false) { isTorn = true; pos = lastPos; }
+    }
+
+    /* A torn program can clear bits after a header that still reads erased (S06 amended) */
+    if ((isTorn == false) &&
+        (_SSFFSRIsBlank(vol->ctx, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false))
+    { isTorn = true; }
+    vol->headPos = pos;
+    vol->isHeadClosed = isTorn;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Rebuilds vol's ring from flash: head, window and head sector (section 15.2). Writes nothing.  */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, bool isKey)
+{
+    SSFFSRHeader_t hdr;
+    SSFFSRHeader_t h;
+    uint64_t nextStart;
+    uint16_t n;
+    uint16_t i;
+    uint16_t j;
+    uint16_t k;
+    bool isAny = false;
+
+    SSF_REQUIRE(vol != NULL);
+
+    /* The head is the newest decodable header of any version */
+    n = vol->sectorCount;
+    memset(&hdr, 0, sizeof(hdr));
+    for (i = 0; i < n; i++)
+    {
+        if (_SSFFSRReadHeader(vol->ctx, i, &h) && ((isAny == false) ||
+                                                   (h.sequence > hdr.sequence)))
+        {
+            memcpy(&hdr, &h, sizeof(hdr));
+            vol->head = i;
+            isAny = true;
+        }
+    }
+    if (isAny == false) return SSF_FSR_OUTCOME_NOT_FORMATTED;
+    if (_SSFFSRIsHeaderOurs(&hdr, vol->head, n) == false) return SSF_FSR_OUTCOME_MISMATCH;
+    vol->encrypted = ((hdr.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != 0);
+    if (vol->encrypted != isKey) return SSF_FSR_OUTCOME_KEY;
+    vol->headSequence = hdr.sequence;
+    vol->headStart = hdr.sectorStart;
+    vol->streamStart = hdr.streamStart;
+    memcpy(vol->serviceCursor, hdr.cursor, sizeof(vol->serviceCursor));
+
+    /* Window: back from the head while each sector continues the ring (S30: stop at a hole) */
+    vol->oldest = vol->head;
+    vol->windowCount = 1;
+    nextStart = hdr.sectorStart;
+    for (k = 1; ((k + 1u) < n) && (k < hdr.sequence); k++)
+    {
+        j = (uint16_t)((vol->head + n - k) % n);
+        if ((_SSFFSRReadHeader(vol->ctx, j, &h) == false) ||
+            (_SSFFSRIsHeaderOurs(&h, j, n) == false) || (h.flags != hdr.flags) ||
+            (h.sequence != (hdr.sequence - k)) || (h.sectorStart < hdr.streamStart) ||
+            (h.sectorStart >= nextStart)) break;
+        vol->oldest = j;
+        vol->windowCount++;
+        nextStart = h.sectorStart;
+    }
+    vol->startOffset = nextStart;
+
+    /* Head sector: end, torn tail, service records */
+    _SSFFSRScanHead(vol);
+    vol->endOffset = vol->headStart + (vol->headPos - SSF_FSR_RECORD_AREA);
+    vol->isSpareBlank = false;
+    return SSF_FSR_OUTCOME_OK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Asserts the port instance matches this build's geometry and holds sectorCount sectors.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRRequirePortGeometry(void *ctxOpt, uint16_t sectorCount)
@@ -436,14 +635,27 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
 bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
                  size_t keyLen, SSFFSROutcome_t *outcomeOpt)
 {
+    SSFFSROutcome_t outcome;
+
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic != SSF_FSR_INIT_MAGIC);
     SSF_REQUIRE(_SSFFSRIsSectorCountValid(sectorCount));
     SSF_REQUIRE(_SSFFSRIsKeyValid(keyOpt, keyLen));
+    _SSFFSRRequirePortGeometry(ctxOpt, sectorCount);
+
+    /* Key check arrives with encryption (SS-M07) */
+    if (keyOpt != NULL) SSF_ERROR();
 
     memset(vol, 0, sizeof(SSFFSRVol_t));
     vol->ctx = ctxOpt;
     vol->sectorCount = sectorCount;
+    outcome = _SSFFSRMountScan(vol, false);
+    if (outcome != SSF_FSR_OUTCOME_OK)
+    {
+        memset(vol, 0, sizeof(SSFFSRVol_t));
+        _SSFFSRSetOutcome(outcomeOpt, outcome);
+        return false;
+    }
 
     /* A new id per mount, never 0, so readers of an earlier mount are rejected */
     _ssfFSRMountCount++;
@@ -499,11 +711,22 @@ bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSRStat(SSFFSRVol_t *vol, SSFFSRStat_t *stat)
 {
+    uint64_t freeLen;
+
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
     SSF_REQUIRE(stat != NULL);
 
-    SSF_ERROR();
+    /* The head's room, plus whole sectors that can open before a roll-over drops data */
+    freeLen = vol->isHeadClosed ? 0 : (uint64_t)(SSF_FSR_SECTOR_SIZE - vol->headPos);
+    freeLen += (uint64_t)(vol->sectorCount - 1u - vol->windowCount) *
+               (uint64_t)(SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA);
+    memset(stat, 0, sizeof(SSFFSRStat_t));
+    stat->startOffset = vol->startOffset;
+    stat->endOffset = vol->endOffset;
+    stat->freeLen = (freeLen > 0xfffffffful) ? 0xfffffffful : (uint32_t)freeLen;
+    stat->sectorCount = vol->sectorCount;
+    stat->encrypted = vol->encrypted;
 }
 
 /* --------------------------------------------------------------------------------------------- */

@@ -27,6 +27,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M02 implemented 2026-12-06 (14.6).
              SS-M03 detailed plan written 2026-12-06 (section 15); S28 (a), S29 (a) approved,
              S30 (b) by request (the window starts after a sector with no header).
+             SS-M03 implemented 2026-12-06 (15.5).
 
 Contents
   1. Use cases
@@ -1046,3 +1047,28 @@ S30  A sector inside the window has no readable header (decayed; S23 one copy).
 
 15.4 Done when
   Tests pass in both builds and with ASan/UBSan (spot-checked); full Linux build.
+
+15.5 Result (2026-12-06)
+  Implemented as planned: Mount (header scan, head checks, window walk, head-sector walk
+  with service records, torn tail), Stat, Unmount; Mount checks the simulator geometry as
+  Format does, and a keyed Mount asserts until SS-M07. The volume keeps the head, window,
+  head position, stream start, every cursor slot, and isHeadClosed / isSpareBlank for
+  Append (SS-M04).
+  Tests: NOT_FORMATTED (blank, foreign), Format then Mount, records in the head, a full
+  head, full and wrapping windows, windows stopped by stream start, sequence, start order,
+  index, program unit, encryption flag and a missing or unreadable header (S30 b);
+  MISMATCH for 7 head defects; KEY; 7 torn-tail kinds and a record running past the last
+  sector (S28, S29, S06 amended); a bad check before the last record is not torn; service
+  cursors raised, never lowered, bad and torn service records ignored; every Mount checked
+  to program and erase nothing. The DBC tests now run on the simulator (the old dummy
+  context would have been caught by the geometry check, masking the argument checks).
+  Checks: module-only driver (-Werror) at P = 16 / 4 KB, P = 1 / 64 KB, P = 16 encryption 0,
+  P = 8 / 512 B, P = 16 with 4 consumers; ASan/UBSan at P = 16, 1 and 8; ninja build of
+  ssf and ssffsr-p1 and ssffsr-p1-asan, both p1 binaries pass; full ./ssf not run.
+  Mutations: 25 run, 24 caught. The survivor is equivalent: a head-walk read failure that
+  does not mark the tail torn is still caught by the blank check over the same unit.
+  Notes where the code refines the plan:
+  - Stat.freeLen with a window of w sectors: head room (0 if closed) + (N - 1 - w) x
+    (sector size - record area).
+  - Service records are read only from the head sector; older sectors' service records
+    are already folded into the head header's cursors when SS-M04 opens a sector.

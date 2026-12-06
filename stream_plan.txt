@@ -11,6 +11,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              S12 (a) approved 2026-12-06. All decisions settled.
              2026-12-06: ssffss goes before the ssffs non-blocking follow-on (fs_plan.txt
              section 16). Task breakdown SS-M01..M08, SS-V01..V04 written (section 11).
+             SS-M01 detailed plan written 2026-12-06 (section 12); S13..S16 for review.
 
 Contents
   1. Use cases
@@ -24,6 +25,7 @@ Contents
   9. Relation to ssffs, resources, testing
  10. Next steps
  11. Task breakdown
+ 12. SS-M01 detailed plan: skeleton and wiring
 
 
 1. USE CASES
@@ -407,3 +409,136 @@ SS-V04  Configuration matrix and measurements: features.sh rows, cross targets, 
 11.3 Suggested order
   SS-M01 -> SS-M02 -> SS-M03 -> SS-M04 -> SS-M05 -> SS-M06 -> SS-M07 -> SS-V01 -> SS-V02
   -> SS-V03 -> SS-V04 -> SS-M08. SS-V01's model and walker start with SS-M04.
+
+
+12. SS-M01 DETAILED PLAN: SKELETON AND WIRING
+---------------------------------------------
+One commit, TDD. New module files plus additive wiring (ssfport.h, ssfoptions.h,
+unittest/main.c, build files, config matrix, ranges.cfg); approving this plan approves those
+edits. No existing module changes behaviour.
+
+12.1 Scope
+  In : ssffss.h with the complete API (prototypes, types, outcome enum); _opt/ssffss_opt.h
+       with the S13 options and #error range checks; ssffss.c with full argument DBC on
+       every function, volume and reader init tracking (magic), stubs per S16; unit test
+       registered and running; build wiring.
+  Out: anything touching flash (port selection arrives with SS-M02, the first flash code),
+       thread sync (SS-M06), encryption (SS-M07), docs (SS-M08, per S16).
+
+12.2 Findings that shape the design (checked 2026-12-06)
+  - FS-M01 conventions apply unchanged (fs_plan.txt 17.2): bool for fallible calls, Opt /
+    Str / Size / Len suffixes, full DBC, magic init tracking, SSF enum MIN/MAX pattern,
+    caller-allocated structs in the header, ctxOpt for single-device ports.
+  - ssfoptions.h always includes ssffs_opt.h, so SSF_FS_* options are visible to ssffss
+    whether or not ssffs is linked; defaults can refer to them (S12).
+  - ssffs selects its port in ssffs.c: with SSF_FS_ENABLE_STORAGE_SIM 1 it includes
+    ssffssim.h and maps SSF_FS_PORT_* to SSFFSSim*; with 0 the app defines SSF_FS_PORT_*.
+  - ssffssim takes its geometry at run time (any sector size, program unit 1..16, volume up
+    to 4 GB), so 64 KB sectors need no simulator change. Its only compile-time options are
+    SSF_FS_SIM_MAX_UNREADABLE / _DECAYED.
+  - ssffs caps SSF_FS_SECTOR_SIZE at 32 KB; ssffss has its own sector size option (S13).
+  - features.sh maps options to headers by prefix: SSF_FS_* -> ssffs_opt.h. SSF_FSS_* does
+    not match that pattern (FSS vs FS_), so a new SSF_FSS_* -> ssffss_opt.h line is needed.
+  - Wiring files: ssfport.h (SSF_CONFIG_FSS_UNIT_TEST, and the unit-test OR list),
+    ssfoptions.h, unittest/main.c (test table), unittest/build-linux.ninja, build.ninja
+    (macOS), build-asan.ninja, tools/cross-test/build-cross.ninja.in,
+    tools/config-matrix/features.sh, tools/stack-usage/ranges.cfg.
+  - Mode per volume (S02) is a Format argument stored on flash; Mount reads it.
+  - No per-sector state in RAM is needed: Mount derives head and start from headers, and
+    Seek finds sectors by binary search over headers (S04). So RAM is fixed whatever the
+    sector count, and no MAX_SECTORS option is needed (SR01).
+
+S13  Options, prefixes and port selection.
+     (a) Own options, prefix SSF_FSS_ (macros, enums) and SSFFSS (functions, types), in
+         _opt/ssffss_opt.h, with chip-level defaults taken from ssffs:
+           SSF_FSS_SECTOR_SIZE         65536   512..16 MB, multiple of the program unit
+           SSF_FSS_PROGRAM_UNIT        = SSF_FS_PROGRAM_UNIT   1, 2, 4, 8 or 16
+           SSF_FSS_MAX_RECORD          4096    1..65535 and <= sector - header - overhead (S05)
+           SSF_FSS_WORK_BUF_SIZE       64      multiple of the program unit
+           SSF_FSS_ENABLE_ENCRYPTION   0 (1 in the unit test build, as ssffs D57)
+           SSF_FSS_ENABLE_STORAGE_SIM  = SSF_FS_ENABLE_STORAGE_SIM
+         Port: with the simulator, ssffss.c maps SSF_FSS_PORT_* to SSFFSSim*; without it,
+         SSF_FSS_PORT_* default to the app's SSF_FS_PORT_* when defined (one port for both
+         modules), else the app defines SSF_FSS_PORT_*.
+     (b) Share ssffs's SSF_FS_PROGRAM_UNIT, SSF_FS_ENABLE_STORAGE_SIM and SSF_FS_PORT_*
+         directly; only stream-specific options are new.
+     (c) Fully independent options with no defaults from ssffs.
+     Recommend (a). One chip and one port configure both modules by default (S12), yet a
+     product with the stream on a different device (e.g. external SPI NOR for logs,
+     internal flash for config) can still override each. (b) cannot express that; (c)
+     duplicates configuration the app must keep in step.
+
+S14  Public API signatures.
+     Recommend:
+       bool SSFFSSFormat(void *ctxOpt, uint16_t sectorCount, SSFFSSMode_t mode,
+                         const uint8_t *keyOpt, size_t keyLen, SSFFSSOutcome_t *outcomeOpt);
+       bool SSFFSSMount(SSFFSSVol_t *vol, void *ctxOpt, uint16_t sectorCount,
+                        const uint8_t *keyOpt, size_t keyLen, SSFFSSOutcome_t *outcomeOpt);
+       void SSFFSSUnmount(SSFFSSVol_t *vol);
+       bool SSFFSSAppend(SSFFSSVol_t *vol, const uint8_t *data, size_t dataLen,
+                         SSFFSSOutcome_t *outcomeOpt);
+       bool SSFFSSReset(SSFFSSVol_t *vol, SSFFSSOutcome_t *outcomeOpt);
+       void SSFFSSStat(SSFFSSVol_t *vol, SSFFSSStat_t *stat);
+       void SSFFSSReaderInit(SSFFSSVol_t *vol, SSFFSSReader_t *reader, bool isAtEnd);
+       bool SSFFSSRead(SSFFSSVol_t *vol, SSFFSSReader_t *reader, uint8_t *buf,
+                       size_t bufSize, size_t *readLen, SSFFSSOutcome_t *outcomeOpt);
+       bool SSFFSSSeek(SSFFSSVol_t *vol, SSFFSSReader_t *reader, uint64_t offset,
+                       SSFFSSOutcome_t *outcomeOpt);
+       uint64_t SSFFSSTell(const SSFFSSReader_t *reader);
+     Notes:
+     - SSFFSSMode_t: SSF_FSS_MODE_RING, SSF_FSS_MODE_BOUNDED (S02).
+     - Logical offsets are uint64_t: they never wrap in a device's life.
+     - SSFFSSStat_t: startOffset, endOffset (the window), mode, sectorCount, freeLen (bytes
+       Append can take before the oldest data is dropped (ring) or FULL (bounded),
+       counting record overhead for maximum-size records).
+     - sectorCount must be SSF_FSS_MIN_SECTORS (3) .. 65535 and the volume at most 4 GB
+       (32-bit port offsets). 3 because one sector is the erase-ahead spare (S07) and a
+       ring of N keeps at least N - 2 full sectors of history after a roll-over.
+     - Read: returns true with *readLen bytes (0 at end, outcome OK). A lost or bad span ends
+       the call: the reader moves past it, *readLen is 0, outcome LOST (overwritten) or
+       CORRUPT / AUTH_FAIL (record skipped); the bytes skipped are the change in Tell, so no
+       extra output is needed. The next call continues reading.
+     - A reader is tied to the volume it was initialized on and to that mount; a Read
+       through an unmounted or different volume asserts. Readers need no deinit.
+     - keyOpt NULL requires keyLen 0, else keyLen must be SSF_FSS_KEY_SIZE (32), as ssffs.
+     Alternatives: ReaderInit taking a start offset (folds in Seek; but Seek is still
+     needed to move a live reader); Read reporting the skipped length through an extra
+     output (redundant with Tell).
+
+S15  Outcome enum.
+     Recommend:
+       SSF_FSS_OUTCOME_MIN = -1, OK, FULL, LOST, CORRUPT, AUTH_FAIL, RANGE, DEVICE,
+       NOT_FORMATTED, MISMATCH, KEY, SSF_FSS_OUTCOME_MAX.
+     - FULL: bounded volume cannot take the Append (nothing written).
+     - LOST: the reader's position was overwritten (Read, Seek below start); it moves to
+       start.
+     - CORRUPT / AUTH_FAIL: a record failed its CRC / tag; skipped (as ssffs).
+     - RANGE: Seek beyond end; the reader does not move.
+     - DEVICE, NOT_FORMATTED, MISMATCH, KEY: as ssffs.
+     Each function sets *outcomeOpt on every path when non-NULL. Alternative: Seek beyond
+     end clamps to end with OK (convenient for "follow the tail", but hides a bad stored
+     offset, which U3 must not ignore).
+
+S16  Follow the FS-M01 precedents.
+     (a) All three: full structs in the public header, fields private (as D62); real DBC
+         then SSF_ERROR() in unfinished functions, Mount/Unmount/ReaderInit/Tell real
+         where they need no flash (as D63; Mount fills the struct without flash access
+         until SS-M03); no ssffss.md until SS-M08 (as D65).
+     (b) As (a) but with a first ssffss.md now, checked by doccheck from the first commit.
+     Recommend (a), as decided for ssffs.
+
+12.3 Constants defined in SS-M01
+  SSF_FSS_KEY_SIZE 32; SSF_FSS_TAG_SIZE 16 (S08); SSF_FSS_MIN_SECTORS 3 (S14).
+
+12.4 Tests (unittest/_storage/ssffss_ut.c)
+  DBC for every function: NULL vol, reader, buffers and outputs; unmounted volume; reader
+  not initialized or initialized on another volume or an earlier mount; keyOpt / keyLen
+  mismatch; a key with encryption compiled out; sectorCount below 3 or a volume over 4 GB;
+  invalid mode; data NULL. Mount then Unmount; double Mount and Unmount of an unmounted
+  volume assert; ReaderInit and Tell on a fresh mount (0).
+
+12.5 Done when
+  Linux build with the build-linux warning flags; the ssffss test runs and passes with a
+  module-only driver (spot-checked); the full binary builds and links; features.sh gains
+  an encryption-off row for ssffss only if the test needs one (decided with S13); other
+  modules unchanged.

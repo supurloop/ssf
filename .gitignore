@@ -9,4 +9,5 @@ build-cov/
 unittest/ssf
 unittest/ssf-*
 unittest/ssffs-p1*
+unittest/ssffsr-p1*
 unittest/tools/tlsc-interop/.cache/

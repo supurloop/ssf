@@ -85,7 +85,7 @@
     <ClCompile>
       <WarningLevel>Level4</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_DEBUG;_CONSOLE;SSF_CONFIG_HAVE_OPENSSL=0;SSF_FS_PROGRAM_UNIT=16;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;SSF_CONFIG_HAVE_OPENSSL=0;SSF_FS_PROGRAM_UNIT=16;SSF_FSR_PROGRAM_UNIT=16;SSF_FSR_SECTOR_SIZE=4096;SSF_FSR_MAX_RECORD=1024;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <DisableSpecificWarnings>4820;5045;%(DisableSpecificWarnings)</DisableSpecificWarnings>
       <AdditionalIncludeDirectories>..\_debug;..\;..\_opt;..\_osal;..\_time;..\_struct;..\_storage;..\_fsm;..\_edc;..\_ecc;..\_codec;..\_crypto;..\_ui;..\_net;.\_codec;.\_crypto;.\_net</AdditionalIncludeDirectories>
@@ -100,7 +100,7 @@
     <ClCompile>
       <WarningLevel>Level4</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_DEBUG;_CONSOLE;SSF_CONFIG_HAVE_OPENSSL=0;SSF_FS_PROGRAM_UNIT=16;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;SSF_CONFIG_HAVE_OPENSSL=0;SSF_FS_PROGRAM_UNIT=16;SSF_FSR_PROGRAM_UNIT=16;SSF_FSR_SECTOR_SIZE=4096;SSF_FSR_MAX_RECORD=1024;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <DisableSpecificWarnings>4820;5045</DisableSpecificWarnings>
       <AdditionalIncludeDirectories>..\_osal;..\_debug;..\_opt;..\_time;..\_crypto;..\_storage;..\_fsm;..\_struct;..\_edc;..\_ecc;..\_codec;..\_ui;..\;..\_net;.\_codec;.\_crypto;.\_net;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -117,7 +117,7 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>NDEBUG;_CONSOLE;SSF_CONFIG_HAVE_OPENSSL=0;SSF_FS_PROGRAM_UNIT=16;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NDEBUG;_CONSOLE;SSF_CONFIG_HAVE_OPENSSL=0;SSF_FS_PROGRAM_UNIT=16;SSF_FSR_PROGRAM_UNIT=16;SSF_FSR_SECTOR_SIZE=4096;SSF_FSR_MAX_RECORD=1024;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <DisableSpecificWarnings>4820;5045;%(DisableSpecificWarnings)</DisableSpecificWarnings>
       <AdditionalIncludeDirectories>..\_debug;..\;..\_opt;..\_osal;..\_time;..\_crypto;..\_struct;..\_storage;..\_fsm;..\_edc;..\_ecc;..\_codec;..\_ui;..\_net;.\_codec;.\_crypto;.\_net</AdditionalIncludeDirectories>
@@ -136,7 +136,7 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>NDEBUG;_CONSOLE;SSF_CONFIG_HAVE_OPENSSL=0;SSF_FS_PROGRAM_UNIT=16;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NDEBUG;_CONSOLE;SSF_CONFIG_HAVE_OPENSSL=0;SSF_FS_PROGRAM_UNIT=16;SSF_FSR_PROGRAM_UNIT=16;SSF_FSR_SECTOR_SIZE=4096;SSF_FSR_MAX_RECORD=1024;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <DisableSpecificWarnings>4820;5045</DisableSpecificWarnings>
       <AdditionalIncludeDirectories>..\_osal;..\_debug;..\_opt;..\_time;..\_codec;..\_crypto;..\_storage;..\_fsm;..\_edc;..\_ecc;..\_struct;..\;..\_ui;..\_net;.\_codec;.\_crypto;.\_net;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>

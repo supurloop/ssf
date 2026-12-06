@@ -37,17 +37,273 @@
 #include "ssf.h"
 #include "ssfassert.h"
 #include "ssffsr.h"
+#include "ssfcrc32.h"
+
+#if SSF_FSR_ENABLE_STORAGE_SIM == 1
+#include "ssffssim.h"
+#define SSF_FSR_PORT_READ(ctx, offset, buf, len) SSFFSSimRead(ctx, offset, buf, len)
+#define SSF_FSR_PORT_PROGRAM(ctx, offset, data, len) SSFFSSimProgram(ctx, offset, data, len)
+#define SSF_FSR_PORT_ERASE(ctx, offset) SSFFSSimErase(ctx, offset)
+#endif /* SSF_FSR_ENABLE_STORAGE_SIM */
+#if !defined(SSF_FSR_PORT_READ) || !defined(SSF_FSR_PORT_PROGRAM) || !defined(SSF_FSR_PORT_ERASE)
+#error SSF_FSR_ENABLE_STORAGE_SIM is 0: define SSF_FSR_PORT_READ, _PROGRAM and _ERASE.
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_FSR_INIT_MAGIC (0x52534653ul)    /* 'SFSR' */
 #define SSF_FSR_READER_MAGIC (0x44525346ul)  /* 'FSRD' */
+#define SSF_FSR_HEADER_MAGIC (0x52534653ul)  /* 'S','F','S','R' on flash */
+#define SSF_FSR_SECTOR_OFFSET(i) ((uint32_t)(i) * (uint32_t)SSF_FSR_SECTOR_SIZE)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Module variables                                                                              */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _ssfFSRMountCount;     /* Source of mount ids that tie readers to a mount */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Stores v at p as 8 little-endian bytes.                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRPutU64(uint8_t *p, uint64_t v)
+{
+    SSF_PUTU32LE(&p[0], (uint32_t)v);
+    SSF_PUTU32LE(&p[4], (uint32_t)(v >> 32));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the 8 little-endian bytes at p.                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static uint64_t _SSFFSRGetU64(const uint8_t *p)
+{
+    return ((uint64_t)SSF_GETU32LE(&p[4]) << 32) | (uint64_t)SSF_GETU32LE(&p[0]);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Stores v at p as 2 little-endian bytes.                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRPutU16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the 2 little-endian bytes at p.                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFFSRGetU16(const uint8_t *p)
+{
+    return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if every byte of buf is erased (0xff).                                           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsErased(const uint8_t *buf, size_t len)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++) { if (buf[i] != 0xffu) return false; }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Encodes hdr into the SSF_FSR_RECORD_AREA bytes programmed for a sector header (S23); the      */
+/* bytes after the CRC are zero padding.                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRHeaderEncode(const SSFFSRHeader_t *hdr, uint8_t *buf, size_t bufSize)
+{
+    uint8_t c;
+
+    SSF_REQUIRE(hdr != NULL);
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufSize >= SSF_FSR_RECORD_AREA);
+
+    memset(buf, 0, SSF_FSR_RECORD_AREA);
+    SSF_PUTU32LE(&buf[0], SSF_FSR_HEADER_MAGIC);
+    buf[4] = hdr->version;
+    buf[5] = hdr->flags;
+    buf[6] = hdr->programUnit;
+    SSF_PUTU32LE(&buf[8], hdr->sectorSize);
+    _SSFFSRPutU16(&buf[12], hdr->sectorCount);
+    _SSFFSRPutU16(&buf[14], hdr->sectorIndex);
+    SSF_PUTU32LE(&buf[16], hdr->sequence);
+    _SSFFSRPutU64(&buf[20], hdr->sectorStart);
+    _SSFFSRPutU64(&buf[28], hdr->streamStart);
+    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
+    {
+        _SSFFSRPutU64(&buf[36u + (8u * c)], hdr->cursor[c]);
+    }
+    memcpy(&buf[68], hdr->kcv, SSF_FSR_KCV_SIZE);
+    SSF_PUTU32LE(&buf[76], SSFCRC32(buf, 76u, SSF_CRC32_INITIAL));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if buf holds a sector header (magic and CRC good), decoded into hdr; version,    */
+/* flags and geometry are returned as stored for the caller to judge.                            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRHeaderDecode(const uint8_t *buf, size_t bufLen, SSFFSRHeader_t *hdr)
+{
+    uint8_t c;
+
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufLen >= SSF_FSR_HEADER_SIZE);
+    SSF_REQUIRE(hdr != NULL);
+
+    memset(hdr, 0, sizeof(SSFFSRHeader_t));
+    if (SSF_GETU32LE(&buf[0]) != SSF_FSR_HEADER_MAGIC) return false;
+    if (SSF_GETU32LE(&buf[76]) != SSFCRC32(buf, 76u, SSF_CRC32_INITIAL)) return false;
+    hdr->version = buf[4];
+    hdr->flags = buf[5];
+    hdr->programUnit = buf[6];
+    hdr->sectorSize = SSF_GETU32LE(&buf[8]);
+    hdr->sectorCount = _SSFFSRGetU16(&buf[12]);
+    hdr->sectorIndex = _SSFFSRGetU16(&buf[14]);
+    hdr->sequence = SSF_GETU32LE(&buf[16]);
+    hdr->sectorStart = _SSFFSRGetU64(&buf[20]);
+    hdr->streamStart = _SSFFSRGetU64(&buf[28]);
+    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
+    {
+        hdr->cursor[c] = _SSFFSRGetU64(&buf[36u + (8u * c)]);
+    }
+    memcpy(hdr->kcv, &buf[68], SSF_FSR_KCV_SIZE);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if rec is a record header the decoder accepts (S25).                             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsRecHdrValid(const SSFFSRRecHdr_t *rec)
+{
+    SSF_REQUIRE(rec != NULL);
+
+    if (rec->type == SSF_FSR_REC_TYPE_DATA)
+    {
+        return (rec->length > 0) && (rec->length <= SSF_FSR_MAX_RECORD) && (rec->consumer == 0);
+    }
+    if (rec->type == SSF_FSR_REC_TYPE_SERVICE)
+    {
+        return (rec->length == SSF_FSR_SERVICE_LEN) && (rec->consumer < SSF_FSR_CURSOR_SLOTS);
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Encodes rec into the SSF_FSR_REC_HDR_SIZE bytes of a record header (S25).                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRRecHdrEncode(const SSFFSRRecHdr_t *rec, uint8_t *buf, size_t bufSize)
+{
+    SSF_REQUIRE(rec != NULL);
+    SSF_REQUIRE(_SSFFSRIsRecHdrValid(rec));
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufSize >= SSF_FSR_REC_HDR_SIZE);
+
+    _SSFFSRPutU16(&buf[0], rec->length);
+    buf[2] = rec->type;
+    buf[3] = rec->consumer;
+    SSF_PUTU32LE(&buf[4], SSFCRC32(buf, 4u, SSF_CRC32_INITIAL));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if buf holds a valid record header (CRC, type, length, consumer), decoded into   */
+/* rec.                                                                                          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRRecHdrDecode(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_t *rec)
+{
+    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufLen >= SSF_FSR_REC_HDR_SIZE);
+    SSF_REQUIRE(rec != NULL);
+
+    memset(rec, 0, sizeof(SSFFSRRecHdr_t));
+    if (SSF_GETU32LE(&buf[4]) != SSFCRC32(buf, 4u, SSF_CRC32_INITIAL)) return false;
+    rec->length = _SSFFSRGetU16(&buf[0]);
+    rec->type = buf[2];
+    rec->consumer = buf[3];
+    if (_SSFFSRIsRecHdrValid(rec)) return true;
+    memset(rec, 0, sizeof(SSFFSRRecHdr_t));
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if len bytes of data were programmed at offset and read back equal.              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRProgramVerify(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
+{
+    uint8_t work[SSF_FSR_WORK_BUF_SIZE];
+    size_t done;
+    size_t chunk;
+
+    SSF_REQUIRE(data != NULL);
+    SSF_REQUIRE((len > 0) && ((len % SSF_FSR_PROGRAM_UNIT) == 0));
+
+    if (SSF_FSR_PORT_PROGRAM(ctx, offset, data, len) == false) return false;
+    for (done = 0; done < len; done += chunk)
+    {
+        chunk = SSF_MIN(len - done, sizeof(work));
+        if (SSF_FSR_PORT_READ(ctx, offset + (uint32_t)done, work, chunk) == false) return false;
+        if (memcmp(work, &data[done], chunk) != 0) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i was erased and reads back fully erased.                              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSREraseVerify(void *ctx, uint16_t i)
+{
+    uint8_t work[SSF_FSR_WORK_BUF_SIZE];
+    uint32_t done;
+    size_t chunk;
+
+    if (SSF_FSR_PORT_ERASE(ctx, SSF_FSR_SECTOR_OFFSET(i)) == false) return false;
+    for (done = 0; done < SSF_FSR_SECTOR_SIZE; done += (uint32_t)chunk)
+    {
+        chunk = SSF_MIN((size_t)(SSF_FSR_SECTOR_SIZE - done), sizeof(work));
+        if (SSF_FSR_PORT_READ(ctx, SSF_FSR_SECTOR_OFFSET(i) + done, work, chunk) == false)
+        { return false; }
+        if (_SSFFSRIsErased(work, chunk) == false) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i's header reads and decodes into hdr (any version).                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRReadHeader(void *ctx, uint16_t i, SSFFSRHeader_t *hdr)
+{
+    uint8_t buf[SSF_FSR_HEADER_SIZE];
+
+    SSF_REQUIRE(hdr != NULL);
+
+    if (SSF_FSR_PORT_READ(ctx, SSF_FSR_SECTOR_OFFSET(i), buf, sizeof(buf)) == false)
+    {
+        memset(hdr, 0, sizeof(SSFFSRHeader_t));
+        return false;
+    }
+    return _SSFFSRHeaderDecode(buf, sizeof(buf), hdr);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts the port instance matches this build's geometry and holds sectorCount sectors.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRRequirePortGeometry(void *ctxOpt, uint16_t sectorCount)
+{
+#if SSF_FSR_ENABLE_STORAGE_SIM == 1
+    uint16_t simSectorCount;
+    size_t simSectorSize;
+    size_t simProgramUnit;
+
+    SSF_REQUIRE(ctxOpt != NULL);
+    SSFFSSimGetGeometry((const SSFFSSim_t *)ctxOpt, &simSectorCount, &simSectorSize,
+                        &simProgramUnit);
+    SSF_REQUIRE((simSectorSize == SSF_FSR_SECTOR_SIZE) &&
+                (simProgramUnit == SSF_FSR_PROGRAM_UNIT));
+    SSF_REQUIRE(simSectorCount >= sectorCount);
+#else
+    SSF_UNUSED_PTR(ctxOpt);
+    SSF_UNUSED_INT(sectorCount);
+#endif /* SSF_FSR_ENABLE_STORAGE_SIM */
+}
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if sectorCount is at least the minimum and the volume fits 32-bit offsets.       */
@@ -105,13 +361,73 @@ static void _SSFFSRSetOutcome(SSFFSROutcome_t *outcomeOpt, SSFFSROutcome_t outco
 bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
                   SSFFSROutcome_t *outcomeOpt)
 {
+    SSFFSRHeader_t hdr;
+    uint8_t buf[SSF_FSR_RECORD_AREA];
+    uint32_t maxSequence = 0;
+    uint64_t newStart = 0;
+    uint16_t head = 0;
+    uint16_t i;
+    uint8_t c;
+    bool isAnyValid = false;
+
     SSF_REQUIRE(_SSFFSRIsSectorCountValid(sectorCount));
     SSF_REQUIRE(_SSFFSRIsKeyValid(keyOpt, keyLen));
+    _SSFFSRRequirePortGeometry(ctxOpt, sectorCount);
 
-    SSF_UNUSED_PTR(ctxOpt);
-    SSF_UNUSED_PTR(outcomeOpt);
-    SSF_ERROR();
-    return false;
+    /* Key check value derivation arrives with encryption (SS-M07) */
+    if (keyOpt != NULL) SSF_ERROR();
+
+    /* Read only: the newest sequence, where it is, and an offset beyond every old record */
+    for (i = 0; i < sectorCount; i++)
+    {
+        if ((_SSFFSRReadHeader(ctxOpt, i, &hdr) == false) ||
+            (hdr.version != SSF_FSR_FORMAT_VERSION)) continue;
+        if (hdr.sectorStart > (0xffffffffffffffffull - hdr.sectorSize))
+        {
+            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_MISMATCH);
+            return false;
+        }
+        if ((hdr.sectorStart + hdr.sectorSize) > newStart)
+        { newStart = hdr.sectorStart + hdr.sectorSize; }
+        if ((isAnyValid == false) || (hdr.sequence > maxSequence))
+        {
+            maxSequence = hdr.sequence;
+            head = i;
+            isAnyValid = true;
+        }
+    }
+
+    /* A sequence that cannot rise would reuse nonces: refuse with no flash activity */
+    if (maxSequence == 0xfffffffful)
+    {
+        _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_MISMATCH);
+        return false;
+    }
+
+    /* The new head follows the old head (the old erase-ahead spare), else sector 0 (S24) */
+    if (isAnyValid) head = (uint16_t)((head + 1u) % sectorCount);
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.version = SSF_FSR_FORMAT_VERSION;
+    hdr.programUnit = SSF_FSR_PROGRAM_UNIT;
+    hdr.sectorSize = SSF_FSR_SECTOR_SIZE;
+    hdr.sectorCount = sectorCount;
+    hdr.sectorIndex = head;
+    hdr.sequence = maxSequence + 1u;
+    hdr.sectorStart = newStart;
+    hdr.streamStart = newStart;
+    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) hdr.cursor[c] = newStart;
+    _SSFFSRHeaderEncode(&hdr, buf, sizeof(buf));
+
+    /* Erase and write the head, then erase the next sector as the erase-ahead spare (S07) */
+    if ((_SSFFSREraseVerify(ctxOpt, head) == false) ||
+        (_SSFFSRProgramVerify(ctxOpt, SSF_FSR_SECTOR_OFFSET(head), buf, sizeof(buf)) == false) ||
+        (_SSFFSREraseVerify(ctxOpt, (uint16_t)((head + 1u) % sectorCount)) == false))
+    {
+        _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_DEVICE);
+        return false;
+    }
+    _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_OK);
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -268,3 +584,28 @@ uint64_t SSFFSRServiceTell(SSFFSRVol_t *vol, uint8_t consumer)
 
     return vol->serviceCursor[consumer];
 }
+
+#if SSF_CONFIG_FSR_UNIT_TEST == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Unit test hooks for the on-flash encoders and decoders.                                       */
+/* --------------------------------------------------------------------------------------------- */
+void _SSFFSRHeaderEncodeForTest(const SSFFSRHeader_t *hdr, uint8_t *buf, size_t bufSize)
+{
+    _SSFFSRHeaderEncode(hdr, buf, bufSize);
+}
+
+bool _SSFFSRHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRHeader_t *hdr)
+{
+    return _SSFFSRHeaderDecode(buf, bufLen, hdr);
+}
+
+void _SSFFSRRecHdrEncodeForTest(const SSFFSRRecHdr_t *rec, uint8_t *buf, size_t bufSize)
+{
+    _SSFFSRRecHdrEncode(rec, buf, bufSize);
+}
+
+bool _SSFFSRRecHdrDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_t *rec)
+{
+    return _SSFFSRRecHdrDecode(buf, bufLen, rec);
+}
+#endif /* SSF_CONFIG_FSR_UNIT_TEST */

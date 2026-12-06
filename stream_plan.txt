@@ -24,6 +24,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M02 detailed plan written 2026-12-06 (section 14). S23 (one header copy),
              S24 (a), S25, S27 (a) approved; S26 (b) by request (readers skip to the next
              sector), so S06 amended (a torn tail opens a new sector).
+             SS-M02 implemented 2026-12-06 (14.6).
 
 Contents
   1. Use cases
@@ -927,3 +928,31 @@ S27  Test builds.
 
 14.5 Done when
   Tests pass in both S27 builds and with ASan/UBSan (spot-checked); full Linux binary builds.
+
+14.6 Result (2026-12-06)
+  Implemented as planned with S23 one copy. Port selection (simulator or SSF_FSR_PORT_*),
+  header and record-header codecs with _SSFFSR...ForTest hooks, program/erase verify,
+  SSFFSRFormat (unencrypted), simulator geometry check, the S27 builds: main cflags (linux,
+  macOS, asan, cross, vcxproj) add SSF_FSR_PROGRAM_UNIT 16, SECTOR_SIZE 4096, MAX_RECORD
+  1024; ssffsr-p1 / ssffsr-p1-asan (unittest/_storage/ssffsr_p1_main.c, defaults: P = 1,
+  64 KB) are extra default targets of build-linux.ninja / build-asan.ninja, run by hand
+  next to ./ssf; .gitignore gains unittest/ssffsr-p1*. ssfcrc32 is now a dependency.
+  Checks: module-only driver (-Werror) at P = 16 / 4 KB, P = 1 / 64 KB, P = 16 encryption 0,
+  P = 8 / 512 B sectors / 100 B records; ASan/UBSan at P = 16 and 1; ninja builds of ssf,
+  ssffsr-p1 and ssffsr-p1-asan, both p1 binaries pass; full ./ssf not run; cross template
+  edited but not run (SS-V04). Mutations caught (11): head not advanced, spare not erased,
+  start bound without the sector size, version not checked, header CRC not checked,
+  sequence exhaustion, record-header validity (2), cursors not set to the start, newest
+  sequence chosen wrongly.
+  Notes where the code refines the plan:
+  - Format: ops are erase head, program header, erase spare (3); a cut before the header
+    program leaves every old sector unchanged (tested for clean, torn and sparse cuts).
+  - The start bound uses each old header's own sector size, and any version-1 header
+    counts (another geometry too); other versions are ignored, as ssffs. A start offset
+    that would overflow 64 bits, or a sequence at 0xFFFFFFFF, returns MISMATCH with no
+    flash activity.
+  - New volumes set every service cursor slot to the start offset.
+  - An unreadable header counts as no header (that sector may become the head; erase
+    clears the mark).
+  - The exact record bound is a compile-time #error: RECORD_SIZE(MAX_RECORD, check size
+    of the build) <= SECTOR_SIZE - RECORD_AREA.

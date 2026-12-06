@@ -21,7 +21,8 @@ includes = -I.. -I../_time -I../_codec -I../_crypto -I../_ecc -I../_edc -I../_fs
     -I../_debug -I../_storage -I../_struct -I../_ui -I../_osal -I../_opt -I../_net $
     -I_codec -I_crypto -I_net
 
-cflags = $cflags_common -Wlogical-op @CFLAGS@ -DSSF_FS_PROGRAM_UNIT=16
+cflags = $cflags_common -Wlogical-op @CFLAGS@ -DSSF_FS_PROGRAM_UNIT=16 $
+    -DSSF_FSR_PROGRAM_UNIT=16 -DSSF_FSR_SECTOR_SIZE=4096 -DSSF_FSR_MAX_RECORD=1024
 cflags_p1 = $cflags_common -Wlogical-op @CFLAGS@ -DSSF_FS_PROGRAM_UNIT=1
 ldflags = @LDFLAGS@
 

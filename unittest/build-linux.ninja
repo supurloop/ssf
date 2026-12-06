@@ -16,7 +16,8 @@ includes = -I.. -I../_time -I../_codec -I../_crypto -I../_ecc -I../_edc -I../_fs
     -I../_debug -I../_storage -I../_struct -I../_ui -I../_osal -I../_opt -I../_net $
     -I_codec -I_crypto -I_net
 
-cflags = $cflags_common -Wlogical-op -O3 -DSSF_FS_PROGRAM_UNIT=16
+cflags = $cflags_common -Wlogical-op -O3 -DSSF_FS_PROGRAM_UNIT=16 $
+    -DSSF_FSR_PROGRAM_UNIT=16 -DSSF_FSR_SECTOR_SIZE=4096 -DSSF_FSR_MAX_RECORD=1024
 cflags_p1 = $cflags_common -Wlogical-op -O3 -DSSF_FS_PROGRAM_UNIT=1
 ldflags = -lm -lpthread -lcrypto
 
@@ -307,4 +308,19 @@ build ssffs-p1: link $builddir/p1/ssffs_p1_main.o $builddir/p1/ssffs.o $
     $builddir/_crypto/ssfaesctr.o $builddir/_crypto/ssfhkdf.o $builddir/_crypto/ssfhmac.o $
     $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o
 
-default ssf ssffs-p1
+# ssffsr at its defaults (program unit 1, 64 KB sectors, stream_plan S27); the main binary
+# builds ssffsr at program unit 16 with 4 KB sectors
+build $builddir/p1/ssffsr.o:         cc_obj ../_storage/ssffsr.c
+    cflags = $cflags_p1
+build $builddir/p1/ssffsr_ut.o:      cc_obj _storage/ssffsr_ut.c
+    cflags = $cflags_p1
+build $builddir/p1/ssffsr_p1_main.o: cc_obj _storage/ssffsr_p1_main.c
+    cflags = $cflags_p1
+build ssffsr-p1: link $builddir/p1/ssffsr_p1_main.o $builddir/p1/ssffsr.o $
+    $builddir/p1/ssffsr_ut.o $builddir/_storage/ssffssim.o $builddir/ssfport.o $
+    $builddir/_edc/ssfcrc32.o $builddir/_crypto/ssfprng.o $builddir/_crypto/ssfaes.o $
+    $builddir/_crypto/ssfcrypt.o $builddir/_crypto/ssfaessiv.o $builddir/_crypto/ssfaescmac.o $
+    $builddir/_crypto/ssfaesctr.o $builddir/_crypto/ssfhkdf.o $builddir/_crypto/ssfhmac.o $
+    $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o
+
+default ssf ssffs-p1 ssffsr-p1

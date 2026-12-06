@@ -49,6 +49,33 @@ extern "C" {
 #define SSF_FSR_TAG_SIZE    (16u)      /* AES-CMAC tag stored with each encrypted record (S08) */
 #define SSF_FSR_MIN_SECTORS (3u)       /* Erase-ahead spare, head, and one sector of history */
 
+/* On-flash format (S23, S25): little endian, records padded to SSF_FSR_PROGRAM_UNIT */
+#define SSF_FSR_FORMAT_VERSION (1u)
+#define SSF_FSR_KCV_SIZE (8u)                   /* Key check value in each sector header */
+#define SSF_FSR_CURSOR_SLOTS (4u)               /* Service cursors in each header (S18 maximum) */
+#define SSF_FSR_ROUND_UP_PU(n) \
+    ((((n) + SSF_FSR_PROGRAM_UNIT - 1u) / SSF_FSR_PROGRAM_UNIT) * SSF_FSR_PROGRAM_UNIT)
+#define SSF_FSR_HEADER_SIZE (80u)               /* Encoded sector header, CRC included */
+#define SSF_FSR_RECORD_AREA SSF_FSR_ROUND_UP_PU(SSF_FSR_HEADER_SIZE)  /* First record byte */
+#define SSF_FSR_HEADER_FLAG_ENCRYPTED (0x01u)
+#define SSF_FSR_REC_HDR_SIZE (8u)               /* Encoded record header, CRC included */
+#define SSF_FSR_REC_CRC_SIZE (4u)               /* Record check on unencrypted volumes */
+#define SSF_FSR_REC_TYPE_DATA (0xa5u)
+#define SSF_FSR_REC_TYPE_SERVICE (0x5cu)
+#define SSF_FSR_SERVICE_LEN (8u)                /* Service record payload: throughOffset */
+/* Programmed size of a record of len payload bytes, check of checkSize bytes */
+#define SSF_FSR_RECORD_SIZE(len, checkSize) \
+    SSF_FSR_ROUND_UP_PU(SSF_FSR_REC_HDR_SIZE + (len) + (checkSize))
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+#define SSF_FSR_MAX_CHECK_SIZE SSF_FSR_TAG_SIZE
+#else
+#define SSF_FSR_MAX_CHECK_SIZE SSF_FSR_REC_CRC_SIZE
+#endif
+#if SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD, SSF_FSR_MAX_CHECK_SIZE) > \
+    (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA)
+#error SSF_FSR_MAX_RECORD plus record overhead must fit the record area of a sector.
+#endif
+
 /* --------------------------------------------------------------------------------------------- */
 /* Typedefs                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
@@ -87,6 +114,30 @@ typedef struct
     uint16_t sectorCount;
     bool encrypted;
 } SSFFSRStat_t;
+
+/* RAM form of a sector header (S23); the decoder returns version and geometry as stored */
+typedef struct
+{
+    uint8_t version;
+    uint8_t flags;
+    uint8_t programUnit;
+    uint32_t sectorSize;
+    uint16_t sectorCount;
+    uint16_t sectorIndex;
+    uint32_t sequence;
+    uint64_t sectorStart;
+    uint64_t streamStart;
+    uint64_t cursor[SSF_FSR_CURSOR_SLOTS];
+    uint8_t kcv[SSF_FSR_KCV_SIZE];
+} SSFFSRHeader_t;
+
+/* RAM form of a record header (S25) */
+typedef struct
+{
+    uint16_t length;
+    uint8_t type;
+    uint8_t consumer;
+} SSFFSRRecHdr_t;
 
 /* Caller allocated; fields are private to ssffsr */
 typedef struct
@@ -135,6 +186,10 @@ uint64_t SSFFSRServiceTell(SSFFSRVol_t *vol, uint8_t consumer);
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_FSR_UNIT_TEST == 1
 void SSFFSRUnitTest(void);
+void _SSFFSRHeaderEncodeForTest(const SSFFSRHeader_t *hdr, uint8_t *buf, size_t bufSize);
+bool _SSFFSRHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRHeader_t *hdr);
+void _SSFFSRRecHdrEncodeForTest(const SSFFSRRecHdr_t *rec, uint8_t *buf, size_t bufSize);
+bool _SSFFSRRecHdrDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_t *rec);
 #endif /* SSF_CONFIG_FSR_UNIT_TEST */
 
 #ifdef __cplusplus

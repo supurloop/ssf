@@ -28,7 +28,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M03 detailed plan written 2026-12-06 (section 15); S28 (a), S29 (a) approved,
              S30 (b) by request (the window starts after a sector with no header).
              SS-M03 implemented 2026-12-06 (15.5).
-             SS-M04 detailed plan written 2026-12-06 (section 16); S31, S32 for review.
+             SS-M04 detailed plan written 2026-12-06 (section 16); S31 (a), S32 (a) approved.
 
 Contents
   1. Use cases
@@ -1126,6 +1126,7 @@ rebuild from flash (the SS-V01 invariant starts here).
     Reset with nothing to drop is per S32.
 
 S31  When the erase-ahead of the new spare runs in an Append that opens a sector.
+     APPROVED 2026-12-06: (a), after the record.
      (a) After the record is programmed: header, record, then erase. The record is on
          flash before the long erase, so a power loss during the erase (or a brown-out
          "last gasp" Append) keeps it. An erase failure there does not fail the Append
@@ -1137,6 +1138,7 @@ S31  When the erase-ahead of the new spare runs in an Append that opens a sector
      fails needs, and S09 already assumes erases succeed.
 
 S32  Reset when the stream is already empty (start = end) and every cursor is at end.
+     APPROVED 2026-12-06: (a), UNCHANGED, nothing written.
      (a) Return true with UNCHANGED, nothing written.
      (b) Always open a new sector (one erase each call).
      Recommend (a), as Service returns UNCHANGED for nothing new. A Reset called on every

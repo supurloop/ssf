@@ -8,7 +8,9 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              sketch and decisions S01..S12 written for review (sections 1..8).
              S01..S08 (a) approved 2026-12-06. S09, S10 decided by request 2026-12-06:
              erase failures assumed not to occur; no wear tracking. S11 by request: ssffss.
-             S12 (a) approved 2026-12-06. All decisions settled; task breakdown next.
+             S12 (a) approved 2026-12-06. All decisions settled.
+             2026-12-06: ssffss goes before the ssffs non-blocking follow-on (fs_plan.txt
+             section 16). Task breakdown SS-M01..M08, SS-V01..V04 written (section 11).
 
 Contents
   1. Use cases
@@ -21,6 +23,7 @@ Contents
   8. Decisions S01..S12
   9. Relation to ssffs, resources, testing
  10. Next steps
+ 11. Task breakdown
 
 
 1. USE CASES
@@ -316,3 +319,91 @@ S12  Port and geometry configuration.
 2. Task breakdown (skeleton, format and Mount, Append, readers and Seek, ring and Reset,
    encryption, docs; power-cut, decay and endurance suites), then per-task plans as for
    ssffs.
+
+
+11. TASK BREAKDOWN (DRAFT 2026-12-06)
+-------------------------------------
+Names: module ssffss (_storage/ssffss.{h,c,md}, _opt/ssffss_opt.h,
+unittest/_storage/ssffss_ut.c). Simulator: ssffssim, shared with ssffs.
+
+Rules for every task, as fs_plan.txt section 15: one commit that builds and leaves every
+other module unchanged in behaviour; TDD; a detailed per-task plan written when the task
+starts, its open points asked one at a time; done means spot-checked with a module-only
+driver, the full ./ssf run only when asked.
+Wiring points (as ssffs): ssfport.h (SSF_CONFIG_FSS_UNIT_TEST), ssfoptions.h, unittest/main.c,
+unittest build scripts, unittest/tools/config-matrix rows, _storage/README.md, top-level
+README Storage row.
+
+Known points for the per-task plans:
+- ssffs limits SSF_FS_SECTOR_SIZE to 512..32 KB; ssffss needs 64 KB (and the simulator at
+  64 KB). Port offsets are uint32_t (volumes up to 4 GB).
+- The simulator is enabled and its program unit set through ssffs options
+  (SSF_FS_ENABLE_STORAGE_SIM, SSF_FS_PROGRAM_UNIT). ssffss's port macros default to the
+  ssffs ones (S12); whether ssffss needs its own program unit option is an SS-M01 point.
+
+11.1 The module
+
+SS-M01  Skeleton and wiring.
+  Change : ssffss.h/.c with the public API as stubs (Format, Mount, Unmount, Append,
+           ReaderInit, Read, Seek, Tell, Reset, Stat); volume, reader, outcome and stat types;
+           _opt/ssffss_opt.h (sector size default 64 KB, max sectors, max record S05,
+           encryption enable, port macros defaulting to ssffs's, S12); all wiring points.
+  Test   : Builds; DBC asserts on bad arguments; test registered and running.
+
+SS-M02  On-flash format and Format.
+  Change : Sector header encode/decode (section 4: two copies, CRC-32, sequence, sector
+           start, stream start, mode S02, key check value field); record header and check
+           encode/decode; Format (blank, reformat continuing the sequence, mode stored).
+  Test   : Round trips at P = 1 and 16; CRC failures; Format on blank, formatted and foreign
+           data; a cut at every Format op.
+
+SS-M03  Mount, Stat, Unmount.
+  Change : Header scan (head, ring order, start); record-header walk of the head sector; last
+           record check; blank scan after a torn header (S06); erase-ahead state (S07); Stat
+           (start, end, capacity, free); outcomes NOT_FORMATTED, MISMATCH, KEY.
+  Test   : Hand-built images: empty, partial head, full ring, bounded full, torn record header,
+           torn payload, torn sector open, Reset marker, mismatch.
+
+SS-M04  Append, ring and Reset.
+  Change : Records split at the maximum (S05), verify after program, program directly from
+           the caller's buffer where unencrypted (as ssffs D110); sector close and roll-over;
+           erase-ahead (S07); ring drops the oldest sector, bounded returns FULL (S02); Reset
+           (S04) continuing the rotation.
+  Test   : Fill and wrap in both modes; Reset; Mount after each step matches a model.
+
+SS-M05  Readers: ReaderInit, Read, Seek, Tell.
+  Change : Reader cursor with cached position validated by sequence; Read with LOST (cursor
+           below start) and CORRUPT (record skipped); Seek (sector from headers, record walk);
+           Tell.
+  Test   : Interleaved writer and several readers against a model, including readers lapped
+           by the ring, Seek to every record boundary and mid-record, and seek after Reset.
+
+SS-M06  Thread sync.
+  Change : Mutex in the volume held for each call (as ssffs D51, D52).
+  Test   : As ssffs FS-M07.
+
+SS-M07  Encryption and authentication (S08).
+  Change : HKDF keys and key check value; CTR with nonce (sequence, offset in sector);
+           CMAC tag binding sequence, offsets, length and flags; Read verifies, then decrypts.
+  Test   : Round trips; wrong key at Mount; tampered payload, header, moved sector, swapped
+           records all rejected; nonce uniqueness across wraps and torn appends.
+
+SS-M08  Documentation.
+  Change : ssffss.md (as ssffs.md: API, outcomes, sizing and lifetime formula from section 7,
+           use-case examples for logs and firmware, resources); README rows.
+
+11.2 Verification
+
+SS-V01  Power-cut suite: a cut at every op of Append, roll-over, Reset and Format, with torn
+        programs and erases; invariant: after Mount, end covers every returned Append, and
+        everything before it reads back exactly.
+SS-V02  Decay suite: bit flips in headers, record headers and payloads; Read reports CORRUPT
+        or LOST, never wrong data; Mount still finds the head.
+SS-V03  Rotation and endurance: long ring runs with the simulator's erase counts showing
+        equal wear (S10 is untracked in the module, so this test is what proves it).
+SS-V04  Configuration matrix and measurements: features.sh rows, cross targets, ARM sizes,
+        stack, coverage, timing.
+
+11.3 Suggested order
+  SS-M01 -> SS-M02 -> SS-M03 -> SS-M04 -> SS-M05 -> SS-M06 -> SS-M07 -> SS-V01 -> SS-V02
+  -> SS-V03 -> SS-V04 -> SS-M08. SS-V01's model and walker start with SS-M04.

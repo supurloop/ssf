@@ -98,6 +98,8 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M11 audit written 2026-12-05 (section 31); D108..D113 for review.
              D108, D110..D113 approved 2026-12-05 as recommended; D109 left as is.
              FS-M11 done 2026-12-05 (31.5).
+             2026-12-06: the stream module ssffss (stream_plan.txt) goes before the
+             non-blocking follow-on (section 16).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -1740,6 +1742,7 @@ FS-M11  Blocking implementation review (added 2026-12-05).
   FS-M01 -> FS-M02 -> FS-M03 -> FS-M04 -> FS-M05 -> FS-M06 -> FS-M07 -> FS-M08 -> FS-V01
   -> FS-V02 -> FS-V03 -> FS-V04 -> FS-M10 -> FS-M09 -> FS-M11.
   FS-M11 comes before any non-blocking follow-on work (section 16).
+  ssffss (stream_plan.txt) comes before the non-blocking follow-on (set 2026-12-06).
   FS-G01 is independent and can be done any time before FS-M08.
   FS-V01's oracle and walker can start right after FS-M05 and grow with FS-M06.
 

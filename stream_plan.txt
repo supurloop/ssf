@@ -37,6 +37,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M07 detailed plan written 2026-12-06 (section 19); S36 (b) approved.
              SS-M07 implemented 2026-12-06 (19.5).
              SS-V01 detailed plan written 2026-12-06 (section 20); no new decisions.
+             SS-V01 implemented 2026-12-06 (20.7).
 
 Contents
   1. Use cases
@@ -1590,3 +1591,28 @@ double cut; on a plain and an encrypted volume. No new decisions.
   whole ssffsr test time recorded (native, -O3); mutation check of the oracle against
   record-before-header order, a skipped head check at Mount, erase-ahead before the record,
   and a missing torn-tail close.
+
+20.7 Result (2026-12-06)
+  Done; test only (no change to ssffsr.c). _SSFFSRUTPowerCuts runs on a plain and an
+  encrypted volume: walker (20.4), oracle (20.5), follow-up Append. Workload as 20.3 with
+  one change: Format runs on a full window (fill, Format, two Appends, Reset, an Append),
+  because after a Reset the sector Format erases second holds no live data and a
+  Format-order bug went unseen. Cases (both volumes, clean/torn/sparse at every op plus
+  the seeded retries): 243 at P = 16 / 4 KB, 457 at P = 1 / 64 KB. Whole ssffsr test at
+  -O3: 0.08 s (P = 16), 0.39 s (P = 1).
+  Findings:
+  - A cut after a new sector's header, with a tear that leaves the empty head closed,
+    makes the app's retry open one more sector, dropping one more oldest sector. Correct
+    for a ring (a closed head cannot be programmed again before an erase); the oracle
+    allows any later start on retries and still checks every record from it exactly.
+  - An Append cut after its record was verified can return false with the record on
+    flash; the model then takes it (no record appears that was not sent, none is lost).
+  Mutation (cut suite alone, P = 16 and P = 1): killed Format erasing the next sector
+  before the head header, Mount assuming the spare blank, the RAM head moved without the
+  header program, no blank check after the last record, no last-record check, a torn
+  record kept in the end. Not visible to cuts, killed by the full suite: erase-ahead
+  before the record (S31 is about latency: the sector it erases already left the window),
+  Service moving the RAM cursor before its record, the window walk without the sequence
+  check (the start checks and window size already exclude stale sectors).
+  All tests pass at P = 16, 8, 4, 2 and 1, with ASan/UBSan, encryption 0 (P = 16 and 1),
+  thread support 0; full Linux binary, ssffsr-p1 and ssffsr-p1-asan build and pass.

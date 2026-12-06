@@ -1955,6 +1955,429 @@ static void _SSFFSRUTService(void)
     _SSFFSRUTSimDeInit();
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Power-cut suite (stream_plan 20).                                                             */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FSR_UT_CUT_MAX_RECS (512u)
+#define SSF_FSR_UT_CUT_ANY_START (0xffffffffffffffffull)
+typedef enum
+{
+    SSF_FSR_UT_CUT_APPEND,
+    SSF_FSR_UT_CUT_SERVICE,
+    SSF_FSR_UT_CUT_RESET,
+    SSF_FSR_UT_CUT_FORMAT,
+    SSF_FSR_UT_CUT_FILL_HEAD,          /* Setup, not cut: leave at most len bytes in the head */
+    SSF_FSR_UT_CUT_FILL_WINDOW         /* Setup, not cut: a full window */
+} SSFFSRUTCutOp_t;
+
+typedef struct
+{
+    SSFFSRUTCutOp_t op;
+    uint32_t len;
+} SSFFSRUTCutStep_t;
+
+typedef struct
+{
+    uint64_t offset[SSF_FSR_UT_CUT_MAX_RECS];
+    uint16_t len[SSF_FSR_UT_CUT_MAX_RECS];
+    uint32_t count;
+    uint64_t cursor[SSF_FSR_CURSOR_SLOTS];
+} SSFFSRUTCutModel_t;
+
+/* State before a step, and what the clean run of it produced */
+typedef struct
+{
+    uint64_t start;
+    uint64_t end;
+    uint64_t through;                  /* Service: the offset serviced */
+    uint64_t cleanStart;               /* Start after the step ran without a cut; for a retry */
+                                       /* SSF_FSR_UT_CUT_ANY_START (opens may drop more)       */
+} SSFFSRUTCutPre_t;
+
+static SSFFSRUTCutModel_t _ssfFSRUTCutModel;
+static SSFFSRUTCutModel_t _ssfFSRUTCutModelPre;
+static uint8_t _ssfFSRUTCutSnap[SSF_FSR_UT_SECTORS * SSF_FSR_SECTOR_SIZE];
+static uint32_t _ssfFSRUTCutCases;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Appends a pattern record of len bytes and adds it to model; returns Append's result.          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRUTCutAppend(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model, size_t len)
+{
+    static uint8_t data[SSF_FSR_MAX_RECORD];
+    uint64_t offset = vol->endOffset;
+    size_t i;
+
+    for (i = 0; i < len; i++) data[i] = _SSFFSRUTPattern(offset, len, i);
+    if (SSFFSRAppend(vol, data, len, NULL) == false) return false;
+    SSF_ASSERT(model->count < SSF_FSR_UT_CUT_MAX_RECS);
+    model->offset[model->count] = offset;
+    model->len[model->count] = (uint16_t)len;
+    model->count++;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Walker (20.4): the window, records, head tail and spare on flash agree with vol.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTCutWalk(const SSFFSRVol_t *vol)
+{
+    SSFFSRHeader_t hdr;
+    SSFFSRHeader_t next;
+    SSFFSRRecHdr_t rec;
+    const uint8_t *sector;
+    uint64_t offset = vol->startOffset;
+    uint64_t bound;
+    uint32_t pos;
+    uint16_t i;
+    uint16_t k;
+    uint8_t c;
+
+    for (k = 0; k < vol->windowCount; k++)
+    {
+        i = (uint16_t)((vol->oldest + k) % SSF_FSR_UT_SECTORS);
+        sector = &_ssfFSRUTMem[(size_t)i * SSF_FSR_SECTOR_SIZE];
+        SSF_ASSERT(_SSFFSRUTGetHeader(i, &hdr));
+        SSF_ASSERT(hdr.sequence == (vol->headSequence - (vol->windowCount - 1u - k)));
+        SSF_ASSERT((hdr.sectorStart == offset) && (hdr.sectorIndex == i));
+        SSF_ASSERT(hdr.flags == (vol->encrypted ? SSF_FSR_HEADER_FLAG_ENCRYPTED : 0));
+        SSF_ASSERT(memcmp(hdr.kcv, vol->kcv, SSF_FSR_KCV_SIZE) == 0);
+        SSF_ASSERT(memcmp(hdr.salt, vol->salt, SSF_FSR_SALT_SIZE) == 0);
+        bound = vol->endOffset;
+        if (i != vol->head)
+        {
+            SSF_ASSERT(_SSFFSRUTGetHeader((uint16_t)((i + 1u) % SSF_FSR_UT_SECTORS), &next));
+            bound = next.sectorStart;
+        }
+        pos = SSF_FSR_RECORD_AREA;
+        while (offset < bound)
+        {
+            SSF_ASSERT(_SSFFSRRecHdrDecodeForTest(&sector[pos], SSF_FSR_REC_HDR_SIZE, &rec));
+            pos += SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRUTCheckSize());
+            SSF_ASSERT(pos <= SSF_FSR_SECTOR_SIZE);
+            offset = hdr.sectorStart + (pos - SSF_FSR_RECORD_AREA);
+        }
+        SSF_ASSERT(offset == bound);
+        if (i == vol->head)
+        {
+            SSF_ASSERT(pos == vol->headPos);
+            if (vol->isHeadClosed == false)
+            { SSF_ASSERT(_SSFFSRUTIsBlank(&sector[pos], SSF_FSR_SECTOR_SIZE - pos)); }
+        }
+    }
+    SSF_ASSERT(offset == vol->endOffset);
+    if (vol->isSpareBlank)
+    {
+        i = (uint16_t)((vol->head + 1u) % SSF_FSR_UT_SECTORS);
+        SSF_ASSERT(_SSFFSRUTIsBlank(&_ssfFSRUTMem[(size_t)i * SSF_FSR_SECTOR_SIZE],
+                                    SSF_FSR_SECTOR_SIZE));
+    }
+    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
+    { SSF_ASSERT(vol->serviceCursor[c] <= vol->endOffset); }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Appends model records until the head has at most left bytes of room.                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTCutFillHead(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model, uint32_t left)
+{
+    uint32_t len;
+
+    for (;;)
+    {
+        len = SSF_FSR_SECTOR_SIZE - vol->headPos;
+        if (len <= left) break;
+        len -= left;
+        if (len > (SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_RECORD + _SSFFSRUTCheckSize()))
+        { len = SSF_FSR_MAX_RECORD / 2u; }
+        else if (len <= (SSF_FSR_REC_HDR_SIZE + _SSFFSRUTCheckSize())) break;
+        else len -= SSF_FSR_REC_HDR_SIZE + _SSFFSRUTCheckSize();
+        SSF_ASSERT(_SSFFSRUTCutAppend(vol, model, len));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs step on vol (remounting after a Format); pre gets the state before it. Returns the       */
+/* call's result (true for setup steps).                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRUTCutRun(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model,
+                            const SSFFSRUTCutStep_t *step, SSFFSRUTCutPre_t *pre)
+{
+    bool result = true;
+
+    pre->start = vol->startOffset;
+    pre->end = vol->endOffset;
+    pre->through = vol->endOffset;
+    switch (step->op)
+    {
+    case SSF_FSR_UT_CUT_APPEND:
+        result = _SSFFSRUTCutAppend(vol, model, step->len);
+        break;
+    case SSF_FSR_UT_CUT_SERVICE:
+        result = SSFFSRService(vol, 0, pre->through, NULL);
+        break;
+    case SSF_FSR_UT_CUT_RESET:
+        result = SSFFSRReset(vol, NULL);
+        break;
+    case SSF_FSR_UT_CUT_FORMAT:
+        SSFFSRUnmount(vol);
+        result = SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKeyOpt,
+                              (_ssfFSRUTKeyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
+                              (_ssfFSRUTKeyOpt == NULL) ? NULL : _ssfFSRUTSalt, NULL);
+        if (result) SSF_ASSERT(_SSFFSRUTMountKeyed(vol, NULL));
+        break;
+    case SSF_FSR_UT_CUT_FILL_WINDOW:
+        while (vol->windowCount < (SSF_FSR_UT_SECTORS - 1u))
+        { SSF_ASSERT(_SSFFSRUTCutAppend(vol, model, SSF_FSR_MAX_RECORD)); }
+        _SSFFSRUTCutFillHead(vol, model, step->len);
+        break;
+    default:
+        _SSFFSRUTCutFillHead(vol, model, step->len);
+        break;
+    }
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts an Append or Service left the start where it was or where the clean run put it; a     */
+/* retry after a cut may open more sectors (a closed empty head is passed over), so any later    */
+/* start is allowed then (the records from it on are still checked exactly).                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTCutCheckStart(const SSFFSRVol_t *vol, const SSFFSRUTCutPre_t *pre)
+{
+    if (pre->cleanStart == SSF_FSR_UT_CUT_ANY_START) SSF_ASSERT(vol->startOffset >= pre->start);
+    else SSF_ASSERT((vol->startOffset == pre->start) || (vol->startOffset == pre->cleanStart));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Oracle (20.5) after a cut step and a remount: checks vol against model (the state before the  */
+/* step) and updates model to what the volume shows.                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTCutOracle(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model,
+                               const SSFFSRUTCutStep_t *step, const SSFFSRUTCutPre_t *pre,
+                               bool result)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    uint64_t offset;
+    uint32_t r;
+    size_t len;
+    size_t j;
+    uint8_t c;
+    bool isNew = false;
+
+    _SSFFSRUTCutWalk(vol);
+    _SSFFSRUTCheckSameAsMount(vol);
+
+    /* What the step left: all or nothing */
+    switch (step->op)
+    {
+    case SSF_FSR_UT_CUT_APPEND:
+        isNew = (vol->endOffset != pre->end);
+        SSF_ASSERT(isNew || (result == false));
+        if (isNew && (result == false))
+        {
+            /* On flash although the call failed (cut after the record): the model takes it */
+            SSF_ASSERT(model->count < SSF_FSR_UT_CUT_MAX_RECS);
+            model->offset[model->count] = pre->end;
+            model->len[model->count] = (uint16_t)step->len;
+            model->count++;
+        }
+        _SSFFSRUTCutCheckStart(vol, pre);
+        break;
+    case SSF_FSR_UT_CUT_SERVICE:
+        isNew = (vol->serviceCursor[0] == pre->through);
+        SSF_ASSERT(isNew || ((result == false) && (vol->serviceCursor[0] == model->cursor[0])));
+        if (isNew) model->cursor[0] = pre->through;
+        SSF_ASSERT(vol->endOffset == pre->end);
+        _SSFFSRUTCutCheckStart(vol, pre);
+        break;
+    case SSF_FSR_UT_CUT_RESET:
+    case SSF_FSR_UT_CUT_FORMAT:
+        isNew = (vol->startOffset != pre->start);
+        SSF_ASSERT(isNew || (result == false) ||
+                   ((step->op == SSF_FSR_UT_CUT_RESET) && (pre->start == pre->end)));
+        if (isNew)
+        {
+            /* Emptied: Reset at the old end, Format beyond every old record */
+            SSF_ASSERT(vol->startOffset == vol->endOffset);
+            if (step->op == SSF_FSR_UT_CUT_RESET) SSF_ASSERT(vol->endOffset == pre->end);
+            else SSF_ASSERT(vol->endOffset > pre->end);
+            model->count = 0;
+            for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) model->cursor[c] = vol->endOffset;
+        }
+        else SSF_ASSERT(vol->endOffset == pre->end);
+        break;
+    default:
+        SSF_ERROR();
+        break;
+    }
+    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
+    { SSF_ASSERT(vol->serviceCursor[c] == model->cursor[c]); }
+
+    /* Exactly the model's records from the start on, in order, then END; nothing corrupt */
+    for (r = 0; (r < model->count) && (model->offset[r] < vol->startOffset); r++) { }
+    SSFFSRReaderInit(vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    for (;;)
+    {
+        outcome = SSF_FSR_OUTCOME_MAX;
+        if (SSFFSRReadRecord(vol, &reader, buf, sizeof(buf), &len, &outcome) == false) break;
+        SSF_ASSERT(r < model->count);
+        offset = SSFFSRTell(&reader) - SSF_FSR_RECORD_SIZE(len, _SSFFSRUTCheckSize());
+        SSF_ASSERT((offset == model->offset[r]) && (len == model->len[r]));
+        for (j = 0; j < len; j++) SSF_ASSERT(buf[j] == _SSFFSRUTPattern(offset, len, j));
+        r++;
+    }
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_END) && (r == model->count));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Follow-up after the oracle: a small Append succeeds and reads back; the walker still passes.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTCutFollowUp(SSFFSRVol_t *vol)
+{
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    uint8_t buf[7];
+    size_t len;
+    size_t j;
+
+    SSFFSRReaderInit(vol, &reader, SSF_FSR_FROM_END, 0);
+    _SSFFSRUTAppendRec(vol, sizeof(buf), true);
+    SSF_ASSERT(SSFFSRReadRecord(vol, &reader, buf, sizeof(buf), &len, &outcome));
+    for (j = 0; j < len; j++)
+    {
+        SSF_ASSERT(buf[j] == _SSFFSRUTPattern(SSFFSRTell(&reader) -
+                                              SSF_FSR_RECORD_SIZE(len, _SSFFSRUTCheckSize()),
+                                              len, j));
+    }
+    _SSFFSRUTCutWalk(vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Restores the device to the snapshot and seeds torn patterns with (volume, step, k, pass).     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTCutRestore(uint32_t s1, uint32_t s2)
+{
+    uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+
+    memset(seed, 0, sizeof(seed));
+    _SSFFSRUTSimInit();
+    memcpy(_ssfFSRUTMem, _ssfFSRUTCutSnap, sizeof(_ssfFSRUTCutSnap));
+    SSF_PUTU32LE(&seed[0], s1);
+    SSF_PUTU32LE(&seed[4], s2);
+    SSFFSSimSetSeed(&_ssfFSRUTSim, seed, sizeof(seed));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the workload (20.3) with a cut at every op of every step, each kind, and a seeded  */
+/* second cut during the retry (20.5) on the volumes the helpers make (plain or encrypted).      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTPowerCuts(void)
+{
+    static const SSFFSRUTCutStep_t steps[] =
+    {
+        { SSF_FSR_UT_CUT_APPEND, 1u }, { SSF_FSR_UT_CUT_APPEND, 10u },
+        { SSF_FSR_UT_CUT_APPEND, 255u }, { SSF_FSR_UT_CUT_APPEND, SSF_FSR_MAX_RECORD },
+        { SSF_FSR_UT_CUT_SERVICE, 0 },
+        { SSF_FSR_UT_CUT_FILL_HEAD, SSF_FSR_RECORD_SIZE(40u, SSF_FSR_REC_CRC_SIZE) - 1u },
+        { SSF_FSR_UT_CUT_APPEND, 40u },
+        { SSF_FSR_UT_CUT_FILL_WINDOW, SSF_FSR_RECORD_SIZE(40u, SSF_FSR_REC_CRC_SIZE) - 1u },
+        { SSF_FSR_UT_CUT_APPEND, 40u },
+        { SSF_FSR_UT_CUT_FILL_HEAD, SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN,
+                                                        SSF_FSR_REC_CRC_SIZE) - 1u },
+        { SSF_FSR_UT_CUT_SERVICE, 0 },
+        { SSF_FSR_UT_CUT_FILL_WINDOW, 0 },
+        { SSF_FSR_UT_CUT_FORMAT, 0 }, { SSF_FSR_UT_CUT_APPEND, 30u },
+        { SSF_FSR_UT_CUT_APPEND, 20u }, { SSF_FSR_UT_CUT_RESET, 0 },
+        { SSF_FSR_UT_CUT_APPEND, 20u }
+    };
+    SSFFSRVol_t vol;
+    SSFFSRUTCutPre_t pre;
+    SSFFSRUTCutPre_t pre2;
+    SSFFSSimCounters_t before;
+    SSFFSSimCounters_t after;
+    SSFFSSimCut_t kind;
+    uint32_t volId = (_ssfFSRUTKeyOpt == NULL) ? 0 : 1u;
+    uint32_t seed = 0x2545f491ul + volId;
+    uint32_t n;
+    uint32_t k;
+    uint32_t st;
+    bool result;
+
+    _SSFFSRUTFreshVolume(&vol);
+    memset(&_ssfFSRUTCutModel, 0, sizeof(_ssfFSRUTCutModel));
+    for (st = 0; st < (sizeof(steps) / sizeof(steps[0])); st++)
+    {
+        /* The clean run: snapshot before, op count, the start it leaves */
+        memcpy(_ssfFSRUTCutSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTCutSnap));
+        memcpy(&_ssfFSRUTCutModelPre, &_ssfFSRUTCutModel, sizeof(_ssfFSRUTCutModel));
+        SSFFSSimGetCounters(&_ssfFSRUTSim, &before);
+        SSF_ASSERT(_SSFFSRUTCutRun(&vol, &_ssfFSRUTCutModel, &steps[st], &pre));
+        SSFFSSimGetCounters(&_ssfFSRUTSim, &after);
+        if (steps[st].op >= SSF_FSR_UT_CUT_FILL_HEAD) continue;
+        n = (uint32_t)((after.programs - before.programs) + (after.erases - before.erases));
+        SSF_ASSERT(n > 0);
+        pre.cleanStart = vol.startOffset;
+        SSFFSRUnmount(&vol);
+
+        /* A cut at every op of the step, each kind */
+        for (k = 0; k < n; k++)
+        {
+            for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX;
+                 kind = (SSFFSSimCut_t)(kind + 1))
+            {
+                _SSFFSRUTCutRestore((volId << 24) | (st << 16) | k, (uint32_t)kind);
+                memcpy(&_ssfFSRUTCutModel, &_ssfFSRUTCutModelPre, sizeof(_ssfFSRUTCutModel));
+                SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+                SSFFSSimCutAt(&_ssfFSRUTSim, k, kind);
+                result = _SSFFSRUTCutRun(&vol, &_ssfFSRUTCutModel, &steps[st], &pre2);
+                SSF_ASSERT(_ssfFSRUTSim.isCutArmed == false);
+                if (vol.magic != 0) SSFFSRUnmount(&vol);
+                SSFFSSimPowerOn(&_ssfFSRUTSim);
+                SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+                pre2.cleanStart = pre.cleanStart;
+                _SSFFSRUTCutOracle(&vol, &_ssfFSRUTCutModel, &steps[st], &pre2, result);
+                _ssfFSRUTCutCases++;
+
+                /* A seeded 1 in 8: the app retries and power is cut again during the retry */
+                seed = (seed * 1103515245u) + 12345u;
+                if (((seed >> 16) & 7u) == 0)
+                {
+                    SSFFSSimCutAt(&_ssfFSRUTSim, (seed >> 4) % (n + 1u),
+                                  (SSFFSSimCut_t)((seed >> 8) % SSF_FS_SIM_CUT_MAX));
+                    result = _SSFFSRUTCutRun(&vol, &_ssfFSRUTCutModel, &steps[st], &pre2);
+                    _ssfFSRUTSim.isCutArmed = false;   /* The retry may finish before its cut */
+                    if (vol.magic != 0) SSFFSRUnmount(&vol);
+                    SSFFSSimPowerOn(&_ssfFSRUTSim);
+                    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+                    pre2.cleanStart = SSF_FSR_UT_CUT_ANY_START;
+                    _SSFFSRUTCutOracle(&vol, &_ssfFSRUTCutModel, &steps[st], &pre2, result);
+                    _ssfFSRUTCutCases++;
+                }
+                _SSFFSRUTCutFollowUp(&vol);
+                SSFFSRUnmount(&vol);
+            }
+        }
+
+        /* Continue from the clean run's state */
+        _SSFFSRUTCutRestore(0, 0);
+        memcpy(&_ssfFSRUTCutModel, &_ssfFSRUTCutModelPre, sizeof(_ssfFSRUTCutModel));
+        SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+        SSF_ASSERT(_SSFFSRUTCutRun(&vol, &_ssfFSRUTCutModel, &steps[st], &pre));
+        if (steps[st].op == SSF_FSR_UT_CUT_SERVICE) _ssfFSRUTCutModel.cursor[0] = pre.through;
+        if ((steps[st].op == SSF_FSR_UT_CUT_RESET) || (steps[st].op == SSF_FSR_UT_CUT_FORMAT))
+        {
+            _ssfFSRUTCutModel.count = 0;
+            for (k = 0; k < SSF_FSR_CURSOR_SLOTS; k++)
+            { _ssfFSRUTCutModel.cursor[k] = vol.endOffset; }
+        }
+    }
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
 /* --------------------------------------------------------------------------------------------- */
 /* Encryption tests (stream_plan 19).                                                            */
@@ -2868,6 +3291,13 @@ void SSFFSRUnitTest(void)
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSRUTThreads();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
+    _ssfFSRUTCutCases = 0;
+    _SSFFSRUTPowerCuts();
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+    _SSFFSRUTPowerCuts();
+    _ssfFSRUTKeyOpt = NULL;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     _SSFFSRUTEncrypt();
     _SSFFSRUTEncryptTamper();

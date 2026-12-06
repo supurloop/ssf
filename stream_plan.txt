@@ -36,6 +36,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M06 implemented 2026-12-06 (18.5).
              SS-M07 detailed plan written 2026-12-06 (section 19); S36 (b) approved.
              SS-M07 implemented 2026-12-06 (19.5).
+             SS-V01 detailed plan written 2026-12-06 (section 20); no new decisions.
 
 Contents
   1. Use cases
@@ -57,6 +58,7 @@ Contents
  17. SS-M05 detailed plan: readers and servicing
  18. SS-M06 detailed plan: thread sync
  19. SS-M07 detailed plan: encryption and authentication
+ 20. SS-V01 detailed plan: power-cut suite
 
 
 1. USE CASES
@@ -1529,3 +1531,62 @@ S36  Keystream reuse after a wipe or with a shared key.
   All tests pass at P = 16, 2 and 1, with ASan/UBSan, at -O3, with encryption 0 (P = 16
   and 1) and with thread support 0; TSan clean on the threaded test plain and encrypted;
   full Linux binary, ssffsr-p1 and ssffsr-p1-asan build and pass.
+
+
+20. SS-V01 DETAILED PLAN: POWER-CUT SUITE
+----------------------------------------
+One commit, TDD, test only. As ssffs FS-V01 (fs_plan section 26, D54, D95): an exhaustive
+single cut at every flash op of every workload step, clean, torn and sparse, plus a seeded
+double cut; on a plain and an encrypted volume. No new decisions.
+
+20.1 Scope
+  In : a walker and a shadow-model oracle in ssffsr_ut.c; the workload below; every
+       program/erase op k of each step cut with each kind; a second cut during the app's
+       retry for a seeded 1 in 8 cases; timing recorded.
+  Out: decay (SS-V02), endurance (SS-V03).
+
+20.2 Findings (checked 2026-12-06)
+  - Existing cut tests stay: FormatCut, the opening-Append cuts in AppendFail, the
+    nonce test's random cuts. V01 adds the systematic workload and the oracle.
+  - Every volume field is public and the simulator's memory is the test's array, so the
+    walker lives in the unit test (ssffs needed a hook in ssffs.c for its RAM index).
+  - A cut armed beyond the step's last op stays armed (no disarm call); the suite clears
+    the simulator's armed flag after a retry that finished before its cut.
+  - An Append can return true after a cut: the erase-ahead runs after the record and its
+    failure is not reported (S31). The oracle then requires the record.
+
+20.3 Workload (cut-tested steps; untested setup between them)
+  Append 1, 10, 255 and SSF_FSR_MAX_RECORD bytes; Service of consumer 0 (a record);
+  [fill the head] an Append that opens the next sector; [fill to a full window] an Append
+  whose open drops the oldest sector; [fill the head] a Service with no room (cursor in the
+  new header, S33); Reset; an Append after it; Format (keyed and salted when encrypted);
+  an Append after it.
+
+20.4 Walker (after every remount and follow-up)
+  Window: each sector from the oldest decodes with sequence head - k, start equal to the
+  previous sector's logical end, the volume's flags, KCV and salt; its records decode and
+  end exactly at its logical end (the next start, or the end for the head); the head's
+  walk ends at headPos and, unless the head is closed, the rest of the head is erased; the
+  spare reads erased when isSpareBlank; start is the oldest sector's start; every cursor
+  is at most the end.
+
+20.5 Oracle
+  Model: committed records (offset, length; data is the offset's pattern), cursors, the
+  step in progress. After the cut, power on and Mount:
+  - Mount OK; walker passes; Mount equals RAM after a fresh Mount (CheckSameAsMount);
+  - reading from the oldest returns exactly the model's records at or after the start, in
+    order, then optionally the in-progress Append's record at the old end, then END;
+    never CORRUPT, AUTH_FAIL or LOST;
+  - Append: the record is present if the call returned true; absent means end unchanged;
+    Service: each cursor is the old value or the new one (new if the call returned true);
+    Reset: the old window, or start = end = old end with every cursor there; Format: the
+    old volume, or an empty one starting beyond every old record;
+  - a follow-up Append of 7 bytes succeeds and reads back; walker again.
+  Torn and sparse patterns are seeded per (volume, step, k) so a failure is reproducible;
+  a failure is reported with volume, step, k, kind and j.
+
+20.6 Done when
+  Passes at P = 16 and P = 1 (ASan/UBSan spot check), encryption 0, full Linux build; the
+  whole ssffsr test time recorded (native, -O3); mutation check of the oracle against
+  record-before-header order, a skipped head check at Mount, erase-ahead before the record,
+  and a missing torn-tail close.

@@ -25,7 +25,8 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              S24 (a), S25, S27 (a) approved; S26 (b) by request (readers skip to the next
              sector), so S06 amended (a torn tail opens a new sector).
              SS-M02 implemented 2026-12-06 (14.6).
-             SS-M03 detailed plan written 2026-12-06 (section 15); S28..S30 for review.
+             SS-M03 detailed plan written 2026-12-06 (section 15); S28 (a), S29 (a) approved,
+             S30 (b) by request (the window starts after a sector with no header).
 
 Contents
   1. Use cases
@@ -984,8 +985,8 @@ One commit, TDD. Mount rebuilds the ring from headers and the head sector's reco
        window when its header is version 1 with this geometry and index, its sequence is
        the head's minus its distance, and its start offset is at least the head's stream
        start and below the next window sector's. The walk stops at the first header that
-       fails those (an older ring, or data from before Format or Reset); a sector with no
-       readable header is handled per S30. startOffset = the oldest window sector's start.
+       fails those (an older ring, data from before Format or Reset, or no readable header,
+       S30 b). startOffset = the oldest window sector's start.
     3. Head walk: from the record area, decode record headers; each valid one must fit the
        sector. Service records' payload and CRC are checked and raise that consumer's
        cursor (monotonic, starting from the head header's cursors). Stop at an all-0xFF
@@ -1004,6 +1005,7 @@ One commit, TDD. Mount rebuilds the ring from headers and the head sector's reco
     overhead is included (freeLen counts stored bytes, not payload).
 
 S28  Does Mount write?
+     APPROVED 2026-12-06: (a), read only.
      (a) No (read only, as ssffs D26). A torn tail marks the head closed in RAM; the next
          Append opens a new sector first.
      (b) Yes: Mount opens the new sector at once.
@@ -1012,6 +1014,7 @@ S28  Does Mount write?
      Append after such a Mount takes the roll-over.
 
 S29  The last record's header is good but its check is bad (a cut during its program).
+     APPROVED 2026-12-06: (a), torn: head closed, end before the record.
      (a) Torn: the head is closed (S28) and end stays before the record, so readers never
          see it; the next Append opens a new sector. Readers see exactly the Appends that
          returned true. Cost: the rest of the head sector is unused (as a torn header).
@@ -1021,6 +1024,7 @@ S29  The last record's header is good but its check is bad (a cut during its pro
      costs nothing), and a log never shows a record its writer was told failed.
 
 S30  A sector inside the window has no readable header (decayed; S23 one copy).
+     DECIDED 2026-12-06 by request: (b), the window starts after it.
      (a) Skip it: the walk continues past it to older sectors (sequence by distance), the
          window keeps them, and readers report the missing span as CORRUPT (SS-M05).
      (b) The window starts after it: older sectors are dropped from the window (readers

@@ -38,6 +38,12 @@
 #include "ssfassert.h"
 #include "ssffsr.h"
 #include "ssfcrc32.h"
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+#include "ssfaesctr.h"
+#include "ssfaescmac.h"
+#include "ssfhkdf.h"
+#include "ssfcrypt.h"
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
 #if SSF_FSR_ENABLE_STORAGE_SIM == 1
 #include "ssffssim.h"
@@ -61,6 +67,9 @@
 /* Module variables                                                                              */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _ssfFSRMountCount;     /* Source of mount ids that tie readers to a mount */
+#if SSF_CONFIG_FSR_UNIT_TEST == 1
+void (*_SSFFSRCtrTestHook)(const uint8_t *ctrBlock, uint32_t offset, uint32_t len) = NULL;
+#endif /* SSF_CONFIG_FSR_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Stores v at p as 8 little-endian bytes.                                                       */
@@ -135,7 +144,8 @@ static void _SSFFSRHeaderEncode(const SSFFSRHeader_t *hdr, uint8_t *buf, size_t 
         _SSFFSRPutU64(&buf[36u + (8u * c)], hdr->cursor[c]);
     }
     memcpy(&buf[68], hdr->kcv, SSF_FSR_KCV_SIZE);
-    SSF_PUTU32LE(&buf[76], SSFCRC32(buf, 76u, SSF_CRC32_INITIAL));
+    memcpy(&buf[76], hdr->salt, SSF_FSR_SALT_SIZE);
+    SSF_PUTU32LE(&buf[92], SSFCRC32(buf, 92u, SSF_CRC32_INITIAL));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -152,7 +162,7 @@ static bool _SSFFSRHeaderDecode(const uint8_t *buf, size_t bufLen, SSFFSRHeader_
 
     memset(hdr, 0, sizeof(SSFFSRHeader_t));
     if (SSF_GETU32LE(&buf[0]) != SSF_FSR_HEADER_MAGIC) return false;
-    if (SSF_GETU32LE(&buf[76]) != SSFCRC32(buf, 76u, SSF_CRC32_INITIAL)) return false;
+    if (SSF_GETU32LE(&buf[92]) != SSFCRC32(buf, 92u, SSF_CRC32_INITIAL)) return false;
     hdr->version = buf[4];
     hdr->flags = buf[5];
     hdr->programUnit = buf[6];
@@ -167,6 +177,7 @@ static bool _SSFFSRHeaderDecode(const uint8_t *buf, size_t bufLen, SSFFSRHeader_
         hdr->cursor[c] = _SSFFSRGetU64(&buf[36u + (8u * c)]);
     }
     memcpy(hdr->kcv, &buf[68], SSF_FSR_KCV_SIZE);
+    memcpy(hdr->salt, &buf[76], SSF_FSR_SALT_SIZE);
     return true;
 }
 
@@ -301,6 +312,91 @@ static bool _SSFFSRIsBlank(void *ctx, uint32_t offset, uint32_t len)
     return true;
 }
 
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Derives the subkeys (optional) and key check value from key and salt (section 19.2, S36):     */
+/* HKDF-SHA256 with the salt, distinct info labels. Part of the on-flash format.                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRDeriveKeys(const uint8_t *key, const uint8_t *salt, uint8_t *encKeyOpt,
+                              uint8_t *macKeyOpt, uint8_t *kcv)
+{
+    static const uint8_t encInfo[] = "ssffsr v1 enc";
+    static const uint8_t macInfo[] = "ssffsr v1 mac";
+    static const uint8_t kcvInfo[] = "ssffsr v1 kcv";
+
+    SSF_REQUIRE((key != NULL) && (salt != NULL) && (kcv != NULL));
+
+    if (encKeyOpt != NULL)
+    {
+        SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FSR_SALT_SIZE, key, SSF_FSR_KEY_SIZE,
+                           encInfo, sizeof(encInfo) - 1u, encKeyOpt, SSF_FSR_KEY_SIZE));
+    }
+    if (macKeyOpt != NULL)
+    {
+        SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FSR_SALT_SIZE, key, SSF_FSR_KEY_SIZE,
+                           macInfo, sizeof(macInfo) - 1u, macKeyOpt, SSF_FSR_KEY_SIZE));
+    }
+    SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FSR_SALT_SIZE, key, SSF_FSR_KEY_SIZE,
+                       kcvInfo, sizeof(kcvInfo) - 1u, kcv, SSF_FSR_KCV_SIZE));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Fills block with the first counter block of the record at pos of the sector with sequence     */
+/* seq: sequence || position || 0 || block counter 0, big endian (section 19.2).                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRCtrBlock(uint32_t seq, uint32_t pos, uint8_t block[SSF_AESCTR_BLOCK_SIZE])
+{
+    memset(block, 0, SSF_AESCTR_BLOCK_SIZE);
+    SSF_PUTU32BE(&block[0], seq);
+    SSF_PUTU32BE(&block[4], pos);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Starts ctr on the record at pos of the sector with sequence seq.                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRCtrBegin(const SSFFSRVol_t *vol, SSFAESCTRContext_t *ctr, uint32_t seq,
+                            uint32_t pos)
+{
+    uint8_t block[SSF_AESCTR_BLOCK_SIZE];
+
+    SSF_REQUIRE((vol != NULL) && (ctr != NULL));
+
+    _SSFFSRCtrBlock(seq, pos, block);
+    SSFAESCTRBegin(ctr, vol->encKey, SSF_FSR_KEY_SIZE, block);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Starts cmac on a record's tag: sequence (4) || logical offset (8) || record header (8), then  */
+/* the caller adds the ciphertext (section 19.2).                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRTagBegin(const SSFFSRVol_t *vol, SSFAESCMACContext_t *cmac, uint32_t seq,
+                            uint64_t offset, const uint8_t *recHdr)
+{
+    uint8_t prefix[12];
+
+    SSF_REQUIRE((vol != NULL) && (cmac != NULL) && (recHdr != NULL));
+
+    SSF_PUTU32LE(&prefix[0], seq);
+    _SSFFSRPutU64(&prefix[4], offset);
+    SSFAESCMACBegin(cmac, vol->macKey, SSF_FSR_KEY_SIZE);
+    SSFAESCMACUpdate(cmac, prefix, sizeof(prefix));
+    SSFAESCMACUpdate(cmac, recHdr, SSF_FSR_REC_HDR_SIZE);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Decrypts len bytes of buf in place: the record at pos of the sector with sequence seq.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRDecrypt(const SSFFSRVol_t *vol, uint32_t seq, uint32_t pos, uint8_t *buf,
+                           size_t len)
+{
+    SSFAESCTRContext_t ctr;
+
+    _SSFFSRCtrBegin(vol, &ctr, seq, pos);
+    SSFAESCTRCrypt(&ctr, buf, buf, len);
+    SSFAESCTRDeInit(&ctr);
+}
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the size of the check stored after each record's payload on vol.                      */
 /* --------------------------------------------------------------------------------------------- */
@@ -326,21 +422,52 @@ static bool _SSFFSRIsHeaderOurs(const SSFFSRHeader_t *hdr, uint16_t i, uint16_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the check of the record at pos in sector i (header rec) is good.              */
+/* Returns true if the check of the record at pos in the head sector (header rec) is good: its   */
+/* CRC-32, or its tag on an encrypted volume (streamed over the ciphertext on flash).            */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t pos,
-                                const SSFFSRRecHdr_t *rec)
+static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint32_t pos, const SSFFSRRecHdr_t *rec)
 {
     uint8_t work[SSF_FSR_WORK_BUF_SIZE];
-    uint32_t offset = SSF_FSR_SECTOR_OFFSET(i) + pos;
-    uint32_t len = SSF_FSR_REC_HDR_SIZE + rec->length;
+    uint8_t stored[SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_CHECK_SIZE];  /* Any work buffer size */
+    uint32_t offset;
+    uint32_t len;
     uint32_t done;
     uint32_t crc = SSF_CRC32_INITIAL;
     size_t chunk;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(rec != NULL);
-    SSF_REQUIRE(vol->encrypted == false);   /* Tags arrive with encryption (SS-M07) */
+
+    offset = SSF_FSR_SECTOR_OFFSET(vol->head) + pos;
+    len = SSF_FSR_REC_HDR_SIZE + rec->length;
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    if (vol->encrypted)
+    {
+        SSFAESCMACContext_t cmac;
+        uint8_t tag[SSF_FSR_TAG_SIZE];
+        bool isGood = false;
+
+        /* The tag binds the head's sequence and the record's logical offset */
+        if (SSF_FSR_PORT_READ(vol->ctx, offset, stored, SSF_FSR_REC_HDR_SIZE) == false)
+        { return false; }
+        _SSFFSRTagBegin(vol, &cmac, vol->headSequence,
+                        vol->headStart + (pos - SSF_FSR_RECORD_AREA), stored);
+        for (done = SSF_FSR_REC_HDR_SIZE; done < len; done += (uint32_t)chunk)
+        {
+            chunk = SSF_MIN((size_t)(len - done), sizeof(work));
+            if (SSF_FSR_PORT_READ(vol->ctx, offset + done, work, chunk) == false)
+            {
+                SSFAESCMACDeInit(&cmac);
+                return false;
+            }
+            SSFAESCMACUpdate(&cmac, work, chunk);
+        }
+        SSFAESCMACEnd(&cmac, tag, sizeof(tag));
+        if (SSF_FSR_PORT_READ(vol->ctx, offset + len, stored, SSF_FSR_TAG_SIZE))
+        { isGood = SSFCryptCTMemEq(stored, tag, SSF_FSR_TAG_SIZE); }
+        return isGood;
+    }
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
     /* CRC-32 over the record header and the payload, then compare with the stored check */
     for (done = 0; done < len; done += (uint32_t)chunk)
@@ -349,9 +476,9 @@ static bool _SSFFSRIsRecordGood(const SSFFSRVol_t *vol, uint16_t i, uint32_t pos
         if (SSF_FSR_PORT_READ(vol->ctx, offset + done, work, chunk) == false) return false;
         crc = SSFCRC32(work, chunk, crc);
     }
-    if (SSF_FSR_PORT_READ(vol->ctx, offset + len, work, SSF_FSR_REC_CRC_SIZE) == false)
+    if (SSF_FSR_PORT_READ(vol->ctx, offset + len, stored, SSF_FSR_REC_CRC_SIZE) == false)
     { return false; }
-    return SSF_GETU32LE(work) == crc;
+    return SSF_GETU32LE(stored) == crc;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -392,10 +519,14 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
         /* A good service record raises its consumer's cursor (never lowers it) */
         if (rec.type == SSF_FSR_REC_TYPE_SERVICE)
         {
-            isLastGood = _SSFFSRIsRecordGood(vol, vol->head, pos, &rec);
+            isLastGood = _SSFFSRIsRecordGood(vol, pos, &rec);
             if (isLastGood && SSF_FSR_PORT_READ(vol->ctx, base + pos + SSF_FSR_REC_HDR_SIZE, buf,
                                                 SSF_FSR_SERVICE_LEN))
             {
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+                if (vol->encrypted)
+                { _SSFFSRDecrypt(vol, vol->headSequence, pos, buf, SSF_FSR_SERVICE_LEN); }
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
                 through = _SSFFSRGetU64(buf);
                 if (through > vol->serviceCursor[rec.consumer])
                 { vol->serviceCursor[rec.consumer] = through; }
@@ -408,7 +539,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     if ((isTorn == false) && isLast)
     {
         if (rec.type == SSF_FSR_REC_TYPE_DATA)
-        { isLastGood = _SSFFSRIsRecordGood(vol, vol->head, lastPos, &rec); }
+        { isLastGood = _SSFFSRIsRecordGood(vol, lastPos, &rec); }
         if (isLastGood == false) { isTorn = true; pos = lastPos; }
     }
 
@@ -422,7 +553,8 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Sets vol's window (oldest, windowCount, startOffset) by walking back from the head while each */
-/* sector continues the ring (S30 b: stop at a sector with no header). Used by Mount and Open.   */
+/* sector continues the ring under the same key and salt (S30 b: stop at a sector with no        */
+/* header). Used by Mount and Open.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRScanWindow(SSFFSRVol_t *vol)
 {
@@ -446,7 +578,9 @@ static void _SSFFSRScanWindow(SSFFSRVol_t *vol)
         if ((_SSFFSRReadHeader(vol->ctx, j, &h) == false) ||
             (_SSFFSRIsHeaderOurs(&h, j, n) == false) || (h.flags != flags) ||
             (h.sequence != (vol->headSequence - k)) || (h.sectorStart < vol->streamStart) ||
-            (h.sectorStart > nextStart)) break;   /* Equal: an empty, closed sector */
+            (h.sectorStart > nextStart) ||       /* Equal: an empty, closed sector */
+            (memcmp(h.kcv, vol->kcv, SSF_FSR_KCV_SIZE) != 0) ||
+            (memcmp(h.salt, vol->salt, SSF_FSR_SALT_SIZE) != 0)) break;
         vol->oldest = j;
         vol->windowCount++;
         nextStart = h.sectorStart;
@@ -457,7 +591,7 @@ static void _SSFFSRScanWindow(SSFFSRVol_t *vol)
 /* --------------------------------------------------------------------------------------------- */
 /* Rebuilds vol's ring from flash: head, window and head sector (section 15.2). Writes nothing.  */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, bool isKey)
+static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
 {
     SSFFSRHeader_t hdr;
     SSFFSRHeader_t h;
@@ -483,7 +617,17 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, bool isKey)
     if (isAny == false) return SSF_FSR_OUTCOME_NOT_FORMATTED;
     if (_SSFFSRIsHeaderOurs(&hdr, vol->head, n) == false) return SSF_FSR_OUTCOME_MISMATCH;
     vol->encrypted = ((hdr.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != 0);
-    if (vol->encrypted != isKey) return SSF_FSR_OUTCOME_KEY;
+    if (vol->encrypted != (keyOpt != NULL)) return SSF_FSR_OUTCOME_KEY;
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    if (keyOpt != NULL)
+    {
+        /* The head's salt gives the subkeys; a key check value that differs is the wrong key */
+        memcpy(vol->salt, hdr.salt, SSF_FSR_SALT_SIZE);
+        _SSFFSRDeriveKeys(keyOpt, vol->salt, vol->encKey, vol->macKey, vol->kcv);
+        if (SSFCryptCTMemEq(vol->kcv, hdr.kcv, SSF_FSR_KCV_SIZE) == false)
+        { return SSF_FSR_OUTCOME_KEY; }
+    }
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
     vol->headSequence = hdr.sequence;
     vol->headStart = hdr.sectorStart;
     vol->streamStart = hdr.streamStart;
@@ -498,7 +642,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, bool isKey)
     return SSF_FSR_OUTCOME_OK;
 }
 
-/* Assembles a record into program-unit aligned, verified programs (section 16.2) */
+/* Assembles a record into program-unit aligned, verified programs (section 16.2)                */
 typedef struct
 {
     void *ctx;
@@ -560,7 +704,50 @@ static bool _SSFFSRWriterPut(SSFFSRRecWriter_t *wr, const uint8_t *src, size_t n
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Programs one record (header, payload, CRC-32, zero padding) at the head's position and moves  */
+/* Adds the encrypted payload and its tag to the record (section 19.2): chunks of data are       */
+/* encrypted into a work buffer, added to the tag and programmed. False on a device failure.     */
+/* --------------------------------------------------------------------------------------------- */
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+static bool _SSFFSRPutEncrypted(SSFFSRVol_t *vol, SSFFSRRecWriter_t *wr, const uint8_t *hdr,
+                                const uint8_t *data, uint16_t len)
+{
+    SSFAESCTRContext_t ctr;
+    SSFAESCMACContext_t cmac;
+    uint8_t ct[SSF_FSR_WORK_BUF_SIZE];
+    uint8_t tag[SSF_FSR_TAG_SIZE];
+    size_t done;
+    size_t chunk;
+    bool isOK = true;
+
+#if SSF_CONFIG_FSR_UNIT_TEST == 1
+    if (_SSFFSRCtrTestHook != NULL)
+    {
+        uint8_t block[SSF_AESCTR_BLOCK_SIZE];
+
+        _SSFFSRCtrBlock(vol->headSequence, vol->headPos, block);
+        _SSFFSRCtrTestHook(block, SSF_FSR_SECTOR_OFFSET(vol->head) + vol->headPos,
+                           SSF_FSR_RECORD_SIZE((uint32_t)len, SSF_FSR_TAG_SIZE));
+    }
+#endif /* SSF_CONFIG_FSR_UNIT_TEST */
+    _SSFFSRCtrBegin(vol, &ctr, vol->headSequence, vol->headPos);
+    _SSFFSRTagBegin(vol, &cmac, vol->headSequence, vol->endOffset, hdr);
+    for (done = 0; isOK && (done < len); done += chunk)
+    {
+        chunk = SSF_MIN((size_t)len - done, sizeof(ct));
+        SSFAESCTRCrypt(&ctr, &data[done], ct, chunk);
+        SSFAESCMACUpdate(&cmac, ct, chunk);
+        isOK = _SSFFSRWriterPut(wr, ct, chunk, false);
+    }
+    SSFAESCMACEnd(&cmac, tag, sizeof(tag));
+    if (isOK) isOK = _SSFFSRWriterPut(wr, tag, sizeof(tag), false);
+    SSFAESCTRDeInit(&ctr);
+    SSFCryptSecureZero(ct, sizeof(ct));
+    return isOK;
+}
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Programs one record (header, payload, check, zero padding) at the head's position and moves   */
 /* the head and end past it. On a device failure the head is closed (S29) and false returned.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRProgramRecord(SSFFSRVol_t *vol, uint8_t type, uint8_t consumer,
@@ -571,28 +758,43 @@ static bool _SSFFSRProgramRecord(SSFFSRVol_t *vol, uint8_t type, uint8_t consume
     SSFFSRRecHdr_t rec;
     uint8_t hdr[SSF_FSR_REC_HDR_SIZE];
     uint8_t check[SSF_FSR_REC_CRC_SIZE];
-    uint32_t size = SSF_FSR_RECORD_SIZE((uint32_t)len, SSF_FSR_REC_CRC_SIZE);
-    uint32_t used = SSF_FSR_REC_HDR_SIZE + (uint32_t)len + SSF_FSR_REC_CRC_SIZE;
+    uint32_t size;
+    uint32_t used;
+    bool isOK;
 
     SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(vol->encrypted == false);   /* Tags arrive with encryption (SS-M07) */
     SSF_REQUIRE(vol->isHeadClosed == false);
+
+    size = SSF_FSR_RECORD_SIZE((uint32_t)len, _SSFFSRCheckSize(vol));
+    used = SSF_FSR_REC_HDR_SIZE + (uint32_t)len + _SSFFSRCheckSize(vol);
     SSF_REQUIRE(size <= (SSF_FSR_SECTOR_SIZE - vol->headPos));
 
     rec.length = len;
     rec.type = type;
     rec.consumer = consumer;
     _SSFFSRRecHdrEncode(&rec, hdr, sizeof(hdr));
-    SSF_PUTU32LE(check, SSFCRC32(data, len, SSFCRC32(hdr, sizeof(hdr), SSF_CRC32_INITIAL)));
 
     wr.ctx = vol->ctx;
     wr.offset = SSF_FSR_SECTOR_OFFSET(vol->head) + vol->headPos;
     wr.wLen = 0;
-    if ((_SSFFSRWriterPut(&wr, hdr, sizeof(hdr), false) == false) ||
-        (_SSFFSRWriterPut(&wr, data, len, true) == false) ||
-        (_SSFFSRWriterPut(&wr, check, sizeof(check), false) == false) ||
-        (_SSFFSRWriterPut(&wr, pad, size - used, false) == false) ||
-        (_SSFFSRWriterFlush(&wr) == false))
+    isOK = _SSFFSRWriterPut(&wr, hdr, sizeof(hdr), false);
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    if (vol->encrypted)
+    {
+        /* Ciphertext and tag: never straight from the caller's buffer */
+        if (isOK) isOK = _SSFFSRPutEncrypted(vol, &wr, hdr, data, len);
+    }
+    else
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+    {
+        /* Payload straight from the caller's buffer where it can be (as ssffs D110), CRC-32 */
+        SSF_PUTU32LE(check, SSFCRC32(data, len, SSFCRC32(hdr, sizeof(hdr), SSF_CRC32_INITIAL)));
+        if (isOK) isOK = _SSFFSRWriterPut(&wr, data, len, true);
+        if (isOK) isOK = _SSFFSRWriterPut(&wr, check, sizeof(check), false);
+    }
+    if (isOK) isOK = _SSFFSRWriterPut(&wr, pad, size - used, false);
+    if (isOK) isOK = _SSFFSRWriterFlush(&wr);
+    if (isOK == false)
     {
         /* The rest of the head cannot be programmed again before an erase */
         vol->isHeadClosed = true;
@@ -638,6 +840,8 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
     hdr.sectorStart = vol->endOffset;
     hdr.streamStart = streamStart;
     memcpy(hdr.cursor, cursors, sizeof(hdr.cursor));
+    memcpy(hdr.kcv, vol->kcv, SSF_FSR_KCV_SIZE);
+    memcpy(hdr.salt, vol->salt, SSF_FSR_SALT_SIZE);
     _SSFFSRHeaderEncode(&hdr, buf, sizeof(buf));
     if (_SSFFSRProgramVerify(vol->ctx, SSF_FSR_SECTOR_OFFSET(s), buf, sizeof(buf)) == false)
     { return SSF_FSR_OUTCOME_DEVICE; }
@@ -858,10 +1062,24 @@ static void _SSFFSRSetOutcome(SSFFSROutcome_t *outcomeOpt, SSFFSROutcome_t outco
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Clears vol; the subkeys are wiped in a way the compiler keeps.                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRZeroVol(SSFFSRVol_t *vol)
+{
+    SSF_REQUIRE(vol != NULL);
+
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    SSFCryptSecureZero(vol->encKey, sizeof(vol->encKey));
+    SSFCryptSecureZero(vol->macKey, sizeof(vol->macKey));
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+    memset(vol, 0, sizeof(SSFFSRVol_t));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the volume was formatted, else false with the reason in *outcomeOpt.          */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
-                  SSFFSROutcome_t *outcomeOpt)
+                  const uint8_t *saltOpt, SSFFSROutcome_t *outcomeOpt)
 {
     SSFFSRHeader_t hdr;
     uint8_t buf[SSF_FSR_RECORD_AREA];
@@ -874,10 +1092,8 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
 
     SSF_REQUIRE(_SSFFSRIsSectorCountValid(sectorCount));
     SSF_REQUIRE(_SSFFSRIsKeyValid(keyOpt, keyLen));
+    SSF_REQUIRE((keyOpt == NULL) == (saltOpt == NULL));   /* A salt with a key only (S36) */
     _SSFFSRRequirePortGeometry(ctxOpt, sectorCount);
-
-    /* Key check value derivation arrives with encryption (SS-M07) */
-    if (keyOpt != NULL) SSF_ERROR();
 
     /* Read only: the newest sequence, where it is, and an offset beyond every old record */
     for (i = 0; i < sectorCount; i++)
@@ -918,6 +1134,15 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     hdr.sectorStart = newStart;
     hdr.streamStart = newStart;
     for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) hdr.cursor[c] = newStart;
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    if (keyOpt != NULL)
+    {
+        /* Encrypted: the app's salt and the key check value under key and salt (S36) */
+        hdr.flags = SSF_FSR_HEADER_FLAG_ENCRYPTED;
+        memcpy(hdr.salt, saltOpt, SSF_FSR_SALT_SIZE);
+        _SSFFSRDeriveKeys(keyOpt, hdr.salt, NULL, NULL, hdr.kcv);
+    }
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
     _SSFFSRHeaderEncode(&hdr, buf, sizeof(buf));
 
     /* Erase and write the head, then erase the next sector as the erase-ahead spare (S07) */
@@ -946,16 +1171,13 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
     SSF_REQUIRE(_SSFFSRIsKeyValid(keyOpt, keyLen));
     _SSFFSRRequirePortGeometry(ctxOpt, sectorCount);
 
-    /* Key check arrives with encryption (SS-M07) */
-    if (keyOpt != NULL) SSF_ERROR();
-
     memset(vol, 0, sizeof(SSFFSRVol_t));
     vol->ctx = ctxOpt;
     vol->sectorCount = sectorCount;
-    outcome = _SSFFSRMountScan(vol, false);
+    outcome = _SSFFSRMountScan(vol, keyOpt);
     if (outcome != SSF_FSR_OUTCOME_OK)
     {
-        memset(vol, 0, sizeof(SSFFSRVol_t));
+        _SSFFSRZeroVol(vol);
         _SSFFSRSetOutcome(outcomeOpt, outcome);
         return false;
     }
@@ -979,7 +1201,7 @@ void SSFFSRUnmount(SSFFSRVol_t *vol)
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
 
     SSF_FSR_THREAD_SYNC_DEINIT(vol);
-    memset(vol, 0, sizeof(SSFFSRVol_t));
+    _SSFFSRZeroVol(vol);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -993,7 +1215,7 @@ static bool _SSFFSRAppendBody(SSFFSRVol_t *vol, const uint8_t *data, size_t data
     bool isOpened = false;
 
     /* A closed head, or one without room for the record: open the next sector first */
-    size = SSF_FSR_RECORD_SIZE((uint32_t)dataLen, SSF_FSR_REC_CRC_SIZE);
+    size = SSF_FSR_RECORD_SIZE((uint32_t)dataLen, _SSFFSRCheckSize(vol));
     if (vol->isHeadClosed || (size > (SSF_FSR_SECTOR_SIZE - vol->headPos)))
     {
         outcome = _SSFFSROpenSector(vol, vol->streamStart, vol->serviceCursor);
@@ -1029,7 +1251,6 @@ bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
     SSF_REQUIRE(data != NULL);
     SSF_REQUIRE((dataLen > 0) && (dataLen <= SSF_FSR_MAX_RECORD));
-    SSF_REQUIRE(vol->encrypted == false);   /* Encrypted records arrive with SS-M07 */
 
     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
     result = _SSFFSRAppendBody(vol, data, dataLen, outcomeOpt);
@@ -1160,7 +1381,7 @@ void SSFFSRReaderInit(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t fro
 static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf,
                                   size_t bufSize, size_t *recordLen, SSFFSROutcome_t *outcomeOpt)
 {
-    uint8_t work[SSF_FSR_REC_HDR_SIZE + SSF_FSR_REC_CRC_SIZE];
+    uint8_t work[SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_CHECK_SIZE];
     SSFFSRHeader_t hdr;
     SSFFSRRecHdr_t rec;
     uint64_t offset;
@@ -1171,6 +1392,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
     uint32_t seq;
     uint16_t i;
     uint16_t next;
+    SSFFSROutcome_t outcome;
     bool isGood;
 
     *recordLen = 0;
@@ -1237,7 +1459,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         base = SSF_FSR_SECTOR_OFFSET(reader->sector) + reader->pos;
         if ((SSF_FSR_PORT_READ(vol->ctx, base, work, SSF_FSR_REC_HDR_SIZE) == false) ||
             (_SSFFSRRecHdrDecode(work, SSF_FSR_REC_HDR_SIZE, &rec) == false) ||
-            ((size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, SSF_FSR_REC_CRC_SIZE)) >
+            ((size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol))) >
              (bound - reader->offset)))
         {
             if (reader->sector == vol->head)
@@ -1267,15 +1489,41 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         }
         isGood = SSF_FSR_PORT_READ(vol->ctx, base + SSF_FSR_REC_HDR_SIZE, buf, rec.length) &&
                  SSF_FSR_PORT_READ(vol->ctx, base + SSF_FSR_REC_HDR_SIZE + rec.length,
-                                   &work[SSF_FSR_REC_HDR_SIZE], SSF_FSR_REC_CRC_SIZE) &&
-                 (SSF_GETU32LE(&work[SSF_FSR_REC_HDR_SIZE]) ==
-                  SSFCRC32(buf, rec.length, SSFCRC32(work, SSF_FSR_REC_HDR_SIZE,
-                                                     SSF_CRC32_INITIAL)));
+                                   &work[SSF_FSR_REC_HDR_SIZE], _SSFFSRCheckSize(vol));
+        outcome = SSF_FSR_OUTCOME_CORRUPT;
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        if (vol->encrypted)
+        {
+            /* A record that cannot be read stays CORRUPT; one that reads but fails its tag */
+            /* is AUTH_FAIL                                                                  */
+            if (isGood) outcome = SSF_FSR_OUTCOME_AUTH_FAIL;
+
+            /* Tag over the ciphertext in buf, then decrypt in place; a bad tag wipes buf */
+            if (isGood)
+            {
+                SSFAESCMACContext_t cmac;
+                uint8_t tag[SSF_FSR_TAG_SIZE];
+
+                _SSFFSRTagBegin(vol, &cmac, reader->sequence, reader->offset, work);
+                SSFAESCMACUpdate(&cmac, buf, rec.length);
+                SSFAESCMACEnd(&cmac, tag, sizeof(tag));
+                isGood = SSFCryptCTMemEq(tag, &work[SSF_FSR_REC_HDR_SIZE], SSF_FSR_TAG_SIZE);
+            }
+            if (isGood) _SSFFSRDecrypt(vol, reader->sequence, reader->pos, buf, rec.length);
+            else SSFCryptSecureZero(buf, rec.length);
+        }
+        else
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        {
+            isGood = isGood && (SSF_GETU32LE(&work[SSF_FSR_REC_HDR_SIZE]) ==
+                                SSFCRC32(buf, rec.length, SSFCRC32(work, SSF_FSR_REC_HDR_SIZE,
+                                                                   SSF_CRC32_INITIAL)));
+        }
         reader->offset += size;
         reader->pos += size;
         if (isGood == false)
         {
-            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_CORRUPT);
+            _SSFFSRSetOutcome(outcomeOpt, outcome);
             return false;
         }
         *recordLen = rec.length;
@@ -1297,7 +1545,6 @@ bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf, si
     SSF_REQUIRE(_SSFFSRIsReaderOf(reader, vol));
     SSF_REQUIRE((buf != NULL) || (bufSize == 0));
     SSF_REQUIRE(recordLen != NULL);
-    SSF_REQUIRE(vol->encrypted == false);   /* Decryption arrives with SS-M07 */
 
     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
     result = _SSFFSRReadRecordBody(vol, reader, buf, bufSize, recordLen, outcomeOpt);
@@ -1335,7 +1582,7 @@ static bool _SSFFSRServiceBody(SSFFSRVol_t *vol, uint8_t consumer, uint64_t thro
         return true;
     }
 
-    size = SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, SSF_FSR_REC_CRC_SIZE);
+    size = SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, _SSFFSRCheckSize(vol));
     if (vol->isHeadClosed || (size > (SSF_FSR_SECTOR_SIZE - vol->headPos)))
     {
         /* No room: the new sector's header carries the new cursor, no record (S33) */
@@ -1377,7 +1624,6 @@ bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
     SSF_REQUIRE(consumer < SSF_FSR_MAX_CONSUMERS);
-    SSF_REQUIRE(vol->encrypted == false);   /* Tags arrive with SS-M07 */
 
     /* The offset checks read state Append changes: under the lock, released before asserting */
     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);

@@ -35,6 +35,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M06 detailed plan written 2026-12-06 (section 18); S35 (a) approved.
              SS-M06 implemented 2026-12-06 (18.5).
              SS-M07 detailed plan written 2026-12-06 (section 19); S36 (b) approved.
+             SS-M07 implemented 2026-12-06 (19.5).
 
 Contents
   1. Use cases
@@ -1482,3 +1483,49 @@ S36  Keystream reuse after a wipe or with a shared key.
 19.4 Done when
   All tests pass at P = 16 and P = 1 with ASan/UBSan, P = 16 with encryption 0, TSan on the
   threaded test; full Linux build; mutation check run and recorded.
+
+19.5 Result (2026-12-06)
+  Done as planned. Format takes saltOpt (SSF_FSR_SALT_SIZE 16, with a key and only with
+  one); the header grows to 96 bytes (salt at 76, CRC at 92). Mount derives the subkeys
+  from the head's salt, compares the KCV (KEY on a mismatch), and ends the window at a
+  sector with another salt or KCV. Records: CTR from (sequence, position), CMAC over
+  sequence, logical offset, record header and ciphertext; encrypted payloads go through
+  the work buffer, unencrypted ones keep the direct programs. ReadRecord checks the tag
+  over the ciphertext in the caller's buffer, then decrypts in place; a bad tag wipes the
+  buffer (AUTH_FAIL), a read failure stays CORRUPT. Service records use the same path;
+  Mount decrypts them to raise cursors. Subkeys wiped with SSFCryptSecureZero at Unmount
+  and on a failed Mount. The "until SS-M07" asserts are gone.
+  Findings during implementation:
+  - _SSFFSRIsRecordGood read the record header and check into the work buffer, which
+    overflows when SSF_FSR_WORK_BUF_SIZE is below them (the CRC case predates SS-M07);
+    they now have their own buffer. Checked with ASan at work buffers of 1, 2, 8, 16.
+  - A counter block legitimately repeats after a clean cut at a record's first program:
+    nothing reached flash, Mount finds the head open at the same place, and the retry
+    encrypts there again. The nonce test allows a repeat only at the same place, with no
+    erase of the sector since and the place still blank.
+  - Residual risk (for SS-V02 and the docs): if the head sector's header decays while the
+    sector holds records, Mount takes the sector before it as the head and the next open
+    reuses the lost sequence on the same sector, so an attacker holding a copy from before
+    the decay could XOR the two plaintexts. It needs decay of the newest header.
+  - Existing limit, not changed: the Append test's op counts assume the 64-byte default
+    work buffer, so the full suite fails at other work buffer sizes (the spot check above
+    runs the remaining tests there).
+  Tests: _SSFFSRUTEncrypt (header flag, salt, KCV; exact record bytes against an
+  independent CTR/CMAC computation for data and service records; round trips before and
+  after a remount; no key, wrong key, key on an unencrypted volume all KEY with the volume
+  zero; same key with another salt changes ciphertext and tag, the same salt repeats
+  them), _SSFFSRUTEncryptTamper (payload bit, tag bit, swapped records, a service record
+  relabelled as data with a good header CRC, a record replayed from another sector, the
+  head's sequence or start rewritten: all AUTH_FAIL with the buffer wiped; an unreadable
+  payload CORRUPT; Mount closes the head at a bad or unreadable last record; a service
+  record with a bad tag does not raise the cursor; S33 when the head has room for a plain
+  service record but not an encrypted one; another salt or KCV ends the window),
+  _SSFFSRUTEncryptNonce (1500 ops with cuts of each kind and remounts, every counter block
+  checked by the hook). The reader model and the threaded test also run encrypted.
+  Mutation check, 47 mutants: 43 killed. Equivalent: the subkey wipe before the struct
+  memset; a Mount check that continues after a failed read (the tag then mismatches);
+  the Service room check using the CRC size at P = 16 (both sizes round to 32; killed at
+  P = 1); the pre-simplification "read completed" guard, removed instead.
+  All tests pass at P = 16, 2 and 1, with ASan/UBSan, at -O3, with encryption 0 (P = 16
+  and 1) and with thread support 0; TSan clean on the threaded test plain and encrypted;
+  full Linux binary, ssffsr-p1 and ssffsr-p1-asan build and pass.

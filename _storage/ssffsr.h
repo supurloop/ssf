@@ -47,6 +47,7 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_FSR_KEY_SIZE    (32u)      /* AES-256 volume key */
 #define SSF_FSR_TAG_SIZE    (16u)      /* AES-CMAC tag stored with each encrypted record (S08) */
+#define SSF_FSR_SALT_SIZE   (16u)      /* Random bytes a keyed Format takes from the app (S36) */
 #define SSF_FSR_MIN_SECTORS (3u)       /* Erase-ahead spare, head, and one sector of history */
 
 /* On-flash format (S23, S25): little endian, records padded to SSF_FSR_PROGRAM_UNIT */
@@ -55,7 +56,7 @@ extern "C" {
 #define SSF_FSR_CURSOR_SLOTS (4u)               /* Service cursors in each header (S18 maximum) */
 #define SSF_FSR_ROUND_UP_PU(n) \
     ((((n) + SSF_FSR_PROGRAM_UNIT - 1u) / SSF_FSR_PROGRAM_UNIT) * SSF_FSR_PROGRAM_UNIT)
-#define SSF_FSR_HEADER_SIZE (80u)               /* Encoded sector header, CRC included */
+#define SSF_FSR_HEADER_SIZE (96u)               /* Encoded sector header, CRC included */
 #define SSF_FSR_RECORD_AREA SSF_FSR_ROUND_UP_PU(SSF_FSR_HEADER_SIZE)  /* First record byte */
 #define SSF_FSR_HEADER_FLAG_ENCRYPTED (0x01u)
 #define SSF_FSR_REC_HDR_SIZE (8u)               /* Encoded record header, CRC included */
@@ -115,7 +116,7 @@ typedef struct
     bool encrypted;
 } SSFFSRStat_t;
 
-/* RAM form of a sector header (S23); the decoder returns version and geometry as stored */
+/* RAM form of a sector header (S23); the decoder returns version and geometry as stored         */
 typedef struct
 {
     uint8_t version;
@@ -129,6 +130,7 @@ typedef struct
     uint64_t streamStart;
     uint64_t cursor[SSF_FSR_CURSOR_SLOTS];
     uint8_t kcv[SSF_FSR_KCV_SIZE];
+    uint8_t salt[SSF_FSR_SALT_SIZE];
 } SSFFSRHeader_t;
 
 /* RAM form of a record header (S25) */
@@ -158,6 +160,12 @@ typedef struct
     bool encrypted;
     bool isHeadClosed;                 /* Torn tail found: the next Append opens a new sector */
     bool isSpareBlank;                 /* The sector after the head is known erased */
+    uint8_t kcv[SSF_FSR_KCV_SIZE];     /* Written to new headers; 0 when unencrypted */
+    uint8_t salt[SSF_FSR_SALT_SIZE];   /* Written to new headers; 0 when unencrypted (S36) */
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    uint8_t encKey[SSF_FSR_KEY_SIZE];  /* AES-256 CTR subkey; zeroized at Unmount */
+    uint8_t macKey[SSF_FSR_KEY_SIZE];  /* AES-256 CMAC subkey; zeroized at Unmount */
+#endif
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_FSR_THREAD_SYNC_DECLARATION;   /* Volume lock (stream_plan 18) */
 #endif
@@ -182,14 +190,14 @@ typedef struct
 /* External interface                                                                            */
 /*                                                                                               */
 /* Threads (SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1): every call on a mounted volume holds that    */
-/* volume's lock for the whole call, so calls from several threads are safe. No call on a       */
+/* volume's lock for the whole call, so calls from several threads are safe. No call on a        */
 /* volume may overlap its Mount or Unmount. A reader is used by one thread at a time; it may be  */
-/* handed to another thread between calls. Format takes no lock: never Format a device range    */
+/* handed to another thread between calls. Format takes no lock: never Format a device range     */
 /* while a volume is mounted on it. Two volumes on one device need the port to lock the bus.     */
 /* No call may be made from an interrupt handler (calls block on flash).                         */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
-                  SSFFSROutcome_t *outcomeOpt);
+                  const uint8_t *saltOpt, SSFFSROutcome_t *outcomeOpt);
 bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
                  size_t keyLen, SSFFSROutcome_t *outcomeOpt);
 void SSFFSRUnmount(SSFFSRVol_t *vol);
@@ -215,6 +223,9 @@ void _SSFFSRHeaderEncodeForTest(const SSFFSRHeader_t *hdr, uint8_t *buf, size_t 
 bool _SSFFSRHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRHeader_t *hdr);
 void _SSFFSRRecHdrEncodeForTest(const SSFFSRRecHdr_t *rec, uint8_t *buf, size_t bufSize);
 bool _SSFFSRRecHdrDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_t *rec);
+/* Test-only hook fired before a record is encrypted: its first counter block, flash offset and  */
+/* programmed size; NULL in production                                                           */
+extern void (*_SSFFSRCtrTestHook)(const uint8_t *ctrBlock, uint32_t offset, uint32_t len);
 #endif /* SSF_CONFIG_FSR_UNIT_TEST */
 
 #ifdef __cplusplus

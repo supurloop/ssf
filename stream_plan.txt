@@ -44,6 +44,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-V03 implemented 2026-12-06 (22.6).
              SS-V04 detailed plan written 2026-12-06 (section 23); S39 approved 2026-12-06 (a).
              SS-V04 implemented 2026-12-06 (23.4).
+             SS-M08 detailed plan written 2026-12-06 (section 24); no new decisions.
 
 Contents
   1. Use cases
@@ -1976,3 +1977,75 @@ S39  Coverage of non-default options.
   (The 4 bytes are the mount-id counter. The default build has no encryption, as min.)
   Timing (-O3, whole ssffsr test): 0.33 s at P = 16, 3.2 s at P = 1 (unchanged).
   Docs (SS-M08): the Resources table above.
+
+
+24. SS-M08 DETAILED PLAN: DOCUMENTATION
+---------------------------------------
+One commit (docs and README rows). As ssffs FS-M09 (fs_plan section 25, D93, D94, D113).
+
+24.1 Scope
+  In : _storage/ssffsr.md in the ssffs.md layout (title, summary, nav bar, Dependencies,
+       Notes, Usage, Encryption, Porting, Configuration, Resources, API Summary, Function
+       Reference for all 11 functions, an example per function); _storage/README.md row;
+       top README Storage row and footnotes; ssffssim.md names ssffsr as a second user.
+  Out: firmware images (U3 is out of scope since 2026-12-06): the doc says to use a raw
+       slot in the bootloader's format instead; no firmware example.
+
+24.2 Findings (checked against the code at f93e242)
+  - Precedents apply (S16): one doc in the ssffs.md layout; examples compiled by
+    tools/doccheck/run.sh; no on-flash format section (ssffs.md has none; the layouts stay
+    in S23 / S25 here); Resources give ssffsr's own stack peak and the simulator's share
+    separately (D113).
+  - Resources (23.4, Cortex-M4 -Os): flash 5,574 / 5,574 / 6,755 B (min / default / max),
+    static RAM 4 B (the mount-id counter). Peak stack with ssffssim as the port 1,032 /
+    1,048 / 2,808 B; ssffsr's own (simulator calls pruned in stack.py) 624 / 624 / 2,808 B:
+    Service at the low end, Mount deriving keys through HKDF at the high end (Format 2,504).
+    SSFFSRVol_t 136 B (200 B with encryption, plus a mutex with thread support);
+    SSFFSRReader_t 48 B.
+  - Outcomes per function, from the code: Format OK / DEVICE / MISMATCH (sequence or offset
+    exhausted); Mount OK / NOT_FORMATTED / MISMATCH / KEY; Append and Reset OK / DEVICE /
+    MISMATCH (exhausted), Reset also UNCHANGED (S32); ReadRecord OK / END / BUF_TOO_SMALL /
+    LOST / CORRUPT / AUTH_FAIL; Service OK / UNCHANGED / DEVICE / MISMATCH. DBC asserts:
+    NULL pointers, an unmounted volume, a reader of another volume or mount, dataLen 0 or
+    above SSF_FSR_MAX_RECORD, a key without encryption compiled in, a salt without a key,
+    a Service offset past the end or inside a record (S34), consumer out of range, a
+    simulator whose geometry differs from the build.
+  - Sizing and lifetime (section 7, S38, 22.6 measurements): history kept is N - 2 to
+    N - 1 sectors of records (one spare, the head partly filled); erases per sector over a
+    period = (sector opens + Mounts followed by an open) / N; measured write amplification
+    1.009 .. 1.098 (record header, check, padding, service records, sector tails).
+  - Accepted losses to document (Notes, "Bit decay" and "Power"): a decayed record header
+    loses the rest of its sector (S26 b); a decayed header of a sector inside the window
+    drops it and every older sector (S30 b); a decayed head header loses the head's records
+    and the next open skips its sequence (S37 b); not covered: that decay followed by a cut
+    between the next open's erase and header program, or a later decay of the flagged
+    header. A cut inside an Append's program closes the head: the rest of that sector is
+    unused (S29). One extra erase per Mount that is followed by an open (S38).
+  - README.md has another session's uncommitted hunks: commit only this task's rows
+    (temporary index).
+
+24.3 Content plan for ssffsr.md
+  Notes: volumes and the ring (N >= 3, erase-ahead spare, records never span sectors,
+  offsets 64-bit and never reused); records (1..MAX, atomic, one Append = one record);
+  readers (unlimited, caller-owned, FROM_OLDEST / END / SERVICE, invalid after Unmount);
+  service tracking (in order, at-least-once delivery, cursors persist, LOST when the ring
+  passes a consumer); Mount reads only; durability (an Append is on flash when it returns;
+  a cut loses at most that Append); bit decay and the accepted losses; wear (strict
+  rotation, no tracking; Mount re-erase); flash rules; errors and the outcome table;
+  threads (S35 reader rule); power.
+  Usage: mount or format-then-mount (with a salt for encrypted volumes); log an event;
+  upload loop (ReaderInit FROM_SERVICE, read a batch, upload, Service with Tell) handling
+  LOST / CORRUPT / AUTH_FAIL / BUF_TOO_SMALL; a diagnostic dump from the oldest; sizing and
+  lifetime with a worked example.
+  Encryption: construction (AES-256-CTR + AES-CMAC, 16-byte tag, HKDF subkeys from key and
+  salt, KCV), nonce rule and why the salt (S36), reads (verify then decrypt, buffer zeroed
+  on AUTH_FAIL), what is and is not protected (section 6).
+  Porting: the SSF_FSR_PORT_* macros, as ssffs (ctx, offsets, blocking, page splitting,
+  ECC non-fatal, verify done by ssffsr, shared bus); one port can serve ssffs and ssffsr
+  volumes on separate ranges with different ctx; example port.
+  Configuration: every _opt option with default and limits. Resources: 24.2 figures.
+
+24.4 Done when
+  ssffsr.md written; doccheck passes on it and on ssffssim.md; README rows and footnotes;
+  every statement checked against the code; links and anchors resolve; result in 24.5;
+  user review.

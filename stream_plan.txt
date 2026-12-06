@@ -34,7 +34,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M05 implemented 2026-12-06 (17.5).
              SS-M06 detailed plan written 2026-12-06 (section 18); S35 (a) approved.
              SS-M06 implemented 2026-12-06 (18.5).
-             SS-M07 detailed plan written 2026-12-06 (section 19); S36 for review.
+             SS-M07 detailed plan written 2026-12-06 (section 19); S36 (b) approved.
 
 Contents
   1. Use cases
@@ -1449,6 +1449,7 @@ One commit, TDD. S08 (a): AES-CTR + AES-CMAC, encrypt-then-MAC, 16-byte tag; sec
     to anyone holding both ciphertexts. S36.
 
 S36  Keystream reuse after a wipe or with a shared key.
+     APPROVED 2026-12-06: (b), per-format salt from the app.
      (a) Document it: one key per volume, and a new key after the volume's flash is erased
          outside ssffsr. No API or format change; the app derives per-volume keys (e.g.
          HKDF of a device key with a volume label).

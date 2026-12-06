@@ -18,7 +18,8 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              2026-12-06 by request: firmware (U3) out of scope, to a raw bootloader slot;
              ssffss is for logs only. RING is the only mode (S02, S20); record view only
              (S22 dropped); an Append is one record (S05 amended). S21 (a) approved; Seek
-             dropped (S04 amended). S14, S15 revised for review (section 13, S14R, S15R).
+             dropped (S04 amended). S14R, S15R, S16 (a) approved 2026-12-06. SS-M01 plan
+             (section 12) updated for section 13; ready to implement.
 
 Contents
   1. Use cases
@@ -99,9 +100,10 @@ A volume holds one stream (S01) on N equal sectors used as a ring.
   fit in the head sector, the head is closed (its unused tail stays blank) and the next
   sector opens. Logical offsets stay contiguous across sectors; only the physical layout
   has gaps.
-- Opening the next sector: in ring mode it is the oldest sector, erased first (its data
-  leaves the window and start moves forward); in bounded mode (S02) Append fails FULL if
-  the next sector still holds live data.
+- Opening the next sector: it is the oldest sector, erased first (its data leaves the
+  window and start moves forward). RING is the only mode (S02 amended, S20).
+- Records are what the app sees (section 13): an Append is one record; readers read whole
+  records; service cursors (S17..S19) persist each consumer's progress.
 - Each reader is a caller-owned struct holding a logical cursor plus a cached physical
   position (sector, byte in sector, that sector's sequence). Readers are not registered
   with the volume, so their number is unlimited and an abandoned reader costs nothing.
@@ -119,8 +121,9 @@ Sector header, two copies (as ssffs), each with its own CRC-32:
                          carried over by Format and Reset)
   sector start offset (u64): logical offset of the sector's first record byte
   stream start offset (u64): the window's start when this sector opened (lets Reset and
-                             bounded mode move start without erasing; section 5)
-  mode (ring or bounded), key check value (8 bytes, encryption only)
+                             move start without erasing; section 5)
+  service cursors (u64 x SSF_FSS_MAX_CONSUMERS) as of the sector's opening (S19)
+  key check value (8 bytes, encryption only)
 About 48 bytes per copy; about 0.15% of a 64 KB sector.
 
 Record, packed after the header, aligned to the program unit:
@@ -141,8 +144,8 @@ Mount:
 Reads at Mount: N headers + one read per record in the head sector + one record.
 
 
-5. API (sketch)
----------------
+5. API (sketch; SUPERSEDED by S14R in section 13)
+-------------------------------------------------
   Format(ctx, sectorCount, mode, key)            empty volume; keeps the sequence counting
   Mount(vol, ctx, sectorCount, key, &outcome)    as ssffs: NOT_FORMATTED, MISMATCH, KEY ...
   Unmount(vol)
@@ -334,9 +337,9 @@ S12  Port and geometry configuration.
   injection, decay), header-with-two-copies technique, verify-after-program, HKDF key
   model, outcome style, test approach (exhaustive single-cut sweeps, decay sweeps,
   endurance, P = 16 and P = 1 builds).
-- New: ring and record code, readers, Seek.
+- New: ring and record code, readers, service records and cursors.
 - Estimate (Cortex-M4 -Os): 3..4 KB flash without encryption, +1 KB with; volume struct
-  about 64 bytes (+ N x 12 if Seek keeps sector offsets in RAM); reader 24 bytes; stack
+  about 64 bytes + 8 per consumer; reader 24 bytes; stack
   a 64-byte work buffer plus a CMAC/CTR context with encryption. No index, reclaim
   planning, version fallback or tombstones.
 - Tests run mostly with small sectors (e.g. 4 KB) for speed, plus a 64 KB row.
@@ -345,7 +348,7 @@ S12  Port and geometry configuration.
 10. NEXT STEPS
 --------------
 1. Decisions S01..S12, one at a time.
-2. Task breakdown (skeleton, format and Mount, Append, readers and Seek, ring and Reset,
+2. Task breakdown (skeleton, format and Mount, Append, readers and servicing, ring and Reset,
    encryption, docs; power-cut, decay and endurance suites), then per-task plans as for
    ssffs.
 
@@ -374,15 +377,17 @@ Known points for the per-task plans:
 
 SS-M01  Skeleton and wiring.
   Change : ssffss.h/.c with the public API as stubs (Format, Mount, Unmount, Append,
-           ReaderInit, Read, Seek, Tell, Reset, Stat); volume, reader, outcome and stat types;
+           Reset, Stat, ReaderInit, ReadRecord, Tell, Service, ServiceTell, per S14R);
+           volume, reader, outcome (S15R), from and stat types;
            _opt/ssffss_opt.h (sector size default 64 KB, max sectors, max record S05,
            encryption enable, port macros defaulting to ssffs's, S12); all wiring points.
   Test   : Builds; DBC asserts on bad arguments; test registered and running.
 
 SS-M02  On-flash format and Format.
   Change : Sector header encode/decode (section 4: two copies, CRC-32, sequence, sector
-           start, stream start, mode S02, key check value field); record header and check
-           encode/decode; Format (blank, reformat continuing the sequence, mode stored).
+           start, stream start, service cursors, key check value field); record header
+           (data or service record) and check encode/decode; Format (blank, reformat
+           continuing the sequence).
   Test   : Round trips at P = 1 and 16; CRC failures; Format on blank, formatted and foreign
            data; a cut at every Format op.
 
@@ -390,22 +395,24 @@ SS-M03  Mount, Stat, Unmount.
   Change : Header scan (head, ring order, start); record-header walk of the head sector; last
            record check; blank scan after a torn header (S06); erase-ahead state (S07); Stat
            (start, end, capacity, free); outcomes NOT_FORMATTED, MISMATCH, KEY.
-  Test   : Hand-built images: empty, partial head, full ring, bounded full, torn record header,
+  Test   : Hand-built images: empty, partial head, full ring, service records, torn record header,
            torn payload, torn sector open, Reset marker, mismatch.
 
 SS-M04  Append, ring and Reset.
   Change : Records split at the maximum (S05), verify after program, program directly from
            the caller's buffer where unencrypted (as ssffs D110); sector close and roll-over;
-           erase-ahead (S07); ring drops the oldest sector, bounded returns FULL (S02); Reset
+           erase-ahead (S07); the ring drops the oldest sector; Reset
            (S04) continuing the rotation.
-  Test   : Fill and wrap in both modes; Reset; Mount after each step matches a model.
+  Test   : Fill and wrap; Reset; Mount after each step matches a model.
 
-SS-M05  Readers: ReaderInit, Read, Seek, Tell.
+SS-M05  Readers and servicing: ReaderInit, ReadRecord, Tell, Service, ServiceTell.
   Change : Reader cursor with cached position validated by sequence; Read with LOST (cursor
-           below start) and CORRUPT (record skipped); Seek (sector from headers, record walk);
+           below start), CORRUPT / AUTH_FAIL (record skipped), END, BUF_TOO_SMALL; service
+           records and cursors carried into sector headers (S19);
            Tell.
-  Test   : Interleaved writer and several readers against a model, including readers lapped
-           by the ring, Seek to every record boundary and mid-record, and seek after Reset.
+  Test   : Interleaved writer, several readers and consumers against a model, including
+           readers and service cursors lapped by the ring, Service across sector rolls and
+           Reset, and service cursors after Mount.
 
 SS-M06  Thread sync.
   Change : Mutex in the volume held for each call (as ssffs D51, D52).
@@ -472,7 +479,7 @@ edits. No existing module changes behaviour.
     tools/config-matrix/features.sh, tools/stack-usage/ranges.cfg.
   - Mode per volume (S02) is a Format argument stored on flash; Mount reads it.
   - No per-sector state in RAM is needed: Mount derives head and start from headers, and
-    Seek finds sectors by binary search over headers (S04). So RAM is fixed whatever the
+    service cursors are carried in headers (S19). So RAM is fixed whatever the
     sector count, and no MAX_SECTORS option is needed (SR01).
 
 S13  Options, prefixes and port selection.
@@ -488,6 +495,7 @@ S13  Options, prefixes and port selection.
            SSF_FSS_WORK_BUF_SIZE       64      multiple of the program unit
            SSF_FSS_ENABLE_ENCRYPTION   0 (1 in the unit test build, as ssffs D57)
            SSF_FSS_ENABLE_STORAGE_SIM  = SSF_FS_ENABLE_STORAGE_SIM
+           SSF_FSS_MAX_CONSUMERS       1       1..4 (S18, added 2026-12-06)
          Port: with the simulator, ssffss.c maps SSF_FSS_PORT_* to SSFFSSim*; without it,
          SSF_FSS_PORT_* default to the app's SSF_FS_PORT_* when defined (one port for both
          modules), else the app defines SSF_FSS_PORT_*.
@@ -500,6 +508,7 @@ S13  Options, prefixes and port selection.
      duplicates configuration the app must keep in step.
 
 S14  Public API signatures.
+     SUPERSEDED 2026-12-06 by S14R (section 13).
      Recommend:
        bool SSFFSSFormat(void *ctxOpt, uint16_t sectorCount, SSFFSSMode_t mode,
                          const uint8_t *keyOpt, size_t keyLen, SSFFSSOutcome_t *outcomeOpt);
@@ -537,6 +546,7 @@ S14  Public API signatures.
      output (redundant with Tell).
 
 S15  Outcome enum.
+     SUPERSEDED 2026-12-06 by S15R (section 13).
      Recommend:
        SSF_FSS_OUTCOME_MIN = -1, OK, FULL, LOST, CORRUPT, AUTH_FAIL, RANGE, DEVICE,
        NOT_FORMATTED, MISMATCH, KEY, SSF_FSS_OUTCOME_MAX.
@@ -551,6 +561,7 @@ S15  Outcome enum.
      offset, which U3 must not ignore).
 
 S16  Follow the FS-M01 precedents.
+     APPROVED 2026-12-06: (a), all three.
      (a) All three: full structs in the public header, fields private (as D62); real DBC
          then SSF_ERROR() in unfinished functions, Mount/Unmount/ReaderInit/Tell real
          where they need no flash (as D63; Mount fills the struct without flash access
@@ -559,20 +570,22 @@ S16  Follow the FS-M01 precedents.
      Recommend (a), as decided for ssffs.
 
 12.3 Constants defined in SS-M01
-  SSF_FSS_KEY_SIZE 32; SSF_FSS_TAG_SIZE 16 (S08); SSF_FSS_MIN_SECTORS 3 (S14).
+  SSF_FSS_KEY_SIZE 32; SSF_FSS_TAG_SIZE 16 (S08); SSF_FSS_MIN_SECTORS 3 (S14R).
+  Options per S13 (c): no defaults from ssffs (PROGRAM_UNIT 1, ENABLE_STORAGE_SIM 1), plus
+  SSF_FSS_MAX_CONSUMERS 1 (1..4).
 
 12.4 Tests (unittest/_storage/ssffss_ut.c)
   DBC for every function: NULL vol, reader, buffers and outputs; unmounted volume; reader
   not initialized or initialized on another volume or an earlier mount; keyOpt / keyLen
   mismatch; a key with encryption compiled out; sectorCount below 3 or a volume over 4 GB;
-  invalid mode; data NULL. Mount then Unmount; double Mount and Unmount of an unmounted
-  volume assert; ReaderInit and Tell on a fresh mount (0).
+  data NULL, dataLen 0 or above SSF_FSS_MAX_RECORD; consumer >= SSF_FSS_MAX_CONSUMERS;
+  invalid from; Service offset above end. Mount then Unmount; double Mount and Unmount of
+  an unmounted volume assert; ReaderInit and Tell on a fresh mount (0).
 
 12.5 Done when
   Linux build with the build-linux warning flags; the ssffss test runs and passes with a
-  module-only driver (spot-checked); the full binary builds and links; features.sh gains
-  an encryption-off row for ssffss only if the test needs one (decided with S13); other
-  modules unchanged.
+  module-only driver (spot-checked); the full binary builds and links; features.sh maps
+  SSF_FSS_* to ssffss_opt.h; other modules unchanged.
 
 
 13. RECORD ACCESS AND SERVICE TRACKING (SR12..SR15, 2026-12-06)
@@ -667,6 +680,7 @@ Servicing API sketch (final form in the revised S14 after S17..S22):
   with Tell(reader).
 
 S14R Public API, revised for section 13 (replaces S14).
+     APPROVED 2026-12-06: as revised.
      Recommend:
        bool SSFFSSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
                          size_t keyLen, SSFFSSOutcome_t *outcomeOpt);
@@ -710,6 +724,7 @@ S14R Public API, revised for section 13 (replaces S14).
        the volume and mount; no deinit).
 
 S15R Outcome enum, revised (replaces S15).
+     APPROVED 2026-12-06: as listed.
      Recommend:
        SSF_FSS_OUTCOME_MIN = -1, OK, UNCHANGED, END, BUF_TOO_SMALL, LOST, CORRUPT,
        AUTH_FAIL, DEVICE, NOT_FORMATTED, MISMATCH, KEY, SSF_FSS_OUTCOME_MAX.

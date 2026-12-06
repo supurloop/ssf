@@ -262,19 +262,24 @@ Non-blocking network protocol clients and the byte stream transports they run on
 
 #### [Storage](_storage/README.md)
 
-Reliable non-volatile storage with versioning and integrity checking for configuration data and files.
+Reliable non-volatile storage with versioning and integrity checking for configuration data, files and logs.
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
 | [Storage](_storage/ssfcfg.md) | Version-controlled interface for reliably storing configuration to NV storage | 450–480 B | 4.0–12 KB | 100 B | — | Yes |
 | [Flash File System](_storage/ssffs.md) | Power-fail-safe file system for small configuration files on NOR flash: atomic replace, previous-version fallback, wear levelling, optional AES-SIV encryption | 11–12 KB | — | 0.8–2.5 KB⁶⁸ | — | Yes⁶⁶ |
-| [NOR Flash Simulator](_storage/ssffssim.md) | Strict NOR flash simulator with power-cut and fault injection, for host builds and tests of the file system | 2.0 KB | — | 580–600 B | — | No⁶⁷ |
+| [Flash Record Log](_storage/ssffsr.md) | Power-fail-safe record log for event and data logging on NOR flash: atomic appends, a ring with even wear, persistent service cursors for uploaders, optional AES-CTR / AES-CMAC encryption | 5.4–6.6 KB | 4 B | 0.6–2.8 KB⁷⁰ | — | Yes⁶⁹ |
+| [NOR Flash Simulator](_storage/ssffssim.md) | Strict NOR flash simulator with power-cut and fault injection, for host builds and tests of the file system and record log | 2.0 KB | — | 580–600 B | — | No⁶⁷ |
 
 ⁶⁶ Each mounted volume has its own lock with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` enabled; `SSFFSFormat()` takes none, and two volumes on one device need the port to lock the bus. See [ssffs Threads](_storage/ssffs.md#notes).
 
-⁶⁷ An instance has no lock; one `ssffs` volume per instance is safe because the volume lock covers it.
+⁶⁷ An instance has no lock; one `ssffs` or `ssffsr` volume per instance is safe because the volume lock covers it.
 
 ⁶⁸ ssffs's own frames; add the port's program call. With [`ssffssim`](_storage/ssffssim.md) as the port the measured peak is 1.4–2.5 KB. See [ssffs Resources](_storage/ssffs.md#resources).
+
+⁶⁹ Each mounted volume has its own lock with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` enabled; a reader is used by one thread at a time; `SSFFSRFormat()` takes no lock, and two volumes on one device need the port to lock the bus. See [ssffsr Threads](_storage/ssffsr.md#notes).
+
+⁷⁰ ssffsr's own frames; add the port's program call. With [`ssffssim`](_storage/ssffssim.md) as the port the measured peak is 1.0–2.8 KB. See [ssffsr Resources](_storage/ssffsr.md#resources).
 
 #### [Finite State Machine](_fsm/README.md)
 

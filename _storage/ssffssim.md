@@ -2,12 +2,14 @@
 
 [SSF](../README.md) | [Storage](README.md)
 
-A RAM-backed NOR flash device for host builds and tests of [`ssffs`](ssffs.md). It enforces the
+A RAM-backed NOR flash device for host builds and tests of [`ssffs`](ssffs.md) and
+[`ssffsr`](ssffsr.md). It enforces the
 rules of real NOR strictly: a program can only clear bits, and only in units that are fully
 erased. It asserts on any misaligned, out-of-range or repeated program, so file system bugs that
 a plain RAM buffer would hide fail at once. It counts reads, programs and erases, and injects
 faults: power cuts (clean, torn or sparse), device failures, bit decay and unreadable units. With
-`SSF_FS_ENABLE_STORAGE_SIM` set to `1` (the default) it is the port of `ssffs`.
+`SSF_FS_ENABLE_STORAGE_SIM` set to `1` (the default) it is the port of `ssffs`, and with
+`SSF_FSR_ENABLE_STORAGE_SIM` set to `1` (the default) that of `ssffsr`.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -24,11 +26,12 @@ faults: power cuts (clean, torn or sparse), device failures, bit decay and unrea
 ## [↑](#ssffssim--strict-nor-flash-simulator) Notes
 
 - **Purpose.** Host builds, unit tests and volume sizing. It is not a target port. On a target,
-  set `SSF_FS_ENABLE_STORAGE_SIM` to `0` and write a port (see
-  [ssffs Porting](ssffs.md#porting)).
+  set `SSF_FS_ENABLE_STORAGE_SIM` (or `SSF_FSR_ENABLE_STORAGE_SIM`) to `0` and write a port
+  (see [ssffs Porting](ssffs.md#porting) and [ssffsr Porting](ssffsr.md#porting)).
 - **Instances.** Each `SSFFSSim_t` simulates one device over caller-owned memory and is the
-  `ctx` passed to `SSFFSFormat()` and `SSFFSMount()`. `ssffs` checks that the instance's
-  sector size and program unit match its build and that it holds enough sectors.
+  `ctx` passed to `SSFFSFormat()` and `SSFFSMount()` (or `SSFFSRFormat()` and
+  `SSFFSRMount()`). Each module checks that the instance's sector size and program unit
+  match its build and that it holds enough sectors.
 - **Strict rules (DBC asserts).** Reads, programs and erases must lie inside the device. A
   program must start and end on a program-unit boundary, and every byte it touches must read
   `0xFF` (or have decayed from it, see below), so a unit is programmed at most once between
@@ -66,9 +69,9 @@ faults: power cuts (clean, torn or sparse), device failures, bit decay and unrea
 - **Counters.** Reads, bytes read, programs, bytes programmed and erases since init or the
   last `SSFFSSimResetCounters()`. A torn or sparse op counts; a clean cut, a failure and an op while
   powered off do not. Per-sector erase counts accumulate in an optional caller array.
-- **Threads.** An instance has no lock. `ssffs` calls it under the volume lock, so one volume
-  per instance is safe; for two volumes on one instance, or test code driving the hooks from
-  another thread, serialize the calls.
+- **Threads.** An instance has no lock. `ssffs` and `ssffsr` call it under the volume lock,
+  so one volume per instance is safe; for two volumes on one instance, or test code driving
+  the hooks from another thread, serialize the calls.
 
 <!-- doccheck: include ssffs.h ssffssim.h -->
 ```c
@@ -124,6 +127,7 @@ Options live in [`_opt/ssffs_opt.h`](../_opt/ssffs_opt.h).
 | Option | Default | Description |
 |--------|---------|-------------|
 | `SSF_FS_ENABLE_STORAGE_SIM` | `1` | `1` makes the simulator `ssffs`'s port. The module itself always compiles. |
+| `SSF_FSR_ENABLE_STORAGE_SIM` | `1` | `1` makes the simulator `ssffsr`'s port (an `ssffsr` option, in [`_opt/ssffsr_opt.h`](../_opt/ssffsr_opt.h)). |
 | `SSF_FS_SIM_MAX_UNREADABLE` | `8` | Units one instance can mark unreadable at once, 1 to 255. |
 
 <a id="resources"></a>
@@ -227,7 +231,7 @@ Deinitializes the instance; the device memory is left as it is.
 bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *buf, size_t len);
 ```
 
-Port read, the `SSF_FS_PORT_READ` of `ssffs`.
+Port read, the `SSF_FS_PORT_READ` of `ssffs` and `SSF_FSR_PORT_READ` of `ssffsr`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -247,7 +251,7 @@ unit (`buf` is then unchanged).
 bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
 ```
 
-Port program, the `SSF_FS_PORT_PROGRAM` of `ssffs`. Asserts unless `offset` and `len` are
+Port program, the `SSF_FS_PORT_PROGRAM` of `ssffs` and `SSF_FSR_PORT_PROGRAM` of `ssffsr`. Asserts unless `offset` and `len` are
 program-unit multiples inside the device and every byte in the range reads `0xFF` or holds a
 bit that `SSFFSSimFlipBit()` cleared. Programming only clears bits, as on NOR: a decayed 0
 stays 0, so the read-back differs from `data`.
@@ -270,7 +274,7 @@ failure (no effect) or while powered off (no effect).
 bool SSFFSSimErase(void *ctx, uint32_t offset);
 ```
 
-Port erase, the `SSF_FS_PORT_ERASE` of `ssffs`: sets the sector to `0xFF` and clears its
+Port erase, the `SSF_FS_PORT_ERASE` of `ssffs` and `SSF_FSR_PORT_ERASE` of `ssffsr`: sets the sector to `0xFF` and clears its
 unreadable marks.
 
 | Parameter | Direction | Type | Description |
@@ -398,7 +402,8 @@ void SSFFSSimGetGeometry(const SSFFSSim_t *sim, uint16_t *sectorCount, size_t *s
                          size_t *programUnit);
 ```
 
-Returns the geometry given to `SSFFSSimInit()`; `ssffs` uses it to check its build.
+Returns the geometry given to `SSFFSSimInit()`; `ssffs` and `ssffsr` use it to check their
+builds.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

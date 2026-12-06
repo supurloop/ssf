@@ -45,6 +45,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-V04 detailed plan written 2026-12-06 (section 23); S39 approved 2026-12-06 (a).
              SS-V04 implemented 2026-12-06 (23.4).
              SS-M08 detailed plan written 2026-12-06 (section 24); no new decisions.
+             SS-M08 written 2026-12-06 (24.5); awaiting user review.
 
 Contents
   1. Use cases
@@ -2049,3 +2050,29 @@ One commit (docs and README rows). As ssffs FS-M09 (fs_plan section 25, D93, D94
   ssffsr.md written; doccheck passes on it and on ssffssim.md; README rows and footnotes;
   every statement checked against the code; links and anchors resolve; result in 24.5;
   user review.
+
+24.5 Result (2026-12-06)
+  Written; awaiting review (Done = docs reviewed).
+  - _storage/ssffsr.md: Notes (volumes, the ring, records, offsets, readers, service
+    tracking, durability, Mount reads only, bit decay with the accepted losses, wear,
+    flash rules, not for firmware, outcome table, threads, power); Usage (mount or
+    format-then-mount, log an event, batch upload with Service, dump, sizing and lifetime
+    with a worked example); Encryption (construction, keys and salt, nonces, reads, what is
+    and is not protected; headers and cursors are CRC-only); Porting (macros, page
+    splitting, ECC non-fatal, one port for ssffs and ssffsr, example); Configuration;
+    Resources (24.2 figures); API Summary; Function Reference for all 11 functions.
+  - _storage/ssffssim.md names ssffsr as its second user; _storage/README.md row; README.md
+    Storage row with footnotes 69 (threads) and 70 (own stack vs simulator), simulator row
+    and footnote 67 widened.
+  - doccheck: ssffsr.md 21 blocks, ssffssim.md 16 blocks, pass. Links and anchors resolve.
+  - The examples (all but the port) were also run on the host against ssffssim (16 x 4 KB,
+    encryption on): a failed then retried batch upload of a wrapped ring (3,000 events
+    kept, as the sizing formula gives), remount, dump, Reset, encrypted mount with the
+    right and a wrong key. This found a wrong example: end minus the service cursor is
+    never 0 (each Service appends a service record after the cursor), so a "backlog" from
+    offsets never empties; the ServiceTell example now reports whether unserviced records
+    were dropped, and its text says so.
+  - Checked against the code (f93e242): every outcome per function, DBC list, the tag
+    inputs (sequence, logical offset, record header, ciphertext), Stat fields, the
+    Service sector-open path (the low-end stack peak: Service > OpenSector > ScanWindow >
+    ReadHeader).

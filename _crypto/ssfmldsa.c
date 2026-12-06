@@ -51,6 +51,19 @@
 #error ssfmldsa requires SSF_SHA3_CONFIG_ENABLE to be 1 when any ML-DSA parameter set is enabled.
 #endif
 
+#if SSF_CONFIG_MLDSA_UNIT_TEST == 1
+/* Test-only hook fired after a function wipes a secret workspace. */
+void (*_SSFMLDSAScrubTestHook)(const void *buf, size_t len) = NULL;
+#define _SSF_MLDSA_SCRUB_HOOK(b) \
+    do { if (_SSFMLDSAScrubTestHook != NULL) _SSFMLDSAScrubTestHook(&(b), sizeof(b)); } while (0)
+#else
+#define _SSF_MLDSA_SCRUB_HOOK(b) do { } while (0)
+#endif /* SSF_CONFIG_MLDSA_UNIT_TEST */
+
+/* Wipes object b, which held secret data. */
+#define _SSF_MLDSA_SCRUB(b) \
+    do { SSFCryptSecureZero(&(b), sizeof(b)); _SSF_MLDSA_SCRUB_HOOK(b); } while (0)
+
 /* --------------------------------------------------------------------------------------------- */
 /* Local defines                                                                                 */
 /* --------------------------------------------------------------------------------------------- */
@@ -66,6 +79,12 @@
 /* plain result; 2^32 / 256 mod q is the plain inverse, used by the unit test only.           */
 #define SSF_MLDSA_INVNTT_PRODUCT (41978)
 #define SSF_MLDSA_INVNTT_PLAIN (16382)
+
+#define SSF_MLDSA_RHO_SIZE (32u)               /* Public seed rho */
+#define SSF_MLDSA_CRH_SIZE (64u)               /* rho', rho'', tr, mu */
+#define SSF_MLDSA_REJNTT_CHUNK (48u)           /* XOF bytes per squeeze: 16 candidates */
+#define SSF_MLDSA_REJBOUNDED_CHUNK (16u)       /* XOF bytes per squeeze: 32 candidates */
+#define SSF_MLDSA_MASK_GROUP (16u)             /* Coefficients per ExpandMask squeeze */
 
 /* The masks below take the sign of a value with an arithmetic right shift, which C leaves */
 /* to the implementation for negative values; refuse to build where it is not arithmetic.  */
@@ -344,6 +363,246 @@ static int32_t _SSFMLDSAUseHint(uint32_t h, int32_t r, int32_t gamma2)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Packs n coefficients, least significant bit first (FIPS 204 Algorithms 16 and 17): each field */
+/* is bits wide (at most 20) and holds b - w where fromB, else w. n bits is a multiple of 8.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMLDSAPack(uint8_t *out, const int32_t *w, uint32_t n, uint8_t bits, int32_t b,
+                          bool fromB)
+{
+    uint32_t acc = 0;
+    uint32_t have = 0;
+    uint32_t i;
+
+    for (i = 0; i < n; i++)
+    {
+        uint32_t v = (uint32_t)(fromB ? (b - w[i]) : w[i]);
+
+        /* Fewer than 8 bits are waiting, so 20 more fit */
+        acc |= v << have;
+        have += bits;
+        while (have >= 8u)
+        {
+            *out = (uint8_t)acc;
+            out++;
+            acc >>= 8;
+            have -= 8u;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unpacks n coefficients (FIPS 204 Algorithms 18 and 19): w = b - field where fromB, else the   */
+/* field. Returns 0 if every field is at most maxField, else non-zero; the test of the fields    */
+/* does not branch on them.                                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFMLDSAUnpack(int32_t *w, const uint8_t *in, uint32_t n, uint8_t bits,
+                                int32_t b, bool fromB, uint32_t maxField)
+{
+    const uint32_t mask = ((uint32_t)1u << bits) - 1u;
+    uint32_t acc = 0;
+    uint32_t have = 0;
+    uint32_t bad = 0;
+    uint32_t i;
+
+    for (i = 0; i < n; i++)
+    {
+        uint32_t v;
+
+        /* Fewer than 20 bits are waiting, so 8 more fit */
+        while (have < bits)
+        {
+            acc |= (uint32_t)(*in) << have;
+            in++;
+            have += 8u;
+        }
+        v = acc & mask;
+        acc >>= bits;
+        have -= bits;
+        bad |= maxField - v;                   /* Top bit set where v > maxField */
+        w[i] = fromB ? (b - (int32_t)v) : (int32_t)v;
+    }
+    return bad >> 31;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* RejNTTPoly (FIPS 204 Algorithm 30) for matrix entry A[r][s], seed rho || s || r (Algorithm    */
+/* 32), consumed as it is sampled so that A is never stored: with b NULL, acc[n] = a[n]; else    */
+/* acc[n] += a[n] b[n] 2^-32. rho and A are public.                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMLDSARejNTTMulAcc(int32_t acc[SSF_MLDSA_N], const uint8_t rho[SSF_MLDSA_RHO_SIZE],
+                                  uint8_t s, uint8_t r, const int32_t *b)
+{
+    SSFSHA3Context_t xof;
+    uint8_t buf[SSF_MLDSA_REJNTT_CHUNK];
+    uint8_t idx[2];
+    uint32_t n = 0;
+    uint32_t i;
+
+    idx[0] = s;
+    idx[1] = r;
+    SSFSHAKE128Begin(&xof);
+    SSFSHAKEAbsorb(&xof, rho, SSF_MLDSA_RHO_SIZE);
+    SSFSHAKEAbsorb(&xof, idx, sizeof(idx));
+    while (n < SSF_MLDSA_N)
+    {
+        SSFSHAKESqueeze(&xof, buf, sizeof(buf));
+        for (i = 0; (i < sizeof(buf)) && (n < SSF_MLDSA_N); i += 3u)
+        {
+            /* CoeffFromThreeBytes (Algorithm 14): 23 bits, accepted below q */
+            int32_t a = (int32_t)(((uint32_t)(buf[i + 2u] & 0x7Fu) << 16) |
+                                  ((uint32_t)buf[i + 1u] << 8) | (uint32_t)buf[i]);
+
+            if (a < SSF_MLDSA_QI)
+            {
+                if (b == NULL) acc[n] = a;
+                else acc[n] += _SSFMLDSAMontMul(a, b[n]);
+                n++;
+            }
+        }
+    }
+    SSFSHAKEDeInit(&xof);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* RejBoundedPoly (FIPS 204 Algorithm 31) with seed rho || IntegerToBytes(index, 2): a secret    */
+/* polynomial with coefficients in [-eta, eta], eta 2 or 4.                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMLDSARejBoundedPoly(int32_t a[SSF_MLDSA_N], const uint8_t rho[SSF_MLDSA_CRH_SIZE],
+                                    uint16_t index, uint8_t eta)
+{
+    SSFSHA3Context_t xof;
+    uint8_t buf[SSF_MLDSA_REJBOUNDED_CHUNK];
+    uint8_t idx[2];
+    uint32_t n = 0;
+    uint32_t i;
+
+    idx[0] = (uint8_t)(index & 0xFFu);
+    idx[1] = (uint8_t)(index >> 8);
+    SSFSHAKE256Begin(&xof);
+    SSFSHAKEAbsorb(&xof, rho, SSF_MLDSA_CRH_SIZE);
+    SSFSHAKEAbsorb(&xof, idx, sizeof(idx));
+    while (n < SSF_MLDSA_N)
+    {
+        SSFSHAKESqueeze(&xof, buf, sizeof(buf));
+
+        /* Two half bytes per byte, low half first */
+        for (i = 0; (i < (2u * sizeof(buf))) && (n < SSF_MLDSA_N); i++)
+        {
+            uint32_t h = ((uint32_t)buf[i >> 1] >> ((i & 1u) << 2)) & 0x0Fu;
+
+            /* CoeffFromHalfByte (Algorithm 15) */
+            if (eta == 2u)
+            {
+                if (h < 15u)
+                {
+                    /* h mod 5 without a division: (h 13) >> 6 is floor(h / 5) for h < 15 */
+                    a[n] = 2 - (int32_t)(h - (5u * ((h * 13u) >> 6)));
+                    n++;
+                }
+            }
+            else if (h < 9u)
+            {
+                a[n] = 4 - (int32_t)h;
+                n++;
+            }
+        }
+    }
+    SSFSHAKEDeInit(&xof);
+    _SSF_MLDSA_SCRUB(buf);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* One polynomial of ExpandMask (FIPS 204 Algorithm 34): seed rho || IntegerToBytes(index, 2),   */
+/* index = mu + r; secret coefficients in (-gamma1, gamma1], gamma1 = 2^gamma1Bits (17 or 19).   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMLDSAExpandMask(int32_t y[SSF_MLDSA_N], const uint8_t rho[SSF_MLDSA_CRH_SIZE],
+                                uint16_t index, uint8_t gamma1Bits)
+{
+    const uint8_t bits = (uint8_t)(gamma1Bits + 1u);
+    const size_t groupLen = (SSF_MLDSA_MASK_GROUP * (size_t)bits) / 8u;
+    SSFSHA3Context_t xof;
+    uint8_t buf[(SSF_MLDSA_MASK_GROUP * 20u) / 8u];
+    uint8_t idx[2];
+    uint32_t n;
+
+    idx[0] = (uint8_t)(index & 0xFFu);
+    idx[1] = (uint8_t)(index >> 8);
+    SSFSHAKE256Begin(&xof);
+    SSFSHAKEAbsorb(&xof, rho, SSF_MLDSA_CRH_SIZE);
+    SSFSHAKEAbsorb(&xof, idx, sizeof(idx));
+    for (n = 0; n < SSF_MLDSA_N; n += SSF_MLDSA_MASK_GROUP)
+    {
+        /* BitUnpack(v, gamma1 - 1, gamma1), a whole number of bytes at a time */
+        SSFSHAKESqueeze(&xof, buf, groupLen);
+        (void)_SSFMLDSAUnpack(&y[n], buf, SSF_MLDSA_MASK_GROUP, bits,
+                              (int32_t)1 << gamma1Bits, true, ((uint32_t)1u << bits) - 1u);
+    }
+    SSFSHAKEDeInit(&xof);
+    _SSF_MLDSA_SCRUB(buf);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* SampleInBall (FIPS 204 Algorithm 29): the challenge polynomial with tau coefficients of +-1   */
+/* and the rest 0, from the commitment hash c~.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMLDSASampleInBall(int32_t c[SSF_MLDSA_N], const uint8_t *cTilde,
+                                  size_t cTildeLen, uint8_t tau)
+{
+    SSFSHA3Context_t xof;
+    uint8_t signs[8];
+    uint8_t j;
+    uint32_t i;
+
+    memset(c, 0, SSF_MLDSA_N * sizeof(int32_t));
+    SSFSHAKE256Begin(&xof);
+    SSFSHAKEAbsorb(&xof, cTilde, cTildeLen);
+    SSFSHAKESqueeze(&xof, signs, sizeof(signs));
+    for (i = SSF_MLDSA_N - tau; i < SSF_MLDSA_N; i++)
+    {
+        uint32_t bit = i + tau - SSF_MLDSA_N;
+
+        /* j uniform in [0, i] by rejection */
+        do
+        {
+            SSFSHAKESqueeze(&xof, &j, 1u);
+        } while (j > i);
+        c[i] = c[j];
+        c[j] = 1 - (2 * (int32_t)((signs[bit >> 3] >> (bit & 7u)) & 1u));
+    }
+    SSFSHAKEDeInit(&xof);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if y, omega + k bytes, is a hint encoding that HintBitUnpack accepts (FIPS 204   */
+/* Algorithm 21): counts non-decreasing and at most omega, indices strictly increasing inside a  */
+/* polynomial, unused index bytes zero. Row i's indices are then the bytes of y from position    */
+/* y[omega + i - 1] (0 for row 0) up to, not including, position y[omega + i]. The signature is  */
+/* public.                                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFMLDSAHintCheck(const uint8_t *y, uint8_t omega, uint8_t k)
+{
+    uint32_t index = 0;
+    uint32_t i;
+
+    for (i = 0; i < k; i++)
+    {
+        uint32_t end = y[(uint32_t)omega + i];
+        uint32_t first = index;
+
+        if ((end < index) || (end > omega)) return false;
+        for (; index < end; index++)
+        {
+            if ((index > first) && (y[index - 1u] >= y[index])) return false;
+        }
+    }
+    for (; index < omega; index++)
+    {
+        if (y[index] != 0u) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit test seams                                                                               */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_MLDSA_UNIT_TEST == 1
@@ -377,6 +636,44 @@ uint32_t _SSFMLDSAUTMakeHint(int32_t z, int32_t r, int32_t gamma2)
 int32_t _SSFMLDSAUTUseHint(uint32_t h, int32_t r, int32_t gamma2)
 {
     return _SSFMLDSAUseHint(h, r, gamma2);
+}
+void _SSFMLDSAUTRejNTTPoly(int32_t a[SSF_MLDSA_N], const uint8_t rho[32], uint8_t s, uint8_t r)
+{
+    _SSFMLDSARejNTTMulAcc(a, rho, s, r, NULL);
+}
+void _SSFMLDSAUTRejNTTMulAcc(int32_t acc[SSF_MLDSA_N], const uint8_t rho[32], uint8_t s,
+                             uint8_t r, const int32_t b[SSF_MLDSA_N])
+{
+    _SSFMLDSARejNTTMulAcc(acc, rho, s, r, b);
+}
+void _SSFMLDSAUTRejBoundedPoly(int32_t a[SSF_MLDSA_N], const uint8_t rho[64], uint16_t index,
+                               uint8_t eta)
+{
+    _SSFMLDSARejBoundedPoly(a, rho, index, eta);
+}
+void _SSFMLDSAUTExpandMask(int32_t y[SSF_MLDSA_N], const uint8_t rho[64], uint16_t index,
+                           uint8_t gamma1Bits)
+{
+    _SSFMLDSAExpandMask(y, rho, index, gamma1Bits);
+}
+void _SSFMLDSAUTSampleInBall(int32_t c[SSF_MLDSA_N], const uint8_t *cTilde, size_t cTildeLen,
+                             uint8_t tau)
+{
+    _SSFMLDSASampleInBall(c, cTilde, cTildeLen, tau);
+}
+void _SSFMLDSAUTPack(uint8_t *out, const int32_t *w, uint32_t n, uint8_t bits, int32_t b,
+                     bool fromB)
+{
+    _SSFMLDSAPack(out, w, n, bits, b, fromB);
+}
+uint32_t _SSFMLDSAUTUnpack(int32_t *w, const uint8_t *in, uint32_t n, uint8_t bits, int32_t b,
+                           bool fromB, uint32_t maxField)
+{
+    return _SSFMLDSAUnpack(w, in, n, bits, b, fromB, maxField);
+}
+bool _SSFMLDSAUTHintCheck(const uint8_t *y, uint8_t omega, uint8_t k)
+{
+    return _SSFMLDSAHintCheck(y, omega, k);
 }
 #endif /* SSF_CONFIG_MLDSA_UNIT_TEST */
 #endif /* SSF_MLDSA_ENABLE */

@@ -113,6 +113,25 @@ int32_t _SSFMLDSAUTHighBits(int32_t r, int32_t gamma2);
 int32_t _SSFMLDSAUTLowBits(int32_t r, int32_t gamma2);
 uint32_t _SSFMLDSAUTMakeHint(int32_t z, int32_t r, int32_t gamma2);
 int32_t _SSFMLDSAUTUseHint(uint32_t h, int32_t r, int32_t gamma2);
+
+/* Test seams onto the samplers and encodings (ssfmldsa.c) */
+void _SSFMLDSAUTRejNTTPoly(int32_t a[SSF_MLDSA_N], const uint8_t rho[32], uint8_t s, uint8_t r);
+void _SSFMLDSAUTRejNTTMulAcc(int32_t acc[SSF_MLDSA_N], const uint8_t rho[32], uint8_t s,
+                             uint8_t r, const int32_t b[SSF_MLDSA_N]);
+void _SSFMLDSAUTRejBoundedPoly(int32_t a[SSF_MLDSA_N], const uint8_t rho[64], uint16_t index,
+                               uint8_t eta);
+void _SSFMLDSAUTExpandMask(int32_t y[SSF_MLDSA_N], const uint8_t rho[64], uint16_t index,
+                           uint8_t gamma1Bits);
+void _SSFMLDSAUTSampleInBall(int32_t c[SSF_MLDSA_N], const uint8_t *cTilde, size_t cTildeLen,
+                             uint8_t tau);
+void _SSFMLDSAUTPack(uint8_t *out, const int32_t *w, uint32_t n, uint8_t bits, int32_t b,
+                     bool fromB);
+uint32_t _SSFMLDSAUTUnpack(int32_t *w, const uint8_t *in, uint32_t n, uint8_t bits, int32_t b,
+                           bool fromB, uint32_t maxField);
+bool _SSFMLDSAUTHintCheck(const uint8_t *y, uint8_t omega, uint8_t k);
+
+/* Test-only hook fired after a function wipes a secret workspace. */
+extern void (*_SSFMLDSAScrubTestHook)(const void *buf, size_t len);
 #endif /* SSF_MLDSA_ENABLE */
 #endif /* SSF_CONFIG_MLDSA_UNIT_TEST */
 

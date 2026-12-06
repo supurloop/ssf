@@ -507,6 +507,510 @@ static void _UTCCTVField(void)
 #endif /* SSF_MLDSA_UT_CCTV_FIELD */
 
 /* --------------------------------------------------------------------------------------------- */
+/* T02 helpers: the FIPS 204 conversion, sampling and encoding algorithms transcribed as         */
+/* written, on bit arrays and one-shot SHAKE output; independent of ssfmldsa.c.                  */
+/* --------------------------------------------------------------------------------------------- */
+#define UT_XOF_BYTES (4096u)
+#define UT_KMAX (8u)
+#define UT_OMEGA_MAX (80u)
+
+static uint8_t _utXof[UT_XOF_BYTES];
+static uint8_t _utBits[UT_N * 20u];
+
+/* Returns bitlen(x): the number of bits of x. */
+static uint32_t _UTBitLen(uint32_t x)
+{
+    uint32_t n = 0;
+    while (x != 0u) { n++; x >>= 1; }
+    return n;
+}
+
+/* FIPS 204 Algorithm 12 BytesToBits. */
+static void _UTBytesToBits(uint8_t *bits, const uint8_t *z, size_t len)
+{
+    size_t i;
+    uint32_t j;
+    for (i = 0; i < len; i++)
+    {
+        uint8_t zi = z[i];
+        for (j = 0; j < 8u; j++) { bits[8u * i + j] = zi % 2u; zi = (uint8_t)(zi / 2u); }
+    }
+}
+
+/* FIPS 204 Algorithm 10 BitsToInteger. */
+static uint32_t _UTBitsToInteger(const uint8_t *y, uint32_t alpha)
+{
+    uint32_t x = 0;
+    uint32_t i;
+    for (i = 1; i <= alpha; i++) x = 2u * x + y[alpha - i];
+    return x;
+}
+
+/* FIPS 204 Algorithms 16 / 17: packs n coefficients as fromB ? (b - w) : w in bitlen bits. */
+static void _UTBitPack(uint8_t *out, const int32_t *w, uint32_t n, uint32_t bitlen, int32_t b,
+                       bool fromB)
+{
+    uint32_t i;
+    uint32_t j;
+
+    memset(out, 0, (n * bitlen) / 8u);
+    for (i = 0; i < n; i++)
+    {
+        uint32_t v = (uint32_t)(fromB ? (b - w[i]) : w[i]);
+        for (j = 0; j < bitlen; j++)
+        {
+            uint32_t pos = i * bitlen + j;
+            out[pos / 8u] |= (uint8_t)(((v >> j) & 1u) << (pos % 8u));
+        }
+    }
+}
+
+/* FIPS 204 Algorithm 30 RejNTTPoly with seed rho || s || r; returns the bytes consumed. */
+static uint32_t _UTRejNTTPoly(int32_t *a, const uint8_t *rho, uint8_t s, uint8_t r)
+{
+    uint8_t in[34];
+    uint32_t j = 0;
+    uint32_t pos = 0;
+
+    memcpy(in, rho, 32);
+    in[32] = s;
+    in[33] = r;
+    SSFSHAKE128(in, sizeof(in), _utXof, sizeof(_utXof));
+    while (j < UT_N)
+    {
+        uint32_t b0 = _utXof[pos];
+        uint32_t b1 = _utXof[pos + 1u];
+        uint32_t b2 = _utXof[pos + 2u];
+        uint32_t z;
+
+        SSF_ASSERT(pos + 3u <= sizeof(_utXof));
+        pos += 3u;
+        if (b2 > 127u) b2 -= 128u;
+        z = 65536u * b2 + 256u * b1 + b0;
+        if (z < (uint32_t)UT_Q) a[j++] = (int32_t)z;
+    }
+    return pos;
+}
+
+/* FIPS 204 Algorithm 31 RejBoundedPoly with seed rho || IntegerToBytes(index, 2). */
+static void _UTRejBoundedPoly(int32_t *a, const uint8_t *rho, uint16_t index, uint32_t eta)
+{
+    uint8_t in[66];
+    uint32_t j = 0;
+    uint32_t pos = 0;
+
+    memcpy(in, rho, 64);
+    in[64] = (uint8_t)(index % 256u);
+    in[65] = (uint8_t)(index / 256u);
+    SSFSHAKE256(in, sizeof(in), _utXof, sizeof(_utXof));
+    while (j < UT_N)
+    {
+        uint32_t z = _utXof[pos];
+        uint32_t h[2];
+        uint32_t n;
+
+        SSF_ASSERT(pos < sizeof(_utXof));
+        pos++;
+        h[0] = z % 16u;
+        h[1] = z / 16u;
+        for (n = 0; n < 2u; n++)
+        {
+            /* Algorithm 15 CoeffFromHalfByte */
+            if ((eta == 2u) && (h[n] < 15u) && (j < UT_N)) a[j++] = 2 - (int32_t)(h[n] % 5u);
+            else if ((eta == 4u) && (h[n] < 9u) && (j < UT_N)) a[j++] = 4 - (int32_t)h[n];
+        }
+    }
+}
+
+/* FIPS 204 Algorithm 34 ExpandMask for one index (mu + r given as index). */
+static void _UTExpandMask(int32_t *y, const uint8_t *rho, uint16_t index, int32_t gamma1)
+{
+    uint8_t in[66];
+    uint32_t c = 1u + _UTBitLen((uint32_t)gamma1 - 1u);
+    uint32_t i;
+
+    memcpy(in, rho, 64);
+    in[64] = (uint8_t)(index % 256u);
+    in[65] = (uint8_t)(index / 256u);
+    SSFSHAKE256(in, sizeof(in), _utXof, 32u * c);
+    _UTBytesToBits(_utBits, _utXof, 32u * c);
+    for (i = 0; i < UT_N; i++) y[i] = gamma1 - (int32_t)_UTBitsToInteger(&_utBits[i * c], c);
+}
+
+/* FIPS 204 Algorithm 29 SampleInBall. */
+static void _UTSampleInBall(int32_t *c, const uint8_t *rho, size_t rhoLen, uint32_t tau)
+{
+    uint8_t h[64];
+    uint32_t pos = 8;
+    uint32_t i;
+
+    SSFSHAKE256(rho, rhoLen, _utXof, sizeof(_utXof));
+    _UTBytesToBits(h, _utXof, 8);
+    memset(c, 0, UT_N * sizeof(int32_t));
+    for (i = UT_N - tau; i < UT_N; i++)
+    {
+        uint32_t j = _utXof[pos++];
+        while (j > i) j = _utXof[pos++];
+        SSF_ASSERT(pos < sizeof(_utXof));
+        c[i] = c[j];
+        c[j] = (h[i + tau - UT_N] == 0u) ? 1 : -1;
+    }
+}
+
+/* FIPS 204 Algorithm 20 HintBitPack; h is k rows of 256 values in {0, 1}. */
+static void _UTHintBitPack(uint8_t *y, const uint8_t *h, uint32_t omega, uint32_t k)
+{
+    uint32_t idx = 0;
+    uint32_t i;
+    uint32_t j;
+
+    memset(y, 0, omega + k);
+    for (i = 0; i < k; i++)
+    {
+        for (j = 0; j < UT_N; j++)
+        {
+            if (h[i * UT_N + j] != 0u) y[idx++] = (uint8_t)j;
+        }
+        y[omega + i] = (uint8_t)idx;
+    }
+}
+
+/* FIPS 204 Algorithm 21 HintBitUnpack; returns false for the algorithm's "bottom". */
+static bool _UTHintBitUnpack(uint8_t *h, const uint8_t *y, uint32_t omega, uint32_t k)
+{
+    uint32_t idx = 0;
+    uint32_t i;
+
+    memset(h, 0, k * UT_N);
+    for (i = 0; i < k; i++)
+    {
+        uint32_t first;
+        if ((y[omega + i] < idx) || (y[omega + i] > omega)) return false;
+        first = idx;
+        while (idx < y[omega + i])
+        {
+            if ((idx > first) && (y[idx - 1u] >= y[idx])) return false;
+            h[i * UT_N + y[idx]] = 1u;
+            idx++;
+        }
+    }
+    for (i = idx; i < omega; i++)
+    {
+        if (y[i] != 0u) return false;
+    }
+    return true;
+}
+
+static void _UTRandBytes(uint8_t *b, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++) b[i] = (uint8_t)(_UTRand() >> 13);
+}
+
+/* B1: the samplers against the transcriptions. */
+static void _UTSamplers(void)
+{
+    static const uint8_t taus[3] = { 39u, 49u, 60u };
+    static const uint8_t cLens[3] = { 32u, 48u, 64u };
+    static int32_t a[UT_N];
+    static int32_t want[UT_N];
+    static int32_t b[UT_N];
+    static int32_t acc[UT_N];
+    uint8_t rho[64];
+    uint32_t n;
+    uint32_t i;
+    uint32_t rejected = 0;
+
+    for (n = 0; n < 40u; n++)
+    {
+        uint8_t s = (uint8_t)(n % 7u);
+        uint8_t r = (uint8_t)(n % 8u);
+        uint16_t index = (uint16_t)((n < 20u) ? n : (n * 1009u));
+        uint32_t used;
+        uint32_t nz;
+
+        _UTRandBytes(rho, sizeof(rho));
+
+        /* RejNTTPoly: plain, and multiplied into an accumulator as it is sampled */
+        used = _UTRejNTTPoly(want, rho, s, r);
+        rejected += (used / 3u) - UT_N;
+        memset(a, 0xA5, sizeof(a));
+        _SSFMLDSAUTRejNTTPoly(a, rho, s, r);
+        SSF_ASSERT(memcmp(a, want, sizeof(a)) == 0);
+        for (i = 0; i < UT_N; i++) SSF_ASSERT((a[i] >= 0) && (a[i] < UT_Q));
+        _UTRandPoly(b);
+        _UTRandPoly(acc);
+        memcpy(a, acc, sizeof(a));
+        _SSFMLDSAUTRejNTTMulAcc(acc, rho, s, r, b);
+        for (i = 0; i < UT_N; i++)
+        {
+            /* (acc - old) 2^32 = A b (mod q) */
+            int64_t d = (int64_t)_UTModQ((int64_t)acc[i] - a[i]) * UT_R_MOD_Q;
+            SSF_ASSERT(_UTModQ(d) == _UTModQ((int64_t)want[i] * b[i]));
+        }
+
+        /* RejBoundedPoly, eta 2 and 4 */
+        _UTRejBoundedPoly(want, rho, index, 2u);
+        memset(a, 0xA5, sizeof(a));
+        _SSFMLDSAUTRejBoundedPoly(a, rho, index, 2u);
+        SSF_ASSERT(memcmp(a, want, sizeof(a)) == 0);
+        for (i = 0; i < UT_N; i++) SSF_ASSERT((a[i] >= -2) && (a[i] <= 2));
+        _UTRejBoundedPoly(want, rho, index, 4u);
+        memset(a, 0xA5, sizeof(a));
+        _SSFMLDSAUTRejBoundedPoly(a, rho, index, 4u);
+        SSF_ASSERT(memcmp(a, want, sizeof(a)) == 0);
+        for (i = 0; i < UT_N; i++) SSF_ASSERT((a[i] >= -4) && (a[i] <= 4));
+
+        /* ExpandMask, gamma1 2^17 and 2^19 */
+        _UTExpandMask(want, rho, index, 1 << 17);
+        memset(a, 0xA5, sizeof(a));
+        _SSFMLDSAUTExpandMask(a, rho, index, 17u);
+        SSF_ASSERT(memcmp(a, want, sizeof(a)) == 0);
+        for (i = 0; i < UT_N; i++) SSF_ASSERT((a[i] > -(1 << 17)) && (a[i] <= (1 << 17)));
+        _UTExpandMask(want, rho, index, 1 << 19);
+        memset(a, 0xA5, sizeof(a));
+        _SSFMLDSAUTExpandMask(a, rho, index, 19u);
+        SSF_ASSERT(memcmp(a, want, sizeof(a)) == 0);
+        for (i = 0; i < UT_N; i++) SSF_ASSERT((a[i] > -(1 << 19)) && (a[i] <= (1 << 19)));
+
+        /* SampleInBall, each tau with its c~ length */
+        _UTSampleInBall(want, rho, cLens[n % 3u], taus[n % 3u]);
+        memset(a, 0xA5, sizeof(a));
+        _SSFMLDSAUTSampleInBall(a, rho, cLens[n % 3u], taus[n % 3u]);
+        SSF_ASSERT(memcmp(a, want, sizeof(a)) == 0);
+        nz = 0;
+        for (i = 0; i < UT_N; i++)
+        {
+            SSF_ASSERT((a[i] >= -1) && (a[i] <= 1));
+            if (a[i] != 0) nz++;
+        }
+        SSF_ASSERT(nz == taus[n % 3u]);
+    }
+    /* The data reached RejNTTPoly's rejection path */
+    SSF_ASSERT(rejected > 0u);
+
+    /* The acceptance boundary: seeds (found by search) whose candidates include exactly q, */
+    /* which is rejected, and exactly q - 1, which is accepted as coefficient 112           */
+    {
+        static const uint8_t rhoQ[32] =
+        {
+        0xc5u, 0x25u, 0x22u, 0x99u, 0x7cu, 0x03u, 0x79u, 0xb1u, 0xaeu, 0x6au, 0xceu, 0x33u,
+        0x95u, 0xfbu, 0x24u, 0x02u, 0x6au, 0x4du, 0xfdu, 0x24u, 0xd4u, 0x67u, 0x85u, 0x8du,
+        0xa7u, 0x11u, 0xaau, 0xf4u, 0xf0u, 0x9cu, 0x2du, 0x54u
+        };
+        static const uint8_t rhoQm1[32] =
+        {
+        0x54u, 0xcfu, 0x43u, 0xa6u, 0xd4u, 0xf0u, 0x16u, 0x6fu, 0x1fu, 0x13u, 0x5au, 0x8eu,
+        0x6au, 0x6cu, 0xa4u, 0xbcu, 0x47u, 0x10u, 0x06u, 0x9du, 0x0au, 0xa2u, 0x6fu, 0xabu,
+        0x4eu, 0x36u, 0xc2u, 0xc2u, 0x1eu, 0xc6u, 0x2cu, 0x14u
+        };
+
+        (void)_UTRejNTTPoly(want, rhoQ, 2u, 6u);
+        _SSFMLDSAUTRejNTTPoly(a, rhoQ, 2u, 6u);
+        SSF_ASSERT(memcmp(a, want, sizeof(a)) == 0);
+        for (i = 0; i < UT_N; i++) SSF_ASSERT(a[i] < UT_Q);
+        (void)_UTRejNTTPoly(want, rhoQm1, 1u, 4u);
+        _SSFMLDSAUTRejNTTPoly(a, rhoQm1, 1u, 4u);
+        SSF_ASSERT(memcmp(a, want, sizeof(a)) == 0);
+        SSF_ASSERT(a[112] == UT_Q - 1);
+    }
+}
+
+/* B2: one encoding: n coefficients in [lo, hi], packed as fromB ? (b - w) : w in bits. */
+static void _UTPackOne(uint8_t bits, int32_t lo, int32_t hi, int32_t b, bool fromB)
+{
+    static int32_t w[UT_N];
+    static int32_t back[UT_N];
+    static uint8_t got[(UT_N * 20u / 8u) + 1u];
+    static uint8_t want[UT_N * 20u / 8u];
+    const size_t len = (UT_N * (size_t)bits) / 8u;
+    const uint32_t maxField = (uint32_t)(fromB ? (b - lo) : hi);
+    uint32_t n;
+    uint32_t i;
+
+    for (n = 0; n < 12u; n++)
+    {
+        for (i = 0; i < UT_N; i++)
+        {
+            if (n == 0u) w[i] = lo;
+            else if (n == 1u) w[i] = hi;
+            else if (n == 2u) w[i] = ((i & 1u) != 0u) ? lo : hi;
+            else w[i] = lo + (int32_t)(_UTRand() % (uint32_t)(hi - lo + 1));
+        }
+        memset(got, 0xA5, sizeof(got));
+        _SSFMLDSAUTPack(got, w, UT_N, bits, b, fromB);
+        _UTBitPack(want, w, UT_N, bits, b, fromB);
+        SSF_ASSERT(memcmp(got, want, len) == 0);
+        SSF_ASSERT(got[len] == 0xA5u);
+        memset(back, 0x5A, sizeof(back));
+        SSF_ASSERT(_SSFMLDSAUTUnpack(back, got, UT_N, bits, b, fromB, maxField) == 0u);
+        SSF_ASSERT(memcmp(back, w, sizeof(w)) == 0);
+
+        /* A reader given a smaller limit than a field present reports it */
+        if ((n >= 3u) && (maxField > 0u))
+        {
+            uint32_t big = 0;
+            for (i = 0; i < UT_N; i++)
+            {
+                uint32_t v = (uint32_t)(fromB ? (b - w[i]) : w[i]);
+                if (v > big) big = v;
+            }
+            if (big > 0u)
+            {
+                SSF_ASSERT(_SSFMLDSAUTUnpack(back, got, UT_N, bits, b, fromB, big - 1u) != 0u);
+                SSF_ASSERT(_SSFMLDSAUTUnpack(back, got, UT_N, bits, b, fromB, big) == 0u);
+            }
+        }
+    }
+}
+
+/* B2: the secret-key readers reject each out-of-range field, wherever it is. */
+static void _UTPackReject(uint8_t bits, int32_t eta)
+{
+    static int32_t w[UT_N];
+    static int32_t back[UT_N];
+    static uint8_t buf[UT_N * 4u / 8u];
+    uint32_t i;
+    uint32_t v;
+
+    for (i = 0; i < UT_N; i += 5u)
+    {
+        for (v = (uint32_t)(2 * eta) + 1u; v < (1u << bits); v++)
+        {
+            memset(w, 0, sizeof(w));
+            w[i] = eta - (int32_t)v;          /* Packs as field value v */
+            _UTBitPack(buf, w, UT_N, bits, eta, true);
+            SSF_ASSERT(_SSFMLDSAUTUnpack(back, buf, UT_N, bits, eta, true,
+                                         (uint32_t)(2 * eta)) != 0u);
+        }
+        memset(w, 0, sizeof(w));
+        w[i] = -eta;                          /* The largest valid field */
+        _UTBitPack(buf, w, UT_N, bits, eta, true);
+        SSF_ASSERT(_SSFMLDSAUTUnpack(back, buf, UT_N, bits, eta, true,
+                                     (uint32_t)(2 * eta)) == 0u);
+    }
+}
+
+/* B2: every encoding of FIPS 204 section 7.2. */
+static void _UTEncodings(void)
+{
+    static int32_t w[16];
+    static int32_t back[16];
+    uint8_t buf[40];
+    uint8_t want[40];
+    uint32_t i;
+
+    _UTPackOne(10u, 0, 1023, 1023, false);                         /* t1 */
+    _UTPackOne(13u, -4095, 4096, 4096, true);                      /* t0 */
+    _UTPackOne(3u, -2, 2, 2, true);                                /* s, eta 2 */
+    _UTPackOne(4u, -4, 4, 4, true);                                /* s, eta 4 */
+    _UTPackOne(18u, -((1 << 17) - 1), 1 << 17, 1 << 17, true);     /* z, gamma1 2^17 */
+    _UTPackOne(20u, -((1 << 19) - 1), 1 << 19, 1 << 19, true);     /* z, gamma1 2^19 */
+    _UTPackOne(6u, 0, 43, 43, false);                              /* w1, gamma2 (q-1)/88 */
+    _UTPackOne(4u, 0, 15, 15, false);                              /* w1, gamma2 (q-1)/32 */
+    _UTPackReject(3u, 2);
+    _UTPackReject(4u, 4);
+
+    /* A partial group: 16 coefficients of 18 and of 20 bits */
+    for (i = 0; i < 16u; i++) w[i] = (1 << 17) - (int32_t)(_UTRand() % (1u << 18));
+    _SSFMLDSAUTPack(buf, w, 16u, 18u, 1 << 17, true);
+    _UTBitPack(want, w, 16u, 18u, 1 << 17, true);
+    SSF_ASSERT(memcmp(buf, want, 36) == 0);
+    SSF_ASSERT(_SSFMLDSAUTUnpack(back, buf, 16u, 18u, 1 << 17, true, (1u << 18) - 1u) == 0u);
+    SSF_ASSERT(memcmp(back, w, sizeof(w)) == 0);
+    for (i = 0; i < 16u; i++) w[i] = (1 << 19) - (int32_t)(_UTRand() % (1u << 20));
+    _SSFMLDSAUTPack(buf, w, 16u, 20u, 1 << 19, true);
+    _UTBitPack(want, w, 16u, 20u, 1 << 19, true);
+    SSF_ASSERT(memcmp(buf, want, 40) == 0);
+    SSF_ASSERT(_SSFMLDSAUTUnpack(back, buf, 16u, 20u, 1 << 19, true, (1u << 20) - 1u) == 0u);
+    SSF_ASSERT(memcmp(back, w, sizeof(w)) == 0);
+}
+
+/* B3: hint decoding for (omega, k). */
+static void _UTHints(uint8_t omega, uint8_t k)
+{
+    static uint8_t h[UT_KMAX * UT_N];
+    static uint8_t h2[UT_KMAX * UT_N];
+    uint8_t y[UT_OMEGA_MAX + UT_KMAX];
+    uint8_t m[UT_OMEGA_MAX + UT_KMAX];
+    const uint32_t len = (uint32_t)omega + k;
+    uint32_t n;
+    uint32_t i;
+
+    /* Zero hints */
+    memset(h, 0, sizeof(h));
+    _UTHintBitPack(y, h, omega, k);
+    SSF_ASSERT(_SSFMLDSAUTHintCheck(y, omega, k) == true);
+
+    /* omega ones in one row: the first, and the last */
+    for (i = 0; i < omega; i++) h[i * 3u] = 1u;
+    _UTHintBitPack(y, h, omega, k);
+    SSF_ASSERT(_SSFMLDSAUTHintCheck(y, omega, k) == true);
+    memset(h, 0, sizeof(h));
+    for (i = 0; i < omega; i++) h[((uint32_t)k - 1u) * UT_N + UT_N - 1u - i] = 1u;
+    _UTHintBitPack(y, h, omega, k);
+    SSF_ASSERT(_SSFMLDSAUTHintCheck(y, omega, k) == true);
+    SSF_ASSERT(_UTHintBitUnpack(h2, y, omega, k) == true);
+    SSF_ASSERT(memcmp(h, h2, (size_t)k * UT_N) == 0);
+
+    /* A valid spread of hints, then each malformed class from it */
+    memset(h, 0, sizeof(h));
+    for (i = 0; i < k; i++) { h[i * UT_N + 3u] = 1u; h[i * UT_N + 200u] = 1u; }
+    _UTHintBitPack(y, h, omega, k);
+    SSF_ASSERT(_SSFMLDSAUTHintCheck(y, omega, k) == true);
+
+    memcpy(m, y, len);
+    m[omega + k - 1u] = (uint8_t)(omega + 1u);        /* Count above omega */
+    SSF_ASSERT(_SSFMLDSAUTHintCheck(m, omega, k) == false);
+    for (i = 0; i < omega; i++) m[i] = (uint8_t)i;    /* Count above omega and nothing else */
+    for (i = 0; i < k; i++) m[omega + i] = (uint8_t)(omega + 1u);
+    SSF_ASSERT(_SSFMLDSAUTHintCheck(m, omega, k) == false);
+    for (i = 0; i < k; i++) m[omega + i] = omega;     /* The same with the count at omega */
+    SSF_ASSERT(_SSFMLDSAUTHintCheck(m, omega, k) == true);
+    memcpy(m, y, len);
+    m[omega + 1u] = 1u;                               /* Count decreasing */
+    SSF_ASSERT(_SSFMLDSAUTHintCheck(m, omega, k) == false);
+    memcpy(m, y, len);
+    m[1] = m[0];                                      /* Index equal */
+    SSF_ASSERT(_SSFMLDSAUTHintCheck(m, omega, k) == false);
+    memcpy(m, y, len);
+    m[1] = (uint8_t)(m[0] - 1u);                      /* Index decreasing */
+    SSF_ASSERT(_SSFMLDSAUTHintCheck(m, omega, k) == false);
+    memcpy(m, y, len);
+    m[omega - 1u] = 1u;                               /* Padding not zero */
+    SSF_ASSERT(_SSFMLDSAUTHintCheck(m, omega, k) == false);
+    memcpy(m, y, len);
+    m[2u * k] = 7u;                                   /* First padding byte not zero */
+    SSF_ASSERT(_SSFMLDSAUTHintCheck(m, omega, k) == false);
+    memcpy(m, y, len);
+    m[2] = m[1];                                      /* Equal across a row boundary: allowed */
+    SSF_ASSERT(_SSFMLDSAUTHintCheck(m, omega, k) == _UTHintBitUnpack(h2, m, omega, k));
+
+    /* Random valid hints, and random changes to them: the check agrees with Algorithm 21 */
+    for (n = 0; n < 20000u; n++)
+    {
+        uint32_t total = _UTRand() % ((uint32_t)omega + 1u);
+        bool want;
+
+        memset(h, 0, (size_t)k * UT_N);
+        for (i = 0; i < total; i++) h[_UTRand() % ((uint32_t)k * UT_N)] = 1u;
+        _UTHintBitPack(y, h, omega, k);
+        SSF_ASSERT(_SSFMLDSAUTHintCheck(y, omega, k) == true);
+        for (i = 0; i < 1u + (n % 3u); i++)
+        {
+            uint32_t pos = _UTRand() % len;
+            uint32_t kind = _UTRand() % 4u;
+            if (kind == 0u) y[pos] = (uint8_t)_UTRand();
+            else if (kind == 1u) y[pos] = (uint8_t)(y[pos] + 1u);
+            else if (kind == 2u) y[pos] = (uint8_t)(y[pos] - 1u);
+            else y[pos] = y[_UTRand() % len];
+        }
+        want = _UTHintBitUnpack(h2, y, omega, k);
+        SSF_ASSERT(_SSFMLDSAUTHintCheck(y, omega, k) == want);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on ssfmldsa's external interface.                                          */
 /* --------------------------------------------------------------------------------------------- */
 void SSFMLDSAUnitTest(void)
@@ -529,6 +1033,17 @@ void SSFMLDSAUnitTest(void)
     /* ---- A5: C2SP CCTV exhaustive field vector ---- */
     _UTCCTVField();
 #endif
+
+    /* ---- B1: samplers ---- */
+    _UTSamplers();
+
+    /* ---- B2: encodings ---- */
+    _UTEncodings();
+
+    /* ---- B3: hint decoding ---- */
+    _UTHints(80u, 4u);
+    _UTHints(55u, 6u);
+    _UTHints(75u, 8u);
 }
 
 #else /* SSF_MLDSA_ENABLE */

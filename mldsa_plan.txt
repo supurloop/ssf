@@ -36,7 +36,8 @@ Status     : DRAFT 2026-12-06. Decisions D01..D10 chosen by the user 2026-12-06,
              a time (section 2). Plan committed d8f1718.
              T01..T07 detailed plan (section 12) written 2026-12-06: U01..U07 chosen
              2026-12-06, asked one at a time (U01 and U03 not as recommended).
-             T01 DONE 2026-12-06 (12.13). T02..T07 not started.
+             T01 DONE 2026-12-06 (12.13, commit 39c0f9b). T02 DONE 2026-12-06 (12.14).
+             T03..T07 not started.
 
 Layout
   Section 1  Requirements: what FIPS 204 defines; what X.509, CMS and TLS need.
@@ -841,4 +842,45 @@ TDD. New module files plus integration wiring; no existing module's code changes
   (nine "defined but not used" warnings in that build until then). The full ./ssf suite
   was not run (spot checks only). Not done here: stack-usage ranges and the sha3-cost
   driver (T06), README rows (T07).
+
+12.14 T02 RESULT (2026-12-06)
+  Built, all static in ssfmldsa.c, from FIPS 204's text (rule P01):
+    Pack / Unpack: one bit writer and one reader with a 32-bit accumulator for a count of
+      coefficients and a field width up to 20 bits (Algorithms 16..19). The reader returns
+      non-zero if any field exceeds a given maximum, without branching on the fields.
+    RejNTTMulAcc: RejNTTPoly (Algorithm 30) for A[r][s], consumed as sampled: it either
+      stores the coefficients (test) or adds a[n] b[n] 2^-32 to an accumulator. 48 XOF
+      bytes per squeeze.
+    RejBoundedPoly (Algorithm 31), eta 2 and 4, 16 bytes per squeeze, h mod 5 by multiply
+      and shift; ExpandMask for one index (Algorithm 34), 16 coefficients per squeeze;
+      SampleInBall (Algorithm 29). The two secret samplers wipe their buffers (the wipe
+      macro and its test hook are in).
+    HintCheck: the acceptance conditions of HintBitUnpack (Algorithm 21) on the packed
+      bytes; rows are then read directly from the bytes (T03).
+  The parameter table comes with T03; these functions take eta, the gamma1 width, tau,
+  omega and k as arguments.
+  Tests: B1 each sampler against a transcription of its algorithm working on one-shot
+  SHAKE output and bit arrays (40 seeds; both eta, both gamma1, each tau; two-byte
+  indices; ranges; exactly tau non-zero coefficients; the rejection path reached), plus
+  two seeds found by search whose candidates include exactly q (rejected) and q - 1
+  (accepted). B2 the eight encodings against a bit-array transcription, round trips at
+  both range ends, partial groups, the reader's limit at and one below the largest field,
+  and every out-of-range secret-key field value at 52 positions. B3 hint decoding: the
+  malformed classes, the boundaries (omega hints in one row, none, count at and above
+  omega), and 60,000 random changes of valid encodings compared with Algorithm 21.
+  Reading check: a spec-level Python model written from the same reading (schoolbook
+  arithmetic, hashlib) reproduces the first ACVP keyGen test of each set byte for byte
+  and the expected result of 18 ACVP sigVer tests (valid, modified message, z, hint and
+  commitment). That covers the reading of every sampler and encoding except ExpandMask,
+  which only signing uses (T05's vectors).
+  Checks: red against stubs first. Host test 1.5 s; ASan + UBSan (-Wconversion, -Wshadow
+  clean) pass; qemu on the 12 cross targets pass; Cortex-M4 / M0+ -Werror at -Os and -O2
+  (2.7 KB of text at -Os so far), no libgcc calls; set configurations 44 / 65 / 87 / all /
+  none pass; ninja build without warnings. Full ./ssf not run.
+  Seeded defects: 43, 41 caught at first. The two survivors were real gaps, both closed
+  with new tests: accepting a candidate equal to q in RejNTTPoly (probability 2^-23 per
+  candidate, so no random seed reached it), and a hint count above omega that no other
+  check refuses. All 43 are caught now.
+  Open: the nine "defined but not used" warnings of a build without the unit test remain
+  until T03..T05. Hint packing (signing) is written with T05.
 

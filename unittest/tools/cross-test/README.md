@@ -69,6 +69,13 @@ It checks no real time, so `all` is reliable here and takes about a minute:
 unittest/tools/cross-test/run.sh --docker --ssffs all
 ```
 
+`--ssffsr` does the same for the ssffsr unit test (`ssf-<arch>-ssffsr16` at program
+unit 16 with 4 KB sectors, `ssf-<arch>-ssffsr1` at its defaults):
+
+```sh
+unittest/tools/cross-test/run.sh --docker --ssffsr all
+```
+
 ## Layout
 
 ```

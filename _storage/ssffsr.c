@@ -190,7 +190,10 @@ static bool _SSFFSRIsRecHdrValid(const SSFFSRRecHdr_t *rec)
 
     if (rec->type == SSF_FSR_REC_TYPE_DATA)
     {
-        return (rec->length > 0) && (rec->length <= SSF_FSR_MAX_RECORD) && (rec->consumer == 0);
+#if SSF_FSR_MAX_RECORD < 65535ul
+        if (rec->length > SSF_FSR_MAX_RECORD) return false;
+#endif /* At 65535 every u16 length fits (and the test would warn as always false) */
+        return (rec->length > 0) && (rec->consumer == 0);
     }
     if (rec->type == SSF_FSR_REC_TYPE_SERVICE)
     {

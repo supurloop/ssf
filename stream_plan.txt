@@ -43,6 +43,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-V03 detailed plan written 2026-12-06 (section 22); S38 approved 2026-12-06 (a).
              SS-V03 implemented 2026-12-06 (22.6).
              SS-V04 detailed plan written 2026-12-06 (section 23); S39 approved 2026-12-06 (a).
+             SS-V04 implemented 2026-12-06 (23.4).
 
 Contents
   1. Use cases
@@ -1915,3 +1916,63 @@ S39  Coverage of non-default options.
   ranges.cfg levers and Resources measured; ssffsr tests still about 0.4 s (P = 16) and
   3 s (P = 1); results in 23.4.
 
+23.4 Result (2026-12-06)
+  Fixes: ssffsr.c compiles the record-length check only below 65535 (23.2); the SS-V01
+  oracle allows one service record after a completed Service. Mutants of the length check
+  (> MAX + 1, >= MAX): both killed.
+  S39 (a), the test now scales with the options:
+    - SSF_FSR_UT_LEN(len) clips literal lengths to SSF_FSR_MAX_RECORD (Appends, raw data
+      records, expected read lengths, record sizes); the encryption test's largest record
+      is the largest that fits the head with the others and a service record.
+    - Program counts come from a measured Append (_SSFFSRUTRecPrograms), pinned to the old
+      constants at a 64-byte work buffer; the power-cut model's capacity comes from the
+      geometry, and it drops records below the start when full.
+    - Buffers that hold service records are sized for them (8 bytes exceeds a 1-byte
+      maximum); FillHead closes small gaps with 1-byte records.
+    - Cases that cannot occur at an edge are skipped there, and asserted possible at
+      ordinary maximums (>= 64): a header-only torn record where the whole record fits the
+      header's program unit (1-byte records at P = 16); a header past the sector end where
+      maximum records fill it exactly; a record crossing the next sector's start; a
+      Service offset inside a record one program unit long; the exact-fill Append; a
+      one-byte-short read of a 1-byte record. The encryption tamper layout needs 40-byte
+      records and 9 of them per sector (not at 512-byte sectors or small maximums; the
+      other encryption tests run there).
+    - Decay: DecayBuild stops filling the head at half a sector; the oracle requires only
+      records at or after the start Mount found; DecayHead services through the oldest
+      record after Mount (with 1 KB sectors the first record has left the window).
+    - The threads test's servicer runs at least once (with 1-byte records the writer can
+      finish before it is scheduled).
+    - The exhaustive decay build (SSF_FSR_EXHAUSTIVE_UNIT_TEST 1) warned at -O2 (an unset
+      variable marked used); fixed. It passes in 19 s.
+  Module-only matrix, all pass (ASan/UBSan on every row): P = 16 / 4 KB / 1024 (the main
+  build), defaults (P = 1 / 64 KB / 4096), P = 2, 4, 8; 512-byte sectors / 100-byte
+  records at P = 1 and 16; 1 KB / 900 at P = 16; 128 KB sectors; MAX_RECORD 1 at P = 1 and
+  16, 3000 (4 KB, P = 16), 65535 (128 KB); WORK_BUF_SIZE 1, 16 (P = 16), 4096; 4
+  consumers at P = 1 and 16; encryption 0 at P = 1 and 16 and with 1-byte records; the
+  exhaustive decay and endurance builds.
+  features.sh rows: fsrp2, fsrp4, fsrp8, fsrsec512, fsrsec128k, fsrrec1, fsrrec64k,
+  fsrwb1, fsrwb16, fsrwb4k, fsrcons4, fsrenc0 (SSFFSRUnitTest and SSFFSSimUnitTest), and
+  thread0 now also runs SSFFSRUnitTest: all build with 0 warnings and pass. The program
+  unit, sector size and record maximum are -D options on the ninja cflags line, so
+  features.sh edits them there (as SSF_FS_PROGRAM_UNIT). Rows must run in one features.sh
+  invocation: parallel invocations race on git stash create (index.lock) and fall back to
+  HEAD.
+  Cross: ssf-<arch>-ssffsr16 (main objects) and -ssffsr1 (defaults) in
+  build-cross.ninja.in; run.sh --ssffsr; all 12 targets pass both. (On this SELinux host
+  the image runs under podman with --security-opt label=disable; no files relabelled.)
+  Coverage (module-only, P = 16 and 1 union): lines 788 / 799 (98.6%), branches taken
+  569 / 678 (83.9%). The 11 lines not run are defensive: read failures partway through a
+  sector scan or a record's check or tag read (3), a lost head at sequence 0xffffffff (2),
+  a reader stepping after an unreadable sector decayed after Mount (3), and the reader's
+  next-header failure inside a sector (3).
+  build-arm.sh: cortex-m4 and cortex-m0plus 0 warnings; ssffsr.c, ssffsr_ut.c and
+  ssffsr_p1_main.c compile (the 3 failed files are the POSIX socket modules, as before).
+  Resources (cortex-m4, -Os; ranges.cfg min: encryption 0, 1 consumer; max: encryption
+  1, 4 consumers):
+                flash      ram   stack (deepest)
+    min         5,574 B    4 B   1,032 B (SSFFSRService)
+    default     5,574 B    4 B   1,048 B (SSFFSRService)
+    max         6,755 B    4 B   2,808 B (SSFFSRMount)
+  (The 4 bytes are the mount-id counter. The default build has no encryption, as min.)
+  Timing (-O3, whole ssffsr test): 0.33 s at P = 16, 3.2 s at P = 1 (unchanged).
+  Docs (SS-M08): the Resources table above.

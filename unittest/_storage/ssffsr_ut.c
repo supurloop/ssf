@@ -52,6 +52,9 @@
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_FSR_UT_SECTORS (4u)
 
+/* A record of len bytes, or the maximum when that is smaller (S39) */
+#define SSF_FSR_UT_LEN(len) (((len) < SSF_FSR_MAX_RECORD) ? (len) : SSF_FSR_MAX_RECORD)
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test data                                                                                */
 /* --------------------------------------------------------------------------------------------- */
@@ -216,7 +219,9 @@ static void _SSFFSRUTRecHdrCodec(void)
     rec.type = SSF_FSR_REC_TYPE_DATA;
     rec.consumer = 0;
     rec.length = 0x0201u;
-    if (rec.length > SSF_FSR_MAX_RECORD) rec.length = 0x0001u;
+#if SSF_FSR_MAX_RECORD < 0x0201u
+    rec.length = 0x0001u;
+#endif
     exp[0] = (uint8_t)rec.length;
     exp[1] = (uint8_t)(rec.length >> 8);
     exp[2] = 0xa5u;
@@ -236,7 +241,9 @@ static void _SSFFSRUTRecHdrCodec(void)
     /* CRC-correct but invalid fields are rejected */
     SSF_ASSERT(_SSFFSRUTRawRecHdr(1, SSF_FSR_REC_TYPE_DATA, 0));
     SSF_ASSERT(_SSFFSRUTRawRecHdr(0, SSF_FSR_REC_TYPE_DATA, 0) == false);
+#if SSF_FSR_MAX_RECORD < 65535ul   /* At 65535 every u16 length is valid */
     SSF_ASSERT(_SSFFSRUTRawRecHdr(SSF_FSR_MAX_RECORD + 1u, SSF_FSR_REC_TYPE_DATA, 0) == false);
+#endif
     SSF_ASSERT(_SSFFSRUTRawRecHdr(1, SSF_FSR_REC_TYPE_DATA, 1) == false);
     SSF_ASSERT(_SSFFSRUTRawRecHdr(1, 0x00u, 0) == false);
     SSF_ASSERT(_SSFFSRUTRawRecHdr(1, 0xffu, 0) == false);
@@ -337,11 +344,14 @@ static uint32_t _SSFFSRUTPutRecord(uint16_t i, uint32_t pos, uint8_t type, uint8
                                    const uint8_t *payload, uint16_t len, bool badCheck,
                                    bool hdrOnly)
 {
-    static uint8_t rec[SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD, SSF_FSR_REC_CRC_SIZE)];
+    static uint8_t rec[SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN,
+                                           SSF_FSR_REC_CRC_SIZE)];   /* Service too */
     SSFFSRRecHdr_t hdr;
-    uint32_t size = SSF_FSR_RECORD_SIZE((uint32_t)len, SSF_FSR_REC_CRC_SIZE);
+    uint32_t size;
     uint32_t crc;
 
+    if (type == SSF_FSR_REC_TYPE_DATA) len = (uint16_t)SSF_FSR_UT_LEN(len);   /* S39 */
+    size = SSF_FSR_RECORD_SIZE((uint32_t)len, SSF_FSR_REC_CRC_SIZE);
     hdr.length = len;
     hdr.type = type;
     hdr.consumer = consumer;
@@ -365,6 +375,7 @@ static uint32_t _SSFFSRUTPutDataRec(uint16_t i, uint32_t pos, uint16_t len, uint
 {
     static uint8_t data[SSF_FSR_MAX_RECORD];
 
+    len = (uint16_t)SSF_FSR_UT_LEN(len);   /* Callers use the returned position (S39) */
     memset(data, fill, len);
     return _SSFFSRUTPutRecord(i, pos, SSF_FSR_REC_TYPE_DATA, 0, data, len, false, false);
 }
@@ -709,7 +720,10 @@ static void _SSFFSRUTMount(void)
     SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, NULL));
     pos = _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 1, 0x11u);
     pos = _SSFFSRUTPutDataRec(0, pos, 100u, 0x22u);
-    pos = _SSFFSRUTPutDataRec(0, pos, SSF_FSR_MAX_RECORD, 0x33u);
+    pos = _SSFFSRUTPutDataRec(0, pos,
+                              (uint16_t)SSF_MIN(SSF_FSR_MAX_RECORD, (ss - pos) -
+                                                (SSF_FSR_REC_HDR_SIZE + SSF_FSR_REC_CRC_SIZE)),
+                              0x33u);   /* The largest that fits (small sectors, S39) */
     _SSFFSRUTCheckMount(0, pos - SSF_FSR_RECORD_AREA, (ss - pos) + (2u * ra));
 
     /* A head filled with records: not torn, the remainder is free */
@@ -874,7 +888,10 @@ static void _SSFFSRUTMountTorn(void)
         }
         else if (kind == 2)
         {
-            /* Only the last record's header was programmed */
+            /* Only the last record's header was programmed (impossible where the whole */
+            /* record fits the header's program unit, S39)                              */
+            if (SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(30u), SSF_FSR_REC_CRC_SIZE) <=
+                SSF_FSR_ROUND_UP_PU(SSF_FSR_REC_HDR_SIZE)) continue;
             _SSFFSRUTPutRecord(0, p2, SSF_FSR_REC_TYPE_DATA, 0, payload, 30, false, true);
         }
         else if (kind == 3)
@@ -901,6 +918,9 @@ static void _SSFFSRUTMountTorn(void)
             pos = p2;
             while ((ss - pos) >= SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD, SSF_FSR_REC_CRC_SIZE))
             { pos = _SSFFSRUTPutDataRec(0, pos, SSF_FSR_MAX_RECORD, 0x63u); }
+
+            /* Not possible where maximum records fill the sector exactly (S39) */
+            if ((ss - pos) < SSF_FSR_REC_HDR_SIZE) continue;
             _SSFFSRUTPutRecord(0, pos, SSF_FSR_REC_TYPE_DATA, 0, payload, SSF_FSR_MAX_RECORD,
                                false, true);
         }
@@ -916,9 +936,12 @@ static void _SSFFSRUTMountTorn(void)
     pos = SSF_FSR_RECORD_AREA;
     while ((ss - pos) >= SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD, SSF_FSR_REC_CRC_SIZE))
     { pos = _SSFFSRUTPutDataRec(3, pos, SSF_FSR_MAX_RECORD, 0x65u); }
-    _SSFFSRUTPutRecord(3, pos, SSF_FSR_REC_TYPE_DATA, 0, payload, SSF_FSR_MAX_RECORD, false,
-                       true);
-    _SSFFSRUTCheckMount(0, pos - SSF_FSR_RECORD_AREA, 2u * ra);
+    if ((ss - pos) >= SSF_FSR_REC_HDR_SIZE)   /* Else maximum records fill it exactly (S39) */
+    {
+        _SSFFSRUTPutRecord(3, pos, SSF_FSR_REC_TYPE_DATA, 0, payload, SSF_FSR_MAX_RECORD, false,
+                           true);
+        _SSFFSRUTCheckMount(0, pos - SSF_FSR_RECORD_AREA, 2u * ra);
+    }
 
     /* A bad check before the last record is not a torn tail (readers report it, SS-M05) */
     _SSFFSRUTSimInit();
@@ -993,9 +1016,10 @@ static void _SSFFSRUTMountService(void)
     _SSFFSRUTSimDeInit();
 }
 
-/* Programs of a 10-byte record: one at P = 16 (header and payload share a unit), else header,   */
-/* payload, CRC                                                                                  */
-#define SSF_FSR_UT_REC10_PROGRAMS ((SSF_FSR_PROGRAM_UNIT == 16u) ? 1u : 3u)
+/* Programs of a 10-byte record at the default 64-byte work buffer: one at P = 16 (header and    */
+/* payload share a unit), else header, payload, CRC. Other work buffers: measured (S39).         */
+#define SSF_FSR_UT_REC10_PROGRAMS_WB64 ((SSF_FSR_PROGRAM_UNIT == 16u) ? 1u : 3u)
+static uint32_t _SSFFSRUTRecPrograms(size_t len);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the payload byte i of a record of len bytes at logical offset (test pattern).         */
@@ -1010,7 +1034,7 @@ static uint8_t _SSFFSRUTPattern(uint64_t offset, size_t len, size_t i)
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSROutcome_t _SSFFSRUTAppendRec(SSFFSRVol_t *vol, size_t len, bool expect)
 {
-    static uint8_t data[SSF_FSR_MAX_RECORD + 1u];
+    static uint8_t data[SSF_FSR_MAX_RECORD + 2u];   /* Up to one past the maximum */
     SSFFSROutcome_t outcome = SSF_FSR_OUTCOME_MAX;
     uint64_t offset = vol->endOffset;
     size_t i;
@@ -1151,8 +1175,13 @@ static void _SSFFSRUTFillHead(SSFFSRVol_t *vol, uint32_t left)
         if (room <= left) break;
         len = room - left;
         if (len > (SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_RECORD + _SSFFSRUTCheckSize()))
-        { len = SSF_FSR_MAX_RECORD / 2u; }
-        else if (len <= (SSF_FSR_REC_HDR_SIZE + _SSFFSRUTCheckSize())) break;
+        { len = (SSF_FSR_MAX_RECORD / 2u) + 1u; }   /* Not 0 at a 1-byte maximum */
+        else if (len <= (SSF_FSR_REC_HDR_SIZE + _SSFFSRUTCheckSize()))
+        {
+            /* A 1-byte record closes the gap if it fits (small maximums, S39) */
+            if (room < SSF_FSR_RECORD_SIZE(1u, _SSFFSRUTCheckSize())) break;
+            len = 1;
+        }
         else len -= SSF_FSR_REC_HDR_SIZE + _SSFFSRUTCheckSize();
         _SSFFSRUTAppendRec(vol, len, true);
     }
@@ -1195,42 +1224,54 @@ static void _SSFFSRUTAppend(void)
 
     /* Op counts: an Append in the head programs only; the first open after Mount erases the */
     /* spare (unknown state) and the erase-ahead; later opens erase once                      */
-    recPrograms = SSF_FSR_UT_REC10_PROGRAMS;
+    recPrograms = _SSFFSRUTRecPrograms(SSF_FSR_UT_LEN(10u));
+#if SSF_FSR_WORK_BUF_SIZE == 64u
+    SSF_ASSERT(recPrograms == SSF_FSR_UT_REC10_PROGRAMS_WB64);
+#endif
     _SSFFSRUTFreshVolume(&vol);
     SSFFSSimResetCounters(&_ssfFSRUTSim);
-    _SSFFSRUTAppendRec(&vol, 10u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
     SSF_ASSERT((counters.erases == 0) && (counters.programs == recPrograms));
-    _SSFFSRUTFillHead(&vol, SSF_FSR_RECORD_SIZE(10u, SSF_FSR_REC_CRC_SIZE) - 1u);
+    _SSFFSRUTFillHead(&vol, SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), SSF_FSR_REC_CRC_SIZE) - 1u);
     head = vol.head;
     SSFFSSimResetCounters(&_ssfFSRUTSim);
-    _SSFFSRUTAppendRec(&vol, 10u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     SSF_ASSERT(vol.head == ((head + 1u) % SSF_FSR_UT_SECTORS));
     SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
     SSF_ASSERT((counters.erases == 2u) && (counters.programs == (1u + recPrograms)));
     SSF_ASSERT(vol.isSpareBlank);
-    _SSFFSRUTFillHead(&vol, SSF_FSR_RECORD_SIZE(10u, SSF_FSR_REC_CRC_SIZE) - 1u);
+    _SSFFSRUTFillHead(&vol, SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), SSF_FSR_REC_CRC_SIZE) - 1u);
     SSFFSSimResetCounters(&_ssfFSRUTSim);
-    _SSFFSRUTAppendRec(&vol, 10u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
     SSF_ASSERT((counters.erases == 1u) && (counters.programs == (1u + recPrograms)));
     _SSFFSRUTCheckSameAsMount(&vol);
     SSFFSRUnmount(&vol);
 
-    /* A record that fills the head exactly stays in it; the next one opens a sector */
+    /* A record that fills the head exactly stays in it; the next one opens a sector (where */
+    /* the room left can be one record: not with 1-byte records at P = 1, S39)            */
     _SSFFSRUTFreshVolume(&vol);
     _SSFFSRUTFillHead(&vol, SSF_FSR_MAX_RECORD);
-    len = (SSF_FSR_SECTOR_SIZE - vol.headPos) - (SSF_FSR_REC_HDR_SIZE + SSF_FSR_REC_CRC_SIZE);
-    head = vol.head;
-    _SSFFSRUTAppendRec(&vol, len, true);
-    SSF_ASSERT((vol.head == head) && (vol.headPos == SSF_FSR_SECTOR_SIZE));
-    SSFFSRStat(&vol, &stat);
-    SSF_ASSERT(stat.freeLen == (2u * ra));
-    _SSFFSRUTCheckSameAsMount(&vol);
-    _SSFFSRUTAppendRec(&vol, 1, true);
-    SSF_ASSERT(vol.head != head);
-    SSF_ASSERT(vol.headStart == (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA));
-    _SSFFSRUTCheckSameAsMount(&vol);
+    len = SSF_FSR_SECTOR_SIZE - vol.headPos;
+    if ((len > (SSF_FSR_REC_HDR_SIZE + SSF_FSR_REC_CRC_SIZE)) &&
+        ((len - (SSF_FSR_REC_HDR_SIZE + SSF_FSR_REC_CRC_SIZE)) <= SSF_FSR_MAX_RECORD))
+    {
+        len -= SSF_FSR_REC_HDR_SIZE + SSF_FSR_REC_CRC_SIZE;
+        head = vol.head;
+        _SSFFSRUTAppendRec(&vol, len, true);
+        SSF_ASSERT((vol.head == head) && (vol.headPos == SSF_FSR_SECTOR_SIZE));
+        SSFFSRStat(&vol, &stat);
+        SSF_ASSERT(stat.freeLen == (2u * ra));
+        _SSFFSRUTCheckSameAsMount(&vol);
+        _SSFFSRUTAppendRec(&vol, 1, true);
+        SSF_ASSERT(vol.head != head);
+        SSF_ASSERT(vol.headStart == (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA));
+        _SSFFSRUTCheckSameAsMount(&vol);
+    }
+#if SSF_FSR_MAX_RECORD >= 64u
+    else SSF_ERROR();   /* Always possible with ordinary maximums */
+#endif
     SSFFSRUnmount(&vol);
 
     /* Wrap the ring several times with varied lengths: the window keeps N - 1 sectors, */
@@ -1259,11 +1300,11 @@ static void _SSFFSRUTAppend(void)
     _SSFFSRUTSimInit();
     SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, NULL));
     pos = _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 10u, 0x61u);
-    _SSFFSRUTPutRecord(0, pos, SSF_FSR_REC_TYPE_DATA, 0, _ssfFSRUTSnap, 30, false, true);
-    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    _SSFFSRUTPutRecord(0, pos, SSF_FSR_REC_TYPE_DATA, 0, _ssfFSRUTSnap, 30, true, false);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));   /* Bad last check: torn (S29) */
     SSF_ASSERT(vol.isHeadClosed);
     offset = vol.endOffset;
-    _SSFFSRUTAppendRec(&vol, 5, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(5u), true);
     SSF_ASSERT((vol.head == 1u) && (vol.headStart == offset));
     SSF_ASSERT((vol.oldest == 0) && (vol.startOffset == 0));
     _SSFFSRUTCheckSameAsMount(&vol);
@@ -1297,9 +1338,31 @@ static void _SSFFSRUTAppend(void)
 static void _SSFFSRUTBeforeOpen(SSFFSRVol_t *vol)
 {
     _SSFFSRUTFreshVolume(vol);
-    _SSFFSRUTFillHead(vol, SSF_FSR_RECORD_SIZE(10u, SSF_FSR_REC_CRC_SIZE) - 1u);
+    _SSFFSRUTFillHead(vol, SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), SSF_FSR_REC_CRC_SIZE) - 1u);
     SSFFSRUnmount(vol);
     SSF_ASSERT(SSFFSRMount(vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the programs an Append of len bytes into the head of a fresh plain volume makes (they */
+/* depend on the work buffer size and the program unit, S39).                                    */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSRUTRecPrograms(size_t len)
+{
+    SSFFSRVol_t vol;
+    SSFFSSimCounters_t counters;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+
+    _ssfFSRUTKeyOpt = NULL;
+    _SSFFSRUTFreshVolume(&vol);
+    SSFFSSimResetCounters(&_ssfFSRUTSim);
+    _SSFFSRUTAppendRec(&vol, len, true);
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+    SSF_ASSERT((counters.erases == 0) && (counters.programs > 0));
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+    _ssfFSRUTKeyOpt = keyOpt;
+    return (uint32_t)counters.programs;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1315,17 +1378,21 @@ static void _SSFFSRUTAppendFail(void)
     uint32_t count;
     uint32_t k;
     bool isOk;
+    /* Before any volume: the measurement uses the simulator */
+    const uint32_t rec10 = _SSFFSRUTRecPrograms(SSF_FSR_UT_LEN(10u));
+    const uint32_t recMax = _SSFFSRUTRecPrograms(SSF_FSR_MAX_RECORD);
 
     /* Opening Append after Mount: erase spare (0), header (1), record (2..), erase-ahead (last) */
-    for (k = 0; k < (3u + SSF_FSR_UT_REC10_PROGRAMS); k++)
+    for (k = 0; k < (3u + rec10); k++)
     {
         _SSFFSRUTBeforeOpen(&vol);
         count = _SSFFSRUTWalk(&vol);
         memcpy(&before, &vol, sizeof(vol));
         SSFFSSimFailAt(&_ssfFSRUTSim, k);
-        if (k < (2u + SSF_FSR_UT_REC10_PROGRAMS))
+        if (k < (2u + rec10))
         {
-            SSF_ASSERT(_SSFFSRUTAppendRec(&vol, 10u, false) == SSF_FSR_OUTCOME_DEVICE);
+            SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), false) ==
+                       SSF_FSR_OUTCOME_DEVICE);
             SSF_ASSERT(vol.endOffset == before.endOffset);
             SSF_ASSERT(vol.isSpareBlank == false);
             if (k < 2u) SSF_ASSERT(memcmp(&vol, &before, sizeof(vol)) == 0);
@@ -1342,7 +1409,7 @@ static void _SSFFSRUTAppendFail(void)
         else
         {
             /* The record is safe; the spare stays to be erased by the next open (S31) */
-            SSF_ASSERT(_SSFFSRUTAppendRec(&vol, 10u, true) == SSF_FSR_OUTCOME_OK);
+            SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true) == SSF_FSR_OUTCOME_OK);
             SSF_ASSERT(vol.isSpareBlank == false);
             count++;
         }
@@ -1350,7 +1417,7 @@ static void _SSFFSRUTAppendFail(void)
         SSF_ASSERT(_SSFFSRUTWalk(&vol) == count);
 
         /* The next Append succeeds and everything reads back */
-        _SSFFSRUTAppendRec(&vol, 20u, true);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(20u), true);
         _SSFFSRUTCheckSameAsMount(&vol);
         SSF_ASSERT(_SSFFSRUTWalk(&vol) == (count + 1u));
         SSFFSRUnmount(&vol);
@@ -1358,22 +1425,25 @@ static void _SSFFSRUTAppendFail(void)
 
     /* An Append in the head: a failed record program closes the head */
     _SSFFSRUTFreshVolume(&vol);
-    _SSFFSRUTAppendRec(&vol, 10u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     end = vol.endOffset;
     SSFFSSimFailAt(&_ssfFSRUTSim, 0);
-    SSF_ASSERT(_SSFFSRUTAppendRec(&vol, 10u, false) == SSF_FSR_OUTCOME_DEVICE);
+    SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), false) == SSF_FSR_OUTCOME_DEVICE);
     SSF_ASSERT(vol.isHeadClosed && (vol.endOffset == end));
     vol.isHeadClosed = false;
     _SSFFSRUTCheckSameAsMount(&vol);
     vol.isHeadClosed = true;
-    _SSFFSRUTAppendRec(&vol, 10u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     SSF_ASSERT(vol.head == 1u);
     SSF_ASSERT(_SSFFSRUTWalk(&vol) == 2u);
     SSFFSRUnmount(&vol);
 
     /* The largest record: a failure at each of its programs (work buffer flushes and the */
     /* direct run) closes the head and leaves the end                                     */
-    for (k = 0; k < 3u; k++)
+#if (SSF_FSR_WORK_BUF_SIZE == 64u) && (SSF_FSR_MAX_RECORD >= 256u)
+    SSF_ASSERT(recMax == 3u);   /* Header flush, direct run, check (default options) */
+#endif
+    for (k = 0; k < recMax; k++)
     {
         _SSFFSRUTFreshVolume(&vol);
         SSFFSSimFailAt(&_ssfFSRUTSim, k);
@@ -1389,13 +1459,13 @@ static void _SSFFSRUTAppendFail(void)
     /* record (always, if Append returned true); every earlier record reads back             */
     for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
     {
-        for (k = 0; k < (3u + SSF_FSR_UT_REC10_PROGRAMS); k++)
+        for (k = 0; k < (3u + rec10); k++)
         {
             _SSFFSRUTBeforeOpen(&vol);
             count = _SSFFSRUTWalk(&vol);
             end = vol.endOffset;
             SSFFSSimCutAt(&_ssfFSRUTSim, k, kind);
-            isOk = (_SSFFSRUTAppendRec(&vol, 10u, k == (2u + SSF_FSR_UT_REC10_PROGRAMS)) ==
+            isOk = (_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), k == (2u + rec10)) ==
                     SSF_FSR_OUTCOME_OK);
             SSFFSRUnmount(&vol);
             SSFFSSimPowerOn(&_ssfFSRUTSim);
@@ -1404,7 +1474,7 @@ static void _SSFFSRUTAppendFail(void)
             if (m.endOffset > end) count++;
             else SSF_ASSERT(m.endOffset == end);
             SSF_ASSERT(_SSFFSRUTWalk(&m) == count);
-            _SSFFSRUTAppendRec(&m, 20u, true);
+            _SSFFSRUTAppendRec(&m, SSF_FSR_UT_LEN(20u), true);
             _SSFFSRUTCheckSameAsMount(&m);
             SSF_ASSERT(_SSFFSRUTWalk(&m) == (count + 1u));
             SSFFSRUnmount(&m);
@@ -1438,8 +1508,8 @@ static void _SSFFSRUTReset(void)
 
     /* Records across sectors: Reset empties the window and moves every cursor to the end */
     _SSFFSRUTFillHead(&vol, 0);
-    _SSFFSRUTAppendRec(&vol, 30u, true);
-    _SSFFSRUTAppendRec(&vol, 40u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(30u), true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
     SSF_ASSERT(vol.windowCount == 2u);
     end = vol.endOffset;
     SSF_ASSERT(SSFFSRReset(&vol, &outcome));
@@ -1453,7 +1523,7 @@ static void _SSFFSRUTReset(void)
 
     /* Again: UNCHANGED; then Append continues the stream after the Reset */
     SSF_ASSERT(SSFFSRReset(&vol, NULL));
-    _SSFFSRUTAppendRec(&vol, 50u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(50u), true);
     SSF_ASSERT(vol.startOffset == end);
     _SSFFSRUTCheckSameAsMount(&vol);
     SSF_ASSERT(_SSFFSRUTWalk(&vol) == 1u);
@@ -1463,7 +1533,7 @@ static void _SSFFSRUTReset(void)
     _SSFFSRUTSimInit();
     _SSFFSRUTMakeHeader(&hdr, 0, 1, 0, 0);
     for (j = 0; j < SSF_FSR_CURSOR_SLOTS; j++)
-    { hdr.cursor[j] = SSF_FSR_RECORD_SIZE(10u, SSF_FSR_REC_CRC_SIZE); }
+    { hdr.cursor[j] = SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), SSF_FSR_REC_CRC_SIZE); }
     _SSFFSRUTProgramHeader(0, &hdr);
     _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 10u, 0x77u);
     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
@@ -1493,7 +1563,7 @@ static void _SSFFSRUTReset(void)
     for (c = 0; c < 3u; c++)
     {
         _SSFFSRUTFreshVolume(&vol);
-        _SSFFSRUTAppendRec(&vol, 30u, true);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(30u), true);
         memcpy(&before, &vol, sizeof(vol));
         SSFFSSimFailAt(&_ssfFSRUTSim, c);
         outcome = SSF_FSR_OUTCOME_MAX;
@@ -1615,7 +1685,7 @@ static void _SSFFSRUTReadModel(void)
             /* Mostly small records, some at the maximum */
             i = (seed >> 16) % 8u;
             _SSFFSRUTModelAppend(&vol, (i == 0) ? SSF_FSR_MAX_RECORD :
-                                       (1u + ((seed >> 4) % (SSF_FSR_MAX_RECORD / 8u))));
+                                       (1u + ((seed >> 4) % ((SSF_FSR_MAX_RECORD / 8u) + 1u))));
         }
         else if (pick < 85u)
         {
@@ -1712,30 +1782,38 @@ static void _SSFFSRUTReadEdges(void)
 
     /* BUF_TOO_SMALL reports the length and does not move; bufSize 0 asks the length */
     _SSFFSRUTFreshVolume(&vol);
-    _SSFFSRUTAppendRec(&vol, 40u, true);
-    _SSFFSRUTAppendRec(&vol, 5u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(5u), true);
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
     len = 0;
     SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, NULL, 0, &len, &outcome) == false);
-    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_BUF_TOO_SMALL) && (len == 40u));
-    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, NULL) == false);
-    SSF_ASSERT((len == 40u) && (SSFFSRTell(&reader) == 0));
-    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 40u);
-    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, 4u, &len, &outcome) == false);
-    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_BUF_TOO_SMALL) && (len == 5u));
-    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, 5u, &len, &outcome));
-    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && (len == 5u));
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_BUF_TOO_SMALL) && (len == SSF_FSR_UT_LEN(40u)));
+    /* A non-zero buffer one byte short (a 1-byte maximum has none, S39) */
+    if (SSF_FSR_UT_LEN(40u) > 1u)
+    {
+        SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf,
+                                    SSF_MIN(sizeof(buf), SSF_FSR_UT_LEN(40u) - 1u), &len,
+                                    NULL) == false);
+        SSF_ASSERT((len == SSF_FSR_UT_LEN(40u)) && (SSFFSRTell(&reader) == 0));
+    }
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(40u));
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, SSF_FSR_UT_LEN(5u) - 1u, &len,
+                                &outcome) == false);
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_BUF_TOO_SMALL) && (len == SSF_FSR_UT_LEN(5u)));
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, SSF_FSR_UT_LEN(5u), &len, &outcome));
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && (len == SSF_FSR_UT_LEN(5u)));
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
 
     /* A flipped payload bit: CORRUPT, the reader moves past it, the next record is good */
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
     SSFFSSimFlipBit(&_ssfFSRUTSim, SSF_FSR_RECORD_AREA + SSF_FSR_REC_HDR_SIZE + 3u, 2);
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
-    SSF_ASSERT(SSFFSRTell(&reader) == SSF_FSR_RECORD_SIZE(40u, SSF_FSR_REC_CRC_SIZE));
-    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 5u);
+    SSF_ASSERT(SSFFSRTell(&reader) ==
+               SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_REC_CRC_SIZE));
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(5u));
 
     /* A broken record header in the head: CORRUPT, the reader moves to the end */
-    _SSFFSRUTAppendRec(&vol, 6u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(6u), true);
     tell = SSFFSRTell(&reader);
     SSFFSSimFlipBit(&_ssfFSRUTSim, SSF_FSR_RECORD_AREA + (uint32_t)tell + 1u, 0);
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
@@ -1746,33 +1824,33 @@ static void _SSFFSRUTReadEdges(void)
     /* A broken record header in a closed sector: CORRUPT, the reader moves to the next sector */
     _SSFFSRUTFreshVolume(&vol);
     first = vol.head;
-    _SSFFSRUTAppendRec(&vol, 10u, true);
-    _SSFFSRUTAppendRec(&vol, 11u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(11u), true);
     _SSFFSRUTFillHead(&vol, 0);
-    _SSFFSRUTAppendRec(&vol, 12u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(12u), true);
     start1 = vol.headStart;
     SSF_ASSERT(vol.head != first);
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
-    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 10u);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(10u));
     pos = SSF_FSR_RECORD_AREA + (uint32_t)SSFFSRTell(&reader);
     SSFFSSimFlipBit(&_ssfFSRUTSim, ((uint32_t)first * SSF_FSR_SECTOR_SIZE) + pos + 2u, 5);
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
     SSF_ASSERT(SSFFSRTell(&reader) == start1);
-    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 12u);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(12u));
     SSFFSRUnmount(&vol);
 
     /* An unreadable sector header while a new reader locates its sector: CORRUPT, moved to */
     /* the start of the sector after it; while moving on: the same                         */
     _SSFFSRUTFreshVolume(&vol);
-    _SSFFSRUTAppendRec(&vol, 10u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     _SSFFSRUTFillHead(&vol, 0);
-    _SSFFSRUTAppendRec(&vol, 20u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(20u), true);
     first = vol.head;
     _SSFFSRUTFillHead(&vol, 0);
-    _SSFFSRUTAppendRec(&vol, 30u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(30u), true);
     SSF_ASSERT(vol.windowCount == 3u);
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
-    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 10u);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(10u));
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, (uint32_t)first * SSF_FSR_SECTOR_SIZE));
     while (SSFFSRReadRecord(&vol, &reader, NULL, 0, &len, &outcome) == false)
     {
@@ -1781,44 +1859,52 @@ static void _SSFFSRUTReadEdges(void)
         else break;
     }
     SSF_ASSERT((outcome == SSF_FSR_OUTCOME_CORRUPT) && (SSFFSRTell(&reader) == vol.headStart));
-    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 30u);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(30u));
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
     SSF_ASSERT(SSFFSRTell(&reader) == vol.headStart);
-    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 30u);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(30u));
     SSFFSRUnmount(&vol);
 
     /* A record running past its sector's logical end (the next sector starts inside it): */
-    /* CORRUPT, the reader moves to the next sector                                       */
-    _SSFFSRUTSimInit();
-    _SSFFSRUTPutHeader(0, 1, 0);
-    pos = _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 10u, 0x11u);
-    _SSFFSRUTPutDataRec(0, pos, 100u, 0x22u);
-    start1 = (pos - SSF_FSR_RECORD_AREA) + SSF_FSR_ROUND_UP_PU(20u);
-    _SSFFSRUTPutHeader(1, 2, start1);
-    pos = _SSFFSRUTPutDataRec(1, SSF_FSR_RECORD_AREA, 7u, 0x33u);
-    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK) && (vol.windowCount == 2u));
-    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
-    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 10u);
-    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
-    SSF_ASSERT(SSFFSRTell(&reader) == start1);
-    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 7u);
-    SSFFSRUnmount(&vol);
+    /* CORRUPT, the reader moves to the next sector (needs a record longer than the       */
+    /* offset: not with tiny maximums, S39)                                               */
+    if (SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(100u), SSF_FSR_REC_CRC_SIZE) >
+        SSF_FSR_ROUND_UP_PU(20u))
+    {
+        _SSFFSRUTSimInit();
+        _SSFFSRUTPutHeader(0, 1, 0);
+        pos = _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 10u, 0x11u);
+        _SSFFSRUTPutDataRec(0, pos, 100u, 0x22u);
+        start1 = (pos - SSF_FSR_RECORD_AREA) + SSF_FSR_ROUND_UP_PU(20u);
+        _SSFFSRUTPutHeader(1, 2, start1);
+        pos = _SSFFSRUTPutDataRec(1, SSF_FSR_RECORD_AREA, 7u, 0x33u);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK) && (vol.windowCount == 2u));
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(10u));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
+        SSF_ASSERT(SSFFSRTell(&reader) == start1);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(7u));
+        SSFFSRUnmount(&vol);
+    }
+#if SSF_FSR_MAX_RECORD >= 64u
+    else SSF_ERROR();   /* Always possible with ordinary maximums */
+#endif
 
     /* An empty sector (its first record program failed) is crossed by readers */
     _SSFFSRUTBeforeOpen(&vol);
-    _SSFFSRUTAppendRec(&vol, 10u, true);
-    _SSFFSRUTFillHead(&vol, SSF_FSR_RECORD_SIZE(10u, SSF_FSR_REC_CRC_SIZE) - 1u);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
+    _SSFFSRUTFillHead(&vol, SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), SSF_FSR_REC_CRC_SIZE) - 1u);
     SSFFSSimFailAt(&_ssfFSRUTSim, 1);
-    _SSFFSRUTAppendRec(&vol, 10u, false);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), false);
     SSF_ASSERT(vol.isHeadClosed && (vol.headPos == SSF_FSR_RECORD_AREA));
-    _SSFFSRUTAppendRec(&vol, 21u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(21u), true);
     SSF_ASSERT(vol.windowCount == 3u);
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
     do { _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 0); }
     while (SSFFSRTell(&reader) < vol.headStart);
     SSF_ASSERT(SSFFSRTell(&reader) == vol.headStart);
-    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 21u);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(21u));
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
     SSFFSRUnmount(&vol);
     _SSFFSRUTSimDeInit();
@@ -1846,13 +1932,13 @@ static void _SSFFSRUTService(void)
 
     /* A service record; UNCHANGED for an offset at or below the cursor; readers skip it */
     _SSFFSRUTFreshVolume(&vol);
-    _SSFFSRUTAppendRec(&vol, 10u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     through = vol.endOffset;
-    _SSFFSRUTAppendRec(&vol, 11u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(11u), true);
     SSF_ASSERT(SSFFSRService(&vol, 0, through, &outcome));
     SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && (SSFFSRServiceTell(&vol, 0) == through));
     SSF_ASSERT(vol.endOffset ==
-               (through + SSF_FSR_RECORD_SIZE(11u, SSF_FSR_REC_CRC_SIZE) +
+               (through + SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(11u), SSF_FSR_REC_CRC_SIZE) +
                 SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, SSF_FSR_REC_CRC_SIZE)));
     SSFFSSimResetCounters(&_ssfFSRUTSim);
     SSF_ASSERT(SSFFSRService(&vol, 0, through, &outcome));
@@ -1860,10 +1946,10 @@ static void _SSFFSRUTService(void)
     SSF_ASSERT(SSFFSRService(&vol, 0, 0, NULL));
     SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
     SSF_ASSERT((counters.programs == 0) && (counters.erases == 0));
-    _SSFFSRUTAppendRec(&vol, 12u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(12u), true);
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_SERVICE, 0);
-    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 11u);
-    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, 12u);
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(11u));
+    _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(12u));
     _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
     _SSFFSRUTCheckSameAsMount(&vol);
 
@@ -1892,7 +1978,7 @@ static void _SSFFSRUTService(void)
 
     /* Failure of the service record program: DEVICE, cursor unchanged in RAM and on flash */
     _SSFFSRUTFreshVolume(&vol);
-    _SSFFSRUTAppendRec(&vol, 10u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     through = vol.endOffset;
     SSFFSSimFailAt(&_ssfFSRUTSim, 0);
     SSF_ASSERT(SSFFSRService(&vol, 0, through, &outcome) == false);
@@ -1913,7 +1999,7 @@ static void _SSFFSRUTService(void)
         for (k = 0; k < 6u; k++)
         {
             _SSFFSRUTBeforeOpen(&vol);
-            if (k < 3u) _SSFFSRUTAppendRec(&vol, 10u, true);
+            if (k < 3u) _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
             else
             {
                 _SSFFSRUTFillHead(&vol, SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN,
@@ -1939,22 +2025,25 @@ static void _SSFFSRUTService(void)
     /* S34: an offset inside a record asserts; one past a header that cannot be decoded */
     /* cannot be checked and is accepted                                                  */
     _SSFFSRUTFreshVolume(&vol);
-    _SSFFSRUTAppendRec(&vol, 10u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     pos = SSF_FSR_RECORD_AREA + (uint32_t)vol.endOffset;
-    _SSFFSRUTAppendRec(&vol, 20u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(20u), true);
     through = vol.endOffset;
-    _SSFFSRUTAppendRec(&vol, 30u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(30u), true);
     SSF_ASSERT_TEST(SSFFSRService(&vol, 0, 1, NULL));
-    SSF_ASSERT_TEST(SSFFSRService(&vol, 0, through + SSF_FSR_PROGRAM_UNIT, NULL));
     SSF_ASSERT_TEST(SSFFSRService(&vol, 0, vol.endOffset - 1u, NULL));
-    SSFFSSimFlipBit(&_ssfFSRUTSim, pos, 0);
-    SSF_ASSERT(SSFFSRService(&vol, 0, through + SSF_FSR_PROGRAM_UNIT, NULL));
+    if ((vol.endOffset - through) > SSF_FSR_PROGRAM_UNIT)   /* Not 1-byte records at P 16 (S39) */
+    {
+        SSF_ASSERT_TEST(SSFFSRService(&vol, 0, through + SSF_FSR_PROGRAM_UNIT, NULL));
+        SSFFSSimFlipBit(&_ssfFSRUTSim, pos, 0);
+        SSF_ASSERT(SSFFSRService(&vol, 0, through + SSF_FSR_PROGRAM_UNIT, NULL));
+    }
     SSFFSRUnmount(&vol);
 
     /* A lagging consumer services an offset the ring already dropped: below the window, */
     /* not checked, accepted                                                              */
     _SSFFSRUTFreshVolume(&vol);
-    _SSFFSRUTAppendRec(&vol, 10u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     through = vol.endOffset;
     while (vol.startOffset <= through) _SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, true);
     SSF_ASSERT(SSFFSRService(&vol, 0, through, &outcome));
@@ -1987,10 +2076,9 @@ static void _SSFFSRUTDecayHead(void)
 
     /* A window of 3 sectors with records in the head; the head's header decays */
     _SSFFSRUTFreshVolume(&vol);
-    _SSFFSRUTAppendRec(&vol, 40u, true);
-    first = vol.endOffset;
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
     while (vol.windowCount < 3u) _SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, true);
-    _SSFFSRUTAppendRec(&vol, 40u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
     lost = vol.head;
     lostSeq = vol.headSequence;
     lostStart = vol.headStart;
@@ -2006,8 +2094,13 @@ static void _SSFFSRUTDecayHead(void)
     SSF_ASSERT(vol.oldestSequence == (lostSeq - 2u));
     count = _SSFFSRUTWalk(&vol);
 
+    /* The end of the oldest record (with small sectors the first one has left the window) */
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, NULL));
+    first = SSFFSRTell(&reader);
+
     /* The next open takes the lost sector with sequence + 2, flagged; older sectors stay */
-    _SSFFSRUTAppendRec(&vol, 40u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
     SSF_ASSERT((vol.head == lost) && (vol.headSequence == (lostSeq + 1u)));
     SSF_ASSERT((vol.windowCount == 3u) && (vol.oldestSequence == (lostSeq - 2u)));
     SSF_ASSERT(vol.isHeadSkip && (vol.isSkipNext == false) && (vol.isHeadClosed == false));
@@ -2069,7 +2162,7 @@ static void _SSFFSRUTDecayHead(void)
 
     /* Not blank, no header after an intact head (a torn erase): the skip is harmless */
     _SSFFSRUTFreshVolume(&vol);
-    _SSFFSRUTAppendRec(&vol, 40u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
     lost = (uint16_t)((vol.head + 1u) % SSF_FSR_UT_SECTORS);
     lostSeq = vol.headSequence;
     SSFFSRUnmount(&vol);
@@ -2080,7 +2173,7 @@ static void _SSFFSRUTDecayHead(void)
     _ssfFSRUTMem[((size_t)lost * SSF_FSR_SECTOR_SIZE) + 3u] = 0;
     SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
     SSF_ASSERT(vol.isSkipNext && vol.isHeadClosed);
-    _SSFFSRUTAppendRec(&vol, 40u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
     SSF_ASSERT((vol.head == lost) && (vol.headSequence == (lostSeq + 2u)) && vol.isHeadSkip);
     SSF_ASSERT(vol.windowCount == 2u);
     _SSFFSRUTCheckSameAsMount(&vol);
@@ -2091,7 +2184,10 @@ static void _SSFFSRUTDecayHead(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Power-cut suite (stream_plan 20).                                                             */
 /* --------------------------------------------------------------------------------------------- */
-#define SSF_FSR_UT_CUT_MAX_RECS (512u)
+/* Most records the 4-sector test volume holds (1-byte records), plus one per sector */
+#define SSF_FSR_UT_CUT_MAX_RECS \
+    (SSF_FSR_UT_SECTORS * (((SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA) / \
+                            SSF_FSR_RECORD_SIZE(1u, SSF_FSR_REC_CRC_SIZE)) + 1u))
 #define SSF_FSR_UT_CUT_ANY_START (0xffffffffffffffffull)
 typedef enum
 {
@@ -2133,6 +2229,19 @@ static uint8_t _ssfFSRUTCutSnap[SSF_FSR_UT_SECTORS * SSF_FSR_SECTOR_SIZE];
 static uint32_t _ssfFSRUTCutCases;
 
 /* --------------------------------------------------------------------------------------------- */
+/* Drops the model's records the ring has dropped (below vol's start), keeping the order.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTCutCompact(const SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model)
+{
+    uint32_t r;
+
+    for (r = 0; (r < model->count) && (model->offset[r] < vol->startOffset); r++) { }
+    memmove(&model->offset[0], &model->offset[r], (model->count - r) * sizeof(model->offset[0]));
+    memmove(&model->len[0], &model->len[r], (model->count - r) * sizeof(model->len[0]));
+    model->count -= r;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Appends a pattern record of len bytes and adds it to model; returns Append's result.          */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRUTCutAppend(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model, size_t len)
@@ -2143,6 +2252,7 @@ static bool _SSFFSRUTCutAppend(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model, size
 
     for (i = 0; i < len; i++) data[i] = _SSFFSRUTPattern(offset, len, i);
     if (SSFFSRAppend(vol, data, len, NULL) == false) return false;
+    if (model->count == SSF_FSR_UT_CUT_MAX_RECS) _SSFFSRUTCutCompact(vol, model);
     SSF_ASSERT(model->count < SSF_FSR_UT_CUT_MAX_RECS);
     model->offset[model->count] = offset;
     model->len[model->count] = (uint16_t)len;
@@ -2230,7 +2340,7 @@ static void _SSFFSRUTCutFillHead(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model, ui
         if (len <= left) break;
         len -= left;
         if (len > (SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_RECORD + _SSFFSRUTCheckSize()))
-        { len = SSF_FSR_MAX_RECORD / 2u; }
+        { len = (SSF_FSR_MAX_RECORD / 2u) + 1u; }   /* Not 0 at a 1-byte maximum */
         else if (len <= (SSF_FSR_REC_HDR_SIZE + _SSFFSRUTCheckSize())) break;
         else len -= SSF_FSR_REC_HDR_SIZE + _SSFFSRUTCheckSize();
         SSF_ASSERT(_SSFFSRUTCutAppend(vol, model, len));
@@ -2331,7 +2441,12 @@ static void _SSFFSRUTCutOracle(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model,
         isNew = (vol->serviceCursor[0] == pre->through);
         SSF_ASSERT(isNew || ((result == false) && (vol->serviceCursor[0] == model->cursor[0])));
         if (isNew) model->cursor[0] = pre->through;
-        SSF_ASSERT(vol->endOffset == pre->end);
+
+        /* A completed Service adds its record, or (no room, S33) opens a sector: same end */
+        SSF_ASSERT((vol->endOffset == pre->end) ||
+                   (isNew && (vol->endOffset == (pre->end +
+                                                 SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN,
+                                                                     _SSFFSRUTCheckSize())))));
         _SSFFSRUTCutCheckStart(vol, pre);
         break;
     case SSF_FSR_UT_CUT_RESET:
@@ -2385,7 +2500,7 @@ static void _SSFFSRUTCutFollowUp(SSFFSRVol_t *vol)
     size_t j;
 
     SSFFSRReaderInit(vol, &reader, SSF_FSR_FROM_END, 0);
-    _SSFFSRUTAppendRec(vol, sizeof(buf), true);
+    _SSFFSRUTAppendRec(vol, SSF_FSR_UT_LEN(sizeof(buf)), true);
     SSF_ASSERT(SSFFSRReadRecord(vol, &reader, buf, sizeof(buf), &len, &outcome));
     for (j = 0; j < len; j++)
     {
@@ -2419,20 +2534,23 @@ static void _SSFFSRUTPowerCuts(void)
 {
     static const SSFFSRUTCutStep_t steps[] =
     {
-        { SSF_FSR_UT_CUT_APPEND, 1u }, { SSF_FSR_UT_CUT_APPEND, 10u },
-        { SSF_FSR_UT_CUT_APPEND, 255u }, { SSF_FSR_UT_CUT_APPEND, SSF_FSR_MAX_RECORD },
+        { SSF_FSR_UT_CUT_APPEND, 1u }, { SSF_FSR_UT_CUT_APPEND, SSF_FSR_UT_LEN(10u) },
+        { SSF_FSR_UT_CUT_APPEND, SSF_FSR_UT_LEN(255u) },
+        { SSF_FSR_UT_CUT_APPEND, SSF_FSR_MAX_RECORD },
         { SSF_FSR_UT_CUT_SERVICE, 0 },
-        { SSF_FSR_UT_CUT_FILL_HEAD, SSF_FSR_RECORD_SIZE(40u, SSF_FSR_REC_CRC_SIZE) - 1u },
-        { SSF_FSR_UT_CUT_APPEND, 40u },
-        { SSF_FSR_UT_CUT_FILL_WINDOW, SSF_FSR_RECORD_SIZE(40u, SSF_FSR_REC_CRC_SIZE) - 1u },
-        { SSF_FSR_UT_CUT_APPEND, 40u },
+        { SSF_FSR_UT_CUT_FILL_HEAD,
+          SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_REC_CRC_SIZE) - 1u },
+        { SSF_FSR_UT_CUT_APPEND, SSF_FSR_UT_LEN(40u) },
+        { SSF_FSR_UT_CUT_FILL_WINDOW,
+          SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_REC_CRC_SIZE) - 1u },
+        { SSF_FSR_UT_CUT_APPEND, SSF_FSR_UT_LEN(40u) },
         { SSF_FSR_UT_CUT_FILL_HEAD, SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN,
                                                         SSF_FSR_REC_CRC_SIZE) - 1u },
         { SSF_FSR_UT_CUT_SERVICE, 0 },
         { SSF_FSR_UT_CUT_FILL_WINDOW, 0 },
-        { SSF_FSR_UT_CUT_FORMAT, 0 }, { SSF_FSR_UT_CUT_APPEND, 30u },
-        { SSF_FSR_UT_CUT_APPEND, 20u }, { SSF_FSR_UT_CUT_RESET, 0 },
-        { SSF_FSR_UT_CUT_APPEND, 20u }
+        { SSF_FSR_UT_CUT_FORMAT, 0 }, { SSF_FSR_UT_CUT_APPEND, SSF_FSR_UT_LEN(30u) },
+        { SSF_FSR_UT_CUT_APPEND, SSF_FSR_UT_LEN(20u) }, { SSF_FSR_UT_CUT_RESET, 0 },
+        { SSF_FSR_UT_CUT_APPEND, SSF_FSR_UT_LEN(20u) }
     };
     SSFFSRVol_t vol;
     SSFFSRUTCutPre_t pre;
@@ -2524,6 +2642,8 @@ static void _SSFFSRUTPowerCuts(void)
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _ssfFSRUTDecaySeq[SSF_FSR_UT_CUT_MAX_RECS];  /* Sector sequence of each record */
 static uint32_t _ssfFSRUTDecayCases;
+static uint64_t _ssfFSRUTDecayStart;   /* Window start before the flip (large records drop the */
+static uint32_t _ssfFSRUTDecayOldest;  /* first sector while building); its oldest sequence     */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Builds the decay volume: a window of 3 sectors of mixed records with service records in the   */
@@ -2531,14 +2651,19 @@ static uint32_t _ssfFSRUTDecayCases;
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTDecayBuild(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model)
 {
-    static const uint16_t lens[] = { 1u, 40u, 255u, SSF_FSR_MAX_RECORD / 2u, SSF_FSR_MAX_RECORD };
+    static const uint16_t lens[] =
+    {
+        1u, SSF_FSR_UT_LEN(40u), SSF_FSR_UT_LEN(255u), (SSF_FSR_MAX_RECORD / 2u) + 1u,
+        SSF_FSR_MAX_RECORD
+    };
     uint16_t head;
     uint32_t i = 0;
     uint32_t inHead = 0;
 
     _SSFFSRUTFreshVolume(vol);
     memset(model, 0, sizeof(*model));
-    while ((vol->windowCount < 3u) || (inHead < 6u))
+    while ((vol->windowCount < 3u) ||
+           ((inHead < 6u) && (vol->headPos < (SSF_FSR_SECTOR_SIZE / 2u))))   /* Small sectors */
     {
         head = vol->head;
         SSF_ASSERT(_SSFFSRUTCutAppend(vol, model, lens[i % (sizeof(lens) / sizeof(lens[0]))]));
@@ -2580,7 +2705,7 @@ static void _SSFFSRUTDecayCase(const SSFFSRUTCutModel_t *model, uint32_t maxSeq,
 
     /* The flipped sector's sequence before the flip; 0 outside the window (nothing lost) */
     if (_SSFFSRUTGetHeader((uint16_t)(offset / SSF_FSR_SECTOR_SIZE), &hdr) &&
-        (hdr.sequence >= _ssfFSRUTDecaySeq[0]) && (hdr.sequence <= maxSeq))
+        (hdr.sequence >= _ssfFSRUTDecayOldest) && (hdr.sequence <= maxSeq))
     { seqF = hdr.sequence; }
     SSFFSSimFlipBit(&_ssfFSRUTSim, offset, bit);
 
@@ -2613,7 +2738,10 @@ static void _SSFFSRUTDecayCase(const SSFFSRUTCutModel_t *model, uint32_t maxSeq,
 
     /* Only the flipped sector's records and older ones may be missing */
     for (r = 0; r < model->count; r++)
-    { if (_ssfFSRUTDecaySeq[r] > seqF) SSF_ASSERT(found[r]); }
+    {
+        if ((_ssfFSRUTDecaySeq[r] > seqF) && (model->offset[r] >= _ssfFSRUTDecayStart))
+        { SSF_ASSERT(found[r]); }
+    }
 
     /* Cursors only fall back (records delivered again, never skipped) */
     for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
@@ -2622,8 +2750,9 @@ static void _SSFFSRUTDecayCase(const SSFFSRUTCutModel_t *model, uint32_t maxSeq,
     /* Follow-up: an Append reads back (decayed sectors break the walker's rules, so it runs  */
     /* after the Reset); the next open's sequence was never used before the flip (S37)         */
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_END, 0);
-    _SSFFSRUTAppendRec(&vol, 7u, true);
-    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome) && (len == 7u));
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(7u), true);
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome) &&
+               (len == SSF_FSR_UT_LEN(7u)));
     at = SSFFSRTell(&reader) - SSF_FSR_RECORD_SIZE(len, _SSFFSRUTCheckSize());
     for (j = 0; j < len; j++) SSF_ASSERT(buf[j] == _SSFFSRUTPattern(at, len, j));
     SSF_ASSERT(SSFFSRReset(&vol, NULL));
@@ -2655,6 +2784,8 @@ static void _SSFFSRUTDecay(uint32_t seeded, bool isRegions)
 
     _SSFFSRUTDecayBuild(&vol, &_ssfFSRUTCutModel);
     maxSeq = vol.headSequence;
+    _ssfFSRUTDecayStart = vol.startOffset;
+    _ssfFSRUTDecayOldest = vol.oldestSequence;
     region[0] = (uint32_t)vol.head * SSF_FSR_SECTOR_SIZE;
     region[1] = (uint32_t)((vol.oldest + 1u) % SSF_FSR_UT_SECTORS) * SSF_FSR_SECTOR_SIZE;
     SSFFSRUnmount(&vol);
@@ -2664,6 +2795,7 @@ static void _SSFFSRUTDecay(uint32_t seeded, bool isRegions)
     SSF_UNUSED_INT(span);
     SSF_UNUSED_INT(region[0]);
     SSF_UNUSED_INT(isRegions);
+    k = 0;   /* Used only by the sampled form below */
     SSF_UNUSED_INT(k);
     for (offset = 0; offset < size; offset++)
     {
@@ -2935,8 +3067,10 @@ static void _SSFFSRUTCheckEncRecord(const SSFFSRVol_t *vol, uint16_t i, uint32_t
                                     uint64_t offset, uint8_t type, uint8_t consumer,
                                     const uint8_t *pt, size_t len)
 {
-    static uint8_t msg[12u + SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_RECORD];
-    static uint8_t exp[SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD, SSF_FSR_TAG_SIZE)];
+    /* Data or service records (a service record exceeds a tiny maximum, S39) */
+    static uint8_t msg[12u + SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN];
+    static uint8_t exp[SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN,
+                                           SSF_FSR_TAG_SIZE)];
     SSFFSRRecHdr_t rec;
     uint8_t block[16];
     uint32_t size = SSF_FSR_RECORD_SIZE((uint32_t)len, SSF_FSR_TAG_SIZE);
@@ -3042,8 +3176,15 @@ static bool _SSFFSRUTIsVolZero(const SSFFSRVol_t *vol)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTEncrypt(void)
 {
-    static uint8_t pt[SSF_FSR_MAX_RECORD];
-    static const size_t lens[] = { 1u, 37u, SSF_FSR_MAX_RECORD };
+    static uint8_t pt[SSF_FSR_MAX_RECORD + SSF_FSR_SERVICE_LEN];   /* A service payload too */
+    /* The largest record that fits the head with the others and a service record (S39) */
+#define SSF_FSR_UT_ENC_ROOM ((SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA) - \
+                             SSF_FSR_RECORD_SIZE(1u, SSF_FSR_TAG_SIZE) - \
+                             SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(37u), SSF_FSR_TAG_SIZE) - \
+                             SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, SSF_FSR_TAG_SIZE) - \
+                             (SSF_FSR_REC_HDR_SIZE + SSF_FSR_TAG_SIZE))
+    static const size_t lens[] = { 1u, SSF_FSR_UT_LEN(37u),
+                                   SSF_MIN(SSF_FSR_MAX_RECORD, SSF_FSR_UT_ENC_ROOM) };
     static const uint8_t wrong[SSF_FSR_KEY_SIZE] = { 0x02u };
     SSFFSRVol_t vol;
     SSFFSRReader_t reader;
@@ -3122,7 +3263,7 @@ static void _SSFFSRUTEncrypt(void)
     /* salt again: the same bytes (so the salt is what changed them)                       */
     for (k = 0; k < 3u; k++)
     {
-        static uint8_t first[SSF_FSR_RECORD_SIZE(40u, SSF_FSR_TAG_SIZE)];
+        static uint8_t first[SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_TAG_SIZE)];
         uint8_t salt[SSF_FSR_SALT_SIZE];
         uint8_t *rec = &_ssfFSRUTMem[SSF_FSR_RECORD_AREA];
 
@@ -3132,16 +3273,16 @@ static void _SSFFSRUTEncrypt(void)
         SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKey,
                                 SSF_FSR_KEY_SIZE, salt, NULL));
         SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK) && (vol.head == 0));
-        _SSFFSRUTAppendRec(&vol, 40u, true);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
         if (k == 0) memcpy(first, rec, sizeof(first));
         else
         {
             SSF_ASSERT(memcmp(first, rec, SSF_FSR_REC_HDR_SIZE) == 0);
             SSF_ASSERT((memcmp(&first[SSF_FSR_REC_HDR_SIZE], &rec[SSF_FSR_REC_HDR_SIZE],
-                               40u) == 0) == (k == 2u));
-            SSF_ASSERT((memcmp(&first[SSF_FSR_REC_HDR_SIZE + 40u],
-                               &rec[SSF_FSR_REC_HDR_SIZE + 40u], SSF_FSR_TAG_SIZE) == 0) ==
-                       (k == 2u));
+                               SSF_FSR_UT_LEN(40u)) == 0) == (k == 2u));
+            SSF_ASSERT((memcmp(&first[SSF_FSR_REC_HDR_SIZE + SSF_FSR_UT_LEN(40u)],
+                               &rec[SSF_FSR_REC_HDR_SIZE + SSF_FSR_UT_LEN(40u)],
+                               SSF_FSR_TAG_SIZE) == 0) == (k == 2u));
         }
         SSFFSRUnmount(&vol);
     }
@@ -3162,27 +3303,32 @@ static void _SSFFSRUTEncrypt(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTEncryptTamper(void)
 {
-    static uint8_t tmp[SSF_FSR_RECORD_SIZE(40u, SSF_FSR_TAG_SIZE)];
+    static uint8_t tmp[SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_TAG_SIZE)];
     SSFFSRVol_t vol;
     SSFFSRReader_t reader;
     SSFFSRHeader_t hdr;
     SSFFSRRecHdr_t rec;
-    uint32_t rs = SSF_FSR_RECORD_SIZE(40u, SSF_FSR_TAG_SIZE);
+    uint32_t rs = SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(40u), SSF_FSR_TAG_SIZE);
     uint32_t base;
     uint32_t svc;
     uint32_t k;
     uint16_t first;
 
+    /* The layout below needs 40-byte records, 9 of them and a service record in one sector   */
+    /* (S39: not at 512-byte sectors or small maximums; the other encryption tests run there) */
+    if ((SSF_FSR_MAX_RECORD < 40u) ||
+        (((9u * rs) + SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, SSF_FSR_TAG_SIZE)) >
+         (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA))) return;
     _ssfFSRUTKeyOpt = _ssfFSRUTKey;
 
     /* Records 0..5 of 40 bytes, a service record, record 6; then record 7 */
     _SSFFSRUTFreshVolume(&vol);
     base = (uint32_t)(vol.head * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA;
-    for (k = 0; k < 6u; k++) _SSFFSRUTAppendRec(&vol, 40u, true);
+    for (k = 0; k < 6u; k++) _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
     svc = base + (6u * rs);
     SSF_ASSERT(SSFFSRService(&vol, 0, vol.endOffset, NULL));
-    _SSFFSRUTAppendRec(&vol, 40u, true);
-    _SSFFSRUTAppendRec(&vol, 40u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
 
     /* A payload bit, a tag bit, two records swapped; a service record made a data record */
     /* with a good header CRC; record 7 unreadable (CORRUPT: not an authentication result) */
@@ -3211,8 +3357,8 @@ static void _SSFFSRUTEncryptTamper(void)
     /* A record replayed from another sector at the same position */
     _SSFFSRUTFreshVolume(&vol);
     first = vol.head;
-    while (vol.head == first) _SSFFSRUTAppendRec(&vol, 40u, true);
-    _SSFFSRUTAppendRec(&vol, 40u, true);
+    while (vol.head == first) _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
     SSF_ASSERT(vol.headPos == (SSF_FSR_RECORD_AREA + (2u * rs)));
     memcpy(&_ssfFSRUTMem[(vol.head * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA + rs],
            &_ssfFSRUTMem[(first * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA + rs], rs);
@@ -3228,8 +3374,8 @@ static void _SSFFSRUTEncryptTamper(void)
     for (k = 0; k < 2u; k++)
     {
         _SSFFSRUTFreshVolume(&vol);
-        _SSFFSRUTAppendRec(&vol, 40u, true);
-        _SSFFSRUTAppendRec(&vol, 40u, true);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+        _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
         SSFFSRUnmount(&vol);
         SSF_ASSERT(_SSFFSRUTGetHeader(0, &hdr));
         if (k == 0) hdr.sequence += 5u;
@@ -3256,8 +3402,8 @@ static void _SSFFSRUTEncryptTamper(void)
 
     /* Mount: the last record unreadable within its ciphertext closes the head before it */
     _SSFFSRUTFreshVolume(&vol);
-    _SSFFSRUTAppendRec(&vol, 40u, true);
-    _SSFFSRUTAppendRec(&vol, 40u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
     SSFFSRUnmount(&vol);
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, (uint32_t)SSF_FSR_RECORD_AREA + rs + 32u));
     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
@@ -3266,10 +3412,10 @@ static void _SSFFSRUTEncryptTamper(void)
 
     /* Mount: a service record with a bad tag does not raise the cursor */
     _SSFFSRUTFreshVolume(&vol);
-    _SSFFSRUTAppendRec(&vol, 40u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
     svc = (uint32_t)(vol.head * SSF_FSR_SECTOR_SIZE) + vol.headPos;
     SSF_ASSERT(SSFFSRService(&vol, 0, vol.endOffset, NULL));
-    _SSFFSRUTAppendRec(&vol, 40u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
     SSFFSRUnmount(&vol);
     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
     SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == (vol.headStart + rs));
@@ -3320,13 +3466,13 @@ static void _SSFFSRUTEncryptNonce(void)
     /* A clean cut at a record's first program leaves nothing: the retry may reuse its block. */
     /* With a work buffer larger than a record header the payload is encrypted before the     */
     /* first program, else the header's program is cut first and nothing was encrypted        */
-    _SSFFSRUTAppendRec(&vol, 30u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(30u), true);
     SSFFSSimCutAt(&_ssfFSRUTSim, 0, SSF_FS_SIM_CUT_CLEAN);
-    _SSFFSRUTAppendRec(&vol, 30u, false);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(30u), false);
     SSFFSRUnmount(&vol);
     SSFFSSimPowerOn(&_ssfFSRUTSim);
     SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL) && (vol.isHeadClosed == false));
-    _SSFFSRUTAppendRec(&vol, 30u, true);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(30u), true);
     SSF_ASSERT(_ssfFSRUTCtrReuses == ((SSF_FSR_WORK_BUF_SIZE > SSF_FSR_REC_HDR_SIZE) ? 1u : 0));
 
     for (op = 0; op < 1500u; op++)
@@ -3339,7 +3485,7 @@ static void _SSFFSRUTEncryptNonce(void)
             /* then a remount                                                                 */
             SSFFSSimCutAt(&_ssfFSRUTSim, (r >> 4) % 6u, kind);
             kind = (SSFFSSimCut_t)((kind + 1) % SSF_FS_SIM_CUT_MAX);
-            while (SSFFSRAppend(&vol, _ssfFSRUTMem, 1u + ((r >> 8) % 200u), NULL))
+            while (SSFFSRAppend(&vol, _ssfFSRUTMem, 1u + ((r >> 8) % SSF_FSR_UT_LEN(200u)), NULL))
             { r = (r * 1103515245u) + 12345u; }
             SSFFSRUnmount(&vol);
             SSFFSSimPowerOn(&_ssfFSRUTSim);
@@ -3347,7 +3493,7 @@ static void _SSFFSRUTEncryptNonce(void)
         }
         else if ((r % 10u) == 1u) SSF_ASSERT(SSFFSRService(&vol, 0, vol.endOffset, NULL));
         else if ((r % 97u) == 2u) SSF_ASSERT(SSFFSRReset(&vol, NULL));
-        else _SSFFSRUTAppendRec(&vol, 1u + ((r >> 8) % (SSF_FSR_MAX_RECORD / 4u)), true);
+        else _SSFFSRUTAppendRec(&vol, 1u + ((r >> 8) % ((SSF_FSR_MAX_RECORD / 4u) + 1u)), true);
     }
     _SSFFSRCtrTestHook = NULL;
     SSF_ASSERT(vol.headSequence > (4u * SSF_FSR_UT_SECTORS));
@@ -3497,7 +3643,8 @@ static void _SSFFSRUTServicer(SSFFSRUTThread_t *t)
     uint64_t tell;
     uint32_t n;
 
-    while (_SSFFSRUTWriterDone(false) == false)
+    /* At least once: a fast writer (small records, S39) can finish before this thread runs */
+    do
     {
         SSFFSRReaderInit(t->vol, &reader, SSF_FSR_FROM_SERVICE, 0);
         for (n = (_SSFFSRUTThreadRand(t) % 4u) + 1u; n > 0; n--)
@@ -3512,7 +3659,7 @@ static void _SSFFSRUTServicer(SSFFSRUTThread_t *t)
         SSFFSRStat(t->vol, &stat);
         SSF_ASSERT(cursor <= stat.endOffset);
         t->records++;
-    }
+    } while (_SSFFSRUTWriterDone(false) == false);
 }
 
 /* --------------------------------------------------------------------------------------------- */

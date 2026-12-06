@@ -82,7 +82,7 @@
 #   mqttctopic64k topic 65535, the largest at which an inbound topic can still be too long
 #
 # Bare metal (SSF_CONFIG_ENABLE_THREAD_SUPPORT in ssfport.h), also runs the MQTT, ssfsm, HTTP,
-# SNTP and ssffs tests:
+# SNTP, ssffs and ssffsr tests:
 #
 #   thread0      SSF_CONFIG_ENABLE_THREAD_SUPPORT 0 (ssfsm handles an event at once when no
 #                handler is running; build-arm.sh builds this way but runs no tests)
@@ -131,6 +131,21 @@
 #   fsfsize1     SSF_FS_MAX_FILE_SIZE 1
 #   fsminext64   SSF_FS_MIN_EXTENT 64
 #
+# ssffsr options at their edges (stream_plan.txt 23, SS-V04); these rows run the ssffsr and
+# ssffssim tests, which scale with the options (S39). The main build sets program unit 16, 4 KB
+# sectors and 1024-byte records on the ninja file's cflags line; the ssffsr-p1 program covers
+# the defaults (program unit 1, 64 KB sectors, 4096-byte records):
+#
+#   fsrp2, fsrp4, fsrp8  SSF_FSR_PROGRAM_UNIT 2, 4, 8
+#   fsrsec512    SSF_FSR_SECTOR_SIZE 512, SSF_FSR_MAX_RECORD 100 (the smallest sector)
+#   fsrsec128k   SSF_FSR_SECTOR_SIZE 131072
+#   fsrrec1      SSF_FSR_MAX_RECORD 1
+#   fsrrec64k    SSF_FSR_MAX_RECORD 65535 with SSF_FSR_SECTOR_SIZE 131072
+#   fsrwb1       SSF_FSR_WORK_BUF_SIZE 1 at program unit 1 (the buffer must hold a unit)
+#   fsrwb16, fsrwb4k   SSF_FSR_WORK_BUF_SIZE 16 (one unit) and 4096
+#   fsrcons4     SSF_FSR_MAX_CONSUMERS 4, the most
+#   fsrenc0      SSF_FSR_ENABLE_ENCRYPTION 0
+#
 # The curve / RSA-size combinations and crypto profiles of run.sh (which needs MSBuild on
 # Windows and runs the full suite), here with the targeted tests:
 #
@@ -162,6 +177,7 @@ MQTTC_TESTS="SSFMQTTPktUnitTest SSFMQTTCUnitTest"
 HTTP_TESTS="SSFHTTPHdrUnitTest SSFHTTPCUnitTest"
 SNTP_TESTS="SSFSNTPCUnitTest"
 FS_TESTS="SSFFSUnitTest SSFFSSimUnitTest"
+FSR_TESTS="SSFFSRUnitTest SSFFSSimUnitTest"
 HMAC_TESTS="SSFSHA3UnitTest SSFHMACUnitTest SSFHKDFUnitTest SSFTLSUnitTest SSFTLSCUnitTest SSFECDSAUnitTest"
 
 case "$(uname -s)" in
@@ -227,6 +243,18 @@ fsmaxsec2|SSF_FS_MAX_SECTORS=2
 fsfiles1|SSF_FS_MAX_FILES=1
 fsfsize1|SSF_FS_MAX_FILE_SIZE=1
 fsminext64|SSF_FS_MIN_EXTENT=64
+fsrp2|SSF_FSR_PROGRAM_UNIT=2
+fsrp4|SSF_FSR_PROGRAM_UNIT=4
+fsrp8|SSF_FSR_PROGRAM_UNIT=8
+fsrsec512|SSF_FSR_SECTOR_SIZE=512 SSF_FSR_MAX_RECORD=100
+fsrsec128k|SSF_FSR_SECTOR_SIZE=131072
+fsrrec1|SSF_FSR_MAX_RECORD=1
+fsrrec64k|SSF_FSR_SECTOR_SIZE=131072 SSF_FSR_MAX_RECORD=65535
+fsrwb1|SSF_FSR_PROGRAM_UNIT=1 SSF_FSR_WORK_BUF_SIZE=1
+fsrwb16|SSF_FSR_WORK_BUF_SIZE=16
+fsrwb4k|SSF_FSR_WORK_BUF_SIZE=4096
+fsrcons4|SSF_FSR_MAX_CONSUMERS=4
+fsrenc0|SSF_FSR_ENABLE_ENCRYPTION=0
 mqttcbig|SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE=65536 SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE=65536 SSF_MQTTC_CONFIG_MAX_USERNAME_SIZE=65536 SSF_MQTTC_CONFIG_MAX_PASSWORD_LEN=65535
 ecc-both|$RSA_OFF
 ecc-p256|$RSA_OFF SSF_EC_CONFIG_ENABLE_P384=0
@@ -315,6 +343,14 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
             grep -q "^cflags = .*-DSSF_FS_PROGRAM_UNIT=$val\$" "$nf" || bad="$bad $mac"
             continue
         fi
+        # ... and ssffsr's program unit, sector size and record maximum (on the line after)
+        case "$mac" in
+            SSF_FSR_PROGRAM_UNIT|SSF_FSR_SECTOR_SIZE|SSF_FSR_MAX_RECORD)
+                nf=$d/unittest/$ninja_file
+                sed -i.bak "s/-D$mac=[0-9]*/-D$mac=$val/" "$nf" && rm -f "$nf.bak"
+                grep -q -- "-D$mac=$val\( \|\$\)" "$nf" || bad="$bad $mac"
+                continue ;;
+        esac
         case "$val" in [0-9]*) val="(${val}u)" ;; esac
         hdr=$(_opt_header "$mac")
         if [ -z "$hdr" ] || ! grep -q "^#define $mac " "$d/$hdr"; then bad="$bad $mac"; continue; fi
@@ -336,7 +372,9 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
     vt=$TESTS
     case "$name" in
         mqttc*)  vt="$TESTS $MQTTC_TESTS" ;;
-        thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest $HTTP_TESTS $SNTP_TESTS $FS_TESTS" ;;
+        thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest $HTTP_TESTS $SNTP_TESTS $FS_TESTS"
+                 vt="$vt SSFFSRUnitTest" ;;
+        fsr*) vt="$FSR_TESTS" ;;
         fs*) vt="$FS_TESTS" ;;
         sntpc*) vt="$SNTP_TESTS" ;;
         hmacsha3) vt="$HMAC_TESTS" ;;
@@ -351,7 +389,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin|tls0) vt="$HTTP_TESTS" ;;
     esac
     # One-test-per-process harness linked against the variant's own objects (build/p1/ holds
-    # the separate ssffs-p1 program, with its own main and ssffs)
+    # the separate ssffs-p1 and ssffsr-p1 programs, with their own mains, ssffs and ssffsr)
     {
         echo '#include <stdio.h>'
         echo '#include <string.h>'

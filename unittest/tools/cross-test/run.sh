@@ -6,6 +6,8 @@
 #         unittest/tools/cross-test/run.sh [--docker] all   # iterate every targets/*.env (parallel)
 #         --ssffs (after --docker, before the arch) builds and runs only the ssffs unit test, at
 #         SSF_FS_PROGRAM_UNIT 16 and 1 (fs_plan D103; minutes instead of the whole suite)
+#         --ssffsr (in the same place) does the same for the ssffsr unit test, at program unit
+#         16 with 4 KB sectors and at its defaults (stream_plan.txt 23)
 #
 # Exit:   matches the unit suite's exit code (0 on success, non-zero on any failure).
 #         In `all` mode, exits 0 only if every target passes.
@@ -23,13 +25,13 @@ if [ $# -ge 1 ] && [ "$1" = "--docker" ]; then
     shift
 fi
 ssffs_only=""
-if [ $# -ge 1 ] && [ "$1" = "--ssffs" ]; then
-    ssffs_only="--ssffs"
+if [ $# -ge 1 ] && { [ "$1" = "--ssffs" ] || [ "$1" = "--ssffsr" ]; }; then
+    ssffs_only="$1"
     shift
 fi
 
 if [ $# -ne 1 ]; then
-    echo "usage: $0 [--docker] [--ssffs] <arch|all>" >&2
+    echo "usage: $0 [--docker] [--ssffs|--ssffsr] <arch|all>" >&2
     exit 64
 fi
 
@@ -103,11 +105,12 @@ echo "[run.sh] generated $ninja_file"
 
 cd "$ut_dir"
 if [ -n "$ssffs_only" ]; then
-    ninja ${SSF_NINJA_JOBS:+-j "$SSF_NINJA_JOBS"} -f "$ninja_file" "ssf-$ARCH-ssffs16" \
-        "ssf-$ARCH-ssffs1"
+    m=${ssffs_only#--}
+    ninja ${SSF_NINJA_JOBS:+-j "$SSF_NINJA_JOBS"} -f "$ninja_file" "ssf-$ARCH-${m}16" \
+        "ssf-$ARCH-${m}1"
     for p in 16 1; do
-        echo "[run.sh] running: $QEMU $ut_dir/ssf-$ARCH-ssffs$p"
-        "$QEMU" "$ut_dir/ssf-$ARCH-ssffs$p"
+        echo "[run.sh] running: $QEMU $ut_dir/ssf-$ARCH-$m$p"
+        "$QEMU" "$ut_dir/ssf-$ARCH-$m$p"
     done
     exit 0
 fi

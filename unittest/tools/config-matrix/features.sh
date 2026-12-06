@@ -32,8 +32,8 @@
 #   mlkemall     all three sets
 #
 # ML-DSA parameter sets (ssfmldsa; default 65 and 87, signing built); these rows run the
-# ML-DSA, X.509 and CMS tests (ML-DSA certificates, key files and signers, mldsa_plan.txt 13
-# and 14):
+# ML-DSA, X.509, CMS, private key and TLS client tests (ML-DSA certificates, key files,
+# signers and TLS authentication, mldsa_plan.txt 13 to 15):
 #
 #   mldsa44      SSF_MLDSA_CONFIG_ENABLE_44 1, 65 0, 87 0
 #   mldsa65only  SSF_MLDSA_CONFIG_ENABLE_65 1, 44 0, 87 0
@@ -59,6 +59,14 @@
 #   tlscpq1      SSF_TLSC_CONFIG_X25519MLKEM768 1 (the hybrid share beside the classical ones)
 #   tlscpq2      SSF_TLSC_CONFIG_X25519MLKEM768 2 (the hybrid share only; classical groups
 #                through a HelloRetryRequest)
+#
+# ML-DSA authentication in the TLS client (ssftlsc; default 2 when a set and signing are built,
+# mldsa_plan.txt 15) and its handshake message limit; the same tests:
+#
+#   tlscmldsa0   SSF_TLSC_CONFIG_MLDSA 0 (no ML-DSA scheme offered)
+#   tlscmldsa1   SSF_TLSC_CONFIG_MLDSA 1 (ML-DSA servers verified; no ML-DSA client key)
+#   tlschsmsg    SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG 24000 (an ML-DSA-87 chain of three
+#                certificates is received)
 #
 # JSON parser limits (ssfjson), changed from their defaults:
 #
@@ -222,6 +230,9 @@ lmslevels1|SSF_LMS_CONFIG_MAX_LEVELS=1
 tlscpq0|SSF_TLSC_CONFIG_X25519MLKEM768=0
 tlscpq1|SSF_TLSC_CONFIG_X25519MLKEM768=1
 tlscpq2|SSF_TLSC_CONFIG_X25519MLKEM768=2
+tlscmldsa0|SSF_TLSC_CONFIG_MLDSA=0
+tlscmldsa1|SSF_TLSC_CONFIG_MLDSA=1
+tlschsmsg|SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG=24000
 json2k|SSF_JSON_CONFIG_MAX_IN_LEN=2047 SSF_AWSPROV_CONFIG_RX_SIZE=2048 SSF_AWSPROV_CONFIG_REG_REQ_SIZE=2048
 awsprovmin|SSF_AWSPROV_CONFIG_TOKEN_SIZE=2 SSF_AWSPROV_CONFIG_CERT_DER_SIZE=256
 jsonbig|SSF_JSON_CONFIG_MAX_IN_LEN=65534
@@ -381,10 +392,11 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         sha3off) vt="$HMAC_TESTS SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         sha3fast) vt="$HMAC_TESTS SSFMLKEMUnitTest SSFMLDSAUnitTest" ;;
         mlkem*) vt="SSFMLKEMUnitTest" ;;
-        mldsa*) vt="SSFMLDSAUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
+        mldsa*) vt="SSFMLDSAUnitTest SSFX509UnitTest SSFCMSUnitTest SSFPKeyUnitTest"
+                vt="$vt SSFTLSCUnitTest" ;;
         lms*) vt="SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         p256off) vt="$TESTS $HTTP_TESTS" ;;
-        tlscpq*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;
+        tlsc*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;
         httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin|tls0) vt="$HTTP_TESTS" ;;
     esac

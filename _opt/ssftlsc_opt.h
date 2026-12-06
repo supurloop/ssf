@@ -22,7 +22,8 @@ extern "C" {
 #define SSF_TLSC_CONFIG_MAX_RECV_RECORD (16384u)
 #endif
 
-/* Largest record plaintext sent in bytes, 768..16384 (1990.. with X25519MLKEM768) */
+/* Largest record plaintext sent in bytes, 768..16384; the least is 1222 more with            */
+/* X25519MLKEM768 and 2 more per ML-DSA parameter set offered (SSF_TLSC_CH_SIZE)              */
 #ifndef SSF_TLSC_CONFIG_MAX_SEND_RECORD
 #define SSF_TLSC_CONFIG_MAX_SEND_RECORD (8192u)
 #endif
@@ -53,6 +54,63 @@ extern "C" {
 /* The largest X25519MLKEM768 ServerHello is 1210 bytes, held whole in the receive buffer */
 #if (SSF_TLSC_CONFIG_X25519MLKEM768 != 0u) && (SSF_TLSC_CONFIG_MAX_RECV_RECORD < 1209u)
 #error SSF_TLSC_CONFIG_MAX_RECV_RECORD must be at least 1209 with SSF_TLSC_CONFIG_X25519MLKEM768.
+#endif
+
+/* Largest handshake message received in bytes, its 4-byte header included. 0 keeps the      */
+/* handshake buffer at one record: a message then fits only if it and the rest of the record */
+/* that completes it fit SSF_TLSC_CONFIG_MAX_RECV_RECORD. Another value, at least that record */
+/* size, makes the buffer this plus one record, so that any message up to it is received    */
+/* however the server cuts its records (for example an ML-DSA-87 chain of three              */
+/* certificates, about 22300 bytes). RAM per session.                                        */
+#ifndef SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG
+#define SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG (0u)
+#endif
+#if (SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG != 0u) && \
+    ((SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG < SSF_TLSC_CONFIG_MAX_RECV_RECORD) || \
+     (SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG > 65536ul))
+#error SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG must be 0 or SSF_TLSC_CONFIG_MAX_RECV_RECORD..65536.
+#endif
+
+/* ML-DSA authentication (draft-ietf-tls-mldsa): 0 = none; 1 = ML-DSA server certificates and */
+/* CertificateVerify are verified; 2 = also an ML-DSA client key signs for mutual TLS, built  */
+/* in the handshake buffer. Defaults to 2 when an ML-DSA set is built with signing and the    */
+/* handshake buffer holds the largest set's signature, to 1 when a set is built, else 0      */
+#define SSF_TLSC_MLDSA_ANY ((SSF_MLDSA_CONFIG_ENABLE_44 == 1) || \
+                            (SSF_MLDSA_CONFIG_ENABLE_65 == 1) || \
+                            (SSF_MLDSA_CONFIG_ENABLE_87 == 1))
+/* The client CertificateVerify and Finished of the largest set built: 8 + signature + 52 */
+#if SSF_MLDSA_CONFIG_ENABLE_87 == 1
+#define SSF_TLSC_MLDSA_FLIGHT_SIZE (8u + 4627u + 52u)
+#elif SSF_MLDSA_CONFIG_ENABLE_65 == 1
+#define SSF_TLSC_MLDSA_FLIGHT_SIZE (8u + 3309u + 52u)
+#else
+#define SSF_TLSC_MLDSA_FLIGHT_SIZE (8u + 2420u + 52u)
+#endif
+/* The handshake buffer's data room (SSF_TLSC_HSBUF_SIZE of ssftlsc.h) */
+#define SSF_TLSC_HSBUF_ROOM (((SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG != 0u) ? \
+                              SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG : 0u) + \
+                             SSF_TLSC_CONFIG_MAX_RECV_RECORD + 1u)
+#ifndef SSF_TLSC_CONFIG_MLDSA
+#if SSF_TLSC_MLDSA_ANY && (SSF_MLDSA_CONFIG_ENABLE_SIGN == 1) && \
+    (SSF_TLSC_HSBUF_ROOM >= SSF_TLSC_MLDSA_FLIGHT_SIZE)
+#define SSF_TLSC_CONFIG_MLDSA (2u)
+#elif SSF_TLSC_MLDSA_ANY
+#define SSF_TLSC_CONFIG_MLDSA (1u)
+#else
+#define SSF_TLSC_CONFIG_MLDSA (0u)
+#endif
+#endif
+#if SSF_TLSC_CONFIG_MLDSA > 2u
+#error SSF_TLSC_CONFIG_MLDSA must be 0, 1 or 2.
+#endif
+#if (SSF_TLSC_CONFIG_MLDSA != 0u) && (!SSF_TLSC_MLDSA_ANY)
+#error SSF_TLSC_CONFIG_MLDSA needs an ML-DSA parameter set (SSF_MLDSA_CONFIG_ENABLE_44/65/87).
+#endif
+#if (SSF_TLSC_CONFIG_MLDSA == 2u) && (SSF_MLDSA_CONFIG_ENABLE_SIGN != 1)
+#error SSF_TLSC_CONFIG_MLDSA 2 needs SSF_MLDSA_CONFIG_ENABLE_SIGN 1.
+#endif
+#if (SSF_TLSC_CONFIG_MLDSA == 2u) && (SSF_TLSC_HSBUF_ROOM < SSF_TLSC_MLDSA_FLIGHT_SIZE)
+#error SSF_TLSC_CONFIG_MLDSA 2 needs a larger SSF_TLSC_CONFIG_MAX_RECV_RECORD (see ssftlsc_opt.h).
 #endif
 
 /* Records sent under one application traffic key before a KeyUpdate, 1..2^24 */

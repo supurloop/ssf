@@ -130,7 +130,10 @@ typedef enum
     SSF_TLSC_LEAF_KEY_P256,          /* id-ecPublicKey, secp256r1 */
     SSF_TLSC_LEAF_KEY_P384,          /* id-ecPublicKey, secp384r1 */
     SSF_TLSC_LEAF_KEY_RSA,           /* rsaEncryption */
-    SSF_TLSC_LEAF_KEY_ED25519
+    SSF_TLSC_LEAF_KEY_ED25519,
+    SSF_TLSC_LEAF_KEY_MLDSA44,       /* id-ml-dsa-44 / 65 / 87 (RFC 9881) */
+    SSF_TLSC_LEAF_KEY_MLDSA65,
+    SSF_TLSC_LEAF_KEY_MLDSA87
 } SSFTLSCLeafKey_t;
 
 /* Partial I/O tracking for resumable record send/receive */
@@ -150,19 +153,37 @@ typedef struct SSFTLSCIOCtx
 } SSFTLSCIOCtx_t;
 
 #define SSF_TLSC_MAX_HOST_SIZE (256u)   /* Host name passed to open(), including the NUL */
-/* hsBuf's data room for a whole TLSInnerPlaintext; hsBuf holds the AEAD tag beyond it */
-#define SSF_TLSC_HSBUF_SIZE (SSF_TLSC_CONFIG_MAX_RECV_RECORD + 1u)
+/* hsBuf's data room for a whole TLSInnerPlaintext, behind a partly received handshake message */
+/* of up to SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG when that is set; hsBuf holds the AEAD tag beyond */
+#define SSF_TLSC_HSBUF_SIZE SSF_TLSC_HSBUF_ROOM
 /* X25519MLKEM768 key share: group, length, ek || X25519 public key; its supported_groups entry */
 #define SSF_TLSC_PQ_SHARE_LEN (1184u + 32u)
 #define SSF_TLSC_PQ_CH_EXTRA ((SSF_TLSC_CONFIG_X25519MLKEM768 != 0u) ? \
                               (4u + SSF_TLSC_PQ_SHARE_LEN + 2u) : 0u)
+/* The ML-DSA schemes of the sets built, in signature_algorithms */
+#define SSF_TLSC_MLDSA_CH_EXTRA ((SSF_TLSC_CONFIG_MLDSA != 0u) ? \
+                                 (2u * ((SSF_MLDSA_CONFIG_ENABLE_44 == 1) + \
+                                        (SSF_MLDSA_CONFIG_ENABLE_65 == 1) + \
+                                        (SSF_MLDSA_CONFIG_ENABLE_87 == 1))) : 0u)
 /* Handshake scratch: ClientHello, server key share, server key, client flight */
-#define SSF_TLSC_CH_SIZE (768u + SSF_TLSC_PQ_CH_EXTRA)
+#define SSF_TLSC_CH_SIZE (768u + SSF_TLSC_PQ_CH_EXTRA + SSF_TLSC_MLDSA_CH_EXTRA)
 /* The largest ClientHello1 without ALPN (a 255-byte host name in server_name) */
-#define SSF_TLSC_CH1_MAX_NO_ALPN (543u + SSF_TLSC_PQ_CH_EXTRA)
+#define SSF_TLSC_CH1_MAX_NO_ALPN (543u + SSF_TLSC_PQ_CH_EXTRA + SSF_TLSC_MLDSA_CH_EXTRA)
+/* The server key held from Certificate to CertificateVerify: an ML-DSA key is the largest */
+#if (SSF_TLSC_CONFIG_MLDSA != 0u) && (SSF_MLDSA_CONFIG_ENABLE_87 == 1)
+#define SSF_TLSC_MLDSA_PK_SIZE (2592u)
+#elif (SSF_TLSC_CONFIG_MLDSA != 0u) && (SSF_MLDSA_CONFIG_ENABLE_65 == 1)
+#define SSF_TLSC_MLDSA_PK_SIZE (1952u)
+#elif SSF_TLSC_CONFIG_MLDSA != 0u
+#define SSF_TLSC_MLDSA_PK_SIZE (1312u)
+#else
+#define SSF_TLSC_MLDSA_PK_SIZE (0u)
+#endif
+#define SSF_TLSC_LEAF_KEY_SIZE ((SSF_TLSC_MLDSA_PK_SIZE > SSF_TLSC_CH_SIZE) ? \
+                                SSF_TLSC_MLDSA_PK_SIZE : SSF_TLSC_CH_SIZE)
 /* The ClientHello goes out as one plaintext record, so a record must hold the largest one */
 #if SSF_TLSC_CONFIG_MAX_SEND_RECORD < SSF_TLSC_CH_SIZE
-#error SSF_TLSC_CONFIG_MAX_SEND_RECORD must hold SSF_TLSC_CH_SIZE (768; 1990 with X25519MLKEM768).
+#error SSF_TLSC_CONFIG_MAX_SEND_RECORD must hold SSF_TLSC_CH_SIZE (768, hybrid +1222, ML-DSA +6).
 #endif
 
 /* TLS client session */
@@ -255,8 +276,9 @@ typedef struct SSFTLSCSession
     {
         uint8_t clientHello[SSF_TLSC_CH_SIZE];   /* SEND_CH until the ServerHello is processed */
         uint8_t serverShare[SSF_TLSC_CH_SIZE];   /* Then the server's key share until the ECDH */
-        uint8_t leafPubKey[SSF_TLSC_CH_SIZE];    /* RECV_EE_CERT until VERIFY_SIG */
-        uint8_t clientFlight[SSF_TLSC_CH_SIZE];  /* SIGN_CV until SEND_CV_FIN has sent it */
+        uint8_t leafPubKey[SSF_TLSC_LEAF_KEY_SIZE]; /* RECV_EE_CERT until VERIFY_SIG */
+        uint8_t clientFlight[SSF_TLSC_CH_SIZE];  /* SIGN_CV until SEND_CV_FIN has sent it; */
+                                                 /* an ML-DSA flight is built in hsBuf     */
     } hsScratch;
     size_t hsScratchLen;
 

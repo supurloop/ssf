@@ -81,8 +81,12 @@ are one part of the validation, not all of it (see [Test data](#test-data)).
   [`SSFX509VerifySignatureKey()`](../_codec/ssfx509.md#ssfx509verifysignaturekey) checks a raw
   signature with. A certificate carries the raw public key and the raw signature, so an
   ML-DSA-65 certificate is about 5.5 KB. Private key files (RFC 9881 section 6: the seed, the
-  expanded key, or both) are not read by any module here; keep the seed and sign with
+  expanded key, or both) are decoded by [`ssfpkey`](../_codec/ssfpkey.md); a device that
+  made its own key keeps the seed and signs with
   [`SSFMLDSASignFromSeed()`](#ssfmldsasignfromseed).
+- TLS. [`ssftlsc`](../_net/README.md#ssftlsc-tls-13-client) verifies servers that authenticate
+  with ML-DSA certificates and signs the client's CertificateVerify with an ML-DSA key
+  (draft-ietf-tls-mldsa), with the empty context string.
 - Message forms. The message can be given whole ([`SSFMLDSASign()`](#ssfmldsasign),
   [`SSFMLDSAVerify()`](#ssfmldsaverify)), in pieces ([`SSFMLDSASignBegin()`](#ssfmldsasignbegin) /
   [`SSFMLDSAVerifyBegin()`](#ssfmldsaverifybegin), [`SSFMLDSAUpdate()`](#ssfmldsaupdate) and an

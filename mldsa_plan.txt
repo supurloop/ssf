@@ -43,7 +43,8 @@ Status     : DRAFT 2026-12-06. Decisions D01..D10 chosen by the user 2026-12-06,
              T06 DONE 2026-12-06 (12.18, commit 1553e42).
              T07 DONE 2026-12-06 (12.19, commit e6fed6b).
              T08 DONE 2026-12-06 (13.9, commit 8651a5b). T09 DONE 2026-12-06
-             (14.9).
+             (14.9, commit 02a23e8). T10 DONE 2026-12-06 (15.9, not yet
+             committed).
 
 Layout
   Section 1  Requirements: what FIPS 204 defines; what X.509, CMS and TLS need.
@@ -456,10 +457,11 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
      flash)? Answered 2026-12-06 by U04: yes, SSF_MLDSA_CONFIG_ENABLE_SIGN.
   Q2 How does a device ML-DSA key reach the TLS client: raw seed / expanded bytes given by
      the application (enough for D09), or also PKCS #8 / PEM import through ssfpkey? Asked
-     when T10 is planned.
+     when T10 is planned. Answered 2026-12-06 by X01: both, through ssfpkey.
   Q3 [X509], [CMS] and [TLS] status and numbers: confirm each against the published text
      when its task starts; if [TLS] is still a draft, T10 records the draft version the
-     codepoints and rules were taken from.
+     codepoints and rules were taken from. [TLS] at T10: draft-ietf-tls-mldsa-06 (15.2 F1);
+     T11 rechecks.
   Q4 Which ML-DSA servers or signers must SSF interoperate with (pqcrypto_survey.txt 10 Q1,
      Q4)? Decides which sets and digests matter in T09 and whether T11 has a live target.
   Q5 Is CNSA 2.0 a requirement for any user (survey Q3)? If yes ML-DSA-87 with SHA-384 or
@@ -1539,3 +1541,195 @@ Supersedes section 4 and the T08 entry of section 9 where they differ.
   ssfcms_opt.h comment, features.sh header.
   Not done: full ./ssf suite; Cortex-M0+ figures; the stream's own peak stack (ranges.py
   reports the module maximum, SSFCMSVerifyDigest).
+
+15. MLDSA-T10 DETAILED PLAN: ssftlsc ML-DSA SERVER AND CLIENT AUTHENTICATION ([TLS])
+
+15.1 SCOPE
+  D09: verify an ML-DSA server chain and CertificateVerify; sign CertificateVerify with an
+  ML-DSA client key for mutual TLS. Files: _net/ssftlsc.c/.h, _opt/ssftlsc_opt.h,
+  _crypto/ssftls.h (scheme numbers), _codec/ssfpkey.* (per X01), _net/README.md,
+  unittest/_net/ssftlsc_ut.c and a generated trace header, features.sh, vcxproj. One commit.
+  Live interop and timing against servers stay in T11.
+
+15.2 FINDINGS (2026-12-06)
+  F1 [TLS] is draft-ietf-tls-mldsa-06 (2026-09-11), in the RFC Editor queue, not yet an
+     RFC (closes Q3 for now; T11 rechecks). SignatureScheme mldsa44 0x0904, mldsa65 0x0905,
+     mldsa87 0x0906, IANA Recommended N. Its rules, all in its section 3: TLS 1.3 only; pure
+     ML-DSA (FIPS 204 Algorithms 2 and 3) over the RFC 9846 4.5.2 CertificateVerify content;
+     the FIPS 204 context is the empty string; the end-entity certificate's
+     SubjectPublicKeyInfo carries the scheme's own AlgorithmIdentifier. Hedged against
+     deterministic is left to FIPS 204 3.4; no alert is named.
+  F2 Scheme handling in ssftlsc is in seven places: the ClientHello list, the leaf key type
+     enum and its two mappers, _SSFTLSCSchemeMatchesKey / CanSign, the CertificateVerify
+     parser's known-scheme list, the content preparation in RECV_CV, _SSFTLSCVerifySigWork,
+     _SSFTLSCSignClientCV, _SSFTLSCCertSigInList and _SSFTLSCCanSignWithKey. Ed25519 is
+     the model: the raw content (at most 146 bytes) is kept and signed or verified whole.
+  F3 A handshake message is reassembled whole in hsBuf (SSF_TLSC_CONFIG_MAX_RECV_RECORD + 1,
+     default 16385); a larger one ends the handshake with internal_error and a trace line.
+     Measured DER sizes (root / intermediate / leaf): set 44 3942 / 3907 / 3929, set 65
+     5471 / 5436 / 5458, set 87 7429 / 7394 / 7416. A Certificate message of leaf plus one
+     intermediate is 7.9, 10.9 and 14.8 KB; leaf plus two is 11.8 KB (44), 16.4 KB (65, fits
+     by 31 bytes) and 22.2 KB (87, does not fit). X02.
+  F4 The server key is copied into hsScratch (SSF_TLSC_CH_SIZE: 768, or 1990 with the
+     hybrid share) because hsBuf is reused for CertificateVerify. An ML-DSA key is 1312 /
+     1952 / 2592 bytes, so the scratch must grow to the largest enabled set's key.
+  F5 The client flight (CertificateVerify + Finished) is built in hsScratch and sent in
+     records of the send limit by _SSFTLSCSendHandshakeOnce, as the client Certificate
+     already is; SSF_TLSC_CONFIG_MAX_SEND_RECORD needs no change. The ML-DSA flight is
+     8 + 2420 / 3309 / 4627 + 52 bytes. X05.
+  F6 SSFPKey_t (the client key type of SSFTLSCSetClientCert) has no ML-DSA: priv holds 48
+     bytes, pub 97, an RSA key is a pointer to caller memory. X01 (Q2).
+  F7 The handshake runs each crypto step whole inside one pollOpen() call; there is no
+     resumable signing in ssfmldsa. X04.
+  F8 OpenSSL 4.0.3 s_server / s_client complete a TLS 1.3 handshake with ML-DSA-65 chains
+     both ways ("Peer signature type: mldsa65"), so it serves as the black-box oracle (P01).
+  F9 The existing full-handshake tests replay generated traces (RFC 8448;
+     gen_tlsc_x25519mlkem768.py with the key schedule written in the generator).
+
+15.3 DESIGN
+  - Option SSF_TLSC_CONFIG_MLDSA in ssftlsc_opt.h: 1 when SSF_MLDSA_ENABLE builds a set,
+    else 0; #error when 1 with no set. Client signing additionally needs
+    SSF_MLDSA_CONFIG_ENABLE_SIGN.
+  - ssftls.h: SSF_TLS_SIG_MLDSA44 / 65 / 87; SSF_TLS_CV_SIGN_CONTENT_MAX_SIZE unchanged.
+  - ClientHello signature_algorithms: the enabled sets' schemes, placed per X03. The
+    ClientHello size bounds and their #error checks are re-derived.
+  - Leaf key types MLDSA44 / 65 / 87 from SSFX509IsKeyMLDSA*; a scheme matches only its own
+    set's key (F1), else illegal_parameter as for the other schemes. A set not built is an
+    unknown scheme.
+  - RECV_CV keeps the raw content for ML-DSA as for Ed25519; _SSFTLSCVerifySigWork calls
+    SSFMLDSAVerify with the empty context; a wrong key or signature length fails there.
+  - Chain: no ssftlsc change (ssfx509 verifies ML-DSA since T08); limits per X02.
+  - hsScratch sized by the largest of today's size, the largest enabled public key and,
+    with client signing, the flight per X05; compile-time checks beside the existing ones.
+  - Client authentication: key per X01; _SSFTLSCCanSignWithKey, CertSigInList (the three
+    schemes for the three certificate signature OIDs), ChooseClientScheme (the key's own
+    scheme when the server lists it), SetClientCert's certificate-matches-key check, and
+    _SSFTLSCSignClientCV signing hedged with the empty context. Key material and the
+    flight are wiped as the other schemes' are.
+  - Trace lines name the new schemes as numbers, as today.
+
+15.4 VECTORS AND TOOLS
+  unittest/tools/gen_tlsc_mldsa.py (python3 -I; openssl CLI and pyca AES-GCM as black-box
+  oracles, key schedule as in gen_tlsc_x25519mlkem768.py) writes
+  unittest/_net/ssftlsc_ut_mldsa.h: per set, under its switch, a server flight with an
+  ML-DSA leaf under a root (trust anchor), a CertificateVerify made with openssl pkeyutl,
+  with and without a CertificateRequest listing the ML-DSA schemes; a client leaf and key
+  per set. The client's ML-DSA signature is hedged, so the test verifies it with
+  SSFMLDSAVerify and derives the expected Finished from the transcript it saw.
+
+15.5 TESTS (unittest/_net/ssftlsc_ut.c, block under SSF_TLSC_CONFIG_MLDSA)
+  L1 ClientHello lists exactly the enabled sets' schemes in X03's order; absent with the
+     option 0.
+  L2 Per set: replayed handshake completes; secrets and client Finished match the trace.
+  L3 Scheme / key matrix: each ML-DSA scheme against every leaf key type; another set's
+     scheme with a set's key; a classical scheme with an ML-DSA key; a disabled set.
+  L4 Negatives by edit: signature bit, signature length +-1, content (transcript) bit,
+     scheme swapped to another set, chain signature bit (alert per _SSFTLSCChainAlert).
+  L5 Limits per X02: the largest chain that fits, and one byte more.
+  L6 Client authentication per set: key per X01 accepted, wrong-set key / certificate
+     mismatch refused at SetClientCert; CertificateRequest with and without the scheme
+     (empty Certificate without); the sent CertificateVerify verifies under the leaf key
+     with the empty context and not under a non-empty one; flight cut at small record
+     limits; key and flight scrubbed.
+  L7 X01's decode and constructor tests in the ssfpkey unit test, if X01 adds them.
+
+15.6 CHECKS
+  Spot unit tests (default sets; all sets under ASan + UBSan); seeded defects in the new
+  branches; feature rows mldsa44 mldsa65only mldsa87only mldsaall mldsaverify mldsaoff and
+  tlscpq0/1/2, plus a new tlscmldsa0 row (option 0 with the sets built); 12 cross targets;
+  doccheck; ranges.py for ssftlsc flash, session RAM and pollOpen() stack, with the
+  README's documented minimum stack brought up to date (left open by T08, 13.9).
+
+15.7 SEQUENCE (one commit)
+  Option and scheme numbers; server authentication with its tests; scratch sizing; key
+  delivery (X01); client authentication with its tests; documents; checks; 15.9.
+
+15.8 DECISIONS FOR THIS TASK (asked one at a time)
+  X01 APPROVED 2026-12-06: (a). (Q2) How the device's ML-DSA key reaches
+      SSFTLSCSetClientCert: (a) SSFPKey_t gains ML-DSA-44/65/87 types, a 32-byte seed held
+      in it or an expanded key by pointer to caller memory (as RSA), a raw constructor and
+      PKCS#8 DER / PEM decode of the RFC 9881 private key forms; (b) the same without
+      PKCS#8 decode; (c) a separate SSFTLSCSetClientCertMLDSA, ssfpkey untouched.
+  X02 APPROVED 2026-12-06: (b). Server chains larger than the handshake buffer:
+      (a) document the limit only; (b) a new option sizes the handshake buffer apart from
+      the record size (SSF_TLSC_CONFIG_MAX_RECV_RECORD stays at most 2^14, the TLS record
+      limit and the advertised record_size_limit), default unchanged, hsBuf the larger of
+      the two, RAM per session; (c) streaming certificate parse. The user asked whether
+      the record option could simply be raised; it cannot, hence (b).
+  X03 APPROVED 2026-12-06: (a). Place and order of the ML-DSA schemes in
+      signature_algorithms: (a) first, 44 / 65 / 87 (cheapest first, as the list is today);
+      (b) first, 87 / 65 / 44; (c) after the classical schemes.
+  X04 APPROVED 2026-12-06: (a). Whether the handshake yields during ML-DSA signing: (a) no,
+      one pollOpen() call signs, the README gives the mean and long-tail times; (b) a
+      resumable signer in ssfmldsa and a handshake state per attempt.
+  X05 APPROVED 2026-12-06: (a). Where the ML-DSA client flight is built: (a) in the
+      handshake receive buffer, idle after the server Finished, with a compile-time minimum
+      on that buffer; (b) in hsScratch grown to the flight (+2.7 KB per session with 87).
+
+15.9 RESULT (2026-12-06)
+  Done as designed in 15.3, with X01, X03, X04 and X05 as approved and X02 as below.
+  - _crypto/ssftls.h: SSF_TLS_SIG_MLDSA44 / 65 / 87 (0x0904 .. 0x0906).
+  - _opt/ssftlsc_opt.h: SSF_TLSC_CONFIG_MLDSA and SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG.
+  - _net/ssftlsc.c, .h: the schemes first in signature_algorithms; leaf key types; scheme /
+    key matching; CertificateVerify verified and signed over the raw content with the empty
+    context; certificate signature schemes for a CertificateRequest; the client key checked
+    against the leaf by tr; hsScratch.leafPubKey sized by the largest set's public key; the
+    ML-DSA client flight built in hsBuf and sent from where it is, then wiped.
+  - _codec/ssfpkey.c, .h: types SSF_PKEY_TYPE_MLDSA44 / 65 / 87, SSFPKeyFromMLDSA, PKCS#8
+    decode of the three RFC 9881 6 forms (seed; expanded key, checked with
+    SSFMLDSACheckSecretKey; both, expanded from the seed and compared, RFC 9881 8.2). No
+    encoder. Only in a build of ssfmldsa with signing.
+  Differences from 15.3 .. 15.5:
+    - X02: the option is SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG, default 0 (one-record buffer,
+      as before). A record is decrypted into the room behind the part of a message already
+      held, so "the larger of the two" would not guarantee a message of that size: a
+      nonzero value M makes hsBuf M + one record + 1 and M the largest message taken,
+      however it is cut. ML-DSA-87 with two intermediates (22,435 bytes) at 24000 and
+      16384-byte records is a 40.4 KB buffer, not the 24 KB first estimated. TOLD TO THE
+      USER; open to their objection.
+    - F3: the 16.4 KB ML-DSA-65 chain "fits by 31 bytes" only if the record completing it
+      carries nothing else; the README says so and points to the option.
+    - SSF_TLSC_CONFIG_MLDSA has three values: 0 none, 1 servers verified, 2 also an ML-DSA
+      client key (needs signing and a handshake buffer holding the flight). The default is
+      the highest the build allows.
+    - SSFPKey_t.pub of an ML-DSA key is tr (64 bytes), not the public key; SetClientCert
+      compares SHAKE256 of the leaf's key with it. An expanded key is kept by pointer.
+    - The generated traces are deterministic (fixed seeds, openssl deterministic signing),
+      one CertificateRequest per trace; the no-request and no-matching-scheme cases are
+      made by editing the flight in the test. A long ML-DSA-87 trace (leaf and two
+      intermediates) runs only when the option holds it.
+    - In a hybrid-only build (SSF_TLSC_CONFIG_X25519MLKEM768 2) the replays are skipped,
+      as the RFC 8448 ones are: the traces answer an X25519 share. L1, the scheme matrix
+      and the SetClientCert tests still run there.
+  Checks:
+    - ssfpkey and ssftlsc unit tests pass: default sets; all three sets with ASan + UBSan,
+      also with MAX_HANDSHAKE_MSG 24000, X25519MLKEM768 0 and 2, and MLDSA 0 and 1.
+    - 38 seeded defects (26 in ssftlsc.c, 12 in ssfpkey.c), all sets, ASan: 34 caught at
+      first. Three gaps found and closed: a CertificateVerify check forced true was hidden
+      by the server Finished failing with the same alert (the test now records that the
+      handshake stopped before the Finished); the certificate scheme list was tested for
+      one set only; the private key OID stem was never wrong in a test. One survives and
+      is not observable: sending the hsBuf flight through the staging copy gives the same
+      records (the copy is then onto itself or onto bytes already sent). Kept as written.
+    - features.sh mldsa44, mldsa65only, mldsa87only, mldsaall, mldsaverify, mldsaoff (now
+      running the ssfpkey and ssftlsc tests too), sha3off, tlscpq0 / 1 / 2 and the new rows
+      tlscmldsa0, tlscmldsa1, tlschsmsg: 0 warnings, all pass. Found on the way: the test's
+      ML-DSA includes sat inside the hybrid #if, and the RSA-8192 leaf-key test assumed
+      only the hybrid grows the scratch.
+    - 12 qemu cross targets, -Werror: ssfpkey and ssftlsc tests pass, default sets.
+    - doccheck: ssfpkey.md 9, ssfmldsa.md 15 examples compile; _net/README.md has none.
+    - ranges.py, HEAD 02a23e8 against this change (Cortex-M4): ssftlsc flash min 13,588 ->
+      13,893, default 14,404 -> 14,903, max 14,404 -> 14,967; stack min 6,176 -> 5,944,
+      default 10,368 -> 17,320, max 14,184 -> 17,448 (the ML-DSA-87 client signature from
+      a seed). With SSF_TLSC_CONFIG_MLDSA 1: flash 14,705, stack 10,128; with 0: 14,525,
+      10,128. ssfpkey flash min 3,521 -> 3,605, default 3,646 -> 4,286, max 3,646 ->
+      4,298; stack 8,672 -> 8,696. SSFTLSCSession_t 28,080 -> 28,680 bytes (the server
+      public key), 28,080 with the option 0.
+    - gcov and the fuzz harnesses: not run.
+  Documents: _net/README.md (ML-DSA authentication, both options with the chain size
+  table, signing time, stack, resources: this brings the documented pollOpen() stack up to
+  date, 13.9), ssfpkey.md (key forms, SSFPKeyFromMLDSA, resources), ssfmldsa.md, README
+  rows, ssftlsc_opt.h comments, features.sh header, ssf.vcxproj entries for the two
+  generated headers.
+  Not done: full ./ssf suite; interop against a live ML-DSA server and handshake timing
+  (T11); Cortex-M0+ figures; measured (not static) stack of the signing step.

@@ -45,6 +45,7 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_PKEY_MAX_PRIV_SIZE (48u) /* P-384 scalar; P-256 is 32, an Ed25519 seed 32 */
 #define SSF_PKEY_MAX_PUB_SIZE (97u) /* P-384 uncompressed point; P-256 is 65, Ed25519 32 */
+#define SSF_PKEY_MLDSA_TR_SIZE (64u) /* ML-DSA: tr, the SHAKE256 hash of the public key */
 #define SSF_PKEY_EC_DER_MAX_SIZE (185u) /* Any EC or Ed25519 key, any format (P-384 PKCS#8) */
 #define SSF_PKEY_EC_PEM_MAX_SIZE (307u) /* Its PEM, NUL included                          */
 
@@ -56,6 +57,9 @@ typedef enum
     SSF_PKEY_TYPE_P256, /* priv: 32-byte scalar; pub: 65-byte uncompressed point */
     SSF_PKEY_TYPE_P384, /* priv: 48-byte scalar; pub: 97-byte uncompressed point */
     SSF_PKEY_TYPE_ED25519, /* priv: 32-byte seed; pub: 32-byte public key */
+    SSF_PKEY_TYPE_MLDSA44, /* ML-DSA (FIPS 204), built with signing: priv: the 32-byte seed, */
+    SSF_PKEY_TYPE_MLDSA65, /* or mldsaSk: the expanded key in caller memory (privLen 0); */
+    SSF_PKEY_TYPE_MLDSA87, /* pub: tr, the 64-byte SHAKE256 hash of the public key */
     SSF_PKEY_TYPE_MAX,
 } SSFPKeyType_t;
 
@@ -75,6 +79,8 @@ typedef struct
     SSFPKeyType_t type;
     const uint8_t *rsaDer;
     size_t rsaDerLen;
+    const uint8_t *mldsaSk;
+    size_t mldsaSkLen;
     uint8_t priv[SSF_PKEY_MAX_PRIV_SIZE];
     size_t privLen;
     uint8_t pub[SSF_PKEY_MAX_PUB_SIZE];
@@ -85,7 +91,9 @@ typedef struct
 /* External Interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 
-/* Decodes and validates an unencrypted PKCS#8, SEC 1 or PKCS#1 DER private key. */
+/* Decodes and validates an unencrypted PKCS#8, SEC 1 or PKCS#1 DER private key. An RSA key   */
+/* and an ML-DSA expanded key (RFC 9881 6, expandedKey form) stay in der, which must outlive   */
+/* the key.                                                                                    */
 bool SSFPKeyDecodeDER(const uint8_t *der, size_t derLen, SSFPKey_t *keyOut);
 
 /* Decodes the one private key block of a PEM buffer into derBuf, then as SSFPKeyDecodeDER(). */
@@ -95,6 +103,11 @@ bool SSFPKeyDecodePEM(const char *pem, size_t pemLen, uint8_t *derBuf, size_t de
 /* Builds a P-256 / P-384 key from its raw big-endian scalar; derives and sets pub. */
 bool SSFPKeyFromECPriv(SSFPKeyType_t type, const uint8_t *priv, size_t privLen,
                        SSFPKey_t *keyOut);
+
+/* Builds an ML-DSA key from its 32-byte seed (copied) or its expanded key (checked and kept */
+/* by pointer: the caller's memory must outlive the key); false for a set or signing not built. */
+bool SSFPKeyFromMLDSA(SSFPKeyType_t type, const uint8_t *key, size_t keyLen,
+                      SSFPKey_t *keyOut);
 
 /* Zeroes the whole key structure. */
 void SSFPKeyWipe(SSFPKey_t *key);

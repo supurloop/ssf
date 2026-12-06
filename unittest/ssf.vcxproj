@@ -421,6 +421,8 @@
     <ClInclude Include="_codec\ssfx509_ut_hss.h" />
     <ClInclude Include="_codec\ssfx509_ut_mldsa.h" />
     <ClInclude Include="_crypto\ssfcms_ut_mldsa.h" />
+    <ClInclude Include="_codec\ssfpkey_ut_mldsa.h" />
+    <ClInclude Include="_net\ssftlsc_ut_mldsa.h" />
     <ClInclude Include="..\_debug\ssftrace.h" />
     <ClInclude Include="..\_ecc\ssfrs.h" />
     <ClInclude Include="..\_edc\ssfcrc16.h" />

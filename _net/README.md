@@ -136,7 +136,12 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   [`tools/stack-usage`](../tools/stack-usage/run.sh)). The peak is chain verification: the 1.9 KB
   `SSFX509VerifyChainPurpose` frame, two parsed certificates, over an ECDSA signature check,
   which is deeper than an RSA one. The client's own CertificateVerify signature needs 10.1 KB
-  with an RSA-4096 key (`SSFRSASignPSS`) and about 4.1 KB with P-256 / P-384 / Ed25519. Not
+  with an RSA-4096 key (`SSFRSASignPSS`) and about 4.1 KB with P-256 / P-384 / Ed25519. With
+  `SSF_TLSC_CONFIG_MLDSA` 2 the static peak is the ML-DSA client signature instead, 17.3 KB
+  when ML-DSA-87 is built (measured 2026-12-06): `SSFMLDSASignFromSeed()` needs 10.4 / 13.9 /
+  16.8 KB for the largest set built, whether or not an ML-DSA key is ever set, and
+  `SSFMLDSASign()` (a key given as its expanded key) 7.8 / 9.9 / 11.9 KB. A build that only
+  verifies ML-DSA servers (`SSF_TLSC_CONFIG_MLDSA` 1) stays at the chain verification peak. Not
   included: the inner transport's functions, the trace callback, libc and the port layer. Key
   exchange and the other steps need less. Each chain entry adds 2 bytes.
 - Key exchange groups, in preference order: X25519MLKEM768 (RFC 10024; ML-KEM-768 with X25519),
@@ -159,6 +164,24 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   against 366 at policy 0, and an X25519MLKEM768 server sends about 1,090 bytes more than an
   X25519 one. A server that only does classical groups costs policy 2 a HelloRetryRequest
   (two round trips; GnuTLS 3.8.13 also prefers X25519 when it has both), which policy 1 avoids.
+- ML-DSA authentication (FIPS 204; draft-ietf-tls-mldsa-06, in the RFC Editor queue): the
+  schemes mldsa44, mldsa65 and mldsa87 (0x0904 to 0x0906) are offered first in
+  signature_algorithms, in that order, each when its set is built
+  ([ssfmldsa](../_crypto/ssfmldsa.md)), so a server that follows the client's order and holds both
+  an ML-DSA and a classical certificate presents the ML-DSA one. The signature is pure ML-DSA over the RFC 8446 4.4.3
+  CertificateVerify content with an empty context string, and the scheme must be the one of
+  the leaf certificate's key (an ML-DSA-65 key signs only as mldsa65). A CertificateVerify
+  that fails is decrypt_error, as for every scheme. `SSF_TLSC_CONFIG_MLDSA` chooses: 0 no
+  ML-DSA scheme offered or accepted; 1 ML-DSA servers verified; 2 also an ML-DSA client key
+  (needs `SSF_MLDSA_CONFIG_ENABLE_SIGN`). The default is the highest the build allows. ML-DSA
+  certificates and signatures are large, see `SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG` below: a
+  server's CertificateVerify is 2.4 / 3.3 / 4.6 KB and each certificate 3.9 / 5.5 / 7.4 KB
+  (ML-DSA-44 / 65 / 87). Costs: `SSFMLDSAVerify()` for the CertificateVerify and for each
+  certificate, `SSFMLDSASign()` for the client's ([ssfmldsa Cost](../_crypto/ssfmldsa.md#cost):
+  on a 168 MHz Cortex-M4 of the order of 40 ms a verification and 0.13 to 0.25 s a signature
+  for ML-DSA-65). Signing runs whole inside one `pollOpen()` call and its time varies: it
+  repeats until a candidate passes (about 5 attempts on average for ML-DSA-65), and about one
+  signature in 100 takes four times the mean.
 - Client mode, full handshake only (no PSK resumption or 0-RTT). One connection per session.
 - After the handshake, `recv()` parses handshake records: NewSessionTicket is checked only for its
   minimum length and skipped, its contents unparsed (no resumption, so no ticket is used);
@@ -169,9 +192,14 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
 - Client certificate (mutual TLS) is optional: `SSFTLSCSetClientCert()` with a chain and its
   ssfpkey key. When a server sends a CertificateRequest, the client signs with the first scheme in
   the server's signature_algorithms its key can make (P-256 / P-384 ECDSA, Ed25519, RSA-PSS rsae
-  SHA-256 / SHA-384) and sends Certificate, CertificateVerify and Finished; the Certificate is
-  streamed from the caller's memory record by record, so any chain fits any record size. The
-  signature is a fourth inline crypto step (`SIGN_CV`). With no certificate set, or no scheme the
+  SHA-256 / SHA-384, ML-DSA-44 / 65 / 87 with `SSF_TLSC_CONFIG_MLDSA` 2) and sends Certificate,
+  CertificateVerify and Finished; the Certificate is streamed from the caller's memory record by
+  record, so any chain fits any record size. The signature is a fourth inline crypto step
+  (`SIGN_CV`). An ML-DSA key is an [ssfpkey](../_codec/ssfpkey.md) key of its seed (32 bytes,
+  held in the key) or its expanded key (2.5 to 4.9 KB in caller memory, which signs with less
+  stack, see Stack); `SSFTLSCSetClientCert()` checks it against the leaf certificate by the
+  hash of the certificate's public key. Its CertificateVerify and Finished are built in the
+  session's receive buffer, idle by then, and cut into records of the send size. With no certificate set, or no scheme the
   server accepts, the client answers with an empty Certificate (RFC 8446 4.4.2): a server that only
   asks carries on. One that requires a certificate sends certificate_required (or rejects the
   chain) after the client Finished, so `pollOpen()` has already reported success; the first
@@ -211,6 +239,25 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   to them); and every record it sends, unless it honors record_size_limit (GnuTLS does; OpenSSL
   s_server was seen sending larger records). Too small, the handshake fails with internal_error
   and a trace ("fragment too large", "do not fit").
+- `SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG` (default 0; else `SSF_TLSC_CONFIG_MAX_RECV_RECORD` to
+  65536) is the largest handshake message taken, when that is to be more than a record: the
+  receive buffer becomes this + `SSF_TLSC_CONFIG_MAX_RECV_RECORD` + 17 bytes, and a message of
+  up to this size is taken however the server cuts it into records (a record is decrypted
+  behind the part of the message already held, so the buffer needs a record's room beyond the
+  message). A longer message is internal_error at its header. At 0 the buffer is one record
+  and the limit is as described above: a message that fits a record is always taken, a longer
+  one never. It is needed for ML-DSA chains, the server's Certificate message being:
+
+  | Certificates sent | ML-DSA-44 | ML-DSA-65 | ML-DSA-87 |
+  |---|---|---|---|
+  | leaf | 3.9 KB | 5.5 KB | 7.4 KB |
+  | leaf + 1 intermediate | 7.9 KB | 10.9 KB | 14.8 KB |
+  | leaf + 2 intermediates | 11.8 KB | 16.4 KB | 22.2 KB |
+
+  (certificates with short names and few extensions; real ones are larger). With 16384-byte
+  records the default takes all but the last, and the 16.4 KB one only by 31 bytes; for
+  ML-DSA-87 with two intermediates set 24000 or more (a 40.4 KB receive buffer). With smaller
+  records, set it to the largest Certificate message expected.
 - `SSF_TLSC_CONFIG_MAX_SEND_RECORD` (default 8192) sizes the session's send buffer; a sender may
   always use smaller records.
 - `SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS` (default 2^24, 1..2^24): AES-GCM must not exceed 2^24.5
@@ -221,13 +268,20 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
 - `SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC` (default 2025-01-01T00:00:00Z): an RTC reading before it,
   such as a device that booted at 0 (1970) or a failed read, means no trusted time.
 - `SSF_TLSC_CONFIG_MAX_SEND_RECORD` must be at least `SSF_TLSC_CH_SIZE` (768; 1,990 with
-  X25519MLKEM768): the ClientHello goes out as one plaintext record. `SSF_TLS_CONFIG_MAX_ALPN_LEN`
+  X25519MLKEM768; 2 more for each ML-DSA scheme offered): the ClientHello goes out as one
+  plaintext record. `SSF_TLS_CONFIG_MAX_ALPN_LEN`
   may be at most `SSF_TLSC_CH_SIZE - 6 - SSF_TLSC_CH1_MAX_NO_ALPN` (219): the largest
   ClientHello1 without ALPN (a 255-byte host name in server_name) is 543 bytes (1,765 with
-  X25519MLKEM768), and ALPN adds 6 bytes plus the list.
+  X25519MLKEM768; 2 more for each ML-DSA scheme), and ALPN adds 6 bytes plus the list.
 - `SSF_TLSC_CONFIG_X25519MLKEM768` (0, 1 or 2; see above) needs `SSF_MLKEM_CONFIG_ENABLE_768` 1
   when not 0, and `SSF_TLSC_CONFIG_MAX_RECV_RECORD` at least 1209 (the largest hybrid
   ServerHello, 1,210 bytes, held whole).
+- `SSF_TLSC_CONFIG_MLDSA` (0, 1 or 2; see above) needs an ML-DSA parameter set when not 0. At
+  2 it also needs `SSF_MLDSA_CONFIG_ENABLE_SIGN` 1 and a receive buffer that holds the client
+  CertificateVerify and Finished of the largest set built (2,480 / 3,369 / 4,687 bytes):
+  `SSF_TLSC_CONFIG_MAX_RECV_RECORD` of at least one less, unless
+  `SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG` is set. Left undefined it is 2 when that holds, 1 when
+  only a set is built, else 0.
 - DBC exemption: the per-field encoding helpers `_SSFTLSCPut16`, `_SSFTLSCPut24`,
   `_SSFTLSCGet16`, `_SSFTLSCGet24`, `_SSFTLSCWBytes`, `_SSFTLSCW8` and `_SSFTLSCW16` carry no
   assertions; their callers validate the buffers.
@@ -243,15 +297,22 @@ Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add th
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 13–14 KB | — | 4.7–14 KB | — |
+| 14–15 KB | — | 5.9–17.4 KB | — |
 
 - **Peak Stack:** `pollOpen()` running chain verification: two parsed certificates (sized by the
-  ssfx509 limits) over a signature check. The largest RSA size enabled sets the high end; a
-  P-256 and RSA-2048 only build peaks at 4.7 KB. Not included: the inner transport, the trace
+  ssfx509 limits) over a signature check, 10.1 KB at the defaults and 14 KB with RSA-4096
+  chains built; a P-256, RSA-2048 and ML-DSA-44 verify-only build peaks at 5.9 KB. With an
+  ML-DSA client key possible (`SSF_TLSC_CONFIG_MLDSA` 2, the default when ML-DSA signing is
+  built) the peak is that signature: 17.3 KB with ML-DSA-87 built. Not included: the inner transport, the trace
   callback, libc and the port layer.
 - **Session:** `SSFTLSCSession_t` is caller owned, about 27 KB at the default record sizes; it is
   mostly the receive and send record buffers (`SSF_TLSC_CONFIG_MAX_RECV_RECORD`,
-  `SSF_TLSC_CONFIG_MAX_SEND_RECORD`). X25519MLKEM768 adds 1.3 KB (28,080 B against 26,792 B).
+  `SSF_TLSC_CONFIG_MAX_SEND_RECORD`). X25519MLKEM768 adds 1.3 KB (28,080 B against 26,792 B);
+  ML-DSA adds the room for the server's public key, 0.6 KB with ML-DSA-87 built (28,680 B), and
+  `SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG` its own value.
+- **ML-DSA:** authentication links [ssfmldsa](../_crypto/ssfmldsa.md) (3.8 KB verify-only,
+  8 KB with signing; ssfx509 links it already when a set is built); ssftlsc's own code grows by
+  0.2 KB for verification and 0.2 KB more for the client key.
 - **X25519MLKEM768:** the hybrid group links [ssfmlkem](../_crypto/ssfmlkem.md) and
   [ssfsha3](../_crypto/ssfsha3.md), about 5.4 KB more flash in all; ssftlsc's own code grows by
   0.2 KB. The key exchange step's stack does not grow (the P-384 ECDH path stays deeper).
@@ -301,7 +362,8 @@ Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add th
   while the session can connect. Returns false, leaving no certificate set, if the chain is
   malformed, the leaf does not parse, its public key is not the key's, or the build cannot sign
   with the key's type: a P-256 / P-384 key needs `SSF_ECDSA_CONFIG_ENABLE_SIGN` 1 (the
-  `SSF_CRYPT_PROFILE_MIN_MEMORY` profile sets it to 0), an RSA key RSA-PSS. Pass NULL, NULL, 0,
+  `SSF_CRYPT_PROFILE_MIN_MEMORY` profile sets it to 0), an RSA key RSA-PSS, an ML-DSA key
+  `SSF_TLSC_CONFIG_MLDSA` 2 and its parameter set. Pass NULL, NULL, 0,
   NULL to clear. Call while the session is not open.
   - The key must come from `SSFPKeyDecodeDER()` / `SSFPKeyDecodePEM()` / `SSFPKeyFromECPriv()`,
     which validate it and fill every field consistently. Only the type and public key are

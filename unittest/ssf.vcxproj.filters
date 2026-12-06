@@ -983,6 +983,12 @@
     <ClInclude Include="_crypto\ssfcms_ut_mldsa.h">
       <Filter>_crypto</Filter>
     </ClInclude>
+    <ClInclude Include="_codec\ssfpkey_ut_mldsa.h">
+      <Filter>_codec</Filter>
+    </ClInclude>
+    <ClInclude Include="_net\ssftlsc_ut_mldsa.h">
+      <Filter>_net</Filter>
+    </ClInclude>
     <ClInclude Include="..\_crypto\ssfaesccm.h">
       <Filter>_crypto</Filter>
     </ClInclude>

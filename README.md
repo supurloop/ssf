@@ -166,7 +166,7 @@ Encoding and decoding interfaces for common data formats, all with strict buffer
 | [ASN.1 DER](_codec/ssfasn1.md) | ASN.1 DER encoder/decoder (zero-copy decode + measure-then-write encode; X.509 / PKCS#1 / SEC 1 wire formats) | 4.9 KB | — | 200–220 B | — | Yes |
 | [X.509](_codec/ssfx509.md) | X.509 v3 certificate parser (zero-copy), generator, PKCS#10 CSR generator, and RFC 5280 chain verifier (ECDSA / RSA / Ed25519 / HSS-LMS / ML-DSA, name constraints, hostname matching), public key files | 15.7–16.5 KB | — | 5.8–10.0 KB | — | Yes⁵⁹ |
 | [PEM](_codec/ssfpem.md) | RFC 7468 PEM block decoder and encoder (multi-block buffers, strict Base64, OpenSSL line layout, output wiped on failure) | 1.2 KB | — | 150 B | — | Yes |
-| [Private Key](_codec/ssfpkey.md) | Private key codec: PKCS#8 / SEC 1 / PKCS#1 in PEM or DER (RSA, P-256, P-384, Ed25519), validated, public key checked; EC key from a raw scalar; encoder writes the OpenSSL layouts | 3.4–3.6 KB | — | 4.6–8.5 KB | — | Yes |
+| [Private Key](_codec/ssfpkey.md) | Private key codec: PKCS#8 / SEC 1 / PKCS#1 in PEM or DER (RSA, P-256, P-384, Ed25519; ML-DSA decode only), validated, public key checked; EC key from a raw scalar, ML-DSA key from its seed; encoder writes the OpenSSL layouts | 3.5–4.3 KB | — | 4.6–8.5 KB | — | Yes |
 | [Base64](_codec/ssfbase64.md) | Base64 encoder/decoder | 760 B | — | 76 B | — | Yes |
 | [Base64URL](_codec/ssfbase64url.md) | RFC 4648 §5 URL-safe Base64 encoder/decoder (unpadded output, strict decode; JWT convention) | 500–510 B | — | 400 B–1.1 KB | — | Yes |
 | [Hex ASCII](_codec/ssfhex.md) | Binary-to-hex ASCII encoder/decoder | 480 B | — | 48 B | — | Yes |
@@ -247,7 +247,7 @@ Non-blocking network protocol clients and the byte stream transports they run on
 |--------|-------------|-------|------------|------------|------|-----------|
 | [Transport Interface](_net/README.md#ssfnet-transport-interface) | Non-blocking byte stream transport interface every client and transport implements (header only) | — | — | — | — | — |
 | [TCP/UDP Transport](_net/README.md#ssfnetsock-tcp-and-udp-transport) | Plaintext TCP or UDP over BSD sockets or Winsock, with non-blocking name resolution | n/a | n/a | n/a | — | No⁶⁵ |
-| [TLS 1.3 Client](_net/README.md#ssftlsc-tls-13-client) | TLS 1.3 client transport (RFC 8446) over another transport; server and optional client certificates | 13–14 KB | — | 4.7–14 KB | — | Yes |
+| [TLS 1.3 Client](_net/README.md#ssftlsc-tls-13-client) | TLS 1.3 client transport (RFC 8446) over another transport; server and optional client certificates, ML-DSA included | 14–15 KB | — | 5.9–17.4 KB | — | Yes |
 | [WebSocket](_net/ssfnetws.md) | WebSocket client transport (RFC 6455): ws:// over TCP, wss:// over TLS | 3.6–3.7 KB | — | 770 B–2.2 KB | — | Yes |
 | [HTTP Header](_net/ssfhttphdr.md) | HTTP/1.1 request head builder, strict response head parser (RFC 9112), body framing checks and chunked codec | 4.5 KB | — | 230 B | — | Yes |
 | [HTTP Client](_net/ssfhttpc.md) | HTTP/1.1 client: several connections, plaintext, TLS or mutual TLS; keep-alive, retry, streamed bodies | 8.4–8.6 KB | 340 B–21 KB | 1.1–4.6 KB | [Yes](_net/ssfhttpc.md#resources) | No⁶⁴ |

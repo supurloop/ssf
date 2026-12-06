@@ -80,6 +80,11 @@
 #if SSF_TLSC_CONFIG_X25519MLKEM768 != 0u
 #include "ssftlsc_ut_x25519mlkem768.h"
 #endif
+#include "ssfmldsa.h"
+#include "ssfrtc.h"
+#if SSF_TLSC_CONFIG_MLDSA != 0u
+#include "ssftlsc_ut_mldsa.h"
+#endif
 
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
 
@@ -1474,11 +1479,11 @@ static void _SSFTLSCUTSaveLeafKey(void)
     SSF_ASSERT(_utSession2.hsScratch.leafPubKey[0] == 0x04u);
 
     /* A key larger than hsScratch.leafPubKey is refused, not truncated; the scratch of an */
-    /* X25519MLKEM768 build holds an RSA-8192 key whole                                      */
+    /* X25519MLKEM768 or ML-DSA build holds an RSA-8192 key (1,038 bytes) whole              */
     memset(&_utSession2, 0, sizeof(_utSession2));
     SSF_ASSERT(_SSFTLSCSaveLeafKeyForTest(&_utSession2, _utLeafRsa8192Der,
                                           (uint32_t)sizeof(_utLeafRsa8192Der)) ==
-               (SSF_TLSC_CONFIG_X25519MLKEM768 != 0u));
+               (sizeof(_utSession2.hsScratch.leafPubKey) >= 1038u));
     SSF_ASSERT((_utSession2.hsScratchLen == 0u) ||
                ((_utSession2.hsScratchLen > 768u) &&
                 (_utSession2.hsScratchLen <= sizeof(_utSession2.hsScratch.leafPubKey))));
@@ -1751,10 +1756,11 @@ static void _SSFTLSCUTPostHandshake(void)
 /* --------------------------------------------------------------------------------------------- */
 /* recv() / send() after the handshake over a fake inner transport, with KeyUpdate.              */
 /* --------------------------------------------------------------------------------------------- */
-static uint8_t _utFakeIn[16640];      /* Room for a ServerHello and a 2^14 + 18 byte record */
+/* Room for a ServerHello and a 2^14 + 18 byte record, or the longest ML-DSA trace */
+static uint8_t _utFakeIn[16640u + 12000u + SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG];
 static size_t _utFakeInLen;
 static size_t _utFakeInPos;
-static uint8_t _utFakeOut[4096];
+static uint8_t _utFakeOut[20000];             /* Room for an ML-DSA client flight */
 static size_t _utFakeOutLen;
 
 /* When set: open() refuses, pollOpen() fails to connect, send() fails */
@@ -2720,12 +2726,23 @@ static void _SSFTLSCUTSchemeMatchesKey(void)
         { SSF_TLS_SIG_RSA_PSS_RSAE_SHA256, SSF_TLSC_LEAF_KEY_RSA },
         { SSF_TLS_SIG_RSA_PSS_RSAE_SHA384, SSF_TLSC_LEAF_KEY_RSA },
 #endif
+#if (SSF_TLSC_CONFIG_MLDSA != 0u) && (SSF_MLDSA_CONFIG_ENABLE_44 == 1)
+        { SSF_TLS_SIG_MLDSA44, SSF_TLSC_LEAF_KEY_MLDSA44 },
+#endif
+#if (SSF_TLSC_CONFIG_MLDSA != 0u) && (SSF_MLDSA_CONFIG_ENABLE_65 == 1)
+        { SSF_TLS_SIG_MLDSA65, SSF_TLSC_LEAF_KEY_MLDSA65 },
+#endif
+#if (SSF_TLSC_CONFIG_MLDSA != 0u) && (SSF_MLDSA_CONFIG_ENABLE_87 == 1)
+        { SSF_TLS_SIG_MLDSA87, SSF_TLSC_LEAF_KEY_MLDSA87 },
+#endif
         { SSF_TLS_SIG_ED25519, SSF_TLSC_LEAF_KEY_ED25519 } };
     static const uint16_t schemes[] = { SSF_TLS_SIG_ECDSA_SECP256R1_SHA256,
         SSF_TLS_SIG_ECDSA_SECP384R1_SHA384, SSF_TLS_SIG_RSA_PSS_RSAE_SHA256,
-        SSF_TLS_SIG_RSA_PSS_RSAE_SHA384, SSF_TLS_SIG_ED25519 };
+        SSF_TLS_SIG_RSA_PSS_RSAE_SHA384, SSF_TLS_SIG_ED25519, SSF_TLS_SIG_MLDSA44,
+        SSF_TLS_SIG_MLDSA65, SSF_TLS_SIG_MLDSA87, 0x0907u };
     static const SSFTLSCLeafKey_t keys[] = { SSF_TLSC_LEAF_KEY_UNKNOWN, SSF_TLSC_LEAF_KEY_P256,
-        SSF_TLSC_LEAF_KEY_P384, SSF_TLSC_LEAF_KEY_RSA, SSF_TLSC_LEAF_KEY_ED25519 };
+        SSF_TLSC_LEAF_KEY_P384, SSF_TLSC_LEAF_KEY_RSA, SSF_TLSC_LEAF_KEY_ED25519,
+        SSF_TLSC_LEAF_KEY_MLDSA44, SSF_TLSC_LEAF_KEY_MLDSA65, SSF_TLSC_LEAF_KEY_MLDSA87 };
     size_t i;
     size_t j;
     size_t k;
@@ -4197,6 +4214,7 @@ static void _UTR8FixFinished(uint8_t *f, size_t finAt)
     SSFTLSComputeFinished(SSF_HMAC_HASH_SHA256, _utR8SHsTraffic, 32u, h, 32u, &f[finAt + 4u], 32u);
 }
 
+#if SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG == 0u
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the pre-key alert for an n-byte record after 4 buffered ServerHello bytes.            */
 /* --------------------------------------------------------------------------------------------- */
@@ -4241,6 +4259,7 @@ static uint8_t _UTPreKeySplitAlert(size_t n)
     SSFTLSCDeInit(s);
     return alert;
 }
+#endif /* SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG */
 
 /* --------------------------------------------------------------------------------------------- */
 /* One receive buffer: fragments decrypt in hsBuf and never overwrite buffered bytes.            */
@@ -4271,6 +4290,39 @@ static void _SSFTLSCUTOneRecvBuffer(void)
                    SSF_TLS_ALERT_BAD_RECORD_MAC);
     }
 
+#if SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG != 0u
+    /* SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG (mldsa_plan.txt X02): a message of that size is taken */
+    /* however it is cut, here all but its last byte buffered when a full record brings the   */
+    /* last byte and as much of the next message as a record holds; one byte more is refused  */
+    /* at its header                                                                          */
+#if (SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG / SSF_TLSC_CONFIG_MAX_RECV_RECORD) <= 16u
+    if (SSF_TLSC_UT_PLAIN_FITS(sizeof(_utR8ShRecord) - 5u))
+    {
+        static uint8_t f[SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG + SSF_TLSC_CONFIG_MAX_RECV_RECORD];
+        const size_t max = SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG;
+        const size_t rec = SSF_TLSC_CONFIG_MAX_RECV_RECORD;
+        size_t cuts[18];
+        uint8_t nCuts = 0;
+        size_t at;
+        uint8_t a;
+
+        memset(f, 0, sizeof(f));
+        f[0] = SSF_TLS_HS_ENCRYPTED_EXTENSIONS; f[1] = (uint8_t)((max - 4u) >> 16);
+        f[2] = (uint8_t)((max - 4u) >> 8); f[3] = (uint8_t)(max - 4u);
+        f[max] = SSF_TLS_HS_ENCRYPTED_EXTENSIONS;         /* The next message, cut short */
+        f[max + 2u] = (uint8_t)((rec - 5u) >> 8); f[max + 3u] = (uint8_t)(rec - 5u);
+        for (at = rec; at < (max - 1u); at += rec) cuts[nCuts++] = at;
+        cuts[nCuts++] = (max - 1u);
+        a = _UTR8FlightAlertEx(f, (max - 1u) + rec, cuts, nCuts, 0xFFu, 0u);
+        SSF_ASSERT((a != 0u) && (a != SSF_TLS_ALERT_INTERNAL_ERROR) &&
+                   (a != SSF_TLS_ALERT_BAD_RECORD_MAC));
+        f[1] = (uint8_t)((max - 3u) >> 16); f[2] = (uint8_t)((max - 3u) >> 8);
+        f[3] = (uint8_t)(max - 3u);
+        SSF_ASSERT(_UTR8FlightAlertEx(f, 4u, NULL, 0u, 0xFFu, 0u) ==
+                   SSF_TLS_ALERT_INTERNAL_ERROR);
+    }
+#endif
+#else /* SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG */
     /* 4 bytes buffered: a record filling hsBuf is taken, one byte more is the build's limit */
     {
         static uint8_t f[SSF_TLSC_HSBUF_SIZE + 1u];
@@ -4304,6 +4356,7 @@ static void _SSFTLSCUTOneRecvBuffer(void)
                        SSF_TLS_ALERT_INTERNAL_ERROR);
         }
     }
+#endif /* SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG */
 
     /* A plaintext record over 2^14 is traced as the server's error, not a buffer limit */
 #if (SSF_TLS_CONFIG_ENABLE_TRACE == 1) && \
@@ -5650,8 +5703,9 @@ static void _SSFTLSCUTNoSniForIP(SSFTLSCUTFd_t l, uint16_t port)
     (void)SSF_TLSC_UT_CLOSE(peer);
 }
 
-#if SSF_TLSC_CONFIG_X25519MLKEM768 != 0u
 #define _UT_GET16(b) ((uint16_t)(((uint16_t)(b)[0] << 8) | (b)[1]))
+
+#if SSF_TLSC_CONFIG_X25519MLKEM768 != 0u
 
 typedef struct
 {
@@ -6153,6 +6207,634 @@ static void _SSFTLSCUTPqOff(void)
 }
 #endif /* SSF_TLSC_CONFIG_X25519MLKEM768 == 0u */
 
+#if SSF_TLSC_CONFIG_MLDSA != 0u
+/* --------------------------------------------------------------------------------------------- */
+/* ML-DSA authentication (mldsa_plan.txt 15.5): generated traces replayed over the fake          */
+/* transport, the server chain verified against the trace's root at a set clock.                 */
+/* --------------------------------------------------------------------------------------------- */
+typedef struct
+{
+    SSFMLDSAParam_t p;
+    SSFPKeyType_t keyType;
+    uint16_t scheme;
+    uint16_t suite;
+    uint8_t hashLen;
+    size_t sigSize;
+    size_t skSize;
+    const uint8_t *sh;
+    size_t shLen;
+    const uint8_t *recs;
+    size_t recsLen;
+    const uint8_t *cHs;
+    const uint8_t *sHs;
+    const uint8_t *cAp;
+    const uint8_t *sAp;
+    const uint8_t *root;
+    size_t rootLen;
+    const uint8_t *cliCert;
+    size_t cliCertLen;
+    const uint8_t *cliSeed;
+} SSFTLSCUTMldsaTrace_t;
+
+#define SSF_TLSC_UT_MLDSA_TRACE(n, name, suiteId, hLen) { SSF_MLDSA_PARAM_##n, \
+    SSF_PKEY_TYPE_MLDSA##n, SSF_TLS_SIG_MLDSA##n, (suiteId), (hLen), SSF_MLDSA_##n##_SIG_SIZE, \
+    SSF_MLDSA_##n##_SK_SIZE, _utMldsa##name##ShRecord, sizeof(_utMldsa##name##ShRecord), \
+    _utMldsa##name##FlightRecords, sizeof(_utMldsa##name##FlightRecords), _utMldsa##name##CHs, \
+    _utMldsa##name##SHs, _utMldsa##name##CAp, _utMldsa##name##SAp, _utMldsa##n##Root, \
+    sizeof(_utMldsa##n##Root), _utMldsa##n##ClientCert, sizeof(_utMldsa##n##ClientCert), \
+    _utMldsa##n##ClientSeed }
+
+/* What a replay changes in the server's flight, and the client key it sets */
+#define SSF_TLSC_UT_ML_INTACT (0u)
+#define SSF_TLSC_UT_ML_SIG_BIT (1u)       /* One CertificateVerify signature bit */
+#define SSF_TLSC_UT_ML_SIG_SHORT (2u)     /* The signature one byte short */
+#define SSF_TLSC_UT_ML_SIG_LONG (3u)      /* The signature one byte long */
+#define SSF_TLSC_UT_ML_CONTENT (4u)       /* A transcript bit before CertificateVerify */
+#define SSF_TLSC_UT_ML_SCHEME (5u)        /* CertificateVerify under the scheme given */
+#define SSF_TLSC_UT_ML_CHAIN_SIG (6u)     /* One bit of the leaf certificate's signature */
+#define SSF_TLSC_UT_ML_ANCHOR (7u)        /* A trust anchor that did not issue the chain */
+#define SSF_TLSC_UT_ML_NO_KEY (0u)
+#define SSF_TLSC_UT_ML_SEED (1u)
+#define SSF_TLSC_UT_ML_EXPANDED (2u)
+#define SSF_TLSC_UT_ML_NOW (1798761600ull)        /* 2027-01-01, inside every validity */
+#define SSF_TLSC_UT_ML_FLIGHT_SIZE (28000u)
+
+/* The traces answer an X25519 share, which a hybrid-only ClientHello1 does not carry */
+#if !_UT_TLSC_PQ_ONLY
+static uint8_t _utMlFlight[SSF_TLSC_UT_ML_FLIGHT_SIZE];
+static uint8_t _utMlEdit[SSF_TLSC_UT_ML_FLIGHT_SIZE];
+static uint8_t _utMlTh[SSF_TLSC_UT_ML_FLIGHT_SIZE + 16000u];
+static uint8_t _utMlCli[14000];
+static uint8_t _utMlRec[16384u + 64u];
+static bool _utMlSigAccepted;          /* The last replay got past the server CertificateVerify */
+
+/* Record keys of a trace's cipher suite from a traffic secret */
+static void _UTMlState(SSFTLSRecordState_t *st, const SSFTLSCUTMldsaTrace_t *tr,
+                       const uint8_t *secret)
+{
+    uint8_t key[32];
+    uint8_t iv[SSF_TLS_IV_SIZE];
+    size_t keyLen = (tr->suite == SSF_TLS_CS_AES_256_GCM_SHA384) ? 32u : 16u;
+
+    memset(st, 0, sizeof(*st));
+    SSFTLSDeriveTrafficKeys((tr->hashLen == 48u) ? SSF_HMAC_HASH_SHA384 : SSF_HMAC_HASH_SHA256,
+                            secret, tr->hashLen, key, keyLen, iv, sizeof(iv));
+    SSFTLSRecordStateInit(st, tr->suite, key, keyLen, iv, sizeof(iv));
+}
+
+/* The trace's transcript hash of data */
+static void _UTMlHash(const SSFTLSCUTMldsaTrace_t *tr, const uint8_t *data, size_t len,
+                      uint8_t out[48])
+{
+    if (tr->hashLen == 48u) SSFSHA384(data, (uint32_t)len, out, 48u);
+    else SSFSHA256(data, (uint32_t)len, out, 48u);
+}
+
+/* Returns the offset of the first handshake message of type in flight[0..len) */
+static size_t _UTMlFind(const uint8_t *flight, size_t len, uint8_t type)
+{
+    size_t at = 0;
+
+    while ((at + 4u) <= len)
+    {
+        if (flight[at] == type) return at;
+        at += 4u + (((size_t)flight[at + 1u] << 16) | ((size_t)flight[at + 2u] << 8) |
+                    flight[at + 3u]);
+    }
+    SSF_ASSERT(false);
+    return 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Replays a trace, changed per mode, with the client key form given and, when not 0, the        */
+/* server's record limit forced to limit; returns the alert, 0 if the handshake completed and    */
+/* the client's flight checked out.                                                              */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _UTMlReplay(const SSFTLSCUTMldsaTrace_t *tr, uint8_t mode, uint16_t schemeArg,
+                           uint8_t keyForm, uint16_t limit)
+{
+    static const uint8_t *ca[1];
+    static uint32_t caLen[1];
+    static SSFTLSCTrustStore_t trust;
+    static SSFPKey_t key;
+#if SSF_TLSC_CONFIG_MLDSA == 2u
+    static uint8_t sk[SSF_MLDSA_MAX_SK_SIZE];
+#endif
+    static const char ctx[] = "TLS 1.3, client CertificateVerify";
+    SSFTLSCSession_t *s = &_utSession2;
+    SSFNetTransport_t *t = &s->transport;
+    SSFNetIOResult_t r = SSF_NET_IO_WANT_READ;
+    SSFTLSRecordState_t st;
+    SSFX509Cert_t cert;
+    uint8_t content[64u + sizeof(ctx) + 48u];
+    uint8_t h[48];
+    uint8_t vd[48];
+    uint8_t ct;
+    uint8_t alert;
+    bool hsChecked = false;
+    size_t flightLen = 0;
+    size_t editLen;
+    size_t cliLen = 0;
+    size_t thLen = 0;
+    size_t cvAt;
+    size_t certAt;
+    size_t sigLen;
+    size_t off;
+    size_t at;
+    size_t n;
+    uint16_t k;
+
+    SSF_REQUIRE(tr != NULL);
+
+    /* The server's flight in the clear */
+    _UTMlState(&st, tr, tr->sHs);
+    for (at = 0; at < tr->recsLen; at += n)
+    {
+        n = 5u + (((size_t)tr->recs[at + 3u] << 8) | tr->recs[at + 4u]);
+        SSF_ASSERT(SSFTLSRecordDecrypt(&st, &tr->recs[at], &tr->recs[at + 5u], n - 5u,
+                                       &_utMlFlight[flightLen], sizeof(_utMlFlight) - flightLen,
+                                       &off, &ct));
+        SSF_ASSERT(ct == SSF_TLS_CT_HANDSHAKE);
+        flightLen += off;
+    }
+    SSFTLSRecordStateDeInit(&st);
+    certAt = _UTMlFind(_utMlFlight, flightLen, SSF_TLS_HS_CERTIFICATE);
+    cvAt = _UTMlFind(_utMlFlight, flightLen, SSF_TLS_HS_CERTIFICATE_VERIFY);
+    sigLen = _UT_GET16(&_utMlFlight[cvAt + 6u]);
+    SSF_ASSERT((_UT_GET16(&_utMlFlight[cvAt + 4u]) == tr->scheme) && (sigLen == tr->sigSize));
+
+    /* The flight to send */
+    memcpy(_utMlEdit, _utMlFlight, flightLen);
+    editLen = flightLen;
+    if (mode == SSF_TLSC_UT_ML_SIG_BIT) _utMlEdit[cvAt + 8u + (sigLen / 2u)] ^= 0x04u;
+    if ((mode == SSF_TLSC_UT_ML_SIG_SHORT) || (mode == SSF_TLSC_UT_ML_SIG_LONG))
+    {
+        size_t end = (cvAt + 8u + sigLen);
+        size_t newSig = (mode == SSF_TLSC_UT_ML_SIG_SHORT) ? (sigLen - 1u) : (sigLen + 1u);
+
+        _utMlEdit[cvAt + 2u] = (uint8_t)((4u + newSig) >> 8);
+        _utMlEdit[cvAt + 3u] = (uint8_t)(4u + newSig);
+        _utMlEdit[cvAt + 6u] = (uint8_t)(newSig >> 8);
+        _utMlEdit[cvAt + 7u] = (uint8_t)newSig;
+        _utMlEdit[cvAt + 8u + sigLen] = 0u;
+        memcpy(&_utMlEdit[cvAt + 8u + newSig], &_utMlFlight[end], flightLen - end);
+        editLen = (flightLen + newSig) - sigLen;
+    }
+    if (mode == SSF_TLSC_UT_ML_CONTENT)
+    {
+        /* The CertificateRequest's last scheme, ecdsa_secp256r1_sha256, becomes secp384r1 */
+        SSF_ASSERT((_utMlEdit[certAt - 2u] == 0x04u) && (_utMlEdit[certAt - 1u] == 0x03u));
+        _utMlEdit[certAt - 2u] = 0x05u;
+    }
+    if (mode == SSF_TLSC_UT_ML_SCHEME)
+    {
+        _utMlEdit[cvAt + 4u] = (uint8_t)(schemeArg >> 8);
+        _utMlEdit[cvAt + 5u] = (uint8_t)schemeArg;
+    }
+    if (mode == SSF_TLSC_UT_ML_CHAIN_SIG)
+    {
+        /* The leaf is the first entry: its last byte is its signature's */
+        size_t leafLen = (((size_t)_utMlEdit[certAt + 8u] << 16) |
+                          ((size_t)_utMlEdit[certAt + 9u] << 8) | _utMlEdit[certAt + 10u]);
+
+        _utMlEdit[certAt + 11u + leafLen - 1u] ^= 0x01u;
+    }
+
+    ca[0] = (mode == SSF_TLSC_UT_ML_ANCHOR) ? tr->cliCert : tr->root;
+    caLen[0] = (uint32_t)((mode == SSF_TLSC_UT_ML_ANCHOR) ? tr->cliCertLen : tr->rootLen);
+    trust.caDer = ca;
+    trust.caDerLen = caLen;
+    trust.count = 1u;
+    SSFTLSCInit(s, &_utFake, &trust);
+    /* Is a client key asked for? */
+    if (keyForm != SSF_TLSC_UT_ML_NO_KEY)
+    {
+        /* Yes, as its seed or as the expanded key in caller memory */
+#if SSF_TLSC_CONFIG_MLDSA == 2u
+        if (keyForm == SSF_TLSC_UT_ML_SEED)
+        {
+            SSF_ASSERT(SSFPKeyFromMLDSA(tr->keyType, tr->cliSeed, SSF_MLDSA_SEED_SIZE, &key));
+        }
+        else
+        {
+            SSFMLDSAExpandKey(tr->p, tr->cliSeed, NULL, 0, sk, sizeof(sk));
+            SSF_ASSERT(SSFPKeyFromMLDSA(tr->keyType, sk, tr->skSize, &key));
+        }
+        SSF_ASSERT(_SSFTLSCUTSetOne(s, tr->cliCert, tr->cliCertLen, &key));
+#else
+        SSF_ASSERT(false);
+#endif
+    }
+    _SSFTLSCInjectClientHelloForTest(_utMldsaClientHello, sizeof(_utMldsaClientHello),
+                                     _utMldsaClientX25519);
+    _utFakeInLen = 0;
+    _utFakeInPos = 0;
+    _utFakeOutLen = 0;
+    SSF_ASSERT(t->open(t, "server", sizeof("server"), 443u));
+    for (k = 0; (k < 20u) && (_utFakeOutLen == 0u); k++) (void)t->pollOpen(t);
+    _SSFTLSCInjectClientHelloForTest(NULL, 0u, NULL);
+    SSF_ASSERT(_UTOutRecordLen(0u) == (5u + sizeof(_utMldsaClientHello)));
+
+    _utMlSigAccepted = false;
+    _UTQueueRecord(tr->sh, tr->shLen);
+    /* Is the flight the trace's own? */
+    if (mode == SSF_TLSC_UT_ML_INTACT) _UTQueueRecord(tr->recs, tr->recsLen);
+    else
+    {
+        /* No, protect the changed flight again, in records of 2^14 bytes */
+        _UTMlState(&st, tr, tr->sHs);
+        for (at = 0; at < editLen; at += n)
+        {
+            n = (editLen - at);
+            if (n > 16384u) n = 16384u;
+            SSF_ASSERT(SSFTLSRecordEncrypt(&st, SSF_TLS_CT_HANDSHAKE, &_utMlEdit[at], n,
+                                           _utMlRec, sizeof(_utMlRec), &off));
+            _UTQueueRecord(_utMlRec, off);
+        }
+        SSFTLSRecordStateDeInit(&st);
+    }
+    for (k = 0; (k < 80u) && ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE)); k++)
+    {
+        r = t->pollOpen(t);
+        if ((!hsChecked) && (s->hsState == SSF_TLSC_HS_RECV_EE_CERT))
+        {
+            SSF_ASSERT(memcmp(s->clientHsTrafficSecret, tr->cHs, tr->hashLen) == 0);
+            SSF_ASSERT(memcmp(s->serverHsTrafficSecret, tr->sHs, tr->hashLen) == 0);
+            hsChecked = true;
+        }
+        if (s->hsState == SSF_TLSC_HS_RECV_FIN_SEND_FIN) _utMlSigAccepted = true;
+        /* The server's record limit, set once its EncryptedExtensions is past */
+        if ((limit != 0u) && ((s->hsState == SSF_TLSC_HS_VERIFY_CHAIN) ||
+                              (s->hsState == SSF_TLSC_HS_RECV_CV) ||
+                              (s->hsState == SSF_TLSC_HS_VERIFY_SIG) ||
+                              (s->hsState == SSF_TLSC_HS_RECV_FIN_SEND_FIN)))
+        {
+            s->peerRecordLimit = limit;
+        }
+    }
+    alert = s->pendingAlert;
+    SSF_ASSERT(hsChecked);
+    /* Did the handshake fail? */
+    if (r != SSF_NET_IO_SUCCESS)
+    {
+        /* Yes, with an alert and every secret wiped */
+        SSF_ASSERT((r == SSF_NET_IO_ERROR) && (alert != 0u));
+        _UTSessionWiped(s);
+        t->close(t);
+        SSFTLSCDeInit(s);
+        return alert;
+    }
+    SSF_ASSERT((alert == 0u) && (SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_COMPLETE));
+    SSF_ASSERT(_utMlSigAccepted);
+    SSF_ASSERT((s->cipherSuite == tr->suite) && (s->hashLen == tr->hashLen));
+    SSF_ASSERT(memcmp(s->clientAppTrafficSecret, tr->cAp, tr->hashLen) == 0);
+    SSF_ASSERT(memcmp(s->serverAppTrafficSecret, tr->sAp, tr->hashLen) == 0);
+
+    /* The client's protected flight under the trace's client handshake key, joined */
+    _UTMlState(&st, tr, tr->cHs);
+    off = 0;
+    (void)_UTR8NextOut(&off);                                     /* ClientHello */
+    while (off < _utFakeOutLen)
+    {
+        at = _UTR8NextOut(&off);
+        SSF_ASSERT((limit == 0u) || ((_UTOutRecordLen(at) - 5u) <= ((size_t)limit + 16u)));
+        SSF_ASSERT(SSFTLSRecordDecrypt(&st, &_utFakeOut[at], &_utFakeOut[at + 5u],
+                                       _UTOutRecordLen(at) - 5u, &_utMlCli[cliLen],
+                                       sizeof(_utMlCli) - cliLen, &n, &ct));
+        SSF_ASSERT(ct == SSF_TLS_CT_HANDSHAKE);
+        cliLen += n;
+    }
+    SSFTLSRecordStateDeInit(&st);
+
+    /* Transcript: ClientHello, ServerHello, the server's flight, then the client's messages */
+    memcpy(_utMlTh, _utMldsaClientHello, sizeof(_utMldsaClientHello));
+    thLen = sizeof(_utMldsaClientHello);
+    memcpy(&_utMlTh[thLen], &tr->sh[5], tr->shLen - 5u);
+    thLen += (tr->shLen - 5u);
+    memcpy(&_utMlTh[thLen], _utMlFlight, flightLen);
+    thLen += flightLen;
+    SSF_ASSERT(_utMlCli[0] == SSF_TLS_HS_CERTIFICATE);
+    /* Was a client key set? */
+    if (keyForm == SSF_TLSC_UT_ML_NO_KEY)
+    {
+        /* No, the request is answered with an empty Certificate */
+        at = 8u;
+        SSF_ASSERT((_utMlCli[3] == 4u) && _UTZero(&_utMlCli[4], 4u));
+    }
+    else
+    {
+        /* Yes, the Certificate carries the client leaf alone */
+        at = (13u + tr->cliCertLen);
+        SSF_ASSERT(cliLen > at);
+        SSF_ASSERT(memcmp(&_utMlCli[11], tr->cliCert, tr->cliCertLen) == 0);
+        SSF_ASSERT((_utMlCli[at - 2u] == 0u) && (_utMlCli[at - 1u] == 0u));
+        memcpy(&_utMlTh[thLen], _utMlCli, at);
+        thLen += at;
+        /* CertificateVerify: the set's scheme over the client context, pure ML-DSA with the */
+        /* empty context (draft-ietf-tls-mldsa-06 3.2), verified with the leaf's key         */
+        SSF_ASSERT((_utMlCli[at] == SSF_TLS_HS_CERTIFICATE_VERIFY) &&
+                   (_UT_GET16(&_utMlCli[at + 4u]) == tr->scheme) &&
+                   (_UT_GET16(&_utMlCli[at + 6u]) == tr->sigSize));
+        _UTMlHash(tr, _utMlTh, thLen, h);
+        memset(content, 0x20, 64);
+        memcpy(&content[64], ctx, sizeof(ctx));
+        memcpy(&content[64u + sizeof(ctx)], h, tr->hashLen);
+        n = (64u + sizeof(ctx) + tr->hashLen);
+        SSF_ASSERT(SSFX509Parse(tr->cliCert, (uint32_t)tr->cliCertLen, &cert));
+        SSF_ASSERT(SSFMLDSAVerify(tr->p, cert.pubKey, cert.pubKeyLen, content, n, NULL, 0,
+                                  &_utMlCli[at + 8u], tr->sigSize));
+        SSF_ASSERT(SSFMLDSAVerify(tr->p, cert.pubKey, cert.pubKeyLen, content, n,
+                                  (const uint8_t *)"c", 1u, &_utMlCli[at + 8u],
+                                  tr->sigSize) == false);
+        SSF_ASSERT(SSFMLDSAVerify(tr->p, cert.pubKey, cert.pubKeyLen, content, n - 1u, NULL, 0,
+                                  &_utMlCli[at + 8u], tr->sigSize) == false);
+        memcpy(&_utMlTh[thLen], &_utMlCli[at], 8u + tr->sigSize);
+        thLen += (8u + tr->sigSize);
+        at += (8u + tr->sigSize);
+        /* The flight was built in hsBuf and is wiped from it */
+        SSF_ASSERT(_UTZero(s->hsBuf, SSF_TLSC_HSBUF_SIZE));
+    }
+    if (keyForm == SSF_TLSC_UT_ML_NO_KEY)
+    {
+        memcpy(&_utMlTh[thLen], _utMlCli, at);
+        thLen += at;
+    }
+    /* Finished over all of it, keyed from the trace's client handshake secret */
+    SSF_ASSERT((cliLen == (at + 4u + tr->hashLen)) && (_utMlCli[at] == SSF_TLS_HS_FINISHED));
+    _UTMlHash(tr, _utMlTh, thLen, h);
+    SSFTLSComputeFinished((tr->hashLen == 48u) ? SSF_HMAC_HASH_SHA384 : SSF_HMAC_HASH_SHA256,
+                          tr->cHs, tr->hashLen, h, tr->hashLen, vd, tr->hashLen);
+    SSF_ASSERT(memcmp(&_utMlCli[at + 4u], vd, tr->hashLen) == 0);
+    t->close(t);
+    SSFTLSCDeInit(s);
+    SSFPKeyWipe(&key);
+    return 0;
+}
+
+#endif /* !_UT_TLSC_PQ_ONLY */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Builds a CertificateRequest body listing schemes; returns its length.                         */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _UTMlCertReq(uint8_t *out, const uint16_t *schemes, size_t count)
+{
+    size_t i;
+
+    out[0] = 0u;
+    out[1] = 0u; out[2] = (uint8_t)(6u + (2u * count));
+    out[3] = 0u; out[4] = SSF_TLS_EXT_SIGNATURE_ALGS;
+    out[5] = 0u; out[6] = (uint8_t)(2u + (2u * count));
+    out[7] = 0u; out[8] = (uint8_t)(2u * count);
+    for (i = 0; i < count; i++)
+    {
+        out[9u + (2u * i)] = (uint8_t)(schemes[i] >> 8);
+        out[10u + (2u * i)] = (uint8_t)schemes[i];
+    }
+    return (9u + (2u * count));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* ML-DSA server and client authentication.                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCUTMldsa(void)
+{
+    static const SSFTLSCUTMldsaTrace_t traces[] = {
+#if SSF_MLDSA_CONFIG_ENABLE_44 == 1
+        SSF_TLSC_UT_MLDSA_TRACE(44, 44, SSF_TLS_CS_AES_128_GCM_SHA256, 32u),
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_65 == 1
+        SSF_TLSC_UT_MLDSA_TRACE(65, 65, SSF_TLS_CS_AES_256_GCM_SHA384, 48u),
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_87 == 1
+        SSF_TLSC_UT_MLDSA_TRACE(87, 87, SSF_TLS_CS_AES_128_GCM_SHA256, 32u),
+#if SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG >= SSF_TLSC_UT_MLDSA87_LONG_MSG
+        SSF_TLSC_UT_MLDSA_TRACE(87, 87Long, SSF_TLS_CS_AES_128_GCM_SHA256, 32u),
+#endif
+#endif
+    };
+    static const uint16_t all[] = { SSF_TLS_SIG_MLDSA44, SSF_TLS_SIG_MLDSA65,
+                                    SSF_TLS_SIG_MLDSA87 };
+    SSFTLSCSession_t *s = &_utSession2;
+    SSFNetTransport_t *t = &s->transport;
+    SSFTLSCUTClientHello_t ch;
+    uint8_t body[32];
+    uint16_t list[4];
+    uint16_t scheme;
+    uint8_t alert;
+    size_t n;
+    size_t i;
+    size_t j;
+    uint16_t k;
+    int si;
+
+    /* ---- L1: signature_algorithms leads with the ML-DSA schemes of the sets built ---- */
+    SSFTLSCInit(s, &_utFake, NULL);
+    SSFTLSCSetUnauthenticated(s, true);
+    _utFakeInLen = 0;
+    _utFakeInPos = 0;
+    _utFakeOutLen = 0;
+    SSF_ASSERT(t->open(t, "server", sizeof("server"), 443u));
+    for (k = 0; (k < 20u) && (_utFakeOutLen == 0u); k++) (void)t->pollOpen(t);
+    SSF_ASSERT(_utFakeOutLen > 0u);
+    _SSFTLSCUTParseClientHello(_utFakeOut, _UTOutRecordLen(0u), &ch);
+    si = _SSFTLSCUTFindExt(&ch, SSF_TLS_EXT_SIGNATURE_ALGS);
+    SSF_ASSERT(si >= 0);
+    n = _UT_GET16(ch.extData[si]);
+    SSF_ASSERT((ch.extLen[si] == (2u + n)) && ((n % 2u) == 0u));
+    j = 0;
+#if SSF_MLDSA_CONFIG_ENABLE_44 == 1
+    list[j++] = SSF_TLS_SIG_MLDSA44;
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_65 == 1
+    list[j++] = SSF_TLS_SIG_MLDSA65;
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_87 == 1
+    list[j++] = SSF_TLS_SIG_MLDSA87;
+#endif
+    SSF_ASSERT((j == (SSF_TLSC_MLDSA_CH_EXTRA / 2u)) && (n > (2u * j)));
+    for (i = 0; i < (n / 2u); i++)
+    {
+        scheme = _UT_GET16(&ch.extData[si][2u + (2u * i)]);
+        if (i < j) SSF_ASSERT(scheme == list[i]);
+        else SSF_ASSERT((scheme & 0xFF00u) != 0x0900u);
+    }
+    t->close(t);
+    SSFTLSCDeInit(s);
+
+    SSF_ASSERT(SSFRTCInit());
+    SSF_ASSERT(SSFRTCSet(SSF_TLSC_UT_ML_NOW));
+    for (i = 0; i < (sizeof(traces) / sizeof(traces[0])); i++)
+    {
+        const SSFTLSCUTMldsaTrace_t *tr = &traces[i];
+
+#if !_UT_TLSC_PQ_ONLY
+        /* ---- L2: the handshake completes; a request with no client key gets an empty ---- */
+        /* ---- Certificate                                                              ---- */
+        SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_INTACT, 0u, SSF_TLSC_UT_ML_NO_KEY, 0u) == 0u);
+        SSF_ASSERT(!_UTZero(tr->cliSeed, SSF_MLDSA_SEED_SIZE));
+#if SSF_TLSC_CONFIG_MLDSA == 2u
+        /* ---- L6: mutual TLS with the key as its seed, and as its expanded key with the ---- */
+        /* ---- flight cut to a small record limit                                        ---- */
+        SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_INTACT, 0u, SSF_TLSC_UT_ML_SEED, 0u) == 0u);
+        SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_INTACT, 0u, SSF_TLSC_UT_ML_EXPANDED, 601u) ==
+                   0u);
+#endif
+        /* ---- L4: changed flights, each refused at the signature it breaks (the server ---- */
+        /* ---- Finished, never reached, would fail with the same alert)                ---- */
+        SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_SIG_BIT, 0u, SSF_TLSC_UT_ML_NO_KEY, 0u) ==
+                   SSF_TLS_ALERT_DECRYPT_ERROR);
+        SSF_ASSERT(!_utMlSigAccepted);
+        SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_SIG_SHORT, 0u, SSF_TLSC_UT_ML_NO_KEY, 0u) ==
+                   SSF_TLS_ALERT_DECRYPT_ERROR);
+        SSF_ASSERT(!_utMlSigAccepted);
+        SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_SIG_LONG, 0u, SSF_TLSC_UT_ML_NO_KEY, 0u) ==
+                   SSF_TLS_ALERT_DECRYPT_ERROR);
+        SSF_ASSERT(!_utMlSigAccepted);
+        SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_CONTENT, 0u, SSF_TLSC_UT_ML_NO_KEY, 0u) ==
+                   SSF_TLS_ALERT_DECRYPT_ERROR);
+        SSF_ASSERT(!_utMlSigAccepted);
+        SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_CHAIN_SIG, 0u, SSF_TLSC_UT_ML_NO_KEY, 0u) ==
+                   SSF_TLS_ALERT_BAD_CERTIFICATE);
+        SSF_ASSERT(!_utMlSigAccepted);
+        SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_ANCHOR, 0u, SSF_TLSC_UT_ML_NO_KEY, 0u) ==
+                   SSF_TLS_ALERT_UNKNOWN_CA);
+        SSF_ASSERT(!_utMlSigAccepted);
+        /* Another set's scheme (built or not), a classical one, or one past the three */
+        for (j = 0; j < (sizeof(all) / sizeof(all[0])); j++)
+        {
+            if (all[j] == tr->scheme) continue;
+            SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_SCHEME, all[j], SSF_TLSC_UT_ML_NO_KEY,
+                                   0u) == SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+        }
+        SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_SCHEME, SSF_TLS_SIG_ED25519,
+                               SSF_TLSC_UT_ML_NO_KEY, 0u) == SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+        SSF_ASSERT(_UTMlReplay(tr, SSF_TLSC_UT_ML_SCHEME, 0x0907u, SSF_TLSC_UT_ML_NO_KEY, 0u) ==
+                   SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+
+#endif /* !_UT_TLSC_PQ_ONLY */
+        /* ---- L6: the scheme for a CertificateRequest is the key's own set's, if listed ---- */
+        list[0] = SSF_TLS_SIG_ECDSA_SECP256R1_SHA256;
+        list[1] = tr->scheme;
+        n = _UTMlCertReq(body, list, 2u);
+        SSF_ASSERT(_SSFTLSCChooseClientSchemeForTest(body, n, tr->keyType, &scheme, &alert));
+        SSF_ASSERT(scheme == ((SSF_TLSC_CONFIG_MLDSA == 2u) ? tr->scheme : 0u));
+        k = 0;
+        for (j = 0; j < (sizeof(all) / sizeof(all[0])); j++)
+        {
+            if (all[j] != tr->scheme) list[k++] = all[j];
+        }
+        list[k++] = SSF_TLS_SIG_ED25519;
+        n = _UTMlCertReq(body, list, k);
+        SSF_ASSERT(_SSFTLSCChooseClientSchemeForTest(body, n, tr->keyType, &scheme, &alert));
+        SSF_ASSERT(scheme == 0u);
+    }
+    SSFRTCDeInit();
+
+#if SSF_TLSC_CONFIG_MLDSA == 2u
+    /* ---- L6: SSFTLSCSetClientCert refuses a key that is not the certificate's ---- */
+    {
+        static SSFPKey_t key;
+        static uint8_t seed[SSF_MLDSA_SEED_SIZE];
+        const SSFTLSCUTMldsaTrace_t *tr = &traces[0];
+
+        SSFTLSCInit(s, &_utFake, NULL);
+        SSF_ASSERT(SSFPKeyFromMLDSA(tr->keyType, tr->cliSeed, sizeof(seed), &key));
+        SSF_ASSERT(_SSFTLSCUTSetOne(s, tr->cliCert, tr->cliCertLen, &key));
+        SSF_ASSERT(_SSFTLSCUTSetOne(s, tr->root, tr->rootLen, &key) == false);
+        SSF_ASSERT(_SSFTLSCUTSetOne(s, _utClientEd25519Cert, sizeof(_utClientEd25519Cert),
+                                    &key) == false);
+        memcpy(seed, tr->cliSeed, sizeof(seed));
+        seed[0] ^= 0x01u;                                    /* Another key of the same set */
+        SSF_ASSERT(SSFPKeyFromMLDSA(tr->keyType, seed, sizeof(seed), &key));
+        SSF_ASSERT(_SSFTLSCUTSetOne(s, tr->cliCert, tr->cliCertLen, &key) == false);
+        SSF_ASSERT(SSFPKeyDecodeDER(_utClientEd25519Key, sizeof(_utClientEd25519Key), &key));
+        SSF_ASSERT(_SSFTLSCUTSetOne(s, tr->cliCert, tr->cliCertLen, &key) == false);
+        /* Two sets built? */
+        if ((sizeof(traces) / sizeof(traces[0])) > 1u)
+        {
+            /* Yes, a certificate's own seed under the other set's type is another key */
+            const SSFTLSCUTMldsaTrace_t *other = &traces[1];
+
+            if (other->keyType != tr->keyType)
+            {
+                SSF_ASSERT(SSFPKeyFromMLDSA(other->keyType, tr->cliSeed, sizeof(seed), &key));
+                SSF_ASSERT(_SSFTLSCUTSetOne(s, tr->cliCert, tr->cliCertLen, &key) == false);
+            }
+        }
+        /* The chain's own signature scheme must be one the server accepts for certificates: */
+        /* signature_algorithms_cert when sent, else signature_algorithms (RFC 8446 4.2.3)  */
+        for (i = 0; i < (sizeof(traces) / sizeof(traces[0])); i++)
+        {
+            tr = &traces[i];
+            SSF_ASSERT(SSFPKeyFromMLDSA(tr->keyType, tr->cliSeed, sizeof(seed), &key));
+            SSF_ASSERT(_SSFTLSCUTSetOne(s, tr->cliCert, tr->cliCertLen, &key));
+            list[0] = tr->scheme;
+            n = _UTMlCertReq(body, list, 1u);
+            SSF_ASSERT(_SSFTLSCChooseClientSchemeChainForTest(s, body, n, false, 0u, &scheme,
+                                                              &alert));
+            SSF_ASSERT(scheme == tr->scheme);
+            /* signature_algorithms_cert with every ML-DSA scheme but the chain's */
+            k = 0;
+            for (j = 0; j < (sizeof(all) / sizeof(all[0])); j++)
+            {
+                if (all[j] != tr->scheme) list[k++] = all[j];
+            }
+            list[k++] = SSF_TLS_SIG_ED25519;
+            body[n] = 0u; body[n + 1u] = 50u;
+            body[n + 2u] = 0u; body[n + 3u] = (uint8_t)(2u + (2u * k));
+            body[n + 4u] = 0u; body[n + 5u] = (uint8_t)(2u * k);
+            for (j = 0; j < k; j++)
+            {
+                body[n + 6u + (2u * j)] = (uint8_t)(list[j] >> 8);
+                body[n + 7u + (2u * j)] = (uint8_t)list[j];
+            }
+            body[2] = (uint8_t)(body[2] + 6u + (2u * k));
+            n += (6u + (2u * k));
+            SSF_ASSERT(_SSFTLSCChooseClientSchemeChainForTest(s, body, n, false, 0u, &scheme,
+                                                              &alert));
+            SSF_ASSERT(scheme == 0u);
+        }
+        SSFPKeyWipe(&key);
+        SSFTLSCDeInit(s);
+    }
+#endif
+}
+#else /* SSF_TLSC_CONFIG_MLDSA */
+/* --------------------------------------------------------------------------------------------- */
+/* SSF_TLSC_CONFIG_MLDSA 0: no ML-DSA scheme is offered or matches any key.                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCUTMldsa(void)
+{
+    SSFTLSCSession_t *s = &_utSession2;
+    SSFNetTransport_t *t = &s->transport;
+    SSFTLSCUTClientHello_t ch;
+    size_t n;
+    size_t i;
+    uint16_t k;
+    int si;
+
+    SSFTLSCInit(s, &_utFake, NULL);
+    SSFTLSCSetUnauthenticated(s, true);
+    _utFakeInLen = 0;
+    _utFakeInPos = 0;
+    _utFakeOutLen = 0;
+    SSF_ASSERT(t->open(t, "server", sizeof("server"), 443u));
+    for (k = 0; (k < 20u) && (_utFakeOutLen == 0u); k++) (void)t->pollOpen(t);
+    SSF_ASSERT(_utFakeOutLen > 0u);
+    _SSFTLSCUTParseClientHello(_utFakeOut, _UTOutRecordLen(0u), &ch);
+    si = _SSFTLSCUTFindExt(&ch, SSF_TLS_EXT_SIGNATURE_ALGS);
+    SSF_ASSERT(si >= 0);
+    n = _UT_GET16(ch.extData[si]);
+    for (i = 0; i < (n / 2u); i++)
+    {
+        SSF_ASSERT((_UT_GET16(&ch.extData[si][2u + (2u * i)]) & 0xFF00u) != 0x0900u);
+    }
+    t->close(t);
+    SSFTLSCDeInit(s);
+    SSF_ASSERT(SSF_TLSC_MLDSA_CH_EXTRA == 0u);
+}
+#endif /* SSF_TLSC_CONFIG_MLDSA */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Performs the ssftlsc unit test.                                                               */
 /* --------------------------------------------------------------------------------------------- */
@@ -6242,6 +6924,7 @@ void SSFTLSCUnitTest(void)
 #else
     _SSFTLSCUTPqOff();
 #endif
+    _SSFTLSCUTMldsa();
 #if _UT_TLSC_EC_GROUPS && !_UT_TLSC_PQ_ONLY
     _SSFTLSCUTServerHelloChecks();
 #endif

@@ -42,6 +42,8 @@
 
 #if SSF_CONFIG_PKEY_UNIT_TEST == 1
 #include "ssfpkey_ut_fix.h"
+#include "ssfmldsa.h"
+#include "ssfpkey_ut_mldsa.h"
 
 #if SSF_CONFIG_HAVE_OPENSSL == 1
 /* AWSPROV-G06: OpenSSL is the reference encoder for random keys */
@@ -1051,6 +1053,258 @@ static void _UTEncode(void)
 #endif /* SSF_CONFIG_HAVE_OPENSSL */
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* ML-DSA private keys (mldsa_plan.txt 15.5 L7): RFC 9881 6 forms, Appendix C.1 and C.4 keys.    */
+/* --------------------------------------------------------------------------------------------- */
+#define _UT_MLDSA_SIGN (SSF_MLDSA_ENABLE && (SSF_MLDSA_CONFIG_ENABLE_SIGN == 1))
+#define _UT_MLDSA_SEED_AT (22u)        /* The seed in a seed-form PrivateKeyInfo */
+#define _UT_MLDSA_BOTH_SEED_AT (30u)   /* The seed in a both-form PrivateKeyInfo */
+
+#if _UT_MLDSA_SIGN
+/* Checks key is the RFC seed 00 01 .. 1f of a set whose public key hashes to tr */
+static void _UTMldsaIsSeed(const SSFPKey_t *key, SSFPKeyType_t type, const uint8_t *tr)
+{
+    uint8_t i;
+
+    SSF_ASSERT((key->type == type) && (key->privLen == SSF_MLDSA_SEED_SIZE));
+    for (i = 0; i < SSF_MLDSA_SEED_SIZE; i++) SSF_ASSERT(key->priv[i] == i);
+    SSF_ASSERT(_UTAllZero(&key->priv[SSF_MLDSA_SEED_SIZE],
+                          sizeof(key->priv) - SSF_MLDSA_SEED_SIZE));
+    SSF_ASSERT((key->mldsaSk == NULL) && (key->mldsaSkLen == 0u));
+    SSF_ASSERT((key->rsaDer == NULL) && (key->rsaDerLen == 0u));
+    SSF_ASSERT((key->pubLen == SSF_PKEY_MLDSA_TR_SIZE) &&
+               (memcmp(key->pub, tr, SSF_PKEY_MLDSA_TR_SIZE) == 0));
+    SSF_ASSERT(_UTAllZero(&key->pub[SSF_PKEY_MLDSA_TR_SIZE],
+                          sizeof(key->pub) - SSF_PKEY_MLDSA_TR_SIZE));
+}
+
+/* Checks key is the expanded key sk of a set whose public key hashes to tr */
+static void _UTMldsaIsExpanded(const SSFPKey_t *key, SSFPKeyType_t type, const uint8_t *sk,
+                               size_t skLen, const uint8_t *tr)
+{
+    SSF_ASSERT((key->type == type) && (key->privLen == 0u));
+    SSF_ASSERT(_UTAllZero(key->priv, sizeof(key->priv)));
+    SSF_ASSERT((key->mldsaSk == sk) && (key->mldsaSkLen == skLen));           /* zero copy */
+    SSF_ASSERT((key->rsaDer == NULL) && (key->rsaDerLen == 0u));
+    SSF_ASSERT((key->pubLen == SSF_PKEY_MLDSA_TR_SIZE) &&
+               (memcmp(key->pub, tr, SSF_PKEY_MLDSA_TR_SIZE) == 0));
+}
+
+/* One set: the three RFC forms, the constructor, signing with both key forms, and refusals */
+static void _UTMldsaSet(SSFPKeyType_t type, SSFMLDSAParam_t p, size_t pkSize, size_t skSize,
+                        size_t sigSize, const uint8_t *seedDer, const uint8_t *expDer,
+                        size_t expLen, const uint8_t *bothDer, size_t bothLen,
+                        const uint8_t *tr)
+{
+    static uint8_t buf[5200];
+    static uint8_t bad[5200];
+    static char pem[7200];
+    static uint8_t pk[SSF_MLDSA_MAX_PK_SIZE];
+    static uint8_t sig[SSF_MLDSA_MAX_SIG_SIZE];
+    static const uint8_t msg[] = "ssfpkey ML-DSA";
+    uint8_t trOut[SSF_PKEY_MLDSA_TR_SIZE];
+    const uint8_t *sk = &expDer[expLen - skSize];
+    SSFPKey_t key;
+    SSFPKey_t key2;
+    size_t n;
+
+    SSF_ASSERT((bothLen <= sizeof(bad)) && (expLen <= sizeof(buf)));
+
+    /* The three forms, DER */
+    SSF_ASSERT(SSFPKeyDecodeDER(seedDer, 54u, &key));
+    _UTMldsaIsSeed(&key, type, tr);
+    SSF_ASSERT(SSFPKeyDecodeDER(expDer, expLen, &key));
+    _UTMldsaIsExpanded(&key, type, sk, skSize, tr);
+    SSF_ASSERT(SSFPKeyDecodeDER(bothDer, bothLen, &key));
+    _UTMldsaIsSeed(&key, type, tr);                                     /* the seed is kept */
+
+    /* PEM: the seed form, and the expanded form left in the DER buffer */
+    n = _UTPem(pem, sizeof(pem), "PRIVATE KEY", seedDer, 54u);
+    SSF_ASSERT(SSFPKeyDecodePEM(pem, n, buf, sizeof(buf), &key));
+    _UTMldsaIsSeed(&key, type, tr);
+    n = _UTPem(pem, sizeof(pem), "PRIVATE KEY", expDer, expLen);
+    SSF_ASSERT(SSFPKeyDecodePEM(pem, n, buf, sizeof(buf), &key));
+    _UTMldsaIsExpanded(&key, type, &buf[expLen - skSize], skSize, tr);
+    SSF_ASSERT(memcmp(key.mldsaSk, sk, skSize) == 0);
+
+    /* The constructor: a seed is copied, an expanded key is kept by pointer */
+    SSF_ASSERT(SSFPKeyFromMLDSA(type, &seedDer[_UT_MLDSA_SEED_AT], SSF_MLDSA_SEED_SIZE, &key));
+    _UTMldsaIsSeed(&key, type, tr);
+    SSF_ASSERT(SSFPKeyFromMLDSA(type, sk, skSize, &key2));
+    _UTMldsaIsExpanded(&key2, type, sk, skSize, tr);
+
+    /* tr is the hash of the seed's public key; both key forms sign for that public key */
+    SSFMLDSAExpandKey(p, key.priv, pk, sizeof(pk), NULL, 0);
+    SSFSHAKE256(pk, pkSize, trOut, sizeof(trOut));
+    SSF_ASSERT(memcmp(trOut, tr, sizeof(trOut)) == 0);
+    SSF_ASSERT(SSFMLDSASignFromSeed(p, key.priv, msg, sizeof(msg), NULL, 0, sig, sizeof(sig)));
+    SSF_ASSERT(SSFMLDSAVerify(p, pk, pkSize, msg, sizeof(msg), NULL, 0, sig, sigSize));
+    SSF_ASSERT(SSFMLDSASign(p, key2.mldsaSk, key2.mldsaSkLen, msg, sizeof(msg), NULL, 0, sig,
+                            sizeof(sig)));
+    SSF_ASSERT(SSFMLDSAVerify(p, pk, pkSize, msg, sizeof(msg), NULL, 0, sig, sigSize));
+
+    /* No encoding is written for an ML-DSA key */
+    SSF_ASSERT(SSFPKeyEncodeDER(&key, SSF_PKEY_FORMAT_PKCS8, NULL, 0, &n) == false);
+    SSF_ASSERT(SSFPKeyEncodeDER(&key2, SSF_PKEY_FORMAT_PKCS8, NULL, 0, &n) == false);
+
+    /* Constructor refusals: neither a seed nor the set's expanded key size; a damaged key */
+    memset(&key, 0xAA, sizeof(key));
+    SSF_ASSERT(SSFPKeyFromMLDSA(type, sk, skSize - 1u, &key) == false);
+    SSF_ASSERT(_UTAllZero(&key, sizeof(key)));
+    SSF_ASSERT(SSFPKeyFromMLDSA(type, sk, SSF_MLDSA_SEED_SIZE + 1u, &key) == false);
+    memcpy(bad, sk, skSize);
+    bad[SSF_MLDSA_SEED_SIZE + SSF_MLDSA_SEED_SIZE] ^= 0x01u;                    /* tr */
+    SSF_ASSERT(SSFPKeyFromMLDSA(type, bad, skSize, &key) == false);
+    memcpy(bad, sk, skSize);
+    bad[skSize - 1u] ^= 0x01u;                                                  /* t0 */
+    SSF_ASSERT(SSFPKeyFromMLDSA(type, bad, skSize, &key) == false);
+    SSF_ASSERT(_UTAllZero(&key, sizeof(key)));
+
+    /* Seed form refusals */
+    memcpy(bad, seedDer, 54u);
+    bad[20] = 0x81u;                                                    /* [1] is no seed */
+    _UTRefuseDER(bad, 54u);
+    bad[20] = 0xA0u;                                                    /* constructed [0] */
+    _UTRefuseDER(bad, 54u);
+    memcpy(bad, seedDer, 54u);
+    bad[1] = 0x33u; bad[19] = 0x21u; bad[21] = 0x1Fu;                   /* a 31-byte seed */
+    _UTRefuseDER(bad, 53u);
+    memcpy(bad, seedDer, 54u);
+    bad[1] = 0x35u; bad[19] = 0x23u; bad[21] = 0x21u; bad[54] = 0u;     /* a 33-byte seed */
+    _UTRefuseDER(bad, 55u);
+    memcpy(bad, seedDer, 54u);
+    bad[1] = 0x35u; bad[19] = 0x23u; bad[54] = 0u;                      /* a byte after it */
+    _UTRefuseDER(bad, 55u);
+    memcpy(bad, seedDer, 54u);
+    bad[17] = 0x14u;                                                    /* no such set */
+    _UTRefuseDER(bad, 54u);
+    bad[17] = 0x10u;
+    _UTRefuseDER(bad, 54u);
+    memcpy(bad, seedDer, 54u);
+    bad[16] ^= 0x01u;                                                   /* another OID arc */
+    _UTRefuseDER(bad, 54u);
+    bad[16] ^= 0x01u;
+    bad[10] ^= 0x01u;
+    _UTRefuseDER(bad, 54u);
+    memcpy(bad, seedDer, 7u);                                           /* NULL parameters */
+    bad[1] = 0x36u; bad[6] = 0x0Du;
+    memcpy(&bad[7], &seedDer[7], 11u);
+    bad[18] = 0x05u; bad[19] = 0x00u;
+    memcpy(&bad[20], &seedDer[18], 36u);
+    _UTRefuseDER(bad, 56u);
+    memcpy(bad, seedDer, 54u);                                          /* v2 with a public key */
+    bad[1] = 0x38u; bad[4] = 0x01u;
+    bad[54] = 0x81u; bad[55] = 0x02u; bad[56] = 0x00u; bad[57] = 0x55u;
+    _UTRefuseDER(bad, 58u);
+    bad[1] = 0x34u;                                                     /* v2 without one: fine */
+    SSF_ASSERT(SSFPKeyDecodeDER(bad, 54u, &key));
+    _UTMldsaIsSeed(&key, type, tr);
+
+    /* Expanded form refusals: a damaged key, a key one byte short */
+    memcpy(bad, expDer, expLen);
+    bad[expLen - skSize + (2u * SSF_MLDSA_SEED_SIZE)] ^= 0x80u;          /* tr */
+    _UTRefuseDER(bad, expLen);
+    memcpy(bad, expDer, expLen);
+    bad[expLen - 1u] ^= 0x01u;                                          /* t0 */
+    _UTRefuseDER(bad, expLen);
+    _UTRefuseDER(expDer, expLen - 1u);
+    n = _UTPem(pem, sizeof(pem), "PRIVATE KEY", bad, expLen);           /* wipes the buffer */
+    memset(&key, 0xAA, sizeof(key));
+    memset(buf, 0xAA, sizeof(buf));
+    SSF_ASSERT(SSFPKeyDecodePEM(pem, n, buf, sizeof(buf), &key) == false);
+    SSF_ASSERT((_UTAllZero(&key, sizeof(key))) && (_UTAllZero(buf, sizeof(buf))));
+
+    /* Both form refusals (RFC 9881 8.2): a seed or an expanded key that is not the other's */
+    memcpy(bad, bothDer, bothLen);
+    bad[_UT_MLDSA_BOTH_SEED_AT] ^= 0x01u;
+    _UTRefuseDER(bad, bothLen);
+    memcpy(bad, bothDer, bothLen);
+    bad[bothLen - skSize + 1u] ^= 0x01u;                                /* rho */
+    _UTRefuseDER(bad, bothLen);
+    memcpy(bad, bothDer, bothLen);
+    bad[bothLen - skSize + SSF_MLDSA_SEED_SIZE] ^= 0x01u;               /* K: only the seed tells */
+    _UTRefuseDER(bad, bothLen);
+    /* A third element in the SEQUENCE (a NULL), the three enclosing lengths two longer */
+    memcpy(bad, bothDer, bothLen);
+    SSF_ASSERT((bad[1] == 0x82u) && (bad[21] == 0x82u) && (bad[25] == 0x82u));
+    bad[bothLen] = 0x05u; bad[bothLen + 1u] = 0x00u;
+    for (n = 0; n < 3u; n++)
+    {
+        static const uint8_t at[3] = { 2u, 22u, 26u };
+        size_t len = ((((size_t)bad[at[n]]) << 8) | bad[at[n] + 1u]) + 2u;
+
+        bad[at[n]] = (uint8_t)(len >> 8); bad[at[n] + 1u] = (uint8_t)len;
+    }
+    _UTRefuseDER(bad, bothLen + 2u);
+    /* ... and the same NULL after the SEQUENCE, inside the OCTET STRING */
+    memcpy(&bad[26], &bothDer[26], 2u);
+    _UTRefuseDER(bad, bothLen + 2u);
+}
+#endif /* _UT_MLDSA_SIGN */
+
+static void _UTMldsa(void)
+{
+    SSFPKey_t key;
+
+#if _UT_MLDSA_SIGN
+#if SSF_MLDSA_CONFIG_ENABLE_44 == 1
+    _UTMldsaSet(SSF_PKEY_TYPE_MLDSA44, SSF_MLDSA_PARAM_44, SSF_MLDSA_44_PK_SIZE,
+                SSF_MLDSA_44_SK_SIZE, SSF_MLDSA_44_SIG_SIZE, _utPKeyMldsa44Seed,
+                _utPKeyMldsa44Expanded, sizeof(_utPKeyMldsa44Expanded), _utPKeyMldsa44Both,
+                sizeof(_utPKeyMldsa44Both), _utPKeyMldsa44Tr);
+    /* RFC 9881 Appendix C.4: seed and expanded key disagree; wrong tr; wrong t0 */
+    _UTRefuseDER(_utPKeyMldsa44Bad1, sizeof(_utPKeyMldsa44Bad1));
+    _UTRefuseDER(_utPKeyMldsa44Bad2, sizeof(_utPKeyMldsa44Bad2));
+    _UTRefuseDER(_utPKeyMldsa44Bad3, sizeof(_utPKeyMldsa44Bad3));
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_65 == 1
+    _UTMldsaSet(SSF_PKEY_TYPE_MLDSA65, SSF_MLDSA_PARAM_65, SSF_MLDSA_65_PK_SIZE,
+                SSF_MLDSA_65_SK_SIZE, SSF_MLDSA_65_SIG_SIZE, _utPKeyMldsa65Seed,
+                _utPKeyMldsa65Expanded, sizeof(_utPKeyMldsa65Expanded), _utPKeyMldsa65Both,
+                sizeof(_utPKeyMldsa65Both), _utPKeyMldsa65Tr);
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_87 == 1
+    _UTMldsaSet(SSF_PKEY_TYPE_MLDSA87, SSF_MLDSA_PARAM_87, SSF_MLDSA_87_PK_SIZE,
+                SSF_MLDSA_87_SK_SIZE, SSF_MLDSA_87_SIG_SIZE, _utPKeyMldsa87Seed,
+                _utPKeyMldsa87Expanded, sizeof(_utPKeyMldsa87Expanded), _utPKeyMldsa87Both,
+                sizeof(_utPKeyMldsa87Both), _utPKeyMldsa87Tr);
+#endif
+#if (SSF_MLDSA_CONFIG_ENABLE_44 == 1) && (SSF_MLDSA_CONFIG_ENABLE_65 == 1)
+    {
+        /* A set's expanded key under another set's OID or type is refused */
+        static uint8_t bad[sizeof(_utPKeyMldsa44Expanded)];
+
+        memcpy(bad, _utPKeyMldsa44Expanded, sizeof(bad));
+        bad[19] = 0x12u;
+        _UTRefuseDER(bad, sizeof(bad));
+        SSF_ASSERT(SSFPKeyFromMLDSA(SSF_PKEY_TYPE_MLDSA65,
+                                    &bad[sizeof(bad) - SSF_MLDSA_44_SK_SIZE],
+                                    SSF_MLDSA_44_SK_SIZE, &key) == false);
+    }
+#endif
+#endif /* _UT_MLDSA_SIGN */
+
+    /* A set that is not built, or any set without signing, is refused by every entry */
+#if (!_UT_MLDSA_SIGN) || (SSF_MLDSA_CONFIG_ENABLE_44 != 1)
+    _UTRefuseDER(_utPKeyMldsa44Seed, sizeof(_utPKeyMldsa44Seed));
+    memset(&key, 0xAA, sizeof(key));
+    SSF_ASSERT(SSFPKeyFromMLDSA(SSF_PKEY_TYPE_MLDSA44, &_utPKeyMldsa44Seed[_UT_MLDSA_SEED_AT],
+                                SSF_MLDSA_SEED_SIZE, &key) == false);
+    SSF_ASSERT(_UTAllZero(&key, sizeof(key)));
+#endif
+#if (!_UT_MLDSA_SIGN) || (SSF_MLDSA_CONFIG_ENABLE_65 != 1)
+    _UTRefuseDER(_utPKeyMldsa65Seed, sizeof(_utPKeyMldsa65Seed));
+    SSF_ASSERT(SSFPKeyFromMLDSA(SSF_PKEY_TYPE_MLDSA65, &_utPKeyMldsa65Seed[_UT_MLDSA_SEED_AT],
+                                SSF_MLDSA_SEED_SIZE, &key) == false);
+#endif
+#if (!_UT_MLDSA_SIGN) || (SSF_MLDSA_CONFIG_ENABLE_87 != 1)
+    _UTRefuseDER(_utPKeyMldsa87Seed, sizeof(_utPKeyMldsa87Seed));
+    SSF_ASSERT(SSFPKeyFromMLDSA(SSF_PKEY_TYPE_MLDSA87, &_utPKeyMldsa87Seed[_UT_MLDSA_SEED_AT],
+                                SSF_MLDSA_SEED_SIZE, &key) == false);
+#endif
+    (void)key;
+}
+
 /* Runs the private key decoder unit tests. */
 void SSFPKeyUnitTest(void)
 {
@@ -1320,5 +1574,8 @@ void SSFPKeyUnitTest(void)
 
     /* ======== AWSPROV-G06: encoders ======== */
     _UTEncode();
+
+    /* ======== ML-DSA keys (RFC 9881) ======== */
+    _UTMldsa();
 }
 #endif /* SSF_CONFIG_PKEY_UNIT_TEST */

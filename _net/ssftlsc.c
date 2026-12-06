@@ -40,6 +40,7 @@
 #include "ssfecdsa.h"
 #include "ssfrsa.h"
 #include "ssfed25519.h"
+#include "ssfmldsa.h"
 #include "ssfx509.h"
 #include "ssfasn1.h"
 #include "ssfsha2.h"
@@ -94,6 +95,19 @@
 #define _SSF_TLSC_ECDSA_SIGN (SSF_ECDSA_CONFIG_ENABLE_SIGN == 1)
 #define _SSF_TLSC_PSS ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PSS == 1))
 #define _SSF_TLSC_PKCS1 ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1))
+/* ML-DSA authentication (draft-ietf-tls-mldsa-06): the sets built, and signing for mutual TLS */
+#define _SSF_TLSC_MLDSA (SSF_TLSC_CONFIG_MLDSA != 0u)
+#define _SSF_TLSC_MLDSA_SIGN (SSF_TLSC_CONFIG_MLDSA == 2u)
+#define _SSF_TLSC_MLDSA44 (_SSF_TLSC_MLDSA && (SSF_MLDSA_CONFIG_ENABLE_44 == 1))
+#define _SSF_TLSC_MLDSA65 (_SSF_TLSC_MLDSA && (SSF_MLDSA_CONFIG_ENABLE_65 == 1))
+#define _SSF_TLSC_MLDSA87 (_SSF_TLSC_MLDSA && (SSF_MLDSA_CONFIG_ENABLE_87 == 1))
+#if _SSF_TLSC_MLDSA
+/* The sizes ssftlsc_opt.h and ssftlsc.h spell out are the module's */
+typedef char _SSFTLSCMldsaPkSize_t[(SSF_TLSC_MLDSA_PK_SIZE == SSF_MLDSA_MAX_PK_SIZE) ? 1 : -1];
+typedef char _SSFTLSCMldsaFlightSize_t[(SSF_TLSC_MLDSA_FLIGHT_SIZE ==
+                                        (8u + SSF_MLDSA_MAX_SIG_SIZE + 4u +
+                                         SSF_TLS_MAX_HASH_SIZE)) ? 1 : -1];
+#endif
 
 /* Secret scrubbing; unit-test builds report each wipe to _SSFTLSCScrubTestHook */
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
@@ -561,7 +575,9 @@ static SSFTLSIOResult_t _SSFTLSCRecvHandshakeOnce(SSFTLSCSession_t *s, const uin
         {
             /* Yes, a protected record's inner content type leaves one byte less for a message */
             size_t msgLen = (size_t)_SSFTLSCGet24(&s->hsBuf[s->hsBufPos + 1u]);
-            size_t msgMax = SSF_TLSC_HSBUF_SIZE - (s->recvEncrypted ? 1u : 0u);
+            size_t msgMax = (SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG != 0u) ?
+                            ((size_t)SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG) :
+                            (SSF_TLSC_HSBUF_SIZE - (s->recvEncrypted ? 1u : 0u));
 
             /* Is the message larger than this build's buffer? */
             if ((4u + msgLen) > msgMax)
@@ -685,6 +701,30 @@ static bool _SSFTLSCIsIPLiteral(const char *hostStr)
     return (parts == 4u);
 }
 
+#if _SSF_TLSC_MLDSA
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: true and the parameter set if scheme is the ML-DSA scheme of a set built.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCMldsaParam(uint16_t scheme, SSFMLDSAParam_t *pOut)
+{
+    SSF_REQUIRE(pOut != NULL);
+
+    switch (scheme)
+    {
+#if _SSF_TLSC_MLDSA44
+    case SSF_TLS_SIG_MLDSA44: *pOut = SSF_MLDSA_PARAM_44; return true;
+#endif
+#if _SSF_TLSC_MLDSA65
+    case SSF_TLS_SIG_MLDSA65: *pOut = SSF_MLDSA_PARAM_65; return true;
+#endif
+#if _SSF_TLSC_MLDSA87
+    case SSF_TLS_SIG_MLDSA87: *pOut = SSF_MLDSA_PARAM_87; return true;
+#endif
+    default:                  return false;
+    }
+}
+#endif /* _SSF_TLSC_MLDSA */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: returns true if a CertificateVerify scheme can be made with the leaf's key type.    */
 /* --------------------------------------------------------------------------------------------- */
@@ -704,6 +744,16 @@ static bool _SSFTLSCSchemeMatchesKey(uint16_t scheme, SSFTLSCLeafKey_t key)
     case SSF_TLS_SIG_RSA_PSS_RSAE_SHA384:    return (key == SSF_TLSC_LEAF_KEY_RSA);
 #endif
     case SSF_TLS_SIG_ED25519:                return (key == SSF_TLSC_LEAF_KEY_ED25519);
+    /* An ML-DSA scheme goes with its own set's key only (draft-ietf-tls-mldsa-06 3.2) */
+#if _SSF_TLSC_MLDSA44
+    case SSF_TLS_SIG_MLDSA44:                return (key == SSF_TLSC_LEAF_KEY_MLDSA44);
+#endif
+#if _SSF_TLSC_MLDSA65
+    case SSF_TLS_SIG_MLDSA65:                return (key == SSF_TLSC_LEAF_KEY_MLDSA65);
+#endif
+#if _SSF_TLSC_MLDSA87
+    case SSF_TLS_SIG_MLDSA87:                return (key == SSF_TLSC_LEAF_KEY_MLDSA87);
+#endif
     default:                                 return false;
     }
 }
@@ -718,6 +768,13 @@ static bool _SSFTLSCSchemeCanSign(uint16_t scheme, SSFTLSCLeafKey_t key)
          (scheme == SSF_TLS_SIG_ECDSA_SECP384R1_SHA384)) && (!_SSF_TLSC_ECDSA_SIGN))
     {
         /* Yes, the client can verify it but not produce it */
+        return false;
+    }
+    /* Is it an ML-DSA scheme in a build without ML-DSA client signing? */
+    if (((scheme == SSF_TLS_SIG_MLDSA44) || (scheme == SSF_TLS_SIG_MLDSA65) ||
+         (scheme == SSF_TLS_SIG_MLDSA87)) && (!_SSF_TLSC_MLDSA_SIGN))
+    {
+        /* Yes, likewise */
         return false;
     }
     /* No */
@@ -735,6 +792,15 @@ static SSFTLSCLeafKey_t _SSFTLSCLeafKeyType(const SSFX509Cert_t *cert)
     if (SSFX509IsKeyP256(cert)) return SSF_TLSC_LEAF_KEY_P256;
     if (SSFX509IsKeyP384(cert)) return SSF_TLSC_LEAF_KEY_P384;
     if (SSFX509IsKeyEd25519(cert)) return SSF_TLSC_LEAF_KEY_ED25519;
+#if _SSF_TLSC_MLDSA44
+    if (SSFX509IsKeyMLDSA44(cert)) return SSF_TLSC_LEAF_KEY_MLDSA44;
+#endif
+#if _SSF_TLSC_MLDSA65
+    if (SSFX509IsKeyMLDSA65(cert)) return SSF_TLSC_LEAF_KEY_MLDSA65;
+#endif
+#if _SSF_TLSC_MLDSA87
+    if (SSFX509IsKeyMLDSA87(cert)) return SSF_TLSC_LEAF_KEY_MLDSA87;
+#endif
     return SSF_TLSC_LEAF_KEY_UNKNOWN;
 }
 
@@ -749,6 +815,9 @@ static SSFTLSCLeafKey_t _SSFTLSCPKeyLeafType(SSFPKeyType_t type)
     case SSF_PKEY_TYPE_P256:    return SSF_TLSC_LEAF_KEY_P256;
     case SSF_PKEY_TYPE_P384:    return SSF_TLSC_LEAF_KEY_P384;
     case SSF_PKEY_TYPE_ED25519: return SSF_TLSC_LEAF_KEY_ED25519;
+    case SSF_PKEY_TYPE_MLDSA44: return SSF_TLSC_LEAF_KEY_MLDSA44;
+    case SSF_PKEY_TYPE_MLDSA65: return SSF_TLSC_LEAF_KEY_MLDSA65;
+    case SSF_PKEY_TYPE_MLDSA87: return SSF_TLSC_LEAF_KEY_MLDSA87;
     default:                    return SSF_TLSC_LEAF_KEY_UNKNOWN;
     }
 }
@@ -879,7 +948,8 @@ static bool _SSFTLSCBuildClientHello(SSFTLSCSession_t *s, const uint8_t random[3
 #define _SSF_TLSC_NGROUPS (1u + (_SSF_TLSC_PQ ? 1u : 0u) + (_SSF_TLSC_P256 ? 1u : 0u) + \
                            (_SSF_TLSC_P384 ? 1u : 0u))
 #define _SSF_TLSC_NSIGALGS ((_SSF_TLSC_P256 ? 1u : 0u) + (_SSF_TLSC_P384 ? 1u : 0u) + \
-                            (_SSF_TLSC_PSS ? 2u : 0u) + (_SSF_TLSC_PKCS1 ? 2u : 0u) + 1u)
+                            (_SSF_TLSC_PSS ? 2u : 0u) + (_SSF_TLSC_PKCS1 ? 2u : 0u) + 1u + \
+                            (SSF_TLSC_MLDSA_CH_EXTRA / 2u))
     _SSFTLSCW16(&w, SSF_TLS_EXT_SUPPORTED_GROUPS);
     _SSFTLSCW16(&w, (uint16_t)(2u + (2u * _SSF_TLSC_NGROUPS)));
     _SSFTLSCW16(&w, (uint16_t)(2u * _SSF_TLSC_NGROUPS));
@@ -897,6 +967,16 @@ static bool _SSFTLSCBuildClientHello(SSFTLSCSession_t *s, const uint8_t random[3
     _SSFTLSCW16(&w, SSF_TLS_EXT_SIGNATURE_ALGS);
     _SSFTLSCW16(&w, (uint16_t)(2u + (2u * _SSF_TLSC_NSIGALGS)));
     _SSFTLSCW16(&w, (uint16_t)(2u * _SSF_TLSC_NSIGALGS));
+    /* ML-DSA first, smallest set first (mldsa_plan.txt X03) */
+#if _SSF_TLSC_MLDSA44
+    _SSFTLSCW16(&w, SSF_TLS_SIG_MLDSA44);
+#endif
+#if _SSF_TLSC_MLDSA65
+    _SSFTLSCW16(&w, SSF_TLS_SIG_MLDSA65);
+#endif
+#if _SSF_TLSC_MLDSA87
+    _SSFTLSCW16(&w, SSF_TLS_SIG_MLDSA87);
+#endif
 #if _SSF_TLSC_P256
     _SSFTLSCW16(&w, SSF_TLS_SIG_ECDSA_SECP256R1_SHA256);
 #endif
@@ -1626,6 +1706,9 @@ static void _SSFTLSCVerifySigWork(void *ctx)
 {
     SSFTLSCCryptoWork_t *w = (SSFTLSCCryptoWork_t *)ctx;
     bool verified = false;
+#if _SSF_TLSC_MLDSA
+    SSFMLDSAParam_t mldsaSet;
+#endif
 
     SSF_REQUIRE(w != NULL);
 
@@ -1672,6 +1755,16 @@ static void _SSFTLSCVerifySigWork(void *ctx)
                                    SSF_RSA_HASH_SHA384,
                                    w->contentHash, 48, 48u,
                                    w->sigData, (size_t)w->sigDataLen);
+    }
+#endif
+#if _SSF_TLSC_MLDSA
+    else if (_SSFTLSCMldsaParam(w->sigScheme, &mldsaSet))
+    {
+        /* No, ML-DSA over the raw content with the empty context; a key or signature of */
+        /* another length fails                                                          */
+        verified = SSFMLDSAVerify(mldsaSet, w->leafPubKey, (size_t)w->leafPubKeyLen,
+                                  w->contentHash, w->contentHashLen, NULL, 0, w->sigData,
+                                  (size_t)w->sigDataLen);
     }
 #endif
     /* No, any other scheme, rsa_pkcs1_* included, fails (RFC 8446 4.2.3) */
@@ -2442,6 +2535,7 @@ static SSFTLSIOResult_t _SSFTLSCSendHandshakeOnce(SSFTLSCSession_t *s, const uin
     if (chunk > SSF_TLSC_HSBUF_SIZE) chunk = SSF_TLSC_HSBUF_SIZE;
     for (;;)
     {
+        const uint8_t *piece = s->hsBuf;
         size_t n = 0;
 
         /* Is a new record to be cut? */
@@ -2451,7 +2545,12 @@ static SSFTLSIOResult_t _SSFTLSCSendHandshakeOnce(SSFTLSCSession_t *s, const uin
             if (s->certSendOff >= msgLen) return SSF_TLS_IO_SUCCESS;
             n = msgLen - s->certSendOff;
             if (n > chunk) n = chunk;
-            if (msg != NULL) memcpy(s->hsBuf, &msg[s->certSendOff], n);
+            if (msg == s->hsBuf)
+            {
+                /* The message is in hsBuf itself (an ML-DSA flight): sent from where it is */
+                piece = &s->hsBuf[s->certSendOff];
+            }
+            else if (msg != NULL) memcpy(s->hsBuf, &msg[s->certSendOff], n);
             else
             {
                 /* The Certificate message is generated from the chain as it is cut */
@@ -2460,9 +2559,9 @@ static SSFTLSIOResult_t _SSFTLSCSendHandshakeOnce(SSFTLSCSession_t *s, const uin
             }
             s->certSendOff += (uint32_t)n;
         }
-        r = _SSFTLSCSendEncRecordOnce(s, SSF_TLS_CT_HANDSHAKE, s->hsBuf, n);
+        r = _SSFTLSCSendEncRecordOnce(s, SSF_TLS_CT_HANDSHAKE, piece, n);
         /* Is a staged Finished piece encrypted or failed, so it can be wiped? */
-        if ((msg != NULL) && (r != SSF_TLS_IO_WANT_WRITE))
+        if ((msg != NULL) && (msg != s->hsBuf) && (r != SSF_TLS_IO_WANT_WRITE))
         {
             _SSF_TLSC_SCRUB_N("clientFlightPiece", s->hsBuf, chunk);
         }
@@ -2540,6 +2639,35 @@ static SSF_NOINLINE bool _SSFTLSCSignClientCV(const SSFTLSCSession_t *s, uint16_
         break;
     }
 #endif /* _SSF_TLSC_PSS */
+#if _SSF_TLSC_MLDSA_SIGN
+    case SSF_TLS_SIG_MLDSA44:
+    case SSF_TLS_SIG_MLDSA65:
+    case SSF_TLS_SIG_MLDSA87:
+    {
+        /* Pure ML-DSA, hedged, over the content with the empty context (draft 3.2) */
+        SSFMLDSAParam_t p;
+
+        if (!_SSFTLSCMldsaParam(scheme, &p)) return false;
+        sigLen = (scheme == SSF_TLS_SIG_MLDSA44) ? SSF_MLDSA_44_SIG_SIZE :
+                 ((scheme == SSF_TLS_SIG_MLDSA65) ? SSF_MLDSA_65_SIG_SIZE :
+                  SSF_MLDSA_87_SIG_SIZE);
+        if (sigSize < sigLen) return false;
+        /* Is the key held as its seed? */
+        if (k->privLen == SSF_MLDSA_SEED_SIZE)
+        {
+            /* Yes */
+            ok = SSFMLDSASignFromSeed(p, k->priv, content, contentLen, NULL, 0, sig, sigSize);
+        }
+        else if (k->mldsaSk != NULL)
+        {
+            /* No, as its expanded key */
+            ok = SSFMLDSASign(p, k->mldsaSk, k->mldsaSkLen, content, contentLen, NULL, 0, sig,
+                              sigSize);
+        }
+        else { /* Neither: not a key ssfpkey made */ }
+        break;
+    }
+#endif /* _SSF_TLSC_MLDSA_SIGN */
     default:
         return false;
     }
@@ -2612,6 +2740,18 @@ static SSF_NOINLINE bool _SSFTLSCClientCertMatchesKey(const uint8_t *der, uint32
                (n1Len == n2Len) && (memcmp(n1, n2, n1Len) == 0) &&
                (e1Len == e2Len) && (memcmp(e1, e2, e1Len) == 0);
     }
+#if _SSF_TLSC_MLDSA_SIGN
+    /* Is it an ML-DSA key, which holds tr, the hash of its public key (FIPS 204 6.1)? */
+    if ((key->type == SSF_PKEY_TYPE_MLDSA44) || (key->type == SSF_PKEY_TYPE_MLDSA65) ||
+        (key->type == SSF_PKEY_TYPE_MLDSA87))
+    {
+        /* Yes, compare the hash of the certificate's key */
+        uint8_t tr[SSF_PKEY_MLDSA_TR_SIZE];
+
+        SSFSHAKE256(leaf.pubKey, leaf.pubKeyLen, tr, sizeof(tr));
+        return (key->pubLen == sizeof(tr)) && (memcmp(tr, key->pub, sizeof(tr)) == 0);
+    }
+#endif /* _SSF_TLSC_MLDSA_SIGN */
     /* No, compare the public key bytes */
     return (leaf.pubKeyLen == key->pubLen) && (memcmp(leaf.pubKey, key->pub, key->pubLen) == 0);
 }
@@ -2665,6 +2805,15 @@ static bool _SSFTLSCCertSigInList(const SSFX509Cert_t *cert, const uint8_t *algs
         return _SSFTLSCSchemeInList(SSF_TLS_SIG_RSA_PSS_RSAE_SHA384, algs, algsLen) ||
                _SSFTLSCSchemeInList(0x080au, algs, algsLen);
     }
+#if _SSF_TLSC_MLDSA44
+    if (SSFX509IsSigMLDSA44(cert)) return _SSFTLSCSchemeInList(SSF_TLS_SIG_MLDSA44, algs, algsLen);
+#endif
+#if _SSF_TLSC_MLDSA65
+    if (SSFX509IsSigMLDSA65(cert)) return _SSFTLSCSchemeInList(SSF_TLS_SIG_MLDSA65, algs, algsLen);
+#endif
+#if _SSF_TLSC_MLDSA87
+    if (SSFX509IsSigMLDSA87(cert)) return _SSFTLSCSchemeInList(SSF_TLS_SIG_MLDSA87, algs, algsLen);
+#endif
     return false;                                            /* Not a scheme the client knows */
 }
 
@@ -3117,6 +3266,15 @@ static bool _SSFTLSCParseCertificateVerify(const uint8_t *body, size_t bodyLen,
     case SSF_TLS_SIG_RSA_PSS_RSAE_SHA256:
     case SSF_TLS_SIG_ECDSA_SECP384R1_SHA384:
     case SSF_TLS_SIG_RSA_PSS_RSAE_SHA384:
+#if _SSF_TLSC_MLDSA44
+    case SSF_TLS_SIG_MLDSA44:
+#endif
+#if _SSF_TLSC_MLDSA65
+    case SSF_TLS_SIG_MLDSA65:
+#endif
+#if _SSF_TLSC_MLDSA87
+    case SSF_TLS_SIG_MLDSA87:
+#endif
         break;
     default:
         return false;
@@ -3178,7 +3336,7 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvCV(SSFTLSCSession_t *session)
             uint8_t contentHash[SSF_TLS_MAX_HASH_SIZE];
             const uint8_t *leafPubKey = session->hsScratch.leafPubKey;
             size_t leafPubKeyLen = session->hsScratchLen;
-            bool isEd25519;
+            bool isRaw;
             size_t sigHashLen = 0;
 
             uint8_t alert;
@@ -3209,9 +3367,10 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvCV(SSFTLSCSession_t *session)
                                        sigScheme, leafPubKeyLen);
 
             /* The content embeds the suite's transcript hash; the scheme's own hash then signs */
-            isEd25519 = (sigScheme == SSF_TLS_SIG_ED25519);
-            /* Is the scheme Ed25519? */
-            if (isEd25519)
+            isRaw = ((sigScheme == SSF_TLS_SIG_ED25519) || (sigScheme == SSF_TLS_SIG_MLDSA44) ||
+                     (sigScheme == SSF_TLS_SIG_MLDSA65) || (sigScheme == SSF_TLS_SIG_MLDSA87));
+            /* Is the scheme Ed25519 or ML-DSA, which hash the content themselves? */
+            if (isRaw)
             {
                 /* Yes, no pre-hash */
             }
@@ -3242,8 +3401,8 @@ static SSFTLSIOResult_t _SSFTLSCHandleRecvCV(SSFTLSCSession_t *session)
             {
                 session->cryptoWork.session = session;
                 session->cryptoWork.sigScheme = sigScheme;
-                /* Is the scheme Ed25519, verified over the raw content? */
-                if (isEd25519)
+                /* Is the scheme Ed25519 or ML-DSA, verified over the raw content? */
+                if (isRaw)
                 {
                     /* Yes, store the content itself */
                     if (signContentLen > sizeof(session->cryptoWork.contentHash))
@@ -3318,25 +3477,49 @@ static void _SSFTLSCEnterAppSendKeys(SSFTLSCSession_t *s)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Internal: returns where the client CertificateVerify and Finished are built, and the room:    */
+/* hsScratch, or for an ML-DSA scheme hsBuf, idle once the server Finished is processed and      */
+/* the client Certificate sent (mldsa_plan.txt X05).                                             */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t *_SSFTLSCClientFlight(SSFTLSCSession_t *s, size_t *sizeOut)
+{
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(sizeOut != NULL);
+
+#if _SSF_TLSC_MLDSA_SIGN
+    if ((s->clientScheme == SSF_TLS_SIG_MLDSA44) || (s->clientScheme == SSF_TLS_SIG_MLDSA65) ||
+        (s->clientScheme == SSF_TLS_SIG_MLDSA87))
+    {
+        *sizeOut = SSF_TLSC_HSBUF_SIZE;
+        return s->hsBuf;
+    }
+#endif
+    *sizeOut = sizeof(s->hsScratch.clientFlight);
+    return s->hsScratch.clientFlight;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Internal: SIGN_CV crypto step; signs the CertificateVerify and appends the client Finished    */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE bool _SSFTLSCSignCVStep(SSFTLSCSession_t *s)
 {
     uint8_t thash[SSF_TLS_MAX_HASH_SIZE];
+    uint8_t *flight;
+    size_t flightSize;
     size_t cvLen;
 
     SSF_REQUIRE(s != NULL);
 
+    flight = _SSFTLSCClientFlight(s, &flightSize);
     SSFTLSTranscriptHash(&s->transcript, thash, sizeof(thash));
-    if (!_SSFTLSCSignClientCV(s, s->clientScheme, thash, s->hashLen, s->hsScratch.clientFlight,
-                              sizeof(s->hsScratch.clientFlight) - (4u + SSF_TLS_MAX_HASH_SIZE),
-                              &cvLen))
+    if (!_SSFTLSCSignClientCV(s, s->clientScheme, thash, s->hashLen, flight,
+                              flightSize - (4u + SSF_TLS_MAX_HASH_SIZE), &cvLen))
     {
         SSF_TLS_TRACE_CRYPTO_ERROR(&s->trace, "Client CertificateVerify signing failed");
         return false;
     }
-    SSFTLSTranscriptUpdate(&s->transcript, s->hsScratch.clientFlight, cvLen);
-    s->hsScratchLen = cvLen + _SSFTLSCBuildClientFinished(s, &s->hsScratch.clientFlight[cvLen]);
+    SSFTLSTranscriptUpdate(&s->transcript, flight, cvLen);
+    s->hsScratchLen = cvLen + _SSFTLSCBuildClientFinished(s, &flight[cvLen]);
     SSF_TLS_TRACE_CRYPTO_INFO(&s->trace, "Client CertificateVerify signed (scheme 0x%04x)",
                               s->clientScheme);
     return true;
@@ -3786,11 +3969,15 @@ static SSFNetIOResult_t _SSFTLSCDrive(SSFTLSCSession_t *s)
             return SSF_NET_IO_WANT_WRITE;      /* The signature was this call's step */
 
         case SSF_TLSC_HS_SEND_CV_FIN:
-            r = _SSFTLSCSendHandshakeOnce(s, s->hsScratch.clientFlight, s->hsScratchLen);
+        {
+            size_t flightSize;
+            uint8_t *flight = _SSFTLSCClientFlight(s, &flightSize);
+
+            r = _SSFTLSCSendHandshakeOnce(s, flight, s->hsScratchLen);
             if (r == SSF_TLS_IO_WANT_WRITE) return SSF_NET_IO_WANT_WRITE;
             /* The Finished is now encrypted in sendRecordBuf, or the connection is failing */
-            _SSF_TLSC_SCRUB_N("clientFlight", s->hsScratch.clientFlight,
-                              sizeof(s->hsScratch.clientFlight));
+            _SSF_TLSC_SCRUB_N("clientFlight", flight, flightSize);
+        }
             if (r != SSF_TLS_IO_SUCCESS) return _SSFTLSCFail(s);
             _SSFTLSCEnterAppSendKeys(s);
             s->hsBufLen = 0;
@@ -4331,6 +4518,9 @@ static bool _SSFTLSCCanSignWithKey(SSFPKeyType_t type)
     case SSF_PKEY_TYPE_P384:    return (_SSF_TLSC_P384 && _SSF_TLSC_ECDSA_SIGN);
     case SSF_PKEY_TYPE_RSA:     return _SSF_TLSC_PSS;
     case SSF_PKEY_TYPE_ED25519: return true;
+    case SSF_PKEY_TYPE_MLDSA44: return (_SSF_TLSC_MLDSA44 && _SSF_TLSC_MLDSA_SIGN);
+    case SSF_PKEY_TYPE_MLDSA65: return (_SSF_TLSC_MLDSA65 && _SSF_TLSC_MLDSA_SIGN);
+    case SSF_PKEY_TYPE_MLDSA87: return (_SSF_TLSC_MLDSA87 && _SSF_TLSC_MLDSA_SIGN);
     default:                    return false;
     }
 }

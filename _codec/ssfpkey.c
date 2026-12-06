@@ -38,6 +38,7 @@
 #include "ssfecdsa.h"
 #include "ssfed25519.h"
 #include "ssfrsa.h"
+#include "ssfmldsa.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Local defines                                                                                 */
@@ -47,10 +48,20 @@
 #define SSF_PKEY_TAG_EC_CURVE ((uint16_t)0xA0u) /* ECPrivateKey parameters [0] EXPLICIT          */
 #define SSF_PKEY_TAG_EC_PUB   ((uint16_t)0xA1u) /* ECPrivateKey publicKey [1] EXPLICIT           */
 
+#define SSF_PKEY_TAG_MLDSA_SEED ((uint16_t)0x80u) /* ML-DSA-PrivateKey seed [0] IMPLICIT OCTETS */
+#define SSF_PKEY_MLDSA_TR_AT (64u) /* tr in an expanded key: rho || K || tr || ... (FIPS 204) */
+
+/* ML-DSA private keys need the signing half of ssfmldsa */
+#define _SSF_PKEY_MLDSA (SSF_MLDSA_ENABLE && (SSF_MLDSA_CONFIG_ENABLE_SIGN == 1))
+
 /* OID value bytes */
 static const uint8_t _ssfPKeyOidRSA[] = { 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01 };
 static const uint8_t _ssfPKeyOidEC[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01 };
 static const uint8_t _ssfPKeyOidEd25519[] = { 0x2B, 0x65, 0x70 };
+#if _SSF_PKEY_MLDSA
+/* id-ml-dsa-44 / 65 / 87 are this stem then 0x11 / 0x12 / 0x13 (RFC 9881 2) */
+static const uint8_t _ssfPKeyOidMLDSAStem[] = { 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03 };
+#endif
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
 static const uint8_t _ssfPKeyOidP256[] = { 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07 };
 #endif
@@ -195,6 +206,138 @@ static bool _SSFPKeyDecodePKCS1(const uint8_t *der, size_t derLen, SSFPKey_t *ke
 #endif /* SSF_RSA_ANY_ENABLED */
 }
 
+#if _SSF_PKEY_MLDSA
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true and the parameter set and expanded key size of an ML-DSA key type that is built. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPKeyMLDSASet(SSFPKeyType_t type, SSFMLDSAParam_t *pOut, size_t *skSizeOut)
+{
+    SSF_REQUIRE(pOut != NULL);
+    SSF_REQUIRE(skSizeOut != NULL);
+
+    switch (type)
+    {
+#if SSF_MLDSA_CONFIG_ENABLE_44 == 1
+    case SSF_PKEY_TYPE_MLDSA44:
+        *pOut = SSF_MLDSA_PARAM_44;
+        *skSizeOut = SSF_MLDSA_44_SK_SIZE;
+        return true;
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_65 == 1
+    case SSF_PKEY_TYPE_MLDSA65:
+        *pOut = SSF_MLDSA_PARAM_65;
+        *skSizeOut = SSF_MLDSA_65_SK_SIZE;
+        return true;
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_87 == 1
+    case SSF_PKEY_TYPE_MLDSA87:
+        *pOut = SSF_MLDSA_PARAM_87;
+        *skSizeOut = SSF_MLDSA_87_SK_SIZE;
+        return true;
+#endif
+    default:
+        return false;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets a wiped key from an ML-DSA seed, an expanded key, or both when they agree (RFC 9881 6).  */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static bool _SSFPKeyMLDSASetKey(SSFPKeyType_t type, const uint8_t *seedOpt, const uint8_t *skOpt,
+                                size_t skLen, SSFPKey_t *key)
+{
+    uint8_t expanded[SSF_MLDSA_MAX_SK_SIZE];
+    SSFMLDSAParam_t p;
+    size_t skSize;
+    bool ok;
+
+    SSF_REQUIRE((seedOpt != NULL) || (skOpt != NULL));
+    SSF_REQUIRE(key != NULL);
+
+    if (!_SSFPKeyMLDSASet(type, &p, &skSize)) return false;
+    /* Is there a seed? */
+    if (seedOpt != NULL)
+    {
+        /* Yes, the key is the seed; an expanded key beside it must be the seed's own */
+        SSFMLDSAExpandKey(p, seedOpt, NULL, 0, expanded, sizeof(expanded));
+        ok = ((skOpt == NULL) ||
+              ((skLen == skSize) && SSFCryptCTMemEq(expanded, skOpt, skSize)));
+        if (ok)
+        {
+            memcpy(key->priv, seedOpt, SSF_MLDSA_SEED_SIZE);
+            key->privLen = SSF_MLDSA_SEED_SIZE;
+            memcpy(key->pub, &expanded[SSF_PKEY_MLDSA_TR_AT], SSF_PKEY_MLDSA_TR_SIZE);
+        }
+        SSFCryptSecureZero(expanded, sizeof(expanded));
+    }
+    else
+    {
+        /* No, the expanded key stays where it is once it is found consistent */
+        ok = SSFMLDSACheckSecretKey(p, skOpt, skLen);
+        if (ok)
+        {
+            key->mldsaSk = skOpt;
+            key->mldsaSkLen = skLen;
+            memcpy(key->pub, &skOpt[SSF_PKEY_MLDSA_TR_AT], SSF_PKEY_MLDSA_TR_SIZE);
+        }
+    }
+    if (ok)
+    {
+        key->pubLen = SSF_PKEY_MLDSA_TR_SIZE;
+        key->type = type;
+    }
+    return ok;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Decodes ML-DSA-PrivateKey: CHOICE of seed [0], expandedKey, or both in a SEQUENCE (RFC 9881   */
+/* 6); a seed and expanded key that disagree are refused.                                        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPKeyDecodeMLDSA(const uint8_t *inner, uint32_t innerLen, SSFPKeyType_t type,
+                                SSFPKey_t *key)
+{
+    SSFASN1Cursor_t c = { inner, innerLen };
+    SSFASN1Cursor_t both;
+    SSFASN1Cursor_t next;
+    const uint8_t *seed = NULL;
+    const uint8_t *sk = NULL;
+    uint32_t seedLen = 0;
+    uint32_t skLen = 0;
+    uint16_t tag;
+
+    SSF_REQUIRE(inner != NULL);
+    SSF_REQUIRE(key != NULL);
+
+    if (!SSFASN1DecPeekTag(&c, &tag)) return false;
+    /* Is it the seed form? */
+    if (tag == SSF_PKEY_TAG_MLDSA_SEED)
+    {
+        /* Yes */
+        if (!SSFASN1DecGetTLV(&c, &tag, &seed, &seedLen, &next)) return false;
+    }
+    else if (tag == SSF_ASN1_TAG_OCTET_STRING)
+    {
+        /* No, the expanded key form */
+        if (!SSFASN1DecGetOctetString(&c, &sk, &skLen, &next)) return false;
+    }
+    else if (tag == SSF_ASN1_TAG_SEQUENCE)
+    {
+        /* No, both */
+        if ((!SSFASN1DecOpenConstructed(&c, SSF_ASN1_TAG_SEQUENCE, &both, &next)) ||
+            (!SSFASN1DecGetOctetString(&both, &seed, &seedLen, &both)) ||
+            (!SSFASN1DecGetOctetString(&both, &sk, &skLen, &both)) ||
+            (!SSFASN1DecIsEmpty(&both))) return false;
+    }
+    else return false;
+    if ((!SSFASN1DecIsEmpty(&next)) || ((seed != NULL) && (seedLen != SSF_MLDSA_SEED_SIZE)))
+    {
+        return false;
+    }
+    return _SSFPKeyMLDSASetKey(type, seed, sk, skLen, key);
+}
+#endif /* _SSF_PKEY_MLDSA */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Decodes PKCS#8 PrivateKeyInfo (v1) / OneAsymmetricKey (v2), RFC 5208 / RFC 5958.              */
 /* --------------------------------------------------------------------------------------------- */
@@ -217,6 +360,7 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
     bool isRSA;
     bool isEC;
     bool isEd;
+    SSFPKeyType_t mldsaType = SSF_PKEY_TYPE_NONE;
 
     SSF_REQUIRE(der != NULL);
     SSF_REQUIRE(key != NULL);
@@ -227,7 +371,8 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
     /* Is the version missing or not v1 or v2? */
     if ((!SSFASN1DecGetIntU64(&seq, &version, &seq)) || (version > 1u)) return false;
 
-    /* AlgorithmIdentifier: RSA with NULL, EC with a named curve, Ed25519 with nothing */
+    /* AlgorithmIdentifier: RSA with NULL, EC with a named curve, Ed25519 and ML-DSA with */
+    /* nothing                                                                            */
     if (!SSFASN1DecOpenConstructed(&seq, SSF_ASN1_TAG_SEQUENCE, &alg, &seq)) return false;
     if (!SSFASN1DecGetOIDRaw(&alg, &oid, &oidLen, &alg)) return false;
     isRSA = _SSFPKeyOidIs(oid, oidLen, _ssfPKeyOidRSA, sizeof(_ssfPKeyOidRSA));
@@ -235,8 +380,22 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
     isEd = _SSFPKeyOidIs(oid, oidLen, _ssfPKeyOidEd25519, sizeof(_ssfPKeyOidEd25519));
     if ((isRSA) && (!SSFASN1DecGetNull(&alg, &alg))) return false;
     if ((isEC) && (!SSFASN1DecGetOIDRaw(&alg, &curveOid, &curveOidLen, &alg))) return false;
+#if _SSF_PKEY_MLDSA
+    /* Is it one of the three ML-DSA OIDs? */
+    if ((oidLen == (sizeof(_ssfPKeyOidMLDSAStem) + 1u)) &&
+        (memcmp(oid, _ssfPKeyOidMLDSAStem, sizeof(_ssfPKeyOidMLDSAStem)) == 0))
+    {
+        /* Yes, the last byte names the set */
+        uint8_t last = oid[sizeof(_ssfPKeyOidMLDSAStem)];
+
+        if (last == 0x11u) mldsaType = SSF_PKEY_TYPE_MLDSA44;
+        else if (last == 0x12u) mldsaType = SSF_PKEY_TYPE_MLDSA65;
+        else if (last == 0x13u) mldsaType = SSF_PKEY_TYPE_MLDSA87;
+    }
+#endif /* _SSF_PKEY_MLDSA */
     /* Is the algorithm unknown or followed by unexpected parameters? */
-    if ((!(isRSA || isEC || isEd)) || (!SSFASN1DecIsEmpty(&alg))) return false;
+    if ((!(isRSA || isEC || isEd || (mldsaType != SSF_PKEY_TYPE_NONE))) ||
+        (!SSFASN1DecIsEmpty(&alg))) return false;
 
     if (!SSFASN1DecGetOctetString(&seq, &inner, &innerLen, &seq)) return false;
 
@@ -265,6 +424,15 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
         if (pub != NULL) return false;
         return _SSFPKeyDecodePKCS1(inner, innerLen, key);
     }
+#if _SSF_PKEY_MLDSA
+    /* Is the key ML-DSA? */
+    if (mldsaType != SSF_PKEY_TYPE_NONE)
+    {
+        /* Yes, refuse a public key, which only a key generation could check */
+        if (pub != NULL) return false;
+        return _SSFPKeyDecodeMLDSA(inner, innerLen, mldsaType, key);
+    }
+#endif /* _SSF_PKEY_MLDSA */
     /* Is the key EC? */
     if (isEC)
     {
@@ -446,6 +614,33 @@ bool SSFPKeyFromECPriv(SSFPKeyType_t type, const uint8_t *priv, size_t privLen,
     keyOut->privLen = size;
     keyOut->type = type;
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Builds an ML-DSA key from its seed or its expanded key; see ssfpkey.h.                        */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFPKeyFromMLDSA(SSFPKeyType_t type, const uint8_t *key, size_t keyLen, SSFPKey_t *keyOut)
+{
+    bool ok = false;
+
+    SSF_REQUIRE(key != NULL);
+    SSF_REQUIRE(keyOut != NULL);
+    SSF_REQUIRE((type == SSF_PKEY_TYPE_MLDSA44) || (type == SSF_PKEY_TYPE_MLDSA65) ||
+                (type == SSF_PKEY_TYPE_MLDSA87));
+    SSF_REQUIRE(((uintptr_t)key >= ((uintptr_t)keyOut + sizeof(*keyOut))) ||
+                (((uintptr_t)key + keyLen) <= (uintptr_t)keyOut));
+
+    SSFPKeyWipe(keyOut);
+#if _SSF_PKEY_MLDSA
+    /* Is it a seed? */
+    if (keyLen == SSF_MLDSA_SEED_SIZE) ok = _SSFPKeyMLDSASetKey(type, key, NULL, 0, keyOut);
+    else ok = _SSFPKeyMLDSASetKey(type, NULL, key, keyLen, keyOut);
+#else
+    (void)type;
+    (void)keyLen;
+#endif /* _SSF_PKEY_MLDSA */
+    if (!ok) SSFPKeyWipe(keyOut);
+    return ok;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -735,8 +930,8 @@ static bool _SSFPKeyIsEncodable(const SSFPKey_t *key, SSFPKeyFormat_t format)
                 (key->rsaDerLen > 0u) && (key->rsaDerLen <= 0xFFFFu) && (key->privLen == 0u) &&
                 (key->pubLen == 0u));
     }
-    /* Not RSA: no RSA fields */
-    if ((key->rsaDer != NULL) || (key->rsaDerLen != 0u)) return false;
+    /* Not RSA: no RSA fields; an ML-DSA key has no encoding here */
+    if ((key->rsaDer != NULL) || (key->rsaDerLen != 0u) || (key->mldsaSk != NULL)) return false;
     /* Is the key Ed25519? */
     if (key->type == SSF_PKEY_TYPE_ED25519)
     {

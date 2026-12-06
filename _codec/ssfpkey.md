@@ -4,12 +4,15 @@
 
 Decodes an unencrypted private key file, PEM or DER, into the form the SSF signing functions
 take: a PKCS#1 `RSAPrivateKey` for [`SSFRSASignPSS()`](../_crypto/ssfrsa.md), a curve-size
-scalar for [`SSFECDSASign()`](../_crypto/ssfecdsa.md), or a seed and public key for
-[`SSFEd25519Sign()`](../_crypto/ssfed25519.md). Every key is validated before it is returned.
+scalar for [`SSFECDSASign()`](../_crypto/ssfecdsa.md), a seed and public key for
+[`SSFEd25519Sign()`](../_crypto/ssfed25519.md), or an ML-DSA seed or expanded key for
+[`SSFMLDSASignFromSeed()` / `SSFMLDSASign()`](../_crypto/ssfmldsa.md). Every key is validated
+before it is returned.
 No filesystem access: the input is a buffer the caller supplies. A P-256 / P-384 key can also
 be rebuilt from its raw scalar alone with [`SSFPKeyFromECPriv()`](#ssfpkeyfromecpriv), so a
 device can store just the 32 or 48 bytes that [`SSFECDSAKeyGen()`](../_crypto/ssfecdsa.md)
-produced. It also writes a key back out, as DER or PEM, in the layouts OpenSSL writes
+produced, and an ML-DSA key from its 32-byte seed or its expanded key with
+[`SSFPKeyFromMLDSA()`](#ssfpkeyfrommldsa). It also writes a key back out, as DER or PEM, in the layouts OpenSSL writes
 ([`SSFPKeyEncodeDER()`](#ssfpkeyencodeder), [`SSFPKeyEncodePEM()`](#ssfpkeyencodepem)), so a
 key generated on the device can be stored in a standard format or exported for tools.
 Public key files ("PUBLIC KEY") are decoded by [`ssfx509`](ssfx509.md#ssfx509decodepubkeypem),
@@ -27,7 +30,8 @@ for verification.
 - [`ssfasn1`](ssfasn1.md) — DER parsing
 - [`ssfpem`](ssfpem.md) — PEM blocks (only `SSFPKeyDecodePEM()` and `SSFPKeyEncodePEM()`)
 - [`ssfecdsa`](../_crypto/ssfecdsa.md), [`ssfed25519`](../_crypto/ssfed25519.md),
-  [`ssfrsa`](../_crypto/ssfrsa.md) — key validation and public-key derivation
+  [`ssfrsa`](../_crypto/ssfrsa.md), [`ssfmldsa`](../_crypto/ssfmldsa.md) — key validation and
+  public-key derivation
 - [`ssfcrypt`](../_crypto/ssfcrypt.md) — `SSFCryptSecureZero()`
 
 <a id="notes"></a>
@@ -38,7 +42,7 @@ for verification.
 
   | Format | PEM label | Keys | Encoder `SSFPKeyFormat_t` |
   |---|---|---|---|
-  | PKCS#8 `PrivateKeyInfo` v1 / `OneAsymmetricKey` v2 (RFC 5208, RFC 5958) | `PRIVATE KEY` | RSA, P-256, P-384, Ed25519 (RFC 8410) | `SSF_PKEY_FORMAT_PKCS8` (writes v1) |
+  | PKCS#8 `PrivateKeyInfo` v1 / `OneAsymmetricKey` v2 (RFC 5208, RFC 5958) | `PRIVATE KEY` | RSA, P-256, P-384, Ed25519 (RFC 8410), ML-DSA-44 / 65 / 87 (RFC 9881; decoded only) | `SSF_PKEY_FORMAT_PKCS8` (writes v1) |
   | SEC 1 `ECPrivateKey` (RFC 5915) | `EC PRIVATE KEY` | P-256, P-384 | `SSF_PKEY_FORMAT_SEC1` |
   | PKCS#1 `RSAPrivateKey` (RFC 8017) | `RSA PRIVATE KEY` | RSA 2048 to 4096 bits ([`ssfrsa`](../_crypto/ssfrsa.md)) | `SSF_PKEY_FORMAT_PKCS1` |
 
@@ -60,14 +64,36 @@ for verification.
   consistent). Ed25519: a 32-byte seed. A standalone SEC 1 key must name its curve; under
   PKCS#8 the curve may come from the wrapper, and if both name one they must agree. Framing is
   exact: no trailing bytes at any level.
+- **ML-DSA keys** (RFC 9881 6; a build of [`ssfmldsa`](../_crypto/ssfmldsa.md) with signing,
+  and the key's parameter set enabled). The PKCS#8 `privateKey` holds one of three forms, all
+  decoded:
+
+  | Form | Content | DER size, ML-DSA-44 / 65 / 87 | Result |
+  |---|---|---|---|
+  | `seed` | the 32-byte seed | 54 | the seed in `priv` |
+  | `expandedKey` | the FIPS 204 private key | 2,588 / 4,060 / 4,924 | `mldsaSk` points at it in the DER |
+  | `both` | the seed, then the expanded key | 2,626 / 4,098 / 4,962 | the seed in `priv` |
+
+  A `both` key is expanded from its seed and compared with the expanded key in the file; one
+  that differs is refused (RFC 9881 8.2). An expanded key alone is checked with
+  [`SSFMLDSACheckSecretKey()`](../_crypto/ssfmldsa.md): its length, the range of its secret
+  vectors and that its public-key hash and `t0` follow from the rest. The AlgorithmIdentifier
+  must have no parameters, and a PKCS#8 v2 public key is refused. `pub` holds `tr`, the 64-byte
+  SHAKE256 hash of the public key (FIPS 204 Algorithm 6), not the public key itself, which is
+  1,312 to 2,592 bytes: a certificate is matched to the key by hashing its public key. Prefer
+  the seed form: it is the smallest, it is what `openssl genpkey` can write
+  (`-provparam ml-dsa.output_formats=seed-only`), and the key then needs no memory outside the
+  `SSFPKey_t`. ML-DSA keys are not encoded: `SSFPKeyEncodeDER()` returns `false` for one.
 - **Public key check.** EC and Ed25519 keys always come back with their public key, derived
   from the private key. If the file also holds one (SEC 1 `[1]`, PKCS#8 v2 `[1]`) it must be
   equal, uncompressed for EC; a mismatched or corrupted file fails at load rather than at first
   use. RSA files carrying a PKCS#8 v2 public key are refused, since checking it would need it
   re-encoded; no common tool writes one.
-- **Where the key lives.** For EC and Ed25519 the key is copied into the `SSFPKey_t`. For RSA,
-  `rsaDer` points into the DER that was decoded (the input for `SSFPKeyDecodeDER()`, `derBuf`
-  for `SSFPKeyDecodePEM()`), so that buffer must outlive the key. After a failed decode, or
+- **Where the key lives.** For EC, Ed25519 and an ML-DSA seed the key is copied into the
+  `SSFPKey_t`. For RSA, `rsaDer` points into the DER that was decoded (the input for
+  `SSFPKeyDecodeDER()`, `derBuf` for `SSFPKeyDecodePEM()`), so that buffer must outlive the key;
+  so does `mldsaSk` for an ML-DSA key given as its expanded key alone (for
+  `SSFPKeyFromMLDSA()`, the caller's own buffer). After a failed decode, or
   `SSFPKeyWipe()`, `type` is `SSF_PKEY_TYPE_NONE`.
 - **Secret handling.** On any failure the `SSFPKey_t` is zeroed, and `SSFPKeyDecodePEM()`
   zeroes all of `derBuf`. On success `derBuf` holds the key's DER; wipe it with
@@ -102,7 +128,8 @@ for verification.
   largest is P-384 PKCS#8). An RSA key's PKCS#8 DER is its PKCS#1 DER (`rsaDerLen`) plus 26
   bytes for 2048 to 4096-bit keys; measure first to size a buffer exactly.
 - **Cost.** EC and RSA loading each cost one private-key-sized operation, a load-time cost,
-  not a per-signature one. [`SSFPKeyFromECPriv()`](#ssfpkeyfromecpriv) costs the same as
+  not a per-signature one. An ML-DSA key costs one key expansion (seed, `both`) or one
+  `SSFMLDSACheckSecretKey()` (expanded key): [ssfmldsa Cost](../_crypto/ssfmldsa.md#cost). [`SSFPKeyFromECPriv()`](#ssfpkeyfromecpriv) costs the same as
   loading an EC key: one public-key derivation (a fixed-base scalar multiplication, about the
   cost of one key generation). Encoding needs no key operation. Sizes: [Resources](#resources).
 
@@ -114,7 +141,10 @@ No options file. The curves follow `SSF_EC_CONFIG_ENABLE_P256` / `_P384`
 ([`ssfec`](../_crypto/ssfec.md)); a key on a disabled curve is refused as unknown, and
 `SSFPKeyFromECPriv()` returns false for one. RSA
 follows the `SSF_RSA_CONFIG_ENABLE_*` key sizes ([`ssfrsa`](../_crypto/ssfrsa.md)): with none
-built, an RSA key is refused, and one of a size not built fails validation. The
+built, an RSA key is refused, and one of a size not built fails validation. ML-DSA follows
+`SSF_MLDSA_CONFIG_ENABLE_44` / `_65` / `_87` and `SSF_MLDSA_CONFIG_ENABLE_SIGN`
+([`ssfmldsa`](../_crypto/ssfmldsa.md)): a key of a set not built, or any ML-DSA key in a
+verify-only build, is refused, and `SSFPKeyFromMLDSA()` returns false for one. The
 unit-test entry point is gated by `SSF_CONFIG_PKEY_UNIT_TEST` in `ssfport.h`.
 
 <a id="resources"></a>
@@ -125,9 +155,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.4–3.6 KB | — | 4.6–8.5 KB | — |
+| 3.5–4.3 KB | — | 4.6–8.5 KB | — |
 
-- **Peak Stack:** loading a private key. An RSA key is checked at the largest RSA size enabled in ssfrsa (8.4 KB at RSA-4096); an EC key costs a public-key derivation. An RSA-2048-only build peaks at 4.6 KB.
+- **Flash:** 3.6 KB without ML-DSA keys, 4.3 KB with them (measured 2026-12-06).
+- **Peak Stack:** loading a private key. An RSA key is checked at the largest RSA size enabled in ssfrsa (8.4 KB at RSA-4096); an EC key costs a public-key derivation. An RSA-2048-only build peaks at 4.6 KB. An ML-DSA key needs about 8.5 KB whatever its form: a 4.9 KB copy of the expanded key (the largest set's size) over the key expansion.
 - Encoding needs no key operation and stays under 0.5 KB.
 
 <a id="api-summary"></a>
@@ -140,11 +171,12 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 |--------|------|-------------|
 | `SSF_PKEY_MAX_PRIV_SIZE` | Constant | `48`: the largest `priv` (P-384 scalar). |
 | `SSF_PKEY_MAX_PUB_SIZE` | Constant | `97`: the largest `pub` (P-384 uncompressed point). |
+| `SSF_PKEY_MLDSA_TR_SIZE` | Constant | `64`: the `pub` of an ML-DSA key (`tr`). |
 | `SSF_PKEY_EC_DER_MAX_SIZE` | Constant | `185`: fits the DER of any EC or Ed25519 key in any format. |
 | `SSF_PKEY_EC_PEM_MAX_SIZE` | Constant | `307`: fits its PEM, NUL included. |
 | `SSFPKeyFormat_t` | Enum | `SSF_PKEY_FORMAT_PKCS8`, `_SEC1`, `_PKCS1`: the encodings the encoder writes. |
-| `SSFPKeyType_t` | Enum | `SSF_PKEY_TYPE_NONE` (`0`: no key; what a zeroed, wiped or failed-decode `SSFPKey_t` holds), `SSF_PKEY_TYPE_RSA`, `_P256`, `_P384`, `_ED25519`. |
-| `SSFPKey_t` | Struct | `type`; RSA: `rsaDer`, `rsaDerLen`; EC: `priv` / `privLen` (32 or 48-byte scalar), `pub` / `pubLen` (65 or 97-byte uncompressed point); Ed25519: `priv` (32-byte seed), `pub` (32 bytes). |
+| `SSFPKeyType_t` | Enum | `SSF_PKEY_TYPE_NONE` (`0`: no key; what a zeroed, wiped or failed-decode `SSFPKey_t` holds), `SSF_PKEY_TYPE_RSA`, `_P256`, `_P384`, `_ED25519`, `_MLDSA44`, `_MLDSA65`, `_MLDSA87`. |
+| `SSFPKey_t` | Struct | `type`; RSA: `rsaDer`, `rsaDerLen`; EC: `priv` / `privLen` (32 or 48-byte scalar), `pub` / `pubLen` (65 or 97-byte uncompressed point); Ed25519: `priv` (32-byte seed), `pub` (32 bytes); ML-DSA: `priv` (32-byte seed) or, with `privLen` 0, `mldsaSk` / `mldsaSkLen` (the expanded key, in caller memory), and `pub` (`tr`, 64 bytes). |
 
 <a id="functions"></a>
 
@@ -155,6 +187,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | [e.g.](#ex-pem) | [`bool SSFPKeyDecodePEM(pem, pemLen, derBuf, derBufSize, keyOut)`](#ssfpkeydecodepem) | Decode the one private key block of a PEM buffer |
 | | [`bool SSFPKeyDecodeDER(der, derLen, keyOut)`](#ssfpkeydecodeder) | Decode a DER private key |
 | [e.g.](#ex-fromecpriv) | [`bool SSFPKeyFromECPriv(type, priv, privLen, keyOut)`](#ssfpkeyfromecpriv) | Build a P-256 / P-384 key from its raw scalar |
+| [e.g.](#ex-frommldsa) | [`bool SSFPKeyFromMLDSA(type, key, keyLen, keyOut)`](#ssfpkeyfrommldsa) | Build an ML-DSA key from its seed or expanded key |
 | | [`void SSFPKeyWipe(key)`](#ssfpkeywipe) | Zero a key |
 | | [`bool SSFPKeyEncodeDER(key, format, derOpt, derSize, derLenOut)`](#ssfpkeyencodeder) | Encode a key as DER |
 | [e.g.](#ex-encodepem) | [`bool SSFPKeyEncodePEM(key, format, derBuf, derBufSize, pemOpt, pemSize, pemLenOut)`](#ssfpkeyencodepem) | Encode a key as one PEM block |
@@ -268,6 +301,48 @@ SSFCryptSecureZero(scalar, sizeof(scalar));
 ```
 
 ---
+
+<a id="ssfpkeyfrommldsa"></a>
+
+### [↑](#ssfpkey--private-key-codec) [`bool SSFPKeyFromMLDSA()`](#functions)
+
+```c
+bool SSFPKeyFromMLDSA(SSFPKeyType_t type, const uint8_t *key, size_t keyLen,
+                      SSFPKey_t *keyOut);
+```
+
+Builds an ML-DSA key from its 32-byte seed, as [`SSFMLDSAKeyGen()`](../_crypto/ssfmldsa.md)
+returned it, or from its expanded key. The result equals
+[`SSFPKeyDecodeDER()`](#ssfpkeydecodeder) of the same key's PKCS#8 file (`seed` or
+`expandedKey` form), so it can go anywhere a decoded key can, e.g.
+[`SSFTLSCSetClientCert()`](../_net/README.md).
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `type` | in | `SSFPKeyType_t` | `SSF_PKEY_TYPE_MLDSA44`, `_MLDSA65` or `_MLDSA87`; any other type asserts. |
+| `key` | in | `const uint8_t *` | The seed (copied) or the expanded key (checked, then kept by pointer: it must outlive `*keyOut`). Must not be `NULL` and must not overlap `*keyOut`. |
+| `keyLen` | in | `size_t` | 32 for a seed, or the set's expanded key size (2,560 / 4,032 / 4,896). |
+| `keyOut` | out | `SSFPKey_t *` | Receives the key. Must not be `NULL`. |
+
+**Returns:** `true` if the key was built. `false` if `keyLen` is neither size, the expanded key
+fails [`SSFMLDSACheckSecretKey()`](../_crypto/ssfmldsa.md), or the set or ML-DSA signing is
+compiled out; `*keyOut` is then zeroed (`SSF_PKEY_TYPE_NONE`).
+
+<a id="ex-frommldsa"></a>
+
+<!-- doccheck: body -->
+```c
+/* A device key kept as its 32-byte seed */
+uint8_t seed[32] = { 0x01u };   /* read from secure storage */
+SSFPKey_t key;
+
+if (SSFPKeyFromMLDSA(SSF_PKEY_TYPE_MLDSA65, seed, sizeof(seed), &key))
+{
+    /* key.type == SSF_PKEY_TYPE_MLDSA65, key.privLen == 32, key.pubLen == 64 */
+    SSFPKeyWipe(&key);
+}
+SSFCryptSecureZero(seed, sizeof(seed));
+```
 
 <a id="ssfpkeywipe"></a>
 

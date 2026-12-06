@@ -11,7 +11,10 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              S12 (a) approved 2026-12-06. All decisions settled.
              2026-12-06: ssffss goes before the ssffs non-blocking follow-on (fs_plan.txt
              section 16). Task breakdown SS-M01..M08, SS-V01..V04 written (section 11).
-             SS-M01 detailed plan written 2026-12-06 (section 12); S13..S16 for review.
+             SS-M01 detailed plan written 2026-12-06 (section 12); S13 (c) approved.
+             2026-12-06 by request: record access and non-volatile service tracking
+             (SR12..SR15, section 13, decisions S17..S22). S03 reopened; S14, S15 on hold
+             until section 13 is settled.
 
 Contents
   1. Use cases
@@ -26,6 +29,7 @@ Contents
  10. Next steps
  11. Task breakdown
  12. SS-M01 detailed plan: skeleton and wiring
+ 13. Record access and service tracking (SR12..SR15)
 
 
 1. USE CASES
@@ -66,6 +70,14 @@ SR09 Typical geometry: NOR flash, 64 KB erase sectors, program unit 1 byte (some
      programmed once between erases.
 SR10 Blocking first pass, structured so erases can later run in the background (the
      non-blocking follow-on of fs_plan.txt section 16).
+SR12 Record reads (U1, U2): a record written by one Append is read back whole and
+     atomically, without the caller knowing its length beforehand.
+SR13 The oldest record (oldest not yet serviced, SR15) can be read without the caller
+     knowing its offset.
+SR14 Several of the oldest records can be read in one go.
+SR15 Service tracking: a helper records which records have been serviced (e.g. uploaded).
+     The tracking is non-volatile and power-fail safe. It may use its own sectors or be
+     integrated into ssffss's records and headers.
 SR11 Same port interface as ssffs (read, program, erase with ctx and volume-relative
      offsets), so one port serves both modules on separate sector ranges.
 
@@ -202,6 +214,7 @@ S02  Full-volume behaviour.
      dropped silently if the app's check is wrong, which is the failure U3 cannot have.
 
 S03  Reader cursors across reboot.
+     REOPENED 2026-12-06 by SR15: service tracking is persistent; see S17..S22.
      APPROVED 2026-12-06: (a), RAM only; the app persists Tell() and Seeks back.
      (a) RAM only. Tell() gives the logical offset; an app that must resume (an uploader,
          an interrupted install) stores it, e.g. in an ssffs file, and Seeks back.
@@ -293,6 +306,7 @@ S11  Module name.
 
 S12  Port and geometry configuration.
      APPROVED 2026-12-06: (a), as ssffs: shared port, compile-time geometry.
+     AMENDED 2026-12-06 by S13: options fully independent; sharing a port is the app's choice.
      (a) Same port functions as ssffs, own port macros defaulting to ssffs's; sector size,
          program unit and maximum sector count compile-time (as ssffs D33); sector count
          per volume at Format/Mount.
@@ -449,6 +463,10 @@ edits. No existing module changes behaviour.
     sector count, and no MAX_SECTORS option is needed (SR01).
 
 S13  Options, prefixes and port selection.
+     APPROVED 2026-12-06: (c), fully independent SSF_FSS_* options with no defaults from
+     ssffs: SSF_FSS_PROGRAM_UNIT default 1, SSF_FSS_ENABLE_STORAGE_SIM default 1, and with
+     the simulator off the app defines SSF_FSS_PORT_READ/PROGRAM/ERASE itself (it may map
+     them to the same functions as ssffs's port). Amends S12: no defaults shared.
      (a) Own options, prefix SSF_FSS_ (macros, enums) and SSFFSS (functions, types), in
          _opt/ssffss_opt.h, with chip-level defaults taken from ssffs:
            SSF_FSS_SECTOR_SIZE         65536   512..16 MB, multiple of the program unit
@@ -542,3 +560,88 @@ S16  Follow the FS-M01 precedents.
   module-only driver (spot-checked); the full binary builds and links; features.sh gains
   an encryption-off row for ssffss only if the test needs one (decided with S13); other
   modules unchanged.
+
+
+13. RECORD ACCESS AND SERVICE TRACKING (SR12..SR15, 2026-12-06)
+--------------------------------------------------------------
+Effect on the model: for U1 and U2 the record becomes the unit the app sees. An Append is
+one record (at most SSF_FSS_MAX_RECORD, atomic by S05); a reader reads whole records. A
+tracked position, the service cursor, survives power cuts: records before it are
+serviced, records from it on are not. "Read the oldest record" means read at the service
+cursor. Reading does not service a record; the app services records after it has handled
+them (e.g. after the upload is acknowledged). A power cut between handling and servicing
+re-delivers those records: at-least-once delivery.
+
+S17  Order of servicing.
+     (a) In order (FIFO): servicing moves the cursor forward over a prefix; "serviced"
+         means "before the cursor". One 64-bit offset per consumer describes the state.
+     (b) Any order: each record is serviced individually (e.g. retry one failed upload
+         while later ones succeed).
+     Recommend (a). Covers upload and drain-a-queue uses; the state is one value, so it
+     is cheap to store power-safely and Mount finds the oldest unserviced record without
+     scanning. (b) needs a per-record mark (S19 b) and a scan of every record header from
+     the oldest to find unserviced ones after a reboot (up to the whole volume).
+
+S18  How many consumers are tracked.
+     (a) One service cursor per volume.
+     (b) Up to SSF_FSS_MAX_CONSUMERS (_opt, e.g. default 1, max 4), each with its own
+         cursor (e.g. a cloud uploader and a local diagnostic port).
+     Recommend (b) with default 1. Costs 8 bytes per consumer in the sector header and in
+     RAM; a second consumer later needs no format change if the header reserves the
+     slots up to the maximum.
+
+S19  Where the tracking is stored.
+     (a) Integrated, in the ring: servicing appends a small service record ("consumer c
+         serviced through offset X"), and each sector header, when its sector opens,
+         carries every consumer's cursor. Mount reads the head sector's header and then
+         sees newer service records in the head sector walk it already does: no extra
+         reads. Torn service record: its check fails and the previous cursor holds
+         (re-delivery, never loss). Wear: service records rotate with the data, so wear
+         stays even. Cost: about 24 bytes per service call (40 encrypted) of ring space.
+     (b) A flag unit in every record header, programmed when the record is serviced. Any
+         order (S17 b). Cost: one program unit per record (1..16 bytes) and one program per
+         serviced record; finding the oldest unserviced record after a reboot scans record
+         headers; a torn flag program cannot be retried (one program per unit between
+         erases), so it must count as serviced or never-serviced.
+     (c) Dedicated tracking sectors (at least two, alternating), holding a log of cursor
+         entries. Keeps data space untouched. Cost: its own format, mount and erase code;
+         those sectors wear N/2 times faster than the data sectors unless the app batches.
+     Recommend (a), for S17 (a). Smallest code, no new sectors, even wear, bounded Mount.
+     Servicing in batches (e.g. after each upload) keeps its space cost small.
+
+S20  What the ring does with unserviced records when full.
+     (a) Three modes per volume (extends S02): RING drops the oldest sector whatever its
+         state (a lagging consumer is told LOST); RING_SERVICED drops only serviced data and
+         returns FULL when the oldest sector still holds unserviced records; BOUNDED never
+         drops (FULL until Reset).
+     (b) Keep two modes; with tracking, RING always drops (LOST to the consumer).
+     Recommend (a). RING suits event logs where the newest matter most; RING_SERVICED suits
+     data logs that must not lose samples while the uplink is down; BOUNDED is firmware.
+     With several consumers, RING_SERVICED waits for the slowest.
+
+S21  Record read API.
+     (a) ReadRecord: reads the next whole record at the reader's position into buf; on
+         BUF_TOO_SMALL copies nothing, reports the record's length and does not move (as
+         ssffs D46). A record-length query (PeekLen) is folded in by calling with
+         bufSize 0. Several records are read by calling it in a loop.
+     (b) (a) plus ReadRecords: fills buf with as many whole records as fit, each prefixed
+         by its 2-byte length, and returns the count (one call per upload batch).
+     Recommend (b). Batch uploads are the main U2 pattern, and the packing is a small loop
+     around (a). Readers can start at the oldest record, the end, or a consumer's service
+     cursor (ReaderInit argument), so SR13 needs no offset.
+
+S22  Byte reads for firmware (U3).
+     (a) Keep the byte view as well: Read (bytes across record boundaries) and Seek to any
+         byte offset, for installers that read the image as a byte stream.
+     (b) Record view only: the downloader appends chunks as records; the installer reads
+         records and seeks to record offsets.
+     Recommend (a). An installer usually wants fixed-size reads at byte offsets (section
+     tables, flash pages) independent of how the download was chunked. Cost: a second
+     read path (shared record walking underneath).
+
+Servicing API sketch (final form in the revised S14 after S17..S22):
+  bool SSFFSSService(vol, consumer, throughOffset, &outcome)   // persist "serviced through"
+  uint64_t SSFFSSServiceTell(vol, consumer)                     // the service cursor
+  ReaderInit(vol, reader, from)   from: oldest, end, or a consumer's service cursor
+  An app reads with ReadRecord(s) from its reader, handles the records, then calls Service
+  with Tell(reader).

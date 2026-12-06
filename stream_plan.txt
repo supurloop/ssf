@@ -32,7 +32,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M04 implemented 2026-12-06 (16.5).
              SS-M05 detailed plan written 2026-12-06 (section 17); S33 (a), S34 (b) approved.
              SS-M05 implemented 2026-12-06 (17.5).
-             SS-M06 detailed plan written 2026-12-06 (section 18); S35 for review.
+             SS-M06 detailed plan written 2026-12-06 (section 18); S35 (a) approved.
 
 Contents
   1. Use cases
@@ -1353,6 +1353,9 @@ One commit, TDD. As ssffs FS-M07 (fs_plan section 23): D51 (mutex in the volume)
     Thread test buffers are per thread (the unit test's static pattern buffers are not).
 
 S35  Readers shared between threads.
+     APPROVED 2026-12-06: (a), one thread at a time; handing a reader to another thread
+     between calls is allowed (e.g. a reading thread and an uploader that Services with
+     its Tell). Concurrent use of one reader (a worker pool on one queue) is not supported.
      (a) A reader belongs to one thread at a time (documented); Tell takes no lock.
      (b) Tell also takes the volume lock (through the reader's volume), so one reader may
          be used from several threads: every reader access is then under the lock.

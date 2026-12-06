@@ -30,6 +30,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M03 implemented 2026-12-06 (15.5).
              SS-M04 detailed plan written 2026-12-06 (section 16); S31 (a), S32 (a) approved.
              SS-M04 implemented 2026-12-06 (16.5).
+             SS-M05 detailed plan written 2026-12-06 (section 17); S33, S34 for review.
 
 Contents
   1. Use cases
@@ -48,6 +49,7 @@ Contents
  14. SS-M02 detailed plan: on-flash format and Format
  15. SS-M03 detailed plan: Mount, Stat, Unmount
  16. SS-M04 detailed plan: Append, sector open and roll-over, Reset
+ 17. SS-M05 detailed plan: readers and servicing
 
 
 1. USE CASES
@@ -1205,3 +1207,78 @@ S32  Reset when the stream is already empty (start = end) and every cursor is at
   survive: the direct path disabled or the end advanced by size - P + 1 (P = 1 or 16 only
   changes batching or nothing), a work-buffer flush failure or padding change at P = 1 (no
   padding, the buffer never fills).
+
+
+17. SS-M05 DETAILED PLAN: READERS AND SERVICING
+----------------------------------------------
+One commit, TDD: ReadRecord and Service (ReaderInit, Tell, ServiceTell exist since SS-M01).
+
+17.1 Scope
+  In : ReadRecord (OK, END, BUF_TOO_SMALL, LOST, CORRUPT), Service (OK, UNCHANGED, DEVICE,
+       MISMATCH), the reader's cached position.
+  Out: AUTH_FAIL and decryption (SS-M07); thread sync (SS-M06); the decay suite (SS-V02).
+
+17.2 Model checked against the format (2026-12-06)
+  - Reader (caller RAM, section 3): logical offset plus a cached position: sector index,
+    byte in sector, that sector's sequence, and the sector's logical end once known
+    (a closed sector's end is fixed: the next sector's start). About 40 bytes.
+  - Window sectors are deterministic: k sectors after the oldest is index oldest + k with
+    sequence oldestSequence + k, so a cached position is valid while its sequence is at
+    least the oldest's. Otherwise, and for a new reader, the position is found by reading
+    headers back from the head until one starts at or before the offset (the last such
+    sector, which also handles empty sectors with equal starts). A reader near the writer
+    reads one or two headers; at most N - 1 once per reader or after a jump.
+  - ReadRecord loop:
+    1. offset below start: LOST, reader moved to start (S15R).
+    2. offset at end: END, not moved.
+    3. offset at the cached sector's logical end: move to the next sector, continue.
+    4. Record header at the position: undecodable, or the record runs past the sector's
+       logical end: CORRUPT, reader moved to the next sector's start (S26 b).
+    5. Service record: skipped (never returned, S14R), continue.
+    6. Data record: bufSize < length: BUF_TOO_SMALL with *recordLen, not moved (bufSize 0
+       asks the length). Else payload read into buf, CRC-32 over header and payload
+       checked: bad: CORRUPT (*recordLen 0, buf contents unspecified), reader past it;
+       good: true with *recordLen, reader past it.
+    The loop reads each skipped service record's header only; at most one sector of them.
+  - A header that cannot be read while locating or moving on (decay after Mount): CORRUPT,
+    reader moved to the start of the next readable sector (the head's start is in RAM).
+    Decay tests are SS-V02; SS-M05 tests one unreadable header.
+  - *recordLen is 0 on every outcome but OK and BUF_TOO_SMALL; *outcomeOpt always set.
+  - Service(consumer, through): through at or below the cursor: true, UNCHANGED, nothing
+    written. Else a service record (payload: through, 8 bytes LE) is appended through the
+    Append path (opens a sector when needed, per S33); on success the cursor is raised.
+    A failed or torn service record leaves the cursor as it was (re-delivery, S19).
+  - Service record space: RECORD_SIZE(8, 4) = 20 bytes rounded to P (32 at P = 16).
+
+S33  Service when the head has no room for the service record.
+     (a) Open the next sector with the new cursor in its header and write no record: the
+         header program is atomic, so the cursor moves with the open.
+     (b) Open the next sector as for any record, then write the service record in it.
+     Recommend (a). Saves one record and one program, and the cursor is as power safe as
+     any header. Same erase cost as (b).
+
+S34  Checking that throughOffset is a record boundary.
+     (a) Trust the caller (DBC: at most end); the documented use passes Tell(reader).
+     (b) Check it: find the sector and walk its record headers to the offset (one header
+         read per record up to it); not a boundary: SSF_REQUIRE.
+     Recommend (b). A wrong cursor sends FROM_SERVICE readers into the middle of a record,
+     which reads as CORRUPT and skips the rest of that sector (records lost silently). The
+     check costs at most one sector of 8-byte header reads per Service call, small next
+     to the program it guards, and turns an app bug into an assert at the bad call.
+
+17.3 Tests (both S27 builds)
+  - Model-based: random Appends (lengths 1..MAX), Services and Resets interleaved with
+    several readers (OLDEST, END, SERVICE per consumer, readers created mid-run); every
+    ReadRecord checked against a model of the stream (record offsets and lengths): data,
+    END, LOST counts and positions after laps and Resets, Tell at record boundaries.
+  - BUF_TOO_SMALL and bufSize 0 (length query), not moved; then the read succeeds.
+  - Service records never returned; a reader crossing many of them; Service with no room
+    in the head (S33); UNCHANGED; failures and cuts at each op of Service: cursor after
+    Mount is old or new, never beyond; ServiceTell and FROM_SERVICE after Mount.
+  - CORRUPT: a flipped payload bit (reader moves past; next record good); a broken record
+    header (reader moves to the next sector); an unreadable sector header while locating.
+  - Empty sectors (from a failed record program) crossed by readers.
+  - A reader across Unmount/Mount is rejected (DBC, exists); S34 check (DBC).
+
+17.4 Done when
+  Tests pass in both builds and with ASan/UBSan (spot-checked); full Linux build.

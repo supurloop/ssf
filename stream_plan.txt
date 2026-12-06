@@ -21,6 +21,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              dropped (S04 amended). S14R, S15R, S16 (a) approved 2026-12-06. SS-M01 plan
              (section 12) updated for section 13; ready to implement.
              2026-12-06: module renamed ssffsr. SS-M01 implemented (12.6).
+             SS-M02 detailed plan written 2026-12-06 (section 14); S23..S27 for review.
 
 Contents
   1. Use cases
@@ -36,6 +37,7 @@ Contents
  11. Task breakdown
  12. SS-M01 detailed plan: skeleton and wiring
  13. Record access and service tracking (SR12..SR15)
+ 14. SS-M02 detailed plan: on-flash format and Format
 
 
 1. USE CASES
@@ -756,3 +758,154 @@ S15R Outcome enum, revised (replaces S15).
     reader's mount in ReadRecord) cannot fail their tests yet, because the stub's
     SSF_ERROR() asserts too; they become meaningful when SS-M04/M05 replace the stubs, as
     in ssffs FS-M01. The sector-count limit (real in Mount) is caught.
+
+
+14. SS-M02 DETAILED PLAN: ON-FLASH FORMAT AND FORMAT
+---------------------------------------------------
+One commit, TDD. First ssffsr code that touches flash, through SSF_FSR_PORT_*.
+
+14.1 Scope
+  In : port selection (simulator or app macros); sector header and record encode/decode
+       with _SSFFSR...ForTest hooks; program-and-verify and erase-and-verify helpers;
+       SSFFSRFormat for unencrypted volumes; simulator geometry check at Format (as ssffs
+       D71); the test builds (S27).
+  Out: Mount (SS-M03), Append (SS-M04), reading and servicing (SS-M05), key check value
+       and record encryption (SS-M07): Format with a key keeps asserting until SS-M07; the
+       encrypted flag and KCV field are encoded and decoded now.
+
+14.2 Findings (checked 2026-12-06)
+  - ssffs conventions that carry over: explicit little-endian encoding (D72), CRC-32 via
+    ssfcrc32 (D14), header decode valid on magic + CRC with version and geometry judged by
+    Mount (FS-M03 result), encoders assert on fields the decoder would reject, decoders
+    zero the RAM form first, erase then verify blank, program then read back.
+  - ssf.h has SSF_GET/PUTU32LE (and 16); 64-bit fields need a GET/PUTU64LE pair (two
+    32-bit halves) local to ssffsr.
+  - No generation counter is needed (unlike ssffs D38): the sector sequence already
+    orders everything, and a Format can be made atomic with it (S24).
+  - Service cursors in the header (S19): reserving all 4 slots (the S18 maximum) keeps the
+    header one fixed size, so changing SSF_FSR_MAX_CONSUMERS needs no reformat.
+  - A record's header can decay or be torn in the middle of a sector (a cut, then the
+    writer continues after it). Without its length the rest of that sector is unreachable
+    unless the reader can find the next record (S26).
+  - Logical offsets can be positional: offset = sector start offset + (byte position in
+    the sector - start of the record area). Converting between logical and physical is
+    then arithmetic, records keep their offsets for life, and service records and
+    padding simply occupy offsets too. The next sector's start offset is the previous
+    sector's write position, so offsets stay contiguous across sectors.
+
+S23  Sector header layout (byte offsets, little endian; two copies, as ssffs).
+       0  magic                 4   0x52534653 ('S','F','S','R' on flash)
+       4  format version        1   1
+       5  flags                 1   bit 0 encrypted; other bits 0
+       6  program unit          1   (MISMATCH check)
+       7  reserved              1   0
+       8  sector size           4   (MISMATCH check)
+      12  sector count          2   (MISMATCH if Mount's differs)
+      14  sector index          2   catches port offset misconfiguration
+      16  sequence              4   volume-wide, + 1 per sector opened; never reused
+      20  sector start offset   8   logical offset of this sector's first record byte
+      28  stream start offset   8   window start when this sector opened (Reset, Format)
+      36  service cursors      32   4 x 8: cursor of consumer c at this sector's opening
+      68  key check value       8   0 on unencrypted volumes (derivation SS-M07)
+      76  header CRC-32         4   over bytes 0..75
+      80  (copy 1 follows at the next multiple of P; the record area after copy 1)
+     160 bytes of 64 KB (0.25%). Decode: valid on magic and CRC; version, flags and geometry
+     returned for Mount to judge. A sector is in use when either copy decodes; copy 0 is
+     written first, so a cut during copy 1 leaves copy 0.
+     Alternatives: one copy (saves 80 bytes; a decayed header then hides its whole sector's
+     records); a stored consumer count instead of 4 fixed slots (saves up to 24 bytes;
+     changing SSF_FSR_MAX_CONSUMERS then needs Format).
+     Recommend as listed.
+
+S24  What Format does.
+     (a) Atomic and cheap: Format reads every header (read only), then erases one sector
+         (the old erase-ahead spare if one is blank, else the oldest) and writes its header
+         with sequence = highest found + 1 and stream start = sector start = a value beyond
+         every old record (highest old sector start + sector size; 0 on a blank or foreign
+         device), then erases the next sector (the erase-ahead spare, S07). Old sectors are
+         outside the new window from that header on and are erased as the ring reaches
+         them. A cut before the new header leaves the old volume intact (only a blank or
+         oldest sector was erased); after it, the new empty volume. Two erases and two
+         header programs.
+     (b) Erase every sector, then write the head header. Old data is gone from flash at
+         once; a cut midway leaves the old volume with sectors missing (Mount must cope with
+         holes in the ring); N erases (N x up to 0.45 s on 64 KB SPI NOR).
+     Recommend (a). Same as Reset (S04) but also valid on a blank, foreign or mismatched
+     device, and it keeps the sequence rising so nonces are never reused (S08). Old data
+     stays readable on flash until overwritten (as Reset; S04 chose no sanitize).
+
+S25  Record layout.
+       0  length                2   payload bytes, 1..SSF_FSR_MAX_RECORD
+       2  type                  1   0xA5 data, 0x5C service; any other value invalid
+       3  consumer              1   service records: consumer index; data: 0
+       4  header CRC-32         4   over bytes 0..3
+       8  payload          length   plaintext, or ciphertext when encrypted
+          check                 4   CRC-32 over bytes 0..7 and the payload, or a 16-byte
+                                    AES-CMAC tag when encrypted (S08)
+          zero padding to a multiple of P (not checked)
+     Record size = roundup(12 + length, P), or roundup(24 + length, P) encrypted. A service
+     record's payload is the 8-byte throughOffset (20 / 32 bytes before padding).
+     The header CRC lets a reader trust the length (and skip a record whose payload or
+     check is bad); type values are chosen so erased (0xFF) and zeroed bytes are invalid.
+     Records start P aligned and never span sectors.
+     Alternatives: one CRC over header and payload (4 bytes less, but a bad payload then
+     loses the length, so every bad payload needs the S26 scan); a 2-byte header CRC
+     (saves 2 bytes; weaker against a torn header that happens to look valid).
+     Recommend as listed.
+
+S26  Finding the next record after a bad record header.
+     (a) Resync scan: from the bad header, test every P-aligned position up to the end of
+         the sector's written area for a header that decodes (type byte, then CRC); the
+         reader continues there (CORRUPT reported once, the skipped bytes are the change in
+         Tell). Mount uses the same scan at the head sector's tail; if no header follows,
+         the writer resumes at the first P-aligned position after which the sector is blank
+         (S06's blank scan, now a special case). False match per position: about 2^-40.
+     (b) Readers abandon the rest of the sector after a bad header (skip to the next
+         sector); only Mount does the blank scan for the writer.
+     Recommend (a). (b) turns one decayed bit or one torn cut into the loss of up to a whole
+     64 KB sector of records, including records written after the cut. Cost: the scan
+     reads the rest of the sector once (rare: only after decay or a torn cut).
+
+S27  Test builds.
+     (a) Main unit test binary: SSF_FSR_PROGRAM_UNIT 16, SSF_FSR_SECTOR_SIZE 4096 and
+         SSF_FSR_MAX_RECORD 1024 (small sectors so tests roll over many times and the power-
+         cut sweeps stay fast); plus an ssffsr-p1 binary (as ssffs-p1, D76) at program unit
+         1 with the default 64 KB sectors and 4 KB records (real geometry), both built by
+         build-linux.ninja and build-asan.ninja.
+     (b) Main binary at the defaults only; other geometries spot-checked by hand each task.
+     (c) As (a) without the second binary until SS-V04.
+     Recommend (a), as decided for ssffs (D76): the encoders and the scan are where program
+     unit and sector size matter most.
+
+14.3 Sketch (internal)
+  typedef struct { uint8_t version, flags, programUnit; uint32_t sectorSize;
+                   uint16_t sectorCount, sectorIndex; uint32_t sequence;
+                   uint64_t sectorStart, streamStart, cursor[4]; uint8_t kcv[8]; }
+                   SSFFSRHeader_t;
+  typedef struct { uint16_t length; uint8_t type, consumer; } SSFFSRRecHdr_t;
+  void _SSFFSRHeaderEncodeForTest(const SSFFSRHeader_t *h, uint8_t *buf, size_t bufSize);
+  bool _SSFFSRHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRHeader_t *h);
+  void _SSFFSRRecHdrEncodeForTest(const SSFFSRRecHdr_t *r, uint8_t *buf, size_t bufSize);
+  bool _SSFFSRRecHdrDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_t *r);
+  SSF_FSR_HEADER_SIZE 80, SSF_FSR_RECORD_AREA (2 x roundup(80, P)),
+  SSF_FSR_REC_HDR_SIZE 8, SSF_FSR_RECORD_SIZE(len), and the exact #error bound:
+  roundup(24 + SSF_FSR_MAX_RECORD, P) <= SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA.
+  static bool _SSFFSRProgramVerify(ctx, offset, data, len); _SSFFSREraseVerify(ctx, i).
+
+14.4 Tests (run in both S27 builds)
+  Header: round trip of every field with extremes; exact byte image of a known header
+  (pins the format); every single-bit flip fails decode; bad magic, CRC rejected; version,
+  flags and geometry returned as stored. Record header: round trip, exact bytes, every bit
+  flip rejected, invalid types and length 0 / above the maximum rejected, all-0xFF and all-
+  0x00 rejected.
+  Format: on blank memory (head header in sector 0, sequence 1, start 0, spare erased);
+  over a formatted volume with data (sequence + 1, start beyond every old sector, head =
+  old spare); over foreign data; with a mismatched-geometry volume; a cut (clean and torn)
+  at every op of a Format over a volume with records: either no new header exists and
+  every old sector is unchanged, or the new header is present with the old data outside
+  its window; device failure at each op returns DEVICE; op count (2 erases, 2 header
+  programs); DBC incl. simulator geometry mismatch; keyed Format asserts (until SS-M07).
+  Old-volume images for these tests are built with the encoders (Append is SS-M04).
+
+14.5 Done when
+  Tests pass in both S27 builds and with ASan/UBSan (spot-checked); full Linux binary builds.

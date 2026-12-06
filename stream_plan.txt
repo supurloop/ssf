@@ -40,7 +40,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-V01 implemented 2026-12-06 (20.7).
              SS-V02 detailed plan written 2026-12-06 (section 21); S37 approved 2026-12-06 (b).
              SS-V02 implemented 2026-12-06 (21.6).
-             SS-V03 detailed plan written 2026-12-06 (section 22); S38 open.
+             SS-V03 detailed plan written 2026-12-06 (section 22); S38 approved 2026-12-06 (a).
 
 Contents
   1. Use cases
@@ -1788,6 +1788,7 @@ rotation keeps wear even (section 7).
     module cannot tell that sector from a completed erase. Decision S38.
 
 S38  Re-erasing the spare after every Mount.
+     APPROVED 2026-12-06: (a), keep and document.
      (a) Keep it and document: at most one extra erase per Mount (only when a sector is
          opened before the next Mount); the test bounds it exactly (erases = opens +
          Mounts followed by an open, per sector within 1 + its share of those).

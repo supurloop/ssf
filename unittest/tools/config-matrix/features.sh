@@ -265,6 +265,7 @@ _opt_header() {
         SSF_TLSC_CONFIG_*)  echo _opt/ssftlsc_opt.h ;;
         SSF_SM_MAX_ACTIVE_*) echo _opt/ssfsm_opt.h ;;
         SSF_FS_*)           echo _opt/ssffs_opt.h ;;
+        SSF_FSR_*)          echo _opt/ssffsr_opt.h ;;
         SSF_CONFIG_*)       echo ssfport.h ;;
         *)                  echo "" ;;
     esac

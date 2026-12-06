@@ -121,6 +121,7 @@ extern "C" {
 #define SSF_CONFIG_CFG_UNIT_TEST     (1u)
 #define SSF_CONFIG_FS_UNIT_TEST      (1u)
 #define SSF_CONFIG_FSSIM_UNIT_TEST   (1u)
+#define SSF_CONFIG_FSR_UNIT_TEST     (1u)
 
 /* _debug */
 #define SSF_CONFIG_TRACE_UNIT_TEST   (1u)
@@ -227,6 +228,7 @@ extern "C" {
     (SSF_CONFIG_CFG_UNIT_TEST == 1) || \
     (SSF_CONFIG_FS_UNIT_TEST == 1) || \
     (SSF_CONFIG_FSSIM_UNIT_TEST == 1) || \
+    (SSF_CONFIG_FSR_UNIT_TEST == 1) || \
     /* _debug */ \
     (SSF_CONFIG_TRACE_UNIT_TEST == 1) || \
     /* _struct */ \

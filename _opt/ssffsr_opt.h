@@ -1,0 +1,89 @@
+/* --------------------------------------------------------------------------------------------- */
+/* Small System Framework -- ssffsr configuration                                                */
+/* --------------------------------------------------------------------------------------------- */
+#ifndef SSF_FSR_OPT_H_INCLUDE
+#define SSF_FSR_OPT_H_INCLUDE
+
+#include "ssfport.h"        /* SSF_CONFIG_FSR_UNIT_TEST */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Options are independent of ssffs's (stream_plan.txt S13); set both when they share a device. */
+
+/* Erase sector size of the NOR device, bytes; a multiple of SSF_FSR_PROGRAM_UNIT */
+#ifndef SSF_FSR_SECTOR_SIZE
+#define SSF_FSR_SECTOR_SIZE         (65536ul)
+#endif
+
+/* Smallest programmable unit of the device, bytes: 1, 2, 4, 8 or 16 */
+#ifndef SSF_FSR_PROGRAM_UNIT
+#define SSF_FSR_PROGRAM_UNIT        (1u)
+#endif
+
+/* Largest record SSFFSRAppend() accepts, bytes (S05) */
+#ifndef SSF_FSR_MAX_RECORD
+#define SSF_FSR_MAX_RECORD          (4096u)
+#endif
+
+/* Stack buffer used for chunked flash reads and copies, bytes */
+#ifndef SSF_FSR_WORK_BUF_SIZE
+#define SSF_FSR_WORK_BUF_SIZE       (64u)
+#endif
+
+/* Consumers whose service cursors each volume tracks (S18) */
+#ifndef SSF_FSR_MAX_CONSUMERS
+#define SSF_FSR_MAX_CONSUMERS       (1u)
+#endif
+
+/* 1 to compile in record encryption and authentication (S08), else 0 */
+#ifndef SSF_FSR_ENABLE_ENCRYPTION
+#if SSF_CONFIG_FSR_UNIT_TEST == 1
+#define SSF_FSR_ENABLE_ENCRYPTION   (1u)   /* The unit test covers the encrypted path */
+#else
+#define SSF_FSR_ENABLE_ENCRYPTION   (0u)
+#endif
+#endif
+
+/* 1 to use the ssffssim NOR simulator as the port, 0 to define SSF_FSR_PORT_READ/PROGRAM/ERASE */
+#ifndef SSF_FSR_ENABLE_STORAGE_SIM
+#define SSF_FSR_ENABLE_STORAGE_SIM  (1u)
+#endif
+#if SSF_FSR_ENABLE_STORAGE_SIM == 0
+/* bool SSF_FSR_PORT_READ(void *ctx, uint32_t offset, uint8_t *buf, size_t len)            */
+/* bool SSF_FSR_PORT_PROGRAM(void *ctx, uint32_t offset, const uint8_t *data, size_t len)  */
+/* bool SSF_FSR_PORT_ERASE(void *ctx, uint32_t offset)                                     */
+#endif
+
+#if (SSF_FSR_PROGRAM_UNIT != 1u) && (SSF_FSR_PROGRAM_UNIT != 2u) && \
+    (SSF_FSR_PROGRAM_UNIT != 4u) && (SSF_FSR_PROGRAM_UNIT != 8u) && (SSF_FSR_PROGRAM_UNIT != 16u)
+#error SSF_FSR_PROGRAM_UNIT must be 1, 2, 4, 8 or 16.
+#endif
+#if (SSF_FSR_SECTOR_SIZE < 512ul) || (SSF_FSR_SECTOR_SIZE > 16777216ul) || \
+    ((SSF_FSR_SECTOR_SIZE % SSF_FSR_PROGRAM_UNIT) != 0u)
+#error SSF_FSR_SECTOR_SIZE must be 512..16777216 and a multiple of SSF_FSR_PROGRAM_UNIT.
+#endif
+#if (SSF_FSR_MAX_RECORD < 1u) || (SSF_FSR_MAX_RECORD > 65535ul) || \
+    (SSF_FSR_MAX_RECORD >= SSF_FSR_SECTOR_SIZE)
+#error SSF_FSR_MAX_RECORD must be 1..65535 and less than SSF_FSR_SECTOR_SIZE.
+#endif
+#if (SSF_FSR_WORK_BUF_SIZE < SSF_FSR_PROGRAM_UNIT) || \
+    ((SSF_FSR_WORK_BUF_SIZE % SSF_FSR_PROGRAM_UNIT) != 0u)
+#error SSF_FSR_WORK_BUF_SIZE must be a multiple of SSF_FSR_PROGRAM_UNIT.
+#endif
+#if (SSF_FSR_MAX_CONSUMERS < 1u) || (SSF_FSR_MAX_CONSUMERS > 4u)
+#error SSF_FSR_MAX_CONSUMERS must be 1..4.
+#endif
+#if (SSF_FSR_ENABLE_ENCRYPTION != 0u) && (SSF_FSR_ENABLE_ENCRYPTION != 1u)
+#error SSF_FSR_ENABLE_ENCRYPTION must be 0 or 1.
+#endif
+#if (SSF_FSR_ENABLE_STORAGE_SIM != 0u) && (SSF_FSR_ENABLE_STORAGE_SIM != 1u)
+#error SSF_FSR_ENABLE_STORAGE_SIM must be 0 or 1.
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SSF_FSR_OPT_H_INCLUDE */

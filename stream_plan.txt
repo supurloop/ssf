@@ -20,6 +20,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              (S22 dropped); an Append is one record (S05 amended). S21 (a) approved; Seek
              dropped (S04 amended). S14R, S15R, S16 (a) approved 2026-12-06. SS-M01 plan
              (section 12) updated for section 13; ready to implement.
+             2026-12-06: module renamed ssffsr. SS-M01 implemented (12.6).
 
 Contents
   1. Use cases
@@ -730,3 +731,28 @@ S15R Outcome enum, revised (replaces S15).
        AUTH_FAIL, DEVICE, NOT_FORMATTED, MISMATCH, KEY, SSF_FSR_OUTCOME_MAX.
      FULL and RANGE are gone (RING only, no Seek); UNCHANGED (Service with nothing new),
      END and BUF_TOO_SMALL are new. Each function sets *outcomeOpt on every path.
+
+12.6 Result (2026-12-06)
+  Implemented as planned (S13 c, S14R, S15R, S16 a). Files: _storage/ssffsr.{h,c},
+  _opt/ssffsr_opt.h, unittest/_storage/ssffsr_ut.c; wiring in ssfport.h
+  (SSF_CONFIG_FSR_UNIT_TEST), ssfoptions.h, unittest/main.c ("ssffsr"), build-linux,
+  build (macOS), build-asan and cross ninja files, ssf.vcxproj(.filters), and the
+  features.sh SSF_FSR_* -> _opt/ssffsr_opt.h mapping. ranges.cfg needs no lines yet (no
+  min/max levers until SS-V04).
+  Checks: module-only driver with -Werror and the build-linux warning flags, PASS at the
+  defaults, encryption 0, SSF_FSR_SECTOR_SIZE 128 KB (covers the 4 GB limit), 4 consumers
+  with program unit 16, and ASan/UBSan. Full Linux binary builds and links (ssf registers
+  "ssffsr"); full ./ssf not run. Cortex-M4 / M0+ compile clean (-Os text 750 / 826 B, stubs).
+  Notes where the code refines the plan:
+  - Readers are tied to a mount by a mount id from a module counter (never 0), so a reader
+    from before an Unmount/Mount of the same volume struct is rejected.
+  - The volume struct holds startOffset and endOffset now (0 until SS-M03), so ReaderInit
+    and Tell are real; ServiceTell is real too (cursor 0 until SS-M05).
+  - ReaderInit ignores consumer unless from is FROM_SERVICE (checked only then).
+  - ReadRecord accepts buf NULL when bufSize is 0 (the length query).
+  - SSF_FSR_SECTOR_SIZE 512..16 MB; SSF_FSR_MAX_RECORD 1..65535 and below the sector size
+    (the exact bound with header and overhead comes with the format in SS-M02).
+  - Mutation check: contracts in front of the stubbed functions (dataLen in Append, the
+    reader's mount in ReadRecord) cannot fail their tests yet, because the stub's
+    SSF_ERROR() asserts too; they become meaningful when SS-M04/M05 replace the stubs, as
+    in ssffs FS-M01. The sector-count limit (real in Mount) is caught.

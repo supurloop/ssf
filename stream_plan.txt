@@ -17,7 +17,8 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              until section 13 is settled. S17 (a), S18 (b), S19 (a) approved 2026-12-06.
              2026-12-06 by request: firmware (U3) out of scope, to a raw bootloader slot;
              ssffss is for logs only. RING is the only mode (S02, S20); record view only
-             (S22 dropped); an Append is one record (S05 amended).
+             (S22 dropped); an Append is one record (S05 amended). S21 (a) approved; Seek
+             dropped (S04 amended). S14, S15 revised for review (section 13, S14R, S15R).
 
 Contents
   1. Use cases
@@ -233,6 +234,8 @@ S03  Reader cursors across reboot.
      cursor stays meaningful; if its data was overwritten, Seek reports LOST.
 
 S04  Reset and Seek.
+     AMENDED 2026-12-06: Seek dropped (resume is the service cursor's job, S19; U3 out of
+     scope). Reset stays and also moves every service cursor to the new start.
      APPROVED 2026-12-06: (a), Reset and Seek; no sanitize flag.
      Reset: open the next sector with stream start = its own start offset, so the window
      empties at the cost of one sector open, no mass erase, and rotation continues (even
@@ -635,6 +638,7 @@ S20  What the ring does with unserviced records when full.
      With several consumers, RING_SERVICED waits for the slowest.
 
 S21  Record read API.
+     APPROVED 2026-12-06: (a), ReadRecord only; several records = a loop.
      (a) ReadRecord: reads the next whole record at the reader's position into buf; on
          BUF_TOO_SMALL copies nothing, reports the record's length and does not move (as
          ssffs D46). A record-length query (PeekLen) is folded in by calling with
@@ -661,3 +665,53 @@ Servicing API sketch (final form in the revised S14 after S17..S22):
   ReaderInit(vol, reader, from)   from: oldest, end, or a consumer's service cursor
   An app reads with ReadRecord(s) from its reader, handles the records, then calls Service
   with Tell(reader).
+
+S14R Public API, revised for section 13 (replaces S14).
+     Recommend:
+       bool SSFFSSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
+                         size_t keyLen, SSFFSSOutcome_t *outcomeOpt);
+       bool SSFFSSMount(SSFFSSVol_t *vol, void *ctxOpt, uint16_t sectorCount,
+                        const uint8_t *keyOpt, size_t keyLen, SSFFSSOutcome_t *outcomeOpt);
+       void SSFFSSUnmount(SSFFSSVol_t *vol);
+       bool SSFFSSAppend(SSFFSSVol_t *vol, const uint8_t *data, size_t dataLen,
+                         SSFFSSOutcome_t *outcomeOpt);
+       bool SSFFSSReset(SSFFSSVol_t *vol, SSFFSSOutcome_t *outcomeOpt);
+       void SSFFSSStat(SSFFSSVol_t *vol, SSFFSSStat_t *stat);
+       void SSFFSSReaderInit(SSFFSSVol_t *vol, SSFFSSReader_t *reader, SSFFSSFrom_t from,
+                             uint8_t consumer);
+       bool SSFFSSReadRecord(SSFFSSVol_t *vol, SSFFSSReader_t *reader, uint8_t *buf,
+                             size_t bufSize, size_t *recordLen, SSFFSSOutcome_t *outcomeOpt);
+       uint64_t SSFFSSTell(const SSFFSSReader_t *reader);
+       bool SSFFSSService(SSFFSSVol_t *vol, uint8_t consumer, uint64_t throughOffset,
+                          SSFFSSOutcome_t *outcomeOpt);
+       uint64_t SSFFSSServiceTell(SSFFSSVol_t *vol, uint8_t consumer);
+     Notes:
+     - SSFFSSFrom_t: SSF_FSS_FROM_OLDEST, SSF_FSS_FROM_END, SSF_FSS_FROM_SERVICE (the
+       consumer's service cursor; consumer is ignored otherwise). consumer is
+       0..SSF_FSS_MAX_CONSUMERS - 1.
+     - Append: dataLen 1..SSF_FSS_MAX_RECORD (S05 amended), one record, atomic.
+     - ReadRecord: true with the whole record and *recordLen. Otherwise false with: END
+       (nothing more yet; reader not moved), BUF_TOO_SMALL (*recordLen set, nothing copied,
+       not moved; bufSize 0 asks a record's length), LOST (the reader's record was dropped;
+       reader moved to the oldest record), CORRUPT / AUTH_FAIL (record skipped; reader past
+       it). After a false return other than END and BUF_TOO_SMALL the next call continues.
+       Service records (S19) are never returned.
+     - Typical use: ReaderInit(FROM_SERVICE), ReadRecord in a loop until END or a batch is
+       full, upload, then Service(consumer, Tell(reader)).
+     - Service: persists "consumer serviced everything before throughOffset" (one service
+       record, S19). throughOffset must be a Tell value of a reader on this mount, at most
+       end (DBC). At or below the current cursor: true, UNCHANGED, nothing written.
+     - ServiceTell: the consumer's cursor; below Stat's startOffset means records it had not
+       serviced were dropped (a reader FROM_SERVICE then gets LOST first).
+     - SSFFSSStat_t: startOffset, endOffset, sectorCount, freeLen (bytes of records that fit
+       before the oldest sector is dropped).
+     - Logical offsets are uint64_t; Tell and service cursors are record boundaries.
+     - sectorCount 3..65535 and the volume at most 4 GB (as S14). Readers as S14 (tied to
+       the volume and mount; no deinit).
+
+S15R Outcome enum, revised (replaces S15).
+     Recommend:
+       SSF_FSS_OUTCOME_MIN = -1, OK, UNCHANGED, END, BUF_TOO_SMALL, LOST, CORRUPT,
+       AUTH_FAIL, DEVICE, NOT_FORMATTED, MISMATCH, KEY, SSF_FSS_OUTCOME_MAX.
+     FULL and RANGE are gone (RING only, no Seek); UNCHANGED (Service with nothing new),
+     END and BUF_TOO_SMALL are new. Each function sets *outcomeOpt on every path.

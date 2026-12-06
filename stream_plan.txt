@@ -1,0 +1,298 @@
+SSF STREAM STORAGE PLAN (working name; module name is S11)
+========================================================
+Plan date  : 2026-12-06
+Scope      : A parallel track to ssffs (fs_plan.txt): append-only byte streams on NOR flash,
+             for event logs, data logs and firmware image storage. Code at commit baa27c0
+             (branch mqtt).
+Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format sketch, API
+             sketch and decisions S01..S12 written for review (sections 1..8).
+
+Contents
+  1. Use cases
+  2. Requirements
+  3. Model
+  4. On-flash format (sketch)
+  5. API (sketch)
+  6. Encryption and authentication
+  7. Wear and endurance
+  8. Decisions S01..S12
+  9. Relation to ssffs, resources, testing
+ 10. Next steps
+
+
+1. USE CASES
+------------
+U1  Event log. Small records (tens to hundreds of bytes), appended irregularly; read back by
+    a diagnostic or upload task; the oldest events may be dropped when space runs out.
+    Even wear matters: the log is written for the device's whole life.
+U2  Data log. Periodic samples, appended continuously, possibly at a high rate; read by an
+    uploader that may lag far behind; oldest data dropped when full. Even wear matters most
+    here: this is the highest-volume writer on the device.
+U3  Firmware image. One image written by a downloader (in chunks as they arrive, possibly
+    across power cuts and reboots), read back to verify its signature, then read by the
+    installer. Must never silently drop data: a full volume is an error. Each new download
+    starts the volume over. A/B slots are two volumes.
+
+What the three share: the data is a sequence of bytes larger than RAM, written front to
+back and read front to back (U3 may also jump to an offset), and it must survive power cuts
+and decay as reliably as ssffs files do.
+
+
+2. REQUIREMENTS
+---------------
+SR01 Streams larger than RAM. RAM use is fixed per volume and per reader, independent of
+     the stream's size.
+SR02 Durable appends. Data is on flash and survives a power cut when Append returns. A cut
+     during Append loses at most that Append's data; everything before it is kept.
+SR03 Interleaved access. Any number of readers, each at its own position, interleaved
+     with one writer. A reader never returns uncommitted data.
+SR04 Overwrite of the oldest data (U1, U2): when full, Append erases the oldest sector and
+     continues. A reader whose data was overwritten is told how many bytes it lost.
+SR05 Bounded mode (U3): when full, Append fails and drops nothing.
+SR06 Even wear across the volume's sectors for any write pattern (U1, U2).
+SR07 Optional encryption and authentication, per volume, compile-time enabled, with the
+     same key model as ssffs (32-byte key, HKDF-derived keys, key check value).
+SR08 Integrity: every record checked on read; decay is reported, never returned as data.
+SR09 Typical geometry: NOR flash, 64 KB erase sectors, program unit 1 byte (some parts 16
+     or 256). Strict NOR semantics as in ssffssim: program only clears bits, a unit is
+     programmed once between erases.
+SR10 Blocking first pass, structured so erases can later run in the background (the
+     non-blocking follow-on of fs_plan.txt section 16).
+SR11 Same port interface as ssffs (read, program, erase with ctx and volume-relative
+     offsets), so one port serves both modules on separate sector ranges.
+
+
+3. MODEL
+--------
+A volume holds one stream (S01) on N equal sectors used as a ring.
+
+- Every stream byte has a 64-bit logical offset that only increases. The live window runs
+  from the oldest offset still on flash (start) to the committed end (end).
+- The writer appends at end. Records never span sectors: when the next record does not
+  fit in the head sector, the head is closed (its unused tail stays blank) and the next
+  sector opens. Logical offsets stay contiguous across sectors; only the physical layout
+  has gaps.
+- Opening the next sector: in ring mode it is the oldest sector, erased first (its data
+  leaves the window and start moves forward); in bounded mode (S02) Append fails FULL if
+  the next sector still holds live data.
+- Each reader is a caller-owned struct holding a logical cursor plus a cached physical
+  position (sector, byte in sector, that sector's sequence). Readers are not registered
+  with the volume, so their number is unlimited and an abandoned reader costs nothing.
+- Read copies bytes from the reader's cursor up to end. If the cursor fell below start,
+  Read jumps it to start and reports the bytes lost (S03). Each call holds the volume lock
+  for its duration (as ssffs D51/D52), so a Read never sees a sector erased under it, and
+  a slow reader never blocks the writer.
+
+
+4. ON-FLASH FORMAT (sketch)
+---------------------------
+Sector header, two copies (as ssffs), each with its own CRC-32:
+  magic, format version, sector size, sector count, program unit
+  sector sequence (u32): volume-wide, +1 each time any sector opens; never reused (also
+                         carried over by Format and Reset)
+  sector start offset (u64): logical offset of the sector's first record byte
+  stream start offset (u64): the window's start when this sector opened (lets Reset and
+                             bounded mode move start without erasing; section 5)
+  mode (ring or bounded), key check value (8 bytes, encryption only)
+About 48 bytes per copy; about 0.15% of a 64 KB sector.
+
+Record, packed after the header, aligned to the program unit:
+  record header: length (u16 or u32 per S05), flags, header CRC-32
+  payload: length bytes (ciphertext when encrypted)
+  check: CRC-32 of header and payload, or a tag when encrypted (S08)
+The header has its own CRC so a reader or Mount can walk from record to record even when a
+payload has decayed: a bad payload is skipped and reported, and the walk continues.
+
+Mount:
+  1. Read N sector headers. Highest sequence = head sector; the newest stream start offset
+     gives start; ring order follows sequence.
+  2. Walk the head sector's record headers (headers only, one read each) to the last one.
+  3. Check that last record's payload (one record, bounded by the maximum record length):
+     a torn Append can leave a good header over a partial payload. If it fails, end stays
+     before it and the writer continues after it (its length is trusted from the header
+     CRC). If a header itself is torn, S06 decides how the writer continues.
+Reads at Mount: N headers + one read per record in the head sector + one record.
+
+
+5. API (sketch)
+---------------
+  Format(ctx, sectorCount, mode, key)            empty volume; keeps the sequence counting
+  Mount(vol, ctx, sectorCount, key, &outcome)    as ssffs: NOT_FORMATTED, MISMATCH, KEY ...
+  Unmount(vol)
+  Append(vol, data, len, &outcome)               OK, FULL (bounded), DEVICE
+  ReaderInit(vol, reader, from)                  from = start or end
+  Read(vol, reader, buf, size, &len, &outcome)   OK, LOST (cursor jumped; lost count),
+                                                 CORRUPT (record skipped), 0 bytes at end
+  Seek(vol, reader, offset, &outcome)            S04
+  Tell(reader)                                   logical cursor, for the app to persist
+  Reset(vol, &outcome)                           S04: empties the stream
+  Stat(vol, &stat)                               start, end, capacity, free, wear (S10)
+
+Outcome enum style as ssffs (one enum, bool return where it reads well).
+
+
+6. ENCRYPTION AND AUTHENTICATION
+--------------------------------
+The repository's AES-GCM is one-shot only; AES-CTR (Begin/Crypt) and AES-CMAC
+(Begin/Update/End) stream. Scheme (S08): encrypt-then-MAC.
+
+- Keys: HKDF-SHA256 from the 32-byte volume key into an encryption key, a MAC key and the
+  key check value (as ssffs D15..D20).
+- Nonce: sector sequence || record's byte offset in the sector || 32-bit block counter.
+  NOR cannot program a position twice between erases and the sequence is never reused, so
+  every record gets a unique keystream with no extra state, including after a torn
+  Append. A sector whose header open was torn held no data, so reusing that sequence is
+  safe.
+- Tag: CMAC over (sequence, offset in sector, logical offset, length, flags) || ciphertext.
+  Binding the logical offset and sequence makes a moved, reordered or replayed sector or
+  record fail.
+- Read: verify the tag over the ciphertext on flash, then decrypt in a second pass. No
+  plaintext is released before verification and no record-sized RAM buffer is needed; the
+  cost is reading each record twice. The volume lock keeps both passes on the same data.
+- Not protected: record lengths and timing (headers are in clear); truncation of the
+  newest records by an attacker with flash access (needs an external monotonic counter);
+  Reset leaves old ciphertext on flash until overwritten. U3 needs a whole-image signature
+  check by the app regardless (ECDSA, Ed25519 or LMS modules).
+
+
+7. WEAR AND ENDURANCE
+---------------------
+- The ring opens sectors in strict rotation, so every sector of a volume is erased equally
+  for any write pattern. No erase counts are tracked.
+- Kept even by: Reset continuing from the head, not sector 0 (S04); bounded mode also
+  rotating (a new download starts after the last image, not at sector 0); erase failures
+  handled per S09.
+- Wear reporting for free: the head sequence / N is erases per sector, within one (S10).
+- Across volumes wear is not levelled: a log volume on a chip shared with firmware and
+  ssffs wears fastest. Size the log volume for its lifetime:
+    lifetime bytes = N x (sector size - header) x rated cycles x payload efficiency
+  e.g. 16 x 64 KB x 100k cycles = about 100 GB before record overhead; at 1 KB/s of log
+  data, about 3 years; at 100 B/s, about 30 years.
+- Record overhead: 12 bytes (CRC) or 24 bytes (16-byte tag) per record, plus program-unit
+  padding. A 32-byte event costs 44 or 56 bytes. Apps with tiny events should batch.
+
+
+8. DECISIONS S01..S12
+---------------------
+S01  Streams per volume.
+     (a) One stream per volume. Several streams = several volumes on separate sector
+         ranges.
+     (b) Several named streams sharing the volume's sectors.
+     Recommend (a). Keeps the ring, Mount and wear trivially simple; each use case already
+     wants its own size and mode. (b) needs per-stream heads, interleaved records and a
+     reclaim policy for streams that drop data at different rates: most of ssffs's
+     complexity comes back. Cost of (a): sectors are not shared between streams.
+
+S02  Full-volume behaviour.
+     (a) Per volume, chosen at Format and stored in the header: ring (drop oldest) or
+         bounded (Append fails FULL).
+     (b) Compile-time, one behaviour for all volumes.
+     (c) Ring only; U3 handled by the app checking free space.
+     Recommend (a). One build serves logs and firmware. (c) leaves a race where data is
+     dropped silently if the app's check is wrong, which is the failure U3 cannot have.
+
+S03  Reader cursors across reboot.
+     (a) RAM only. Tell() gives the logical offset; an app that must resume (an uploader,
+         an interrupted install) stores it, e.g. in an ssffs file, and Seeks back.
+     (b) Persistent cursors stored in the volume (a metadata area with its own wear
+         handling), optionally gating overwrite.
+     Recommend (a). (b) roughly doubles the design and adds a second write stream inside
+     the volume. Logical offsets are stable forever (they never repeat), so a stored
+     cursor stays meaningful; if its data was overwritten, Seek reports LOST.
+
+S04  Reset and Seek.
+     Reset: open the next sector with stream start = its own start offset, so the window
+     empties at the cost of one sector open, no mass erase, and rotation continues (even
+     wear). Seek: find the sector from headers (binary search over ring order, log2(N)
+     header reads, or N x 12 bytes of RAM), then walk record headers to the offset.
+     (a) Both, as described.
+     (b) Reset only (U3 restarts downloads; readers start at start or end).
+     (c) Neither.
+     Recommend (a). Seek is needed for S03 (resume) and U3 (installer jumps); Reset for
+     U3. Option for (a): a Reset flag that erases old sectors for apps that must not leave
+     old data on flash (sanitize).
+
+S05  Record size and Append atomicity.
+     (a) Maximum record length an _opt option (default 4 KB, u16 length). An Append up to
+         the maximum is atomic; a longer Append is split and a cut keeps a whole-record
+         prefix (reported to the app by end after Mount).
+     (b) One record per Append, any length up to a sector (u32 length).
+     Recommend (a). Bounds Mount's last-record check, the re-read after a CORRUPT record
+     and the data lost to one decayed bit. Events and samples fit one record (atomic);
+     firmware chunks resume from end after a cut.
+
+S06  Writer continuation after a torn record header.
+     (a) Blank scan: from the torn position, find the first program unit after which the
+         rest of the head sector is blank, continue there. Mount reads up to one sector.
+     (b) Abandon the head sector's remainder; open the next sector.
+     Recommend (a). (b) loses up to 64 KB per cut and, in ring mode, an extra sector of
+     oldest data and an extra erase. (a) costs one sector of reads at Mount only after a
+     torn cut (one 64 KB read pass, ~1..5 ms on SPI NOR).
+
+S07  Erase-ahead spare.
+     (a) Keep the next sector erased ahead of the head: opening a sector never waits for an
+         erase; the erase of the following sector runs after (later in the background,
+         SR10). Capacity N - 1 sectors.
+     (b) Erase on demand when the head fills. Capacity N sectors; the Append that rolls
+         over waits ~0.06..0.45 s (one 64 KB erase).
+     Recommend (a). Bounded Append latency now, and the natural hook for non-blocking
+     erase. Cost: one sector of capacity and, in ring mode, the oldest sector is dropped
+     one sector earlier.
+
+S08  Encryption scheme and tag size.
+     (a) AES-CTR + AES-CMAC (section 6), 16-byte tag.
+     (b) As (a) with an 8-byte truncated tag (saves 8 bytes per record).
+     (c) Add a streaming interface to AES-GCM and use it.
+     Recommend (a). Uses existing streaming primitives with no new crypto; a 16-byte tag
+     keeps forgery bounds independent of how many records an attacker can try. (b) is
+     reasonable for tiny-event logs; could be an _opt option later. (c) is new crypto
+     work and GCM's GHASH adds code for no benefit here.
+
+S09  Erase failure.
+     (a) Skip: the sector is left out of the ring until the next Mount (retried there);
+         the volume continues with N - 1 (outcome reported once in Stat).
+     (b) Stop: Append returns DEVICE until the next Mount.
+     Recommend (a), as ssffs D31. A log keeps logging on a worn part. Ring order is by
+     sequence, so a skipped sector simply has an old sequence and is retried next
+     rotation.
+
+S10  Wear reporting.
+     (a) Stat reports erases per sector = head sequence / N (+ sectors excluded, S09).
+     (b) Per-sector erase counts in headers, as ssffs.
+     Recommend (a). Exact enough for a strictly rotating ring, and costs nothing.
+
+S11  Module name.
+     (a) ssfstream (SSFStream..., ssfstream.c/.h/.md)
+     (b) ssflog
+     (c) ssfring
+     Recommend (a). U3 is not a log; "stream" describes all three uses.
+
+S12  Port and geometry configuration.
+     (a) Same port functions as ssffs, own port macros defaulting to ssffs's; sector size,
+         program unit and maximum sector count compile-time (as ssffs D33); sector count
+         per volume at Format/Mount.
+     (b) Geometry entirely at run time.
+     Recommend (a). Matches ssffs and lets both share one port; volumes of different
+     sizes on one chip need only a different sector count.
+
+
+9. RELATION TO SSFFS, RESOURCES, TESTING
+----------------------------------------
+- Reused from ssffs: port interface, ssffssim (any sector size, power-cut and fault
+  injection, decay), header-with-two-copies technique, verify-after-program, HKDF key
+  model, outcome style, test approach (exhaustive single-cut sweeps, decay sweeps,
+  endurance, P = 16 and P = 1 builds).
+- New: ring and record code, readers, Seek.
+- Estimate (Cortex-M4 -Os): 3..4 KB flash without encryption, +1 KB with; volume struct
+  about 64 bytes (+ N x 12 if Seek keeps sector offsets in RAM); reader 24 bytes; stack
+  a 64-byte work buffer plus a CMAC/CTR context with encryption. No index, reclaim
+  planning, version fallback or tombstones.
+- Tests run mostly with small sectors (e.g. 4 KB) for speed, plus a 64 KB row.
+
+
+10. NEXT STEPS
+--------------
+1. Decisions S01..S12, one at a time.
+2. Task breakdown (skeleton, format and Mount, Append, readers and Seek, ring and Reset,
+   encryption, docs; power-cut, decay and endurance suites), then per-task plans as for
+   ssffs.

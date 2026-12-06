@@ -42,6 +42,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-V02 implemented 2026-12-06 (21.6).
              SS-V03 detailed plan written 2026-12-06 (section 22); S38 approved 2026-12-06 (a).
              SS-V03 implemented 2026-12-06 (22.6).
+             SS-V04 detailed plan written 2026-12-06 (section 23); S39 open.
 
 Contents
   1. Use cases
@@ -1856,4 +1857,60 @@ S38  Re-erasing the spare after every Mount.
   and 1), thread support 0; ssf, ssffsr-p1 and ssffsr-p1-asan build and pass.
   Docs (SS-M08): lifetime formula with boots: erases per sector over a period = ring turns
   + (Mounts followed by an open) / N.
+
+
+23. SS-V04 DETAILED PLAN: CONFIGURATION MATRIX AND MEASUREMENTS
+---------------------------------------------------------------
+One commit (two fixes below, TDD). As ssffs FS-V04 (fs_plan section 29, D102, D103).
+
+23.1 Scope
+  Already done: the P = 1 programs ssffsr-p1 / ssffsr-p1-asan (S27); encryption 0, thread
+  support 0, P = 1, 2, 4, 8, 16 and ASan/UBSan spot-checked every task; the cross template
+  builds ssffsr inside the full binary.
+  In : the two fixes in 23.2; S39; features.sh rows; ssffsr-only cross programs and
+       run.sh --ssffsr (as D103 b, S16's precedent rule: no new decision); module-only
+       coverage; build-arm.sh clean (cortex-m4, cortex-m0plus); ranges.cfg levers and the
+       Resources numbers for SS-M08.
+  Out: docs (SS-M08); the non-blocking follow-on (section 16 of fs_plan).
+
+23.2 Findings (module-only test at option edges, 2026-12-06)
+  - Pass already: P = 2, 4, 8; SSF_FSR_SECTOR_SIZE 8192 (P = 8) and 131072; 2 and 4
+    consumers; encryption 0 at P = 8.
+  - Module fix (no decision): at SSF_FSR_MAX_RECORD 65535 (allowed) ssffsr.c does not
+    compile with the build's -Werror=type-limits (a u16 length compared with 65535). Now
+    the comparison is compiled only below 65535.
+  - Test fix (no decision): the SS-V01 oracle required a cut Service to leave the end
+    unchanged; a seeded retry that completes adds the service record (seen with 1 KB
+    sectors at P = 16). At the default geometry no retry happened to complete a Service.
+    The oracle now allows exactly one service record after a completed Service.
+  - The rest are test assumptions, not module bugs:
+      SECTOR_SIZE 512 / MAX_RECORD 100    workload Appends of 255 bytes (REQUIRE)
+      SECTOR_SIZE 1024 (P = 16)           power-cut model capacity (512 records)
+      MAX_RECORD 3000 (4 KB)              same
+      MAX_RECORD 1                        model test divides by MAX_RECORD / 8 (compile)
+      MAX_RECORD 65535                    pinned codec test lengths (compile)
+      WORK_BUF_SIZE 1, 16                 Append test op counts for 64-byte chunks
+      WORK_BUF_SIZE 4096                  AppendFail cut positions for 64-byte chunks
+  - ranges.cfg has no ssffsr lines; Resources not yet measured.
+
+S39  Coverage of non-default options.
+     (a) Make the tests scale with the options: lengths clipped to SSF_FSR_MAX_RECORD, model
+         capacity from the geometry, op counts and cut positions computed from
+         SSF_FSR_WORK_BUF_SIZE and the program unit, codec lengths chosen in range; pinned
+         encodings stay (they do not depend on these options). Then features.sh rows run
+         SSFFSRUnitTest (and the simulator test): fsrp2, fsrp4, fsrp8, fsrsec512,
+         fsrsec128k, fsrrec1, fsrrec64k, fsrwb1, fsrwb4k, fsrcons4, fsrenc0; thread0 runs it
+         too.
+     (b) As ssffs D102: gate each fixed-geometry test on the options it was written for
+         and add a geometry-independent model test; same rows.
+     (c) Default geometry only; record the edge results here as a one-off.
+     Recommend (a): the failures are few and local (unlike ssffs, whose tests pinned 4 KB
+     layouts and 12-sector volumes), so scaling keeps every test running at every edge,
+     which (b) would not.
+
+23.3 Done when
+  The two fixes in; S39 as decided; features.sh rows build with 0 warnings and pass;
+  ssffsr cross programs pass on all 12 targets; coverage recorded; build-arm.sh clean;
+  ranges.cfg levers and Resources measured; ssffsr tests still about 0.4 s (P = 16) and
+  3 s (P = 1); results in 23.4.
 

@@ -25,6 +25,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              S24 (a), S25, S27 (a) approved; S26 (b) by request (readers skip to the next
              sector), so S06 amended (a torn tail opens a new sector).
              SS-M02 implemented 2026-12-06 (14.6).
+             SS-M03 detailed plan written 2026-12-06 (section 15); S28..S30 for review.
 
 Contents
   1. Use cases
@@ -41,6 +42,7 @@ Contents
  12. SS-M01 detailed plan: skeleton and wiring
  13. Record access and service tracking (SR12..SR15)
  14. SS-M02 detailed plan: on-flash format and Format
+ 15. SS-M03 detailed plan: Mount, Stat, Unmount
 
 
 1. USE CASES
@@ -956,3 +958,87 @@ S27  Test builds.
     clears the mark).
   - The exact record bound is a compile-time #error: RECORD_SIZE(MAX_RECORD, check size
     of the build) <= SECTOR_SIZE - RECORD_AREA.
+
+
+15. SS-M03 DETAILED PLAN: MOUNT, STAT, UNMOUNT
+---------------------------------------------
+One commit, TDD. Mount rebuilds the ring from headers and the head sector's records.
+
+15.1 Scope
+  In : Mount (header scan, head, window, head-sector record walk, service records, end),
+       Stat, Unmount clearing the new state; outcomes NOT_FORMATTED, MISMATCH, KEY.
+  Out: Append and roll-over (SS-M04), readers (SS-M05), key check and tags (SS-M07): a
+       keyed Mount keeps asserting until SS-M07, as Format does; an encrypted volume
+       mounted without a key returns KEY now.
+
+15.2 Model checked against the format (2026-12-06)
+  - Sectors open in physical order: the sector after the head is the erase-ahead spare
+    (S07), so the window is at most the N - 1 sectors head, head - 1, ..., head - (N - 2),
+    and sector k back from the head has sequence head - k.
+  - Mount, in order:
+    1. Read every header. The newest decodable header (highest sequence, any version) is
+       the head. None: NOT_FORMATTED. Head of another version, geometry (sector size,
+       program unit, sector count), sector index, or reserved flag bits: MISMATCH.
+       Encrypted flag without a key: KEY (with a key: SS-M07).
+    2. Window: walk back from the head over at most N - 2 sectors. A sector is in the
+       window when its header is version 1 with this geometry and index, its sequence is
+       the head's minus its distance, and its start offset is at least the head's stream
+       start and below the next window sector's. The walk stops at the first header that
+       fails those (an older ring, or data from before Format or Reset); a sector with no
+       readable header is handled per S30. startOffset = the oldest window sector's start.
+    3. Head walk: from the record area, decode record headers; each valid one must fit the
+       sector. Service records' payload and CRC are checked and raise that consumer's
+       cursor (monotonic, starting from the head header's cursors). Stop at an all-0xFF
+       header.
+    4. The last record's check is verified, and the rest of the sector after it must read
+       blank (S06 amended). Anything else (undecodable header, record too long, bad last
+       check, non-blank tail) is a torn tail, handled per S28 and S29.
+    5. endOffset = head start + (end position - record area).
+  - The spare's state is unknown after Mount (a cut may land between opening the head and
+    erasing the spare); Append (SS-M04) erases it before use unless known blank.
+  - Read errors are data errors (as ssffs D35): an unreadable header is no header; an
+    unreadable record in the head walk is a torn tail. Mount never returns DEVICE.
+  - Stat: startOffset, endOffset, sectorCount, encrypted, and freeLen = bytes the head can
+    still take (0 when closed) + (N - 1 - window sectors) x (sector size - record area):
+    a roll-over drops data only once every sector but the spare is in the window. Record
+    overhead is included (freeLen counts stored bytes, not payload).
+
+S28  Does Mount write?
+     (a) No (read only, as ssffs D26). A torn tail marks the head closed in RAM; the next
+         Append opens a new sector first.
+     (b) Yes: Mount opens the new sector at once.
+     Recommend (a). Mount never wears flash, so a reboot loop cannot burn sectors, and a
+     volume can be mounted read-only by a diagnostic tool. The cost is only that the first
+     Append after such a Mount takes the roll-over.
+
+S29  The last record's header is good but its check is bad (a cut during its program).
+     (a) Torn: the head is closed (S28) and end stays before the record, so readers never
+         see it; the next Append opens a new sector. Readers see exactly the Appends that
+         returned true. Cost: the rest of the head sector is unused (as a torn header).
+     (b) Keep it: end includes it, readers get CORRUPT for it, and the writer continues in
+         the same sector after it.
+     Recommend (a). Only a cut that lands inside a program costs space (an idle power loss
+     costs nothing), and a log never shows a record its writer was told failed.
+
+S30  A sector inside the window has no readable header (decayed; S23 one copy).
+     (a) Skip it: the walk continues past it to older sectors (sequence by distance), the
+         window keeps them, and readers report the missing span as CORRUPT (SS-M05).
+     (b) The window starts after it: older sectors are dropped from the window (readers
+         get LOST for them).
+     Recommend (a). One decayed header costs one sector's records, not every older one.
+     Holes at the old end of the window (nothing valid beyond them) are not part of it.
+
+15.3 Tests (both S27 builds)
+  Images built with the codecs plus record helpers (raw record writer in the test; Append
+  arrives in SS-M04): fresh Format; records in the head; several sectors in the window;
+  full ring; stale sectors from before Format and Reset (start below stream start, wrong
+  sequence); hole in the window (S30); torn tail variants: undecodable header, record past
+  the sector end, bad last check, non-blank tail, unreadable record (S28, S29); service
+  records raising cursors, a torn service record, a service record lower than the header's
+  cursor; NOT_FORMATTED (blank, foreign), MISMATCH (version, sector size, program unit,
+  sector count, index, flags), KEY (encrypted flag, no key); Mount does no program or
+  erase (counters); Stat freeLen on a fresh, partly used and full ring; Unmount clears.
+  Format then Mount is the empty window at Format's start offset.
+
+15.4 Done when
+  Tests pass in both builds and with ASan/UBSan (spot-checked); full Linux build.

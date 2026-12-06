@@ -39,7 +39,8 @@ Status     : DRAFT 2026-12-06. Decisions D01..D10 chosen by the user 2026-12-06,
              T01 DONE 2026-12-06 (12.13, commit 39c0f9b). T02 DONE 2026-12-06 (12.14, commit
              d69934e). T03 DONE 2026-12-06 (12.15, commit 19d9b20).
              T04 DONE 2026-12-06 (12.16, commit 3d8f5e5).
-             T05 DONE 2026-12-06 (12.17). T06, T07 not started.
+             T05 DONE 2026-12-06 (12.17, commit 4e174d1).
+             T06 DONE 2026-12-06 (12.18). T07 not started.
 
 Layout
   Section 1  Requirements: what FIPS 204 defines; what X.509, CMS and TLS need.
@@ -1079,4 +1080,82 @@ TDD. New module files plus integration wiring; no existing module's code changes
   in a table (replaces three counters of T04).
   Open: none from earlier tasks. To T06: stack by painting, the config-matrix rows with
   signing, measurements. To T07: ssfmldsa.md, README rows, mldsa_audit.txt.
+
+12.18 T06 RESULT (2026-12-06)
+  No module source changed: every target of 12.9 is met, so nothing was tuned.
+  Tooling: tools/sha3-cost/run.sh has four new modes, with mldsa.c (bare-metal ARM
+  driver) and x86_mldsa.c (host program):
+    arm-mldsa    executed instructions under qemu-arm of each function, each set built
+                 alone, Cortex-M4 and M0+ at -Os, compact and fast Keccak.
+    stack-mldsa  peak stack by painting: the stack below the caller is filled, the call
+                 made, the end of the pattern found.
+    size-mldsa   text + rodata of ssfmldsa.o per configuration.
+    x86-mldsa    host times.
+  A signature's count: counting 100 signatures per configuration under the tracer would
+  take hours, so three are counted (one attempt; first attempt rejected for ||z||; first
+  rejected for ||r0||), which gives the cost of a rejected attempt of each kind, and the
+  mean over 100 keys (the empty message) is worked out from how those keys' attempts came
+  out. The host program finds the three messages and the 100 keys' attempts through the
+  unit-test seams; an attempt rejected for the hints (1 in 449 for ML-DSA-44, none
+  elsewhere) is counted as a full one. The 100 keys took 4.49 / 5.18 / 3.14 attempts on
+  average (FIPS 204: 4.25 / 5.1 / 3.85; ML-DSA-87's sample is on the low side, so its
+  mean below is low by about a fifth against the expected figure); the most was 21 / 23 /
+  16.
+  Stack, bytes, each set built alone (painted; Cortex-M0+ is within 32 bytes):
+                         ML-DSA-44   ML-DSA-65   ML-DSA-87   target (12.9)
+    Verify                  4456        4456        4456     6 KB
+    KeyGen                  3376        3376        3376     5 KB
+    ExpandKey               3368        3368        3368     5 KB
+    CheckSecretKey          3320        3320        3320
+    Sign                    7808        9856       11904     8 / 10 / 12 KB
+    SignFromSeed           10376       13896       16808     11 / 14 / 17 KB
+  The static call-graph figures (tools/stack-usage/run.sh stack, default build) agree:
+  Sign 11880, SignFromSeed 16792, Verify 4432, KeyGen 3384; also VerifyEnd 4272,
+  VerifyMu 4128, SignEnd 11640, SignMu 11544. Sign is 384 / 384 / 384 bytes under its
+  target; with several sets enabled every set signs with the largest one's frame (12.17).
+  Flash, bytes of ssfmldsa.o (text + rodata, -Os, unit test off; ssfsha3 not included):
+                         Cortex-M4   Cortex-M0+
+    one set, signing     7789..7813  8221..8225
+    all sets, signing       7917        8357
+    verify-only          3637..3641  3853..3861
+  (Section 8 guessed 8-14 KB for verify and 14-24 KB with signing.) No static RAM.
+  Instructions, millions (Cortex-M4 -Os):
+                                compact Keccak            fast Keccak
+                              44      65      87       44      65      87
+    KeyGen                   4.69    8.57   15.19     2.53    4.65    8.14
+    ExpandKey                4.74    8.65   15.30     2.59    4.74    8.25
+    Sign, one attempt        5.44    8.50   13.89     3.31    5.04    7.94
+    attempt rejected, z      4.62    7.30   12.31     2.51    3.87    6.39
+    attempt rejected, r0     4.92    7.76   12.92     2.82    4.34    7.00
+    Sign, mean of 100 keys  21.96   39.97   40.92    12.48   22.21   22.29
+    Verify                   3.96    6.91   12.17     2.33    4.05    7.05
+    CheckSecretKey           3.47    6.30   11.31     1.99    3.59    6.38
+  Cortex-M0+ -Os:
+    KeyGen                   9.00   16.34   29.11     6.02   10.93   19.35
+    ExpandKey                9.08   16.46   29.27     6.10   11.04   19.50
+    Sign, one attempt       11.40   17.47   27.63     8.44   12.69   19.39
+    attempt rejected, z      8.82   13.65   22.57     5.90    8.91   14.37
+    attempt rejected, r0     9.96   15.37   24.86     7.05   10.64   16.67
+    Sign, mean of 100 keys  43.70   78.17   78.49    30.57   53.60   52.72
+    Verify                   8.24   14.34   25.03     5.99   10.38   17.95
+    CheckSecretKey           7.09   12.86   23.05     5.04    9.10   16.22
+  Against 12.12 (Keccak only, ML-DSA-65, Cortex-M4): a signature was put at 54 M compact
+  and 13 M fast, a verify at 9 M and 2 M. Measured in all: 40 M and 22 M, 6.9 M and
+  4.1 M. The compact permutation costs less than the 51.4 K assumed, and the arithmetic
+  (transforms, sampling, packing) is about 2 M per verify and half of a fast-Keccak
+  signature, more than allowed for. For scale (section 8): ECDSA P-256 verify 15.6 M.
+  x86-64, gcc -O2, microseconds (best of N; sign is the mean of the 100 keys):
+                                compact Keccak            fast Keccak
+                              44      65      87       44      65      87
+    KeyGen                    128     250     411       50     110     155
+    Sign                      584    1079    1109      238     419     416
+    Verify                    107     188     332       49      85     148
+    CheckSecretKey             93     169     305       40      73     127
+  Configurations: the config-matrix rows mldsa44, mldsa65only, mldsa87only, mldsaall,
+  mldsaverify, sha3fast and sha3off build without warnings and pass. The 12 qemu cross
+  targets passed on the T05 sources (12.17), which are unchanged.
+  tools/stack-usage/ranges.cfg: ML-DSA settings added to [min] (ML-DSA-44, verify-only)
+  and [max] (all sets, signing). Not run: ranges.py does not link at present for a
+  reason outside this module (ssffsr; set aside at the user's direction).
+  Full ./ssf not run. To T07: the Cost and Resources figures above go into ssfmldsa.md.
 

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Speed of ssfsha3 and ssfmlkem: the figures of the Cost sections of _crypto/ssfsha3.md and
-# _crypto/ssfmlkem.md.
+# Speed of ssfsha3, ssfmlkem and ssfmldsa, and the stack and size of ssfmldsa: the figures of
+# the Cost sections of _crypto/ssfsha3.md, _crypto/ssfmlkem.md and _crypto/ssfmldsa.md.
 #
 # Builds the working tree's _crypto sources with every SSF_CONFIG_*_UNIT_TEST set to 0, once
 # with the compact Keccak permutation and once with the fast one
@@ -11,13 +11,23 @@
 #               SHA3 / SHAKE / SHA-2 per byte over 32 blocks, two short calls
 #   arm-mlkem   executed instructions of each ML-KEM function, each set, both cores
 #   x86         host time (gcc -O2, best of N): the same rows, ns for SHA-3, us for ML-KEM
+#   arm-mldsa   executed instructions of each ML-DSA function, each set, both cores. A signature
+#               is counted three times: one that takes one attempt, and one whose first attempt
+#               is rejected for ||z|| and one for ||r0|| (the difference is what such an attempt
+#               costs); the mean over 100 keys is then worked out from how those keys' attempts
+#               came out, which the host program finds (the unit-test seams count them).
+#   stack-mldsa peak stack of each ML-DSA function, each set built alone, both cores (-Os): the
+#               stack below the caller is painted, the call made, the pattern's end found
+#   size-mldsa  text + rodata of ssfmldsa.o per set, all sets, and verify-only, both cores
+#   x86-mldsa   host time of each ML-DSA function, us, and the attempts of the 100 keys
 #
 # Instructions are counted by running a bare-metal image under qemu-arm with one trace line
 # per instruction and taking the difference between two runs that differ only in the work
 # measured, so start-up and set-up cancel. A count is exact and repeatable; the x86 times are
 # not, so run x86 on a quiet machine and more than once.
 #
-# Usage:  ./tools/sha3-cost/run.sh arm-sha3 | arm-mlkem | x86
+# Usage:  ./tools/sha3-cost/run.sh arm-sha3 | arm-mlkem | x86 | arm-mldsa | stack-mldsa |
+#                                  size-mldsa | x86-mldsa
 # Env:    ARM_CC  compiler (default arm-none-eabi-gcc)    QEMU  (default qemu-arm)
 #         CC      host compiler (default gcc)             JOBS  parallel qemu runs (default 4)
 # Output: one line per figure: <core> <compact|fast> <row> <value> [<unit>]
@@ -27,7 +37,8 @@ R=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 T=$R/tools/sha3-cost
 B=$R/unittest/build/sha3-cost
 mode=${1:-}
-case "$mode" in arm-sha3|arm-mlkem|x86) ;; *) sed -n '2,25p' "$0"; exit 2 ;; esac
+case "$mode" in arm-sha3|arm-mlkem|x86|arm-mldsa|stack-mldsa|size-mldsa|x86-mldsa) ;;
+    *) sed -n '2,35p' "$0"; exit 2 ;; esac
 acc=${ARM_CC:-arm-none-eabi-gcc}; qemu=${QEMU:-qemu-arm}; hcc=${CC:-gcc}; jobs=${JOBS:-4}
 
 # Config headers that shadow the tree's: unit tests off, the form taken from -DFASTSEL, every
@@ -38,9 +49,22 @@ sed 's/^\(#define SSF_SHA3_CONFIG_FAST_PERMUTATION  *\)([01]u)/\1(FASTSEL)/' \
     "$R/_opt/ssfsha3_opt.h" > "$B/inc/ssfsha3_opt.h"
 sed 's/^\(#define SSF_MLKEM_CONFIG_ENABLE_[0-9]*  *\)([01]u)/\1(1u)/' \
     "$R/_opt/ssfmlkem_opt.h" > "$B/inc/ssfmlkem_opt.h"
+# ML-DSA: each set and signing taken from -DDSA44 / -DDSA65 / -DDSA87 / -DDSASIGN
+sed -e 's/^\(#define SSF_MLDSA_CONFIG_ENABLE_\([0-9]*\)  *\)([01]u)/\1(DSA\2)/' \
+    -e 's/^\(#define SSF_MLDSA_CONFIG_ENABLE_SIGN  *\)([01]u)/\1(DSASIGN)/' \
+    "$R/_opt/ssfmldsa_opt.h" > "$B/inc/ssfmldsa_opt.h"
+[ "$(grep -c 'DSA[0-9S]' "$B/inc/ssfmldsa_opt.h")" = 4 ] || \
+    { echo "$0: ssfmldsa_opt.h not rewritten" >&2; exit 2; }
 grep -q 'FASTSEL' "$B/inc/ssfsha3_opt.h" || { echo "$0: ssfsha3_opt.h not rewritten" >&2; exit 2; }
 INC="-I$B/inc -I$R -I$R/_crypto -I$R/_opt -I$R/_struct -I$R/_debug -I$R/_osal -I$R/_ecc -I$R/_codec"
 DEF="-DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0 -DSSF_CONFIG_HAVE_OPENSSL=0"
+DSAALL="-DDSA44=1u -DDSA65=1u -DDSA87=1u -DDSASIGN=1u"
+# dsaset <44|65|87>: that set alone, with signing
+dsaset() {
+    case $1 in 44) echo "-DDSA44=1u -DDSA65=0u -DDSA87=0u -DDSASIGN=1u" ;;
+               65) echo "-DDSA44=0u -DDSA65=1u -DDSA87=0u -DDSASIGN=1u" ;;
+               *)  echo "-DDSA44=0u -DDSA65=0u -DDSA87=1u -DDSASIGN=1u" ;; esac
+}
 form() { if [ "$1" = 1u ]; then echo fast; else echo compact; fi; }
 
 # insns <cpu> <fastsel> <driver.c> <driver -D options>: instructions executed by one image
@@ -50,8 +74,8 @@ insns() {
     tag=$(echo "$3 $4" | tr -c 'A-Za-z0-9\n' '_')
     "$acc" $cf $INC $4 -c "$T/$3" -o "$d/$tag.o"
     "$acc" $cf -nostartfiles -static -Wl,--gc-sections -o "$d/$tag.elf" "$d/$tag.o" \
-        "$d/ssfsha3.o" "$d/ssfsha2.o" "$d/ssfmlkem.o" "$d/ssfcrypt.o" -lgcc
-    timeout 600 "$qemu" -cpu cortex-a15 -one-insn-per-tb -d exec,nochain -D /dev/stdout \
+        "$d/ssfsha3.o" "$d/ssfsha2.o" "$d/${DSAOBJ:-ssfmlkem}.o" "$d/ssfcrypt.o" -lgcc
+    timeout 3000 "$qemu" -cpu cortex-a15 -one-insn-per-tb -d exec,nochain -D /dev/stdout \
         "$d/$tag.elf" | grep -c '^Trace' || true
 }
 
@@ -72,6 +96,32 @@ row() {
     if [ "$8" = 1 ]; then v=$((b - a)); else v=$(((b - a + $8 / 2) / $8)); fi
     echo "$1 $(form "$2") $3 $v $9"
 }
+
+# dsalibs <cpu> <fastsel>: ssfmldsa built once per set, that set alone (ssfmldsa_<set>.o)
+dsalibs() {
+    d=$B/$1_$2; mkdir -p "$d"
+    for m in ssfsha3 ssfsha2 ssfcrypt; do
+        "$acc" -mcpu="$1" -mthumb -Os -ffreestanding -ffunction-sections -fdata-sections $DEF \
+            -DFASTSEL="$2" $DSAALL $INC -c "$R/_crypto/$m.c" -o "$d/$m.o"
+    done
+    for set in 44 65 87; do
+        "$acc" -mcpu="$1" -mthumb -Os -ffreestanding -ffunction-sections -fdata-sections $DEF \
+            -DFASTSEL="$2" $(dsaset $set) $INC -c "$R/_crypto/ssfmldsa.c" -o "$d/ssfmldsa_$set.o"
+    done
+}
+
+# find: the host program with the unit-test seams of ssfmldsa on; its lines in $B/mldsa.txt
+find_msgs() {
+    mkdir -p "$B/inc_ut"
+    sed 's/^\(#define SSF_CONFIG_MLDSA_UNIT_TEST  *\)(0u)/\1(1u)/' "$B/inc/ssfport.h" \
+        > "$B/inc_ut/ssfport.h"
+    "$hcc" -O2 $DEF -DFASTSEL=1u $DSAALL -DFIND -I"$B/inc_ut" $INC "$T/x86_mldsa.c" \
+        "$R/_crypto/ssfmldsa.c" "$R/_crypto/ssfsha3.c" "$R/_crypto/ssfcrypt.c" "$R/ssfport.c" \
+        -o "$B/mldsa_find"
+    "$B/mldsa_find" > "$B/mldsa.txt"
+}
+# val <set> <name>: one value of $B/mldsa.txt
+val() { awk -v k="mldsa$1" -v n="$2" '$1 == k && $2 == n {print $3}' "$B/mldsa.txt"; }
 
 case "$mode" in
 arm-sha3)
@@ -116,5 +166,88 @@ x86)
             "$R/_crypto/ssfmlkem.c" "$R/_crypto/ssfcrypt.c" "$R/ssfport.c" -o "$B/x86_$f"
         "$B/x86_$f" | sed "s/^/x86-64 $(form $f) /"
     done
+    ;;
+arm-mldsa)
+    find_msgs
+    for cpu in cortex-m4 cortex-m0plus; do for f in 0u 1u; do
+        dsalibs $cpu $f
+        for set in 44 65 87; do
+            o="$(dsaset $set) -DSET=$set"
+            m1=$(val $set msg-one-attempt); mz=$(val $set msg-z-rejected)
+            mr=$(val $set msg-r0-rejected)
+            out=$B/${cpu}_$f/rows_$set.txt
+            {
+            for t in "0 keygen" "1 expandkey" "3 verify" "4 checksecretkey"; do
+                DSAOBJ=ssfmldsa_$set row $cpu $f "mldsa$set-${t#* }" mldsa.c \
+                    "$o -DTEST=${t%% *}" 0 1 1 insns &
+            done
+            wait
+            for t in "$m1 one-attempt" "$mz z-rejected" "$mr r0-rejected"; do
+                DSAOBJ=ssfmldsa_$set row $cpu $f "mldsa$set-sign-${t#* }" mldsa.c \
+                    "$o -DTEST=2 -DMSG=${t%% *}" 0 1 1 insns &
+            done
+            wait
+            } | sort > "$out"
+            cat "$out"
+            # Mean over the 100 keys: one full attempt each, plus what their rejected attempts
+            # cost (one rejected for c t0 or the hints is counted as a full attempt)
+            one=$(awk '$3 ~ /sign-one-attempt$/ {print $4}' "$out")
+            z=$(awk '$3 ~ /sign-z-rejected$/ {print $4}' "$out")
+            r=$(awk '$3 ~ /sign-r0-rejected$/ {print $4}' "$out")
+            echo "$cpu $(form $f) mldsa$set-attempt-rejected-for-z $((z - one)) insns"
+            echo "$cpu $(form $f) mldsa$set-attempt-rejected-for-r0 $((r - one)) insns"
+            k=$(val $set keys)
+            nz=$(val $set rejected-z); nr=$(val $set rejected-r0)
+            late=$(( $(val $set rejected-ct0) + $(val $set rejected-hints) ))
+            mean=$(( one + (nz * (z - one) + nr * (r - one) + late * one) / k ))
+            echo "$cpu $(form $f) mldsa$set-sign-mean-of-$k-keys $mean insns"
+        done
+    done; done
+    sed 's/^/host /' "$B/mldsa.txt" | grep -v ' msg-'
+    ;;
+stack-mldsa)
+    for cpu in cortex-m4 cortex-m0plus; do
+        dsalibs $cpu 0u
+        d=$B/${cpu}_0u
+        cf="-mcpu=$cpu -mthumb -Os -ffreestanding -ffunction-sections -fdata-sections $DEF"
+        cf="$cf -DFASTSEL=0u"
+        for set in 44 65 87; do
+            for t in "0 keygen" "1 expandkey" "2 sign" "3 verify" "4 checksecretkey" \
+                     "5 signfromseed"; do
+                e=$d/paint_${set}_${t%% *}
+                "$acc" $cf $INC $(dsaset $set) -DSET=$set -DTEST=${t%% *} -DPAINT \
+                    -c "$T/mldsa.c" -o "$e.o"
+                "$acc" $cf -nostartfiles -static -Wl,--gc-sections -o "$e.elf" "$e.o" \
+                    "$d/ssfsha3.o" "$d/ssfsha2.o" "$d/ssfmldsa_$set.o" "$d/ssfcrypt.o" -lgcc
+                v=$(timeout 600 "$qemu" -cpu cortex-a15 "$e.elf")
+                [ -n "$v" ] || { echo "$0: $cpu mldsa$set ${t#* }: run failed" >&2; exit 1; }
+                echo "$cpu mldsa$set-${t#* } $v bytes"
+            done
+        done
+    done
+    ;;
+size-mldsa)
+    for cpu in cortex-m4 cortex-m0plus; do
+        d=$B/${cpu}_0u; mkdir -p "$d"
+        for c in "44 1u 0u 0u 1u" "65 0u 1u 0u 1u" "87 0u 0u 1u 1u" "all 1u 1u 1u 1u" \
+                 "44-verify-only 1u 0u 0u 0u" "65-verify-only 0u 1u 0u 0u" \
+                 "87-verify-only 0u 0u 1u 0u" "all-verify-only 1u 1u 1u 0u"; do
+            set -- $c
+            "$acc" -mcpu="$cpu" -mthumb -Os -ffreestanding -ffunction-sections -fdata-sections \
+                $DEF -DFASTSEL=0u -DDSA44=$2 -DDSA65=$3 -DDSA87=$4 -DDSASIGN=$5 $INC \
+                -c "$R/_crypto/ssfmldsa.c" -o "$d/size.o"
+            echo "$cpu mldsa-$1 $("${acc%gcc}size" -A "$d/size.o" | \
+                awk '$1 ~ /^\.(text|rodata)/ {t += $2} END {print t}') bytes"
+        done
+    done
+    ;;
+x86-mldsa)
+    find_msgs
+    for f in 0u 1u; do
+        "$hcc" -O2 $DEF -DFASTSEL=$f $DSAALL $INC "$T/x86_mldsa.c" "$R/_crypto/ssfmldsa.c" \
+            "$R/_crypto/ssfsha3.c" "$R/_crypto/ssfcrypt.c" "$R/ssfport.c" -o "$B/x86_mldsa_$f"
+        "$B/x86_mldsa_$f" | sed "s/^/x86-64 $(form $f) /"
+    done
+    sed 's/^/host /' "$B/mldsa.txt" | grep -v ' msg-'
     ;;
 esac

@@ -39,6 +39,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-V01 detailed plan written 2026-12-06 (section 20); no new decisions.
              SS-V01 implemented 2026-12-06 (20.7).
              SS-V02 detailed plan written 2026-12-06 (section 21); S37 approved 2026-12-06 (b).
+             SS-V02 implemented 2026-12-06 (21.6).
 
 Contents
   1. Use cases
@@ -1701,4 +1702,48 @@ S37  Decay of the head sector's header (sequence reuse).
   Passes at P = 16 and P = 1, ASan/UBSan, encryption 0, full Linux build; timing recorded;
   mutation check of the S37 change and of the oracle (a Mount that keeps the decayed head
   open, a reader returning a record without its check, a cursor taken from a bad record).
+
+21.6 Result (2026-12-06)
+  Done. Changes:
+  - S37: header flag bit 1 SSF_FSR_HEADER_FLAG_SKIP. Mount: when the sector after the head
+    has no valid header and its header region is not erased (or cannot be read), the head
+    is closed and isSkipNext is set; the next open writes sequence + 2 with the flag.
+    Format skips the same way (no flag: its head stands alone). The window walk, the
+    by-offset sector search and the readers' step forward follow each header's flag
+    (_SSFFSRPrevSequence, _SSFFSRReadNextHeader); after an unreadable sector (decay after
+    Mount) a reader takes any newer header of ours. The volume keeps oldestSequence (the
+    readers' LOST test) and isHeadSkip. The flag is part of format v1 (not yet released).
+  - Existing tests changed by S37 (expected): Format over an unreadable header now skips
+    the sequence that sector held; a Format cut by a torn header program or a torn spare
+    erase leaves a written, headerless sector, so the retry skips one; the flags MISMATCH
+    case uses bit 2.
+  - SSF_FSR_EXHAUSTIVE_UNIT_TEST (0) in _opt/ssffsr_opt.h.
+  - Tests: _SSFFSRUTDecayHead (S37: head header flip, the open after it, readers across
+    the flagged sector at the head and inside the window, two trips round the ring with
+    LOST, Format after the flip, a written headerless sector after an intact head, a blank
+    header region with junk after it: no skip). _SSFFSRUTDecay (oracle 21.3; the walker
+    runs only after the follow-up Reset, since decay legitimately breaks its rules).
+  Decay cases: plain every bit of the head's and the middle sector's header and first 256
+  record bytes (5,632) plus 500 + 500 seeded; encrypted 200 + 200 seeded only (each
+  encrypted case authenticates the whole window: every region bit took 7.6 s at P = 1).
+  7,032 cases per build. All pass; Mount never wrote; no wrong data; every record in a
+  sector newer than the flipped one read back; cursors never rose; the open after the flip
+  always used a new sequence.
+  Exhaustive (SSF_FSR_EXHAUSTIVE_UNIT_TEST 1, P = 16, module driver, -O3): every bit of the
+  16 KB volume, plain and encrypted, 263,544 cases, PASS in 18.1 s. At P = 1 (64 KB
+  sectors) an exhaustive run would take hours; not run.
+  Timing (whole ssffsr test, -O3): 0.28 s at P = 16, 2.9 s at P = 1.
+  Mutation (15): killed Mount not skipping, Mount skipping but leaving the head open, the
+  open without the flag, the open stepping 1, the window walk / search / step forward
+  ignoring a flag inside the window (killed after adding the inside-the-window reader
+  check), ignoring the head's flag in the walk or the search, Format not skipping, the
+  lost check without the blank test, the flag rejected as foreign, a reader skipping the
+  record CRC, Mount taking a service record without its check. Equivalent: the readers'
+  LOST test by the old sequence arithmetic (a reader whose sector was just dropped sits at
+  the window start, and the exact-successor step forward finds the oldest sector anyway).
+  Residual (docs, SS-M08): S37 covers one decay. Not covered: the decay followed by a cut
+  between the erase and the header program of the next open (the evidence is erased),
+  and a later decay of the flagged header itself.
+  All tests pass at P = 16, 8, 2 and 1, ASan/UBSan at P = 16 and 1, encryption 0 (P = 16
+  and 1), thread support 0; ssf, ssffsr-p1 and ssffsr-p1-asan build and pass.
 

@@ -549,13 +549,14 @@ static void _SSFFSRUTFormat(void)
     SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
     _SSFFSRUTCheckFormatted(2, 4, 0xffffffffffffffffull);
 
-    /* An unreadable header is treated as no header */
+    /* An unreadable header is treated as no header, but the sequence it may hold is skipped */
+    /* (S37): sector 1 did use 5                                                              */
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(0, 4, 0);
     _SSFFSRUTPutHeader(1, 5, 200u);
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, (uint32_t)ss));
     SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
-    _SSFFSRUTCheckFormatted(1, 5, ss);
+    _SSFFSRUTCheckFormatted(1, 6, ss);
 
     /* Device failure at each erase/program op */
     for (k = 0; k < 3u; k++)
@@ -581,6 +582,7 @@ static void _SSFFSRUTFormatCut(void)
     SSFFSSimCut_t kind;
     uint32_t k;
     bool isNew;
+    bool isTorn;
     const size_t ss = SSF_FSR_SECTOR_SIZE;
 
     for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
@@ -598,14 +600,19 @@ static void _SSFFSRUTFormatCut(void)
 
             /* Until the new head header exists, every old sector is unchanged */
             isNew = _SSFFSRUTGetHeader(3, &hdr) && (hdr.sequence == 8u);
+            /* A torn header program or erase after the newest header: written, no header */
+            isTorn = (_SSFFSRUTGetHeader(isNew ? 0 : 3u, &hdr) == false) &&
+                     (_SSFFSRUTIsBlank(&_ssfFSRUTMem[(isNew ? 0 : 3u) * ss],
+                                       SSF_FSR_HEADER_SIZE) == false);
             SSF_ASSERT(isNew == (k >= 2u));
             if (isNew) SSF_ASSERT(memcmp(&_ssfFSRUTMem[ss], &_ssfFSRUTSnap[ss], 2u * ss) == 0);
             else SSF_ASSERT(memcmp(_ssfFSRUTMem, _ssfFSRUTSnap, 3u * ss) == 0);
 
             /* Format after the cut completes, one sector further on if the new head was written */
             SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
-            if (isNew) _SSFFSRUTCheckFormatted(0, 9, 6000u + (2u * ss));
-            else _SSFFSRUTCheckFormatted(3, 8, 6000u + ss);
+            /* The sequence that sector may have used is skipped (S37) */
+            if (isNew) _SSFFSRUTCheckFormatted(0, isTorn ? 10u : 9u, 6000u + (2u * ss));
+            else _SSFFSRUTCheckFormatted(3, isTorn ? 9u : 8u, 6000u + ss);
         }
     }
     _SSFFSRUTSimDeInit();
@@ -808,7 +815,7 @@ static void _SSFFSRUTMount(void)
         else if (i == 2) hdr.programUnit = (SSF_FSR_PROGRAM_UNIT == 1u) ? 2u : 1u;
         else if (i == 3) hdr.sectorCount = SSF_FSR_UT_SECTORS + 1u;
         else if (i == 4) hdr.sectorIndex = 2;
-        else if (i == 5) hdr.flags = 0x02u;
+        else if (i == 5) hdr.flags = 0x04u;   /* Bits 0 (encrypted) and 1 (skip, S37) are used */
         else hdr.flags = 0x80u;
         _SSFFSRUTProgramHeader(1, &hdr);
         _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_MISMATCH);
@@ -1061,6 +1068,9 @@ static void _SSFFSRUTCheckSameAsMount(const SSFFSRVol_t *vol)
     SSF_ASSERT(m.windowCount == vol->windowCount);
     SSF_ASSERT(m.encrypted == vol->encrypted);
     SSF_ASSERT(m.isHeadClosed == vol->isHeadClosed);
+    SSF_ASSERT(m.oldestSequence == vol->oldestSequence);
+    SSF_ASSERT(m.isHeadSkip == vol->isHeadSkip);
+    SSF_ASSERT(m.isSkipNext == vol->isSkipNext);
     SSF_ASSERT(memcmp(m.kcv, vol->kcv, sizeof(m.kcv)) == 0);
     SSF_ASSERT(memcmp(m.salt, vol->salt, sizeof(m.salt)) == 0);
     SSFFSRUnmount(&m);
@@ -1956,6 +1966,129 @@ static void _SSFFSRUTService(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests S37: the head sector's header decays; the next open skips its sequence.            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTDecayHead(void)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    SSFFSRVol_t vol;
+    SSFFSRHeader_t hdr;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    uint64_t lostStart;
+    uint64_t first;
+    uint32_t lostSeq;
+    uint32_t count;
+    uint32_t n;
+    uint32_t r;
+    size_t len;
+    uint16_t lost;
+    uint16_t prev;
+
+    /* A window of 3 sectors with records in the head; the head's header decays */
+    _SSFFSRUTFreshVolume(&vol);
+    _SSFFSRUTAppendRec(&vol, 40u, true);
+    first = vol.endOffset;
+    while (vol.windowCount < 3u) _SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, true);
+    _SSFFSRUTAppendRec(&vol, 40u, true);
+    lost = vol.head;
+    lostSeq = vol.headSequence;
+    lostStart = vol.headStart;
+    prev = (uint16_t)((lost + SSF_FSR_UT_SECTORS - 1u) % SSF_FSR_UT_SECTORS);
+    SSFFSRUnmount(&vol);
+    SSFFSSimFlipBit(&_ssfFSRUTSim, ((uint32_t)lost * SSF_FSR_SECTOR_SIZE) + 20u, 0);
+
+    /* Mount: the sector before is the head, closed, and the lost sequence is to be skipped */
+    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+    SSF_ASSERT((vol.head == prev) && (vol.headSequence == (lostSeq - 1u)));
+    SSF_ASSERT((vol.endOffset == lostStart) && (vol.windowCount == 2u));
+    SSF_ASSERT(vol.isHeadClosed && vol.isSkipNext && (vol.isHeadSkip == false));
+    SSF_ASSERT(vol.oldestSequence == (lostSeq - 2u));
+    count = _SSFFSRUTWalk(&vol);
+
+    /* The next open takes the lost sector with sequence + 2, flagged; older sectors stay */
+    _SSFFSRUTAppendRec(&vol, 40u, true);
+    SSF_ASSERT((vol.head == lost) && (vol.headSequence == (lostSeq + 1u)));
+    SSF_ASSERT((vol.windowCount == 3u) && (vol.oldestSequence == (lostSeq - 2u)));
+    SSF_ASSERT(vol.isHeadSkip && (vol.isSkipNext == false) && (vol.isHeadClosed == false));
+    SSF_ASSERT(_SSFFSRUTGetHeader(lost, &hdr));
+    SSF_ASSERT(hdr.flags == SSF_FSR_HEADER_FLAG_SKIP);
+    SSF_ASSERT(_SSFFSRUTWalk(&vol) == (count + 1u));
+    _SSFFSRUTCheckSameAsMount(&vol);
+
+    /* Readers cross the skip forward (from the oldest) and back (found by offset) */
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    for (n = 0; SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome); n++) { }
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_END) && (n == (count + 1u)));
+    SSF_ASSERT(SSFFSRService(&vol, 0, first, NULL));
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_SERVICE, 0);
+    for (n = 0; SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome); n++) { }
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_END) && (n == count));
+
+    /* Round the ring twice: the flagged sector leaves the window, readers see LOST then data */
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    for (r = 0; r < (2u * SSF_FSR_UT_SECTORS); r++)
+    {
+        prev = vol.head;
+        while (vol.head == prev) _SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, true);
+        SSF_ASSERT(_SSFFSRUTGetHeader(vol.oldest, &hdr));
+        SSF_ASSERT(vol.oldestSequence == hdr.sequence);
+        SSF_ASSERT(vol.windowCount == (SSF_FSR_UT_SECTORS - 1u));   /* Across the skip too */
+        if (r == 0)
+        {
+            /* The flagged sector is inside the window now: a reader found in the sector before */
+            /* it (by offset) crosses it forward                                                */
+            SSF_ASSERT(_SSFFSRUTGetHeader(vol.oldest, &hdr));
+            SSF_ASSERT(SSFFSRService(&vol, 0, hdr.sectorStart, NULL));
+            SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_SERVICE, 0);
+            while (SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome)) { }
+            SSF_ASSERT(outcome == SSF_FSR_OUTCOME_END);
+            SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+        }
+        _SSFFSRUTWalk(&vol);
+        _SSFFSRUTCheckSameAsMount(&vol);
+    }
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_LOST);
+    for (n = 0; SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome); n++) { }
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_END) && (n > 0));
+    SSFFSRUnmount(&vol);
+
+    /* Format after a head header decayed also skips the lost sequence */
+    _SSFFSRUTFreshVolume(&vol);
+    while (vol.windowCount < 2u) _SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, true);
+    lost = vol.head;
+    lostSeq = vol.headSequence;
+    SSFFSRUnmount(&vol);
+    SSFFSSimFlipBit(&_ssfFSRUTSim, ((uint32_t)lost * SSF_FSR_SECTOR_SIZE) + 20u, 0);
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, NULL));
+    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+    SSF_ASSERT((vol.head == lost) && (vol.headSequence == (lostSeq + 1u)));
+    SSF_ASSERT(vol.isSkipNext == false);
+    SSFFSRUnmount(&vol);
+
+    /* Not blank, no header after an intact head (a torn erase): the skip is harmless */
+    _SSFFSRUTFreshVolume(&vol);
+    _SSFFSRUTAppendRec(&vol, 40u, true);
+    lost = (uint16_t)((vol.head + 1u) % SSF_FSR_UT_SECTORS);
+    lostSeq = vol.headSequence;
+    SSFFSRUnmount(&vol);
+    _ssfFSRUTMem[((size_t)lost * SSF_FSR_SECTOR_SIZE) + 200u] = 0;
+    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+    SSF_ASSERT(vol.isSkipNext == false);   /* Header region blank: nothing to skip */
+    SSFFSRUnmount(&vol);
+    _ssfFSRUTMem[((size_t)lost * SSF_FSR_SECTOR_SIZE) + 3u] = 0;
+    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+    SSF_ASSERT(vol.isSkipNext && vol.isHeadClosed);
+    _SSFFSRUTAppendRec(&vol, 40u, true);
+    SSF_ASSERT((vol.head == lost) && (vol.headSequence == (lostSeq + 2u)) && vol.isHeadSkip);
+    SSF_ASSERT(vol.windowCount == 2u);
+    _SSFFSRUTCheckSameAsMount(&vol);
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Power-cut suite (stream_plan 20).                                                             */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_FSR_UT_CUT_MAX_RECS (512u)
@@ -2028,6 +2161,7 @@ static void _SSFFSRUTCutWalk(const SSFFSRVol_t *vol)
     const uint8_t *sector;
     uint64_t offset = vol->startOffset;
     uint64_t bound;
+    uint32_t sequence = 0;
     uint32_t pos;
     uint16_t i;
     uint16_t k;
@@ -2038,9 +2172,16 @@ static void _SSFFSRUTCutWalk(const SSFFSRVol_t *vol)
         i = (uint16_t)((vol->oldest + k) % SSF_FSR_UT_SECTORS);
         sector = &_ssfFSRUTMem[(size_t)i * SSF_FSR_SECTOR_SIZE];
         SSF_ASSERT(_SSFFSRUTGetHeader(i, &hdr));
-        SSF_ASSERT(hdr.sequence == (vol->headSequence - (vol->windowCount - 1u - k)));
+        if (k == 0) SSF_ASSERT(hdr.sequence == vol->oldestSequence);
+        else
+        {
+            SSF_ASSERT(hdr.sequence == (sequence + 1u +
+                                        (((hdr.flags & SSF_FSR_HEADER_FLAG_SKIP) != 0) ? 1u : 0)));
+        }
+        sequence = hdr.sequence;
         SSF_ASSERT((hdr.sectorStart == offset) && (hdr.sectorIndex == i));
-        SSF_ASSERT(hdr.flags == (vol->encrypted ? SSF_FSR_HEADER_FLAG_ENCRYPTED : 0));
+        SSF_ASSERT((hdr.flags & (uint8_t)~SSF_FSR_HEADER_FLAG_SKIP) ==
+                   (vol->encrypted ? SSF_FSR_HEADER_FLAG_ENCRYPTED : 0));
         SSF_ASSERT(memcmp(hdr.kcv, vol->kcv, SSF_FSR_KCV_SIZE) == 0);
         SSF_ASSERT(memcmp(hdr.salt, vol->salt, SSF_FSR_SALT_SIZE) == 0);
         bound = vol->endOffset;
@@ -2065,7 +2206,7 @@ static void _SSFFSRUTCutWalk(const SSFFSRVol_t *vol)
             { SSF_ASSERT(_SSFFSRUTIsBlank(&sector[pos], SSF_FSR_SECTOR_SIZE - pos)); }
         }
     }
-    SSF_ASSERT(offset == vol->endOffset);
+    SSF_ASSERT((offset == vol->endOffset) && (sequence == vol->headSequence));
     if (vol->isSpareBlank)
     {
         i = (uint16_t)((vol->head + 1u) % SSF_FSR_UT_SECTORS);
@@ -2375,6 +2516,190 @@ static void _SSFFSRUTPowerCuts(void)
         }
     }
     SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Decay suite (stream_plan 21).                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _ssfFSRUTDecaySeq[SSF_FSR_UT_CUT_MAX_RECS];  /* Sector sequence of each record */
+static uint32_t _ssfFSRUTDecayCases;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Builds the decay volume: a window of 3 sectors of mixed records with service records in the   */
+/* middle sector and at the head's start, then more records in the head. Fills the model.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTDecayBuild(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model)
+{
+    static const uint16_t lens[] = { 1u, 40u, 255u, SSF_FSR_MAX_RECORD / 2u, SSF_FSR_MAX_RECORD };
+    uint16_t head;
+    uint32_t i = 0;
+    uint32_t inHead = 0;
+
+    _SSFFSRUTFreshVolume(vol);
+    memset(model, 0, sizeof(*model));
+    while ((vol->windowCount < 3u) || (inHead < 6u))
+    {
+        head = vol->head;
+        SSF_ASSERT(_SSFFSRUTCutAppend(vol, model, lens[i % (sizeof(lens) / sizeof(lens[0]))]));
+        _ssfFSRUTDecaySeq[model->count - 1u] = vol->headSequence;
+        i++;
+        inHead = (vol->head == head) ? (inHead + 1u) : 1u;
+
+        /* A service record in the middle sector, and one right after the head's first record */
+        if (((vol->windowCount == 2u) && (inHead == 2u)) ||
+            ((vol->windowCount == 3u) && (inHead == 1u)))
+        {
+            SSF_ASSERT(SSFFSRService(vol, 0, vol->endOffset, NULL));
+            model->cursor[0] = vol->endOffset;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* One decay case: restore the image, flip bit of byte offset, remount and check (21.3).         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTDecayCase(const SSFFSRUTCutModel_t *model, uint32_t maxSeq, uint32_t offset,
+                               uint8_t bit)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    static bool found[SSF_FSR_UT_CUT_MAX_RECS];
+    SSFFSRVol_t vol;
+    SSFFSRHeader_t hdr;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    SSFFSSimCounters_t before;
+    SSFFSSimCounters_t after;
+    uint64_t at;
+    uint32_t seqF = 0;
+    uint32_t r = 0;
+    uint32_t n;
+    size_t len;
+    size_t j;
+    uint8_t c;
+
+    /* The flipped sector's sequence before the flip; 0 outside the window (nothing lost) */
+    if (_SSFFSRUTGetHeader((uint16_t)(offset / SSF_FSR_SECTOR_SIZE), &hdr) &&
+        (hdr.sequence >= _ssfFSRUTDecaySeq[0]) && (hdr.sequence <= maxSeq))
+    { seqF = hdr.sequence; }
+    SSFFSSimFlipBit(&_ssfFSRUTSim, offset, bit);
+
+    /* Mount succeeds and writes nothing */
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &before);
+    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &after);
+    SSF_ASSERT((after.programs == before.programs) && (after.erases == before.erases));
+
+    /* Every record read is the model's, exactly; anything else is reported, never returned */
+    memset(found, 0, sizeof(found));
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    for (n = 0; n < ((4u * model->count) + 16u); n++)
+    {
+        outcome = SSF_FSR_OUTCOME_MAX;
+        if (SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome))
+        {
+            at = SSFFSRTell(&reader) - SSF_FSR_RECORD_SIZE(len, _SSFFSRUTCheckSize());
+            while ((r < model->count) && (model->offset[r] < at)) r++;
+            SSF_ASSERT((r < model->count) && (model->offset[r] == at) && (model->len[r] == len));
+            for (j = 0; j < len; j++) SSF_ASSERT(buf[j] == _SSFFSRUTPattern(at, len, j));
+            found[r] = true;
+            continue;
+        }
+        if (outcome == SSF_FSR_OUTCOME_END) break;
+        SSF_ASSERT((outcome == SSF_FSR_OUTCOME_CORRUPT) || (outcome == SSF_FSR_OUTCOME_LOST) ||
+                   (outcome == SSF_FSR_OUTCOME_AUTH_FAIL));
+    }
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_END);
+
+    /* Only the flipped sector's records and older ones may be missing */
+    for (r = 0; r < model->count; r++)
+    { if (_ssfFSRUTDecaySeq[r] > seqF) SSF_ASSERT(found[r]); }
+
+    /* Cursors only fall back (records delivered again, never skipped) */
+    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
+    { SSF_ASSERT(vol.serviceCursor[c] <= model->cursor[c]); }
+
+    /* Follow-up: an Append reads back (decayed sectors break the walker's rules, so it runs  */
+    /* after the Reset); the next open's sequence was never used before the flip (S37)         */
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_END, 0);
+    _SSFFSRUTAppendRec(&vol, 7u, true);
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome) && (len == 7u));
+    at = SSFFSRTell(&reader) - SSF_FSR_RECORD_SIZE(len, _SSFFSRUTCheckSize());
+    for (j = 0; j < len; j++) SSF_ASSERT(buf[j] == _SSFFSRUTPattern(at, len, j));
+    SSF_ASSERT(SSFFSRReset(&vol, NULL));
+    SSF_ASSERT(vol.headSequence > maxSeq);
+    _SSFFSRUTCutWalk(&vol);
+    _SSFFSRUTCheckSameAsMount(&vol);
+    SSFFSRUnmount(&vol);
+    _ssfFSRUTDecayCases++;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests decay (21.4) on the volumes the helpers make (plain or encrypted): every bit of    */
+/* the head's and the middle sector's header and first records, plus seeded flips anywhere and   */
+/* in programmed bytes (isRegions false: seeded only); every bit of the volume with              */
+/* SSF_FSR_EXHAUSTIVE_UNIT_TEST.                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTDecay(uint32_t seeded, bool isRegions)
+{
+    SSFFSRVol_t vol;
+    uint32_t region[2];
+    uint32_t maxSeq;
+    uint32_t seed = 0x6d2b79f5ul + seeded;
+    uint32_t offset;
+    uint32_t i;
+    uint32_t k;
+    uint8_t bit;
+    const uint32_t size = SSF_FSR_UT_SECTORS * SSF_FSR_SECTOR_SIZE;
+    const uint32_t span = SSF_FSR_RECORD_AREA + 256u;
+
+    _SSFFSRUTDecayBuild(&vol, &_ssfFSRUTCutModel);
+    maxSeq = vol.headSequence;
+    region[0] = (uint32_t)vol.head * SSF_FSR_SECTOR_SIZE;
+    region[1] = (uint32_t)((vol.oldest + 1u) % SSF_FSR_UT_SECTORS) * SSF_FSR_SECTOR_SIZE;
+    SSFFSRUnmount(&vol);
+    memcpy(_ssfFSRUTCutSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTCutSnap));
+
+#if SSF_FSR_EXHAUSTIVE_UNIT_TEST == 1
+    SSF_UNUSED_INT(span);
+    SSF_UNUSED_INT(region[0]);
+    SSF_UNUSED_INT(isRegions);
+    SSF_UNUSED_INT(k);
+    for (offset = 0; offset < size; offset++)
+    {
+        for (bit = 0; bit < 8u; bit++)
+        {
+            _SSFFSRUTCutRestore(offset, bit);
+            _SSFFSRUTDecayCase(&_ssfFSRUTCutModel, maxSeq, offset, bit);
+        }
+    }
+#else
+    /* Every bit of both regions */
+    for (k = 0; isRegions && (k < 2u); k++)
+    {
+        for (offset = region[k]; offset < (region[k] + span); offset++)
+        {
+            for (bit = 0; bit < 8u; bit++)
+            {
+                _SSFFSRUTCutRestore(offset, bit);
+                _SSFFSRUTDecayCase(&_ssfFSRUTCutModel, maxSeq, offset, bit);
+            }
+        }
+    }
+#endif /* SSF_FSR_EXHAUSTIVE_UNIT_TEST */
+
+    /* Seeded: anywhere, then in programmed bytes */
+    for (i = 0; i < (2u * seeded); i++)
+    {
+        do
+        {
+            seed = (seed * 1103515245u) + 12345u;
+            offset = (seed >> 3) % size;
+        } while ((i >= seeded) && (_ssfFSRUTCutSnap[offset] == 0xffu));
+        bit = (uint8_t)((seed >> 24) & 7u);
+        _SSFFSRUTCutRestore(offset, 0x100u + i);
+        _SSFFSRUTDecayCase(&_ssfFSRUTCutModel, maxSeq, offset, bit);
+    }
     _SSFFSRUTSimDeInit();
 }
 
@@ -3291,11 +3616,19 @@ void SSFFSRUnitTest(void)
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFFSRUTThreads();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
+    _SSFFSRUTDecayHead();
     _ssfFSRUTCutCases = 0;
     _SSFFSRUTPowerCuts();
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     _ssfFSRUTKeyOpt = _ssfFSRUTKey;
     _SSFFSRUTPowerCuts();
+    _ssfFSRUTKeyOpt = NULL;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+    _ssfFSRUTDecayCases = 0;
+    _SSFFSRUTDecay(500u, true);
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+    _SSFFSRUTDecay(200u, false);   /* Seeded only: every case decrypts the whole window */
     _ssfFSRUTKeyOpt = NULL;
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 #if SSF_FSR_ENABLE_ENCRYPTION == 1

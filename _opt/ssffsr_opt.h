@@ -56,6 +56,11 @@ extern "C" {
 /* bool SSF_FSR_PORT_ERASE(void *ctx, uint32_t offset)                                     */
 #endif
 
+/* 1 to run the decay unit test on every bit of its volume (slow), else 0 (stream_plan 21) */
+#ifndef SSF_FSR_EXHAUSTIVE_UNIT_TEST
+#define SSF_FSR_EXHAUSTIVE_UNIT_TEST (0u)
+#endif
+
 /* Volume lock (stream_plan 18, as ssffs D51, D52): one mutex per mounted volume, held for each */
 /* whole call; empty without thread support. The member is declared only with thread support.   */
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
@@ -95,6 +100,9 @@ extern "C" {
 #endif
 #if (SSF_FSR_ENABLE_STORAGE_SIM != 0u) && (SSF_FSR_ENABLE_STORAGE_SIM != 1u)
 #error SSF_FSR_ENABLE_STORAGE_SIM must be 0 or 1.
+#endif
+#if (SSF_FSR_EXHAUSTIVE_UNIT_TEST != 0u) && (SSF_FSR_EXHAUSTIVE_UNIT_TEST != 1u)
+#error SSF_FSR_EXHAUSTIVE_UNIT_TEST must be 0 or 1.
 #endif
 
 #ifdef __cplusplus

@@ -59,6 +59,7 @@ extern "C" {
 #define SSF_FSR_HEADER_SIZE (96u)               /* Encoded sector header, CRC included */
 #define SSF_FSR_RECORD_AREA SSF_FSR_ROUND_UP_PU(SSF_FSR_HEADER_SIZE)  /* First record byte */
 #define SSF_FSR_HEADER_FLAG_ENCRYPTED (0x01u)
+#define SSF_FSR_HEADER_FLAG_SKIP (0x02u)        /* Sequence - 2 before this sector (S37) */
 #define SSF_FSR_REC_HDR_SIZE (8u)               /* Encoded record header, CRC included */
 #define SSF_FSR_REC_CRC_SIZE (4u)               /* Record check on unencrypted volumes */
 #define SSF_FSR_REC_TYPE_DATA (0xa5u)
@@ -151,6 +152,7 @@ typedef struct
     uint64_t headStart;                /* Head sector's start offset */
     uint64_t serviceCursor[SSF_FSR_CURSOR_SLOTS];  /* Every slot, carried to new sectors */
     uint32_t headSequence;
+    uint32_t oldestSequence;           /* Sequence of the oldest window sector */
     uint32_t headPos;                  /* Byte in the head sector where the next record goes */
     uint32_t mountId;                  /* Ties readers to this mount */
     uint16_t sectorCount;
@@ -160,6 +162,8 @@ typedef struct
     bool encrypted;
     bool isHeadClosed;                 /* Torn tail found: the next Append opens a new sector */
     bool isSpareBlank;                 /* The sector after the head is known erased */
+    bool isHeadSkip;                   /* The head's header has SSF_FSR_HEADER_FLAG_SKIP */
+    bool isSkipNext;                   /* The next open skips a sequence (S37) */
     uint8_t kcv[SSF_FSR_KCV_SIZE];     /* Written to new headers; 0 when unencrypted */
     uint8_t salt[SSF_FSR_SALT_SIZE];   /* Written to new headers; 0 when unencrypted (S36) */
 #if SSF_FSR_ENABLE_ENCRYPTION == 1

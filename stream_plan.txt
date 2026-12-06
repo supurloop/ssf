@@ -1,11 +1,14 @@
-SSF STREAM STORAGE PLAN (working name; module name is S11)
-========================================================
+SSF STREAM STORAGE PLAN: ssffss
+===============================
 Plan date  : 2026-12-06
 Scope      : A parallel track to ssffs (fs_plan.txt): append-only byte streams on NOR flash,
              for event logs, data logs and firmware image storage. Code at commit baa27c0
              (branch mqtt).
 Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format sketch, API
              sketch and decisions S01..S12 written for review (sections 1..8).
+             S01..S08 (a) approved 2026-12-06. S09, S10 decided by request 2026-12-06:
+             erase failures assumed not to occur; no wear tracking. S11 by request: ssffss.
+             S12 (a) approved 2026-12-06. All decisions settled; task breakdown next.
 
 Contents
   1. Use cases
@@ -126,7 +129,7 @@ Reads at Mount: N headers + one read per record in the head sector + one record.
   Seek(vol, reader, offset, &outcome)            S04
   Tell(reader)                                   logical cursor, for the app to persist
   Reset(vol, &outcome)                           S04: empties the stream
-  Stat(vol, &stat)                               start, end, capacity, free, wear (S10)
+  Stat(vol, &stat)                               start, end, capacity, free
 
 Outcome enum style as ssffs (one enum, bool return where it reads well).
 
@@ -160,9 +163,9 @@ The repository's AES-GCM is one-shot only; AES-CTR (Begin/Crypt) and AES-CMAC
 - The ring opens sectors in strict rotation, so every sector of a volume is erased equally
   for any write pattern. No erase counts are tracked.
 - Kept even by: Reset continuing from the head, not sector 0 (S04); bounded mode also
-  rotating (a new download starts after the last image, not at sector 0); erase failures
-  handled per S09.
-- Wear reporting for free: the head sequence / N is erases per sector, within one (S10).
+  rotating (a new download starts after the last image, not at sector 0). Erase failures
+  are assumed not to occur (S09).
+- No wear tracking or reporting (S10): wear is even by construction.
 - Across volumes wear is not levelled: a log volume on a chip shared with firmware and
   ssffs wears fastest. Size the log volume for its lifetime:
     lifetime bytes = N x (sector size - header) x rated cycles x payload efficiency
@@ -175,6 +178,7 @@ The repository's AES-GCM is one-shot only; AES-CTR (Begin/Crypt) and AES-CMAC
 8. DECISIONS S01..S12
 ---------------------
 S01  Streams per volume.
+     APPROVED 2026-12-06: (a), one stream per volume.
      (a) One stream per volume. Several streams = several volumes on separate sector
          ranges.
      (b) Several named streams sharing the volume's sectors.
@@ -184,6 +188,7 @@ S01  Streams per volume.
      complexity comes back. Cost of (a): sectors are not shared between streams.
 
 S02  Full-volume behaviour.
+     APPROVED 2026-12-06: (a), ring or bounded per volume, chosen at Format.
      (a) Per volume, chosen at Format and stored in the header: ring (drop oldest) or
          bounded (Append fails FULL).
      (b) Compile-time, one behaviour for all volumes.
@@ -192,6 +197,7 @@ S02  Full-volume behaviour.
      dropped silently if the app's check is wrong, which is the failure U3 cannot have.
 
 S03  Reader cursors across reboot.
+     APPROVED 2026-12-06: (a), RAM only; the app persists Tell() and Seeks back.
      (a) RAM only. Tell() gives the logical offset; an app that must resume (an uploader,
          an interrupted install) stores it, e.g. in an ssffs file, and Seeks back.
      (b) Persistent cursors stored in the volume (a metadata area with its own wear
@@ -201,6 +207,7 @@ S03  Reader cursors across reboot.
      cursor stays meaningful; if its data was overwritten, Seek reports LOST.
 
 S04  Reset and Seek.
+     APPROVED 2026-12-06: (a), Reset and Seek; no sanitize flag.
      Reset: open the next sector with stream start = its own start offset, so the window
      empties at the cost of one sector open, no mass erase, and rotation continues (even
      wear). Seek: find the sector from headers (binary search over ring order, log2(N)
@@ -213,6 +220,7 @@ S04  Reset and Seek.
      old data on flash (sanitize).
 
 S05  Record size and Append atomicity.
+     APPROVED 2026-12-06: (a), maximum record an _opt option (default 4 KB).
      (a) Maximum record length an _opt option (default 4 KB, u16 length). An Append up to
          the maximum is atomic; a longer Append is split and a cut keeps a whole-record
          prefix (reported to the app by end after Mount).
@@ -222,6 +230,7 @@ S05  Record size and Append atomicity.
      firmware chunks resume from end after a cut.
 
 S06  Writer continuation after a torn record header.
+     APPROVED 2026-12-06: (a), blank scan of the head sector at Mount.
      (a) Blank scan: from the torn position, find the first program unit after which the
          rest of the head sector is blank, continue there. Mount reads up to one sector.
      (b) Abandon the head sector's remainder; open the next sector.
@@ -230,6 +239,7 @@ S06  Writer continuation after a torn record header.
      torn cut (one 64 KB read pass, ~1..5 ms on SPI NOR).
 
 S07  Erase-ahead spare.
+     APPROVED 2026-12-06: (a), one sector erased ahead; capacity N - 1.
      (a) Keep the next sector erased ahead of the head: opening a sector never waits for an
          erase; the erase of the following sector runs after (later in the background,
          SR10). Capacity N - 1 sectors.
@@ -240,6 +250,7 @@ S07  Erase-ahead spare.
      one sector earlier.
 
 S08  Encryption scheme and tag size.
+     APPROVED 2026-12-06: (a), AES-CTR + AES-CMAC, 16-byte tag.
      (a) AES-CTR + AES-CMAC (section 6), 16-byte tag.
      (b) As (a) with an 8-byte truncated tag (saves 8 bytes per record).
      (c) Add a streaming interface to AES-GCM and use it.
@@ -249,6 +260,9 @@ S08  Encryption scheme and tag size.
      work and GCM's GHASH adds code for no benefit here.
 
 S09  Erase failure.
+     DECIDED 2026-12-06 by request: assume erase failures do not happen. No skip or exclusion
+     logic. A failed erase or erase verify is handled like any device failure: the call
+     returns false with DEVICE and the next call retries. Neither (a) nor (b) is built.
      (a) Skip: the sector is left out of the ring until the next Mount (retried there);
          the volume continues with N - 1 (outcome reported once in Stat).
      (b) Stop: Append returns DEVICE until the next Mount.
@@ -257,17 +271,23 @@ S09  Erase failure.
      rotation.
 
 S10  Wear reporting.
-     (a) Stat reports erases per sector = head sequence / N (+ sectors excluded, S09).
+     DECIDED 2026-12-06 by request: no wear tracking or reporting. Wear is even by
+     construction (strict rotation), so Stat has no wear field and headers no erase count.
+     (a) Stat reports erases per sector = head sequence / N.
      (b) Per-sector erase counts in headers, as ssffs.
      Recommend (a). Exact enough for a strictly rotating ring, and costs nothing.
 
 S11  Module name.
+     DECIDED 2026-12-06 by request: ssffss (SSFFSS... functions, ssffss.c/.h/.md,
+     _storage/). Note: the prefix overlaps the simulator's SSFFSSim...; names such as
+     SSFFSSInit vs SSFFSSimInit need care in docs and greps.
      (a) ssfstream (SSFStream..., ssfstream.c/.h/.md)
      (b) ssflog
      (c) ssfring
      Recommend (a). U3 is not a log; "stream" describes all three uses.
 
 S12  Port and geometry configuration.
+     APPROVED 2026-12-06: (a), as ssffs: shared port, compile-time geometry.
      (a) Same port functions as ssffs, own port macros defaulting to ssffs's; sector size,
          program unit and maximum sector count compile-time (as ssffs D33); sector count
          per volume at Format/Mount.

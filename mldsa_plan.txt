@@ -1,0 +1,454 @@
+SSF ML-DSA PLAN: ssfmldsa, and ML-DSA in ssfx509, ssfcms and ssftlsc
+====================================================================
+Plan date  : 2026-12-06
+Scope      : A new _crypto module implementing ML-DSA (FIPS 204) key generation, signing and
+             verification for the three parameter sets, then ML-DSA public keys and
+             certificate signatures in ssfx509, ML-DSA signers in ssfcms, and ML-DSA server
+             and client authentication in the TLS 1.3 client ssftlsc (pqcrypto_survey.txt
+             item 4). Code at commit 0bd8ba0 (branch mqtt): module sources in _crypto/,
+             _codec/, _net/ and _opt/; unit tests, vector headers and generators under
+             unittest/.
+Sources    : [FIPS204]  NIST FIPS 204, Module-Lattice-Based Digital Signature Standard
+                        (Aug 2024)
+             [FIPS202]  SHA-3 / SHAKE (ssfsha3 provides it)
+             [X509]     Internet X.509 PKI: Algorithm Identifiers for ML-DSA (IETF LAMPS;
+                        recalled as RFC 9881, number to be confirmed when T08 starts)
+             [CMS]      Use of ML-DSA in the Cryptographic Message Syntax (IETF LAMPS;
+                        recalled as RFC 9882, number to be confirmed when T09 starts)
+             [TLS]      draft-ietf-tls-mldsa, ML-DSA in TLS 1.3 (-06 submitted to the IESG
+                        Sep 2026 per the survey; check whether published when T10 starts)
+             [RFC8446]  TLS 1.3; [RFC5652] CMS; [RFC5280] X.509
+             Section, algorithm and table numbers below are from [FIPS204] as recalled for
+             this draft. Text was not re-fetched; check each citation against the standard
+             when its task starts.
+Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
+             P01 Written from the specification only. No code is ported, copied or adapted
+                 from any other implementation (the pq-crystals reference code, PQClean,
+                 mldsa-native, pqm4, OpenSSL, BoringSSL, ...). Other implementations may be
+                 used only as black-box oracles in tests.
+             P02 Public test vectors are one facet of validation, not all of it (section 6).
+             Legal: no patent claims on ML-DSA were found by the survey (11.3, "not fully
+             checked"). Implement FIPS 204 exactly, with no Dilithium round-3 variants and
+             no parameter changes. Docs say "implements FIPS 204", never "FIPS validated".
+             No new target-specific code: one portable C form; speed options are build
+             settings of ssfsha3 that already exist.
+Status     : DRAFT 2026-12-06. Decisions D01..D10 chosen by the user 2026-12-06, asked one at
+             a time (section 2). Not committed. Nothing is built.
+
+Layout
+  Section 1  Requirements: what FIPS 204 defines; what X.509, CMS and TLS need.
+  Section 2  Design decisions (D01..D10).
+  Section 3  The module: API sketch, internals, configuration.
+  Section 4  ssfx509: ML-DSA keys and certificate signatures.
+  Section 5  ssfcms: ML-DSA signers.
+  Section 6  Validation.
+  Section 7  ssftlsc: ML-DSA server and client authentication.
+  Section 8  Rough size, stack, RAM and speed.
+  Section 9  Tasks (MLDSA-Tnn), order and dependencies.
+  Section 10 Out of scope / deferred.
+  Section 11 Open questions.
+  (Detailed plans are added as sections 12.. when their tasks are planned.)
+
+
+1. REQUIREMENTS
+---------------
+1.1 What FIPS 204 defines
+  - Ring R_q = Z_q[X] / (X^256 + 1), q = 8380417 = 2^23 - 2^13 + 1, n = 256; NTT with
+    zeta = 1753, a primitive 512th root of unity mod q; the zeta^BitRev8(i) table. NTT and
+    inverse NTT (Algorithms 41, 42); the NTT is complete, so products are coefficient-wise.
+  - Rounding (section 7.4): Power2Round with d = 13 (Algorithm 35), Decompose, HighBits,
+    LowBits (36..38), MakeHint, UseHint (39, 40).
+  - Sampling: RejNTTPoly (30, SHAKE128, 23-bit candidates below q), RejBoundedPoly (31,
+    SHAKE256, half-bytes into [-eta, eta]), ExpandA, ExpandS, ExpandMask (32..34),
+    SampleInBall (29, tau coefficients of +/-1).
+  - Encoding: SimpleBitPack, BitPack and their inverses (16..19), HintBitPack / HintBitUnpack
+    (20, 21), pkEncode / pkDecode, skEncode / skDecode, sigEncode / sigDecode (22..27),
+    w1Encode (28). HintBitUnpack rejects a hint whose indices are not strictly increasing
+    within a polynomial, whose counts decrease or exceed omega, or whose unused bytes are
+    not zero (this is what makes signatures strongly unforgeable).
+  - Hash functions: H = SHAKE256, G = SHAKE128.
+  - Internal functions: KeyGen_internal(xi) (Algorithm 6), Sign_internal(sk, M', rnd) (7),
+    Verify_internal(pk, M', sigma) (8). External: ML-DSA.KeyGen, Sign, Verify (1..3) and
+    HashML-DSA.Sign / Verify (4, 5).
+      KeyGen : (rho, rho', K) = H(xi || k || l, 128); A = ExpandA(rho); (s1, s2) =
+               ExpandS(rho'); t = A s1 + s2; (t1, t0) = Power2Round(t);
+               pk = rho || t1; tr = H(pk, 64); sk = rho || K || tr || s1 || s2 || t0.
+      Sign   : mu = H(tr || M', 64); rho'' = H(K || rnd || mu, 64); loop on kappa:
+               y = ExpandMask(rho'', kappa); w = A y; w1 = HighBits(w);
+               c~ = H(mu || w1Encode(w1), lambda / 4); c = SampleInBall(c~);
+               z = y + c s1; r0 = LowBits(w - c s2); reject if ||z|| >= gamma1 - beta or
+               ||r0|| >= gamma2 - beta; h = MakeHint(-c t0, w - c s2 + c t0); reject if
+               ||c t0|| >= gamma2 or the hint has more than omega ones; kappa += l.
+               sigma = c~ || z || h.
+      Verify : decode pk and sigma (the hint checks above); reject if ||z|| >= gamma1 - beta;
+               w'approx = A z - c t1 2^d; w1' = UseHint(h, w'approx);
+               accept iff c~ == H(mu || w1Encode(w1'), lambda / 4).
+  - Message forms: pure ML-DSA signs M' = 0x00 || len(ctx) || ctx || M with a context string
+    of 0..255 bytes. HashML-DSA signs M' = 0x01 || len(ctx) || ctx || OID || PH(M).
+    mu may be computed outside the signing or verifying module ("external mu").
+  - Randomness: rnd is 32 fresh random bytes (hedged, the default) or 32 zero bytes
+    (deterministic variant).
+  - Parameter sets (section 4, Tables 1 and 2):
+                  k  l  eta  tau  beta  gamma1  gamma2      omega  c~    pk    sk    sig
+      ML-DSA-44   4  4   2   39    78   2^17   (q-1)/88      80    32  1312  2560  2420
+      ML-DSA-65   6  5   4   49   196   2^19   (q-1)/32      55    48  1952  4032  3309
+      ML-DSA-87   8  7   2   60   120   2^19   (q-1)/32      75    64  2592  4896  4627
+    Expected signing-loop repetitions: 4.25, 5.1, 3.85.
+  - Sizes follow from the encodings: pk = 32 + 320 k; sig = lambda / 4 + l * 32 *
+    (1 + bitlen(gamma1 - 1)) + omega + k; sk = 128 + 32 * ((k + l) * bitlen(2 eta) + 13 k).
+  - Destruction of intermediate values: xi, rho', K, rnd, rho'', y, s1, s2, t0, and other
+    secret intermediates are zeroed after use. The signing loop may reveal how many times
+    it ran; nothing else about the key or the rejected candidates may leak.
+  - Internal functions are not exposed to applications except for testing.
+
+1.2 What X.509 needs ([X509])
+  - OIDs id-ml-dsa-44 / 65 / 87 = 2.16.840.1.101.3.4.3.17 / 18 / 19, used for both the
+    public key and the signature algorithm; parameters MUST be absent.
+  - SubjectPublicKeyInfo: the BIT STRING holds the raw pk bytes (no inner structure).
+  - Certificate signatures are pure ML-DSA over the TBS DER with an empty context string.
+  - Key Usage: signature uses only (digitalSignature, nonRepudiation, keyCertSign, cRLSign);
+    keyEncipherment, dataEncipherment and keyAgreement must not be set.
+  - Private key (for a later import task): a CHOICE of the 32-byte seed, the expanded key,
+    or both.
+
+1.3 What CMS needs ([CMS])
+  - The same OIDs as the SignerInfo signatureAlgorithm, parameters absent.
+  - Pure ML-DSA, empty context string. With signed attributes the signature covers the DER
+    SET of the attributes; without them it covers the content.
+  - The digest algorithm for the message-digest attribute is SHA-512 (must be supported) or
+    one of the others the document lists per set (SHA-384, SHA3, SHAKE256); the exact table
+    is taken from the text in T09.
+
+1.4 What TLS 1.3 needs ([TLS])
+  - SignatureScheme mldsa44 = 0x0904, mldsa65 = 0x0905, mldsa87 = 0x0906, TLS 1.3 only.
+  - CertificateVerify is pure ML-DSA with an empty context string over the usual TLS 1.3
+    signed content (64 spaces, the context label, 0x00, the transcript hash).
+  - The schemes appear in signature_algorithms (and signature_algorithms_cert) and select
+    certificates whose keys are ML-DSA.
+  - Sizes: an ML-DSA-65 certificate is about 5.5 KB (key + signature), ML-DSA-87 about
+    7.5 KB; a leaf + intermediate chain is 11-17 KB. A CertificateVerify is 2420 / 3309 /
+    4627 B.
+
+
+2. DESIGN DECISIONS
+-------------------
+Chosen by the user 2026-12-06 (asked one at a time):
+  D01 Operations: key generation, signing and verification are designed and built together.
+      There is no separate approval point between verify and sign: the module core
+      (T01..T07) gets one detailed plan and one approval. (Rejected: verify only; verify
+      first with sign and keygen as later, separately approved tasks.)
+  D02 Parameter sets: SSF_MLDSA_CONFIG_ENABLE_44 / _65 / _87 in _opt/ssfmldsa_opt.h,
+      defaults 44 off, 65 on, 87 on. Every set is tested through config-matrix rows.
+      (Rejected: all on; 65 only on.)
+  D03 Memory form: low-stack only. Matrix entries are generated from SHAKE128 when they are
+      used and never held; the signature and the keys are unpacked one polynomial at a
+      time. Target peak stack about 3-6 KB to verify and 6-12 KB to sign and to generate a
+      key. (Rejected: a caller workspace that lets sign trade RAM for speed; a compile-time
+      switch between low-stack and matrix-in-memory code.)
+  D04 Messages: pure ML-DSA with a context string, as one-shot calls and as Begin / Update /
+      End, plus sign and verify from a caller-computed mu. HashML-DSA is not implemented.
+      (Rejected: pure and HashML-DSA; one-shot only.)
+  D05 Private key forms: both. KeyGen returns pk and the 32-byte seed xi; ExpandKey turns a
+      seed into pk and the expanded sk; Sign takes an expanded sk; SignFromSeed expands
+      internally, then signs. (Rejected: seed only; expanded only.)
+  D06 Signing randomness: Sign is hedged (rnd from SSFPortGetEntropy, false if that fails);
+      a separate deterministic call uses rnd = 0. (Rejected: deterministic only as a
+      unit-test hook; rnd passed by the caller.)
+  D07 Integration: the module, then ssfx509, ssfcms and ssftlsc. Each integration task gets
+      its own detailed plan and approval before that module is touched. (Rejected: module +
+      X.509 + CMS; module only.)
+  D08 Test vectors: NIST ACVP ML-DSA keyGen, sigGen and sigVer (whole files; the pure-mode
+      and external-mu groups), C2SP Wycheproof ML-DSA sign and verify files, and a C2SP
+      CCTV accumulated test if one is published for ML-DSA, with OpenSSL cross-checks on
+      the host. Each source behind its own SSF_MLDSA_UT_* switch so small targets can drop
+      the large ones. (Rejected: ACVP + Wycheproof; ACVP only.)
+  D09 TLS use: verify an ML-DSA server chain and CertificateVerify, and sign
+      CertificateVerify with a device ML-DSA key for mutual TLS. How the 11-17 KB chain is
+      received (a larger buffer or a streaming parse) is decided in T10's detailed plan.
+      (Rejected: server authentication only.)
+  D10 TLS interop: scripted handshakes against a local openssl s_server on the host (ML-DSA
+      server chains for each enabled set, mutual TLS with an ML-DSA client key, mixed
+      chains). A live check against a public endpoint only if the user approves it when
+      that task starts. (Rejected: local only; local + public without asking.)
+
+Settled by the standard or by SSF convention (not choices; listed so they can be checked):
+  - Naming: every function starts with SSFMLDSA; a parameter-set enum SSFMLDSAParam_t
+    (SSF_MLDSA_PARAM_44 / _65 / _87, MIN / MAX sentinels) selects the set at run time, as
+    SSFMLKEMParam_t does; size macros per set (SSF_MLDSA_65_PK_SIZE, _SK_SIZE, _SIG_SIZE).
+  - Caller-owned buffers, no heap, no static state. The streaming context is caller owned.
+  - KeyGen and hedged Sign draw randomness with SSFPortGetEntropy and return false if it
+    fails, as SSFMLKEMKeyGen does.
+  - Sign_internal with explicit rnd and KeyGen_internal with explicit xi are reachable only
+    through the public deterministic call, ExpandKey, and unit-test hooks.
+  - Verification runs every check of sigDecode and Algorithm 8; a signature or key of the
+    wrong length returns false (it is input from outside), it is not a contract violation.
+  - Verify handles no secrets and need not be constant time. Key generation and signing
+    are constant time in every secret-dependent path (ct_branch_audit.txt rules); the
+    rejection tests are on values FIPS 204 allows to be revealed once rejected or accepted,
+    and are reviewed one by one.
+  - Secret intermediates are wiped with SSFCryptSecureZero before return.
+  - A streaming verification that reads the public key or signature again at End must
+    refuse them if they changed after Begin (lms_audit.txt A01, the CMS stream's bind).
+  - Context strings longer than 255 bytes are a contract violation (SSF_REQUIRE).
+  - Sizes: size_t lengths; DBC with SSF_REQUIRE as elsewhere.
+
+
+3. THE MODULE: _crypto/ssfmldsa.h / .c / .md, unittest/_crypto/ssfmldsa_ut.c
+-----------------------------------------------------------------------------
+3.1 API sketch (names and argument order final in the T01..T07 detailed plan)
+    bool SSFMLDSAKeyGen(p, uint8_t *pk, size_t pkSize, uint8_t seed[SSF_MLDSA_SEED_SIZE]);
+                        32-byte xi; false on entropy failure
+    void SSFMLDSAExpandKey(p, const uint8_t seed[32], uint8_t *pk, size_t pkSize,
+                           uint8_t *sk, size_t skSize);        either output may be omitted
+    bool SSFMLDSASign(p, sk, skLen, msg, msgLen, ctxOpt, ctxLen, sig, sigSize);     hedged
+    bool SSFMLDSASignDeterministic(p, sk, skLen, msg, msgLen, ctxOpt, ctxLen, sig, sigSize);
+    bool SSFMLDSASignFromSeed(p, seed, msg, msgLen, ctxOpt, ctxLen, sig, sigSize);  hedged
+    bool SSFMLDSAVerify(p, pk, pkLen, msg, msgLen, ctxOpt, ctxLen, sig, sigLen);
+    External mu:
+    void SSFMLDSAMuBegin(SSFMLDSAMuContext_t *c, p, pk, pkLen, ctxOpt, ctxLen);
+                        absorbs tr = H(pk) and the M' prefix
+    void SSFMLDSAMuUpdate(c, dataOpt, dataLen);
+    void SSFMLDSAMuEnd(c, uint8_t mu[SSF_MLDSA_MU_SIZE]);      64 bytes
+    bool SSFMLDSASignMu(p, sk, skLen, mu, sig, sigSize);       hedged; a deterministic twin
+    bool SSFMLDSAVerifyMu(p, pk, pkLen, mu, sig, sigLen);
+    Streaming (Begin / Update / End) is the mu calls followed by SignMu or VerifyMu; whether
+    separate SSFMLDSAVerifyBegin / Update / End wrappers are also offered, and how the key
+    given at End is tied to the one given at Begin, is a point in the detailed plan.
+    bool SSFMLDSACheckPublicKey(p, pk, pkLen) / SSFMLDSACheckSecretKey(p, sk, skLen):
+                        length and range checks on keys received or loaded (what FIPS 204
+                        requires of an imported key is taken from the text).
+    Unit test only: hooks for KeyGen_internal(xi) and Sign_internal(sk, M', rnd).
+3.2 Internals (each a static function, tested through test hooks where useful)
+  - Coefficients int32_t; one polynomial is 1024 B. The reduction method (Montgomery and /
+    or Barrett, and where values are kept in [0, q) or centred) is chosen in the detailed
+    plan, written from the arithmetic.
+  - Zeta table (256 entries, 1 KB) in flash; the unit test recomputes it from zeta = 1753
+    and BitRev8.
+  - Low-stack structure (D03), to be worked out per function in the detailed plan:
+      Verify : for each row i, accumulate sum_j A[i][j] o NTT(z[j]) with the A coefficients
+               multiplied in as they are squeezed and z[j] unpacked from the signature when
+               needed; subtract c o NTT(t1[i] 2^d); inverse NTT; UseHint with row i of the
+               hint; w1Encode straight into the SHAKE256 state. Live: the accumulator, one
+               working polynomial, c (or its NTT), and two SHAKE contexts.
+      KeyGen : t[i] row by row with s1[j] regenerated from rho' when needed; t1 packed into
+               pk and t0 into sk as each row is finished.
+      Sign   : per attempt, w row by row from y[j] regenerated from rho'' and kappa; w1
+               hashed as it is made; then z[j] = y[j] + c s1[j] and the row tests, which
+               need w[i] again. What is kept between the two passes (and so the stack
+               against speed point inside the 6-12 KB target) is the main design point of
+               the detailed plan.
+  - SHAKE through ssfsha3's sponge API (SSFSHA3SpongeBegin / Absorb / Squeeze).
+3.3 Configuration (_opt/ssfmldsa_opt.h, included from ssfoptions.h)
+    SSF_MLDSA_CONFIG_ENABLE_44 (0u), _65 (1u), _87 (1u); #error if any is 1 while
+    SSF_SHA3_CONFIG_ENABLE is 0, and unless each is 0 or 1. All 0 compiles the module to
+    nothing. Whether signing and key generation can be compiled out for verify-only
+    devices (one switch) is a point in the detailed plan.
+    SSF_CONFIG_MLDSA_UNIT_TEST in ssfport.h; SSF_MLDSA_UT_ACVP / _WYCHEPROOF / _CCTV.
+3.4 Wiring: unittest/build-linux.ninja and the other build files, the unittest/main.c entry,
+    unittest/ssf.vcxproj / .filters, README and _crypto/README.md rows, tools/stack-usage
+    and tools/sha3-cost entries. Vector headers in unittest/_crypto/, generators in
+    unittest/tools/.
+
+
+4. ssfx509: ML-DSA KEYS AND CERTIFICATE SIGNATURES (detailed plan in MLDSA-T08)
+-------------------------------------------------------------------------------
+  - The three OIDs as SubjectPublicKeyInfo algorithms (parameters absent, the BIT STRING is
+    the raw pk, length checked against the set) and as signature algorithms.
+  - SSFX509VerifySignatureKey gains an ML-DSA branch: the key's OID and the signature OID
+    must be the same set, parameters absent, pure ML-DSA with an empty context; a digest
+    algorithm given alongside (CMS) is checked against what [CMS] allows.
+  - Chain verification and purposes work as for the other key types; the Key Usage rule of
+    1.2 is applied where the module already applies the equivalent rule for other keys.
+  - SSF_X509_CONFIG_MAX_CERT_SIZE is 4096 today; an ML-DSA-65 certificate is about 5.5 KB
+    and ML-DSA-87 about 7.5 KB. The limit and everything sized from it (ssfcms, ssftlsc,
+    the unit tests' buffers) is reviewed in T08.
+  - A disabled set, or the module compiled out, is an unsupported algorithm (returns false),
+    as for RSA schemes today.
+  - Not in T08 unless its plan says so: ML-DSA in the certificate and CSR generator, and
+    private-key import in ssfpkey / ssfpem (section 11 Q2).
+
+
+5. ssfcms: ML-DSA SIGNERS (detailed plan in MLDSA-T09)
+-----------------------------------------------------
+  - SignerInfo with an ML-DSA signatureAlgorithm, through SSFX509VerifySignature, with and
+    without signed attributes, attached and detached.
+  - The streaming verifier: with signed attributes nothing changes (only the content digest
+    is streamed). Without them the content itself is signed, which the mu calls can stream,
+    as ssflms does for HSS; the context then holds an ML-DSA mu context.
+  - Digest algorithms per [CMS]; SHA-512 exists; SHAKE256 with 64-byte output exists.
+  - SSF_CMS_CONFIG_MAX_DER_LEN (8192) and SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN are reviewed:
+    a message carrying an ML-DSA-87 signature and a two-certificate chain is about 20 KB.
+  - The result's hasSignedAttrs (cms_audit.txt A01) applies unchanged.
+
+
+6. VALIDATION (P02: vectors are one facet)
+------------------------------------------
+6.1 Public vectors (D08), each set where the source has it
+  - NIST ACVP ML-DSA keyGen (xi -> pk, sk), sigGen (deterministic and hedged with given
+    rnd; pure mode with contexts; external mu) and sigVer (valid and modified signatures),
+    from usnistgov/ACVP-Server gen-val/json-files. HashML-DSA groups are skipped (D04) and
+    the skip is counted and reported.
+  - C2SP Wycheproof ML-DSA sign and verify files for each set (malformed signatures, hint
+    encodings, out-of-range z, wrong lengths, contexts).
+  - C2SP CCTV ML-DSA accumulated test, if published: many deterministic cases from a SHAKE
+    stream reduced to one hash, needing no stored data.
+  - Converters under unittest/tools/ (gen_acvp_mldsa.py, gen_wycheproof_mldsa.py), each
+    rechecking its data against OpenSSL's ML-DSA before writing; source files stored beside
+    the existing vector data.
+6.2 Spec-derived checks
+  - The zeta table recomputed from zeta = 1753 and BitRev8; NTT then inverse NTT is the
+    identity; coefficient-wise product equals schoolbook multiplication mod X^256 + 1.
+  - Power2Round, Decompose, HighBits, LowBits, MakeHint, UseHint against a plain reference
+    written in the test: every r in [0, q) for both gamma2 values where the run time allows
+    (2 x 8.4 M cases), else every boundary and a dense sample; the identities of FIPS 204
+    section 7.4 (UseHint(MakeHint(z, r), r) = HighBits(r + z)).
+  - Every pack / unpack pair round-trips; SampleInBall gives exactly tau non-zero
+    coefficients; RejNTTPoly output below q; RejBoundedPoly output in [-eta, eta].
+6.3 SSF unit tests of its own
+  - KeyGen -> Sign -> Verify for every enabled set, contexts of 0, 1 and 255 bytes, empty
+    and long messages; ExpandKey(seed) equals KeyGen's keys; SignFromSeed verifies; the
+    deterministic call gives the same signature twice and the hedged one does not.
+  - One-shot, mu and streaming forms agree, in every chunking.
+  - Verify refuses: each byte of pk, sig, message and context changed in turn (sampled for
+    the long fields); z at gamma1 - beta and one below; hints with omega + 1 ones, indices
+    equal or decreasing, a decreasing count, non-zero padding; every wrong length; a
+    signature made for another set or another context.
+  - The signing loop: seeds chosen (by search in the test generator) so that each of the
+    four rejection tests fires at least once, with the attempt count checked through a
+    test hook.
+  - Stream binding: a public key or signature changed after Begin is refused at End.
+  - DBC: NULLs, out-of-range and disabled sets, each output size one short, context 256.
+  - Wipe: a scrub hook confirms the secret intermediates are cleared on every path,
+    rejected attempts included.
+  - Stack painting under qemu confirms the low-stack targets (D03).
+6.4 Cross-checks (black-box oracles only, P01)
+  - With SSF_CONFIG_HAVE_OPENSSL 1 (OpenSSL 3.5 or later; 4.0.3 on the host): keys from
+    the same seed are equal; OpenSSL signs and SSF verifies, SSF signs and OpenSSL
+    verifies, deterministic signatures are byte-identical; about 100 random cases per set.
+6.5 Constant-time review
+  - ct_branch_audit.txt rules applied to every function touching secrets; the compiled
+    signing path checked for secret-dependent branches and table indices at -O2 / -Os on
+    x86-64 and Thumb-2. Division and modulo by constants on secret values are checked in
+    the compiled code (the known Decompose / division pitfall).
+6.6 Strength of the tests
+  - Seeded defects in ssfmldsa.c, one at a time, as done for ssfcms (cms_audit.txt A03):
+    every one that changes a result must be caught.
+  - libFuzzer on Verify, VerifyMu and the key checks under ASan + UBSan.
+6.7 Portability: big-endian (mips, powerpc) and 32-bit (i686, armhf) qemu runs, m68k for
+    alignment; config-matrix rows for each set alone, all sets, signing compiled out if
+    that switch exists, and both ssfsha3 permutations.
+6.8 Integration tests (T08..T11)
+  - ssfx509: OpenSSL-generated ML-DSA certificates and chains for each set, mixed chains
+    (ML-DSA leaf under an ECDSA or RSA CA and the reverse), wrong-set and parameter cases.
+  - ssfcms: OpenSSL-produced SignedData with ML-DSA signers, differential against
+    CMS_verify with the cms_audit.txt harness; the stream in every chunking.
+  - ssftlsc: the scripted-server unit harness, then interop per D10.
+6.9 A security and correctness audit in the lms_audit.txt / cms_audit.txt form closes the
+    module (T07) and each integration.
+
+
+7. ssftlsc: ML-DSA SERVER AND CLIENT AUTHENTICATION (D09, D10; detailed plan in MLDSA-T10)
+------------------------------------------------------------------------------------------
+  - Option SSF_TLSC_CONFIG_MLDSA, default on when an ML-DSA set is built (the form of
+    SSF_TLSC_CONFIG_X25519MLKEM768); #error if set without one.
+  - ClientHello: signature_algorithms lists the enabled ML-DSA schemes; their place in the
+    preference order is a point in T10.
+  - Server authentication: the chain through ssfx509 (section 4); CertificateVerify by
+    SSFX509VerifySignature with the scheme matched to the leaf key's set.
+  - Receiving the chain: SSF_TLSC_CONFIG_MAX_RECV_RECORD is at most 16384 and the handshake
+    collects the Certificate message in a buffer; a two-certificate ML-DSA-87 chain is
+    about 15 KB plus framing, three certificates do not fit. T10 decides between raising
+    and documenting the buffer limits and parsing the Certificate message as it arrives
+    (survey Q6).
+  - Client authentication: the application gives the session an ML-DSA key (the seed or
+    the expanded key, D05) and certificate; CertificateVerify is signed hedged. The send
+    path must carry a 4.6 KB signature and the client's own 5-8 KB certificate chain
+    (SSF_TLSC_CONFIG_MAX_SEND_RECORD is 8192 today).
+  - Signing time has a long tail (the loop may run many times); whether the handshake needs
+    a way to yield during a signature is a point in T10.
+  - ssftls (the shared TLS primitives) changes only where signature schemes are tabled.
+
+
+8. ROUGH SIZE, STACK, RAM AND SPEED (estimates from the survey; measured in MLDSA-T06)
+--------------------------------------------------------------------------------------
+  Flash      : verify alone 8-14 KB; with signing and key generation 14-24 KB (Cortex-M4,
+               three sets), plus ssfsha3 (2.1 KB, +1 KB with the fast permutation).
+  Stack      : verify 3-6 KB; sign and key generation 6-12 KB (D03). For comparison, P-256
+               verify peaks at about 6.3 KB today.
+  RAM        : no static state. Mu context: one SHAKE256 state (about 220 B). A TLS session
+               with a device key holds or points to the seed (32 B) or the expanded key.
+  Speed      : Keccak dominates. With ssfsha3's compact permutation the Keccak part alone is
+               about 9.2 M Thumb-2 instructions per ML-DSA-65 verify and 16.9 M per sign
+               (expected); 2.3 M / 4.3 M with SSF_SHA3_CONFIG_FAST_PERMUTATION 1
+               (sha3_plan.txt section 6). The low-stack form regenerates matrix entries and
+               mask vectors, so signing is expected at 1.5-3x a straightforward
+               implementation; the arithmetic share is unknown until measured.
+               For scale: ECDSA P-256 verify is about 15.6 M, RSA-2048 verify 1.4-1.8 M.
+  Bytes      : pk 1312 / 1952 / 2592; signature 2420 / 3309 / 4627; certificate about
+               4 / 5.5 / 7.5 KB.
+
+
+9. TASKS
+--------
+  MLDSA-T01 Skeleton, wiring, arithmetic
+            Module files, opt header, build / main.c wiring; mod-q arithmetic, the zeta
+            table, NTT / inverse NTT, coefficient-wise product, the rounding functions and
+            hints; spec-derived tests (6.2). TDD.
+  MLDSA-T02 Sampling and encodings
+            RejNTTPoly, RejBoundedPoly, ExpandMask, SampleInBall; bit packing, pk / sk / sig
+            encode and decode with every sigDecode check, w1Encode.
+  MLDSA-T03 Verification
+            Verify_internal in the low-stack form; Verify, the mu calls, VerifyMu and the
+            streaming form with its binding; ACVP sigVer, Wycheproof verify, the refusal
+            tests of 6.3, fuzzing.
+  MLDSA-T04 Key generation
+            KeyGen_internal low-stack; KeyGen, ExpandKey, the key checks; ACVP keyGen,
+            OpenSSL key equality.
+  MLDSA-T05 Signing
+            Sign_internal low-stack; Sign, SignDeterministic, SignFromSeed, SignMu; ACVP
+            sigGen, Wycheproof sign, the accumulated test, OpenSSL both ways, the
+            rejection-path tests, wipe, constant-time review (6.5).
+  MLDSA-T06 Portability and measurements
+            Cross targets; flash per set, stack per entry point, speed with both Keccak
+            forms on Thumb-2 / ARMv6-M / x86-64; config-matrix rows.
+  MLDSA-T07 Documentation and module audit
+            ssfmldsa.md (API, key forms, modes, sizes, cost, "implements FIPS 204"), README
+            rows, every doc example compiles; seeded defects (6.6); mldsa_audit.txt.
+  MLDSA-T08 ssfx509: ML-DSA keys and certificate signatures (section 4; own approval)
+  MLDSA-T09 ssfcms: ML-DSA signers, the stream included (section 5; own approval)
+  MLDSA-T10 ssftlsc: ML-DSA server and client authentication (section 7; own approval)
+  MLDSA-T11 TLS interop and handshake measurements (D10); live check only if approved.
+  Order: T01 -> T02 -> T03 -> T04 -> T05 -> T06 -> T07; T08 after T03 (verification is all
+  it needs); T09 after T08; T10 after T08 and T05; T11 after T10.
+  Approval: one detailed plan (U-numbered points) covers T01..T07 (D01) and is approved
+  before T01 starts. T08, T09, T10 and T11 each get their own detailed plan and approval.
+  Commits: one per task, by pathspec; spot checks during a task, the full suite when asked.
+
+
+10. OUT OF SCOPE / DEFERRED
+---------------------------
+  - HashML-DSA (D04).
+  - A matrix-in-memory or caller-workspace fast path (D03).
+  - ML-DSA private keys in PKCS #8 / PEM (ssfpkey, ssfpem) and ML-DSA in the certificate
+    and CSR generator, unless T08's or T10's plan brings them in (Q2).
+  - Composite or hybrid signatures (ML-DSA with ECDSA / Ed25519 in one certificate): IETF
+    drafts, not final.
+  - Server-side TLS (ssftls has no server handshake).
+  - SLH-DSA (survey item 5): its own plan.
+  - Bit-interleaved 32-bit Keccak lanes and any target-specific arithmetic.
+
+
+11. OPEN QUESTIONS
+------------------
+  Q1 Can signing and key generation be compiled out (a verify-only build of about half the
+     flash)? Recommended yes, one switch; settled in the T01..T07 detailed plan.
+  Q2 How does a device ML-DSA key reach the TLS client: raw seed / expanded bytes given by
+     the application (enough for D09), or also PKCS #8 / PEM import through ssfpkey? Asked
+     when T10 is planned.
+  Q3 [X509], [CMS] and [TLS] status and numbers: confirm each against the published text
+     when its task starts; if [TLS] is still a draft, T10 records the draft version the
+     codepoints and rules were taken from.
+  Q4 Which ML-DSA servers or signers must SSF interoperate with (pqcrypto_survey.txt 10 Q1,
+     Q4)? Decides which sets and digests matter in T09 and whether T11 has a live target.
+  Q5 Is CNSA 2.0 a requirement for any user (survey Q3)? If yes ML-DSA-87 with SHA-384 or
+     SHA-512 digests is the path to measure first.

@@ -203,6 +203,12 @@ bool SSFX509IsSigRSAPKCS1SHA512(const SSFX509Cert_t *cert); /* sha512WithRSAEncr
 bool SSFX509IsSigEd25519(const SSFX509Cert_t *cert);        /* id-Ed25519 */
 bool SSFX509IsKeyHSSLMS(const SSFX509Cert_t *cert);    /* id-alg-hss-lms-hashsig (RFC 9802) */
 bool SSFX509IsSigHSSLMS(const SSFX509Cert_t *cert);         /* id-alg-hss-lms-hashsig */
+bool SSFX509IsKeyMLDSA44(const SSFX509Cert_t *cert);   /* id-ml-dsa-44 (RFC 9881) */
+bool SSFX509IsKeyMLDSA65(const SSFX509Cert_t *cert);   /* id-ml-dsa-65 */
+bool SSFX509IsKeyMLDSA87(const SSFX509Cert_t *cert);   /* id-ml-dsa-87 */
+bool SSFX509IsSigMLDSA44(const SSFX509Cert_t *cert);        /* id-ml-dsa-44 */
+bool SSFX509IsSigMLDSA65(const SSFX509Cert_t *cert);        /* id-ml-dsa-65 */
+bool SSFX509IsSigMLDSA87(const SSFX509Cert_t *cert);        /* id-ml-dsa-87 */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Certificate generation                                                                        */
@@ -373,7 +379,7 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
                             uint32_t digestAlgOidRawLen, const uint8_t *data, uint32_t dataLen,
                             const uint8_t *sig, uint32_t sigLen);
 
-/* Verify cert's signature with issuer's public key; ECDSA, RSA PKCS#1 v1.5, RSA-PSS, Ed25519. */
+/* Verify cert's signature with issuer's public key: ECDSA, RSA, Ed25519, HSS / LMS, ML-DSA. */
 bool SSFX509VerifyCertSignature(const SSFX509Cert_t *cert, const SSFX509Cert_t *issuer);
 
 /* Verify chainDer[0] (leaf) up to a trust anchor and match its SAN against hostnameStr */

@@ -41,7 +41,8 @@ Status     : DRAFT 2026-12-06. Decisions D01..D10 chosen by the user 2026-12-06,
              T04 DONE 2026-12-06 (12.16, commit 3d8f5e5).
              T05 DONE 2026-12-06 (12.17, commit 4e174d1).
              T06 DONE 2026-12-06 (12.18, commit 1553e42).
-             T07 DONE 2026-12-06 (12.19).
+             T07 DONE 2026-12-06 (12.19, commit e6fed6b).
+             T08 DONE 2026-12-06 (13.9).
 
 Layout
   Section 1  Requirements: what FIPS 204 defines; what X.509, CMS and TLS need.
@@ -56,6 +57,7 @@ Layout
   Section 10 Out of scope / deferred.
   Section 11 Open questions.
   Section 12 MLDSA-T01..T07 detailed plan (the module).
+  Section 13 MLDSA-T08 detailed plan (ML-DSA keys and signatures in ssfx509, RFC 9881).
   (Further detailed plans are added as sections 13.. when their tasks are planned.)
 
 
@@ -1197,3 +1199,182 @@ TDD. New module files plus integration wiring; no existing module's code changes
   Full ./ssf not run. The module tasks T01..T07 are complete; next are the integration
   tasks of section 9 (T08 on).
 
+
+13. MLDSA-T08 DETAILED PLAN: ML-DSA keys and certificate signatures in ssfx509 (RFC 9881)
+----------------------------------------------------------------------------------------
+Supersedes section 4 and the T08 entry of section 9 where they differ.
+
+13.1 SCOPE
+  In : ssfx509: SSFX509VerifySignatureKey() accepts id-ml-dsa-44 / 65 / 87, so certificate
+       signatures (SSFX509VerifyCertSignature), chains (SSFX509VerifyChain*), public key
+       files (SSFX509DecodePubKey* with SSFX509VerifySignatureKey) and every other caller
+       of SSFX509VerifySignature can use ML-DSA keys; six SSFX509IsKeyMLDSA<n>() /
+       SSFX509IsSigMLDSA<n>() helpers; unit tests; ssfx509.md, ssfmldsa.md, README rows.
+  Out: ML-DSA SignerInfos in ssfcms (T09; ssfcms keeps refusing the algorithm until then).
+       TLS (T10). ML-DSA in the certificate and CSR generator, and ML-DSA private keys in
+       ssfpkey / ssfpem (section 10; Q2 is asked when T10 is planned). HashML-DSA (D04;
+       RFC 9881 8.3 forbids it in certificates).
+
+13.2 FINDINGS (2026-12-06)
+  - [X509] is RFC 9881 (October 2025, Standards Track), fetched from rfc-editor.org:
+    2: id-ml-dsa-44 / 65 / 87 = 2.16.840.1.101.3.4.3.17 / .18 / .19 (DER content
+       60 86 48 01 65 03 04 03 11 / 12 / 13), the same OID for the key and the signature;
+       "The contents of the parameters component for each algorithm MUST be absent."
+    3: the signature is pure ML-DSA over the DER TBSCertificate, context string empty;
+       its AlgorithmIdentifier is a SEQUENCE of the OID alone.
+    4: the subjectPublicKey BIT STRING holds the raw FIPS 204 public key (1312 / 1952 /
+       2592 octets), no inner structure.
+    5: keyUsage MUST have at least one of digitalSignature, nonRepudiation, keyCertSign,
+       cRLSign and MUST NOT have keyEncipherment, dataEncipherment, keyAgreement,
+       encipherOnly or decipherOnly (V01).
+    8.3: HashML-DSA MUST NOT be used.
+    Appendix C.3: three self-signed example certificates, one per set (PEM).
+    The RFC states no rule that a certificate's signature set must match its own key's
+    set (an ML-DSA-87 CA may sign a certificate holding an ML-DSA-65 key); what must
+    match is the signature OID and the issuer key's OID.
+  - Probe (OpenSSL 4.0.3 made a CA and a server certificate per set): SSFX509Parse()
+    accepts all six today (DER 3,968 to 7,471 bytes; pubKey 1312 / 1952 / 2592,
+    signature 2420 / 3309 / 4627, no unused bits) and SSFMLDSAVerify(issuer pubKey,
+    tbsRaw, empty context, signature) returns true for each. SSFX509VerifyCertSignature
+    returns false (unsupported sigAlg). So the parser needs nothing; the work is the
+    dispatch.
+  - SSF_X509_CONFIG_MAX_CERT_SIZE (4096) bounds only what the encoder produces
+    (ssfx509.c: EncodeTBS, EncodeCert, EncodeCSRInfo, EncodeCSR) and buffers sized from
+    it in ssfawsprov and the unit tests. Parsing and verification keep pointers into the
+    caller's DER and have no size limit, so it is not changed here (generation is out of
+    scope). The TLS client's buffers are T10's; ssfcms's are T09's.
+  - SSFX509Parse keeps a key parameter only when it is an OID; another parameter (NULL)
+    is skipped unrecorded, so "key parameters absent" cannot be checked without a new
+    field (V02; the same as lms_plan.txt U13).
+  - ssfx509 checks no per-algorithm key usage rule for any key type today (Ed25519 and
+    HSS have the same kind of rule; lms_plan.txt U12) (V01).
+  - A CMS caller passes the SignerInfo digest algorithm. [CMS] (RFC 9882, to be read in
+    T09) decides which digests may accompany each set; T08 accepts none given, or
+    SHA-512 (the one [CMS] requires for every set, as recalled in 1.3), and refuses any
+    other. T09 widens this from the text. ssfcms itself refuses ML-DSA until T09.
+  - Stack: the ML-DSA branch adds ssfmldsa's verification stack (4.5 KB on Cortex-M4)
+    beside the RSA branch, whose peak (9.7 KB at RSA-4096) stays the module's maximum;
+    the minimum configuration's figure may rise. Measured in 13.6.
+
+13.3 DESIGN
+  - ssfx509.c: _oidMLDSA44 / 65 / 87. In SSFX509VerifySignatureKey, before the
+    unsupported-algorithm return, under SSF_MLDSA_ENABLE: is the sigAlg OID one of the
+    three whose set is enabled? Then: the key's algorithm OID is the same OID; the
+    signature parameters are absent; the digest algorithm, when given, is SHA-512; and
+    SSFMLDSAVerify(set, key, keyLen, data, dataLen, NULL, 0, sig, sigLen) decides (it
+    checks both lengths). A set that is not enabled, or the module compiled out, falls
+    through to "unsupported algorithm", as HSS families and RSA schemes do.
+  - ssfx509.h: SSFX509IsKeyMLDSA44 / 65 / 87(cert) and SSFX509IsSigMLDSA44 / 65 / 87(cert),
+    OID comparisons like the existing helpers; they do not depend on the set being
+    enabled.
+  - No new option. ssfx509 includes ssfmldsa.h; with every set off no ssfmldsa symbol is
+    referenced.
+
+13.4 VECTORS AND TOOLS
+  - unittest/tools/gen_x509_mldsa.py (python3 -I, standard library, the openssl command
+    line tool, OpenSSL 3.5 or later): takes the RFC 9881 text (downloaded to a scratch
+    directory, sha256 checked, not committed) and extracts the three Appendix C.3
+    certificates; builds per set with openssl a root CA and a server certificate signed
+    by it, and one mixed chain (an ML-DSA-87 root signing an ML-DSA-65 leaf); the leaf's
+    public key as a "PUBLIC KEY" PEM file with a signature over a fixed message. Negative
+    certificates made by editing DER and, where the signature must stay valid, signing
+    the edited TBS with openssl: NULL signature parameters; an ML-DSA key under an
+    ecdsa-with-SHA256 signature; a P-256 key under an ML-DSA signature; the signature
+    OID of another set than the issuer key; one signature byte and one TBS byte changed;
+    a signature one byte short. Every certificate is rechecked with openssl before it is
+    written. Writes unittest/_codec/ssfx509_ut_mldsa.h, each set under its switch.
+    OpenSSL signs hedged, so a rerun writes different, equally valid signatures.
+
+13.5 TESTS (unittest/_codec/ssfx509_ut.c, new block under SSF_MLDSA_ENABLE)
+  X1 RFC 9881 C.3 certificates: Parse; IsKeyMLDSA<n> / IsSigMLDSA<n> true for its set
+     and false for the others and for the other key types' helpers;
+     VerifyCertSignature(cert, cert) true; false with a signature or TBS byte changed.
+  X2 Generated chains per set and the mixed chain: VerifyCertSignature;
+     VerifyChainPurpose (server authentication, host name) accepts; each negative
+     certificate of 13.4 is refused.
+  X3 SSFX509VerifySignature directly: digest algorithm absent and SHA-512 accepted;
+     SHA-256, SHA-384 and SHAKE256 refused; parameters present refused; a key of another
+     set, and a key of another type, refused; wrong key and signature lengths refused.
+  X4 Public key file: the leaf's SubjectPublicKeyInfo as DER and PEM decodes to the raw
+     key, which verifies the file's signature through SSFX509VerifySignatureKey.
+  X5 A disabled set: its certificates parse, the helpers answer, verification returns
+     false (run through the feature-matrix rows).
+  X6 The existing x509, cms, tls and tlsc tests unchanged and passing.
+  Mutation: each OID swapped; key-algorithm check dropped; parameters check dropped;
+  digest check dropped; the context string non-empty; the SSFMLDSAVerify call replaced by
+  true; the set taken from the key instead of the signature OID. Each must fail a test.
+
+13.6 CHECKS
+  Host spot runs of the x509, cms, tls and tlsc tests, 0 warnings; ASan / UBSan; gcov of
+  the new lines; the mldsa* feature-matrix rows extended to run the x509 test (each set
+  alone, all, verify-only) and a row with every set off; the x509 test on the 12 cross
+  targets; Cortex-M4 / M0+ -Werror; flash and stack of ssfx509 before and after;
+  doccheck on ssfx509.md and ssfmldsa.md. Full ./ssf only when asked.
+
+13.7 SEQUENCE (one commit)
+  S1 Generator, header, tests X1..X5 with the helpers declared and stubbed; red.
+  S2 OIDs, helpers, the ML-DSA branch; green.
+  S3 Mutation, gcov, ASan, configurations, feature rows, cross targets, -Werror, sizes.
+  S4 ssfx509.md (algorithms, helpers, RFC 9881, the rules not checked), ssfmldsa.md
+     (certificates and key files), README rows; 13.9 RESULT; status line.
+
+13.8 DECISIONS FOR THIS TASK (asked one at a time)
+  V01 APPROVED 2026-12-06: (a). RFC 9881 section 5 key usage rule for certificates with ML-DSA keys.
+      (a) Recommended: not checked, as for every other key type in ssfx509 (lms_plan.txt
+          U12); noted in ssfx509.md.
+      (b) Checked for ML-DSA keys: a certificate whose key usage has a forbidden bit, or
+          none of the four allowed ones, is refused in chain verification.
+  V02 APPROVED 2026-12-06: (a). ML-DSA key AlgorithmIdentifier parameters (MUST be absent).
+      (a) Recommended: not checked, as for Ed25519 and HSS today (lms_plan.txt U13). The
+          signature's parameters are checked.
+      (b) Record the key parameters' presence (new field in SSFX509PubKey_t and
+          SSFX509Cert_t) and refuse present parameters for ML-DSA keys.
+
+13.9 RESULT (2026-12-06)
+  Done as designed in 13.3. _codec/ssfx509.c: _oidMLDSA44/65/87, _SSFX509MLDSASet (signature
+  OID to enabled set), the ML-DSA branch of SSFX509VerifySignatureKey (key algorithm is the
+  same OID, parameters absent, digest when given SHA-512, SSFMLDSAVerify with the empty
+  context), SSFX509IsKeyMLDSA44/65/87 and SSFX509IsSigMLDSA44/65/87 (always built). No new
+  option. A set that is off, or the module off, is an unsupported algorithm.
+  Differences from 13.4, 13.5 and 13.7:
+    - S1 and S2 were written together, so there was no separate red run; the seeded defects
+      below stand in for it.
+    - The generator makes only what needs a signing key: per set a root, a server leaf, that
+      leaf with NULL parameters signed again, the leaf key file and its signature over the
+      fixed message; and the mixed leaf (ML-DSA-65 key under the ML-DSA-87 root). The other
+      negatives are edits the test makes to those (signature byte, TBS byte, signature OID of
+      another set, issuer key labelled as another set, short data, short signature) or use
+      the existing P-256 certificate.
+    - The three RFC 9881 C.3 certificates are not under a set switch, so a disabled set is
+      shown to parse and be refused.
+    - Header 553 KB (the certificates are 4.0 to 7.5 KB each); added to ssf.vcxproj and its
+      filters. RFC text sha256 20ae3b51...4237a2, not committed.
+  Checks:
+    - ssfx509 unit test passes: default sets, and all three sets with ASan + UBSan (also the
+      default sets with ASan + UBSan).
+    - 20 seeded defects in ssfx509.c, all sets on: 20 caught (each OID byte, key algorithm
+      check, parameter check, digest check dropped or SHA-256, non-empty context, verify
+      result forced true, set taken from the key, set and OID mix-ups, data one byte short,
+      eight helper defects). One test was added for this (the same key, data and signature
+      under another set's signature OID); the certificate edit alone did not isolate it.
+    - gcov, all sets: every new line executed; the only branches not taken are the
+      SSF_REQUIRE failure sides and the trace arguments (trace off).
+    - features.sh: mldsa44, mldsa65only, mldsa87only, mldsaall, mldsaverify now run the X.509
+      test as well, and a new row mldsaoff (every set 0); all six and lmsoff build with 0
+      warnings and pass.
+    - 12 qemu cross targets (-pedantic -Wall -Wextra -Werror): ssfx509 test passes on each,
+      default sets (44 off).
+    - doccheck: ssfx509.md 24 examples, ssfmldsa.md 15, ssfcms.md 11 compile.
+    - tools/stack-usage/ranges.py, HEAD against this change (an off-branch scratch commit):
+        Cortex-M4 ssfx509 flash min 15,190 -> 15,585, default 16,019 -> 16,410, max 16,019 ->
+        16,442; Cortex-M0+ min 17,070 -> 17,493, max 17,979 -> 18,414.
+        Stack (M4): max 9,944 and default 9,984 unchanged (RSA is deeper than ML-DSA-87);
+        min 3,728 -> 5,800 because the minimum configuration builds ML-DSA-44, whose check is
+        deeper than P-256 and RSA-2048. The same raises ssfcms min 4,016 -> 6,088 and ssftlsc
+        min 4,824 -> 6,176. No other module's figures move.
+  Documents: ssfx509.md (overview, dependencies, ML-DSA note with the two rules not checked,
+  helpers, parameter tables, resources 16 KB / 5.8-10.0 KB), ssfmldsa.md (certificates and
+  key files), README X.509 row, ssfcms.md and README CMS minimum stack (6.1 KB).
+  Not done: full ./ssf suite; ssftlsc's documented minimum stack (left for T10); the cross
+  targets with ML-DSA-44 on; ML-DSA private key files (RFC 9881 section 6) are not read by
+  any module (out of scope, 13.1).

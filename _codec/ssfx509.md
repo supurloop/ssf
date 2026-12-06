@@ -16,7 +16,7 @@ X.509 v3 certificate support per RFC 5280, built on [`ssfasn1`](ssfasn1.md):
   an [`SSFX509CSRParams_t`](#type-csrparams), signed the same way, e.g. for AWS IoT
   `CreateCertificateFromCsr`.
 - A **chain verifier** that checks signatures (ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS,
-  Ed25519, HSS / LMS per RFC 9802), validity periods, CA constraints, path length, Key Usage, Extended Key Usage, Name
+  Ed25519, HSS / LMS per RFC 9802, ML-DSA per RFC 9881), validity periods, CA constraints, path length, Key Usage, Extended Key Usage, Name
   Constraints, SKID / AKID consistency, unrecognized critical extensions, and the leaf's SAN
   against a hostname or IPv4 address, anchoring the chain in a caller-supplied trust store.
 - A **public key file decoder** ("PUBLIC KEY" PEM or DER SubjectPublicKeyInfo) whose keys verify
@@ -39,6 +39,8 @@ X.509 v3 certificate support per RFC 5280, built on [`ssfasn1`](ssfasn1.md):
 - [`ssfed25519`](../_crypto/ssfed25519.md) — Ed25519 signature verification
 - [`ssflms`](../_crypto/ssflms.md) — HSS / LMS signature verification (RFC 9802), compiled in
   when at least one LMS hash family is enabled
+- [`ssfmldsa`](../_crypto/ssfmldsa.md) — ML-DSA signature verification (RFC 9881), compiled in
+  when at least one ML-DSA parameter set is enabled
 - [`ssfpem`](ssfpem.md) — PEM armor for [public key files](#ssfx509decodepubkeypem)
 - [`ssftls`](../_crypto/ssftls.md) — trace callback type and `SSF_TLS_TRACE_CERT_*` macros used
   to report verification diagnostics
@@ -242,8 +244,8 @@ X.509 v3 certificate support per RFC 5280, built on [`ssfasn1`](ssfasn1.md):
   [`ssfrsa`](../_crypto/ssfrsa.md) enables at least one key size and the scheme,
   `SSF_RSA_CONFIG_ENABLE_PKCS1_V15` / `_PSS`; otherwise they are treated as unsupported and
   verification returns `false`); `id-Ed25519`, which when a
-  digest algorithm is given accepts only SHA-512 (RFC 8419); and `id-alg-hss-lms-hashsig`
-  (HSS / LMS, see below). A digest algorithm given alongside
+  digest algorithm is given accepts only SHA-512 (RFC 8419); `id-alg-hss-lms-hashsig`
+  (HSS / LMS, see below); and `id-ml-dsa-44` / `-65` / `-87` (ML-DSA, see below). A digest algorithm given alongside
   any algorithm that already implies its hash must agree with it. Any other algorithm fails
   verification. All of this is [`SSFX509VerifySignature()`](#ssfx509verifysignature);
   [`SSFX509VerifyCertSignature()`](#ssfx509verifycertsignature) is that function applied to a
@@ -272,12 +274,32 @@ X.509 v3 certificate support per RFC 5280, built on [`ssfasn1`](ssfasn1.md):
   rule; chain verification still requires `keyCertSign` of every CA), and the key
   AlgorithmIdentifier's parameters, which the parser skips without recording them, as for
   Ed25519. XMSS / XMSS^MT keys are not supported.
+- **ML-DSA (RFC 9881).** `id-ml-dsa-44`, `id-ml-dsa-65` and `id-ml-dsa-87`
+  (2.16.840.1.101.3.4.3.17, .18 and .19) each name both the key and the signature algorithm of
+  one FIPS 204 parameter set. The key's BIT STRING holds the raw public key (1312, 1952 or 2592
+  bytes) and the signature's the raw signature (2420, 3309 or 4627 bytes), which
+  [`ssfmldsa`](../_crypto/ssfmldsa.md) verifies over the whole TBS (or `data`) as pure ML-DSA
+  with an empty context string; there is no pre-hash, and HashML-DSA (which RFC 9881 forbids in
+  certificates) has no OID here. The parameter set is the signature algorithm's, and a
+  signature verifies only if the key's algorithm is that same OID (a key labelled with another
+  set is refused even when its bytes would fit) and the signature AlgorithmIdentifier has no
+  parameters (NULL is refused, as RFC 9881 requires them absent). An issuer and a subject may
+  use different sets, or different algorithms altogether. A digest algorithm given alongside it
+  (CMS) must be `id-sha512`. Which sets are accepted follows
+  [`ssfmldsa`'s configuration](../_crypto/ssfmldsa.md#configuration): the OID of a set that is
+  off is treated as unsupported, and with every set off ssfmldsa is not linked. Two RFC 9881
+  rules are not checked, as for the other key types: the key usage bits a certificate with an
+  ML-DSA key may carry (an issuer's rule; chain verification still requires `keyCertSign` of
+  every CA), and the key AlgorithmIdentifier's parameters, which the parser skips without
+  recording them. The certificates are large (4 to 7.5 KB each); the parser has no size limit
+  of its own, but buffers that hold a certificate or a chain must be sized for them.
 - **Public key files.** [`SSFX509DecodePubKeyDER()`](#ssfx509decodepubkeyder) and
   [`SSFX509DecodePubKeyPEM()`](#ssfx509decodepubkeypem) read a standalone SubjectPublicKeyInfo
   (`openssl pkey -pubout` writes one; "-----BEGIN PUBLIC KEY-----") with the same parser
   [`SSFX509Parse()`](#ssfx509parse) uses for a certificate's key, into an
   [`SSFX509PubKey_t`](#type-pubkey) that [`SSFX509VerifySignatureKey()`](#ssfx509verifysignaturekey)
-  takes. Any key type the verifier supports works this way (RSA, P-256, P-384, Ed25519, HSS).
+  takes. Any key type the verifier supports works this way (RSA, P-256, P-384, Ed25519, HSS,
+  ML-DSA).
   Private key files are [`ssfpkey`](ssfpkey.md)'s, for signing.
 - **Generation uses measure-then-write.** Call [`SSFX509EncodeTBS()`](#ssfx509encodetbs) or
   [`SSFX509EncodeCert()`](#ssfx509encodecert) with `bufOpt == NULL` to learn the exact size in
@@ -363,10 +385,12 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 15–16 KB | — | 3.6–9.7 KB | — |
+| 16 KB | — | 5.8–10.0 KB | — |
 
-- **Peak Stack:** chain verification holds two parsed certificates, whose size follows [`SSF_X509_CONFIG_MAX_EXTENSIONS`](#configuration), `MAX_SAN_ENTRIES` and `MAX_NAME_CONSTRAINTS`, plus the signature check, which follows the largest RSA key size enabled in ssfrsa and P-384 in ssfec. Min: P-256 and RSA-2048 only, 8 extensions, 1 SAN entry, 1 name constraint. Max: every RSA size and P-384, the default limits.
-- **Flash:** about 0.8 KB more with RSA-3072/4096, P-384 and the larger limits. HSS / LMS
+- **Peak Stack:** chain verification holds two parsed certificates, whose size follows [`SSF_X509_CONFIG_MAX_EXTENSIONS`](#configuration), `MAX_SAN_ENTRIES` and `MAX_NAME_CONSTRAINTS`, plus the signature check, which follows the largest RSA key size enabled in ssfrsa and P-384 in ssfec. Min: P-256, RSA-2048 and ML-DSA-44 only, 8 extensions, 1 SAN entry, 1 name constraint; the ML-DSA check is the deepest there (with every ML-DSA set off the minimum is 3.7 KB). Max: every RSA size and P-384, the default limits; the RSA check is the deepest, above ML-DSA-87's.
+- **Flash:** 15.6 KB at the minimum, 16.4 KB with RSA-3072/4096, P-384, every ML-DSA set and the
+  larger limits. ML-DSA verification and its six helpers are 0.4 KB of that, plus
+  [`ssfmldsa`](../_crypto/ssfmldsa.md#resources) itself. HSS / LMS
   verification and the public key file decoder add about 0.7 KB to these figures, plus
   [`ssflms`](../_crypto/ssflms.md#resources) itself; the HSS check's stack (ssflms's, at most
   1.3 KB) is below the RSA and ECDSA checks beside it, so it does not raise the peak.
@@ -436,6 +460,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | | [`bool SSFX509IsSigEd25519(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-Ed25519` |
 | | [`bool SSFX509IsKeyHSSLMS(cert)`](#ssfx509is-helpers) | Public key algorithm is `id-alg-hss-lms-hashsig` |
 | | [`bool SSFX509IsSigHSSLMS(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-alg-hss-lms-hashsig` |
+| | [`bool SSFX509IsKeyMLDSA44(cert)`](#ssfx509is-helpers) | Public key algorithm is `id-ml-dsa-44` (also `65`, `87`) |
+| | [`bool SSFX509IsSigMLDSA44(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-ml-dsa-44` (also `65`, `87`) |
 | [e.g.](#ex-pubkey) | [`bool SSFX509DecodePubKeyDER(der, derLen, keyOut)`](#ssfx509decodepubkeyder) | Decode a DER public key file (SubjectPublicKeyInfo) |
 | [e.g.](#ex-pubkey) | [`bool SSFX509DecodePubKeyPEM(pem, pemLen, derBuf, derBufSize, keyOut)`](#ssfx509decodepubkeypem) | Decode a PEM "PUBLIC KEY" file |
 
@@ -546,6 +572,9 @@ bool SSFX509IsKeyP256(const SSFX509Cert_t *cert);            /* ecCurveOid == se
 bool SSFX509IsKeyP384(const SSFX509Cert_t *cert);            /* ecCurveOid == secp384r1            */
 bool SSFX509IsKeyEd25519(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-Ed25519            */
 bool SSFX509IsKeyHSSLMS(const SSFX509Cert_t *cert);          /* pubKeyAlg == id-alg-hss-lms-hashsig */
+bool SSFX509IsKeyMLDSA44(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-ml-dsa-44          */
+bool SSFX509IsKeyMLDSA65(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-ml-dsa-65          */
+bool SSFX509IsKeyMLDSA87(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-ml-dsa-87          */
 
 /* Signature algorithm: how the issuer signed it */
 bool SSFX509IsSigECDSASHA256(const SSFX509Cert_t *cert);     /* sigAlg == ecdsa-with-SHA256        */
@@ -557,10 +586,13 @@ bool SSFX509IsSigRSAPKCS1SHA384(const SSFX509Cert_t *cert);  /* sigAlg == sha384
 bool SSFX509IsSigRSAPKCS1SHA512(const SSFX509Cert_t *cert);  /* sigAlg == sha512WithRSAEncryption  */
 bool SSFX509IsSigEd25519(const SSFX509Cert_t *cert);         /* sigAlg == id-Ed25519               */
 bool SSFX509IsSigHSSLMS(const SSFX509Cert_t *cert);          /* sigAlg == id-alg-hss-lms-hashsig   */
+bool SSFX509IsSigMLDSA44(const SSFX509Cert_t *cert);         /* sigAlg == id-ml-dsa-44             */
+bool SSFX509IsSigMLDSA65(const SSFX509Cert_t *cert);         /* sigAlg == id-ml-dsa-65             */
+bool SSFX509IsSigMLDSA87(const SSFX509Cert_t *cert);         /* sigAlg == id-ml-dsa-87             */
 ```
 
 Byte-compare one OID field of a parsed certificate against a well-known OID. `IsKey*` test the
-subject public key (`IsKeyRSA`, `IsKeyEd25519` and `IsKeyHSSLMS` its algorithm, `IsKeyP256` / `IsKeyP384` its EC
+subject public key (`IsKeyRSA`, `IsKeyEd25519`, `IsKeyHSSLMS` and `IsKeyMLDSA*` its algorithm, `IsKeyP256` / `IsKeyP384` its EC
 curve parameter); `IsSig*` test the TBS signature algorithm, the one the issuer signed with. The
 two differ whenever a CA of one key type issues a certificate for another, such as an Ed25519
 server key under an ECDSA CA: `IsKeyEd25519` true, `IsSigEd25519` false. `cert` must not be
@@ -821,7 +853,7 @@ go through this function, the policy applies to every RSA key they use.
 | `digestAlgOidRawLen` | in | `uint32_t` | Length of `digestAlgOidRawOpt`. |
 | `data` | in | `const uint8_t *` | Signed bytes. May be `NULL` only when `dataLen` is `0`. |
 | `dataLen` | in | `uint32_t` | Length of `data`. |
-| `sig` | in | `const uint8_t *` | Signature in wire form: DER `ECDSA-Sig-Value`, raw RSA octets, 64 Ed25519 bytes, or a raw HSS signature. Must not be `NULL`. |
+| `sig` | in | `const uint8_t *` | Signature in wire form: DER `ECDSA-Sig-Value`, raw RSA octets, 64 Ed25519 bytes, a raw HSS signature, or a raw ML-DSA signature. Must not be `NULL`. |
 | `sigLen` | in | `uint32_t` | Length of `sig`. |
 
 **Returns:** `true` if the signature verifies; `false` on a bad signature, an unsupported or
@@ -915,7 +947,7 @@ malformed block fails, as in [`ssfpkey`](ssfpkey.md). Other labels, such as PKCS
 | `pem` | in | `const char *` | PEM text; need not be null-terminated. Must not be `NULL`. |
 | `pemLen` | in | `size_t` | Length of `pem`. |
 | `derBuf` | out | `uint8_t *` | Receives the key's DER; `*keyOut` points into it, so it must outlive the key. Must not be `NULL`. |
-| `derBufSize` | in | `size_t` | Size of `derBuf`; smaller than the key's DER fails. The DER is 91 bytes for a P-256 key, 80 for an HSS key, 294 for RSA-2048 and 550 for RSA-4096. |
+| `derBufSize` | in | `size_t` | Size of `derBuf`; smaller than the key's DER fails. The DER is 91 bytes for a P-256 key, 80 for an HSS key, 294 for RSA-2048, 550 for RSA-4096, and 1334, 1974 and 2614 for ML-DSA-44, -65 and -87 keys. |
 | `keyOut` | out | `SSFX509PubKey_t *` | Receives the key; zeroed on failure. Must not be `NULL`. |
 
 **Returns:** `true` if `pem` holds exactly one well-formed public key block.

@@ -38,6 +38,7 @@
 #include "ssfrsa.h"
 #include "ssfed25519.h"
 #include "ssflms.h"
+#include "ssfmldsa.h"
 #include "ssfpem.h"
 #include "ssfstr.h"
 #include "ssfutf8.h"
@@ -155,6 +156,14 @@ static const uint8_t _oidHSSLMS[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 
 static const uint8_t _oidSHAKE256[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
                                         0x0Cu };
 #endif /* SSF_LMS_ENABLE */
+/* id-ml-dsa-44 / 65 / 87 (RFC 9881 2): 2.16.840.1.101.3.4.3.17 / .18 / .19, each for both the */
+/* SPKI and signature algorithm, no parameters                                                  */
+static const uint8_t _oidMLDSA44[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u,
+                                       0x11u };
+static const uint8_t _oidMLDSA65[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u,
+                                       0x12u };
+static const uint8_t _oidMLDSA87[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u,
+                                       0x13u };
 /* id-Ed25519 (RFC 8410): 1.3.101.112, for both the SPKI and signature algorithm, no parameters */
 static const uint8_t _oidEd25519[] = { 0x2Bu, 0x65u, 0x70u };
 
@@ -3426,6 +3435,106 @@ bool SSFX509IsSigHSSLMS(const SSFX509Cert_t *cert)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the subject public key algorithm is id-ml-dsa-44, else false.                 */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509IsKeyMLDSA44(const SSFX509Cert_t *cert)
+{
+    SSF_REQUIRE(cert != NULL);
+    return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
+                            _oidMLDSA44, sizeof(_oidMLDSA44));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the subject public key algorithm is id-ml-dsa-65, else false.                 */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509IsKeyMLDSA65(const SSFX509Cert_t *cert)
+{
+    SSF_REQUIRE(cert != NULL);
+    return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
+                            _oidMLDSA65, sizeof(_oidMLDSA65));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the subject public key algorithm is id-ml-dsa-87, else false.                 */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509IsKeyMLDSA87(const SSFX509Cert_t *cert)
+{
+    SSF_REQUIRE(cert != NULL);
+    return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
+                            _oidMLDSA87, sizeof(_oidMLDSA87));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the signature algorithm is id-ml-dsa-44, else false.                          */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509IsSigMLDSA44(const SSFX509Cert_t *cert)
+{
+    SSF_REQUIRE(cert != NULL);
+    return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
+                            _oidMLDSA44, sizeof(_oidMLDSA44));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the signature algorithm is id-ml-dsa-65, else false.                          */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509IsSigMLDSA65(const SSFX509Cert_t *cert)
+{
+    SSF_REQUIRE(cert != NULL);
+    return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
+                            _oidMLDSA65, sizeof(_oidMLDSA65));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the signature algorithm is id-ml-dsa-87, else false.                          */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509IsSigMLDSA87(const SSFX509Cert_t *cert)
+{
+    SSF_REQUIRE(cert != NULL);
+    return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
+                            _oidMLDSA87, sizeof(_oidMLDSA87));
+}
+
+#if SSF_MLDSA_ENABLE
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if oid names an enabled ML-DSA parameter set, with the set in pOut and the OID   */
+/* in oidOut, else false.                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509MLDSASet(const uint8_t *oid, uint32_t oidLen, SSFMLDSAParam_t *pOut,
+                             const uint8_t **oidOut)
+{
+    SSF_REQUIRE(oid != NULL);
+    SSF_REQUIRE(pOut != NULL);
+    SSF_REQUIRE(oidOut != NULL);
+
+#if SSF_MLDSA_CONFIG_ENABLE_44 == 1
+    if (_SSFX509OIDMatch(oid, oidLen, _oidMLDSA44, sizeof(_oidMLDSA44)))
+    {
+        *pOut = SSF_MLDSA_PARAM_44;
+        *oidOut = _oidMLDSA44;
+        return true;
+    }
+#endif /* SSF_MLDSA_CONFIG_ENABLE_44 */
+#if SSF_MLDSA_CONFIG_ENABLE_65 == 1
+    if (_SSFX509OIDMatch(oid, oidLen, _oidMLDSA65, sizeof(_oidMLDSA65)))
+    {
+        *pOut = SSF_MLDSA_PARAM_65;
+        *oidOut = _oidMLDSA65;
+        return true;
+    }
+#endif /* SSF_MLDSA_CONFIG_ENABLE_65 */
+#if SSF_MLDSA_CONFIG_ENABLE_87 == 1
+    if (_SSFX509OIDMatch(oid, oidLen, _oidMLDSA87, sizeof(_oidMLDSA87)))
+    {
+        *pOut = SSF_MLDSA_PARAM_87;
+        *oidOut = _oidMLDSA87;
+        return true;
+    }
+#endif /* SSF_MLDSA_CONFIG_ENABLE_87 */
+    return false;
+}
+#endif /* SSF_MLDSA_ENABLE */
+
+/* --------------------------------------------------------------------------------------------- */
 /* Decodes a DER SubjectPublicKeyInfo into keyOut; see ssfx509.md.                               */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFX509DecodePubKeyDER(const uint8_t *der, uint32_t derLen, SSFX509PubKey_t *keyOut)
@@ -3527,6 +3636,10 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
 #if _SSF_X509_RSA_PSS == 1
     uint32_t saltLen;
 #endif /* _SSF_X509_RSA_PSS == 1 */
+#if SSF_MLDSA_ENABLE
+    SSFMLDSAParam_t mldsaSet;
+    const uint8_t *mldsaOid;
+#endif /* SSF_MLDSA_ENABLE */
     bool isEcdsa256;
 #if _SSF_X509_RSA_PKCS1 == 1
     bool isRsaPlain;
@@ -3859,6 +3972,38 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
         return ok;
     }
 #endif /* SSF_LMS_ENABLE */
+
+#if SSF_MLDSA_ENABLE
+    /* Is it an enabled ML-DSA set, which signs the data itself (RFC 9881 3)? */
+    if (_SSFX509MLDSASet(sigAlgOidRaw, sigAlgOidRawLen, &mldsaSet, &mldsaOid))
+    {
+        /* Yes, is the key of the same set and are the parameters absent (RFC 9881 2)? */
+        if ((!_SSFX509KeyAlgIs(key, mldsaOid, (uint32_t)sizeof(_oidMLDSA44))) ||
+            (sigAlgParamsLen != 0u))
+        {
+            /* No */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "VerifySig: ML-DSA needs a key of the same set and absent parameters");
+            return false;
+        }
+        /* Yes, is the digest algorithm, when given, SHA-512? */
+        if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, _oidSHA512,
+                                  sizeof(_oidSHA512)))
+        {
+            /* No */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "VerifySig: ML-DSA requires the SHA-512 digest algorithm");
+            return false;
+        }
+        /* Yes; pure ML-DSA with the empty context string; ssfmldsa checks both lengths */
+        ok = SSFMLDSAVerify(mldsaSet, key->pubKey, (size_t)key->pubKeyLen, data, (size_t)dataLen,
+                            NULL, 0, sig, (size_t)sigLen);
+        SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
+            "VerifySig: ML-DSA pubKeyLen=%lu sigLen=%lu -> %s",
+            (unsigned long)key->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
+        return ok;
+    }
+#endif /* SSF_MLDSA_ENABLE */
 
     SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX, "VerifySig: unsupported sigAlg OID (%lu bytes)",
                              (unsigned long)sigAlgOidRawLen);

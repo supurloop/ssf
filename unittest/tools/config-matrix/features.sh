@@ -31,14 +31,15 @@
 #   mlkem1024    SSF_MLKEM_CONFIG_ENABLE_1024 1, 512 0, 768 0
 #   mlkemall     all three sets
 #
-# ML-DSA parameter sets (ssfmldsa; default 65 and 87, signing built); these rows run only the
-# ML-DSA test:
+# ML-DSA parameter sets (ssfmldsa; default 65 and 87, signing built); these rows run the
+# ML-DSA and X.509 tests (ML-DSA certificates and key files, mldsa_plan.txt 13):
 #
 #   mldsa44      SSF_MLDSA_CONFIG_ENABLE_44 1, 65 0, 87 0
 #   mldsa65only  SSF_MLDSA_CONFIG_ENABLE_65 1, 44 0, 87 0
 #   mldsa87only  SSF_MLDSA_CONFIG_ENABLE_87 1, 44 0, 65 0
 #   mldsaall     all three sets
 #   mldsaverify  SSF_MLDSA_CONFIG_ENABLE_SIGN 0 (verify-only module), all three sets
+#   mldsaoff     every set 0 (ssfmldsa compiled to nothing; ssfx509 refuses ML-DSA)
 #
 # LMS / HSS hash families and levels (ssflms; default all four families, 8 levels); these rows
 # run the LMS, X.509 and CMS tests (HSS certificates and key files, lms_plan.txt 12;
@@ -195,6 +196,7 @@ mldsa65only|SSF_MLDSA_CONFIG_ENABLE_44=0 SSF_MLDSA_CONFIG_ENABLE_65=1 SSF_MLDSA_
 mldsa87only|SSF_MLDSA_CONFIG_ENABLE_44=0 SSF_MLDSA_CONFIG_ENABLE_65=0 SSF_MLDSA_CONFIG_ENABLE_87=1
 mldsaall|SSF_MLDSA_CONFIG_ENABLE_44=1 SSF_MLDSA_CONFIG_ENABLE_65=1 SSF_MLDSA_CONFIG_ENABLE_87=1
 mldsaverify|SSF_MLDSA_CONFIG_ENABLE_44=1 SSF_MLDSA_CONFIG_ENABLE_65=1 SSF_MLDSA_CONFIG_ENABLE_87=1 SSF_MLDSA_CONFIG_ENABLE_SIGN=0
+mldsaoff|SSF_MLDSA_CONFIG_ENABLE_44=0 SSF_MLDSA_CONFIG_ENABLE_65=0 SSF_MLDSA_CONFIG_ENABLE_87=0
 lmssha256|$LMS_SHAKE_OFF
 lmsm24|SSF_LMS_CONFIG_ENABLE_SHA256_M32=0 $LMS_SHAKE_OFF
 lmsshake|$LMS_SHA256_OFF
@@ -340,7 +342,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         sha3off) vt="$HMAC_TESTS SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         sha3fast) vt="$HMAC_TESTS SSFMLKEMUnitTest SSFMLDSAUnitTest" ;;
         mlkem*) vt="SSFMLKEMUnitTest" ;;
-        mldsa*) vt="SSFMLDSAUnitTest" ;;
+        mldsa*) vt="SSFMLDSAUnitTest SSFX509UnitTest" ;;
         lms*) vt="SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         p256off) vt="$TESTS $HTTP_TESTS" ;;
         tlscpq*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;

@@ -164,7 +164,7 @@ Encoding and decoding interfaces for common data formats, all with strict buffer
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
 | [ASN.1 DER](_codec/ssfasn1.md) | ASN.1 DER encoder/decoder (zero-copy decode + measure-then-write encode; X.509 / PKCS#1 / SEC 1 wire formats) | 4.9 KB | — | 200–220 B | — | Yes |
-| [X.509](_codec/ssfx509.md) | X.509 v3 certificate parser (zero-copy), generator, PKCS#10 CSR generator, and RFC 5280 chain verifier (ECDSA / RSA / Ed25519 / HSS-LMS, name constraints, hostname matching), public key files | 15–16 KB | — | 3.6–9.7 KB | — | Yes⁵⁹ |
+| [X.509](_codec/ssfx509.md) | X.509 v3 certificate parser (zero-copy), generator, PKCS#10 CSR generator, and RFC 5280 chain verifier (ECDSA / RSA / Ed25519 / HSS-LMS / ML-DSA, name constraints, hostname matching), public key files | 16 KB | — | 5.8–10.0 KB | — | Yes⁵⁹ |
 | [PEM](_codec/ssfpem.md) | RFC 7468 PEM block decoder and encoder (multi-block buffers, strict Base64, OpenSSL line layout, output wiped on failure) | 1.2 KB | — | 150 B | — | Yes |
 | [Private Key](_codec/ssfpkey.md) | Private key codec: PKCS#8 / SEC 1 / PKCS#1 in PEM or DER (RSA, P-256, P-384, Ed25519), validated, public key checked; EC key from a raw scalar; encoder writes the OpenSSL layouts | 3.4–3.6 KB | — | 4.6–8.5 KB | — | Yes |
 | [Base64](_codec/ssfbase64.md) | Base64 encoder/decoder | 760 B | — | 76 B | — | Yes |
@@ -233,7 +233,7 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 | [X25519](_crypto/ssfx25519.md) | X25519 key agreement over Curve25519 (RFC 7748) — constant-time, no ssfbn dependency | 2.0 KB | — | 860 B–1.5 KB | — | Yes |
 | [Ed25519](_crypto/ssfed25519.md) | Ed25519 signatures (RFC 8032 pure mode) — deterministic; uses SHA-512 from ssfsha2 | 4.4 KB | — | 2.5 KB | — | Yes |
 | [RSA](_crypto/ssfrsa.md) | RSA-2048/3072/4096 signatures (PKCS#1 v1.5 and PSS) + key generation; PKCS#1 DER key format | 3.5–6.8 KB | — | 4.8–13 KB | — | Yes |
-| [CMS](_crypto/ssfcms.md) | RFC 5652 CMS SignedData verifier (zero-copy parse; detached file signatures verified by digest or streamed; ECDSA / RSA / Ed25519 / HSS-LMS (RFC 9708); SHAKE256 digests; RFC 6211 algorithm protection) | 5.0–5.1 KB | — | 3.9–10.0 KB | — | Yes⁶¹ |
+| [CMS](_crypto/ssfcms.md) | RFC 5652 CMS SignedData verifier (zero-copy parse; detached file signatures verified by digest or streamed; ECDSA / RSA / Ed25519 / HSS-LMS (RFC 9708); SHAKE256 digests; RFC 6211 algorithm protection) | 5.0–5.1 KB | — | 6.1–10.0 KB | — | Yes⁶¹ |
 | [TLS 1.3](_crypto/ssftls.md) | TLS 1.3 core building blocks (key schedule, transcript hash, record layer); not a full TLS stack | 1.9 KB | — | 2.5 KB | — | Yes |
 | [PRNG](_crypto/ssfprng.md) | Cryptographically capable pseudo-random number generator | 360–390 B | — | 510–530 B | — | Yes |
 

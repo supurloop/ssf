@@ -72,6 +72,15 @@ are one part of the validation, not all of it (see [Test data](#test-data)).
   verifier must give exactly as the signer did; a protocol uses it to keep its signatures from
   being accepted elsewhere. Most uses (X.509, CMS, TLS) take the empty string: pass `NULL` and
   `0`.
+- Certificates and key files. [`ssfx509`](../_codec/ssfx509.md) verifies X.509 certificates
+  signed with ML-DSA and chains that hold ML-DSA keys (RFC 9881), choosing the parameter set
+  from the certificate's algorithm identifier, and decodes an ML-DSA "PUBLIC KEY" file
+  (`openssl pkey -pubout`) into a key that
+  [`SSFX509VerifySignatureKey()`](../_codec/ssfx509.md#ssfx509verifysignaturekey) checks a raw
+  signature with. A certificate carries the raw public key and the raw signature, so an
+  ML-DSA-65 certificate is about 5.5 KB. Private key files (RFC 9881 section 6: the seed, the
+  expanded key, or both) are not read by any module here; keep the seed and sign with
+  [`SSFMLDSASignFromSeed()`](#ssfmldsasignfromseed).
 - Message forms. The message can be given whole ([`SSFMLDSASign()`](#ssfmldsasign),
   [`SSFMLDSAVerify()`](#ssfmldsaverify)), in pieces ([`SSFMLDSASignBegin()`](#ssfmldsasignbegin) /
   [`SSFMLDSAVerifyBegin()`](#ssfmldsaverifybegin), [`SSFMLDSAUpdate()`](#ssfmldsaupdate) and an

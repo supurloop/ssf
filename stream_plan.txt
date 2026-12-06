@@ -32,6 +32,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M04 implemented 2026-12-06 (16.5).
              SS-M05 detailed plan written 2026-12-06 (section 17); S33 (a), S34 (b) approved.
              SS-M05 implemented 2026-12-06 (17.5).
+             SS-M06 detailed plan written 2026-12-06 (section 18); S35 for review.
 
 Contents
   1. Use cases
@@ -51,6 +52,7 @@ Contents
  15. SS-M03 detailed plan: Mount, Stat, Unmount
  16. SS-M04 detailed plan: Append, sector open and roll-over, Reset
  17. SS-M05 detailed plan: readers and servicing
+ 18. SS-M06 detailed plan: thread sync
 
 
 1. USE CASES
@@ -1322,3 +1324,53 @@ S34  Checking that throughOffset is a record boundary.
   leaving the window, which makes the reader LOST), clearing the cached position on LOST
   (relocated anyway), the head shortcut for a sector's end (saves one header read), and
   locate with >= (finds an earlier sector, then moves on to the same place).
+
+
+18. SS-M06 DETAILED PLAN: THREAD SYNC
+------------------------------------
+One commit, TDD. As ssffs FS-M07 (fs_plan section 23): D51 (mutex in the volume) and D52
+(held for the whole call) apply unchanged.
+
+18.1 Scope
+  In : SSF_FSR_THREAD_SYNC_* macros in _opt/ssffsr_opt.h (empty without thread support;
+       the member declared only with it), mutex in SSFFSRVol_t, init at Mount (on success),
+       deinit at Unmount; lock around Append, Reset, Stat, ReaderInit, ReadRecord, Service,
+       ServiceTell, and Tell per S35; the thread rules documented above the API.
+  Out: Format takes no lock (no volume; never Format under a mounted volume); two volumes
+       on one device need the port to lock the bus (as ssffs).
+
+18.2 Findings (checked 2026-12-06)
+  - Each locked call becomes: DBC, ACQUIRE, static body, RELEASE, so no return skips the
+    release (as ssffs). Argument checks stay before the lock: an SSF_ASSERT_TEST longjmp
+    with the recursive mutex held would leave it locked and Unmount's destroy would fail
+    (ssffs FS-M07 finding).
+  - Two of Service's checks depend on volume state that Append changes: through <= end and
+    the record-boundary walk (S34). They must run under the lock, so Service checks them
+    inside it and releases the lock before asserting (the check returns a bool).
+  - DBC that reads only fields fixed for the mount (magic, mountId, encrypted) stays
+    before the lock, as in ssffs.
+  - The simulator is not thread-safe; every simulator call is under the volume lock.
+    Thread test buffers are per thread (the unit test's static pattern buffers are not).
+
+S35  Readers shared between threads.
+     (a) A reader belongs to one thread at a time (documented); Tell takes no lock.
+     (b) Tell also takes the volume lock (through the reader's volume), so one reader may
+         be used from several threads: every reader access is then under the lock.
+     Recommend (a). The typical pattern is one reader per consumer thread; sharing a reader
+     still needs the app to coordinate which thread reads which record, so a locked Tell
+     buys little. (a) keeps Tell a pure accessor on a const reader.
+
+18.3 Tests
+  With thread support 1 and the simulator: one mounted volume, four threads for a fixed
+  number of rounds: a writer (Appends of varied length, an occasional Reset), two readers
+  (FROM_OLDEST loops; every record checked against its pattern, which is a function of
+  its offset and length, so no shared model is needed; LOST, END and CORRUPT-free), and a
+  servicer (reads FROM_SERVICE, Services through its Tell, checks ServiceTell never moves
+  back except by Reset, calls Stat). After join: RAM equals Mount, cursors survive a
+  remount. ThreadSanitizer (clang) through a driver that runs only this test (TSan cannot
+  follow the setjmp/longjmp DBC tests); with the lock removed, TSan must report races.
+  Builds and passes with SSF_CONFIG_ENABLE_THREAD_SUPPORT 0.
+
+18.4 Done when
+  Tests pass in both builds (ASan/UBSan, TSan for the threaded test); thread support 0
+  builds and passes; full Linux build.

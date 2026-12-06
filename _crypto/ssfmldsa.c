@@ -85,6 +85,12 @@ void (*_SSFMLDSAScrubTestHook)(const void *buf, size_t len) = NULL;
 #define SSF_MLDSA_REJNTT_CHUNK (48u)           /* XOF bytes per squeeze: 16 candidates */
 #define SSF_MLDSA_REJBOUNDED_CHUNK (16u)       /* XOF bytes per squeeze: 32 candidates */
 #define SSF_MLDSA_MASK_GROUP (16u)             /* Coefficients per ExpandMask squeeze */
+#define SSF_MLDSA_T1_BITS (10u)                /* bitlen(q - 1) - d */
+#define SSF_MLDSA_T1_BYTES (320u)              /* One packed polynomial of t1 */
+#define SSF_MLDSA_W1_MAX_BYTES (192u)          /* One packed polynomial of w1, 6 bits each */
+#define SSF_MLDSA_CONTEXT_MAGIC (0x4D4C4453ul) /* "MLDS" */
+#define SSF_MLDSA_ROLE_VERIFY (1u)
+#define SSF_MLDSA_ROLE_SIGN (2u)
 
 /* The masks below take the sign of a value with an arithmetic right shift, which C leaves */
 /* to the implementation for negative values; refuse to build where it is not arithmetic.  */
@@ -92,8 +98,38 @@ typedef char _SSFMLDSAShiftCheck32[(((int32_t)-8) >> 1) == -4 ? 1 : -1];
 typedef char _SSFMLDSAShiftCheck64[((-((int64_t)1 << 40)) >> 32) == -256 ? 1 : -1];
 
 /* --------------------------------------------------------------------------------------------- */
+/* Local types                                                                                   */
+/* --------------------------------------------------------------------------------------------- */
+/* Parameter set values (FIPS 204 section 4, Tables 1 and 2) */
+typedef struct
+{
+    uint8_t k;            /* Rows of A */
+    uint8_t l;            /* Columns of A */
+    uint8_t eta;          /* Private key range */
+    uint8_t tau;          /* Non-zero coefficients of the challenge c */
+    uint8_t beta;         /* tau eta */
+    uint8_t gamma1Bits;   /* gamma1 = 2^gamma1Bits */
+    uint8_t omega;        /* Most hints in a signature */
+    uint8_t cTildeLen;    /* lambda / 4: bytes of the commitment hash c~ */
+    int32_t gamma2;       /* Low-order rounding range */
+    uint16_t pkSize;
+    uint16_t skSize;
+    uint16_t sigSize;
+} _SSFMLDSAParams_t;
+
+/* --------------------------------------------------------------------------------------------- */
 /* Local variables                                                                               */
 /* --------------------------------------------------------------------------------------------- */
+static const _SSFMLDSAParams_t _SSFMLDSAParams[SSF_MLDSA_PARAM_MAX] =
+{
+    { 4u, 4u, 2u, 39u, 78u, 17u, 80u, 32u, SSF_MLDSA_GAMMA2_88,
+      SSF_MLDSA_44_PK_SIZE, SSF_MLDSA_44_SK_SIZE, SSF_MLDSA_44_SIG_SIZE },   /* ML-DSA-44 */
+    { 6u, 5u, 4u, 49u, 196u, 19u, 55u, 48u, SSF_MLDSA_GAMMA2_32,
+      SSF_MLDSA_65_PK_SIZE, SSF_MLDSA_65_SK_SIZE, SSF_MLDSA_65_SIG_SIZE },   /* ML-DSA-65 */
+    { 8u, 7u, 2u, 60u, 120u, 19u, 75u, 64u, SSF_MLDSA_GAMMA2_32,
+      SSF_MLDSA_87_PK_SIZE, SSF_MLDSA_87_SK_SIZE, SSF_MLDSA_87_SIG_SIZE },   /* ML-DSA-87 */
+};
+
 /* zeta^BitRev8(i) * 2^32 mod q for i = 0..255, zeta = 1753 (FIPS 204 section 7.5, Appendix B, */
 /* scaled to Montgomery form); entry 0 is not used.                                             */
 static const int32_t _SSFMLDSAZeta[SSF_MLDSA_N] =
@@ -603,6 +639,298 @@ static bool _SSFMLDSAHintCheck(const uint8_t *y, uint8_t omega, uint8_t k)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if any coefficient of w, each below q in magnitude, has magnitude >= bound; the  */
+/* test does not branch on the coefficients.                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFMLDSANormExceeds(const int32_t w[SSF_MLDSA_N], int32_t bound)
+{
+    int32_t bad = 0;
+    uint32_t n;
+
+    for (n = 0; n < SSF_MLDSA_N; n++)
+    {
+        int32_t m = w[n] >> 31;
+        int32_t a = (w[n] ^ m) - m;             /* |w[n]| */
+
+        bad |= (bound - 1 - a);                 /* Negative where a >= bound */
+    }
+    return (((uint32_t)bad) >> 31) != 0u;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the values of enabled parameter set p; any other p is a contract violation.           */
+/* --------------------------------------------------------------------------------------------- */
+static const _SSFMLDSAParams_t *_SSFMLDSAGetParams(SSFMLDSAParam_t p)
+{
+    SSF_REQUIRE((p > SSF_MLDSA_PARAM_MIN) && (p < SSF_MLDSA_PARAM_MAX));
+#if SSF_MLDSA_CONFIG_ENABLE_44 != 1
+    SSF_REQUIRE(p != SSF_MLDSA_PARAM_44);
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_65 != 1
+    SSF_REQUIRE(p != SSF_MLDSA_PARAM_65);
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_87 != 1
+    SSF_REQUIRE(p != SSF_MLDSA_PARAM_87);
+#endif
+    return &_SSFMLDSAParams[p];
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Starts mu = H(tr || M', 64) with M' = 0 || len(ctx) || ctx || M (FIPS 204 Algorithms 2, 3, 7  */
+/* and 8): absorbs everything before M.                                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMLDSAMuBegin(SSFSHA3Context_t *shake, const uint8_t tr[SSF_MLDSA_CRH_SIZE],
+                             const uint8_t *ctxOpt, size_t ctxLen)
+{
+    uint8_t head[2];
+
+    head[0] = 0u;                   /* Pure ML-DSA domain separator */
+    head[1] = (uint8_t)ctxLen;
+    SSFSHAKE256Begin(shake);
+    SSFSHAKEAbsorb(shake, tr, SSF_MLDSA_CRH_SIZE);
+    SSFSHAKEAbsorb(shake, head, sizeof(head));
+    if (ctxLen != 0u) SSFSHAKEAbsorb(shake, ctxOpt, ctxLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Verify_internal (FIPS 204 Algorithm 8) from mu on; pk and sig have the set's lengths. Row by  */
+/* row with three polynomials: A is used as it is sampled and z is unpacked again for each row.  */
+/* Everything here is public.                                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFMLDSAVerifyInternal(const _SSFMLDSAParams_t *ps, const uint8_t *pk,
+                                    const uint8_t mu[SSF_MLDSA_CRH_SIZE], const uint8_t *sig)
+{
+    const uint8_t zBits = (uint8_t)(ps->gamma1Bits + 1u);
+    const size_t zLen = (SSF_MLDSA_N * (size_t)zBits) / 8u;
+    const int32_t gamma1 = (int32_t)1 << ps->gamma1Bits;
+    const uint8_t w1Bits = (ps->gamma2 == SSF_MLDSA_GAMMA2_88) ? 6u : 4u;
+    const uint8_t *z = &sig[ps->cTildeLen];
+    const uint8_t *h = &z[ps->l * zLen];
+    int32_t cHat[SSF_MLDSA_N];
+    int32_t acc[SSF_MLDSA_N];
+    int32_t work[SSF_MLDSA_N];
+    SSFSHA3Context_t hash;
+    uint8_t buf[SSF_MLDSA_W1_MAX_BYTES];
+    uint32_t i;
+    uint32_t j;
+    uint32_t n;
+
+    /* sigDecode: the hint must be well formed */
+    if (_SSFMLDSAHintCheck(h, ps->omega, ps->k) == false) return false;
+
+    /* ||z|| < gamma1 - beta */
+    for (j = 0; j < ps->l; j++)
+    {
+        (void)_SSFMLDSAUnpack(work, &z[j * zLen], SSF_MLDSA_N, zBits, gamma1, true,
+                              ((uint32_t)1u << zBits) - 1u);
+        if (_SSFMLDSANormExceeds(work, gamma1 - (int32_t)ps->beta)) return false;
+    }
+
+    /* c = SampleInBall(c~), transformed */
+    _SSFMLDSASampleInBall(cHat, sig, ps->cTildeLen, ps->tau);
+    _SSFMLDSANTT(cHat);
+
+    /* c~' = H(mu || w1Encode(w1')), one row of w1' at a time */
+    SSFSHAKE256Begin(&hash);
+    SSFSHAKEAbsorb(&hash, mu, SSF_MLDSA_CRH_SIZE);
+    for (i = 0; i < ps->k; i++)
+    {
+        uint32_t x = (i == 0u) ? 0u : h[(uint32_t)ps->omega + i - 1u];
+        uint32_t end = h[(uint32_t)ps->omega + i];
+
+        /* acc = sum over j of A[i][j] o NTT(z[j]), carrying 2^-32; at most l q in magnitude */
+        memset(acc, 0, sizeof(acc));
+        for (j = 0; j < ps->l; j++)
+        {
+            (void)_SSFMLDSAUnpack(work, &z[j * zLen], SSF_MLDSA_N, zBits, gamma1, true,
+                                  ((uint32_t)1u << zBits) - 1u);
+            _SSFMLDSANTT(work);
+            _SSFMLDSARejNTTMulAcc(acc, pk, (uint8_t)j, (uint8_t)i, work);
+        }
+
+        /* Less NTT(c) o NTT(t1[i] 2^d); t1 2^d is at most q - 1 */
+        (void)_SSFMLDSAUnpack(work, &pk[SSF_MLDSA_RHO_SIZE + (i * SSF_MLDSA_T1_BYTES)],
+                              SSF_MLDSA_N, SSF_MLDSA_T1_BITS, 0, false,
+                              ((uint32_t)1u << SSF_MLDSA_T1_BITS) - 1u);
+        for (n = 0; n < SSF_MLDSA_N; n++) work[n] *= (int32_t)1 << SSF_MLDSA_D;
+        _SSFMLDSANTT(work);
+        for (n = 0; n < SSF_MLDSA_N; n++)
+        {
+            acc[n] = _SSFMLDSAFreeze(acc[n] - _SSFMLDSAMontMul(cHat[n], work[n]));
+        }
+
+        /* w'approx[i], then w1'[i] = UseHint(h[i], w'approx[i]) */
+        _SSFMLDSAInvNTT(acc, SSF_MLDSA_INVNTT_PRODUCT);
+        for (n = 0; n < SSF_MLDSA_N; n++)
+        {
+            acc[n] = _SSFMLDSAFreeze(acc[n]);
+            work[n] = _SSFMLDSAHighBits(acc[n], ps->gamma2);
+        }
+        for (; x < end; x++)
+        {
+            work[h[x]] = _SSFMLDSAUseHint(1u, acc[h[x]], ps->gamma2);
+        }
+        _SSFMLDSAPack(buf, work, SSF_MLDSA_N, w1Bits, 0, false);
+        SSFSHAKEAbsorb(&hash, buf, (SSF_MLDSA_N * (size_t)w1Bits) / 8u);
+    }
+    SSFSHAKESqueeze(&hash, buf, ps->cTildeLen);
+    SSFSHAKEDeInit(&hash);
+    return memcmp(buf, sig, ps->cTildeLen) == 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sig is a valid ML-DSA signature of the message with representative mu under   */
+/* public key pk (FIPS 204 Algorithm 8 from mu on; "external mu"). False for a pk or sig of the  */
+/* wrong length, a malformed signature, or one that does not verify. The caller must have made   */
+/* mu with this same pk.                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFMLDSAVerifyMu(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen,
+                      const uint8_t mu[SSF_MLDSA_MU_SIZE], const uint8_t *sig, size_t sigLen)
+{
+    const _SSFMLDSAParams_t *ps = _SSFMLDSAGetParams(p);
+
+    SSF_REQUIRE(pk != NULL);
+    SSF_REQUIRE(mu != NULL);
+    SSF_REQUIRE(sig != NULL);
+
+    if ((pkLen != ps->pkSize) || (sigLen != ps->sigSize)) return false;
+    return _SSFMLDSAVerifyInternal(ps, pk, mu, sig);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sig is a valid ML-DSA signature of msg with context string ctx (0 to 255      */
+/* bytes) under public key pk (FIPS 204 Algorithm 3). False for a pk or sig of the wrong length, */
+/* a malformed signature, or one that does not verify.                                           */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFMLDSAVerify(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen, const uint8_t *msgOpt,
+                    size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, const uint8_t *sig,
+                    size_t sigLen)
+{
+    const _SSFMLDSAParams_t *ps = _SSFMLDSAGetParams(p);
+    SSFSHA3Context_t shake;
+    uint8_t mu[SSF_MLDSA_CRH_SIZE];
+
+    SSF_REQUIRE(pk != NULL);
+    SSF_REQUIRE((msgOpt != NULL) || (msgLen == 0u));
+    SSF_REQUIRE((ctxOpt != NULL) || (ctxLen == 0u));
+    SSF_REQUIRE(ctxLen <= SSF_MLDSA_CTX_MAX_SIZE);
+    SSF_REQUIRE(sig != NULL);
+
+    if ((pkLen != ps->pkSize) || (sigLen != ps->sigSize)) return false;
+
+    /* mu = H(H(pk) || M'); the key cannot change inside this call, so it is hashed once */
+    SSFSHAKE256(pk, pkLen, mu, sizeof(mu));
+    _SSFMLDSAMuBegin(&shake, mu, ctxOpt, ctxLen);
+    if (msgLen != 0u) SSFSHAKEAbsorb(&shake, msgOpt, msgLen);
+    SSFSHAKESqueeze(&shake, mu, sizeof(mu));
+    SSFSHAKEDeInit(&shake);
+    return _SSFMLDSAVerifyInternal(ps, pk, mu, sig);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Starts verifying a message given in pieces, with context string ctx (0 to 255 bytes), under   */
+/* public key pk. Follow with SSFMLDSAUpdate calls and SSFMLDSAVerifyEnd or SSFMLDSAMuEnd.       */
+/* --------------------------------------------------------------------------------------------- */
+void SSFMLDSAVerifyBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const uint8_t *pk,
+                         size_t pkLen, const uint8_t *ctxOpt, size_t ctxLen)
+{
+    (void)_SSFMLDSAGetParams(p);
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(pk != NULL);
+    SSF_REQUIRE((ctxOpt != NULL) || (ctxLen == 0u));
+    SSF_REQUIRE(ctxLen <= SSF_MLDSA_CTX_MAX_SIZE);
+
+    /* A key of the wrong length is hashed as given; SSFMLDSAVerifyEnd then returns false */
+    SSFSHAKE256(pk, pkLen, context->tr, sizeof(context->tr));
+    _SSFMLDSAMuBegin(&context->shake, context->tr, ctxOpt, ctxLen);
+    context->param = (uint8_t)p;
+    context->role = SSF_MLDSA_ROLE_VERIFY;
+    context->magic = SSF_MLDSA_CONTEXT_MAGIC;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Adds the next piece of the message to a context started by a Begin call.                      */
+/* --------------------------------------------------------------------------------------------- */
+void SSFMLDSAUpdate(SSFMLDSAContext_t *context, const uint8_t *dataOpt, size_t dataLen)
+{
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(context->magic == SSF_MLDSA_CONTEXT_MAGIC);
+    SSF_REQUIRE((dataOpt != NULL) || (dataLen == 0u));
+
+    if (dataLen != 0u) SSFSHAKEAbsorb(&context->shake, dataOpt, dataLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends a verification started by SSFMLDSAVerifyBegin: returns true if sig is a valid signature  */
+/* of the message under pk. pk must be the key given at Begin: a key that hashes differently is  */
+/* refused, so a key buffer changed between the calls cannot make a signature verify. The        */
+/* context is wiped and must be begun again before reuse.                                        */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFMLDSAVerifyEnd(SSFMLDSAContext_t *context, const uint8_t *pk, size_t pkLen,
+                       const uint8_t *sig, size_t sigLen)
+{
+    const _SSFMLDSAParams_t *ps;
+    uint8_t mu[SSF_MLDSA_CRH_SIZE];
+    uint8_t tr[SSF_MLDSA_CRH_SIZE];
+    bool same;
+
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(context->magic == SSF_MLDSA_CONTEXT_MAGIC);
+    SSF_REQUIRE(context->role == SSF_MLDSA_ROLE_VERIFY);
+    SSF_REQUIRE(pk != NULL);
+    SSF_REQUIRE(sig != NULL);
+
+    ps = _SSFMLDSAGetParams((SSFMLDSAParam_t)context->param);
+    SSFSHAKESqueeze(&context->shake, mu, sizeof(mu));
+    SSFSHAKE256(pk, pkLen, tr, sizeof(tr));
+    same = (memcmp(tr, context->tr, sizeof(tr)) == 0);
+    SSFMLDSADeInit(context);
+
+    if ((same == false) || (pkLen != ps->pkSize) || (sigLen != ps->sigSize)) return false;
+    return _SSFMLDSAVerifyInternal(ps, pk, mu, sig);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends a context started by a Begin call by writing the message representative mu, for          */
+/* SSFMLDSAVerifyMu or a signer that takes mu. The context is wiped. Nothing ties mu to the key  */
+/* later used with it: the caller must use the key given at Begin.                               */
+/* --------------------------------------------------------------------------------------------- */
+void SSFMLDSAMuEnd(SSFMLDSAContext_t *context, uint8_t mu[SSF_MLDSA_MU_SIZE])
+{
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(context->magic == SSF_MLDSA_CONTEXT_MAGIC);
+    SSF_REQUIRE(mu != NULL);
+
+    SSFSHAKESqueeze(&context->shake, mu, SSF_MLDSA_MU_SIZE);
+    SSFMLDSADeInit(context);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if pk has the length of parameter set p's public key. FIPS 204 defines no other  */
+/* public-key check: every bit pattern of that length decodes.                                   */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFMLDSACheckPublicKey(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen)
+{
+    const _SSFMLDSAParams_t *ps = _SSFMLDSAGetParams(p);
+
+    SSF_REQUIRE(pk != NULL);
+
+    return pkLen == ps->pkSize;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Wipes a context started by a Begin call; use it to abandon a message part way.                */
+/* --------------------------------------------------------------------------------------------- */
+void SSFMLDSADeInit(SSFMLDSAContext_t *context)
+{
+    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(context->magic == SSF_MLDSA_CONTEXT_MAGIC);
+
+    SSFSHAKEDeInit(&context->shake);
+    SSFCryptSecureZero(context, sizeof(*context));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit test seams                                                                               */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_MLDSA_UNIT_TEST == 1
@@ -674,6 +1002,27 @@ uint32_t _SSFMLDSAUTUnpack(int32_t *w, const uint8_t *in, uint32_t n, uint8_t bi
 bool _SSFMLDSAUTHintCheck(const uint8_t *y, uint8_t omega, uint8_t k)
 {
     return _SSFMLDSAHintCheck(y, omega, k);
+}
+bool _SSFMLDSAUTNormExceeds(const int32_t w[SSF_MLDSA_N], int32_t bound)
+{
+    return _SSFMLDSANormExceeds(w, bound);
+}
+bool _SSFMLDSAUTVerifyInternal(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen,
+                               const uint8_t *mPrime, size_t mPrimeLen, const uint8_t *sig,
+                               size_t sigLen)
+{
+    const _SSFMLDSAParams_t *ps = _SSFMLDSAGetParams(p);
+    SSFSHA3Context_t shake;
+    uint8_t mu[SSF_MLDSA_CRH_SIZE];
+
+    if ((pkLen != ps->pkSize) || (sigLen != ps->sigSize)) return false;
+    SSFSHAKE256(pk, pkLen, mu, sizeof(mu));
+    SSFSHAKE256Begin(&shake);
+    SSFSHAKEAbsorb(&shake, mu, sizeof(mu));
+    if (mPrimeLen != 0u) SSFSHAKEAbsorb(&shake, mPrime, mPrimeLen);
+    SSFSHAKESqueeze(&shake, mu, sizeof(mu));
+    SSFSHAKEDeInit(&shake);
+    return _SSFMLDSAVerifyInternal(ps, pk, mu, sig);
 }
 #endif /* SSF_CONFIG_MLDSA_UNIT_TEST */
 #endif /* SSF_MLDSA_ENABLE */

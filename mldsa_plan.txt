@@ -36,8 +36,8 @@ Status     : DRAFT 2026-12-06. Decisions D01..D10 chosen by the user 2026-12-06,
              a time (section 2). Plan committed d8f1718.
              T01..T07 detailed plan (section 12) written 2026-12-06: U01..U07 chosen
              2026-12-06, asked one at a time (U01 and U03 not as recommended).
-             T01 DONE 2026-12-06 (12.13, commit 39c0f9b). T02 DONE 2026-12-06 (12.14).
-             T03..T07 not started.
+             T01 DONE 2026-12-06 (12.13, commit 39c0f9b). T02 DONE 2026-12-06 (12.14, commit
+             d69934e). T03 DONE 2026-12-06 (12.15). T04..T07 not started.
 
 Layout
   Section 1  Requirements: what FIPS 204 defines; what X.509, CMS and TLS need.
@@ -883,4 +883,48 @@ TDD. New module files plus integration wiring; no existing module's code changes
   check refuses. All 43 are caught now.
   Open: the nine "defined but not used" warnings of a build without the unit test remain
   until T03..T05. Hint packing (signing) is written with T05.
+
+12.15 T03 RESULT (2026-12-06)
+  Built: the parameter table; NormExceeds (branch-free on the coefficients);
+  Verify_internal as designed in 12.3 (three polynomials, A consumed as sampled, z
+  unpacked again for each row, hints applied from the packed bytes); the message context;
+  and the first public API: SSFMLDSAVerify, VerifyBegin, Update, VerifyEnd, MuEnd,
+  VerifyMu, CheckPublicKey, DeInit. ssfmldsa.h now includes ssfsha3.h for the context type.
+  VerifyBegin is void and hashes whatever key length it is given; a wrong length then
+  fails at VerifyEnd. VerifyEnd hashes the key it is given, refuses one that differs from
+  Begin's, and wipes the context. The one-shot call hashes the key once.
+  Vectors (U06; verify tests stored whole):
+    tools/acvp_data/mldsa/ML-DSA-sigVer-FIPS204/internalProjection.json ->
+      _crypto/acvp_mldsa.h (6.8 MB): 45 tests per set (15 external pure, 15 external mu, 15
+      internal with M' given); the 45 pre-hash tests are skipped.
+    tools/wycheproof_data/mldsa_{44,65,87}_verify_test.json -> _crypto/wycheproof_mldsa.h
+      (14.1 MB): 180 / 210 / 241 tests, every one.
+    Generators tools/gen_acvp_mldsa.py and gen_wycheproof_mldsa.py with shared helpers in
+    tools/mldsa_vec.py. Both recheck every vector with the openssl tool (4.0.3) as a
+    black-box oracle for all three message forms; no disagreement. Data longer than C99's
+    4095-character string limit is written as arrays, shorter data as string literals.
+  Tests: C1 ACVP sigVer through SSFMLDSAVerify, VerifyMu and the Verify_internal seam;
+  C2 Wycheproof through the one-shot and stream calls, with CheckPublicKey on every key
+  (the files include keys one byte short and long); the five tests per set with a context
+  string over 255 bytes are checked as contract violations; C3 a valid signature with one
+  bit changed at every 37th byte and in the last byte, key bits changed, each wrong
+  length on each path, another set, another message and context, and the norm test at
+  its bound; C4 six chunkings of every ACVP pure test, MuEnd + VerifyMu, a key changed
+  before End, the context wiped by End and by DeInit and usable again; C5 contract checks
+  of every public function.
+  Checks: fails with verification stubbed out. Host test 2.1 s. ASan + UBSan pass. qemu on
+  the 12 cross targets pass. Cortex-M4 / M0+ -Werror at -Os and -O2: 4.6 KB of text at
+  -Os; Verify_internal's frame is 3.6 KB and the deepest path is about 4.4 KB by frame
+  sizes (target 6 KB; painted in T06). Set configurations 44 / 65 / 87 / all / none pass.
+  gcov with all sets: 100% of 370 lines, every branch executed, 96.9% taken both ways.
+  ninja build without warnings. Full ./ssf not run.
+  Seeded defects: 47; 45 caught (41 in the default build, 3 more need ML-DSA-44 enabled
+  and are caught in that configuration, 1 by a test added for it: VerifyMu's key-length
+  check). Two survive and are open until T05, because both need a signer to test:
+    (a) removing VerifyEnd's comparison of the key hash with Begin's. A changed key
+        already fails because mu no longer matches; showing the comparison matters needs
+        a second key's valid signature over the first key's mu.
+    (b) removing VerifyEnd's role check; there is no signing role yet.
+  Open: (a) and (b) above; the "defined but not used" warnings of a build without the
+  unit test are down to the signing-only functions and remain until T05.
 

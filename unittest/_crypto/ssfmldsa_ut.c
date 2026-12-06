@@ -44,6 +44,23 @@
 #define SSF_MLDSA_UT_CCTV_FIELD (0u)
 #endif
 
+/* 1 runs the NIST ACVP vectors; 0 leaves them out (smaller test image). */
+#ifndef SSF_MLDSA_UT_ACVP
+#define SSF_MLDSA_UT_ACVP (1u)
+#endif
+
+/* 1 runs the C2SP Wycheproof vectors; 0 leaves them out. */
+#ifndef SSF_MLDSA_UT_WYCHEPROOF
+#define SSF_MLDSA_UT_WYCHEPROOF (1u)
+#endif
+
+#if SSF_MLDSA_UT_ACVP == 1
+#include "acvp_mldsa.h"
+#endif
+#if SSF_MLDSA_UT_WYCHEPROOF == 1
+#include "wycheproof_mldsa.h"
+#endif
+
 #define UT_N (SSF_MLDSA_N)
 #define UT_Q ((int32_t)SSF_MLDSA_Q)
 #define UT_ZETA (1753u)                      /* FIPS 204 section 4: a 512th root of unity */
@@ -1011,10 +1028,422 @@ static void _UTHints(uint8_t omega, uint8_t k)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* T03: verification                                                                             */
+/* --------------------------------------------------------------------------------------------- */
+typedef struct
+{
+    SSFMLDSAParam_t p;
+    size_t pkSize;
+    size_t sigSize;
+#if SSF_MLDSA_UT_ACVP == 1
+    const SSFMLDSAACVPSigVer_t *acvpSigVer;
+    uint32_t acvpSigVerCount;
+#endif
+#if SSF_MLDSA_UT_WYCHEPROOF == 1
+    const SSFMLDSAWycheproofVerify_t *wyVerify;
+    uint32_t wyVerifyCount;
+#endif
+} _UTSet_t;
+
+#if SSF_MLDSA_UT_ACVP == 1
+#define UT_SET_ACVP(n) _acvpMLDSA##n##SigVer, SSF_ACVP_MLDSA_##n##_SIGVER_COUNT,
+#else
+#define UT_SET_ACVP(n)
+#endif
+#if SSF_MLDSA_UT_WYCHEPROOF == 1
+#define UT_SET_WY(n) _wycheproofMLDSA##n##Verify, SSF_WYCHEPROOF_MLDSA_##n##_VERIFY_COUNT,
+#else
+#define UT_SET_WY(n)
+#endif
+#define UT_SET(n) { SSF_MLDSA_PARAM_##n, SSF_MLDSA_##n##_PK_SIZE, SSF_MLDSA_##n##_SIG_SIZE, \
+                    UT_SET_ACVP(n) UT_SET_WY(n) }
+
+static const _UTSet_t _utSets[] =
+{
+#if SSF_MLDSA_CONFIG_ENABLE_44 == 1
+    UT_SET(44),
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_65 == 1
+    UT_SET(65),
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_87 == 1
+    UT_SET(87),
+#endif
+};
+#define UT_SET_COUNT (sizeof(_utSets) / sizeof(_utSets[0]))
+
+static uint8_t _utPk[SSF_MLDSA_MAX_PK_SIZE + 1u];
+static uint8_t _utSig[SSF_MLDSA_MAX_SIG_SIZE + 1u];
+
+/* Verifies through Begin / Update / End with the message cut by chunking style c. */
+static bool _UTVerifyStream(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen,
+                            const uint8_t *msg, size_t msgLen, const uint8_t *ctx, size_t ctxLen,
+                            const uint8_t *sig, size_t sigLen, uint32_t c)
+{
+    SSFMLDSAContext_t context;
+    size_t off = 0;
+
+    SSFMLDSAVerifyBegin(&context, p, pk, pkLen, ctx, ctxLen);
+    if (c == 5u) SSFMLDSAUpdate(&context, NULL, 0);
+    while (off < msgLen)
+    {
+        size_t n;
+        if (c == 0u) n = msgLen;                       /* All at once */
+        else if (c == 1u) n = 1u;                      /* Byte by byte */
+        else if (c == 2u) n = 135u;                    /* One under the SHAKE256 rate */
+        else if (c == 3u) n = 136u;                    /* The rate */
+        else if (c == 4u) n = 137u;                    /* One over */
+        else n = 1u + (_UTRand() % 300u);              /* Uneven, with empty updates */
+        if (n > msgLen - off) n = msgLen - off;
+        SSFMLDSAUpdate(&context, &msg[off], n);
+        if (c == 5u) SSFMLDSAUpdate(&context, &msg[off], 0);
+        off += n;
+    }
+    return SSFMLDSAVerifyEnd(&context, pk, pkLen, sig, sigLen);
+}
+
+/* Verifies through Begin / Update / MuEnd and then SSFMLDSAVerifyMu. */
+static bool _UTVerifyViaMu(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen,
+                           const uint8_t *msg, size_t msgLen, const uint8_t *ctx, size_t ctxLen,
+                           const uint8_t *sig, size_t sigLen)
+{
+    SSFMLDSAContext_t context;
+    uint8_t mu[SSF_MLDSA_MU_SIZE];
+
+    SSFMLDSAVerifyBegin(&context, p, pk, pkLen, ctx, ctxLen);
+    SSFMLDSAUpdate(&context, msg, msgLen);
+    SSFMLDSAMuEnd(&context, mu);
+    return SSFMLDSAVerifyMu(p, pk, pkLen, mu, sig, sigLen);
+}
+
+#if SSF_MLDSA_UT_ACVP == 1
+/* C1: ACVP sigVer, every test; C4: the pure tests also through the stream and mu paths. */
+static void _UTACVPSigVer(const _UTSet_t *set)
+{
+    uint32_t i;
+    uint32_t c;
+
+    for (i = 0; i < set->acvpSigVerCount; i++)
+    {
+        const SSFMLDSAACVPSigVer_t *t = &set->acvpSigVer[i];
+
+        if (t->iface == SSF_ACVP_MLDSA_IFACE_PURE)
+        {
+            SSF_ASSERT(SSFMLDSAVerify(set->p, t->pk, set->pkSize, t->msg, t->msgLen, t->ctx,
+                                      t->ctxLen, t->sig, set->sigSize) == t->pass);
+            for (c = 0; c < 6u; c++)
+            {
+                if ((c == 1u) && (i > 2u)) continue;   /* Byte by byte on a few only */
+                SSF_ASSERT(_UTVerifyStream(set->p, t->pk, set->pkSize, t->msg, t->msgLen,
+                                           t->ctx, t->ctxLen, t->sig, set->sigSize, c) ==
+                           t->pass);
+            }
+            SSF_ASSERT(_UTVerifyViaMu(set->p, t->pk, set->pkSize, t->msg, t->msgLen, t->ctx,
+                                      t->ctxLen, t->sig, set->sigSize) == t->pass);
+        }
+        else if (t->iface == SSF_ACVP_MLDSA_IFACE_MU)
+        {
+            SSF_ASSERT(t->msgLen == SSF_MLDSA_MU_SIZE);
+            SSF_ASSERT(SSFMLDSAVerifyMu(set->p, t->pk, set->pkSize, t->msg, t->sig,
+                                        set->sigSize) == t->pass);
+
+            /* The lengths are checked on this path too: the same key and signature inside */
+            /* longer buffers are refused                                                   */
+            memcpy(_utPk, t->pk, set->pkSize);
+            memcpy(_utSig, t->sig, set->sigSize);
+            SSF_ASSERT(SSFMLDSAVerifyMu(set->p, _utPk, set->pkSize, t->msg, _utSig,
+                                        set->sigSize) == t->pass);
+            SSF_ASSERT(SSFMLDSAVerifyMu(set->p, _utPk, set->pkSize + 1u, t->msg, _utSig,
+                                        set->sigSize) == false);
+            SSF_ASSERT(SSFMLDSAVerifyMu(set->p, _utPk, set->pkSize, t->msg, _utSig,
+                                        set->sigSize + 1u) == false);
+            SSF_ASSERT(SSFMLDSAVerifyMu(set->p, _utPk, set->pkSize - 1u, t->msg, _utSig,
+                                        set->sigSize) == false);
+        }
+        else
+        {
+            SSF_ASSERT(_SSFMLDSAUTVerifyInternal(set->p, t->pk, set->pkSize, t->msg, t->msgLen,
+                                                 t->sig, set->sigSize) == t->pass);
+        }
+    }
+}
+
+/* C3: each way a valid signature must be refused, from the set's first passing pure test. */
+static void _UTVerifyRefusals(const _UTSet_t *set)
+{
+    const SSFMLDSAACVPSigVer_t *t = NULL;
+    static uint8_t msg[16384];
+    uint32_t i;
+    size_t pos;
+
+    for (i = 0; i < set->acvpSigVerCount; i++)
+    {
+        if ((set->acvpSigVer[i].iface == SSF_ACVP_MLDSA_IFACE_PURE) && set->acvpSigVer[i].pass)
+        {
+            t = &set->acvpSigVer[i];
+            break;
+        }
+    }
+    SSF_ASSERT(t != NULL);
+    SSF_ASSERT((t->msgLen >= 1u) && (t->msgLen <= sizeof(msg)));
+    memcpy(_utPk, t->pk, set->pkSize);
+    memcpy(_utSig, t->sig, set->sigSize);
+    SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                              _utSig, set->sigSize) == true);
+    SSF_ASSERT(SSFMLDSACheckPublicKey(set->p, _utPk, set->pkSize) == true);
+    SSF_ASSERT(SSFMLDSACheckPublicKey(set->p, _utPk, set->pkSize - 1u) == false);
+    SSF_ASSERT(SSFMLDSACheckPublicKey(set->p, _utPk, set->pkSize + 1u) == false);
+    SSF_ASSERT(SSFMLDSACheckPublicKey(set->p, _utPk, 0) == false);
+
+    /* One bit changed anywhere in the signature: c~, each part of z, the hint */
+    for (pos = 0; pos < set->sigSize; pos += 37u)
+    {
+        _utSig[pos] ^= (uint8_t)(1u << (pos % 8u));
+        SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, t->msg, t->msgLen, t->ctx,
+                                  t->ctxLen, _utSig, set->sigSize) == false);
+        _utSig[pos] ^= (uint8_t)(1u << (pos % 8u));
+    }
+    _utSig[set->sigSize - 1u] ^= 0x01u;
+    SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                              _utSig, set->sigSize) == false);
+    _utSig[set->sigSize - 1u] ^= 0x01u;
+
+    /* One bit changed in the public key: rho, and each row of t1 */
+    for (pos = 0; pos < set->pkSize; pos += 101u)
+    {
+        _utPk[pos] ^= 0x10u;
+        SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, t->msg, t->msgLen, t->ctx,
+                                  t->ctxLen, _utSig, set->sigSize) == false);
+        _utPk[pos] ^= 0x10u;
+    }
+
+    /* Lengths */
+    SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                              _utSig, set->sigSize - 1u) == false);
+    SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                              _utSig, set->sigSize + 1u) == false);
+    SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                              _utSig, 0) == false);
+    SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize - 1u, t->msg, t->msgLen, t->ctx,
+                              t->ctxLen, _utSig, set->sigSize) == false);
+    SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize + 1u, t->msg, t->msgLen, t->ctx,
+                              t->ctxLen, _utSig, set->sigSize) == false);
+    SSF_ASSERT(_UTVerifyStream(set->p, _utPk, set->pkSize, t->msg, t->msgLen, t->ctx,
+                               t->ctxLen, _utSig, set->sigSize - 1u, 0u) == false);
+    SSF_ASSERT(_UTVerifyStream(set->p, _utPk, set->pkSize + 1u, t->msg, t->msgLen, t->ctx,
+                               t->ctxLen, _utSig, set->sigSize, 0u) == false);
+    SSF_ASSERT(_UTVerifyViaMu(set->p, _utPk, set->pkSize - 1u, t->msg, t->msgLen, t->ctx,
+                              t->ctxLen, _utSig, set->sigSize) == false);
+
+    /* Another set's lengths are not this set's */
+    for (i = 0; i < UT_SET_COUNT; i++)
+    {
+        if (_utSets[i].p == set->p) continue;
+        SSF_ASSERT(SSFMLDSAVerify(_utSets[i].p, _utPk, set->pkSize, t->msg, t->msgLen, t->ctx,
+                                  t->ctxLen, _utSig, set->sigSize) == false);
+    }
+
+    /* Another message, a shorter one, another context string */
+    memcpy(msg, t->msg, t->msgLen);
+    msg[t->msgLen - 1u] ^= 0x01u;
+    SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, msg, t->msgLen, t->ctx, t->ctxLen,
+                              _utSig, set->sigSize) == false);
+    SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, t->msg, t->msgLen - 1u, t->ctx,
+                              t->ctxLen, _utSig, set->sigSize) == false);
+    SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, NULL, 0, t->ctx, t->ctxLen, _utSig,
+                              set->sigSize) == false);
+    SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, t->msg, t->msgLen, msg, 1u, _utSig,
+                              set->sigSize) == false);
+    if (t->ctxLen != 0u)
+    {
+        SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, t->msg, t->msgLen, NULL, 0,
+                                  _utSig, set->sigSize) == false);
+        SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, t->msg, t->msgLen, t->ctx,
+                                  t->ctxLen - 1u, _utSig, set->sigSize) == false);
+    }
+
+    /* C4: the key given at End is not the key given at Begin */
+    {
+        SSFMLDSAContext_t context;
+
+        SSFMLDSAVerifyBegin(&context, set->p, _utPk, set->pkSize, t->ctx, t->ctxLen);
+        SSFMLDSAUpdate(&context, t->msg, t->msgLen);
+        _utPk[set->pkSize - 1u] ^= 0x80u;
+        SSF_ASSERT(SSFMLDSAVerifyEnd(&context, _utPk, set->pkSize, _utSig, set->sigSize) ==
+                   false);
+        _utPk[set->pkSize - 1u] ^= 0x80u;
+
+        /* End wiped the context */
+        for (pos = 0; pos < sizeof(context); pos++)
+        {
+            SSF_ASSERT(((const uint8_t *)&context)[pos] == 0u);
+        }
+
+        /* A context abandoned with DeInit is wiped too, and can be begun again */
+        SSFMLDSAVerifyBegin(&context, set->p, _utPk, set->pkSize, t->ctx, t->ctxLen);
+        SSFMLDSAUpdate(&context, t->msg, 5u);
+        SSFMLDSADeInit(&context);
+        for (pos = 0; pos < sizeof(context); pos++)
+        {
+            SSF_ASSERT(((const uint8_t *)&context)[pos] == 0u);
+        }
+        SSFMLDSAVerifyBegin(&context, set->p, _utPk, set->pkSize, t->ctx, t->ctxLen);
+        SSFMLDSAUpdate(&context, t->msg, t->msgLen);
+        SSF_ASSERT(SSFMLDSAVerifyEnd(&context, _utPk, set->pkSize, _utSig, set->sigSize) ==
+                   true);
+    }
+}
+#endif /* SSF_MLDSA_UT_ACVP */
+
+#if SSF_MLDSA_UT_WYCHEPROOF == 1
+/* The contract check of one over-long context string, in its own function so setjmp does not */
+/* clobber the caller's locals.                                                                */
+static void _UTContextTooLong(const _UTSet_t *set, const SSFMLDSAWycheproofVerify_t *t)
+{
+    SSF_ASSERT_TEST(SSFMLDSAVerify(set->p, t->pk, t->pkLen, t->msg, t->msgLen, t->ctx,
+                                   t->ctxLen, t->sig, t->sigLen));
+}
+
+/* C2: Wycheproof verify, every test, one-shot and stream. */
+static void _UTWycheproofVerify(const _UTSet_t *set)
+{
+    uint32_t i;
+    uint32_t tooLong = 0;
+
+    for (i = 0; i < set->wyVerifyCount; i++)
+    {
+        const SSFMLDSAWycheproofVerify_t *t = &set->wyVerify[i];
+
+        SSF_ASSERT(SSFMLDSACheckPublicKey(set->p, t->pk, t->pkLen) ==
+                   (t->pkLen == set->pkSize));
+
+        /* A context string over 255 bytes is a contract violation, not a false return */
+        if (t->ctxLen > SSF_MLDSA_CTX_MAX_SIZE)
+        {
+            SSF_ASSERT(t->valid == false);
+            _UTContextTooLong(set, t);
+            tooLong++;
+            continue;
+        }
+        SSF_ASSERT(SSFMLDSAVerify(set->p, t->pk, t->pkLen, t->msg, t->msgLen, t->ctx,
+                                  t->ctxLen, t->sig, t->sigLen) == t->valid);
+        SSF_ASSERT(_UTVerifyStream(set->p, t->pk, t->pkLen, t->msg, t->msgLen, t->ctx,
+                                   t->ctxLen, t->sig, t->sigLen, 5u) == t->valid);
+    }
+    SSF_ASSERT(tooLong == 5u);
+}
+#endif /* SSF_MLDSA_UT_WYCHEPROOF */
+
+/* C3: the norm test at its bound. */
+static void _UTNorm(void)
+{
+    static int32_t w[UT_N];
+    uint32_t n;
+
+    memset(w, 0, sizeof(w));
+    SSF_ASSERT(_SSFMLDSAUTNormExceeds(w, 1) == false);
+    SSF_ASSERT(_SSFMLDSAUTNormExceeds(w, 0) == true);
+    for (n = 0; n < UT_N; n += 51u)
+    {
+        w[n] = 130993;                               /* gamma1 - beta - 1 for ML-DSA-44 */
+        SSF_ASSERT(_SSFMLDSAUTNormExceeds(w, 130994) == false);
+        SSF_ASSERT(_SSFMLDSAUTNormExceeds(w, 130993) == true);
+        w[n] = -130993;
+        SSF_ASSERT(_SSFMLDSAUTNormExceeds(w, 130994) == false);
+        SSF_ASSERT(_SSFMLDSAUTNormExceeds(w, 130993) == true);
+        w[n] = 130994;
+        SSF_ASSERT(_SSFMLDSAUTNormExceeds(w, 130994) == true);
+        w[n] = -130994;
+        SSF_ASSERT(_SSFMLDSAUTNormExceeds(w, 130994) == true);
+        w[n] = -(UT_Q - 1);
+        SSF_ASSERT(_SSFMLDSAUTNormExceeds(w, 130994) == true);
+        w[n] = UT_Q - 1;
+        SSF_ASSERT(_SSFMLDSAUTNormExceeds(w, UT_Q - 1) == true);
+        SSF_ASSERT(_SSFMLDSAUTNormExceeds(w, UT_Q) == false);
+        w[n] = 0;
+    }
+}
+
+/* C5: contract checks of the public verify functions, kept out of SSFMLDSAUnitTest so setjmp */
+/* does not clobber its locals.                                                                */
+static void _UTVerifyDBC(const _UTSet_t *set)
+{
+    static SSFMLDSAContext_t context;
+    static uint8_t mu[SSF_MLDSA_MU_SIZE];
+    static uint8_t ctx[SSF_MLDSA_CTX_MAX_SIZE + 1u];
+    const SSFMLDSAParam_t p = set->p;
+
+    memset(_utPk, 0, sizeof(_utPk));
+    memset(_utSig, 0, sizeof(_utSig));
+
+    /* The parameter set */
+    SSF_ASSERT_TEST(SSFMLDSAVerify(SSF_MLDSA_PARAM_MIN, _utPk, 1, mu, 1, NULL, 0, _utSig, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerify(SSF_MLDSA_PARAM_MAX, _utPk, 1, mu, 1, NULL, 0, _utSig, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyMu(SSF_MLDSA_PARAM_MAX, _utPk, 1, mu, _utSig, 1));
+    SSF_ASSERT_TEST(SSFMLDSACheckPublicKey(SSF_MLDSA_PARAM_MIN, _utPk, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyBegin(&context, SSF_MLDSA_PARAM_MAX, _utPk, 1, NULL, 0));
+#if SSF_MLDSA_CONFIG_ENABLE_44 != 1
+    SSF_ASSERT_TEST(SSFMLDSAVerify(SSF_MLDSA_PARAM_44, _utPk, 1, mu, 1, NULL, 0, _utSig, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyBegin(&context, SSF_MLDSA_PARAM_44, _utPk, 1, NULL, 0));
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_65 != 1
+    SSF_ASSERT_TEST(SSFMLDSAVerifyMu(SSF_MLDSA_PARAM_65, _utPk, 1, mu, _utSig, 1));
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_87 != 1
+    SSF_ASSERT_TEST(SSFMLDSACheckPublicKey(SSF_MLDSA_PARAM_87, _utPk, 1));
+#endif
+
+    /* Pointers and the context string length */
+    SSF_ASSERT_TEST(SSFMLDSAVerify(p, NULL, 1, mu, 1, NULL, 0, _utSig, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerify(p, _utPk, 1, NULL, 1, NULL, 0, _utSig, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerify(p, _utPk, 1, mu, 1, NULL, 1, _utSig, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerify(p, _utPk, 1, mu, 1, ctx, sizeof(ctx), _utSig, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerify(p, _utPk, 1, mu, 1, NULL, 0, NULL, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyMu(p, NULL, 1, mu, _utSig, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyMu(p, _utPk, 1, NULL, _utSig, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyMu(p, _utPk, 1, mu, NULL, 1));
+    SSF_ASSERT_TEST(SSFMLDSACheckPublicKey(p, NULL, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyBegin(NULL, p, _utPk, 1, NULL, 0));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyBegin(&context, p, NULL, 1, NULL, 0));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyBegin(&context, p, _utPk, 1, NULL, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyBegin(&context, p, _utPk, 1, ctx, sizeof(ctx)));
+
+    /* The longest context string is accepted */
+    SSF_ASSERT(SSFMLDSAVerify(p, _utPk, set->pkSize, mu, 1, ctx, SSF_MLDSA_CTX_MAX_SIZE, _utSig,
+                              set->sigSize) == false);
+
+    /* A context that was not begun, or was ended */
+    memset(&context, 0, sizeof(context));
+    SSF_ASSERT_TEST(SSFMLDSAUpdate(&context, mu, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyEnd(&context, _utPk, 1, _utSig, 1));
+    SSF_ASSERT_TEST(SSFMLDSAMuEnd(&context, mu));
+    SSF_ASSERT_TEST(SSFMLDSADeInit(&context));
+    SSF_ASSERT_TEST(SSFMLDSAUpdate(NULL, mu, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyEnd(NULL, _utPk, 1, _utSig, 1));
+    SSF_ASSERT_TEST(SSFMLDSAMuEnd(NULL, mu));
+    SSF_ASSERT_TEST(SSFMLDSADeInit(NULL));
+
+    SSFMLDSAVerifyBegin(&context, p, _utPk, set->pkSize, NULL, 0);
+    SSF_ASSERT_TEST(SSFMLDSAUpdate(&context, NULL, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyEnd(&context, NULL, 1, _utSig, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyEnd(&context, _utPk, 1, NULL, 1));
+    SSF_ASSERT_TEST(SSFMLDSAMuEnd(&context, NULL));
+    SSF_ASSERT(SSFMLDSAVerifyEnd(&context, _utPk, set->pkSize, _utSig, set->sigSize) == false);
+    SSF_ASSERT_TEST(SSFMLDSAUpdate(&context, mu, 1));
+    SSF_ASSERT_TEST(SSFMLDSAVerifyEnd(&context, _utPk, set->pkSize, _utSig, set->sigSize));
+
+    SSFMLDSAVerifyBegin(&context, p, _utPk, set->pkSize, NULL, 0);
+    SSFMLDSAMuEnd(&context, mu);
+    SSF_ASSERT_TEST(SSFMLDSAMuEnd(&context, mu));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on ssfmldsa's external interface.                                          */
 /* --------------------------------------------------------------------------------------------- */
 void SSFMLDSAUnitTest(void)
 {
+    uint32_t i;
+
     /* ---- A1: constants ---- */
     _UTConstants();
 
@@ -1044,6 +1473,25 @@ void SSFMLDSAUnitTest(void)
     _UTHints(80u, 4u);
     _UTHints(55u, 6u);
     _UTHints(75u, 8u);
+
+    /* ---- C3: the norm test ---- */
+    _UTNorm();
+
+    for (i = 0; i < UT_SET_COUNT; i++)
+    {
+#if SSF_MLDSA_UT_ACVP == 1
+        /* ---- C1, C4: ACVP sigVer; C3, C4: refusals and the context ---- */
+        _UTACVPSigVer(&_utSets[i]);
+        _UTVerifyRefusals(&_utSets[i]);
+#endif
+#if SSF_MLDSA_UT_WYCHEPROOF == 1
+        /* ---- C2: Wycheproof verify ---- */
+        _UTWycheproofVerify(&_utSets[i]);
+#endif
+    }
+
+    /* ---- C5: contract checks ---- */
+    _UTVerifyDBC(&_utSets[0]);
 }
 
 #else /* SSF_MLDSA_ENABLE */

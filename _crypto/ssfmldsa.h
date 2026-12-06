@@ -39,6 +39,7 @@ extern "C" {
 #include <stddef.h>
 #include <stdbool.h>
 #include "ssfport.h"
+#include "ssfsha3.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines                                                                                       */
@@ -89,6 +90,35 @@ typedef enum
     SSF_MLDSA_PARAM_MAX,
 } SSFMLDSAParam_t;
 
+#if SSF_MLDSA_ENABLE
+/* Message-hashing context of the Begin / Update / End calls; the caller owns the storage */
+typedef struct
+{
+    SSFSHA3Context_t shake;             /* H(tr || 0 || len(ctx) || ctx || M) so far */
+    uint8_t tr[SSF_MLDSA_MU_SIZE];      /* Hash of the public key given at Begin */
+    uint8_t param;                      /* SSFMLDSAParam_t given at Begin */
+    uint8_t role;                       /* Verifying or signing */
+    uint32_t magic;
+} SSFMLDSAContext_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* External interface                                                                            */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFMLDSAVerify(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen, const uint8_t *msgOpt,
+                    size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, const uint8_t *sig,
+                    size_t sigLen);
+void SSFMLDSAVerifyBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const uint8_t *pk,
+                         size_t pkLen, const uint8_t *ctxOpt, size_t ctxLen);
+void SSFMLDSAUpdate(SSFMLDSAContext_t *context, const uint8_t *dataOpt, size_t dataLen);
+bool SSFMLDSAVerifyEnd(SSFMLDSAContext_t *context, const uint8_t *pk, size_t pkLen,
+                       const uint8_t *sig, size_t sigLen);
+void SSFMLDSAMuEnd(SSFMLDSAContext_t *context, uint8_t mu[SSF_MLDSA_MU_SIZE]);
+bool SSFMLDSAVerifyMu(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen,
+                      const uint8_t mu[SSF_MLDSA_MU_SIZE], const uint8_t *sig, size_t sigLen);
+bool SSFMLDSACheckPublicKey(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen);
+void SSFMLDSADeInit(SSFMLDSAContext_t *context);
+#endif /* SSF_MLDSA_ENABLE */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
 /* --------------------------------------------------------------------------------------------- */
@@ -129,6 +159,12 @@ void _SSFMLDSAUTPack(uint8_t *out, const int32_t *w, uint32_t n, uint8_t bits, i
 uint32_t _SSFMLDSAUTUnpack(int32_t *w, const uint8_t *in, uint32_t n, uint8_t bits, int32_t b,
                            bool fromB, uint32_t maxField);
 bool _SSFMLDSAUTHintCheck(const uint8_t *y, uint8_t omega, uint8_t k);
+bool _SSFMLDSAUTNormExceeds(const int32_t w[SSF_MLDSA_N], int32_t bound);
+
+/* Verify_internal (FIPS 204 Algorithm 8) with the formatted message M' given directly */
+bool _SSFMLDSAUTVerifyInternal(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen,
+                               const uint8_t *mPrime, size_t mPrimeLen, const uint8_t *sig,
+                               size_t sigLen);
 
 /* Test-only hook fired after a function wipes a secret workspace. */
 extern void (*_SSFMLDSAScrubTestHook)(const void *buf, size_t len);

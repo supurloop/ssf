@@ -953,6 +953,12 @@
     <ClInclude Include="_crypto\wycheproof_mlkem.h">
       <Filter>_crypto</Filter>
     </ClInclude>
+    <ClInclude Include="_crypto\acvp_mldsa.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
+    <ClInclude Include="_crypto\wycheproof_mldsa.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
     <ClInclude Include="_crypto\ssflms_ut_rfc8554.h">
       <Filter>_crypto</Filter>
     </ClInclude>

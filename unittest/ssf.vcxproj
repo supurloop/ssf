@@ -411,6 +411,8 @@
     <ClInclude Include="_crypto\acvp_mlkem.h" />
     <ClInclude Include="_crypto\cctv_mlkem.h" />
     <ClInclude Include="_crypto\wycheproof_mlkem.h" />
+    <ClInclude Include="_crypto\acvp_mldsa.h" />
+    <ClInclude Include="_crypto\wycheproof_mldsa.h" />
     <ClInclude Include="_crypto\ssflms_ut_rfc8554.h" />
     <ClInclude Include="_crypto\ssflms_ut_rfc9858.h" />
     <ClInclude Include="_crypto\ssflms_ut_acvp.h" />

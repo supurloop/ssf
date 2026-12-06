@@ -38,7 +38,8 @@ Status     : DRAFT 2026-12-06. Decisions D01..D10 chosen by the user 2026-12-06,
              2026-12-06, asked one at a time (U01 and U03 not as recommended).
              T01 DONE 2026-12-06 (12.13, commit 39c0f9b). T02 DONE 2026-12-06 (12.14, commit
              d69934e). T03 DONE 2026-12-06 (12.15, commit 19d9b20).
-             T04 DONE 2026-12-06 (12.16). T05..T07 not started.
+             T04 DONE 2026-12-06 (12.16, commit 3d8f5e5).
+             T05 DONE 2026-12-06 (12.17). T06, T07 not started.
 
 Layout
   Section 1  Requirements: what FIPS 204 defines; what X.509, CMS and TLS need.
@@ -963,4 +964,119 @@ TDD. New module files plus integration wiring; no existing module's code changes
   samplers'. The last survivor packs s1 on another row's pass and changes nothing. 33 of
   34 are caught now.
   Open: unchanged from 12.15 (the two VerifyEnd items wait for T05).
+
+12.17 T05 RESULT (2026-12-06)
+  Built, under SSF_MLDSA_CONFIG_ENABLE_SIGN: Sign_internal from mu on (Algorithm 7), as
+  designed in 12.3 with the last pass split in two: A (w by columns, c~, c), B (z, tested
+  and packed into sig), C (r = w - c s2 in place of w, low bits tested), D (c t0 tested,
+  hints written as HintBitPack does, without a branch on a hint). k + 2 polynomials; A is
+  never stored, s1 / s2 / t0 are unpacked from sk when used. The public functions of 12.4:
+  Sign, SignDeterministic, SignFromSeed (U03), SignMu, SignMuDeterministic, SignBegin,
+  SignEnd, SignEndDeterministic (U05; SignEnd refuses a key whose tr is not the one read
+  at Begin). False leaves a zero signature.
+  FIPS 204 read for this task (the PDF from nvlpubs.nist.gov): Algorithms 2 and 7,
+  Section 3.6.3 (intermediate values destroyed), Appendix C. The attempt limit is
+  confirmed: Table 3 gives 814 as the lowest limit an implementation may use for
+  Sign_internal, and asks that reaching it destroys the intermediate results and gives
+  one fixed result; the module returns false with sig zero and its workspaces wiped.
+  Differences from 12.3 / 12.4:
+  - The Sign_internal seam takes mu and rnd, not M'; the tests that are given M' hash
+    it with tr themselves.
+  - The workspace w is sized by the largest enabled set, so with ML-DSA-87 enabled a
+    signature of any set uses the 87 frame (figures below).
+  - ExpandMask can add its polynomial to what the buffer holds (pass B: z = c s1 + y).
+  - The functions only key generation and signing use (Centre, Power2Round, LowBits,
+    MakeHint, RejBoundedPoly, ExpandMask) are compiled for signing or the unit test only;
+    the build without the unit test has no unused function, signing on or off (closes
+    the note of 12.13 / 12.15).
+  Vectors (U06): tools/acvp_data/mldsa/ML-DSA-sigGen-FIPS204/internalProjection.json (the
+  tr1 revision's file, 17.9 MB) and the six Wycheproof sign files added; the CCTV README
+  with the published results under tools/cctv_data/mldsa/. Stored per signing test: the
+  seed (the expanded key only in Wycheproof's expanded-key file), message form, rnd if
+  any, SHA-256 of the signature. The generators confirm with openssl that each seed gives
+  the file's keys, that each signature verifies, and (Wycheproof) recompute mu from the
+  public key, context string and message. ACVP sigGen: 180 tests per set written (36
+  groups), 180 pre-hash tests skipped. Wycheproof sign: 156 / 180 / 162 tests; 9 with a
+  seed of the wrong length left out (the interface takes a seed of fixed size).
+  acvp_mldsa.h is now 16.9 MB and wycheproof_mldsa.h 16.1 MB.
+  Tests:
+  E1 ACVP sigGen, all 540: deterministic and with the given rnd; message and context
+     string, mu, and M' forms; every signature also verified.
+  E2 Wycheproof sign, both files: valid tests as E1, with mu compared to MuEnd's where the
+     test gives both; a context string over 255 bytes is a contract violation (2 per
+     set); a secret key of the wrong length or with s1 / s2 out of range is refused by
+     every signing entry and by CheckSecretKey (4 per set).
+  E3 CCTV accumulated: 100 iterations per enabled set in every run match the published
+     results; SSF_MLDSA_UT_CCTV_ITERATIONS 10000 (opt-in, U07) run once here with all
+     three sets: matches the published results (the whole test then takes 64 s at -O2).
+  E4 OpenSSL 4.0.3 (EVP), 100 keys per set with messages of 0..300 bytes and context
+     strings of 0..255: its deterministic signature equals ours byte for byte; it
+     verifies our hedged signature and refuses it with one bit changed; we verify its
+     hedged signature.
+  E5 Rejections: the Wycheproof run takes every rejection of the loop: ||z||, ||r0||,
+     more than omega hints in all sets, and ||c t0|| in ML-DSA-44 only. Found here: that
+     test cannot fire in ML-DSA-65 / 87, since ||c t0|| <= tau 2^12 = 200704 / 245760 is
+     below gamma2 = 261888 (ML-DSA-44: 159744 against 95232); the test asserts exactly
+     that. Attempt limit: a signature needing n attempts is refused at a limit of n - 1
+     (zero signature, n - 1 attempts made) and made at n; the default is 814.
+  E6 Hedged signatures of one message differ between calls and entries and verify;
+     without entropy every hedged entry refuses and every deterministic entry works.
+  E7 Wipes, counted by size on each way out: limit reached, signature made, key refused,
+     SignFromSeed (the expanded key too), no entropy (one-shot and SignEnd).
+  E8 The stream equals the one-shot; SignEnd refuses a key with another tr, of another
+     length, or begun with another length; the context is zero after every End.
+  Also: contract checks of every signing function; a signature is for one set only.
+  Each vector is signed through the seam and, if deterministic and of at most 8
+  attempts, through one public entry taken in turn (SignMuDeterministic,
+  SignDeterministic, the stream).
+  The two items left open in 12.15 are closed: (a) VerifyEnd refuses a second key even
+  with that key's own signature over the first key's mu (which VerifyMu accepts); (b) a
+  context begun for signing does not end a verification, nor the reverse.
+  Constant-time review:
+  - Source: every operation on y, w, z, r, c s1, c s2, c t0, s1, s2, t0 and K is
+    arithmetic, masks, or SHAKE. The norm tests run over the whole vector and OR their
+    results; the attempt is rejected after the pass. The hint bytes are written with
+    masks (index kept where the hint is one, place held at the last one when full), no
+    multiply and no branch on a hint.
+  - Compiled: every conditional branch, IT block and divide in the signing and key
+    functions listed by source line, for Cortex-M0+ and M4 at -Os and -O2 and x86-64 at
+    -O2 and -Os (77 to 92 sites each). No divide and no libgcc call. Outside loop
+    counters the branches are on: the parameter set (gamma2, eta, field widths), the
+    optional outputs, the wipe hook, the four rejection decisions of Algorithm 7, the
+    result of CheckSecretKey's row comparison, and RejBoundedPoly's rejection of a
+    nibble.
+  - What timing shows, by design of the algorithm: how many attempts a signature took
+    and which test rejected each (FIPS 204 Section 3.6.1, footnote 3: with
+    deterministic signing this leaks about the message, not the key; the hedged entries
+    are the ones without "Deterministic" in the name);
+    which positions of the SHAKE stream RejBoundedPoly discarded (the discarded values
+    are not used); the challenge c of a rejected attempt is sampled with branches
+    (SampleInBall), as in verification.
+  - ct_branch_audit.txt's harness covers the mask-select helpers; signing uses none of
+    them (no conditional copy or swap on a secret flag).
+  Checks: host test 5.1 s in the ninja build (1.3 s before signing; Wycheproof's
+  many-attempt tests and the ACVP set are most of it). ASan + UBSan with all sets, with
+  -Wconversion -Wshadow: pass. qemu on the 12 cross targets: pass (28 to 53 s each; no
+  OpenSSL there). Cortex-M4 / M0+ -Werror at -Os and -O2: compile, no libgcc call.
+  Configurations 44 / 65 / 87 / all / none, and 44+65+87 and 65+87 with
+  SSF_MLDSA_CONFIG_ENABLE_SIGN 0: pass, compiled with -Werror -Wconversion -Wshadow.
+  gcov with all sets: 100% of 672 lines, every branch executed, 98.9% taken both ways.
+  ninja build without warnings. Full ./ssf not run.
+  Figures (Cortex-M4 -Os, unit test compiled out): 7.9 KB of text with signing, 3.6 KB
+  verify-only. Frames: Sign_internal 6.8 / 8.8 / 10.8 KB with ML-DSA-44 / 65 / 87 the
+  largest set enabled; SignFromSeed adds 2.6 / 4.1 / 4.9 KB. Against 12.9 (8 / 10 / 12
+  and 11 / 14 / 17 KB) these leave 0.5 to 1.2 KB for the callees; T06 measures them.
+  x86-64 -O2: sign 1.0 ms (65), 1.4 ms (87) mean; 4.3 / 5.1 / 4.0 attempts mean over 200
+  signatures per set (FIPS 204: 4.25 / 5.1 / 3.85).
+  Seeded defects: 78 in the signing code and its entries (and the two VerifyEnd checks);
+  70 caught at first. One real gap, closed: nothing counted SignEnd's wipe of mu. Seven
+  remain, none a test gap: SignEnd's own length check (the key is refused for its
+  length one call further on; the check keeps the read of tr inside the key); the
+  reduction of w before the inverse NTT (it keeps the documented input bound; no vector
+  reaches the overflow); five NULL contract checks that a deeper contract check also
+  catches. 71 of 78 caught.
+  Changed in this task outside signing: the wipe hook of the unit test counts by size
+  in a table (replaces three counters of T04).
+  Open: none from earlier tasks. To T06: stack by painting, the config-matrix rows with
+  signing, measurements. To T07: ssfmldsa.md, README rows, mldsa_audit.txt.
 

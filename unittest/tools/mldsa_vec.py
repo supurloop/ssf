@@ -39,18 +39,26 @@ class Data:
         self.prefix = prefix
         self.decls = []
         self.count = 0
+        self.names = {}
 
     def ref(self, data, indent):
         """Returns the lines of an expression for data."""
         if len(data) <= self.LIMIT:
             return c_bytes(data, indent)
+        return [" " * indent + self.named(data)]
+
+    def named(self, data):
+        """Returns the name of an array holding data, declared once however often it is used."""
+        if data in self.names:
+            return self.names[data]
         name = "%s%d" % (self.prefix, self.count)
         self.count += 1
+        self.names[data] = name
         self.decls += ["static const uint8_t %s[%du] =" % (name, len(data)), "{"]
         self.decls += ["    " + " ".join("0x%02xu," % b for b in data[i:i + 13])
                        for i in range(0, len(data), 13)]
         self.decls += ["};"]
-        return [" " * indent + name]
+        return name
 
     def take(self):
         """Returns and clears the declarations collected so far."""
@@ -75,6 +83,26 @@ def tlv(tag, body):
 def write(path, data):
     with open(path, "wb") as f:
         f.write(data)
+
+
+_keys = {}
+
+
+def openssl_keys(tmp, n, seed):
+    """Returns (pk, sk) that the openssl tool derives from the 32-byte seed."""
+    if (n, seed) not in _keys:
+        key = os.path.join(tmp, "k.pem")
+        out = []
+        for args in (("genpkey", "-algorithm", "ML-DSA-%d" % n, "-pkeyopt",
+                      "hexseed:" + seed.hex(), "-out", key),
+                     ("pkey", "-in", key, "-pubout", "-outform", "DER"),
+                     ("pkey", "-in", key, "-outform", "DER")):
+            r = subprocess.run(("openssl",) + args, capture_output=True)
+            if r.returncode != 0:
+                sys.exit("openssl %s failed: %s" % (args[0], r.stderr.decode()[:300]))
+            out.append(r.stdout)
+        _keys[(n, seed)] = (out[1][-SIZES[n][0]:], out[2][-SIZES[n][1]:])
+    return _keys[(n, seed)]
 
 
 def openssl_verify(tmp, n, pk, iface, msg, ctx, sig):

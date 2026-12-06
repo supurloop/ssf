@@ -63,6 +63,11 @@
 #endif
 
 /* 1 runs the NIST ACVP vectors; 0 leaves them out (smaller test image). */
+/* Iterations of the C2SP CCTV accumulated test per enabled set: 100, or 10000 (U07). */
+#ifndef SSF_MLDSA_UT_CCTV_ITERATIONS
+#define SSF_MLDSA_UT_CCTV_ITERATIONS (100u)
+#endif
+
 #ifndef SSF_MLDSA_UT_ACVP
 #define SSF_MLDSA_UT_ACVP (1u)
 #endif
@@ -1063,21 +1068,39 @@ typedef struct
     uint32_t acvpSigVerCount;
     const SSFMLDSAACVPKeyGen_t *acvpKeyGen;
     uint32_t acvpKeyGenCount;
+#if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
+    const SSFMLDSAACVPSigGen_t *acvpSigGen;
+    uint32_t acvpSigGenCount;
+#endif
 #endif
 #if SSF_MLDSA_UT_WYCHEPROOF == 1
     const SSFMLDSAWycheproofVerify_t *wyVerify;
     uint32_t wyVerifyCount;
+#if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
+    const SSFMLDSAWycheproofSign_t *wySign;
+    uint32_t wySignCount;
+#endif
 #endif
 } _UTSet_t;
 
+#if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
+#define UT_SET_ACVP_SIGN(n) _acvpMLDSA##n##SigGen, SSF_ACVP_MLDSA_##n##_SIGGEN_COUNT,
+#define UT_SET_WY_SIGN(n) _wycheproofMLDSA##n##Sign, SSF_WYCHEPROOF_MLDSA_##n##_SIGN_COUNT,
+#else
+#define UT_SET_ACVP_SIGN(n)
+#define UT_SET_WY_SIGN(n)
+#endif
+
 #if SSF_MLDSA_UT_ACVP == 1
 #define UT_SET_ACVP(n) _acvpMLDSA##n##SigVer, SSF_ACVP_MLDSA_##n##_SIGVER_COUNT, \
-                       _acvpMLDSA##n##KeyGen, SSF_ACVP_MLDSA_##n##_KEYGEN_COUNT,
+                       _acvpMLDSA##n##KeyGen, SSF_ACVP_MLDSA_##n##_KEYGEN_COUNT, \
+                       UT_SET_ACVP_SIGN(n)
 #else
 #define UT_SET_ACVP(n)
 #endif
 #if SSF_MLDSA_UT_WYCHEPROOF == 1
-#define UT_SET_WY(n) _wycheproofMLDSA##n##Verify, SSF_WYCHEPROOF_MLDSA_##n##_VERIFY_COUNT,
+#define UT_SET_WY(n) _wycheproofMLDSA##n##Verify, SSF_WYCHEPROOF_MLDSA_##n##_VERIFY_COUNT, \
+                     UT_SET_WY_SIGN(n)
 #else
 #define UT_SET_WY(n)
 #endif
@@ -1101,9 +1124,11 @@ static const _UTSet_t _utSets[] =
 
 static uint8_t _utPk[SSF_MLDSA_MAX_PK_SIZE + 1u];
 static uint8_t _utSig[SSF_MLDSA_MAX_SIG_SIZE + 1u];
+#if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
 static uint8_t _utSk[SSF_MLDSA_MAX_SK_SIZE + 1u];
 static uint8_t _utPk2[SSF_MLDSA_MAX_PK_SIZE + 1u];
 static uint8_t _utSk2[SSF_MLDSA_MAX_SK_SIZE + 1u];
+#endif
 
 /* Verifies through Begin / Update / End with the message cut by chunking style c. */
 static bool _UTVerifyStream(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen,
@@ -1468,12 +1493,21 @@ static void _UTVerifyDBC(const _UTSet_t *set)
 }
 
 #if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
+/* Most rows of A over the enabled sets: the module sizes its signing workspace by it */
+#if SSF_MLDSA_CONFIG_ENABLE_87 == 1
+#define UT_SIGN_K (8u)
+#elif SSF_MLDSA_CONFIG_ENABLE_65 == 1
+#define UT_SIGN_K (6u)
+#else
+#define UT_SIGN_K (4u)
+#endif
+
 /* --------------------------------------------------------------------------------------------- */
 /* T04: key generation                                                                           */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _utScrubPolys;     /* Wipes of one polynomial (1024 bytes) */
-static uint32_t _utScrubSeeds;     /* Wipes of the 128 bytes of rho, rho', K */
-static uint32_t _utScrubRows;      /* Wipes of a 416-byte packed row */
+#define UT_SCRUB_SIZES (16u)
+static size_t _utScrubLen[UT_SCRUB_SIZES];     /* The sizes of workspace wiped ... */
+static uint32_t _utScrubCount[UT_SCRUB_SIZES]; /* ... and how many of each */
 
 /* Checks each wiped workspace is zero and counts the wipes by size. */
 static void _UTScrubHook(const void *buf, size_t len)
@@ -1482,16 +1516,30 @@ static void _UTScrubHook(const void *buf, size_t len)
     size_t i;
 
     for (i = 0; i < len; i++) SSF_ASSERT(b[i] == 0u);
-    if (len == (UT_N * sizeof(int32_t))) _utScrubPolys++;
-    if (len == 128u) _utScrubSeeds++;
-    if (len == 416u) _utScrubRows++;
+    for (i = 0; i < UT_SCRUB_SIZES; i++)
+    {
+        if (_utScrubCount[i] == 0u) _utScrubLen[i] = len;
+        if (_utScrubLen[i] == len) break;
+    }
+    SSF_ASSERT(i < UT_SCRUB_SIZES);
+    _utScrubCount[i]++;
 }
 
 static void _UTScrubReset(void)
 {
-    _utScrubPolys = 0;
-    _utScrubSeeds = 0;
-    _utScrubRows = 0;
+    memset(_utScrubCount, 0, sizeof(_utScrubCount));
+}
+
+/* Returns the number of workspaces of len bytes wiped since the last reset. */
+static uint32_t _UTScrubbed(size_t len)
+{
+    uint32_t i;
+
+    for (i = 0; i < UT_SCRUB_SIZES; i++)
+    {
+        if ((_utScrubCount[i] != 0u) && (_utScrubLen[i] == len)) return _utScrubCount[i];
+    }
+    return 0;
 }
 
 /* Rewrites t0 and tr of secret key sk to match its rho, s1 and s2, whatever they hold,   */
@@ -1704,13 +1752,13 @@ static void _UTKeyGen(const _UTSet_t *set)
     _SSFMLDSAScrubTestHook = _UTScrubHook;
     _UTScrubReset();
     SSFMLDSAExpandKey(set->p, seed, _utPk2, set->pkSize, _utSk2, set->skSize);
-    SSF_ASSERT((_utScrubPolys == 2u) && (_utScrubSeeds == 1u));
+    SSF_ASSERT((_UTScrubbed(1024u) == 2u) && (_UTScrubbed(128u) == 1u));
     _UTScrubReset();
     SSF_ASSERT(SSFMLDSAKeyGen(set->p, _utPk2, set->pkSize, seed2) == true);
-    SSF_ASSERT((_utScrubPolys == 2u) && (_utScrubSeeds == 1u));
+    SSF_ASSERT((_UTScrubbed(1024u) == 2u) && (_UTScrubbed(128u) == 1u));
     _UTScrubReset();
     SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize) == true);
-    SSF_ASSERT((_utScrubPolys == 2u) && (_utScrubRows == 1u));
+    SSF_ASSERT((_UTScrubbed(1024u) == 2u) && (_UTScrubbed(416u) == 1u));
     _SSFMLDSAScrubTestHook = NULL;
 
     /* Entropy failure: false, and both outputs zero */
@@ -1795,6 +1843,653 @@ static void _UTKeyGenDBC(const _UTSet_t *set)
     SSF_ASSERT_TEST(SSFMLDSAKeyGen(SSF_MLDSA_PARAM_87, _utPk, sizeof(_utPk), seed));
 #endif
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* T05: signing                                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+#define UT_IFACE_PURE (0u)      /* Message and context string (the vector headers' values) */
+#define UT_IFACE_MU (1u)        /* mu given */
+#define UT_IFACE_INTERNAL (2u)  /* The formatted message M' given */
+
+static uint8_t _utSig2[SSF_MLDSA_MAX_SIG_SIZE + 1u];
+static uint32_t _utSignWay;     /* Chooses the public entry a vector case signs through */
+
+static bool _UTAllZero(const uint8_t *b, size_t n)
+{
+    size_t i;
+
+    for (i = 0; i < n; i++)
+    {
+        if (b[i] != 0u) return false;
+    }
+    return true;
+}
+
+/* Checks that a signing call refuses, leaves a zero signature and writes no further. */
+#define UT_REFUSED(call) do { \
+    memset(_utSig, 0xA5, sizeof(_utSig)); \
+    SSF_ASSERT((call) == false); \
+    SSF_ASSERT(_UTAllZero(_utSig, set->sigSize) && (_utSig[set->sigSize] == 0xA5u)); \
+} while (0)
+
+/* Checks that a signing call into buffer b succeeds and writes no further. */
+#define UT_SIGNED(b, call) do { \
+    memset((b), 0xA5, sizeof(b)); \
+    SSF_ASSERT((call) == true); \
+    SSF_ASSERT((b)[set->sigSize] == 0xA5u); \
+} while (0)
+
+/* Signs one vector with its rnd through the Sign_internal seam, and a deterministic vector    */
+/* also through one public entry, taken in turn from case to case: SignMuDeterministic,       */
+/* SignDeterministic, SignBegin / Update / SignEndDeterministic (not the vectors that take    */
+/* more than 8 attempts: they are there for the loop, and the entries add nothing to it).     */
+/* muOpt, if given with a message, must be what MuEnd computes. With pkOpt the signature is   */
+/* also verified.                                                                             */
+static void _UTSignCase(const _UTSet_t *set, const uint8_t *sk, const uint8_t *pkOpt,
+                        uint8_t iface, const uint8_t *msg, size_t msgLen, const uint8_t *ctx,
+                        size_t ctxLen, const uint8_t *muOpt, const uint8_t *rndOpt,
+                        const uint8_t *sigHash)
+{
+    const SSFMLDSAParam_t p = set->p;
+    SSFMLDSAContext_t context;
+    SSFSHA3Context_t shake;
+    uint8_t mu[SSF_MLDSA_MU_SIZE];
+    uint8_t rnd[32];
+    uint8_t hash[32];
+
+    if (iface == UT_IFACE_PURE)
+    {
+        SSFMLDSASignBegin(&context, p, sk, set->skSize, ctx, ctxLen);
+        SSFMLDSAUpdate(&context, msg, msgLen);
+        SSFMLDSAMuEnd(&context, mu);
+        SSF_ASSERT((muOpt == NULL) || (memcmp(mu, muOpt, sizeof(mu)) == 0));
+    }
+    else if (iface == UT_IFACE_INTERNAL)
+    {
+        /* mu = H(tr || M', 64) */
+        SSFSHAKE256Begin(&shake);
+        SSFSHAKEAbsorb(&shake, &sk[64], 64);
+        SSFSHAKEAbsorb(&shake, msg, msgLen);
+        SSFSHAKESqueeze(&shake, mu, sizeof(mu));
+        SSFSHAKEDeInit(&shake);
+    }
+    else
+    {
+        memcpy(mu, muOpt, sizeof(mu));
+    }
+
+    memset(rnd, 0, sizeof(rnd));
+    if (rndOpt != NULL) memcpy(rnd, rndOpt, sizeof(rnd));
+    UT_SIGNED(_utSig, _SSFMLDSAUTSignMuRnd(p, sk, set->skSize, mu, rnd, _utSig, set->sigSize));
+    SSFSHA256(_utSig, (uint32_t)set->sigSize, hash, sizeof(hash));
+    SSF_ASSERT(memcmp(hash, sigHash, sizeof(hash)) == 0);
+
+    if ((rndOpt == NULL) && (_SSFMLDSAUTAttempts <= 8u))
+    {
+        /* One public entry per case, in turn; a case with mu alone has only the first */
+        const uint32_t way = (iface == UT_IFACE_PURE) ? (_utSignWay++ % 3u) : 0u;
+
+        if (way == 0u)
+        {
+            UT_SIGNED(_utSig2, SSFMLDSASignMuDeterministic(p, sk, set->skSize, mu, _utSig2,
+                                                           set->sigSize));
+        }
+        else if (way == 1u)
+        {
+            UT_SIGNED(_utSig2, SSFMLDSASignDeterministic(p, sk, set->skSize, msg, msgLen, ctx,
+                                                         ctxLen, _utSig2, set->sigSize));
+        }
+        else
+        {
+            SSFMLDSASignBegin(&context, p, sk, set->skSize, ctx, ctxLen);
+            SSFMLDSAUpdate(&context, msg, msgLen / 3u);
+            SSFMLDSAUpdate(&context, &msg[msgLen / 3u], msgLen - (msgLen / 3u));
+            UT_SIGNED(_utSig2, SSFMLDSASignEndDeterministic(&context, sk, set->skSize, _utSig2,
+                                                            set->sigSize));
+        }
+        SSF_ASSERT(memcmp(_utSig, _utSig2, set->sigSize) == 0);
+    }
+    if (pkOpt != NULL)
+    {
+        if (iface == UT_IFACE_PURE)
+        {
+            SSF_ASSERT(SSFMLDSAVerify(p, pkOpt, set->pkSize, msg, msgLen, ctx, ctxLen, _utSig,
+                                      set->sigSize) == true);
+        }
+        else
+        {
+            SSF_ASSERT(SSFMLDSAVerifyMu(p, pkOpt, set->pkSize, mu, _utSig, set->sigSize) ==
+                       true);
+        }
+    }
+}
+
+/* Every signing entry refuses secret key sk of skLen bytes, leaving a zero signature. */
+static void _UTSignRefused(const _UTSet_t *set, const uint8_t *sk, size_t skLen)
+{
+    static const uint8_t mu[SSF_MLDSA_MU_SIZE] = { 1u, 2u, 3u };
+    const SSFMLDSAParam_t p = set->p;
+    SSFMLDSAContext_t context;
+
+    UT_REFUSED(SSFMLDSASign(p, sk, skLen, mu, 5, NULL, 0, _utSig, set->sigSize));
+    UT_REFUSED(SSFMLDSASignDeterministic(p, sk, skLen, mu, 5, mu, 3, _utSig, set->sigSize));
+    UT_REFUSED(SSFMLDSASignMu(p, sk, skLen, mu, _utSig, set->sigSize));
+    UT_REFUSED(SSFMLDSASignMuDeterministic(p, sk, skLen, mu, _utSig, set->sigSize));
+    SSFMLDSASignBegin(&context, p, sk, skLen, NULL, 0);
+    SSFMLDSAUpdate(&context, mu, 5);
+    UT_REFUSED(SSFMLDSASignEnd(&context, sk, skLen, _utSig, set->sigSize));
+    SSFMLDSASignBegin(&context, p, sk, skLen, mu, 3);
+    UT_REFUSED(SSFMLDSASignEndDeterministic(&context, sk, skLen, _utSig, set->sigSize));
+}
+
+#if SSF_MLDSA_UT_ACVP == 1
+/* E1: ACVP sigGen, every test, the keys expanded from their seeds. */
+static void _UTACVPSigGen(const _UTSet_t *set)
+{
+    uint32_t i;
+
+    for (i = 0; i < set->acvpSigGenCount; i++)
+    {
+        const SSFMLDSAACVPSigGen_t *t = &set->acvpSigGen[i];
+
+        SSFMLDSAExpandKey(set->p, t->seed, _utPk, set->pkSize, _utSk, set->skSize);
+        _UTSignCase(set, _utSk, _utPk, t->iface, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                    (t->iface == UT_IFACE_MU) ? t->msg : NULL, t->rnd, t->sigHash);
+    }
+}
+#endif /* SSF_MLDSA_UT_ACVP */
+
+#if SSF_MLDSA_UT_WYCHEPROOF == 1
+/* The contract check of one over-long context string, in its own function so setjmp does not */
+/* clobber the caller's locals.                                                                */
+static void _UTSignContextTooLong(const _UTSet_t *set, const uint8_t *sk,
+                                  const SSFMLDSAWycheproofSign_t *t)
+{
+    SSF_ASSERT_TEST(SSFMLDSASignDeterministic(set->p, sk, set->skSize, t->msg, t->msgLen,
+                                              t->ctx, t->ctxLen, _utSig, set->sigSize));
+}
+
+/* E2: Wycheproof sign, the seed and expanded-key files; E5: its tests reach each rejection   */
+/* of the signing loop.                                                                       */
+static void _UTWycheproofSign(const _UTSet_t *set)
+{
+    uint32_t tooLong = 0;
+    uint32_t refused = 0;
+    uint32_t i;
+
+    memset(_SSFMLDSAUTRejects, 0, sizeof(_SSFMLDSAUTRejects));
+    for (i = 0; i < set->wySignCount; i++)
+    {
+        const SSFMLDSAWycheproofSign_t *t = &set->wySign[i];
+        const uint8_t *sk = t->key;
+        const uint8_t *pk = NULL;
+
+        if (t->seeded)
+        {
+            SSF_ASSERT(t->keyLen == SSF_MLDSA_SEED_SIZE);
+            SSFMLDSAExpandKey(set->p, t->key, _utPk, set->pkSize, _utSk, set->skSize);
+            sk = _utSk;
+            pk = _utPk;
+        }
+        if (t->valid == false)
+        {
+            if (t->ctxLen > SSF_MLDSA_CTX_MAX_SIZE)
+            {
+                /* A contract violation, not a false return */
+                SSF_ASSERT(t->seeded || (t->keyLen == set->skSize));
+                _UTSignContextTooLong(set, sk, t);
+                tooLong++;
+            }
+            else
+            {
+                /* A secret key of the wrong length, or with s1 or s2 out of range */
+                SSF_ASSERT(t->seeded == false);
+                SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, t->key, t->keyLen) == false);
+                _UTSignRefused(set, t->key, t->keyLen);
+                refused++;
+            }
+            continue;
+        }
+        SSF_ASSERT(t->seeded || (t->keyLen == set->skSize));
+        SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, sk, set->skSize) == true);
+        _UTSignCase(set, sk, pk, (uint8_t)((t->msg != NULL) ? UT_IFACE_PURE : UT_IFACE_MU),
+                    t->msg, t->msgLen, t->ctx, t->ctxLen, t->mu, t->rnd, t->sigHash);
+    }
+    SSF_ASSERT((tooLong == 2u) && (refused == 4u));
+
+    /* E5: each rejection of the signing loop was taken: ||z||, ||r0||, more than omega    */
+    /* hints, and ||c t0||, which only ML-DSA-44 can reach: its bound gamma2 is 95232,     */
+    /* and ||c t0|| is at most tau 2^12 = 159744 there but 200704 and 245760, both below   */
+    /* gamma2 = 261888, in ML-DSA-65 and ML-DSA-87                                         */
+    SSF_ASSERT((_SSFMLDSAUTRejects[0] != 0u) && (_SSFMLDSAUTRejects[1] != 0u) &&
+               (_SSFMLDSAUTRejects[3] != 0u));
+    SSF_ASSERT((_SSFMLDSAUTRejects[2] != 0u) == (set->n == 44u));
+}
+#endif /* SSF_MLDSA_UT_WYCHEPROOF */
+
+/* E3: the C2SP CCTV accumulated test: seeds read from one SHAKE128, each public key and the  */
+/* deterministic signature of the empty message written to another, one result compared.      */
+static void _UTCCTVAccumulated(const _UTSet_t *set)
+{
+    static const struct
+    {
+        uint32_t n;
+        uint32_t iterations;
+        const char *result;
+    } want[] =
+    {
+        { 44u, 100u, "d51148e1f9f4fa1a723a6cf42e25f2a99eb5c1b378b3d2dbbd561b1203beeae4" },
+        { 44u, 10000u, "e7fd21f6a59bcba60d65adc44404bb29a7c00e5d8d3ec06a732c00a306a7d143" },
+        { 65u, 100u, "8358a1843220194417cadbc2651295cd8fc65125b5a5c1a239a16dc8b57ca199" },
+        { 65u, 10000u, "5ff5e196f0b830c3b10a9eb5358e7c98a3a20136cb677f3ae3b90175c3ace329" },
+        { 87u, 100u, "8c3ad714777622b8f21ce31bb35f71394f23bc0fcf3c78ace5d608990f3b061b" },
+        { 87u, 10000u, "80a8cf39317f7d0be0e24972c51ac152bd2a3e09bc0c32ce29dd82c4e7385e60" },
+    };
+    SSFSHA3Context_t source;
+    SSFSHA3Context_t acc;
+    uint8_t seed[SSF_MLDSA_SEED_SIZE];
+    uint8_t out[32];
+    char hex[65];
+    uint32_t i;
+    uint32_t row;
+
+    for (row = 0; row < (sizeof(want) / sizeof(want[0])); row++)
+    {
+        if ((want[row].n == set->n) && (want[row].iterations == SSF_MLDSA_UT_CCTV_ITERATIONS))
+        {
+            break;
+        }
+    }
+    SSF_ASSERT(row < (sizeof(want) / sizeof(want[0])));
+
+    SSFSHAKE128Begin(&source);
+    SSFSHAKE128Begin(&acc);
+    for (i = 0; i < SSF_MLDSA_UT_CCTV_ITERATIONS; i++)
+    {
+        SSFSHAKESqueeze(&source, seed, sizeof(seed));
+        SSFMLDSAExpandKey(set->p, seed, _utPk, set->pkSize, _utSk, set->skSize);
+        SSFSHAKEAbsorb(&acc, _utPk, set->pkSize);
+        SSF_ASSERT(SSFMLDSASignDeterministic(set->p, _utSk, set->skSize, NULL, 0, NULL, 0,
+                                             _utSig, set->sigSize) == true);
+        SSFSHAKEAbsorb(&acc, _utSig, set->sigSize);
+        SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, NULL, 0, NULL, 0, _utSig,
+                                  set->sigSize) == true);
+    }
+    SSFSHAKESqueeze(&acc, out, sizeof(out));
+    SSFSHAKEDeInit(&source);
+    SSFSHAKEDeInit(&acc);
+    for (i = 0; i < sizeof(out); i++) snprintf(&hex[2u * i], 3, "%02x", (unsigned)out[i]);
+    SSF_ASSERT(strcmp(hex, want[row].result) == 0);
+}
+
+/* E5..E8: hedged signing, entropy failure, the attempt limit, the stream's key check, keys   */
+/* out of range, and the wipes on each way out.                                               */
+static void _UTSign(const _UTSet_t *set)
+{
+    static const uint8_t ctx[4] = { 0x63u, 0x74u, 0x78u, 0x00u };
+    const SSFMLDSAParam_t p = set->p;
+    const size_t t0Off = 128u + (32u * (size_t)((set->eta == 2u) ? 3u : 4u) *
+                                 ((size_t)set->l + set->k));
+    const size_t wBytes = (size_t)UT_SIGN_K * UT_N * sizeof(int32_t);
+    SSFMLDSAContext_t context;
+    uint8_t seed[SSF_MLDSA_SEED_SIZE];
+    uint8_t seed2[SSF_MLDSA_SEED_SIZE];
+    uint8_t msg[200];
+    uint8_t mu[SSF_MLDSA_MU_SIZE];
+    uint32_t attempts;
+    uint32_t i;
+
+    _UTRandBytes(seed, sizeof(seed));
+    _UTRandBytes(seed2, sizeof(seed2));
+    _UTRandBytes(msg, sizeof(msg));
+    SSFMLDSAExpandKey(p, seed, _utPk, set->pkSize, _utSk, set->skSize);
+    SSF_ASSERT(_SSFMLDSAUTAttemptLimit == 814u);
+
+    /* E6: hedged signatures of one message differ and verify, by every hedged entry */
+    UT_SIGNED(_utSig, SSFMLDSASign(p, _utSk, set->skSize, msg, sizeof(msg), ctx, sizeof(ctx),
+                                   _utSig, set->sigSize));
+    UT_SIGNED(_utSig2, SSFMLDSASign(p, _utSk, set->skSize, msg, sizeof(msg), ctx, sizeof(ctx),
+                                    _utSig2, set->sigSize));
+    SSF_ASSERT(memcmp(_utSig, _utSig2, set->sigSize) != 0);
+    SSF_ASSERT(SSFMLDSAVerify(p, _utPk, set->pkSize, msg, sizeof(msg), ctx, sizeof(ctx), _utSig,
+                              set->sigSize) == true);
+    SSF_ASSERT(SSFMLDSAVerify(p, _utPk, set->pkSize, msg, sizeof(msg), ctx, sizeof(ctx),
+                              _utSig2, set->sigSize) == true);
+    SSF_ASSERT(SSFMLDSAVerify(p, _utPk, set->pkSize, msg, sizeof(msg), NULL, 0, _utSig,
+                              set->sigSize) == false);
+
+    SSFMLDSASignBegin(&context, p, _utSk, set->skSize, ctx, sizeof(ctx));
+    SSFMLDSAUpdate(&context, msg, sizeof(msg));
+    SSFMLDSAMuEnd(&context, mu);
+    SSF_ASSERT(_UTAllZero((const uint8_t *)&context, sizeof(context)));
+    UT_SIGNED(_utSig, SSFMLDSASignMu(p, _utSk, set->skSize, mu, _utSig, set->sigSize));
+    SSF_ASSERT(memcmp(_utSig, _utSig2, set->sigSize) != 0);
+    SSF_ASSERT(SSFMLDSAVerify(p, _utPk, set->pkSize, msg, sizeof(msg), ctx, sizeof(ctx), _utSig,
+                              set->sigSize) == true);
+
+    SSFMLDSASignBegin(&context, p, _utSk, set->skSize, ctx, sizeof(ctx));
+    SSFMLDSAUpdate(&context, msg, sizeof(msg));
+    UT_SIGNED(_utSig2, SSFMLDSASignEnd(&context, _utSk, set->skSize, _utSig2, set->sigSize));
+    SSF_ASSERT(_UTAllZero((const uint8_t *)&context, sizeof(context)));
+    SSF_ASSERT(memcmp(_utSig, _utSig2, set->sigSize) != 0);
+    SSF_ASSERT(SSFMLDSAVerify(p, _utPk, set->pkSize, msg, sizeof(msg), ctx, sizeof(ctx),
+                              _utSig2, set->sigSize) == true);
+
+    UT_SIGNED(_utSig, SSFMLDSASignFromSeed(p, seed, msg, sizeof(msg), ctx, sizeof(ctx), _utSig,
+                                           set->sigSize));
+    SSF_ASSERT(memcmp(_utSig, _utSig2, set->sigSize) != 0);
+    SSF_ASSERT(SSFMLDSAVerify(p, _utPk, set->pkSize, msg, sizeof(msg), ctx, sizeof(ctx), _utSig,
+                              set->sigSize) == true);
+    UT_SIGNED(_utSig, SSFMLDSASignFromSeed(p, seed, NULL, 0, NULL, 0, _utSig, set->sigSize));
+    SSF_ASSERT(SSFMLDSAVerify(p, _utPk, set->pkSize, NULL, 0, NULL, 0, _utSig, set->sigSize) ==
+               true);
+
+    /* E6: without entropy the hedged entries refuse; the deterministic ones do not need it */
+    _SSFMLDSAUTEntropyFail = true;
+    UT_REFUSED(SSFMLDSASign(p, _utSk, set->skSize, msg, sizeof(msg), ctx, sizeof(ctx), _utSig,
+                            set->sigSize));
+    UT_REFUSED(SSFMLDSASignMu(p, _utSk, set->skSize, mu, _utSig, set->sigSize));
+    UT_REFUSED(SSFMLDSASignFromSeed(p, seed, msg, sizeof(msg), ctx, sizeof(ctx), _utSig,
+                                    set->sigSize));
+    SSFMLDSASignBegin(&context, p, _utSk, set->skSize, ctx, sizeof(ctx));
+    UT_REFUSED(SSFMLDSASignEnd(&context, _utSk, set->skSize, _utSig, set->sigSize));
+    SSF_ASSERT(_UTAllZero((const uint8_t *)&context, sizeof(context)));
+    UT_SIGNED(_utSig, SSFMLDSASignDeterministic(p, _utSk, set->skSize, msg, sizeof(msg), ctx,
+                                                sizeof(ctx), _utSig, set->sigSize));
+    UT_SIGNED(_utSig2, SSFMLDSASignMuDeterministic(p, _utSk, set->skSize, mu, _utSig2,
+                                                   set->sigSize));
+    SSF_ASSERT(memcmp(_utSig, _utSig2, set->sigSize) == 0);
+    SSFMLDSASignBegin(&context, p, _utSk, set->skSize, ctx, sizeof(ctx));
+    SSFMLDSAUpdate(&context, msg, sizeof(msg));
+    UT_SIGNED(_utSig2, SSFMLDSASignEndDeterministic(&context, _utSk, set->skSize, _utSig2,
+                                                    set->sigSize));
+    SSF_ASSERT(memcmp(_utSig, _utSig2, set->sigSize) == 0);
+    _SSFMLDSAUTEntropyFail = false;
+
+    /* E5: a signature needing n attempts is refused at a limit of n - 1 and made at n */
+    for (i = 0; ; i++)
+    {
+        msg[0] = (uint8_t)i;
+        UT_SIGNED(_utSig2, SSFMLDSASignDeterministic(p, _utSk, set->skSize, msg, sizeof(msg),
+                                                     NULL, 0, _utSig2, set->sigSize));
+        if (_SSFMLDSAUTAttempts >= 3u) break;
+        SSF_ASSERT(i < 255u);
+    }
+    attempts = _SSFMLDSAUTAttempts;
+    _SSFMLDSAUTAttemptLimit = attempts - 1u;
+    UT_REFUSED(SSFMLDSASignDeterministic(p, _utSk, set->skSize, msg, sizeof(msg), NULL, 0,
+                                         _utSig, set->sigSize));
+    SSF_ASSERT(_SSFMLDSAUTAttempts == (attempts - 1u));
+    _SSFMLDSAUTAttemptLimit = attempts;
+    UT_SIGNED(_utSig, SSFMLDSASignDeterministic(p, _utSk, set->skSize, msg, sizeof(msg), NULL,
+                                                0, _utSig, set->sigSize));
+    SSF_ASSERT(_SSFMLDSAUTAttempts == attempts);
+    SSF_ASSERT(memcmp(_utSig, _utSig2, set->sigSize) == 0);
+
+    /* E7: the workspaces are wiped on each way out: w, two polynomials, rho'', the packed  */
+    /* w1, rnd and mu; the limit reached, a signature made, a key refused, no entropy       */
+    _SSFMLDSAScrubTestHook = _UTScrubHook;
+    _SSFMLDSAUTAttemptLimit = attempts - 1u;
+    _UTScrubReset();
+    UT_REFUSED(SSFMLDSASignDeterministic(p, _utSk, set->skSize, msg, sizeof(msg), NULL, 0,
+                                         _utSig, set->sigSize));
+    SSF_ASSERT((_UTScrubbed(wBytes) == 1u) && (_UTScrubbed(1024u) == 2u) &&
+               (_UTScrubbed(192u) == 1u) && (_UTScrubbed(32u) == 1u));
+    /* 64 bytes: rho'', mu, and the mask sampler's group, twice per polynomial and attempt */
+    SSF_ASSERT(_UTScrubbed(64u) == (2u + (2u * set->l * (attempts - 1u))));
+    _SSFMLDSAUTAttemptLimit = 814u;
+    _UTScrubReset();
+    UT_SIGNED(_utSig, SSFMLDSASignDeterministic(p, _utSk, set->skSize, msg, sizeof(msg), NULL,
+                                                0, _utSig, set->sigSize));
+    SSF_ASSERT((_UTScrubbed(wBytes) == 1u) && (_UTScrubbed(1024u) == 2u) &&
+               (_UTScrubbed(192u) == 1u) && (_UTScrubbed(32u) == 1u));
+    memcpy(_utSk2, _utSk, set->skSize);
+    _utSk2[128] |= 0x0Fu;
+    _UTScrubReset();
+    UT_REFUSED(SSFMLDSASignDeterministic(p, _utSk2, set->skSize, msg, sizeof(msg), NULL, 0,
+                                         _utSig, set->sigSize));
+    SSF_ASSERT((_UTScrubbed(wBytes) == 1u) && (_UTScrubbed(1024u) == 2u) &&
+               (_UTScrubbed(192u) == 1u) && (_UTScrubbed(32u) == 1u) &&
+               (_UTScrubbed(64u) == 2u));
+    _UTScrubReset();
+    UT_SIGNED(_utSig, SSFMLDSASignFromSeed(p, seed, msg, sizeof(msg), NULL, 0, _utSig,
+                                           set->sigSize));
+    SSF_ASSERT((_UTScrubbed(wBytes) == 1u) && (_UTScrubbed(1024u) == 4u) &&
+               (_UTScrubbed(SSF_MLDSA_MAX_SK_SIZE) == 1u));
+    _SSFMLDSAUTEntropyFail = true;
+    _UTScrubReset();
+    UT_REFUSED(SSFMLDSASign(p, _utSk, set->skSize, msg, sizeof(msg), NULL, 0, _utSig,
+                            set->sigSize));
+    SSF_ASSERT((_UTScrubbed(wBytes) == 0u) && (_UTScrubbed(32u) == 1u) &&
+               (_UTScrubbed(64u) == 1u));
+    SSFMLDSASignBegin(&context, p, _utSk, set->skSize, NULL, 0);
+    _UTScrubReset();
+    UT_REFUSED(SSFMLDSASignEnd(&context, _utSk, set->skSize, _utSig, set->sigSize));
+    SSF_ASSERT((_UTScrubbed(wBytes) == 0u) && (_UTScrubbed(32u) == 1u) &&
+               (_UTScrubbed(64u) == 1u));
+    _SSFMLDSAUTEntropyFail = false;
+    _SSFMLDSAScrubTestHook = NULL;
+
+    /* A secret key with the first s1 or the last s2 coefficient out of range is refused */
+    _UTSignRefused(set, _utSk2, set->skSize);
+    memcpy(_utSk2, _utSk, set->skSize);
+    _utSk2[t0Off - 1u] |= 0xF0u;
+    _UTSignRefused(set, _utSk2, set->skSize);
+
+    /* E8: SignEnd refuses a key that is not the one given at Begin, or of another length */
+    memcpy(_utSk2, _utSk, set->skSize);
+    _utSk2[64u + 63u] ^= 0x01u;
+    SSFMLDSASignBegin(&context, p, _utSk, set->skSize, NULL, 0);
+    SSFMLDSAUpdate(&context, msg, sizeof(msg));
+    UT_REFUSED(SSFMLDSASignEndDeterministic(&context, _utSk2, set->skSize, _utSig,
+                                            set->sigSize));
+    SSF_ASSERT(_UTAllZero((const uint8_t *)&context, sizeof(context)));
+    SSFMLDSASignBegin(&context, p, _utSk, set->skSize - 1u, NULL, 0);
+    UT_REFUSED(SSFMLDSASignEndDeterministic(&context, _utSk, set->skSize, _utSig,
+                                            set->sigSize));
+    SSFMLDSASignBegin(&context, p, _utSk, set->skSize, NULL, 0);
+    UT_REFUSED(SSFMLDSASignEndDeterministic(&context, _utSk, set->skSize - 1u, _utSig,
+                                            set->sigSize));
+    SSFMLDSASignBegin(&context, p, _utSk, set->skSize, NULL, 0);
+    UT_REFUSED(SSFMLDSASignEndDeterministic(&context, _utSk, set->skSize + 1u, _utSig,
+                                            set->sigSize));
+
+    /* VerifyEnd refuses a key that is not the one given at Begin, even with a signature  */
+    /* that key made over the mu of the first key (it verifies as such through VerifyMu)  */
+    SSFMLDSAExpandKey(p, seed2, _utPk2, set->pkSize, _utSk2, set->skSize);
+    SSFMLDSAVerifyBegin(&context, p, _utPk, set->pkSize, ctx, sizeof(ctx));
+    SSFMLDSAUpdate(&context, msg, sizeof(msg));
+    SSFMLDSAMuEnd(&context, mu);
+    UT_SIGNED(_utSig, SSFMLDSASignMuDeterministic(p, _utSk2, set->skSize, mu, _utSig,
+                                                  set->sigSize));
+    SSF_ASSERT(SSFMLDSAVerifyMu(p, _utPk2, set->pkSize, mu, _utSig, set->sigSize) == true);
+    SSFMLDSAVerifyBegin(&context, p, _utPk, set->pkSize, ctx, sizeof(ctx));
+    SSFMLDSAUpdate(&context, msg, sizeof(msg));
+    SSF_ASSERT(SSFMLDSAVerifyEnd(&context, _utPk2, set->pkSize, _utSig, set->sigSize) == false);
+
+    /* A signature is for one set only */
+    for (i = 0; i < UT_SET_COUNT; i++)
+    {
+        const size_t other = _utSets[i].sigSize;
+
+        if (_utSets[i].p == p) continue;
+        memset(_utSig, 0xA5, sizeof(_utSig));
+        SSF_ASSERT(SSFMLDSASignDeterministic(_utSets[i].p, _utSk, set->skSize, msg, sizeof(msg),
+                                             NULL, 0, _utSig, other) == false);
+        SSF_ASSERT(_UTAllZero(_utSig, other) && (_utSig[other] == 0xA5u));
+    }
+}
+
+#if SSF_MLDSA_OSSL_VERIFY == 1
+/* E4: OpenSSL's deterministic signature is ours byte for byte, each verifies the other's     */
+/* hedged signature, and OpenSSL refuses ours once changed.                                   */
+static void _UTOpenSSLSign(const _UTSet_t *set)
+{
+    char name[16];
+    EVP_SIGNATURE *alg;
+    uint32_t n;
+
+    snprintf(name, sizeof(name), "ML-DSA-%u", (unsigned)set->n);
+    alg = EVP_SIGNATURE_fetch(NULL, name, NULL);
+    SSF_ASSERT(alg != NULL);
+    for (n = 0; n < 100u; n++)
+    {
+        uint8_t seed[SSF_MLDSA_SEED_SIZE];
+        uint8_t msg[300];
+        uint8_t ctx[255];
+        const size_t msgLen = (n == 0u) ? 0u : (_UTRand() % (sizeof(msg) + 1u));
+        const size_t ctxLen = ((n % 4u) == 0u) ? 0u :
+                              (((n % 4u) == 1u) ? 255u : (_UTRand() % 256u));
+        size_t len;
+        int det;
+        EVP_PKEY_CTX *kctx;
+        EVP_PKEY_CTX *sctx;
+        EVP_PKEY *pkey = NULL;
+        OSSL_PARAM params[3];
+
+        _UTRandBytes(seed, sizeof(seed));
+        _UTRandBytes(msg, sizeof(msg));
+        _UTRandBytes(ctx, sizeof(ctx));
+        SSFMLDSAExpandKey(set->p, seed, _utPk, set->pkSize, _utSk, set->skSize);
+        kctx = EVP_PKEY_CTX_new_from_name(NULL, name, NULL);
+        SSF_ASSERT((kctx != NULL) && (EVP_PKEY_fromdata_init(kctx) == 1));
+        params[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_DSA_SEED, seed,
+                                                      sizeof(seed));
+        params[1] = OSSL_PARAM_construct_end();
+        SSF_ASSERT(EVP_PKEY_fromdata(kctx, &pkey, EVP_PKEY_KEYPAIR, params) == 1);
+        EVP_PKEY_CTX_free(kctx);
+
+        params[0] = OSSL_PARAM_construct_octet_string(OSSL_SIGNATURE_PARAM_CONTEXT_STRING, ctx,
+                                                      ctxLen);
+        params[1] = OSSL_PARAM_construct_int(OSSL_SIGNATURE_PARAM_DETERMINISTIC, &det);
+        params[2] = OSSL_PARAM_construct_end();
+
+        /* Deterministic: the same bytes */
+        det = 1;
+        sctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+        SSF_ASSERT((sctx != NULL) && (EVP_PKEY_sign_message_init(sctx, alg, params) == 1));
+        len = set->sigSize;
+        SSF_ASSERT(EVP_PKEY_sign(sctx, _utSig2, &len, msg, msgLen) == 1);
+        EVP_PKEY_CTX_free(sctx);
+        SSF_ASSERT(len == set->sigSize);
+        SSF_ASSERT(SSFMLDSASignDeterministic(set->p, _utSk, set->skSize, msg, msgLen, ctx,
+                                             ctxLen, _utSig, set->sigSize) == true);
+        SSF_ASSERT(memcmp(_utSig, _utSig2, set->sigSize) == 0);
+
+        /* OpenSSL's hedged signature verifies here */
+        det = 0;
+        sctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+        SSF_ASSERT((sctx != NULL) && (EVP_PKEY_sign_message_init(sctx, alg, params) == 1));
+        len = set->sigSize;
+        SSF_ASSERT(EVP_PKEY_sign(sctx, _utSig2, &len, msg, msgLen) == 1);
+        EVP_PKEY_CTX_free(sctx);
+        SSF_ASSERT(memcmp(_utSig, _utSig2, set->sigSize) != 0);
+        SSF_ASSERT(SSFMLDSAVerify(set->p, _utPk, set->pkSize, msg, msgLen, ctx, ctxLen, _utSig2,
+                                  set->sigSize) == true);
+
+        /* Our hedged signature verifies there, and not once changed */
+        SSF_ASSERT(SSFMLDSASign(set->p, _utSk, set->skSize, msg, msgLen, ctx, ctxLen, _utSig,
+                                set->sigSize) == true);
+        sctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+        SSF_ASSERT((sctx != NULL) && (EVP_PKEY_verify_message_init(sctx, alg, params) == 1));
+        SSF_ASSERT(EVP_PKEY_verify(sctx, _utSig, set->sigSize, msg, msgLen) == 1);
+        EVP_PKEY_CTX_free(sctx);
+        _utSig[_UTRand() % set->sigSize] ^= 0x10u;
+        sctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+        SSF_ASSERT((sctx != NULL) && (EVP_PKEY_verify_message_init(sctx, alg, params) == 1));
+        SSF_ASSERT(EVP_PKEY_verify(sctx, _utSig, set->sigSize, msg, msgLen) != 1);
+        EVP_PKEY_CTX_free(sctx);
+        EVP_PKEY_free(pkey);
+    }
+    EVP_SIGNATURE_free(alg);
+}
+#endif /* SSF_MLDSA_OSSL_VERIFY */
+
+/* Contract checks of the signing functions, kept out of SSFMLDSAUnitTest so setjmp does not  */
+/* clobber its locals.                                                                         */
+static void _UTSignDBC(const _UTSet_t *set)
+{
+    static uint8_t seed[SSF_MLDSA_SEED_SIZE];
+    static uint8_t mu[SSF_MLDSA_MU_SIZE];
+    static SSFMLDSAContext_t context;
+    const SSFMLDSAParam_t p = set->p;
+    const size_t skLen = set->skSize;
+    const size_t sigLen = set->sigSize;
+
+    SSF_ASSERT_TEST(SSFMLDSASign(SSF_MLDSA_PARAM_MIN, _utSk, skLen, mu, 1, mu, 1, _utSig,
+                                 sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASign(SSF_MLDSA_PARAM_MAX, _utSk, skLen, mu, 1, mu, 1, _utSig,
+                                 sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASign(p, NULL, skLen, mu, 1, mu, 1, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASign(p, _utSk, skLen, NULL, 1, mu, 1, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASign(p, _utSk, skLen, mu, 1, NULL, 1, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASign(p, _utSk, skLen, mu, 1, _utSk, 256, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASign(p, _utSk, skLen, mu, 1, mu, 1, NULL, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASign(p, _utSk, skLen, mu, 1, mu, 1, _utSig, sigLen - 1u));
+    SSF_ASSERT_TEST(SSFMLDSASignDeterministic(p, NULL, skLen, mu, 1, mu, 1, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignDeterministic(p, _utSk, skLen, mu, 1, mu, 1, _utSig,
+                                              sigLen - 1u));
+    SSF_ASSERT_TEST(SSFMLDSASignFromSeed(SSF_MLDSA_PARAM_MAX, seed, mu, 1, mu, 1, _utSig,
+                                         sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, NULL, mu, 1, mu, 1, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, NULL, 1, mu, 1, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, mu, 1, _utSk, 256, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, mu, 1, mu, 1, NULL, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, mu, 1, mu, 1, _utSig, sigLen - 1u));
+    SSF_ASSERT_TEST(SSFMLDSASignMu(SSF_MLDSA_PARAM_MIN, _utSk, skLen, mu, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignMu(p, NULL, skLen, mu, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignMu(p, _utSk, skLen, NULL, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignMu(p, _utSk, skLen, mu, NULL, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignMu(p, _utSk, skLen, mu, _utSig, sigLen - 1u));
+    SSF_ASSERT_TEST(SSFMLDSASignMuDeterministic(SSF_MLDSA_PARAM_MAX, _utSk, skLen, mu, _utSig,
+                                                sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignMuDeterministic(p, NULL, skLen, mu, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignMuDeterministic(p, _utSk, skLen, NULL, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignMuDeterministic(p, _utSk, skLen, mu, NULL, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignMuDeterministic(p, _utSk, skLen, mu, _utSig, sigLen - 1u));
+
+    SSF_ASSERT_TEST(SSFMLDSASignBegin(NULL, p, _utSk, skLen, mu, 1));
+    SSF_ASSERT_TEST(SSFMLDSASignBegin(&context, SSF_MLDSA_PARAM_MIN, _utSk, skLen, mu, 1));
+    SSF_ASSERT_TEST(SSFMLDSASignBegin(&context, p, NULL, skLen, mu, 1));
+    SSF_ASSERT_TEST(SSFMLDSASignBegin(&context, p, _utSk, skLen, NULL, 1));
+    SSF_ASSERT_TEST(SSFMLDSASignBegin(&context, p, _utSk, skLen, _utSk, 256));
+
+    /* SignEnd: a context that is not begun, or begun for verifying, and bad arguments */
+    memset(&context, 0, sizeof(context));
+    SSF_ASSERT_TEST(SSFMLDSASignEnd(&context, _utSk, skLen, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignEndDeterministic(&context, _utSk, skLen, _utSig, sigLen));
+    SSFMLDSAVerifyBegin(&context, p, _utPk, set->pkSize, NULL, 0);
+    SSF_ASSERT_TEST(SSFMLDSASignEnd(&context, _utSk, skLen, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignEndDeterministic(&context, _utSk, skLen, _utSig, sigLen));
+    SSFMLDSADeInit(&context);
+    SSFMLDSASignBegin(&context, p, _utSk, skLen, NULL, 0);
+    SSF_ASSERT_TEST(SSFMLDSASignEnd(NULL, _utSk, skLen, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignEnd(&context, NULL, skLen, _utSig, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignEnd(&context, _utSk, skLen, NULL, sigLen));
+    SSF_ASSERT_TEST(SSFMLDSASignEnd(&context, _utSk, skLen, _utSig, sigLen - 1u));
+    SSF_ASSERT_TEST(SSFMLDSASignEndDeterministic(&context, _utSk, skLen, _utSig, sigLen - 1u));
+
+    /* A context begun for signing does not end a verification */
+    SSF_ASSERT_TEST(SSFMLDSAVerifyEnd(&context, _utPk, set->pkSize, _utSig, sigLen));
+    SSFMLDSADeInit(&context);
+#if SSF_MLDSA_CONFIG_ENABLE_44 != 1
+    SSF_ASSERT_TEST(SSFMLDSASign(SSF_MLDSA_PARAM_44, _utSk, skLen, mu, 1, mu, 1, _utSig,
+                                 sizeof(_utSig)));
+    SSF_ASSERT_TEST(SSFMLDSASignBegin(&context, SSF_MLDSA_PARAM_44, _utSk, skLen, mu, 1));
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_65 != 1
+    SSF_ASSERT_TEST(SSFMLDSASignMu(SSF_MLDSA_PARAM_65, _utSk, skLen, mu, _utSig,
+                                   sizeof(_utSig)));
+    SSF_ASSERT_TEST(SSFMLDSASignFromSeed(SSF_MLDSA_PARAM_65, seed, mu, 1, mu, 1, _utSig,
+                                         sizeof(_utSig)));
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_87 != 1
+    SSF_ASSERT_TEST(SSFMLDSASignDeterministic(SSF_MLDSA_PARAM_87, _utSk, skLen, mu, 1, mu, 1,
+                                              _utSig, sizeof(_utSig)));
+    SSF_ASSERT_TEST(SSFMLDSASignMuDeterministic(SSF_MLDSA_PARAM_87, _utSk, skLen, mu, _utSig,
+                                                sizeof(_utSig)));
+#endif
+}
 #endif /* SSF_MLDSA_CONFIG_ENABLE_SIGN */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1868,6 +2563,27 @@ void SSFMLDSAUnitTest(void)
 #endif
     }
     _UTKeyGenDBC(&_utSets[0]);
+
+    for (i = 0; i < UT_SET_COUNT; i++)
+    {
+#if SSF_MLDSA_UT_ACVP == 1
+        /* ---- E1: ACVP sigGen ---- */
+        _UTACVPSigGen(&_utSets[i]);
+#endif
+#if SSF_MLDSA_UT_WYCHEPROOF == 1
+        /* ---- E2, E5: Wycheproof sign ---- */
+        _UTWycheproofSign(&_utSets[i]);
+#endif
+        /* ---- E3: C2SP CCTV accumulated ---- */
+        _UTCCTVAccumulated(&_utSets[i]);
+        /* ---- E5..E8: limits, hedging, wipes, the stream ---- */
+        _UTSign(&_utSets[i]);
+#if SSF_MLDSA_OSSL_VERIFY == 1
+        /* ---- E4: OpenSSL both ways ---- */
+        _UTOpenSSLSign(&_utSets[i]);
+#endif
+    }
+    _UTSignDBC(&_utSets[0]);
 #endif /* SSF_MLDSA_CONFIG_ENABLE_SIGN */
 }
 

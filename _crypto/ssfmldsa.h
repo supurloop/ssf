@@ -124,6 +124,26 @@ bool SSFMLDSAKeyGen(SSFMLDSAParam_t p, uint8_t *pk, size_t pkSize,
 void SSFMLDSAExpandKey(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_SIZE],
                        uint8_t *pkOpt, size_t pkSize, uint8_t *skOpt, size_t skSize);
 bool SSFMLDSACheckSecretKey(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen);
+bool SSFMLDSASign(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen, const uint8_t *msgOpt,
+                  size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, uint8_t *sig,
+                  size_t sigSize);
+bool SSFMLDSASignDeterministic(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
+                               const uint8_t *msgOpt, size_t msgLen, const uint8_t *ctxOpt,
+                               size_t ctxLen, uint8_t *sig, size_t sigSize);
+bool SSFMLDSASignFromSeed(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_SIZE],
+                          const uint8_t *msgOpt, size_t msgLen, const uint8_t *ctxOpt,
+                          size_t ctxLen, uint8_t *sig, size_t sigSize);
+void SSFMLDSASignBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const uint8_t *sk,
+                       size_t skLen, const uint8_t *ctxOpt, size_t ctxLen);
+bool SSFMLDSASignEnd(SSFMLDSAContext_t *context, const uint8_t *sk, size_t skLen, uint8_t *sig,
+                     size_t sigSize);
+bool SSFMLDSASignEndDeterministic(SSFMLDSAContext_t *context, const uint8_t *sk, size_t skLen,
+                                  uint8_t *sig, size_t sigSize);
+bool SSFMLDSASignMu(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
+                    const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sig, size_t sigSize);
+bool SSFMLDSASignMuDeterministic(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
+                                 const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sig,
+                                 size_t sigSize);
 #endif /* SSF_MLDSA_CONFIG_ENABLE_SIGN */
 #endif /* SSF_MLDSA_ENABLE */
 
@@ -179,6 +199,20 @@ extern void (*_SSFMLDSAScrubTestHook)(const void *buf, size_t len);
 
 /* Test-only: true makes the module's entropy requests fail (KeyGen / Sign error paths). */
 extern bool _SSFMLDSAUTEntropyFail;
+
+#if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
+/* Sign_internal (FIPS 204 Algorithm 7) from mu on, with rnd given */
+bool _SSFMLDSAUTSignMuRnd(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
+                          const uint8_t mu[SSF_MLDSA_MU_SIZE], const uint8_t rnd[32],
+                          uint8_t *sig, size_t sigSize);
+
+/* Test-only: the signing loop's attempt limit (814 by default), the attempts the last     */
+/* signature took, and how many attempts were rejected by each test since the unit test   */
+/* last cleared them: ||z||, ||r0||, ||c t0||, more than omega hints.                      */
+extern uint32_t _SSFMLDSAUTAttemptLimit;
+extern uint32_t _SSFMLDSAUTAttempts;
+extern uint32_t _SSFMLDSAUTRejects[4];
+#endif /* SSF_MLDSA_CONFIG_ENABLE_SIGN */
 #endif /* SSF_MLDSA_ENABLE */
 #endif /* SSF_CONFIG_MLDSA_UNIT_TEST */
 

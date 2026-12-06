@@ -96,6 +96,12 @@
     <ClCompile Include="_crypto\ssfmlkem_ut.c">
       <Filter>_crypto</Filter>
     </ClCompile>
+    <ClCompile Include="..\_crypto\ssfmldsa.c">
+      <Filter>_crypto</Filter>
+    </ClCompile>
+    <ClCompile Include="_crypto\ssfmldsa_ut.c">
+      <Filter>_crypto</Filter>
+    </ClCompile>
     <ClCompile Include="_crypto\ssflms_ut.c">
       <Filter>_crypto</Filter>
     </ClCompile>
@@ -586,6 +592,9 @@
     <ClInclude Include="..\_crypto\ssfmlkem.h">
       <Filter>_crypto</Filter>
     </ClInclude>
+    <ClInclude Include="..\_crypto\ssfmldsa.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
     <ClInclude Include="..\_crypto\ssflms.h">
       <Filter>_crypto</Filter>
     </ClInclude>
@@ -767,6 +776,9 @@
       <Filter>_opt</Filter>
     </ClInclude>
     <ClInclude Include="..\_opt\ssfmlkem_opt.h">
+      <Filter>_opt</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_opt\ssfmldsa_opt.h">
       <Filter>_opt</Filter>
     </ClInclude>
     <ClInclude Include="..\_opt\ssflms_opt.h">

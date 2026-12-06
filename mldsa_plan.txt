@@ -35,8 +35,8 @@ Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
 Status     : DRAFT 2026-12-06. Decisions D01..D10 chosen by the user 2026-12-06, asked one at
              a time (section 2). Plan committed d8f1718.
              T01..T07 detailed plan (section 12) written 2026-12-06: U01..U07 chosen
-             2026-12-06, asked one at a time (U01 and U03 not as recommended). Nothing is
-             built.
+             2026-12-06, asked one at a time (U01 and U03 not as recommended).
+             T01 DONE 2026-12-06 (12.13). T02..T07 not started.
 
 Layout
   Section 1  Requirements: what FIPS 204 defines; what X.509, CMS and TLS need.
@@ -490,10 +490,11 @@ TDD. New module files plus integration wiring; no existing module's code changes
     the 1/256 together. The unit test also needs a plain inverse (constant R / 256 mod q
     = 16382) for the NTT identity checks; it is a test seam only. The zeta table holds
     zeta^BitRev8(i) R mod q; the test recomputes every entry from zeta = 1753.
-  - Reduce32(a) = a - ((a + 2^22) >> 23) q gives |r| <= 6283008 < q for every int32 a up
-    to 2^31 - 2^22 (checked at the extremes and on 400,000 random values); adding q where
-    the result is negative gives the canonical value the packing and rounding functions
-    use.
+  - Reduce32 (changed in T01, see 12.13): from q = 2^23 - 2^13 + 1, 2^23 = 2^13 - 1 mod q.
+    With a = hi 2^23 + lo (0 <= lo < 2^23, -256 <= hi <= 255), a = lo + 8191 hi mod q, a
+    value in [-2096896, 10477312]. One conditional add of q and one conditional subtract
+    of q then give the canonical value in [0, q) that the packing, rounding and inverse
+    NTT inputs use.
   - Signed shifts: right shifts of negative values are implementation-defined in C before
     C23. The module forms sign masks and the Montgomery high half through unsigned
     arithmetic and casts where that costs nothing, and the unit test asserts the behaviour
@@ -798,3 +799,46 @@ TDD. New module files plus integration wiring; no existing module's code changes
   So an expected ML-DSA-65 signature is about 54 M instructions of Keccak with the
   compact permutation and 13 M with the fast one, a verify about 9 M and 2 M. Transforms:
   about 46 per ML-DSA-65 signing attempt and 43 per verify.
+
+12.13 T01 RESULT (2026-12-06)
+  Built: _opt/ssfmldsa_opt.h, _crypto/ssfmldsa.h (constants, sizes, parameter enum, seams),
+  _crypto/ssfmldsa.c (arithmetic only, all static), unittest/_crypto/ssfmldsa_ut.c; wired
+  into ssfoptions.h, ssfport.h, unittest/main.c, the four ninja files, ssf.vcxproj and
+  .filters, and config-matrix features.sh (rows mldsa44, mldsa65only, mldsa87only, mldsaall,
+  mldsaverify; sha3off turns ML-DSA off; sha3fast also runs the ML-DSA test).
+  Provenance (rule P01, restated by the user at the start of T01): the code is written from
+  FIPS 204 and derivations made here. MontgomeryReduce is Algorithm 49; NTT and the inverse
+  are Algorithms 41 and 42; the rounding functions are Algorithms 35..40. The zeta table
+  was computed from zeta = 1753 and BitRev8. The 32-bit reduction, the lazy-reduction
+  bounds, the two inverse-NTT factors and the division-free Decompose are derived in 12.2
+  from q's form and the algorithms' definitions. The Reduce32 formula first written in
+  12.2 was a commonly used one and was replaced by the derived fold.
+  Functions: MontReduce, MontMul, Reduce32, Freeze, Centre (r mod+- q), NTT, InvNTT with
+  its final factor as an argument (41978 in the module, 16382 for the test's plain
+  inverse), MulAcc, Power2Round, Decompose, HighBits, LowBits, MakeHint, UseHint. Decompose
+  and UseHint take gamma2 as an argument and both gamma2 paths are always compiled (a few
+  dozen bytes), so the default build tests both.
+  Tests: A1 constants (zeta order, every table entry, the arithmetic-shift behaviour; the
+  module also refuses to compile where the shift is not arithmetic); A2 1.1 M Montgomery
+  reductions and 1 M 32-bit reductions with the extremes; A3 NTT against its definition
+  on 50 polynomials with the 9 q bound, plain inverse, 14 products against schoolbook
+  multiplication, accumulation; A4 Power2Round, Centre, Decompose, HighBits, LowBits and
+  UseHint for every r in [0, q) and both gamma2 against the algorithms as written with
+  division, MakeHint / UseHint for every r at z = +-gamma2 and +-1 and 2 M random pairs;
+  A5 (opt-in, SSF_MLDSA_UT_CCTV_FIELD) the C2SP exhaustive field vector: digest matches
+  f930...02c7.
+  Checks: red against stubs first. Host test 1.0 s. ASan + UBSan with the field vector
+  (-Wconversion, -Wshadow clean): pass, 9.4 s. qemu: aarch64, armhf, i686, m68k, mips,
+  mipsel, mips64, mips64el, mipsn32, mipsn32el, powerpc, riscv64 all pass. Cortex-M4 and
+  Cortex-M0+ compile with -Werror at -Os and -O2 (1.8 KB of text at -Os), no libgcc
+  multiply or divide calls. Set configurations 44 / 65 / 87 / all / none: pass; a value
+  of 2 is refused at compile time. ninja build: no warnings.
+  Seeded defects: 39, 35 caught. The four survivors move a Decompose multiplier by one
+  (2819 +- 1, 16401 +- 1): the quotient is then off by one for some r, and the two
+  correction steps that follow absorb it, so the function's result is unchanged for every
+  r in [0, q) (the exhaustive test is the proof). They change nothing.
+  Open: with the unit test compiled out, the arithmetic is unused until T03..T05 call it
+  (nine "defined but not used" warnings in that build until then). The full ./ssf suite
+  was not run (spot checks only). Not done here: stack-usage ranges and the sha3-cost
+  driver (T06), README rows (T07).
+

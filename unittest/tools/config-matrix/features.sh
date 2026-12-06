@@ -18,11 +18,11 @@
 # and ECDSA tests:
 #
 #   hmacsha3     SSF_HMAC_CONFIG_ENABLE_SHA3 1 (HMAC-SHA3 and HKDF-SHA3; off by default)
-#   sha3off      SSF_SHA3_CONFIG_ENABLE 0 (ssfsha3 compiled to nothing; ML-KEM and the LMS
-#                SHAKE families, which need it, off too; also runs the LMS, X.509 and CMS
+#   sha3off      SSF_SHA3_CONFIG_ENABLE 0 (ssfsha3 compiled to nothing; ML-KEM, ML-DSA and the
+#                LMS SHAKE families, which need it, off too; also runs the LMS, X.509 and CMS
 #                tests)
 #   sha3fast     SSF_SHA3_CONFIG_FAST_PERMUTATION 1 (the fused-round Keccak-f[1600] under every
-#                SHA-3 user; also runs the ML-KEM test)
+#                SHA-3 user; also runs the ML-KEM and ML-DSA tests)
 #
 # ML-KEM parameter sets (ssfmlkem; default 768 and 1024); these rows run only the ML-KEM test:
 #
@@ -30,6 +30,15 @@
 #   mlkem768     SSF_MLKEM_CONFIG_ENABLE_768 1, 512 0, 1024 0
 #   mlkem1024    SSF_MLKEM_CONFIG_ENABLE_1024 1, 512 0, 768 0
 #   mlkemall     all three sets
+#
+# ML-DSA parameter sets (ssfmldsa; default 65 and 87, signing built); these rows run only the
+# ML-DSA test:
+#
+#   mldsa44      SSF_MLDSA_CONFIG_ENABLE_44 1, 65 0, 87 0
+#   mldsa65only  SSF_MLDSA_CONFIG_ENABLE_65 1, 44 0, 87 0
+#   mldsa87only  SSF_MLDSA_CONFIG_ENABLE_87 1, 44 0, 65 0
+#   mldsaall     all three sets
+#   mldsaverify  SSF_MLDSA_CONFIG_ENABLE_SIGN 0 (verify-only module), all three sets
 #
 # LMS / HSS hash families and levels (ssflms; default all four families, 8 levels); these rows
 # run the LMS, X.509 and CMS tests (HSS certificates and key files, lms_plan.txt 12;
@@ -162,6 +171,7 @@ esac
 # name|MACRO=value ... (each MACRO's #define in its _opt header is rewritten to the value)
 RSA_OFF="SSF_RSA_CONFIG_ENABLE_2048=0 SSF_RSA_CONFIG_ENABLE_3072=0 SSF_RSA_CONFIG_ENABLE_4096=0"
 MLKEM_OFF="SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM_CONFIG_ENABLE_1024=0"
+MLDSA_OFF="SSF_MLDSA_CONFIG_ENABLE_44=0 SSF_MLDSA_CONFIG_ENABLE_65=0 SSF_MLDSA_CONFIG_ENABLE_87=0"
 LMS_SHA256_OFF="SSF_LMS_CONFIG_ENABLE_SHA256_M32=0 SSF_LMS_CONFIG_ENABLE_SHA256_M24=0"
 LMS_SHAKE_OFF="SSF_LMS_CONFIG_ENABLE_SHAKE_M32=0 SSF_LMS_CONFIG_ENABLE_SHAKE_M24=0"
 VARIANTS="
@@ -174,12 +184,17 @@ signoff|SSF_ECDSA_CONFIG_ENABLE_SIGN=0
 fb256off|SSF_EC_CONFIG_FIXED_BASE_P256=0
 fb384off|SSF_EC_CONFIG_FIXED_BASE_P384=0
 hmacsha3|SSF_HMAC_CONFIG_ENABLE_SHA3=1
-sha3off|SSF_SHA3_CONFIG_ENABLE=0 $MLKEM_OFF $LMS_SHAKE_OFF
+sha3off|SSF_SHA3_CONFIG_ENABLE=0 $MLKEM_OFF $MLDSA_OFF $LMS_SHAKE_OFF
 sha3fast|SSF_SHA3_CONFIG_FAST_PERMUTATION=1
 mlkem512|SSF_MLKEM_CONFIG_ENABLE_512=1 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM_CONFIG_ENABLE_1024=0
 mlkem768|SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=1 SSF_MLKEM_CONFIG_ENABLE_1024=0
 mlkem1024|SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM_CONFIG_ENABLE_1024=1
 mlkemall|SSF_MLKEM_CONFIG_ENABLE_512=1 SSF_MLKEM_CONFIG_ENABLE_768=1 SSF_MLKEM_CONFIG_ENABLE_1024=1
+mldsa44|SSF_MLDSA_CONFIG_ENABLE_44=1 SSF_MLDSA_CONFIG_ENABLE_65=0 SSF_MLDSA_CONFIG_ENABLE_87=0
+mldsa65only|SSF_MLDSA_CONFIG_ENABLE_44=0 SSF_MLDSA_CONFIG_ENABLE_65=1 SSF_MLDSA_CONFIG_ENABLE_87=0
+mldsa87only|SSF_MLDSA_CONFIG_ENABLE_44=0 SSF_MLDSA_CONFIG_ENABLE_65=0 SSF_MLDSA_CONFIG_ENABLE_87=1
+mldsaall|SSF_MLDSA_CONFIG_ENABLE_44=1 SSF_MLDSA_CONFIG_ENABLE_65=1 SSF_MLDSA_CONFIG_ENABLE_87=1
+mldsaverify|SSF_MLDSA_CONFIG_ENABLE_44=1 SSF_MLDSA_CONFIG_ENABLE_65=1 SSF_MLDSA_CONFIG_ENABLE_87=1 SSF_MLDSA_CONFIG_ENABLE_SIGN=0
 lmssha256|$LMS_SHAKE_OFF
 lmsm24|SSF_LMS_CONFIG_ENABLE_SHA256_M32=0 $LMS_SHAKE_OFF
 lmsshake|$LMS_SHA256_OFF
@@ -261,6 +276,7 @@ _opt_header() {
         SSF_HMAC_CONFIG_*)  echo _opt/ssfhmac_opt.h ;;
         SSF_SHA3_CONFIG_*)  echo _opt/ssfsha3_opt.h ;;
         SSF_MLKEM_CONFIG_*) echo _opt/ssfmlkem_opt.h ;;
+        SSF_MLDSA_CONFIG_*) echo _opt/ssfmldsa_opt.h ;;
         SSF_LMS_CONFIG_*) echo _opt/ssflms_opt.h ;;
         SSF_TLSC_CONFIG_*)  echo _opt/ssftlsc_opt.h ;;
         SSF_SM_MAX_ACTIVE_*) echo _opt/ssfsm_opt.h ;;
@@ -322,8 +338,9 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         sntpc*) vt="$SNTP_TESTS" ;;
         hmacsha3) vt="$HMAC_TESTS" ;;
         sha3off) vt="$HMAC_TESTS SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
-        sha3fast) vt="$HMAC_TESTS SSFMLKEMUnitTest" ;;
+        sha3fast) vt="$HMAC_TESTS SSFMLKEMUnitTest SSFMLDSAUnitTest" ;;
         mlkem*) vt="SSFMLKEMUnitTest" ;;
+        mldsa*) vt="SSFMLDSAUnitTest" ;;
         lms*) vt="SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         p256off) vt="$TESTS $HTTP_TESTS" ;;
         tlscpq*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;

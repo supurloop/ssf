@@ -71,6 +71,7 @@
 #include "ssfsha2.h"
 #include "ssfsha3.h"
 #include "ssfmlkem.h"
+#include "ssfmldsa.h"
 #include "ssflms.h"
 #include "ssfbn.h"
 #include "ssfchacha20.h"
@@ -155,6 +156,9 @@ SSFUnitTest_t unitTests[] =
 #if SSF_CONFIG_MLKEM_UNIT_TEST == 1
     { "ssfmlkem", "ML-KEM (FIPS 203)", SSFMLKEMUnitTest },
 #endif /* SSF_CONFIG_MLKEM_UNIT_TEST */
+#if SSF_CONFIG_MLDSA_UNIT_TEST == 1
+    { "ssfmldsa", "ML-DSA (FIPS 204)", SSFMLDSAUnitTest },
+#endif /* SSF_CONFIG_MLDSA_UNIT_TEST */
 #if SSF_CONFIG_LMS_UNIT_TEST == 1
     { "ssflms", "LMS / HSS verify (RFC 8554)", SSFLMSUnitTest },
 #endif /* SSF_CONFIG_LMS_UNIT_TEST */

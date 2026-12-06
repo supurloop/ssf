@@ -38,6 +38,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M07 implemented 2026-12-06 (19.5).
              SS-V01 detailed plan written 2026-12-06 (section 20); no new decisions.
              SS-V01 implemented 2026-12-06 (20.7).
+             SS-V02 detailed plan written 2026-12-06 (section 21); S37 open.
 
 Contents
   1. Use cases
@@ -1616,3 +1617,87 @@ double cut; on a plain and an encrypted volume. No new decisions.
   check (the start checks and window size already exclude stale sectors).
   All tests pass at P = 16, 8, 4, 2 and 1, with ASan/UBSan, encryption 0 (P = 16 and 1),
   thread support 0; full Linux binary, ssffsr-p1 and ssffsr-p1-asan build and pass.
+
+
+21. SS-V02 DETAILED PLAN: DECAY SUITE
+-------------------------------------
+TDD, mostly test. As ssffs FS-V02 (fs_plan section 27, D55): every bit of one sector's
+header and first records, plus seeded flips across the whole volume, each followed by a
+remount and an oracle check; exhaustive whole-volume run opt-in. Plain and encrypted.
+
+21.1 Scope
+  In : decay oracle and sweeps in ssffsr_ut.c; SSF_FSR_EXHAUSTIVE_UNIT_TEST (off) in
+       _opt/ssffsr_opt.h for every bit of the volume (the repo's convention, as ssffs);
+       the S37 change; timing and mutation results.
+  Out: endurance (SS-V03); docs (SS-M08, which records the accepted decay losses).
+
+21.2 Findings (probed 2026-12-06, P = 16 / 4 KB)
+  - Head sector header decays (S23 one copy): Mount takes the sector before it as the head
+    (it has the highest valid sequence), open, with the end at that sector's end. The lost
+    head's records (up to one sector) and its service records are gone (cursors regress:
+    those records are delivered again). The next open erases the lost sector and writes
+    sequence head + 1 again, the sequence the lost sector used, so the (sequence, position)
+    counter blocks repeat on the same positions: keystream reuse against any copy of flash
+    taken before the decay (residual risk of 19.5). S23 says the sequence is never reused.
+    Decision S37.
+  - A sector header inside the window decays: the window starts after it (S30 b); readers
+    get LOST for it and everything older. As decided; the suite checks it.
+  - A record header in the head decays (not the last record): Mount sees a torn tail
+    (S06/S29): the end moves back to that record, the head is closed. That record and every
+    later one in the head are lost (as S26 b loses the rest of any other sector for a
+    reader) and their offsets are used again by the next sector, which starts at the new
+    end. No wrong data: the old bytes stay unreachable until the sector is erased. As
+    decided; the suite checks it, no decision.
+  - The head's last record decays (payload or check): torn (S29), that record is lost,
+    head closed. A record header or payload decaying in any other sector: CORRUPT (S26 b,
+    the rest of that sector) or CORRUPT / AUTH_FAIL for that record only.
+  - A service record decays: that cursor falls back to the previous value (header or an
+    earlier service record): records delivered again, never skipped.
+  - 1 -> 0 flips in erased bytes: in the head's tail, the head is closed at Mount (S06);
+    in the spare, it is erased before use (isSpareBlank false). The simulator already lets
+    a program land on decayed bytes (FS-V02, SSF_FS_SIM_MAX_DECAYED = 8).
+  - Mount never writes (S28), so a flip never costs a program or erase at Mount.
+
+S37  Decay of the head sector's header (sequence reuse).
+     (a) Two header copies per sector (revisit S23): Mount takes copy 0, else copy 1; opens
+         program both. One flipped bit then never loses a sector or its sequence; S30's
+         loss of older sectors also needs two flips in one header region. Format change
+         (v1 not yet released): record area at roundup(192, P); +96 bytes per sector
+         (2.3% of a 4 KB sector, 0.15% of 64 KB); one more header program per open.
+     (b) Skip the lost sequence: when the sector after the head is not blank and has no
+         valid header, Mount closes the head and the next open uses sequence head + 2 and
+         sets header flag bit 1 ("previous sector is sequence - 2"); the window walk and
+         readers step back by 2 over that sector. No space cost; the head's records are
+         still lost on one flip (as S30's accepted per-sector loss). Also covers a torn
+         erase or torn header program there (harmless extra skip).
+     (c) Accept and document: one flip in the newest header loses the head's records and,
+         encrypted, lets an attacker with an older copy of flash XOR two plaintexts.
+     Recommend (b): it keeps the sequence unique (S08's nonce rule) at no space cost and
+     keeps S23 / S30's choice that one decayed header loses its sector. (a) if losing up
+     to a sector of the newest records to one bit matters more than 96 bytes per sector.
+
+21.3 Oracle (per flip: unmount, flip, remount, check, restore)
+  - Mount returns OK and does no program or erase (counters), or the flip is in the
+    newest header with the outcome per S37.
+  - Reading from the oldest: every record returned has the model's offset, length and
+    bytes; each other outcome is CORRUPT, AUTH_FAIL or LOST; END last. Records lost are
+    only: the record holding the flip; the rest of its sector (record header flip);
+    its sector and every older one (sector header flip, S30 b); the head's records from
+    the flip on (head record or head header flip).
+  - Every cursor is at most its model value and at least the value in the oldest window
+    sector's header (regression only).
+  - Follow-up: Appends that open two new sectors succeed and read back; every sequence the
+    volume ever wrote (tracked before the flip) is below the new head's (S37 a/b); an
+    encrypted run also checks via the counter hook that no (sequence, position) repeats.
+
+21.4 Sweeps
+  - Normal run: every bit of one window sector's header and its first 4 records (header,
+    payload, check, a service record), every bit of the head header, plus 500 seeded flips
+    anywhere and 500 in programmed bytes; plain and encrypted (encrypted 200 + 200).
+  - SSF_FSR_EXHAUSTIVE_UNIT_TEST 1: every bit of the volume, both volumes; timing recorded.
+
+21.5 Done when
+  Passes at P = 16 and P = 1, ASan/UBSan, encryption 0, full Linux build; timing recorded;
+  mutation check of the S37 change and of the oracle (a Mount that keeps the decayed head
+  open, a reader returning a record without its check, a cursor taken from a bad record).
+

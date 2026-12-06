@@ -30,7 +30,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M03 implemented 2026-12-06 (15.5).
              SS-M04 detailed plan written 2026-12-06 (section 16); S31 (a), S32 (a) approved.
              SS-M04 implemented 2026-12-06 (16.5).
-             SS-M05 detailed plan written 2026-12-06 (section 17); S33, S34 for review.
+             SS-M05 detailed plan written 2026-12-06 (section 17); S33 (a), S34 (b) approved.
 
 Contents
   1. Use cases
@@ -1251,6 +1251,7 @@ One commit, TDD: ReadRecord and Service (ReaderInit, Tell, ServiceTell exist sin
   - Service record space: RECORD_SIZE(8, 4) = 20 bytes rounded to P (32 at P = 16).
 
 S33  Service when the head has no room for the service record.
+     APPROVED 2026-12-06: (a), the cursor goes in the new sector's header.
      (a) Open the next sector with the new cursor in its header and write no record: the
          header program is atomic, so the cursor moves with the open.
      (b) Open the next sector as for any record, then write the service record in it.
@@ -1258,6 +1259,10 @@ S33  Service when the head has no room for the service record.
      any header. Same erase cost as (b).
 
 S34  Checking that throughOffset is a record boundary.
+     APPROVED 2026-12-06: (b), checked, with this rule added in review: the check asserts
+     only when it finds the offset inside a record. A header it cannot read or decode on
+     the way (decay) ends the walk and the offset is accepted, so flash corruption never
+     turns a correct call into an assert (a wrong offset comes only from an app bug).
      (a) Trust the caller (DBC: at most end); the documented use passes Tell(reader).
      (b) Check it: find the sector and walk its record headers to the offset (one header
          read per record up to it); not a boundary: SSF_REQUIRE.

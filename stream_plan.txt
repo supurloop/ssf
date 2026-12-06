@@ -14,7 +14,10 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M01 detailed plan written 2026-12-06 (section 12); S13 (c) approved.
              2026-12-06 by request: record access and non-volatile service tracking
              (SR12..SR15, section 13, decisions S17..S22). S03 reopened; S14, S15 on hold
-             until section 13 is settled.
+             until section 13 is settled. S17 (a), S18 (b), S19 (a) approved 2026-12-06.
+             2026-12-06 by request: firmware (U3) out of scope, to a raw bootloader slot;
+             ssffss is for logs only. RING is the only mode (S02, S20); record view only
+             (S22 dropped); an Append is one record (S05 amended).
 
 Contents
   1. Use cases
@@ -40,7 +43,10 @@ U1  Event log. Small records (tens to hundreds of bytes), appended irregularly; 
 U2  Data log. Periodic samples, appended continuously, possibly at a high rate; read by an
     uploader that may lag far behind; oldest data dropped when full. Even wear matters most
     here: this is the highest-volume writer on the device.
-U3  Firmware image. One image written by a downloader (in chunks as they arrive, possibly
+U3  [OUT OF SCOPE 2026-12-06: firmware goes in a raw slot in the bootloader's own format,
+    which a bootloader reads without file system code; a slot-writer helper may be planned
+    separately. Kept here for the record.]
+    Firmware image. One image written by a downloader (in chunks as they arrive, possibly
     across power cuts and reboots), read back to verify its signature, then read by the
     installer. Must never silently drop data: a full volume is an error. Each new download
     starts the volume over. A/B slots are two volumes.
@@ -60,7 +66,7 @@ SR03 Interleaved access. Any number of readers, each at its own position, interl
      with one writer. A reader never returns uncommitted data.
 SR04 Overwrite of the oldest data (U1, U2): when full, Append erases the oldest sector and
      continues. A reader whose data was overwritten is told how many bytes it lost.
-SR05 Bounded mode (U3): when full, Append fails and drops nothing.
+SR05 [DROPPED 2026-12-06 with U3] Bounded mode: when full, Append fails, drops nothing.
 SR06 Even wear across the volume's sectors for any write pattern (U1, U2).
 SR07 Optional encryption and authentication, per volume, compile-time enabled, with the
      same key model as ssffs (32-byte key, HKDF-derived keys, key check value).
@@ -70,6 +76,8 @@ SR09 Typical geometry: NOR flash, 64 KB erase sectors, program unit 1 byte (some
      programmed once between erases.
 SR10 Blocking first pass, structured so erases can later run in the background (the
      non-blocking follow-on of fs_plan.txt section 16).
+SR11 Same port interface as ssffs (read, program, erase with ctx and volume-relative
+     offsets), so one port serves both modules on separate sector ranges.
 SR12 Record reads (U1, U2): a record written by one Append is read back whole and
      atomically, without the caller knowing its length beforehand.
 SR13 The oldest record (oldest not yet serviced, SR15) can be read without the caller
@@ -78,8 +86,6 @@ SR14 Several of the oldest records can be read in one go.
 SR15 Service tracking: a helper records which records have been serviced (e.g. uploaded).
      The tracking is non-volatile and power-fail safe. It may use its own sectors or be
      integrated into ssffss's records and headers.
-SR11 Same port interface as ssffs (read, program, erase with ctx and volume-relative
-     offsets), so one port serves both modules on separate sector ranges.
 
 
 3. MODEL
@@ -205,6 +211,8 @@ S01  Streams per volume.
      complexity comes back. Cost of (a): sectors are not shared between streams.
 
 S02  Full-volume behaviour.
+     AMENDED 2026-12-06 by request (S20, U3 out of scope): RING is the only mode; no mode
+     field or Format argument.
      APPROVED 2026-12-06: (a), ring or bounded per volume, chosen at Format.
      (a) Per volume, chosen at Format and stored in the header: ring (drop oldest) or
          bounded (Append fails FULL).
@@ -238,6 +246,8 @@ S04  Reset and Seek.
      old data on flash (sanitize).
 
 S05  Record size and Append atomicity.
+     AMENDED 2026-12-06 (SR12, U3 out of scope): an Append is exactly one record; dataLen
+     above SSF_FSS_MAX_RECORD is an SSF_REQUIRE failure (as ssffs WriteFile), no splitting.
      APPROVED 2026-12-06: (a), maximum record an _opt option (default 4 KB).
      (a) Maximum record length an _opt option (default 4 KB, u16 length). An Append up to
          the maximum is atomic; a longer Append is split and a cut keeps a whole-record
@@ -573,6 +583,7 @@ them (e.g. after the upload is acknowledged). A power cut between handling and s
 re-delivers those records: at-least-once delivery.
 
 S17  Order of servicing.
+     APPROVED 2026-12-06: (a), in order; one service cursor per consumer.
      (a) In order (FIFO): servicing moves the cursor forward over a prefix; "serviced"
          means "before the cursor". One 64-bit offset per consumer describes the state.
      (b) Any order: each record is serviced individually (e.g. retry one failed upload
@@ -583,6 +594,7 @@ S17  Order of servicing.
      the oldest to find unserviced ones after a reboot (up to the whole volume).
 
 S18  How many consumers are tracked.
+     APPROVED 2026-12-06: (b), SSF_FSS_MAX_CONSUMERS, default 1, max 4.
      (a) One service cursor per volume.
      (b) Up to SSF_FSS_MAX_CONSUMERS (_opt, e.g. default 1, max 4), each with its own
          cursor (e.g. a cloud uploader and a local diagnostic port).
@@ -591,6 +603,7 @@ S18  How many consumers are tracked.
      slots up to the maximum.
 
 S19  Where the tracking is stored.
+     APPROVED 2026-12-06: (a), service records in the ring; cursors in sector headers.
      (a) Integrated, in the ring: servicing appends a small service record ("consumer c
          serviced through offset X"), and each sector header, when its sector opens,
          carries every consumer's cursor. Mount reads the head sector's header and then
@@ -610,6 +623,8 @@ S19  Where the tracking is stored.
      Servicing in batches (e.g. after each upload) keeps its space cost small.
 
 S20  What the ring does with unserviced records when full.
+     DECIDED 2026-12-06 by request: RING only. A full ring drops the oldest sector whether
+     or not it is serviced; a consumer whose cursor was dropped is told LOST.
      (a) Three modes per volume (extends S02): RING drops the oldest sector whatever its
          state (a lagging consumer is told LOST); RING_SERVICED drops only serviced data and
          returns FULL when the oldest sector still holds unserviced records; BOUNDED never
@@ -631,6 +646,7 @@ S21  Record read API.
      cursor (ReaderInit argument), so SR13 needs no offset.
 
 S22  Byte reads for firmware (U3).
+     DROPPED 2026-12-06 with U3: record view only; no byte Read.
      (a) Keep the byte view as well: Read (bytes across record boundaries) and Seek to any
          byte offset, for installers that read the image as a byte stream.
      (b) Record view only: the downloader appends chunks as records; the installer reads

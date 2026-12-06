@@ -37,7 +37,8 @@ Status     : DRAFT 2026-12-06. Decisions D01..D10 chosen by the user 2026-12-06,
              T01..T07 detailed plan (section 12) written 2026-12-06: U01..U07 chosen
              2026-12-06, asked one at a time (U01 and U03 not as recommended).
              T01 DONE 2026-12-06 (12.13, commit 39c0f9b). T02 DONE 2026-12-06 (12.14, commit
-             d69934e). T03 DONE 2026-12-06 (12.15). T04..T07 not started.
+             d69934e). T03 DONE 2026-12-06 (12.15, commit 19d9b20).
+             T04 DONE 2026-12-06 (12.16). T05..T07 not started.
 
 Layout
   Section 1  Requirements: what FIPS 204 defines; what X.509, CMS and TLS need.
@@ -927,4 +928,39 @@ TDD. New module files plus integration wiring; no existing module's code changes
     (b) removing VerifyEnd's role check; there is no signing role yet.
   Open: (a) and (b) above; the "defined but not used" warnings of a build without the
   unit test are down to the signing-only functions and remain until T05.
+
+12.16 T04 RESULT (2026-12-06)
+  Built, under SSF_MLDSA_CONFIG_ENABLE_SIGN: ComputeT (row i of t = A s1 + s2, rounded,
+  with s1 / s2 either sampled from rho' or unpacked from a secret key; two polynomials);
+  KeyGen_internal as designed in 12.3 (tr hashed as the rows of t1 are made; either output
+  may be omitted); SSFMLDSAKeyGen (pk and the 32-byte seed; false with both outputs zero
+  on entropy failure); SSFMLDSAExpandKey (pk, sk or both; at least one is required);
+  SSFMLDSACheckSecretKey (length, s1 / s2 ranges, and t0 and tr re-derived from rho, s1,
+  s2; K cannot be checked; the checks accumulate and the result is taken once).
+  Vectors: tools/acvp_data/mldsa/ML-DSA-keyGen-FIPS204/internalProjection.json added to
+  gen_acvp_mldsa.py; 25 tests per set stored as seed, SHA-256(pk), SHA-256(sk) (U06).
+  The generator confirms with openssl genpkey that each seed gives the file's pk and sk.
+  Tests: D1 ACVP keyGen, all 75, with CheckSecretKey on each generated key; D2 KeyGen
+  (fresh seeds, pk matches the seed), ExpandKey with both outputs and each alone, no
+  write past the outputs, sk layout (rho, tr = H(pk)); CheckSecretKey: lengths, rho / tr /
+  t0 changed, K changed (accepted, by design), the first coefficient of every s1 and s2
+  polynomial moved in range and out of range, another set's key; keys with an in-range
+  or out-of-range coefficient whose t0 and tr were rewritten to match (computed with the
+  arithmetic seams, apart from the key code): in range accepted, out of range refused;
+  wipe counts by size for ExpandKey, KeyGen, CheckSecretKey; entropy failure; contract
+  checks. D3 OpenSSL (EVP, 4.0.3): 100 seeds per set, pk and sk byte-identical.
+  Checks: host test 1.3 s. ASan + UBSan with all sets pass. qemu on the 12 cross targets
+  pass (no OpenSSL there). Cortex-M4 / M0+ -Werror at -Os and -O2: 6.0 KB of text at -Os;
+  frames KeyGen_internal 2.8 KB, CheckSecretKey 2.7 KB (deepest path about 3.4 KB;
+  target 5 KB). Configurations 44 / 65 / 87 / all / none and all sets with
+  SSF_MLDSA_CONFIG_ENABLE_SIGN 0 pass. gcov with all sets: 100% of 470 lines, every
+  branch executed, 98.2% taken both ways. ninja build without warnings. Full ./ssf not
+  run.
+  Seeded defects: 34; 27 caught at first. Six survivors were real gaps, closed with new
+  tests: five showed that nothing tested CheckSecretKey's range check on its own (an
+  out-of-range coefficient also breaks t0 and tr, which hid it; the rewritten-key test
+  above separates them), one that the wipe test could not tell the seeds' wipe from the
+  samplers'. The last survivor packs s1 on another row's pass and changes nothing. 33 of
+  34 are caught now.
+  Open: unchanged from 12.15 (the two VerifyEnd items wait for T05).
 

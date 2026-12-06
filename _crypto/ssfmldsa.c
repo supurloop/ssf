@@ -56,6 +56,9 @@
 void (*_SSFMLDSAScrubTestHook)(const void *buf, size_t len) = NULL;
 #define _SSF_MLDSA_SCRUB_HOOK(b) \
     do { if (_SSFMLDSAScrubTestHook != NULL) _SSFMLDSAScrubTestHook(&(b), sizeof(b)); } while (0)
+
+/* Test-only: true makes the module's entropy requests fail. */
+bool _SSFMLDSAUTEntropyFail = false;
 #else
 #define _SSF_MLDSA_SCRUB_HOOK(b) do { } while (0)
 #endif /* SSF_CONFIG_MLDSA_UNIT_TEST */
@@ -88,6 +91,11 @@ void (*_SSFMLDSAScrubTestHook)(const void *buf, size_t len) = NULL;
 #define SSF_MLDSA_T1_BITS (10u)                /* bitlen(q - 1) - d */
 #define SSF_MLDSA_T1_BYTES (320u)              /* One packed polynomial of t1 */
 #define SSF_MLDSA_W1_MAX_BYTES (192u)          /* One packed polynomial of w1, 6 bits each */
+#define SSF_MLDSA_T0_BITS (13u)                /* d */
+#define SSF_MLDSA_T0_BYTES (416u)              /* One packed polynomial of t0 */
+#define SSF_MLDSA_SK_K_OFFSET (32u)            /* Secret key: rho, then K */
+#define SSF_MLDSA_SK_TR_OFFSET (64u)           /* then tr */
+#define SSF_MLDSA_SK_S1_OFFSET (128u)          /* then s1, s2 and t0 */
 #define SSF_MLDSA_CONTEXT_MAGIC (0x4D4C4453ul) /* "MLDS" */
 #define SSF_MLDSA_ROLE_VERIFY (1u)
 #define SSF_MLDSA_ROLE_SIGN (2u)
@@ -929,6 +937,248 @@ void SSFMLDSADeInit(SSFMLDSAContext_t *context)
     SSFSHAKEDeInit(&context->shake);
     SSFCryptSecureZero(context, sizeof(*context));
 }
+
+#if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
+/* Bits of one packed coefficient of s1 or s2: bitlen(2 eta) */
+#define _SSF_MLDSA_S_BITS(ps) ((uint8_t)(((ps)->eta == 2u) ? 3u : 4u))
+/* Bytes of one packed polynomial of s1 or s2 */
+#define _SSF_MLDSA_S_BYTES(ps) ((SSF_MLDSA_N * (size_t)_SSF_MLDSA_S_BITS(ps)) / 8u)
+/* Offsets of s2 and t0 in the secret key */
+#define _SSF_MLDSA_SK_S2_OFFSET(ps) \
+    (SSF_MLDSA_SK_S1_OFFSET + ((size_t)(ps)->l * _SSF_MLDSA_S_BYTES(ps)))
+#define _SSF_MLDSA_SK_T0_OFFSET(ps) \
+    (_SSF_MLDSA_SK_S2_OFFSET(ps) + ((size_t)(ps)->k * _SSF_MLDSA_S_BYTES(ps)))
+
+/* --------------------------------------------------------------------------------------------- */
+/* Fills buf with len bytes from the port's entropy source; false if none are available.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFMLDSAEntropy(uint8_t *buf, size_t len)
+{
+#if SSF_CONFIG_MLDSA_UNIT_TEST == 1
+    /* Is the unit test simulating an entropy failure? */
+    if (_SSFMLDSAUTEntropyFail)
+    {
+        /* Yes, fail */
+        return false;
+    }
+#endif
+    return SSFPortGetEntropy(buf, (uint16_t)len);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Row i of t = A s1 + s2, rounded (FIPS 204 Algorithm 6 lines 5 and 6): t1[i] in acc, t0[i] in  */
+/* work. s1 and s2 are sampled from rhoPrimeOpt (and, with skOutOpt, packed into that secret     */
+/* key as they are first sampled), or, with rhoPrimeOpt NULL, unpacked from secret key skInOpt.  */
+/* Returns non-zero if an unpacked coefficient was outside [-eta, eta]. s1 is sampled or         */
+/* unpacked again for every row, so only two polynomials are held.                               */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFMLDSAComputeT(const _SSFMLDSAParams_t *ps, const uint8_t *rho,
+                                  const uint8_t *rhoPrimeOpt, const uint8_t *skInOpt,
+                                  uint8_t *skOutOpt, uint32_t i, int32_t acc[SSF_MLDSA_N],
+                                  int32_t work[SSF_MLDSA_N])
+{
+    const uint8_t sBits = _SSF_MLDSA_S_BITS(ps);
+    const size_t sLen = _SSF_MLDSA_S_BYTES(ps);
+    const size_t s2Off = _SSF_MLDSA_SK_S2_OFFSET(ps) + (i * sLen);
+    uint32_t bad = 0;
+    uint32_t j;
+    uint32_t n;
+
+    /* acc = sum over j of A[i][j] o NTT(s1[j]), carrying 2^-32; at most l q in magnitude */
+    memset(acc, 0, SSF_MLDSA_N * sizeof(int32_t));
+    for (j = 0; j < ps->l; j++)
+    {
+        const size_t s1Off = SSF_MLDSA_SK_S1_OFFSET + (j * sLen);
+
+        if (rhoPrimeOpt != NULL)
+        {
+            _SSFMLDSARejBoundedPoly(work, rhoPrimeOpt, (uint16_t)j, ps->eta);
+            if ((skOutOpt != NULL) && (i == 0u))
+            {
+                _SSFMLDSAPack(&skOutOpt[s1Off], work, SSF_MLDSA_N, sBits, ps->eta, true);
+            }
+        }
+        else
+        {
+            bad |= _SSFMLDSAUnpack(work, &skInOpt[s1Off], SSF_MLDSA_N, sBits, ps->eta, true,
+                                   2u * (uint32_t)ps->eta);
+        }
+        _SSFMLDSANTT(work);
+        _SSFMLDSARejNTTMulAcc(acc, rho, (uint8_t)j, (uint8_t)i, work);
+    }
+    for (n = 0; n < SSF_MLDSA_N; n++) acc[n] = _SSFMLDSAFreeze(acc[n]);
+    _SSFMLDSAInvNTT(acc, SSF_MLDSA_INVNTT_PRODUCT);
+
+    /* work = s2[i] */
+    if (rhoPrimeOpt != NULL)
+    {
+        _SSFMLDSARejBoundedPoly(work, rhoPrimeOpt, (uint16_t)(ps->l + i), ps->eta);
+        if (skOutOpt != NULL)
+        {
+            _SSFMLDSAPack(&skOutOpt[s2Off], work, SSF_MLDSA_N, sBits, ps->eta, true);
+        }
+    }
+    else
+    {
+        bad |= _SSFMLDSAUnpack(work, &skInOpt[s2Off], SSF_MLDSA_N, sBits, ps->eta, true,
+                               2u * (uint32_t)ps->eta);
+    }
+
+    /* (t1, t0) = Power2Round(A s1 + s2) */
+    for (n = 0; n < SSF_MLDSA_N; n++)
+    {
+        acc[n] = _SSFMLDSAPower2Round(_SSFMLDSAFreeze(acc[n] + work[n]), &work[n]);
+    }
+    return bad;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* ML-DSA.KeyGen_internal (FIPS 204 Algorithm 6): expands seed xi to the public key and / or the */
+/* secret key; either output may be NULL. One row of t at a time, tr hashed as the rows of t1    */
+/* are made.                                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMLDSAKeyGenInternal(const _SSFMLDSAParams_t *ps,
+                                    const uint8_t xi[SSF_MLDSA_SEED_SIZE], uint8_t *pkOpt,
+                                    uint8_t *skOpt)
+{
+    int32_t acc[SSF_MLDSA_N];
+    int32_t work[SSF_MLDSA_N];
+    SSFSHA3Context_t hash;
+    uint8_t seeds[SSF_MLDSA_RHO_SIZE + SSF_MLDSA_CRH_SIZE + 32u];   /* rho, rho', K */
+    uint8_t buf[SSF_MLDSA_T1_BYTES];
+    uint8_t kl[2];
+    uint32_t i;
+
+    /* (rho, rho', K) = H(xi || k || l, 128) */
+    kl[0] = ps->k;
+    kl[1] = ps->l;
+    SSFSHAKE256Begin(&hash);
+    SSFSHAKEAbsorb(&hash, xi, SSF_MLDSA_SEED_SIZE);
+    SSFSHAKEAbsorb(&hash, kl, sizeof(kl));
+    SSFSHAKESqueeze(&hash, seeds, sizeof(seeds));
+    SSFSHAKEDeInit(&hash);
+
+    if (pkOpt != NULL) memcpy(pkOpt, seeds, SSF_MLDSA_RHO_SIZE);
+    if (skOpt != NULL)
+    {
+        memcpy(skOpt, seeds, SSF_MLDSA_RHO_SIZE);
+        memcpy(&skOpt[SSF_MLDSA_SK_K_OFFSET], &seeds[SSF_MLDSA_RHO_SIZE + SSF_MLDSA_CRH_SIZE],
+               32u);
+    }
+
+    /* tr = H(pk, 64), pk = rho || t1 */
+    SSFSHAKE256Begin(&hash);
+    SSFSHAKEAbsorb(&hash, seeds, SSF_MLDSA_RHO_SIZE);
+    for (i = 0; i < ps->k; i++)
+    {
+        (void)_SSFMLDSAComputeT(ps, seeds, &seeds[SSF_MLDSA_RHO_SIZE], NULL, skOpt, i, acc,
+                                work);
+        _SSFMLDSAPack(buf, acc, SSF_MLDSA_N, SSF_MLDSA_T1_BITS, 0, false);
+        SSFSHAKEAbsorb(&hash, buf, sizeof(buf));
+        if (pkOpt != NULL)
+        {
+            memcpy(&pkOpt[SSF_MLDSA_RHO_SIZE + (i * SSF_MLDSA_T1_BYTES)], buf, sizeof(buf));
+        }
+        if (skOpt != NULL)
+        {
+            _SSFMLDSAPack(&skOpt[_SSF_MLDSA_SK_T0_OFFSET(ps) + (i * SSF_MLDSA_T0_BYTES)], work,
+                          SSF_MLDSA_N, SSF_MLDSA_T0_BITS, (int32_t)1 << (SSF_MLDSA_D - 1),
+                          true);
+        }
+    }
+    SSFSHAKESqueeze(&hash, buf, SSF_MLDSA_CRH_SIZE);
+    SSFSHAKEDeInit(&hash);
+    if (skOpt != NULL) memcpy(&skOpt[SSF_MLDSA_SK_TR_OFFSET], buf, SSF_MLDSA_CRH_SIZE);
+
+    _SSF_MLDSA_SCRUB(acc);
+    _SSF_MLDSA_SCRUB(work);
+    _SSF_MLDSA_SCRUB(seeds);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Generates a key pair (FIPS 204 Algorithm 1) as the public key and the 32-byte seed xi, which  */
+/* is the private key: sign with it directly or expand it with SSFMLDSAExpandKey. False, with    */
+/* both outputs zero, if the entropy source fails.                                               */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFMLDSAKeyGen(SSFMLDSAParam_t p, uint8_t *pk, size_t pkSize,
+                    uint8_t seed[SSF_MLDSA_SEED_SIZE])
+{
+    const _SSFMLDSAParams_t *ps = _SSFMLDSAGetParams(p);
+
+    SSF_REQUIRE(pk != NULL);
+    SSF_REQUIRE(pkSize >= ps->pkSize);
+    SSF_REQUIRE(seed != NULL);
+
+    /* Did the entropy source fail? */
+    if (!_SSFMLDSAEntropy(seed, SSF_MLDSA_SEED_SIZE))
+    {
+        /* Yes, zero the outputs and fail */
+        SSFCryptSecureZero(seed, SSF_MLDSA_SEED_SIZE);
+        memset(pk, 0, ps->pkSize);
+        return false;
+    }
+    _SSFMLDSAKeyGenInternal(ps, seed, pk, NULL);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Expands seed xi to the public key, the expanded secret key, or both (ML-DSA.KeyGen_internal). */
+/* --------------------------------------------------------------------------------------------- */
+void SSFMLDSAExpandKey(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_SIZE],
+                       uint8_t *pkOpt, size_t pkSize, uint8_t *skOpt, size_t skSize)
+{
+    const _SSFMLDSAParams_t *ps = _SSFMLDSAGetParams(p);
+
+    SSF_REQUIRE(seed != NULL);
+    SSF_REQUIRE((pkOpt != NULL) || (skOpt != NULL));
+    SSF_REQUIRE((pkOpt == NULL) || (pkSize >= ps->pkSize));
+    SSF_REQUIRE((skOpt == NULL) || (skSize >= ps->skSize));
+
+    _SSFMLDSAKeyGenInternal(ps, seed, pkOpt, skOpt);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sk is a consistent expanded secret key of parameter set p: the right length,  */
+/* s1 and s2 in [-eta, eta], and t0 and tr equal to the values that rho, s1 and s2 give. K       */
+/* cannot be checked: any value is a valid K. The time taken does not depend on which check      */
+/* fails.                                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFMLDSACheckSecretKey(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen)
+{
+    const _SSFMLDSAParams_t *ps = _SSFMLDSAGetParams(p);
+    int32_t acc[SSF_MLDSA_N];
+    int32_t work[SSF_MLDSA_N];
+    SSFSHA3Context_t hash;
+    uint8_t buf[SSF_MLDSA_T0_BYTES];
+    uint32_t bad = 0;
+    uint32_t i;
+
+    SSF_REQUIRE(sk != NULL);
+
+    if (skLen != ps->skSize) return false;
+
+    SSFSHAKE256Begin(&hash);
+    SSFSHAKEAbsorb(&hash, sk, SSF_MLDSA_RHO_SIZE);
+    for (i = 0; i < ps->k; i++)
+    {
+        bad |= _SSFMLDSAComputeT(ps, sk, NULL, sk, NULL, i, acc, work);
+        _SSFMLDSAPack(buf, acc, SSF_MLDSA_N, SSF_MLDSA_T1_BITS, 0, false);
+        SSFSHAKEAbsorb(&hash, buf, SSF_MLDSA_T1_BYTES);
+        _SSFMLDSAPack(buf, work, SSF_MLDSA_N, SSF_MLDSA_T0_BITS,
+                      (int32_t)1 << (SSF_MLDSA_D - 1), true);
+        bad |= SSFCryptCTMemEq(buf, &sk[_SSF_MLDSA_SK_T0_OFFSET(ps) + (i * SSF_MLDSA_T0_BYTES)],
+                               SSF_MLDSA_T0_BYTES) ? 0u : 1u;
+    }
+    SSFSHAKESqueeze(&hash, buf, SSF_MLDSA_CRH_SIZE);
+    SSFSHAKEDeInit(&hash);
+    bad |= SSFCryptCTMemEq(buf, &sk[SSF_MLDSA_SK_TR_OFFSET], SSF_MLDSA_CRH_SIZE) ? 0u : 1u;
+
+    _SSF_MLDSA_SCRUB(acc);
+    _SSF_MLDSA_SCRUB(work);
+    _SSF_MLDSA_SCRUB(buf);
+    return bad == 0u;
+}
+#endif /* SSF_MLDSA_CONFIG_ENABLE_SIGN */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test seams                                                                               */

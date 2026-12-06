@@ -117,6 +117,14 @@ bool SSFMLDSAVerifyMu(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen,
                       const uint8_t mu[SSF_MLDSA_MU_SIZE], const uint8_t *sig, size_t sigLen);
 bool SSFMLDSACheckPublicKey(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen);
 void SSFMLDSADeInit(SSFMLDSAContext_t *context);
+
+#if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
+bool SSFMLDSAKeyGen(SSFMLDSAParam_t p, uint8_t *pk, size_t pkSize,
+                    uint8_t seed[SSF_MLDSA_SEED_SIZE]);
+void SSFMLDSAExpandKey(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_SIZE],
+                       uint8_t *pkOpt, size_t pkSize, uint8_t *skOpt, size_t skSize);
+bool SSFMLDSACheckSecretKey(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen);
+#endif /* SSF_MLDSA_CONFIG_ENABLE_SIGN */
 #endif /* SSF_MLDSA_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -168,6 +176,9 @@ bool _SSFMLDSAUTVerifyInternal(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLe
 
 /* Test-only hook fired after a function wipes a secret workspace. */
 extern void (*_SSFMLDSAScrubTestHook)(const void *buf, size_t len);
+
+/* Test-only: true makes the module's entropy requests fail (KeyGen / Sign error paths). */
+extern bool _SSFMLDSAUTEntropyFail;
 #endif /* SSF_MLDSA_ENABLE */
 #endif /* SSF_CONFIG_MLDSA_UNIT_TEST */
 

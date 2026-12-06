@@ -34,6 +34,24 @@
 #include "ssfassert.h"
 #include "ssfmldsa.h"
 #include "ssfsha3.h"
+#include "ssfsha2.h"
+
+#if (SSF_CONFIG_HAVE_OPENSSL == 1) && (SSF_CONFIG_MLDSA_UNIT_TEST == 1)
+#include <openssl/opensslv.h>
+/* Are the OpenSSL headers 3.5 or later, the first with ML-DSA? */
+#if OPENSSL_VERSION_NUMBER >= 0x30500000L
+/* Yes, cross-check against OpenSSL */
+#define SSF_MLDSA_OSSL_VERIFY 1
+#include <openssl/evp.h>
+#include <openssl/params.h>
+#include <openssl/core_names.h>
+#else
+/* No, skip the OpenSSL cross-check */
+#define SSF_MLDSA_OSSL_VERIFY 0
+#endif
+#else
+#define SSF_MLDSA_OSSL_VERIFY 0
+#endif
 
 #if SSF_CONFIG_MLDSA_UNIT_TEST == 1
 #if SSF_MLDSA_ENABLE
@@ -1033,11 +1051,18 @@ static void _UTHints(uint8_t omega, uint8_t k)
 typedef struct
 {
     SSFMLDSAParam_t p;
+    uint32_t n;                 /* 44, 65 or 87 */
+    uint8_t k;
+    uint8_t l;
+    uint8_t eta;
     size_t pkSize;
+    size_t skSize;
     size_t sigSize;
 #if SSF_MLDSA_UT_ACVP == 1
     const SSFMLDSAACVPSigVer_t *acvpSigVer;
     uint32_t acvpSigVerCount;
+    const SSFMLDSAACVPKeyGen_t *acvpKeyGen;
+    uint32_t acvpKeyGenCount;
 #endif
 #if SSF_MLDSA_UT_WYCHEPROOF == 1
     const SSFMLDSAWycheproofVerify_t *wyVerify;
@@ -1046,7 +1071,8 @@ typedef struct
 } _UTSet_t;
 
 #if SSF_MLDSA_UT_ACVP == 1
-#define UT_SET_ACVP(n) _acvpMLDSA##n##SigVer, SSF_ACVP_MLDSA_##n##_SIGVER_COUNT,
+#define UT_SET_ACVP(n) _acvpMLDSA##n##SigVer, SSF_ACVP_MLDSA_##n##_SIGVER_COUNT, \
+                       _acvpMLDSA##n##KeyGen, SSF_ACVP_MLDSA_##n##_KEYGEN_COUNT,
 #else
 #define UT_SET_ACVP(n)
 #endif
@@ -1055,25 +1081,29 @@ typedef struct
 #else
 #define UT_SET_WY(n)
 #endif
-#define UT_SET(n) { SSF_MLDSA_PARAM_##n, SSF_MLDSA_##n##_PK_SIZE, SSF_MLDSA_##n##_SIG_SIZE, \
-                    UT_SET_ACVP(n) UT_SET_WY(n) }
+#define UT_SET(n, k, l, eta) { SSF_MLDSA_PARAM_##n, n##u, k, l, eta, SSF_MLDSA_##n##_PK_SIZE, \
+                              SSF_MLDSA_##n##_SK_SIZE, SSF_MLDSA_##n##_SIG_SIZE, \
+                              UT_SET_ACVP(n) UT_SET_WY(n) }
 
 static const _UTSet_t _utSets[] =
 {
 #if SSF_MLDSA_CONFIG_ENABLE_44 == 1
-    UT_SET(44),
+    UT_SET(44, 4u, 4u, 2u),
 #endif
 #if SSF_MLDSA_CONFIG_ENABLE_65 == 1
-    UT_SET(65),
+    UT_SET(65, 6u, 5u, 4u),
 #endif
 #if SSF_MLDSA_CONFIG_ENABLE_87 == 1
-    UT_SET(87),
+    UT_SET(87, 8u, 7u, 2u),
 #endif
 };
 #define UT_SET_COUNT (sizeof(_utSets) / sizeof(_utSets[0]))
 
 static uint8_t _utPk[SSF_MLDSA_MAX_PK_SIZE + 1u];
 static uint8_t _utSig[SSF_MLDSA_MAX_SIG_SIZE + 1u];
+static uint8_t _utSk[SSF_MLDSA_MAX_SK_SIZE + 1u];
+static uint8_t _utPk2[SSF_MLDSA_MAX_PK_SIZE + 1u];
+static uint8_t _utSk2[SSF_MLDSA_MAX_SK_SIZE + 1u];
 
 /* Verifies through Begin / Update / End with the message cut by chunking style c. */
 static bool _UTVerifyStream(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen,
@@ -1437,6 +1467,336 @@ static void _UTVerifyDBC(const _UTSet_t *set)
     SSF_ASSERT_TEST(SSFMLDSAMuEnd(&context, mu));
 }
 
+#if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
+/* --------------------------------------------------------------------------------------------- */
+/* T04: key generation                                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _utScrubPolys;     /* Wipes of one polynomial (1024 bytes) */
+static uint32_t _utScrubSeeds;     /* Wipes of the 128 bytes of rho, rho', K */
+static uint32_t _utScrubRows;      /* Wipes of a 416-byte packed row */
+
+/* Checks each wiped workspace is zero and counts the wipes by size. */
+static void _UTScrubHook(const void *buf, size_t len)
+{
+    const uint8_t *b = (const uint8_t *)buf;
+    size_t i;
+
+    for (i = 0; i < len; i++) SSF_ASSERT(b[i] == 0u);
+    if (len == (UT_N * sizeof(int32_t))) _utScrubPolys++;
+    if (len == 128u) _utScrubSeeds++;
+    if (len == 416u) _utScrubRows++;
+}
+
+static void _UTScrubReset(void)
+{
+    _utScrubPolys = 0;
+    _utScrubSeeds = 0;
+    _utScrubRows = 0;
+}
+
+/* Rewrites t0 and tr of secret key sk to match its rho, s1 and s2, whatever they hold,   */
+/* using the arithmetic seams: t = A s1 + s2 computed apart from the module's key code.   */
+static void _UTResealSk(const _UTSet_t *set, uint8_t *sk)
+{
+    static int32_t acc[UT_N];
+    static int32_t work[UT_N];
+    static uint8_t pk[SSF_MLDSA_MAX_PK_SIZE];
+    const uint8_t sBits = (set->eta == 2u) ? 3u : 4u;
+    const size_t sLen = 32u * (size_t)sBits;
+    const size_t s2Off = 128u + (set->l * sLen);
+    const size_t t0Off = s2Off + (set->k * sLen);
+    uint32_t i;
+    uint32_t j;
+    uint32_t n;
+
+    memcpy(pk, sk, 32);
+    for (i = 0; i < set->k; i++)
+    {
+        memset(acc, 0, sizeof(acc));
+        for (j = 0; j < set->l; j++)
+        {
+            (void)_SSFMLDSAUTUnpack(work, &sk[128u + (j * sLen)], UT_N, sBits, set->eta, true,
+                                    15u);
+            _SSFMLDSAUTNTT(work);
+            _SSFMLDSAUTRejNTTMulAcc(acc, sk, (uint8_t)j, (uint8_t)i, work);
+        }
+        for (n = 0; n < UT_N; n++) acc[n] = _SSFMLDSAUTFreeze(acc[n]);
+        _SSFMLDSAUTInvNTT(acc);
+        (void)_SSFMLDSAUTUnpack(work, &sk[s2Off + (i * sLen)], UT_N, sBits, set->eta, true, 15u);
+        for (n = 0; n < UT_N; n++)
+        {
+            acc[n] = _SSFMLDSAUTPower2Round(_SSFMLDSAUTFreeze(acc[n] + work[n]), &work[n]);
+        }
+        _SSFMLDSAUTPack(&pk[32u + (i * 320u)], acc, UT_N, 10u, 0, false);
+        _SSFMLDSAUTPack(&sk[t0Off + (i * 416u)], work, UT_N, 13u, 4096, true);
+    }
+    SSFSHAKE256(pk, set->pkSize, &sk[64], 64);
+}
+
+#if SSF_MLDSA_UT_ACVP == 1
+/* D1: ACVP keyGen, every test: the generated keys hash to the expected values. */
+static void _UTACVPKeyGen(const _UTSet_t *set)
+{
+    uint8_t hash[32];
+    uint32_t i;
+
+    for (i = 0; i < set->acvpKeyGenCount; i++)
+    {
+        const SSFMLDSAACVPKeyGen_t *t = &set->acvpKeyGen[i];
+
+        memset(_utPk, 0xA5, sizeof(_utPk));
+        memset(_utSk, 0xA5, sizeof(_utSk));
+        SSFMLDSAExpandKey(set->p, t->seed, _utPk, set->pkSize, _utSk, set->skSize);
+        SSFSHA256(_utPk, (uint32_t)set->pkSize, hash, sizeof(hash));
+        SSF_ASSERT(memcmp(hash, t->pkHash, sizeof(hash)) == 0);
+        SSFSHA256(_utSk, (uint32_t)set->skSize, hash, sizeof(hash));
+        SSF_ASSERT(memcmp(hash, t->skHash, sizeof(hash)) == 0);
+        SSF_ASSERT((_utPk[set->pkSize] == 0xA5u) && (_utSk[set->skSize] == 0xA5u));
+        SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize) == true);
+    }
+}
+#endif /* SSF_MLDSA_UT_ACVP */
+
+/* Returns CheckSecretKey of _utSk with byte pos XORed with x, restoring it after. */
+static bool _UTCheckSkChanged(const _UTSet_t *set, size_t pos, uint8_t x)
+{
+    bool r;
+
+    _utSk[pos] ^= x;
+    r = SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize);
+    _utSk[pos] ^= x;
+    return r;
+}
+
+/* D2: KeyGen, ExpandKey with either output omitted, and CheckSecretKey's refusals. */
+static void _UTKeyGen(const _UTSet_t *set)
+{
+    const uint8_t sBits = (set->eta == 2u) ? 3u : 4u;
+    const size_t sLen = 32u * (size_t)sBits;
+    const size_t s1Off = 128u;
+    const size_t s2Off = s1Off + (set->l * sLen);
+    const size_t t0Off = s2Off + (set->k * sLen);
+    uint8_t seed[SSF_MLDSA_SEED_SIZE];
+    uint8_t seed2[SSF_MLDSA_SEED_SIZE];
+    size_t pos;
+    uint32_t i;
+
+    SSF_ASSERT(t0Off + (set->k * 416u) == set->skSize);
+
+    /* KeyGen: a fresh seed each call; pk is the seed's public key */
+    memset(_utPk, 0xA5, sizeof(_utPk));
+    SSF_ASSERT(SSFMLDSAKeyGen(set->p, _utPk, set->pkSize, seed) == true);
+    SSF_ASSERT(_utPk[set->pkSize] == 0xA5u);
+    SSF_ASSERT(SSFMLDSAKeyGen(set->p, _utPk2, set->pkSize, seed2) == true);
+    SSF_ASSERT(memcmp(seed, seed2, sizeof(seed)) != 0);
+    SSF_ASSERT(memcmp(_utPk, _utPk2, set->pkSize) != 0);
+    SSF_ASSERT(SSFMLDSACheckPublicKey(set->p, _utPk, set->pkSize) == true);
+
+    /* ExpandKey: both outputs, and each alone, agree */
+    memset(_utPk2, 0xA5, sizeof(_utPk2));
+    memset(_utSk, 0xA5, sizeof(_utSk));
+    SSFMLDSAExpandKey(set->p, seed, _utPk2, set->pkSize, _utSk, set->skSize);
+    SSF_ASSERT(memcmp(_utPk, _utPk2, set->pkSize) == 0);
+    SSF_ASSERT((_utPk2[set->pkSize] == 0xA5u) && (_utSk[set->skSize] == 0xA5u));
+    memset(_utPk2, 0x5A, sizeof(_utPk2));
+    SSFMLDSAExpandKey(set->p, seed, _utPk2, set->pkSize, NULL, 0);
+    SSF_ASSERT(memcmp(_utPk, _utPk2, set->pkSize) == 0);
+    SSF_ASSERT(_utPk2[set->pkSize] == 0x5Au);
+    memset(_utSk2, 0x5A, sizeof(_utSk2));
+    SSFMLDSAExpandKey(set->p, seed, NULL, 0, _utSk2, set->skSize);
+    SSF_ASSERT(memcmp(_utSk, _utSk2, set->skSize) == 0);
+    SSF_ASSERT(_utSk2[set->skSize] == 0x5Au);
+
+    /* The secret key's layout: rho as in pk, and tr = H(pk) */
+    SSF_ASSERT(memcmp(_utSk, _utPk, 32) == 0);
+    SSFSHAKE256(_utPk, set->pkSize, _utSk2, 64);
+    SSF_ASSERT(memcmp(&_utSk[64], _utSk2, 64) == 0);
+
+    /* CheckSecretKey: the key, then each part changed */
+    SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize) == true);
+    SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize - 1u) == false);
+    SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize + 1u) == false);
+    SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, 0) == false);
+    SSF_ASSERT(_UTCheckSkChanged(set, 0u, 0x01u) == false);               /* rho */
+    SSF_ASSERT(_UTCheckSkChanged(set, 31u, 0x80u) == false);
+    SSF_ASSERT(_UTCheckSkChanged(set, 32u, 0x01u) == true);               /* K: any value */
+    SSF_ASSERT(_UTCheckSkChanged(set, 63u, 0x80u) == true);
+    SSF_ASSERT(_UTCheckSkChanged(set, 64u, 0x01u) == false);              /* tr */
+    SSF_ASSERT(_UTCheckSkChanged(set, 127u, 0x80u) == false);
+    for (pos = t0Off; pos < set->skSize; pos += 97u)                      /* t0 */
+    {
+        SSF_ASSERT(_UTCheckSkChanged(set, pos, 0x04u) == false);
+    }
+    SSF_ASSERT(_UTCheckSkChanged(set, set->skSize - 1u, 0x80u) == false);
+
+    /* s1 and s2: the first coefficient of each polynomial moved to another value in range  */
+    /* (t no longer matches), and to one out of range                                       */
+    for (i = 0; i < (uint32_t)set->l + set->k; i++)
+    {
+        uint8_t first;
+        uint8_t field;
+
+        pos = s1Off + (i * sLen);
+        first = _utSk[pos];
+        field = (uint8_t)(first & ((1u << sBits) - 1u));
+        if (set->eta == 2u)
+        {
+            /* Fields 0..4 are valid: 0 <-> 1 keeps it in range, 7 is out of range */
+            SSF_ASSERT(field <= 4u);
+            _utSk[pos] = (uint8_t)((first & 0xF8u) | ((field == 0u) ? 1u : 0u));
+            SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize) == false);
+            _utSk[pos] = (uint8_t)((first & 0xF8u) | 5u);
+            SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize) == false);
+            _utSk[pos] = (uint8_t)(first | 0x07u);
+            SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize) == false);
+        }
+        else
+        {
+            /* Fields 0..8 are valid: 0 <-> 1 keeps it in range, 9 and 15 are out of range */
+            SSF_ASSERT(field <= 8u);
+            _utSk[pos] = (uint8_t)((first & 0xF0u) | ((field == 0u) ? 1u : 0u));
+            SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize) == false);
+            _utSk[pos] = (uint8_t)((first & 0xF0u) | 9u);
+            SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize) == false);
+            _utSk[pos] = (uint8_t)(first | 0x0Fu);
+            SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize) == false);
+        }
+        _utSk[pos] = first;
+    }
+    SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize) == true);
+
+    /* A key whose t0 and tr were made to match an s1 or s2 coefficient that is out of     */
+    /* range is refused for the range alone; the same with a coefficient in range is       */
+    /* accepted, which shows the rewritten t0 and tr are the right ones                    */
+    for (i = 0; i < (uint32_t)set->l + set->k; i += 3u)
+    {
+        const uint8_t mask = (uint8_t)((1u << sBits) - 1u);
+        const uint8_t out[2] = { (uint8_t)((2u * set->eta) + 1u), mask };
+        uint32_t v;
+
+        pos = s1Off + (i * sLen);
+        memcpy(_utSk2, _utSk, set->skSize);
+        _utSk2[pos] = (uint8_t)((_utSk2[pos] & (uint8_t)~mask) |
+                                (((_utSk2[pos] & mask) == 0u) ? 1u : 0u));
+        _UTResealSk(set, _utSk2);
+        SSF_ASSERT(memcmp(_utSk2, _utSk, set->skSize) != 0);
+        SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk2, set->skSize) == true);
+        for (v = 0; v < 2u; v++)
+        {
+            memcpy(_utSk2, _utSk, set->skSize);
+            _utSk2[pos] = (uint8_t)((_utSk2[pos] & (uint8_t)~mask) | out[v]);
+            _UTResealSk(set, _utSk2);
+            SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk2, set->skSize) == false);
+        }
+    }
+    memcpy(_utSk2, _utSk, set->skSize);
+    _UTResealSk(set, _utSk2);
+    SSF_ASSERT(memcmp(_utSk2, _utSk, set->skSize) == 0);
+
+    /* Another set's key is not this set's */
+    for (i = 0; i < UT_SET_COUNT; i++)
+    {
+        if (_utSets[i].p == set->p) continue;
+        SSF_ASSERT(SSFMLDSACheckSecretKey(_utSets[i].p, _utSk, set->skSize) == false);
+    }
+
+    /* The workspaces are wiped: both polynomials, and the seeds or the packed row */
+    _SSFMLDSAScrubTestHook = _UTScrubHook;
+    _UTScrubReset();
+    SSFMLDSAExpandKey(set->p, seed, _utPk2, set->pkSize, _utSk2, set->skSize);
+    SSF_ASSERT((_utScrubPolys == 2u) && (_utScrubSeeds == 1u));
+    _UTScrubReset();
+    SSF_ASSERT(SSFMLDSAKeyGen(set->p, _utPk2, set->pkSize, seed2) == true);
+    SSF_ASSERT((_utScrubPolys == 2u) && (_utScrubSeeds == 1u));
+    _UTScrubReset();
+    SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize) == true);
+    SSF_ASSERT((_utScrubPolys == 2u) && (_utScrubRows == 1u));
+    _SSFMLDSAScrubTestHook = NULL;
+
+    /* Entropy failure: false, and both outputs zero */
+    memset(_utPk2, 0xA5, sizeof(_utPk2));
+    memset(seed2, 0xA5, sizeof(seed2));
+    _SSFMLDSAUTEntropyFail = true;
+    SSF_ASSERT(SSFMLDSAKeyGen(set->p, _utPk2, set->pkSize, seed2) == false);
+    _SSFMLDSAUTEntropyFail = false;
+    for (pos = 0; pos < set->pkSize; pos++) SSF_ASSERT(_utPk2[pos] == 0u);
+    SSF_ASSERT(_utPk2[set->pkSize] == 0xA5u);
+    for (pos = 0; pos < sizeof(seed2); pos++) SSF_ASSERT(seed2[pos] == 0u);
+}
+
+#if SSF_MLDSA_OSSL_VERIFY == 1
+/* D3: OpenSSL makes the same keys from the same seed. */
+static void _UTOpenSSLKeyGen(const _UTSet_t *set)
+{
+    char name[16];
+    uint32_t n;
+
+    snprintf(name, sizeof(name), "ML-DSA-%u", (unsigned)set->n);
+    for (n = 0; n < 100u; n++)
+    {
+        uint8_t seed[SSF_MLDSA_SEED_SIZE];
+        size_t len = 0;
+        EVP_PKEY_CTX *ctx;
+        EVP_PKEY *pkey = NULL;
+        OSSL_PARAM params[2];
+
+        if (n == 0u) memset(seed, 0, sizeof(seed));
+        else if (n == 1u) memset(seed, 0xFF, sizeof(seed));
+        else _UTRandBytes(seed, sizeof(seed));
+        SSFMLDSAExpandKey(set->p, seed, _utPk, set->pkSize, _utSk, set->skSize);
+
+        ctx = EVP_PKEY_CTX_new_from_name(NULL, name, NULL);
+        SSF_ASSERT((ctx != NULL) && (EVP_PKEY_fromdata_init(ctx) == 1));
+        params[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_DSA_SEED, seed,
+                                                      sizeof(seed));
+        params[1] = OSSL_PARAM_construct_end();
+        SSF_ASSERT(EVP_PKEY_fromdata(ctx, &pkey, EVP_PKEY_KEYPAIR, params) == 1);
+        EVP_PKEY_CTX_free(ctx);
+        SSF_ASSERT(EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY, _utPk2,
+                                                   sizeof(_utPk2), &len) == 1);
+        SSF_ASSERT((len == set->pkSize) && (memcmp(_utPk, _utPk2, len) == 0));
+        SSF_ASSERT(EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PRIV_KEY, _utSk2,
+                                                   sizeof(_utSk2), &len) == 1);
+        SSF_ASSERT((len == set->skSize) && (memcmp(_utSk, _utSk2, len) == 0));
+        EVP_PKEY_free(pkey);
+    }
+}
+#endif /* SSF_MLDSA_OSSL_VERIFY */
+
+/* Contract checks of the key functions, kept out of SSFMLDSAUnitTest so setjmp does not      */
+/* clobber its locals.                                                                         */
+static void _UTKeyGenDBC(const _UTSet_t *set)
+{
+    static uint8_t seed[SSF_MLDSA_SEED_SIZE];
+    const SSFMLDSAParam_t p = set->p;
+
+    SSF_ASSERT_TEST(SSFMLDSAKeyGen(SSF_MLDSA_PARAM_MIN, _utPk, sizeof(_utPk), seed));
+    SSF_ASSERT_TEST(SSFMLDSAKeyGen(SSF_MLDSA_PARAM_MAX, _utPk, sizeof(_utPk), seed));
+    SSF_ASSERT_TEST(SSFMLDSAKeyGen(p, NULL, sizeof(_utPk), seed));
+    SSF_ASSERT_TEST(SSFMLDSAKeyGen(p, _utPk, set->pkSize - 1u, seed));
+    SSF_ASSERT_TEST(SSFMLDSAKeyGen(p, _utPk, sizeof(_utPk), NULL));
+    SSF_ASSERT_TEST(SSFMLDSAExpandKey(SSF_MLDSA_PARAM_MAX, seed, _utPk, sizeof(_utPk), _utSk,
+                                      sizeof(_utSk)));
+    SSF_ASSERT_TEST(SSFMLDSAExpandKey(p, NULL, _utPk, sizeof(_utPk), _utSk, sizeof(_utSk)));
+    SSF_ASSERT_TEST(SSFMLDSAExpandKey(p, seed, NULL, 0, NULL, 0));
+    SSF_ASSERT_TEST(SSFMLDSAExpandKey(p, seed, _utPk, set->pkSize - 1u, _utSk, sizeof(_utSk)));
+    SSF_ASSERT_TEST(SSFMLDSAExpandKey(p, seed, _utPk, sizeof(_utPk), _utSk, set->skSize - 1u));
+    SSF_ASSERT_TEST(SSFMLDSACheckSecretKey(SSF_MLDSA_PARAM_MIN, _utSk, set->skSize));
+    SSF_ASSERT_TEST(SSFMLDSACheckSecretKey(p, NULL, set->skSize));
+#if SSF_MLDSA_CONFIG_ENABLE_44 != 1
+    SSF_ASSERT_TEST(SSFMLDSAKeyGen(SSF_MLDSA_PARAM_44, _utPk, sizeof(_utPk), seed));
+    SSF_ASSERT_TEST(SSFMLDSACheckSecretKey(SSF_MLDSA_PARAM_44, _utSk, sizeof(_utSk)));
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_65 != 1
+    SSF_ASSERT_TEST(SSFMLDSAExpandKey(SSF_MLDSA_PARAM_65, seed, _utPk, sizeof(_utPk), _utSk,
+                                      sizeof(_utSk)));
+#endif
+#if SSF_MLDSA_CONFIG_ENABLE_87 != 1
+    SSF_ASSERT_TEST(SSFMLDSAKeyGen(SSF_MLDSA_PARAM_87, _utPk, sizeof(_utPk), seed));
+#endif
+}
+#endif /* SSF_MLDSA_CONFIG_ENABLE_SIGN */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on ssfmldsa's external interface.                                          */
 /* --------------------------------------------------------------------------------------------- */
@@ -1492,6 +1852,23 @@ void SSFMLDSAUnitTest(void)
 
     /* ---- C5: contract checks ---- */
     _UTVerifyDBC(&_utSets[0]);
+
+#if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
+    for (i = 0; i < UT_SET_COUNT; i++)
+    {
+#if SSF_MLDSA_UT_ACVP == 1
+        /* ---- D1: ACVP keyGen ---- */
+        _UTACVPKeyGen(&_utSets[i]);
+#endif
+        /* ---- D2: KeyGen, ExpandKey, CheckSecretKey ---- */
+        _UTKeyGen(&_utSets[i]);
+#if SSF_MLDSA_OSSL_VERIFY == 1
+        /* ---- D3: OpenSSL keys from the same seed ---- */
+        _UTOpenSSLKeyGen(&_utSets[i]);
+#endif
+    }
+    _UTKeyGenDBC(&_utSets[0]);
+#endif /* SSF_MLDSA_CONFIG_ENABLE_SIGN */
 }
 
 #else /* SSF_MLDSA_ENABLE */

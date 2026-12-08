@@ -11,7 +11,9 @@ X.509 certificates with HSS keys (RFC 9802) are verified through
 [`ssfx509`](../_codec/ssfx509.md#notes), and CMS `SignedData` with HSS signers (RFC 9708) through
 [`ssfcms`](ssfcms.md#notes); both call this module.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary)
+[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Test data](#test-data)
+
+<!-- doccheck: include ssflms.h string.h -->
 
 <a id="dependencies"></a>
 
@@ -43,9 +45,8 @@ X.509 certificates with HSS keys (RFC 9802) are verified through
   hash mismatch, signature types that differ from the key's, a leaf index `q` outside the tree,
   L above [`SSF_LMS_CONFIG_MAX_LEVELS`](#configuration) or different from the signature's, and
   any wrong length, including trailing bytes.
-- **Streaming:** `Begin` checks the key, all types and lengths, and every level but the last, so
-  a bad signature fails before the message is read. After a `false` `Begin`, `Update` ignores
-  its data and `End` returns `false`.
+- **Streaming:** [`Begin`](#ssflmsverifybegin) checks the key, all types and lengths, and every
+  level but the last, so a bad signature fails before the message is read.
 - **Keep `sig` readable and unchanged until `End` or `DeInit`;** `End` reads the last level from
   it. A change makes a genuine message fail (it cannot make a forged one pass). Do not reuse the
   signature buffer for image chunks. `pub` is copied and not needed after `Begin`.
@@ -107,38 +108,116 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssflms--lms--hss-signature-verification) API Summary
 
-<!-- doccheck: include ssflms.h string.h -->
+<a id="functions"></a>
 
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFLMSVerify(pub, pubLen, sig, sigLen, msgOpt, msgLen)`](#ssflmsverify) | Verify an HSS signature |
+| [`bool SSFLMSVerifyTree(pub, pubLen, sig, sigLen, msgOpt, msgLen)`](#ssflmsverifytree) | Verify a bare LMS signature |
+| [`bool SSFLMSVerifyBegin(ctx, pub, pubLen, sig, sigLen)`](#ssflmsverifybegin) | Start a streamed HSS verification |
+| [`bool SSFLMSVerifyTreeBegin(ctx, pub, pubLen, sig, sigLen)`](#ssflmsverifytreebegin) | Start a streamed LMS verification |
+| [`void SSFLMSVerifyUpdate(ctx, msgOpt, msgLen)`](#ssflmsverifyupdate) | Add a piece of the message |
+| [`bool SSFLMSVerifyEnd(ctx)`](#ssflmsverifyend) | Verdict of a streamed verification |
+| [`void SSFLMSVerifyDeInit(ctx)`](#ssflmsverifydeinit) | Abandon a stream |
+
+### Definitions
+
+| Symbol | Kind | Description |
+|--------|------|-------------|
+| `SSF_LMS_SHA256_M32_H5` ... `SSF_LMS_SHAKE_M24_H25` | Constant | LMS typecodes ([families](#families)) |
+| `SSF_LMOTS_SHA256_N32_W1` ... `SSF_LMOTS_SHAKE_N24_W8` | Constant | LM-OTS typecodes ([families](#families)) |
+| `SSF_LMS_TREE_SIG_SIZE(n, p, m, h)` | Macro | 12 + n (p + 1) + m h, one LMS signature |
+| `SSF_LMS_TREE_PUB_SIZE(m)` | Macro | 24 + m, one LMS public key |
+| `SSF_LMS_M32_PUB_SIZE` / `SSF_LMS_HSS_M32_PUB_SIZE` | Constant | `56` / `60` — LMS / HSS public key, m = 32 |
+| `SSF_LMS_TREE_SIG_SIZE_MAX` | Constant | Largest LMS signature of the enabled families: 9,324 B, or 5,436 B with only n = 24 |
+| `SSF_LMS_TREE_PUB_SIZE_MAX` | Constant | 56 B, or 48 B with only n = 24 |
+| `SSF_LMS_HSS_PUB_SIZE_MAX` | Constant | 4 + `SSF_LMS_TREE_PUB_SIZE_MAX` |
+| `SSF_LMS_HSS_SIG_SIZE_MAX` | Constant | Largest HSS signature at `SSF_LMS_CONFIG_MAX_LEVELS`: 74,988 B at 8 levels, n = 32 |
+| <a id="ssflmscontext-t"></a>`SSFLMSContext_t` | Struct | Streaming context; opaque, zero it before its first `Begin` |
+
+<a id="function-reference"></a>
+
+## [↑](#ssflms--lms--hss-signature-verification) Function Reference
+
+<a id="ssflmsverify"></a>
+
+### [↑](#functions) [`bool SSFLMSVerify()`](#functions)
+
+<!-- doccheck: skip the prototype from ssflms.h, shown for reference -->
 ```c
 bool SSFLMSVerify(const uint8_t *pub, size_t pubLen, const uint8_t *sig, size_t sigLen,
                   const uint8_t *msgOpt, size_t msgLen);
 ```
 
-Returns `true` if `sig` is a valid HSS signature of `msgOpt` under HSS public key `pub`. `pub`
-and `sig` are non-`NULL`; `msgOpt` may be `NULL` if `msgLen` is `0`.
+Verifies an HSS signature of a whole message.
 
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `pub` | in | `const uint8_t *` | HSS public key. Non-`NULL`. |
+| `pubLen` | in | `size_t` | Key length |
+| `sig` | in | `const uint8_t *` | HSS signature. Non-`NULL`. |
+| `sigLen` | in | `size_t` | Signature length |
+| `msgOpt` | in | `const uint8_t *` | Message. May be `NULL` if `msgLen` is `0`. |
+| `msgLen` | in | `size_t` | Message length |
+
+**Returns:** `true` if the signature is valid; `false` otherwise, including any input the
+[Notes](#notes) reject.
+
+---
+
+<a id="ssflmsverifytree"></a>
+
+### [↑](#functions) [`bool SSFLMSVerifyTree()`](#functions)
+
+<!-- doccheck: skip the prototype from ssflms.h, shown for reference -->
 ```c
 bool SSFLMSVerifyTree(const uint8_t *pub, size_t pubLen, const uint8_t *sig, size_t sigLen,
                       const uint8_t *msgOpt, size_t msgLen);
 ```
 
-The same for a single LMS tree (bare LMS key and signature, no level count), as in SP 800-208.
+[`SSFLMSVerify()`](#ssflmsverify) for a single LMS tree: bare LMS key and signature, no level
+count, as in SP 800-208.
 
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `pub` | in | `const uint8_t *` | LMS public key. Non-`NULL`. |
+| `pubLen` | in | `size_t` | Key length |
+| `sig` | in | `const uint8_t *` | LMS signature. Non-`NULL`. |
+| `sigLen` | in | `size_t` | Signature length |
+| `msgOpt` | in | `const uint8_t *` | Message. May be `NULL` if `msgLen` is `0`. |
+| `msgLen` | in | `size_t` | Message length |
+
+**Returns:** `true` if the signature is valid; `false` otherwise.
+
+---
+
+<a id="ssflmsverifybegin"></a>
+
+### [↑](#functions) [`bool SSFLMSVerifyBegin()`](#functions)
+
+<!-- doccheck: skip the prototype from ssflms.h, shown for reference -->
 ```c
 bool SSFLMSVerifyBegin(SSFLMSContext_t *ctx, const uint8_t *pub, size_t pubLen,
                        const uint8_t *sig, size_t sigLen);
-bool SSFLMSVerifyTreeBegin(SSFLMSContext_t *ctx, const uint8_t *pub, size_t pubLen,
-                           const uint8_t *sig, size_t sigLen);
-void SSFLMSVerifyUpdate(SSFLMSContext_t *ctx, const uint8_t *msgOpt, size_t msgLen);
-bool SSFLMSVerifyEnd(SSFLMSContext_t *ctx);
-void SSFLMSVerifyDeInit(SSFLMSContext_t *ctx);
 ```
 
-Streaming, for a message never held whole. Zero the context before its first `Begin`. `Begin`
-returns `false` for a key or signature that cannot verify (`Update` and `End` may still be
-called). `Update` takes pieces of any size. `End` returns the verdict and wipes the context for
-reuse; `DeInit` abandons and wipes it. `Begin` on a context in use, or the others on one not
-begun, traps. See [Notes](#notes) for the `sig` lifetime.
+Starts a streamed HSS verification and checks everything but the last level. Whatever it
+returns, follow it with `Update` calls and exactly one `End` or `DeInit`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | out | `SSFLMSContext_t *` | Zeroed, ended or abandoned context. Non-`NULL`. |
+| `pub` | in | `const uint8_t *` | HSS public key; copied. Non-`NULL`. |
+| `pubLen` | in | `size_t` | Key length |
+| `sig` | in | `const uint8_t *` | HSS signature; unchanged until `End` or `DeInit` ([Notes](#notes)). Non-`NULL`. |
+| `sigLen` | in | `size_t` | Signature length |
+
+**Returns:** `true` if the stream can verify; `false` for a key or signature that cannot, after
+which `Update` ignores its data and `End` returns `false`.
+
+**Example:**
 
 ```c
 size_t ReadImage(uint8_t *buf, size_t bufSize);  /* 0 at the end */
@@ -163,16 +242,95 @@ void Verify(const uint8_t *pub, size_t pubLen, const uint8_t *sig, size_t sigLen
 }
 ```
 
-Size macros:
+---
 
-| Macro | Value |
-|---|---|
-| `SSF_LMS_TREE_SIG_SIZE(n, p, m, h)` | 12 + n (p + 1) + m h, one LMS signature |
-| `SSF_LMS_TREE_PUB_SIZE(m)` | 24 + m, one LMS public key |
-| `SSF_LMS_TREE_SIG_SIZE_MAX` | Largest LMS signature of the enabled families: 9,324 B, or 5,436 B with only n = 24 |
-| `SSF_LMS_TREE_PUB_SIZE_MAX` | 56 B, or 48 B with only n = 24 |
-| `SSF_LMS_HSS_PUB_SIZE_MAX` | 4 + `SSF_LMS_TREE_PUB_SIZE_MAX` |
-| `SSF_LMS_HSS_SIG_SIZE_MAX` | Largest HSS signature at `SSF_LMS_CONFIG_MAX_LEVELS`: 74,988 B at 8 levels, n = 32 |
+<a id="ssflmsverifytreebegin"></a>
+
+### [↑](#functions) [`bool SSFLMSVerifyTreeBegin()`](#functions)
+
+<!-- doccheck: skip the prototype from ssflms.h, shown for reference -->
+```c
+bool SSFLMSVerifyTreeBegin(SSFLMSContext_t *ctx, const uint8_t *pub, size_t pubLen,
+                           const uint8_t *sig, size_t sigLen);
+```
+
+[`SSFLMSVerifyBegin()`](#ssflmsverifybegin) for a bare LMS key and signature.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | out | `SSFLMSContext_t *` | Zeroed, ended or abandoned context. Non-`NULL`. |
+| `pub` | in | `const uint8_t *` | LMS public key; copied. Non-`NULL`. |
+| `pubLen` | in | `size_t` | Key length |
+| `sig` | in | `const uint8_t *` | LMS signature; unchanged until `End` or `DeInit` ([Notes](#notes)). Non-`NULL`. |
+| `sigLen` | in | `size_t` | Signature length |
+
+**Returns:** as [`SSFLMSVerifyBegin()`](#ssflmsverifybegin).
+
+---
+
+<a id="ssflmsverifyupdate"></a>
+
+### [↑](#functions) [`void SSFLMSVerifyUpdate()`](#functions)
+
+<!-- doccheck: skip the prototype from ssflms.h, shown for reference -->
+```c
+void SSFLMSVerifyUpdate(SSFLMSContext_t *ctx, const uint8_t *msgOpt, size_t msgLen);
+```
+
+Adds the next piece of the message; pieces may be any size. Ignored after a `false` `Begin`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in-out | `SSFLMSContext_t *` | Begun context. Non-`NULL`. |
+| `msgOpt` | in | `const uint8_t *` | Piece. May be `NULL` if `msgLen` is `0`. |
+| `msgLen` | in | `size_t` | Piece length |
+
+**Returns:** nothing.
+
+**Example:** see [`SSFLMSVerifyBegin()`](#ssflmsverifybegin).
+
+---
+
+<a id="ssflmsverifyend"></a>
+
+### [↑](#functions) [`bool SSFLMSVerifyEnd()`](#functions)
+
+<!-- doccheck: skip the prototype from ssflms.h, shown for reference -->
+```c
+bool SSFLMSVerifyEnd(SSFLMSContext_t *ctx);
+```
+
+Checks the last level and wipes the context for reuse.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in-out | `SSFLMSContext_t *` | Begun context; zeroed on return. Non-`NULL`. |
+
+**Returns:** `true` if the signature is valid; `false` otherwise, always after a `false`
+`Begin`.
+
+**Example:** see [`SSFLMSVerifyBegin()`](#ssflmsverifybegin).
+
+---
+
+<a id="ssflmsverifydeinit"></a>
+
+### [↑](#functions) [`void SSFLMSVerifyDeInit()`](#functions)
+
+<!-- doccheck: skip the prototype from ssflms.h, shown for reference -->
+```c
+void SSFLMSVerifyDeInit(SSFLMSContext_t *ctx);
+```
+
+Abandons a stream and wipes the context for reuse.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in-out | `SSFLMSContext_t *` | Begun context; zeroed on return. Non-`NULL`. |
+
+**Returns:** nothing.
+
+**Example:** see [`SSFLMSVerifyBegin()`](#ssflmsverifybegin).
 
 <a id="test-data"></a>
 

@@ -1,0 +1,78 @@
+ssfvted SSFVTEdSet audit (doc pass follow-up F3a)
+=================================================
+
+Date: 2026-12-08. Code at 626076e. Verdict: confirmed bug. Over-read on the Set call itself;
+any later edit can then read and write outside the line buffer.
+
+Contract
+--------
+
+SSFVTEdInit (_ui/ssfvted.c:70) takes lineBuf of lineSize bytes. The editor keeps the line
+NUL-terminated with lineLen <= lineSize - 1: every insert checks cursor and lineLen against
+lineSize - 1 (:139, :186-187), and the memmoves size themselves as (lineSize - 1) - cursor
+(:171, :192), which assumes cursor <= lineSize - 1.
+
+SSFVTEdSet (_ui/ssfvted.c:356) requires only cmdStrSize <= lineSize (:361). Then:
+
+    memcpy(context->line, cmdStr, cmdStrSize);                              :366
+    memset(&context->line[cmdStrSize], 0, context->lineSize - cmdStrSize);  :367
+    context->lineLen = strlen(context->line);                               :368
+    context->cursor = context->lineLen;                                     :369
+    context->writeStdoutFn((const uint8_t *)context->line, context->lineLen);
+
+Failure
+-------
+
+With cmdStrSize == lineSize and no NUL in cmdStr[0..lineSize-1], the memset has length 0 and
+the line is not terminated. Then:
+
+1. :368 strlen reads past the buffer (over-read).
+2. lineLen and cursor become >= lineSize, breaking the invariant above.
+3. :371 writes lineLen bytes to the terminal: adjacent memory is sent to stdout (leak).
+4. A later backspace (_SSFVTEdHandleBs, :169-171) does cursor-- and then
+   memmove(..., (lineSize - 1) - cursor) with cursor > lineSize - 1: the size_t subtraction
+   wraps and the memmove writes far past the buffer. _SSFVTEdHandleLeft (:119-124) can read
+   and write line[cursor] past the end as well.
+
+Reproduction (gcc, unittest include paths, ssfvted.c + ssfport.c)
+------------------------------------------------------------------
+
+- lineSize 8 in an exact 8-byte malloc block, SSFVTEdSet(ctx, "AAAAAAAA", 8), ASan:
+  "heap-buffer-overflow ... READ of size 9 ... in SSFVTEdSet _ui/ssfvted.c:368",
+  "0 bytes after 8-byte region". Control with cmdStrSize 7: clean, lineLen 7.
+- lineSize 8 inside a 32-byte block whose bytes after the line are non-zero, same Set, then
+  one backspace via SSFVTEdProcessChar: after Set lineLen = cursor = 31; the backspace
+  segfaults (heap corruption, "double free or corruption (out)" under gdb).
+
+Reach
+-----
+
+- ssfcli, the only in-tree caller (_ui/ssfcli.c:356, 366, 392, 402), cannot trigger it: it
+  passes strlen() of a history entry copied from a terminated line (< lineSize) or "" with
+  size 1.
+- Any application calling the public SSFVTEdSet with cmdStrSize == lineSize and an
+  unterminated source triggers it. The old doc (docs/_ui/ssfvted.md before 99bd9f4) promised
+  the buffer was always terminated, and the parameter table allowed cmdStrSize up to lineSize.
+- No unit test calls SSFVTEdSet directly (unittest/_ui).
+
+Fix options
+-----------
+
+A. SSF_REQUIRE(cmdStrSize < context->lineSize). Smallest change; the line stays terminated
+   by the memset. Matches the editor's lineSize - 1 capacity. Callers passing a size that
+   includes the NUL of a full-length string would now trap instead of working.
+B. Copy at most lineSize - 1 bytes (truncate) and always terminate. Never traps; silently
+   truncates.
+
+Recommendation: A, plus clamp nothing else. It turns a memory-safety bug into a contract
+trap, consistent with SSF design-by-contract.
+
+Tests to add (unittest/_ui/ssfvted_ut.c)
+----------------------------------------
+
+- Set with cmdStrSize lineSize - 1, no NUL: lineLen == lineSize - 1, line terminated.
+- Set with cmdStrSize == lineSize: traps (option A) / truncates (option B).
+- Set then backspace and left at full length: no out-of-bounds access.
+- Set with cmdStrSize including the NUL ("", 1 as ssfcli does).
+
+Doc: docs/_ui/ssfvted.md SSFVTEdSet states the current limit; update it with the fix.

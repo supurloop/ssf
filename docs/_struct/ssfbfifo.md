@@ -599,6 +599,7 @@ checks and are not thread safe by themselves.
 
 #### [↑](#functions) [`SSF_BFIFO_IS_EMPTY()`](#functions)
 
+<!-- doccheck: skip the macro from ssfbfifo.h, shown for reference -->
 ```c
 #define SSF_BFIFO_IS_EMPTY(fifo)
 ```
@@ -635,6 +636,7 @@ if (SSF_BFIFO_IS_EMPTY(&bf) == false)
 
 #### [↑](#functions) [`SSF_BFIFO_IS_FULL()`](#functions)
 
+<!-- doccheck: skip the macro from ssfbfifo.h, shown for reference -->
 ```c
 #define SSF_BFIFO_IS_FULL(fifo)
 ```
@@ -671,6 +673,7 @@ if (SSF_BFIFO_IS_FULL(&bf) == false)
 
 #### [↑](#functions) [`SSF_BFIFO_PUT_BYTE()`](#functions)
 
+<!-- doccheck: skip the macro from ssfbfifo.h, shown for reference -->
 ```c
 #define SSF_BFIFO_PUT_BYTE(fifo,
                            inByte)
@@ -710,6 +713,7 @@ if (SSF_BFIFO_IS_FULL(&bf) == false)
 
 #### [↑](#functions) [`SSF_BFIFO_GET_BYTE()`](#functions)
 
+<!-- doccheck: skip the macro from ssfbfifo.h, shown for reference -->
 ```c
 #define SSF_BFIFO_GET_BYTE(fifo,
                            outByte)

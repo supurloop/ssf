@@ -306,6 +306,7 @@ fixed-width big-endian `X` and `Y` coordinates. Total length is `1 + 2 × coordB
 ```c
 /* Encode a public key to the SEC 1 uncompressed bytes that go in a
    TLS ServerKeyExchange or a CBOR COSE_Key entry. */
+SSFECPOINT_DEFINE(pub, SSF_EC_MAX_LIMBS);
 uint8_t  wire[SSF_EC_MAX_ENCODED_SIZE];
 size_t   wireLen;
 
@@ -316,7 +317,7 @@ if (!SSFECPointEncode(&pub, SSF_EC_CURVE_P256, wire, sizeof(wire), &wireLen))
 
 /* On the peer, parse + validate the received bytes in one step.
    On failure the message is rejected with no further exposure. */
-SSFECPoint_t peerPub;
+SSFECPOINT_DEFINE(peerPub, SSF_EC_MAX_LIMBS);
 if (!SSFECPointDecode(&peerPub, SSF_EC_CURVE_P256, wire, wireLen))
 {
     /* Malformed, wrong length, or off-curve. Abort the handshake. */
@@ -345,7 +346,9 @@ identity. `r` may alias `p` or `q`.
 
 <!-- doccheck: body -->
 ```c
-SSFECPoint_t r;
+SSFECPOINT_DEFINE(P, SSF_EC_MAX_LIMBS);
+SSFECPOINT_DEFINE(Q, SSF_EC_MAX_LIMBS);
+SSFECPOINT_DEFINE(r, SSF_EC_MAX_LIMBS);
 SSFECPointAdd(&r, &P, &Q, SSF_EC_CURVE_P256);
 /* r = P + Q (still in Jacobian form). */
 ```
@@ -379,10 +382,13 @@ responsible for ensuring that — e.g., by rejection-sampling from
 ```c
 /* Compute an ECDH shared secret: given our private scalar d and the peer's
    validated public point Q, the shared secret is the X coordinate of d * Q. */
-SSFECPoint_t shared;
+SSFBN_DEFINE(d_priv, SSF_EC_MAX_LIMBS);
+SSFECPOINT_DEFINE(peerPub, SSF_EC_MAX_LIMBS);
+SSFECPOINT_DEFINE(shared, SSF_EC_MAX_LIMBS);
 SSFECScalarMul(&shared, &d_priv, &peerPub, SSF_EC_CURVE_P256);
 
-SSFBN_t sharedX, sharedY;
+SSFBN_DEFINE(sharedX, SSF_EC_MAX_LIMBS);
+SSFBN_DEFINE(sharedY, SSF_EC_MAX_LIMBS);
 SSFECPointToAffine(&sharedX, &sharedY, &shared, SSF_EC_CURVE_P256);
 
 uint8_t out[32];
@@ -418,7 +424,11 @@ plus a [`SSFECPointAdd()`](#ssfecpointadd) instead.
    G is the curve generator, Q is the signer's public key. Both u1 and u2
    are derived from public values (message digest, signature), so the
    variable-time dual scalar mul is safe here. */
-SSFECPoint_t G_point, Rprime;
+const SSFECCurveParams_t *c = SSFECGetCurveParams(SSF_EC_CURVE_P256);
+SSFBN_DEFINE(u1, SSF_EC_MAX_LIMBS); SSFBN_DEFINE(u2, SSF_EC_MAX_LIMBS);
+SSFECPOINT_DEFINE(Q_signer, SSF_EC_MAX_LIMBS);
+SSFECPOINT_DEFINE(G_point, SSF_EC_MAX_LIMBS);
+SSFECPOINT_DEFINE(Rprime, SSF_EC_MAX_LIMBS);
 SSFECPointFromAffine(&G_point, &c->gx, &c->gy, SSF_EC_CURVE_P256);
 
 SSFECScalarMulDual(&Rprime, &u1, &G_point, &u2, &Q_signer, SSF_EC_CURVE_P256);

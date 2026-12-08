@@ -160,6 +160,7 @@ SSFTraceDeInit(&trace);
 
 ### [↑](#functions) [`SSF_TRACE_PUT_BYTE()`](#functions)
 
+<!-- doccheck: skip the macro from ssftrace.h, shown for reference -->
 ```c
 #define SSF_TRACE_PUT_BYTE(trace, u8)
 ```
@@ -243,6 +244,7 @@ if (SSFTraceGetByte(&trace, &b) == false)
 
 ### [↑](#functions) [`SSF_TRACE_PUT_BYTES()`](#functions)
 
+<!-- doccheck: skip the macro from ssftrace.h, shown for reference -->
 ```c
 #define SSF_TRACE_PUT_BYTES(trace, u8Ptr, len)
 ```

@@ -160,8 +160,9 @@ ready for use with `SSFPRNGGetRandom()`.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
-uint8_t         entropy[SSF_PRNG_ENTROPY_SIZE];
+uint8_t         entropy[SSF_PRNG_ENTROPY_SIZE] = { 0 };
 SSFPRNGContext_t ctx;
 
 /* Obtain SSF_PRNG_ENTROPY_SIZE bytes of true entropy from a hardware source */
@@ -192,7 +193,7 @@ as [`SSFPRNGInitContext()`](#ssfprnginitcontext).
 
 <!-- doccheck: body -->
 ```c
-uint8_t         entropy[SSF_PRNG_ENTROPY_SIZE];
+uint8_t         entropy[SSF_PRNG_ENTROPY_SIZE] = { 0 };
 SSFPRNGContext_t ctx;
 
 /* entropy <--- hardware RNG */
@@ -230,8 +231,9 @@ call, `SSFPRNGGetRandom()` must not be used until `SSFPRNGInitContext()` is call
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
-uint8_t         entropy[SSF_PRNG_ENTROPY_SIZE];
+uint8_t         entropy[SSF_PRNG_ENTROPY_SIZE] = { 0 };
 SSFPRNGContext_t ctx;
 
 /* entropy <--- hardware RNG */
@@ -274,7 +276,7 @@ per call.
 
 <!-- doccheck: body -->
 ```c
-uint8_t         entropy[SSF_PRNG_ENTROPY_SIZE];
+uint8_t         entropy[SSF_PRNG_ENTROPY_SIZE] = { 0 };
 SSFPRNGContext_t ctx;
 uint8_t random16[SSF_PRNG_RANDOM_MAX_SIZE];
 uint8_t random8[8];

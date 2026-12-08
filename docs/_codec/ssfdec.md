@@ -235,6 +235,7 @@ scientific-notation input in addition to plain integer strings (e.g. `"3.7e2"` �
 
 #### [↑](#ssfdec--integer-to-decimal-string-converter) [`bool SSFDecStrToInt()`](#functions)
 
+<!-- doccheck: skip the macro from ssfdec.h, shown for reference -->
 ```c
 #define SSFDecStrToInt(str, val)  SSFDecStrToXInt(str, val, NULL)
 ```
@@ -267,6 +268,7 @@ if (SSFDecStrToInt("-42", &val))
 
 #### [↑](#ssfdec--integer-to-decimal-string-converter) [`bool SSFDecStrToUInt()`](#functions)
 
+<!-- doccheck: skip the macro from ssfdec.h, shown for reference -->
 ```c
 #define SSFDecStrToUInt(str, val) SSFDecStrToXInt(str, NULL, val)
 ```

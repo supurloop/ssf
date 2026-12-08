@@ -184,6 +184,7 @@ memset(path, 0, sizeof(path));
 
 <!-- doccheck: body -->
 ```c
+extern uint8_t ub[25];   /* the UBJSON object {"name":"Alice","count":42} above */
 SSFUBJsonIsValid(ub, sizeof(ub));   /* returns true */
 
 uint8_t bad[] = {'{', 'i', 4, 'n','a','m','e'};  /* truncated — no closing } */
@@ -215,6 +216,8 @@ use and set each element to a key string (object field) or a `size_t *` index (a
 
 <!-- doccheck: body -->
 ```c
+extern uint8_t ub[25];   /* the UBJSON object {"name":"Alice","count":42} above */
+SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
 memset(path, 0, sizeof(path));
 SSF_GPATH_SET_KEY(path[0], "name");
 SSFUBJsonGetType(ub, sizeof(ub), path);    /* returns SSF_UBJSON_TYPE_STRING */
@@ -256,6 +259,8 @@ Finds the UBJSON string value at `path` and copies it as a null-terminated C str
 
 <!-- doccheck: body -->
 ```c
+extern uint8_t ub[25];   /* the UBJSON object {"name":"Alice","count":42} above */
+SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
 char out[32];
 size_t outLen;
 
@@ -304,6 +309,8 @@ appropriately-typed macro rather than `SSFUBJsonGetInt()` directly.
 
 <!-- doccheck: body -->
 ```c
+extern uint8_t ub[25];   /* the UBJSON object {"name":"Alice","count":42} above */
+SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
 int8_t  n8;
 int32_t n32;
 uint8_t u8;
@@ -341,14 +348,19 @@ Finds a UBJSON float32 (`d`) or float64 (`D`) value at `path` and copies it to `
 <a id="ex-getfloat"></a>
 
 ```c
-static bool buildFloat(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool buildFloat(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     if (!SSFUBJsonPrintLabel(js, size, start, &start, "temp")) return false;
     if (!SSFUBJsonPrintFloat(js, size, start, &start, 3.14f)) return false;
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool buildFloat(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
+SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
 uint8_t buf[64];
 size_t  end;
 float   f;
@@ -367,14 +379,19 @@ if (SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, buildFloat, NULL))
 <a id="ex-getdouble"></a>
 
 ```c
-static bool buildDouble(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool buildDouble(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     if (!SSFUBJsonPrintLabel (js, size, start, &start, "val")) return false;
     if (!SSFUBJsonPrintDouble(js, size, start, &start, 2.718281828)) return false;
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool buildDouble(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
+SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
 uint8_t buf[64];
 size_t  end;
 double  d;
@@ -420,7 +437,7 @@ sequence, and decodes it into `out`. Set `rev` to `true` to reverse byte order a
 <a id="ex-gethex"></a>
 
 ```c
-static bool buildHex(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool buildHex(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     uint8_t data[] = {0xDE, 0xAD, 0xBE, 0xEF};
     if (!SSFUBJsonPrintLabel(js, size, start, &start, "raw")) return false;
@@ -428,7 +445,12 @@ static bool buildHex(uint8_t *js, size_t size, size_t start, size_t *end, void *
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool buildHex(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
+SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
 uint8_t buf[64];
 size_t  end;
 uint8_t decoded[8];
@@ -473,7 +495,7 @@ decodes it into `out`.
 <a id="ex-getbase64"></a>
 
 ```c
-static bool buildB64(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool buildB64(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     uint8_t data[] = {'h','e','l','l','o'};
     if (!SSFUBJsonPrintLabel  (js, size, start, &start, "b64")) return false;
@@ -481,7 +503,12 @@ static bool buildB64(uint8_t *js, size_t size, size_t start, size_t *end, void *
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool buildB64(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
+SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
 uint8_t buf[64];
 size_t  end;
 uint8_t decoded[16];
@@ -527,6 +554,7 @@ pointer.
 
 <!-- doccheck: body -->
 ```c
+SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
 /* Hand-crafted {"data":[$U#i3, 0x01, 0x02, 0x03]} — typed uint8 array with 3 elements */
 uint8_t ubArr[] = {
     '{',
@@ -579,14 +607,18 @@ opening marker. The callback must write all fields and assign `*end = start` bef
 <a id="ex-printobject"></a>
 
 ```c
-static bool objFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool objFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     if (!SSFUBJsonPrintLabel (js, size, start, &start, "msg")) return false;
     if (!SSFUBJsonPrintString(js, size, start, &start, "hello")) return false;
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool objFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
 uint8_t buf[64];
 size_t  end;
 
@@ -599,7 +631,7 @@ if (SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, objFn, NULL))
 <a id="ex-printarray"></a>
 
 ```c
-static bool arrFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool arrFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     if (!SSFUBJsonPrintInt(js, size, start, &start, 1, false, SSF_UBJSON_TYPE_ERROR)) return false;
     if (!SSFUBJsonPrintInt(js, size, start, &start, 2, false, SSF_UBJSON_TYPE_ERROR)) return false;
@@ -607,7 +639,11 @@ static bool arrFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool arrFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
 uint8_t buf[64];
 size_t  end;
 
@@ -649,7 +685,7 @@ element without any type prefix.
 
 ```c
 /* Write three int32 raw values — no type markers, because the header declares the type */
-static bool optFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool optFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     if (!SSFUBJsonPrintInt(js, size, start, &start, 100, true, SSF_UBJSON_TYPE_NUMBER_INT32)) return false;
     if (!SSFUBJsonPrintInt(js, size, start, &start, 200, true, SSF_UBJSON_TYPE_NUMBER_INT32)) return false;
@@ -657,7 +693,11 @@ static bool optFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool optFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
 uint8_t buf[64];
 size_t  end;
 
@@ -695,14 +735,18 @@ printer callback immediately before the corresponding value.
 <a id="ex-printlabel"></a>
 
 ```c
-static bool labelFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool labelFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     if (!SSFUBJsonPrintLabel (js, size, start, &start, "city")) return false;
     if (!SSFUBJsonPrintString(js, size, start, &start, "Denver")) return false;
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool labelFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
 uint8_t buf[64];
 size_t  end;
 SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, labelFn, NULL);
@@ -735,14 +779,18 @@ Appends a UBJSON string value (`S`) at the current write offset. In an object, c
 <a id="ex-printstring"></a>
 
 ```c
-static bool strFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool strFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     if (!SSFUBJsonPrintLabel (js, size, start, &start, "status")) return false;
     if (!SSFUBJsonPrintString(js, size, start, &start, "ok")) return false;
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool strFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
 uint8_t buf[64];
 size_t  end;
 SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, strFn, NULL);
@@ -781,7 +829,7 @@ the type.
 <a id="ex-printint"></a>
 
 ```c
-static bool intFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool intFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     /* Auto-select smallest type (int8 fits 42) */
     if (!SSFUBJsonPrintLabel(js, size, start, &start, "count")) return false;
@@ -789,7 +837,11 @@ static bool intFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool intFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
 uint8_t buf[64];
 size_t  end;
 SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, intFn, NULL);
@@ -823,14 +875,18 @@ Append a 32-bit float (`d`) or 64-bit double (`D`) value in UBJSON encoding. In 
 <a id="ex-printfloat"></a>
 
 ```c
-static bool floatFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool floatFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     if (!SSFUBJsonPrintLabel(js, size, start, &start, "ratio")) return false;
     if (!SSFUBJsonPrintFloat(js, size, start, &start, 0.5f)) return false;
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool floatFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
 uint8_t buf[64];
 size_t  end;
 SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, floatFn, NULL);
@@ -840,14 +896,18 @@ SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, floatFn, NULL);
 <a id="ex-printdouble"></a>
 
 ```c
-static bool dblFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool dblFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     if (!SSFUBJsonPrintLabel (js, size, start, &start, "pi")) return false;
     if (!SSFUBJsonPrintDouble(js, size, start, &start, 3.14159265358979)) return false;
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool dblFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
 uint8_t buf[64];
 size_t  end;
 SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, dblFn, NULL);
@@ -881,14 +941,18 @@ markers. In an object, call [`SSFUBJsonPrintLabel()`](#ssfubjsonprintlabel) firs
 <a id="ex-printtrue"></a>
 
 ```c
-static bool trueFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool trueFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     if (!SSFUBJsonPrintLabel(js, size, start, &start, "active")) return false;
     if (!SSFUBJsonPrintTrue (js, size, start, &start)) return false;
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool trueFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
 uint8_t buf[32];
 size_t  end;
 SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, trueFn, NULL);
@@ -898,14 +962,18 @@ SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, trueFn, NULL);
 <a id="ex-printfalse"></a>
 
 ```c
-static bool falseFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool falseFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     if (!SSFUBJsonPrintLabel(js, size, start, &start, "enabled")) return false;
     if (!SSFUBJsonPrintFalse(js, size, start, &start)) return false;
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool falseFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
 uint8_t buf[32];
 size_t  end;
 SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, falseFn, NULL);
@@ -915,14 +983,18 @@ SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, falseFn, NULL);
 <a id="ex-printnull"></a>
 
 ```c
-static bool nullFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool nullFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     if (!SSFUBJsonPrintLabel(js, size, start, &start, "result")) return false;
     if (!SSFUBJsonPrintNull (js, size, start, &start)) return false;
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool nullFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
 uint8_t buf[32];
 size_t  end;
 SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, nullFn, NULL);
@@ -958,7 +1030,7 @@ string value. Set `rev` to `true` to reverse byte order before encoding.
 <a id="ex-printhex"></a>
 
 ```c
-static bool hexFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool hexFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     uint8_t key[] = {0xA1, 0xB2, 0xC3};
     if (!SSFUBJsonPrintLabel(js, size, start, &start, "key")) return false;
@@ -966,7 +1038,11 @@ static bool hexFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool hexFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
 uint8_t buf[64];
 size_t  end;
 SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, hexFn, NULL);
@@ -1000,7 +1076,7 @@ Encodes the binary data at `in` as a Base64 string and appends it as a UBJSON st
 <a id="ex-printbase64"></a>
 
 ```c
-static bool b64Fn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
+bool b64Fn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
     uint8_t data[] = {'h','e','l','l','o'};
     if (!SSFUBJsonPrintLabel  (js, size, start, &start, "b64")) return false;
@@ -1008,7 +1084,11 @@ static bool b64Fn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
     *end = start;
     return true;
 }
+```
 
+<!-- doccheck: body -->
+```c
+bool b64Fn(uint8_t *js, size_t size, size_t start, size_t *end, void *in);
 uint8_t buf[64];
 size_t  end;
 SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, b64Fn, NULL);

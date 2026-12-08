@@ -182,6 +182,9 @@ recommended behaviour is to log the fault location to non-volatile memory and re
 
 ```c
 /* ssfport.c — minimal production implementation */
+void MyNVLog(const char *file, unsigned int line);
+void MySystemReset(void);
+
 void SSFPortAssert(const char *file, unsigned int line)
 {
     /* Log fault location to NV memory so it survives the reset */
@@ -233,7 +236,10 @@ SSFPortTick_t SSFPortGetTick64(void)
     return (SSFPortTick_t)((((SSFPortTick_t)ticks.tv_sec) * 1000u) +
                            (ticks.tv_nsec / 1000000u));
 }
+```
 
+<!-- doccheck: body -->
+```c
 /* Usage in application code */
 SSFPortTick_t start = SSFPortGetTick64();
 /* ... do work ... */
@@ -247,6 +253,7 @@ SSFPortTick_t elapsed = SSFPortGetTick64() - start;
 
 ### [↑](#functions) [`void SSF_ASSERT()` / `void SSF_REQUIRE()` / `void SSF_ENSURE()` / `void SSF_ERROR()`](#functions)
 
+<!-- doccheck: skip the macros from ssfport.h, shown for reference -->
 ```c
 #define SSF_ASSERT(x)  do { if (!(x)) SSFPortAssert(__FILE__, (uint32_t)__LINE__); } while (0)
 #define SSF_REQUIRE(x) SSF_ASSERT(x)
@@ -274,6 +281,7 @@ condition fails. They are semantically equivalent but carry intent:
 
 **Example:**
 
+<!-- doccheck: skip uses application-supplied functions and state -->
 ```c
 /* SSF_REQUIRE — validate input parameters at function entry */
 bool MyFunc(const uint8_t *buf, size_t len)
@@ -343,8 +351,8 @@ void MyStateHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
 
     switch (eid)
     {
-        case MY_EVENT_ENTER: /* handle entry */ break;
-        case MY_EVENT_EXIT:  /* handle exit */  break;
+        case SSF_SM_EVENT_ENTRY: /* handle entry */ break;
+        case SSF_SM_EVENT_EXIT:  /* handle exit */  break;
         default: break;
     }
 }
@@ -356,6 +364,7 @@ void MyStateHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
 
 ### [↑](#functions) [`uint16_t htons()` / `uint16_t ntohs()`](#functions)
 
+<!-- doccheck: skip the macros from ssfport.h, shown for reference -->
 ```c
 uint16_t htons(uint16_t x);   /* host to network (big-endian) byte order, 16-bit */
 uint16_t ntohs(uint16_t x);   /* network to host byte order, 16-bit */
@@ -399,6 +408,7 @@ uint16_t recovered = ntohs(netVal);
 
 ### [↑](#functions) [`uint32_t htonl()` / `uint32_t ntohl()`](#functions)
 
+<!-- doccheck: skip the macros from ssfport.h, shown for reference -->
 ```c
 uint32_t htonl(uint32_t x);   /* host to network byte order, 32-bit */
 uint32_t ntohl(uint32_t x);   /* network to host byte order, 32-bit */
@@ -434,6 +444,7 @@ uint32_t recovered = ntohl(netVal);
 
 ### [↑](#functions) [`uint64_t htonll()` / `uint64_t ntohll()`](#functions)
 
+<!-- doccheck: skip the macros from ssfport.h, shown for reference -->
 ```c
 uint64_t htonll(uint64_t x);  /* host to network byte order, 64-bit */
 uint64_t ntohll(uint64_t x);  /* network to host byte order, 64-bit */
@@ -470,6 +481,7 @@ uint64_t recovered = ntohll(netVal);
 
 ### [↑](#functions) [`void SSF_MUTEX_DECLARATION()` / `void SSF_MUTEX_INIT()` / `void SSF_MUTEX_DEINIT()` / `void SSF_MUTEX_ACQUIRE()` / `void SSF_MUTEX_RELEASE()`](#functions)
 
+<!-- doccheck: skip the macros from ssfport.h, shown for reference -->
 ```c
 /* Requires SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1 */
 #define SSF_MUTEX_DECLARATION(mutex)  /* declare mutex variable */

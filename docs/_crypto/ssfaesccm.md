@@ -245,7 +245,7 @@ comparison is constant time via [`SSFCryptCTMemEq()`](ssfcrypt.md).
 
 **Example:**
 
-<!-- doccheck: body -->
+<!-- doccheck: skip continues the example above -->
 ```c
 /* Decrypt the ciphertext from the encryption example. */
 uint8_t recovered[sizeof(pt)];

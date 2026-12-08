@@ -9,7 +9,7 @@ the building block for checking MQTT strings (MQTT 3.1.1 section 1.5.3), WebSock
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
-<!-- doccheck: include ssfutf8.h -->
+<!-- doccheck: include ssfutf8.h ssfstr.h -->
 
 <a id="dependencies"></a>
 
@@ -112,6 +112,8 @@ sequence is ill formed or cut off, in which case `*cpOut` and `*seqLenOut` are n
 
 <!-- doccheck: body -->
 ```c
+const uint8_t text[] = "caf\xC3\xA9";
+size_t textLen = sizeof(text) - 1u;
 const uint8_t *p = text;
 size_t left = textLen;
 uint32_t cp;
@@ -147,7 +149,9 @@ no NUL); `true` for `strLen == 0`.
 
 <a id="ex-isvalid"></a>
 
+<!-- doccheck: body -->
 ```c
+const char *thingName = "device-01";
 size_t idLen;
 
 if (SSFStrLen(thingName, 129u, &idLen) &&

@@ -107,6 +107,7 @@ exposing `pt1 ⊕ pt2` — catastrophic for AES-CTR.
 **For chunked / streaming decrypt, use the incremental API.** It maintains the counter
 internally across `Crypt` calls and handles partial trailing blocks correctly:
 
+<!-- doccheck: skip uses application-supplied I/O functions -->
 ```c
 SSFAESCTRContext_t ctx = {0};
 
@@ -262,6 +263,7 @@ buffered keystream.
 
 **Incremental example:**
 
+<!-- doccheck: skip uses application-supplied I/O functions -->
 ```c
 SSFAESCTRContext_t ctx = {0};
 
@@ -301,6 +303,7 @@ For chunked streaming use the incremental API instead — see [Streaming usage](
 
 **One-shot example:**
 
+<!-- doccheck: skip elides the SSFECDSAVerify() arguments -->
 ```c
 /* Decrypt a firmware payload that was encrypted with AES-256-CTR. The payload's integrity is
    verified separately via an envelope ECDSA signature; the CTR step here is confidentiality

@@ -320,6 +320,7 @@ On return the context is memset to zero — it must be re-initialised via
    as the SSFPoly1305Mac call above, with no intermediate concatenation buffer. Useful
    when the message is assembled from several sources (AEAD construction, on-the-fly
    protocol framing, etc.). */
+extern const uint8_t key[SSF_POLY1305_KEY_SIZE];   /* the RFC 7539 §2.5.2 key above */
 SSFPoly1305Context_t ctx = {0};   /* zero-init required on first Begin */
 uint8_t tag[SSF_POLY1305_TAG_SIZE];
 

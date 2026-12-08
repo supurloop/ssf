@@ -189,7 +189,9 @@ SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
 
 <a id="ex-isvalid"></a>
 
+<!-- doccheck: body -->
 ```c
+extern const char *js;   /* the parser examples' JSON string above */
 if (SSFJsonIsValid(js))
 {
     /* js is well-formed JSON */
@@ -220,6 +222,8 @@ Returns the [`SSFJsonType_t`](#ssfjsontype-t) of the value found at `path` withi
 
 <!-- doccheck: body -->
 ```c
+extern const char *js;   /* the parser examples' JSON string above */
+SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
 SSFJsonType_t jt;
 
 memset(path, 0, sizeof(path));
@@ -264,6 +268,8 @@ decoded character (1 to 4 UTF-8 bytes, see [Notes](#notes)) and the terminator d
 
 <!-- doccheck: body -->
 ```c
+extern const char *js;   /* the parser examples' JSON string above */
+SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
 char   out[32];
 size_t outLen;
 
@@ -301,6 +307,8 @@ number, or out of range for the target type.
 
 <!-- doccheck: body -->
 ```c
+extern const char *js;   /* the parser examples' JSON string above */
+SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
 int64_t  si;
 uint64_t ui;
 size_t   idx;
@@ -348,7 +356,7 @@ Finds a JSON number value at `path` and parses it as a `double`. Requires
 
 <a id="ex-getdouble"></a>
 
-<!-- doccheck: body -->
+<!-- doccheck: skip requires SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1, off in the default build -->
 ```c
 /* Requires SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1 */
 const char *jsf = "{\"pi\":3.14159}";
@@ -390,6 +398,8 @@ Finds a JSON string value at `path` and decodes it as a hexadecimal-encoded bina
 
 <!-- doccheck: body -->
 ```c
+extern const char *js;   /* the parser examples' JSON string above */
+SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
 uint8_t bin[8];
 size_t  binLen;
 
@@ -428,6 +438,8 @@ Finds a JSON string value at `path` and decodes it as a Base64-encoded binary ar
 
 <!-- doccheck: body -->
 ```c
+extern const char *js;   /* the parser examples' JSON string above */
+SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
 uint8_t bin[8];
 size_t  binLen;
 
@@ -472,6 +484,8 @@ or `SSF_JSON_TYPE_ERROR` when the path selects nothing (`*start` and `*end` are 
 
 <!-- doccheck: body -->
 ```c
+extern const char *js;   /* the parser examples' JSON string above */
+SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
 size_t        index = 0;
 size_t        start, end;
 SSFJsonType_t jt;
@@ -956,6 +970,7 @@ allocation failure, if any object key or string value exceeds
 
 <a id="ex-gobjcreate"></a>
 
+<!-- doccheck: body -->
 ```c
 const char *js = "{\"name\":\"alice\",\"age\":30,\"active\":true}";
 SSFGObj_t *gobj = NULL;
@@ -964,26 +979,26 @@ if (SSFJsonGObjCreate(js, &gobj, 8))
 {
     SSFGObj_t *parent = NULL;
     SSFGObj_t *child = NULL;
-    SSFCStrIn_t path[SSF_GOBJ_CONFIG_MAX_IN_DEPTH + 1];
+    SSFGPath_t path[SSF_GOBJ_CONFIG_MAX_IN_DEPTH + 1];
     char name[32];
     int64_t age;
     bool active;
 
     memset(path, 0, sizeof(path));
-    path[0] = "name";
+    SSF_GPATH_SET_KEY(path[0], "name");
     SSFGObjFindPath(gobj, path, &parent, &child);
     SSFGObjGetString(child, name, sizeof(name));
     /* name == "alice" */
 
     memset(path, 0, sizeof(path));
-    path[0] = "age";
+    SSF_GPATH_SET_KEY(path[0], "age");
     parent = NULL; child = NULL;
     SSFGObjFindPath(gobj, path, &parent, &child);
     SSFGObjGetInt(child, &age);
     /* age == 30 */
 
     memset(path, 0, sizeof(path));
-    path[0] = "active";
+    SSF_GPATH_SET_KEY(path[0], "active");
     parent = NULL; child = NULL;
     SSFGObjFindPath(gobj, path, &parent, &child);
     SSFGObjGetBool(child, &active);

@@ -28,7 +28,7 @@ Two design choices worth calling out up front:
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
-<!-- doccheck: include ssfecdsa.h ssfsha2.h -->
+<!-- doccheck: include ssfecdsa.h ssfsha2.h ssfhkdf.h -->
 
 <a id="dependencies"></a>
 
@@ -380,8 +380,8 @@ verification (a fault during signing). A signature that fails that check is neve
 <!-- doccheck: body -->
 ```c
 /* Sign a message with P-256 + SHA-256. */
-const uint8_t *msg;
-size_t         msgLen;
+extern const uint8_t priv[32], msg[];
+extern size_t        msgLen;
 
 uint8_t hash[SSF_SHA2_256_BYTE_SIZE];
 SSFSHA256(msg, (uint32_t)msgLen, hash, sizeof(hash));
@@ -422,6 +422,7 @@ signed message.
 
 **Example:**
 
+<!-- doccheck: skip continues the example above -->
 ```c
 /* At the peer: verify the signature we just received. */
 if (!SSFECDSAVerify(SSF_EC_CURVE_P256,
@@ -478,9 +479,12 @@ out of range, or the output buffer is too small.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* ECDH + HKDF: produce two 32-byte AES-256 keys (client-write and
    server-write) from the raw shared secret. */
+extern const uint8_t myPriv[32], peerPub[65];  /* our key; the peer's SEC 1 key */
+size_t peerPubLen = sizeof(peerPub);
 uint8_t shared[SSF_ECDH_MAX_SECRET_SIZE];
 size_t  sharedLen;
 

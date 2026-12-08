@@ -226,6 +226,7 @@ if (SSFArgvInit("copy //verbose /dest tmp/out src.txt other.txt",
 
 Inputs that the parser accepts:
 
+<!-- doccheck: skip lists inputs only, the other arguments are elided -->
 ```c
 SSFArgvInit("ls", ...);                          /* cmd only */
 SSFArgvInit("ls /l file.txt", ...);              /* cmd, opt with value, arg */
@@ -239,6 +240,7 @@ SSFArgvInit("  cmd  arg1   arg2  ", ...);        /* extra whitespace tolerated *
 
 Inputs that the parser rejects:
 
+<!-- doccheck: skip lists inputs only, the other arguments are elided -->
 ```c
 SSFArgvInit("",          ...);   /* empty - command name required */
 SSFArgvInit("  ",        ...);   /* whitespace only - no command */

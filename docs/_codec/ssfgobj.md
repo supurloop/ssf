@@ -1165,13 +1165,16 @@ the traversal root to the current node.
 
 <a id="ex-iterate"></a>
 
-<!-- doccheck: body -->
 ```c
 void myCallback(SSFGObj_t *gobj, SSFLL_t *path)
 {
     /* Called once per node; inspect gobj->dataType, gobj->labelCStr, etc. */
 }
+```
 
+<!-- doccheck: body -->
+```c
+void myCallback(SSFGObj_t *gobj, SSFLL_t *path);
 SSFGObj_t *root = NULL;
 SSFGObj_t *child = NULL;
 

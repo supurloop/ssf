@@ -165,7 +165,10 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *pos,
 
 <a id="ex-decodenext"></a>
 
+<!-- doccheck: body -->
 ```c
+const char *text = "-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n";
+size_t textLen = strlen(text);
 size_t pos = 0;
 const char *label;
 size_t labelLen;
@@ -219,9 +222,10 @@ small, in which case all `pemSize` bytes of `pemOpt` are zeroed.
 
 <a id="ex-encode"></a>
 
+<!-- doccheck: body -->
 ```c
-uint8_t csrDer[256];                 /* e.g. a CSR from ssfx509 */
-size_t csrDerLen;
+uint8_t csrDer[256] = { 0 };         /* e.g. a CSR from ssfx509 */
+size_t csrDerLen = sizeof(csrDer);
 char csrPem[SSF_PEM_ENCODE_SIZE(19u, sizeof(csrDer))];  /* 19 = strlen("CERTIFICATE REQUEST") */
 size_t csrPemLen;
 

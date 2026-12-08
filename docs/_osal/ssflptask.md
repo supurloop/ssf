@@ -286,6 +286,9 @@ typedef struct
     int output;
 } MyJob_t;
 
+int expensive_computation(int input);
+void post_to_main_loop(MyJob_t *job);
+
 static void doMyWork(void *ctx)
 {
     MyJob_t *job = (MyJob_t *)ctx;
@@ -301,6 +304,13 @@ static void doMyComplete(void *ctx)
     /* Still on the worker thread. Hand the result off to the main loop. */
     post_to_main_loop(job);
 }
+```
+
+<!-- doccheck: body -->
+```c
+typedef struct { int input; int output; } MyJob_t;
+void doMyWork(void *ctx);
+void doMyComplete(void *ctx);
 
 MyJob_t job = { .input = 42 };
 SSFLPTaskHandle_t h = SSFLPTaskQueue(doMyWork, doMyComplete, &job, "compute-42");
@@ -340,7 +350,7 @@ otherwise. The module must be initialized; asserting otherwise.
 
 **Example:**
 
-<!-- doccheck: body -->
+<!-- doccheck: skip continues the example above -->
 ```c
 SSFLPTaskHandle_t h = SSFLPTaskQueue(doMyWork, doMyComplete, &job, "compute-42");
 

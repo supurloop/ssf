@@ -169,6 +169,7 @@ command history is disabled and `cmdHistBuf` must be `NULL` with `cmdHistBufSize
 
 <!-- doccheck: body -->
 ```c
+void myWriteFn(const uint8_t *data, size_t dataLen);
 SSFVTEdContext_t vtctx;
 SSFCLIContext_t clictx;
 char lineBuf[SSF_CLI_MAX_CMD_LINE_SIZE];
@@ -205,6 +206,9 @@ context may be re-initialized.
 
 <!-- doccheck: body -->
 ```c
+SSFCLIContext_t clictx;
+SSFCLICmd_t myCmd;
+
 SSFCLIDeInitCmd(&clictx, &myCmd);    /* remove all commands first */
 SSFCLIDeInit(&clictx);
 /* clictx is now fully zeroed and may be re-used. */
@@ -234,6 +238,9 @@ be full.
 
 <!-- doccheck: body -->
 ```c
+SSFCLIContext_t clictx;
+bool helpHandler(SSFGObj_t *gobjCmd, uint32_t numOpts, SSFGObj_t *gobjOpts, uint32_t numArgs,
+                 SSFGObj_t *gobjArgs, SSFVTEdWriteStdoutFn_t writeStdoutFn);
 SSFCLICmd_t helpCmd = { {0}, "help", "help", helpHandler };
 SSFCLIInitCmd(&clictx, &helpCmd);
 ```
@@ -258,7 +265,11 @@ in the context's command list; if it is not, a debug assertion fires.
 
 <a id="ex-deinitcmd"></a>
 
+<!-- doccheck: body -->
 ```c
+SSFCLIContext_t clictx;
+SSFCLICmd_t helpCmd;
+
 SSFCLIDeInitCmd(&clictx, &helpCmd);
 /* helpCmd is no longer registered; the CLI will not dispatch to it. */
 ```
@@ -301,7 +312,11 @@ sequences) is handled internally by the VT100 editor.
 
 <a id="ex-processchar"></a>
 
+<!-- doccheck: body -->
 ```c
+SSFCLIContext_t clictx;
+uint8_t myReadByte(void);
+
 /* Main loop: read one byte at a time from the terminal and feed it to the CLI. */
 while (true)
 {
@@ -381,6 +396,7 @@ as `/opt value` rather than `//opt`).
 
 <a id="ex-getisopt"></a>
 
+<!-- doccheck: skip continues the example above -->
 ```c
 /* Check for //verbose flag */
 if (SSFCLIGObjGetIsOpt("verbose", gobjOpts))
@@ -418,6 +434,7 @@ set; `false` if no argument exists at that index.
 
 <a id="ex-getargstr"></a>
 
+<!-- doccheck: skip continues the example above -->
 ```c
 /* Read positional arguments: echo arg0 arg1 arg2 ... */
 size_t i;
@@ -441,6 +458,7 @@ The following example shows a complete CLI application with three commands: `hel
 and `math`. It demonstrates initialization, command registration, the main input loop, and
 handler implementations that use the option/argument getter helpers.
 
+<!-- doccheck: skip a Windows console program, uses conio.h -->
 ```c
 #include <string.h>
 #include <stdio.h>

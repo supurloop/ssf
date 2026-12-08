@@ -159,6 +159,7 @@ const char ini[] = "global=42\r\n"
 
 <!-- doccheck: body -->
 ```c
+extern const char ini[];   /* the INI source string above */
 SSFINIIsSectionPresent(ini, "section");   /* returns true  */
 SSFINIIsSectionPresent(ini, "Section");   /* returns false — case-sensitive */
 SSFINIIsSectionPresent(ini, "other");     /* returns false */
@@ -191,6 +192,7 @@ The `index` parameter selects among multiple entries with the same name (0-based
 
 <!-- doccheck: body -->
 ```c
+extern const char ini[];   /* the INI source string above */
 /* Global scope (NULL section) */
 SSFINIIsNameValuePresent(ini, NULL,      "global", 0);   /* returns true  */
 SSFINIIsNameValuePresent(ini, NULL,      "global", 1);   /* returns false — only one occurrence */
@@ -229,7 +231,9 @@ it as a null-terminated string into `out`.
 
 <a id="ex-getstr"></a>
 
+<!-- doccheck: body -->
 ```c
+extern const char ini[];   /* the INI source string above */
 char val[32];
 size_t valLen;
 
@@ -273,7 +277,9 @@ true values: `1`, `yes`, `on`, `true` (case-insensitive). Recognized false value
 
 <a id="ex-getbool"></a>
 
+<!-- doccheck: body -->
 ```c
+extern const char ini[];   /* the INI source string above */
 bool b;
 
 /* "name=yes" at index 0 */
@@ -315,7 +321,9 @@ it as a signed 64-bit decimal integer.
 
 <a id="ex-getint"></a>
 
+<!-- doccheck: body -->
 ```c
+extern const char ini[];   /* the INI source string above */
 int64_t n;
 
 /* "global=42" in global scope */

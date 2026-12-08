@@ -434,7 +434,7 @@ SSFBNCopy(&a, &b);                   /* a = b */
 ```c
 /* Import a 256-bit value from a 32-byte BE array (e.g., an ECC private key
    received over the wire). */
-uint8_t  wire[32] = { /* ... big-endian octets ... */ };
+uint8_t  wire[32] = { 0u /* ... big-endian octets ... */ };
 SSFBN_DEFINE(x, SSF_BN_BITS_TO_LIMBS(256));
 bool     ok = SSFBNFromBytes(&x, wire, sizeof(wire), SSF_BN_BITS_TO_LIMBS(256));
 /* ok == true on success; x.len == 8 and x.limbs[] holds the little-endian
@@ -452,6 +452,7 @@ SSFBNToBytes(&x, out, sizeof(out));   /* round-trips exactly for a well-sized bu
 ### [↑](#functions) Predicates and Comparison
 
 <a id="ssfbncmp"></a>
+<!-- doccheck: skip the prototypes and macros from ssfbn.h, shown for reference -->
 ```c
 bool   SSFBNIsZero(const SSFBN_t *a);
 bool   SSFBNIsOne (const SSFBN_t *a);
@@ -506,6 +507,7 @@ Returns the index of the lowest set bit (0-based). `a` must be nonzero (asserted
 algorithms that strip factors of 2. Variable-time — public input only.
 
 <a id="getbit"></a>
+<!-- doccheck: skip the macro from ssfbn.h, shown for reference -->
 ```c
 #define SSFBNGetBit(a, pos)  /* value of bit pos (0 = LSB), 0 if pos beyond the limb count */
 ```
@@ -514,6 +516,7 @@ Macro form to eliminate call overhead in `SSFBNModExp` window-decode loops and i
 callers must avoid side-effecting expressions for either argument.
 
 <a id="setbit"></a>
+<!-- doccheck: skip the macros from ssfbn.h, shown for reference -->
 ```c
 #define SSFBNSetBit(a, pos)    /* set bit pos to 1 */
 #define SSFBNClearBit(a, pos)  /* set bit pos to 0 */

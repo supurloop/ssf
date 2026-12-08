@@ -187,7 +187,10 @@ strings terminate at the same position before `len`; otherwise `false`.
 
 <a id="ex-strni"></a>
 
+<!-- doccheck: body -->
 ```c
+const char *line = "Host: example.com";
+
 /* Prefix test: does the header line start with "Host:"? */
 if (SSFMatchStrNI(line, "host:", 5u))
 {

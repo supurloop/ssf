@@ -165,6 +165,7 @@ other parameters are identical to [`SSFSHA2_32()`](#ssfsha2-32).
 
 #### [↑](#functions) [`void SSFSHA256()`](#functions)
 
+<!-- doccheck: skip the macro from ssfsha2.h, shown for reference -->
 ```c
 SSFSHA256(in, inLen, out, outSize)
 ```
@@ -189,6 +190,7 @@ SSFSHA256((uint8_t *)"abc", 3, out, sizeof(out));
 
 #### [↑](#functions) [`void SSFSHA224()`](#functions)
 
+<!-- doccheck: skip the macro from ssfsha2.h, shown for reference -->
 ```c
 SSFSHA224(in, inLen, out, outSize)
 ```
@@ -276,6 +278,7 @@ SSFSHA2_32End(&ctx, out, sizeof(out));
 
 ### [↑](#functions) [SHA-256 Incremental Macros](#ex-sha256-inc)
 
+<!-- doccheck: skip the macros from ssfsha2.h, shown for reference -->
 ```c
 #define SSFSHA256Begin(context)             SSFSHA2_32Begin(context, 256)
 #define SSFSHA256Update(context, in, inLen) SSFSHA2_32Update(context, in, inLen)
@@ -308,6 +311,7 @@ SSFSHA256End(&ctx, out, sizeof(out));
 
 ### [↑](#functions) [SHA-224 Incremental Macros](#ex-sha224-inc)
 
+<!-- doccheck: skip the macros from ssfsha2.h, shown for reference -->
 ```c
 #define SSFSHA224Begin(context)             SSFSHA2_32Begin(context, 224)
 #define SSFSHA224Update(context, in, inLen) SSFSHA2_32Update(context, in, inLen)
@@ -392,7 +396,7 @@ Convenience macros that call [`SSFSHA2_64()`](#ssfsha2-64) with `hashBitSize` an
 
 #### [↑](#functions) [`void SSFSHA512()`](#functions)
 
-<!-- doccheck: body -->
+<!-- doccheck: skip the macro from ssfsha2.h, shown for reference -->
 ```c
 SSFSHA512(in, inLen, out, outSize)
 ```
@@ -416,7 +420,7 @@ SSFSHA512((uint8_t *)"abc", 3, out, sizeof(out));
 
 #### [↑](#functions) [`void SSFSHA384()`](#functions)
 
-<!-- doccheck: body -->
+<!-- doccheck: skip the macro from ssfsha2.h, shown for reference -->
 ```c
 SSFSHA384(in, inLen, out, outSize)
 ```
@@ -440,7 +444,7 @@ SSFSHA384((uint8_t *)"abc", 3, out, sizeof(out));
 
 #### [↑](#functions) [`void SSFSHA512_256()`](#functions)
 
-<!-- doccheck: body -->
+<!-- doccheck: skip the macro from ssfsha2.h, shown for reference -->
 ```c
 SSFSHA512_256(in, inLen, out, outSize)
 ```
@@ -464,7 +468,7 @@ SSFSHA512_256((uint8_t *)"abc", 3, out, sizeof(out));
 
 #### [↑](#functions) [`void SSFSHA512_224()`](#functions)
 
-<!-- doccheck: body -->
+<!-- doccheck: skip the macro from ssfsha2.h, shown for reference -->
 ```c
 SSFSHA512_224(in, inLen, out, outSize)
 ```
@@ -552,6 +556,7 @@ SSFSHA2_64End(&ctx, out, sizeof(out));
 
 ### [↑](#functions) [SHA-512 Incremental Macros](#ex-sha512-inc)
 
+<!-- doccheck: skip the macros from ssfsha2.h, shown for reference -->
 ```c
 #define SSFSHA512Begin(context)             SSFSHA2_64Begin(context, 512, 0)
 #define SSFSHA512Update(context, in, inLen) SSFSHA2_64Update(context, in, inLen)
@@ -584,6 +589,7 @@ SSFSHA512End(&ctx, out, sizeof(out));
 
 ### [↑](#functions) [SHA-384 Incremental Macros](#ex-sha384-inc)
 
+<!-- doccheck: skip the macros from ssfsha2.h, shown for reference -->
 ```c
 #define SSFSHA384Begin(context)             SSFSHA2_64Begin(context, 384, 0)
 #define SSFSHA384Update(context, in, inLen) SSFSHA2_64Update(context, in, inLen)
@@ -616,6 +622,7 @@ SSFSHA384End(&ctx, out, sizeof(out));
 
 ### [↑](#functions) [SHA-512/256 Incremental Macros](#ex-sha512-256-inc)
 
+<!-- doccheck: skip the macros from ssfsha2.h, shown for reference -->
 ```c
 #define SSFSHA512_256Begin(context)             SSFSHA2_64Begin(context, 512, 256)
 #define SSFSHA512_256Update(context, in, inLen) SSFSHA2_64Update(context, in, inLen)
@@ -648,6 +655,7 @@ SSFSHA512_256End(&ctx, out, sizeof(out));
 
 ### [↑](#functions) [SHA-512/224 Incremental Macros](#ex-sha512-224-inc)
 
+<!-- doccheck: skip the macros from ssfsha2.h, shown for reference -->
 ```c
 #define SSFSHA512_224Begin(context)             SSFSHA2_64Begin(context, 512, 224)
 #define SSFSHA512_224Update(context, in, inLen) SSFSHA2_64Update(context, in, inLen)

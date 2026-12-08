@@ -340,8 +340,11 @@ and the static `iv` (length `ivLen` — always 12 for TLS 1.3) via
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Derive the client handshake traffic keys after the key-exchange step. */
+uint8_t handshakeSecret[32] = { 0 };
+uint8_t transcriptHashThroughServerHello[32] = { 0 };
 uint8_t cHsTraffic[SSF_TLS_MAX_HASH_SIZE];  /* 32 or 48 bytes */
 uint8_t cKey[16], cIv[12];
 
@@ -375,7 +378,10 @@ or PSK) as `baseKey`.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
+uint8_t cHsTraffic[32] = { 0 };  /* from the key-schedule example above */
+uint8_t transcriptThroughServerFinished[32] = { 0 };
 uint8_t verifyData[SSF_TLS_MAX_HASH_SIZE];
 
 /* Client Finished verify_data over the transcript up through (but not
@@ -446,6 +452,8 @@ Wipe the whole transcript context, `magic` included, via `SSFCryptSecureZero`.
 
 <!-- doccheck: body -->
 ```c
+uint8_t clientHelloBytes[128] = { 0 }, serverHelloBytes[128] = { 0 }, encExtBytes[64] = { 0 };
+size_t  clientHelloLen = 128u, serverHelloLen = 128u, encExtLen = 64u;
 SSFTLSTranscript_t t = { 0 };
 uint8_t            thHash[32];
 
@@ -573,6 +581,8 @@ length of the actual payload (the inner content-type byte has already been strip
 ```c
 /* After handshake: install the application traffic keys and send
    application data as encrypted records. */
+uint8_t cAppKey[16] = { 0 }, cAppIv[12] = { 0 };  /* from SSFTLSDeriveTrafficKeys() */
+uint8_t sAppKey[16] = { 0 }, sAppIv[12] = { 0 };
 SSFTLSRecordState_t txState;
 SSFTLSRecordStateInit(&txState,
                       SSF_TLS_CS_AES_128_GCM_SHA256,

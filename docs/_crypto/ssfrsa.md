@@ -548,6 +548,8 @@ identically.
 <!-- doccheck: body -->
 ```c
 /* Compute the message hash first — RSA signs a hash, not the raw message. */
+extern const uint8_t msg[], privDer[], pubDer[];
+extern size_t msgLen, privLen, pubLen;
 uint8_t hash[SSF_SHA2_256_BYTE_SIZE];
 SSFSHA256(msg, (uint32_t)msgLen, hash, sizeof(hash));
 
@@ -614,6 +616,8 @@ padding pattern and `H == H'`, is constant-time (see [Notes](#notes)).
 <!-- doccheck: body -->
 ```c
 /* Same preparation as PKCS#1 v1.5 — hash the message first. */
+extern const uint8_t msg[], privDer[], pubDer[];
+extern size_t msgLen, privLen, pubLen;
 uint8_t hash[SSF_SHA2_256_BYTE_SIZE];
 SSFSHA256(msg, (uint32_t)msgLen, hash, sizeof(hash));
 

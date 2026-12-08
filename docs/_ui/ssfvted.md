@@ -266,6 +266,7 @@ contexts are auto-zeroed).
 
 <!-- doccheck: body -->
 ```c
+void myWriteFn(const uint8_t *data, size_t dataLen);
 SSFVTEdContext_t ctx;
 char lineBuf[128];
 
@@ -307,6 +308,9 @@ abandons the partial sequence and is consumed without emitting `SSF_VTED_ESC_COD
 
 <!-- doccheck: body -->
 ```c
+void myWriteFn(const uint8_t *data, size_t dataLen);
+uint8_t myReadByte(void);
+void myExecuteCommand(const char *line);
 SSFVTEdContext_t ctx;
 char lineBuf[128];
 SSFVTEdEscCode_t escCode;
@@ -372,6 +376,7 @@ the caller reads the completed line, executes it, prints any output, then calls
 
 <a id="ex-reset"></a>
 
+<!-- doccheck: skip continues the example above -->
 ```c
 if (SSFVTEdProcessChar(&ctx, in, &escCode) && escCode == SSF_VTED_ESC_CODE_ENTER)
 {
@@ -403,7 +408,10 @@ a new [`SSFVTEdInit()`](#ssfvtedinit) call — the zeroed `magic` satisfies Init
 
 <a id="ex-deinit"></a>
 
+<!-- doccheck: body -->
 ```c
+SSFVTEdContext_t ctx;
+
 SSFVTEdDeInit(&ctx);
 /* ctx is now fully zeroed and may be re-used with SSFVTEdInit(). */
 ```
@@ -441,6 +449,7 @@ not yet torn down by [`SSFVTEdDeInit()`](#ssfvteddeinit); `false` otherwise.
 
 <!-- doccheck: body -->
 ```c
+void myWriteFn(const uint8_t *data, size_t dataLen);
 SSFVTEdContext_t ctx;
 char lineBuf[128];
 
@@ -489,6 +498,7 @@ regardless.
 
 <!-- doccheck: body -->
 ```c
+SSFVTEdContext_t ctx;
 /* Load a recalled history entry into the editor. */
 const char *hist = "beta";
 SSFVTEdSet(&ctx, hist, strlen(hist));

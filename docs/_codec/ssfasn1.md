@@ -316,6 +316,8 @@ decodes; always check the result of the decoder or `SSFASN1DecSkip()` that follo
 
 <!-- doccheck: body -->
 ```c
+const uint8_t der[] = { 0xA0u, 0x03u, 0x02u, 0x01u, 0x02u };   /* [0] { INTEGER 2 } */
+SSFASN1Cursor_t inner = { der, sizeof(der) };
 uint16_t tag;
 SSFASN1Cursor_t next;
 
@@ -348,6 +350,7 @@ parse. Use this to terminate a SEQUENCE-walking loop.
 
 **Example (walk a SEQUENCE):**
 
+<!-- doccheck: skip statements of a bool function that returns false on error; uses its derBuf, derLen -->
 ```c
 SSFASN1Cursor_t doc = { derBuf, derLen };
 SSFASN1Cursor_t inner, next;
@@ -489,7 +492,13 @@ allocating arc storage.
 
 **Example (OID compare):**
 
+<!-- doccheck: body -->
 ```c
+const uint8_t der[] = { 0x06u, 0x09u,   /* OBJECT IDENTIFIER rsaEncryption */
+                        0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x01u };
+SSFASN1Cursor_t cur = { der, sizeof(der) };
+SSFASN1Cursor_t next;
+
 /* DER body bytes for 1.2.840.113549.1.1.1 (rsaEncryption) */
 static const uint8_t OID_RSA_ENC[] = {
     0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01
@@ -522,7 +531,11 @@ example PrintableString's) and UTF-8 well-formedness are not checked.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
+const uint8_t der[] = { 0x0Cu, 0x02u, 'h', 'i' };   /* UTF8String "hi" */
+SSFASN1Cursor_t cur = { der, sizeof(der) };
+SSFASN1Cursor_t next;
 const uint8_t *s; uint32_t n; uint16_t tag;
 if (SSFASN1DecGetString(&cur, &s, &n, &tag, &next))
 {
@@ -561,7 +574,11 @@ is above the encoders' range, so passing it back to an encoder returns `false`.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
+const uint8_t der[] = "\x17\x0D" "250101000000Z";   /* UTCTime 2025-01-01 00:00:00 */
+SSFASN1Cursor_t inner = { der, sizeof(der) - 1u };
+SSFASN1Cursor_t next;
 uint64_t notBefore;
 if (SSFASN1DecGetTime(&inner, &notBefore, &next))
 {
@@ -735,6 +752,8 @@ before the header is written.
 
 <!-- doccheck: body -->
 ```c
+const uint8_t payload[] = { 0x01u, 0x02u, 0x03u };
+uint32_t payloadLen = sizeof(payload);
 uint32_t intLen, octLen, totalLen;
 uint8_t  buf[64];
 uint8_t  *p = buf;

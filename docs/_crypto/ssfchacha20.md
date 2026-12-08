@@ -170,6 +170,7 @@ SSFChaCha20Encrypt(pt, sizeof(pt) - 1,
 
 /* In-place encryption is also supported. */
 uint8_t buf[128];
+size_t  plaintextLen = 64u;
 /* ... fill buf with plaintext ... */
 SSFChaCha20Encrypt(buf, plaintextLen,
                    key, sizeof(key),
@@ -198,6 +199,7 @@ identical.
 
 **Example:**
 
+<!-- doccheck: skip continues the example above -->
 ```c
 /* Decrypt the ciphertext from the encryption example. Same key, nonce, and
    counter; pt now receives the original plaintext. */

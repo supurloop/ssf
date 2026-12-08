@@ -170,6 +170,9 @@ if `pathStr` is NULL, or if `fieldsOptLen` is non-zero with `fieldsOpt` NULL.
 
 <!-- doccheck: body -->
 ```c
+extern const SSFTLSCTrustStore_t trustStore;
+bool OnRxPublish(void *ctx, const SSFMQTTCRxPublish_t *rxPublish);
+void OnEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason);
 static SSFNetSock_t sock;
 static SSFTLSCSession_t tls;
 static SSFNetWSSession_t ws;

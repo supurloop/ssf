@@ -227,7 +227,7 @@ message. Do not use `pt` bytes when `false` is returned.
 
 **Example:**
 
-<!-- doccheck: body -->
+<!-- doccheck: skip continues the example above -->
 ```c
 /* Decrypt the ciphertext from the encryption example. */
 uint8_t recovered[sizeof(pt) - 1];

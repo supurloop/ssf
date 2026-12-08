@@ -175,11 +175,12 @@ byte differs.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Verify a 16-byte authentication tag without leaking where the first
    mismatching byte is via the comparison's runtime. */
-uint8_t computedTag[16];
-uint8_t receivedTag[16];
+uint8_t computedTag[16] = { 0 };
+uint8_t receivedTag[16] = { 0 };
 
 /* ... compute MAC over message into computedTag ... */
 /* ... receive the expected tag from the untrusted source into receivedTag ... */

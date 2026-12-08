@@ -264,7 +264,7 @@ then to `initial`.
 
 **Example:**
 
-<!-- doccheck: body -->
+<!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
 static void IdleHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
                         SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
@@ -304,6 +304,7 @@ events. After this call the slot may be re-registered with `SSFSMInitHandler()`.
 
 **Example:**
 
+<!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
 static void IdleHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
                         SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
@@ -386,6 +387,7 @@ parameters. May be called from any context when `SSF_CONFIG_ENABLE_THREAD_SUPPOR
 
 **Example:**
 
+<!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
 /* Post an event carrying a 16-bit received-length payload */
 uint16_t rxLen = 42u;
@@ -411,6 +413,7 @@ threading constraints of `SSFSMPutEventData()` apply.
 
 **Example:**
 
+<!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
 /* Post an event without a data payload */
 SSFSMPutEvent(SSF_SM_STATUS_LED, SSF_SM_EVENT_RX_DATA);
@@ -443,6 +446,7 @@ the `SSF_SM_EVENT_ENTRY` or `SSF_SM_EVENT_EXIT` event cases.
 
 **Example:**
 
+<!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
 static void BlinkHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
                          SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
@@ -496,6 +500,7 @@ when called from within a state handler.
 
 **Example:**
 
+<!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
 static void BlinkHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
                          SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
@@ -534,6 +539,7 @@ Valid only when called from within a state handler.
 
 **Example:**
 
+<!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
 static void IdleHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
                         SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
@@ -586,6 +592,7 @@ when stopping a timer without transitioning.
 
 **Example:**
 
+<!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
 static void BlinkHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
                          SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
@@ -626,6 +633,7 @@ its own instance.
 
 **Example:**
 
+<!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
 /* ssfsm_opt.h: a block of consecutive ids, one per port */
 #define APP_PORT_COUNT (3u)
@@ -691,6 +699,7 @@ called from within a state handler.
 
 **Example:**
 
+<!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
 static void IdleHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
                         SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
@@ -758,6 +767,7 @@ handler's parameter scope; valid only when called from within a state handler.
 
 **Example:**
 
+<!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
 static void BlinkHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
                          SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
@@ -835,6 +845,7 @@ states reuse `SSF_SM_EVENT_BLINK_TIMER` — this is safe because `SSFSMTran()` a
 cancels all running timers before the EXIT/ENTRY sequence, so a timer from the departing state
 can never fire in the arriving state.
 
+<!-- doccheck: skip uses application-supplied HAL LED calls and event IDs -->
 ```c
 /* ledblink.c */
 #include "ssf.h"
@@ -917,6 +928,7 @@ static void BlinkGreenHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
 
 ### Initialization and Run Loop
 
+<!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
 void LedBlinkInit(void)
 {
@@ -949,6 +961,7 @@ a handler when there is actually something to deliver.
 From anywhere in the application — a button ISR, a network callback, or another state
 machine — posting one of the external events causes the next `SSFSMTask()` call to deliver it:
 
+<!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
 /* Signal a GOOD condition; the machine will leave the RED state on the next task call */
 SSFSMPutEvent(SSF_SM_LED, SSF_SM_EVENT_GOOD);

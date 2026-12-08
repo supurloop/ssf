@@ -235,6 +235,7 @@ if (SSFHexBinToBytes(bin, sizeof(bin), out, sizeof(out), &outLen, false, SSF_HEX
 
 #### [↑](#ssfhex--binary-to-hex-ascii-encoderdecoder) [`bool SSFIsHex()`](#functions)
 
+<!-- doccheck: skip the macro from ssfhex.h, shown for reference -->
 ```c
 #define SSFIsHex(h)
 ```

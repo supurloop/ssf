@@ -142,7 +142,6 @@ The list must not already be initialized; asserting otherwise.
 
 **Example:**
 
-<!-- doccheck: body -->
 ```c
 typedef struct
 {
@@ -160,7 +159,11 @@ static int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b)
     if (am->key > bm->key) return  1;
     return 0;
 }
+```
 
+<!-- doccheck: body -->
+```c
+int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b);
 SSFSLL_t sll;
 
 SSFSLLInit(&sll, 10u, myCompare, SSF_SLL_ORDER_ASCENDING);
@@ -192,6 +195,7 @@ empty before calling; asserting otherwise.
 
 <!-- doccheck: body -->
 ```c
+int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b);
 SSFSLL_t sll;
 
 SSFSLLInit(&sll, 10u, myCompare, SSF_SLL_ORDER_ASCENDING);
@@ -225,6 +229,7 @@ before the first [`SSFSLLInit()`](#ssfsllinit).
 
 <!-- doccheck: body -->
 ```c
+int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b);
 static SSFSLL_t sll;   /* zero-initialized */
 
 SSFSLLIsInited(&sll);                                      /* false */
@@ -266,6 +271,8 @@ performance matters, prefer a different data structure.
 
 <!-- doccheck: body -->
 ```c
+typedef struct { SSFSLLItem_t item; uint32_t key; } MyItem_t;
+int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b);
 SSFSLL_t sll;
 MyItem_t a = {{0}, 30u}, b = {{0}, 10u}, c = {{0}, 20u};
 
@@ -306,6 +313,8 @@ not (e.g., never inserted, already removed, or in a different list).
 
 <!-- doccheck: body -->
 ```c
+typedef struct { SSFSLLItem_t item; uint32_t key; } MyItem_t;
+int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b);
 SSFSLL_t sll;
 MyItem_t a = {{0}, 10u}, b = {{0}, 20u}, c = {{0}, 30u};
 
@@ -364,6 +373,8 @@ the list is empty and `false` is returned.
 
 <!-- doccheck: body -->
 ```c
+typedef struct { SSFSLLItem_t item; uint32_t key; } MyItem_t;
+int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b);
 SSFSLL_t sll;
 MyItem_t a = {{0}, 10u}, b = {{0}, 20u};
 MyItem_t *p;
@@ -422,6 +433,8 @@ Removes the tail item and writes a pointer to it in `*outItem`. The removed item
 
 <!-- doccheck: body -->
 ```c
+typedef struct { SSFSLLItem_t item; uint32_t key; } MyItem_t;
+int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b);
 SSFSLL_t sll;
 MyItem_t a = {{0}, 10u}, b = {{0}, 20u}, c = {{0}, 30u};
 MyItem_t *p;
@@ -461,6 +474,8 @@ Returns `true` if the list contains no items.
 
 <!-- doccheck: body -->
 ```c
+typedef struct { SSFSLLItem_t item; uint32_t key; } MyItem_t;
+int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b);
 SSFSLL_t sll;
 MyItem_t a = {{0}, 1u};
 
@@ -496,6 +511,8 @@ Returns `true` if the list contains `maxSize` items and a further
 
 <!-- doccheck: body -->
 ```c
+typedef struct { SSFSLLItem_t item; uint32_t key; } MyItem_t;
+int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b);
 SSFSLL_t sll;
 MyItem_t a = {{0}, 1u}, b = {{0}, 2u};
 
@@ -532,6 +549,7 @@ Returns the maximum number of items the list can hold (the `maxSize` value passe
 
 <!-- doccheck: body -->
 ```c
+int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b);
 SSFSLL_t sll;
 
 SSFSLLInit(&sll, 10u, myCompare, SSF_SLL_ORDER_ASCENDING);
@@ -562,6 +580,8 @@ Returns the current number of items in the list.
 
 <!-- doccheck: body -->
 ```c
+typedef struct { SSFSLLItem_t item; uint32_t key; } MyItem_t;
+int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b);
 SSFSLL_t sll;
 MyItem_t a = {{0}, 1u}, b = {{0}, 2u};
 
@@ -596,6 +616,8 @@ becomes full.
 
 <!-- doccheck: body -->
 ```c
+typedef struct { SSFSLLItem_t item; uint32_t key; } MyItem_t;
+int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b);
 SSFSLL_t sll;
 MyItem_t a = {{0}, 1u};
 
@@ -660,6 +682,8 @@ Returns the item immediately before `item`, or `NULL` if `item` is the head.
 
 <!-- doccheck: body -->
 ```c
+typedef struct { SSFSLLItem_t item; uint32_t key; } MyItem_t;
+int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b);
 SSFSLL_t sll;
 MyItem_t a = {{0}, 10u}, b = {{0}, 20u}, c = {{0}, 30u};
 MyItem_t *cur;

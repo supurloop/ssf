@@ -331,7 +331,7 @@ match the fixed size for the chosen variant.
 
 #### [↑](#functions) [`void SSFAES128BlockEncrypt()`](#functions)
 
-<!-- doccheck: body -->
+<!-- doccheck: skip the macro from ssfaes.h, shown for reference -->
 ```c
 SSFAES128BlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)
 ```
@@ -342,7 +342,7 @@ Expands to `SSFAESBlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen, 10, 4)`. `key
 
 #### [↑](#functions) [`void SSFAES192BlockEncrypt()`](#functions)
 
-<!-- doccheck: body -->
+<!-- doccheck: skip the macro from ssfaes.h, shown for reference -->
 ```c
 SSFAES192BlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)
 ```
@@ -353,7 +353,7 @@ Expands to `SSFAESBlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen, 12, 6)`. `key
 
 #### [↑](#functions) [`void SSFAES256BlockEncrypt()`](#functions)
 
-<!-- doccheck: body -->
+<!-- doccheck: skip the macro from ssfaes.h, shown for reference -->
 ```c
 SSFAES256BlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)
 ```
@@ -374,7 +374,7 @@ match the fixed size for the chosen variant.
 
 #### [↑](#functions) [`void SSFAES128BlockDecrypt()`](#functions)
 
-<!-- doccheck: body -->
+<!-- doccheck: skip the macro from ssfaes.h, shown for reference -->
 ```c
 SSFAES128BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)
 ```
@@ -407,7 +407,7 @@ SSFAES128BlockDecrypt(ct, sizeof(ct), dt, sizeof(dt), key128, sizeof(key128));
 
 #### [↑](#functions) [`void SSFAES192BlockDecrypt()`](#functions)
 
-<!-- doccheck: body -->
+<!-- doccheck: skip the macro from ssfaes.h, shown for reference -->
 ```c
 SSFAES192BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)
 ```
@@ -441,7 +441,7 @@ SSFAES192BlockDecrypt(ct, sizeof(ct), dt, sizeof(dt), key192, sizeof(key192));
 
 #### [↑](#functions) [`void SSFAES256BlockDecrypt()`](#functions)
 
-<!-- doccheck: body -->
+<!-- doccheck: skip the macro from ssfaes.h, shown for reference -->
 ```c
 SSFAES256BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)
 ```
@@ -478,7 +478,7 @@ SSFAES256BlockDecrypt(ct, sizeof(ct), dt, sizeof(dt), key256, sizeof(key256));
 
 ### [↑](#functions) [`void SSFAESXXXBlockEncrypt()`](#functions)
 
-<!-- doccheck: body -->
+<!-- doccheck: skip the macro from ssfaes.h, shown for reference -->
 ```c
 SSFAESXXXBlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)
 ```
@@ -496,7 +496,7 @@ a compile-time diagnostic. Expands to [`SSFAESBlockEncrypt()`](#ssfaesblockencry
 
 ### [↑](#functions) [`void SSFAESXXXBlockDecrypt()`](#functions)
 
-<!-- doccheck: body -->
+<!-- doccheck: skip the macro from ssfaes.h, shown for reference -->
 ```c
 SSFAESXXXBlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)
 ```

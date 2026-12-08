@@ -185,6 +185,8 @@ All three functions **return:** Nothing.
 
 <!-- doccheck: body -->
 ```c
+extern const uint8_t buffer[];
+extern uint32_t      bufferLen;
 SSFSHA1Context_t ctx;
 uint8_t hash[SSF_SHA1_HASH_SIZE];
 

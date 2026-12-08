@@ -74,13 +74,22 @@ F1  ssfmldsa.md, ssfslhdsa.md: apply the template once their module work lands.
 F2  R2 gaps: ssfbn and ssflms have no Function Reference / parameter tables (grouped prose);
     ssfawsprov's builder/parser group has prototypes only; ssfasn1 shares one parameter table
     per function group.
-F3  Code issues found by the pass (docs now describe the code as it is):
-    - ssfvted.c:366 SSFVTEdSet: cmdStrSize == lineSize with no NUL leaves line unterminated;
-      the strlen that follows reads past the buffer.
-    - _opt/ssfcfg_opt.h defines SSF_MAX_CFG_RAM_SECTORS only for RAM storage, but Read/Write
-      check it in every build.
-    - SSF_ASN1_CONFIG_MAX_OID_ARCS and SSF_X25519_CONFIG_ENABLE are read by no source file.
-    - unittest/_ui/ssfargv_ut.c:385 comment says "\/" is an error; it is a valid escape.
+F3  Code bugs found by the pass. Docs now describe the code as it is; when a bug is fixed,
+    update the doc with it. Each fix needs its own unit test.
+    F3a ssfvted: buffer over-read. _ui/ssfvted.c:356 SSFVTEdSet allows cmdStrSize ==
+        lineSize; when cmdStr has no NUL in those bytes, memset (:367) clears nothing, line is
+        not terminated, and strlen (:368) reads past it. Fix: SSF_REQUIRE(cmdStrSize <
+        lineSize), or copy at most lineSize - 1 bytes and terminate. Doc: docs/_ui/ssfvted.md
+        SSFVTEdSet states the current limit.
+    F3b ssfcfg: SSF_MAX_CFG_RAM_SECTORS is defined in _opt/ssfcfg_opt.h only for RAM storage,
+        but SSFCfgRead / SSFCfgWrite check dataId against it in every build, so a hardware
+        storage port fails to compile until it defines it. Fix: define a storage-independent
+        bound, or check it only in the RAM build. Doc: docs/_storage/ssfcfg.md.
+    F3c Dead options: SSF_ASN1_CONFIG_MAX_OID_ARCS (_opt/ssfasn1_opt.h:12) and
+        SSF_X25519_CONFIG_ENABLE are read by no source file. Fix: remove them, or make the
+        modules honour them. Docs: ssfasn1.md, ssfx25519.md Configuration rows.
+    F3d ssfargv test comment: unittest/_ui/ssfargv_ut.c:385 says "\/" is a parse error; it is
+        a valid escape (_ui/ssfargv.c:67). Fix the comment.
 F4  Cuts to confirm: ssftls ComputeFinished baseKey no longer mentions PSK binders; ssfprng
     note on seed output before 2026-11-18; ssfmlkem Implementation notes section; ssfx509
     "verification steps 5 and 8" taken from the doc's step list, not checked in code.

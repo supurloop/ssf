@@ -19,11 +19,12 @@
 /*   --client-id   its client id, 0..65535 bytes (default ssf-tlsc-interop)                      */
 /*   --keepalive   its keepAlive in seconds, 0..65535 (default 60)                               */
 /*                                                                                               */
-/* Result fields: tls suite group hrr alpn scheme chain trust echo lines replies mqtt connack    */
-/* ackflags sent rcvd verify emptycert kusent kurcvd hint (mqtt: CONNACK 0 with flags 0, as a    */
-/* clean session requires; connack, ackflags: its return code and flags byte, or -1 if none;     */
-/* alerts: fatal descriptions; verify: chain error code;                                         */
-/* hint: the client's explanation of a refused certificate, v1 / san / -).                       */
+/* Result fields: tls suite group hrr alpn scheme sscheme chain trust echo lines replies mqtt   */
+/* connack ackflags sent rcvd verify emptycert kusent kurcvd hint (scheme, sscheme: the          */
+/* signature schemes of the client's and the server's CertificateVerify; mqtt: CONNACK 0 with    */
+/* flags 0, as a clean session requires; connack, ackflags: its return code and flags byte, or   */
+/* -1 if none; alerts: fatal descriptions; verify: chain error code; hint: the client's          */
+/* explanation of a refused certificate or message, v1 / san / msgsize / -).                     */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -65,7 +66,7 @@ static SSFTLSCSession_t _tls;
 
 /* What the client's trace reported */
 static int _innerOpenFailed;
-static unsigned _group, _hrr, _sent, _rcvd, _verify, _emptyCert, _kuSent, _kuRcvd;
+static unsigned _group, _hrr, _sent, _rcvd, _verify, _emptyCert, _kuSent, _kuRcvd, _sscheme;
 static const char *_hint = "-";
 
 static void _Trace(SSFTLSTraceLevel_t lv, SSFTLSTraceCategory_t c, const char *m, void *u)
@@ -77,6 +78,9 @@ static void _Trace(SSFTLSTraceLevel_t lv, SSFTLSTraceCategory_t c, const char *m
     if (strstr(m, "HelloRetryRequest received") != NULL) _hrr = 1;
     if ((sscanf(m, "ServerHello: suite=0x%x group=0x%x", &a, &b) == 2) ||
         (sscanf(m, "ServerHello after HRR: suite=0x%x group=0x%x", &a, &b) == 2)) _group = b;
+    if (sscanf(m, "CertificateVerify: scheme=0x%x", &a) == 1) _sscheme = a;   /* The server's */
+    if ((strstr(m, "do not fit") != NULL) || (strstr(m, "Handshake message of") != NULL))
+    { _hint = "msgsize"; }                                        /* A handshake message too long */
     if (sscanf(m, "Sending alert level=2 desc=%u", &a) == 1) _sent = a;
     if (sscanf(m, "RecvRecord: ALERT level=2 desc=%u", &a) == 1) _rcvd = a;
     if (sscanf(m, "Certificate chain verification failed: code %u", &a) == 1) _verify = a;
@@ -154,11 +158,11 @@ int main(int argc, char **argv)
     static const uint8_t *caDers[255];
     static uint32_t caLens[255];
     static SSFTLSCTrustStore_t trust;
-    static uint8_t certPool[16384];
+    static uint8_t certPool[65536];                 /* An ML-DSA-87 certificate is 7.5 KB */
     static const uint8_t *chainDers[4];
     static uint32_t chainLens[4];
     static SSFTLSCTrustStore_t chain;
-    static uint8_t keyDer[4096];
+    static uint8_t keyDer[8192];                    /* An ML-DSA-87 key in both forms is 5 KB */
     static SSFPKey_t key;
     size_t used;
     uint8_t trustCount = 0, chainCount = 0;
@@ -238,7 +242,7 @@ int main(int argc, char **argv)
         do r = t->pollOpen(t);
         while (((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE)) && (SSFPortGetTick64() < end));
         if (!_innerOpenFailed) break;
-        _innerOpenFailed = 0; _hrr = 0; _group = 0;
+        _innerOpenFailed = 0; _hrr = 0; _group = 0; _sscheme = 0;
         t->close(t);
         { struct timespec ts = { 0, 100000000 }; nanosleep(&ts, NULL); }
     }
@@ -321,10 +325,11 @@ int main(int argc, char **argv)
     }
 
     chosen = (r == SSF_NET_IO_SUCCESS) ? SSFTLSCGetALPN(&_tls) : NULL;
-    printf("result tls=%d suite=0x%04x group=0x%04x hrr=%u alpn=%s scheme=0x%04x chain=%u trust=%u echo=%zu "
+    printf("result tls=%d suite=0x%04x group=0x%04x hrr=%u alpn=%s scheme=0x%04x sscheme=0x%04x "
+           "chain=%u trust=%u echo=%zu "
            "lines=%d replies=%d mqtt=%d connack=%d ackflags=%d sent=%u rcvd=%u verify=%u emptycert=%u kusent=%u kurcvd=%u hint=%s\n",
            r == SSF_NET_IO_SUCCESS, (r == SSF_NET_IO_SUCCESS) ? _tls.cipherSuite : 0u, _group, _hrr,
-           (chosen != NULL) ? chosen : "-", _tls.clientScheme, chainCount, trustCount, echo, lines, replies,
+           (chosen != NULL) ? chosen : "-", _tls.clientScheme, _sscheme, chainCount, trustCount, echo, lines, replies,
            mqtt, connack, ackFlags, _sent, _rcvd, _verify, _emptyCert, _kuSent, _kuRcvd, _hint);
     if (r == SSF_NET_IO_SUCCESS) (void)t->shutdown(t);
     t->close(t);

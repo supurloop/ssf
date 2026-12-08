@@ -160,16 +160,17 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   illegal_parameter (RFC 10024 4.2, 4.3); the ML-KEM seed and the 64-byte secret are wiped as
   soon as the key exchange is done. Checked against OpenSSL and GnuTLS servers at every policy,
   and against public sites, in the [interop set](../unittest/tools/tlsc-interop/README.md). On
-  the wire (host `localhost`, to the client Finished) the client sends 1,588 bytes at policy 1
-  against 366 at policy 0, and an X25519MLKEM768 server sends about 1,090 bytes more than an
+  the wire (host `localhost`, to the client Finished) the client sends 1,592 bytes at policy 1
+  against 370 at policy 0, and an X25519MLKEM768 server sends about 1,090 bytes more than an
   X25519 one. A server that only does classical groups costs policy 2 a HelloRetryRequest
   (two round trips; GnuTLS 3.8.13 also prefers X25519 when it has both), which policy 1 avoids.
 - ML-DSA authentication (FIPS 204; draft-ietf-tls-mldsa-06, in the RFC Editor queue): the
   schemes mldsa44, mldsa65 and mldsa87 (0x0904 to 0x0906) are offered first in
   signature_algorithms, in that order, each when its set is built
-  ([ssfmldsa](../_crypto/ssfmldsa.md)), so a server that follows the client's order and holds both
-  an ML-DSA and a classical certificate presents the ML-DSA one. The signature is pure ML-DSA over the RFC 8446 4.4.3
-  CertificateVerify content with an empty context string, and the scheme must be the one of
+  ([ssfmldsa](../_crypto/ssfmldsa.md)), so a server that follows the client's order and holds
+  both an ML-DSA and a classical certificate presents the ML-DSA one. The signature is pure
+  ML-DSA over the RFC 8446 4.4.3 CertificateVerify content with an empty context string, and
+  the scheme must be the one of
   the leaf certificate's key (an ML-DSA-65 key signs only as mldsa65). A CertificateVerify
   that fails is decrypt_error, as for every scheme. `SSF_TLSC_CONFIG_MLDSA` chooses: 0 no
   ML-DSA scheme offered or accepted; 1 ML-DSA servers verified; 2 also an ML-DSA client key
@@ -181,7 +182,9 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   on a 168 MHz Cortex-M4 of the order of 40 ms a verification and 0.13 to 0.25 s a signature
   for ML-DSA-65). Signing runs whole inside one `pollOpen()` call and its time varies: it
   repeats until a candidate passes (about 5 attempts on average for ML-DSA-65), and about one
-  signature in 100 takes four times the mean.
+  signature in 100 takes four times the mean. Checked against OpenSSL and GnuTLS servers for each
+  set, both ways, in the [interop set](../unittest/tools/tlsc-interop/README.md#ml-dsa-rows-and-handshake-sizes),
+  which also gives the handshake sizes and the instruction counts of each ML-DSA step.
 - Client mode, full handshake only (no PSK resumption or 0-RTT). One connection per session.
 - After the handshake, `recv()` parses handshake records: NewSessionTicket is checked only for its
   minimum length and skipped, its contents unparsed (no resumption, so no ticket is used);

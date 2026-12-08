@@ -11,7 +11,9 @@
 #   unittest/tools/tlsc-interop/run.sh --self-test   builds a client with AES-128-CCM broken and checks that
 #                                           exactly the CCM rows fail, then one with the X25519MLKEM768
 #                                           secret in the wrong order and checks that exactly the rows
-#                                           negotiating it fail (the harness can see failures)
+#                                           negotiating it fail, then one whose ML-DSA context string is
+#                                           not empty and checks that exactly the rows signed with
+#                                           ML-DSA fail (the harness can see failures)
 #   unittest/tools/tlsc-interop/run.sh --asan        build the drivers against the ASan / UBSan objects
 #   unittest/tools/tlsc-interop/run.sh --only TEXT   only the rows whose name contains TEXT
 set -e
@@ -34,11 +36,30 @@ OBJS=$(find $OBJ -maxdepth 1 -name '*.o' ! -name main.o; find $OBJ/_* -name '*.o
 build(){ # name ssftlsc.c-source extra-defines (the driver gets them too: they may size the session)
   gcc -O1 $F $INC $3 -c "$2" -o "$WORK/$1_tlsc.o"
   gcc -O1 $F $INC $3 "$HERE/tlsc_interop.c" "$WORK/$1_tlsc.o" $OBJS $F -o "$WORK/$1" -lm -lpthread; }
-builds(){ # ssftlsc.c-source: the default client (X25519MLKEM768 policy 1), KeyUpdate every 3, policy 0, 2
+# Every module whose code or types follow the ML-DSA sets is compiled again with them
+MLSRC="../_crypto/ssfmldsa.c ../_codec/ssfx509.c ../_codec/ssfpkey.c ../_crypto/ssfcms.c"
+MLOBJS=$(for o in $OBJS; do case $o in */ssfmldsa.o|*/ssfx509.o|*/ssfpkey.o|*/ssfcms.o) ;; *) echo $o ;; esac; done)
+mkdir "$WORK/optml"   # ssfmldsa_opt.h with every set on, found before ../_opt
+sed 's/^#define \(SSF_MLDSA_CONFIG_ENABLE_[468][457]\) .*/#define \1 (1u)/' ../_opt/ssfmldsa_opt.h \
+    > "$WORK/optml/ssfmldsa_opt.h"
+[ "$(grep -c '^#define SSF_MLDSA_CONFIG_ENABLE_[468][457] (1u)$' "$WORK/optml/ssfmldsa_opt.h")" = 3 ] ||
+  { echo "could not enable the ML-DSA sets"; exit 1; }
+mlbuild(){ # name ssftlsc.c-source extra-defines: a client with all three ML-DSA sets
+  local d="-I$WORK/optml $3" o="" c
+  for c in $MLSRC "$2"; do
+    gcc -O1 $F $d $INC -c "$c" -o "$WORK/$1_$(basename "$c" .c).o"; o="$o $WORK/$1_$(basename "$c" .c).o"
+  done
+  gcc -O1 $F $d $INC "$HERE/tlsc_interop.c" $o $MLOBJS $F -o "$WORK/$1" -lm -lpthread; }
+builds(){ # ssftlsc.c-source: the default client (X25519MLKEM768 policy 1), KeyUpdate every 3, policy 0, 2,
+  # SSF_TLSC_CONFIG_MLDSA 0 and 1, all ML-DSA sets, and those with a 24000-byte handshake message limit
   build tlsc_interop "$1" ""
   build tlsc_interop_ku3 "$1" "-DSSF_TLSC_CONFIG_KEY_UPDATE_RECORDS=3"
   build tlsc_interop_pq0 "$1" "-DSSF_TLSC_CONFIG_X25519MLKEM768=0"
-  build tlsc_interop_pq2 "$1" "-DSSF_TLSC_CONFIG_X25519MLKEM768=2"; }
+  build tlsc_interop_pq2 "$1" "-DSSF_TLSC_CONFIG_X25519MLKEM768=2"
+  build tlsc_interop_ml0 "$1" "-DSSF_TLSC_CONFIG_MLDSA=0"
+  build tlsc_interop_ml1 "$1" "-DSSF_TLSC_CONFIG_MLDSA=1"
+  mlbuild tlsc_interop_ml "$1" ""
+  mlbuild tlsc_interop_mlbig "$1" "-DSSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG=24000"; }
 builds ../_net/ssftlsc.c
 "$HERE/gen-certs.sh" "$WORK/certs"
 if [ -n "$PUBLIC" ]; then "$HERE/public-certs.sh"; fi
@@ -56,6 +77,15 @@ if [ -n "$SELF" ]; then
   # that negotiates the hybrid must fail, every other row pass
   python3 -I "$HERE/break_order.py" ../_net/ssftlsc.c "$WORK/ssftlsc_order_broken.c" || exit 1
   builds "$WORK/ssftlsc_order_broken.c"
-  exec python3 "$HERE/interop.py" "$WORK" "$WORK/certs" --expect-fail-group 0x11ec
+  python3 "$HERE/interop.py" "$WORK" "$WORK/certs" --expect-fail-group 0x11ec || exit 1
+  # Clients that sign and verify ML-DSA with a context string of one byte, not the empty one
+  # (draft-ietf-tls-mldsa 3): every row where either side signs with ML-DSA must fail, every other pass
+  sed -e 's|w->contentHashLen, NULL, 0, w->sigData,|w->contentHashLen, (const uint8_t *)"x", 1, w->sigData,|' \
+      -e 's|contentLen, NULL, 0, sig|contentLen, (const uint8_t *)"x", 1, sig|' \
+      ../_net/ssftlsc.c > "$WORK/ssftlsc_ctx_broken.c"
+  [ "$(grep -c '(const uint8_t \*)"x", 1, ' "$WORK/ssftlsc_ctx_broken.c")" = 3 ] ||
+    { echo "self-test: could not break the ML-DSA context"; exit 1; }
+  builds "$WORK/ssftlsc_ctx_broken.c"
+  exec python3 "$HERE/interop.py" "$WORK" "$WORK/certs" --expect-fail-scheme mldsa
 fi
 python3 "$HERE/interop.py" "$WORK" "$WORK/certs" $PUBLIC $AWS "${ONLY[@]}"

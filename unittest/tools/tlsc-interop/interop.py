@@ -4,13 +4,16 @@ gnutls-serv over loopback (and public servers with --public) and checks every ro
 expected outcome. Normally started by run.sh, which builds the driver and the certificates.
 
   interop.py BIN_DIR CERT_DIR [--public] [--aws] [--only NAME] [--expect-fail SUBSTR]
-             [--expect-fail-group GROUP]
+             [--expect-fail-group GROUP] [--expect-fail-scheme mldsa]
 
 BIN_DIR holds tlsc_interop (X25519MLKEM768 policy 1, the default), tlsc_interop_ku3 (the client
-rekeying every 3 records), tlsc_interop_pq0 and tlsc_interop_pq2 (policies 0 and 2); CERT_DIR the
+rekeying every 3 records), tlsc_interop_pq0 and tlsc_interop_pq2 (policies 0 and 2), tlsc_interop_ml0
+and _ml1 (SSF_TLSC_CONFIG_MLDSA 0 and 1), tlsc_interop_ml (all three ML-DSA sets) and
+tlsc_interop_mlbig (those with SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG 24000); CERT_DIR the
 output of gen-certs.sh. --expect-fail is the self-test: rows whose name contains SUBSTR must fail
 and all others pass. --expect-fail-group is the same with the rows whose client reports GROUP
-(e.g. 0x11ec) as the ones that must fail. --aws adds the AWS IoT Core rows (AWSPROV-V01), using what
+(e.g. 0x11ec) as the ones that must fail, and --expect-fail-scheme mldsa with the rows where the
+client reports an ML-DSA scheme for either CertificateVerify. --aws adds the AWS IoT Core rows (AWSPROV-V01), using what
 aws-setup.sh left in .cache/aws/ (or $SSF_AWS_DIR); rows whose expected result is None only record
 what AWS did.
 """
@@ -23,6 +26,8 @@ AWS = '--aws' in OPTS
 ONLY = OPTS[OPTS.index('--only') + 1] if '--only' in OPTS else None
 EXPECT_FAIL = OPTS[OPTS.index('--expect-fail') + 1] if '--expect-fail' in OPTS else None
 EXPECT_FAIL_GROUP = OPTS[OPTS.index('--expect-fail-group') + 1] if '--expect-fail-group' in OPTS else None
+EXPECT_FAIL_SCHEME = '--expect-fail-scheme' in OPTS    # Rows signed with ML-DSA (0x0904 .. 0x0906) must fail
+SELF_TEST = bool(EXPECT_FAIL or EXPECT_FAIL_GROUP or EXPECT_FAIL_SCHEME)
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(HERE, '.cache')
 SYSTEM_BUNDLES = ['/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem', '/etc/ssl/certs/ca-certificates.crt',
@@ -265,6 +270,22 @@ class Relay:
             try: dst.shutdown(socket.SHUT_WR)
             except OSError: pass
 
+    def flights(self):
+        """For a driver that only connects and closes: the bytes each way of the whole handshake,
+        record headers included (s2c: the server's records before the client's first encrypted
+        one; c2s: every client record but its closing alert, 24 bytes), and how many records
+        the client's encrypted flight took."""
+        self.clientDone.wait(10)
+        with self.lock: recs = list(self.recs)
+        cl = [(t, n) for d, t, n in recs if d == 'c']
+        if not any(t == 23 for t, n in cl): return None
+        if cl[-1] == (23, 24): cl = cl[:-1]
+        s2c = 0
+        for d, t, n in recs:
+            if d == 'c' and t == 23: break
+            if d == 's': s2c += n
+        return dict(c2s=sum(n for t, n in cl), s2c=s2c, crecs=sum(1 for t, n in cl if t == 23))
+
     def wire(self):
         """The handshake up to the client's first encrypted record (its Finished): round trips
         (client plaintext handshake flights), each ClientHello, the server's plaintext handshake
@@ -341,6 +362,108 @@ for policy in (1, 2):
            dict(tls=1, group=HYB, hrr=0, scheme='0x0807', echo=23), client='ed', args=['--echo'], measure=False)
 pq_row('s_server X25519 only, ALPN mqtt after the HelloRetryRequest', 'openssl', ['-groups', 'X25519', '-alpn', 'mqtt'], 2,
        dict(tls=1, group=X25519, hrr=1, alpn='mqtt', echo=23), args=['--alpn', 'mqtt', '--echo'], measure=False)
+
+# ---- ML-DSA authentication (draft-ietf-tls-mldsa; mldsa_plan.txt 16) ----
+ML = {44: '0x0904', 65: '0x0905', 87: '0x0906'}
+MLWIRE = []   # (row name, flight figures)
+def ml_row(name, kind, leaf, cas, want, sextra=(), client=None, scas=None, binary='tlsc_interop_ml', args=(),
+           measure=False, ints=None, prio=''):
+    """A server with certificate leaf (and key leaf.key) followed by the intermediates of file
+    ints; the client trusts cas and may hold the certificate client under the server's client
+    CA scas. prio is added to the gnutls priority string. A measured row only connects and
+    closes, through the recording relay."""
+    def run():
+        p = free_port(); extra = list(sextra); cert = C(leaf + '.pem')
+        if kind == 'gnutls': extra = ['--priority', GN13 + prio] + extra
+        if ints and kind == 'openssl': extra += ['-cert_chain', C(ints + '.pem')]
+        elif ints:                                      # gnutls-serv takes the chain in one file
+            cert = C(leaf + '.served.pem')
+            with open(cert, 'w') as f: f.write(open(C(leaf + '.pem')).read() + open(C(ints + '.pem')).read())
+        if scas:
+            extra += (['-Verify', '2', '-verify_return_error', '-CAfile', C(scas + '.pem')] if kind == 'openssl'
+                      else ['--x509cafile', C(scas + '.pem'), '--require-client-cert', '--verify-client-cert'])
+        elif kind == 'gnutls': extra += ['-a']          # No CertificateRequest
+        s = server(kind, p, cert, C(leaf + '.key'), extra)
+        r = Relay(p) if measure else None
+        try:
+            a = ['--host', 'localhost', '--port', str(r.port if measure else p)]
+            a += sum((['--ca', C(x + '.pem')] for x in cas), [])
+            a += list(args) if measure else ['--echo'] + list(args)
+            if client: a += ['--cert', C(client + '.pem'), '--key', C(client + '.key')]
+            got = driver(a, binary=binary)
+        finally: s.kill()
+        if measure:
+            w = r.flights()
+            if w is not None and got.get('tls') == '1': MLWIRE.append((name, w))
+        return got
+    ROWS.append(('mldsa ' + name, run, want))
+# M1: server authentication for each set, each server
+for kind, kn in (('openssl', 's_server'), ('gnutls', 'gnutls')):
+    for n in (44, 65, 87):
+        ml_row('%s ML-DSA-%d server' % (kn, n), kind, 'ml%dleaf' % n, ['mlca%d' % n],
+               dict(tls=1, sscheme=ML[n], echo=23))
+        ml_row('%s ML-DSA-%d server, leaf + intermediate' % (kn, n), kind, 'ml%dint' % n, ['mlca%d' % n],
+               dict(tls=1, sscheme=ML[n], echo=23), ints='mlint%d' % n)
+        ml_row('%s ML-DSA-%d server, sizes' % (kn, n), kind, 'ml%dleaf' % n, ['mlca%d' % n],
+               dict(tls=1, sscheme=ML[n]), measure=True)
+    ml_row('%s P-256 server, sizes' % kn, kind, 'leaf', ['ca'], dict(tls=1, sscheme='0x0403'), measure=True)
+for n in (65, 87):   # The default client build (ML-DSA-65 and -87)
+    ml_row('s_server ML-DSA-%d server, default client' % n, 'openssl', 'ml%dleaf' % n, ['mlca%d' % n],
+           dict(tls=1, sscheme=ML[n], echo=23), binary='tlsc_interop')
+ml_row('s_server ML-DSA-44 server, default client (set not built)', 'openssl', 'ml44leaf', ['mlca44'],
+       dict(tls=0, rcvd=40), binary='tlsc_interop')
+ml_row('s_server ML-DSA-65 server over X25519MLKEM768', 'openssl', 'ml65leaf', ['mlca65'],
+       dict(tls=1, sscheme=ML[65], group=HYB, echo=23), sextra=['-groups', 'X25519MLKEM768'])
+ml_row('gnutls ML-DSA-65 server over X25519MLKEM768', 'gnutls', 'ml65leaf', ['mlca65'],
+       dict(tls=1, sscheme=ML[65], group=HYB, echo=23), prio=':-GROUP-ALL:+GROUP-X25519-MLKEM768')
+# M2: a server holding a P-256 and an ML-DSA-65 certificate
+TWO = ['-dcert', C('ml65leaf.pem'), '-dkey', C('ml65leaf.key')]
+ml_row('s_server P-256 and ML-DSA-65 certificates', 'openssl', 'leaf', ['ca', 'mlca65'],
+       dict(tls=1, sscheme=ML[65], echo=23), sextra=TWO)
+ml_row('s_server P-256 and ML-DSA-65 certificates, client without ML-DSA', 'openssl', 'leaf', ['ca', 'mlca65'],
+       dict(tls=1, sscheme='0x0403', echo=23), sextra=TWO, binary='tlsc_interop_ml0')
+# M3: mixed chains; the scheme follows the leaf's key
+ml_row('ML-DSA-65 leaf under a P-256 CA', 'openssl', 'ml65p256', ['ca'], dict(tls=1, sscheme=ML[65], echo=23))
+ml_row('P-256 leaf under an ML-DSA-65 CA', 'openssl', 'p256ml65', ['mlca65'], dict(tls=1, sscheme='0x0403', echo=23))
+ml_row('ML-DSA-65 leaf under an RSA CA', 'openssl', 'ml65rsa', ['rsaca'], dict(tls=1, sscheme=ML[65], echo=23))
+# SSF_TLSC_CONFIG_MLDSA 0 takes the ML-DSA schemes out of the handshake; ssfx509 still verifies a
+# certificate an ML-DSA CA signed, and s_server sends it though the client did not list the scheme
+ml_row('P-256 leaf under an ML-DSA-65 CA, client without ML-DSA', 'openssl', 'p256ml65', ['mlca65'],
+       dict(tls=1, sscheme='0x0403', echo=23), binary='tlsc_interop_ml0')
+# M4: mutual TLS with ML-DSA client keys
+for kind, kn in (('openssl', 's_server'), ('gnutls', 'gnutls')):
+    for n in (44, 65, 87):
+        ml_row('%s ML-DSA-%d client key (seed)' % (kn, n), kind, 'ml%dleaf' % n, ['mlca%d' % n],
+               dict(tls=1, sscheme=ML[n], scheme=ML[n], echo=23), client='ml%d' % n, scas='mlcca%d' % n)
+        ml_row('%s ML-DSA-%d client key, sizes' % (kn, n), kind, 'ml%dleaf' % n, ['mlca%d' % n],
+               dict(tls=1, sscheme=ML[n], scheme=ML[n]), client='ml%d' % n, scas='mlcca%d' % n, measure=True)
+    ml_row('%s P-256 client key, sizes' % kn, kind, 'leaf', ['ca'], dict(tls=1, scheme='0x0403'), client='p256',
+           scas='cca', measure=True)
+    ml_row('%s ML-DSA-65 client key (expanded key)' % kn, kind, 'leaf', ['ca'],
+           dict(tls=1, scheme=ML[65], echo=23), client='ml65exp', scas='mlcca65')
+    ml_row('%s ML-DSA-65 client key (both forms)' % kn, kind, 'leaf', ['ca'],
+           dict(tls=1, scheme=ML[65], echo=23), client='ml65both', scas='mlcca65')
+    ml_row('%s ML-DSA-65 client leaf + intermediate' % kn, kind, 'leaf', ['ca'],
+           dict(tls=1, scheme=ML[65], chain=2, echo=23), client='ml65cchain', scas='mlcca65')
+ml_row('s_server ML-DSA-87 client key, default client', 'openssl', 'leaf', ['ca'],
+       dict(tls=1, scheme=ML[87], echo=23), client='ml87', scas='mlcca87', binary='tlsc_interop')
+ml_row('s_server lists no ML-DSA scheme, ML-DSA-65 client key', 'openssl', 'leaf', ['ca'],
+       dict(tls=1, scheme='0x0000', emptycert=1, echo=0, rcvd=116), sextra=['-client_sigalgs', 'ECDSA+SHA256'],
+       client='ml65', scas='mlcca65')
+ml_row('ML-DSA-65 client key, client verifying only (refused when set)', 'openssl', 'leaf', ['ca'],
+       dict(error='setclientcert'), client='ml65', scas='mlcca65', binary='tlsc_interop_ml1')
+ml_row('gnutls record_size_limit 512, ML-DSA-87 client flight split', 'gnutls', 'leaf', ['ca'],
+       dict(tls=1, scheme=ML[87], echo=23), sextra=['--recordsize=512'], client='ml87', scas='mlcca87')
+# M5: the options
+ml_row('s_server ML-DSA-65 only, client without ML-DSA', 'openssl', 'ml65leaf', ['mlca65'], dict(tls=0, rcvd=40),
+       binary='tlsc_interop_ml0')
+ml_row('s_server ML-DSA-65 server, client verifying only', 'openssl', 'ml65leaf', ['mlca65'],
+       dict(tls=1, sscheme=ML[65], echo=23), binary='tlsc_interop_ml1')
+for kind, kn in (('openssl', 's_server'), ('gnutls', 'gnutls')):
+    ml_row('%s ML-DSA-87 leaf + 2 intermediates, one-record buffer' % kn, kind, 'ml87long', ['mlca87'],
+           dict(tls=0, sent=80, hint='msgsize'), ints='ml87longints')
+    ml_row('%s ML-DSA-87 leaf + 2 intermediates, 24000-byte message limit' % kn, kind, 'ml87long', ['mlca87'],
+           dict(tls=1, sscheme=ML[87], echo=23), ints='ml87longints', binary='tlsc_interop_mlbig')
 
 # ---- MQTT CONNECT built by the driver, checked by a strict local stand-in ----
 class Closed(Exception):
@@ -491,6 +614,11 @@ def main():
             ok = 'error' not in got; seen += ok
         else:
             ok = check(got, want)
+        if EXPECT_FAIL_SCHEME:               # Must fail exactly when either side signed with ML-DSA
+            should = not ({got.get('scheme'), got.get('sscheme')} & set(ML.values()))
+            if ok != should: unexpected.append(name); print('UNEXPECTED %s: %s' % ('pass' if ok else 'failure', name))
+            passed += ok; failed += not ok
+            continue
         if EXPECT_FAIL_GROUP:                # Must fail exactly when the client reports the group
             should = got.get('group') != EXPECT_FAIL_GROUP
             if ok != should: unexpected.append(name); print('UNEXPECTED %s: %s' % ('pass' if ok else 'failure', name))
@@ -506,13 +634,18 @@ def main():
             failed += 1
             print('FAIL %s\n     got  %s\n     want %s' % (name, ' '.join('%s=%s' % x for x in sorted(got.items())),
                                                          ' '.join('%s=%s' % (k, getattr(v, 'pattern', v)) for k, v in want.items())))
-    if WIRE and not (EXPECT_FAIL or EXPECT_FAIL_GROUP):
+    if WIRE and not SELF_TEST:
         print('handshake bytes to the client Finished (rtt: ClientHello flights; ch1/ch2: ClientHellos; shs: HRR + '
               'ServerHello; c2s/s2c: totals each way, record headers included)')
         for n, w in WIRE:
             print('  %-70s rtt=%d ch1=%d ch2=%d shs=%d c2s=%d s2c=%d' % (n, w['rtt'], w['ch1'], w['ch2'], w['shs'],
                                                                      w['c2s'], w['s2c']))
-    if EXPECT_FAIL or EXPECT_FAIL_GROUP:
+    if MLWIRE and not SELF_TEST:
+        print('handshake bytes, ML-DSA rows (s2c: the server flight; c2s: the ClientHello and the client flight; '
+              'crecs: records of the client flight; record headers included)')
+        for n, w in MLWIRE:
+            print('  %-50s s2c=%d c2s=%d crecs=%d' % (n, w['s2c'], w['c2s'], w['crecs']))
+    if SELF_TEST:
         print('self-test: %d rows failed, %d passed; %s' % (failed, passed, 'OK' if not unexpected else 'NOT OK'))
         return 0 if (not unexpected and failed > 0) else 1
     print('interop: %d passed, %d failed of %d%s%s' % (passed, failed, passed + failed,

@@ -13,11 +13,13 @@ flight, are in `unittest/_net/ssftlsc_ut.c`.
 Linux, `gcc`, `ninja`, `python3`, `openssl` and `gnutls-serv` (`gnutls-utils`). The X25519MLKEM768
 rows need both servers built with it: OpenSSL 3.5 or later, and a GnuTLS that lists
 `GROUP-X25519-MLKEM768` in `gnutls-cli --list` (checked with OpenSSL 4.0.3 and GnuTLS 3.8.13).
+The ML-DSA rows need both servers to sign TLS 1.3 handshakes with ML-DSA keys (the same two
+versions do) and an `openssl` that makes ML-DSA keys and certificates (3.5 or later).
 
 ## Running
 
 ```
-unittest/tools/tlsc-interop/run.sh               # local rows (240), about 40 s
+unittest/tools/tlsc-interop/run.sh               # local rows (301), about a minute
 unittest/tools/tlsc-interop/run.sh --public      # also test.mosquitto.org
 unittest/tools/tlsc-interop/run.sh --aws         # also AWS IoT Core (see below; aws-setup.sh first)
 unittest/tools/tlsc-interop/run.sh --self-test   # broken clients must fail exactly their rows (below)
@@ -26,16 +28,22 @@ unittest/tools/tlsc-interop/run.sh --only TEXT   # rows whose name contains TEXT
 ```
 
 `run.sh` builds the unit-test objects (`ninja`), compiles `tlsc_interop.c` and `ssftlsc.c` against
-them four times (the default client, which is `SSF_TLSC_CONFIG_X25519MLKEM768` policy 1; one with
-`SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS=3` for the rekeying rows; policies 0 and 2), each pair with the
-same options since they can change the session's size, generates fresh certificates
+them eight times (the default client, which is `SSF_TLSC_CONFIG_X25519MLKEM768` policy 1; one with
+`SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS=3` for the rekeying rows; policies 0 and 2;
+`SSF_TLSC_CONFIG_MLDSA` 0 and 1; all three ML-DSA sets, and those with
+`SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG=24000`), each pair with the same options since they can change
+the session's size. The two all-set clients also compile `ssfmldsa.c`, `ssfx509.c`, `ssfpkey.c` and
+`ssfcms.c` again, against a copy of `ssfmldsa_opt.h` with every set on (the unit-test objects have
+the default sets, ML-DSA-65 and -87). It then generates fresh certificates
 (`gen-certs.sh`, valid 30 days, in a temporary directory) and runs `interop.py`.
 
 `--self-test` checks that the rows can see a broken client: a client with the AES-128-CCM key the
 wrong length must fail exactly the CCM matrix rows (40), and clients whose X25519MLKEM768 secret is
 X25519 || ML-KEM instead of ML-KEM || X25519 (RFC 10024 4.3; made by `break_order.py`) must fail
-exactly the rows where the client reports that group (85 of 240: OpenSSL 3.5+ and Python's `ssl`
-pick the hybrid by default, so most rows on default server groups use it).
+exactly the rows where the client reports that group (120 of 301: OpenSSL 3.5+ and Python's `ssl`
+pick the hybrid by default, so most rows on default server groups use it), and clients that sign
+and verify ML-DSA with a one-byte context string instead of the empty one must fail exactly the
+rows where the client reports an ML-DSA scheme for either CertificateVerify (48 of 301).
 
 ## Rows
 
@@ -49,6 +57,7 @@ pick the hybrid by default, so most rows on default server groups use it).
 | cert | 2 | server certificates refused by policy, with the trace's explanation: X.509 v1, v3 without subjectAltName |
 | keyupdate | 5 | server KeyUpdates (requested or not), the client rekeying every 3 records |
 | record size | 2 | server records of at most 512 bytes; a 512-byte `record_size_limit` splitting an RSA-4096 client flight |
+| mldsa | 61 | ML-DSA authentication (draft-ietf-tls-mldsa-06), [below](#ml-dsa-rows-and-handshake-sizes): ML-DSA-44 / 65 / 87 server certificates on s_server and gnutls-serv, alone and with an intermediate; over X25519MLKEM768; a server holding a P-256 and an ML-DSA-65 certificate; mixed chains; ML-DSA client keys in the three private key forms, with an intermediate, and a client flight split by a 512-byte `record_size_limit`; the clients built with `SSF_TLSC_CONFIG_MLDSA` 0 and 1; a 22 KB Certificate message with and without `SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG` |
 | mqtt | 9 | the driver's CONNECT (`--client-id`, `--keepalive`) checked byte by byte by a strict local TLS 1.3 stand-in in `interop.py`: the default, a 128-byte and a 129-byte client id (CONNACK 2), a 20000-byte one (3-byte remaining length), keepAlive 0 and 1300, a CONNECT the stand-in closes on, a CONNACK with session present (refused: clean session), a non-numeric keepAlive |
 | public | 8 | test.mosquitto.org: 8886 (Let's Encrypt, system roots) with MQTT CONNACK; 8883 (refused: its certificate is X.509 v1); 8884 mutual TLS; a verified handshake with pq.cloudflareresearch.com and www.google.com (port 443, system roots). Each prints the group negotiated, which is not checked: a public server may change it |
 | aws | 9 | AWS IoT Core (AWSPROV-V01, `--aws`): 8883 and 443 with ALPN `x-amzn-mqtt-ca` to CONNACK 0, a 128-byte client id, exactly one of Amazon Root CA 1 and 3 verifying the chain; recorded only (`SEEN`): 443 without ALPN, a 129-byte client id, keepAlive 10 and 1300, no client certificate |
@@ -63,15 +72,16 @@ ServerHello records), `c2s` / `s2c` (all bytes each way), record headers include
 
 | Client policy, group negotiated | rtt | ClientHello | HRR + ServerHello | c2s | s2c |
 |---------------------------------|-----|-------------|-------------------|-----|-----|
-| 0, X25519 | 1 | 302 | 127 | 366-374 | 800-885 |
-| 1, X25519MLKEM768 | 1 | 1,524 | 1,215 | 1,588-1,596 | 1,887-1,972 |
-| 1, X25519 (server without the hybrid) | 1 | 1,524 | 127 | 1,588-1,596 | 801-885 |
-| 2, X25519MLKEM768 | 1 | 1,387 | 1,215 | 1,451-1,459 | 1,887-1,972 |
-| 2, X25519 after a HelloRetryRequest | 2 | 1,387 + 203 | 93 + 127 | 1,654-1,662 | 892-978 |
-| 2, P-384 after a HelloRetryRequest | 2 | 1,387 + 268 | 93 + 192 | 1,719 | 959-960 |
-| 0 / 1 / 2, P-256 after a HelloRetryRequest | 2 | 302 / 1,524 / 1,387 + 234-236 | 93 + 160 | 600-1,824 | 926-928 |
+| 0, X25519 | 1 | 306 | 127 | 370-378 | 800-885 |
+| 1, X25519MLKEM768 | 1 | 1,528 | 1,215 | 1,592-1,600 | 1,887-1,972 |
+| 1, X25519 (server without the hybrid) | 1 | 1,528 | 127 | 1,592-1,600 | 801-885 |
+| 2, X25519MLKEM768 | 1 | 1,391 | 1,215 | 1,455-1,463 | 1,887-1,972 |
+| 2, X25519 after a HelloRetryRequest | 2 | 1,391 + 207 | 93 + 127 | 1,662-1,670 | 892-978 |
+| 2, P-384 after a HelloRetryRequest | 2 | 1,391 + 272 | 93 + 192 | 1,727 | 959-960 |
+| 0 / 1 / 2, P-256 after a HelloRetryRequest | 2 | 306 / 1,528 / 1,391 + 238-240 | 93 + 160 | 608-1,832 | 926-928 |
 
 The ranges span the two servers (GnuTLS's flight is larger) and the ECDSA signature's length.
+The ClientHellos are those of the default client, which lists two ML-DSA schemes (4 bytes).
 `gnutls-serv` requests a client certificate unless given `-a`, so against it the client also sends
 an empty Certificate message (RFC 8446 4.4.2) in its Finished flight: the 8 B by which `c2s`
 differs between the two servers.
@@ -79,6 +89,84 @@ GnuTLS 3.8.13 picks X25519 over X25519MLKEM768 whenever both are enabled, whatev
 `--priority` (OpenSSL's own client gets X25519 too), so a policy-2 client pays a
 HelloRetryRequest there and still ends with X25519; the rows expect what was seen. Expectations are
 fixed in the rows: a server whose choice changes in a later release fails its row.
+
+## ML-DSA rows and handshake sizes
+
+The mldsa rows use certificates and keys `gen-certs.sh` makes with `openssl` for each parameter
+set: a CA, a server leaf, a client CA and a client leaf whose key file holds the seed only, an
+intermediate, and for ML-DSA-65 the client key again as the expanded key and as both forms
+(RFC 9881 section 6). Each row checks the scheme of the server's CertificateVerify (`sscheme`) and,
+with a client certificate, of the client's (`scheme`): 0x0904, 0x0905, 0x0906.
+
+What the rows fix, as seen with OpenSSL 4.0.3 and GnuTLS 3.8.13:
+
+- Both servers sign with each set, send a chain with an intermediate, and accept an ML-DSA client
+  key in each of the three key forms, with an intermediate, and with the client's flight cut into
+  512-byte records.
+- A server holding a P-256 and an ML-DSA-65 certificate (`s_server -dcert`) presents the ML-DSA
+  one to the default client, which lists the ML-DSA schemes first, and the P-256 one to a client
+  built with `SSF_TLSC_CONFIG_MLDSA` 0.
+- The scheme follows the leaf's key, whatever signed the certificates: an ML-DSA-65 leaf under a
+  P-256 or an RSA CA, a P-256 leaf under an ML-DSA-65 CA.
+- The default client (ML-DSA-65 and -87) and an ML-DSA-44 server have no common scheme: the server
+  answers `handshake_failure`. So does an ML-DSA-only server to a client built with the option 0.
+- The option 0 takes the ML-DSA schemes out of the handshake only. A P-256 leaf under an ML-DSA-65
+  CA is still accepted by that client: `s_server` sends the chain though the client did not list
+  the scheme, and ssfx509 verifies an ML-DSA certificate signature whenever the set is built.
+- A client built with the option 1 verifies an ML-DSA server and refuses an ML-DSA client key at
+  `SSFTLSCSetClientCert()`.
+- An ML-DSA-87 leaf with two intermediates (a 22.6 KB Certificate message) ends the handshake with
+  `internal_error` and the trace's message size line at the default buffer, and is accepted by the
+  client built with `SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG=24000`.
+
+The rows named "sizes" only connect and close, through the recording relay, and the run ends with
+their figures: `s2c` is every byte the server sent before the client's first protected record,
+`c2s` the ClientHello and the client's whole flight, record headers included. Seen against
+s_server with host `localhost`, X25519MLKEM768 and one certificate each way:
+
+| Certificates | Server authentication, s2c | Mutual TLS, s2c | Mutual TLS, c2s |
+|--------------|----------------------------|-----------------|-----------------|
+| P-256 | 1,888 | 2,006 | 2,150 |
+| ML-DSA-44 | 7,841 | 7,967 | 8,106 |
+| ML-DSA-65 | 10,259 | 10,385 | 10,524 |
+| ML-DSA-87 | 13,535 | 13,661 | 13,800 |
+
+Without a client certificate the client sends 1,594 bytes (the ClientHello of the all-set client,
+1,530, a ChangeCipherSpec and its Finished). For ML-DSA-65 the server's Certificate record is
+5,613 bytes and its CertificateVerify record 3,339, and the client's flight is two records of
+5,613 and 3,375 bytes (Certificate; CertificateVerify and Finished). Each side's flight grows by
+about 6.0, 8.4 and 11.7 KB over P-256 for the three sets, and each intermediate adds a
+certificate (4.0, 5.5, 7.5 KB). gnutls-serv's `s2c` differs only in what is not ML-DSA: it picks
+X25519 over the hybrid (a ServerHello 1,088 bytes smaller) and, when it asks for no client
+certificate, sends two session tickets with its flight (514 bytes).
+
+## ML-DSA handshake cost
+
+Executed instructions of one ML-DSA mutual-TLS handshake per parameter set, Thumb-2 (armv7-a,
+gcc `-Os`) under qemu-arm, millions, compact / fast Keccak permutation
+(`SSF_SHA3_CONFIG_FAST_PERMUTATION`). `mldsa-cost.sh` reproduces them (run it in the cross-test
+image, which has `arm-linux-gnueabihf-gcc` and `qemu-arm-static`; about an hour). It replays the
+unit test's handshake trace of each set (the server's leaf and intermediate under a root, all of
+the set; X25519; a CertificateRequest; the client key as its seed) and counts each `pollOpen()`
+call by the state it starts in. With the whole server flight received, a crypto step runs in the
+call that completes the message that triggers it, so each column is a whole call:
+
+| Set | ServerHello (X25519, keys) | Certificate (chain: 3 verifications) | CertificateVerify (1 verification) | Client signature: median (min-max of 5) |
+|-----|------|------|------|------|
+| ML-DSA-44 | 4.4 / 4.4 | 11.2 / 7.2 | 4.3 / 2.5 | 21.1 (10.8-30.7) / 8.6 (6.1-19.5) |
+| ML-DSA-65 | 4.8 / 4.8 | 19.2 / 12.4 | 7.6 / 4.5 | 42.2 (17.8-73.3) / 43.7 (14.3-60.5) |
+| ML-DSA-87 | 4.4 / 4.4 | 30.2 / 18.4 | 13.5 / 8.0 | 58.0 (30.9-150.2) / 24.0 (16.8-57.0) |
+
+The Certificate column includes decrypting and parsing EncryptedExtensions, CertificateRequest
+and the Certificate message, and the CertificateVerify column the transcript hash; the ML-DSA
+verifications are most of both. The client signature is the Finished call with the client key
+less the same call without one (an empty Certificate), so it includes sending the client's
+flight. It is hedged: each signature takes a random number of attempts (on average 4.25, 5.1 and
+3.85 for the three sets, FIPS 204), so five samples give only the spread; the mean is in
+[ssfmldsa.md](../../../_crypto/ssfmldsa.md#cost). The ServerHello call does not depend on the
+set (ML-DSA-65's trace runs TLS_AES_256_GCM_SHA384, the others TLS_AES_128_GCM_SHA256).
+Most of these instructions take one cycle on Cortex-M4: at 168 MHz the ML-DSA-65 chain is of the
+order of 0.11 s (compact) and the server CertificateVerify 45 ms.
 
 ## test.mosquitto.org
 

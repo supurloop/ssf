@@ -43,8 +43,8 @@ Status     : DRAFT 2026-12-06. Decisions D01..D10 chosen by the user 2026-12-06,
              T06 DONE 2026-12-06 (12.18, commit 1553e42).
              T07 DONE 2026-12-06 (12.19, commit e6fed6b).
              T08 DONE 2026-12-06 (13.9, commit 8651a5b). T09 DONE 2026-12-06
-             (14.9, commit 02a23e8). T10 DONE 2026-12-06 (15.9, not yet
-             committed).
+             (14.9, commit 02a23e8). T10 DONE 2026-12-06 (15.9, commit
+             85df6e3). T11 DONE 2026-12-06 (16.9).
 
 Layout
   Section 1  Requirements: what FIPS 204 defines; what X.509, CMS and TLS need.
@@ -1733,3 +1733,146 @@ Supersedes section 4 and the T08 entry of section 9 where they differ.
   generated headers.
   Not done: full ./ssf suite; interop against a live ML-DSA server and handshake timing
   (T11); Cortex-M0+ figures; measured (not static) stack of the signing step.
+
+16. MLDSA-T11 DETAILED PLAN: TLS INTEROP AND HANDSHAKE MEASUREMENTS (D10)
+
+16.1 SCOPE
+  In: ML-DSA rows in the TLS client interop set (unittest/tools/tlsc-interop): server
+  authentication for each set against OpenSSL s_server and GnuTLS gnutls-serv, mutual TLS
+  with ML-DSA client keys, mixed chains, the two options of T10; handshake sizes on the
+  wire and the cost of the three ML-DSA steps; a self-test row; the documents.
+  Out: any change to ssftlsc or ssfpkey beyond a defect the rows find (reported first);
+  resumable signing (X04); a server side.
+
+16.2 FINDINGS (2026-12-06)
+  G1 [TLS] is still draft-ietf-tls-mldsa-06 (2026-09-11): IESG state RFC Ed Queue, RFC
+     Editor "blocked: Stream Hold", not published; code points 0x0904 / 0x0905 / 0x0906
+     unchanged (Q3 rechecked; nothing to change in T10's code).
+  G2 OpenSSL 4.0.3 s_server and GnuTLS 3.8.13 gnutls-serv both complete a TLS 1.3
+     handshake with an ML-DSA-65 certificate (openssl s_client: "Peer signature type:
+     mldsa65"), so the set keeps its two independent servers.
+  G3 The interop driver (tlsc_interop.c) loads trust and the client chain with
+     SSFTLSCTrustFromPEM and the key with SSFPKeyDecodePEM; its buffers (client chain pool
+     16 KB, key DER 4 KB) are too small for ML-DSA chains and expanded keys. It reports
+     the client's scheme (scheme=) but not the server's CertificateVerify scheme.
+  G4 run.sh builds four drivers against the unit-test objects (default sets: 65 and 87).
+     ML-DSA-44 rows, the long-chain row and the SSF_TLSC_CONFIG_MLDSA 0 / 1 rows need
+     further builds; ssfmldsa.c, ssfx509.c and ssfpkey.c must then be compiled with the
+     same options as ssftlsc.c.
+  G5 The pq rows already measure handshake bytes through a recording relay; the same
+     relay serves the ML-DSA rows.
+  G6 A public server with pure ML-DSA certificates exists (test.openquantumsafe.org:
+     mldsa44 with X25519MLKEM768 on a listed port, RSA test CA to download); its page
+     says algorithm / port combinations change and that it is not production software.
+     Y01.
+  G7 The hybrid's handshake cost was measured as qemu-arm instruction counts (Thumb-2,
+     -Os) to fixed points of a replayed handshake (mlkem_plan.txt 17). Y02.
+
+16.3 DESIGN
+  - gen-certs.sh: per set n in 44 / 65 / 87 an ML-DSA CA (mlca<n>), a server leaf, a
+    client CA and client leaf, the client key written in the seed form and, for one set,
+    the expanded and both forms; an intermediate and a second intermediate for 87 (the
+    22 KB chain); mixed chains: an ML-DSA-65 leaf under the P-256 CA, a P-256 leaf under
+    the ML-DSA-65 CA, an ML-DSA-65 leaf under the RSA CA.
+  - tlsc_interop.c: buffers sized for ML-DSA; result field sscheme= (the server's
+    CertificateVerify scheme, through an accessor if ssftlsc has none: reported first).
+  - run.sh: drivers mldsa (all three sets), mldsa_big (all sets,
+    SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG 24000), mldsa0 and mldsa1 (the option at 0 and 1),
+    each with its own ssfmldsa / ssfx509 / ssfpkey objects.
+  - interop.py rows ("mldsa" set), each with a fixed expectation:
+      M1 server authentication: {s_server, gnutls-serv} x 3 sets, sscheme checked; with
+         X25519MLKEM768; leaf + intermediate.
+      M2 preference: s_server holding a P-256 and an ML-DSA-65 certificate; what each
+         server picks is recorded as seen and then fixed in the row.
+      M3 mixed chains (three rows), sscheme following the leaf key.
+      M4 mutual TLS: client keys of each set (seed form), the expanded and both forms,
+         leaf + intermediate, against both servers; a server that lists no ML-DSA scheme
+         (empty Certificate); the mldsa1 driver given an ML-DSA key (refused at
+         SetClientCert).
+      M5 options: the mldsa0 driver against an ML-DSA-only server (no common scheme,
+         handshake_failure from the server) and against the two-certificate server
+         (P-256 chosen); the 87 + 2 intermediates chain with the default driver
+         (internal_error, the trace line) and with mldsa_big (passes).
+      M6 record sizes: a 512-byte record_size_limit splitting an ML-DSA-87 client flight.
+  - Self-test: a client signing and verifying with a non-empty context must fail exactly
+    the rows that negotiate an ML-DSA scheme.
+  - Measurements: bytes each way to the client Finished for M1 and M4 (relay), beside
+    the P-256 figures; cost per Y02.
+
+16.4 CHECKS
+  The set run plain and --asan, --self-test; the existing 240 rows unchanged; doccheck for
+  the documents touched. No unit-test change is planned; if a row finds a defect, the fix
+  gets a unit test and the checks of 15.6 for the code touched.
+
+16.5 DOCUMENTS
+  unittest/tools/tlsc-interop/README.md (requirements, the mldsa set, the size and cost
+  tables), _net/README.md (the interop sentence and measured figures), 16.9.
+
+16.6 SEQUENCE (one commit)
+  Certificates; driver; builds; rows M1..M6; self-test; measurements; documents; 16.9.
+
+16.7 DECISIONS FOR THIS TASK (asked one at a time)
+  Y01 APPROVED 2026-12-06: (a). Live check against a public endpoint (D10): (a) none:
+      OpenSSL and GnuTLS over loopback are the two independent implementations; (b) rows
+      under --public against test.openquantumsafe.org (mldsa44 with X25519MLKEM768),
+      recorded as seen, not failing the run when the server or its ports change.
+  Y02 APPROVED 2026-12-06: (a). Handshake cost: (a) qemu-arm instruction counts of the
+      three ML-DSA steps (chain verification, CertificateVerify verification, client
+      signature) per set, from the T10 replay traces, both Keccak forms, as for the
+      hybrid; (b) host wall-clock times of the interop rows only; (c) sizes only, cost by
+      reference to ssfmldsa.md.
+
+16.9 RESULT (2026-12-06)
+  Done as designed in 16.3, with Y01 (local only) and Y02 (instruction counts) as approved.
+  No defect found in ssftlsc or ssfpkey; no library code changed.
+  - gen-certs.sh: per set a CA, a server leaf, a client CA and client leaf (key file: seed
+    only), an intermediate and a leaf under it; ML-DSA-87 a second intermediate (Certificate
+    message 22.6 KB); the ML-DSA-65 client key in the expanded and both forms; a client
+    chain with an intermediate; mixed chains (ML-DSA-65 leaf under the P-256 CA and under
+    the RSA CA, P-256 leaf under the ML-DSA-65 CA).
+  - tlsc_interop.c: sscheme= (the server's CertificateVerify scheme, from the trace line;
+    no accessor needed), hint=msgsize, client chain pool 64 KB, key DER 8 KB.
+  - run.sh: eight drivers: ml0 / ml1 (SSF_TLSC_CONFIG_MLDSA 0 / 1, default sets), ml and
+    mlbig (all three sets; mlbig with SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG 24000), the last two
+    with ssfmldsa, ssfx509, ssfpkey and ssfcms compiled again against a copy of
+    ssfmldsa_opt.h with every set on.
+  - interop.py: 61 mldsa rows (M1..M6), each with a fixed expectation, and the handshake
+    sizes of the "sizes" rows through the relay (Relay.flights).
+  - --self-test: a third client whose ML-DSA context string is one byte, not empty, must
+    fail exactly the rows where either CertificateVerify is ML-DSA (48 of 301).
+  - mldsa_cost.c and mldsa-cost.sh: instruction counts per pollOpen() call of a replayed
+    ML-DSA mutual-TLS handshake, under qemu-arm (Y02).
+  - unittest/_net/ssftlsc_ut.c: SSF_TLSC_UT_MLDSA_POLL_HOOK(state), empty unless defined,
+    before each pollOpen() of the ML-DSA replay; the cost harness includes the unit test
+    file and defines it.
+  Differences from 16.3 .. 16.5:
+    - The crypto steps do not start their own pollOpen() calls when the whole flight is
+      already received: each runs in the call that completes its message. The cost is
+      therefore given per call (ServerHello, Certificate, CertificateVerify, Finished) and
+      the client signature as the Finished call with the key less the same call without.
+    - Seen and fixed in the rows: a server holding P-256 and ML-DSA-65 certificates gives
+      the ML-DSA one to the default client and the P-256 one to the option-0 client; the
+      option-0 client still accepts a P-256 leaf under an ML-DSA-65 CA (s_server sends it
+      though the scheme was not listed; ssfx509 verifies whatever set is built); the
+      default client and an ML-DSA-44 server have no common scheme (handshake_failure).
+    - gnutls-serv 3.8.13 picks X25519 over the hybrid here too (as recorded for the pq
+      rows); the ML-DSA hybrid row on gnutls-serv names the hybrid group only.
+    - The hybrid rows' ClientHello grew by 4 bytes in T10 (two ML-DSA schemes); the size
+      table in the interop README and one figure in _net/README.md were brought up to date.
+  Checks:
+    - run.sh: 301 rows pass (240 before, 61 new); --asan: 301 pass; --self-test: the CCM
+      (40 of 160 matrix rows), order (120 of 301) and context (48 of 301) checks are OK. The
+      BrokenPipeError lines the self-test prints come from the keyupdate rows' server
+      exiting early; they predate this task.
+    - ssftlsc unit test (default build) passes with the hook.
+    - doccheck: the two READMEs (no code blocks).
+    - mldsa-cost.sh (cross-test image, 5 signatures per set), instructions in millions,
+      compact / fast Keccak, per call: ServerHello 4.4 / 4.4 (4.8 for ML-DSA-65's
+      SHA-384 suite); Certificate (chain, three verifications) 11.2 / 7.2, 19.2 / 12.4,
+      30.2 / 18.4; CertificateVerify 4.3 / 2.5, 7.6 / 4.5, 13.5 / 8.0; client signature,
+      median of 5: 21.1 / 8.6, 42.2 / 43.7, 58.0 / 24.0 (spread 6.1 .. 150.2: hedged
+      attempts). They agree with ssfmldsa.md's per-operation counts.
+  Documents: unittest/tools/tlsc-interop/README.md (requirements, the builds, the self-test,
+  the mldsa rows, the ML-DSA size and cost tables, the refreshed hybrid size table),
+  _net/README.md (interop pointer; a rewrapped T10 line over 100 columns).
+  Not done: a live server (Y01); Cortex-M0+ counts; cycles on hardware.

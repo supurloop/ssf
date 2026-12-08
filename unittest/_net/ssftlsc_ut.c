@@ -6244,6 +6244,12 @@ typedef struct
     sizeof(_utMldsa##n##Root), _utMldsa##n##ClientCert, sizeof(_utMldsa##n##ClientCert), \
     _utMldsa##n##ClientSeed }
 
+/* Called with the handshake state before each pollOpen() of a replay: the cost measurement of */
+/* unittest/tools/tlsc-interop/mldsa-cost.sh defines it to mark the handshake's steps          */
+#ifndef SSF_TLSC_UT_MLDSA_POLL_HOOK
+#define SSF_TLSC_UT_MLDSA_POLL_HOOK(state)
+#endif
+
 /* What a replay changes in the server's flight, and the client key it sets */
 #define SSF_TLSC_UT_ML_INTACT (0u)
 #define SSF_TLSC_UT_ML_SIG_BIT (1u)       /* One CertificateVerify signature bit */
@@ -6455,6 +6461,7 @@ static uint8_t _UTMlReplay(const SSFTLSCUTMldsaTrace_t *tr, uint8_t mode, uint16
     }
     for (k = 0; (k < 80u) && ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE)); k++)
     {
+        SSF_TLSC_UT_MLDSA_POLL_HOOK(s->hsState);
         r = t->pollOpen(t);
         if ((!hsChecked) && (s->hsState == SSF_TLSC_HS_RECV_EE_CERT))
         {

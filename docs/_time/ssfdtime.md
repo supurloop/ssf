@@ -10,6 +10,8 @@ All time values are UTC. System ticks are whole seconds scaled by `SSF_TICKS_PER
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfdtime.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfdtime--datetime-struct-conversion) Dependencies
@@ -153,6 +155,7 @@ from January, and `day` from the 1st of the month.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFDTimeStruct_t ts;
 
@@ -198,6 +201,7 @@ upper portion and sub-second ticks in its lower portion, as determined by `SSF_T
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFDTimeStruct_t ts;
 
@@ -245,6 +249,7 @@ when [`SSF_DTIME_STRUCT_STRICT_CHECK`](#opt-strict-check) is `1`.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFDTimeStruct_t ts;
 SSFPortTick_t    unixSys;
@@ -286,6 +291,7 @@ stored in `SSFDTimeStruct_t.year`, not the full calendar year. Within the suppor
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Takes the year offset from 1970 — NOT the full calendar year */
 SSFDTimeIsLeapYear(2024u - 1970u);   /* returns true  — 2024 divisible by 4 */
@@ -325,6 +331,7 @@ and a **0-based month**, the same encoding as `SSFDTimeStruct_t`.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Takes the year offset from 1970 and a 0-based month; returns the 0-based last day */
 SSFDTimeDaysInMonth(54, SSF_DTIME_MONTH_FEB);   /* returns 28 — Feb 2024 has 29 days */

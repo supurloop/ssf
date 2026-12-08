@@ -11,6 +11,8 @@ truncating or overflowing.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfini.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfini--ini-file-parsergenerator) Dependencies
@@ -155,6 +157,7 @@ const char ini[] = "global=42\r\n"
 
 <a id="ex-issectionpresent"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFINIIsSectionPresent(ini, "section");   /* returns true  */
 SSFINIIsSectionPresent(ini, "Section");   /* returns false — case-sensitive */
@@ -186,6 +189,7 @@ The `index` parameter selects among multiple entries with the same name (0-based
 
 <a id="ex-isnamepresent"></a>
 
+<!-- doccheck: body -->
 ```c
 /* Global scope (NULL section) */
 SSFINIIsNameValuePresent(ini, NULL,      "global", 0);   /* returns true  */
@@ -355,6 +359,7 @@ updated by each successive call.
 
 <a id="ex-printcomment"></a>
 
+<!-- doccheck: body -->
 ```c
 char buf[128];
 size_t len = 0;
@@ -391,6 +396,7 @@ Appends a section header line (`[section]`) to the INI output buffer.
 
 <a id="ex-printsection"></a>
 
+<!-- doccheck: body -->
 ```c
 char buf[128];
 size_t len = 0;
@@ -425,6 +431,7 @@ Appends a `name=value` line with a string value to the INI output buffer.
 
 <a id="ex-printstrvalue"></a>
 
+<!-- doccheck: body -->
 ```c
 char buf[128];
 size_t len = 0;
@@ -462,6 +469,7 @@ representation is selected by `boolType`.
 
 <a id="ex-printboolvalue"></a>
 
+<!-- doccheck: body -->
 ```c
 char buf[128];
 size_t len = 0;
@@ -498,6 +506,7 @@ Appends a `name=value` line with a signed 64-bit integer value to the INI output
 
 <a id="ex-printintvalue"></a>
 
+<!-- doccheck: body -->
 ```c
 char buf[128];
 size_t len = 0;
@@ -546,6 +555,7 @@ any section name, key name, or value exceeds `SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE`.
 
 <a id="ex-gobjcreate"></a>
 
+<!-- doccheck: body -->
 ```c
 const char ini[] = "global=42\n"
                    "[section]\n"
@@ -616,6 +626,7 @@ too small, the root is not an object, or a child has an unsupported type.
 
 <a id="ex-gobjprint"></a>
 
+<!-- doccheck: body -->
 ```c
 /* Build a gobj tree */
 SSFGObj_t *root = NULL;

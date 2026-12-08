@@ -11,6 +11,8 @@ parameters; the fixed-key macros pre-set those parameters for a specific key len
 
 A reusable key-schedule API ([`SSFAESKeySchedule_t`](#ssf-aes-key-schedule) with
 [`SSFAESKeyScheduleInit()`](#ssfaeskeyscheduleinit), [`SSFAESKeyScheduleDeInit()`](#ssfaeskeyscheduledeinit),
+
+<!-- doccheck: include ssfaes.h -->
 [`SSFAESKSBlockEncrypt()`](#ssfaesksblockencrypt), and [`SSFAESKSBlockDecrypt()`](#ssfaesksblockdecrypt))
 expands the round keys once so that many blocks can be processed without re-deriving the schedule
 on every call — useful for callers that chain many blocks, such as counter or authenticated-encryption
@@ -207,6 +209,7 @@ returning; the schedule `ks` is left intact for reuse.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Expand the key once, then encrypt/decrypt many blocks with it. */
 uint8_t key[16] = {
@@ -290,6 +293,7 @@ calling this function directly.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* FIPS-197 Appendix B test vector (AES-128) */
 uint8_t key[16] = {
@@ -327,6 +331,7 @@ match the fixed size for the chosen variant.
 
 #### [↑](#functions) [`void SSFAES128BlockEncrypt()`](#functions)
 
+<!-- doccheck: body -->
 ```c
 SSFAES128BlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)
 ```
@@ -337,6 +342,7 @@ Expands to `SSFAESBlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen, 10, 4)`. `key
 
 #### [↑](#functions) [`void SSFAES192BlockEncrypt()`](#functions)
 
+<!-- doccheck: body -->
 ```c
 SSFAES192BlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)
 ```
@@ -347,6 +353,7 @@ Expands to `SSFAESBlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen, 12, 6)`. `key
 
 #### [↑](#functions) [`void SSFAES256BlockEncrypt()`](#functions)
 
+<!-- doccheck: body -->
 ```c
 SSFAES256BlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)
 ```
@@ -367,6 +374,7 @@ match the fixed size for the chosen variant.
 
 #### [↑](#functions) [`void SSFAES128BlockDecrypt()`](#functions)
 
+<!-- doccheck: body -->
 ```c
 SSFAES128BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)
 ```
@@ -377,6 +385,7 @@ Expands to `SSFAESBlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen, 10, 4)`. `key
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t key128[16] = {
     0x00u, 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u,
@@ -398,6 +407,7 @@ SSFAES128BlockDecrypt(ct, sizeof(ct), dt, sizeof(dt), key128, sizeof(key128));
 
 #### [↑](#functions) [`void SSFAES192BlockDecrypt()`](#functions)
 
+<!-- doccheck: body -->
 ```c
 SSFAES192BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)
 ```
@@ -408,6 +418,7 @@ Expands to `SSFAESBlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen, 12, 6)`. `key
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t key192[24] = {
     0x00u, 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u,
@@ -430,6 +441,7 @@ SSFAES192BlockDecrypt(ct, sizeof(ct), dt, sizeof(dt), key192, sizeof(key192));
 
 #### [↑](#functions) [`void SSFAES256BlockDecrypt()`](#functions)
 
+<!-- doccheck: body -->
 ```c
 SSFAES256BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)
 ```
@@ -440,6 +452,7 @@ Expands to `SSFAESBlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen, 14, 8)`. `key
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t key256[32] = {
     0x00u, 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u,
@@ -465,6 +478,7 @@ SSFAES256BlockDecrypt(ct, sizeof(ct), dt, sizeof(dt), key256, sizeof(key256));
 
 ### [↑](#functions) [`void SSFAESXXXBlockEncrypt()`](#functions)
 
+<!-- doccheck: body -->
 ```c
 SSFAESXXXBlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)
 ```
@@ -482,6 +496,7 @@ a compile-time diagnostic. Expands to [`SSFAESBlockEncrypt()`](#ssfaesblockencry
 
 ### [↑](#functions) [`void SSFAESXXXBlockDecrypt()`](#functions)
 
+<!-- doccheck: body -->
 ```c
 SSFAESXXXBlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)
 ```
@@ -497,6 +512,7 @@ behaviour to [`SSFAESXXXBlockEncrypt()`](#ssfaesxxxblockencrypt) but expands to
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* keyLen must be a compile-time constant: 16, 24, or 32 */
 uint8_t key[32] = {

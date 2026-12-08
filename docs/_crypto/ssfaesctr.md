@@ -12,6 +12,8 @@ XORed against the plaintext. Encryption and decryption are the same operation.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Counter convention](#counter-convention) | [Streaming usage](#streaming-usage) | [Threat model](#threat-model) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfaesctr.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfaesctr--aes-ctr-stream-cipher) Dependencies

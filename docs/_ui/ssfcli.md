@@ -22,6 +22,8 @@ and positional arguments inside command handlers.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Complete Example](#complete-example)
 
+<!-- doccheck: include ssfcli.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfcli--cli-framework) Dependencies
@@ -165,6 +167,7 @@ command history is disabled and `cmdHistBuf` must be `NULL` with `cmdHistBufSize
 
 <a id="ex-init"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFVTEdContext_t vtctx;
 SSFCLIContext_t clictx;
@@ -200,6 +203,7 @@ context may be re-initialized.
 
 <a id="ex-deinit"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFCLIDeInitCmd(&clictx, &myCmd);    /* remove all commands first */
 SSFCLIDeInit(&clictx);
@@ -228,6 +232,7 @@ be full.
 
 <a id="ex-initcmd"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFCLICmd_t helpCmd = { {0}, "help", "help", helpHandler };
 SSFCLIInitCmd(&clictx, &helpCmd);

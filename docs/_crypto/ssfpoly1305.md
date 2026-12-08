@@ -16,6 +16,8 @@ construction that supplies its own per-message one-time key.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfpoly1305.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfpoly1305--poly1305-one-time-mac) Dependencies
@@ -153,6 +155,7 @@ internally.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* RFC 7539 / 8439 §2.5.2 test vector. */
 const uint8_t key[SSF_POLY1305_KEY_SIZE] = {
@@ -209,6 +212,7 @@ an attacker submitting forged tags recover the correct tag byte-by-byte from res
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Receiver side of the RFC 7539 §2.5.2 vector. */
 const uint8_t key[SSF_POLY1305_KEY_SIZE] = {
@@ -310,6 +314,7 @@ On return the context is memset to zero — it must be re-initialised via
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Streaming equivalent of the RFC 7539 §2.5.2 test vector — produces the exact same tag
    as the SSFPoly1305Mac call above, with no intermediate concatenation buffer. Useful

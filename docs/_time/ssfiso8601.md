@@ -16,6 +16,8 @@ The fractional-seconds field width is determined by `SSF_TICKS_PER_SEC` (3 digit
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfiso8601.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfiso8601--iso-8601-datetime-string-interface) Dependencies
@@ -136,6 +138,7 @@ On failure [`SSF_ISO8601_ERR_STR`](#opt-err-str) is written to `outStr` and `fal
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* 2024-03-15T10:30:45Z expressed in milliseconds (SSF_TICKS_PER_SEC == 1000) */
 SSFPortTick_t unixSys = 1710498645000ull;
@@ -226,6 +229,7 @@ if `0`, the call returns `false`.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFPortTick_t parsedUnix;
 int16_t       zone;

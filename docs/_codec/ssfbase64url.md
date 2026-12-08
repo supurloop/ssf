@@ -8,6 +8,8 @@ the encoding used by JWS / JWT (RFC 7515) and other web token formats.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfbase64url.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfbase64url--base64url-encoderdecoder) Dependencies
@@ -125,6 +127,7 @@ intermediate result. On `false`, `*outStrLen` is `0` and `outStr` has been zeroe
 
 <a id="ex-encode"></a>
 
+<!-- doccheck: body -->
 ```c
 uint8_t bin[] = {0xfbu, 0xffu};
 char out[5];
@@ -167,6 +170,7 @@ been zeroed.
 
 <a id="ex-decode"></a>
 
+<!-- doccheck: body -->
 ```c
 uint8_t out[2];
 size_t outLen;

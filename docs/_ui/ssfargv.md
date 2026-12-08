@@ -14,6 +14,8 @@ arguments.
 
 [Dependencies](#dependencies) | [Grammar](#grammar) | [Result Tree](#result-tree) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfargv.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfargv--command-line-argv-parser) Dependencies
@@ -167,6 +169,7 @@ allocation fails. On failure no allocations remain and `*gobj` is `NULL`.
 
 <a id="ex-init"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *gobj = NULL;
 SSFGObj_t *parent = NULL;
@@ -267,6 +270,7 @@ nodes, then sets `*gobj` to `NULL`.
 
 <a id="ex-deinit"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *gobj = NULL;
 

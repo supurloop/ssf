@@ -11,6 +11,8 @@ interrupts disabled or mutexes held.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssftrace.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssftrace--high-performance-debug-trace) Dependencies
@@ -110,6 +112,7 @@ Initializes a trace buffer over a caller-supplied byte array. The buffer must be
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFTrace_t trace;
 uint8_t traceBuf[SSF_BFIFO_255 + 1ul];
@@ -141,6 +144,7 @@ structure is zeroed after de-initialization.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFTrace_t trace;
 uint8_t traceBuf[SSF_BFIFO_255 + 1ul];
@@ -175,6 +179,7 @@ released around the operation.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFTrace_t trace;
 uint8_t traceBuf[SSF_BFIFO_255 + 1ul];
@@ -212,6 +217,7 @@ mutex is acquired and released around the operation.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFTrace_t trace;
 uint8_t traceBuf[SSF_BFIFO_255 + 1ul];
@@ -257,6 +263,7 @@ Note that `u8Ptr` and `len` are modified in place.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFTrace_t trace;
 uint8_t traceBuf[SSF_BFIFO_255 + 1ul];

@@ -7,6 +7,8 @@ byte-order reversal for little-endian multi-byte values.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfhex.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfhex--binary-to-hex-ascii-encoderdecoder) Dependencies
@@ -100,6 +102,7 @@ null terminator; with `outSize == 2` the output is not null-terminated.
 
 <a id="ex-bintobyte"></a>
 
+<!-- doccheck: body -->
 ```c
 char out[3];
 
@@ -130,6 +133,7 @@ Converts exactly 2 consecutive hex ASCII characters to one binary byte. Case-ins
 
 <a id="ex-bytetobin"></a>
 
+<!-- doccheck: body -->
 ```c
 uint8_t out;
 
@@ -167,6 +171,7 @@ not a valid hex digit, or `outSize` is too small.
 
 <a id="ex-bytestobin"></a>
 
+<!-- doccheck: body -->
 ```c
 uint8_t out[2];
 size_t outLen;
@@ -206,6 +211,7 @@ byte order of the input before encoding.
 
 <a id="ex-bintobytes"></a>
 
+<!-- doccheck: body -->
 ```c
 uint8_t bin[] = {0xA5u, 0xF0u};
 char out[5];
@@ -245,6 +251,7 @@ example `SSFIsHex(*p++)`); read the character into a variable first.
 
 <a id="ex-macro-ishex"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFIsHex('A');    /* returns true  */
 SSFIsHex('f');    /* returns true  */

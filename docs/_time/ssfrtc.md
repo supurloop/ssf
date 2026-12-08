@@ -12,6 +12,8 @@ and resets the tick baseline.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfrtc.h ssfiso8601.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfrtc--unix-time-rtc-interface) Dependencies
@@ -105,6 +107,7 @@ tick count without re-reading hardware.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 if (SSFRTCInit())
 {
@@ -132,6 +135,7 @@ assert) until `SSFRTCInit()` is called again.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFRTCInit();
 /* ... use RTC ... */
@@ -163,6 +167,7 @@ updated time.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFRTCInit();
 
@@ -200,6 +205,7 @@ elapsed system ticks since that read. Does not access the hardware RTC. Divide `
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFRTCInit();
 

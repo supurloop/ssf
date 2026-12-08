@@ -21,6 +21,8 @@ full `readline`-style library.
 
 [Dependencies](#dependencies) | [Input Sequences](#input-sequences) | [Output Sequences](#output-sequences) | [State Machine](#state-machine) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfvted.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfvted--vt100-terminal-line-editor) Dependencies
@@ -262,6 +264,7 @@ contexts are auto-zeroed).
 
 <a id="ex-init"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFVTEdContext_t ctx;
 char lineBuf[128];
@@ -302,6 +305,7 @@ abandons the partial sequence and is consumed without emitting `SSF_VTED_ESC_COD
 
 <a id="ex-process"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFVTEdContext_t ctx;
 char lineBuf[128];
@@ -435,6 +439,7 @@ not yet torn down by [`SSFVTEdDeInit()`](#ssfvteddeinit); `false` otherwise.
 
 <a id="ex-isinited"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFVTEdContext_t ctx;
 char lineBuf[128];
@@ -482,6 +487,7 @@ regardless.
 
 <a id="ex-set"></a>
 
+<!-- doccheck: body -->
 ```c
 /* Load a recalled history entry into the editor. */
 const char *hist = "beta";

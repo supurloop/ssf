@@ -7,6 +7,8 @@ alphabet (`A–Z`, `a–z`, `0–9`, `+`, `/`) with `=` padding.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfbase64.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfbase64--base64-encoderdecoder) Dependencies
@@ -102,6 +104,7 @@ multiple of 4 characters padded with `=`.
 
 <a id="ex-encode"></a>
 
+<!-- doccheck: body -->
 ```c
 uint8_t bin[] = {0x01u, 0x02u, 0x03u};
 char out[9];
@@ -140,6 +143,7 @@ input contains invalid Base64 characters, or `outSize` is too small.
 
 <a id="ex-decode"></a>
 
+<!-- doccheck: body -->
 ```c
 uint8_t out[3];
 size_t outLen;

@@ -17,6 +17,8 @@ ssfmqttc ──► ssfnetws ──► ssfnetsock                  ws://host:8080
 
 [Dependencies](#dependencies) | [Design](#design) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
 
+<!-- doccheck: include ssfnetws.h ssfmqttc.h ssfnetsock.h ssftlsc.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfnetws--websocket-client-transport) Dependencies
@@ -166,6 +168,7 @@ if `pathStr` is NULL, or if `fieldsOptLen` is non-zero with `fieldsOpt` NULL.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 static SSFNetSock_t sock;
 static SSFTLSCSession_t tls;

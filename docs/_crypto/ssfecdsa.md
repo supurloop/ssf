@@ -28,6 +28,8 @@ Two design choices worth calling out up front:
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfecdsa.h ssfsha2.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfecdsa--ecdsa-signatures-and-ecdh-key-agreement) Dependencies
@@ -283,6 +285,7 @@ output buffers are undersized.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t priv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];   /* 32 B for P-256 */
 uint8_t pub[SSF_ECDSA_MAX_PUB_KEY_SIZE];     /* 65 B for P-256 */
@@ -313,6 +316,7 @@ device needs its own public key at boot. Returns `false` if the scalar is outsid
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Private key provisioned from a secure element or factory-burned flash. */
 extern const uint8_t provisioned_priv[32];
@@ -373,6 +377,7 @@ verification (a fault during signing). A signature that fails that check is neve
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Sign a message with P-256 + SHA-256. */
 const uint8_t *msg;

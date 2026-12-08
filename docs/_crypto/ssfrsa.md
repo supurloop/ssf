@@ -19,6 +19,8 @@ comparable security.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfrsa.h ssfsha2.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfrsa--rsa-signatures-and-key-generation) Dependencies
@@ -413,6 +415,7 @@ static bool AppRSAKeyGenBitsOK(uint16_t bits)
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t priv[SSF_RSA_MAX_PRIV_KEY_DER_SIZE];
 uint8_t pub[SSF_RSA_MAX_PUB_KEY_DER_SIZE];
@@ -542,6 +545,7 @@ identically.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Compute the message hash first — RSA signs a hash, not the raw message. */
 uint8_t hash[SSF_SHA2_256_BYTE_SIZE];
@@ -607,6 +611,7 @@ padding pattern and `H == H'`, is constant-time (see [Notes](#notes)).
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Same preparation as PKCS#1 v1.5 — hash the message first. */
 uint8_t hash[SSF_SHA2_256_BYTE_SIZE];

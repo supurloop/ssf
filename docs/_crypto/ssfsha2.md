@@ -12,6 +12,8 @@ are provided.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfsha2.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfsha2--sha-2-hash) Dependencies
@@ -136,6 +138,7 @@ One-shot SHA-2 hash using the 32-bit (512-bit block) engine. Computes SHA-256 or
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t out256[SSF_SHA2_256_BYTE_SIZE];
 uint8_t out224[SSF_SHA2_224_BYTE_SIZE];
@@ -173,6 +176,7 @@ Expands to `SSFSHA2_32(in, inLen, out, outSize, 256)`. `outSize` must be at leas
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t out[SSF_SHA2_256_BYTE_SIZE];
 
@@ -196,6 +200,7 @@ Expands to `SSFSHA2_32(in, inLen, out, outSize, 224)`. `outSize` must be at leas
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t out[SSF_SHA2_224_BYTE_SIZE];
 
@@ -252,6 +257,7 @@ All three functions **return:** Nothing.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSHA2_32Context_t ctx;
 uint8_t out[SSF_SHA2_256_BYTE_SIZE];
@@ -284,6 +290,7 @@ identical to [`SSFSHA2_32Begin() / SSFSHA2_32Update() / SSFSHA2_32End()`](#ssfsh
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSHA2_32Context_t ctx;
 uint8_t out[SSF_SHA2_256_BYTE_SIZE];
@@ -315,6 +322,7 @@ identical to [`SSFSHA2_32Begin() / SSFSHA2_32Update() / SSFSHA2_32End()`](#ssfsh
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSHA2_32Context_t ctx;
 uint8_t out[SSF_SHA2_224_BYTE_SIZE];
@@ -357,6 +365,7 @@ macros ([`SSFSHA512`](#ssfsha512), [`SSFSHA384`](#ssfsha384), [`SSFSHA512_256`](
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t out512[SSF_SHA2_512_BYTE_SIZE];
 uint8_t out384[SSF_SHA2_384_BYTE_SIZE];
@@ -383,6 +392,7 @@ Convenience macros that call [`SSFSHA2_64()`](#ssfsha2-64) with `hashBitSize` an
 
 #### [↑](#functions) [`void SSFSHA512()`](#functions)
 
+<!-- doccheck: body -->
 ```c
 SSFSHA512(in, inLen, out, outSize)
 ```
@@ -394,6 +404,7 @@ Expands to `SSFSHA2_64(in, inLen, out, outSize, 512, 0)`. `outSize` must be at l
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t out[SSF_SHA2_512_BYTE_SIZE];
 
@@ -405,6 +416,7 @@ SSFSHA512((uint8_t *)"abc", 3, out, sizeof(out));
 
 #### [↑](#functions) [`void SSFSHA384()`](#functions)
 
+<!-- doccheck: body -->
 ```c
 SSFSHA384(in, inLen, out, outSize)
 ```
@@ -416,6 +428,7 @@ Expands to `SSFSHA2_64(in, inLen, out, outSize, 384, 0)`. `outSize` must be at l
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t out[SSF_SHA2_384_BYTE_SIZE];
 
@@ -427,6 +440,7 @@ SSFSHA384((uint8_t *)"abc", 3, out, sizeof(out));
 
 #### [↑](#functions) [`void SSFSHA512_256()`](#functions)
 
+<!-- doccheck: body -->
 ```c
 SSFSHA512_256(in, inLen, out, outSize)
 ```
@@ -438,6 +452,7 @@ Expands to `SSFSHA2_64(in, inLen, out, outSize, 512, 256)`. `outSize` must be at
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t out[SSF_SHA2_512_256_BYTE_SIZE];
 
@@ -449,6 +464,7 @@ SSFSHA512_256((uint8_t *)"abc", 3, out, sizeof(out));
 
 #### [↑](#functions) [`void SSFSHA512_224()`](#functions)
 
+<!-- doccheck: body -->
 ```c
 SSFSHA512_224(in, inLen, out, outSize)
 ```
@@ -460,6 +476,7 @@ Expands to `SSFSHA2_64(in, inLen, out, outSize, 512, 224)`. `outSize` must be at
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t out[SSF_SHA2_512_224_BYTE_SIZE];
 
@@ -516,6 +533,7 @@ All three functions **return:** Nothing.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSHA2_64Context_t ctx;
 uint8_t out[SSF_SHA2_512_BYTE_SIZE];
@@ -548,6 +566,7 @@ identical to [`SSFSHA2_64Begin() / SSFSHA2_64Update() / SSFSHA2_64End()`](#ssfsh
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSHA2_64Context_t ctx;
 uint8_t out[SSF_SHA2_512_BYTE_SIZE];
@@ -579,6 +598,7 @@ identical to [`SSFSHA2_64Begin() / SSFSHA2_64Update() / SSFSHA2_64End()`](#ssfsh
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSHA2_64Context_t ctx;
 uint8_t out[SSF_SHA2_384_BYTE_SIZE];
@@ -610,6 +630,7 @@ identical to [`SSFSHA2_64Begin() / SSFSHA2_64Update() / SSFSHA2_64End()`](#ssfsh
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSHA2_64Context_t ctx;
 uint8_t out[SSF_SHA2_512_256_BYTE_SIZE];
@@ -641,6 +662,7 @@ identical to [`SSFSHA2_64Begin() / SSFSHA2_64Update() / SSFSHA2_64End()`](#ssfsh
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSHA2_64Context_t ctx;
 uint8_t out[SSF_SHA2_512_224_BYTE_SIZE];

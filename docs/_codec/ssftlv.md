@@ -10,6 +10,8 @@ use the `instance` parameter (0-based) to iterate over duplicates.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssftlv.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssftlv--tlv-encoderdecoder) Dependencies
@@ -112,6 +114,7 @@ session; pass `bufLen` equal to the number of received bytes to start a decode s
 
 <a id="ex-init"></a>
 
+<!-- doccheck: body -->
 ```c
 #define TAG_ID   1u
 #define TAG_NAME 2u
@@ -149,6 +152,7 @@ De-initializes a TLV context, clearing its internal magic marker.
 
 <a id="ex-deinit"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFTLV_t tlv;
 uint8_t buf[64];
@@ -182,6 +186,7 @@ On success `tlv.bufLen` is updated to reflect the new total encoded length.
 
 <a id="ex-put"></a>
 
+<!-- doccheck: body -->
 ```c
 #define TAG_ID   1u
 #define TAG_NAME 2u
@@ -229,6 +234,7 @@ are convenience macros over this function.
 
 <a id="ex-read"></a>
 
+<!-- doccheck: body -->
 ```c
 #define TAG_ID   1u
 #define TAG_NAME 2u
@@ -298,6 +304,7 @@ calling `SSFTLVRead()` with `valPtr` set to `NULL`.
 
 <a id="ex-get"></a>
 
+<!-- doccheck: body -->
 ```c
 #define TAG_ID   1u
 #define TAG_NAME 2u
@@ -346,6 +353,7 @@ buffer at the start of the value, avoiding a copy. Equivalent to calling `SSFTLV
 
 <a id="ex-find"></a>
 
+<!-- doccheck: body -->
 ```c
 #define TAG_ID   1u
 #define TAG_NAME 2u

@@ -40,6 +40,8 @@ with the other SSF crypto modules for the handshake-side signature / KEM primiti
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssftls.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssftls--tls-13-core-building-blocks) Dependencies
@@ -442,6 +444,7 @@ Wipe the whole transcript context, `magic` included, via `SSFCryptSecureZero`.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFTLSTranscript_t t = { 0 };
 uint8_t            thHash[32];
@@ -566,6 +569,7 @@ length of the actual payload (the inner content-type byte has already been strip
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* After handshake: install the application traffic keys and send
    application data as encrypted records. */

@@ -7,6 +7,8 @@ padding, and parses decimal strings back to integers.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfdec.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfdec--integer-to-decimal-string-converter) Dependencies
@@ -104,6 +106,7 @@ is too small.
 
 <a id="ex-inttostr"></a>
 
+<!-- doccheck: body -->
 ```c
 char str[SSF_DEC_MAX_STR_SIZE];
 size_t len;
@@ -135,6 +138,7 @@ is too small.
 
 <a id="ex-uinttostr"></a>
 
+<!-- doccheck: body -->
 ```c
 char str[SSF_DEC_MAX_STR_SIZE];
 size_t len;
@@ -170,6 +174,7 @@ is too small.
 
 <a id="ex-inttostrpadded"></a>
 
+<!-- doccheck: body -->
 ```c
 char str[SSF_DEC_MAX_STR_SIZE];
 size_t len;
@@ -205,6 +210,7 @@ is too small.
 
 <a id="ex-uinttostrpadded"></a>
 
+<!-- doccheck: body -->
 ```c
 char str[SSF_DEC_MAX_STR_SIZE];
 size_t len;
@@ -245,6 +251,7 @@ string is empty (after whitespace), contains invalid characters, or the value is
 
 <a id="ex-macro-strtoint"></a>
 
+<!-- doccheck: body -->
 ```c
 int64_t val;
 
@@ -276,6 +283,7 @@ string is empty (after whitespace), contains invalid characters, or the value is
 
 <a id="ex-macro-strtouint"></a>
 
+<!-- doccheck: body -->
 ```c
 uint64_t val;
 

@@ -12,6 +12,8 @@ with `SSF_SM_SUPER()` in its `default` case, and unhandled events are forwarded 
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Detailed Example](#detailed-example)
 
+<!-- doccheck: include ssfsm.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfsm--finite-state-machine-framework) Dependencies
@@ -73,6 +75,7 @@ Options live in [`_opt/ssfsm_opt.h`](../_opt/ssfsm_opt.h) (aggregated into the b
 
 The following enumerations are **required** in [`_opt/ssfsm_opt.h`](../_opt/ssfsm_opt.h):
 
+<!-- doccheck: body -->
 ```c
 /* State machine identifiers — one entry per state machine instance */
 typedef enum
@@ -201,6 +204,7 @@ simultaneously queued events and `maxTimers` for your worst-case number of runni
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Initialize framework — values must match ssfoptions.h constants */
 SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
@@ -226,6 +230,7 @@ function may be used until `SSFSMInit()` is called again.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
 /* ... initialize handlers and run ... */
@@ -259,6 +264,7 @@ then to `initial`.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 static void IdleHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
                         SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
@@ -333,6 +339,7 @@ events and expired timers are processed before returning, so the caller may bloc
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Single-threaded superloop */
 while (true)
@@ -796,6 +803,7 @@ application-defined:
   transition
 - `SSF_SM_EVENT_BAD` — posted from outside to trigger the GREEN → RED transition
 
+<!-- doccheck: body -->
 ```c
 typedef enum
 {

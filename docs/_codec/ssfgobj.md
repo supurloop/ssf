@@ -10,6 +10,8 @@ translate between JSON, UBJSON, and other encoding types.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfgobj.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfgobj--generic-object-beta) Dependencies
@@ -166,6 +168,7 @@ Allocates and initializes a new generic object node via `malloc`. The node start
 
 <a id="ex-init"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 
@@ -196,6 +199,7 @@ Frees the node and, recursively, all its children including their labels and val
 
 <a id="ex-deinit"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 
@@ -227,6 +231,7 @@ the label without error.
 
 <a id="ex-setlabel"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 
@@ -262,6 +267,7 @@ Copies the node's label into `labelCStrOut`.
 
 <a id="ex-getlabel"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 char buf[16];
@@ -296,6 +302,7 @@ Returns the value type currently held by the node as set by the most recent `SSF
 
 <a id="ex-gettype"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 
@@ -330,6 +337,7 @@ is `0`.
 
 <a id="ex-getsize"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 
@@ -361,6 +369,7 @@ initial state of every freshly allocated node.
 
 <a id="ex-setnone"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 
@@ -393,6 +402,7 @@ Stores a copy of `valueCStr` in the node. The node's type becomes `SSF_OBJ_TYPE_
 
 <a id="ex-setstring"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 
@@ -428,6 +438,7 @@ or the buffer is too small.
 
 <a id="ex-getstring"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 char buf[16];
@@ -463,6 +474,7 @@ Stores a signed 64-bit integer. The node's type becomes `SSF_OBJ_TYPE_INT`.
 
 <a id="ex-setint"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 
@@ -496,6 +508,7 @@ Reads the node's signed 64-bit integer value.
 
 <a id="ex-getint"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 int64_t val;
@@ -531,6 +544,7 @@ Stores an unsigned 64-bit integer. The node's type becomes `SSF_OBJ_TYPE_UINT`.
 
 <a id="ex-setuint"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 
@@ -564,6 +578,7 @@ Reads the node's unsigned 64-bit integer value.
 
 <a id="ex-getuint"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 uint64_t val;
@@ -599,6 +614,7 @@ Stores a double-precision floating-point value. The node's type becomes `SSF_OBJ
 
 <a id="ex-setfloat"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 
@@ -632,6 +648,7 @@ Reads the node's double-precision float value.
 
 <a id="ex-getfloat"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 double val;
@@ -667,6 +684,7 @@ Stores a boolean value. The node's type becomes `SSF_OBJ_TYPE_BOOL`.
 
 <a id="ex-setbool"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 
@@ -700,6 +718,7 @@ Reads the node's boolean value.
 
 <a id="ex-getbool"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 bool val;
@@ -737,6 +756,7 @@ may be `0` to store an empty binary node.
 
 <a id="ex-setbin"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 uint8_t data[] = {0x01u, 0x02u, 0x03u};
@@ -775,6 +795,7 @@ Copies the node's binary value into `valueOut`.
 
 <a id="ex-getbin"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 uint8_t data[] = {0x01u, 0x02u, 0x03u};
@@ -812,6 +833,7 @@ Sets the node's type to `SSF_OBJ_TYPE_NULL`, representing an explicit null value
 
 <a id="ex-setnull"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
 
@@ -844,6 +866,7 @@ container (analogous to a JSON object `{}`). Call before
 
 <a id="ex-setobject"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *parent = NULL;
 
@@ -876,6 +899,7 @@ Sets the node's type to `SSF_OBJ_TYPE_ARRAY`, marking it as an ordered child con
 
 <a id="ex-setarray"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *parent = NULL;
 
@@ -910,6 +934,7 @@ never initialized (`maxChildren = 0`).
 
 <a id="ex-insertchild"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *parent = NULL;
 SSFGObj_t *child = NULL;
@@ -950,6 +975,7 @@ and must either re-insert it or free it with [`SSFGObjDeInit()`](#ssfgobjdeinit)
 
 <a id="ex-removechild"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *parent = NULL;
 SSFGObj_t *child = NULL;
@@ -993,6 +1019,7 @@ count; `false` if `gobj` is any other type. On failure `*numChildren` is left un
 
 <a id="ex-getobjectlen"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *obj = NULL;
 SSFGObj_t *child = NULL;
@@ -1037,6 +1064,7 @@ count; `false` if `gobj` is any other type. On failure `*numChildren` is left un
 
 <a id="ex-getarraylen"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *arr = NULL;
 SSFGObj_t *elem = NULL;
@@ -1085,6 +1113,7 @@ the tree's shape, or `gobjRoot` is not a container type.
 
 <a id="ex-findpath"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFGObj_t *root = NULL;
 SSFGObj_t *child = NULL;
@@ -1136,6 +1165,7 @@ the traversal root to the current node.
 
 <a id="ex-iterate"></a>
 
+<!-- doccheck: body -->
 ```c
 void myCallback(SSFGObj_t *gobj, SSFLL_t *path)
 {

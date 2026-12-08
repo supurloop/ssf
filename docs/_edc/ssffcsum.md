@@ -12,6 +12,8 @@ over the whole dataset.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssffcsum.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssffcsum--16-bit-fletcher-checksum) Dependencies
@@ -93,6 +95,7 @@ is `0` the value of `initial` is returned unchanged.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint16_t fc;
 

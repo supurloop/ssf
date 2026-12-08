@@ -9,6 +9,8 @@ the building block for checking MQTT strings (MQTT 3.1.1 section 1.5.3), WebSock
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfutf8.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfutf8--utf-8-codec) Dependencies
@@ -108,6 +110,7 @@ sequence is ill formed or cut off, in which case `*cpOut` and `*seqLenOut` are n
 
 <a id="ex-decodenext"></a>
 
+<!-- doccheck: body -->
 ```c
 const uint8_t *p = text;
 size_t left = textLen;
@@ -195,6 +198,7 @@ is not written.
 
 <a id="ex-encodecp"></a>
 
+<!-- doccheck: body -->
 ```c
 /* JSON "😀" after the two hex escapes are parsed */
 uint32_t cp;

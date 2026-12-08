@@ -19,6 +19,8 @@ with those standards is required and/or when a tag length shorter than 16 bytes 
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfaesccm.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfaesccm--aes-ccm-aead) Dependencies
@@ -171,6 +173,7 @@ authentication tag covering both the AAD and the plaintext. Ciphertext is writte
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* RFC 3610 Packet Vector #1 (AES-128-CCM, 13-byte nonce, 8-byte tag). */
 const uint8_t key[16] = {
@@ -242,6 +245,7 @@ comparison is constant time via [`SSFCryptCTMemEq()`](ssfcrypt.md).
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Decrypt the ciphertext from the encryption example. */
 uint8_t recovered[sizeof(pt)];

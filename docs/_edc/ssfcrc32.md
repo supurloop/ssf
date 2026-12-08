@@ -10,6 +10,8 @@ or streaming chunks and produce the same result as one call over the whole datas
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfcrc32.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfcrc32--32-bit-ccitt-32-crc) Dependencies
@@ -93,6 +95,7 @@ concatenated.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint32_t crc;
 

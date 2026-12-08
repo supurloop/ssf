@@ -13,6 +13,8 @@ authenticated encryption, pair this module with [`ssfpoly1305`](ssfpoly1305.md) 
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfchacha20.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfchacha20--chacha20-stream-cipher) Dependencies
@@ -141,6 +143,7 @@ pt`) is supported; partial overlap is not.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* RFC 7539 §2.4.2 test vector: encrypt "Ladies and Gentlemen of the class of '99..." */
 const uint8_t key[SSF_CHACHA20_KEY_SIZE] = {

@@ -10,6 +10,8 @@ interrupts disabled to safely read and write from the byte FIFO.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfbfifo.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfbfifo--byte-fifo-interface) Dependencies
@@ -119,6 +121,7 @@ full from empty).
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -149,6 +152,7 @@ De-initializes a byte FIFO, clearing its internal magic marker.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -183,6 +187,7 @@ Puts one byte into the FIFO. Asserts if the FIFO is full. Call `SSFBFifoIsFull()
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -221,6 +226,7 @@ be returned again on the next peek or get.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -259,6 +265,7 @@ Removes and returns the next byte from the FIFO.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -296,6 +303,7 @@ Returns `true` if the FIFO contains no bytes. Performs full argument validation;
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -329,6 +337,7 @@ Returns `true` if the FIFO has no space for additional bytes. Performs full argu
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[4 + 1ul];
@@ -363,6 +372,7 @@ Returns the total capacity of the FIFO in bytes. `ssfbf_uint_t` is `uint8_t`, `u
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -393,6 +403,7 @@ Returns the number of bytes currently stored in the FIFO. `ssfbf_uint_t` is `uin
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -425,6 +436,7 @@ Returns the number of free bytes remaining in the FIFO. `ssfbf_uint_t` is `uint8
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -462,6 +474,7 @@ Puts multiple bytes into the FIFO. Asserts if the FIFO does not have enough free
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -505,6 +518,7 @@ Copies up to `outBytesSize` bytes from the FIFO without consuming them. Requires
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -550,6 +564,7 @@ Removes and copies up to `outBytesSize` bytes from the FIFO. Requires [`SSF_BFIF
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -601,6 +616,7 @@ argument validation.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -636,6 +652,7 @@ indices without argument validation.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -673,6 +690,7 @@ did not overflow after the write. Always check `SSF_BFIFO_IS_FULL()` before call
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
@@ -711,6 +729,7 @@ that the FIFO is not empty before reading. Always check `SSF_BFIFO_IS_EMPTY()` b
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];

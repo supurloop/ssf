@@ -8,6 +8,8 @@ Every function operates on caller-owned, null-terminated strings and allocates n
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfmatch.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfmatch--pattern-matching) Dependencies
@@ -150,6 +152,7 @@ otherwise `false`.
 
 <a id="ex-stri"></a>
 
+<!-- doccheck: body -->
 ```c
 if (SSFMatchStrI("Content-Type", "content-type"))
 {
@@ -215,6 +218,7 @@ bracket expressions or escapes. Case-sensitive.
 
 <a id="ex-glob"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFMatchGlob("*.cfg", "device.cfg");      /* true  */
 SSFMatchGlob("log?.txt", "log1.txt");     /* true  */
@@ -278,6 +282,7 @@ containing `/`, `{`, `?` or `#`.
 
 <a id="ex-path"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFMatchParam_t params[2];
 uint32_t numParams;

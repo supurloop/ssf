@@ -12,6 +12,8 @@ compiler when the target buffer is never read again.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfcrypt.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfcrypt--cryptographic-helpers) Dependencies
@@ -223,6 +225,7 @@ scalars, hash contexts, and any other sensitive buffer that is about to leave sc
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Scrub a derived-key buffer before it leaves scope so it cannot leak
    through stack reuse or a later memory dump. */

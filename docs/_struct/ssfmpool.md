@@ -10,6 +10,8 @@ Each block is guarded by a canary value that detects buffer overruns at free tim
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfmpool.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfmpool--memory-pool-interface) Dependencies
@@ -127,6 +129,7 @@ fails.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { uint32_t id; uint8_t payload[16]; } MyMsg_t;
 
@@ -159,6 +162,7 @@ blocks must have been freed before calling; asserting otherwise.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { uint32_t id; uint8_t payload[16]; } MyMsg_t;
 
@@ -197,6 +201,7 @@ pool is empty or `size > blockSize`.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { uint32_t id; uint8_t payload[16]; } MyMsg_t;
 
@@ -238,6 +243,7 @@ Returns `NULL` to enable the nulling pattern `ptr = SSFMPoolFree(&pool, ptr)`.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { uint32_t id; uint8_t payload[16]; } MyMsg_t;
 
@@ -273,6 +279,7 @@ Returns the fixed block size of the pool.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { uint32_t id; uint8_t payload[16]; } MyMsg_t;
 
@@ -304,6 +311,7 @@ Returns the total number of blocks in the pool.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { uint32_t id; uint8_t payload[16]; } MyMsg_t;
 
@@ -336,6 +344,7 @@ of allocated blocks).
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { uint32_t id; uint8_t payload[16]; } MyMsg_t;
 
@@ -372,6 +381,7 @@ Returns `true` if no free blocks remain — i.e., all blocks are currently alloc
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { uint32_t id; uint8_t payload[16]; } MyMsg_t;
 
@@ -409,6 +419,7 @@ required state before calling `SSFMPoolDeInit()`.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { uint32_t id; uint8_t payload[16]; } MyMsg_t;
 

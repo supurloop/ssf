@@ -19,6 +19,8 @@ ChaCha20 or Poly1305 primitives directly.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfchacha20poly1305.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfchacha20poly1305--chacha20-poly1305-aead) Dependencies
@@ -148,6 +150,7 @@ written to `tag`; the ciphertext is written to `ct` and is the same length as th
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* RFC 7539 §2.8.2 test vector. */
 const uint8_t key[SSF_CCP_KEY_SIZE] = {
@@ -224,6 +227,7 @@ message. Do not use `pt` bytes when `false` is returned.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Decrypt the ciphertext from the encryption example. */
 uint8_t recovered[sizeof(pt) - 1];

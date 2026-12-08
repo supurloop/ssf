@@ -10,6 +10,8 @@ nesting depth, not message size. The generator uses a chained-callback pattern w
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfjson.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfjson--json-parsergenerator) Dependencies
@@ -216,6 +218,7 @@ Returns the [`SSFJsonType_t`](#ssfjsontype-t) of the value found at `path` withi
 
 <a id="ex-gettype"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFJsonType_t jt;
 
@@ -259,6 +262,7 @@ decoded character (1 to 4 UTF-8 bytes, see [Notes](#notes)) and the terminator d
 
 <a id="ex-getstring"></a>
 
+<!-- doccheck: body -->
 ```c
 char   out[32];
 size_t outLen;
@@ -295,6 +299,7 @@ number, or out of range for the target type.
 
 <a id="ex-getint"></a>
 
+<!-- doccheck: body -->
 ```c
 int64_t  si;
 uint64_t ui;
@@ -343,6 +348,7 @@ Finds a JSON number value at `path` and parses it as a `double`. Requires
 
 <a id="ex-getdouble"></a>
 
+<!-- doccheck: body -->
 ```c
 /* Requires SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1 */
 const char *jsf = "{\"pi\":3.14159}";
@@ -382,6 +388,7 @@ Finds a JSON string value at `path` and decodes it as a hexadecimal-encoded bina
 
 <a id="ex-gethex"></a>
 
+<!-- doccheck: body -->
 ```c
 uint8_t bin[8];
 size_t  binLen;
@@ -419,6 +426,7 @@ Finds a JSON string value at `path` and decodes it as a Base64-encoded binary ar
 
 <a id="ex-getbase64"></a>
 
+<!-- doccheck: body -->
 ```c
 uint8_t bin[8];
 size_t  binLen;
@@ -462,6 +470,7 @@ or `SSF_JSON_TYPE_ERROR` when the path selects nothing (`*start` and `*end` are 
 
 <a id="ex-message"></a>
 
+<!-- doccheck: body -->
 ```c
 size_t        index = 0;
 size_t        start, end;
@@ -508,6 +517,7 @@ enough); `false` otherwise.
 
 <a id="ex-printobject"></a>
 
+<!-- doccheck: body -->
 ```c
 bool ObjFn(char *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -571,6 +581,7 @@ prepends a comma separator.
 
 <a id="ex-printlabel"></a>
 
+<!-- doccheck: body -->
 ```c
 bool PrintFn(char *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -618,6 +629,7 @@ not well-formed UTF-8.
 
 <a id="ex-printstring"></a>
 
+<!-- doccheck: body -->
 ```c
 bool PrintFn(char *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -665,6 +677,7 @@ Appends a JSON integer number (signed or unsigned) to the output buffer.
 
 <a id="ex-printint"></a>
 
+<!-- doccheck: body -->
 ```c
 bool PrintFn(char *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -715,6 +728,7 @@ Appends a JSON floating-point number to the output buffer. Requires
 
 <a id="ex-printdouble"></a>
 
+<!-- doccheck: body -->
 ```c
 /* Requires SSF_JSON_CONFIG_ENABLE_FLOAT_GEN == 1 */
 bool PrintFn(char *js, size_t size, size_t start, size_t *end, void *in)
@@ -767,6 +781,7 @@ except there is no `in` argument.
 
 <a id="ex-printtrue"></a>
 
+<!-- doccheck: body -->
 ```c
 bool PrintFn(char *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -818,6 +833,7 @@ Encodes `in` as a lowercase hexadecimal string and appends it as a quoted JSON s
 
 <a id="ex-printhex"></a>
 
+<!-- doccheck: body -->
 ```c
 bool PrintFn(char *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -865,6 +881,7 @@ Encodes `in` as a Base64 string and appends it as a quoted JSON string value.
 
 <a id="ex-printbase64"></a>
 
+<!-- doccheck: body -->
 ```c
 bool PrintFn(char *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -1018,6 +1035,7 @@ too small, a child has an unsupported type, or a string/label exceeds
 
 <a id="ex-gobjprint"></a>
 
+<!-- doccheck: body -->
 ```c
 /* Build a gobj tree */
 SSFGObj_t *root = NULL;

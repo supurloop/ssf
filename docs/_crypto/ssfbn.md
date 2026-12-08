@@ -24,6 +24,8 @@ other big-integer libraries.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfbn.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfbn--multi-precision-big-number-arithmetic) Dependencies
@@ -411,6 +413,7 @@ value-dependent scan.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Working in 256-bit (8-limb) space — enough for ECC-P-256 operations. */
 SSFBN_DEFINE(a, SSF_BN_BITS_TO_LIMBS(256));
@@ -427,6 +430,7 @@ SSFBNCopy(&a, &b);                   /* a = b */
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Import a 256-bit value from a 32-byte BE array (e.g., an ECC private key
    received over the wire). */
@@ -608,6 +612,7 @@ not depend on the operand.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBN_DEFINE(a, 8);
 SSFBN_DEFINE(b, 8);
@@ -723,6 +728,7 @@ variable-time otherwise. No in-tree module calls it (Miller-Rabin squares in Mon
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBN_DEFINE(a, SSF_BN_BITS_TO_LIMBS(256));
 SSFBN_DEFINE(b, SSF_BN_BITS_TO_LIMBS(256));
@@ -983,6 +989,7 @@ Convert between normal and Montgomery representations. `ConvertIn` computes
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFBNMONT_DEFINE(ctx, SSF_BN_MAX_LIMBS);
 SSFBN_DEFINE(m,        SSF_BN_MAX_LIMBS);
@@ -1105,6 +1112,7 @@ For secret exponents (RSA private key operations, DH with secret scalars), use
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Single RSA verify-style exponentiation: s = c^e mod n (e = 65537). The exponent is
    public, so the variable-time path is faster. */

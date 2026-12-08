@@ -12,6 +12,8 @@ and version-migration logic at startup.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfcfg.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfcfg--version-controlled-configuration-storage) Dependencies
@@ -130,6 +132,7 @@ when `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 0`.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Only available when SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1 */
 SSFCfgInit();
@@ -156,6 +159,7 @@ not be called until `SSFCfgInit()` is called again. Not compiled when
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFCfgInit();
 /* ... use SSFCfgRead / SSFCfgWrite ... */
@@ -193,6 +197,7 @@ already identical (no write performed).
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define MY_CFG_ID  (0u)
 #define MY_CFG_VER (1u)
@@ -245,6 +250,7 @@ version (if any) was found.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define MY_CFG_ID    (0u)
 #define MY_CFG_VER_1 (1u)

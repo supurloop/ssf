@@ -11,6 +11,8 @@ a file the application read, or provisioning.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfpem.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfpem--pem-block-codec) Dependencies

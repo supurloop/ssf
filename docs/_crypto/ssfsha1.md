@@ -12,6 +12,8 @@ whenever the protocol you are implementing allows a choice of hash.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfsha1.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfsha1--sha-1-hash) Dependencies
@@ -115,6 +117,7 @@ and writes the 20-byte result to `out`. Equivalent to `SSFSHA1Begin()` + a singl
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t hash[SSF_SHA1_HASH_SIZE];
 
@@ -180,6 +183,7 @@ All three functions **return:** Nothing.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSHA1Context_t ctx;
 uint8_t hash[SSF_SHA1_HASH_SIZE];

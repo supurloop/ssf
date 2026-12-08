@@ -10,6 +10,8 @@ allowing any struct to participate in the list without separate allocation.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfll.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfll--linked-list-interface) Dependencies
@@ -115,6 +117,7 @@ be initialized; asserting otherwise.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFLL_t ll;
 
@@ -145,6 +148,7 @@ before calling; asserting otherwise.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFLL_t ll;
 
@@ -176,6 +180,7 @@ zero-initialized struct to test readiness.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 static SSFLL_t ll;   /* zero-initialized */
 
@@ -213,6 +218,7 @@ convenience macros for common use cases.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -252,6 +258,7 @@ Removes an item from the list at the position specified by `loc` and writes a po
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -296,6 +303,7 @@ Returns `true` if the list contains no items.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -331,6 +339,7 @@ Returns `true` if the list contains `maxSize` items and no more can be inserted.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -367,6 +376,7 @@ Returns the maximum number of items the list can hold.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFLL_t ll;
 
@@ -396,6 +406,7 @@ Returns the current number of items in the list.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -430,6 +441,7 @@ Returns the number of additional items that can be inserted before the list is f
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -476,6 +488,7 @@ behavior.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -511,6 +524,7 @@ Removes and returns the head item. Pair with `SSF_LL_STACK_PUSH()` for LIFO (sta
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -551,6 +565,7 @@ behavior; items pushed at the head are dequeued from the tail in insertion order
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -586,6 +601,7 @@ Removes and returns the tail item. Pair with `SSF_LL_FIFO_PUSH()` for FIFO (queu
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -627,6 +643,7 @@ the head.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -664,6 +681,7 @@ Removes `locItem` from the list and writes a pointer to it in `*outItem`.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -700,6 +718,7 @@ Returns a pointer to the head item without removing it. Returns `NULL` if the li
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -735,6 +754,7 @@ Returns a pointer to the tail item without removing it. Returns `NULL` if the li
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -771,6 +791,7 @@ traversal. Returns `NULL` if `item` is the tail.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 
@@ -813,6 +834,7 @@ traversal. Returns `NULL` if `item` is the head.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct { SSFLLItem_t item; uint32_t data; } MyItem_t;
 

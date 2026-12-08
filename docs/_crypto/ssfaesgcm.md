@@ -12,6 +12,8 @@ for any unused field.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfaesgcm.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfaesgcm--aes-gcm-authenticated-encryption) Dependencies
@@ -141,6 +143,7 @@ non-`NULL`:
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t key[16] = {
     0x00u, 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u,
@@ -212,6 +215,7 @@ tag did not match or an argument is invalid. Always check the return value befor
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t key[16] = {
     0x00u, 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u,

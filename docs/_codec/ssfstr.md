@@ -10,6 +10,8 @@ functions that can silently truncate or omit the null terminator.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfstr.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfstr--safe-c-string-interface) Dependencies
@@ -99,6 +101,7 @@ validate externally-sourced buffers before passing them to other `SSFStr` functi
 
 <a id="ex-isvalid"></a>
 
+<!-- doccheck: body -->
 ```c
 char buf[8] = {'h', 'i', '\0', 0, 0, 0, 0, 0};
 
@@ -137,6 +140,7 @@ because it will not read past the declared buffer boundary.
 
 <a id="ex-len"></a>
 
+<!-- doccheck: body -->
 ```c
 const char str[] = "hello";
 size_t len;
@@ -174,6 +178,7 @@ null terminator, and it returns `false` rather than silently truncating.
 
 <a id="ex-cpy"></a>
 
+<!-- doccheck: body -->
 ```c
 char dst[16];
 size_t len;
@@ -217,6 +222,7 @@ null-terminates on success. Returns `false` rather than silently truncating.
 
 <a id="ex-cat"></a>
 
+<!-- doccheck: body -->
 ```c
 char dst[16];
 size_t len;
@@ -252,6 +258,7 @@ Compares two bounded null-terminated strings for equality.
 
 <a id="ex-cmp"></a>
 
+<!-- doccheck: body -->
 ```c
 const char a[] = "hello";
 const char b[] = "hello";
@@ -284,6 +291,7 @@ Non-alphabetic characters are left unchanged.
 
 <a id="ex-tocase"></a>
 
+<!-- doccheck: body -->
 ```c
 char str[16];
 
@@ -321,6 +329,7 @@ Searches for the first occurrence of `substr` within `cstr`. Bounded equivalent 
 
 <a id="ex-str"></a>
 
+<!-- doccheck: body -->
 ```c
 const char haystack[] = "the quick brown fox";
 const char needle[]   = "brown";
@@ -374,6 +383,7 @@ or skip it.
 
 <a id="ex-tok"></a>
 
+<!-- doccheck: body -->
 ```c
 const char src[] = "one,two,three";
 const char *pos  = src;

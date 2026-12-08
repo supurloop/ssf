@@ -14,6 +14,8 @@ correctly sized buffer to write.
 
 [Dependencies](#dependencies) | [Limitations](#limitations) | [Tag Representation](#tag-representation) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfasn1.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfasn1--asn1-der-encoderdecoder) Dependencies
@@ -312,6 +314,7 @@ decodes; always check the result of the decoder or `SSFASN1DecSkip()` that follo
 
 **Example (peek for OPTIONAL field):**
 
+<!-- doccheck: body -->
 ```c
 uint16_t tag;
 SSFASN1Cursor_t next;
@@ -730,6 +733,7 @@ before the header is written.
 
 **Example (build a SEQUENCE { INTEGER, OCTET STRING }):**
 
+<!-- doccheck: body -->
 ```c
 uint32_t intLen, octLen, totalLen;
 uint8_t  buf[64];

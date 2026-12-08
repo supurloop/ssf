@@ -13,6 +13,8 @@ allocation.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfsll.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfsll--sorted-linked-list-interface) Dependencies
@@ -140,6 +142,7 @@ The list must not already be initialized; asserting otherwise.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 typedef struct
 {
@@ -187,6 +190,7 @@ empty before calling; asserting otherwise.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSLL_t sll;
 
@@ -219,6 +223,7 @@ before the first [`SSFSLLInit()`](#ssfsllinit).
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 static SSFSLL_t sll;   /* zero-initialized */
 
@@ -259,6 +264,7 @@ performance matters, prefer a different data structure.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSLL_t sll;
 MyItem_t a = {{0}, 30u}, b = {{0}, 10u}, c = {{0}, 20u};
@@ -298,6 +304,7 @@ not (e.g., never inserted, already removed, or in a different list).
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSLL_t sll;
 MyItem_t a = {{0}, 10u}, b = {{0}, 20u}, c = {{0}, 30u};
@@ -355,6 +362,7 @@ the list is empty and `false` is returned.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSLL_t sll;
 MyItem_t a = {{0}, 10u}, b = {{0}, 20u};
@@ -412,6 +420,7 @@ Removes the tail item and writes a pointer to it in `*outItem`. The removed item
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSLL_t sll;
 MyItem_t a = {{0}, 10u}, b = {{0}, 20u}, c = {{0}, 30u};
@@ -450,6 +459,7 @@ Returns `true` if the list contains no items.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSLL_t sll;
 MyItem_t a = {{0}, 1u};
@@ -484,6 +494,7 @@ Returns `true` if the list contains `maxSize` items and a further
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSLL_t sll;
 MyItem_t a = {{0}, 1u}, b = {{0}, 2u};
@@ -519,6 +530,7 @@ Returns the maximum number of items the list can hold (the `maxSize` value passe
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSLL_t sll;
 
@@ -548,6 +560,7 @@ Returns the current number of items in the list.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSLL_t sll;
 MyItem_t a = {{0}, 1u}, b = {{0}, 2u};
@@ -581,6 +594,7 @@ becomes full.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSLL_t sll;
 MyItem_t a = {{0}, 1u};
@@ -644,6 +658,7 @@ Returns the item immediately before `item`, or `NULL` if `item` is the head.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFSLL_t sll;
 MyItem_t a = {{0}, 10u}, b = {{0}, 20u}, c = {{0}, 30u};

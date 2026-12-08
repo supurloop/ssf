@@ -9,6 +9,8 @@ is. Header only: there is no `.c` file to build.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [API Summary](#api-summary)
 
+<!-- doccheck: include ssfgpath.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfgpath--typed-lookup-path) Dependencies
@@ -45,6 +47,7 @@ is. Header only: there is no `.c` file to build.
 | <a id="ssf-gpath-set-end"></a>`SSF_GPATH_SET_END(e)` | Macro | Sets entry `e` to the end of the path |
 | <a id="ssfgpathisvalid"></a>`bool SSFGPathIsValid(path, maxDepth)` | Function (inline) | `true` if every entry up to the first END has a known kind and a non-`NULL` key or index pointer; `path` must hold `maxDepth + 1` entries. The parsers assert it on every lookup, so a key entry with a `NULL` name, an index entry with a `NULL` pointer, or an unknown kind asserts |
 
+<!-- doccheck: body -->
 ```c
 size_t idx = 2;
 SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];

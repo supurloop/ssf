@@ -13,6 +13,8 @@ for overruns. Block headers use `+`/`-` ASCII markers that remain visible in raw
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfheap.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfheap--integrity-checked-heap-interface) Dependencies
@@ -115,6 +117,7 @@ buffer to allow actual allocations.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint32_t minSize;
 
@@ -152,6 +155,7 @@ operations. `heapMem` must remain valid for the lifetime of the heap.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define HEAP_SIZE  (1024u)
 #define HEAP_MARK  ('H')
@@ -188,6 +192,7 @@ otherwise. Sets `*handleOut` to `NULL` on return.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define HEAP_SIZE  (1024u)
 #define HEAP_MARK  ('H')
@@ -223,6 +228,7 @@ any corruption is detected. Use during development or debugging to catch memory 
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define HEAP_SIZE  (1024u)
 #define HEAP_MARK  ('H')
@@ -260,6 +266,7 @@ before computing free-space figures.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define HEAP_SIZE  (1024u)
 #define HEAP_MARK  ('H')
@@ -310,6 +317,7 @@ set to the allocated block. On failure `*heapMemOut` is set to `NULL`. Prefer th
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define HEAP_SIZE  (1024u)
 #define HEAP_MARK  ('H')
@@ -362,6 +370,7 @@ On failure `*heapMemOut` is left unchanged and the original allocation remains v
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define HEAP_SIZE  (1024u)
 #define HEAP_MARK  ('H')
@@ -413,6 +422,7 @@ of calling this directly.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define HEAP_SIZE  (1024u)
 #define HEAP_MARK  ('H')
@@ -468,6 +478,7 @@ Allocates `size` bytes from the heap without zeroing the allocated memory.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define HEAP_SIZE  (1024u)
 #define HEAP_MARK  ('H')
@@ -515,6 +526,7 @@ Allocates `size` bytes from the heap and zeroes the allocated memory before retu
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define HEAP_SIZE  (1024u)
 #define HEAP_MARK  ('H')
@@ -561,6 +573,7 @@ Resizes an existing allocation without zeroing any newly added bytes.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define HEAP_SIZE  (1024u)
 #define HEAP_MARK  ('H')
@@ -608,6 +621,7 @@ Resizes an existing allocation and zeroes any bytes added when the allocation gr
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define HEAP_SIZE  (1024u)
 #define HEAP_MARK  ('H')
@@ -654,6 +668,7 @@ Frees a previously allocated block without zeroing its memory.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define HEAP_SIZE  (1024u)
 #define HEAP_MARK  ('H')
@@ -697,6 +712,7 @@ Frees a previously allocated block and zeroes its memory before returning it to 
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 #define HEAP_SIZE  (1024u)
 #define HEAP_MARK  ('H')

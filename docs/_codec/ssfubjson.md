@@ -11,6 +11,8 @@ printer callbacks, one per object or array nesting level.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfubjson.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfubjson--ubjson-parsergenerator) Dependencies
@@ -172,6 +174,7 @@ uint8_t ub[] = {
 
 Path arrays must be zeroed before each use:
 
+<!-- doccheck: body -->
 ```c
 SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
 memset(path, 0, sizeof(path));
@@ -179,6 +182,7 @@ memset(path, 0, sizeof(path));
 
 <a id="ex-isvalid"></a>
 
+<!-- doccheck: body -->
 ```c
 SSFUBJsonIsValid(ub, sizeof(ub));   /* returns true */
 
@@ -209,6 +213,7 @@ use and set each element to a key string (object field) or a `size_t *` index (a
 
 <a id="ex-gettype"></a>
 
+<!-- doccheck: body -->
 ```c
 memset(path, 0, sizeof(path));
 SSF_GPATH_SET_KEY(path[0], "name");
@@ -249,6 +254,7 @@ Finds the UBJSON string value at `path` and copies it as a null-terminated C str
 
 <a id="ex-getstring"></a>
 
+<!-- doccheck: body -->
 ```c
 char out[32];
 size_t outLen;
@@ -296,6 +302,7 @@ appropriately-typed macro rather than `SSFUBJsonGetInt()` directly.
 
 <a id="ex-getint"></a>
 
+<!-- doccheck: body -->
 ```c
 int8_t  n8;
 int32_t n32;
@@ -518,6 +525,7 @@ pointer.
 
 <a id="ex-getbytearrayptr"></a>
 
+<!-- doccheck: body -->
 ```c
 /* Hand-crafted {"data":[$U#i3, 0x01, 0x02, 0x03]} — typed uint8 array with 3 elements */
 uint8_t ubArr[] = {

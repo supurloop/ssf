@@ -19,6 +19,8 @@ supplied to `SSFPRNGInitContext()`.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfprng.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfprng--pseudo-random-number-generator) Dependencies
@@ -188,6 +190,7 @@ as [`SSFPRNGInitContext()`](#ssfprnginitcontext).
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t         entropy[SSF_PRNG_ENTROPY_SIZE];
 SSFPRNGContext_t ctx;
@@ -269,6 +272,7 @@ per call.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t         entropy[SSF_PRNG_ENTROPY_SIZE];
 SSFPRNGContext_t ctx;

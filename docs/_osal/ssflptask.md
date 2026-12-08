@@ -15,6 +15,8 @@ that is meaningful only to `Cancel()`.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssflptask.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssflptask--low-priority-task-queue) Dependencies
@@ -170,6 +172,7 @@ Calling `SSFLPTaskInit()` in a build with `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 0
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFLPTaskInit();
 /* Worker thread is running; SSFLPTaskQueue() may now be called. */
@@ -202,6 +205,7 @@ run must drain the queue (e.g., poll [`SSFLPTaskGetStatus()`](#ssflptaskgetstatu
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFLPTaskInit();
 /* ... queue and run work ... */
@@ -230,6 +234,7 @@ otherwise.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFLPTaskIsInited();   /* false */
 SSFLPTaskInit();
@@ -335,6 +340,7 @@ otherwise. The module must be initialized; asserting otherwise.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFLPTaskHandle_t h = SSFLPTaskQueue(doMyWork, doMyComplete, &job, "compute-42");
 
@@ -375,6 +381,7 @@ exists for symmetry with the other queue ops and for forward compatibility.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFLPTaskStatus_t s;
 

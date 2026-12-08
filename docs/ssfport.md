@@ -11,6 +11,8 @@ set, all SSF modules build and run without further modification.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfsm.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfport--platform-port) Dependencies
@@ -378,6 +380,7 @@ platform already provides them (e.g., via `<arpa/inet.h>`), set
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint16_t hostVal = 0x1234u;
 
@@ -414,6 +417,7 @@ an alias for `htonl`. Defined by `ssfport.h` when `SSF_CONFIG_BYTE_ORDER_MACROS 
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint32_t hostVal = 0x12345678u;
 
@@ -449,6 +453,7 @@ that `htonll`/`ntohll` are SSF extensions — they are not part of the POSIX sta
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint64_t hostVal = 0x0102030405060708ull;
 
@@ -496,6 +501,7 @@ it more than once without deadlocking. On pthreads platforms use
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* ssfport.h — pthreads implementation example */
 #define SSF_MUTEX_DECLARATION(mutex) pthread_mutex_t mutex

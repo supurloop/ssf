@@ -14,6 +14,8 @@ affine representation used on the wire via
 [`SSFECPointFromAffine()`](#ssfecpointfromaffine) /
 [`SSFECPointToAffine()`](#ssfecpointtoaffine), or use the direct
 [`SSFECPointEncode()`](#serialization) / [`SSFECPointDecode()`](#serialization) helpers which
+
+<!-- doccheck: include ssfec.h -->
 handle the conversion plus SEC 1 framing. The identity element (point at infinity) is
 represented with `Z = 0`.
 
@@ -300,6 +302,7 @@ fixed-width big-endian `X` and `Y` coordinates. Total length is `1 + 2 × coordB
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Encode a public key to the SEC 1 uncompressed bytes that go in a
    TLS ServerKeyExchange or a CBOR COSE_Key entry. */
@@ -340,6 +343,7 @@ identity. `r` may alias `p` or `q`.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 SSFECPoint_t r;
 SSFECPointAdd(&r, &P, &Q, SSF_EC_CURVE_P256);
@@ -371,6 +375,7 @@ responsible for ensuring that — e.g., by rejection-sampling from
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Compute an ECDH shared secret: given our private scalar d and the peer's
    validated public point Q, the shared secret is the X coordinate of d * Q. */
@@ -406,6 +411,7 @@ plus a [`SSFECPointAdd()`](#ssfecpointadd) instead.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 /* Inside an ECDSA verifier: R' = u1*G + u2*Q, where
      u1 = e * s^-1 mod n,  u2 = r * s^-1 mod n,

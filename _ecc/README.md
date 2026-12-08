@@ -17,6 +17,8 @@ converge on a plausible but incorrect solution without detecting the failure. Se
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
+<!-- doccheck: include ssfrs.h -->
+
 <a id="dependencies"></a>
 
 ## [↑](#ssfrs--reed-solomon-fec-encoderdecoder) Dependencies
@@ -138,6 +140,7 @@ Transmit `msg` followed by `eccBuf[0..*eccBufLen-1]` to the receiver.
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t  msg[SSF_RS_MAX_MESSAGE_SIZE];
 uint8_t  ecc[SSF_RS_MAX_SYMBOLS * SSF_RS_MAX_CHUNKS];
@@ -191,6 +194,7 @@ the buffer contents are undefined. Always follow a `true` return with a CRC inte
 
 **Example:**
 
+<!-- doccheck: body -->
 ```c
 uint8_t  msg[SSF_RS_MAX_MESSAGE_SIZE];
 uint8_t  ecc[SSF_RS_MAX_SYMBOLS * SSF_RS_MAX_CHUNKS];

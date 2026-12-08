@@ -24,20 +24,26 @@ a file the application read, or provisioning.
 
 ## [↑](#ssfpem--pem-block-codec) Notes
 
-- **One block per call.** [`SSFPEMDecodeNext()`](#ssfpemdecodenext) finds the next BEGIN line
-  at or after `*pos`, decodes up to the matching END line and advances `*pos` past it. Call it
+- **One block per call.** [`SSFPEMDecodeNext()`](#ssfpemdecodenext) finds the next BEGIN
+  at or after `*pos`, decodes up to the matching END and advances `*pos` past it. Call it
   until it returns `SSF_PEM_END` to walk a buffer holding several blocks (a CA bundle, or
   `openssl ecparam -genkey` output with an `EC PARAMETERS` block before the key).
 - **What is accepted.** Text before, between and after blocks is ignored (RFC 7468 §2
-  explanatory text). Lines may end in LF, CR or CRLF. The `-----BEGIN ` and `-----END ` lines
-  must each start a line, as every PEM writer produces and OpenSSL's reader requires: a BEGIN
-  elsewhere in a line, or indented, is explanatory text, not a block. Inside the Base64, spaces,
-  tabs and line breaks are skipped anywhere, so any line length works. The label is 1 to
+  explanatory text). Lines may end in LF, CR or CRLF. A `-----BEGIN ` must start the input, a
+  line, or be exactly at `*pos`: a BEGIN elsewhere in a line, or indented, is explanatory text,
+  not a block. After the BEGIN's closing dashes, line breaks are optional (the RFC 7468 §3 lax
+  layout): spaces, tabs and line breaks are skipped anywhere in the Base64, none are required,
+  and `-----END ` may follow the last group directly. So a block flattened onto one line, with
+  or without spaces where the line breaks were (as environment variables and JSON values often
+  carry it), decodes to the same bytes, and so does any line length. The label is 1 to
   [`SSF_PEM_MAX_LABEL_LEN`](#ssf-pem-max-label-len) printable ASCII characters and the END
-  line must repeat it exactly. Spaces or tabs may trail the BEGIN and END lines.
-- **What is refused (`SSF_PEM_ERR`).** A BEGIN line without closing dashes, or with other text
-  after them; a missing, misspelled or different END label; an END line that does not start a
-  line (after Base64 on the same line, or indented); text after the END line's dashes;
+  must repeat it exactly. After the END's dashes come optional spaces or tabs, then a line end,
+  the end of input, or the next block's `-----BEGIN `; in that last case `*pos` stops at that
+  BEGIN, so blocks written back to back on one line decode one per call. OpenSSL's reader
+  needs line breaks; this decoder accepts everything OpenSSL writes and the flattened forms.
+- **What is refused (`SSF_PEM_ERR`).** A BEGIN without closing dashes; a missing, misspelled or
+  different END label; an END after an incomplete group; text after the END's dashes other
+  than blanks, a line end or a `-----BEGIN `;
   any character outside the Base64 alphabet, including RFC 1421 encapsulated headers such as
   `Proc-Type: 4,ENCRYPTED` (legacy encrypted keys); an incomplete final group; data after a
   padded group; non-canonical padding bits; an empty or over-long label, or one with control
@@ -145,7 +151,7 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *pos,
 |-----------|-----------|------|-------------|
 | `pem` | in | `const char *` | Input text. Need not be null-terminated. Must not be `NULL`. |
 | `pemLen` | in | `size_t` | Number of input bytes; nothing past it is read. |
-| `pos` | in-out | `size_t *` | Offset to search from (start at `0`); on `SSF_PEM_BLOCK`, advanced past the END line. Must not be `NULL` and must not exceed `pemLen`. |
+| `pos` | in-out | `size_t *` | Offset to search from (start at `0`); on `SSF_PEM_BLOCK`, advanced past the END line, or to a `-----BEGIN ` that follows the END on the same line. Must not be `NULL` and must not exceed `pemLen`. |
 | `labelOut` | out | `const char **` | On `SSF_PEM_BLOCK`, points at the label inside `pem`. Must not be `NULL`. |
 | `labelLenOut` | out | `size_t *` | On `SSF_PEM_BLOCK`, the label length. Must not be `NULL`. |
 | `derOpt` | out | `uint8_t *` | Receives the decoded bytes, or `NULL` to only check and measure. |

@@ -67,16 +67,17 @@ static bool _SSFPEMIsEol(char ch)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns offset past trailing blanks and a line end (or input end if endOk), else 0.          */
+/* Returns offset past an END line's trailing blanks and its line end, or of the input end or a  */
+/* next "-----BEGIN " there; else 0.                                                            */
 /* --------------------------------------------------------------------------------------------- */
-static size_t _SSFPEMLineEnd(const char *pem, size_t pemLen, size_t i, bool endOk)
+static size_t _SSFPEMEndLineEnd(const char *pem, size_t pemLen, size_t i)
 {
     SSF_REQUIRE(pem != NULL);
     SSF_REQUIRE(i <= pemLen);
 
     while ((i < pemLen) && ((pem[i] == ' ') || (pem[i] == '\t'))) i++;
-    /* Is the end of input reached? */
-    if (i == pemLen) return (endOk ? i : 0);
+    /* Is the end of input or the next block's BEGIN reached? */
+    if ((i == pemLen) || (_SSFPEMAt(pem, pemLen, i, SSF_PEM_BEGIN, SSF_PEM_BEGIN_LEN))) return i;
     /* Is the line end a CR, optionally followed by LF? */
     if (pem[i] == '\r')
     {
@@ -114,10 +115,10 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *pos,
     SSF_REQUIRE(labelLenOut != NULL);
     SSF_REQUIRE(derLenOut != NULL);
 
-    /* Find the next BEGIN line: "-----BEGIN " at the start of a line */
+    /* Find the next BEGIN: "-----BEGIN " at *pos, at the start of input or of a line */
     for (i = *pos; i < pemLen; i++)
     {
-        if (((i == 0u) || (_SSFPEMIsEol(pem[i - 1u]))) &&
+        if (((i == *pos) || (_SSFPEMIsEol(pem[i - 1u]))) &&
             _SSFPEMAt(pem, pemLen, i, SSF_PEM_BEGIN, SSF_PEM_BEGIN_LEN)) break;
     }
     /* Is there no BEGIN line? */
@@ -133,10 +134,9 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *pos,
     labelLen = i - label;
     /* Are the closing dashes missing or is the label length out of range? */
     if ((i == pemLen) || (labelLen == 0u) || (labelLen > SSF_PEM_MAX_LABEL_LEN)) goto fail;
-    i = _SSFPEMLineEnd(pem, pemLen, (i + SSF_PEM_DASHES_LEN), false);
-    if (i == 0u) goto fail;
+    i += SSF_PEM_DASHES_LEN;
 
-    /* Body: Base64 in groups of four characters, whitespace anywhere, up to the END line */
+    /* Body: Base64 in groups of four characters, whitespace anywhere (none needed), up to END */
     while (i < pemLen)
     {
         char ch = pem[i];
@@ -146,9 +146,8 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *pos,
         /* Is this the start of the END line? */
         if (ch == '-')
         {
-            /* Yes, it must start a line after a complete group and repeat the label */
-            if ((quadLen != 0u) || (!_SSFPEMIsEol(pem[i - 1u])) ||
-                (!_SSFPEMAt(pem, pemLen, i, SSF_PEM_END_TAG, SSF_PEM_END_LEN)))
+            /* Yes, it must follow a complete group and repeat the label */
+            if ((quadLen != 0u) || (!_SSFPEMAt(pem, pemLen, i, SSF_PEM_END_TAG, SSF_PEM_END_LEN)))
             {
                 goto fail;
             }
@@ -156,7 +155,7 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *pos,
             if (!_SSFPEMAt(pem, pemLen, i, &pem[label], labelLen)) goto fail;
             i += labelLen;
             if (!_SSFPEMAt(pem, pemLen, i, SSF_PEM_DASHES, SSF_PEM_DASHES_LEN)) goto fail;
-            i = _SSFPEMLineEnd(pem, pemLen, (i + SSF_PEM_DASHES_LEN), true);
+            i = _SSFPEMEndLineEnd(pem, pemLen, (i + SSF_PEM_DASHES_LEN));
             if (i == 0u) goto fail;
 
             *pos = i;

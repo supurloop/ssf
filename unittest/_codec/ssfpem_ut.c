@@ -573,10 +573,15 @@ void SSFPEMUnitTest(void)
     _UTExpectErr("-----BEGIN TEST-----\nAAECA\n-----END TEST-----\n", SSF_PEM_ERR, 64u);
     /* Non-canonical padding bits */
     _UTExpectErr("-----BEGIN TEST-----\nAB==\n-----END TEST-----\n", SSF_PEM_ERR, 64u);
-    /* BEGIN line not closed, or text after its dashes */
+    /* BEGIN line not closed; non-Base64 text after its dashes is body text, which fails */
     _UTExpectErr("-----BEGIN TEST\nAAECAw==\n-----END TEST-----\n", SSF_PEM_ERR, 64u);
     _UTExpectErr("-----BEGIN TEST-----x\nAAECAw==\n-----END TEST-----\n", SSF_PEM_ERR, 64u);
-    _UTExpectErr("-----BEGIN TEST-----AAAA\nAAECAw==\n-----END TEST-----\n", SSF_PEM_ERR, 64u);
+    _UTExpectErr("-----BEGIN TEST-----*\nAAECAw==\n-----END TEST-----\n", SSF_PEM_ERR, 64u);
+    /* END right after an incomplete group, on the same line */
+    _UTExpectErr("-----BEGIN TEST-----AAECA-----END TEST-----", SSF_PEM_ERR, 64u);
+    /* After the END dashes, an incomplete BEGIN is text on the END line */
+    _UTExpectErr("-----BEGIN TEST-----AAECAw==-----END TEST----------BEGIN", SSF_PEM_ERR, 64u);
+    _UTExpectErr("-----BEGIN TEST-----AAECAw==-----END TEST------", SSF_PEM_ERR, 64u);
     /* Control characters in the label */
     _UTExpectErr("-----BEGIN TE\tST-----\nAAECAw==\n-----END TE\tST-----\n", SSF_PEM_ERR, 64u);
     _UTExpectErr("-----BEGIN TE\x01ST-----\nAAECAw==\n-----END TE\x01ST-----\n", SSF_PEM_ERR,
@@ -653,10 +658,96 @@ void SSFPEMUnitTest(void)
                    SSF_PEM_BLOCK);
         SSF_ASSERT((derLen == 4u) && (pos == strlen(t)));
     }
-    /* END right after Base64 on the same line, or indented */
-    _UTExpectErr("-----BEGIN TEST-----\nAAECAw==-----END TEST-----\n", SSF_PEM_ERR, 64u);
-    _UTExpectErr("-----BEGIN TEST-----\nAAECAw==\n  -----END TEST-----\n", SSF_PEM_ERR, 64u);
-    _UTExpectErr("-----BEGIN TEST-----\nAAECAw==\t-----END TEST-----\n", SSF_PEM_ERR, 64u);
+
+    /* ---- RFC 7468 lax layout: line breaks between BEGIN, Base64 and END are optional ---- */
+    {
+        static const char *cases[] = {
+            /* No separators at all */
+            "-----BEGIN TEST-----AAECAw==-----END TEST-----",
+            /* Spaces in place of line breaks (env vars, JSON values) */
+            "-----BEGIN TEST----- AAECAw== -----END TEST-----",
+            "-----BEGIN TEST-----\tAAEC Aw==\t-----END TEST----- \n",
+            /* Base64 on the BEGIN line, END on a line of its own */
+            "-----BEGIN TEST-----AAECAw==\n-----END TEST-----\n",
+            /* END right after Base64 on the same line, or indented */
+            "-----BEGIN TEST-----\nAAECAw==-----END TEST-----\n",
+            "-----BEGIN TEST-----\nAAECAw==\n  -----END TEST-----\n",
+            "-----BEGIN TEST-----\nAAECAw==\t-----END TEST-----\n" };
+        size_t k;
+        for (k = 0; k < (sizeof(cases) / sizeof(cases[0])); k++)
+        {
+            pos = 0;
+            memset(der, 0xAA, sizeof(der));
+            SSF_ASSERT(_UTDecode(cases[k], &pos, &label, &labelLen, der, sizeof(der), &derLen) ==
+                       SSF_PEM_BLOCK);
+            SSF_ASSERT(SSFPEMLabelIs(label, labelLen, "TEST"));
+            SSF_ASSERT((derLen == 4u) && (der[0] == 0u) && (der[3] == 3u));
+            SSF_ASSERT(pos == strlen(cases[k]));
+        }
+    }
+    /* Base64 on the BEGIN line joins the body that follows */
+    {
+        const char *t = "-----BEGIN TEST-----AAAA\nAAECAw==\n-----END TEST-----\n";
+        pos = 0;
+        SSF_ASSERT(_UTDecode(t, &pos, &label, &labelLen, der, sizeof(der), &derLen) ==
+                   SSF_PEM_BLOCK);
+        SSF_ASSERT((derLen == 7u) && (der[3] == 0u) && (der[6] == 3u));
+    }
+    /* Back-to-back one-line blocks: each BEGIN starts where the previous END finished */
+    {
+        const char *t = "-----BEGIN ONE-----AQ==-----END ONE----------BEGIN TWO-----AgI="
+                        "-----END TWO----- -----BEGIN THREE-----AwMD-----END THREE-----";
+        pos = 0;
+        SSF_ASSERT(_UTDecode(t, &pos, &label, &labelLen, der, sizeof(der), &derLen) ==
+                   SSF_PEM_BLOCK);
+        SSF_ASSERT((SSFPEMLabelIs(label, labelLen, "ONE")) && (derLen == 1u) && (der[0] == 1u));
+        SSF_ASSERT(strncmp(t + pos, "-----BEGIN TWO", 14) == 0);
+        SSF_ASSERT(_UTDecode(t, &pos, &label, &labelLen, der, sizeof(der), &derLen) ==
+                   SSF_PEM_BLOCK);
+        SSF_ASSERT((SSFPEMLabelIs(label, labelLen, "TWO")) && (derLen == 2u) && (der[1] == 2u));
+        SSF_ASSERT(_UTDecode(t, &pos, &label, &labelLen, der, sizeof(der), &derLen) ==
+                   SSF_PEM_BLOCK);
+        SSF_ASSERT((SSFPEMLabelIs(label, labelLen, "THREE")) && (derLen == 3u) && (der[2] == 3u));
+        SSF_ASSERT(pos == strlen(t));
+        SSF_ASSERT(_UTDecode(t, &pos, &label, &labelLen, der, sizeof(der), &derLen) ==
+                   SSF_PEM_END);
+    }
+    /* A BEGIN exactly at *pos is a block even mid-line; one past *pos is still text */
+    {
+        const char *t = "key=-----BEGIN TEST-----AAECAw==-----END TEST-----";
+        pos = 4;
+        SSF_ASSERT(_UTDecode(t, &pos, &label, &labelLen, der, sizeof(der), &derLen) ==
+                   SSF_PEM_BLOCK);
+        SSF_ASSERT((derLen == 4u) && (pos == strlen(t)));
+        pos = 3;
+        SSF_ASSERT(_UTDecode(t, &pos, &label, &labelLen, der, sizeof(der), &derLen) ==
+                   SSF_PEM_END);
+    }
+    /* A real certificate with every line break removed decodes to the same DER */
+    {
+        static uint8_t derLines[400];
+        static uint8_t derFlat[400];
+        char flat[sizeof(_utCertPem)];
+        size_t lenLines;
+        size_t lenFlat;
+        size_t i;
+        size_t n = 0;
+        for (i = 0; _utCertPem[i] != 0; i++)
+        {
+            if (_utCertPem[i] != '\n') flat[n++] = _utCertPem[i];
+        }
+        flat[n] = 0;
+        SSF_ASSERT(strchr(flat, '\n') == NULL);
+        pos = 0;
+        SSF_ASSERT(_UTDecode(_utCertPem, &pos, &label, &labelLen, derLines, sizeof(derLines),
+                             &lenLines) == SSF_PEM_BLOCK);
+        pos = 0;
+        SSF_ASSERT(_UTDecode(flat, &pos, &label, &labelLen, derFlat, sizeof(derFlat),
+                             &lenFlat) == SSF_PEM_BLOCK);
+        SSF_ASSERT(SSFPEMLabelIs(label, labelLen, "CERTIFICATE"));
+        SSF_ASSERT((lenFlat == 356u) && (lenFlat == lenLines) && (pos == n));
+        SSF_ASSERT(memcmp(derLines, derFlat, lenFlat) == 0);
+    }
 
     /* ---- Every exit leaves the decoder's scratch zeroed (success, END, errors) ---- */
     {

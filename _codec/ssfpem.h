@@ -53,7 +53,7 @@ extern "C" {
 
 typedef enum
 {
-    SSF_PEM_BLOCK,    /* A block was decoded; *pos is past its END line */
+    SSF_PEM_BLOCK,    /* A block was decoded; *pos is past its END (or at a BEGIN after it) */
     SSF_PEM_END,      /* No further BEGIN line in the input */
     SSF_PEM_ERR,      /* Malformed block: bad BEGIN/END line, label mismatch, bad Base64 */
     SSF_PEM_ERR_SIZE, /* The decoded block does not fit in derSize bytes */

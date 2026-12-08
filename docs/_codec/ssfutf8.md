@@ -3,9 +3,7 @@
 [SSF](../../README.md) | [Codecs](../../_codec/README.md)
 
 Strict UTF-8 (RFC 3629) validation, decoding and encoding over caller buffers, with no tables
-and no state. Used by [`ssfx509`](ssfx509.md) to refuse Name values that are not UTF-8; also
-the building block for checking MQTT strings (MQTT 3.1.1 section 1.5.3), WebSocket text
-(RFC 6455 section 8.1) and decoding JSON `\uXXXX` escapes into UTF-8.
+and no state.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -21,28 +19,14 @@ the building block for checking MQTT strings (MQTT 3.1.1 section 1.5.3), WebSock
 
 ## [↑](#ssfutf8--utf-8-codec) Notes
 
-- **Strict.** Only the well-formed byte sequences of RFC 3629 section 4 (Unicode Table 3-7) are
-  accepted. Refused: a continuation byte (80..BF) where a character should start; the overlong
-  leads C0 and C1; an overlong 3- or 4-byte form (E0 80..9F, F0 80..8F); a surrogate
-  (ED A0..BF, U+D800..U+DFFF); a value above U+10FFFF (F4 90..BF, and F5..FF anywhere); a
-  continuation byte outside 80..BF; a sequence cut off by the end of the input. CESU-8 and
-  "modified UTF-8" (C0 80 for NUL) are refused too.
-- **Lengths, not terminators.** Every function takes a pointer and a byte count and reads
-  nothing past it. A NUL byte is data: [`SSFUTF8IsValid()`](#ssfutf8isvalid) refuses U+0000
-  unless `allowNul` is `true`, which callers whose protocol forbids it (MQTT, X.509 Names
-  stored as C strings) use to catch an embedded NUL.
-- **Outputs are written only on success.** Every function returns `false` on failure and then
-  leaves `*cpOut`, `*seqLenOut`, `*outLenOut`, `*countOut` and `out` as they were.
-- **The encoder writes the shortest form only**, and refuses surrogates and values above
-  U+10FFFF, so its output always passes [`SSFUTF8IsValid()`](#ssfutf8isvalid) and decodes back to
-  the same code point.
-- **UTF-16 pairs.** [`SSFUTF8FromUTF16Pair()`](#ssfutf8fromutf16pair) joins a high and a low
-  surrogate (as in JSON `😀`) into one code point for
-  [`SSFUTF8EncodeCP()`](#ssfutf8encodecp). A lone or reversed surrogate is refused; a JSON
-  decoder should then treat the escape as an error.
-- **Not constant-time.** Decoding branches on the bytes. The data this module handles (names,
-  topics, text) is not secret.
-- **Size.** No RAM or tables; figures in [Resources](#resources).
+- **Strict:** only the well-formed sequences of RFC 3629 §4 are accepted. Overlongs (including
+  C0 80 for NUL), surrogates (CESU-8), values above U+10FFFF, stray or bad continuation bytes
+  and truncated sequences are refused.
+- **Lengths, not terminators:** nothing past the byte count is read; a NUL byte is data.
+- **Outputs are written only on success.**
+- The encoder writes only the shortest form, so its output always passes
+  [`SSFUTF8IsValid()`](#ssfutf8isvalid).
+- Not constant-time; the data (names, topics, text) is not secret.
 
 <a id="configuration"></a>
 
@@ -61,7 +45,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-------|------------|------------|------|
 | 550 B | — | 56 B | — |
 
-- No levers. A validator-only build (`SSFUTF8DecodeNext()` and `SSFUTF8IsValid()`) links about 290 B with `--gc-sections`.
+- A validator-only build (`SSFUTF8DecodeNext()`, `SSFUTF8IsValid()`) links about 290 B with `--gc-sections`.
 
 <a id="api-summary"></a>
 
@@ -83,8 +67,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| <a id="ssf-utf8-max-cp"></a>`SSF_UTF8_MAX_CP` | Constant | Largest Unicode code point, `0x10FFFF`. |
-| <a id="ssf-utf8-max-seq-len"></a>`SSF_UTF8_MAX_SEQ_LEN` | Constant | Longest UTF-8 sequence, `4` bytes; enough output for any [`SSFUTF8EncodeCP()`](#ssfutf8encodecp) call. |
+| <a id="ssf-utf8-max-cp"></a>`SSF_UTF8_MAX_CP` | Constant | `0x10FFFF` — largest code point |
+| <a id="ssf-utf8-max-seq-len"></a>`SSF_UTF8_MAX_SEQ_LEN` | Constant | `4` — longest sequence; always enough for [`SSFUTF8EncodeCP()`](#ssfutf8encodecp) |
 
 <a id="function-reference"></a>
 
@@ -100,13 +84,17 @@ bool SSFUTF8DecodeNext(const uint8_t *str, size_t strLen, uint32_t *cpOut, size_
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `str` | in | `const uint8_t *` | Input bytes. Must not be `NULL`. |
-| `strLen` | in | `size_t` | Number of input bytes; nothing past it is read. |
-| `cpOut` | out | `uint32_t *` | On success, the code point. Must not be `NULL`. |
-| `seqLenOut` | out | `size_t *` | On success, the sequence length, 1..4. Must not be `NULL`. |
+Decodes the code point at the start of `str`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `str` | in | `const uint8_t *` | Input. Non-`NULL`. |
+| `strLen` | in | `size_t` | Input length |
+| `cpOut` | out | `uint32_t *` | Code point. Non-`NULL`. |
+| `seqLenOut` | out | `size_t *` | Sequence length, 1..4. Non-`NULL`. |
 
 **Returns:** `true` if a well-formed sequence starts at `str`; `false` if `strLen` is `0` or the
-sequence is ill formed or cut off, in which case `*cpOut` and `*seqLenOut` are not written.
+sequence is ill-formed or cut off.
 
 <!-- doccheck: body -->
 ```c
@@ -138,12 +126,16 @@ bool SSFUTF8IsValid(const uint8_t *str, size_t strLen, bool allowNul);
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `str` | in | `const uint8_t *` | Input bytes. Must not be `NULL`, even when `strLen` is `0`. |
-| `strLen` | in | `size_t` | Number of input bytes. |
-| `allowNul` | in | `bool` | `false` refuses any U+0000 (a `0x00` byte). |
+Checks a whole string.
 
-**Returns:** `true` if all `strLen` bytes are well-formed UTF-8 (and, unless `allowNul`, contain
-no NUL); `true` for `strLen == 0`.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `str` | in | `const uint8_t *` | Input. Non-`NULL`, even if `strLen` is `0`. |
+| `strLen` | in | `size_t` | Input length |
+| `allowNul` | in | `bool` | `false` refuses U+0000, for protocols that forbid an embedded NUL (MQTT, X.509 Names) |
+
+**Returns:** `true` if all bytes are well-formed UTF-8 (and NUL-free unless `allowNul`), or
+`strLen` is `0`.
 
 <!-- doccheck: body -->
 ```c
@@ -169,13 +161,17 @@ bool SSFUTF8EncodeCP(uint32_t cp, uint8_t *out, size_t outSize, size_t *outLenOu
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `cp` | in | `uint32_t` | Code point, 0..0x10FFFF excluding U+D800..U+DFFF. |
-| `out` | out | `uint8_t *` | Receives the encoded bytes (no NUL). Must not be `NULL`. |
-| `outSize` | in | `size_t` | Size of `out`; `SSF_UTF8_MAX_SEQ_LEN` is always enough. |
-| `outLenOut` | out | `size_t *` | On success, the number of bytes written, 1..4. Must not be `NULL`. |
+Encodes one code point, shortest form, no NUL terminator.
 
-**Returns:** `true` if the shortest form of `cp` was written; `false` if `cp` is a surrogate or
-above U+10FFFF, or `outSize` is too small, and then nothing is written.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `cp` | in | `uint32_t` | Code point, 0..0x10FFFF, not U+D800..U+DFFF |
+| `out` | out | `uint8_t *` | Encoded bytes. Non-`NULL`. |
+| `outSize` | in | `size_t` | Size of `out`; `SSF_UTF8_MAX_SEQ_LEN` is always enough |
+| `outLenOut` | out | `size_t *` | Bytes written, 1..4. Non-`NULL`. |
+
+**Returns:** `true` on success; `false` if `cp` is a surrogate or above U+10FFFF, or `out` is
+too small.
 
 ---
 
@@ -189,12 +185,16 @@ bool SSFUTF8FromUTF16Pair(uint16_t hi, uint16_t lo, uint32_t *cpOut);
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `hi` | in | `uint16_t` | High (leading) surrogate, 0xD800..0xDBFF. |
-| `lo` | in | `uint16_t` | Low (trailing) surrogate, 0xDC00..0xDFFF. |
-| `cpOut` | out | `uint32_t *` | On success, the code point, 0x10000..0x10FFFF. Must not be `NULL`. |
+Joins a UTF-16 surrogate pair (as in a JSON `\uD83D\uDE00` escape) into one code point.
 
-**Returns:** `true` if `hi` and `lo` are a high then a low surrogate; else `false` and `*cpOut`
-is not written.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `hi` | in | `uint16_t` | High surrogate, 0xD800..0xDBFF |
+| `lo` | in | `uint16_t` | Low surrogate, 0xDC00..0xDFFF |
+| `cpOut` | out | `uint32_t *` | Code point, 0x10000..0x10FFFF. Non-`NULL`. |
+
+**Returns:** `true` if `hi` and `lo` are a high then a low surrogate; `false` for a lone or
+reversed surrogate.
 
 <!-- doccheck: body -->
 ```c
@@ -222,8 +222,12 @@ bool SSFUTF8Count(const uint8_t *str, size_t strLen, size_t *countOut);
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `str` | in | `const uint8_t *` | Input bytes. Must not be `NULL`. |
-| `strLen` | in | `size_t` | Number of input bytes. |
-| `countOut` | out | `size_t *` | On success, the number of code points (a NUL counts as one). Must not be `NULL`. |
+Counts the code points in a string.
 
-**Returns:** `true` if `str` is well-formed UTF-8; else `false` and `*countOut` is not written.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `str` | in | `const uint8_t *` | Input. Non-`NULL`. |
+| `strLen` | in | `size_t` | Input length |
+| `countOut` | out | `size_t *` | Code point count; a NUL counts as one. Non-`NULL`. |
+
+**Returns:** `true` if `str` is well-formed UTF-8; else `false`.

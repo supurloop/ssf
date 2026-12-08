@@ -2,12 +2,9 @@
 
 [SSF](../../README.md) | [Network](../../_net/README.md)
 
-Builds HTTP/1.1 request heads, parses response heads (RFC 9112) and judges their body framing
-fields, with no I/O, no allocation and no state of its own (the chunked decoder's state is a
-struct the caller owns). It is the head codec shared by SSF's HTTP users: the WebSocket
-handshake in [`ssfnetws`](ssfnetws.md) and the HTTP/1.1 client [`ssfhttpc`](ssfhttpc.md).
-Message bodies themselves are read and written by the caller; this module tells it how a body
-is framed, decodes the chunked transfer coding, and writes the framing of a chunked body.
+HTTP/1.1 (RFC 9112) message head codec: builds request heads, parses response heads, judges
+body framing, and decodes and encodes chunked bodies. No I/O, allocation or state of its own.
+Used by [`ssfnetws`](ssfnetws.md) and [`ssfhttpc`](ssfhttpc.md).
 
 [Dependencies](#dependencies) | [Design](#design) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs)
 
@@ -18,75 +15,43 @@ is framed, decodes the chunked transfer coding, and writes the framing of a chun
 ## [↑](#ssfhttphdr--http11-message-head-codec) Dependencies
 
 - [`ssfport.h`](../../ssfport.h), [`ssf.h`](../../ssf.h), [`ssfassert.h`](../../ssfassert.h)
-- [`_codec/ssfstr.h`](../../_codec/ssfstr.h) — bounded string length checks
-- [`_codec/ssfdec.h`](../_codec/ssfdec.md) — decimal value and overflow check of `Content-Length`
-- [`_codec/ssfhex.h`](../_codec/ssfhex.md) — hex digits and value of a chunk-size
-- [`_opt/ssfhttp_opt.h`](../../_opt/ssfhttp_opt.h) (aggregated through `ssfoptions.h`)
+- [`_codec/ssfstr.h`](../../_codec/ssfstr.h), [`ssfdec`](../_codec/ssfdec.md),
+  [`ssfhex`](../_codec/ssfhex.md)
 
 <a id="design"></a>
 
 ## [↑](#ssfhttphdr--http11-message-head-codec) Design
 
-- **Building.** `SSFHTTPHdrReqBegin()` writes the request line and `Host`,
-  `SSFHTTPHdrReqAddField()` appends one field line, and `SSFHTTPHdrReqEnd()` appends the empty
-  line. Each returns `false` if the text would not fit or any string is not valid for its place;
-  `Begin()` then sets the length to 0, and the others leave it unchanged. App strings therefore
-  can never inject a CR, LF or NUL into the head (header injection, request splitting). Strings
-  are NUL terminated, and the scan for each NUL stops one byte past the space the string could
-  occupy. `Host` is written by `Begin()` only, and `AddField()` refuses any field named `Host`.
-- **Contract checks (DBC).** Every function checks its arguments and, for the chunked decoder,
-  that its state was set up by `SSFHTTPHdrChunkedInit()`. DBC exception (timing-critical):
-  `_SSFHTTPHdrIsTChar()` and `_SSFHTTPHdrIsValueChar()` run once per byte of a head or chunked
-  body and carry no asserts (their only argument is a byte, any value of which is valid), nor
-  does `_SSFHTTPHdrScanMax()`, whose size argument may be any value.
-- **Strict parsing.** `SSFHTTPHdrParseResponse()` rejects a bare CR or LF, obs-fold (a field line
-  starting with a space or tab), whitespace between a field name and its colon, a field name that
-  is not a token, a control character in a value or reason phrase, a malformed status line and a
-  head with more than `SSF_HTTP_CONFIG_MAX_FIELDS` fields. Lenient head parsing is what makes
-  request smuggling and response splitting possible, so ssfnetws and ssfhttpc get this behaviour
-  by default.
-- **Incremental and stateless.** Call the parser again on the same buffer as more bytes arrive.
-  It validates every byte it sees, so most malformed input is rejected before the head is
-  complete. `INCOMPLETE` means "valid so far, more bytes needed"; a caller whose buffer is already
-  full treats that as a head too large. `COMPLETE` gives `headLen`, and the bytes after it belong
-  to the next layer (a body, or WebSocket frames) and are not examined.
-- **Zero-copy fields.** Each parsed field is an offset and length into the caller's buffer, which
-  must stay unchanged while the result is used. Values have surrounding whitespace removed. Names
-  compare case-insensitively, and duplicate fields are kept in order, so
-  `SSFHTTPHdrFindField()` can walk them and `SSFHTTPHdrFieldHasToken()` can search every
-  comma-separated list.
-- A head is at most `SSF_HTTP_HDR_MAX_HEAD_SIZE` (65535) bytes, so offsets fit in 16 bits.
-- **Body framing.** [`SSFHTTPHdrTransferEncoding()`](#ssfhttphdrtransferencoding) and
-  [`SSFHTTPHdrContentLength()`](#ssfhttphdrcontentlength) judge the framing fields of a parsed
-  head, each on its own. Choosing which framing applies (RFC 9112 6.3: no body for HEAD, 1xx,
-  204 and 304; Transfer-Encoding before Content-Length, both together an error; read to close
-  otherwise) and reading the body are the caller's. A chunked body is decoded with
-  [`SSFHTTPHdrChunkedDecode()`](#ssfhttphdrchunkeddecode), a streaming decoder that keeps its
-  state in a caller-owned `SSFHTTPHdrChunked_t`, copies nothing, and gives the same result
-  however the bytes are split between calls. A chunked body is written with
-  [`SSFHTTPHdrChunkBegin()`](#ssfhttphdrchunkbegin), the data,
-  [`SSFHTTPHdrChunkEnd()`](#ssfhttphdrchunkend) per chunk, then
-  [`SSFHTTPHdrChunkLast()`](#ssfhttphdrchunklast).
-- **Lists.** Comma-separated values (RFC 9110 5.6.1) are split on commas outside quoted-strings
-  (5.6.4); a quoted-pair (`\"`) does not end its string. Each element is trimmed of spaces and
-  tabs.
+- **Building is injection-safe:** every string is checked for its place, so app strings can
+  never inject CR, LF or NUL (header injection, request splitting). `Host` is written only by
+  `ReqBegin`; `ReqAddField` refuses a field named `Host`.
+- **Parsing is strict:** a bare CR or LF, obs-fold, whitespace before a colon, a non-token
+  name, control characters in a value, or more than `SSF_HTTP_CONFIG_MAX_FIELDS` fields make a
+  head `MALFORMED`, since lenient parsing enables request smuggling.
+- **Parsing is incremental and stateless:** call again on the same buffer as bytes arrive.
+  `INCOMPLETE` means valid so far; if the buffer is already full, treat it as too large. Bytes
+  after `headLen` belong to the next layer.
+- **Zero-copy fields:** parsed fields are offsets into the caller's buffer, which must not
+  change while they are used. Values are trimmed; names compare case-insensitively; duplicates
+  are kept in order.
+- A head is at most `SSF_HTTP_HDR_MAX_HEAD_SIZE` (65535) bytes.
+- **Body framing is the caller's choice** (RFC 9112 6.3: no body for HEAD, 1xx, 204, 304;
+  Transfer-Encoding before Content-Length, both together an error; else read to close). This
+  module judges each field ([`TransferEncoding`](#ssfhttphdrtransferencoding),
+  [`ContentLength`](#ssfhttphdrcontentlength)) and decodes or writes chunked framing.
+- **Lists** (RFC 9110 5.6.1) split on commas outside quoted-strings; elements are trimmed.
 
 <a id="configuration"></a>
 
 ## [↑](#ssfhttphdr--http11-message-head-codec) Configuration
 
+Options are in [`ssfhttp_opt.h`](../../_opt/ssfhttp_opt.h).
+
 | Option | Default | Description |
 |--------|---------|-------------|
-| `SSF_HTTP_CONFIG_MAX_FIELDS` | `48` | Fields a parsed response head may hold, 1..255. A head with more is `MALFORMED`. Each costs 8 bytes in `SSFHTTPHdrResponse_t`. Real servers send many: a Cloudflare response had 26, an api.github.com one 23 to 25. |
-| `SSF_HTTP_CONFIG_MAX_CHUNK_LINE` | `256` | Bytes of a chunk-size line before its CRLF (digits, leading zeros included, and extensions), 1..65535. A longer line makes the body `MALFORMED`. Costs no memory. |
-| `SSF_HTTP_CONFIG_MAX_TRAILER_SIZE` | `1024` | Bytes of trailer field lines, their CRLFs included, 0..65535; 0 refuses any trailer field. More makes the body `MALFORMED`. Costs no memory. |
-
-Each option is tested at its edges by `unittest/tools/config-matrix/features.sh` (rows `fields1`, `fields24`,
-`fields255`, `trailer0`, `chunkline1`, `chunkline64k`); there, cases that need more than the
-option allows are skipped and the limit itself is still tested. The unit tests need a 32-bit
-`size_t` or wider: `ssfhttphdr_ut.c` holds a buffer larger than 64 KB to test
-`SSF_HTTP_HDR_MAX_HEAD_SIZE`. `ssfhttphdr.c` itself builds without warnings with XC16 (16-bit
-`size_t`).
+| `SSF_HTTP_CONFIG_MAX_FIELDS` | `48` | Fields a response head may hold, 1..255; more is `MALFORMED`. 8 B each in `SSFHTTPHdrResponse_t`. Real servers send 20-30. |
+| `SSF_HTTP_CONFIG_MAX_CHUNK_LINE` | `256` | Longest chunk-size line (digits and extensions), 1..65535; longer is `MALFORMED`. |
+| `SSF_HTTP_CONFIG_MAX_TRAILER_SIZE` | `1024` | Most trailer bytes, 0..65535 (0 refuses trailers); more is `MALFORMED`. |
 
 <a id="resources"></a>
 
@@ -98,13 +63,15 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-------|------------|------------|------|
 | 4.5 KB | — | 230 B | — |
 
-- No levers move these figures. `SSF_HTTP_CONFIG_MAX_FIELDS` sizes the caller's `SSFHTTPHdrResponse_t` (8 B per field).
+- `SSF_HTTP_CONFIG_MAX_FIELDS` sizes the caller's `SSFHTTPHdrResponse_t` (8 B per field).
 
 <a id="api-summary"></a>
 
 ## [↑](#ssfhttphdr--http11-message-head-codec) API Summary
 
 <a id="functions"></a>
+
+### Functions
 
 | Function | Description |
 |---|---|
@@ -119,10 +86,25 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`SSFHTTPHdrCL_t SSFHTTPHdrContentLength(buf, resp, lenOut)`](#ssfhttphdrcontentlength) | Judge the `Content-Length` fields |
 | [`SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(buf, resp)`](#ssfhttphdrtransferencoding) | Classify the `Transfer-Encoding` fields |
 | [`void SSFHTTPHdrChunkedInit(dec)`](#ssfhttphdrchunkedinit) | Prepare a chunked decoder |
-| [`SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(dec, in, inLen, usedOut, dataOut, dataLenOut)`](#ssfhttphdrchunkeddecode) | Decode chunked framing, yielding data spans |
+| [`SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(dec, in, inLen, usedOut, dataOut, dataLenOut)`](#ssfhttphdrchunkeddecode) | Decode chunked framing |
 | [`bool SSFHTTPHdrChunkBegin(buf, bufSize, lenInOut, chunkLen)`](#ssfhttphdrchunkbegin) | Append a chunk-size line |
-| [`bool SSFHTTPHdrChunkEnd(buf, bufSize, lenInOut)`](#ssfhttphdrchunkend) | Append the CRLF that ends a chunk's data |
-| [`bool SSFHTTPHdrChunkLast(buf, bufSize, lenInOut)`](#ssfhttphdrchunklast) | Append the last chunk and the final CRLF |
+| [`bool SSFHTTPHdrChunkEnd(buf, bufSize, lenInOut)`](#ssfhttphdrchunkend) | Append the CRLF after chunk data |
+| [`bool SSFHTTPHdrChunkLast(buf, bufSize, lenInOut)`](#ssfhttphdrchunklast) | Append the last chunk |
+
+<a id="definitions"></a>
+
+### Definitions
+
+| Symbol | Kind | Description |
+|--------|------|-------------|
+| `SSF_HTTP_HDR_MAX_HEAD_SIZE` | Constant | `65535` — longest head |
+| `SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN` | Constant | `18` — longest chunk-size line written |
+| `SSFHTTPHdrResponse_t` | Struct | Parsed head: `headLen`, `status`, `versionMajor`/`Minor`, `reasonOff`/`Len`, `fieldCount`, `fields[]` |
+| `SSFHTTPHdrParse_t` | Enum | `SSF_HTTP_HDR_MALFORMED`, `_INCOMPLETE`, `_COMPLETE` |
+| `SSFHTTPHdrCL_t` | Enum | [`ContentLength`](#ssfhttphdrcontentlength) results |
+| `SSFHTTPHdrTE_t` | Enum | [`TransferEncoding`](#ssfhttphdrtransferencoding) results |
+| `SSFHTTPHdrChunk_t` | Enum | [`ChunkedDecode`](#ssfhttphdrchunkeddecode) results |
+| `SSFHTTPHdrChunked_t` | Struct | Chunked decoder state; caller-owned, opaque |
 
 <a id="function-reference"></a>
 
@@ -137,18 +119,19 @@ bool SSFHTTPHdrReqBegin(uint8_t *buf, size_t bufSize, size_t *lenOut, SSFCStrIn_
                         SSFCStrIn_t targetStr, SSFCStrIn_t hostStr, uint16_t portOpt);
 ```
 
-Writes `method SP target SP HTTP/1.1 CRLF` and `Host: host[:port] CRLF` at `buf[0]`; `portOpt`
-0 omits the port.
+Writes `method SP target SP HTTP/1.1 CRLF` and `Host: host[:port] CRLF` at `buf[0]`.
 
-- `methodStr` is a token (RFC 9110 5.6.2).
-- `targetStr` is made of URI characters (RFC 3986 unreserved, gen-delims except `#`, sub-delims),
-  with well-formed `%XX` escapes. That covers origin form (`/a?b`), `*`, authority form
-  (`host:443`) and absolute form.
-- `hostStr` is a DNS name or IPv4 address: letters, digits, `-`, `.`, `_`, `~`. IPv6 is not
-  supported (SSF is IPv4 only).
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `buf` | out | `uint8_t *` | Output. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `buf` |
+| `lenOut` | out | `size_t *` | Bytes written; 0 on failure. Non-`NULL`. |
+| `methodStr` | in | `SSFCStrIn_t` | A token. Non-`NULL`. |
+| `targetStr` | in | `SSFCStrIn_t` | URI characters (no `#`) with valid `%XX` escapes; any form, the caller matches it to the method. Non-`NULL`. |
+| `hostStr` | in | `SSFCStrIn_t` | DNS name or IPv4 address (no IPv6). Non-`NULL`. |
+| `portOpt` | in | `uint16_t` | Port, or 0 to omit |
 
-**Returns:** `true` with `*lenOut` set; `false`, with `*lenOut` 0, if any string is invalid or
-the text does not fit in `bufSize` bytes. Asserts on a NULL pointer.
+**Returns:** `true` on success; `false` if a string is invalid or the text does not fit.
 
 <a id="ssfhttphdrreqaddfield"></a>
 
@@ -159,12 +142,18 @@ bool SSFHTTPHdrReqAddField(uint8_t *buf, size_t bufSize, size_t *lenInOut, SSFCS
                            SSFCStrIn_t valueStr);
 ```
 
-Appends `name: value CRLF` at `buf[*lenInOut]`. `nameStr` is a token other than `Host`.
-`valueStr` is made of visible characters, `obs-text` (0x80..0xFF), spaces and tabs, and may be
-empty, but may not start or end with a space or tab.
+Appends `name: value CRLF` at `buf[*lenInOut]`.
 
-**Returns:** `true` with `*lenInOut` advanced; `false` with it unchanged. Asserts on a NULL
-pointer or `*lenInOut > bufSize`.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `buf` | in-out | `uint8_t *` | Head being built. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `buf` |
+| `lenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`, `<= bufSize`. |
+| `nameStr` | in | `SSFCStrIn_t` | A token, not `Host`. Non-`NULL`. |
+| `valueStr` | in | `SSFCStrIn_t` | Visible characters, 0x80..0xFF, inner spaces and tabs; may be empty. Non-`NULL`. |
+
+**Returns:** `true` on success; `false`, with nothing changed, if a string is invalid or the
+line does not fit.
 
 <a id="ssfhttphdrreqend"></a>
 
@@ -176,7 +165,13 @@ bool SSFHTTPHdrReqEnd(uint8_t *buf, size_t bufSize, size_t *lenInOut);
 
 Appends the empty line that ends the head.
 
-**Returns:** `true` with `*lenInOut` advanced; `false` with it unchanged if 2 bytes do not fit.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `buf` | in-out | `uint8_t *` | Head being built. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `buf` |
+| `lenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`, `<= bufSize`. |
+
+**Returns:** `true` on success; `false`, with nothing changed, if 2 bytes do not fit.
 
 **Example:**
 
@@ -204,15 +199,17 @@ SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
                                           SSFHTTPHdrResponse_t *respOut);
 ```
 
-Parses the response head at the start of `buf[0..len)`. The status line must be
-`HTTP/x.y SP 3DIGIT`, optionally followed by `SP` and a reason phrase, with a status from 100 to
-599. Only the first `SSF_HTTP_HDR_MAX_HEAD_SIZE` bytes are looked at. `buf` may be NULL only when
-`bufLen` is 0.
+Parses the response head at the start of `buf`. The status line is `HTTP/x.y SP 3DIGIT
+[SP reason]`, status 100..599.
 
-**Returns:** `SSF_HTTP_HDR_COMPLETE` with `*respOut` filled (status, version, reason, fields,
-`headLen`); `SSF_HTTP_HDR_INCOMPLETE` if no error so far and more bytes are needed;
-`SSF_HTTP_HDR_MALFORMED` if the head is invalid or over a limit, in which case the stream is
-unusable. `*respOut` is valid only on `COMPLETE`.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `buf` | in | `const uint8_t *` | Bytes received. May be `NULL` if `bufLen` is `0`. |
+| `bufLen` | in | `size_t` | Bytes received; only the first `SSF_HTTP_HDR_MAX_HEAD_SIZE` are examined |
+| `respOut` | out | `SSFHTTPHdrResponse_t *` | Parsed head; valid only on `COMPLETE`. Non-`NULL`. |
+
+**Returns:** `SSF_HTTP_HDR_COMPLETE`; `SSF_HTTP_HDR_INCOMPLETE` if more bytes are needed;
+`SSF_HTTP_HDR_MALFORMED` if invalid or over a limit (the stream is unusable).
 
 <a id="ssfhttphdrfindfield"></a>
 
@@ -223,11 +220,18 @@ bool SSFHTTPHdrFindField(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp, S
                          uint16_t *indexInOut, const uint8_t **valueOut, size_t *valueLenOut);
 ```
 
-Finds the first field named `nameStr` (case-insensitively) at or after index `*indexInOut`. `buf`
-is the buffer that was parsed.
+Finds the next field named `nameStr` (case-insensitively); repeated calls walk duplicates.
 
-**Returns:** `true` with the value (not NUL terminated) and `*indexInOut` set to the index after
-it, so repeated calls walk duplicates; `false` if there is no further match.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `buf` | in | `const uint8_t *` | The parsed buffer. Non-`NULL`. |
+| `resp` | in | `const SSFHTTPHdrResponse_t *` | `COMPLETE` parse result. Non-`NULL`. |
+| `nameStr` | in | `SSFCStrIn_t` | Field name. Non-`NULL`. |
+| `indexInOut` | in-out | `uint16_t *` | Field index to start at (0 first); set past the match. Non-`NULL`. |
+| `valueOut` | out | `const uint8_t **` | Value, in `buf`, not NUL-terminated. Non-`NULL`. |
+| `valueLenOut` | out | `size_t *` | Value length. Non-`NULL`. |
+
+**Returns:** `true` if found; `false` if there is no further match.
 
 <a id="ssfhttphdrfieldcount"></a>
 
@@ -238,7 +242,15 @@ uint16_t SSFHTTPHdrFieldCount(const uint8_t *buf, const SSFHTTPHdrResponse_t *re
                               SSFCStrIn_t nameStr);
 ```
 
-**Returns:** The number of fields named `nameStr`.
+Counts the fields named `nameStr` (case-insensitively).
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `buf` | in | `const uint8_t *` | The parsed buffer. Non-`NULL`. |
+| `resp` | in | `const SSFHTTPHdrResponse_t *` | `COMPLETE` parse result. Non-`NULL`. |
+| `nameStr` | in | `SSFCStrIn_t` | Field name. Non-`NULL`. |
+
+**Returns:** the count.
 
 <a id="ssfhttphdrfieldisonly"></a>
 
@@ -249,9 +261,18 @@ bool SSFHTTPHdrFieldIsOnly(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp,
                            SSFCStrIn_t nameStr, SSFCStrIn_t valueStr, bool isCaseInsensitive);
 ```
 
-**Returns:** `true` if exactly one field is named `nameStr` and its whole value equals `valueStr`,
-ASCII case-insensitively when `isCaseInsensitive`, else byte for byte. A duplicate field makes it
-`false`, which is how a caller refuses an ambiguous response.
+Checks that exactly one field is named `nameStr` and its whole value equals `valueStr`; a
+duplicate field fails, refusing an ambiguous response.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `buf` | in | `const uint8_t *` | The parsed buffer. Non-`NULL`. |
+| `resp` | in | `const SSFHTTPHdrResponse_t *` | `COMPLETE` parse result. Non-`NULL`. |
+| `nameStr` | in | `SSFCStrIn_t` | Field name. Non-`NULL`. |
+| `valueStr` | in | `SSFCStrIn_t` | Expected value. Non-`NULL`. |
+| `isCaseInsensitive` | in | `bool` | `true` to compare ASCII case-insensitively |
+
+**Returns:** `true` if the only such field has that value.
 
 <a id="ssfhttphdrfieldhastoken"></a>
 
@@ -262,11 +283,17 @@ bool SSFHTTPHdrFieldHasToken(const uint8_t *buf, const SSFHTTPHdrResponse_t *res
                              SSFCStrIn_t nameStr, SSFCStrIn_t tokenStr);
 ```
 
-Searches the comma-separated lists (RFC 9110 5.6.1) in every field named `nameStr`. Elements are
-trimmed of surrounding whitespace, empty elements are skipped, and a comma inside a quoted-string
-does not split an element.
+Searches the comma-separated lists in every field named `nameStr`; empty elements are skipped.
 
-**Returns:** `true` if any element equals `tokenStr` case-insensitively; `false` for an empty token.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `buf` | in | `const uint8_t *` | The parsed buffer. Non-`NULL`. |
+| `resp` | in | `const SSFHTTPHdrResponse_t *` | `COMPLETE` parse result. Non-`NULL`. |
+| `nameStr` | in | `SSFCStrIn_t` | Field name. Non-`NULL`. |
+| `tokenStr` | in | `SSFCStrIn_t` | Token to find. Non-`NULL`. |
+
+**Returns:** `true` if any element equals `tokenStr` case-insensitively; `false` for an empty
+token.
 
 **Example:**
 
@@ -297,28 +324,24 @@ SSFHTTPHdrCL_t SSFHTTPHdrContentLength(const uint8_t *buf, const SSFHTTPHdrRespo
                                        uint64_t *lenOut);
 ```
 
-Judges every field named `Content-Length` (case-insensitively) in a parsed head, read in order as
-one comma-separated list with optional spaces or tabs around each comma.
+Judges every `Content-Length` field, read in order as one comma-separated list. Each element
+must be `1*DIGIT` (leading zeros allowed) and at most `UINT64_MAX`, and all must have the same
+value (`42, 042` and two fields of `42` are 42). Anything else is invalid: close the connection
+and discard the response (RFC 9112 6.3).
 
-- Each element must be `1*DIGIT` (RFC 9110 8.6): no sign, no `0x`, no space inside, no fraction,
-  not empty. Leading zeros are allowed in any number (`007` is 7).
-- The value must be at most `UINT64_MAX`. The decimal value and its overflow check come from
-  ssfdec's `SSFDecStrToUInt()`.
-- Every element must have the same value. RFC 9110 8.6 lets a recipient either reject a repeated
-  value such as `42, 42` or replace it with the single value; this function replaces it, so
-  `42, 42`, `42, 042` and two fields of `42` are all 42.
-- Anything else makes the framing unrecoverable: RFC 9112 6.3 requires a user agent to close the
-  connection and discard the response.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `buf` | in | `const uint8_t *` | The parsed buffer. Non-`NULL`. |
+| `resp` | in | `const SSFHTTPHdrResponse_t *` | `COMPLETE` parse result. Non-`NULL`. |
+| `lenOut` | out | `uint64_t *` | Body length if `VALID`, else 0. Non-`NULL`. |
 
 | Result | Meaning |
 |--------|---------|
-| `SSF_HTTP_HDR_CL_NONE` | No `Content-Length` field. `*lenOut` is 0. |
-| `SSF_HTTP_HDR_CL_VALID` | One value, possibly repeated. `*lenOut` is the body length in octets. |
-| `SSF_HTTP_HDR_CL_INVALID` | Not a valid `Content-Length`. `*lenOut` is 0. |
+| `SSF_HTTP_HDR_CL_NONE` | No `Content-Length` field |
+| `SSF_HTTP_HDR_CL_VALID` | One value, possibly repeated |
+| `SSF_HTTP_HDR_CL_INVALID` | Invalid; framing is unrecoverable |
 
-**Returns:** The result above. Asserts on a NULL pointer or a `resp->fieldCount` above
-`SSF_HTTP_CONFIG_MAX_FIELDS`. `buf` and `resp` are the buffer and result of a `COMPLETE`
-[`SSFHTTPHdrParseResponse()`](#ssfhttphdrparseresponse).
+**Returns:** a result above.
 
 **Example:**
 
@@ -356,28 +379,24 @@ if (SSFHTTPHdrParseResponse(b, sizeof(rx) - 1, &resp) == SSF_HTTP_HDR_COMPLETE)
 SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp);
 ```
 
-Classifies every field named `Transfer-Encoding` (case-insensitively) in a parsed head, read in
-order as one list of transfer codings, in the order they were applied (RFC 9112 6.1).
+Classifies every `Transfer-Encoding` field, read in order as one list of codings (RFC 9112
+6.1). Only the exact token `chunked` (any case) is chunked. Invalid: `chunked` twice, `chunked`
+with a parameter, an element that is not a coding, or a field with no coding. Parameters of
+other codings are not examined.
 
-- Each non-empty element must be a coding: a token, optionally followed by `;` and parameters
-  (RFC 9110 10.1.4). Empty elements are skipped.
-- Only the exact token `chunked`, in any case (RFC 9112 7), is chunked: `xchunked` and `chunk`
-  are other codings.
-- `chunked` applied more than once is an error (RFC 9112 6.1), and so is `chunked` with a
-  parameter (RFC 9112 7.1: chunked defines none, and their presence ought to be an error).
-- `chunked` before another coding (`chunked, gzip`) is legal in a response: the body is then
-  delimited by the server closing the connection (RFC 9112 6.1, 6.3).
-- A `Transfer-Encoding` field that names no coding at all is an error.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `buf` | in | `const uint8_t *` | The parsed buffer. Non-`NULL`. |
+| `resp` | in | `const SSFHTTPHdrResponse_t *` | `COMPLETE` parse result. Non-`NULL`. |
 
 | Result | Meaning |
 |--------|---------|
-| `SSF_HTTP_HDR_TE_NONE` | No `Transfer-Encoding` field. |
-| `SSF_HTTP_HDR_TE_CHUNKED` | `chunked` is the final coding, applied once: the body is chunked. |
-| `SSF_HTTP_HDR_TE_OTHER` | Codings are present and `chunked` is not final: the body runs until the server closes, encoded with codings the caller must be able to decode. |
-| `SSF_HTTP_HDR_TE_INVALID` | Not a valid `Transfer-Encoding`; the framing is unrecoverable. |
+| `SSF_HTTP_HDR_TE_NONE` | No `Transfer-Encoding` field |
+| `SSF_HTTP_HDR_TE_CHUNKED` | `chunked` is the final coding: the body is chunked |
+| `SSF_HTTP_HDR_TE_OTHER` | `chunked` is not final: the body runs to close, in codings the caller must decode |
+| `SSF_HTTP_HDR_TE_INVALID` | Invalid; framing is unrecoverable |
 
-**Returns:** The result above. Asserts on a NULL pointer or a `resp->fieldCount` above
-`SSF_HTTP_CONFIG_MAX_FIELDS`. Parameters of codings other than `chunked` are not examined.
+**Returns:** a result above.
 
 **Example:**
 
@@ -390,7 +409,7 @@ uint64_t bodyLen;
 
 if (SSFHTTPHdrParseResponse(b, sizeof(rx) - 1, &resp) == SSF_HTTP_HDR_COMPLETE)
 {
-    /* Transfer-Encoding first, as RFC 9112 6.3 orders the rules */
+    /* Transfer-Encoding first (RFC 9112 6.3) */
     switch (SSFHTTPHdrTransferEncoding(b, &resp))
     {
     case SSF_HTTP_HDR_TE_CHUNKED:
@@ -416,11 +435,13 @@ if (SSFHTTPHdrParseResponse(b, sizeof(rx) - 1, &resp) == SSF_HTTP_HDR_COMPLETE)
 void SSFHTTPHdrChunkedInit(SSFHTTPHdrChunked_t *dec);
 ```
 
-Prepares `dec` to decode one chunked body. Call it again to decode another. The decoder holds no
-resources, so there is no DeInit. Its fields are public only so it can live on the stack or in a
-struct; they are private to the module.
+Prepares `dec` to decode one chunked body; call again for the next. There is no DeInit.
 
-**Returns:** Nothing. Asserts on a NULL `dec`.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `dec` | out | `SSFHTTPHdrChunked_t *` | Decoder. Non-`NULL`. |
+
+**Returns:** nothing.
 
 <a id="ssfhttphdrchunkeddecode"></a>
 
@@ -432,34 +453,32 @@ SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(SSFHTTPHdrChunked_t *dec, const uint8_
                                          const uint8_t **dataOut, size_t *dataLenOut);
 ```
 
-Consumes the chunked transfer coding (RFC 9112 7.1) from `in[0..inLen)` and yields the chunk data.
+Consumes chunked framing (RFC 9112 7.1) from `in` and yields chunk data without copying. A call
+returns as soon as a data span ends, so the span is always the end of the consumed bytes. The
+result is the same however the input is split. Chunk sizes are hex, up to 16 significant
+digits; extensions and trailers are checked, then discarded; every line must end in CRLF.
 
-- `*usedOut` bytes of `in` were consumed. When `*dataLenOut` is not 0, `*dataOut` points to chunk
-  data inside `in`, and it is always the end of the consumed bytes: a call returns as soon as a
-  data span ends, so the span can be handed on before the next call. `*dataOut` is NULL when
-  `*dataLenOut` is 0. Nothing is copied.
-- Partial tokens are kept in `dec`, so the caller never keeps input between calls, and the result
-  is the same however the body is split.
-- chunk-size is hex of either case with any leading zeros and at most 16 significant digits (a
-  `uint64_t`). Extensions (RFC 9112 7.1.1) are checked against their grammar, then ignored.
-  Trailer fields (7.1.2) are checked like head fields, then discarded. Every line ends with CRLF:
-  a bare LF or bare CR is an error, and whitespace after the chunk-size is allowed only before
-  `;`.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `dec` | in-out | `SSFHTTPHdrChunked_t *` | Decoder after [`ChunkedInit`](#ssfhttphdrchunkedinit). Non-`NULL`. |
+| `in` | in | `const uint8_t *` | Body bytes. May be `NULL` if `inLen` is `0`. |
+| `inLen` | in | `size_t` | Length of `in` |
+| `usedOut` | out | `size_t *` | Bytes of `in` consumed. Non-`NULL`. |
+| `dataOut` | out | `const uint8_t **` | Chunk data inside `in`, or `NULL` if none. Non-`NULL`. |
+| `dataLenOut` | out | `size_t *` | Chunk data length, may be 0. Non-`NULL`. |
 
 | Result | Meaning |
 |--------|---------|
-| `SSF_HTTP_HDR_CHUNK_MORE` | Progress made. With `*usedOut < inLen`, call again with `in + *usedOut`; with `*usedOut == inLen`, supply more input. |
-| `SSF_HTTP_HDR_CHUNK_DONE` | The last chunk, the trailers and the final CRLF are consumed. Bytes after `*usedOut` are not part of the body. Later calls return `DONE` and consume nothing. |
-| `SSF_HTTP_HDR_CHUNK_MALFORMED` | Not a valid chunked body: the stream is unusable. `*usedOut` and `*dataLenOut` are 0, and later calls return `MALFORMED`. |
+| `SSF_HTTP_HDR_CHUNK_MORE` | Progress made: call again with `in + *usedOut`, or with more input |
+| `SSF_HTTP_HDR_CHUNK_DONE` | Body complete; bytes after `*usedOut` are not part of it. Later calls return `DONE`. |
+| `SSF_HTTP_HDR_CHUNK_MALFORMED` | Invalid body; the stream is unusable. Later calls return `MALFORMED`. |
 
-**Returns:** The result above. Asserts on a NULL or uninitialized `dec`, a NULL `in` with
-`inLen` above 0, or a NULL output pointer. `inLen` 0 is allowed and consumes nothing.
+**Returns:** a result above.
 
 **Example:**
 
 <!-- doccheck: body -->
 ```c
-/* The body of a response whose head said "Transfer-Encoding: chunked" */
 static const uint8_t body[] = "4\r\nWiki\r\n7\r\npedia i\r\nB\r\nn \r\nchunks.\r\n0\r\n\r\n";
 SSFHTTPHdrChunked_t dec;
 SSFHTTPHdrChunk_t r = SSF_HTTP_HDR_CHUNK_MORE;
@@ -497,16 +516,17 @@ while ((r == SSF_HTTP_HDR_CHUNK_MORE) && (inLen > 0u))
 bool SSFHTTPHdrChunkBegin(uint8_t *buf, size_t bufSize, size_t *lenInOut, uint64_t chunkLen);
 ```
 
-Appends the chunk-size line for `chunkLen` data octets at `buf[*lenInOut]`: hex digits and CRLF
-(RFC 9112 7.1). The digits are the big-endian bytes of `chunkLen` without leading zero bytes, in
-upper case, so a leading zero digit may remain (`chunkLen` 7 is `07`, 0x1C is `1C`, 0x100 is
-`0100`); `1*HEXDIG` allows it. No chunk extension is written. The line is at most
-`SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN` (18) bytes, which a caller can reserve ahead of data it fills
-in place.
+Appends the chunk-size line (upper-case hex in whole bytes, so `07`, `1C`, `0100`, then CRLF).
+It is at most `SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN` bytes, which a caller can reserve ahead of data.
 
-**Returns:** `true` with `*lenInOut` advanced; `false`, with `*lenInOut` and `buf` unchanged, if
-the line does not fit. Asserts on a NULL pointer, `*lenInOut > bufSize`, or `chunkLen` 0 (a
-chunk of size 0 is the last chunk, written by `SSFHTTPHdrChunkLast()` only).
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `buf` | in-out | `uint8_t *` | Body being built. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `buf` |
+| `lenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`, `<= bufSize`. |
+| `chunkLen` | in | `uint64_t` | Data length, `> 0` (the last chunk is [`ChunkLast`](#ssfhttphdrchunklast)) |
+
+**Returns:** `true` on success; `false`, with nothing changed, if the line does not fit.
 
 <a id="ssfhttphdrchunkend"></a>
 
@@ -518,8 +538,13 @@ bool SSFHTTPHdrChunkEnd(uint8_t *buf, size_t bufSize, size_t *lenInOut);
 
 Appends the CRLF that follows a chunk's data.
 
-**Returns:** `true` with `*lenInOut` advanced; `false`, with `*lenInOut` and `buf` unchanged, if
-2 bytes do not fit. Asserts on a NULL pointer or `*lenInOut > bufSize`.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `buf` | in-out | `uint8_t *` | Body being built. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `buf` |
+| `lenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`, `<= bufSize`. |
+
+**Returns:** `true` on success; `false`, with nothing changed, if 2 bytes do not fit.
 
 <a id="ssfhttphdrchunklast"></a>
 
@@ -529,11 +554,15 @@ Appends the CRLF that follows a chunk's data.
 bool SSFHTTPHdrChunkLast(uint8_t *buf, size_t bufSize, size_t *lenInOut);
 ```
 
-Appends `0` CRLF CRLF: the last chunk, an empty trailer section and the final CRLF. No trailer
-field is written.
+Appends `0` CRLF CRLF: the last chunk, no trailers, the final CRLF.
 
-**Returns:** `true` with `*lenInOut` advanced; `false`, with `*lenInOut` and `buf` unchanged, if
-5 bytes do not fit. Asserts on a NULL pointer or `*lenInOut > bufSize`.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `buf` | in-out | `uint8_t *` | Body being built. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `buf` |
+| `lenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`, `<= bufSize`. |
+
+**Returns:** `true` on success; `false`, with nothing changed, if 5 bytes do not fit.
 
 **Example:**
 
@@ -567,41 +596,18 @@ ok = ok && SSFHTTPHdrChunkLast(body, sizeof(body), &bodyLen);
 
 ## [↑](#ssfhttphdr--http11-message-head-codec) Known Trade-offs
 
-- **obs-fold is rejected, not unfolded.** RFC 9112 5.2 asks a user agent to replace an obs-fold
-  in a response with spaces. Unfolding cannot be zero-copy, and servers have not sent folded
-  lines in practice for years, so a folded response is `MALFORMED`.
-- **No bare-LF tolerance.** RFC 9112 2.2 allows a recipient to accept a bare LF as a line end.
-  This parser does not, because inconsistent line-end handling between parties is a smuggling
-  vector.
-- **Responses only.** There is no request parser and no request-line builder for a server.
-- **Re-parsing is quadratic in the worst case.** The parser is stateless, so a caller re-parses
-  the whole buffer each time bytes arrive. A server that sends one byte per segment costs
-  O(n²) byte steps: about 0.5 M for ssfnetws' 1 KB handshake buffer, but about 2 G for a 64 KB
-  head on a slow CPU. A caller with large head buffers should re-parse only when it has a new
-  complete line, or cap the head size well below the maximum.
-  [`ssfhttpc`](ssfhttpc.md#design-receiving) re-parses only when the new bytes contain a line
-  feed, so at most `SSF_HTTP_CONFIG_MAX_FIELDS` + 2 times per head.
-- **1xx responses come back `COMPLETE`.** A client must skip interim responses (RFC 9110 15.2)
-  and parse the next head. ssfnetws needs exactly a 101, so this does not affect it; ssfhttpc
-  drops interim heads (up to `SSF_HTTPC_CONFIG_MAX_INTERIM`) and parses the next.
-- **The target's form is not matched to the method.** `GET *` or `GET host:443` builds; the
-  caller picks the form. ssfhttpc sends only origin-form targets (starting with `/`).
-- **Repeated Content-Length values are collapsed, empty ones refused.** Identical repeats are
-  accepted and compared by value (`42, 042` is 42), the "replace" choice RFC 9110 8.6 allows. An
-  empty element (`42, ,42`, a trailing comma, an empty field) makes the field invalid, although
-  generic list parsing (RFC 9110 5.6.1, and `SSFHTTPHdrFieldHasToken()`) skips empty elements:
-  `Content-Length` is `1*DIGIT`, not a list, and refusing odd forms leaves no room for a framing
-  disagreement with another parser. Values above `UINT64_MAX` are invalid.
-- **Strict chunked framing.** RFC 9112 2.2 lets a recipient accept a bare LF; the decoder does
-  not, anywhere, as the head parser does not. Whitespace after a chunk-size is accepted only
-  before an extension's `;`, and an extension must match its grammar even though it is then
-  ignored: lenient handling of these is what published chunked smuggling relies on.
-- **Chunk sizes keep a leading zero digit.** The encoder writes whole bytes of hex (`07`,
-  `0A`); RFC 9112 allows leading zeros, and the decoder (like every conforming recipient)
-  accepts them. It never writes extensions or trailer fields.
-- **Trailers and extensions are not returned.** Trailer fields are validated and discarded, as
-  RFC 9112 7.1.2 allows; extensions are validated and ignored (7.1.1).
-- **Strict Transfer-Encoding.** `chunked` with any parameter and a `Transfer-Encoding` field
-  naming no coding are INVALID; codings the module does not know are OTHER, never INVALID.
-- **The reason phrase is returned raw,** including a leading tab or trailing whitespace.
-  Clients should ignore it anyway (RFC 9112 4).
+- **obs-fold is rejected**, not unfolded (RFC 9112 5.2), since unfolding cannot be zero-copy.
+- **Bare LF is refused** everywhere, heads and chunked bodies (RFC 9112 2.2 allows it), as
+  inconsistent line-end handling is a smuggling vector. Likewise whitespace after a chunk-size
+  is allowed only before `;`, and extensions must match their grammar.
+- **Responses only:** no request parser.
+- **Re-parsing is quadratic** in the worst case: one byte per segment costs O(n²), about 2 G
+  steps for a 64 KB head. Re-parse only when a new line has arrived, as
+  [`ssfhttpc`](ssfhttpc.md#design-receiving) does, or keep head buffers small.
+- **1xx responses come back `COMPLETE`;** the client must skip them (RFC 9110 15.2).
+- **The target's form is not matched to the method** (`GET *` builds).
+- **Repeated `Content-Length` values collapse; empty elements are refused**, unlike generic
+  list parsing, to leave no room for framing disagreement with another parser.
+- **Trailers and extensions are not returned**, and are never written.
+- **Unknown transfer codings are `OTHER`,** never `INVALID`.
+- **The reason phrase is returned raw,** whitespace included; clients should ignore it.

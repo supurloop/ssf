@@ -2,25 +2,10 @@
 
 [SSF](../../README.md) | [Codecs](../../_codec/README.md)
 
-X.509 v3 certificate support per RFC 5280, built on [`ssfasn1`](ssfasn1.md):
-
-- A **zero-copy parser** that decodes a DER certificate into an [`SSFX509Cert_t`](#type-cert)
-  whose pointer fields reference the caller's DER buffer. Extracts the common Distinguished Name
-  attributes, validity window, SubjectPublicKeyInfo, and the extensions a TLS client needs
-  (Basic Constraints, Key Usage, Extended Key Usage, Subject Alternative Name, Subject / Authority
-  Key Identifier, Name Constraints).
-- A **certificate generator** that encodes a TBSCertificate and a complete Certificate from an
-  [`SSFX509GenParams_t`](#type-genparams) using the measure-then-write pattern, for self-signed
-  device certificates, test fixtures, and small embedded CAs.
-- A **CSR generator** that encodes a PKCS#10 CertificationRequest (RFC 2986) for an EC key from
-  an [`SSFX509CSRParams_t`](#type-csrparams), signed the same way, e.g. for AWS IoT
-  `CreateCertificateFromCsr`.
-- A **chain verifier** that checks signatures (ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS,
-  Ed25519, HSS / LMS per RFC 9802, ML-DSA per RFC 9881), validity periods, CA constraints, path length, Key Usage, Extended Key Usage, Name
-  Constraints, SKID / AKID consistency, unrecognized critical extensions, and the leaf's SAN
-  against a hostname or IPv4 address, anchoring the chain in a caller-supplied trust store.
-- A **public key file decoder** ("PUBLIC KEY" PEM or DER SubjectPublicKeyInfo) whose keys verify
-  signatures without a certificate.
+X.509 v3 certificates (RFC 5280) on [`ssfasn1`](ssfasn1.md): a zero-copy DER parser, a certificate
+and PKCS#10 CSR (RFC 2986) generator, a chain verifier with hostname matching, and a public key
+file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25519, HSS / LMS
+(RFC 9802) and ML-DSA (RFC 9881).
 
 [Dependencies](#dependencies) | [Limitations](#limitations) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -30,353 +15,179 @@ X.509 v3 certificate support per RFC 5280, built on [`ssfasn1`](ssfasn1.md):
 
 - [`ssfport.h`](../../ssfport.h)
 - [`ssfasn1`](ssfasn1.md) — DER decoding and encoding
-- [`ssfstr`](ssfstr.md) — bounded C-string length for every name the API receives as a string
-- [`ssfutf8`](ssfutf8.md) — checks that every generated Name value is well-formed UTF-8
-- [`ssfsha2`](../_crypto/ssfsha2.md) — SHA-256 / SHA-384 / SHA-512 TBS digests for signature verification
-- [`ssfecdsa`](../_crypto/ssfecdsa.md) — ECDSA signature verification over P-256 / P-384
-- [`ssfrsa`](../_crypto/ssfrsa.md) — RSA PKCS#1 v1.5 and RSA-PSS signature verification; an
-  ECC-only build may disable every RSA key size
-- [`ssfed25519`](../_crypto/ssfed25519.md) — Ed25519 signature verification
-- [`ssflms`](../_crypto/ssflms.md) — HSS / LMS signature verification (RFC 9802), compiled in
-  when at least one LMS hash family is enabled
-- [`ssfmldsa`](../_crypto/ssfmldsa.md) — ML-DSA signature verification (RFC 9881), compiled in
-  when at least one ML-DSA parameter set is enabled
-- [`ssfpem`](ssfpem.md) — PEM armor for [public key files](#ssfx509decodepubkeypem)
-- [`ssftls`](../_crypto/ssftls.md) — trace callback type and `SSF_TLS_TRACE_CERT_*` macros used
-  to report verification diagnostics
+- [`ssfstr`](ssfstr.md) — bounded string lengths
+- [`ssfutf8`](ssfutf8.md) — UTF-8 check of generated Name values
+- [`ssfsha2`](../_crypto/ssfsha2.md) — TBS digests
+- [`ssfecdsa`](../_crypto/ssfecdsa.md), [`ssfrsa`](../_crypto/ssfrsa.md),
+  [`ssfed25519`](../_crypto/ssfed25519.md) — signature verification; an ECC-only build may disable
+  every RSA key size
+- [`ssflms`](../_crypto/ssflms.md), [`ssfmldsa`](../_crypto/ssfmldsa.md) — HSS / LMS and ML-DSA
+  verification, each linked only when one of its sets is enabled
+- [`ssfpem`](ssfpem.md) — PEM for [public key files](#ssfx509decodepubkeypem)
+- [`ssftls`](../_crypto/ssftls.md) — trace callback type and `SSF_TLS_TRACE_CERT_*` macros
 
 <a id="limitations"></a>
 
 ## [↑](#ssfx509--x509-certificate-parser-generator-and-chain-verifier) Limitations
 
-- **DER only, bounded size.** Certificates larger than
-  [`SSF_X509_CONFIG_MAX_CERT_SIZE`](#cfg-max-cert-size) cannot be generated; both the measuring
-  and the writing call of each encoder return `0`. The parser itself is zero-copy and reads any
-  length the caller presents.
-- **Generation input bounds.** The encoders refuse, with `0` from both passes, any Distinguished
-  Name attribute over its RFC 5280 Appendix A upper bound (CN, O, OU 64 characters; ST, L 128;
-  C exactly 2), any `dNSName` over 253 octets, and any key identifier over 64 octets (the longest
-  RFC 7093 method, SHA-512). Values are emitted as `UTF8String`, except `countryName`, which is
-  a `PrintableString` (RFC 5280 Appendix A).
-  **Name values must be well-formed UTF-8** (RFC 3629, checked with
-  [`SSFUTF8IsValid()`](ssfutf8.md#ssfutf8isvalid)): a stray continuation byte, an overlong
-  form, a surrogate (U+D800..U+DFFF), a value above U+10FFFF, or a multi-byte character cut off
-  by the terminating NUL is refused with `0` from both passes, in certificates and CSRs alike,
-  so the encoders never emit a `UTF8String` that strict parsers reject. Device data such as a
-  serial number or thing name is therefore a data error to report, not a value to pass through.
-  The bounds count bytes, not characters: a CN of 64 two-byte characters (128 bytes) is
-  refused, which is stricter than RFC 5280's character count and never non-conforming.
-  The parser does not check UTF-8: parsed name fields are the certificate's bytes as given.
-  String lengths are measured with a bounded scan of at most the limit plus one byte, so an
-  over-long or unterminated value is refused without reading past its bound; the same bound caps
-  the `hostnameStr` scan in [`SSFX509VerifyChain()`](#ssfx509verifychain), where a hostname over
-  253 characters simply never matches.
-- **Distinguished Names.** Only CN, O, OU, C, ST, and L are extracted into named fields. When an
-  attribute repeats, the last occurrence wins. Attributes whose value is not one of the six
-  DirectoryString types (for example an INTEGER `serialNumber`) are skipped rather than failing
-  the parse. The raw DER of the whole Name is always retained in `raw` / `rawLen`, and the
-  verifier compares issuer / subject names byte-for-byte on that raw DER.
+- **Generation is bounded.** The encoders return `false` from both passes for output over
+  [`SSF_X509_CONFIG_MAX_CERT_SIZE`](#cfg-max-cert-size); a Name attribute over its RFC 5280
+  Appendix A bound, counted in bytes (CN, O, OU 64; ST, L 128; C exactly 2); a `dNSName` over
+  253 octets; a key identifier over 64 octets; a time after `2049-12-31T23:59:59Z` (UTCTime
+  only); or a Name value that is not well-formed UTF-8 ([`SSFUTF8IsValid()`](ssfutf8.md#ssfutf8isvalid)).
+  Device data such as a serial number is therefore a data error to report, not a value to pass
+  through. Values are `UTF8String`, except `countryName` (`PrintableString`). The parser has no
+  size limit and does not check UTF-8.
+- **Distinguished Names.** Only CN, O, OU, C, ST and L are extracted; a repeated attribute keeps
+  the last; a value that is not a DirectoryString is skipped. `raw` / `rawLen` keep the whole
+  Name, and the verifier compares names byte for byte on it.
 - **Subject Alternative Names.** Up to [`SSF_X509_CONFIG_MAX_SAN_ENTRIES`](#cfg-max-san-entries)
-  GeneralName entries of any type are retained with their tag number in `type`; a certificate
-  with more fails to parse, because a dropped SAN would escape the Name Constraints check
-  (AUDIT X509-16). Only `dNSName` (`SSF_X509_SAN_DNS`) and `iPAddress` (`SSF_X509_SAN_IP`)
-  are interpreted by hostname matching and Name Constraints. `iPAddress` matching is IPv4 only.
-- **Extensions.** Up to [`SSF_X509_CONFIG_MAX_EXTENSIONS`](#cfg-max-extensions) raw extensions are
-  retained in `exts[]`; a certificate with more fails to parse. Authority Key Identifier is read
-  only in its `keyIdentifier [0]` form. Extended Key Usage is reduced to four flags:
-  `id-kp-serverAuth`, `id-kp-clientAuth`, `id-kp-codeSigning`, and `anyExtendedKeyUsage`, the
-  last of which satisfies whichever purpose the verifier is checking per RFC 5280 §4.2.1.12. Name
-  Constraints are
-  read from every certificate but enforced only from intermediates and the trust anchor, and
-  only `dNSName` and `iPAddress` subtrees are enforced, up to
-  [`SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS`](#cfg-max-name-constraints) permitted and the same
-  number of excluded. A constraint on any other name form (`directoryName`, `rfc822Name`, URI,
-  `otherName`, and so on) is recorded but not enforced, so, as RFC 5280 §4.2.1.10 allows, a
-  subordinate certificate carrying an instance of that form is rejected: a non-empty subject DN
-  is a `directoryName` instance, and an `rfc822Name` SAN or an `emailAddress` subject attribute
-  is an `rfc822Name` instance. In practice a CA with a `directoryName` constraint therefore
-  cannot issue certificates that have a subject. A `dNSName` constraint may use the leading-dot form (`.example.com`),
-  which matches proper subdomains only, in line with OpenSSL, NSS, and Go. An `iPAddress`
-  subtree is matched by address family: a 16-byte (IPv6) permitted subtree never matches a
-  4-byte SAN, so a CA that permits only IPv6 space rejects every IPv4 `iPAddress` SAN while
-  leaving `dNSName` SANs unconstrained, and a 16-byte excluded subtree never excludes an IPv4
-  SAN. Only 8-byte IPv4 address-and-mask subtrees are evaluated. An excluded subtree that cannot
-  be evaluated rejects every SAN it could cover: a 16- or 32-byte (IPv6) exclusion rejects every
-  non-IPv4 `iPAddress` SAN, and an exclusion of any other length rejects every `iPAddress` SAN
-  (AUDIT X509-18).
-- **Not implemented.** Certificate revocation (CRL / OCSP), certificate policies and policy
-  mappings, inhibit-anyPolicy, `issuerUniqueID` / `subjectUniqueID` (skipped), `otherName` /
-  `rfc822Name` / URI SANs, IPv6 SANs and IPv6 Name Constraints, and Public Suffix List awareness
-  for wildcard matching.
-- **Server-authentication oriented.** [`SSFX509VerifyChain()`](#ssfx509verifychain) requires a
-  hostname and, when the leaf carries an Extended Key Usage extension, requires it to include
-  `serverAuth`. Verifying client certificates needs a caller-side check on `ekuClientAuth`
-  instead.
-- **Time.** Validity times are decoded by [`ssfasn1`](ssfasn1.md) into Unix seconds from either
-  `UTCTime` or `GeneralizedTime`; the 1970 epoch is the floor. Any valid time after 2199,
-  including RFC 5280's `99991231235959Z` "no expiry" convention, decodes to
-  `SSF_ASN1_TIME_FAR_FUTURE` (see [`ssfasn1`](ssfasn1.md#ssfasn1decgettime)): a `notAfter` that
-  far out never expires, and a `notBefore` that far out is never yet valid. The generator emits
-  `UTCTime` only, so a `notBefore` or `notAfter` later than `2049-12-31T23:59:59Z` cannot be
-  encoded and both encoder passes return `false`.
+  of any type are kept with their tag in `type`; more fails the parse. Only `dNSName` and IPv4
+  `iPAddress` are used for hostname matching and Name Constraints.
+- **Extensions.** Up to [`SSF_X509_CONFIG_MAX_EXTENSIONS`](#cfg-max-extensions) raw extensions
+  are kept; more fails the parse. AKID is read only in its `keyIdentifier [0]` form. Extended Key
+  Usage is reduced to `serverAuth`, `clientAuth`, `codeSigning` and `anyExtendedKeyUsage` (which
+  satisfies any purpose, RFC 5280 §4.2.1.12).
+- **Name Constraints** are enforced only from intermediates and the trust anchor, only for
+  `dNSName` and IPv4 `iPAddress` (8-byte address and mask), up to
+  [`SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS`](#cfg-max-name-constraints) permitted and as many
+  excluded. A constraint on any other form is recorded, and a subordinate carrying that form
+  is rejected (RFC 5280 §4.2.1.10): a non-empty subject DN is a `directoryName`, so a CA with a
+  `directoryName` constraint cannot issue certificates that have a subject; an `rfc822Name` SAN
+  or `emailAddress` attribute is an `rfc822Name`. A leading-dot `dNSName` (`.example.com`)
+  matches proper subdomains only. A 16-byte (IPv6) permitted subtree never matches an IPv4 SAN;
+  an excluded subtree that cannot be evaluated rejects every `iPAddress` SAN it could cover.
+- **Not implemented:** revocation (CRL / OCSP), certificate policies and policy mappings,
+  inhibit-anyPolicy, unique IDs (skipped), `otherName` / `rfc822Name` / URI and IPv6 SANs, IPv6
+  Name Constraints, and Public Suffix List checks on wildcards.
+- **Server authentication by default.** [`SSFX509VerifyChain()`](#ssfx509verifychain) needs a
+  hostname and, if the leaf has EKU, `serverAuth`; use
+  [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose) for other purposes. Client
+  certificates need a caller check of `ekuClientAuth`.
+- **Time.** `UTCTime` and `GeneralizedTime` decode to Unix seconds, floor 1970. Any time after
+  2199, including `99991231235959Z`, is `SSF_ASN1_TIME_FAR_FUTURE`
+  ([`ssfasn1`](ssfasn1.md#ssfasn1decgettime)): such a `notAfter` never expires and such a
+  `notBefore` is never valid.
 
 <a id="notes"></a>
 
 ## [↑](#ssfx509--x509-certificate-parser-generator-and-chain-verifier) Notes
 
-- **The parser is zero-copy.** Every pointer in [`SSFX509Cert_t`](#type-cert) points into the
-  DER buffer passed to [`SSFX509Parse()`](#ssfx509parse). The buffer must outlive the parsed
-  structure and must not be modified while it is in use. The struct itself is large (several
-  hundred bytes, scaling with the SAN / extension / Name Constraints limits); allocate it
-  statically or on a stack you have sized for it.
-- **Parse is strict about DER but lenient about content.** Any structural DER error (bad tags,
-  truncated lengths, non-minimal INTEGER, malformed serial number, missing mandatory field, a
-  SAN GeneralName whose declared length overruns the extension) returns `false`, as does a
-  version field above v3 or more extensions than
-  [`SSF_X509_CONFIG_MAX_EXTENSIONS`](#cfg-max-extensions), since an extension that could not be
-  retained would escape the critical-extension and duplicate checks. Trailing data is rejected
-  everywhere: after the signature, after the certificate (so `derLen` must be exactly the
-  certificate's length), after the TBS fields, after the Extensions SEQUENCE, after an
-  extension's value, and after a recognized extension's decoded body. Inside the TBS the
-  structures are also closed (AUDIT X509-19): nothing may follow `notAfter` in Validity, the
-  subjectPublicKey BIT STRING, the key algorithm's single parameter (curve OID, RSA NULL or
-  RSA-PSS parameters), or an attribute value in a Name; an Authority Key Identifier holds only
-  `[0]`, `[1]`, `[2]` in that order; every Extended Key Usage element must be an OID; a Name
-  Constraints GeneralSubtree carries no `minimum` or `maximum`; and an explicit `[0]` version of
-  v1, a DEFAULT value DER omits, is rejected. Extensions in a v1 or v2
-  certificate are rejected. A SAN entry must be a context-specific GeneralName choice `[0]`..`[8]`,
-  constructed exactly for `otherName`, `x400Address`, `directoryName` and `ediPartyName`; any
-  other element fails the parse. Unknown extensions and unknown SAN types are retained without
-  interpretation rather than rejected; policy decisions
-  are left to [`SSFX509VerifyChain()`](#ssfx509verifychain). Two values are normalized at parse
-  time: a `dNSName` SAN that is empty or contains a NUL byte is dropped, because no hostname can
-  match it safely, and a `pathLenConstraint` above 127 is clamped to 127 so it stays a constraint.
-  A `pathLenConstraint` that is not a valid unsigned INTEGER, or any data after it or after the
-  Basic Constraints SEQUENCE, fails the parse, and an RSA-PSS
-  `saltLength` that is not one fails verification. Likewise, an extension's `critical` flag, the
-  Basic Constraints `cA` flag, the Authority Key Identifier `keyIdentifier`, or the EC curve OID
-  that is present but does not decode fails the parse rather than reading as absent or false.
-  A public key or signature BIT STRING with a nonzero unused-bit count fails the parse, and a
-  Key Usage BIT STRING whose padding bits are set is malformed, so it carries no key usage bits.
-  A recognized extension whose body is not the structure RFC 5280 defines (for example a Basic
-  Constraints value that is not a SEQUENCE) does not fail the parse; the extension's `has*` flag
-  is set and its decoded fields keep their fail-closed defaults, so such a certificate cannot act
-  as a CA, carries no key usage bits, no key purposes, no SANs, and no key identifier.
-  Name Constraints are the exception, because "no constraints" is not a fail-closed default: a
-  Name Constraints value that is not exactly one non-empty SEQUENCE of an optional non-empty
-  `[0]` followed by an optional non-empty `[1]`, or whose GeneralSubtree or GeneralName does not
-  decode, fails the parse. GeneralName forms other than `dNSName` and `iPAddress` are still
-  skipped (not enforced).
-- **Serial numbers** must be 1–20 bytes and non-negative (RFC 5280 §4.1.2.2). A zero serial is
-  accepted, as the RFC asks verifiers to tolerate it.
-- **Signature algorithm consistency.** Both the TBS `signature` AlgorithmIdentifier and the outer
-  `signatureAlgorithm` are captured, OID and raw parameters (`sigAlgOidRaw` / `sigAlgParams`
-  and `outerSigAlgOidRaw` / `outerSigAlgParams`). The chain verifier rejects certificates where
-  either part differs (RFC 5280 §4.1.1.2 and §4.1.2.3); only the TBS copy is covered by the
-  signature, so the outer copy is never used for verification decisions. The signature algorithm
-  must also match the signing key's algorithm: ECDSA needs an `id-ecPublicKey` key, RSA PKCS#1
-  v1.5 an `rsaEncryption` key, RSA-PSS an `rsaEncryption` or `id-RSASSA-PSS` key, and Ed25519 an
-  `id-Ed25519` key; ECDSA and Ed25519 algorithm parameters must be absent (RFC 5758 §3.2,
-  RFC 8410 §3), so a NULL there fails verification. RSA PKCS#1 v1.5 parameters
-  (`rsaEncryption` and `sha256/384/512WithRSAEncryption`) must be NULL (RFC 4055 §5) or
-  absent, which some signers write; anything else fails verification.
-- **Trust anchors.** An anchor's own Basic Constraints and Key Usage are not checked (RFC 5280
-  leaves anchor constraints to policy), so put only CA certificates in the trust store. A copy of
-  an anchor sent in the chain, as many TLS servers send the root, is never on the path (the path
-  ends at the certificate the anchor issued), so it is neither checked nor counted against the
-  anchor's `pathLenConstraint`.
-- **Chain layout and path building.** `chainDer[0]` is the leaf; the other entries are candidate
-  issuers in any order, and extraneous ones are allowed (RFC 8446 §4.4.2): a cross-signed copy of
-  the root, an unrelated CA, a duplicate, or one that does not parse. The verifier builds the
-  path from the leaf. At each step, if a trust anchor issued the current certificate the path is
-  complete; otherwise it takes the first unused certificate whose subject is the current
-  issuer, whose SKID agrees with the current AKID when both are present, that passes its own
-  checks (v3, matching signature algorithms, validity), and whose key verifies the signature.
-  Each certificate is used at most once, so a loop ends. There is no backtracking past a
-  completed step: a step that has more than one valid issuer takes the first, and a chain that
-  only some other choice could complete fails. Certificates not on the path are never checked,
-  so an expired or constrained extra certificate does no harm. A self-signed leaf is verified by
-  passing it as a one-element chain **and** as a trust anchor.
-- **Verification order.** The verifier runs these checks in this order and stops at the first
-  failure: (1) the leaf parses, is v3, its TBS and outer signature algorithm identifiers agree,
-  parameters included (§4.1.1.2), and it is within its validity window at `nowUnixSec`. (2) The
-  path is built (see **Chain layout and path building**): each added issuer passes the same
-  checks, names the current certificate's issuer as its subject (§6.1.3 (a)(4)), agrees on AKID /
-  SKID, and verifies its signature. A trust anchor completes the path when its subject matches
-  the current issuer, it is valid at `nowUnixSec`, its SKID agrees with the AKID when both are
-  present, and its key verifies the signature (that anchor's path length and Name Constraints are
-  enforced below; other anchors that merely share its subject name, as during a root key
-  rollover, play no part). (3) Every intermediate on the path asserts `cA = TRUE` in Basic
-  Constraints, includes `keyCertSign` if Key Usage is present, and is within its own path length;
-  the path is within the anchor's path length (§6.1.4 (h), (k)). (4) The anchor's Name
-  Constraints are satisfied by every path cert (§6.1.4 (g)). (5) If the leaf has Extended Key
-  Usage it includes the purpose's key purpose (`serverAuth` or `codeSigning`) or
-  `anyExtendedKeyUsage`; for code signing, a leaf Key Usage,
-  when present, includes `digitalSignature` or `nonRepudiation`. (6) The Name Constraints of every
-  intermediate on the path are satisfied by its subordinates. (7) No path cert carries a critical
-  extension outside the recognized set (Basic Constraints, Key Usage, SAN, SKID, AKID, EKU, Name
-  Constraints). (8) For server authentication, the hostname matches a `dNSName` or `iPAddress`
-  SAN of the leaf.
-- **Hostname matching** (RFC 6125 §6.4.3) is case-insensitive and exact against each `dNSName`. A
-  single leading `*.` wildcard label is honored only when the hostname's leftmost label is
-  non-empty and the base domain after `*.` contains at least one interior `.` (so `*.example.com`
-  matches `www.example.com`, but matches neither `.example.com` nor, for `*.com`, anything). A
-  hostname written as a dotted-decimal IPv4 address is matched against 4-byte `iPAddress` SANs
-  only, never against `dNSName` SANs (RFC 9525 §6.3), so a `dNSName` of `8.8.8.8` or `*.0.0.1`
-  cannot satisfy it. An octet with a leading zero (`010.0.0.1`, `10.0.0.01`) is rejected, because
-  the C library's `inet_aton` reads it as octal (`010.0.0.1` is `8.0.0.1` there); such a hostname,
-  like any hostname of only digits and dots that is not a canonical IPv4 address, matches no SAN
-  (AUDIT X509-17). A hostname containing `:` (an IPv6 literal, not supported) matches no SAN. A
-  trailing dot is not stripped, so `host.example.com.` never matches. The Common Name is never
-  consulted. `hostname` must be non-empty; an empty string is a precondition violation and
-  asserts.
-- **Signature verification** derives the hash from the signature algorithm OID and the key type
-  / curve from the **issuer's** SubjectPublicKeyInfo, so `ecdsa-with-SHA256` over a P-384 key
-  (RFC 5758 §3.2) verifies correctly. The reverse, a hash longer than the key's curve order such as
-  `ecdsa-with-SHA384` over a P-256 key, is truncated to the leftmost order-size bytes by
-  [`ssfecdsa`](../_crypto/ssfecdsa.md) as RFC 5758 §3.2 specifies, and verifies too. Supported
-  pairings: `ecdsa-with-SHA256` and `ecdsa-with-SHA384` with P-256 or P-384 keys
-  (only curves enabled by `SSF_EC_CONFIG_ENABLE_P256` / `_P384`; a key on a curve compiled out of
-  the build is treated as unsupported and verification returns `false`);
-  `sha256WithRSAEncryption`, `sha384WithRSAEncryption`, `sha512WithRSAEncryption`; plain
-  `rsaEncryption` when a separate digest algorithm names the hash, as CMS allows (RFC 3370);
-  `id-RSASSA-PSS` with SHA-256, SHA-384, or SHA-512 parameters (the RSA pairings only when
-  [`ssfrsa`](../_crypto/ssfrsa.md) enables at least one key size and the scheme,
-  `SSF_RSA_CONFIG_ENABLE_PKCS1_V15` / `_PSS`; otherwise they are treated as unsupported and
-  verification returns `false`); `id-Ed25519`, which when a
-  digest algorithm is given accepts only SHA-512 (RFC 8419); `id-alg-hss-lms-hashsig`
-  (HSS / LMS, see below); and `id-ml-dsa-44` / `-65` / `-87` (ML-DSA, see below). A digest algorithm given alongside
-  any algorithm that already implies its hash must agree with it. Any other algorithm fails
-  verification. All of this is [`SSFX509VerifySignature()`](#ssfx509verifysignature);
-  [`SSFX509VerifyCertSignature()`](#ssfx509verifycertsignature) is that function applied to a
-  certificate's own TBS and signature. RSA-PSS is
-  verified with the `saltLength` declared in the certificate's PSS parameters, or 20 when the
-  field is absent, since RFC 4055 declares `DEFAULT 20` and DER omits default values (OpenSSL
-  writes salt-20 certificates this way). Salt lengths above the hash length are rejected. The
-  parameters are parsed strictly and fail verification unless they are one SEQUENCE with, in
-  order: `hashAlgorithm` SHA-256, SHA-384 or SHA-512 (NULL or absent parameters); a
-  `maskGenAlgorithm` of MGF1 over that same hash; an optional valid `saltLength`; an optional
-  `trailerField` of 1; and nothing else. Because `hashAlgorithm` and `maskGenAlgorithm` default
-  to SHA-1 and MGF1-SHA-1 in RFC 4055, which this module does not support, absent parameters, or
-  parameters that omit either field, fail to verify; no other hash is ever substituted.
-- **HSS / LMS (RFC 9802).** `id-alg-hss-lms-hashsig` (1.2.840.113549.1.9.16.3.17) names both
-  the key and the signature algorithm. The key's BIT STRING holds the raw HSS public key (`L`,
-  then the top LMS public key) and the signature's the raw HSS signature, which
-  [`ssflms`](../_crypto/ssflms.md) verifies over the whole TBS (or `data`), with no pre-hash. A
-  signature verifies only if the key's algorithm is the same OID and the signature
-  AlgorithmIdentifier has no parameters (NULL is refused, as RFC 9802 requires them absent). A
-  digest algorithm given alongside it (CMS, RFC 9708) must be the tree's hash: `id-sha256` for
-  the SHA-256 families, `id-shake256` for the SHAKE families, read from the key's LMS typecode.
-  Which families, and how many HSS levels, are accepted follows
-  [`ssflms`'s configuration](../_crypto/ssflms.md#configuration); with every family off the OID
-  is treated as unsupported and ssflms is not linked. Two RFC 9802 rules are not checked, as for
-  the other key types: the key usage bits a certificate with an HSS key may carry (an issuer's
-  rule; chain verification still requires `keyCertSign` of every CA), and the key
-  AlgorithmIdentifier's parameters, which the parser skips without recording them, as for
-  Ed25519. XMSS / XMSS^MT keys are not supported.
-- **ML-DSA (RFC 9881).** `id-ml-dsa-44`, `id-ml-dsa-65` and `id-ml-dsa-87`
-  (2.16.840.1.101.3.4.3.17, .18 and .19) each name both the key and the signature algorithm of
-  one FIPS 204 parameter set. The key's BIT STRING holds the raw public key (1312, 1952 or 2592
-  bytes) and the signature's the raw signature (2420, 3309 or 4627 bytes), which
-  [`ssfmldsa`](../_crypto/ssfmldsa.md) verifies over the whole TBS (or `data`) as pure ML-DSA
-  with an empty context string; there is no pre-hash, and HashML-DSA (which RFC 9881 forbids in
-  certificates) has no OID here. The parameter set is the signature algorithm's, and a
-  signature verifies only if the key's algorithm is that same OID (a key labelled with another
-  set is refused even when its bytes would fit) and the signature AlgorithmIdentifier has no
-  parameters (NULL is refused, as RFC 9881 requires them absent). An issuer and a subject may
-  use different sets, or different algorithms altogether. A digest algorithm given alongside it
-  (CMS, RFC 9882 Table 1) must be at least as strong as the set: `id-sha512` or `id-shake256`
-  for any set, `id-sha384` for ML-DSA-44 and -65, `id-sha256` for ML-DSA-44 only. Which sets are accepted follows
-  [`ssfmldsa`'s configuration](../_crypto/ssfmldsa.md#configuration): the OID of a set that is
-  off is treated as unsupported, and with every set off ssfmldsa is not linked. Two RFC 9881
-  rules are not checked, as for the other key types: the key usage bits a certificate with an
-  ML-DSA key may carry (an issuer's rule; chain verification still requires `keyCertSign` of
-  every CA), and the key AlgorithmIdentifier's parameters, which the parser skips without
-  recording them. The certificates are large (4 to 7.5 KB each); the parser has no size limit
-  of its own, but buffers that hold a certificate or a chain must be sized for them.
-- **Public key files.** [`SSFX509DecodePubKeyDER()`](#ssfx509decodepubkeyder) and
-  [`SSFX509DecodePubKeyPEM()`](#ssfx509decodepubkeypem) read a standalone SubjectPublicKeyInfo
-  (`openssl pkey -pubout` writes one; "-----BEGIN PUBLIC KEY-----") with the same parser
-  [`SSFX509Parse()`](#ssfx509parse) uses for a certificate's key, into an
-  [`SSFX509PubKey_t`](#type-pubkey) that [`SSFX509VerifySignatureKey()`](#ssfx509verifysignaturekey)
-  takes. Any key type the verifier supports works this way (RSA, P-256, P-384, Ed25519, HSS,
-  ML-DSA).
-  Private key files are [`ssfpkey`](ssfpkey.md)'s, for signing.
-- **Generation uses measure-then-write.** Call [`SSFX509EncodeTBS()`](#ssfx509encodetbs) or
-  [`SSFX509EncodeCert()`](#ssfx509encodecert) with `bufOpt == NULL` to learn the exact size in
-  `*lenOut`, then again with a buffer. The usual flow is: encode the TBS, sign those exact bytes with
-  [`ssfecdsa`](../_crypto/ssfecdsa.md) / [`ssfrsa`](../_crypto/ssfrsa.md) /
-  [`ssfed25519`](../_crypto/ssfed25519.md), then encode the Certificate with that signature.
-  `SSFX509EncodeCert()` re-encodes the TBS internally, so the same `params` must be passed to
-  both calls. The write pass emits every element directly into the caller's buffer, header first
-  using the measured content length, and asserts that the bytes written equal the bytes measured,
-  so a `true` return always leaves a complete, well-formed encoding of exactly `*lenOut` bytes.
-- **CSR generation.** [`SSFX509EncodeCSRInfo()`](#ssfx509encodecsrinfo) and
-  [`SSFX509EncodeCSR()`](#ssfx509encodecsr) follow the same pattern: encode the
-  CertificationRequestInfo, hash and sign those exact bytes, then encode the CertificationRequest
-  with the signature (the CSRInfo is re-encoded, so pass the same `params`). The output is laid
-  out as `openssl req -new` writes it: version 0, the subject in C, ST, L, O, OU, CN order, the
-  SubjectPublicKeyInfo, an empty attributes `[0]`, and a signature AlgorithmIdentifier without
-  parameters; with RFC 6979 signing (`SSFECDSASign()`) a CSR is byte-identical to one from
-  `openssl req -new -sigopt nonce-type:1`. EC keys only: `ecCurveOidRaw` is required, since an
-  RSA SubjectPublicKeyInfo needs NULL algorithm parameters this encoder does not write. An
-  empty subject (every name field `NULL`) is allowed. The subject follows the generation bounds
-  under [Limitations](#limitations): a Common Name is at most 64 characters, so a longer
-  identifier, such as a 128-byte AWS IoT thing name, must not go in `cn`. A CSR is public data:
-  a failed buffer is not zeroed.
-- **Generation parameters.** String fields in [`SSFX509GenName_t`](#type-genname) that are `NULL`
-  are omitted from the Name. `sanDNSNames`, `sanIPAddrs`, and the four `nc*` arrays are
-  `NULL`-terminated pointer arrays and may themselves be `NULL` when empty. `sanIPAddrs` entries
-  are 4-byte IPv4 addresses; `ncPermittedIPs` / `ncExcludedIPs` entries are 8 bytes (address
-  followed by mask). The Name Constraints extension is always emitted as critical, as RFC 5280
-  requires. `pathLenConstraint = -1` omits the field. Key Usage is emitted as a DER named bit
-  list covering both octets of `keyUsageBits` with trailing zero bits trimmed, so every bit
-  including `decipherOnly` round-trips through the parser.
-- **Trace output.** Verification failures and signature-dispatch decisions are reported through a
-  module-wide [`ssftls`](../_crypto/ssftls.md) trace callback installed with
-  [`SSFX509SetTraceCtx()`](#ssfx509settracectx) (category `SSF_TLS_TRACE_CERT`, levels `ERROR`
-  and `DEBUG`). Messages are compiled in only when
-  [`SSF_TLS_CONFIG_ENABLE_TRACE`](../_crypto/ssftls.md#configuration) is `1` (default `0`);
-  otherwise `SSFX509SetTraceCtx()` and its static state are compiled out too, and calls to it do
-  nothing. When no callback is installed, tracing is a no-op.
-  This callback pointer is the module's only static state; set it before concurrent use rather
-  than while verifications are in flight.
-- **Stack usage is dominated by the chain verifier.** [`SSFX509VerifyChain()`](#ssfx509verifychain)
-  holds two parsed certificates on the stack, whatever the chain depth: the one being checked and
-  the one that issued or constrains it. Each certificate on the path is parsed again from its DER
-  for the checks made after the path is built, which costs about 1% in time for a 3-certificate
-  chain. Generation uses no scratch buffers: each nesting level of the encoder adds well under
-  200 bytes, and the output goes straight into the caller's buffer. Reduce the chain depth or the
-  SAN / extension / Name Constraints limits in [`_opt/ssfx509_opt.h`](../../_opt/ssfx509_opt.h) to
-  fit smaller stacks; see the module's footnotes in the [SSF README](../../README.md#codecs).
-- **Code not reached by the unit tests, by construction.**
-  - The countryName encode failure: the DN encoder validates `c` (exactly two printable
-    characters) before encoding it.
-  - The over-length hostname check in the internal hostname matcher: chain verification
-    treats a hostname longer than 253 characters as non-DNS, so it fails closed on the IP
-    path and never reaches the matcher.
-  - Most child-failure returns in the certificate encoder: every level measures its children
-    and rejects a short buffer before writing, so a child can fail only on an internal
-    constant OID or a length near 4 GB.
-  - The chain verifier's certificate re-parse failure, which fires only if a certificate that
-    already parsed fails to parse again.
+- **Zero-copy parse:** the DER buffer must outlive the [`SSFX509Cert_t`](#type-cert) and stay
+  unmodified. The struct is several hundred bytes, growing with the SAN, extension and Name
+  Constraints limits; place it statically or on a stack sized for it.
+- **The parser is strict about DER.** Any structural error fails, including: a version above v3,
+  extensions in v1 / v2, an explicit v1 version, trailing data anywhere (after the certificate,
+  so `derLen` must be exact, and inside every closed structure), a serial number not 1–20
+  non-negative bytes (zero is allowed), a nonzero unused-bit count in a key or signature, a
+  malformed `critical`, `cA`, `pathLenConstraint`, AKID `keyIdentifier` or curve OID, a SAN that
+  is not a GeneralName `[0]`..`[8]`, and Name Constraints that are not well-formed (no fail-closed
+  default exists for them).
+- **It is lenient about content.** Unknown extensions and SAN types are kept uninterpreted and
+  left to the verifier. A recognized extension whose body has the wrong structure only sets its
+  `has*` flag and keeps fail-closed defaults: not a CA, no key usage or key purposes, no SANs, no
+  key identifier. A Key Usage with padding bits set carries no bits. An empty or NUL-containing
+  `dNSName` is dropped, and `pathLenConstraint` above 127 is clamped to 127.
+- **Signature algorithms must agree.** The verifier rejects a certificate whose TBS and outer
+  AlgorithmIdentifiers (OID or parameters) differ, and a signature whose algorithm does not fit
+  the key: ECDSA needs `id-ecPublicKey`, RSA PKCS#1 v1.5 `rsaEncryption`, RSA-PSS `rsaEncryption`
+  or `id-RSASSA-PSS`, Ed25519 `id-Ed25519`, and HSS / ML-DSA the same OID as the signature.
+  ECDSA, Ed25519, HSS and ML-DSA parameters must be absent (NULL fails); RSA PKCS#1 v1.5
+  parameters must be NULL or absent.
+- **Supported signatures.** The hash comes from the signature OID and the key type and curve
+  from the issuer's key:
+  - `ecdsa-with-SHA256` / `-SHA384` with P-256 or P-384 keys, in any pairing (a longer hash is
+    truncated, RFC 5758 §3.2); a curve disabled in `ssfec` is unsupported.
+  - `sha256` / `sha384` / `sha512WithRSAEncryption`; `rsaEncryption` with a separate digest
+    algorithm (CMS, RFC 3370); `id-RSASSA-PSS` with SHA-256, SHA-384 or SHA-512. Only with the
+    key size and scheme enabled in [`ssfrsa`](../_crypto/ssfrsa.md).
+  - `id-Ed25519`; a digest algorithm given with it must be SHA-512 (RFC 8419).
+  - `id-alg-hss-lms-hashsig` (RFC 9802): raw HSS key and signature over the whole TBS (no
+    pre-hash). A digest algorithm must be the tree's hash (`id-sha256` or `id-shake256`). Families
+    and levels follow [`ssflms`](../_crypto/ssflms.md#configuration). XMSS is not supported.
+  - `id-ml-dsa-44` / `-65` / `-87` (RFC 9881): pure ML-DSA, empty context, over the whole TBS;
+    the key's OID must be the same set. A digest algorithm must be at least as strong
+    (`id-sha512` or `id-shake256` for any set, `id-sha384` for 44 and 65, `id-sha256` for 44;
+    RFC 9882). Sets follow [`ssfmldsa`](../_crypto/ssfmldsa.md#configuration). Certificates are
+    4 to 7.5 KB; size buffers for them.
+
+  Any other algorithm fails. A digest algorithm given with an algorithm that implies its hash
+  must agree with it. Not checked: the key usage bits RFC 9802 / 9881 allow for HSS and
+  ML-DSA keys, and the key AlgorithmIdentifier parameters of HSS, ML-DSA and Ed25519 keys.
+- **RSA-PSS parameters** must be one SEQUENCE: `hashAlgorithm` SHA-256/384/512 (NULL or absent
+  parameters), MGF1 over the same hash, optional `saltLength` (default 20; at most the hash
+  length), optional `trailerField` 1, nothing else. Absent parameters, or a missing hash or
+  MGF field (which default to SHA-1), fail.
+- **RSA keys** must have a modulus of at least [`SSF_X509_CONFIG_RSA_MIN_BITS`](#cfg-rsa-min-bits)
+  and an odd exponent of at least 3, for every certificate, chain and CMS verification.
+- **Trust anchors.** Their own Basic Constraints and Key Usage are not checked, so put only CA
+  certificates in the trust store. A copy of an anchor sent in the chain is never on the path.
+- **Path building.** `chainDer[0]` is the leaf; the rest are candidate issuers in any order, and
+  extras are allowed (RFC 8446 §4.4.2). From the leaf, each step ends at a trust anchor that
+  issued the current certificate, or else takes the first unused certificate whose subject is
+  the issuer name, whose SKID agrees with the AKID, that passes its own checks, and whose key
+  verifies the signature. Each certificate is used once. There is no backtracking: a chain that only another choice could
+  complete fails. Certificates off the path are not checked. A self-signed leaf goes in as a
+  one-element chain **and** as a trust anchor.
+- **Verification order** (stops at the first failure):
+  1. The leaf parses, is v3, its signature AlgorithmIdentifiers agree, and it is valid at
+     `nowUnixSec`.
+  2. The path is built as above; each issuer passes the same checks. An anchor completes it when
+     its subject matches, it is valid, its SKID agrees, and its key verifies the signature.
+  3. Every intermediate has `cA = TRUE`, `keyCertSign` if Key Usage is present, and its path
+     length; the path is within the anchor's path length.
+  4. The anchor's Name Constraints hold for every path certificate.
+  5. The leaf's EKU, if present, includes the purpose or `anyExtendedKeyUsage`; for code signing
+     a leaf Key Usage, if present, includes `digitalSignature` or `nonRepudiation`.
+  6. Each intermediate's Name Constraints hold for its subordinates.
+  7. No path certificate has an unrecognized critical extension (recognized: Basic Constraints,
+     Key Usage, SAN, SKID, AKID, EKU, Name Constraints).
+  8. For server authentication, the hostname matches a leaf SAN.
+- **Hostname matching** (RFC 6125 §6.4.3) is case-insensitive and exact against each `dNSName`.
+  A leading `*.` wildcard matches one non-empty label, and only when the rest has an interior dot
+  (`*.example.com` matches `www.example.com`; `*.com` matches nothing). A dotted-decimal IPv4
+  hostname matches only 4-byte `iPAddress` SANs (RFC 9525 §6.3). A leading-zero octet, any other
+  all-digits-and-dots string, a `:`, or a trailing dot matches nothing. A hostname over 253
+  characters never matches. The Common Name is never used.
+- **Public key files.** [`SSFX509DecodePubKeyDER()`](#ssfx509decodepubkeyder) /
+  [`PEM()`](#ssfx509decodepubkeypem) read a SubjectPublicKeyInfo (`openssl pkey -pubout`) for
+  [`SSFX509VerifySignatureKey()`](#ssfx509verifysignaturekey); any supported key type works.
+  Private keys are [`ssfpkey`](ssfpkey.md)'s.
+- **Generation is measure-then-write.** Call an encoder with `bufOpt == NULL` for the size, then
+  with a buffer. Encode the TBS (or CSRInfo), sign exactly those bytes, then encode the
+  Certificate (or CSR) with the same `params` and the signature. A `true` return is always the
+  complete encoding of `*lenOut` bytes.
+- **Generation parameters.** `NULL` name fields are omitted. `sanDNSNames`, `sanIPAddrs` and the
+  `nc*` arrays are `NULL`-terminated and may be `NULL`; `sanIPAddrs` entries are 4 bytes,
+  `ncPermittedIPs` / `ncExcludedIPs` 8 (address, mask). Name Constraints are always critical.
+  `pathLenConstraint = -1` omits it. Every Key Usage bit, `decipherOnly` included, round-trips.
+- **CSRs** match `openssl req -new` layout (subject in C, ST, L, O, OU, CN order, empty
+  attributes); with RFC 6979 signing a CSR is byte-identical to
+  `openssl req -new -sigopt nonce-type:1`. EC keys only. An empty subject is allowed. A Common
+  Name is at most 64 characters, so a 128-byte AWS IoT thing name must not go in `cn`. A failed
+  buffer is not zeroed.
+- **Tracing.** Failures and signature decisions go to a module-wide callback set with
+  [`SSFX509SetTraceCtx()`](#ssfx509settracectx), compiled in only when
+  [`SSF_TLS_CONFIG_ENABLE_TRACE`](../_crypto/ssftls.md#configuration) is `1`. It is the module's
+  only static state: set it before concurrent use.
+- **Stack:** [`SSFX509VerifyChain()`](#ssfx509verifychain) holds two parsed certificates at any
+  depth. To fit smaller stacks, lower the SAN, extension and Name Constraints limits in
+  [`ssfx509_opt.h`](../../_opt/ssfx509_opt.h).
 
 <a id="configuration"></a>
 
 ## [↑](#ssfx509--x509-certificate-parser-generator-and-chain-verifier) Configuration
 
-Options live in [`_opt/ssfx509_opt.h`](../../_opt/ssfx509_opt.h).
+Options are in [`ssfx509_opt.h`](../../_opt/ssfx509_opt.h).
 
 | Macro | Default | Description |
 |-------|---------|-------------|
-| <a id="cfg-max-cert-size"></a>`SSF_X509_CONFIG_MAX_CERT_SIZE` | `4096` | Largest DER TBSCertificate, Certificate, CertificationRequestInfo or CertificationRequest [`SSFX509EncodeTBS()`](#ssfx509encodetbs) / [`SSFX509EncodeCert()`](#ssfx509encodecert) / [`SSFX509EncodeCSRInfo()`](#ssfx509encodecsrinfo) / [`SSFX509EncodeCSR()`](#ssfx509encodecsr) will produce. Both the measuring and the writing call return `false` when the result would exceed it. No buffers are sized from it. |
-| <a id="cfg-max-chain-depth"></a>`SSF_X509_CONFIG_MAX_CHAIN_DEPTH` | `6` | Maximum `chainLen` accepted by [`SSFX509VerifyChain()`](#ssfx509verifychain) (leaf plus intermediates, plus any root sent). The default covers a leaf, two intermediates, a cross-signed root and the root. Also the [`ssftlsc`](../../_net/ssftlsc.h) chain limit: a server's certificates past it are dropped, and a resulting verification failure is traced as a truncation. Costs 2 bytes of stack per certificate; the verifier parses at most two at a time. With [`ssfcms`](../_crypto/ssfcms.md) it must be at least `SSF_CMS_CONFIG_MAX_CERTS + 1`, which `ssfcms.c` enforces. Must be 1 to 255 (chain lengths and path indexes are `uint8_t`), enforced by `ssfx509.c`. Can be set on the compiler command line (`-DSSF_X509_CONFIG_MAX_CHAIN_DEPTH=10u`); every file that includes the SSF headers must then see the same value. |
-| <a id="cfg-max-extensions"></a>`SSF_X509_CONFIG_MAX_EXTENSIONS` | `16` | Number of extension records retained in `SSFX509Cert_t.exts[]`. A certificate with more extensions fails to parse, so the critical-extension and duplicate checks always see every extension. Raise it if a deployment's certificates legitimately carry more. |
-| <a id="cfg-max-name-constraints"></a>`SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS` | `8` | Number of `dNSName` / `iPAddress` permitted subtrees and, separately, excluded subtrees retained per CA certificate. A certificate with more fails to parse, because dropping an exclusion would loosen the constraint. Raise it if a deployment's CAs legitimately carry more. |
-| <a id="cfg-max-san-entries"></a>`SSF_X509_CONFIG_MAX_SAN_ENTRIES` | `8` | Number of Subject Alternative Name entries retained in `SSFX509Cert_t.san[]`. A certificate with more fails to parse, because a dropped SAN would escape the Name Constraints check. Raise it if a deployment's certificates legitimately carry more. |
-| <a id="cfg-rsa-min-bits"></a>`SSF_X509_CONFIG_RSA_MIN_BITS` | `2048` | Smallest RSA modulus, in bits, accepted for any RSA key used to verify a signature (certificate signatures, chains, CMS signers). Smaller keys are refused even when the signature is mathematically valid, because keys that short can be factored; keys whose public exponent is even or below 3 are refused too. Must be `>= 1024`; lower it to `1024` only to interoperate with legacy certificates you trust. |
-
-The unit-test entry point is gated by `SSF_CONFIG_X509_UNIT_TEST` in `ssfport.h`.
+| <a id="cfg-max-cert-size"></a>`SSF_X509_CONFIG_MAX_CERT_SIZE` | `4096` | Largest TBS, certificate, CSRInfo or CSR the encoders produce; no buffer is sized from it |
+| <a id="cfg-max-chain-depth"></a>`SSF_X509_CONFIG_MAX_CHAIN_DEPTH` | `6` | Largest `chainLen`, `1`–`255` (default: leaf, two intermediates, a cross-signed root, the root). Also the [`ssftlsc`](../../_net/ssftlsc.h) limit: extra server certificates are dropped and a resulting failure is traced as a truncation. With [`ssfcms`](../_crypto/ssfcms.md), at least `SSF_CMS_CONFIG_MAX_CERTS + 1`. May be set with `-D`; every file must see the same value. 2 B of stack per certificate. |
+| <a id="cfg-max-extensions"></a>`SSF_X509_CONFIG_MAX_EXTENSIONS` | `16` | Extensions kept per certificate; more fails the parse |
+| <a id="cfg-max-name-constraints"></a>`SSF_X509_CONFIG_MAX_NAME_CONSTRAINTS` | `8` | Permitted, and separately excluded, `dNSName` / `iPAddress` subtrees kept per CA; more fails the parse |
+| <a id="cfg-max-san-entries"></a>`SSF_X509_CONFIG_MAX_SAN_ENTRIES` | `8` | SANs kept per certificate; more fails the parse |
+| <a id="cfg-rsa-min-bits"></a>`SSF_X509_CONFIG_RSA_MIN_BITS` | `2048` | Smallest RSA modulus accepted for verification, `≥ 1024`; lower to `1024` only for trusted legacy certificates |
 
 <a id="resources"></a>
 
@@ -388,13 +199,14 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-------|------------|------------|------|
 | 15.7–16.5 KB | — | 5.8–10.0 KB | — |
 
-- **Peak Stack:** chain verification holds two parsed certificates, whose size follows [`SSF_X509_CONFIG_MAX_EXTENSIONS`](#configuration), `MAX_SAN_ENTRIES` and `MAX_NAME_CONSTRAINTS`, plus the signature check, which follows the largest RSA key size enabled in ssfrsa and P-384 in ssfec. Min: P-256, RSA-2048 and ML-DSA-44 only, 8 extensions, 1 SAN entry, 1 name constraint; the ML-DSA check is the deepest there (with every ML-DSA set off the minimum is 3.7 KB). Max: every RSA size and P-384, the default limits; the RSA check is the deepest, above ML-DSA-87's.
-- **Flash:** 15.7 KB at the minimum, 16.5 KB with RSA-3072/4096, P-384, every ML-DSA set and the
-  larger limits. ML-DSA verification and its six helpers are 0.5 KB of that, plus
-  [`ssfmldsa`](../_crypto/ssfmldsa.md#resources) itself. HSS / LMS
-  verification and the public key file decoder add about 0.7 KB to these figures, plus
-  [`ssflms`](../_crypto/ssflms.md#resources) itself; the HSS check's stack (ssflms's, at most
-  1.3 KB) is below the RSA and ECDSA checks beside it, so it does not raise the peak.
+- **Peak Stack:** two parsed certificates (sized by the extension, SAN and Name Constraints
+  limits) plus the signature check, which follows the largest RSA size and P-384. Min: P-256,
+  RSA-2048, ML-DSA-44, 8 extensions, 1 SAN, 1 name constraint (3.7 KB with ML-DSA off). Max:
+  every RSA size, P-384, default limits.
+- **Flash:** RSA-3072/4096, P-384, every ML-DSA set and larger limits give the maximum. ML-DSA
+  support is 0.5 KB of it, plus [`ssfmldsa`](../_crypto/ssfmldsa.md#resources). HSS / LMS and the
+  public key file decoder add about 0.7 KB, plus [`ssflms`](../_crypto/ssflms.md#resources); the
+  HSS check does not raise the peak stack.
 - **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` `1` adds three pointers of static RAM; it is off in every measured configuration.
 
 <a id="api-summary"></a>
@@ -403,17 +215,56 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 <!-- doccheck: include ssfx509.h ssfsha2.h ssfecdsa.h ssfpem.h ssfpkey.h ssftls.h string.h stdio.h -->
 
+<a id="functions-parse"></a>
+
+### Parsing and Inspection
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFX509Parse(der, derLen, cert)`](#ssfx509parse) | Zero-copy parse of a DER certificate |
+| [`bool SSFX509IsValid(cert, nowUnixSec)`](#ssfx509isvalid) | `notBefore <= now <= notAfter` |
+| [`bool SSFX509IsKey*(cert)`](#ssfx509is-helpers) | Key is RSA, P-256, P-384, Ed25519, HSS / LMS, ML-DSA-44 / 65 / 87 |
+| [`bool SSFX509IsSig*(cert)`](#ssfx509is-helpers) | Signature is ECDSA-SHA256 / 384, RSA-PSS-SHA256 / 384, RSA-PKCS1-SHA256 / 384 / 512, Ed25519, HSS / LMS, ML-DSA-44 / 65 / 87 |
+| [`bool SSFX509DecodePubKeyDER(der, derLen, keyOut)`](#ssfx509decodepubkeyder) | Decode a DER public key file |
+| [`bool SSFX509DecodePubKeyPEM(pem, pemLen, derBuf, derBufSize, keyOut)`](#ssfx509decodepubkeypem) | Decode a PEM "PUBLIC KEY" file |
+
+<a id="functions-gen"></a>
+
+### Certificate Generation
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFX509EncodeTBS(bufOpt, bufOptSize, params, lenOut)`](#ssfx509encodetbs) | Encode a TBSCertificate |
+| [`bool SSFX509EncodeCert(bufOpt, bufOptSize, params, signature, signatureLen, lenOut)`](#ssfx509encodecert) | Encode a Certificate around its signature |
+| [`bool SSFX509EncodeCSRInfo(bufOpt, bufOptSize, params, lenOut)`](#ssfx509encodecsrinfo) | Encode a CertificationRequestInfo |
+| [`bool SSFX509EncodeCSR(bufOpt, bufOptSize, params, signature, signatureLen, lenOut)`](#ssfx509encodecsr) | Encode a CertificationRequest around its signature |
+
+<a id="functions-verify"></a>
+
+### Verification
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFX509VerifySignature(keyCert, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt, sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, data, dataLen, sig, sigLen)`](#ssfx509verifysignature) | Verify a signature over bytes with a certificate's key |
+| [`bool SSFX509VerifySignatureKey(key, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt, sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, data, dataLen, sig, sigLen)`](#ssfx509verifysignaturekey) | The same with a bare public key |
+| [`bool SSFX509VerifyCertSignature(cert, issuer)`](#ssfx509verifycertsignature) | Verify `cert`'s signature with `issuer`'s key |
+| [`bool SSFX509VerifyChain(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, hostnameStr, nowUnixSec, errOut)`](#ssfx509verifychain) | Path validation plus hostname match |
+| [`bool SSFX509VerifyChainPurpose(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSec, errOut)`](#ssfx509verifychainpurpose) | Path validation for a purpose |
+| [`bool SSFX509VerifyChainEx(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSecOpt, errOut)`](#ssfx509verifychainex) | The same, with date checks optional |
+| [`void SSFX509SetTraceCtx(fnOpt, userCtxOpt)`](#ssfx509settracectx) | Install the trace callback |
+| [`bool SSFX509MatchIPAddress(hostnameStr, sanIP, sanIPLen)`](#ssfx509matchipaddress) | Match an IPv4 string against an `iPAddress` SAN |
+| [`bool SSFX509CheckSKIDAKID(cert, issuer)`](#ssfx509checkskidakid) | AKID / SKID consistency |
+
 ### Constants
 
-**SAN entry types** (GeneralName tag numbers, stored in `SSFX509SAN_t.type` and
-`SSFX509NameConstraint_t.type`):
+**SAN entry types** (GeneralName tags, in `SSFX509SAN_t.type` and `SSFX509NameConstraint_t.type`):
 
 | Symbol | Value | GeneralName |
 |--------|------:|-------------|
 | `SSF_X509_SAN_DNS` | `2` | `dNSName` |
 | `SSF_X509_SAN_IP` | `7` | `iPAddress` |
 
-**Key Usage bits** (RFC 5280 §4.2.1.3; bit 0 of the BIT STRING is the MSB of `keyUsageBits`):
+**Key Usage bits** (RFC 5280 §4.2.1.3; BIT STRING bit 0 is the MSB of `keyUsageBits`):
 
 | Symbol | Value | Key usage |
 |--------|------:|-----------|
@@ -429,69 +280,17 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| <a id="type-name"></a>`SSFX509Name_t` | Struct | Parsed Distinguished Name: pointer / length pairs for `cn`, `o`, `ou`, `c`, `st`, `l` (each `NULL` / `0` when absent) plus `raw` / `rawLen`, the DER of the entire Name SEQUENCE. |
-| <a id="type-ext"></a>`SSFX509Ext_t` | Struct | One raw extension: `oidRaw` / `oidRawLen` (OID body bytes), `critical`, and `value` / `valueLen` (the OCTET STRING contents). |
-| <a id="type-san"></a>`SSFX509SAN_t` | Struct | One SAN entry: `type` (GeneralName tag number) and `val` / `valLen` (the entry's content bytes; a DNS name is **not** null-terminated). |
-| <a id="type-nc"></a>`SSFX509NameConstraint_t` | Struct | One Name Constraints subtree: `type` is `SSF_X509_SAN_DNS` (`val` is a DNS suffix) or `SSF_X509_SAN_IP` (`val` is 8 bytes: IPv4 address then mask; IPv6-sized 16 / 32-byte values are kept as parsed and are handled as described in [Limitations](#limitations)). |
-| <a id="type-cert"></a>`SSFX509Cert_t` | Struct | Parsed certificate. `version` (`0` = v1, `2` = v3); `serial`; TBS and outer signature algorithm OIDs plus their raw parameters (`sigAlgParams`, `outerSigAlgParams`); `issuer` / `subject` names; `notBefore` / `notAfter` in Unix seconds; `pubKeyAlgOidRaw`, `pubKey` / `pubKeyLen` / `pubKeyUnusedBits`, `ecCurveOidRaw`; `exts[]` / `extsLen`; decoded flags `hasBasicConstraints`, `isCA`, `pathLenConstraint` (`-1` = absent), `hasKeyUsage`, `keyUsageBits`, `hasExtKeyUsage`, `ekuServerAuth`, `ekuClientAuth`, `ekuCodeSigning`, `ekuAnyPurpose`; `san[]` / `sanLen`; `skid`, `akid`; `hasNameConstraints` with `permittedSubtrees[]` / `excludedSubtrees[]`; `tbsRaw` / `tbsRawLen` (bytes the signature covers); `signature` / `signatureLen` / `signatureUnusedBits`. All pointers reference the source DER buffer. |
-| <a id="type-pubkey"></a>`SSFX509PubKey_t` | Struct | A public key alone, as [`SSFX509DecodePubKeyDER()`](#ssfx509decodepubkeyder) / [`PEM()`](#ssfx509decodepubkeypem) return it: `algOidRaw` / `algOidRawLen` (algorithm OID body), `ecCurveOidRaw` / `ecCurveOidRawLen` (EC curve OID body, `NULL` / `0` for other keys), `pubKey` / `pubKeyLen` (BIT STRING contents). Pointers reference the decoded DER. |
-| <a id="type-genname"></a>`SSFX509GenName_t` | Struct | Name attributes for generation as null-terminated strings: `cn`, `o`, `ou`, `c`, `st`, `l`. `NULL` omits the attribute. |
-| <a id="type-csrparams"></a>`SSFX509CSRParams_t` | Struct | Everything needed to build a CSR: `subject`, signature algorithm OID `sigAlgOidRaw` / `sigAlgOidRawLen`, public key algorithm OID `pubKeyAlgOidRaw` / `pubKeyAlgOidRawLen`, EC curve OID `ecCurveOidRaw` / `ecCurveOidRawLen`, and the uncompressed point `pubKey` / `pubKeyLen`. All pointers and lengths are required. |
-| <a id="type-genparams"></a>`SSFX509GenParams_t` | Struct | Everything needed to build a certificate: `version` (`0` or `2`), `serial` / `serialLen` (an unsigned big-endian magnitude, written as a positive DER INTEGER), signature algorithm OID and optional parameters, `issuer` / `subject`, `notBefore` / `notAfter`, public key algorithm OID, optional EC curve OID, `pubKey` / `pubKeyLen`; extension controls `addBasicConstraints` / `isCA` / `pathLenConstraint`, `addKeyUsage` / `keyUsageBits`, `addExtKeyUsage` / `ekuServerAuth` / `ekuClientAuth` / `ekuCodeSigning`, `sanDNSNames` / `sanIPAddrs`, `skid` / `skidLen`, `akid` / `akidLen`, one optional raw extension (`addRawExt`, `rawExtOid*`, `rawExtValue*`, `rawExtCritical`), and Name Constraints (`addNameConstraints`, `ncPermittedDNS`, `ncPermittedIPs`, `ncExcludedDNS`, `ncExcludedIPs`). |
-
-<a id="functions-parse"></a>
-
-### Parsing and Inspection
-
-| Function | Description |
-|----------|-------------|
-| [`bool SSFX509Parse(der, derLen, cert)`](#ssfx509parse) | Zero-copy parse of a DER certificate |
-| [`bool SSFX509IsValid(cert, nowUnixSec)`](#ssfx509isvalid) | `notBefore <= now <= notAfter` |
-| [`bool SSFX509IsKeyRSA(cert)`](#ssfx509is-helpers) | Public key algorithm is `rsaEncryption` |
-| [`bool SSFX509IsKeyP256(cert)`](#ssfx509is-helpers) | EC public key curve is P-256 |
-| [`bool SSFX509IsKeyP384(cert)`](#ssfx509is-helpers) | EC public key curve is P-384 |
-| [`bool SSFX509IsKeyEd25519(cert)`](#ssfx509is-helpers) | Public key algorithm is `id-Ed25519` |
-| [`bool SSFX509IsSigECDSASHA256(cert)`](#ssfx509is-helpers) | Signature algorithm is `ecdsa-with-SHA256` |
-| [`bool SSFX509IsSigECDSASHA384(cert)`](#ssfx509is-helpers) | Signature algorithm is `ecdsa-with-SHA384` |
-| [`bool SSFX509IsSigRSAPSSSHA256(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-RSASSA-PSS` with SHA-256 parameters (see note) |
-| [`bool SSFX509IsSigRSAPSSSHA384(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-RSASSA-PSS` with SHA-384 parameters (see note) |
-| [`bool SSFX509IsSigRSAPKCS1SHA256(cert)`](#ssfx509is-helpers) | Signature algorithm is `sha256WithRSAEncryption` |
-| [`bool SSFX509IsSigRSAPKCS1SHA384(cert)`](#ssfx509is-helpers) | Signature algorithm is `sha384WithRSAEncryption` |
-| [`bool SSFX509IsSigRSAPKCS1SHA512(cert)`](#ssfx509is-helpers) | Signature algorithm is `sha512WithRSAEncryption` |
-| [`bool SSFX509IsSigEd25519(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-Ed25519` |
-| [`bool SSFX509IsKeyHSSLMS(cert)`](#ssfx509is-helpers) | Public key algorithm is `id-alg-hss-lms-hashsig` |
-| [`bool SSFX509IsSigHSSLMS(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-alg-hss-lms-hashsig` |
-| [`bool SSFX509IsKeyMLDSA44(cert)`](#ssfx509is-helpers) | Public key algorithm is `id-ml-dsa-44` (also `65`, `87`) |
-| [`bool SSFX509IsSigMLDSA44(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-ml-dsa-44` (also `65`, `87`) |
-| [`bool SSFX509DecodePubKeyDER(der, derLen, keyOut)`](#ssfx509decodepubkeyder) | Decode a DER public key file (SubjectPublicKeyInfo) |
-| [`bool SSFX509DecodePubKeyPEM(pem, pemLen, derBuf, derBufSize, keyOut)`](#ssfx509decodepubkeypem) | Decode a PEM "PUBLIC KEY" file |
-
-<a id="functions-gen"></a>
-
-### Certificate Generation
-
-| Function | Description |
-|----------|-------------|
-| [`bool SSFX509EncodeTBS(bufOpt, bufOptSize, params, lenOut)`](#ssfx509encodetbs) | Encode a TBSCertificate; `bufOpt == NULL` measures |
-| [`bool SSFX509EncodeCert(bufOpt, bufOptSize, params, signature, signatureLen, lenOut)`](#ssfx509encodecert) | Encode a complete Certificate around a precomputed signature |
-| [`bool SSFX509EncodeCSRInfo(bufOpt, bufOptSize, params, lenOut)`](#ssfx509encodecsrinfo) | Encode a CertificationRequestInfo; `bufOpt == NULL` measures |
-| [`bool SSFX509EncodeCSR(bufOpt, bufOptSize, params, signature, signatureLen, lenOut)`](#ssfx509encodecsr) | Encode a complete CertificationRequest around a precomputed signature |
-
-<a id="functions-verify"></a>
-
-### Verification
-
-| Function | Description |
-|----------|-------------|
-| [`bool SSFX509VerifySignature(keyCert, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt, sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, data, dataLen, sig, sigLen)`](#ssfx509verifysignature) | Verify a signature over arbitrary bytes with a certificate's key |
-| [`bool SSFX509VerifySignatureKey(key, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt, sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, data, dataLen, sig, sigLen)`](#ssfx509verifysignaturekey) | The same with a public key alone, such as one from a key file |
-| [`bool SSFX509VerifyCertSignature(cert, issuer)`](#ssfx509verifycertsignature) | Verify `cert`'s signature with `issuer`'s public key |
-| [`bool SSFX509VerifyChain(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, hostnameStr, nowUnixSec, errOut)`](#ssfx509verifychain) | Full RFC 5280 path validation plus hostname match |
-| [`bool SSFX509VerifyChainPurpose(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSec, errOut)`](#ssfx509verifychainpurpose) | Path validation for TLS server authentication (with or without a hostname) or code signing |
-| [`bool SSFX509VerifyChainEx(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSecOpt, errOut)`](#ssfx509verifychainex) | As `SSFX509VerifyChainPurpose()`, with the validity-period checks optional |
-| [`void SSFX509SetTraceCtx(fnOpt, userCtxOpt)`](#ssfx509settracectx) | Install the diagnostic trace callback |
-| [`bool SSFX509MatchIPAddress(hostnameStr, sanIP, sanIPLen)`](#ssfx509matchipaddress) | Match a dotted-decimal IPv4 string against an `iPAddress` SAN |
-| [`bool SSFX509CheckSKIDAKID(cert, issuer)`](#ssfx509checkskidakid) | AKID / SKID consistency between a cert and its issuer |
+| <a id="type-name"></a>`SSFX509Name_t` | Struct | Parsed Name: pointer / length for `cn`, `o`, `ou`, `c`, `st`, `l` (`NULL` / `0` if absent) and `raw` / `rawLen`, the whole Name DER |
+| <a id="type-ext"></a>`SSFX509Ext_t` | Struct | Raw extension: `oidRaw` / `oidRawLen`, `critical`, `value` / `valueLen` (OCTET STRING contents) |
+| <a id="type-san"></a>`SSFX509SAN_t` | Struct | SAN: `type` (GeneralName tag), `val` / `valLen` (not NUL-terminated) |
+| <a id="type-nc"></a>`SSFX509NameConstraint_t` | Struct | Name Constraints subtree: `type` `SSF_X509_SAN_DNS` (`val` a DNS suffix) or `SSF_X509_SAN_IP` (`val` IPv4 address then mask; 16 / 32-byte values as in [Limitations](#limitations)) |
+| <a id="type-cert"></a>`SSFX509Cert_t` | Struct | Parsed certificate, all pointers into the DER: `version` (`0` v1, `2` v3); `serial`; TBS and outer signature OIDs and parameters (`sigAlgParams`, `outerSigAlgParams`); `issuer` / `subject`; `notBefore` / `notAfter` (Unix s); `pubKeyAlgOidRaw`, `pubKey` / `pubKeyLen` / `pubKeyUnusedBits`, `ecCurveOidRaw`; `exts[]` / `extsLen`; `hasBasicConstraints`, `isCA`, `pathLenConstraint` (`-1` absent), `hasKeyUsage`, `keyUsageBits`, `hasExtKeyUsage`, `ekuServerAuth`, `ekuClientAuth`, `ekuCodeSigning`, `ekuAnyPurpose`; `san[]` / `sanLen`; `skid`, `akid`; `hasNameConstraints`, `permittedSubtrees[]`, `excludedSubtrees[]`; `tbsRaw` / `tbsRawLen` (the signed bytes); `signature` / `signatureLen` / `signatureUnusedBits` |
+| <a id="type-pubkey"></a>`SSFX509PubKey_t` | Struct | Bare public key, pointers into the DER: `algOidRaw` / `algOidRawLen`, `ecCurveOidRaw` / `ecCurveOidRawLen` (`NULL` / `0` if not EC), `pubKey` / `pubKeyLen` |
+| <a id="type-genname"></a>`SSFX509GenName_t` | Struct | Name for generation: NUL-terminated `cn`, `o`, `ou`, `c`, `st`, `l`; `NULL` omits |
+| <a id="type-csrparams"></a>`SSFX509CSRParams_t` | Struct | CSR input, all required: `subject`, `sigAlgOidRaw` / `Len`, `pubKeyAlgOidRaw` / `Len`, `ecCurveOidRaw` / `Len`, uncompressed point `pubKey` / `pubKeyLen` |
+| <a id="type-genparams"></a>`SSFX509GenParams_t` | Struct | Certificate input: `version` (`0` or `2`), `serial` / `serialLen` (unsigned big-endian), signature OID and optional parameters, `issuer` / `subject`, `notBefore` / `notAfter`, key OID, optional curve OID, `pubKey` / `pubKeyLen`; `addBasicConstraints` / `isCA` / `pathLenConstraint`, `addKeyUsage` / `keyUsageBits`, `addExtKeyUsage` / `ekuServerAuth` / `ekuClientAuth` / `ekuCodeSigning`, `sanDNSNames` / `sanIPAddrs`, `skid` / `skidLen`, `akid` / `akidLen`, one raw extension (`addRawExt`, `rawExtOid*`, `rawExtValue*`, `rawExtCritical`), Name Constraints (`addNameConstraints`, `ncPermittedDNS`, `ncPermittedIPs`, `ncExcludedDNS`, `ncExcludedIPs`) |
+| `SSFX509Purpose_t` | Enum | Chain purpose; values in [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose) |
+| `SSFX509VerifyErr_t` | Struct | Chain failure: `code` and `certIdx` ([errors](#verify-errors)) |
 
 <a id="function-reference"></a>
 
@@ -505,21 +304,15 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert);
 ```
 
-Parses a DER-encoded X.509 certificate into `*cert`. The structure is zeroed first
-(`pathLenConstraint` is set to `-1`), then filled with pointers into `der`. Decodes the version,
-serial number, both signature AlgorithmIdentifiers, issuer and subject Names, validity, the
-SubjectPublicKeyInfo (including the EC curve OID when present), the extensions listed in
-[Limitations](#limitations), the raw TBS span, and the signature BIT STRING.
+Parses `der` into `*cert` (zeroed first, `pathLenConstraint` `-1`) with pointers into `der`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `der` | in | `const uint8_t *` | DER certificate. Must not be `NULL`. Must remain valid and unmodified while `*cert` is used. |
-| `derLen` | in | `uint32_t` | Length of `der` in bytes. |
-| `cert` | out | `SSFX509Cert_t *` | Receives the parsed certificate. Must not be `NULL`. |
+| `der` | in | `const uint8_t *` | DER certificate; keep it valid and unmodified while `*cert` is used. Non-`NULL`. |
+| `derLen` | in | `uint32_t` | Exact certificate length |
+| `cert` | out | `SSFX509Cert_t *` | Parsed certificate. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` on any DER structure error, a serial number that is empty,
-longer than 20 bytes, or negative, or a missing mandatory field. On `false` the contents of
-`*cert` are undefined.
+**Returns:** `true` on success; `false` on any [parse error](#notes), with `*cert` undefined.
 
 ```c
 void ShowCert(const uint8_t *der, uint32_t derLen, uint64_t nowUnixSec)
@@ -549,10 +342,14 @@ void ShowCert(const uint8_t *der, uint32_t derLen, uint64_t nowUnixSec)
 bool SSFX509IsValid(const SSFX509Cert_t *cert, uint64_t nowUnixSec);
 ```
 
-Checks the validity window.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `cert` | in | `const SSFX509Cert_t *` | Parsed certificate. Non-`NULL`. |
+| `nowUnixSec` | in | `uint64_t` | Current time, Unix seconds |
+
+**Returns:** `true` if `notBefore <= nowUnixSec <= notAfter` (both inclusive, RFC 5280 §4.1.2.5).
+
+-----------|-----------|------|-------------|
 | `cert` | in | `const SSFX509Cert_t *` | Parsed certificate. Must not be `NULL`. |
 | `nowUnixSec` | in | `uint64_t` | Current time in Unix seconds. |
 
@@ -591,22 +388,20 @@ bool SSFX509IsSigMLDSA65(const SSFX509Cert_t *cert);         /* sigAlg == id-ml-
 bool SSFX509IsSigMLDSA87(const SSFX509Cert_t *cert);         /* sigAlg == id-ml-dsa-87             */
 ```
 
-Byte-compare one OID field of a parsed certificate against a well-known OID. `IsKey*` test the
-subject public key (`IsKeyRSA`, `IsKeyEd25519`, `IsKeyHSSLMS` and `IsKeyMLDSA*` its algorithm, `IsKeyP256` / `IsKeyP384` its EC
-curve parameter); `IsSig*` test the TBS signature algorithm, the one the issuer signed with. The
-two differ whenever a CA of one key type issues a certificate for another, such as an Ed25519
-server key under an ECDSA CA: `IsKeyEd25519` true, `IsSigEd25519` false. `cert` must not be
-`NULL`.
+Compare one OID of a parsed certificate. `IsKey*` test the subject key (its algorithm, or for
+P-256 / P-384 its curve); `IsSig*` test the TBS signature algorithm, the issuer's. They differ when
+a CA of one key type certifies another (an Ed25519 key under an ECDSA CA: `IsKeyEd25519` true,
+`IsSigEd25519` false).
 
-**Note:** for RSA-PSS the hash is not in the OID but in `sigAlgParams`.
-`SSFX509IsSigRSAPSSSHA256()` and `SSFX509IsSigRSAPSSSHA384()` return `true` only when the signature
-algorithm is `id-RSASSA-PSS` and its RSASSA-PSS-params parse with the same rules
-[`SSFX509VerifyCertSignature()`](#ssfx509verifycertsignature) uses and name that hash; absent,
-malformed or unsupported parameters return `false` from both. When RSA-PSS is compiled out
-(`SSF_RSA_CONFIG_ENABLE_PSS` 0), the parameters cannot be decoded and both helpers fall back to
-the OID check alone.
+The RSA-PSS helpers also require the PSS parameters to parse as
+[`SSFX509VerifyCertSignature()`](#ssfx509verifycertsignature) parses them and to name that hash;
+with `SSF_RSA_CONFIG_ENABLE_PSS` `0` they check the OID only.
 
-**Returns:** `true` if the OID matches (and, for the RSA-PSS helpers, the hash; see note).
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `cert` | in | `const SSFX509Cert_t *` | Parsed certificate. Non-`NULL`. |
+
+**Returns:** `true` if the OID (and, for RSA-PSS, the hash) matches.
 
 ---
 
@@ -619,22 +414,26 @@ bool SSFX509EncodeTBS(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509GenPara
                       uint32_t *lenOut);
 ```
 
-Encodes a TBSCertificate SEQUENCE from `params`: version (omitted for v1), serial, signature
-AlgorithmIdentifier, issuer, validity (UTCTime), subject, SubjectPublicKeyInfo, and, for v3, an
-`extensions [3]` block containing whichever of Basic Constraints, Key Usage, Extended Key Usage,
-SAN, SKID, AKID, the raw extension, and Name Constraints are enabled in `params`.
+Encodes the TBSCertificate: version (omitted for v1), serial, signature algorithm, issuer,
+validity (UTCTime), subject, key, and for v3 the extensions `params` enables.
 
-`params` must describe a certificate RFC 5280 allows; this function and
-[`SSFX509EncodeCert()`](#ssfx509encodecert) treat anything else as a caller error
-(`SSF_REQUIRE`), so sanitize externally supplied values before calling. Specifically: `version`
-is 0 (v1) or 2 (v3); `skid` and `skidLen` (and `akid` / `akidLen`) are both set or both absent;
-`addExtKeyUsage` needs at least one of `ekuServerAuth`, `ekuClientAuth`, `ekuCodeSigning`; a
-non-`NULL` `sanDNSNames` or `sanIPAddrs` must hold at least one entry between them, and no
-dNSName may be empty; `addNameConstraints` needs at least one non-empty subtree list; and a
-`pathLenConstraint` of 0 or more needs `addBasicConstraints` with `isCA`.
+`params` must describe a certificate RFC 5280 allows, else `SSF_REQUIRE` traps; sanitize external
+values first. `version` is `0` or `2`; `skid` / `skidLen` and `akid` / `akidLen` are each both set
+or both absent; `addExtKeyUsage` needs a purpose; non-`NULL` SAN arrays hold at least one entry
+between them and no empty `dNSName`; `addNameConstraints` needs a non-empty subtree list; a
+`pathLenConstraint` `≥ 0` needs `addBasicConstraints` and `isCA`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out (opt) | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; `0` if `NULL` |
+| `params` | in | `const SSFX509GenParams_t *` | Certificate input. Non-`NULL`. |
+| `lenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
+
+**Returns:** `true` on success; `false` if `bufOptSize` is too small or a
+[generation bound](#limitations) is exceeded. Nothing is written past `bufOptSize`.
+
+-----------|-----------|------|-------------|
 | `bufOpt` | out (opt) | `uint8_t *` | Output buffer, or `NULL` to measure. |
 | `bufOptSize` | in | `uint32_t` | Size of `bufOpt` in bytes; must be `0` when `bufOpt` is `NULL`. |
 | `params` | in | `const SSFX509GenParams_t *` | Generation parameters. Must not be `NULL`. |
@@ -656,22 +455,20 @@ bool SSFX509EncodeCert(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509GenPar
                        const uint8_t *signature, uint32_t signatureLen, uint32_t *lenOut);
 ```
 
-Encodes a complete Certificate: `SEQUENCE { tbsCertificate, signatureAlgorithm, signatureValue }`.
-The TBS is re-encoded from `params`, the AlgorithmIdentifier is built from `params->sigAlgOidRaw`
-and `params->sigAlgParams`, and `signature` is wrapped in a BIT STRING with zero unused bits.
+Encodes `SEQUENCE { tbsCertificate, signatureAlgorithm, signatureValue }`, re-encoding the TBS
+from `params`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `bufOpt` | out (opt) | `uint8_t *` | Output buffer, or `NULL` to measure. |
-| `bufOptSize` | in | `uint32_t` | Size of `bufOpt` in bytes; must be `0` when `bufOpt` is `NULL`. |
-| `params` | in | `const SSFX509GenParams_t *` | The same parameters used to encode the signed TBS. Must not be `NULL`. |
-| `signature` | in | `const uint8_t *` | Signature over the TBS bytes, already in the algorithm's wire form (DER `ECDSA-Sig-Value` for ECDSA, raw octets for RSA and Ed25519). Must not be `NULL`. |
-| `signatureLen` | in | `uint32_t` | Length of `signature`. |
-| `lenOut` | out | `uint32_t *` | Receives the bytes written, or the bytes required when measuring; `0` on `false`. Must not be `NULL`. |
+| `bufOpt` | out (opt) | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; `0` if `NULL` |
+| `params` | in | `const SSFX509GenParams_t *` | The parameters of the signed TBS. Non-`NULL`. |
+| `signature` | in | `const uint8_t *` | Signature over the TBS in wire form (DER `ECDSA-Sig-Value`, raw RSA or Ed25519 octets). Non-`NULL`. |
+| `signatureLen` | in | `uint32_t` | Signature length |
+| `lenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** `true` with `*lenOut` set on success; `false` if `bufOptSize` is too small, the result
-would exceed `SSF_X509_CONFIG_MAX_CERT_SIZE`, or `params` fails a generation bound. A `true`
-return is always the complete encoding.
+**Returns:** `true` on success; `false` if `bufOptSize` is too small or a
+[generation bound](#limitations) is exceeded.
 
 ```c
 void MakeSelfSignedCert(const uint8_t *pub, size_t pubLen, const uint8_t *priv, size_t privLen)
@@ -705,10 +502,9 @@ void MakeSelfSignedCert(const uint8_t *pub, size_t pubLen, const uint8_t *priv, 
     p.sanDNSNames = sans;
 
     if (!SSFX509EncodeTBS(tbs, sizeof(tbs), &p, &tbsLen))
-    { /* params too large for SSF_X509_CONFIG_MAX_CERT_SIZE or over a generation bound */ }
+    { /* over a generation bound */ }
 
-    /* Hash the exact TBS bytes with SHA-256 (matching ecdsa-with-SHA256) and sign the digest;  */
-    /* ssfecdsa emits the DER ECDSA-Sig-Value that X.509 expects in signatureValue.             */
+    /* Sign the exact TBS bytes; ssfecdsa writes the DER ECDSA-Sig-Value */
     SSFSHA256(tbs, tbsLen, hash, sizeof(hash));
     if (!SSFECDSASign(SSF_EC_CURVE_P256, priv, privLen, hash, sizeof(hash), sig, sizeof(sig), &sigLen))
     { /* signing failed */ }
@@ -731,11 +527,20 @@ bool SSFX509EncodeCSRInfo(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509CSR
                           uint32_t *lenOut);
 ```
 
-Encodes the CertificationRequestInfo, the bytes the CSR signature covers:
-`SEQUENCE { version 0, subject, subjectPKInfo, attributes [0] }` with no attributes.
+Encodes the CertificationRequestInfo, the signed part of a CSR:
+`SEQUENCE { version 0, subject, subjectPKInfo, attributes [0] }`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out (opt) | `uint8_t *` | Output, or `NULL` to measure. Must not overlap `params->pubKey`. |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; `0` if `NULL` |
+| `params` | in | `const SSFX509CSRParams_t *` | Subject and EC key; every OID and `pubKey` non-`NULL` with non-zero length. Non-`NULL`. |
+| `lenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
+
+**Returns:** `true` on success; `false` if `bufOptSize` is too small or a
+[generation bound](#limitations) is exceeded.
+
+-----------|-----------|------|-------------|
 | `bufOpt` | out (opt) | `uint8_t *` | Output buffer, or `NULL` to measure. Must not overlap `params->pubKey`. |
 | `bufOptSize` | in | `uint32_t` | Size of `bufOpt` in bytes; must be `0` when `bufOpt` is `NULL`. |
 | `params` | in | `const SSFX509CSRParams_t *` | Subject and EC public key. Must not be `NULL`; every OID and `pubKey` must be non-`NULL` with a non-zero length. |
@@ -755,22 +560,20 @@ bool SSFX509EncodeCSR(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509CSRPara
                       const uint8_t *signature, uint32_t signatureLen, uint32_t *lenOut);
 ```
 
-Encodes a complete CertificationRequest:
-`SEQUENCE { certificationRequestInfo, signatureAlgorithm, signature }`. The CSRInfo is
-re-encoded from `params`, the AlgorithmIdentifier is `params->sigAlgOidRaw` with no parameters,
-and `signature` is wrapped in a BIT STRING with zero unused bits.
+Encodes `SEQUENCE { certificationRequestInfo, signatureAlgorithm, signature }`, re-encoding the
+CSRInfo from `params`; the AlgorithmIdentifier has no parameters.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `bufOpt` | out (opt) | `uint8_t *` | Output buffer, or `NULL` to measure. Must not overlap `signature` or `params->pubKey`. |
-| `bufOptSize` | in | `uint32_t` | Size of `bufOpt` in bytes; must be `0` when `bufOpt` is `NULL`. |
-| `params` | in | `const SSFX509CSRParams_t *` | The same parameters used to encode the signed CSRInfo. Must not be `NULL`. |
-| `signature` | in | `const uint8_t *` | The DER `ECDSA-Sig-Value` over the CSRInfo bytes, as `SSFECDSASign()` writes it. Must not be `NULL`. |
-| `signatureLen` | in | `uint32_t` | Length of `signature`; must not be `0`. |
-| `lenOut` | out | `uint32_t *` | Receives the bytes written, or the bytes required when measuring; `0` on `false`. Must not be `NULL`. |
+| `bufOpt` | out (opt) | `uint8_t *` | Output, or `NULL` to measure. Must not overlap `signature` or `params->pubKey`. |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; `0` if `NULL` |
+| `params` | in | `const SSFX509CSRParams_t *` | The parameters of the signed CSRInfo. Non-`NULL`. |
+| `signature` | in | `const uint8_t *` | DER `ECDSA-Sig-Value` over the CSRInfo, as `SSFECDSASign()` writes it. Non-`NULL`. |
+| `signatureLen` | in | `uint32_t` | Signature length, `> 0` |
+| `lenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** `true` with `*lenOut` set on success; `false` if `bufOptSize` is too small, the result
-would exceed `SSF_X509_CONFIG_MAX_CERT_SIZE`, or the subject fails a generation bound.
+**Returns:** `true` on success; `false` if `bufOptSize` is too small or a
+[generation bound](#limitations) is exceeded.
 
 ```c
 void MakeCSR(const SSFPKey_t *key)
@@ -824,22 +627,29 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
                             const uint8_t *sig, uint32_t sigLen);
 ```
 
-Verifies `sig` over `data` with the public key in `keyCert`. The signature algorithm OID selects
-the scheme and, where it implies one, the hash; the optional digest algorithm OID supplies the
-hash for `rsaEncryption` and must agree with the implied hash everywhere else. This is the
-primitive CMS and other detached-signature formats need; the supported pairings are listed under
-**Signature verification** in [Notes](#notes). It is
-[`SSFX509VerifySignatureKey()`](#ssfx509verifysignaturekey) given `keyCert`'s key.
-
-For RSA (PKCS#1 v1.5 and PSS) the key must also pass a strength policy before the signature is
-checked: the modulus must be at least [`SSF_X509_CONFIG_RSA_MIN_BITS`](#cfg-rsa-min-bits) bits
-(default 2048) and the public exponent must be odd and at least 3. A key that fails returns
-`false` even if the signature would verify: a short key can be factored and an exponent of 1
-makes the padded message its own signature. Because certificate, chain and CMS verification all
-go through this function, the policy applies to every RSA key they use.
+Verifies `sig` over `data` with `keyCert`'s key, for CMS and other detached signatures. The
+signature OID picks the scheme and usually the hash; the digest OID gives the hash for
+`rsaEncryption` and must agree elsewhere ([supported signatures](#notes)). RSA keys must meet the
+[RSA key policy](#cfg-rsa-min-bits) even when the signature is valid.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `keyCert` | in | `const SSFX509Cert_t *` | Certificate with the key. Non-`NULL`. |
+| `sigAlgOidRaw` | in | `const uint8_t *` | Signature algorithm OID body. Non-`NULL`. |
+| `sigAlgOidRawLen` | in | `uint32_t` | OID length |
+| `sigAlgParamsOpt` | in (opt) | `const uint8_t *` | DER algorithm parameters (RSA-PSS). May be `NULL` with length `0`. |
+| `sigAlgParamsLen` | in | `uint32_t` | Parameters length |
+| `digestAlgOidRawOpt` | in (opt) | `const uint8_t *` | Digest algorithm OID body. May be `NULL` with length `0`. |
+| `digestAlgOidRawLen` | in | `uint32_t` | Digest OID length |
+| `data` | in | `const uint8_t *` | Signed bytes. May be `NULL` if `dataLen` is `0`. |
+| `dataLen` | in | `uint32_t` | Data length |
+| `sig` | in | `const uint8_t *` | Signature in wire form: DER `ECDSA-Sig-Value`, raw RSA, 64-byte Ed25519, raw HSS or raw ML-DSA. Non-`NULL`. |
+| `sigLen` | in | `uint32_t` | Signature length |
+
+**Returns:** `true` if the signature verifies; `false` if not, or the algorithm, pairing, curve or
+key is unsupported or refused.
+
+-----------|-----------|------|-------------|
 | `keyCert` | in | `const SSFX509Cert_t *` | Parsed certificate holding the verifying key. Must not be `NULL`. |
 | `sigAlgOidRaw` | in | `const uint8_t *` | Signature algorithm OID content bytes. Must not be `NULL`. |
 | `sigAlgOidRawLen` | in | `uint32_t` | Length of `sigAlgOidRaw`. |
@@ -871,16 +681,21 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
                                uint32_t dataLen, const uint8_t *sig, uint32_t sigLen);
 ```
 
-[`SSFX509VerifySignature()`](#ssfx509verifysignature) with the public key given alone, such as
-one from [`SSFX509DecodePubKeyPEM()`](#ssfx509decodepubkeypem): the same algorithms, pairing
-rules and RSA key policy. `key` must not be `NULL`; the other parameters and the return value are
-as for `SSFX509VerifySignature()`.
+[`SSFX509VerifySignature()`](#ssfx509verifysignature) with a bare key, such as one from
+[`SSFX509DecodePubKeyPEM()`](#ssfx509decodepubkeypem); same rules.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `key` | in | [`const SSFX509PubKey_t *`](#type-pubkey) | Public key. Non-`NULL`. |
+| others | in | | As [`SSFX509VerifySignature()`](#ssfx509verifysignature) |
+
+**Returns:** as [`SSFX509VerifySignature()`](#ssfx509verifysignature).
 
 ```c
 void VerifyImage(const char *pemStr, const uint8_t *image, uint32_t imageLen,
                  const uint8_t *sig, uint32_t sigLen)
 {
-    /* Verify an HSS signature over a firmware image with a key from a "PUBLIC KEY" PEM file */
+    /* HSS signature over a firmware image, key from a PEM file */
     static const uint8_t oidHss[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u,
                                       0x10u, 0x03u, 0x11u };
     static uint8_t keyDer[256];
@@ -905,14 +720,19 @@ void VerifyImage(const char *pemStr, const uint8_t *image, uint32_t imageLen,
 bool SSFX509DecodePubKeyDER(const uint8_t *der, uint32_t derLen, SSFX509PubKey_t *keyOut);
 ```
 
-Decodes a DER SubjectPublicKeyInfo, the body of a public key file, with the rules
-[`SSFX509Parse()`](#ssfx509parse) applies to a certificate's key: an algorithm OID, then an EC
-curve OID or one other parameter (skipped), then a BIT STRING with no unused bits, and nothing
-after it in the SEQUENCE or in `der`. The key type is not checked here; an unsupported one fails
-verification.
+Decodes a SubjectPublicKeyInfo with [`SSFX509Parse()`](#ssfx509parse)'s key rules: algorithm OID,
+an EC curve OID or one other (skipped) parameter, a BIT STRING with no unused bits, and nothing
+after. The key type is checked only at verification.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `der` | in | `const uint8_t *` | SubjectPublicKeyInfo DER; keep it valid while `*keyOut` is used. Non-`NULL`. |
+| `derLen` | in | `uint32_t` | Exact length |
+| `keyOut` | out | [`SSFX509PubKey_t *`](#type-pubkey) | Key, pointing into `der`; zeroed on failure. Non-`NULL`. |
+
+**Returns:** `true` if `der` is exactly one well-formed SubjectPublicKeyInfo.
+
+-----------|-----------|------|-------------|
 | `der` | in | `const uint8_t *` | SubjectPublicKeyInfo DER. Must not be `NULL`; must stay valid while `*keyOut` is used. |
 | `derLen` | in | `uint32_t` | Length of `der`. |
 | `keyOut` | out | `SSFX509PubKey_t *` | Receives pointers into `der`; zeroed on failure. Must not be `NULL`. |
@@ -930,14 +750,22 @@ bool SSFX509DecodePubKeyPEM(const char *pem, size_t pemLen, uint8_t *derBuf, siz
                             SSFX509PubKey_t *keyOut);
 ```
 
-Finds the one "PUBLIC KEY" block in `pem`, decodes its Base64 into `derBuf`, and decodes that as
-[`SSFX509DecodePubKeyDER()`](#ssfx509decodepubkeyder). Other blocks (a certificate in the same
-file, say) are allowed but must be well-formed PEM; no "PUBLIC KEY" block, two of them, or any
-malformed block fails, as in [`ssfpkey`](ssfpkey.md). Other labels, such as PKCS#1
-"RSA PUBLIC KEY", are not public key files here.
+Decodes the one "PUBLIC KEY" block of `pem` into `derBuf`, then as
+[`SSFX509DecodePubKeyDER()`](#ssfx509decodepubkeyder). Other well-formed blocks may be present;
+none or two "PUBLIC KEY" blocks, or any malformed block, fail. "RSA PUBLIC KEY" (PKCS#1) is not
+accepted.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `pem` | in | `const char *` | PEM text, need not be NUL-terminated. Non-`NULL`. |
+| `pemLen` | in | `size_t` | Text length |
+| `derBuf` | out | `uint8_t *` | Key DER; `*keyOut` points into it. Non-`NULL`. |
+| `derBufSize` | in | `size_t` | Size of `derBuf`. Needs 91 B for P-256, 80 for HSS, 294 for RSA-2048, 550 for RSA-4096, 1334 / 1974 / 2614 for ML-DSA-44 / 65 / 87. |
+| `keyOut` | out | [`SSFX509PubKey_t *`](#type-pubkey) | Key; zeroed on failure. Non-`NULL`. |
+
+**Returns:** `true` if `pem` holds exactly one well-formed public key block.
+
+-----------|-----------|------|-------------|
 | `pem` | in | `const char *` | PEM text; need not be null-terminated. Must not be `NULL`. |
 | `pemLen` | in | `size_t` | Length of `pem`. |
 | `derBuf` | out | `uint8_t *` | Receives the key's DER; `*keyOut` points into it, so it must outlive the key. Must not be `NULL`. |
@@ -956,19 +784,16 @@ malformed block fails, as in [`ssfpkey`](ssfpkey.md). Other labels, such as PKCS
 bool SSFX509VerifyCertSignature(const SSFX509Cert_t *cert, const SSFX509Cert_t *issuer);
 ```
 
-Verifies that `cert->signature` is a valid signature over `cert->tbsRaw` under `issuer`'s public
-key. The hash is selected from `cert`'s signature algorithm OID (and PSS parameters); the key type
-and curve come from `issuer`'s SubjectPublicKeyInfo. Supported algorithms are listed in
-[Notes](#notes). No validity, name, or constraint checks are performed; use
-[`SSFX509VerifyChain()`](#ssfx509verifychain) for those.
+Verifies `cert`'s signature over `cert->tbsRaw` with `issuer`'s key. No validity, name or
+constraint checks; use [`SSFX509VerifyChain()`](#ssfx509verifychain) for those.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `cert` | in | `const SSFX509Cert_t *` | Parsed certificate whose signature is checked. Must not be `NULL` and must have been successfully parsed. |
-| `issuer` | in | `const SSFX509Cert_t *` | Parsed certificate supplying the public key. Pass `cert` itself for a self-signed certificate. Must not be `NULL`. |
+| `cert` | in | `const SSFX509Cert_t *` | Parsed certificate. Non-`NULL`. |
+| `issuer` | in | `const SSFX509Cert_t *` | Parsed issuer; `cert` itself if self-signed. Non-`NULL`. |
 
-**Returns:** `true` if the signature verifies; `false` on a bad signature, an unsupported
-algorithm, or a key / algorithm mismatch.
+**Returns:** `true` if the signature verifies; `false` if not, or the algorithm is unsupported or
+does not fit the key.
 
 ```c
 void CheckRoot(const uint8_t *rootDer, uint32_t rootDerLen)
@@ -997,34 +822,30 @@ bool SSFX509VerifyChain(const uint8_t **chainDer, const uint32_t *chainDerLen,
                         SSFX509VerifyErr_t *errOut);
 ```
 
-Validates a certificate chain against a trust store and checks the leaf against `hostnameStr`. The
-full sequence of checks is given under **Verification order** in [Notes](#notes). Every
-certificate is parsed internally from DER; the caller never needs to parse first.
+Validates `chainDer` against the trust store and the leaf against `hostnameStr`, in the
+[verification order](#notes). Certificates are parsed internally.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `chainDer` | in | `const uint8_t **` | Array of DER certificates, `chainDer[0]` = leaf, the others candidate issuers in any order (see **Chain layout and path building**). No entry may be `NULL`. |
-| `chainDerLen` | in | `const uint32_t *` | Length of each `chainDer[i]`. |
-| `chainLen` | in | `uint8_t` | Number of chain certificates, `1` to `SSF_X509_CONFIG_MAX_CHAIN_DEPTH`. |
-| `trustDer` | in | `const uint8_t **` | Array of DER trust-anchor (CA) certificates. No entry may be `NULL`. |
-| `trustDerLen` | in | `const uint32_t *` | Length of each `trustDer[j]`. |
-| `trustCount` | in | `uint8_t` | Number of trust anchors; must be at least `1`. |
-| `hostnameStr` | in | `const char *` | Null-terminated DNS name or dotted-decimal IPv4 address the leaf must be issued for. Must not be `NULL` or empty. |
-| `nowUnixSec` | in | `uint64_t` | Current time in Unix seconds used for every validity check. |
-| `errOut` | out | `SSFX509VerifyErr_t *` | Receives why verification failed: `code` and `certIdx` (below). `{ SSF_X509_VERIFY_OK, 0 }` on success. Must not be `NULL`. |
+| `chainDer` | in | `const uint8_t **` | DER certificates: `[0]` the leaf, then candidate issuers in any order. No `NULL` entries. |
+| `chainDerLen` | in | `const uint32_t *` | Length of each |
+| `chainLen` | in | `uint8_t` | Count, `1`–[`SSF_X509_CONFIG_MAX_CHAIN_DEPTH`](#cfg-max-chain-depth) |
+| `trustDer` | in | `const uint8_t **` | DER trust anchors (CAs). No `NULL` entries. |
+| `trustDerLen` | in | `const uint32_t *` | Length of each |
+| `trustCount` | in | `uint8_t` | Count, `≥ 1` |
+| `hostnameStr` | in | `const char *` | DNS name or dotted IPv4 the leaf must name. Non-`NULL`, non-empty. |
+| `nowUnixSec` | in | `uint64_t` | Time for every validity check, Unix seconds |
+| `errOut` | out | `SSFX509VerifyErr_t *` | Failure `code` and `certIdx`; `{ SSF_X509_VERIFY_OK, 0 }` on success. Non-`NULL`. |
 
-**Returns:** `true` if every check passes; `false` at the first failure, which `errOut` names.
-The trace callback, when tracing is compiled in and a callback is installed, also describes it.
+**Returns:** `true` if every check passes; `false` at the first failure, named in `errOut` (and
+traced, when tracing is on).
 
 <a id="verify-errors"></a>
 
-**Verification errors.** `errOut->code` is the first check that rejected the chain, in
-**Verification order**, and `errOut->certIdx` is the `chainDer` index of the certificate it
-rejected (`0` is the leaf). When a path step finds no issuer, the code is the most specific
-reason among the certificates sent under the issuer's name: a candidate's own check
-(`ERR_NOT_YET_VALID`, `ERR_EXPIRED`, `ERR_VERSION` or `ERR_SIG_ALG_MISMATCH`, naming that
-candidate), else `ERR_SIGNATURE`, else `ERR_KEY_ID_MISMATCH`, else `ERR_UNKNOWN_CA`. It is available in every build, including those with tracing
-compiled out.
+**Verification errors** (every build). `code` is the first check that failed; `certIdx` is the
+`chainDer` index it rejected (`0` the leaf). When no issuer is found, `code` is the most specific
+reason among the certificates sent under the issuer's name: a candidate's own check (naming that
+candidate), else `ERR_SIGNATURE`, else `ERR_KEY_ID_MISMATCH`, else `ERR_UNKNOWN_CA`.
 
 | `code` (`SSF_X509_VERIFY_`…) | `certIdx` | Meaning |
 |------------------------------|-----------|---------|
@@ -1085,9 +906,8 @@ bool SSFX509VerifyChainPurpose(const uint8_t **chainDer, const uint32_t *chainDe
                                SSFX509VerifyErr_t *errOut);
 ```
 
-The chain verifier with the leaf checks chosen by `purpose`. Every step listed under
-**Verification order** in [Notes](#notes) runs for every purpose except the last three, which
-depend on it:
+The chain verifier with steps 5 and 8 of the [verification order](#notes) (leaf EKU, Key Usage
+and hostname) chosen by `purpose`:
 
 | `purpose` | Extended Key Usage, when present | Key Usage, when present | Hostname |
 |-----------|----------------------------------|--------------------------|----------|
@@ -1095,35 +915,25 @@ depend on it:
 | `SSF_X509_PURPOSE_CODE_SIGNING` | must include `codeSigning` or `anyExtendedKeyUsage` | must include `digitalSignature` or `nonRepudiation` | ignored; may be `NULL` |
 | `SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME` | must include `serverAuth` or `anyExtendedKeyUsage` | not checked on the leaf | `hostnameStrOpt` must be `NULL`; the leaf's SANs are not matched |
 
-[`SSFX509VerifyChain()`](#ssfx509verifychain) is this function with
-`SSF_X509_PURPOSE_SERVER_AUTH`. [`ssfcms`](../_crypto/ssfcms.md) uses
-`SSF_X509_PURPOSE_CODE_SIGNING` for the signer of a SignedData message.
+[`SSFX509VerifyChain()`](#ssfx509verifychain) is `SSF_X509_PURPOSE_SERVER_AUTH`;
+[`ssfcms`](../_crypto/ssfcms.md) uses `SSF_X509_PURPOSE_CODE_SIGNING`.
 
-`SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME` is for a TLS server that has no name to check, such as
-an EAP-TLS authentication server whose configuration names no server domain. Any server
-certificate that chains to `trustDer` is accepted, so it is only as strong as the trust store:
-use it only with anchors dedicated to that server, such as a private RADIUS CA, and never with
-public web roots. [`ssftlsc`](../../_net/README.md) uses it only after
+**`SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME` accepts any server certificate that chains to
+`trustDer`**: use it only with anchors dedicated to that server (a private RADIUS CA for EAP-TLS),
+never public web roots. [`ssftlsc`](../../_net/README.md) uses it only after
 `SSFTLSCSetNoServerName()`.
 
-**Purpose is enforced on the leaf only.** Both columns above apply to the leaf (`chainDer[0]`):
-a leaf with no Extended Key Usage extension satisfies either purpose (RFC 5280 §4.2.1.12), and
-the Extended Key Usage of intermediates and of the trust anchor is not consulted. A CA that is
-EKU-restricted to `serverAuth` can therefore issue a leaf that verifies for code signing. The
-trust store passed as `trustDer` is the policy boundary: give each purpose its own trust store
-and put in it only roots trusted for that purpose (for code signing, only the roots allowed to
-sign firmware). The anchor's own Basic Constraints and Key Usage are not checked either (see
-**Trust anchors** in [Notes](#notes)).
+**Purpose is checked on the leaf only.** A leaf without EKU satisfies any purpose, and the EKU of
+intermediates and anchors is ignored, so a CA restricted to `serverAuth` can issue a code-signing
+leaf. Give each purpose its own trust store holding only roots trusted for it.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `purpose` | in | `SSFX509Purpose_t` | `SSF_X509_PURPOSE_SERVER_AUTH`, `SSF_X509_PURPOSE_CODE_SIGNING` or `SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME`; any other value asserts. |
-| `hostnameStrOpt` | in (opt) | `const char *` | Required and non-empty for server authentication (asserts otherwise); ignored for code signing; must be `NULL` for server authentication with any name (asserts otherwise). |
+| `purpose` | in | `SSFX509Purpose_t` | A value above, else traps |
+| `hostnameStrOpt` | in (opt) | `const char *` | As in the table; a violation traps |
+| others | | | As [`SSFX509VerifyChain()`](#ssfx509verifychain) |
 
-The remaining parameters are those of [`SSFX509VerifyChain()`](#ssfx509verifychain).
-
-**Returns:** `true` if every check passes; `false` at the first failure, which `errOut` names
-(see [Verification errors](#verify-errors)).
+**Returns:** `true` if every check passes; `false` at the first failure ([errors](#verify-errors)).
 
 ---
 
@@ -1140,21 +950,21 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
                           SSFX509VerifyErr_t *errOut);
 ```
 
-[`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose) with the time passed by pointer.
-With `nowUnixSecOpt` non-`NULL` it is exactly `SSFX509VerifyChainPurpose()` at
-`*nowUnixSecOpt`, which is how that function and [`SSFX509VerifyChain()`](#ssfx509verifychain)
-are implemented. With `nowUnixSecOpt` `NULL` no validity period is checked: not the leaf's, an
-intermediate's or the trust anchor's, so an expired or not-yet-valid certificate is accepted and
-`SSF_X509_VERIFY_ERR_EXPIRED` and `SSF_X509_VERIFY_ERR_NOT_YET_VALID` are never returned. Every
-other check still runs.
+[`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose) with the time by pointer. `NULL` skips
+every validity-period check (leaf, intermediates, anchor); everything else still runs.
 
-Skipping the dates is a real weakening: a certificate, and so its private key, stays usable
-forever after it expires, including one whose key was retired or leaked. Use it only where the
-time cannot be known and the product has decided to accept that, as
-[`ssftlsc`](../../_net/README.md) does after `SSFTLSCSetValidityPolicy()`.
+**Skipping dates is a real weakening:** an expired certificate, and its possibly retired or leaked
+key, stays usable forever. Use it only where the time cannot be known and the product accepts
+that, as [`ssftlsc`](../../_net/README.md) does after `SSFTLSCSetValidityPolicy()`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `nowUnixSecOpt` | in (opt) | `const uint64_t *` | Time, Unix seconds, or `NULL` to check no dates |
+| others | | | As [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose) |
+
+**Returns:** as [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose).
+
+-----------|-----------|------|-------------|
 | `nowUnixSecOpt` | in (opt) | `const uint64_t *` | Time to check validity periods at, in Unix seconds, or `NULL` to check none. |
 
 The remaining parameters, preconditions and return value are those of
@@ -1170,17 +980,17 @@ The remaining parameters, preconditions and return value are those of
 void SSFX509SetTraceCtx(void (*fnOpt)(int, int, const char *, void *), void *userCtxOpt);
 ```
 
-Installs the module-wide trace callback used by the verifier. `fnOpt` has the shape of
-[`SSFTLSTraceFn_t`](../_crypto/ssftls.md) and receives the level (`SSF_TLS_TRACE_ERROR` or
-`SSF_TLS_TRACE_DEBUG`), the category (always `SSF_TLS_TRACE_CERT`), a formatted message, and
-`userCtxOpt`. Pass `NULL` to disable tracing. Set this before starting concurrent verifications.
-With [`SSF_TLS_CONFIG_ENABLE_TRACE`](../_crypto/ssftls.md#configuration) at its default `0` the
-function is compiled out and calls to it compile to nothing.
+Installs the module-wide verifier trace callback. `fnOpt` is an
+[`SSFTLSTraceFn_t`](../_crypto/ssftls.md): level (`SSF_TLS_TRACE_ERROR` or `_DEBUG`), category
+(`SSF_TLS_TRACE_CERT`), message, `userCtxOpt`. With `SSF_TLS_CONFIG_ENABLE_TRACE` `0` it is a
+macro that does nothing.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fnOpt` | in (opt) | `void (*)(int, int, const char *, void *)` | Trace callback, or `NULL` to disable. |
-| `userCtxOpt` | in (opt) | `void *` | Opaque pointer passed back to `fnOpt`; may be `NULL`. |
+| `fnOpt` | in (opt) | `void (*)(int, int, const char *, void *)` | Callback, or `NULL` to disable |
+| `userCtxOpt` | in (opt) | `void *` | Passed to `fnOpt`. May be `NULL`. |
+
+**Returns:** nothing.
 
 ```c
 /* Messages are sent only when _opt/ssftls_opt.h sets SSF_TLS_CONFIG_ENABLE_TRACE to 1 */
@@ -1206,13 +1016,18 @@ void InstallTrace(void)
 bool SSFX509MatchIPAddress(const char *hostnameStr, const uint8_t *sanIP, uint32_t sanIPLen);
 ```
 
-Parses `hostnameStr` as a dotted-decimal IPv4 address and compares it with a 4-byte `iPAddress`
-SAN value. Used internally by the chain verifier and exposed for callers doing their own SAN
-matching. An octet with a leading zero (`010.0.0.1`) is not accepted, since `inet_aton` would
-read it as octal, so such a string never matches.
+Compares dotted-decimal IPv4 `hostnameStr` with a 4-byte `iPAddress` SAN, as the chain verifier
+does. A leading-zero octet (`010.0.0.1`, octal to `inet_aton`) never matches.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `hostnameStr` | in | `const char *` | NUL-terminated string, e.g. `"192.168.1.10"`. Non-`NULL`. |
+| `sanIP` | in | `const uint8_t *` | SAN value. Non-`NULL`. |
+| `sanIPLen` | in | `uint32_t` | SAN length; only `4` can match |
+
+**Returns:** `true` if `hostnameStr` is a valid IPv4 literal equal to `sanIP`.
+
+-----------|-----------|------|-------------|
 | `hostnameStr` | in | `const char *` | Null-terminated string such as `"192.168.1.10"`. Must not be `NULL`. |
 | `sanIP` | in | `const uint8_t *` | SAN `iPAddress` content bytes. Must not be `NULL`. |
 | `sanIPLen` | in | `uint32_t` | Length of `sanIP`; only `4` can match. |
@@ -1230,13 +1045,11 @@ including for IPv6 SANs and non-numeric hostnames.
 bool SSFX509CheckSKIDAKID(const SSFX509Cert_t *cert, const SSFX509Cert_t *issuer);
 ```
 
-Checks RFC 5280 §4.2.1.1 key-identifier consistency: when `cert` carries an Authority Key
-Identifier and `issuer` carries a Subject Key Identifier, the two must be identical.
+RFC 5280 §4.2.1.1: if `cert` has an AKID and `issuer` an SKID, they must be equal.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `cert` | in | `const SSFX509Cert_t *` | Parsed subordinate certificate. Must not be `NULL`. |
-| `issuer` | in | `const SSFX509Cert_t *` | Parsed issuing certificate. Must not be `NULL`. |
+| `cert` | in | `const SSFX509Cert_t *` | Parsed subordinate. Non-`NULL`. |
+| `issuer` | in | `const SSFX509Cert_t *` | Parsed issuer. Non-`NULL`. |
 
-**Returns:** `true` if the identifiers match or either is absent; `false` only when both are
-present and differ.
+**Returns:** `false` only if both are present and differ.

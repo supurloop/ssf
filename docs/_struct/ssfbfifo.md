@@ -2,11 +2,8 @@
 
 [SSF](../../README.md) | [Data Structures](../../_struct/README.md)
 
-Byte FIFO for buffering streamed data.
-
-Most embedded systems need to buffer bytes between an interrupt service routine that fills the
-FIFO and a main loop that empties it, and vice-versa. The high-performance macros can be used to minimize the time spent with
-interrupts disabled to safely read and write from the byte FIFO.
+Byte FIFO over a caller buffer, typically between an interrupt handler and the main loop. Macros
+give a fast path for keeping interrupts disabled briefly.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -23,21 +20,23 @@ interrupts disabled to safely read and write from the byte FIFO.
 
 ## [↑](#ssfbfifo--byte-fifo-interface) Notes
 
-- Always check [`SSF_BFIFO_IS_FULL()`](#ssf-bfifo-is-full) before [`SSF_BFIFO_PUT_BYTE()`](#ssf-bfifo-put-byte) and [`SSF_BFIFO_IS_EMPTY()`](#ssf-bfifo-is-empty) before
-  [`SSF_BFIFO_GET_BYTE()`](#ssf-bfifo-get-byte); the macros do not perform overflow or underflow checks.
-- The buffer passed to [`SSFBFifoInit()`](#ssfbfifoinit) must be exactly `fifoSize + 1` bytes.
+- **Check [`SSF_BFIFO_IS_FULL()`](#ssf-bfifo-is-full) before a put and
+  [`SSF_BFIFO_IS_EMPTY()`](#ssf-bfifo-is-empty) before a get**: a put to a full FIFO, or a macro
+  get from an empty one, traps.
+- Neither the functions nor the macros lock; guard access shared with an interrupt.
+- The buffer needs one byte more than the capacity.
 
 <a id="configuration"></a>
 
 ## [↑](#ssfbfifo--byte-fifo-interface) Configuration
 
-Options live in [`_opt/ssfbfifo_opt.h`](../../_opt/ssfbfifo_opt.h) (aggregated into the build via `ssfoptions.h`).
+Options are in [`ssfbfifo_opt.h`](../../_opt/ssfbfifo_opt.h).
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| <a id="opt-max-bfifo-size"></a>`SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE` | `255` | Maximum FIFO capacity in bytes; determines the integer width of internal index fields |
-| <a id="opt-runtime-bfifo-size"></a>`SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE` | `SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_255` | Allowed runtime sizes: `ANY`, `255`, or `POW2_MINUS1` |
-| <a id="opt-multi-byte-enable"></a>`SSF_BFIFO_MULTI_BYTE_ENABLE` | `1` | `1` to enable multi-byte put/peek/get functions |
+| <a id="opt-max-bfifo-size"></a>`SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE` | `255` | Largest capacity; above `255`, indexes are `uint32_t` |
+| <a id="opt-runtime-bfifo-size"></a>`SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE` | `SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_255` | Capacities `SSFBFifoInit()` accepts: `..._255` only `255`; `..._POW2_MINUS1` `2ⁿ − 1`; `..._ANY` any up to the maximum |
+| <a id="opt-multi-byte-enable"></a>`SSF_BFIFO_MULTI_BYTE_ENABLE` | `1` | `1` adds the multi-byte put, peek and get (about 280 B) |
 
 <a id="resources"></a>
 
@@ -61,33 +60,35 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### Functions
 
 | Function / Macro | Description |
-|-----------------|-------------|
-| [`void SSFBFifoInit(fifo, fifoSize, buffer, bufferSize)`](#ssfbfifoinit) | Initialize a byte FIFO |
-| [`void SSFBFifoDeInit(fifo)`](#ssfbfifodeinit) | De-initialize a byte FIFO |
-| [`void SSFBFifoPutByte(fifo, inByte)`](#ssfbfifoputbyte) | Put one byte (bounds-checked function) |
-| [`bool SSFBFifoPeekByte(fifo, outByte)`](#ssfbfifopeekbyte) | Peek at the next byte without consuming it |
-| [`bool SSFBFifoGetByte(fifo, outByte)`](#ssfbfifogetbyte) | Get (consume) one byte |
-| [`bool SSFBFifoIsEmpty(fifo)`](#ssfbfifoisempty) | Returns true if FIFO is empty |
-| [`bool SSFBFifoIsFull(fifo)`](#ssfbfifoisfull) | Returns true if FIFO is full |
-| [`ssfbf_uint_t SSFBFifoSize(fifo)`](#ssfbfifosize) | Returns the FIFO capacity in bytes |
-| [`ssfbf_uint_t SSFBFifoLen(fifo)`](#ssfbfifolen) | Returns the number of bytes currently in the FIFO |
-| [`ssfbf_uint_t SSFBFifoUnused(fifo)`](#ssfbfifounused) | Returns the number of free bytes remaining |
-| [`void SSFBFifoPutBytes(fifo, inBytes, inBytesLen)`](#ssfbfifoputbytes) | Put multiple bytes (requires [`SSF_BFIFO_MULTI_BYTE_ENABLE`](#opt-multi-byte-enable)) |
-| [`bool SSFBFifoPeekBytes(fifo, outBytes, outBytesSize, outBytesLen)`](#ssfbfifopeekbytes) | Peek at multiple bytes (requires [`SSF_BFIFO_MULTI_BYTE_ENABLE`](#opt-multi-byte-enable)) |
-| [`bool SSFBFifoGetBytes(fifo, outBytes, outBytesSize, outBytesLen)`](#ssfbfifogetbytes) | Get multiple bytes (requires [`SSF_BFIFO_MULTI_BYTE_ENABLE`](#opt-multi-byte-enable)) |
-| [`SSF_BFIFO_IS_EMPTY(fifo)`](#ssf-bfifo-is-empty) | Macro: true if FIFO is empty (no bounds check) |
-| [`SSF_BFIFO_IS_FULL(fifo)`](#ssf-bfifo-is-full) | Macro: true if FIFO is full (no bounds check) |
-| [`SSF_BFIFO_PUT_BYTE(fifo, b)`](#ssf-bfifo-put-byte) | Macro: put one byte (no overflow check, asserts post-put) |
-| [`SSF_BFIFO_GET_BYTE(fifo, b)`](#ssf-bfifo-get-byte) | Macro: get one byte (asserts non-empty, no check) |
+|------------------|-------------|
+| [`void SSFBFifoInit(fifo, fifoSize, buffer, bufferSize)`](#ssfbfifoinit) | Initialize |
+| [`void SSFBFifoDeInit(fifo)`](#ssfbfifodeinit) | De-initialize |
+| [`void SSFBFifoPutByte(fifo, inByte)`](#ssfbfifoputbyte) | Put one byte |
+| [`bool SSFBFifoPeekByte(fifo, outByte)`](#ssfbfifopeekbyte) | Peek at the next byte |
+| [`bool SSFBFifoGetByte(fifo, outByte)`](#ssfbfifogetbyte) | Get one byte |
+| [`bool SSFBFifoIsEmpty(fifo)`](#ssfbfifoisempty) | Is it empty? |
+| [`bool SSFBFifoIsFull(fifo)`](#ssfbfifoisfull) | Is it full? |
+| [`ssfbf_uint_t SSFBFifoSize(fifo)`](#ssfbfifosize) | Capacity |
+| [`ssfbf_uint_t SSFBFifoLen(fifo)`](#ssfbfifolen) | Bytes stored |
+| [`ssfbf_uint_t SSFBFifoUnused(fifo)`](#ssfbfifounused) | Bytes free |
+| [`void SSFBFifoPutBytes(fifo, inBytes, inBytesLen)`](#ssfbfifoputbytes) | Put several bytes¹ |
+| [`bool SSFBFifoPeekBytes(fifo, outBytes, outBytesSize, outBytesLen)`](#ssfbfifopeekbytes) | Peek at several bytes¹ |
+| [`bool SSFBFifoGetBytes(fifo, outBytes, outBytesSize, outBytesLen)`](#ssfbfifogetbytes) | Get several bytes¹ |
+| [`SSF_BFIFO_IS_EMPTY(fifo)`](#ssf-bfifo-is-empty) | Macro: is it empty? |
+| [`SSF_BFIFO_IS_FULL(fifo)`](#ssf-bfifo-is-full) | Macro: is it full? |
+| [`SSF_BFIFO_PUT_BYTE(fifo, b)`](#ssf-bfifo-put-byte) | Macro: put one byte |
+| [`SSF_BFIFO_GET_BYTE(fifo, b)`](#ssf-bfifo-get-byte) | Macro: get one byte |
+
+¹ Only when [`SSF_BFIFO_MULTI_BYTE_ENABLE`](#opt-multi-byte-enable) is `1`.
 
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| `ssfbf_uint_t` | Typedef | FIFO index type; `uint8_t` when [`SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE`](#opt-max-bfifo-size) <= 255, `uint16_t` up to 65535, `uint32_t` otherwise |
-| <a id="type-ssfbfifo-t"></a>`SSFBFifo_t` | Struct | FIFO instance; pass by pointer to all API functions. Do not access fields directly |
-| `SSF_BFIFO_255` | Constant | Value `255`; pass as `fifoSize` to [`SSFBFifoInit()`](#ssfbfifoinit) for a 255-byte FIFO |
-| `SSF_BFIFO_65535` | Constant | Value `65535`; pass as `fifoSize` to [`SSFBFifoInit()`](#ssfbfifoinit) for a 65535-byte FIFO (requires [`SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE`](#opt-max-bfifo-size) >= 65535) |
+| `ssfbf_uint_t` | Typedef | Index and length type: `uint8_t` if [`SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE`](#opt-max-bfifo-size) `≤ 255` or the runtime size is `255`, else `uint32_t` |
+| <a id="type-ssfbfifo-t"></a>`SSFBFifo_t` | Struct | FIFO; opaque |
+| `SSF_BFIFO_255` | Constant | `255` — a `fifoSize` |
+| `SSF_BFIFO_65535` | Constant | `65535` — a `fifoSize`; needs [`SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE`](#opt-max-bfifo-size) `≥ 65535` |
 
 <a id="function-reference"></a>
 
@@ -104,18 +105,16 @@ void SSFBFifoInit(SSFBFifo_t *fifo,
                   uint32_t bufferSize);
 ```
 
-Initializes a byte FIFO over a caller-supplied buffer. The buffer must be exactly `fifoSize + 1`
-bytes to allow the full `fifoSize` bytes of capacity (one byte is used internally to distinguish
-full from empty).
+Initializes `fifo` over `buffer` with capacity `fifoSize`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to the FIFO structure to initialize. Must not be `NULL`. |
-| `fifoSize` | in | `uint32_t` | Desired FIFO capacity in bytes. Must not exceed [`SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE`](#opt-max-bfifo-size). Use `SSF_BFIFO_255` (255) or `SSF_BFIFO_65535` (65535) as appropriate. |
-| `buffer` | in | `uint8_t *` | Caller-supplied backing buffer. Must not be `NULL`. Must be at least `fifoSize + 1` bytes. |
-| `bufferSize` | in | `uint32_t` | Allocated size of `buffer`. Must equal `fifoSize + 1`. |
+| `fifo` | out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | FIFO, not initialized. Non-`NULL`. |
+| `fifoSize` | in | `uint32_t` | Capacity, `> 0`, `≤` [`SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE`](#opt-max-bfifo-size), and of the [runtime size](#opt-runtime-bfifo-size) form |
+| `buffer` | in | `uint8_t *` | Storage. Non-`NULL`. |
+| `bufferSize` | in | `uint32_t` | Size of `buffer`, `≥ fifoSize + 1` |
 
-**Returns:** Nothing.
+**Returns:** nothing; invalid arguments trap via `SSF_REQUIRE`.
 
 **Example:**
 
@@ -125,7 +124,7 @@ SSFBFifo_t bf;
 uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
 
 SSFBFifoInit(&bf, SSF_BFIFO_255, bfBuffer, sizeof(bfBuffer));
-/* bf is ready for use with 255 bytes of capacity */
+/* 255 bytes of capacity */
 ```
 
 ---
@@ -138,15 +137,13 @@ SSFBFifoInit(&bf, SSF_BFIFO_255, bfBuffer, sizeof(bfBuffer));
 void SSFBFifoDeInit(SSFBFifo_t *fifo);
 ```
 
-De-initializes a byte FIFO, clearing its internal magic marker.
+De-initializes `fifo`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to the FIFO to de-initialize. Must not be `NULL`. |
+| `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
 
-**Returns:** Nothing.
-
-<a id="ex-deinit"></a>
+**Returns:** nothing.
 
 **Example:**
 
@@ -157,7 +154,6 @@ uint8_t bfBuffer[SSF_BFIFO_255 + 1ul];
 
 SSFBFifoInit(&bf, SSF_BFIFO_255, bfBuffer, sizeof(bfBuffer));
 SSFBFifoDeInit(&bf);
-/* bf is no longer valid */
 ```
 
 ---
@@ -171,15 +167,14 @@ void SSFBFifoPutByte(SSFBFifo_t *fifo,
                      uint8_t inByte);
 ```
 
-Puts one byte into the FIFO. Asserts if the FIFO is full. Call `SSFBFifoIsFull()` or check
-`SSF_BFIFO_IS_FULL()` before calling.
+Appends `inByte`. Traps if the FIFO is full.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. Must not be full. |
-| `inByte` | in | `uint8_t` | Byte to insert into the FIFO. |
+| `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Not full. Non-`NULL`. |
+| `inByte` | in | `uint8_t` | Byte |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -193,7 +188,6 @@ SSFBFifoInit(&bf, SSF_BFIFO_255, bfBuffer, sizeof(bfBuffer));
 if (SSFBFifoIsFull(&bf) == false)
 {
     SSFBFifoPutByte(&bf, 0xA5u);
-    /* FIFO now contains one byte */
 }
 ```
 
@@ -208,15 +202,14 @@ bool SSFBFifoPeekByte(const SSFBFifo_t *fifo,
                       uint8_t *outByte);
 ```
 
-Reads the next byte from the FIFO without consuming it. The byte remains in the FIFO and will
-be returned again on the next peek or get.
+Reads the next byte without removing it.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. |
-| `outByte` | out | `uint8_t *` | Receives the next byte. Must not be `NULL`. |
+| `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
+| `outByte` | out | `uint8_t *` | Next byte. Non-`NULL`. |
 
-**Returns:** `true` if a byte was available and written to `outByte`; `false` if the FIFO is empty.
+**Returns:** `true` if a byte was read; `false` if empty.
 
 **Example:**
 
@@ -231,7 +224,7 @@ SSFBFifoPutByte(&bf, 0xA5u);
 
 if (SSFBFifoPeekByte(&bf, &b))
 {
-    /* b == 0xA5, byte is still in FIFO */
+    /* b == 0xA5, still in the FIFO */
 }
 ```
 
@@ -246,14 +239,14 @@ bool SSFBFifoGetByte(SSFBFifo_t *fifo,
                      uint8_t *outByte);
 ```
 
-Removes and returns the next byte from the FIFO.
+Removes and returns the next byte.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. |
-| `outByte` | out | `uint8_t *` | Receives the consumed byte. Must not be `NULL`. |
+| `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
+| `outByte` | out | `uint8_t *` | Next byte. Non-`NULL`. |
 
-**Returns:** `true` if a byte was available and written to `outByte`; `false` if the FIFO is empty.
+**Returns:** `true` if a byte was read; `false` if empty.
 
 **Example:**
 
@@ -268,7 +261,7 @@ SSFBFifoPutByte(&bf, 0xA5u);
 
 if (SSFBFifoGetByte(&bf, &b))
 {
-    /* b == 0xA5, byte has been removed from FIFO */
+    /* b == 0xA5 */
 }
 /* SSFBFifoIsEmpty(&bf) == true */
 ```
@@ -283,13 +276,13 @@ if (SSFBFifoGetByte(&bf, &b))
 bool SSFBFifoIsEmpty(const SSFBFifo_t *fifo);
 ```
 
-Returns `true` if the FIFO contains no bytes. Performs full argument validation; use `SSF_BFIFO_IS_EMPTY()` in interrupt-sensitive code paths where overhead must be minimized.
+Checked form of [`SSF_BFIFO_IS_EMPTY()`](#ssf-bfifo-is-empty).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. |
+| `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
 
-**Returns:** `true` if the FIFO is empty; `false` otherwise.
+**Returns:** `true` if empty.
 
 **Example:**
 
@@ -315,13 +308,13 @@ SSFBFifoIsEmpty(&bf);   /* returns false */
 bool SSFBFifoIsFull(const SSFBFifo_t *fifo);
 ```
 
-Returns `true` if the FIFO has no space for additional bytes. Performs full argument validation; use `SSF_BFIFO_IS_FULL()` in interrupt-sensitive code paths where overhead must be minimized.
+Checked form of [`SSF_BFIFO_IS_FULL()`](#ssf-bfifo-is-full).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. |
+| `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
 
-**Returns:** `true` if the FIFO is full; `false` otherwise.
+**Returns:** `true` if full.
 
 **Example:**
 
@@ -348,13 +341,11 @@ SSFBFifoIsFull(&bf);   /* returns true */
 ssfbf_uint_t SSFBFifoSize(const SSFBFifo_t *fifo);
 ```
 
-Returns the total capacity of the FIFO in bytes. `ssfbf_uint_t` is `uint8_t`, `uint16_t`, or `uint32_t` depending on [`SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE`](#opt-max-bfifo-size).
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. |
+| `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
 
-**Returns:** Total FIFO capacity in bytes (the `fifoSize` value passed to `SSFBFifoInit()`).
+**Returns:** the capacity (`fifoSize` from Init).
 
 **Example:**
 
@@ -377,13 +368,11 @@ SSFBFifoSize(&bf);   /* returns 255 */
 ssfbf_uint_t SSFBFifoLen(const SSFBFifo_t *fifo);
 ```
 
-Returns the number of bytes currently stored in the FIFO. `ssfbf_uint_t` is `uint8_t`, `uint16_t`, or `uint32_t` depending on [`SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE`](#opt-max-bfifo-size).
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. |
+| `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
 
-**Returns:** Number of bytes currently stored in the FIFO.
+**Returns:** bytes stored.
 
 **Example:**
 
@@ -408,13 +397,11 @@ SSFBFifoLen(&bf);   /* returns 2 */
 ssfbf_uint_t SSFBFifoUnused(const SSFBFifo_t *fifo);
 ```
 
-Returns the number of free bytes remaining in the FIFO. `ssfbf_uint_t` is `uint8_t`, `uint16_t`, or `uint32_t` depending on [`SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE`](#opt-max-bfifo-size).
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. |
+| `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
 
-**Returns:** Number of free bytes remaining in the FIFO (`Size - Len`).
+**Returns:** bytes free (`Size − Len`).
 
 **Example:**
 
@@ -442,15 +429,15 @@ void SSFBFifoPutBytes(SSFBFifo_t *fifo,
                       uint32_t inBytesLen);
 ```
 
-Puts multiple bytes into the FIFO. Asserts if the FIFO does not have enough free space. Requires [`SSF_BFIFO_MULTI_BYTE_ENABLE`](#opt-multi-byte-enable).
+Appends `inBytesLen` bytes. Traps if they do not fit.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. |
-| `inBytes` | in | `const uint8_t *` | Buffer of bytes to put into the FIFO. Must not be `NULL`. |
-| `inBytesLen` | in | `uint32_t` | Number of bytes to put. FIFO must have at least this many free bytes. |
+| `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
+| `inBytes` | in | `const uint8_t *` | Bytes. Non-`NULL`. |
+| `inBytesLen` | in | `uint32_t` | Count, `≤` [`SSFBFifoUnused()`](#ssfbfifounused) |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -465,7 +452,6 @@ SSFBFifoInit(&bf, SSF_BFIFO_255, bfBuffer, sizeof(bfBuffer));
 if (SSFBFifoUnused(&bf) >= sizeof(data))
 {
     SSFBFifoPutBytes(&bf, data, sizeof(data));
-    /* FIFO now contains 3 bytes */
 }
 ```
 
@@ -483,16 +469,16 @@ bool SSFBFifoPeekBytes(const SSFBFifo_t *fifo,
                        uint32_t *outBytesLen);
 ```
 
-Copies up to `outBytesSize` bytes from the FIFO without consuming them. Requires [`SSF_BFIFO_MULTI_BYTE_ENABLE`](#opt-multi-byte-enable).
+Copies up to `outBytesSize` bytes without removing them.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. |
-| `outBytes` | out | `uint8_t *` | Buffer receiving bytes. Must not be `NULL`. |
-| `outBytesSize` | in | `uint32_t` | Allocated size of `outBytes`. |
-| `outBytesLen` | out (opt) | `uint32_t *` | If not `NULL`, receives the number of bytes written to `outBytes`. |
+| `fifo` | in | [`const SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
+| `outBytes` | out | `uint8_t *` | Bytes. Non-`NULL`. |
+| `outBytesSize` | in | `uint32_t` | Size of `outBytes` |
+| `outBytesLen` | out | `uint32_t *` | Bytes copied. Non-`NULL`. |
 
-**Returns:** `true` if at least one byte was transferred; `false` if the FIFO was empty.
+**Returns:** `true` if any byte was copied; `false` if empty.
 
 **Example:**
 
@@ -509,7 +495,7 @@ SSFBFifoPutBytes(&bf, data, sizeof(data));
 
 if (SSFBFifoPeekBytes(&bf, out, sizeof(out), &outLen))
 {
-    /* outLen == 3, out[0..2] == {0x01, 0x02, 0x03}, bytes still in FIFO */
+    /* outLen == 3, out[0..2] == {0x01, 0x02, 0x03}, still in the FIFO */
 }
 ```
 
@@ -527,16 +513,16 @@ bool SSFBFifoGetBytes(SSFBFifo_t *fifo,
                       uint32_t *outBytesLen);
 ```
 
-Removes and copies up to `outBytesSize` bytes from the FIFO. Requires [`SSF_BFIFO_MULTI_BYTE_ENABLE`](#opt-multi-byte-enable).
+Removes up to `outBytesSize` bytes.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. |
-| `outBytes` | out | `uint8_t *` | Buffer receiving bytes. Must not be `NULL`. |
-| `outBytesSize` | in | `uint32_t` | Allocated size of `outBytes`. |
-| `outBytesLen` | out (opt) | `uint32_t *` | If not `NULL`, receives the number of bytes written to `outBytes`. |
+| `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Non-`NULL`. |
+| `outBytes` | out | `uint8_t *` | Bytes. Non-`NULL`. |
+| `outBytesSize` | in | `uint32_t` | Size of `outBytes` |
+| `outBytesLen` | out | `uint32_t *` | Bytes removed. Non-`NULL`. |
 
-**Returns:** `true` if at least one byte was transferred; `false` if the FIFO was empty.
+**Returns:** `true` if any byte was removed; `false` if empty.
 
 **Example:**
 
@@ -553,7 +539,7 @@ SSFBFifoPutBytes(&bf, data, sizeof(data));
 
 if (SSFBFifoGetBytes(&bf, out, sizeof(out), &outLen))
 {
-    /* outLen == 3, out[0..2] == {0x01, 0x02, 0x03}, bytes removed from FIFO */
+    /* outLen == 3, out[0..2] == {0x01, 0x02, 0x03} */
 }
 /* SSFBFifoIsEmpty(&bf) == true */
 ```
@@ -564,10 +550,8 @@ if (SSFBFifoGetBytes(&bf, out, sizeof(out), &outLen))
 
 ### [↑](#functions) [High-Performance Macros](#functions)
 
-Direct field-access macros for use in interrupt service routines where function call overhead is
-unacceptable. Always check `SSF_BFIFO_IS_FULL()` before `SSF_BFIFO_PUT_BYTE()` and
-`SSF_BFIFO_IS_EMPTY()` before `SSF_BFIFO_GET_BYTE()`; the macros do not perform overflow or underflow
-checks and are not thread safe by themselves.
+Unchecked macros for interrupt handlers: they read the fields directly and skip the argument
+checks.
 
 ---
 
@@ -580,14 +564,11 @@ checks and are not thread safe by themselves.
 #define SSF_BFIFO_IS_EMPTY(fifo)
 ```
 
-Returns true if the FIFO contains no bytes. Directly compares the head and tail indices without
-argument validation.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. |
+| `fifo` | in | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO |
 
-**Returns:** Non-zero (true) if the FIFO is empty; zero (false) otherwise.
+**Returns:** non-zero if empty.
 
 **Example:**
 
@@ -600,7 +581,7 @@ SSFBFifoInit(&bf, SSF_BFIFO_255, bfBuffer, sizeof(bfBuffer));
 
 if (SSF_BFIFO_IS_EMPTY(&bf) == false)
 {
-    /* FIFO has data to process */
+    /* has data */
 }
 ```
 
@@ -615,14 +596,11 @@ if (SSF_BFIFO_IS_EMPTY(&bf) == false)
 #define SSF_BFIFO_IS_FULL(fifo)
 ```
 
-Returns true if the FIFO has no space for additional bytes. Directly inspects the head and tail
-indices without argument validation.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. |
+| `fifo` | in | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO |
 
-**Returns:** Non-zero (true) if the FIFO is full; zero (false) otherwise.
+**Returns:** non-zero if full.
 
 **Example:**
 
@@ -635,7 +613,7 @@ SSFBFifoInit(&bf, SSF_BFIFO_255, bfBuffer, sizeof(bfBuffer));
 
 if (SSF_BFIFO_IS_FULL(&bf) == false)
 {
-    /* FIFO has space for at least one more byte */
+    /* has room */
 }
 ```
 
@@ -651,15 +629,14 @@ if (SSF_BFIFO_IS_FULL(&bf) == false)
                            inByte)
 ```
 
-Writes one byte into the FIFO and advances the head index. Asserts via `SSF_ENSURE()` that the FIFO
-did not overflow after the write. Always check `SSF_BFIFO_IS_FULL()` before calling.
+Appends `inByte`; traps (`SSF_ENSURE`) if the FIFO was full.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. Must not be full. |
-| `inByte` | in | `uint8_t` | Byte to write into the FIFO. |
+| `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Not full. |
+| `inByte` | in | `uint8_t` | Byte |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -689,15 +666,14 @@ if (SSF_BFIFO_IS_FULL(&bf) == false)
                            outByte)
 ```
 
-Reads and removes one byte from the FIFO and advances the tail index. Asserts via `SSF_REQUIRE()`
-that the FIFO is not empty before reading. Always check `SSF_BFIFO_IS_EMPTY()` before calling.
+Removes the next byte into the variable `outByte`; traps (`SSF_REQUIRE`) if empty.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Pointer to an initialized FIFO. Must not be `NULL`. Must not be empty. |
-| `outByte` | out | `uint8_t` | Variable that receives the byte read from the FIFO. |
+| `fifo` | in-out | [`SSFBFifo_t *`](#type-ssfbfifo-t) | Initialized FIFO. Not empty. |
+| `outByte` | out | `uint8_t` | Variable (an lvalue, not a pointer) |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 

@@ -773,6 +773,7 @@ static void IdleHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
         break;
     }
 }
+```
 
 <a id="detailed-example"></a>
 

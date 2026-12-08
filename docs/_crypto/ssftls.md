@@ -255,7 +255,7 @@ driving the handshake themselves will need. Grouped logically:
 |---|----------|-------------|
 | [e.g.](#ex-keyschedule) | [`void SSFTLSHkdfExpandLabel(hash, secret, secretLen, labelStr, context, contextLen, out, outLen)`](#ssftlshkdfexpandlabel) | RFC 8446 §7.1 `HKDF-Expand-Label` |
 | [e.g.](#ex-keyschedule) | [`void SSFTLSDeriveSecret(hash, secret, secretLen, labelStr, transcriptHash, transcriptHashLen, out, outLen)`](#ssftlsderivesecret) | RFC 8446 §7.1 `Derive-Secret` |
-| [e.g.](#ex-keyschedule) | [`void SSFTLSDeriveTrafficKeys(hash, trafficSecret, trafficSecretLen, key, keyLen, iv, ivLen)`](#ssftlsderivetrafficKeys) | RFC 8446 §7.3 traffic-key + IV derivation |
+| [e.g.](#ex-keyschedule) | [`void SSFTLSDeriveTrafficKeys(hash, trafficSecret, trafficSecretLen, key, keyLen, iv, ivLen)`](#ssftlsderivetraffickeys) | RFC 8446 §7.3 traffic-key + IV derivation |
 | [e.g.](#ex-finished) | [`void SSFTLSComputeFinished(hash, baseKey, baseKeyLen, transcriptHash, transcriptHashLen, verifyData, verifyDataLen)`](#ssftlscomputefinished) | Finished `verify_data` = `HMAC(finished_key, transcript_hash)` |
 
 **[Transcript hash](#transcript-hash)**
@@ -321,7 +321,7 @@ context. Use this at every Derive-Secret site in the key schedule (e.g., derivin
 `c_hs_traffic`, `s_hs_traffic`, `c_ap_traffic_0`, `s_ap_traffic_0`, `exp_master`,
 `res_master`).
 
-<a id="ssftlsderivetrafficKeys"></a>
+<a id="ssftlsderivetraffickeys"></a>
 ```c
 void SSFTLSDeriveTrafficKeys(SSFHMACHash_t hash,
                              const uint8_t *trafficSecret, size_t trafficSecretLen,
@@ -475,7 +475,7 @@ void SSFTLSRecordStateInit(SSFTLSRecordState_t *state, uint16_t cipherSuite,
                            const uint8_t *key, size_t keyLen,
                            const uint8_t *iv, size_t ivLen);
 ```
-Populate `state` with the traffic key (from [`SSFTLSDeriveTrafficKeys`](#ssftlsderivetrafficKeys))
+Populate `state` with the traffic key (from [`SSFTLSDeriveTrafficKeys`](#ssftlsderivetraffickeys))
 and zero the sequence counter. Create one `SSFTLSRecordState_t` per direction (client→server
 and server→client) and re-initialise after each key update — do not reuse a state across
 a re-key.

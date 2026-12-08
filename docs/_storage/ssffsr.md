@@ -2,15 +2,9 @@
 
 [SSF](../../README.md) | [Storage](../../_storage/README.md)
 
-A record log for event and data logging on NOR flash: SPI NOR or the MCU's own flash. The app
-appends records of 1 to `SSF_FSR_MAX_RECORD` bytes. Each Append is atomic and durable when it
-returns. Readers read whole records from the oldest, from the end, or from a consumer's
-service cursor. The cursor records, power-fail safe, how far a consumer (an uploader, say) has
-handled the log, so after a reboot it resumes where it left off. The volume is a ring: when it
-is full the oldest sector is dropped, and a reader that falls behind is told so. Sectors are
-erased in strict rotation, so wear is even for any write pattern. Every record carries a
-CRC-32, or with encryption an AES-CMAC tag over AES-CTR ciphertext. The module uses no heap:
-all state lives in caller-owned volume and reader structs.
+Power-fail-safe record log for SPI NOR or MCU flash: atomic, durable appends of 1 to
+`SSF_FSR_MAX_RECORD` bytes in a ring with even wear, readers from the oldest record, the end or a
+consumer's persistent service cursor, and an optional AES-CTR/AES-CMAC encryption. No heap.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Usage](#usage) | [Encryption](#encryption) | [Porting](#porting) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -30,106 +24,60 @@ all state lives in caller-owned volume and reader structs.
 
 ## [↑](#ssffsr--power-fail-safe-flash-record-log) Notes
 
-- **Volumes.** A volume is `sectorCount` consecutive erase sectors of one device, at least
-  `SSF_FSR_MIN_SECTORS` (3) and at most 4 GB in all. The app chooses the count at
-  `SSFFSRFormat()` and gives the same count to `SSFFSRMount()`. Sector size, program unit and
-  the largest record are compile-time options shared by every volume in a build. A volume
-  holds one stream; several logs are several volumes on separate sector ranges.
-- **The ring.** Sectors fill in turn. A record never spans sectors: when the next record does
-  not fit, the rest of the sector stays blank and the next sector opens. The sector after the
-  one being written is kept erased ahead, so opening a sector never waits for an erase first;
-  the following sector is erased after the record is on flash. Opening a sector drops the
-  oldest one when the ring is full. The volume therefore keeps between `sectorCount - 2` and
-  `sectorCount - 1` sectors of records (see [Sizing and lifetime](#ex-sizing)).
-- **Records.** One `SSFFSRAppend()` writes one record of 1 to `SSF_FSR_MAX_RECORD` bytes.
-  There is no splitting, update or delete: records are read back exactly as appended, oldest
-  first. On flash each record has an 8-byte header and a 4-byte CRC-32 (a 16-byte tag when
-  encrypted) and is padded to `SSF_FSR_PROGRAM_UNIT`.
-- **Offsets.** Every record has a 64-bit logical offset that only increases and is never
-  reused, across sector opens, `SSFFSRReset()` and `SSFFSRFormat()`. `SSFFSRStat()` reports
-  the window from `startOffset` (the oldest record) to `endOffset` (after the newest). Offsets
-  count flash bytes (headers, checks and padding included), not payload.
-- **Readers.** A reader is a caller-owned struct holding a position. It starts at the oldest
-  record, at the end (only records appended later), or at a consumer's service cursor, and
-  reads whole records forward. Readers are not registered with the volume: any number can
-  run, an abandoned one costs nothing, and none needs a deinit. A reader belongs to the mount
-  it was initialized on; after `SSFFSRUnmount()` it is invalid. `SSFFSRTell()` gives its
-  position, the offset of its next record.
-- **Service tracking.** Up to `SSF_FSR_MAX_CONSUMERS` consumers each have a service cursor
-  that persists across power cuts. Records before the cursor are serviced. Reading does not
-  service anything: the app calls `SSFFSRService()` with a reader's `SSFFSRTell()` after it
-  has handled the records (for example, after an upload is acknowledged). A cut between
-  handling and `SSFFSRService()` delivers those records again: delivery is at least once,
-  never skipped. Servicing is in order only. Each call that moves a cursor writes one small
-  service record (20 bytes at `SSF_FSR_PROGRAM_UNIT` 1, 32 encrypted), so service once per
-  batch, not per record. The ring drops the oldest sector whether or not it is serviced; a
-  consumer that falls behind reads `LOST` first.
-- **Durability.** `SSFFSRAppend()` returns after the record is programmed and read back. A cut
-  during an Append loses at most that record; every record before it is kept. A cut in the
-  middle of a record's program closes that sector: the next Append opens a new one, so the
-  rest of the sector stays unused. Mount never shows a partly written record; a record
-  whose program finished may be shown even if power failed before the call returned.
-- **Mount reads only.** `SSFFSRMount()` reads every sector header and walks the newest
-  sector's records, checking the last one and that the rest of the sector is blank. It never
-  programs or erases, so a reboot loop cannot wear the flash. Damaged records never fail
-  Mount: readers report them.
-- **Bit decay.** A bit that flips after a write (retention loss, disturb) is never returned as
-  data. What it costs depends on where it lands:
-  - In a record's payload or check: that record reads as `CORRUPT` (`AUTH_FAIL` encrypted).
-  - In a record's header: the reader cannot find the next record, so the rest of that sector
-    reads as one `CORRUPT` (the bytes skipped are the change in `SSFFSRTell()`).
-  - In the header of a sector inside the window: that sector and every older one leave the
-    window, and readers there get `LOST`.
-  - In the newest sector's header: that sector's records are lost. Mount takes the sector
-    before it as the newest and makes the next open skip a sequence number, so encrypted
-    records never reuse a nonce. Not covered: that flip followed by a cut between the next
-    open's erase and its header program, or a second flip in that flagged header.
-  Sector headers are stored once; the per-record CRC limits most flips to one record.
-- **Wear.** Sectors are erased in strict rotation, so every sector of a volume wears equally
-  for any write pattern; no erase counts are kept or reported. Across volumes wear is not
-  levelled: size a busy log for its lifetime (see [Sizing and lifetime](#ex-sizing)). Mount
-  cannot tell whether the spare's erase finished, so the first sector open after each Mount
-  erases it again: at most one extra erase per boot.
-- **Flash rules.** Between erases every program unit is programmed at most once, and records
-  are padded to `SSF_FSR_PROGRAM_UNIT`. The module works on MCU flash with ECC that forbids
-  reprogramming a word and on serial NOR with partial-page limits.
-- **Not for firmware images.** A downloaded image belongs in a raw slot in the bootloader's own
-  format, which the bootloader reads without file-system code.
-- **Errors.** Each call returns `bool` and, through an optional `outcomeOpt`, an
-  `SSFFSROutcome_t`. `true` means the call did what its name says; `false` means it did not,
-  and the outcome says why. Programming errors (`NULL` pointers, a volume that is not
-  mounted, a reader of another volume or mount, a record of 0 or more than
-  `SSF_FSR_MAX_RECORD` bytes, a service offset that is not a record boundary) are DBC
-  asserts.
+- **Volumes:** `sectorCount` consecutive erase sectors of one device, `SSF_FSR_MIN_SECTORS` (3)
+  or more and at most 4 GB, the same count at Format and Mount. One stream per volume; sector size,
+  program unit and largest record are build-wide.
+- **The ring:** a record never spans sectors. The sector after the current one is kept erased;
+  opening a sector drops the oldest when the ring is full. A volume keeps `sectorCount - 2` to
+  `sectorCount - 1` sectors of records ([sizing](#ex-sizing)).
+- **Records** are read back exactly as appended, oldest first; no update or delete. Each has an
+  8-byte header and a CRC-32 (16-byte tag when encrypted) and is padded to `SSF_FSR_PROGRAM_UNIT`.
+- **Offsets:** each record has a 64-bit logical offset that only increases, even across Reset and
+  Format. Offsets count flash bytes (overhead included), not payload.
+- **Readers** are caller-owned positions, not registered with the volume: any number, no deinit.
+  A reader is valid only for the mount it was initialized on.
+- **Service cursors:** each of `SSF_FSR_MAX_CONSUMERS` consumers has a persistent cursor; records
+  before it are serviced. Reading services nothing: call `SSFFSRService()` with the reader's
+  `SSFFSRTell()` once the records are handled. A cut in between delivers them again (at least
+  once, never skipped). Each cursor move writes a small record, so service per batch. The ring
+  drops old sectors serviced or not; a consumer that falls behind reads `LOST`.
+- **Durability:** Append, Service and Reset are complete on flash when they return; power may be
+  removed at any time and Unmount writes nothing. A cut during an Append loses at most that record.
+- **Mount only reads**, so a reboot loop cannot wear the flash. Damaged records never fail Mount.
+- **Bit decay** is never returned as data. A flip in a record reads as `CORRUPT` (`AUTH_FAIL`
+  encrypted); in a record header, the rest of that sector reads as one `CORRUPT`; in a sector
+  header in the window, that sector and older ones become `LOST`; in the newest sector header,
+  that sector's records are lost.
+- **Wear:** strict rotation wears a volume's sectors equally; volumes are not levelled against
+  each other. The first sector open after each Mount erases the spare again (one extra erase per
+  boot at most).
+- **Flash rules:** each program unit is programmed once between erases, so MCU flash with ECC and
+  serial NOR with partial-page limits both work.
+- **Not for firmware images:** keep those in the bootloader's own raw slot.
+- **Errors:** each call returns `bool`, and the optional `outcomeOpt` says why. Programming errors
+  (`NULL`, not mounted, a reader of another mount, a bad record length, a service offset off a
+  record boundary) trap via `SSF_REQUIRE`.
 
   | Outcome | Returned by | Meaning |
   |---------|-------------|---------|
   | `OK` | all | Done. |
   | `UNCHANGED` | `Service`, `Reset` (true) | Nothing new to record; no flash activity. |
-  | `END` | `ReadRecord` (false) | No record yet; the reader did not move. Call again after more Appends. |
+  | `END` | `ReadRecord` (false) | No record yet; the reader did not move. |
   | `BUF_TOO_SMALL` | `ReadRecord` (false) | Nothing copied, the reader did not move; `*recordLen` is the record's length. |
   | `LOST` | `ReadRecord` (false) | The reader's record was dropped (ring or `Reset`); the reader moved to the oldest record. |
   | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks and was skipped. |
   | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication and was skipped; the buffer is zeroed. |
   | `DEVICE` | `Format`, `Append`, `Reset`, `Service` (false) | A program or erase failed (read-back verify included). |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
-  | `MISMATCH` | `Mount` (false); `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: formatted with another geometry or format version. Others: the sequence or offset counters are exhausted (not reachable in practice). |
+  | `MISMATCH` | `Mount` (false); `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: another geometry or format version. Others: counters exhausted (not reachable in practice). |
   | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. |
 
-  After `LOST`, `CORRUPT` or `AUTH_FAIL` the reader has moved on: the next call continues.
-- **Threads.** With `SSF_CONFIG_ENABLE_THREAD_SUPPORT` set to `1`, each mounted volume has its
-  own mutex, held for the whole of every call. Calls on one volume from several threads are
-  then safe; a slow reader never blocks the writer for longer than one call. Rules:
-  - No call may overlap the volume's `SSFFSRMount()` or `SSFFSRUnmount()`.
-  - A reader is used by one thread at a time. It may be handed to another thread between
-    calls (for example, a reading thread and an uploader that services with its Tell).
-  - `SSFFSRFormat()` takes no lock: never format a device range while a volume is mounted on
-    it.
-  - Two volumes on one device share its bus, and the per-volume locks do not serialize it:
-    the port must lock the bus (see [Porting](#porting)).
-  - Never call from an interrupt handler: every call may block on flash.
-- **Power.** Power may be removed at any time. `SSFFSRUnmount()` writes nothing, and every
-  `SSFFSRAppend()`, `SSFFSRService()` and `SSFFSRReset()` is complete when it returns.
+  After `LOST`, `CORRUPT` or `AUTH_FAIL` the reader has moved on: call again.
+- **Threads** (`SSF_CONFIG_ENABLE_THREAD_SUPPORT` `1`): each mounted volume has a mutex held for
+  every call, so one volume may be used from several threads. No call may overlap its Mount or
+  Unmount; a reader is used by one thread at a time; Format takes no lock (never format under a
+  mounted volume); volumes sharing a device need the port to lock the bus. Never call from an
+  interrupt: every call may block on flash.
 
 <a id="usage"></a>
 
@@ -244,9 +192,9 @@ void AppLogDump(SSFFSRVol_t *vol)
 
 <a id="ex-sizing"></a>
 
-**Sizing and lifetime.** Each record takes `RECORD_SIZE = roundup(12 + len, P)` bytes of flash
-(`roundup(24 + len, P)` encrypted), where `P` is `SSF_FSR_PROGRAM_UNIT`; each sector holds
-`SSF_FSR_SECTOR_SIZE - 96` bytes of records after its header. With `N` sectors:
+**Sizing and lifetime.** A record takes `RECORD_SIZE = roundup(12 + len, P)` bytes
+(`roundup(24 + len, P)` encrypted), `P` being `SSF_FSR_PROGRAM_UNIT`; a sector holds
+`SSF_FSR_SECTOR_SIZE - 96` bytes of records. With `N` sectors:
 
 ```text
 history kept     ~= (N - 2) x (SSF_FSR_SECTOR_SIZE - 96) bytes of records, up to one
@@ -257,55 +205,34 @@ sectors opened   ~= (sum of RECORD_SIZE over all records, plus service records)
 payload lifetime ~= rated cycles x N x (SSF_FSR_SECTOR_SIZE - 96) x len / RECORD_SIZE
 ```
 
-For example, 16 sectors of 64 KB at `P` 1, unencrypted, with 200-byte events: each record takes
-212 bytes, so the log keeps about 14 x 65,440 bytes, some 4,300 events. At 100,000 rated
-cycles the volume takes about 99 GB of events: 3 years at 1 KB/s, 30 years at 100 B/s. Ten
-boots a day for those 3 years add about 700 erases per sector, under 1%. The sector tail left
-blank when a record does not fit, and the service records, cost a little more: in long
-simulated runs flash use was 1.01 to 1.10 times the sum of `RECORD_SIZE`, the high end with
-4 KB sectors, 1 KB records and `P` 16. Small events cost more than their payload (a 32-byte
-event takes 44 bytes, 56 encrypted); batch tiny events into one record.
+Example: 16 sectors of 64 KB, `P` 1, unencrypted, 200-byte events (212 bytes each) keep about
+4,300 events; at 100,000 rated cycles that is about 99 GB of events, 3 years at 1 KB/s. Blank
+sector tails and service records add 1 to 10%. Batch tiny events: a 32-byte event takes 44 bytes
+(56 encrypted).
 
 <a id="encryption"></a>
 
 ## [↑](#ssffsr--power-fail-safe-flash-record-log) Encryption
 
-With `SSF_FSR_ENABLE_ENCRYPTION` set to `1`, a volume formatted with a key encrypts and
-authenticates every record. Encryption is chosen per volume at `SSFFSRFormat()`. A build can
-hold both encrypted and unencrypted volumes.
+With `SSF_FSR_ENABLE_ENCRYPTION` `1`, a volume formatted with a key encrypts and authenticates
+every record; the choice is per volume.
 
-- **Construction.** Each record's payload is encrypted with AES-256-CTR and authenticated
-  with a 16-byte AES-CMAC tag (encrypt-then-MAC). The counter block is the sector's sequence
-  number and the record's position in the sector. The tag covers the sequence number, the
-  record's logical offset, its header and the ciphertext, so a record moved, reordered or
-  copied to another place fails.
-- **Keys and salt.** The app passes its 32-byte key to `SSFFSRFormat()` and `SSFFSRMount()`,
-  and 16 random bytes (the salt) to `SSFFSRFormat()`. HKDF-SHA256 derives the CTR key, the
-  CMAC key and an 8-byte key check value from key and salt. The salt and the check value are
-  stored in every sector header, so a wrong key fails `SSFFSRMount()` with
-  `SSF_FSR_OUTCOME_KEY`. The key is never written to flash; the volume holds only the derived
-  keys, and `SSFFSRUnmount()` or a failed `SSFFSRMount()` zeroes them.
-- **Nonces.** Sequence numbers never repeat on a volume, and NOR cannot program a position
-  twice between erases, so each record gets its own keystream with no stored counter, torn
-  Appends included. The salt covers what the sequence cannot: a volume erased outside ssffsr
-  (a chip erase or factory reflash) and formatted again with the same key, or one key used
-  for several volumes. Take the salt from a random source (a hardware RNG or a seeded
-  [`ssfprng`](../_crypto/ssfprng.md)) at each Format.
-- **Reads.** `SSFFSRReadRecord()` verifies the tag over the ciphertext on flash, then decrypts
-  into the caller's buffer. A record that fails returns `false` with
-  `SSF_FSR_OUTCOME_AUTH_FAIL` and its bytes in the buffer zeroed. No plaintext is released
-  before verification, and no record-sized RAM buffer is needed beyond the caller's.
-- **Sizes.** Record lengths are plaintext lengths. Each record takes 12 more bytes of flash
-  (the tag replaces the CRC-32), and logical offsets count them.
-- **What is protected:** record contents (confidential and authenticated) and their place in
-  the stream.
-- **What is not:** record lengths, their number and timing are visible, and so are the
-  sector headers (window start and service cursors, protected by a CRC only): an attacker
-  with flash access can make records read as `LOST` or serviced, but cannot forge them. A
-  copy of an older flash image written back is not detected (no rollback protection), nor is
-  the removal of the newest records. There is no secure delete: `SSFFSRReset()` and
-  `SSFFSRFormat()` leave old ciphertext on flash until the ring erases it. There is no key
-  rotation: format with the new key and log on.
+- **Construction:** AES-256-CTR, then a 16-byte AES-CMAC tag over the sector sequence, the
+  record's offset, its header and the ciphertext, so a moved or reordered record fails.
+- **Keys:** the 32-byte key goes to Format and Mount, and 16 random salt bytes to Format.
+  HKDF-SHA256 derives the CTR and CMAC keys and a key check value stored with the salt in each
+  sector header; a wrong key fails Mount with `KEY`. The key is never written; Unmount and a
+  failed Mount zero the derived keys.
+- **Take the salt from a random source at each Format** (a hardware RNG or seeded
+  [`ssfprng`](../_crypto/ssfprng.md)): it keeps nonces unique when a volume is erased outside
+  ssffsr and reformatted with the same key, or one key serves several volumes.
+- **Reads** verify the tag before decrypting into the caller's buffer; on `AUTH_FAIL` the buffer
+  is zeroed.
+- **Sizes:** lengths are plaintext lengths; each record takes 12 more bytes of flash.
+- **Not protected:** record lengths, count and timing; sector headers (window start and cursors,
+  CRC only), so an attacker with flash access can make records read as `LOST` or serviced but
+  cannot forge them; rollback to an older image; removal of the newest records. No secure delete
+  and no key rotation (format with the new key).
 
 <!-- doccheck: include ssffsr.h -->
 ```c
@@ -330,9 +257,9 @@ bool AppSecureLogStart(SSFFSRVol_t *vol, void *flashCtx, const uint8_t key[SSF_F
 
 ## [↑](#ssffsr--power-fail-safe-flash-record-log) Porting
 
-By default (`SSF_FSR_ENABLE_STORAGE_SIM` `1`) the module runs on [`ssffssim`](ssffssim.md),
-a RAM NOR simulator. On a target, set `SSF_FSR_ENABLE_STORAGE_SIM` to `0` and define three
-macros where `ssffsr.c` sees them, for example below that option in `_opt/ssffsr_opt.h`:
+By default the module runs on [`ssffssim`](ssffssim.md), a RAM NOR simulator. On a target set
+`SSF_FSR_ENABLE_STORAGE_SIM` to `0` and define these macros where `ssffsr.c` sees them (for
+example in `_opt/ssffsr_opt.h`):
 
 | Macro | Returns `false` when |
 |-------|----------------------|
@@ -340,31 +267,18 @@ macros where `ssffsr.c` sees them, for example below that option in `_opt/ssffsr
 | `bool SSF_FSR_PORT_PROGRAM(void *ctx, uint32_t offset, const uint8_t *data, size_t len)` | The program failed. |
 | `bool SSF_FSR_PORT_ERASE(void *ctx, uint32_t offset)` | The erase failed. |
 
-- **`ctx`** is the pointer the app passed to `SSFFSRFormat()` and `SSFFSRMount()`, stored in
-  the volume. Use it to tell volumes and devices apart.
-- **`offset`** is a byte offset within the volume, from 0 to `sectorCount x
-  SSF_FSR_SECTOR_SIZE - 1`. The port adds the volume's base address. Erase offsets are
-  sector-aligned. Program offsets and lengths are multiples of `SSF_FSR_PROGRAM_UNIT`.
-- **Blocking.** Every call blocks until the operation is done. Kick the watchdog inside long
-  erases.
-- **Page splitting is the port's job.** A program can be any unit-aligned length up to a
-  whole record or sector header. On serial NOR whose page program wraps at a page boundary (typically 256
-  bytes), split the call at the boundaries.
-- **ECC errors must not fault.** On parts where an uncorrectable ECC error raises a bus fault
-  or NMI (common on MCU flash), catch it, for example through the flash controller's ECC
-  status, and return `false`. The log treats an unreadable record as `CORRUPT`. A cut during
-  a program can leave a unit with bad ECC, and Mount must be able to read past it.
-- **No verify needed.** The module reads back every program and erase itself.
-- **Shared with ssffs.** The macros have the same form as [`ssffs`](ssffs.md#porting)'s, so one
-  set of port functions can serve both modules, each volume on its own sector range with its
-  own `ctx`. The options of the two modules are independent: set both when they share a
-  device.
-- **Shared bus.** If two volumes share one device, or the flash shares a bus with other
-  drivers, the port must lock the bus: each volume's lock covers only that volume.
-- **Geometry.** `SSF_FSR_SECTOR_SIZE` must equal the erase size the port erases at, and
-  `SSF_FSR_PROGRAM_UNIT` must be the device's smallest program unit (or a multiple of it, up
-  to 16). Mount fails with `SSF_FSR_OUTCOME_MISMATCH` on a volume formatted under other
-  settings.
+- `ctx` is the pointer given to Format and Mount; `offset` is within the volume (the port adds the
+  base). Erase offsets are sector-aligned; program offsets and lengths are multiples of
+  `SSF_FSR_PROGRAM_UNIT`.
+- Calls block until done; kick the watchdog in long erases. No verify is needed: the module reads
+  back every program and erase.
+- **Split programs at page boundaries** on serial NOR; a program may be a whole record or header.
+- **Uncorrectable ECC must return `false`, not fault:** a cut can leave a unit with bad ECC that
+  Mount must read past.
+- The macros match [`ssffs`](ssffs.md#porting)'s, so one port can serve both, each volume on its
+  own range and `ctx`. **Lock the bus in the port** if volumes or drivers share it.
+- `SSF_FSR_SECTOR_SIZE` must be the erase size, and `SSF_FSR_PROGRAM_UNIT` the smallest program
+  unit or a multiple up to 16.
 
 <!-- doccheck: include ssffsr.h -->
 ```c
@@ -421,21 +335,21 @@ bool AppNorPortErase(void *ctx, uint32_t offset)
 
 ## [↑](#ssffsr--power-fail-safe-flash-record-log) Configuration
 
-Options live in [`_opt/ssffsr_opt.h`](../../_opt/ssffsr_opt.h); each may also be set with `-D`.
-They are independent of ssffs's. `SSF_FSR_SECTOR_SIZE` and `SSF_FSR_PROGRAM_UNIT` are recorded
-in every sector header: changing them makes existing volumes fail Mount with `MISMATCH`.
+Options are in [`ssffsr_opt.h`](../../_opt/ssffsr_opt.h), independent of ssffs's.
+`SSF_FSR_SECTOR_SIZE` and `SSF_FSR_PROGRAM_UNIT` are recorded on flash: changing them fails
+Mount with `MISMATCH`.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `SSF_FSR_SECTOR_SIZE` | `65536` | Erase sector size, 512 to 16777216 bytes, a multiple of the program unit. |
-| `SSF_FSR_PROGRAM_UNIT` | `1` | Smallest program unit: 1, 2, 4, 8 or 16 bytes. Records are padded to it. |
-| `SSF_FSR_MAX_RECORD` | `4096` | Largest record in bytes, 1 to 65535; it and its overhead must fit a sector after the header. Sizes no RAM in the module; readers need a buffer this large to take any record. |
-| `SSF_FSR_WORK_BUF_SIZE` | `64` | Stack buffer for chunked reads, verifies and record assembly; a multiple of the program unit. Larger is faster, uses more stack. |
-| `SSF_FSR_MAX_CONSUMERS` | `1` | Consumers with a service cursor, 1 to 4. Headers always hold 4 cursors, so changing it needs no Format. |
-| `SSF_FSR_ENABLE_ENCRYPTION` | `0` | `1` compiles in AES-CTR / AES-CMAC encryption and its dependencies (`1` in the unit-test build). |
-| `SSF_FSR_ENABLE_STORAGE_SIM` | `1` | `1` uses [`ssffssim`](ssffssim.md) as the port; `0` uses the `SSF_FSR_PORT_*` macros. |
-| `SSF_FSR_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test only: `1` runs the decay test on every bit of its volume (slow). |
-| `SSF_FSR_ENDURANCE_TEST` | `0` | Unit test only: `1` runs the long endurance test and prints its wear report (slow). |
+| `SSF_FSR_SECTOR_SIZE` | `65536` | Erase sector size, 512 to 16777216, a multiple of the program unit |
+| `SSF_FSR_PROGRAM_UNIT` | `1` | Program unit: 1, 2, 4, 8 or 16 |
+| `SSF_FSR_MAX_RECORD` | `4096` | Largest record, 1 to 65535; must fit a sector with overhead. Sizes no RAM in the module. |
+| `SSF_FSR_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit; larger is faster |
+| `SSF_FSR_MAX_CONSUMERS` | `1` | Service cursors, 1 to 4; changing it needs no Format |
+| `SSF_FSR_ENABLE_ENCRYPTION` | `0` | `1` adds [encryption](#encryption) and its dependencies, about 1.2 KB here |
+| `SSF_FSR_ENABLE_STORAGE_SIM` | `1` | `1`: [`ssffssim`](ssffssim.md) is the port; `0`: the [`SSF_FSR_PORT_*` macros](#porting) |
+| `SSF_FSR_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test: decay test on every bit (slow) |
+| `SSF_FSR_ENDURANCE_TEST` | `0` | Unit test: endurance test and wear report (slow) |
 
 <a id="resources"></a>
 
@@ -447,20 +361,13 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-------|------------|------------|------|
 | 5.4–6.6 KB | 4 B | 0.6–2.8 KB | — |
 
-- Levers: the low end is `SSF_FSR_ENABLE_ENCRYPTION` `0` and one consumer; the high end is
-  encryption on and 4 consumers. Encryption adds about 1.2 KB here, plus AES-CTR, AES-CMAC,
-  AES, HKDF, HMAC and SHA-2 in their own rows. The static RAM is a counter that ties readers
-  to their mount.
-- Peak stack is ssffsr's own: add your port's program call. Without encryption the peak is
-  `SSFFSRService()` opening a sector to carry the cursor when the current one is full (624 B). With encryption it is
-  `SSFFSRMount()` and `SSFFSRFormat()` deriving keys through HKDF (2.8 KB and 2.5 KB). Static
-  analysis takes the SHA-512 path of HMAC there; the SHA-256 path used is shallower.
-- With `ssffssim` as the port, its program path adds about 420 B (its PRNG draws torn-write
-  patterns): the repository's measurement of that build
-  ([`ranges.py`](../../tools/stack-usage/ranges.py)) is 1.0–2.8 KB.
-- `SSFFSRVol_t` is caller-owned: 136 bytes on Cortex-M4, 200 with encryption, plus a mutex with
-  thread support. `SSFFSRReader_t` is 48 bytes. A reader that takes any record needs a
-  `SSF_FSR_MAX_RECORD`-byte buffer of the app's own.
+- **Levers:** low end without encryption and one consumer; high end with encryption and 4. The
+  4 B of static RAM ties readers to their mount.
+- **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is a
+  Service that opens a sector (624 B); with it, Mount and Format deriving keys (2.8 KB and
+  2.5 KB). With `ssffssim` as the port the measured peak is 1.0–2.8 KB.
+- `SSFFSRVol_t` is 136 bytes (200 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
+  48. A reader that takes any record needs an `SSF_FSR_MAX_RECORD`-byte buffer.
 
 <a id="api-summary"></a>
 
@@ -511,25 +418,20 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
                   const uint8_t *saltOpt, SSFFSROutcome_t *outcomeOpt);
 ```
 
-Creates an empty volume on `sectorCount` sectors. It works on the device directly, needs no
-volume struct, and leaves nothing mounted: call `SSFFSRMount()` afterwards. It works on a
-blank, foreign or mismatched device as well as on an existing log. It reads every header,
-then erases one sector, writes the new head's header after every old record's offset with a
-higher sequence number, and erases the next sector as the spare: two erases, whatever the
-volume's size. Old sectors are erased as the ring reaches them. A cut before the new header
-leaves the old volume intact; after it, the new empty volume.
+Creates an empty volume on the device; nothing is mounted afterwards. Works on blank, foreign or
+existing volumes with two erases, whatever the size; a cut leaves either the old volume or the
+new empty one.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ctxOpt` | in | `void *` | Port context. With `ssffssim`, the `SSFFSSim_t *`, whose geometry must match the build and hold at least `sectorCount` sectors. |
-| `sectorCount` | in | `uint16_t` | `SSF_FSR_MIN_SECTORS` or more; `sectorCount x SSF_FSR_SECTOR_SIZE` at most 4 GB. |
-| `keyOpt` | in | `const uint8_t *` | `NULL` for an unencrypted volume, else the `SSF_FSR_KEY_SIZE`-byte key (needs `SSF_FSR_ENABLE_ENCRYPTION` `1`). |
-| `keyLen` | in | `size_t` | `0` with no key, else `SSF_FSR_KEY_SIZE`. |
-| `saltOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FSR_SALT_SIZE` random bytes (see [Encryption](#encryption)). |
-| `outcomeOpt` | out | `SSFFSROutcome_t *` | Receives the outcome. May be `NULL`. |
+| `ctxOpt` | in | `void *` | Port context; with `ssffssim`, an `SSFFSSim_t *` of the build's geometry |
+| `sectorCount` | in | `uint16_t` | `>= SSF_FSR_MIN_SECTORS`; at most 4 GB in all |
+| `keyOpt` | in | `const uint8_t *` | `NULL`, or the `SSF_FSR_KEY_SIZE`-byte key |
+| `keyLen` | in | `size_t` | `0` or `SSF_FSR_KEY_SIZE` |
+| `saltOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FSR_SALT_SIZE` [random bytes](#encryption) |
+| `outcomeOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK` if formatted. `false` with `DEVICE` (a program or erase failed;
-format again) or `MISMATCH` (the sequence or offset counters are exhausted).
+**Returns:** `true` with `OK`; `false` with `DEVICE` (format again) or `MISMATCH`.
 
 <a id="ssffsrmount"></a>
 
@@ -540,21 +442,19 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
                  size_t keyLen, SSFFSROutcome_t *outcomeOpt);
 ```
 
-Reads the volume into `*vol`: the window of sectors, the end after the newest whole record,
-and every consumer's service cursor. Programs and erases nothing. If the newest record was
-cut while being written, the end stays before it and the next Append opens a new sector. On
-failure `*vol` is zeroed (no key material is left) and may be passed to `SSFFSRMount()` again.
+Reads the volume into `*vol`; programs and erases nothing. On `false` `*vol` is zeroed and may be
+mounted again.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | out | `SSFFSRVol_t *` | Volume to mount. Must not be `NULL` or already mounted. |
-| `ctxOpt` | in | `void *` | Port context, as for `SSFFSRFormat()`. |
+| `vol` | out | `SSFFSRVol_t *` | Volume, not mounted. Non-`NULL`. |
+| `ctxOpt` | in | `void *` | Port context, as for Format |
 | `sectorCount` | in | `uint16_t` | The count given to `SSFFSRFormat()`. |
-| `keyOpt` | in | `const uint8_t *` | `NULL` for an unencrypted volume, else the key the volume was formatted with. |
-| `keyLen` | in | `size_t` | `0` with no key, else `SSF_FSR_KEY_SIZE`. |
-| `outcomeOpt` | out | `SSFFSROutcome_t *` | Receives the outcome. May be `NULL`. |
+| `keyOpt` | in | `const uint8_t *` | `NULL`, or the key used to format |
+| `keyLen` | in | `size_t` | `0` or `SSF_FSR_KEY_SIZE` |
+| `outcomeOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK` if mounted. `false` with `NOT_FORMATTED`, `MISMATCH` or `KEY`.
+**Returns:** `true` with `OK`; `false` with `NOT_FORMATTED`, `MISMATCH` or `KEY`.
 
 <a id="ssffsrunmount"></a>
 
@@ -564,15 +464,13 @@ failure `*vol` is zeroed (no key material is left) and may be passed to `SSFFSRM
 void SSFFSRUnmount(SSFFSRVol_t *vol);
 ```
 
-Releases the volume's lock and zeroes `*vol`, key material included. Writes nothing; it is not
-needed before power-off. Readers of the volume become invalid. No other call on the volume may
-be running.
+Zeroes `*vol`, keys included, and invalidates its readers. Writes nothing; not needed before power-off.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in-out | `SSFFSRVol_t *` | A mounted volume. |
+| `vol` | in-out | `SSFFSRVol_t *` | Mounted volume |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <!-- doccheck: include ssffsr.h -->
 ```c
@@ -591,22 +489,18 @@ bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
                   SSFFSROutcome_t *outcomeOpt);
 ```
 
-Appends `data` as one record. When it does not fit in the current sector, the next sector
-opens first; when the ring is full that drops the oldest sector. The record is programmed and
-read back before the call returns; then, if a sector was opened, the following sector is
-erased as the new spare (an erase that fails there does not fail the Append: the next open
-retries it). An Append that opens a sector takes one erase time, two for the first open after
-a Mount. On `false` readers do not see the record, and the next Append opens a new
-sector.
+Appends one record, opening the next sector if it does not fit (dropping the oldest when the ring
+is full). Returns after the record is programmed and read back. A sector open costs one erase
+time, two for the first after a Mount. After `false` readers do not see the record.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in | `SSFFSRVol_t *` | A mounted volume. |
-| `data` | in | `const uint8_t *` | The record. Must not be `NULL`. |
-| `dataLen` | in | `size_t` | 1 to `SSF_FSR_MAX_RECORD`. |
-| `outcomeOpt` | out | `SSFFSROutcome_t *` | Receives the outcome. May be `NULL`. |
+| `vol` | in | `SSFFSRVol_t *` | Mounted volume |
+| `data` | in | `const uint8_t *` | Record. Non-`NULL`. |
+| `dataLen` | in | `size_t` | 1 to `SSF_FSR_MAX_RECORD` |
+| `outcomeOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`. `false` with `DEVICE` or `MISMATCH` (counters exhausted).
+**Returns:** `true` with `OK`; `false` with `DEVICE` or `MISMATCH`.
 
 <a id="ssffsrreset"></a>
 
@@ -616,19 +510,16 @@ sector.
 bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt);
 ```
 
-Empties the log: opens the next sector with the window starting there and every service cursor
-at the end, at the cost of one sector open (no mass erase; rotation continues). Old records
-stay on flash until the ring erases them. Readers whose next record was dropped get `LOST` and
-move to the new start; a reader at the end is unaffected. If the log is already empty and
-every cursor is at the end, nothing is written.
+Empties the log by opening the next sector as the new start, with every cursor at the end (no
+mass erase; old records stay until the ring erases them). Readers behind the new start get
+`LOST`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in | `SSFFSRVol_t *` | A mounted volume. |
-| `outcomeOpt` | out | `SSFFSROutcome_t *` | Receives the outcome. May be `NULL`. |
+| `vol` | in | `SSFFSRVol_t *` | Mounted volume |
+| `outcomeOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`, or `UNCHANGED` when there was nothing to drop. `false` with
-`DEVICE` or `MISMATCH` (counters exhausted).
+**Returns:** `true` with `OK` or `UNCHANGED` (already empty); `false` with `DEVICE` or `MISMATCH`.
 
 <!-- doccheck: include ssffsr.h -->
 ```c
@@ -650,18 +541,18 @@ Fills `*stat`:
 
 | Field | Description |
 |-------|-------------|
-| `startOffset` | Logical offset of the oldest record. |
-| `endOffset` | Logical offset after the newest record. `endOffset - startOffset` is the flash the records use. |
-| `freeLen` | Flash bytes of records (headers, checks and padding included) that fit before the oldest sector is dropped; capped at `0xFFFFFFFF`. |
-| `sectorCount` | The volume's sector count. |
-| `encrypted` | `true` on an encrypted volume. |
+| `startOffset` | Offset of the oldest record |
+| `endOffset` | Offset after the newest record |
+| `freeLen` | Flash bytes that fit before the oldest sector is dropped; capped at `0xFFFFFFFF` |
+| `sectorCount` | Sector count |
+| `encrypted` | Encrypted volume |
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in | `SSFFSRVol_t *` | A mounted volume. |
-| `stat` | out | `SSFFSRStat_t *` | Receives the figures. Must not be `NULL`. |
+| `vol` | in | `SSFFSRVol_t *` | Mounted volume |
+| `stat` | out | `SSFFSRStat_t *` | Figures. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <!-- doccheck: include ssffsr.h -->
 ```c
@@ -684,19 +575,16 @@ void SSFFSRReaderInit(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t fro
                       uint8_t consumer);
 ```
 
-Starts `*reader` on the volume: at the oldest record (`SSF_FSR_FROM_OLDEST`), at the end, so
-that it reads only records appended later (`SSF_FSR_FROM_END`), or at `consumer`'s service
-cursor, its oldest unserviced record (`SSF_FSR_FROM_SERVICE`). Reads no flash. Initializing a
-reader again restarts it.
+Starts or restarts `*reader`. Reads no flash.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in | `SSFFSRVol_t *` | A mounted volume. |
-| `reader` | out | `SSFFSRReader_t *` | The reader. Must not be `NULL`. |
-| `from` | in | `SSFFSRFrom_t` | Where to start. |
-| `consumer` | in | `uint8_t` | With `SSF_FSR_FROM_SERVICE`, 0 to `SSF_FSR_MAX_CONSUMERS - 1`; ignored otherwise. |
+| `vol` | in | `SSFFSRVol_t *` | Mounted volume |
+| `reader` | out | `SSFFSRReader_t *` | Reader. Non-`NULL`. |
+| `from` | in | `SSFFSRFrom_t` | `SSF_FSR_FROM_OLDEST`, `_END` (only later records) or `_SERVICE` (oldest unserviced) |
+| `consumer` | in | `uint8_t` | With `_SERVICE`, 0 to `SSF_FSR_MAX_CONSUMERS - 1`; else ignored |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ssffsrreadrecord"></a>
 
@@ -707,22 +595,21 @@ bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf, si
                       size_t *recordLen, SSFFSROutcome_t *outcomeOpt);
 ```
 
-Reads the reader's next record whole into `buf`, checks it, and moves the reader past it.
-Service records are never returned. With `bufSize` 0 (and `buf` `NULL`) it only reports the
-next record's length, as `BUF_TOO_SMALL`. The bytes a `LOST` or `CORRUPT` skipped are the
-change in `SSFFSRTell()`.
+Reads and checks the next record and moves past it. With `bufSize` 0 it only reports the
+length (`BUF_TOO_SMALL`). Bytes skipped by `LOST` or `CORRUPT` show as the change in
+`SSFFSRTell()`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in | `SSFFSRVol_t *` | The mounted volume the reader was initialized on. |
-| `reader` | in-out | `SSFFSRReader_t *` | A reader of this volume and mount. |
-| `buf` | out | `uint8_t *` | Receives the record. On `AUTH_FAIL` the bytes the record would have filled are zeroed. May be `NULL` only with `bufSize` 0. |
-| `bufSize` | in | `size_t` | Size of `buf`; `SSF_FSR_MAX_RECORD` takes any record. |
-| `recordLen` | out | `size_t *` | Receives the record's length on `OK` and `BUF_TOO_SMALL`, else 0. Must not be `NULL`. |
-| `outcomeOpt` | out | `SSFFSROutcome_t *` | Receives the outcome. May be `NULL`. |
+| `vol` | in | `SSFFSRVol_t *` | The reader's mounted volume |
+| `reader` | in-out | `SSFFSRReader_t *` | Reader of this mount |
+| `buf` | out | `uint8_t *` | Record. `NULL` only with `bufSize` 0. |
+| `bufSize` | in | `size_t` | Size of `buf`; `SSF_FSR_MAX_RECORD` fits any record |
+| `recordLen` | out | `size_t *` | Record length on `OK` and `BUF_TOO_SMALL`, else 0. Non-`NULL`. |
+| `outcomeOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`. `false` with `END` or `BUF_TOO_SMALL` (the reader did not move),
-or `LOST`, `CORRUPT` or `AUTH_FAIL` (the reader moved on; call again to continue).
+**Returns:** `true` with `OK`; `false` with `END` or `BUF_TOO_SMALL` (not moved), or `LOST`,
+`CORRUPT` or `AUTH_FAIL` (moved on).
 
 <a id="ssffsrtell"></a>
 
@@ -732,14 +619,11 @@ or `LOST`, `CORRUPT` or `AUTH_FAIL` (the reader moved on; call again to continue
 uint64_t SSFFSRTell(const SSFFSRReader_t *reader);
 ```
 
-Returns the logical offset of the reader's next record: a record boundary, which
-`SSFFSRService()` accepts. Takes no lock and reads no flash.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `reader` | in | `const SSFFSRReader_t *` | An initialized reader. |
+| `reader` | in | `const SSFFSRReader_t *` | Initialized reader |
 
-**Returns:** The offset.
+**Returns:** the offset of the reader's next record, a boundary `SSFFSRService()` accepts. Takes no lock.
 
 <a id="ssffsrservice"></a>
 
@@ -750,21 +634,17 @@ bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
                    SSFFSROutcome_t *outcomeOpt);
 ```
 
-Records, power-fail safe, that `consumer` has handled every record before `throughOffset`. It
-writes one service record, or when the current sector has no room for one, opens the next
-sector with the new cursor in its header. The cursor moves only once that is on flash: a cut
-or failure leaves the previous cursor, so the records are delivered again, never skipped. An
-offset at or below the current cursor writes nothing.
+Records that `consumer` has handled every record before `throughOffset`, with one service record
+(or a sector open when the sector is full). A cut or failure keeps the previous cursor.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in | `SSFFSRVol_t *` | A mounted volume. |
-| `consumer` | in | `uint8_t` | 0 to `SSF_FSR_MAX_CONSUMERS - 1`. |
-| `throughOffset` | in | `uint64_t` | A record boundary at most `endOffset`: pass `SSFFSRTell()` of a reader of this mount. An offset inside a record is a DBC assert. |
-| `outcomeOpt` | out | `SSFFSROutcome_t *` | Receives the outcome. May be `NULL`. |
+| `vol` | in | `SSFFSRVol_t *` | Mounted volume |
+| `consumer` | in | `uint8_t` | 0 to `SSF_FSR_MAX_CONSUMERS - 1` |
+| `throughOffset` | in | `uint64_t` | A record boundary `<= endOffset`: `SSFFSRTell()` of a reader of this mount |
+| `outcomeOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`, or `UNCHANGED` when the cursor was already there. `false` with
-`DEVICE` or `MISMATCH` (counters exhausted).
+**Returns:** `true` with `OK` or `UNCHANGED` (not past the cursor); `false` with `DEVICE` or `MISMATCH`.
 
 <a id="ssffsrservicetell"></a>
 
@@ -774,18 +654,15 @@ offset at or below the current cursor writes nothing.
 uint64_t SSFFSRServiceTell(SSFFSRVol_t *vol, uint8_t consumer);
 ```
 
-Returns `consumer`'s service cursor: the offset of its oldest unserviced record. Below
-`SSFFSRStat()`'s `startOffset` means records it had not serviced were dropped; a reader started
-`SSF_FSR_FROM_SERVICE` then reads `LOST` first. Service records written after the cursor
-count in `endOffset`, so `endOffset` minus the cursor is not a count of unserviced records:
-read from the cursor to find those.
+Below `startOffset` means unserviced records were dropped. `endOffset` minus the cursor is not a
+count of unserviced records (service records count too).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in | `SSFFSRVol_t *` | A mounted volume. |
-| `consumer` | in | `uint8_t` | 0 to `SSF_FSR_MAX_CONSUMERS - 1`. |
+| `vol` | in | `SSFFSRVol_t *` | Mounted volume |
+| `consumer` | in | `uint8_t` | 0 to `SSF_FSR_MAX_CONSUMERS - 1` |
 
-**Returns:** The cursor.
+**Returns:** the offset of the consumer's oldest unserviced record.
 
 <!-- doccheck: include ssffsr.h -->
 ```c

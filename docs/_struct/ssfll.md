@@ -2,11 +2,8 @@
 
 [SSF](../../README.md) | [Data Structures](../../_struct/README.md)
 
-Doubly-linked list supporting FIFO, stack, and arbitrary-position insert/remove operations.
-
-The key to using the linked list is to embed an `SSFLLItem_t` as the **first** field of any
-struct you want to track. The API casts between `SSFLLItem_t *` and your struct pointer,
-allowing any struct to participate in the list without separate allocation.
+Intrusive doubly linked list with a size limit, used as a FIFO, a stack or an ordered list.
+Items are caller-owned structs that start with an `SSFLLItem_t`.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -22,19 +19,17 @@ allowing any struct to participate in the list without separate allocation.
 
 ## [↑](#ssfll--linked-list-interface) Notes
 
-- `SSFLLItem_t` must be the **first** field of any struct added to a list.
-- An item already in one list cannot be inserted into another list or the same list again;
-  attempting to do so triggers an assertion.
-- `SSFLLDeInit()` asserts if the list is not empty; remove all items before de-initializing.
-- `SSFLLInit()` asserts if the list is already initialized.
-- `SSF_LL_PUT()` inserts `inItem` **after** `locItem`. Pass `NULL` as `locItem` to insert at head.
-- `SSF_LL_GET()` removes `locItem` itself from the list.
+- **`SSFLLItem_t` must be the first field** of each item struct, so the item and struct pointers
+  are interchangeable.
+- **Zero an item before its first insert** (`MyItem_t a = {0};`); inserting an item that is in a
+  list, or has a stale link, traps. Removal clears the link.
+- FIFO push and pop work at opposite ends: push at the head, pop at the tail.
 
 <a id="configuration"></a>
 
 ## [↑](#ssfll--linked-list-interface) Configuration
 
-This module has no compile-time configuration options in `ssfoptions.h`.
+None.
 
 <a id="resources"></a>
 
@@ -58,37 +53,34 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function / Macro | Description |
 |-----------------|-------------|
-| [`void SSFLLInit(ll, maxSize)`](#ssfllinit) | Initialize a linked list |
-| [`void SSFLLDeInit(ll)`](#ssflldeinit) | De-initialize an empty linked list |
-| [`bool SSFLLIsInited(ll)`](#ssfllisinited) | Returns true if the list is initialized |
-| [`void SSFLLPutItem(ll, inItem, loc, locItem)`](#ssfllputitem) | Insert an item at a specified location |
-| [`bool SSFLLGetItem(ll, outItem, loc, locItem)`](#ssfllgetitem) | Remove and return an item from a specified location |
-| [`bool SSFLLIsEmpty(ll)`](#ssfllisempty) | Returns true if the list contains no items |
-| [`bool SSFLLIsFull(ll)`](#ssfllisfull) | Returns true if the list has reached its maximum item count |
-| [`uint32_t SSFLLSize(ll)`](#ssfllsize) | Returns the maximum item count |
-| [`uint32_t SSFLLLen(ll)`](#ssflllen) | Returns the current item count |
-| [`uint32_t SSFLLUnused(ll)`](#ssfllunused) | Returns the number of additional items that can be added |
-| [`void SSF_LL_STACK_PUSH(ll, inItem)`](#ssf-ll-stack-push) | Macro: push item onto head (LIFO) |
-| [`bool SSF_LL_STACK_POP(ll, outItem)`](#ssf-ll-stack-pop) | Macro: pop item from head (LIFO) |
-| [`void SSF_LL_FIFO_PUSH(ll, inItem)`](#ssf-ll-fifo-push) | Macro: enqueue item at head |
-| [`bool SSF_LL_FIFO_POP(ll, outItem)`](#ssf-ll-fifo-pop) | Macro: dequeue item from tail |
+| [`void SSFLLInit(ll, maxSize)`](#ssfllinit) | Initialize a list |
+| [`void SSFLLDeInit(ll)`](#ssflldeinit) | De-initialize an empty list |
+| [`bool SSFLLIsInited(ll)`](#ssfllisinited) | Initialized? |
+| [`void SSFLLPutItem(ll, inItem, loc, locItem)`](#ssfllputitem) | Insert at head, tail or after an item |
+| [`bool SSFLLGetItem(ll, outItem, loc, locItem)`](#ssfllgetitem) | Remove from head, tail or a given item |
+| [`bool SSFLLIsEmpty(ll)`](#ssfllisempty) | No items? |
+| [`bool SSFLLIsFull(ll)`](#ssfllisfull) | At `maxSize`? |
+| [`uint32_t SSFLLSize(ll)`](#ssfllsize) | `maxSize` |
+| [`uint32_t SSFLLLen(ll)`](#ssflllen) | Item count |
+| [`uint32_t SSFLLUnused(ll)`](#ssfllunused) | `Size - Len` |
+| [`void SSF_LL_STACK_PUSH(ll, inItem)`](#ssf-ll-stack-push) | Macro: push at head |
+| [`bool SSF_LL_STACK_POP(ll, outItem)`](#ssf-ll-stack-pop) | Macro: pop from head |
+| [`void SSF_LL_FIFO_PUSH(ll, inItem)`](#ssf-ll-fifo-push) | Macro: enqueue at head |
+| [`bool SSF_LL_FIFO_POP(ll, outItem)`](#ssf-ll-fifo-pop) | Macro: dequeue from tail |
 | [`void SSF_LL_PUT(ll, inItem, locItem)`](#ssf-ll-put) | Macro: insert `inItem` after `locItem` |
 | [`bool SSF_LL_GET(ll, outItem, locItem)`](#ssf-ll-get) | Macro: remove `locItem` from the list |
-| [`SSFLLItem_t *SSF_LL_HEAD(ll)`](#ssf-ll-head) | Macro: pointer to the head item (`NULL` if empty) |
-| [`SSFLLItem_t *SSF_LL_TAIL(ll)`](#ssf-ll-tail) | Macro: pointer to the tail item (`NULL` if empty) |
-| [`SSFLLItem_t *SSF_LL_NEXT_ITEM(item)`](#ssf-ll-next-item) | Macro: pointer to the next item (`NULL` if at tail) |
-| [`SSFLLItem_t *SSF_LL_PREV_ITEM(item)`](#ssf-ll-prev-item) | Macro: pointer to the previous item (`NULL` if at head) |
+| [`SSFLLItem_t *SSF_LL_HEAD(ll)`](#ssf-ll-head) | Macro: head item or `NULL` |
+| [`SSFLLItem_t *SSF_LL_TAIL(ll)`](#ssf-ll-tail) | Macro: tail item or `NULL` |
+| [`SSFLLItem_t *SSF_LL_NEXT_ITEM(item)`](#ssf-ll-next-item) | Macro: next item or `NULL` |
+| [`SSFLLItem_t *SSF_LL_PREV_ITEM(item)`](#ssf-ll-prev-item) | Macro: previous item or `NULL` |
 
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| <a id="type-ssfllitem-t"></a>`SSFLLItem_t` | Struct | List item handle; must be the **first** field of any struct tracked by the list. Do not access fields directly. |
-| <a id="type-ssfll-t"></a>`SSFLL_t` | Struct | List instance; pass by pointer to all API functions. Do not access fields directly. |
-| <a id="type-ssf-ll-loc-t"></a>`SSF_LL_LOC_t` | Enum | Insertion/removal location selector |
-| `SSF_LL_LOC_HEAD` | Constant | Operate on the head of the list |
-| `SSF_LL_LOC_TAIL` | Constant | Operate on the tail of the list |
-| `SSF_LL_LOC_ITEM` | Constant | Operate relative to a specific item (`locItem`) |
+| <a id="type-ssfllitem-t"></a>`SSFLLItem_t` | Struct | Link; first field of each item struct; opaque |
+| <a id="type-ssfll-t"></a>`SSFLL_t` | Struct | List; opaque |
+| <a id="type-ssf-ll-loc-t"></a>`SSF_LL_LOC_t` | Enum | Position: `SSF_LL_LOC_HEAD`, `SSF_LL_LOC_TAIL`, or `SSF_LL_LOC_ITEM` (relative to `locItem`) |
 
 <a id="function-reference"></a>
 
@@ -102,16 +94,14 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 void SSFLLInit(SSFLL_t *ll, uint32_t maxSize);
 ```
 
-Initializes a linked list. `maxSize` sets an upper bound on the number of items the list may
-hold; `SSFLLIsFull()` returns `true` when `maxSize` items are present. The list must not already
-be initialized; asserting otherwise.
+Initializes an empty list that holds at most `maxSize` items.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | out | [`SSFLL_t *`](#type-ssfll-t) | Pointer to the list structure to initialize. Must not be `NULL`. Must not already be initialized. |
-| `maxSize` | in | `uint32_t` | Maximum number of items the list may hold. Must be greater than `0`. Pass `UINT32_MAX` for an effectively unlimited list. |
+| `ll` | out | [`SSFLL_t *`](#type-ssfll-t) | List, not already initialized. Non-`NULL`. |
+| `maxSize` | in | `uint32_t` | Item limit. `> 0`; `UINT32_MAX` for no practical limit. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -120,7 +110,6 @@ be initialized; asserting otherwise.
 SSFLL_t ll;
 
 SSFLLInit(&ll, 10u);
-/* ll is ready, capacity 10 items */
 ```
 
 ---
@@ -133,16 +122,13 @@ SSFLLInit(&ll, 10u);
 void SSFLLDeInit(SSFLL_t *ll);
 ```
 
-De-initializes an empty linked list, clearing its internal magic marker. The list must be empty
-before calling; asserting otherwise.
+De-initializes a list. Traps unless the list is empty.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized, empty linked list. Must not be `NULL`. |
+| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Empty list. Non-`NULL`. |
 
-**Returns:** Nothing.
-
-<a id="ex-deinit"></a>
+**Returns:** nothing.
 
 **Example:**
 
@@ -152,7 +138,6 @@ SSFLL_t ll;
 
 SSFLLInit(&ll, 10u);
 SSFLLDeInit(&ll);
-/* ll is no longer valid */
 ```
 
 ---
@@ -165,14 +150,13 @@ SSFLLDeInit(&ll);
 bool SSFLLIsInited(SSFLL_t *ll);
 ```
 
-Checks whether a linked list has been initialized. Safe to call before `SSFLLInit()` on a
-zero-initialized struct to test readiness.
+Safe on a zeroed, never-initialized list.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in | [`SSFLL_t *`](#type-ssfll-t) | Pointer to the linked list to check. Must not be `NULL`. |
+| `ll` | in | [`SSFLL_t *`](#type-ssfll-t) | List. Non-`NULL`. |
 
-**Returns:** `true` if the list is initialized; `false` otherwise.
+**Returns:** `true` if the list is initialized.
 
 **Example:**
 
@@ -197,18 +181,16 @@ SSFLLIsInited(&ll);   /* returns false */
 void SSFLLPutItem(SSFLL_t *ll, SSFLLItem_t *inItem, SSF_LL_LOC_t loc, SSFLLItem_t *locItem);
 ```
 
-Inserts `inItem` into the list at the position specified by `loc`. The item must not already be
-in any list; asserting otherwise. The list must not be full; asserting otherwise. Prefer the
-convenience macros for common use cases.
+Inserts `inItem`. The [macros](#convenience-macros) cover the common cases.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized linked list. Must not be `NULL`. Must not be full. |
-| `inItem` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | Pointer to the item to insert. Must not be `NULL`. Must not currently be in any list. Must be the first field of the caller's struct. |
-| `loc` | in | [`SSF_LL_LOC_t`](#type-ssf-ll-loc-t) | Insertion location: `SSF_LL_LOC_HEAD` inserts before all items; `SSF_LL_LOC_TAIL` inserts after all items; `SSF_LL_LOC_ITEM` inserts after `locItem` (`NULL` locItem inserts at head). |
-| `locItem` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | Reference item when `loc == SSF_LL_LOC_ITEM`; `inItem` is inserted after this item. Must be `NULL` for `SSF_LL_LOC_HEAD` and `SSF_LL_LOC_TAIL`. |
+| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | List, not full. Non-`NULL`. |
+| `inItem` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | Item, not in a list. Non-`NULL`. |
+| `loc` | in | [`SSF_LL_LOC_t`](#type-ssf-ll-loc-t) | Head, tail, or after `locItem` |
+| `locItem` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | `SSF_LL_LOC_ITEM`: item in `ll` to insert after, or `NULL` for the head. Otherwise `NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -236,17 +218,16 @@ SSFLLPutItem(&ll, (SSFLLItem_t *)&c, SSF_LL_LOC_ITEM,        /* list: a → c �
 bool SSFLLGetItem(SSFLL_t *ll, SSFLLItem_t **outItem, SSF_LL_LOC_t loc, SSFLLItem_t *locItem);
 ```
 
-Removes an item from the list at the position specified by `loc` and writes a pointer to it in
-`*outItem`. The caller is responsible for the removed item's lifetime.
+Removes an item and returns it in `*outItem`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized linked list. Must not be `NULL`. |
-| `outItem` | out | [`SSFLLItem_t **`](#type-ssfllitem-t) | Receives a pointer to the removed item on success. Must not be `NULL`. |
-| `loc` | in | [`SSF_LL_LOC_t`](#type-ssf-ll-loc-t) | Removal location: `SSF_LL_LOC_HEAD` removes the head item; `SSF_LL_LOC_TAIL` removes the tail item; `SSF_LL_LOC_ITEM` removes `locItem` specifically. |
-| `locItem` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | The specific item to remove when `loc == SSF_LL_LOC_ITEM`. Must not be `NULL` when using `SSF_LL_LOC_ITEM`. Must be `NULL` for `SSF_LL_LOC_HEAD` and `SSF_LL_LOC_TAIL`. |
+| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Initialized list. Non-`NULL`. |
+| `outItem` | out | [`SSFLLItem_t **`](#type-ssfllitem-t) | Removed item. Non-`NULL`. |
+| `loc` | in | [`SSF_LL_LOC_t`](#type-ssf-ll-loc-t) | Head, tail, or `locItem` itself |
+| `locItem` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | `SSF_LL_LOC_ITEM`: item in `ll` to remove. Otherwise `NULL`. |
 
-**Returns:** `true` if an item was removed and written to `*outItem`; `false` if the list is empty.
+**Returns:** `false` if the list is empty.
 
 **Example:**
 
@@ -283,13 +264,11 @@ if (SSFLLGetItem(&ll, (SSFLLItem_t **)&out, SSF_LL_LOC_ITEM,
 bool SSFLLIsEmpty(const SSFLL_t *ll);
 ```
 
-Returns `true` if the list contains no items.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in | [`const SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized linked list. Must not be `NULL`. |
+| `ll` | in | [`const SSFLL_t *`](#type-ssfll-t) | Initialized list. Non-`NULL`. |
 
-**Returns:** `true` if the list is empty; `false` otherwise.
+**Returns:** `true` if the list has no items.
 
 **Example:**
 
@@ -317,13 +296,11 @@ SSFLLIsEmpty(&ll);   /* returns false */
 bool SSFLLIsFull(const SSFLL_t *ll);
 ```
 
-Returns `true` if the list contains `maxSize` items and no more can be inserted.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in | [`const SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized linked list. Must not be `NULL`. |
+| `ll` | in | [`const SSFLL_t *`](#type-ssfll-t) | Initialized list. Non-`NULL`. |
 
-**Returns:** `true` if the list is full; `false` otherwise.
+**Returns:** `true` if the list holds `maxSize` items.
 
 **Example:**
 
@@ -352,13 +329,11 @@ SSFLLIsFull(&ll);   /* returns true */
 uint32_t SSFLLSize(const SSFLL_t *ll);
 ```
 
-Returns the maximum number of items the list can hold.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in | [`const SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized linked list. Must not be `NULL`. |
+| `ll` | in | [`const SSFLL_t *`](#type-ssfll-t) | Initialized list. Non-`NULL`. |
 
-**Returns:** The `maxSize` value passed to `SSFLLInit()`.
+**Returns:** `maxSize` from `SSFLLInit()`.
 
 **Example:**
 
@@ -380,13 +355,11 @@ SSFLLSize(&ll);   /* returns 10 */
 uint32_t SSFLLLen(const SSFLL_t *ll);
 ```
 
-Returns the current number of items in the list.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in | [`const SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized linked list. Must not be `NULL`. |
+| `ll` | in | [`const SSFLL_t *`](#type-ssfll-t) | Initialized list. Non-`NULL`. |
 
-**Returns:** Current item count.
+**Returns:** the item count.
 
 **Example:**
 
@@ -413,13 +386,11 @@ SSFLLLen(&ll);   /* returns 2 */
 uint32_t SSFLLUnused(const SSFLL_t *ll);
 ```
 
-Returns the number of additional items that can be inserted before the list is full (`Size - Len`).
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in | [`const SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized linked list. Must not be `NULL`. |
+| `ll` | in | [`const SSFLL_t *`](#type-ssfll-t) | Initialized list. Non-`NULL`. |
 
-**Returns:** Number of free slots remaining (`Size - Len`).
+**Returns:** how many more items fit.
 
 **Example:**
 
@@ -441,9 +412,8 @@ SSFLLUnused(&ll);   /* returns 9 */
 
 ### [↑](#functions) [Convenience Macros](#functions)
 
-Macros that wrap `SSFLLPutItem()` and `SSFLLGetItem()` with fixed location arguments, plus
-direct field-access macros for list traversal. Use these in preference to calling
-`SSFLLPutItem()` / `SSFLLGetItem()` directly for common patterns.
+Fixed-location wrappers of `SSFLLPutItem()` / `SSFLLGetItem()` that take item struct pointers,
+plus traversal macros.
 
 ---
 
@@ -456,15 +426,14 @@ direct field-access macros for list traversal. Use these in preference to callin
     SSFLLPutItem(ll, (SSFLLItem_t *)inItem, SSF_LL_LOC_HEAD, NULL)
 ```
 
-Inserts `inItem` at the head of the list. Pair with `SSF_LL_STACK_POP()` for LIFO (stack)
-behavior.
+Inserts at the head; with `SSF_LL_STACK_POP()`, LIFO.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized, non-full list. Must not be `NULL`. |
-| `inItem` | in | `void *` | Pointer to a struct whose first field is [`SSFLLItem_t`](#type-ssfllitem-t). Must not be `NULL`. Must not be in any list. |
+| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | List, not full. Non-`NULL`. |
+| `inItem` | in | `void *` | Item struct, not in a list. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -491,14 +460,14 @@ SSF_LL_STACK_PUSH(&ll, &b);   /* head: b → a */
     SSFLLGetItem(ll, (SSFLLItem_t **)outItem, SSF_LL_LOC_HEAD, NULL)
 ```
 
-Removes and returns the head item. Pair with `SSF_LL_STACK_PUSH()` for LIFO (stack) behavior.
+Removes the head item.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized list. Must not be `NULL`. |
-| `outItem` | out | `void **` | Pointer to a struct pointer whose first field is [`SSFLLItem_t`](#type-ssfllitem-t). Receives the removed item on success. |
+| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Initialized list. Non-`NULL`. |
+| `outItem` | out | `void **` | Removed item struct. Non-`NULL`. |
 
-**Returns:** `true` if an item was removed; `false` if the list is empty.
+**Returns:** `false` if the list is empty.
 
 **Example:**
 
@@ -514,7 +483,7 @@ SSFLLInit(&ll, 10u);
 SSF_LL_STACK_PUSH(&ll, &a);
 SSF_LL_STACK_PUSH(&ll, &b);         /* head: b → a */
 
-if (SSF_LL_STACK_POP(&ll, &out)) { /* out == &b (LIFO) */ }
+if (SSF_LL_STACK_POP(&ll, &out)) { /* out == &b */ }
 if (SSF_LL_STACK_POP(&ll, &out)) { /* out == &a */ }
 ```
 
@@ -529,15 +498,14 @@ if (SSF_LL_STACK_POP(&ll, &out)) { /* out == &a */ }
     SSFLLPutItem(ll, (SSFLLItem_t *)inItem, SSF_LL_LOC_HEAD, NULL)
 ```
 
-Inserts `inItem` at the head of the list. Pair with `SSF_LL_FIFO_POP()` for FIFO (queue)
-behavior; items pushed at the head are dequeued from the tail in insertion order.
+Inserts at the head; with `SSF_LL_FIFO_POP()`, FIFO.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized, non-full list. Must not be `NULL`. |
-| `inItem` | in | `void *` | Pointer to a struct whose first field is [`SSFLLItem_t`](#type-ssfllitem-t). Must not be `NULL`. Must not be in any list. |
+| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | List, not full. Non-`NULL`. |
+| `inItem` | in | `void *` | Item struct, not in a list. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -564,14 +532,14 @@ SSF_LL_FIFO_PUSH(&ll, &b);   /* head: b → a */
     SSFLLGetItem(ll, (SSFLLItem_t **)outItem, SSF_LL_LOC_TAIL, NULL)
 ```
 
-Removes and returns the tail item. Pair with `SSF_LL_FIFO_PUSH()` for FIFO (queue) behavior.
+Removes the tail item, the oldest pushed.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized list. Must not be `NULL`. |
-| `outItem` | out | `void **` | Pointer to a struct pointer whose first field is [`SSFLLItem_t`](#type-ssfllitem-t). Receives the removed item on success. |
+| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Initialized list. Non-`NULL`. |
+| `outItem` | out | `void **` | Removed item struct. Non-`NULL`. |
 
-**Returns:** `true` if an item was removed; `false` if the list is empty.
+**Returns:** `false` if the list is empty.
 
 **Example:**
 
@@ -587,7 +555,7 @@ SSFLLInit(&ll, 10u);
 SSF_LL_FIFO_PUSH(&ll, &a);
 SSF_LL_FIFO_PUSH(&ll, &b);         /* head: b → a (tail) */
 
-if (SSF_LL_FIFO_POP(&ll, &out)) { /* out == &a (FIFO: first pushed, first popped) */ }
+if (SSF_LL_FIFO_POP(&ll, &out)) { /* out == &a */ }
 if (SSF_LL_FIFO_POP(&ll, &out)) { /* out == &b */ }
 ```
 
@@ -602,16 +570,15 @@ if (SSF_LL_FIFO_POP(&ll, &out)) { /* out == &b */ }
     SSFLLPutItem(ll, (SSFLLItem_t *)inItem, SSF_LL_LOC_ITEM, (SSFLLItem_t *)locItem)
 ```
 
-Inserts `inItem` immediately after `locItem` in the list. Pass `NULL` as `locItem` to insert at
-the head.
+Inserts `inItem` after `locItem`, or at the head if `locItem` is `NULL`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized, non-full list. Must not be `NULL`. |
-| `inItem` | in | `void *` | Pointer to a struct whose first field is [`SSFLLItem_t`](#type-ssfllitem-t). Must not be `NULL`. Must not be in any list. |
-| `locItem` | in | `void *` | Item after which `inItem` is inserted. Pass `NULL` to insert at head. If not `NULL`, must be in `ll`. |
+| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | List, not full. Non-`NULL`. |
+| `inItem` | in | `void *` | Item struct, not in a list. Non-`NULL`. |
+| `locItem` | in | `void *` | Item in `ll`, or `NULL` |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -625,7 +592,7 @@ MyItem_t a = {{0}, 1u}, b = {{0}, 2u}, c = {{0}, 3u};
 SSFLLInit(&ll, 10u);
 SSF_LL_STACK_PUSH(&ll, &a);   /* list: a */
 SSF_LL_STACK_PUSH(&ll, &b);   /* list: b → a */
-SSF_LL_PUT(&ll, &c, &b);      /* inserts c after b: b → c → a */
+SSF_LL_PUT(&ll, &c, &b);      /* list: b → c → a */
 ```
 
 ---
@@ -639,15 +606,15 @@ SSF_LL_PUT(&ll, &c, &b);      /* inserts c after b: b → c → a */
     SSFLLGetItem(ll, (SSFLLItem_t **)outItem, SSF_LL_LOC_ITEM, (SSFLLItem_t *)locItem)
 ```
 
-Removes `locItem` from the list and writes a pointer to it in `*outItem`.
+Removes `locItem` and returns it in `*outItem`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized list. Must not be `NULL`. |
-| `outItem` | out | `void **` | Pointer to a struct pointer whose first field is [`SSFLLItem_t`](#type-ssfllitem-t). Receives `locItem` on success. Must not be `NULL`. |
-| `locItem` | in | `void *` | The specific item to remove. Must not be `NULL`. Must be in `ll`. |
+| `ll` | in-out | [`SSFLL_t *`](#type-ssfll-t) | Initialized list. Non-`NULL`. |
+| `outItem` | out | `void **` | Removed item struct. Non-`NULL`. |
+| `locItem` | in | `void *` | Item in `ll`. Non-`NULL`. |
 
-**Returns:** `true` if an item was removed and written to `*outItem`; `false` if the list is empty.
+**Returns:** `false` if the list is empty.
 
 **Example:**
 
@@ -663,7 +630,7 @@ SSFLLInit(&ll, 10u);
 SSF_LL_STACK_PUSH(&ll, &a);
 SSF_LL_STACK_PUSH(&ll, &b);   /* list: b → a */
 
-if (SSF_LL_GET(&ll, &out, &a)) { /* removes a, out == &a; list: b */ }
+if (SSF_LL_GET(&ll, &out, &a)) { /* out == &a; list: b */ }
 ```
 
 ---
@@ -676,13 +643,11 @@ if (SSF_LL_GET(&ll, &out, &a)) { /* removes a, out == &a; list: b */ }
 #define SSF_LL_HEAD(ll) ((ll)->head)
 ```
 
-Returns a pointer to the head item without removing it. Returns `NULL` if the list is empty.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in | [`SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized list. Must not be `NULL`. |
+| `ll` | in | [`SSFLL_t *`](#type-ssfll-t) | Initialized list. Non-`NULL`. |
 
-**Returns:** [`SSFLLItem_t *`](#type-ssfllitem-t) pointing to the head item, or `NULL` if empty.
+**Returns:** the head item, not removed; `NULL` if empty.
 
 **Example:**
 
@@ -697,7 +662,7 @@ SSFLLInit(&ll, 10u);
 SSF_LL_STACK_PUSH(&ll, &a);
 SSF_LL_STACK_PUSH(&ll, &b);   /* list: b → a */
 
-((MyItem_t *)SSF_LL_HEAD(&ll))->data;   /* == 2 (b is head) */
+((MyItem_t *)SSF_LL_HEAD(&ll))->data;   /* == 2 */
 ```
 
 ---
@@ -710,13 +675,11 @@ SSF_LL_STACK_PUSH(&ll, &b);   /* list: b → a */
 #define SSF_LL_TAIL(ll) ((ll)->tail)
 ```
 
-Returns a pointer to the tail item without removing it. Returns `NULL` if the list is empty.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ll` | in | [`SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized list. Must not be `NULL`. |
+| `ll` | in | [`SSFLL_t *`](#type-ssfll-t) | Initialized list. Non-`NULL`. |
 
-**Returns:** [`SSFLLItem_t *`](#type-ssfllitem-t) pointing to the tail item, or `NULL` if empty.
+**Returns:** the tail item, not removed; `NULL` if empty.
 
 **Example:**
 
@@ -731,7 +694,7 @@ SSFLLInit(&ll, 10u);
 SSF_LL_STACK_PUSH(&ll, &a);
 SSF_LL_STACK_PUSH(&ll, &b);   /* list: b → a */
 
-((MyItem_t *)SSF_LL_TAIL(&ll))->data;   /* == 1 (a is tail) */
+((MyItem_t *)SSF_LL_TAIL(&ll))->data;   /* == 1 */
 ```
 
 ---
@@ -744,14 +707,11 @@ SSF_LL_STACK_PUSH(&ll, &b);   /* list: b → a */
 #define SSF_LL_NEXT_ITEM(item) ((item)->next)
 ```
 
-Returns a pointer to the item that follows `item` in the list. Used for forward (head-to-tail)
-traversal. Returns `NULL` if `item` is the tail.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `item` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | Pointer to an item currently in the list. Must not be `NULL`. |
+| `item` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | Item in a list. Non-`NULL`. |
 
-**Returns:** [`SSFLLItem_t *`](#type-ssfllitem-t) pointing to the next item, or `NULL` if `item` is the tail.
+**Returns:** the item toward the tail; `NULL` at the tail.
 
 **Example:**
 
@@ -785,14 +745,11 @@ for (cur = (MyItem_t *)SSF_LL_HEAD(&ll); cur != NULL;
 #define SSF_LL_PREV_ITEM(item) ((item)->prev)
 ```
 
-Returns a pointer to the item that precedes `item` in the list. Used for backward (tail-to-head)
-traversal. Returns `NULL` if `item` is the head.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `item` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | Pointer to an item currently in the list. Must not be `NULL`. |
+| `item` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | Item in a list. Non-`NULL`. |
 
-**Returns:** [`SSFLLItem_t *`](#type-ssfllitem-t) pointing to the previous item, or `NULL` if `item` is the head.
+**Returns:** the item toward the head; `NULL` at the head.
 
 **Example:**
 

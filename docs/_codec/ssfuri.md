@@ -2,9 +2,8 @@
 
 [SSF](../../README.md) | [Codecs](../../_codec/README.md)
 
-Parses URI references strictly by RFC 3986, splits `http` and `https` URIs into what an HTTP
-client sends (RFC 9110 4.2), resolves relative references (RFC 3986 5.2), and percent-encodes and
-decodes data. Every function is pure: no state, no allocation, no I/O.
+Strict RFC 3986 URI parsing, reference resolution and percent coding, plus the split of an
+`http(s)` URI into host, port and request target (RFC 9110 4.2). No state, allocation or I/O.
 
 [Dependencies](#dependencies) | [Design](#design) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Known Trade-offs](#known-trade-offs) | [Testing](#testing)
 
@@ -22,53 +21,29 @@ decodes data. Every function is pure: no state, no allocation, no I/O.
 
 ## [↑](#ssfuri--rfc-3986-uri-parser-resolver-and-percent-codec) Design
 
-- **Strict grammar.** [`SSFURIParse()`](#ssfuriparse) accepts exactly the RFC 3986 grammar
-  (section 3 and Appendix A): each component's character set, `%` only as `%` HEXDIG HEXDIG,
-  a scheme only when a `:` comes before any of `/?#` and the text before it is a valid scheme,
-  and a relative reference whose first path segment holds no `:` (4.2). Spaces, controls,
-  non-ASCII bytes, `"<>\^`{|}` and a bare `%` are rejected wherever they appear. There is no
-  lenient mode: what the parser accepts recomposes (5.3) to exactly the input.
-- **Hosts.** The host is tried as an IP-literal, then an IPv4address, then a reg-name; the
-  first match wins (3.2.2). An IPv4address has four dec-octets of 0..255 without leading zeros,
-  so `1.2.3.04` and `256.1.1.1` are reg-names, as the RFC says. IPv6 literals follow the full
-  3.2.2 grammar (at most one `::`, 8 pieces, an embedded IPv4address only last), and IPvFuture
-  (`v` 1*HEXDIG `.` ...) is recognized. An empty reg-name is valid (`file:///etc/hosts`).
-- **Zero copy.** [`SSFURIRef_t`](#type-ssfuriref-t) gives each component as an offset and length
-  into the parsed string, delimiters excluded, so the string must stay unchanged while the
-  record is used. `has*` flags tell an empty component from an absent one (`s:?` has an empty
-  query; `s:` has none), which recomposition and resolution need.
-- **Strings in, strings out.** String inputs are NUL terminated within their size; a missing
-  NUL, or more than [`SSF_URI_MAX_LEN`](#ssf-uri-max-len) (65535) characters, is a `false`
-  return, not an assertion, since URIs usually come from outside. Every output string is
-  NUL terminated. On `false` every output is cleared: strings to `""`, lengths and flags to 0.
-- **HTTP.** [`SSFURIParseHTTP()`](#ssfuriparsehttp) applies RFC 9110 4.2 on top of the parser:
-  scheme `http` or `https` (any case), a non-empty host, no userinfo, the default port when the
-  port is absent or empty, and an origin-form request target (RFC 9112 3.2.1). Hosts are
-  limited to what DNS and the IPv4-only SSF network stack can use; see the function.
-- **Dot segments.** [`SSFURIRemoveDotSegments()`](#ssfuriremovedotsegments) is RFC 3986 5.2.4
-  done in place: the write position never passes the read position, so no second buffer is
-  needed. `SSFURIParseHTTP()` and [`SSFURIResolve()`](#ssfuriresolve) use it in their output
-  buffer, which is why that buffer must hold the path as written (or as merged), even when the
-  final result is shorter.
-- **Resolution.** `SSFURIResolve()` is the strict algorithm of RFC 3986 5.2.2: a reference's
-  scheme is always kept, so `http:g` against an `http` base is `http:g`, not `http://a/b/c/g`.
-- **Percent codec.** [`SSFURIPctEncode()`](#ssfuripctencode) escapes every byte except the
-  unreserved set (2.3), in upper case (2.1), so its output is safe in any component; encode
-  each path segment or query value separately and join them with delimiters.
-  [`SSFURIPctDecode()`](#ssfuripctdecode) is strict about `%` and copies every other byte as it
-  is: `+` is not a space (that is HTML form encoding, not RFC 3986).
-- **Contract checks (DBC).** Every function checks its arguments: NULL pointers, output sizes of
-  0, and output buffers that overlap an input or each other (`SSFURIPctDecode()` allows the
-  output to be exactly its input). One inner helper runs once per byte, accepts every value and
-  so carries no checks: `_SSFURICharClass()`.
-- **Stack.** No function allocates or recurses; the peak is in `SSFURIResolve()`, which parses
-  both inputs and its result. Figures: [Resources](#resources).
+- **Strict grammar, no lenient mode** (RFC 3986 3, Appendix A). Spaces, controls, non-ASCII,
+  `"<>\^`{|}` and a bare `%` are rejected anywhere. What parses recomposes (5.3) to the input.
+- **Hosts:** IP-literal, then IPv4address, then reg-name; first match wins (3.2.2). So
+  `1.2.3.04` and `256.1.1.1` are reg-names. Full IPv6 grammar and IPvFuture; no zone IDs.
+- **Zero copy:** [`SSFURIRef_t`](#type-ssfuriref-t) holds offsets and lengths into the input,
+  which must stay unchanged while it is used. `has*` flags tell empty from absent (`s:?` vs `s:`).
+- **Untrusted input fails, it does not trap:** a missing NUL within the size or more than
+  [`SSF_URI_MAX_LEN`](#ssf-uri-max-len) characters returns `false`. Outputs are NUL terminated
+  and, on `false`, cleared (`""`, 0, `false`).
+- **Contract checks trap** (`SSF_REQUIRE`): `NULL` pointers, output sizes of 0, and outputs
+  that overlap an input or each other (`SSFURIPctDecode()` may decode in place).
+- **Output buffers hold the path before dot removal:** `SSFURIParseHTTP()` and
+  `SSFURIResolve()` remove dot segments in place in their output, so `/a/../../b` needs 10
+  characters of room for a 2-character result. The input length (plus the base's, for
+  `Resolve`) is always enough.
+- **Percent-encoding is kept as written:** no 6.2.2.2 normalization, `%7e` ≠ `%7E`, `%2E` is not
+  a dot, and `+` is not a space.
 
 <a id="configuration"></a>
 
 ## [↑](#ssfuri--rfc-3986-uri-parser-resolver-and-percent-codec) Configuration
 
-This module has no compile-time configuration options in `ssfoptions.h`.
+None.
 
 <a id="resources"></a>
 
@@ -92,20 +67,20 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |---|---|
-| [`bool SSFURIParse(uriStr, uriSize, isRelativeAllowed, refOut)`](#ssfuriparse) | Parse a URI or URI-reference into components |
-| [`bool SSFURIParseHTTP(uriStr, uriSize, isTLSOut, hostStrOut, hostStrOutSize, portOut, targetStrOut, targetStrOutSize)`](#ssfuriparsehttp) | Split an http(s) URI into TLS flag, host, port and target |
-| [`bool SSFURIResolve(baseStr, baseSize, refStr, refSize, outStr, outStrSize, outStrLenOut)`](#ssfuriresolve) | Resolve a reference against a base URI |
+| [`bool SSFURIParse(uriStr, uriSize, isRelativeAllowed, refOut)`](#ssfuriparse) | Parse into components |
+| [`bool SSFURIParseHTTP(uriStr, uriSize, isTLSOut, hostStrOut, hostStrOutSize, portOut, targetStrOut, targetStrOutSize)`](#ssfuriparsehttp) | http(s) URI to TLS flag, host, port, target |
+| [`bool SSFURIResolve(baseStr, baseSize, refStr, refSize, outStr, outStrSize, outStrLenOut)`](#ssfuriresolve) | Resolve a reference against a base |
 | [`size_t SSFURIRemoveDotSegments(pathStr, pathStrSize)`](#ssfuriremovedotsegments) | Remove `.` and `..` segments in place |
-| [`bool SSFURIPctEncode(in, inLen, outStr, outStrSize, outStrLenOut)`](#ssfuripctencode) | Percent-encode bytes |
-| [`bool SSFURIPctDecode(inStr, inStrLen, out, outSize, outLenOut)`](#ssfuripctdecode) | Percent-decode a string |
+| [`bool SSFURIPctEncode(in, inLen, outStr, outStrSize, outStrLenOut)`](#ssfuripctencode) | Percent-encode |
+| [`bool SSFURIPctDecode(inStr, inStrLen, out, outSize, outLenOut)`](#ssfuripctdecode) | Percent-decode |
 
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| <a id="ssf-uri-max-len"></a>`SSF_URI_MAX_LEN` | Constant | 65535, the longest reference parsed; offsets fit 16 bits |
+| <a id="ssf-uri-max-len"></a>`SSF_URI_MAX_LEN` | Constant | `65535`, the longest input |
 | <a id="type-ssfurihost-t"></a>`SSFURIHost_t` | Enum | Host kind: `SSF_URI_HOST_NONE` (no authority), `_REG_NAME`, `_IPV4`, `_IPV6`, `_IPVFUTURE` |
-| <a id="type-ssfuriref-t"></a>`SSFURIRef_t` | Struct | Parsed components: `*Off` / `*Len` for scheme, userinfo, host, port, path, query and fragment; `hostType`; `hasAuthority`, `hasUserinfo`, `hasPort`, `hasQuery`, `hasFragment` |
+| <a id="type-ssfuriref-t"></a>`SSFURIRef_t` | Struct | `*Off` / `*Len` for scheme, userinfo, host, port, path, query, fragment (delimiters excluded); `hostType`; `has*` flags for authority, userinfo, port, query, fragment |
 
 <a id="function-reference"></a>
 
@@ -124,14 +99,12 @@ Parses `uriStr` as a URI (RFC 3986 3), or as a URI-reference (4.1) when `isRelat
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `uriStr` | in | `const char *` | NUL-terminated string. Must not be `NULL`. |
-| `uriSize` | in | `size_t` | Size of the buffer holding `uriStr`; the NUL must be within it. |
-| `isRelativeAllowed` | in | `bool` | `false` requires a scheme; `true` also accepts relative references. |
-| `refOut` | out | [`SSFURIRef_t *`](#type-ssfuriref-t) | Receives the components. Must not be `NULL`. |
+| `uriStr` | in | `const char *` | URI. Non-`NULL`. |
+| `uriSize` | in | `size_t` | Buffer size; the NUL must be within it |
+| `isRelativeAllowed` | in | `bool` | `true` also accepts relative references |
+| `refOut` | out | [`SSFURIRef_t *`](#type-ssfuriref-t) | Components. Non-`NULL`. |
 
-**Returns:** `true` with `*refOut` filled; `false`, with `*refOut` cleared (`hostType`
-`SSF_URI_HOST_NONE`), if the input is not valid, has no NUL within `uriSize`, or is longer than
-`SSF_URI_MAX_LEN`.
+**Returns:** `false` if the input is not valid; `*refOut` is then cleared.
 
 <!-- doccheck: body -->
 ```c
@@ -159,36 +132,27 @@ bool SSFURIParseHTTP(SSFCStrIn_t uriStr, size_t uriSize, bool *isTLSOut,
                      SSFCStrOut_t targetStrOut, size_t targetStrOutSize);
 ```
 
-Splits an absolute `http` or `https` URI into the values an HTTP/1.1 request needs:
+Splits an absolute `http` or `https` URI (scheme in any case) into what an HTTP/1.1 request
+needs; the result suits `SSFHTTPHdrReqBegin()` ([`ssfhttphdr`](../_net/ssfhttphdr.md)).
 
-- `*isTLSOut` is `true` for `https`. The scheme matches in any case.
-- `hostStrOut` is the host in lower case (RFC 3986 6.2.2.1). It must be non-empty (RFC 9110
-  4.2.1) and either an IPv4address or a name of letters, digits, `-`, `.`, `_` and `~`. A
-  reg-name with percent-encoding or sub-delims is valid RFC 3986 but not a DNS name, and IPv6
-  and IPvFuture literals are refused (SSF networking is IPv4 only). A URI with userinfo is
-  refused (RFC 9110 4.2.4).
-- `*portOut` is 80 or 443 when the port is absent or empty (`http://h:/`); otherwise the
-  decimal port, leading zeros allowed, 1..65535.
-- `targetStrOut` is the origin-form request target (RFC 9112 3.2.1): the path with dot segments
-  removed, `/` if that is empty, then `?` and the query when one is present (an empty query is
-  kept). The fragment is never sent. Percent-encoding is passed through as written, so
-  `%7e` and `%7E` stay distinct and `%2E` is not a dot segment.
-
-The result is accepted by `SSFHTTPHdrReqBegin()` (`_net/ssfhttphdr`).
+- Host: lower-cased; non-empty; an IPv4address or a DNS-style name (letters, digits, `-._~`).
+  IPv6, IPvFuture, percent-encoded names and userinfo are refused.
+- Port: 80 or 443 when absent or empty, else 1–65535.
+- Target: origin form (RFC 9112 3.2.1): the path with dot segments removed (`/` if empty), then
+  `?query` if a query is present. The fragment is dropped.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `uriStr` | in | `const char *` | NUL-terminated URI. Must not be `NULL`. |
-| `uriSize` | in | `size_t` | Size of the buffer holding `uriStr`. |
-| `isTLSOut` | out | `bool *` | `true` for `https`. Must not be `NULL`. |
-| `hostStrOut` | out | `char *` | Receives the host. Must not be `NULL` or overlap another buffer. |
-| `hostStrOutSize` | in | `size_t` | Size of `hostStrOut`, at least 1; the host and its NUL must fit. |
-| `portOut` | out | `uint16_t *` | Receives the port. Must not be `NULL`. |
-| `targetStrOut` | out | `char *` | Receives the target. Must not be `NULL` or overlap another buffer. |
-| `targetStrOutSize` | in | `size_t` | Size of `targetStrOut`, at least 1. Must hold the path as written plus a NUL, and the final target plus a NUL. |
+| `uriStr` | in | `const char *` | URI. Non-`NULL`. |
+| `uriSize` | in | `size_t` | Buffer size |
+| `isTLSOut` | out | `bool *` | `true` for `https`. Non-`NULL`. |
+| `hostStrOut` | out | `char *` | Host. Non-`NULL`. |
+| `hostStrOutSize` | in | `size_t` | Size of `hostStrOut`. `>= 1`. |
+| `portOut` | out | `uint16_t *` | Port. Non-`NULL`. |
+| `targetStrOut` | out | `char *` | Target. Non-`NULL`. |
+| `targetStrOutSize` | in | `size_t` | Size of `targetStrOut`. `>= 1`; must also hold the path as written plus a NUL. |
 
-**Returns:** `true` with every output set; `false`, with `*isTLSOut` false, `*portOut` 0 and
-both strings `""`, if the URI is not valid or not usable, or an output is too small.
+**Returns:** `false` if the URI is not valid or not usable, or an output is too small.
 
 <!-- doccheck: body -->
 ```c
@@ -216,26 +180,22 @@ bool SSFURIResolve(SSFCStrIn_t baseStr, size_t baseSize, SSFCStrIn_t refStr, siz
                    SSFCStrOut_t outStr, size_t outStrSize, size_t *outStrLenOut);
 ```
 
-Resolves `refStr` against `baseStr` (RFC 3986 5.2, strict) and recomposes the target URI
-(5.3), for example to follow a `Location` field. The base must be an absolute URI; a fragment on
-it is ignored. The reference may be relative. Authorities are copied as written; paths are
-merged (5.2.3) and dot segments removed (5.2.4). A result with no authority whose path would
-start with `//` (base `s:/a/b`, reference `..//c`) is refused: the RFC algorithm would produce
-`s://c`, which re-parses with `c` as an authority (3.3).
+Resolves `refStr` against `baseStr` (RFC 3986 5.2, strict: a reference's scheme is always kept)
+and recomposes the result (5.3), for example to follow a `Location` field. A base fragment is
+ignored. A result with no authority and a path starting `//` is refused, since it would re-parse
+as an authority.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `baseStr` | in | `const char *` | NUL-terminated absolute URI. Must not be `NULL`. |
-| `baseSize` | in | `size_t` | Size of the buffer holding `baseStr`. |
-| `refStr` | in | `const char *` | NUL-terminated URI-reference. Must not be `NULL`. |
-| `refSize` | in | `size_t` | Size of the buffer holding `refStr`. |
-| `outStr` | out | `char *` | Receives the result. Must not be `NULL` or overlap an input. |
-| `outStrSize` | in | `size_t` | Size of `outStr`, at least 1. Must hold the result with the merged path before dot removal, plus a NUL. |
-| `outStrLenOut` | out | `size_t *` | Receives the result's length. Must not be `NULL`. |
+| `baseStr` | in | `const char *` | Absolute URI. Non-`NULL`. |
+| `baseSize` | in | `size_t` | Buffer size |
+| `refStr` | in | `const char *` | URI-reference. Non-`NULL`. |
+| `refSize` | in | `size_t` | Buffer size |
+| `outStr` | out | `char *` | Result. Non-`NULL`. |
+| `outStrSize` | in | `size_t` | Size of `outStr`. `>= 1`; must also hold the merged path before dot removal plus a NUL. |
+| `outStrLenOut` | out | `size_t *` | Result length. Non-`NULL`. |
 
-**Returns:** `true` with the result in `outStr`; `false`, with `outStr` `""` and
-`*outStrLenOut` 0, if either input is not valid, the base is not absolute, the result is the
-`//` case above, or `outStr` is too small.
+**Returns:** `false` if an input is not valid, the base is not absolute, the result is refused, or `outStr` is too small.
 
 <!-- doccheck: body -->
 ```c
@@ -260,15 +220,14 @@ if (SSFURIResolve(base, sizeof(base), "../g?y#s", sizeof("../g?y#s"), out, sizeo
 size_t SSFURIRemoveDotSegments(SSFCStrOut_t pathStr, size_t pathStrSize);
 ```
 
-Removes `.` and `..` segments from a path in place (RFC 3986 5.2.4). The result is never longer
-than the input, and removing again changes nothing. Only literal dots count: `%2E` is data.
+Removes `.` and `..` segments in place (RFC 3986 5.2.4). Idempotent.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `pathStr` | in-out | `char *` | NUL-terminated path, rewritten in place. Must not be `NULL`. |
-| `pathStrSize` | in | `size_t` | Size of the buffer; the NUL must be within it (asserted). |
+| `pathStr` | in-out | `char *` | Path. Non-`NULL`. |
+| `pathStrSize` | in | `size_t` | Buffer size; the NUL must be within it, else traps |
 
-**Returns:** The new length of `pathStr`.
+**Returns:** the new length.
 
 <!-- doccheck: body -->
 ```c
@@ -290,20 +249,18 @@ bool SSFURIPctEncode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, size_
                      size_t *outStrLenOut);
 ```
 
-Copies unreserved bytes (letters, digits, `-`, `.`, `_`, `~`) and writes every other byte,
-NUL and bytes 0x80..0xFF included, as `%` and two upper-case hex digits. The output is at most
-`3 * inLen` characters plus a NUL.
+Escapes every byte but the unreserved set (letters, digits, `-._~`) as upper-case `%XX`, so the
+output is safe in any component; encode each segment or value separately.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `in` | in | `const uint8_t *` | Bytes to encode. Must not be `NULL`. |
-| `inLen` | in | `size_t` | Number of bytes; may be 0. |
-| `outStr` | out | `char *` | Receives the encoding. Must not be `NULL` or overlap `in`. |
-| `outStrSize` | in | `size_t` | Size of `outStr`, at least 1. |
-| `outStrLenOut` | out | `size_t *` | Receives the encoding's length. Must not be `NULL`. |
+| `inLen` | in | `size_t` | Byte count; may be 0 |
+| `outStr` | out | `char *` | Encoding. Non-`NULL`. |
+| `outStrSize` | in | `size_t` | Size of `outStr`. `3 * inLen + 1` always fits. |
+| `outStrLenOut` | out | `size_t *` | Encoding length. Non-`NULL`. |
 
-**Returns:** `true` with the encoding in `outStr`; `false`, with `outStr` `""` and
-`*outStrLenOut` 0, if it does not fit.
+**Returns:** `false` if the encoding does not fit.
 
 <a id="ssfuripctdecode"></a>
 
@@ -314,22 +271,18 @@ bool SSFURIPctDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t ou
                      size_t *outLenOut);
 ```
 
-Decodes every `%XX` (hex digits of either case) in `inStr[0..inStrLen)` and copies every other
-byte as it is. A `%` not followed by two hex digits fails the call. The output is binary (it may
-hold 0x00) and is not NUL terminated. The input is checked and measured before anything is
-written, so a failed call leaves `out` untouched; `out` may be exactly `inStr` to decode in
-place.
+Decodes each `%XX` (either case) and copies other bytes. The output is binary and not NUL
+terminated. A failed call leaves `out` untouched.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `inStr` | in | `const char *` | Text to decode; need not be NUL terminated. Must not be `NULL`. |
-| `inStrLen` | in | `size_t` | Number of characters. |
-| `out` | out | `uint8_t *` | Receives the bytes. Must not be `NULL`; may equal `inStr`, may not otherwise overlap it. |
-| `outSize` | in | `size_t` | Size of `out`; may be 0. |
-| `outLenOut` | out | `size_t *` | Receives the number of bytes. Must not be `NULL`. |
+| `inStr` | in | `const char *` | Text; need not be NUL terminated. Non-`NULL`. |
+| `inStrLen` | in | `size_t` | Character count |
+| `out` | out | `uint8_t *` | Bytes. Non-`NULL`. May equal `inStr`. |
+| `outSize` | in | `size_t` | Size of `out`; may be 0 |
+| `outLenOut` | out | `size_t *` | Byte count. Non-`NULL`. |
 
-**Returns:** `true` with the bytes in `out`; `false`, with `*outLenOut` 0 and `out` unchanged,
-on a malformed escape or if the bytes do not fit.
+**Returns:** `false` on a `%` without two hex digits, or if the bytes do not fit.
 
 <!-- doccheck: body -->
 ```c
@@ -353,33 +306,18 @@ if (SSFURIPctDecode(enc, encLen, dec, sizeof(dec), &decLen))
 
 ## [↑](#ssfuri--rfc-3986-uri-parser-resolver-and-percent-codec) Known Trade-offs
 
-- **No IRIs, no IDNA.** Input is ASCII (RFC 3986). Non-ASCII text must be percent-encoded as
-  UTF-8 first, and an internationalized host must already be in its `xn--` A-label form.
-- **Numeric reg-names are not IPv4.** By the first-match rule, `1.2.3.04` or `0x7f.1` is a
-  reg-name, and `SSFURIParseHTTP()` returns it as a host name to resolve, not an address.
-- **No normalization of percent-encoding.** RFC 3986 6.2.2.2 would upper-case `%7e` and decode
-  unreserved characters (`%7E` to `~`). The functions keep what was written, so the server sees
-  exactly what the application wrote; compare normalized forms in the application if needed.
-- **IPv6 is parsed, not used.** `SSFURIParse()` accepts IPv6 and IPvFuture literals, but
-  `SSFURIParseHTTP()` refuses them because SSF networking is IPv4 only. IPv6 zone identifiers
-  (RFC 6874, `%25eth0`) are not accepted.
-- **Output buffers hold the path before dot removal.** `SSFURIParseHTTP()` and
-  `SSFURIResolve()` remove dot segments in their output buffer, so `/a/../../b` needs room for
-  its 10 characters even though the result `/b` is 2. Sizing outputs to the input length (plus
-  the base's for `SSFURIResolve()`) is always enough.
-- **WHATWG URLs are a different language.** Browsers accept and rewrite much that RFC 3986
-  rejects (spaces, `\`, missing slashes); such text fails here by design.
+- **No IRIs or IDNA:** percent-encode UTF-8 first; give hosts as `xn--` A-labels.
+- **Numeric reg-names are not IPv4:** `1.2.3.04` or `0x7f.1` reaches `SSFURIParseHTTP()` as a
+  name to resolve.
+- **IPv6 is parsed, not used:** `SSFURIParseHTTP()` refuses it (SSF networking is IPv4 only).
+- **Not WHATWG URLs:** browser-style input (spaces, `\`, missing slashes) fails by design.
 
 <a id="testing"></a>
 
 ## [↑](#ssfuri--rfc-3986-uri-parser-resolver-and-percent-codec) Testing
 
-`unittest/_codec/ssfuri_ut.c` uses public vectors where they exist: RFC 3986 1.1.2, 3, 4.2, Appendix B,
-5.2.4 and every 5.4.1 / 5.4.2 example; RFC 2732 and RFC 4291 IPv6 forms; RFC 9110 4.2.3
-equivalent spellings; RFC 3986 2.1 / 2.5 percent-encoding examples. On top of those it tests
-every byte value at every component position against character sets written out independently,
-every path of up to 8 characters over `/.a` against a separate two-buffer `remove_dot_segments`,
-all 65536 two-byte strings through the percent codec, exact-fit and one-short outputs, and an
-`SSF_ASSERT_TEST` per contract check. Line coverage of `ssfuri.c` is 100%; every branch not
-taken is a contract-check failure branch. `unittest/tools/fuzz/fuzz_uri.c` checks the same properties on
-arbitrary bytes ([fuzz README](../../unittest/tools/fuzz/README.md)).
+- RFC 3986 examples (1.1.2, 3, 4.2, Appendix B, 5.2.4, all of 5.4.1 and 5.4.2), RFC 2732 and
+  RFC 4291 IPv6 forms, RFC 9110 4.2.3 equivalents, RFC 3986 2.1 / 2.5 percent-encoding.
+- Exhaustive checks: every byte at every component position, every path of up to 8 characters
+  over `/.a`, and all 65536 two-byte strings through the percent codec.
+- Fuzzing: [fuzz README](../../unittest/tools/fuzz/README.md).

@@ -151,12 +151,12 @@ static const uint8_t _oidRSAPSS[] = {
 /* SPKI and signature algorithm, no parameters                                                  */
 static const uint8_t _oidHSSLMS[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u,
                                       0x10u, 0x03u, 0x11u };
-#if SSF_LMS_ENABLE || SSF_MLDSA_ENABLE
+#if SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE
 /* id-shake256 (RFC 8702): 2.16.840.1.101.3.4.2.12, the CMS digest of the SHAKE HSS families */
-/* and one of ML-DSA's (RFC 9882 3.3)                                                         */
+/* and one of ML-DSA's (RFC 9882 3.3) and SLH-DSA's (RFC 9814 3)                              */
 static const uint8_t _oidSHAKE256[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
                                         0x0Cu };
-#endif /* SSF_LMS_ENABLE || SSF_MLDSA_ENABLE */
+#endif /* SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE */
 /* id-ml-dsa-44 / 65 / 87 (RFC 9881 2): 2.16.840.1.101.3.4.3.17 / .18 / .19, each for both the */
 /* SPKI and signature algorithm, no parameters                                                  */
 static const uint8_t _oidMLDSA44[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u,
@@ -165,6 +165,13 @@ static const uint8_t _oidMLDSA65[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u,
                                        0x12u };
 static const uint8_t _oidMLDSA87[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u,
                                        0x13u };
+/* id-slh-dsa-sha2-128s .. id-slh-dsa-shake-256f (RFC 9909 3): 2.16.840.1.101.3.4.3.20 .. .31, */
+/* in SSFSLHDSAParam_t order, each for both the SPKI and signature algorithm, no parameters;     */
+/* they differ only in the last byte, _SSF_X509_SLHDSA_OID_FIRST + the set                       */
+static const uint8_t _oidSLHDSAPrefix[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u,
+                                            0x03u };
+#define _SSF_X509_SLHDSA_OID_FIRST (0x14u)
+#define _SSF_X509_SLHDSA_OID_LEN (sizeof(_oidSLHDSAPrefix) + 1u)
 /* id-Ed25519 (RFC 8410): 1.3.101.112, for both the SPKI and signature algorithm, no parameters */
 static const uint8_t _oidEd25519[] = { 0x2Bu, 0x65u, 0x70u };
 
@@ -3495,6 +3502,51 @@ bool SSFX509IsSigMLDSA87(const SSFX509Cert_t *cert)
                             _oidMLDSA87, sizeof(_oidMLDSA87));
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if oid is one of the twelve id-slh-dsa-* OIDs, with its set in pOutOpt if given, */
+/* else false. Whether the set's family is enabled is not considered.                            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509SLHDSAOid(const uint8_t *oid, uint32_t oidLen, SSFSLHDSAParam_t *pOutOpt)
+{
+    uint8_t last;
+
+    SSF_REQUIRE((oid != NULL) || (oidLen == 0u));
+
+    /* Is it the SLH-DSA arc with a last byte in the pure range? */
+    if ((oidLen != (uint32_t)_SSF_X509_SLHDSA_OID_LEN) ||
+        (memcmp(oid, _oidSLHDSAPrefix, sizeof(_oidSLHDSAPrefix)) != 0)) return false;
+    last = oid[sizeof(_oidSLHDSAPrefix)];
+    if ((last < _SSF_X509_SLHDSA_OID_FIRST) ||
+        (last >= (uint8_t)(_SSF_X509_SLHDSA_OID_FIRST + (uint8_t)SSF_SLHDSA_PARAM_MAX)))
+    {
+        /* No */
+        return false;
+    }
+    /* Yes */
+    if (pOutOpt != NULL) *pOutOpt = (SSFSLHDSAParam_t)(last - _SSF_X509_SLHDSA_OID_FIRST);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the subject public key algorithm is an id-slh-dsa-* OID, with its set in      */
+/* pOutOpt if given, else false.                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509IsKeySLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *pOutOpt)
+{
+    SSF_REQUIRE(cert != NULL);
+    return _SSFX509SLHDSAOid(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen, pOutOpt);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the signature algorithm is an id-slh-dsa-* OID, with its set in pOutOpt if    */
+/* given, else false.                                                                            */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509IsSigSLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *pOutOpt)
+{
+    SSF_REQUIRE(cert != NULL);
+    return _SSFX509SLHDSAOid(cert->sigAlgOidRaw, cert->sigAlgOidRawLen, pOutOpt);
+}
+
 #if SSF_MLDSA_ENABLE
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if oid names an enabled ML-DSA parameter set, with the set in pOut and the OID   */
@@ -3568,6 +3620,46 @@ static bool _SSFX509MLDSADigestOk(SSFMLDSAParam_t p, const uint8_t *digestOidOpt
     return false;
 }
 #endif /* SSF_MLDSA_ENABLE */
+
+#if SSF_SLHDSA_ENABLE
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a CMS digest algorithm may accompany a signature of SLH-DSA set p, or none is */
+/* given, else false. RFC 9814 3: the digest must give at least twice the set's hash output n,   */
+/* that is at least the public key's size 2n.                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509SLHDSADigestOk(SSFSLHDSAParam_t p, const uint8_t *digestOidOpt,
+                                   uint32_t digestOidLen)
+{
+    size_t need = SSFSLHDSAGetPKSize(p);
+
+    SSF_REQUIRE((digestOidOpt != NULL) || (digestOidLen == 0u));
+
+    /* Is no digest algorithm given, or one with 512 bits of output? */
+    if ((digestOidOpt == NULL) || (digestOidLen == 0u) ||
+        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHA512, sizeof(_oidSHA512)) ||
+        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHAKE256, sizeof(_oidSHAKE256)))
+    {
+        /* Yes, suitable for every set (2n is at most 64) */
+        return true;
+    }
+
+    /* No, is it SHA-384? */
+    if (_SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHA384, sizeof(_oidSHA384)))
+    {
+        /* Yes, suitable when 2n is at most 48 */
+        return (need <= (size_t)SSF_SHA2_384_BYTE_SIZE);
+    }
+
+    /* No, is it SHA-256? */
+    if (_SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHA256, sizeof(_oidSHA256)))
+    {
+        /* Yes, suitable when 2n is 32 */
+        return (need <= (size_t)SSF_SHA2_256_BYTE_SIZE);
+    }
+    /* No, unknown here (SHAKE128 included) */
+    return false;
+}
+#endif /* SSF_SLHDSA_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Decodes a DER SubjectPublicKeyInfo into keyOut; see ssfx509.md.                               */
@@ -3675,6 +3767,9 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
     SSFMLDSAParam_t mldsaSet;
     const uint8_t *mldsaOid;
 #endif /* SSF_MLDSA_ENABLE */
+#if SSF_SLHDSA_ENABLE
+    SSFSLHDSAParam_t slhdsaSet;
+#endif /* SSF_SLHDSA_ENABLE */
     bool isEcdsa256;
 #if _SSF_X509_RSA_PKCS1 == 1
     bool isRsaPlain;
@@ -4038,6 +4133,38 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
         return ok;
     }
 #endif /* SSF_MLDSA_ENABLE */
+
+#if SSF_SLHDSA_ENABLE
+    /* Is it an SLH-DSA set of an enabled family, which signs the data itself (RFC 9909 4)? */
+    if (_SSFX509SLHDSAOid(sigAlgOidRaw, sigAlgOidRawLen, &slhdsaSet) &&
+        (((slhdsaSet < SSF_SLHDSA_PARAM_SHAKE_128S) && (SSF_SLHDSA_CONFIG_ENABLE_SHA2 == 1)) ||
+         ((slhdsaSet >= SSF_SLHDSA_PARAM_SHAKE_128S) && (SSF_SLHDSA_CONFIG_ENABLE_SHAKE == 1))))
+    {
+        /* Yes, is the key of the same set and are the parameters absent (RFC 9909 3)? */
+        if ((!_SSFX509KeyAlgIs(key, sigAlgOidRaw, sigAlgOidRawLen)) || (sigAlgParamsLen != 0u))
+        {
+            /* No */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "VerifySig: SLH-DSA needs a key of the same set and absent parameters");
+            return false;
+        }
+        /* Yes, is the digest algorithm, when given, long enough for the set (RFC 9814 3)? */
+        if (!_SSFX509SLHDSADigestOk(slhdsaSet, digestAlgOidRawOpt, digestAlgOidRawLen))
+        {
+            /* No */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "VerifySig: digest algorithm too short for the SLH-DSA set, or unknown");
+            return false;
+        }
+        /* Yes; pure SLH-DSA with the empty context string; ssfslhdsa checks both lengths */
+        ok = SSFSLHDSAVerify(slhdsaSet, key->pubKey, (size_t)key->pubKeyLen, data,
+                             (size_t)dataLen, NULL, 0, sig, (size_t)sigLen);
+        SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
+            "VerifySig: SLH-DSA pubKeyLen=%lu sigLen=%lu -> %s",
+            (unsigned long)key->pubKeyLen, (unsigned long)sigLen, ok ? "OK" : "FAIL");
+        return ok;
+    }
+#endif /* SSF_SLHDSA_ENABLE */
 
     SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX, "VerifySig: unsupported sigAlg OID (%lu bytes)",
                              (unsigned long)sigAlgOidRawLen);

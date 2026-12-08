@@ -51,6 +51,10 @@ context string (Algorithm 24); no key generation or signing.
 - Not provided: HashSLH-DSA (pre-hash, section 10.2) and the SP 800-230 "-24" sets. The module
   implements FIPS 205 exactly, with no SPHINCS+ round-3 variants. Not legal advice; not a FIPS
   (CMVP) validation.
+- Used by: [`ssfx509`](../_codec/ssfx509.md) (certificates and chains, RFC 9909, empty context
+  string, and "PUBLIC KEY" files for
+  [`SSFX509VerifySignatureKey()`](../_codec/ssfx509.md#ssfx509verifysignaturekey); a certificate
+  is 8 KB for a 128s set up to 50 KB for 256f).
 
 <a id="cost"></a>
 

@@ -47,6 +47,10 @@ Status     : DRAFT 2026-12-08. Decisions D01..D05 (section 2) chosen by the user
              22 seeded defects, fuzz harness; U06 chosen; wip/slhdsa_audit.txt A01..A10
              (A01 and six others fixed, A02 documented, A03 and A08 accepted; U02
              changed to (a), ssfmldsa changed to match).
+             T04 detailed plan (section 12) written 2026-12-08 from RFC 9909 and a probe;
+             W01..W05 chosen 2026-12-08, asked one at a time (W04 not as recommended).
+             T04 DONE 2026-12-08 (12.9): Y1..Y6 green; 23 seeded defects caught (one only
+             in a one-family build); every new line run; 5 qemu targets; +0.3 KB flash.
 
 Layout
   Section 1  Requirements: what FIPS 205 defines; what X.509 and CMS need.
@@ -60,7 +64,8 @@ Layout
   Section 9  Out of scope / deferred.
   Section 10 Open questions.
   Section 11 SLHDSA-T01..T03 detailed plan (the module).
-  (Further detailed plans are added as sections 12.. when their tasks are planned.)
+  Section 12 SLHDSA-T04 detailed plan (ssfx509, RFC 9909).
+  (Further detailed plans are added as sections 13.. when their tasks are planned.)
 
 
 1. REQUIREMENTS
@@ -772,3 +777,214 @@ done TDD. New module files plus integration wiring; no existing module's code ch
     -Werror; all 672 ACVP tests; 100% of 455 lines; qemu mips, powerpc, i686, armhf, m68k;
     Cortex-M4 / M0+ -Werror; ninja build clean; fuzz seeds replay clean; README ranges
     re-measured (flash 2,976..3,122 B, stack 2,512 B). Full ./ssf not run.
+
+
+12. SLHDSA-T04 DETAILED PLAN: SLH-DSA keys and certificate signatures in ssfx509 (RFC 9909)
+==========================================================================================
+Supersedes section 4 and the T04 entry of section 8 where they differ. Written 2026-12-08;
+the template is wip/mldsa_plan.txt 13 (MLDSA-T08, commit 8651a5b).
+
+12.1 SCOPE
+  In : ssfx509: SSFX509VerifySignatureKey() accepts the twelve pure SLH-DSA OIDs, so
+       certificate signatures (SSFX509VerifyCertSignature), chains (SSFX509VerifyChain*),
+       public key files (SSFX509DecodePubKey* with SSFX509VerifySignatureKey) and every
+       other caller of SSFX509VerifySignature can use SLH-DSA keys; the IsKey / IsSig
+       helpers (W05); unit tests; generator; ssfx509.md, ssfslhdsa.md, README rows; feature
+       rows.
+  Out: ssfcms SignerInfos (T05; the digest rule of 12.3 is put in ssfx509 now, where ssfcms
+       will reach it, as MLDSA-T09 moved ML-DSA's). HashSLH-DSA OIDs 35..46 (D03 (a); they
+       stay unsupported algorithms). SLH-DSA private keys (RFC 9909 7) in ssfpkey / ssfpem,
+       and SLH-DSA in the certificate and CSR generator (section 9). TLS (1.4).
+
+12.2 FINDINGS (2026-12-08)
+  - [X509] is RFC 9909 (December 2025, Standards Track), fetched from rfc-editor.org, text
+    sha256 2c77519a6eeff691... (scratch, not committed). Q2 answered for X.509.
+    3: id-slh-dsa-sha2-128s .. id-slh-dsa-shake-256f = 2.16.840.1.101.3.4.3.20 .. 31 (DER
+       content 60 86 48 01 65 03 04 03 14 .. 1F), one OID for key and signature;
+       "parameters ... MUST be absent". HashSLH-DSA: .35 .. .46.
+    4: the signature BIT STRING holds R || SIG_FORS || SIG_HT, no wrapping; pure SLH-DSA
+       verification is FIPS 205 Algorithm 24 (context empty, as RFC 9814 says).
+    5: the subjectPublicKey BIT STRING holds PK.seed || PK.root (2n bytes); the key
+       AlgorithmIdentifier parameters MUST be absent.
+    6: keyUsage, when present, MUST have one of digitalSignature, nonRepudiation,
+       keyCertSign, cRLSign and MUST NOT have keyEncipherment, dataEncipherment,
+       keyAgreement, encipherOnly, decipherOnly (as RFC 9881 5; W01).
+    8: a key under a pure OID must not verify a HashSLH-DSA signature and the reverse (holds:
+       the sigAlg OID selects the set and the key OID must be the same OID). The whole TBS
+       must be held to verify (R precedes the message); ssfx509 already holds the DER.
+    C.1 / C.3: an SHA2-128s public key PEM and a self-signed SHA2-128s certificate.
+  - [CMS] RFC 9814 (July 2025) section 3 (read now for the digest rule of 12.3; the rest is
+    T05): with signed attributes the digest "MUST produce a hash value that is at least
+    twice the size of the hash function used in the SLH-DSA tree" (2n bytes: 32, 48, 64 for
+    n = 16, 24, 32); SHA-256 (128 SHA2 sets), SHA-512 (192 / 256 SHA2), SHAKE128-256
+    (128 SHAKE), SHAKE256-512 (192 / 256 SHAKE) MUST be supported; without signed
+    attributes the field has no significance.
+  - Probe (OpenSSL 4.0.3, `openssl req -x509 -newkey SLH-DSA-*`, one self-signed certificate
+    per set, and the RFC 9909 C.3 certificate): SSFX509Parse accepts all 13 (DER 8,127 to
+    50,162 bytes; pubKey 32 / 48 / 64; signature 7,856 to 49,856; no unused bits; key and
+    signature OID the same) and SSFSLHDSAVerify(set, pubKey, tbsRaw, empty context,
+    signature) is true for each; SSFX509VerifyCertSignature is false (unsupported sigAlg).
+    So, as for ML-DSA, the parser needs nothing; the work is the dispatch.
+  - Sizes: SSF_X509_CONFIG_MAX_CERT_SIZE bounds only the encoder (mldsa_plan 13.2), so no
+    option changes. Parsing keeps pointers into the caller's DER.
+  - ssftlsc does not filter a server chain's certificate signatures by its
+    signature_algorithms_cert list (only its own client chain), so after T04 a server chain
+    with an SLH-DSA-signed certificate verifies if it fits the handshake buffer, as an
+    HSS-signed one does since LMS-TD01. RFC 8446 4.4.2.2 allows that. Noted in ssfx509.md;
+    no ssftlsc change.
+  - Stack: the SLH-DSA branch adds ssfslhdsa's verify stack (2.0 / 2.5 / 1.8 KB) beside
+    RSA's 9.7 KB and ML-DSA's 4.5 KB; no module maximum moves. Measured in 12.6.
+  - ssfx509.h includes only ssfport.h today; W05 (a) adds ssfslhdsa.h to it (the enum is
+    defined whatever the configuration).
+
+12.3 DESIGN
+  - ssfx509.c: _oidSLHDSA[12][9] in set order (the OIDs differ only in the last byte, so
+    one table indexed by SSFSLHDSAParam_t). _SSFX509SLHDSASet(oid, oidLen, &set): the set
+    of an SLH-DSA OID whose family is enabled. In SSFX509VerifySignatureKey, after the
+    ML-DSA branch, under SSF_SLHDSA_ENABLE: is the sigAlg OID an enabled set's? Then: the
+    key's algorithm OID is the same OID; the signature parameters are absent; the digest
+    algorithm, when given, passes _SSFX509SLHDSADigestOk; SSFSLHDSAVerify(set, key,
+    keyLen, data, dataLen, NULL, 0, sig, sigLen) decides (it checks both lengths). A
+    disabled family, or the module off, falls through to "unsupported algorithm".
+  - _SSFX509SLHDSADigestOk (W03): none given, or a digest ssfx509 knows with at least 2n
+    bytes of output: SHA-256 (n = 16), SHA-384 (n <= 24), SHA-512 and SHAKE256 (every
+    set). SHAKE128 is not known to ssfx509 and is refused until T05 adds it.
+  - ssfx509.h: the W05 helpers, OID comparisons like the others; independent of which
+    families are enabled.
+  - No new option.
+
+12.4 VECTORS AND TOOLS
+  - unittest/tools/gen_x509_slhdsa.py (python3 -I, standard library, the openssl command
+    line, OpenSSL 3.5 or later), on the model of gen_x509_mldsa.py: takes the RFC 9909
+    text (scratch, sha256 checked) and extracts the C.1 key and C.3 certificate; with
+    openssl makes the W04 set of certificates and key files; rechecks each with openssl;
+    writes unittest/_codec/ssfx509_ut_slhdsa.h, each family's data under its switch (the
+    RFC items not under a switch, so a disabled family is shown to parse and be refused).
+    OpenSSL signs randomized, so a rerun writes different, equally valid signatures.
+  - Negatives are edits the test makes (as T08): a signature byte and a TBS byte changed;
+    the signature OID of another set (same family and other family) over the same key and
+    data; the issuer key's OID changed; signature parameters present; data or signature
+    one byte short; the existing P-256 certificates as the wrong key type.
+
+12.5 TESTS (unittest/_codec/ssfx509_ut.c, new block under SSF_SLHDSA_ENABLE)
+  Y1 RFC 9909 C.3 certificate and C.1 key: Parse / DecodePubKeyPEM; the helpers give
+     SHA2-128s and refuse the other key types' helpers (and the ML-DSA ones refuse it);
+     VerifyCertSignature(cert, cert) true when SHA2 is on, false when off; false with a
+     signature or TBS byte changed.
+  Y2 Generated certificates (W04): VerifyCertSignature per set; the chain(s) through
+     VerifyChainPurpose (server authentication, host name); each negative of 12.4 refused.
+  Y3 SSFX509VerifySignatureKey directly: the digest rule of 12.3 per n (absent, SHA-256,
+     SHA-384, SHA-512, SHAKE256 accepted or refused as the rule says; an unknown OID
+     refused); parameters present refused; a key of another set or type refused; wrong key
+     and signature lengths refused.
+  Y4 Public key file: SubjectPublicKeyInfo as DER and PEM decodes to the raw key, which
+     verifies the file's signature through SSFX509VerifySignatureKey.
+  Y5 A disabled family: its certificates parse, the helpers answer, verification is false
+     (the slhdsasha2 / slhdsashake / slhdsaoff rows, which now also run the X.509 test).
+  Y6 The existing x509, cms, tls and tlsc tests unchanged and passing.
+  Mutation: OID table bytes; key-algorithm check dropped; parameters check dropped; digest
+  check dropped or its 2n bound off by one step; non-empty context; the verify result forced
+  true; the set taken from the key instead of the signature OID; family gate swapped; helper
+  defects. Each must fail a test.
+
+12.6 CHECKS
+  Host spot runs of the x509, cms, tls and tlsc tests, 0 warnings; ASan / UBSan; gcov of the
+  new lines; feature rows slhdsasha2, slhdsashake, slhdsaoff running the x509 test, and the
+  mldsa rows unchanged; the x509 test on the qemu targets (mips, powerpc, i686, armhf,
+  m68k); Cortex-M4 / M0+ -Werror; ssfx509 flash and stack before and after
+  (tools/stack-usage/ranges.py); doccheck on ssfx509.md and ssfslhdsa.md. Full ./ssf only
+  when asked.
+
+12.7 SEQUENCE (one commit)
+  S1 Generator, header, tests Y1..Y5, helpers declared; red.
+  S2 OID table, helpers, digest rule, the SLH-DSA branch; green.
+  S3 Mutation, gcov, ASan, configurations, feature rows, cross targets, -Werror, sizes.
+  S4 ssfx509.md (algorithms, helpers, RFC 9909, rules not checked, TLS note), ssfslhdsa.md
+     (certificates and key files), README rows; 12.9 RESULT; status line.
+
+12.8 DECISIONS FOR THIS TASK (chosen by the user 2026-12-08, asked one at a time)
+  W01 CHOSEN 2026-12-08: (a). RFC 9909 section 6 key usage rule for certificates with SLH-DSA keys.
+      (a) Recommended: not checked, as for ML-DSA (mldsa_plan V01) and every other key type;
+          noted in ssfx509.md.
+      (b) Checked for SLH-DSA keys in chain verification.
+  W02 CHOSEN 2026-12-08: (a). SLH-DSA key AlgorithmIdentifier parameters (MUST be absent).
+      (a) Recommended: not checked, as for ML-DSA (V02), Ed25519 and HSS; the signature's
+          parameters are checked.
+      (b) Record the key parameters' presence (new field) and refuse them for SLH-DSA.
+  W03 CHOSEN 2026-12-08: (a). The CMS digest algorithm passed to SSFX509VerifySignatureKey.
+      (a) Recommended: RFC 9814's rule now, as 12.3 (absent, or at least 2n bytes from the
+          digests ssfx509 knows); SHAKE128 added in T05.
+      (b) As MLDSA-T08 first did: absent or SHA-512 only; T05 widens it.
+  W04 CHOSEN 2026-12-08: (b), not as recommended. Generated test data (certificates 8-50 KB).
+      (a) Recommended: per set one self-signed certificate (the OID-to-set dispatch and each
+          set's verify through ssfx509); for SHA2-128s and SHAKE-128s also a root and server
+          leaf chain and a leaf key file with a signature; one mixed chain (SLH-DSA-SHA2-128s
+          root over a P-256 leaf). About 0.35 MB of DER, a header of about 2.1 MB.
+      (b) Per set a root, a server leaf and a key file with a signature (as T08 per set):
+          about 0.95 MB of DER, a header of about 5.6 MB; no more paths of the new code run.
+      With (b) the mixed chain of (a) is kept as well (one more 8 KB root use).
+  W05 CHOSEN 2026-12-08: (a). Helpers in ssfx509.h.
+      (a) Recommended: bool SSFX509IsKeySLHDSA(cert, SSFSLHDSAParam_t *pOutOpt) and
+          SSFX509IsSigSLHDSA(cert, pOutOpt): true for any of the twelve OIDs, the set
+          written when pOutOpt is not NULL. Two functions; ssfx509.h includes ssfslhdsa.h.
+      (b) Twenty-four helpers, SSFX509IsKeySLHDSASHA2128S .. IsSigSLHDSASHAKE256F, the
+          ML-DSA form; no new include.
+
+12.9 RESULT (2026-12-08)
+  Done as designed in 12.3, with W01..W05 as chosen. _codec/ssfx509.c: _oidSLHDSAPrefix and
+  _SSF_X509_SLHDSA_OID_FIRST (the twelve OIDs differ only in the last byte, 0x14 + set);
+  _SSFX509SLHDSAOid (OID to set, family not considered); SSFX509IsKeySLHDSA and
+  SSFX509IsSigSLHDSA (W05 (a), always built); _SSFX509SLHDSADigestOk (W03 (a): absent, SHA-512
+  and SHAKE256 for every set, SHA-384 when 2n <= 48, SHA-256 when 2n = 32, everything else
+  refused, SHAKE128 included); the SLH-DSA branch of SSFX509VerifySignatureKey after the
+  ML-DSA one (enabled family, key algorithm the same OID, parameters absent, digest rule,
+  SSFSLHDSAVerify with the empty context). _oidSHAKE256 is now also built for SLH-DSA alone.
+  _codec/ssfx509.h includes ssfslhdsa.h. No new option.
+  Differences from 12.3 to 12.7:
+    - The family gate tests SSF_SLHDSA_CONFIG_ENABLE_SHA2 / _SHAKE against the set directly:
+      SSFSLHDSAGetSigSize cannot serve, it SSF_REQUIREs an enabled family.
+    - 2n is SSFSLHDSAGetPKSize(set) (the public key is 2n bytes), so the digest rule needs no
+      table.
+    - S1 and S2 were written together (as MLDSA-T08); the seeded defects stand in for the red
+      run, the first being the branch removed.
+    - W04 (b) as chosen, plus the mixed chain (P-256 leaf under the SHA2-128s root). No
+      NULL-parameter certificate: parameters present are tested through
+      SSFX509VerifySignatureKey with a valid signature (Y3). Header
+      unittest/_codec/ssfx509_ut_slhdsa.h 6.1 MB (certificates 8.2 to 50.2 KB); added to
+      ssf.vcxproj and its filters. RFC 9909 text sha256 in the generator, not committed.
+    - Y1 also checks the helpers' OID range (0x13, the ML-DSA-87 OID; 0x20 just past the
+      pure sets; 0x23 a HashSLH-DSA OID; 0x1F the last pure set) and OID lengths one byte
+      long and short.
+  Checks:
+    - ssfx509 unit test passes, default (both families), SHA2 only, SHAKE only and both off;
+      ASan + UBSan, default. The CMS, TLS, private key and TLS client tests pass unchanged
+      (Y6).
+    - 23 seeded defects in ssfx509.c: 22 caught with both families on (branch removed, key
+      algorithm check, parameter check, digest check dropped, SHA-384 bound loosened and
+      tightened, SHA-256 bound loosened and SHA-256 refused, SHAKE256 refused, unknown digest
+      accepted, non-empty context, result forced true, data one byte short, set off by one,
+      OID range low and high ends (both directions), length check, prefix byte, first-set
+      byte, IsKey reading the signature OID, IsSig dropping the set). The family gate
+      swapped (SHA2 gated on the SHAKE switch) is invisible with both on and caught in the
+      SHA2-only build, which the slhdsasha2 row runs.
+    - gcov: every new line of ssfx509.c executed.
+    - features.sh: slhdsasha2, slhdsashake, slhdsaoff now run the X.509 test too; those three
+      and sha3off, mldsaoff, lmsoff build with 0 warnings and pass.
+    - qemu mips, powerpc, i686, armhf, m68k (-pedantic -Wall -Wextra -Werror): x509 test
+      passes; Cortex-M4 / M0+ -Werror compile; ninja build clean.
+    - tools/stack-usage/ranges.py, HEAD against this change (a stash commit of the working
+      tree): ssfx509 flash M4 min 15,725 -> 16,045, default 16,546 -> 16,866, max 16,594 ->
+      16,930; M0+ min 17,683 -> 18,031, max 18,624 -> 18,964. Stack unchanged in every
+      configuration (RSA stays deepest; SLH-DSA's 2.5 KB is below ML-DSA-44's), and no other
+      module's figures move.
+    - doccheck ssfx509.md 25 and ssfslhdsa.md 6 examples compile; linkcheck clean.
+  Documents: ssfx509.md (intro, dependencies, algorithm agreement, the SLH-DSA entry of the
+  supported signatures with the digest rule, rules not checked (W01, W02), a TLS chain note,
+  resources 16.0-16.9 KB, the two helpers and pOutOpt, sig and derBufSize cells);
+  ssfslhdsa.md "Used by"; README X.509 row.
+  Found, not changed: ssftlsc verifies server chains through ssfx509 without filtering their
+  certificate signatures by its signature_algorithms_cert list, so SLH-DSA-signed (and HSS-
+  signed) certificates in a server chain verify (documented in ssfx509.md). docs/_codec/
+  ssfx509.md as committed by the documentation pass has leftover duplicate parameter-table
+  fragments (lines beginning "-----------|"); left for that pass.
+  Not done: full ./ssf suite; an audit of this integration (6.7) is not part of 12.7.

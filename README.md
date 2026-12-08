@@ -164,7 +164,7 @@ Encoding and decoding interfaces for common data formats, all with strict buffer
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
 | [ASN.1 DER](docs/_codec/ssfasn1.md) | ASN.1 DER encoder/decoder (zero-copy decode + measure-then-write encode; X.509 / PKCS#1 / SEC 1 wire formats) | 4.9 KB | — | 200–220 B | — | Yes |
-| [X.509](docs/_codec/ssfx509.md) | X.509 v3 certificate parser (zero-copy), generator, PKCS#10 CSR generator, and RFC 5280 chain verifier (ECDSA / RSA / Ed25519 / HSS-LMS / ML-DSA, name constraints, hostname matching), public key files | 15.7–16.5 KB | — | 5.8–10.0 KB | — | Yes⁵⁹ |
+| [X.509](docs/_codec/ssfx509.md) | X.509 v3 certificate parser (zero-copy), generator, PKCS#10 CSR generator, and RFC 5280 chain verifier (ECDSA / RSA / Ed25519 / HSS-LMS / ML-DSA / SLH-DSA, name constraints, hostname matching), public key files | 16.0–16.9 KB | — | 5.8–10.0 KB | — | Yes⁵⁹ |
 | [PEM](docs/_codec/ssfpem.md) | RFC 7468 PEM block decoder and encoder (multi-block buffers, strict Base64, OpenSSL line layout, output wiped on failure) | 1.2 KB | — | 150 B | — | Yes |
 | [Private Key](docs/_codec/ssfpkey.md) | Private key codec: PKCS#8 / SEC 1 / PKCS#1 in PEM or DER (RSA, P-256, P-384, Ed25519; ML-DSA decode only), validated, public key checked; EC key from a raw scalar, ML-DSA key from its seed; encoder writes the OpenSSL layouts | 3.5–4.3 KB | — | 4.6–8.5 KB | — | Yes |
 | [Base64](docs/_codec/ssfbase64.md) | Base64 encoder/decoder | 760 B | — | 76 B | — | Yes |

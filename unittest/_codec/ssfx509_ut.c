@@ -74,6 +74,7 @@
 #include "ssfx509_ut_hss.h"                    /* HSS certificates, public key files */
 #include "ssfmldsa.h"
 #include "ssfx509_ut_mldsa.h"                  /* ML-DSA certificates, public key files */
+#include "ssfx509_ut_slhdsa.h"                 /* SLH-DSA certificates, public key files */
 #endif
 
 /* OpenSSL self-signed P-256 cert, CN=test.ssf.local, SAN test.ssf.local/localhost, 2026-2027 */
@@ -1646,7 +1647,7 @@ static void _UTPubKeyFiles(void)
     (void)sig; (void)key; (void)msgLen;
 }
 
-#if SSF_LMS_ENABLE || SSF_MLDSA_ENABLE
+#if SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE
 static const uint8_t _utOidSha256[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
                                         0x01u };
 static const uint8_t _utOidSha384[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
@@ -1680,7 +1681,7 @@ static bool _UTVerifyBoth(const SSFX509Cert_t *cert, const uint8_t *alg, uint32_
                                       dataLen, sig, sigLen) == r);
     return r;
 }
-#endif /* SSF_LMS_ENABLE || SSF_MLDSA_ENABLE */
+#endif /* SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE */
 
 #if SSF_LMS_ENABLE
 /* --------------------------------------------------------------------------------------------- */
@@ -1898,6 +1899,7 @@ static void _UTMldsaIs(const SSFX509Cert_t *cert, uint32_t keySet, uint32_t sigS
                (!SSFX509IsKeyP384(cert)) && (!SSFX509IsKeyEd25519(cert)) &&
                (!SSFX509IsKeyHSSLMS(cert)) && (!SSFX509IsSigECDSASHA256(cert)) &&
                (!SSFX509IsSigEd25519(cert)) && (!SSFX509IsSigHSSLMS(cert)));
+    SSF_ASSERT((!SSFX509IsKeySLHDSA(cert, NULL)) && (!SSFX509IsSigSLHDSA(cert, NULL)));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1931,9 +1933,11 @@ static void _UTMldsaRfc(const uint8_t *der, uint32_t derLen, uint32_t n, uint32_
     SSF_ASSERT(SSFX509VerifyCertSignature(&bad, &c) == false);
 }
 
-#if SSF_MLDSA_ENABLE
+#if SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE
 static const uint8_t _utOidSha512[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
                                         0x03u };
+#endif /* SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE */
+#if SSF_MLDSA_ENABLE
 
 /* --------------------------------------------------------------------------------------------- */
 /* X2..X4: one enabled set's root, server certificate, NULL-parameter certificate and key file.  */
@@ -2143,6 +2147,337 @@ static void _UTMldsa(void)
         SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
                                              SSF_X509_PURPOSE_SERVER_AUTH,
                                              "mldsa-mixed.example", _UT_MLDSA_NOW,
+                                             &err) == false);
+    }
+#endif
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* SLH-DSA keys and signatures (RFC 9909; wip/slhdsa_plan.txt 12.5, Y1..Y5)                      */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _utSlhdsaCopy[51200];            /* SLH-DSA certificates edited by the tests */
+#define _UT_SLHDSA_NOW (1800000000ull)          /* 2027-01-15, within the generated certificates */
+#define _UT_SLHDSA_OID_LEN (9u)
+#define _UT_SLHDSA_NONE ((SSFSLHDSAParam_t)SSF_SLHDSA_PARAM_MIN)   /* Not an SLH-DSA OID */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts that cert's key is of SLH-DSA set keySet and its signature of sigSet (_UT_SLHDSA_NONE */
+/* for neither), by the helpers with and without the set out, and that the ML-DSA and HSS        */
+/* helpers do not claim it.                                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTSlhdsaIs(const SSFX509Cert_t *cert, SSFSLHDSAParam_t keySet,
+                        SSFSLHDSAParam_t sigSet)
+{
+    SSFSLHDSAParam_t p;
+
+    SSF_REQUIRE(cert != NULL);
+
+    p = SSF_SLHDSA_PARAM_MAX;
+    SSF_ASSERT(SSFX509IsKeySLHDSA(cert, &p) == (keySet != _UT_SLHDSA_NONE));
+    SSF_ASSERT(p == ((keySet != _UT_SLHDSA_NONE) ? keySet : SSF_SLHDSA_PARAM_MAX));
+    SSF_ASSERT(SSFX509IsKeySLHDSA(cert, NULL) == (keySet != _UT_SLHDSA_NONE));
+    p = SSF_SLHDSA_PARAM_MAX;
+    SSF_ASSERT(SSFX509IsSigSLHDSA(cert, &p) == (sigSet != _UT_SLHDSA_NONE));
+    SSF_ASSERT(p == ((sigSet != _UT_SLHDSA_NONE) ? sigSet : SSF_SLHDSA_PARAM_MAX));
+    SSF_ASSERT(SSFX509IsSigSLHDSA(cert, NULL) == (sigSet != _UT_SLHDSA_NONE));
+    SSF_ASSERT((!SSFX509IsKeyMLDSA44(cert)) && (!SSFX509IsKeyMLDSA65(cert)) &&
+               (!SSFX509IsKeyMLDSA87(cert)) && (!SSFX509IsSigMLDSA44(cert)) &&
+               (!SSFX509IsSigMLDSA65(cert)) && (!SSFX509IsSigMLDSA87(cert)) &&
+               (!SSFX509IsKeyHSSLMS(cert)) && (!SSFX509IsSigHSSLMS(cert)) &&
+               (!SSFX509IsKeyEd25519(cert)) && (!SSFX509IsSigEd25519(cert)));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Y1, Y5: the RFC 9909 C.3 certificate and C.1 key file (SLH-DSA-SHA2-128s). With the SHA2      */
+/* family enabled the certificate verifies itself; with it disabled it parses and is refused as  */
+/* an unsupported algorithm. Also the OID helpers' range: the last OID byte one below and one    */
+/* above the pure sets, and a HashSLH-DSA OID.                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTSlhdsaRfc(void)
+{
+    static SSFX509Cert_t c;
+    static SSFX509Cert_t bad;
+    SSFX509PubKey_t key;
+    const bool enabled = (SSF_SLHDSA_CONFIG_ENABLE_SHA2 == 1);
+    const uint32_t derLen = (uint32_t)sizeof(_utX509Rfc9909Cert);
+    size_t keyAt;
+    size_t sigAt;
+    uint32_t k;
+    static const uint8_t notPure[] = { 0x13u, 0x20u, 0x23u };
+
+    SSF_ASSERT(SSFX509Parse(_utX509Rfc9909Cert, derLen, &c));
+    _UTSlhdsaIs(&c, SSF_SLHDSA_PARAM_SHA2_128S, SSF_SLHDSA_PARAM_SHA2_128S);
+    SSF_ASSERT((c.pubKeyLen == 32u) && (c.signatureLen == 7856u));
+    SSF_ASSERT((c.sigAlgParamsLen == 0u) && (c.signatureUnusedBits == 0u));
+    SSF_ASSERT(c.sigAlgOidRawLen == _UT_SLHDSA_OID_LEN);
+    SSF_ASSERT(SSFX509VerifyCertSignature(&c, &c) == enabled);
+
+    /* A changed signature byte, a changed TBS byte (the serial number) */
+    memcpy(_utSlhdsaCopy, _utX509Rfc9909Cert, derLen);
+    _utSlhdsaCopy[derLen - 100u] ^= 0x01u;
+    SSF_ASSERT(SSFX509Parse(_utSlhdsaCopy, derLen, &bad));
+    SSF_ASSERT(SSFX509VerifyCertSignature(&bad, &c) == false);
+    memcpy(_utSlhdsaCopy, _utX509Rfc9909Cert, derLen);
+    _utSlhdsaCopy[(size_t)(c.serial - _utX509Rfc9909Cert)] ^= 0x01u;
+    SSF_ASSERT(SSFX509Parse(_utSlhdsaCopy, derLen, &bad));
+    SSF_ASSERT(SSFX509VerifyCertSignature(&bad, &c) == false);
+
+    /* The OIDs next to the twelve pure sets are not SLH-DSA to the helpers or the verifier */
+    keyAt = (size_t)(c.pubKeyAlgOidRaw - _utX509Rfc9909Cert) + 8u;
+    sigAt = (size_t)(c.sigAlgOidRaw - _utX509Rfc9909Cert) + 8u;
+    for (k = 0; k < (uint32_t)sizeof(notPure); k++)
+    {
+        memcpy(_utSlhdsaCopy, _utX509Rfc9909Cert, derLen);
+        _utSlhdsaCopy[keyAt] = notPure[k];
+        _utSlhdsaCopy[sigAt] = notPure[k];
+        _utSlhdsaCopy[(size_t)(c.outerSigAlgOidRaw - _utX509Rfc9909Cert) + 8u] = notPure[k];
+        SSF_ASSERT(SSFX509Parse(_utSlhdsaCopy, derLen, &bad));
+        SSF_ASSERT((!SSFX509IsKeySLHDSA(&bad, NULL)) && (!SSFX509IsSigSLHDSA(&bad, NULL)));
+        SSF_ASSERT(SSFX509VerifyCertSignature(&bad, &bad) == false);
+    }
+    /* The last pure set, SHAKE-256f (0x1F), is SLH-DSA to the helpers */
+    memcpy(_utSlhdsaCopy, _utX509Rfc9909Cert, derLen);
+    _utSlhdsaCopy[keyAt] = 0x1Fu;
+    _utSlhdsaCopy[sigAt] = 0x1Fu;
+    SSF_ASSERT(SSFX509Parse(_utSlhdsaCopy, derLen, &bad));
+    _UTSlhdsaIs(&bad, SSF_SLHDSA_PARAM_SHAKE_256F, SSF_SLHDSA_PARAM_SHAKE_256F);
+    /* An OID one byte longer or shorter than the arc's */
+    memcpy(_utSlhdsaCopy, _utX509Rfc9909Cert, derLen);
+    SSF_ASSERT(SSFX509Parse(_utSlhdsaCopy, derLen, &bad));
+    bad.pubKeyAlgOidRawLen = _UT_SLHDSA_OID_LEN - 1u;
+    bad.sigAlgOidRawLen = _UT_SLHDSA_OID_LEN + 1u;
+    SSF_ASSERT((!SSFX509IsKeySLHDSA(&bad, NULL)) && (!SSFX509IsSigSLHDSA(&bad, NULL)));
+
+    /* Y4: the C.1 key file holds the certificate's key, which verifies its signature */
+    _UTPubKeyFileFaults(_utX509Rfc9909KeyPem, &key);
+    SSF_ASSERT((key.pubKeyLen == c.pubKeyLen) &&
+               (memcmp(key.pubKey, c.pubKey, key.pubKeyLen) == 0));
+    SSF_ASSERT((key.algOidRawLen == c.pubKeyAlgOidRawLen) &&
+               (memcmp(key.algOidRaw, c.pubKeyAlgOidRaw, key.algOidRawLen) == 0));
+    SSF_ASSERT(key.ecCurveOidRaw == NULL);
+    SSF_ASSERT(SSFX509VerifySignatureKey(&key, c.sigAlgOidRaw, c.sigAlgOidRawLen, NULL, 0, NULL,
+                                         0, c.tbsRaw, c.tbsRawLen, c.signature,
+                                         c.signatureLen) == enabled);
+}
+
+#if SSF_SLHDSA_ENABLE
+/* --------------------------------------------------------------------------------------------- */
+/* Y2..Y4: one enabled set's root, server certificate and key file.                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTSlhdsaSet(SSFSLHDSAParam_t p, const uint8_t *rootDer, uint32_t rootLen,
+                         const uint8_t *leafDer, uint32_t leafLen, const char *keyPem,
+                         const uint8_t *keySig, uint32_t keySigLen, const char *host)
+{
+    static SSFX509Cert_t root;
+    static SSFX509Cert_t leaf;
+    static SSFX509Cert_t other;
+    SSFX509PubKey_t key;
+    SSFX509VerifyErr_t err;
+    const uint8_t *chain[1];
+    uint32_t chainLen[1];
+    const uint8_t *trust[1];
+    uint32_t trustLen[1];
+    const uint8_t *oid;
+    uint32_t msgLen = (uint32_t)(sizeof(_utX509KeyMsg) - 1u);
+    uint32_t at;
+    uint32_t k;
+    size_t n2 = SSFSLHDSAGetPKSize(p);                  /* 2n, the shortest digest allowed */
+    uint8_t otherOid[_UT_SLHDSA_OID_LEN];
+    /* Another set of the same family, and the same set of the other family */
+    const uint8_t sameFamily = (uint8_t)(0x14u + (((uint32_t)p / 6u) * 6u) +
+                                         ((((uint32_t)p % 6u) + 1u) % 6u));
+    const uint8_t otherFamily = (uint8_t)(0x14u + (((uint32_t)p + 6u) % 12u));
+    const uint8_t others[2] = { sameFamily, otherFamily };
+
+    SSF_REQUIRE((rootLen <= sizeof(_utSlhdsaCopy)) && (leafLen <= sizeof(_utSlhdsaCopy)));
+
+    SSF_ASSERT(SSFX509Parse(rootDer, rootLen, &root));
+    SSF_ASSERT(SSFX509Parse(leafDer, leafLen, &leaf));
+    _UTSlhdsaIs(&root, p, p);
+    _UTSlhdsaIs(&leaf, p, p);
+    SSF_ASSERT(leaf.pubKeyLen == n2);
+    SSF_ASSERT(leaf.signatureLen == SSFSLHDSAGetSigSize(p));
+    oid = leaf.sigAlgOidRaw;
+    SSF_ASSERT(leaf.sigAlgOidRawLen == _UT_SLHDSA_OID_LEN);
+    SSF_ASSERT(oid[8] == (uint8_t)(0x14u + (uint32_t)p));
+
+    /* Y2: the root signs itself and the leaf; the leaf's own key signed neither */
+    SSF_ASSERT(SSFX509VerifyCertSignature(&root, &root));
+    SSF_ASSERT(SSFX509VerifyCertSignature(&leaf, &root));
+    SSF_ASSERT(SSFX509VerifyCertSignature(&leaf, &leaf) == false);
+    SSF_ASSERT(SSFX509VerifyCertSignature(&root, &leaf) == false);
+
+    /* Y2: the leaf chains to the root for server authentication under its host name only */
+    chain[0] = leafDer; chainLen[0] = leafLen;
+    trust[0] = rootDer; trustLen[0] = rootLen;
+    SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
+                                         SSF_X509_PURPOSE_SERVER_AUTH, host, _UT_SLHDSA_NOW,
+                                         &err));
+    SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
+                                         SSF_X509_PURPOSE_SERVER_AUTH, "other.example",
+                                         _UT_SLHDSA_NOW, &err) == false);
+
+    /* Y2: one changed signature byte, one changed TBS byte (the host name) */
+    memcpy(_utSlhdsaCopy, leafDer, leafLen);
+    _utSlhdsaCopy[leafLen - 7u] ^= 0x10u;
+    SSF_ASSERT(SSFX509Parse(_utSlhdsaCopy, leafLen, &other));
+    SSF_ASSERT(SSFX509VerifyCertSignature(&other, &root) == false);
+    chain[0] = _utSlhdsaCopy;
+    SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
+                                         SSF_X509_PURPOSE_SERVER_AUTH, host, _UT_SLHDSA_NOW,
+                                         &err) == false);
+    memcpy(_utSlhdsaCopy, leafDer, leafLen);
+    SSF_ASSERT(_utFind(_utSlhdsaCopy, leafLen, (const uint8_t *)host, (uint32_t)strlen(host),
+                       &at));
+    _utSlhdsaCopy[at] ^= 0x20u;                          /* "slhdsa" -> "Slhdsa" */
+    SSF_ASSERT(SSFX509Parse(_utSlhdsaCopy, leafLen, &other));
+    SSF_ASSERT(SSFX509VerifyCertSignature(&other, &root) == false);
+
+    for (k = 0; k < 2u; k++)
+    {
+        /* Y2: the signature labelled as another set's (both algorithm fields) */
+        memcpy(_utSlhdsaCopy, leafDer, leafLen);
+        _utSlhdsaCopy[(size_t)(leaf.sigAlgOidRaw - leafDer) + 8u] = others[k];
+        _utSlhdsaCopy[(size_t)(leaf.outerSigAlgOidRaw - leafDer) + 8u] = others[k];
+        SSF_ASSERT(SSFX509Parse(_utSlhdsaCopy, leafLen, &other));
+        SSF_ASSERT(SSFX509VerifyCertSignature(&other, &root) == false);
+
+        /* Y2: the issuer's key labelled as another set's: the key bytes would verify, the */
+        /* label must still agree with the signature algorithm                              */
+        memcpy(_utSlhdsaCopy, rootDer, rootLen);
+        _utSlhdsaCopy[(size_t)(root.pubKeyAlgOidRaw - rootDer) + 8u] = others[k];
+        SSF_ASSERT(SSFX509Parse(_utSlhdsaCopy, rootLen, &other));
+        SSF_ASSERT((other.pubKeyLen == root.pubKeyLen) &&
+                   (memcmp(other.pubKey, root.pubKey, root.pubKeyLen) == 0));
+        SSF_ASSERT(SSFX509VerifyCertSignature(&leaf, &other) == false);
+
+        /* Y3: the same key, data and signature under another set's signature OID: the set */
+        /* is the signature algorithm's and the key must be labelled with it                */
+        memcpy(otherOid, oid, _UT_SLHDSA_OID_LEN);
+        otherOid[8] = others[k];
+        SSF_ASSERT(_UTVerifyBoth(&root, otherOid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0,
+                                 leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                                 leaf.signatureLen) == false);
+    }
+
+    /* Y3: digest algorithms (RFC 9814 3: at least 2n bytes): none, SHA-512, SHAKE256 for */
+    /* every set; SHA-384 when 2n <= 48; SHA-256 when 2n = 32; others refused              */
+    SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0, leaf.tbsRaw,
+                             leaf.tbsRawLen, leaf.signature, leaf.signatureLen));
+    SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, _utOidSha512,
+                             sizeof(_utOidSha512), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                             leaf.signatureLen));
+    SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, _utOidShake256,
+                             sizeof(_utOidShake256), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                             leaf.signatureLen));
+    SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, _utOidSha384,
+                             sizeof(_utOidSha384), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                             leaf.signatureLen) == (n2 <= 48u));
+    SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, _utOidSha256,
+                             sizeof(_utOidSha256), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                             leaf.signatureLen) == (n2 == 32u));
+    SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, _utOidHss,
+                             sizeof(_utOidHss), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                             leaf.signatureLen) == false);
+    memcpy(otherOid, _utOidShake256, sizeof(otherOid));
+    otherOid[8] = 0x0Bu;                                             /* id-shake128 */
+    SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, otherOid,
+                             sizeof(otherOid), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                             leaf.signatureLen) == false);
+    /* Y3: parameters present; the data or the signature one byte short */
+    SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, _utNullParams,
+                             sizeof(_utNullParams), NULL, 0, leaf.tbsRaw, leaf.tbsRawLen,
+                             leaf.signature, leaf.signatureLen) == false);
+    SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0, leaf.tbsRaw,
+                             leaf.tbsRawLen - 1u, leaf.signature, leaf.signatureLen) == false);
+    SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0, leaf.tbsRaw,
+                             leaf.tbsRawLen, leaf.signature, leaf.signatureLen - 1u) == false);
+
+#if SSF_EC_CONFIG_ENABLE_P256 == 1
+    /* Y3: an EC key cannot check an SLH-DSA signature, nor an SLH-DSA key an ECDSA one */
+    SSF_ASSERT(SSFX509Parse(_utTestCertDER, sizeof(_utTestCertDER), &other));
+    SSF_ASSERT(SSFX509VerifyCertSignature(&leaf, &other) == false);
+    SSF_ASSERT(_UTVerifyBoth(&other, oid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0, leaf.tbsRaw,
+                             leaf.tbsRawLen, leaf.signature, leaf.signatureLen) == false);
+    SSF_ASSERT(SSFX509VerifyCertSignature(&other, &root) == false);
+#endif /* SSF_EC_CONFIG_ENABLE_P256 */
+
+    /* Y4: the key file is the leaf's key; it signed the test message and not the leaf */
+    _UTPubKeyFileFaults(keyPem, &key);
+    SSF_ASSERT(key.pubKeyLen == leaf.pubKeyLen);
+    SSF_ASSERT(memcmp(key.pubKey, leaf.pubKey, key.pubKeyLen) == 0);
+    SSF_ASSERT(key.ecCurveOidRaw == NULL);
+    SSF_ASSERT(SSFX509VerifySignatureKey(&key, oid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0,
+                                         _utX509KeyMsg, msgLen, keySig, keySigLen));
+    SSF_ASSERT(SSFX509VerifySignatureKey(&key, oid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0,
+                                         _utX509KeyMsg, msgLen - 1u, keySig,
+                                         keySigLen) == false);
+    SSF_ASSERT(SSFX509VerifySignatureKey(&key, oid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0,
+                                         leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                                         leaf.signatureLen) == false);
+}
+#endif /* SSF_SLHDSA_ENABLE */
+
+/* Calls _UTSlhdsaSet for the set named nm (the generated arrays' name part) */
+#define _UT_SLHDSA_SET(p, nm, host) \
+    _UTSlhdsaSet((p), _utX509Slhdsa##nm##Root, sizeof(_utX509Slhdsa##nm##Root), \
+                 _utX509Slhdsa##nm##Leaf, sizeof(_utX509Slhdsa##nm##Leaf), \
+                 _utX509Slhdsa##nm##LeafKeyPem, _utX509Slhdsa##nm##KeySig, \
+                 sizeof(_utX509Slhdsa##nm##KeySig), (host))
+
+/* --------------------------------------------------------------------------------------------- */
+/* Y1..Y5 for SLH-DSA keys and signatures.                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTSlhdsa(void)
+{
+    _UTSlhdsaRfc();
+#if SSF_SLHDSA_CONFIG_ENABLE_SHA2 == 1
+    _UT_SLHDSA_SET(SSF_SLHDSA_PARAM_SHA2_128S, Sha2128s, "slhdsa-sha2128s.example");
+    _UT_SLHDSA_SET(SSF_SLHDSA_PARAM_SHA2_128F, Sha2128f, "slhdsa-sha2128f.example");
+    _UT_SLHDSA_SET(SSF_SLHDSA_PARAM_SHA2_192S, Sha2192s, "slhdsa-sha2192s.example");
+    _UT_SLHDSA_SET(SSF_SLHDSA_PARAM_SHA2_192F, Sha2192f, "slhdsa-sha2192f.example");
+    _UT_SLHDSA_SET(SSF_SLHDSA_PARAM_SHA2_256S, Sha2256s, "slhdsa-sha2256s.example");
+    _UT_SLHDSA_SET(SSF_SLHDSA_PARAM_SHA2_256F, Sha2256f, "slhdsa-sha2256f.example");
+#endif /* SSF_SLHDSA_CONFIG_ENABLE_SHA2 */
+#if SSF_SLHDSA_CONFIG_ENABLE_SHAKE == 1
+    _UT_SLHDSA_SET(SSF_SLHDSA_PARAM_SHAKE_128S, Shake128s, "slhdsa-shake128s.example");
+    _UT_SLHDSA_SET(SSF_SLHDSA_PARAM_SHAKE_128F, Shake128f, "slhdsa-shake128f.example");
+    _UT_SLHDSA_SET(SSF_SLHDSA_PARAM_SHAKE_192S, Shake192s, "slhdsa-shake192s.example");
+    _UT_SLHDSA_SET(SSF_SLHDSA_PARAM_SHAKE_192F, Shake192f, "slhdsa-shake192f.example");
+    _UT_SLHDSA_SET(SSF_SLHDSA_PARAM_SHAKE_256S, Shake256s, "slhdsa-shake256s.example");
+    _UT_SLHDSA_SET(SSF_SLHDSA_PARAM_SHAKE_256F, Shake256f, "slhdsa-shake256f.example");
+#endif /* SSF_SLHDSA_CONFIG_ENABLE_SHAKE */
+#if (SSF_SLHDSA_CONFIG_ENABLE_SHA2 == 1) && (SSF_EC_CONFIG_ENABLE_P256 == 1)
+    {
+        /* Y2: a certificate with a P-256 key signed by the SLH-DSA-SHA2-128s root: the set */
+        /* of the signature is the issuer key's; the subject's key is any type              */
+        static SSFX509Cert_t root128s;
+        static SSFX509Cert_t root128f;
+        static SSFX509Cert_t mixed;
+        SSFX509VerifyErr_t err;
+        const uint8_t *chain[1] = { _utX509SlhdsaMixedLeaf };
+        uint32_t chainLen[1] = { sizeof(_utX509SlhdsaMixedLeaf) };
+        const uint8_t *trust[1] = { _utX509SlhdsaSha2128sRoot };
+        uint32_t trustLen[1] = { sizeof(_utX509SlhdsaSha2128sRoot) };
+
+        SSF_ASSERT(SSFX509Parse(_utX509SlhdsaSha2128sRoot, sizeof(_utX509SlhdsaSha2128sRoot),
+                                &root128s));
+        SSF_ASSERT(SSFX509Parse(_utX509SlhdsaSha2128fRoot, sizeof(_utX509SlhdsaSha2128fRoot),
+                                &root128f));
+        SSF_ASSERT(SSFX509Parse(_utX509SlhdsaMixedLeaf, sizeof(_utX509SlhdsaMixedLeaf),
+                                &mixed));
+        _UTSlhdsaIs(&mixed, _UT_SLHDSA_NONE, SSF_SLHDSA_PARAM_SHA2_128S);
+        SSF_ASSERT(SSFX509IsKeyP256(&mixed));
+        SSF_ASSERT(SSFX509VerifyCertSignature(&mixed, &root128s));
+        SSF_ASSERT(SSFX509VerifyCertSignature(&mixed, &root128f) == false);
+        SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
+                                             SSF_X509_PURPOSE_SERVER_AUTH,
+                                             "slhdsa-mixed.example", _UT_SLHDSA_NOW, &err));
+        trust[0] = _utX509SlhdsaSha2128fRoot;
+        trustLen[0] = sizeof(_utX509SlhdsaSha2128fRoot);
+        SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 1u, trust, trustLen, 1u,
+                                             SSF_X509_PURPOSE_SERVER_AUTH,
+                                             "slhdsa-mixed.example", _UT_SLHDSA_NOW,
                                              &err) == false);
     }
 #endif
@@ -11090,5 +11425,6 @@ void SSFX509UnitTest(void)
 
     /* ---- ML-DSA keys and signatures ---- */
     _UTMldsa();
+    _UTSlhdsa();
 }
 #endif /* SSF_CONFIG_X509_UNIT_TEST */

@@ -39,6 +39,7 @@ extern "C" {
 #include <stdint.h>
 #include <stdbool.h>
 #include "ssfport.h"
+#include "ssfslhdsa.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines and typedefs                                                                          */
@@ -209,6 +210,9 @@ bool SSFX509IsKeyMLDSA87(const SSFX509Cert_t *cert);   /* id-ml-dsa-87 */
 bool SSFX509IsSigMLDSA44(const SSFX509Cert_t *cert);        /* id-ml-dsa-44 */
 bool SSFX509IsSigMLDSA65(const SSFX509Cert_t *cert);        /* id-ml-dsa-65 */
 bool SSFX509IsSigMLDSA87(const SSFX509Cert_t *cert);        /* id-ml-dsa-87 */
+/* id-slh-dsa-* (RFC 9909): any of the twelve pure SLH-DSA sets, written to pOutOpt if given */
+bool SSFX509IsKeySLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *pOutOpt);
+bool SSFX509IsSigSLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *pOutOpt);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Certificate generation                                                                        */

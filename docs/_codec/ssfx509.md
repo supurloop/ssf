@@ -5,7 +5,7 @@
 X.509 v3 certificates (RFC 5280) on [`ssfasn1`](ssfasn1.md): a zero-copy DER parser, a certificate
 and PKCS#10 CSR (RFC 2986) generator, a chain verifier with hostname matching, and a public key
 file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25519, HSS / LMS
-(RFC 9802) and ML-DSA (RFC 9881).
+(RFC 9802), ML-DSA (RFC 9881) and SLH-DSA (RFC 9909).
 
 [Dependencies](#dependencies) | [Limitations](#limitations) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -21,8 +21,10 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
 - [`ssfecdsa`](../_crypto/ssfecdsa.md), [`ssfrsa`](../_crypto/ssfrsa.md),
   [`ssfed25519`](../_crypto/ssfed25519.md) — signature verification; an ECC-only build may disable
   every RSA key size
-- [`ssflms`](../_crypto/ssflms.md), [`ssfmldsa`](../_crypto/ssfmldsa.md) — HSS / LMS and ML-DSA
-  verification, each linked only when one of its sets is enabled
+- [`ssflms`](../_crypto/ssflms.md), [`ssfmldsa`](../_crypto/ssfmldsa.md),
+  [`ssfslhdsa`](../_crypto/ssfslhdsa.md) — HSS / LMS, ML-DSA and SLH-DSA verification, each linked
+  only when one of its sets is enabled; `ssfx509.h` includes `ssfslhdsa.h` for
+  `SSFSLHDSAParam_t`
 - [`ssfpem`](ssfpem.md) — PEM for [public key files](#ssfx509decodepubkeypem)
 - [`ssftls`](../_crypto/ssftls.md) — trace callback type and `SSF_TLS_TRACE_CERT_*` macros
 
@@ -91,9 +93,9 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
 - **Signature algorithms must agree.** The verifier rejects a certificate whose TBS and outer
   AlgorithmIdentifiers (OID or parameters) differ, and a signature whose algorithm does not fit
   the key: ECDSA needs `id-ecPublicKey`, RSA PKCS#1 v1.5 `rsaEncryption`, RSA-PSS `rsaEncryption`
-  or `id-RSASSA-PSS`, Ed25519 `id-Ed25519`, and HSS / ML-DSA the same OID as the signature.
-  ECDSA, Ed25519, HSS and ML-DSA parameters must be absent (NULL fails); RSA PKCS#1 v1.5
-  parameters must be NULL or absent.
+  or `id-RSASSA-PSS`, Ed25519 `id-Ed25519`, and HSS / ML-DSA / SLH-DSA the same OID as the
+  signature. ECDSA, Ed25519, HSS, ML-DSA and SLH-DSA parameters must be absent (NULL fails); RSA
+  PKCS#1 v1.5 parameters must be NULL or absent.
 - **Supported signatures.** The hash comes from the signature OID and the key type and curve
   from the issuer's key:
   - `ecdsa-with-SHA256` / `-SHA384` with P-256 or P-384 keys, in any pairing (a longer hash is
@@ -110,10 +112,22 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
     (`id-sha512` or `id-shake256` for any set, `id-sha384` for 44 and 65, `id-sha256` for 44;
     RFC 9882). Sets follow [`ssfmldsa`](../_crypto/ssfmldsa.md#configuration). Certificates are
     4 to 7.5 KB; size buffers for them.
+  - `id-slh-dsa-sha2-128s` .. `id-slh-dsa-shake-256f` (RFC 9909, the twelve pure sets): pure
+    SLH-DSA, empty context, over the whole TBS; the key's OID must be the same set. A digest
+    algorithm must give at least 2n bytes, twice the set's hash (RFC 9814): `id-sha512` or
+    `id-shake256` for any set, `id-sha384` for the 128 and 192 sets, `id-sha256` for the 128
+    sets; `id-shake128` is refused. Families follow
+    [`ssfslhdsa`](../_crypto/ssfslhdsa.md#configuration). HashSLH-DSA (`id-hash-slh-dsa-*`) is
+    not supported. Certificates are 8 to 50 KB; size buffers for them.
 
   Any other algorithm fails. A digest algorithm given with an algorithm that implies its hash
-  must agree with it. Not checked: the key usage bits RFC 9802 / 9881 allow for HSS and
-  ML-DSA keys, and the key AlgorithmIdentifier parameters of HSS, ML-DSA and Ed25519 keys.
+  must agree with it. Not checked: the key usage bits RFC 9802 / 9881 / 9909 allow for HSS,
+  ML-DSA and SLH-DSA keys, and the key AlgorithmIdentifier parameters of HSS, ML-DSA, SLH-DSA and
+  Ed25519 keys.
+- **TLS chains.** [`ssftlsc`](../../_net/ssftlsc.h) verifies a server chain through this module,
+  so a certificate in it signed with HSS or SLH-DSA verifies though the client does not offer
+  those schemes in `signature_algorithms_cert` (RFC 8446 4.4.2.2 allows this), if the chain
+  fits the client's handshake buffer.
 - **RSA-PSS parameters** must be one SEQUENCE: `hashAlgorithm` SHA-256/384/512 (NULL or absent
   parameters), MGF1 over the same hash, optional `saltLength` (default 20; at most the hash
   length), optional `trailerField` 1, nothing else. Absent parameters, or a missing hash or
@@ -197,7 +211,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 15.7–16.5 KB | — | 5.8–10.0 KB | — |
+| 16.0–16.9 KB | — | 5.8–10.0 KB | — |
 
 - **Peak Stack:** two parsed certificates (sized by the extension, SAN and Name Constraints
   limits) plus the signature check, which follows the largest RSA size and P-384. Min: P-256,
@@ -206,7 +220,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 - **Flash:** RSA-3072/4096, P-384, every ML-DSA set and larger limits give the maximum. ML-DSA
   support is 0.5 KB of it, plus [`ssfmldsa`](../_crypto/ssfmldsa.md#resources). HSS / LMS and the
   public key file decoder add about 0.7 KB, plus [`ssflms`](../_crypto/ssflms.md#resources); the
-  HSS check does not raise the peak stack.
+  HSS check does not raise the peak stack. SLH-DSA support is 0.3 KB, plus
+  [`ssfslhdsa`](../_crypto/ssfslhdsa.md#resources); its check does not raise the peak stack
+  either.
 - **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` `1` adds three pointers of static RAM; it is off in every measured configuration.
 
 <a id="api-summary"></a>
@@ -225,6 +241,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`bool SSFX509IsValid(cert, nowUnixSec)`](#ssfx509isvalid) | `notBefore <= now <= notAfter` |
 | [`bool SSFX509IsKey*(cert)`](#ssfx509is-helpers) | Key is RSA, P-256, P-384, Ed25519, HSS / LMS, ML-DSA-44 / 65 / 87 |
 | [`bool SSFX509IsSig*(cert)`](#ssfx509is-helpers) | Signature is ECDSA-SHA256 / 384, RSA-PSS-SHA256 / 384, RSA-PKCS1-SHA256 / 384 / 512, Ed25519, HSS / LMS, ML-DSA-44 / 65 / 87 |
+| [`bool SSFX509IsKeySLHDSA(cert, pOutOpt)`](#ssfx509is-helpers) | Key is SLH-DSA; which set |
+| [`bool SSFX509IsSigSLHDSA(cert, pOutOpt)`](#ssfx509is-helpers) | Signature is SLH-DSA; which set |
 | [`bool SSFX509DecodePubKeyDER(der, derLen, keyOut)`](#ssfx509decodepubkeyder) | Decode a DER public key file |
 | [`bool SSFX509DecodePubKeyPEM(pem, pemLen, derBuf, derBufSize, keyOut)`](#ssfx509decodepubkeypem) | Decode a PEM "PUBLIC KEY" file |
 
@@ -372,6 +390,8 @@ bool SSFX509IsKeyHSSLMS(const SSFX509Cert_t *cert);          /* pubKeyAlg == id-
 bool SSFX509IsKeyMLDSA44(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-ml-dsa-44          */
 bool SSFX509IsKeyMLDSA65(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-ml-dsa-65          */
 bool SSFX509IsKeyMLDSA87(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-ml-dsa-87          */
+bool SSFX509IsKeySLHDSA(const SSFX509Cert_t *cert,
+                        SSFSLHDSAParam_t *pOutOpt);           /* pubKeyAlg == id-slh-dsa-*          */
 
 /* Signature algorithm: how the issuer signed it */
 bool SSFX509IsSigECDSASHA256(const SSFX509Cert_t *cert);     /* sigAlg == ecdsa-with-SHA256        */
@@ -386,6 +406,8 @@ bool SSFX509IsSigHSSLMS(const SSFX509Cert_t *cert);          /* sigAlg == id-alg
 bool SSFX509IsSigMLDSA44(const SSFX509Cert_t *cert);         /* sigAlg == id-ml-dsa-44             */
 bool SSFX509IsSigMLDSA65(const SSFX509Cert_t *cert);         /* sigAlg == id-ml-dsa-65             */
 bool SSFX509IsSigMLDSA87(const SSFX509Cert_t *cert);         /* sigAlg == id-ml-dsa-87             */
+bool SSFX509IsSigSLHDSA(const SSFX509Cert_t *cert,
+                        SSFSLHDSAParam_t *pOutOpt);           /* sigAlg == id-slh-dsa-*             */
 ```
 
 Compare one OID of a parsed certificate. `IsKey*` test the subject key (its algorithm, or for
@@ -397,9 +419,14 @@ The RSA-PSS helpers also require the PSS parameters to parse as
 [`SSFX509VerifyCertSignature()`](#ssfx509verifycertsignature) parses them and to name that hash;
 with `SSF_RSA_CONFIG_ENABLE_PSS` `0` they check the OID only.
 
+The SLH-DSA helpers match any of the twelve pure `id-slh-dsa-*` OIDs (RFC 9909) and write the
+set; they answer the same whichever [`ssfslhdsa`](../_crypto/ssfslhdsa.md#configuration)
+families are enabled. HashSLH-DSA OIDs do not match.
+
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `cert` | in | `const SSFX509Cert_t *` | Parsed certificate. Non-`NULL`. |
+| `pOutOpt` | out (opt) | `SSFSLHDSAParam_t *` | SLH-DSA helpers only: receives the set when `true` is returned; untouched otherwise. May be `NULL`. |
 
 **Returns:** `true` if the OID (and, for RSA-PSS, the hash) matches.
 
@@ -643,7 +670,7 @@ signature OID picks the scheme and usually the hash; the digest OID gives the ha
 | `digestAlgOidRawLen` | in | `uint32_t` | Digest OID length |
 | `data` | in | `const uint8_t *` | Signed bytes. May be `NULL` if `dataLen` is `0`. |
 | `dataLen` | in | `uint32_t` | Data length |
-| `sig` | in | `const uint8_t *` | Signature in wire form: DER `ECDSA-Sig-Value`, raw RSA, 64-byte Ed25519, raw HSS or raw ML-DSA. Non-`NULL`. |
+| `sig` | in | `const uint8_t *` | Signature in wire form: DER `ECDSA-Sig-Value`, raw RSA, 64-byte Ed25519, raw HSS, ML-DSA or SLH-DSA. Non-`NULL`. |
 | `sigLen` | in | `uint32_t` | Signature length |
 
 **Returns:** `true` if the signature verifies; `false` if not, or the algorithm, pairing, curve or
@@ -760,7 +787,7 @@ accepted.
 | `pem` | in | `const char *` | PEM text, need not be NUL-terminated. Non-`NULL`. |
 | `pemLen` | in | `size_t` | Text length |
 | `derBuf` | out | `uint8_t *` | Key DER; `*keyOut` points into it. Non-`NULL`. |
-| `derBufSize` | in | `size_t` | Size of `derBuf`. Needs 91 B for P-256, 80 for HSS, 294 for RSA-2048, 550 for RSA-4096, 1334 / 1974 / 2614 for ML-DSA-44 / 65 / 87. |
+| `derBufSize` | in | `size_t` | Size of `derBuf`. Needs 91 B for P-256, 80 for HSS, 294 for RSA-2048, 550 for RSA-4096, 1334 / 1974 / 2614 for ML-DSA-44 / 65 / 87, 50 / 66 / 82 for SLH-DSA 128 / 192 / 256 sets. |
 | `keyOut` | out | [`SSFX509PubKey_t *`](#type-pubkey) | Key; zeroed on failure. Non-`NULL`. |
 
 **Returns:** `true` if `pem` holds exactly one well-formed public key block.

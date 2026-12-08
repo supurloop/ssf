@@ -424,6 +424,7 @@
     <ClInclude Include="_crypto\ssflms_ut_oracle.h" />
     <ClInclude Include="_codec\ssfx509_ut_hss.h" />
     <ClInclude Include="_codec\ssfx509_ut_mldsa.h" />
+    <ClInclude Include="_codec\ssfx509_ut_slhdsa.h" />
     <ClInclude Include="_crypto\ssfcms_ut_mldsa.h" />
     <ClInclude Include="_codec\ssfpkey_ut_mldsa.h" />
     <ClInclude Include="_net\ssftlsc_ut_mldsa.h" />

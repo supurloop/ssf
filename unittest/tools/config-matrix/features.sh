@@ -52,12 +52,13 @@
 #   lmsoff       every family 0 (ssflms compiled to nothing; the test is a stub)
 #   lmslevels1   SSF_LMS_CONFIG_MAX_LEVELS 1 (HSS keys of one level only)
 #
-# SLH-DSA hash families (ssfslhdsa; default both); these rows run only the SLH-DSA test
-# (sha3off above also covers SHA2 alone with SHA-3 off):
+# SLH-DSA hash families (ssfslhdsa; default both); these rows run the SLH-DSA and X.509 tests
+# (SLH-DSA certificates and key files, wip/slhdsa_plan.txt 12; sha3off above also covers SHA2
+# alone with SHA-3 off):
 #
 #   slhdsasha2   SSF_SLHDSA_CONFIG_ENABLE_SHA2 1, SHAKE 0
 #   slhdsashake  SSF_SLHDSA_CONFIG_ENABLE_SHAKE 1, SHA2 0
-#   slhdsaoff    both 0 (ssfslhdsa compiled to nothing; the test is a stub)
+#   slhdsaoff    both 0 (ssfslhdsa compiled to nothing; ssfx509 refuses SLH-DSA)
 #
 # X25519MLKEM768 in the TLS client (ssftlsc; default 1 when ML-KEM-768 is built); these rows
 # run the TLS, TLS client, HTTP, MQTT and AWS provisioning tests:
@@ -408,7 +409,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         mldsa*) vt="SSFMLDSAUnitTest SSFX509UnitTest SSFCMSUnitTest SSFPKeyUnitTest"
                 vt="$vt SSFTLSCUnitTest" ;;
         lms*) vt="SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
-        slhdsa*) vt="SSFSLHDSAUnitTest" ;;
+        slhdsa*) vt="SSFSLHDSAUnitTest SSFX509UnitTest" ;;
         p256off) vt="$TESTS $HTTP_TESTS" ;;
         tlsc*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;

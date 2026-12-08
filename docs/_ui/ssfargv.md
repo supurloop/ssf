@@ -2,15 +2,8 @@
 
 [SSF](../../README.md) | [User Interface](../../_ui/README.md)
 
-Parses a command line string into a generic object (`SSFGObj_t`) tree of command, options,
-and positional arguments.
-
-The parser accepts a single null-terminated command line string and produces a hierarchical
-gobj tree with three top-level children: a `cmd` string, an `opts` object whose children are
-named options (each with an optional value), and an `args` array of positional arguments.
-The grammar uses DOS-like single-slash `/opt value` and double-slash `//opt` (no value)
-forms, with backslash escape sequences for embedding spaces and literal backslashes inside
-arguments.
+Parses a command line string (`cmd /opt value //flag arg ...`) into an
+[`ssfgobj`](../_codec/ssfgobj.md) tree of command, options and positional arguments.
 
 [Dependencies](#dependencies) | [Grammar](#grammar) | [Result Tree](#result-tree) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -38,26 +31,18 @@ arguments.
 <sep>         ::= " "+
 ```
 
-Where `<printable-char>` is any ASCII printable character except space (`' '`) and backslash
-(`'\\'`), unless escaped by a preceding backslash. Two escape sequences are recognized:
+`<printable-char>` is any printable ASCII character except space and `\`. In an argument,
+`\ `, `\\` and `\/` stand for a space, a backslash and a slash; any other `\` sequence is an
+error. Spaces before the command and between tokens are ignored.
 
-- `\ ` — literal space inside an argument
-- `\\` — literal backslash inside an argument
-
-A backslash followed by any other character (including end-of-input) is a parse error.
-Leading whitespace before the command and any number of spaces between tokens are tolerated.
-
-The **first** character of `<arg>` cannot be `/`, because the parser treats a leading `/`
-as the start of an option specifier. `/` is a normal printable character anywhere else
-inside an argument (e.g., `path/to/file` parses as a single argument). If you need an
-argument whose first character would be `/`, restructure the command to avoid it (for
-example by passing the path as the value of a single-slash option: `cmd /path tmp/out`).
+An argument cannot start with a bare `/` (that starts an option); write `\/` instead
+(`cmd \/path` gives the argument `/path`). Elsewhere `/` is an ordinary character.
 
 <a id="result-tree"></a>
 
 ## [↑](#ssfargv--command-line-argv-parser) Result Tree
 
-A successful `SSFArgvInit()` produces this gobj structure:
+A successful `SSFArgvInit()` produces:
 
 ```
 root (OBJECT)
@@ -70,39 +55,26 @@ root (OBJECT)
     └── ...
 ```
 
-The label constants [`SSF_ARGV_CMD_STR`](#ssf-argv-cmd-str),
-[`SSF_ARGV_OPTS_STR`](#ssf-argv-opts-str), and [`SSF_ARGV_ARGS_STR`](#ssf-argv-args-str) can be
-used with `SSFGObjFindPath()` to navigate the tree.
+Find nodes with `SSFGObjFindPath()` and the [label constants](#definitions).
 
 <a id="notes"></a>
 
 ## [↑](#ssfargv--command-line-argv-parser) Notes
 
-- A command name is required; an empty or whitespace-only command line is rejected.
-- Single-slash options (`/opt value`) require a following positional argument as their value.
-  An option missing its required argument (at end of input or followed by another option) is
-  a parse error.
-- Double-slash options (`//opt`) take no value; their stored value is the empty string `""`.
-- Option and command names are case-sensitive and limited to ASCII alphanumeric characters.
-- `-` is no longer a special character; it can appear anywhere in an argument including as
-  the first character. Only `/` triggers option parsing.
-- The parser allocates an internal mutable copy of the command line via `SSF_MALLOC` and
-  frees it before returning. The caller's input buffer is not modified.
-- The result tree is heap-allocated via `ssfgobj`. The caller must release it with
-  [`SSFArgvDeInit()`](#ssfargvdeinit) when finished.
-- `maxOpts` and `maxArgs` are hard caps. Exceeding either limit causes
-  [`SSFArgvInit()`](#ssfargvinit) to return `false`. When set to `0`, the corresponding
-  container is created but cannot accept any children.
+- A command is required. Command and option names are case-sensitive ASCII alphanumerics.
+- `/opt` must be followed by a value argument; `//opt` takes none and stores `""`.
+- **Release the tree** with [`SSFArgvDeInit()`](#ssfargvdeinit). The input string is not
+  modified.
 
 <a id="configuration"></a>
 
 ## [↑](#ssfargv--command-line-argv-parser) Configuration
 
-The following option is defined in [`ssfport.h`](../../ssfport.h):
+Options are in [`ssfport.h`](../../ssfport.h).
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `SSF_CONFIG_ARGV_UNIT_TEST` | `1` | Set to `1` to compile the `SSFArgvUnitTest()` entry point and enable assertion-test coverage. |
+| `SSF_CONFIG_ARGV_UNIT_TEST` | `1` | `1` compiles `SSFArgvUnitTest()` |
 
 <a id="resources"></a>
 
@@ -127,16 +99,18 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFArgvInit(cmdLineStr, cmdLineSize, gobj, maxOpts, maxArgs)`](#ssfargvinit) | Parse a command line string into a newly allocated gobj tree |
-| [`void SSFArgvDeInit(gobj)`](#ssfargvdeinit) | Release a gobj tree allocated by [`SSFArgvInit()`](#ssfargvinit) |
+| [`bool SSFArgvInit(cmdLineStr, cmdLineSize, gobj, maxOpts, maxArgs)`](#ssfargvinit) | Parse a command line into a new tree |
+| [`void SSFArgvDeInit(gobj)`](#ssfargvdeinit) | Free the tree |
+
+<a id="definitions"></a>
 
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| <a id="ssf-argv-cmd-str"></a>`SSF_ARGV_CMD_STR` | Constant | `"cmd"` — label of the command child gobj |
-| <a id="ssf-argv-opts-str"></a>`SSF_ARGV_OPTS_STR` | Constant | `"opts"` — label of the options object child gobj |
-| <a id="ssf-argv-args-str"></a>`SSF_ARGV_ARGS_STR` | Constant | `"args"` — label of the positional argument array child gobj |
+| <a id="ssf-argv-cmd-str"></a>`SSF_ARGV_CMD_STR` | Constant | `"cmd"` — command label |
+| <a id="ssf-argv-opts-str"></a>`SSF_ARGV_OPTS_STR` | Constant | `"opts"` — options object label |
+| <a id="ssf-argv-args-str"></a>`SSF_ARGV_ARGS_STR` | Constant | `"args"` — arguments array label |
 
 <a id="function-reference"></a>
 
@@ -151,21 +125,18 @@ bool SSFArgvInit(SSFCStrIn_t cmdLineStr, size_t cmdLineSize, SSFGObj_t **gobj, u
                  uint8_t maxArgs);
 ```
 
-Parses `cmdLineStr` according to the [grammar](#grammar) and, on success, allocates a gobj
-tree representing the parsed command, options, and positional arguments. The caller must
-release the tree with [`SSFArgvDeInit()`](#ssfargvdeinit).
+Parses `cmdLineStr` per the [grammar](#grammar) into a new [tree](#result-tree).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `cmdLineStr` | in | `const char *` | Null-terminated command line string to parse. Must not be `NULL`. Not modified by the call. |
-| `cmdLineSize` | in | `size_t` | Total size in bytes of `cmdLineStr` including the null terminator. Must be large enough to contain the terminating null. |
-| `gobj` | out | `SSFGObj_t **` | Receives the root of the newly allocated gobj tree on success. Must not be `NULL`, and `*gobj` must be `NULL` on entry. On failure `*gobj` is left as `NULL`. |
-| `maxOpts` | in | `uint8_t` | Maximum number of distinct options the parser may insert. Inputs with more options return `false`. May be `0` to forbid options entirely. |
-| `maxArgs` | in | `uint8_t` | Maximum number of positional arguments the parser may insert. Inputs with more args return `false`. May be `0` to forbid positional args entirely. |
+| `cmdLineStr` | in | `const char *` | Command line. Non-`NULL`. |
+| `cmdLineSize` | in | `size_t` | Size of `cmdLineStr`, including the terminator |
+| `gobj` | out | `SSFGObj_t **` | Receives the tree. Non-`NULL`; `*gobj` must be `NULL`. |
+| `maxOpts` | in | `uint8_t` | Most options allowed; may be `0` |
+| `maxArgs` | in | `uint8_t` | Most positional arguments allowed; may be `0` |
 
-**Returns:** `true` if the command line was parsed successfully and `*gobj` holds the result;
-`false` if the input violates the grammar, exceeds `maxOpts` or `maxArgs`, or an internal
-allocation fails. On failure no allocations remain and `*gobj` is `NULL`.
+**Returns:** `true` on success; `false` on a grammar error, too many options or arguments, or
+an allocation failure, with `*gobj` left `NULL`.
 
 <!-- doccheck: body -->
 ```c
@@ -180,14 +151,12 @@ if (SSFArgvInit("copy //verbose /dest tmp/out src.txt other.txt",
                 sizeof("copy //verbose /dest tmp/out src.txt other.txt"),
                 &gobj, 4, 4))
 {
-    /* Read the command name */
     SSF_GPATH_SET_KEY(path[0], SSF_ARGV_CMD_STR);
     parent = NULL; child = NULL;
     SSFGObjFindPath(gobj, path, &parent, &child);
     SSFGObjGetString(child, val, sizeof(val));
     /* val == "copy" */
 
-    /* Read //verbose (value-less option, stored as "") */
     memset(path, 0, sizeof(path));
     SSF_GPATH_SET_KEY(path[0], SSF_ARGV_OPTS_STR);
     SSF_GPATH_SET_KEY(path[1], "verbose");
@@ -196,7 +165,6 @@ if (SSFArgvInit("copy //verbose /dest tmp/out src.txt other.txt",
     SSFGObjGetString(child, val, sizeof(val));
     /* val == "" */
 
-    /* Read /dest tmp/out */
     memset(path, 0, sizeof(path));
     SSF_GPATH_SET_KEY(path[0], SSF_ARGV_OPTS_STR);
     SSF_GPATH_SET_KEY(path[1], "dest");
@@ -205,7 +173,6 @@ if (SSFArgvInit("copy //verbose /dest tmp/out src.txt other.txt",
     SSFGObjGetString(child, val, sizeof(val));
     /* val == "tmp/out" */
 
-    /* Read positional args by index */
     for (i = 0; i < 2; i++)
     {
         memset(path, 0, sizeof(path));
@@ -214,8 +181,7 @@ if (SSFArgvInit("copy //verbose /dest tmp/out src.txt other.txt",
         parent = NULL; child = NULL;
         SSFGObjFindPath(gobj, path, &parent, &child);
         SSFGObjGetString(child, val, sizeof(val));
-        /* i == 0 -> val == "src.txt"
-           i == 1 -> val == "other.txt" */
+        /* "src.txt", then "other.txt" */
     }
 
     SSFArgvDeInit(&gobj);
@@ -229,10 +195,11 @@ Inputs that the parser accepts:
 SSFArgvInit("ls", ...);                          /* cmd only */
 SSFArgvInit("ls /l file.txt", ...);              /* cmd, opt with value, arg */
 SSFArgvInit("ls //all", ...);                    /* cmd, value-less opt */
-SSFArgvInit("echo hello\\ world", ...);          /* arg "hello world" (escaped space) */
-SSFArgvInit("echo C:\\\\tmp", ...);              /* arg "C:\tmp" (escaped backslash) */
+SSFArgvInit("echo hello\\ world", ...);          /* arg "hello world" */
+SSFArgvInit("echo C:\\\\tmp", ...);              /* arg "C:\tmp" */
+SSFArgvInit("echo \\/root", ...);               /* arg "/root" */
 SSFArgvInit("echo path/to/file", ...);           /* '/' is ordinary inside an arg */
-SSFArgvInit("echo -dash-arg", ...);              /* '-' is no longer a special character */
+SSFArgvInit("echo -dash-arg", ...);              /* '-' is ordinary */
 SSFArgvInit("  cmd  arg1   arg2  ", ...);        /* extra whitespace tolerated */
 ```
 
@@ -240,14 +207,14 @@ Inputs that the parser rejects:
 
 <!-- doccheck: skip lists inputs only, the other arguments are elided -->
 ```c
-SSFArgvInit("",          ...);   /* empty - command name required */
+SSFArgvInit("",          ...);   /* no command */
 SSFArgvInit("  ",        ...);   /* whitespace only - no command */
 SSFArgvInit("/opt val",  ...);   /* missing command */
 SSFArgvInit("cmd /opt",  ...);   /* /opt requires a following value */
 SSFArgvInit("cmd a\\b",  ...);   /* \X is not a valid escape */
 SSFArgvInit("cmd \t",    ...);   /* non-printable character */
 SSFArgvInit("cmd!",      ...);   /* '!' is not allowed in a command name */
-SSFArgvInit("cmd /path/to/file", ...); /* arg cannot begin with '/' */
+SSFArgvInit("cmd /path/to/file", ...); /* write \/path */
 ```
 
 ---
@@ -260,15 +227,13 @@ SSFArgvInit("cmd /path/to/file", ...); /* arg cannot begin with '/' */
 void SSFArgvDeInit(SSFGObj_t **gobj);
 ```
 
-Releases a gobj tree previously returned by a successful
-[`SSFArgvInit()`](#ssfargvinit) call. Recursively frees the cmd, opts, args, and all child
-nodes, then sets `*gobj` to `NULL`.
+Frees a tree from [`SSFArgvInit()`](#ssfargvinit) and sets `*gobj` to `NULL`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `gobj` | in-out | `SSFGObj_t **` | Pointer to the gobj root pointer to free. Must not be `NULL`, and `*gobj` must point to a tree previously returned by [`SSFArgvInit()`](#ssfargvinit). On return `*gobj` is `NULL`. |
+| `gobj` | in-out | `SSFGObj_t **` | Tree from `SSFArgvInit()`. Non-`NULL`, `*gobj` non-`NULL`. |
 
-<a id="ex-deinit"></a>
+**Returns:** nothing.
 
 <!-- doccheck: body -->
 ```c
@@ -276,7 +241,6 @@ SSFGObj_t *gobj = NULL;
 
 if (SSFArgvInit("cmd arg1", sizeof("cmd arg1"), &gobj, 4, 4))
 {
-    /* ... use gobj ... */
     SSFArgvDeInit(&gobj);
     /* gobj == NULL */
 }

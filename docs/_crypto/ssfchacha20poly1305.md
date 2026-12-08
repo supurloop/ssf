@@ -2,20 +2,8 @@
 
 [SSF](../../README.md) | [Cryptography](../../_crypto/README.md)
 
-ChaCha20-Poly1305 authenticated encryption with associated data (AEAD), per RFC 7539 / RFC
-8439 §2.8. Combines the [`ssfchacha20`](ssfchacha20.md) stream cipher with the
-[`ssfpoly1305`](ssfpoly1305.md) one-time MAC into a single authenticated primitive:
-
-- **Encrypt** takes plaintext + associated data (AAD) + key + nonce, produces ciphertext
-  (same length as plaintext) + a 16-byte authentication tag.
-- **Decrypt** takes ciphertext + AAD + tag + key + nonce, verifies the tag, and either
-  produces the plaintext (tag valid) or refuses (tag invalid) — never returns unauthenticated
-  plaintext.
-
-The construction derives a fresh per-message Poly1305 one-time key by running ChaCha20 with
-block counter `0` on an all-zero plaintext under the given `(key, nonce)`; the body ciphertext
-starts at block counter `1`. Callers of this module should not need to invoke the underlying
-ChaCha20 or Poly1305 primitives directly.
+ChaCha20-Poly1305 AEAD (RFC 8439 §2.8): authenticated encryption with associated data, built on
+[`ssfchacha20`](ssfchacha20.md) and [`ssfpoly1305`](ssfpoly1305.md).
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -33,47 +21,20 @@ ChaCha20 or Poly1305 primitives directly.
 
 ## [↑](#ssfchacha20poly1305--chacha20-poly1305-aead) Notes
 
-- **Nonce uniqueness is mandatory.** A `(key, nonce)` pair must never be reused across two
-  encryptions. Reuse breaks both confidentiality and integrity simultaneously: identical
-  keystream leaks plaintext XOR, and the resulting two Poly1305 tags let an attacker recover
-  the one-time key and forge arbitrary MACs. Common safe patterns: a random 96-bit nonce from
-  [`ssfprng`](ssfprng.md) per message (with a strong PRNG), a monotonic 64-bit counter
-  left-padded to 12 bytes, or a `(random prefix, counter)` split.
-- **Decrypt is all-or-nothing.** [`SSFChaCha20Poly1305Decrypt()`](#ssfchacha20poly1305decrypt)
-  computes the expected tag *before* writing plaintext and returns `false` if it does not
-  match the supplied tag. On `false` the `pt` buffer is left unwritten — callers must
-  discard the ciphertext and abort the operation; do not retry, do not emit a distinguishing
-  error message, and do not use any bytes from `pt`.
-- The 12-byte parameter is called `iv` in the function signatures but is the RFC 7539 nonce.
-  The API accepts only the IETF 96-bit-nonce variant; the 8-byte DJB / "XChaCha20" variants
-  are not supported.
-- The tag is always exactly [`SSF_CCP_TAG_SIZE`](#ssf-ccp-tag-size) (16) bytes. Tag
-  truncation is not supported — if your protocol uses a shorter tag, compute the full 16-byte
-  tag and truncate at the protocol layer.
-- AAD (`auth`, `authLen`) is protected for integrity but not encrypted. Both sides must
-  supply the exact same AAD bytes for decryption to succeed. `auth` may be `NULL` when
-  `authLen` is `0`.
-- The AEAD construction `auth || pad16 || ct || pad16 || le64(authLen) || le64(ctLen)` is
-  streamed into the Poly1305 primitive via its incremental
-  [Begin/Update/End](ssfpoly1305.md#ssfpoly1305begin) interface — no intermediate buffer.
-  Peak stack for the tag-computation step is fixed at ~`sizeof(SSFPoly1305Context_t)` + ~32 B
-  of locals, independent of `authLen` and `ctLen`.
-- `ptLen` (encrypt) and `ctLen` (decrypt) are capped at `512 MiB` (2²⁹) per call, inherited
-  from [`ssfchacha20`](ssfchacha20.md). Typical AEAD records — TLS, QUIC, SSH — are well
-  below this limit.
-- In-place operation (`ct == pt`) is supported for both encrypt and decrypt: the tag is
-  computed over the ciphertext bytes at the point they exist in the shared buffer, which is
-  "after encryption" on encrypt and "before decryption" on decrypt.
-- `ctSize` (encrypt) must be `≥ ptLen`; `ptSize` (decrypt) must be `≥ ctLen`. Ciphertext is
-  the same length as plaintext; the 16-byte tag is returned separately via the `tag`
-  parameter (encrypt) or supplied separately via the `tag` parameter (decrypt) — it is not
-  appended to the ciphertext buffer.
+- **Never reuse a `(key, nonce)` pair**; reuse leaks plaintext and lets an attacker forge tags.
+  Use a counter, or a random nonce from [`ssfprng`](ssfprng.md).
+- **On a `false` decrypt, discard the message**; `pt` is not written.
+- Only the IETF 96-bit nonce (`iv`) is supported.
+- The 16-byte tag is separate from the ciphertext, and only full tags are verified; truncate,
+  or append the tag to the ciphertext, at the protocol layer.
+- AAD (`auth`) is authenticated, not encrypted; both sides must pass the same bytes.
+- In-place operation (`ct == pt`) is supported.
 
 <a id="configuration"></a>
 
 ## [↑](#ssfchacha20poly1305--chacha20-poly1305-aead) Configuration
 
-This module has no compile-time configuration options.
+None.
 
 <a id="resources"></a>
 
@@ -97,16 +58,16 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFChaCha20Poly1305Encrypt(pt, ptLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagSize, ct, ctSize)`](#ssfchacha20poly1305encrypt) | Authenticated encrypt; writes ciphertext to `ct` and tag to `tag` |
-| [`bool SSFChaCha20Poly1305Decrypt(ct, ctLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagLen, pt, ptSize)`](#ssfchacha20poly1305decrypt) | Verify tag and decrypt; returns `false` (plaintext unwritten) if the tag does not match |
+| [`void SSFChaCha20Poly1305Encrypt(pt, ptLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagSize, ct, ctSize)`](#ssfchacha20poly1305encrypt) | Encrypt and compute the tag |
+| [`bool SSFChaCha20Poly1305Decrypt(ct, ctLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagLen, pt, ptSize)`](#ssfchacha20poly1305decrypt) | Verify the tag and decrypt |
 
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| <a id="ssf-ccp-key-size"></a>`SSF_CCP_KEY_SIZE` | Constant | `32` — key size in bytes (256 bits). Same as `SSF_CHACHA20_KEY_SIZE`. |
-| <a id="ssf-ccp-nonce-size"></a>`SSF_CCP_NONCE_SIZE` | Constant | `12` — nonce size in bytes (96 bits, IETF variant). Same as `SSF_CHACHA20_NONCE_SIZE`. |
-| <a id="ssf-ccp-tag-size"></a>`SSF_CCP_TAG_SIZE` | Constant | `16` — Poly1305 tag size in bytes. Same as `SSF_POLY1305_TAG_SIZE`. |
+| <a id="ssf-ccp-key-size"></a>`SSF_CCP_KEY_SIZE` | Constant | `32` — key size in bytes |
+| <a id="ssf-ccp-nonce-size"></a>`SSF_CCP_NONCE_SIZE` | Constant | `12` — nonce size in bytes |
+| <a id="ssf-ccp-tag-size"></a>`SSF_CCP_TAG_SIZE` | Constant | `16` — tag size in bytes |
 
 <a id="function-reference"></a>
 
@@ -125,26 +86,24 @@ void SSFChaCha20Poly1305Encrypt(const uint8_t *pt,  size_t ptLen,
                                 uint8_t *ct,  size_t ctSize);
 ```
 
-Encrypts `ptLen` bytes of plaintext under `(key, iv)` and computes a 16-byte Poly1305
-authentication tag covering both the AAD (`auth`) and the resulting ciphertext. The tag is
-written to `tag`; the ciphertext is written to `ct` and is the same length as the plaintext.
+Encrypts `pt` to `ct` (same length) and writes a tag over `auth` and the ciphertext.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `pt` | in | `const uint8_t *` | Plaintext. May be `NULL` when `ptLen` is `0`. |
-| `ptLen` | in | `size_t` | Number of plaintext bytes. Must be `< 512 MiB`. |
-| `iv` | in | `const uint8_t *` | 12-byte nonce. Must not be `NULL`. **Must be unique per key.** |
-| `ivLen` | in | `size_t` | Must equal [`SSF_CCP_NONCE_SIZE`](#ssf-ccp-nonce-size) (12). |
-| `auth` | in | `const uint8_t *` | Associated data (integrity-protected, not encrypted). May be `NULL` when `authLen` is `0`. |
-| `authLen` | in | `size_t` | Number of AAD bytes. |
-| `key` | in | `const uint8_t *` | 32-byte key. Must not be `NULL`. |
-| `keyLen` | in | `size_t` | Must equal [`SSF_CCP_KEY_SIZE`](#ssf-ccp-key-size) (32). |
-| `tag` | out | `uint8_t *` | Buffer receiving the 16-byte tag. Must not be `NULL`. |
-| `tagSize` | in | `size_t` | Size of `tag`. Must be `≥` [`SSF_CCP_TAG_SIZE`](#ssf-ccp-tag-size) (16); exactly 16 bytes are written. |
-| `ct` | out | `uint8_t *` | Ciphertext buffer. May alias `pt`. May be `NULL` when `ptLen` is `0`. |
-| `ctSize` | in | `size_t` | Size of `ct`. Must be `≥ ptLen`. |
+| `pt` | in | `const uint8_t *` | Plaintext. May be `NULL` if `ptLen` is `0`. |
+| `ptLen` | in | `size_t` | Plaintext length. `< 512 MiB`. |
+| `iv` | in | `const uint8_t *` | Nonce. Non-`NULL`. **Unique per key.** |
+| `ivLen` | in | `size_t` | [`SSF_CCP_NONCE_SIZE`](#ssf-ccp-nonce-size) |
+| `auth` | in | `const uint8_t *` | AAD. May be `NULL` if `authLen` is `0`. |
+| `authLen` | in | `size_t` | AAD length |
+| `key` | in | `const uint8_t *` | Key. Non-`NULL`. |
+| `keyLen` | in | `size_t` | [`SSF_CCP_KEY_SIZE`](#ssf-ccp-key-size) |
+| `tag` | out | `uint8_t *` | Tag. Non-`NULL`. |
+| `tagSize` | in | `size_t` | `≥` [`SSF_CCP_TAG_SIZE`](#ssf-ccp-tag-size); 16 bytes are written |
+| `ct` | out | `uint8_t *` | Ciphertext. May alias `pt`; may be `NULL` if `ptLen` is `0`. |
+| `ctSize` | in | `size_t` | `≥ ptLen` |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -175,11 +134,7 @@ SSFChaCha20Poly1305Encrypt(pt, sizeof(pt) - 1,
                            key, sizeof(key),
                            tag, sizeof(tag),
                            ct, sizeof(ct));
-/* tag ==
-   1a e1 0b 59 4f 09 e2 6a 7e 90 2e cb d0 60 06 91 */
-
-/* The tag is returned separately — not appended to ct. If your wire
-   format needs contiguous (ciphertext || tag), concatenate at the call site. */
+/* tag == 1a e1 0b 59 4f 09 e2 6a 7e 90 2e cb d0 60 06 91 */
 ```
 
 ---
@@ -197,35 +152,29 @@ bool SSFChaCha20Poly1305Decrypt(const uint8_t *ct,  size_t ctLen,
                                 uint8_t *pt, size_t ptSize);
 ```
 
-Verifies the 16-byte tag and, if it matches, decrypts `ctLen` bytes of ciphertext to `pt`.
-The expected tag is computed over `auth || pad16 || ct || pad16 || le64(authLen) ||
-le64(ctLen)` using the Poly1305 one-time key derived from `(key, iv)` and compared to the
-supplied `tag` before any plaintext is written.
+Checks `tag` in constant time and, only if it matches, decrypts `ct` to `pt`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ct` | in | `const uint8_t *` | Ciphertext. May be `NULL` when `ctLen` is `0`. |
-| `ctLen` | in | `size_t` | Number of ciphertext bytes. Must be `< 512 MiB`. |
-| `iv` | in | `const uint8_t *` | 12-byte nonce. Must not be `NULL`. Must match the nonce used during encryption. |
-| `ivLen` | in | `size_t` | Must equal [`SSF_CCP_NONCE_SIZE`](#ssf-ccp-nonce-size) (12). |
-| `auth` | in | `const uint8_t *` | Associated data. May be `NULL` when `authLen` is `0`. Must bitwise match the AAD supplied to encrypt. |
-| `authLen` | in | `size_t` | Number of AAD bytes. |
-| `key` | in | `const uint8_t *` | 32-byte key. Must not be `NULL`. |
-| `keyLen` | in | `size_t` | Must equal [`SSF_CCP_KEY_SIZE`](#ssf-ccp-key-size) (32). |
-| `tag` | in | `const uint8_t *` | 16-byte tag from the sender. Must not be `NULL`. |
-| `tagLen` | in | `size_t` | Must equal [`SSF_CCP_TAG_SIZE`](#ssf-ccp-tag-size) (16). |
-| `pt` | out | `uint8_t *` | Plaintext output buffer. May alias `ct`. May be `NULL` when `ctLen` is `0`. Left unwritten on tag-verify failure. |
-| `ptSize` | in | `size_t` | Size of `pt`. Must be `≥ ctLen`. |
+| `ct` | in | `const uint8_t *` | Ciphertext. May be `NULL` if `ctLen` is `0`. |
+| `ctLen` | in | `size_t` | Ciphertext length. `< 512 MiB`. |
+| `iv` | in | `const uint8_t *` | Nonce used to encrypt. Non-`NULL`. |
+| `ivLen` | in | `size_t` | [`SSF_CCP_NONCE_SIZE`](#ssf-ccp-nonce-size) |
+| `auth` | in | `const uint8_t *` | AAD used to encrypt. May be `NULL` if `authLen` is `0`. |
+| `authLen` | in | `size_t` | AAD length |
+| `key` | in | `const uint8_t *` | Key. Non-`NULL`. |
+| `keyLen` | in | `size_t` | [`SSF_CCP_KEY_SIZE`](#ssf-ccp-key-size) |
+| `tag` | in | `const uint8_t *` | Received tag. Non-`NULL`. |
+| `tagLen` | in | `size_t` | [`SSF_CCP_TAG_SIZE`](#ssf-ccp-tag-size) |
+| `pt` | out | `uint8_t *` | Plaintext; not written on failure. May alias `ct`; may be `NULL` if `ctLen` is `0`. |
+| `ptSize` | in | `size_t` | `≥ ctLen` |
 
-**Returns:** `true` if the tag is valid and the plaintext has been written to `pt`; `false`
-if the tag is invalid — in which case `pt` is left unwritten and the caller must discard the
-message. Do not use `pt` bytes when `false` is returned.
+**Returns:** `true` if the tag is valid and `pt` is written; `false` otherwise.
 
 **Example:**
 
 <!-- doccheck: skip continues the example above -->
 ```c
-/* Decrypt the ciphertext from the encryption example. */
 uint8_t recovered[sizeof(pt) - 1];
 
 bool ok = SSFChaCha20Poly1305Decrypt(ct,  sizeof(ct),
@@ -236,14 +185,10 @@ bool ok = SSFChaCha20Poly1305Decrypt(ct,  sizeof(ct),
                                      recovered, sizeof(recovered));
 if (!ok)
 {
-    /* Tag verification failed — the message was tampered with, the wrong
-       key/nonce/AAD was supplied, or the sender and receiver disagree.
-       Discard everything. Do not inspect `recovered`. */
-    return;
+    return;                                   /* discard the message */
 }
-/* ok == true: recovered[] now holds the original plaintext. */
 
-/* In-place decrypt: reuse the ciphertext buffer for the plaintext. */
+/* In place */
 uint8_t buf[512];
 /* ... fill buf[0..recvLen-1] with received ciphertext ... */
 bool ok2 = SSFChaCha20Poly1305Decrypt(buf, recvLen,
@@ -252,6 +197,5 @@ bool ok2 = SSFChaCha20Poly1305Decrypt(buf, recvLen,
                                       key, sizeof(key),
                                       recvTag, SSF_CCP_TAG_SIZE,
                                       buf, sizeof(buf));
-/* On success, buf[0..recvLen-1] now holds plaintext; on failure, buf is
-   left unchanged from its post-receive state (the decrypt is skipped). */
+/* on failure buf still holds the ciphertext */
 ```

@@ -2,13 +2,8 @@
 
 [SSF](../README.md)
 
-Event-driven finite state machine framework with timer support and optional hierarchical states.
-
-Each state machine is a function (`SSFSMHandler_t`) that receives events via a `switch` on
-`SSFSMEventId_t`. The framework delivers `SSF_SM_EVENT_ENTRY` and `SSF_SM_EVENT_EXIT`
-automatically on state transitions triggered by `SSFSMTran()`. Timers post events after a
-configurable delay. One level of state hierarchy is supported: a child handler names its parent
-with `SSF_SM_SUPER()` in its `default` case, and unhandled events are forwarded automatically.
+Event-driven state machines: each state is a handler function that receives events, plus
+timers and one level of state hierarchy.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Detailed Example](#detailed-example)
 
@@ -26,58 +21,42 @@ with `SSF_SM_SUPER()` in its `default` case, and unhandled events are forwarded 
 
 ## [↑](#ssfsm--finite-state-machine-framework) Notes
 
-- `SSFSMInit()`, `SSFSMDeInit()`, `SSFSMInitHandler()`, `SSFSMDeInitHandler()`, and
-  `SSFSMTask()` must all be called from the same single thread of execution unless
-  `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`.
-- `SSFSMPutEventData()` and `SSFSMPutEvent()` may be called from any execution context
-  (including ISRs) when `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1` and the OS primitives support
-  it; otherwise they must be called from the same single-threaded context as the other functions.
-- `SSFSMTran()`, `SSFSMStartTimerData()`, `SSFSMStartTimer()`, `SSFSMStopTimer()`,
-  `SSFSMGetActive()`, `SSF_SM_SUPER()`, and `SSF_SM_EVENT_DATA_ALIGN()` are only valid when
-  called from within a state handler during event processing.
-- Several state machines may share one set of state handlers, for a module that runs N
-  instances of the same machine: reserve a block of consecutive ids in `SSFSMList_t` and have
-  the handlers find their instance with `SSFSMGetActive()` (see its
-  [example](#ex-get-active)). Events are queued per id and timers belong to the id that started
-  them, so the instances do not disturb each other; the event and timer pools are shared and must
-  be sized for all of them.
-- `SSF_SM_SUPER()` must appear only in the `default` case of a child state handler; parent
-  (super) state handlers must not name a further parent.
-- A timer is owned by the state handler whose code started it. Code in a parent (super) handler
-  owns the timers it starts even when reached through `SSF_SM_SUPER()` delegation from a child.
-  When a state exits (after its `SSF_SM_EVENT_EXIT`), every timer it owns is stopped. A transition
-  between two children of the same parent therefore cancels the exiting child's timers but leaves
-  the parent's running; the parent's timers stop only when the parent itself exits.
-  `SSFSMStopTimer()` and the implicit restart in `SSFSMStartTimer()` act only on timers owned by
-  the handler whose code makes the call.
-- `SSFSMStartTimer()` with `interval == 0` fires the event at the next `SSFSMTask()` call,
-  making it useful as a deferred self-post.
-- `SSFSMTask()` drains every queued event and expired timer before it returns, so it never needs
-  to be called again immediately. It returns `true` when timers are still running (a later call
-  is needed to fire them) and `false` when none are.
-- In multi-threaded builds, `SSFSMTask()` is typically run in a dedicated high-priority thread
-  that blocks using `SSF_SM_THREAD_WAKE_WAIT()` between calls.
-- `SSFSMList_t` and `SSFSMEventList_t` enumerations are mandatory and must be defined in
-  `ssfoptions.h`.
+- **Threading:** without `SSF_CONFIG_ENABLE_THREAD_SUPPORT`, call everything from one
+  context. With it, `SSFSMPutEvent()` / `SSFSMPutEventData()` may be called from any context,
+  including ISRs if the OS primitives allow; the rest stay on the `SSFSMTask()` thread.
+- **Without thread support, posting from outside a handler with an empty queue runs the
+  handler at once**, inside the `Put` call; otherwise the event is queued for `SSFSMTask()`.
+- `SSFSMTran()`, the timer functions, `SSFSMGetActive()`, `SSF_SM_SUPER()` and
+  `SSF_SM_EVENT_DATA_ALIGN()` are valid only inside a state handler.
+- **Hierarchy:** a child names its parent with `SSF_SM_SUPER()` in its `default` case and
+  unhandled events go to the parent. A parent must not name a parent.
+- **Timers belong to the handler whose code started them** (a parent's code reached through
+  `SSF_SM_SUPER()` owns what it starts). When a state exits, after its `EXIT`, its timers stop;
+  a parent's timers survive transitions between its children. Stop and restart act only on
+  the caller's own timers.
+- Several machines can share one handler set: give them consecutive ids and find the instance
+  with [`SSFSMGetActive()`](#ssfsmgetactive). Queues and timers are per id; the pools are
+  shared.
+- `SSFSMList_t` and `SSFSMEventList_t` must be defined in `ssfoptions.h`
+  ([below](#configuration)).
 
 <a id="configuration"></a>
 
 ## [↑](#ssfsm--finite-state-machine-framework) Configuration
 
-Options live in [`_opt/ssfsm_opt.h`](../_opt/ssfsm_opt.h) (aggregated into the build via
-`ssfoptions.h`).
+Options are in [`_opt/ssfsm_opt.h`](../_opt/ssfsm_opt.h).
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `SSF_SM_MAX_ACTIVE_EVENTS` | `27` | Maximum number of simultaneously queued events across all state machines; increase if events are dropped under peak load. The default fits ssfmqttc (about eight: API, pump and decoded packet events), ssfhttpc at its default 4 connections (16) and ssfsntpc (3) together; an application without them can lower it |
-| `SSF_SM_MAX_ACTIVE_TIMERS` | `13` | Maximum number of simultaneously running timers across all state machines. The default fits ssfmqttc (up to four during a session), ssfhttpc at its default 4 connections (8) and ssfsntpc (1) together; an application without them can lower it |
-| `SSF_SM_THREAD_PTHREAD_CLOCK_MONOTONIC` | `1` (`0` on macOS) | pthread builds only. `1` times `SSF_SM_THREAD_WAKE_WAIT()` on `CLOCK_MONOTONIC`; `0` uses `CLOCK_REALTIME`, for platforms without `pthread_condattr_setclock()`. With `CLOCK_REALTIME`, a backward step of the wall clock (NTP, RTC sync, manual set) lengthens a pending wait by the size of the step, stalling timers until an event is posted. Define before `ssfsm_opt.h` is included to override |
+| `SSF_SM_MAX_ACTIVE_EVENTS` | `27` | Most queued events across all machines. The default fits ssfmqttc (~8), ssfhttpc with 4 connections (16) and ssfsntpc (3) together; lower it without them. |
+| `SSF_SM_MAX_ACTIVE_TIMERS` | `13` | Most running timers across all machines. The default fits ssfmqttc (4), ssfhttpc with 4 connections (8) and ssfsntpc (1) together. |
+| `SSF_SM_THREAD_PTHREAD_CLOCK_MONOTONIC` | `1` (`0` on macOS) | pthread only. `1` times `SSF_SM_THREAD_WAKE_WAIT()` on `CLOCK_MONOTONIC`; `0` uses `CLOCK_REALTIME` (no `pthread_condattr_setclock()`), where a backward clock step stalls timers by the step. Define before `ssfsm_opt.h` to override. |
 
-The following enumerations are **required** in [`_opt/ssfsm_opt.h`](../_opt/ssfsm_opt.h):
+Required enumerations:
 
 <!-- doccheck: body -->
 ```c
-/* State machine identifiers — one entry per state machine instance */
+/* One id per state machine instance */
 typedef enum
 {
     SSF_SM_MIN = -1,     /* Required sentinel; must be first */
@@ -86,7 +65,7 @@ typedef enum
     SSF_SM_MAX           /* Required sentinel; must be last */
 } SSFSMList_t;
 
-/* Event identifiers — shared across all state machines */
+/* Events, shared by all state machines */
 typedef enum
 {
     SSF_SM_EVENT_MIN = -1,      /* Required sentinel; must be first */
@@ -100,7 +79,7 @@ typedef enum
 } SSFSMEventList_t;
 ```
 
-**Thread sync macros** (defined in [`_opt/ssfsm_opt.h`](../_opt/ssfsm_opt.h) when `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`):
+With `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`, `ssfsm_opt.h` defines a mutex:
 
 | Macro | Description |
 |-------|-------------|
@@ -110,16 +89,15 @@ typedef enum
 | `SSF_SM_THREAD_SYNC_ACQUIRE()` | Acquire the mutex |
 | `SSF_SM_THREAD_SYNC_RELEASE()` | Release the mutex |
 
-**Thread wake macros** (defined in [`_opt/ssfsm_opt.h`](../_opt/ssfsm_opt.h) when `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`); implement with
-a counting semaphore capped at 1:
+and a wake signal (a counting semaphore capped at 1):
 
 | Macro | Description |
 |-------|-------------|
 | `SSF_SM_THREAD_WAKE_DECLARATION` | Declare the wake semaphore |
 | `SSF_SM_THREAD_WAKE_INIT()` | Initialize the wake semaphore |
 | `SSF_SM_THREAD_WAKE_DEINIT()` | De-initialize the wake semaphore |
-| `SSF_SM_THREAD_WAKE_POST()` | Signal the FSM thread that an event is ready |
-| `SSF_SM_THREAD_WAKE_WAIT(timeout)` | Block the FSM thread until an event arrives or `timeout` elapses |
+| `SSF_SM_THREAD_WAKE_POST()` | Wake the FSM thread |
+| `SSF_SM_THREAD_WAKE_WAIT(timeout)` | Block until woken or `timeout` ticks pass |
 
 <a id="resources"></a>
 
@@ -145,32 +123,32 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFSMInit(maxEvents, maxTimers)`](#ssfsminit) | Initialize the framework; must be called before any other ssfsm function |
-| [`void SSFSMDeInit()`](#ssfsmdeinit) | De-initialize the framework and release all resources |
-| [`void SSFSMInitHandler(smid, initial)`](#ssfsminithandler) | Register a state machine and deliver `SSF_SM_EVENT_ENTRY` to the initial state |
-| [`void SSFSMDeInitHandler(smid)`](#ssfsmdeinithandler) | Unregister a state machine |
-| [`bool SSFSMTask(nextTimeoutOpt)`](#ssfsmtask) | Process all pending events and expired timers; returns true if timers are still running |
-| [`void SSFSMPutEventData(smid, eid, data, dataLen)`](#ssfsmputeventdata) | Post an event with a data payload to a state machine |
-| [`void SSFSMPutEvent(smid, eid)`](#ssfsmputevent) | Post an event without data (expands to `SSFSMPutEventData` with `NULL`/`0`) |
-| [`void SSFSMTran(next)`](#ssfsmtran) | Trigger a state transition; valid only inside a state handler |
-| [`void SSFSMStartTimerData(eid, interval, data, dataLen)`](#ssfsmstarttimerddata) | Start a timer that posts an event with data; valid only inside a state handler |
-| [`void SSFSMStartTimer(eid, to)`](#ssfsmstarttimer) | Start a timer without data (expands to `SSFSMStartTimerData` with `NULL`/`0`) |
-| [`void SSFSMStopTimer(eid)`](#ssfsmstoptimer) | Cancel a running timer; valid only inside a state handler |
-| [`SSFSMId_t SSFSMGetActive()`](#ssfsmgetactive) | Return the id of the state machine whose handler is running; valid only inside a state handler |
-| [`void SSF_SM_SUPER(super)`](#ssf-sm-super) | Name the parent state handler; place in the `default` case of a child handler |
-| [`void SSF_SM_EVENT_DATA_ALIGN(v)`](#ssf-sm-event-data-align) | Copy event data into a typed variable; valid only inside a state handler |
+| [`void SSFSMInit(maxEvents, maxTimers)`](#ssfsminit) | Initialize the framework |
+| [`void SSFSMDeInit()`](#ssfsmdeinit) | De-initialize the framework |
+| [`void SSFSMInitHandler(smid, initial)`](#ssfsminithandler) | Start a state machine |
+| [`void SSFSMDeInitHandler(smid)`](#ssfsmdeinithandler) | Stop a state machine |
+| [`bool SSFSMTask(nextTimeoutOpt)`](#ssfsmtask) | Process queued events and expired timers |
+| [`void SSFSMPutEventData(smid, eid, data, dataLen)`](#ssfsmputeventdata) | Post an event with data |
+| [`void SSFSMPutEvent(smid, eid)`](#ssfsmputevent) | Post an event |
+| [`void SSFSMTran(next)`](#ssfsmtran) | Change state |
+| [`void SSFSMStartTimerData(eid, interval, data, dataLen)`](#ssfsmstarttimerddata) | Start a timer with data |
+| [`void SSFSMStartTimer(eid, to)`](#ssfsmstarttimer) | Start a timer |
+| [`void SSFSMStopTimer(eid)`](#ssfsmstoptimer) | Stop a timer |
+| [`SSFSMId_t SSFSMGetActive()`](#ssfsmgetactive) | Id of the running machine |
+| [`void SSF_SM_SUPER(super)`](#ssf-sm-super) | Name the parent state |
+| [`void SSF_SM_EVENT_DATA_ALIGN(v)`](#ssf-sm-event-data-align) | Copy event data into a variable |
 
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| <a id="ssfsmid-t"></a>`SSFSMId_t` | Type (`int8_t`) | Identifies a state machine instance; values come from `SSFSMList_t` |
-| <a id="ssfsmeventid-t"></a>`SSFSMEventId_t` | Type (`int16_t`) | Identifies an event; values come from `SSFSMEventList_t` |
-| <a id="ssfsmdata-t"></a>`SSFSMData_t` | Type (`uint8_t`) | Element type for event data payloads |
-| <a id="ssfsmdatalen-t"></a>`SSFSMDataLen_t` | Type (`uint16_t`) | Length in bytes of an event data payload |
-| <a id="ssfsmtimeout-t"></a>`SSFSMTimeout_t` | Type (`SSFPortTick_t`) | Timer interval in system ticks; `0` fires at the next `SSFSMTask()` call |
-| <a id="ssfsmhandler-t"></a>`SSFSMHandler_t` | Function pointer | State handler signature: `void fn(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)` |
-| <a id="ssf-sm-max-timeout"></a>`SSF_SM_MAX_TIMEOUT` | Constant | Maximum valid timer interval (`(SSFSMTimeout_t)(-1)`) |
+| <a id="ssfsmid-t"></a>`SSFSMId_t` | Type (`int8_t`) | State machine id (`SSFSMList_t`) |
+| <a id="ssfsmeventid-t"></a>`SSFSMEventId_t` | Type (`int16_t`) | Event id (`SSFSMEventList_t`) |
+| <a id="ssfsmdata-t"></a>`SSFSMData_t` | Type (`uint8_t`) | Event data byte |
+| <a id="ssfsmdatalen-t"></a>`SSFSMDataLen_t` | Type (`uint16_t`) | Event data length |
+| <a id="ssfsmtimeout-t"></a>`SSFSMTimeout_t` | Type (`SSFPortTick_t`) | Interval in system ticks |
+| <a id="ssfsmhandler-t"></a>`SSFSMHandler_t` | Function pointer | `void fn(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)` |
+| <a id="ssf-sm-max-timeout"></a>`SSF_SM_MAX_TIMEOUT` | Constant | Largest interval, `(SSFSMTimeout_t)(-1)` |
 
 <a id="function-reference"></a>
 
@@ -184,29 +162,21 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 void SSFSMInit(uint32_t maxEvents, uint32_t maxTimers);
 ```
 
-Initializes the framework, allocating the internal event queue and timer table. Must be called
-once before `SSFSMInitHandler()`, `SSFSMTask()`, or any event-posting function. Pass values
-that match `SSF_SM_MAX_ACTIVE_EVENTS` and `SSF_SM_MAX_ACTIVE_TIMERS` from `ssfoptions.h`.
-
-`maxEvents` and `maxTimers` are independent: each running timer holds its own event, and the
-framework sizes the internal event pool to `maxEvents + maxTimers` so a pending timer never
-consumes one of the `maxEvents` queued-event slots. Size `maxEvents` for your worst-case number of
-simultaneously queued events and `maxTimers` for your worst-case number of running timers.
+Allocates the event and timer pools. Call once, before anything else. Each running timer has
+its own event, so timers never use up the `maxEvents` slots.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `maxEvents` | in | `uint32_t` | Maximum simultaneously queued events, independent of timers. Must equal `SSF_SM_MAX_ACTIVE_EVENTS`. |
-| `maxTimers` | in | `uint32_t` | Maximum simultaneously running timers; each also reserves its own internal event. Must equal `SSF_SM_MAX_ACTIVE_TIMERS`. |
+| `maxEvents` | in | `uint32_t` | Most queued events; normally `SSF_SM_MAX_ACTIVE_EVENTS` |
+| `maxTimers` | in | `uint32_t` | Most running timers; normally `SSF_SM_MAX_ACTIVE_TIMERS` |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
 <!-- doccheck: body -->
 ```c
-/* Initialize framework — values must match ssfoptions.h constants */
 SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
-/* Framework ready; call SSFSMInitHandler() for each state machine */
 ```
 
 ---
@@ -219,12 +189,9 @@ SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
 void SSFSMDeInit(void);
 ```
 
-De-initializes the framework and frees internal resources. After this call, no other ssfsm
-function may be used until `SSFSMInit()` is called again.
+Frees the pools. Only `SSFSMInit()` is valid afterwards.
 
-**Returns:** Nothing.
-
-<a id="ex-deinit"></a>
+**Returns:** nothing.
 
 **Example:**
 
@@ -233,7 +200,6 @@ function may be used until `SSFSMInit()` is called again.
 SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
 /* ... initialize handlers and run ... */
 SSFSMDeInit();
-/* Internal resources freed; SSFSMInit() required before further use */
 ```
 
 ---
@@ -246,17 +212,15 @@ SSFSMDeInit();
 void SSFSMInitHandler(SSFSMId_t smid, SSFSMHandler_t initial);
 ```
 
-Registers a state machine identified by `smid` and sets `initial` as the current state.
-Immediately delivers `SSF_SM_EVENT_ENTRY` to `initial`. If `initial` has a parent state
-(established through `SSF_SM_SUPER()`), `SSF_SM_EVENT_ENTRY` is delivered to the parent first,
-then to `initial`.
+Starts machine `smid` in state `initial`, delivering `ENTRY` before returning (to the parent
+first, if `initial` has one). Call outside handlers.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `smid` | in | `SSFSMId_t` | State machine identifier from `SSFSMList_t`. Must be between `SSF_SM_MIN+1` and `SSF_SM_MAX-1`. |
-| `initial` | in | `SSFSMHandler_t` | Pointer to the initial state handler function. Must not be `NULL`. |
+| `smid` | in | `SSFSMId_t` | Machine id, not already started |
+| `initial` | in | `SSFSMHandler_t` | Initial state. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -267,10 +231,8 @@ static void IdleHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
 
 SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
 
-/* Register state machine; SSF_SM_EVENT_ENTRY is delivered to IdleHandler() immediately */
 SSFSMInitHandler(SSF_SM_STATUS_LED, IdleHandler);
 
-/* Superloop */
 while (true)
 {
     SSFSMTask(NULL);
@@ -287,14 +249,14 @@ while (true)
 void SSFSMDeInitHandler(SSFSMId_t smid);
 ```
 
-Unregisters the state machine identified by `smid` and cancels all its pending timers and
-events. After this call the slot may be re-registered with `SSFSMInitHandler()`.
+Delivers `EXIT` to the current state (and its parent) and stops their timers; `smid` can then
+be started again. Call outside handlers.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `smid` | in | `SSFSMId_t` | State machine identifier to unregister. |
+| `smid` | in | `SSFSMId_t` | Running machine id |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -306,7 +268,6 @@ static void IdleHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
 SSFSMInitHandler(SSF_SM_STATUS_LED, IdleHandler);
 /* ... */
 SSFSMDeInitHandler(SSF_SM_STATUS_LED);
-/* State machine unregistered; pending timers and events cancelled */
 ```
 
 ---
@@ -319,16 +280,14 @@ SSFSMDeInitHandler(SSF_SM_STATUS_LED);
 bool SSFSMTask(SSFSMTimeout_t *nextTimeoutOpt);
 ```
 
-Processes all pending events and fires any expired timers by invoking the appropriate state
-handlers. Must be called repeatedly from the framework's execution context.
+Delivers every queued event and expired timer, then returns. Call it repeatedly from the
+framework's context.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `nextTimeoutOpt` | in-out | `SSFSMTimeout_t *` | Optional. Initialize to `SSF_SM_MAX_TIMEOUT`; lowered to the number of system ticks until the next timer expires if that is sooner, unchanged if no timers are running. Pass `NULL` in single-threaded superloop builds. |
+| `nextTimeoutOpt` | in-out | `SSFSMTimeout_t *` | Optional (`NULL` in a superloop). Set to `SSF_SM_MAX_TIMEOUT`; lowered to the ticks until the next timer. |
 
-**Returns:** `true` if timers are still running; `false` when no timers are running. All queued
-events and expired timers are processed before returning, so the caller may block for up to
-`*nextTimeoutOpt` ticks or until a new event is posted.
+**Returns:** `true` if timers are still running, else `false`.
 
 **Example:**
 
@@ -340,13 +299,12 @@ while (true)
     SSFSMTask(NULL);
 }
 
-/* Multi-threaded: FSM thread blocks between calls using the wake primitive */
+/* Multi-threaded */
 SSFSMTimeout_t to;
 while (true)
 {
     to = SSF_SM_MAX_TIMEOUT;
     SSFSMTask(&to);
-    /* All events processed — block until the next timer or SSFSMPutEvent() wakes us */
     SSF_SM_THREAD_WAKE_WAIT(to);
 }
 ```
@@ -362,24 +320,22 @@ void SSFSMPutEventData(SSFSMId_t smid, SSFSMEventId_t eid, const SSFSMData_t *da
                        SSFSMDataLen_t dataLen);
 ```
 
-Enqueues an event for state machine `smid`. If `data` is non-`NULL`, up to `dataLen` bytes are
-copied into the event queue entry and delivered to the handler as the `data`/`dataLen`
-parameters. May be called from any context when `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`.
+Posts event `eid` to machine `smid`, copying `data`. See [Notes](#notes) for threading and
+when the handler runs.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `smid` | in | `SSFSMId_t` | Target state machine identifier. |
-| `eid` | in | `SSFSMEventId_t` | Event identifier from `SSFSMEventList_t`. Must not be `SSF_SM_EVENT_ENTRY`, `SSF_SM_EVENT_EXIT`, or `SSF_SM_EVENT_SUPER`. |
-| `data` | in | `const SSFSMData_t *` | Pointer to the event data payload. Pass `NULL` when there is no data. |
-| `dataLen` | in | `SSFSMDataLen_t` | Number of bytes of event data. Must be `0` when `data` is `NULL`. |
+| `smid` | in | `SSFSMId_t` | Running machine id |
+| `eid` | in | `SSFSMEventId_t` | User event (not `ENTRY`, `EXIT` or `SUPER`) |
+| `data` | in | `const SSFSMData_t *` | Data, or `NULL` |
+| `dataLen` | in | `SSFSMDataLen_t` | Data length: `0` if `data` is `NULL`, else `> 0` |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
 <!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
-/* Post an event carrying a 16-bit received-length payload */
 uint16_t rxLen = 42u;
 SSFSMPutEventData(SSF_SM_STATUS_LED, SSF_SM_EVENT_RX_DATA,
                   (SSFSMData_t *)&rxLen, (SSFSMDataLen_t)sizeof(rxLen));
@@ -395,15 +351,19 @@ SSFSMPutEventData(SSF_SM_STATUS_LED, SSF_SM_EVENT_RX_DATA,
 #define SSFSMPutEvent(smid, eid) SSFSMPutEventData(smid, eid, NULL, 0)
 ```
 
-Convenience macro for posting an event without a data payload. Expands to
-[`SSFSMPutEventData()`](#ssfsmputeventdata) with `NULL` and `0` for the data parameters. All
-threading constraints of `SSFSMPutEventData()` apply.
+[`SSFSMPutEventData()`](#ssfsmputeventdata) without data.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `smid` | in | `SSFSMId_t` | Running machine id |
+| `eid` | in | `SSFSMEventId_t` | User event |
+
+**Returns:** nothing.
 
 **Example:**
 
 <!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
-/* Post an event without a data payload */
 SSFSMPutEvent(SSF_SM_STATUS_LED, SSF_SM_EVENT_RX_DATA);
 ```
 
@@ -417,18 +377,15 @@ SSFSMPutEvent(SSF_SM_STATUS_LED, SSF_SM_EVENT_RX_DATA);
 void SSFSMTran(SSFSMHandler_t next);
 ```
 
-Requests a transition to the state handler `next`. Valid only when called from within a state
-handler during event processing. The framework delivers `SSF_SM_EVENT_EXIT` to the current
-state and stops that state's timers, does the same for its parent if `next` has a different
-parent, then delivers `SSF_SM_EVENT_ENTRY` to `next` (and its parent if applicable). Must not be
-called from within
-the `SSF_SM_EVENT_ENTRY` or `SSF_SM_EVENT_EXIT` event cases.
+After the handler returns, delivers `EXIT` to the current state and stops its timers, does the
+same for its parent if `next` has a different one, then delivers `ENTRY` to the new parent (if
+any) and `next`. At most once per event; not in `ENTRY` or `EXIT`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `next` | in | `SSFSMHandler_t` | Pointer to the target state handler function. Must not be `NULL`. |
+| `next` | in | `SSFSMHandler_t` | New state; not the current one. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -443,12 +400,10 @@ static void IdleHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
     switch (eid)
     {
     case SSF_SM_EVENT_ENTRY:
-        /* Turn LED off on entry */
         break;
     case SSF_SM_EVENT_EXIT:
         break;
     case SSF_SM_EVENT_RX_DATA:
-        /* Transition: EXIT fires for IdleHandler, ENTRY fires for BlinkHandler */
         SSFSMTran(BlinkHandler);
         break;
     default:
@@ -468,19 +423,17 @@ void SSFSMStartTimerData(SSFSMEventId_t eid, SSFSMTimeout_t interval,
                          const SSFSMData_t *data, SSFSMDataLen_t dataLen);
 ```
 
-Starts or restarts a timer that posts event `eid` to the owning state machine after `interval`
-system ticks. If a timer for `eid` is already running, it is restarted with the new interval
-and data. An `interval` of `0` posts the event at the next `SSFSMTask()` call. Valid only
-when called from within a state handler.
+Starts a timer that posts `eid` to this machine after `interval` ticks, restarting this
+handler's timer for `eid` if one is running.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `eid` | in | `SSFSMEventId_t` | Event to post when the timer expires. Must be a user-defined event from `SSFSMEventList_t`. |
-| `interval` | in | `SSFSMTimeout_t` | Delay in system ticks. `0` fires at the next `SSFSMTask()` call; `SSF_SM_MAX_TIMEOUT` is the maximum. |
-| `data` | in | `const SSFSMData_t *` | Data payload to deliver with the timer event. Pass `NULL` when there is no data. |
-| `dataLen` | in | `SSFSMDataLen_t` | Number of bytes of data. Must be `0` when `data` is `NULL`. |
+| `eid` | in | `SSFSMEventId_t` | User event |
+| `interval` | in | `SSFSMTimeout_t` | Ticks; `0` fires at the next `SSFSMTask()` (a deferred self-post) |
+| `data` | in | `const SSFSMData_t *` | Data, or `NULL` |
+| `dataLen` | in | `SSFSMDataLen_t` | Data length: `0` if `data` is `NULL`, else `> 0` |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -493,7 +446,6 @@ static void BlinkHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
     {
     case SSF_SM_EVENT_ENTRY:
     {
-        /* Start a 1-second timer carrying a blink-count payload */
         uint8_t count = 5u;
         SSFSMStartTimerData(SSF_SM_EVENT_BLINK_TIMER, SSF_TICKS_PER_SEC,
                             (SSFSMData_t *)&count, (SSFSMDataLen_t)sizeof(count));
@@ -515,9 +467,14 @@ static void BlinkHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
 #define SSFSMStartTimer(eid, to) SSFSMStartTimerData(eid, to, NULL, 0)
 ```
 
-Convenience macro for starting a timer without a data payload. Expands to
-[`SSFSMStartTimerData()`](#ssfsmstarttimerddata) with `NULL` and `0` for the data parameters.
-Valid only when called from within a state handler.
+[`SSFSMStartTimerData()`](#ssfsmstarttimerddata) without data.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `eid` | in | `SSFSMEventId_t` | User event |
+| `to` | in | `SSFSMTimeout_t` | Ticks; `0` fires at the next `SSFSMTask()` |
+
+**Returns:** nothing.
 
 **Example:**
 
@@ -532,12 +489,10 @@ static void BlinkHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
     switch (eid)
     {
     case SSF_SM_EVENT_ENTRY:
-        /* Fire immediately at next SSFSMTask(); idle timeout after 10 seconds */
         SSFSMStartTimer(SSF_SM_EVENT_BLINK_TIMER, 0);
         SSFSMStartTimer(SSF_SM_EVENT_IDLE_TIMER,  SSF_TICKS_PER_SEC * 10u);
         break;
     case SSF_SM_EVENT_BLINK_TIMER:
-        /* Toggle LED and reschedule for 1-second repeat */
         SSFSMStartTimer(SSF_SM_EVENT_BLINK_TIMER, SSF_TICKS_PER_SEC);
         break;
     case SSF_SM_EVENT_IDLE_TIMER:
@@ -559,16 +514,14 @@ static void BlinkHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
 void SSFSMStopTimer(SSFSMEventId_t eid);
 ```
 
-Cancels the timer for event `eid` on the owning state machine if it is running. Has no effect
-if no timer for `eid` is active. Valid only when called from within a state handler. Note that
-`SSFSMTran()` automatically stops all running timers, so explicit cancellation is only needed
-when stopping a timer without transitioning.
+Stops this handler's timer for `eid`, if running. Not needed before a transition: the exiting
+state's timers stop on their own.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `eid` | in | `SSFSMEventId_t` | Event identifier of the timer to cancel. |
+| `eid` | in | `SSFSMEventId_t` | User event |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -580,9 +533,7 @@ static void BlinkHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
     switch (eid)
     {
     case SSF_SM_EVENT_RX_DATA:
-        /* Cancel the idle timeout; keep blinking */
-        SSFSMStopTimer(SSF_SM_EVENT_IDLE_TIMER);
-        /* Note: SSFSMTran() would cancel all timers automatically */
+        SSFSMStopTimer(SSF_SM_EVENT_IDLE_TIMER);   /* keep blinking */
         break;
     default:
         break;
@@ -600,16 +551,10 @@ static void BlinkHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
 SSFSMId_t SSFSMGetActive(void);
 ```
 
-Returns the id of the state machine whose handler is running. Valid only when called from within
-a state handler, for any event, `SSF_SM_EVENT_ENTRY`, `SSF_SM_EVENT_EXIT` and
-`SSF_SM_EVENT_SUPER` included, whether the handler was reached from `SSFSMTask()`,
-`SSFSMPutEventData()`, `SSFSMInitHandler()` or `SSFSMDeInitHandler()`; anywhere else it
-asserts. It lets several state machines share one set of handlers: each handler maps the id to
-its own instance.
+Lets machines that share handlers find their instance. Valid in a handler for any event,
+however it was reached; asserts elsewhere.
 
-**Returns:** The id of the active state machine, `SSF_SM_MIN < id < SSF_SM_MAX`.
-
-<a id="ex-get-active"></a>
+**Returns:** the running machine's id.
 
 **Example:**
 
@@ -665,15 +610,14 @@ void AppPortsInit(void)
 #define SSF_SM_SUPER(super) *superHandler = (SSFVoidFn_t)super;
 ```
 
-Names the parent (super) state handler for the current child state. Must appear in the
-`default` case of a child state handler; writes `super` into the `superHandler` output
-parameter of the handler function. When an event is not handled by the child, the framework
-re-delivers it to the parent. Parent handlers must not call `SSF_SM_SUPER()`. Valid only when
-called from within a state handler.
+Names the child's parent, which gets the events the child does not handle. Use only in a
+child's `default` case.
 
-| Parameter | Description |
-|-----------|-------------|
-| `super` | The parent state handler function (`SSFSMHandler_t`). The framework will route unhandled events to this handler. |
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `super` | in | `SSFSMHandler_t` | Parent state; has no parent itself |
+
+**Returns:** nothing.
 
 **Example:**
 
@@ -692,10 +636,8 @@ static void ChildHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
     case SSF_SM_EVENT_EXIT:
         break;
     case SSF_SM_EVENT_RX_DATA:
-        /* Handle event specific to this child state */
         break;
     default:
-        /* Route all other events to ParentHandler for processing */
         SSF_SM_SUPER(ParentHandler);
         break;
     }
@@ -711,11 +653,10 @@ static void ParentHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
     case SSF_SM_EVENT_EXIT:
         break;
     case SSF_SM_EVENT_BLINK_TIMER:
-        /* Shared behavior: handled for any child that names ParentHandler as super */
         SSFSMTran(IdleHandler);
         break;
     default:
-        /* Parent handlers must NOT call SSF_SM_SUPER() */
+        /* no SSF_SM_SUPER() in a parent */
         break;
     }
 }
@@ -733,13 +674,14 @@ static void ParentHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
     memcpy(&(v), data, dataLen); }
 ```
 
-Safely copies the event data payload into a typed variable `v`. Asserts that `sizeof(v) >=
-dataLen` and that `data` is non-`NULL`. Accesses `data` and `dataLen` from the enclosing state
-handler's parameter scope; valid only when called from within a state handler.
+Copies the handler's `data` into `v`, avoiding unaligned access; asserts `data` is non-`NULL`
+and fits.
 
-| Parameter | Description |
-|-----------|-------------|
-| `v` | A variable whose address receives the event data via `memcpy`. Must be large enough to hold `dataLen` bytes. |
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `v` | out | any | Variable, `sizeof(v) >= dataLen` |
+
+**Returns:** nothing.
 
 **Example:**
 
@@ -756,9 +698,7 @@ static void IdleHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
     case SSF_SM_EVENT_RX_DATA:
     {
         uint16_t rxLen;
-        /* Safely copy the event data payload into a typed variable */
         SSF_SM_EVENT_DATA_ALIGN(rxLen);
-        /* rxLen now holds the value posted via SSFSMPutEventData() */
         SSFSMTran(BlinkHandler);
         break;
     }
@@ -772,22 +712,10 @@ static void IdleHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
 
 ## [↑](#ssfsm--finite-state-machine-framework) Detailed Example
 
-This example builds a two-state LED blinker from scratch. The RED state blinks a RED LED at
-1 Hz; the GREEN state blinks a GREEN LED at 2 Hz. A `GOOD` event moves the machine from RED
-to GREEN, and a `BAD` event moves it back. The system starts in the RED state.
+A two-state LED blinker: RED blinks at 1 Hz, GREEN at 2 Hz. `GOOD` moves RED to GREEN, `BAD`
+moves it back. It starts in RED.
 
 ### Configuration (`ssfoptions.h`)
-
-Two enumerations are required. `SSFSMList_t` names every state machine instance in the system
-— here just one, `SSF_SM_LED`. `SSFSMEventList_t` declares every event. The first three
-entries (`ENTRY`, `EXIT`, `SUPER`) are mandatory framework events; the three that follow are
-application-defined:
-
-- `SSF_SM_EVENT_BLINK_TIMER` — the periodic half-period tick used by both states to drive the
-  LED toggle
-- `SSF_SM_EVENT_GOOD` — posted from outside the state machine to trigger the RED → GREEN
-  transition
-- `SSF_SM_EVENT_BAD` — posted from outside to trigger the GREEN → RED transition
 
 <!-- doccheck: body -->
 ```c
@@ -813,26 +741,18 @@ typedef enum
 
 ### State Handlers
 
-Each state is a plain C function with the `SSFSMHandler_t` signature. The framework calls it
-with the current event ID; the `switch` dispatches to the appropriate case.
-
-A 1 Hz blink toggles every 500 ms (one half-period). A 2 Hz blink toggles every 250 ms. Both
-states reuse `SSF_SM_EVENT_BLINK_TIMER` — this is safe because `SSFSMTran()` automatically
-cancels all running timers before the EXIT/ENTRY sequence, so a timer from the departing state
-can never fire in the arriving state.
+Both states can reuse `SSF_SM_EVENT_BLINK_TIMER`: the exiting state's timers stop after its
+`EXIT`, before the next state's `ENTRY`.
 
 <!-- doccheck: skip uses application-supplied HAL LED calls and event IDs -->
 ```c
 /* ledblink.c */
 #include "ssf.h"
 
-/* Half-periods for each blink rate (assumes SSF_TICKS_PER_SEC == 1000):
- *   1 Hz  ->  500 ms half-period  (RED)
- *   2 Hz  ->  250 ms half-period  (GREEN)                                */
+/* Half-periods: 500 ms (1 Hz), 250 ms (2 Hz) */
 #define RED_HALF_PERIOD_TICKS   (SSF_TICKS_PER_SEC / 2u)
 #define GREEN_HALF_PERIOD_TICKS (SSF_TICKS_PER_SEC / 4u)
 
-/* Forward declarations so each handler can name the other as a transition target */
 static void BlinkRedHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
                             SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 static void BlinkGreenHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
@@ -845,26 +765,17 @@ static void BlinkRedHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
     switch (eid)
     {
     case SSF_SM_EVENT_ENTRY:
-        /* State just became active. Turn the RED LED on and arm the half-period
-           timer. The first BLINK_TIMER event will arrive in 500 ms, toggling the
-           LED off, giving a symmetric 1 Hz square wave. */
         HalRedLedOn();
         SSFSMStartTimer(SSF_SM_EVENT_BLINK_TIMER, RED_HALF_PERIOD_TICKS);
         break;
     case SSF_SM_EVENT_EXIT:
-        /* State is leaving. Extinguish the LED so the hardware is dark during
-           the transition; the arriving state's ENTRY will control it from there. */
         HalRedLedOff();
         break;
     case SSF_SM_EVENT_BLINK_TIMER:
-        /* Half-period elapsed: toggle the LED and immediately re-arm the timer
-           for the next half-period. Repeats indefinitely at 1 Hz. */
         HalRedLedToggle();
         SSFSMStartTimer(SSF_SM_EVENT_BLINK_TIMER, RED_HALF_PERIOD_TICKS);
         break;
     case SSF_SM_EVENT_GOOD:
-        /* External caller signals a GOOD condition. SSFSMTran() fires
-           SSF_SM_EVENT_EXIT here then SSF_SM_EVENT_ENTRY in BlinkGreenHandler. */
         SSFSMTran(BlinkGreenHandler);
         break;
     default:
@@ -879,21 +790,17 @@ static void BlinkGreenHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
     switch (eid)
     {
     case SSF_SM_EVENT_ENTRY:
-        /* Turn the GREEN LED on and arm the 250 ms half-period timer for 2 Hz. */
         HalGreenLedOn();
         SSFSMStartTimer(SSF_SM_EVENT_BLINK_TIMER, GREEN_HALF_PERIOD_TICKS);
         break;
     case SSF_SM_EVENT_EXIT:
-        /* Extinguish the GREEN LED on departure. */
         HalGreenLedOff();
         break;
     case SSF_SM_EVENT_BLINK_TIMER:
-        /* Toggle and re-arm for a continuous 2 Hz square wave. */
         HalGreenLedToggle();
         SSFSMStartTimer(SSF_SM_EVENT_BLINK_TIMER, GREEN_HALF_PERIOD_TICKS);
         break;
     case SSF_SM_EVENT_BAD:
-        /* External caller signals a BAD condition: return to the RED state. */
         SSFSMTran(BlinkRedHandler);
         break;
     default:
@@ -908,17 +815,12 @@ static void BlinkGreenHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
 ```c
 void LedBlinkInit(void)
 {
-    /* Initialize the framework with the pool sizes declared in ssfoptions.h. */
     SSFSMInit(SSF_SM_MAX_ACTIVE_EVENTS, SSF_SM_MAX_ACTIVE_TIMERS);
 
-    /* Register the LED state machine. SSFSMInitHandler() delivers
-       SSF_SM_EVENT_ENTRY to BlinkRedHandler immediately before returning,
-       so the RED LED is already on and the first timer is already armed
-       by the time this function returns. */
-    SSFSMInitHandler(SSF_SM_LED, BlinkRedHandler);
+    SSFSMInitHandler(SSF_SM_LED, BlinkRedHandler);   /* RED's ENTRY runs here */
 }
 
-/* Single-threaded superloop — call from main() after LedBlinkInit() */
+/* Single-threaded superloop */
 void LedBlinkRun(void)
 {
     while (true)
@@ -928,34 +830,22 @@ void LedBlinkRun(void)
 }
 ```
 
-`SSFSMTask()` checks the event queue and fires any expired timers on every call. In a
-single-threaded build it can be called as fast as the loop allows; the framework only invokes
-a handler when there is actually something to deliver.
-
 ### Triggering Transitions
 
-From anywhere in the application — a button ISR, a network callback, or another state
-machine — posting one of the external events causes the next `SSFSMTask()` call to deliver it:
+Post the external events from anywhere in the application:
 
 <!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
-/* Signal a GOOD condition; the machine will leave the RED state on the next task call */
-SSFSMPutEvent(SSF_SM_LED, SSF_SM_EVENT_GOOD);
-
-/* Signal a BAD condition; the machine will leave the GREEN state on the next task call */
-SSFSMPutEvent(SSF_SM_LED, SSF_SM_EVENT_BAD);
+SSFSMPutEvent(SSF_SM_LED, SSF_SM_EVENT_GOOD);   /* RED -> GREEN */
+SSFSMPutEvent(SSF_SM_LED, SSF_SM_EVENT_BAD);    /* GREEN -> RED */
 ```
 
-`SSFSMPutEvent()` only enqueues the event — it does not invoke the handler directly. The
-actual transition, including the EXIT and ENTRY calls, happens inside the next `SSFSMTask()`
-invocation. When `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`, `SSFSMPutEvent()` is safe to call
-from any execution context, including interrupt service routines.
+With thread support the event is queued and handled by the next `SSFSMTask()`; without it,
+see [Notes](#notes).
 
 ### Event Sequence Walkthrough
 
-The table below traces every framework action from power-on through one complete
-RED → GREEN → RED cycle. Steps 2–3 and 7–8 repeat at their respective rates until an
-external event arrives.
+One RED → GREEN → RED cycle; steps 2–3 and 7–8 repeat until an external event arrives.
 
 | Step | Event delivered | Handler | Action |
 |------|----------------|---------|--------|
@@ -963,15 +853,10 @@ external event arrives.
 | 2 | `SSF_SM_EVENT_BLINK_TIMER` | `BlinkRedHandler` | RED LED off; 500 ms timer restarted |
 | 3 | `SSF_SM_EVENT_BLINK_TIMER` | `BlinkRedHandler` | RED LED on; 500 ms timer restarted |
 | 4 | `SSF_SM_EVENT_GOOD` (external) | `BlinkRedHandler` | `SSFSMTran(BlinkGreenHandler)` called |
-| 5 | `SSF_SM_EVENT_EXIT` | `BlinkRedHandler` | RED LED off; all timers stopped |
+| 5 | `SSF_SM_EVENT_EXIT` | `BlinkRedHandler` | RED LED off; its timer stopped |
 | 6 | `SSF_SM_EVENT_ENTRY` | `BlinkGreenHandler` | GREEN LED on; 250 ms timer started |
 | 7 | `SSF_SM_EVENT_BLINK_TIMER` | `BlinkGreenHandler` | GREEN LED off; 250 ms timer restarted |
 | 8 | `SSF_SM_EVENT_BLINK_TIMER` | `BlinkGreenHandler` | GREEN LED on; 250 ms timer restarted |
 | 9 | `SSF_SM_EVENT_BAD` (external) | `BlinkGreenHandler` | `SSFSMTran(BlinkRedHandler)` called |
-| 10 | `SSF_SM_EVENT_EXIT` | `BlinkGreenHandler` | GREEN LED off; all timers stopped |
+| 10 | `SSF_SM_EVENT_EXIT` | `BlinkGreenHandler` | GREEN LED off; its timer stopped |
 | 11 | `SSF_SM_EVENT_ENTRY` | `BlinkRedHandler` | RED LED on; 500 ms timer started |
-
-The EXIT step always fires before ENTRY, ensuring neither LED is ever on simultaneously
-during a transition and that the departing state's blink timer is always cancelled before
-the arriving state starts its own.
-```

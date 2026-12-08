@@ -2,13 +2,9 @@
 
 [SSF](../../README.md) | [Storage](../../_storage/README.md)
 
-A small file system for configuration files on NOR flash: SPI NOR or the MCU's own flash. Files
-are named, written and read whole, and replaced atomically: after a power cut at any point a
-file holds either its old or its new content, never a mix. Every record carries a CRC-32. If
-the newest version of a file goes bad, reads fall back to the previous version. Writing
-identical data costs no flash operations. Erase counts are kept per sector and reclaim spreads
-wear across the volume. Files can optionally be encrypted and authenticated with AES-SIV. The
-module uses no heap: all state lives in a caller-owned volume struct.
+A small file system for configuration files on NOR flash. Files are written whole and replaced
+atomically, so a power cut leaves either the old or the new content; optional AES-SIV
+encryption; no heap.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Usage](#usage) | [Encryption](#encryption) | [Porting](#porting) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -16,95 +12,69 @@ module uses no heap: all state lives in a caller-owned volume struct.
 
 ## [↑](#ssffs--power-fail-safe-flash-file-system) Dependencies
 
-- [`ssfport.h`](../../ssfport.h)
-- [`_opt/ssffs_opt.h`](../../_opt/ssffs_opt.h) (aggregated through `ssfoptions.h`)
+- [`ssfport.h`](../../ssfport.h), [`_opt/ssffs_opt.h`](../../_opt/ssffs_opt.h)
 - [`ssfcrc32`](../_edc/ssfcrc32.md)
 - [`ssffssim`](ssffssim.md) when `SSF_FS_ENABLE_STORAGE_SIM` is `1` (the default)
-- [`ssfaessiv`](../_crypto/ssfaessiv.md), [`ssfhkdf`](../_crypto/ssfhkdf.md) and
+- [`ssfaessiv`](../_crypto/ssfaessiv.md), [`ssfhkdf`](../_crypto/ssfhkdf.md),
   [`ssfcrypt`](../_crypto/ssfcrypt.md) when `SSF_FS_ENABLE_ENCRYPTION` is `1`
 
 <a id="notes"></a>
 
 ## [↑](#ssffs--power-fail-safe-flash-file-system) Notes
 
-- **Volumes.** A volume is `sectorCount` consecutive erase sectors of one device; the app
-  chooses the count at `SSFFSFormat()` and gives the same count to `SSFFSMount()`. Sector size
-  and program unit are compile-time options shared by every volume in a build. One sector is
-  always held in reserve for reclaim, so a volume needs at least 2 sectors and has
-  `(sectorCount - 1) x (SSF_FS_SECTOR_SIZE - header)` bytes of capacity (`totalBytes`).
-- **Files.** A flat namespace, no directories. Names are 1 to 15 characters from `A-Z a-z 0-9
-  . _ -`, compared case-sensitively. An invalid name is a programming error (DBC assert), not
-  an outcome. Files are 0 to `SSF_FS_MAX_FILE_SIZE` bytes, at most `SSF_FS_MAX_FILES` per
-  volume. There is no append, seek, rename or truncate: a file is always written whole.
-- **Atomic replace.** `SSFFSWriteFile()` writes the new version beside the old one, and the
-  old version stays the file's content until the new one is complete. A cut, a full volume
-  or a device failure leaves the previous content in place.
-- **Previous-version fallback.** The index keeps each file's previous version until reclaim
-  needs its space. If the newest version fails its CRC when read, `SSFFSReadFile()` returns
-  the previous one with the outcome `SSF_FS_OUTCOME_OLDER_VERSION`, so the app can rewrite the
-  file. A version that fails authentication on an encrypted volume never falls back (see
-  [Encryption](#encryption)).
-- **Unchanged writes.** `SSFFSWriteFile()` with data identical to the stored file returns
-  `true` with `SSF_FS_OUTCOME_UNCHANGED` and does no program or erase. Apps can write their
-  settings unconditionally without wearing the flash.
-- **Mount reads only.** `SSFFSMount()` scans every header and slot, builds the RAM index
-  and checks the CRCs, but never programs or erases. Mounting a volume after a cut is
-  safe. Damaged files never fail Mount: they show up when read.
-- **Bit decay.** A bit that flips after a successful write (retention loss, disturb) damages
-  at most one file. Every sector header is stored twice, and a remove writes its deletion
-  record twice, so a single flipped bit never loses a sector or brings back a removed file.
-  A damaged record fails its CRC: the file falls back to its previous version or reads as
-  `CORRUPT`, and the space is never programmed over.
-- **Reclaim.** Deleted and superseded data is recovered by copying a sector's current
-  records into another sector and erasing it. Lazy reclaim runs inside `SSFFSWriteFile()`
-  and `SSFFSRemove()` when they need space. `SSFFSReclaim()` runs one step and lets the app
-  do this work at idle, so that later writes rarely have to wait for an erase. When reclaim
-  needs a fresh sector it takes the erased one with the lowest erase count, and
-  `SSFFSStat()` reports the minimum and maximum erase counts. Leveling is dynamic only:
-  sectors that are rewritten stay within a few erases of each other, but a sector holding
-  only files that never change is not erased, so with cold files `minEraseCount` stays low
-  while the other sectors wear.
-- **Sizing for replace.** Because replace is atomic, the volume must hold the new copy of a
-  file before the old one is released. `SSFFSStat()` reports `maxWriteBytes`: the largest
-  file a write can store right now, after any lazy reclaim. See
-  [Sizing a volume](#ex-sizing).
-- **Flash rules.** Between erases every program unit is programmed at most once, and records
-  are padded to `SSF_FS_PROGRAM_UNIT`. The module works on MCU flash with ECC that forbids
-  reprogramming a word and on serial NOR with partial-page limits.
-- **Errors.** Each call returns `bool` and, through an optional `outcomeOpt`, an
-  `SSFFSOutcome_t`. `true` means the call did what its name says; `false` means it did not,
-  and the outcome says why. Programming errors (`NULL` pointers, a volume that is not
-  mounted, an invalid name) are DBC asserts.
+- **Volume:** `sectorCount` consecutive erase sectors of one device; pass the same count to
+  `SSFFSFormat()` and `SSFFSMount()`. One sector is always held in reserve for reclaim, so the
+  minimum is 2.
+- **Files:** flat namespace; names are 1 to 15 characters from `A-Z a-z 0-9 . _ -`,
+  case-sensitive. No append, seek, rename or truncate. An invalid name traps (`SSF_REQUIRE`).
+- **Atomic replace:** the old version stays the file's content until the new one is complete;
+  a cut, a full volume or a device failure leaves it in place.
+- **Fallback:** if the newest version fails its CRC, reads return the previous one with
+  `OLDER_VERSION`; rewrite the file then. Not on authentication failure
+  ([Encryption](#encryption)).
+- **Unchanged writes:** writing identical data does no program or erase (`UNCHANGED`), so
+  settings can be written unconditionally.
+- **Mount reads only**, so mounting after a cut is safe. Damaged files never fail Mount; they
+  show up when read.
+- **Bit decay** damages at most one file. Headers and deletion records are stored twice, so one
+  flipped bit never loses a sector or brings back a removed file.
+- **Reclaim** copies a sector's live records elsewhere and erases it. It runs lazily inside
+  `SSFFSWriteFile()` and `SSFFSRemove()`; call `SSFFSReclaim()` at idle so writes rarely wait
+  for an erase. Wear leveling is dynamic only: sectors holding only unchanging files are not
+  erased.
+- **Sizing:** a replace needs room for the new copy before the old one is freed;
+  `SSFFSStat()`'s `maxWriteBytes` is the largest file a write can store now
+  ([Sizing a volume](#ex-sizing)).
+- **Flash rules:** each program unit is programmed at most once between erases, so ECC MCU
+  flash and serial NOR with partial-page limits both work.
+- **Power** may be removed at any time: `SSFFSUnmount()` writes nothing, and writes and
+  removes are complete when they return.
+- **Errors:** calls return `bool`, and the reason through the optional `outcomeOpt`. `NULL`
+  pointers, an unmounted volume or an invalid name trap via `SSF_REQUIRE`.
 
   | Outcome | Returned by | Meaning |
   |---------|-------------|---------|
-  | `OK` | all | Done. |
-  | `UNCHANGED` | `WriteFile` (true), `Reclaim` (true) | Data already stored; no flash activity. `Reclaim`: nothing to do. |
-  | `OLDER_VERSION` | `ReadFile`, `Size` (true) | The newest version is unreadable; the previous version is returned. |
-  | `NOT_FOUND` | `ReadFile`, `Size`, `ListNext` (false); `Remove` (true) | No such file (`ListNext`: no more files). |
-  | `FULL` | `WriteFile`, `Remove` (false) | Not enough space, even after reclaim. `Remove` only after a device failure has left no erased sector. |
-  | `TOO_MANY_FILES` | `WriteFile`, `Mount` (false) | The index holds `SSF_FS_MAX_FILES` files already. |
-  | `BUF_TOO_SMALL` | `ReadFile` (false) | Nothing copied; `*readLen` is the file size. |
-  | `CORRUPT` | `ReadFile` (false) | The file's content is lost; other files are unaffected. |
-  | `AUTH_FAIL` | `ReadFile` (false) | Encrypted file failed authentication; buffer zeroed. |
-  | `DEVICE` | `Format`, `WriteFile`, `Remove`, `Reclaim` (false) | A program or erase failed (read-back verify included). |
-  | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
-  | `MISMATCH` | `Mount`, `Format` (false) | The volume was formatted with another geometry or format version. |
-  | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. |
+  | `OK` | all | Done |
+  | `UNCHANGED` | `WriteFile`, `Reclaim` (true) | Data already stored / nothing to reclaim; no flash activity |
+  | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; previous one used |
+  | `NOT_FOUND` | `ReadFile`, `Size`, `ListNext` (false); `Remove` (true) | No such file (`ListNext`: no more files) |
+  | `FULL` | `WriteFile`, `Remove` (false) | No space even after reclaim. `Remove` only when a device failure left no erased sector. |
+  | `TOO_MANY_FILES` | `WriteFile`, `Mount` (false) | Index already holds `SSF_FS_MAX_FILES` files |
+  | `BUF_TOO_SMALL` | `ReadFile` (false) | Nothing copied; `*readLen` is the file size |
+  | `CORRUPT` | `ReadFile` (false) | File content lost; other files unaffected |
+  | `AUTH_FAIL` | `ReadFile` (false) | Encrypted file failed authentication; buffer zeroed |
+  | `DEVICE` | `Format`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included) |
+  | `NOT_FORMATTED` | `Mount` (false) | No valid sector header |
+  | `MISMATCH` | `Mount` (false) | Formatted with another geometry or format version |
+  | `MISMATCH` | `Format` (false) | Format generation counter exhausted |
+  | `KEY` | `Mount` (false) | Key missing, wrong, or given for an unencrypted volume |
 
-- **Threads.** With `SSF_CONFIG_ENABLE_THREAD_SUPPORT` set to `1`, each mounted volume has its
-  own mutex, held for the whole of every call. Calls on one volume from several threads are
-  then safe, and volumes never block each other. Rules:
+- **Threads** (`SSF_CONFIG_ENABLE_THREAD_SUPPORT` `1`): each mounted volume has its own mutex,
+  held for the whole call, so one volume can be used from several threads.
   - No call may overlap the volume's `SSFFSMount()` or `SSFFSUnmount()`.
-  - `SSFFSFormat()` takes no lock: never format a device range while a volume is mounted on
-    it.
-  - Two volumes on one device share its bus, and the per-volume locks do not serialize it:
-    the port must lock the bus (see [Porting](#porting)).
-  - Never call from an interrupt handler: every call may block on flash.
-  - A `SSFFSWriteFile()` that has to reclaim holds the lock until its erases finish; call
-    `SSFFSReclaim()` at idle to keep that rare.
-- **Power.** Power may be removed at any time. `SSFFSUnmount()` writes nothing, and every
-  `SSFFSWriteFile()` and `SSFFSRemove()` is complete when it returns.
+  - `SSFFSFormat()` takes no lock: never format a range a volume is mounted on.
+  - Two volumes on one device: the port must lock the bus ([Porting](#porting)).
+  - Never call from an interrupt handler; calls block on flash.
 
 <a id="usage"></a>
 
@@ -140,7 +110,6 @@ typedef struct
     uint8_t mode;
 } AppCfg_t;
 
-/* Writing the same settings again costs no flash operations (outcome UNCHANGED). */
 bool AppCfgSetBaud(SSFFSVol_t *vol, uint32_t baud)
 {
     AppCfg_t cfg;
@@ -165,7 +134,6 @@ bool AppCfgSetBaud(SSFFSVol_t *vol, uint32_t baud)
 ```c
 bool AppIdleTimeLeft(void);
 
-/* Each step erases at most one sector; stop when there is no more useful work or no time. */
 void AppFSIdle(SSFFSVol_t *vol)
 {
     bool moreWork = true;
@@ -179,8 +147,8 @@ void AppFSIdle(SSFFSVol_t *vol)
 
 <a id="ex-sizing"></a>
 
-**Sizing a volume.** Atomic replace needs room for a second copy of the file being written,
-on top of every file's current version and the reserve sector. As a starting point:
+**Sizing a volume.** Start from this estimate (it was never short in randomized tests, and
+about a quarter of the time one sector more than needed):
 
 ```text
 sectors  >= 1 + ceil((sum of all files + largest file + overhead) / D)
@@ -190,19 +158,13 @@ D         = SSF_FS_SECTOR_SIZE - H - R - SSF_FS_MIN_EXTENT
 H, R      = 74 and 40 bytes at SSF_FS_PROGRAM_UNIT 1; 128 and 64 at 16 (sector header, record)
 ```
 
-D allows, in every sector, for one more record and a gap below `SSF_FS_MIN_EXTENT`: a file
-larger than one sector's free space is split into extents, each with its own R-byte record,
-and a piece smaller than the minimum extent goes to a fresh sector. Against random sets of up
-to 12 files, rewritten at random, the formula was never short and was one sector more than
-needed about a quarter of the time. Check the result on the host before choosing: load the
-worst-case set of files into an `ssffssim` volume, then confirm that `maxWriteBytes` still
-covers the largest file:
+Then confirm on the host: load the worst-case files into an `ssffssim` volume and check that
+`maxWriteBytes` still covers the largest file:
 
 <!-- doccheck: include ssffs.h -->
 ```c
 #define APP_LARGEST_FILE (2048u)
 
-/* True if the largest file can still be replaced, after any reclaim a write would run. */
 bool AppFSCanReplaceLargest(SSFFSVol_t *vol)
 {
     SSFFSStat_t stat;
@@ -216,47 +178,30 @@ bool AppFSCanReplaceLargest(SSFFSVol_t *vol)
 
 ## [↑](#ssffs--power-fail-safe-flash-file-system) Encryption
 
-With `SSF_FS_ENABLE_ENCRYPTION` set to `1`, a volume formatted with a key encrypts every file.
-Encryption is chosen per volume at `SSFFSFormat()`. A build can hold both encrypted and
-unencrypted volumes.
+With `SSF_FS_ENABLE_ENCRYPTION` `1`, a volume formatted with a key encrypts every file;
+encrypted and unencrypted volumes can coexist.
 
-- **Construction.** Each file is sealed with AES-256-SIV
-  ([RFC 5297](https://www.rfc-editor.org/rfc/rfc5297)) with the file name as associated
-  data. The 16-byte tag is stored in front of the ciphertext, and the CRC-32s cover the
-  stored bytes. Mount, reclaim and decay detection therefore work without the key. SIV is
-  deterministic: it needs no nonce, random number generator or counter, so torn writes
-  and retries cannot weaken it.
-- **Keys.** The app passes its 32-byte key to `SSFFSFormat()` and `SSFFSMount()`. HKDF-SHA256
-  derives the AES-SIV key and an 8-byte key check value. The check value is stored in every
-  sector header, so a wrong key fails `SSFFSMount()` with `SSF_FS_OUTCOME_KEY` instead of
-  making every file fail later. The key itself is never written to flash. The volume holds
-  only the derived key, and `SSFFSUnmount()` or a failed `SSFFSMount()` zeroes it.
-- **Reads.** `SSFFSReadFile()` checks the CRCs, then the tag, and decrypts in place. A tag that
-  fails returns `false` with `SSF_FS_OUTCOME_AUTH_FAIL`, with the buffer zeroed. The read
-  does not fall back to the previous version, so a forged newest version cannot reveal an
-  older one. Tags are checked only on read; Mount checks CRCs only.
-- **Unchanged writes.** The tag works as a quick reject. When the tags match, the stored bytes
-  are compared in full with the ciphertext the write would produce, so a damaged or forged
-  version is always rewritten.
-- **Sizes.** Size, list and stat figures are plaintext sizes; each file uses 16 more bytes of
-  flash.
-- **What is protected:** file contents (confidential and authenticated), and the binding of
-  contents to the file name: a record moved to another name fails authentication.
-- **What is not:** file names, sizes and how often files change are visible. A copy of an
-  older version replayed onto the flash is not detected (no rollback protection). There is
-  no secure delete: superseded ciphertext stays until its sector is erased. There is no
-  key rotation: to change the key, read the files, format with the new key, and write them
-  back.
+- **Construction:** AES-256-SIV ([RFC 5297](https://www.rfc-editor.org/rfc/rfc5297)) with the
+  file name as associated data; the 16-byte tag precedes the ciphertext. CRCs cover the stored
+  bytes, so Mount and reclaim work without the key. SIV needs no nonce or RNG.
+- **Keys:** pass the 32-byte key to `SSFFSFormat()` and `SSFFSMount()`. A key check value in
+  every sector header makes a wrong key fail Mount with `KEY`. The key is never written to
+  flash; the derived key in the volume is zeroed by `SSFFSUnmount()` or a failed Mount.
+- **Reads:** a bad tag returns `AUTH_FAIL` with the buffer zeroed and never falls back, so a
+  forged version cannot reveal an older one. Mount checks CRCs only.
+- **Sizes** reported are plaintext sizes; each file uses 16 more bytes of flash.
+- **Protected:** file contents (confidential and authenticated) and their binding to the name.
+- **Not protected:** names, sizes and write frequency; replay of an older version (no rollback
+  protection); superseded ciphertext stays until erased (no secure delete). To change the key,
+  read the files, format with the new key and write them back.
 
 <!-- doccheck: include ssffs.h -->
 ```c
-/* The key comes from the app's secure storage; ssffs copies what it needs and zeroes it at */
-/* Unmount. A wrong key fails here with SSF_FS_OUTCOME_KEY. */
 bool AppSecureFSStart(SSFFSVol_t *vol, void *flashCtx, const uint8_t key[SSF_FS_KEY_SIZE])
 {
     SSFFSOutcome_t outcome;
 
-    return SSFFSMount(vol, flashCtx, 8u, key, SSF_FS_KEY_SIZE, &outcome);
+    return SSFFSMount(vol, flashCtx, 8u, key, SSF_FS_KEY_SIZE, &outcome);  /* wrong key: KEY */
 }
 ```
 
@@ -264,38 +209,29 @@ bool AppSecureFSStart(SSFFSVol_t *vol, void *flashCtx, const uint8_t key[SSF_FS_
 
 ## [↑](#ssffs--power-fail-safe-flash-file-system) Porting
 
-By default (`SSF_FS_ENABLE_STORAGE_SIM` `1`) the module runs on [`ssffssim`](ssffssim.md),
-a RAM NOR simulator. On a target, set `SSF_FS_ENABLE_STORAGE_SIM` to `0` and define three
-macros where `ssffs.c` sees them, for example below that option in `_opt/ssffs_opt.h`:
+By default the module runs on [`ssffssim`](ssffssim.md), a RAM NOR simulator. On a target, set
+`SSF_FS_ENABLE_STORAGE_SIM` to `0` and define three macros where `ssffs.c` sees them (for
+example in `_opt/ssffs_opt.h`):
 
 | Macro | Returns `false` when |
 |-------|----------------------|
-| `bool SSF_FS_PORT_READ(void *ctx, uint32_t offset, uint8_t *buf, size_t len)` | The read failed: bus error or uncorrectable ECC. |
-| `bool SSF_FS_PORT_PROGRAM(void *ctx, uint32_t offset, const uint8_t *data, size_t len)` | The program failed. |
-| `bool SSF_FS_PORT_ERASE(void *ctx, uint32_t offset)` | The erase failed. |
+| `bool SSF_FS_PORT_READ(void *ctx, uint32_t offset, uint8_t *buf, size_t len)` | The read failed: bus error or uncorrectable ECC |
+| `bool SSF_FS_PORT_PROGRAM(void *ctx, uint32_t offset, const uint8_t *data, size_t len)` | The program failed |
+| `bool SSF_FS_PORT_ERASE(void *ctx, uint32_t offset)` | The erase failed |
 
-- **`ctx`** is the pointer the app passed to `SSFFSFormat()` and `SSFFSMount()`, stored in
-  the volume. Use it to tell volumes and devices apart.
-- **`offset`** is a byte offset within the volume, from 0 to `sectorCount x
-  SSF_FS_SECTOR_SIZE - 1`. The port adds the volume's base address. Erase offsets are
-  sector-aligned. Program offsets and lengths are multiples of `SSF_FS_PROGRAM_UNIT`.
-- **Blocking.** Every call blocks until the operation is done. Kick the watchdog inside long
-  erases.
-- **Page splitting is the port's job.** A program can be any unit-aligned length. On serial
-  NOR whose page program wraps at a page boundary (typically 256 bytes), split the call at
-  the boundaries.
-- **ECC errors must not fault.** On parts where an uncorrectable ECC error raises a bus fault
-  or NMI (common on MCU flash), catch it, for example through the flash controller's ECC
-  status, and return `false`. The file system treats an unreadable record as invalid and
-  unreadable file data as `CORRUPT` for that file only. A cut during a program can leave a
-  unit with bad ECC, and Mount must be able to read past it.
-- **No verify needed.** The file system reads back every program and erase itself.
-- **Shared bus.** If two volumes share one device, or the flash shares a bus with other
-  drivers, the port must lock the bus: each volume's lock covers only that volume.
-- **Geometry.** `SSF_FS_SECTOR_SIZE` must equal the erase size the port erases at, and
-  `SSF_FS_PROGRAM_UNIT` must be the device's smallest program unit (or a multiple of it, up
-  to 16). Mount fails with `SSF_FS_OUTCOME_MISMATCH` on a volume formatted under other
-  settings.
+- **`ctx`** is the pointer given to `SSFFSFormat()` and `SSFFSMount()`.
+- **`offset`** is relative to the volume, `0` to `sectorCount x SSF_FS_SECTOR_SIZE - 1`; the
+  port adds the base address. Erases are sector-aligned; programs are multiples of
+  `SSF_FS_PROGRAM_UNIT` in offset and length.
+- **Calls block** until done; kick the watchdog inside long erases.
+- **Split programs at page boundaries** on serial NOR whose page program wraps.
+- **ECC errors must return `false`, not fault:** a cut can leave a unit with bad ECC that Mount
+  must read past.
+- **No verify needed:** the file system reads back every program and erase.
+- **Shared bus:** if two volumes share a device, or the bus has other users, the port must lock
+  it.
+- **Geometry:** `SSF_FS_SECTOR_SIZE` must equal the erase size, and `SSF_FS_PROGRAM_UNIT` the
+  device's program unit (or a multiple, up to 16).
 
 <!-- doccheck: include ssffs.h -->
 ```c
@@ -321,7 +257,6 @@ bool AppFSPortProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t le
     (void)ctx;
     while (len > 0)
     {
-        /* Never cross a page boundary */
         chunk = APP_NOR_PAGE - (addr % APP_NOR_PAGE);
         if (chunk > len) chunk = len;
         if (AppNorPageProgram(addr, data, chunk) == false) return false;
@@ -349,25 +284,23 @@ bool AppFSPortErase(void *ctx, uint32_t offset)
 
 ## [↑](#ssffs--power-fail-safe-flash-file-system) Configuration
 
-Options live in [`_opt/ssffs_opt.h`](../../_opt/ssffs_opt.h); each may also be set with `-D`.
-`SSF_FS_SECTOR_SIZE` and `SSF_FS_PROGRAM_UNIT` (and `SSF_FS_NAME_MAX_LEN`, fixed at 15) are
-recorded in every sector header: changing them makes existing volumes fail Mount with
-`MISMATCH`.
+Options are in [`_opt/ssffs_opt.h`](../../_opt/ssffs_opt.h). Changing `SSF_FS_SECTOR_SIZE` or
+`SSF_FS_PROGRAM_UNIT` makes existing volumes fail Mount with `MISMATCH`.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `SSF_FS_SECTOR_SIZE` | `4096` | Erase sector size, 512 to 32768 bytes, a multiple of the program unit. |
-| `SSF_FS_PROGRAM_UNIT` | `1` | Smallest program unit: 1, 2, 4, 8 or 16 bytes. Records are padded to it. |
-| `SSF_FS_MAX_SECTORS` | `32` | Most sectors in any volume; sizes `SSFFSVol_t` (16 bytes each) and `SSFFSStat()`'s stack. |
-| `SSF_FS_MAX_FILES` | `32` | Most files in any volume; sizes the RAM index in `SSFFSVol_t`. |
-| `SSF_FS_MAX_FILE_SIZE` | `12288` | Largest file in bytes. Also sets the most extents per file, so it sizes each index entry. |
-| `SSF_FS_MIN_EXTENT` | `256` | Smallest piece of a file started in a partly used sector; below it a fresh sector is opened. |
-| `SSF_FS_WORK_BUF_SIZE` | `64` | Stack buffer for chunked reads, compares and copies; a multiple of the program unit. Larger is faster, uses more stack. |
-| `SSF_FS_ENABLE_ENCRYPTION` | `0` | `1` compiles in AES-SIV encryption and its dependencies (`1` in the unit-test build). |
-| `SSF_FS_ENABLE_STORAGE_SIM` | `1` | `1` uses [`ssffssim`](ssffssim.md) as the port; `0` uses the `SSF_FS_PORT_*` macros. |
-| `SSF_FS_SIM_MAX_UNREADABLE` | `8` | `ssffssim` only: units it can mark unreadable at once. |
-| `SSF_FS_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test only: `1` runs the decay test on every bit of its volume (slow). |
-| `SSF_FS_ENDURANCE_TEST` | `0` | Unit test only: `1` runs the long endurance test and prints its wear report (slow). |
+| `SSF_FS_SECTOR_SIZE` | `4096` | Erase sector size: 512 to 32768, a multiple of the program unit |
+| `SSF_FS_PROGRAM_UNIT` | `1` | Smallest program unit: 1, 2, 4, 8 or 16 bytes |
+| `SSF_FS_MAX_SECTORS` | `32` | Most sectors in a volume; 16 bytes each in `SSFFSVol_t` and on `SSFFSStat()`'s stack |
+| `SSF_FS_MAX_FILES` | `32` | Most files in a volume; sizes the RAM index in `SSFFSVol_t` |
+| `SSF_FS_MAX_FILE_SIZE` | `12288` | Largest file in bytes; also sizes each index entry |
+| `SSF_FS_MIN_EXTENT` | `256` | Smallest file piece started in a partly used sector |
+| `SSF_FS_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit; larger is faster |
+| `SSF_FS_ENABLE_ENCRYPTION` | `0` | `1` compiles in [encryption](#encryption) (`1` in the unit-test build) |
+| `SSF_FS_ENABLE_STORAGE_SIM` | `1` | `1` uses [`ssffssim`](ssffssim.md) as the port; `0` the [`SSF_FS_PORT_*` macros](#porting) |
+| `SSF_FS_SIM_MAX_UNREADABLE` | `8` | `ssffssim` only: units it can mark unreadable at once |
+| `SSF_FS_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test only: `1` runs the decay test on every bit (slow) |
+| `SSF_FS_ENDURANCE_TEST` | `0` | Unit test only: `1` runs the endurance test and prints a wear report (slow) |
 
 <a id="resources"></a>
 
@@ -379,25 +312,12 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-------|------------|------------|------|
 | 11–12 KB | — | 0.8–2.5 KB | — |
 
-- Levers: the low end is `SSF_FS_ENABLE_ENCRYPTION` `0`, `SSF_FS_MAX_SECTORS` `4`,
-  `SSF_FS_MAX_FILES` `8`. The high end is encryption on, 32 sectors and 32 files. Encryption
-  adds about 1 KB here, plus AES-SIV, AES-CMAC, AES-CTR, HKDF, HMAC and SHA-2 in their own
-  rows.
-- Peak stack is ssffs's own: add your port's program call. At the low end the peak is
-  `SSFFSWriteFile()` running reclaim (832 B); with 32 files it is `SSFFSMount()` (1.2 KB, a
-  20-byte scratch per file while versions are resolved). With encryption it is
-  `SSFFSFormat()` and `SSFFSMount()` deriving keys through HKDF (2.5 KB). Static analysis
-  takes the SHA-512 path of HMAC there; the SHA-256 path used is shallower.
-- With `ssffssim` as the port, its program path adds about 580 B (its PRNG draws torn-write
-  patterns): the repository's measurement of that build
-  ([`ranges.py`](../../tools/stack-usage/ranges.py)) is 1.4–2.5 KB.
-- `SSFFSStat()` copies the per-sector state onto the stack: 16 bytes x `SSF_FS_MAX_SECTORS`.
+- Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
+  Encryption adds about 1 KB here plus its dependencies.
+- Peak stack excludes the port's program call; with `ssffssim` as the port it is 1.4–2.5 KB.
 - `SSFFSVol_t` is caller-owned: about 24 + 84 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
-  bytes on Cortex-M4 with the default file and sector sizes, plus 72 with encryption and a
-  mutex with thread support. That is 760 B at the low end and 3.2 KB at the high end. An
-  index entry is 84 bytes because it holds the current and previous version's extent lists,
-  up to `(SSF_FS_MAX_FILE_SIZE + 16) / (SSF_FS_SECTOR_SIZE - 114) + 2` extents each (5 with
-  the defaults, at `SSF_FS_PROGRAM_UNIT` 1).
+  bytes with default sizes, plus 72 with encryption and a mutex with thread support (760 B to
+  3.2 KB).
 
 <a id="api-summary"></a>
 
@@ -428,8 +348,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_FS_KEY_SIZE` | Constant | `32`, the volume key size |
 | `SSF_FS_TAG_SIZE` | Constant | `16`, flash bytes added to each file on encrypted volumes |
 | `SSF_FS_MIN_SECTORS` | Constant | `2`, the smallest volume |
-| `SSFFSOutcome_t` | Enum | Call outcome; see the table in [Notes](#notes) |
-| `SSFFSStat_t` | Struct | Space, file count and wear figures from `SSFFSStat()` |
+| `SSFFSOutcome_t` | Enum | Call outcome; see the [table in Notes](#notes) |
+| `SSFFSStat_t` | Struct | Figures from [`SSFFSStat()`](#ssffsstat) |
 | `SSFFSVol_t` | Struct | A mounted volume; caller-owned, fields private |
 
 <a id="function-reference"></a>
@@ -445,22 +365,18 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
                  SSFFSOutcome_t *outcomeOpt);
 ```
 
-Creates an empty volume on `sectorCount` sectors. It works on the device directly, needs no
-volume struct, and leaves nothing mounted: call `SSFFSMount()` afterwards. Erase counts from
-valid existing headers are kept, so a reformat does not hide wear. Format writes a new format
-generation. A cut before the first new header leaves the old volume intact. A cut after it
-leaves the new, empty volume, which Mount accepts; old sectors are then erased by reclaim.
+Creates an empty volume; mounts nothing. Erase counts are kept. A cut leaves either the old
+volume or the new empty one.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ctxOpt` | in | `void *` | Port context. With `ssffssim`, the `SSFFSSim_t *`, whose geometry must match the build and hold at least `sectorCount` sectors. |
-| `sectorCount` | in | `uint16_t` | `SSF_FS_MIN_SECTORS` to `SSF_FS_MAX_SECTORS`. |
-| `keyOpt` | in | `const uint8_t *` | `NULL` for an unencrypted volume, else the `SSF_FS_KEY_SIZE`-byte key (needs `SSF_FS_ENABLE_ENCRYPTION` `1`). |
-| `keyLen` | in | `size_t` | `0` with no key, else `SSF_FS_KEY_SIZE`. |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Receives the outcome. May be `NULL`. |
+| `ctxOpt` | in | `void *` | Port context. With `ssffssim`, an `SSFFSSim_t *` matching the build's geometry with at least `sectorCount` sectors. |
+| `sectorCount` | in | `uint16_t` | `SSF_FS_MIN_SECTORS` to `SSF_FS_MAX_SECTORS` |
+| `keyOpt` | in | `const uint8_t *` | `NULL` for no encryption, else the `SSF_FS_KEY_SIZE`-byte key |
+| `keyLen` | in | `size_t` | `0` with no key, else `SSF_FS_KEY_SIZE` |
+| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK` if formatted. `false` with `DEVICE` (a program or erase failed;
-format again) or `MISMATCH` (the format generation counter is exhausted).
+**Returns:** `true` (`OK`); `false` with `DEVICE` (format again) or `MISMATCH`.
 
 <a id="ssffsmount"></a>
 
@@ -471,21 +387,20 @@ bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8
                 size_t keyLen, SSFFSOutcome_t *outcomeOpt);
 ```
 
-Reads the volume and builds the RAM index in `*vol`; programs and erases nothing. Damaged files
-do not fail Mount. On failure `*vol` is zeroed (no key material is left) and may be passed to
-`SSFFSMount()` again.
+Reads the volume and builds the RAM index; writes nothing. On failure `*vol` is zeroed and may
+be mounted again.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | out | `SSFFSVol_t *` | Volume to mount. Must not be `NULL` or already mounted. |
-| `ctxOpt` | in | `void *` | Port context, as for `SSFFSFormat()`. |
-| `sectorCount` | in | `uint16_t` | The count given to `SSFFSFormat()`. |
-| `keyOpt` | in | `const uint8_t *` | `NULL` for an unencrypted volume, else the key the volume was formatted with. |
-| `keyLen` | in | `size_t` | `0` with no key, else `SSF_FS_KEY_SIZE`. |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Receives the outcome. May be `NULL`. |
+| `vol` | out | `SSFFSVol_t *` | Volume. Non-`NULL`, not mounted. |
+| `ctxOpt` | in | `void *` | Port context, as for `SSFFSFormat()` |
+| `sectorCount` | in | `uint16_t` | The count given to `SSFFSFormat()` |
+| `keyOpt` | in | `const uint8_t *` | `NULL` for no encryption, else the format key |
+| `keyLen` | in | `size_t` | `0` with no key, else `SSF_FS_KEY_SIZE` |
+| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK` if mounted. `false` with `NOT_FORMATTED`, `MISMATCH`, `KEY` or
-`TOO_MANY_FILES` (the volume holds more names than `SSF_FS_MAX_FILES`).
+**Returns:** `true` (`OK`); `false` with `NOT_FORMATTED`, `MISMATCH`, `KEY` or
+`TOO_MANY_FILES`.
 
 <a id="ssffsunmount"></a>
 
@@ -495,14 +410,14 @@ do not fail Mount. On failure `*vol` is zeroed (no key material is left) and may
 void SSFFSUnmount(SSFFSVol_t *vol);
 ```
 
-Releases the volume's lock and zeroes `*vol`, key material included. Writes nothing; it is not
-needed before power-off. No other call on the volume may be running.
+Releases the lock and zeroes `*vol`, key included. Writes nothing; not needed before power-off.
+No other call on the volume may be running.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in-out | `SSFFSVol_t *` | A mounted volume. |
+| `vol` | in-out | `SSFFSVol_t *` | Mounted volume |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <!-- doccheck: include ssffs.h -->
 ```c
@@ -524,22 +439,22 @@ Fills `*stat`:
 
 | Field | Description |
 |-------|-------------|
-| `totalBytes` | Data capacity: all sectors but the reserve, less their headers. |
-| `freeBytes` | Writable now without reclaim (plaintext bytes on encrypted volumes). |
-| `reclaimableBytes` | Space reclaim can recover: superseded and deleted data, sectors waiting for erase. |
-| `maxWriteBytes` | The largest file `SSFFSWriteFile()` can store now, counting the reclaim it would run. Exact. `0` can also mean no file fits at all, since a 0-byte file still needs a record. |
-| `fileCount`, `maxFiles` | Files on the volume, and `SSF_FS_MAX_FILES`. |
-| `minEraseCount`, `maxEraseCount` | Lowest and highest sector erase counts. |
-| `needsEraseSectors` | Sectors waiting for erase. |
-| `excludedSectors` | Sectors whose erase failed; unused until the next Mount. A growing count means the device is wearing out. |
-| `encrypted` | `true` on an encrypted volume. |
+| `totalBytes` | Capacity: all sectors but the reserve, less headers |
+| `freeBytes` | Writable now without reclaim |
+| `reclaimableBytes` | Space reclaim can recover |
+| `maxWriteBytes` | Largest file a write can store now, after the reclaim it would run. Exact. `0` can also mean not even an empty file fits. |
+| `fileCount`, `maxFiles` | Files on the volume, and `SSF_FS_MAX_FILES` |
+| `minEraseCount`, `maxEraseCount` | Lowest and highest sector erase counts |
+| `needsEraseSectors` | Sectors waiting for erase |
+| `excludedSectors` | Sectors whose erase failed, unused until the next Mount; growth means the device is wearing out |
+| `encrypted` | `true` on an encrypted volume |
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in | `SSFFSVol_t *` | A mounted volume. |
-| `stat` | out | `SSFFSStat_t *` | Receives the figures. Must not be `NULL`. |
+| `vol` | in | `SSFFSVol_t *` | Mounted volume |
+| `stat` | out | `SSFFSStat_t *` | Figures. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ssffsreadfile"></a>
 
@@ -550,22 +465,20 @@ bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *buf, size_t bu
                    size_t *readLen, SSFFSOutcome_t *outcomeOpt);
 ```
 
-Reads the whole file. Every CRC is checked (and on an encrypted volume the tag) before `true`
-is returned. If the newest version fails its CRC, the previous version is read instead and the
-file is marked as in fallback until it is rewritten.
+Reads the whole file, checking every CRC (and the tag when encrypted). If the newest version is
+bad, returns the previous one.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in | `SSFFSVol_t *` | A mounted volume. |
-| `nameStr` | in | `const char *` | A valid file name. |
-| `buf` | out | `uint8_t *` | Receives the file. Zeroed (the file's length) on `CORRUPT` and `AUTH_FAIL`. Must not be `NULL`. |
-| `bufSize` | in | `size_t` | Size of `buf`. |
-| `readLen` | out | `size_t *` | Receives the file size, also with `BUF_TOO_SMALL`. Must not be `NULL`. |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Receives the outcome. May be `NULL`. |
+| `vol` | in | `SSFFSVol_t *` | Mounted volume |
+| `nameStr` | in | `const char *` | Valid file name |
+| `buf` | out | `uint8_t *` | File content; zeroed on `CORRUPT` and `AUTH_FAIL`. Non-`NULL`. |
+| `bufSize` | in | `size_t` | Size of `buf` |
+| `readLen` | out | `size_t *` | File size, also on `BUF_TOO_SMALL`. Non-`NULL`. |
+| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`, or `OLDER_VERSION` when the previous version was returned.
-`false` with `NOT_FOUND`, `BUF_TOO_SMALL` (nothing copied), `CORRUPT` (no readable version) or
-`AUTH_FAIL`.
+**Returns:** `true` (`OK` or `OLDER_VERSION`); `false` with `NOT_FOUND`, `BUF_TOO_SMALL`,
+`CORRUPT` or `AUTH_FAIL`.
 
 <a id="ssffswritefile"></a>
 
@@ -576,21 +489,18 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
                     SSFFSOutcome_t *outcomeOpt);
 ```
 
-Creates the file or replaces it atomically. It runs lazy reclaim first if the volume needs
-space. Identical data is detected and nothing is written; a file in fallback is always
-rewritten. On `false` the file keeps its previous content.
+Creates or atomically replaces the file, reclaiming first if needed. Identical data writes
+nothing, unless the file is in fallback. On `false` the file keeps its previous content.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in | `SSFFSVol_t *` | A mounted volume. |
-| `nameStr` | in | `const char *` | A valid file name. |
-| `data` | in | `const uint8_t *` | File content. Must not be `NULL`, even when `dataLen` is 0. |
-| `dataLen` | in | `size_t` | 0 to `SSF_FS_MAX_FILE_SIZE`. |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Receives the outcome. May be `NULL`. |
+| `vol` | in | `SSFFSVol_t *` | Mounted volume |
+| `nameStr` | in | `const char *` | Valid file name |
+| `data` | in | `const uint8_t *` | Content. Non-`NULL`, even when `dataLen` is `0`. |
+| `dataLen` | in | `size_t` | `0` to `SSF_FS_MAX_FILE_SIZE` |
+| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`, or `UNCHANGED` when the data was already stored. `false` with
-`FULL` (more than `maxWriteBytes`), `TOO_MANY_FILES` (a new name with the index full) or
-`DEVICE`.
+**Returns:** `true` (`OK` or `UNCHANGED`); `false` with `FULL`, `TOO_MANY_FILES` or `DEVICE`.
 
 <a id="ssffssize"></a>
 
@@ -601,17 +511,16 @@ bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLen,
                SSFFSOutcome_t *outcomeOpt);
 ```
 
-Returns the size of the file from the RAM index, without reading flash.
+Gets the file size from the RAM index, without reading flash.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in | `SSFFSVol_t *` | A mounted volume. |
-| `nameStr` | in | `const char *` | A valid file name. |
-| `fileLen` | out | `size_t *` | Receives the size. Must not be `NULL`. |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Receives the outcome. May be `NULL`. |
+| `vol` | in | `SSFFSVol_t *` | Mounted volume |
+| `nameStr` | in | `const char *` | Valid file name |
+| `fileLen` | out | `size_t *` | Size of the version a read returns. Non-`NULL`. |
+| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`, or `OLDER_VERSION` for a file in fallback (the size is that of
-the version a read returns). `false` with `NOT_FOUND`.
+**Returns:** `true` (`OK` or `OLDER_VERSION`); `false` with `NOT_FOUND`.
 
 <!-- doccheck: include ssffs.h -->
 ```c
@@ -631,23 +540,17 @@ bool AppFSExists(SSFFSVol_t *vol, const char *nameStr)
 bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOpt);
 ```
 
-Deletes the file by writing a small deletion record and its copy; the file's space is recovered
-by reclaim. Removing a missing file programs nothing.
+Deletes the file by writing a deletion record; reclaim recovers the space later. A full volume
+does not stop a delete (the reserve sector is used if needed).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in | `SSFFSVol_t *` | A mounted volume. |
-| `nameStr` | in | `const char *` | A valid file name. |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Receives the outcome. May be `NULL`. |
+| `vol` | in | `SSFFSVol_t *` | Mounted volume |
+| `nameStr` | in | `const char *` | Valid file name |
+| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`, or `NOT_FOUND` when there was no such file. `false` with `FULL`
-or `DEVICE` (the file is still there). If only the copy of the deletion record fails, the file
-is removed and the call returns `true`; reclaim rewrites the pair later.
-
-A full volume does not stop deletes: when reclaim cannot make room for the deletion record, it
-goes in the reserve sector, and the next write's reclaim (or `SSFFSReclaim()`) restores the
-reserve from the space the delete freed. `FULL` is left only for a volume that a device failure
-has left with no erased sector.
+**Returns:** `true` (`OK`, or `NOT_FOUND` with nothing written); `false` with `FULL` or
+`DEVICE`, and the file is still there.
 
 <!-- doccheck: include ssffs.h -->
 ```c
@@ -666,23 +569,21 @@ bool SSFFSListNext(SSFFSVol_t *vol, char *nameStr, size_t nameStrSize, size_t *f
                    SSFFSOutcome_t *outcomeOpt);
 ```
 
-Finds the file whose name follows `nameStr` in byte order. Start with an empty string. The
-cursor is the name itself, so files added or removed between calls never make the listing
-skip or repeat a file that stays.
+Finds the file whose name follows `nameStr` in byte order; start with `""`. Files added or
+removed between calls never make the listing skip or repeat a file that stays.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in | `SSFFSVol_t *` | A mounted volume. |
-| `nameStr` | in-out | `char *` | In: `""` or the previous name. Out: the next name. Must not be `NULL`. |
-| `nameStrSize` | in | `size_t` | Size of `nameStr`; at least `SSF_FS_NAME_MAX_LEN + 1`. |
-| `fileLenOpt` | out | `size_t *` | Receives the file's size. May be `NULL`. |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Receives the outcome. May be `NULL`. |
+| `vol` | in | `SSFFSVol_t *` | Mounted volume |
+| `nameStr` | in-out | `char *` | In: `""` or the previous name. Out: the next name. Non-`NULL`. |
+| `nameStrSize` | in | `size_t` | At least `SSF_FS_NAME_MAX_LEN + 1` |
+| `fileLenOpt` | out | `size_t *` | File size. May be `NULL`. |
+| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK` and the next name. `false` with `NOT_FOUND` after the last file.
+**Returns:** `true` (`OK`); `false` with `NOT_FOUND` after the last file.
 
 <!-- doccheck: include ssffs.h -->
 ```c
-/* Returns the total size of all files. */
 size_t AppFSUsed(SSFFSVol_t *vol)
 {
     char name[SSF_FS_NAME_MAX_LEN + 1] = "";
@@ -702,16 +603,12 @@ size_t AppFSUsed(SSFFSVol_t *vol)
 bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt);
 ```
 
-Runs one reclaim step, the same kind `SSFFSWriteFile()` runs when it needs space. Steps in
-priority order: erase a sector waiting for erase; free an index entry held by a deletion
-record, when the index is full; copy out the best victim sector while fewer than two sectors
-are erased. One step erases at most one sector.
+Runs one reclaim step, erasing at most one sector.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | in | `SSFFSVol_t *` | A mounted volume. |
-| `moreWorkOpt` | out | `bool *` | Receives `true` if another call would do useful work. May be `NULL`. |
-| `outcomeOpt` | out | `SSFFSOutcome_t *` | Receives the outcome. May be `NULL`. |
+| `vol` | in | `SSFFSVol_t *` | Mounted volume |
+| `moreWorkOpt` | out | `bool *` | `true` if another call would do useful work. May be `NULL`. |
+| `outcomeOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK` (a step ran) or `UNCHANGED` (nothing to do). `false` with
-`DEVICE`.
+**Returns:** `true` (`OK`, or `UNCHANGED` with nothing to do); `false` with `DEVICE`.

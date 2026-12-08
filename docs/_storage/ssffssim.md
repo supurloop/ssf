@@ -2,14 +2,9 @@
 
 [SSF](../../README.md) | [Storage](../../_storage/README.md)
 
-A RAM-backed NOR flash device for host builds and tests of [`ssffs`](ssffs.md) and
-[`ssffsr`](ssffsr.md). It enforces the
-rules of real NOR strictly: a program can only clear bits, and only in units that are fully
-erased. It asserts on any misaligned, out-of-range or repeated program, so file system bugs that
-a plain RAM buffer would hide fail at once. It counts reads, programs and erases, and injects
-faults: power cuts (clean, torn or sparse), device failures, bit decay and unreadable units. With
-`SSF_FS_ENABLE_STORAGE_SIM` set to `1` (the default) it is the port of `ssffs`, and with
-`SSF_FSR_ENABLE_STORAGE_SIM` set to `1` (the default) that of `ssffsr`.
+A RAM-backed NOR flash simulator for host builds and tests of [`ssffs`](ssffs.md) and
+[`ssffsr`](ssffsr.md). It asserts on any write real NOR would reject, counts operations, and
+injects power cuts, device failures, bit decay and read errors.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -17,61 +12,44 @@ faults: power cuts (clean, torn or sparse), device failures, bit decay and unrea
 
 ## [↑](#ssffssim--strict-nor-flash-simulator) Dependencies
 
-- [`ssfport.h`](../../ssfport.h)
-- [`_opt/ssffs_opt.h`](../../_opt/ssffs_opt.h) (aggregated through `ssfoptions.h`)
+- [`ssfport.h`](../../ssfport.h), [`_opt/ssffs_opt.h`](../../_opt/ssffs_opt.h)
 - [`ssfprng`](../_crypto/ssfprng.md): seeded bit patterns for torn operations
 
 <a id="notes"></a>
 
 ## [↑](#ssffssim--strict-nor-flash-simulator) Notes
 
-- **Purpose.** Host builds, unit tests and volume sizing. It is not a target port. On a target,
-  set `SSF_FS_ENABLE_STORAGE_SIM` (or `SSF_FSR_ENABLE_STORAGE_SIM`) to `0` and write a port
-  (see [ssffs Porting](ssffs.md#porting) and [ssffsr Porting](ssffsr.md#porting)).
-- **Instances.** Each `SSFFSSim_t` simulates one device over caller-owned memory and is the
-  `ctx` passed to `SSFFSFormat()` and `SSFFSMount()` (or `SSFFSRFormat()` and
-  `SSFFSRMount()`). Each module checks that the instance's sector size and program unit
-  match its build and that it holds enough sectors.
-- **Strict rules (DBC asserts).** Reads, programs and erases must lie inside the device. A
-  program must start and end on a program-unit boundary, and every byte it touches must read
-  `0xFF` (or have decayed from it, see below), so a unit is programmed at most once between
-  erases. Erases are whole sectors at
-  sector-aligned offsets. There are no pages: a program may be any length.
-- **Ops.** A *program/erase op* is one `SSFFSSimProgram()` or `SSFFSSimErase()` call. Fault
-  hooks count these ops, not reads.
-- **Power cut.** `SSFFSSimCutAt()` arms a cut at the n-th op from now (0 = the next). There are
-  three kinds:
-  - A clean cut leaves the device unchanged.
-  - A torn cut applies a seeded, random part of the op: a program clears about half of the
-    bits it would clear, and an erase sets about half of the sector's 0 bits to 1.
-  - A sparse cut is an op cut just after it started. A program clears at most one of the bits
-    it would clear per 64 bytes, and an erase sets one bit to 1 per 64 bytes. A sparse erase
-    can leave a sector whose header still reads as valid.
+- **Host only**, not a target port; on a target write a port
+  ([ssffs Porting](ssffs.md#porting), [ssffsr Porting](ssffsr.md#porting)).
+- **Instance:** each `SSFFSSim_t` is one device over caller-owned memory, passed as the `ctx`
+  of `SSFFSFormat()`/`SSFFSMount()` (or the `ssffsr` equivalents), which check that its
+  geometry matches their build.
+- **Strict rules (trap via `SSF_REQUIRE`):** accesses stay inside the device; programs are
+  program-unit aligned in offset and length and touch only `0xFF` (or decayed) bytes; erases
+  are whole, aligned sectors. No pages: a program may be any length.
+- **Op:** one `SSFFSSimProgram()` or `SSFFSSimErase()` call. Fault hooks count ops, not reads.
+- **Power cuts** ([`SSFFSSimCutAt()`](#ssffssimcutat)), by kind:
 
-  The cut op returns `false` and the device stays powered off: every read, program and erase then
-  returns `false` with no effect until `SSFFSSimPowerOn()`. Contents survive power-off.
+  <a id="cuts"></a>
 
-  A cut that no op reaches stays armed and keeps counting down through later calls, until it
-  fires or another `SSFFSSimCutAt()` replaces it. `sim->isCutArmed` reads `false` once it has
-  fired. A sweep that ends when the op under test completes should clear a leftover cut, for
-  example by arming one at `UINT32_MAX`, before it goes on using the device.
-- **Device failure.** `SSFFSSimFailAt()` makes the n-th op from now return `false` with no
-  effect, and leaves power on. A cut armed for the same op wins. A failure no op reaches stays armed
-  in the same way (`sim->isFailArmed`).
-- **Decay and read errors.** `SSFFSSimFlipBit()` inverts one stored bit (charge loss, a
-  disturbed cell). A program may land on an erased byte that decayed; the instance tracks up
-  to `SSF_FS_SIM_MAX_DECAYED` (8) such bytes until they are programmed or their sector is
-  erased. `SSFFSSimSetUnreadable()` makes every read that touches a program unit fail,
-  like an uncorrectable ECC error, until its sector is erased.
-- **Determinism.** Torn patterns come from a PRNG seeded with zeros at `SSFFSSimInit()`;
-  `SSFFSSimSetSeed()` picks another sequence. A run is fully reproducible from its seed and op
-  indexes.
-- **Counters.** Reads, bytes read, programs, bytes programmed and erases since init or the
-  last `SSFFSSimResetCounters()`. A torn or sparse op counts; a clean cut, a failure and an op while
-  powered off do not. Per-sector erase counts accumulate in an optional caller array.
-- **Threads.** An instance has no lock. `ssffs` and `ssffsr` call it under the volume lock,
-  so one volume per instance is safe; for two volumes on one instance, or test code driving
-  the hooks from another thread, serialize the calls.
+  | Kind | Program | Erase |
+  |------|---------|-------|
+  | `SSF_FS_SIM_CUT_CLEAN` | No effect | No effect |
+  | `SSF_FS_SIM_CUT_TORN` | Clears a seeded random subset (about half) of the bits it would clear | Sets about half of the sector's 0 bits to 1 |
+  | `SSF_FS_SIM_CUT_SPARSE` | Clears at most one of those bits per 64 bytes | Sets one bit per 64 bytes; the header may still read as valid |
+
+  The cut op returns `false` and the device stays off (every op and read returns `false`, no
+  effect) until `SSFFSSimPowerOn()`; contents survive.
+- **Armed faults persist:** a cut or failure no op reaches keeps counting down through later
+  calls (`sim->isCutArmed`, `sim->isFailArmed`). After a sweep, clear a leftover cut, e.g. by
+  arming one at `UINT32_MAX`. A cut wins over a failure on the same op.
+- **Decay:** a program may land on an erased byte that decayed (up to 8 tracked,
+  `SSF_FS_SIM_MAX_DECAYED`).
+- **Deterministic:** torn patterns come from a PRNG seeded with zeros at init, or by
+  `SSFFSSimSetSeed()`; a run is reproducible from its seed and op indexes.
+- **Counters:** a torn or sparse op counts; a clean cut, a failure, or an op while off does not.
+- **Threads:** no lock. One `ssffs`/`ssffsr` volume per instance is safe (the volume lock
+  covers it); otherwise serialize the calls.
 
 <!-- doccheck: include ssffs.h ssffssim.h -->
 ```c
@@ -79,7 +57,7 @@ faults: power cuts (clean, torn or sparse), device failures, bit decay and unrea
 
 static uint8_t _appMem[APP_SECTORS * SSF_FS_SECTOR_SIZE];
 
-/* A replace cut at every op leaves the file with its old or its new content, never neither. */
+/* A replace cut at every op leaves the old or the new content. */
 bool AppCutTest(void)
 {
     static const uint8_t oldData[] = "old";
@@ -104,7 +82,6 @@ bool AppCutTest(void)
         SSFFSSimCutAt(&sim, op, SSF_FS_SIM_CUT_TORN);
         isDone = SSFFSWriteFile(&vol, "f", newData, sizeof(newData), NULL);
 
-        /* Reboot: power on, mount again and check */
         SSFFSSimPowerOn(&sim);
         SSFFSUnmount(&vol);
         if (SSFFSMount(&vol, &sim, APP_SECTORS, NULL, 0, NULL) == false) return false;
@@ -122,13 +99,13 @@ bool AppCutTest(void)
 
 ## [↑](#ssffssim--strict-nor-flash-simulator) Configuration
 
-Options live in [`_opt/ssffs_opt.h`](../../_opt/ssffs_opt.h).
+Options are in [`_opt/ssffs_opt.h`](../../_opt/ssffs_opt.h).
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `SSF_FS_ENABLE_STORAGE_SIM` | `1` | `1` makes the simulator `ssffs`'s port. The module itself always compiles. |
-| `SSF_FSR_ENABLE_STORAGE_SIM` | `1` | `1` makes the simulator `ssffsr`'s port (an `ssffsr` option, in [`_opt/ssffsr_opt.h`](../../_opt/ssffsr_opt.h)). |
-| `SSF_FS_SIM_MAX_UNREADABLE` | `8` | Units one instance can mark unreadable at once, 1 to 255. |
+| `SSF_FS_ENABLE_STORAGE_SIM` | `1` | `1` makes the simulator `ssffs`'s port; the module always compiles |
+| `SSF_FSR_ENABLE_STORAGE_SIM` | `1` | `1` makes the simulator `ssffsr`'s port ([`_opt/ssffsr_opt.h`](../../_opt/ssffsr_opt.h)) |
+| `SSF_FS_SIM_MAX_UNREADABLE` | `8` | Units one instance can mark unreadable at once, 1 to 255 |
 
 <a id="resources"></a>
 
@@ -140,11 +117,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-------|------------|------------|------|
 | 2.0 KB | — | 580–600 B | — |
 
-- No levers.
-- Peak stack is reached in `SSFFSSimProgram()` drawing a torn pattern from `ssfprng`.
-- `SSFFSSim_t` is caller-owned: 208 bytes on Cortex-M4 with the default
-  `SSF_FS_SIM_MAX_UNREADABLE`, plus the device memory (`sectorCount x sectorSize`) and the
-  optional erase-count array (4 bytes per sector).
+- `SSFFSSim_t` is caller-owned: 208 bytes, plus the device memory and the optional
+  erase-count array (4 bytes per sector).
 
 <a id="api-summary"></a>
 
@@ -176,7 +150,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | `SSFFSSim_t` | Struct | One simulated device; caller-owned, fields private |
-| `SSFFSSimCut_t` | Enum | `SSF_FS_SIM_CUT_CLEAN` (no effect), `SSF_FS_SIM_CUT_TORN` (partial, seeded effect) or `SSF_FS_SIM_CUT_SPARSE` (one seeded bit per 64 bytes) |
+| `SSFFSSimCut_t` | Enum | Power-cut kind; see the [table](#cuts) |
 | `SSFFSSimCounters_t` | Struct | `reads`, `bytesRead`, `programs`, `bytesProgrammed`, `erases` |
 
 <a id="function-reference"></a>
@@ -192,20 +166,19 @@ void SSFFSSimInit(SSFFSSim_t *sim, uint8_t *mem, size_t memSize, uint16_t sector
                   size_t sectorSize, size_t programUnit, uint32_t *eraseCountsOpt);
 ```
 
-Initializes a device over `mem` and erases it to `0xFF`. Power is on, no faults are armed,
-counters are zero and the torn-pattern seed is all zeros.
+Creates an erased (`0xFF`) device over `mem`: power on, no faults armed, counters zero.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sim` | out | `SSFFSSim_t *` | Instance. Must not be `NULL` or already initialized. |
-| `mem` | in-out | `uint8_t *` | Device memory. Must not be `NULL`. |
+| `sim` | out | `SSFFSSim_t *` | Instance. Non-`NULL`, not initialized. |
+| `mem` | in-out | `uint8_t *` | Device memory. Non-`NULL`. |
 | `memSize` | in | `size_t` | At least `sectorCount x sectorSize`. |
-| `sectorCount` | in | `uint16_t` | At least 1. |
-| `sectorSize` | in | `size_t` | A multiple of `programUnit`; `sectorCount x sectorSize` must fit 32 bits. |
-| `programUnit` | in | `size_t` | 1, 2, 4, 8 or 16. |
-| `eraseCountsOpt` | in-out | `uint32_t *` | `sectorCount` counters, each incremented by an erase of its sector; the caller zeroes them. May be `NULL`. |
+| `sectorCount` | in | `uint16_t` | At least 1 |
+| `sectorSize` | in | `size_t` | A multiple of `programUnit`; `sectorCount x sectorSize` fits 32 bits |
+| `programUnit` | in | `size_t` | 1, 2, 4, 8 or 16 |
+| `eraseCountsOpt` | in-out | `uint32_t *` | Per-sector erase counts (`sectorCount` entries, caller zeroes). May be `NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ssffssimdeinit"></a>
 
@@ -215,13 +188,13 @@ counters are zero and the torn-pattern seed is all zeros.
 void SSFFSSimDeInit(SSFFSSim_t *sim);
 ```
 
-Deinitializes the instance; the device memory is left as it is.
+Deinitializes the instance; device memory is untouched.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sim` | in-out | `SSFFSSim_t *` | An initialized instance. |
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ssffssimread"></a>
 
@@ -231,17 +204,16 @@ Deinitializes the instance; the device memory is left as it is.
 bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *buf, size_t len);
 ```
 
-Port read, the `SSF_FS_PORT_READ` of `ssffs` and `SSF_FSR_PORT_READ` of `ssffsr`.
+Port read (`SSF_FS_PORT_READ`, `SSF_FSR_PORT_READ`).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ctx` | in | `void *` | The `SSFFSSim_t *`. |
-| `offset` | in | `uint32_t` | Byte offset in the device. |
-| `buf` | out | `uint8_t *` | Receives `len` bytes. Must not be `NULL`. |
-| `len` | in | `size_t` | At least 1; `offset + len` within the device. |
+| `ctx` | in | `void *` | The `SSFFSSim_t *` |
+| `offset` | in | `uint32_t` | Byte offset in the device |
+| `buf` | out | `uint8_t *` | Data read. Non-`NULL`. |
+| `len` | in | `size_t` | At least 1; within the device |
 
-**Returns:** `true` if read. `false` while powered off or if the range touches an unreadable
-unit (`buf` is then unchanged).
+**Returns:** `true` if read; `false`, `buf` unchanged, while off or on an unreadable unit.
 
 <a id="ssffssimprogram"></a>
 
@@ -251,20 +223,17 @@ unit (`buf` is then unchanged).
 bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
 ```
 
-Port program, the `SSF_FS_PORT_PROGRAM` of `ssffs` and `SSF_FSR_PORT_PROGRAM` of `ssffsr`. Asserts unless `offset` and `len` are
-program-unit multiples inside the device and every byte in the range reads `0xFF` or holds a
-bit that `SSFFSSimFlipBit()` cleared. Programming only clears bits, as on NOR: a decayed 0
-stays 0, so the read-back differs from `data`.
+Port program (`SSF_FS_PORT_PROGRAM`, `SSF_FSR_PORT_PROGRAM`), under the
+[strict rules](#notes). Only clears bits, so a decayed 0 stays 0.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ctx` | in | `void *` | The `SSFFSSim_t *`. |
-| `offset` | in | `uint32_t` | Byte offset in the device. |
-| `data` | in | `const uint8_t *` | Bytes to program. Must not be `NULL`. |
-| `len` | in | `size_t` | At least 1. |
+| `ctx` | in | `void *` | The `SSFFSSim_t *` |
+| `offset` | in | `uint32_t` | Byte offset in the device |
+| `data` | in | `const uint8_t *` | Bytes to program. Non-`NULL`. |
+| `len` | in | `size_t` | At least 1 |
 
-**Returns:** `true` if programmed. `false` on an armed cut (torn or sparse: partly programmed), an armed
-failure (no effect) or while powered off (no effect).
+**Returns:** `true` if programmed; `false` on a cut ([effect](#cuts)), a failure or while off.
 
 <a id="ssffssimerase"></a>
 
@@ -274,16 +243,15 @@ failure (no effect) or while powered off (no effect).
 bool SSFFSSimErase(void *ctx, uint32_t offset);
 ```
 
-Port erase, the `SSF_FS_PORT_ERASE` of `ssffs` and `SSF_FSR_PORT_ERASE` of `ssffsr`: sets the sector to `0xFF` and clears its
-unreadable marks.
+Port erase (`SSF_FS_PORT_ERASE`, `SSF_FSR_PORT_ERASE`): sets the sector to `0xFF` and clears
+its unreadable marks.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ctx` | in | `void *` | The `SSFFSSim_t *`. |
-| `offset` | in | `uint32_t` | Sector-aligned byte offset in the device. |
+| `ctx` | in | `void *` | The `SSFFSSim_t *` |
+| `offset` | in | `uint32_t` | Sector-aligned byte offset |
 
-**Returns:** `true` if erased. `false` on an armed cut (torn or sparse: partly erased), an armed failure
-or while powered off (no effect).
+**Returns:** `true` if erased; `false` on a cut ([effect](#cuts)), a failure or while off.
 
 <a id="ssffssimsetseed"></a>
 
@@ -297,11 +265,11 @@ Restarts the torn-pattern generator from `seed`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sim` | in-out | `SSFFSSim_t *` | An initialized instance. |
-| `seed` | in | `const uint8_t *` | Seed bytes. Must not be `NULL`. |
-| `seedLen` | in | `size_t` | `SSF_PRNG_ENTROPY_SIZE`. |
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `seed` | in | `const uint8_t *` | Seed. Non-`NULL`. |
+| `seedLen` | in | `size_t` | `SSF_PRNG_ENTROPY_SIZE` |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ssffssimcutat"></a>
 
@@ -311,16 +279,15 @@ Restarts the torn-pattern generator from `seed`.
 void SSFFSSimCutAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimCut_t kind);
 ```
 
-Arms a power cut at the `opIndex`-th program/erase op from now, replacing any cut already
-armed.
+Arms a power cut at the `opIndex`-th op from now, replacing any armed cut.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sim` | in-out | `SSFFSSim_t *` | An initialized instance. |
-| `opIndex` | in | `uint32_t` | 0 = the next op. |
-| `kind` | in | `SSFFSSimCut_t` | `SSF_FS_SIM_CUT_CLEAN`, `SSF_FS_SIM_CUT_TORN` or `SSF_FS_SIM_CUT_SPARSE`. |
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `opIndex` | in | `uint32_t` | 0 = the next op |
+| `kind` | in | `SSFFSSimCut_t` | [Cut kind](#cuts) |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ssffssimfailat"></a>
 
@@ -330,15 +297,15 @@ armed.
 void SSFFSSimFailAt(SSFFSSim_t *sim, uint32_t opIndex);
 ```
 
-Arms a device failure: the `opIndex`-th program/erase op from now returns `false` with no
-effect. Power stays on.
+Arms a device failure: the `opIndex`-th op from now returns `false` with no effect; power
+stays on.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sim` | in-out | `SSFFSSim_t *` | An initialized instance. |
-| `opIndex` | in | `uint32_t` | 0 = the next op. |
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `opIndex` | in | `uint32_t` | 0 = the next op |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ssffssimpoweron"></a>
 
@@ -348,13 +315,13 @@ effect. Power stays on.
 void SSFFSSimPowerOn(SSFFSSim_t *sim);
 ```
 
-Restores power after a cut. Device contents are kept.
+Restores power after a cut; contents are kept.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sim` | in-out | `SSFFSSim_t *` | An initialized instance. |
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ssffssimflipbit"></a>
 
@@ -364,16 +331,16 @@ Restores power after a cut. Device contents are kept.
 void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 ```
 
-Inverts one stored bit, simulating decay. Not an op; works while powered off. Asserts if a
-1 -> 0 flip would track a ninth decayed byte (`SSF_FS_SIM_MAX_DECAYED`).
+Inverts one stored bit (decay). Not an op; works while off. Traps if a 1 -> 0 flip would track
+a ninth decayed byte.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sim` | in-out | `SSFFSSim_t *` | An initialized instance. |
-| `offset` | in | `uint32_t` | Byte offset in the device. |
-| `bit` | in | `uint8_t` | 0 to 7. |
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `offset` | in | `uint32_t` | Byte offset in the device |
+| `bit` | in | `uint8_t` | 0 to 7 |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ssffssimsetunreadable"></a>
 
@@ -387,11 +354,11 @@ Makes reads that touch the program unit holding `offset` fail until its sector i
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sim` | in-out | `SSFFSSim_t *` | An initialized instance. |
-| `offset` | in | `uint32_t` | Byte offset in the device. |
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `offset` | in | `uint32_t` | Byte offset in the device |
 
-**Returns:** `true` if the unit is now (or was already) unreadable. `false` if
-`SSF_FS_SIM_MAX_UNREADABLE` units are already marked.
+**Returns:** `true` if the unit is (now) unreadable; `false` if `SSF_FS_SIM_MAX_UNREADABLE`
+units are already marked.
 
 <a id="ssffssimgetgeometry"></a>
 
@@ -402,17 +369,16 @@ void SSFFSSimGetGeometry(const SSFFSSim_t *sim, uint16_t *sectorCount, size_t *s
                          size_t *programUnit);
 ```
 
-Returns the geometry given to `SSFFSSimInit()`; `ssffs` and `ssffsr` use it to check their
-builds.
+Gets the geometry given to `SSFFSSimInit()`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sim` | in | `const SSFFSSim_t *` | An initialized instance. |
-| `sectorCount` | out | `uint16_t *` | Receives the sector count. Must not be `NULL`. |
-| `sectorSize` | out | `size_t *` | Receives the sector size. Must not be `NULL`. |
-| `programUnit` | out | `size_t *` | Receives the program unit. Must not be `NULL`. |
+| `sim` | in | `const SSFFSSim_t *` | Initialized instance |
+| `sectorCount` | out | `uint16_t *` | Sector count. Non-`NULL`. |
+| `sectorSize` | out | `size_t *` | Sector size. Non-`NULL`. |
+| `programUnit` | out | `size_t *` | Program unit. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ssffssimgetcounters"></a>
 
@@ -426,10 +392,10 @@ Copies the op counters.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sim` | in | `const SSFFSSim_t *` | An initialized instance. |
-| `counters` | out | `SSFFSSimCounters_t *` | Receives the counters. Must not be `NULL`. |
+| `sim` | in | `const SSFFSSim_t *` | Initialized instance |
+| `counters` | out | `SSFFSSimCounters_t *` | Counters. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <!-- doccheck: include ssffs.h ssffssim.h -->
 ```c
@@ -453,10 +419,10 @@ bool AppNoWear(SSFFSSim_t *sim, SSFFSVol_t *vol, const uint8_t *data, size_t len
 void SSFFSSimResetCounters(SSFFSSim_t *sim);
 ```
 
-Zeroes the op counters. Per-sector erase counts are kept.
+Zeroes the op counters; per-sector erase counts are kept.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sim` | in-out | `SSFFSSim_t *` | An initialized instance. |
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
 
-**Returns:** Nothing.
+**Returns:** nothing.

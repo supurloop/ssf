@@ -1,7 +1,7 @@
 SSFMLKEM: SECURITY AND CORRECTNESS AUDIT
 ===============================================================================
 Audit date : 2026-12-04
-Scope      : _crypto/ssfmlkem.c / .h and _opt/ssfmlkem_opt.h against _crypto/ssfmlkem.md and
+Scope      : _crypto/ssfmlkem.c / .h and _opt/ssfmlkem_opt.h against docs/_crypto/ssfmlkem.md and
              FIPS 203; the entropy call it makes into ssfport.c. Code at commit afc711f
              (branch mqtt); ssfmlkem.c / .h were last changed in bffb303. Line numbers are at
              that commit. ssfsha3 has its own audit (wip/sha3_audit.txt); the TLS hybrid group in

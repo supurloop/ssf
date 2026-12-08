@@ -1985,7 +1985,7 @@ S39  Coverage of non-default options.
 One commit (docs and README rows). As ssffs FS-M09 (fs_plan section 25, D93, D94, D113).
 
 24.1 Scope
-  In : _storage/ssffsr.md in the ssffs.md layout (title, summary, nav bar, Dependencies,
+  In : docs/_storage/ssffsr.md in the ssffs.md layout (title, summary, nav bar, Dependencies,
        Notes, Usage, Encryption, Porting, Configuration, Resources, API Summary, Function
        Reference for all 11 functions, an example per function); _storage/README.md row;
        top README Storage row and footnotes; ssffssim.md names ssffsr as a second user.
@@ -2053,7 +2053,7 @@ One commit (docs and README rows). As ssffs FS-M09 (fs_plan section 25, D93, D94
 
 24.5 Result (2026-12-06)
   Written; awaiting review (Done = docs reviewed).
-  - _storage/ssffsr.md: Notes (volumes, the ring, records, offsets, readers, service
+  - docs/_storage/ssffsr.md: Notes (volumes, the ring, records, offsets, readers, service
     tracking, durability, Mount reads only, bit decay with the accepted losses, wear,
     flash rules, not for firmware, outcome table, threads, power); Usage (mount or
     format-then-mount, log an event, batch upload with Service, dump, sizing and lifetime
@@ -2061,7 +2061,7 @@ One commit (docs and README rows). As ssffs FS-M09 (fs_plan section 25, D93, D94
     and is not protected; headers and cursors are CRC-only); Porting (macros, page
     splitting, ECC non-fatal, one port for ssffs and ssffsr, example); Configuration;
     Resources (24.2 figures); API Summary; Function Reference for all 11 functions.
-  - _storage/ssffssim.md names ssffsr as its second user; _storage/README.md row; README.md
+  - docs/_storage/ssffssim.md names ssffsr as its second user; _storage/README.md row; README.md
     Storage row with footnotes 69 (threads) and 70 (own stack vs simulator), simulator row
     and footnote 67 widened.
   - doccheck: ssffsr.md 21 blocks, ssffssim.md 16 blocks, pass. Links and anchors resolve.

@@ -1,7 +1,7 @@
 SSFAESSIV: SECURITY AND CORRECTNESS AUDIT
 ===============================================================================
 Audit date : 2026-12-04
-Scope      : _crypto/ssfaessiv.c / .h against _crypto/ssfaessiv.md and RFC 5297; the parts of
+Scope      : _crypto/ssfaessiv.c / .h against docs/_crypto/ssfaessiv.md and RFC 5297; the parts of
              _crypto/ssfaescmac.c, _crypto/ssfaesctr.c and _crypto/ssfaes.c it calls. Code at
              commit 01dfd3a (branch mqtt); ssfaessiv.c / .h were last changed in cd38532.
              Line numbers are at that commit.

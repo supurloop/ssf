@@ -27,13 +27,13 @@ behavior either side hits on adversarial input also surfaces as an abort.
 - `fuzz_ecdsa_verify` — compares `SSFECDSAVerify(P-256, pubkey, hash, sig)`
   against `ECDSA_verify` for random `(pubkey, hash, sig)` triples. Catches
   disagreements on the boundary of valid/invalid.
-- `fuzz_utf8` — self-consistency of the [`ssfutf8`](../../../_codec/ssfutf8.md)
+- `fuzz_utf8` — self-consistency of the [`ssfutf8`](../../../docs/_codec/ssfutf8.md)
   codec on arbitrary bytes (no OpenSSL side): `SSFUTF8IsValid` is true exactly
   when `SSFUTF8DecodeNext` walks the whole input, `SSFUTF8Count` agrees with the
   walk, `allowNul` false refuses exactly the inputs holding U+0000, and every
   decoded code point is a scalar value that `SSFUTF8EncodeCP` re-encodes to the
   very bytes it came from (so only shortest forms decode).
-- `fuzz_awsprov` — the [`ssfawsprov`](../../../_net/ssfawsprov.md) functions that
+- `fuzz_awsprov` — the [`ssfawsprov`](../../../docs/_net/ssfawsprov.md) functions that
   take outside input. The first input byte picks the function (`% 5`), the rest
   is its input, in a heap block of exactly its length so ASan sees an over-read:
   0 `SSFAWSProvParseCsrAccepted` (against the unit-test P-256 device key),
@@ -50,7 +50,7 @@ behavior either side hits on adversarial input also surfaces as an abort.
   "parameters":{"k":"v"}}` and valid JSON. Only contract-legal arguments are
   passed, so a failed SSF_REQUIRE is a finding too. Build with
   `-DFUZZ_AWSPROV_TRACE` to print each call's outcome when checking seeds.
-- `fuzz_uri` — self-consistency of the [`ssfuri`](../../../_codec/ssfuri.md)
+- `fuzz_uri` — self-consistency of the [`ssfuri`](../../../docs/_codec/ssfuri.md)
   RFC 3986 module on arbitrary bytes, each in a heap block of exactly its
   length. An accepted `SSFURIParse` recomposes (RFC 3986 5.3) to exactly the
   input and is a URI exactly when it has a scheme; a refused one leaves the
@@ -67,7 +67,7 @@ behavior either side hits on adversarial input also surfaces as an abort.
   The harness checks consistency, not the grammar itself: grammar rules (for
   example one `::` in an IPv6 literal) are pinned by the unit tests' vectors.
   Seeds in `seed_uri/` come from the unit-test RFC vectors.
-- `fuzz_httphdr` — the [`ssfhttphdr`](../../../_net/ssfhttphdr.md) head codec. Byte 0
+- `fuzz_httphdr` — the [`ssfhttphdr`](../../../docs/_net/ssfhttphdr.md) head codec. Byte 0
   seeds a split pattern; the rest is a response, in heap blocks of exactly their
   length. A `COMPLETE` head must end in CRLF CRLF, hold a status of 100..599 and
   only well-formed fields inside it, and be `INCOMPLETE` less its last byte.
@@ -84,7 +84,7 @@ behavior either side hits on adversarial input also surfaces as an abort.
   `seed_httphdr/` are the MDN and Wikipedia chunked examples, repeated and
   conflicting framing fields, quoted lists, extensions, trailers
   and malformed bodies.
-- `fuzz_httpc` — the [`ssfhttpc`](../../../_net/ssfhttpc.md) client's receive
+- `fuzz_httpc` — the [`ssfhttpc`](../../../docs/_net/ssfhttpc.md) client's receive
   path. An input is a 6-byte control header, then the server's byte stream,
   served over a mock transport to a real GET or HEAD (and, on a kept
   connection, a second one). The header chooses how `recv()` splits the
@@ -106,7 +106,7 @@ behavior either side hits on adversarial input also surfaces as an abort.
   `DeInit()`. Server bytes may not reach an SSF assertion. TLS and timeouts are
   out of scope (ssfsm's timers run on real ticks; the unit tests cover them).
   Build with `-DFUZZ_HTTPC_TRACE` to print each request's outcome.
-- `fuzz_sntpc` — the [`ssfsntpc`](../../../_net/ssfsntpc.md) SNTP client. Bit 0 of
+- `fuzz_sntpc` — the [`ssfsntpc`](../../../docs/_net/ssfsntpc.md) SNTP client. Bit 0 of
   byte 0 picks the mode. Mode P: a reply datagram (in a heap block of exactly
   its length), its send and receive ticks, and a nonce (or the packet's own
   Origin Timestamp, so the origin check can pass) go to the reply parser, whose
@@ -145,7 +145,7 @@ behavior either side hits on adversarial input also surfaces as an abort.
   bytes. Mode 3: SUBSCRIBE (1..4 filters) against the reference (3.8), and the
   fixed PUBACK, PINGREQ and DISCONNECT. Only contract-legal arguments are passed,
   so a failed SSF_REQUIRE is a finding too.
-- `fuzz_mqttc` — the [`ssfmqttc`](../../../_net/ssfmqttc.md) client, driven by a
+- `fuzz_mqttc` — the [`ssfmqttc`](../../../docs/_net/ssfmqttc.md) client, driven by a
   hostile broker over a mock transport. An input is a 5-byte control header (recv
   split pattern; subscription set, app QoS 0 / QoS 1 publishes once READY, Stop()
   once READY, connections ending in CLOSED or ERROR, 1-byte sends; rxBlockSize;
@@ -174,7 +174,7 @@ behavior either side hits on adversarial input also surfaces as an abort.
   only with a PUBACK for its id; bounded pump rounds; `DeInit()` finds every block returned. Inbound deferral,
   keep-alive and the timeouts are left to the unit tests (ssfsm's timers run on
   real ticks). Build with `-DFUZZ_MQTTC_TRACE` to print events and deliveries.
-- `fuzz_mldsa` — [`ssfmldsa`](../../../_crypto/ssfmldsa.md) (ML-DSA, FIPS 204)
+- `fuzz_mldsa` — [`ssfmldsa`](../../../docs/_crypto/ssfmldsa.md) (ML-DSA, FIPS 204)
   against OpenSSL (3.5 or later) and against its own contract. Random bytes are
   never a valid signature, so the harness makes a key pair and a signature per
   enabled parameter set once and lets the fuzzer damage them; every buffer is a

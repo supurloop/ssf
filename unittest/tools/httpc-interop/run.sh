@@ -44,7 +44,7 @@ fi
 hdr ../_net/ssfhttphdr.c
 link httpc_interop "$HERE/httpc_interop.c"
 # The TLS examples of ssfhttpc.md, extracted and wrapped to run against the local servers
-python3 "$HERE/docex.py" ../_net/ssfhttpc.md "$WORK/certs" "$WORK"
+python3 "$HERE/docex.py" ../docs/_net/ssfhttpc.md "$WORK/certs" "$WORK"
 link doc_open "$WORK/doc_open.c"
 link doc_mtls "$WORK/doc_mtls.c"
 python3 "$HERE/interop.py" "$WORK" "$WORK/certs" "${PUBLIC[@]}" "${ONLY[@]}" "${VERB[@]}"

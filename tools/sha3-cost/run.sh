@@ -1,6 +1,7 @@
 #!/bin/sh
 # Speed of ssfsha3, ssfmlkem and ssfmldsa, and the stack and size of ssfmldsa: the figures of
-# the Cost sections of _crypto/ssfsha3.md, _crypto/ssfmlkem.md and _crypto/ssfmldsa.md.
+# the Cost sections of docs/_crypto/ssfsha3.md, docs/_crypto/ssfmlkem.md and
+# docs/_crypto/ssfmldsa.md.
 #
 # Builds the working tree's _crypto sources with every SSF_CONFIG_*_UNIT_TEST set to 0, once
 # with the compact Keccak permutation and once with the fast one

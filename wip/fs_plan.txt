@@ -2978,7 +2978,7 @@ D92  Associated data.
 One commit (docs, README rows, ranges.cfg lines).
 
 25.1 Scope
-  In : _storage/ssffs.md and _storage/ssffssim.md in SSF module-doc style (title, one-line
+  In : docs/_storage/ssffs.md and docs/_storage/ssffssim.md in SSF module-doc style (title, one-line
        summary, nav bar, Dependencies, Notes, Configuration, Resources, API Summary,
        Function Reference with an example per function); usage examples (mount or
        format-then-mount, read/modify/write of a config file, idle-time reclaim, sizing for
@@ -3007,8 +3007,8 @@ One commit (docs, README rows, ranges.cfg lines).
     (no Resources range beyond one row; it is not meant for targets).
 
 D93  _storage documentation layout.
-     APPROVED 2026-12-04: (a), category index; ssfcfg doc moves to _storage/ssfcfg.md.
-     (a) Category index like the other folders: move the ssfcfg doc to _storage/ssfcfg.md
+     APPROVED 2026-12-04: (a), category index; ssfcfg doc moves to docs/_storage/ssfcfg.md.
+     (a) Category index like the other folders: move the ssfcfg doc to docs/_storage/ssfcfg.md
          (content unchanged, anchors renamed), make _storage/README.md a table of ssfcfg,
          ssffs and ssffssim; top README Storage section gets ssffs and ssffssim rows and the
          ssfcfg row links ssfcfg.md; _time/README.md link kept (still the category page).
@@ -3043,18 +3043,18 @@ D94  Resource range levers (ranges.cfg).
 
 25.5 Result (2026-12-04)
   Written; awaiting review (Done = docs reviewed).
-  - _storage/ssfcfg.md: the ssfcfg doc moved from _storage/README.md unchanged (D93).
+  - docs/_storage/ssfcfg.md: the ssfcfg doc moved from _storage/README.md unchanged (D93).
     Pre-existing issues left as they were: doccheck fails on its examples (statements at
     file scope, no doccheck markers), and its nav bar's #resources link has no anchor.
   - _storage/README.md: category index (ssfcfg, ssffs, ssffssim).
-  - _storage/ssffs.md: Notes (volumes, files, atomic replace, fallback, unchanged writes,
+  - docs/_storage/ssffs.md: Notes (volumes, files, atomic replace, fallback, unchanged writes,
     Mount reads only, reclaim, sizing, flash rules, outcome table, threads, power); Usage
     (mount or format-then-mount, read/modify/write, idle reclaim, sizing formula and a
     maxWriteBytes check); Encryption (construction, keys, reads, R02, what is and is not
     protected); Porting (macros, ctx/offset, blocking, page splitting, ECC non-fatal,
     shared-bus lock, geometry, example port with page splitting); Configuration;
     Resources; API Summary; Function Reference for all 10 functions.
-  - _storage/ssffssim.md: rules, ops, cut/failure/decay/unreadable semantics, counters,
+  - docs/_storage/ssffssim.md: rules, ops, cut/failure/decay/unreadable semantics, counters,
     threads, a power-cut test example (also built and run on the host: returns true),
     Configuration, Resources, Function Reference for all 14 functions.
   - README.md: Storage rows for ssffs and ssffssim (footnotes 66, 67); ssfcfg row links

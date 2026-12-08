@@ -1,7 +1,7 @@
 SSFCMS: SECURITY AND CORRECTNESS AUDIT
 ===============================================================================
 Audit date : 2026-12-04
-Scope      : _crypto/ssfcms.c / .h and _opt/ssfcms_opt.h against _crypto/ssfcms.md, RFC 5652
+Scope      : _crypto/ssfcms.c / .h and _opt/ssfcms_opt.h against docs/_crypto/ssfcms.md, RFC 5652
              (SignedData), RFC 5754, RFC 6211, RFC 8419, RFC 8702 and RFC 9708;
              unittest/_crypto/ssfcms_ut.c as the module's regression test. Code at commit
              bc302c6 (branch mqtt), which already holds the stream fix of wip/lms_audit.txt O1.

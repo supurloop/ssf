@@ -528,8 +528,9 @@ add the argument and nothing else.
   Code : _net/ssfmqttc_ut.c (705, 4952, 4977, 5043, 5049), _net/ssftlsc_ut.c (5609),
          tools/tlsc-interop/tlsc_interop.c (198), tools/httpc-interop/httpc_interop.c (319),
          _net/ssfnetsock_ut.c (existing TCP tests).
-  Docs : _net/ssfmqttc.md (438), _net/ssfnetws.md (163), _net/ssfawsprov.md (309, 371),
-         _net/ssfhttpc.md (788, 863, 930, 1026, 1127, 1305, 1457, 1573-1575, 1624-1625, 1696),
+  Docs : docs/_net/ssfmqttc.md (438), docs/_net/ssfnetws.md (163),
+         docs/_net/ssfawsprov.md (309, 371),
+         docs/_net/ssfhttpc.md (788, 863, 930, 1026, 1127, 1305, 1457, 1573-1575, 1624-1625, 1696),
          _net/README.md (74 and the ssfnetsock section).
   Line numbers as of afb2d3b; re-grep at S1. Any doc C block checked by tools/doccheck must
   still pass.
@@ -733,7 +734,7 @@ module files plus integration wiring; no existing module's code changes.
   _opt/ssfsm_opt.h: SSF_SM_SNTPC in SSFSMList_t; SSF_SM_EVENT_SNTPC_START and _STOP (U07);
     SSF_SM_MAX_ACTIVE_TIMERS 8 -> 13 and SSF_SM_MAX_ACTIVE_EVENTS 16 -> 27 with a comment giving
     the sum (U08). Docs that quote the old defaults follow: _fsm/README.md (the two option rows),
-    _net/ssfawsprov.md ("the default SSF_SM_MAX_ACTIVE_TIMERS (8) is enough"); ssfmqttc.md and
+    docs/_net/ssfawsprov.md ("the default SSF_SM_MAX_ACTIVE_TIMERS (8) is enough"); ssfmqttc.md and
     ssfhttpc.md state floors, not defaults, and stay. Config-matrix rows set the pools
     explicitly, so they are unaffected.
   ssfoptions.h: #include "ssfsntpc_opt.h" before "ssfsm_opt.h".
@@ -777,7 +778,7 @@ module files plus integration wiring; no existing module's code changes.
   under ASan / UBSan; gcov on ssfsntpc.c; tools/doccheck on ssfsntpc.md. Full ./ssf not run
   unless asked.
 
-9.9 DOCUMENTATION (_net/ssfsntpc.md, first version)
+9.9 DOCUMENTATION (docs/_net/ssfsntpc.md, first version)
   The ssfmqttc.md layout: Dependencies (ssfnet transport, ssfsm, ssfprng, ssfstr), Design
   (singleton, start / stop, the options and their defaults and limits), Configuration, the M01
   API with a verified example (SSFSMInit, a UDP ssfnetsock, Init, Start with two servers, Stop,
@@ -1325,7 +1326,7 @@ Supersedes the M05 entry in section 4.4 where they differ. One commit. Documenta
 U26 fix (no callback but STOPPED, and no new I/O, after Stop()).
 
 13.1 SCOPE
-  In : _net/ssfsntpc.md brought to the depth of ssfmqttc.md / ssfhttpc.md; _net/README.md row;
+  In : docs/_net/ssfsntpc.md brought to the depth of ssfmqttc.md / ssfhttpc.md; _net/README.md row;
        the items 4.4 assigns to M05: usage, callback rules, setting the RTC from the callback
        (D09), security limits (D12), leap smearing (1.8), the era pivot (1.7), local tick drift
        between syncs.

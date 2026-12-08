@@ -1167,7 +1167,7 @@ TDD. New module files plus integration wiring; no existing module's code changes
   Full ./ssf not run. To T07: the Cost and Resources figures above go into ssfmldsa.md.
 
 12.19 T07 RESULT (2026-12-06)
-  _crypto/ssfmldsa.md written in the form of ssfmlkem.md; its 15 examples compile
+  docs/_crypto/ssfmldsa.md written in the form of ssfmlkem.md; its 15 examples compile
   (tools/doccheck). Rows added to README.md and _crypto/README.md.
   wip/mldsa_audit.txt: an independent read against FIPS 204 by a reviewer given the code and
   the standard, not the author's conclusions. No High or Medium finding. Nine findings,

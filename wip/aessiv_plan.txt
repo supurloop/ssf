@@ -675,9 +675,9 @@ helpers, parentheses), so T01 / T02's tests and mutation checks are the safety n
 8.4 READMEs
   _crypto/README.md: rows for ssfaescmac and ssfaessiv after ssfaesctr, in the existing format.
   README.md Interfaces table, after AES-CTR:
-    | [AES-CMAC](_crypto/ssfaescmac.md) | AES-CMAC message authentication (RFC 4493, NIST
+    | [AES-CMAC](docs/_crypto/ssfaescmac.md) | AES-CMAC message authentication (RFC 4493, NIST
       SP 800-38B), AES-128/192/256, one-shot and incremental | <flash> | — | <stack> | — | Yes |
-    | [AES-SIV](_crypto/ssfaessiv.md) | AES-SIV deterministic authenticated encryption (RFC 5297),
+    | [AES-SIV](docs/_crypto/ssfaessiv.md) | AES-SIV deterministic authenticated encryption (RFC 5297),
       256/384/512-bit keys, with tag-only and streaming CTR | <flash> | — | <stack> | — | Yes |
 
 8.5 CONFIGURATION

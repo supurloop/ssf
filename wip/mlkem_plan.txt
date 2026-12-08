@@ -1165,7 +1165,7 @@ does: source edits are comments and brace layout only, proved by identical objec
   Every example passes tools/doccheck, and each is also run as a program in the scratchpad
   (round trip agrees, false paths behave as stated).
   README.md, Cryptography table after SHA-3:
-    | [ML-KEM](_crypto/ssfmlkem.md) | ML-KEM key encapsulation (FIPS 203), ML-KEM-512 / 768
+    | [ML-KEM](docs/_crypto/ssfmlkem.md) | ML-KEM key encapsulation (FIPS 203), ML-KEM-512 / 768
     / 1024, with the FIPS 203 input checks; post-quantum key establishment | flash range |
     -- | stack range | -- | Yes |
   _crypto/README.md row: final wording per U13.

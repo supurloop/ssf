@@ -163,7 +163,7 @@ verifications are most of both. The client signature is the Finished call with t
 less the same call without one (an empty Certificate), so it includes sending the client's
 flight. It is hedged: each signature takes a random number of attempts (on average 4.25, 5.1 and
 3.85 for the three sets, FIPS 204), so five samples give only the spread; the mean is in
-[ssfmldsa.md](../../../_crypto/ssfmldsa.md#cost). The ServerHello call does not depend on the
+[ssfmldsa.md](../../../docs/_crypto/ssfmldsa.md#cost). The ServerHello call does not depend on the
 set (ML-DSA-65's trace runs TLS_AES_256_GCM_SHA384, the others TLS_AES_128_GCM_SHA256).
 Most of these instructions take one cycle on Cortex-M4: at 168 MHz the ML-DSA-65 chain is of the
 order of 0.11 s (compact) and the server CertificateVerify 45 ms.

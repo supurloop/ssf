@@ -1,7 +1,7 @@
 SSFMLDSA: SECURITY AND CORRECTNESS AUDIT
 ===============================================================================
 Audit date : 2026-12-06
-Scope      : _crypto/ssfmldsa.c / .h and _opt/ssfmldsa_opt.h against _crypto/ssfmldsa.md and
+Scope      : _crypto/ssfmldsa.c / .h and _opt/ssfmldsa_opt.h against docs/_crypto/ssfmldsa.md and
              FIPS 204; unittest/_crypto/ssfmldsa_ut.c where a finding concerns it. Code as
              left by MLDSA-T06 (commit 1553e42, branch mqtt); the line numbers under "Where"
              are at that commit, those under "Result" after the fixes. ssfsha3 has its own

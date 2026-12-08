@@ -6,16 +6,16 @@ Network protocol clients and the byte stream transport interface they run on.
 
 | Module | Description | Source Files | Documentation |
 |--------|-------------|--------------|---------------|
-| ssfawsprov | AWS IoT Core Fleet Provisioning over MQTT (CreateCertificateFromCsr, RegisterThing); not yet validated against a live AWS account | ssfawsprov.c, ssfawsprov.h | [ssfawsprov.md](ssfawsprov.md) |
-| ssfhttphdr | HTTP/1.1 request head builder, strict response head parser (RFC 9112) and body framing checks (Transfer-Encoding, Content-Length) and a streaming chunked decoder and encoder; shared by HTTP users | ssfhttphdr.c, ssfhttphdr.h | [ssfhttphdr.md](ssfhttphdr.md) |
-| ssfhttpc | HTTP/1.1 client: several connections, plaintext, TLS or mutual TLS; keep-alive and retry, streamed uploads and downloads with back-pressure, cancel, Basic auth and body-to-buffer helpers | ssfhttpc.c, ssfhttpc.h | [ssfhttpc.md](ssfhttpc.md) |
-| ssfmqttc | MQTT 3.1.1 client, QoS 0 and 1, single connection | ssfmqttc.c, ssfmqttc.h | [ssfmqttc.md](ssfmqttc.md) |
-| ssfsntpc | SNTPv4 client (RFC 5905 section 14) over a UDP transport: up to 3 servers by IPv4 address or DNS name; sticky failover, retry backoff, Kiss-o'-Death; tested against chronyd and public servers | ssfsntpc.c, ssfsntpc.h | [ssfsntpc.md](ssfsntpc.md) |
+| ssfawsprov | AWS IoT Core Fleet Provisioning over MQTT (CreateCertificateFromCsr, RegisterThing); not yet validated against a live AWS account | ssfawsprov.c, ssfawsprov.h | [ssfawsprov.md](../docs/_net/ssfawsprov.md) |
+| ssfhttphdr | HTTP/1.1 request head builder, strict response head parser (RFC 9112) and body framing checks (Transfer-Encoding, Content-Length) and a streaming chunked decoder and encoder; shared by HTTP users | ssfhttphdr.c, ssfhttphdr.h | [ssfhttphdr.md](../docs/_net/ssfhttphdr.md) |
+| ssfhttpc | HTTP/1.1 client: several connections, plaintext, TLS or mutual TLS; keep-alive and retry, streamed uploads and downloads with back-pressure, cancel, Basic auth and body-to-buffer helpers | ssfhttpc.c, ssfhttpc.h | [ssfhttpc.md](../docs/_net/ssfhttpc.md) |
+| ssfmqttc | MQTT 3.1.1 client, QoS 0 and 1, single connection | ssfmqttc.c, ssfmqttc.h | [ssfmqttc.md](../docs/_net/ssfmqttc.md) |
+| ssfsntpc | SNTPv4 client (RFC 5905 section 14) over a UDP transport: up to 3 servers by IPv4 address or DNS name; sticky failover, retry backoff, Kiss-o'-Death; tested against chronyd and public servers | ssfsntpc.c, ssfsntpc.h | [ssfsntpc.md](../docs/_net/ssfsntpc.md) |
 | ssfmqttpkt | MQTT 3.1.1 control packet framing, encoding and decoding | ssfmqttpkt.c, ssfmqttpkt.h | — |
 | ssfnet | Non-blocking byte stream transport interface | ssfnet.h | [below](#ssfnet-transport-interface) |
 | ssfnetsock | Plaintext TCP or UDP transport over BSD sockets or Winsock, with non-blocking name resolution | ssfnetsock.c, ssfnetsock.h | [below](#ssfnetsock-tcp-and-udp-transport) |
 | ssftlsc | TLS 1.3 client transport (RFC 8446) over another transport; carries MQTT over TLS | ssftlsc.c, ssftlsc.h | [below](#ssftlsc-tls-13-client) |
-| ssfnetws | WebSocket client transport (RFC 6455) over another transport: ws:// on ssfnetsock, wss:// on ssftlsc; carries MQTT over WebSockets | ssfnetws.c, ssfnetws.h | [ssfnetws.md](ssfnetws.md) |
+| ssfnetws | WebSocket client transport (RFC 6455) over another transport: ws:// on ssfnetsock, wss:// on ssftlsc; carries MQTT over WebSockets | ssfnetws.c, ssfnetws.h | [ssfnetws.md](../docs/_net/ssfnetws.md) |
 
 ## ssfnet Transport Interface
 
@@ -127,7 +127,7 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   anchor's in one call, so its time grows with the chain length and is set by the slowest
   algorithms involved (P-384 and RSA-3072/4096 well above P-256, Ed25519 and RSA-2048). Size a
   single-threaded application's latency budget for that call.
-- RSA keys are 2048 to 4096 bits ([ssfrsa.md](../_crypto/ssfrsa.md)): a server or CA key larger
+- RSA keys are 2048 to 4096 bits ([ssfrsa.md](../docs/_crypto/ssfrsa.md)): a server or CA key larger
   than 4096 bits fails the handshake. The largest size enabled in `ssfrsa_opt.h` sets the RSA
   verify stack (about 4.2 KB at 4096, 2.5 KB at 2048 on Cortex-M4 -Os), whatever key size the
   server uses.
@@ -155,7 +155,7 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   ServerHello 1,088 bytes larger. On a Cortex-A class core in Thumb-2 (qemu instruction
   counts), ClientHello1 takes 12.1 M instructions against 9.5 M without the hybrid share, and
   the key exchange 11.7 M against 4.4 M; with `SSF_SHA3_CONFIG_FAST_PERMUTATION` 10.8 M and
-  8.1 M ([ssfsha3.md](../_crypto/ssfsha3.md)). A ServerHello hybrid share of the wrong length is
+  8.1 M ([ssfsha3.md](../docs/_crypto/ssfsha3.md)). A ServerHello hybrid share of the wrong length is
   illegal_parameter, a decapsulation failure internal_error and an all-zero X25519 secret
   illegal_parameter (RFC 10024 4.2, 4.3); the ML-KEM seed and the 64-byte secret are wiped as
   soon as the key exchange is done. Checked against OpenSSL and GnuTLS servers at every policy,
@@ -167,7 +167,7 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
 - ML-DSA authentication (FIPS 204; draft-ietf-tls-mldsa-06, in the RFC Editor queue): the
   schemes mldsa44, mldsa65 and mldsa87 (0x0904 to 0x0906) are offered first in
   signature_algorithms, in that order, each when its set is built
-  ([ssfmldsa](../_crypto/ssfmldsa.md)), so a server that follows the client's order and holds
+  ([ssfmldsa](../docs/_crypto/ssfmldsa.md)), so a server that follows the client's order and holds
   both an ML-DSA and a classical certificate presents the ML-DSA one. The signature is pure
   ML-DSA over the RFC 8446 4.4.3 CertificateVerify content with an empty context string, and
   the scheme must be the one of
@@ -178,7 +178,7 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   certificates and signatures are large, see `SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG` below: a
   server's CertificateVerify is 2.4 / 3.3 / 4.6 KB and each certificate 3.9 / 5.5 / 7.4 KB
   (ML-DSA-44 / 65 / 87). Costs: `SSFMLDSAVerify()` for the CertificateVerify and for each
-  certificate, `SSFMLDSASign()` for the client's ([ssfmldsa Cost](../_crypto/ssfmldsa.md#cost):
+  certificate, `SSFMLDSASign()` for the client's ([ssfmldsa Cost](../docs/_crypto/ssfmldsa.md#cost):
   on a 168 MHz Cortex-M4 of the order of 40 ms a verification and 0.13 to 0.25 s a signature
   for ML-DSA-65). Signing runs whole inside one `pollOpen()` call and its time varies: it
   repeats until a candidate passes (about 5 attempts on average for ML-DSA-65), and about one
@@ -198,7 +198,7 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   SHA-256 / SHA-384, ML-DSA-44 / 65 / 87 with `SSF_TLSC_CONFIG_MLDSA` 2) and sends Certificate,
   CertificateVerify and Finished; the Certificate is streamed from the caller's memory record by
   record, so any chain fits any record size. The signature is a fourth inline crypto step
-  (`SIGN_CV`). An ML-DSA key is an [ssfpkey](../_codec/ssfpkey.md) key of its seed (32 bytes,
+  (`SIGN_CV`). An ML-DSA key is an [ssfpkey](../docs/_codec/ssfpkey.md) key of its seed (32 bytes,
   held in the key) or its expanded key (2.5 to 4.9 KB in caller memory, which signs with less
   stack, see Stack); `SSFTLSCSetClientCert()` checks it against the leaf certificate by the
   hash of the certificate's public key. Its CertificateVerify and Finished are built in the
@@ -319,11 +319,11 @@ Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add th
   `SSF_TLSC_CONFIG_MAX_SEND_RECORD`). X25519MLKEM768 adds 1.3 KB (28,080 B against 26,792 B);
   ML-DSA adds the room for the server's public key, 0.6 KB with ML-DSA-87 built (28,680 B), and
   `SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG` its own value.
-- **ML-DSA:** authentication links [ssfmldsa](../_crypto/ssfmldsa.md) (3.8 KB verify-only,
+- **ML-DSA:** authentication links [ssfmldsa](../docs/_crypto/ssfmldsa.md) (3.8 KB verify-only,
   8 KB with signing; ssfx509 links it already when a set is built); ssftlsc's own code grows by
   0.2 KB for verification and 0.2 KB more for the client key.
-- **X25519MLKEM768:** the hybrid group links [ssfmlkem](../_crypto/ssfmlkem.md) and
-  [ssfsha3](../_crypto/ssfsha3.md), about 5.4 KB more flash in all; ssftlsc's own code grows by
+- **X25519MLKEM768:** the hybrid group links [ssfmlkem](../docs/_crypto/ssfmlkem.md) and
+  [ssfsha3](../docs/_crypto/ssfsha3.md), about 5.4 KB more flash in all; ssftlsc's own code grows by
   0.2 KB. The key exchange step's stack does not grow (the P-384 ECDH path stays deeper).
 - **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` and `SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED` are off in
   every measured configuration.
@@ -369,7 +369,7 @@ Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add th
   configuration names no server domain. With an empty host no server_name (SNI) is sent and the
   server chain is fully verified against the trust anchors (signatures, validity, CA constraints,
   serverAuth Extended Key Usage when present) but its names are not matched
-  (`SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME`, see [ssfx509](../_codec/ssfx509.md)). Any server
+  (`SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME`, see [ssfx509](../docs/_codec/ssfx509.md)). Any server
   holding a certificate that chains to a trust anchor is then accepted, so use it only with
   anchors dedicated to that server, such as a private RADIUS CA. A non-empty host is still sent
   as SNI and matched as usual. Without the opt-in `open()` returns false for an empty host. Call
@@ -386,7 +386,7 @@ Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add th
     its key, stays usable forever after it expires.
 
   Every other chain check, and the server name, still runs under every policy
-  (`SSFX509VerifyChainEx()`, see [ssfx509](../_codec/ssfx509.md)). Call while the session is not
+  (`SSFX509VerifyChainEx()`, see [ssfx509](../docs/_codec/ssfx509.md)). Call while the session is not
   open; it is kept across connections. With `SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT` 0 it is
   compiled out and any call is a compile error.
 - `SSFTLSCSetClientCert(session, chainDerOpt, chainLensOpt, chainCount, keyOpt)` sets the client

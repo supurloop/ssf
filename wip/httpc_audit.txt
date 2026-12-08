@@ -1,9 +1,9 @@
 SSFHTTPC: SECURITY AND CORRECTNESS AUDIT
 ===============================================================================
 Audit date : 2026-12-03
-Scope      : _net/ssfhttpc.c / .h, _opt/ssfhttpc_opt.h, against _net/ssfhttpc.md, RFC 9110 and
+Scope      : _net/ssfhttpc.c / .h, _opt/ssfhttpc_opt.h, against docs/_net/ssfhttpc.md, RFC 9110 and
              RFC 9112; and _net/ssfhttphdr.c / .h (the head codec and chunked decoder ssfhttpc
-             depends on), against _net/ssfhttphdr.md. Code at commit ae82cc4 (branch mqtt).
+             depends on), against docs/_net/ssfhttphdr.md. Code at commit ae82cc4 (branch mqtt).
 Threat     : The server, and anything on the path for plain http, is hostile: it controls every
              byte received and when the connection closes. The app is trusted but can make
              mistakes. A contract check (SSF_REQUIRE / SSF_ASSERT) halting on an app mistake is

@@ -1,6 +1,6 @@
 # sntpc-interop — SNTP client interop set
 
-Runs the [ssfsntpc](../../../_net/ssfsntpc.md) client over real loopback UDP sockets
+Runs the [ssfsntpc](../../../docs/_net/ssfsntpc.md) client over real loopback UDP sockets
 ([ssfnetsock](../../../_net/README.md#ssfnetsock-tcp-and-udp-transport) datagram mode) against a real
 NTP server and a scripted one, and, with `--public`, against public NTP services; it checks
 every outcome. Linux only; needs `chronyd` (chrony), `python3`, `gcc` and `ninja`. Not part of
@@ -29,7 +29,7 @@ unittest/tools/sntpc-interop/run.sh --verbose     # show what every row saw
   Kiss-o'-Death RATE) and, per row, Python NTP responders scripted to send any reply bytes,
   several datagrams, a reply from another port, or nothing; each responder checks every request
   the client sends. The system's own chronyd is not used or changed.
-- `docex.py` — extracts the [Example](../../../_net/ssfsntpc.md#example) of ssfsntpc.md, points its
+- `docex.py` — extracts the [Example](../../../docs/_net/ssfsntpc.md#example) of ssfsntpc.md, points its
   first server at the local chronyd and runs it: it must get a time, set ssfrtc to within half a
   second of the host clock, and stop.
 

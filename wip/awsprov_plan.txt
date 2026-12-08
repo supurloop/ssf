@@ -640,7 +640,7 @@ AWSPROV-G06  (optional) ssfpkey: encode an EC key as SEC1 / PKCS#8 DER
     - _codec/ssfpkey.c: one writer per layout on the ssfasn1 encoders. Each measures its
       content first, then writes the headers and content straight into the output (no scratch
       copy of the key); the PKCS#8 EC inner key reuses the SEC 1 writer without [0].
-    - _codec/ssfpkey.md: renamed "Private Key Codec"; formats table gets an encode column;
+    - docs/_codec/ssfpkey.md: renamed "Private Key Codec"; formats table gets an encode column;
       the new functions, examples, sizes, secret handling. README and _codec/README rows;
       code size re-measured on Cortex-M4 -Os.
 
@@ -1091,8 +1091,8 @@ AWSPROV-G10  ssfjson: standard \uXXXX decoding to UTF-8, and UTF-8 text out
       the pair rule, \u0000 refused) used by SSFJsonGetString and _SSFJsonGObjUnescStr; the
       encoder copies well-formed UTF-8 sequences whole (SSFUTF8DecodeNext) and refuses the
       rest. Include ssfutf8.h.
-    - _codec/ssfjson.md: the GetString and PrintString / PrintCString behaviour (UTF-8 in and
-      out, the refusals), the gobj note, ssfutf8 as a dependency; _net/ssfawsprov.md reason.
+    - docs/_codec/ssfjson.md: the GetString and PrintString / PrintCString behaviour (UTF-8 in and
+      out, the refusals), the gobj note, ssfutf8 as a dependency; docs/_net/ssfawsprov.md reason.
     - Build lists: ssfjson users already have ssfutf8 (build-linux, asan, cross-test); check
       the features.sh rows that drop modules.
 
@@ -1230,7 +1230,7 @@ AWSPROV-G11  (optional, not AWS) ssfmqttc: UTF-8 topics and inbound validation v
       with SSFUTF8DecodeNext, refuse the listed code points); _SSFMQTTPktIsInboundTopicOk adds
       SSFUTF8IsValid(.., false) (D1). Header comments of the validators.
     - _net/ssfmqttc.c: the skip state gains the carry bytes and an "ill-formed" flag (D3).
-    - _net/ssfmqttc.md: the "Printable ASCII strings", "ASCII only" and "Inbound UTF-8 is not
+    - docs/_net/ssfmqttc.md: the "Printable ASCII strings", "ASCII only" and "Inbound UTF-8 is not
       validated" notes, the Start option rows (client id, user name, filters, will topic),
       the TxPublish refusal text, the rxPublish topic field (now always valid UTF-8, no NUL),
       the PROTOCOL reason row, the oversized-topic sentence; ssfutf8 as a dependency.
@@ -1335,7 +1335,7 @@ AWSPROV-G12  (optional, not AWS) ssfnetws: fail on a Close reason that is not UT
     - _net/ssfnetws.c: _SSFNetWSRxControlDone returns the Close code to fail with (0 for none,
       1002 or 1007) instead of a bool; _SSFNetWSRxProtocolFail takes that code. A Close with a
       valid code but a reason that is not UTF-8 fails with 1007.
-    - _net/ssfnetws.md: the failure list gets the reason rule; the "A Close reason is not
+    - docs/_net/ssfnetws.md: the failure list gets the reason rule; the "A Close reason is not
       checked for UTF-8" limitation goes; ssfutf8 as a dependency.
 
   Test (TDD: each new test fails before its fix)
@@ -1666,7 +1666,7 @@ AWSPROV-G15  ssfmqttc: PUBACK before DISCONNECT when Stop() is called from the r
     - _net/ssfmqttc.c: isInRxOffer / isStopDeferred; SSFMQTTCStop() holds the stop during an
       rx offer; _SSFMQTTCRxPublishService posts it after the PUBACK is queued (or after a
       refused offer). The G14 comment and the "nothing after DISCONNECT" guard stay.
-    - _net/ssfmqttc.md: Stop() from the rx callback (both thread settings: PUBACK, then
+    - docs/_net/ssfmqttc.md: Stop() from the rx callback (both thread settings: PUBACK, then
       DISCONNECT).
     - _net/ssfawsprov_sim_ut.c: the unacknowledged-answer check becomes exact (0) with both
       thread settings.
@@ -1685,7 +1685,7 @@ AWSPROV-G15  ssfmqttc: PUBACK before DISCONNECT when Stop() is called from the r
       sets isStopDeferred instead of posting STOP; _SSFMQTTCRxStopIfDeferred posts it after the
       taken PUBLISH's PUBACK is queued (or after a refused offer) and clears the flag. With
       thread support 0 the wire is now PUBACK then DISCONNECT, as with 1. The G14 guard stays.
-    - _net/ssfmqttc.md: the thread support 0 note and SSFMQTTCStop() (from the rx callback the
+    - docs/_net/ssfmqttc.md: the thread support 0 note and SSFMQTTCStop() (from the rx callback the
       PUBACK goes first).
     - Correction to V00: the simulator's close() discarded client bytes it had not handled, so
       with thread support 0 (PUBACK, DISCONNECT and close in one SSFMQTTCTask call) it missed
@@ -2873,7 +2873,7 @@ AWSPROV-M08  Handing the credentials to the operational connection
       XC32 and XC16 0 warnings (ssfcfg's Init/DeInit exist only with thread support, so the
       test guards them). features.sh all rows pass.
 
-AWSPROV-M09  Documentation: _net/ssfawsprov.md
+AWSPROV-M09  Documentation: docs/_net/ssfawsprov.md
   Found in the code and the plan (2026-11-27)
     - The stub's sizing is out of date. An inbound response PUBLISH must fit rxBlockSize whole
       (payload up to RX_SIZE - 1, a topic of up to 88 bytes, fixed header); an outbound
@@ -2921,7 +2921,7 @@ AWSPROV-M09  Documentation: _net/ssfawsprov.md
        B only in Known Limitations.
 
   Change, as D1-D3 A
-    - _net/ssfawsprov.md, laid out like ssfmqttc.md:
+    - docs/_net/ssfawsprov.md, laid out like ssfmqttc.md:
         title, links, status line (D3), one-paragraph summary;
         Dependencies (ssfmqttc, ssftlsc, ssfsm with SSF_SM_AWSPROV and its events, ssfjson,
           ssfx509, ssfpem, ssfpkey, ssfecdsa, ssfcrc32, the opt headers);
@@ -2948,7 +2948,7 @@ AWSPROV-M09  Documentation: _net/ssfawsprov.md
     - D2 macros in ssfawsprov.h, with their unit test.
     - tools/doccheck/run.sh (D1), and a line about it in tools/ (README if there is one).
   Test
-    - tools/doccheck/run.sh _net/ssfawsprov.md: every block compiles with -Werror; each
+    - tools/doccheck/run.sh docs/_net/ssfawsprov.md: every block compiles with -Werror; each
       skip has a reason.
     - The D2 unit test (largest CSR, RegisterThing and CSR-accepted packets: fit at the
       macro, refused one byte below).
@@ -2961,7 +2961,7 @@ AWSPROV-M09  Documentation: _net/ssfawsprov.md
     - ./ssf passes. doccheck clean. One commit.
 
   Result (2026-11-27)
-    - _net/ssfawsprov.md: status, dependencies, design (flow, states, reasons, what the
+    - docs/_net/ssfawsprov.md: status, dependencies, design (flow, states, reasons, what the
       parsers check), AWS setup (template, corrected claim policy, endpoint TLS policy with
       the CLI commands, roots, port and ALPN, trusted-user, JITP), a complete application
       example (first boot and every boot after), buffers and memory, security,
@@ -3189,7 +3189,7 @@ AWSPROV-V00  Local AWS IoT simulator, run by ./ssf (requested 2026-11-29)
           (1-byte chunks), a blocked write.
     - _net/ssfawsprov_sim_ut.c: the scenarios below. build-linux.ninja, build-asan.ninja,
       tools/cross-test, tools/config-matrix (rows already run SSFAWSProvUnitTest).
-    - _net/ssfawsprov.md: a short "Local simulator" section (what it covers, what only
+    - docs/_net/ssfawsprov.md: a short "Local simulator" section (what it covers, what only
       V01-V03 can confirm); this plan's Result.
 
   Scenarios (in ./ssf)

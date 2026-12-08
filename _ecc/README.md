@@ -13,7 +13,7 @@ allowing RAM usage to be traded against ECC overhead and throughput.
 
 **Important:** Always verify message integrity with a CRC after decoding. Reed-Solomon can
 converge on a plausible but incorrect solution without detecting the failure. See
-[`ssfcrc16`](../_edc/ssfcrc16.md) or [`ssfcrc32`](../_edc/ssfcrc32.md).
+[`ssfcrc16`](../docs/_edc/ssfcrc16.md) or [`ssfcrc32`](../docs/_edc/ssfcrc32.md).
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 

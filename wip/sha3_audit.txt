@@ -1,7 +1,7 @@
 SSFSHA3: SECURITY AND CORRECTNESS AUDIT
 ===============================================================================
 Audit date : 2026-12-04
-Scope      : _crypto/ssfsha3.c / .h and _opt/ssfsha3_opt.h, against _crypto/ssfsha3.md and
+Scope      : _crypto/ssfsha3.c / .h and _opt/ssfsha3_opt.h, against docs/_crypto/ssfsha3.md and
              FIPS 202; callers in _crypto/ssfhmac.c and _crypto/ssfmlkem.c for API use. Code at
              commit aa9ff8b (branch mqtt); the library files were last changed in a4d7947.
              Line numbers are at that commit.

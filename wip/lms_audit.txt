@@ -1,7 +1,7 @@
 SSFLMS: SECURITY AND CORRECTNESS AUDIT
 ===============================================================================
 Audit date : 2026-12-04
-Scope      : _crypto/ssflms.c / .h and _opt/ssflms_opt.h against _crypto/ssflms.md, RFC 8554,
+Scope      : _crypto/ssflms.c / .h and _opt/ssflms_opt.h against docs/_crypto/ssflms.md, RFC 8554,
              RFC 9858 and NIST SP 800-208; unittest/_crypto/ssflms_ut.c as the module's
              regression test. Code at commit 4830a0c (branch mqtt); ssflms.c / .h were last
              changed in 9e3dfe6. Line numbers are at that commit. ssfsha2 and ssfsha3 are

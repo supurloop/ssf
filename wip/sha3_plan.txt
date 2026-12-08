@@ -1055,7 +1055,7 @@ building and running the unit test.
 
 13.3 DOCUMENT CHANGES
   README.md (Cryptography table, after SHA-2):
-    | [SHA-3](_crypto/ssfsha3.md) | SHA-3 hash (SHA3-224/256/384/512) and SHAKE128/256 XOF
+    | [SHA-3](docs/_crypto/ssfsha3.md) | SHA-3 hash (SHA3-224/256/384/512) and SHAKE128/256 XOF
     (FIPS 202), one-shot and incremental; public sponge and Keccak-f[1600] | ~2.1 KB(62) |
     -- | ~450 B(63) | -- | Yes |
     62: no lookup tables beyond 216 B of round / rho / pi constants; Cortex-M4 2,098 B,

@@ -1,7 +1,7 @@
 SSFMQTTC: SECURITY AND CORRECTNESS AUDIT
 ===============================================================================
 Audit date : 2026-12-03
-Scope      : _net/ssfmqttc.c / .h and _opt/ssfmqttc_opt.h, against _net/ssfmqttc.md and MQTT
+Scope      : _net/ssfmqttc.c / .h and _opt/ssfmqttc_opt.h, against docs/_net/ssfmqttc.md and MQTT
              3.1.1; and _net/ssfmqttpkt.c / .h (the packet framer, decoders and encoders the
              client depends on). Code at commit 6bdb4a6 (branch mqtt); the library files were
              last changed in bf9c7db. Line numbers are at that commit.

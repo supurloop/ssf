@@ -871,7 +871,7 @@ HTTPC-M11  Helpers: Basic auth, body-to-buffer
   Done   : Tests pass.
 
 HTTPC-M12  Documentation
-  Change : _net/ssfhttpc.md in the ssfmqttc.md layout: Dependencies, Design, Lifecycle (state
+  Change : docs/_net/ssfhttpc.md in the ssfmqttc.md layout: Dependencies, Design, Lifecycle (state
            diagram), Buffers and memory sizing (incl. TLS session size and netsock lookup rule),
            Callbacks, Configuration, API Summary, Function Reference, Known Trade-offs.
            Examples: REST GET JSON parsed with ssfjson; POST JSON with Bearer token; download to
@@ -982,7 +982,7 @@ Supersedes the G06 sketch in section 3 where they differ. Six commits, G06a..G06
        rules; IPv6 zone identifiers (RFC 6874; check its current status when G06b starts).
 
 8.2 FILES AND WIRING (integration only, no other module changes)
-  _codec/ssfuri.h, _codec/ssfuri.c, _codec/ssfuri.md, _codec/ssfuri_ut.c
+  _codec/ssfuri.h, _codec/ssfuri.c, docs/_codec/ssfuri.md, _codec/ssfuri_ut.c
   No _opt file: the module has no configuration (like ssfhex). The md says so.
   ssfport.h       SSF_CONFIG_URI_UNIT_TEST (1u), and the _codec entry in the "any unit test
                   enabled" OR list (ssfport.h:151..)
@@ -1252,7 +1252,7 @@ HTTPC-G06e  SSFURIPctEncode and SSFURIPctDecode
   Done   : Tests pass.
 
 HTTPC-G06f  Documentation, coverage, fuzz, sizes
-  Change : _codec/ssfuri.md in the ssfhex.md / ssfhttphdr.md layout (Dependencies, Design,
+  Change : docs/_codec/ssfuri.md in the ssfhex.md / ssfhttphdr.md layout (Dependencies, Design,
            Configuration "none", API Summary with e.g. links, Function Reference with an example
            per function, DBC-exempt helpers, Known Trade-offs: no IRI/IDNA, numeric reg-names
            are not IPv4, no 6.2.2.2 normalization, IPv6 parsed but refused by ParseHTTP);
@@ -1432,7 +1432,7 @@ ssfhttphdr.md. No wiring changes (the module and its unit test are already built
     TransferEncoding and the chunked decoder together.
   - Full ./ssf suite only when you ask (spot checks per step).
 
-9.7 DOCUMENTATION (_net/ssfhttphdr.md)
+9.7 DOCUMENTATION (docs/_net/ssfhttphdr.md)
   - Intro and Design: replace "Message bodies (Content-Length, chunked transfer coding) are
     deliberately not handled here" with a "Body framing" bullet: the module judges framing
     fields; the caller decides which framing applies (RFC 9112 6.3 order) and reads the body.
@@ -1578,7 +1578,7 @@ _net/README.md row.
   ./build-linux.sh, ARM M4 / M0+, ASan/UBSan spot run, doccheck, size and stack delta.
   Full ./ssf when you ask.
 
-10.7 DOCUMENTATION (_net/ssfhttphdr.md)
+10.7 DOCUMENTATION (docs/_net/ssfhttphdr.md)
   API row and Function Reference entry with the SSFHTTPHdrTE_t table and a verified example
   (judge TE first, then CL, as RFC 9112 6.3 orders them); the Body framing design bullet gains
   Transfer-Encoding; Known Trade-offs: parameterized chunked and empty TE fields are INVALID,
@@ -2123,7 +2123,7 @@ module files plus integration wiring; no existing module's code changes.
   ssfhttpc-only driver, thread support 1 and 0; gcov on ssfhttpc.c; tools/doccheck on
   ssfhttpc.md; size and stack; full ./ssf when you ask.
 
-14.9 DOCUMENTATION (_net/ssfhttpc.md, first version)
+14.9 DOCUMENTATION (docs/_net/ssfhttpc.md, first version)
   The ssfmqttc.md layout: Dependencies, Design (slots, state machines and the id block,
   heap block, validation, threading), Configuration, the M01 API with a verified example
   (Init, Open a plain and a TLS connection over app TCP transports, Close, DeInit), sizing

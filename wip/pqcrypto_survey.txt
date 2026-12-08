@@ -128,7 +128,7 @@ Built      : 2026-12-03 / 04 (wip/sha3_plan.txt T01..T06, T05b): SHA3-224/256/38
              compact loops. HMAC-SHA3 / HKDF-SHA3 in ssfhmac behind
              SSF_HMAC_CONFIG_ENABLE_SHA3 (default 0). Figures above are the survey's
              estimates; the measured ones are in wip/sha3_plan.txt section 6 (T06) and 15.11 /
-             15.12 (HMAC), and in _crypto/ssfsha3.md.
+             15.12 (HMAC), and in docs/_crypto/ssfsha3.md.
 
 
 4. ML-KEM (FIPS 203): ssfmlkem

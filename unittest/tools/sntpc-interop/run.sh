@@ -47,6 +47,6 @@ fi
 sntpc ../_net/ssfsntpc.c
 link sntpc_interop "$HERE/sntpc_interop.c"
 # The Example of ssfsntpc.md, extracted and pointed at the local chronyd (interop.py fills the port)
-python3 "$HERE/docex.py" ../_net/ssfsntpc.md "$WORK"
+python3 "$HERE/docex.py" ../docs/_net/ssfsntpc.md "$WORK"
 link doc_example "$WORK/doc_example.c"
 python3 "$HERE/interop.py" "$WORK" "${PUB[@]}" "${ONLY[@]}" "${VERB[@]}"

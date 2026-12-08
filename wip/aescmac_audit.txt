@@ -1,7 +1,7 @@
 SSFAESCMAC: SECURITY AND CORRECTNESS AUDIT
 ===============================================================================
 Audit date : 2026-12-04
-Scope      : _crypto/ssfaescmac.c / .h against _crypto/ssfaescmac.md, RFC 4493 and
+Scope      : _crypto/ssfaescmac.c / .h against docs/_crypto/ssfaescmac.md, RFC 4493 and
              NIST SP 800-38B; the parts of _crypto/ssfaes.c it calls (key schedule, block
              encrypt); the caller _crypto/ssfaessiv.c for API use. Code at commit e7e31bc
              (branch mqtt); the module files were last changed in cd38532. Line numbers are

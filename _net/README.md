@@ -230,7 +230,7 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   with trust anchors; using ssfrtc uninitialized is a programming error and asserts (ssfrtc.md). A
   time that is not valid, or before `SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC` (the simulated RTC reads
   1970 until `SSFRTCSet()`), fails the handshake with internal_error rather than checking
-  certificates against it.
+  certificates against it, unless `SSFTLSCSetValidityPolicy()` relaxes that.
 - `SSF_TLSC_CONFIG_MAX_RECV_RECORD` (default 16384, 64..16384) is the largest record plaintext
   received and is advertised to the server as record_size_limit (RFC 8449); it sizes the
   session's receive buffer (this + 17 bytes). RFC 8446 5.1 lets a peer send up to 2^14 unless a
@@ -271,6 +271,9 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
 - `SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME` defaults to 1 only when the ssftlsc unit test is built;
   override with -D. At 1 it compiles in `SSFTLSCSetNoServerName()`; at 0 an empty host is always
   refused.
+- `SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT` defaults to 1 only when the ssftlsc unit test is
+  built; override with -D. At 1 it compiles in `SSFTLSCSetValidityPolicy()`; at 0 certificate
+  dates are always checked and no trusted time always fails the handshake.
 - `SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC` (default 2025-01-01T00:00:00Z): an RTC reading before it,
   such as a device that booted at 0 (1970) or a failed read, means no trusted time.
 - `SSF_TLSC_CONFIG_MAX_SEND_RECORD` must be at least `SSF_TLSC_CH_SIZE` (768; 1,990 with
@@ -372,6 +375,20 @@ Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add th
   as SNI and matched as usual. Without the opt-in `open()` returns false for an empty host. Call
   while the session is not open; it is kept across connections. With
   `SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME` 0 it is compiled out and any call is a compile error.
+- `SSFTLSCSetValidityPolicy(session, policy)` sets when the server chain's validity periods
+  (certificate dates) are checked:
+  - `SSF_TLSC_VALIDITY_ALWAYS`, the default: always; with no trusted time the handshake fails
+    with internal_error.
+  - `SSF_TLSC_VALIDITY_IF_TIME_KNOWN`: with a trusted time as ALWAYS; without one the dates are
+    skipped and a warning is traced. For a device that must connect before it can learn the time.
+  - `SSF_TLSC_VALIDITY_NEVER`: never; a warning is traced on every handshake. An expired or
+    not-yet-valid server, intermediate or anchor certificate is accepted, so a certificate, and
+    its key, stays usable forever after it expires.
+
+  Every other chain check, and the server name, still runs under every policy
+  (`SSFX509VerifyChainEx()`, see [ssfx509](../_codec/ssfx509.md)). Call while the session is not
+  open; it is kept across connections. With `SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT` 0 it is
+  compiled out and any call is a compile error.
 - `SSFTLSCSetClientCert(session, chainDerOpt, chainLensOpt, chainCount, keyOpt)` sets the client
   certificate presented when a server asks for one (mutual TLS): `chainDerOpt[0]` is the
   end-entity certificate, then any intermediates, each `chainLensOpt[i]` bytes of DER; `keyOpt` is

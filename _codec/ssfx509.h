@@ -399,6 +399,14 @@ bool SSFX509VerifyChainPurpose(const uint8_t **chainDer, const uint32_t *chainDe
                                const char *hostnameStrOpt, uint64_t nowUnixSec,
                                SSFX509VerifyErr_t *errOut);
 
+/* As SSFX509VerifyChainPurpose; nowUnixSecOpt NULL skips every validity-period (date) check */
+bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
+                          uint8_t chainLen,
+                          const uint8_t **trustDer, const uint32_t *trustDerLen,
+                          uint8_t trustCount, SSFX509Purpose_t purpose,
+                          const char *hostnameStrOpt, const uint64_t *nowUnixSecOpt,
+                          SSFX509VerifyErr_t *errOut);
+
 /* Set trace callback for chain verification; fnOpt is a SSFTLSTraceFn_t, NULL disables. */
 #if SSF_TLS_CONFIG_ENABLE_TRACE == 1
 void SSFX509SetTraceCtx(void (*fnOpt)(int, int, const char *, void *), void *userCtxOpt);

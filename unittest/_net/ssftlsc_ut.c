@@ -7082,21 +7082,21 @@ static void _SSFTLSCUTNoServerName(void)
     SSF_ASSERT_TEST(SSFTLSCSetNoServerName(s, false));                 /* Only when idle */
 
     /* ---- The chain is verified without a name match; expiry still fails it ---- */
-    SSF_ASSERT(_SSFTLSCVerifyChainForTest(s, chain, chainLen, 1u, now, &err));
+    SSF_ASSERT(_SSFTLSCVerifyChainForTest(s, chain, chainLen, 1u, true, now, &err));
     SSF_ASSERT(err.code == SSF_X509_VERIFY_OK);
-    SSF_ASSERT(_SSFTLSCVerifyChainForTest(s, chain, chainLen, 1u, 2000000001ull, &err) == false);
+    SSF_ASSERT(_SSFTLSCVerifyChainForTest(s, chain, chainLen, 1u, true, 2000000001ull, &err) == false);
     SSF_ASSERT(err.code == SSF_X509_VERIFY_ERR_EXPIRED);
     t->close(t);
 
     /* ---- A server name, when given, is still matched with the opt-in set ---- */
     SSF_ASSERT(_SSFTLSCUTNoNameOpen(s, "other.example", sizeof("other.example")));
-    SSF_ASSERT(_SSFTLSCVerifyChainForTest(s, chain, chainLen, 1u, now, &err) == false);
+    SSF_ASSERT(_SSFTLSCVerifyChainForTest(s, chain, chainLen, 1u, true, now, &err) == false);
     SSF_ASSERT(err.code == SSF_X509_VERIFY_ERR_HOSTNAME);
     t->close(t);
     SSF_ASSERT(_SSFTLSCUTNoNameOpen(s, "radius.example", sizeof("radius.example")));
     _SSFTLSCUTParseClientHello(_utFakeOut, _UTOutRecordLen(0u), &ch);
     SSF_ASSERT(_SSFTLSCUTFindExt(&ch, SSF_TLS_EXT_SERVER_NAME) >= 0);
-    SSF_ASSERT(_SSFTLSCVerifyChainForTest(s, chain, chainLen, 1u, now, &err));
+    SSF_ASSERT(_SSFTLSCVerifyChainForTest(s, chain, chainLen, 1u, true, now, &err));
     SSF_ASSERT(err.code == SSF_X509_VERIFY_OK);
     t->close(t);
 
@@ -7114,6 +7114,134 @@ static void _SSFTLSCUTNoServerName(void)
     }
     SSFTLSCDeInit(s);
 }
+
+#if SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Verifies chain with the session's policy; returns 1 ok, 0 chain failed, -1 refused (no time). */
+/* --------------------------------------------------------------------------------------------- */
+static int _SSFTLSCUTPolicyVerify(SSFTLSCSession_t *s, const uint8_t **chain,
+                                  const uint32_t *chainLen, bool nowValid, uint64_t now,
+                                  SSFX509VerifyCode_t *codeOut)
+{
+    SSFX509VerifyErr_t err;
+    bool ok;
+
+    SSF_REQUIRE(codeOut != NULL);
+
+    _utWarn[0] = 0;
+    err.code = SSF_X509_VERIFY_ERR_PARSE;
+    ok = _SSFTLSCVerifyChainForTest(s, chain, chainLen, 1u, nowValid, now, &err);
+    *codeOut = err.code;
+    if (ok) return 1;
+    return (err.code == SSF_X509_VERIFY_OK) ? -1 : 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Validity policy: ALWAYS (default), IF_TIME_KNOWN and NEVER, with and without a trusted time.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCUTValidityPolicy(void)
+{
+    static SSFTLSCSession_t sess;
+    static uint8_t cert[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    SSFTLSCSession_t *s = &sess;
+    SSFNetTransport_t *t = &s->transport;
+    SSFTLSCTrustStore_t trust;
+    const uint8_t *chain[1];
+    uint32_t chainLen[1];
+    SSFX509VerifyCode_t code;
+    const uint64_t now = 1800000000ull;          /* Inside 1700000000..2000000000 */
+    const uint64_t late = 2000000001ull;         /* Expired */
+    const uint64_t early = 1690000000ull;        /* Not yet valid */
+
+    chainLen[0] = _SSFTLSCUTSelfSigned("radius.example", cert, sizeof(cert));
+    chain[0] = cert;
+    trust.caDer = chain;
+    trust.caDerLen = chainLen;
+    trust.count = 1u;
+    SSFTLSCInit(s, &_utFake, &trust);
+    SSFTLSCSetTrace(s, _SSFTLSCUTWarnTrace, NULL);
+    SSF_ASSERT(_SSFTLSCUTNoNameOpen(s, "radius.example", sizeof("radius.example")));
+
+    /* ---- Default ALWAYS: no trusted time refuses, dates are checked ---- */
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, false, 0, &code) == -1);
+    SSF_ASSERT(strstr(_utWarn, "No trusted time") != NULL);
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, now, &code) == 1);
+    SSF_ASSERT(_utWarn[0] == 0);
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, late, &code) == 0);
+    SSF_ASSERT(code == SSF_X509_VERIFY_ERR_EXPIRED);
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, early, &code) == 0);
+    SSF_ASSERT(code == SSF_X509_VERIFY_ERR_NOT_YET_VALID);
+
+    /* ---- Set only when idle ---- */
+    SSF_ASSERT_TEST(SSFTLSCSetValidityPolicy(s, SSF_TLSC_VALIDITY_NEVER));
+    t->close(t);
+
+    /* ---- IF_TIME_KNOWN: no time skips the dates with a warning, a known time checks them ---- */
+    SSFTLSCSetValidityPolicy(s, SSF_TLSC_VALIDITY_IF_TIME_KNOWN);
+    SSF_ASSERT(_SSFTLSCUTNoNameOpen(s, "radius.example", sizeof("radius.example")));
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, false, 0, &code) == 1);
+    SSF_ASSERT(strstr(_utWarn, "NOT checked") != NULL);
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, false, late, &code) == 1);
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, now, &code) == 1);
+    SSF_ASSERT(_utWarn[0] == 0);
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, late, &code) == 0);
+    SSF_ASSERT(code == SSF_X509_VERIFY_ERR_EXPIRED);
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, early, &code) == 0);
+    SSF_ASSERT(code == SSF_X509_VERIFY_ERR_NOT_YET_VALID);
+    t->close(t);
+
+    /* ---- NEVER: dates are never checked, with a warning; kept across connections ---- */
+    SSFTLSCSetValidityPolicy(s, SSF_TLSC_VALIDITY_NEVER);
+    SSF_ASSERT(_SSFTLSCUTNoNameOpen(s, "radius.example", sizeof("radius.example")));
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, false, 0, &code) == 1);
+    SSF_ASSERT(strstr(_utWarn, "NOT checked") != NULL);
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, late, &code) == 1);
+    SSF_ASSERT(strstr(_utWarn, "NOT checked") != NULL);
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, early, &code) == 1);
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, now, &code) == 1);
+    t->close(t);
+    SSF_ASSERT(_SSFTLSCUTNoNameOpen(s, "radius.example", sizeof("radius.example")));
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, late, &code) == 1);
+    t->close(t);
+
+    /* ---- NEVER still checks everything else: the server name ---- */
+    SSF_ASSERT(_SSFTLSCUTNoNameOpen(s, "other.example", sizeof("other.example")));
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, false, 0, &code) == 0);
+    SSF_ASSERT(code == SSF_X509_VERIFY_ERR_HOSTNAME);
+    t->close(t);
+
+    /* ---- NEVER still checks everything else: an unknown issuer ---- */
+    {
+        static uint8_t other[SSF_X509_CONFIG_MAX_CERT_SIZE];
+        const uint8_t *otherChain[1];
+        uint32_t otherLen[1];
+
+        otherLen[0] = _SSFTLSCUTSelfSigned("radius.example", other, sizeof(other));
+        otherChain[0] = other;
+        SSF_ASSERT(_SSFTLSCUTNoNameOpen(s, "radius.example", sizeof("radius.example")));
+        SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, otherChain, otherLen, true, late, &code) == 0);
+        SSF_ASSERT(code == SSF_X509_VERIFY_ERR_UNKNOWN_CA);
+        t->close(t);
+    }
+
+    /* ---- Back to ALWAYS ---- */
+    SSFTLSCSetValidityPolicy(s, SSF_TLSC_VALIDITY_ALWAYS);
+    SSF_ASSERT(_SSFTLSCUTNoNameOpen(s, "radius.example", sizeof("radius.example")));
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, false, 0, &code) == -1);
+    SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, late, &code) == 0);
+    t->close(t);
+
+    /* ---- DBC ---- */
+    {
+        static SSFTLSCSession_t blank;
+
+        SSF_ASSERT_TEST(SSFTLSCSetValidityPolicy(NULL, SSF_TLSC_VALIDITY_NEVER));
+        SSF_ASSERT_TEST(SSFTLSCSetValidityPolicy(&blank, SSF_TLSC_VALIDITY_NEVER));
+        SSF_ASSERT_TEST(SSFTLSCSetValidityPolicy(s, SSF_TLSC_VALIDITY_MAX));
+    }
+    SSFTLSCDeInit(s);
+}
+#endif /* SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT */
 #endif /* _UT_TLSC_P256_CLIENT && SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -7145,6 +7273,9 @@ void SSFTLSCUnitTest(void)
     _SSFTLSCUTExporter();
 #if _UT_TLSC_P256_CLIENT && (SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME == 1)
     _SSFTLSCUTNoServerName();
+#if SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1
+    _SSFTLSCUTValidityPolicy();
+#endif
 #endif
 
     /* ---- Init: the session is a transport over ssfnetsock ---- */

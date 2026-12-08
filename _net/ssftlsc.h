@@ -87,6 +87,15 @@ typedef enum
     SSF_TLSC_HS_ERROR,
 } SSFTLSCHandshakeState_t;
 
+/* When the server chain's validity periods (dates) are checked; see SSFTLSCSetValidityPolicy() */
+typedef enum
+{
+    SSF_TLSC_VALIDITY_ALWAYS = 0,    /* Default: checked; no trusted time fails the handshake */
+    SSF_TLSC_VALIDITY_IF_TIME_KNOWN, /* Checked with a trusted time, skipped (warned) without */
+    SSF_TLSC_VALIDITY_NEVER,         /* Never checked (warned): expired certificates accepted */
+    SSF_TLSC_VALIDITY_MAX,
+} SSFTLSCValidityPolicy_t;
+
 /* Forward declaration for self-reference in crypto work struct */
 struct SSFTLSCSession;
 
@@ -108,6 +117,7 @@ typedef struct SSFTLSCCryptoWork
     const char *hostname;
     uint64_t nowUnixSec;
     bool nowValid;                   /* nowUnixSec came from a set RTC */
+    bool checkDates;                 /* Validity periods are checked, at nowUnixSec */
     bool chainVerifyOk;
     SSFX509VerifyErr_t chainVerifyErr;    /* Why chain verification failed */
 
@@ -232,6 +242,7 @@ typedef struct SSFTLSCSession
     SSFTLSCTrustStore_t trust;
     bool allowUnauthenticated;       /* Opt-in: connect with no trust anchors (test use only) */
     bool allowNoServerName;          /* Opt-in: open with an empty host, no SNI, no name check */
+    SSFTLSCValidityPolicy_t validityPolicy;   /* Opt-out of date checks; default ALWAYS */
 
     /* Client certificate (SSFTLSCSetClientCert), caller memory kept across connections */
     const uint8_t *const *clientChainDer;
@@ -340,6 +351,16 @@ void SSFTLSCSetNoServerName(SSFTLSCSession_t *session, bool allow);
     } while (0)
 #endif
 
+#if SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1
+/* Sets when the server chain's validity periods are checked: ALWAYS, IF_TIME_KNOWN or NEVER */
+void SSFTLSCSetValidityPolicy(SSFTLSCSession_t *session, SSFTLSCValidityPolicy_t policy);
+#else
+/* Compiled out (SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT is 0): any call is a compile error */
+#define SSFTLSCSetValidityPolicy(session, policy) do { \
+    typedef char SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT_is_0_date_checks_always_on[-1]; \
+    } while (0)
+#endif
+
 /* Longest exporter label and output accepted by SSFTLSCExportKeyingMaterial() */
 #define SSF_TLSC_EXPORT_MAX_LABEL_LEN (249u)
 #define SSF_TLSC_EXPORT_MAX_OUT_LEN (255u)
@@ -392,7 +413,8 @@ bool _SSFTLSCSaveLeafKeyForTest(SSFTLSCSession_t *session, const uint8_t *der, u
 uint8_t _SSFTLSCChainAlertForTest(SSFX509VerifyCode_t code);
 bool _SSFTLSCVerifyChainForTest(SSFTLSCSession_t *session, const uint8_t **chainDer,
                                 const uint32_t *chainDerLen, uint8_t chainLen,
-                                uint64_t nowUnixSec, SSFX509VerifyErr_t *errOut);
+                                bool nowValid, uint64_t nowUnixSec,
+                                SSFX509VerifyErr_t *errOut);
 bool _SSFTLSCParseEncryptedExtensionsForTest(const uint8_t *body, size_t bodyLen,
                                              uint8_t *alertOut);
 void _SSFTLSCInjectClientHelloForTest(const uint8_t *chOpt, size_t chLen,

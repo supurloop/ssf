@@ -26,6 +26,15 @@ extern "C" {
 #endif
 #endif
 
+/* 1 compiles in SSFTLSCSetValidityPolicy(), 0 compiles it out; defaults to 1 only for unit test */
+#ifndef SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT
+#if SSF_CONFIG_TLSC_UNIT_TEST == 1
+#define SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT (1u)
+#else
+#define SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT (0u)
+#endif
+#endif
+
 /* Largest record plaintext received in bytes, advertised as record_size_limit, 64..16384 */
 #ifndef SSF_TLSC_CONFIG_MAX_RECV_RECORD
 #define SSF_TLSC_CONFIG_MAX_RECV_RECORD (16384u)

@@ -4343,8 +4343,8 @@ static bool _SSFX509IsKnownExtension(const uint8_t *oidRaw, uint32_t oidRawLen)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if cert passes the per-certificate path checks, else false with *errOut set.     */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509PathCertCheck(const SSFX509Cert_t *cert, uint8_t idx, uint64_t nowUnixSec,
-                                  SSFX509VerifyErr_t *errOut)
+static bool _SSFX509PathCertCheck(const SSFX509Cert_t *cert, uint8_t idx,
+                                  const uint64_t *nowUnixSecOpt, SSFX509VerifyErr_t *errOut)
 {
     SSF_REQUIRE(cert != NULL);
     SSF_REQUIRE(errOut != NULL);
@@ -4384,15 +4384,15 @@ static bool _SSFX509PathCertCheck(const SSFX509Cert_t *cert, uint8_t idx, uint64
         return false;
     }
 
-    /* Is it within its validity period at nowUnixSec? */
-    if (!SSFX509IsValid(cert, nowUnixSec))
+    /* Is there a time, and is it outside the validity period? */
+    if ((nowUnixSecOpt != NULL) && (!SSFX509IsValid(cert, *nowUnixSecOpt)))
     {
-        /* No */
+        /* Yes */
         SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
             "Chain: cert[%u] not valid at time %llu (notBefore=%llu notAfter=%llu)", idx,
-            (unsigned long long)nowUnixSec, (unsigned long long)cert->notBefore,
+            (unsigned long long)*nowUnixSecOpt, (unsigned long long)cert->notBefore,
             (unsigned long long)cert->notAfter);
-        _SSF_X509_VERIFY_FAIL(errOut, (nowUnixSec < cert->notBefore) ?
+        _SSF_X509_VERIFY_FAIL(errOut, (*nowUnixSecOpt < cert->notBefore) ?
                               SSF_X509_VERIFY_ERR_NOT_YET_VALID : SSF_X509_VERIFY_ERR_EXPIRED,
                               idx);
         return false;
@@ -4405,7 +4405,7 @@ static bool _SSFX509PathCertCheck(const SSFX509Cert_t *cert, uint8_t idx, uint64
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509FindAnchor(const SSFX509Cert_t *cert, const uint8_t **trustDer,
                                const uint32_t *trustDerLen, uint8_t trustCount,
-                               uint64_t nowUnixSec, SSFX509Cert_t *anchor)
+                               const uint64_t *nowUnixSecOpt, SSFX509Cert_t *anchor)
 {
     uint8_t j;
 
@@ -4419,7 +4419,7 @@ static bool _SSFX509FindAnchor(const SSFX509Cert_t *cert, const uint8_t **trustD
         SSF_REQUIRE(trustDer[j] != NULL);
         if (!SSFX509Parse(trustDer[j], trustDerLen[j], anchor)) continue;
         if (!_SSFX509NameEquals(&cert->issuer, &anchor->subject)) continue;
-        if (!SSFX509IsValid(anchor, nowUnixSec)) continue;
+        if ((nowUnixSecOpt != NULL) && (!SSFX509IsValid(anchor, *nowUnixSecOpt))) continue;
         if (!SSFX509CheckSKIDAKID(cert, anchor)) continue;
         if (SSFX509VerifyCertSignature(cert, anchor)) return true;
     }
@@ -4451,14 +4451,14 @@ static bool _SSFX509ParsePathCert(const uint8_t **chainDer, const uint32_t *chai
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if chainDer[0] validates to a trust anchor for purpose, else false.              */
+/* Returns true if chainDer[0] validates to a trust anchor for purpose; no time skips the dates. */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFX509VerifyChainPurpose(const uint8_t **chainDer, const uint32_t *chainDerLen,
-                               uint8_t chainLen,
-                               const uint8_t **trustDer, const uint32_t *trustDerLen,
-                               uint8_t trustCount, SSFX509Purpose_t purpose,
-                               const char *hostnameStrOpt, uint64_t nowUnixSec,
-                               SSFX509VerifyErr_t *errOut)
+bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
+                          uint8_t chainLen,
+                          const uint8_t **trustDer, const uint32_t *trustDerLen,
+                          uint8_t trustCount, SSFX509Purpose_t purpose,
+                          const char *hostnameStrOpt, const uint64_t *nowUnixSecOpt,
+                          SSFX509VerifyErr_t *errOut)
 {
     SSFX509Cert_t slot[2];
     SSFX509Cert_t *subj = &slot[0];
@@ -4503,7 +4503,7 @@ bool SSFX509VerifyChainPurpose(const uint8_t **chainDer, const uint32_t *chainDe
         _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_PARSE, 0u);
         return false;
     }
-    if (!_SSFX509PathCertCheck(subj, 0u, nowUnixSec, errOut)) return false;
+    if (!_SSFX509PathCertCheck(subj, 0u, nowUnixSecOpt, errOut)) return false;
 
     /* Build the path up from the leaf; *subj holds its top, each candidate is parsed into *iss */
     path[0] = 0u;
@@ -4517,7 +4517,7 @@ bool SSFX509VerifyChainPurpose(const uint8_t **chainDer, const uint32_t *chainDe
         SSFX509VerifyErr_t best;
 
         /* Did a trust anchor issue cur? */
-        if (_SSFX509FindAnchor(subj, trustDer, trustDerLen, trustCount, nowUnixSec, iss))
+        if (_SSFX509FindAnchor(subj, trustDer, trustDerLen, trustCount, nowUnixSecOpt, iss))
         {
             /* Yes, the path is complete, and *iss holds the anchor from here on */
             break;
@@ -4547,7 +4547,7 @@ bool SSFX509VerifyChainPurpose(const uint8_t **chainDer, const uint32_t *chainDe
                 continue;
             }
             /* Does the candidate fail its own checks? */
-            if (!_SSFX509PathCertCheck(iss, j, nowUnixSec, &err))
+            if (!_SSFX509PathCertCheck(iss, j, nowUnixSecOpt, &err))
             {
                 /* Yes, is no more specific reason recorded? */
                 if (rank < 3u)
@@ -4788,6 +4788,20 @@ bool SSFX509VerifyChainPurpose(const uint8_t **chainDer, const uint32_t *chainDe
         }
     }
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if chainDer[0] validates to a trust anchor for purpose at nowUnixSec.            */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509VerifyChainPurpose(const uint8_t **chainDer, const uint32_t *chainDerLen,
+                               uint8_t chainLen,
+                               const uint8_t **trustDer, const uint32_t *trustDerLen,
+                               uint8_t trustCount, SSFX509Purpose_t purpose,
+                               const char *hostnameStrOpt, uint64_t nowUnixSec,
+                               SSFX509VerifyErr_t *errOut)
+{
+    return SSFX509VerifyChainEx(chainDer, chainDerLen, chainLen, trustDer, trustDerLen,
+                                trustCount, purpose, hostnameStrOpt, &nowUnixSec, errOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */

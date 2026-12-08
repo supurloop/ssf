@@ -1703,23 +1703,69 @@ static void _SSFTLSCVerifyChainWork(void *ctx)
     if (w->hostname[0] != '\0')
     {
         /* Yes */
-        w->chainVerifyOk = SSFX509VerifyChain(w->chainDerPtrs, w->chainDerLens, w->chainLen,
-                                               w->session->trust.caDer,
-                                               w->session->trust.caDerLen,
-                                               w->session->trust.count,
-                                               w->hostname, w->nowUnixSec, &w->chainVerifyErr);
+        w->chainVerifyOk = SSFX509VerifyChainEx(w->chainDerPtrs, w->chainDerLens, w->chainLen,
+                                                w->session->trust.caDer,
+                                                w->session->trust.caDerLen,
+                                                w->session->trust.count,
+                                                SSF_X509_PURPOSE_SERVER_AUTH, w->hostname,
+                                                w->checkDates ? &w->nowUnixSec : NULL,
+                                                &w->chainVerifyErr);
     }
     else
     {
         /* No, by opt-in only: the chain is verified for a server of any name */
         SSF_REQUIRE(w->session->allowNoServerName);
-        w->chainVerifyOk = SSFX509VerifyChainPurpose(w->chainDerPtrs, w->chainDerLens,
-                                                      w->chainLen, w->session->trust.caDer,
-                                                      w->session->trust.caDerLen,
-                                                      w->session->trust.count,
-                                                      SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME,
-                                                      NULL, w->nowUnixSec, &w->chainVerifyErr);
+        w->chainVerifyOk = SSFX509VerifyChainEx(w->chainDerPtrs, w->chainDerLens, w->chainLen,
+                                                w->session->trust.caDer,
+                                                w->session->trust.caDerLen,
+                                                w->session->trust.count,
+                                                SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL,
+                                                w->checkDates ? &w->nowUnixSec : NULL,
+                                                &w->chainVerifyErr);
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: applies the validity policy; false if it needs a trusted time and there is none.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCValidityDecide(SSFTLSCSession_t *s)
+{
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(s->validityPolicy < SSF_TLSC_VALIDITY_MAX);
+
+    /* Are dates never checked? */
+    if (s->validityPolicy == SSF_TLSC_VALIDITY_NEVER)
+    {
+        /* Yes, by opt-out only */
+        s->cryptoWork.checkDates = false;
+        _SSF_TLSC_CERT_WARN(&s->trace, "Certificate validity periods NOT checked (validity "
+                            "policy NEVER): expired certificates are accepted");
+    }
+    /* No, is there a trusted time to check them at? */
+    else if (s->cryptoWork.nowValid)
+    {
+        /* Yes */
+        s->cryptoWork.checkDates = true;
+    }
+    /* No, may they be skipped without one? */
+    else if (s->validityPolicy == SSF_TLSC_VALIDITY_IF_TIME_KNOWN)
+    {
+        /* Yes, by opt-out only */
+        s->cryptoWork.checkDates = false;
+        _SSF_TLSC_CERT_WARN(&s->trace, "No trusted time: certificate validity periods NOT "
+                            "checked (validity policy IF_TIME_KNOWN)");
+    }
+    else
+    {
+        /* No, without a trusted time validity cannot be checked */
+        s->cryptoWork.checkDates = false;
+        SSF_TLS_TRACE_CERT_ERROR(&s->trace,
+                                 "No trusted time (RTC unreadable or before "
+                                 "SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC): cannot "
+                                 "check certificate validity");
+        return false;
+    }
+    return true;
 }
 
 
@@ -3689,6 +3735,7 @@ static void _SSFTLSCReset(SSFTLSCSession_t *s)
     SSFTLSTraceCtx_t trace;
     bool allowUnauthenticated;
     bool allowNoServerName;
+    SSFTLSCValidityPolicy_t validityPolicy;
     const uint8_t *const *clientChainDer;
     const uint32_t *clientChainLens;
     const SSFPKey_t *clientKey;
@@ -3706,6 +3753,7 @@ static void _SSFTLSCReset(SSFTLSCSession_t *s)
     trace = s->trace;
     allowUnauthenticated = s->allowUnauthenticated;
     allowNoServerName = s->allowNoServerName;
+    validityPolicy = s->validityPolicy;
     clientChainDer = s->clientChainDer;
     clientChainLens = s->clientChainLens;
     clientKey = s->clientKey;
@@ -3724,6 +3772,7 @@ static void _SSFTLSCReset(SSFTLSCSession_t *s)
     s->trace = trace;
     s->allowUnauthenticated = allowUnauthenticated;
     s->allowNoServerName = allowNoServerName;
+    s->validityPolicy = validityPolicy;
     s->clientChainDer = clientChainDer;
     s->clientChainLens = clientChainLens;
     s->clientKey = clientKey;
@@ -3892,13 +3941,9 @@ static SSFNetIOResult_t _SSFTLSCDrive(SSFTLSCSession_t *s)
                 return _SSFTLSCFail(s);
 #endif
             }
-            else if (s->cryptoWork.nowValid == false)
+            else if (!_SSFTLSCValidityDecide(s))
             {
-                /* No, but without a trusted time validity cannot be checked */
-                SSF_TLS_TRACE_CERT_ERROR(&s->trace,
-                                         "No trusted time (RTC unreadable or before "
-                                         "SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC): cannot "
-                                         "check certificate validity");
+                /* No, but the policy needs a trusted time and there is none */
                 _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_INTERNAL_ERROR);
                 return _SSFTLSCFail(s);
             }
@@ -4564,6 +4609,20 @@ void SSFTLSCSetNoServerName(SSFTLSCSession_t *session, bool allow)
 }
 #endif /* SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME */
 
+#if SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Sets when the server chain's validity periods are checked; kept across connections.           */
+/* --------------------------------------------------------------------------------------------- */
+void SSFTLSCSetValidityPolicy(SSFTLSCSession_t *session, SSFTLSCValidityPolicy_t policy)
+{
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(session->magic == SSF_TLSC_MAGIC);
+    SSF_REQUIRE(session->hsState == SSF_TLSC_HS_IDLE);
+    SSF_REQUIRE(policy < SSF_TLSC_VALIDITY_MAX);
+    session->validityPolicy = policy;
+}
+#endif /* SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if outLen bytes of TLS-Exporter keying material were written to out, else false. */
 /* --------------------------------------------------------------------------------------------- */
@@ -4614,7 +4673,7 @@ bool SSFTLSCExportKeyingMaterial(SSFTLSCSession_t *session, const char *labelStr
 /* --------------------------------------------------------------------------------------------- */
 bool _SSFTLSCVerifyChainForTest(SSFTLSCSession_t *session, const uint8_t **chainDer,
                                 const uint32_t *chainDerLen, uint8_t chainLen,
-                                uint64_t nowUnixSec, SSFX509VerifyErr_t *errOut)
+                                bool nowValid, uint64_t nowUnixSec, SSFX509VerifyErr_t *errOut)
 {
     SSFTLSCCryptoWork_t *w;
     uint8_t i;
@@ -4636,6 +4695,15 @@ bool _SSFTLSCVerifyChainForTest(SSFTLSCSession_t *session, const uint8_t **chain
     w->session = session;
     w->hostname = session->hsHostname;
     w->nowUnixSec = nowUnixSec;
+    w->nowValid = nowValid;
+    /* Does the policy refuse to verify without a trusted time? */
+    if (!_SSFTLSCValidityDecide(session))
+    {
+        /* Yes, reported as a failure with no chain error */
+        errOut->code = SSF_X509_VERIFY_OK;
+        errOut->certIdx = 0;
+        return false;
+    }
     _SSFTLSCVerifyChainWork(w);
     *errOut = w->chainVerifyErr;
     return w->chainVerifyOk;

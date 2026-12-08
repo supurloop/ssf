@@ -488,6 +488,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | [e.g.](#ex-verify-sig) | [`bool SSFX509VerifyCertSignature(cert, issuer)`](#ssfx509verifycertsignature) | Verify `cert`'s signature with `issuer`'s public key |
 | [e.g.](#ex-verify-chain) | [`bool SSFX509VerifyChain(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, hostnameStr, nowUnixSec, errOut)`](#ssfx509verifychain) | Full RFC 5280 path validation plus hostname match |
 | | [`bool SSFX509VerifyChainPurpose(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSec, errOut)`](#ssfx509verifychainpurpose) | Path validation for TLS server authentication (with or without a hostname) or code signing |
+| | [`bool SSFX509VerifyChainEx(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSecOpt, errOut)`](#ssfx509verifychainex) | As `SSFX509VerifyChainPurpose()`, with the validity-period checks optional |
 | [e.g.](#ex-trace) | [`void SSFX509SetTraceCtx(fnOpt, userCtxOpt)`](#ssfx509settracectx) | Install the diagnostic trace callback |
 | | [`bool SSFX509MatchIPAddress(hostnameStr, sanIP, sanIPLen)`](#ssfx509matchipaddress) | Match a dotted-decimal IPv4 string against an `iPAddress` SAN |
 | | [`bool SSFX509CheckSKIDAKID(cert, issuer)`](#ssfx509checkskidakid) | AKID / SKID consistency between a cert and its issuer |
@@ -1135,6 +1136,41 @@ The remaining parameters are those of [`SSFX509VerifyChain()`](#ssfx509verifycha
 
 **Returns:** `true` if every check passes; `false` at the first failure, which `errOut` names
 (see [Verification errors](#verify-errors)).
+
+---
+
+<a id="ssfx509verifychainex"></a>
+
+### [↑](#functions-verify) [`bool SSFX509VerifyChainEx()`](#functions-verify)
+
+```c
+bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
+                          uint8_t chainLen,
+                          const uint8_t **trustDer, const uint32_t *trustDerLen,
+                          uint8_t trustCount, SSFX509Purpose_t purpose,
+                          const char *hostnameStrOpt, const uint64_t *nowUnixSecOpt,
+                          SSFX509VerifyErr_t *errOut);
+```
+
+[`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose) with the time passed by pointer.
+With `nowUnixSecOpt` non-`NULL` it is exactly `SSFX509VerifyChainPurpose()` at
+`*nowUnixSecOpt`, which is how that function and [`SSFX509VerifyChain()`](#ssfx509verifychain)
+are implemented. With `nowUnixSecOpt` `NULL` no validity period is checked: not the leaf's, an
+intermediate's or the trust anchor's, so an expired or not-yet-valid certificate is accepted and
+`SSF_X509_VERIFY_ERR_EXPIRED` and `SSF_X509_VERIFY_ERR_NOT_YET_VALID` are never returned. Every
+other check still runs.
+
+Skipping the dates is a real weakening: a certificate, and so its private key, stays usable
+forever after it expires, including one whose key was retired or leaked. Use it only where the
+time cannot be known and the product has decided to accept that, as
+[`ssftlsc`](../_net/README.md) does after `SSFTLSCSetValidityPolicy()`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `nowUnixSecOpt` | in (opt) | `const uint64_t *` | Time to check validity periods at, in Unix seconds, or `NULL` to check none. |
+
+The remaining parameters, preconditions and return value are those of
+[`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose).
 
 ---
 

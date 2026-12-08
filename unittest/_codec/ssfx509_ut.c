@@ -8409,6 +8409,14 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, "x", now,
                                       &_utVErr) == false);
         _UT_VERR(ERR_EXPIRED, 1u);
+        SSF_ASSERT(SSFX509VerifyChainEx(chain, chainLen, 2u, trust, trustLen, 1u,
+                                        SSF_X509_PURPOSE_SERVER_AUTH, "x", NULL,
+                                        &_utVErr) == true);
+        _UT_VERR(OK, 0u);
+        SSF_ASSERT(SSFX509VerifyChainEx(chain, chainLen, 2u, trust, trustLen, 1u,
+                                        SSF_X509_PURPOSE_SERVER_AUTH, "x", &now,
+                                        &_utVErr) == false);
+        _UT_VERR(ERR_EXPIRED, 1u);
 
         /* Intermediate not yet valid at now */
         p.notAfter = 2000000000ull;
@@ -8419,6 +8427,10 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, "x", now,
                                       &_utVErr) == false);
         _UT_VERR(ERR_NOT_YET_VALID, 1u);
+        SSF_ASSERT(SSFX509VerifyChainEx(chain, chainLen, 2u, trust, trustLen, 1u,
+                                        SSF_X509_PURPOSE_SERVER_AUTH, "x", NULL,
+                                        &_utVErr) == true);
+        _UT_VERR(OK, 0u);
 
         /* The same intermediate inside its window verifies */
         p.notBefore = 1700000000ull;
@@ -8444,6 +8456,14 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, "x", now,
                                       &_utVErr) == false);
         _UT_VERR(ERR_UNKNOWN_CA, 1u);
+        SSF_ASSERT(SSFX509VerifyChainEx(chain, chainLen, 2u, trust, trustLen, 1u,
+                                        SSF_X509_PURPOSE_SERVER_AUTH, "x", NULL,
+                                        &_utVErr) == true);
+        _UT_VERR(OK, 0u);
+        SSF_ASSERT(SSFX509VerifyChainEx(chain, chainLen, 2u, trust, trustLen, 1u,
+                                        SSF_X509_PURPOSE_SERVER_AUTH, "nope", NULL,
+                                        &_utVErr) == false);
+        _UT_VERR(ERR_HOSTNAME, 0u);
         SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 2u, trust, trustLen, 1u, "x", now - 2u,
                                       &_utVErr)
                    == true); _UT_VERR(OK, 0u);
@@ -10189,11 +10209,38 @@ void SSFX509UnitTest(void)
                                              SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL,
                                              2000000001ull, &_utVErr) == false);
         _UT_VERR(ERR_EXPIRED, 0u);
+
+        /* No time: an expired or not-yet-valid leaf (and anchor) verifies; nothing else skips */
+        {
+            const uint64_t late = 2000000001ull;
+            const uint64_t early = 1ull;
+
+            SSF_ASSERT(SSFX509VerifyChainEx(chain, chainLen, 2u, trust, trustLen, 1u,
+                                            SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, NULL,
+                                            &_utVErr) == true);
+            _UT_VERR(OK, 0u);
+            SSF_ASSERT(SSFX509VerifyChainEx(chain, chainLen, 2u, trust, trustLen, 1u,
+                                            SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, &late,
+                                            &_utVErr) == false);
+            _UT_VERR(ERR_EXPIRED, 0u);
+            SSF_ASSERT(SSFX509VerifyChainEx(chain, chainLen, 2u, trust, trustLen, 1u,
+                                            SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, &early,
+                                            &_utVErr) == false);
+            _UT_VERR(ERR_NOT_YET_VALID, 0u);
+            SSF_ASSERT(SSFX509VerifyChainEx(chain, chainLen, 2u, trust, trustLen, 1u,
+                                            SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, &now,
+                                            &_utVErr) == true);
+            _UT_VERR(OK, 0u);
+        }
         p.issuer.cn = "other";
         _LEAF();
         SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 2u, trust, trustLen, 1u,
                                              SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, now,
                                              &_utVErr) == false);
+        _UT_VERR(ERR_UNKNOWN_CA, 0u);
+        SSF_ASSERT(SSFX509VerifyChainEx(chain, chainLen, 2u, trust, trustLen, 1u,
+                                        SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, NULL,
+                                        &_utVErr) == false);
         _UT_VERR(ERR_UNKNOWN_CA, 0u);
         p.issuer.cn = "ca";
         _LEAF();
@@ -10201,6 +10248,10 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 2u, trust, trustLen, 1u,
                                              SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, now,
                                              &_utVErr) == false);
+        _UT_VERR(ERR_SIGNATURE, 0u);
+        SSF_ASSERT(SSFX509VerifyChainEx(chain, chainLen, 2u, trust, trustLen, 1u,
+                                        SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, NULL,
+                                        &_utVErr) == false);
         _UT_VERR(ERR_SIGNATURE, 0u);
 
         /* Server auth with any name: an EKU, when present, must still allow serverAuth */
@@ -10217,6 +10268,10 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 2u, trust, trustLen, 1u,
                                              SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, now,
                                              &_utVErr) == false);
+        _UT_VERR(ERR_EKU, 0u);
+        SSF_ASSERT(SSFX509VerifyChainEx(chain, chainLen, 2u, trust, trustLen, 1u,
+                                        SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, NULL,
+                                        &_utVErr) == false);
         _UT_VERR(ERR_EKU, 0u);
         p.ekuClientAuth = false;
         p.ekuCodeSigning = true;
@@ -10270,6 +10325,21 @@ void SSFX509UnitTest(void)
         SSF_ASSERT_TEST(SSFX509VerifyChainPurpose(self, selfLen, 1u, self, selfLen, 1u,
                                                   SSF_X509_PURPOSE_MAX, NULL,
                                                   parsed.notBefore + 1u, &_utVErr));
+        SSF_ASSERT(SSFX509VerifyChainEx(self, selfLen, 1u, self, selfLen, 1u,
+                                        SSF_X509_PURPOSE_SERVER_AUTH, "test.ssf.local", NULL,
+                                        &_utVErr) == true);
+        _UT_VERR(OK, 0u);
+        SSF_ASSERT_TEST(SSFX509VerifyChainEx(self, selfLen, 1u, self, selfLen, 1u,
+                                             SSF_X509_PURPOSE_SERVER_AUTH, NULL, NULL,
+                                             &_utVErr));
+        SSF_ASSERT_TEST(SSFX509VerifyChainEx(self, selfLen, 1u, self, selfLen, 1u,
+                                             SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, "x", NULL,
+                                             &_utVErr));
+        SSF_ASSERT_TEST(SSFX509VerifyChainEx(NULL, selfLen, 1u, self, selfLen, 1u,
+                                             SSF_X509_PURPOSE_CODE_SIGNING, NULL, NULL,
+                                             &_utVErr));
+        SSF_ASSERT_TEST(SSFX509VerifyChainEx(self, selfLen, 1u, self, selfLen, 1u,
+                                             SSF_X509_PURPOSE_CODE_SIGNING, NULL, NULL, NULL));
     }
 
     /* ---- AUDIT RSA-10: RSA-1024, e = 1 and even e keys are refused, 2048-bit e = 3 passes ---- */

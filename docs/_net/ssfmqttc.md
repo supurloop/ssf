@@ -2,14 +2,10 @@
 
 [SSF](../../README.md) | [Network](../../_net/README.md)
 
-A single-connection, non-blocking MQTT 3.1.1 client for QoS 0 and QoS 1. The client owns one
-connection to one broker, keeps it alive, re-establishes it after any failure, delivers inbound
-publishes to the application one at a time, and reports completion of outbound publishes.
-
-The application supplies a transport ([`ssfnet.h`](../../_net/ssfnet.h)), a set of fixed-size packet
-buffers, two callbacks, and a table of options including the subscription set. Protocol logic
-and timers run on the [ssfsm](../../_fsm/README.md) state machine; transport I/O and delivery to
-the application run in `SSFMQTTCTask()`. Both are driven from one application loop on one thread.
+Single-connection, non-blocking MQTT 3.1.1 client for QoS 0 and 1. Once started it connects,
+subscribes, keeps the connection alive and reconnects after any failure; inbound publishes go
+to a callback one at a time. Runs on [ssfsm](../../_fsm/README.md) over an
+[`ssfnet.h`](../../_net/ssfnet.h) transport, from one application loop.
 
 <!-- doccheck: include ssfmqttc.h ssfsm.h ssfnetsock.h -->
 
@@ -20,135 +16,67 @@ the application run in `SSFMQTTCTask()`. Both are driven from one application lo
 ## [↑](#ssfmqttc--mqtt-311-client) Dependencies
 
 - [`ssfport.h`](../../ssfport.h), [`ssf.h`](../../ssf.h), [`ssfassert.h`](../../ssfassert.h)
-- [`_fsm/ssfsm.h`](../../_fsm/ssfsm.h) — state machine and timers. `SSFSMInit()` must be called
-  before `SSFMQTTCInit()`. `SSF_SM_MQTTC` must be in `SSFSMList_t` and the `SSF_SM_EVENT_MQTTC_*`
-  ids in `SSFSMEventList_t`, both in [`_opt/ssfsm_opt.h`](../../_opt/ssfsm_opt.h)
+- [`_fsm/ssfsm.h`](../../_fsm/ssfsm.h) — call `SSFSMInit()` first; `SSF_SM_MQTTC` and the
+  `SSF_SM_EVENT_MQTTC_*` ids must be listed in [`_opt/ssfsm_opt.h`](../../_opt/ssfsm_opt.h)
 - [`_struct/ssfmpool.h`](../../_struct/ssfmpool.h), [`_struct/ssfll.h`](../../_struct/ssfll.h) — packet pools and queues
-- [`_codec/ssfstr.h`](../../_codec/ssfstr.h) — bounded string length checks
-- [`_codec/ssfutf8.h`](../_codec/ssfutf8.md) — UTF-8 validation of strings sent and topics received
-- [`_crypto/ssfcrypt.h`](../_crypto/ssfcrypt.md) — `SSFCryptSecureZero()`: freed packet blocks and
-  the framing buffer are wiped (see [Buffers](#buffers))
-- [`ssfmqttpkt.h`](../../_net/ssfmqttpkt.h) — packet codec; also defines `SSFMQTTCQoS_t` and `SSFMQTTPktSub_t`
-- [`ssfnet.h`](../../_net/ssfnet.h) — transport interface; [`ssfnetsock.h`](../../_net/ssfnetsock.h) is the hosted TCP implementation,
-  [`ssftlsc.h`](../../_net/ssftlsc.h) adds TLS, and [`ssfnetws.h`](ssfnetws.md) carries MQTT over WebSockets
-  (MQTT 3.1.1 section 6) on either
-- [`_opt/ssfmqttc_opt.h`](../../_opt/ssfmqttc_opt.h) (aggregated through `ssfoptions.h`)
+- [`_codec/ssfstr.h`](../../_codec/ssfstr.h), [`_codec/ssfutf8.h`](../_codec/ssfutf8.md) — string checks
+- [`_crypto/ssfcrypt.h`](../_crypto/ssfcrypt.md) — wiping freed buffers
+- [`ssfmqttpkt.h`](../../_net/ssfmqttpkt.h) — packet codec; defines `SSFMQTTCQoS_t` and `SSFMQTTPktSub_t`
+- [`ssfnet.h`](../../_net/ssfnet.h) — transport: [`ssfnetsock.h`](../../_net/ssfnetsock.h) (TCP),
+  [`ssftlsc.h`](../../_net/ssftlsc.h) (TLS), [`ssfnetws.h`](ssfnetws.md) (WebSockets, MQTT §6)
+- [`_opt/ssfmqttc_opt.h`](../../_opt/ssfmqttc_opt.h)
 
 <a id="design"></a>
 
 ## [↑](#ssfmqttc--mqtt-311-client) Design
 
-- **One connection.** The client is a singleton. All calls come from the thread that runs
-  `SSFSMTask()` and `SSFMQTTCTask()`.
-- **Clean session only.** Every CONNECT requests a clean session.
-- **UTF-8 strings.** Topic names, filters, the client id and the user name are UTF-8 (1.5.3).
-  What the client sends must be well-formed UTF-8 (RFC 3629, checked with
-  [`ssfutf8`](../_codec/ssfutf8.md)) without U+0000, the controls U+0001 to U+001F and U+007F to
-  U+009F, or a noncharacter (U+FDD0 to U+FDEF, U+xFFFE, U+xFFFF): a broker must close the
-  connection on the first two and may close on the others, so the client never sends any of
-  them. Any other text, `café`, `中文` or an emoji, is accepted; U+FEFF is data, never stripped
-  (1.5.3-3). Topic names may not hold the wildcards `+` or `#` (3.3.2.1), and filters must place
-  them correctly (4.7.1). A bad topic makes `TxPublish()` return `false`; a bad Start string
-  asserts. The password is binary and unrestricted. Every received topic is checked: ill-formed
-  UTF-8, U+0000 or a wildcard ends the connection with `PROTOCOL` (1.5.3-1, -2; wildcards are not
-  checked in an oversized PUBLISH, which is dropped), and the
-  controls and noncharacters, which a receiver may only choose to close on, are delivered as
-  sent (see the `topic` field of `SSFMQTTCRxPublish_t`).
-- **Last Will.** An optional will (`willOpt`) rides on every CONNECT. The broker publishes it
-  when the connection ends without DISCONNECT. A connection the client ends because of an error
-  is closed without DISCONNECT, so the will fires whatever the cause; only `SSFMQTTCStop()`
-  sends DISCONNECT, so an orderly stop never fires it. MQTT 3.1.1 DISCONNECT carries no reason,
-  so the broker learns nothing more from one. See [the online/offline example](#ex-will).
-- **Retained publish.** `TxPublish()` can set RETAIN; the broker then keeps the message as the
-  topic's last known value and gives it to each new subscriber. An empty retained payload
-  clears it. A broker without retained-message support does not store it.
-- **QoS 0 and 1.** A QoS 2 PUBLISH from the broker is a protocol error (no subscription allows
-  it) and ends the connection with `RX_PUBLISH_QOS2`, without acknowledgement or delivery.
-- **Self-healing.** Once started the client works continuously to reach and hold READY. Every
-  failed attempt or lost connection is followed by a doubling backoff and a new attempt, until
-  `SSFMQTTCStop()` is called. No jitter is added to the backoff; devices in a fleet desynchronize
-  through clock drift and differing failure times.
-- **Subscriptions are configuration.** The subscription set is part of the Start options and is
-  sent as one SUBSCRIBE after every CONNACK. READY follows the SUBACK whatever it granted, so a
-  device whose broker refuses a filter still publishes and receives on the rest, and can report
-  the refusal itself. READY's reason is `SUBSCRIBE_REFUSED` if any filter was refused, else
-  `SUBSCRIBE_DOWNGRADED` if any was granted a lower QoS (which MQTT 3.1.1 allows), else NONE;
-  [`SSFMQTTCGetSubResult()`](#ssfmqttcgetsubresult) gives each filter's result. Only a higher QoS
-  than requested, a broker error, fails the attempt. No UNSUBSCRIBE is ever sent, since a clean
-  session discards server-side state. To change the set: Stop, edit the table, Start.
-- **Refused filters are retried.** A refusal is usually broker policy, fixed on the broker side.
-  While any filter is refused the client subscribes just those again every
-  [`SSF_MQTTC_CONFIG_SUB_RETRY_TICKS`](#opt-subretry) (5 minutes by default, at least 60 s), so a
-  device recovers by itself once the broker is fixed. Each retry that grants a filter reports
-  `SUBSCRIPTION_CHANGED`. A retry whose SUBACK does not arrive within `subscribeTimeout` ends the
-  connection with `SUBSCRIBE_TIMEOUT`, as for the first SUBSCRIBE.
-- **Keep-alive.** CONNECT advertises `keepAliveSec`, but PINGREQ is sent four times per interval
-  so the broker's 1.5× deadline is never approached. A missed PINGRESP ends the connection
-  within [`SSF_MQTTC_CONFIG_PINGRESP_TIMEOUT`](#opt-pingresp) of its PINGREQ being queued; no
-  further PINGREQ is sent while one is unanswered. The ping interval must be at least that
-  timeout. With the default 30 s timeout the smallest `keepAliveSec` is 120. `SSFMQTTCStart()`
-  asserts this.
-- **Two tasks, one thread.** The state machine owns state transitions and timers. The task pump
-  owns transport I/O, rxPublish delivery (offer, retry, timeout drop, PUBACK), QoS 0 publish
-  completion, and drop reports. Application callbacks may therefore fire from either
-  `SSFSMTask()` or `SSFMQTTCTask()`. `SSFMQTTCStop()` and `SSFMQTTCTxPublish()` may be called
-  from inside any callback; `SSFMQTTCTask()` may not be called from rxPublish, and asserts.
-- **Thread support 0 (bare metal).** With `SSF_CONFIG_ENABLE_THREAD_SUPPORT` 0, ssfsm handles an
-  event at once when no handler is running, so events the pump raises are handled inside
-  `SSFMQTTCTask()`, and so is a `SSFMQTTCStop()` from a callback the pump makes (rxPublish, a
-  QoS 0 completion, a drop report): no further PUBLISH is offered after it. A `Stop()` from
-  rxPublish is held until the callback returns, so the PUBLISH just taken has its PUBACK queued
-  before the DISCONNECT, as with thread support 1. With thread support 1 the stop
-  waits for `SSFSMTask()`, so PUBLISHes already queued are still offered and their PUBACKs go
-  before the DISCONNECT. The order of a SUBACK and a PUBLISH read together also
-  differs: with 0 the application sees READY first (wire order), with 1 the PUBLISH is offered
-  first. Both settings are tested (`unittest/tools/config-matrix/features.sh`, row `thread0`).
-- **Back-pressure for QoS 1.** A QoS 1 PUBLISH that finds the rx queue full is held at the front
-  of the framing buffer and the transport is not read until the application frees a slot, so TCP
-  flow control holds the broker back and no QoS 1 message is lost to a brief burst. A hold lasts
-  at most [`SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS`](#opt-hold); the packet is then dropped
-  (`RX_PUBLISH_HOLD_TIMEOUT`) and reading resumes. A QoS 0 PUBLISH that finds the queue full is
-  dropped at once (`RX_PUBLISH_QUEUE_FULL`), and reading goes on.
-- **A PUBACK is never skipped.** Every dropped QoS 1 PUBLISH is acknowledged so the broker's
-  in-flight window keeps moving. If no PUBACK block is free (the transport is not taking bytes),
-  the packet id is owed and reads stop until its PUBACK is queued; at most one is ever owed. A
-  delivery's PUBACK waits behind an owed one. A PUBLISH before CONNACK fails the attempt, and once
-  `Stop()` has queued DISCONNECT nothing more is sent: inbound PUBLISH is dropped unacknowledged,
-  and a hold or owed PUBACK is abandoned (the clean session forgets it).
-- **Strings.** Every string the application supplies is NUL terminated and strictly shorter than
-  its `SSF_MQTTC_CONFIG_MAX_*_SIZE` constant. Strings are validated with a bounded length scan
-  against the constant, so no size argument accompanies them. An inbound PUBLISH whose topic is
-  not shorter than the topic constant is dropped and reported with `RX_PUBLISH_TOPIC_TOO_LONG`.
-- **Oversized inbound PUBLISH.** MQTT 3.1.1 gives the client no way to tell the broker its size
-  limits. An inbound PUBLISH larger than `rxBlockSize` is consumed as it arrives, without being
-  stored, and dropped with `RX_PUBLISH_TOO_LARGE`; the connection and subscriptions are unaffected.
-  Its fixed header gives its length, so the stream stays in sync. It is still checked for malformed
-  fields, as a stored one is, its topic included (ill-formed UTF-8, U+0000, `+` or `#`): one that
-  fails ends the connection with `PROTOCOL` and is not acknowledged. Over a slow link a very large
-  one delays every packet behind it, PINGRESP included. On a target with a 16-bit `size_t` (XC16),
-  an inbound packet of any type longer than 65,535 bytes cannot be framed and ends the connection
-  (`PROTOCOL`) instead.
-- **Packet ids** start at 1 and continue across reconnects. Clean session makes a reset unnecessary.
-- **Packet codec.** [`ssfmqttpkt.h`](../../_net/ssfmqttpkt.h) is pure functions over caller-supplied buffers,
-  with no state or allocation. Each encoder writes one complete packet, fixed header included, and
-  sets `*lenOut` to its length; a packet that does not fit `size`, or an argument that is not
-  encodable, asserts, so a caller that must refuse an oversized PUBLISH at run time checks
-  `SSFMQTTPktPublishLen()` first; it and `SSFMQTTPktConnectLen()` return 0 for a packet longer
-  than the protocol allows or than a `size_t` holds, never a length that wrapped. Each decoder
-  takes exactly one complete packet as delimited by `SSFMQTTPktFrame()` and returns `false` if it
-  is malformed for its type; it does not judge whether the packet is expected. `SSFMQTTPktFrame()`
-  reports the total packet length as soon as the fixed header is complete, so an oversized packet
-  can be rejected before all of it arrives. Strings are NUL terminated and validated with a
-  bounded scan against their size argument, which includes the NUL, so a string must be strictly
-  shorter than its size.
-- **Contract checks (DBC).** Functions check their arguments, and the client state they rely
-  on where one applies. Two inner helpers run once per framed PUBLISH or per UTF-8 sequence of a
-  skipped topic and accept every argument value, so they carry no checks: `_SSFMQTTCRxIsQoS2()`
-  and `_SSFMQTTCUtf8SeqLen()`. Nor do helpers whose every argument value is valid:
-  `_SSFMQTTCIsCtlType()`, `_SSFMQTTCTransportClose()`, `_SSFMQTTCConnectionTeardown()` and
-  `_SSFMQTTCNextTimeoutLower()`, or those that take no arguments and rely on no particular
-  state, such as `_SSFMQTTCNextPacketId()`. `SSFMQTTCTask()` returns `bool` and also lowers
-  `nextTimeoutOpt`, following `SSFSMTask()`, so a loop can drive both the same way.
+- **One client**, called only from the thread that runs `SSFSMTask()` and `SSFMQTTCTask()`.
+  Every CONNECT requests a clean session.
+- **Self-healing.** After `SSFMQTTCStart()` every failure or lost connection is followed by a
+  doubling backoff (no jitter) and a new attempt, until `SSFMQTTCStop()`.
+- **UTF-8 strings** (1.5.3). Topics, filters, client id and user name must be well-formed UTF-8
+  without U+0000, the controls U+0001–U+001F and U+007F–U+009F, or noncharacters, so no broker
+  closes on them. Topic names may not hold `+` or `#`; filters must place them per 4.7.1. A bad
+  topic makes `TxPublish()` return `false`; a bad Start string asserts. The password is binary.
+  A received topic with ill-formed UTF-8, U+0000 or a wildcard ends the connection (`PROTOCOL`);
+  controls and noncharacters are delivered.
+- **Strings** the application supplies are NUL terminated and strictly shorter than their
+  `SSF_MQTTC_CONFIG_MAX_*_SIZE` constant; no size argument is passed.
+- **Last Will** (`willOpt`) rides on every CONNECT. Any error closes without DISCONNECT, so the
+  will fires; only `SSFMQTTCStop()` sends DISCONNECT, which cancels it. See the
+  [online/offline example](#ex-will).
+- **QoS 0 and 1 only.** An inbound QoS 2 PUBLISH ends the connection (`RX_PUBLISH_QOS2`).
+- **Subscriptions are configuration**, sent as one SUBSCRIBE after each CONNACK. READY follows
+  the SUBACK whatever it granted; a grant above the requested QoS fails the attempt. READY's
+  reason is `SUBSCRIBE_REFUSED` if any filter was refused, else `SUBSCRIBE_DOWNGRADED` if any
+  got a lower QoS, else NONE; [`SSFMQTTCGetSubResult()`](#ssfmqttcgetsubresult) gives each
+  result. Refused filters are subscribed again every
+  [`SSF_MQTTC_CONFIG_SUB_RETRY_TICKS`](#opt-subretry); each new grant reports
+  `SUBSCRIPTION_CHANGED`. To change the set: Stop, edit, Start.
+- **Keep-alive.** PINGREQ goes four times per `keepAliveSec`; a PINGRESP missing for
+  [`SSF_MQTTC_CONFIG_PINGRESP_TIMEOUT`](#opt-pingresp) ends the connection. So `keepAliveSec`
+  must be at least four times that timeout (120 with the default).
+- **Callbacks** fire from `SSFSMTask()` or `SSFMQTTCTask()`. `Stop()` and `TxPublish()` may be
+  called from any callback; `SSFMQTTCTask()` from rxPublish asserts.
+- **Thread support 0.** ssfsm then handles events at once, so a `Stop()` from a callback made by
+  the pump takes effect inside `SSFMQTTCTask()` and nothing more is offered. With thread support
+  1 it waits for `SSFSMTask()`, so queued PUBLISHes are still offered first. A `Stop()` from
+  rxPublish always queues that packet's PUBACK before the DISCONNECT.
+- **QoS 1 back-pressure.** A QoS 1 PUBLISH that finds the rx queue full is held and the transport
+  is not read, so TCP holds the broker back, for at most
+  [`SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS`](#opt-hold); it is then dropped
+  (`RX_PUBLISH_HOLD_TIMEOUT`). A QoS 0 PUBLISH is dropped at once (`RX_PUBLISH_QUEUE_FULL`).
+- **Every dropped QoS 1 PUBLISH is acknowledged.** If no PUBACK block is free, reads stop until
+  it is queued. After `Stop()` queues DISCONNECT nothing more is sent.
+- **Oversized inbound PUBLISH** (over `rxBlockSize`) is consumed unstored and dropped
+  (`RX_PUBLISH_TOO_LARGE`); its fields, topic included, are still checked. It delays everything
+  behind it on a slow link. With a 16-bit `size_t`, any packet over 65,535 bytes ends the
+  connection.
+- **Packet ids** start at 1 and continue across reconnects.
+- **Packet codec** ([`ssfmqttpkt.h`](../../_net/ssfmqttpkt.h)): pure functions over caller
+  buffers. Encoders assert if a packet does not fit, so check `SSFMQTTPktPublishLen()` first
+  (it and `SSFMQTTPktConnectLen()` return 0 for an unencodable length). Decoders take one packet
+  framed by `SSFMQTTPktFrame()` and return `false` if malformed.
 
 <a id="lifecycle"></a>
 
@@ -166,65 +94,59 @@ Init ──► STOPPED ──Start()──► CONNECTING ──CONNACK──► 
 
 | State | Meaning |
 |-------|---------|
-| `SSF_MQTTC_STATE_STOPPED` | Initialized, not running. `Start()` and `DeInit()` are valid here only. |
-| `SSF_MQTTC_STATE_CONNECTING` | Transport opening, CONNECT sent, awaiting CONNACK. |
-| `SSF_MQTTC_STATE_SUBSCRIBING` | CONNACK accepted, SUBSCRIBE queued, awaiting SUBACK. Skipped when no subscriptions are configured. |
-| `SSF_MQTTC_STATE_CONNECTED` | Session up and the SUBACK received: each filter granted, possibly at a lower QoS, or refused and retried (see `SSFMQTTCGetSubResult()`). The only state in which `TxPublish()` succeeds. |
-| `SSF_MQTTC_STATE_RECONNECT_WAIT` | Attempt failed or connection lost; waiting out the backoff. |
-| `SSF_MQTTC_STATE_STOPPING` | `Stop()` called with a session up; flushing the tx queue, then DISCONNECT, the transport's `shutdown()`, and close. |
+| `SSF_MQTTC_STATE_STOPPED` | Not running; only `Start()` and `DeInit()` are valid |
+| `SSF_MQTTC_STATE_CONNECTING` | Opening, CONNECT sent, awaiting CONNACK |
+| `SSF_MQTTC_STATE_SUBSCRIBING` | Awaiting SUBACK; skipped without subscriptions |
+| `SSF_MQTTC_STATE_CONNECTED` | Ready; the only state where `TxPublish()` succeeds |
+| `SSF_MQTTC_STATE_RECONNECT_WAIT` | Waiting out the backoff |
+| `SSF_MQTTC_STATE_STOPPING` | Flushing, then DISCONNECT, `shutdown()` and close |
 
-**Events** are reported through `SSFMQTTCEventFn_t`. Per connection the sequence is CONNECTED,
-READY (then any SUBSCRIPTION_CHANGED), then eventually DISCONNECTED or STOPPED. A failed attempt yields CONNECT_FAILED. The
-`reason` argument is NONE except where the table says otherwise.
+**Events** (`SSFMQTTCEventFn_t`): per connection CONNECTED, READY (then any
+SUBSCRIPTION_CHANGED), then DISCONNECTED or STOPPED; a failed attempt gives CONNECT_FAILED.
 
 | Event | When | Reason |
 |-------|------|--------|
-| `CONNECTED` | CONNACK accepted; SUBSCRIBE is queued next if subscriptions are configured | NONE |
-| `READY` | SUBACK received, or no subscriptions configured. Publishing and receiving active. | NONE, `SUBSCRIBE_DOWNGRADED` or `SUBSCRIBE_REFUSED` |
-| `SUBSCRIPTION_CHANGED` | READY: a retry granted one or more refused filters. Read the results with `SSFMQTTCGetSubResult()`. | NONE once every filter is granted, else `SUBSCRIBE_REFUSED` |
-| `CONNECT_FAILED` | An attempt ended before READY. Reported at the point of failure; the client then enters RECONNECT_WAIT. | valid |
-| `DISCONNECTED` | A READY connection was lost. Reported at the point of failure; the client then enters RECONNECT_WAIT. | valid |
-| `STOPPED` | `Stop()` complete. The client is in STOPPED. `Start()` may be called from this callback; `DeInit()` may not (see [`DeInit()`](#ssfmqttcdeinit)). | NONE |
-| `RX_PUBLISH_DROPPED` | An inbound PUBLISH was discarded; a QoS 1 one is still acknowledged. The connection is unaffected. Not reported while STOPPING, where arrivals are discarded silently (see [`Stop()`](#ssfmqttcstop)). | `RX_PUBLISH_TIMEOUT`, `RX_PUBLISH_HOLD_TIMEOUT`, `RX_PUBLISH_QUEUE_FULL`, `RX_PUBLISH_TOO_LARGE` or `RX_PUBLISH_TOPIC_TOO_LONG` |
+| `CONNECTED` | CONNACK accepted | NONE |
+| `READY` | SUBACK received (or no subscriptions); publishing works | NONE, `SUBSCRIBE_DOWNGRADED` or `SUBSCRIBE_REFUSED` |
+| `SUBSCRIPTION_CHANGED` | A retry granted a refused filter | NONE once all are granted, else `SUBSCRIBE_REFUSED` |
+| `CONNECT_FAILED` | An attempt ended before READY; RECONNECT_WAIT follows | a failure reason |
+| `DISCONNECTED` | A READY connection was lost; RECONNECT_WAIT follows | a failure reason |
+| `STOPPED` | `Stop()` complete. `Start()` may be called here; [`DeInit()`](#ssfmqttcdeinit) may not. | NONE |
+| `RX_PUBLISH_DROPPED` | An inbound PUBLISH was discarded (QoS 1 still acknowledged); not reported while STOPPING | `RX_PUBLISH_TIMEOUT`, `RX_PUBLISH_HOLD_TIMEOUT`, `RX_PUBLISH_QUEUE_FULL`, `RX_PUBLISH_TOO_LARGE` or `RX_PUBLISH_TOPIC_TOO_LONG` |
 
-Inside a `CONNECT_FAILED` or `DISCONNECTED` callback, `SSFMQTTCGetState()` returns the state the
-connection failed in, not RECONNECT_WAIT.
+Inside `CONNECT_FAILED` or `DISCONNECTED`, `SSFMQTTCGetState()` still returns the failing state.
 
 **Reasons** (`SSFMQTTCReason_t`):
 
 | Reason | Meaning |
 |--------|---------|
-| `TRANSPORT_ERROR` | The transport reported a local or network failure. |
-| `PEER_CLOSED` | The broker closed or reset the connection. |
-| `CONNECT_TIMEOUT` | Transport open plus CONNACK exceeded `connectTimeout`. |
-| `CONNACK_PROTOCOL_VERSION`, `CONNACK_CLIENT_ID`, `CONNACK_SERVER_UNAVAILABLE`, `CONNACK_BAD_CREDENTIALS`, `CONNACK_NOT_AUTHORIZED` | Broker refused CONNECT; one reason per MQTT 3.1.1 return code 1 to 5. |
-| `CONNACK_UNKNOWN` | CONNACK carried a reserved return code. |
-| `SUBSCRIBE_TIMEOUT` | SUBACK not received within `subscribeTimeout`. |
-| `SUBSCRIBE_REFUSED` | Reported with READY or SUBSCRIPTION_CHANGED, not a failure: one or more filters are refused and will be retried. |
-| `SUBSCRIBE_QOS_EXCEEDED` | SUBACK granted a higher QoS than requested for one or more filters, initially or on a retry. Ends the attempt or connection. |
-| `SUBSCRIBE_DOWNGRADED` | Reported with READY, not a failure: SUBACK granted a lower QoS than requested for one or more filters, and refused none. |
-| `KEEPALIVE` | No PINGRESP within [`SSF_MQTTC_CONFIG_PINGRESP_TIMEOUT`](#opt-pingresp). |
-| `TX_PUBLISH_TIMEOUT` | A publish did not complete within `txPublishTimeout`. |
-| `PROTOCOL` | Malformed packet, or a packet type not valid at that point: for example a PUBLISH before CONNACK (3.2.0), a PINGRESP other than exactly `D0 00`, a remaining length not in its shortest encoding, an inbound topic holding `+` or `#` (3.3.2.1), or an inbound topic that is ill-formed UTF-8 or holds U+0000 (1.5.3). |
-| `RX_PUBLISH_QOS2` | The broker sent a QoS 2 PUBLISH, which no subscription allows; decided by the fixed header alone. A broker bug: it recurs on every reconnect. |
-| `RX_OVERFLOW` | Inbound packet other than PUBLISH larger than `rxBlockSize`. |
-| `RX_PUBLISH_TIMEOUT` | The application deferred an inbound PUBLISH past [`SSF_MQTTC_CONFIG_RX_PUBLISH_MAX_TICKS`](#opt-maxticks). |
-| `RX_PUBLISH_QUEUE_FULL` | An inbound QoS 0 PUBLISH arrived with no free rx block. |
-| `RX_PUBLISH_HOLD_TIMEOUT` | An inbound QoS 1 PUBLISH waited for a free rx block longer than [`SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS`](#opt-hold) while reads were held. |
-| `RX_PUBLISH_TOO_LARGE` | An inbound PUBLISH was larger than `rxBlockSize`. |
-| `RX_PUBLISH_TOPIC_TOO_LONG` | An inbound PUBLISH topic was not shorter than the topic constant. |
+| `TRANSPORT_ERROR` | Transport failure |
+| `PEER_CLOSED` | Broker closed the connection |
+| `CONNECT_TIMEOUT` | Open plus CONNACK exceeded `connectTimeout` |
+| `CONNACK_PROTOCOL_VERSION`, `CONNACK_CLIENT_ID`, `CONNACK_SERVER_UNAVAILABLE`, `CONNACK_BAD_CREDENTIALS`, `CONNACK_NOT_AUTHORIZED` | CONNACK return codes 1 to 5 |
+| `CONNACK_UNKNOWN` | Reserved CONNACK code |
+| `SUBSCRIBE_TIMEOUT` | No SUBACK within `subscribeTimeout` |
+| `SUBSCRIBE_REFUSED` | Not a failure: a filter is refused and will be retried |
+| `SUBSCRIBE_QOS_EXCEEDED` | SUBACK granted a higher QoS than requested; ends the connection |
+| `SUBSCRIBE_DOWNGRADED` | Not a failure: a lower QoS was granted, none refused |
+| `KEEPALIVE` | No PINGRESP in time |
+| `TX_PUBLISH_TIMEOUT` | A publish did not complete within `txPublishTimeout` |
+| `PROTOCOL` | Malformed or unexpected packet, e.g. PUBLISH before CONNACK, non-minimal length, bad inbound topic |
+| `RX_PUBLISH_QOS2` | Inbound QoS 2 PUBLISH (a broker bug; recurs on reconnect) |
+| `RX_OVERFLOW` | Non-PUBLISH packet over `rxBlockSize` |
+| `RX_PUBLISH_TIMEOUT` | Deferred past [`SSF_MQTTC_CONFIG_RX_PUBLISH_MAX_TICKS`](#opt-maxticks) |
+| `RX_PUBLISH_QUEUE_FULL` | QoS 0 PUBLISH with no free rx block |
+| `RX_PUBLISH_HOLD_TIMEOUT` | QoS 1 PUBLISH held past [`SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS`](#opt-hold) |
+| `RX_PUBLISH_TOO_LARGE` | PUBLISH over `rxBlockSize` |
+| `RX_PUBLISH_TOPIC_TOO_LONG` | Topic not shorter than `SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE` |
 
 <a id="buffers"></a>
 
 ## [↑](#ssfmqttc--mqtt-311-client) Buffers
 
-`SSFMQTTCInit()` builds three fixed-block pools from the heap. Nothing is allocated after init.
-Every packet occupies one block of its pool, and the pools are independent: a backlog in one
-direction cannot block the other, and application traffic cannot block the protocol's own packets.
-A block's packet bytes (a CONNECT's credentials, a PUBLISH's topic and payload, in either
-direction) are wiped with `SSFCryptSecureZero()` when the block is freed, and the inbound framing
-buffer is wiped when a connection ends and at `SSFMQTTCDeInit()`, so freed pool memory and the
-heap it returns to keep no copies.
+`SSFMQTTCInit()` builds three fixed-block pools from the heap; nothing is allocated later. Each
+packet takes one block, and the pools are independent, so neither direction blocks the other.
+Freed blocks and the framing buffer are wiped, so credentials and payloads do not linger.
 
 | Pool | Holds | Count | Block size |
 |------|-------|-------|------------|
@@ -232,30 +154,22 @@ heap it returns to keep no copies.
 | rx | Inbound framing buffer plus queued inbound PUBLISH | [`SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH`](#opt-depth) + 1 | `rxBlockSize` (app) |
 | ctl | PINGREQ, DISCONNECT, PUBACK | internal | internal |
 
-- `txBlockSize` must hold the largest of CONNECT (will included), SUBSCRIBE and any PUBLISH the
-  application sends, including the fixed header. A CONNECT that does not fit asserts in
-  `SSFMQTTCStart()`; a SUBSCRIBE that does not fit asserts at connect time; a PUBLISH that does
-  not fit makes `TxPublish()` return `false`.
-- tx blocks in use at any moment are those queued for the transport plus QoS 1 PUBLISH and
-  SUBSCRIBE awaiting acknowledgement, so `txBlocks` bounds the application's outstanding publishes.
-  `txBlocks` must be at least 1.
-- `rxBlockSize` must hold the largest inbound packet the application wants, including the fixed
-  header. A PUBLISH that does not fit is dropped (`RX_PUBLISH_TOO_LARGE`); any other packet that
-  does not fit ends the connection (`RX_OVERFLOW`). One rx block is permanently the framing buffer;
-  the rest hold inbound PUBLISH packets awaiting the application. A QoS 1 PUBLISH arriving with no
-  free rx block waits in the framing buffer while reads are held; a QoS 0 one is dropped.
-- At most 2 × queue depth + 2 inbound QoS 1 packets are ever unacknowledged as the broker sees
-  them: the queue, one held, one owed, and up to queue depth PUBACKs queued but not yet written.
-  The ctl pool reserves its other blocks for PINGREQ and DISCONNECT.
+- **`txBlockSize`** must hold the largest CONNECT (will included), SUBSCRIBE and PUBLISH,
+  fixed header included. A CONNECT that does not fit asserts in `Start()`, a SUBSCRIBE at connect
+  time; a PUBLISH makes `TxPublish()` return `false`.
+- **`txBlocks`** (at least 1) bounds outstanding publishes: blocks are held until sent, and QoS 1
+  PUBLISH and SUBSCRIBE until acknowledged.
+- **`rxBlockSize`** must hold the largest inbound packet wanted. One rx block is the framing
+  buffer; the rest queue PUBLISHes for the application.
+- At most 2 × queue depth + 2 inbound QoS 1 packets are unacknowledged at once.
 - Both block sizes must be at least 4.
 
 <a id="callbacks"></a>
 
 ## [↑](#ssfmqttc--mqtt-311-client) Callbacks
 
-All callbacks run on the application thread, from inside `SSFSMTask()` or `SSFMQTTCTask()`.
-Each receives the context pointer given alongside it as its first argument. A context may only be
-supplied together with its callback.
+All run inside `SSFSMTask()` or `SSFMQTTCTask()`, with the context given alongside the callback
+(a context needs its callback).
 
 ### `SSFMQTTCEventFn_t` — lifecycle events
 
@@ -263,7 +177,7 @@ supplied together with its callback.
 typedef void (*SSFMQTTCEventFn_t)(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason);
 ```
 
-Optional. See [Lifecycle](#lifecycle) for the events and reasons.
+Optional. Events and reasons: [Lifecycle](#lifecycle).
 
 ### `SSFMQTTCTxPublishFn_t` — publish completion
 
@@ -271,16 +185,12 @@ Optional. See [Lifecycle](#lifecycle) for the events and reasons.
 typedef void (*SSFMQTTCTxPublishFn_t)(void *ctx, bool isPublished);
 ```
 
-Optional per publish. **Contract:** for every `SSFMQTTCTxPublish()` that returns `true` this fires
-exactly once, no later than `txPublishTimeout` after the call plus task latency. If `Stop()` is
-called first, the bound is instead `txPublishTimeout` after `Stop()` if that is later: a stop
-finishes delivering what is queued, so the callback may come up to about twice
-`txPublishTimeout` after the publish. The stop does not cut a delivery short to meet the
-publish's own deadline, since closing without DISCONNECT would make the broker publish the will.
+Optional per publish. **Fires exactly once for every `SSFMQTTCTxPublish()` that returned
+`true`**, within `txPublishTimeout` of the call, or of a later `Stop()` (a stop finishes
+delivering what is queued rather than skip DISCONNECT).
 
-- `isPublished == true`: QoS 0 fully handed to the transport, or QoS 1 PUBACK received.
-- `isPublished == false`: the connection ended, the client stopped, or `txPublishTimeout` expired
-  before completion. Clean session means the message will not be re-sent.
+- `isPublished == true`: QoS 0 handed to the transport, or QoS 1 PUBACK received.
+- `isPublished == false`: connection ended, client stopped, or timeout. It is not re-sent.
 
 ### `SSFMQTTCRxPublishFn_t` — inbound publish
 
@@ -288,99 +198,78 @@ publish's own deadline, since closing without DISCONNECT would make the broker p
 typedef bool (*SSFMQTTCRxPublishFn_t)(void *ctx, const SSFMQTTCRxPublish_t *rxPublish);
 ```
 
-Required. Offers the head of the inbound queue to the application. Packets are delivered as
-received and in order. The client does not match topics against the subscription filters; routing
-on topic is the application's job. It may fire while SUBSCRIBING, before the READY event, because
-brokers may deliver matching and retained packets ahead of SUBACK.
+Required. Offers the inbound queue's head, in arrival order. Topics are not matched against the
+filters; route them yourself. It may fire while SUBSCRIBING, before READY.
 
 | Field | Meaning |
 |-------|---------|
-| `topic`, `topicLen` | NUL terminated, shorter than the topic constant. Valid only during the callback. The bytes are as the broker sent them, always well-formed UTF-8 without U+0000, `+` or `#` (a topic that is not ends the connection with `PROTOCOL`). They may hold controls (U+0001 to U+001F, U+007F to U+009F) or noncharacters, which MQTT only advises against; check for them before printing a topic or using it as a name. |
-| `payload`, `payloadLen` | Valid only during the callback. `payload` is never NULL; when `payloadLen` is 0 it must not be read. |
-| `qos` | 0 or 1. |
-| `retain` | Set by the broker when delivering a retained message. |
-| `dup` | The wire DUP flag as sent by the broker. |
-| `offerCount` | 1 on the first offer, plus one for each time the application deferred it. |
+| `topic`, `topicLen` | NUL terminated; valid only during the call. Well-formed UTF-8 without U+0000, `+` or `#`, but may hold controls or noncharacters: check before printing. |
+| `payload`, `payloadLen` | Valid only during the call. Never `NULL`; do not read when `payloadLen` is 0. |
+| `qos` | 0 or 1 |
+| `retain` | A retained message |
+| `dup` | Wire DUP flag |
+| `offerCount` | 1, plus one per deferral |
 
-- **Return `true`:** consumed. A QoS 1 packet is acknowledged after return. The next packet may be
-  offered immediately.
-- **Return `false`:** deferred, the same for QoS 0 and QoS 1. The packet stays at the head of the
-  queue and is offered again after [`SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS`](#opt-retry) with
-  `offerCount` incremented. Nothing behind it is offered meanwhile. Once
-  [`SSF_MQTTC_CONFIG_RX_PUBLISH_MAX_TICKS`](#opt-maxticks) has elapsed since the first offer it is
-  dropped, a QoS 1 packet is acknowledged, and `RX_PUBLISH_DROPPED` is reported with
-  `RX_PUBLISH_TIMEOUT`.
+- **Return `true`:** consumed; a QoS 1 packet is acknowledged after return.
+- **Return `false`:** deferred. It stays at the head (nothing behind it is offered) and is offered
+  again every [`SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS`](#opt-retry). After
+  [`SSF_MQTTC_CONFIG_RX_PUBLISH_MAX_TICKS`](#opt-maxticks) it is dropped (acknowledged if QoS 1)
+  with `RX_PUBLISH_TIMEOUT`.
 
 <a id="configuration"></a>
 
 ## [↑](#ssfmqttc--mqtt-311-client) Configuration
 
-Options live in [`_opt/ssfmqttc_opt.h`](../../_opt/ssfmqttc_opt.h) (aggregated into the build via
-`ssfoptions.h`). Sizes include the NUL terminator, so application strings must be strictly shorter;
-MQTT 3.1.1 caps every string field at 65535 bytes. Tick-based options use `SSF_TICKS_PER_SEC`
-from `ssfport.h`, which must be included first (`ssfoptions.h` does this).
+Options are in [`_opt/ssfmqttc_opt.h`](../../_opt/ssfmqttc_opt.h); each may be overridden with
+`-D`, and out-of-range values stop the build. Sizes include the NUL. Values in brackets apply to
+the ssfmqttc unit test build.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| <a id="opt-strings"></a>`SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE` | `257` | Topic names and filters, 2..65536. Also bounds inbound topics; a longer inbound PUBLISH topic is dropped with `SSF_MQTTC_REASON_RX_PUBLISH_TOPIC_TOO_LONG`. The default fits AWS IoT Core's 256-byte topics. Override with `-D`. |
-| `SSF_MQTTC_CONFIG_MAX_HOST_SIZE` | `256` | Broker host name or address, 2..256 (DNS name limit plus NUL), as in the transports. Override with `-D`. |
-| `SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE` | `129` | Client identifier, 2..65536. Brokers must accept 1 to 23 characters and may accept longer; AWS IoT Core and Azure IoT Hub accept 128. Override with `-D`. |
-| `SSF_MQTTC_CONFIG_MAX_USERNAME_SIZE` | `257` | User name, 2..65536. The default fits the Azure IoT Hub user name form. Override with `-D`. |
-| `SSF_MQTTC_CONFIG_MAX_PASSWORD_LEN` | `512` | Password bytes, 1..65535. Binary, not NUL terminated. The default fits SAS tokens and typical JWTs. Override with `-D`. |
-| <a id="opt-maxsubs"></a>`SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS` | `8` | Maximum entries in the subscription set, 1..16. All filters are sent in one SUBSCRIBE, so the tx block size must hold them. |
-| <a id="opt-subretry"></a>`SSF_MQTTC_CONFIG_SUB_RETRY_TICKS` | 5 minutes (500 ms in the ssfmqttc unit test build) | Interval at which refused filters are subscribed again, measured from READY and from each refused retry. At least 60 s outside the unit test build (`#error`). Override with `-D`. |
-| <a id="opt-depth"></a>`SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH` | `4` | Inbound PUBLISH packets held for the application, at least 1. Sizes the rx pool (depth plus one framing block) and the PUBACK capacity of the control pool. |
-| <a id="opt-retry"></a>`SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS` | 1 s | Re-offer interval for a deferred inbound PUBLISH, at least 1 tick. |
-| <a id="opt-maxticks"></a>`SSF_MQTTC_CONFIG_RX_PUBLISH_MAX_TICKS` | 30 s (5 s in the ssfmqttc unit test build) | A deferred inbound PUBLISH is dropped this long after its first offer. Must be at least `SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS`. Override with `-D`. |
-| <a id="opt-hold"></a>`SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS` | 10 s (400 ms in the ssfmqttc unit test build, longer than its PINGRESP timeout) | Longest a QoS 1 PUBLISH is held, with reads suspended, waiting for queue space; it is then dropped and acknowledged (`SSF_MQTTC_REASON_RX_PUBLISH_HOLD_TIMEOUT`) and reading resumes. Everything behind it waits too, PINGRESP and PUBACKs for the application's own publishes included, so `txPublishTimeout` and `subscribeTimeout` should exceed it. Override with `-D`. |
-| <a id="opt-openpoll"></a>`SSF_MQTTC_CONFIG_OPEN_POLL_TICKS` | 10 ms | Longest `SSFMQTTCTask()` lets the app loop sleep while the transport resolves the host and connects, at least 1 tick. |
-| <a id="opt-pingresp"></a>`SSF_MQTTC_CONFIG_PINGRESP_TIMEOUT` | 30 s (250 ms in the ssfmqttc unit test build) | Connection is dropped if PINGRESP does not follow PINGREQ within this time. PINGREQ is sent every `keepAliveSec / 4`, which must be at least this value, so the default allows a minimum `keepAliveSec` of 120. The unit test value keeps the same ratio with `keepAliveSec` 1. Override with `-D`. |
+| <a id="opt-strings"></a>`SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE` | `257` | Topics and filters, 2..65536; longer inbound topics are dropped. Fits AWS IoT Core. |
+| `SSF_MQTTC_CONFIG_MAX_HOST_SIZE` | `256` | Broker host, 2..256 |
+| `SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE` | `129` | Client id, 2..65536. Fits AWS IoT Core and Azure IoT Hub. |
+| `SSF_MQTTC_CONFIG_MAX_USERNAME_SIZE` | `257` | User name, 2..65536. Fits Azure IoT Hub. |
+| `SSF_MQTTC_CONFIG_MAX_PASSWORD_LEN` | `512` | Password bytes, 1..65535 (binary). Fits SAS tokens and typical JWTs. |
+| <a id="opt-maxsubs"></a>`SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS` | `8` | Subscriptions, 1..16; all go in one SUBSCRIBE |
+| <a id="opt-subretry"></a>`SSF_MQTTC_CONFIG_SUB_RETRY_TICKS` | 5 min [500 ms] | Retry interval for refused filters, at least 60 s |
+| <a id="opt-depth"></a>`SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH` | `4` | Inbound PUBLISH queue, at least 1; sizes the rx and ctl pools |
+| <a id="opt-retry"></a>`SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS` | 1 s | Re-offer interval for a deferred PUBLISH, at least 1 tick |
+| <a id="opt-maxticks"></a>`SSF_MQTTC_CONFIG_RX_PUBLISH_MAX_TICKS` | 30 s [5 s] | Deferred PUBLISH dropped this long after its first offer; at least the retry ticks |
+| <a id="opt-hold"></a>`SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS` | 10 s [400 ms] | Longest QoS 1 hold with reads suspended. Everything inbound waits behind it, so `txPublishTimeout` and `subscribeTimeout` should exceed it. |
+| <a id="opt-openpoll"></a>`SSF_MQTTC_CONFIG_OPEN_POLL_TICKS` | 10 ms | Longest loop sleep while the transport opens, at least 1 tick |
+| <a id="opt-pingresp"></a>`SSF_MQTTC_CONFIG_PINGRESP_TIMEOUT` | 30 s [250 ms] | PINGRESP deadline; `keepAliveSec / 4` must be at least this |
 
-The five string limits above size no storage: the client keeps pointers to the application's
-strings, and the limits only bound the length scans and the checks in `SSFMQTTCStart()` and
-`SSFMQTTCTxPublish()`. Raising them costs the client no RAM; the memory a long string needs is in
-the tx block (`txBlockSize`), which must hold the whole CONNECT and each PUBLISH, and an inbound
-topic is delivered only if its PUBLISH fits `rxBlockSize`. An application that sizes its own
-buffers from these constants (for example a copy of each received topic) grows with them.
-Lower them to refuse longer strings early. With `SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE` at 65536 no
-inbound topic is too long (MQTT topics are at most 65535 bytes), so `RX_PUBLISH_TOPIC_TOO_LONG`
-is never reported. Override any of them with `-D` or a `#define` before `ssfoptions.h` is included; values
-outside the ranges above stop the build (`#error`). The defaults were raised from 64 (128 for
-topics) so that AWS IoT client ids (thing names) and topics fit without overrides; with them,
-inbound topics of 128 to 256 bytes are delivered where they were dropped before.
+The string limits size no storage (the client keeps pointers to the application's strings);
+they only bound the checks, so raising them costs no RAM. The tx and rx blocks must still hold
+the packets.
 
-The ssfsm event and timer pools must be sized for the client: see `SSF_SM_MAX_ACTIVE_EVENTS` and
-`SSF_SM_MAX_ACTIVE_TIMERS` in [`_opt/ssfsm_opt.h`](../../_opt/ssfsm_opt.h). The client alone can
-have outstanding at once: one each of TRANSPORT_OPEN, LINK_FAIL, TX_DRAINED, START and STOP, one
-event per running timer (up to four during a session), and one decoded control packet (CONNACK,
-SUBACK, PUBACK or PINGRESP), at most 10 in all. Only one control packet is posted at a time: the
-pump still frames and delivers inbound PUBLISHes behind it, but leaves the next control packet in
-the framing buffer, and reads nothing more, until `SSFSMTask()` handles the posted one. A burst of
-acknowledgements therefore costs one loop pass each, never pool space, and cannot exhaust the pool.
-The defaults in that header allow for this with margin for other state machines.
+**ssfsm pools.** The client holds at most 10 ssfsm events at once (one per running timer, the
+internal signals, and one control packet; further control packets wait in the framing buffer).
+The [`_opt/ssfsm_opt.h`](../../_opt/ssfsm_opt.h) defaults allow for this.
 
 ### Start options (`SSFMQTTCOpts_t`)
 
-All pointed-to memory is application owned and must remain valid and unchanged from
-`SSFMQTTCStart()` until the STOPPED event; it is re-read on every reconnect. Each CONNECT holds a
-copy of the user name and password, which the client wipes once the CONNECT is sent or discarded
-(see [Buffers](#buffers)); the application may zeroize its own copy after STOPPED.
+**Everything `opts` points to must stay valid and unchanged from `Start()` until STOPPED**; it
+is re-read on every reconnect. Wipe credentials after STOPPED if needed.
+
+Strings follow the [UTF-8 and length rules](#design).
 
 | Field | Constraint |
 |-------|------------|
-| `host` | Required. Shorter than `MAX_HOST_SIZE`. |
+| `host` | Required |
 | `port` | Non-zero. |
-| `clientId` | Required. At least one character, shorter than `MAX_CLIENT_ID_SIZE` bytes, UTF-8 as in [UTF-8 strings](#design). Chosen by the application; the client never generates one. Brokers must accept 1 to 23 characters of `0-9`, `a-z` and `A-Z` (3.1.3.1) and may refuse anything else (longer, or other characters) with `CONNACK_CLIENT_ID`, which is retried at the backoff rate. Stay within that set for a client id every broker accepts. |
-| `usernameOpt` | NULL for none. Shorter than `MAX_USERNAME_SIZE` bytes, UTF-8 as in [UTF-8 strings](#design). |
-| `passwordOpt`, `passwordLen` | NULL and 0 for none. Requires `usernameOpt`. `passwordLen` at most `MAX_PASSWORD_LEN`. |
-| `subsOpt`, `subCount` | Array of `SSFMQTTCSub_t` (filter and QoS 0 or 1). NULL and 0 for none. `subCount` at most `MAX_SUBSCRIPTIONS`; each filter shorter than `MAX_TOPIC_SIZE` bytes, UTF-8 as in [UTF-8 strings](#design), with `#` only as the whole last level and `+` only as a whole level (4.7.1). |
-| `keepAliveSec` | Advertised to the broker. Must be at least four times `PINGRESP_TIMEOUT` in seconds. |
-| `connectTimeout` | Ticks, greater than 0. Transport open through CONNACK accepted. |
-| `subscribeTimeout` | Ticks, greater than 0. SUBSCRIBE queued through SUBACK received; time the transport takes to accept the SUBSCRIBE counts against it. |
-| `txPublishTimeout` | Ticks, greater than 0. Publish call through completion. On expiry the connection is dropped with `TX_PUBLISH_TIMEOUT` and every pending publish callback fires `false`. |
-| `reconnectMinWait` | Ticks, greater than 0. First backoff; doubles per consecutive failure. |
-| `reconnectMaxWait` | Ticks, at least `reconnectMinWait`. Backoff cap. |
-| `willOpt` | `SSFMQTTCWill_t` (`topic`, `payloadOpt`, `payloadLen`, `qos`, `retain`), or NULL for none. `topic` is a topic name shorter than `MAX_TOPIC_SIZE` bytes, UTF-8 as in [UTF-8 strings](#design), with no `+` or `#`; `qos` is 0 or 1; `payloadOpt` may be NULL only with `payloadLen` 0. The whole CONNECT must fit `txBlockSize`. A broker whose ACL does not allow the will topic may refuse every CONNECT (`CONNACK_NOT_AUTHORIZED`) or drop the will silently. The will is sent in every CONNECT, so it is as exposed on the wire as the credentials; use TLS if it matters. |
+| `clientId` | Required, at least 1 character. Only 1–23 of `0-9a-zA-Z` is accepted by every broker (3.1.3.1); others may give `CONNACK_CLIENT_ID`. |
+| `usernameOpt` | `NULL` for none |
+| `passwordOpt`, `passwordLen` | `NULL` and 0 for none. Needs `usernameOpt`. |
+| `subsOpt`, `subCount` | `SSFMQTTCSub_t` array (filter, QoS 0 or 1); `NULL` and 0 for none |
+| `keepAliveSec` | At least 4 × `PINGRESP_TIMEOUT` in seconds |
+| `connectTimeout` | Ticks, > 0. Open through CONNACK. |
+| `subscribeTimeout` | Ticks, > 0. SUBSCRIBE queued through SUBACK. |
+| `txPublishTimeout` | Ticks, > 0. Publish through completion; expiry drops the connection (`TX_PUBLISH_TIMEOUT`). |
+| `reconnectMinWait` | Ticks, > 0. First backoff; doubles per failure. |
+| `reconnectMaxWait` | Ticks, ≥ `reconnectMinWait`. Backoff cap. |
+| `willOpt` | `SSFMQTTCWill_t` (`topic`, `payloadOpt`, `payloadLen`, `qos`, `retain`) or `NULL`. A will topic the broker's ACL forbids may fail every CONNECT (`CONNACK_NOT_AUTHORIZED`). |
 
 <a id="resources"></a>
 
@@ -392,7 +281,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-------|------------|------------|------|
 | 8.2 KB | 380 B | 480–510 B | Yes |
 
-- **Static RAM:** the client state; `SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS` adds 2 B per subscription.
+- **Static RAM:** 2 B per `SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS`.
 - **Heap:** `SSFMQTTCInit()` builds three [ssfmpool](../_struct/ssfmpool.md#resources) pools: txBlocks × (txBlockSize + 68 B) + (`SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH` + 1) × (rxBlockSize + 68 B) + (depth + 2) × 72 B. Typical: 4 KB (2 × 256 B tx, 512 B rx, depth 4) to 15 KB (4 × 1 KB tx, 2 KB rx).
 - **ssfmqttpkt** (packet codec): 2.8 KB flash, no static RAM, 170 B peak stack.
 
@@ -406,22 +295,22 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFMQTTCInit(...)`](#ssfmqttcinit) | Build the pools, install callbacks, register with ssfsm. Client is STOPPED after. |
-| [`void SSFMQTTCDeInit()`](#ssfmqttcdeinit) | Free the pools. Only valid in STOPPED. |
-| [`void SSFMQTTCStart(opts)`](#ssfmqttcstart) | Begin connecting and hold the connection until stopped. |
-| [`void SSFMQTTCStop()`](#ssfmqttcstop) | Flush, disconnect, close; STOPPED is reported asynchronously. |
-| [`bool SSFMQTTCTask(nextTimeoutOpt)`](#ssfmqttctask) | Pump transport I/O and deliver inbound publishes. Call every loop iteration. |
-| [`bool SSFMQTTCTxPublish(...)`](#ssfmqttctxpublish) | Queue a QoS 0 or 1 publish, optionally retained; completion reported by callback. |
-| [`SSFMQTTCState_t SSFMQTTCGetState()`](#ssfmqttcgetstate) | Current client state. |
-| [`bool SSFMQTTCIsReady()`](#ssfmqttcisready) | CONNECTED with the link open: `TxPublish()` may be called. |
-| [`bool SSFMQTTCGetSubResult(index, resultOut)`](#ssfmqttcgetsubresult) | While CONNECTED: one filter's granted QoS, or refused. |
+| [`void SSFMQTTCInit(...)`](#ssfmqttcinit) | Initialize; STOPPED after |
+| [`void SSFMQTTCDeInit()`](#ssfmqttcdeinit) | Release; only in STOPPED |
+| [`void SSFMQTTCStart(opts)`](#ssfmqttcstart) | Connect and stay connected |
+| [`void SSFMQTTCStop()`](#ssfmqttcstop) | Disconnect; STOPPED is reported later |
+| [`bool SSFMQTTCTask(nextTimeoutOpt)`](#ssfmqttctask) | Pump I/O and deliveries |
+| [`bool SSFMQTTCTxPublish(...)`](#ssfmqttctxpublish) | Queue a publish |
+| [`SSFMQTTCState_t SSFMQTTCGetState()`](#ssfmqttcgetstate) | Current state |
+| [`bool SSFMQTTCIsReady()`](#ssfmqttcisready) | `TxPublish()` may be called |
+| [`bool SSFMQTTCGetSubResult(index, resultOut)`](#ssfmqttcgetsubresult) | One filter's result |
 
 ### Macros
 
 | Macro | Meaning |
 |-------|---------|
-| `SSFMQTTCIsStarted()` | Not STOPPED: the client is working to stay connected. |
-| `SSFMQTTCIsConnected()` | SUBSCRIBING or CONNECTED: a session is up. |
+| `SSFMQTTCIsStarted()` | Not STOPPED |
+| `SSFMQTTCIsConnected()` | SUBSCRIBING or CONNECTED |
 
 <a id="function-reference"></a>
 
@@ -437,17 +326,21 @@ void SSFMQTTCInit(SSFNetTransport_t *transport, uint32_t txBlocks, uint32_t txBl
                   void *rxPublishFnCtxOpt, SSFMQTTCEventFn_t eventFnOpt, void *eventFnCtxOpt);
 ```
 
-Builds the three packet pools (see [Buffers](#buffers)), installs the callbacks, and registers the
-client with ssfsm, which must already be initialized. The transport must outlive the client. The
-client is STOPPED on return and no event is reported for that initial state.
+Builds the [pools](#buffers), installs the callbacks and registers with ssfsm (initialize ssfsm
+first). STOPPED on return, with no event. Asserts if already initialized.
 
-Asserts if already initialized, if the transport or any of its six operations is NULL, if
-`txBlocks` is 0 or so large that the tx queue count would overflow `uint32_t`, if either block
-size is below 4, above the largest MQTT packet (268,435,460 bytes) or above `SIZE_MAX`, if
-`rxPublishFn` is NULL, or
-if an event context is given without an event callback.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `transport` | in | `SSFNetTransport_t *` | Transport with all six operations; must outlive the client. Non-`NULL`. |
+| `txBlocks` | in | `uint32_t` | tx blocks, `≥ 1` |
+| `txBlockSize` | in | `uint32_t` | tx block size, 4 to 268,435,460 and `≤ SIZE_MAX` |
+| `rxBlockSize` | in | `uint32_t` | rx block size, same range |
+| `rxPublishFn` | in | `SSFMQTTCRxPublishFn_t` | [Inbound publish callback](#callbacks). Non-`NULL`. |
+| `rxPublishFnCtxOpt` | in | `void *` | Its context. May be `NULL`. |
+| `eventFnOpt` | in | `SSFMQTTCEventFn_t` | [Event callback](#callbacks). May be `NULL`. |
+| `eventFnCtxOpt` | in | `void *` | Its context; `NULL` without `eventFnOpt` |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -486,11 +379,9 @@ void AppInit(void)
 void SSFMQTTCDeInit(void);
 ```
 
-Unregisters from ssfsm and frees the pools. Asserts unless initialized, STOPPED, and not between
-`Start()` and the STOPPED event. It must not be called from the STOPPED callback, which runs
-inside `SSFSMTask()` while the client's state handler is active: ssfsm asserts. Set a flag there
-and call `DeInit()` from the application loop after `SSFSMTask()` returns (see the
-[example](#ex-stop)).
+Unregisters from ssfsm and frees the pools. Asserts unless STOPPED (after the STOPPED event).
+**Not from the STOPPED callback** (ssfsm asserts): set a flag and call it after `SSFSMTask()`
+returns ([example](#ex-stop)).
 
 **Returns:** Nothing.
 
@@ -504,19 +395,17 @@ and call `DeInit()` from the application loop after `SSFSMTask()` returns (see t
 void SSFMQTTCStart(const SSFMQTTCOpts_t *opts);
 ```
 
-Starts the client. From here it works continuously to reach and hold READY. An attempt fails if
-the transport open or CONNACK exceeds `connectTimeout`, CONNACK is refused, SUBACK exceeds
-`subscribeTimeout`, or SUBACK grants a higher QoS than requested. A lower grant or a refused
-filter is accepted and reported with READY; refused filters are then retried. On any failure or
-lost connection
-the client closes the transport without DISCONNECT (so the broker publishes the will, if one is
-set), reports `CONNECT_FAILED` or `DISCONNECTED`, waits out the backoff in RECONNECT_WAIT, and
-tries again.
+Starts the client, which then connects and stays connected. An attempt fails on
+`connectTimeout`, a refused CONNACK, `subscribeTimeout`, or a SUBACK above the requested QoS. On
+any failure it closes without DISCONNECT (the will fires), reports `CONNECT_FAILED` or
+`DISCONNECTED`, backs off and tries again.
 
-Asserts unless STOPPED and not already started, if any option violates its
-[constraint](#start-options-ssfmqttcopts_t), or if the CONNECT would not fit `txBlockSize`.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `opts` | in | `const SSFMQTTCOpts_t *` | [Start options](#start-options-ssfmqttcopts_t); must stay valid until STOPPED. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing. Asserts unless STOPPED, if an option breaks its constraint, or if the
+CONNECT does not fit `txBlockSize`.
 
 **Example:**
 
@@ -553,10 +442,9 @@ void AppStart(void)
 
 <a id="ex-will"></a>
 
-**Example (online/offline and the last disconnect reason):** a retained will says `offline` if
-the device drops; a retained `online` on every READY replaces it; an orderly stop publishes
-`offline` itself, since DISCONNECT cancels the will. The reason for the last lost connection is
-published after the next READY, because a 3.1.1 will cannot carry it.
+**Example (online/offline):** a retained will says `offline`; each READY publishes `online` and
+the last disconnect reason (a 3.1.1 will cannot carry it); an orderly stop publishes `offline`
+itself, since DISCONNECT cancels the will.
 
 ```c
 static const SSFMQTTCWill_t will =
@@ -585,12 +473,11 @@ static void OnEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason)
 
 /* opts.willOpt = &will; ... SSFMQTTCStart(&opts); */
 
-/* Orderly shutdown: say offline first, since Stop()'s DISCONNECT cancels the will */
 void AppShutdown(void)
 {
     (void)SSFMQTTCTxPublish("devices/0001/status", (const uint8_t *)"offline", 7,
                             SSF_MQTTC_QOS_1, true, NULL, NULL);
-    SSFMQTTCStop();     /* Stop() flushes the queue before DISCONNECT */
+    SSFMQTTCStop();     /* flushes the queue before DISCONNECT */
 }
 ```
 
@@ -604,26 +491,14 @@ void AppShutdown(void)
 void SSFMQTTCStop(void);
 ```
 
-Stops the client. Valid exactly once per `Start()`, in any state before STOPPED is reported. No
-further connection attempts are made. If a session is up the client flushes the tx queue, sends
-DISCONNECT, calls the transport's `shutdown()` until the DISCONNECT is delivered (over TLS, until
-the last record and `close_notify` are written), then closes the transport. `txPublishTimeout`
-bounds the whole stop; past it the transport is closed anyway. Publish deadlines are not checked
-while stopping, so a pending publish completes within this bound, which may be later than its own
-(see [`SSFMQTTCTxPublishFn_t`](#ssfmqttctxpublishfn_t--publish-completion)). Otherwise it aborts
-the attempt or backoff immediately.
+Stops the client; valid once per `Start()`, before STOPPED. With a session up it flushes the tx
+queue, sends DISCONNECT, calls `shutdown()` until delivered, then closes, all within
+`txPublishTimeout`; otherwise it aborts at once. STOPPED is reported later from `SSFSMTask()`.
+Pending publishes complete `false` (a QoS 1 PUBACK that arrives in time still gives `true`);
+queued and newly arriving inbound publishes are discarded unacknowledged. From rxPublish, the
+stop starts after the callback returns, so its PUBACK goes first. Asserts if not started.
 
-Completion is asynchronous: STOPPED is reported from `SSFSMTask()`, never from inside `Stop()`.
-Pending publish callbacks fire `false`, except that a QoS 1 publish whose PUBACK arrives while the
-stop is still delivering its DISCONNECT fires `true`. Queued inbound publishes are discarded
-without further offers or events. PUBLISHes that arrive while the stop is delivering its DISCONNECT
-are discarded the same way, and are not acknowledged, since they will not reach the application.
-Called from the rxPublish callback, the stop starts once the callback returns: a QoS 1 PUBLISH the
-callback took is acknowledged first, then DISCONNECT is sent.
-
-Asserts if not started, including a second call for the same run.
-
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ex-stop"></a>
 
@@ -637,9 +512,8 @@ static void OnEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason)
     if ((event == SSF_MQTTC_EVENT_CONNECT_FAILED) &&
         (reason == SSF_MQTTC_REASON_CONNACK_BAD_CREDENTIALS))
     {
-        SSFMQTTCStop();     /* The client would otherwise retry at the backoff rate */
+        SSFMQTTCStop();     /* else it retries at the backoff rate */
     }
-    /* Start() may be called here; DeInit() may not, so defer it to the loop */
     if (event == SSF_MQTTC_EVENT_STOPPED) { isStopped = true; }
 }
 
@@ -663,24 +537,15 @@ static void AppLoopPass(void)
 bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutOpt);
 ```
 
-Pumps transport I/O: drains the tx queue, reads and frames inbound bytes, posts decoded control
-packets to the state machine, completes QoS 0 publishes, and offers queued inbound publishes to
-the application. Call it on every iteration of the application loop, after `SSFSMTask()`.
+Drains the tx queue, reads and frames inbound bytes, posts control packets to the state machine,
+completes QoS 0 publishes and offers inbound ones. Call it every loop pass after `SSFSMTask()`.
+Asserts if not initialized or from rxPublish.
 
-`nextTimeoutOpt` follows the `SSFSMTask()` convention: the caller initializes it, typically to
-`SSF_MAX_NEXT_TIMEOUT`, and the call only ever lowers it. It is lowered to the time of the next
-inbound publish retry when one is pending, to [`SSF_MQTTC_CONFIG_OPEN_POLL_TICKS`](#opt-openpoll)
-while the transport is still opening (there is no socket to wait on during name resolution), and
-to 0 when more work is immediately available: unsent bytes the transport will take, inbound bytes
-still to frame, or work this call created for the next loop pass (an event it posted, an event a
-callback it made may have posted, such as ssfawsprov's, or a packet it queued). So the loop below
-may sleep for `to` without leaving work waiting, with either `SSF_CONFIG_ENABLE_THREAD_SUPPORT`
-setting. A transport that refuses writes (`WANT_WRITE`) does not count, so it can't make the loop
-spin; wait for the socket to become writable instead.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `nextTimeoutOpt` | in-out | `SSFPortTick_t *` | Only lowered: to 0 when more work is ready, to the next re-offer, or to [`SSF_MQTTC_CONFIG_OPEN_POLL_TICKS`](#opt-openpoll) while opening. A transport refusing writes does not count. May be `NULL`. |
 
-Asserts if not initialized, or if called from inside the rxPublish callback.
-
-**Returns:** `true` when more work is immediately available, `false` otherwise.
+**Returns:** `true` when more work is immediately available.
 
 **Example:**
 
@@ -712,26 +577,22 @@ bool SSFMQTTCTxPublish(SSFCStrIn_t topicStr, const uint8_t *payloadOpt, size_t p
                        void *txPublishFnCtxOpt);
 ```
 
-Queues a PUBLISH. Valid only when `SSFMQTTCIsReady()` is true, and refused (`false`) otherwise,
-including from the callbacks a failed connection makes. On `true` the completion callback,
-if given, is guaranteed to fire exactly once within `txPublishTimeout`, or within
-`txPublishTimeout` of a later `Stop()`, with the context as its first argument; the tx block is
-held until then.
+Queues a PUBLISH when [`SSFMQTTCIsReady()`](#ssfmqttcisready). With `retain` the broker keeps
+it as the topic's value for later subscribers; an empty retained payload clears it (use QoS 1
+for both). Retained messages are readable by anyone allowed to subscribe.
 
-Asserts if not initialized, `topicStr` is NULL, `payloadOpt` is NULL with a non-zero length, `qos` is
-not 0 or 1, or a context is given without a callback.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `topicStr` | in | `SSFCStrIn_t` | Topic name ([rules](#design)). Non-`NULL`. |
+| `payloadOpt` | in | `const uint8_t *` | Payload. May be `NULL` if `payloadLen` is 0. |
+| `payloadLen` | in | `size_t` | Payload length |
+| `qos` | in | `SSFMQTTCQoS_t` | `SSF_MQTTC_QOS_0` or `_1` |
+| `retain` | in | `bool` | Set RETAIN |
+| `txPublishFnOpt` | in | `SSFMQTTCTxPublishFn_t` | [Completion callback](#ssfmqttctxpublishfn_t--publish-completion), fired exactly once. May be `NULL`. |
+| `txPublishFnCtxOpt` | in | `void *` | Its context; `NULL` without the callback |
 
-**Returns:** `false` if not READY; if `topicStr` is empty, not shorter than the topic constant,
-holds `+` or `#`, or is not UTF-8 as in [UTF-8 strings](#design) (sending it could make the
-broker disconnect); if the encoded packet would not fit a tx block; or if no tx block is free.
-Retry later, except for a bad topic, which never succeeds. `true` if queued.
-
-**Retain:** with `retain` true the broker stores the message and gives it to every later
-subscriber of the topic, replacing any message it stored before. An empty payload with `retain`
-true clears the stored message instead. It works the same at QoS 0 and 1, and completion means
-the same as without it. Use QoS 1 when the stored value matters, a clear included: a lost QoS 0
-PUBLISH leaves the old message stored. A retained message stays on the broker, readable by any
-client allowed to subscribe to the topic, until it is replaced or cleared.
+**Returns:** `true` if queued. `false` if not ready, the topic is invalid (never succeeds), the
+packet does not fit a tx block, or no block is free (retry later).
 
 **Example:**
 
@@ -751,7 +612,7 @@ void AppPublish(void)
             false)
         { /* no tx block free or packet too large; try again later */ }
 
-        /* Retained: a dashboard that subscribes later still sees the device's state */
+        /* retained: later subscribers see it */
         (void)SSFMQTTCTxPublish("devices/0001/state", (const uint8_t *)"on", 2,
                                 SSF_MQTTC_QOS_1, true, NULL, NULL);
     }
@@ -768,8 +629,7 @@ void AppPublish(void)
 SSFMQTTCState_t SSFMQTTCGetState(void);
 ```
 
-**Returns:** The current client state. See [Lifecycle](#lifecycle). The `SSFMQTTCIsStarted()`
-and `SSFMQTTCIsConnected()` macros are shorthand over this.
+**Returns:** the [state](#lifecycle).
 
 ---
 
@@ -781,11 +641,8 @@ and `SSFMQTTCIsConnected()` macros are shorthand over this.
 bool SSFMQTTCIsReady(void);
 ```
 
-**Returns:** `true` if the client is CONNECTED and its link is open, so `SSFMQTTCTxPublish()`
-may be called; else `false`. A failed connection's link is closed before the client reports it,
-so inside a `CONNECT_FAILED` or `DISCONNECTED` callback, and in a completion callback the
-teardown makes with `false`, it returns `false` though `SSFMQTTCGetState()` may still return
-CONNECTED. Asserts if not initialized.
+**Returns:** `true` if CONNECTED with the link open. Inside the callbacks of a failing
+connection it is already `false`, though the state may still read CONNECTED.
 
 ---
 
@@ -798,18 +655,17 @@ CONNECTED. Asserts if not initialized.
 bool SSFMQTTCGetSubResult(uint32_t index, uint8_t *resultOut);
 ```
 
-While CONNECTED, sets `*resultOut` to the result for `subsOpt[index]`: the QoS the broker
-granted (0 or 1), or `SSF_MQTTC_SUB_REFUSED`. The results change only when a retry grants a
-filter, which `SUBSCRIPTION_CHANGED` reports.
+Gives the result for `subsOpt[index]`. Results change only when a retry grants a filter
+(`SUBSCRIPTION_CHANGED`).
 
-Asserts if `resultOut` is NULL, if `index` is not less than
-[`SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS`](#opt-maxsubs), or, while CONNECTED, if `index` is not less
-than `subCount`.
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `index` | in | `uint32_t` | Filter index, `< subCount` (and `< SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS`) |
+| `resultOut` | out | `uint8_t *` | Granted QoS (0 or 1) or `SSF_MQTTC_SUB_REFUSED`. Non-`NULL`. |
 
-**Returns:** `true` with the result while CONNECTED; `false` in any other state.
+**Returns:** `true` while CONNECTED; `false` otherwise.
 
-**Example:** report refused filters to the operator, on a topic the broker's policy is sure to
-allow (a report on a refused topic is dropped silently):
+**Example:** report refused filters, on a topic the broker surely allows:
 
 ```c
 extern const SSFMQTTCSub_t subs[2];                           /* The table passed to Start() */
@@ -846,51 +702,22 @@ static void OnEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason)
 
 ## [↑](#ssfmqttc--mqtt-311-client) Known Trade-offs
 
-- **Non-transient failures are retried.** CONNACK refusals other than `SERVER_UNAVAILABLE`, and
-  `SUBSCRIBE_QOS_EXCEEDED`, are retried at the backoff rate like any other failure. Bad
-  credentials keep hitting the broker until the application calls `SSFMQTTCStop()`. A refused
-  filter does not fail the connection; it is retried every `SSF_MQTTC_CONFIG_SUB_RETRY_TICKS`
-  for as long as the connection lasts.
-- **A refused filter is picked up only by a retry.** After the broker is fixed, a refused filter
-  is granted at the next retry (up to `SSF_MQTTC_CONFIG_SUB_RETRY_TICKS` later) or the next
-  connection. A broker that closes the connection on a filter it does not support, instead of
-  refusing it in SUBACK, still fails every attempt (`PEER_CLOSED`), and no results are reported.
-- **A hold blocks everything behind it.** The stream is ordered, so while a QoS 1 PUBLISH is held
-  the PINGRESP, PUBACKs for the application's own publishes and SUBACK behind it wait too, each
-  hold for up to `SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS`. Keep-alive allows for this: a PINGRESP
-  timeout that falls while reads are held for the application waits again, since a whole packet
-  arrived. It does not while reads are stopped for an owed PUBACK, which means writes are blocked,
-  so a dead uplink is still detected. Under a sustained flood an application slower than one
-  message per hold can chain holds; outbound QoS 1 completion and SUBACK can then be delayed past
-  their timeouts. While reads are held, a broker that closes the connection is noticed only once
-  reading resumes or a write fails. A broker whose socket to the client stays full applies its
-  own slow-consumer policy (queue limits, dropping, or disconnecting).
-- **The will is slow and fires on every failure.** The broker publishes it only after 1.5 ×
-  `keepAliveSec` of silence (at least 180 s with the smallest keep-alive allowed today) unless the
-  TCP connection is seen to close. It fires on any failure the client detects too, so a failure
-  followed by a quick reconnect shows `offline` then `online`. A reconnect with the same client
-  id before the broker noticed the old connection was lost also makes the broker publish it.
-- **PUBACK order is not arrival order in every case.** PUBACKs for dropped packets
-  (`RX_PUBLISH_HOLD_TIMEOUT`, `RX_PUBLISH_TOO_LARGE`, `RX_PUBLISH_TOPIC_TOO_LONG`) can go out
-  ahead of those for earlier packets still waiting in the queue, which MQTT 3.1.1 4.6 does not
-  allow; an owed PUBACK always precedes those of later deliveries. Every QoS 1
-  packet still gets exactly one PUBACK. Mosquitto, EMQX and HiveMQ match a PUBACK to its message
-  by packet id anywhere in the in-flight window (checked in their source), so this is harmless
-  with them; AWS IoT Core and Azure IoT Hub do not document either way.
-- **No controls or noncharacters out.** The client refuses to send U+0001 to U+001F, U+007F to
-  U+009F and noncharacters, although MQTT only advises against them (1.5.3), so that no broker
-  can close the connection over them. Received topics may hold them.
-- **A bad topic ends the connection.** A received topic with ill-formed UTF-8, U+0000 or a
-  wildcard ends the connection with `PROTOCOL`, as MQTT requires (1.5.3, 3.3.2.1). A retained
-  message with such a topic would be sent again after every reconnect; brokers check topics
-  when they accept a PUBLISH, so it would take a broker bug. An oversized PUBLISH, dropped as it
-  arrives, has its topic checked for UTF-8 and U+0000 as it streams in (a character split across
-  reads included), but not for wildcards.
-- **IPv4 only.** SSF is not designed for an IPv6 stack ([`ssfnet.h`](../../_net/ssfnet.h)): `host` is a
-  DNS name or a dotted IPv4 address, names resolve to IPv4 addresses only, and an IPv6 literal
-  fails every attempt with `TRANSPORT_ERROR`. A broker with no IPv4 address cannot be reached.
-- **Name resolution is polled.** [`ssfnetsock`](../../_net/ssfnetsock.h) resolves host names with the OS
-  asynchronous resolver (Windows 8 or later, macOS, glibc Linux) and never blocks. On other
-  platforms it accepts only literal IPv4 addresses. A lookup the OS cannot cancel keeps
-  running after `close()`; `SSF_NETSOCK_CONFIG_MAX_LOOKUPS` bounds how many may pile up, and once
-  all are in use the attempt fails with `TRANSPORT_ERROR` and is retried after the backoff.
+- **Permanent failures are retried** at the backoff rate (bad credentials included) until the
+  application calls `SSFMQTTCStop()`.
+- **A refused filter is picked up only at the next retry** or connection. A broker that closes
+  the connection over a filter, instead of refusing it, fails every attempt (`PEER_CLOSED`).
+- **A hold blocks everything behind it**, PINGRESP, PUBACKs and SUBACK included, for up to
+  `SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS` each. Keep-alive tolerates it; under a sustained flood
+  chained holds can push publishes and SUBACK past their timeouts, and a broker close is noticed
+  only once reading resumes.
+- **The will is slow and fires on every failure:** the broker waits 1.5 × `keepAliveSec` (at
+  least 180 s) unless it sees the TCP close, and a quick reconnect shows `offline` then
+  `online`.
+- **PUBACK order may differ from arrival order** for dropped packets (MQTT 3.1.1 §4.6). Every
+  QoS 1 packet gets exactly one PUBACK; Mosquitto, EMQX and HiveMQ match by packet id.
+- **A bad received topic ends the connection** (`PROTOCOL`), as MQTT requires; an oversized
+  PUBLISH's topic is not checked for wildcards.
+- **IPv4 only:** an IPv6 literal fails with `TRANSPORT_ERROR`.
+- **Name resolution** in [`ssfnetsock`](../../_net/ssfnetsock.h) uses the OS asynchronous
+  resolver (Windows 8+, macOS, glibc Linux), else IPv4 literals only. Uncancelled lookups are
+  bounded by `SSF_NETSOCK_CONFIG_MAX_LOOKUPS`; past it the attempt fails with `TRANSPORT_ERROR`.

@@ -90,6 +90,10 @@ F3  Code bugs found by the pass. Docs now describe the code as it is; when a bug
         modules honour them. Docs: ssfasn1.md, ssfx25519.md Configuration rows.
     F3d ssfargv test comment: unittest/_ui/ssfargv_ut.c:385 says "\/" is a parse error; it is
         a valid escape (_ui/ssfargv.c:67). Fix the comment.
-F4  Cuts to confirm: ssftls ComputeFinished baseKey no longer mentions PSK binders; ssfprng
-    note on seed output before 2026-11-18; ssfmlkem Implementation notes section; ssfx509
-    "verification steps 5 and 8" taken from the doc's step list, not checked in code.
+F4  Cuts to confirm: done (2026-12-08).
+    - ssftls ComputeFinished: baseKey stays "handshake traffic secret" only (SSF has no PSK
+      or resumption; the old PSK wording was inaccurate).
+    - ssfprng: the pre-2026-11-18 seeded-output note stays out.
+    - ssfmlkem: the maintainer Implementation notes stay dropped (in git history, 64443c0).
+    - ssfx509: "steps 5 and 8" confirmed in code (ssfx509.c:4674, 4689 EKU/KU; 4740
+      hostname); the old "last three" was wrong.

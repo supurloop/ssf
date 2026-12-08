@@ -96,6 +96,8 @@ build $builddir/_crypto/ssfmldsa.o:     cc_obj ../_crypto/ssfmldsa.c
 build $builddir/_crypto/ssfmldsa_ut.o:  cc_obj _crypto/ssfmldsa_ut.c
 build $builddir/_crypto/ssflms.o:       cc_obj ../_crypto/ssflms.c
 build $builddir/_crypto/ssflms_ut.o:    cc_obj _crypto/ssflms_ut.c
+build $builddir/_crypto/ssfslhdsa.o:    cc_obj ../_crypto/ssfslhdsa.c
+build $builddir/_crypto/ssfslhdsa_ut.o: cc_obj _crypto/ssfslhdsa_ut.c
 build $builddir/_crypto/ssfcrypt.o:     cc_obj ../_crypto/ssfcrypt.c
 build $builddir/_crypto/ssfcrypt_ut.o:  cc_obj _crypto/ssfcrypt_ut.c
 build $builddir/_crypto/ssfbn.o:        cc_obj ../_crypto/ssfbn.c
@@ -247,6 +249,7 @@ build @OUTBIN@: link $builddir/main.o $builddir/ssfport.o $
     $builddir/_crypto/ssfmlkem.o    $builddir/_crypto/ssfmlkem_ut.o $
     $builddir/_crypto/ssfmldsa.o    $builddir/_crypto/ssfmldsa_ut.o $
     $builddir/_crypto/ssflms.o      $builddir/_crypto/ssflms_ut.o $
+    $builddir/_crypto/ssfslhdsa.o   $builddir/_crypto/ssfslhdsa_ut.o $
     $builddir/_crypto/ssfcrypt.o    $builddir/_crypto/ssfcrypt_ut.o $
     $builddir/_crypto/ssfbn.o       $builddir/_crypto/ssfbn_ut.o $
     $builddir/_crypto/ssfchacha20.o $builddir/_crypto/ssfchacha20_ut.o $

@@ -69,6 +69,7 @@ extern "C" {
 #include "ssfmlkem_opt.h"
 #include "ssfmldsa_opt.h"
 #include "ssflms_opt.h"
+#include "ssfslhdsa_opt.h"
 #include "ssfmpool_opt.h"
 #include "ssfhttp_opt.h"
 #include "ssfhttpc_opt.h"

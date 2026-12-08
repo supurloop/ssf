@@ -2,8 +2,7 @@
 
 [SSF](../../README.md) | [Codecs](../../_codec/README.md)
 
-Converts signed and unsigned 64-bit integers to decimal strings with optional minimum-width
-padding, and parses decimal strings back to integers.
+Converts 64-bit integers and octet lists to decimal strings, and parses them back.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -19,24 +18,12 @@ padding, and parses decimal strings back to integers.
 
 ## [↑](#ssfdec--integer-to-decimal-string-converter) Notes
 
-- `str` must not be `NULL` for all conversion functions; passing `NULL` asserts.
-- `minFieldWidth` must be `>= 2` for [`SSFDecIntToStrPadded()`](#ssfdecinttostrpadded) and
-  [`SSFDecUIntToStrPadded()`](#ssfdecuinttostrpadded); passing a smaller value asserts.
-- For [`SSFDecIntToStrPadded()`](#ssfdecinttostrpadded) the negative sign counts toward
-  `minFieldWidth`; e.g. `minFieldWidth = 4` on `-5` with `padChar = '0'` produces `"-005"`.
-- All four conversion functions return `0` if `strSize` is too small to hold the result.
-- Use `SSF_DEC_MAX_STR_SIZE` (21) as `strSize` to guarantee any `int64_t` or `uint64_t` value fits.
-- [`SSFDecStrToInt()`](#ssf-dec-str-to-int) and [`SSFDecStrToUInt()`](#ssf-dec-str-to-uint) skip
-  leading whitespace and also accept decimal-fraction and scientific-notation input
-  (e.g. `"3.7e2"` → `370`); the fractional part is truncated to zero when no exponent is present.
-- `val` must not be `NULL` for both parse macros; passing `NULL` asserts.
-- `SSFDecStrToXInt(str, svalOpt, uvalOpt)`, the function behind both parse macros, requires
-  exactly one of `svalOpt` and `uvalOpt` to be non-`NULL`; it selects signed or unsigned parsing.
-- `SSFDecOctetsToStr(octets, octetsLen, sep, str, strSize)` formats `octetsLen` (`> 0`) octets as
-  a `sep`-delimited decimal string (e.g. `"192.168.0.1"`) and returns its length, or `0` if
-  `strSize` is too small. `SSFDecStrToOctets(str, sep, octets, octetsSize, numOctetsOut)` parses
-  such a string into at most `octetsSize` octets: each field must be 0-255 with no leading zeros
-  (except `"0"` itself), and an empty field or trailing separator returns `false`.
+- Formatters return `0` when `str` is too small; an `strSize` of
+  [`SSF_DEC_MAX_STR_SIZE`](#def-max-str-size) fits any 64-bit value.
+- **Parsing stops at the first character that cannot continue the number**, and the rest is
+  ignored: `"12abc"` parses as `12`. Check the input yourself if trailing text must be rejected.
+- Parsers skip leading spaces and tabs and accept a fraction and an exponent (`"3.7e2"` → `370`);
+  any fraction left over is truncated (`"3.7"` → `3`).
 
 <a id="configuration"></a>
 
@@ -66,19 +53,22 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function / Macro | Description |
 |-----------------|-------------|
-| [`size_t SSFDecIntToStr(i, str, strSize)`](#ssfdecinttostr) | Convert signed 64-bit integer to decimal string |
-| [`size_t SSFDecUIntToStr(i, str, strSize)`](#ssfdecuinttostr) | Convert unsigned 64-bit integer to decimal string |
-| [`size_t SSFDecIntToStrPadded(i, str, strSize, minFieldWidth, padChar)`](#ssfdecinttostrpadded) | Convert signed integer to padded decimal string |
-| [`size_t SSFDecUIntToStrPadded(i, str, strSize, minFieldWidth, padChar)`](#ssfdecuinttostrpadded) | Convert unsigned integer to padded decimal string |
-| [`bool SSFDecStrToInt(str, val)`](#ssf-dec-str-to-int) | Macro: parse decimal string to signed 64-bit integer |
-| [`bool SSFDecStrToUInt(str, val)`](#ssf-dec-str-to-uint) | Macro: parse decimal string to unsigned 64-bit integer |
+| [`size_t SSFDecIntToStr(i, str, strSize)`](#ssfdecinttostr) | Signed integer to string |
+| [`size_t SSFDecUIntToStr(i, str, strSize)`](#ssfdecuinttostr) | Unsigned integer to string |
+| [`size_t SSFDecIntToStrPadded(i, str, strSize, minFieldWidth, padChar)`](#ssfdecinttostrpadded) | Signed integer to padded string |
+| [`size_t SSFDecUIntToStrPadded(i, str, strSize, minFieldWidth, padChar)`](#ssfdecuinttostrpadded) | Unsigned integer to padded string |
+| [`bool SSFDecStrToInt(str, val)`](#ssf-dec-str-to-int) | Macro: string to signed integer |
+| [`bool SSFDecStrToUInt(str, val)`](#ssf-dec-str-to-uint) | Macro: string to unsigned integer |
+| [`bool SSFDecStrToXInt(str, svalOpt, uvalOpt)`](#ssfdecstrtoxint) | String to signed or unsigned integer |
+| [`size_t SSFDecOctetsToStr(octets, octetsLen, sep, str, strSize)`](#ssfdecoctetstostr) | Octets to separated string, e.g. `"192.168.0.1"` |
+| [`bool SSFDecStrToOctets(str, sep, octets, octetsSize, numOctetsOut)`](#ssfdecstrtooctets) | Separated string to octets |
 
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| <a id="def-max-str-len"></a>`SSF_DEC_MAX_STR_LEN` | Constant | Maximum decimal string length in characters (`20`); covers the longest `int64_t` or `uint64_t` representation |
-| <a id="def-max-str-size"></a>`SSF_DEC_MAX_STR_SIZE` | Constant | Maximum decimal string buffer size in bytes (`21`); equals `SSF_DEC_MAX_STR_LEN + 1` to include the null terminator |
+| <a id="def-max-str-len"></a>`SSF_DEC_MAX_STR_LEN` | Constant | `20` — longest 64-bit decimal string |
+| <a id="def-max-str-size"></a>`SSF_DEC_MAX_STR_SIZE` | Constant | `21` — buffer size that fits any 64-bit value and its terminator |
 
 <a id="function-reference"></a>
 
@@ -92,17 +82,15 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 size_t SSFDecIntToStr(int64_t i, SSFCStrOut_t str, size_t strSize);
 ```
 
-Converts a signed 64-bit integer to a null-terminated decimal string. Faster and more strongly
-typed than `snprintf("%lld", ...)`.
+Writes `i` as a null-terminated decimal string; the full `int64_t` range is supported.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `i` | in | `int64_t` | Signed integer value to convert. Full `int64_t` range is supported (−9223372036854775808 to 9223372036854775807). |
-| `str` | out | `SSFCStrOut_t` | Output buffer receiving the null-terminated decimal string. Must not be `NULL`. |
-| `strSize` | in | `size_t` | Allocated size of `str` in bytes. Use [`SSF_DEC_MAX_STR_SIZE`](#def-max-str-size) (21) to guarantee any value fits. |
+| `i` | in | `int64_t` | Value |
+| `str` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
+| `strSize` | in | `size_t` | Size of `str` |
 
-**Returns:** Number of characters written, excluding the null terminator. Returns `0` if `strSize`
-is too small.
+**Returns:** string length, or `0` if `str` is too small.
 
 <!-- doccheck: body -->
 ```c
@@ -123,16 +111,15 @@ len = SSFDecIntToStr(-42, str, sizeof(str));
 size_t SSFDecUIntToStr(uint64_t i, SSFCStrOut_t str, size_t strSize);
 ```
 
-Converts an unsigned 64-bit integer to a null-terminated decimal string.
+Writes `i` as a null-terminated decimal string.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `i` | in | `uint64_t` | Unsigned integer value to convert. Full `uint64_t` range is supported (0 to 18446744073709551615). |
-| `str` | out | `SSFCStrOut_t` | Output buffer receiving the null-terminated decimal string. Must not be `NULL`. |
-| `strSize` | in | `size_t` | Allocated size of `str` in bytes. Use [`SSF_DEC_MAX_STR_SIZE`](#def-max-str-size) (21) to guarantee any value fits. |
+| `i` | in | `uint64_t` | Value |
+| `str` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
+| `strSize` | in | `size_t` | Size of `str` |
 
-**Returns:** Number of characters written, excluding the null terminator. Returns `0` if `strSize`
-is too small.
+**Returns:** string length, or `0` if `str` is too small.
 
 <!-- doccheck: body -->
 ```c
@@ -154,19 +141,18 @@ size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t str, size_t strSize,
                              uint8_t minFieldWidth, char padChar);
 ```
 
-Converts a signed 64-bit integer to a null-terminated decimal string padded to a minimum field
-width. The negative sign counts toward `minFieldWidth`.
+Like [`SSFDecIntToStr()`](#ssfdecinttostr), left-padded to at least `minFieldWidth` characters.
+The minus sign counts toward the width.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `i` | in | `int64_t` | Signed integer value to convert. |
-| `str` | out | `SSFCStrOut_t` | Output buffer receiving the null-terminated decimal string. Must not be `NULL`. |
-| `strSize` | in | `size_t` | Allocated size of `str` in bytes. Must be at least `minFieldWidth + 1`. |
-| `minFieldWidth` | in | `uint8_t` | Minimum output width in characters, excluding the null terminator. Must be `>= 2`. If the natural representation is shorter, `padChar` fills the difference. |
-| `padChar` | in | `char` | Character used for left-padding (e.g. `'0'` or `' '`). |
+| `i` | in | `int64_t` | Value |
+| `str` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
+| `strSize` | in | `size_t` | Size of `str`. Must exceed `minFieldWidth`, else returns `0`. |
+| `minFieldWidth` | in | `uint8_t` | Minimum width, excluding the terminator. `>= 2`. |
+| `padChar` | in | `char` | Pad character, e.g. `'0'` or `' '` |
 
-**Returns:** Number of characters written, excluding the null terminator. Returns `0` if `strSize`
-is too small.
+**Returns:** string length, or `0` if `str` is too small.
 
 <!-- doccheck: body -->
 ```c
@@ -188,19 +174,17 @@ size_t SSFDecUIntToStrPadded(uint64_t i, SSFCStrOut_t str, size_t strSize,
                               uint8_t minFieldWidth, char padChar);
 ```
 
-Converts an unsigned 64-bit integer to a null-terminated decimal string padded to a minimum field
-width.
+Like [`SSFDecUIntToStr()`](#ssfdecuinttostr), left-padded to at least `minFieldWidth` characters.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `i` | in | `uint64_t` | Unsigned integer value to convert. |
-| `str` | out | `SSFCStrOut_t` | Output buffer receiving the null-terminated decimal string. Must not be `NULL`. |
-| `strSize` | in | `size_t` | Allocated size of `str` in bytes. Must be at least `minFieldWidth + 1`. |
-| `minFieldWidth` | in | `uint8_t` | Minimum output width in characters, excluding the null terminator. Must be `>= 2`. If the natural representation is shorter, `padChar` fills the difference. |
-| `padChar` | in | `char` | Character used for left-padding (e.g. `'0'` or `' '`). |
+| `i` | in | `uint64_t` | Value |
+| `str` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
+| `strSize` | in | `size_t` | Size of `str`. Must exceed `minFieldWidth`, else returns `0`. |
+| `minFieldWidth` | in | `uint8_t` | Minimum width, excluding the terminator. `>= 2`. |
+| `padChar` | in | `char` | Pad character, e.g. `'0'` or `' '` |
 
-**Returns:** Number of characters written, excluding the null terminator. Returns `0` if `strSize`
-is too small.
+**Returns:** string length, or `0` if `str` is too small.
 
 <!-- doccheck: body -->
 ```c
@@ -217,9 +201,7 @@ len = SSFDecUIntToStrPadded(42u, str, sizeof(str), 5u, ' ');
 
 ### [↑](#ssfdec--integer-to-decimal-string-converter) [Convenience Macros](#ex-macro-strtoint)
 
-Thin wrappers over `SSFDecStrToXInt()` that parse a decimal string to either a signed or unsigned
-64-bit integer. Both macros skip leading whitespace and accept decimal-fraction and
-scientific-notation input in addition to plain integer strings (e.g. `"3.7e2"` → `370`).
+Wrappers over [`SSFDecStrToXInt()`](#ssfdecstrtoxint); parsing follows the [notes](#notes).
 
 ---
 
@@ -232,15 +214,14 @@ scientific-notation input in addition to plain integer strings (e.g. `"3.7e2"` �
 #define SSFDecStrToInt(str, val)  SSFDecStrToXInt(str, val, NULL)
 ```
 
-Parses a null-terminated decimal string to a signed 64-bit integer.
+Parses `str` as a signed 64-bit integer.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `str` | in | `SSFCStrIn_t` | Pointer to the null-terminated string to parse. Must not be `NULL`. |
-| `val` | out | `int64_t *` | Receives the parsed signed value. Must not be `NULL`. |
+| `str` | in | `SSFCStrIn_t` | String. Non-`NULL`. |
+| `val` | out | `int64_t *` | Value. Non-`NULL`. |
 
-**Returns:** `true` if the string represents a valid value within `int64_t` range; `false` if the
-string is empty (after whitespace), contains invalid characters, or the value is out of range.
+**Returns:** `true` on success; `false` if no number starts the string or it is out of range.
 
 <a id="ex-macro-strtoint"></a>
 
@@ -265,15 +246,14 @@ if (SSFDecStrToInt("-42", &val))
 #define SSFDecStrToUInt(str, val) SSFDecStrToXInt(str, NULL, val)
 ```
 
-Parses a null-terminated decimal string to an unsigned 64-bit integer.
+Parses `str` as an unsigned 64-bit integer; a minus sign fails.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `str` | in | `SSFCStrIn_t` | Pointer to the null-terminated string to parse. Must not be `NULL`. |
-| `val` | out | `uint64_t *` | Receives the parsed unsigned value. Must not be `NULL`. |
+| `str` | in | `SSFCStrIn_t` | String. Non-`NULL`. |
+| `val` | out | `uint64_t *` | Value. Non-`NULL`. |
 
-**Returns:** `true` if the string represents a valid value within `uint64_t` range; `false` if the
-string is empty (after whitespace), contains invalid characters, or the value is out of range.
+**Returns:** `true` on success; `false` if no number starts the string or it is out of range.
 
 <!-- doccheck: body -->
 ```c
@@ -285,3 +265,91 @@ if (SSFDecStrToUInt("12345", &val))
 }
 ```
 
+---
+
+<a id="ssfdecstrtoxint"></a>
+
+### [↑](#ssfdec--integer-to-decimal-string-converter) [`bool SSFDecStrToXInt()`](#functions)
+
+```c
+bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOpt, uint64_t *uvalOpt);
+```
+
+The parser behind the two macros: signed if `svalOpt` is given, unsigned if `uvalOpt` is.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `str` | in | `SSFCStrIn_t` | String. Non-`NULL`. |
+| `svalOpt` | out | `int64_t *` | Signed value, or `NULL` |
+| `uvalOpt` | out | `uint64_t *` | Unsigned value, or `NULL`. Exactly one of the two is non-`NULL`. |
+
+**Returns:** `true` on success; `false` if no number starts the string or it is out of range.
+
+---
+
+<a id="ssfdecoctetstostr"></a>
+
+### [↑](#ssfdec--integer-to-decimal-string-converter) [`size_t SSFDecOctetsToStr()`](#functions)
+
+```c
+size_t SSFDecOctetsToStr(const uint8_t *octets, uint8_t octetsLen, char sep, SSFCStrOut_t str,
+                         size_t strSize);
+```
+
+Writes the octets in decimal, separated by `sep`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `octets` | in | `const uint8_t *` | Octets. Non-`NULL`. |
+| `octetsLen` | in | `uint8_t` | Number of octets. `> 0`. |
+| `sep` | in | `char` | Separator, e.g. `'.'` |
+| `str` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
+| `strSize` | in | `size_t` | Size of `str`. `> 0`. |
+
+**Returns:** string length, or `0` if `str` is too small.
+
+<!-- doccheck: body -->
+```c
+const uint8_t ip[] = {192u, 168u, 0u, 1u};
+char str[16];
+size_t len;
+
+len = SSFDecOctetsToStr(ip, sizeof(ip), '.', str, sizeof(str));
+/* len == 11, str == "192.168.0.1" */
+```
+
+---
+
+<a id="ssfdecstrtooctets"></a>
+
+### [↑](#ssfdec--integer-to-decimal-string-converter) [`bool SSFDecStrToOctets()`](#functions)
+
+```c
+bool SSFDecStrToOctets(SSFCStrIn_t str, char sep, uint8_t *octets, uint8_t octetsSize,
+                       uint8_t *numOctetsOut);
+```
+
+Parses a `sep`-separated list of decimal octets. Each field is `0`–`255` without leading zeros;
+the whole string must parse.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `str` | in | `SSFCStrIn_t` | String. Non-`NULL`. |
+| `sep` | in | `char` | Separator |
+| `octets` | out | `uint8_t *` | Octets. Non-`NULL`. |
+| `octetsSize` | in | `uint8_t` | Capacity of `octets`. `> 0`. |
+| `numOctetsOut` | out | `uint8_t *` | Number of octets parsed. Non-`NULL`. |
+
+**Returns:** `true` on success; `false` on an empty string or field, a trailing separator, a bad
+field, any other character, or more than `octetsSize` fields.
+
+<!-- doccheck: body -->
+```c
+uint8_t ip[4];
+uint8_t n;
+
+if (SSFDecStrToOctets("10.0.0.254", '.', ip, sizeof(ip), &n))
+{
+    /* n == 4, ip == {10, 0, 0, 254} */
+}
+```

@@ -2,12 +2,10 @@
 
 [SSF](../../README.md) | [Cryptography](../../_crypto/README.md)
 
-AES-SIV per [RFC 5297](https://www.rfc-editor.org/rfc/rfc5297): authenticated encryption that
-resists nonce misuse. S2V, built on [AES-CMAC](ssfaescmac.md), computes a 16-byte synthetic IV
-`V` from the associated data and the plaintext. [AES-CTR](ssfaesctr.md), starting from `V`, then
-encrypts. `V` is both the IV and the authentication tag. Without a nonce, SIV is deterministic:
-the same key, associated data and plaintext always give the same `V` and ciphertext. That makes
-it suitable for key wrapping, storage encryption, and deduplication-friendly records.
+AES-SIV ([RFC 5297](https://www.rfc-editor.org/rfc/rfc5297)): nonce-misuse-resistant authenticated
+encryption. A 16-byte synthetic IV `V`, computed from the associated data and plaintext, is both
+the CTR IV and the tag; without a nonce the output is deterministic, which suits key wrapping and
+stored records.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Streaming usage](#streaming-usage) | [Threat model](#threat-model) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -16,57 +14,36 @@ it suitable for key wrapping, storage encryption, and deduplication-friendly rec
 ## [↑](#ssfaessiv--aes-siv-deterministic-authenticated-encryption) Dependencies
 
 - [`ssfport.h`](../../ssfport.h)
-- [`ssfaescmac`](ssfaescmac.md): S2V, including its internal helpers for several CMACs
-  under one key
-- [`ssfaesctr`](ssfaesctr.md): the CTR keystream
+- [`ssfaescmac`](ssfaescmac.md) — S2V
+- [`ssfaesctr`](ssfaesctr.md) — CTR keystream
 - [`ssfaes`](ssfaes.md), through the two modules above
-- [`ssfcrypt`](ssfcrypt.md): constant-time compare and secure zeroing
+- [`ssfcrypt`](ssfcrypt.md) — constant-time compare, secure zeroing
 
 <a id="notes"></a>
 
 ## [↑](#ssfaessiv--aes-siv-deterministic-authenticated-encryption) Notes
 
-- **Timing attack warning.** This module relies on the [`ssfaes`](ssfaes.md) block cipher,
-  which is not hardened against timing attacks on its S-box lookups. Do not use it where an
-  attacker can observe precise execution times or share a cache (network servers, shared
-  hosts). This is a property of the block cipher, not of SIV itself.
-- **Key.** `keyLen` is 32, 48 or 64 bytes (AES-SIV-256, -384 or -512), so each half is an
-  AES-128, AES-192 or AES-256 key. The key is `K1 || K2`: the left half K1 drives S2V and the
-  right half K2 drives CTR (RFC 5297 §2.6). Generate it randomly or derive it, for example with
-  [`ssfhkdf`](ssfhkdf.md). Don't build it from two keys used elsewhere.
-- **`V` and the ciphertext.** `V` (`SSF_AESSIV_V_SIZE`, 16 bytes) must be stored or sent with
-  the ciphertext, which is exactly as long as the plaintext. RFC 5297 writes the output as
-  `V || C`; this API keeps them in separate buffers.
-- **Associated data.** An array of `SSFAESSIVAD_t` components, at most `SSF_AESSIV_MAX_AD`
-  (126, RFC 5297 §7). Each component is authenticated as a separate string, in order, so
-  `{"ab", "c"}` and `{"a", "bc"}` give different `V`s. Likewise one empty component differs
-  from no components. `ad` may be `NULL` only when `adCount` is 0, and a component's `data`
-  may be `NULL` only when its `dataLen` is 0.
-- **Nonce-based use.** Pass the nonce as the last AD component, as in RFC 5297 A.2. SIV then hides
-  repeated plaintexts, and a nonce that is accidentally reused reveals only that repetition.
-- **In place.** `ct == pt` is allowed for both `SSFAESSIVEncrypt()` and `SSFAESSIVDecrypt()`.
-  Buffers that partly overlap are not allowed and are not detected. `v` and every AD
-  component must not overlap `pt` or `ct` at all: an overlap is not detected either, and
-  gives a ciphertext that will not decrypt, or a decryption that returns `false`.
-- **Failed decryption.** `SSFAESSIVDecrypt()` decrypts first, recomputes `V` over the result,
-  and compares it with the received `V` in constant time. On mismatch it zeroizes
-  `pt[0 .. ctLen)` and returns `false`, so no unauthenticated plaintext is ever released.
-- **Secrets.** S2V's intermediates and the recomputed `V` are wiped from the stack. The CMAC
-  context is zeroized after each operation, and `SSFAESSIVCTRDeInit()` zeroizes the stream
-  context. `V` itself is not secret.
-- **Sources.** The module was written only from RFC 5297. No other implementation was ported or
-  adapted. OpenSSL and Python `cryptography` serve only as black-box oracles: OpenSSL is a
-  random cross-check in the unit test, and Python `cryptography` generated the fixed
-  384- and 512-bit vectors.
+- **Not timing-safe.** [`ssfaes`](ssfaes.md) uses S-box lookups; do not use where an attacker can
+  time execution or share a cache.
+- **Key:** 32, 48 or 64 bytes (AES-SIV-256/384/512), `K1 || K2`: K1 for S2V, K2 for CTR. Generate
+  it randomly or derive it (e.g. [`ssfhkdf`](ssfhkdf.md)); never reuse either half elsewhere.
+- **Store or send `V` with the ciphertext.** The ciphertext is as long as the plaintext; this API
+  keeps `V` and `C` in separate buffers rather than RFC 5297's `V || C`.
+- **Associated data** is an ordered array of up to `SSF_AESSIV_MAX_AD` components, each
+  authenticated separately: `{"ab", "c"}` ≠ `{"a", "bc"}`, and one empty component ≠ none.
+- **For a nonce,** pass it as the last AD component (RFC 5297 A.2); see the
+  [threat model](#threat-model).
+- **In place:** `ct == pt` is allowed. Partial overlap, or `v` or AD overlapping `pt`/`ct`, is not
+  detected and gives wrong results.
+- On a failed decryption the plaintext buffer is zeroed, so unauthenticated plaintext is never
+  released. Internal secrets are wiped; `V` is not secret.
 
 <a id="streaming-usage"></a>
 
 ## [↑](#ssfaessiv--aes-siv-deterministic-authenticated-encryption) Streaming usage
 
-S2V must see the whole plaintext before encryption can start, because `V` is the IV. When the
-plaintext is in RAM but the ciphertext must be written out in small pieces (for example
-programmed to flash through a small stack buffer), compute `V` with `SSFAESSIVTag()`, then run
-the CTR stream:
+`V` needs the whole plaintext first. When the plaintext is in RAM but the ciphertext must go out
+in small pieces (e.g. to flash), compute `V` with `SSFAESSIVTag()`, then run the CTR stream:
 
 <!-- doccheck: include ssfaessiv.h -->
 ```c
@@ -97,46 +74,33 @@ bool WriteSealed(const uint8_t key[64], const SSFAESSIVAD_t *ad, size_t adCount,
 }
 ```
 
-The bytes written are exactly `V` followed by the ciphertext that `SSFAESSIVEncrypt()` would
-produce, whatever the chunk size. The same `V` also serves as a content check: two `Tag()` calls
-give equal `V`s exactly when the key, associated data and plaintext are equal (barring a 2^-128
-collision). So a writer can skip rewriting identical content by comparing a fresh `Tag()` with
-the stored `V`. To read such a record back, load `V` and the ciphertext and call
-`SSFAESSIVDecrypt()`, in place if you like.
+The output is exactly `V` followed by what `SSFAESSIVEncrypt()` would produce, for any chunk
+size. Read it back with `SSFAESSIVDecrypt()`. Equal `V`s mean equal key, AD and plaintext, so
+comparing a fresh `Tag()` with the stored `V` detects unchanged content.
 
-The CTR stream authenticates nothing; it is for encryption after `SSFAESSIVTag()`. CTR is
-symmetric, so running the stream over ciphertext does give back plaintext, but that plaintext
-is unauthenticated: it may be forged or corrupted. Don't act on it until `SSFAESSIVTag()` over
-all of it equals the received `V` (compare with [`SSFCryptCTMemEq()`](ssfcrypt.md)). Use
-`SSFAESSIVDecrypt()` whenever the record fits in RAM.
+**The CTR stream authenticates nothing.** Run over ciphertext it yields unauthenticated plaintext;
+do not act on it until `SSFAESSIVTag()` over all of it equals the received `V` (compare with
+[`SSFCryptCTMemEq()`](ssfcrypt.md)). Use `SSFAESSIVDecrypt()` whenever the record fits in RAM.
 
 <a id="threat-model"></a>
 
 ## [↑](#ssfaessiv--aes-siv-deterministic-authenticated-encryption) Threat model
 
-- **What SIV gives.** Confidentiality and integrity of the plaintext, and integrity of every AD
-  component, under a secret key. Any change to `V`, the ciphertext, an AD component, or the
-  number or order of components makes decryption fail.
-- **What determinism reveals.** Without a nonce, encrypting the same plaintext with the same
-  AD twice gives the same output, so an observer learns that the two are equal, and nothing
-  else. When that matters, add a nonce or a counter as the last AD component.
-- **Misuse resistance.** If a nonce component is reused, SIV degrades to deterministic
-  encryption: equality leaks but nothing more. Contrast this with AES-GCM, where a reused nonce
-  exposes the authentication key.
-- **Key separation.** Use a SIV key only with this module. Don't use K1 or K2 as an AES-CMAC
-  or AES-CTR key elsewhere.
-- **Limits.** RFC 5297 §7 recommends no more than 2^48 distinct invocations of SIV under one
-  key. The module does not count them; rotate keys on a schedule that stays inside that.
-- **Timing.** The AES block cipher underneath is not constant time; see the timing attack
-  warning in [Notes](#notes). This module's own code branches only on lengths, the component
-  count and the accept / reject result, and compares `V` in constant time.
+- **Gives:** confidentiality and integrity of the plaintext, and integrity of every AD component,
+  their number and order.
+- **Determinism reveals equality:** the same plaintext and AD encrypt identically. Add a nonce or
+  counter as the last AD component when that matters.
+- **Misuse:** a reused nonce only leaks equality (unlike AES-GCM, where it exposes the
+  authentication key).
+- **Limit:** at most 2^48 invocations per key (RFC 5297 §7); the module does not count them.
+- **Timing:** this module branches only on lengths, component count and the accept/reject result,
+  and compares `V` in constant time; the AES underneath is [not timing-safe](#notes).
 
 <a id="configuration"></a>
 
 ## [↑](#ssfaessiv--aes-siv-deterministic-authenticated-encryption) Configuration
 
-This module has no compile-time configuration options in `ssfoptions.h`. Unit-test inclusion is
-gated by `SSF_CONFIG_AESSIV_UNIT_TEST` in `ssfport.h`.
+This module has no compile-time configuration options in `ssfoptions.h`.
 
 <a id="resources"></a>
 
@@ -148,9 +112,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-------|------------|------------|------|
 | 1.4 KB | — | 580 B | — |
 
-- No levers.
-- Peak stack is reached in `SSFAESSIVDecrypt()`. The one-shot functions hold a CMAC context
-  (304 bytes on Cortex-M4) and a CTR context in turn, never both at once.
+- No levers. Peak stack is in `SSFAESSIVDecrypt()`.
 - `SSFAESSIVCTRContext_t` is caller-owned: 292 bytes on Cortex-M4.
 
 <a id="api-summary"></a>
@@ -163,21 +125,21 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFAESSIVEncrypt(key, keyLen, ad, adCount, pt, ptLen, v, ct, ctSize)`](#ssfaessivencrypt) | One-shot encrypt; outputs `V` and the ciphertext |
+| [`void SSFAESSIVEncrypt(key, keyLen, ad, adCount, pt, ptLen, v, ct, ctSize)`](#ssfaessivencrypt) | One-shot encrypt |
 | [`bool SSFAESSIVDecrypt(key, keyLen, ad, adCount, ct, ctLen, v, pt, ptSize)`](#ssfaessivdecrypt) | One-shot decrypt and verify |
 | [`void SSFAESSIVTag(key, keyLen, ad, adCount, pt, ptLen, v)`](#ssfaessivtag) | Compute `V` only |
-| [`void SSFAESSIVCTRBegin(ctx, key, keyLen, v)`](#ssfaessivctrbegin) | Start a CTR stream from a known `V` |
+| [`void SSFAESSIVCTRBegin(ctx, key, keyLen, v)`](#ssfaessivctrbegin) | Start a CTR stream from `V` |
 | [`void SSFAESSIVCTRCrypt(ctx, in, out, len)`](#ssfaessivctrcrypt) | Encrypt the next chunk |
-| [`void SSFAESSIVCTRDeInit(ctx)`](#ssfaessivctrdeinit) | Zeroize the CTR context |
+| [`void SSFAESSIVCTRDeInit(ctx)`](#ssfaessivctrdeinit) | Wipe the CTR context |
 
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| `SSF_AESSIV_V_SIZE` | Constant | `16`, the synthetic IV (tag) size |
-| `SSF_AESSIV_MAX_AD` | Constant | `126`, the most associated data components |
-| `SSFAESSIVAD_t` | Struct | One associated data component: `data`, `dataLen` |
-| `SSFAESSIVCTRContext_t` | Struct | CTR stream context; zero-initialize before `CTRBegin` |
+| `SSF_AESSIV_V_SIZE` | Constant | `16` — size of `V` |
+| `SSF_AESSIV_MAX_AD` | Constant | `126` — most AD components (RFC 5297 §7) |
+| `SSFAESSIVAD_t` | Struct | One AD component: `data`, `dataLen`. `data` may be `NULL` only if `dataLen` is 0. |
+| `SSFAESSIVCTRContext_t` | Struct | CTR stream context; opaque |
 
 <a id="function-reference"></a>
 
@@ -194,21 +156,21 @@ void SSFAESSIVEncrypt(const uint8_t *key, size_t keyLen,
                       uint8_t *v, uint8_t *ct, size_t ctSize);
 ```
 
-SIV-Encrypt (RFC 5297 §2.6): `V = S2V(K1, AD..., pt)`, then `ct = CTR(K2, Q(V), pt)`.
+SIV-Encrypt (RFC 5297 §2.6): computes `V`, then encrypts `pt` with CTR from `V`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `key` | in | `const uint8_t *` | SIV key `K1 \|\| K2`. Must not be `NULL`. |
-| `keyLen` | in | `size_t` | 32, 48 or 64. |
-| `ad` | in | `const SSFAESSIVAD_t *` | Associated data components. May be `NULL` only when `adCount` is 0. |
-| `adCount` | in | `size_t` | Number of components, 0 to `SSF_AESSIV_MAX_AD`. |
-| `pt` | in | `const uint8_t *` | Plaintext. May be `NULL` only when `ptLen` is 0. |
-| `ptLen` | in | `size_t` | Plaintext length. May be 0. |
-| `v` | out | `uint8_t *` | Receives `V`, `SSF_AESSIV_V_SIZE` bytes. Must not be `NULL`. |
-| `ct` | out | `uint8_t *` | Receives `ptLen` bytes of ciphertext. May equal `pt`. May be `NULL` only when `ptLen` is 0. |
-| `ctSize` | in | `size_t` | Size of `ct`; at least `ptLen`. |
+| `key` | in | `const uint8_t *` | Key `K1 \|\| K2`. Non-`NULL`. |
+| `keyLen` | in | `size_t` | 32, 48 or 64 |
+| `ad` | in | `const SSFAESSIVAD_t *` | AD components. May be `NULL` if `adCount` is 0. |
+| `adCount` | in | `size_t` | 0 to `SSF_AESSIV_MAX_AD` |
+| `pt` | in | `const uint8_t *` | Plaintext. May be `NULL` if `ptLen` is 0. |
+| `ptLen` | in | `size_t` | Plaintext length |
+| `v` | out | `uint8_t *` | `V`, `SSF_AESSIV_V_SIZE` bytes. Non-`NULL`. |
+| `ct` | out | `uint8_t *` | Ciphertext, `ptLen` bytes. May equal `pt`. May be `NULL` if `ptLen` is 0. |
+| `ctSize` | in | `size_t` | Size of `ct`. `≥ ptLen`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ssfaessivdecrypt"></a>
 
@@ -221,23 +183,21 @@ bool SSFAESSIVDecrypt(const uint8_t *key, size_t keyLen,
                       const uint8_t *v, uint8_t *pt, size_t ptSize);
 ```
 
-SIV-Decrypt (RFC 5297 §2.7): decrypts `ct` with CTR from `Q(v)`, recomputes `V` over the
-result, and accepts only if it equals `v` (compared in constant time).
+SIV-Decrypt (RFC 5297 §2.7): decrypts, recomputes `V` and compares it with `v` in constant time.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `key` | in | `const uint8_t *` | SIV key. Must not be `NULL`. |
-| `keyLen` | in | `size_t` | 32, 48 or 64. |
-| `ad` | in | `const SSFAESSIVAD_t *` | The same components, in the same order, as at encryption. May be `NULL` only when `adCount` is 0. |
-| `adCount` | in | `size_t` | Number of components, 0 to `SSF_AESSIV_MAX_AD`. |
-| `ct` | in | `const uint8_t *` | Ciphertext. May be `NULL` only when `ctLen` is 0. |
-| `ctLen` | in | `size_t` | Ciphertext length. May be 0. |
-| `v` | in | `const uint8_t *` | Received `V`, `SSF_AESSIV_V_SIZE` bytes. Must not be `NULL`. |
-| `pt` | out | `uint8_t *` | Receives `ctLen` bytes of plaintext; zeroized on failure. May equal `ct`. May be `NULL` only when `ctLen` is 0. |
-| `ptSize` | in | `size_t` | Size of `pt`; at least `ctLen`. |
+| `key` | in | `const uint8_t *` | Key. Non-`NULL`. |
+| `keyLen` | in | `size_t` | 32, 48 or 64 |
+| `ad` | in | `const SSFAESSIVAD_t *` | Same components, same order, as at encryption. May be `NULL` if `adCount` is 0. |
+| `adCount` | in | `size_t` | 0 to `SSF_AESSIV_MAX_AD` |
+| `ct` | in | `const uint8_t *` | Ciphertext. May be `NULL` if `ctLen` is 0. |
+| `ctLen` | in | `size_t` | Ciphertext length |
+| `v` | in | `const uint8_t *` | Received `V`, `SSF_AESSIV_V_SIZE` bytes. Non-`NULL`. |
+| `pt` | out | `uint8_t *` | Plaintext, `ctLen` bytes; zeroed on failure. May equal `ct`. May be `NULL` if `ctLen` is 0. |
+| `ptSize` | in | `size_t` | Size of `pt`. `≥ ctLen`. |
 
-**Returns:** `true` if authentic (`pt` holds the plaintext). `false` otherwise (`pt[0 .. ctLen)`
-is all zero).
+**Returns:** `true` if authentic; `false` otherwise, with `pt[0 .. ctLen)` zeroed.
 
 **One-shot example:**
 
@@ -268,20 +228,19 @@ void SSFAESSIVTag(const uint8_t *key, size_t keyLen,
                   const uint8_t *pt, size_t ptLen, uint8_t *v);
 ```
 
-Computes `V = S2V(K1, AD..., pt)` without encrypting. The result equals the `v` that
-`SSFAESSIVEncrypt()` outputs for the same inputs.
+Computes `V` without encrypting; equals the `v` that `SSFAESSIVEncrypt()` outputs.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `key` | in | `const uint8_t *` | SIV key. Must not be `NULL`. |
-| `keyLen` | in | `size_t` | 32, 48 or 64. |
-| `ad` | in | `const SSFAESSIVAD_t *` | Associated data components. May be `NULL` only when `adCount` is 0. |
-| `adCount` | in | `size_t` | Number of components, 0 to `SSF_AESSIV_MAX_AD`. |
-| `pt` | in | `const uint8_t *` | Plaintext. May be `NULL` only when `ptLen` is 0. |
-| `ptLen` | in | `size_t` | Plaintext length. May be 0. |
-| `v` | out | `uint8_t *` | Receives `V`, `SSF_AESSIV_V_SIZE` bytes. Must not be `NULL`. |
+| `key` | in | `const uint8_t *` | Key. Non-`NULL`. |
+| `keyLen` | in | `size_t` | 32, 48 or 64 |
+| `ad` | in | `const SSFAESSIVAD_t *` | AD components. May be `NULL` if `adCount` is 0. |
+| `adCount` | in | `size_t` | 0 to `SSF_AESSIV_MAX_AD` |
+| `pt` | in | `const uint8_t *` | Plaintext. May be `NULL` if `ptLen` is 0. |
+| `ptLen` | in | `size_t` | Plaintext length |
+| `v` | out | `uint8_t *` | `V`, `SSF_AESSIV_V_SIZE` bytes. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Tag example:**
 
@@ -307,17 +266,16 @@ void SSFAESSIVCTRBegin(SSFAESSIVCTRContext_t *ctx, const uint8_t *key, size_t ke
                        const uint8_t *v);
 ```
 
-Starts a CTR stream under K2 from `Q(v)`. With `v` from `SSFAESSIVTag()`, the stream produces
-the same ciphertext as `SSFAESSIVEncrypt()`. See [Streaming usage](#streaming-usage).
+Starts a CTR stream under K2 from `v`; see [Streaming usage](#streaming-usage).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ctx` | out | `SSFAESSIVCTRContext_t *` | Context to start. Must not be `NULL` and must not be live (zero-initialize it, or `CTRDeInit` it first). |
-| `key` | in | `const uint8_t *` | SIV key. Must not be `NULL`. |
-| `keyLen` | in | `size_t` | 32, 48 or 64. |
-| `v` | in | `const uint8_t *` | `V`, `SSF_AESSIV_V_SIZE` bytes. Must not be `NULL`. |
+| `ctx` | out | `SSFAESSIVCTRContext_t *` | Zeroed context (or one after `CTRDeInit`). Non-`NULL`. |
+| `key` | in | `const uint8_t *` | Key. Non-`NULL`. |
+| `keyLen` | in | `size_t` | 32, 48 or 64 |
+| `v` | in | `const uint8_t *` | `V`, `SSF_AESSIV_V_SIZE` bytes. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ssfaessivctrcrypt"></a>
 
@@ -328,19 +286,16 @@ void SSFAESSIVCTRCrypt(SSFAESSIVCTRContext_t *ctx, const uint8_t *in, uint8_t *o
                        size_t len);
 ```
 
-Encrypts the next `len` bytes of the stream. Chunks may be any size. The stream authenticates
-nothing: run over ciphertext it returns plaintext that is unauthenticated until
-`SSFAESSIVTag()` over all of it equals the received `V`; see
-[Streaming usage](#streaming-usage). Prefer `SSFAESSIVDecrypt()` for decryption.
+Encrypts the next `len` bytes; chunks may be any size. Authenticates nothing.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ctx` | in/out | `SSFAESSIVCTRContext_t *` | Live context. |
-| `in` | in | `const uint8_t *` | Input bytes. May be `NULL` only when `len` is 0. |
-| `out` | out | `uint8_t *` | Output bytes. May equal `in`. May be `NULL` only when `len` is 0. |
-| `len` | in | `size_t` | Number of bytes. May be 0. |
+| `ctx` | in-out | `SSFAESSIVCTRContext_t *` | Context after `CTRBegin`. Non-`NULL`. |
+| `in` | in | `const uint8_t *` | Input. May be `NULL` if `len` is 0. |
+| `out` | out | `uint8_t *` | Output. May equal `in`. May be `NULL` if `len` is 0. |
+| `len` | in | `size_t` | Byte count |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ssfaessivctrdeinit"></a>
 
@@ -350,10 +305,10 @@ nothing: run over ciphertext it returns plaintext that is unauthenticated until
 void SSFAESSIVCTRDeInit(SSFAESSIVCTRContext_t *ctx);
 ```
 
-Zeroizes a live CTR stream context.
+Securely zeroes a CTR context.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ctx` | in/out | `SSFAESSIVCTRContext_t *` | Live context; all zero on return. |
+| `ctx` | in-out | `SSFAESSIVCTRContext_t *` | Context after `CTRBegin`. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.

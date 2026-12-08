@@ -2,12 +2,8 @@
 
 [SSF](../../README.md) | [Debug](../../_debug/README.md)
 
-FIFO-backed debug trace buffer with optional thread-safe access.
-
-On embedded targets, trace buffers capture a stream of diagnostic bytes (event codes, timestamps,
-counters) in a fixed-size ring buffer. When the buffer is full, the oldest byte is automatically
-discarded to make room for the newest. The high-performance macros minimize the time spent with
-interrupts disabled or mutexes held.
+Debug trace ring buffer over [`ssfbfifo`](../_struct/ssfbfifo.md): when full, the oldest byte is
+dropped for the newest. Writes are macros, to keep interrupts-off or mutex-held time short.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -25,27 +21,20 @@ interrupts disabled or mutexes held.
 
 ## [↑](#ssftrace--high-performance-debug-trace) Notes
 
-- The buffer passed to [`SSFTraceInit()`](#ssftraceinit) must be exactly `traceSize + 1` bytes (same
-  requirement as `SSFBFifoInit()`).
-- [`SSF_TRACE_PUT_BYTE()`](#ssf-trace-put-byte) automatically discards the oldest byte when the
-  trace is full; the caller does not need to check for space before writing.
-- [`SSFTraceGetByte()`](#ssftracegetbyte) returns `false` when the trace is empty; the caller does
-  not need to check before reading.
-- When [`SSF_CONFIG_ENABLE_THREAD_SUPPORT`](#opt-thread-support) is enabled, all API calls acquire
-  and release the trace mutex around each access.
+- Writes never fail: a full trace drops its oldest byte.
+- With [`SSF_CONFIG_ENABLE_THREAD_SUPPORT`](#opt-thread-support) `1`, every call and macro holds
+  the trace mutex for one access.
 
 <a id="configuration"></a>
 
 ## [↑](#ssftrace--high-performance-debug-trace) Configuration
 
-All options are set in `ssfoptions.h` or `ssfport.h`.
+Options are in `ssfoptions.h` or `ssfport.h`; FIFO sizing follows the
+[`ssfbfifo` options](../_struct/ssfbfifo.md#configuration).
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| <a id="opt-thread-support"></a>`SSF_CONFIG_ENABLE_THREAD_SUPPORT` | `1` | `1` to enable mutex-protected trace access; `0` for bare-metal single-threaded use |
-
-The underlying FIFO capacity and index sizing are controlled by the
-[`ssfbfifo` configuration options](../_struct/ssfbfifo.md#configuration).
+| <a id="opt-thread-support"></a>`SSF_CONFIG_ENABLE_THREAD_SUPPORT` | `1` | `1` guards each access with a mutex; `0` for single-threaded bare metal |
 
 <a id="resources"></a>
 
@@ -69,17 +58,17 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function / Macro | Description |
 |-----------------|-------------|
-| [`void SSFTraceInit(trace, traceSize, buffer, bufferSize)`](#ssftraceinit) | Initialize a trace buffer |
-| [`void SSFTraceDeInit(trace)`](#ssftracedeinit) | De-initialize a trace buffer |
-| [`bool SSFTraceGetByte(trace, data)`](#ssftracegetbyte) | Get one byte; returns `false` if empty |
-| [`SSF_TRACE_PUT_BYTE(trace, u8)`](#ssf-trace-put-byte) | Macro: put one byte, discarding oldest if full |
-| [`SSF_TRACE_PUT_BYTES(trace, u8Ptr, len)`](#ssf-trace-put-bytes) | Macro: put multiple bytes |
+| [`void SSFTraceInit(trace, traceSize, buffer, bufferSize)`](#ssftraceinit) | Initialize a trace |
+| [`void SSFTraceDeInit(trace)`](#ssftracedeinit) | De-initialize a trace |
+| [`bool SSFTraceGetByte(trace, data)`](#ssftracegetbyte) | Read the oldest byte |
+| [`SSF_TRACE_PUT_BYTE(trace, u8)`](#ssf-trace-put-byte) | Macro: write one byte |
+| [`SSF_TRACE_PUT_BYTES(trace, u8Ptr, len)`](#ssf-trace-put-bytes) | Macro: write several bytes |
 
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| <a id="type-ssftrace-t"></a>`SSFTrace_t` | Struct | Trace instance containing an [`SSFBFifo_t`](../_struct/ssfbfifo.md) and an optional mutex. Pass by pointer to all API calls. Do not access fields directly |
+| <a id="type-ssftrace-t"></a>`SSFTrace_t` | Struct | Trace instance: an [`SSFBFifo_t`](../_struct/ssfbfifo.md) and, with thread support, a mutex; opaque |
 
 <a id="function-reference"></a>
 
@@ -96,17 +85,16 @@ void SSFTraceInit(SSFTrace_t *trace,
                   uint32_t bufferSize);
 ```
 
-Initializes a trace buffer over a caller-supplied byte array. The buffer must be exactly
-`traceSize + 1` bytes. When thread support is enabled, a mutex is created for the trace instance.
+Initializes a trace over a caller buffer and, with thread support, creates its mutex.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `trace` | out | [`SSFTrace_t *`](#type-ssftrace-t) | Pointer to the trace structure to initialize. Must not be `NULL`. |
-| `traceSize` | in | `uint32_t` | Desired trace capacity in bytes. Must be > 0. Must not exceed `SSF_BFIFO_CONFIG_MAX_BFIFO_SIZE`. |
-| `buffer` | in | `uint8_t *` | Caller-supplied backing buffer. Must not be `NULL`. Must be at least `traceSize + 1` bytes. |
-| `bufferSize` | in | `uint32_t` | Allocated size of `buffer`. Must be > 0. Must equal `traceSize + 1`. |
+| `trace` | out | [`SSFTrace_t *`](#type-ssftrace-t) | Trace, not already initialized. Non-`NULL`. |
+| `traceSize` | in | `uint32_t` | Capacity in bytes. A valid [`ssfbfifo`](../_struct/ssfbfifo.md#configuration) size. |
+| `buffer` | in | `uint8_t *` | Backing buffer. Non-`NULL`. |
+| `bufferSize` | in | `uint32_t` | Size of `buffer`. `> traceSize`; only `traceSize + 1` bytes are used. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -115,8 +103,7 @@ Initializes a trace buffer over a caller-supplied byte array. The buffer must be
 SSFTrace_t trace;
 uint8_t traceBuf[SSF_BFIFO_255 + 1ul];
 
-SSFTraceInit(&trace, SSF_BFIFO_255, traceBuf, sizeof(traceBuf));
-/* trace is ready for use with 255 bytes of capacity */
+SSFTraceInit(&trace, SSF_BFIFO_255, traceBuf, sizeof(traceBuf));   /* 255-byte trace */
 ```
 
 ---
@@ -129,14 +116,13 @@ SSFTraceInit(&trace, SSF_BFIFO_255, traceBuf, sizeof(traceBuf));
 void SSFTraceDeInit(SSFTrace_t *trace);
 ```
 
-De-initializes a trace buffer. When thread support is enabled, the mutex is destroyed. The trace
-structure is zeroed after de-initialization.
+De-initializes a trace, destroys its mutex and zeroes the struct.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `trace` | in-out | [`SSFTrace_t *`](#type-ssftrace-t) | Pointer to the trace to de-initialize. Must not be `NULL`. |
+| `trace` | in-out | [`SSFTrace_t *`](#type-ssftrace-t) | Initialized trace. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ex-deinit"></a>
 
@@ -149,7 +135,6 @@ uint8_t traceBuf[SSF_BFIFO_255 + 1ul];
 
 SSFTraceInit(&trace, SSF_BFIFO_255, traceBuf, sizeof(traceBuf));
 SSFTraceDeInit(&trace);
-/* trace is no longer valid */
 ```
 
 ---
@@ -163,16 +148,14 @@ SSFTraceDeInit(&trace);
 #define SSF_TRACE_PUT_BYTE(trace, u8)
 ```
 
-Writes one byte into the trace buffer. If the trace is full, the oldest byte is automatically
-purged before the new byte is written. When thread support is enabled, the mutex is acquired and
-released around the operation.
+Writes one byte, dropping the oldest byte first if the trace is full.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `trace` | in-out | [`SSFTrace_t *`](#type-ssftrace-t) | Pointer to an initialized trace. Must not be `NULL`. |
-| `u8` | in | `uint8_t` | Byte to write into the trace. |
+| `trace` | in-out | [`SSFTrace_t *`](#type-ssftrace-t) | Initialized trace. Non-`NULL`. |
+| `u8` | in | `uint8_t` | Byte to write |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -182,8 +165,6 @@ SSFTrace_t trace;
 uint8_t traceBuf[SSF_BFIFO_255 + 1ul];
 
 SSFTraceInit(&trace, SSF_BFIFO_255, traceBuf, sizeof(traceBuf));
-
-/* No need to check for space; oldest byte is discarded automatically */
 SSF_TRACE_PUT_BYTE(&trace, 0xA5u);
 SSF_TRACE_PUT_BYTE(&trace, 0x01u);
 ```
@@ -199,16 +180,14 @@ bool SSFTraceGetByte(SSFTrace_t *trace,
                      uint8_t *data);
 ```
 
-Reads and removes one byte from the trace buffer. Returns `true` if a byte was available and
-written to `data`; returns `false` if the trace is empty. When thread support is enabled, the
-mutex is acquired and released around the operation.
+Reads and removes the oldest byte.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `trace` | in-out | [`SSFTrace_t *`](#type-ssftrace-t) | Pointer to an initialized trace. Must not be `NULL`. |
-| `data` | out | `uint8_t *` | Receives the byte read from the trace. Must not be `NULL`. Unchanged if trace is empty. |
+| `trace` | in-out | [`SSFTrace_t *`](#type-ssftrace-t) | Initialized trace. Non-`NULL`. |
+| `data` | out | `uint8_t *` | Byte read; unchanged if the trace is empty. Non-`NULL`. |
 
-**Returns:** `true` if a byte was available and written to `data`; `false` if the trace was empty.
+**Returns:** `true` if a byte was read; `false` if the trace was empty.
 
 **Example:**
 
@@ -243,17 +222,16 @@ if (SSFTraceGetByte(&trace, &b) == false)
 #define SSF_TRACE_PUT_BYTES(trace, u8Ptr, len)
 ```
 
-Writes `len` bytes from `u8Ptr` into the trace buffer by calling
-[`SSF_TRACE_PUT_BYTE()`](#ssf-trace-put-byte) for each byte. Oldest bytes are discarded as needed.
-Note that `u8Ptr` and `len` are modified in place.
+Writes `len` bytes with [`SSF_TRACE_PUT_BYTE()`](#ssf-trace-put-byte). **`u8Ptr` and `len` must
+be variables; the macro modifies them.**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `trace` | in-out | [`SSFTrace_t *`](#type-ssftrace-t) | Pointer to an initialized trace. Must not be `NULL`. |
-| `u8Ptr` | in | `uint8_t *` | Pointer to the source bytes. Advanced after each write. |
-| `len` | in | `uint32_t` | Number of bytes to write. Decremented to zero after the call. |
+| `trace` | in-out | [`SSFTrace_t *`](#type-ssftrace-t) | Initialized trace. Non-`NULL`. |
+| `u8Ptr` | in-out | `uint8_t *` | Source bytes; advanced past them |
+| `len` | in-out | `uint32_t` | Byte count; `0` after the call |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -269,6 +247,5 @@ SSFTraceInit(&trace, SSF_BFIFO_255, traceBuf, sizeof(traceBuf));
 
 p = (uint8_t *)msg;
 n = sizeof(msg);
-SSF_TRACE_PUT_BYTES(&trace, p, n);
-/* 3 bytes written to trace; p and n are modified */
+SSF_TRACE_PUT_BYTES(&trace, p, n);   /* p and n are modified */
 ```

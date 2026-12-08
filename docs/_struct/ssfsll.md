@@ -2,14 +2,8 @@
 
 [SSF](../../README.md) | [Data Structures](../../_struct/README.md)
 
-Doubly-linked list that keeps its items in sorted order at all times. Insertion finds the
-correct position via a caller-supplied comparison function; head and tail always hold the
-extremes (smallest first for ascending order, largest first for descending).
-
-The key to using the sorted list — same as [`ssfll`](ssfll.md) — is to embed an
-`SSFSLLItem_t` as the **first** field of any struct you want to track. The API casts between
-`SSFSLLItem_t *` and your struct pointer, so any struct can participate without separate
-allocation.
+Doubly linked list kept in sorted order by a caller-supplied compare function. Items are caller
+structs whose first field is an `SSFSLLItem_t`, so no allocation is needed.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -25,31 +19,14 @@ allocation.
 
 ## [↑](#ssfsll--sorted-linked-list-interface) Notes
 
-- `SSFSLLItem_t` must be the **first** field of any struct added to a list.
-- Each item carries a back-pointer (`item.sll`) to the list it currently belongs to.
-  `SSFSLLInsertItem()` rejects an item whose `sll` is already non-`NULL` (i.e., already in
-  any list) via `SSF_REQUIRE`. `SSFSLLRemoveItem()` uses the same back-pointer to confirm the
-  item belongs to the list it is being removed from — passing an item from a different list
-  returns `false`.
-- Sort order is fixed at [`SSFSLLInit()`](#ssfsllinit) time via the
-  [`SSF_SLL_ORDER_t`](#type-ssf-sll-order-t) parameter. `ASCENDING` puts the smallest item
-  at the head; `DESCENDING` puts the largest at the head.
-- The comparison function ([`SSFSLLCompareFn_t`](#type-comparefn)) returns the standard
-  three-way `int32_t` value: negative if `a < b`, `0` if `a == b`, positive if `a > b`. The
-  insertion algorithm is a stable "insert before the first element that is not strictly
-  ordered before us", so equal-key items maintain insertion order within their equivalence
-  class (tied items end up at the *back* of the run of equals on the chosen ordering).
-- `SSFSLLDeInit()` asserts if the list is not empty; remove all items before
-  de-initializing.
-- `SSFSLLInit()` asserts if the list is already initialized (the magic marker is checked).
-- Bounded capacity: `maxSize` (passed to [`SSFSLLInit()`](#ssfsllinit)) caps the number of
-  items the list will hold. `SSFSLLInsertItem()` asserts when the list is full — callers
-  that may overflow should check [`SSFSLLIsFull()`](#ssfsllisfull) first.
-- The traversal macros [`SSF_SLL_HEAD`](#ssf-sll-head) / [`SSF_SLL_TAIL`](#ssf-sll-tail) /
-  [`SSF_SLL_NEXT_ITEM`](#ssf-sll-next-item) / [`SSF_SLL_PREV_ITEM`](#ssf-sll-prev-item)
-  expand to direct field access; do not call them on a `NULL` list / item pointer.
-- Single-threaded: the list holds no internal lock. Concurrent access from multiple threads
-  must be serialised externally (mutex, critical section, etc.).
+- **`SSFSLLItem_t` must be the first field** of each struct put in a list.
+- An item can be in only one list at a time; inserting an item that is in a list traps. Removed
+  and popped items can be inserted again at once.
+- Sort order is set at [`SSFSLLInit()`](#ssfsllinit): ascending puts the smallest item at the head.
+- **Equal items are not kept in insertion order:** a new item goes in front of the items it
+  compares equal to, so the newest of a run of equals is nearest the head.
+- Insertion is O(N); the list is bounded by `maxSize`.
+- Not thread-safe: serialize access externally.
 
 <a id="configuration"></a>
 
@@ -80,38 +57,35 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function / Macro | Description |
 |-----------------|-------------|
-| [`void SSFSLLInit(sll, maxSize, compareFn, order)`](#ssfsllinit) | Initialize a sorted linked list |
-| [`void SSFSLLDeInit(sll)`](#ssfslldeinit) | De-initialize an empty sorted linked list |
-| [`bool SSFSLLIsInited(sll)`](#ssfsllisinited) | Returns true if the list is initialized |
-| [`void SSFSLLInsertItem(sll, inItem)`](#ssfsllinsertitem) | Insert an item in sorted position |
-| [`bool SSFSLLRemoveItem(sll, outItem)`](#ssfsllremoveitem) | Remove a specific item from the list |
-| [`bool SSFSLLPeekHead(sll, outItem)`](#ssfsllpeekhead) | Peek the head item without removing it |
-| [`bool SSFSLLPeekTail(sll, outItem)`](#ssfsllpeektail) | Peek the tail item without removing it |
-| [`bool SSFSLLPopHead(sll, outItem)`](#ssfsllpophead) | Remove and return the head item |
-| [`bool SSFSLLPopTail(sll, outItem)`](#ssfsllpoptail) | Remove and return the tail item |
-| [`bool SSFSLLIsEmpty(sll)`](#ssfsllisempty) | Returns true if the list contains no items |
-| [`bool SSFSLLIsFull(sll)`](#ssfsllisfull) | Returns true if the list has reached `maxSize` |
-| [`uint32_t SSFSLLSize(sll)`](#ssfsllsize) | Returns the maximum item count |
-| [`uint32_t SSFSLLLen(sll)`](#ssfslllen) | Returns the current item count |
-| [`uint32_t SSFSLLUnused(sll)`](#ssfsllunused) | Returns `Size - Len` |
-| [`SSFSLLItem_t *SSF_SLL_HEAD(sll)`](#ssf-sll-head) | Macro: pointer to the head item (`NULL` if empty) |
-| [`SSFSLLItem_t *SSF_SLL_TAIL(sll)`](#ssf-sll-tail) | Macro: pointer to the tail item (`NULL` if empty) |
-| [`SSFSLLItem_t *SSF_SLL_NEXT_ITEM(item)`](#ssf-sll-next-item) | Macro: pointer to the next item (`NULL` if at tail) |
-| [`SSFSLLItem_t *SSF_SLL_PREV_ITEM(item)`](#ssf-sll-prev-item) | Macro: pointer to the previous item (`NULL` if at head) |
+| [`void SSFSLLInit(sll, maxSize, compareFn, order)`](#ssfsllinit) | Initialize a list |
+| [`void SSFSLLDeInit(sll)`](#ssfslldeinit) | De-initialize an empty list |
+| [`bool SSFSLLIsInited(sll)`](#ssfsllisinited) | Is the list initialized? |
+| [`void SSFSLLInsertItem(sll, inItem)`](#ssfsllinsertitem) | Insert an item in order |
+| [`bool SSFSLLRemoveItem(sll, outItem)`](#ssfsllremoveitem) | Remove a given item |
+| [`bool SSFSLLPeekHead(sll, outItem)`](#ssfsllpeekhead) | Head item, not removed |
+| [`bool SSFSLLPeekTail(sll, outItem)`](#ssfsllpeektail) | Tail item, not removed |
+| [`bool SSFSLLPopHead(sll, outItem)`](#ssfsllpophead) | Remove the head item |
+| [`bool SSFSLLPopTail(sll, outItem)`](#ssfsllpoptail) | Remove the tail item |
+| [`bool SSFSLLIsEmpty(sll)`](#ssfsllisempty) | Is the list empty? |
+| [`bool SSFSLLIsFull(sll)`](#ssfsllisfull) | Is the list full? |
+| [`uint32_t SSFSLLSize(sll)`](#ssfsllsize) | Capacity |
+| [`uint32_t SSFSLLLen(sll)`](#ssfslllen) | Item count |
+| [`uint32_t SSFSLLUnused(sll)`](#ssfsllunused) | Free slots |
+| [`SSFSLLItem_t *SSF_SLL_HEAD(sll)`](#ssf-sll-head) | Macro: head item |
+| [`SSFSLLItem_t *SSF_SLL_TAIL(sll)`](#ssf-sll-tail) | Macro: tail item |
+| [`SSFSLLItem_t *SSF_SLL_NEXT_ITEM(item)`](#ssf-sll-next-item) | Macro: next item |
+| [`SSFSLLItem_t *SSF_SLL_PREV_ITEM(item)`](#ssf-sll-prev-item) | Macro: previous item |
 
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| <a id="type-ssfsllitem-t"></a>`SSFSLLItem_t` | Struct | List item handle (`{ next, prev, sll }`); must be the **first** field of any struct tracked by the list. Do not access fields directly. |
-| <a id="type-ssfsll-t"></a>`SSFSLL_t` | Struct | List instance; pass by pointer to all API functions. Do not access fields directly. |
-| <a id="type-comparefn"></a>`SSFSLLCompareFn_t` | Typedef | `int32_t (*)(const SSFSLLItem_t *a, const SSFSLLItem_t *b)` — caller-supplied comparison; returns negative/zero/positive in standard three-way form. |
-| <a id="type-ssf-sll-order-t"></a>`SSF_SLL_ORDER_t` | Enum | Sort-order selector. |
-| `SSF_SLL_ORDER_ASCENDING` | Enum value | Smallest item at head, largest at tail. |
-| `SSF_SLL_ORDER_DESCENDING` | Enum value | Largest item at head, smallest at tail. |
-
-`SSF_SLL_ORDER_MIN` and `SSF_SLL_ORDER_MAX` are bounds-only sentinels; do not pass them as
-the `order` argument to [`SSFSLLInit()`](#ssfsllinit).
+| <a id="type-ssfsllitem-t"></a>`SSFSLLItem_t` | Struct | List link; the first field of each tracked struct; opaque |
+| <a id="type-ssfsll-t"></a>`SSFSLL_t` | Struct | List instance; opaque |
+| <a id="type-comparefn"></a>`SSFSLLCompareFn_t` | Typedef | `int32_t (*)(const SSFSLLItem_t *a, const SSFSLLItem_t *b)` — returns negative, `0` or positive as `a` is less than, equal to or greater than `b` |
+| <a id="type-ssf-sll-order-t"></a>`SSF_SLL_ORDER_t` | Enum | Sort order. `MIN` / `MAX` are bounds, not selectors. |
+| `SSF_SLL_ORDER_ASCENDING` | Enum value | Smallest item at the head |
+| `SSF_SLL_ORDER_DESCENDING` | Enum value | Largest item at the head |
 
 <a id="function-reference"></a>
 
@@ -126,17 +100,16 @@ void SSFSLLInit(SSFSLL_t *sll, uint32_t maxSize, SSFSLLCompareFn_t compareFn,
                 SSF_SLL_ORDER_t order);
 ```
 
-Initializes a sorted linked list with a caller-supplied comparison function and sort order.
-The list must not already be initialized; asserting otherwise.
+Initializes an empty list.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sll` | out | [`SSFSLL_t *`](#type-ssfsll-t) | Pointer to the list structure to initialize. Must not be `NULL`. Must not already be initialized. |
-| `maxSize` | in | `uint32_t` | Maximum number of items the list may hold. Must be `> 0`. |
-| `compareFn` | in | [`SSFSLLCompareFn_t`](#type-comparefn) | Three-way comparison callback. Must not be `NULL`. Called on every insert. |
+| `sll` | out | [`SSFSLL_t *`](#type-ssfsll-t) | List, not already initialized. Non-`NULL`. |
+| `maxSize` | in | `uint32_t` | Capacity. `> 0`. |
+| `compareFn` | in | [`SSFSLLCompareFn_t`](#type-comparefn) | Compare function, called on insert. Non-`NULL`. |
 | `order` | in | [`SSF_SLL_ORDER_t`](#type-ssf-sll-order-t) | `SSF_SLL_ORDER_ASCENDING` or `SSF_SLL_ORDER_DESCENDING`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -147,7 +120,6 @@ typedef struct
     uint32_t key;
 } MyItem_t;
 
-/* Compare by .key — smaller key first under ASCENDING */
 static int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b)
 {
     const MyItem_t *am = (const MyItem_t *)a;
@@ -164,8 +136,7 @@ static int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b)
 int32_t myCompare(const SSFSLLItem_t *a, const SSFSLLItem_t *b);
 SSFSLL_t sll;
 
-SSFSLLInit(&sll, 10u, myCompare, SSF_SLL_ORDER_ASCENDING);
-/* sll holds up to 10 items, head = smallest .key, tail = largest .key */
+SSFSLLInit(&sll, 10u, myCompare, SSF_SLL_ORDER_ASCENDING);   /* up to 10 items */
 ```
 
 ---
@@ -178,14 +149,13 @@ SSFSLLInit(&sll, 10u, myCompare, SSF_SLL_ORDER_ASCENDING);
 void SSFSLLDeInit(SSFSLL_t *sll);
 ```
 
-De-initializes an empty sorted linked list, zeroing the entire structure. The list must be
-empty before calling; asserting otherwise.
+De-initializes an empty list and zeroes it.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sll` | in-out | [`SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized, empty sorted linked list. Must not be `NULL`. |
+| `sll` | in-out | [`SSFSLL_t *`](#type-ssfsll-t) | Initialized, empty list. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 <a id="ex-deinit"></a>
 
@@ -199,7 +169,6 @@ SSFSLL_t sll;
 SSFSLLInit(&sll, 10u, myCompare, SSF_SLL_ORDER_ASCENDING);
 /* ... drain the list ... */
 SSFSLLDeInit(&sll);
-/* sll is no longer valid */
 ```
 
 ---
@@ -212,14 +181,13 @@ SSFSLLDeInit(&sll);
 bool SSFSLLIsInited(SSFSLL_t *sll);
 ```
 
-Returns whether the list has been initialized. Safe to call on a zero-initialized struct
-before the first [`SSFSLLInit()`](#ssfsllinit).
+Reports whether the list is initialized; valid on a zeroed struct.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sll` | in | [`SSFSLL_t *`](#type-ssfsll-t) | Pointer to the list to check. Must not be `NULL`. |
+| `sll` | in | [`SSFSLL_t *`](#type-ssfsll-t) | List. Non-`NULL`. |
 
-**Returns:** `true` if the list is initialized; `false` otherwise.
+**Returns:** `true` if initialized.
 
 **Example:**
 
@@ -245,21 +213,14 @@ SSFSLLIsInited(&sll);                                      /* false */
 void SSFSLLInsertItem(SSFSLL_t *sll, SSFSLLItem_t *inItem);
 ```
 
-Inserts `inItem` into the list at its sorted position. The list walks from head to tail
-calling the `compareFn` until it finds the first existing item that is **not strictly
-ordered before** `inItem`, then splices `inItem` in front of it. The item must not already
-be in any list (its `item.sll` field must be `NULL`); asserting otherwise. The list must
-not be full; asserting otherwise.
-
-Insertion is `O(N)` in the current item count (linear scan). For large lists where insert
-performance matters, prefer a different data structure.
+Inserts `inItem` before the first item it does not sort after ([ties](#notes)).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sll` | in-out | [`SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized list. Must not be `NULL`. Must not be full. |
-| `inItem` | in | [`SSFSLLItem_t *`](#type-ssfsllitem-t) | Pointer to the item to insert. Must not be `NULL`. Must not currently be in any list. Must be the first field of the caller's struct. |
+| `sll` | in-out | [`SSFSLL_t *`](#type-ssfsll-t) | Initialized list, not full. Non-`NULL`. |
+| `inItem` | in | [`SSFSLLItem_t *`](#type-ssfsllitem-t) | Item in no list. Non-`NULL`. |
 
-**Returns:** Nothing.
+**Returns:** nothing.
 
 **Example:**
 
@@ -287,19 +248,14 @@ SSFSLLInsertItem(&sll, (SSFSLLItem_t *)&c);  /* list: 10 → 20 → 30 */
 bool SSFSLLRemoveItem(SSFSLL_t *sll, SSFSLLItem_t *outItem);
 ```
 
-Removes the specific `outItem` from the list. Uses the item's `sll` back-pointer to verify
-that the item belongs to this list — if it does not, returns `false` without modifying
-either side. After a successful removal the item's `next`, `prev`, and `sll` fields are all
-cleared to `NULL`, so the same item can be re-inserted (into the same or a different list)
-immediately.
+Removes `outItem` if it is in this list.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sll` | in-out | [`SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized list. Must not be `NULL`. |
-| `outItem` | in-out | [`SSFSLLItem_t *`](#type-ssfsllitem-t) | The specific item to remove. Must not be `NULL`. |
+| `sll` | in-out | [`SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
+| `outItem` | in-out | [`SSFSLLItem_t *`](#type-ssfsllitem-t) | Item. Non-`NULL`. |
 
-**Returns:** `true` if `outItem` was in the list and has been removed; `false` if it was
-not (e.g., never inserted, already removed, or in a different list).
+**Returns:** `true` if removed; `false` if `outItem` was not in this list.
 
 **Example:**
 
@@ -329,15 +285,14 @@ SSFSLLRemoveItem(&sll, (SSFSLLItem_t *)&b);   /* returns false (already removed)
 bool SSFSLLPeekHead(const SSFSLL_t *sll, SSFSLLItem_t **outItem);
 ```
 
-Returns a pointer to the head item without removing it. `*outItem` is left unchanged when
-the list is empty and `false` is returned.
+Gets the head item without removing it.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized list. Must not be `NULL`. |
-| `outItem` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Receives a pointer to the head item on success. Must not be `NULL`. |
+| `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
+| `outItem` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Head item; unchanged if empty. Non-`NULL`. |
 
-**Returns:** `true` if the list was non-empty; `false` if it was empty.
+**Returns:** `true` if the list was not empty.
 
 ---
 
@@ -349,15 +304,14 @@ the list is empty and `false` is returned.
 bool SSFSLLPeekTail(const SSFSLL_t *sll, SSFSLLItem_t **outItem);
 ```
 
-Returns a pointer to the tail item without removing it. `*outItem` is left unchanged when
-the list is empty and `false` is returned.
+Gets the tail item without removing it.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized list. Must not be `NULL`. |
-| `outItem` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Receives a pointer to the tail item on success. Must not be `NULL`. |
+| `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
+| `outItem` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Tail item; unchanged if empty. Non-`NULL`. |
 
-**Returns:** `true` if the list was non-empty; `false` if it was empty.
+**Returns:** `true` if the list was not empty.
 
 **Example:**
 
@@ -387,13 +341,12 @@ if (SSFSLLPeekTail(&sll, (SSFSLLItem_t **)&p)) { /* p == &b, p->key == 20 */ }
 bool SSFSLLPopHead(SSFSLL_t *sll, SSFSLLItem_t **outItem);
 ```
 
-Removes the head item and writes a pointer to it in `*outItem`. The removed item's `next`,
-`prev`, and `sll` fields are cleared so it can be re-inserted immediately.
+Removes the head item.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sll` | in-out | [`SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized list. Must not be `NULL`. |
-| `outItem` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Receives a pointer to the removed item on success. Must not be `NULL`. |
+| `sll` | in-out | [`SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
+| `outItem` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Removed item. Non-`NULL`. |
 
 **Returns:** `true` if an item was removed; `false` if the list was empty.
 
@@ -407,13 +360,12 @@ Removes the head item and writes a pointer to it in `*outItem`. The removed item
 bool SSFSLLPopTail(SSFSLL_t *sll, SSFSLLItem_t **outItem);
 ```
 
-Removes the tail item and writes a pointer to it in `*outItem`. The removed item's `next`,
-`prev`, and `sll` fields are cleared so it can be re-inserted immediately.
+Removes the tail item.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sll` | in-out | [`SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized list. Must not be `NULL`. |
-| `outItem` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Receives a pointer to the removed item on success. Must not be `NULL`. |
+| `sll` | in-out | [`SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
+| `outItem` | out | [`SSFSLLItem_t **`](#type-ssfsllitem-t) | Removed item. Non-`NULL`. |
 
 **Returns:** `true` if an item was removed; `false` if the list was empty.
 
@@ -448,13 +400,11 @@ while (SSFSLLPopHead(&sll, (SSFSLLItem_t **)&p))
 bool SSFSLLIsEmpty(const SSFSLL_t *sll);
 ```
 
-Returns `true` if the list contains no items.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized list. Must not be `NULL`. |
+| `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
 
-**Returns:** `true` if the list is empty; `false` otherwise.
+**Returns:** `true` if the list has no items.
 
 **Example:**
 
@@ -482,14 +432,11 @@ SSFSLLIsEmpty(&sll);                              /* false */
 bool SSFSLLIsFull(const SSFSLL_t *sll);
 ```
 
-Returns `true` if the list contains `maxSize` items and a further
-[`SSFSLLInsertItem()`](#ssfsllinsertitem) would assert.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized list. Must not be `NULL`. |
+| `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
 
-**Returns:** `true` if the list is full; `false` otherwise.
+**Returns:** `true` if the list holds `maxSize` items, so a further insert would trap.
 
 **Example:**
 
@@ -518,14 +465,11 @@ SSFSLLIsFull(&sll);                                /* true */
 uint32_t SSFSLLSize(const SSFSLL_t *sll);
 ```
 
-Returns the maximum number of items the list can hold (the `maxSize` value passed to
-[`SSFSLLInit()`](#ssfsllinit)).
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized list. Must not be `NULL`. |
+| `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
 
-**Returns:** Maximum item count.
+**Returns:** `maxSize` from [`SSFSLLInit()`](#ssfsllinit).
 
 **Example:**
 
@@ -548,13 +492,11 @@ SSFSLLSize(&sll);   /* returns 10 */
 uint32_t SSFSLLLen(const SSFSLL_t *sll);
 ```
 
-Returns the current number of items in the list.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized list. Must not be `NULL`. |
+| `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
 
-**Returns:** Current item count.
+**Returns:** number of items in the list.
 
 **Example:**
 
@@ -581,14 +523,11 @@ SSFSLLLen(&sll);   /* returns 2 */
 uint32_t SSFSLLUnused(const SSFSLL_t *sll);
 ```
 
-Returns `Size - Len` — the number of further items that can be inserted before the list
-becomes full.
-
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized list. Must not be `NULL`. |
+| `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Initialized list. Non-`NULL`. |
 
-**Returns:** Number of free slots remaining (`Size - Len`).
+**Returns:** `Size - Len`, the inserts left before the list is full.
 
 **Example:**
 
@@ -610,9 +549,14 @@ SSFSLLUnused(&sll);   /* returns 9 */
 
 ### [↑](#functions) Traversal Macros
 
-Direct field-access macros for walking the list head-to-tail or tail-to-head. They expand
-to a single struct-field access (no function call), so they have zero overhead beyond what
-a hand-rolled traversal would have.
+Field-access macros for walking the list. Arguments must be non-`NULL`; no checks are made.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sll` | in | [`SSFSLL_t *`](#type-ssfsll-t) | Initialized list |
+| `item` | in | [`SSFSLLItem_t *`](#type-ssfsllitem-t) | Item in a list |
+
+**Returns:** the item, or `NULL` past either end or for an empty list.
 
 <a id="ssf-sll-head"></a>
 
@@ -622,7 +566,7 @@ a hand-rolled traversal would have.
 #define SSF_SLL_HEAD(sll) ((sll)->head)
 ```
 
-Returns a pointer to the head item, or `NULL` if the list is empty.
+Head item.
 
 <a id="ssf-sll-tail"></a>
 
@@ -632,7 +576,7 @@ Returns a pointer to the head item, or `NULL` if the list is empty.
 #define SSF_SLL_TAIL(sll) ((sll)->tail)
 ```
 
-Returns a pointer to the tail item, or `NULL` if the list is empty.
+Tail item.
 
 <a id="ssf-sll-next-item"></a>
 
@@ -642,7 +586,7 @@ Returns a pointer to the tail item, or `NULL` if the list is empty.
 #define SSF_SLL_NEXT_ITEM(item) ((item)->next)
 ```
 
-Returns the item immediately after `item`, or `NULL` if `item` is the tail.
+Item after `item`.
 
 <a id="ssf-sll-prev-item"></a>
 
@@ -652,7 +596,7 @@ Returns the item immediately after `item`, or `NULL` if `item` is the tail.
 #define SSF_SLL_PREV_ITEM(item) ((item)->prev)
 ```
 
-Returns the item immediately before `item`, or `NULL` if `item` is the head.
+Item before `item`.
 
 **Example:**
 

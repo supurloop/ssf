@@ -84,9 +84,12 @@ F3  Code bugs found by the pass. Docs now describe the code as it is; when a bug
         but SSFCfgRead / SSFCfgWrite check dataId against it in every build, so a hardware
         storage port fails to compile until it defines it. Fix: define a storage-independent
         bound, or check it only in the RAM build. Doc: docs/_storage/ssfcfg.md.
-    F3c Dead options: SSF_ASN1_CONFIG_MAX_OID_ARCS (_opt/ssfasn1_opt.h:12) and
-        SSF_X25519_CONFIG_ENABLE are read by no source file. Fix: remove them, or make the
-        modules honour them. Docs: ssfasn1.md, ssfx25519.md Configuration rows.
+    F3c Dead options: SSF_ASN1_CONFIG_MAX_OID_ARCS (_opt/ssfasn1_opt.h:12),
+        SSF_X25519_CONFIG_ENABLE (_opt/ssfx25519_opt.h:12), SSF_TLS_CONFIG_PSK_ENABLE and
+        SSF_TLS_CONFIG_TICKET_LIFETIME_SEC (_opt/ssftls_opt.h:13-14) are read by no source
+        file. The TLS client has no PSK or resumption support. Fix: remove them, or make the
+        modules honour them. Docs: ssfasn1.md, ssfx25519.md, ssftls.md Configuration rows
+        (ssftls.md marks the two TLS options "Reserved; no effect").
     F3d ssfargv test comment: unittest/_ui/ssfargv_ut.c:385 says "\/" is a parse error; it is
         a valid escape (_ui/ssfargv.c:67). Fix the comment.
     F3e ssfbn: SSFBNModInv with r aliasing a (or m) returns false for an invertible input:

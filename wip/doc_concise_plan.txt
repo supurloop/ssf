@@ -70,10 +70,9 @@ ssfhmac: done (4814104). Mechanical pass: done (22bd5d6). Prose pass: done in 8 
 Follow-ups
 ----------
 
-F1  ssfmldsa.md, ssfslhdsa.md: apply the template once their module work lands.
-F2  R2 gaps: ssfbn and ssflms have no Function Reference / parameter tables (grouped prose);
-    ssfawsprov's builder/parser group has prototypes only; ssfasn1 shares one parameter table
-    per function group.
+F1  ssfmldsa.md, ssfslhdsa.md: done (daf38fb, d9f9ee0).
+F2  R2 gaps: done. ssflms (d9f9ee0), ssfawsprov and ssfasn1 (dcb5f60), ssfbn (69 functions
+    in 54 entries).
 F3  Code bugs found by the pass. Docs now describe the code as it is; when a bug is fixed,
     update the doc with it. Each fix needs its own unit test.
     F3a ssfvted: buffer over-read. _ui/ssfvted.c:356 SSFVTEdSet allows cmdStrSize ==
@@ -90,6 +89,11 @@ F3  Code bugs found by the pass. Docs now describe the code as it is; when a bug
         modules honour them. Docs: ssfasn1.md, ssfx25519.md Configuration rows.
     F3d ssfargv test comment: unittest/_ui/ssfargv_ut.c:385 says "\/" is a parse error; it is
         a valid escape (_ui/ssfargv.c:67). Fix the comment.
+    F3e ssfbn: SSFBNModInv with r aliasing a (or m) returns false for an invertible input:
+        SSFBNModExp(r, a, ...) overwrites a before the a * r == 1 check (_crypto/ssfbn.c:3245,
+        3248). Even-m SSFBNModInvExt has the same aliasing hazard (ssfbn.c:2165). Fix:
+        SSF_REQUIRE(r != a && r != m), or compute into a temporary. Doc: docs/_crypto/ssfbn.md
+        Notes now say aliasing is allowed only where an entry says so.
 F4  Cuts to confirm: done (2026-12-08).
     - ssftls ComputeFinished: baseKey stays "handshake traffic secret" only (SSF has no PSK
       or resumption; the old PSK wording was inaccurate).

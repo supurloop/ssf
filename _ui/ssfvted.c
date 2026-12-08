@@ -358,7 +358,8 @@ void SSFVTEdSet(SSFVTEdContext_t *context, SSFCStrIn_t cmdStr, size_t cmdStrSize
     SSF_REQUIRE(context != NULL);
     SSF_REQUIRE(context->magic == SSF_VTED_MAGIC);
     SSF_REQUIRE(cmdStr != NULL);
-    SSF_REQUIRE(cmdStrSize <= context->lineSize);
+    /* Leave room for the terminator: line holds at most lineSize - 1 chars */
+    SSF_REQUIRE(cmdStrSize < context->lineSize);
 
     context->writeStdoutFn(_ssfOutEscClrLine, sizeof(_ssfOutEscClrLine));
     context->writeStdoutFn((const uint8_t *)SSF_VTED_PROMPT_BASE_STR, SSF_VTED_PROMPT_BASE_STR_SIZE);

@@ -754,6 +754,65 @@ void SSFVTEdUnitTest(void)
     SSF_ASSERT(_ssfVTEdUTOutLen == 0);
     SSF_ASSERT(ctx.escState == SSF_VTED_ESC_STATE_IDLE);
     SSFVTEdDeInit(&ctx);
+
+    /* Test SSFVTEdSet() parameter validation; cmdStrSize must leave room for the terminator */
+    {
+        char full[SSF_VTED_UT_LINE_SIZE];
+
+        memset(full, 'A', sizeof(full));
+        SSF_ASSERT_TEST(SSFVTEdSet(NULL, "a", 1));
+        memset(&ctxBad, 0, sizeof(ctxBad));
+        SSF_ASSERT_TEST(SSFVTEdSet(&ctxBad, "a", 1));
+        SSFVTEdInit(&ctx, lineBuf, sizeof(lineBuf), _SSFVTEdUTWriteStdout);
+        SSF_ASSERT_TEST(SSFVTEdSet(&ctx, NULL, 0));
+        SSF_ASSERT_TEST(SSFVTEdSet(&ctx, full, sizeof(full)));
+        SSFVTEdDeInit(&ctx);
+    }
+
+    /* Test SSFVTEdSet() at full capacity with no NUL in the source: terminated, invariant held */
+    {
+        char src[SSF_VTED_UT_LINE_SIZE - 1];
+
+        memset(src, 'A', sizeof(src));
+        SSFVTEdInit(&ctx, lineBuf, sizeof(lineBuf), _SSFVTEdUTWriteStdout);
+        SSFVTEdSet(&ctx, src, sizeof(src));
+        SSF_ASSERT(ctx.lineLen == (SSF_VTED_UT_LINE_SIZE - 1));
+        SSF_ASSERT(ctx.cursor == (SSF_VTED_UT_LINE_SIZE - 1));
+        SSF_ASSERT(lineBuf[SSF_VTED_UT_LINE_SIZE - 1] == 0);
+        SSF_ASSERT(memcmp(lineBuf, src, sizeof(src)) == 0);
+
+        /* A full line takes no more chars and backspace/left stay inside the buffer */
+        SSF_ASSERT(SSFVTEdProcessChar(&ctx, 'z', &escOut) == false);
+        SSF_ASSERT(ctx.lineLen == (SSF_VTED_UT_LINE_SIZE - 1));
+        SSF_ASSERT(SSFVTEdProcessChar(&ctx, SSF_VTED_UT_IN_BS_ALT, &escOut) == false);
+        SSF_ASSERT(ctx.lineLen == (SSF_VTED_UT_LINE_SIZE - 2));
+        SSF_ASSERT(ctx.cursor == (SSF_VTED_UT_LINE_SIZE - 2));
+        SSF_ASSERT(_SSFVTEdUTSendEsc(&ctx, SSF_VTED_UT_IN_ESC_LEFT, &escOut) == false);
+        SSF_ASSERT(ctx.cursor == (SSF_VTED_UT_LINE_SIZE - 3));
+        SSF_ASSERT(lineBuf[SSF_VTED_UT_LINE_SIZE - 1] == 0);
+        SSFVTEdDeInit(&ctx);
+    }
+
+    /* Test SSFVTEdSet() with a size that includes the source's NUL, and with size 0 */
+    SSFVTEdInit(&ctx, lineBuf, sizeof(lineBuf), _SSFVTEdUTWriteStdout);
+    SSFVTEdSet(&ctx, "ab", 3);
+    SSF_ASSERT(strcmp(ctx.line, "ab") == 0);
+    SSF_ASSERT((ctx.lineLen == 2) && (ctx.cursor == 2));
+    SSFVTEdSet(&ctx, "", 0);
+    SSF_ASSERT(ctx.line[0] == 0);
+    SSF_ASSERT((ctx.lineLen == 0) && (ctx.cursor == 0));
+    SSFVTEdDeInit(&ctx);
+
+    /* Test SSFVTEdSet() on a one-byte line: only the empty line, size 0, is accepted */
+    {
+        char oneBuf[1];
+
+        SSFVTEdInit(&ctx, oneBuf, sizeof(oneBuf), _SSFVTEdUTWriteStdout);
+        SSFVTEdSet(&ctx, "", 0);
+        SSF_ASSERT((oneBuf[0] == 0) && (ctx.lineLen == 0) && (ctx.cursor == 0));
+        SSF_ASSERT_TEST(SSFVTEdSet(&ctx, "", 1));
+        SSFVTEdDeInit(&ctx);
+    }
 }
 
 #endif /* SSF_CONFIG_VTED_UNIT_TEST */

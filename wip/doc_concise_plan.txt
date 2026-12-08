@@ -81,6 +81,8 @@ F3  Code bugs found by the pass. Docs now describe the code as it is; when a bug
         lineSize), or copy at most lineSize - 1 bytes and terminate. Doc: docs/_ui/ssfvted.md
         SSFVTEdSet states the current limit. Audited and confirmed (wip/vted_set_audit.txt):
         ASan reproduces the over-read, and a later backspace writes out of bounds.
+        FIXED: SSF_REQUIRE(cmdStrSize < lineSize); ssfcli blanks with SSFVTEdSet("", 0) so a
+        one-byte line does not trap; tests in ssfvted_ut.c and ssfcli_ut.c.
     F3b ssfcfg: SSF_MAX_CFG_RAM_SECTORS is defined in _opt/ssfcfg_opt.h only for RAM storage,
         but SSFCfgRead / SSFCfgWrite check dataId against it in every build, so a hardware
         storage port fails to compile until it defines it. Fix: define a storage-independent

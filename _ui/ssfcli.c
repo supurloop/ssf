@@ -363,7 +363,7 @@ void SSFCLIProcessChar(SSFCLIContext_t *context, uint8_t inChar)
                 else
                 {
                     /* No, blank the line */
-                    SSFVTEdSet(context->vtEdCtx, "", 1);
+                    SSFVTEdSet(context->vtEdCtx, "", 0);
                 }
             }
             break;
@@ -399,7 +399,7 @@ void SSFCLIProcessChar(SSFCLIContext_t *context, uint8_t inChar)
                 else
                 {
                     /* No, blank the line */
-                    SSFVTEdSet(context->vtEdCtx, "", 1);
+                    SSFVTEdSet(context->vtEdCtx, "", 0);
                 }
             }
             break;

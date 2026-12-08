@@ -584,6 +584,27 @@ void SSFCLIUnitTest(void)
     SSFVTEdDeInit(&vted);
 
     /* ----------------------------------------------------------------------------------------- */
+    /* Test UP/DOWN with empty history on a one-byte line: blanking passes SSFVTEdSet() size 0,  */
+    /* which a one-byte line accepts (size 1 would trap its cmdStrSize < lineSize contract)     */
+    /* ----------------------------------------------------------------------------------------- */
+    {
+        char oneLine[1];
+        uint8_t oneHist[SSF_CLI_UT_MAX_CMD_HIST];
+
+        memset(&vted, 0, sizeof(vted));
+        memset(&cli, 0, sizeof(cli));
+        SSFVTEdInit(&vted, oneLine, sizeof(oneLine), _SSFCLIUTWriteStdout);
+        SSFCLIInit(&cli, SSF_CLI_UT_MAX_CMDS, SSF_CLI_UT_MAX_CMD_HIST, oneHist, sizeof(oneHist),
+                   &vted);
+        _SSFCLIUTSendCsiEsc(&cli, 'A');
+        SSF_ASSERT((oneLine[0] == 0) && (vted.lineLen == 0) && (vted.cursor == 0));
+        _SSFCLIUTSendCsiEsc(&cli, 'B');
+        SSF_ASSERT((oneLine[0] == 0) && (vted.lineLen == 0) && (vted.cursor == 0));
+        SSFCLIDeInit(&cli);
+        SSFVTEdDeInit(&vted);
+    }
+
+    /* ----------------------------------------------------------------------------------------- */
     /* Test DOWN arrow with history enabled recalls forward through command history              */
     /* ----------------------------------------------------------------------------------------- */
     memset(&vted, 0, sizeof(vted));

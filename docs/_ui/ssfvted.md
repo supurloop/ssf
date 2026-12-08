@@ -350,7 +350,7 @@ For history recall.
 |-----------|-----------|------|-------------|
 | `context` | in-out | `SSFVTEdContext_t *` | Context after `Init`. Non-`NULL`. |
 | `cmdStr` | in | `const char *` | New line text. Non-`NULL`. |
-| `cmdStrSize` | in | `size_t` | Bytes to copy, usually `strlen(cmdStr)`. Must be `< context->lineSize`, or `cmdStr` must contain a `'\0'` within the first `lineSize` bytes; otherwise the line is left unterminated. |
+| `cmdStrSize` | in | `size_t` | Bytes to copy, usually `strlen(cmdStr)`; `0` blanks the line. Must be `< context->lineSize`. |
 
 **Returns:** nothing.
 

@@ -76,3 +76,20 @@ Tests to add (unittest/_ui/ssfvted_ut.c)
 - Set with cmdStrSize including the NUL ("", 1 as ssfcli does).
 
 Doc: docs/_ui/ssfvted.md SSFVTEdSet states the current limit; update it with the fix.
+
+ssfcli impact
+-------------
+
+ssfcli's history recall passes strlen() of an entry copied from a terminated line, always
+< lineSize: no change needed. Its blank-line calls passed SSFVTEdSet("", 1); with a one-byte
+line (SSFVTEdInit allows lineSize 1) that would trap under option A. They now pass size 0.
+
+Resolution
+----------
+
+Option A applied: SSF_REQUIRE(cmdStrSize < context->lineSize) in SSFVTEdSet; ssfcli's two
+blank-line calls pass size 0. Tests: ssfvted_ut.c (parameter traps incl. size == lineSize,
+full-capacity Set with no NUL then insert/backspace/left, Set with NUL-inclusive size and 0,
+one-byte line) and ssfcli_ut.c (UP/DOWN with empty history on a one-byte line). Spot check:
+SSFVTEdUnitTest and SSFCLIUnitTest pass under ASan/UBSan; against the old ssfvted.c the new
+test hits the stack-buffer-overflow, and against the old ssfcli.c the one-byte test traps.

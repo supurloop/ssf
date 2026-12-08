@@ -52,19 +52,19 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfcrc32--32-bit-ccitt-32-crc) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`uint32_t SSFCRC32(in, inLen, crc)`](#ssfcrc32fn) | Compute or accumulate a 32-bit CRC over a byte buffer |
+
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="ssf-crc32-initial"></a>`SSF_CRC32_INITIAL` | Constant | `0` — initial CRC state; pass as `crc` to begin a fresh computation |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-crc32) | [`uint32_t SSFCRC32(in, inLen, crc)`](#ssfcrc32fn) | Compute or accumulate a 32-bit CRC over a byte buffer |
 
 <a id="function-reference"></a>
 
@@ -90,8 +90,6 @@ concatenated.
 | `crc` | in | `uint32_t` | Starting CRC state. Pass [`SSF_CRC32_INITIAL`](#ssf-crc32-initial) to begin a new computation; pass the return value of the previous call to continue an incremental computation. |
 
 **Returns:** Updated 32-bit CRC state. Pass this value as `crc` to the next call when processing data in multiple chunks, or compare it against an expected CRC for verification.
-
-<a id="ex-crc32"></a>
 
 **Example:**
 

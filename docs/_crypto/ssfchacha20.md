@@ -87,6 +87,15 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfchacha20--chacha20-stream-cipher) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFChaCha20Encrypt(pt, ptLen, key, keyLen, nonce, nonceLen, counter, ct, ctSize)`](#ssfchacha20encrypt) | Encrypt `ptLen` bytes of plaintext to ciphertext under the given `(key, nonce, counter)` |
+| [`SSFChaCha20Decrypt(...)`](#ssfchacha20decrypt) | Alias for `SSFChaCha20Encrypt`; decryption is the same operation |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -94,15 +103,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-chacha20-key-size"></a>`SSF_CHACHA20_KEY_SIZE` | Constant | `32` — ChaCha20 key size in bytes (256 bits). |
 | <a id="ssf-chacha20-nonce-size"></a>`SSF_CHACHA20_NONCE_SIZE` | Constant | `12` — ChaCha20 nonce size in bytes (IETF variant, 96 bits). |
 | <a id="ssf-chacha20-block-size"></a>`SSF_CHACHA20_BLOCK_SIZE` | Constant | `64` — ChaCha20 keystream block size in bytes. Relevant for counter-advance calculations; not a plaintext-length constraint. |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-encrypt) | [`void SSFChaCha20Encrypt(pt, ptLen, key, keyLen, nonce, nonceLen, counter, ct, ctSize)`](#ssfchacha20encrypt) | Encrypt `ptLen` bytes of plaintext to ciphertext under the given `(key, nonce, counter)` |
-| [e.g.](#ex-decrypt) | [`SSFChaCha20Decrypt(...)`](#ssfchacha20decrypt) | Alias for `SSFChaCha20Encrypt`; decryption is the same operation |
 
 <a id="function-reference"></a>
 
@@ -138,8 +138,6 @@ pt`) is supported; partial overlap is not.
 | `ctSize` | in | `size_t` | Size of `ct`. Must be `≥ ptLen`. Bytes beyond `ptLen` are not written. |
 
 **Returns:** Nothing.
-
-<a id="ex-encrypt"></a>
 
 **Example:**
 
@@ -194,8 +192,6 @@ Convenience alias for [`SSFChaCha20Encrypt()`](#ssfchacha20encrypt). ChaCha20 is
 cipher — decryption is exactly the same operation as encryption (plaintext XOR keystream).
 The alias exists only to make call sites self-documenting. Parameters and return value are
 identical.
-
-<a id="ex-decrypt"></a>
 
 **Example:**
 

@@ -404,17 +404,17 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ### Functions
 
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-init) | [`void SSFMQTTCInit(...)`](#ssfmqttcinit) | Build the pools, install callbacks, register with ssfsm. Client is STOPPED after. |
-| | [`void SSFMQTTCDeInit()`](#ssfmqttcdeinit) | Free the pools. Only valid in STOPPED. |
-| [e.g.](#ex-start) | [`void SSFMQTTCStart(opts)`](#ssfmqttcstart) | Begin connecting and hold the connection until stopped. |
-| [e.g.](#ex-stop) | [`void SSFMQTTCStop()`](#ssfmqttcstop) | Flush, disconnect, close; STOPPED is reported asynchronously. |
-| [e.g.](#ex-task) | [`bool SSFMQTTCTask(nextTimeoutOpt)`](#ssfmqttctask) | Pump transport I/O and deliver inbound publishes. Call every loop iteration. |
-| [e.g.](#ex-publish) | [`bool SSFMQTTCTxPublish(...)`](#ssfmqttctxpublish) | Queue a QoS 0 or 1 publish, optionally retained; completion reported by callback. |
-| | [`SSFMQTTCState_t SSFMQTTCGetState()`](#ssfmqttcgetstate) | Current client state. |
-| [e.g.](#ex-publish) | [`bool SSFMQTTCIsReady()`](#ssfmqttcisready) | CONNECTED with the link open: `TxPublish()` may be called. |
-| [e.g.](#ex-subresult) | [`bool SSFMQTTCGetSubResult(index, resultOut)`](#ssfmqttcgetsubresult) | While CONNECTED: one filter's granted QoS, or refused. |
+| Function | Description |
+|----------|-------------|
+| [`void SSFMQTTCInit(...)`](#ssfmqttcinit) | Build the pools, install callbacks, register with ssfsm. Client is STOPPED after. |
+| [`void SSFMQTTCDeInit()`](#ssfmqttcdeinit) | Free the pools. Only valid in STOPPED. |
+| [`void SSFMQTTCStart(opts)`](#ssfmqttcstart) | Begin connecting and hold the connection until stopped. |
+| [`void SSFMQTTCStop()`](#ssfmqttcstop) | Flush, disconnect, close; STOPPED is reported asynchronously. |
+| [`bool SSFMQTTCTask(nextTimeoutOpt)`](#ssfmqttctask) | Pump transport I/O and deliver inbound publishes. Call every loop iteration. |
+| [`bool SSFMQTTCTxPublish(...)`](#ssfmqttctxpublish) | Queue a QoS 0 or 1 publish, optionally retained; completion reported by callback. |
+| [`SSFMQTTCState_t SSFMQTTCGetState()`](#ssfmqttcgetstate) | Current client state. |
+| [`bool SSFMQTTCIsReady()`](#ssfmqttcisready) | CONNECTED with the link open: `TxPublish()` may be called. |
+| [`bool SSFMQTTCGetSubResult(index, resultOut)`](#ssfmqttcgetsubresult) | While CONNECTED: one filter's granted QoS, or refused. |
 
 ### Macros
 
@@ -448,8 +448,6 @@ size is below 4, above the largest MQTT packet (268,435,460 bytes) or above `SIZ
 if an event context is given without an event callback.
 
 **Returns:** Nothing.
-
-<a id="ex-init"></a>
 
 **Example:**
 
@@ -519,8 +517,6 @@ Asserts unless STOPPED and not already started, if any option violates its
 [constraint](#start-options-ssfmqttcopts_t), or if the CONNECT would not fit `txBlockSize`.
 
 **Returns:** Nothing.
-
-<a id="ex-start"></a>
 
 **Example:**
 
@@ -686,8 +682,6 @@ Asserts if not initialized, or if called from inside the rxPublish callback.
 
 **Returns:** `true` when more work is immediately available, `false` otherwise.
 
-<a id="ex-task"></a>
-
 **Example:**
 
 ```c
@@ -738,8 +732,6 @@ true clears the stored message instead. It works the same at QoS 0 and 1, and co
 the same as without it. Use QoS 1 when the stored value matters, a clear included: a lost QoS 0
 PUBLISH leaves the old message stored. A retained message stays on the broker, readable by any
 client allowed to subscribe to the topic, until it is replaced or cleared.
-
-<a id="ex-publish"></a>
 
 **Example:**
 
@@ -815,8 +807,6 @@ Asserts if `resultOut` is NULL, if `index` is not less than
 than `subCount`.
 
 **Returns:** `true` with the result while CONNECTED; `false` in any other state.
-
-<a id="ex-subresult"></a>
 
 **Example:** report refused filters to the operator, on a topic the broker's policy is sure to
 allow (a report on a refused topic is dropped silently):

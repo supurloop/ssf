@@ -91,10 +91,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ### Functions
 
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-encrypt) | [`void SSFAESGCMEncrypt(pt, ptLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagSize, ct, ctSize)`](#ssfaesgcmencrypt) | Encrypt and/or authenticate data; produce an authentication tag |
-| [e.g.](#ex-decrypt) | [`bool SSFAESGCMDecrypt(ct, ctLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagLen, pt, ptSize)`](#ssfaesgcmdecrypt) | Verify authentication tag and decrypt data |
+| Function | Description |
+|----------|-------------|
+| [`void SSFAESGCMEncrypt(pt, ptLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagSize, ct, ctSize)`](#ssfaesgcmencrypt) | Encrypt and/or authenticate data; produce an authentication tag |
+| [`bool SSFAESGCMDecrypt(ct, ctLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagLen, pt, ptSize)`](#ssfaesgcmdecrypt) | Verify authentication tag and decrypt data |
 
 <a id="function-reference"></a>
 
@@ -138,8 +138,6 @@ non-`NULL`:
 | `ctSize` | in | `size_t` | Size of `ct`. Must be at least `ptLen` when `ct` is non-`NULL`. |
 
 **Returns:** Nothing.
-
-<a id="ex-encrypt"></a>
 
 **Example:**
 
@@ -210,8 +208,6 @@ returned and the contents of `pt` must be treated as invalid. All parameters (`i
 
 **Returns:** `true` if the authentication tag verified and decryption succeeded; `false` if the
 tag did not match or an argument is invalid. Always check the return value before using `pt`.
-
-<a id="ex-decrypt"></a>
 
 **Example:**
 

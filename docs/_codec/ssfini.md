@@ -87,6 +87,25 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfini--ini-file-parsergenerator) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFINIIsSectionPresent(ini, section)`](#ssfiniissectionpresent) | Check whether a named section exists |
+| [`bool SSFINIIsNameValuePresent(ini, section, name, index)`](#ssfiniisnamevaluepresent) | Check whether a name/value pair exists |
+| [`bool SSFINIGetStrValue(ini, section, name, index, out, outSize, outLen)`](#ssfinigetstrvalue) | Get a value as a string |
+| [`bool SSFINIGetBoolValue(ini, section, name, index, out)`](#ssfinigetboolvalue) | Get a value as a boolean |
+| [`bool SSFINIGetIntValue(ini, section, name, index, out)`](#ssfinigetintvalue) | Get a value as a signed 64-bit integer |
+| [`bool SSFINIPrintComment(ini, iniSize, iniLen, text, commentType, lineEnding)`](#ssfiniprintcomment) | Append a comment line to an INI output buffer |
+| [`bool SSFINIPrintSection(ini, iniSize, iniLen, section, lineEnding)`](#ssfiniprintsection) | Append a section header line to an INI output buffer |
+| [`bool SSFINIPrintNameStrValue(ini, iniSize, iniLen, name, value, lineEnding)`](#ssfiniprintnamestrvalue) | Append a string name=value line |
+| [`bool SSFINIPrintNameBoolValue(ini, iniSize, iniLen, name, value, boolType, lineEnding)`](#ssfiniprintnameboolvalue) | Append a boolean name=value line |
+| [`bool SSFINIPrintNameIntValue(ini, iniSize, iniLen, name, value, lineEnding)`](#ssfiniprintnameintvalue) | Append an integer name=value line |
+| [`bool SSFINIGObjCreate(ini, gobj, maxChildren)`](#ssfinigobjcreate) | Convert an INI string to a gobj tree (`SSF_INI_GOBJ_ENABLE`) |
+| [`bool SSFINIGObjPrint(gobj, ini, iniSize, iniLen, boolType, lineEnding)`](#ssfinigobjprint) | Convert a gobj tree to an INI string (`SSF_INI_GOBJ_ENABLE`) |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -103,25 +122,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_INI_COMMENT_SEMI` | Enum value | [`SSFINIComment_t`](#type-ssfinicomment-t) — `;` prefix |
 | `SSF_INI_COMMENT_HASH` | Enum value | [`SSFINIComment_t`](#type-ssfinicomment-t) — `#` prefix |
 | `SSF_INI_COMMENT_NONE` | Enum value | [`SSFINIComment_t`](#type-ssfinicomment-t) — no prefix |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-issectionpresent) | [`bool SSFINIIsSectionPresent(ini, section)`](#ssfiniissectionpresent) | Check whether a named section exists |
-| [e.g.](#ex-isnamepresent) | [`bool SSFINIIsNameValuePresent(ini, section, name, index)`](#ssfiniisnamevaluepresent) | Check whether a name/value pair exists |
-| [e.g.](#ex-getstr) | [`bool SSFINIGetStrValue(ini, section, name, index, out, outSize, outLen)`](#ssfinigetstrvalue) | Get a value as a string |
-| [e.g.](#ex-getbool) | [`bool SSFINIGetBoolValue(ini, section, name, index, out)`](#ssfinigetboolvalue) | Get a value as a boolean |
-| [e.g.](#ex-getint) | [`bool SSFINIGetIntValue(ini, section, name, index, out)`](#ssfinigetintvalue) | Get a value as a signed 64-bit integer |
-| [e.g.](#ex-printcomment) | [`bool SSFINIPrintComment(ini, iniSize, iniLen, text, commentType, lineEnding)`](#ssfiniprintcomment) | Append a comment line to an INI output buffer |
-| [e.g.](#ex-printsection) | [`bool SSFINIPrintSection(ini, iniSize, iniLen, section, lineEnding)`](#ssfiniprintsection) | Append a section header line to an INI output buffer |
-| [e.g.](#ex-printstrvalue) | [`bool SSFINIPrintNameStrValue(ini, iniSize, iniLen, name, value, lineEnding)`](#ssfiniprintnamestrvalue) | Append a string name=value line |
-| [e.g.](#ex-printboolvalue) | [`bool SSFINIPrintNameBoolValue(ini, iniSize, iniLen, name, value, boolType, lineEnding)`](#ssfiniprintnameboolvalue) | Append a boolean name=value line |
-| [e.g.](#ex-printintvalue) | [`bool SSFINIPrintNameIntValue(ini, iniSize, iniLen, name, value, lineEnding)`](#ssfiniprintnameintvalue) | Append an integer name=value line |
-| [e.g.](#ex-gobjcreate) | [`bool SSFINIGObjCreate(ini, gobj, maxChildren)`](#ssfinigobjcreate) | Convert an INI string to a gobj tree (`SSF_INI_GOBJ_ENABLE`) |
-| [e.g.](#ex-gobjprint) | [`bool SSFINIGObjPrint(gobj, ini, iniSize, iniLen, boolType, lineEnding)`](#ssfinigobjprint) | Convert a gobj tree to an INI string (`SSF_INI_GOBJ_ENABLE`) |
 
 <a id="function-reference"></a>
 
@@ -155,8 +155,6 @@ const char ini[] = "global=42\r\n"
                    "host=localhost\r\n";
 ```
 
-<a id="ex-issectionpresent"></a>
-
 <!-- doccheck: body -->
 ```c
 extern const char ini[];   /* the INI source string above */
@@ -187,8 +185,6 @@ The `index` parameter selects among multiple entries with the same name (0-based
 | `index` | in | `uint8_t` | 0-based occurrence index among entries with the same name within the section. |
 
 **Returns:** `true` if the `index`-th occurrence of `name` exists in the specified section; `false` otherwise.
-
-<a id="ex-isnamepresent"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -228,8 +224,6 @@ it as a null-terminated string into `out`.
 | `outLen` | out (opt) | `size_t *` | If not `NULL`, receives the length of the value string (excluding null terminator). |
 
 **Returns:** `true` if the entry was found and the value copied into `out`; `false` if not found or `outSize` is too small.
-
-<a id="ex-getstr"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -274,8 +268,6 @@ true values: `1`, `yes`, `on`, `true` (case-insensitive). Recognized false value
 | `out` | out | `bool *` | Receives the parsed boolean value. Must not be `NULL`. |
 
 **Returns:** `true` if the entry was found and the value is a recognized boolean string; `false` otherwise.
-
-<a id="ex-getbool"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -365,8 +357,6 @@ updated by each successive call.
 
 **Returns:** `true` if the comment line was appended; `false` if the buffer is too small.
 
-<a id="ex-printcomment"></a>
-
 <!-- doccheck: body -->
 ```c
 char buf[128];
@@ -402,8 +392,6 @@ Appends a section header line (`[section]`) to the INI output buffer.
 
 **Returns:** `true` if the section header was appended; `false` if the buffer is too small.
 
-<a id="ex-printsection"></a>
-
 <!-- doccheck: body -->
 ```c
 char buf[128];
@@ -436,8 +424,6 @@ Appends a `name=value` line with a string value to the INI output buffer.
 | `lineEnding` | in | [`SSFINILineEnd_t`](#type-ssfiniliend-t) | Line ending style: `SSF_INI_LF` or `SSF_INI_CRLF`. |
 
 **Returns:** `true` if the line was appended; `false` if the buffer is too small.
-
-<a id="ex-printstrvalue"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -475,8 +461,6 @@ representation is selected by `boolType`.
 
 **Returns:** `true` if the line was appended; `false` if the buffer is too small.
 
-<a id="ex-printboolvalue"></a>
-
 <!-- doccheck: body -->
 ```c
 char buf[128];
@@ -511,8 +495,6 @@ Appends a `name=value` line with a signed 64-bit integer value to the INI output
 | `lineEnding` | in | [`SSFINILineEnd_t`](#type-ssfiniliend-t) | Line ending style: `SSF_INI_LF` or `SSF_INI_CRLF`. |
 
 **Returns:** `true` if the line was appended; `false` if the buffer is too small.
-
-<a id="ex-printintvalue"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -560,8 +542,6 @@ The resulting tree has the following structure:
 
 **Returns:** `true` if the INI was successfully converted; `false` on allocation failure or if
 any section name, key name, or value exceeds `SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE`.
-
-<a id="ex-gobjcreate"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -631,8 +611,6 @@ Global entries are printed first, followed by sections in child-list order.
 
 **Returns:** `true` if the entire tree was serialized into the buffer; `false` if the buffer is
 too small, the root is not an object, or a child has an unsupported type.
-
-<a id="ex-gobjprint"></a>
 
 <!-- doccheck: body -->
 ```c

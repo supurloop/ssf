@@ -53,19 +53,19 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfcrc16--16-bit-xmodemccitt-16-crc) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`uint16_t SSFCRC16(in, inLen, crc)`](#ssfcrc16fn) | Compute or accumulate a 16-bit CRC over a byte buffer |
+
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="ssf-crc16-initial"></a>`SSF_CRC16_INITIAL` | Constant | `0` — initial CRC state; pass as `crc` to begin a fresh computation |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-crc16) | [`uint16_t SSFCRC16(in, inLen, crc)`](#ssfcrc16fn) | Compute or accumulate a 16-bit CRC over a byte buffer |
 
 <a id="function-reference"></a>
 
@@ -91,8 +91,6 @@ concatenated.
 | `crc` | in | `uint16_t` | Starting CRC state. Pass [`SSF_CRC16_INITIAL`](#ssf-crc16-initial) to begin a new computation; pass the return value of the previous call to continue an incremental computation. |
 
 **Returns:** Updated 16-bit CRC state. Pass this value as `crc` to the next call when processing data in multiple chunks, or compare it against an expected CRC for verification.
-
-<a id="ex-crc16"></a>
 
 **Example:**
 

@@ -111,6 +111,17 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfprng--pseudo-random-number-generator) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFPRNGInitContext(context, entropy, entropyLen)`](#ssfprnginitcontext) | Initialize a PRNG context with `SSF_PRNG_ENTROPY_SIZE` bytes of entropy |
+| [`void SSFPRNGReInitContext(context, entropy, entropyLen)`](#ssfprngreinitcontext) | Re-seed an existing context with fresh entropy (alias for `SSFPRNGInitContext`) |
+| [`void SSFPRNGDeInitContext(context)`](#ssfprngdeinitcontext) | De-initialize a context and clear its internal state |
+| [`void SSFPRNGGetRandom(context, random, randomSize)`](#ssfprnggetrandom) | Generate 1–16 bytes of pseudo-random data |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -119,17 +130,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-prng-entropy-size"></a>`SSF_PRNG_ENTROPY_SIZE` | Constant | `SSF_PRNG_KEY_BITS / 8` (16 or 32) — required size in bytes of the entropy buffer passed to `SSFPRNGInitContext()` and `SSFPRNGReInitContext()` |
 | <a id="ssf-prng-random-max-size"></a>`SSF_PRNG_RANDOM_MAX_SIZE` | Constant | `16` — maximum number of bytes that can be requested in a single `SSFPRNGGetRandom()` call |
 | <a id="ssfprngcontext-t"></a>`SSFPRNGContext_t` | Struct | PRNG context holding the entropy seed, internal counter, and state marker. Treat as opaque; pass by pointer to all API functions. |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-init) | [`void SSFPRNGInitContext(context, entropy, entropyLen)`](#ssfprnginitcontext) | Initialize a PRNG context with `SSF_PRNG_ENTROPY_SIZE` bytes of entropy |
-| [e.g.](#ex-reinit) | [`void SSFPRNGReInitContext(context, entropy, entropyLen)`](#ssfprngreinitcontext) | Re-seed an existing context with fresh entropy (alias for `SSFPRNGInitContext`) |
-| [e.g.](#ex-deinit) | [`void SSFPRNGDeInitContext(context)`](#ssfprngdeinitcontext) | De-initialize a context and clear its internal state |
-| [e.g.](#ex-getrandom) | [`void SSFPRNGGetRandom(context, random, randomSize)`](#ssfprnggetrandom) | Generate 1–16 bytes of pseudo-random data |
 
 <a id="function-reference"></a>
 
@@ -155,8 +155,6 @@ ready for use with `SSFPRNGGetRandom()`.
 | `entropyLen` | in | `size_t` | Must equal [`SSF_PRNG_ENTROPY_SIZE`](#ssf-prng-entropy-size) (16 or 32). |
 
 **Returns:** Nothing.
-
-<a id="ex-init"></a>
 
 **Example:**
 
@@ -186,8 +184,6 @@ Alias for [`SSFPRNGInitContext()`](#ssfprnginitcontext). Re-seeds an existing co
 entropy and resets the internal counter. Functionally identical to `SSFPRNGInitContext()`; the
 separate name improves readability at re-seed call sites. Parameters and return value are the same
 as [`SSFPRNGInitContext()`](#ssfprnginitcontext).
-
-<a id="ex-reinit"></a>
 
 **Example:**
 
@@ -269,8 +265,6 @@ per call.
 | `randomSize` | in | `size_t` | Number of bytes to generate. Must be between `1` and [`SSF_PRNG_RANDOM_MAX_SIZE`](#ssf-prng-random-max-size) (16) inclusive. |
 
 **Returns:** Nothing.
-
-<a id="ex-getrandom"></a>
 
 **Example:**
 

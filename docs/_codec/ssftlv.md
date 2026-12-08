@@ -68,25 +68,25 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssftlv--tlv-encoderdecoder) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function / Macro | Description |
+|-----------------|-------------|
+| [`void SSFTLVInit(tlv, buf, bufSize, bufLen)`](#ssftlvinit) | Initialize a TLV context for encoding or decoding |
+| [`void SSFTLVDeInit(tlv)`](#ssftlvdeinit) | De-initialize a TLV context |
+| [`bool SSFTLVPut(tlv, tag, val, valLen)`](#ssftlvput) | Encode a tag/value pair into the TLV buffer |
+| [`bool SSFTLVRead(tlv, tag, instance, valOpt, valOptSize, valPtrOpt, valLen)`](#ssftlvread) | Find a tag/instance and copy or point to its value |
+| [`bool SSFTLVGet(tlv, tag, instance, val, valSize, valLen)`](#ssftlvget) | Macro: decode a value by tag into a caller-supplied buffer |
+| [`bool SSFTLVFind(tlv, tag, instance, valPtr, valLen)`](#ssftlvfind) | Macro: locate a value by tag as a pointer into the TLV buffer |
+
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="type-ssftlvvar-t"></a>`SSFTLVVar_t` | Typedef | `uint8_t` when [`SSF_TLV_ENABLE_FIXED_MODE`](#opt-fixed-mode) is `1`; `uint32_t` otherwise. Used for tag and value-length fields |
 | <a id="type-ssftlv-t"></a>`SSFTLV_t` | Struct | TLV context; pass by pointer to all API functions. After encoding, read `tlv.bufLen` for the number of bytes to transmit. Do not access other fields directly |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function / Macro | Description |
-|---|-----------------|-------------|
-| [e.g.](#ex-init) | [`void SSFTLVInit(tlv, buf, bufSize, bufLen)`](#ssftlvinit) | Initialize a TLV context for encoding or decoding |
-| [e.g.](#ex-deinit) | [`void SSFTLVDeInit(tlv)`](#ssftlvdeinit) | De-initialize a TLV context |
-| [e.g.](#ex-put) | [`bool SSFTLVPut(tlv, tag, val, valLen)`](#ssftlvput) | Encode a tag/value pair into the TLV buffer |
-| [e.g.](#ex-read) | [`bool SSFTLVRead(tlv, tag, instance, valOpt, valOptSize, valPtrOpt, valLen)`](#ssftlvread) | Find a tag/instance and copy or point to its value |
-| [e.g.](#ex-get) | [`bool SSFTLVGet(tlv, tag, instance, val, valSize, valLen)`](#ssftlvget) | Macro: decode a value by tag into a caller-supplied buffer |
-| [e.g.](#ex-find) | [`bool SSFTLVFind(tlv, tag, instance, valPtr, valLen)`](#ssftlvfind) | Macro: locate a value by tag as a pointer into the TLV buffer |
 
 <a id="function-reference"></a>
 
@@ -111,8 +111,6 @@ session; pass `bufLen` equal to the number of received bytes to start a decode s
 | `bufLen` | in | `uint32_t` | Number of valid TLV bytes already present in `buf`. Set to `0` for a new encode session; set to the received data length for a decode session. Must not exceed `bufSize`. |
 
 **Returns:** Nothing.
-
-<a id="ex-init"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -184,8 +182,6 @@ On success `tlv.bufLen` is updated to reflect the new total encoded length.
 
 **Returns:** `true` if encoding succeeded and `tlv.bufLen` was updated; `false` if the buffer does not have enough remaining space for the tag, length, and value fields.
 
-<a id="ex-put"></a>
-
 <!-- doccheck: body -->
 ```c
 #define TAG_ID   1u
@@ -231,8 +227,6 @@ are convenience macros over this function.
 | `valLen` | out | [`SSFTLVVar_t *`](#type-ssftlvvar-t) | Receives the length of the found value in bytes. Must not be `NULL`. |
 
 **Returns:** `true` if the tag/instance was found and the requested output was written; `false` if the tag/instance was not found or `valOptSize` is too small to hold the value.
-
-<a id="ex-read"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -350,8 +344,6 @@ buffer at the start of the value, avoiding a copy. Equivalent to calling `SSFTLV
 | `valLen` | out | [`SSFTLVVar_t *`](#type-ssftlvvar-t) | Receives the length of the found value. Must not be `NULL`. |
 
 **Returns:** `true` if the tag/instance was found and `*valPtr` was set; `false` otherwise.
-
-<a id="ex-find"></a>
 
 <!-- doccheck: body -->
 ```c

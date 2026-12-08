@@ -121,6 +121,15 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfargv--command-line-argv-parser) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFArgvInit(cmdLineStr, cmdLineSize, gobj, maxOpts, maxArgs)`](#ssfargvinit) | Parse a command line string into a newly allocated gobj tree |
+| [`void SSFArgvDeInit(gobj)`](#ssfargvdeinit) | Release a gobj tree allocated by [`SSFArgvInit()`](#ssfargvinit) |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -128,15 +137,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-argv-cmd-str"></a>`SSF_ARGV_CMD_STR` | Constant | `"cmd"` — label of the command child gobj |
 | <a id="ssf-argv-opts-str"></a>`SSF_ARGV_OPTS_STR` | Constant | `"opts"` — label of the options object child gobj |
 | <a id="ssf-argv-args-str"></a>`SSF_ARGV_ARGS_STR` | Constant | `"args"` — label of the positional argument array child gobj |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-init) | [`bool SSFArgvInit(cmdLineStr, cmdLineSize, gobj, maxOpts, maxArgs)`](#ssfargvinit) | Parse a command line string into a newly allocated gobj tree |
-| [e.g.](#ex-deinit) | [`void SSFArgvDeInit(gobj)`](#ssfargvdeinit) | Release a gobj tree allocated by [`SSFArgvInit()`](#ssfargvinit) |
 
 <a id="function-reference"></a>
 
@@ -166,8 +166,6 @@ release the tree with [`SSFArgvDeInit()`](#ssfargvdeinit).
 **Returns:** `true` if the command line was parsed successfully and `*gobj` holds the result;
 `false` if the input violates the grammar, exceeds `maxOpts` or `maxArgs`, or an internal
 allocation fails. On failure no allocations remain and `*gobj` is `NULL`.
-
-<a id="ex-init"></a>
 
 <!-- doccheck: body -->
 ```c

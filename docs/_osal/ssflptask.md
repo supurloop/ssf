@@ -124,6 +124,19 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssflptask--low-priority-task-queue) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFLPTaskInit(void)`](#ssflptaskinit) | Initialize the singleton and start the worker thread |
+| [`void SSFLPTaskDeInit(void)`](#ssflptaskdeinit) | Drain in-flight work and stop the worker thread |
+| [`bool SSFLPTaskIsInited(void)`](#ssflptaskisinited) | Returns true if the module is initialized and the worker is running |
+| [`SSFLPTaskHandle_t SSFLPTaskQueue(workFn, completeFn, ctx, description)`](#ssflptaskqueue) | Queue a work item; returns the handle or `SSF_LPTASK_HANDLE_INVALID` |
+| [`bool SSFLPTaskCancel(handle)`](#ssflptaskcancel) | Remove a queued item that hasn't started executing |
+| [`bool SSFLPTaskGetStatus(statusOut)`](#ssflptaskgetstatus) | Snapshot queue depth and counters |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -133,19 +146,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="type-handle"></a>`SSFLPTaskHandle_t` | Typedef | `uint32_t` queue-entry handle; used by [`SSFLPTaskCancel()`](#ssflptaskcancel). |
 | <a id="ssf-lptask-handle-invalid"></a>`SSF_LPTASK_HANDLE_INVALID` | Constant | `0xFFFFFFFF` — sentinel returned by [`SSFLPTaskQueue()`](#ssflptaskqueue) when the queue is full. |
 | <a id="type-status"></a>`SSFLPTaskStatus_t` | Struct | Snapshot returned by [`SSFLPTaskGetStatus()`](#ssflptaskgetstatus): `queueDepth`, `maxQueueDepth`, `totalQueued`, `totalCompleted`, `threadRunning`. |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-init) | [`void SSFLPTaskInit(void)`](#ssflptaskinit) | Initialize the singleton and start the worker thread |
-| [e.g.](#ex-deinit) | [`void SSFLPTaskDeInit(void)`](#ssflptaskdeinit) | Drain in-flight work and stop the worker thread |
-| [e.g.](#ex-isinited) | [`bool SSFLPTaskIsInited(void)`](#ssflptaskisinited) | Returns true if the module is initialized and the worker is running |
-| [e.g.](#ex-queue) | [`SSFLPTaskHandle_t SSFLPTaskQueue(workFn, completeFn, ctx, description)`](#ssflptaskqueue) | Queue a work item; returns the handle or `SSF_LPTASK_HANDLE_INVALID` |
-| [e.g.](#ex-cancel) | [`bool SSFLPTaskCancel(handle)`](#ssflptaskcancel) | Remove a queued item that hasn't started executing |
-| [e.g.](#ex-status) | [`bool SSFLPTaskGetStatus(statusOut)`](#ssflptaskgetstatus) | Snapshot queue depth and counters |
 
 <a id="function-reference"></a>
 
@@ -167,8 +167,6 @@ Calling `SSFLPTaskInit()` in a build with `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 0
 `SSF_ERROR()` immediately — the module has no fallback for single-threaded targets.
 
 **Returns:** Nothing.
-
-<a id="ex-init"></a>
 
 **Example:**
 
@@ -230,8 +228,6 @@ to call before the first `Init()` — returns `false`.
 **Returns:** `true` if the module is initialized and the worker is running; `false`
 otherwise.
 
-<a id="ex-isinited"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -274,8 +270,6 @@ still hold a pointer to it after `workFn` returns.
 
 **Returns:** A non-zero [`SSFLPTaskHandle_t`](#type-handle) on success, or
 [`SSF_LPTASK_HANDLE_INVALID`](#ssf-lptask-handle-invalid) when the queue is full.
-
-<a id="ex-queue"></a>
 
 **Example:**
 
@@ -346,8 +340,6 @@ otherwise. The module must be initialized; asserting otherwise.
 
 **Returns:** `true` if a queued entry matching `handle` was removed; `false` otherwise.
 
-<a id="ex-cancel"></a>
-
 **Example:**
 
 <!-- doccheck: skip continues the example above -->
@@ -386,8 +378,6 @@ exists for symmetry with the other queue ops and for forward compatibility.
 | `statusOut` | out | [`SSFLPTaskStatus_t *`](#type-status) | Receives the snapshot. Must not be `NULL`. |
 
 **Returns:** `true` on success.
-
-<a id="ex-status"></a>
 
 **Example:**
 

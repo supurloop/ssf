@@ -102,6 +102,18 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfpoly1305--poly1305-one-time-mac) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFPoly1305Mac(msg, msgLen, key, keyLen, tag, tagSize)`](#ssfpoly1305mac) | One-shot: compute a 16-byte Poly1305 tag over `msg` using a 32-byte one-time key |
+| [`bool SSFPoly1305Verify(msg, msgLen, key, keyLen, expectedTag)`](#ssfpoly1305verify) | One-shot: compute and constant-time-compare against `expectedTag` |
+| [`void SSFPoly1305Begin(ctx, key, keyLen)`](#ssfpoly1305begin) | Incremental: initialise context with the 32-byte key |
+| [`void SSFPoly1305Update(ctx, msg, msgLen)`](#ssfpoly1305update) | Incremental: feed a chunk of the message |
+| [`void SSFPoly1305End(ctx, tag, tagSize)`](#ssfpoly1305end) | Incremental: finalise, emit tag, zeroise context |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -109,18 +121,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-poly1305-key-size"></a>`SSF_POLY1305_KEY_SIZE` | Constant | `32` — Poly1305 key size in bytes. The key is the pair `(r, s)` occupying bytes `[0..15]` and `[16..31]` respectively. |
 | <a id="ssf-poly1305-tag-size"></a>`SSF_POLY1305_TAG_SIZE` | Constant | `16` — Poly1305 tag (output) size in bytes. |
 | <a id="ssfpoly1305context-t"></a>`SSFPoly1305Context_t` | Struct | Incremental MAC context. Treat as opaque; pass by pointer to [`Begin`](#ssfpoly1305begin) / [`Update`](#ssfpoly1305update) / [`End`](#ssfpoly1305end). Size is ~100 bytes. |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-mac) | [`void SSFPoly1305Mac(msg, msgLen, key, keyLen, tag, tagSize)`](#ssfpoly1305mac) | One-shot: compute a 16-byte Poly1305 tag over `msg` using a 32-byte one-time key |
-| [e.g.](#ex-verify) | [`bool SSFPoly1305Verify(msg, msgLen, key, keyLen, expectedTag)`](#ssfpoly1305verify) | One-shot: compute and constant-time-compare against `expectedTag` |
-| [e.g.](#ex-stream) | [`void SSFPoly1305Begin(ctx, key, keyLen)`](#ssfpoly1305begin) | Incremental: initialise context with the 32-byte key |
-| [e.g.](#ex-stream) | [`void SSFPoly1305Update(ctx, msg, msgLen)`](#ssfpoly1305update) | Incremental: feed a chunk of the message |
-| [e.g.](#ex-stream) | [`void SSFPoly1305End(ctx, tag, tagSize)`](#ssfpoly1305end) | Incremental: finalise, emit tag, zeroise context |
 
 <a id="function-reference"></a>
 
@@ -150,8 +150,6 @@ internally.
 | `tagSize` | in | `size_t` | Size of `tag`. Must be `≥` [`SSF_POLY1305_TAG_SIZE`](#ssf-poly1305-tag-size) (16). Exactly 16 bytes are written; remaining bytes are left untouched. |
 
 **Returns:** Nothing.
-
-<a id="ex-mac"></a>
 
 **Example:**
 
@@ -309,8 +307,6 @@ On return the context is memset to zero — it must be re-initialised via
 | `tagSize` | in | `size_t` | Size of `tag`. Must be `≥` [`SSF_POLY1305_TAG_SIZE`](#ssf-poly1305-tag-size) (16). Exactly 16 bytes are written. |
 
 **Returns:** Nothing.
-
-<a id="ex-stream"></a>
 
 **Example:**
 

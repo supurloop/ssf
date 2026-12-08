@@ -91,6 +91,15 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfchacha20poly1305--chacha20-poly1305-aead) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFChaCha20Poly1305Encrypt(pt, ptLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagSize, ct, ctSize)`](#ssfchacha20poly1305encrypt) | Authenticated encrypt; writes ciphertext to `ct` and tag to `tag` |
+| [`bool SSFChaCha20Poly1305Decrypt(ct, ctLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagLen, pt, ptSize)`](#ssfchacha20poly1305decrypt) | Verify tag and decrypt; returns `false` (plaintext unwritten) if the tag does not match |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -98,15 +107,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-ccp-key-size"></a>`SSF_CCP_KEY_SIZE` | Constant | `32` — key size in bytes (256 bits). Same as `SSF_CHACHA20_KEY_SIZE`. |
 | <a id="ssf-ccp-nonce-size"></a>`SSF_CCP_NONCE_SIZE` | Constant | `12` — nonce size in bytes (96 bits, IETF variant). Same as `SSF_CHACHA20_NONCE_SIZE`. |
 | <a id="ssf-ccp-tag-size"></a>`SSF_CCP_TAG_SIZE` | Constant | `16` — Poly1305 tag size in bytes. Same as `SSF_POLY1305_TAG_SIZE`. |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-encrypt) | [`void SSFChaCha20Poly1305Encrypt(pt, ptLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagSize, ct, ctSize)`](#ssfchacha20poly1305encrypt) | Authenticated encrypt; writes ciphertext to `ct` and tag to `tag` |
-| [e.g.](#ex-decrypt) | [`bool SSFChaCha20Poly1305Decrypt(ct, ctLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagLen, pt, ptSize)`](#ssfchacha20poly1305decrypt) | Verify tag and decrypt; returns `false` (plaintext unwritten) if the tag does not match |
 
 <a id="function-reference"></a>
 
@@ -145,8 +145,6 @@ written to `tag`; the ciphertext is written to `ct` and is the same length as th
 | `ctSize` | in | `size_t` | Size of `ct`. Must be `≥ ptLen`. |
 
 **Returns:** Nothing.
-
-<a id="ex-encrypt"></a>
 
 **Example:**
 
@@ -222,8 +220,6 @@ supplied `tag` before any plaintext is written.
 **Returns:** `true` if the tag is valid and the plaintext has been written to `pt`; `false`
 if the tag is invalid — in which case `pt` is left unwritten and the caller must discard the
 message. Do not use `pt` bytes when `false` is returned.
-
-<a id="ex-decrypt"></a>
 
 **Example:**
 

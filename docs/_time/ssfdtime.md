@@ -69,6 +69,18 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfdtime--datetime-struct-conversion) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFDTimeStructInit(ts, year, month, day, hour, min, sec, fsec)`](#ssfdtimestructinit) | Initialize a date/time struct from calendar components |
+| [`bool SSFDTimeUnixToStruct(unixSys, ts, tsSize)`](#ssfdtimeunixtostruct) | Convert Unix time in system ticks to a date/time struct |
+| [`bool SSFDTimeStructToUnix(ts, unixSys)`](#ssfdtimestructtounix) | Convert a date/time struct to Unix time in system ticks |
+| [`bool SSFDTimeIsLeapYear(year)`](#ssfdtimeisleapyear) | Return true if a year (offset from 1970) is a leap year |
+| [`uint8_t SSFDTimeDaysInMonth(year, month)`](#ssfdtimedaysinmonth) | Return the 0-based last day of a given month |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -108,18 +120,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSFDTIME_UNIX_EPOCH_SYS_MAX` | Constant | Maximum valid `unixSys` tick value, corresponding to `2199-12-31T23:59:59Z` plus `SSF_TS_FSEC_MAX` sub-second ticks |
 | `SSF_TS_YEAR_MAX` | Constant | Maximum year offset from 1970 accepted by [`SSFDTimeStructInit()`](#ssfdtimestructinit): `229` (= year 2199) |
 
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-structinit) | [`bool SSFDTimeStructInit(ts, year, month, day, hour, min, sec, fsec)`](#ssfdtimestructinit) | Initialize a date/time struct from calendar components |
-| [e.g.](#ex-unixtostruct) | [`bool SSFDTimeUnixToStruct(unixSys, ts, tsSize)`](#ssfdtimeunixtostruct) | Convert Unix time in system ticks to a date/time struct |
-| [e.g.](#ex-structtounix) | [`bool SSFDTimeStructToUnix(ts, unixSys)`](#ssfdtimestructtounix) | Convert a date/time struct to Unix time in system ticks |
-| [e.g.](#ex-isleapyear) | [`bool SSFDTimeIsLeapYear(year)`](#ssfdtimeisleapyear) | Return true if a year (offset from 1970) is a leap year |
-| [e.g.](#ex-daysinmonth) | [`uint8_t SSFDTimeDaysInMonth(year, month)`](#ssfdtimedaysinmonth) | Return the 0-based last day of a given month |
-
 <a id="function-reference"></a>
 
 ## [↑](#ssfdtime--datetime-struct-conversion) Function Reference
@@ -150,8 +150,6 @@ from January, and `day` from the 1st of the month.
 | `fsec` | in | `uint32_t` | Fractional seconds in system tick units. Valid range: `0`–[`SSF_TS_FSEC_MAX`](#const-fsec-max). |
 
 **Returns:** `true` if all components are valid and the struct was initialized; `false` if any component is out of range.
-
-<a id="ex-structinit"></a>
 
 **Example:**
 
@@ -196,8 +194,6 @@ upper portion and sub-second ticks in its lower portion, as determined by `SSF_T
 | `tsSize` | in | `size_t` | Must be `sizeof(SSFDTimeStruct_t)`. Guards against struct-size mismatches across compilation units. |
 
 **Returns:** `true` if the conversion succeeded and `*ts` was populated; `false` if `unixSys` is outside the supported range.
-
-<a id="ex-unixtostruct"></a>
 
 **Example:**
 
@@ -245,8 +241,6 @@ when [`SSF_DTIME_STRUCT_STRICT_CHECK`](#opt-strict-check) is `1`.
 
 **Returns:** `true` if the conversion succeeded and `*unixSys` was set; `false` if the struct is invalid or the encoded date is out of range.
 
-<a id="ex-structtounix"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -287,8 +281,6 @@ stored in `SSFDTimeStruct_t.year`, not the full calendar year. Within the suppor
 
 **Returns:** `true` if `year` is a leap year; `false` otherwise.
 
-<a id="ex-isleapyear"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -326,8 +318,6 @@ and a **0-based month**, the same encoding as `SSFDTimeStruct_t`.
 
 **Returns:** 0-based last day of the month: `27`, `28`, `29`, or `30` (for 28-, 29-, 30- or
 31-day months). Add `1` for the number of days. Asserts if `month` > `SSF_TS_MONTH_MAX`.
-
-<a id="ex-daysinmonth"></a>
 
 **Example:**
 

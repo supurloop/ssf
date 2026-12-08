@@ -210,6 +210,121 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfbn--multi-precision-big-number-arithmetic) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+**[Initialization and conversion](#init-conversion)**
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFBNSetZero(a, numLimbs)`](#ssfbnsetzero) | Set `a` to `0` with working limb count `numLimbs` |
+| [`void SSFBNSetUint32(a, val, numLimbs)`](#ssfbnsetuint32) | Set `a` to a small integer value |
+| [`void SSFBNSetOne(a, numLimbs)`](#ssfbnsetone) | Set `a` to `1` (shortcut for `SetUint32(a, 1, …)`) |
+| [`void SSFBNCopy(dst, src)`](#ssfbncopy) | Copy `src` into `dst` (including `len`) |
+| [`bool SSFBNFromBytes(a, data, dataLen, numLimbs)`](#serialization) | Import from big-endian byte array |
+| [`bool SSFBNToBytes(a, out, outSize)`](#serialization) | Export to big-endian byte array |
+| [`bool SSFBNFromBytesLE(a, data, dataLen, numLimbs)`](#serialization-le) | Import from little-endian byte array |
+| [`bool SSFBNToBytesLE(a, out, outSize)`](#serialization-le) | Export to little-endian byte array |
+
+**[Comparison and predicates](#predicates)**
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFBNIsZero(a)`](#predicates) | Returns `true` iff `a == 0` |
+| [`bool SSFBNIsOne(a)`](#predicates) | Returns `true` iff `a == 1` |
+| [`SSFBNIsEven(a)`](#predicates) | Macro: nonzero iff the low bit of `a` is zero |
+| [`SSFBNIsOdd(a)`](#predicates) | Macro: nonzero iff the low bit of `a` is one |
+| [`int8_t SSFBNCmp(a, b)`](#ssfbncmp) | Constant-time three-way compare |
+| [`int8_t SSFBNCmpUint32(a, val)`](#ssfbncmpuint32) | Three-way compare against a 32-bit scalar |
+
+**[Bit-level operations](#bit-ops)**
+
+| Function | Description |
+|----------|-------------|
+| [`uint32_t SSFBNBitLen(a)`](#bitlen) | Position of the most-significant set bit + 1 |
+| [`uint32_t SSFBNTrailingZeros(a)`](#trailingzeros) | Index of the lowest set bit (0-based); `a` must be nonzero |
+| [`SSFBNGetBit(a, pos)`](#getbit) | Macro: value of bit `pos` (0 = LSB); returns 0 past the limb count |
+| [`SSFBNSetBit(a, pos)`](#setbit) | Macro: set bit `pos` to 1 |
+| [`SSFBNClearBit(a, pos)`](#setbit) | Macro: clear bit `pos` to 0 |
+| [`void SSFBNShiftLeft1(a)`](#shift) | In-place left shift by 1 bit |
+| [`void SSFBNShiftRight1(a)`](#shift) | In-place right shift by 1 bit |
+| [`void SSFBNShiftLeft(a, nBits)`](#shift-multi) | In-place left shift by `nBits` |
+| [`void SSFBNShiftRight(a, nBits)`](#shift-multi) | In-place right shift by `nBits` |
+
+**[Unsigned arithmetic](#arith)**
+
+| Function | Description |
+|----------|-------------|
+| [`SSFBNLimb_t SSFBNAdd(r, a, b)`](#ssfbnadd) | `r = a + b`; returns carry-out |
+| [`SSFBNLimb_t SSFBNSub(r, a, b)`](#ssfbnsub) | `r = a − b`; returns borrow-out (1 iff `a < b`) |
+| [`SSFBNLimb_t SSFBNAddUint32(r, a, b)`](#ssfbnaddsubuint32) | `r = a + b` for a single 32-bit `b`; returns carry-out |
+| [`SSFBNLimb_t SSFBNSubUint32(r, a, b)`](#ssfbnaddsubuint32) | `r = a − b` for a single 32-bit `b`; returns borrow-out |
+| [`void SSFBNMul(r, a, b)`](#ssfbnmul) | `r = a × b`; `r->len` set to `a->len + b->len`; `r` must not alias `a` or `b` |
+| [`void SSFBNMulUint32(r, a, b)`](#ssfbnmuluint32) | `r = a × b` for a single 32-bit `b`; `r->len` = `a->len + 1` |
+| [`void SSFBNSquare(r, a)`](#ssfbnsquare) | `r = a²`; `r->len = 2 × a->len`; faster than `SSFBNMul(r, a, a)` |
+
+**[Modular arithmetic](#modarith)**
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFBNMod(r, a, m)`](#ssfbnmod) | `r = a mod m`; `a->len` may be up to `2 × m->len` |
+| [`void SSFBNDivMod(q, rem, a, b)`](#ssfbndivmod) | `q = a / b`, `rem = a mod b` via shift-and-subtract long division |
+| [`void SSFBNModAdd(r, a, b, m)`](#modaddsub) | `r = (a + b) mod m`; requires `a, b < m` |
+| [`void SSFBNModSub(r, a, b, m)`](#modaddsub) | `r = (a − b) mod m`; requires `a, b < m` |
+| [`void SSFBNModMul(r, a, b, m)`](#ssfbnmodmul) | `r = (a × b) mod m`; general-purpose |
+| [`void SSFBNModMulCT(r, a, b, m)`](#ssfbnmodmulct) | `r = (a × b) mod m`, constant-time; for secret `a` or `b`; requires `a < m` or `b < m` |
+| [`void SSFBNModMulCTOdd(r, a, b, m)`](#ssfbnmodmulct) | The same for odd `m` only (no even-modulus path to link) |
+| [`void SSFBNModSquare(r, a, m)`](#ssfbnmodsquare) | `r = (a²) mod m`; `Square` then `Mod` (variable-time) |
+| [`void SSFBNModMulNIST(r, a, b, m)`](#modmulnist) | `r = (a × b) mod m` using NIST fast reduction for P-256 / P-384 |
+| [`void SSFBNModMulNISTPrime(r, a, b, m)`](#modmulnist) | The same for `m` the P-256 or P-384 prime only (no generic fallback); constant-time |
+| [`bool SSFBNModInv(r, a, m)`](#modinv) | `r = a⁻¹ mod m` via Fermat's little theorem (prime `m`) |
+| [`bool SSFBNModInvSmall(r, a, m)`](#modinvsmall) | `r = a⁻¹ mod m`, safegcd at curve width (odd `m` of at most `SSF_BN_SMALL_MAX_LIMBS` limbs), with an `a · r ≡ 1` check; constant-time |
+| [`void SSFBNModMulSmall(r, a, b, m)`](#modinvsmall) | `r = (a × b) mod m` at curve width (odd `m`, `b < m`); constant-time |
+| [`bool SSFBNModInvExt(r, a, m)`](#modinv) | `r = a⁻¹ mod m` via safegcd (odd `m`, constant-time) or extended Euclid (even `m`, variable-time) |
+| [`bool SSFBNModInvOdd(r, a, m)`](#modinv) | `r = a⁻¹ mod m` via safegcd (odd `m`, `a < m`); constant-time |
+| [`bool SSFBNModInvCT(r, a, m)`](#modinvct) | `r = a⁻¹ mod m` via Bernstein–Yang safegcd (odd `m > 1`, prime or not); constant-time |
+| [`void SSFBNGcd(r, a, b)`](#ssfbngcd) | `r = gcd(a, b)` via binary GCD |
+
+**[Montgomery multiplication](#mont)**
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFBNMontInit(ctx, m)`](#montinit) | Precompute Montgomery context for odd modulus `m` |
+| [`void SSFBNMontMul(r, a, b, ctx)`](#montmul) | `r = a × b × R⁻¹ mod m` (operands in Montgomery form) |
+| [`void SSFBNMontSquare(r, a, ctx)`](#montsquare) | `r = a² × R⁻¹ mod m`; semantically `MontMul(r, a, a, ctx)` |
+| [`void SSFBNMontConvertIn(aR, a, ctx)`](#montconv) | Convert normal → Montgomery form |
+| [`void SSFBNMontConvertOut(a, aR, ctx)`](#montconv) | Convert Montgomery → normal form |
+
+**[Modular exponentiation](#modexp)**
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFBNModExp(r, a, e, m)`](#modexp) | `r = aᵉ mod m`; constant-time fixed-window (k=4) |
+| [`void SSFBNModExpMont(r, a, e, ctx)`](#modexp) | Same, using a precomputed `SSFBNMont_t` |
+| [`void SSFBNModExpHalf(r, a, e, m)`](#modexp) | Same as `SSFBNModExp` for `m` of at most `SSF_BN_HALF_MOD_LIMBS` limbs, on half the stack |
+| [`void SSFBNModExpPub(r, a, e, m)`](#modexppub) | Variable-time `r = aᵉ mod m`; **public exponents only** |
+| [`void SSFBNModExpMontPub(r, a, e, ctx)`](#modexppub) | Variable-time, with precomputed `SSFBNMont_t` |
+
+**[Primality and randomness](#prime-rand)**
+
+| Function | Description |
+|----------|-------------|
+| [`uint32_t SSFBNModUint32(a, d)`](#ssfbnmoduint32) | `a mod d` for a 32-bit divisor; trial-division helper |
+| [`void SSFBNRandom(a, numLimbs, prng)`](#ssfbnrandom) | Fill `numLimbs` of `a` with PRNG bytes |
+| [`bool SSFBNRandomBelow(a, bound, prng)`](#ssfbnrandombelow) | Uniform random in `[0, bound)` via rejection sampling |
+| [`bool SSFBNIsProbablePrime(n, rounds, prng)`](#ssfbnisprobableprime) | Miller-Rabin primality test with `rounds` random witnesses |
+| [`bool SSFBNGenPrime(p, bitLen, rounds, prng)`](#ssfbngenprime) | Generate a random `bitLen`-bit prime |
+| [`bool SSFBNGenPrimeHalf(p, bitLen, rounds, prng)`](#ssfbngenprime) | Same, for at most `SSF_BN_HALF_MOD_LIMBS × 32` bits, on about half the stack |
+
+**[Utility](#utility)**
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFBNCondSwap(a, b, swap)`](#condswap) | Constant-time swap if `swap != 0` |
+| [`void SSFBNCondCopy(dst, src, sel)`](#condswap) | Constant-time copy if `sel != 0` |
+| [`void SSFBNZeroize(a)`](#ssfbnzeroize) | Compiler-opaque zero of the limb storage and `len` |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -230,121 +345,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssfbnmont-define"></a>`SSFBNMONT_DEFINE(name, nlimbs)` | Macro | Declare an `SSFBNMont_t` named `name` with fresh, uninitialized limb storage for both `mod` and `rr` (each of capacity `nlimbs`). Same scope restrictions as `SSFBN_DEFINE`. |
 | <a id="nist-constants"></a>`SSF_BN_NIST_P256`, `SSF_BN_NIST_P384` | `extern const SSFBN_t` | The NIST P-256 and P-384 curve primes (8 / 12 limbs respectively), ready to pass as a modulus to [`SSFBNModMulNIST()`](#modmulnist). Defined when `SSF_BN_CONFIG_MAX_BITS` is at least 512 / 768 — the cap must hold the 2N-limb intermediate product from [`SSFBNMul()`](#ssfbnmul). |
 | `SSF_BN_NIST_P256_LIMBS`, `SSF_BN_NIST_P384_LIMBS` | `extern const SSFBNLimb_t[8]` / `[12]` | The limb storage behind those two constants, in flash. [`SSFBNModMulNIST()`](#modmulnist) recognises a modulus whose `limbs` points here without comparing it limb by limb; ssfec's curve parameters point here for that reason. Any other modulus, including a copy of a NIST prime, is still compared in full. Read only. |
-
-<a id="functions"></a>
-
-### Functions
-
-**[Initialization and conversion](#init-conversion)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-init) | [`void SSFBNSetZero(a, numLimbs)`](#ssfbnsetzero) | Set `a` to `0` with working limb count `numLimbs` |
-| [e.g.](#ex-init) | [`void SSFBNSetUint32(a, val, numLimbs)`](#ssfbnsetuint32) | Set `a` to a small integer value |
-| [e.g.](#ex-init) | [`void SSFBNSetOne(a, numLimbs)`](#ssfbnsetone) | Set `a` to `1` (shortcut for `SetUint32(a, 1, …)`) |
-| [e.g.](#ex-init) | [`void SSFBNCopy(dst, src)`](#ssfbncopy) | Copy `src` into `dst` (including `len`) |
-| [e.g.](#ex-serialization) | [`bool SSFBNFromBytes(a, data, dataLen, numLimbs)`](#serialization) | Import from big-endian byte array |
-| [e.g.](#ex-serialization) | [`bool SSFBNToBytes(a, out, outSize)`](#serialization) | Export to big-endian byte array |
-| | [`bool SSFBNFromBytesLE(a, data, dataLen, numLimbs)`](#serialization-le) | Import from little-endian byte array |
-| | [`bool SSFBNToBytesLE(a, out, outSize)`](#serialization-le) | Export to little-endian byte array |
-
-**[Comparison and predicates](#predicates)**
-
-| | Function | Description |
-|---|----------|-------------|
-| | [`bool SSFBNIsZero(a)`](#predicates) | Returns `true` iff `a == 0` |
-| | [`bool SSFBNIsOne(a)`](#predicates) | Returns `true` iff `a == 1` |
-| | [`SSFBNIsEven(a)`](#predicates) | Macro: nonzero iff the low bit of `a` is zero |
-| | [`SSFBNIsOdd(a)`](#predicates) | Macro: nonzero iff the low bit of `a` is one |
-| | [`int8_t SSFBNCmp(a, b)`](#ssfbncmp) | Constant-time three-way compare |
-| | [`int8_t SSFBNCmpUint32(a, val)`](#ssfbncmpuint32) | Three-way compare against a 32-bit scalar |
-
-**[Bit-level operations](#bit-ops)**
-
-| | Function | Description |
-|---|----------|-------------|
-| | [`uint32_t SSFBNBitLen(a)`](#bitlen) | Position of the most-significant set bit + 1 |
-| | [`uint32_t SSFBNTrailingZeros(a)`](#trailingzeros) | Index of the lowest set bit (0-based); `a` must be nonzero |
-| | [`SSFBNGetBit(a, pos)`](#getbit) | Macro: value of bit `pos` (0 = LSB); returns 0 past the limb count |
-| | [`SSFBNSetBit(a, pos)`](#setbit) | Macro: set bit `pos` to 1 |
-| | [`SSFBNClearBit(a, pos)`](#setbit) | Macro: clear bit `pos` to 0 |
-| | [`void SSFBNShiftLeft1(a)`](#shift) | In-place left shift by 1 bit |
-| | [`void SSFBNShiftRight1(a)`](#shift) | In-place right shift by 1 bit |
-| | [`void SSFBNShiftLeft(a, nBits)`](#shift-multi) | In-place left shift by `nBits` |
-| | [`void SSFBNShiftRight(a, nBits)`](#shift-multi) | In-place right shift by `nBits` |
-
-**[Unsigned arithmetic](#arith)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-arith) | [`SSFBNLimb_t SSFBNAdd(r, a, b)`](#ssfbnadd) | `r = a + b`; returns carry-out |
-| [e.g.](#ex-arith) | [`SSFBNLimb_t SSFBNSub(r, a, b)`](#ssfbnsub) | `r = a − b`; returns borrow-out (1 iff `a < b`) |
-| | [`SSFBNLimb_t SSFBNAddUint32(r, a, b)`](#ssfbnaddsubuint32) | `r = a + b` for a single 32-bit `b`; returns carry-out |
-| | [`SSFBNLimb_t SSFBNSubUint32(r, a, b)`](#ssfbnaddsubuint32) | `r = a − b` for a single 32-bit `b`; returns borrow-out |
-| [e.g.](#ex-arith) | [`void SSFBNMul(r, a, b)`](#ssfbnmul) | `r = a × b`; `r->len` set to `a->len + b->len`; `r` must not alias `a` or `b` |
-| | [`void SSFBNMulUint32(r, a, b)`](#ssfbnmuluint32) | `r = a × b` for a single 32-bit `b`; `r->len` = `a->len + 1` |
-| | [`void SSFBNSquare(r, a)`](#ssfbnsquare) | `r = a²`; `r->len = 2 × a->len`; faster than `SSFBNMul(r, a, a)` |
-
-**[Modular arithmetic](#modarith)**
-
-| | Function | Description |
-|---|----------|-------------|
-| | [`void SSFBNMod(r, a, m)`](#ssfbnmod) | `r = a mod m`; `a->len` may be up to `2 × m->len` |
-| | [`void SSFBNDivMod(q, rem, a, b)`](#ssfbndivmod) | `q = a / b`, `rem = a mod b` via shift-and-subtract long division |
-| | [`void SSFBNModAdd(r, a, b, m)`](#modaddsub) | `r = (a + b) mod m`; requires `a, b < m` |
-| | [`void SSFBNModSub(r, a, b, m)`](#modaddsub) | `r = (a − b) mod m`; requires `a, b < m` |
-| [e.g.](#ex-modmul) | [`void SSFBNModMul(r, a, b, m)`](#ssfbnmodmul) | `r = (a × b) mod m`; general-purpose |
-| | [`void SSFBNModMulCT(r, a, b, m)`](#ssfbnmodmulct) | `r = (a × b) mod m`, constant-time; for secret `a` or `b`; requires `a < m` or `b < m` |
-| | [`void SSFBNModMulCTOdd(r, a, b, m)`](#ssfbnmodmulct) | The same for odd `m` only (no even-modulus path to link) |
-| | [`void SSFBNModSquare(r, a, m)`](#ssfbnmodsquare) | `r = (a²) mod m`; `Square` then `Mod` (variable-time) |
-| | [`void SSFBNModMulNIST(r, a, b, m)`](#modmulnist) | `r = (a × b) mod m` using NIST fast reduction for P-256 / P-384 |
-| | [`void SSFBNModMulNISTPrime(r, a, b, m)`](#modmulnist) | The same for `m` the P-256 or P-384 prime only (no generic fallback); constant-time |
-| | [`bool SSFBNModInv(r, a, m)`](#modinv) | `r = a⁻¹ mod m` via Fermat's little theorem (prime `m`) |
-| | [`bool SSFBNModInvSmall(r, a, m)`](#modinvsmall) | `r = a⁻¹ mod m`, safegcd at curve width (odd `m` of at most `SSF_BN_SMALL_MAX_LIMBS` limbs), with an `a · r ≡ 1` check; constant-time |
-| | [`void SSFBNModMulSmall(r, a, b, m)`](#modinvsmall) | `r = (a × b) mod m` at curve width (odd `m`, `b < m`); constant-time |
-| | [`bool SSFBNModInvExt(r, a, m)`](#modinv) | `r = a⁻¹ mod m` via safegcd (odd `m`, constant-time) or extended Euclid (even `m`, variable-time) |
-| | [`bool SSFBNModInvOdd(r, a, m)`](#modinv) | `r = a⁻¹ mod m` via safegcd (odd `m`, `a < m`); constant-time |
-| | [`bool SSFBNModInvCT(r, a, m)`](#modinvct) | `r = a⁻¹ mod m` via Bernstein–Yang safegcd (odd `m > 1`, prime or not); constant-time |
-| | [`void SSFBNGcd(r, a, b)`](#ssfbngcd) | `r = gcd(a, b)` via binary GCD |
-
-**[Montgomery multiplication](#mont)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-mont) | [`void SSFBNMontInit(ctx, m)`](#montinit) | Precompute Montgomery context for odd modulus `m` |
-| [e.g.](#ex-mont) | [`void SSFBNMontMul(r, a, b, ctx)`](#montmul) | `r = a × b × R⁻¹ mod m` (operands in Montgomery form) |
-| [e.g.](#ex-mont) | [`void SSFBNMontSquare(r, a, ctx)`](#montsquare) | `r = a² × R⁻¹ mod m`; semantically `MontMul(r, a, a, ctx)` |
-| [e.g.](#ex-mont) | [`void SSFBNMontConvertIn(aR, a, ctx)`](#montconv) | Convert normal → Montgomery form |
-| [e.g.](#ex-mont) | [`void SSFBNMontConvertOut(a, aR, ctx)`](#montconv) | Convert Montgomery → normal form |
-
-**[Modular exponentiation](#modexp)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-modexp) | [`void SSFBNModExp(r, a, e, m)`](#modexp) | `r = aᵉ mod m`; constant-time fixed-window (k=4) |
-| [e.g.](#ex-modexp) | [`void SSFBNModExpMont(r, a, e, ctx)`](#modexp) | Same, using a precomputed `SSFBNMont_t` |
-| | [`void SSFBNModExpHalf(r, a, e, m)`](#modexp) | Same as `SSFBNModExp` for `m` of at most `SSF_BN_HALF_MOD_LIMBS` limbs, on half the stack |
-| | [`void SSFBNModExpPub(r, a, e, m)`](#modexppub) | Variable-time `r = aᵉ mod m`; **public exponents only** |
-| | [`void SSFBNModExpMontPub(r, a, e, ctx)`](#modexppub) | Variable-time, with precomputed `SSFBNMont_t` |
-
-**[Primality and randomness](#prime-rand)**
-
-| | Function | Description |
-|---|----------|-------------|
-| | [`uint32_t SSFBNModUint32(a, d)`](#ssfbnmoduint32) | `a mod d` for a 32-bit divisor; trial-division helper |
-| | [`void SSFBNRandom(a, numLimbs, prng)`](#ssfbnrandom) | Fill `numLimbs` of `a` with PRNG bytes |
-| | [`bool SSFBNRandomBelow(a, bound, prng)`](#ssfbnrandombelow) | Uniform random in `[0, bound)` via rejection sampling |
-| | [`bool SSFBNIsProbablePrime(n, rounds, prng)`](#ssfbnisprobableprime) | Miller-Rabin primality test with `rounds` random witnesses |
-| | [`bool SSFBNGenPrime(p, bitLen, rounds, prng)`](#ssfbngenprime) | Generate a random `bitLen`-bit prime |
-| | [`bool SSFBNGenPrimeHalf(p, bitLen, rounds, prng)`](#ssfbngenprime) | Same, for at most `SSF_BN_HALF_MOD_LIMBS × 32` bits, on about half the stack |
-
-**[Utility](#utility)**
-
-| | Function | Description |
-|---|----------|-------------|
-| | [`void SSFBNCondSwap(a, b, swap)`](#condswap) | Constant-time swap if `swap != 0` |
-| | [`void SSFBNCondCopy(dst, src, sel)`](#condswap) | Constant-time copy if `sel != 0` |
-| | [`void SSFBNZeroize(a)`](#ssfbnzeroize) | Compiler-opaque zero of the limb storage and `len` |
 
 <a id="function-reference"></a>
 
@@ -409,8 +409,6 @@ LE-native algorithm being ported in. Same zero-pad / too-large semantics as the 
 versions, and the same rule: a buffer covering all of `a`'s limbs is written without the
 value-dependent scan.
 
-<a id="ex-init"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -425,8 +423,6 @@ SSFBNSetUint32(&b, 65537u, nLimbs);  /* b = 0x00010001 (RSA "F4" exponent) */
 
 SSFBNCopy(&a, &b);                   /* a = b */
 ```
-
-<a id="ex-serialization"></a>
 
 **Example:**
 
@@ -611,8 +607,6 @@ that must be `≤ SSF_BN_MAX_LIMBS` and `≤ r->cap`. `r` must not alias `a`. **
 the diagonal terms are added in one fixed pass with a running carry, so the step count does
 not depend on the operand.
 
-<a id="ex-arith"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -726,8 +720,6 @@ void SSFBNModSquare(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
 `r = a² mod m` using `SSFBNSquare` followed by `SSFBNMod`. `r` may alias `a`. Inherits
 `SSFBNMod`'s timing: constant-time for an odd `m` of at most `SSF_BN_MAX_MOD_LIMBS` limbs,
 variable-time otherwise. No in-tree module calls it (Miller-Rabin squares in Montgomery form).
-
-<a id="ex-modmul"></a>
 
 **Example:**
 
@@ -988,8 +980,6 @@ Convert between normal and Montgomery representations. `ConvertIn` computes
 `aR = a × R mod m` by multiplying `a` by the precomputed `R²`. `ConvertOut` multiplies by
 `1` in Montgomery form to strip the factor, producing `a`.
 
-<a id="ex-mont"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -1110,8 +1100,6 @@ faster than `SSFBNModExp` for low-Hamming-weight exponents (e.g., RSA's `e = 655
 Use only when `e` is public — RSA verify, signature verification, public-key operations.
 For secret exponents (RSA private key operations, DH with secret scalars), use
 `SSFBNModExp` instead.
-
-<a id="ex-modexp"></a>
 
 **Example:**
 

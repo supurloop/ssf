@@ -110,11 +110,11 @@ This module defines no constants or types of its own; it reuses
 
 ### Functions
 
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-hkdf) | [`bool SSFHKDF(hash, salt, saltLen, ikm, ikmLen, info, infoLen, okmOut, okmLen)`](#ssfhkdf) | One-shot Extract-then-Expand |
-| [e.g.](#ex-extract) | [`bool SSFHKDFExtract(hash, salt, saltLen, ikm, ikmLen, prkOut, prkOutSize)`](#ssfhkdfextract) | Extract: concentrate IKM entropy into a `HashLen`-byte PRK |
-| [e.g.](#ex-expand) | [`bool SSFHKDFExpand(hash, prk, prkLen, info, infoLen, okmOut, okmLen)`](#ssfhkdfexpand) | Expand: stretch a PRK into `okmLen` bytes of output keying material |
+| Function | Description |
+|----------|-------------|
+| [`bool SSFHKDF(hash, salt, saltLen, ikm, ikmLen, info, infoLen, okmOut, okmLen)`](#ssfhkdf) | One-shot Extract-then-Expand |
+| [`bool SSFHKDFExtract(hash, salt, saltLen, ikm, ikmLen, prkOut, prkOutSize)`](#ssfhkdfextract) | Extract: concentrate IKM entropy into a `HashLen`-byte PRK |
+| [`bool SSFHKDFExpand(hash, prk, prkLen, info, infoLen, okmOut, okmLen)`](#ssfhkdfexpand) | Expand: stretch a PRK into `okmLen` bytes of output keying material |
 
 <a id="function-reference"></a>
 
@@ -153,8 +153,6 @@ hold on to the intermediate PRK.
 
 **Returns:** `true`. The function always succeeds when it returns; argument-validity
 violations are caught by `SSF_REQUIRE` before return.
-
-<a id="ex-hkdf"></a>
 
 **Example:**
 
@@ -223,8 +221,6 @@ later Expand calls will reuse the same PRK to derive several keys without re-run
 
 **Returns:** `true`. Always succeeds when it returns.
 
-<a id="ex-extract"></a>
-
 **Example:**
 
 <!-- doccheck: skip fragment: salt, saltLen, sharedSecret and secretLen stand for the caller's data -->
@@ -269,8 +265,6 @@ PRK of at least `HashLen` bytes.
 | `okmLen` | in | `size_t` | Number of OKM bytes to produce. Must be `≤ 255 × HashLen`. `0` is a no-op. |
 
 **Returns:** `true`. Always succeeds when it returns.
-
-<a id="ex-expand"></a>
 
 **Example:**
 

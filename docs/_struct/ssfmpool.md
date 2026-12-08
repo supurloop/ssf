@@ -73,6 +73,22 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfmpool--memory-pool-interface) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function / Macro | Description |
+|-----------------|-------------|
+| [`void SSFMPoolInit(pool, blocks, blockSize)`](#ssfmpoolinit) | Initialize a memory pool |
+| [`void SSFMPoolDeInit(pool)`](#ssfmpooldeinit) | De-initialize a memory pool |
+| [`void *SSFMPoolAlloc(pool, size, owner)`](#ssfmpoolalloc) | Allocate a block from the pool |
+| [`void *SSFMPoolFree(pool, ptr)`](#ssfmpoolfree) | Free a block back to the pool |
+| [`uint32_t SSFMPoolBlockSize(pool)`](#ssfmpoolblocksize) | Returns the fixed block size in bytes |
+| [`uint32_t SSFMPoolSize(pool)`](#ssfmpoolsize) | Returns the total number of blocks in the pool |
+| [`uint32_t SSFMPoolLen(pool)`](#ssfmpoollen) | Returns the number of free blocks remaining |
+| [`bool SSFMPoolIsEmpty(pool)`](#ssfmpoolisempty) | Returns true if no free blocks remain |
+| [`bool SSFMPoolIsFull(pool)`](#ssfmpoolisfull) | Returns true if all blocks are free |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -82,22 +98,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_MPOOL_MAX_MEM_SIZE` | Constant | Largest single block allocation, header and canary included: the smaller of `UINT32_MAX` and `SIZE_MAX`. |
 | `SSF_MPOOL_HDR_SIZE` | Constant | Bytes of aligned header in front of each block. |
 | `SSF_MPOOL_ALIGN` | Constant | Alignment of every block: the strictest of the basic C types. |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function / Macro | Description |
-|---|-----------------|-------------|
-| [e.g.](#ex-init) | [`void SSFMPoolInit(pool, blocks, blockSize)`](#ssfmpoolinit) | Initialize a memory pool |
-| [e.g.](#ex-deinit) | [`void SSFMPoolDeInit(pool)`](#ssfmpooldeinit) | De-initialize a memory pool |
-| [e.g.](#ex-alloc) | [`void *SSFMPoolAlloc(pool, size, owner)`](#ssfmpoolalloc) | Allocate a block from the pool |
-| [e.g.](#ex-free) | [`void *SSFMPoolFree(pool, ptr)`](#ssfmpoolfree) | Free a block back to the pool |
-| [e.g.](#ex-blocksize) | [`uint32_t SSFMPoolBlockSize(pool)`](#ssfmpoolblocksize) | Returns the fixed block size in bytes |
-| [e.g.](#ex-size) | [`uint32_t SSFMPoolSize(pool)`](#ssfmpoolsize) | Returns the total number of blocks in the pool |
-| [e.g.](#ex-len) | [`uint32_t SSFMPoolLen(pool)`](#ssfmpoollen) | Returns the number of free blocks remaining |
-| [e.g.](#ex-isempty) | [`bool SSFMPoolIsEmpty(pool)`](#ssfmpoolisempty) | Returns true if no free blocks remain |
-| [e.g.](#ex-isfull) | [`bool SSFMPoolIsFull(pool)`](#ssfmpoolisfull) | Returns true if all blocks are free |
 
 <a id="function-reference"></a>
 
@@ -124,8 +124,6 @@ be initialized; asserting otherwise.
 
 **Returns:** Nothing. Asserts if `blockSize` is above `SSF_MPOOL_MAX_BLOCK_SIZE` or if `malloc`
 fails.
-
-<a id="ex-init"></a>
 
 **Example:**
 
@@ -197,8 +195,6 @@ allocation. The `owner` tag is stored in the block's canary area to aid leak ana
 **Returns:** Pointer to the allocated block, aligned to `SSF_MPOOL_ALIGN` bytes. Asserts if the
 pool is empty or `size > blockSize`.
 
-<a id="ex-alloc"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -239,8 +235,6 @@ Returns `NULL` to enable the nulling pattern `ptr = SSFMPoolFree(&pool, ptr)`.
 
 **Returns:** Always `NULL`.
 
-<a id="ex-free"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -275,8 +269,6 @@ Returns the fixed block size of the pool.
 
 **Returns:** The `blockSize` value supplied to `SSFMPoolInit()`.
 
-<a id="ex-blocksize"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -306,8 +298,6 @@ Returns the total number of blocks in the pool.
 | `pool` | in | [`const SSFMPool_t *`](#type-ssfmpool-t) | Pointer to an initialized pool. Must not be `NULL`. |
 
 **Returns:** The `blocks` value supplied to `SSFMPoolInit()`.
-
-<a id="ex-size"></a>
 
 **Example:**
 
@@ -339,8 +329,6 @@ Returns the number of free (available) blocks remaining in the pool.
 
 **Returns:** Number of free blocks currently available for allocation (`Size` minus the number
 of allocated blocks).
-
-<a id="ex-len"></a>
 
 **Example:**
 
@@ -377,8 +365,6 @@ Returns `true` if no free blocks remain — i.e., all blocks are currently alloc
 
 **Returns:** `true` if no free blocks remain; `false` otherwise.
 
-<a id="ex-isempty"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -414,8 +400,6 @@ required state before calling `SSFMPoolDeInit()`.
 | `pool` | in | [`const SSFMPool_t *`](#type-ssfmpool-t) | Pointer to an initialized pool. Must not be `NULL`. |
 
 **Returns:** `true` if all blocks are free; `false` otherwise.
-
-<a id="ex-isfull"></a>
 
 **Example:**
 

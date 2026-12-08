@@ -86,6 +86,19 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfuri--rfc-3986-uri-parser-resolver-and-percent-codec) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|---|---|
+| [`bool SSFURIParse(uriStr, uriSize, isRelativeAllowed, refOut)`](#ssfuriparse) | Parse a URI or URI-reference into components |
+| [`bool SSFURIParseHTTP(uriStr, uriSize, isTLSOut, hostStrOut, hostStrOutSize, portOut, targetStrOut, targetStrOutSize)`](#ssfuriparsehttp) | Split an http(s) URI into TLS flag, host, port and target |
+| [`bool SSFURIResolve(baseStr, baseSize, refStr, refSize, outStr, outStrSize, outStrLenOut)`](#ssfuriresolve) | Resolve a reference against a base URI |
+| [`size_t SSFURIRemoveDotSegments(pathStr, pathStrSize)`](#ssfuriremovedotsegments) | Remove `.` and `..` segments in place |
+| [`bool SSFURIPctEncode(in, inLen, outStr, outStrSize, outStrLenOut)`](#ssfuripctencode) | Percent-encode bytes |
+| [`bool SSFURIPctDecode(inStr, inStrLen, out, outSize, outLenOut)`](#ssfuripctdecode) | Percent-decode a string |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -93,19 +106,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-uri-max-len"></a>`SSF_URI_MAX_LEN` | Constant | 65535, the longest reference parsed; offsets fit 16 bits |
 | <a id="type-ssfurihost-t"></a>`SSFURIHost_t` | Enum | Host kind: `SSF_URI_HOST_NONE` (no authority), `_REG_NAME`, `_IPV4`, `_IPV6`, `_IPVFUTURE` |
 | <a id="type-ssfuriref-t"></a>`SSFURIRef_t` | Struct | Parsed components: `*Off` / `*Len` for scheme, userinfo, host, port, path, query and fragment; `hostType`; `hasAuthority`, `hasUserinfo`, `hasPort`, `hasQuery`, `hasFragment` |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|---|---|
-| [e.g.](#ex-parse) | [`bool SSFURIParse(uriStr, uriSize, isRelativeAllowed, refOut)`](#ssfuriparse) | Parse a URI or URI-reference into components |
-| [e.g.](#ex-parsehttp) | [`bool SSFURIParseHTTP(uriStr, uriSize, isTLSOut, hostStrOut, hostStrOutSize, portOut, targetStrOut, targetStrOutSize)`](#ssfuriparsehttp) | Split an http(s) URI into TLS flag, host, port and target |
-| [e.g.](#ex-resolve) | [`bool SSFURIResolve(baseStr, baseSize, refStr, refSize, outStr, outStrSize, outStrLenOut)`](#ssfuriresolve) | Resolve a reference against a base URI |
-| [e.g.](#ex-dots) | [`size_t SSFURIRemoveDotSegments(pathStr, pathStrSize)`](#ssfuriremovedotsegments) | Remove `.` and `..` segments in place |
-| [e.g.](#ex-pct) | [`bool SSFURIPctEncode(in, inLen, outStr, outStrSize, outStrLenOut)`](#ssfuripctencode) | Percent-encode bytes |
-| [e.g.](#ex-pct) | [`bool SSFURIPctDecode(inStr, inStrLen, out, outSize, outLenOut)`](#ssfuripctdecode) | Percent-decode a string |
 
 <a id="function-reference"></a>
 
@@ -132,8 +132,6 @@ Parses `uriStr` as a URI (RFC 3986 3), or as a URI-reference (4.1) when `isRelat
 **Returns:** `true` with `*refOut` filled; `false`, with `*refOut` cleared (`hostType`
 `SSF_URI_HOST_NONE`), if the input is not valid, has no NUL within `uriSize`, or is longer than
 `SSF_URI_MAX_LEN`.
-
-<a id="ex-parse"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -192,8 +190,6 @@ The result is accepted by `SSFHTTPHdrReqBegin()` (`_net/ssfhttphdr`).
 **Returns:** `true` with every output set; `false`, with `*isTLSOut` false, `*portOut` 0 and
 both strings `""`, if the URI is not valid or not usable, or an output is too small.
 
-<a id="ex-parsehttp"></a>
-
 <!-- doccheck: body -->
 ```c
 static const char uri[] = "HTTPS://Api.Example.COM:8443/v1/./items/../users?id=7#top";
@@ -241,8 +237,6 @@ start with `//` (base `s:/a/b`, reference `..//c`) is refused: the RFC algorithm
 `*outStrLenOut` 0, if either input is not valid, the base is not absolute, the result is the
 `//` case above, or `outStr` is too small.
 
-<a id="ex-resolve"></a>
-
 <!-- doccheck: body -->
 ```c
 static const char base[] = "http://a/b/c/d;p?q";
@@ -275,8 +269,6 @@ than the input, and removing again changes nothing. Only literal dots count: `%2
 | `pathStrSize` | in | `size_t` | Size of the buffer; the NUL must be within it (asserted). |
 
 **Returns:** The new length of `pathStr`.
-
-<a id="ex-dots"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -338,8 +330,6 @@ place.
 
 **Returns:** `true` with the bytes in `out`; `false`, with `*outLenOut` 0 and `out` unchanged,
 on a malformed escape or if the bytes do not fit.
-
-<a id="ex-pct"></a>
 
 <!-- doccheck: body -->
 ```c

@@ -71,10 +71,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ### Functions
 
-| | Function / Macro | Description |
-|---|-----------------|-------------|
-| [e.g.](#ex-encode) | [`bool SSFBase64Encode(in, inLen, outStr, outSize, outLenOpt)`](#ssfbase64encode) | Encode binary data to a Base64 string |
-| [e.g.](#ex-decode) | [`bool SSFBase64Decode(inStr, inLenLim, out, outSize, outLen)`](#ssfbase64decode) | Decode a Base64 string to binary data |
+| Function / Macro | Description |
+|-----------------|-------------|
+| [`bool SSFBase64Encode(in, inLen, outStr, outSize, outLenOpt)`](#ssfbase64encode) | Encode binary data to a Base64 string |
+| [`bool SSFBase64Decode(inStr, inLenLim, out, outSize, outLen)`](#ssfbase64decode) | Decode a Base64 string to binary data |
 
 <a id="function-reference"></a>
 
@@ -101,8 +101,6 @@ multiple of 4 characters padded with `=`.
 | `outLenOpt` | out (opt) | `size_t *` | If not `NULL`, receives the number of Base64 characters written, excluding the null terminator. |
 
 **Returns:** `true` if encoding succeeded; `false` if `outSize` is too small to hold the result.
-
-<a id="ex-encode"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -140,8 +138,6 @@ value returns `false` immediately.
 
 **Returns:** `true` if decoding succeeded; `false` if `inLenLim` is not a multiple of `4`, the
 input contains invalid Base64 characters, or `outSize` is too small.
-
-<a id="ex-decode"></a>
 
 <!-- doccheck: body -->
 ```c

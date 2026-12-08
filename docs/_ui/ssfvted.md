@@ -206,6 +206,19 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfvted--vt100-terminal-line-editor) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFVTEdInit(context, lineBuf, lineSize, writeStdoutFn)`](#ssfvtedinit) | Initialize a line editor context and emit the initial prompt |
+| [`bool SSFVTEdProcessChar(context, inChar, escOut)`](#ssfvtedprocesschar) | Process one input byte; may return a high-level event code |
+| [`void SSFVTEdReset(context)`](#ssfvtedreset) | Clear the line buffer and emit the prompt again |
+| [`void SSFVTEdDeInit(context)`](#ssfvteddeinit) | Tear down a line editor context |
+| [`bool SSFVTEdIsInited(context)`](#ssfvtedisinited) | Check whether a context has been initialized |
+| [`void SSFVTEdSet(context, cmdStr, cmdStrSize)`](#ssfvtedset) | Replace the line buffer contents and update the terminal display |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -222,19 +235,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_VTED_ESC_STATE_SS3` | Enum value | [`SSFVTEdEscState_t`](#type-escstate) — saw `ESC O`, awaiting final byte |
 | <a id="type-writefn"></a>`SSFVTEdWriteStdoutFn_t` | Typedef | `void (*)(const uint8_t *data, size_t dataLen)` — caller-supplied write callback; invoked by the module to emit VT100 output bytes |
 | <a id="type-context"></a>`SSFVTEdContext_t` | Struct | Per-editor state; contains the line buffer pointer, cursor/length, escape decoder state, and the write callback |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-init) | [`void SSFVTEdInit(context, lineBuf, lineSize, writeStdoutFn)`](#ssfvtedinit) | Initialize a line editor context and emit the initial prompt |
-| [e.g.](#ex-process) | [`bool SSFVTEdProcessChar(context, inChar, escOut)`](#ssfvtedprocesschar) | Process one input byte; may return a high-level event code |
-| [e.g.](#ex-reset) | [`void SSFVTEdReset(context)`](#ssfvtedreset) | Clear the line buffer and emit the prompt again |
-| [e.g.](#ex-deinit) | [`void SSFVTEdDeInit(context)`](#ssfvteddeinit) | Tear down a line editor context |
-| [e.g.](#ex-isinited) | [`bool SSFVTEdIsInited(context)`](#ssfvtedisinited) | Check whether a context has been initialized |
-| [e.g.](#ex-set) | [`void SSFVTEdSet(context, cmdStr, cmdStrSize)`](#ssfvtedset) | Replace the line buffer contents and update the terminal display |
 
 <a id="function-reference"></a>
 
@@ -261,8 +261,6 @@ contexts are auto-zeroed).
 | `lineBuf` | in-out | `char *` | Caller-supplied line buffer. Must not be `NULL`. The module zeroes it immediately. |
 | `lineSize` | in | `size_t` | Total allocated size of `lineBuf` in bytes. Must be `> 0`. The maximum user-visible line length is `lineSize - 1`. |
 | `writeStdoutFn` | in | [`SSFVTEdWriteStdoutFn_t`](#type-writefn) | Callback the module uses to emit terminal-sync bytes. Must not be `NULL`. Must accept a read-only byte pointer and a `size_t` length. |
-
-<a id="ex-init"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -303,8 +301,6 @@ insertion, backspace, arrow-left/right, a partial escape sequence that hasn't
 completed yet, and silently-ignored bytes. Ctrl-C (`\x03`) is only recognized in the
 `IDLE` state; a `\x03` byte received while a partial escape sequence is being decoded
 abandons the partial sequence and is consumed without emitting `SSF_VTED_ESC_CODE_CTRLC`.
-
-<a id="ex-process"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -373,8 +369,6 @@ the caller reads the completed line, executes it, prints any output, then calls
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `context` | in-out | `SSFVTEdContext_t *` | Initialized editor context. Must not be `NULL`. `context->magic` must equal `SSF_VTED_MAGIC`. |
-
-<a id="ex-reset"></a>
 
 <!-- doccheck: skip continues the example above -->
 ```c
@@ -445,8 +439,6 @@ that `SSFVTEdInit()`'s `magic == 0` precondition enforces.
 **Returns:** `true` if `context` has been initialized by [`SSFVTEdInit()`](#ssfvtedinit) and
 not yet torn down by [`SSFVTEdDeInit()`](#ssfvteddeinit); `false` otherwise.
 
-<a id="ex-isinited"></a>
-
 <!-- doccheck: body -->
 ```c
 void myWriteFn(const uint8_t *data, size_t dataLen);
@@ -493,8 +485,6 @@ regardless.
 | `context` | in-out | `SSFVTEdContext_t *` | Initialized editor context. Must not be `NULL`. `context->magic` must equal `SSF_VTED_MAGIC`. |
 | `cmdStr` | in | `const char *` | Source string to load into the line buffer. Must not be `NULL`. At least `cmdStrSize` bytes must be readable. |
 | `cmdStrSize` | in | `size_t` | Number of bytes to copy from `cmdStr`. Must be `<= context->lineSize`. Bytes beyond this position are zeroed. |
-
-<a id="ex-set"></a>
 
 <!-- doccheck: body -->
 ```c

@@ -263,6 +263,27 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfsha3--sha-3-and-shake) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFSHA3(in, inLen, out, outSize, hashBitSize)`](#ssfsha3) | One-shot SHA-3; `SSFSHA3_224/256/384/512(in, inLen, out, outSize)` select the size |
+| [`void SSFSHA3Begin(context, hashBitSize)`](#ssfsha3begin) | Starts an incremental SHA-3; `SSFSHA3_256Begin(context)` etc. |
+| [`void SSFSHA3Update(context, in, inLen)`](#ssfsha3update) | Feeds input; `SSFSHA3_256Update(...)` etc. |
+| [`void SSFSHA3End(context, out, outSize)`](#ssfsha3end) | Writes the digest and wipes the context; `SSFSHA3_256End(...)` etc. |
+| [`void SSFSHA3Shake(in, inLen, out, outLen, securityBits)`](#ssfsha3shake) | One-shot SHAKE; `SSFSHAKE128/256(in, inLen, out, outLen)` select the size |
+| [`SSFSHAKE128Begin(context)` / `SSFSHAKE256Begin(context)`](#ssfshake-macros) | Macros: start an incremental SHAKE |
+| [`SSFSHAKEAbsorb(context, in, inLen)`](#ssfshake-macros) | Macro: absorbs input (`SSFSHA3SpongeAbsorb`) |
+| [`SSFSHAKESqueeze(context, out, outLen)`](#ssfshake-macros) | Macro: squeezes the next `outLen` bytes (`SSFSHA3SpongeSqueeze`) |
+| [`SSFSHAKEDeInit(context)`](#ssfshake-macros) | Macro: ends and wipes the context (`SSFSHA3SpongeDeInit`) |
+| [`void SSFSHA3SpongeBegin(context, rateSize, domain)`](#ssfsha3spongebegin) | Starts a sponge with a rate and domain byte |
+| [`void SSFSHA3SpongeAbsorb(context, in, inLen)`](#ssfsha3spongeabsorb) | Absorbs input |
+| [`void SSFSHA3SpongeSqueeze(context, out, outSize)`](#ssfsha3spongesqueeze) | Pads on the first call, then squeezes any amount of output |
+| [`void SSFSHA3SpongeDeInit(context)`](#ssfsha3spongedeinit) | Ends a sponge and wipes the context |
+| [`void SSFSHA3KeccakF1600(state)`](#ssfsha3keccakf1600) | Applies Keccak-f[1600] to a 25-lane state in place |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -276,34 +297,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-sha3-sponge-max-rate-byte-size"></a>`SSF_SHA3_SPONGE_MAX_RATE_BYTE_SIZE` | Constant | `192` — largest sponge rate in bytes |
 | <a id="ssfsha3context-t"></a>`SSFSHA3Context_t` | Struct | Context for the hash, SHAKE and sponge layers (216 bytes; 212 on i386, 210 on m68k). Treat as opaque; pass by pointer. May be copied by assignment. |
 
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-sha3) | [`void SSFSHA3(in, inLen, out, outSize, hashBitSize)`](#ssfsha3) | One-shot SHA-3; `SSFSHA3_224/256/384/512(in, inLen, out, outSize)` select the size |
-| [e.g.](#ex-sha3-inc) | [`void SSFSHA3Begin(context, hashBitSize)`](#ssfsha3begin) | Starts an incremental SHA-3; `SSFSHA3_256Begin(context)` etc. |
-| [e.g.](#ex-sha3-inc) | [`void SSFSHA3Update(context, in, inLen)`](#ssfsha3update) | Feeds input; `SSFSHA3_256Update(...)` etc. |
-| [e.g.](#ex-sha3-inc) | [`void SSFSHA3End(context, out, outSize)`](#ssfsha3end) | Writes the digest and wipes the context; `SSFSHA3_256End(...)` etc. |
-| [e.g.](#ex-shake) | [`void SSFSHA3Shake(in, inLen, out, outLen, securityBits)`](#ssfsha3shake) | One-shot SHAKE; `SSFSHAKE128/256(in, inLen, out, outLen)` select the size |
-| [e.g.](#ex-shake-inc) | [`SSFSHAKE128Begin(context)` / `SSFSHAKE256Begin(context)`](#ssfshake-macros) | Macros: start an incremental SHAKE |
-| [e.g.](#ex-shake-inc) | [`SSFSHAKEAbsorb(context, in, inLen)`](#ssfshake-macros) | Macro: absorbs input (`SSFSHA3SpongeAbsorb`) |
-| [e.g.](#ex-shake-inc) | [`SSFSHAKESqueeze(context, out, outLen)`](#ssfshake-macros) | Macro: squeezes the next `outLen` bytes (`SSFSHA3SpongeSqueeze`) |
-| [e.g.](#ex-shake-inc) | [`SSFSHAKEDeInit(context)`](#ssfshake-macros) | Macro: ends and wipes the context (`SSFSHA3SpongeDeInit`) |
-| [e.g.](#ex-sponge) | [`void SSFSHA3SpongeBegin(context, rateSize, domain)`](#ssfsha3spongebegin) | Starts a sponge with a rate and domain byte |
-| [e.g.](#ex-sponge) | [`void SSFSHA3SpongeAbsorb(context, in, inLen)`](#ssfsha3spongeabsorb) | Absorbs input |
-| [e.g.](#ex-sponge) | [`void SSFSHA3SpongeSqueeze(context, out, outSize)`](#ssfsha3spongesqueeze) | Pads on the first call, then squeezes any amount of output |
-| [e.g.](#ex-sponge) | [`void SSFSHA3SpongeDeInit(context)`](#ssfsha3spongedeinit) | Ends a sponge and wipes the context |
-| [e.g.](#ex-keccakf1600) | [`void SSFSHA3KeccakF1600(state)`](#ssfsha3keccakf1600) | Applies Keccak-f[1600] to a 25-lane state in place |
-
 <a id="usage-examples"></a>
 
 ## [↑](#ssfsha3--sha-3-and-shake) Usage Examples
 
 Patterns for modules built on ssfsha3. Each example is compiled by the documentation check.
-
-<a id="ex-prefix-copy"></a>
 
 ### Hash a shared prefix once
 
@@ -333,8 +331,6 @@ SSFSHA3_256End(&ctx, mdB, sizeof(mdB));
 
 SSFSHA3SpongeDeInit(&prefix);
 ```
-
-<a id="ex-xof-blocks"></a>
 
 ### Read a SHAKE128 stream block by block
 
@@ -435,8 +431,6 @@ call. Prefer the named macros.
 
 **Returns:** Nothing.
 
-<a id="ex-sha3"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -486,8 +480,6 @@ void SSFSHA3End(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
 Writes the digest to `out` (`outSize` at least the digest size) and wipes `context`. The context
 must be begun again before reuse.
 
-<a id="ex-sha3-inc"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -529,8 +521,6 @@ call. Prefer the named macros.
 
 **Returns:** Nothing.
 
-<a id="ex-shake"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -561,8 +551,6 @@ have the sponge functions' rules: absorb any number of times, then squeeze any n
 (absorbing after the first squeeze is a contract violation), then deinit to wipe the context.
 Use them when the input arrives in pieces or the amount of output is not known in advance (for
 example, rejection sampling).
-
-<a id="ex-shake-inc"></a>
 
 **Example:**
 
@@ -634,8 +622,6 @@ void SSFSHA3SpongeDeInit(SSFSHA3Context_t *context);
 Ends the sponge and wipes `context`. Also accepts a context begun with `SSFSHA3Begin()`, to wipe
 one that is abandoned before `SSFSHA3End()`.
 
-<a id="ex-sponge"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -672,8 +658,6 @@ constructions can be built on it.
 | `state` | in-out | `uint64_t[25]` | The 25 lanes; lane (x, y) at index `x + 5 * y`. Must not be `NULL`. |
 
 **Returns:** Nothing.
-
-<a id="ex-keccakf1600"></a>
 
 **Example:**
 

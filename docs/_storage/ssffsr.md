@@ -135,8 +135,6 @@ all state lives in caller-owned volume and reader structs.
 
 ## [↑](#ssffsr--power-fail-safe-flash-record-log) Usage
 
-<a id="ex-mount"></a>
-
 **Mount, or format a blank device and mount:**
 
 <!-- doccheck: include ssffsr.h -->
@@ -156,8 +154,6 @@ bool AppLogStart(void *flashCtx)
     return SSFFSRMount(&_appLog, flashCtx, APP_LOG_SECTORS, NULL, 0, &outcome);
 }
 ```
-
-<a id="ex-append"></a>
 
 **Log an event:**
 
@@ -221,8 +217,6 @@ bool AppLogUploadOnce(SSFFSRVol_t *vol)
     return SSFFSRService(vol, 0, SSFFSRTell(&reader), &outcome);
 }
 ```
-
-<a id="ex-dump"></a>
 
 **Dump the whole log (a diagnostic port):**
 
@@ -472,6 +466,24 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssffsr--power-fail-safe-flash-record-log) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFFSRFormat(ctxOpt, sectorCount, keyOpt, keyLen, saltOpt, outcomeOpt)`](#ssffsrformat) | Create an empty volume |
+| [`bool SSFFSRMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, outcomeOpt)`](#ssffsrmount) | Mount a volume |
+| [`void SSFFSRUnmount(vol)`](#ssffsrunmount) | Unmount a volume |
+| [`bool SSFFSRAppend(vol, data, dataLen, outcomeOpt)`](#ssffsrappend) | Append one record |
+| [`bool SSFFSRReset(vol, outcomeOpt)`](#ssffsrreset) | Empty the log |
+| [`void SSFFSRStat(vol, stat)`](#ssffsrstat) | Window and free space |
+| [`void SSFFSRReaderInit(vol, reader, from, consumer)`](#ssffsrreaderinit) | Start a reader |
+| [`bool SSFFSRReadRecord(vol, reader, buf, bufSize, recordLen, outcomeOpt)`](#ssffsrreadrecord) | Read the next record |
+| [`uint64_t SSFFSRTell(reader)`](#ssffsrtell) | A reader's position |
+| [`bool SSFFSRService(vol, consumer, throughOffset, outcomeOpt)`](#ssffsrservice) | Record a consumer's progress |
+| [`uint64_t SSFFSRServiceTell(vol, consumer)`](#ssffsrservicetell) | A consumer's service cursor |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -485,24 +497,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSFFSRStat_t` | Struct | Window and free space from `SSFFSRStat()` |
 | `SSFFSRVol_t` | Struct | A mounted volume; caller-owned, fields private |
 | `SSFFSRReader_t` | Struct | A reader; caller-owned, fields private, no deinit |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-mount) | [`bool SSFFSRFormat(ctxOpt, sectorCount, keyOpt, keyLen, saltOpt, outcomeOpt)`](#ssffsrformat) | Create an empty volume |
-| [e.g.](#ex-mount) | [`bool SSFFSRMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, outcomeOpt)`](#ssffsrmount) | Mount a volume |
-| [e.g.](#ssffsrunmount) | [`void SSFFSRUnmount(vol)`](#ssffsrunmount) | Unmount a volume |
-| [e.g.](#ex-append) | [`bool SSFFSRAppend(vol, data, dataLen, outcomeOpt)`](#ssffsrappend) | Append one record |
-| [e.g.](#ssffsrreset) | [`bool SSFFSRReset(vol, outcomeOpt)`](#ssffsrreset) | Empty the log |
-| [e.g.](#ssffsrstat) | [`void SSFFSRStat(vol, stat)`](#ssffsrstat) | Window and free space |
-| [e.g.](#ex-upload) | [`void SSFFSRReaderInit(vol, reader, from, consumer)`](#ssffsrreaderinit) | Start a reader |
-| [e.g.](#ex-upload) | [`bool SSFFSRReadRecord(vol, reader, buf, bufSize, recordLen, outcomeOpt)`](#ssffsrreadrecord) | Read the next record |
-| [e.g.](#ex-upload) | [`uint64_t SSFFSRTell(reader)`](#ssffsrtell) | A reader's position |
-| [e.g.](#ex-upload) | [`bool SSFFSRService(vol, consumer, throughOffset, outcomeOpt)`](#ssffsrservice) | Record a consumer's progress |
-| [e.g.](#ssffsrservicetell) | [`uint64_t SSFFSRServiceTell(vol, consumer)`](#ssffsrservicetell) | A consumer's service cursor |
 
 <a id="function-reference"></a>
 

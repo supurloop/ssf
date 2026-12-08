@@ -74,6 +74,31 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfsll--sorted-linked-list-interface) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function / Macro | Description |
+|-----------------|-------------|
+| [`void SSFSLLInit(sll, maxSize, compareFn, order)`](#ssfsllinit) | Initialize a sorted linked list |
+| [`void SSFSLLDeInit(sll)`](#ssfslldeinit) | De-initialize an empty sorted linked list |
+| [`bool SSFSLLIsInited(sll)`](#ssfsllisinited) | Returns true if the list is initialized |
+| [`void SSFSLLInsertItem(sll, inItem)`](#ssfsllinsertitem) | Insert an item in sorted position |
+| [`bool SSFSLLRemoveItem(sll, outItem)`](#ssfsllremoveitem) | Remove a specific item from the list |
+| [`bool SSFSLLPeekHead(sll, outItem)`](#ssfsllpeekhead) | Peek the head item without removing it |
+| [`bool SSFSLLPeekTail(sll, outItem)`](#ssfsllpeektail) | Peek the tail item without removing it |
+| [`bool SSFSLLPopHead(sll, outItem)`](#ssfsllpophead) | Remove and return the head item |
+| [`bool SSFSLLPopTail(sll, outItem)`](#ssfsllpoptail) | Remove and return the tail item |
+| [`bool SSFSLLIsEmpty(sll)`](#ssfsllisempty) | Returns true if the list contains no items |
+| [`bool SSFSLLIsFull(sll)`](#ssfsllisfull) | Returns true if the list has reached `maxSize` |
+| [`uint32_t SSFSLLSize(sll)`](#ssfsllsize) | Returns the maximum item count |
+| [`uint32_t SSFSLLLen(sll)`](#ssfslllen) | Returns the current item count |
+| [`uint32_t SSFSLLUnused(sll)`](#ssfsllunused) | Returns `Size - Len` |
+| [`SSFSLLItem_t *SSF_SLL_HEAD(sll)`](#ssf-sll-head) | Macro: pointer to the head item (`NULL` if empty) |
+| [`SSFSLLItem_t *SSF_SLL_TAIL(sll)`](#ssf-sll-tail) | Macro: pointer to the tail item (`NULL` if empty) |
+| [`SSFSLLItem_t *SSF_SLL_NEXT_ITEM(item)`](#ssf-sll-next-item) | Macro: pointer to the next item (`NULL` if at tail) |
+| [`SSFSLLItem_t *SSF_SLL_PREV_ITEM(item)`](#ssf-sll-prev-item) | Macro: pointer to the previous item (`NULL` if at head) |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -87,31 +112,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 `SSF_SLL_ORDER_MIN` and `SSF_SLL_ORDER_MAX` are bounds-only sentinels; do not pass them as
 the `order` argument to [`SSFSLLInit()`](#ssfsllinit).
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function / Macro | Description |
-|---|-----------------|-------------|
-| [e.g.](#ex-init) | [`void SSFSLLInit(sll, maxSize, compareFn, order)`](#ssfsllinit) | Initialize a sorted linked list |
-| [e.g.](#ex-deinit) | [`void SSFSLLDeInit(sll)`](#ssfslldeinit) | De-initialize an empty sorted linked list |
-| [e.g.](#ex-isinited) | [`bool SSFSLLIsInited(sll)`](#ssfsllisinited) | Returns true if the list is initialized |
-| [e.g.](#ex-insert) | [`void SSFSLLInsertItem(sll, inItem)`](#ssfsllinsertitem) | Insert an item in sorted position |
-| [e.g.](#ex-remove) | [`bool SSFSLLRemoveItem(sll, outItem)`](#ssfsllremoveitem) | Remove a specific item from the list |
-| [e.g.](#ex-peek) | [`bool SSFSLLPeekHead(sll, outItem)`](#ssfsllpeekhead) | Peek the head item without removing it |
-| [e.g.](#ex-peek) | [`bool SSFSLLPeekTail(sll, outItem)`](#ssfsllpeektail) | Peek the tail item without removing it |
-| [e.g.](#ex-pop) | [`bool SSFSLLPopHead(sll, outItem)`](#ssfsllpophead) | Remove and return the head item |
-| [e.g.](#ex-pop) | [`bool SSFSLLPopTail(sll, outItem)`](#ssfsllpoptail) | Remove and return the tail item |
-| [e.g.](#ex-isempty) | [`bool SSFSLLIsEmpty(sll)`](#ssfsllisempty) | Returns true if the list contains no items |
-| [e.g.](#ex-isfull) | [`bool SSFSLLIsFull(sll)`](#ssfsllisfull) | Returns true if the list has reached `maxSize` |
-| [e.g.](#ex-size) | [`uint32_t SSFSLLSize(sll)`](#ssfsllsize) | Returns the maximum item count |
-| [e.g.](#ex-len) | [`uint32_t SSFSLLLen(sll)`](#ssfslllen) | Returns the current item count |
-| [e.g.](#ex-unused) | [`uint32_t SSFSLLUnused(sll)`](#ssfsllunused) | Returns `Size - Len` |
-| [e.g.](#ex-traverse) | [`SSFSLLItem_t *SSF_SLL_HEAD(sll)`](#ssf-sll-head) | Macro: pointer to the head item (`NULL` if empty) |
-| [e.g.](#ex-traverse) | [`SSFSLLItem_t *SSF_SLL_TAIL(sll)`](#ssf-sll-tail) | Macro: pointer to the tail item (`NULL` if empty) |
-| [e.g.](#ex-traverse) | [`SSFSLLItem_t *SSF_SLL_NEXT_ITEM(item)`](#ssf-sll-next-item) | Macro: pointer to the next item (`NULL` if at tail) |
-| [e.g.](#ex-traverse) | [`SSFSLLItem_t *SSF_SLL_PREV_ITEM(item)`](#ssf-sll-prev-item) | Macro: pointer to the previous item (`NULL` if at head) |
 
 <a id="function-reference"></a>
 
@@ -137,8 +137,6 @@ The list must not already be initialized; asserting otherwise.
 | `order` | in | [`SSF_SLL_ORDER_t`](#type-ssf-sll-order-t) | `SSF_SLL_ORDER_ASCENDING` or `SSF_SLL_ORDER_DESCENDING`. |
 
 **Returns:** Nothing.
-
-<a id="ex-init"></a>
 
 **Example:**
 
@@ -223,8 +221,6 @@ before the first [`SSFSLLInit()`](#ssfsllinit).
 
 **Returns:** `true` if the list is initialized; `false` otherwise.
 
-<a id="ex-isinited"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -265,8 +261,6 @@ performance matters, prefer a different data structure.
 
 **Returns:** Nothing.
 
-<a id="ex-insert"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -306,8 +300,6 @@ immediately.
 
 **Returns:** `true` if `outItem` was in the list and has been removed; `false` if it was
 not (e.g., never inserted, already removed, or in a different list).
-
-<a id="ex-remove"></a>
 
 **Example:**
 
@@ -367,8 +359,6 @@ the list is empty and `false` is returned.
 
 **Returns:** `true` if the list was non-empty; `false` if it was empty.
 
-<a id="ex-peek"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -427,8 +417,6 @@ Removes the tail item and writes a pointer to it in `*outItem`. The removed item
 
 **Returns:** `true` if an item was removed; `false` if the list was empty.
 
-<a id="ex-pop"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -468,8 +456,6 @@ Returns `true` if the list contains no items.
 
 **Returns:** `true` if the list is empty; `false` otherwise.
 
-<a id="ex-isempty"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -504,8 +490,6 @@ Returns `true` if the list contains `maxSize` items and a further
 | `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized list. Must not be `NULL`. |
 
 **Returns:** `true` if the list is full; `false` otherwise.
-
-<a id="ex-isfull"></a>
 
 **Example:**
 
@@ -543,8 +527,6 @@ Returns the maximum number of items the list can hold (the `maxSize` value passe
 
 **Returns:** Maximum item count.
 
-<a id="ex-size"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -573,8 +555,6 @@ Returns the current number of items in the list.
 | `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized list. Must not be `NULL`. |
 
 **Returns:** Current item count.
-
-<a id="ex-len"></a>
 
 **Example:**
 
@@ -609,8 +589,6 @@ becomes full.
 | `sll` | in | [`const SSFSLL_t *`](#type-ssfsll-t) | Pointer to an initialized list. Must not be `NULL`. |
 
 **Returns:** Number of free slots remaining (`Size - Len`).
-
-<a id="ex-unused"></a>
 
 **Example:**
 
@@ -675,8 +653,6 @@ Returns the item immediately after `item`, or `NULL` if `item` is the tail.
 ```
 
 Returns the item immediately before `item`, or `NULL` if `item` is the head.
-
-<a id="ex-traverse"></a>
 
 **Example:**
 

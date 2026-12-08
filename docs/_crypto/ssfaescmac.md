@@ -95,6 +95,18 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfaescmac--aes-cmac-message-authentication) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFAESCMAC(key, keyLen, msg, msgLen, tag, tagSize)`](#ssfaescmac) | One-shot CMAC |
+| [`void SSFAESCMACBegin(ctx, key, keyLen)`](#ssfaescmacbegin) | Start an incremental CMAC |
+| [`void SSFAESCMACUpdate(ctx, data, dataLen)`](#ssfaescmacupdate) | Absorb more message bytes |
+| [`void SSFAESCMACEnd(ctx, tag, tagSize)`](#ssfaescmacend) | Output the tag and zeroize the context |
+| [`void SSFAESCMACDeInit(ctx)`](#ssfaescmacdeinit) | Zeroize the context without producing a tag |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -103,18 +115,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_AESCMAC_TAG_MIN_SIZE` | Constant | `8`, the shortest allowed tag |
 | `SSF_AESCMAC_TAG_MAX_SIZE` | Constant | `16`, the full tag |
 | `SSFAESCMACContext_t` | Struct | Incremental context; zero-initialize before `Begin` |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-oneshot) | [`void SSFAESCMAC(key, keyLen, msg, msgLen, tag, tagSize)`](#ssfaescmac) | One-shot CMAC |
-| [e.g.](#ex-incremental) | [`void SSFAESCMACBegin(ctx, key, keyLen)`](#ssfaescmacbegin) | Start an incremental CMAC |
-| [e.g.](#ex-incremental) | [`void SSFAESCMACUpdate(ctx, data, dataLen)`](#ssfaescmacupdate) | Absorb more message bytes |
-| [e.g.](#ex-incremental) | [`void SSFAESCMACEnd(ctx, tag, tagSize)`](#ssfaescmacend) | Output the tag and zeroize the context |
-| [e.g.](#ex-deinit) | [`void SSFAESCMACDeInit(ctx)`](#ssfaescmacdeinit) | Zeroize the context without producing a tag |
 
 <a id="function-reference"></a>
 
@@ -142,8 +142,6 @@ context.
 | `tagSize` | in | `size_t` | Tag length: `SSF_AESCMAC_TAG_MIN_SIZE` (8) to `SSF_AESCMAC_TAG_MAX_SIZE` (16). |
 
 **Returns:** Nothing.
-
-<a id="ex-oneshot"></a>
 
 **One-shot example:**
 
@@ -216,8 +214,6 @@ Finishes the message, writes the leading `tagSize` bytes of the tag, and zeroize
 | `tagSize` | in | `size_t` | Tag length: 8 to 16. |
 
 **Returns:** Nothing.
-
-<a id="ex-incremental"></a>
 
 **Incremental example:**
 

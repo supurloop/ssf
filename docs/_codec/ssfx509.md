@@ -443,55 +443,55 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ### Parsing and Inspection
 
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-parse) | [`bool SSFX509Parse(der, derLen, cert)`](#ssfx509parse) | Zero-copy parse of a DER certificate |
-| [e.g.](#ex-parse) | [`bool SSFX509IsValid(cert, nowUnixSec)`](#ssfx509isvalid) | `notBefore <= now <= notAfter` |
-| | [`bool SSFX509IsKeyRSA(cert)`](#ssfx509is-helpers) | Public key algorithm is `rsaEncryption` |
-| | [`bool SSFX509IsKeyP256(cert)`](#ssfx509is-helpers) | EC public key curve is P-256 |
-| | [`bool SSFX509IsKeyP384(cert)`](#ssfx509is-helpers) | EC public key curve is P-384 |
-| | [`bool SSFX509IsKeyEd25519(cert)`](#ssfx509is-helpers) | Public key algorithm is `id-Ed25519` |
-| | [`bool SSFX509IsSigECDSASHA256(cert)`](#ssfx509is-helpers) | Signature algorithm is `ecdsa-with-SHA256` |
-| | [`bool SSFX509IsSigECDSASHA384(cert)`](#ssfx509is-helpers) | Signature algorithm is `ecdsa-with-SHA384` |
-| | [`bool SSFX509IsSigRSAPSSSHA256(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-RSASSA-PSS` with SHA-256 parameters (see note) |
-| | [`bool SSFX509IsSigRSAPSSSHA384(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-RSASSA-PSS` with SHA-384 parameters (see note) |
-| | [`bool SSFX509IsSigRSAPKCS1SHA256(cert)`](#ssfx509is-helpers) | Signature algorithm is `sha256WithRSAEncryption` |
-| | [`bool SSFX509IsSigRSAPKCS1SHA384(cert)`](#ssfx509is-helpers) | Signature algorithm is `sha384WithRSAEncryption` |
-| | [`bool SSFX509IsSigRSAPKCS1SHA512(cert)`](#ssfx509is-helpers) | Signature algorithm is `sha512WithRSAEncryption` |
-| | [`bool SSFX509IsSigEd25519(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-Ed25519` |
-| | [`bool SSFX509IsKeyHSSLMS(cert)`](#ssfx509is-helpers) | Public key algorithm is `id-alg-hss-lms-hashsig` |
-| | [`bool SSFX509IsSigHSSLMS(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-alg-hss-lms-hashsig` |
-| | [`bool SSFX509IsKeyMLDSA44(cert)`](#ssfx509is-helpers) | Public key algorithm is `id-ml-dsa-44` (also `65`, `87`) |
-| | [`bool SSFX509IsSigMLDSA44(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-ml-dsa-44` (also `65`, `87`) |
-| [e.g.](#ex-pubkey) | [`bool SSFX509DecodePubKeyDER(der, derLen, keyOut)`](#ssfx509decodepubkeyder) | Decode a DER public key file (SubjectPublicKeyInfo) |
-| [e.g.](#ex-pubkey) | [`bool SSFX509DecodePubKeyPEM(pem, pemLen, derBuf, derBufSize, keyOut)`](#ssfx509decodepubkeypem) | Decode a PEM "PUBLIC KEY" file |
+| Function | Description |
+|----------|-------------|
+| [`bool SSFX509Parse(der, derLen, cert)`](#ssfx509parse) | Zero-copy parse of a DER certificate |
+| [`bool SSFX509IsValid(cert, nowUnixSec)`](#ssfx509isvalid) | `notBefore <= now <= notAfter` |
+| [`bool SSFX509IsKeyRSA(cert)`](#ssfx509is-helpers) | Public key algorithm is `rsaEncryption` |
+| [`bool SSFX509IsKeyP256(cert)`](#ssfx509is-helpers) | EC public key curve is P-256 |
+| [`bool SSFX509IsKeyP384(cert)`](#ssfx509is-helpers) | EC public key curve is P-384 |
+| [`bool SSFX509IsKeyEd25519(cert)`](#ssfx509is-helpers) | Public key algorithm is `id-Ed25519` |
+| [`bool SSFX509IsSigECDSASHA256(cert)`](#ssfx509is-helpers) | Signature algorithm is `ecdsa-with-SHA256` |
+| [`bool SSFX509IsSigECDSASHA384(cert)`](#ssfx509is-helpers) | Signature algorithm is `ecdsa-with-SHA384` |
+| [`bool SSFX509IsSigRSAPSSSHA256(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-RSASSA-PSS` with SHA-256 parameters (see note) |
+| [`bool SSFX509IsSigRSAPSSSHA384(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-RSASSA-PSS` with SHA-384 parameters (see note) |
+| [`bool SSFX509IsSigRSAPKCS1SHA256(cert)`](#ssfx509is-helpers) | Signature algorithm is `sha256WithRSAEncryption` |
+| [`bool SSFX509IsSigRSAPKCS1SHA384(cert)`](#ssfx509is-helpers) | Signature algorithm is `sha384WithRSAEncryption` |
+| [`bool SSFX509IsSigRSAPKCS1SHA512(cert)`](#ssfx509is-helpers) | Signature algorithm is `sha512WithRSAEncryption` |
+| [`bool SSFX509IsSigEd25519(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-Ed25519` |
+| [`bool SSFX509IsKeyHSSLMS(cert)`](#ssfx509is-helpers) | Public key algorithm is `id-alg-hss-lms-hashsig` |
+| [`bool SSFX509IsSigHSSLMS(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-alg-hss-lms-hashsig` |
+| [`bool SSFX509IsKeyMLDSA44(cert)`](#ssfx509is-helpers) | Public key algorithm is `id-ml-dsa-44` (also `65`, `87`) |
+| [`bool SSFX509IsSigMLDSA44(cert)`](#ssfx509is-helpers) | Signature algorithm is `id-ml-dsa-44` (also `65`, `87`) |
+| [`bool SSFX509DecodePubKeyDER(der, derLen, keyOut)`](#ssfx509decodepubkeyder) | Decode a DER public key file (SubjectPublicKeyInfo) |
+| [`bool SSFX509DecodePubKeyPEM(pem, pemLen, derBuf, derBufSize, keyOut)`](#ssfx509decodepubkeypem) | Decode a PEM "PUBLIC KEY" file |
 
 <a id="functions-gen"></a>
 
 ### Certificate Generation
 
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-generate) | [`bool SSFX509EncodeTBS(bufOpt, bufOptSize, params, lenOut)`](#ssfx509encodetbs) | Encode a TBSCertificate; `bufOpt == NULL` measures |
-| [e.g.](#ex-generate) | [`bool SSFX509EncodeCert(bufOpt, bufOptSize, params, signature, signatureLen, lenOut)`](#ssfx509encodecert) | Encode a complete Certificate around a precomputed signature |
-| [e.g.](#ex-csr) | [`bool SSFX509EncodeCSRInfo(bufOpt, bufOptSize, params, lenOut)`](#ssfx509encodecsrinfo) | Encode a CertificationRequestInfo; `bufOpt == NULL` measures |
-| [e.g.](#ex-csr) | [`bool SSFX509EncodeCSR(bufOpt, bufOptSize, params, signature, signatureLen, lenOut)`](#ssfx509encodecsr) | Encode a complete CertificationRequest around a precomputed signature |
+| Function | Description |
+|----------|-------------|
+| [`bool SSFX509EncodeTBS(bufOpt, bufOptSize, params, lenOut)`](#ssfx509encodetbs) | Encode a TBSCertificate; `bufOpt == NULL` measures |
+| [`bool SSFX509EncodeCert(bufOpt, bufOptSize, params, signature, signatureLen, lenOut)`](#ssfx509encodecert) | Encode a complete Certificate around a precomputed signature |
+| [`bool SSFX509EncodeCSRInfo(bufOpt, bufOptSize, params, lenOut)`](#ssfx509encodecsrinfo) | Encode a CertificationRequestInfo; `bufOpt == NULL` measures |
+| [`bool SSFX509EncodeCSR(bufOpt, bufOptSize, params, signature, signatureLen, lenOut)`](#ssfx509encodecsr) | Encode a complete CertificationRequest around a precomputed signature |
 
 <a id="functions-verify"></a>
 
 ### Verification
 
-| | Function | Description |
-|---|----------|-------------|
-| | [`bool SSFX509VerifySignature(keyCert, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt, sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, data, dataLen, sig, sigLen)`](#ssfx509verifysignature) | Verify a signature over arbitrary bytes with a certificate's key |
-| [e.g.](#ex-pubkey) | [`bool SSFX509VerifySignatureKey(key, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt, sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, data, dataLen, sig, sigLen)`](#ssfx509verifysignaturekey) | The same with a public key alone, such as one from a key file |
-| [e.g.](#ex-verify-sig) | [`bool SSFX509VerifyCertSignature(cert, issuer)`](#ssfx509verifycertsignature) | Verify `cert`'s signature with `issuer`'s public key |
-| [e.g.](#ex-verify-chain) | [`bool SSFX509VerifyChain(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, hostnameStr, nowUnixSec, errOut)`](#ssfx509verifychain) | Full RFC 5280 path validation plus hostname match |
-| | [`bool SSFX509VerifyChainPurpose(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSec, errOut)`](#ssfx509verifychainpurpose) | Path validation for TLS server authentication (with or without a hostname) or code signing |
-| | [`bool SSFX509VerifyChainEx(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSecOpt, errOut)`](#ssfx509verifychainex) | As `SSFX509VerifyChainPurpose()`, with the validity-period checks optional |
-| [e.g.](#ex-trace) | [`void SSFX509SetTraceCtx(fnOpt, userCtxOpt)`](#ssfx509settracectx) | Install the diagnostic trace callback |
-| | [`bool SSFX509MatchIPAddress(hostnameStr, sanIP, sanIPLen)`](#ssfx509matchipaddress) | Match a dotted-decimal IPv4 string against an `iPAddress` SAN |
-| | [`bool SSFX509CheckSKIDAKID(cert, issuer)`](#ssfx509checkskidakid) | AKID / SKID consistency between a cert and its issuer |
+| Function | Description |
+|----------|-------------|
+| [`bool SSFX509VerifySignature(keyCert, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt, sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, data, dataLen, sig, sigLen)`](#ssfx509verifysignature) | Verify a signature over arbitrary bytes with a certificate's key |
+| [`bool SSFX509VerifySignatureKey(key, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt, sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, data, dataLen, sig, sigLen)`](#ssfx509verifysignaturekey) | The same with a public key alone, such as one from a key file |
+| [`bool SSFX509VerifyCertSignature(cert, issuer)`](#ssfx509verifycertsignature) | Verify `cert`'s signature with `issuer`'s public key |
+| [`bool SSFX509VerifyChain(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, hostnameStr, nowUnixSec, errOut)`](#ssfx509verifychain) | Full RFC 5280 path validation plus hostname match |
+| [`bool SSFX509VerifyChainPurpose(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSec, errOut)`](#ssfx509verifychainpurpose) | Path validation for TLS server authentication (with or without a hostname) or code signing |
+| [`bool SSFX509VerifyChainEx(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSecOpt, errOut)`](#ssfx509verifychainex) | As `SSFX509VerifyChainPurpose()`, with the validity-period checks optional |
+| [`void SSFX509SetTraceCtx(fnOpt, userCtxOpt)`](#ssfx509settracectx) | Install the diagnostic trace callback |
+| [`bool SSFX509MatchIPAddress(hostnameStr, sanIP, sanIPLen)`](#ssfx509matchipaddress) | Match a dotted-decimal IPv4 string against an `iPAddress` SAN |
+| [`bool SSFX509CheckSKIDAKID(cert, issuer)`](#ssfx509checkskidakid) | AKID / SKID consistency between a cert and its issuer |
 
 <a id="function-reference"></a>
 
@@ -520,8 +520,6 @@ SubjectPublicKeyInfo (including the EC curve OID when present), the extensions l
 **Returns:** `true` on success; `false` on any DER structure error, a serial number that is empty,
 longer than 20 bytes, or negative, or a missing mandatory field. On `false` the contents of
 `*cert` are undefined.
-
-<a id="ex-parse"></a>
 
 ```c
 void ShowCert(const uint8_t *der, uint32_t derLen, uint64_t nowUnixSec)
@@ -675,8 +673,6 @@ and `params->sigAlgParams`, and `signature` is wrapped in a BIT STRING with zero
 would exceed `SSF_X509_CONFIG_MAX_CERT_SIZE`, or `params` fails a generation bound. A `true`
 return is always the complete encoding.
 
-<a id="ex-generate"></a>
-
 ```c
 void MakeSelfSignedCert(const uint8_t *pub, size_t pubLen, const uint8_t *priv, size_t privLen)
 {
@@ -775,8 +771,6 @@ and `signature` is wrapped in a BIT STRING with zero unused bits.
 
 **Returns:** `true` with `*lenOut` set on success; `false` if `bufOptSize` is too small, the result
 would exceed `SSF_X509_CONFIG_MAX_CERT_SIZE`, or the subject fails a generation bound.
-
-<a id="ex-csr"></a>
 
 ```c
 void MakeCSR(const SSFPKey_t *key)
@@ -882,8 +876,6 @@ one from [`SSFX509DecodePubKeyPEM()`](#ssfx509decodepubkeypem): the same algorit
 rules and RSA key policy. `key` must not be `NULL`; the other parameters and the return value are
 as for `SSFX509VerifySignature()`.
 
-<a id="ex-pubkey"></a>
-
 ```c
 void VerifyImage(const char *pemStr, const uint8_t *image, uint32_t imageLen,
                  const uint8_t *sig, uint32_t sigLen)
@@ -978,8 +970,6 @@ and curve come from `issuer`'s SubjectPublicKeyInfo. Supported algorithms are li
 **Returns:** `true` if the signature verifies; `false` on a bad signature, an unsupported
 algorithm, or a key / algorithm mismatch.
 
-<a id="ex-verify-sig"></a>
-
 ```c
 void CheckRoot(const uint8_t *rootDer, uint32_t rootDerLen)
 {
@@ -1055,8 +1045,6 @@ compiled out.
 | `ERR_LEAF_KEY_USAGE` | `0` | Code signing: the leaf's Key Usage has neither digitalSignature nor nonRepudiation. |
 | `ERR_CRITICAL_EXT` | the certificate | It has a critical extension this verifier does not recognize. |
 | `ERR_HOSTNAME` | `0` | Server authentication: the leaf's SANs do not name `hostnameStr`. |
-
-<a id="ex-verify-chain"></a>
 
 ```c
 void CheckServer(const uint8_t *leafDer, uint32_t leafDerLen, const uint8_t *intermediateDer,
@@ -1193,8 +1181,6 @@ function is compiled out and calls to it compile to nothing.
 |-----------|-----------|------|-------------|
 | `fnOpt` | in (opt) | `void (*)(int, int, const char *, void *)` | Trace callback, or `NULL` to disable. |
 | `userCtxOpt` | in (opt) | `void *` | Opaque pointer passed back to `fnOpt`; may be `NULL`. |
-
-<a id="ex-trace"></a>
 
 ```c
 /* Messages are sent only when _opt/ssftls_opt.h sets SSF_TLS_CONFIG_ENABLE_TRACE to 1 */

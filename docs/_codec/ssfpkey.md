@@ -165,6 +165,20 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfpkey--private-key-codec) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function / Macro | Description |
+|-----------------|-------------|
+| [`bool SSFPKeyDecodePEM(pem, pemLen, derBuf, derBufSize, keyOut)`](#ssfpkeydecodepem) | Decode the one private key block of a PEM buffer |
+| [`bool SSFPKeyDecodeDER(der, derLen, keyOut)`](#ssfpkeydecodeder) | Decode a DER private key |
+| [`bool SSFPKeyFromECPriv(type, priv, privLen, keyOut)`](#ssfpkeyfromecpriv) | Build a P-256 / P-384 key from its raw scalar |
+| [`bool SSFPKeyFromMLDSA(type, key, keyLen, keyOut)`](#ssfpkeyfrommldsa) | Build an ML-DSA key from its seed or expanded key |
+| [`void SSFPKeyWipe(key)`](#ssfpkeywipe) | Zero a key |
+| [`bool SSFPKeyEncodeDER(key, format, derOpt, derSize, derLenOut)`](#ssfpkeyencodeder) | Encode a key as DER |
+| [`bool SSFPKeyEncodePEM(key, format, derBuf, derBufSize, pemOpt, pemSize, pemLenOut)`](#ssfpkeyencodepem) | Encode a key as one PEM block |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -177,20 +191,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSFPKeyFormat_t` | Enum | `SSF_PKEY_FORMAT_PKCS8`, `_SEC1`, `_PKCS1`: the encodings the encoder writes. |
 | `SSFPKeyType_t` | Enum | `SSF_PKEY_TYPE_NONE` (`0`: no key; what a zeroed, wiped or failed-decode `SSFPKey_t` holds), `SSF_PKEY_TYPE_RSA`, `_P256`, `_P384`, `_ED25519`, `_MLDSA44`, `_MLDSA65`, `_MLDSA87`. |
 | `SSFPKey_t` | Struct | `type`; RSA: `rsaDer`, `rsaDerLen`; EC: `priv` / `privLen` (32 or 48-byte scalar), `pub` / `pubLen` (65 or 97-byte uncompressed point); Ed25519: `priv` (32-byte seed), `pub` (32 bytes); ML-DSA: `priv` (32-byte seed) or, with `privLen` 0, `mldsaSk` / `mldsaSkLen` (the expanded key, in caller memory), and `pub` (`tr`, 64 bytes). |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function / Macro | Description |
-|---|-----------------|-------------|
-| [e.g.](#ex-pem) | [`bool SSFPKeyDecodePEM(pem, pemLen, derBuf, derBufSize, keyOut)`](#ssfpkeydecodepem) | Decode the one private key block of a PEM buffer |
-| | [`bool SSFPKeyDecodeDER(der, derLen, keyOut)`](#ssfpkeydecodeder) | Decode a DER private key |
-| [e.g.](#ex-fromecpriv) | [`bool SSFPKeyFromECPriv(type, priv, privLen, keyOut)`](#ssfpkeyfromecpriv) | Build a P-256 / P-384 key from its raw scalar |
-| [e.g.](#ex-frommldsa) | [`bool SSFPKeyFromMLDSA(type, key, keyLen, keyOut)`](#ssfpkeyfrommldsa) | Build an ML-DSA key from its seed or expanded key |
-| | [`void SSFPKeyWipe(key)`](#ssfpkeywipe) | Zero a key |
-| | [`bool SSFPKeyEncodeDER(key, format, derOpt, derSize, derLenOut)`](#ssfpkeyencodeder) | Encode a key as DER |
-| [e.g.](#ex-encodepem) | [`bool SSFPKeyEncodePEM(key, format, derBuf, derBufSize, pemOpt, pemSize, pemLenOut)`](#ssfpkeyencodepem) | Encode a key as one PEM block |
 
 <a id="function-reference"></a>
 
@@ -215,8 +215,6 @@ bool SSFPKeyDecodePEM(const char *pem, size_t pemLen, uint8_t *derBuf, size_t de
 
 **Returns:** `true` if exactly one supported, valid, unencrypted key block was found. On
 `false`, `*keyOut` and all of `derBuf` are zeroed.
-
-<a id="ex-pem"></a>
 
 <!-- doccheck: skip fragment: keyPem, keyPemLen, msg and msgLen come from the application -->
 ```c
@@ -279,8 +277,6 @@ key, so it can go anywhere a decoded key can, e.g.
 **Returns:** `true` if the scalar is in [1, n − 1]. `false` if it is not (0, n or more), or if
 the curve is compiled out; `*keyOut` is then zeroed (`SSF_PKEY_TYPE_NONE`).
 
-<a id="ex-fromecpriv"></a>
-
 <!-- doccheck: skip fragment: session, chain and chainLens come from the application -->
 ```c
 /* Once, at provisioning: generate the key and store only its scalar */
@@ -327,8 +323,6 @@ returned it, or from its expanded key. The result equals
 **Returns:** `true` if the key was built. `false` if `keyLen` is neither size, the expanded key
 fails [`SSFMLDSACheckSecretKey()`](../_crypto/ssfmldsa.md), or the set or ML-DSA signing is
 compiled out; `*keyOut` is then zeroed (`SSF_PKEY_TYPE_NONE`).
-
-<a id="ex-frommldsa"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -402,8 +396,6 @@ format's label, in the layout of [`SSFPEMEncode()`](ssfpem.md) (OpenSSL's), and 
 
 **Returns:** `true` if the block was written (or, measuring, the key has an encoding in
 `format`). On `false`, all of `pemOpt` and `derBuf` are zeroed.
-
-<a id="ex-encodepem"></a>
 
 <!-- doccheck: body -->
 ```c

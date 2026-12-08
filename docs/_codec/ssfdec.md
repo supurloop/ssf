@@ -60,25 +60,25 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfdec--integer-to-decimal-string-converter) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function / Macro | Description |
+|-----------------|-------------|
+| [`size_t SSFDecIntToStr(i, str, strSize)`](#ssfdecinttostr) | Convert signed 64-bit integer to decimal string |
+| [`size_t SSFDecUIntToStr(i, str, strSize)`](#ssfdecuinttostr) | Convert unsigned 64-bit integer to decimal string |
+| [`size_t SSFDecIntToStrPadded(i, str, strSize, minFieldWidth, padChar)`](#ssfdecinttostrpadded) | Convert signed integer to padded decimal string |
+| [`size_t SSFDecUIntToStrPadded(i, str, strSize, minFieldWidth, padChar)`](#ssfdecuinttostrpadded) | Convert unsigned integer to padded decimal string |
+| [`bool SSFDecStrToInt(str, val)`](#ssf-dec-str-to-int) | Macro: parse decimal string to signed 64-bit integer |
+| [`bool SSFDecStrToUInt(str, val)`](#ssf-dec-str-to-uint) | Macro: parse decimal string to unsigned 64-bit integer |
+
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="def-max-str-len"></a>`SSF_DEC_MAX_STR_LEN` | Constant | Maximum decimal string length in characters (`20`); covers the longest `int64_t` or `uint64_t` representation |
 | <a id="def-max-str-size"></a>`SSF_DEC_MAX_STR_SIZE` | Constant | Maximum decimal string buffer size in bytes (`21`); equals `SSF_DEC_MAX_STR_LEN + 1` to include the null terminator |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function / Macro | Description |
-|---|-----------------|-------------|
-| [e.g.](#ex-inttostr) | [`size_t SSFDecIntToStr(i, str, strSize)`](#ssfdecinttostr) | Convert signed 64-bit integer to decimal string |
-| [e.g.](#ex-uinttostr) | [`size_t SSFDecUIntToStr(i, str, strSize)`](#ssfdecuinttostr) | Convert unsigned 64-bit integer to decimal string |
-| [e.g.](#ex-inttostrpadded) | [`size_t SSFDecIntToStrPadded(i, str, strSize, minFieldWidth, padChar)`](#ssfdecinttostrpadded) | Convert signed integer to padded decimal string |
-| [e.g.](#ex-uinttostrpadded) | [`size_t SSFDecUIntToStrPadded(i, str, strSize, minFieldWidth, padChar)`](#ssfdecuinttostrpadded) | Convert unsigned integer to padded decimal string |
-| [e.g.](#ex-macro-strtoint) | [`bool SSFDecStrToInt(str, val)`](#ssf-dec-str-to-int) | Macro: parse decimal string to signed 64-bit integer |
-| [e.g.](#ex-macro-strtouint) | [`bool SSFDecStrToUInt(str, val)`](#ssf-dec-str-to-uint) | Macro: parse decimal string to unsigned 64-bit integer |
 
 <a id="function-reference"></a>
 
@@ -103,8 +103,6 @@ typed than `snprintf("%lld", ...)`.
 
 **Returns:** Number of characters written, excluding the null terminator. Returns `0` if `strSize`
 is too small.
-
-<a id="ex-inttostr"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -135,8 +133,6 @@ Converts an unsigned 64-bit integer to a null-terminated decimal string.
 
 **Returns:** Number of characters written, excluding the null terminator. Returns `0` if `strSize`
 is too small.
-
-<a id="ex-uinttostr"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -172,8 +168,6 @@ width. The negative sign counts toward `minFieldWidth`.
 **Returns:** Number of characters written, excluding the null terminator. Returns `0` if `strSize`
 is too small.
 
-<a id="ex-inttostrpadded"></a>
-
 <!-- doccheck: body -->
 ```c
 char str[SSF_DEC_MAX_STR_SIZE];
@@ -207,8 +201,6 @@ width.
 
 **Returns:** Number of characters written, excluding the null terminator. Returns `0` if `strSize`
 is too small.
-
-<a id="ex-uinttostrpadded"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -282,8 +274,6 @@ Parses a null-terminated decimal string to an unsigned 64-bit integer.
 
 **Returns:** `true` if the string represents a valid value within `uint64_t` range; `false` if the
 string is empty (after whitespace), contains invalid characters, or the value is out of range.
-
-<a id="ex-macro-strtouint"></a>
 
 <!-- doccheck: body -->
 ```c

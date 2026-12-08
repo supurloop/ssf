@@ -116,20 +116,20 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfaesccm--aes-ccm-aead) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFAESCCMEncrypt(pt, ptLen, nonce, nonceLen, aad, aadLen, key, keyLen, tag, tagSize, ct, ctSize)`](#ssfaesccmencrypt) | Authenticated encrypt; writes ciphertext and tag |
+| [`bool SSFAESCCMDecrypt(ct, ctLen, nonce, nonceLen, aad, aadLen, key, keyLen, tag, tagLen, pt, ptSize)`](#ssfaesccmdecrypt) | Verify tag and decrypt; returns `false` (plaintext zeroed) on mismatch |
+
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="ssf-aesccm-block-size"></a>`SSF_AESCCM_BLOCK_SIZE` | Constant | `16` — AES block size in bytes. The CBC-MAC and CTR stages both operate on 16-byte blocks; this constant exists mainly for internal alignment and caller-side buffer sizing. |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-encrypt) | [`void SSFAESCCMEncrypt(pt, ptLen, nonce, nonceLen, aad, aadLen, key, keyLen, tag, tagSize, ct, ctSize)`](#ssfaesccmencrypt) | Authenticated encrypt; writes ciphertext and tag |
-| [e.g.](#ex-decrypt) | [`bool SSFAESCCMDecrypt(ct, ctLen, nonce, nonceLen, aad, aadLen, key, keyLen, tag, tagLen, pt, ptSize)`](#ssfaesccmdecrypt) | Verify tag and decrypt; returns `false` (plaintext zeroed) on mismatch |
 
 <a id="function-reference"></a>
 
@@ -168,8 +168,6 @@ authentication tag covering both the AAD and the plaintext. Ciphertext is writte
 | `ctSize` | in | `size_t` | Size of `ct`. Must be `≥ ptLen`. |
 
 **Returns:** Nothing.
-
-<a id="ex-encrypt"></a>
 
 **Example:**
 
@@ -240,8 +238,6 @@ into `pt`. On tag-verify failure the entire `pt` buffer is memset to zero before
 does not match, in which case `pt[0..ctLen-1]` has been zeroed. `false` is also returned
 without decrypting when `ctLen` exceeds the per-L length cap (see [Notes](#notes)). The tag
 comparison is constant time via [`SSFCryptCTMemEq()`](ssfcrypt.md).
-
-<a id="ex-decrypt"></a>
 
 **Example:**
 

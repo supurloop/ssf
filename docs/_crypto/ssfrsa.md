@@ -310,6 +310,40 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfrsa--rsa-signatures-and-key-generation) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+**[Key management](#key-management)**
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFRSAKeyGen(bits, privKeyDer, privKeyDerSize, privKeyDerLen, pubKeyDer, pubKeyDerSize, pubKeyDerLen)`](#ssfrsakeygen) | Generate a 2048 / 3072 / 4096-bit key pair (enable via `SSF_RSA_CONFIG_ENABLE_KEYGEN`) |
+| [`bool SSFRSAPubKeyIsValid(pubKeyDer, pubKeyDerLen)`](#ssfrsapubkeyisvalid) | Validate a DER-encoded `RSAPublicKey` blob |
+| [`bool SSFRSAPrivKeyIsValid(privKeyDer, privKeyDerLen)`](#ssfrsaprivkeyisvalid) | Validate a DER-encoded `RSAPrivateKey` blob |
+
+**[FIPS 186-4 keygen post-condition helpers](#fips-helpers)**
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFRSAFipsPrimeDistanceOK(p, q, halfBits)`](#fips-helpers) | Check `\|p − q\| > 2^(halfBits − 100)` |
+| [`bool SSFRSAFipsDLowerBoundOK(d, halfBits)`](#fips-helpers) | Check `d > 2^halfBits` |
+| [`bool SSFRSAFipsECoprimeOK(e, pMinus1, qMinus1)`](#fips-helpers) | Check `gcd(e, λ(n)) == 1` |
+
+**[PKCS#1 v1.5 signatures](#pkcs1-v15)**
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFRSASignPKCS1(privKeyDer, ..., hash, hashVal, hashLen, sig, sigSize, sigLen)`](#ssfrsasignpkcs1) | Sign a hash with deterministic PKCS#1 v1.5 padding |
+| [`bool SSFRSAVerifyPKCS1(pubKeyDer, ..., hash, hashVal, hashLen, sig, sigLen)`](#ssfrsaverifypkcs1) | Verify a PKCS#1 v1.5 signature |
+
+**[PSS signatures](#pss)**
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFRSASignPSS(privKeyDer, ..., hash, hashVal, hashLen, sig, sigSize, sigLen)`](#ssfrsasignpss) | Sign a hash with RSA-PSS (random salt, hash-length) |
+| [`bool SSFRSAVerifyPSS(pubKeyDer, ..., hash, hashVal, hashLen, saltLen, sig, sigLen)`](#ssfrsaverifypss) | Verify an RSA-PSS signature with the signer's salt length |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -321,40 +355,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-rsa-max-priv-key-der-size"></a>`SSF_RSA_MAX_PRIV_KEY_DER_SIZE` | Constant | `5 × SSF_RSA_MAX_KEY_BYTES + 200` — maximum DER size of a PKCS#1 `RSAPrivateKey` (holds `n, e, d, p, q, dp, dq, qInv`). |
 | <a id="ssf-rsa-stack-scrub-bytes"></a>`SSF_RSA_SIGN_STACK_SCRUB_BYTES`, `SSF_RSA_KEYGEN_STACK_SCRUB_BYTES` | Constant | Bytes of stack zeroed below the sign / keygen entry points' frames on return: the depth their `ssfbn` calls reach (Cortex-M4 GCC `-Os`), from `SSF_BN_MAX_MOD_LIMBS` and the window size `SSF_BN_MODEXP_WIN_K`, plus `SSF_RSA_CONFIG_STACK_SCRUB_MARGIN`. 7,864 / 7,184 at the RSA-4096 cap with the default window (6,032 / 5,520 at 3072, 4,200 / 3,856 at 2048). |
 | <a id="ssfrsahash-t"></a>`SSFRSAHash_t` | Enum | Hash selector: `SSF_RSA_HASH_SHA256`, `SSF_RSA_HASH_SHA384`, `SSF_RSA_HASH_SHA512` (plus `MIN` / `MAX` sentinels). |
-
-<a id="functions"></a>
-
-### Functions
-
-**[Key management](#key-management)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-keygen) | [`bool SSFRSAKeyGen(bits, privKeyDer, privKeyDerSize, privKeyDerLen, pubKeyDer, pubKeyDerSize, pubKeyDerLen)`](#ssfrsakeygen) | Generate a 2048 / 3072 / 4096-bit key pair (enable via `SSF_RSA_CONFIG_ENABLE_KEYGEN`) |
-| | [`bool SSFRSAPubKeyIsValid(pubKeyDer, pubKeyDerLen)`](#ssfrsapubkeyisvalid) | Validate a DER-encoded `RSAPublicKey` blob |
-| | [`bool SSFRSAPrivKeyIsValid(privKeyDer, privKeyDerLen)`](#ssfrsaprivkeyisvalid) | Validate a DER-encoded `RSAPrivateKey` blob |
-
-**[FIPS 186-4 keygen post-condition helpers](#fips-helpers)**
-
-| | Function | Description |
-|---|----------|-------------|
-| | [`bool SSFRSAFipsPrimeDistanceOK(p, q, halfBits)`](#fips-helpers) | Check `\|p − q\| > 2^(halfBits − 100)` |
-| | [`bool SSFRSAFipsDLowerBoundOK(d, halfBits)`](#fips-helpers) | Check `d > 2^halfBits` |
-| | [`bool SSFRSAFipsECoprimeOK(e, pMinus1, qMinus1)`](#fips-helpers) | Check `gcd(e, λ(n)) == 1` |
-
-**[PKCS#1 v1.5 signatures](#pkcs1-v15)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-pkcs1) | [`bool SSFRSASignPKCS1(privKeyDer, ..., hash, hashVal, hashLen, sig, sigSize, sigLen)`](#ssfrsasignpkcs1) | Sign a hash with deterministic PKCS#1 v1.5 padding |
-| [e.g.](#ex-pkcs1) | [`bool SSFRSAVerifyPKCS1(pubKeyDer, ..., hash, hashVal, hashLen, sig, sigLen)`](#ssfrsaverifypkcs1) | Verify a PKCS#1 v1.5 signature |
-
-**[PSS signatures](#pss)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-pss) | [`bool SSFRSASignPSS(privKeyDer, ..., hash, hashVal, hashLen, sig, sigSize, sigLen)`](#ssfrsasignpss) | Sign a hash with RSA-PSS (random salt, hash-length) |
-| [e.g.](#ex-pss) | [`bool SSFRSAVerifyPSS(pubKeyDer, ..., hash, hashVal, hashLen, saltLen, sig, sigLen)`](#ssfrsaverifypss) | Verify an RSA-PSS signature with the signer's salt length |
 
 <a id="function-reference"></a>
 
@@ -541,8 +541,6 @@ with [`SSFCryptCTMemEq()`](ssfcrypt.md). Any mismatch — wrong key, wrong hash 
 signature, corrupted DER — returns `false`. Callers should treat all `false` outcomes
 identically.
 
-<a id="ex-pkcs1"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -608,8 +606,6 @@ their PSS parameters carry no `saltLength` (RFC 4055 declares DEFAULT 20). The v
 `0 <= saltLen <= hashLen` and asserts on a larger value, since a salt longer than the hash has no
 security benefit and is not issued by any mainstream signer. The whole check, including the
 padding pattern and `H == H'`, is constant-time (see [Notes](#notes)).
-
-<a id="ex-pss"></a>
 
 **Example:**
 

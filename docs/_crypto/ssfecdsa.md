@@ -213,6 +213,31 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfecdsa--ecdsa-signatures-and-ecdh-key-agreement) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+**[Key management](#key-management)**
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFECDSAKeyGen(curve, privKey, privKeySize, pubKey, pubKeySize, pubKeyLen)`](#ssfecdsakeygen) | Generate a fresh `(privKey, pubKey)` pair from platform entropy |
+| [`bool SSFECDSAPubKeyFromPrivKey(curve, privKey, privKeyLen, pubKey, pubKeySize, pubKeyLen)`](#ssfecdsapubkeyfromprivkey) | Derive the public key from a provisioned private key |
+| [`bool SSFECDSAPubKeyIsValid(curve, pubKey, pubKeyLen)`](#ssfecdsapubkeyisvalid) | Parse + validate a public key blob (on-curve, in-range, non-identity) |
+
+**[ECDSA sign / verify](#sign-verify)**
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFECDSASign(curve, privKey, privKeyLen, hash, hashLen, sig, sigSize, sigLen)`](#ssfecdsasign) | Produce a DER signature; RFC 6979 deterministic |
+| [`bool SSFECDSAVerify(curve, pubKey, pubKeyLen, hash, hashLen, sig, sigLen)`](#ssfecdsaverify) | Verify a DER signature |
+
+**[ECDH key agreement](#ecdh)**
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFECDHComputeSecret(curve, privKey, privKeyLen, peerPubKey, peerPubKeyLen, secret, secretSize, secretLen)`](#ssfecdhcomputesecret) | Compute the raw ECDH shared secret (the X coordinate of `d·P_peer`); the peer's public key is validated before use |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -221,31 +246,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-ecdsa-max-pub-key-size"></a>`SSF_ECDSA_MAX_PUB_KEY_SIZE` | Constant | Maximum public-key byte length (SEC 1 uncompressed) — `65` for P-256-only, `97` when P-384 is enabled. |
 | <a id="ssf-ecdsa-max-sig-size"></a>`SSF_ECDSA_MAX_SIG_SIZE` | Constant | Maximum DER signature byte length — `72` for P-256-only, `104` when P-384 is enabled. |
 | <a id="ssf-ecdh-max-secret-size"></a>`SSF_ECDH_MAX_SECRET_SIZE` | Constant | Maximum ECDH shared-secret byte length (curve coordinate bytes) — same as `SSF_ECDSA_MAX_PRIV_KEY_SIZE`. |
-
-<a id="functions"></a>
-
-### Functions
-
-**[Key management](#key-management)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-keygen) | [`bool SSFECDSAKeyGen(curve, privKey, privKeySize, pubKey, pubKeySize, pubKeyLen)`](#ssfecdsakeygen) | Generate a fresh `(privKey, pubKey)` pair from platform entropy |
-| [e.g.](#ex-derive) | [`bool SSFECDSAPubKeyFromPrivKey(curve, privKey, privKeyLen, pubKey, pubKeySize, pubKeyLen)`](#ssfecdsapubkeyfromprivkey) | Derive the public key from a provisioned private key |
-| | [`bool SSFECDSAPubKeyIsValid(curve, pubKey, pubKeyLen)`](#ssfecdsapubkeyisvalid) | Parse + validate a public key blob (on-curve, in-range, non-identity) |
-
-**[ECDSA sign / verify](#sign-verify)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-sign) | [`bool SSFECDSASign(curve, privKey, privKeyLen, hash, hashLen, sig, sigSize, sigLen)`](#ssfecdsasign) | Produce a DER signature; RFC 6979 deterministic |
-| [e.g.](#ex-verify) | [`bool SSFECDSAVerify(curve, pubKey, pubKeyLen, hash, hashLen, sig, sigLen)`](#ssfecdsaverify) | Verify a DER signature |
-
-**[ECDH key agreement](#ecdh)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-ecdh) | [`bool SSFECDHComputeSecret(curve, privKey, privKeyLen, peerPubKey, peerPubKeyLen, secret, secretSize, secretLen)`](#ssfecdhcomputesecret) | Compute the raw ECDH shared secret (the X coordinate of `d·P_peer`); the peer's public key is validated before use |
 
 <a id="function-reference"></a>
 
@@ -311,8 +311,6 @@ Derive the public key `Q = d·G` from a pre-existing private key, without touchi
 entropy source. Useful when keys are provisioned into a device at manufacture and the
 device needs its own public key at boot. Returns `false` if the scalar is outside
 `[1, n−1]` or if buffer sizes are wrong.
-
-<a id="ex-derive"></a>
 
 **Example:**
 
@@ -474,8 +472,6 @@ out of range, or the output buffer is too small.
 [`SSFHKDFExtract()`](ssfhkdf.md#ssfhkdfextract) +
 [`SSFHKDFExpand()`](ssfhkdf.md#ssfhkdfexpand), or the one-shot
 [`SSFHKDF()`](ssfhkdf.md#ssfhkdf), to derive the actual session keying material.
-
-<a id="ex-ecdh"></a>
 
 **Example:**
 

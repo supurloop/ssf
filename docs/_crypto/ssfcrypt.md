@@ -140,10 +140,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ### Functions
 
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-memeq) | [`bool SSFCryptCTMemEq(a, b, n)`](#ssfcryptctmemeq) | Constant-time byte-buffer equality; returns `true` iff the first `n` bytes at `a` and `b` are equal |
-| [e.g.](#ex-securezero) | [`void SSFCryptSecureZero(p, n)`](#ssfcryptsecurezero) | Securely zero `n` bytes at `p`; defeats compiler dead-store elimination |
+| Function | Description |
+|----------|-------------|
+| [`bool SSFCryptCTMemEq(a, b, n)`](#ssfcryptctmemeq) | Constant-time byte-buffer equality; returns `true` iff the first `n` bytes at `a` and `b` are equal |
+| [`void SSFCryptSecureZero(p, n)`](#ssfcryptsecurezero) | Securely zero `n` bytes at `p`; defeats compiler dead-store elimination |
 
 <a id="function-reference"></a>
 
@@ -170,8 +170,6 @@ depends on a secret value (MAC tags, signatures, authentication codes, secret to
 
 **Returns:** `true` if all `n` bytes are equal (including the `n == 0` case); `false` if any
 byte differs.
-
-<a id="ex-memeq"></a>
 
 **Example:**
 
@@ -221,8 +219,6 @@ scalars, hash contexts, and any other sensitive buffer that is about to leave sc
 |-----------|-----------|------|-------------|
 | `p` | in/out | `void *` | Pointer to the buffer to zero. Must not be `NULL` even when `n` is `0`. |
 | `n` | in | `size_t` | Number of bytes to clear. `0` is a no-op (the loop body never executes). |
-
-<a id="ex-securezero"></a>
 
 **Example:**
 

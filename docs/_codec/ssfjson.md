@@ -122,6 +122,31 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfjson--json-parsergenerator) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFJsonIsValid(jsStr)`](#ssfjsonisvalid) | Validate that `jsStr` is well-formed JSON |
+| [`SSFJsonType_t SSFJsonGetType(jsStr, path)`](#ssfjsongettype) | Return the JSON type of the value at `path` |
+| [`bool SSFJsonGetString(jsStr, path, out, outSize, outLen)`](#ssfjsongetstring) | Extract and unescape a string value |
+| [`bool SSFJsonGetInt(jsStr, path, out)` / `bool SSFJsonGetUInt(jsStr, path, out)`](#ssfjsongetint) | Parse a signed or unsigned 64-bit integer value |
+| [`bool SSFJsonGetDouble(jsStr, path, out)`](#ssfjsongetdouble) | Parse a floating-point value (requires `SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1`) |
+| [`bool SSFJsonGetHex(jsStr, path, out, outSize, outLen, rev)`](#ssfjsongethex) | Decode a hex-encoded binary string value |
+| [`bool SSFJsonGetBase64(jsStr, path, out, outSize, outLen)`](#ssfjsongetbase64) | Decode a Base64-encoded binary string value |
+| [`bool SSFJsonMessage(jsStr, index, start, end, pathOpt, depth, jt)`](#ssfjsonmessage) | Low-level SAX iterator |
+| [`bool SSFJsonPrintObject(js, jsSize, start, end, fnOpt, in, commaOpt)` / `bool SSFJsonPrintArray(...)`](#ssfjsonprintobject) | Generate a JSON object or array via callback |
+| [`bool SSFJsonPrintLabel(js, jsSize, start, end, inStr, commaOpt)`](#ssfjsonprintlabel) | Append a quoted key label followed by `:` |
+| [`bool SSFJsonPrintString(js, jsSize, start, end, inStr, commaOpt)`](#ssfjsonprintstring) | Append a quoted, escaped string value |
+| [`bool SSFJsonPrintInt(js, jsSize, start, end, in, commaOpt)` / `bool SSFJsonPrintUInt(...)`](#ssfjsonprintint) | Append a signed or unsigned integer value |
+| [`bool SSFJsonPrintDouble(js, jsSize, start, end, in, fmt, commaOpt)`](#ssfjsonprintdouble) | Append a floating-point value (requires `SSF_JSON_CONFIG_ENABLE_FLOAT_GEN == 1`) |
+| [`bool SSFJsonPrintTrue(js, jsSize, start, end, commaOpt)` / `bool SSFJsonPrintFalse(...)` / `bool SSFJsonPrintNull(...)`](#ssfjsonprinttrue) | Append JSON literal `true`, `false`, or `null` |
+| [`bool SSFJsonPrintHex(js, jsSize, start, end, in, inLen, rev, commaOpt)`](#ssfjsonprinthex) | Append binary data as a hex-encoded string value |
+| [`bool SSFJsonPrintBase64(js, jsSize, start, end, in, inLen, commaOpt)`](#ssfjsonprintbase64) | Append binary data as a Base64-encoded string value |
+| [`bool SSFJsonGObjCreate(jsStr, gobj, maxChildren)`](#ssfjsongobjcreate) | Convert a JSON string to a gobj tree (`SSF_JSON_GOBJ_ENABLE`) |
+| [`bool SSFJsonGObjPrint(gobj, js, jsSize, jsLen)`](#ssfjsongobjprint) | Convert a gobj tree to a JSON string (`SSF_JSON_GOBJ_ENABLE`) |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -130,31 +155,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssfjsonfltfmt-t"></a>`SSFJsonFltFmt_t` | Enum (requires `SSF_JSON_CONFIG_ENABLE_FLOAT_GEN == 1`) | Float format for [`SSFJsonPrintDouble()`](#ssfjsonprintdouble): `SSF_JSON_FLT_FMT_PREC_0`–`SSF_JSON_FLT_FMT_PREC_9` for fixed decimal places; `SSF_JSON_FLT_FMT_STD` for `%g`; `SSF_JSON_FLT_FMT_SHORT` for shortest representation |
 | <a id="ssfgpath-t"></a>[`SSFGPath_t`](ssfgpath.md#ssfgpath-t) | Struct | One lookup path entry (key or index), declared in [`ssfgpath.h`](../../_codec/ssfgpath.h) and shared with [`ssfubjson`](ssfubjson.md) and [`ssfgobj`](ssfgobj.md). A path for these functions holds `SSF_JSON_CONFIG_MAX_IN_DEPTH + 1` entries. See [ssfgpath](ssfgpath.md). |
 | <a id="ssfjsonprintfn-t"></a>`SSFJsonPrintFn_t` | Typedef | `bool (*)(char *js, size_t jsSize, size_t start, size_t *end, void *in)` — callback type passed to generator functions |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-isvalid) | [`bool SSFJsonIsValid(jsStr)`](#ssfjsonisvalid) | Validate that `jsStr` is well-formed JSON |
-| [e.g.](#ex-gettype) | [`SSFJsonType_t SSFJsonGetType(jsStr, path)`](#ssfjsongettype) | Return the JSON type of the value at `path` |
-| [e.g.](#ex-getstring) | [`bool SSFJsonGetString(jsStr, path, out, outSize, outLen)`](#ssfjsongetstring) | Extract and unescape a string value |
-| [e.g.](#ex-getint) | [`bool SSFJsonGetInt(jsStr, path, out)` / `bool SSFJsonGetUInt(jsStr, path, out)`](#ssfjsongetint) | Parse a signed or unsigned 64-bit integer value |
-| [e.g.](#ex-getdouble) | [`bool SSFJsonGetDouble(jsStr, path, out)`](#ssfjsongetdouble) | Parse a floating-point value (requires `SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1`) |
-| [e.g.](#ex-gethex) | [`bool SSFJsonGetHex(jsStr, path, out, outSize, outLen, rev)`](#ssfjsongethex) | Decode a hex-encoded binary string value |
-| [e.g.](#ex-getbase64) | [`bool SSFJsonGetBase64(jsStr, path, out, outSize, outLen)`](#ssfjsongetbase64) | Decode a Base64-encoded binary string value |
-| [e.g.](#ex-message) | [`bool SSFJsonMessage(jsStr, index, start, end, pathOpt, depth, jt)`](#ssfjsonmessage) | Low-level SAX iterator |
-| [e.g.](#ex-printobject) | [`bool SSFJsonPrintObject(js, jsSize, start, end, fnOpt, in, commaOpt)` / `bool SSFJsonPrintArray(...)`](#ssfjsonprintobject) | Generate a JSON object or array via callback |
-| [e.g.](#ex-printlabel) | [`bool SSFJsonPrintLabel(js, jsSize, start, end, inStr, commaOpt)`](#ssfjsonprintlabel) | Append a quoted key label followed by `:` |
-| [e.g.](#ex-printstring) | [`bool SSFJsonPrintString(js, jsSize, start, end, inStr, commaOpt)`](#ssfjsonprintstring) | Append a quoted, escaped string value |
-| [e.g.](#ex-printint) | [`bool SSFJsonPrintInt(js, jsSize, start, end, in, commaOpt)` / `bool SSFJsonPrintUInt(...)`](#ssfjsonprintint) | Append a signed or unsigned integer value |
-| [e.g.](#ex-printdouble) | [`bool SSFJsonPrintDouble(js, jsSize, start, end, in, fmt, commaOpt)`](#ssfjsonprintdouble) | Append a floating-point value (requires `SSF_JSON_CONFIG_ENABLE_FLOAT_GEN == 1`) |
-| [e.g.](#ex-printtrue) | [`bool SSFJsonPrintTrue(js, jsSize, start, end, commaOpt)` / `bool SSFJsonPrintFalse(...)` / `bool SSFJsonPrintNull(...)`](#ssfjsonprinttrue) | Append JSON literal `true`, `false`, or `null` |
-| [e.g.](#ex-printhex) | [`bool SSFJsonPrintHex(js, jsSize, start, end, in, inLen, rev, commaOpt)`](#ssfjsonprinthex) | Append binary data as a hex-encoded string value |
-| [e.g.](#ex-printbase64) | [`bool SSFJsonPrintBase64(js, jsSize, start, end, in, inLen, commaOpt)`](#ssfjsonprintbase64) | Append binary data as a Base64-encoded string value |
-| [e.g.](#ex-gobjcreate) | [`bool SSFJsonGObjCreate(jsStr, gobj, maxChildren)`](#ssfjsongobjcreate) | Convert a JSON string to a gobj tree (`SSF_JSON_GOBJ_ENABLE`) |
-| [e.g.](#ex-gobjprint) | [`bool SSFJsonGObjPrint(gobj, js, jsSize, jsLen)`](#ssfjsongobjprint) | Convert a gobj tree to a JSON string (`SSF_JSON_GOBJ_ENABLE`) |
 
 <a id="function-reference"></a>
 
@@ -187,8 +187,6 @@ const char *js = "{\"name\":\"alice\",\"age\":30,\"active\":true,"
 SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
 ```
 
-<a id="ex-isvalid"></a>
-
 <!-- doccheck: body -->
 ```c
 extern const char *js;   /* the parser examples' JSON string above */
@@ -217,8 +215,6 @@ Returns the [`SSFJsonType_t`](#ssfjsontype-t) of the value found at `path` withi
 
 **Returns:** [`SSFJsonType_t`](#ssfjsontype-t) identifying the JSON value type, or
 `SSF_JSON_TYPE_ERROR` if the path was not found.
-
-<a id="ex-gettype"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -263,8 +259,6 @@ Finds the JSON string value at `path` and copies it unescaped (without surroundi
 otherwise, including when an escape is a lone or reversed surrogate or `\u0000`, or when a
 decoded character (1 to 4 UTF-8 bytes, see [Notes](#notes)) and the terminator do not fit. On
 `false`, `out` and `*outLen` may hold a partial result, not necessarily null-terminated.
-
-<a id="ex-getstring"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -354,8 +348,6 @@ Finds a JSON number value at `path` and parses it as a `double`. Requires
 
 **Returns:** `true` if the value was found and parsed; `false` otherwise.
 
-<a id="ex-getdouble"></a>
-
 <!-- doccheck: skip requires SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1, off in the default build -->
 ```c
 /* Requires SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1 */
@@ -394,8 +386,6 @@ Finds a JSON string value at `path` and decodes it as a hexadecimal-encoded bina
 
 **Returns:** `true` if a valid hex string was found and decoded; `false` otherwise.
 
-<a id="ex-gethex"></a>
-
 <!-- doccheck: body -->
 ```c
 extern const char *js;   /* the parser examples' JSON string above */
@@ -433,8 +423,6 @@ Finds a JSON string value at `path` and decodes it as a Base64-encoded binary ar
 | `outLen` | out | `size_t *` | Receives the number of bytes decoded. Must not be `NULL`. |
 
 **Returns:** `true` if a valid Base64 string was found and decoded; `false` otherwise.
-
-<a id="ex-getbase64"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -479,8 +467,6 @@ for advanced use cases requiring fine-grained control over parsing.
 **Returns:** `true` if `jsStr` is a valid JSON message, else `false`. A `true` return does not
 mean the path matched: check `*jt`. It is the matched value's type with `*start` and `*end` set,
 or `SSF_JSON_TYPE_ERROR` when the path selects nothing (`*start` and `*end` are then unspecified).
-
-<a id="ex-message"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -593,8 +579,6 @@ prepends a comma separator.
 
 **Returns:** `true` if the label was appended; `false` if the buffer is too small.
 
-<a id="ex-printlabel"></a>
-
 <!-- doccheck: body -->
 ```c
 bool PrintFn(char *js, size_t size, size_t start, size_t *end, void *in)
@@ -641,8 +625,6 @@ comma separator. `inStr` is UTF-8 text; see [Notes](#notes) for what is escaped.
 **Returns:** `true` if the value was appended; `false` if the buffer is too small or `inStr` is
 not well-formed UTF-8.
 
-<a id="ex-printstring"></a>
-
 <!-- doccheck: body -->
 ```c
 bool PrintFn(char *js, size_t size, size_t start, size_t *end, void *in)
@@ -688,8 +670,6 @@ Appends a JSON integer number (signed or unsigned) to the output buffer.
 | `commaOpt` | in-out | `bool *` | Comma control. |
 
 **Returns:** `true` if the value was appended; `false` if the buffer is too small.
-
-<a id="ex-printint"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -739,8 +719,6 @@ Appends a JSON floating-point number to the output buffer. Requires
 | `commaOpt` | in-out | `bool *` | Comma control. |
 
 **Returns:** `true` if the value was appended; `false` if the buffer is too small.
-
-<a id="ex-printdouble"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -845,8 +823,6 @@ Encodes `in` as a lowercase hexadecimal string and appends it as a quoted JSON s
 
 **Returns:** `true` if appended successfully; `false` if the buffer is too small.
 
-<a id="ex-printhex"></a>
-
 <!-- doccheck: body -->
 ```c
 bool PrintFn(char *js, size_t size, size_t start, size_t *end, void *in)
@@ -892,8 +868,6 @@ Encodes `in` as a Base64 string and appends it as a quoted JSON string value.
 | `commaOpt` | in-out | `bool *` | Comma control. |
 
 **Returns:** `true` if appended successfully; `false` if the buffer is too small.
-
-<a id="ex-printbase64"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -967,8 +941,6 @@ deepest nesting you need to convert (this also raises the depth `SSFJsonIsValid(
 allocation failure, if any object key or string value exceeds
 `SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE`, or if a value is nested deeper than the conversion allows
 (see Depth above).
-
-<a id="ex-gobjcreate"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -1047,8 +1019,6 @@ Unsupported types (`SSF_OBJ_TYPE_BIN`, `SSF_OBJ_TYPE_NONE`) cause the function t
 **Returns:** `true` if the entire tree was serialized into the buffer; `false` if the buffer is
 too small, a child has an unsupported type, or a string/label exceeds
 `SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE`.
-
-<a id="ex-gobjprint"></a>
 
 <!-- doccheck: body -->
 ```c

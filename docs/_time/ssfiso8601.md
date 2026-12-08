@@ -71,6 +71,15 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfiso8601--iso-8601-datetime-string-interface) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFISO8601UnixToISO(unixSys, secPrecision, secPseudoPrecision, pseudoSecs, zone, zoneOffsetMin, outStr, outStrSize)`](#ssfiso8601unixtoiso) | Convert Unix time in system ticks to an ISO 8601 string |
+| [`bool SSFISO8601ISOToUnix(inStr, unixSys, zoneOffsetMin)`](#ssfiso8601isotounix) | Parse an ISO 8601 string to Unix time in system ticks |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -83,15 +92,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_ISO8601_ZONE_OFFSET_HH` | Enum value | Append `±HH` hour-only offset to the output string |
 | `SSF_ISO8601_ZONE_OFFSET_HHMM` | Enum value | Append `±HH:MM` hour-and-minute offset to the output string |
 | `SSF_ISO8601_ZONE_LOCAL` | Enum value | Omit the timezone field entirely |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-unixtoiso) | [`bool SSFISO8601UnixToISO(unixSys, secPrecision, secPseudoPrecision, pseudoSecs, zone, zoneOffsetMin, outStr, outStrSize)`](#ssfiso8601unixtoiso) | Convert Unix time in system ticks to an ISO 8601 string |
-| [e.g.](#ex-isotounix) | [`bool SSFISO8601ISOToUnix(inStr, unixSys, zoneOffsetMin)`](#ssfiso8601isotounix) | Parse an ISO 8601 string to Unix time in system ticks |
 
 <a id="function-reference"></a>
 
@@ -133,8 +133,6 @@ On failure [`SSF_ISO8601_ERR_STR`](#opt-err-str) is written to `outStr` and `fal
 | `outStrSize` | in | `size_t` | Allocated size of `outStr`. Must be at least [`SSFISO8601_MAX_SIZE`](#const-max-size) (`36`) to guarantee all format combinations fit. |
 
 **Returns:** `true` if the conversion succeeded and `outStr` contains a valid ISO 8601 string; `false` if any argument is invalid or `unixSys` is out of range.
-
-<a id="ex-unixtoiso"></a>
 
 **Example:**
 
@@ -224,8 +222,6 @@ if `0`, the call returns `false`.
 | `zoneOffsetMin` | out | `int16_t *` | Receives the timezone offset in minutes: `0` for UTC (`Z`), the parsed signed value for `±HH`/`±HH:MM`, or [`SSFISO8601_INVALID_ZONE_OFFSET`](#const-invalid-zone) when no timezone field is present. Must not be `NULL`. |
 
 **Returns:** `true` if parsing succeeded and `*unixSys` was set; `false` if the string is malformed, out of range, or has no timezone when [`SSF_ISO8601_ALLOW_NO_ZONE_ISO_TO_UNIX`](#opt-no-zone) is `0`.
-
-<a id="ex-isotounix"></a>
 
 **Example:**
 

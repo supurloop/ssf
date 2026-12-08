@@ -611,19 +611,19 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 <a id="functions"></a>
 
-| | Function | Description |
-|---|---|---|
-| [e.g.](#ex-open) | [`void SSFHTTPCInit()`](#ssfhttpcinit) | Register the connection slots with ssfsm |
-| [e.g.](#ex-open) | [`void SSFHTTPCDeInit()`](#ssfhttpcdeinit) | Free every connection and unregister the slots |
-| [e.g.](#ex-open) | [`bool SSFHTTPCOpen(opts, connOut)`](#ssfhttpcopen) | Open a connection slot for one origin |
-| [e.g.](#ex-open) | [`void SSFHTTPCClose(conn)`](#ssfhttpcclose) | Close a connection |
-| [e.g.](#ex-request) | [`bool SSFHTTPCRequest(conn, req)`](#ssfhttpcrequest) | Accept a request on a connection |
-| [e.g.](#ex-cancel) | [`bool SSFHTTPCCancel(conn)`](#ssfhttpccancel) | End the request in progress |
-| [e.g.](#ex-rest) | [`bool SSFHTTPCBasicAuth(userStr, passStr, outStr, outSize)`](#ssfhttpcbasicauth) | Build a Basic `Authorization` value (RFC 7617) |
-| [e.g.](#ex-rest) | [`bool SSFHTTPCBodyToBuf(ctx, conn, data, dataLen, takenOut)`](#ssfhttpcbodytobuf) | A `bodyInFn` collecting the body into a buffer |
-| | [`SSFHTTPCState_t SSFHTTPCGetState(conn)`](#ssfhttpcgetstate) | The connection's state |
-| | [`bool SSFHTTPCIsBusy(conn)`](#ssfhttpcisbusy) | Whether a request is in progress |
-| [e.g.](#ex-connect) | [`bool SSFHTTPCTask(nextTimeoutOpt)`](#ssfhttpctask) | Pump every connection |
+| Function | Description |
+|---|---|
+| [`void SSFHTTPCInit()`](#ssfhttpcinit) | Register the connection slots with ssfsm |
+| [`void SSFHTTPCDeInit()`](#ssfhttpcdeinit) | Free every connection and unregister the slots |
+| [`bool SSFHTTPCOpen(opts, connOut)`](#ssfhttpcopen) | Open a connection slot for one origin |
+| [`void SSFHTTPCClose(conn)`](#ssfhttpcclose) | Close a connection |
+| [`bool SSFHTTPCRequest(conn, req)`](#ssfhttpcrequest) | Accept a request on a connection |
+| [`bool SSFHTTPCCancel(conn)`](#ssfhttpccancel) | End the request in progress |
+| [`bool SSFHTTPCBasicAuth(userStr, passStr, outStr, outSize)`](#ssfhttpcbasicauth) | Build a Basic `Authorization` value (RFC 7617) |
+| [`bool SSFHTTPCBodyToBuf(ctx, conn, data, dataLen, takenOut)`](#ssfhttpcbodytobuf) | A `bodyInFn` collecting the body into a buffer |
+| [`SSFHTTPCState_t SSFHTTPCGetState(conn)`](#ssfhttpcgetstate) | The connection's state |
+| [`bool SSFHTTPCIsBusy(conn)`](#ssfhttpcisbusy) | Whether a request is in progress |
+| [`bool SSFHTTPCTask(nextTimeoutOpt)`](#ssfhttpctask) | Pump every connection |
 
 <a id="function-reference"></a>
 
@@ -1156,8 +1156,6 @@ Ends the request in progress on an open connection: its `doneFn` runs with
 **Returns:** `true` if a request was in progress and is now ended; `false` if there was none
 (nothing changes). Asserts if `conn` is not an open connection.
 
-<a id="ex-cancel"></a>
-
 **Example:**
 
 ```c
@@ -1367,8 +1365,6 @@ more work. `*nextTimeoutOpt`, when given, is only ever lowered: to
 `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` while a connection is opening, its send is blocked, or it
 asks again after "not ready".
 
-<a id="ex-connect"></a>
-
 **Example:**
 
 ```c
@@ -1470,8 +1466,6 @@ void ExampleConnect(void)
     SSFHTTPCDeInit();
 }
 ```
-
-<a id="ex-loop"></a>
 
 **Example (two HTTP connections and [ssfmqttc](ssfmqttc.md) in one loop):** every client is
 pumped, then ssfsm runs every state machine, and the loop sleeps until the earliest timeout.
@@ -1575,8 +1569,6 @@ void ExampleLoop(void)
 }
 ```
 
-<a id="ex-open"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -1619,8 +1611,6 @@ if (SSFHTTPCOpen(&opts, &files))
 (void)SSFSMTask(NULL);                /* Lets ssfsm handle the close (thread support 1) */
 SSFHTTPCDeInit();                     /* Frees api too */
 ```
-
-<a id="ex-mtls"></a>
 
 **Example (https with a client certificate, mutual TLS):** the CA bundle, the device's
 certificate and its key come from provisioning; all must outlive the connection.

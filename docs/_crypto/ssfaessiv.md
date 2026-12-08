@@ -157,6 +157,19 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfaessiv--aes-siv-deterministic-authenticated-encryption) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFAESSIVEncrypt(key, keyLen, ad, adCount, pt, ptLen, v, ct, ctSize)`](#ssfaessivencrypt) | One-shot encrypt; outputs `V` and the ciphertext |
+| [`bool SSFAESSIVDecrypt(key, keyLen, ad, adCount, ct, ctLen, v, pt, ptSize)`](#ssfaessivdecrypt) | One-shot decrypt and verify |
+| [`void SSFAESSIVTag(key, keyLen, ad, adCount, pt, ptLen, v)`](#ssfaessivtag) | Compute `V` only |
+| [`void SSFAESSIVCTRBegin(ctx, key, keyLen, v)`](#ssfaessivctrbegin) | Start a CTR stream from a known `V` |
+| [`void SSFAESSIVCTRCrypt(ctx, in, out, len)`](#ssfaessivctrcrypt) | Encrypt the next chunk |
+| [`void SSFAESSIVCTRDeInit(ctx)`](#ssfaessivctrdeinit) | Zeroize the CTR context |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -165,19 +178,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_AESSIV_MAX_AD` | Constant | `126`, the most associated data components |
 | `SSFAESSIVAD_t` | Struct | One associated data component: `data`, `dataLen` |
 | `SSFAESSIVCTRContext_t` | Struct | CTR stream context; zero-initialize before `CTRBegin` |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-oneshot) | [`void SSFAESSIVEncrypt(key, keyLen, ad, adCount, pt, ptLen, v, ct, ctSize)`](#ssfaessivencrypt) | One-shot encrypt; outputs `V` and the ciphertext |
-| [e.g.](#ex-oneshot) | [`bool SSFAESSIVDecrypt(key, keyLen, ad, adCount, ct, ctLen, v, pt, ptSize)`](#ssfaessivdecrypt) | One-shot decrypt and verify |
-| [e.g.](#ex-tag) | [`void SSFAESSIVTag(key, keyLen, ad, adCount, pt, ptLen, v)`](#ssfaessivtag) | Compute `V` only |
-| [e.g.](#streaming-usage) | [`void SSFAESSIVCTRBegin(ctx, key, keyLen, v)`](#ssfaessivctrbegin) | Start a CTR stream from a known `V` |
-| [e.g.](#streaming-usage) | [`void SSFAESSIVCTRCrypt(ctx, in, out, len)`](#ssfaessivctrcrypt) | Encrypt the next chunk |
-| [e.g.](#streaming-usage) | [`void SSFAESSIVCTRDeInit(ctx)`](#ssfaessivctrdeinit) | Zeroize the CTR context |
 
 <a id="function-reference"></a>
 
@@ -239,8 +239,6 @@ result, and accepts only if it equals `v` (compared in constant time).
 **Returns:** `true` if authentic (`pt` holds the plaintext). `false` otherwise (`pt[0 .. ctLen)`
 is all zero).
 
-<a id="ex-oneshot"></a>
-
 **One-shot example:**
 
 <!-- doccheck: include ssfaessiv.h -->
@@ -284,8 +282,6 @@ Computes `V = S2V(K1, AD..., pt)` without encrypting. The result equals the `v` 
 | `v` | out | `uint8_t *` | Receives `V`, `SSF_AESSIV_V_SIZE` bytes. Must not be `NULL`. |
 
 **Returns:** Nothing.
-
-<a id="ex-tag"></a>
 
 **Tag example:**
 

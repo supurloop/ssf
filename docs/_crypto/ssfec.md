@@ -131,6 +131,50 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfec--elliptic-curve-point-arithmetic) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+**[Curve parameters](#ssfecgetcurveparams)**
+
+| Function | Description |
+|----------|-------------|
+| [`const SSFECCurveParams_t *SSFECGetCurveParams(curve)`](#ssfecgetcurveparams) | Returns the parameter table for a curve, or `NULL` if not enabled |
+
+**[Point lifecycle](#point-lifecycle)**
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFECPointSetIdentity(pt, curve)`](#ssfecpointsetidentity) | Set `pt` to the identity (point at infinity) |
+| [`bool SSFECPointIsIdentity(pt)`](#ssfecpointisidentity) | Returns `true` iff `pt` is the identity (`Z == 0`) |
+| [`void SSFECPointFromAffine(pt, x, y, curve)`](#ssfecpointfromaffine) | Build a Jacobian point from affine `(x, y)` (sets `Z = 1`) |
+| [`bool SSFECPointToAffine(x, y, pt, curve)`](#ssfecpointtoaffine) | Extract affine `(x, y)` from a Jacobian point |
+
+**[Point validation](#point-validation)**
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFECPointOnCurve(pt, curve)`](#ssfecpointoncurve) | Curve-equation check only |
+| [`bool SSFECPointValidate(pt, curve)`](#ssfecpointvalidate) | Full validation for untrusted input (range + not-identity + on-curve) |
+
+**[Serialization (SEC 1 uncompressed)](#serialization)**
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFECPointEncode(pt, curve, out, outSize, outLen)`](#serialization) | Write `0x04 ‖ X ‖ Y` |
+| [`bool SSFECPointDecode(pt, curve, data, dataLen)`](#serialization) | Parse + validate `0x04 ‖ X ‖ Y` |
+
+**[Arithmetic](#arithmetic)**
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFECPointAdd(r, p, q, curve)`](#ssfecpointadd) | `r = P + Q` (handles all corner cases) |
+| [`void SSFECScalarMul(r, k, p, curve)`](#ssfecscalarmul) | `r = k·P` — **constant-time**, for secret `k` |
+| [`void SSFECScalarMulDual(r, u1, p, u2, q, curve)`](#ssfecscalarmuldual) | `r = u₁·P + u₂·Q` — variable-time, ECDSA verify only |
+| [`void SSFECScalarMulBaseP256(r, k)`](#ssfecscalarmulbase) | Constant-time `r = k·G_P256` via the Lim-Lee comb table; gated by `SSF_EC_CONFIG_FIXED_BASE_P256` |
+| [`void SSFECScalarMulBaseP384(r, k)`](#ssfecscalarmulbase) | Constant-time `r = k·G_P384` via the Lim-Lee comb table; gated by `SSF_EC_CONFIG_FIXED_BASE_P384` |
+| [`void SSFECScalarMulDualBase(r, u1, u2, q, curve)`](#ssfecscalarmuldualbase) | Variable-time `r = u₁·G + u₂·Q` using the curve's fixed-base table for `[u₁]G`; ECDSA verify only |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -142,50 +186,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-ec-max-limbs"></a>`SSF_EC_MAX_LIMBS` | Constant | `SSF_EC_MAX_COORD_BYTES / 4` — widest ECC scalar / field element in 32-bit limbs (`8` for P-256-only, `12` if P-384 is enabled). Pass to [`SSFBN_DEFINE`](ssfbn.md#ssfbn-define) / [`SSFECPOINT_DEFINE`](#ssfecpoint-define) when allocating ECC-only storage smaller than `SSF_BN_MAX_LIMBS`. |
 | <a id="ssf-ec-max-encoded-size"></a>`SSF_EC_MAX_ENCODED_SIZE` | Constant | `1 + 2 × SSF_EC_MAX_COORD_BYTES` — the SEC 1 uncompressed-form encoded length for the widest enabled curve (`65` or `97`). |
 | <a id="ssfecpoint-define"></a>`SSFECPOINT_DEFINE(name, nlimbs)` | Macro | Declare an `SSFECPoint_t` named `name` backed by three fresh, uninitialized `SSFBNLimb_t[nlimbs]` arrays (one for `x`, `y`, `z`). Same scope restrictions as [`SSFBN_DEFINE`](ssfbn.md#ssfbn-define). Pick `nlimbs` to fit the curves the code path will see — `SSF_EC_MAX_LIMBS` for any enabled-curves combination, or a curve-specific value (8 for P-256, 12 for P-384). |
-
-<a id="functions"></a>
-
-### Functions
-
-**[Curve parameters](#ssfecgetcurveparams)**
-
-| | Function | Description |
-|---|----------|-------------|
-| | [`const SSFECCurveParams_t *SSFECGetCurveParams(curve)`](#ssfecgetcurveparams) | Returns the parameter table for a curve, or `NULL` if not enabled |
-
-**[Point lifecycle](#point-lifecycle)**
-
-| | Function | Description |
-|---|----------|-------------|
-| | [`void SSFECPointSetIdentity(pt, curve)`](#ssfecpointsetidentity) | Set `pt` to the identity (point at infinity) |
-| | [`bool SSFECPointIsIdentity(pt)`](#ssfecpointisidentity) | Returns `true` iff `pt` is the identity (`Z == 0`) |
-| | [`void SSFECPointFromAffine(pt, x, y, curve)`](#ssfecpointfromaffine) | Build a Jacobian point from affine `(x, y)` (sets `Z = 1`) |
-| | [`bool SSFECPointToAffine(x, y, pt, curve)`](#ssfecpointtoaffine) | Extract affine `(x, y)` from a Jacobian point |
-
-**[Point validation](#point-validation)**
-
-| | Function | Description |
-|---|----------|-------------|
-| | [`bool SSFECPointOnCurve(pt, curve)`](#ssfecpointoncurve) | Curve-equation check only |
-| | [`bool SSFECPointValidate(pt, curve)`](#ssfecpointvalidate) | Full validation for untrusted input (range + not-identity + on-curve) |
-
-**[Serialization (SEC 1 uncompressed)](#serialization)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-codec) | [`bool SSFECPointEncode(pt, curve, out, outSize, outLen)`](#serialization) | Write `0x04 ‖ X ‖ Y` |
-| [e.g.](#ex-codec) | [`bool SSFECPointDecode(pt, curve, data, dataLen)`](#serialization) | Parse + validate `0x04 ‖ X ‖ Y` |
-
-**[Arithmetic](#arithmetic)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-add) | [`void SSFECPointAdd(r, p, q, curve)`](#ssfecpointadd) | `r = P + Q` (handles all corner cases) |
-| [e.g.](#ex-scalarmul) | [`void SSFECScalarMul(r, k, p, curve)`](#ssfecscalarmul) | `r = k·P` — **constant-time**, for secret `k` |
-| [e.g.](#ex-scalarmuldual) | [`void SSFECScalarMulDual(r, u1, p, u2, q, curve)`](#ssfecscalarmuldual) | `r = u₁·P + u₂·Q` — variable-time, ECDSA verify only |
-| | [`void SSFECScalarMulBaseP256(r, k)`](#ssfecscalarmulbase) | Constant-time `r = k·G_P256` via the Lim-Lee comb table; gated by `SSF_EC_CONFIG_FIXED_BASE_P256` |
-| | [`void SSFECScalarMulBaseP384(r, k)`](#ssfecscalarmulbase) | Constant-time `r = k·G_P384` via the Lim-Lee comb table; gated by `SSF_EC_CONFIG_FIXED_BASE_P384` |
-| | [`void SSFECScalarMulDualBase(r, u1, u2, q, curve)`](#ssfecscalarmuldualbase) | Variable-time `r = u₁·G + u₂·Q` using the curve's fixed-base table for `[u₁]G`; ECDSA verify only |
 
 <a id="function-reference"></a>
 
@@ -298,8 +298,6 @@ fixed-width big-endian `X` and `Y` coordinates. Total length is `1 + 2 × coordB
   [`SSFECPointValidate()`](#ssfecpointvalidate) on the decoded point. Returns `false` on
   any failure, leaving `pt` in an indeterminate state — do not use `pt` if `false`.
 
-<a id="ex-codec"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -340,8 +338,6 @@ void SSFECPointAdd(SSFECPoint_t *r, const SSFECPoint_t *p, const SSFECPoint_t *q
 a doubling formula when `P = Q`, and to a pass-through when either operand is the
 identity. `r` may alias `p` or `q`.
 
-<a id="ex-add"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -373,8 +369,6 @@ traps rather than being silently truncated to the curve width.
 responsible for ensuring that — e.g., by rejection-sampling from
 [`ssfprng`](ssfprng.md) output until the candidate is in range, or by reducing mod `n` with
 [`SSFBNMod()`](ssfbn.md#ssfbnmod).
-
-<a id="ex-scalarmul"></a>
 
 **Example:**
 
@@ -412,8 +406,6 @@ Intended specifically for ECDSA verification, where both `u₁` and `u₂` are d
 public data (the message digest and the signature). Do not use on any combination that
 involves a secret scalar — use two separate [`SSFECScalarMul()`](#ssfecscalarmul) calls
 plus a [`SSFECPointAdd()`](#ssfecpointadd) instead.
-
-<a id="ex-scalarmuldual"></a>
 
 **Example:**
 

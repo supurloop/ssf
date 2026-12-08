@@ -77,12 +77,12 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ### Functions
 
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-init) | [`bool SSFRTCInit()`](#ssfrtcinit) | Initialize the RTC interface; reads hardware RTC and begins tick-based tracking |
-| [e.g.](#ex-deinit) | [`void SSFRTCDeInit()`](#ssfrtcdeinit) | De-initialize the RTC interface |
-| [e.g.](#ex-set) | [`bool SSFRTCSet(unixSec)`](#ssfrtcset) | Set the current Unix time and write to the hardware RTC |
-| [e.g.](#ex-getunixnow) | [`bool SSFRTCGetUnixNow(unixSys)`](#ssfrtcgetunixnow) | Get the current Unix time in system ticks |
+| Function | Description |
+|----------|-------------|
+| [`bool SSFRTCInit()`](#ssfrtcinit) | Initialize the RTC interface; reads hardware RTC and begins tick-based tracking |
+| [`void SSFRTCDeInit()`](#ssfrtcdeinit) | De-initialize the RTC interface |
+| [`bool SSFRTCSet(unixSec)`](#ssfrtcset) | Set the current Unix time and write to the hardware RTC |
+| [`bool SSFRTCGetUnixNow(unixSys)`](#ssfrtcgetunixnow) | Get the current Unix time in system ticks |
 
 <a id="function-reference"></a>
 
@@ -102,8 +102,6 @@ value. After a successful call, `SSFRTCGetUnixNow()` derives the current time fr
 tick count without re-reading hardware.
 
 **Returns:** `true` if the RTC was read and its value is in range, so the time is valid; `false` if the read failed or the value is out of range. Either way the interface is initialized and `SSFRTCDeInit()` must precede another `SSFRTCInit()` (a second call asserts).
-
-<a id="ex-init"></a>
 
 **Example:**
 
@@ -163,8 +161,6 @@ updated time.
 
 **Returns:** `true` if the hardware RTC write succeeded and internal tracking was updated; `false` if the RTC write failed or `unixSec` is out of range, after which the time is not valid until a later successful call. Asserts if the interface is not initialized.
 
-<a id="ex-set"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -200,8 +196,6 @@ elapsed system ticks since that read. Does not access the hardware RTC. Divide `
 | `unixSys` | out | `SSFPortTick_t *` | Receives the current Unix time in system ticks. Divide by `SSF_TICKS_PER_SEC` for whole seconds. Must not be `NULL`. |
 
 **Returns:** `true` if the time is valid; `false` if it is not (the `SSFRTCInit()` read failed or was out of range, or the last `SSFRTCSet()` failed, and no `SSFRTCSet()` has succeeded since). `*unixSys` is written either way and is meaningful only on `true`. Asserts if the interface is not initialized: never before `SSFRTCInit()` or after `SSFRTCDeInit()`.
-
-<a id="ex-getunixnow"></a>
 
 **Example:**
 

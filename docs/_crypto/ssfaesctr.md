@@ -191,12 +191,12 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ### Functions
 
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-oneshot)   | [`void SSFAESCTR(key, keyLen, iv, in, out, len)`](#ssfaesctr) | Single-call encrypt/decrypt |
-| [e.g.](#ex-incremental) | [`void SSFAESCTRBegin(ctx, key, keyLen, iv)`](#ssfaesctrbegin) | Initialize incremental context |
-| [e.g.](#ex-incremental) | [`void SSFAESCTRCrypt(ctx, in, out, len)`](#ssfaesctrcrypt) | Encrypt or decrypt a chunk |
-| [e.g.](#ex-incremental) | [`void SSFAESCTRDeInit(ctx)`](#ssfaesctrdeinit) | Securely zero the context |
+| Function | Description |
+|----------|-------------|
+| [`void SSFAESCTR(key, keyLen, iv, in, out, len)`](#ssfaesctr) | Single-call encrypt/decrypt |
+| [`void SSFAESCTRBegin(ctx, key, keyLen, iv)`](#ssfaesctrbegin) | Initialize incremental context |
+| [`void SSFAESCTRCrypt(ctx, in, out, len)`](#ssfaesctrcrypt) | Encrypt or decrypt a chunk |
+| [`void SSFAESCTRDeInit(ctx)`](#ssfaesctrdeinit) | Securely zero the context |
 
 <a id="function-reference"></a>
 
@@ -259,8 +259,6 @@ buffered keystream.
 
 **Returns:** Nothing.
 
-<a id="ex-incremental"></a>
-
 **Incremental example:**
 
 <!-- doccheck: skip uses application-supplied I/O functions -->
@@ -298,8 +296,6 @@ For chunked streaming use the incremental API instead — see [Streaming usage](
 | `len` | in | `size_t` | Number of bytes to process. May be `0`. |
 
 **Returns:** Nothing.
-
-<a id="ex-oneshot"></a>
 
 **One-shot example:**
 

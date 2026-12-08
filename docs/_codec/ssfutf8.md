@@ -67,24 +67,24 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfutf8--utf-8-codec) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFUTF8DecodeNext(str, strLen, cpOut, seqLenOut)`](#ssfutf8decodenext) | Decode one code point |
+| [`bool SSFUTF8IsValid(str, strLen, allowNul)`](#ssfutf8isvalid) | Check a whole string |
+| [`bool SSFUTF8EncodeCP(cp, out, outSize, outLenOut)`](#ssfutf8encodecp) | Encode one code point |
+| [`bool SSFUTF8FromUTF16Pair(hi, lo, cpOut)`](#ssfutf8fromutf16pair) | Join a UTF-16 surrogate pair |
+| [`bool SSFUTF8Count(str, strLen, countOut)`](#ssfutf8count) | Count the code points in a string |
+
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="ssf-utf8-max-cp"></a>`SSF_UTF8_MAX_CP` | Constant | Largest Unicode code point, `0x10FFFF`. |
 | <a id="ssf-utf8-max-seq-len"></a>`SSF_UTF8_MAX_SEQ_LEN` | Constant | Longest UTF-8 sequence, `4` bytes; enough output for any [`SSFUTF8EncodeCP()`](#ssfutf8encodecp) call. |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-decodenext) | [`bool SSFUTF8DecodeNext(str, strLen, cpOut, seqLenOut)`](#ssfutf8decodenext) | Decode one code point |
-| [e.g.](#ex-isvalid) | [`bool SSFUTF8IsValid(str, strLen, allowNul)`](#ssfutf8isvalid) | Check a whole string |
-| [e.g.](#ex-encodecp) | [`bool SSFUTF8EncodeCP(cp, out, outSize, outLenOut)`](#ssfutf8encodecp) | Encode one code point |
-| [e.g.](#ex-encodecp) | [`bool SSFUTF8FromUTF16Pair(hi, lo, cpOut)`](#ssfutf8fromutf16pair) | Join a UTF-16 surrogate pair |
-| | [`bool SSFUTF8Count(str, strLen, countOut)`](#ssfutf8count) | Count the code points in a string |
 
 <a id="function-reference"></a>
 
@@ -107,8 +107,6 @@ bool SSFUTF8DecodeNext(const uint8_t *str, size_t strLen, uint32_t *cpOut, size_
 
 **Returns:** `true` if a well-formed sequence starts at `str`; `false` if `strLen` is `0` or the
 sequence is ill formed or cut off, in which case `*cpOut` and `*seqLenOut` are not written.
-
-<a id="ex-decodenext"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -146,8 +144,6 @@ bool SSFUTF8IsValid(const uint8_t *str, size_t strLen, bool allowNul);
 
 **Returns:** `true` if all `strLen` bytes are well-formed UTF-8 (and, unless `allowNul`, contain
 no NUL); `true` for `strLen == 0`.
-
-<a id="ex-isvalid"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -199,8 +195,6 @@ bool SSFUTF8FromUTF16Pair(uint16_t hi, uint16_t lo, uint32_t *cpOut);
 
 **Returns:** `true` if `hi` and `lo` are a high then a low surrogate; else `false` and `*cpOut`
 is not written.
-
-<a id="ex-encodecp"></a>
 
 <!-- doccheck: body -->
 ```c

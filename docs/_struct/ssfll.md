@@ -52,6 +52,33 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfll--linked-list-interface) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function / Macro | Description |
+|-----------------|-------------|
+| [`void SSFLLInit(ll, maxSize)`](#ssfllinit) | Initialize a linked list |
+| [`void SSFLLDeInit(ll)`](#ssflldeinit) | De-initialize an empty linked list |
+| [`bool SSFLLIsInited(ll)`](#ssfllisinited) | Returns true if the list is initialized |
+| [`void SSFLLPutItem(ll, inItem, loc, locItem)`](#ssfllputitem) | Insert an item at a specified location |
+| [`bool SSFLLGetItem(ll, outItem, loc, locItem)`](#ssfllgetitem) | Remove and return an item from a specified location |
+| [`bool SSFLLIsEmpty(ll)`](#ssfllisempty) | Returns true if the list contains no items |
+| [`bool SSFLLIsFull(ll)`](#ssfllisfull) | Returns true if the list has reached its maximum item count |
+| [`uint32_t SSFLLSize(ll)`](#ssfllsize) | Returns the maximum item count |
+| [`uint32_t SSFLLLen(ll)`](#ssflllen) | Returns the current item count |
+| [`uint32_t SSFLLUnused(ll)`](#ssfllunused) | Returns the number of additional items that can be added |
+| [`void SSF_LL_STACK_PUSH(ll, inItem)`](#ssf-ll-stack-push) | Macro: push item onto head (LIFO) |
+| [`bool SSF_LL_STACK_POP(ll, outItem)`](#ssf-ll-stack-pop) | Macro: pop item from head (LIFO) |
+| [`void SSF_LL_FIFO_PUSH(ll, inItem)`](#ssf-ll-fifo-push) | Macro: enqueue item at head |
+| [`bool SSF_LL_FIFO_POP(ll, outItem)`](#ssf-ll-fifo-pop) | Macro: dequeue item from tail |
+| [`void SSF_LL_PUT(ll, inItem, locItem)`](#ssf-ll-put) | Macro: insert `inItem` after `locItem` |
+| [`bool SSF_LL_GET(ll, outItem, locItem)`](#ssf-ll-get) | Macro: remove `locItem` from the list |
+| [`SSFLLItem_t *SSF_LL_HEAD(ll)`](#ssf-ll-head) | Macro: pointer to the head item (`NULL` if empty) |
+| [`SSFLLItem_t *SSF_LL_TAIL(ll)`](#ssf-ll-tail) | Macro: pointer to the tail item (`NULL` if empty) |
+| [`SSFLLItem_t *SSF_LL_NEXT_ITEM(item)`](#ssf-ll-next-item) | Macro: pointer to the next item (`NULL` if at tail) |
+| [`SSFLLItem_t *SSF_LL_PREV_ITEM(item)`](#ssf-ll-prev-item) | Macro: pointer to the previous item (`NULL` if at head) |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -62,33 +89,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_LL_LOC_HEAD` | Constant | Operate on the head of the list |
 | `SSF_LL_LOC_TAIL` | Constant | Operate on the tail of the list |
 | `SSF_LL_LOC_ITEM` | Constant | Operate relative to a specific item (`locItem`) |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function / Macro | Description |
-|---|-----------------|-------------|
-| [e.g.](#ex-init) | [`void SSFLLInit(ll, maxSize)`](#ssfllinit) | Initialize a linked list |
-| [e.g.](#ex-deinit) | [`void SSFLLDeInit(ll)`](#ssflldeinit) | De-initialize an empty linked list |
-| [e.g.](#ex-isinited) | [`bool SSFLLIsInited(ll)`](#ssfllisinited) | Returns true if the list is initialized |
-| [e.g.](#ex-putitem) | [`void SSFLLPutItem(ll, inItem, loc, locItem)`](#ssfllputitem) | Insert an item at a specified location |
-| [e.g.](#ex-getitem) | [`bool SSFLLGetItem(ll, outItem, loc, locItem)`](#ssfllgetitem) | Remove and return an item from a specified location |
-| [e.g.](#ex-isempty) | [`bool SSFLLIsEmpty(ll)`](#ssfllisempty) | Returns true if the list contains no items |
-| [e.g.](#ex-isfull) | [`bool SSFLLIsFull(ll)`](#ssfllisfull) | Returns true if the list has reached its maximum item count |
-| [e.g.](#ex-size) | [`uint32_t SSFLLSize(ll)`](#ssfllsize) | Returns the maximum item count |
-| [e.g.](#ex-len) | [`uint32_t SSFLLLen(ll)`](#ssflllen) | Returns the current item count |
-| [e.g.](#ex-unused) | [`uint32_t SSFLLUnused(ll)`](#ssfllunused) | Returns the number of additional items that can be added |
-| [e.g.](#ex-macro-stack-push) | [`void SSF_LL_STACK_PUSH(ll, inItem)`](#ssf-ll-stack-push) | Macro: push item onto head (LIFO) |
-| [e.g.](#ex-macro-stack-pop) | [`bool SSF_LL_STACK_POP(ll, outItem)`](#ssf-ll-stack-pop) | Macro: pop item from head (LIFO) |
-| [e.g.](#ex-macro-fifo-push) | [`void SSF_LL_FIFO_PUSH(ll, inItem)`](#ssf-ll-fifo-push) | Macro: enqueue item at head |
-| [e.g.](#ex-macro-fifo-pop) | [`bool SSF_LL_FIFO_POP(ll, outItem)`](#ssf-ll-fifo-pop) | Macro: dequeue item from tail |
-| [e.g.](#ex-macro-put) | [`void SSF_LL_PUT(ll, inItem, locItem)`](#ssf-ll-put) | Macro: insert `inItem` after `locItem` |
-| [e.g.](#ex-macro-get) | [`bool SSF_LL_GET(ll, outItem, locItem)`](#ssf-ll-get) | Macro: remove `locItem` from the list |
-| [e.g.](#ex-macro-head) | [`SSFLLItem_t *SSF_LL_HEAD(ll)`](#ssf-ll-head) | Macro: pointer to the head item (`NULL` if empty) |
-| [e.g.](#ex-macro-tail) | [`SSFLLItem_t *SSF_LL_TAIL(ll)`](#ssf-ll-tail) | Macro: pointer to the tail item (`NULL` if empty) |
-| [e.g.](#ex-macro-next-item) | [`SSFLLItem_t *SSF_LL_NEXT_ITEM(item)`](#ssf-ll-next-item) | Macro: pointer to the next item (`NULL` if at tail) |
-| [e.g.](#ex-macro-prev-item) | [`SSFLLItem_t *SSF_LL_PREV_ITEM(item)`](#ssf-ll-prev-item) | Macro: pointer to the previous item (`NULL` if at head) |
 
 <a id="function-reference"></a>
 
@@ -112,8 +112,6 @@ be initialized; asserting otherwise.
 | `maxSize` | in | `uint32_t` | Maximum number of items the list may hold. Must be greater than `0`. Pass `UINT32_MAX` for an effectively unlimited list. |
 
 **Returns:** Nothing.
-
-<a id="ex-init"></a>
 
 **Example:**
 
@@ -176,8 +174,6 @@ zero-initialized struct to test readiness.
 
 **Returns:** `true` if the list is initialized; `false` otherwise.
 
-<a id="ex-isinited"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -213,8 +209,6 @@ convenience macros for common use cases.
 | `locItem` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | Reference item when `loc == SSF_LL_LOC_ITEM`; `inItem` is inserted after this item. Must be `NULL` for `SSF_LL_LOC_HEAD` and `SSF_LL_LOC_TAIL`. |
 
 **Returns:** Nothing.
-
-<a id="ex-putitem"></a>
 
 **Example:**
 
@@ -253,8 +247,6 @@ Removes an item from the list at the position specified by `loc` and writes a po
 | `locItem` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | The specific item to remove when `loc == SSF_LL_LOC_ITEM`. Must not be `NULL` when using `SSF_LL_LOC_ITEM`. Must be `NULL` for `SSF_LL_LOC_HEAD` and `SSF_LL_LOC_TAIL`. |
 
 **Returns:** `true` if an item was removed and written to `*outItem`; `false` if the list is empty.
-
-<a id="ex-getitem"></a>
 
 **Example:**
 
@@ -299,8 +291,6 @@ Returns `true` if the list contains no items.
 
 **Returns:** `true` if the list is empty; `false` otherwise.
 
-<a id="ex-isempty"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -334,8 +324,6 @@ Returns `true` if the list contains `maxSize` items and no more can be inserted.
 | `ll` | in | [`const SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized linked list. Must not be `NULL`. |
 
 **Returns:** `true` if the list is full; `false` otherwise.
-
-<a id="ex-isfull"></a>
 
 **Example:**
 
@@ -372,8 +360,6 @@ Returns the maximum number of items the list can hold.
 
 **Returns:** The `maxSize` value passed to `SSFLLInit()`.
 
-<a id="ex-size"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -401,8 +387,6 @@ Returns the current number of items in the list.
 | `ll` | in | [`const SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized linked list. Must not be `NULL`. |
 
 **Returns:** Current item count.
-
-<a id="ex-len"></a>
 
 **Example:**
 
@@ -436,8 +420,6 @@ Returns the number of additional items that can be inserted before the list is f
 | `ll` | in | [`const SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized linked list. Must not be `NULL`. |
 
 **Returns:** Number of free slots remaining (`Size - Len`).
-
-<a id="ex-unused"></a>
 
 **Example:**
 
@@ -484,8 +466,6 @@ behavior.
 
 **Returns:** Nothing.
 
-<a id="ex-macro-stack-push"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -519,8 +499,6 @@ Removes and returns the head item. Pair with `SSF_LL_STACK_PUSH()` for LIFO (sta
 | `outItem` | out | `void **` | Pointer to a struct pointer whose first field is [`SSFLLItem_t`](#type-ssfllitem-t). Receives the removed item on success. |
 
 **Returns:** `true` if an item was removed; `false` if the list is empty.
-
-<a id="ex-macro-stack-pop"></a>
 
 **Example:**
 
@@ -561,8 +539,6 @@ behavior; items pushed at the head are dequeued from the tail in insertion order
 
 **Returns:** Nothing.
 
-<a id="ex-macro-fifo-push"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -596,8 +572,6 @@ Removes and returns the tail item. Pair with `SSF_LL_FIFO_PUSH()` for FIFO (queu
 | `outItem` | out | `void **` | Pointer to a struct pointer whose first field is [`SSFLLItem_t`](#type-ssfllitem-t). Receives the removed item on success. |
 
 **Returns:** `true` if an item was removed; `false` if the list is empty.
-
-<a id="ex-macro-fifo-pop"></a>
 
 **Example:**
 
@@ -639,8 +613,6 @@ the head.
 
 **Returns:** Nothing.
 
-<a id="ex-macro-put"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -677,8 +649,6 @@ Removes `locItem` from the list and writes a pointer to it in `*outItem`.
 
 **Returns:** `true` if an item was removed and written to `*outItem`; `false` if the list is empty.
 
-<a id="ex-macro-get"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -714,8 +684,6 @@ Returns a pointer to the head item without removing it. Returns `NULL` if the li
 
 **Returns:** [`SSFLLItem_t *`](#type-ssfllitem-t) pointing to the head item, or `NULL` if empty.
 
-<a id="ex-macro-head"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -749,8 +717,6 @@ Returns a pointer to the tail item without removing it. Returns `NULL` if the li
 | `ll` | in | [`SSFLL_t *`](#type-ssfll-t) | Pointer to an initialized list. Must not be `NULL`. |
 
 **Returns:** [`SSFLLItem_t *`](#type-ssfllitem-t) pointing to the tail item, or `NULL` if empty.
-
-<a id="ex-macro-tail"></a>
 
 **Example:**
 
@@ -786,8 +752,6 @@ traversal. Returns `NULL` if `item` is the tail.
 | `item` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | Pointer to an item currently in the list. Must not be `NULL`. |
 
 **Returns:** [`SSFLLItem_t *`](#type-ssfllitem-t) pointing to the next item, or `NULL` if `item` is the tail.
-
-<a id="ex-macro-next-item"></a>
 
 **Example:**
 
@@ -829,8 +793,6 @@ traversal. Returns `NULL` if `item` is the head.
 | `item` | in | [`SSFLLItem_t *`](#type-ssfllitem-t) | Pointer to an item currently in the list. Must not be `NULL`. |
 
 **Returns:** [`SSFLLItem_t *`](#type-ssfllitem-t) pointing to the previous item, or `NULL` if `item` is the head.
-
-<a id="ex-macro-prev-item"></a>
 
 **Example:**
 

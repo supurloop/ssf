@@ -390,6 +390,20 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfmlkem--ml-kem-key-encapsulation) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFMLKEMKeyGen(p, ek, ekSize, seed[64])`](#ssfmlkemkeygen) | Generates a key pair: the encapsulation key and the 64-byte seed |
+| [`void SSFMLKEMExpandKey(p, seed[64], ek, ekSize, dk, dkSize)`](#ssfmlkemexpandkey) | Expands a seed to the encapsulation key and the expanded decapsulation key |
+| [`bool SSFMLKEMEncaps(p, ek, ekLen, c, cSize, key[32])`](#ssfmlkemencaps) | Sender: checks ek, makes a shared secret and its ciphertext |
+| [`bool SSFMLKEMDecaps(p, dk, dkLen, c, cLen, key[32])`](#ssfmlkemdecaps) | Receiver: recovers the shared secret with the expanded key |
+| [`bool SSFMLKEMDecapsFromSeed(p, seed[64], c, cLen, key[32])`](#ssfmlkemdecapsfromseed) | Receiver: recovers the shared secret with the seed |
+| [`bool SSFMLKEMCheckEncapsKey(p, ek, ekLen)`](#ssfmlkemcheckencapskey) | FIPS 203 7.2 check of an encapsulation key |
+| [`bool SSFMLKEMCheckDecapsKey(p, dk, dkLen)`](#ssfmlkemcheckdecapskey) | FIPS 203 7.3 check of an expanded decapsulation key |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -402,20 +416,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_MLKEM_512_DK_SIZE` / `_768_` / `_1024_` | Constant | `1632` / `2400` / `3168` — expanded decapsulation-key bytes |
 | `SSF_MLKEM_512_CT_SIZE` / `_768_` / `_1024_` | Constant | `768` / `1088` / `1568` — ciphertext bytes |
 | <a id="ssfmlkemparam-t"></a>`SSFMLKEMParam_t` | Enum | `SSF_MLKEM_PARAM_512`, `SSF_MLKEM_PARAM_768`, `SSF_MLKEM_PARAM_1024` — the parameter set; only [enabled](#configuration) sets may be used |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-keygen) | [`bool SSFMLKEMKeyGen(p, ek, ekSize, seed[64])`](#ssfmlkemkeygen) | Generates a key pair: the encapsulation key and the 64-byte seed |
-| [e.g.](#ex-expandkey) | [`void SSFMLKEMExpandKey(p, seed[64], ek, ekSize, dk, dkSize)`](#ssfmlkemexpandkey) | Expands a seed to the encapsulation key and the expanded decapsulation key |
-| [e.g.](#ex-encaps) | [`bool SSFMLKEMEncaps(p, ek, ekLen, c, cSize, key[32])`](#ssfmlkemencaps) | Sender: checks ek, makes a shared secret and its ciphertext |
-| [e.g.](#ex-decaps) | [`bool SSFMLKEMDecaps(p, dk, dkLen, c, cLen, key[32])`](#ssfmlkemdecaps) | Receiver: recovers the shared secret with the expanded key |
-| [e.g.](#ex-decapsfromseed) | [`bool SSFMLKEMDecapsFromSeed(p, seed[64], c, cLen, key[32])`](#ssfmlkemdecapsfromseed) | Receiver: recovers the shared secret with the seed |
-| [e.g.](#ex-checkencapskey) | [`bool SSFMLKEMCheckEncapsKey(p, ek, ekLen)`](#ssfmlkemcheckencapskey) | FIPS 203 7.2 check of an encapsulation key |
-| [e.g.](#ex-checkdecapskey) | [`bool SSFMLKEMCheckDecapsKey(p, dk, dkLen)`](#ssfmlkemcheckdecapskey) | FIPS 203 7.3 check of an expanded decapsulation key |
 
 <a id="usage-examples"></a>
 
@@ -623,8 +623,6 @@ of `ek`.
 **Returns:** `true` on success; `false`, with `c` and `key` zeroed, if `ek` fails the check or
 the entropy source fails.
 
-<a id="ex-encaps"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -672,8 +670,6 @@ implicit-rejection key ([Notes](#notes)).
 
 **Returns:** `true` with the shared secret; `false`, with `key` zeroed, if `c` or `dk` fails the
 7.3 check.
-
-<a id="ex-decaps"></a>
 
 **Example:** see also [Keeping the expanded key](#ex-expanded).
 
@@ -723,8 +719,6 @@ length of `c` is checked.
 
 **Returns:** `true` with the shared secret; `false`, with `key` zeroed, if `cLen` is wrong.
 
-<a id="ex-decapsfromseed"></a>
-
 **Example:** see also [A complete exchange](#ex-exchange).
 
 <!-- doccheck: body -->
@@ -763,8 +757,6 @@ to reject a bad key early, for example when it is received or before it is store
 
 **Returns:** `true` if `ek` passes; `false` otherwise.
 
-<a id="ex-checkencapskey"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -800,8 +792,6 @@ the key's secret part matches its ek (FIPS 203 7.1, not provided).
 | `dkLen` | in | `size_t` | Length of `dk`. |
 
 **Returns:** `true` if `dk` passes; `false` otherwise.
-
-<a id="ex-checkdecapskey"></a>
 
 **Example:**
 

@@ -120,6 +120,21 @@ Required when `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`. Implement these five macr
 
 ## [↑](#ssfport--platform-port) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function / Macro | Description |
+|-----------------|-------------|
+| [`void SSFPortAssert(file, line)`](#ssfportassert) | Assertion handler — implement in `ssfport.c`; never returns in production |
+| [`SSFPortTick_t SSFPortGetTick64()`](#ssfportgettick64) | Return the 64-bit monotonic tick counter — implement in `ssfport.c` |
+| [`void SSF_ASSERT(x)` / `void SSF_REQUIRE(x)` / `void SSF_ENSURE(x)` / `void SSF_ERROR()`](#ssf-assert) | Design-by-contract assertion macros |
+| [`uint16_t htons(x)` / `uint16_t ntohs(x)`](#htons) | 16-bit host↔network byte order conversion |
+| [`uint32_t htonl(x)` / `uint32_t ntohl(x)`](#htonl) | 32-bit host↔network byte order conversion |
+| [`uint64_t htonll(x)` / `uint64_t ntohll(x)`](#htonll) | 64-bit host↔network byte order conversion |
+| [`SSF_UNUSED_PTR(x)` / `SSF_UNUSED_INT(x)`](#ssf-unused-ptr) | Suppress unused-parameter warnings for pointer and integer types |
+| [`void SSF_MUTEX_DECLARATION(m)` / `void SSF_MUTEX_INIT(m)` / `void SSF_MUTEX_DEINIT(m)` / `void SSF_MUTEX_ACQUIRE(m)` / `void SSF_MUTEX_RELEASE(m)`](#ssf-mutex-declaration) | Mutex primitives (requires `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`) |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -136,21 +151,6 @@ Required when `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`. Implement these five macr
 | `SSFIsDigit(c)` | Macro | Non-zero if `c` is an ASCII decimal digit (`'0'`–`'9'`) |
 | <a id="def-ssf-unused-ptr"></a>`SSF_UNUSED_PTR(x)` | Macro | Suppresses unused-parameter warnings for pointer-typed parameters |
 | <a id="def-ssf-unused-int"></a>`SSF_UNUSED_INT(x)` | Macro | Suppresses unused-parameter warnings for integer-typed parameters |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function / Macro | Description |
-|---|-----------------|-------------|
-| [e.g.](#ex-portassert) | [`void SSFPortAssert(file, line)`](#ssfportassert) | Assertion handler — implement in `ssfport.c`; never returns in production |
-| [e.g.](#ex-gettick64) | [`SSFPortTick_t SSFPortGetTick64()`](#ssfportgettick64) | Return the 64-bit monotonic tick counter — implement in `ssfport.c` |
-| [e.g.](#ex-assert-macros) | [`void SSF_ASSERT(x)` / `void SSF_REQUIRE(x)` / `void SSF_ENSURE(x)` / `void SSF_ERROR()`](#ssf-assert) | Design-by-contract assertion macros |
-| [e.g.](#ex-htons) | [`uint16_t htons(x)` / `uint16_t ntohs(x)`](#htons) | 16-bit host↔network byte order conversion |
-| [e.g.](#ex-htonl) | [`uint32_t htonl(x)` / `uint32_t ntohl(x)`](#htonl) | 32-bit host↔network byte order conversion |
-| [e.g.](#ex-htonll) | [`uint64_t htonll(x)` / `uint64_t ntohll(x)`](#htonll) | 64-bit host↔network byte order conversion |
-| [e.g.](#ex-unused) | [`SSF_UNUSED_PTR(x)` / `SSF_UNUSED_INT(x)`](#ssf-unused-ptr) | Suppress unused-parameter warnings for pointer and integer types |
-| [e.g.](#ex-mutex) | [`void SSF_MUTEX_DECLARATION(m)` / `void SSF_MUTEX_INIT(m)` / `void SSF_MUTEX_DEINIT(m)` / `void SSF_MUTEX_ACQUIRE(m)` / `void SSF_MUTEX_RELEASE(m)`](#ssf-mutex-declaration) | Mutex primitives (requires `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`) |
 
 <a id="function-reference"></a>
 
@@ -175,8 +175,6 @@ recommended behaviour is to log the fault location to non-volatile memory and re
 
 **Returns:** Never (in production). In unit-test builds the default implementation calls
 `longjmp()` to allow assertion-triggering tests to continue.
-
-<a id="ex-portassert"></a>
 
 **Example:**
 
@@ -222,8 +220,6 @@ On Windows the default port defines `SSFPortGetTick64()` as a macro:
 On POSIX the default port implements it in `ssfport.c` using `clock_gettime(CLOCK_MONOTONIC)`.
 
 **Returns:** [`SSFPortTick_t`](#ssfporttick-t) — current tick count.
-
-<a id="ex-gettick64"></a>
 
 **Example:**
 
@@ -276,8 +272,6 @@ condition fails. They are semantically equivalent but carry intent:
 | `x` | in | expression | Condition that must be non-zero. If zero, `SSFPortAssert()` is called with the current `__FILE__` and `__LINE__`. |
 
 **Returns:** Nothing. Does not return to the caller if the condition is false.
-
-<a id="ex-assert-macros"></a>
 
 **Example:**
 
@@ -336,8 +330,6 @@ global variable guarantees the warning is suppressed on all supported toolchains
 
 **Returns:** Nothing.
 
-<a id="ex-unused"></a>
-
 **Example:**
 
 ```c
@@ -385,8 +377,6 @@ platform already provides them (e.g., via `<arpa/inet.h>`), set
 
 **Returns:** `uint16_t` — byte-swapped value on little-endian; unchanged value on big-endian.
 
-<a id="ex-htons"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -423,8 +413,6 @@ an alias for `htonl`. Defined by `ssfport.h` when `SSF_CONFIG_BYTE_ORDER_MACROS 
 
 **Returns:** `uint32_t` — byte-swapped value on little-endian; unchanged value on big-endian.
 
-<a id="ex-htonl"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -459,8 +447,6 @@ that `htonll`/`ntohll` are SSF extensions — they are not part of the POSIX sta
 | `x` | in | `uint64_t` | Value to convert. |
 
 **Returns:** `uint64_t` — byte-swapped value on little-endian; unchanged value on big-endian.
-
-<a id="ex-htonll"></a>
 
 **Example:**
 
@@ -508,8 +494,6 @@ it more than once without deadlocking. On pthreads platforms use
 | `SSF_MUTEX_RELEASE(mutex)` | `mutex` — acquired variable | Unlock the mutex. Assert internally on failure. |
 
 **Returns:** Nothing. All macros assert internally on failure rather than returning an error code.
-
-<a id="ex-mutex"></a>
 
 **Example:**
 

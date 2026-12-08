@@ -78,6 +78,42 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfubjson--ubjson-parsergenerator) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function / Macro | Description |
+|-----------------|-------------|
+| [`bool SSFUBJsonIsValid(js, jsLen)`](#ssfubjsonisvalid) | Validate a UBJSON binary message |
+| [`SSFUBJsonType_t SSFUBJsonGetType(js, jsLen, path)`](#ssfubjsongettype) | Return the UBJSON type at a given path |
+| [`bool SSFUBJsonGetString(js, jsLen, path, out, outSize, outLen)`](#ssfubjsongetstring) | Parse a string value at a path |
+| [`bool SSFUBJsonGetInt8(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse an int8 value at a path |
+| [`bool SSFUBJsonGetUInt8(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse a uint8 value at a path |
+| [`bool SSFUBJsonGetInt16(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse an int16 value at a path |
+| [`bool SSFUBJsonGetUInt16(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse a uint16 value at a path |
+| [`bool SSFUBJsonGetInt32(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse an int32 value at a path |
+| [`bool SSFUBJsonGetUInt32(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse a uint32 value at a path |
+| [`bool SSFUBJsonGetInt64(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse an int64 value at a path |
+| [`bool SSFUBJsonGetUInt64(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse a uint64 value at a path |
+| [`bool SSFUBJsonGetFloat(js, jsLen, path, out)`](#ssfubjsongetfloat-ssfubjsongetdouble) | Parse a float32 value at a path |
+| [`bool SSFUBJsonGetDouble(js, jsLen, path, out)`](#ssfubjsongetfloat-ssfubjsongetdouble) | Parse a float64 value at a path |
+| [`bool SSFUBJsonGetHex(js, jsLen, path, out, outSize, outLen, rev)`](#ssfubjsongethex) | Decode a hex-encoded binary string at a path |
+| [`bool SSFUBJsonGetBase64(js, jsLen, path, out, outSize, outLen)`](#ssfubjsongetbase64) | Decode a Base64-encoded binary string at a path |
+| [`bool SSFUBJsonGetByteArrayPtr(js, jsLen, path, out, outLen)`](#ssfubjsongetbytearrayptr) | Return a pointer to a typed byte array at a path |
+| [`bool SSFUBJsonPrintObject(js, jsSize, start, end, fnOpt, in)`](#object-array-print-macros) | Macro: generate a UBJSON object via callback |
+| [`bool SSFUBJsonPrintArray(js, jsSize, start, end, fnOpt, in)`](#object-array-print-macros) | Macro: generate a UBJSON array via callback |
+| [`bool SSFUBJsonPrintArrayOpt(js, jsSize, start, end, fnOpt, in, atype, alen)`](#ssfubjsonprintarrayopt) | Generate an optimized typed UBJSON array |
+| [`bool SSFUBJsonPrintLabel(js, jsSize, start, end, labelStr)`](#ssfubjsonprintlabel) | Write a UBJSON object key label |
+| [`bool SSFUBJsonPrintString(js, jsSize, start, end, inStr)`](#ssfubjsonprintstring) | Write a UBJSON string value |
+| [`bool SSFUBJsonPrintInt(js, jsSize, start, end, in, opt, optType)`](#ssfubjsonprintint) | Write a UBJSON integer value |
+| [`bool SSFUBJsonPrintFloat(js, jsSize, start, end, in)`](#ssfubjsonprintfloat-ssfubjsonprintdouble) | Write a UBJSON float32 value |
+| [`bool SSFUBJsonPrintDouble(js, jsSize, start, end, in)`](#ssfubjsonprintfloat-ssfubjsonprintdouble) | Write a UBJSON float64 value |
+| [`bool SSFUBJsonPrintTrue(js, jsSize, start, end)`](#booleannull-print-macros) | Macro: write UBJSON `true` |
+| [`bool SSFUBJsonPrintFalse(js, jsSize, start, end)`](#booleannull-print-macros) | Macro: write UBJSON `false` |
+| [`bool SSFUBJsonPrintNull(js, jsSize, start, end)`](#booleannull-print-macros) | Macro: write UBJSON `null` |
+| [`bool SSFUBJsonPrintHex(js, jsSize, start, end, in, inLen, rev)`](#ssfubjsonprinthex) | Encode binary as a hex string and write as UBJSON string |
+| [`bool SSFUBJsonPrintBase64(js, jsSize, start, end, in, inLen)`](#ssfubjsonprintbase64) | Encode binary as Base64 and write as UBJSON string |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -99,42 +135,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_UBJSON_TYPE_FALSE` | Enum value | UBJSON `false` (`F`) |
 | `SSF_UBJSON_TYPE_NULL` | Enum value | UBJSON `null` (`Z`) |
 | <a id="type-ssfubjsonprintfn-t"></a>`SSFUBJsonPrintFn_t` | Typedef | Printer callback: `bool (*)(uint8_t *js, size_t jsSize, size_t start, size_t *end, void *in)`; called by [`SSFUBJsonPrintObject()`](#object-array-print-macros), [`SSFUBJsonPrintArray()`](#object-array-print-macros), and [`SSFUBJsonPrintArrayOpt()`](#ssfubjsonprintarrayopt) to write contents |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function / Macro | Description |
-|---|-----------------|-------------|
-| [e.g.](#ex-isvalid) | [`bool SSFUBJsonIsValid(js, jsLen)`](#ssfubjsonisvalid) | Validate a UBJSON binary message |
-| [e.g.](#ex-gettype) | [`SSFUBJsonType_t SSFUBJsonGetType(js, jsLen, path)`](#ssfubjsongettype) | Return the UBJSON type at a given path |
-| [e.g.](#ex-getstring) | [`bool SSFUBJsonGetString(js, jsLen, path, out, outSize, outLen)`](#ssfubjsongetstring) | Parse a string value at a path |
-| [e.g.](#ex-getint) | [`bool SSFUBJsonGetInt8(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse an int8 value at a path |
-| [e.g.](#ex-getint) | [`bool SSFUBJsonGetUInt8(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse a uint8 value at a path |
-| [e.g.](#ex-getint) | [`bool SSFUBJsonGetInt16(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse an int16 value at a path |
-| [e.g.](#ex-getint) | [`bool SSFUBJsonGetUInt16(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse a uint16 value at a path |
-| [e.g.](#ex-getint) | [`bool SSFUBJsonGetInt32(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse an int32 value at a path |
-| [e.g.](#ex-getint) | [`bool SSFUBJsonGetUInt32(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse a uint32 value at a path |
-| [e.g.](#ex-getint) | [`bool SSFUBJsonGetInt64(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse an int64 value at a path |
-| [e.g.](#ex-getint) | [`bool SSFUBJsonGetUInt64(js, jsLen, path, out)`](#integer-get-macros) | Macro: parse a uint64 value at a path |
-| [e.g.](#ex-getfloat) | [`bool SSFUBJsonGetFloat(js, jsLen, path, out)`](#ssfubjsongetfloat-ssfubjsongetdouble) | Parse a float32 value at a path |
-| [e.g.](#ex-getdouble) | [`bool SSFUBJsonGetDouble(js, jsLen, path, out)`](#ssfubjsongetfloat-ssfubjsongetdouble) | Parse a float64 value at a path |
-| [e.g.](#ex-gethex) | [`bool SSFUBJsonGetHex(js, jsLen, path, out, outSize, outLen, rev)`](#ssfubjsongethex) | Decode a hex-encoded binary string at a path |
-| [e.g.](#ex-getbase64) | [`bool SSFUBJsonGetBase64(js, jsLen, path, out, outSize, outLen)`](#ssfubjsongetbase64) | Decode a Base64-encoded binary string at a path |
-| [e.g.](#ex-getbytearrayptr) | [`bool SSFUBJsonGetByteArrayPtr(js, jsLen, path, out, outLen)`](#ssfubjsongetbytearrayptr) | Return a pointer to a typed byte array at a path |
-| [e.g.](#ex-printobject) | [`bool SSFUBJsonPrintObject(js, jsSize, start, end, fnOpt, in)`](#object-array-print-macros) | Macro: generate a UBJSON object via callback |
-| [e.g.](#ex-printarray) | [`bool SSFUBJsonPrintArray(js, jsSize, start, end, fnOpt, in)`](#object-array-print-macros) | Macro: generate a UBJSON array via callback |
-| [e.g.](#ex-printarrayopt) | [`bool SSFUBJsonPrintArrayOpt(js, jsSize, start, end, fnOpt, in, atype, alen)`](#ssfubjsonprintarrayopt) | Generate an optimized typed UBJSON array |
-| [e.g.](#ex-printlabel) | [`bool SSFUBJsonPrintLabel(js, jsSize, start, end, labelStr)`](#ssfubjsonprintlabel) | Write a UBJSON object key label |
-| [e.g.](#ex-printstring) | [`bool SSFUBJsonPrintString(js, jsSize, start, end, inStr)`](#ssfubjsonprintstring) | Write a UBJSON string value |
-| [e.g.](#ex-printint) | [`bool SSFUBJsonPrintInt(js, jsSize, start, end, in, opt, optType)`](#ssfubjsonprintint) | Write a UBJSON integer value |
-| [e.g.](#ex-printfloat) | [`bool SSFUBJsonPrintFloat(js, jsSize, start, end, in)`](#ssfubjsonprintfloat-ssfubjsonprintdouble) | Write a UBJSON float32 value |
-| [e.g.](#ex-printdouble) | [`bool SSFUBJsonPrintDouble(js, jsSize, start, end, in)`](#ssfubjsonprintfloat-ssfubjsonprintdouble) | Write a UBJSON float64 value |
-| [e.g.](#ex-printtrue) | [`bool SSFUBJsonPrintTrue(js, jsSize, start, end)`](#booleannull-print-macros) | Macro: write UBJSON `true` |
-| [e.g.](#ex-printfalse) | [`bool SSFUBJsonPrintFalse(js, jsSize, start, end)`](#booleannull-print-macros) | Macro: write UBJSON `false` |
-| [e.g.](#ex-printnull) | [`bool SSFUBJsonPrintNull(js, jsSize, start, end)`](#booleannull-print-macros) | Macro: write UBJSON `null` |
-| [e.g.](#ex-printhex) | [`bool SSFUBJsonPrintHex(js, jsSize, start, end, in, inLen, rev)`](#ssfubjsonprinthex) | Encode binary as a hex string and write as UBJSON string |
-| [e.g.](#ex-printbase64) | [`bool SSFUBJsonPrintBase64(js, jsSize, start, end, in, inLen)`](#ssfubjsonprintbase64) | Encode binary as Base64 and write as UBJSON string |
 
 <a id="function-reference"></a>
 
@@ -180,8 +180,6 @@ SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
 memset(path, 0, sizeof(path));
 ```
 
-<a id="ex-isvalid"></a>
-
 <!-- doccheck: body -->
 ```c
 extern uint8_t ub[25];   /* the UBJSON object {"name":"Alice","count":42} above */
@@ -211,8 +209,6 @@ use and set each element to a key string (object field) or a `size_t *` index (a
 | `path` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | Lookup path ending in an END entry; zero it before use. Must not be `NULL`. |
 
 **Returns:** A [`SSFUBJsonType_t`](#type-ssfubjsontype-t) enum value indicating the type at `path`, or `SSF_UBJSON_TYPE_ERROR` if the path is not found or the message is malformed.
-
-<a id="ex-gettype"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -254,8 +250,6 @@ Finds the UBJSON string value at `path` and copies it as a null-terminated C str
 | `outLen` | out (opt) | `size_t *` | If not `NULL`, receives the string length (excluding null terminator). |
 
 **Returns:** `true` if a string value was found at `path` and copied into `out`; `false` otherwise.
-
-<a id="ex-getstring"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -345,8 +339,6 @@ Finds a UBJSON float32 (`d`) or float64 (`D`) value at `path` and copies it to `
 
 **Returns:** `true` if a matching float or double was found at `path`; `false` otherwise.
 
-<a id="ex-getfloat"></a>
-
 ```c
 bool buildFloat(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -375,8 +367,6 @@ if (SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, buildFloat, NULL))
     }
 }
 ```
-
-<a id="ex-getdouble"></a>
 
 ```c
 bool buildDouble(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
@@ -434,8 +424,6 @@ sequence, and decodes it into `out`. Set `rev` to `true` to reverse byte order a
 
 **Returns:** `true` if a valid hex string was found at `path` and decoded; `false` otherwise.
 
-<a id="ex-gethex"></a>
-
 ```c
 bool buildHex(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -492,8 +480,6 @@ decodes it into `out`.
 
 **Returns:** `true` if a valid Base64 string was found at `path` and decoded; `false` otherwise.
 
-<a id="ex-getbase64"></a>
-
 ```c
 bool buildB64(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -549,8 +535,6 @@ pointer.
 | `outLen` | out | `size_t *` | Receives the number of bytes in the array. Must not be `NULL`. |
 
 **Returns:** `true` if a typed byte array was found at `path` and `*out` was set; `false` otherwise.
-
-<a id="ex-getbytearrayptr"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -628,8 +612,6 @@ if (SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, objFn, NULL))
 }
 ```
 
-<a id="ex-printarray"></a>
-
 ```c
 bool arrFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -681,8 +663,6 @@ element without any type prefix.
 
 **Returns:** `true` if generation succeeded; `false` if the buffer is too small or `fnOpt` returned `false`.
 
-<a id="ex-printarrayopt"></a>
-
 ```c
 /* Write three int32 raw values — no type markers, because the header declares the type */
 bool optFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
@@ -732,8 +712,6 @@ printer callback immediately before the corresponding value.
 
 **Returns:** `true` if the label was written; `false` if the buffer is too small.
 
-<a id="ex-printlabel"></a>
-
 ```c
 bool labelFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -775,8 +753,6 @@ Appends a UBJSON string value (`S`) at the current write offset. In an object, c
 | `inStr` | in | `const char *` | Null-terminated string value to encode. Must not be `NULL`. |
 
 **Returns:** `true` if the string was written; `false` if the buffer is too small.
-
-<a id="ex-printstring"></a>
 
 ```c
 bool strFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
@@ -826,8 +802,6 @@ the type.
 
 **Returns:** `true` if the integer was written; `false` if the buffer is too small.
 
-<a id="ex-printint"></a>
-
 ```c
 bool intFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -872,8 +846,6 @@ Append a 32-bit float (`d`) or 64-bit double (`D`) value in UBJSON encoding. In 
 
 **Returns:** `true` if the value was written; `false` if the buffer is too small.
 
-<a id="ex-printfloat"></a>
-
 ```c
 bool floatFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -892,8 +864,6 @@ size_t  end;
 SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, floatFn, NULL);
 /* buf contains {"ratio":0.5} as float32 */
 ```
-
-<a id="ex-printdouble"></a>
 
 ```c
 bool dblFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
@@ -959,8 +929,6 @@ SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, trueFn, NULL);
 /* buf contains {"active":true} */
 ```
 
-<a id="ex-printfalse"></a>
-
 ```c
 bool falseFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -979,8 +947,6 @@ size_t  end;
 SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, falseFn, NULL);
 /* buf contains {"enabled":false} */
 ```
-
-<a id="ex-printnull"></a>
 
 ```c
 bool nullFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
@@ -1027,8 +993,6 @@ string value. Set `rev` to `true` to reverse byte order before encoding.
 
 **Returns:** `true` if the hex string was written; `false` if the buffer is too small.
 
-<a id="ex-printhex"></a>
-
 ```c
 bool hexFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
 {
@@ -1072,8 +1036,6 @@ Encodes the binary data at `in` as a Base64 string and appends it as a UBJSON st
 | `inLen` | in | `size_t` | Number of bytes in `in`. |
 
 **Returns:** `true` if the Base64 string was written; `false` if the buffer is too small.
-
-<a id="ex-printbase64"></a>
 
 ```c
 bool b64Fn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)

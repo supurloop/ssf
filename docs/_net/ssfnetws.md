@@ -129,11 +129,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 <a id="functions"></a>
 
-| | Function | Description |
-|---|---|---|
-| [e.g.](#ex-init) | [`void SSFNetWSInit(ws, inner, pathStr, fieldsOpt, fieldsOptLen)`](#ssfnetwsinit) | Initialize a session over an inner transport |
-| | [`void SSFNetWSDeInit(ws)`](#ssfnetwsdeinit) | Close and wipe the session |
-| | [`SSFNetWSState_t SSFNetWSGetState(ws)`](#ssfnetwsgetstate) | Connection state |
+| Function | Description |
+|---|---|
+| [`void SSFNetWSInit(ws, inner, pathStr, fieldsOpt, fieldsOptLen)`](#ssfnetwsinit) | Initialize a session over an inner transport |
+| [`void SSFNetWSDeInit(ws)`](#ssfnetwsdeinit) | Close and wipe the session |
+| [`SSFNetWSState_t SSFNetWSGetState(ws)`](#ssfnetwsgetstate) | Connection state |
 
 The transport operations themselves are reached through `ws->transport` and follow
 [`ssfnet.h`](../../_net/ssfnet.h).
@@ -163,8 +163,6 @@ Asserts if the session is already initialized, if `inner` or any of its six oper
 if `pathStr` is NULL, or if `fieldsOptLen` is non-zero with `fieldsOpt` NULL.
 
 **Returns:** Nothing.
-
-<a id="ex-init"></a>
 
 **Example:**
 

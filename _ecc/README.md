@@ -101,10 +101,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 ### Functions
 
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-encode) | [`void SSFRSEncode(msg, msgLen, eccBuf, eccBufSize, eccBufLen, eccNumBytes, chunkSize)`](#ssfrsencode) | Encode a message and write ECC bytes to a separate buffer |
-| [e.g.](#ex-decode) | [`bool SSFRSDecode(msg, msgSize, msgLen, chunkSyms, chunkSize)`](#ssfrsdecode) | Correct errors in a received message-plus-ECC buffer in place |
+| Function | Description |
+|----------|-------------|
+| [`void SSFRSEncode(msg, msgLen, eccBuf, eccBufSize, eccBufLen, eccNumBytes, chunkSize)`](#ssfrsencode) | Encode a message and write ECC bytes to a separate buffer |
+| [`bool SSFRSDecode(msg, msgSize, msgLen, chunkSyms, chunkSize)`](#ssfrsdecode) | Correct errors in a received message-plus-ECC buffer in place |
 
 <a id="function-reference"></a>
 
@@ -135,8 +135,6 @@ Transmit `msg` followed by `eccBuf[0..*eccBufLen-1]` to the receiver.
 | `chunkSize` | in | `uint8_t` | Message bytes per chunk; must be `> 0`, `<= SSF_RS_MAX_CHUNK_SIZE`, and `chunkSize + eccNumBytes <= 254`. |
 
 **Returns:** Nothing (always succeeds).
-
-<a id="ex-encode"></a>
 
 **Example:**
 
@@ -189,8 +187,6 @@ converge on an incorrect solution without returning `false`.
 **Returns:** `true` if error correction succeeded and `msg[0..*msgLen-1]` contains the
 recovered message; `false` if any chunk had more errors than `chunkSyms / 2`, in which case
 the buffer contents are undefined. Always follow a `true` return with a CRC integrity check.
-
-<a id="ex-decode"></a>
 
 **Example:**
 

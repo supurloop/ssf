@@ -210,33 +210,33 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ### Decoder — Cursor Operations
 
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-walk) | [`bool SSFASN1DecGetTLV(cursor, tagOut, valueOut, valueLenOut, next)`](#ssfasn1decgettlv) | Read tag + value pointer + value length; advance cursor past the whole TLV |
-| [e.g.](#ex-walk) | [`bool SSFASN1DecOpenConstructed(cursor, expectedTag, inner, next)`](#ssfasn1decopenconstructed) | Verify tag and descend into a SEQUENCE / SET / context-tagged element |
-| [e.g.](#ex-peek) | [`bool SSFASN1DecPeekTag(cursor, tagOut)`](#ssfasn1decpeektag) | Read the tag without advancing |
-| [e.g.](#ex-skip) | [`bool SSFASN1DecSkip(cursor, next)`](#ssfasn1decskip) | Advance past one TLV without decoding its value |
-| [e.g.](#ex-skip) | [`bool SSFASN1DecIsEmpty(cursor)`](#ssfasn1decisempty) | Returns true if the cursor has no remaining bytes |
+| Function | Description |
+|----------|-------------|
+| [`bool SSFASN1DecGetTLV(cursor, tagOut, valueOut, valueLenOut, next)`](#ssfasn1decgettlv) | Read tag + value pointer + value length; advance cursor past the whole TLV |
+| [`bool SSFASN1DecOpenConstructed(cursor, expectedTag, inner, next)`](#ssfasn1decopenconstructed) | Verify tag and descend into a SEQUENCE / SET / context-tagged element |
+| [`bool SSFASN1DecPeekTag(cursor, tagOut)`](#ssfasn1decpeektag) | Read the tag without advancing |
+| [`bool SSFASN1DecSkip(cursor, next)`](#ssfasn1decskip) | Advance past one TLV without decoding its value |
+| [`bool SSFASN1DecIsEmpty(cursor)`](#ssfasn1decisempty) | Returns true if the cursor has no remaining bytes |
 
 <a id="functions-decode-prim"></a>
 
 ### Decoder — Primitive Types
 
-| | Function | Description |
-|---|----------|-------------|
-| | [`bool SSFASN1DecGetBool(cursor, valOut, next)`](#ssfasn1decgetbool) | Decode BOOLEAN |
-| | [`bool SSFASN1DecGetInt(cursor, intBufOut, intLenOut, next)`](#ssfasn1decgetint) | Decode INTEGER as a pointer into the source bytes |
-| | [`bool SSFASN1DecGetIntU64(cursor, valOut, next)`](#ssfasn1decgetintu64) | Decode INTEGER as a `uint64_t` |
-| | [`bool SSFASN1DecGetUInt(cursor, uintBufOut, uintLenOut, next)`](#ssfasn1decgetuint) | Decode a non-negative INTEGER as its magnitude bytes |
-| | [`bool SSFASN1DecGetBitString(cursor, bitsOut, bitsLenOut, unusedBitsOut, next)`](#ssfasn1decgetbitstring) | Decode BIT STRING — pointer + length + unused-bit count |
-| | [`bool SSFASN1DecGetOctetString(cursor, octetsOut, octetsLenOut, next)`](#ssfasn1decgetoctetstring) | Decode OCTET STRING |
-| | [`bool SSFASN1DecGetNull(cursor, next)`](#ssfasn1decgetnull) | Decode NULL |
-| [e.g.](#ex-oid) | [`bool SSFASN1DecGetOID(cursor, oidArcsOut, oidArcsSize, oidArcsLenOut, next)`](#ssfasn1decgetoid) | Decode OID into an arc array |
-| | [`bool SSFASN1DecGetOIDRaw(cursor, oidRawOut, oidRawLenOut, next)`](#ssfasn1decgetoidraw) | Get OID body bytes for byte-level comparison |
-| [e.g.](#ex-string) | [`bool SSFASN1DecGetString(cursor, strOut, strLenOut, strTagOutOpt, next)`](#ssfasn1decgetstring) | Decode any of the six DirectoryString variants |
-| [e.g.](#ex-time) | [`bool SSFASN1DecGetTime(cursor, unixSecOut, next)`](#ssfasn1decgettime) | Decode UTCTime or GeneralizedTime → Unix seconds |
-| | [`bool SSFASN1DecGetDate(cursor, unixSecOut, next)`](#ssfasn1decgetdate) | Decode DATE (universal 31) → Unix seconds at midnight UTC |
-| | [`bool SSFASN1DecGetDateTime(cursor, unixSecOut, next)`](#ssfasn1decgetdatetime) | Decode DATE-TIME (universal 33) → Unix seconds |
+| Function | Description |
+|----------|-------------|
+| [`bool SSFASN1DecGetBool(cursor, valOut, next)`](#ssfasn1decgetbool) | Decode BOOLEAN |
+| [`bool SSFASN1DecGetInt(cursor, intBufOut, intLenOut, next)`](#ssfasn1decgetint) | Decode INTEGER as a pointer into the source bytes |
+| [`bool SSFASN1DecGetIntU64(cursor, valOut, next)`](#ssfasn1decgetintu64) | Decode INTEGER as a `uint64_t` |
+| [`bool SSFASN1DecGetUInt(cursor, uintBufOut, uintLenOut, next)`](#ssfasn1decgetuint) | Decode a non-negative INTEGER as its magnitude bytes |
+| [`bool SSFASN1DecGetBitString(cursor, bitsOut, bitsLenOut, unusedBitsOut, next)`](#ssfasn1decgetbitstring) | Decode BIT STRING — pointer + length + unused-bit count |
+| [`bool SSFASN1DecGetOctetString(cursor, octetsOut, octetsLenOut, next)`](#ssfasn1decgetoctetstring) | Decode OCTET STRING |
+| [`bool SSFASN1DecGetNull(cursor, next)`](#ssfasn1decgetnull) | Decode NULL |
+| [`bool SSFASN1DecGetOID(cursor, oidArcsOut, oidArcsSize, oidArcsLenOut, next)`](#ssfasn1decgetoid) | Decode OID into an arc array |
+| [`bool SSFASN1DecGetOIDRaw(cursor, oidRawOut, oidRawLenOut, next)`](#ssfasn1decgetoidraw) | Get OID body bytes for byte-level comparison |
+| [`bool SSFASN1DecGetString(cursor, strOut, strLenOut, strTagOutOpt, next)`](#ssfasn1decgetstring) | Decode any of the six DirectoryString variants |
+| [`bool SSFASN1DecGetTime(cursor, unixSecOut, next)`](#ssfasn1decgettime) | Decode UTCTime or GeneralizedTime → Unix seconds |
+| [`bool SSFASN1DecGetDate(cursor, unixSecOut, next)`](#ssfasn1decgetdate) | Decode DATE (universal 31) → Unix seconds at midnight UTC |
+| [`bool SSFASN1DecGetDateTime(cursor, unixSecOut, next)`](#ssfasn1decgetdatetime) | Decode DATE-TIME (universal 33) → Unix seconds |
 
 <a id="functions-encode"></a>
 
@@ -245,23 +245,23 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 All encoders return `true` on success and write the byte count to `*bytesWritten`. Pass
 `bufOpt == NULL`, `bufOptSize == 0` to measure without writing.
 
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-encode) | [`bool SSFASN1EncTagLen(bufOpt, bufOptSize, tag, contentLen, bytesWritten)`](#ssfasn1enctaglen) | Emit just the T+L bytes; caller writes the V separately |
-| | [`bool SSFASN1EncBool(bufOpt, bufOptSize, val, bytesWritten)`](#ssfasn1encbool) | Encode BOOLEAN |
-| | [`bool SSFASN1EncInt(bufOpt, bufOptSize, intBuf, intLen, bytesWritten)`](#ssfasn1encint) | Encode INTEGER from raw bytes |
-| | [`bool SSFASN1EncUInt(bufOpt, bufOptSize, magBuf, magLen, bytesWritten)`](#ssfasn1encuint) | Encode INTEGER from an unsigned big-endian magnitude |
-| | [`bool SSFASN1EncIntU64(bufOpt, bufOptSize, val, bytesWritten)`](#ssfasn1encintu64) | Encode INTEGER from a `uint64_t` |
-| | [`bool SSFASN1EncBitString(bufOpt, bufOptSize, bits, bitsLen, unusedBits, bytesWritten)`](#ssfasn1encbitstring) | Encode BIT STRING |
-| | [`bool SSFASN1EncOctetString(bufOpt, bufOptSize, octets, octetsLen, bytesWritten)`](#ssfasn1encoctetstring) | Encode OCTET STRING |
-| | [`bool SSFASN1EncNull(bufOpt, bufOptSize, bytesWritten)`](#ssfasn1encnull) | Encode NULL |
-| | [`bool SSFASN1EncOIDRaw(bufOpt, bufOptSize, oidRaw, oidRawLen, bytesWritten)`](#ssfasn1encoidraw) | Encode OID from raw DER body bytes |
-| | [`bool SSFASN1EncString(bufOpt, bufOptSize, strTag, str, strLen, bytesWritten)`](#ssfasn1encstring) | Encode any of the six string variants |
-| | [`bool SSFASN1EncUTCTime(bufOpt, bufOptSize, unixSec, bytesWritten)`](#ssfasn1encutctime) | Encode UTCTime from Unix seconds |
-| | [`bool SSFASN1EncGeneralizedTime(bufOpt, bufOptSize, unixSec, bytesWritten)`](#ssfasn1encgeneralizedtime) | Encode GeneralizedTime from Unix seconds |
-| | [`bool SSFASN1EncDate(bufOpt, bufOptSize, unixSec, bytesWritten)`](#ssfasn1encdate) | Encode DATE (universal 31) — sub-day truncated to midnight UTC |
-| | [`bool SSFASN1EncDateTime(bufOpt, bufOptSize, unixSec, bytesWritten)`](#ssfasn1encdatetime) | Encode DATE-TIME (universal 33) UTC |
-| [e.g.](#ex-encode) | [`bool SSFASN1EncWrap(bufOpt, bufOptSize, tag, content, contentLen, bytesWritten)`](#ssfasn1encwrap) | Wrap an already-encoded inner blob with a constructed-type T+L header |
+| Function | Description |
+|----------|-------------|
+| [`bool SSFASN1EncTagLen(bufOpt, bufOptSize, tag, contentLen, bytesWritten)`](#ssfasn1enctaglen) | Emit just the T+L bytes; caller writes the V separately |
+| [`bool SSFASN1EncBool(bufOpt, bufOptSize, val, bytesWritten)`](#ssfasn1encbool) | Encode BOOLEAN |
+| [`bool SSFASN1EncInt(bufOpt, bufOptSize, intBuf, intLen, bytesWritten)`](#ssfasn1encint) | Encode INTEGER from raw bytes |
+| [`bool SSFASN1EncUInt(bufOpt, bufOptSize, magBuf, magLen, bytesWritten)`](#ssfasn1encuint) | Encode INTEGER from an unsigned big-endian magnitude |
+| [`bool SSFASN1EncIntU64(bufOpt, bufOptSize, val, bytesWritten)`](#ssfasn1encintu64) | Encode INTEGER from a `uint64_t` |
+| [`bool SSFASN1EncBitString(bufOpt, bufOptSize, bits, bitsLen, unusedBits, bytesWritten)`](#ssfasn1encbitstring) | Encode BIT STRING |
+| [`bool SSFASN1EncOctetString(bufOpt, bufOptSize, octets, octetsLen, bytesWritten)`](#ssfasn1encoctetstring) | Encode OCTET STRING |
+| [`bool SSFASN1EncNull(bufOpt, bufOptSize, bytesWritten)`](#ssfasn1encnull) | Encode NULL |
+| [`bool SSFASN1EncOIDRaw(bufOpt, bufOptSize, oidRaw, oidRawLen, bytesWritten)`](#ssfasn1encoidraw) | Encode OID from raw DER body bytes |
+| [`bool SSFASN1EncString(bufOpt, bufOptSize, strTag, str, strLen, bytesWritten)`](#ssfasn1encstring) | Encode any of the six string variants |
+| [`bool SSFASN1EncUTCTime(bufOpt, bufOptSize, unixSec, bytesWritten)`](#ssfasn1encutctime) | Encode UTCTime from Unix seconds |
+| [`bool SSFASN1EncGeneralizedTime(bufOpt, bufOptSize, unixSec, bytesWritten)`](#ssfasn1encgeneralizedtime) | Encode GeneralizedTime from Unix seconds |
+| [`bool SSFASN1EncDate(bufOpt, bufOptSize, unixSec, bytesWritten)`](#ssfasn1encdate) | Encode DATE (universal 31) — sub-day truncated to midnight UTC |
+| [`bool SSFASN1EncDateTime(bufOpt, bufOptSize, unixSec, bytesWritten)`](#ssfasn1encdatetime) | Encode DATE-TIME (universal 33) UTC |
+| [`bool SSFASN1EncWrap(bufOpt, bufOptSize, tag, content, contentLen, bytesWritten)`](#ssfasn1encwrap) | Wrap an already-encoded inner blob with a constructed-type T+L header |
 
 <a id="function-reference"></a>
 
@@ -310,8 +310,6 @@ the cursor is empty or the tag and length header cannot be read (including tag `
 does not check that the content fits in the buffer, so `true` does not mean the element
 decodes; always check the result of the decoder or `SSFASN1DecSkip()` that follows.
 
-<a id="ex-peek"></a>
-
 **Example (peek for OPTIONAL field):**
 
 <!-- doccheck: body -->
@@ -345,8 +343,6 @@ bool SSFASN1DecIsEmpty(const SSFASN1Cursor_t *cursor);
 ```
 Returns `true` when `cursor->bufLen == 0` — i.e., the cursor has no remaining bytes to
 parse. Use this to terminate a SEQUENCE-walking loop.
-
-<a id="ex-walk"></a>
 
 **Example (walk a SEQUENCE):**
 
@@ -387,8 +383,6 @@ while (!SSFASN1DecIsEmpty(&inner))
     }
 }
 ```
-
-<a id="ex-skip"></a>
 
 The same example shows the `Skip` and `IsEmpty` patterns.
 
@@ -488,8 +482,6 @@ Returns a pointer + length to the OID body (the DER bytes after the T and L). Us
 when comparing against a known OID (e.g., `id-rsaEncryption`) byte-for-byte without
 allocating arc storage.
 
-<a id="ex-oid"></a>
-
 **Example (OID compare):**
 
 <!-- doccheck: body -->
@@ -526,8 +518,6 @@ six tag types matched, so the caller can re-encode in the same type. Returns `fa
 body its type cannot hold: an odd-length BMPString, a UniversalString whose length is not a
 multiple of 4, or a NUL byte in a UTF-8, Printable, IA5 or T61 string. Character sets (for
 example PrintableString's) and UTF-8 well-formedness are not checked.
-
-<a id="ex-string"></a>
 
 **Example:**
 
@@ -569,8 +559,6 @@ by IEEE 802.1AR device certificates) decode. Such times are still fully validate
 in month with the Gregorian leap-year rule, hour, minute, second, trailing `Z`), but every one
 of them maps to the same value, so two post-2199 times compare equal. `SSF_ASN1_TIME_FAR_FUTURE`
 is above the encoders' range, so passing it back to an encoder returns `false`.
-
-<a id="ex-time"></a>
 
 **Example:**
 
@@ -745,8 +733,6 @@ header. Useful as the final step of building a SEQUENCE: encode each child into 
 contiguous buffer, then call `EncWrap` to prepend the sequence T + L. `content` may overlap
 `bufOpt` (for example, children already encoded at `&bufOpt[n]`): the content is moved into place
 before the header is written.
-
-<a id="ex-encode"></a>
 
 **Example (build a SEQUENCE { INTEGER, OCTET STRING }):**
 

@@ -85,6 +85,41 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfgobj--generic-object-beta) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|---------|-------------|
+| [`bool SSFGObjInit(gobj, maxChildren)`](#ssfgobjinit) | Allocate and initialize a new node |
+| [`void SSFGObjDeInit(gobj)`](#ssfgobjdeinit) | Free a node and all its children |
+| [`bool SSFGObjSetLabel(gobj, labelCStrOpt)`](#ssfgobjsetlabel) | Set or clear the node's label |
+| [`bool SSFGObjGetLabel(gobj, labelCStrOut, labelCStrOutSize)`](#ssfgobjgetlabel) | Copy the node's label into a buffer |
+| [`SSFObjType_t SSFGObjGetType(gobj)`](#ssfgobjgettype) | Return the node's current value type |
+| [`size_t SSFGObjGetSize(gobj)`](#ssfgobjgetsize) | Return the size of the node's stored value |
+| [`bool SSFGObjSetNone(gobj)`](#ssfgobjsetnone) | Clear the node's value (set type to NONE) |
+| [`bool SSFGObjSetString(gobj, valueCStr)`](#ssfgobjsetstring) | Store a string value |
+| [`bool SSFGObjGetString(gobj, valueCStrOut, valueCStrOutSize)`](#ssfgobjgetstring) | Copy the node's string value |
+| [`bool SSFGObjSetInt(gobj, value)`](#ssfgobjsetint) | Store a signed 64-bit integer |
+| [`bool SSFGObjGetInt(gobj, valueOut)`](#ssfgobjgetint) | Read the node's signed 64-bit integer |
+| [`bool SSFGObjSetUInt(gobj, value)`](#ssfgobjsetuint) | Store an unsigned 64-bit integer |
+| [`bool SSFGObjGetUInt(gobj, valueOut)`](#ssfgobjgetuint) | Read the node's unsigned 64-bit integer |
+| [`bool SSFGObjSetFloat(gobj, value)`](#ssfgobjsetfloat) | Store a double-precision float |
+| [`bool SSFGObjGetFloat(gobj, valueOut)`](#ssfgobjgetfloat) | Read the node's double-precision float |
+| [`bool SSFGObjSetBool(gobj, value)`](#ssfgobjsetbool) | Store a boolean |
+| [`bool SSFGObjGetBool(gobj, valueOut)`](#ssfgobjgetbool) | Read the node's boolean |
+| [`bool SSFGObjSetBin(gobj, value, valueLen)`](#ssfgobjsetbin) | Store a binary byte array |
+| [`bool SSFGObjGetBin(gobj, valueOut, valueSize, valueLenOutOpt)`](#ssfgobjgetbin) | Copy the node's binary value |
+| [`bool SSFGObjSetNull(gobj)`](#ssfgobjsetnull) | Set the node's type to NULL |
+| [`bool SSFGObjSetObject(gobj)`](#ssfgobjsetobject) | Set the node's type to OBJECT container |
+| [`bool SSFGObjSetArray(gobj)`](#ssfgobjsetarray) | Set the node's type to ARRAY container |
+| [`bool SSFGObjInsertChild(gobjParent, gobjChild)`](#ssfgobjinsertchild) | Append a child node to a container |
+| [`bool SSFGObjRemoveChild(gobjParent, gobjChild)`](#ssfgobjremovechild) | Remove a child node from a container |
+| [`bool SSFGObjGetObjectLen(gobj, numChildrenOut)`](#ssfgobjgetobjectlen) | Return the number of children of an OBJECT node |
+| [`bool SSFGObjGetArrayLen(gobj, numChildrenOut)`](#ssfgobjgetarraylen) | Return the number of elements of an ARRAY node |
+| [`bool SSFGObjFindPath(gobjRoot, path, gobjParentOut, gobjChildOut)`](#ssfgobjfindpath) | Locate a descendant by label path |
+| [`bool SSFGObjIterate(gobj, iterateCallback)`](#ssfgobjiterate) | Depth-first traversal of a subtree |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -109,41 +144,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_OBJ_TYPE_OBJECT` | Structured object container with named children |
 | `SSF_OBJ_TYPE_ARRAY` | Ordered array container |
 
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|---------|-------------|
-| [e.g.](#ex-init) | [`bool SSFGObjInit(gobj, maxChildren)`](#ssfgobjinit) | Allocate and initialize a new node |
-| [e.g.](#ex-deinit) | [`void SSFGObjDeInit(gobj)`](#ssfgobjdeinit) | Free a node and all its children |
-| [e.g.](#ex-setlabel) | [`bool SSFGObjSetLabel(gobj, labelCStrOpt)`](#ssfgobjsetlabel) | Set or clear the node's label |
-| [e.g.](#ex-getlabel) | [`bool SSFGObjGetLabel(gobj, labelCStrOut, labelCStrOutSize)`](#ssfgobjgetlabel) | Copy the node's label into a buffer |
-| [e.g.](#ex-gettype) | [`SSFObjType_t SSFGObjGetType(gobj)`](#ssfgobjgettype) | Return the node's current value type |
-| [e.g.](#ex-getsize) | [`size_t SSFGObjGetSize(gobj)`](#ssfgobjgetsize) | Return the size of the node's stored value |
-| [e.g.](#ex-setnone) | [`bool SSFGObjSetNone(gobj)`](#ssfgobjsetnone) | Clear the node's value (set type to NONE) |
-| [e.g.](#ex-setstring) | [`bool SSFGObjSetString(gobj, valueCStr)`](#ssfgobjsetstring) | Store a string value |
-| [e.g.](#ex-getstring) | [`bool SSFGObjGetString(gobj, valueCStrOut, valueCStrOutSize)`](#ssfgobjgetstring) | Copy the node's string value |
-| [e.g.](#ex-setint) | [`bool SSFGObjSetInt(gobj, value)`](#ssfgobjsetint) | Store a signed 64-bit integer |
-| [e.g.](#ex-getint) | [`bool SSFGObjGetInt(gobj, valueOut)`](#ssfgobjgetint) | Read the node's signed 64-bit integer |
-| [e.g.](#ex-setuint) | [`bool SSFGObjSetUInt(gobj, value)`](#ssfgobjsetuint) | Store an unsigned 64-bit integer |
-| [e.g.](#ex-getuint) | [`bool SSFGObjGetUInt(gobj, valueOut)`](#ssfgobjgetuint) | Read the node's unsigned 64-bit integer |
-| [e.g.](#ex-setfloat) | [`bool SSFGObjSetFloat(gobj, value)`](#ssfgobjsetfloat) | Store a double-precision float |
-| [e.g.](#ex-getfloat) | [`bool SSFGObjGetFloat(gobj, valueOut)`](#ssfgobjgetfloat) | Read the node's double-precision float |
-| [e.g.](#ex-setbool) | [`bool SSFGObjSetBool(gobj, value)`](#ssfgobjsetbool) | Store a boolean |
-| [e.g.](#ex-getbool) | [`bool SSFGObjGetBool(gobj, valueOut)`](#ssfgobjgetbool) | Read the node's boolean |
-| [e.g.](#ex-setbin) | [`bool SSFGObjSetBin(gobj, value, valueLen)`](#ssfgobjsetbin) | Store a binary byte array |
-| [e.g.](#ex-getbin) | [`bool SSFGObjGetBin(gobj, valueOut, valueSize, valueLenOutOpt)`](#ssfgobjgetbin) | Copy the node's binary value |
-| [e.g.](#ex-setnull) | [`bool SSFGObjSetNull(gobj)`](#ssfgobjsetnull) | Set the node's type to NULL |
-| [e.g.](#ex-setobject) | [`bool SSFGObjSetObject(gobj)`](#ssfgobjsetobject) | Set the node's type to OBJECT container |
-| [e.g.](#ex-setarray) | [`bool SSFGObjSetArray(gobj)`](#ssfgobjsetarray) | Set the node's type to ARRAY container |
-| [e.g.](#ex-insertchild) | [`bool SSFGObjInsertChild(gobjParent, gobjChild)`](#ssfgobjinsertchild) | Append a child node to a container |
-| [e.g.](#ex-removechild) | [`bool SSFGObjRemoveChild(gobjParent, gobjChild)`](#ssfgobjremovechild) | Remove a child node from a container |
-| [e.g.](#ex-getobjectlen) | [`bool SSFGObjGetObjectLen(gobj, numChildrenOut)`](#ssfgobjgetobjectlen) | Return the number of children of an OBJECT node |
-| [e.g.](#ex-getarraylen) | [`bool SSFGObjGetArrayLen(gobj, numChildrenOut)`](#ssfgobjgetarraylen) | Return the number of elements of an ARRAY node |
-| [e.g.](#ex-findpath) | [`bool SSFGObjFindPath(gobjRoot, path, gobjParentOut, gobjChildOut)`](#ssfgobjfindpath) | Locate a descendant by label path |
-| [e.g.](#ex-iterate) | [`bool SSFGObjIterate(gobj, iterateCallback)`](#ssfgobjiterate) | Depth-first traversal of a subtree |
-
 <a id="function-reference"></a>
 
 ## [↑](#ssfgobj--generic-object-beta) Function Reference
@@ -165,8 +165,6 @@ Allocates and initializes a new generic object node via `malloc`. The node start
 | `maxChildren` | in | `uint16_t` | Maximum number of direct children this node may hold. Pass `0` for leaf nodes. Pass the expected child count for container nodes — [`SSFGObjInsertChild()`](#ssfgobjinsertchild) returns `false` for nodes initialized with `0`. |
 
 **Returns:** `true` if the node was allocated and initialized; `false` if `malloc` failed.
-
-<a id="ex-init"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -229,8 +227,6 @@ the label without error.
 
 **Returns:** `true` if the label was set or cleared; `false` if `malloc` failed when setting.
 
-<a id="ex-setlabel"></a>
-
 <!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
@@ -265,8 +261,6 @@ Copies the node's label into `labelCStrOut`.
 
 **Returns:** `true` if the label was copied; `false` if no label is set or the buffer is too small.
 
-<a id="ex-getlabel"></a>
-
 <!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
@@ -299,8 +293,6 @@ Returns the value type currently held by the node as set by the most recent `SSF
 | `gobj` | in | [`SSFGObj_t *`](#type-ssfgobj-t) | Pointer to the node. Must not be `NULL`. |
 
 **Returns:** The current [`SSFObjType_t`](#type-ssfobjtype-t) of the node.
-
-<a id="ex-gettype"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -335,8 +327,6 @@ is `0`.
 
 **Returns:** Size in bytes of the stored value, or `0` for valueless types.
 
-<a id="ex-getsize"></a>
-
 <!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
@@ -366,8 +356,6 @@ initial state of every freshly allocated node.
 | `gobj` | in | [`SSFGObj_t *`](#type-ssfgobj-t) | Pointer to the node. Must not be `NULL`. |
 
 **Returns:** `true` always.
-
-<a id="ex-setnone"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -399,8 +387,6 @@ Stores a copy of `valueCStr` in the node. The node's type becomes `SSF_OBJ_TYPE_
 | `valueCStr` | in | `SSFCStrIn_t` | Null-terminated string to store. Must not be `NULL`. |
 
 **Returns:** `true` if the value was stored; `false` if `malloc` failed.
-
-<a id="ex-setstring"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -436,8 +422,6 @@ Copies the node's string value into `valueCStrOut`.
 **Returns:** `true` if the string was copied; `false` if the node type is not `SSF_OBJ_TYPE_STR`
 or the buffer is too small.
 
-<a id="ex-getstring"></a>
-
 <!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
@@ -471,8 +455,6 @@ Stores a signed 64-bit integer. The node's type becomes `SSF_OBJ_TYPE_INT`.
 | `value` | in | `int64_t` | Signed integer value to store. |
 
 **Returns:** `true` if the value was stored; `false` if `malloc` failed.
-
-<a id="ex-setint"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -542,8 +524,6 @@ Stores an unsigned 64-bit integer. The node's type becomes `SSF_OBJ_TYPE_UINT`.
 
 **Returns:** `true` if the value was stored; `false` if `malloc` failed.
 
-<a id="ex-setuint"></a>
-
 <!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
@@ -575,8 +555,6 @@ Reads the node's unsigned 64-bit integer value.
 | `valueOut` | out | `uint64_t *` | Receives the unsigned integer value. Must not be `NULL`. |
 
 **Returns:** `true` if the value was read; `false` if the node type is not `SSF_OBJ_TYPE_UINT`.
-
-<a id="ex-getuint"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -612,8 +590,6 @@ Stores a double-precision floating-point value. The node's type becomes `SSF_OBJ
 
 **Returns:** `true` if the value was stored; `false` if `malloc` failed.
 
-<a id="ex-setfloat"></a>
-
 <!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
@@ -645,8 +621,6 @@ Reads the node's double-precision float value.
 | `valueOut` | out | `double *` | Receives the float value. Must not be `NULL`. |
 
 **Returns:** `true` if the value was read; `false` if the node type is not `SSF_OBJ_TYPE_FLOAT`.
-
-<a id="ex-getfloat"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -682,8 +656,6 @@ Stores a boolean value. The node's type becomes `SSF_OBJ_TYPE_BOOL`.
 
 **Returns:** `true` if the value was stored; `false` if `malloc` failed.
 
-<a id="ex-setbool"></a>
-
 <!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
@@ -715,8 +687,6 @@ Reads the node's boolean value.
 | `valueOut` | out | `bool *` | Receives the boolean value. Must not be `NULL`. |
 
 **Returns:** `true` if the value was read; `false` if the node type is not `SSF_OBJ_TYPE_BOOL`.
-
-<a id="ex-getbool"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -753,8 +723,6 @@ may be `0` to store an empty binary node.
 | `valueLen` | in | `size_t` | Number of bytes to copy. May be `0`. |
 
 **Returns:** `true` if the value was stored; `false` if `malloc` failed.
-
-<a id="ex-setbin"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -793,8 +761,6 @@ Copies the node's binary value into `valueOut`.
 **Returns:** `true` if the data was copied; `false` if the node type is not `SSF_OBJ_TYPE_BIN` or
 `valueSize` is too small.
 
-<a id="ex-getbin"></a>
-
 <!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
@@ -831,8 +797,6 @@ Sets the node's type to `SSF_OBJ_TYPE_NULL`, representing an explicit null value
 
 **Returns:** `true` always.
 
-<a id="ex-setnull"></a>
-
 <!-- doccheck: body -->
 ```c
 SSFGObj_t *g = NULL;
@@ -864,8 +828,6 @@ container (analogous to a JSON object `{}`). Call before
 
 **Returns:** `true` always.
 
-<a id="ex-setobject"></a>
-
 <!-- doccheck: body -->
 ```c
 SSFGObj_t *parent = NULL;
@@ -896,8 +858,6 @@ Sets the node's type to `SSF_OBJ_TYPE_ARRAY`, marking it as an ordered child con
 | `gobj` | in | [`SSFGObj_t *`](#type-ssfgobj-t) | Pointer to the node. Must not be `NULL`. |
 
 **Returns:** `true` always.
-
-<a id="ex-setarray"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -931,8 +891,6 @@ initialized with `maxChildren > 0` and its type must be `SSF_OBJ_TYPE_OBJECT` or
 
 **Returns:** `true` if the child was inserted; `false` if the parent's child list is full or was
 never initialized (`maxChildren = 0`).
-
-<a id="ex-insertchild"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -972,8 +930,6 @@ and must either re-insert it or free it with [`SSFGObjDeInit()`](#ssfgobjdeinit)
 | `gobjChild` | in | [`SSFGObj_t *`](#type-ssfgobj-t) | Pointer to the child to remove. Must not be `NULL`. |
 
 **Returns:** `true` if the child was found and removed; `false` otherwise.
-
-<a id="ex-removechild"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -1017,8 +973,6 @@ OBJECT (one initialized with `maxChildren = 0` and then set to OBJECT) is valid 
 **Returns:** `true` if `gobj` is an OBJECT and `*numChildren` has been written with the child
 count; `false` if `gobj` is any other type. On failure `*numChildren` is left unchanged.
 
-<a id="ex-getobjectlen"></a>
-
 <!-- doccheck: body -->
 ```c
 SSFGObj_t *obj = NULL;
@@ -1061,8 +1015,6 @@ ARRAY (one initialized with `maxChildren = 0` and then set to ARRAY) is valid an
 
 **Returns:** `true` if `gobj` is an ARRAY and `*numChildren` has been written with the element
 count; `false` if `gobj` is any other type. On failure `*numChildren` is left unchanged.
-
-<a id="ex-getarraylen"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -1110,8 +1062,6 @@ an element of an array node. The path ends at its first END entry, and
 
 **Returns:** `true` if the path was resolved; `false` if any entry was not found or does not fit
 the tree's shape, or `gobjRoot` is not a container type.
-
-<a id="ex-findpath"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -1162,8 +1112,6 @@ the traversal root to the current node.
 
 **Returns:** `true` if traversal completed; `false` if the nesting depth exceeded
 [`SSF_GOBJ_CONFIG_MAX_IN_DEPTH`](#opt-gobj-max-depth).
-
-<a id="ex-iterate"></a>
 
 ```c
 void myCallback(SSFGObj_t *gobj, SSFLL_t *path)

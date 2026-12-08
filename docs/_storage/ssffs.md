@@ -110,8 +110,6 @@ module uses no heap: all state lives in a caller-owned volume struct.
 
 ## [↑](#ssffs--power-fail-safe-flash-file-system) Usage
 
-<a id="ex-mount"></a>
-
 **Mount, or format a blank device and mount:**
 
 <!-- doccheck: include ssffs.h -->
@@ -131,8 +129,6 @@ bool AppFSStart(void *flashCtx)
     return SSFFSMount(&_appVol, flashCtx, APP_FS_SECTORS, NULL, 0, &outcome);
 }
 ```
-
-<a id="ex-rmw"></a>
 
 **Read, modify and write a configuration file:**
 
@@ -162,8 +158,6 @@ bool AppCfgSetBaud(SSFFSVol_t *vol, uint32_t baud)
     return SSFFSWriteFile(vol, "app.cfg", (const uint8_t *)&cfg, sizeof(cfg), &outcome);
 }
 ```
-
-<a id="ex-idle"></a>
 
 **Reclaim at idle:**
 
@@ -409,6 +403,23 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssffs--power-fail-safe-flash-file-system) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFFSFormat(ctxOpt, sectorCount, keyOpt, keyLen, outcomeOpt)`](#ssffsformat) | Create an empty volume |
+| [`bool SSFFSMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, outcomeOpt)`](#ssffsmount) | Mount a volume |
+| [`void SSFFSUnmount(vol)`](#ssffsunmount) | Unmount a volume |
+| [`void SSFFSStat(vol, stat)`](#ssffsstat) | Space, file count and wear figures |
+| [`bool SSFFSReadFile(vol, nameStr, buf, bufSize, readLen, outcomeOpt)`](#ssffsreadfile) | Read a whole file |
+| [`bool SSFFSWriteFile(vol, nameStr, data, dataLen, outcomeOpt)`](#ssffswritefile) | Create or atomically replace a file |
+| [`bool SSFFSSize(vol, nameStr, fileLen, outcomeOpt)`](#ssffssize) | Size of a file |
+| [`bool SSFFSRemove(vol, nameStr, outcomeOpt)`](#ssffsremove) | Delete a file |
+| [`bool SSFFSListNext(vol, nameStr, nameStrSize, fileLenOpt, outcomeOpt)`](#ssffslistnext) | Next file name in sorted order |
+| [`bool SSFFSReclaim(vol, moreWorkOpt, outcomeOpt)`](#ssffsreclaim) | One reclaim step |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -420,23 +431,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSFFSOutcome_t` | Enum | Call outcome; see the table in [Notes](#notes) |
 | `SSFFSStat_t` | Struct | Space, file count and wear figures from `SSFFSStat()` |
 | `SSFFSVol_t` | Struct | A mounted volume; caller-owned, fields private |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-mount) | [`bool SSFFSFormat(ctxOpt, sectorCount, keyOpt, keyLen, outcomeOpt)`](#ssffsformat) | Create an empty volume |
-| [e.g.](#ex-mount) | [`bool SSFFSMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, outcomeOpt)`](#ssffsmount) | Mount a volume |
-| [e.g.](#ssffsunmount) | [`void SSFFSUnmount(vol)`](#ssffsunmount) | Unmount a volume |
-| [e.g.](#ex-sizing) | [`void SSFFSStat(vol, stat)`](#ssffsstat) | Space, file count and wear figures |
-| [e.g.](#ex-rmw) | [`bool SSFFSReadFile(vol, nameStr, buf, bufSize, readLen, outcomeOpt)`](#ssffsreadfile) | Read a whole file |
-| [e.g.](#ex-rmw) | [`bool SSFFSWriteFile(vol, nameStr, data, dataLen, outcomeOpt)`](#ssffswritefile) | Create or atomically replace a file |
-| [e.g.](#ssffssize) | [`bool SSFFSSize(vol, nameStr, fileLen, outcomeOpt)`](#ssffssize) | Size of a file |
-| [e.g.](#ssffsremove) | [`bool SSFFSRemove(vol, nameStr, outcomeOpt)`](#ssffsremove) | Delete a file |
-| [e.g.](#ssffslistnext) | [`bool SSFFSListNext(vol, nameStr, nameStrSize, fileLenOpt, outcomeOpt)`](#ssffslistnext) | Next file name in sorted order |
-| [e.g.](#ex-idle) | [`bool SSFFSReclaim(vol, moreWorkOpt, outcomeOpt)`](#ssffsreclaim) | One reclaim step |
 
 <a id="function-reference"></a>
 

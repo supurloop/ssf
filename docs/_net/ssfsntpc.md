@@ -400,14 +400,14 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ### Functions
 
-| | Function | Description |
-|-|----------|-------------|
-| [e.g.](#ex-init) | [`void SSFSNTPCInit(dgramTransport, timeFn, timeCtxOpt, eventFnOpt, eventCtxOpt)`](#ssfsntpcinit) | Seeds the generator and registers with ssfsm; STOPPED on return, with no STOPPED event |
-| [e.g.](#ex-deinit) | [`void SSFSNTPCDeInit(void)`](#ssfsntpcdeinit) | Releases the client; only in STOPPED |
-| [e.g.](#ex-start) | [`bool SSFSNTPCStart(opts)`](#ssfsntpcstart) | Starts with a copy of `opts`; `false`, nothing changed, if a value is refused |
-| [e.g.](#ex-stop) | [`void SSFSNTPCStop(void)`](#ssfsntpcstop) | Stops the client; STOPPED is reported when ssfsm handles it |
-| [e.g.](#ex-task) | [`bool SSFSNTPCTask(nextTimeoutOpt)`](#ssfsntpctask) | Pumps transport I/O; `true` if it found something (run the loop again at once) |
-| [e.g.](#ex-getstate) | [`SSFSNTPCState_t SSFSNTPCGetState(void)`](#ssfsntpcgetstate) | Returns the state |
+| Function | Description |
+|----------|-------------|
+| [`void SSFSNTPCInit(dgramTransport, timeFn, timeCtxOpt, eventFnOpt, eventCtxOpt)`](#ssfsntpcinit) | Seeds the generator and registers with ssfsm; STOPPED on return, with no STOPPED event |
+| [`void SSFSNTPCDeInit(void)`](#ssfsntpcdeinit) | Releases the client; only in STOPPED |
+| [`bool SSFSNTPCStart(opts)`](#ssfsntpcstart) | Starts with a copy of `opts`; `false`, nothing changed, if a value is refused |
+| [`void SSFSNTPCStop(void)`](#ssfsntpcstop) | Stops the client; STOPPED is reported when ssfsm handles it |
+| [`bool SSFSNTPCTask(nextTimeoutOpt)`](#ssfsntpctask) | Pumps transport I/O; `true` if it found something (run the loop again at once) |
+| [`SSFSNTPCState_t SSFSNTPCGetState(void)`](#ssfsntpcgetstate) | Returns the state |
 
 <a id="function-reference"></a>
 
@@ -433,8 +433,6 @@ Asserts if already initialized, if the transport or any of its six operations is
 `SSFPortGetEntropy()` fails.
 
 **Returns:** Nothing.
-
-<a id="ex-init"></a>
 
 **Example:**
 
@@ -519,8 +517,6 @@ STOPPED, or if `opts`, `opts->servers` or the host of any of the first `serverCo
 
 **Returns:** `true` if started, `false` if an option was refused.
 
-<a id="ex-start"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -596,8 +592,6 @@ Asserts if not initialized or if called from a callback.
 **Returns:** `true` if it found something or more datagrams may be waiting: run `SSFSMTask()`
 and `SSFSNTPCTask()` again before sleeping. `false` otherwise.
 
-<a id="ex-task"></a>
-
 **Example:** see [Running](#lifecycle).
 
 ---
@@ -617,8 +611,6 @@ until ssfsm handles the stop.
 Asserts if not initialized.
 
 **Returns:** The state.
-
-<a id="ex-getstate"></a>
 
 **Example:**
 

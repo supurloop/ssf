@@ -314,6 +314,22 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 <!-- doccheck: include ssfcms.h -->
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFCMSParse(der, derLen, sdOut)`](#ssfcmsparse) | Zero-copy parse of a `ContentInfo` carrying `SignedData` |
+| [`bool SSFCMSGetDigestAlg(sd, signerIndex, algOut)`](#ssfcmsgetdigestalg) | Digest algorithm a signer used, so the caller can hash the file |
+| [`bool SSFCMSVerifyDigest(sd, digest, digestLen, digestAlg, trustDer, trustDerLen, trustCount, nowUnixSec, resultOut)`](#ssfcmsverifydigest) | Verify against the caller's content digest |
+| [`bool SSFCMSVerifyAttached(sd, trustDer, trustDerLen, trustCount, nowUnixSec, resultOut)`](#ssfcmsverifyattached) | Verify against content carried in the message |
+| [`bool SSFCMSVerifyStreamBegin(ctx, sd, signerIndex, trustDer, trustDerLen, trustCount, nowUnixSec)`](#ssfcmsverifystreambegin) | Start streaming detached content through one signer |
+| [`void SSFCMSVerifyStreamUpdate(ctx, dataOpt, dataLen)`](#ssfcmsverifystreamupdate) | Feed the next chunk of content |
+| [`bool SSFCMSVerifyStreamEnd(ctx, resultOut)`](#ssfcmsverifystreamend) | Finish and report whether the signer verified |
+| [`void SSFCMSVerifyStreamDeInit(ctx)`](#ssfcmsverifystreamdeinit) | Abandon a stream without a result |
+| [`void SSFCMSSetTraceCtx(fnOpt, userCtxOpt)`](#ssfcmssettracectx) | Install the diagnostic trace callback |
+
 ### Types
 
 | Symbol | Kind | Description |
@@ -324,22 +340,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="type-signeddata"></a>`SSFCMSSignedData_t` | Struct | Parsed `SignedData`: `version`; `digestAlgOidRaw[]` / `digestAlgsLen`; `eContentTypeOidRaw`; `hasEContent` with `eContent` / `eContentLen`; `certs[]` / `certsLen`; `signers[]` / `signersLen`. |
 | <a id="type-result"></a>`SSFCMSVerifyResult_t` | Struct | `signerIndex`, `signerSubject` (an [`SSFX509Name_t`](../_codec/ssfx509.md#type-name) into the signer certificate), `hasSigningTime` / `signingTime`, and `hasSignedAttrs`: `true` when the signature covered the signed attributes, `false` when it covered the content itself (see **Accept only the form your signer issues** in [Notes](#notes)). |
 | <a id="type-stream"></a>`SSFCMSStreamContext_t` | Struct | Caller-owned state of one streaming verification; zero it before the first Begin. Its fields are private. |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-verify) | [`bool SSFCMSParse(der, derLen, sdOut)`](#ssfcmsparse) | Zero-copy parse of a `ContentInfo` carrying `SignedData` |
-| [e.g.](#ex-verify) | [`bool SSFCMSGetDigestAlg(sd, signerIndex, algOut)`](#ssfcmsgetdigestalg) | Digest algorithm a signer used, so the caller can hash the file |
-| [e.g.](#ex-verify) | [`bool SSFCMSVerifyDigest(sd, digest, digestLen, digestAlg, trustDer, trustDerLen, trustCount, nowUnixSec, resultOut)`](#ssfcmsverifydigest) | Verify against the caller's content digest |
-| | [`bool SSFCMSVerifyAttached(sd, trustDer, trustDerLen, trustCount, nowUnixSec, resultOut)`](#ssfcmsverifyattached) | Verify against content carried in the message |
-| [e.g.](#ex-stream) | [`bool SSFCMSVerifyStreamBegin(ctx, sd, signerIndex, trustDer, trustDerLen, trustCount, nowUnixSec)`](#ssfcmsverifystreambegin) | Start streaming detached content through one signer |
-| [e.g.](#ex-stream) | [`void SSFCMSVerifyStreamUpdate(ctx, dataOpt, dataLen)`](#ssfcmsverifystreamupdate) | Feed the next chunk of content |
-| [e.g.](#ex-stream) | [`bool SSFCMSVerifyStreamEnd(ctx, resultOut)`](#ssfcmsverifystreamend) | Finish and report whether the signer verified |
-| | [`void SSFCMSVerifyStreamDeInit(ctx)`](#ssfcmsverifystreamdeinit) | Abandon a stream without a result |
-| | [`void SSFCMSSetTraceCtx(fnOpt, userCtxOpt)`](#ssfcmssettracectx) | Install the diagnostic trace callback |
 
 <a id="function-reference"></a>
 
@@ -534,8 +534,6 @@ ML-DSA verification of the content. Zeroes the context.
 | `resultOut` | out | `SSFCMSVerifyResult_t *` | As for [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest); `hasSigningTime` is `false` for a signer without signed attributes. Must not be `NULL`. |
 
 **Returns:** `true` if the signer verifies the streamed content completely; `false` otherwise.
-
-<a id="ex-stream"></a>
 
 ```c
 uint32_t ReadImage(uint8_t *buf, uint32_t bufSize);  /* The application's reader, 0 at the end */

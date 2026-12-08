@@ -109,23 +109,23 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfmatch--pattern-matching) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFMatchStrI(aStr, bStr)`](#ssfmatchstri) | Case-insensitive ASCII string equality |
+| [`bool SSFMatchStrNI(aStr, bStr, len)`](#ssfmatchstrni) | Case-insensitive ASCII equality over at most `len` characters |
+| [`bool SSFMatchGlob(patternStr, str)`](#ssfmatchglob) | Glob match with `*` and `?` |
+| [`bool SSFMatchGlobI(patternStr, str)`](#ssfmatchglobi) | Case-insensitive glob match |
+| [`bool SSFMatchPath(patternStr, pathStr, paramsOutOpt, paramsOutOptSize, numParamsOut)`](#ssfmatchpath) | URI path template match with `{param}` extraction |
+
 ### Types
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="type-param"></a>`SSFMatchParam_t` | Struct | One extracted path parameter: `{ const char *name; uint32_t nameLen; const char *value; uint32_t valueLen; }`. `name` points into the pattern string, `value` into the path string; neither is null-terminated. |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-stri) | [`bool SSFMatchStrI(aStr, bStr)`](#ssfmatchstri) | Case-insensitive ASCII string equality |
-| [e.g.](#ex-strni) | [`bool SSFMatchStrNI(aStr, bStr, len)`](#ssfmatchstrni) | Case-insensitive ASCII equality over at most `len` characters |
-| [e.g.](#ex-glob) | [`bool SSFMatchGlob(patternStr, str)`](#ssfmatchglob) | Glob match with `*` and `?` |
-| [e.g.](#ex-glob) | [`bool SSFMatchGlobI(patternStr, str)`](#ssfmatchglobi) | Case-insensitive glob match |
-| [e.g.](#ex-path) | [`bool SSFMatchPath(patternStr, pathStr, paramsOutOpt, paramsOutOptSize, numParamsOut)`](#ssfmatchpath) | URI path template match with `{param}` extraction |
 
 <a id="function-reference"></a>
 
@@ -149,8 +149,6 @@ HTTP field-name comparison.
 
 **Returns:** `true` if the strings have the same length and are equal under ASCII case folding;
 otherwise `false`.
-
-<a id="ex-stri"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -185,8 +183,6 @@ buffers with an exact-length routine instead.
 **Returns:** `true` if the first `len` characters are equal under ASCII case folding, or both
 strings terminate at the same position before `len`; otherwise `false`.
 
-<a id="ex-strni"></a>
-
 <!-- doccheck: body -->
 ```c
 const char *line = "Host: example.com";
@@ -218,8 +214,6 @@ bracket expressions or escapes. Case-sensitive.
 | `str` | in | `SSFCStrIn_t` | Null-terminated string to test. Must not be `NULL`. |
 
 **Returns:** `true` if the whole of `str` matches `patternStr`; `false` on mismatch.
-
-<a id="ex-glob"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -282,8 +276,6 @@ implementation.
 **Returns:** `true` if `pathStr` matches `patternStr`; `false` on mismatch, a placeholder that
 would bind an empty segment, an unterminated `{`, an empty `{}` placeholder, or a placeholder name
 containing `/`, `{`, `?` or `#`.
-
-<a id="ex-path"></a>
 
 <!-- doccheck: body -->
 ```c

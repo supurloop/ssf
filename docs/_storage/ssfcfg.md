@@ -91,6 +91,17 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfcfg--version-controlled-configuration-storage) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFCfgInit()`](#ssfcfginit) | Initialize the module mutex (thread-safe builds only; `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`) |
+| [`void SSFCfgDeInit()`](#ssfcfgdeinit) | De-initialize the module mutex (thread-safe builds only) |
+| [`bool SSFCfgWrite(data, dataLen, dataId, dataVersion)`](#ssfcfgwrite) | Write versioned configuration data to NV storage with CRC protection |
+| [`dataVersion_t SSFCfgRead(data, datalen, dataSize, dataId)`](#ssfcfgread) | Read configuration data from NV storage; returns the stored version or `SSF_CFG_DATA_VERSION_INVALID` |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -98,17 +109,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-cfg-data-version-invalid"></a>`SSF_CFG_DATA_VERSION_INVALID` | Constant | `-1` — value returned by [`SSFCfgRead()`](#ssfcfgread) when no valid configuration block is found for the given `dataId` |
 | <a id="dataid-t"></a>`dataId_t` | Type (`uint32_t`) | Identifies a configuration block; must be unique per configuration type and map to a distinct NV storage sector |
 | <a id="dataversion-t"></a>`dataVersion_t` | Type (`int16_t`) | Version number for a configuration block; application-defined non-negative values; `SSF_CFG_DATA_VERSION_INVALID` is reserved |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-init) | [`void SSFCfgInit()`](#ssfcfginit) | Initialize the module mutex (thread-safe builds only; `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`) |
-| [e.g.](#ex-deinit) | [`void SSFCfgDeInit()`](#ssfcfgdeinit) | De-initialize the module mutex (thread-safe builds only) |
-| [e.g.](#ex-write) | [`bool SSFCfgWrite(data, dataLen, dataId, dataVersion)`](#ssfcfgwrite) | Write versioned configuration data to NV storage with CRC protection |
-| [e.g.](#ex-read) | [`dataVersion_t SSFCfgRead(data, datalen, dataSize, dataId)`](#ssfcfgread) | Read configuration data from NV storage; returns the stored version or `SSF_CFG_DATA_VERSION_INVALID` |
 
 <a id="function-reference"></a>
 
@@ -127,8 +127,6 @@ Must be called once before any other ssfcfg function in multi-threaded builds. N
 when `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 0`.
 
 **Returns:** Nothing.
-
-<a id="ex-init"></a>
 
 **Example:**
 
@@ -193,8 +191,6 @@ endurance. The sector is erased and rewritten only when the stored content diffe
 **Returns:** `true` if new data was written to NV storage; `false` if the data in NV storage was
 already identical (no write performed).
 
-<a id="ex-write"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -245,8 +241,6 @@ and sets `*datalen` to the number of bytes read. Returns the version stored with
 [`SSF_CFG_DATA_VERSION_INVALID`](#ssf-cfg-data-version-invalid) (`-1`) if no valid block exists
 for `dataId`. Compare the return value against the expected version constant to determine which
 version (if any) was found.
-
-<a id="ex-read"></a>
 
 **Example:**
 

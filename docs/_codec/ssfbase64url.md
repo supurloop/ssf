@@ -92,10 +92,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ### Functions
 
-| | Function / Macro | Description |
-|---|-----------------|-------------|
-| [e.g.](#ex-encode) | [`bool SSFBase64URLEncode(in, inLen, outStr, outStrSize, outStrLen)`](#ssfbase64urlencode) | Encode binary data to an unpadded Base64URL string |
-| [e.g.](#ex-decode) | [`bool SSFBase64URLDecode(inStr, inStrLen, out, outSize, outLen)`](#ssfbase64urldecode) | Strictly decode a padded or unpadded Base64URL string to binary |
+| Function / Macro | Description |
+|-----------------|-------------|
+| [`bool SSFBase64URLEncode(in, inLen, outStr, outStrSize, outStrLen)`](#ssfbase64urlencode) | Encode binary data to an unpadded Base64URL string |
+| [`bool SSFBase64URLDecode(inStr, inStrLen, out, outSize, outLen)`](#ssfbase64urldecode) | Strictly decode a padded or unpadded Base64URL string to binary |
 
 <a id="function-reference"></a>
 
@@ -124,8 +124,6 @@ with `=` padding removed (the RFC 7515 JWT convention).
 **Returns:** `true` if encoding succeeded; `false` if `outStrSize` is too small to hold the padded
 intermediate result. On `false`, `*outStrLen` is `0` and `outStr` has been zeroed over its full
 `outStrSize`, leaving an empty string.
-
-<a id="ex-encode"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -167,8 +165,6 @@ input contains `+`, `/`, or any other character outside the §5 alphabet, paddin
 incomplete, the encoding is non-canonical, the re-padded length is not a multiple of 4, or
 `outSize` is too small. On `false`, `*outLen` is `0` and any partially decoded bytes in `out` have
 been zeroed.
-
-<a id="ex-decode"></a>
 
 <!-- doccheck: body -->
 ```c

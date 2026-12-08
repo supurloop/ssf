@@ -150,6 +150,27 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssffssim--strict-nor-flash-simulator) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFFSSimInit(sim, mem, memSize, sectorCount, sectorSize, programUnit, eraseCountsOpt)`](#ssffssiminit) | Create an erased device |
+| [`void SSFFSSimDeInit(sim)`](#ssffssimdeinit) | Release the instance |
+| [`bool SSFFSSimRead(ctx, offset, buf, len)`](#ssffssimread) | Port read |
+| [`bool SSFFSSimProgram(ctx, offset, data, len)`](#ssffssimprogram) | Port program |
+| [`bool SSFFSSimErase(ctx, offset)`](#ssffssimerase) | Port erase |
+| [`void SSFFSSimSetSeed(sim, seed, seedLen)`](#ssffssimsetseed) | Choose the torn-pattern sequence |
+| [`void SSFFSSimCutAt(sim, opIndex, kind)`](#ssffssimcutat) | Arm a power cut |
+| [`void SSFFSSimFailAt(sim, opIndex)`](#ssffssimfailat) | Arm a device failure |
+| [`void SSFFSSimPowerOn(sim)`](#ssffssimpoweron) | Restore power after a cut |
+| [`void SSFFSSimFlipBit(sim, offset, bit)`](#ssffssimflipbit) | Invert a stored bit |
+| [`bool SSFFSSimSetUnreadable(sim, offset)`](#ssffssimsetunreadable) | Make a unit fail reads |
+| [`void SSFFSSimGetGeometry(sim, sectorCount, sectorSize, programUnit)`](#ssffssimgetgeometry) | Read back the geometry |
+| [`void SSFFSSimGetCounters(sim, counters)`](#ssffssimgetcounters) | Read the op counters |
+| [`void SSFFSSimResetCounters(sim)`](#ssffssimresetcounters) | Zero the op counters |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -157,27 +178,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSFFSSim_t` | Struct | One simulated device; caller-owned, fields private |
 | `SSFFSSimCut_t` | Enum | `SSF_FS_SIM_CUT_CLEAN` (no effect), `SSF_FS_SIM_CUT_TORN` (partial, seeded effect) or `SSF_FS_SIM_CUT_SPARSE` (one seeded bit per 64 bytes) |
 | `SSFFSSimCounters_t` | Struct | `reads`, `bytesRead`, `programs`, `bytesProgrammed`, `erases` |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#notes) | [`void SSFFSSimInit(sim, mem, memSize, sectorCount, sectorSize, programUnit, eraseCountsOpt)`](#ssffssiminit) | Create an erased device |
-| [e.g.](#notes) | [`void SSFFSSimDeInit(sim)`](#ssffssimdeinit) | Release the instance |
-| | [`bool SSFFSSimRead(ctx, offset, buf, len)`](#ssffssimread) | Port read |
-| | [`bool SSFFSSimProgram(ctx, offset, data, len)`](#ssffssimprogram) | Port program |
-| | [`bool SSFFSSimErase(ctx, offset)`](#ssffssimerase) | Port erase |
-| | [`void SSFFSSimSetSeed(sim, seed, seedLen)`](#ssffssimsetseed) | Choose the torn-pattern sequence |
-| [e.g.](#notes) | [`void SSFFSSimCutAt(sim, opIndex, kind)`](#ssffssimcutat) | Arm a power cut |
-| | [`void SSFFSSimFailAt(sim, opIndex)`](#ssffssimfailat) | Arm a device failure |
-| [e.g.](#notes) | [`void SSFFSSimPowerOn(sim)`](#ssffssimpoweron) | Restore power after a cut |
-| | [`void SSFFSSimFlipBit(sim, offset, bit)`](#ssffssimflipbit) | Invert a stored bit |
-| | [`bool SSFFSSimSetUnreadable(sim, offset)`](#ssffssimsetunreadable) | Make a unit fail reads |
-| | [`void SSFFSSimGetGeometry(sim, sectorCount, sectorSize, programUnit)`](#ssffssimgetgeometry) | Read back the geometry |
-| [e.g.](#ssffssimgetcounters) | [`void SSFFSSimGetCounters(sim, counters)`](#ssffssimgetcounters) | Read the op counters |
-| | [`void SSFFSSimResetCounters(sim)`](#ssffssimresetcounters) | Zero the op counters |
 
 <a id="function-reference"></a>
 

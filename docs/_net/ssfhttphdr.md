@@ -106,23 +106,23 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 <a id="functions"></a>
 
-| | Function | Description |
-|---|---|---|
-| [e.g.](#ex-build) | [`bool SSFHTTPHdrReqBegin(buf, bufSize, lenOut, methodStr, targetStr, hostStr, portOpt)`](#ssfhttphdrreqbegin) | Write the request line and `Host` |
-| [e.g.](#ex-build) | [`bool SSFHTTPHdrReqAddField(buf, bufSize, lenInOut, nameStr, valueStr)`](#ssfhttphdrreqaddfield) | Append one field line |
-| [e.g.](#ex-build) | [`bool SSFHTTPHdrReqEnd(buf, bufSize, lenInOut)`](#ssfhttphdrreqend) | Append the empty line |
-| [e.g.](#ex-parse) | [`SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(buf, bufLen, respOut)`](#ssfhttphdrparseresponse) | Parse a response head |
-| [e.g.](#ex-parse) | [`bool SSFHTTPHdrFindField(buf, resp, nameStr, indexInOut, valueOut, valueLenOut)`](#ssfhttphdrfindfield) | Find the next field with a name |
-| | [`uint16_t SSFHTTPHdrFieldCount(buf, resp, nameStr)`](#ssfhttphdrfieldcount) | Count fields with a name |
-| [e.g.](#ex-parse) | [`bool SSFHTTPHdrFieldIsOnly(buf, resp, nameStr, valueStr, isCaseInsensitive)`](#ssfhttphdrfieldisonly) | Exactly one field, with this value |
-| [e.g.](#ex-parse) | [`bool SSFHTTPHdrFieldHasToken(buf, resp, nameStr, tokenStr)`](#ssfhttphdrfieldhastoken) | A list element equals a token |
-| [e.g.](#ex-cl) | [`SSFHTTPHdrCL_t SSFHTTPHdrContentLength(buf, resp, lenOut)`](#ssfhttphdrcontentlength) | Judge the `Content-Length` fields |
-| [e.g.](#ex-te) | [`SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(buf, resp)`](#ssfhttphdrtransferencoding) | Classify the `Transfer-Encoding` fields |
-| [e.g.](#ex-chunked) | [`void SSFHTTPHdrChunkedInit(dec)`](#ssfhttphdrchunkedinit) | Prepare a chunked decoder |
-| [e.g.](#ex-chunked) | [`SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(dec, in, inLen, usedOut, dataOut, dataLenOut)`](#ssfhttphdrchunkeddecode) | Decode chunked framing, yielding data spans |
-| [e.g.](#ex-chunk-encode) | [`bool SSFHTTPHdrChunkBegin(buf, bufSize, lenInOut, chunkLen)`](#ssfhttphdrchunkbegin) | Append a chunk-size line |
-| [e.g.](#ex-chunk-encode) | [`bool SSFHTTPHdrChunkEnd(buf, bufSize, lenInOut)`](#ssfhttphdrchunkend) | Append the CRLF that ends a chunk's data |
-| [e.g.](#ex-chunk-encode) | [`bool SSFHTTPHdrChunkLast(buf, bufSize, lenInOut)`](#ssfhttphdrchunklast) | Append the last chunk and the final CRLF |
+| Function | Description |
+|---|---|
+| [`bool SSFHTTPHdrReqBegin(buf, bufSize, lenOut, methodStr, targetStr, hostStr, portOpt)`](#ssfhttphdrreqbegin) | Write the request line and `Host` |
+| [`bool SSFHTTPHdrReqAddField(buf, bufSize, lenInOut, nameStr, valueStr)`](#ssfhttphdrreqaddfield) | Append one field line |
+| [`bool SSFHTTPHdrReqEnd(buf, bufSize, lenInOut)`](#ssfhttphdrreqend) | Append the empty line |
+| [`SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(buf, bufLen, respOut)`](#ssfhttphdrparseresponse) | Parse a response head |
+| [`bool SSFHTTPHdrFindField(buf, resp, nameStr, indexInOut, valueOut, valueLenOut)`](#ssfhttphdrfindfield) | Find the next field with a name |
+| [`uint16_t SSFHTTPHdrFieldCount(buf, resp, nameStr)`](#ssfhttphdrfieldcount) | Count fields with a name |
+| [`bool SSFHTTPHdrFieldIsOnly(buf, resp, nameStr, valueStr, isCaseInsensitive)`](#ssfhttphdrfieldisonly) | Exactly one field, with this value |
+| [`bool SSFHTTPHdrFieldHasToken(buf, resp, nameStr, tokenStr)`](#ssfhttphdrfieldhastoken) | A list element equals a token |
+| [`SSFHTTPHdrCL_t SSFHTTPHdrContentLength(buf, resp, lenOut)`](#ssfhttphdrcontentlength) | Judge the `Content-Length` fields |
+| [`SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(buf, resp)`](#ssfhttphdrtransferencoding) | Classify the `Transfer-Encoding` fields |
+| [`void SSFHTTPHdrChunkedInit(dec)`](#ssfhttphdrchunkedinit) | Prepare a chunked decoder |
+| [`SSFHTTPHdrChunk_t SSFHTTPHdrChunkedDecode(dec, in, inLen, usedOut, dataOut, dataLenOut)`](#ssfhttphdrchunkeddecode) | Decode chunked framing, yielding data spans |
+| [`bool SSFHTTPHdrChunkBegin(buf, bufSize, lenInOut, chunkLen)`](#ssfhttphdrchunkbegin) | Append a chunk-size line |
+| [`bool SSFHTTPHdrChunkEnd(buf, bufSize, lenInOut)`](#ssfhttphdrchunkend) | Append the CRLF that ends a chunk's data |
+| [`bool SSFHTTPHdrChunkLast(buf, bufSize, lenInOut)`](#ssfhttphdrchunklast) | Append the last chunk and the final CRLF |
 
 <a id="function-reference"></a>
 
@@ -177,8 +177,6 @@ bool SSFHTTPHdrReqEnd(uint8_t *buf, size_t bufSize, size_t *lenInOut);
 Appends the empty line that ends the head.
 
 **Returns:** `true` with `*lenInOut` advanced; `false` with it unchanged if 2 bytes do not fit.
-
-<a id="ex-build"></a>
 
 **Example:**
 
@@ -270,8 +268,6 @@ does not split an element.
 
 **Returns:** `true` if any element equals `tokenStr` case-insensitively; `false` for an empty token.
 
-<a id="ex-parse"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -323,8 +319,6 @@ one comma-separated list with optional spaces or tabs around each comma.
 **Returns:** The result above. Asserts on a NULL pointer or a `resp->fieldCount` above
 `SSF_HTTP_CONFIG_MAX_FIELDS`. `buf` and `resp` are the buffer and result of a `COMPLETE`
 [`SSFHTTPHdrParseResponse()`](#ssfhttphdrparseresponse).
-
-<a id="ex-cl"></a>
 
 **Example:**
 
@@ -384,8 +378,6 @@ order as one list of transfer codings, in the order they were applied (RFC 9112 
 
 **Returns:** The result above. Asserts on a NULL pointer or a `resp->fieldCount` above
 `SSF_HTTP_CONFIG_MAX_FIELDS`. Parameters of codings other than `chunked` are not examined.
-
-<a id="ex-te"></a>
 
 **Example:**
 
@@ -462,8 +454,6 @@ Consumes the chunked transfer coding (RFC 9112 7.1) from `in[0..inLen)` and yiel
 
 **Returns:** The result above. Asserts on a NULL or uninitialized `dec`, a NULL `in` with
 `inLen` above 0, or a NULL output pointer. `inLen` 0 is allowed and consumes nothing.
-
-<a id="ex-chunked"></a>
 
 **Example:**
 
@@ -544,8 +534,6 @@ field is written.
 
 **Returns:** `true` with `*lenInOut` advanced; `false`, with `*lenInOut` and `buf` unchanged, if
 5 bytes do not fit. Asserts on a NULL pointer or `*lenInOut > bufSize`.
-
-<a id="ex-chunk-encode"></a>
 
 **Example:**
 

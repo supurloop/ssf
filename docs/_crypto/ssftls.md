@@ -218,6 +218,37 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssftls--tls-13-core-building-blocks) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+**[Key schedule](#key-schedule)**
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFTLSHkdfExpandLabel(hash, secret, secretLen, labelStr, context, contextLen, out, outLen)`](#ssftlshkdfexpandlabel) | RFC 8446 §7.1 `HKDF-Expand-Label` |
+| [`void SSFTLSDeriveSecret(hash, secret, secretLen, labelStr, transcriptHash, transcriptHashLen, out, outLen)`](#ssftlsderivesecret) | RFC 8446 §7.1 `Derive-Secret` |
+| [`void SSFTLSDeriveTrafficKeys(hash, trafficSecret, trafficSecretLen, key, keyLen, iv, ivLen)`](#ssftlsderivetraffickeys) | RFC 8446 §7.3 traffic-key + IV derivation |
+| [`void SSFTLSComputeFinished(hash, baseKey, baseKeyLen, transcriptHash, transcriptHashLen, verifyData, verifyDataLen)`](#ssftlscomputefinished) | Finished `verify_data` = `HMAC(finished_key, transcript_hash)` |
+
+**[Transcript hash](#transcript-hash)**
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFTLSTranscriptInit(t, hash)`](#ssftlstranscriptinit) | Initialise a running transcript hash for the selected `SSFHMACHash_t` |
+| [`void SSFTLSTranscriptUpdate(t, data, dataLen)`](#ssftlstranscriptupdate) | Append handshake bytes |
+| [`void SSFTLSTranscriptHash(t, out, outSize)`](#ssftlstranscripthash) | Snapshot the current transcript hash without consuming the context |
+| [`void SSFTLSTranscriptDeInit(t)`](#ssftlstranscriptdeinit) | Wipe an initialized transcript so it may be initialized again |
+
+**[Record layer](#record-layer)**
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFTLSRecordStateInit(state, cipherSuite, key, keyLen, iv, ivLen)`](#ssftlsrecordstateinit) | Install traffic keys for one direction (init-once; struct must be zeroed / de-inited first) |
+| [`void SSFTLSRecordStateDeInit(state)`](#ssftlsrecordstatedeinit) | Securely wipe the traffic key + IV from an active state (call on close or before re-key) |
+| [`bool SSFTLSRecordEncrypt(state, contentType, pt, ptLen, record, recordSize, recordLen)`](#ssftlsrecordencrypt) | Build one TLS 1.3 record: header + AEAD ciphertext + tag |
+| [`bool SSFTLSRecordDecrypt(state, hdr, frag, fragLen, pt, ptSize, ptLen, contentType)`](#ssftlsrecorddecrypt) | Verify + decrypt one record (header and fragment apart, or in place); returns the inner content type |
+
 ### Definitions
 
 The header declares a large namespace of TLS 1.3 wire-format constants that callers
@@ -246,37 +277,6 @@ driving the handshake themselves will need. Grouped logically:
 | `SSFTLSTraceLevel_t` / `SSFTLSTraceCategory_t` | Enum | Severity (`ERROR` / `WARN` / `INFO` / `DEBUG`) and category (`HANDSHAKE` / `RECORD` / `CRYPTO` / `CERT` / `ALERT`) for trace callback dispatch. |
 | `SSFTLSTraceFn_t` | Typedef | Callback signature: `void (*)(level, category, msg, userCtx)`. |
 | `SSFTLSTraceCtx_t` | Struct | `{ fn, userCtx }`; stored per-session, passed to the `SSF_TLS_TRACE_*` macros. |
-
-<a id="functions"></a>
-
-### Functions
-
-**[Key schedule](#key-schedule)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-keyschedule) | [`void SSFTLSHkdfExpandLabel(hash, secret, secretLen, labelStr, context, contextLen, out, outLen)`](#ssftlshkdfexpandlabel) | RFC 8446 §7.1 `HKDF-Expand-Label` |
-| [e.g.](#ex-keyschedule) | [`void SSFTLSDeriveSecret(hash, secret, secretLen, labelStr, transcriptHash, transcriptHashLen, out, outLen)`](#ssftlsderivesecret) | RFC 8446 §7.1 `Derive-Secret` |
-| [e.g.](#ex-keyschedule) | [`void SSFTLSDeriveTrafficKeys(hash, trafficSecret, trafficSecretLen, key, keyLen, iv, ivLen)`](#ssftlsderivetraffickeys) | RFC 8446 §7.3 traffic-key + IV derivation |
-| [e.g.](#ex-finished) | [`void SSFTLSComputeFinished(hash, baseKey, baseKeyLen, transcriptHash, transcriptHashLen, verifyData, verifyDataLen)`](#ssftlscomputefinished) | Finished `verify_data` = `HMAC(finished_key, transcript_hash)` |
-
-**[Transcript hash](#transcript-hash)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-transcript) | [`void SSFTLSTranscriptInit(t, hash)`](#ssftlstranscriptinit) | Initialise a running transcript hash for the selected `SSFHMACHash_t` |
-| [e.g.](#ex-transcript) | [`void SSFTLSTranscriptUpdate(t, data, dataLen)`](#ssftlstranscriptupdate) | Append handshake bytes |
-| [e.g.](#ex-transcript) | [`void SSFTLSTranscriptHash(t, out, outSize)`](#ssftlstranscripthash) | Snapshot the current transcript hash without consuming the context |
-| [e.g.](#ex-transcript) | [`void SSFTLSTranscriptDeInit(t)`](#ssftlstranscriptdeinit) | Wipe an initialized transcript so it may be initialized again |
-
-**[Record layer](#record-layer)**
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-record) | [`void SSFTLSRecordStateInit(state, cipherSuite, key, keyLen, iv, ivLen)`](#ssftlsrecordstateinit) | Install traffic keys for one direction (init-once; struct must be zeroed / de-inited first) |
-| [e.g.](#ex-record) | [`void SSFTLSRecordStateDeInit(state)`](#ssftlsrecordstatedeinit) | Securely wipe the traffic key + IV from an active state (call on close or before re-key) |
-| [e.g.](#ex-record) | [`bool SSFTLSRecordEncrypt(state, contentType, pt, ptLen, record, recordSize, recordLen)`](#ssftlsrecordencrypt) | Build one TLS 1.3 record: header + AEAD ciphertext + tag |
-| [e.g.](#ex-record) | [`bool SSFTLSRecordDecrypt(state, hdr, frag, fragLen, pt, ptSize, ptLen, contentType)`](#ssftlsrecorddecrypt) | Verify + decrypt one record (header and fragment apart, or in place); returns the inner content type |
 
 <a id="function-reference"></a>
 
@@ -336,8 +336,6 @@ and the static `iv` (length `ivLen` — always 12 for TLS 1.3) via
 `HKDF-Expand-Label(trafficSecret, "key", "", keyLen)` and
 `HKDF-Expand-Label(trafficSecret, "iv", "", ivLen)` respectively.
 
-<a id="ex-keyschedule"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -373,8 +371,6 @@ HKDF-Expand-Label(baseKey, "finished", "", hashLen)` then computes
 `verify_data = HMAC(finished_key, transcript_hash)`. Pass the *handshake traffic secret*
 (for the regular Finished) or the appropriate application-traffic secret (for resumption
 or PSK) as `baseKey`.
-
-<a id="ex-finished"></a>
 
 **Example:**
 
@@ -445,8 +441,6 @@ void SSFTLSTranscriptDeInit(SSFTLSTranscript_t *t);
 Wipe the whole transcript context, `magic` included, via `SSFCryptSecureZero`.
 `SSF_REQUIRE`s that `t` was initialized; afterwards `t` is again eligible for a fresh
 [`SSFTLSTranscriptInit`](#ssftlstranscriptinit).
-
-<a id="ex-transcript"></a>
 
 **Example:**
 
@@ -572,8 +566,6 @@ and reject the record. Size failures include a ciphertext over `2^14 + 256` byte
 plaintext (payload, content type and padding) over `2^14 + 1` bytes (RFC 8446 §5.2 / §5.4);
 the peer should answer either with a `record_overflow` alert. On success, `*ptLen` is the
 length of the actual payload (the inner content-type byte has already been stripped).
-
-<a id="ex-record"></a>
 
 **Example:**
 

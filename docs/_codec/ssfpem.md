@@ -117,6 +117,16 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfpem--pem-block-codec) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function / Macro | Description |
+|-----------------|-------------|
+| [`SSFPEMResult_t SSFPEMDecodeNext(pem, pemLen, pos, labelOut, labelLenOut, derOpt, derSize, derLenOut)`](#ssfpemdecodenext) | Decode the next block |
+| [`bool SSFPEMLabelIs(label, labelLen, cmpStr)`](#ssfpemlabelis) | Compare a block's label with a C string |
+| [`bool SSFPEMEncode(labelStr, derOpt, derLen, pemOpt, pemSize, pemLenOut)`](#ssfpemencode) | Encode one block |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -124,16 +134,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-pem-max-label-len"></a>`SSF_PEM_MAX_LABEL_LEN` | Constant | Longest label accepted: `40` characters. |
 | <a id="ssf-pem-encode-size"></a>`SSF_PEM_ENCODE_SIZE(labelLen, derLen)` | Macro | Bytes `SSFPEMEncode()` writes, NUL included: `2 * labelLen + 33 + 4 * ceil(derLen / 3) + ceil(derLen / 48)`. A constant expression for constant arguments. |
 | `SSFPEMResult_t` | Enum | `SSF_PEM_BLOCK` (decoded), `SSF_PEM_END` (no further BEGIN line), `SSF_PEM_ERR` (malformed), `SSF_PEM_ERR_SIZE` (output too small). |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function / Macro | Description |
-|---|-----------------|-------------|
-| [e.g.](#ex-decodenext) | [`SSFPEMResult_t SSFPEMDecodeNext(pem, pemLen, pos, labelOut, labelLenOut, derOpt, derSize, derLenOut)`](#ssfpemdecodenext) | Decode the next block |
-| | [`bool SSFPEMLabelIs(label, labelLen, cmpStr)`](#ssfpemlabelis) | Compare a block's label with a C string |
-| [e.g.](#ex-encode) | [`bool SSFPEMEncode(labelStr, derOpt, derLen, pemOpt, pemSize, pemLenOut)`](#ssfpemencode) | Encode one block |
 
 <a id="function-reference"></a>
 
@@ -162,8 +162,6 @@ SSFPEMResult_t SSFPEMDecodeNext(const char *pem, size_t pemLen, size_t *pos,
 
 **Returns:** `SSF_PEM_BLOCK`, `SSF_PEM_END`, `SSF_PEM_ERR` or `SSF_PEM_ERR_SIZE` (see
 [Definitions](#definitions)).
-
-<a id="ex-decodenext"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -219,8 +217,6 @@ bool SSFPEMEncode(const char *labelStr, const uint8_t *derOpt, size_t derLen, ch
 
 **Returns:** `true` if the block was written (or only measured); `false` if `pemSize` is too
 small, in which case all `pemSize` bytes of `pemOpt` are zeroed.
-
-<a id="ex-encode"></a>
 
 <!-- doccheck: body -->
 ```c

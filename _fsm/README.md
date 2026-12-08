@@ -139,6 +139,27 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 
 ## [↑](#ssfsm--finite-state-machine-framework) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFSMInit(maxEvents, maxTimers)`](#ssfsminit) | Initialize the framework; must be called before any other ssfsm function |
+| [`void SSFSMDeInit()`](#ssfsmdeinit) | De-initialize the framework and release all resources |
+| [`void SSFSMInitHandler(smid, initial)`](#ssfsminithandler) | Register a state machine and deliver `SSF_SM_EVENT_ENTRY` to the initial state |
+| [`void SSFSMDeInitHandler(smid)`](#ssfsmdeinithandler) | Unregister a state machine |
+| [`bool SSFSMTask(nextTimeoutOpt)`](#ssfsmtask) | Process all pending events and expired timers; returns true if timers are still running |
+| [`void SSFSMPutEventData(smid, eid, data, dataLen)`](#ssfsmputeventdata) | Post an event with a data payload to a state machine |
+| [`void SSFSMPutEvent(smid, eid)`](#ssfsmputevent) | Post an event without data (expands to `SSFSMPutEventData` with `NULL`/`0`) |
+| [`void SSFSMTran(next)`](#ssfsmtran) | Trigger a state transition; valid only inside a state handler |
+| [`void SSFSMStartTimerData(eid, interval, data, dataLen)`](#ssfsmstarttimerddata) | Start a timer that posts an event with data; valid only inside a state handler |
+| [`void SSFSMStartTimer(eid, to)`](#ssfsmstarttimer) | Start a timer without data (expands to `SSFSMStartTimerData` with `NULL`/`0`) |
+| [`void SSFSMStopTimer(eid)`](#ssfsmstoptimer) | Cancel a running timer; valid only inside a state handler |
+| [`SSFSMId_t SSFSMGetActive()`](#ssfsmgetactive) | Return the id of the state machine whose handler is running; valid only inside a state handler |
+| [`void SSF_SM_SUPER(super)`](#ssf-sm-super) | Name the parent state handler; place in the `default` case of a child handler |
+| [`void SSF_SM_EVENT_DATA_ALIGN(v)`](#ssf-sm-event-data-align) | Copy event data into a typed variable; valid only inside a state handler |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -150,27 +171,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | <a id="ssfsmtimeout-t"></a>`SSFSMTimeout_t` | Type (`SSFPortTick_t`) | Timer interval in system ticks; `0` fires at the next `SSFSMTask()` call |
 | <a id="ssfsmhandler-t"></a>`SSFSMHandler_t` | Function pointer | State handler signature: `void fn(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)` |
 | <a id="ssf-sm-max-timeout"></a>`SSF_SM_MAX_TIMEOUT` | Constant | Maximum valid timer interval (`(SSFSMTimeout_t)(-1)`) |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-init) | [`void SSFSMInit(maxEvents, maxTimers)`](#ssfsminit) | Initialize the framework; must be called before any other ssfsm function |
-| [e.g.](#ex-deinit) | [`void SSFSMDeInit()`](#ssfsmdeinit) | De-initialize the framework and release all resources |
-| [e.g.](#ex-init-handler) | [`void SSFSMInitHandler(smid, initial)`](#ssfsminithandler) | Register a state machine and deliver `SSF_SM_EVENT_ENTRY` to the initial state |
-| [e.g.](#ex-deinit-handler) | [`void SSFSMDeInitHandler(smid)`](#ssfsmdeinithandler) | Unregister a state machine |
-| [e.g.](#ex-task) | [`bool SSFSMTask(nextTimeoutOpt)`](#ssfsmtask) | Process all pending events and expired timers; returns true if timers are still running |
-| [e.g.](#ex-put-event-data) | [`void SSFSMPutEventData(smid, eid, data, dataLen)`](#ssfsmputeventdata) | Post an event with a data payload to a state machine |
-| [e.g.](#ex-put-event) | [`void SSFSMPutEvent(smid, eid)`](#ssfsmputevent) | Post an event without data (expands to `SSFSMPutEventData` with `NULL`/`0`) |
-| [e.g.](#ex-tran) | [`void SSFSMTran(next)`](#ssfsmtran) | Trigger a state transition; valid only inside a state handler |
-| [e.g.](#ex-start-timer-data) | [`void SSFSMStartTimerData(eid, interval, data, dataLen)`](#ssfsmstarttimerddata) | Start a timer that posts an event with data; valid only inside a state handler |
-| [e.g.](#ex-start-timer) | [`void SSFSMStartTimer(eid, to)`](#ssfsmstarttimer) | Start a timer without data (expands to `SSFSMStartTimerData` with `NULL`/`0`) |
-| [e.g.](#ex-stop-timer) | [`void SSFSMStopTimer(eid)`](#ssfsmstoptimer) | Cancel a running timer; valid only inside a state handler |
-| [e.g.](#ex-get-active) | [`SSFSMId_t SSFSMGetActive()`](#ssfsmgetactive) | Return the id of the state machine whose handler is running; valid only inside a state handler |
-| [e.g.](#ex-super) | [`void SSF_SM_SUPER(super)`](#ssf-sm-super) | Name the parent state handler; place in the `default` case of a child handler |
-| [e.g.](#ex-event-data-align) | [`void SSF_SM_EVENT_DATA_ALIGN(v)`](#ssf-sm-event-data-align) | Copy event data into a typed variable; valid only inside a state handler |
 
 <a id="function-reference"></a>
 
@@ -199,8 +199,6 @@ simultaneously queued events and `maxTimers` for your worst-case number of runni
 | `maxTimers` | in | `uint32_t` | Maximum simultaneously running timers; each also reserves its own internal event. Must equal `SSF_SM_MAX_ACTIVE_TIMERS`. |
 
 **Returns:** Nothing.
-
-<a id="ex-init"></a>
 
 **Example:**
 
@@ -260,8 +258,6 @@ then to `initial`.
 
 **Returns:** Nothing.
 
-<a id="ex-init-handler"></a>
-
 **Example:**
 
 <!-- doccheck: skip uses application-supplied state machine and event IDs -->
@@ -300,8 +296,6 @@ events. After this call the slot may be re-registered with `SSFSMInitHandler()`.
 
 **Returns:** Nothing.
 
-<a id="ex-deinit-handler"></a>
-
 **Example:**
 
 <!-- doccheck: skip uses application-supplied state machine and event IDs -->
@@ -335,8 +329,6 @@ handlers. Must be called repeatedly from the framework's execution context.
 **Returns:** `true` if timers are still running; `false` when no timers are running. All queued
 events and expired timers are processed before returning, so the caller may block for up to
 `*nextTimeoutOpt` ticks or until a new event is posted.
-
-<a id="ex-task"></a>
 
 **Example:**
 
@@ -383,8 +375,6 @@ parameters. May be called from any context when `SSF_CONFIG_ENABLE_THREAD_SUPPOR
 
 **Returns:** Nothing.
 
-<a id="ex-put-event-data"></a>
-
 **Example:**
 
 <!-- doccheck: skip uses application-supplied state machine and event IDs -->
@@ -408,8 +398,6 @@ SSFSMPutEventData(SSF_SM_STATUS_LED, SSF_SM_EVENT_RX_DATA,
 Convenience macro for posting an event without a data payload. Expands to
 [`SSFSMPutEventData()`](#ssfsmputeventdata) with `NULL` and `0` for the data parameters. All
 threading constraints of `SSFSMPutEventData()` apply.
-
-<a id="ex-put-event"></a>
 
 **Example:**
 
@@ -441,8 +429,6 @@ the `SSF_SM_EVENT_ENTRY` or `SSF_SM_EVENT_EXIT` event cases.
 | `next` | in | `SSFSMHandler_t` | Pointer to the target state handler function. Must not be `NULL`. |
 
 **Returns:** Nothing.
-
-<a id="ex-tran"></a>
 
 **Example:**
 
@@ -496,8 +482,6 @@ when called from within a state handler.
 
 **Returns:** Nothing.
 
-<a id="ex-start-timer-data"></a>
-
 **Example:**
 
 <!-- doccheck: skip uses application-supplied state machine and event IDs -->
@@ -534,8 +518,6 @@ static void BlinkHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
 Convenience macro for starting a timer without a data payload. Expands to
 [`SSFSMStartTimerData()`](#ssfsmstarttimerddata) with `NULL` and `0` for the data parameters.
 Valid only when called from within a state handler.
-
-<a id="ex-start-timer"></a>
 
 **Example:**
 
@@ -587,8 +569,6 @@ when stopping a timer without transitioning.
 | `eid` | in | `SSFSMEventId_t` | Event identifier of the timer to cancel. |
 
 **Returns:** Nothing.
-
-<a id="ex-stop-timer"></a>
 
 **Example:**
 
@@ -695,8 +675,6 @@ called from within a state handler.
 |-----------|-------------|
 | `super` | The parent state handler function (`SSFSMHandler_t`). The framework will route unhandled events to this handler. |
 
-<a id="ex-super"></a>
-
 **Example:**
 
 <!-- doccheck: skip uses application-supplied state machine and event IDs -->
@@ -762,8 +740,6 @@ handler's parameter scope; valid only when called from within a state handler.
 | Parameter | Description |
 |-----------|-------------|
 | `v` | A variable whose address receives the event data via `memcpy`. Must be large enough to hold `dataLen` bytes. |
-
-<a id="ex-event-data-align"></a>
 
 **Example:**
 

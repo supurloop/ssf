@@ -77,6 +77,27 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfaes--aes-block-cipher) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFAESKeyScheduleInit(ks, key, keyLen)`](#ssfaeskeyscheduleinit) | Expand an AES key into a reusable round-key schedule (expand once, use for many blocks) |
+| [`void SSFAESKeyScheduleDeInit(ks)`](#ssfaeskeyscheduledeinit) | Securely wipe a round-key schedule |
+| [`void SSFAESKSBlockEncrypt(ks, pt, ptLen, ct, ctSize)`](#ssfaesksblockencrypt) | Encrypt a 16-byte block using a precomputed schedule |
+| [`void SSFAESKSBlockDecrypt(ks, ct, ctLen, pt, ptSize)`](#ssfaesksblockdecrypt) | Decrypt a 16-byte block using a precomputed schedule |
+| [`void SSFAESBlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen, nr, nk)`](#ssfaesblockencrypt) | Encrypt a 16-byte block using AES with explicit round and key-word counts |
+| [`void SSFAESBlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen, nr, nk)`](#ssfaesblockdecrypt) | Decrypt a 16-byte block using AES with explicit round and key-word counts |
+| [`void SSFAES128BlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)`](#ssfaes128blockencrypt) | Encrypt with AES-128 (nr=10, nk=4); `keyLen` must be 16 |
+| [`void SSFAES128BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)`](#ssfaes128blockdecrypt) | Decrypt with AES-128 (nr=10, nk=4); `keyLen` must be 16 |
+| [`void SSFAES192BlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)`](#ssfaes192blockencrypt) | Encrypt with AES-192 (nr=12, nk=6); `keyLen` must be 24 |
+| [`void SSFAES192BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)`](#ssfaes192blockdecrypt) | Decrypt with AES-192 (nr=12, nk=6); `keyLen` must be 24 |
+| [`void SSFAES256BlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)`](#ssfaes256blockencrypt) | Encrypt with AES-256 (nr=14, nk=8); `keyLen` must be 32 |
+| [`void SSFAES256BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)`](#ssfaes256blockdecrypt) | Decrypt with AES-256 (nr=14, nk=8); `keyLen` must be 32 |
+| [`void SSFAESXXXBlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)`](#ssfaesxxxblockencrypt) | Encrypt with key size inferred from `keyLen` (16, 24, or 32) at compile time |
+| [`void SSFAESXXXBlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)`](#ssfaesxxxblockdecrypt) | Decrypt with key size inferred from `keyLen` (16, 24, or 32) at compile time |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -84,27 +105,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-aes-block-size"></a>`SSF_AES_BLOCK_SIZE` | Constant | `16` — size in bytes of one AES block; all encrypt/decrypt calls operate on exactly this many bytes |
 | <a id="ssf-aes-max-round-key-words"></a>`SSF_AES_MAX_ROUND_KEY_WORDS` | Constant | `60` — number of 32-bit expanded round-key words for the largest key (AES-256: `(Nr + 1) * Nb`); sizes the schedule's key store |
 | <a id="ssf-aes-key-schedule"></a>`SSFAESKeySchedule_t` | Type | Holds the expanded (secret) round keys and round count for a reusable key schedule; zero before first init and wipe with `SSFAESKeyScheduleDeInit()` |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-ks) | [`void SSFAESKeyScheduleInit(ks, key, keyLen)`](#ssfaeskeyscheduleinit) | Expand an AES key into a reusable round-key schedule (expand once, use for many blocks) |
-| [e.g.](#ex-ks) | [`void SSFAESKeyScheduleDeInit(ks)`](#ssfaeskeyscheduledeinit) | Securely wipe a round-key schedule |
-| [e.g.](#ex-ks) | [`void SSFAESKSBlockEncrypt(ks, pt, ptLen, ct, ctSize)`](#ssfaesksblockencrypt) | Encrypt a 16-byte block using a precomputed schedule |
-| [e.g.](#ex-ks) | [`void SSFAESKSBlockDecrypt(ks, ct, ctLen, pt, ptSize)`](#ssfaesksblockdecrypt) | Decrypt a 16-byte block using a precomputed schedule |
-| [e.g.](#ex-base) | [`void SSFAESBlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen, nr, nk)`](#ssfaesblockencrypt) | Encrypt a 16-byte block using AES with explicit round and key-word counts |
-| [e.g.](#ex-base) | [`void SSFAESBlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen, nr, nk)`](#ssfaesblockdecrypt) | Decrypt a 16-byte block using AES with explicit round and key-word counts |
-| [e.g.](#ex-128) | [`void SSFAES128BlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)`](#ssfaes128blockencrypt) | Encrypt with AES-128 (nr=10, nk=4); `keyLen` must be 16 |
-| [e.g.](#ex-128) | [`void SSFAES128BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)`](#ssfaes128blockdecrypt) | Decrypt with AES-128 (nr=10, nk=4); `keyLen` must be 16 |
-| [e.g.](#ex-192) | [`void SSFAES192BlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)`](#ssfaes192blockencrypt) | Encrypt with AES-192 (nr=12, nk=6); `keyLen` must be 24 |
-| [e.g.](#ex-192) | [`void SSFAES192BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)`](#ssfaes192blockdecrypt) | Decrypt with AES-192 (nr=12, nk=6); `keyLen` must be 24 |
-| [e.g.](#ex-256) | [`void SSFAES256BlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)`](#ssfaes256blockencrypt) | Encrypt with AES-256 (nr=14, nk=8); `keyLen` must be 32 |
-| [e.g.](#ex-256) | [`void SSFAES256BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)`](#ssfaes256blockdecrypt) | Decrypt with AES-256 (nr=14, nk=8); `keyLen` must be 32 |
-| [e.g.](#ex-xxx) | [`void SSFAESXXXBlockEncrypt(pt, ptLen, ct, ctSize, key, keyLen)`](#ssfaesxxxblockencrypt) | Encrypt with key size inferred from `keyLen` (16, 24, or 32) at compile time |
-| [e.g.](#ex-xxx) | [`void SSFAESXXXBlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)`](#ssfaesxxxblockdecrypt) | Decrypt with key size inferred from `keyLen` (16, 24, or 32) at compile time |
 
 <a id="function-reference"></a>
 
@@ -205,8 +205,6 @@ returning; the schedule `ks` is left intact for reuse.
 
 **Returns:** Nothing.
 
-<a id="ex-ks"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -288,8 +286,6 @@ calling this function directly.
 | `nk` | in | `uint8_t` | Number of 32-bit words in the key: 4 for AES-128, 6 for AES-192, 8 for AES-256. |
 
 **Returns:** Nothing.
-
-<a id="ex-base"></a>
 
 **Example:**
 
@@ -381,8 +377,6 @@ SSFAES128BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)
 
 Expands to `SSFAESBlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen, 10, 4)`. `keyLen` must be 16.
 
-<a id="ex-128"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -413,8 +407,6 @@ SSFAES192BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)
 ```
 
 Expands to `SSFAESBlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen, 12, 6)`. `keyLen` must be 24.
-
-<a id="ex-192"></a>
 
 **Example:**
 
@@ -447,8 +439,6 @@ SSFAES256BlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen)
 ```
 
 Expands to `SSFAESBlockDecrypt(ct, ctLen, pt, ptSize, key, keyLen, 14, 8)`. `keyLen` must be 32.
-
-<a id="ex-256"></a>
 
 **Example:**
 
@@ -507,8 +497,6 @@ behaviour to [`SSFAESXXXBlockEncrypt()`](#ssfaesxxxblockencrypt) but expands to
 24, or 32.
 
 **Returns:** Nothing (expands to a `void` function call).
-
-<a id="ex-xxx"></a>
 
 **Example:**
 

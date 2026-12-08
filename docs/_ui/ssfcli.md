@@ -114,6 +114,21 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfcli--cli-framework) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFCLIInit(context, maxCmds, maxCmdHist, cmdHistBuf, cmdHistBufSize, vtEdCtx)`](#ssfcliinit) | Initialize a CLI context |
+| [`void SSFCLIDeInit(context)`](#ssfclideinit) | Tear down a CLI context |
+| [`void SSFCLIInitCmd(context, cmd)`](#ssfcliinitcmd) | Register a command |
+| [`void SSFCLIDeInitCmd(context, cmd)`](#ssfclideinitcmd) | Unregister a command |
+| [`void SSFCLIProcessChar(context, inChar)`](#ssfcliprocesschar) | Process one input byte |
+| [`bool SSFCLIGObjGetOptArgStrRef(optStr, gobjOpts, strOut, strLen)`](#ssfcligobjgetoptargstrref) | Get an option's argument string |
+| [`bool SSFCLIGObjGetIsOpt(optStr, gobjOpts)`](#ssfcligobjgetisopt) | Check whether a value-less option is present |
+| [`bool SSFCLIGObjGetArgStrRef(argIndex, gobjArgs, strOut, strLen)`](#ssfcligobjgetargstrref) | Get a positional argument string by index |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -121,21 +136,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="type-handler"></a>`SSFCLIHandler_t` | Typedef | `bool (*)(SSFGObj_t *gobjCmd, uint32_t numOpts, SSFGObj_t *gobjOpts, uint32_t numArgs, SSFGObj_t *gobjArgs, SSFVTEdWriteStdoutFn_t writeStdoutFn)` — command handler callback |
 | <a id="type-cmd"></a>`SSFCLICmd_t` | Struct | Registered command descriptor. Fields: `item` (linked-list header), `cmdStr` (command name), `cmdSyntaxStr` (usage string), `cmdFn` ([`SSFCLIHandler_t`](#type-handler)) |
 | <a id="type-context"></a>`SSFCLIContext_t` | Struct | Per-CLI state. Fields: `vtEdCtx` (pointer to the VT100 editor), `cmds` (linked list of registered commands), `numCmdHist`, `cmdHistBufIndex`, `cmdHistBufSize`, `cmdHistBuf`, `magic` |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-init) | [`void SSFCLIInit(context, maxCmds, maxCmdHist, cmdHistBuf, cmdHistBufSize, vtEdCtx)`](#ssfcliinit) | Initialize a CLI context |
-| [e.g.](#ex-deinit) | [`void SSFCLIDeInit(context)`](#ssfclideinit) | Tear down a CLI context |
-| [e.g.](#ex-initcmd) | [`void SSFCLIInitCmd(context, cmd)`](#ssfcliinitcmd) | Register a command |
-| [e.g.](#ex-deinitcmd) | [`void SSFCLIDeInitCmd(context, cmd)`](#ssfclideinitcmd) | Unregister a command |
-| [e.g.](#ex-processchar) | [`void SSFCLIProcessChar(context, inChar)`](#ssfcliprocesschar) | Process one input byte |
-| [e.g.](#ex-getoptarg) | [`bool SSFCLIGObjGetOptArgStrRef(optStr, gobjOpts, strOut, strLen)`](#ssfcligobjgetoptargstrref) | Get an option's argument string |
-| [e.g.](#ex-getisopt) | [`bool SSFCLIGObjGetIsOpt(optStr, gobjOpts)`](#ssfcligobjgetisopt) | Check whether a value-less option is present |
-| [e.g.](#ex-getargstr) | [`bool SSFCLIGObjGetArgStrRef(argIndex, gobjArgs, strOut, strLen)`](#ssfcligobjgetargstrref) | Get a positional argument string by index |
 
 <a id="function-reference"></a>
 
@@ -164,8 +164,6 @@ command history is disabled and `cmdHistBuf` must be `NULL` with `cmdHistBufSize
 | `cmdHistBuf` | in | `uint8_t *` | Caller-supplied history ring buffer. Must be `NULL` when `maxCmdHist == 0`. |
 | `cmdHistBufSize` | in | `size_t` | Size of `cmdHistBuf` in bytes. Must be `0` when `maxCmdHist == 0`. Must be `>= vtEdCtx->lineSize * maxCmdHist` otherwise. |
 | `vtEdCtx` | in | `SSFVTEdContext_t *` | Pointer to an initialized VT100 editor context. Must not be `NULL`. Must be initialized via [`SSFVTEdInit()`](ssfvted.md#ssfvtedinit). |
-
-<a id="ex-init"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -234,8 +232,6 @@ be full.
 | `context` | in-out | [`SSFCLIContext_t *`](#type-context) | Initialized CLI context. Must not be `NULL`. |
 | `cmd` | in-out | [`SSFCLICmd_t *`](#type-cmd) | Command descriptor. Must not be `NULL`. `cmdStr`, `cmdSyntaxStr`, and `cmdFn` must be set. |
 
-<a id="ex-initcmd"></a>
-
 <!-- doccheck: body -->
 ```c
 SSFCLIContext_t clictx;
@@ -262,8 +258,6 @@ in the context's command list; if it is not, a debug assertion fires.
 |-----------|-----------|------|-------------|
 | `context` | in-out | [`SSFCLIContext_t *`](#type-context) | Initialized CLI context. Must not be `NULL`. |
 | `cmd` | in-out | [`SSFCLICmd_t *`](#type-cmd) | Command descriptor previously passed to [`SSFCLIInitCmd()`](#ssfcliinitcmd). Must not be `NULL`. |
-
-<a id="ex-deinitcmd"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -310,8 +304,6 @@ sequences) is handled internally by the VT100 editor.
 | `context` | in-out | [`SSFCLIContext_t *`](#type-context) | Initialized CLI context. Must not be `NULL`. |
 | `inChar` | in | `uint8_t` | One input byte from the terminal. |
 
-<a id="ex-processchar"></a>
-
 <!-- doccheck: body -->
 ```c
 SSFCLIContext_t clictx;
@@ -353,8 +345,6 @@ command handler callback).
 **Returns:** `true` if the option was found and `*strOut` / `*strLen` have been set; `false`
 if the option is not present.
 
-<a id="ex-getoptarg"></a>
-
 ```c
 bool myHandler(SSFGObj_t *gobjCmd, uint32_t numOpts, SSFGObj_t *gobjOpts,
                uint32_t numArgs, SSFGObj_t *gobjArgs,
@@ -394,8 +384,6 @@ as `/opt value` rather than `//opt`).
 
 **Returns:** `true` if the option is present and has no argument value; `false` otherwise.
 
-<a id="ex-getisopt"></a>
-
 <!-- doccheck: skip continues the example above -->
 ```c
 /* Check for //verbose flag */
@@ -431,8 +419,6 @@ command handler callback).
 
 **Returns:** `true` if the argument at `argIndex` exists and `*strOut` / `*strLen` have been
 set; `false` if no argument exists at that index.
-
-<a id="ex-getargstr"></a>
 
 <!-- doccheck: skip continues the example above -->
 ```c

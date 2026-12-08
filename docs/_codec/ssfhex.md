@@ -58,23 +58,23 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfhex--binary-to-hex-ascii-encoderdecoder) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function / Macro | Description |
+|-----------------|-------------|
+| [`bool SSFHexBinToByte(in, out, outSize, hcase)`](#ssfhexbintobyte) | Encode one byte to a 2-character hex string |
+| [`bool SSFHexByteToBin(hex, out)`](#ssfhexbytetobin) | Decode 2 hex characters to one byte |
+| [`bool SSFHexBytesToBin(inStr, inLenLim, out, outSize, outLen, rev)`](#ssfhexbytestobin) | Decode hex ASCII string to binary |
+| [`bool SSFHexBinToBytes(in, inLen, outStr, outSize, outLenOpt, rev, hcase)`](#ssfhexbintobytes) | Encode binary to hex ASCII string |
+| [`bool SSFIsHex(h)`](#ssf-is-hex) | Macro: true if `h` is a valid hex digit |
+
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="type-ssfhexcase-t"></a>`SSFHexCase_t` | Enum | Output digit case: `SSF_HEX_CASE_LOWER` emits `a–f`; `SSF_HEX_CASE_UPPER` emits `A–F` |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function / Macro | Description |
-|---|-----------------|-------------|
-| [e.g.](#ex-bintobyte) | [`bool SSFHexBinToByte(in, out, outSize, hcase)`](#ssfhexbintobyte) | Encode one byte to a 2-character hex string |
-| [e.g.](#ex-bytetobin) | [`bool SSFHexByteToBin(hex, out)`](#ssfhexbytetobin) | Decode 2 hex characters to one byte |
-| [e.g.](#ex-bytestobin) | [`bool SSFHexBytesToBin(inStr, inLenLim, out, outSize, outLen, rev)`](#ssfhexbytestobin) | Decode hex ASCII string to binary |
-| [e.g.](#ex-bintobytes) | [`bool SSFHexBinToBytes(in, inLen, outStr, outSize, outLenOpt, rev, hcase)`](#ssfhexbintobytes) | Encode binary to hex ASCII string |
-| [e.g.](#ex-macro-ishex) | [`bool SSFIsHex(h)`](#ssf-is-hex) | Macro: true if `h` is a valid hex digit |
 
 <a id="function-reference"></a>
 
@@ -99,8 +99,6 @@ null terminator; with `outSize == 2` the output is not null-terminated.
 | `hcase` | in | [`SSFHexCase_t`](#type-ssfhexcase-t) | `SSF_HEX_CASE_LOWER` for `a–f`; `SSF_HEX_CASE_UPPER` for `A–F`. |
 
 **Returns:** `true` if conversion succeeded; `false` if `outSize < 2`.
-
-<a id="ex-bintobyte"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -130,8 +128,6 @@ Converts exactly 2 consecutive hex ASCII characters to one binary byte. Case-ins
 | `out` | out | `uint8_t *` | Receives the decoded byte. Must not be `NULL`. |
 
 **Returns:** `true` if both characters are valid hex digits; `false` otherwise.
-
-<a id="ex-bytetobin"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -168,8 +164,6 @@ returns `false` immediately. Optionally reverses the byte order of the output.
 
 **Returns:** `true` if decoding succeeded; `false` if `inLenLim` is odd, any input character is
 not a valid hex digit, or `outSize` is too small.
-
-<a id="ex-bytestobin"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -208,8 +202,6 @@ byte order of the input before encoding.
 | `hcase` | in | [`SSFHexCase_t`](#type-ssfhexcase-t) | `SSF_HEX_CASE_LOWER` for `a–f`; `SSF_HEX_CASE_UPPER` for `A–F`. |
 
 **Returns:** `true` if encoding succeeded; `false` if `outSize` is too small to hold the result.
-
-<a id="ex-bintobytes"></a>
 
 <!-- doccheck: body -->
 ```c

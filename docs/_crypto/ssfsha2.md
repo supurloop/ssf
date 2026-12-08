@@ -71,6 +71,29 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfsha2--sha-2-hash) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFSHA2_32(in, inLen, out, outSize, hashBitSize)`](#ssfsha2-32) | One-shot hash using the 32-bit engine; selects SHA-256 or SHA-224 via `hashBitSize` |
+| [`void SSFSHA256(in, inLen, out, outSize)`](#ssfsha256) | One-shot SHA-256 |
+| [`void SSFSHA224(in, inLen, out, outSize)`](#ssfsha224) | One-shot SHA-224 |
+| [`void SSFSHA2_64(in, inLen, out, outSize, hashBitSize, truncationBitSize)`](#ssfsha2-64) | One-shot hash using the 64-bit engine; selects SHA-512, SHA-384, SHA-512/256, or SHA-512/224 |
+| [`void SSFSHA512(in, inLen, out, outSize)`](#ssfsha512) | One-shot SHA-512 |
+| [`void SSFSHA384(in, inLen, out, outSize)`](#ssfsha384) | One-shot SHA-384 |
+| [`void SSFSHA512_256(in, inLen, out, outSize)`](#ssfsha512-256) | One-shot SHA-512/256 |
+| [`void SSFSHA512_224(in, inLen, out, outSize)`](#ssfsha512-224) | One-shot SHA-512/224 |
+| [`void SSFSHA2_32Begin` / `void SSFSHA2_32Update` / `void SSFSHA2_32End`](#ssfsha2-32-inc) | Incremental 32-bit engine: initialize context, feed data chunks, finalize hash |
+| [`void SSFSHA256Begin` / `void SSFSHA256Update` / `void SSFSHA256End`](#sha256-inc-macros) | Incremental SHA-256 |
+| [`void SSFSHA224Begin` / `void SSFSHA224Update` / `void SSFSHA224End`](#sha224-inc-macros) | Incremental SHA-224 |
+| [`void SSFSHA2_64Begin` / `void SSFSHA2_64Update` / `void SSFSHA2_64End`](#ssfsha2-64-inc) | Incremental 64-bit engine: initialize context, feed data chunks, finalize hash |
+| [`void SSFSHA512Begin` / `void SSFSHA512Update` / `void SSFSHA512End`](#sha512-inc-macros) | Incremental SHA-512 |
+| [`void SSFSHA384Begin` / `void SSFSHA384Update` / `void SSFSHA384End`](#sha384-inc-macros) | Incremental SHA-384 |
+| [`void SSFSHA512_256Begin` / `void SSFSHA512_256Update` / `void SSFSHA512_256End`](#sha512-256-inc-macros) | Incremental SHA-512/256 |
+| [`void SSFSHA512_224Begin` / `void SSFSHA512_224Update` / `void SSFSHA512_224End`](#sha512-224-inc-macros) | Incremental SHA-512/224 |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -83,29 +106,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-sha2-512-256-byte-size"></a>`SSF_SHA2_512_256_BYTE_SIZE` | Constant | `32` — SHA-512/256 output size in bytes |
 | <a id="ssfsha2-32context-t"></a>`SSFSHA2_32Context_t` | Struct | Incremental hash context for the 32-bit engine (SHA-256 and SHA-224). Treat as opaque; pass by pointer to all API functions. |
 | <a id="ssfsha2-64context-t"></a>`SSFSHA2_64Context_t` | Struct | Incremental hash context for the 64-bit engine (SHA-512, SHA-384, SHA-512/256, SHA-512/224). Treat as opaque; pass by pointer to all API functions. |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-sha2-32) | [`void SSFSHA2_32(in, inLen, out, outSize, hashBitSize)`](#ssfsha2-32) | One-shot hash using the 32-bit engine; selects SHA-256 or SHA-224 via `hashBitSize` |
-| [e.g.](#ex-sha256) | [`void SSFSHA256(in, inLen, out, outSize)`](#ssfsha256) | One-shot SHA-256 |
-| [e.g.](#ex-sha224) | [`void SSFSHA224(in, inLen, out, outSize)`](#ssfsha224) | One-shot SHA-224 |
-| [e.g.](#ex-sha2-64) | [`void SSFSHA2_64(in, inLen, out, outSize, hashBitSize, truncationBitSize)`](#ssfsha2-64) | One-shot hash using the 64-bit engine; selects SHA-512, SHA-384, SHA-512/256, or SHA-512/224 |
-| [e.g.](#ex-sha512) | [`void SSFSHA512(in, inLen, out, outSize)`](#ssfsha512) | One-shot SHA-512 |
-| [e.g.](#ex-sha384) | [`void SSFSHA384(in, inLen, out, outSize)`](#ssfsha384) | One-shot SHA-384 |
-| [e.g.](#ex-sha512-256) | [`void SSFSHA512_256(in, inLen, out, outSize)`](#ssfsha512-256) | One-shot SHA-512/256 |
-| [e.g.](#ex-sha512-224) | [`void SSFSHA512_224(in, inLen, out, outSize)`](#ssfsha512-224) | One-shot SHA-512/224 |
-| [e.g.](#ex-sha2-32-inc) | [`void SSFSHA2_32Begin` / `void SSFSHA2_32Update` / `void SSFSHA2_32End`](#ssfsha2-32-inc) | Incremental 32-bit engine: initialize context, feed data chunks, finalize hash |
-| [e.g.](#ex-sha256-inc) | [`void SSFSHA256Begin` / `void SSFSHA256Update` / `void SSFSHA256End`](#sha256-inc-macros) | Incremental SHA-256 |
-| [e.g.](#ex-sha224-inc) | [`void SSFSHA224Begin` / `void SSFSHA224Update` / `void SSFSHA224End`](#sha224-inc-macros) | Incremental SHA-224 |
-| [e.g.](#ex-sha2-64-inc) | [`void SSFSHA2_64Begin` / `void SSFSHA2_64Update` / `void SSFSHA2_64End`](#ssfsha2-64-inc) | Incremental 64-bit engine: initialize context, feed data chunks, finalize hash |
-| [e.g.](#ex-sha512-inc) | [`void SSFSHA512Begin` / `void SSFSHA512Update` / `void SSFSHA512End`](#sha512-inc-macros) | Incremental SHA-512 |
-| [e.g.](#ex-sha384-inc) | [`void SSFSHA384Begin` / `void SSFSHA384Update` / `void SSFSHA384End`](#sha384-inc-macros) | Incremental SHA-384 |
-| [e.g.](#ex-sha512-256-inc) | [`void SSFSHA512_256Begin` / `void SSFSHA512_256Update` / `void SSFSHA512_256End`](#sha512-256-inc-macros) | Incremental SHA-512/256 |
-| [e.g.](#ex-sha512-224-inc) | [`void SSFSHA512_224Begin` / `void SSFSHA512_224Update` / `void SSFSHA512_224End`](#sha512-224-inc-macros) | Incremental SHA-512/224 |
 
 <a id="function-reference"></a>
 
@@ -133,8 +133,6 @@ One-shot SHA-2 hash using the 32-bit (512-bit block) engine. Computes SHA-256 or
 | `hashBitSize` | in | `uint16_t` | Hash variant: `256` for SHA-256, `224` for SHA-224. |
 
 **Returns:** Nothing.
-
-<a id="ex-sha2-32"></a>
 
 **Example:**
 
@@ -173,8 +171,6 @@ SSFSHA256(in, inLen, out, outSize)
 Expands to `SSFSHA2_32(in, inLen, out, outSize, 256)`. `outSize` must be at least
 [`SSF_SHA2_256_BYTE_SIZE`](#ssf-sha2-256-byte-size) (32).
 
-<a id="ex-sha256"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -197,8 +193,6 @@ SSFSHA224(in, inLen, out, outSize)
 
 Expands to `SSFSHA2_32(in, inLen, out, outSize, 224)`. `outSize` must be at least
 [`SSF_SHA2_224_BYTE_SIZE`](#ssf-sha2-224-byte-size) (28).
-
-<a id="ex-sha224"></a>
 
 **Example:**
 
@@ -254,8 +248,6 @@ over calling these directly.
 | `outSize` | in | `uint32_t` | Size of `out`. Must be at least [`SSF_SHA2_256_BYTE_SIZE`](#ssf-sha2-256-byte-size) (32) for SHA-256 or [`SSF_SHA2_224_BYTE_SIZE`](#ssf-sha2-224-byte-size) (28) for SHA-224. |
 
 All three functions **return:** Nothing.
-
-<a id="ex-sha2-32-inc"></a>
 
 **Example:**
 
@@ -365,8 +357,6 @@ macros ([`SSFSHA512`](#ssfsha512), [`SSFSHA384`](#ssfsha384), [`SSFSHA512_256`](
 
 **Returns:** Nothing.
 
-<a id="ex-sha2-64"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -404,8 +394,6 @@ SSFSHA512(in, inLen, out, outSize)
 Expands to `SSFSHA2_64(in, inLen, out, outSize, 512, 0)`. `outSize` must be at least
 [`SSF_SHA2_512_BYTE_SIZE`](#ssf-sha2-512-byte-size) (64).
 
-<a id="ex-sha512"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -427,8 +415,6 @@ SSFSHA384(in, inLen, out, outSize)
 
 Expands to `SSFSHA2_64(in, inLen, out, outSize, 384, 0)`. `outSize` must be at least
 [`SSF_SHA2_384_BYTE_SIZE`](#ssf-sha2-384-byte-size) (48).
-
-<a id="ex-sha384"></a>
 
 **Example:**
 
@@ -452,8 +438,6 @@ SSFSHA512_256(in, inLen, out, outSize)
 Expands to `SSFSHA2_64(in, inLen, out, outSize, 512, 256)`. `outSize` must be at least
 [`SSF_SHA2_512_256_BYTE_SIZE`](#ssf-sha2-512-256-byte-size) (32).
 
-<a id="ex-sha512-256"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -475,8 +459,6 @@ SSFSHA512_224(in, inLen, out, outSize)
 
 Expands to `SSFSHA2_64(in, inLen, out, outSize, 512, 224)`. `outSize` must be at least
 [`SSF_SHA2_512_224_BYTE_SIZE`](#ssf-sha2-512-224-byte-size) (28).
-
-<a id="ex-sha512-224"></a>
 
 **Example:**
 
@@ -532,8 +514,6 @@ over calling these directly.
 | `outSize` | in | `uint32_t` | Size of `out`. Must be at least the output size for the chosen variant (see `SSF_SHA2_*_BYTE_SIZE` constants). |
 
 All three functions **return:** Nothing.
-
-<a id="ex-sha2-64-inc"></a>
 
 **Example:**
 

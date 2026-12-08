@@ -72,6 +72,15 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfsha1--sha-1-hash) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`void SSFSHA1(in, inLen, out)`](#ssfsha1) | One-shot SHA-1 hash |
+| [`void SSFSHA1Begin` / `void SSFSHA1Update` / `void SSFSHA1End`](#ssfsha1-inc) | Incremental SHA-1: initialize context, feed data chunks, finalize hash |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -79,15 +88,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssf-sha1-hash-size"></a>`SSF_SHA1_HASH_SIZE` | Constant | `20` — SHA-1 output size in bytes (160 bits) |
 | <a id="ssf-sha1-block-size"></a>`SSF_SHA1_BLOCK_SIZE` | Constant | `64` — SHA-1 internal block size in bytes (512 bits); relevant when building HMAC-SHA-1 or similar constructions |
 | <a id="ssfsha1context-t"></a>`SSFSHA1Context_t` | Struct | Incremental hash context. Treat as opaque; pass by pointer to all API functions. |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-sha1) | [`void SSFSHA1(in, inLen, out)`](#ssfsha1) | One-shot SHA-1 hash |
-| [e.g.](#ex-sha1-inc) | [`void SSFSHA1Begin` / `void SSFSHA1Update` / `void SSFSHA1End`](#ssfsha1-inc) | Incremental SHA-1: initialize context, feed data chunks, finalize hash |
 
 <a id="function-reference"></a>
 
@@ -112,8 +112,6 @@ and writes the 20-byte result to `out`. Equivalent to `SSFSHA1Begin()` + a singl
 | `out` | out | `uint8_t[SSF_SHA1_HASH_SIZE]` | Buffer receiving the 20-byte hash. Must not be `NULL`. |
 
 **Returns:** Nothing.
-
-<a id="ex-sha1"></a>
 
 **Example:**
 
@@ -178,8 +176,6 @@ and write the 20-byte hash. The result is identical to the one-shot
 | `out` | out | `uint8_t[SSF_SHA1_HASH_SIZE]` | Buffer receiving the 20-byte final hash. Must not be `NULL`. |
 
 All three functions **return:** Nothing.
-
-<a id="ex-sha1-inc"></a>
 
 **Example:**
 

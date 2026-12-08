@@ -63,23 +63,23 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssftrace--high-performance-debug-trace) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function / Macro | Description |
+|-----------------|-------------|
+| [`void SSFTraceInit(trace, traceSize, buffer, bufferSize)`](#ssftraceinit) | Initialize a trace buffer |
+| [`void SSFTraceDeInit(trace)`](#ssftracedeinit) | De-initialize a trace buffer |
+| [`bool SSFTraceGetByte(trace, data)`](#ssftracegetbyte) | Get one byte; returns `false` if empty |
+| [`SSF_TRACE_PUT_BYTE(trace, u8)`](#ssf-trace-put-byte) | Macro: put one byte, discarding oldest if full |
+| [`SSF_TRACE_PUT_BYTES(trace, u8Ptr, len)`](#ssf-trace-put-bytes) | Macro: put multiple bytes |
+
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="type-ssftrace-t"></a>`SSFTrace_t` | Struct | Trace instance containing an [`SSFBFifo_t`](../_struct/ssfbfifo.md) and an optional mutex. Pass by pointer to all API calls. Do not access fields directly |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function / Macro | Description |
-|---|-----------------|-------------|
-| [e.g.](#ex-init) | [`void SSFTraceInit(trace, traceSize, buffer, bufferSize)`](#ssftraceinit) | Initialize a trace buffer |
-| [e.g.](#ex-deinit) | [`void SSFTraceDeInit(trace)`](#ssftracedeinit) | De-initialize a trace buffer |
-| [e.g.](#ex-getbyte) | [`bool SSFTraceGetByte(trace, data)`](#ssftracegetbyte) | Get one byte; returns `false` if empty |
-| [e.g.](#ex-putbyte) | [`SSF_TRACE_PUT_BYTE(trace, u8)`](#ssf-trace-put-byte) | Macro: put one byte, discarding oldest if full |
-| [e.g.](#ex-putbytes) | [`SSF_TRACE_PUT_BYTES(trace, u8Ptr, len)`](#ssf-trace-put-bytes) | Macro: put multiple bytes |
 
 <a id="function-reference"></a>
 
@@ -107,8 +107,6 @@ Initializes a trace buffer over a caller-supplied byte array. The buffer must be
 | `bufferSize` | in | `uint32_t` | Allocated size of `buffer`. Must be > 0. Must equal `traceSize + 1`. |
 
 **Returns:** Nothing.
-
-<a id="ex-init"></a>
 
 **Example:**
 
@@ -176,8 +174,6 @@ released around the operation.
 
 **Returns:** Nothing.
 
-<a id="ex-putbyte"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -213,8 +209,6 @@ mutex is acquired and released around the operation.
 | `data` | out | `uint8_t *` | Receives the byte read from the trace. Must not be `NULL`. Unchanged if trace is empty. |
 
 **Returns:** `true` if a byte was available and written to `data`; `false` if the trace was empty.
-
-<a id="ex-getbyte"></a>
 
 **Example:**
 
@@ -260,8 +254,6 @@ Note that `u8Ptr` and `len` are modified in place.
 | `len` | in | `uint32_t` | Number of bytes to write. Decremented to zero after the call. |
 
 **Returns:** Nothing.
-
-<a id="ex-putbytes"></a>
 
 **Example:**
 

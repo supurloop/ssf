@@ -67,33 +67,33 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfheap--integrity-checked-heap-interface) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function / Macro | Description |
+|-----------------|-------------|
+| [`uint32_t SSFHeapInitMinMemSize()`](#ssfheapinitminmemsize) | Returns the minimum buffer size required to create a heap |
+| [`void SSFHeapInit(handleOut, heapMem, heapMemSize, heapMark, isZeroed)`](#ssfheapinit) | Initialize a heap over a user-supplied buffer |
+| [`void SSFHeapDeInit(handleOut, isZeroed)`](#ssfheapdeinit) | De-initialize a heap |
+| [`void SSFHeapCheck(handle)`](#ssfheapcheck) | Verify heap integrity; asserts on corruption |
+| [`void SSFHeapStatus(handle, statusOut)`](#ssfheapstatus) | Retrieve heap usage statistics |
+| [`bool SSFHeapAlloc(handle, heapMemOut, size, mark, isZeroed)`](#ssfheapalloc) | Allocate memory from the heap |
+| [`bool SSFHeapAllocResize(handle, heapMemOut, newSize, newMark, newIsZeroed)`](#ssfheapallocresize) | Resize an existing allocation |
+| [`void SSFHeapDealloc(handle, heapMemOut, markOutOpt, isZeroed)`](#ssfheapdealloc) | Free memory back to the heap |
+| [`bool SSFHeapMalloc(handle, heapMemOut, size, mark)`](#ssf-heap-malloc) | Macro: allocate without zeroing |
+| [`bool SSFHeapMallocAndZero(handle, heapMemOut, size, mark)`](#ssf-heap-malloc-and-zero) | Macro: allocate and zero memory |
+| [`bool SSFHeapRealloc(handle, heapMemOut, newSize, newMark)`](#ssf-heap-realloc) | Macro: resize without zeroing new area |
+| [`bool SSFHeapReallocAndZeroNew(handle, heapMemOut, newSize, newMark)`](#ssf-heap-realloc-and-zero-new) | Macro: resize and zero newly added area |
+| [`void SSFHeapFree(handle, heapMemOut, markOutOpt)`](#ssf-heap-free) | Macro: free without zeroing |
+| [`void SSFHeapFreeAndZero(handle, heapMemOut, markOutOpt)`](#ssf-heap-free-and-zero) | Macro: free and zero the freed memory |
+
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="type-ssfheaphandle-t"></a>`SSFHeapHandle_t` | Typedef | Opaque heap handle (`void *`); must be initialized to `NULL`, set by `SSFHeapInit()`, cleared by `SSFHeapDeInit()`. Do not dereference directly. |
 | <a id="type-ssfheapstatus-t"></a>`SSFHeapStatus_t` | Struct | Heap usage snapshot populated by [`SSFHeapStatus()`](#ssfheapstatus). Fields: `allocatableSize` (total allocatable bytes), `allocatableLen` (current free bytes), `minAllocatableLen` (low-water mark), `numBlocks` (current block count), `numAllocatableBlocks` (free block count), `maxAllocatableBlockLen` (largest free block), `numTotalAllocRequests`, `numAllocRequests`, `numFreeRequests`. |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function / Macro | Description |
-|---|-----------------|-------------|
-| [e.g.](#ex-initminmemsize) | [`uint32_t SSFHeapInitMinMemSize()`](#ssfheapinitminmemsize) | Returns the minimum buffer size required to create a heap |
-| [e.g.](#ex-init) | [`void SSFHeapInit(handleOut, heapMem, heapMemSize, heapMark, isZeroed)`](#ssfheapinit) | Initialize a heap over a user-supplied buffer |
-| [e.g.](#ex-deinit) | [`void SSFHeapDeInit(handleOut, isZeroed)`](#ssfheapdeinit) | De-initialize a heap |
-| [e.g.](#ex-check) | [`void SSFHeapCheck(handle)`](#ssfheapcheck) | Verify heap integrity; asserts on corruption |
-| [e.g.](#ex-status) | [`void SSFHeapStatus(handle, statusOut)`](#ssfheapstatus) | Retrieve heap usage statistics |
-| [e.g.](#ex-alloc) | [`bool SSFHeapAlloc(handle, heapMemOut, size, mark, isZeroed)`](#ssfheapalloc) | Allocate memory from the heap |
-| [e.g.](#ex-allocresize) | [`bool SSFHeapAllocResize(handle, heapMemOut, newSize, newMark, newIsZeroed)`](#ssfheapallocresize) | Resize an existing allocation |
-| [e.g.](#ex-dealloc) | [`void SSFHeapDealloc(handle, heapMemOut, markOutOpt, isZeroed)`](#ssfheapdealloc) | Free memory back to the heap |
-| [e.g.](#ex-macro-malloc) | [`bool SSFHeapMalloc(handle, heapMemOut, size, mark)`](#ssf-heap-malloc) | Macro: allocate without zeroing |
-| [e.g.](#ex-macro-malloc-and-zero) | [`bool SSFHeapMallocAndZero(handle, heapMemOut, size, mark)`](#ssf-heap-malloc-and-zero) | Macro: allocate and zero memory |
-| [e.g.](#ex-macro-realloc) | [`bool SSFHeapRealloc(handle, heapMemOut, newSize, newMark)`](#ssf-heap-realloc) | Macro: resize without zeroing new area |
-| [e.g.](#ex-macro-realloc-and-zero-new) | [`bool SSFHeapReallocAndZeroNew(handle, heapMemOut, newSize, newMark)`](#ssf-heap-realloc-and-zero-new) | Macro: resize and zero newly added area |
-| [e.g.](#ex-macro-free) | [`void SSFHeapFree(handle, heapMemOut, markOutOpt)`](#ssf-heap-free) | Macro: free without zeroing |
-| [e.g.](#ex-macro-free-and-zero) | [`void SSFHeapFreeAndZero(handle, heapMemOut, markOutOpt)`](#ssf-heap-free-and-zero) | Macro: free and zero the freed memory |
 
 <a id="function-reference"></a>
 
@@ -112,8 +112,6 @@ initialize a heap. A buffer of exactly this size yields zero allocatable bytes; 
 buffer to allow actual allocations.
 
 **Returns:** Minimum number of bytes required for heap metadata and block headers.
-
-<a id="ex-initminmemsize"></a>
 
 **Example:**
 
@@ -150,8 +148,6 @@ operations. `heapMem` must remain valid for the lifetime of the heap.
 | `isZeroed` | in | `bool` | `true` to zero all of `heapMem` before initializing; `false` to zero only the heap handle area. |
 
 **Returns:** Nothing.
-
-<a id="ex-init"></a>
 
 **Example:**
 
@@ -224,8 +220,6 @@ any corruption is detected. Use during development or debugging to catch memory 
 
 **Returns:** Nothing.
 
-<a id="ex-check"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -261,8 +255,6 @@ before computing free-space figures.
 | `statusOut` | out | [`SSFHeapStatus_t *`](#type-ssfheapstatus-t) | Receives the status snapshot. Must not be `NULL`. `allocatableSize`: total allocatable bytes (fixed at init). `allocatableLen`: current free bytes. `minAllocatableLen`: low-water mark. `numBlocks`: current total block count. `numAllocatableBlocks`: current free block count. `maxAllocatableBlockLen`: largest single free block. `numTotalAllocRequests`: cumulative allocation attempts. `numAllocRequests`: successful allocations. `numFreeRequests`: cumulative free calls. |
 
 **Returns:** Nothing.
-
-<a id="ex-status"></a>
 
 **Example:**
 
@@ -312,8 +304,6 @@ set to the allocated block. On failure `*heapMemOut` is set to `NULL`. Prefer th
 | `isZeroed` | in | `bool` | `true` to zero the allocated memory before returning it. |
 
 **Returns:** `true` if allocation succeeded; `false` if the heap has insufficient contiguous free space.
-
-<a id="ex-alloc"></a>
 
 **Example:**
 
@@ -366,8 +356,6 @@ On failure `*heapMemOut` is left unchanged and the original allocation remains v
 
 **Returns:** `true` if resize succeeded; `false` if the heap has insufficient space for the new size.
 
-<a id="ex-allocresize"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -417,8 +405,6 @@ of calling this directly.
 | `isZeroed` | in | `bool` | `true` to zero the freed block memory before returning it to the free pool. |
 
 **Returns:** Nothing.
-
-<a id="ex-dealloc"></a>
 
 **Example:**
 
@@ -474,8 +460,6 @@ Allocates `size` bytes from the heap without zeroing the allocated memory.
 
 **Returns:** `true` if allocation succeeded; `false` if insufficient contiguous free space.
 
-<a id="ex-macro-malloc"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -522,8 +506,6 @@ Allocates `size` bytes from the heap and zeroes the allocated memory before retu
 
 **Returns:** `true` if allocation succeeded; `false` if insufficient contiguous free space.
 
-<a id="ex-macro-malloc-and-zero"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -568,8 +550,6 @@ Resizes an existing allocation without zeroing any newly added bytes.
 | `newMark` | in | `uint8_t` | Owner tag for the resized block. |
 
 **Returns:** `true` if resize succeeded; `false` if insufficient heap space.
-
-<a id="ex-macro-realloc"></a>
 
 **Example:**
 
@@ -617,8 +597,6 @@ Resizes an existing allocation and zeroes any bytes added when the allocation gr
 
 **Returns:** `true` if resize succeeded; `false` if insufficient heap space.
 
-<a id="ex-macro-realloc-and-zero-new"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -664,8 +642,6 @@ Frees a previously allocated block without zeroing its memory.
 
 **Returns:** Nothing.
 
-<a id="ex-macro-free"></a>
-
 **Example:**
 
 <!-- doccheck: body -->
@@ -707,8 +683,6 @@ Frees a previously allocated block and zeroes its memory before returning it to 
 | `markOutOpt` | out (opt) | `uint8_t *` | If not `NULL`, receives the mark value from the freed block header. |
 
 **Returns:** Nothing.
-
-<a id="ex-macro-free-and-zero"></a>
 
 **Example:**
 

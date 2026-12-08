@@ -52,6 +52,21 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ## [↑](#ssfstr--safe-c-string-interface) API Summary
 
+<a id="functions"></a>
+
+### Functions
+
+| Function | Description |
+|----------|-------------|
+| [`bool SSFStrIsValid(cstr, cstrSize)`](#ssfstrisvalid) | Return true if a null terminator exists within the buffer |
+| [`bool SSFStrLen(cstr, cstrSize, cstrLenOut)`](#ssfstrlen) | Return the length of a bounded C string |
+| [`bool SSFStrCpy(dst, dstSize, dstLenOut, src, srcSize)`](#ssfstrcpy) | Safe string copy; always null-terminates on success |
+| [`bool SSFStrCat(dst, dstSize, dstLenOut, src, srcSize)`](#ssfstrcat) | Safe string concatenation; always null-terminates on success |
+| [`bool SSFStrCmp(cstr1, cstr1Size, cstr2, cstr2Size)`](#ssfstrcmp) | Safe string equality comparison |
+| [`bool SSFStrToCase(cstrOut, cstrOutSize, toCase)`](#ssfstrtocase) | Convert string to upper or lower case in-place |
+| [`bool SSFStrStr(cstr, cstrSize, matchStrOptOut, substr, substrSize)`](#ssfstrstr) | Find the first occurrence of a substring |
+| [`bool SSFStrTok(cstr, cstrSizeInOut, tokenOut, tokenSize, tokenLenOutOpt, delims, delimsSize)`](#ssfstrtok) | Extract the next token from a string |
+
 ### Definitions
 
 | Symbol | Kind | Description |
@@ -61,21 +76,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSF_STR_CASE_LOWER` | Enum value | [`SSFSTRCase_t`](#type-ssfstrcase-t) constant; convert to lowercase |
 | `SSF_STR_CASE_UPPER` | Enum value | [`SSFSTRCase_t`](#type-ssfstrcase-t) constant; convert to uppercase |
 | <a id="type-ssfstrcase-t"></a>`SSFSTRCase_t` | Enum | Case-conversion direction for [`SSFStrToCase()`](#ssfstrtocase) |
-
-<a id="functions"></a>
-
-### Functions
-
-| | Function | Description |
-|---|----------|-------------|
-| [e.g.](#ex-isvalid) | [`bool SSFStrIsValid(cstr, cstrSize)`](#ssfstrisvalid) | Return true if a null terminator exists within the buffer |
-| [e.g.](#ex-len) | [`bool SSFStrLen(cstr, cstrSize, cstrLenOut)`](#ssfstrlen) | Return the length of a bounded C string |
-| [e.g.](#ex-cpy) | [`bool SSFStrCpy(dst, dstSize, dstLenOut, src, srcSize)`](#ssfstrcpy) | Safe string copy; always null-terminates on success |
-| [e.g.](#ex-cat) | [`bool SSFStrCat(dst, dstSize, dstLenOut, src, srcSize)`](#ssfstrcat) | Safe string concatenation; always null-terminates on success |
-| [e.g.](#ex-cmp) | [`bool SSFStrCmp(cstr1, cstr1Size, cstr2, cstr2Size)`](#ssfstrcmp) | Safe string equality comparison |
-| [e.g.](#ex-tocase) | [`bool SSFStrToCase(cstrOut, cstrOutSize, toCase)`](#ssfstrtocase) | Convert string to upper or lower case in-place |
-| [e.g.](#ex-str) | [`bool SSFStrStr(cstr, cstrSize, matchStrOptOut, substr, substrSize)`](#ssfstrstr) | Find the first occurrence of a substring |
-| [e.g.](#ex-tok) | [`bool SSFStrTok(cstr, cstrSizeInOut, tokenOut, tokenSize, tokenLenOutOpt, delims, delimsSize)`](#ssfstrtok) | Extract the next token from a string |
 
 <a id="function-reference"></a>
 
@@ -98,8 +98,6 @@ validate externally-sourced buffers before passing them to other `SSFStr` functi
 | `cstrSize` | in | `size_t` | Total allocated size of the buffer in bytes. |
 
 **Returns:** `true` if a null terminator is found within `cstrSize` bytes; `false` otherwise.
-
-<a id="ex-isvalid"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -138,8 +136,6 @@ because it will not read past the declared buffer boundary.
 
 **Returns:** `true` if a null terminator was found within `cstrSize` bytes and `*cstrLenOut` was set; `false` if no null terminator exists within the buffer, in which case `*cstrLenOut` is left equal to `cstrSize`.
 
-<a id="ex-len"></a>
-
 <!-- doccheck: body -->
 ```c
 const char str[] = "hello";
@@ -175,8 +171,6 @@ null terminator, and it returns `false` rather than silently truncating.
 | `cstrSrcSize` | in | `size_t` | Total allocated size of `cstrSrc` buffer. Used for bounds validation of the source. |
 
 **Returns:** `true` if the copy succeeded and `cstrDstOut` is null-terminated; `false` if `cstrDstOutSize` is too small to hold the source string and its null terminator. `cstrSrc` may overlap `cstrDstOut` (for example, shifting a string left in place).
-
-<a id="ex-cpy"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -220,8 +214,6 @@ null-terminates on success. Returns `false` rather than silently truncating.
 
 **Returns:** `true` if the concatenation succeeded and `cstrDstOut` is null-terminated; `false` if the combined result would not fit in `cstrDstOut`. `cstrSrc` may overlap `cstrDstOut`.
 
-<a id="ex-cat"></a>
-
 <!-- doccheck: body -->
 ```c
 char dst[16];
@@ -256,8 +248,6 @@ Compares two bounded null-terminated strings for equality.
 
 **Returns:** `true` if both strings are valid and identical byte-for-byte; `false` if they differ or either is invalid.
 
-<a id="ex-cmp"></a>
-
 <!-- doccheck: body -->
 ```c
 const char a[] = "hello";
@@ -288,8 +278,6 @@ Non-alphabetic characters are left unchanged.
 | `toCase` | in | [`SSFSTRCase_t`](#type-ssfstrcase-t) | `SSF_STR_CASE_LOWER` to lowercase; `SSF_STR_CASE_UPPER` to uppercase. |
 
 **Returns:** `true` if conversion succeeded; `false` if `cstrOut` does not contain a null terminator within `cstrOutSize`.
-
-<a id="ex-tocase"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -326,8 +314,6 @@ Searches for the first occurrence of `substr` within `cstr`. Bounded equivalent 
 | `substrSize` | in | `size_t` | Total allocated size of `substr` buffer. |
 
 **Returns:** `true` if `substr` is found within `cstr`; `false` if not found or either string is invalid. Unlike `strstr()`, an empty `substr` (`""`) is never found and returns `false`. On every `false` return `*matchStrOptOut` is set to `NULL`.
-
-<a id="ex-str"></a>
 
 <!-- doccheck: body -->
 ```c
@@ -380,8 +366,6 @@ in full. `false` at the end of input, or when the next token does not fit in `to
 both cases nothing is consumed. After `false`, input remains (`*cstrSizeInOut > 0` and
 `**cstr != '\0'`) only when the token was too long, so the caller can retry with a larger buffer
 or skip it.
-
-<a id="ex-tok"></a>
 
 <!-- doccheck: body -->
 ```c

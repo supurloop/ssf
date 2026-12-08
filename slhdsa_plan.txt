@@ -34,6 +34,9 @@ Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
              and decision numbers are fixed once written, marked done in place.
 Status     : DRAFT 2026-12-08. Decisions D01..D05 (section 2) chosen by the user
              2026-12-08, asked one at a time, all as recommended; D06 not asked (D01 (a)).
+             Plan committed eee7e50. T01..T03 detailed plan (section 11) written 2026-12-08
+             from the FIPS 205 text; U01..U04 chosen 2026-12-08, asked one at a
+             time (U02 not as recommended).
 
 Layout
   Section 1  Requirements: what FIPS 205 defines; what X.509 and CMS need.
@@ -46,7 +49,8 @@ Layout
   Section 8  Tasks (SLHDSA-Tnn), order and dependencies.
   Section 9  Out of scope / deferred.
   Section 10 Open questions.
-  (Detailed plans are added as sections 11.. when their tasks are planned.)
+  Section 11 SLHDSA-T01..T03 detailed plan (the module).
+  (Further detailed plans are added as sections 12.. when their tasks are planned.)
 
 
 1. REQUIREMENTS
@@ -198,6 +202,8 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
   - A streaming verification that reads the public key or signature at End must refuse
     them if they changed after Begin (lms_audit.txt A01, the CMS stream's bind).
   - Verification handles no secrets and need not be constant time (stated in the docs).
+    Corrected by 11.2 G2: FIPS 205 3.1 still requires local copies and intermediates of
+    verification to be destroyed.
   - The SHA2 hashes start from a copy of the context that has absorbed the padded PK.seed
     block (3.2): this is what the padding in [FIPS205] is for, and it uses ssfsha2's
     existing API (a context is a plain struct); no change to ssfsha2.
@@ -378,3 +384,291 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
      "s" sets there, with "f" sets for raw verification?
   Q4 CNSA 2.0 does not list SLH-DSA; NIST and BSI do. If CNSA 2.0 matters to a user, LMS
      (ssflms) remains its hash-based choice.
+
+
+11. SLHDSA-T01..T03 DETAILED PLAN: the module
+=============================================
+Supersedes the T01..T03 entries in section 8 and the sketches in sections 1 to 3 and 6 to 7
+where they differ. One plan and one approval for the three tasks; one commit per task, each
+done TDD. New module files plus integration wiring; no existing module's code changes.
+
+11.1 SCOPE
+  In : _crypto/ssfslhdsa.h / .c / .md, _opt/ssfslhdsa_opt.h, unittest/_crypto/ssfslhdsa_ut.c,
+       the vector header and generator of 11.8, the wiring of 11.6, tools/stack-usage
+       ranges, config-matrix rows, slhdsa_audit.txt.
+  Out: ssfx509, ssfcms (T04, T05); key generation and signing (D01); HashSLH-DSA (D03); the
+       SP 800-230 parameter sets (11.2 G6).
+
+11.2 FINDINGS (FIPS 205 text fetched 2026-12-08 from nvlpubs.nist.gov, NIST.FIPS.205.pdf,
+     sha256 8ef34228...f8d13d, published and effective August 13, 2024)
+  G1 Section 1's recall holds: Algorithms 1..25 as numbered in 1.1; ADRS layout and the
+     seven types (4.2, Figures 2..9, Table 1); ADRS^c = ADRS[3] || ADRS[8:16] || ADRS[19] ||
+     ADRS[20:32] (11.2, Table 3); Table 2 exactly as in 1.1; the hash instantiations of 11.1,
+     11.2.1 and 11.2.2 as in 1.1 (F and PRF use SHA-256 in every category; H, T_l, H_msg and
+     PRF_msg use SHA-512 when n is 24 or 32); MGF1 is RFC 8017 B.2.1.
+  G2 Correction to 1.1 and section 2: 3.1 "Destruction of sensitive data" applies to
+     verification too. Inputs may be confidential (bearer tokens, signatures over
+     confidential plaintext), so "implementations of SLH-DSA shall ensure that any local
+     copies of the inputs and any potentially sensitive intermediate data are destroyed as
+     soon as they are no longer needed". The module therefore wipes every node buffer,
+     digest, ADRS, hash context and the streaming context on every exit path, verification
+     included. Timing still need not be constant (no secret key is involved).
+  G3 Algorithm 24 returns false when |ctx| > 255. By U02 (b) ssfslhdsa treats it as a
+     contract violation (SSF_REQUIRE), as ssfmldsa does; ssfslhdsa.md states the
+     difference from the standard's text.
+  G4 Key check (3.1): where public-key validation is required, check the key is 2n bytes.
+     Verify does this; a separate SSFSLHDSACheckPublicKey is that check and nothing more.
+  G5 The verifier's comparison (Algorithm 13 line 13) and the length check (Algorithm 20
+     line 1) are the only rejection points: no encoding inside an SLH-DSA signature can be
+     malformed. Every value of every byte is a valid input to the computation.
+  G6 Footnote 20 names SP 800-230, additional parameter sets limited to 2^24 signatures per
+     key. It is still an initial public draft (April 2026, comments closed June 2026), so
+     not implemented. ACVP's FIPS205-tr1 revision already has six "-24" sets; the converter
+     skips them and counts the skip.
+  G7 Indices: idx_tree has h - h' bits: 54 (128s, 192s), 56 (256s), 63 (128f, 192f), 64
+     (256f); a uint64_t holds every case and toInt of the 8-byte field mod 2^64 is the
+     plain value. ADRS.setTreeAddress writes toByte(t, 12): the top 4 bytes are zero.
+     idx_leaf has h' bits (3..9) and fits a uint32_t.
+     Digest split, bytes (md, idx_tree, idx_leaf; their sum is m):
+       128s 21 7 2   128f 25 8 1   192s 30 7 2   192f 33 8 1   256s 39 7 1   256f 40 8 1
+  G8 Hash calls per verification, expected (chains run on average 7.5 steps), counting for
+     SHA2 the compressions after the precomputed PK.seed block and for SHAKE the
+     permutations:
+                SHA2: SHA-256 + SHA-512      SHAKE: permutations
+       128s       2,156 + 0                    2,120
+       128f       6,301 + 0                    6,187
+       192s       2,694 + 375                  3,070
+       192f       8,448 + 557                  9,005
+       256s       4,042 + 522                  4,556
+       256f       8,578 + 699                  9,258
+     A Keccak permutation costs about 51.4 K Thumb-2 instructions with ssfsha3's compact
+     form and about 12 K with the fast one (mldsa_plan.txt 12.12), against a few thousand
+     for a SHA-256 compression: on Cortex-M4 a SHAKE set verifies several times slower than
+     the SHA2 set of the same size, more so with the compact Keccak. Stated in the docs;
+     measured in T03.
+  G9 Every F call fits one block after PK.seed (SHA2: 22 + n + 9 <= 64 bytes; SHAKE:
+     2n + 32 < 136), and so does every H (SHA-256 category 1: 22 + 32 + 9 = 63; SHA-512:
+     22 + 2n + 17 <= 128; SHAKE: 3n + 32 < 136). T_len and T_k take several blocks and are
+     streamed as their inputs are made.
+  G10 ssfsha2: SSFSHA2_32End and SSFSHA2_64End require an output buffer of the full digest
+     size (SSF_ASSERT), so Trunc_n goes through a local 32- or 64-byte buffer, wiped. The
+     context is a plain struct, so the PK.seed-block state is copied by assignment. ssfrsa
+     has MGF1 only as a private function; ssfslhdsa has its own (H_msg needs at most 49
+     bytes: two SHA-256 or one SHA-512 call).
+  G11 ACVP (usnistgov/ACVP-Server gen-val/json-files, fetched 2026-12-08):
+       - SLH-DSA-sigVer-FIPS205 internalProjection.json (30.8 MB, sha256 fc63f098...2d0):
+         per set (12) an external pure, an external pre-hash and an internal group of 14
+         tests: two each of valid, modified message, modified R, modified SIG_FORS,
+         modified SIG_HT, signature one byte short, one byte long. The pure groups carry
+         contexts of 0..255 bytes; messages are 1..256 bytes.
+       - The FIPS205-tr1 revision of sigVer (31.5 MB) has the same layout plus the "-24"
+         sets and no context field in the test; FIPS205 (above) is used.
+       - sigGen FIPS205-tr1 (38.9 MB): 7 tests per set and interface (deterministic or
+         not), signatures included: usable as must-accept cases.
+       - For the twelve sets, the pure and internal groups of sigVer hold about 10 MB of
+         keys, messages and signatures, and sigGen about the same: neither can be stored
+         whole in a committed header (ML-DSA's is 17 MB for all of its data) (U01).
+  G12 C2SP Wycheproof (testvectors_v1, checked 2026-12-08) has ML-DSA and ML-KEM files and
+     no SLH-DSA file. D05's Wycheproof part is empty for now; the converter's place is kept
+     in the plan and the absence recorded in the result.
+  G13 OpenSSL 4.0.3 on the host has all twelve sets (OIDs ...3.4.3.20 .. 31). Signing time
+     measured 2026-12-08 for a 1 KB message: SHA2-128s 0.07 s, SHA2-256s 0.21 s,
+     SHAKE-256s 0.57 s, "f" sets about 0.01 s; verification under 0.01 s.
+
+11.3 DESIGN (internals static; the public functions validate their inputs)
+  Parameters: a const table of the enabled sets (n, h, d, h', a, k, m, len, family,
+    category, signature size, the three digest field sizes), selected by SSFSLHDSAParam_t.
+  ADRS: the 32-byte form of [FIPS205] with setters for each field of Table 1 (layer, tree
+    as uint64_t, type-and-clear, key pair, chain / tree height, hash / tree index) and two
+    getters; ADRS^c is read from it at each SHA2 call (one 22-byte gather).
+  Hash layer (one static set of functions, the family and category chosen per call):
+    _SSFSLHDSAHashCtx_t holds the PK.seed-block template(s) built once per verification
+      (SHA2: a SHA-256 context, and in categories 3 and 5 a SHA-512 context, each having
+      absorbed PK.seed || zeros to a full block; SHAKE: PK.seed kept for absorbing).
+    F(adrs, in, out), H(adrs, left, right, out): copy the template, absorb ADRS^c (or ADRS)
+      and the input, finish into a local digest buffer, copy n bytes.
+    T begin / update / end: the same over a context that stays open while its inputs
+      (chain ends, FORS roots) are produced.
+    H_msg begin / update / end: SHA2 hashes R || PK.seed || PK.root || M' into a seed of
+      R || PK.seed || that digest and runs MGF1 over it to m bytes; SHAKE absorbs the same
+      inputs and squeezes m bytes.
+  base_2b on the digest for FORS (b = a) and for WOTS+ (b = 4, the n-byte message), and
+    the checksum per Algorithm 8 lines 1..7 (len2 = 3, the checksum shifted left 4 and
+    written as 2 bytes).
+  wots_pkFromSig: for each chain i, run chain(sig[i], msg[i], 15 - msg[i]) into a local
+    n-byte value and feed it to the open T_len context; finish to the leaf. No len * n
+    buffer.
+  xmss_pkFromSig and fors_pkFromSig as Algorithms 11 and 17, one node of n bytes and the
+    path read straight from the signature; the FORS roots fed to an open T_k context.
+  ht_verify: d layers, the node passed from each layer to the next; the final comparison
+    with PK.root (plain compare: not secret, G2 is about wiping, not timing).
+  Verify_internal(pk, M' through the H_msg context, sig): length check first (Algorithm
+    20 line 1), then the steps of Algorithm 20; one exit path that wipes (G2).
+  Streaming context (U04): SSFSLHDSAContext_t { H_msg state (a SHA-256 or SHA-512 context,
+    or a SHAKE256 sponge); R, PK.seed and PK.root copied at Begin (3n <= 96 bytes); param;
+    magic }. Begin checks the lengths, copies, starts H_msg and absorbs the M' prefix (0x00,
+    |ctx|, ctx). Update absorbs. End compares the pk and the R of the signature it is given
+    with the copies, refuses on a difference, then finishes the verification; End and
+    DeInit wipe the context. The one-shot call uses a local context and skips the compare.
+  Stack target (Cortex-M4): Verify at most 1.5 KB for every set (the templates, one
+    working and one open T context, the digest, three n-byte nodes, ADRS); the context
+    about 0.3 KB (SHA-512 or SHAKE state plus 96 bytes).
+
+11.4 API (_crypto/ssfslhdsa.h)
+  Constants: SSF_SLHDSA_CTX_MAX_SIZE (255u); SSF_SLHDSA_<FAMILY>_<SET>_PK_SIZE / _SIG_SIZE
+  for each set (e.g. SSF_SLHDSA_SHA2_128S_SIG_SIZE 7856u); SSF_SLHDSA_PK_SIZE_MAX and
+  SSF_SLHDSA_SIG_SIZE_MAX over the enabled sets. SSFSLHDSAParam_t:
+  SSF_SLHDSA_PARAM_MIN, SSF_SLHDSA_PARAM_SHA2_128S, _SHA2_128F, _SHA2_192S, _SHA2_192F,
+  _SHA2_256S, _SHA2_256F, _SHAKE_128S .. _SHAKE_256F, SSF_SLHDSA_PARAM_MAX (all twelve always
+  listed; a disabled family is a contract violation when passed).
+    bool SSFSLHDSAVerify(SSFSLHDSAParam_t p, const uint8_t *pk, size_t pkLen,
+                         const uint8_t *msg, size_t msgLen, const uint8_t *ctxOpt,
+                         size_t ctxLen, const uint8_t *sig, size_t sigLen);
+    bool SSFSLHDSAVerifyBegin(SSFSLHDSAContext_t *context, SSFSLHDSAParam_t p,
+                              const uint8_t *pk, size_t pkLen, const uint8_t *ctxOpt,
+                              size_t ctxLen, const uint8_t *sig, size_t sigLen);
+    void SSFSLHDSAVerifyUpdate(SSFSLHDSAContext_t *context, const uint8_t *msg,
+                               size_t msgLen);
+    bool SSFSLHDSAVerifyEnd(SSFSLHDSAContext_t *context, const uint8_t *pk, size_t pkLen,
+                            const uint8_t *sig, size_t sigLen);
+    void SSFSLHDSADeInit(SSFSLHDSAContext_t *context);
+    bool SSFSLHDSACheckPublicKey(SSFSLHDSAParam_t p, const uint8_t *pk, size_t pkLen);
+    size_t SSFSLHDSAGetPKSize(SSFSLHDSAParam_t p);
+    size_t SSFSLHDSAGetSigSize(SSFSLHDSAParam_t p);
+  Returns: false for a wrong length of pk or sig, a key or R at End that differs from
+  Begin's, or a signature that does not verify. A false Begin leaves the context zeroed
+  and not initialised.
+  Contract (SSF_REQUIRE): NULL pointers (msg and ctxOpt may be NULL only with a zero
+  length), an out-of-range or disabled set, a context string over 255 bytes (U02), a
+  context used without Begin.
+  Unit-test block: SSFSLHDSAUnitTest; seams for base_2b, the checksum, ADRS setters and
+  ADRS^c, F / H / T / H_msg of each family and category, chain, wots_pkFromSig,
+  xmss_pkFromSig, fors_pkFromSig, ht_verify, Verify_internal with M' given directly (the
+  ACVP internal groups), and a wipe hook counting the cleared bytes per exit.
+
+11.5 CONFIGURATION (_opt/ssfslhdsa_opt.h, included from ssfoptions.h after ssfsha3_opt.h)
+  SSF_SLHDSA_CONFIG_ENABLE_SHA2 (1u), SSF_SLHDSA_CONFIG_ENABLE_SHAKE (1u). ssfslhdsa.c:
+  #error unless each is 0 or 1; #error if SHAKE is 1 while SSF_SHA3_CONFIG_ENABLE is not 1;
+  both 0 compiles the module to nothing. ssfport.h: SSF_CONFIG_SLHDSA_UNIT_TEST. Test
+  switches in ssfslhdsa_ut.c: SSF_SLHDSA_UT_ACVP (1), SSF_SLHDSA_UT_ACVP_FULL (0; the
+  generated full header, not committed, U01), SSF_SLHDSA_UT_ORACLE (1 with
+  SSF_CONFIG_HAVE_OPENSSL; counts per U03).
+
+11.6 WIRING
+  ssfoptions.h, ssfport.h (flag and the unit-test OR list), unittest/main.c entry
+  { "ssfslhdsa", "SLH-DSA (FIPS 205) verification", SSFSLHDSAUnitTest },
+  unittest/build.ninja, build-linux.ninja, build-asan.ninja,
+  tools/cross-test/build-cross.ninja.in, ssf.vcxproj and .filters; config-matrix
+  features.sh rows slhdsasha2 (SHAKE 0), slhdsashake (SHA2 0), slhdsaoff (both 0), and the
+  sha3off row also turning SHAKE off; README and _crypto/README.md rows; tools/stack-usage
+  ranges; tools/sha3-cost gains an slhdsa driver if the counts of G8 need it.
+
+11.7 TESTS (unittest/_crypto/ssfslhdsa_ut.c), by task
+  T01 Hash layer and WOTS+
+    A1 Parameter table against Table 2 and the derived values: len = 2n + 3, the
+       signature size formula of Algorithm 20 line 1, md / idx_tree / idx_leaf sizes summing
+       to m (G7).
+    A2 ADRS: every setter against the Table 1 expansion written out in the test; ADRS^c
+       against the byte gather of 11.2 (G1); setTypeAndClear clears the last 12 bytes.
+    A3 base_2b against a bit-by-bit reference for b = 4, 6, 8, 9, 12, 14 over random and
+       edge inputs; the WOTS+ checksum on all-zero and all-0xFF messages (maximum and
+       minimum checksum).
+    A4 Each hash function for each family and category against the plain [FIPS205]
+       definition computed in the test with one-shot SHA-256 / SHA-512 / SHAKE256 over the
+       concatenated, padded input (so the template copy and ADRS^c are checked
+       independently); T over 1, len and k inputs streamed in uneven pieces; H_msg against
+       MGF1 written out from RFC 8017 B.2.1 in the test.
+    A5 chain(x, i, s) composition: chain(chain(x, i, s1), i + s1, s2) = chain(x, i,
+       s1 + s2); s = 0 returns x.
+    A6 wots_pkFromSig against a test-side transcription of Algorithms 6 and 8 that keeps
+       all len chain ends in an array (the module streams them).
+  T02 Verification
+    B1 ACVP sigVer (the stored selection of U01): external pure through Verify and the
+       stream, internal through the M' seam; every expected result.
+    B2 ACVP sigGen signatures as must-accept cases (the stored selection of U01).
+    B3 OpenSSL oracle (U03): per enabled set, keys and signatures from OpenSSL with
+       contexts of 0, 1 and 255 bytes and messages of 0, 1, 64, 1000 bytes and 1 MB (the
+       1 MB message for one "f" set per family); each verified one-shot and streamed.
+    B4 Refusals from one valid signature per set: R, a FORS secret value, a FORS path node,
+       a WOTS+ chain value and an XMSS path node of the first and last layer each changed
+       by one bit; the last byte of the signature; every byte of pk, the first and last
+       byte of the message and of the context; the signature one byte short and long and
+       at another set's length; the signature under
+       another set and another context.
+    B5 Stream: six chunkings including empty updates agree with one-shot; a pk or R changed
+       between Begin and End is refused; a false Begin leaves the context unusable.
+    B6 Wipe hook (G2): every exit path, true and false, clears the buffers and contexts it
+       used.
+    B7 DBC and context-lifecycle contract cases, a context string of 256 bytes among
+       them (U02).
+  T03 Config-matrix rows; cross targets; stack painting against 11.3; seeded defects
+    (11.9); fuzzing; the documents.
+
+11.8 VECTORS AND GENERATORS (U01)
+  Sources committed under unittest/tools/acvp_data/slhdsa/: SLH-DSA-sigVer-FIPS205 and
+  SLH-DSA-sigGen-FIPS205-tr1 (internalProjection.json each), as for ML-DSA.
+  unittest/tools/gen_acvp_slhdsa.py -> unittest/_crypto/acvp_slhdsa.h, one #if block per
+  family; byte strings as C string literals (4 characters a byte). Before writing, every
+  stored test is checked with OpenSSL's SLH-DSA (valid ones verify, the others do not, each
+  with its context). The selection per U01; counts written, skipped (pre-hash groups,
+  "-24" sets, cases left out by the selection) printed and recorded in the result.
+  With --full the same script writes unittest/build/acvp_slhdsa_full.h (every pure and
+  internal test of both files), used when SSF_SLHDSA_UT_ACVP_FULL is 1; run on the host
+  for the task result and the audit, never committed.
+
+11.9 TARGETS AND CHECKS
+  Stack (Cortex-M4, painted under qemu): Verify and VerifyEnd at most 1.5 KB, every set.
+  Checks per task: ninja build with no warnings; an ssfslhdsa-only driver on the host,
+  under ASan / UBSan and under qemu on mips, powerpc, i686, armhf and m68k; Cortex-M4 and
+  M0+ -Werror compiles; gcov; doccheck; the configuration cases of 11.5. Full ./ssf when
+  asked.
+  Measurements (T03): flash per family and both; stack per entry point; instructions per
+  Verify for every set on Thumb-2 and ARMv6-M (SHAKE sets with both Keccak forms), set
+  against G8; x86-64 times.
+  Seeded defects (T03), one at a time, each must be caught: checksum dropped; chain
+  bound off by one; a setter writing the wrong field; setTypeAndClear not clearing; ADRS^c
+  taking the wrong bytes; the zero padding of PK.seed wrong; the category 3 / 5 choice of
+  SHA-512 swapped for SHA-256 in H, in T or in H_msg; MGF1 counter start wrong; path order
+  swapped at one level; tree index not halved; md split off by one bit; idx_tree mask one
+  bit short; the FORS tree index offset i * 2^a dropped; the layer loop one short; the
+  stream compare skipped; a wipe skipped.
+  Fuzzing: libFuzzer on Verify and the stream (random chunking) under ASan + UBSan.
+
+11.10 TASK SEQUENCE (one commit each)
+  T01 wiring, opt file, header constants, seams; A1..A6 red, then the hash layer and
+      WOTS+ green.
+  T02 XMSS, FORS, hypertree, Verify_internal, the context, the API; generator and header;
+      B1..B7. The module is usable here.
+  T03 portability, stack, measurements, config rows; ssfslhdsa.md (API, sets, sizes, cost
+      per set and family, "implements FIPS 205", "verification only", the wipe and timing
+      statements, the inner helpers without DBC), README rows, doc examples compile;
+      seeded defects, fuzzing; slhdsa_audit.txt in the lms_audit.txt form, findings fixed
+      or listed.
+
+11.11 DECISIONS FOR THESE TASKS (chosen by the user 2026-12-08, asked one at a time)
+  U01 CHOSEN 2026-12-08: (a). Which ACVP tests are stored in the committed header (G11).
+      (a) Recommended: per set, from sigVer's external pure group one test of each of the
+          seven reasons and from its internal group the valid one; from sigGen one
+          deterministic external pure signature: 9 tests per set, about 2.8 MB of data and
+          an 11 MB header; the whole files through --full on the host (11.8).
+      (b) The "s" sets as (a), the "f" sets the valid tests only: about 1.6 MB of data, a
+          6 MB header; the f-set refusals then come only from B4 and the oracle.
+      (c) The whole files in the committed header: about 20 MB of data, an 80 MB header.
+  U02 CHOSEN 2026-12-08: (b), not as recommended. A context string over 255 bytes (G3).
+      (a) Recommended: return false, as Algorithm 24 says (differs from ssfmldsa, which
+          treats it as a contract violation; ssfslhdsa.md says so).
+      (b) SSF_REQUIRE, as ssfmldsa.
+  U03 CHOSEN 2026-12-08: (a). OpenSSL oracle cases per run (G13).
+      (a) Recommended: per enabled set 3 keys with 2 signatures each for the "s" sets and
+          10 keys with 2 each for the "f" sets: about 8 s of OpenSSL key generation and
+          signing per run (the SHAKE "s" sets most of it); the
+          count raised by SSF_SLHDSA_UT_ORACLE_SCALE for the task result and the audit.
+      (b) 1 key and 1 signature per set: under 1 s.
+      (c) 25 keys with 2 signatures per set: about a minute.
+  U04 CHOSEN 2026-12-08: (a). Streaming binding (11.3).
+      (a) Recommended: Begin copies R, PK.seed and PK.root into the context; End is given
+          pk and sig again and refuses if either differs from the copies (the ssfmldsa U05
+          pattern; the FORS and hypertree parts are read only at End, so nothing else can
+          change between the two reads).
+      (b) The context keeps pointers to pk and sig; End takes neither; the caller must not
+          change them (documented, not checked).

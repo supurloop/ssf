@@ -1,0 +1,74 @@
+ssfbn ModInv aliasing audit (doc pass follow-up F3e)
+====================================================
+
+Date: 2026-12-08. Code at 34f6883. Verdict: confirmed bug, functional (wrong result or
+trap), not memory safety. Two of the six modular-inverse functions mishandle an output that
+aliases an input; the other four are alias-safe.
+
+Results (driver: 7^-1 mod 101 = 29, 7^-1 mod 100 = 43; ASan/UBSan clean in every case)
+-------------------------------------------------------------------------------------
+
+| Function             | r distinct | r == a                 | r == m                       |
+|----------------------|------------|------------------------|------------------------------|
+| SSFBNModInv          | true, 29   | false (a clobbered)    | false (m clobbered)          |
+| SSFBNModInvExt, even | true, 43   | false (a clobbered)    | trap, SSF_ENSURE ssfbn.c:2159 |
+| SSFBNModInvExt, odd  | true, 29   | true, 29               | true, 29                     |
+| SSFBNModInvCT        | true, 29   | true, 29               | true, 29                     |
+| SSFBNModInvOdd       | true, 29   | true, 29               | true, 29                     |
+| SSFBNModInvSmall     | true, 29   | true, 29               | true, 29                     |
+
+Cause
+-----
+
+- SSFBNModInv (_crypto/ssfbn.c:3219): SSFBNModExp(r, a, m - 2, m) writes the inverse into r
+  (:3245), then the a * r == 1 check reads a and m (:3248). With r == a the check computes
+  r * r, which is 1 only for r = +-1; with r == m the modulus is gone. Returns false, and the
+  aliased input is left overwritten.
+- _SSFBNModInvExtEuclid (even-m path of SSFBNModInvExt, ssfbn.c:2055): writes r (:2151/2156),
+  then SSF_ENSURE(SSFBNCmp(r, m) < 0) (:2159) and the a * r == 1 check (:2163). r == a fails
+  the check (false); r == m makes Cmp equal and the ENSURE traps.
+
+Contract
+--------
+
+- ssfbn.h states nothing about aliasing.
+- The old doc (docs/_crypto/ssfbn.md before 99bd9f4) said only Mul and Square forbid
+  aliasing and "all other two-operand functions permit r == a or r == b", which a reader
+  would apply to ModInv. The current doc says aliasing is allowed only where an entry says
+  so, and the ModInv / ModInvExt entries do not say so.
+- The four sibling inverses accept aliasing, so a caller switching between them gets
+  different behavior for the same call shape.
+
+Reach
+-----
+
+- No library code calls SSFBNModInv or SSFBNModInvExt (git ls-files outside unittest/).
+  ssfec / ssfecdsa use ModInvSmall, ssfrsa uses ModInvCT; all alias-safe.
+- Unit tests call both, never with r aliasing a or m.
+- Public API: an application calling either with an aliased output hits it.
+- Stale comment: SSFBNModInv's t comment cites "RSA keygen's qInv mod p", but ssfrsa now uses
+  SSFBNModInvCT (ssfrsa.c:1505).
+
+Fix options
+-----------
+
+A. SSF_REQUIRE(r != a && r != m) in SSFBNModInv and SSFBNModInvExt; doc says r must not
+   alias. Smallest change; a misuse traps instead of returning a misleading false.
+   Inconsistent with the four alias-safe siblings.
+B. Make both alias-safe, like the siblings:
+   - Euclid: build the result in an existing local (tmp_r is free after the loop), run the
+     range ENSURE and the a * r check on it, then copy to r. No extra stack.
+   - ModInv: ModExp into a local, check, then copy to r. One more SSF_BN_MAX_MOD_LIMBS
+     local (512 B at 4096-bit). No library caller, so no library stack peak changes.
+
+Recommendation: B. All six inverse functions then accept aliasing, the doc rule becomes one
+line for the group, and no caller can be surprised.
+
+Tests to add (unittest/_crypto/ssfbn_ut.c)
+------------------------------------------
+
+For each of the six functions, odd and even m where allowed: r == a and r == m give the same
+result as r distinct; a non-invertible a with r == a returns false.
+
+Doc: docs/_crypto/ssfbn.md ModInv / ModInvExt entries (and the Notes aliasing rule) to be
+updated with the fix.

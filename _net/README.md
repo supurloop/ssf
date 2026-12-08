@@ -294,8 +294,8 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
 - DBC exemption: the per-field encoding helpers `_SSFTLSCPut16`, `_SSFTLSCPut24`,
   `_SSFTLSCGet16`, `_SSFTLSCGet24`, `_SSFTLSCWBytes`, `_SSFTLSCW8` and `_SSFTLSCW16` carry no
   assertions; their callers validate the buffers.
-- Known gaps are tracked in [ssftlsc_punchlist.md](ssftlsc_punchlist.md); this module is not yet
-  production ready.
+- Known gaps are tracked in [wip/ssftlsc_punchlist.txt](../wip/ssftlsc_punchlist.txt); this
+  module is not yet production ready.
 
 <a id="tlsc-resources"></a>
 

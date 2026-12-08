@@ -1,20 +1,20 @@
-# ssftlsc — TLS 1.3 Client Punch List
-
-[SSF](../README.md) | [Network](README.md)
+ssftlsc — TLS 1.3 Client Punch List
+===================================
 
 Working list for bringing `ssftlsc` from its original form to a TLS transport for `ssfmqttc`.
 
-**Background.** `ssftlsc` was first written against a custom, non-socket IP stack (`ssftcp`,
+Background. `ssftlsc` was first written against a custom, non-socket IP stack (`ssftcp`,
 `ssfipv4`, `SSFNetStackTask`), which is not part of this repository. Going forward only a
 sockets-compatible stack interface is supported: `ssftlsc` runs over any byte-stream
-[`SSFNetTransport_t`](ssfnet.h) (normally [`ssfnetsock`](ssfnetsock.h)) and is itself an
+`SSFNetTransport_t` (_net/ssfnet.h; normally `ssfnetsock`, _net/ssfnetsock.h) and is itself an
 `SSFNetTransport_t`, so `ssfmqttc` uses it without change. The custom-stack code paths are
 dropped, not kept alongside. `ssflptask` is not used: public-key work runs inline on the
 caller's thread, one heavy step per `pollOpen()` call, so no threads are required.
 
 Line references are to `ssftlsc.c` as first added; they drift as items are fixed.
 
-## Step 1 — Transport restructure (done)
+Step 1 — Transport restructure (done)
+-------------------------------------
 
 Verified over loopback against `openssl s_server` (OpenSSL 4.0): AES-256-GCM/SHA-384,
 ChaCha20-Poly1305 and AES-128-GCM with an HRR to P-256; a certificate not issued for the host
@@ -41,7 +41,8 @@ is rejected.
       (Windows always failed).
 - [x] Build: `SSF_CONFIG_TLSC_UNIT_TEST`, `main.c`, ninja files, Visual Studio project.
 
-## Step 2 — Security fixes
+Step 2 — Security fixes
+-----------------------
 
 - [x] Verify the server Finished (constant-time compare) before deriving application keys.
       Spot-checked: a corrupted verify_data (unit-test hook `_ssfTLSCUTCorruptServerFinished`)
@@ -159,7 +160,8 @@ is rejected.
       plaintext records then EOF; `s_server -msg` decrypts both after ServerHello. A connected
       close still sends close_notify only. Exhaustive run pending.
 
-## Step 3 — Correctness and interop
+Step 3 — Correctness and interop
+--------------------------------
 
 - [x] Certificate failures all map to `bad_certificate`; RFC 8446 6.2 has `unknown_ca`,
       `certificate_expired`, `unsupported_certificate`, which need the failure reason from
@@ -452,7 +454,8 @@ is rejected.
       without ECDSA signing, RSA without RSA-PSS) instead of accepting it and sending an empty
       Certificate at the handshake; `_SSFTLSCUTClientCertNoSign` tests it in those rows.
 
-## Step 4 — Features
+Step 4 — Features
+-----------------
 
 - [x] CertificateRequest and client authentication (mutual TLS: AWS IoT, Azure). Note
       `gnutls-serv` sends an (optional) CertificateRequest by default and the client aborts with
@@ -747,7 +750,8 @@ is rejected.
       Wire: a scripted legacy TLS 1.2 server gets protocol_version with that trace; the
       ALPN set unchanged. Text +52 B (+100 B with the extension fix above).
 
-## Step 5 — Tests and cleanup
+Step 5 — Tests and cleanup
+--------------------------
 
 - [x] RFC 8448 handshake traces as deterministic vectors (needs injectable random and keys).
       Section 3 (Simple 1-RTT) done, TDD: `_SSFTLSCUTRfc8448Simple()` replays it over the fake

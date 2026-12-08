@@ -428,7 +428,7 @@ TLSC-12  PERF  mutual TLS: the fixed client chain is re-parsed every handshake, 
 
 TLSC-13  STRUCT  hsScratch sized to the build (punch list item, 2026-11-24): ~450 B in a
          build with hosts <= 64 B, RSA <= 2048 and ~256 B of cookie room                    E
-  Location : _net/ssftlsc.h (hsScratch, host[]); _net/ssftlsc_punchlist.md
+  Location : _net/ssftlsc.h (hsScratch, host[]); wip/ssftlsc_punchlist.txt
   Change   : SSF_TLSC_CONFIG_MAX_HOST_LEN and a derived scratch size; see the punch list.
   Status   : OPEN (not scheduled)
 

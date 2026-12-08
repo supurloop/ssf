@@ -148,7 +148,7 @@ V5 Windows (ssf.vcxproj) build not compiled here; flag for the user to check.
     so nothing builds at the repo root.
   - ssfawsprov_sim.c is no longer compiled by fuzz and stack-usage (it was before, as a
     non-_ut file); it was never used by them.
-  - .md: path strings only. Left unchanged: _net/ssftlsc_punchlist.md (historical record),
+  - .md: path strings only. Left unchanged: wip/ssftlsc_punchlist.txt (historical record),
     the ssfversion.h changelog, and the *_plan.txt / *_audit.txt files.
   - README.md "Copy the top level source files except main.c ..." became "Copy the top level
     source files ..." since main.c is no longer at the top level.

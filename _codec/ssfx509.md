@@ -487,7 +487,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | [e.g.](#ex-pubkey) | [`bool SSFX509VerifySignatureKey(key, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt, sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, data, dataLen, sig, sigLen)`](#ssfx509verifysignaturekey) | The same with a public key alone, such as one from a key file |
 | [e.g.](#ex-verify-sig) | [`bool SSFX509VerifyCertSignature(cert, issuer)`](#ssfx509verifycertsignature) | Verify `cert`'s signature with `issuer`'s public key |
 | [e.g.](#ex-verify-chain) | [`bool SSFX509VerifyChain(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, hostnameStr, nowUnixSec, errOut)`](#ssfx509verifychain) | Full RFC 5280 path validation plus hostname match |
-| | [`bool SSFX509VerifyChainPurpose(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSec, errOut)`](#ssfx509verifychainpurpose) | Path validation for TLS server authentication or code signing |
+| | [`bool SSFX509VerifyChainPurpose(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSec, errOut)`](#ssfx509verifychainpurpose) | Path validation for TLS server authentication (with or without a hostname) or code signing |
 | [e.g.](#ex-trace) | [`void SSFX509SetTraceCtx(fnOpt, userCtxOpt)`](#ssfx509settracectx) | Install the diagnostic trace callback |
 | | [`bool SSFX509MatchIPAddress(hostnameStr, sanIP, sanIPLen)`](#ssfx509matchipaddress) | Match a dotted-decimal IPv4 string against an `iPAddress` SAN |
 | | [`bool SSFX509CheckSKIDAKID(cert, issuer)`](#ssfx509checkskidakid) | AKID / SKID consistency between a cert and its issuer |
@@ -1097,17 +1097,25 @@ bool SSFX509VerifyChainPurpose(const uint8_t **chainDer, const uint32_t *chainDe
 ```
 
 The chain verifier with the leaf checks chosen by `purpose`. Every step listed under
-**Verification order** in [Notes](#notes) runs for either purpose except the last three, which
+**Verification order** in [Notes](#notes) runs for every purpose except the last three, which
 depend on it:
 
 | `purpose` | Extended Key Usage, when present | Key Usage, when present | Hostname |
 |-----------|----------------------------------|--------------------------|----------|
 | `SSF_X509_PURPOSE_SERVER_AUTH` | must include `serverAuth` or `anyExtendedKeyUsage` | not checked on the leaf | `hostnameStrOpt` required and matched against the leaf's SANs |
 | `SSF_X509_PURPOSE_CODE_SIGNING` | must include `codeSigning` or `anyExtendedKeyUsage` | must include `digitalSignature` or `nonRepudiation` | ignored; may be `NULL` |
+| `SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME` | must include `serverAuth` or `anyExtendedKeyUsage` | not checked on the leaf | `hostnameStrOpt` must be `NULL`; the leaf's SANs are not matched |
 
 [`SSFX509VerifyChain()`](#ssfx509verifychain) is this function with
 `SSF_X509_PURPOSE_SERVER_AUTH`. [`ssfcms`](../_crypto/ssfcms.md) uses
 `SSF_X509_PURPOSE_CODE_SIGNING` for the signer of a SignedData message.
+
+`SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME` is for a TLS server that has no name to check, such as
+an EAP-TLS authentication server whose configuration names no server domain. Any server
+certificate that chains to `trustDer` is accepted, so it is only as strong as the trust store:
+use it only with anchors dedicated to that server, such as a private RADIUS CA, and never with
+public web roots. [`ssftlsc`](../_net/README.md) uses it only after
+`SSFTLSCSetNoServerName()`.
 
 **Purpose is enforced on the leaf only.** Both columns above apply to the leaf (`chainDer[0]`):
 a leaf with no Extended Key Usage extension satisfies either purpose (RFC 5280 §4.2.1.12), and
@@ -1120,8 +1128,8 @@ sign firmware). The anchor's own Basic Constraints and Key Usage are not checked
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `purpose` | in | `SSFX509Purpose_t` | `SSF_X509_PURPOSE_SERVER_AUTH` or `SSF_X509_PURPOSE_CODE_SIGNING`; any other value asserts. |
-| `hostnameStrOpt` | in (opt) | `const char *` | Required and non-empty for server authentication (asserts otherwise); ignored for code signing. |
+| `purpose` | in | `SSFX509Purpose_t` | `SSF_X509_PURPOSE_SERVER_AUTH`, `SSF_X509_PURPOSE_CODE_SIGNING` or `SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME`; any other value asserts. |
+| `hostnameStrOpt` | in (opt) | `const char *` | Required and non-empty for server authentication (asserts otherwise); ignored for code signing; must be `NULL` for server authentication with any name (asserts otherwise). |
 
 The remaining parameters are those of [`SSFX509VerifyChain()`](#ssfx509verifychain).
 

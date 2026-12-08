@@ -1692,12 +1692,31 @@ static void _SSFTLSCVerifyChainWork(void *ctx)
     SSF_REQUIRE(w != NULL);
     SSF_REQUIRE(w->session != NULL);
 
-    w->chainVerifyOk = SSFX509VerifyChain(w->chainDerPtrs, w->chainDerLens, w->chainLen,
-                                           w->session->trust.caDer,
-                                           w->session->trust.caDerLen,
-                                           w->session->trust.count,
-                                           w->hostname, w->nowUnixSec, &w->chainVerifyErr);
+    SSF_REQUIRE(w->hostname != NULL);
+
+    /* Is there a server name for the leaf to match? */
+    if (w->hostname[0] != '\0')
+    {
+        /* Yes */
+        w->chainVerifyOk = SSFX509VerifyChain(w->chainDerPtrs, w->chainDerLens, w->chainLen,
+                                               w->session->trust.caDer,
+                                               w->session->trust.caDerLen,
+                                               w->session->trust.count,
+                                               w->hostname, w->nowUnixSec, &w->chainVerifyErr);
+    }
+    else
+    {
+        /* No, by opt-in only: the chain is verified for a server of any name */
+        SSF_REQUIRE(w->session->allowNoServerName);
+        w->chainVerifyOk = SSFX509VerifyChainPurpose(w->chainDerPtrs, w->chainDerLens,
+                                                      w->chainLen, w->session->trust.caDer,
+                                                      w->session->trust.caDerLen,
+                                                      w->session->trust.count,
+                                                      SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME,
+                                                      NULL, w->nowUnixSec, &w->chainVerifyErr);
+    }
 }
+
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: crypto step that verifies the server CertificateVerify signature.                   */
@@ -3664,6 +3683,7 @@ static void _SSFTLSCReset(SSFTLSCSession_t *s)
     SSFTLSCTrustStore_t trust;
     SSFTLSTraceCtx_t trace;
     bool allowUnauthenticated;
+    bool allowNoServerName;
     const uint8_t *const *clientChainDer;
     const uint32_t *clientChainLens;
     const SSFPKey_t *clientKey;
@@ -3680,6 +3700,7 @@ static void _SSFTLSCReset(SSFTLSCSession_t *s)
     trust = s->trust;
     trace = s->trace;
     allowUnauthenticated = s->allowUnauthenticated;
+    allowNoServerName = s->allowNoServerName;
     clientChainDer = s->clientChainDer;
     clientChainLens = s->clientChainLens;
     clientKey = s->clientKey;
@@ -3697,6 +3718,7 @@ static void _SSFTLSCReset(SSFTLSCSession_t *s)
     s->trust = trust;
     s->trace = trace;
     s->allowUnauthenticated = allowUnauthenticated;
+    s->allowNoServerName = allowNoServerName;
     s->clientChainDer = clientChainDer;
     s->clientChainLens = clientChainLens;
     s->clientKey = clientKey;
@@ -4030,7 +4052,14 @@ static bool _SSFTLSCOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostS
     s = _SSFTLSCSelf(t);
     SSF_REQUIRE(s->hsState == SSF_TLSC_HS_IDLE);
 
-    if ((SSFStrLen(hostStr, hostSize, &hostLen) == false) || (hostLen == 0)) return false;
+    if (SSFStrLen(hostStr, hostSize, &hostLen) == false) return false;
+    /* Is the server name empty without the opt-in? */
+    if ((hostLen == 0) && (s->allowNoServerName == false))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_HS_ERROR(&s->trace, "Empty host refused (SSFTLSCSetNoServerName() opts in)");
+        return false;
+    }
     if (hostLen >= SSF_TLSC_MAX_HOST_SIZE) return false;
     if (port == 0) return false;
     /* Is it an IPv6 literal, which could never be verified on IPv4-only SSF? */
@@ -4057,6 +4086,14 @@ static bool _SSFTLSCOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostS
         return false;
     }
 #endif
+
+    /* Is there no server name, so that no certificate name will be checked? */
+    if (hostLen == 0)
+    {
+        /* Yes */
+        _SSF_TLSC_CERT_WARN(&s->trace, "No server name: SNI not sent, certificate names not "
+                            "checked; any chain to a trust anchor is accepted");
+    }
 
     _SSFTLSCReset(s);
     /* SNI and certificate name; the caller's copy may go */
@@ -4506,6 +4543,53 @@ void SSFTLSCSetUnauthenticated(SSFTLSCSession_t *session, bool allow)
     session->allowUnauthenticated = allow;
 }
 #endif /* SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED */
+
+#if SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Opts in to, or out of, opening with an empty host and no server name check.                   */
+/* --------------------------------------------------------------------------------------------- */
+void SSFTLSCSetNoServerName(SSFTLSCSession_t *session, bool allow)
+{
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(session->magic == SSF_TLSC_MAGIC);
+    SSF_REQUIRE(session->hsState == SSF_TLSC_HS_IDLE);
+    session->allowNoServerName = allow;
+}
+#endif /* SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME */
+
+#if SSF_CONFIG_TLSC_UNIT_TEST == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Runs the chain verification step on chainDer for session's server name and trust store.      */
+/* --------------------------------------------------------------------------------------------- */
+bool _SSFTLSCVerifyChainForTest(SSFTLSCSession_t *session, const uint8_t **chainDer,
+                                const uint32_t *chainDerLen, uint8_t chainLen,
+                                uint64_t nowUnixSec, SSFX509VerifyErr_t *errOut)
+{
+    SSFTLSCCryptoWork_t *w;
+    uint8_t i;
+
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(session->magic == SSF_TLSC_MAGIC);
+    SSF_REQUIRE(chainDer != NULL);
+    SSF_REQUIRE(chainDerLen != NULL);
+    SSF_REQUIRE((chainLen >= 1u) && (chainLen <= SSF_X509_CONFIG_MAX_CHAIN_DEPTH));
+    SSF_REQUIRE(errOut != NULL);
+
+    w = &session->cryptoWork;
+    for (i = 0; i < chainLen; i++)
+    {
+        w->chainDerPtrs[i] = chainDer[i];
+        w->chainDerLens[i] = chainDerLen[i];
+    }
+    w->chainLen = chainLen;
+    w->session = session;
+    w->hostname = session->hsHostname;
+    w->nowUnixSec = nowUnixSec;
+    _SSFTLSCVerifyChainWork(w);
+    *errOut = w->chainVerifyErr;
+    return w->chainVerifyOk;
+}
+#endif /* SSF_CONFIG_TLSC_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: true if this build can sign a CertificateVerify with a key of type.                 */

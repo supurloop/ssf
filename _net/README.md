@@ -268,6 +268,9 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   ChaCha20-Poly1305's limit is far higher, so updating early there costs one small record.
 - `SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED` defaults to 1 only when the ssftlsc unit test is built;
   override with -D. At 0 a session with no trust anchors can never connect.
+- `SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME` defaults to 1 only when the ssftlsc unit test is built;
+  override with -D. At 1 it compiles in `SSFTLSCSetNoServerName()`; at 0 an empty host is always
+  refused.
 - `SSF_TLSC_CONFIG_MIN_TRUSTED_UNIX_SEC` (default 2025-01-01T00:00:00Z): an RTC reading before it,
   such as a device that booted at 0 (1970) or a failed read, means no trusted time.
 - `SSF_TLSC_CONFIG_MAX_SEND_RECORD` must be at least `SSF_TLSC_CH_SIZE` (768; 1,990 with
@@ -358,6 +361,17 @@ Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add th
   effect when trust anchors are configured: they are always used. Call while the session is not
   open. With `SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED` 0 it is compiled out and any call is a
   compile error.
+- `SSFTLSCSetNoServerName(session, allow)` opts in (`allow` true) to opening with an empty host,
+  for a server that has no name to check, such as an EAP-TLS authentication server whose
+  configuration names no server domain. With an empty host no server_name (SNI) is sent and the
+  server chain is fully verified against the trust anchors (signatures, validity, CA constraints,
+  serverAuth Extended Key Usage when present) but its names are not matched
+  (`SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME`, see [ssfx509](../_codec/ssfx509.md)). Any server
+  holding a certificate that chains to a trust anchor is then accepted, so use it only with
+  anchors dedicated to that server, such as a private RADIUS CA. A non-empty host is still sent
+  as SNI and matched as usual. Without the opt-in `open()` returns false for an empty host. Call
+  while the session is not open; it is kept across connections. With
+  `SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME` 0 it is compiled out and any call is a compile error.
 - `SSFTLSCSetClientCert(session, chainDerOpt, chainLensOpt, chainCount, keyOpt)` sets the client
   certificate presented when a server asks for one (mutual TLS): `chainDerOpt[0]` is the
   end-entity certificate, then any intermediates, each `chainLensOpt[i]` bytes of DER; `keyOpt` is

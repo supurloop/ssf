@@ -10161,6 +10161,72 @@ void SSFX509UnitTest(void)
                                              SSF_X509_PURPOSE_CODE_SIGNING, NULL, now,
                                                  &_utVErr) == true);
         _UT_VERR(OK, 0u);
+
+        /* Server auth with any name: a SAN naming another host passes, no SAN passes */
+        {
+            static const char *sanOther[] = { "radius.example", NULL };
+
+            p.sanDNSNames = sanOther;
+            _LEAF();
+            SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 2u, trust, trustLen, 1u,
+                                                 SSF_X509_PURPOSE_SERVER_AUTH, "other.example",
+                                                 now, &_utVErr) == false);
+            _UT_VERR(ERR_HOSTNAME, 0u);
+            SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 2u, trust, trustLen, 1u,
+                                                 SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL,
+                                                 now, &_utVErr) == true);
+            _UT_VERR(OK, 0u);
+            p.sanDNSNames = NULL;
+            _LEAF();
+            SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 2u, trust, trustLen, 1u,
+                                                 SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL,
+                                                 now, &_utVErr) == true);
+            _UT_VERR(OK, 0u);
+        }
+
+        /* Server auth with any name: expiry, an unknown issuer and a bad signature still fail */
+        SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 2u, trust, trustLen, 1u,
+                                             SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL,
+                                             2000000001ull, &_utVErr) == false);
+        _UT_VERR(ERR_EXPIRED, 0u);
+        p.issuer.cn = "other";
+        _LEAF();
+        SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 2u, trust, trustLen, 1u,
+                                             SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, now,
+                                             &_utVErr) == false);
+        _UT_VERR(ERR_UNKNOWN_CA, 0u);
+        p.issuer.cn = "ca";
+        _LEAF();
+        leafOut[leafLen - 2u] ^= 0x01u;
+        SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 2u, trust, trustLen, 1u,
+                                             SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, now,
+                                             &_utVErr) == false);
+        _UT_VERR(ERR_SIGNATURE, 0u);
+
+        /* Server auth with any name: an EKU, when present, must still allow serverAuth */
+        p.addExtKeyUsage = true;
+        p.ekuServerAuth = true;
+        _LEAF();
+        SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 2u, trust, trustLen, 1u,
+                                             SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, now,
+                                             &_utVErr) == true);
+        _UT_VERR(OK, 0u);
+        p.ekuServerAuth = false;
+        p.ekuClientAuth = true;
+        _LEAF();
+        SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 2u, trust, trustLen, 1u,
+                                             SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, now,
+                                             &_utVErr) == false);
+        _UT_VERR(ERR_EKU, 0u);
+        p.ekuClientAuth = false;
+        p.ekuCodeSigning = true;
+        _LEAF();
+        SSF_ASSERT(SSFX509VerifyChainPurpose(chain, chainLen, 2u, trust, trustLen, 1u,
+                                             SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL, now,
+                                             &_utVErr) == false);
+        _UT_VERR(ERR_EKU, 0u);
+        p.ekuCodeSigning = false;
+        p.addExtKeyUsage = false;
         #undef _LEAF
 
         /* The server-auth purpose is exactly the legacy entry point */
@@ -10186,6 +10252,17 @@ void SSFX509UnitTest(void)
                                                   parsed.notBefore + 1u, &_utVErr));
         SSF_ASSERT_TEST(SSFX509VerifyChainPurpose(self, selfLen, 1u, self, selfLen, 1u,
                                                   SSF_X509_PURPOSE_SERVER_AUTH, "",
+                                                  parsed.notBefore + 1u, &_utVErr));
+        SSF_ASSERT(SSFX509VerifyChainPurpose(self, selfLen, 1u, self, selfLen, 1u,
+                                             SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, NULL,
+                                             parsed.notBefore + 1u, &_utVErr) == true);
+        _UT_VERR(OK, 0u);
+        SSF_ASSERT_TEST(SSFX509VerifyChainPurpose(self, selfLen, 1u, self, selfLen, 1u,
+                                                  SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME,
+                                                  "test.ssf.local", parsed.notBefore + 1u,
+                                                  &_utVErr));
+        SSF_ASSERT_TEST(SSFX509VerifyChainPurpose(self, selfLen, 1u, self, selfLen, 1u,
+                                                  SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, "",
                                                   parsed.notBefore + 1u, &_utVErr));
         SSF_ASSERT_TEST(SSFX509VerifyChainPurpose(self, selfLen, 1u, self, selfLen, 1u,
                                                   SSF_X509_PURPOSE_MIN, NULL,

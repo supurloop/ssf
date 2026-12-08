@@ -313,6 +313,7 @@ typedef enum SSFX509Purpose
     SSF_X509_PURPOSE_MIN = -1,
     SSF_X509_PURPOSE_SERVER_AUTH,   /* TLS server: hostname must match a SAN, EKU serverAuth */
     SSF_X509_PURPOSE_CODE_SIGNING,  /* Signed data: no hostname, EKU codeSigning, KU digitalSig */
+    SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME, /* TLS server, no hostname: EKU serverAuth, no SAN */
     SSF_X509_PURPOSE_MAX
 } SSFX509Purpose_t;
 

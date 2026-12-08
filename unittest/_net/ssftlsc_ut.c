@@ -6842,6 +6842,151 @@ static void _SSFTLSCUTMldsa(void)
 }
 #endif /* SSF_TLSC_CONFIG_MLDSA */
 
+#if _UT_TLSC_P256_CLIENT && (SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME == 1)
+/* --------------------------------------------------------------------------------------------- */
+/* Writes a self-signed P-256 serverAuth certificate naming sanStr to out; returns its length.   */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFTLSCUTSelfSigned(const char *sanStr, uint8_t *out, uint32_t outSize)
+{
+    static const uint8_t sigAlg[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x04u, 0x03u, 0x02u };
+    static const uint8_t keyAlg[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x02u, 0x01u };
+    static const uint8_t curve[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x03u, 0x01u, 0x07u };
+    static const uint8_t serial[] = { 0x01u };
+    static uint8_t tbs[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static SSFX509GenParams_t p;
+    const char *san[2];
+    uint8_t priv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    uint8_t pub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    size_t pubLen;
+    uint8_t hash[32];
+    uint8_t sig[SSF_ECDSA_MAX_SIG_SIZE];
+    size_t sigLen;
+    uint32_t tbsLen;
+    uint32_t certLen;
+
+    SSF_REQUIRE(sanStr != NULL);
+    SSF_REQUIRE(out != NULL);
+
+    SSF_ASSERT(SSFECDSAKeyGen(SSF_EC_CURVE_P256, priv, sizeof(priv), pub, sizeof(pub), &pubLen));
+    san[0] = sanStr;
+    san[1] = NULL;
+    memset(&p, 0, sizeof(p));
+    p.version = 2u;
+    p.serial = serial;
+    p.serialLen = sizeof(serial);
+    p.sigAlgOidRaw = sigAlg;
+    p.sigAlgOidRawLen = sizeof(sigAlg);
+    p.issuer.cn = "radius";
+    p.subject.cn = "radius";
+    p.notBefore = 1700000000ull;
+    p.notAfter = 2000000000ull;
+    p.pubKeyAlgOidRaw = keyAlg;
+    p.pubKeyAlgOidRawLen = sizeof(keyAlg);
+    p.ecCurveOidRaw = curve;
+    p.ecCurveOidRawLen = sizeof(curve);
+    p.pubKey = pub;
+    p.pubKeyLen = (uint32_t)pubLen;
+    p.pathLenConstraint = -1;
+    p.addExtKeyUsage = true;
+    p.ekuServerAuth = true;
+    p.sanDNSNames = san;
+    SSF_ASSERT(SSFX509EncodeTBS(tbs, sizeof(tbs), &p, &tbsLen));
+    SSFSHA256(tbs, tbsLen, hash, sizeof(hash));
+    SSF_ASSERT(SSFECDSASign(SSF_EC_CURVE_P256, priv, 32u, hash, sizeof(hash), sig,
+                            sizeof(sig), &sigLen));
+    SSF_ASSERT(SSFX509EncodeCert(out, outSize, &p, sig, (uint32_t)sigLen, &certLen));
+    return certLen;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Opens s to hostStr over the fake transport; returns true once its ClientHello is out.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCUTNoNameOpen(SSFTLSCSession_t *s, const char *hostStr, size_t hostSize)
+{
+    SSFNetTransport_t *t = &s->transport;
+    uint16_t k;
+
+    SSF_REQUIRE(s != NULL);
+    SSF_REQUIRE(hostStr != NULL);
+
+    _utFakeInLen = 0;
+    _utFakeInPos = 0;
+    _utFakeOutLen = 0;
+    if (!t->open(t, hostStr, hostSize, 443u)) return false;
+    for (k = 0; (k < 20u) && (_utFakeOutLen == 0u); k++) (void)t->pollOpen(t);
+    return (_utFakeOutLen != 0u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* No server name: opt-in only, no SNI, the chain verified and the name not matched.             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCUTNoServerName(void)
+{
+    static SSFTLSCSession_t sess;
+    static uint8_t cert[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    SSFTLSCSession_t *s = &sess;
+    SSFNetTransport_t *t = &s->transport;
+    SSFTLSCTrustStore_t trust;
+    const uint8_t *chain[1];
+    uint32_t chainLen[1];
+    SSFTLSCUTClientHello_t ch;
+    SSFX509VerifyErr_t err;
+    const uint64_t now = 1800000000ull;
+
+    chainLen[0] = _SSFTLSCUTSelfSigned("radius.example", cert, sizeof(cert));
+    chain[0] = cert;
+    trust.caDer = chain;
+    trust.caDerLen = chainLen;
+    trust.count = 1u;
+    SSFTLSCInit(s, &_utFake, &trust);
+
+    /* ---- Without the opt-in an empty server name is refused ---- */
+    SSF_ASSERT(t->open(t, "", sizeof(""), 443u) == false);
+    SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_IDLE);
+
+    /* ---- With it the session opens, and the ClientHello carries no server_name ---- */
+    SSFTLSCSetNoServerName(s, true);
+    SSF_ASSERT(_SSFTLSCUTNoNameOpen(s, "", sizeof("")));
+    _SSFTLSCUTParseClientHello(_utFakeOut, _UTOutRecordLen(0u), &ch);
+    SSF_ASSERT(_SSFTLSCUTFindExt(&ch, SSF_TLS_EXT_SERVER_NAME) < 0);
+    SSF_ASSERT(_SSFTLSCUTFindExt(&ch, SSF_TLS_EXT_KEY_SHARE) >= 0);
+    SSF_ASSERT_TEST(SSFTLSCSetNoServerName(s, false));                 /* Only when idle */
+
+    /* ---- The chain is verified without a name match; expiry still fails it ---- */
+    SSF_ASSERT(_SSFTLSCVerifyChainForTest(s, chain, chainLen, 1u, now, &err));
+    SSF_ASSERT(err.code == SSF_X509_VERIFY_OK);
+    SSF_ASSERT(_SSFTLSCVerifyChainForTest(s, chain, chainLen, 1u, 2000000001ull, &err) == false);
+    SSF_ASSERT(err.code == SSF_X509_VERIFY_ERR_EXPIRED);
+    t->close(t);
+
+    /* ---- A server name, when given, is still matched with the opt-in set ---- */
+    SSF_ASSERT(_SSFTLSCUTNoNameOpen(s, "other.example", sizeof("other.example")));
+    SSF_ASSERT(_SSFTLSCVerifyChainForTest(s, chain, chainLen, 1u, now, &err) == false);
+    SSF_ASSERT(err.code == SSF_X509_VERIFY_ERR_HOSTNAME);
+    t->close(t);
+    SSF_ASSERT(_SSFTLSCUTNoNameOpen(s, "radius.example", sizeof("radius.example")));
+    _SSFTLSCUTParseClientHello(_utFakeOut, _UTOutRecordLen(0u), &ch);
+    SSF_ASSERT(_SSFTLSCUTFindExt(&ch, SSF_TLS_EXT_SERVER_NAME) >= 0);
+    SSF_ASSERT(_SSFTLSCVerifyChainForTest(s, chain, chainLen, 1u, now, &err));
+    SSF_ASSERT(err.code == SSF_X509_VERIFY_OK);
+    t->close(t);
+
+    /* ---- Opting back out refuses an empty server name again ---- */
+    SSFTLSCSetNoServerName(s, false);
+    SSF_ASSERT(t->open(t, "", sizeof(""), 443u) == false);
+    SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_IDLE);
+
+    /* ---- DBC ---- */
+    {
+        static SSFTLSCSession_t blank;
+
+        SSF_ASSERT_TEST(SSFTLSCSetNoServerName(NULL, true));
+        SSF_ASSERT_TEST(SSFTLSCSetNoServerName(&blank, true));
+    }
+    SSFTLSCDeInit(s);
+}
+#endif /* _UT_TLSC_P256_CLIENT && SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Performs the ssftlsc unit test.                                                               */
 /* --------------------------------------------------------------------------------------------- */
@@ -6868,6 +7013,9 @@ void SSFTLSCUnitTest(void)
     _SSFTLSCUTSchemeMatchesKey();
     _SSFTLSCUTSaveLeafKey();
     _SSFTLSCUTChainAlert();
+#if _UT_TLSC_P256_CLIENT && (SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME == 1)
+    _SSFTLSCUTNoServerName();
+#endif
 
     /* ---- Init: the session is a transport over ssfnetsock ---- */
     SSFNetSockInit(&_utSock, SSF_NETSOCK_TYPE_TCP);                 /* Also starts Winsock for the listener below */

@@ -4482,6 +4482,7 @@ bool SSFX509VerifyChainPurpose(const uint8_t **chainDer, const uint32_t *chainDe
     SSF_REQUIRE((purpose > SSF_X509_PURPOSE_MIN) && (purpose < SSF_X509_PURPOSE_MAX));
     SSF_REQUIRE((purpose != SSF_X509_PURPOSE_SERVER_AUTH) ||
                 ((hostnameStrOpt != NULL) && (hostnameStrOpt[0] != '\0')));
+    SSF_REQUIRE((purpose != SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME) || (hostnameStrOpt == NULL));
     SSF_REQUIRE(errOut != NULL);
 
     errOut->code = SSF_X509_VERIFY_OK;
@@ -4672,7 +4673,8 @@ bool SSFX509VerifyChainPurpose(const uint8_t **chainDer, const uint32_t *chainDe
 
     /* Does leaf EKU, when present, include the purpose or anyExtendedKeyUsage (Sec. 4.2.1.12)? */
     if ((subj->hasExtKeyUsage) && (!subj->ekuAnyPurpose) &&
-        (((purpose == SSF_X509_PURPOSE_SERVER_AUTH) && (!subj->ekuServerAuth)) ||
+        ((((purpose == SSF_X509_PURPOSE_SERVER_AUTH) ||
+           (purpose == SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME)) && (!subj->ekuServerAuth)) ||
          ((purpose == SSF_X509_PURPOSE_CODE_SIGNING) && (!subj->ekuCodeSigning))))
     {
         /* No */

@@ -230,6 +230,7 @@ typedef struct SSFTLSCSession
     /* Trust store */
     SSFTLSCTrustStore_t trust;
     bool allowUnauthenticated;       /* Opt-in: connect with no trust anchors (test use only) */
+    bool allowNoServerName;          /* Opt-in: open with an empty host, no SNI, no name check */
 
     /* Client certificate (SSFTLSCSetClientCert), caller memory kept across connections */
     const uint8_t *const *clientChainDer;
@@ -328,6 +329,16 @@ void SSFTLSCSetUnauthenticated(SSFTLSCSession_t *session, bool allow);
     } while (0)
 #endif
 
+#if SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME == 1
+/* Opts in to opening with an empty host: no SNI, the chain verified, its names not matched */
+void SSFTLSCSetNoServerName(SSFTLSCSession_t *session, bool allow);
+#else
+/* Compiled out (SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME is 0): any call is a compile error */
+#define SSFTLSCSetNoServerName(session, allow) do { \
+    typedef char SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME_is_0_no_name_mode_compiled_out[-1]; \
+    } while (0)
+#endif
+
 /* Sets, or clears with all NULL / 0, the client certificate chain and key for mutual TLS */
 bool SSFTLSCSetClientCert(SSFTLSCSession_t *session, const uint8_t *const *chainDerOpt,
                           const uint32_t *chainLensOpt, uint8_t chainCount,
@@ -369,6 +380,9 @@ bool _SSFTLSCIsIPLiteralForTest(const char *hostStr);
 bool _SSFTLSCSchemeMatchesKeyForTest(uint16_t scheme, SSFTLSCLeafKey_t key);
 bool _SSFTLSCSaveLeafKeyForTest(SSFTLSCSession_t *session, const uint8_t *der, uint32_t derLen);
 uint8_t _SSFTLSCChainAlertForTest(SSFX509VerifyCode_t code);
+bool _SSFTLSCVerifyChainForTest(SSFTLSCSession_t *session, const uint8_t **chainDer,
+                                const uint32_t *chainDerLen, uint8_t chainLen,
+                                uint64_t nowUnixSec, SSFX509VerifyErr_t *errOut);
 bool _SSFTLSCParseEncryptedExtensionsForTest(const uint8_t *body, size_t bodyLen,
                                              uint8_t *alertOut);
 void _SSFTLSCInjectClientHelloForTest(const uint8_t *chOpt, size_t chLen,

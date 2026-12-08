@@ -17,6 +17,15 @@ extern "C" {
 #endif
 #endif
 
+/* 1 compiles in SSFTLSCSetNoServerName(), 0 compiles it out; defaults to 1 only for unit test */
+#ifndef SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME
+#if SSF_CONFIG_TLSC_UNIT_TEST == 1
+#define SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME (1u)
+#else
+#define SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME (0u)
+#endif
+#endif
+
 /* Largest record plaintext received in bytes, advertised as record_size_limit, 64..16384 */
 #ifndef SSF_TLSC_CONFIG_MAX_RECV_RECORD
 #define SSF_TLSC_CONFIG_MAX_RECV_RECORD (16384u)

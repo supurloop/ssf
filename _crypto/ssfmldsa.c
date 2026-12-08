@@ -877,7 +877,7 @@ bool SSFMLDSAVerifyMu(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen,
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if sig is a valid ML-DSA signature of msg with context string ctx (0 to 255      */
 /* bytes) under public key pk (FIPS 204 Algorithm 3). False for a pk or sig of the wrong length, */
-/* a malformed signature, or one that does not verify.                                           */
+/* a longer context string, a malformed signature, or one that does not verify.                  */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSAVerify(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen, const uint8_t *msgOpt,
                     size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, const uint8_t *sig,
@@ -891,10 +891,14 @@ bool SSFMLDSAVerify(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen, const ui
     SSF_REQUIRE(pk != NULL);
     SSF_REQUIRE((msgOpt != NULL) || (msgLen == 0u));
     SSF_REQUIRE((ctxOpt != NULL) || (ctxLen == 0u));
-    SSF_REQUIRE(ctxLen <= SSF_MLDSA_CTX_MAX_SIZE);
     SSF_REQUIRE(sig != NULL);
 
-    if ((pkLen != ps->pkSize) || (sigLen != ps->sigSize)) return false;
+    /* Is a length wrong, or the context string over 255 bytes (FIPS 204 Algorithm 3 line 1)? */
+    if ((pkLen != ps->pkSize) || (sigLen != ps->sigSize) || (ctxLen > SSF_MLDSA_CTX_MAX_SIZE))
+    {
+        /* Yes */
+        return false;
+    }
 
     /* mu = H(H(pk) || M'); the key cannot change inside this call, so it is hashed once */
     SSFSHAKE256(pk, pkLen, mu, sizeof(mu));
@@ -918,14 +922,16 @@ void SSFMLDSAVerifyBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const ui
     SSF_REQUIRE(context != NULL);
     SSF_REQUIRE(pk != NULL);
     SSF_REQUIRE((ctxOpt != NULL) || (ctxLen == 0u));
-    SSF_REQUIRE(ctxLen <= SSF_MLDSA_CTX_MAX_SIZE);
 
-    /* A key of the wrong length is hashed as given and noted: SSFMLDSAVerifyEnd then returns */
-    /* false, and a mu from SSFMLDSAMuEnd belongs to no key                                   */
-    SSFSHAKE256(pk, pkLen, context->tr, sizeof(context->tr));
+    /* A key of the wrong length is hashed as given and noted. A context string over 255 bytes */
+    /* is noted and tr left zero, the hash of no key (its length byte would not encode it).    */
+    /* Either way SSFMLDSAVerifyEnd then returns false, and a mu from SSFMLDSAMuEnd belongs to  */
+    /* no key.                                                                                 */
+    memset(context->tr, 0, sizeof(context->tr));
+    if (ctxLen <= SSF_MLDSA_CTX_MAX_SIZE) SSFSHAKE256(pk, pkLen, context->tr, sizeof(context->tr));
     _SSFMLDSAMuBegin(&context->shake, context->tr, ctxOpt, ctxLen);
     context->param = (uint8_t)p;
-    context->keyOk = (uint8_t)(pkLen == ps->pkSize);
+    context->inputsOk = (uint8_t)((pkLen == ps->pkSize) && (ctxLen <= SSF_MLDSA_CTX_MAX_SIZE));
     context->role = SSF_MLDSA_ROLE_VERIFY;
     context->magic = SSF_MLDSA_CONTEXT_MAGIC;
 }
@@ -964,7 +970,7 @@ bool SSFMLDSAVerifyEnd(SSFMLDSAContext_t *context, const uint8_t *pk, size_t pkL
 
     ps = _SSFMLDSAGetParams((SSFMLDSAParam_t)context->param);
     SSFSHAKESqueeze(&context->shake, mu, sizeof(mu));
-    ok = (context->keyOk != 0u) && (pkLen == ps->pkSize) && (sigLen == ps->sigSize);
+    ok = (context->inputsOk != 0u) && (pkLen == ps->pkSize) && (sigLen == ps->sigSize);
     if (ok)
     {
         SSFSHAKE256(pk, pkLen, tr, sizeof(tr));
@@ -1519,11 +1525,10 @@ static bool _SSFMLDSASignCommon(SSFMLDSAParam_t p, const uint8_t *sk, size_t skL
     SSF_REQUIRE(sk != NULL);
     SSF_REQUIRE((msgOpt != NULL) || (msgLen == 0u));
     SSF_REQUIRE((ctxOpt != NULL) || (ctxLen == 0u));
-    SSF_REQUIRE(ctxLen <= SSF_MLDSA_CTX_MAX_SIZE);
     SSF_REQUIRE(sig != NULL);
     SSF_REQUIRE(sigSize >= ps->sigSize);
 
-    if (skLen != ps->skSize)
+    if ((skLen != ps->skSize) || (ctxLen > SSF_MLDSA_CTX_MAX_SIZE))
     {
         SSFCryptSecureZero(sig, ps->sigSize);
         return false;
@@ -1541,7 +1546,7 @@ static bool _SSFMLDSASignCommon(SSFMLDSAParam_t p, const uint8_t *sk, size_t skL
 /* Signs msg with context string ctx (0 to 255 bytes) and expanded secret key sk, hedged: with   */
 /* fresh randomness as well as the key's (FIPS 204 Algorithm 2). sig receives the set's          */
 /* signature size. False, with sig zero, for an sk of the wrong length or with s1 / s2 out of    */
-/* range, an entropy failure, or (never in practice) the attempt limit.                          */
+/* range, a longer context string, an entropy failure, or (never in practice) the attempt limit. */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSASign(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen, const uint8_t *msgOpt,
                   size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, uint8_t *sig,
@@ -1579,10 +1584,16 @@ bool SSFMLDSASignFromSeed(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_S
     SSF_REQUIRE(seed != NULL);
     SSF_REQUIRE((msgOpt != NULL) || (msgLen == 0u));
     SSF_REQUIRE((ctxOpt != NULL) || (ctxLen == 0u));
-    SSF_REQUIRE(ctxLen <= SSF_MLDSA_CTX_MAX_SIZE);
     SSF_REQUIRE(sig != NULL);
     SSF_REQUIRE(sigSize >= ps->sigSize);
 
+    /* Is the context string over 255 bytes (FIPS 204 Algorithm 2 line 1)? */
+    if (ctxLen > SSF_MLDSA_CTX_MAX_SIZE)
+    {
+        /* Yes, refused before the key is made */
+        SSFCryptSecureZero(sig, ps->sigSize);
+        return false;
+    }
     _SSFMLDSAKeyGenInternal(ps, seed, NULL, sk);
     ok = _SSFMLDSASignCommon(p, sk, ps->skSize, msgOpt, msgLen, ctxOpt, ctxLen, true, sig,
                              sigSize);
@@ -1638,13 +1649,13 @@ void SSFMLDSASignBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const uint
     SSF_REQUIRE(context != NULL);
     SSF_REQUIRE(sk != NULL);
     SSF_REQUIRE((ctxOpt != NULL) || (ctxLen == 0u));
-    SSF_REQUIRE(ctxLen <= SSF_MLDSA_CTX_MAX_SIZE);
 
-    /* A key of the wrong length has no tr to read and is noted: SSFMLDSASignEnd then returns */
-    /* false, and a mu from SSFMLDSAMuEnd belongs to no key                                   */
+    /* A key of the wrong length or a context string over 255 bytes is noted and tr left zero, */
+    /* the hash of no key: SSFMLDSASignEnd then returns false, and a mu from SSFMLDSAMuEnd     */
+    /* belongs to no key                                                                       */
     memset(context->tr, 0, sizeof(context->tr));
-    context->keyOk = (uint8_t)(skLen == ps->skSize);
-    if (context->keyOk != 0u)
+    context->inputsOk = (uint8_t)((skLen == ps->skSize) && (ctxLen <= SSF_MLDSA_CTX_MAX_SIZE));
+    if (context->inputsOk != 0u)
     {
         memcpy(context->tr, &sk[SSF_MLDSA_SK_TR_OFFSET], sizeof(context->tr));
     }
@@ -1675,7 +1686,7 @@ static bool _SSFMLDSASignEndCommon(SSFMLDSAContext_t *context, const uint8_t *sk
     SSF_REQUIRE(sigSize >= ps->sigSize);
 
     SSFSHAKESqueeze(&context->shake, mu, sizeof(mu));
-    ok = (context->keyOk != 0u) && (skLen == ps->skSize);
+    ok = (context->inputsOk != 0u) && (skLen == ps->skSize);
     if (ok)
     {
         ok = SSFCryptCTMemEq(&sk[SSF_MLDSA_SK_TR_OFFSET], context->tr, sizeof(context->tr));

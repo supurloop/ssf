@@ -1355,8 +1355,25 @@ static void _UTVerifyRefusals(const _UTSet_t *set)
 /* clobber the caller's locals.                                                                */
 static void _UTContextTooLong(const _UTSet_t *set, const SSFMLDSAWycheproofVerify_t *t)
 {
-    SSF_ASSERT_TEST(SSFMLDSAVerify(set->p, t->pk, t->pkLen, t->msg, t->msgLen, t->ctx,
-                                   t->ctxLen, t->sig, t->sigLen));
+    SSFMLDSAContext_t context;
+    uint8_t mu[SSF_MLDSA_MU_SIZE];
+    uint8_t alias[SSF_MLDSA_MU_SIZE];
+
+    SSF_ASSERT(SSFMLDSAVerify(set->p, t->pk, t->pkLen, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                              t->sig, t->sigLen) == false);
+    SSF_ASSERT(_UTVerifyStream(set->p, t->pk, t->pkLen, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                               t->sig, t->sigLen, 1u) == false);
+    /* The mu of such a context belongs to no key: not the mu of the same bytes as an empty  */
+    /* context string and a message starting with them (the length byte cannot encode 256+) */
+    SSFMLDSAVerifyBegin(&context, set->p, t->pk, t->pkLen, t->ctx, t->ctxLen);
+    SSFMLDSAUpdate(&context, t->msg, t->msgLen);
+    SSFMLDSAMuEnd(&context, mu);
+    SSF_ASSERT(SSFMLDSAVerifyMu(set->p, t->pk, t->pkLen, mu, t->sig, t->sigLen) == false);
+    SSFMLDSAVerifyBegin(&context, set->p, t->pk, t->pkLen, NULL, 0);
+    SSFMLDSAUpdate(&context, t->ctx, t->ctxLen);
+    SSFMLDSAUpdate(&context, t->msg, t->msgLen);
+    SSFMLDSAMuEnd(&context, alias);
+    SSF_ASSERT(memcmp(mu, alias, sizeof(mu)) != 0);
 }
 
 /* C2: Wycheproof verify, every test, one-shot and stream. */
@@ -1372,7 +1389,7 @@ static void _UTWycheproofVerify(const _UTSet_t *set)
         SSF_ASSERT(SSFMLDSACheckPublicKey(set->p, t->pk, t->pkLen) ==
                    (t->pkLen == set->pkSize));
 
-        /* A context string over 255 bytes is a contract violation, not a false return */
+        /* A context string over 255 bytes is refused (FIPS 204 Algorithm 3 line 1) */
         if (t->ctxLen > SSF_MLDSA_CTX_MAX_SIZE)
         {
             SSF_ASSERT(t->valid == false);
@@ -1452,7 +1469,6 @@ static void _UTVerifyDBC(const _UTSet_t *set)
     SSF_ASSERT_TEST(SSFMLDSAVerify(p, NULL, 1, mu, 1, NULL, 0, _utSig, 1));
     SSF_ASSERT_TEST(SSFMLDSAVerify(p, _utPk, 1, NULL, 1, NULL, 0, _utSig, 1));
     SSF_ASSERT_TEST(SSFMLDSAVerify(p, _utPk, 1, mu, 1, NULL, 1, _utSig, 1));
-    SSF_ASSERT_TEST(SSFMLDSAVerify(p, _utPk, 1, mu, 1, ctx, sizeof(ctx), _utSig, 1));
     SSF_ASSERT_TEST(SSFMLDSAVerify(p, _utPk, 1, mu, 1, NULL, 0, NULL, 1));
     SSF_ASSERT_TEST(SSFMLDSAVerifyMu(p, NULL, 1, mu, _utSig, 1));
     SSF_ASSERT_TEST(SSFMLDSAVerifyMu(p, _utPk, 1, NULL, _utSig, 1));
@@ -1461,7 +1477,6 @@ static void _UTVerifyDBC(const _UTSet_t *set)
     SSF_ASSERT_TEST(SSFMLDSAVerifyBegin(NULL, p, _utPk, 1, NULL, 0));
     SSF_ASSERT_TEST(SSFMLDSAVerifyBegin(&context, p, NULL, 1, NULL, 0));
     SSF_ASSERT_TEST(SSFMLDSAVerifyBegin(&context, p, _utPk, 1, NULL, 1));
-    SSF_ASSERT_TEST(SSFMLDSAVerifyBegin(&context, p, _utPk, 1, ctx, sizeof(ctx)));
 
     /* The longest context string is accepted */
     SSF_ASSERT(SSFMLDSAVerify(p, _utPk, set->pkSize, mu, 1, ctx, SSF_MLDSA_CTX_MAX_SIZE, _utSig,
@@ -2005,8 +2020,22 @@ static void _UTACVPSigGen(const _UTSet_t *set)
 static void _UTSignContextTooLong(const _UTSet_t *set, const uint8_t *sk,
                                   const SSFMLDSAWycheproofSign_t *t)
 {
-    SSF_ASSERT_TEST(SSFMLDSASignDeterministic(set->p, sk, set->skSize, t->msg, t->msgLen,
-                                              t->ctx, t->ctxLen, _utSig, set->sigSize));
+    SSFMLDSAContext_t context;
+
+    UT_REFUSED(SSFMLDSASignDeterministic(set->p, sk, set->skSize, t->msg, t->msgLen, t->ctx,
+                                         t->ctxLen, _utSig, set->sigSize));
+    UT_REFUSED(SSFMLDSASign(set->p, sk, set->skSize, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                            _utSig, set->sigSize));
+    /* Is the key a seed? */
+    if (t->seeded)
+    {
+        /* Yes */
+        UT_REFUSED(SSFMLDSASignFromSeed(set->p, t->key, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                                        _utSig, set->sigSize));
+    }
+    SSFMLDSASignBegin(&context, set->p, sk, set->skSize, t->ctx, t->ctxLen);
+    SSFMLDSAUpdate(&context, t->msg, t->msgLen);
+    UT_REFUSED(SSFMLDSASignEnd(&context, sk, set->skSize, _utSig, set->sigSize));
 }
 
 /* E2: Wycheproof sign, the seed and expanded-key files; E5: its tests reach each rejection   */
@@ -2035,7 +2064,7 @@ static void _UTWycheproofSign(const _UTSet_t *set)
         {
             if (t->ctxLen > SSF_MLDSA_CTX_MAX_SIZE)
             {
-                /* A contract violation, not a false return */
+                /* Refused (FIPS 204 Algorithm 2 line 1) */
                 SSF_ASSERT(t->seeded || (t->keyLen == set->skSize));
                 _UTSignContextTooLong(set, sk, t);
                 tooLong++;
@@ -2451,7 +2480,6 @@ static void _UTSignDBC(const _UTSet_t *set)
     SSF_ASSERT_TEST(SSFMLDSASign(p, NULL, skLen, mu, 1, mu, 1, _utSig, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASign(p, _utSk, skLen, NULL, 1, mu, 1, _utSig, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASign(p, _utSk, skLen, mu, 1, NULL, 1, _utSig, sigLen));
-    SSF_ASSERT_TEST(SSFMLDSASign(p, _utSk, skLen, mu, 1, _utSk, 256, _utSig, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASign(p, _utSk, skLen, mu, 1, mu, 1, NULL, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASign(p, _utSk, skLen, mu, 1, mu, 1, _utSig, sigLen - 1u));
     SSF_ASSERT_TEST(SSFMLDSASignDeterministic(p, NULL, skLen, mu, 1, mu, 1, _utSig, sigLen));
@@ -2464,7 +2492,6 @@ static void _UTSignDBC(const _UTSet_t *set)
     _SSFMLDSAScrubTestHook = _UTScrubHook;
     _UTScrubReset();
     SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, NULL, 1, mu, 1, _utSig, sigLen));
-    SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, mu, 1, _utSk, 256, _utSig, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, mu, 1, mu, 1, NULL, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, mu, 1, mu, 1, _utSig, sigLen - 1u));
     SSF_ASSERT((_UTScrubbed(1024u) == 0u) && (_UTScrubbed(SSF_MLDSA_MAX_SK_SIZE) == 0u));
@@ -2485,7 +2512,6 @@ static void _UTSignDBC(const _UTSet_t *set)
     SSF_ASSERT_TEST(SSFMLDSASignBegin(&context, SSF_MLDSA_PARAM_MIN, _utSk, skLen, mu, 1));
     SSF_ASSERT_TEST(SSFMLDSASignBegin(&context, p, NULL, skLen, mu, 1));
     SSF_ASSERT_TEST(SSFMLDSASignBegin(&context, p, _utSk, skLen, NULL, 1));
-    SSF_ASSERT_TEST(SSFMLDSASignBegin(&context, p, _utSk, skLen, _utSk, 256));
 
     /* SignEnd: a context that is not begun, or begun for verifying, and bad arguments */
     memset(&context, 0, sizeof(context));

@@ -84,6 +84,8 @@ SUMMARY
   A08  Low       ssfmldsa_ut.c:1339            Unit test reads 4 bytes past a       DONE
                                                1-byte message
   A09  Nit       ssfmldsa.md (draft)           SSFMLDSADeInit described as harmless DONE
+  A10  Medium    ssfmldsa.c:894, 921, 1522,    A context string over 255 bytes      DONE
+                 1582, 1641                    halted (added 2026-12-08)
                                                on a zeroed context; it asserts
 
 
@@ -303,3 +305,23 @@ SECTION 2: CHECKED AND FOUND SOUND
        95%); the tail of the attempt distribution; the stack the fast permutation adds
        (144 B measured); and a patent statement carried over from ssfmlkem.md that could
        not be supported for this algorithm, replaced by "no statement".
+
+A10  Medium  A context string over 255 bytes halted                     DONE
+  Added  : 2026-12-08, from wip/slhdsa_audit.txt A01 (the same design in ssfslhdsa), after
+           this audit.
+  Found  : Every entry taking a context string had SSF_REQUIRE(ctxLen <= 255); FIPS 204
+           Algorithms 2 and 3 return an error instead. An app verifying with a context
+           string taken from a protocol field, unchecked, could be halted by a 256-byte one.
+  Result : SSFMLDSAVerify, SSFMLDSASign, SSFMLDSASignDeterministic and SSFMLDSASignFromSeed
+           (before expanding the key) return false, signing with sig zeroed.
+           SSFMLDSAVerifyBegin and SSFMLDSASignBegin note it in the context (the flag that
+           noted a wrong key length, renamed inputsOk) and leave tr zero, the hash of no key:
+           End returns false, and a mu from SSFMLDSAMuEnd matches no signature, in particular
+           not the mu of the same bytes read as an empty context string and a longer message
+           (the length byte cannot encode 256 or more). The Wycheproof cases with a long
+           context string now check every entry refuses it and that mu difference. Seeded
+           defects: four of five caught; dropping SignFromSeed's own check is equivalent
+           (SignCommon refuses after the expansion). Checked: unit test (also ASan + UBSan),
+           config rows mldsa44, mldsaall, mldsaverify (with the X.509, CMS, private key and
+           TLS client tests), qemu mips, powerpc, i686, armhf, m68k, Cortex-M4 / M0+ -Werror,
+           doccheck.

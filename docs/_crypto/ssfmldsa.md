@@ -113,9 +113,8 @@ are one part of the validation, not all of it (see [Test data](#test-data)).
   `true` with a signature that does not verify.
 - Verification (FIPS 204 Algorithm 8 and section 3.6.2) returns `false` for a public key or
   signature of the wrong length, a signature whose response is out of range or whose hint is
-  not in the one encoding the standard allows, and a signature that does not match. Every
-  failure gives the same result. A context string over 255 bytes is a contract violation
-  (`SSF_REQUIRE`), not a `false`.
+  not in the one encoding the standard allows, a context string over 255 bytes, and a
+  signature that does not match. Every failure gives the same result.
 - The signing loop. Signing tries candidate signatures until one passes the standard's tests:
   4.25, 5.1 and 3.85 attempts on average for ML-DSA-44, 65 and 87, so its time varies from
   call to call. The module stops after 814 attempts, the limit FIPS 204 Appendix C allows,
@@ -149,8 +148,9 @@ are one part of the validation, not all of it (see [Test data](#test-data)).
 - Reentrant: the module has no static or global state (outside the unit-test build); every
   call is independent and may run concurrently with others. A context belongs to one message.
 - Design by contract: the public functions check their arguments with `SSF_REQUIRE` (NULL
-  pointers, an unknown or disabled parameter set, an output buffer too small, a context string
-  over 255 bytes, a context that was not begun or was begun for the other role). DBC exception
+  pointers, an unknown or disabled parameter set, an output buffer too small, a context that
+  was not begun or was begun for the other role). A context string over 255 bytes is refused,
+  as FIPS 204 Algorithms 2 and 3 write it, not a contract violation. DBC exception
   (timing-critical, called only with validated arguments): the internal functions carry no
   parameter asserts.
 - The arithmetic uses 32-bit signed coefficients and one 32 × 32 → 64-bit signed multiply per
@@ -240,7 +240,9 @@ or later), so building needs neither:
   [`wycheproof_mldsa.h`](../../unittest/_crypto/wycheproof_mldsa.h). The sign files include
   signatures chosen to take many attempts and to pass through each rejection of the signing
   loop. The cases with a seed of the wrong length are left out, because the API takes a
-  32-byte array; a context string over 255 bytes is checked as a contract violation.
+  32-byte array. The cases with a context string over 255 bytes check that every entry refuses
+  it, and that a mu taken from such a context differs from the mu of the same bytes read as
+  an empty context string and a longer message.
 - C2SP CCTV (`ML-DSA/accumulated`, the README kept in `unittest/tools/cctv_data/mldsa/`): the
   accumulated test (seeds drawn from SHAKE128; every public key and deterministic signature of
   the empty message absorbed into a running SHAKE128), 100 iterations per set by default and
@@ -514,8 +516,10 @@ In every function `p` must be an [enabled](#configuration) parameter set and eve
 non-NULL (`SSF_REQUIRE`), except the `Opt` pointers, which may be `NULL` when their length is
 `0`. Buffers the function writes are given with their `Size` (at least the set's size; only
 that many bytes are written). Keys and signatures the function reads are given with their
-`Len`, which must equal the set's size exactly, or the function returns `false`. `ctxLen` must
-be at most 255 (`SSF_REQUIRE`).
+`Len`, which must equal the set's size exactly, or the function returns `false`. A `ctxLen` over
+255 also makes the function return `false` (a signing function with `sig` zeroed); the Begin
+functions note it, so that their End returns `false` and a mu from
+[`SSFMLDSAMuEnd()`](#ssfmldsamuend) belongs to no key.
 
 <a id="ssfmldsaverify"></a>
 
@@ -578,9 +582,9 @@ void SSFMLDSAVerifyBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const ui
 Starts verifying a message given in pieces. Follow with any number of
 [`SSFMLDSAUpdate()`](#ssfmldsaupdate) calls and then [`SSFMLDSAVerifyEnd()`](#ssfmldsaverifyend),
 [`SSFMLDSAMuEnd()`](#ssfmldsamuend) or [`SSFMLDSADeInit()`](#ssfmldsadeinit). The public key is
-hashed here, because the message digest depends on it. A key of the wrong length is accepted
-here and makes `SSFMLDSAVerifyEnd()` return `false`; a mu taken from such a context with
-`SSFMLDSAMuEnd()` belongs to no key.
+hashed here, because the message digest depends on it. A key of the wrong length or a context
+string over 255 bytes is accepted here and makes `SSFMLDSAVerifyEnd()` return `false`; a mu
+taken from such a context with `SSFMLDSAMuEnd()` belongs to no key.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -1105,9 +1109,10 @@ Starts signing a message given in pieces. Follow with any number of
 [`SSFMLDSAUpdate()`](#ssfmldsaupdate) calls and then [`SSFMLDSASignEnd()`](#ssfmldsasignend),
 [`SSFMLDSASignEndDeterministic()`](#ssfmldsasignenddeterministic),
 [`SSFMLDSAMuEnd()`](#ssfmldsamuend) or [`SSFMLDSADeInit()`](#ssfmldsadeinit). Only the
-public-key hash stored in the secret key is read here. A key of the wrong length is accepted
-here and makes the End function return `false`; a mu taken from such a context with
-`SSFMLDSAMuEnd()` belongs to no key, so check the length first when using that path.
+public-key hash stored in the secret key is read here. A key of the wrong length or a context
+string over 255 bytes is accepted here and makes the End function return `false`; a mu taken
+from such a context with `SSFMLDSAMuEnd()` belongs to no key, so check the lengths first when
+using that path.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

@@ -97,7 +97,7 @@ typedef struct
     SSFSHA3Context_t shake;             /* H(tr || 0 || len(ctx) || ctx || M) so far */
     uint8_t tr[SSF_MLDSA_MU_SIZE];      /* Hash of the public key given at Begin */
     uint8_t param;                      /* SSFMLDSAParam_t given at Begin */
-    uint8_t keyOk;                      /* The key given at Begin had the set's length */
+    uint8_t inputsOk;                   /* Begin's key had the set's length, ctx <= 255 bytes */
     uint8_t role;                       /* Verifying or signing */
     uint32_t magic;
 } SSFMLDSAContext_t;

@@ -1,7 +1,7 @@
 #!/bin/sh
-# Speed of ssfsha3, ssfmlkem and ssfmldsa, and the stack and size of ssfmldsa: the figures of
-# the Cost sections of docs/_crypto/ssfsha3.md, docs/_crypto/ssfmlkem.md and
-# docs/_crypto/ssfmldsa.md.
+# Speed of ssfsha3, ssfmlkem, ssfmldsa and ssfslhdsa, and the stack and size of ssfmldsa and
+# ssfslhdsa: the figures of the Cost sections of docs/_crypto/ssfsha3.md,
+# docs/_crypto/ssfmlkem.md, docs/_crypto/ssfmldsa.md and docs/_crypto/ssfslhdsa.md.
 #
 # Builds the working tree's _crypto sources with every SSF_CONFIG_*_UNIT_TEST set to 0, once
 # with the compact Keccak permutation and once with the fast one
@@ -21,6 +21,13 @@
 #               stack below the caller is painted, the call made, the pattern's end found
 #   size-mldsa  text + rodata of ssfmldsa.o per set, all sets, and verify-only, both cores
 #   x86-mldsa   host time of each ML-DSA function, us, and the attempts of the 100 keys
+#   arm-slhdsa  executed instructions of one SLH-DSA verification (an ACVP sigGen signature),
+#               each set, both cores; the SHAKE sets with both Keccak forms, the SHA2 sets
+#               once (the form does not touch them)
+#   stack-slhdsa peak stack of each SLH-DSA verify call (one-shot, Begin, Update, End) and of
+#               CheckPublicKey, each set, both cores (-Os, compact form)
+#   size-slhdsa text + rodata of ssfslhdsa.o: SHA2 family, SHAKE family, both, both cores
+#   x86-slhdsa  host time of one SLH-DSA verification per set, us
 #
 # Instructions are counted by running a bare-metal image under qemu-arm with one trace line
 # per instruction and taking the difference between two runs that differ only in the work
@@ -28,7 +35,8 @@
 # not, so run x86 on a quiet machine and more than once.
 #
 # Usage:  ./tools/sha3-cost/run.sh arm-sha3 | arm-mlkem | x86 | arm-mldsa | stack-mldsa |
-#                                  size-mldsa | x86-mldsa
+#                                  size-mldsa | x86-mldsa | arm-slhdsa | stack-slhdsa |
+#                                  size-slhdsa | x86-slhdsa
 # Env:    ARM_CC  compiler (default arm-none-eabi-gcc)    QEMU  (default qemu-arm)
 #         CC      host compiler (default gcc)             JOBS  parallel qemu runs (default 4)
 # Output: one line per figure: <core> <compact|fast> <row> <value> [<unit>]
@@ -39,7 +47,8 @@ T=$R/tools/sha3-cost
 B=$R/unittest/build/sha3-cost
 mode=${1:-}
 case "$mode" in arm-sha3|arm-mlkem|x86|arm-mldsa|stack-mldsa|size-mldsa|x86-mldsa) ;;
-    *) sed -n '2,35p' "$0"; exit 2 ;; esac
+    arm-slhdsa|stack-slhdsa|size-slhdsa|x86-slhdsa) ;;
+    *) sed -n '2,44p' "$0"; exit 2 ;; esac
 acc=${ARM_CC:-arm-none-eabi-gcc}; qemu=${QEMU:-qemu-arm}; hcc=${CC:-gcc}; jobs=${JOBS:-4}
 
 # Config headers that shadow the tree's: unit tests off, the form taken from -DFASTSEL, every
@@ -56,6 +65,16 @@ sed -e 's/^\(#define SSF_MLDSA_CONFIG_ENABLE_\([0-9]*\)  *\)([01]u)/\1(DSA\2)/' 
     "$R/_opt/ssfmldsa_opt.h" > "$B/inc/ssfmldsa_opt.h"
 [ "$(grep -c 'DSA[0-9S]' "$B/inc/ssfmldsa_opt.h")" = 4 ] || \
     { echo "$0: ssfmldsa_opt.h not rewritten" >&2; exit 2; }
+# SLH-DSA: each family taken from -DSLHSHA2 / -DSLHSHAKE (both on when not given)
+{
+    printf '#ifndef SLHSHA2\n#define SLHSHA2 1u\n#endif\n'
+    printf '#ifndef SLHSHAKE\n#define SLHSHAKE 1u\n#endif\n'
+    sed -e 's/^\(#define SSF_SLHDSA_CONFIG_ENABLE_SHA2  *\)([01]u)/\1(SLHSHA2)/' \
+        -e 's/^\(#define SSF_SLHDSA_CONFIG_ENABLE_SHAKE  *\)([01]u)/\1(SLHSHAKE)/' \
+        "$R/_opt/ssfslhdsa_opt.h"
+} > "$B/inc/ssfslhdsa_opt.h"
+[ "$(grep -c '(SLHSHA' "$B/inc/ssfslhdsa_opt.h")" = 2 ] || \
+    { echo "$0: ssfslhdsa_opt.h not rewritten" >&2; exit 2; }
 grep -q 'FASTSEL' "$B/inc/ssfsha3_opt.h" || { echo "$0: ssfsha3_opt.h not rewritten" >&2; exit 2; }
 INC="-I$B/inc -I$R -I$R/_crypto -I$R/_opt -I$R/_struct -I$R/_debug -I$R/_osal -I$R/_ecc -I$R/_codec"
 DEF="-DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0 -DSSF_CONFIG_HAVE_OPENSSL=0"
@@ -110,6 +129,25 @@ dsalibs() {
             -DFASTSEL="$2" $(dsaset $set) $INC -c "$R/_crypto/ssfmldsa.c" -o "$d/ssfmldsa_$set.o"
     done
 }
+
+# slhlibs <cpu> <fastsel>: the modules ssfslhdsa needs, both families
+slhlibs() {
+    d=$B/$1_$2; mkdir -p "$d"
+    for m in ssfsha3 ssfsha2 ssfslhdsa ssfcrypt; do
+        "$acc" -mcpu="$1" -mthumb -Os -ffreestanding -ffunction-sections -fdata-sections $DEF \
+            -DFASTSEL="$2" $INC -c "$R/_crypto/$m.c" -o "$d/$m.o"
+    done
+}
+
+# slhvec: the vectors of the ARM driver, from the ACVP header ($B/slhdsa_vec.h)
+slhvec() {
+    "$hcc" -O1 $DEF -DFASTSEL=0u -DEXTRACT $INC -I"$R/unittest/_crypto" "$T/x86_slhdsa.c" \
+        "$R/_crypto/ssfslhdsa.c" "$R/_crypto/ssfsha2.c" "$R/_crypto/ssfsha3.c" \
+        "$R/_crypto/ssfcrypt.c" "$R/ssfport.c" -o "$B/slhdsa_extract"
+    "$B/slhdsa_extract" > "$B/slhdsa_vec.h"
+}
+SLHSETS="0:sha2-128s 1:sha2-128f 2:sha2-192s 3:sha2-192f 4:sha2-256s 5:sha2-256f
+         6:shake-128s 7:shake-128f 8:shake-192s 9:shake-192f 10:shake-256s 11:shake-256f"
 
 # find: the host program with the unit-test seams of ssfmldsa on; its lines in $B/mldsa.txt
 find_msgs() {
@@ -250,5 +288,63 @@ x86-mldsa)
         "$B/x86_mldsa_$f" | sed "s/^/x86-64 $(form $f) /"
     done
     sed 's/^/host /' "$B/mldsa.txt" | grep -v ' msg-'
+    ;;
+arm-slhdsa)
+    slhvec
+    n=0
+    for cpu in cortex-m4 cortex-m0plus; do for f in 0u 1u; do
+        slhlibs $cpu $f
+        for e in $SLHSETS; do
+            # The SHA2 sets once, under the compact form
+            case "${e#*:}" in sha2-*) [ $f = 0u ] || continue ;; esac
+            DSAOBJ=ssfslhdsa INC="$INC -I$B" row $cpu $f "slhdsa-${e#*:}-verify" slhdsa.c \
+                "-DSET=${e%%:*} -DTEST=0" 0 1 1 insns &
+            n=$((n + 1)); [ $((n % jobs)) -ne 0 ] || wait
+        done
+    done; done
+    wait
+    ;;
+stack-slhdsa)
+    slhvec
+    for cpu in cortex-m4 cortex-m0plus; do
+        slhlibs $cpu 0u
+        d=$B/${cpu}_0u
+        cf="-mcpu=$cpu -mthumb -Os -ffreestanding -ffunction-sections -fdata-sections $DEF"
+        cf="$cf -DFASTSEL=0u"
+        for e in $SLHSETS; do
+            for t in "0 verify" "1 verifybegin" "2 verifyupdate" "3 verifyend" \
+                     "4 checkpublickey"; do
+                x=$d/slhpaint_${e%%:*}_${t%% *}
+                "$acc" $cf $INC -I"$B" -DSET=${e%%:*} -DTEST=${t%% *} -DPAINT \
+                    -c "$T/slhdsa.c" -o "$x.o"
+                "$acc" $cf -nostartfiles -static -Wl,--gc-sections -o "$x.elf" "$x.o" \
+                    "$d/ssfsha3.o" "$d/ssfsha2.o" "$d/ssfslhdsa.o" "$d/ssfcrypt.o" -lgcc
+                v=$(timeout 600 "$qemu" -cpu cortex-a15 "$x.elf")
+                [ -n "$v" ] || { echo "$0: $cpu slhdsa ${e#*:} ${t#* }: run failed" >&2; exit 1; }
+                echo "$cpu slhdsa-${e#*:}-${t#* } $v bytes"
+            done
+        done
+    done
+    ;;
+size-slhdsa)
+    for cpu in cortex-m4 cortex-m0plus; do
+        d=$B/${cpu}_0u; mkdir -p "$d"
+        for c in "sha2 1u 0u" "shake 0u 1u" "both 1u 1u"; do
+            set -- $c
+            "$acc" -mcpu="$cpu" -mthumb -Os -ffreestanding -ffunction-sections -fdata-sections \
+                $DEF -DFASTSEL=0u -DSLHSHA2=$2 -DSLHSHAKE=$3 $INC \
+                -c "$R/_crypto/ssfslhdsa.c" -o "$d/size.o"
+            echo "$cpu slhdsa-$1 $("${acc%gcc}size" -A "$d/size.o" | \
+                awk '$1 ~ /^\.(text|rodata)/ {t += $2} END {print t}') bytes"
+        done
+    done
+    ;;
+x86-slhdsa)
+    for f in 0u 1u; do
+        "$hcc" -O2 $DEF -DFASTSEL=$f $INC -I"$R/unittest/_crypto" "$T/x86_slhdsa.c" \
+            "$R/_crypto/ssfslhdsa.c" "$R/_crypto/ssfsha2.c" "$R/_crypto/ssfsha3.c" \
+            "$R/_crypto/ssfcrypt.c" "$R/ssfport.c" -o "$B/x86_slhdsa_$f"
+        "$B/x86_slhdsa_$f" | sed "s/^/x86-64 $(form $f) /"
+    done
     ;;
 esac

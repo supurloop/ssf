@@ -1,0 +1,178 @@
+SSFSLHDSA: SECURITY AND CORRECTNESS AUDIT
+===============================================================================
+Audit date : 2026-12-08
+Scope      : _crypto/ssfslhdsa.c / .h and _opt/ssfslhdsa_opt.h against
+             docs/_crypto/ssfslhdsa.md and FIPS 205; unittest/_crypto/ssfslhdsa_ut.c where a
+             finding concerns it. Code as left by SLHDSA-T03 before this audit (uncommitted,
+             on top of T01 commit 64443c0, branch mqtt); line numbers under "Where" are at that
+             state. ssfsha2 and ssfsha3 are audited apart (wip/sha3_audit.txt); A02 concerns
+             ssfsha2 only as far as this module relies on it. Nothing else uses the module yet
+             (X.509 and CMS integration are later tasks of wip/slhdsa_plan.txt).
+Threat     : The public key, signature, message and context string given to the verify
+             functions come from an attacker (any bytes, any length). Verification holds no
+             secret key; the message may be confidential (FIPS 205 3.1 asks that intermediate
+             values be destroyed). Constant time is not required. The app is trusted but can
+             make mistakes. A contract check (SSF_REQUIRE) halting on an app mistake is by
+             design; SSF_REQUIRE is never compiled out.
+Method     : - An independent read of the code end to end against the FIPS 205 text (fetched
+               from NIST, read as text) by a reviewer that had not written it and was given
+               the code and the standard, not the author's conclusions. It wrote its own
+               checks (scratch, not in the repo): base_2b against a transcription of
+               Algorithm 4 for b = 4, 6, 8, 9, 12, 14 on 20,000 random inputs and every
+               index; the WOTS+ digits and checksum against Algorithm 8 lines 1-7 for n =
+               16 / 24 / 32 and the all-zero message; OpenSSL 4.0.3 keys and signatures for
+               all 12 sets verified one-shot and streamed in 1-byte pieces, and refused with
+               the context, message and signature one byte short, about 98 single-bit flips
+               across each signature, every public-key byte flipped and R changed between
+               Begin and End; 8 more 256f signatures, two with idx_tree >= 2^63; a painted-
+               stack scan for intermediates left after a verification; builds of each family
+               configuration. No other implementation's source was read (plan rule P01).
+             - Fuzzing: unittest/tools/fuzz/fuzz_slhdsa.c (new in T03), libFuzzer with ASan
+               and UBSan, OpenSSL 4.0.3 as the oracle and signer. 600 s native (clang 23,
+               both families): 10,776 inputs, 201 new units, 0 aborts; the committed seeds
+               replayed clean after the fixes. Its oracles were shown to fire with seeded
+               defects (wip/slhdsa_plan.txt 11.13).
+             - After the fixes: the unit test under ASan + UBSan (gcc -O1, with the OpenSSL
+               comparison); the SHA2-only, SHAKE-only and both-off builds with -Werror; all
+               672 pure and internal ACVP tests (--full); 100% line coverage (455 lines);
+               qemu mips, powerpc, i686, armhf, m68k; Cortex-M4 and M0+ -Werror; -Wconversion
+               clean; the ninja build with no warnings; doccheck and linkcheck.
+             - Seeded defects: 22 over the steps of FIPS 205 (plan 11.9 list) in T03, all
+               caught; one more here undoing A05's fix, caught by its new count.
+Not done   : No 16-bit-int build (read only: every product and shift is uint32_t or
+             uint64_t; the largest offset, 36,352, and a 49,856-byte signature fit a 16-bit
+             size_t). No power or electromagnetic analysis, no fault injection. A04's double
+             fetch is closed by construction, not by a test (it needs the caller's buffer to
+             change during the call).
+
+SUMMARY
+  ID   Severity  Where                         What                                  Status
+  A01  Medium    ssfslhdsa.c:848; .md          A context string over 255 bytes       DONE
+                                               halts, though the doc called every
+                                               input untrusted
+  A02  Low       ssfsha2.c Block functions;    The doc's wipe statement was wider    DOC
+                 ssfslhdsa.md Notes            than what holds
+  A03  Low       ssfslhdsa.c:177-178           A set of a family not built halts      ACCEPTED
+                                               every function; no run-time query
+  A04  Nit       ssfslhdsa.c:787, 891          MGF1 read R from the caller's buffer  DONE
+                                               again after End compared it
+  A05  Nit       ssfslhdsa.c:845               The M' prefix (|ctx|) not wiped        DONE
+  A06  Nit       ssfslhdsa.md                  "Inner helpers check their pointers"   DONE
+                                               overstated
+  A07  Nit       ssfslhdsa.md Resources        Context size given for SHA2 builds     DONE
+                                               only
+  A08  Nit       ssfslhdsa.c:903               DeInit halts on a context not started  ACCEPTED
+  A09  Nit       ssfslhdsa.c:1105-1139         Two test seams leave local copies      DONE
+  A10  Nit       ssfslhdsa.c:235, 673, 793     1ul shifts warn under -Wconversion     DONE
+
+No wrong accept or reject, no memory-safety fault and no algorithm step differing from
+FIPS 205 was found.
+
+A01  Medium  A context string over 255 bytes halts                      DONE
+  Where  : SSFSLHDSAVerifyBegin, SSF_REQUIRE(ctxLen <= SSF_SLHDSA_CTX_MAX_SIZE), reached by
+           SSFSLHDSAVerify too.
+  Found  : Algorithm 24 returns false for |ctx| > 255; the module halts. That is decision U02
+           (b), chosen by the user 2026-12-08 against the recommendation, to match ssfmldsa.
+           But the Function Reference also said "All inputs may come from an untrusted
+           source": an app passing a context string from a protocol field without checking
+           its length would halt on a 256-byte one (denial of service).
+  Result : Raised with the user, who changed U02 to (a) and asked for the same in ssfmldsa.
+           The Begin length check now includes ctxLen > 255: SSFSLHDSAVerify and
+           SSFSLHDSAVerifyBegin return false and leave the context zeroed. B4 checks both per
+           set (and that the zeroed context starts again with 255 bytes); B6 that the refusal
+           wipes nothing; a seeded defect dropping the check is caught. ssfslhdsa.md updated.
+           ssfmldsa: Verify, Sign, SignDeterministic and SignFromSeed return false (signing
+           with sig zeroed); VerifyBegin and SignBegin note it (End returns false, and tr is
+           left zero so a mu from MuEnd belongs to no key, not to the same bytes read as an
+           empty context string). Its unit test, doc and wip/mldsa_audit.txt (A10) updated.
+
+A02  Low  The doc's wipe statement was wider than what holds                DOC
+  Where  : ssfsha2.c _SSFSHA2_32Block and _SSFSHA2_64Block; ssfslhdsa.md Notes, Wiping.
+  Found  : The compression functions wipe their message schedule but not their working
+           variables (a..h and the temporaries), which can stay in their stack frame. The
+           reviewer's stack scan after SHA2-128s / 128f verifications found 26 eight-byte
+           windows of a SHA-256 state (of the public PK.seed block) in _SSFSHA2_32Block's
+           frame; no H_msg digest was left in any set. The same mechanism applies to the
+           H_msg compressions over the message. ssfslhdsa's own buffers are all wiped.
+           Small scalars (loop indices, idx_tree, idx_leaf, csum) are not wiped either.
+  Result : ssfslhdsa.md now says what is wiped (this module's buffers holding inputs, nodes
+           or digests, its hash states and the context) and what is not (indices; ssfsha2's
+           working variables). Wiping the working variables is an ssfsha2 change for every
+           SHA-2 user: listed for ssfsha2, not done here.
+
+A03  Low  A set of a family not built halts every function                  ACCEPTED
+  Where  : _SSFSLHDSAGetParams (SSF_REQUIRE on the family).
+  Found  : In a SHA2-only build every public function, including the size functions, halts
+           on a SHAKE set, and the API cannot say which sets are built. An app that maps an
+           attacker-chosen algorithm identifier to a set must test SSF_SLHDSA_CONFIG_ENABLE_*
+           itself.
+  Result : Accepted: plan 11.4 makes a disabled family a contract violation, as ssfmldsa
+           does for its sets, and ssfslhdsa.md says so. The integration tasks (ssfx509,
+           ssfcms) map identifiers to sets under the same #if and refuse the others; their
+           plans must keep that.
+
+A04  Nit  MGF1 read R from the caller's buffer after End compared it         DONE
+  Where  : SSFSLHDSAVerifyEnd -> _SSFSLHDSAFinish -> _SSFSLHDSAHmsgEnd(st, sig, ...).
+  Found  : End compared sig[0..n) with the R copied at Begin, then MGF1 read R from sig
+           again: a double fetch. Only a caller buffer changing during the call (DMA, flash
+           being written) could make the two reads differ; no forgery was found.
+  Result : _SSFSLHDSAFinish takes R separately; End and the Verify_internal seam pass the
+           context's copy. The signature buffer is now read once for R (the compare). +8 B
+           of stack on every entry, 14 to 22 B more flash (Cortex-M4).
+
+A05  Nit  The M' prefix not wiped                                            DONE
+  Where  : SSFSLHDSAVerifyBegin, prefix[2] (0x00 || |ctx|).
+  Result : Wiped after use. B6 now counts one 2-byte wipe per verification; removing the
+           wipe is caught.
+
+A06  Nit  "Inner helpers check their pointers" overstated                    DONE
+  Found  : The hash-layer helpers (F, H, T, Th*, Chain, Base2b) check nothing, and
+           XmssPkFromSig / HtVerify do not check th.
+  Result : ssfslhdsa.md reworded: the public functions check everything; the inner helpers
+           trust their callers, some repeating pointer checks.
+
+A07  Nit  Context size given for SHA2 builds only                            DONE
+  Result : "336 B; 328 B with the SHAKE family alone" (the SHA-512 context is the largest
+           union member).
+
+A08  Nit  DeInit halts on a context not started                              ACCEPTED
+  Found  : SSFSLHDSADeInit after End, or after a false Begin, fails its SSF_REQUIRE, so an
+           "always DeInit in cleanup" pattern halts.
+  Result : Accepted: SSF's stream contexts (ssflms, ssfaescmac, ...) all require a started
+           context, and the doc says to call exactly one of End and DeInit after a true
+           Begin.
+
+A09  Nit  Two test seams leave local copies                                  DONE
+  Where  : _SSFSLHDSAUTChain (a, tmp), _SSFSLHDSAUTWotsPkFromSig (a).
+  Result : Wiped, for consistency (test builds only).
+
+A10  Nit  1ul shifts warn under -Wconversion                                 DONE
+  Where  : _SSFSLHDSABase2b, _SSFSLHDSAHtVerify, _SSFSLHDSAFinish: (1ul << x) - 1u
+           assigned to uint32_t (b <= 14, h' <= 9, so the values fit).
+  Result : (((uint32_t)1u) << x) - 1u; the module builds clean with -Wconversion.
+
+CHECKED AND FOUND CORRECT (reviewer, read and ran as stated in Method)
+  - Table 2 for all six rows and the derived len, md / idx_tree / idx_leaf sizes and
+    signature sizes (m = mdSize + treeSize + leafSize).
+  - ADRS offsets, setTreeAddress (12 bytes, top 4 zero), setTypeAndClear (bytes 20..31),
+    ADRS^c (22 bytes).
+  - chain bounds; wots_pkFromSig (len1 = 2n, checksum shifted 4, len2 = 3, wotspkADRS; msg
+    and out as one buffer is safe because out is written only at the end).
+  - xmss_pkFromSig child order and index halving; ht_verify layer loop, leaf and tree
+    indices, XMSS signature offsets.
+  - fors_pkFromSig tree index i * 2^a + indices[i], secret and path offsets, forspkADRS.
+  - slh_verify_internal: length check before any use, offsets, digest split and masks (256f
+    unmasked, idx_tree 64 bits), ADRS setup. slh_verify: M' = 0x00 || |ctx| || ctx || M.
+  - Section 11: SHAKE256 throughout; SHA2 F always SHA-256, H / T / H_msg SHA-512 in
+    categories 3 and 5; PK.seed padding to 64 - n / 128 - n (the zero buffer is long
+    enough); MGF1 with a 4-byte big-endian counter from 0 (two blocks for SHA2-128f, m = 34).
+  - Buffers cover the largest set; every key and signature read is bounded by a length
+    checked first, at Begin and again at End.
+  - Stream: a false Begin leaves the context zeroed; the magic gates Update, End and DeInit;
+    End compares both lengths, the key and R and wipes on every path; the context holds no
+    pointers.
+  - Wiping of this module's buffers and hash states on every path (the reused H_msg state is
+    ended, and so wiped, after each use; the context is wiped at End).
+  - Attacker-reachable SSF_REQUIREs: only A01.
+  - Doc: parameter table, sizes, stream behaviour, early rejection, configuration and #error
+    behaviour match the code, apart from A01, A02, A06 and A07.

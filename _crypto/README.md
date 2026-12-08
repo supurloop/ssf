@@ -12,6 +12,7 @@ Cryptographic interfaces.
 | ssfmlkem | ML-KEM (FIPS 203) post-quantum key encapsulation, ML-KEM-512/768/1024, with the FIPS 203 input checks; keys as a 64-byte seed or expanded | ssfmlkem.c, ssfmlkem.h | [ssfmlkem.md](../docs/_crypto/ssfmlkem.md) |
 | ssfmldsa | ML-DSA (FIPS 204) post-quantum digital signatures, ML-DSA-44/65/87: key generation, hedged and deterministic signing, verification; one-shot, streaming and external mu; keys as a 32-byte seed or expanded; verify-only build option | ssfmldsa.c, ssfmldsa.h | [ssfmldsa.md](../docs/_crypto/ssfmldsa.md) |
 | ssflms | LMS / HSS hash-based signature verification (RFC 8554, RFC 9858, NIST SP 800-208), SHA-256 and SHAKE256 families, one-shot and streaming | ssflms.c, ssflms.h | [ssflms.md](../docs/_crypto/ssflms.md) |
+| ssfslhdsa | SLH-DSA (FIPS 205) post-quantum hash-based signature verification, the twelve SHA2 and SHAKE parameter sets, one-shot and streaming; verification only | ssfslhdsa.c, ssfslhdsa.h | [ssfslhdsa.md](../docs/_crypto/ssfslhdsa.md) |
 | ssfhmac | HMAC (RFC 2104) over SHA-1 / SHA-256 / SHA-384 / SHA-512, optionally SHA3-224..512 | ssfhmac.c, ssfhmac.h | [ssfhmac.md](../docs/_crypto/ssfhmac.md) |
 | ssfhkdf | HKDF (RFC 5869) HMAC-based extract-and-expand key derivation | ssfhkdf.c, ssfhkdf.h | [ssfhkdf.md](../docs/_crypto/ssfhkdf.md) |
 | ssfpoly1305 | Poly1305 one-time MAC (RFC 7539/8439) | ssfpoly1305.c, ssfpoly1305.h | [ssfpoly1305.md](../docs/_crypto/ssfpoly1305.md) |

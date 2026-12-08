@@ -215,6 +215,7 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 | [ML-KEM](docs/_crypto/ssfmlkem.md) | ML-KEM post-quantum key encapsulation (FIPS 203), ML-KEM-512/768/1024, with the FIPS 203 input checks; keys as a 64-byte seed or expanded | 4.6–4.7 KB | — | 3.8–5.0 KB | — | Yes |
 | [ML-DSA](docs/_crypto/ssfmldsa.md) | ML-DSA post-quantum digital signatures (FIPS 204), ML-DSA-44/65/87: key generation, signing and verification, one-shot and streaming; keys as a 32-byte seed or expanded; verify-only option | 3.8–8.2 KB | — | 4.5–17.0 KB | — | Yes |
 | [LMS / HSS](docs/_crypto/ssflms.md) | LMS / HSS post-quantum hash-based signature verification (RFC 8554, RFC 9858, NIST SP 800-208), SHA-256, SHA-256/192 and SHAKE256 families, up to 8 levels, one-shot and streaming | 1.7–2.4 KB | — | 1.1–1.4 KB | — | Yes |
+| [SLH-DSA](docs/_crypto/ssfslhdsa.md) | SLH-DSA post-quantum hash-based signature verification (FIPS 205), all twelve SHA2 and SHAKE sets, one-shot and streaming | 2.9–3.0 KB | — | 2.5 KB | — | Yes |
 | [AES](docs/_crypto/ssfaes.md) | AES block cipher (128/192/256-bit key) | 2.9 KB | — | 420 B | — | Yes |
 | [AES-GCM](docs/_crypto/ssfaesgcm.md) | AES-GCM authenticated encryption/decryption | 2.9 KB | — | 540 B | — | Yes |
 | [AES-CCM](docs/_crypto/ssfaesccm.md) | AES-CCM AEAD (RFC 3610, NIST SP 800-38C) | 1.4 KB | — | 530 B | — | Yes |

@@ -968,6 +968,9 @@
     <ClInclude Include="_crypto\acvp_mldsa.h">
       <Filter>_crypto</Filter>
     </ClInclude>
+    <ClInclude Include="_crypto\acvp_slhdsa.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
     <ClInclude Include="_crypto\wycheproof_mldsa.h">
       <Filter>_crypto</Filter>
     </ClInclude>

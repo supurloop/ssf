@@ -102,6 +102,51 @@ typedef enum
     SSF_SLHDSA_PARAM_MAX,
 } SSFSLHDSAParam_t;
 
+#if SSF_SLHDSA_ENABLE
+/* One open hash of the module: SHA-256, SHA-512 or SHAKE256 */
+typedef struct
+{
+    union
+    {
+#if SSF_SLHDSA_CONFIG_ENABLE_SHA2 == 1
+        SSFSHA2_32Context_t s256;
+        SSFSHA2_64Context_t s512;
+#endif
+#if SSF_SLHDSA_CONFIG_ENABLE_SHAKE == 1
+        SSFSHA3Context_t shake;
+#endif
+    } u;
+    uint8_t kind;                               /* Which hash is open */
+} SSFSLHDSAHashState_t;
+
+/* Streaming verification context of the Begin / Update / End calls; the caller owns it */
+typedef struct
+{
+    SSFSLHDSAHashState_t hmsg;                  /* H_msg over R || PK.seed || PK.root || M' */
+    uint8_t r[SSF_SLHDSA_PK_SIZE_MAX / 2u];     /* R of the signature given at Begin */
+    uint8_t pk[SSF_SLHDSA_PK_SIZE_MAX];         /* Public key given at Begin */
+    uint8_t param;                              /* SSFSLHDSAParam_t given at Begin */
+    uint32_t magic;                             /* Context validity marker */
+} SSFSLHDSAContext_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* External interface                                                                            */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFSLHDSAVerify(SSFSLHDSAParam_t p, const uint8_t *pk, size_t pkLen, const uint8_t *msgOpt,
+                     size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, const uint8_t *sig,
+                     size_t sigLen);
+bool SSFSLHDSAVerifyBegin(SSFSLHDSAContext_t *context, SSFSLHDSAParam_t p, const uint8_t *pk,
+                          size_t pkLen, const uint8_t *ctxOpt, size_t ctxLen, const uint8_t *sig,
+                          size_t sigLen);
+void SSFSLHDSAVerifyUpdate(SSFSLHDSAContext_t *context, const uint8_t *msgOpt, size_t msgLen);
+bool SSFSLHDSAVerifyEnd(SSFSLHDSAContext_t *context, const uint8_t *pk, size_t pkLen,
+                        const uint8_t *sig, size_t sigLen);
+void SSFSLHDSADeInit(SSFSLHDSAContext_t *context);
+bool SSFSLHDSACheckPublicKey(SSFSLHDSAParam_t p, const uint8_t *pk, size_t pkLen);
+size_t SSFSLHDSAGetPKSize(SSFSLHDSAParam_t p);
+size_t SSFSLHDSAGetSigSize(SSFSLHDSAParam_t p);
+#endif /* SSF_SLHDSA_ENABLE */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
 /* --------------------------------------------------------------------------------------------- */
@@ -167,6 +212,15 @@ void _SSFSLHDSAUTChain(SSFSLHDSAParam_t p, const uint8_t *pkSeed,
 void _SSFSLHDSAUTWotsPkFromSig(SSFSLHDSAParam_t p, const uint8_t *pkSeed,
                                const uint8_t adrs[SSF_SLHDSA_UT_ADRS_SIZE], const uint8_t *sig,
                                const uint8_t *msg, uint8_t *out);
+
+/* slh_verify_internal (FIPS 205 Algorithm 20) with the formatted message M' given directly; */
+/* a rootOpt other than NULL replaces PK.root in the final comparison only (not in H_msg)     */
+bool _SSFSLHDSAUTVerifyInternal(SSFSLHDSAParam_t p, const uint8_t *pk, size_t pkLen,
+                                const uint8_t *mPrimeOpt, size_t mPrimeLen, const uint8_t *sig,
+                                size_t sigLen, const uint8_t *rootOpt);
+
+/* Size of the module's per-verification hash state, as its wipe reports it */
+size_t _SSFSLHDSAUTHashStateSize(void);
 
 /* Test-only hook fired after a function wipes a workspace (FIPS 205 3.1). */
 extern void (*_SSFSLHDSAScrubTestHook)(const void *buf, size_t len);

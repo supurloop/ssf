@@ -19,10 +19,10 @@
 #
 #   hmacsha3     SSF_HMAC_CONFIG_ENABLE_SHA3 1 (HMAC-SHA3 and HKDF-SHA3; off by default)
 #   sha3off      SSF_SHA3_CONFIG_ENABLE 0 (ssfsha3 compiled to nothing; ML-KEM, ML-DSA and the
-#                LMS SHAKE families, which need it, off too; also runs the LMS, X.509 and CMS
-#                tests)
+#                LMS and SLH-DSA SHAKE families, which need it, off too; also runs the LMS,
+#                SLH-DSA, X.509 and CMS tests)
 #   sha3fast     SSF_SHA3_CONFIG_FAST_PERMUTATION 1 (the fused-round Keccak-f[1600] under every
-#                SHA-3 user; also runs the ML-KEM and ML-DSA tests)
+#                SHA-3 user; also runs the ML-KEM, ML-DSA and SLH-DSA tests)
 #
 # ML-KEM parameter sets (ssfmlkem; default 768 and 1024); these rows run only the ML-KEM test:
 #
@@ -51,6 +51,13 @@
 #   lmsshake     the SHAKE256 families only
 #   lmsoff       every family 0 (ssflms compiled to nothing; the test is a stub)
 #   lmslevels1   SSF_LMS_CONFIG_MAX_LEVELS 1 (HSS keys of one level only)
+#
+# SLH-DSA hash families (ssfslhdsa; default both); these rows run only the SLH-DSA test
+# (sha3off above also covers SHA2 alone with SHA-3 off):
+#
+#   slhdsasha2   SSF_SLHDSA_CONFIG_ENABLE_SHA2 1, SHAKE 0
+#   slhdsashake  SSF_SLHDSA_CONFIG_ENABLE_SHAKE 1, SHA2 0
+#   slhdsaoff    both 0 (ssfslhdsa compiled to nothing; the test is a stub)
 #
 # X25519MLKEM768 in the TLS client (ssftlsc; default 1 when ML-KEM-768 is built); these rows
 # run the TLS, TLS client, HTTP, MQTT and AWS provisioning tests:
@@ -200,6 +207,7 @@ MLKEM_OFF="SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM
 MLDSA_OFF="SSF_MLDSA_CONFIG_ENABLE_44=0 SSF_MLDSA_CONFIG_ENABLE_65=0 SSF_MLDSA_CONFIG_ENABLE_87=0"
 LMS_SHA256_OFF="SSF_LMS_CONFIG_ENABLE_SHA256_M32=0 SSF_LMS_CONFIG_ENABLE_SHA256_M24=0"
 LMS_SHAKE_OFF="SSF_LMS_CONFIG_ENABLE_SHAKE_M32=0 SSF_LMS_CONFIG_ENABLE_SHAKE_M24=0"
+SLHDSA_SHAKE_OFF="SSF_SLHDSA_CONFIG_ENABLE_SHAKE=0"
 VARIANTS="
 pkcs1off|SSF_RSA_CONFIG_ENABLE_PKCS1_V15=0
 pssoff|SSF_RSA_CONFIG_ENABLE_PSS=0
@@ -210,7 +218,7 @@ signoff|SSF_ECDSA_CONFIG_ENABLE_SIGN=0
 fb256off|SSF_EC_CONFIG_FIXED_BASE_P256=0
 fb384off|SSF_EC_CONFIG_FIXED_BASE_P384=0
 hmacsha3|SSF_HMAC_CONFIG_ENABLE_SHA3=1
-sha3off|SSF_SHA3_CONFIG_ENABLE=0 $MLKEM_OFF $MLDSA_OFF $LMS_SHAKE_OFF
+sha3off|SSF_SHA3_CONFIG_ENABLE=0 $MLKEM_OFF $MLDSA_OFF $LMS_SHAKE_OFF $SLHDSA_SHAKE_OFF
 sha3fast|SSF_SHA3_CONFIG_FAST_PERMUTATION=1
 mlkem512|SSF_MLKEM_CONFIG_ENABLE_512=1 SSF_MLKEM_CONFIG_ENABLE_768=0 SSF_MLKEM_CONFIG_ENABLE_1024=0
 mlkem768|SSF_MLKEM_CONFIG_ENABLE_512=0 SSF_MLKEM_CONFIG_ENABLE_768=1 SSF_MLKEM_CONFIG_ENABLE_1024=0
@@ -227,6 +235,9 @@ lmsm24|SSF_LMS_CONFIG_ENABLE_SHA256_M32=0 $LMS_SHAKE_OFF
 lmsshake|$LMS_SHA256_OFF
 lmsoff|$LMS_SHA256_OFF $LMS_SHAKE_OFF
 lmslevels1|SSF_LMS_CONFIG_MAX_LEVELS=1
+slhdsasha2|SSF_SLHDSA_CONFIG_ENABLE_SHA2=1 SSF_SLHDSA_CONFIG_ENABLE_SHAKE=0
+slhdsashake|SSF_SLHDSA_CONFIG_ENABLE_SHA2=0 SSF_SLHDSA_CONFIG_ENABLE_SHAKE=1
+slhdsaoff|SSF_SLHDSA_CONFIG_ENABLE_SHA2=0 SSF_SLHDSA_CONFIG_ENABLE_SHAKE=0
 tlscpq0|SSF_TLSC_CONFIG_X25519MLKEM768=0
 tlscpq1|SSF_TLSC_CONFIG_X25519MLKEM768=1
 tlscpq2|SSF_TLSC_CONFIG_X25519MLKEM768=2
@@ -320,6 +331,7 @@ _opt_header() {
         SSF_MLKEM_CONFIG_*) echo _opt/ssfmlkem_opt.h ;;
         SSF_MLDSA_CONFIG_*) echo _opt/ssfmldsa_opt.h ;;
         SSF_LMS_CONFIG_*) echo _opt/ssflms_opt.h ;;
+        SSF_SLHDSA_CONFIG_*) echo _opt/ssfslhdsa_opt.h ;;
         SSF_TLSC_CONFIG_*)  echo _opt/ssftlsc_opt.h ;;
         SSF_SM_MAX_ACTIVE_*) echo _opt/ssfsm_opt.h ;;
         SSF_FS_*)           echo _opt/ssffs_opt.h ;;
@@ -389,12 +401,14 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         fs*) vt="$FS_TESTS" ;;
         sntpc*) vt="$SNTP_TESTS" ;;
         hmacsha3) vt="$HMAC_TESTS" ;;
-        sha3off) vt="$HMAC_TESTS SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
-        sha3fast) vt="$HMAC_TESTS SSFMLKEMUnitTest SSFMLDSAUnitTest" ;;
+        sha3off) vt="$HMAC_TESTS SSFLMSUnitTest SSFSLHDSAUnitTest SSFX509UnitTest"
+                 vt="$vt SSFCMSUnitTest" ;;
+        sha3fast) vt="$HMAC_TESTS SSFMLKEMUnitTest SSFMLDSAUnitTest SSFSLHDSAUnitTest" ;;
         mlkem*) vt="SSFMLKEMUnitTest" ;;
         mldsa*) vt="SSFMLDSAUnitTest SSFX509UnitTest SSFCMSUnitTest SSFPKeyUnitTest"
                 vt="$vt SSFTLSCUnitTest" ;;
         lms*) vt="SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
+        slhdsa*) vt="SSFSLHDSAUnitTest" ;;
         p256off) vt="$TESTS $HTTP_TESTS" ;;
         tlsc*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;

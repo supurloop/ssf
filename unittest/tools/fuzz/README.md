@@ -188,6 +188,18 @@ behavior either side hits on adversarial input also surfaces as an abort.
   verify on both sides. 3: 3-byte patch records change the expanded secret key;
   `SSFMLDSACheckSecretKey` must accept exactly when nothing outside K changed, a
   refused signature must be zero and an accepted key's signature must verify.
+- `fuzz_slhdsa` — [`ssfslhdsa`](../../../docs/_crypto/ssfslhdsa.md) (SLH-DSA
+  verification, FIPS 205) against OpenSSL (3.5 or later) and against its own
+  contract. ssfslhdsa does not sign, so OpenSSL makes a key pair from a fixed seed
+  and a deterministic signature per enabled parameter set once, and the fuzzer
+  damages them; every buffer is a heap block of exactly its length. Byte 0 modulo
+  3 picks the mode, byte 0 divided by 3 the set. 0: 4-byte patch records change the
+  public key, signature, message or context string; `SSFSLHDSAVerify`, Begin /
+  Update / End (the message cut where byte 1 says) and OpenSSL must agree, and no
+  patch must verify. 1: the data, at any length, as the signature or the public
+  key; SSF and OpenSSL must agree and `SSFSLHDSACheckPublicKey` must accept exactly
+  the right length. 2: the stream with the data as Update chunk lengths, and byte 1
+  giving End a changed key or R; End must accept exactly when neither changed.
 
 ## Running
 
@@ -302,8 +314,10 @@ tested.
 `unittest/tools/fuzz/seed_aes_ctr/`, `unittest/tools/fuzz/seed_ecdsa_verify/`,
 `unittest/tools/fuzz/seed_utf8/`, `unittest/tools/fuzz/seed_awsprov/`, `unittest/tools/fuzz/seed_uri/`,
 `unittest/tools/fuzz/seed_httphdr/`, `unittest/tools/fuzz/seed_httpc/`, `unittest/tools/fuzz/seed_mqttpkt/`,
-`unittest/tools/fuzz/seed_mqttc/` and `unittest/tools/fuzz/seed_mldsa/` (committed; `p_` patches, `r_` raw,
-`s_` signing, `k_` secret key) hold seed inputs the fuzzer mutates from. The mqttpkt
+`unittest/tools/fuzz/seed_mqttc/`, `unittest/tools/fuzz/seed_mldsa/` (committed; `p_` patches, `r_` raw,
+`s_` signing, `k_` secret key) and `unittest/tools/fuzz/seed_slhdsa/` (committed; per set
+`p_` patches, `r_` raw, `s_` stream: chunked, `s_r_` R changed and `s_pk_` key
+changed at End) hold seed inputs the fuzzer mutates from. The mqttpkt
 seeds (committed) are named by mode: `f_` streams (a session's packets, UTF-8
 topics, a 2-byte length, a non-minimal length, malformed and partial headers),
 `s_` topics and filters, `c_` CONNECT and `u_` SUBSCRIBE argument sets. The mqttc
@@ -416,3 +430,13 @@ deterministic signing. The unmodified code replays every seed clean. A clean
 generation or several verifications on both sides, under ASan), 330 new units,
 0 aborts (peak RSS 382 MB). Not yet run through `run.sh` (the container image
 must carry OpenSSL 3.5 or later).
+
+`fuzz_slhdsa` (2026-12-08; x86-64 Linux, clang 23 native, OpenSSL 4.0.3; both families, all
+twelve sets; `wip/slhdsa_audit.txt`). Three deliberate breaks of ssfslhdsa.c each abort on the
+committed seeds: the context string left out of M', and End skipping its R compare or its key
+compare (the `s_r_` and `s_pk_` seeds were added for these two). A fourth, a root compare one
+byte short, is not caught and cannot be: no damaged signature reaches it (the unit test covers
+it through a seam). The unmodified code replays every seed clean. A clean 600 s native run: 10,776
+inputs, 17 exec/s (each input is two or three verifications on each side, under ASan), 201 new
+units, 0 aborts (peak RSS 367 MB). Not yet run through `run.sh` (the container image must carry
+OpenSSL 3.5 or later).

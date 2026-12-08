@@ -14,14 +14,17 @@
 # (mqttc: a session driven by a hostile broker over a mock transport, checked against the
 # client's documented behaviour), and ML-DSA (mldsa: valid keys and signatures damaged by the
 # fuzzer, verified by SSF and OpenSSL; signatures from fuzzed seeds compared byte for byte; the
-# secret-key check against the fields that changed; needs OpenSSL 3.5 or later in the image).
+# secret-key check against the fields that changed; needs OpenSSL 3.5 or later in the image),
+# and SLH-DSA (slhdsa: OpenSSL-made keys and signatures damaged by the fuzzer, verified by SSF's
+# one-shot and stream calls and by OpenSSL; the stream with fuzzed chunking and a key or R
+# changed at End; needs OpenSSL 3.5 or later).
 # Each harness compares SSF against OpenSSL on the same input; any divergence
 # (one accepts, the other rejects, or outputs differ) aborts. ASan + UBSan also
 # instrument both sides, so memory bugs and UB on adversarial inputs surface.
 #
 # Usage:  unittest/tools/fuzz/run.sh [<harness>] [<seconds>]
 #         <harness> ∈ aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | sntpc |
-#                     mqttpkt | mqttc | mldsa | all
+#                     mqttpkt | mqttc | mldsa | slhdsa | all
 #                     (default: all)
 #         <seconds> — wall-clock budget per harness  (default: 60)
 #
@@ -42,9 +45,10 @@ seconds=${2:-60}
 if [ "$harness" != "all" ] && [ "$harness" != "aes_ctr" ] && [ "$harness" != "ecdsa_verify" ] &&
    [ "$harness" != "utf8" ] && [ "$harness" != "awsprov" ] && [ "$harness" != "uri" ] &&
    [ "$harness" != "httphdr" ] && [ "$harness" != "httpc" ] && [ "$harness" != "sntpc" ] &&
-   [ "$harness" != "mqttpkt" ] && [ "$harness" != "mqttc" ] && [ "$harness" != "mldsa" ]; then
+   [ "$harness" != "mqttpkt" ] && [ "$harness" != "mqttc" ] && [ "$harness" != "mldsa" ] &&
+   [ "$harness" != "slhdsa" ]; then
     echo "usage: $0 [aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | sntpc |" \
-         "mqttpkt | mqttc | mldsa | all]" \
+         "mqttpkt | mqttc | mldsa | slhdsa | all]" \
          "[seconds]" >&2
     exit 64
 fi
@@ -55,7 +59,8 @@ repo_root=$(cd -- "$ut_dir/.." && pwd)
 cd "$ut_dir"
 
 mkdir -p build/fuzz/aes_ctr build/fuzz/ecdsa_verify build/fuzz/utf8 build/fuzz/awsprov build/fuzz/uri build/fuzz/httphdr \
-         build/fuzz/httpc build/fuzz/sntpc build/fuzz/mqttpkt build/fuzz/mqttc build/fuzz/mldsa
+         build/fuzz/httpc build/fuzz/sntpc build/fuzz/mqttpkt build/fuzz/mqttc build/fuzz/mldsa \
+         build/fuzz/slhdsa
 mkdir -p tools/fuzz/seed_aes_ctr tools/fuzz/seed_ecdsa_verify tools/fuzz/seed_utf8
 
 # Fully qualified, so podman needn't ask which registry "gcc" means; FUZZ_IMAGE overrides
@@ -175,4 +180,8 @@ fi
 if [ "$harness" = "all" ] || [ "$harness" = "mldsa" ]; then
     # Seeds are committed in tools/fuzz/seed_mldsa/ (byte 0 bits 0..1 = mode: p_, r_, s_, k_)
     run_one mldsa
+fi
+if [ "$harness" = "all" ] || [ "$harness" = "slhdsa" ]; then
+    # Seeds are committed in tools/fuzz/seed_slhdsa/ (byte 0 modulo 3 = mode: p_, r_, s_)
+    run_one slhdsa
 fi

@@ -37,8 +37,60 @@
 #include "ssfsha2.h"
 #include "ssfsha3.h"
 
+#if (SSF_CONFIG_HAVE_OPENSSL == 1) && (SSF_CONFIG_SLHDSA_UNIT_TEST == 1)
+#include <openssl/opensslv.h>
+/* Are the OpenSSL headers 3.5 or later, the first with SLH-DSA? */
+#if OPENSSL_VERSION_NUMBER >= 0x30500000L
+/* Yes, the OpenSSL oracle can run */
+#define SSF_SLHDSA_OSSL_HAVE 1
+#include <openssl/evp.h>
+#include <openssl/params.h>
+#include <openssl/core_names.h>
+#else
+/* No, it is left out */
+#define SSF_SLHDSA_OSSL_HAVE 0
+#endif
+#else
+#define SSF_SLHDSA_OSSL_HAVE 0
+#endif
+
 #if SSF_CONFIG_SLHDSA_UNIT_TEST == 1
 #if SSF_SLHDSA_ENABLE
+
+/* 1 runs the stored NIST ACVP tests (9 per set, U01); 0 leaves them out (a smaller image). */
+#ifndef SSF_SLHDSA_UT_ACVP
+#define SSF_SLHDSA_UT_ACVP (1u)
+#endif
+
+/* 1 runs every pure and internal ACVP test from build/acvp_slhdsa_full.h, which             */
+/* tools/gen_acvp_slhdsa.py --full writes on the host; it is not committed.                   */
+#ifndef SSF_SLHDSA_UT_ACVP_FULL
+#define SSF_SLHDSA_UT_ACVP_FULL (0u)
+#endif
+
+/* 1 runs the OpenSSL oracle (B3) when OpenSSL 3.5 or later is linked; 0 leaves it out. */
+#ifndef SSF_SLHDSA_UT_ORACLE
+#define SSF_SLHDSA_UT_ORACLE (1u)
+#endif
+
+/* Multiplies the oracle's key counts (U03): 1 per run, higher for a task result or audit. */
+#ifndef SSF_SLHDSA_UT_ORACLE_SCALE
+#define SSF_SLHDSA_UT_ORACLE_SCALE (1u)
+#endif
+
+#if (SSF_SLHDSA_UT_ORACLE == 1) && (SSF_SLHDSA_OSSL_HAVE == 1)
+#define SSF_SLHDSA_OSSL 1
+#else
+#define SSF_SLHDSA_OSSL 0
+#endif
+
+#if SSF_SLHDSA_UT_ACVP == 1
+#if SSF_SLHDSA_UT_ACVP_FULL == 1
+#include "../build/acvp_slhdsa_full.h"
+#else
+#include "acvp_slhdsa.h"
+#endif
+#endif
 
 #define UT_ADRS SSF_SLHDSA_UT_ADRS_SIZE
 #define UT_N_MAX (32u)
@@ -96,7 +148,7 @@ static const UTTable2_t _utTable2[] =
 static uint64_t _utRand = 0x9E3779B97F4A7C15ull;
 static uint8_t _utCat[8192];
 static uint8_t _utIn[8192];
-static uint8_t _utMsg[3000];
+static uint8_t _utMsg[8192];
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the next value of a fixed xorshift64 sequence.                                        */
@@ -174,7 +226,11 @@ static void _UTTweak(const UTTable2_t *t, bool big, const uint8_t *pkSeed,
         at += UT_ADRS;
         memcpy(&_utCat[at], in, inLen);
         at += inLen;
+#if SSF_SLHDSA_CONFIG_ENABLE_SHAKE == 1
         SSFSHAKE256(_utCat, at, out, t->n);
+#else
+        SSF_ASSERT(false); /* Only SHAKE sets come here, and none is built */
+#endif
         return;
     }
     /* No, PK.seed padded to a block || ADRS^c || in */
@@ -214,7 +270,11 @@ static void _UTHmsg(const UTTable2_t *t, const uint8_t *r, const uint8_t *pkSeed
     if (t->p >= SSF_SLHDSA_PARAM_SHAKE_128S)
     {
         /* Yes, SHAKE256(R || PK.seed || PK.root || M, 8m) */
+#if SSF_SLHDSA_CONFIG_ENABLE_SHAKE == 1
         SSFSHAKE256(_utCat, at, out, t->m);
+#else
+        SSF_ASSERT(false); /* Only SHAKE sets come here, and none is built */
+#endif
         return;
     }
     /* No, MGF1-SHA-x(R || PK.seed || SHA-x(R || PK.seed || PK.root || M), m) */
@@ -684,6 +744,759 @@ static void _UTA6Wots(void)
         }
     }
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* T02: verification                                                                             */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _utSig[SSF_SLHDSA_SIG_SIZE_MAX + 1u];
+static uint8_t _utPk[SSF_SLHDSA_PK_SIZE_MAX];
+static uint8_t _utCtx[SSF_SLHDSA_CTX_MAX_SIZE + 1u];
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the set's public key and signature sizes.                                             */
+/* --------------------------------------------------------------------------------------------- */
+static const UTTable2_t *_UTRow(SSFSLHDSAParam_t p)
+{
+    SSF_ASSERT((p > SSF_SLHDSA_PARAM_MIN) && (p < SSF_SLHDSA_PARAM_MAX));
+    return &_utTable2[p];
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Verifies through Begin / Update / End with the message in pieces chosen by mode: 0 one piece, */
+/* 1 single bytes, 2 random sizes, 3 random sizes with empty updates between, 4 a NULL empty     */
+/* update first then one piece, 5 two halves. Returns End's verdict (false if Begin refused).    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _UTStream(SSFSLHDSAParam_t p, const uint8_t *pk, size_t pkLen, const uint8_t *msg,
+                      size_t msgLen, const uint8_t *ctx, size_t ctxLen, const uint8_t *sig,
+                      size_t sigLen, uint8_t mode)
+{
+    SSFSLHDSAContext_t c;
+    size_t at = 0;
+    size_t step;
+    uint32_t i;
+
+    memset(&c, 0, sizeof(c));
+    if (!SSFSLHDSAVerifyBegin(&c, p, pk, pkLen, ctx, ctxLen, sig, sigLen))
+    {
+        /* A refused Begin leaves the context zeroed */
+        for (i = 0; i < sizeof(c); i++) SSF_ASSERT(((const uint8_t *)&c)[i] == 0u);
+        return false;
+    }
+    if (mode == 4u) SSFSLHDSAVerifyUpdate(&c, NULL, 0);
+    while (at < msgLen)
+    {
+        switch (mode)
+        {
+        case 1u: step = 1u; break;
+        case 2u: case 3u: step = 1u + (size_t)(_UTRand64() % 700u); break;
+        case 5u: step = (msgLen + 1u) / 2u; break;
+        default: step = msgLen; break;
+        }
+        if (step > (msgLen - at)) step = msgLen - at;
+        SSFSLHDSAVerifyUpdate(&c, &msg[at], step);
+        if (mode == 3u) SSFSLHDSAVerifyUpdate(&c, &msg[at], 0);
+        at += step;
+    }
+    return SSFSLHDSAVerifyEnd(&c, pk, pkLen, sig, sigLen);
+}
+
+#if SSF_SLHDSA_UT_ACVP == 1
+/* The ACVP tests of each set */
+typedef struct
+{
+    SSFSLHDSAParam_t p;
+    const SSFSLHDSAACVPTest_t *tests;
+    uint32_t count;
+} UTAcvpSet_t;
+
+static const UTAcvpSet_t _utAcvp[] =
+{
+#if SSF_SLHDSA_CONFIG_ENABLE_SHA2 == 1
+    { SSF_SLHDSA_PARAM_SHA2_128S, _acvpSLHDSASHA2128S, SSF_ACVP_SLHDSA_SHA2_128S_COUNT },
+    { SSF_SLHDSA_PARAM_SHA2_128F, _acvpSLHDSASHA2128F, SSF_ACVP_SLHDSA_SHA2_128F_COUNT },
+    { SSF_SLHDSA_PARAM_SHA2_192S, _acvpSLHDSASHA2192S, SSF_ACVP_SLHDSA_SHA2_192S_COUNT },
+    { SSF_SLHDSA_PARAM_SHA2_192F, _acvpSLHDSASHA2192F, SSF_ACVP_SLHDSA_SHA2_192F_COUNT },
+    { SSF_SLHDSA_PARAM_SHA2_256S, _acvpSLHDSASHA2256S, SSF_ACVP_SLHDSA_SHA2_256S_COUNT },
+    { SSF_SLHDSA_PARAM_SHA2_256F, _acvpSLHDSASHA2256F, SSF_ACVP_SLHDSA_SHA2_256F_COUNT },
+#endif
+#if SSF_SLHDSA_CONFIG_ENABLE_SHAKE == 1
+    { SSF_SLHDSA_PARAM_SHAKE_128S, _acvpSLHDSASHAKE128S, SSF_ACVP_SLHDSA_SHAKE_128S_COUNT },
+    { SSF_SLHDSA_PARAM_SHAKE_128F, _acvpSLHDSASHAKE128F, SSF_ACVP_SLHDSA_SHAKE_128F_COUNT },
+    { SSF_SLHDSA_PARAM_SHAKE_192S, _acvpSLHDSASHAKE192S, SSF_ACVP_SLHDSA_SHAKE_192S_COUNT },
+    { SSF_SLHDSA_PARAM_SHAKE_192F, _acvpSLHDSASHAKE192F, SSF_ACVP_SLHDSA_SHAKE_192F_COUNT },
+    { SSF_SLHDSA_PARAM_SHAKE_256S, _acvpSLHDSASHAKE256S, SSF_ACVP_SLHDSA_SHAKE_256S_COUNT },
+    { SSF_SLHDSA_PARAM_SHAKE_256F, _acvpSLHDSASHAKE256F, SSF_ACVP_SLHDSA_SHAKE_256F_COUNT },
+#endif
+};
+#define UT_ACVP_SETS (sizeof(_utAcvp) / sizeof(_utAcvp[0]))
+
+/* --------------------------------------------------------------------------------------------- */
+/* B1, B2: the ACVP sigVer tests (pure through Verify and the stream, internal through the M'    */
+/* seam) and the sigGen signatures, each with its expected result.                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTB1Acvp(void)
+{
+    const SSFSLHDSAACVPTest_t *t;
+    const UTTable2_t *row;
+    uint32_t s;
+    uint32_t i;
+    uint32_t pass = 0;
+    uint32_t fail = 0;
+
+    for (s = 0; s < UT_ACVP_SETS; s++)
+    {
+        row = _UTRow(_utAcvp[s].p);
+        for (i = 0; i < _utAcvp[s].count; i++)
+        {
+            t = &_utAcvp[s].tests[i];
+            /* Is it the pure (external) form? */
+            if (t->iface == SSF_ACVP_SLHDSA_IFACE_PURE)
+            {
+                /* Yes, one-shot and streamed */
+                SSF_ASSERT(SSFSLHDSAVerify(_utAcvp[s].p, t->pk, row->pkSize, t->msg, t->msgLen,
+                                           t->ctx, t->ctxLen, t->sig, t->sigLen) == t->pass);
+                SSF_ASSERT(_UTStream(_utAcvp[s].p, t->pk, row->pkSize, t->msg, t->msgLen,
+                                     t->ctx, t->ctxLen, t->sig, t->sigLen,
+                                     (uint8_t)(i % 6u)) == t->pass);
+            }
+            else
+            {
+                /* No, internal: M' given */
+                SSF_ASSERT(_SSFSLHDSAUTVerifyInternal(_utAcvp[s].p, t->pk, row->pkSize, t->msg,
+                                                      t->msgLen, t->sig, t->sigLen, NULL) ==
+                           t->pass);
+            }
+            if (t->pass) pass++;
+            else fail++;
+        }
+    }
+    SSF_ASSERT((pass > 0u) && (fail > 0u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the first valid pure ACVP test of set entry s.                                        */
+/* --------------------------------------------------------------------------------------------- */
+static const SSFSLHDSAACVPTest_t *_UTValid(uint32_t s)
+{
+    uint32_t i;
+
+    for (i = 0; i < _utAcvp[s].count; i++)
+    {
+        if ((_utAcvp[s].tests[i].pass) &&
+            (_utAcvp[s].tests[i].iface == SSF_ACVP_SLHDSA_IFACE_PURE) &&
+            (_utAcvp[s].tests[i].msgLen > 0u))
+        {
+            return &_utAcvp[s].tests[i];
+        }
+    }
+    SSF_ASSERT(false);
+    return NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the first valid internal ACVP test of set entry s.                                    */
+/* --------------------------------------------------------------------------------------------- */
+static const SSFSLHDSAACVPTest_t *_UTValidInternal(uint32_t s)
+{
+    uint32_t i;
+
+    for (i = 0; i < _utAcvp[s].count; i++)
+    {
+        if ((_utAcvp[s].tests[i].pass) &&
+            (_utAcvp[s].tests[i].iface == SSF_ACVP_SLHDSA_IFACE_INTERNAL))
+        {
+            return &_utAcvp[s].tests[i];
+        }
+    }
+    SSF_ASSERT(false);
+    return NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the valid test t verifies with bit 0 of byte at of the signature flipped.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _UTSigFlip(SSFSLHDSAParam_t p, const SSFSLHDSAACVPTest_t *t, size_t at)
+{
+    const UTTable2_t *row = _UTRow(p);
+
+    SSF_ASSERT(at < t->sigLen);
+    memcpy(_utSig, t->sig, t->sigLen);
+    _utSig[at] ^= 1u;
+    return SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen, _utSig,
+                           t->sigLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* B4: refusals from one valid signature per set: one bit of each part of the signature, every   */
+/* byte of pk, the ends of the message and context, wrong lengths, a context string over 255     */
+/* bytes, another set, another context.                                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTB4Refuse(void)
+{
+    SSFSLHDSAContext_t c;
+    const SSFSLHDSAACVPTest_t *t;
+    const UTTable2_t *row;
+    const UTTable2_t *other;
+    SSFSLHDSAParam_t p;
+    size_t n;
+    size_t len;
+    size_t fors;
+    size_t ht;
+    size_t xmss;
+    size_t offs[12];
+    uint32_t s;
+    uint32_t i;
+
+    for (s = 0; s < UT_ACVP_SETS; s++)
+    {
+        p = _utAcvp[s].p;
+        row = _UTRow(p);
+        t = _UTValid(s);
+        SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                                   t->sig, t->sigLen) == true);
+        /* A context string over 255 bytes is refused (FIPS 205 Algorithm 24 lines 1..3), the */
+        /* context left zeroed and startable */
+        SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, _utCtx,
+                                   SSF_SLHDSA_CTX_MAX_SIZE + 1u, t->sig, t->sigLen) == false);
+        memset(&c, 0xA5, sizeof(c));
+        SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize, _utCtx,
+                                        SSF_SLHDSA_CTX_MAX_SIZE + 1u, t->sig, t->sigLen) == false);
+        for (i = 0; i < sizeof(c); i++) SSF_ASSERT(((const uint8_t *)&c)[i] == 0u);
+        SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize, _utCtx, SSF_SLHDSA_CTX_MAX_SIZE,
+                                        t->sig, t->sigLen) == true);
+        SSFSLHDSADeInit(&c);
+        n = row->n;
+        len = (2u * n) + 3u;
+        fors = n;
+        ht = n + ((size_t)row->k * (1u + row->a) * n);
+        xmss = ((size_t)row->hp + len) * n;
+        /* R; FORS secret value and path node of the first and last tree; the first and last */
+        /* layer's WOTS+ chain value and XMSS path node; the last byte                        */
+        offs[0] = 0;
+        offs[1] = fors;
+        offs[2] = fors + n;
+        offs[3] = fors + (((size_t)row->k - 1u) * (1u + row->a) * n);
+        offs[4] = ht - 1u;
+        offs[5] = ht;
+        offs[6] = ht + (len * n);
+        offs[7] = ht + (((size_t)row->d - 1u) * xmss);
+        offs[8] = ht + (((size_t)row->d - 1u) * xmss) + (len * n) + (((size_t)row->hp - 1u) * n);
+        offs[9] = ht + (len * n) - 1u;
+        offs[10] = ht + (((size_t)row->d - 1u) * xmss) + (len * n) - 1u;
+        offs[11] = t->sigLen - 1u;
+        SSF_ASSERT(offs[8] == (t->sigLen - n));
+        for (i = 0; i < (sizeof(offs) / sizeof(offs[0])); i++)
+        {
+            SSF_ASSERT(_UTSigFlip(p, t, offs[i]) == false);
+        }
+
+        /* Every byte of pk */
+        for (i = 0; i < row->pkSize; i++)
+        {
+            memcpy(_utPk, t->pk, row->pkSize);
+            _utPk[i] ^= 0x80u;
+            SSF_ASSERT(SSFSLHDSAVerify(p, _utPk, row->pkSize, t->msg, t->msgLen, t->ctx,
+                                       t->ctxLen, t->sig, t->sigLen) == false);
+        }
+
+        /* The first and last byte of the message and of the context; a shorter context */
+        SSF_ASSERT(t->msgLen <= sizeof(_utMsg));
+        memcpy(_utMsg, t->msg, t->msgLen);
+        _utMsg[0] ^= 1u;
+        SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, _utMsg, t->msgLen, t->ctx, t->ctxLen,
+                                   t->sig, t->sigLen) == false);
+        _utMsg[0] ^= 1u;
+        _utMsg[t->msgLen - 1u] ^= 1u;
+        SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, _utMsg, t->msgLen, t->ctx, t->ctxLen,
+                                   t->sig, t->sigLen) == false);
+        SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen - 1u, t->ctx,
+                                   t->ctxLen, t->sig, t->sigLen) == false);
+        /* Has it a context string? */
+        if (t->ctxLen > 0u)
+        {
+            /* Yes */
+            memcpy(_utCtx, t->ctx, t->ctxLen);
+            _utCtx[0] ^= 1u;
+            SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, _utCtx, t->ctxLen,
+                                       t->sig, t->sigLen) == false);
+            _utCtx[0] ^= 1u;
+            _utCtx[t->ctxLen - 1u] ^= 1u;
+            SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, _utCtx, t->ctxLen,
+                                       t->sig, t->sigLen) == false);
+            SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, t->ctx,
+                                       t->ctxLen - 1u, t->sig, t->sigLen) == false);
+            SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, NULL, 0,
+                                       t->sig, t->sigLen) == false);
+        }
+        else
+        {
+            /* No, a context string of one byte */
+            _utCtx[0] = 0u;
+            SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, _utCtx, 1u,
+                                       t->sig, t->sigLen) == false);
+        }
+
+        /* Lengths: the signature one byte short and long, another set's length; pk short, long */
+        memcpy(_utSig, t->sig, t->sigLen);
+        _utSig[t->sigLen] = 0u;
+        SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                                   _utSig, t->sigLen - 1u) == false);
+        SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                                   _utSig, t->sigLen + 1u) == false);
+        other = _UTRow((SSFSLHDSAParam_t)(((uint32_t)p) ^ 1u));
+        SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                                   _utSig, other->sigSize) == false);
+        SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize - 1u, t->msg, t->msgLen, t->ctx,
+                                   t->ctxLen, t->sig, t->sigLen) == false);
+        memcpy(_utPk, t->pk, row->pkSize);
+        SSF_ASSERT(SSFSLHDSAVerify(p, _utPk, row->pkSize + 1u, t->msg, t->msgLen, t->ctx,
+                                   t->ctxLen, t->sig, t->sigLen) == false);
+        SSF_ASSERT(SSFSLHDSAVerify(p, _utPk, 0, t->msg, t->msgLen, t->ctx, t->ctxLen, t->sig,
+                                   0) == false);
+
+#if (SSF_SLHDSA_CONFIG_ENABLE_SHA2 == 1) && (SSF_SLHDSA_CONFIG_ENABLE_SHAKE == 1)
+        /* The same bytes under the other family's set of the same sizes */
+        SSF_ASSERT(SSFSLHDSAVerify((SSFSLHDSAParam_t)(((uint32_t)p + 6u) % 12u), t->pk,
+                                   row->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen, t->sig,
+                                   t->sigLen) == false);
+#endif
+        /* The internal form of the same bytes: M' is not the message */
+        SSF_ASSERT(_SSFSLHDSAUTVerifyInternal(p, t->pk, row->pkSize, t->msg, t->msgLen, t->sig,
+                                              t->sigLen, NULL) == false);
+
+        /* The final comparison covers every byte of PK.root (H_msg keeps the real PK.root) */
+        t = _UTValidInternal(s);
+        memcpy(_utPk, t->pk, row->pkSize);
+        SSF_ASSERT(_SSFSLHDSAUTVerifyInternal(p, t->pk, row->pkSize, t->msg, t->msgLen, t->sig,
+                                              t->sigLen, &_utPk[n]) == true);
+        for (i = 0; i < n; i++)
+        {
+            _utPk[n + i] ^= 0x01u;
+            SSF_ASSERT(_SSFSLHDSAUTVerifyInternal(p, t->pk, row->pkSize, t->msg, t->msgLen,
+                                                  t->sig, t->sigLen, &_utPk[n]) == false);
+            _utPk[n + i] ^= 0x01u;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* B5: streaming: six chunkings agree; a key or R changed between Begin and End is refused, and  */
+/* so is a change elsewhere in the signature; DeInit wipes.                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTB5Stream(void)
+{
+    const SSFSLHDSAACVPTest_t *t;
+    const UTTable2_t *row;
+    SSFSLHDSAContext_t c;
+    SSFSLHDSAParam_t p;
+    uint32_t s;
+    uint32_t i;
+    uint8_t mode;
+
+    for (s = 0; s < UT_ACVP_SETS; s++)
+    {
+        p = _utAcvp[s].p;
+        row = _UTRow(p);
+        t = _UTValid(s);
+        for (mode = 0; mode < 6u; mode++)
+        {
+            SSF_ASSERT(_UTStream(p, t->pk, row->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                                 t->sig, t->sigLen, mode) == true);
+        }
+
+        /* pk changed after Begin */
+        memcpy(_utPk, t->pk, row->pkSize);
+        memset(&c, 0, sizeof(c));
+        SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, _utPk, row->pkSize, t->ctx, t->ctxLen, t->sig,
+                                        t->sigLen) == true);
+        SSFSLHDSAVerifyUpdate(&c, t->msg, t->msgLen);
+        _utPk[row->pkSize - 1u] ^= 1u;
+        SSF_ASSERT(SSFSLHDSAVerifyEnd(&c, _utPk, row->pkSize, t->sig, t->sigLen) == false);
+        for (i = 0; i < sizeof(c); i++) SSF_ASSERT(((const uint8_t *)&c)[i] == 0u);
+
+        /* R changed after Begin, then another part of the signature */
+        memcpy(_utSig, t->sig, t->sigLen);
+        SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize, t->ctx, t->ctxLen, _utSig,
+                                        t->sigLen) == true);
+        SSFSLHDSAVerifyUpdate(&c, t->msg, t->msgLen);
+        _utSig[row->n - 1u] ^= 1u;
+        SSF_ASSERT(SSFSLHDSAVerifyEnd(&c, t->pk, row->pkSize, _utSig, t->sigLen) == false);
+        _utSig[row->n - 1u] ^= 1u;
+        SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize, t->ctx, t->ctxLen, _utSig,
+                                        t->sigLen) == true);
+        SSFSLHDSAVerifyUpdate(&c, t->msg, t->msgLen);
+        _utSig[row->n] ^= 1u;
+        SSF_ASSERT(SSFSLHDSAVerifyEnd(&c, t->pk, row->pkSize, _utSig, t->sigLen) == false);
+
+        /* A different length at End */
+        SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize, t->ctx, t->ctxLen, t->sig,
+                                        t->sigLen) == true);
+        SSFSLHDSAVerifyUpdate(&c, t->msg, t->msgLen);
+        SSF_ASSERT(SSFSLHDSAVerifyEnd(&c, t->pk, row->pkSize, t->sig, t->sigLen - 1u) == false);
+
+        /* A refused Begin leaves the context zero and a new Begin can follow; DeInit wipes */
+        memset(&c, 0, sizeof(c));
+        SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize, t->ctx, t->ctxLen, t->sig,
+                                        t->sigLen + 1u) == false);
+        for (i = 0; i < sizeof(c); i++) SSF_ASSERT(((const uint8_t *)&c)[i] == 0u);
+        SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize, t->ctx, t->ctxLen, t->sig,
+                                        t->sigLen) == true);
+        SSFSLHDSAVerifyUpdate(&c, t->msg, 1u);
+        SSFSLHDSADeInit(&c);
+        for (i = 0; i < sizeof(c); i++) SSF_ASSERT(((const uint8_t *)&c)[i] == 0u);
+    }
+}
+
+/* Wipes seen by the hook since the last reset, by size */
+#define UT_WIPE_SIZES (8u)
+static size_t _utWipeLen[UT_WIPE_SIZES];
+static uint32_t _utWipeCount[UT_WIPE_SIZES];
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks that each buffer the module reports wiping is zero, and counts it by size.             */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTScrubHook(const void *buf, size_t len)
+{
+    const uint8_t *b = (const uint8_t *)buf;
+    size_t i;
+
+    for (i = 0; i < len; i++) SSF_ASSERT(b[i] == 0u);
+    for (i = 0; i < UT_WIPE_SIZES; i++)
+    {
+        if (_utWipeCount[i] == 0u) _utWipeLen[i] = len;
+        if (_utWipeLen[i] == len) break;
+    }
+    SSF_ASSERT(i < UT_WIPE_SIZES);
+    _utWipeCount[i]++;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Clears the wipe counts.                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTWipeReset(void)
+{
+    memset(_utWipeLen, 0, sizeof(_utWipeLen));
+    memset(_utWipeCount, 0, sizeof(_utWipeCount));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns how many wipes of len bytes the hook saw since the last reset.                        */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _UTWiped(size_t len)
+{
+    uint32_t i;
+
+    for (i = 0; i < UT_WIPE_SIZES; i++)
+    {
+        if ((_utWipeCount[i] != 0u) && (_utWipeLen[i] == len)) return _utWipeCount[i];
+    }
+    return 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks the wipes of one whole verification of set row: the digest (49 bytes), the hash state, */
+/* the context, every 32-byte node and ADRS (5 + 2d), the M' prefix (2), and for SHA2 each       */
+/* tweakable hash's ADRS^c                                                                       */
+/* (22) and digest (64), H_msg's inner digest and MGF1 counter (64, 4) and each MGF1 digest.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTWipesOfVerify(const UTTable2_t *row)
+{
+    uint32_t mgf;
+
+    SSF_ASSERT(_UTWiped(UT_M_MAX) == 1u);
+    SSF_ASSERT(_UTWiped(_SSFSLHDSAUTHashStateSize()) == 1u);
+    SSF_ASSERT(_UTWiped(sizeof(SSFSLHDSAContext_t)) == 1u);
+    SSF_ASSERT(_UTWiped(UT_N_MAX) == (5u + (2u * (uint32_t)row->d)));
+    SSF_ASSERT(_UTWiped(2u) == 1u);   /* The M' prefix 0x00 || |ctx| */
+    /* Is it a SHA2 set? */
+    if (row->p < SSF_SLHDSA_PARAM_SHAKE_128S)
+    {
+        /* Yes */
+        mgf = (row->category == 1u) ? ((row->m + 31u) / 32u) : 1u;
+        SSF_ASSERT(_UTWiped(SSF_SLHDSA_UT_ADRSC_SIZE) > 0u);
+        SSF_ASSERT(_UTWiped(64u) == (_UTWiped(SSF_SLHDSA_UT_ADRSC_SIZE) + 2u + mgf));
+        SSF_ASSERT(_UTWiped(4u) == 1u);
+    }
+    else
+    {
+        /* No, SHAKE wipes its own state */
+        SSF_ASSERT((_UTWiped(SSF_SLHDSA_UT_ADRSC_SIZE) == 0u) && (_UTWiped(64u) == 0u) &&
+                   (_UTWiped(4u) == 0u));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* B6: every exit path, true and false, wipes what it used (FIPS 205 3.1).                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTB6Wipe(void)
+{
+    const SSFSLHDSAACVPTest_t *t;
+    const UTTable2_t *row;
+    SSFSLHDSAContext_t c;
+    SSFSLHDSAParam_t p;
+    uint32_t s;
+
+    _SSFSLHDSAScrubTestHook = _UTScrubHook;
+    for (s = 0; s < UT_ACVP_SETS; s++)
+    {
+        p = _utAcvp[s].p;
+        row = _UTRow(p);
+        t = _UTValid(s);
+
+        /* Valid, then invalid: the whole verification's buffers */
+        _UTWipeReset();
+        SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                                   t->sig, t->sigLen) == true);
+        _UTWipesOfVerify(row);
+        _UTWipeReset();
+        SSF_ASSERT(_UTSigFlip(p, t, t->sigLen - 1u) == false);
+        _UTWipesOfVerify(row);
+
+        /* Refused at End: the context only */
+        _UTWipeReset();
+        memset(&c, 0, sizeof(c));
+        SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize, t->ctx, t->ctxLen, t->sig,
+                                        t->sigLen) == true);
+        SSF_ASSERT(SSFSLHDSAVerifyEnd(&c, t->pk, row->pkSize - 1u, t->sig, t->sigLen) == false);
+        SSF_ASSERT((_UTWiped(sizeof(SSFSLHDSAContext_t)) == 1u) && (_UTWiped(UT_M_MAX) == 0u));
+
+        /* Abandoned: the context only */
+        _UTWipeReset();
+        SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, t->pk, row->pkSize, t->ctx, t->ctxLen, t->sig,
+                                        t->sigLen) == true);
+        SSFSLHDSADeInit(&c);
+        SSF_ASSERT(_UTWiped(sizeof(SSFSLHDSAContext_t)) == 1u);
+
+        /* Refused at Begin: nothing derived from the inputs was made */
+        _UTWipeReset();
+        SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, t->ctx, t->ctxLen,
+                                   t->sig, t->sigLen + 1u) == false);
+        SSF_ASSERT(SSFSLHDSAVerify(p, t->pk, row->pkSize, t->msg, t->msgLen, _utCtx,
+                                   SSF_SLHDSA_CTX_MAX_SIZE + 1u, t->sig, t->sigLen) == false);
+        SSF_ASSERT(_utWipeCount[0] == 0u);
+    }
+    _SSFSLHDSAScrubTestHook = NULL;
+}
+#endif /* SSF_SLHDSA_UT_ACVP */
+
+#if SSF_SLHDSA_OSSL == 1
+static uint8_t _utBig[1048576u];
+
+static const char *const _utOsslNames[] =
+{
+    "SLH-DSA-SHA2-128s", "SLH-DSA-SHA2-128f", "SLH-DSA-SHA2-192s", "SLH-DSA-SHA2-192f",
+    "SLH-DSA-SHA2-256s", "SLH-DSA-SHA2-256f", "SLH-DSA-SHAKE-128s", "SLH-DSA-SHAKE-128f",
+    "SLH-DSA-SHAKE-192s", "SLH-DSA-SHAKE-192f", "SLH-DSA-SHAKE-256s", "SLH-DSA-SHAKE-256f"
+};
+
+/* --------------------------------------------------------------------------------------------- */
+/* Signs msg with ctx under pkey with OpenSSL; returns the signature length.                     */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _UTOsslSign(EVP_PKEY *pkey, EVP_SIGNATURE *alg, const uint8_t *msg, size_t msgLen,
+                          const uint8_t *ctx, size_t ctxLen, uint8_t *sig)
+{
+    EVP_PKEY_CTX *sctx;
+    OSSL_PARAM params[2];
+    size_t len = SSF_SLHDSA_SIG_SIZE_MAX;
+
+    params[0] = OSSL_PARAM_construct_octet_string(OSSL_SIGNATURE_PARAM_CONTEXT_STRING,
+                                                  (void *)ctx, ctxLen);
+    params[1] = OSSL_PARAM_construct_end();
+    sctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+    SSF_ASSERT((sctx != NULL) &&
+               (EVP_PKEY_sign_message_init(sctx, alg, (ctxLen > 0u) ? params : NULL) == 1));
+    SSF_ASSERT(EVP_PKEY_sign(sctx, sig, &len, msg, msgLen) == 1);
+    EVP_PKEY_CTX_free(sctx);
+    return len;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks one OpenSSL signature: accepted one-shot and streamed, refused with one bit of the     */
+/* signature or the message changed.                                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTOsslCheck(SSFSLHDSAParam_t p, const uint8_t *pk, const uint8_t *msg,
+                         size_t msgLen, const uint8_t *ctx, size_t ctxLen, size_t sigLen)
+{
+    const UTTable2_t *row = _UTRow(p);
+    size_t at;
+
+    SSF_ASSERT(sigLen == row->sigSize);
+    SSF_ASSERT(SSFSLHDSAVerify(p, pk, row->pkSize, (msgLen > 0u) ? msg : NULL, msgLen,
+                               (ctxLen > 0u) ? ctx : NULL, ctxLen, _utSig, sigLen) == true);
+    SSF_ASSERT(_UTStream(p, pk, row->pkSize, msg, msgLen, ctx, ctxLen, _utSig, sigLen,
+                         (uint8_t)(_UTRand64() % 6u)) == true);
+    at = (size_t)(_UTRand64() % sigLen);
+    _utSig[at] ^= (uint8_t)(1u << (_UTRand64() % 8u));
+    SSF_ASSERT(SSFSLHDSAVerify(p, pk, row->pkSize, msg, msgLen, ctx, ctxLen, _utSig, sigLen) ==
+               false);
+    memset(_utSig, 0, sigLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* B3: OpenSSL as an oracle: fresh keys and signatures for every enabled set with contexts of 0, */
+/* 1 and 255 bytes and messages of 0, 1, 64 and 1000 bytes, and a 1 MB message for one "f" set   */
+/* of each family (U03: 3 keys of 2 signatures for an "s" set, 10 for an "f" set, times          */
+/* SSF_SLHDSA_UT_ORACLE_SCALE).                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTB3Oracle(void)
+{
+    static const size_t ctxLens[] = { 0u, 1u, 255u };
+    static const size_t msgLens[] = { 0u, 1u, 64u, 1000u };
+    EVP_PKEY_CTX *kctx;
+    EVP_PKEY *pkey;
+    EVP_SIGNATURE *alg;
+    const UTTable2_t *row;
+    size_t pkLen;
+    size_t sigLen;
+    size_t ctxLen;
+    size_t msgLen;
+    uint32_t s;
+    uint32_t keys;
+    uint32_t key;
+    uint32_t j;
+    uint32_t count = 0;
+
+    for (s = 0; s < UT_SETS; s++)
+    {
+        row = &_utTable2[s];
+        if (!_UTSetOn(row->p)) continue;
+        alg = EVP_SIGNATURE_fetch(NULL, _utOsslNames[s], NULL);
+        SSF_ASSERT(alg != NULL);
+        keys = ((row->hp > 4u) ? 3u : 10u) * SSF_SLHDSA_UT_ORACLE_SCALE;
+        for (key = 0; key < keys; key++)
+        {
+            pkey = NULL;
+            kctx = EVP_PKEY_CTX_new_from_name(NULL, _utOsslNames[s], NULL);
+            SSF_ASSERT((kctx != NULL) && (EVP_PKEY_keygen_init(kctx) == 1));
+            SSF_ASSERT(EVP_PKEY_generate(kctx, &pkey) == 1);
+            EVP_PKEY_CTX_free(kctx);
+            pkLen = 0;
+            SSF_ASSERT(EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY, _utPk,
+                                                       sizeof(_utPk), &pkLen) == 1);
+            SSF_ASSERT(pkLen == row->pkSize);
+            for (j = 0; j < 2u; j++)
+            {
+                ctxLen = ctxLens[(count + j) % 3u];
+                msgLen = msgLens[(count / 3u + j) % 4u];
+                _UTFill(_utCtx, ctxLen);
+                _UTFill(_utMsg, msgLen);
+                sigLen = _UTOsslSign(pkey, alg, _utMsg, msgLen, _utCtx, ctxLen, _utSig);
+                _UTOsslCheck(row->p, _utPk, _utMsg, msgLen, _utCtx, ctxLen, sigLen);
+            }
+            count++;
+            /* One 1 MB message for the first key of each family's 128f set */
+            if ((key == 0u) && ((row->p == SSF_SLHDSA_PARAM_SHA2_128F) ||
+                                (row->p == SSF_SLHDSA_PARAM_SHAKE_128F)))
+            {
+                _UTFill(_utBig, sizeof(_utBig));
+                sigLen = _UTOsslSign(pkey, alg, _utBig, sizeof(_utBig), _utCtx, 1u, _utSig);
+                _UTOsslCheck(row->p, _utPk, _utBig, sizeof(_utBig), _utCtx, 1u, sigLen);
+            }
+            EVP_PKEY_free(pkey);
+        }
+        EVP_SIGNATURE_free(alg);
+    }
+}
+#endif /* SSF_SLHDSA_OSSL */
+
+/* --------------------------------------------------------------------------------------------- */
+/* B7: naming a set whose family is not built is a contract violation.                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTB7Disabled(const UTTable2_t *row)
+{
+    SSF_ASSERT_TEST(SSFSLHDSAGetPKSize(row->p));
+    SSF_ASSERT_TEST(SSFSLHDSAGetSigSize(row->p));
+    SSF_ASSERT_TEST(SSFSLHDSACheckPublicKey(row->p, _utPk, row->pkSize));
+    SSF_ASSERT_TEST(SSFSLHDSAVerify(row->p, _utPk, row->pkSize, NULL, 0, NULL, 0, _utSig,
+                                    row->sigSize));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* B7: the sizes and key check of every set; returns the last enabled set.                      */
+/* --------------------------------------------------------------------------------------------- */
+static SSFSLHDSAParam_t _UTB7Sizes(void)
+{
+    SSFSLHDSAParam_t p = SSF_SLHDSA_PARAM_MIN;
+    const UTTable2_t *row;
+    uint32_t s;
+
+    for (s = 0; s < UT_SETS; s++)
+    {
+        row = &_utTable2[s];
+        /* Is the set's family built? */
+        if (!_UTSetOn(row->p))
+        {
+            /* No, naming it is a contract violation */
+            _UTB7Disabled(row);
+            continue;
+        }
+        p = row->p;
+        SSF_ASSERT(SSFSLHDSAGetPKSize(p) == row->pkSize);
+        SSF_ASSERT(SSFSLHDSAGetSigSize(p) == row->sigSize);
+        SSF_ASSERT(SSFSLHDSACheckPublicKey(p, _utPk, row->pkSize) == true);
+        SSF_ASSERT(SSFSLHDSACheckPublicKey(p, _utPk, row->pkSize - 1u) == false);
+        SSF_ASSERT(SSFSLHDSACheckPublicKey(p, _utPk, row->pkSize + 1u) == false);
+        SSF_ASSERT(SSFSLHDSACheckPublicKey(p, _utPk, 0) == false);
+    }
+    return p;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* B7: the DBC and context-lifecycle contract cases, on the enabled set p.                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTB7Contract(SSFSLHDSAParam_t p)
+{
+    SSFSLHDSAContext_t c;
+    const UTTable2_t *row = _UTRow(p);
+
+    SSF_ASSERT_TEST(SSFSLHDSAGetPKSize(SSF_SLHDSA_PARAM_MIN));
+    SSF_ASSERT_TEST(SSFSLHDSAGetSigSize(SSF_SLHDSA_PARAM_MAX));
+    SSF_ASSERT_TEST(SSFSLHDSACheckPublicKey(SSF_SLHDSA_PARAM_MAX, _utPk, 32u));
+    SSF_ASSERT_TEST(SSFSLHDSACheckPublicKey(p, NULL, row->pkSize));
+
+    SSF_ASSERT_TEST(SSFSLHDSAVerify(SSF_SLHDSA_PARAM_MIN, _utPk, row->pkSize, NULL, 0, NULL, 0,
+                                    _utSig, row->sigSize));
+    SSF_ASSERT_TEST(SSFSLHDSAVerify(SSF_SLHDSA_PARAM_MAX, _utPk, row->pkSize, NULL, 0, NULL, 0,
+                                    _utSig, row->sigSize));
+    SSF_ASSERT_TEST(SSFSLHDSAVerify(p, NULL, row->pkSize, NULL, 0, NULL, 0, _utSig,
+                                    row->sigSize));
+    SSF_ASSERT_TEST(SSFSLHDSAVerify(p, _utPk, row->pkSize, NULL, 0, NULL, 0, NULL,
+                                    row->sigSize));
+    SSF_ASSERT_TEST(SSFSLHDSAVerify(p, _utPk, row->pkSize, NULL, 1u, NULL, 0, _utSig,
+                                    row->sigSize));
+    SSF_ASSERT_TEST(SSFSLHDSAVerify(p, _utPk, row->pkSize, NULL, 0, NULL, 1u, _utSig,
+                                    row->sigSize));
+
+    memset(&c, 0, sizeof(c));
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyBegin(NULL, p, _utPk, row->pkSize, NULL, 0, _utSig,
+                                         row->sigSize));
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyBegin(&c, p, NULL, row->pkSize, NULL, 0, _utSig,
+                                         row->sigSize));
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyBegin(&c, p, _utPk, row->pkSize, NULL, 0, NULL,
+                                         row->sigSize));
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyBegin(&c, p, _utPk, row->pkSize, NULL, 1u, _utSig,
+                                         row->sigSize));
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyBegin(&c, SSF_SLHDSA_PARAM_MAX, _utPk, row->pkSize, NULL, 0,
+                                         _utSig, row->sigSize));
+    /* A context used without Begin, or after End */
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyUpdate(&c, _utMsg, 1u));
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyEnd(&c, _utPk, row->pkSize, _utSig, row->sigSize));
+    SSF_ASSERT_TEST(SSFSLHDSADeInit(&c));
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyUpdate(NULL, _utMsg, 1u));
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyEnd(NULL, _utPk, row->pkSize, _utSig, row->sigSize));
+    SSF_ASSERT_TEST(SSFSLHDSADeInit(NULL));
+    SSF_ASSERT(SSFSLHDSAVerifyBegin(&c, p, _utPk, row->pkSize, NULL, 0, _utSig, row->sigSize) ==
+               true);
+    /* Begin on a context already begun; NULL arguments to a begun context */
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyBegin(&c, p, _utPk, row->pkSize, NULL, 0, _utSig,
+                                         row->sigSize));
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyUpdate(&c, NULL, 1u));
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyEnd(&c, NULL, row->pkSize, _utSig, row->sigSize));
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyEnd(&c, _utPk, row->pkSize, NULL, row->sigSize));
+    SSF_ASSERT(SSFSLHDSAVerifyEnd(&c, _utPk, row->pkSize, _utSig, row->sigSize) == false);
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyEnd(&c, _utPk, row->pkSize, _utSig, row->sigSize));
+    SSF_ASSERT_TEST(SSFSLHDSAVerifyUpdate(&c, _utMsg, 1u));
+}
 #endif /* SSF_SLHDSA_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -698,6 +1511,16 @@ void SSFSLHDSAUnitTest(void)
     _UTA4Hashes();
     _UTA5Chain();
     _UTA6Wots();
+#if SSF_SLHDSA_UT_ACVP == 1
+    _UTB1Acvp();
+    _UTB4Refuse();
+    _UTB5Stream();
+    _UTB6Wipe();
+#endif
+#if SSF_SLHDSA_OSSL == 1
+    _UTB3Oracle();
+#endif
+    _UTB7Contract(_UTB7Sizes());
 #endif /* SSF_SLHDSA_ENABLE */
 }
 #endif /* SSF_CONFIG_SLHDSA_UNIT_TEST */

@@ -36,7 +36,17 @@ Status     : DRAFT 2026-12-08. Decisions D01..D05 (section 2) chosen by the user
              2026-12-08, asked one at a time, all as recommended; D06 not asked (D01 (a)).
              Plan committed eee7e50. T01..T03 detailed plan (section 11) written 2026-12-08
              from the FIPS 205 text; U01..U04 chosen 2026-12-08, asked one at a
-             time (U02 not as recommended).
+             time (U02 not as recommended). Plan moved to wip/ (5bce6bd).
+             T01 DONE 2026-12-08 (11.10, commit 64443c0): A1..A6 green, 100% lines; 10
+             seeded defects caught; ASan/UBSan; SHA2-only, SHAKE-only, both-off configs;
+             qemu mips, powerpc, m68k, i686, armhf; Cortex-M4 / M0+ -Werror.
+             T02 DONE 2026-12-08 (11.12): B1..B7 green, 100% of 448 lines; all 672 pure and
+             internal ACVP tests (--full) pass; 21 seeded defects caught (2 only after
+             B4 / B6 were tightened); U03 re-asked and kept; U05 chosen.
+             T03 DONE 2026-12-08 (11.13): stack reuse, measurements, config rows, docs,
+             22 seeded defects, fuzz harness; U06 chosen; wip/slhdsa_audit.txt A01..A10
+             (A01 and six others fixed, A02 documented, A03 and A08 accepted; U02
+             changed to (a), ssfmldsa changed to match).
 
 Layout
   Section 1  Requirements: what FIPS 205 defines; what X.509 and CMS need.
@@ -658,6 +668,9 @@ done TDD. New module files plus integration wiring; no existing module's code ch
       (a) Recommended: return false, as Algorithm 24 says (differs from ssfmldsa, which
           treats it as a contract violation; ssfslhdsa.md says so).
       (b) SSF_REQUIRE, as ssfmldsa.
+      CHANGED 2026-12-08 (T03, wip/slhdsa_audit.txt A01): to (a), and ssfmldsa likewise (its
+      own commit): a halt reachable by a context string from a protocol field was judged
+      worse than the difference from the earlier choice.
   U03 CHOSEN 2026-12-08: (a). OpenSSL oracle cases per run (G13).
       (a) Recommended: per enabled set 3 keys with 2 signatures each for the "s" sets and
           10 keys with 2 each for the "f" sets: about 8 s of OpenSSL key generation and
@@ -672,3 +685,90 @@ done TDD. New module files plus integration wiring; no existing module's code ch
           change between the two reads).
       (b) The context keeps pointers to pk and sig; End takes neither; the caller must not
           change them (documented, not checked).
+  U03 RE-ASKED 2026-12-08 (T02): the oracle measured 18 s, not about 8 s (OpenSSL signing of
+      the "s" sets: SHAKE-192s 4.0 s, SHAKE-256s 3.5 s, SHAKE-128s 2.3 s; SSF's verification
+      of every oracle signature under 2 s). Kept as chosen: the ssfslhdsa test takes about 21 s
+      (35 s under ASan + UBSan).
+  U05 CHOSEN 2026-12-08 (T02): (a). How the ACVP sources of 11.8 are stored (70 MB of JSON;
+      the repository pack was 58 MB).
+      (a) Recommended: both files xz-compressed (16 + 20 MB); the generator reads them with
+          Python's lzma.
+      (b) Both as raw JSON, as ML-DSA.
+      (c) Not committed; the generator would download them.
+
+11.12 T02 RESULT (2026-12-08)
+  Module: xmss_pkFromSig, ht_verify, fors_pkFromSig (FORS roots streamed into T_k), the digest
+    split, Verify_internal; the context and the API of 11.4. H_msg needs only the set and the
+    key (SSFSLHDSASet_t), so Begin builds no PK.seed block; End builds it. The one-shot call
+    runs Begin / Update / End on a local context (the compare at End then always matches).
+    Public message arguments are msgOpt (NULL allowed with a zero length; SSF naming), not msg
+    as written in 11.4. Cortex-M4 -Os: 4.76 KB with the unit-test seams.
+  Seams: instead of separate xmss / fors / ht seams, _SSFSLHDSAUTVerifyInternal takes an
+    optional root that replaces PK.root in the final comparison only (H_msg keeps the real
+    one): a test flips each root byte, which a real signature cannot reach. Also
+    _SSFSLHDSAUTHashStateSize for B6's wipe counts.
+  Vectors (U01, U05): acvp_slhdsa.h is 12.3 MB. Arrays longer than 4000 bytes cannot be
+    string literals (C99 4095, MSVC about 16 KB), and mldsa_vec.Data writes them at 7
+    characters a byte (23 MB); gen_acvp_slhdsa.py writes them as plain decimals (3.6 a byte).
+    Skipped and counted: 456 pre-hash tests, 312 tests of the "-24" sets, 564 not selected.
+    --full: 56 tests per set (672), 72 MB, in build/; all pass (5.4 s).
+  Tests: B1 ACVP (pure one-shot and streamed in six chunkings, internal through the seam); B2
+    the sigGen signatures in the same table; B3 OpenSSL oracle (U03 counts, each signature
+    also checked with one random bit flipped; a 1 MB message for each family's 128f set); B4
+    refusals (R, FORS secret values and path nodes, WOTS+ and XMSS nodes of the first and last
+    layer, every pk byte, message and context ends, lengths, the other family's set, the
+    internal form, every byte of the comparison root); B5 stream (chunkings, pk / R / FORS
+    changed after Begin, length at End, a refused Begin, DeInit); B6 wipes counted by size on
+    every exit path; B7 sizes, the key check and the contract cases (a context of 256 bytes,
+    U02).
+  Seeded defects: 21 distinct (16, then 5 more wipe variants), all caught. Two were first
+    missed (the digest wipe; a root compare of n - 1 bytes), which led to the counted wipes
+    and the root seam; both were caught on the rerun.
+  Checks: ASan + UBSan (35 s); SHA2-only, SHAKE-only, both-off -Werror; qemu mips, powerpc,
+    i686, armhf, m68k with the stored ACVP tests (24..46 s each); Cortex-M4 / M0+ -Werror;
+    ninja build of ./ssf with no warnings; linkcheck. Full ./ssf not run. Stack (target
+    1.5 KB), fuzzing and the docs are T03.
+  U06 CHOSEN 2026-12-08 (T03): (a). The stack target of 11.3 / 11.9 (Verify and VerifyEnd at
+      most 1.5 KB on Cortex-M4). Measured after T03's state reuse (11.13): Verify 2,000 B
+      (SHA2-128), 2,528 B (SHA2-192 / 256), 1,768 B (SHAKE); VerifyEnd 400 B less. The estimate
+      left out ssfsha2's own frames (a SHA-512 block 800 B, a SHA-256 block 336 B); without
+      changing ssfsha2 about 2.4 KB is the floor for SHA2-192 / 256.
+      (a) Recommended: accept the measured figures, documented per set and entry point.
+      (b) Also give ssfsha2 a 16-word rolling message schedule (a separate task; about 500 B
+          less for SHA-512 and 190 B for SHA-256, for every SHA-2 user); still about 2 KB.
+      (c) Also make the one-shot Verify hold only a hash state (about 100 B less).
+
+11.13 T03 RESULT (2026-12-08)
+  Stack: the H_msg hash state is dead once the digest is out; the MGF1 calls, the FORS T_k
+    and the WOTS+ T_len hashes now reuse it (passed down as th), so neither Finish nor
+    wots_pkFromSig holds a hash state of its own: Verify 2,776 -> 2,528 B (SHA2-192 / 256),
+    2,496 -> 2,000 B (SHA2-128), 2,264 -> 1,768 B (SHAKE). U06.
+  Measurements (tools/sha3-cost/run.sh arm-slhdsa, stack-slhdsa, size-slhdsa, x86-slhdsa; new
+    slhdsa.c and x86_slhdsa.c, which takes one ACVP sigGen signature per set from
+    acvp_slhdsa.h): in ssfslhdsa.md Cost and Resources. Against G8: the SHAKE sets take about
+    30 K Thumb-2 instructions per hash call with the compact permutation (ssfsha3's 28.5 K
+    permutation plus the call), so G8's call counts hold within 5%; G8's "51.4 K per
+    permutation" was wrong. Flash (Cortex-M4): SHA2 2,976 B, SHAKE 2,378 B, both 3,124 B.
+  Config rows (unittest/tools/config-matrix/features.sh): slhdsasha2, slhdsashake, slhdsaoff
+    new; sha3off now also turns the SLH-DSA SHAKE family off (T01 had left that row unable to
+    build) and runs the SLH-DSA test; sha3fast runs it too. ranges.cfg: [min] SHA2 only,
+    [max] both. All five rows pass. The sha3off row found a test defect: ssfslhdsa_ut.c
+    called SSFSHAKE256 with SHA-3 compiled out (the T01 / T02 SHA2-only checks had left SHA-3
+    on); fixed.
+  Seeded defects (11.9 list plus the reused T state not restarted): 22, all caught.
+  Fuzz: unittest/tools/fuzz/fuzz_slhdsa.c with seeds; three seeded defects abort on the seeds
+    (after adding seeds that change R and the key at End); 600 s native: 10,776 inputs, 0
+    aborts.
+  Docs: docs/_crypto/ssfslhdsa.md; README.md and _crypto/README.md rows; doccheck 6 compiled,
+    8 skipped (prototypes); linkcheck clean.
+  Audit: wip/slhdsa_audit.txt (independent review against FIPS 205; no wrong accept or
+    reject, no memory fault). Fixed: R for MGF1 from the context copy (A04, +8 B stack, so
+    Verify is 2,008 / 2,536 / 1,776 B, the figures in ssfslhdsa.md), the M' prefix wiped
+    (A05, counted in B6), two test seams wiped, -Wconversion clean, doc wording. A01: a
+    context string over 255 bytes now returns false (Begin leaves the context zeroed; B4
+    checks both calls per set, B6 that nothing is wiped); the user changed U02 to (a) and
+    asked for the same in ssfmldsa.
+  Checks after the fixes: ASan + UBSan with the OpenSSL comparison; three family configs
+    -Werror; all 672 ACVP tests; 100% of 455 lines; qemu mips, powerpc, i686, armhf, m68k;
+    Cortex-M4 / M0+ -Werror; ninja build clean; fuzz seeds replay clean; README ranges
+    re-measured (flash 2,976..3,122 B, stack 2,512 B). Full ./ssf not run.

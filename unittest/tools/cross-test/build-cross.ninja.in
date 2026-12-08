@@ -322,7 +322,7 @@ build @OUTBIN@-ssffs1: link $builddir/p1/ssffs_p1_main.o $builddir/p1/ssffs.o $
     $builddir/_crypto/ssfaesctr.o $builddir/_crypto/ssfhkdf.o $builddir/_crypto/ssfhmac.o $
     $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o
 
-# ssffsr-only programs (stream_plan.txt 23, SS-V04), as for ssffs: the main binary's objects
+# ssffsr-only programs (wip/stream_plan.txt 23, SS-V04), as for ssffs: the main binary's objects
 # (program unit 16, 4 KB sectors) and the defaults (as ssffsr-p1 in build-linux.ninja); run.sh
 # --ssffsr runs just these
 build $builddir/fsr16/ssffsr_p1_main.o: cc_obj _storage/ssffsr_p1_main.c

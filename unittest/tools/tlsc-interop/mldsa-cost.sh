@@ -1,7 +1,8 @@
 #!/bin/sh
 # Cost of an ML-DSA handshake in the TLS client (ssftlsc): executed instructions of each crypto
 # step of one mutual-TLS handshake per parameter set, Thumb-2 (armv7-a, gcc -Os), under qemu-arm.
-# The figures of the ML-DSA cost table in unittest/tools/tlsc-interop/README.md (mldsa_plan.txt 16).
+# The figures of the ML-DSA cost table in unittest/tools/tlsc-interop/README.md
+# (wip/mldsa_plan.txt 16).
 #
 #   unittest/tools/tlsc-interop/mldsa-cost.sh [RUNS]
 #

@@ -63,7 +63,7 @@ Layout
 
 Every task lists Change, Test and Done-when. Each task is meant to be one commit that builds,
 passes ./ssf, and leaves every other module unchanged in behavior. Changes are made TDD.
-Detailed per-task plans (as in httpc_plan.txt sections 8+) are written when each task starts.
+Detailed per-task plans (as in wip/httpc_plan.txt sections 8+) are written when each task starts.
 
 
 =====================================================================================================
@@ -1787,7 +1787,7 @@ a local interop row first).
       (b) Record them and also add an option to take start jitter and the nonce from the app
           (a callback) instead of ssfprng, cutting the peak to about 240 B and ssfaes (1.5 KB)
           from SNTP-only images: a module change, its tests, and a weaker default if misused.
-      (c) Record them only in sntpc_plan.txt, not in ssfsntpc.md.
+      (c) Record them only in wip/sntpc_plan.txt, not in ssfsntpc.md.
       APPROVED 2026-12-03: (a).
   U38 (found during S3) tools/stack-usage/stack.py keeps the file label of the last node it reads
       for a function, so a header declaration read after the definition hides that the function

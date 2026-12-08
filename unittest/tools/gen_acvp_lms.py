@@ -7,7 +7,7 @@ key of its group, the message, the signature and the expected result. Each famil
 compiled only when its SSF_LMS_CONFIG_ENABLE_<family> switch is 1.
 
 Before writing, every case is rechecked with pyhsslms (PyPI, used as a black-box oracle only,
-lms_plan.txt D05): LmsPublicKey.deserialize(key).verify(message, signature) must give the
+wip/lms_plan.txt D05): LmsPublicKey.deserialize(key).verify(message, signature) must give the
 expected result (an exception counts as false). Any mismatch stops the script.
 
 Source: https://github.com/usnistgov/ACVP-Server (gen-val/json-files/)

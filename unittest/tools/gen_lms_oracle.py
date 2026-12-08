@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Writes unittest/_crypto/ssflms_ut_oracle.h: LMS and HSS signatures made by pyhsslms.
 
-pyhsslms (PyPI, pure Python, third party) is used as a black-box oracle only (lms_plan.txt D05,
+pyhsslms (PyPI, pure Python, third party) is used as a black-box oracle only (wip/lms_plan.txt D05,
 U07): its public classes sign, nothing of its code is copied. Install it into a scratch venv and
 run this script with that venv's python -I from the repository root:
 
     VENV/bin/python -I unittest/tools/gen_lms_oracle.py
 
-Cases, for each of the four hash families (lms_plan.txt 10.5):
+Cases, for each of the four hash families (wip/lms_plan.txt 10.5):
   bare LMS trees   H5 with W1, W2, W4, W8; one H10 (W8, W4, W2, W1 by family) and one H15
                    (W4 or W2);
                    leaf indices spread from 0 to 2^h - 1; messages of 0, 1, 55 and 64 bytes.
@@ -16,7 +16,7 @@ Cases, for each of the four hash families (lms_plan.txt 10.5):
                    case signs a generated message of GEN_LEN bytes (byte i = (i * 167 +
                    (i >> 9) + 7) mod 256), which the unit test recreates instead of storing.
   family rules     signatures pyhsslms accepts (valid by RFC 8554 alone) that SSF must reject
-                   (lms_plan.txt 10.4, U06): a SHA-256 M32 tree with SHA-256/192 N24 LM-OTS
+                   (wip/lms_plan.txt 10.4, U06): a SHA-256 M32 tree with SHA-256/192 N24 LM-OTS
                    keys, and three HSS keys whose two levels use different hash functions.
 HSS signatures are assembled from per-tree signatures (each level signs the next level's LMS
 public key, RFC 8554 6.1). Every case is checked before it is written: pyhsslms must verify it
@@ -129,7 +129,7 @@ def main():
         arrays.append('#endif /* SSF_LMS_CONFIG_ENABLE_%s */\n\n' % fam)
         rows.append('#endif /* SSF_LMS_CONFIG_ENABLE_%s */\n' % fam)
     # Family-rule cases: accepted by the oracle, rejected by SSF in every configuration
-    arrays.append('/* Family rules: valid by RFC 8554 alone, rejected by SSF (lms_plan.txt 10.4) */\n')
+    arrays.append('/* Family rules: valid by RFC 8554 alone, rejected by SSF (wip/lms_plan.txt 10.4) */\n')
     rows.append('    /* Family rules: expected false */\n')
     k = tree_key('SHA256_M32', 5, 8, 9, 'rule tree', ot_fam='SHA256_M24')
     rpub, rsig = k.publicKey().serialize(), k.sign(MSGS[1])

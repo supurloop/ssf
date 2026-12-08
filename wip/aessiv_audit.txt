@@ -86,7 +86,7 @@ A01. No timing attack warning for the table-based AES underneath                
     Where  : ssfaessiv.md Notes and Threat model; ssfaes.c:167-185 (sbox[]).
     Defect : S2V (CMAC) and CTR both run every block through ssfaes, whose SubBytes step is
              a table lookup indexed by secret state. ssfaes.md, ssfaesgcm.md, ssfaesccm.md
-             and (since aescmac_audit.txt A01) ssfaescmac.md carry a timing attack warning
+             and (since wip/aescmac_audit.txt A01) ssfaescmac.md carry a timing attack warning
              for this; ssfaessiv.md does not, and its Threat model section reads as complete.
     Impact : Low, and none on cacheless microcontrollers. Where an attacker can measure
              timing or share a cache, table-based AES is open to the known cache-timing
@@ -149,7 +149,7 @@ A04. CTRBegin's clearing of a stale inner context is untested                   
     Defect : SSFAESSIVCTRBegin() clears the inner CTR context so that SSFAESCTRBegin(), which
              asserts if its context looks live, accepts it. Every test begins a context that
              is all zero, so removing the memset passes the unit test. (Same shape as
-             aescmac_audit.txt A02.)
+             wip/aescmac_audit.txt A02.)
     Impact : None in the code as written; the documented contract is a zeroed context.
     Fix    : One test: begin a context, copy it, CTRDeInit it, copy the stale bytes back with
              the outer magic cleared, then CTRBegin and check the stream against Encrypt.

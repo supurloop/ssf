@@ -50,7 +50,7 @@ void SSFFE25519Mul(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE25519_t *b
     uint8_t j;
 
     /* No argument checks by design: hot path, callers pass validated or local operands. */
-    /* See dbc_hot_audit.txt item A before adding any back. */
+    /* See wip/dbc_hot_audit.txt item A before adding any back. */
 
     /* Schoolbook multiply: a * b -> t[0..15] */
     memset(t, 0, sizeof(t));
@@ -105,7 +105,7 @@ void SSFFE25519Mul(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE25519_t *b
 void SSFFE25519Sqr(SSFFE25519_t *r, const SSFFE25519_t *a)
 {
     /* No argument checks by design: hot path, callers pass validated or local operands. */
-    /* See dbc_hot_audit.txt item A before adding any back. */
+    /* See wip/dbc_hot_audit.txt item A before adding any back. */
     SSFFE25519Mul(r, a, a);
 }
 
@@ -122,7 +122,7 @@ void SSFFE25519Reduce(SSFFE25519_t *a)
     uint8_t i;
 
     /* No argument checks by design: hot path, callers pass validated or local operands. */
-    /* See dbc_hot_audit.txt item A before adding any back. */
+    /* See wip/dbc_hot_audit.txt item A before adding any back. */
 
     /* If bit 255 is set, clear it and add 19 (since 2^255 = 19 mod p). */
     carry = SSF_CT_MUL32(a->v[7] >> 31, 19u);
@@ -190,7 +190,7 @@ void SSFFE25519CSwap(SSFFE25519_t *a, SSFFE25519_t *b, uint32_t swap)
     uint8_t i;
 
     /* No argument checks by design: hot path, callers pass validated or local operands. */
-    /* See dbc_hot_audit.txt item A before adding any back. */
+    /* See wip/dbc_hot_audit.txt item A before adding any back. */
 
     SSF_CT_VALUE_BARRIER(mask);
 

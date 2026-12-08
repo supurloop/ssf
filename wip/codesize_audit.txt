@@ -54,7 +54,7 @@ FINDINGS
    103,072 -> 81,815 bytes (-20.6%); bss 1,052 -> 880. (At da0b8c8 the saving was 18.4 KB.)
    Client entry points, comb tables, X.509 parsing and the AEADs are all still present.
 
-   Speed, ARM instructions (Thumb-2 -Os under qemu, method as in bnzero_report.txt):
+   Speed, ARM instructions (Thumb-2 -Os under qemu, method as in wip/bnzero_report.txt):
      RSA-2048 / 4096 sign       -0.66% / -0.40%    RSA verify           0.00%
      P-256 keygen / sign        -2.72% / -2.19%    P-256 verify / ECDH  -1.24% / -1.08%
      P-384 keygen / sign        -2.27% / -1.83%    P-384 verify / ECDH  -0.93% / -0.77%
@@ -128,7 +128,7 @@ FINDINGS
 
 6. Stop zero-filling bignum stack buffers                                       2.3 KB, DONE
    Result: client image -2,272 B (M4); ECC 1.4-3.6% fewer instructions, RSA unchanged; stack
-   equal or lower except +8 B on SSFRSASignPKCS1 (M4). See bnzero_report.txt.
+   equal or lower except +8 B on SSFRSASignPKCS1 (M4). See wip/bnzero_report.txt.
    SSFBN_DEFINE, SSFBNMONT_DEFINE (ssfbn.h) and SSFECPOINT_DEFINE (ssfec.h) declare their limb
    storage with "= {0u}", so every temporary is cleared on entry. Dropping the initializer
    saves 2.3 KB in the image (3.3 KB across ssfbn, ssfec, ssfecdsa and ssfrsa objects) and a

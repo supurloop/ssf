@@ -11,7 +11,7 @@ figures whose caption follows the figure. Every value line has its hexadecimal v
 at column 15 (column 14 in A.4), after a space; a figure's bytes are the concatenation of its
 values in order. The script checks
 every length against the RFC 8554 / RFC 9858 parameter tables by walking each structure, and
-also writes each case as the bare LMS public key and signature (lms_plan.txt 10.5).
+also writes each case as the bare LMS public key and signature (wip/lms_plan.txt 10.5).
 
 Errata (checked 2026-12-04): 8749 (verified) retitles A.3 "SHAKE256/256", 8896 (reported)
 corrects the ASCII annotations of the messages; neither changes a hexadecimal value.

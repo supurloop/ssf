@@ -210,7 +210,7 @@ bool ok = SSFCryptCTMemEq(mac, expected, SSFHMACGetHashSize(SSF_HMAC_HASH_SHA256
 
 **Example (HMAC-SHA3-256 with a truncated tag; needs `SSF_HMAC_CONFIG_ENABLE_SHA3` `1`):**
 
-<!-- doccheck: skip needs SSF_HMAC_CONFIG_ENABLE_SHA3 1; run in that configuration (sha3_plan.txt 15.12) -->
+<!-- doccheck: skip needs SSF_HMAC_CONFIG_ENABLE_SHA3 1; run in that configuration (wip/sha3_plan.txt 15.12) -->
 ```c
 /* NIST HMAC_SHA3-256 example, sample #4: 32-byte key 00 01 .. 1f, 16-byte truncated tag. */
 uint8_t key[32];

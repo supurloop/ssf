@@ -1484,7 +1484,7 @@ static void _UTCSR(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Public key files and HSS / LMS (lms_plan.txt 12.5, X1..X6)                                    */
+/* Public key files and HSS / LMS (wip/lms_plan.txt 12.5, X1..X6)                                */
 /* --------------------------------------------------------------------------------------------- */
 static const uint8_t _utOidHss[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u,
                                      0x10u, 0x03u, 0x11u };
@@ -1874,7 +1874,7 @@ static void _UTHssLms(void)
 #endif /* SSF_LMS_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
-/* ML-DSA keys and signatures (RFC 9881; mldsa_plan.txt 13.5, X1..X5)                            */
+/* ML-DSA keys and signatures (RFC 9881; wip/mldsa_plan.txt 13.5, X1..X5)                        */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _utMldsaCopy[8192];              /* ML-DSA certificates edited by the tests */
 #define _UT_MLDSA_NOW (1800000000ull)           /* 2027-01-15, within the generated certificates */

@@ -1,7 +1,7 @@
 SSF STREAM STORAGE PLAN: ssffsr
 ===============================
 Plan date  : 2026-12-06
-Scope      : A parallel track to ssffs (fs_plan.txt): append-only byte streams on NOR flash,
+Scope      : A parallel track to ssffs (wip/fs_plan.txt): append-only byte streams on NOR flash,
              for event logs, data logs and firmware image storage. Code at commit baa27c0
              (branch mqtt).
 Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format sketch, API
@@ -9,7 +9,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              S01..S08 (a) approved 2026-12-06. S09, S10 decided by request 2026-12-06:
              erase failures assumed not to occur; no wear tracking. S11 by request: ssffsr.
              S12 (a) approved 2026-12-06. All decisions settled.
-             2026-12-06: ssffsr goes before the ssffs non-blocking follow-on (fs_plan.txt
+             2026-12-06: ssffsr goes before the ssffs non-blocking follow-on (wip/fs_plan.txt
              section 16). Task breakdown SS-M01..M08, SS-V01..V04 written (section 11).
              SS-M01 detailed plan written 2026-12-06 (section 12); S13 (c) approved.
              2026-12-06 by request: record access and non-volatile service tracking
@@ -110,7 +110,7 @@ SR09 Typical geometry: NOR flash, 64 KB erase sectors, program unit 1 byte (some
      or 256). Strict NOR semantics as in ssffssim: program only clears bits, a unit is
      programmed once between erases.
 SR10 Blocking first pass, structured so erases can later run in the background (the
-     non-blocking follow-on of fs_plan.txt section 16).
+     non-blocking follow-on of wip/fs_plan.txt section 16).
 SR11 Same port interface as ssffs (read, program, erase with ctx and volume-relative
      offsets), so one port serves both modules on separate sector ranges.
 SR12 Record reads (U1, U2): a record written by one Append is read back whole and
@@ -396,7 +396,7 @@ S12  Port and geometry configuration.
 Names: module ssffsr (_storage/ssffsr.{h,c,md}, _opt/ssffsr_opt.h,
 unittest/_storage/ssffsr_ut.c). Simulator: ssffssim, shared with ssffs.
 
-Rules for every task, as fs_plan.txt section 15: one commit that builds and leaves every
+Rules for every task, as wip/fs_plan.txt section 15: one commit that builds and leaves every
 other module unchanged in behaviour; TDD; a detailed per-task plan written when the task
 starts, its open points asked one at a time; done means spot-checked with a module-only
 driver, the full ./ssf run only when asked.
@@ -498,7 +498,7 @@ edits. No existing module changes behaviour.
        thread sync (SS-M06), encryption (SS-M07), docs (SS-M08, per S16).
 
 12.2 Findings that shape the design (checked 2026-12-06)
-  - FS-M01 conventions apply unchanged (fs_plan.txt 17.2): bool for fallible calls, Opt /
+  - FS-M01 conventions apply unchanged (wip/fs_plan.txt 17.2): bool for fallible calls, Opt /
     Str / Size / Len suffixes, full DBC, magic init tracking, SSF enum MIN/MAX pattern,
     caller-allocated structs in the header, ctxOpt for single-device ports.
   - ssfoptions.h always includes ssffs_opt.h, so SSF_FS_* options are visible to ssffsr

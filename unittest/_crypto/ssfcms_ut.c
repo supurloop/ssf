@@ -2099,7 +2099,7 @@ static void _utStreamFixturesTest(void)
 }
 
 #if SSF_LMS_ENABLE
-/* HSS / LMS signers (lms_plan.txt 13.4, gen_cms_hss.py) */
+/* HSS / LMS signers (wip/lms_plan.txt 13.4, gen_cms_hss.py) */
 #include "ssfcms_ut_hss.h"
 
 static const uint8_t _utOidHssLms[] = {
@@ -2511,7 +2511,7 @@ static void _utHssTest(void)
 /* Begin: swapLen bytes at buf[at] are written from swap (restored before End when restore).     */
 /* Begin must accept; returns End's result.                                                      */
 /* --------------------------------------------------------------------------------------------- */
-/* ML-DSA signers (RFC 9882; mldsa_plan.txt 14.5, gen_cms_mldsa.py)                              */
+/* ML-DSA signers (RFC 9882; wip/mldsa_plan.txt 14.5, gen_cms_mldsa.py)                          */
 /* --------------------------------------------------------------------------------------------- */
 #include "ssfcms_ut_mldsa.h"
 
@@ -2919,7 +2919,7 @@ static bool _utStreamSwap(uint8_t *buf, const SSFCMSSignedData_t *sd, const uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* The message memory changed between Begin and End (lms_audit.txt O1): End never accepts        */
+/* The message memory changed between Begin and End (wip/lms_audit.txt O1): End never accepts    */
 /* content, a signer or attributes other than the ones Begin checked.                            */
 /* --------------------------------------------------------------------------------------------- */
 static void _utStreamTamperTest(void)
@@ -3124,13 +3124,13 @@ void SSFCMSUnitTest(void)
     uint32_t i;
     uint32_t n;
 
-    /* ---- Streaming verification and HSS / LMS signers (lms_plan.txt 13.5) ---- */
+    /* ---- Streaming verification and HSS / LMS signers (wip/lms_plan.txt 13.5) ---- */
 #if SSF_LMS_ENABLE
     _utHssTest();
 #endif /* SSF_LMS_ENABLE */
     _utStreamFixturesTest();
 
-    /* ---- ML-DSA signers (mldsa_plan.txt 14.5) ---- */
+    /* ---- ML-DSA signers (wip/mldsa_plan.txt 14.5) ---- */
     _utMldsaTest();
 
 #if SSF_ECDSA_UT_CAN_SIGN == 0
@@ -3824,7 +3824,7 @@ void SSFCMSUnitTest(void)
         SSF_ASSERT(SSFCMSVerifyDigest(&sd, sha512, sizeof(sha512), SSF_CMS_DIGEST_SHA512, trust,
                                       trustLen, 1u, now, &res) == true);
         SSF_ASSERT(memcmp(res.signerSubject.cn, "ed signer", 9u) == 0);
-        /* The stream digests SHA-512 as well (lms_plan.txt 13.5 C4) */
+        /* The stream digests SHA-512 as well (wip/lms_plan.txt 13.5 C4) */
         SSF_ASSERT(_utStream(&sd, 0u, trust, trustLen, 1u, now, s.content, s.contentLen, 37u,
                              &res) == true);
         SSF_ASSERT(memcmp(res.signerSubject.cn, "ed signer", 9u) == 0);

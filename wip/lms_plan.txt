@@ -3,7 +3,7 @@ SSF LMS PLAN: ssflms, LMS / HSS signature verification
 Plan date  : 2026-12-04
 Scope      : A new _crypto module verifying LMS and HSS hash-based signatures (RFC 8554, NIST
              SP 800-208): post-quantum signature checks for firmware and update images
-             (pqcrypto_survey.txt item 3). Code at commit 35be1bd (branch mqtt): module sources
+             (wip/pqcrypto_survey.txt item 3). Code at commit 35be1bd (branch mqtt): module sources
              in _crypto/ and _opt/, unit tests, vector headers and generators under unittest/.
 Sources    : [RFC8554]  Leighton-Micali Hash-Based Signatures (April 2019)
              [SP800208] NIST SP 800-208, Recommendation for Stateful Hash-Based Signature
@@ -14,14 +14,14 @@ Sources    : [RFC8554]  Leighton-Micali Hash-Based Signatures (April 2019)
              [FIPS180]  SHA-256 (ssfsha2); [FIPS202] SHAKE256 (ssfsha3)
              Section numbers and type codes below are from the sources as recalled for this
              draft; each is checked against the text when its task starts.
-Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
+Rules      : claude.ssf, plus wip/pqcrypto_survey.txt decisions:
              P01 Written from the specification only. No code is ported, copied or adapted
                  from any other implementation (Cisco hash-sigs, pyhsslms, Bouncy Castle,
                  OpenSSL, wolfSSL, ...). Other implementations may be used only as black-box
                  oracles in tests.
              P02 Public test vectors are one facet of validation, not all of it (section 6).
              Legal: the base patent (US 5,432,852) has expired; SP 800-208 restricts SIGNING
-             to hardware modules, which verify-only avoids (pqcrypto_survey.txt 11.5). Docs
+             to hardware modules, which verify-only avoids (wip/pqcrypto_survey.txt 11.5). Docs
              say "implements RFC 8554 / SP 800-208 verification", never "validated".
              Working rules: TDD; spot checks only, full ./ssf only when the user asks; commit
              only as an approved plan step; decisions asked one at a time; task and decision
@@ -677,7 +677,7 @@ Cost, legal note, "verify only").
        unittest/tools/config-matrix/features.sh, and the sha3off row fix (11.2); the LMS
        test on every cross target.
   Out: TD01 / TD02 (section 7); open questions Q1..Q3 (section 8) stay open;
-       resources_plan.txt is not edited (another task owns it).
+       wip/resources_plan.txt is not edited (another task owns it).
 
 11.2 FINDINGS
   - features.sh row sha3off sets SSF_SHA3_CONFIG_ENABLE 0 and turns ML-KEM off, but since

@@ -22,7 +22,7 @@ linker map attributes each kept section to its module:
            SSFSMTask with their own state handlers. A recursive module adds (depth - 1) x its
            recursion bound (UNROLL table below; stack.py follows the recursion that deep).
 Prints one row per module and configuration, and writes ranges.tsv next to the trees.
-Method and figures: resources_plan.txt."""
+Method and figures: wip/resources_plan.txt."""
 import argparse
 import concurrent.futures
 import os

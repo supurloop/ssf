@@ -14,7 +14,7 @@
 #   fb256off     SSF_EC_CONFIG_FIXED_BASE_P256 0
 #   fb384off     SSF_EC_CONFIG_FIXED_BASE_P384 0
 #
-# SHA-3 in HMAC / HKDF (sha3_plan.txt 15.12); these rows run only the SHA-3, HMAC, HKDF, TLS
+# SHA-3 in HMAC / HKDF (wip/sha3_plan.txt 15.12); these rows run only the SHA-3, HMAC, HKDF, TLS
 # and ECDSA tests:
 #
 #   hmacsha3     SSF_HMAC_CONFIG_ENABLE_SHA3 1 (HMAC-SHA3 and HKDF-SHA3; off by default)
@@ -33,7 +33,7 @@
 #
 # ML-DSA parameter sets (ssfmldsa; default 65 and 87, signing built); these rows run the
 # ML-DSA, X.509, CMS, private key and TLS client tests (ML-DSA certificates, key files,
-# signers and TLS authentication, mldsa_plan.txt 13 to 15):
+# signers and TLS authentication, wip/mldsa_plan.txt 13 to 15):
 #
 #   mldsa44      SSF_MLDSA_CONFIG_ENABLE_44 1, 65 0, 87 0
 #   mldsa65only  SSF_MLDSA_CONFIG_ENABLE_65 1, 44 0, 87 0
@@ -43,7 +43,7 @@
 #   mldsaoff     every set 0 (ssfmldsa compiled to nothing; ssfx509 refuses ML-DSA)
 #
 # LMS / HSS hash families and levels (ssflms; default all four families, 8 levels); these rows
-# run the LMS, X.509 and CMS tests (HSS certificates and key files, lms_plan.txt 12;
+# run the LMS, X.509 and CMS tests (HSS certificates and key files, wip/lms_plan.txt 12;
 # sha3off above covers the SHA-256 families with SHA-3 off):
 #
 #   lmssha256    the SHA-256 families only (SHA-256 and SHA-256/192)
@@ -61,7 +61,7 @@
 #                through a HelloRetryRequest)
 #
 # ML-DSA authentication in the TLS client (ssftlsc; default 2 when a set and signing are built,
-# mldsa_plan.txt 15) and its handshake message limit; the same tests:
+# wip/mldsa_plan.txt 15) and its handshake message limit; the same tests:
 #
 #   tlscmldsa0   SSF_TLSC_CONFIG_MLDSA 0 (no ML-DSA scheme offered)
 #   tlscmldsa1   SSF_TLSC_CONFIG_MLDSA 1 (ML-DSA servers verified; no ML-DSA client key)
@@ -120,9 +120,9 @@
 #   sntpcpivot0, sntpcpivotmax   SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX 0 (1970) and 2085978496 (2036)
 #
 # (ssfsm's pools at ssfsntpc's own floor, 1 timer and 3 events, cannot be a row: ssfhttpc in the
-# same build refuses pools below its floor at compile time. sntpc_plan.txt 17.7 runs it apart.)
+# same build refuses pools below its floor at compile time. wip/sntpc_plan.txt 17.7 runs it apart.)
 #
-# ssffs options at their edges (fs_plan.txt 29, FS-V04); these rows run the ssffs and ssffssim
+# ssffs options at their edges (wip/fs_plan.txt 29, FS-V04); these rows run the ssffs and ssffssim
 # tests. Each fixed-geometry ssffs test runs only where the options it was written for hold; the
 # model test runs at any options (D102):
 #
@@ -139,7 +139,7 @@
 #   fsfsize1     SSF_FS_MAX_FILE_SIZE 1
 #   fsminext64   SSF_FS_MIN_EXTENT 64
 #
-# ssffsr options at their edges (stream_plan.txt 23, SS-V04); these rows run the ssffsr and
+# ssffsr options at their edges (wip/stream_plan.txt 23, SS-V04); these rows run the ssffsr and
 # ssffssim tests, which scale with the options (S39). The main build sets program unit 16, 4 KB
 # sectors and 1024-byte records on the ninja file's cflags line; the ssffsr-p1 program covers
 # the defaults (program unit 1, 64 KB sectors, 4096-byte records):

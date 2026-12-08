@@ -5,7 +5,7 @@ Scope      : A new _crypto module providing FIPS 202 SHA-3 hashes (SHA3-224/256/
              SHAKE128 / SHAKE256 extendable-output functions (XOF), a public Keccak-f[1600]
              permutation and raw sponge layer, and HMAC-SHA3 through ssfhmac (which also gives
              HKDF-SHA3 through ssfhkdf). It is the prerequisite for ML-KEM and ML-DSA
-             (pqcrypto_survey.txt items 1, 2, 4) and the SHAKE variants of SLH-DSA and LMS.
+             (wip/pqcrypto_survey.txt items 1, 2, 4) and the SHAKE variants of SLH-DSA and LMS.
              Code at commit c14b04e (branch mqtt).
 Sources    : [FIPS202] NIST FIPS 202, SHA-3 Standard: Permutation-Based Hash and
                        Extendable-Output Functions (Aug 2015)
@@ -17,7 +17,7 @@ Sources    : [FIPS202] NIST FIPS 202, SHA-3 Standard: Permutation-Based Hash and
                        modules need from this one (section 1.2).
              Section numbers below are from [FIPS202] unless stated. Text was not re-fetched
              for this draft; check each citation against the standard when its task starts.
-Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
+Rules      : claude.ssf, plus wip/pqcrypto_survey.txt decisions:
              P01 Written from the specification only. No code is ported, copied or adapted
                  from any other implementation (XKCP, the Keccak team's reference code,
                  OpenSSL, PQClean, ...). Other implementations may be used only as black-box
@@ -217,7 +217,7 @@ Approved by the user 2026-12-03 (asked one at a time):
     - Each call runs for time bounded by its lengths and does not block; callers that hash
       large inputs on a slow MCU split them into chunks (or use the Low Priority Task Queue).
     - No dynamic memory. No secret-dependent branches or table indexes (Keccak has none by
-      construction; the code must keep it that way: ct_branch_audit.txt rules).
+      construction; the code must keep it that way: wip/ct_branch_audit.txt rules).
 
 3.2 Internals
   - _SSFSHA3KeccakF1600(uint64_t *a): the 24 rounds; DBC-exempt (per-permutation inner helper;
@@ -313,7 +313,7 @@ Approved by the user 2026-12-03 (asked one at a time):
   - Spot-check on a big-endian target (ssf-mips or ssf-powerpc under qemu) and a 32-bit one
     (ssf-armhf or ssf-i686) with a module-only driver, as done for ssfsntpc. The Linux ./ssf
     runner always runs the full suite, so these are separate targeted runs.
-5.6 Measurement (method of codesize_audit.txt / bnzero_report.txt)
+5.6 Measurement (method of wip/codesize_audit.txt / wip/bnzero_report.txt)
   - Cortex-M4 -Os: flash of ssfsha3.o, peak stack of each entry point, context size.
   - Instructions per permutation and per byte (SHA3-256, SHAKE128) under qemu; x86-64 timing.
   - Compare with SHA-256 / SHA-512 from ssfsha2 on the same harness.
@@ -435,7 +435,7 @@ Approved by the user 2026-12-03 (asked one at a time):
   Q3 CAVP vectors: whole files, 2026-12-03 (D13).
   T01 done (10.11). T02 done (11.11). T03 done (12.11). T06 done (14.10). T01..T06 and
   T05b done (15.12 result). Full ./ssf after T05b (2026-12-04): all 68 module tests PASSED,
-  exit 0, 64 s, no build warnings. Next: ML-KEM plan (pqcrypto_survey.txt).
+  exit 0, 64 s, no build warnings. Next: ML-KEM plan (wip/pqcrypto_survey.txt).
 
 
 10. SHA3-T01 DETAILED PLAN: skeleton, wiring, Keccak-f[1600]
@@ -1023,7 +1023,7 @@ building and running the unit test.
   In : ssfsha3.md completeness and accuracy; the top-level README.md crypto table; the
        _crypto/README.md row; ssfsha3.c / .h comment audit against claude.ssf; status of
        the module (U17); usage examples for the dependent modules (U18); the ssfsha3 entry
-       of pqcrypto_survey.txt (status only).
+       of wip/pqcrypto_survey.txt (status only).
   Out: measured cost figures beyond those T01..T03 recorded (T06 refines them); HMAC-SHA3
        docs (T05, in ssfhmac.md).
 
@@ -1078,7 +1078,7 @@ building and running the unit test.
     - Usage examples per U18, each doc-checked.
     - Every intra-document link and anchor resolves (checked with a small script in the
       scratchpad: every (#anchor) has a matching id or heading slug).
-  pqcrypto_survey.txt, item 1 (ssfsha3): status "implemented (T01..T03), SHA-3 and SHAKE";
+  wip/pqcrypto_survey.txt, item 1 (ssfsha3): status "implemented (T01..T03), SHA-3 and SHAKE";
     figures stay as estimates until T06.
 
 13.4 SOURCE COMMENT AUDIT (ssfsha3.c, ssfsha3.h)
@@ -1136,7 +1136,7 @@ building and running the unit test.
   "Email Signature", data 00010203): c1c36925...14d5aaf5, which is also the published
   SP 800-185 cSHAKE128 sample 1 value.
   README.md: SHA-3 row after SHA-2 with footnotes 62 (flash, tables, cost) and 63 (stack);
-  _crypto/README.md row without "in development"; pqcrypto_survey.txt item 1 marked built.
+  _crypto/README.md row without "in development"; wip/pqcrypto_survey.txt item 1 marked built.
   Checks: tools/doccheck 9 examples compiled, pass; anchor / link check (scratchpad script,
   itself checked against a file with broken links) on ssfsha3.md, README.md and
   _crypto/README.md: pass; ./build-linux.sh: no warnings.
@@ -1167,7 +1167,7 @@ those for other modules.
     <entry> ..." gives the deepest static call path of each entry point, "size <prefix> ..."
     links an image that references every public function with a prefix and prints flash,
     RAM and flash per module (unit tests off, -Os, --gc-sections, Cortex-M4 or M0+).
-  - Instruction counts in rsa_bn_perf_audit.txt / bnzero_report.txt: arm-linux-gnueabihf-gcc
+  - Instruction counts in wip/rsa_bn_perf_audit.txt / wip/bnzero_report.txt: arm-linux-gnueabihf-gcc
     -mthumb -march=armv7-a+fp -Os, static, run under qemu-arm -d in_asm,exec,nochain, executed
     instructions summed on the host (the image has no python3). ARMv6-M (Cortex-M0+) counts:
     compile the measured module with arm-none-eabi-gcc -mcpu=cortex-m0plus and link it into
@@ -1238,10 +1238,10 @@ those for other modules.
   recorded next to the shipped code, as data for a later SSF_SHA3_CONFIG_* option.
 
 14.7 RECORDING
-  sha3_plan.txt section 6 rewritten with measured figures (estimates removed);
+  wip/sha3_plan.txt section 6 rewritten with measured figures (estimates removed);
   ssfsha3.md "Cost" note replaced by a short table (flash per subset, stack per entry
   point, instructions / byte on M4 and M0+, x86-64 ns / byte, SHA-2 comparison);
-  README footnotes 62 / 63 updated if the figures moved; pqcrypto_survey.txt section 3 and
+  README footnotes 62 / 63 updated if the figures moved; wip/pqcrypto_survey.txt section 3 and
   the ML-KEM / ML-DSA speed estimates updated from M6. Results into 14.10.
   The measurement harness (driver, size apps, counting script) stays in the scratchpad
   (U20 (b)); 14.10 records the method in enough detail to rebuild it.
@@ -1266,7 +1266,7 @@ those for other modules.
           that runs inside the ssf-cross image without python3, a README), so T06 can be
           re-run when the code changes or when ML-KEM lands.
       (b) Keep it in the scratchpad; record only the method and results in this plan, as
-          bnzero_report.txt did.
+          wip/bnzero_report.txt did.
   U21 APPROVED 2026-12-04: (a). Full host suite.
       (a) Recommended: run ./ssf once at the end of T06, since T01..T04 added a module, a
           main.c entry and 23 headers and only module-only runs were done.
@@ -1594,7 +1594,7 @@ with the SHA-3 enum values missing, then the code.
 
 16. PERFORMANCE PASS (2026-12-04, after the plan's tasks)
 =========================================================
-Not a planned task. Recorded in sha3_audit.txt Section 4; summary here because it revisits
+Not a planned task. Recorded in wip/sha3_audit.txt Section 4; summary here because it revisits
 this plan's choices.
   - U19 (c), bit-interleaved 32-bit lanes, was measured and not done: the conversion in and
     out of the interleaved form cancels the gain in portable C.

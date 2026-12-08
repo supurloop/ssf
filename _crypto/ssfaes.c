@@ -352,7 +352,7 @@ void SSFAESKSBlockEncrypt(const SSFAESKeySchedule_t *ks, const uint8_t *pt, size
 void _SSFAESKSBlockEncryptNoCheck(const SSFAESKeySchedule_t *ks, const uint8_t *pt, uint8_t *ct)
 {
     /* No argument checks by design: called per block by GCM, CCM and CTR with a schedule they */
-    /* just built or checked and 16-byte local buffers. See dbc_hot_audit.txt item C. */
+    /* just built or checked and 16-byte local buffers. See wip/dbc_hot_audit.txt item C. */
     _SSFAESEncryptRounds(ks->w, ks->nr, pt, ct);
 }
 

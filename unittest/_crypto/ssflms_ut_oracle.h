@@ -14422,7 +14422,7 @@ static const uint8_t _utOr3L8Sig[7180] = {
 };
 #endif /* SSF_LMS_CONFIG_ENABLE_SHAKE_M24 */
 
-/* Family rules: valid by RFC 8554 alone, rejected by SSF (lms_plan.txt 10.4) */
+/* Family rules: valid by RFC 8554 alone, rejected by SSF (wip/lms_plan.txt 10.4) */
 /* SHA-256 M32 tree with SHA-256/192 N24 LM-OTS */
 static const uint8_t _utOrR0Pub[56] = {
     0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x08, 0xaa, 0x42, 0xae, 0x8c,

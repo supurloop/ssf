@@ -38,7 +38,7 @@ alphabet (`A–Z`, `a–z`, `0–9`, `+`, `/`) with `=` padding.
   and where its padding falls affect the path taken. Checked as compiled (AWSPROV-G07) with
   arm-none-eabi-gcc and clang at `-Os` and `-O2` for Cortex-M0+, M23, M3, M4 and M33: qemu
   instruction traces are identical for different data of one length (the method of
-  `ct_branch_audit.txt`), and the object code references no table.
+  `wip/ct_branch_audit.txt`), and the object code references no table.
 - **The encoder leaves no copy behind.** [`SSFBase64Encode()`](#ssfbase64encode) copies each
   1- to 3-byte input block to the stack to zero-fill a short last block, and wipes the copy with
   `SSFCryptSecureZero()` before it returns. Decoded values are held only in scalars.

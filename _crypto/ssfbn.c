@@ -1099,7 +1099,8 @@ static SSFBNLimb_t _SSFBNMulAddRow(SSFBNLimb_t *r, const SSFBNLimb_t *x, const S
 #endif
 
     /* No argument checks by design: innermost hot loop, callers pass checked limb arrays. */
-    /* See dbc_hot_audit.txt before adding any. a * b + x + carry <= 2^64 - 1, so it is exact. */
+    /* See wip/dbc_hot_audit.txt before adding any. */
+    /* a * b + x + carry <= 2^64 - 1, so it is exact. */
     /* Each x[j] is read before r[j] is written, so r == x - 1 shifts the result down safely. */
 
     /* Is n odd? */
@@ -1306,7 +1307,7 @@ static void _SSFBNMulCore(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b)
     uint16_t i;
 
     /* No argument checks by design: SSFBNMul and _SSFBNModMulNISTFast check before calling. */
-    /* See dbc_hot_audit.txt item B before adding any back. */
+    /* See wip/dbc_hot_audit.txt item B before adding any back. */
     rLen = (uint16_t)(a->len + b->len);
 
     /* Is this a same-size, even-length multiply at or above the Karatsuba threshold? */
@@ -3114,7 +3115,7 @@ static void _SSFBNModMulNISTFast(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b,
 #endif
 
     /* Callers checked pointers, limbs and a->len == b->len == p->len; prod holds 2 * p->len. */
-    /* Only len <= cap is not yet established. See dbc_hot_audit.txt item B. */
+    /* Only len <= cap is not yet established. See wip/dbc_hot_audit.txt item B. */
     SSF_REQUIRE(a->len <= a->cap);
     SSF_REQUIRE(b->len <= b->cap);
     /* Is this a square (the same object twice: a property of the call site, not a value)? */

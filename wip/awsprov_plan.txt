@@ -566,7 +566,7 @@ AWSPROV-G05  ssfmqttc: size the string limits for AWS and other cloud brokers by
            cannot overflow it. Hosts: ssfnetsock, ssfnetws and ssftlsc each refuse a host not
            shorter than their own 256-byte buffer. passwordLen is uint16_t and the limit is
            <= 65535 by #error, so no truncation. Applications that size their own buffers
-           from the macros grow with them (noted in ssfmqttc.md). optimization_audit.txt
+           from the macros grow with them (noted in ssfmqttc.md). wip/optimization_audit.txt
            NETSOCK-03 note updated (mqttc host limit is 256 now).
            Verified: ./ssf 62/62; ASan + UBSan ssfmqttc / ssfmqttpkt; features.sh mqttcsmall,
            mqttctopic64k, mqttcbig 0 warnings, all tests pass; ARM M4 / M0+ 0 warnings;
@@ -1547,7 +1547,7 @@ AWSPROV-G14  ssfmqttc: fails with SSF_CONFIG_ENABLE_THREAD_SUPPORT 0 (bare metal
     - Docs: ssfawsprov.md (status note, Bare metal limitation, and the stored-response rule
       if it states one), _net/README.md (the G14 note), ssfmqttc.md (with thread support 0 a
       Stop or other call from a pump callback is handled at once; the two delivery orders).
-      awsprov_plan.txt: G14 result, section 6, the module doc items that name G14.
+      wip/awsprov_plan.txt: G14 result, section 6, the module doc items that name G14.
 
   Test
     - TDD: each new test fails first (the rxPublishFn-Stop test in the thread-0 build).
@@ -3066,7 +3066,7 @@ AWSPROV-M10  Fuzz targets
       this host needs it, without breaking the documented macOS path.
     - tools/fuzz/README.md: the target and its oracles, the seed directory, the smoke and
       campaign rows.
-    - awsprov_plan.txt status. (V02 captures join the seeds when they exist.)
+    - wip/awsprov_plan.txt status. (V02 captures join the seeds when they exist.)
   Test
     - The harness self-checks before any campaign: every seed passes, and each oracle trips
       when its condition is broken (a temporarily mutated copy of each oracle's target in a

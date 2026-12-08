@@ -5,7 +5,7 @@ Scope      : _crypto/ssflms.c / .h and _opt/ssflms_opt.h against _crypto/ssflms.
              RFC 9858 and NIST SP 800-208; unittest/_crypto/ssflms_ut.c as the module's
              regression test. Code at commit 4830a0c (branch mqtt); ssflms.c / .h were last
              changed in 9e3dfe6. Line numbers are at that commit. ssfsha2 and ssfsha3 are
-             used as they stand (ssfsha3 has its own audit, sha3_audit.txt); the callers in
+             used as they stand (ssfsha3 has its own audit, wip/sha3_audit.txt); the callers in
              ssfx509 and ssfcms were read at their call sites only.
 Threat     : The signature and the message come from the attacker (any bytes, any length).
              The public key is trusted. Nothing is secret: the module only verifies, so

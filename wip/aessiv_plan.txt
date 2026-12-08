@@ -2,8 +2,8 @@ SSF AES-CMAC / AES-SIV PLAN: ssfaescmac, ssfaessiv (FS-G01)
 ==========================================================
 Plan date  : 2026-12-04
 Scope      : Two new _crypto modules: AES-CMAC (RFC 4493 / NIST SP 800-38B) and AES-SIV
-             (RFC 5297). They are the gap task FS-G01 of fs_plan.txt: the file system's
-             encryption (fs_plan.txt section 5, decisions D15..D20; task FS-M08) needs
+             (RFC 5297). They are the gap task FS-G01 of wip/fs_plan.txt: the file system's
+             encryption (wip/fs_plan.txt section 5, decisions D15..D20; task FS-M08) needs
              deterministic, nonce-misuse-resistant AEAD. Code at commit 6c7f3f3 (branch mqtt).
              This plan is self-contained so it can be worked by a separate session in
              parallel with the FS tasks.
@@ -42,7 +42,7 @@ Layout
   Section 9  AESSIV-V01 detailed plan (cross-check vectors, configurations).
 
 
-1. CONSUMER CONTRACT (from fs_plan.txt)
+1. CONSUMER CONTRACT (from wip/fs_plan.txt)
 ---------------------------------------
 How ssffs will use AES-SIV (FS-M08), so the API must support at least this:
   C1  AES-SIV exactly per [5297], used deterministically (no nonce component). Associated
@@ -178,7 +178,7 @@ A07  Incremental S2V over plaintext chunks.
 A08  Implementation source rule.
      Recommend: written from [4493], [38B] and [5297] only; other implementations (OpenSSL,
      Python cryptography, libsodium-style SIV, ...) may be used only as black-box test
-     oracles, never ported or adapted (same rule as mlkem_plan.txt P01).
+     oracles, never ported or adapted (same rule as wip/mlkem_plan.txt P01).
      DECIDED 2026-12-04: specs only.
 
 
@@ -232,7 +232,7 @@ AESSIV-V01  Cross-check and configurations.  DONE 2026-12-04 (section 9).
   - Files both sessions will touch: ssfport.h, ssfoptions.h, unittest/main.c, the
     unittest build files and scripts, top-level README. Keep each edit small and in the
     existing alphabetical/grouped position so merge conflicts stay trivial.
-  - Do not edit fs_plan.txt or anything under _storage/; the FS session does not edit the
+  - Do not edit wip/fs_plan.txt or anything under _storage/; the FS session does not edit the
     new _crypto files or this plan.
   - The FS session depends only on the A06 API (section 1 contract). If A06 changes from
     the recommendation, record the final signatures here so FS-M08 can pick them up.
@@ -276,7 +276,7 @@ code in existing modules is unchanged, but A10 (a) edits a comment in ssfaes.h.
   - S2V (T02) runs n + 2 CMACs under one key (zero block, each AD, final T). The A03 API
     zeroizes on End, which would force a key schedule expansion per string. A09 covers this.
   - The fast block call _SSFAESKSBlockEncryptNoCheck is commented in ssfaes.h as "Internal
-    to ssfaesgcm, ssfaesccm and ssfaesctr" (dbc_hot_audit.txt item C). A10 covers this.
+    to ssfaesgcm, ssfaesccm and ssfaesctr" (wip/dbc_hot_audit.txt item C). A10 covers this.
   - Wiring precedent: ssfmlkem T01 (commit 1a7dfb5). build-*.sh do not list sources, so no
     change is needed there. ssfaesctr has no _opt header and no enable switch. ssfaescmac
     needs neither, since A03 has no options.
@@ -645,7 +645,7 @@ helpers, parentheses), so T01 / T02's tests and mutation checks are the safety n
           timing-critical exception does not apply; add SSF_REQUIRE on their parameters.
           _SSFAESCMACDblNoCheck runs per S2V component inside checked callers, so it stays
           without DBC (the exception) and is listed in ssfaescmac.md.
-      S-e Comments naming an audit ("dbc_hot_audit.txt item C", copied from ssfaesctr's
+      S-e Comments naming an audit ("wip/dbc_hot_audit.txt item C", copied from ssfaesctr's
           pattern) break "comments ... should not indicate ... audits". Reword to intent ("ctx
           magic checked above; the schedule is valid with it"). ssfaesctr / gcm / ccm and the
           ssfaes.h line are not touched (other modules, out of scope).
@@ -721,7 +721,7 @@ helpers, parentheses), so T01 / T02's tests and mutation checks are the safety n
         the compound test in _SSFAESSIVADValid (now braced).
     S-d SSF_REQUIRE added to _SSFAESSIVADValid, _SSFAESSIVS2V, _SSFAESSIVQ, _SSFAESSIVCTR.
         _SSFAESCMACDblNoCheck stays without DBC and is listed in ssfaescmac.md.
-    S-e both "dbc_hot_audit.txt item C" comments reworded to intent.
+    S-e both "wip/dbc_hot_audit.txt item C" comments reworded to intent.
     S-f pt[(ptLen - SSF_AESSIV_BLOCK_SIZE) + i]; no other non-trivial expression found.
     Also: a duplicate blank line removed; a one-line comment on why SSFAESSIVCTRBegin clears
     ctx->ctr. The unit-test files were not changed.

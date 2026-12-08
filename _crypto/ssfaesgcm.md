@@ -61,7 +61,7 @@ for any unused field.
 - DBC exception (timing-critical): `_SSFAESGCMCarryless32Mult` and `_SSFAESGCMMulH` run per
   block or per arithmetic step and carry no parameter asserts; their callers validate every
   argument. GCTR encrypts each keystream block with `_SSFAESKSBlockEncryptNoCheck()` (see
-  [`ssfaes`](ssfaes.md)) on the key schedule it was given. Measured in dbc_hot_audit.txt.
+  [`ssfaes`](ssfaes.md)) on the key schedule it was given. Measured in wip/dbc_hot_audit.txt.
 
 <a id="configuration"></a>
 

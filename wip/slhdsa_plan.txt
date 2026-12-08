@@ -2,7 +2,7 @@ SSF SLH-DSA PLAN: ssfslhdsa, and SLH-DSA in ssfx509 and ssfcms
 ==============================================================
 Plan date  : 2026-12-08
 Scope      : A new _crypto module for SLH-DSA (FIPS 205), the stateless hash-based signature,
-             for firmware, update images and long-lived root keys (pqcrypto_survey.txt item 5),
+             for firmware, update images and long-lived root keys (wip/pqcrypto_survey.txt item 5),
              then SLH-DSA public keys and certificate signatures in ssfx509 and SLH-DSA
              signers in ssfcms, subject to D04. Code at commit e553403 (branch mqtt): module
              sources in _crypto/, _codec/ and _opt/; unit tests, vector headers and
@@ -18,14 +18,14 @@ Sources    : [FIPS205]  NIST FIPS 205, Stateless Hash-Based Digital Signature St
              Section, algorithm and table numbers below are from [FIPS205] as recalled for
              this draft. Text was not re-fetched; check each citation against the standard
              when its task starts.
-Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
+Rules      : claude.ssf, plus wip/pqcrypto_survey.txt decisions:
              P01 Written from the specification only. No code is ported, copied or adapted
                  from any other implementation (the SPHINCS+ reference code, PQClean,
                  SLotH, OpenSSL, BoringSSL, ...). Other implementations may be used only as
                  black-box oracles in tests.
              P02 Public test vectors are one facet of validation, not all of it (section 6).
              Legal: no patent claims on SLH-DSA are known; the SPHINCS+ submitters declared
-             none (pqcrypto_survey.txt 11.4). Implement FIPS 205 exactly, with no SPHINCS+
+             none (wip/pqcrypto_survey.txt 11.4). Implement FIPS 205 exactly, with no SPHINCS+
              round-3 variants ("robust", the round-3 address and message hashing) and no
              parameter changes. Docs say "implements FIPS 205", never "FIPS validated".
              No new target-specific code: one portable C form.
@@ -200,7 +200,7 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
     false (input from outside); a disabled or out-of-range set passed by the caller, NULL
     pointers and a context longer than 255 bytes are contract violations (SSF_REQUIRE).
   - A streaming verification that reads the public key or signature at End must refuse
-    them if they changed after Begin (lms_audit.txt A01, the CMS stream's bind).
+    them if they changed after Begin (wip/lms_audit.txt A01, the CMS stream's bind).
   - Verification handles no secrets and need not be constant time (stated in the docs).
     Corrected by 11.2 G2: FIPS 205 3.1 still requires local copies and intermediates of
     verification to be destroyed.
@@ -305,7 +305,7 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
   - DBC: NULLs, out-of-range and disabled sets, context of 256 bytes.
   - Stack painting under qemu confirms the stack target (section 7).
 6.4 Strength of the tests
-  - Seeded defects in ssfslhdsa.c, one at a time (cms_audit.txt A03): checksum dropped,
+  - Seeded defects in ssfslhdsa.c, one at a time (wip/cms_audit.txt A03): checksum dropped,
     chain bound off by one, a wrong ADRS type or a field not cleared by setTypeAndClear,
     path bit order swapped, md split off by one bit, the idx_tree mask wrong, the category
     3 / 5 hash choice swapped, PK.seed padding wrong; every one must be caught.
@@ -314,8 +314,8 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
     alignment; config-matrix rows for each family alone and both.
 6.6 Integration tests (D04): OpenSSL-generated SLH-DSA certificates and chains (and mixed
     chains); OpenSSL-produced SignedData with SLH-DSA signers, differential against
-    CMS_verify with the cms_audit.txt harness; the CMS stream in every chunking.
-6.7 A security and correctness audit in the lms_audit.txt form (slhdsa_audit.txt) closes
+    CMS_verify with the wip/cms_audit.txt harness; the CMS stream in every chunking.
+6.7 A security and correctness audit in the wip/lms_audit.txt form (slhdsa_audit.txt) closes
     the module and each integration.
 
 
@@ -442,7 +442,7 @@ done TDD. New module files plus integration wiring; no existing module's code ch
        256s       4,042 + 522                  4,556
        256f       8,578 + 699                  9,258
      A Keccak permutation costs about 51.4 K Thumb-2 instructions with ssfsha3's compact
-     form and about 12 K with the fast one (mldsa_plan.txt 12.12), against a few thousand
+     form and about 12 K with the fast one (wip/mldsa_plan.txt 12.12), against a few thousand
      for a SHA-256 compression: on Cortex-M4 a SHAKE set verifies several times slower than
      the SHA2 set of the same size, more so with the compact Keccak. Stated in the docs;
      measured in T03.
@@ -642,7 +642,7 @@ done TDD. New module files plus integration wiring; no existing module's code ch
   T03 portability, stack, measurements, config rows; ssfslhdsa.md (API, sets, sizes, cost
       per set and family, "implements FIPS 205", "verification only", the wipe and timing
       statements, the inner helpers without DBC), README rows, doc examples compile;
-      seeded defects, fuzzing; slhdsa_audit.txt in the lms_audit.txt form, findings fixed
+      seeded defects, fuzzing; slhdsa_audit.txt in the wip/lms_audit.txt form, findings fixed
       or listed.
 
 11.11 DECISIONS FOR THESE TASKS (chosen by the user 2026-12-08, asked one at a time)

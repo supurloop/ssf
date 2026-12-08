@@ -97,7 +97,7 @@ void SSFAESKSBlockDecrypt(const SSFAESKeySchedule_t *ks, const uint8_t *ct, size
 
 /* Internal to ssfaesgcm, ssfaesccm, ssfaesctr and ssfaescmac: SSFAESKSBlockEncrypt without      */
 /* argument checks (16-byte pt and ct, ks initialized). Not a public API; see                    */
-/* dbc_hot_audit.txt item C.                                                                     */
+/* wip/dbc_hot_audit.txt item C.                                                                 */
 void _SSFAESKSBlockEncryptNoCheck(const SSFAESKeySchedule_t *ks, const uint8_t *pt, uint8_t *ct);
 
 #if SSF_CONFIG_AES_UNIT_TEST == 1

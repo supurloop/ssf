@@ -5,8 +5,8 @@ Scope      : _crypto/ssfmldsa.c / .h and _opt/ssfmldsa_opt.h against _crypto/ssf
              FIPS 204; unittest/_crypto/ssfmldsa_ut.c where a finding concerns it. Code as
              left by MLDSA-T06 (commit 1553e42, branch mqtt); the line numbers under "Where"
              are at that commit, those under "Result" after the fixes. ssfsha3 has its own
-             audit (sha3_audit.txt). Nothing else uses the module yet (X.509, CMS and TLS
-             integration are later tasks of mldsa_plan.txt).
+             audit (wip/sha3_audit.txt). Nothing else uses the module yet (X.509, CMS and TLS
+             integration are later tasks of wip/mldsa_plan.txt).
 Threat     : The public key, signature, message and context string given to the verify
              functions come from an attacker (any bytes, any length). The seed, the expanded
              secret key (K, s1, s2, t0), rnd, rho'', y, w and every rejected candidate are
@@ -43,7 +43,7 @@ Method     : - An independent read of the code end to end against the FIPS 204 t
                tools/config-matrix/features.sh (each set alone, all sets, verify-only).
                All after the fixes.
              - Seeded defects: 241 over MLDSA-T01..T05, one at a time, at least one in every
-               function (mldsa_plan.txt 12.13 to 12.17: the survivors are equivalent
+               function (wip/mldsa_plan.txt 12.13 to 12.17: the survivors are equivalent
                mutants or duplicate contract checks, or were closed with new tests); four
                more here, one undoing each code fix below, each caught by its new test.
              - tools/doccheck compiles the 15 examples of ssfmldsa.md; each statement of
@@ -55,7 +55,7 @@ Not done   : No trace comparison of executed instructions on inputs differing on
              for secret-dependent branches and divisions in T05 (Cortex-M0+, Cortex-M4,
              x86-64; -Os and -O2), not repeated after these fixes, which add no arithmetic.
              No power or electromagnetic analysis, no fault injection. No 16-bit-int build
-             (read only). The instruction counts of mldsa_plan.txt 12.18 were taken before
+             (read only). The instruction counts of wip/mldsa_plan.txt 12.18 were taken before
              the fixes; they add wipes only (under 1% of a verification).
 
 
@@ -100,7 +100,7 @@ A01  Low  SignMu with mu inside sig returns true with an invalid signature      
            true, 8 verify (the 8 that took one attempt).
   Impact : An app mistake, and the result fails closed (the signature does not verify), but
            silently. Sign, SignEnd and SignFromSeed keep mu in a local and are not affected.
-  Fix    : State the rule, as ssfmlkem does (mlkem_audit.txt A02); a copy of mu would cost
+  Fix    : State the rule, as ssfmlkem does (wip/mlkem_audit.txt A02); a copy of mu would cost
            64 bytes of stack on every signature for a case the contract excludes.
   Result : DONE 2026-12-06. ssfmldsa.h states above the interface that no output may overlap
            an input, naming mu and sig; ssfmldsa.md Notes ("No overlap") says what happens.
@@ -161,7 +161,7 @@ A04  Low  Signing: unwiped sign bits, an overstated comment, two secret indices 
            audit, and what they expose is narrow:
            (b) c is a function of c~ = H(mu || w1), and w1 of y and the public key only.
                y is drawn independently of s1 and s2, so the challenge of a rejected
-               attempt carries nothing about the key; this is why mldsa_plan.txt accepted
+               attempt carries nothing about the key; this is why wip/mldsa_plan.txt accepted
                the branch in T05.
            (a) Pass D runs only for a candidate that passed the tests on z and r0, the two
                tests that make (z, c) independent of s1 and s2. Its hints are a function

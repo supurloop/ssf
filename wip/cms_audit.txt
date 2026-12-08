@@ -4,7 +4,7 @@ Audit date : 2026-12-04
 Scope      : _crypto/ssfcms.c / .h and _opt/ssfcms_opt.h against _crypto/ssfcms.md, RFC 5652
              (SignedData), RFC 5754, RFC 6211, RFC 8419, RFC 8702 and RFC 9708;
              unittest/_crypto/ssfcms_ut.c as the module's regression test. Code at commit
-             bc302c6 (branch mqtt), which already holds the stream fix of lms_audit.txt O1.
+             bc302c6 (branch mqtt), which already holds the stream fix of wip/lms_audit.txt O1.
              Line numbers are at that commit. ssfasn1, ssfx509, the hashes and the
              signature modules are used as they stand; ssfx509 was read where ssfcms calls
              it (SSFX509VerifySignatureKey) and is otherwise tested here only through

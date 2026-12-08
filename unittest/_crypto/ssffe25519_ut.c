@@ -85,7 +85,7 @@ void SSFFE25519UnitTest(void)
     uint16_t k;
 
     /* ---- Contracts ---- */
-    /* Mul, Sqr, Reduce, CSwap and Copy have no argument checks by design (dbc_hot_audit.txt A) */
+    /* Mul, Sqr, Reduce, CSwap and Copy are unchecked by design (wip/dbc_hot_audit.txt A) */
     SSF_ASSERT_TEST(SSFFE25519Inv(NULL, &_utX));
     SSF_ASSERT_TEST(SSFFE25519Inv(&r, NULL));
     SSF_ASSERT_TEST(SSFFE25519ToBytes(NULL, &_utX));

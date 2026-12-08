@@ -3,8 +3,8 @@ SSF ML-KEM PLAN: ssfmlkem, and X25519MLKEM768 in ssftlsc
 Plan date  : 2026-12-04
 Scope      : A new _crypto module implementing ML-KEM (FIPS 203) for the three parameter sets,
              an optional fast Keccak permutation in ssfsha3, and the X25519MLKEM768 hybrid key
-             exchange in the TLS 1.3 client ssftlsc (pqcrypto_survey.txt item 2). Code at
-             commit 257df3a (branch mqtt), after the unittest/ separation (unittest_plan.txt):
+             exchange in the TLS 1.3 client ssftlsc (wip/pqcrypto_survey.txt item 2). Code at
+             commit 257df3a (branch mqtt), after the unittest/ separation (wip/unittest_plan.txt):
              unit tests, vector headers, generators, build files and main.c live under
              unittest/; module sources stay in _crypto/ and _net/.
 Sources    : [FIPS203] NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism
@@ -17,14 +17,14 @@ Sources    : [FIPS203] NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mec
              Section and algorithm numbers below are from [FIPS203] unless stated. Text was not
              re-fetched for this draft; check each citation against the standard when its task
              starts.
-Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
+Rules      : claude.ssf, plus wip/pqcrypto_survey.txt decisions:
              P01 Written from the specification only. No code is ported, copied or adapted
                  from any other implementation (the pq-crystals reference code, PQClean,
                  mlkem-native, pqm4, OpenSSL, BoringSSL, ...). Other implementations may be
                  used only as black-box oracles in tests.
              P02 Public test vectors are one facet of validation, not all of it (section 6).
              Legal: implement FIPS 203 exactly, with no Kyber round-3 variants and no parameter
-             changes (pqcrypto_survey.txt 11.2: the NIST patent licenses cover the standard
+             changes (wip/pqcrypto_survey.txt 11.2: the NIST patent licenses cover the standard
              as published). Docs say "implements FIPS 203", never "FIPS validated".
 Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04, asked one at
              a time (section 2). Plan committed 2e9b7f0.
@@ -175,7 +175,7 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
   - The 7.2 and 7.3 checks always run; they are cheap. Decaps of a malformed ciphertext
     length is a contract violation (SSF_REQUIRE); a well-formed but wrong ciphertext gets
     implicit rejection.
-  - Constant time in all secret-dependent paths (ct_branch_audit.txt rules); the decaps
+  - Constant time in all secret-dependent paths (wip/ct_branch_audit.txt rules); the decaps
     comparison and the K / K-bar selection are branch-free.
   - Secret intermediates wiped with SSFCryptSecureZero before return (FIPS 203 3.3).
   - Sizes: size_t lengths; DBC with SSF_REQUIRE as elsewhere.
@@ -218,7 +218,7 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
 3.4 Wiring: unittest/build-linux.ninja and the other build files, the unittest/main.c entry,
     unittest/ssf.vcxproj / .filters, README and _crypto/README.md rows, tools/stack-usage
     entries. Vector headers in unittest/_crypto/, generators in unittest/tools/ (paths as
-    unittest_plan.txt leaves them when T01 starts).
+    wip/unittest_plan.txt leaves them when T01 starts).
 
 
 4. ssfsha3: SSF_SHA3_CONFIG_FAST_PERMUTATION (D04)
@@ -296,7 +296,7 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
     (if the EVP API exposes it; else SSF-encaps / OpenSSL-decaps and the reverse), on random
     inputs.
 6.5 Constant-time review
-  - ct_branch_audit.txt rules applied to every function touching secrets; a check that the
+  - wip/ct_branch_audit.txt rules applied to every function touching secrets; a check that the
     compiled decaps selection is branch-free at -O2 / -Os on x86-64 and Thumb-2.
 6.6 Portability: big-endian (mips) and 32-bit (i686, armhf) qemu runs, m68k for alignment.
 
@@ -307,7 +307,7 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
                plus ssfsha3 (2.1 KB measured; +1 KB with the fast permutation).
   Stack      : 2-4 KB peak for ML-KEM-768 low-stack (D03); ML-KEM-1024 somewhat more.
   RAM        : no static state. ssftlsc session +64 B seed (D07).
-  Speed      : Keccak alone per ML-KEM-768 operation (sha3_plan.txt section 6): about 43-53
+  Speed      : Keccak alone per ML-KEM-768 operation (wip/sha3_plan.txt section 6): about 43-53
                permutations; 2.3 M Thumb-2 instructions per encaps with the compact
                permutation, 0.6 M with the fast one. The NTT, sampling and encoding add an
                unknown amount, to be measured. D07 adds about one KeyGen per PQ handshake.
@@ -350,16 +350,16 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
   - HPKE with ML-KEM, CMS KEMRecipientInfo, ML-KEM keys in X.509 / PKCS #8 (ASN.1 OIDs and
     the private-key CHOICE); added when a user needs stored ML-KEM keys.
   - A matrix-in-memory fast path (D03).
-  - Bit-interleaved 32-bit Keccak lanes (sha3_plan.txt section 8).
+  - Bit-interleaved 32-bit Keccak lanes (wip/sha3_plan.txt section 8).
 
 
 10. OPEN QUESTIONS
 ------------------
-  Q1 Legal review of the patent position before shipping (pqcrypto_survey.txt 10 Q7): the
+  Q1 Legal review of the patent position before shipping (wip/pqcrypto_survey.txt 10 Q7): the
      user's call; the plan only records the NIST license summary in ssfmlkem.md.
   Q2 [HYB] status: confirm the codepoint and the share / secret order against the published
      text when T07 starts (1.2 is from the draft as surveyed 2026-12-03).
-  Q3 Which servers to interoperate with live (pqcrypto_survey.txt 10 Q1): asked at T08 (D09).
+  Q3 Which servers to interoperate with live (wip/pqcrypto_survey.txt 10 Q1): asked at T08 (D09).
      Answered 2026-12-04 by U32 (a).
 
 
@@ -435,7 +435,7 @@ module files plus integration wiring; no existing module's code changes.
 11.4 API ADDED IN T01 (_crypto/ssfmlkem.h)
   Constants: SSF_MLKEM_SEED_SIZE (64u), SSF_MLKEM_SHARED_SIZE (32u), and per set
   SSF_MLKEM_<n>_EK_SIZE / _DK_SIZE / _CT_SIZE (sizes of 1.1). No functions beyond the test
-  block (U04 of sha3_plan.txt as precedent: each task declares what it implements).
+  block (U04 of wip/sha3_plan.txt as precedent: each task declares what it implements).
   Unit-test block (SSF_CONFIG_MLKEM_UNIT_TEST == 1):
     void SSFMLKEMUnitTest(void);
     uint32_t _SSFMLKEMUTDivQ(uint32_t x);
@@ -538,7 +538,7 @@ module files plus integration wiring; no existing module's code changes.
   unittest/tools/config-matrix/features.sh sha3off: build ok, 0 warnings, its tests pass.
   tools/doccheck on ssfmlkem.md: pass (no code blocks yet).
   Zeta table generated from 17^BitRev7(i) mod q by a scratch script (not committed).
-  Measurements (U03), gcc -Os; instructions counted under qemu-arm as in sha3_plan.txt
+  Measurements (U03), gcc -Os; instructions counted under qemu-arm as in wip/sha3_plan.txt
   section 6 (Thumb-2 = ARMv7-A -mthumb as the Cortex-M4 proxy; ARMv6-M = ssfmlkem.c built
   for Cortex-M0+ in the same harness):
                                   Cortex-M4    Cortex-M0+
@@ -783,7 +783,7 @@ the T01 module; no other module's code changes.
       768  ARMv6-M   4,101           4,416           4,752
       1024 ARMv6-M   6,491           6,850           7,278
     The Keccak share counts instructions in _SSFSHA3KeccakF1600 itself: on Thumb-2 that is
-    43 / 44 / 44 permutations for 768 at 51.3 K each (matching sha3_plan.txt section 6); on
+    43 / 44 / 44 permutations for 768 at 51.3 K each (matching wip/sha3_plan.txt section 6); on
     ARMv6-M the permutation's 64-bit shift helper calls fall outside that range, so no share
     is given (about 74 K per permutation per SHA3-T06, i.e. roughly 3.2 M of the 768 KeyGen).
     Keccak is about three quarters of every operation on Thumb-2, so T05's fast permutation
@@ -881,7 +881,7 @@ done TDD (13.9). Changes only the ML-KEM module, its unit test, generators and d
     (ek, m -> c, K; 100 unreduced eks, CCTV modulus subset, overlong ek), _keygen_seed_test
     (100: seed -> ek, dk), _semi_expanded_decaps_test (9: dk / c length errors, corrupted
     hash, corrupted embedded ek). Full binary size: about 0.8 / 1.2 / 1.6 MB per set (U11).
-  - ct_branch_audit.txt C1: GCC on ARMv6-M turns a 0 / all-ones mask select into a branch
+  - wip/ct_branch_audit.txt C1: GCC on ARMv6-M turns a 0 / all-ones mask select into a branch
     unless the mask passes SSF_CT_VALUE_BARRIER. The T02 decaps mask has no barrier.
   - SSFPortGetEntropy has no failure hook; a unit-test-only switch in ssfmlkem.c makes the
     entropy call fail so the error paths can be tested.
@@ -978,7 +978,7 @@ done TDD (13.9). Changes only the ML-KEM module, its unit test, generators and d
 
 13.8 CHECKS
   As T02 (12.8), plus:
-  Constant time (6.5): the trace-equality method of ct_branch_audit.txt (scratch tool, not
+  Constant time (6.5): the trace-equality method of wip/ct_branch_audit.txt (scratch tool, not
     committed; gcc and clang; cortex-m0plus, m23, m3, m4, m33; -Os and -O2; qemu-arm -d
     exec,nochain). Cases with inputs that differ only in secrets: Decaps with one dk and
     a valid c, a corrupted c, another valid c; DecapsFromSeed the same; Encaps_internal with
@@ -1107,7 +1107,7 @@ does: source edits are comments and brace layout only, proved by identical objec
   Out: tools/stack-usage/ranges.cfg entry (not this task's file; T06), so the Resources
        figures are measured by hand with the README's flags; speed re-measurement with the
        fast permutation (T05 / T06); the key-pair check of FIPS 203 7.1 (not provided);
-       pqcrypto_survey.txt (it records no per-item implementation status, so nothing to
+       wip/pqcrypto_survey.txt (it records no per-item implementation status, so nothing to
        update).
 
 14.2 FINDINGS (audit at commit 5f54afd)
@@ -1118,7 +1118,7 @@ does: source edits are comments and brace layout only, proved by identical objec
   - No non-trivial conditional has the question / "Yes, ..." / "No, ..." comments (14
     conditionals), and several are one-line ifs without braces; ssfsha3.c, the reference,
     has both.
-  - The _SSFMLKEMSignMask header names ct_branch_audit.txt (claude.ssf: no audit references
+  - The _SSFMLKEMSignMask header names wip/ct_branch_audit.txt (claude.ssf: no audit references
     in source comments); the _SSFMLKEMSelectKey comment is two lines.
   - The section banner "Mod-q arithmetic" is a 2-line banner over no function.
   - ssfmlkem.h: to be read in full in S1 (the first grep found nothing).
@@ -1138,7 +1138,7 @@ does: source edits are comments and brace layout only, proved by identical objec
         independent.
       The DBC exception list by name (claude.ssf requires it): the internal K-PKE and
         arithmetic helpers.
-      The NIST patent-license summary link (pqcrypto_survey.txt 11.2 action); the URL is
+      The NIST patent-license summary link (wip/pqcrypto_survey.txt 11.2 action); the URL is
         checked to resolve before it goes in.
       Choosing a parameter set (security categories, sizes, CNSA 2.0) and a key form
         (seed versus expanded dk: storage 64 B versus 1632..3168 B, cost of DecapsFromSeed).
@@ -1262,7 +1262,7 @@ header, unit test, doc), the config matrix and the README SHA-3 row; ssfmlkem is
        constants are produced (U18); a config-matrix row; ssfsha3.md Configuration, Cost,
        Resources and notes; README SHA-3 row; measurements of the permutation.
   Out: ML-KEM figures with the fast form (T06 measures both forms); bit-interleaved 32-bit
-       lanes (sha3_plan.txt section 8, deferred); any change to the default.
+       lanes (wip/sha3_plan.txt section 8, deferred); any change to the default.
 
 15.2 FINDINGS
   - The compact form (_SSFSHA3Round, 24 calls) is in place: theta into t->c, rho and pi along
@@ -1316,7 +1316,7 @@ header, unit test, doc), the config matrix and the README SHA-3 row; ssfmlkem is
   index on data; the ctcheck trace tool from T03, rebuilt with the option 1, on the five ML-KEM
   cases (gcc, clang x M0+, M23, M3, M4, M33 x -Os, -O2). config-matrix: new row sha3fast
   (SSF_SHA3_CONFIG_FAST_PERMUTATION=1) running HMAC_TESTS plus SSFMLKEMUnitTest.
-  Measurements (both settings, Thumb-2 and ARMv6-M -Os, harness as in sha3_plan.txt 14.10):
+  Measurements (both settings, Thumb-2 and ARMv6-M -Os, harness as in wip/sha3_plan.txt 14.10):
   instructions per permutation; ssfsha3.o flash; static stack of the one-shots and the
   sponge functions (stack.py, M4 / M0+); painted stack. Full ./ssf not run unless asked.
 
@@ -1445,7 +1445,7 @@ tree (HEAD), which already has T05.
     512 / 1024 counts with the fast form; x86-64 time; stack of every entry point with the
     fast form; per-set config-matrix rows (11.6 deferred them here).
   - tools/stack-usage/ranges.cfg carries "@skip=ssfmlkem" in [default], [min] and [max]
-    (resources_plan.txt: excluded while its work is ongoing; add it when it lands). Those
+    (wip/resources_plan.txt: excluded while its work is ongoing; add it when it lands). Those
     files are not this plan's to change; the T04 Resources figures were measured by hand
     with the README's flags.
   - T01 11.11: at -Os gcc keeps _SSFMLKEMDivQ and _SSFMLKEMReduce as calls inside the NTT
@@ -1482,7 +1482,7 @@ tree (HEAD), which already has T05.
   to pick; Resources: flash and stack ranges over the set combinations, the fast-form stack
   noted; the T05 pointer line folded in. README ML-KEM row to match; the SHA-3 row and
   ssfsha3.md Resources checked against ranges.py's figures (T05 measured them by hand).
-  features.sh header comments. resources_plan.txt still says ssfmlkem is excluded; it is
+  features.sh header comments. wip/resources_plan.txt still says ssfmlkem is excluded; it is
   not this plan's file, so the T06 result flags it rather than editing it. The plan's
   section 7 estimates are left as written (16.9 gives the measured values beside them).
 
@@ -1589,11 +1589,11 @@ tree (HEAD), which already has T05.
   its "api-summary" anchor moves from above Resources to above API Summary.
   Checks: doccheck ssfmlkem.md / ssfsha3.md 18 compiled, 18 skipped, pass; anchors in both
   resolve. No source code changed.
-  Flagged, not changed: resources_plan.txt still says ssfmlkem is excluded; README has ten
+  Flagged, not changed: wip/resources_plan.txt still says ssfmlkem is excluded; README has ten
   broken "#resources" links into module docs without that anchor (ssfgobj, ssfini, ssfjson,
   _fsm/README, ssfhttpc, ssfmqttc x2, ssfmpool, ssfargv, ssfcli); the other modules' README
   stack figures above.
-  RESOLVED 2026-12-04 (loose ends): resources_plan.txt updated (ssfmlkem measured since
+  RESOLVED 2026-12-04 (loose ends): wip/resources_plan.txt updated (ssfmlkem measured since
   T06; rechecked after the audit, figures unchanged). 64 module docs had their api-summary
   anchor on the Resources heading: it now sits on API Summary, with a resources anchor on
   Resources; eight other dead anchors fixed (ssfbn, ssfec, ssfrsa, ssfcms, ssfargv, ssfcli,

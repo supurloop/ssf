@@ -20,7 +20,7 @@
 #         DEFS     extra -D options, e.g. DEFS=-DSSF_HTTPC_CONFIG_ENABLE_TLS=0
 #         HANDLERS, PRUNE   passed to stack.py
 #         ARM_CC   compiler (default arm-none-eabi-gcc)
-# Method and figures: ssfhttpc.md "Stack and size"; httpc_plan.txt section 31.
+# Method and figures: ssfhttpc.md "Stack and size"; wip/httpc_plan.txt section 31.
 
 set -eu
 R=$(cd -- "$(dirname -- "$0")/../.." && pwd)

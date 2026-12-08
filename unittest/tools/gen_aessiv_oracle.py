@@ -4,11 +4,11 @@
 Wycheproof's AES-SIV-CMAC tests carry exactly one associated data component, so this script
 covers 0..5 components (empty ones included) for every key size (32, 48, 64 bytes), with
 plaintext lengths around the 16-byte S2V threshold and up to 300 bytes. It also holds the
-ten 384- / 512-bit key vectors that AESSIV-T02 used inline (aessiv_plan.txt A11), with their
+ten 384- / 512-bit key vectors that AESSIV-T02 used inline (wip/aessiv_plan.txt A11), with their
 formula inputs written out.
 
 Expected V || C comes from Python cryptography's AESSIV, used only as a black-box oracle
-(aessiv_plan.txt A08). Inputs come from random.Random with a fixed seed, so re-running the
+(wip/aessiv_plan.txt A08). Inputs come from random.Random with a fixed seed, so re-running the
 script writes the same header. Each vector is also decrypted with the oracle as a check.
 
 Writes _crypto/aessiv_oracle.h.

@@ -147,7 +147,7 @@ other big-integer libraries.
 - DBC exception (timing-critical): `_SSFBNModShift` and `_SSFBNModMulCTShift` run per block or
   per arithmetic step and carry no parameter asserts; their callers validate every argument.
   `_SSFBNMulCore` is the body of [`SSFBNMul()`](#ssfbnmul) without its checks; `SSFBNMul()`
-  and the P-256 / P-384 fast multiply call it after checking (measured in dbc_hot_audit.txt).
+  and the P-256 / P-384 fast multiply call it after checking (measured in wip/dbc_hot_audit.txt).
   `_SSFBNMulAddRow` (one row of `r[j] = low(a × b[j] + x[j] + carry)`) is the innermost loop
   of `SSFBNMontMul`, `SSFBNMontSquare` and the schoolbook multiply and carries no parameter
   asserts; every caller passes limb arrays and lengths it has already checked. It is also the

@@ -1,7 +1,7 @@
 SSF BIGNUM STORAGE ZERO-FILL REMOVAL: BEFORE / AFTER
 ====================================================
 Date       : 2026-11-26
-Scope      : codesize_audit.txt item #6. SSFBN_DEFINE, SSFBNMONT_DEFINE (ssfbn.h) and
+Scope      : wip/codesize_audit.txt item #6. SSFBN_DEFINE, SSFBNMONT_DEFINE (ssfbn.h) and
              SSFECPOINT_DEFINE (ssfec.h) no longer zero their limb storage. Before = commit
              da0b8c8 (branch mqtt); after = that commit plus this change.
 Status     : implemented.
@@ -49,7 +49,7 @@ off. Bytes of text + data.
   MQTT/TLS client image (1)     105,344    103,072  -2,272      114,672    112,220   -2,452
 
   (1) app.c references every public SSFMQTTC* and SSFTLSC* function, linked with
-      --gc-sections (see codesize_audit.txt METHOD).
+      --gc-sections (see wip/codesize_audit.txt METHOD).
 
 PERFORMANCE
 -----------

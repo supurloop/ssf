@@ -11,7 +11,7 @@ Appendix F has its hexadecimal value starting at column 15; a block's bytes are 
 concatenation of its values in order. The script checks every length against the RFC 8554
 parameter tables (Tables 1 and 2) by parsing each structure, and also writes, per test case
 and level, the bare LMS public key, signature and signed message that the HSS layer passes to
-LMS verification (lms_plan.txt 9.9 U04): level 0 signs pub[1], the last level the message.
+LMS verification (wip/lms_plan.txt 9.9 U04): level 0 signs pub[1], the last level the message.
 """
 import hashlib, os, re, sys
 

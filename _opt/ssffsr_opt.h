@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-/* Options are independent of ssffs's (stream_plan.txt S13); set both when they share a device. */
+/* Options are independent of ssffs's (wip/stream_plan.txt S13); set both on a shared device. */
 
 /* Erase sector size of the NOR device, bytes; a multiple of SSF_FSR_PROGRAM_UNIT */
 #ifndef SSF_FSR_SECTOR_SIZE

@@ -4,7 +4,7 @@ Plan date  : 2026-12-06
 Scope      : A new _crypto module implementing ML-DSA (FIPS 204) key generation, signing and
              verification for the three parameter sets, then ML-DSA public keys and
              certificate signatures in ssfx509, ML-DSA signers in ssfcms, and ML-DSA server
-             and client authentication in the TLS 1.3 client ssftlsc (pqcrypto_survey.txt
+             and client authentication in the TLS 1.3 client ssftlsc (wip/pqcrypto_survey.txt
              item 4). Code at commit 0bd8ba0 (branch mqtt): module sources in _crypto/,
              _codec/, _net/ and _opt/; unit tests, vector headers and generators under
              unittest/.
@@ -21,7 +21,7 @@ Sources    : [FIPS204]  NIST FIPS 204, Module-Lattice-Based Digital Signature St
              Section, algorithm and table numbers below are from [FIPS204] as recalled for
              this draft. Text was not re-fetched; check each citation against the standard
              when its task starts.
-Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
+Rules      : claude.ssf, plus wip/pqcrypto_survey.txt decisions:
              P01 Written from the specification only. No code is ported, copied or adapted
                  from any other implementation (the pq-crystals reference code, PQClean,
                  mldsa-native, pqm4, OpenSSL, BoringSSL, ...). Other implementations may be
@@ -197,12 +197,12 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
   - Verification runs every check of sigDecode and Algorithm 8; a signature or key of the
     wrong length returns false (it is input from outside), it is not a contract violation.
   - Verify handles no secrets and need not be constant time. Key generation and signing
-    are constant time in every secret-dependent path (ct_branch_audit.txt rules); the
+    are constant time in every secret-dependent path (wip/ct_branch_audit.txt rules); the
     rejection tests are on values FIPS 204 allows to be revealed once rejected or accepted,
     and are reviewed one by one.
   - Secret intermediates are wiped with SSFCryptSecureZero before return.
   - A streaming verification that reads the public key or signature again at End must
-    refuse them if they changed after Begin (lms_audit.txt A01, the CMS stream's bind).
+    refuse them if they changed after Begin (wip/lms_audit.txt A01, the CMS stream's bind).
   - Context strings longer than 255 bytes are a contract violation (SSF_REQUIRE).
   - Sizes: size_t lengths; DBC with SSF_REQUIRE as elsewhere.
 
@@ -292,7 +292,7 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
   - Digest algorithms per [CMS]; SHA-512 exists; SHAKE256 with 64-byte output exists.
   - SSF_CMS_CONFIG_MAX_DER_LEN (8192) and SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN are reviewed:
     a message carrying an ML-DSA-87 signature and a two-certificate chain is about 20 KB.
-  - The result's hasSignedAttrs (cms_audit.txt A01) applies unchanged.
+  - The result's hasSignedAttrs (wip/cms_audit.txt A01) applies unchanged.
 
 
 6. VALIDATION (P02: vectors are one facet)
@@ -340,12 +340,12 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
     the same seed are equal; OpenSSL signs and SSF verifies, SSF signs and OpenSSL
     verifies, deterministic signatures are byte-identical; about 100 random cases per set.
 6.5 Constant-time review
-  - ct_branch_audit.txt rules applied to every function touching secrets; the compiled
+  - wip/ct_branch_audit.txt rules applied to every function touching secrets; the compiled
     signing path checked for secret-dependent branches and table indices at -O2 / -Os on
     x86-64 and Thumb-2. Division and modulo by constants on secret values are checked in
     the compiled code (the known Decompose / division pitfall).
 6.6 Strength of the tests
-  - Seeded defects in ssfmldsa.c, one at a time, as done for ssfcms (cms_audit.txt A03):
+  - Seeded defects in ssfmldsa.c, one at a time, as done for ssfcms (wip/cms_audit.txt A03):
     every one that changes a result must be caught.
   - libFuzzer on Verify, VerifyMu and the key checks under ASan + UBSan.
 6.7 Portability: big-endian (mips, powerpc) and 32-bit (i686, armhf) qemu runs, m68k for
@@ -355,9 +355,9 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
   - ssfx509: OpenSSL-generated ML-DSA certificates and chains for each set, mixed chains
     (ML-DSA leaf under an ECDSA or RSA CA and the reverse), wrong-set and parameter cases.
   - ssfcms: OpenSSL-produced SignedData with ML-DSA signers, differential against
-    CMS_verify with the cms_audit.txt harness; the stream in every chunking.
+    CMS_verify with the wip/cms_audit.txt harness; the stream in every chunking.
   - ssftlsc: the scripted-server unit harness, then interop per D10.
-6.9 A security and correctness audit in the lms_audit.txt / cms_audit.txt form closes the
+6.9 A security and correctness audit in the wip/lms_audit.txt / wip/cms_audit.txt form closes the
     module (T07) and each integration.
 
 
@@ -394,7 +394,7 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
   Speed      : Keccak dominates. With ssfsha3's compact permutation the Keccak part alone is
                about 9.2 M Thumb-2 instructions per ML-DSA-65 verify and 16.9 M per sign
                (expected); 2.3 M / 4.3 M with SSF_SHA3_CONFIG_FAST_PERMUTATION 1
-               (sha3_plan.txt section 6). The low-stack form regenerates matrix entries and
+               (wip/sha3_plan.txt section 6). The low-stack form regenerates matrix entries and
                mask vectors, so signing is expected at 1.5-3x a straightforward
                implementation; the arithmetic share is unknown until measured.
                For scale: ECDSA P-256 verify is about 15.6 M, RSA-2048 verify 1.4-1.8 M.
@@ -427,7 +427,7 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
             forms on Thumb-2 / ARMv6-M / x86-64; config-matrix rows.
   MLDSA-T07 Documentation and module audit
             ssfmldsa.md (API, key forms, modes, sizes, cost, "implements FIPS 204"), README
-            rows, every doc example compiles; seeded defects (6.6); mldsa_audit.txt.
+            rows, every doc example compiles; seeded defects (6.6); wip/mldsa_audit.txt.
   MLDSA-T08 ssfx509: ML-DSA keys and certificate signatures (section 4; own approval)
   MLDSA-T09 ssfcms: ML-DSA signers, the stream included (section 5; own approval)
   MLDSA-T10 ssftlsc: ML-DSA server and client authentication (section 7; own approval)
@@ -463,7 +463,7 @@ Settled by the standard or by SSF convention (not choices; listed so they can be
      when its task starts; if [TLS] is still a draft, T10 records the draft version the
      codepoints and rules were taken from. [TLS] at T10: draft-ietf-tls-mldsa-06 (15.2 F1);
      T11 rechecks.
-  Q4 Which ML-DSA servers or signers must SSF interoperate with (pqcrypto_survey.txt 10 Q1,
+  Q4 Which ML-DSA servers or signers must SSF interoperate with (wip/pqcrypto_survey.txt 10 Q1,
      Q4)? Decides which sets and digests matter in T09 and whether T11 has a live target.
   Q5 Is CNSA 2.0 a requirement for any user (survey Q3)? If yes ML-DSA-87 with SHA-384 or
      SHA-512 digests is the path to measure first.
@@ -478,7 +478,7 @@ TDD. New module files plus integration wiring; no existing module's code changes
 12.1 SCOPE
   In : _crypto/ssfmldsa.h / .c / .md, _opt/ssfmldsa_opt.h, unittest/_crypto/ssfmldsa_ut.c,
        the vector headers and generators of 12.8, the wiring of 12.6, tools/stack-usage and
-       tools/sha3-cost entries, config-matrix rows, mldsa_audit.txt.
+       tools/sha3-cost entries, config-matrix rows, wip/mldsa_audit.txt.
   Out: ssfx509, ssfcms, ssftlsc, ssfpkey / ssfpem (T08..T11); HashML-DSA (D04).
 
 12.2 FINDINGS THAT SHAPE THE DESIGN
@@ -509,10 +509,10 @@ TDD. New module files plus integration wiring; no existing module's code changes
   - Signed shifts: right shifts of negative values are implementation-defined in C before
     C23. The module forms sign masks and the Montgomery high half through unsigned
     arithmetic and casts where that costs nothing, and the unit test asserts the behaviour
-    it relies on (as ct_branch_audit.txt C1 did for ssfcrypt).
+    it relies on (as wip/ct_branch_audit.txt C1 did for ssfcrypt).
   - Multiply timing: every 32x32 -> 64 product of a secret goes through SSF_CT_SMUL32
     (ssfcrypt.h), which on ARMv6-M / ARMv8-M baseline is the constant-time helper in place
-    of libgcc's __aeabi_lmul (ct_branch_audit.txt). The Cortex-M3 UMULL early termination
+    of libgcc's __aeabi_lmul (wip/ct_branch_audit.txt). The Cortex-M3 UMULL early termination
     is outside what SSF controls and is stated in ssfmldsa.md, as for the other modules.
   - Division: Decompose divides by 2 gamma2 and RejBoundedPoly takes b mod 5, both on
     secret values when signing. Neither uses "/" or "%". 2 gamma2 = 186 * 2^10
@@ -760,7 +760,7 @@ TDD. New module files plus integration wiring; no existing module's code changes
   asked.
   Constant-time review (T05): the 12.2 points, RejBoundedPoly's rejection loop, the
   compiled signing path at -O2 / -Os on x86-64 and Thumb-2 searched for conditional
-  branches and divisions on secret values, and the ct_branch_audit.txt harness if it
+  branches and divisions on secret values, and the wip/ct_branch_audit.txt harness if it
   applies.
   Measurements (T06): flash per set and for the verify-only build; stack per entry
   point; instructions per KeyGen, Sign (mean over 100 keys, and the attempt
@@ -776,7 +776,7 @@ TDD. New module files plus integration wiring; no existing module's code changes
   T06 portability, stack, measurements, config rows; tuning only where a target of 12.9
       is missed.
   T07 ssfmldsa.md, README rows, doc examples compile; seeded defects, fuzzing;
-      mldsa_audit.txt in the lms_audit.txt form, findings fixed or listed.
+      wip/mldsa_audit.txt in the wip/lms_audit.txt form, findings fixed or listed.
 
 12.11 DECISIONS FOR THESE TASKS (chosen by the user 2026-12-06, asked one at a time)
   U01 Arithmetic mod q: Montgomery with signed int32_t coefficients and the zeta table in
@@ -1060,7 +1060,7 @@ TDD. New module files plus integration wiring; no existing module's code changes
     which positions of the SHAKE stream RejBoundedPoly discarded (the discarded values
     are not used); the challenge c of a rejected attempt is sampled with branches
     (SampleInBall), as in verification.
-  - ct_branch_audit.txt's harness covers the mask-select helpers; signing uses none of
+  - wip/ct_branch_audit.txt's harness covers the mask-select helpers; signing uses none of
     them (no conditional copy or swap on a secret flag).
   Checks: host test 5.1 s in the ninja build (1.3 s before signing; Wycheproof's
   many-attempt tests and the ACVP set are most of it). ASan + UBSan with all sets, with
@@ -1086,7 +1086,7 @@ TDD. New module files plus integration wiring; no existing module's code changes
   Changed in this task outside signing: the wipe hook of the unit test counts by size
   in a table (replaces three counters of T04).
   Open: none from earlier tasks. To T06: stack by painting, the config-matrix rows with
-  signing, measurements. To T07: ssfmldsa.md, README rows, mldsa_audit.txt.
+  signing, measurements. To T07: ssfmldsa.md, README rows, wip/mldsa_audit.txt.
 
 12.18 T06 RESULT (2026-12-06)
   No module source changed: every target of 12.9 is met, so nothing was tuned.
@@ -1169,7 +1169,7 @@ TDD. New module files plus integration wiring; no existing module's code changes
 12.19 T07 RESULT (2026-12-06)
   _crypto/ssfmldsa.md written in the form of ssfmlkem.md; its 15 examples compile
   (tools/doccheck). Rows added to README.md and _crypto/README.md.
-  mldsa_audit.txt: an independent read against FIPS 204 by a reviewer given the code and
+  wip/mldsa_audit.txt: an independent read against FIPS 204 by a reviewer given the code and
   the standard, not the author's conclusions. No High or Medium finding. Nine findings,
   A01..A09, all DONE except two parts of A04, ACCEPTED:
     A01 SignMu with mu inside sig returns true with a bad signature: overlap rule stated.
@@ -1249,9 +1249,9 @@ Supersedes section 4 and the T08 entry of section 9 where they differ.
     scope). The TLS client's buffers are T10's; ssfcms's are T09's.
   - SSFX509Parse keeps a key parameter only when it is an OID; another parameter (NULL)
     is skipped unrecorded, so "key parameters absent" cannot be checked without a new
-    field (V02; the same as lms_plan.txt U13).
+    field (V02; the same as wip/lms_plan.txt U13).
   - ssfx509 checks no per-algorithm key usage rule for any key type today (Ed25519 and
-    HSS have the same kind of rule; lms_plan.txt U12) (V01).
+    HSS have the same kind of rule; wip/lms_plan.txt U12) (V01).
   - A CMS caller passes the SignerInfo digest algorithm. [CMS] (RFC 9882, to be read in
     T09) decides which digests may accompany each set; T08 accepts none given, or
     SHA-512 (the one [CMS] requires for every set, as recalled in 1.3), and refuses any
@@ -1324,12 +1324,12 @@ Supersedes section 4 and the T08 entry of section 9 where they differ.
 
 13.8 DECISIONS FOR THIS TASK (asked one at a time)
   V01 APPROVED 2026-12-06: (a). RFC 9881 section 5 key usage rule for certificates with ML-DSA keys.
-      (a) Recommended: not checked, as for every other key type in ssfx509 (lms_plan.txt
+      (a) Recommended: not checked, as for every other key type in ssfx509 (wip/lms_plan.txt
           U12); noted in ssfx509.md.
       (b) Checked for ML-DSA keys: a certificate whose key usage has a forbidden bit, or
           none of the four allowed ones, is refused in chain verification.
   V02 APPROVED 2026-12-06: (a). ML-DSA key AlgorithmIdentifier parameters (MUST be absent).
-      (a) Recommended: not checked, as for Ed25519 and HSS today (lms_plan.txt U13). The
+      (a) Recommended: not checked, as for Ed25519 and HSS today (wip/lms_plan.txt U13). The
           signature's parameters are checked.
       (b) Record the key parameters' presence (new field in SSFX509PubKey_t and
           SSFX509Cert_t) and refuse present parameters for ML-DSA keys.
@@ -1767,7 +1767,7 @@ Supersedes section 4 and the T08 entry of section 9 where they differ.
      says algorithm / port combinations change and that it is not production software.
      Y01.
   G7 The hybrid's handshake cost was measured as qemu-arm instruction counts (Thumb-2,
-     -Os) to fixed points of a replayed handshake (mlkem_plan.txt 17). Y02.
+     -Os) to fixed points of a replayed handshake (wip/mlkem_plan.txt 17). Y02.
 
 16.3 DESIGN
   - gen-certs.sh: per set n in 44 / 65 / 87 an ML-DSA CA (mlca<n>), a server leaf, a

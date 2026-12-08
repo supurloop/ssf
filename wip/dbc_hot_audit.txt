@@ -18,7 +18,7 @@ SUMMARY
 
 METHOD
 ------
-Profile : the 12 benchmark operations of bnzero_report.txt run under qemu-arm with
+Profile : the 12 benchmark operations of wip/bnzero_report.txt run under qemu-arm with
           -d in_asm,exec,nochain; executed instructions summed per function. Functions with
           >= 1% of an operation's instructions are "hot": 41 functions, 30 with checks
           (about 190 checks).
@@ -26,7 +26,7 @@ Removal : a scratch tree per function group in which the group's checks become
           "(void)(x)" (the expression is still evaluated: some library asserts have side
           effects, e.g. SSF_ASSERT(SSFBNFromBytes(...)) in ssfecdsa.c). Unit tests off.
 Counts  : arm-linux-gnueabihf-gcc 14, -mthumb -march=armv7-a+fp -Os, static; setup work
-          subtracted as in bnzero_report.txt.
+          subtracted as in wip/bnzero_report.txt.
 
 ALL CHECKS REMOVED (upper bound)
 --------------------------------
@@ -137,7 +137,7 @@ OTHER FINDINGS (not DBC checks)
     hygiene; changing it is a security trade-off, not a cleanup.
   - Some library asserts do work inside the check (ssfecdsa.c:189, ssfjson.c:746, ssfsm.c:277,
     ssfnetws.c:106/613, ssflptask_opt.h). Fine while asserts are always on; any future assert
-    mode (codesize_audit.txt #2) must still evaluate the expression.
+    mode (wip/codesize_audit.txt #2) must still evaluate the expression.
 
 TODO
 ----

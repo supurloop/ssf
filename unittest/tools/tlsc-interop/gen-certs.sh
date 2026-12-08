@@ -87,7 +87,8 @@ openssl req -x509 -x509v1 -key v1leaf.key -subj "/CN=localhost" -CA ca.pem -CAke
     -sha256 -out v1leaf.pem 2>/dev/null
 sed '/^subjectAltName/d' srv.ext > nosan.ext
 leaf nosanleaf p256 localhost ca nosan.ext
-# ML-DSA (FIPS 204; mldsa_plan.txt 16): certificates signed by an ML-DSA key take no digest option
+# ML-DSA (FIPS 204; wip/mldsa_plan.txt 16): certificates signed by an ML-DSA key take no digest
+# option
 mlca(){ # name type cn
   key $1 $2
   openssl req -new -x509 -key $1.key -subj "/CN=$3" -days 30 -extensions v3 \

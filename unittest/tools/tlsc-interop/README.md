@@ -180,7 +180,7 @@ its rows run with the server unauthenticated (the unit-test build's opt-in).
 ## AWS IoT Core
 
 `--aws` connects to your account's AWS IoT Core `iot:Data-ATS` endpoint (AWSPROV-V01 in
-`awsprov_plan.txt`). It needs AWS CLI v2, configured (`aws configure`, or `AWS_PROFILE` and
+`wip/awsprov_plan.txt`). It needs AWS CLI v2, configured (`aws configure`, or `AWS_PROFILE` and
 `AWS_REGION`) for a test or sandbox account, with rights for
 `iot:DescribeEndpoint`, `DescribeDomainConfiguration`, `CreateCertificateFromCsr`, `CreatePolicy`,
 `AttachPolicy`, `DetachPolicy`, `UpdateCertificate`, `DeleteCertificate`, `DeletePolicy`.

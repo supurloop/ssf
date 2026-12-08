@@ -365,7 +365,7 @@ second on the seeds. The unmodified code replays every seed clean. A clean
 
 `fuzz_mqttpkt` and `fuzz_mqttc` (2026-12-03; x86-64 Linux, clang 23 native, plus
 one run of each through `run.sh`). The codec harness grew from the scratch harness
-of the ssfmqttc / ssfmqttpkt audit (`mqttc_audit.txt` C12). Ten deliberate breaks of
+of the ssfmqttc / ssfmqttpkt audit (`wip/mqttc_audit.txt` C12). Ten deliberate breaks of
 ssfmqttpkt.c each abort within seconds: the shortest-length rule removed (P03), a
 PUBACK with id 0 accepted, SUBACK code 3 accepted, DUP at QoS 0 accepted, '+' in an
 inbound topic accepted, the will retain flag dropped, ConnectLen() one byte short,
@@ -375,7 +375,7 @@ aborts (peak RSS 840 MB); `unittest/tools/fuzz/run.sh mqttpkt 60` from a clean c
 2,778,367 inputs, 0 aborts.
 
 The client harness found a real bug within a second of its first run (C14 in
-`mqttc_audit.txt`): a PUBLISH larger than `rxBlockSize` is skipped as it streams, and
+`wip/mqttc_audit.txt`): a PUBLISH larger than `rxBlockSize` is skipped as it streams, and
 the skip checked its topic for UTF-8 and U+0000 but not for '+' or '#', so an
 oversized PUBLISH with a wildcard topic was dropped and acknowledged instead of
 ending the connection with PROTOCOL as a smaller one does. The skip now checks for
@@ -408,7 +408,7 @@ What is left is mostly what ssfsm's real-tick timers drive (keep-alive, the
 timeouts, the subscribe retry, inbound deferral), which the unit tests cover.
 
 `fuzz_mldsa` (2026-12-06; x86-64 Linux, clang 23 native, OpenSSL 4.0.3; default
-sets ML-DSA-65 and -87; `mldsa_audit.txt`). Four deliberate breaks of ssfmldsa.c
+sets ML-DSA-65 and -87; `wip/mldsa_audit.txt`). Four deliberate breaks of ssfmldsa.c
 each abort on the committed seeds: unused hint bytes not checked, the secret-key
 check ignoring tr, the context string left out of mu, and a non-zero rnd in
 deterministic signing. The unmodified code replays every seed clean. A clean

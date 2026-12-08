@@ -1054,7 +1054,7 @@ static void _UTEncode(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* ML-DSA private keys (mldsa_plan.txt 15.5 L7): RFC 9881 6 forms, Appendix C.1 and C.4 keys.    */
+/* ML-DSA private keys (wip/mldsa_plan.txt 15.5 L7): RFC 9881 6 forms, Appendix C.1 and C.4 keys. */
 /* --------------------------------------------------------------------------------------------- */
 #define _UT_MLDSA_SIGN (SSF_MLDSA_ENABLE && (SSF_MLDSA_CONFIG_ENABLE_SIGN == 1))
 #define _UT_MLDSA_SEED_AT (22u)        /* The seed in a seed-form PrivateKeyInfo */

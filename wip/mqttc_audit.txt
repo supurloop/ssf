@@ -21,7 +21,7 @@ Method     : Three independent reviews (packet codec; client security and re-ent
              the probe against unmodified library source. Findings for 16-bit size_t are proved
              by a model (the library's code compiled with a 16-bit size type); no 16-bit
              toolchain run was possible. Spec-compliance items already decided in
-             mqtt_rfc_audit.txt are not repeated. No library or test file in the repo was
+             wip/mqtt_rfc_audit.txt are not repeated. No library or test file in the repo was
              changed.
 Status     : 16 findings: 4 high (one of them only on 16-bit size_t), 1 medium, 6 low, 5 info;
              C13 lists what was checked and found sound. C14 was found later by the fuzz
@@ -401,7 +401,7 @@ C11. Doc vs code mismatches                                                     
     8. ssfmqttc.md:199: "a PINGRESP other than exactly D0 00" is PROTOCOL; D0 80 00 is
        accepted (P03). DONE with P03.
     9. ssfmqttc.md:345-346: "does not copy the password" (C05). DONE with C05.
-    10. mqtt_rfc_audit.txt MQTT-IOP-05 status text still says "printable ASCII"; code and
+    10. wip/mqtt_rfc_audit.txt MQTT-IOP-05 status text still says "printable ASCII"; code and
         docs now validate full UTF-8. Stale text, not a regression. DONE: a dated
         "Superseded" note under the IOP-05 status names 5badf29 and the current rules.
     11. ssfmqttc.md:249-250: the SSFMQTTCEventFn_t snippet fails doccheck (unknown types

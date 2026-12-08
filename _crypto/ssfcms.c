@@ -1271,9 +1271,10 @@ bool SSFCMSVerifyAttached(const SSFCMSSignedData_t *sd, const uint8_t **trustDer
 /* signer certificate, the signed attributes, the algorithm identifiers and eContentType. The    */
 /* stream runs between two calls, so this memory can change after its checks (the easy mistake   */
 /* is to reuse the buffer the message arrived in for the content); End compares the digest       */
-/* before it trusts the key, the attributes or the signer's name again (lms_audit.txt O1). The   */
-/* signature is left out: with the rest fixed, a changed signature can only fail. The lengths    */
-/* are the caller's SSFCMSSignedData_t's, which is not message memory and must not change.       */
+/* before it trusts the key, the attributes or the signer's name again (wip/lms_audit.txt O1).   */
+/* The signature is left out: with the rest fixed, a changed signature can only fail. The        */
+/* lengths are the caller's SSFCMSSignedData_t's, which is not message memory and must not       */
+/* change.                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
 static void _SSFCMSStreamBind(const SSFCMSStreamContext_t *ctx, uint8_t *out, uint32_t outSize)

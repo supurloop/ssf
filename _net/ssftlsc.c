@@ -967,7 +967,7 @@ static bool _SSFTLSCBuildClientHello(SSFTLSCSession_t *s, const uint8_t random[3
     _SSFTLSCW16(&w, SSF_TLS_EXT_SIGNATURE_ALGS);
     _SSFTLSCW16(&w, (uint16_t)(2u + (2u * _SSF_TLSC_NSIGALGS)));
     _SSFTLSCW16(&w, (uint16_t)(2u * _SSF_TLSC_NSIGALGS));
-    /* ML-DSA first, smallest set first (mldsa_plan.txt X03) */
+    /* ML-DSA first, smallest set first (wip/mldsa_plan.txt X03) */
 #if _SSF_TLSC_MLDSA44
     _SSFTLSCW16(&w, SSF_TLS_SIG_MLDSA44);
 #endif
@@ -3549,7 +3549,7 @@ static void _SSFTLSCEnterAppSendKeys(SSFTLSCSession_t *s)
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: returns where the client CertificateVerify and Finished are built, and the room:    */
 /* hsScratch, or for an ML-DSA scheme hsBuf, idle once the server Finished is processed and      */
-/* the client Certificate sent (mldsa_plan.txt X05).                                             */
+/* the client Certificate sent (wip/mldsa_plan.txt X05).                                         */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t *_SSFTLSCClientFlight(SSFTLSCSession_t *s, size_t *sizeOut)
 {

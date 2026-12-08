@@ -3751,7 +3751,7 @@ Cortex-M4 -Os and records them in ssfhttpc.md. Code changes only as decided belo
        crypto modules.
 
 31.2 METHOD
-  Toolchain arm-none-eabi-gcc 15.2.0, newlib-nano. Flags as codesize_audit.txt: -mcpu=cortex-m4
+  Toolchain arm-none-eabi-gcc 15.2.0, newlib-nano. Flags as wip/codesize_audit.txt: -mcpu=cortex-m4
   -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard -std=gnu11 -Os -ffunction-sections -fdata-sections
   -DSSF_CONFIG_HAVE_OPENSSL=0 -DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0, plus -fstack-usage
   -fcallgraph-info=su. Tree: git archive of HEAD with every SSF_CONFIG_*_UNIT_TEST (and

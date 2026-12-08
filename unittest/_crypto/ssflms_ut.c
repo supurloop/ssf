@@ -48,7 +48,7 @@ static uint8_t _utKey[SSF_LMS_HSS_M32_PUB_SIZE];
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns a copy of in[0..len) at the END of _utCopy: a read past the input leaves the array,   */
-/* which the ASan build of the suite reports (lms_audit.txt A03).                                */
+/* which the ASan build of the suite reports (wip/lms_audit.txt A03).                            */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t *_UTAtEnd(const uint8_t *in, size_t len)
 {
@@ -241,7 +241,7 @@ static void _SSFLMSUTRfc8554(void)
 
 #if SSF_LMS_CONFIG_MAX_LEVELS >= 2u
 /* --------------------------------------------------------------------------------------------- */
-/* T2: the rejection rules (lms_plan.txt 1.3), each on an otherwise valid Test Case 1.           */
+/* T2: the rejection rules (wip/lms_plan.txt 1.3), each on an otherwise valid Test Case 1.       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFLMSUTReject(void)
 {
@@ -648,7 +648,7 @@ static void _SSFLMSUTSizes(void)
 
 /* --------------------------------------------------------------------------------------------- */
 /* T11: one-leaf vectors of every family, H5 and H25: each verifies exactly when its family is   */
-/* enabled (lms_audit.txt A02, A04).                                                             */
+/* enabled (wip/lms_audit.txt A02, A04).                                                         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFLMSUTOneLeaf(void)
 {
@@ -731,7 +731,7 @@ static bool _UTBindCase(const SSFLMSUTBind_t *b, uint8_t how, const uint8_t *msg
 /* --------------------------------------------------------------------------------------------- */
 /* T12: the key or signature memory changed between Begin and End: End judges by the key Begin   */
 /* saw, never accepts another message, and reads nothing outside what Begin checked              */
-/* (lms_audit.txt A01).                                                                          */
+/* (wip/lms_audit.txt A01).                                                                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFLMSUTBind(void)
 {
@@ -833,7 +833,7 @@ static bool _UTShortPick(size_t n, const size_t *marks, size_t marksLen)
 
 /* --------------------------------------------------------------------------------------------- */
 /* T13: keys and signatures cut short, each at the END of its buffer so that the ASan build sees */
-/* a read past it (lms_audit.txt A03).                                                           */
+/* a read past it (wip/lms_audit.txt A03).                                                       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFLMSUTShort(void)
 {

@@ -41,7 +41,7 @@ Measured (prototypes), ARM instructions, RSA-2048 / RSA-4096:
 
 METHOD
 ------
-Counts : the bnzero_report.txt / dbc_hot_audit.txt harness. arm-linux-gnueabihf-gcc 14,
+Counts : the wip/bnzero_report.txt / wip/dbc_hot_audit.txt harness. arm-linux-gnueabihf-gcc 14,
          -mthumb -march=armv7-a+fp -Os, static, unit tests off, run under qemu-arm
          -d in_asm,exec,nochain, executed instructions summed. Totals include the fixed
          harness start-up (about 40 K instructions).
@@ -51,7 +51,7 @@ Check  : every variant's PKCS#1 v1.5 signature compared byte for byte with the k
 M0+    : ssfbn.c compiled by arm-none-eabi-gcc 15.2 for -mcpu=cortex-m0plus, linked into the
          same qemu harness with the ARMv6-M libgcc __aeabi_lmul / __aeabi_uidivmod. The rest
          of the program stays ARMv7. This counts ARMv6-M instructions for the BN code only.
-Size   : arm-none-eabi-gcc 15.2.0 -Os, the codesize_audit.txt client image (app.c,
+Size   : arm-none-eabi-gcc 15.2.0 -Os, the wip/codesize_audit.txt client image (app.c,
          --gc-sections, text + data), plus ssfbn.o text.
 Stack  : painted peak stack in the qemu harness (stackwrap.c), ARMv7 Thumb-2.
 Keygen : too long to trace (7.06 billion instructions). A host build with event counters,
@@ -113,7 +113,7 @@ R1. Row kernel for the Montgomery inner loops (portable C)                     D
       - Constant time: no data-dependent branch; every row runs its full length, as before.
       - DBC: the helper is the innermost hot loop, called with pointers and lengths that the
         callers have already checked, so it has no argument checks. It gets the
-        "No argument checks by design" comment pointing at dbc_hot_audit.txt, and an entry
+        "No argument checks by design" comment pointing at wip/dbc_hot_audit.txt, and an entry
         in ssfbn.md's DBC exception list.
       - Unit-test counters: _SSFBNMontMulIters keeps its 2n^2 - n count (the caller adds n
         and n - 1 per row). _SSFBNMontSqrCarryIters is unchanged (those loops stay).
@@ -870,7 +870,7 @@ R4. Fused constant-time table select in _SSFBNModExpMontCore                    
          and.
          Found on the way: HEAD's SSFBNCondCopy branches on sel on Cortex-M0+ (no IT
          instruction), so the window select is not constant time there. SSFBNCondSwap and
-         SSFFE25519CSwap have the same issue. Tracked separately in ct_branch_audit.txt
+         SSFFE25519CSwap have the same issue. Tracked separately in wip/ct_branch_audit.txt
          (C1). R4 with V3u removes the RSA ModExp case.
       1. Red: test-only _SSFBNModExpSelectTest (ssfbn.h) and ssfbn_ut.c tests against a
          direct copy:
@@ -1091,7 +1091,7 @@ NOT CHANGED / NOTES
     ssfbn.md / ssfrsa.md still hold. R3 (a) changes only the documented variable-time
     inverse.
   - The new helpers are hot paths: they would need DBC-exception notes in ssfbn.md, as in
-    dbc_hot_audit.txt.
+    wip/dbc_hot_audit.txt.
   - The full ./ssf and ./ssf-asan suites have not been run on any prototype (prototypes
     live outside the tree).
 
@@ -1159,7 +1159,7 @@ Steps (TDD):
        candidate count differs, so report per-candidate cost and totals);
      - RSA-2048 keygen from the cost model (host event counts x measured ARM costs);
      - code size and peak stack.
-  5. Docs: ssfbn.md (GenPrime's pretest, cost), rsa_bn_perf_audit.txt results; or defer
+  5. Docs: ssfbn.md (GenPrime's pretest, cost), wip/rsa_bn_perf_audit.txt results; or defer
      with C3 / C4's.
 
 R9(a) STEP 1 RESULTS (red, code at 31f342e)

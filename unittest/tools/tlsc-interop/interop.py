@@ -363,7 +363,7 @@ for policy in (1, 2):
 pq_row('s_server X25519 only, ALPN mqtt after the HelloRetryRequest', 'openssl', ['-groups', 'X25519', '-alpn', 'mqtt'], 2,
        dict(tls=1, group=X25519, hrr=1, alpn='mqtt', echo=23), args=['--alpn', 'mqtt', '--echo'], measure=False)
 
-# ---- ML-DSA authentication (draft-ietf-tls-mldsa; mldsa_plan.txt 16) ----
+# ---- ML-DSA authentication (draft-ietf-tls-mldsa; wip/mldsa_plan.txt 16) ----
 ML = {44: '0x0904', 65: '0x0905', 87: '0x0906'}
 MLWIRE = []   # (row name, flight figures)
 def ml_row(name, kind, leaf, cas, want, sextra=(), client=None, scas=None, binary='tlsc_interop_ml', args=(),

@@ -7,7 +7,7 @@
 #         --ssffs (after --docker, before the arch) builds and runs only the ssffs unit test, at
 #         SSF_FS_PROGRAM_UNIT 16 and 1 (fs_plan D103; minutes instead of the whole suite)
 #         --ssffsr (in the same place) does the same for the ssffsr unit test, at program unit
-#         16 with 4 KB sectors and at its defaults (stream_plan.txt 23)
+#         16 with 4 KB sectors and at its defaults (wip/stream_plan.txt 23)
 #
 # Exit:   matches the unit suite's exit code (0 on success, non-zero on any failure).
 #         In `all` mode, exits 0 only if every target passes.

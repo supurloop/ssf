@@ -3,7 +3,7 @@ SSF RSA-4096 SIGN / VERIFY OPTIMIZATION TRACKER
 Audit date : 2026-11-30
 Scope      : SSFRSASignPKCS1 / SignPSS / VerifyPKCS1 / VerifyPSS at 4096 bits and the ssfbn code
              under them: run time, code size, RAM / stack. Code at commit 2daa1e6 (branch mqtt),
-             i.e. after everything in rsa_bn_perf_audit.txt (R1-R5, R3(c), R9(a), R10 parts).
+             i.e. after everything in wip/rsa_bn_perf_audit.txt (R1-R5, R3(c), R9(a), R10 parts).
 Status     : T3, T4, T5 DONE (8ae1900). T6 DONE (b9ccb8a). T1, T2 DONE (936fcde). T10 DONE
              (63d4ba7). T11 DONE (931d3ca); T8(c) measured with it and dropped. T7 DONE
              (8bb40bf). T16, T18 DONE (a3920e4). T20 DONE (results at the end
@@ -316,7 +316,7 @@ T17. Looked at, not worth doing
       - A division-based (non-Montgomery) public operation to avoid R^2: about -25% verify,
         but a multiply-subtract kernel and a long division; T10(c) gets most of it.
       - Decided before and unchanged: 32-bit exponent blinds, the half-width blinding
-        inverse, a persistent blinding pair (rsa_bn_perf_audit.txt R3, R10).
+        inverse, a persistent blinding pair (wip/rsa_bn_perf_audit.txt R3, R10).
       - An explicit-carry row kernel for 32-bit MIPS (2026-11-30, PIC32MZ W1, XC32 4.45 and
         6.00): -12% instructions against XC32 -O2, but only about 3% beyond building ssfbn.c
         at -O1. Rejected: too little gain, and no more target-specific code in the repo.
@@ -801,7 +801,7 @@ Effect above ssfrsa (call graph, M4 -Os, _SSFBNKaratsubaMul excluded as unreacha
 T1 + T2 RESULTS (2026-11-30, on 1c50e9f)
 ----------------------------------------
 One change to _SSFBNMulAddRow (ssfbn.c). No other function changed. T2 is the pure-C
-alternative to the ARMv6-M assembly kernel proposed as R7 in rsa_bn_perf_audit.txt; R7 stays
+alternative to the ARMv6-M assembly kernel proposed as R7 in wip/rsa_bn_perf_audit.txt; R7 stays
 open as the option if M0+ needs more.
 
 What was built (it differs from the T1 prototype)

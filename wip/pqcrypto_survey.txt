@@ -12,7 +12,7 @@ Decisions  : P01 (2026-12-03) Write every PQ module from the specification only 
              oracles in tests, never as a source of code.
              P02 (2026-12-03) Public test vectors are ONE facet of validation, not all of it. Each
              module also needs SSF unit tests of its own (edge cases, bad inputs, length checks,
-             API misuse), constant-time review (ct_branch_audit.txt rules), stack / size / speed
+             API misuse), constant-time review (wip/ct_branch_audit.txt rules), stack / size / speed
              measurement, fuzzing of every parser and decoder, and, where it applies, live
              interop (TLS hybrid groups, ML-DSA chains) and cross-checks against an independent
              implementation. Public vector sources per module: NIST ACVP / CAVP, the FIPS
@@ -21,7 +21,7 @@ Estimates  : The size and speed figures are ROUGH. They come from published port
              implementations (the NIST reference code, PQClean, pqm4 C builds, mlkem-native C),
              mostly on Cortex-M4. None were measured in SSF. Every figure is meant for ordering the
              options, not for budgeting. Measure each module once it exists (method as in
-             codesize_audit.txt and bnzero_report.txt).
+             wip/codesize_audit.txt and wip/bnzero_report.txt).
              SSF adds no target-specific code (no assembly), so the figures below are for portable
              C. The pqm4 assembly figures are 1.5x to 3x faster, and SSF should not plan on them.
 Standards  : Checked by web search on 2026-12-03 (see section 9). Re-check each one at the
@@ -76,7 +76,7 @@ Layout
 
 Recommendation: do 1 and 2 first. Key exchange is the only part where quantum risk exists today:
 traffic recorded now can be decrypted later, whereas a signature only has to hold until the
-handshake ends. mips_audit.txt already lists this ("Post-quantum key exchange (ML-KEM, or an
+handshake ends. wip/mips_audit.txt already lists this ("Post-quantum key exchange (ML-KEM, or an
 X25519 + ML-KEM hybrid) ... ssftlsc does not support it yet"). Item 3 is the cheapest PQ
 signature and covers the firmware case. Items 4 and 5 can wait until the servers SSF talks to
 (AWS IoT, the user's brokers) offer PQ certificates.
@@ -116,18 +116,18 @@ RAM/stack  : 200 B state + ~8 B position per context; < 300 B stack.
 Speed      : ~10-20 k cycles per permutation on Cortex-M4 in C (one permutation per 168 B of
              SHAKE128 or 136 B of SHAKE256/SHA3-256). Keccak is the main cost in ML-KEM and ML-DSA
              (often 50-70% of the cycles), so tuning it pays off in both.
-             MEASURED (sha3_plan.txt T06, section 6): the shipped compact form is 51,435
+             MEASURED (wip/sha3_plan.txt T06, section 6): the shipped compact form is 51,435
              instructions per permutation on Thumb-2 (Cortex-M4 proxy) and 74,322 on ARMv6-M at
              -Os, above this estimate; a fused-round prototype measured 11,981 / 21,589 for
              about 1 KB more flash.
 Tests      : NIST CAVP SHA-3 and SHAKE vectors (short, long, Monte Carlo, variable output).
 Note       : Useful on its own (SHA-3 HMAC, KMAC, cSHAKE are cheap additions later).
-Built      : 2026-12-03 / 04 (sha3_plan.txt T01..T06, T05b): SHA3-224/256/384/512,
+Built      : 2026-12-03 / 04 (wip/sha3_plan.txt T01..T06, T05b): SHA3-224/256/384/512,
              SHAKE128/256 (one-shot SSFSHA3Shake and the SSFSHAKE128Begin / SSFSHAKEAbsorb /
              SSFSHAKESqueeze macros), public sponge layer and Keccak-f[1600]; 64-bit lanes,
              compact loops. HMAC-SHA3 / HKDF-SHA3 in ssfhmac behind
              SSF_HMAC_CONFIG_ENABLE_SHA3 (default 0). Figures above are the survey's
-             estimates; the measured ones are in sha3_plan.txt section 6 (T06) and 15.11 /
+             estimates; the measured ones are in wip/sha3_plan.txt section 6 (T06) and 15.11 /
              15.12 (HMAC), and in _crypto/ssfsha3.md.
 
 
@@ -144,7 +144,7 @@ Parameter sets ("modes")
   ML-KEM-768     cat 3       1184      2400        1088       32     <- TLS default (X25519MLKEM768)
   ML-KEM-1024    cat 5       1568      3168        1568       32     <- CNSA 2.0 requires this one
   Recommend: compile-time switches for each set (like the TLS algorithm switches in
-  codesize_audit.txt #5); default 768 on, 1024 on when P-384 is on, 512 off.
+  wip/codesize_audit.txt #5); default 768 on, 1024 on when P-384 is on, 512 off.
 
 Other modes and options to support
   - Seed-form private key: dk can be stored as the 64-byte seed (d || z) and expanded when
@@ -157,7 +157,7 @@ Other modes and options to support
     (section 7.3). Required for FIPS conformance; cheap.
   - Implicit rejection: decaps of a bad ciphertext returns a pseudo-random K, never an error.
     Must be constant time (compare c with the re-encryption without branches; see
-    ct_branch_audit.txt).
+    wip/ct_branch_audit.txt).
   - Key formats: the LAMPS ML-KEM-in-X.509 private-key CHOICE (seed / expanded / both).
     Only needed if keys are stored in PEM/DER; not needed for TLS ephemeral keys.
 
@@ -194,19 +194,19 @@ Rough size and speed (portable C, Cortex-M4, ML-KEM-768; 512 is ~0.6x and 1024 ~
   Stack      : straightforward C 6-12 KB per operation (matrix A of 9 polynomials = 4.6 KB
                held as 16-bit). Low-stack form (generate each A entry when it is used,
                accumulate in place) 2-4 KB, ~10-20% slower. Choose low-stack for SSF; the
-               current P-256 verify peak is ~6.3 KB (codesize_audit.txt), so this would not be
+               current P-256 verify peak is ~6.3 KB (wip/codesize_audit.txt), so this would not be
                the new peak.
   RAM (ctx)  : TLS client handshake state + dk 2400 B (or 64 B seed) + ek kept only until it is
                sent.
   Speed      : keygen ~1.0-1.5 M cycles, encaps ~1.2-1.8 M, decaps ~1.4-2.0 M (C).
-               MEASURED input (sha3_plan.txt section 6): about 44 Keccak permutations per
+               MEASURED input (wip/sha3_plan.txt section 6): about 44 Keccak permutations per
                ML-KEM-768 encaps; with the shipped compact ssfsha3 that alone is about 2.3 M
                instructions on Cortex-M4-class cores (3.4 M ARMv6-M), above the whole-operation
                estimate; with a fused-round permutation about 0.6 M (1.1 M).
                For comparison, X25519 in portable C on M4 is in the same order of magnitude.
                The hybrid roughly doubles the key-exchange CPU; it does not change the
                handshake cost much, which is dominated by certificate verification
-               (mips_audit.txt). Network bytes (+2.3 KB per handshake) matter more than CPU.
+               (wip/mips_audit.txt). Network bytes (+2.3 KB per handshake) matter more than CPU.
   Tests      : NIST ACVP ML-KEM vectors (keyGen, encapDecap), FIPS 203 intermediate values,
                Wycheproof ML-KEM tests if available; live interop against a server with
                X25519MLKEM768 (Cloudflare, Google, OpenSSL 3.5+ s_server, AWS endpoints that
@@ -263,7 +263,7 @@ Rough size and speed (portable C, Cortex-M4, ML-DSA-65)
   Speed      : verify ~1.5-2.5 M cycles (constant work). Sign ~5-15 M cycles on average with a
                long tail (rejection sampling repeats the loop; the expected count is ~4-5 for
                ML-DSA-65). Keygen ~2-4 M. Low-stack forms add the 1.5-3x above, mostly to sign.
-               MEASURED input (sha3_plan.txt section 6): Keccak alone, expected, is about 9.2 M
+               MEASURED input (wip/sha3_plan.txt section 6): Keccak alone, expected, is about 9.2 M
                instructions per ML-DSA-65 verify and 16.9 M per sign with the shipped compact
                ssfsha3 on Cortex-M4-class cores (2.3 M / 4.3 M with a fused-round permutation),
                so the verify estimate above holds only with the faster permutation.
@@ -271,7 +271,7 @@ Rough size and speed (portable C, Cortex-M4, ML-DSA-65)
                verifies faster than today's ECDSA chain; the cost is bytes, not CPU.
   Tests      : ACVP ML-DSA (keyGen, sigGen, sigVer, including external mu and pre-hash),
                Wycheproof ML-DSA vectors.
-  Constant time: sign handles secrets and must follow ct_branch_audit.txt rules; the
+  Constant time: sign handles secrets and must follow wip/ct_branch_audit.txt rules; the
                rejection loop leaks only the iteration count, which FIPS 204 allows.
 
 

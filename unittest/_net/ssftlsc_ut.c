@@ -4351,10 +4351,10 @@ static void _SSFTLSCUTOneRecvBuffer(void)
     }
 
 #if SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG != 0u
-    /* SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG (mldsa_plan.txt X02): a message of that size is taken */
-    /* however it is cut, here all but its last byte buffered when a full record brings the   */
-    /* last byte and as much of the next message as a record holds; one byte more is refused  */
-    /* at its header                                                                          */
+    /* SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG (wip/mldsa_plan.txt X02): a message of that size is  */
+    /* taken however it is cut, here all but its last byte buffered when a full record brings */
+    /* the last byte and as much of the next message as a record holds; one byte more is      */
+    /* refused at its header                                                                  */
 #if (SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG / SSF_TLSC_CONFIG_MAX_RECV_RECORD) <= 16u
     if (SSF_TLSC_UT_PLAIN_FITS(sizeof(_utR8ShRecord) - 5u))
     {
@@ -6269,7 +6269,7 @@ static void _SSFTLSCUTPqOff(void)
 
 #if SSF_TLSC_CONFIG_MLDSA != 0u
 /* --------------------------------------------------------------------------------------------- */
-/* ML-DSA authentication (mldsa_plan.txt 15.5): generated traces replayed over the fake          */
+/* ML-DSA authentication (wip/mldsa_plan.txt 15.5): generated traces replayed over the fake      */
 /* transport, the server chain verified against the trace's root at a set clock.                 */
 /* --------------------------------------------------------------------------------------------- */
 typedef struct

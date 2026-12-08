@@ -4,7 +4,7 @@
 A one-leaf key signs with one LM-OTS key at leaf q and takes its authentication path at random;
 the root T[1] is then computed from that path. The result is a valid LMS public key and
 signature for that leaf without building the 2^h-leaf tree, so any height costs h hashes
-(lms_audit.txt A04: H25). The signer below is test tooling written from RFC 8554 / RFC 9858;
+(wip/lms_audit.txt A04: H25). The signer below is test tooling written from RFC 8554 / RFC 9858;
 it shares no code with ssflms.c.
 
 pyhsslms (PyPI, pure Python, third party) is the black-box oracle, as for gen_lms_oracle.py:
@@ -14,7 +14,7 @@ this script with that venv's python -I from the repository root:
     VENV/bin/python -I unittest/tools/gen_lms_oneleaf.py
 
 Contents (none of it inside a family's #if: the test asserts that a vector verifies exactly
-when its family is enabled, lms_audit.txt A02):
+when its family is enabled, wip/lms_audit.txt A02):
   _utOneLeaf[]   per family: an H5 W8 tree (q = 17), and H25 W8 trees at q = 0 and 2^25 - 1
   _utBind[]      per family: a 2-level HSS key and signature over a "good" message, and the
                  bytes an attacker would write over the last level's key and signature (a

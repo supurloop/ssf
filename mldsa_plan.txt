@@ -44,7 +44,8 @@ Status     : DRAFT 2026-12-06. Decisions D01..D10 chosen by the user 2026-12-06,
              T07 DONE 2026-12-06 (12.19, commit e6fed6b).
              T08 DONE 2026-12-06 (13.9, commit 8651a5b). T09 DONE 2026-12-06
              (14.9, commit 02a23e8). T10 DONE 2026-12-06 (15.9, commit
-             85df6e3). T11 DONE 2026-12-06 (16.9).
+             85df6e3). T11 DONE 2026-12-06 (16.9, commit
+             e553403).
 
 Layout
   Section 1  Requirements: what FIPS 204 defines; what X.509, CMS and TLS need.

@@ -1,0 +1,380 @@
+SSF SLH-DSA PLAN: ssfslhdsa, and SLH-DSA in ssfx509 and ssfcms
+==============================================================
+Plan date  : 2026-12-08
+Scope      : A new _crypto module for SLH-DSA (FIPS 205), the stateless hash-based signature,
+             for firmware, update images and long-lived root keys (pqcrypto_survey.txt item 5),
+             then SLH-DSA public keys and certificate signatures in ssfx509 and SLH-DSA
+             signers in ssfcms, subject to D04. Code at commit e553403 (branch mqtt): module
+             sources in _crypto/, _codec/ and _opt/; unit tests, vector headers and
+             generators under unittest/.
+Sources    : [FIPS205]  NIST FIPS 205, Stateless Hash-Based Digital Signature Standard
+                        (Aug 2024)
+             [FIPS180]  SHA-256 / SHA-512 (ssfsha2); [RFC2104] HMAC (ssfhmac);
+             [RFC8017]  MGF1 (B.2.1); [FIPS202] SHAKE256 (ssfsha3)
+             [X509]     Internet X.509 PKI: Algorithm Identifiers for SLH-DSA (IETF LAMPS;
+                        recalled as RFC 9909, number to be confirmed when its task starts)
+             [CMS]      Use of the SLH-DSA Signature Algorithm in CMS (IETF LAMPS; recalled
+                        as RFC 9814, number to be confirmed when its task starts)
+             Section, algorithm and table numbers below are from [FIPS205] as recalled for
+             this draft. Text was not re-fetched; check each citation against the standard
+             when its task starts.
+Rules      : claude.ssf, plus pqcrypto_survey.txt decisions:
+             P01 Written from the specification only. No code is ported, copied or adapted
+                 from any other implementation (the SPHINCS+ reference code, PQClean,
+                 SLotH, OpenSSL, BoringSSL, ...). Other implementations may be used only as
+                 black-box oracles in tests.
+             P02 Public test vectors are one facet of validation, not all of it (section 6).
+             Legal: no patent claims on SLH-DSA are known; the SPHINCS+ submitters declared
+             none (pqcrypto_survey.txt 11.4). Implement FIPS 205 exactly, with no SPHINCS+
+             round-3 variants ("robust", the round-3 address and message hashing) and no
+             parameter changes. Docs say "implements FIPS 205", never "FIPS validated".
+             No new target-specific code: one portable C form.
+             Working rules: TDD; spot checks only, full ./ssf only when the user asks; commit
+             only as an approved plan step, by pathspec; decisions asked one at a time; task
+             and decision numbers are fixed once written, marked done in place.
+Status     : DRAFT 2026-12-08. Decisions D01..D05 (section 2) chosen by the user
+             2026-12-08, asked one at a time, all as recommended; D06 not asked (D01 (a)).
+
+Layout
+  Section 1  Requirements: what FIPS 205 defines; what X.509 and CMS need.
+  Section 2  Design decisions (D01..D06).
+  Section 3  The module: API sketch, internals, configuration.
+  Section 4  ssfx509: SLH-DSA keys and certificate signatures.
+  Section 5  ssfcms: SLH-DSA signers.
+  Section 6  Validation.
+  Section 7  Rough size, stack and speed.
+  Section 8  Tasks (SLHDSA-Tnn), order and dependencies.
+  Section 9  Out of scope / deferred.
+  Section 10 Open questions.
+  (Detailed plans are added as sections 11.. when their tasks are planned.)
+
+
+1. REQUIREMENTS
+---------------
+1.1 What FIPS 205 defines
+  - Building blocks: WOTS+ one-time signatures (w = 16, lg_w = 4; len1 = 2n, len2 = 3,
+    len = 2n + 3), XMSS trees of height h' over 2^h' WOTS+ keys, a hypertree of d XMSS
+    layers (total height h = d h'), and FORS few-time signatures (k trees of height a)
+    signing the message digest. The FORS public key is signed by the bottom hypertree
+    layer; each layer's root by the layer above; the top root is PK.root.
+  - Addresses (ADRS, 32 bytes): layer (4), tree (12), type (4), then three words whose
+    meaning depends on the type: WOTS_HASH 0, WOTS_PK 1, TREE 2, FORS_TREE 3, FORS_ROOTS 4,
+    WOTS_PRF 5, FORS_PRF 6 (key pair, chain / tree height, hash / tree index).
+  - Helper algorithms: gen_len2, toInt, toByte, base_2b (Algorithms 1..4); chain (5);
+    wots_pkGen, wots_sign, wots_pkFromSig (6..8); xmss_node, xmss_sign, xmss_pkFromSig
+    (9..11); ht_sign, ht_verify (12, 13); fors_skGen, fors_node, fors_sign, fors_pkFromSig
+    (14..17); slh_keygen_internal, slh_sign_internal, slh_verify_internal (18..20);
+    external slh_keygen, slh_sign, hash_slh_sign, slh_verify, hash_slh_verify (21..25).
+  - Verification (slh_verify_internal): reject unless |SIG| = (1 + k(1 + a) + h + d len) n;
+    split SIG into R, SIG_FORS, SIG_HT; digest = H_msg(R, PK.seed, PK.root, M, m bytes);
+    md = the first ceil(k a / 8) bytes; idx_tree = the next ceil((h - h') / 8) bytes
+    mod 2^(h - h'); idx_leaf = the next ceil(h' / 8) bytes mod 2^h'; ADRS for that FORS
+    key pair; PK_FORS = fors_pkFromSig(SIG_FORS, md, PK.seed, ADRS); accept iff
+    ht_verify(PK_FORS, SIG_HT, PK.seed, idx_tree, idx_leaf, PK.root).
+      fors_pkFromSig : for each of the k trees, the leaf F(sk_i), then a levels of H with
+                       the authentication path chosen by the bits of md; T_k over the k
+                       roots.
+      ht_verify      : for each of the d layers, xmss_pkFromSig: wots_pkFromSig (each of
+                       the len chains run from the signature value up to w - 1, T_len over
+                       the ends), then h' levels of H up the tree; the result is the
+                       message of the next layer.
+  - Hash functions, n bytes of output unless stated:
+      SHAKE sets : F, H, T_l, PRF = SHAKE256(PK.seed || ADRS || M);
+                   H_msg = SHAKE256(R || PK.seed || PK.root || M, 8m);
+                   PRF_msg = SHAKE256(SK.prf || opt_rand || M).
+      SHA2 sets  : ADRS^c, the 22-byte compressed address (layer 1 byte, tree 8 bytes, type
+                   1 byte, the last 12 bytes). F and PRF = Trunc_n(SHA-256(PK.seed ||
+                   toByte(0, 64 - n) || ADRS^c || M)) in every category. In category 1,
+                   H and T_l are the same with SHA-256; H_msg = MGF1-SHA-256(R || PK.seed ||
+                   SHA-256(R || PK.seed || PK.root || M), m); PRF_msg = Trunc_n(HMAC-
+                   SHA-256(SK.prf, opt_rand || M)). In categories 3 and 5, H and T_l use
+                   SHA-512 with PK.seed padded to 128 bytes, H_msg uses SHA-512 and
+                   MGF1-SHA-512, PRF_msg uses HMAC-SHA-512.
+    The padding puts PK.seed alone in the first hash block, so that block's compression is
+    the same for every call under one key and is done once per signature (3.2).
+  - Message forms: pure SLH-DSA signs M' = toByte(0, 1) || toByte(|ctx|, 1) || ctx || M with
+    a context string of 0..255 bytes. HashSLH-DSA signs M' = toByte(1, 1) || toByte(|ctx|,
+    1) || ctx || OID(PH) || PH(M).
+  - Keys: SK = SK.seed || SK.prf || PK.seed || PK.root (4n bytes); PK = PK.seed || PK.root
+    (2n bytes). Signing: opt_rand is n fresh random bytes (hedged, the default) or PK.seed
+    (deterministic variant).
+  - Parameter sets (section 11, Table 2):
+                       n   h   d  h'   a   k   m   cat    pk   signature
+      SLH-DSA-*-128s  16  63   7   9  12  14  30    1     32     7,856
+      SLH-DSA-*-128f  16  66  22   3   6  33  34    1     32    17,088
+      SLH-DSA-*-192s  24  63   7   9  14  17  39    3     48    16,224
+      SLH-DSA-*-192f  24  66  22   3   8  33  42    3     48    35,664
+      SLH-DSA-*-256s  32  64   8   8  14  22  47    5     64    29,792
+      SLH-DSA-*-256f  32  68  17   4   9  35  49    5     64    49,856
+    * is SHA2 or SHAKE: twelve sets. idx_tree has up to 64 bits (256f: h - h' = 64), so it
+    fits a uint64_t; the tree field of ADRS is 12 bytes, its top 4 always zero.
+  - Destruction of intermediate values applies to key generation and signing only (SK.seed,
+    SK.prf, opt_rand, PRF outputs). Verification handles no secret data.
+
+1.2 What X.509 needs ([X509], as recalled; checked in the X.509 task)
+  - OIDs id-slh-dsa-sha2-128s .. id-slh-dsa-shake-256f = 2.16.840.1.101.3.4.3.20 .. 31
+    (confirmed 2026-12-08 against `openssl list -signature-algorithms`, OpenSSL 4.0.3), for
+    both the public key and the signature algorithm; parameters absent.
+  - SubjectPublicKeyInfo: the BIT STRING holds the raw 2n-byte pk.
+  - Certificate signatures are pure SLH-DSA over the TBS DER with an empty context.
+  - Sizes: a certificate is the signature plus about 0.4 KB: 8.3 KB (128s) to 50 KB (256f).
+    SSF_X509_CONFIG_MAX_CERT_SIZE is 4096 today (ML-DSA chains are handled by the callers'
+    buffers; how is checked in that task).
+
+1.3 What CMS needs ([CMS], as recalled)
+  - The same OIDs as the SignerInfo signatureAlgorithm, parameters absent; pure SLH-DSA,
+    empty context. With signed attributes the signature covers the DER SET of the
+    attributes; without them, the content.
+  - Digest algorithm for the message-digest attribute, per set: SHA-256 for SHA2-128*,
+    SHA-512 for SHA2-192* and SHA2-256*, SHAKE128 for SHAKE-128*, SHAKE256 for SHAKE-192*
+    and SHAKE-256* (to be confirmed from the text).
+  - SSF_CMS_CONFIG_MAX_DER_LEN is 24576: a 128s signature with a certificate fits; an "f"
+    set or a 256s chain does not.
+
+1.4 TLS: no SLH-DSA SignatureScheme code points are final (individual drafts only), and the
+  signatures (7.8 to 49.9 KB per CertificateVerify, the same again per certificate) do not
+  suit a constrained client. Out of scope (section 9).
+
+
+2. DESIGN DECISIONS (D01..D06, chosen by the user 2026-12-08, asked one at a time)
+----------------------------------------------------------------------------------
+  D01 CHOSEN 2026-12-08: (a). Operations.
+      (a) Recommended: verify only (survey recommendation). Test signatures come from
+          vectors and the OpenSSL oracle (D05), never from SSF code. Devices verify
+          firmware and root signatures; signing an "s" set takes seconds to tens of seconds
+          on an MCU (section 7), which sits badly with "SSF SHALL NOT BLOCK".
+      (b) Verify, key generation and signing designed and built together (as ML-DSA D01),
+          signing and key generation behind SSF_SLHDSA_CONFIG_ENABLE_SIGN; D06 then decides
+          how signing avoids blocking.
+      (c) Verify now; key generation and signing as a later, separately approved task.
+  D02 CHOSEN 2026-12-08: (a). Hash families and parameter sets.
+      (a) Recommended: two family switches, SSF_SLHDSA_CONFIG_ENABLE_SHA2 and _SHAKE, each
+          building all six sets of its family (one code path per family; the sets differ
+          only in table rows), both on by default (the SHAKE family links ssfsha3).
+      (b) As (a) with SHAKE off by default (SHA2 only: ssfsha2 is in every build; the
+          survey's suggestion).
+      (c) Twelve per-set switches; defaults the three SHA2 "s" sets on.
+  D03 CHOSEN 2026-12-08: (a). Messages and API shape.
+      (a) Recommended: pure SLH-DSA with a context string, as a one-shot call and as
+          Begin / Update / End streaming (the message is hashed once, by H_msg, so an
+          image in flash or arriving over the network is never held whole). HashSLH-DSA
+          not implemented.
+      (b) As (a) plus HashSLH-DSA verification (SHA-256, SHA-512, SHAKE128, SHAKE256
+          pre-hashes with their OIDs); no current X.509 or CMS user of it.
+      (c) Pure, one-shot only.
+  D04 CHOSEN 2026-12-08: (a). Integration.
+      (a) Recommended: the module, then ssfx509, then ssfcms (RFC 9814 SignedData, the
+          firmware case); each integration task with its own detailed plan and approval
+          before that module is touched.
+      (b) The module only; ssfx509 and ssfcms put on a TODO list (as lms_plan D06 (a)).
+      (c) The module and ssfx509 only.
+  D05 CHOSEN 2026-12-08: (a). Test vectors and oracle (P02).
+      (a) Recommended: NIST ACVP SLH-DSA sigVer and sigGen (sigGen's signatures as
+          must-accept cases; keyGen too if D01 brings key generation in), the pure-mode
+          groups, a converter keeping every failure reason and a bounded number of valid
+          cases per set so the header stays small, the whole files behind a separate
+          switch; C2SP Wycheproof SLH-DSA files if published; OpenSSL 4.0.3 (all twelve
+          sets) as the host oracle: random keys, contexts and messages, each signature
+          also mutated. Each source behind its own SSF_SLHDSA_UT_* switch.
+      (b) ACVP (as in (a)) and the OpenSSL oracle; no Wycheproof.
+      (c) ACVP only.
+  D06 NOT ASKED (D01 (a): no signing). How signing avoids blocking.
+      (a) One call; the documentation tells the caller to run it on the Low Priority Task
+          Queue (as ML-DSA X04 (a)).
+      (b) A resumable signer: Begin / Step(budget) / End, each Step bounded in hash calls,
+          the state (one XMSS or FORS tree's stack of up to a + 1 nodes, the counters) in
+          a caller-owned context.
+      (c) Both: the one call built on the resumable form.
+
+Settled by the standard or by SSF convention (not choices; listed so they can be checked):
+  - Naming: every function starts with SSFSLHDSA; a parameter-set enum SSFSLHDSAParam_t
+    (SSF_SLHDSA_PARAM_SHA2_128S .. SSF_SLHDSA_PARAM_SHAKE_256F, MIN / MAX sentinels)
+    selects the set at run time, as SSFMLDSAParam_t does; size macros per set
+    (SSF_SLHDSA_SHA2_128S_SIG_SIZE, ..., SSF_SLHDSA_PK_SIZE_MAX, SSF_SLHDSA_SIG_SIZE_MAX).
+  - Caller-owned buffers, no heap, no static state; the streaming context is caller owned.
+  - A signature or public key of the wrong length, or a disabled set named by data, returns
+    false (input from outside); a disabled or out-of-range set passed by the caller, NULL
+    pointers and a context longer than 255 bytes are contract violations (SSF_REQUIRE).
+  - A streaming verification that reads the public key or signature at End must refuse
+    them if they changed after Begin (lms_audit.txt A01, the CMS stream's bind).
+  - Verification handles no secrets and need not be constant time (stated in the docs).
+  - The SHA2 hashes start from a copy of the context that has absorbed the padded PK.seed
+    block (3.2): this is what the padding in [FIPS205] is for, and it uses ssfsha2's
+    existing API (a context is a plain struct); no change to ssfsha2.
+  - Timing-critical inner helpers (the F / H calls, chain steps) carry no DBC assertions
+    and are listed in ssfslhdsa.md (claude.ssf exception).
+
+
+3. THE MODULE: _crypto/ssfslhdsa.h / .c / .md, unittest/_crypto/ssfslhdsa_ut.c
+-------------------------------------------------------------------------------
+3.1 API sketch (subject to D01, D03; names and argument order final in the detailed plan)
+    bool SSFSLHDSAVerify(p, const uint8_t *pk, size_t pkLen, const uint8_t *msg,
+                         size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen,
+                         const uint8_t *sig, size_t sigLen);
+    bool SSFSLHDSAVerifyBegin(SSFSLHDSAVerifyContext_t *c, p, pk, pkLen, ctxOpt, ctxLen,
+                              sig, sigLen);       lengths checked; H_msg started
+    void SSFSLHDSAVerifyUpdate(c, const uint8_t *msg, size_t msgLen);
+    bool SSFSLHDSAVerifyEnd(c, pk, pkLen, sig, sigLen);
+                                                  digest, FORS, hypertree; the verdict
+    Whether End takes pk and sig again (checked against a binding kept at Begin) or the
+    context keeps pointers to them is a point in the detailed plan.
+    size_t SSFSLHDSAGetSigSize(p) / SSFSLHDSAGetPKSize(p).
+    If D01 (b) or (c): SSFSLHDSAKeyGen (hedged, SSFPortGetEntropy), SSFSLHDSAKeyGenFromSeed
+    (SK.seed, SK.prf, PK.seed given; the ACVP keyGen form), SSFSLHDSASign (hedged),
+    SSFSLHDSASignDeterministic, in the form D06 decides.
+3.2 Internals (each a static function, tested through test hooks where useful)
+  - ADRS kept as the 32-byte array of [FIPS205], with setters per field; ADRS^c taken from
+    it for the SHA2 sets.
+  - A hash layer with one entry per tweakable function (F, H, T_l begin / update / end,
+    H_msg begin / update / end, and PRF / PRF_msg if signing), dispatched on the family and
+    category of the set. For SHA2, the context after the padded PK.seed block (one SHA-256,
+    and in categories 3 and 5 one SHA-512) is made at Begin and copied for each call; F
+    with n = 16 then costs one SHA-256 compression.
+  - wots_pkFromSig streams the len chain ends into T_len as each chain finishes: no
+    len * n buffer. xmss_pkFromSig and fors_pkFromSig keep one n-byte node; T_k is
+    streamed in the same way. The whole verification needs a few n-byte buffers and the
+    hash contexts.
+  - base_2b and the md / idx_tree / idx_leaf split read the digest directly; idx_tree as
+    uint64_t.
+3.3 Configuration (_opt/ssfslhdsa_opt.h, included from ssfoptions.h; per D02)
+    SSF_SLHDSA_CONFIG_ENABLE_SHA2 (1u), SSF_SLHDSA_CONFIG_ENABLE_SHAKE (1u) under D02 (a);
+    #error if SHAKE is on while SSF_SHA3_CONFIG_ENABLE is 0, and unless each is 0 or 1.
+    Both 0 compiles the module to nothing. SSF_CONFIG_SLHDSA_UNIT_TEST in ssfport.h;
+    SSF_SLHDSA_UT_ACVP / _ACVP_FULL / _WYCHEPROOF (D05).
+3.4 Wiring: unittest/build-linux.ninja and the other build files, the unittest/main.c entry,
+    unittest/ssf.vcxproj / .filters, README and _crypto/README.md rows, tools/stack-usage
+    and the hash-cost tools. Vector headers in unittest/_crypto/, generators in
+    unittest/tools/, source data under unittest/tools/acvp_data/slhdsa/.
+
+
+4. ssfx509: SLH-DSA KEYS AND CERTIFICATE SIGNATURES (if D04 (a) or (c); own detailed plan)
+------------------------------------------------------------------------------------------
+  - The twelve OIDs as SubjectPublicKeyInfo algorithms (parameters absent, the BIT STRING
+    the raw pk, its length checked against the set) and as signature algorithms;
+    SSFX509IsKeySLHDSA / IsSigSLHDSA accessors in the form of the ML-DSA ones.
+  - SSFX509VerifySignatureKey gains an SLH-DSA branch: key and signature OIDs the same set,
+    pure SLH-DSA, empty context; a disabled family is an unsupported algorithm (false).
+  - Certificate sizes (1.2) against SSF_X509_CONFIG_MAX_CERT_SIZE and the callers' buffers;
+    whether "f" sets are supported in certificates at all is a point in that plan.
+  - Key Usage: the signature-only rule applied as for ML-DSA.
+
+
+5. ssfcms: SLH-DSA SIGNERS (if D04 (a); own detailed plan)
+---------------------------------------------------------
+  - SignerInfo with an SLH-DSA signatureAlgorithm, with and without signed attributes,
+    attached and detached, through SSFX509VerifySignature.
+  - The streaming verifier: with signed attributes only the content digest is streamed;
+    without them the content is signed, which the module's Begin / Update / End streams
+    (as ssflms does for HSS).
+  - The digest algorithms of 1.3; SHAKE128 as a CMS digest may be new to ssfcms.
+  - SSF_CMS_CONFIG_MAX_DER_LEN against the sizes of 1.3.
+
+
+6. VALIDATION (P02: vectors are one facet)
+------------------------------------------
+6.1 Public vectors (D05)
+  - NIST ACVP SLH-DSA sigVer (valid and modified signatures) and sigGen (signatures that
+    must verify), from usnistgov/ACVP-Server gen-val/json-files; HashSLH-DSA groups skipped
+    unless D03 (b), the skip counted and reported. keyGen only with D01 (b) or (c).
+  - C2SP Wycheproof SLH-DSA files, if published when the task starts.
+  - Converters under unittest/tools/ (gen_acvp_slhdsa.py, ...), each rechecking its data
+    against OpenSSL's SLH-DSA before writing.
+6.2 Spec-derived checks
+  - Each hash-layer function against a plain computation of its [FIPS205] definition in
+    the test (full SHA-256 / SHA-512 / SHAKE256 / HMAC over the concatenated inputs, MGF1
+    written out), for every set, so the PK.seed-block shortcut and ADRS^c are checked
+    independently.
+  - base_2b against a bit-by-bit reference; the WOTS+ checksum on all-zero and all-0xF
+    messages; the idx_tree / idx_leaf masks at their widest (256f: 64 bits).
+  - chain(x, i, s) composed: chain(chain(x, 0, i), i, s) = chain(x, 0, i + s).
+6.3 SSF unit tests of its own
+  - The OpenSSL oracle (host, SSF_CONFIG_HAVE_OPENSSL 1): for each enabled set, keys and
+    signatures from OpenSSL over messages of 0, 1, 64, 1000 bytes and 1 MB, contexts of 0,
+    1 and 255 bytes; SSF accepts; one-shot and streaming agree in every chunking.
+  - Verify refuses: R, a FORS secret value, a FORS path node, a WOTS+ chain value and an
+    XMSS path node of every layer changed; each byte of pk, of the message and of the
+    context changed (sampled for long fields); every wrong length (one short, one long,
+    another set's length); a signature for another set or another context.
+  - Stream binding: a public key or signature changed after Begin is refused at End.
+  - DBC: NULLs, out-of-range and disabled sets, context of 256 bytes.
+  - Stack painting under qemu confirms the stack target (section 7).
+6.4 Strength of the tests
+  - Seeded defects in ssfslhdsa.c, one at a time (cms_audit.txt A03): checksum dropped,
+    chain bound off by one, a wrong ADRS type or a field not cleared by setTypeAndClear,
+    path bit order swapped, md split off by one bit, the idx_tree mask wrong, the category
+    3 / 5 hash choice swapped, PK.seed padding wrong; every one must be caught.
+  - libFuzzer on Verify and the streaming form under ASan + UBSan.
+6.5 Portability: big-endian (mips, powerpc) and 32-bit (i686, armhf) qemu runs, m68k for
+    alignment; config-matrix rows for each family alone and both.
+6.6 Integration tests (D04): OpenSSL-generated SLH-DSA certificates and chains (and mixed
+    chains); OpenSSL-produced SignedData with SLH-DSA signers, differential against
+    CMS_verify with the cms_audit.txt harness; the CMS stream in every chunking.
+6.7 A security and correctness audit in the lms_audit.txt form (slhdsa_audit.txt) closes
+    the module and each integration.
+
+
+7. ROUGH SIZE, STACK AND SPEED (estimates; measured in the measurements task)
+------------------------------------------------------------------------------
+  Flash      : verify, one family 2-4 KB; both families 3-5 KB (ssfsha2, ssfhmac and ssfsha3
+               counted separately). Signing and key generation, if built, about 1-2 KB more.
+  Stack      : verify under 1 KB plus the hash contexts (a SHA-512 context is about 220 B,
+               kept twice for the PK.seed copy); the streaming context holds the H_msg state.
+  Speed      : hash calls per verification, SHA2 family, one compression each with the
+               PK.seed shortcut (SHA-256 unless noted):
+                 128s about 2,200       128f about 6,300
+                 192s about 2,700 + 370 SHA-512        192f about 8,000 + 400 SHA-512
+                 256s about 4,000 + 500 SHA-512        256f about 8,900 + 300 SHA-512
+               The "s" sets verify about three times faster than the "f" sets. For
+               comparison LMS SHA-256 M32 W4 H10 is about 550 compressions. Cortex-M4 cycles
+               from instruction counts in the measurements task.
+               If signing is built (D01 (b) / (c)), per signature: 128s about 2 M
+               compressions (seconds to tens of seconds on a 100 MHz MCU), 128f about 0.1 M;
+               key generation 128s about 0.3 M, 128f under 5 k.
+  Bytes      : pk 32 / 48 / 64; signature 7,856 to 49,856 (1.1).
+
+
+8. TASKS
+--------
+  SLHDSA-T01 Skeleton, wiring, hash layer, WOTS+
+             Module files, opt header, build / main.c wiring; ADRS and ADRS^c, toInt,
+             toByte, base_2b; F, H, T_l, H_msg for SHA2 (both categories) and SHAKE with the
+             PK.seed shortcut; chain and wots_pkFromSig; spec-derived checks (6.2). TDD.
+  SLHDSA-T02 Verification
+             xmss_pkFromSig, ht_verify, fors_pkFromSig, slh_verify_internal; Verify and the
+             streaming form with its binding; ACVP sigVer / sigGen, the OpenSSL oracle, the
+             refusal tests of 6.3, fuzzing.
+  SLHDSA-T03 Portability, measurements, documentation and module audit
+             Cross targets; flash per family, stack, hash calls and instruction counts per
+             set; config-matrix rows; ssfslhdsa.md (API, sets, sizes, cost, "implements
+             FIPS 205", "verify only"), README rows, every doc example compiles; seeded
+             defects (6.4); slhdsa_audit.txt.
+  SLHDSA-T04 ssfx509: SLH-DSA keys and certificate signatures (section 4; own approval)
+  SLHDSA-T05 ssfcms: SLH-DSA signers (section 5; own approval)
+  Order: T01 -> T02 -> T03 -> T04 -> T05.
+  Approval: one detailed plan (U-numbered points) covers T01..T03 and is approved before
+  T01 starts. T04 and T05 each get their own detailed plan and approval.
+  Commits: one per task, by pathspec; spot checks during a task, the full suite when asked.
+
+
+9. OUT OF SCOPE / DEFERRED
+--------------------------
+  - SLH-DSA in TLS (1.4).
+  - HashSLH-DSA, unless D03 (b).
+  - Key generation and signing, unless D01 (b) or (c).
+  - SLH-DSA private keys in ssfpkey / ssfpem, and SLH-DSA in the certificate and CSR
+    generator.
+  - SPHINCS+ round-3 forms (the "robust" variant, pre-FIPS hashing): not FIPS 205.
+  - Any target-specific SHA-256 or Keccak code (the speed of verification is the speed of
+    ssfsha2's compression function).
+
+
+10. OPEN QUESTIONS
+------------------
+  Q1 Which signer produces the SLH-DSA signatures SSF will check (an HSM, OpenSSL 3.5+ on a
+     build server), and with which sets? Decides D02's defaults in practice (survey Q4).
+  Q2 [X509] and [CMS] numbers and texts: confirm against the published RFCs when T04 and T05
+     start (recalled as RFC 9909 and RFC 9814).
+  Q3 Are "f" sets wanted in certificates or CMS at all (17 to 50 KB per signature), or only
+     "s" sets there, with "f" sets for raw verification?
+  Q4 CNSA 2.0 does not list SLH-DSA; NIST and BSI do. If CNSA 2.0 matters to a user, LMS
+     (ssflms) remains its hash-based choice.

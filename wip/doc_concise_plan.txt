@@ -1,0 +1,86 @@
+Module doc conciseness pass
+===========================
+
+Goal: make each module doc's interface quick to understand. Template: docs/_crypto/ssfhmac.md
+(commit 4814104; before/after: git show 4814104). Mechanical part already applied to every
+doc in 22bd5d6 (Functions before Definitions in API Summary, "e.g." column removed).
+
+Out of scope for now: docs/_crypto/ssfmldsa.md, docs/_crypto/ssfslhdsa.md (module work in
+progress).
+
+Rules
+-----
+
+R1  Keep the structure. Section order stays: intro, Dependencies, Notes, Configuration,
+    Resources, API Summary (Functions, then Definitions/Types), Function Reference, Test Data,
+    plus any module-specific sections where they already are. Keep the nav bar in step.
+
+R2  Every function keeps its parameter table (Parameter | Direction | Type | Description) and a
+    Returns line, even for one parameter. Cut wording inside cells, never the table.
+    Cells: "Key. Non-`NULL`." not "Pointer to the HMAC key. Must not be `NULL`."
+
+R3  Say each fact once, where a reader looks for it. A parameter contract lives in the
+    parameter table; Notes only hold rules that span functions or are not about one parameter.
+    Use links instead of repeating.
+
+R4  Notes are short rules, one or two lines each, the rule first. Keep the reason only as a
+    clause when it changes what the caller does ("to avoid a timing leak"). Bold the lead of a
+    rule only when it is a must-do.
+
+R5  Remove maintainer-only content from user docs: audit IDs (AUDITn X-n), "code not reached by
+    the unit tests", future-proofing remarks, implementation history, how a value was derived.
+    Keep anything a caller needs to use the module correctly or safely.
+
+R6  Repeated lists of variants and sizes become one small table, linked from where it was
+    repeated.
+
+R7  Intro: one or two sentences: what the module does and which standard. Do not list what the
+    Functions table already lists.
+
+R8  Returns: one short line ("always `true`; invalid arguments trap via `SSF_REQUIRE`").
+    Function description: one or two sentences.
+
+R9  Configuration: one row per option; costs go in the row in one sentence, not in Notes.
+
+R10 Test Data: short bullets naming the sources and data headers; drop generator script paths.
+
+R11 Examples: keep the code; trim comments that restate the code. Every doccheck marker stays
+    correct; compiled blocks keep compiling.
+
+R12 Anchors: never remove or rename an anchor that anything links to (grep all tracked .md
+    files). Heading text changes alter auto anchors, so check those too.
+
+R13 Accuracy: any rule you keep or reword must match the header and source. If the old doc is
+    wrong, fix it and report it.
+
+R14 Functions split over several API Summary subsections (ssfasn1, ssfx509): put the function
+    subsections ahead of the constant/type subsections.
+
+R15 Each doc must pass tools/doccheck/run.sh <doc> and tools/linkcheck/linkcheck.py.
+
+Target: roughly 40-50% fewer words, nothing about the interface lost.
+
+Status
+------
+
+ssfhmac: done (4814104). Mechanical pass: done (22bd5d6). Prose pass: done in 8 batches
+(99bd9f4, c29da67, b13b5e1, 2bb12d1, 08818c6, 8ab8678, 7c50b47, a2be43c). 72 docs: 233096 to
+146548 words (-37%). doccheck: 995 compiled, 0 failed. linkcheck: 0 broken.
+
+Follow-ups
+----------
+
+F1  ssfmldsa.md, ssfslhdsa.md: apply the template once their module work lands.
+F2  R2 gaps: ssfbn and ssflms have no Function Reference / parameter tables (grouped prose);
+    ssfawsprov's builder/parser group has prototypes only; ssfasn1 shares one parameter table
+    per function group.
+F3  Code issues found by the pass (docs now describe the code as it is):
+    - ssfvted.c:366 SSFVTEdSet: cmdStrSize == lineSize with no NUL leaves line unterminated;
+      the strlen that follows reads past the buffer.
+    - _opt/ssfcfg_opt.h defines SSF_MAX_CFG_RAM_SECTORS only for RAM storage, but Read/Write
+      check it in every build.
+    - SSF_ASN1_CONFIG_MAX_OID_ARCS and SSF_X25519_CONFIG_ENABLE are read by no source file.
+    - unittest/_ui/ssfargv_ut.c:385 comment says "\/" is an error; it is a valid escape.
+F4  Cuts to confirm: ssftls ComputeFinished baseKey no longer mentions PSK binders; ssfprng
+    note on seed output before 2026-11-18; ssfmlkem Implementation notes section; ssfx509
+    "verification steps 5 and 8" taken from the doc's step list, not checked in code.

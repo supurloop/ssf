@@ -3120,11 +3120,50 @@ static void _UTQueueRecord(const uint8_t *rec, size_t len)
     _utFakeInLen += len;
 }
 
+/* exporter_master_secret (RFC 8448 3: {server} derive secret "tls13 exp master") */
+static const uint8_t _utR8ExpMaster[32] = {
+    0xfe, 0x22, 0xf8, 0x81, 0x17, 0x6e, 0xda, 0x18, 0xeb, 0x8f, 0x44, 0x52,
+    0x9e, 0x67, 0x92, 0xc5, 0x0c, 0x9a, 0x3f, 0x89, 0x45, 0x2f, 0x68, 0xd8,
+    0xae, 0x31, 0x1b, 0x43, 0x09, 0xd3, 0xcf, 0x50
+};
+/* TLS-Exporter (RFC 8446 7.5) over _utR8ExpMaster, from Python hmac and OpenSSL TLS13-KDF: */
+/* RFC 9190 2.3 Key_Material, label "EXPORTER_EAP_TLS_Key_Material", context 0x0D, 128 bytes */
+static const uint8_t _utR8ExpKeyMaterial[128] = {
+    0x6a, 0x98, 0x20, 0x17, 0x51, 0x68, 0x8a, 0x24, 0x15, 0xeb, 0xec, 0x9d,
+    0x52, 0x3b, 0xd8, 0x0b, 0x89, 0xbd, 0xc3, 0x3b, 0x3c, 0xf1, 0x0b, 0xf4,
+    0xaa, 0x68, 0xaa, 0xe6, 0x52, 0xc8, 0x84, 0xaa, 0x67, 0xbc, 0xd2, 0xf3,
+    0xdc, 0x94, 0x44, 0x56, 0x6a, 0xa0, 0x29, 0x10, 0x43, 0x8f, 0x74, 0xe9,
+    0x6b, 0xf3, 0x69, 0x37, 0xfe, 0xd6, 0x50, 0x18, 0xf4, 0xdc, 0xf6, 0xe9,
+    0x14, 0x34, 0x45, 0x8c, 0x23, 0xdf, 0xee, 0x32, 0xa6, 0x0f, 0x86, 0xca,
+    0xda, 0xb4, 0x4a, 0x6a, 0x1c, 0xdf, 0x4b, 0xe3, 0x18, 0xc2, 0x75, 0x2e,
+    0x13, 0xe2, 0x2c, 0x1c, 0x50, 0xfc, 0xa5, 0x95, 0xb6, 0x0d, 0x74, 0x56,
+    0x0c, 0x56, 0x6a, 0xf3, 0xd4, 0x2d, 0xb0, 0xac, 0x42, 0x8a, 0x81, 0x5c,
+    0x50, 0x41, 0xbc, 0x5e, 0x12, 0x92, 0xdd, 0x13, 0xdf, 0x7b, 0xe3, 0x0a,
+    0xa0, 0x81, 0x9e, 0x7f, 0x41, 0x55, 0xe2, 0x26
+};
+/* RFC 9190 2.3 Method-Id, label "EXPORTER_EAP_TLS_Method-Id", context 0x0D, 64 bytes */
+static const uint8_t _utR8ExpMethodId[64] = {
+    0x81, 0x78, 0x41, 0x6b, 0x81, 0xbb, 0x7d, 0x9a, 0xcb, 0x01, 0x15, 0x75,
+    0xac, 0xdd, 0xe7, 0x05, 0xb2, 0x9b, 0x91, 0x3d, 0xf0, 0x42, 0x99, 0xf3,
+    0x4a, 0x06, 0x67, 0x58, 0x00, 0x30, 0x2f, 0x60, 0x6a, 0xe6, 0x9e, 0xc1,
+    0xe9, 0x95, 0xf4, 0x0e, 0xd6, 0x3f, 0xae, 0xd8, 0x4f, 0x9f, 0xa7, 0x75,
+    0xd2, 0x45, 0x31, 0xe5, 0xcd, 0x8a, 0x96, 0xe2, 0xc1, 0xeb, 0x11, 0x92,
+    0x7f, 0x9f, 0xf8, 0xbf
+};
+/* Label "test label", no context, 32 bytes */
+static const uint8_t _utR8ExpNoContext[32] = {
+    0xa7, 0x6e, 0x55, 0x27, 0xed, 0x02, 0xa1, 0x41, 0x4c, 0x9c, 0xa9, 0xb7,
+    0x9c, 0x31, 0x8e, 0x17, 0xd2, 0xe7, 0xc6, 0xf3, 0x61, 0x9e, 0x41, 0x16,
+    0xbc, 0xf4, 0xd2, 0xb8, 0xb6, 0x41, 0xfd, 0x88
+};
+
 /* --------------------------------------------------------------------------------------------- */
 /* RFC 8448 3 Simple 1-RTT Handshake replay.                                                     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFTLSCUTRfc8448Simple(void)
 {
+    static const uint8_t eapType[1] = { 0x0Du };   /* EAP-TLS Type-Code (RFC 9190 2.3) */
+    static uint8_t exp[128];
     SSFTLSCSession_t *s = &_utSession2;
     SSFNetTransport_t *t = &s->transport;
     SSFNetIOResult_t r = SSF_NET_IO_WANT_READ;
@@ -3152,6 +3191,7 @@ static void _SSFTLSCUTRfc8448Simple(void)
     SSF_ASSERT(memcmp(&_utFakeOut[5], _utR8ClientHello, sizeof(_utR8ClientHello)) == 0);
     SSF_ASSERT(SSFTLSCGetHandshakeState(s) == SSF_TLSC_HS_RECV_SH);
     SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
+    SSF_ASSERT(SSFTLSCExportKeyingMaterial(s, "test label", NULL, 0, exp, 32u) == false);
 
     /* ---- ServerHello, then the protected flight: handshake secrets, then completion ---- */
     _UTQueueRecord(_utR8ShRecord, sizeof(_utR8ShRecord));
@@ -3173,6 +3213,22 @@ static void _SSFTLSCUTRfc8448Simple(void)
     SSF_ASSERT((s->cipherSuite == SSF_TLS_CS_AES_128_GCM_SHA256) && (s->hashLen == 32u));
     SSF_ASSERT(memcmp(s->clientAppTrafficSecret, _utR8CApTraffic, 32u) == 0);
     SSF_ASSERT(memcmp(s->serverAppTrafficSecret, _utR8SApTraffic, 32u) == 0);
+
+    /* ---- Exporter (RFC 8446 7.5): the trace's exporter secret, EAP-TLS key material ---- */
+    SSF_ASSERT(memcmp(s->exporterMasterSecret, _utR8ExpMaster, 32u) == 0);
+    SSF_ASSERT(SSFTLSCExportKeyingMaterial(s, "EXPORTER_EAP_TLS_Key_Material", eapType,
+                                           sizeof(eapType), exp, 128u));
+    SSF_ASSERT(memcmp(exp, _utR8ExpKeyMaterial, 128u) == 0);
+    SSF_ASSERT(SSFTLSCExportKeyingMaterial(s, "EXPORTER_EAP_TLS_Method-Id", eapType,
+                                           sizeof(eapType), exp, 64u));
+    SSF_ASSERT(memcmp(exp, _utR8ExpMethodId, 64u) == 0);
+    SSF_ASSERT(SSFTLSCExportKeyingMaterial(s, "test label", NULL, 0, exp, 32u));
+    SSF_ASSERT(memcmp(exp, _utR8ExpNoContext, 32u) == 0);
+    SSF_ASSERT(SSFTLSCExportKeyingMaterial(s, "test label", eapType, 0, exp, 32u));
+    SSF_ASSERT(memcmp(exp, _utR8ExpNoContext, 32u) == 0);  /* Empty context same as absent */
+    SSF_ASSERT(SSFTLSCExportKeyingMaterial(s, "EXPORTER_EAP_TLS_Key_Material", eapType,
+                                           sizeof(eapType), exp, 64u));
+    SSF_ASSERT(memcmp(exp, _utR8ExpKeyMaterial, 64u) != 0);   /* The length is an input */
 
     /* ---- The client's Finished record, after the ClientHello and compatibility CCS ---- */
     off = _UTOutRecordLen(0u);
@@ -3209,6 +3265,9 @@ static void _SSFTLSCUTRfc8448Simple(void)
     r = t->recv(t, buf, sizeof(buf), &n);
     SSF_ASSERT((r == SSF_NET_IO_CLOSED) && (n == 0u));
     SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s));
+    /* The connection is over: the exporter secret is wiped with the others */
+    SSF_ASSERT(_SSFTLSCUTIsZero(s->exporterMasterSecret, sizeof(s->exporterMasterSecret)));
+    SSF_ASSERT(SSFTLSCExportKeyingMaterial(s, "test label", NULL, 0, exp, 32u) == false);
     t->close(t);
     SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
     SSFTLSCDeInit(s);
@@ -4101,6 +4160,7 @@ static void _UTSessionWiped(const SSFTLSCSession_t *s)
     SSF_ASSERT(_UTZero(s->serverHsTrafficSecret, sizeof(s->serverHsTrafficSecret)));
     SSF_ASSERT(_UTZero(s->clientAppTrafficSecret, sizeof(s->clientAppTrafficSecret)));
     SSF_ASSERT(_UTZero(s->serverAppTrafficSecret, sizeof(s->serverAppTrafficSecret)));
+    SSF_ASSERT(_UTZero(s->exporterMasterSecret, sizeof(s->exporterMasterSecret)));
     SSF_ASSERT(_UTZero(s->hsBuf, sizeof(s->hsBuf)));
     SSF_ASSERT((!s->sendStateInited) && (!s->recvStateInited));
 }
@@ -6842,6 +6902,75 @@ static void _SSFTLSCUTMldsa(void)
 }
 #endif /* SSF_TLSC_CONFIG_MLDSA */
 
+/* --------------------------------------------------------------------------------------------- */
+/* Exporter with SHA-384, at the largest length, and its preconditions.                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCUTExporter(void)
+{
+    /* TLS-Exporter (RFC 8446 7.5) over secret bytes 0x00..0x2F with SHA-384, from Python hmac */
+    static const uint8_t keyMaterial384[128] = {
+        0xbc, 0xd8, 0x4f, 0x94, 0x8e, 0xc2, 0x76, 0x4f, 0x1e, 0x60, 0xfb, 0x85,
+        0x11, 0xcc, 0x3b, 0xfc, 0xaa, 0x2b, 0xdd, 0x5b, 0x3f, 0x90, 0x58, 0x5d,
+        0x3c, 0xfa, 0xce, 0xb8, 0x3c, 0x4a, 0x61, 0x68, 0xb7, 0xc0, 0x15, 0x1e,
+        0x32, 0x71, 0x80, 0xec, 0x42, 0x8e, 0x6d, 0xba, 0x90, 0x0a, 0x16, 0x4a,
+        0xea, 0x86, 0x94, 0xd2, 0xfd, 0x23, 0xf5, 0x9f, 0x1b, 0xc9, 0x75, 0xcf,
+        0x4e, 0xff, 0x60, 0x10, 0x8d, 0x9e, 0xc6, 0xcc, 0x2e, 0xd5, 0x23, 0x5d,
+        0x32, 0x5f, 0xa0, 0x66, 0x44, 0xa2, 0xfe, 0xcc, 0x07, 0x30, 0x70, 0xbe,
+        0xf3, 0x33, 0x3e, 0xf8, 0x82, 0x60, 0x41, 0x40, 0xb6, 0x5f, 0x9f, 0xce,
+        0x38, 0x24, 0xa2, 0xb4, 0x72, 0x42, 0xf9, 0xae, 0x22, 0xc3, 0xfd, 0x66,
+        0xbc, 0x27, 0xb9, 0xc6, 0xf5, 0x49, 0x5e, 0x2f, 0xc0, 0xc3, 0x0a, 0xee,
+        0x9e, 0x4f, 0xa2, 0x7b, 0x84, 0x97, 0x56, 0x42
+    };
+    /* The last 16 of 255 bytes for label "x", no context */
+    static const uint8_t maxTail384[16] = {
+        0x23, 0xaf, 0x0c, 0x9d, 0x78, 0xdc, 0xac, 0xe4, 0x41, 0xb5, 0xff, 0xf5,
+        0x5c, 0xc7, 0x05, 0x6a
+    };
+    static const uint8_t eapType[1] = { 0x0Du };
+    static char longLabel[251];
+    static uint8_t exp[256];
+    SSFTLSCSession_t *s = &_utSession2;
+    SSFNetTransport_t *t = &s->transport;
+    uint8_t i;
+
+    _UTAppSession(s);
+    s->hash = SSF_HMAC_HASH_SHA384;
+    s->hashLen = 48u;
+    for (i = 0; i < 48u; i++) s->exporterMasterSecret[i] = i;
+
+    /* ---- SHA-384 key material, and the largest output ---- */
+    SSF_ASSERT(SSFTLSCExportKeyingMaterial(s, "EXPORTER_EAP_TLS_Key_Material", eapType,
+                                           sizeof(eapType), exp, 128u));
+    SSF_ASSERT(memcmp(exp, keyMaterial384, sizeof(keyMaterial384)) == 0);
+    memset(exp, 0xA5, sizeof(exp));
+    SSF_ASSERT(SSFTLSCExportKeyingMaterial(s, "x", NULL, 0, exp, 255u));
+    SSF_ASSERT(memcmp(&exp[255u - 16u], maxTail384, sizeof(maxTail384)) == 0);
+    SSF_ASSERT(exp[255] == 0xA5u);                                     /* Nothing past outLen */
+
+    /* ---- A label of 249 characters is the longest ---- */
+    memset(longLabel, 'a', sizeof(longLabel));
+    longLabel[249] = '\0';
+    SSF_ASSERT(SSFTLSCExportKeyingMaterial(s, longLabel, NULL, 0, exp, 32u));
+
+    /* ---- DBC ---- */
+    longLabel[249] = 'a';
+    longLabel[250] = '\0';
+    SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(s, longLabel, NULL, 0, exp, 32u));
+    SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(NULL, "x", NULL, 0, exp, 32u));
+    SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(s, NULL, NULL, 0, exp, 32u));
+    SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(s, "x", NULL, 1u, exp, 32u));
+    SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(s, "x", NULL, 0, NULL, 32u));
+    SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(s, "x", NULL, 0, exp, 0u));
+    SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(s, "x", NULL, 0, exp, 256u));
+    {
+        static SSFTLSCSession_t blank;
+
+        SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(&blank, "x", NULL, 0, exp, 32u));
+    }
+    t->close(t);
+    SSFTLSCDeInit(s);
+}
+
 #if _UT_TLSC_P256_CLIENT && (SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME == 1)
 /* --------------------------------------------------------------------------------------------- */
 /* Writes a self-signed P-256 serverAuth certificate naming sanStr to out; returns its length.   */
@@ -7013,6 +7142,7 @@ void SSFTLSCUnitTest(void)
     _SSFTLSCUTSchemeMatchesKey();
     _SSFTLSCUTSaveLeafKey();
     _SSFTLSCUTChainAlert();
+    _SSFTLSCUTExporter();
 #if _UT_TLSC_P256_CLIENT && (SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME == 1)
     _SSFTLSCUTNoServerName();
 #endif

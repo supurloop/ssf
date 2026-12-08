@@ -1606,6 +1606,11 @@ static bool _SSFTLSCDeriveAppKeys(SSFTLSCSession_t *s, const uint8_t *handshakeS
                        "s ap traffic", transcriptHash, s->hashLen,
                        s->serverAppTrafficSecret, s->hashLen);
 
+    /* Exporter master secret, kept for SSFTLSCExportKeyingMaterial() */
+    SSFTLSDeriveSecret(s->hash, masterSecret, s->hashLen,
+                       "exp master", transcriptHash, s->hashLen,
+                       s->exporterMasterSecret, s->hashLen);
+
     /* Set up server application traffic keys for receiving; client send keys follow Finished */
     SSFTLSDeriveTrafficKeys(s->hash, s->serverAppTrafficSecret, s->hashLen,
                             key, s->keyLen, iv, SSF_TLS_IV_SIZE);
@@ -3753,6 +3758,8 @@ static void _SSFTLSCWipeKeys(SSFTLSCSession_t *s)
                       sizeof(s->clientAppTrafficSecret));
     _SSF_TLSC_SCRUB_N("serverAppTrafficSecret", s->serverAppTrafficSecret,
                       sizeof(s->serverAppTrafficSecret));
+    _SSF_TLSC_SCRUB_N("exporterMasterSecret", s->exporterMasterSecret,
+                      sizeof(s->exporterMasterSecret));
     _SSF_TLSC_SCRUB_N("hsBuf", s->hsBuf, sizeof(s->hsBuf));
     _SSF_TLSC_SCRUB_N("ioCtx", &s->ioCtx, sizeof(s->ioCtx));
     _SSF_TLSC_SCRUB_N("cryptoWork", &s->cryptoWork, sizeof(s->cryptoWork));
@@ -4556,6 +4563,50 @@ void SSFTLSCSetNoServerName(SSFTLSCSession_t *session, bool allow)
     session->allowNoServerName = allow;
 }
 #endif /* SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if outLen bytes of TLS-Exporter keying material were written to out, else false. */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFTLSCExportKeyingMaterial(SSFTLSCSession_t *session, const char *labelStr,
+                                 const uint8_t *contextOpt, size_t contextLen, uint8_t *out,
+                                 size_t outLen)
+{
+    SSFTLSTranscript_t th = { 0 };
+    uint8_t emptyHash[SSF_TLS_MAX_HASH_SIZE];
+    uint8_t contextHash[SSF_TLS_MAX_HASH_SIZE];
+    uint8_t secret[SSF_TLS_MAX_HASH_SIZE];
+    size_t labelLen;
+
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(session->magic == SSF_TLSC_MAGIC);
+    SSF_REQUIRE(labelStr != NULL);
+    SSF_REQUIRE(SSFStrLen(labelStr, SSF_TLSC_EXPORT_MAX_LABEL_LEN + 1u, &labelLen));
+    SSF_REQUIRE((contextOpt != NULL) || (contextLen == 0u));
+    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE((outLen >= 1u) && (outLen <= SSF_TLSC_EXPORT_MAX_OUT_LEN));
+
+    /* Is the handshake not complete, so that there is no exporter secret? */
+    if (session->hsState != SSF_TLSC_HS_COMPLETE)
+    {
+        /* Yes */
+        return false;
+    }
+
+    /* Hash("") and Hash(context_value); an absent context is an empty one */
+    SSFTLSTranscriptInit(&th, session->hash);
+    SSFTLSTranscriptHash(&th, emptyHash, sizeof(emptyHash));
+    SSFTLSTranscriptUpdate(&th, contextOpt, contextLen);
+    SSFTLSTranscriptHash(&th, contextHash, sizeof(contextHash));
+    SSFTLSTranscriptDeInit(&th);
+
+    /* HKDF-Expand-Label(Derive-Secret(Secret, label, ""), "exporter", Hash(context), len) */
+    SSFTLSDeriveSecret(session->hash, session->exporterMasterSecret, session->hashLen, labelStr,
+                       emptyHash, session->hashLen, secret, session->hashLen);
+    SSFTLSHkdfExpandLabel(session->hash, secret, session->hashLen, "exporter", contextHash,
+                          session->hashLen, out, outLen);
+    _SSF_TLSC_SCRUB(secret);
+    return true;
+}
 
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
 /* --------------------------------------------------------------------------------------------- */

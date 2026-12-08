@@ -406,6 +406,19 @@ Flash counts ssftlsc only; ssftls, ssfx509 and the crypto modules it uses add th
   `SSFTLSCSetALPN()`), or NULL if it chose none or the handshake is not complete: the choice
   arrives before the server is authenticated, so it is reported only once `pollOpen()` has
   succeeded. Cleared when the connection closes and when `SSFTLSCSetALPN()` is called.
+- `SSFTLSCExportKeyingMaterial(session, labelStr, contextOpt, contextLen, out, outLen)` writes
+  `outLen` bytes of TLS-Exporter keying material (RFC 8446 7.5):
+  `HKDF-Expand-Label(Derive-Secret(exporter_master_secret, labelStr, ""), "exporter",
+  Hash(context), outLen)`. Returns false, writing nothing, unless the handshake is complete
+  (`SSFTLSCGetHandshakeState()` is `_COMPLETE`); the exporter secret is wiped when the connection
+  ends (a peer close_notify or alert, a failure, or `close()`), so export before then. An absent
+  context (`contextOpt` NULL, `contextLen` 0) and an empty one give the same output, as RFC 8446
+  7.5 asks. The output depends on `outLen`: ask for the whole length a protocol defines, then
+  split it. `labelStr` is at most `SSF_TLSC_EXPORT_MAX_LABEL_LEN` (249) characters and `outLen` 1
+  to `SSF_TLSC_EXPORT_MAX_OUT_LEN` (255) bytes; anything else asserts. EAP-TLS (RFC 9190 2.3)
+  exports 128 bytes with label `EXPORTER_EAP_TLS_Key_Material` and the one-byte context 0x0D (the
+  EAP-TLS Type-Code): the MSK is the first 64 bytes and the EMSK the last 64. The session keeps
+  the hash-length exporter secret (48 bytes of RAM at most).
 - `SSFTLSCSetTrace(session, traceFnOpt, traceCtxOpt)` sets an optional per-connection trace
   callback; a NULL `traceFnOpt` disables tracing.
 - `SSFTLSCGetHandshakeState(session)` returns the current handshake state. `_SEND_CH` lasts until

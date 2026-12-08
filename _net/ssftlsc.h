@@ -212,6 +212,7 @@ typedef struct SSFTLSCSession
     uint8_t serverHsTrafficSecret[SSF_TLS_MAX_HASH_SIZE];
     uint8_t clientAppTrafficSecret[SSF_TLS_MAX_HASH_SIZE];
     uint8_t serverAppTrafficSecret[SSF_TLS_MAX_HASH_SIZE];
+    uint8_t exporterMasterSecret[SSF_TLS_MAX_HASH_SIZE];
 
     /* Record encryption state (send/recv) */
     SSFTLSRecordState_t sendState;
@@ -338,6 +339,15 @@ void SSFTLSCSetNoServerName(SSFTLSCSession_t *session, bool allow);
     typedef char SSF_TLSC_CONFIG_ALLOW_NO_SERVER_NAME_is_0_no_name_mode_compiled_out[-1]; \
     } while (0)
 #endif
+
+/* Longest exporter label and output accepted by SSFTLSCExportKeyingMaterial() */
+#define SSF_TLSC_EXPORT_MAX_LABEL_LEN (249u)
+#define SSF_TLSC_EXPORT_MAX_OUT_LEN (255u)
+
+/* Exports outLen bytes of keying material (RFC 8446 7.5) once the handshake is complete */
+bool SSFTLSCExportKeyingMaterial(SSFTLSCSession_t *session, const char *labelStr,
+                                 const uint8_t *contextOpt, size_t contextLen, uint8_t *out,
+                                 size_t outLen);
 
 /* Sets, or clears with all NULL / 0, the client certificate chain and key for mutual TLS */
 bool SSFTLSCSetClientCert(SSFTLSCSession_t *session, const uint8_t *const *chainDerOpt,

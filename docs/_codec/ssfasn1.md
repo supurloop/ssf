@@ -193,14 +193,7 @@ Context-tag macros, `n` in `[0, 30]`:
 
 <a id="decoder-params"></a>
 
-Every decoder takes `cursor`, and all but `PeekTag` and `IsEmpty` take `next`. The tables
-below list only each function's other parameters. Output pointers must be non-`NULL` unless
-named `...Opt`.
-
-| Parameter | Direction | Type | Description |
-|-----------|-----------|------|-------------|
-| `cursor` | in | `const SSFASN1Cursor_t *` | Where to decode. Non-`NULL`. |
-| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element; written only on success. Non-`NULL`. |
+Decoders read at `cursor` and write `next` only on success ([Notes](#notes)).
 
 <a id="ssfasn1decgettlv"></a>
 ```c
@@ -212,11 +205,13 @@ Reads the TLV at `cursor`, whatever its tag.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `tagOut` | out | `uint16_t *` | Tag |
-| `valueOut` | out | `const uint8_t **` | Value, pointing into the input |
-| `valueLenOut` | out | `uint32_t *` | Value length |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `tagOut` | out | `uint16_t *` | Tag. Non-`NULL`. |
+| `valueOut` | out | `const uint8_t **` | Value, pointing into the input. Non-`NULL`. |
+| `valueLenOut` | out | `uint32_t *` | Value length. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` on malformed DER, including tag `0x00`.
+**Returns:** `true` on success; `false` on an empty cursor or malformed DER, including tag `0x00`.
 
 <a id="ssfasn1decopenconstructed"></a>
 ```c
@@ -228,8 +223,10 @@ whole element (`next`).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
 | `expectedTag` | in | `uint16_t` | A constructed tag (`SSF_ASN1_CONSTRUCTED` set), e.g. `SSF_ASN1_TAG_SEQUENCE`; a primitive tag traps |
-| `inner` | out | `SSFASN1Cursor_t *` | Cursor over the contents |
+| `inner` | out | `SSFASN1Cursor_t *` | Cursor over the contents. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` on a tag mismatch or malformed DER.
 
@@ -242,10 +239,10 @@ fits, so still check the decoder that follows.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `tagOut` | out | `uint16_t *` | Tag |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `tagOut` | out | `uint16_t *` | Tag. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` if the cursor is empty or the tag and length cannot be
-read.
+**Returns:** `true` on success; `false` if the cursor is empty or the tag and length cannot be read.
 
 **Example (OPTIONAL field):**
 
@@ -274,7 +271,8 @@ Skips one TLV; [`SSFASN1DecGetTLV()`](#ssfasn1decgettlv) without the outputs.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `cursor`, `next` | | | [Common](#decoder-params) only |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` on malformed DER.
 
@@ -334,9 +332,6 @@ while (!SSFASN1DecIsEmpty(&inner))
 
 ### [↑](#functions-decode-prim) Primitive Decoders
 
-Each also takes [`cursor` and `next`](#decoder-params) and returns `false` on a wrong tag or
-any non-DER encoding.
-
 <a id="ssfasn1decgetbool"></a>
 ```c
 bool SSFASN1DecGetBool(const SSFASN1Cursor_t *cursor, bool *valOut, SSFASN1Cursor_t *next);
@@ -344,9 +339,12 @@ bool SSFASN1DecGetBool(const SSFASN1Cursor_t *cursor, bool *valOut, SSFASN1Curso
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `valOut` | out | `bool *` | Value |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `valOut` | out | `bool *` | Value. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` also for a value byte other than `0x00` or `0xFF`.
+**Returns:** `true` on success; `false` on a wrong tag, malformed DER, or a value other than one
+`0x00` or `0xFF` byte.
 
 <a id="ssfasn1decgetint"></a>
 ```c
@@ -358,10 +356,13 @@ Returns the INTEGER's DER body: two's complement, big-endian. Negative values ar
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `intBufOut` | out | `const uint8_t **` | Body, pointing into the input |
-| `intLenOut` | out | `uint32_t *` | Body length, `≥ 1` |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `intBufOut` | out | `const uint8_t **` | Body, pointing into the input. Non-`NULL`. |
+| `intLenOut` | out | `uint32_t *` | Body length, `≥ 1`. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` also for an empty or non-minimal body.
+**Returns:** `true` on success; `false` on a wrong tag, malformed DER, or an empty or non-minimal
+body.
 
 <a id="ssfasn1decgetuint"></a>
 ```c
@@ -373,10 +374,13 @@ Returns a non-negative INTEGER's big-endian magnitude, without the `0x00` sign b
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `uintBufOut` | out | `const uint8_t **` | Magnitude, pointing into the input |
-| `uintLenOut` | out | `uint32_t *` | Magnitude length, `≥ 1` |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `uintBufOut` | out | `const uint8_t **` | Magnitude, pointing into the input. Non-`NULL`. |
+| `uintLenOut` | out | `uint32_t *` | Magnitude length, `≥ 1`. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` also for an empty, non-minimal or negative INTEGER.
+**Returns:** `true` on success; `false` on a wrong tag, malformed DER, or an empty, non-minimal or
+negative INTEGER.
 
 <a id="ssfasn1decgetintu64"></a>
 ```c
@@ -386,10 +390,12 @@ bool SSFASN1DecGetIntU64(const SSFASN1Cursor_t *cursor, uint64_t *valOut,
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `valOut` | out | `uint64_t *` | Value |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `valOut` | out | `uint64_t *` | Value. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` also for an empty, non-minimal or negative INTEGER, or
-one above `UINT64_MAX`.
+**Returns:** `true` on success; `false` on a wrong tag, malformed DER, an empty, non-minimal or
+negative INTEGER, or one above `UINT64_MAX`.
 
 <a id="ssfasn1decgetbitstring"></a>
 ```c
@@ -400,12 +406,14 @@ bool SSFASN1DecGetBitString(const SSFASN1Cursor_t *cursor, const uint8_t **bitsO
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `bitsOut` | out | `const uint8_t **` | Payload bytes (after the unused-bits byte), pointing into the input |
-| `bitsLenOut` | out | `uint32_t *` | Payload length in bytes |
-| `unusedBitsOut` | out | `uint8_t *` | Unused bits at the end of the last byte, `0`–`7` |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `bitsOut` | out | `const uint8_t **` | Payload bytes (after the unused-bits byte), pointing into the input. Non-`NULL`. |
+| `bitsLenOut` | out | `uint32_t *` | Payload length in bytes. Non-`NULL`. |
+| `unusedBitsOut` | out | `uint8_t *` | Unused bits at the end of the last byte, `0`–`7`. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` also for an unused count above 7, a nonzero count with
-no payload, or a set unused bit (X.690 §11.2.1).
+**Returns:** `true` on success; `false` on a wrong tag, malformed DER, an empty body, an unused
+count above 7, a nonzero count with no payload, or a set unused bit (X.690 §11.2.1).
 
 <a id="ssfasn1decgetoctetstring"></a>
 ```c
@@ -415,8 +423,10 @@ bool SSFASN1DecGetOctetString(const SSFASN1Cursor_t *cursor, const uint8_t **oct
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `octetsOut` | out | `const uint8_t **` | Bytes, pointing into the input |
-| `octetsLenOut` | out | `uint32_t *` | Length |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `octetsOut` | out | `const uint8_t **` | Bytes, pointing into the input. Non-`NULL`. |
+| `octetsLenOut` | out | `uint32_t *` | Length. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` on a wrong tag or malformed DER.
 
@@ -427,9 +437,10 @@ bool SSFASN1DecGetNull(const SSFASN1Cursor_t *cursor, SSFASN1Cursor_t *next);
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `cursor`, `next` | | | [Common](#decoder-params) only |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` also for non-empty content.
+**Returns:** `true` on success; `false` on a wrong tag, malformed DER or non-empty content.
 
 <a id="ssfasn1decgetoid"></a>
 ```c
@@ -440,12 +451,15 @@ Decodes an OID into arcs, splitting the jointly encoded first two.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `oidArcsOut` | out | `uint32_t *` | Arcs |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `oidArcsOut` | out | `uint32_t *` | Arcs. Non-`NULL`. |
 | `oidArcsSize` | in | `uint8_t` | Capacity of `oidArcsOut` in arcs. `≥ 2`. |
-| `oidArcsLenOut` | out | `uint8_t *` | Arc count |
+| `oidArcsLenOut` | out | `uint8_t *` | Arc count. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` also if the OID has more than `oidArcsSize` arcs or an
-arc exceeds `uint32_t` (use [`SSFASN1DecGetOIDRaw()`](#ssfasn1decgetoidraw) instead).
+**Returns:** `true` on success; `false` on a wrong tag, malformed DER, an empty or non-canonical
+body, more than `oidArcsSize` arcs, or an arc above `uint32_t` (use
+[`SSFASN1DecGetOIDRaw()`](#ssfasn1decgetoidraw) instead).
 
 <a id="ssfasn1decgetoidraw"></a>
 ```c
@@ -456,8 +470,10 @@ Returns the OID's DER body, for comparing with a known OID byte for byte.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `oidRawOut` | out | `const uint8_t **` | Body, pointing into the input |
-| `oidRawLenOut` | out | `uint32_t *` | Body length |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `oidRawOut` | out | `const uint8_t **` | Body, pointing into the input. Non-`NULL`. |
+| `oidRawLenOut` | out | `uint32_t *` | Body length. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` on a wrong tag or malformed DER.
 
@@ -495,11 +511,13 @@ body is returned in its own encoding; character sets and UTF-8 validity are not 
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `strOut` | out | `const uint8_t **` | Body, pointing into the input |
-| `strLenOut` | out | `uint32_t *` | Body length in bytes |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `strOut` | out | `const uint8_t **` | Body, pointing into the input. Non-`NULL`. |
+| `strLenOut` | out | `uint32_t *` | Body length in bytes. Non-`NULL`. |
 | `strTagOutOpt` | out | `uint16_t *` | Which string tag it was. May be `NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` also for another tag, an odd-length BMPString, a
+**Returns:** `true` on success; `false` on another tag, malformed DER, an odd-length BMPString, a
 UniversalString length not a multiple of 4, or a NUL byte in an 8-bit string type.
 
 **Example:**
@@ -529,9 +547,12 @@ RFC 5280 §4.1.2.5; check the tag yourself if you need that rule. A valid Genera
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `unixSecOut` | out | `uint64_t *` | Unix seconds, UTC |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `unixSecOut` | out | `uint64_t *` | Unix seconds, UTC. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` also for any other format or a time before 1970.
+**Returns:** `true` on success; `false` on a wrong tag, malformed DER, any other format or a time
+before 1970.
 
 **Example:**
 
@@ -556,9 +577,12 @@ Decodes DATE (universal 31), `YYYY-MM-DD`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `unixSecOut` | out | `uint64_t *` | Unix seconds at 00:00:00 UTC on that date |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `unixSecOut` | out | `uint64_t *` | Unix seconds at 00:00:00 UTC on that date. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` also for any other format or a date outside 1970–2199.
+**Returns:** `true` on success; `false` on a wrong tag, malformed DER, any other format or a date
+outside 1970–2199.
 
 <a id="ssfasn1decgetdatetime"></a>
 ```c
@@ -569,9 +593,12 @@ Decodes DATE-TIME (universal 33), `YYYY-MM-DDTHH:MM:SS` UTC.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `unixSecOut` | out | `uint64_t *` | Unix seconds |
+| `cursor` | in | `const SSFASN1Cursor_t *` | Cursor. Non-`NULL`. |
+| `unixSecOut` | out | `uint64_t *` | Unix seconds. Non-`NULL`. |
+| `next` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` also for any other format or a time outside 1970–2199.
+**Returns:** `true` on success; `false` on a wrong tag, malformed DER, any other format or a time
+outside 1970–2199.
 
 ---
 
@@ -581,16 +608,7 @@ Decodes DATE-TIME (universal 33), `YYYY-MM-DDTHH:MM:SS` UTC.
 
 <a id="encoder-params"></a>
 
-Every encoder takes these; the tables below list only each function's other parameters.
-
-| Parameter | Direction | Type | Description |
-|-----------|-----------|------|-------------|
-| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure only |
-| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
-| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
-
-Unless noted, each returns `true` on success and `false` if `bufOpt` is too small or the total
-length would overflow `uint32_t`.
+Encoders measure when `bufOpt` is `NULL`, then write ([Notes](#notes)).
 
 <a id="ssfasn1enctaglen"></a>
 ```c
@@ -601,10 +619,13 @@ Writes only the tag and length; the caller writes the value after them.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
 | `tag` | in | `uint16_t` | A nonzero one-byte tag, or a `0x1F` two-byte tag numbered 31–127; anything else traps |
 | `contentLen` | in | `uint32_t` | Length of the value |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above.
+**Returns:** `true` on success; `false` if `bufOpt` is too small.
 
 <a id="ssfasn1encbool"></a>
 ```c
@@ -614,9 +635,12 @@ Writes 3 bytes: `01 01 FF` or `01 01 00`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
 | `val` | in | `bool` | Value |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above.
+**Returns:** `true` on success; `false` if `bufOpt` is too small.
 
 <a id="ssfasn1encint"></a>
 ```c
@@ -628,10 +652,13 @@ Writes the INTEGER body as given. For an unsigned value use
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
 | `intBuf` | in | `const uint8_t *` | Minimal two's-complement big-endian body; non-minimal traps. Non-`NULL`. |
 | `intLen` | in | `uint32_t` | Body length. `> 0`. |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above.
+**Returns:** `true` on success; `false` if `bufOpt` is too small or the length overflows `uint32_t`.
 
 <a id="ssfasn1encuint"></a>
 ```c
@@ -643,10 +670,13 @@ becomes `02 01 00`) and a `0x00` sign byte is added when needed.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
 | `magBuf` | in | `const uint8_t *` | Big-endian magnitude. Non-`NULL`. |
 | `magLen` | in | `uint32_t` | Magnitude length. `> 0`. |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above.
+**Returns:** `true` on success; `false` if `bufOpt` is too small or the length overflows `uint32_t`.
 
 <a id="ssfasn1encintu64"></a>
 ```c
@@ -657,9 +687,12 @@ Writes 3 to 11 bytes.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
 | `val` | in | `uint64_t` | Value |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above.
+**Returns:** `true` on success; `false` if `bufOpt` is too small.
 
 <a id="ssfasn1encbitstring"></a>
 ```c
@@ -669,11 +702,14 @@ bool SSFASN1EncBitString(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *bi
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
 | `bits` | in | `const uint8_t *` | Payload. May be `NULL` if `bitsLen` is `0`. |
 | `bitsLen` | in | `uint32_t` | Payload length in bytes |
-| `unusedBits` | in | `uint8_t` | Unused bits at the end of the last byte, `0`–`7`, and those bits must be zero; `0` if `bitsLen` is `0`. Violations trap. |
+| `unusedBits` | in | `uint8_t` | Unused bits at the end of the last byte, `0`–`7`; `0` if `bitsLen` is `0`. Those bits must be zero; set ones trap when writing, not when measuring. |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above.
+**Returns:** `true` on success; `false` if `bufOpt` is too small or the length overflows `uint32_t`.
 
 <a id="ssfasn1encoctetstring"></a>
 ```c
@@ -683,10 +719,13 @@ bool SSFASN1EncOctetString(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
 | `octets` | in | `const uint8_t *` | Bytes. May be `NULL` if `octetsLen` is `0`. |
 | `octetsLen` | in | `uint32_t` | Length |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above.
+**Returns:** `true` on success; `false` if `bufOpt` is too small or the length overflows `uint32_t`.
 
 <a id="ssfasn1encnull"></a>
 ```c
@@ -696,9 +735,11 @@ Writes 2 bytes: `05 00`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `bufOpt`, `bufOptSize`, `bytesWritten` | | | [Common](#encoder-params) only |
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above.
+**Returns:** `true` on success; `false` if `bufOpt` is too small.
 
 <a id="ssfasn1encoidraw"></a>
 ```c
@@ -709,10 +750,13 @@ Wraps an already base-128-encoded OID body in the OID tag and length.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
 | `oidRaw` | in | `const uint8_t *` | OID body. Non-`NULL`. |
 | `oidRawLen` | in | `uint32_t` | Body length. `> 0`. |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above.
+**Returns:** `true` on success; `false` if `bufOpt` is too small or the length overflows `uint32_t`.
 
 <a id="ssfasn1encstring"></a>
 ```c
@@ -723,11 +767,14 @@ The body is not checked against the tag's character set.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
 | `strTag` | in | `uint16_t` | `SSF_ASN1_TAG_` `UTF8_STRING`, `PRINTABLE_STRING`, `T61_STRING`, `IA5_STRING`, `UNIVERSAL_STRING` or `BMP_STRING`; others trap |
 | `str` | in | `const uint8_t *` | Body. May be `NULL` if `strLen` is `0`. |
 | `strLen` | in | `uint32_t` | Body length in bytes |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above.
+**Returns:** `true` on success; `false` if `bufOpt` is too small or the length overflows `uint32_t`.
 
 <a id="ssfasn1encutctime"></a>
 ```c
@@ -738,9 +785,12 @@ Writes `YYMMDDHHMMSSZ`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
 | `unixSec` | in | `uint64_t` | Unix seconds, UTC, through 2049 |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above; also `false` for a time after 2049.
+**Returns:** `true` on success; `false` if `bufOpt` is too small or the time is after 2049.
 
 <a id="ssfasn1encgeneralizedtime"></a>
 ```c
@@ -751,9 +801,12 @@ Writes `YYYYMMDDHHMMSSZ`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
 | `unixSec` | in | `uint64_t` | Unix seconds, UTC, through 2199-12-31 |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above; also `false` for a time after 2199.
+**Returns:** `true` on success; `false` if `bufOpt` is too small or the time is after 2199.
 
 <a id="ssfasn1encdate"></a>
 ```c
@@ -764,9 +817,12 @@ Writes DATE (universal 31) as `YYYY-MM-DD`; the time of day is dropped.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
 | `unixSec` | in | `uint64_t` | Unix seconds, UTC, through 2199-12-31 |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above; also `false` for a time after 2199.
+**Returns:** `true` on success; `false` if `bufOpt` is too small or the time is after 2199.
 
 <a id="ssfasn1encdatetime"></a>
 ```c
@@ -777,9 +833,12 @@ Writes DATE-TIME (universal 33) as `YYYY-MM-DDTHH:MM:SS`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
 | `unixSec` | in | `uint64_t` | Unix seconds, UTC, through 2199-12-31 |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above; also `false` for a time after 2199.
+**Returns:** `true` on success; `false` if `bufOpt` is too small or the time is after 2199.
 
 <a id="ssfasn1encwrap"></a>
 ```c
@@ -790,11 +849,14 @@ Prepends a tag and length to already-encoded content, typically to finish a SEQU
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
+| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; ignored when measuring |
 | `tag` | in | `uint16_t` | As for [`SSFASN1EncTagLen()`](#ssfasn1enctaglen) |
 | `content` | in | `const uint8_t *` | Encoded content; may overlap `bufOpt`. May be `NULL` if `contentLen` is `0`. |
 | `contentLen` | in | `uint32_t` | Content length |
+| `bytesWritten` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** as above.
+**Returns:** `true` on success; `false` if `bufOpt` is too small or the length overflows `uint32_t`.
 
 **Example (SEQUENCE { INTEGER, OCTET STRING }):**
 

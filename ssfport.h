@@ -32,6 +32,12 @@
 #ifndef SSF_PORT_H_INCLUDE
 #define SSF_PORT_H_INCLUDE
 
+/* Application option overrides: build with -DSSF_CONFIG_USER_FILE=\"app_ssf_opt.h\" to set */
+/* any #ifndef-guarded option here and in _opt/ from a header outside the SSF tree.          */
+#ifdef SSF_CONFIG_USER_FILE
+#include SSF_CONFIG_USER_FILE
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -50,23 +56,57 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 
 /* _codec */
+#ifndef SSF_CONFIG_ASN1_UNIT_TEST
 #define SSF_CONFIG_ASN1_UNIT_TEST    (1u)
+#endif
+#ifndef SSF_CONFIG_BASE64_UNIT_TEST
 #define SSF_CONFIG_BASE64_UNIT_TEST  (1u)
+#endif
+#ifndef SSF_CONFIG_BASE64URL_UNIT_TEST
 #define SSF_CONFIG_BASE64URL_UNIT_TEST (1u)
+#endif
+#ifndef SSF_CONFIG_DEC_UNIT_TEST
 #define SSF_CONFIG_DEC_UNIT_TEST     (1u)
+#endif
+#ifndef SSF_CONFIG_GOBJ_UNIT_TEST
 #define SSF_CONFIG_GOBJ_UNIT_TEST    (1u)
+#endif
+#ifndef SSF_CONFIG_HEX_UNIT_TEST
 #define SSF_CONFIG_HEX_UNIT_TEST     (1u)
+#endif
+#ifndef SSF_CONFIG_INI_UNIT_TEST
 #define SSF_CONFIG_INI_UNIT_TEST     (1u)
+#endif
+#ifndef SSF_CONFIG_JSON_UNIT_TEST
 #define SSF_CONFIG_JSON_UNIT_TEST    (1u)
+#endif
+#ifndef SSF_CONFIG_MATCH_UNIT_TEST
 #define SSF_CONFIG_MATCH_UNIT_TEST   (1u)
+#endif
+#ifndef SSF_CONFIG_STR_UNIT_TEST
 #define SSF_CONFIG_STR_UNIT_TEST     (1u)
+#endif
+#ifndef SSF_CONFIG_TLV_UNIT_TEST
 #define SSF_CONFIG_TLV_UNIT_TEST     (1u)
+#endif
+#ifndef SSF_CONFIG_UBJSON_UNIT_TEST
 #define SSF_CONFIG_UBJSON_UNIT_TEST  (1u)
+#endif
+#ifndef SSF_CONFIG_X509_UNIT_TEST
 #define SSF_CONFIG_X509_UNIT_TEST    (1u)
+#endif
+#ifndef SSF_CONFIG_PEM_UNIT_TEST
 #define SSF_CONFIG_PEM_UNIT_TEST     (1u)
+#endif
+#ifndef SSF_CONFIG_PKEY_UNIT_TEST
 #define SSF_CONFIG_PKEY_UNIT_TEST    (1u)
+#endif
+#ifndef SSF_CONFIG_UTF8_UNIT_TEST
 #define SSF_CONFIG_UTF8_UNIT_TEST    (1u)
+#endif
+#ifndef SSF_CONFIG_URI_UNIT_TEST
 #define SSF_CONFIG_URI_UNIT_TEST     (1u)
+#endif
 
 /* 1 when libcrypto is linked for unit test cross-validation; -D on the command line overrides */
 #ifndef SSF_CONFIG_HAVE_OPENSSL
@@ -74,92 +114,220 @@ extern "C" {
 #endif
 
 /* _crypto */
+#ifndef SSF_CONFIG_AES_UNIT_TEST
 #define SSF_CONFIG_AES_UNIT_TEST     (1u)
+#endif
+#ifndef SSF_CONFIG_AESCCM_UNIT_TEST
 #define SSF_CONFIG_AESCCM_UNIT_TEST  (1u)
+#endif
+#ifndef SSF_CONFIG_AESCMAC_UNIT_TEST
 #define SSF_CONFIG_AESCMAC_UNIT_TEST (1u)
+#endif
+#ifndef SSF_CONFIG_AESSIV_UNIT_TEST
 #define SSF_CONFIG_AESSIV_UNIT_TEST  (1u)
+#endif
+#ifndef SSF_CONFIG_AESCTR_UNIT_TEST
 #define SSF_CONFIG_AESCTR_UNIT_TEST  (1u)
+#endif
+#ifndef SSF_CONFIG_AESGCM_UNIT_TEST
 #define SSF_CONFIG_AESGCM_UNIT_TEST  (1u)
+#endif
+#ifndef SSF_CONFIG_BN_UNIT_TEST
 #define SSF_CONFIG_BN_UNIT_TEST      (1u)
+#endif
+#ifndef SSF_CONFIG_BN_MICROBENCH
 #define SSF_CONFIG_BN_MICROBENCH     (1u) /* 1 to run MontMul/MontSquare perf harness */
+#endif
+#ifndef SSF_CONFIG_CCP_UNIT_TEST
 #define SSF_CONFIG_CCP_UNIT_TEST     (1u) /* ChaCha20-Poly1305 AEAD */
+#endif
+#ifndef SSF_CONFIG_CHACHA20_UNIT_TEST
 #define SSF_CONFIG_CHACHA20_UNIT_TEST (1u)
+#endif
+#ifndef SSF_CONFIG_CMS_UNIT_TEST
 #define SSF_CONFIG_CMS_UNIT_TEST     (1u)
+#endif
+#ifndef SSF_CONFIG_CRYPT_UNIT_TEST
 #define SSF_CONFIG_CRYPT_UNIT_TEST   (1u)
+#endif
+#ifndef SSF_CONFIG_CRYPT_CT_TIMING_TEST
 #define SSF_CONFIG_CRYPT_CT_TIMING_TEST (1u) /* 1 to run SSFCryptCTMemEq wall-clock CT check */
+#endif
+#ifndef SSF_CONFIG_EC_UNIT_TEST
 #define SSF_CONFIG_EC_UNIT_TEST      (1u)
+#endif
+#ifndef SSF_CONFIG_EC_MICROBENCH
 #define SSF_CONFIG_EC_MICROBENCH     (1u) /* 1 to run [k]G perf harness in ssfec_ut */
+#endif
+#ifndef SSF_CONFIG_ECDSA_UNIT_TEST
 #define SSF_CONFIG_ECDSA_UNIT_TEST   (1u)
+#endif
 
+#ifndef SSF_CONFIG_ED25519_UNIT_TEST
 #define SSF_CONFIG_ED25519_UNIT_TEST (1u)
+#endif
+#ifndef SSF_CONFIG_FE25519_UNIT_TEST
 #define SSF_CONFIG_FE25519_UNIT_TEST (1u)
+#endif
+#ifndef SSF_CONFIG_HKDF_UNIT_TEST
 #define SSF_CONFIG_HKDF_UNIT_TEST    (1u)
+#endif
+#ifndef SSF_CONFIG_HMAC_UNIT_TEST
 #define SSF_CONFIG_HMAC_UNIT_TEST    (1u)
+#endif
+#ifndef SSF_CONFIG_POLY1305_UNIT_TEST
 #define SSF_CONFIG_POLY1305_UNIT_TEST (1u)
+#endif
+#ifndef SSF_CONFIG_PRNG_UNIT_TEST
 #define SSF_CONFIG_PRNG_UNIT_TEST    (1u)
+#endif
+#ifndef SSF_CONFIG_RSA_UNIT_TEST
 #define SSF_CONFIG_RSA_UNIT_TEST     (1u)
+#endif
+#ifndef SSF_CONFIG_SHA1_UNIT_TEST
 #define SSF_CONFIG_SHA1_UNIT_TEST    (1u)
+#endif
+#ifndef SSF_CONFIG_SHA2_UNIT_TEST
 #define SSF_CONFIG_SHA2_UNIT_TEST    (1u)
+#endif
+#ifndef SSF_CONFIG_SHA3_UNIT_TEST
 #define SSF_CONFIG_SHA3_UNIT_TEST    (1u)
+#endif
+#ifndef SSF_CONFIG_MLKEM_UNIT_TEST
 #define SSF_CONFIG_MLKEM_UNIT_TEST   (1u)
+#endif
+#ifndef SSF_CONFIG_MLDSA_UNIT_TEST
 #define SSF_CONFIG_MLDSA_UNIT_TEST   (1u)
+#endif
+#ifndef SSF_CONFIG_LMS_UNIT_TEST
 #define SSF_CONFIG_LMS_UNIT_TEST     (1u)
+#endif
+#ifndef SSF_CONFIG_SLHDSA_UNIT_TEST
 #define SSF_CONFIG_SLHDSA_UNIT_TEST  (1u)
+#endif
+#ifndef SSF_CONFIG_TLS_UNIT_TEST
 #define SSF_CONFIG_TLS_UNIT_TEST     (1u)
+#endif
+#ifndef SSF_CONFIG_X25519_UNIT_TEST
 #define SSF_CONFIG_X25519_UNIT_TEST  (1u)
+#endif
 
 /* _ecc */
+#ifndef SSF_CONFIG_RS_UNIT_TEST
 #define SSF_CONFIG_RS_UNIT_TEST      (1u)
+#endif
 
 /* _edc */
+#ifndef SSF_CONFIG_CRC16_UNIT_TEST
 #define SSF_CONFIG_CRC16_UNIT_TEST   (1u)
+#endif
+#ifndef SSF_CONFIG_CRC32_UNIT_TEST
 #define SSF_CONFIG_CRC32_UNIT_TEST   (1u)
+#endif
+#ifndef SSF_CONFIG_FCSUM_UNIT_TEST
 #define SSF_CONFIG_FCSUM_UNIT_TEST   (1u)
+#endif
 
 /* _fsm */
+#ifndef SSF_CONFIG_SM_UNIT_TEST
 #define SSF_CONFIG_SM_UNIT_TEST      (1u)
+#endif
 
 /* _storage */
+#ifndef SSF_CONFIG_CFG_UNIT_TEST
 #define SSF_CONFIG_CFG_UNIT_TEST     (1u)
+#endif
+#ifndef SSF_CONFIG_FS_UNIT_TEST
 #define SSF_CONFIG_FS_UNIT_TEST      (1u)
+#endif
+#ifndef SSF_CONFIG_FSSIM_UNIT_TEST
 #define SSF_CONFIG_FSSIM_UNIT_TEST   (1u)
+#endif
+#ifndef SSF_CONFIG_FSR_UNIT_TEST
 #define SSF_CONFIG_FSR_UNIT_TEST     (1u)
+#endif
 
 /* _debug */
+#ifndef SSF_CONFIG_TRACE_UNIT_TEST
 #define SSF_CONFIG_TRACE_UNIT_TEST   (1u)
+#endif
 
 /* _struct */
+#ifndef SSF_CONFIG_BFIFO_UNIT_TEST
 #define SSF_CONFIG_BFIFO_UNIT_TEST   (1u)
+#endif
+#ifndef SSF_CONFIG_HEAP_UNIT_TEST
 #define SSF_CONFIG_HEAP_UNIT_TEST    (1u)
+#endif
+#ifndef SSF_CONFIG_LL_UNIT_TEST
 #define SSF_CONFIG_LL_UNIT_TEST      (1u)
+#endif
+#ifndef SSF_CONFIG_MPOOL_UNIT_TEST
 #define SSF_CONFIG_MPOOL_UNIT_TEST   (1u)
+#endif
+#ifndef SSF_CONFIG_SLL_UNIT_TEST
 #define SSF_CONFIG_SLL_UNIT_TEST     (1u)
+#endif
 
 /* _time */
+#ifndef SSF_CONFIG_DTIME_UNIT_TEST
 #define SSF_CONFIG_DTIME_UNIT_TEST   (1u)
+#endif
+#ifndef SSF_CONFIG_ISO8601_UNIT_TEST
 #define SSF_CONFIG_ISO8601_UNIT_TEST (1u)
+#endif
+#ifndef SSF_CONFIG_RTC_UNIT_TEST
 #define SSF_CONFIG_RTC_UNIT_TEST     (1u)
+#endif
 
 /* _ui */
+#ifndef SSF_CONFIG_ARGV_UNIT_TEST
 #define SSF_CONFIG_ARGV_UNIT_TEST    (1u)
+#endif
+#ifndef SSF_CONFIG_CLI_UNIT_TEST
 #define SSF_CONFIG_CLI_UNIT_TEST     (1u)
+#endif
+#ifndef SSF_CONFIG_VTED_UNIT_TEST
 #define SSF_CONFIG_VTED_UNIT_TEST    (1u)
+#endif
 
 /* _osal */
+#ifndef SSF_CONFIG_LPTASK_UNIT_TEST
 #define SSF_CONFIG_LPTASK_UNIT_TEST  (1u)
+#endif
 
 /* _net */
+#ifndef SSF_CONFIG_AWSPROV_UNIT_TEST
 #define SSF_CONFIG_AWSPROV_UNIT_TEST (1u)
+#endif
+#ifndef SSF_CONFIG_HTTPHDR_UNIT_TEST
 #define SSF_CONFIG_HTTPHDR_UNIT_TEST (1u)
+#endif
+#ifndef SSF_CONFIG_HTTPC_UNIT_TEST
 #define SSF_CONFIG_HTTPC_UNIT_TEST   (1u)
+#endif
+#ifndef SSF_CONFIG_MQTTPKT_UNIT_TEST
 #define SSF_CONFIG_MQTTPKT_UNIT_TEST (1u)
+#endif
+#ifndef SSF_CONFIG_MQTTC_UNIT_TEST
 #define SSF_CONFIG_MQTTC_UNIT_TEST   (1u)
+#endif
+#ifndef SSF_CONFIG_NETSOCK_UNIT_TEST
 #define SSF_CONFIG_NETSOCK_UNIT_TEST (1u)
+#endif
+#ifndef SSF_CONFIG_NETWS_UNIT_TEST
 #define SSF_CONFIG_NETWS_UNIT_TEST   (1u)
+#endif
+#ifndef SSF_CONFIG_SNTPC_UNIT_TEST
 #define SSF_CONFIG_SNTPC_UNIT_TEST   (1u)
+#endif
+#ifndef SSF_CONFIG_TLSC_UNIT_TEST
 #define SSF_CONFIG_TLSC_UNIT_TEST    (1u)
+#endif
 /* 1 also runs a round trip against a public broker; needs internet access */
+#ifndef SSF_CONFIG_MQTTC_UNIT_TEST_BROKER
 #define SSF_CONFIG_MQTTC_UNIT_TEST_BROKER (1u)
+#endif
 
 /* If any unit test is enabled then enable unit test mode */
 #if /* _codec */ \
@@ -278,13 +446,19 @@ extern "C" {
 typedef uint64_t SSFPortTick_t;
 
 /* Define the number of system ticks per second */
+#ifndef SSF_TICKS_PER_SEC
 #define SSF_TICKS_PER_SEC (1000ull)
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Platform specific heap configuration                                                          */
 /* --------------------------------------------------------------------------------------------- */
+#ifndef SSF_MALLOC
 #define SSF_MALLOC malloc
+#endif
+#ifndef SSF_FREE
 #define SSF_FREE free
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Platform specific byte swapping macros                                                        */
@@ -292,12 +466,19 @@ typedef uint64_t SSFPortTick_t;
 /* Use platform byte order macros when available, else define them for the target endianness */
 #ifdef __APPLE__
 #include <arpa/inet.h>
+#endif
+/* 1 to define htons() and friends here, 0 when the platform provides them */
+#ifndef SSF_CONFIG_BYTE_ORDER_MACROS
+#ifdef __APPLE__
 #define SSF_CONFIG_BYTE_ORDER_MACROS (0u)
-#define SSF_CONFIG_LITTLE_ENDIAN (1u)
 #else
 #define SSF_CONFIG_BYTE_ORDER_MACROS (1u)
+#endif
+#endif
+/* 1 for a little endian target, 0 for big endian */
+#ifndef SSF_CONFIG_LITTLE_ENDIAN
 /* Does the compiler report a big endian target? */
-#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && \
+#if !defined(__APPLE__) && defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && \
     (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
 /* Yes, big endian */
 #define SSF_CONFIG_LITTLE_ENDIAN (0u)
@@ -345,7 +526,9 @@ typedef uint64_t SSFPortTick_t;
 #define SSF_CONFIG_ENABLE_THREAD_SUPPORT (1u)
 #endif
 
-#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+/* Port: to supply another mutex, define SSF_MUTEX_DECLARATION and also SSFMutex_t,         */
+/* SSF_MUTEX_INIT, SSF_MUTEX_DEINIT, SSF_MUTEX_ACQUIRE and SSF_MUTEX_RELEASE (recursive).    */
+#if (SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1) && !defined(SSF_MUTEX_DECLARATION)
 #ifdef _WIN32
 typedef HANDLE SSFMutex_t;
 #define SSF_MUTEX_DECLARATION(mutex) HANDLE mutex
@@ -381,7 +564,7 @@ typedef pthread_mutex_t SSFMutex_t;
 #define SSF_MUTEX_ACQUIRE(mutex) { SSF_ASSERT(pthread_mutex_lock(&mutex) == 0); }
 #define SSF_MUTEX_RELEASE(mutex) { SSF_ASSERT(pthread_mutex_unlock(&mutex) == 0); }
 #endif /* _WIN32 */
-#endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
+#endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT && !SSF_MUTEX_DECLARATION */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Portable function attributes                                                                  */
@@ -428,7 +611,9 @@ __attribute__((noreturn))
 #endif
 void SSFPortAssert(const char *fileStr, unsigned int line);
 
-#ifdef _WIN32
+#if defined(SSFPortGetTick64)
+/* Supplied as a macro by SSF_CONFIG_USER_FILE */
+#elif defined(_WIN32)
 #define SSFPortGetTick64() GetTickCount64()
 #else /* _WIN32 */
 SSFPortTick_t SSFPortGetTick64(void);

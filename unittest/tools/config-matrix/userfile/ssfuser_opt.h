@@ -12,6 +12,10 @@
 #define SSF_CFG_WRITE_STORAGE(buf, len, id, off) { (void)(buf); (void)(len); (void)(id); (void)(off); }
 #define SSF_CFG_READ_STORAGE(buf, len, id, off) { (void)(id); (void)(off); memset(buf, 0xff, len); }
 
+/* Application state machines and events, appended to ssfsm's enums */
+#define SSF_SM_USER_MACHINES SSF_SM_APP_TEST,
+#define SSF_SM_USER_EVENTS SSF_SM_EVENT_APP_TEST_1, SSF_SM_EVENT_APP_TEST_2,
+
 /* Options */
 #define SSF_CONFIG_BN_MICROBENCH              (0u)
 #define SSF_CONFIG_EC_MICROBENCH              (0u)

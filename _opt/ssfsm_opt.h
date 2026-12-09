@@ -121,7 +121,9 @@ extern pthread_mutex_t gssfsmWakeMutex;
 #define SSF_SM_MAX_ACTIVE_TIMERS (13u)
 #endif
 
-/* Defines the state machine identifiers. */
+/* Defines the state machine identifiers. The application lists its own machines in          */
+/* SSF_SM_USER_MACHINES (in SSF_CONFIG_USER_FILE), each followed by a comma, e.g.:             */
+/*     #define SSF_SM_USER_MACHINES SSF_SM_APP_MAIN, SSF_SM_APP_UI,                            */
 typedef enum
 {
     SSF_SM_MIN = -1,
@@ -130,9 +132,12 @@ typedef enum
     SSF_SM_UNIT_TEST_2,
     SSF_SM_UNIT_TEST_3,
     SSF_SM_UNIT_TEST_4,
-#else /* SSF_CONFIG_SM_UNIT_TEST */
-    SSF_SM_USER_1,
 #endif /* SSF_CONFIG_SM_UNIT_TEST */
+#ifdef SSF_SM_USER_MACHINES
+    SSF_SM_USER_MACHINES
+#elif SSF_CONFIG_SM_UNIT_TEST == 0
+    SSF_SM_USER_1,
+#endif /* SSF_SM_USER_MACHINES */
     SSF_SM_MQTTC,        /* _net/ssfmqttc MQTT client */
     SSF_SM_AWSPROV,      /* _net/ssfawsprov AWS IoT fleet provisioning */
     SSF_SM_HTTPC,        /* _net/ssfhttpc HTTP client: one machine per connection slot */
@@ -141,7 +146,9 @@ typedef enum
     SSF_SM_MAX
 } SSFSMList_t;
 
-/* Defines the event identifiers for all state machines. */
+/* Defines the event identifiers for all state machines. The application lists its own events */
+/* in SSF_SM_USER_EVENTS (in SSF_CONFIG_USER_FILE), each followed by a comma, e.g.:            */
+/*     #define SSF_SM_USER_EVENTS SSF_SM_EVENT_APP_GO, SSF_SM_EVENT_APP_STOP,                  */
 typedef enum
 {
     SSF_SM_EVENT_MIN = -1,
@@ -162,6 +169,9 @@ typedef enum
     SSF_SM_EVENT_ABORT_UT4,
     SSF_SM_EVENT_STATE_TIMER_UT4,
 #endif /* SSF_CONFIG_SM_UNIT_TEST */
+#ifdef SSF_SM_USER_EVENTS
+    SSF_SM_USER_EVENTS
+#endif /* SSF_SM_USER_EVENTS */
 
     /* _net/ssfmqttc MQTT client (SSF_SM_MQTTC) */
     SSF_SM_EVENT_MQTTC_START,              /* API: SSFMQTTCStart() */

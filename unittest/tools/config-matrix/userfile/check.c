@@ -6,6 +6,9 @@
 #define SSF_USER_STR_CHECK(name, want) _Static_assert(sizeof(name) == sizeof(want), #name " not overridden")
 
 SSF_USER_CHECK(SSF_CFG_ENABLE_STORAGE_RAM, 0u);
+_Static_assert((SSF_SM_UNIT_TEST_4 < SSF_SM_APP_TEST) && (SSF_SM_APP_TEST < SSF_SM_MAX), "sm machines");
+_Static_assert((SSF_SM_EVENT_APP_TEST_1 + 1) == SSF_SM_EVENT_APP_TEST_2, "sm events");
+_Static_assert(SSF_SM_EVENT_APP_TEST_2 < SSF_SM_EVENT_MAX, "sm events");
 SSF_USER_STR_CHECK(SSF_VTED_PROMPT_BASE_STR, "app> ");
 SSF_USER_CHECK(SSF_CONFIG_BN_MICROBENCH, (0u));
 SSF_USER_CHECK(SSF_CONFIG_EC_MICROBENCH, (0u));

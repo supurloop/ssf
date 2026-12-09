@@ -106,6 +106,8 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M12 detailed plan written 2026-12-09 (section 33); D122 (a), D123 (a)
              approved 2026-12-09.
              FS-M12 done 2026-12-09 (33.5).
+             FS-M13 detailed plan written 2026-12-09 (section 34); D124 (b), D125 (a)
+             approved 2026-12-09.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -4273,3 +4275,125 @@ D123 Cutting power while an erase is in flight.
     doccheck 61 blocks and linkcheck pass on the three docs.
   Timing (CPU, not a quiet machine): ssffs P = 16 3.32 s, P = 1 3.68 s; ssffsr P = 16
     0.36 s, P = 1 3.20 s; ssffssim < 0.01 s.
+
+
+34. FS-M13 DETAILED PLAN: ssffs ERASES IN THE BACKGROUND
+--------------------------------------------------------
+Written 2026-12-09. One commit, TDD. Implements FS-M13 (32.4) under D114 (a), D115 (d
+revised), D116 (a), D117 (a) and D119 (b), on the FS-M12 port pair and simulator.
+
+34.1 Scope
+  In : a sector state for an erase started but not finished; lazy reclaim (writes, Remove)
+       and SSFFSReclaim start erases and go on; SSFFSReclaim as the pump; finishing an
+       erase (blank check, erase count, header, tombstone release) wherever a sector is
+       needed or the device is idle; Format per D119 (b); Stat, Check and the planner aware
+       of the new state; ssffs.md entries for SSFFSReclaim and SSFFSFormat (the docs must
+       match each commit; the full usage text is FS-M14).
+  Out: ssffsr (SS-M09); the wide validation (FS-V05); reads: ReadFile, Size, ListNext and
+       Mount never start an erase, but a ReadFile that reaches a device still erasing
+       waits in the port (D116, the port's choice; a dual-bank port need not).
+  Invariant: with busy polls 0 every call behaves exactly as at 92cea7a (same ops, same
+       flash), so every existing test and cut/fail index stays valid; only Format changes
+       (D119 b) and its tests change with it.
+
+34.2 Design
+  State: SSF_FS_SECTOR_ERASING (5) in ssffs.h: obsolete units programmed, ERASE_START
+    issued, not yet blank-checked. RAM only: a cut or an Unmount leaves the sector blank,
+    torn or untouched, which Mount already classifies (ERASED, or NEEDS_ERASE via the
+    obsolete units, D27/D96). One device: at most one erase physically runs; several
+    sectors may be ERASING (started one after another; each later ERASE_START waits in
+    the port for the one before). SSFFSVol_t does not grow.
+  Split of _SSFFSReclaimSector: relocation and obsolete marks as now, then
+    _SSFFSEraseStart (ERASE_START; false: EXCLUDED, DEVICE as today; true: ERASING). Then
+    one IS_BUSY: if idle, finish at once (so busy 0 is today's behaviour exactly).
+  _SSFFSFinishErase(vol, i): blank check (its READs wait in the port if still busy);
+    not blank or unreadable: EXCLUDED, DEVICE (today's erase-failure outcome); else erase
+    count + 1, ERASED, _SSFFSWriteHeader, _SSFFSReleaseTombs: today's tail of
+    _SSFFSReclaimSector, unchanged.
+  _SSFFSFinishIdle(vol): if any sector is ERASING and IS_BUSY is false, finish them all.
+  Where finishing happens:
+    - _SSFFSOpenSector on an ERASING sector finishes it first (the only place a write
+      waits for an erase, and only if the planner chose that sector: D124).
+    - SSFFSReclaim (pump, D117): ERASING and IS_BUSY: return true, outcome OK,
+      *moreWork true, no other device access. Else _SSFFSFinishIdle, then one unit of
+      work (D30 order) up to its erase start (finished at once if idle). *moreWork: an
+      ERASING sector remains or another unit is due. Outcomes as today (OK, UNCHANGED,
+      DEVICE).
+    - Start of WriteFile and Remove: per D125.
+  Counting ERASING: an empty sector to be (_SSFFSIsEmpty true, room a full sector) for
+    the step planner, _SSFFSChooseStep, Stat's model and freeBytes/maxWriteBytes, and for
+    the D101 restore-first loop and D30 item 3; so neither a write nor the pump starts a
+    second erase for room the first one is making. _SSFFSPlan per D124.
+  Format (D119 b): pass 1 as now. Pass 2 picks the targets: sectors already blank
+    (no valid header and a blank check, as Mount) first, then file-free sectors, then any,
+    in sector order, until two sectors are empty (or all, with 2 sectors). Each chosen
+    non-blank sector is erased (FormatSector as now); the first chosen gets a new-generation
+    header (D75: the old volume stays intact until it exists), every erased one too (it
+    carries its erase count, D37). Other sectors are left as they are: Mount marks them
+    NEEDS_ERASE (other generation, keeping their header erase counts) or ERASED (blank),
+    and the pump erases them. Erases <= 2; reads: headers, plus a blank check of
+    headerless sectors.
+  Stat: ERASING counts in freeBytes and maxWriteBytes as empty and in no other count
+    (needsEraseSectors stays the reclaimable backlog).
+  _SSFFSCheckForTest: an ERASING sector is not content-checked (D122: old bytes until
+    done); its RAM must be slotCount 0, liveBytes 0.
+  Unmount: nothing new (the port waits on the next access by anyone).
+
+D124 Whether a write plans into an ERASING sector.
+     (a) As an ERASED sector: simplest; but when it has the lowest erase count the
+         write waits in the port for the erase even though another empty sector or the
+         active room would do.
+     (b) Avoid it unless needed: _SSFFSPlan runs once with ERASING sectors excluded and
+         only if that fails once more with them counted; the reserve rule (DR08) counts
+         them in both passes.
+     Recommend (b): RAM-only second pass; keeps "a write waits only when the background
+     has not kept up" (D115) literally true. Wear: erase-count order is kept among the
+     sectors the write may use.
+     APPROVED 2026-12-09: (b). Cost estimate given at review: about 10-15 lines, +40-80 B
+     flash, stack +0-8 B, no RAM.
+
+D125 Finishing idle erases at the start of WriteFile and Remove.
+     (a) Yes: one IS_BUSY per call; if idle, finish every ERASING sector first (a blank
+         check read of each and a header program). Tombstone releases and erase counts
+         land early, so TOO_MANY_FILES and Stat see them; the write's own bound grows by
+         those reads and one header program per sector.
+     (b) No: only the pump and _SSFFSOpenSector finish; an unpumped app leaves sectors
+         ERASING until a write needs one.
+     Recommend (a): cheap, keeps RAM and flash close (a remount then shows what RAM
+     shows), and an unpumped app still converges.
+     APPROVED 2026-12-09: (a). Cost estimate given at review: about 5-10 lines, +20-40 B
+     flash, no RAM.
+
+34.3 Tests (red first where behaviour is new; busy 0 keeps the suite as is)
+  - _SSFFSUTEraseBusy (FS-M12) becomes: (1) unpumped at busy 3: same outcomes and file
+    contents as busy 0 (flash may differ: headers land later, D124 may choose another
+    sector), _SSFFSCheckForTest after each op; (2) pumped at busy 3 (SSFFSReclaim until
+    *moreWork false between ops): busyWaits 0 for the whole workload, each WriteFile and
+    Remove starts at most one erase (counter delta), and its program bytes stay within
+    one sector plus its own records (stored bytes, slots, a header, obsolete units).
+  - Pump: with an erase in flight SSFFSReclaim makes no read or program (counters), keeps
+    *moreWork true, the header appears only after the poll that finishes (memory check),
+    erase count + 1 then.
+  - D124: a write that fits elsewhere leaves the ERASING sector untouched (busyWaits 0);
+    one that needs it waits once (busyWaits 1) and succeeds.
+  - D125: after a write that started an erase, the next WriteFile with the device idle
+    finishes it (header present, tombstones released) before planning.
+  - Finish failure: FlipBit a 1 -> 0 in the sector after the erase completes, before the
+    finish: EXCLUDED, DEVICE, as an erase failure today; the volume stays consistent.
+  - Cuts: CutNow with a sector ERASING (started by a write, by the pump, by Format), then
+    PowerOn and Mount: every file intact or at its previous version (R01), Check passes.
+    A sweep over every pump and write boundary of a short workload at busy 2.
+  - Unmount with sectors ERASING, remount: consistent, erase counts no lower than the
+    headers say.
+  - Format (D119 b): erases <= 2 (counter) from blank, all-file and mixed devices; Mount
+    OK; needsEraseSectors = the rest that hold old headers; a write right after Format
+    works; pumping clears every NEEDS_ERASE; untouched sectors keep their erase counts.
+    The Format cut sweep (every op, every kind) keeps old-or-new; _SSFFSUTFormat and
+    _SSFFSUTCheckFormatted are rewritten for the new end state.
+  - Stat: ERASING counted free; maxWriteBytes equal before and after the finish.
+
+34.4 Done when
+  ssffs unit tests at P = 16 and P = 1, plain and ASan/UBSan; every features.sh ssffs row
+  and thread0; cross --ssffs; build-arm.sh as before; ssffs.md Reclaim and Format entries
+  updated, doccheck passes; ranges.py figures recorded (flash and stack may grow; the
+  volume struct must not); results in 34.5.

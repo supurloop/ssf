@@ -309,7 +309,7 @@ build ssffs-p1: link $builddir/p1/ssffs_p1_main.o $builddir/p1/ssffs.o $
     $builddir/_edc/ssfcrc32.o $builddir/_crypto/ssfprng.o $builddir/_crypto/ssfaes.o $
     $builddir/_crypto/ssfcrypt.o $builddir/_crypto/ssfaessiv.o $builddir/_crypto/ssfaescmac.o $
     $builddir/_crypto/ssfaesctr.o $builddir/_crypto/ssfhkdf.o $builddir/_crypto/ssfhmac.o $
-    $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o
+    $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o $builddir/_crypto/ssfsha3.o
 
 # ssffsr at its defaults (program unit 1, 64 KB sectors, stream_plan S27); the main binary
 # builds ssffsr at program unit 16 with 4 KB sectors
@@ -324,6 +324,6 @@ build ssffsr-p1: link $builddir/p1/ssffsr_p1_main.o $builddir/p1/ssffsr.o $
     $builddir/_edc/ssfcrc32.o $builddir/_crypto/ssfprng.o $builddir/_crypto/ssfaes.o $
     $builddir/_crypto/ssfcrypt.o $builddir/_crypto/ssfaessiv.o $builddir/_crypto/ssfaescmac.o $
     $builddir/_crypto/ssfaesctr.o $builddir/_crypto/ssfhkdf.o $builddir/_crypto/ssfhmac.o $
-    $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o
+    $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o $builddir/_crypto/ssfsha3.o
 
 default ssf ssffs-p1 ssffsr-p1

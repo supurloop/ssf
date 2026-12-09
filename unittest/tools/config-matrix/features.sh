@@ -182,6 +182,14 @@
 #   prof-min     SSF_CRYPT_CONFIG_PROFILE SSF_CRYPT_PROFILE_MIN_MEMORY
 #   prof-max     SSF_CRYPT_CONFIG_PROFILE SSF_CRYPT_PROFILE_MAX_PERF
 #
+# Application option file (wip/opt_override_plan.txt): the build passes
+# -DSSF_CONFIG_USER_FILE pointing at userfile/ssfuser_opt.h, which sets one option per module
+# (and the cfg storage port macros) to a non-default value. An option SSF failed to guard is a
+# 'redefined' warning; userfile/check.c then asserts every value took effect. Runs the tests
+# of each module it changes:
+#
+#   userfile     SSF_CONFIG_USER_FILE "ssfuser_opt.h"
+#
 # Each variant is exported from the working tree (including uncommitted edits and new
 # untracked files) into its own directory under unittest/build-cov/variants/, so the working tree is
 # never modified. Only the RSA/EC-dependent, JSON and ssfawsprov unit tests run (and the MQTT
@@ -318,6 +326,7 @@ bufmin|SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE=64 SSF_HTTPC_CONFIG_MIN_RX_BUF_SIZE=64
 tls0|SSF_HTTPC_CONFIG_ENABLE_TLS=0
 sntpc1|SSF_SNTPC_CONFIG_MAX_SERVERS=1
 sntpc2|SSF_SNTPC_CONFIG_MAX_SERVERS=2
+userfile|SSF_CONFIG_USER_FILE=ssfuser_opt.h
 sntpchost2|SSF_SNTPC_CONFIG_MAX_HOST_SIZE=2
 sntpchost256|SSF_SNTPC_CONFIG_MAX_HOST_SIZE=256
 sntpcdist1|SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS=1
@@ -373,6 +382,14 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
     bad=""
     for kv in $edits; do
         mac=${kv%%=*}; val=${kv#*=}
+        # The application option file: no _opt edit, the build includes userfile/$val instead
+        if [ "$mac" = SSF_CONFIG_USER_FILE ]; then
+            nf=$d/unittest/$ninja_file
+            sed -i.bak "s|^cflags_common = |&-DSSF_CONFIG_USER_FILE=\\\\\"$val\\\\\" -Itools/config-matrix/userfile |" \
+                "$nf" && rm -f "$nf.bak"
+            grep -q "^cflags_common = -DSSF_CONFIG_USER_FILE=" "$nf" || bad="$bad $mac"
+            continue
+        fi
         # The main build sets the ssffs program unit on its command line, over the header
         if [ "$mac" = SSF_FS_PROGRAM_UNIT ]; then
             nf=$d/unittest/$ninja_file
@@ -400,6 +417,15 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
     fi
     u=$d/unittest
     (cd "$u" && ninja -f "$ninja_file" -k 0 > build.log 2>&1)
+    if [ "$name" = userfile ]; then
+        # Compile check.c as the build compiles its first source (its warnings count below)
+        chk=$(cd "$u" && ninja -f "$ninja_file" -t commands | grep -m1 -- ' -c ' | \
+              sed -e 's/ -MMD -MF [^ ]*//' \
+                  -e 's| -c [^ ]* -o [^ ]*| -fsyntax-only tools/config-matrix/userfile/check.c|')
+        if ! (cd "$u" && eval "$chk") >> "$u/build.log" 2>&1; then
+            echo "[$name] user option check failed (see $u/build.log)"; fail=1; continue
+        fi
+    fi
     errs=$(grep -c ' error: ' "$u/build.log")
     warns=$(grep -c ' warning: ' "$u/build.log")
     if [ "$errs" -ne 0 ] || [ ! -x "$u/ssf" ]; then
@@ -429,6 +455,16 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         tlsc*) vt="SSFTLSUnitTest SSFTLSCUnitTest $HTTP_TESTS $MQTTC_TESTS SSFAWSProvUnitTest" ;;
         httpcmqttc) vt="$HTTP_TESTS $MQTTC_TESTS" ;;
         httpc*|fields*|trailer*|chunkline*|interim*|host2|bufmin|tls0) vt="$HTTP_TESTS" ;;
+        userfile) vt="SSFBase64URLUnitTest SSFBFifoUnitTest SSFCfgUnitTest SSFCLIUnitTest"
+                  vt="$vt SSFCMSUnitTest SSFDTimeUnitTest SSFECUnitTest SSFEd25519UnitTest"
+                  vt="$vt $FS_TESTS SSFFSRUnitTest SSFGObjUnitTest SSFHeapUnitTest"
+                  vt="$vt SSFHMACUnitTest SSFINIUnitTest SSFISO8601UnitTest SSFJsonUnitTest"
+                  vt="$vt SSFLMSUnitTest SSFLPTaskUnitTest SSFMLDSAUnitTest SSFMLKEMUnitTest"
+                  vt="$vt SSFMPoolUnitTest $MQTTC_TESTS SSFNetSockUnitTest SSFPRNGUnitTest"
+                  vt="$vt SSFRSUnitTest SSFRSAUnitTest SSFSHA3UnitTest SSFSLHDSAUnitTest"
+                  vt="$vt SSFSMUnitTest SSFTLSUnitTest SSFTLSCUnitTest SSFTLVUnitTest"
+                  vt="$vt SSFUBJsonUnitTest SSFVTEdUnitTest SSFX25519UnitTest SSFX509UnitTest"
+                  vt="$vt SSFCryptUnitTest" ;;
     esac
     # One-test-per-process harness linked against the variant's own objects (build/p1/ holds
     # the separate ssffs-p1 and ssffsr-p1 programs, with their own mains, ssffs and ssffsr)

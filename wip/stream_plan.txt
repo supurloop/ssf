@@ -45,7 +45,7 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-V04 detailed plan written 2026-12-06 (section 23); S39 approved 2026-12-06 (a).
              SS-V04 implemented 2026-12-06 (23.4).
              SS-M08 detailed plan written 2026-12-06 (section 24); no new decisions.
-             SS-M08 written 2026-12-06 (24.5); awaiting user review.
+             SS-M08 written 2026-12-06 (24.5); review done 2026-12-09.
 
 Contents
   1. Use cases
@@ -2052,7 +2052,7 @@ One commit (docs and README rows). As ssffs FS-M09 (fs_plan section 25, D93, D94
   user review.
 
 24.5 Result (2026-12-06)
-  Written; awaiting review (Done = docs reviewed).
+  Written; reviewed 2026-12-09 (Done).
   - docs/_storage/ssffsr.md: Notes (volumes, the ring, records, offsets, readers, service
     tracking, durability, Mount reads only, bit decay with the accepted losses, wear,
     flash rules, not for firmware, outcome table, threads, power); Usage (mount or

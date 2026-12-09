@@ -79,7 +79,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M08 done 2026-12-04 (24.5).
              FS-M09 detailed plan written 2026-12-04 (section 25); D93..D94 approved
              2026-12-04 as recommended.
-             FS-M09 written 2026-12-04 (25.5); awaiting user review.
+             FS-M09 written 2026-12-04 (25.5); review done 2026-12-09.
              FS-V01 detailed plan written 2026-12-04 (section 26); D95 approved 2026-12-04.
              FS-V01 done 2026-12-04 (26.7).
              FS-V02 detailed plan written 2026-12-04 (section 27); D96, D97 approved 2026-12-04.
@@ -3042,7 +3042,7 @@ D94  Resource range levers (ranges.cfg).
   README rows and resources filled from ranges.py; links checked; user review.
 
 25.5 Result (2026-12-04)
-  Written; awaiting review (Done = docs reviewed).
+  Written; reviewed 2026-12-09 (Done).
   - docs/_storage/ssfcfg.md: the ssfcfg doc moved from _storage/README.md unchanged (D93).
     Pre-existing issues left as they were: doccheck fails on its examples (statements at
     file scope, no doccheck markers), and its nav bar's #resources link has no anchor.
@@ -3083,7 +3083,7 @@ D94  Resource range levers (ranges.cfg).
   Not documented, on purpose: the SSF_FS_THREAD_SYNC_* macros (internal, derived from
   SSF_CONFIG_ENABLE_THREAD_SUPPORT); the on-flash record layout (ssffs.md has no format
   section).
-  Awaiting the user's review (Done = docs reviewed).
+  Reviewed 2026-12-09 (Done).
 
 
 26. FS-V01 DETAILED PLAN: POWER-CUT SUITE

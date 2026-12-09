@@ -263,23 +263,30 @@ static bool _SSFFSRProgramVerify(void *ctx, uint32_t offset, const uint8_t *data
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sector i was erased and reads back fully erased (D116).                       */
+/* Returns true if len bytes at offset read back erased.                                         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSREraseVerify(void *ctx, uint16_t i)
+static bool _SSFFSRIsBlank(void *ctx, uint32_t offset, uint32_t len)
 {
     uint8_t work[SSF_FSR_WORK_BUF_SIZE];
     uint32_t done;
     size_t chunk;
 
-    if (SSF_FSR_PORT_ERASE_START(ctx, SSF_FSR_SECTOR_OFFSET(i)) == false) return false;
-    for (done = 0; done < SSF_FSR_SECTOR_SIZE; done += (uint32_t)chunk)
+    for (done = 0; done < len; done += (uint32_t)chunk)
     {
-        chunk = SSF_MIN((size_t)(SSF_FSR_SECTOR_SIZE - done), sizeof(work));
-        if (SSF_FSR_PORT_READ(ctx, SSF_FSR_SECTOR_OFFSET(i) + done, work, chunk) == false)
-        { return false; }
+        chunk = SSF_MIN((size_t)(len - done), sizeof(work));
+        if (SSF_FSR_PORT_READ(ctx, offset + done, work, chunk) == false) return false;
         if (_SSFFSRIsErased(work, chunk) == false) return false;
     }
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i was erased and reads back fully erased (D116).                       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSREraseVerify(void *ctx, uint16_t i)
+{
+    if (SSF_FSR_PORT_ERASE_START(ctx, SSF_FSR_SECTOR_OFFSET(i)) == false) return false;
+    return _SSFFSRIsBlank(ctx, SSF_FSR_SECTOR_OFFSET(i), SSF_FSR_SECTOR_SIZE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -297,24 +304,6 @@ static bool _SSFFSRReadHeader(void *ctx, uint16_t i, SSFFSRHeader_t *hdr)
         return false;
     }
     return _SSFFSRHeaderDecode(buf, sizeof(buf), hdr);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if len bytes at offset read back erased.                                         */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRIsBlank(void *ctx, uint32_t offset, uint32_t len)
-{
-    uint8_t work[SSF_FSR_WORK_BUF_SIZE];
-    uint32_t done;
-    size_t chunk;
-
-    for (done = 0; done < len; done += (uint32_t)chunk)
-    {
-        chunk = SSF_MIN((size_t)(len - done), sizeof(work));
-        if (SSF_FSR_PORT_READ(ctx, offset + done, work, chunk) == false) return false;
-        if (_SSFFSRIsErased(work, chunk) == false) return false;
-    }
-    return true;
 }
 
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
@@ -676,7 +665,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt)
     /* Head sector: end, torn tail, service records */
     _SSFFSRScanHead(vol);
     vol->endOffset = vol->headStart + (vol->headPos - SSF_FSR_RECORD_AREA);
-    vol->isSpareBlank = false;
+    vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
 
     /* A written sector after the head with no header may be a newer head that decayed: the */
     /* next open skips its sequence (S37) and the head is closed so that open comes first    */
@@ -852,6 +841,26 @@ static bool _SSFFSRProgramRecord(SSFFSRVol_t *vol, uint8_t type, uint8_t consume
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Finishes the spare's erase: returns true if it reads back blank, else marks it not blank.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRFinishErase(SSFFSRVol_t *vol)
+{
+    uint16_t s;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(vol->spareState == SSF_FSR_SPARE_ERASING);
+
+    s = (uint16_t)((vol->head + 1u) % vol->sectorCount);
+    if (_SSFFSRIsBlank(vol->ctx, SSF_FSR_SECTOR_OFFSET(s), SSF_FSR_SECTOR_SIZE))
+    {
+        vol->spareState = SSF_FSR_SPARE_BLANK;
+        return true;
+    }
+    vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Opens the sector after the head with the given stream start and cursors (section 16.2): erase */
 /* it unless known blank, program its header, re-walk the window. The new spare is not erased.   */
 /* --------------------------------------------------------------------------------------------- */
@@ -872,10 +881,12 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
         (vol->endOffset > (0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE)))
     { return SSF_FSR_OUTCOME_MISMATCH; }
 
+    /* An erase-ahead still unfinished is finished first; a spare not blank is erased now */
     s = (uint16_t)((vol->head + 1u) % vol->sectorCount);
-    if ((vol->isSpareBlank == false) && (_SSFFSREraseVerify(vol->ctx, s) == false))
+    if (vol->spareState == SSF_FSR_SPARE_ERASING) (void)_SSFFSRFinishErase(vol);
+    if ((vol->spareState != SSF_FSR_SPARE_BLANK) && (_SSFFSREraseVerify(vol->ctx, s) == false))
     { return SSF_FSR_OUTCOME_DEVICE; }
-    vol->isSpareBlank = false;
+    vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
 
     memset(&hdr, 0, sizeof(hdr));
     hdr.version = SSF_FSR_FORMAT_VERSION;
@@ -910,15 +921,19 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Erases the sector after the head as the erase-ahead spare (S07); a failure leaves it marked   */
-/* not blank, so the next open erases it.                                                        */
+/* Starts the erase-ahead of the spare (S07, D121); finished at once if the device is idle. A    */
+/* failure leaves it marked not blank, so the next open erases it.                               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSREraseAhead(SSFFSRVol_t *vol)
 {
     SSF_REQUIRE(vol != NULL);
 
-    vol->isSpareBlank = _SSFFSREraseVerify(vol->ctx,
-                                           (uint16_t)((vol->head + 1u) % vol->sectorCount));
+    vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
+    if (SSF_FSR_PORT_ERASE_START(vol->ctx, SSF_FSR_SECTOR_OFFSET((vol->head + 1u) %
+                                                                 vol->sectorCount)) == false)
+    { return; }
+    vol->spareState = SSF_FSR_SPARE_ERASING;
+    if (SSF_FSR_PORT_IS_BUSY(vol->ctx) == false) (void)_SSFFSRFinishErase(vol);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1394,6 +1409,42 @@ bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
 
     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
     result = _SSFFSRResetBody(vol, outcomeOpt);
+    SSF_FSR_THREAD_SYNC_RELEASE(vol);
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true unless finishing the spare's erase found it not blank (DEVICE); never starts one. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRTaskBody(SSFFSRVol_t *vol, bool *moreWorkOpt, SSFFSROutcome_t *outcomeOpt)
+{
+    SSFFSROutcome_t outcome = SSF_FSR_OUTCOME_UNCHANGED;
+    bool isMore = false;
+
+    if (vol->spareState == SSF_FSR_SPARE_ERASING)
+    {
+        /* Still erasing: no other device access (D117) */
+        if (SSF_FSR_PORT_IS_BUSY(vol->ctx)) { isMore = true; outcome = SSF_FSR_OUTCOME_OK; }
+        else if (_SSFFSRFinishErase(vol)) outcome = SSF_FSR_OUTCOME_OK;
+        else outcome = SSF_FSR_OUTCOME_DEVICE;
+    }
+    if (moreWorkOpt != NULL) *moreWorkOpt = isMore;
+    _SSFFSRSetOutcome(outcomeOpt, outcome);
+    return outcome != SSF_FSR_OUTCOME_DEVICE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Locked entry point: argument checks, then the body under the volume lock.                     */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSRTask(SSFFSRVol_t *vol, bool *moreWorkOpt, SSFFSROutcome_t *outcomeOpt)
+{
+    bool result;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
+
+    SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+    result = _SSFFSRTaskBody(vol, moreWorkOpt, outcomeOpt);
     SSF_FSR_THREAD_SYNC_RELEASE(vol);
     return result;
 }

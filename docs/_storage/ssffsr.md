@@ -28,7 +28,9 @@ consumer's persistent service cursor, and an optional AES-CTR/AES-CMAC encryptio
   or more and at most 4 GB, the same count at Format and Mount. One stream per volume; sector size,
   program unit and largest record are build-wide.
 - **The ring:** a record never spans sectors. The sector after the current one is kept erased;
-  opening a sector drops the oldest when the ring is full. A volume keeps `sectorCount - 2` to
+  opening a sector drops the oldest when the ring is full. That erase-ahead runs in the
+  background: the call that opens a sector starts it and returns; `SSFFSRTask()` at idle
+  finishes it, or the next open does. A volume keeps `sectorCount - 2` to
   `sectorCount - 1` sectors of records ([sizing](#ex-sizing)).
 - **Records** are read back exactly as appended, oldest first; no update or delete. Each has an
   8-byte header and a CRC-32 (16-byte tag when encrypted) and is padded to `SSF_FSR_PROGRAM_UNIT`.
@@ -61,13 +63,13 @@ consumer's persistent service cursor, and an optional AES-CTR/AES-CMAC encryptio
   | Outcome | Returned by | Meaning |
   |---------|-------------|---------|
   | `OK` | all | Done. |
-  | `UNCHANGED` | `Service`, `Reset` (true) | Nothing new to record; no flash activity. |
+  | `UNCHANGED` | `Service`, `Reset`, `Task` (true) | Nothing new to record (`Task`: nothing to finish); no flash activity. |
   | `END` | `ReadRecord` (false) | No record yet; the reader did not move. |
   | `BUF_TOO_SMALL` | `ReadRecord` (false) | Nothing copied, the reader did not move; `*recordLen` is the record's length. |
   | `LOST` | `ReadRecord` (false) | The reader's record was dropped (ring or `Reset`); the reader moved to the oldest record. |
   | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks and was skipped. |
   | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication and was skipped; the buffer is zeroed. |
-  | `DEVICE` | `Format`, `Append`, `Reset`, `Service` (false) | A program or erase failed (read-back verify included). |
+  | `DEVICE` | `Format`, `Append`, `Reset`, `Service`, `Task` (false) | A program or erase failed (read-back verify included). `Task`: the spare did not read back erased; the next sector open erases it again. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
   | `MISMATCH` | `Mount` (false); `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: another geometry or format version. Others: counters exhausted (not reachable in practice). |
   | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. |
@@ -274,8 +276,11 @@ example in `_opt/ssffsr_opt.h`):
 - **The port decides what waits:** `ERASE_START` may return at once or erase before returning;
   `READ` and `PROGRAM` must wait while the device is still erasing. A port with only a blocking
   erase erases in `ERASE_START` and returns `false` from `IS_BUSY`.
-- Calls block for now: the blank check after each erase waits in the port's `READ`; kick the
-  watchdog in that wait. No verify is needed: the module reads back every program and erase.
+- **What waits where:** ssffsr never polls `IS_BUSY` in a loop. With a non-blocking
+  `ERASE_START`, a call that reads or programs while the erase-ahead runs waits in the port's
+  `READ` or `PROGRAM`; pump `SSFFSRTask()` until `moreWork` is `false` to keep that rare. Kick
+  the watchdog in the port's wait. No verify is needed: the module reads back every program and
+  erase.
 - **Split programs at page boundaries** on serial NOR; a program may be a whole record or header.
 - **Uncorrectable ECC must return `false`, not fault:** a cut can leave a unit with bad ECC that
   Mount must read past.
@@ -405,6 +410,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFFSRUnmount(vol)`](#ssffsrunmount) | Unmount a volume |
 | [`bool SSFFSRAppend(vol, data, dataLen, outcomeOpt)`](#ssffsrappend) | Append one record |
 | [`bool SSFFSRReset(vol, outcomeOpt)`](#ssffsrreset) | Empty the log |
+| [`bool SSFFSRTask(vol, moreWorkOpt, outcomeOpt)`](#ssffsrtask) | Finish the background erase |
 | [`void SSFFSRStat(vol, stat)`](#ssffsrstat) | Window and free space |
 | [`void SSFFSRReaderInit(vol, reader, from, consumer)`](#ssffsrreaderinit) | Start a reader |
 | [`bool SSFFSRReadRecord(vol, reader, buf, bufSize, recordLen, outcomeOpt)`](#ssffsrreadrecord) | Read the next record |
@@ -511,8 +517,9 @@ bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
 ```
 
 Appends one record, opening the next sector if it does not fit (dropping the oldest when the ring
-is full). Returns after the record is programmed and read back. A sector open costs one erase
-time, two for the first after a Mount. After `false` readers do not see the record.
+is full). Returns after the record is programmed and read back. A sector open starts the next
+spare's erase and returns without waiting for it; the first open after a Mount also erases the
+spare it opens, in the call. After `false` readers do not see the record.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -547,6 +554,37 @@ mass erase; old records stay until the ring erases them). Readers behind the new
 bool AppLogClear(SSFFSRVol_t *vol)
 {
     return SSFFSRReset(vol, NULL);
+}
+```
+
+<a id="ssffsrtask"></a>
+
+### [↑](#functions) [`bool SSFFSRTask()`](#functions)
+
+```c
+bool SSFFSRTask(SSFFSRVol_t *vol, bool *moreWorkOpt, SSFFSROutcome_t *outcomeOpt);
+```
+
+Finishes the erase-ahead once the device is done: blank-checks the spare and returns. While the
+erase still runs it only polls `IS_BUSY` and returns `true` with `moreWork` `true`. It never
+starts an erase. Call it at idle until `moreWork` is `false`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `vol` | in | `SSFFSRVol_t *` | Mounted volume |
+| `moreWorkOpt` | out | `bool *` | `true` while an erase is in flight. May be `NULL`. |
+| `outcomeOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
+
+**Returns:** `true` with `OK` (polled or finished) or `UNCHANGED` (nothing to finish); `false` with
+`DEVICE`.
+
+<!-- doccheck: include ssffsr.h -->
+```c
+void AppLogIdle(SSFFSRVol_t *vol)
+{
+    bool more = true;
+
+    while (more && SSFFSRTask(vol, &more, NULL)) { /* Other idle work may run here */ }
 }
 ```
 

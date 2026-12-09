@@ -111,6 +111,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M13 done 2026-12-09 (34.5); D126 (a) approved 2026-12-09.
              SS-M09 detailed plan written 2026-12-09 (section 35); D127 (c), D128 (a),
              D129 (a) approved 2026-12-09.
+             SS-M09 done 2026-12-09 (35.6).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -4584,3 +4585,35 @@ D129 Finishing an idle erase at the start of Append, Reset and Service (ssffs D1
   SSFFSRTask, Append, Reset and Service and its port notes updated; doccheck and linkcheck
   pass; ranges.py figures recorded (flash may grow; SSFFSRVol_t must not); results in
   35.6.
+
+35.6 Results (2026-12-09)
+  - ssffsr.h: SSF_FSR_SPARE_NOT_BLANK / ERASING / BLANK; isSpareBlank (bool) replaced by
+    spareState (uint8_t), SSFFSRVol_t unchanged in size; SSFFSRTask prototype (D128 a).
+  - ssffsr.c: _SSFFSREraseAhead does ERASE_START, then one IS_BUSY (idle finishes at once,
+    so busy 0 is the old behaviour); _SSFFSRFinishErase (blank check: BLANK, else
+    NOT_BLANK); _SSFFSROpenSector finishes an ERASING spare, then erases one not blank as
+    before; _SSFFSREraseVerify is now ERASE_START + _SSFFSRIsBlank (same reads);
+    SSFFSRTask: busy polls only (OK, moreWork), idle finishes (OK, or DEVICE on a spare not
+    blank), else UNCHANGED; never starts an erase (D127 c). No entry finishing (D129 a).
+  - Tests: isSpareBlank uses mapped to spareState (equivalent at busy 0);
+    _SSFFSRUTEraseBusy: unpumped and pumped busy 3 give the same outcomes and the same
+    flash as busy 0; pumped, every call that finds the spare blank never waits and starts
+    at most one erase; _SSFFSRUTBackground (pump after Mount does nothing; polls only
+    while busy; finish; pumped and unpumped roll-overs erase once; finish failure found
+    by the pump and by an open via FlipBit; Reset and a Service that opens a sector start
+    the erase-ahead without waiting; Unmount mid-erase); _SSFFSRUTBackgroundCuts (CutNow
+    before each of 15 calls at busy 2, every kind: the end offset and every record hold,
+    the volume rolls over again). The roll-over helper allows the S37 sequence skip that
+    Mount schedules after a cut tears the spare (found on the fsrrec64k row).
+  - ERASE_START failure in the erase-ahead keeps its existing coverage (_SSFFSRUTAppendFail,
+    Reset fail-at cases), unchanged at busy 0.
+  - Docs: ssffsr.md ring bullet, outcome table (UNCHANGED, DEVICE from Task), port notes
+    ("What waits where"), Functions table, Append text, new SSFFSRTask entry with example.
+  Figures (Cortex-M4 -Os, ranges.py default / min / max, on a stash commit of the working
+    tree): ssffsr 5,574 / 5,574 / 6,755 -> 5,762 / 5,762 / 6,953 B flash (+188 / +188 /
+    +198); stack unchanged (1,048 / 1,032 / 2,808 B).
+  Checks: ssffsr unit tests at P = 16 and P = 1, plain and ASan/UBSan (with ssffs and
+    ssffssim at P = 16); features.sh 12 fsr rows and thread0 (0 warnings); cross --ssffsr
+    12 targets; build-arm.sh as before (3 POSIX socket files, the unrelated cortex-m0plus
+    note); doccheck (23 blocks) and linkcheck pass on ssffsr.md.
+  Timing (wall): ssffsr P = 16 0.39 s, P = 1 3.32 s.

@@ -65,6 +65,9 @@ extern "C" {
 #define SSF_FSR_REC_TYPE_DATA (0xa5u)
 #define SSF_FSR_REC_TYPE_SERVICE (0x5cu)
 #define SSF_FSR_SERVICE_LEN (8u)                /* Service record payload: throughOffset */
+#define SSF_FSR_SPARE_NOT_BLANK (0u)            /* Spare (sector after the head) not known erased */
+#define SSF_FSR_SPARE_ERASING (1u)              /* Spare erase started, not yet checked (SS-M09) */
+#define SSF_FSR_SPARE_BLANK (2u)                /* Spare known erased */
 /* Programmed size of a record of len payload bytes, check of checkSize bytes */
 #define SSF_FSR_RECORD_SIZE(len, checkSize) \
     SSF_FSR_ROUND_UP_PU(SSF_FSR_REC_HDR_SIZE + (len) + (checkSize))
@@ -161,9 +164,9 @@ typedef struct
     uint16_t windowCount;              /* Sectors in the window, head included */
     bool encrypted;
     bool isHeadClosed;                 /* Torn tail found: the next Append opens a new sector */
-    bool isSpareBlank;                 /* The sector after the head is known erased */
     bool isHeadSkip;                   /* The head's header has SSF_FSR_HEADER_FLAG_SKIP */
     bool isSkipNext;                   /* The next open skips a sequence (S37) */
+    uint8_t spareState;                /* SSF_FSR_SPARE_*, of the sector after the head */
     uint8_t kcv[SSF_FSR_KCV_SIZE];     /* Written to new headers; 0 when unencrypted */
     uint8_t salt[SSF_FSR_SALT_SIZE];   /* Written to new headers; 0 when unencrypted (S36) */
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
@@ -208,6 +211,7 @@ void SSFFSRUnmount(SSFFSRVol_t *vol);
 bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
                   SSFFSROutcome_t *outcomeOpt);
 bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt);
+bool SSFFSRTask(SSFFSRVol_t *vol, bool *moreWorkOpt, SSFFSROutcome_t *outcomeOpt);
 void SSFFSRStat(SSFFSRVol_t *vol, SSFFSRStat_t *stat);
 void SSFFSRReaderInit(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t from,
                       uint8_t consumer);

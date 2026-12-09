@@ -1240,7 +1240,7 @@ static void _SSFFSRUTAppend(void)
     SSF_ASSERT(vol.head == ((head + 1u) % SSF_FSR_UT_SECTORS));
     SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
     SSF_ASSERT((counters.erases == 2u) && (counters.programs == (1u + recPrograms)));
-    SSF_ASSERT(vol.isSpareBlank);
+    SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_BLANK);
     _SSFFSRUTFillHead(&vol, SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), SSF_FSR_REC_CRC_SIZE) - 1u);
     SSFFSSimResetCounters(&_ssfFSRUTSim);
     _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
@@ -1394,7 +1394,7 @@ static void _SSFFSRUTAppendFail(void)
             SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), false) ==
                        SSF_FSR_OUTCOME_DEVICE);
             SSF_ASSERT(vol.endOffset == before.endOffset);
-            SSF_ASSERT(vol.isSpareBlank == false);
+            SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_NOT_BLANK);
             if (k < 2u) SSF_ASSERT(memcmp(&vol, &before, sizeof(vol)) == 0);
             else
             {
@@ -1410,7 +1410,7 @@ static void _SSFFSRUTAppendFail(void)
         {
             /* The record is safe; the spare stays to be erased by the next open (S31) */
             SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true) == SSF_FSR_OUTCOME_OK);
-            SSF_ASSERT(vol.isSpareBlank == false);
+            SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_NOT_BLANK);
             count++;
         }
         if (vol.isHeadClosed == false) _SSFFSRUTCheckSameAsMount(&vol);
@@ -1515,7 +1515,8 @@ static void _SSFFSRUTReset(void)
     SSF_ASSERT(SSFFSRReset(&vol, &outcome));
     SSF_ASSERT(outcome == SSF_FSR_OUTCOME_OK);
     SSF_ASSERT((vol.startOffset == end) && (vol.endOffset == end));
-    SSF_ASSERT((vol.windowCount == 1u) && (vol.streamStart == end) && vol.isSpareBlank);
+    SSF_ASSERT((vol.windowCount == 1u) && (vol.streamStart == end) &&
+               (vol.spareState == SSF_FSR_SPARE_BLANK));
     for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) SSF_ASSERT(vol.serviceCursor[c] == end);
     for (c = 0; c < SSF_FSR_MAX_CONSUMERS; c++) SSF_ASSERT(SSFFSRServiceTell(&vol, c) == end);
     _SSFFSRUTCheckSameAsMount(&vol);
@@ -1573,7 +1574,11 @@ static void _SSFFSRUTReset(void)
             SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
             SSF_ASSERT(memcmp(&vol, &before, sizeof(vol)) == 0);
         }
-        else SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && (vol.isSpareBlank == false));
+        else
+        {
+            SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) &&
+                       (vol.spareState == SSF_FSR_SPARE_NOT_BLANK));
+        }
         _SSFFSRUTCheckSameAsMount(&vol);
         SSF_ASSERT(SSFFSRReset(&vol, &outcome));
         SSF_ASSERT(vol.startOffset == vol.endOffset);
@@ -1972,7 +1977,7 @@ static void _SSFFSRUTService(void)
     SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && (vol.head != head));
     SSF_ASSERT((vol.headPos == SSF_FSR_RECORD_AREA) && (vol.endOffset == through));
     SSF_ASSERT(_SSFFSRUTGetHeader(vol.head, &hdr) && (hdr.cursor[0] == through));
-    SSF_ASSERT(vol.isSpareBlank);
+    SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_BLANK);
     _SSFFSRUTCheckSameAsMount(&vol);
     SSFFSRUnmount(&vol);
 
@@ -2317,7 +2322,7 @@ static void _SSFFSRUTCutWalk(const SSFFSRVol_t *vol)
         }
     }
     SSF_ASSERT((offset == vol->endOffset) && (sequence == vol->headSequence));
-    if (vol->isSpareBlank)
+    if (vol->spareState == SSF_FSR_SPARE_BLANK)
     {
         i = (uint16_t)((vol->head + 1u) % SSF_FSR_UT_SECTORS);
         SSF_ASSERT(_SSFFSRUTIsBlank(&_ssfFSRUTMem[(size_t)i * SSF_FSR_SECTOR_SIZE],
@@ -3940,59 +3945,116 @@ static void _SSFFSRUTRecordDBC(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests the record log interface.                                                          */
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the folded outcomes of a stream workload with busy erases; counters out (FS-M12).     */
+/* Pumps vol with SSFFSRTask until it reports no more work (SS-M09).                             */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFFSRUTBusyWorkload(uint32_t busy, SSFFSSimCounters_t *counters)
+static void _SSFFSRUTPump(SSFFSRVol_t *vol)
+{
+    uint32_t k;
+    bool more = true;
+
+    for (k = 0; more && (k < 1000u); k++) SSF_ASSERT(SSFFSRTask(vol, &more, NULL));
+    SSF_ASSERT(more == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs SSFFSSimIsBusy on the unit test simulator until the erase in flight completes.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTDeviceIdle(void)
+{
+    uint32_t k;
+
+    for (k = 0; SSFFSSimIsBusy(&_ssfFSRUTSim) && (k < 1000u); k++) { }
+    SSF_ASSERT(SSFFSSimIsBusy(&_ssfFSRUTSim) == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Fills the head, then appends a maximum record that opens a sector; returns its erases.        */
+/* --------------------------------------------------------------------------------------------- */
+static uint64_t _SSFFSRUTRollOver(SSFFSRVol_t *vol)
+{
+    SSFFSSimCounters_t c0;
+    SSFFSSimCounters_t c1;
+    uint32_t seq;
+
+    /* The open skips a sequence when Mount found a written sector after the head (S37) */
+    _SSFFSRUTFillHead(vol, SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD, _SSFFSRUTCheckSize()) - 1u);
+    seq = vol->headSequence + (vol->isSkipNext ? 2u : 1u);
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &c0);
+    _SSFFSRUTAppendRec(vol, SSF_FSR_MAX_RECORD, true);
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &c1);
+    SSF_ASSERT(vol->headSequence == seq);
+    return c1.erases - c0.erases;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the folded outcomes of a workload with busy erases, pumped or not (SS-M09).           */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSRUTBusyWorkload(uint32_t busy, bool isPumped, SSFFSSimCounters_t *counters)
 {
     static uint8_t buf[SSF_FSR_MAX_RECORD];
     SSFFSRVol_t vol;
     SSFFSRReader_t reader;
     SSFFSROutcome_t outcome;
+    SSFFSSimCounters_t c0;
+    SSFFSSimCounters_t c1;
     size_t len;
     uint32_t fold = 0;
     uint32_t n;
     uint32_t count;
+    uint8_t op;
+    bool isBounded;
 
-    _SSFFSRUTSimInit();
+    _SSFFSRUTFreshVolume(&vol);
     SSFFSSimSetEraseBusy(&_ssfFSRUTSim, busy);
-    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKeyOpt,
-                            (_ssfFSRUTKeyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
-                            (_ssfFSRUTKeyOpt == NULL) ? NULL : _ssfFSRUTSalt, NULL));
-    memset(&vol, 0, sizeof(vol));
-    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+    SSFFSSimResetCounters(&_ssfFSRUTSim);
 
     /* About six roll-overs of maximum records, a service and a read now and then, one Reset */
     count = (6u * SSF_FSR_SECTOR_SIZE) / SSF_FSR_MAX_RECORD;
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
     for (n = 0; n < count; n++)
     {
-        outcome = SSF_FSR_OUTCOME_MAX;
-        (void)_SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, true);
-        if ((n % 3u) == 2u)
+        for (op = 0; op < 4u; op++)
         {
+            /* An Append; a read and a service every third; the Reset once */
+            if ((op == 1u) || (op == 2u)) { if ((n % 3u) != 2u) continue; }
+            else if ((op == 3u) && (n != (count / 2u))) continue;
+
+            /* Pumped: a call that finds the spare blank never waits and starts <= 1 erase */
+            isBounded = isPumped && (vol.spareState == SSF_FSR_SPARE_BLANK);
+            SSFFSSimGetCounters(&_ssfFSRUTSim, &c0);
             outcome = SSF_FSR_OUTCOME_MAX;
             len = 0;
-            (void)SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome);
+            if (op == 0) outcome = _SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, true);
+            else if (op == 1u)
+            {
+                (void)SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome);
+            }
+            else if (op == 2u) (void)SSFFSRService(&vol, 0, SSFFSRTell(&reader), &outcome);
+            else
+            {
+                (void)SSFFSRReset(&vol, &outcome);
+                SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+            }
             fold = (fold * 31u) + (uint32_t)outcome + (uint32_t)len;
-            outcome = SSF_FSR_OUTCOME_MAX;
-            (void)SSFFSRService(&vol, 0, SSFFSRTell(&reader), &outcome);
-            fold = (fold * 31u) + (uint32_t)outcome;
-        }
-        if (n == (count / 2u))
-        {
-            outcome = SSF_FSR_OUTCOME_MAX;
-            (void)SSFFSRReset(&vol, &outcome);
-            fold = (fold * 31u) + (uint32_t)outcome;
-            SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+            SSFFSSimGetCounters(&_ssfFSRUTSim, &c1);
+            if (isBounded)
+            {
+                SSF_ASSERT(c1.busyWaits == c0.busyWaits);
+                SSF_ASSERT((c1.erases - c0.erases) <= 1u);
+            }
+            if (isPumped) _SSFFSRUTPump(&vol);
         }
     }
+    _SSFFSRUTDeviceIdle();
+    SSF_ASSERT(_SSFFSRUTWalk(&vol) > 0);
+    _SSFFSRUTCheckSameAsMount(&vol);
     SSFFSRUnmount(&vol);
     SSFFSSimGetCounters(&_ssfFSRUTSim, counters);
     return fold;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests erases in flight (D116): busy 3 matches busy 0, each erase a port wait (FS-M12).   */
+/* Unit tests the background erase-ahead (SS-M09): busy 0 and 3 agree; pumped never waits.       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTEraseBusy(void)
 {
@@ -4001,17 +4063,186 @@ static void _SSFFSRUTEraseBusy(void)
     uint32_t fold0;
     uint32_t fold3;
 
-    fold0 = _SSFFSRUTBusyWorkload(0, &c0);
+    /* Not pumped: the same outcomes, flash and erases; opens finish the erase-ahead */
+    fold0 = _SSFFSRUTBusyWorkload(0, false, &c0);
     memcpy(_ssfFSRUTSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTSnap));
-    fold3 = _SSFFSRUTBusyWorkload(3, &c3);
+    fold3 = _SSFFSRUTBusyWorkload(3, false, &c3);
     SSF_ASSERT(fold0 == fold3);
     SSF_ASSERT(memcmp(_ssfFSRUTSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTSnap)) == 0);
-    SSF_ASSERT((c0.erases > 6u) && (c0.erases == c3.erases));
-    SSF_ASSERT((c0.programs == c3.programs) && (c0.reads == c3.reads));
-    SSF_ASSERT((c0.busyWaits == 0) && (c0.busyPolls == 0));
-    SSF_ASSERT((c3.busyWaits == c3.erases) && (c3.busyPolls == 0));
-    _SSFFSRUTSimDeInit();
+    SSF_ASSERT((c0.erases > 6u) && (c0.erases == c3.erases) && (c0.programs == c3.programs));
+    SSF_ASSERT((c0.busyWaits == 0) && (c0.busyPolls == 0) && (c3.busyPolls > 0));
+
+    /* Pumped: the same again, and no call after the first erase-ahead waits for an erase */
+    fold3 = _SSFFSRUTBusyWorkload(3, true, &c3);
+    SSF_ASSERT(fold0 == fold3);
+    SSF_ASSERT(memcmp(_ssfFSRUTSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTSnap)) == 0);
+    SSF_ASSERT((c0.erases == c3.erases) && (c3.busyPolls > 0));
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests SSFFSRTask (D117, D127 c), opens finishing the erase-ahead and finish failures.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTBackground(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSSimCounters_t c0;
+    SSFFSSimCounters_t c1;
+    SSFFSROutcome_t outcome;
+    uint64_t end;
+    uint16_t spare;
+    uint8_t k;
+    bool more;
+
+    /* After Mount the spare is not known blank: the pump does nothing (D127 c) */
+    _SSFFSRUTFreshVolume(&vol);
+    SSFFSSimSetEraseBusy(&_ssfFSRUTSim, 100);
+    SSFFSSimResetCounters(&_ssfFSRUTSim);
+    outcome = SSF_FSR_OUTCOME_MAX;
+    more = true;
+    SSF_ASSERT(SSFFSRTask(&vol, &more, &outcome));
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_UNCHANGED) && (more == false));
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &c1);
+    SSF_ASSERT((c1.reads == 0) && (c1.busyPolls == 0) && (c1.erases == 0));
+    SSF_ASSERT(SSFFSRTask(&vol, NULL, NULL));
+
+    /* The first roll-over erases the spare in the call, then starts the erase-ahead */
+    SSF_ASSERT(_SSFFSRUTRollOver(&vol) == 2u);
+    SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_ERASING);
+
+    /* While it runs the pump only polls; the poll after it completes blank-checks the spare */
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &c0);
+    for (k = 0; k < 3u; k++)
+    {
+        outcome = SSF_FSR_OUTCOME_MAX;
+        SSF_ASSERT(SSFFSRTask(&vol, &more, &outcome));
+        SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && more);
+    }
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &c1);
+    SSF_ASSERT((c1.reads == c0.reads) && (c1.programs == c0.programs) &&
+               (c1.erases == c0.erases) && (c1.busyPolls == (c0.busyPolls + 3u)));
+    _SSFFSRUTDeviceIdle();
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &c0);
+    SSF_ASSERT(SSFFSRTask(&vol, &more, &outcome));
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && (more == false));
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &c1);
+    SSF_ASSERT((c1.reads > c0.reads) && (c1.programs == c0.programs) &&
+               (c1.busyWaits == c0.busyWaits));
+    SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_BLANK);
+    SSF_ASSERT(SSFFSRTask(&vol, &more, &outcome) && (outcome == SSF_FSR_OUTCOME_UNCHANGED));
+
+    /* A pumped roll-over erases once (the next erase-ahead) */
+    SSF_ASSERT(_SSFFSRUTRollOver(&vol) == 1u);
+    SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_ERASING);
+
+    /* An open that finds the erase-ahead unfinished finishes it, so it erases only once */
+    SSF_ASSERT(_SSFFSRUTRollOver(&vol) == 1u);
+    SSF_ASSERT(_SSFFSRUTWalk(&vol) > 0);
+    _SSFFSRUTDeviceIdle();
+    _SSFFSRUTCheckSameAsMount(&vol);
+
+    /* A finish that finds the spare not blank: DEVICE from the pump, the next open erases it */
+    /* and the Append succeeds                                                                */
+    spare = (uint16_t)((vol.head + 1u) % SSF_FSR_UT_SECTORS);
+    SSFFSSimFlipBit(&_ssfFSRUTSim, ((uint32_t)spare * SSF_FSR_SECTOR_SIZE) + 100u, 3);
+    outcome = SSF_FSR_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSRTask(&vol, &more, &outcome) == false);
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_DEVICE) && (more == false));
+    SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_NOT_BLANK);
+    SSF_ASSERT(SSFFSRTask(&vol, &more, &outcome) && (outcome == SSF_FSR_OUTCOME_UNCHANGED));
+    SSF_ASSERT(_SSFFSRUTRollOver(&vol) == 2u);
+    SSF_ASSERT(_SSFFSRUTWalk(&vol) > 0);
+
+    /* ... and the same found by an open: it erases the spare again and goes on */
+    _SSFFSRUTDeviceIdle();
+    spare = (uint16_t)((vol.head + 1u) % SSF_FSR_UT_SECTORS);
+    SSFFSSimFlipBit(&_ssfFSRUTSim, ((uint32_t)spare * SSF_FSR_SECTOR_SIZE) + 7u, 0);
+    SSF_ASSERT(_SSFFSRUTRollOver(&vol) == 2u);
+    SSF_ASSERT(_SSFFSRUTWalk(&vol) > 0);
+
+    /* Reset and a Service that opens a sector start the erase-ahead too, and return at once */
+    _SSFFSRUTPump(&vol);
+    _SSFFSRUTDeviceIdle();
+    _SSFFSRUTPump(&vol);
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &c0);
+    SSF_ASSERT(SSFFSRReset(&vol, &outcome) && (outcome == SSF_FSR_OUTCOME_OK));
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &c1);
+    SSF_ASSERT((c1.erases == (c0.erases + 1u)) && (c1.busyWaits == c0.busyWaits));
+    SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_ERASING);
+    _SSFFSRUTDeviceIdle();
+    _SSFFSRUTPump(&vol);
+    _SSFFSRUTFillHead(&vol, SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, _SSFFSRUTCheckSize()) - 1u);
+    end = vol.endOffset;
+    _SSFFSRUTDeviceIdle();
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &c0);
+    SSF_ASSERT(SSFFSRService(&vol, 0, end, &outcome) && (outcome == SSF_FSR_OUTCOME_OK));
+    SSFFSSimGetCounters(&_ssfFSRUTSim, &c1);
+    SSF_ASSERT((c1.erases == (c0.erases + 1u)) && (c1.busyWaits == c0.busyWaits));
+    SSF_ASSERT((vol.spareState == SSF_FSR_SPARE_ERASING) && (SSFFSRServiceTell(&vol, 0) == end));
+
+    /* Unmount with the erase running: Mount does not trust the spare; the next open erases it */
+    SSFFSRUnmount(&vol);
+    memset(&vol, 0, sizeof(vol));
+    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+    SSF_ASSERT((vol.spareState == SSF_FSR_SPARE_NOT_BLANK) && (SSFFSRServiceTell(&vol, 0) == end));
+    SSF_ASSERT(_SSFFSRUTRollOver(&vol) == 2u);
+    SSF_ASSERT(_SSFFSRUTWalk(&vol) > 0);
+    _SSFFSRUTDeviceIdle();
+    _SSFFSRUTCheckSameAsMount(&vol);
+    SSFFSRUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a power cut before each call of a workload with a background erase-ahead.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTBackgroundCuts(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSSimCut_t kind;
+    uint64_t end;
+    uint32_t inFlight = 0;
+    uint32_t cut;
+    uint32_t op;
+
+    for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
+    {
+        for (cut = 0; cut <= 15u; cut++)
+        {
+            _SSFFSRUTFreshVolume(&vol);
+            SSFFSSimSetEraseBusy(&_ssfFSRUTSim, 2);
+
+            /* Calls: fill the head, a roll-over Append, one pump call; five times */
+            end = vol.endOffset;
+            for (op = 0; op < cut; op++)
+            {
+                if ((op % 3u) == 0)
+                {
+                    _SSFFSRUTFillHead(&vol, SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD,
+                                                                _SSFFSRUTCheckSize()) - 1u);
+                }
+                else if ((op % 3u) == 1u) _SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, true);
+                else (void)SSFFSRTask(&vol, NULL, NULL);
+                end = vol.endOffset;
+            }
+            if (_ssfFSRUTSim.isErasing) inFlight++;
+            SSFFSSimCutNow(&_ssfFSRUTSim, kind);
+            SSFFSRUnmount(&vol);
+            SSFFSSimPowerOn(&_ssfFSRUTSim);
+            SSFFSSimSetEraseBusy(&_ssfFSRUTSim, 0);
+
+            /* Every completed Append holds (R01); the volume rolls over again */
+            memset(&vol, 0, sizeof(vol));
+            SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+            SSF_ASSERT(vol.endOffset == end);
+            (void)_SSFFSRUTWalk(&vol);
+            (void)_SSFFSRUTRollOver(&vol);
+            (void)_SSFFSRUTWalk(&vol);
+            _SSFFSRUTCheckSameAsMount(&vol);
+            SSFFSRUnmount(&vol);
+        }
+    }
+    SSF_ASSERT(inFlight >= 6u);
+}
+
 
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSRUnitTest(void)
@@ -4034,6 +4265,8 @@ void SSFFSRUnitTest(void)
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
     _SSFFSRUTDecayHead();
     _SSFFSRUTEraseBusy();
+    _SSFFSRUTBackground();
+    _SSFFSRUTBackgroundCuts();
     _ssfFSRUTCutCases = 0;
     _SSFFSRUTPowerCuts();
 #if SSF_FSR_ENABLE_ENCRYPTION == 1

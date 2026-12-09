@@ -103,6 +103,11 @@
 #   thread0      SSF_CONFIG_ENABLE_THREAD_SUPPORT 0 (ssfsm handles an event at once when no
 #                handler is running; build-arm.sh builds this way but runs no tests)
 #
+# Configuration storage on a port's own NV storage instead of RAM (F3b); runs only the ssfcfg
+# test (the dataId bound, and reads of the shipped blank-storage port macros):
+#
+#   cfgnoram     SSF_CFG_ENABLE_STORAGE_RAM 0
+#
 # HTTP client and parser options at their edges (HTTPC-V03); these rows run only the ssfhttphdr
 # and ssfhttpc tests (httpcmqttc also the MQTT ones), since the ssfsm pools may be too small for
 # the other suites:
@@ -253,6 +258,7 @@ jsonascii|SSF_JSON_CONFIG_ASCII_OUTPUT=1
 mqttcsmall|SSF_AWSPROV_CONFIG_THING_NAME_SIZE=64 SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE=64 SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE=128 SSF_MQTTC_CONFIG_MAX_HOST_SIZE=64 SSF_MQTTC_CONFIG_MAX_USERNAME_SIZE=64 SSF_MQTTC_CONFIG_MAX_PASSWORD_LEN=64
 mqttctopic64k|SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE=65535
 thread0|SSF_CONFIG_ENABLE_THREAD_SUPPORT=0
+cfgnoram|SSF_CFG_ENABLE_STORAGE_RAM=0
 fsp2|SSF_FS_PROGRAM_UNIT=2
 fsp4|SSF_FS_PROGRAM_UNIT=4
 fsp8|SSF_FS_PROGRAM_UNIT=8
@@ -337,6 +343,7 @@ _opt_header() {
         SSF_SM_MAX_ACTIVE_*) echo _opt/ssfsm_opt.h ;;
         SSF_FS_*)           echo _opt/ssffs_opt.h ;;
         SSF_FSR_*)          echo _opt/ssffsr_opt.h ;;
+        SSF_CFG_*)          echo _opt/ssfcfg_opt.h ;;
         SSF_CONFIG_*)       echo ssfport.h ;;
         *)                  echo "" ;;
     esac
@@ -398,6 +405,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         mqttc*)  vt="$TESTS $MQTTC_TESTS" ;;
         thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest $HTTP_TESTS $SNTP_TESTS $FS_TESTS"
                  vt="$vt SSFFSRUnitTest" ;;
+        cfgnoram) vt="SSFCfgUnitTest" ;;
         fsr*) vt="$FSR_TESTS" ;;
         fs*) vt="$FS_TESTS" ;;
         sntpc*) vt="$SNTP_TESTS" ;;

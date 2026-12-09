@@ -37,13 +37,11 @@
 #include "ssfcrc16.h"
 
 #if SSF_CFG_ENABLE_STORAGE_RAM == 1
-extern uint8_t _ssfCfgStorageRAM[SSF_MAX_CFG_RAM_SECTORS][SSF_CFG_MAX_STORAGE_SIZE];
-#else
-#error ssfcfg_ut.c requires that SSF_CFG_ENABLE_STORAGE_RAM set to 1.
+extern uint8_t _ssfCfgStorageRAM[SSF_CFG_MAX_SECTORS][SSF_CFG_MAX_STORAGE_SIZE];
 #endif
 
-#if SSF_MAX_CFG_RAM_SECTORS < 2
-#error ssfcfg_ut.c requires at least 2 RAM sectors.
+#if SSF_CFG_MAX_SECTORS < 2
+#error ssfcfg_ut.c requires at least 2 sectors.
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
@@ -71,6 +69,23 @@ void SSFCfgUnitTest(void)
     SSF_ASSERT_TEST(SSFCfgRead(data1, &data1Len, sizeof(data1), 0));
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 
+    /* dataId must be below SSF_CFG_MAX_SECTORS whatever the storage */
+    SSF_ASSERT_TEST(SSFCfgWrite(data1, 1, SSF_CFG_MAX_SECTORS, 0));
+    SSF_ASSERT_TEST(SSFCfgRead(data1, &data1Len, sizeof(data1), SSF_CFG_MAX_SECTORS));
+
+#if SSF_CFG_ENABLE_STORAGE_RAM == 0
+    /* RAM storage off: the shipped port macros model blank storage, so a read finds no data */
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    SSFCfgInit();
+#endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
+    memset(data2, 0, sizeof(data2));
+    SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), 0) == SSF_CFG_DATA_VERSION_INVALID);
+    SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), SSF_CFG_MAX_SECTORS - 1) ==
+               SSF_CFG_DATA_VERSION_INVALID);
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    SSFCfgDeInit();
+#endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
+#else
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_ASSERT_TEST(SSFCfgDeInit());
     SSFCfgInit();
@@ -199,4 +214,5 @@ void SSFCfgUnitTest(void)
     SSFCfgInit();
     SSFCfgDeInit();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
+#endif /* SSF_CFG_ENABLE_STORAGE_RAM */
 }

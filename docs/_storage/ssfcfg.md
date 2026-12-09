@@ -21,7 +21,7 @@ sector. Writes of unchanged data are skipped; reads return the stored version fo
 
 ## [↑](#ssfcfg--version-controlled-configuration-storage) Notes
 
-- Each `dataId_t` is one NV sector, `0` to `SSF_MAX_CFG_RAM_SECTORS - 1`; other IDs trap.
+- Each `dataId_t` is one NV sector, `0` to `SSF_CFG_MAX_SECTORS - 1`; other IDs trap.
 - Versions are `>= 0`; [`SSF_CFG_DATA_VERSION_INVALID`](#ssf-cfg-data-version-invalid) (`-1`)
   means "not found".
 - Data per ID is at most `SSF_MAX_CFG_DATA_SIZE` bytes: `SSF_CFG_MAX_STORAGE_SIZE` minus the
@@ -41,10 +41,11 @@ Options are in [`_opt/ssfcfg_opt.h`](../../_opt/ssfcfg_opt.h).
 | `SSF_CFG_MAX_STORAGE_SIZE` | `4096` | Bytes in one erasable NV sector, at most 65536 |
 | `SSF_CFG_WRITE_CHECK_CHUNK_SIZE` | `32` | Stack buffer for the unchanged-data check; lower to save stack |
 | `SSF_CFG_ENABLE_STORAGE_RAM` | `1` | `1`: RAM-simulated storage (tests). `0`: hardware via the port macros below. |
-| `SSF_MAX_CFG_RAM_SECTORS` | `3` | Number of sectors, so of `dataId_t` values. The opt file defines it only for RAM storage, but `Read`/`Write` check `dataId` against it in every build, so a hardware port must define it too. |
+| `SSF_CFG_MAX_SECTORS` | `3` | Number of sectors, so of `dataId_t` values, for any storage |
 | `SSF_CFG_TYPEDEF_STRUCT` | `typedef struct` | Add a packed attribute to the internal header if needed |
 
-**Port macros** (implement when `SSF_CFG_ENABLE_STORAGE_RAM` is `0`):
+**Port macros** (implement when `SSF_CFG_ENABLE_STORAGE_RAM` is `0`; as shipped they model blank
+storage, reading `0xff`, so every read reports no data):
 
 | Macro | Description |
 |-------|-------------|
@@ -72,7 +73,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-------|------------|------------|------|
 | 450–480 B | 4.0–12 KB | 100 B | — |
 
-- **Static RAM:** only RAM storage uses any: `SSF_MAX_CFG_RAM_SECTORS` × `SSF_CFG_MAX_STORAGE_SIZE`.
+- **Static RAM:** only RAM storage uses any: `SSF_CFG_MAX_SECTORS` × `SSF_CFG_MAX_STORAGE_SIZE`.
 
 <a id="api-summary"></a>
 
@@ -160,7 +161,7 @@ already holds the same length, version and data (CRC compared), to save flash we
 |-----------|-----------|------|-------------|
 | `data` | in | `uint8_t *` | Data. Non-`NULL`. |
 | `dataLen` | in | `uint16_t` | Data length, `0` to `SSF_MAX_CFG_DATA_SIZE` |
-| `dataId` | in | `dataId_t` | Block ID, `< SSF_MAX_CFG_RAM_SECTORS` |
+| `dataId` | in | `dataId_t` | Block ID, `< SSF_CFG_MAX_SECTORS` |
 | `dataVersion` | in | `dataVersion_t` | Version. `>= 0`. |
 
 **Returns:** `true` if written; `false` if unchanged (nothing written). Invalid arguments trap
@@ -206,7 +207,7 @@ Reads the block for `dataId` into `data` and checks its CRC.
 | `data` | out | `uint8_t *` | Data. Non-`NULL`. May be overwritten even when the read fails. |
 | `datalen` | out | `uint16_t *` | Data length, written only on success. Non-`NULL`. |
 | `dataSize` | in | `size_t` | Size of `data`; smaller than the stored data fails the read |
-| `dataId` | in | `dataId_t` | Block ID, `< SSF_MAX_CFG_RAM_SECTORS` |
+| `dataId` | in | `dataId_t` | Block ID, `< SSF_CFG_MAX_SECTORS` |
 
 **Returns:** the stored version; [`SSF_CFG_DATA_VERSION_INVALID`](#ssf-cfg-data-version-invalid)
 if there is no valid block or it does not fit.

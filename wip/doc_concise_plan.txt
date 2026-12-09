@@ -87,6 +87,8 @@ F3  Code bugs found by the pass. Docs now describe the code as it is; when a bug
         but SSFCfgRead / SSFCfgWrite check dataId against it in every build, so a hardware
         storage port fails to compile until it defines it. Fix: define a storage-independent
         bound, or check it only in the RAM build. Doc: docs/_storage/ssfcfg.md.
+        FIXED (wip/cfg_sectors_plan.txt): SSF_CFG_MAX_SECTORS, always defined; config-matrix
+        row cfgnoram builds RAM-off warning-free and runs SSFCfgUnitTest.
     F3c Dead options: SSF_ASN1_CONFIG_MAX_OID_ARCS (_opt/ssfasn1_opt.h:12),
         SSF_X25519_CONFIG_ENABLE (_opt/ssfx25519_opt.h:12), SSF_TLS_CONFIG_PSK_ENABLE and
         SSF_TLS_CONFIG_TICKET_LIFETIME_SEC (_opt/ssftls_opt.h:13-14) are read by no source

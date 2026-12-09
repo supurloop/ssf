@@ -70,3 +70,20 @@ Steps (TDD)
      (3 x 4096 default; min 1 x 4096).
 6. Mark F3b fixed in wip/doc_concise_plan.txt (and this plan); commit by pathspec. Note that
    features.sh is a shared wiring file: commit only this row's hunks.
+
+Status: done (2026-12-08)
+-------------------------
+
+- Red: cfgnoram failed to build (ssfcfg.c:109/178 undeclared bound; ssfcfg_ut.c new name).
+  features.sh also needed SSF_CFG_* mapped to _opt/ssfcfg_opt.h in _opt_header.
+- Fix: SSF_CFG_MAX_SECTORS (3) defined for any storage; RAM array and both checks use it;
+  SSF_MAX_CFG_RAM_SECTORS removed (ranges.cfg min renamed; docs updated).
+- Found while fixing: with RAM storage off the shipped port macros were empty, so Read and
+  Write compared an uninitialized header (9 -Wmaybe-uninitialized warnings; undefined
+  behavior for a port that turned RAM off before writing its macros). The shipped macros now
+  model blank storage (reads 0xff; writes and erases dropped), so a read reports no data.
+  The 'offset' warning went with it.
+- Tests: bound traps for Write and Read in every build; RAM-off path reads ids 0 and
+  SSF_CFG_MAX_SECTORS - 1 as SSF_CFG_DATA_VERSION_INVALID.
+- Spot check: features.sh cfgnoram builds with 0 warnings, SSFCfg ok; SSFCfgUnitTest (RAM on)
+  passes under ASan/UBSan with -Wall -Werror.

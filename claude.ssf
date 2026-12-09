@@ -26,13 +26,15 @@ SSF shall following the coding and documentation style:
 - Variable, parameter, struct field, file static and global names shall be lower camel case.
     - Exception: names defined by external APIs or headers keep their external spelling.
     - Exception: symbols named by the implemented standard (FIPS, RFC, etc.) may keep the standard's spelling.
-- Names shall not use Hungarian type or scope prefixes (p, pp, sz, u8, n, b, g_, m_). Boolean prefixes is/has/can/should are permitted.
+    - Exception: file statics keep the leading '_' and module prefix (_ssfsmState); it marks private scope and is not a Hungarian prefix.
+    - Exception: const data used as a named constant may be UPPER_SNAKE (SSF_BN_NIST_P256).
+- Names shall not use Hungarian type or scope prefixes (p, pp, sz, u8, b, g_, m_). Boolean prefixes is/has/can/should and 'n' meaning "number of" (nLimbs) are permitted.
 
 - Parameter qualifiers, appended to a parameter's base name in this order:
     - 'Str': the parameter is a NUL-terminated C string ('CStr' is not used).
     - 'Size': the capacity in bytes of a preceding buffer parameter.
     - 'Len': the count of valid bytes or characters in a preceding parameter, excluding any NUL terminator.
-    - 'Out' or 'InOut': the parameter is written by the function ('InOut': read, then written). Context and handle pointers are exempt.
+    - 'Out' or 'InOut': the parameter is written by the function ('InOut': read, then written). A pointer to the module's own object that the function operates on (ctx, ll, fifo, conn, session) is exempt; every other written pointer, including struct results (rOut, certOut), is not.
     - 'Opt': the parameter may be NULL.
 - A Size or Len parameter is named from the base name of the parameter it describes, plus 'Str' if that parameter has it. That parameter's Out, InOut and Opt qualifiers are not carried over.
     - Ex. (uint8_t *macOut, size_t macSize, size_t *macLenOut), (SSFCStrOut_t hostStrOut, size_t hostStrSize), (const uint8_t *pkt, size_t pktLen).

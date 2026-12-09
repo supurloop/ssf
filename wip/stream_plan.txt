@@ -46,6 +46,8 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-V04 implemented 2026-12-06 (23.4).
              SS-M08 detailed plan written 2026-12-06 (section 24); no new decisions.
              SS-M08 written 2026-12-06 (24.5); review done 2026-12-09.
+             2026-12-09: non-blocking follow-on planned in wip/fs_plan.txt section 32
+             (SS-M09; D114..D121).
 
 Contents
   1. Use cases

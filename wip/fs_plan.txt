@@ -100,6 +100,10 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M11 done 2026-12-05 (31.5).
              2026-12-06: the stream module ssffsr (wip/stream_plan.txt) goes before the
              non-blocking follow-on (section 16).
+             2026-12-09: non-blocking follow-on detailed plan written (section 32), ssffs
+             and ssffsr. D114 (a), D115 (d, revised: the port owns waiting), D116 (a),
+             D117 (a), D119 (b), D121 (a) approved 2026-12-09; D118, D120 superseded.
+             Next: FS-M12.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -1770,7 +1774,7 @@ D59  First-pass code structure.
      power-fail rules and recovery (D12..D47) do not depend on this and carry over.
 
 Follow-on tasks: written after the first pass ships, once the blocking code exists
-(decided 2026-12-04); no placeholders in section 15.
+(decided 2026-12-04); no placeholders in section 15. Written 2026-12-09: section 32.
 
 Notes for the follow-on (not decisions yet):
   - Port: add start-erase / is-busy (and possibly start-program) macros; SPI NOR already
@@ -3952,3 +3956,195 @@ D113  Published stack figure (F6).
   (the 3 POSIX socket files as before). Coverage (P = 16 and 1 union): lines 1,416 / 1,436
   (98.6%), branches taken 1,235 / 1,490 (82.9%).
   Timing (quiet machine, CPU): P = 16 3.12 s (was 4.05), P = 1 3.51 s (was 4.49).
+
+
+32. NON-BLOCKING FOLLOW-ON: DETAILED PLAN (ssffs and ssffsr)
+------------------------------------------------------------
+Written 2026-12-09. Replaces the notes in section 16 (D59 stands: the first pass is plain
+blocking code). Covers ssffs and ssffsr (stream_plan 23.1 leaves its non-blocking work
+here) and the shared simulator ssffssim. Decisions D114..D121, settled one at a time.
+
+32.1 Scope
+  In : erases run in the background, started by the modules, waited for (if ever) only
+       in the port (D115, D116); a bound on the flash programs one call can issue; a
+       pump call per module; ssffssim models an erase in flight (busy count, a cut while
+       busy); power-cut, decay and model suites re-run with erases in flight; docs drop
+       the "calls block" exception.
+  Out: issue-then-poll programs (D114); erase suspend/resume; ssflptask (header
+       Constraints); any change to the on-flash formats, power-fail rules or recovery
+       (D12..D47, S-decisions): non-blocking changes when flash work happens, not what
+       is written.
+  Budget: the per-build test time may rise if the busy model needs it (user, 2026-12-04).
+
+32.2 Blocking inventory (first pass, from the code at 0353de7)
+  Device figures (section 16): SPI NOR erase 45 ms typ / 400 ms max per sector; page
+  program ~0.7 ms typ / 3 ms max per 256 B, so a 12 KB file ~35 / 150 ms.
+  ssffs
+    Format      erases every sector (sectorCount erases): 32 sectors 1.4 s typ / 12.8 s max.
+    Mount       reads only.
+    WriteFile   lazy reclaim (D29): _SSFFSMakeRoom runs up to 2 x RECLAIM_MAX_STEPS
+                (2n + 2 each) steps, each a relocation (programs, <= one sector) then an
+                erase and a header program. Usually 0 or 1 step; worst case bounded only
+                by n. Then the file's slots and data (<= MAX_FILE_SIZE + tag).
+    Remove      as WriteFile, tombstone pair instead of data; release steps (D90) too.
+    Reclaim     one step (D30): relocation, erase, header.
+    ReadFile, Size, ListNext, Stat: reads or RAM only.
+  ssffsr
+    Format      two erases (head, spare) and one header program.
+    Mount       reads only.
+    Append      one record program; on a sector roll-over the open (an erase if the spare
+                is not blank, then the header) and the erase-ahead of the next spare (S07,
+                S31): one erase per roll-over in steady state, two after a failed
+                erase-ahead.
+    Reset       open + erase-ahead, as a roll-over.
+    Service     one service record; may roll over (open + erase-ahead).
+    ReadRecord, Stat, ServiceTell, ReaderInit, Tell: reads or RAM only.
+  So the erase is the long wait in every mutating call; programs per call are bounded
+  except through ssffs's multi-step lazy reclaim.
+
+32.3 Constraints carried in
+  - Single-threaded pump model as the network clients (SSFSNTPCTask style): the app calls
+    a task function; it returns whether more work is pending. No callbacks needed: each
+    call's outcome is returned by that call.
+  - On SPI NOR the device cannot be read or programmed while it erases (no suspend: Out);
+    after D116 the port waits for it, so a call touching the device then waits there.
+  - On single-bank internal flash the CPU stalls during an erase whatever the API does;
+    those ports keep working (start = blocking erase, poll = done) with no benefit.
+  - R01, R02 and every power-fail rule unchanged; an erase cut while in flight is a torn
+    erase, which D27/D80/D96 (ssffs obsolete units) and S07/S24 (ssffsr spare) already
+    cover.
+  - No new target-specific code paths: one port contract for every target.
+
+D114 What "non-blocking" covers.
+     APPROVED 2026-12-09: (a), erases only.
+     (a) Erases only: no call waits for an erase. Programs still run to completion inside
+         the call, bounded per call (32.2, D115). Worst call on SPI NOR with defaults:
+         one sector copy + a 12 KB file, ~50 ms typ / ~200 ms max.
+     (b) Erases and programs: every flash operation is issue-then-poll; no call waits on
+         the device at all.
+     Recommend (a). Erases are ~10x longer than one call's programs and are the only
+     unbounded part. (b) needs the whole write path as a state machine (slot, extent
+     chunks, CRCs, the AES-SIV source stream, verify reads), an operation context in the
+     volume struct (pieces, CRCs, cipher state: ~0.5-1 KB RAM at defaults), and the
+     caller's data buffer valid until completion. (b) can follow later on top of (a).
+
+D115 How ssffs gets erases out of WriteFile and Remove.
+     (a) Start, don't wait: a lazy reclaim step (D29) does its relocation and obsolete
+         marks as now, then starts the victim's erase and returns BUSY; the call is
+         retried after the pump finishes the erase (and the header). A call starts at
+         most one erase, so it runs at most one relocation: the per-call bound in D114.
+         The pump (D117) keeps reserve + 1 erased sectors (D30 item 3), so in steady
+         state writes never see BUSY. A retried write repeats nothing: relocation state is
+         in RAM and on flash as today.
+     (b) Never reclaim in writes: WriteFile/Remove return FULL when room needs a reclaim
+         step (reverses D29); only the pump reclaims. Simpler write path, but FULL then
+         means "call the pump" or "really full", and D106 (Remove never FULL) breaks.
+     (c) Full step engine for WriteFile/Remove (D59 (a)): Begin returns PENDING, the pump
+         runs the write to completion, outcome fetched later. Most code and RAM; caller
+         buffer lifetime rules.
+     Recommend (a): smallest change, keeps D29/D106 meaning, BUSY is retry-safe.
+     (d) Erase in the background; a write that needs an erase waits for it: the pump
+         (D117) erases ahead so the reserve + 1 sectors are ready; a WriteFile/Remove
+         whose lazy reclaim (D29) needs an erase does it in the call. No BUSY from writes.
+     APPROVED 2026-12-09: (d), by request; REVISED the same day (with D116): the port, not
+     ssffs/ssffsr, decides whether anything waits. The modules start erases and never
+     poll in a loop; a READ or PROGRAM that reaches a device still erasing waits in the
+     port. So a write whose lazy reclaim needs an erase starts it and goes on: its next
+     access to the device waits in the port until the erase is done. Consequence: a write
+     waits for an erase only when the background has not kept up (unpumped app, or a burst
+     larger than the erased headroom); D114's per-call bound holds only for a pumped app.
+     D29 and D106 unchanged.
+
+D116 Port erase interface (both modules).
+     (a) ERASE replaced by
+           bool ..._PORT_ERASE_START(void *ctx, uint32_t offset)  returns at once or
+                                                                  blocks: the port's choice
+           bool ..._PORT_IS_BUSY(void *ctx)                       true while erasing
+         and READ/PROGRAM wait for a busy device themselves (SPI NOR drivers already wait
+         on the busy bit). false from ERASE_START is a device failure; a failed erase is
+         still found by the blank check (as today). A blocking-erase port does the erase
+         in ERASE_START and returns false from IS_BUSY.
+     (b) ERASE_START only, same wait rule, no busy query: a pump call made too soon
+         blocks in the port for the rest of the erase.
+     APPROVED 2026-12-09: (a). The pump asks IS_BUSY and, if busy, returns "more work"
+     without touching the device, so pump calls never wait. One code path, no option, no
+     target-keyed code: the blocking behaviour is entirely the port's. One erase in
+     flight per volume at a time.
+
+D117 Pump call.
+     (a) ssffs: SSFFSReclaim becomes the pump. Each call: if IS_BUSY, return with
+         *moreWork true and no device access; else if a started erase is unfinished, do
+         its blank check, erase count and header (D80) and return; else start the next
+         unit of work (D30 order): relocation and obsolete marks (programs, D114 a), then
+         ERASE_START, and return. ssffsr: new SSFFSRTask(vol, outcomeOpt), same shape,
+         returning true while an erase is in flight or unfinished or the spare is not
+         blank.
+     (b) New SSFFSTask in ssffs as well; SSFFSReclaim kept as today (blocking).
+     Recommend (a): Reclaim is already the app-called maintenance step (D30); keeping a
+     blocking Reclaim would keep the exception alive. ssffsr has no maintenance call, so
+     it gets one.
+     APPROVED 2026-12-09: (a).
+
+D118 Calls made while an erase is in flight.
+     SUPERSEDED 2026-12-09 by D116 (a): every call proceeds; any device access waits in the
+     port. A call that needs a sector whose erase is unfinished finishes it first (blank
+     check, header). RAM-only calls never touch the device. Unmount needs nothing: the
+     port waits on the next access by anyone.
+
+D119 Format.
+     (a) Stays as is (once per device, factory or first boot): erases started back to
+         back, each later access waiting in the port; documented.
+     (b) ssffs Format writes new-generation headers only into sectors that are already
+         blank (erasing up to two if fewer are) and leaves the rest for the pump. Mount
+         already marks every sector not of the newest generation NEEDS_ERASE
+         (_SSFFSMountSectors), so no format change; D75's order (file-free sectors
+         first) still holds. Format then erases at most two sectors. ssffsr Format
+         already erases only two.
+     (c) Begin/pump Format in both modules.
+     Recommend (b) for ssffs (to be proven by FS-M13's power-cut tests on Format), else
+     (a); ssffsr Format stays as is (two erases).
+     APPROVED 2026-12-09: (b) for ssffs, if FS-M13's power-cut tests prove it, else (a);
+     ssffsr Format as is.
+
+D120 Outcome name and meaning.
+     SUPERSEDED 2026-12-09 by D115/D116: no call returns BUSY; no new outcome.
+
+D121 ssffsr erase-ahead.
+     (a) The roll-over (Append, Reset, Service) opens the next sector as now, writes the
+         record, then ERASE_STARTs the next spare and returns OK; SSFFSRTask (or the next
+         open) finishes it (blank check). An open whose spare is not blank starts its erase
+         and goes on; the header program waits in the port.
+     (b) Only SSFFSRTask starts the erase-ahead; Append never does.
+     Recommend (a): the spare is erasing as early as possible, so a pumped app never waits
+     on a roll-over; (b) makes every roll-over wait unless the app pumped in between.
+     APPROVED 2026-12-09: (a).
+
+32.4 Tasks (one commit each, TDD; order)
+  FS-M12 Port and simulator. ssffssim: SSFFSSimEraseStart and SSFFSSimIsBusy with a
+         settable busy count (IS_BUSY calls before done; default 0 = done at once); a
+         READ or PROGRAM while busy completes the erase first (the port's wait), counted;
+         a cut while busy is a torn erase (as today's erase cut). Both modules switch to
+         the D116 macros, still finishing each erase in the same call, so behaviour and
+         every existing test are unchanged.
+  FS-M13 ssffs: erase-in-flight / unfinished state in SSFFSVol_t (sector); lazy reclaim
+         starts the erase and goes on (D115); SSFFSReclaim as the pump (D117); finish-
+         before-use of an unfinished sector; Format per D119. Tests: every call kind with
+         an erase in flight; a pumped steady-state workload whose writes never wait (the
+         simulator's busy-wait counter stays 0); per-call bounds from the simulator
+         counters (erases started <= 1 per call, program bytes <= one sector + file).
+  SS-M09 ssffsr: the same for SSFFSRTask and the erase-ahead (D121). Tests as FS-M13 for
+         Append, Reset, Service and ReadRecord, roll-over with the spare busy or not blank.
+  FS-V05 Validation, both modules: the power-cut, decay and endurance suites with busy
+         counts 0, 1 and several, cuts at every op including mid-erase; the ssffs model
+         checker with random interleaving of pump calls (every D102 row); ssffsr rotation
+         with random pumping. Coverage and timing recorded.
+  FS-M14 Docs: ssffs.md, ssffsr.md, ssffssim.md (pump usage, the port pair and its wait
+         rule, the per-call bounds for a pumped app, Format per D119); README rows;
+         resources from ranges.py; header Constraints in this plan and stream_plan:
+         exception closed.
+
+32.5 Done when
+  In a pumped workload no ssffs or ssffsr call waits for an erase (simulator busy-wait
+  counter 0) and pump calls never wait; per-call program bounds hold in the model
+  checker; all features.sh ssffs and ssffsr rows, cross --ssffs / --ssffsr, ASan/UBSan
+  at P = 16 and P = 1 pass; docs reviewed.

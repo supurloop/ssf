@@ -115,6 +115,8 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-V05 detailed plan written 2026-12-09 (section 36); D130 (b), D131 (c),
              D132 (a) approved 2026-12-09.
              FS-V05 done 2026-12-09 (36.6); D133 (a), D134 (b) approved 2026-12-09.
+             FS-M14 detailed plan written 2026-12-09 (section 37); D135 (a), D136 (b)
+             approved 2026-12-09.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -4797,3 +4799,99 @@ D134 Test time past the D132 threshold (measured, 36.6).
   - Pass: P = 16 and P = 1, plain and ASan/UBSan; every ssffs and ssffsr features.sh row
     (25) and thread0 (its SSFMQTTC live-broker round trip failed once and passed on rerun:
     network, unrelated); cross --ssffs and --ssffsr on 12 targets.
+
+
+37. FS-M14 DETAILED PLAN: DOCS FOR ERASES IN THE BACKGROUND
+-----------------------------------------------------------
+Written 2026-12-09. One commit, docs and comments only (no module behaviour changes).
+Implements FS-M14 (32.4) after FS-M13 (6078221), SS-M09 (8e16a19) and FS-V05 (0c27690).
+
+37.1 Scope
+  In: ssffs.md, ssffsr.md, ssffssim.md gaps against the code as committed; README.md and
+      _storage/README.md rows; resources from tools/stack-usage/ranges.py; the "calls
+      block on flash" header comments in ssffs.h and ssffsr.h; the claude.ssf blocking
+      exception in this plan's header Constraints and a status line in stream_plan.
+  Out: any code change (a doc that cannot be written truthfully becomes a finding, not
+       an edit); D114 (b) (programs issue-then-poll); the _opt override plan.
+
+37.2 What is already documented (FS-M13, SS-M09 commits)
+  - Port pair ERASE_START + IS_BUSY, "the port decides what waits", "what waits where",
+    port examples with the wait loop and watchdog kick: ssffs.md and ssffsr.md Porting.
+  - SSFFSReclaim and SSFFSRTask entries, both idle-pump examples (AppFSIdle, AppLogIdle);
+    outcome rows (UNCHANGED, DEVICE from Task); Reclaim note; ssffsr ring bullet.
+  - ssffs Format per D119 (erases at most two; the rest left for the pump).
+  - ssffssim: erase in flight, SetEraseBusy, IsBusy, EraseStart, CutNow, busyPolls and
+    busyWaits counters, DeInit's no-erase-in-flight rule, an example.
+
+37.3 Gaps (the work)
+  ssffs.md
+  - Per-call cost for a pumped app (D135): what one WriteFile, Remove, Reclaim and Mount
+    can do and wait for. From FS-V05: a write that fits Stat's freeBytes, after the pump
+    ran to done, starts no erase and waits for none (D115); a Remove or a write that fits
+    starts at most one erase and programs at most one sector plus its own records; a
+    write larger than freeBytes reclaims in the call as often as it needs (D29, D87) and
+    may wait for each of those erases; after a cut the first write restores the reserve
+    first (DR08). Not pumped: any call may wait for the erase before it.
+  - Unmount and power with an erase running: Unmount does not wait; the device finishes
+    on its own; a cut mid-erase is recovered by Mount like any interrupted reclaim; the
+    next Mount's reads wait in the port. The "Power" bullet says "writes and removes are
+    complete when they return": add that an erase they started may still be running.
+  - Threads bullet "calls block on flash" and the ssffs.h interrupt comment: reword per
+    D136 to "calls wait on flash programs (and on an erase the
+    port is still running)".
+  - Resources: flash 11,393..12,443 B (FS-M13) is still "11-12 KB"; stack re-measured.
+  ssffsr.md
+  - Per-call cost (D135): Append, Reset and Service program at most one record plus, on
+    a roll-over, one sector header, and start at most one erase (the spare's); with
+    SSFFSRTask pumped to done no call waits for it; the first open after a Mount erases
+    its spare in the call (S-rule, already in the Append text: link it).
+  - Unmount with the erase-ahead running: as ssffs.
+  - Format: two erases back to back; the second waits in the port (state it).
+  - Threads bullet and the ssffsr.h comment: as ssffs.
+  - Resources: flash is now 5,762..6,953 B (SS-M09); doc and README say 5.4-6.6 KB:
+    becomes 5.6-6.8 KB (confirm with ranges.py).
+  ssffssim.md
+  - No gap found; re-read for D126 (honest Format erase counts: blank device reports 0)
+    and for the busyWaits definition the FS-V05 checks rely on.
+  README.md, _storage/README.md
+  - ssffsr flash range; the footnotes 66 and 69 say nothing about waiting: unchanged
+    unless D136 moves the "blocks on flash" wording there.
+  Plans
+  - fs_plan header Constraints (line ~124): the TEMPORARY EXCEPTION per D136.
+  - stream_plan has no Constraints block: one status line naming SS-M09 / FS-V05 /
+    FS-M14 and pointing at this section.
+
+37.4 Decisions
+
+D135 How the docs state per-call cost for a pumped app.
+     (a) One "Timing" bullet in Notes per module: the rules of 37.3 in 4-6 lines, plus
+         one worked worst case on SPI NOR with defaults (a write that fits: programs only,
+         ~50 ms typ / ~200 ms max per D114; a write past freeBytes: plus one erase each,
+         45 ms typ / 400 ms max).
+     (b) A table per module: rows WriteFile / Remove / Reclaim / Mount (ssffsr: Append /
+         Reset / Service / Task / Mount), columns "erases started", "may wait for an
+         erase when pumped", "programs at most". Precise, but ~10 rows per doc.
+     (c) Rules only, no figures: the reader times their own part.
+     Recommend (a): the rules are short; the figures answer "how long can it block", the
+     question the exception existed for; (b)'s columns repeat the rules row by row.
+     APPROVED 2026-12-09: (a).
+
+D136 The claude.ssf "SSF SHALL NOT BLOCK" exception.
+     (a) Close it: erases (the only unbounded wait) are in the background when pumped;
+         programs are bounded per call.
+     (b) Narrow it: "calls wait on flash programs, bounded per call (D114 a); erases run
+         in the background when the app pumps; D114 (b) is the follow-on that would close
+         it". The docs say "calls wait on flash programs" instead of "block on flash".
+     (c) Keep it as written.
+     Recommend (b): programs still wait inside calls (tens of ms on SPI NOR), so "does
+     not block" would overstate; (b) is accurate and says what would close it.
+     APPROVED 2026-12-09: (b).
+
+37.5 Checks
+  doccheck (every block compiles) and linkcheck on the three docs and README.md;
+  ranges.py on a stash commit for ssffs, ssffsr, ssffssim (figures in 37.6); the unit
+  tests are not rerun unless a header comment changes code (it does not).
+
+37.6 Done when
+  Every 37.3 gap closed or recorded as a finding; D135, D136 applied; figures and checks
+  recorded here; one commit.

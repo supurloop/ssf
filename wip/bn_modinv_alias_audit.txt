@@ -72,3 +72,16 @@ result as r distinct; a non-invertible a with r == a returns false.
 
 Doc: docs/_crypto/ssfbn.md ModInv / ModInvExt entries (and the Notes aliasing rule) to be
 updated with the fix.
+
+Resolution
+----------
+
+Option B applied. SSFBNModInv builds the inverse in a local x (one SSF_BN_MAX_MOD_LIMBS
+number, wiped) and copies it to r only after the a * x == 1 check; _SSFBNModInvExtEuclid builds
+it in tmp_r (no extra stack) and copies after the range ENSURE and the check. On failure r is
+left untouched by both. Test: _SSFBNUTModInvAlias in ssfbn_ut.c runs all five inverse functions,
+both ModInvExt paths (odd prime, odd composite and even moduli; 2-limb width, small and
+61/62-bit values) with r distinct, r == a and r == m; it failed at the first r == a case before the fix. The SSFBNModInv scrub test now
+expects two wipes (t and x). Stack (Cortex-M4 trees, pre-fix figures + 512 B / 256 B):
+SSFBNModInv stays below the module peak in min (~2856 < 3232), default (~12704 < 12816) and
+max (~21032 < 21144). Stale "RSA keygen" comments in SSFBNModInv removed.

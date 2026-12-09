@@ -1055,7 +1055,8 @@ bool SSFBNModInv(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
 ```
 
 `r = a⁻¹ mod m` by Fermat (`a^(m−2)`, constant-time), checked by `a · r ≡ 1`. Only for prime
-`m`: a composite `m` can fail even when an inverse exists.
+`m`: a composite `m` can fail even when an inverse exists. `r` may alias `a` or `m`; it is
+written only on success.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -1077,7 +1078,8 @@ bool SSFBNModInvExt(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
 ```
 
 `r = a⁻¹ mod m` for any coprime `a` and `m`. Odd `m` runs [`ModInvCT`](#modinvct); even `m` uses
-extended Euclid, **variable-time** (5.2 KB stack at the RSA-4096 cap).
+extended Euclid, **variable-time** (5.2 KB stack at the RSA-4096 cap). `r` may alias `a` or `m`;
+with even `m` it is written only on success.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -1098,7 +1100,7 @@ extended Euclid, **variable-time** (5.2 KB stack at the RSA-4096 cap).
 bool SSFBNModInvOdd(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
 ```
 
-[`ModInvCT`](#modinvct) with odd `m` and `a < m` enforced.
+[`ModInvCT`](#modinvct) with odd `m` and `a < m` enforced. `r` may alias `a` or `m`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -1122,6 +1124,7 @@ bool SSFBNModInvCT(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
 `r = a⁻¹ mod m`, constant-time, for any odd `m` (Bernstein–Yang safegcd), with a built-in
 `a · r ≡ 1` fault check. Time depends only on `m->len`; working values are wiped. Needs
 two's-complement arithmetic shifts (checked at compile time). Frame 3.8 KB at the RSA-4096 cap.
+`r` may alias `a` or `m`.
 
 | Width | Instructions (ARMv7-A Thumb-2 `-Os`) |
 |---|---:|
@@ -1153,7 +1156,7 @@ bool SSFBNModInvSmall(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
 [`ModInvCT`](#modinvct) for moduli of at most
 [`SSF_BN_SMALL_MAX_LIMBS`](#ssf-bn-small-max-limbs) limbs (P-384), with stack sized for that
 width (568 B against 3.8 KB in an RSA-4096 build). Constant-time; working values wiped. ssfec and
-ssfecdsa use it.
+ssfecdsa use it. `r` may alias `a` or `m`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

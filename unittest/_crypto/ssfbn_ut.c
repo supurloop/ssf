@@ -2142,6 +2142,85 @@ static void _SSFBNUTFib(SSFBN_t *f, uint32_t n, uint16_t len)
     SSFBNCopy(f, &fa);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Checks one inverse function: r aliasing a or m gives the same result as a distinct r.         */
+/* --------------------------------------------------------------------------------------------- */
+typedef bool (*_SSFBNUTInvFn_t)(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m);
+
+static void _SSFBNUTModInvAliasCase(_SSFBNUTInvFn_t fn, const SSFBN_t *a, const SSFBN_t *m)
+{
+    SSFBN_DEFINE(rd, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(ra, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(rm, SSF_BN_MAX_MOD_LIMBS);
+    bool okD;
+
+    SSF_REQUIRE((fn != NULL) && (a != NULL) && (m != NULL));
+
+    okD = fn(&rd, a, m);
+
+    /* r == a */
+    SSFBNCopy(&ra, a);
+    SSF_ASSERT(fn(&ra, &ra, m) == okD);
+    if (okD) { SSF_ASSERT(SSFBNCmp(&ra, &rd) == 0); }
+
+    /* r == m */
+    SSFBNCopy(&rm, m);
+    SSF_ASSERT(fn(&rm, a, &rm) == okD);
+    if (okD) { SSF_ASSERT(SSFBNCmp(&rm, &rd) == 0); }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Every modular-inverse function accepts r aliasing a or m.                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFBNUTModInvAlias(void)
+{
+    /* 2^61 - 1 (prime), 2^62 (even), 105 = 3 * 5 * 7 (odd composite); a = 123456789 */
+    static const uint8_t mPrimeBytes[] = { 0x1fu, 0xffu, 0xffu, 0xffu, 0xffu, 0xffu, 0xffu, 0xffu };
+    static const uint8_t mEvenBytes[] = { 0x40u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u };
+    SSFBN_DEFINE(mPrime, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(mEven, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(mSmallOdd, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(mSmallEven, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(mComp, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(a, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(a7, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(a15, SSF_BN_MAX_MOD_LIMBS);
+    SSFBN_DEFINE(r, SSF_BN_MAX_MOD_LIMBS);
+    const uint16_t n = 2u;
+
+    SSF_ASSERT(SSFBNFromBytes(&mPrime, mPrimeBytes, sizeof(mPrimeBytes), n));
+    SSF_ASSERT(SSFBNFromBytes(&mEven, mEvenBytes, sizeof(mEvenBytes), n));
+    SSFBNSetUint32(&mSmallOdd, 101u, n);
+    SSFBNSetUint32(&mSmallEven, 100u, n);
+    SSFBNSetUint32(&mComp, 105u, n);
+    SSFBNSetUint32(&a, 123456789u, n);
+    SSFBNSetUint32(&a7, 7u, n);
+    SSFBNSetUint32(&a15, 15u, n);
+
+    /* Known answers with a distinct r, so the alias checks compare against a correct value */
+    SSF_ASSERT(SSFBNModInv(&r, &a7, &mSmallOdd) && (SSFBNCmpUint32(&r, 29u) == 0));
+    SSF_ASSERT(SSFBNModInvExt(&r, &a7, &mSmallEven) && (SSFBNCmpUint32(&r, 43u) == 0));
+
+    /* Odd prime modulus: every inverse function */
+    _SSFBNUTModInvAliasCase(SSFBNModInv, &a, &mPrime);
+    _SSFBNUTModInvAliasCase(SSFBNModInvExt, &a, &mPrime);
+    _SSFBNUTModInvAliasCase(SSFBNModInvCT, &a, &mPrime);
+    _SSFBNUTModInvAliasCase(SSFBNModInvOdd, &a, &mPrime);
+    _SSFBNUTModInvAliasCase(SSFBNModInvSmall, &a, &mPrime);
+    _SSFBNUTModInvAliasCase(SSFBNModInv, &a7, &mSmallOdd);
+    _SSFBNUTModInvAliasCase(SSFBNModInvExt, &a7, &mSmallOdd);
+
+    /* Even modulus: ModInvExt's extended-Euclid path */
+    _SSFBNUTModInvAliasCase(SSFBNModInvExt, &a7, &mSmallEven);
+    _SSFBNUTModInvAliasCase(SSFBNModInvExt, &a, &mEven);
+
+    /* No inverse (gcd(15, 105) = 15, gcd(4, 100) = 4): false whether or not r aliases */
+    _SSFBNUTModInvAliasCase(SSFBNModInv, &a15, &mComp);
+    _SSFBNUTModInvAliasCase(SSFBNModInvExt, &a15, &mComp);
+    SSFBNSetUint32(&a15, 4u, n);
+    _SSFBNUTModInvAliasCase(SSFBNModInvExt, &a15, &mSmallEven);
+}
+
 void SSFBNUnitTest(void)
 {
     /* ---- DEFINE macros leave storage uninitialized; unit-test builds fill it with a pattern ---- */
@@ -6859,7 +6938,8 @@ void SSFBNUnitTest(void)
             SSFBNModMulCT(&check, &a, &r, &m);
             base = _scrubCalls;
 
-            /* SSFBNModInv makes exactly one more wipe, of its working value, and all are clean */
+            /* SSFBNModInv makes exactly two more wipes, of its working value and its candidate */
+            /* inverse (built apart from r so r may alias a or m), and all are clean              */
             _scrubCalls = 0u;
             _scrubDirty = 0u;
             /* Is m prime on this pass? */
@@ -6874,7 +6954,7 @@ void SSFBNUnitTest(void)
                 SSF_ASSERT(SSFBNModInv(&r, &a, &m) == false);
             }
             _SSFBNScrubTestHook = NULL;
-            SSF_ASSERT(_scrubCalls == (base + 1u));
+            SSF_ASSERT(_scrubCalls == (base + 2u));
             SSF_ASSERT(_scrubDirty == 0u);
 
             /* Is m prime on this pass? */
@@ -7705,6 +7785,8 @@ void SSFBNUnitTest(void)
         y.len = 5u;
         SSF_ASSERT_TEST(SSFBNMontConvertIn(&rShort, &y, &mont4));
     }
+
+    _SSFBNUTModInvAlias();
 
 #if SSF_BN_OSSL_VERIFY == 1
     _SSFBNVerifyAgainstOpenSSL();

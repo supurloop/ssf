@@ -103,6 +103,8 @@ F3  Code bugs found by the pass. Docs now describe the code as it is; when a bug
         Audited and confirmed (wip/bn_modinv_alias_audit.txt): ModInv r == a / r == m and
         even-m ModInvExt r == a return false; even-m ModInvExt r == m traps. Not memory safety.
         No library caller; the other four inverse functions are alias-safe.
+        FIXED: ModInv and the even-m Euclid path build the inverse in a local and write r
+        only once verified; all five inverse functions (both ModInvExt paths) accept r aliasing a or m (tested).
 F4  Cuts to confirm: done (2026-12-08).
     - ssftls ComputeFinished: baseKey stays "handshake traffic secret" only (SSF has no PSK
       or resumption; the old PSK wording was inaccurate).

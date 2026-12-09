@@ -2144,27 +2144,30 @@ static bool _SSFBNModInvExtEuclid(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m
     /* Did the algorithm converge with gcd == 1? */
     if (SSFBNIsOne(&old_r) == false) return false;
 
+    /* Build the result in tmp_r (free after the loop): r may alias a or m, both still read */
     /* Is old_s negative and non-zero? */
     if ((old_s_neg) && (SSFBNIsZero(&old_s) == false))
     {
         /* Yes, normalize to the positive representative by computing m - old_s. */
-        SSFBNSub(r, m, &old_s);
+        SSFBNSub(&tmp_r, m, &old_s);
     }
     else
     {
         /* No, old_s is already in [0, m). */
-        SSFBNCopy(r, &old_s);
+        SSFBNCopy(&tmp_r, &old_s);
     }
 
-    SSF_ENSURE(SSFBNCmp(r, m) < 0);
+    SSF_ENSURE(SSFBNCmp(&tmp_r, m) < 0);
 
-    /* Verify a * r mod m == 1; catches a non-coprime case where the algorithm produced garbage. */
+    /* Verify a * x mod m == 1; catches a non-coprime case where the algorithm produced garbage. */
     {
         SSFBN_DEFINE(check, SSF_BN_MAX_MOD_LIMBS);
-        SSFBNModMul(&check, a, r, m);
+        SSFBNModMul(&check, a, &tmp_r, m);
         if (SSFBNIsOne(&check) == false) return false;
     }
 
+    /* Verified: only now write r */
+    SSFBNCopy(r, &tmp_r);
     return true;
 }
 
@@ -3213,12 +3216,14 @@ void SSFBNModMulNISTPrime(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *b, const 
 
 /* --------------------------------------------------------------------------------------------- */
 /* If a^(-1) mod m exists for prime m and is verified then writes r, returns true, else false.   */
+/* r may alias a or m: the inverse is built in a local and written to r only once verified.      */
 /* --------------------------------------------------------------------------------------------- */
-/* Not inlined so LTO keeps its frame off SSFRSAKeyGen's frame (the stack peak) */
+/* Not inlined so its frame stays off its caller's frame */
 SSF_NOINLINE
 bool SSFBNModInv(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
 {
-    SSFBN_DEFINE(t, SSF_BN_MAX_MOD_LIMBS); /* m - 2, then a * r mod m: both below m */
+    SSFBN_DEFINE(t, SSF_BN_MAX_MOD_LIMBS); /* m - 2, then a * x mod m: both below m */
+    SSFBN_DEFINE(x, SSF_BN_MAX_MOD_LIMBS); /* candidate inverse; r may alias a or m */
     bool ok;
 
     SSF_REQUIRE(r != NULL);
@@ -3243,15 +3248,24 @@ bool SSFBNModInv(SSFBN_t *r, const SSFBN_t *a, const SSFBN_t *m)
     /* No, odd modulus; the a * r == 1 check below rejects non-prime / non-coprime cases. */
 
     (void)SSFBNSubUint32(&t, m, 2u);
-    SSFBNModExp(r, a, &t, m);
+    SSFBNModExp(&x, a, &t, m);
 
-    /* Verify a * r mod m == 1 in constant time (m is odd here; r < m meets the precondition) */
-    SSFBNModMulCTOdd(&t, a, r, m);
+    /* Verify a * x mod m == 1 in constant time (m is odd here; x < m meets the precondition) */
+    SSFBNModMulCTOdd(&t, a, &x, m);
     ok = SSFBNIsOne(&t);
 
-    /* t held m - 2, secret when m is (RSA keygen's qInv mod p) */
+    /* Verified? */
+    if (ok)
+    {
+        /* Yes, only now write r: a and m are no longer read */
+        SSFBNCopy(r, &x);
+    }
+
+    /* t held m - 2 and x the inverse, both secret when m is */
     SSFBNZeroize(&t);
+    SSFBNZeroize(&x);
     _SSF_BN_SCRUB_HOOK(t.limbs, (size_t)t.cap * sizeof(SSFBNLimb_t));
+    _SSF_BN_SCRUB_HOOK(x.limbs, (size_t)x.cap * sizeof(SSFBNLimb_t));
     return ok;
 }
 

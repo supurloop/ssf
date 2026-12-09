@@ -1,0 +1,151 @@
+PQ FOLLOW-ON PLAN: what is left after the post-quantum survey items
+=====================================================================
+Status     : DRAFT 2026-12-09. Items collected from the deferred / open sections of
+             wip/pqcrypto_survey.txt, wip/mlkem_plan.txt (9, 10), wip/mldsa_plan.txt (10, 11),
+             wip/slhdsa_plan.txt (9, 10), wip/lms_plan.txt (7, 8). Each item is reviewed with
+             the user one at a time; the decision is recorded under it (P01..). Item numbers
+             are fixed: a finished or dropped item is marked in place, never renumbered.
+Rules      : claude.ssf; spec-only implementation (other code only as a black-box oracle); no
+             new target-specific code; plans and audits as .txt in wip/.
+Baseline   : branch mqtt at 0bcd4f6. Done: ssfsha3; ssfmlkem with X25519MLKEM768,
+             SecP256r1MLKEM768, SecP384r1MLKEM1024 in ssftlsc; ssflms verify in X.509 / CMS;
+             ssfmldsa verify and sign in X.509, CMS and TLS (client certificates included,
+             private keys read from PKCS #8 / PEM by ssfpkey); ssfslhdsa verify in X.509 / CMS.
+
+
+1. ITEMS
+--------
+Kinds: [F] feature work, [W] waiting on a standard, [N] recommended against,
+       [Q] open question for the user, [V] verification gap.
+
+  F01 [F] Pure ML-KEM TLS groups (MLKEM512 / MLKEM768 / MLKEM1024, no classical half).
+      Source: mlkem_plan 9; U33 deferred them until draft-ietf-tls-mlkem is an RFC.
+      Size: small; the hybrid machinery (option values, HRR shares, traces) exists.
+      Note: the survey advises against PQ-only TLS by default; these would be opt-in.
+      Decision: P01 KEEP WAITING (until draft-ietf-tls-mlkem is an RFC).
+
+  F02 [F] Writing ML-DSA private keys: ssfpkey encode (PKCS #8 seed / expanded / both, PEM).
+      Source: mldsa_plan 10. Reading them is done (X01). Needed when the device makes its
+      own ML-DSA key and must store or export it.
+      Decision: P02 PLAN TOGETHER WITH F03 (one plan; follows F03's decision).
+
+  F03 [F] ML-DSA in the certificate and CSR generator (ssfx509 EncodeCert / EncodeCSR; today
+      EC keys only), and with it ML-DSA in AWS fleet provisioning's CSR path (ssfawsprov).
+      Source: mldsa_plan 10. Depends on F02 for a stored device key.
+      Decision: P03 DEFERRED until a CA the users target issues ML-DSA device certificates
+      (F02 deferred with it, per P02).
+
+  F04 [F] ML-KEM keys in X.509 / PKCS #8 (RFC 9935 OIDs, the private-key CHOICE), HPKE with
+      ML-KEM, CMS KEMRecipientInfo (RFC 9629).
+      Source: mlkem_plan 9. Only useful for stored KEM keys (encrypted firmware or config
+      delivered to a device); TLS uses ephemeral keys and needs none of it.
+      Decision: P04 DEFERRED until a user needs stored ML-KEM keys or a PQ envelope.
+
+  F05 [F] SLH-DSA key generation and signing (and then SLH-DSA private keys in ssfpkey and
+      the generator).
+      Source: slhdsa_plan D01 / 9. Signing is slow (seconds to minutes on an MCU) and large
+      signatures; the usual signer is a build server or HSM, not the device.
+      Decision: P05 KEEP VERIFY-ONLY (D01 stands).
+
+  F06 [F] Pre-hashed variants: HashML-DSA (FIPS 204 5.4) and HashSLH-DSA (FIPS 205 10.2).
+      Source: mldsa_plan D04, slhdsa_plan D03. X.509 / CMS profiles use the pure forms; the
+      pre-hash forms matter for signers that cannot stream the message.
+      Decision: P06 DROPPED.
+
+  F07 [F] Faster ML-KEM / ML-DSA using more RAM (matrix kept in memory or a caller workspace).
+      Source: mlkem_plan D03, mldsa_plan D03. Trades several KB of RAM for speed.
+      Cost today against the slowest classical operation in the same role (instructions,
+      from docs/_crypto/ssfmlkem.md, ssfmldsa.md and wip/mips_audit.txt; different targets,
+      so ratios are rough):
+        Client key exchange: ML-KEM-768 KeyGen + Decaps ~6.7 M compact / ~4.6 M fast;
+          ML-KEM-1024 ~10 M / ~7 M. P-384 key pair + ECDH ~50 M; X25519 ~12 M.
+        Verify: ML-DSA-65 ~6.7 M (~40 ms at 168 MHz), ML-DSA-87 ~12 M; ECDSA P-384 ~41 M,
+          RSA-4096 ~14 M.
+        Sign: ML-DSA-65 mean ~42 M (~250 ms), ML-DSA-87 ~50 M; ECDSA P-384 ~15 M,
+          RSA-4096 ~754 M.
+      ML-KEM is already faster than any classical exchange (the hybrid's ECDHE half
+      dominates); ML-DSA verify beats ECDSA P-384; only ML-DSA signing is slower than ECDSA,
+      and still far faster than RSA-4096.
+      Decision: P07 DEFERRED until a user needs it (e.g. frequent ML-DSA signing).
+
+  W01 [W] SLH-DSA in TLS: no final code points.
+  W02 [W] Composite / hybrid certificate signatures (ML-DSA with ECDSA or Ed25519):
+      draft-ietf-lamps-pq-composite-sigs, not final.
+  W03 [W] FN-DSA (FIPS 206): survey recommends verify only, once the standard is final.
+  W04 [W] HQC (FIPS 207): final expected 2027; only if algorithm diversity is required.
+      Decision for W01..W04: P08 KEEP WAITING, each until its standard is final.
+
+  N01 [N] Not recommended (survey 8): XMSS / XMSS^MT, Classic McEliece, FrodoKEM, the NIST
+      additional-signature candidates, PQ-only TLS as the default, server-side TLS (SSF has
+      no TLS server). Listed for completeness; review only to confirm they stay out.
+      Decision: P09 CONFIRMED OUT.
+
+  Q01 [Q] Which signer and which SLH-DSA sets will be used in practice (slhdsa_plan Q1;
+      decides the build defaults). Answer P10: not known; keep both families. (Its only
+      build effect is ENABLE_SHA2 / ENABLE_SHAKE, ~0.7 KB; per-set switches do not exist.)
+  Q02 [Q] Are the SLH-DSA "f" sets (17 to 50 KB signatures) wanted in X.509 / CMS at all
+      (slhdsa_plan Q3)? Answer P11: keep accepting all 12 sets.
+  Q03 [Q] CNSA 2.0 lists LMS but not SLH-DSA: does CNSA 2.0 matter to a user (slhdsa_plan Q4)?
+      Answer P12: no / not known; no CNSA profile.
+  Q04 [Q] Legal review of the ML-KEM patent position before shipping (mlkem_plan Q1; the
+      user's call, recorded only). Answer P13: reviewed / accepted; closed.
+
+  V01 [V] qemu cross: since 0bcd4f6 only i686 and mips have passed alone; the other 10
+      targets failed time-dependent tests when all 12 ran at once. Run each alone.
+      Decision: P14 RUN the 10 one at a time (started 2026-12-09).
+  V02 [V] Fuzz the SLH-DSA 192 and 256 sets (slhdsa_audit "Not done"). fuzz_slhdsa picks
+      the set from byte 0 and has committed seeds for all 12 sets; there is no CMS fuzzer.
+      Decision: P15 RUN now: tools/fuzz/run.sh slhdsa 2400, with the two 2026-12-08
+      crash-* inputs (from before the T03 commit) replayed from the working corpus.
+  V03 [V] TLS client with SLH-DSA certificates (server chain signed with SLH-DSA, via
+      tlsc-interop) - only meaningful if W01 or X.509 chains under TLS are wanted.
+      Decision: P16 FOLDED INTO W01 (tested when SLH-DSA TLS code points exist).
+
+
+2. DECISIONS (P01.., one per review question, in the order asked)
+------------------------------------------------------------------
+  P01 2026-12-09 F01: keep waiting (as recommended). Revisit when draft-ietf-tls-mlkem is
+      published as an RFC.
+  P02 2026-12-09 F02: plan together with F03 (as recommended); if F03 is deferred, F02 is
+      deferred with it.
+  P03 2026-12-09 F03 (and F02): defer until needed (as recommended). No CA SSF users target,
+      AWS IoT Core included, issues ML-DSA device certificates yet.
+  P04 2026-12-09 F04: defer until needed (as recommended). SSF has no CMS EnvelopedData or
+      HPKE yet, so this would be a new subsystem with no known user.
+  P05 2026-12-09 F05: keep SLH-DSA verify-only (as recommended); signing stays off-device.
+  P06 2026-12-09 F06: drop HashML-DSA and HashSLH-DSA (as recommended); the X.509 / CMS
+      profiles use the pure forms and SSF's verifiers stream.
+  P07 2026-12-09 F07: defer until needed (not as recommended; recommended was drop). The
+      user first asked how PQ compares with the worst classical case; the figures are under
+      F07.
+  P08 2026-12-09 W01..W04: keep waiting, all (as recommended); revisit each when its RFC or
+      FIPS is final.
+  P09 2026-12-09 N01: confirmed, all stay out (as recommended).
+  P10 2026-12-09 Q01: signer and family not known; keep both families (as recommended). The
+      user asked for an explanation first.
+  P11 2026-12-09 Q02: X.509 and CMS keep accepting every SLH-DSA set, "f" included (as
+      recommended); no new option.
+  P12 2026-12-09 Q03: CNSA 2.0 does not matter / not known (as recommended); defaults stay
+      aimed at general IoT.
+  P13 2026-12-09 Q04: the user accepts the ML-KEM patent position (the NIST license summary
+      recorded in docs/_crypto/ssfmlkem.md); closed. Also closes mlkem_plan Q1.
+  P14 2026-12-09 V01: run the other 10 qemu targets one at a time (as recommended).
+  P15 2026-12-09 V02: fuzz the 192 / 256 sets now (as recommended).
+  P16 2026-12-09 V03: folded into W01, wait (as recommended). SLH-DSA has no TLS code point,
+      and the client maps each certificate's signature to a TLS scheme it lists.
+
+
+3. ORDER OF WORK
+----------------
+  Review finished 2026-12-09 (P01..P16). Nothing is planned for implementation:
+  - Now: V01 (10 qemu targets, one at a time) and V02 (SLH-DSA fuzz, 2400 s) running;
+    results recorded under 4.
+  - Waiting on standards: F01 (pure ML-KEM groups), W01..W04, V03 (with W01).
+  - Deferred until a user needs them: F02 + F03 (ML-DSA key writing, certificate / CSR
+    generation), F04 (stored ML-KEM keys, HPKE / CMS KEM), F07 (RAM-for-speed).
+  - Closed: F05 (verify-only), F06 (dropped), N01 (out), Q01..Q04 (answered).
+
+
+4. RESULTS
+----------
+  (pending V01, V02)

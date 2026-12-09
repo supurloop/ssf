@@ -1,0 +1,70 @@
+Dead configuration options plan (doc pass follow-up F3c)
+=======================================================
+
+Date: 2026-12-08. Code at 054dcbc.
+
+Problem (confirmed)
+-------------------
+
+Options in _opt/ that a port can set but that change nothing. All four F3c options came over
+unchanged from the old ssfoptions.h when it was split into _opt/ (27870b7, 2026-04-16).
+
+  Option                              Header             Read by                Doc says
+  SSF_ASN1_CONFIG_MAX_OID_ARCS (12)   ssfasn1_opt.h:12   ssfasn1_ut.c only      "suggested size" for
+                                                         (arc array size, 10x)  SSFASN1DecGetOID's array
+  SSF_X25519_CONFIG_ENABLE (1)        ssfx25519_opt.h:12 nothing                "not read by any source"
+  SSF_TLS_CONFIG_PSK_ENABLE (1)       ssftls_opt.h:13    nothing                "Reserved; no effect"
+  SSF_TLS_CONFIG_TICKET_LIFETIME_SEC  ssftls_opt.h:14    nothing                "Reserved; no effect"
+
+Why they are dead, not just unused:
+- X25519: ssftlsc.c calls SSFX25519* unconditionally (37 uses), so setting 0 could not drop
+  the module anyway; the build already leaves it out by not compiling ssfx25519.c.
+- PSK / tickets: ssftlsc does no PSK or resumption. It parses NewSessionTicket only to discard
+  it (punch list), offers psk_key_exchange_modes for no PSK, and has no ticket store.
+- MAX_OID_ARCS: SSFASN1DecGetOID takes the caller's oidArcsSize; the define only sizes test
+  arrays. It is the one documented as a suggestion rather than an option.
+
+Found by a full scan (every #define in _opt/ that no .c/.h outside _opt/ reads):
+
+  SSF_TLS_CONFIG_MAX_TRUSTED_CAS (8)  ssftls_opt.h:12    nothing   doc: "Reserved; no effect"
+  SSF_UBJSON_TYPEDEF_STRUCT           ssfubjson_opt.h:17 nothing   undocumented
+  SSF_VTED_LINE_ENDING_SIZE           ssfvted_opt.h:13   nothing   undocumented
+  SSF_MAIN_THREAD_WAKE_INIT/DEINIT/   ssflptask_opt.h    nothing   documented: for the app's
+    FD/DRAIN                                                       select() main loop
+
+The lptask wake macros are not dead: they are a port API the application calls (ssflptask.c
+uses only _DECLARATION and _POST). They stay; listed so the scan result is accounted for.
+
+Decisions (2026-12-08)
+----------------------
+
+D1  Remove all four F3c options (no alias, no honoring; PSK/resumption is a feature, not a fix).
+D2  Also remove SSF_TLS_CONFIG_MAX_TRUSTED_CAS, SSF_UBJSON_TYPEDEF_STRUCT and
+    SSF_VTED_LINE_ENDING_SIZE. The ssflptask SSF_MAIN_THREAD_WAKE_* port API stays.
+D3  Add tools/optcheck/run.sh: fails when a #define in _opt/*.h is read by no .c/.h outside
+    _opt/ and by no other macro in _opt/ (so SSF_VTED_LINE_ENDING, used via
+    SSF_VTED_PROMPT_STR, counts as read). Allowlist: SSF_MAIN_THREAD_WAKE_INIT, _DEINIT, _FD,
+    _DRAIN (app-facing port API), and the _OPT_H_INCLUDE guards.
+
+Steps (TDD)
+-----------
+
+1. Test first: write tools/optcheck/run.sh (bash + grep over git ls-files, like the scan that
+   found D2; prints "[optcheck] N options, M dead: pass/fail" in the doccheck/linkcheck
+   style). Run it: must fail, listing exactly the seven options of D1 + D2. (Unit-test uses
+   don't count as reads, so MAX_OID_ARCS is caught: the scan ignores unittest/.)
+2. Remove the seven defines:
+   - _opt/ssfasn1_opt.h      SSF_ASN1_CONFIG_MAX_OID_ARCS
+   - _opt/ssfx25519_opt.h    SSF_X25519_CONFIG_ENABLE (the file keeps its guard; check
+                             whether it is left empty and still needed by an #include)
+   - _opt/ssftls_opt.h       SSF_TLS_CONFIG_MAX_TRUSTED_CAS, _PSK_ENABLE, _TICKET_LIFETIME_SEC
+   - _opt/ssfubjson_opt.h    SSF_UBJSON_TYPEDEF_STRUCT
+   - _opt/ssfvted_opt.h      SSF_VTED_LINE_ENDING_SIZE
+   unittest/_codec/ssfasn1_ut.c: a local #define for the arc array size (10 uses).
+3. Docs: drop the rows in ssfasn1.md (and the cfg-max-oid-arcs anchor plus any link to it),
+   ssfx25519.md (keep "leave ssfx25519.c out of the build" as a Note), ssftls.md (three
+   rows). Doc-check rule in claude.ssf:33 gains optcheck for changes to _opt/ headers.
+4. Check: optcheck passes; no references outside wip/; doccheck on the three docs,
+   linkcheck; spot-run SSFASN1UnitTest, and build ssfubjson, ssfvted, ssftlsc, ssfx25519
+   objects -Wall -Werror (removed names unused, so build is the check).
+5. Mark F3c fixed in wip/doc_concise_plan.txt and here; commit by pathspec.

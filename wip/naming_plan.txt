@@ -87,8 +87,9 @@ snake_case count and need an exemption pass before counting.
 
 4. Work items
 -------------
-NM-00  claude.ssf amendments for D2, D3, D5 (statics '_', UPPER_SNAKE
-       constants, n-for-count, handle definition). Small separate commit.
+NM-00  DONE (08a3e16). claude.ssf amendments for D2, D3, D5 (statics '_',
+       UPPER_SNAKE constants, n-for-count, handle definition). Small
+       separate commit.
 NM-01  tools/namecheck: ctags extraction of params/locals/fields/statics,
        checks R1-R4, R6 mechanically; R7 reported as candidates (writable
        pointer without Out/InOut, non-asserted pointer without Opt);

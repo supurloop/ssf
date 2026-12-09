@@ -1,0 +1,72 @@
+ssfcfg sector bound plan (doc pass follow-up F3b)
+================================================
+
+Date: 2026-12-08. Code at 491315d.
+
+Problem (confirmed)
+-------------------
+
+_opt/ssfcfg_opt.h defines SSF_MAX_CFG_RAM_SECTORS (3) only in the SSF_CFG_ENABLE_STORAGE_RAM == 1
+branch, but SSFCfgWrite (_storage/ssfcfg.c:109) and SSFCfgRead (:178) check
+dataId < SSF_MAX_CFG_RAM_SECTORS in every build. Compiling ssfcfg.c with
+SSF_CFG_ENABLE_STORAGE_RAM 0 (the hardware-storage port setting):
+
+    ssfcfg.c:109: error: 'SSF_MAX_CFG_RAM_SECTORS' undeclared
+    ssfcfg.c:178: error: 'SSF_MAX_CFG_RAM_SECTORS' undeclared
+    ssfcfg.c:102: warning: variable 'offset' set but not used
+
+So the documented hardware-storage path does not build. No test or matrix row builds it: the
+unit test #errors unless RAM storage is on (unittest/_storage/ssfcfg_ut.c:42).
+
+Second finding: with RAM storage off, the default port macros are empty, so the 'offset'
+warning fires (it is only consumed by SSF_CFG_WRITE_STORAGE), and the config matrix builds
+warning-free, so it would fail there too.
+
+Uses of the name: _opt/ssfcfg_opt.h, _storage/ssfcfg.c (array size, two checks),
+unittest/_storage/ssfcfg_ut.c (:40, :45), tools/stack-usage/ranges.cfg:86 (min sets it to 1),
+docs/_storage/ssfcfg.md (Notes, Configuration, Resources, two parameter tables).
+
+Decisions (2026-12-08)
+----------------------
+
+D1  A: new storage-independent option SSF_CFG_MAX_SECTORS (default 3), always defined in
+    _opt/ssfcfg_opt.h outside the RAM branch; the RAM array and both dataId checks use it.
+D2  No alias: SSF_MAX_CFG_RAM_SECTORS is removed everywhere. A port with its own edited
+    ssfcfg_opt.h renames it when it merges.
+D3  A: config-matrix row cfgnoram (SSF_CFG_ENABLE_STORAGE_RAM=0) that builds the whole tree
+    warning-free and runs SSFCfgUnitTest; ssfcfg_ut.c gets a RAM-off path instead of #error.
+
+Steps (TDD)
+-----------
+
+1. Test first.
+   a. ssfcfg_ut.c: replace the "#error requires RAM storage" with a RAM-off path that checks
+      the contract without touching storage (the default RAM-off port macros are empty, so no
+      in-range read or write can run): SSFCfgWrite and SSFCfgRead with dataId ==
+      SSF_CFG_MAX_SECTORS trap. In-range IDs reach the (empty) port macros, so they are
+      tested only on the RAM-on path. The RAM-on path's
+      "SSF_MAX_CFG_RAM_SECTORS < 2" guard and extern use SSF_CFG_MAX_SECTORS, and it gains
+      the same bound-trap checks.
+   b. features.sh: row "cfgnoram|SSF_CFG_ENABLE_STORAGE_RAM=0", its header comment, and
+      "cfgnoram) vt=SSFCfgUnitTest" in the test-list case.
+   c. Run the cfgnoram row: it must fail (undeclared bound at ssfcfg.c:109/178, and the
+      'offset' warning). Run SSFCfgUnitTest (RAM on): must fail to build on the new name.
+2. Fix.
+   a. _opt/ssfcfg_opt.h: "#define SSF_CFG_MAX_SECTORS (3u)" with a comment (number of
+      dataId values / NV sectors, any storage), before the RAM branch; remove
+      SSF_MAX_CFG_RAM_SECTORS.
+   b. _storage/ssfcfg.c: _ssfCfgStorageRAM[SSF_CFG_MAX_SECTORS][...]; both checks
+      dataId < SSF_CFG_MAX_SECTORS; consume 'offset' so RAM-off builds warning-free (check
+      first whether the variable is needed at all with RAM off; otherwise (void)offset).
+3. Rename follow-through: tools/stack-usage/ranges.cfg:86 (min: SSF_CFG_MAX_SECTORS=1);
+   grep the tree (git ls-files) for any other use, including wip/ and README.md.
+4. docs/_storage/ssfcfg.md: Notes (dataId range), Configuration (rename the row; drop "a
+   hardware port must define it too"), Resources (static RAM formula), Write / Read
+   parameter tables. Run doccheck and linkcheck.
+5. Spot check (no full suite):
+   - SSFCfgUnitTest with RAM storage on (driver, ASan/UBSan).
+   - features.sh cfgnoram: builds warning-free, SSFCfgUnitTest passes.
+   - ranges.py min/default/max after the commit: ssfcfg static RAM unchanged
+     (3 x 4096 default; min 1 x 4096).
+6. Mark F3b fixed in wip/doc_concise_plan.txt (and this plan); commit by pathspec. Note that
+   features.sh is a shared wiring file: commit only this row's hunks.

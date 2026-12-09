@@ -9,8 +9,12 @@ extern "C" {
 #endif
 
 /* ssfec curves enabled */
+#ifndef SSF_EC_CONFIG_ENABLE_P256
 #define SSF_EC_CONFIG_ENABLE_P256            (1u)
+#endif
+#ifndef SSF_EC_CONFIG_ENABLE_P384
 #define SSF_EC_CONFIG_ENABLE_P384            (1u)
+#endif
 
 /* ssfec fixed-base scalar-mul tables. Default to whichever of ENABLE_P256 / ENABLE_P384 is on  */
 /* -- the comb table is useless without the curve and SSFECScalarMulBaseP{256,384} would deref */

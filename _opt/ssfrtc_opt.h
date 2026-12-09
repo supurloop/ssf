@@ -20,14 +20,17 @@ extern "C" {
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 
 /* 1 == Use a simulated RTC device; 0 == Interface to real RTC device */
+#ifndef SSF_RTC_ENABLE_SIM
 #define SSF_RTC_ENABLE_SIM (1u)
+#endif
 
 /* Configure access to the RTC */
 #if SSF_RTC_ENABLE_SIM == 1
     extern uint64_t _ssfRTCSimUnixSec;
     #define SSF_RTC_WRITE(unixSec) _SSFRTCSimWrite(unixSec)
     #define SSF_RTC_READ(unixSec) _SSFRTCSimRead(unixSec)
-#else /* SSF_RTC_ENABLE_SIM */
+#elif !defined(SSF_RTC_WRITE) /* SSF_RTC_ENABLE_SIM */
+    /* Port: define SSF_RTC_WRITE and SSF_RTC_READ for the RTC device */
     /* Map to function that writes 64-bit Unix time in seconds to RTC */
     /* bool (*write)(uint64_t unixSec) */
     #define SSF_RTC_WRITE(unixSec)

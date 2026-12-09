@@ -28,10 +28,14 @@ extern "C" {
 #endif
 
 /* Allow parser to use floating point to convert numbers. */
+#ifndef SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE
 #define SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE (0u)
+#endif
 
 /* Allow generator to print floats. */
+#ifndef SSF_JSON_CONFIG_ENABLE_FLOAT_GEN
 #define SSF_JSON_CONFIG_ENABLE_FLOAT_GEN (1u)
+#endif
 
 /* Generator string output (AWSPROV-G10): 0 writes UTF-8 text as is; 1 writes every non-ASCII   */
 /* character as \uXXXX (a surrogate pair above U+FFFF), so the output is 7-bit ASCII.          */
@@ -43,11 +47,15 @@ extern "C" {
 #endif
 
 /* 1 to enable JSON to/from gobj conversion interface, else 0. */
+#ifndef SSF_JSON_GOBJ_ENABLE
 #define SSF_JSON_GOBJ_ENABLE (1u)
+#endif
 
 /* Define the maximum string size for object keys and string values during JSON to gobj          */
 /* conversion.                                                                                   */
+#ifndef SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE
 #define SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE (256u)
+#endif
 
 #ifdef __cplusplus
 }

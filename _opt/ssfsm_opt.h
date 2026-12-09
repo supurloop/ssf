@@ -19,7 +19,12 @@ extern "C" {
 #define SSF_SM_THREAD_SYNC_ACQUIRE() SSF_MUTEX_ACQUIRE(_ssfsmSyncMutex)
 #define SSF_SM_THREAD_SYNC_RELEASE() SSF_MUTEX_RELEASE(_ssfsmSyncMutex)
 
-#ifdef _WIN32
+/* Port: to supply another wake mechanism, define SSF_SM_THREAD_WAKE_DECLARATION and also       */
+/* SSF_SM_THREAD_WAKE_INIT, _DEINIT, _POST and _WAIT(timeout), plus extern declarations of its */
+/* objects.                                                                                     */
+#if defined(SSF_SM_THREAD_WAKE_DECLARATION)
+/* Supplied by SSF_CONFIG_USER_FILE */
+#elif defined(_WIN32)
 #define SSF_SM_THREAD_WAKE_DECLARATION HANDLE gssfsmWakeSem
 #define SSF_SM_THREAD_WAKE_INIT() { \
     gssfsmWakeSem = CreateSemaphore(NULL, 0, 1, NULL); \
@@ -106,11 +111,15 @@ extern pthread_mutex_t gssfsmWakeMutex;
 
 /* Maximum number of simultaneously queued events for all state machines. */
 /* Sized for ssfmqttc (8) + ssfhttpc at 4 connections (16) + ssfsntpc (3); see each module's .md */
+#ifndef SSF_SM_MAX_ACTIVE_EVENTS
 #define SSF_SM_MAX_ACTIVE_EVENTS (27u)
+#endif
 
 /* Maximum number of simultaneously running timers for all state machines. */
 /* Sized for ssfmqttc (4) + ssfhttpc at 4 connections (8) + ssfsntpc (1); see each module's .md */
+#ifndef SSF_SM_MAX_ACTIVE_TIMERS
 #define SSF_SM_MAX_ACTIVE_TIMERS (13u)
+#endif
 
 /* Defines the state machine identifiers. */
 typedef enum

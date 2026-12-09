@@ -12,15 +12,29 @@ extern "C" {
 /* at least twice the modulus width (the CRT recombine and ModInvExt over lambda(n) run a 2N-limb*/
 /* product through SSFBNMul). Disabling unused sizes shrinks the public-key validator's accepted */
 /* set and lets the linker drop unused KeyGen retry-budget code on size-restricted builds.       */
+#ifndef SSF_RSA_CONFIG_ENABLE_2048
 #define SSF_RSA_CONFIG_ENABLE_2048           (1u)
+#endif
+#ifndef SSF_RSA_CONFIG_ENABLE_3072
 #define SSF_RSA_CONFIG_ENABLE_3072           (1u)
+#endif
+#ifndef SSF_RSA_CONFIG_ENABLE_4096
 #define SSF_RSA_CONFIG_ENABLE_4096           (1u)
+#endif
 
 /* ssfrsa features */
+#ifndef SSF_RSA_CONFIG_ENABLE_KEYGEN
 #define SSF_RSA_CONFIG_ENABLE_KEYGEN         (1u)
+#endif
+#ifndef SSF_RSA_CONFIG_ENABLE_PKCS1_V15
 #define SSF_RSA_CONFIG_ENABLE_PKCS1_V15      (1u)
+#endif
+#ifndef SSF_RSA_CONFIG_ENABLE_PSS
 #define SSF_RSA_CONFIG_ENABLE_PSS            (1u)
+#endif
+#ifndef SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS
 #define SSF_RSA_CONFIG_MILLER_RABIN_ROUNDS   (5u)
+#endif
 
 /* Bytes added to the stack scrub at the end of each sign / keygen entry point. The            */
 /* scrub is sized to the stack the ssfbn calls below the entry point use, as measured with      */

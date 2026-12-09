@@ -9,7 +9,9 @@ extern "C" {
 #endif
 
 /* ssftls capacities */
+#ifndef SSF_TLS_CONFIG_MAX_ALPN_LEN
 #define SSF_TLS_CONFIG_MAX_ALPN_LEN          (32u)
+#endif
 
 /* 1 compiles in the ssfx509 / ssfcms trace messages; see ssftls.md */
 #ifndef SSF_TLS_CONFIG_ENABLE_TRACE

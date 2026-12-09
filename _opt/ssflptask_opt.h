@@ -13,10 +13,14 @@ extern "C" {
 #endif
 
 /* Low-priority task queue depth. */
+#ifndef SSF_LPTASK_CONFIG_MAX_QUEUE_DEPTH
 #define SSF_LPTASK_CONFIG_MAX_QUEUE_DEPTH    (8u)
+#endif
 
 /* Enable lifecycle trace output for low-priority task requests (1 = enabled, 0 = disabled). */
+#ifndef SSF_LPTASK_CONFIG_ENABLE_TRACE
 #define SSF_LPTASK_CONFIG_ENABLE_TRACE       (1u)
+#endif
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
 
@@ -27,7 +31,11 @@ extern "C" {
 #define SSF_LPTASK_THREAD_SYNC_ACQUIRE() SSF_MUTEX_ACQUIRE(_ssflptaskSyncMutex)
 #define SSF_LPTASK_THREAD_SYNC_RELEASE() SSF_MUTEX_RELEASE(_ssflptaskSyncMutex)
 
-#ifdef _WIN32
+/* Port: to supply another wake mechanism, define SSF_LPTASK_THREAD_WAKE_DECLARATION and also */
+/* SSF_LPTASK_THREAD_WAKE_INIT, _DEINIT, _POST and _WAIT.                                     */
+#if defined(SSF_LPTASK_THREAD_WAKE_DECLARATION)
+/* Supplied by SSF_CONFIG_USER_FILE */
+#elif defined(_WIN32)
 #define SSF_LPTASK_THREAD_WAKE_DECLARATION HANDLE _ssflptaskWakeSem
 #define SSF_LPTASK_THREAD_WAKE_INIT() { \
     _ssflptaskWakeSem = CreateSemaphore(NULL, 0, SSF_LPTASK_CONFIG_MAX_QUEUE_DEPTH, NULL); \
@@ -72,8 +80,12 @@ extern "C" {
 #endif /* _WIN32 */
 
 /* Main loop wake mechanism -- signalled by LP task completion, interrupts, etc. */
-/* Uses self-pipe so it integrates with select()-based main loops. */
-#ifdef _WIN32
+/* Uses self-pipe so it integrates with select()-based main loops. Port: to supply another      */
+/* mechanism, define SSF_MAIN_THREAD_WAKE_DECLARATION and also SSF_MAIN_THREAD_WAKE_INIT,       */
+/* _DEINIT and _POST (and _FD / _DRAIN if the main loop uses them).                            */
+#if defined(SSF_MAIN_THREAD_WAKE_DECLARATION)
+/* Supplied by SSF_CONFIG_USER_FILE */
+#elif defined(_WIN32)
 #define SSF_MAIN_THREAD_WAKE_DECLARATION HANDLE _ssfMainWakeEvent; bool _ssfMainWakeInited
 #define SSF_MAIN_THREAD_WAKE_INIT() { \
     _ssfMainWakeEvent = CreateEvent(NULL, FALSE, FALSE, NULL); \

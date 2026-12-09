@@ -31,10 +31,14 @@ extern "C" {
 
 /* 1 == Extra heap block check after heap code changes a block; 0(default) == Disable check. */
 /* Useful if debugging problems on port to new architecture. */
+#ifndef SSF_HEAP_SET_BLOCK_CHECK
 #define SSF_HEAP_SET_BLOCK_CHECK (0u)
+#endif
 
 /* Sets the maximum size of the heap for unit test. */
+#ifndef SSF_HEAP_MAX_SIZE_FOR_UNIT_TEST
 #define SSF_HEAP_MAX_SIZE_FOR_UNIT_TEST (4224u)
+#endif
 
 #ifdef __cplusplus
 }

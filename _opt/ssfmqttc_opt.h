@@ -36,13 +36,19 @@ extern "C" {
 #endif
 
 /* Maximum entries in the Start option subscription set, 1..16 */
+#ifndef SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS
 #define SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS      (8u)
+#endif
 
 /* Inbound PUBLISH packets held for the app, >= 1 */
+#ifndef SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH
 #define SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH (4u)
+#endif
 
 /* Ticks before a deferred rxPublish is offered to the app again, >= 1 */
+#ifndef SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS
 #define SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS (SSF_TICKS_PER_SEC)
+#endif
 
 /* Ticks after its first offer that a deferred rxPublish is dropped, >= RX_PUBLISH_RETRY_TICKS */
 #ifndef SSF_MQTTC_CONFIG_RX_PUBLISH_MAX_TICKS
@@ -81,7 +87,9 @@ extern "C" {
 #endif
 
 /* Maximum task timeout in ticks while the transport is opening, >= 1 */
+#ifndef SSF_MQTTC_CONFIG_OPEN_POLL_TICKS
 #define SSF_MQTTC_CONFIG_OPEN_POLL_TICKS        (SSF_TICKS_PER_SEC / 100u)
+#endif
 
 #if SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS < 1
 #error SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS must be at least 1.

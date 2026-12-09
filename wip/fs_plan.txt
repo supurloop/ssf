@@ -112,6 +112,8 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              SS-M09 detailed plan written 2026-12-09 (section 35); D127 (c), D128 (a),
              D129 (a) approved 2026-12-09.
              SS-M09 done 2026-12-09 (35.6).
+             FS-V05 detailed plan written 2026-12-09 (section 36); D130 (b), D131 (c),
+             D132 (a) approved 2026-12-09.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -4617,3 +4619,123 @@ D129 Finishing an idle erase at the start of Append, Reset and Service (ssffs D1
     12 targets; build-arm.sh as before (3 POSIX socket files, the unrelated cortex-m0plus
     note); doccheck (23 blocks) and linkcheck pass on ssffsr.md.
   Timing (wall): ssffsr P = 16 0.39 s, P = 1 3.32 s.
+
+
+36. FS-V05 DETAILED PLAN: VALIDATION WITH ERASES IN THE BACKGROUND
+------------------------------------------------------------------
+Written 2026-12-09; D130 (b), D131 (c), D132 (a) approved. One commit; tests only
+unless a defect turns up (a defect gets its own red test and fix in the same commit,
+recorded in 36.6). Implements FS-V05 (32.4) for ssffs (FS-M13, 6078221) and ssffsr
+(SS-M09, 8e16a19).
+
+36.1 Scope
+  In : the existing power-cut, model, endurance and rotation suites of both modules re-run
+       with erases left in flight (busy > 0) and with pump calls interleaved; the per-call
+       bounds of a pumped app (32.5) checked in the ssffs model; coverage of the FS-M13 and
+       SS-M09 code; timing.
+  Out: new on-flash behaviour; the long endurance runs (SSF_FS_ENDURANCE_TEST,
+       SSF_FSR_ENDURANCE_TEST: optional, run once if time allows and recorded); docs
+       (FS-M14).
+
+36.2 What a cut while erasing can leave (from ssffssim, FS-M12)
+  - The simulator finishes an erase in flight before the next READ, PROGRAM or ERASE_START
+    (the port's wait) and only then applies that op, so an op-index cut (SSFFSSimCutAt)
+    on any op after an erase start never tears that erase; it tears only the op it lands
+    on.
+  - IS_BUSY polls change no flash. So the flash left by a cut while an erase runs (CutNow,
+    or the device losing power mid-erase) is exactly the flash of a cut at that erase's own
+    op index: every earlier op done, that sector torn (D122). Op-index sweeps at busy > 0
+    therefore reach every mid-erase flash state; what busy > 0 adds is a different ORDER of
+    ops (ssffs: headers programmed later, D124 choosing another sector, D125 finishing at
+    the next call) and the RAM paths that recover from it (ERASING, finishing in opens and
+    pumps).
+  - Within one call the busy count only matters as 0 or not 0 (the one IS_BUSY after an
+    erase start); the count itself matters only across calls (how many pump polls before
+    the finish). Hence D130.
+  - ssffsr's op sequence does not change at busy > 0 at all: the erase-ahead is still the
+    last op of its call and the finish is reads only. Its cut sweep at busy > 0 must give
+    the same case count as at busy 0 (a strong check that SS-M09 kept the op order).
+
+36.3 Work
+  ssffs
+  - _SSFFSUTPowerCuts at busy 1 and at busy 3 (D130 b), plain and encrypted, gated as today
+    (SSF_FS_UT_STD && WORK_64): the step machine runs each step from a fresh Mount, so an
+    erase left in flight at the end of a step is finished by the next Mount's reads; the
+    model oracle (old or new per file, _SSFFSCheckForTest) is unchanged; the case-count
+    floors are re-derived for busy 1 and 3 and recorded; the two counts are expected to
+    match (36.2), which the run asserts.
+  - _SSFFSUTModelRun gains a busy parameter and a pump mix: per op, besides write / remove
+    / one Reclaim call: "pump to done" (SSFFSReclaim until *moreWork false), "device idle"
+    (SSFFSSimIsBusy until false, no module call) and CutNow between calls (as a cut kind,
+    then the usual remount check). _SSFFSUTEmpties counts ERASING sectors as empty (they
+    are, D124). New runs (D132 a, every build): busy drawn per run from {1, 2, 5}; the existing
+    two busy-0 runs stay as they are (same seeds, same results).
+  - Per-call bounds (32.5) in the model, in a "pumped" run (pump to done after every op):
+    every WriteFile and Remove has busyWaits delta 0, at most one erase started, and
+    programs within one sector plus its own records (the bound of _SSFFSUTBusyWorkload).
+  - _SSFFSUTEndurance short workloads once more at busy 2, pumped after every op: the end
+    checks (header erase counts = simulator counts, min / max spread) hold with the same
+    bounds as busy 0; an ERASING sector at the end is finished by the pump first.
+  - Decay (D131 c): _SSFFSUTDecay's build at busy 2, pumped after every op, then the full
+    suite as today (region sweep and seeded flips, plain and encrypted, same gates); case
+    counts recorded beside busy 0's.
+  ssffsr
+  - _SSFFSRUTPowerCuts at busy 1 and at busy 3 (D130 b) with a Task call after each step:
+    the case count equals busy 0's (36.2), every oracle unchanged; plain and encrypted as today.
+  - _SSFFSRUTEndurance short workloads at busy 2 with Task called at seeded points (0 to 3
+    calls between Appends): the exact per-sector erase accounting (S38: the spare's erase
+    after a Mount, the header, the erase-ahead) holds unchanged.
+  - _SSFFSRUTReadModel at busy 2 with seeded Task calls and seeded "device idle": every
+    reader outcome as the model says (readers never depend on the spare, 35.2).
+  - Decay (D131 c): _SSFFSRUTDecay with its volume built at busy 2 and Task calls at
+    seeded points, the full suite as today (regions and seeded flips; encrypted seeded);
+    the built image is also compared with busy 0's (expected identical, 36.2).
+  Both
+  - Coverage: tools/coverage/run.sh on _storage (module-only, D103); every line of the
+    FS-M13 / SS-M09 code hit (ERASING paths in _SSFFSOpenSector, _SSFFSFinishIdle,
+    _SSFFSReclaimBody, _SSFFSRFinishErase, SSFFSRTask); line and branch figures for
+    ssffs.c and ssffsr.c recorded beside the last ones (31.5, stream_plan 23).
+  - Timing per build (P = 16 and P = 1) recorded against D132.
+
+D130 Busy values for the op-index cut suites.
+     (a) Busy 0 (as today) and busy 1 only: within a call any busy > 0 gives the same ops
+         (36.2), so more values repeat the same cases; the model (which spans calls)
+         covers the counts that matter across calls.
+     (b) Busy 0, 1 and 3 as 32.4 worded it: about twice the extra cut-suite time for cases
+         identical to busy 1's.
+     Recommend (a), with the reasoning recorded; the model runs take the larger counts.
+     APPROVED 2026-12-09: (b). Busy 3 also guards the reasoning: equal case counts at
+     busy 1 and 3 are asserted, so a change that made the count matter within a call
+     would show.
+
+D131 Decay suites (bit flips in a built volume, then Mount and reads).
+     (a) ssffsr: none (its flash at busy > 0 is identical to busy 0's, so the decay cases
+         are identical; asserted once by comparing the built images). ssffs: the decay
+         build once at busy 2 pumped, seeded flips only (no region sweep), as a different
+         image for the same Mount / read checks.
+     (b) None for either: decay tests Mount and reads, which busy does not change.
+     (c) Full decay suites at busy > 0 for both: about doubles decay time for little.
+     Recommend (a): cheap, and checks the claim behind (b) instead of assuming it.
+     APPROVED 2026-12-09: (c).
+
+D132 Where the new runs live (test time; budget may rise, user 2026-12-04).
+     (a) Every build: the busy model runs and the ssffsr runs scale with the options; the
+         ssffs cut suite and endurance reruns stay behind the gates they already have.
+         Estimated with D130 (b) and D131 (c): +2..3 s on ssffs P = 16 (3.3 s now), +0.3..0.5 s
+         on ssffsr P = 16; P = 1 builds more.
+     (b) As (a) but the busy cut suites only behind a new SSF_FS_EXHAUSTIVE_UNIT_TEST /
+         SSF_FSR_EXHAUSTIVE_UNIT_TEST build: default time unchanged, mid-erase op orders
+         untested in the normal run.
+     Recommend (a): the cut suites are what catch ordering bugs; the estimate is checked
+     and recorded, and a run that grows past +4 s comes back for a decision.
+     APPROVED 2026-12-09: (a).
+
+36.4 Red first
+  Before the suites change, the model's write invariant (_SSFFSUTEmpties >= 1) at busy > 0
+  is expected to fail until ERASING is counted: that is the first red, a test fix, not a
+  module defect. Any other failure is a defect: minimal repro test, fix, both recorded.
+
+36.5 Done when
+  ssffs and ssffsr unit tests at P = 16 and P = 1, plain and ASan/UBSan; every features.sh
+  ssffs and ssffsr row and thread0; cross --ssffs and --ssffsr; coverage and timing
+  recorded; results in 36.6.

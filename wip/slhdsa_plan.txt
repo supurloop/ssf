@@ -51,6 +51,11 @@ Status     : DRAFT 2026-12-08. Decisions D01..D05 (section 2) chosen by the user
              W01..W05 chosen 2026-12-08, asked one at a time (W04 not as recommended).
              T04 DONE 2026-12-08 (12.9): Y1..Y6 green; 23 seeded defects caught (one only
              in a one-family build); every new line run; 5 qemu targets; +0.3 KB flash.
+             Commit ee69e02.
+             T05 detailed plan (section 13) written 2026-12-08 from RFC 9814 and a probe;
+             X01..X05 chosen 2026-12-08, asked one at a time (X04 not as recommended).
+             T05 DONE 2026-12-08 (13.9): Z1..Z6 green; 22 of 27 seeded defects caught (the
+             other 5 not observable); every new line run; 5 qemu targets; +0.5 KB flash.
 
 Layout
   Section 1  Requirements: what FIPS 205 defines; what X.509 and CMS need.
@@ -65,6 +70,7 @@ Layout
   Section 10 Open questions.
   Section 11 SLHDSA-T01..T03 detailed plan (the module).
   Section 12 SLHDSA-T04 detailed plan (ssfx509, RFC 9909).
+  Section 13 SLHDSA-T05 detailed plan (ssfcms, RFC 9814).
   (Further detailed plans are added as sections 13.. when their tasks are planned.)
 
 
@@ -988,3 +994,217 @@ the template is wip/mldsa_plan.txt 13 (MLDSA-T08, commit 8651a5b).
   ssfx509.md as committed by the documentation pass has leftover duplicate parameter-table
   fragments (lines beginning "-----------|"); left for that pass.
   Not done: full ./ssf suite; an audit of this integration (6.7) is not part of 12.7.
+
+
+13. SLHDSA-T05 DETAILED PLAN: ssfcms SLH-DSA SIGNERS (RFC 9814)
+===============================================================
+Supersedes section 5 and the T05 entry of section 8 where they differ. Written 2026-12-08;
+the template is wip/mldsa_plan.txt 14 (MLDSA-T09, ML-DSA signers in ssfcms).
+
+13.1 SCOPE
+  In : ssfcms verifies SignerInfos signed with the twelve pure id-slh-dsa-* OIDs (empty
+       context): with signed attributes (attached, by digest, streamed) and without
+       (attached; detached content streamed through ssfslhdsa, X05); SHAKE128 as a CMS
+       digest (X01); the digest rules (13.3, X02); SSF_CMS_CONFIG_MAX_DER_LEN (X03); tests
+       (X04), generator, documents, feature rows.
+  Out: Signing CMS (ssfcms only verifies). HashSLH-DSA (RFC 9814 6: not specified for
+       CMS; D03). TLS (1.4). SHAKE128 for ML-DSA, HSS, ECDSA, RSA or Ed25519 signers (their
+       rules in ssfx509 are unchanged and refuse it).
+
+13.2 FINDINGS (2026-12-08)
+  - [CMS] is RFC 9814 (July 2025, Standards Track), text sha256 870df7c9385bf7d2...
+    (scratch, not committed). Q2 answered for CMS. It has no example messages.
+    3: the twelve OIDs of RFC 9909, key parameters MUST be absent.
+    4: without signed attributes the signature is over the content; with them over the DER
+       SET of the attributes (content-type and message-digest required). digestAlgorithm:
+       "MUST identify a one-way hash function"; without signed attributes it "does not have
+       any significance" (SHOULD be the tree's hash; signers MAY write SHA-256); with them
+       it MUST give at least 2n bytes (T04's rule in ssfx509, W03). Per set MUST support:
+       SHA-256 (SHA2-128*), SHA-512 (SHA2-192*, -256*), SHAKE128 with 256-bit output
+       (SHAKE-128*), SHAKE256 with 512-bit output (SHAKE-192*, -256*); OIDs from RFC 5754
+       and RFC 8702, parameters SHOULD NOT be present. signatureAlgorithm parameters MUST be
+       absent; verification MUST check the OID is consistent with the public key.
+    5: RFC 6211 CMSAlgorithmProtection SHOULD be included (ssfcms checks it when present).
+    6: signed attributes SHOULD be included so recipients can stream; "not possible to
+       single-pass process the content ... without signed attributes". That holds where the
+       signature arrives after the content; ssfcms parses the SignedData (signature
+       included) before a detached stream, and ssfslhdsa's Begin takes R first, so it can.
+  - What T04 already made work (from the code; S1 confirms): attached, signed attributes,
+    SHA-256 / SHA-384 / SHA-512 / SHAKE256 within the 2n rule, through
+    _SSFCMSVerifySignerSig -> SSFX509VerifySignature; by digest and streamed with signed
+    attributes likewise.
+  - What does not work yet:
+    - SHAKE128: not in _SSFCMSDigestAlgFromOID, so a SignedData naming it fails to parse.
+      OpenSSL 4.0.3 writes id-shake128 for the SHAKE-128 sets by default, with and without
+      signed attributes (probe), so every default SHAKE-128s/f message fails today.
+    - Without signed attributes, attached: the digestAlgorithm is passed to ssfx509's 2n
+      rule, which the RFC says has no significance there (a signer writing SHA-256 for a
+      192 set, which RFC 9814 4 allows, would be refused).
+    - Without signed attributes, detached: SSFCMSVerifyStreamBegin streams only HSS and
+      ML-DSA.
+    - Sizes: SSF_CMS_CONFIG_MAX_DER_LEN 24576 (a bound check in SSFCMSParse; it sizes
+      nothing). A 128s message with signer and root embedded is about 24.5 KB (signature
+      7,856 + two certificates of 8,127); 128f about 52 KB; 256f with two certificates
+      about 150 KB. Without embedded certificates: 7.9 to 50 KB.
+  - Probe (OpenSSL 4.0.3, openssl cms -sign / -verify): SLH-DSA-SHAKE-128s with signed
+    attributes under SHAKE128, SHAKE256, SHA-256, SHA-512, and -noattr: all verify.
+    Default digest: SHA-256 for SHA2-128*, SHA-512 for SHA2-192* / 256*, SHAKE128 /
+    SHAKE256 for SHAKE (the RFC 9814 table), the same with -noattr. OpenSSL adds
+    SMIMECapabilities (about 150 B) to the attributes; SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN
+    (512) holds them.
+  - ssfx509 refuses SHAKE128 for every other signer: their digest checks compare exactly
+    (_SSFX509DigestAgrees) or list what they take (ML-DSA).
+  - sizeof(SSFSLHDSAContext_t) 336 on x86-64 (SSFMLDSAContext_t 288, SSFLMSContext_t 288,
+    SSFCMSStreamContext_t 360): the stream context grows by about 48 B if it gains an
+    SLH-DSA member (X05 (a)).
+  - SSFCMSDigestAlg_t is public; SHAKE128 would be a new value after SHAKE256 (values kept).
+  - There is no CMS fuzz harness.
+
+13.3 DESIGN
+  - ssfcms.c digests (X01): _oidSHAKE128 (2.16.840.1.101.3.4.2.11, RFC 8702), parameters
+    absent like SHAKE256; SSF_CMS_DIGEST_SHAKE128 with 32 bytes of output; one-shot
+    (SSFSHAKE128) and stream (SSFSHAKE128Begin, the same sponge member) under
+    SSF_SHA3_CONFIG_ENABLE, as SHAKE256 is.
+  - ssfx509.c _SSFX509SLHDSADigestOk: SHAKE128 accepted when 2n = 32 (the 128 sets). No
+    other signer's rule changes.
+  - ssfcms.c _SSFCMSSLHDSASet(oid, oidLen, &set, &sigSize): the set of an SLH-DSA OID
+    whose family is enabled (as _SSFCMSMLDSASet).
+  - Without signed attributes (X02): the digestAlgorithm is not passed to ssfx509 for an
+    SLH-DSA signer, as for ML-DSA.
+  - Stream without signed attributes (X05): _SSFCMSStreamBeginSLHDSA, the ML-DSA form (set
+    enabled, key labelled with the signature's OID, signature of the set's size,
+    SSFSLHDSAVerifyBegin with the signature and an empty context); Update, End (bind, key
+    from the re-parsed certificate, SSFSLHDSAVerifyEnd; DeInit when the bind or parse
+    fails) and DeInit. SSFCMSStreamContext_t: the bool mldsa becomes a small kind field or
+    a second bool; a union member SSFSLHDSAContext_t. SSFCMSVerifyDigest without signed
+    attributes stays refused.
+  - SSF_CMS_CONFIG_MAX_DER_LEN per X03.
+  - No new function.
+
+13.4 VECTORS AND TOOLS
+  unittest/tools/gen_cms_slhdsa.py (python3 -I, standard library, openssl 3.5+ as a
+  black-box oracle, P01) writes unittest/_crypto/ssfcms_ut_slhdsa.h, each family under its
+  switch, the messages per X04, each checked with openssl cms -verify. Negatives are edits
+  the test makes (as MLDSA-T09): content, signature, attribute bytes changed; the
+  signature OID of another set; signature parameters present; signature length; the
+  digestAlgorithm OID changed.
+
+13.5 TESTS (unittest/_crypto/ssfcms_ut.c, block under SSF_SLHDSA_ENABLE)
+  Z1 Per set in X04's data: attached with signed attributes verifies; detached by digest
+     and streamed (in one piece and in small pieces); hasSignedAttrs true; changed
+     content, signature, attribute byte each fail.
+  Z2 Without signed attributes: attached verifies; detached streams (X05) and verifies;
+     VerifyDigest refused; changed content fails; hasSignedAttrs false; stream abandoned
+     with DeInit; message memory changed after Begin fails (the bind).
+  Z3 Digests: SHAKE128 parses, is reported by SSFCMSGetDigestAlg, digests one-shot and
+     streamed (against SSFSHAKE128 directly); accepted for the 128 sets; refused for a
+     192 / 256 set; SHAKE128 with an ECDSA (or HSS / ML-DSA) signer refused; without
+     signed attributes a digest outside the 2n rule still verifies (X02); a disabled
+     SHA3 build refuses SHAKE128 as SHAKE256 is refused.
+  Z4 Algorithm rules: signature parameters present; signer key of another set or another
+     type; the signature OID of another set (same and other family); a disabled family
+     parses and is refused.
+  Z5 Limits per X03.
+  Z6 The existing cms, x509, tls, tlsc and pkey tests unchanged and passing.
+  Mutation of every new or changed line; gcov.
+
+13.6 CHECKS
+  Host spot runs of the cms and x509 tests, 0 warnings; ASan / UBSan; gcov of the new
+  lines; feature rows slhdsasha2, slhdsashake, slhdsaoff (now running the CMS test too),
+  sha3off, mldsaoff, lmsoff; the cms test on the qemu targets (mips, powerpc, i686, armhf,
+  m68k); Cortex-M4 / M0+ -Werror; ssfcms and ssfx509 flash and stack, and
+  SSFCMSStreamContext_t size, before and after (ranges.py); doccheck on ssfcms.md,
+  ssfx509.md, ssfslhdsa.md. Full ./ssf only when asked.
+
+13.7 SEQUENCE (one commit)
+  S1 Generator, header, tests Z1..Z5; red where the behaviour is new.
+  S2 SHAKE128, the ssfx509 digest rule, _SSFCMSSLHDSASet, the no-attribute digest, the
+     stream, the limit; green.
+  S3 Mutation, gcov, ASan, configurations, feature rows, cross targets, -Werror, sizes.
+  S4 ssfcms.md (SLH-DSA signers, digest table, SHAKE128, stream, limit, resources),
+     ssfx509.md (SHAKE128 in the rule), ssfslhdsa.md, ssfcms_opt.h comment, README rows,
+     features.sh header; 13.9 RESULT; status line.
+
+13.8 DECISIONS FOR THIS TASK (chosen by the user 2026-12-08, asked one at a time)
+  X01 CHOSEN 2026-12-08: (a). SHAKE128 as a CMS digest algorithm.
+      (a) Recommended: SSF_CMS_DIGEST_SHAKE128 (32 bytes, parameters absent, under
+          SSF_SHA3_CONFIG_ENABLE); ssfx509 accepts it for the SLH-DSA 128 sets only.
+      (b) Not added; SHAKE-128 sets verify only with SHA-256 / SHA-512 / SHAKE256.
+  X02 CHOSEN 2026-12-08: (a). digestAlgorithm without signed attributes.
+      (a) Recommended: not compared with the set, but one ssfcms recognises and lists (as
+          ML-DSA, mldsa_plan W02 (a)).
+      (b) Fully ignored, any OID. (c) Required to be the set's RFC 9814 table hash.
+  X03 CHOSEN 2026-12-08: (a). Default SSF_CMS_CONFIG_MAX_DER_LEN.
+      (a) Recommended: 155,648 (152 KB): SLH-DSA-256f with its signer and one CA (the rule
+          of ML-DSA's 24,576). (b) 65,536. (c) Keep 24,576 and document.
+  X04 CHOSEN 2026-12-08: (b), not as recommended. Generated test data.
+      (a) Recommended: SHA2-128s and SHAKE-128s every shape; the other ten sets a
+          self-signed certificate, one detached message with attributes and one without;
+          two 2n refusals. About 1.0 MB DER, a 6.5 MB header.
+      (b) Every shape for all twelve sets: about 2.2 MB DER, a 14 MB header.
+      (c) The two 128s sets only, plus the refusals: about 1.1 MB header.
+  X05 CHOSEN 2026-12-08: (a). Detached content without signed attributes.
+      (a) Recommended: streamed through ssfslhdsa in the ML-DSA form (Begin checks, bind,
+          DeInit); the stream context grows about 48 B.
+      (b) Refused at SSFCMSVerifyStreamBegin; attached still verifies.
+
+13.9 RESULT (2026-12-08)
+  Done as designed in 13.3, with X01..X05 as chosen.
+  - _crypto/ssfcms.c: _oidSHAKE128 and SSF_CMS_DIGEST_SHAKE128 (32 bytes; one-shot, stream
+    Begin / Update / End and parameters absent, as SHAKE256, under SSF_SHA3_CONFIG_ENABLE);
+    _oidSLHDSAStem and _SSFCMSSLHDSASet (OID to set, family enabled); _SSFCMSVerifySignerSig
+    passes no digest for an SLH-DSA signer without signed attributes (X02);
+    SSFCMSVerifyStreamBegin allows SLH-DSA beside HSS and ML-DSA without signed attributes
+    (_SSFCMSStreamBeginSLHDSA: set on, key labelled with the signature's OID, then
+    SSFSLHDSAVerifyBegin with the signature and the empty context, which checks both
+    lengths); Update, End (bind, certificate re-parse for the key, SSFSLHDSAVerifyEnd;
+    SSFSLHDSADeInit when the bind or parse fails) and DeInit follow (X05). No new function.
+  - _crypto/ssfcms.h: includes ssfslhdsa.h; SSF_CMS_DIGEST_SHAKE128 after SHAKE256 (values
+    kept); SSFCMSStreamContext_t gains bool slhdsa and a union member.
+  - _codec/ssfx509.c: _oidSHAKE128; _SSFX509SLHDSADigestOk accepts it when 2n = 32.
+  - _opt/ssfcms_opt.h: SSF_CMS_CONFIG_MAX_DER_LEN 24576 -> 155648 (X03).
+  Differences from 13.3 to 13.7:
+    - X04 (b) data per set: AC (the set's RFC 9814 digest, attached, leaf and root), D0..D2
+      (detached, under SHA-256, SHA-384 and SHAKE128, the set's own digest swapped for the
+      other 512-bit one), N, ND. Header unittest/_crypto/ssfcms_ut_slhdsa.h 16.1 MB (the
+      estimate was 14 MB; the three D messages per set are the difference); largest message
+      150,733 bytes. The two 128s sets are under no switch, so a build without the family
+      shows them parsed and refused. Generator unittest/tools/gen_cms_slhdsa.py needs no RFC
+      text (RFC 9814 has no examples).
+    - A key of the wrong length under the right label is refused at Begin (ssfslhdsa's Begin
+      checks it), unlike ML-DSA's End.
+    - SHAKE128 with an ECDSA signer (the fixture relabelled) is refused; SHAKE128 with NULL
+      parameters fails the parse (a builder option, digestParamsNull, added to the test's
+      CMS builder). With ssfsha3 off a SHAKE digest parses and is not reported or verified
+      (the existing behaviour for SHAKE256); the first test version expected a parse failure
+      and failed the sha3off row, corrected.
+    - No new Y test in ssfx509_ut.c beyond the SHAKE128 line now accepted when 2n = 32 and an
+      unknown digest (id-sha3-512) still refused.
+  Checks:
+    - CMS test, default: passes (about 4 s); against HEAD's ssfcms.c / ssfx509.c the new tests
+      fail at the first SHAKE128 message (red). CMS, X.509, private key, TLS and TLS client
+      tests pass with ASan + UBSan. The CMS test also passes SHA2-only and in the sha3off
+      configuration.
+    - 27 seeded defects (25 in ssfcms.c, 2 in ssfx509.c): 22 caught (the family gate swapped
+      in a SHA2-only build). Not observable, kept as written: the OID length check, the stem
+      compare and the upper set bound of _SSFCMSSLHDSASet (the key-label check and ssfx509
+      compare the whole OID again, and no certificate with such a key OID can chain), and the
+      SSFSLHDSADeInit calls in End and DeInit (the CMS context is zeroed after them).
+    - gcov: every new line of ssfcms.c (60) and ssfx509.c (2) executed.
+    - features.sh slhdsasha2, slhdsashake, slhdsaoff (now running the CMS test too), sha3off,
+      mldsaoff, lmsoff: 0 warnings, all pass.
+    - qemu mips, powerpc, i686, armhf, m68k (-pedantic -Wall -Wextra -Werror): CMS and X.509
+      tests pass (run before the sha3off test correction, which touches only paths a default
+      build does not take). Cortex-M4 / M0+ -Werror compile; ninja build clean.
+    - tools/stack-usage/ranges.py, HEAD against this change: ssfcms flash M4 min 5,540 ->
+      6,033, default 5,736 -> 6,221, max 5,748 -> 6,233; M0+ min 6,156 -> 6,713, max 6,396 ->
+      6,953. ssfx509 M4 min 16,045 -> 16,074, max 16,930 -> 16,959; M0+ max 18,964 -> 19,005.
+      Stack unchanged in every configuration; no other module moves.
+      SSFCMSStreamContext_t 352 -> 400 bytes on Cortex-M4, 360 -> 408 on x86-64.
+    - doccheck ssfcms.md, ssfx509.md, ssfslhdsa.md: 42 compiled, 0 failed; linkcheck clean.
+  Documents: ssfcms.md (intro, dependencies, digests incl. SHAKE128, signatures, streaming,
+  strict parse, the SLH-DSA signer note with its digest table, the limit, resources and
+  context size, SSFCMSDigestAlg_t, test data), ssfx509.md (SHAKE128 in the digest rule,
+  resources), ssfslhdsa.md "Used by", ssfcms_opt.h comment, README CMS and X.509 rows,
+  features.sh header; ssf.vcxproj and its filters list the new header.
+  Not done: full ./ssf suite; an audit of this integration (6.7).

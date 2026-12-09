@@ -3,8 +3,8 @@
 [SSF](../../README.md) | [Crypto](../../_crypto/README.md)
 
 Verifies RFC 5652 CMS `SignedData` (detached signatures, firmware manifests, S/MIME, PKCS#7)
-against a caller-supplied trust store, including HSS / LMS (RFC 9708) and ML-DSA (RFC 9882)
-signers. Zero-copy; verify only, no encoder.
+against a caller-supplied trust store, including HSS / LMS (RFC 9708), ML-DSA (RFC 9882) and
+SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
 
 [Dependencies](#dependencies) | [Limitations](#limitations) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Test Data](#test-data)
 
@@ -16,9 +16,9 @@ signers. Zero-copy; verify only, no encoder.
 - [`ssfasn1`](../_codec/ssfasn1.md) — DER decoding
 - [`ssfx509`](../_codec/ssfx509.md) — certificates, signature and chain verification
 - [`ssfsha2`](ssfsha2.md) — content digests
-- [`ssfsha3`](ssfsha3.md) — SHAKE256 digests, when `SSF_SHA3_CONFIG_ENABLE` is `1`
-- [`ssflms`](ssflms.md), [`ssfmldsa`](ssfmldsa.md) — streaming verify of HSS / LMS and ML-DSA
-  signers without signed attributes, when enabled
+- [`ssfsha3`](ssfsha3.md) — SHAKE256 and SHAKE128 digests, when `SSF_SHA3_CONFIG_ENABLE` is `1`
+- [`ssflms`](ssflms.md), [`ssfmldsa`](ssfmldsa.md), [`ssfslhdsa`](ssfslhdsa.md) — streaming
+  verify of HSS / LMS, ML-DSA and SLH-DSA signers without signed attributes, when enabled
 - [`ssfcrypt`](ssfcrypt.md) — constant-time digest comparison
 - [`ssftls`](ssftls.md) — trace callback type and macros
 
@@ -33,20 +33,22 @@ signers. Zero-copy; verify only, no encoder.
   [signers](#cfg-max-signers), [certificates](#cfg-max-certs) or
   [digest algorithms](#cfg-max-digest-algs) fails the parse. A `signedAttrs` longer than
   [`SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN`](#cfg-max-signed-attrs-len) parses but cannot verify.
-- **Digests:** SHA-256, SHA-384, SHA-512, and SHAKE256 (64 bytes) when `ssfsha3` is built.
-  SHA-1 and MD5 are rejected.
+- **Digests:** SHA-256, SHA-384, SHA-512, and SHAKE256 (64 bytes) and SHAKE128 (32 bytes) when
+  `ssfsha3` is built. SHA-1 and MD5 are rejected. SHAKE128 verifies only
+  [SLH-DSA](#slh-dsa) 128 signers; every other signer refuses it.
 - **Signatures**, as [`ssfx509`](../_codec/ssfx509.md) supports them: `ecdsa-with-SHA256` /
   `-SHA384` (P-256, P-384); `rsaEncryption` (hash from the digest algorithm, RFC 3370);
   `sha256/384/512WithRSAEncryption` (parameters `NULL` or absent); `id-RSASSA-PSS` (RFC 4056);
-  `id-Ed25519` with SHA-512 (RFC 8419); [HSS / LMS](#hss-lms); [ML-DSA](#ml-dsa).
+  `id-Ed25519` with SHA-512 (RFC 8419); [HSS / LMS](#hss-lms); [ML-DSA](#ml-dsa);
+  [SLH-DSA](#slh-dsa).
 - **Versions:** `SignedData` 1 or 3; `SignerInfo` 1 with `issuerAndSerialNumber` or 3 with
   `subjectKeyIdentifier`. A mismatch fails the parse.
 - **Not implemented:** revocation (`crls` skipped), countersignatures and timestamps in
   `unsignedAttrs` (skipped), other `CertificateChoices` (skipped), and verifying a signer
   without signed attributes from a bare digest.
 - **Streaming** takes one signer per pass. Detached content without signed attributes streams
-  only for HSS / LMS and ML-DSA; RSA, ECDSA and Ed25519 signers without signed attributes verify
-  only attached content.
+  only for HSS / LMS, ML-DSA and SLH-DSA; RSA, ECDSA and Ed25519 signers without signed
+  attributes verify only attached content.
 
 <a id="notes"></a>
 
@@ -56,12 +58,12 @@ signers. Zero-copy; verify only, no encoder.
   [`SSFCMSSignedData_t`](#type-signeddata) and [`SSFCMSVerifyResult_t`](#type-result); their
   pointers point into it.
 - **Parse is strict:** any DER error, trailing bytes, unexpected `contentType` or version,
-  digest parameters other than absent or `NULL` (absent only for `id-shake256`), `signedAttrs`
-  missing `content-type` or `message-digest`, a repeated or multi-valued `content-type`,
-  `message-digest`, `signing-time` or `CMSAlgorithmProtection`, or a `CMSAlgorithmProtection`
-  without `signatureAlgorithm` returns `false`. Unknown attributes and non-certificate entries
-  in `certificates` are left unchecked; they cannot change what the signature covers or which
-  certificates are trusted.
+  digest parameters other than absent or `NULL` (absent only for `id-shake256` and
+  `id-shake128`), `signedAttrs` missing `content-type` or `message-digest`, a repeated or
+  multi-valued `content-type`, `message-digest`, `signing-time` or `CMSAlgorithmProtection`, or
+  a `CMSAlgorithmProtection` without `signatureAlgorithm` returns `false`. Unknown attributes
+  and non-certificate entries in `certificates` are left unchecked; they cannot change what the
+  signature covers or which certificates are trusted.
 - **Which verify to call:** for a detached file, parse, read the algorithm with
   [`SSFCMSGetDigestAlg()`](#ssfcmsgetdigestalg), hash the file, then
   [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest); or stream it ([below](#streaming)). For
@@ -109,6 +111,24 @@ signers. Zero-copy; verify only, no encoder.
   Without signed attributes verify through [`SSFCMSVerifyAttached()`](#ssfcmsverifyattached) or
   streaming; `digestAlgorithm` is not compared with the set but must still be supported and
   listed. Sets not built in [`ssfmldsa`](ssfmldsa.md#configuration) are unsupported.
+- <a id="slh-dsa"></a>**SLH-DSA signers (RFC 9814):** `id-slh-dsa-sha2-128s` ..
+  `id-slh-dsa-shake-256f`, parameters absent, key with the same OID (RFC 9909 certificate);
+  pure SLH-DSA, empty context. With signed attributes the digest must give at least twice the
+  set's hash size, 2n bytes (RFC 9814 4); the set's own digest (RFC 9814's list) is marked *:
+
+  | Signer | Digests accepted with signed attributes |
+  |--------|-----------------------------------------|
+  | SHA2-128s / f | SHA-256*, SHA-384, SHA-512, SHAKE128, SHAKE256 |
+  | SHAKE-128s / f | SHA-256, SHA-384, SHA-512, SHAKE128*, SHAKE256 |
+  | SHA2-192s / f | SHA-384, SHA-512*, SHAKE256 |
+  | SHAKE-192s / f | SHA-384, SHA-512, SHAKE256* |
+  | SHA2-256s / f, SHAKE-256s / f | SHA-512, SHAKE256 (SHA-512* for SHA2, SHAKE256* for SHAKE) |
+
+  Without signed attributes verify through [`SSFCMSVerifyAttached()`](#ssfcmsverifyattached) or
+  streaming (the signature, parsed first, gives R before the content); `digestAlgorithm` is not
+  compared with the set but must still be supported and listed. Signatures are 7.9 to 49.9 KB
+  and certificates 8.1 to 50.2 KB; see [`SSF_CMS_CONFIG_MAX_DER_LEN`](#cfg-max-der-len).
+  Families not built in [`ssfslhdsa`](ssfslhdsa.md#configuration) are unsupported.
 - **Trust anchors** are usually a root or intermediate not embedded in the message. A self-signed
   signer certificate that is itself an anchor is accepted.
 - **Time:** certificates are checked at `nowUnixSec`, never at `signing-time`, which is only
@@ -125,7 +145,7 @@ Options live in [`_opt/ssfcms_opt.h`](../../_opt/ssfcms_opt.h).
 
 | Macro | Default | Description |
 |-------|---------|-------------|
-| <a id="cfg-max-der-len"></a>`SSF_CMS_CONFIG_MAX_DER_LEN` | `24576` | Longest message accepted; sizes nothing. The default fits ML-DSA-87 with two certificates (~20 KB); without ML-DSA `8192` is ample. |
+| <a id="cfg-max-der-len"></a>`SSF_CMS_CONFIG_MAX_DER_LEN` | `155648` | Longest message accepted; sizes nothing. The default fits SLH-DSA-256f with two certificates (~150 KB); `24576` fits ML-DSA-87 with two certificates, and without ML-DSA and SLH-DSA `8192` is ample. |
 | <a id="cfg-max-signers"></a>`SSF_CMS_CONFIG_MAX_SIGNERS` | `2` | Signers retained, 1 to 255. |
 | <a id="cfg-max-certs"></a>`SSF_CMS_CONFIG_MAX_CERTS` | `4` | Embedded certificates retained. [`SSF_X509_CONFIG_MAX_CHAIN_DEPTH`](../_codec/ssfx509.md#cfg-max-chain-depth) must be at least this + 1 (`#error`); each extra depth costs 2 B of stack. |
 | <a id="cfg-max-digest-algs"></a>`SSF_CMS_CONFIG_MAX_DIGEST_ALGS` | `2` | `digestAlgorithms` entries retained, 1 to 255. |
@@ -141,10 +161,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 5.5–5.7 KB | — | 6.1–10.3 KB | — |
+| 6.0–6.2 KB | — | 6.1–10.3 KB | — |
 
 - **Peak Stack:** signer chain verification, which follows the [ssfx509](../_codec/ssfx509.md#resources) limits and the largest signature algorithm enabled. One signer and certificate with P-256, RSA-2048 and ML-DSA-44 only is the low end, where ssfx509's ML-DSA check is the deepest (3.9 KB with every ML-DSA set off).
-- **Streaming context:** the caller's [`SSFCMSStreamContext_t`](#type-stream) is 352 bytes on Cortex-M with every LMS family, ML-DSA and SHA-3 enabled (360 on x86-64); it holds one hash, `ssflms` or `ssfmldsa` context and the 32-byte digest of what Begin checked.
+- **Streaming context:** the caller's [`SSFCMSStreamContext_t`](#type-stream) is 400 bytes on Cortex-M with every LMS family, ML-DSA, SLH-DSA and SHA-3 enabled (408 on x86-64); it holds one hash, `ssflms`, `ssfmldsa` or `ssfslhdsa` context and the 32-byte digest of what Begin checked.
 - **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` `1` adds three pointers of static RAM; it is off in every measured configuration.
 
 
@@ -174,7 +194,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| <a id="type-digest"></a>`SSFCMSDigestAlg_t` | Enum | `SSF_CMS_DIGEST_SHA256`, `_SHA384`, `_SHA512`, `_SHAKE256` (64 bytes; only with `ssfsha3`); `_MIN` / `_MAX` are bounds. |
+| <a id="type-digest"></a>`SSFCMSDigestAlg_t` | Enum | `SSF_CMS_DIGEST_SHA256`, `_SHA384`, `_SHA512`, `_SHAKE256` (64 bytes), `_SHAKE128` (32 bytes; the SHAKEs only with `ssfsha3`); `_MIN` / `_MAX` are bounds. |
 | <a id="type-cert"></a>`SSFCMSCert_t` | Struct | Embedded certificate DER span: `der` / `derLen`. |
 | <a id="type-signer"></a>`SSFCMSSignerInfo_t` | Struct | One `SignerInfo`: `version`; `sidIssuerRaw` / `sidSerial` (v1) or `sidSkid` (v3); `digestAlgOidRaw`; `signedAttrs` TLV (`NULL` if absent) with `contentTypeOidRaw`, `messageDigest`, `hasSigningTime` / `signingTime`, `hasAlgProtection` / `apDigestAlgOidRaw` / `apSigAlgOidRaw` / `apSigAlgParams`; `sigAlgOidRaw` / `sigAlgParams`; `signature`. Each pointer has a `Len`. |
 | <a id="type-signeddata"></a>`SSFCMSSignedData_t` | Struct | Parsed `SignedData`: `version`; `digestAlgOidRaw[]` / `digestAlgsLen`; `eContentTypeOidRaw`; `hasEContent` / `eContent`; `certs[]` / `certsLen`; `signers[]` / `signersLen`. |
@@ -272,7 +292,7 @@ void VerifyFile(const uint8_t *sigDer, uint32_t sigDerLen, const uint8_t *rootDe
 
     if (SSFCMSParse(sigDer, sigDerLen, &sd) && SSFCMSGetDigestAlg(&sd, 0u, &alg))
     {
-        /* Hash the file with alg into digest; set digestLen (SHAKE256: 64) */
+        /* Hash the file with alg into digest; set digestLen (SHAKE256: 64, SHAKE128: 32) */
         if (SSFCMSVerifyDigest(&sd, digest, digestLen, alg, trust, trustLen, 1u, nowUnixSec,
                                &res))
         {
@@ -367,8 +387,8 @@ Feeds the next chunk of content; any size, including `0`.
 bool SSFCMSVerifyStreamEnd(SSFCMSStreamContext_t *ctx, SSFCMSVerifyResult_t *resultOut);
 ```
 
-Checks the content digest and the signature (or finishes the HSS / LMS or ML-DSA verify of the
-content), then zeroes the context.
+Checks the content digest and the signature (or finishes the HSS / LMS, ML-DSA or SLH-DSA verify
+of the content), then zeroes the context.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -454,6 +474,9 @@ nothing unless [`SSF_TLS_CONFIG_ENABLE_TRACE`](ssftls.md#configuration) is `1`.
   firmware signature with an RFC 3161 token, and CA key-rollover messages.
 - [`ssfcms_ut_mldsa.h`](../../unittest/_crypto/ssfcms_ut_mldsa.h): the RFC 9882 Appendix B
   messages, plus OpenSSL-signed messages per ML-DSA set.
+- [`ssfcms_ut_slhdsa.h`](../../unittest/_crypto/ssfcms_ut_slhdsa.h): OpenSSL-signed messages
+  per SLH-DSA set (attached with both certificates, detached under three digests, and without
+  signed attributes), from [`gen_cms_slhdsa.py`](../../unittest/tools/gen_cms_slhdsa.py).
 - [`ssfcms_ut_hss.h`](../../unittest/_crypto/ssfcms_ut_hss.h): pyhsslms-signed HSS / LMS
   messages per family, including one-field-wrong negatives.
 - Built at run time: Ed25519, `CMSAlgorithmProtection`, limit and malformed-attribute messages,

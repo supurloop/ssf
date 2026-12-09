@@ -44,11 +44,13 @@ extern "C" {
 #include "ssfsha3.h"
 #include "ssflms.h"
 #include "ssfmldsa.h"
+#include "ssfslhdsa.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Defines and typedefs                                                                          */
 /* --------------------------------------------------------------------------------------------- */
-/* Digest algorithms a signer may use (RFC 5754; SHAKE256 RFC 8702, 64 bytes, needs ssfsha3) */
+/* Digest algorithms a signer may use (RFC 5754; SHAKE256 / SHAKE128 RFC 8702, 64 / 32 bytes,    */
+/* need ssfsha3)                                                                                 */
 typedef enum SSFCMSDigestAlg
 {
     SSF_CMS_DIGEST_MIN = -1,
@@ -56,6 +58,7 @@ typedef enum SSFCMSDigestAlg
     SSF_CMS_DIGEST_SHA384,
     SSF_CMS_DIGEST_SHA512,
     SSF_CMS_DIGEST_SHAKE256,
+    SSF_CMS_DIGEST_SHAKE128,
     SSF_CMS_DIGEST_MAX
 } SSFCMSDigestAlg_t;
 
@@ -141,8 +144,9 @@ typedef struct SSFCMSStreamContext
     uint8_t bind[SSF_SHA2_256_BYTE_SIZE]; /* SHA-256 of what Begin checked and End reads again */
     SSFCMSDigestAlg_t alg;
     uint8_t signerIndex;
-    bool direct;                       /* No signed attributes: ssflms or ssfmldsa streams */
+    bool direct;                       /* No signed attributes: ssflms, ssfmldsa or ssfslhdsa */
     bool mldsa;                        /* The direct stream is ssfmldsa's */
+    bool slhdsa;                       /* The direct stream is ssfslhdsa's */
     bool failed;                       /* Begin returned false; End will too */
     union
     {
@@ -156,6 +160,9 @@ typedef struct SSFCMSStreamContext
 #endif
 #if SSF_MLDSA_ENABLE
         SSFMLDSAContext_t mldsa;
+#endif
+#if SSF_SLHDSA_ENABLE
+        SSFSLHDSAContext_t slhdsa;
 #endif
     } u;
     uint32_t magic;                    /* Context validity marker */

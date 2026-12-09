@@ -157,6 +157,12 @@ static const uint8_t _oidHSSLMS[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 
 static const uint8_t _oidSHAKE256[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
                                         0x0Cu };
 #endif /* SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE */
+#if SSF_SLHDSA_ENABLE
+/* id-shake128 (RFC 8702): 2.16.840.1.101.3.4.2.11, the CMS digest of the SLH-DSA SHAKE 128 sets */
+/* (RFC 9814 4)                                                                                 */
+static const uint8_t _oidSHAKE128[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
+                                        0x0Bu };
+#endif /* SSF_SLHDSA_ENABLE */
 /* id-ml-dsa-44 / 65 / 87 (RFC 9881 2): 2.16.840.1.101.3.4.3.17 / .18 / .19, each for both the */
 /* SPKI and signature algorithm, no parameters                                                  */
 static const uint8_t _oidMLDSA44[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u,
@@ -3650,13 +3656,14 @@ static bool _SSFX509SLHDSADigestOk(SSFSLHDSAParam_t p, const uint8_t *digestOidO
         return (need <= (size_t)SSF_SHA2_384_BYTE_SIZE);
     }
 
-    /* No, is it SHA-256? */
-    if (_SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHA256, sizeof(_oidSHA256)))
+    /* No, is it SHA-256 or SHAKE128 (256 bits of output, RFC 8702)? */
+    if (_SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHA256, sizeof(_oidSHA256)) ||
+        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHAKE128, sizeof(_oidSHAKE128)))
     {
         /* Yes, suitable when 2n is 32 */
         return (need <= (size_t)SSF_SHA2_256_BYTE_SIZE);
     }
-    /* No, unknown here (SHAKE128 included) */
+    /* No, unknown here */
     return false;
 }
 #endif /* SSF_SLHDSA_ENABLE */

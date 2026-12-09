@@ -1001,6 +1001,9 @@
     <ClInclude Include="_crypto\ssfcms_ut_mldsa.h">
       <Filter>_crypto</Filter>
     </ClInclude>
+    <ClInclude Include="_crypto\ssfcms_ut_slhdsa.h">
+      <Filter>_crypto</Filter>
+    </ClInclude>
     <ClInclude Include="_codec\ssfpkey_ut_mldsa.h">
       <Filter>_codec</Filter>
     </ClInclude>

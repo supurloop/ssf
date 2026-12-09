@@ -115,8 +115,8 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   - `id-slh-dsa-sha2-128s` .. `id-slh-dsa-shake-256f` (RFC 9909, the twelve pure sets): pure
     SLH-DSA, empty context, over the whole TBS; the key's OID must be the same set. A digest
     algorithm must give at least 2n bytes, twice the set's hash (RFC 9814): `id-sha512` or
-    `id-shake256` for any set, `id-sha384` for the 128 and 192 sets, `id-sha256` for the 128
-    sets; `id-shake128` is refused. Families follow
+    `id-shake256` for any set, `id-sha384` for the 128 and 192 sets, `id-sha256` and
+    `id-shake128` for the 128 sets. Families follow
     [`ssfslhdsa`](../_crypto/ssfslhdsa.md#configuration). HashSLH-DSA (`id-hash-slh-dsa-*`) is
     not supported. Certificates are 8 to 50 KB; size buffers for them.
 
@@ -211,7 +211,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 16.0–16.9 KB | — | 5.8–10.0 KB | — |
+| 16.1–17.0 KB | — | 5.8–10.0 KB | — |
 
 - **Peak Stack:** two parsed certificates (sized by the extension, SAN and Name Constraints
   limits) plus the signature check, which follows the largest RSA size and P-384. Min: P-256,

@@ -2361,7 +2361,7 @@ static void _UTSlhdsaSet(SSFSLHDSAParam_t p, const uint8_t *rootDer, uint32_t ro
     }
 
     /* Y3: digest algorithms (RFC 9814 3: at least 2n bytes): none, SHA-512, SHAKE256 for */
-    /* every set; SHA-384 when 2n <= 48; SHA-256 when 2n = 32; others refused              */
+    /* every set; SHA-384 when 2n <= 48; SHA-256 and SHAKE128 when 2n = 32; others refused */
     SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0, leaf.tbsRaw,
                              leaf.tbsRawLen, leaf.signature, leaf.signatureLen));
     SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, _utOidSha512,
@@ -2381,6 +2381,10 @@ static void _UTSlhdsaSet(SSFSLHDSAParam_t p, const uint8_t *rootDer, uint32_t ro
                              leaf.signatureLen) == false);
     memcpy(otherOid, _utOidShake256, sizeof(otherOid));
     otherOid[8] = 0x0Bu;                                             /* id-shake128 */
+    SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, otherOid,
+                             sizeof(otherOid), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
+                             leaf.signatureLen) == (n2 == 32u));
+    otherOid[8] = 0x0Au;                                             /* id-sha3-512 */
     SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, otherOid,
                              sizeof(otherOid), leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
                              leaf.signatureLen) == false);

@@ -54,7 +54,9 @@ context string (Algorithm 24); no key generation or signing.
 - Used by: [`ssfx509`](../_codec/ssfx509.md) (certificates and chains, RFC 9909, empty context
   string, and "PUBLIC KEY" files for
   [`SSFX509VerifySignatureKey()`](../_codec/ssfx509.md#ssfx509verifysignaturekey); a certificate
-  is 8 KB for a 128s set up to 50 KB for 256f).
+  is 8 KB for a 128s set up to 50 KB for 256f) and [`ssfcms`](ssfcms.md#slh-dsa) (SignedData
+  signers, RFC 9814, with or without signed attributes; without them detached content streams
+  through Begin / Update / End).
 
 <a id="cost"></a>
 

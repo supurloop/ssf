@@ -2110,6 +2110,54 @@ static void _utStreamFixturesTest(void)
     SSF_ASSERT(_utStreamBegins(&sd, 1u, trust, trustLen, 1u, times[0]) == false);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* B03: Begin refuses, before any content, a signer whose algorithms cannot verify.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _utStreamBeginAlgTest(void)
+{
+    static const uint8_t nullParams[] = { 0x05u, 0x00u };
+    static const uint8_t ecdsaSha384[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x04u, 0x03u, 0x03u };
+    static const uint8_t rsaSha256[] = {
+        0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x0Bu
+    };
+    static SSFCMSSignedData_t sd;
+    SSFCMSSignerInfo_t keep;
+    const uint8_t *trust[1];
+    uint32_t trustLen[1];
+    const uint64_t now = 1800000000ull;
+
+    /* ECDSA with signed attributes: the fixture begins; each edit is refused by Begin */
+    trust[0] = _utFixRootDer;
+    trustLen[0] = sizeof(_utFixRootDer);
+    SSF_ASSERT(SSFCMSParse(_utFixEcdsaChainDetached, sizeof(_utFixEcdsaChainDetached), &sd));
+    SSF_ASSERT(sd.signers[0].signedAttrs != NULL);
+    SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == true);
+    keep = sd.signers[0];
+    sd.signers[0].sigAlgParams = nullParams;
+    sd.signers[0].sigAlgParamsLen = sizeof(nullParams);
+    SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == false);
+    sd.signers[0] = keep;
+    sd.signers[0].sigAlgOidRaw = ecdsaSha384;            /* Disagrees with the SHA-256 digest */
+    sd.signers[0].sigAlgOidRawLen = sizeof(ecdsaSha384);
+    SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == false);
+    sd.signers[0].sigAlgOidRaw = rsaSha256;              /* Not the signer key's type */
+    sd.signers[0].sigAlgOidRawLen = sizeof(rsaSha256);
+    SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == false);
+    sd.signers[0] = keep;
+    SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == true);
+
+#if (_UT_RSA_PKCS1_VERIFY == 1) && (_UT_RSA_PSS_VERIFY == 1)
+    /* RSA-PSS: the parameters are required (the certificate is signed with PKCS#1 v1.5) */
+    trust[0] = _utFixRsaDer;
+    trustLen[0] = sizeof(_utFixRsaDer);
+    SSF_ASSERT(SSFCMSParse(_utFixRsaPssDetached, sizeof(_utFixRsaPssDetached), &sd));
+    SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == true);
+    sd.signers[0].sigAlgParams = NULL;
+    sd.signers[0].sigAlgParamsLen = 0u;
+    SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == false);
+#endif /* (_UT_RSA_PKCS1_VERIFY == 1) && (_UT_RSA_PSS_VERIFY == 1) */
+}
+
 #if SSF_LMS_ENABLE
 /* HSS / LMS signers (wip/lms_plan.txt 13.4, gen_cms_hss.py) */
 #include "ssfcms_ut_hss.h"
@@ -3079,6 +3127,8 @@ static void _utSlhdsaSet(const _utSlhdsaMsgs_t *m)
     uint8_t setByte;
     uint8_t sameFam;
     uint8_t digestByte;
+    uint8_t sigOid[9];
+    SSFCMSSignerInfo_t keep;
     bool ok;
 
     SSF_REQUIRE(m != NULL);
@@ -3168,6 +3218,8 @@ static void _utSlhdsaSet(const _utSlhdsaMsgs_t *m)
         SSF_ASSERT(SSFCMSVerifyDigest(&sd, digest, digestLen, m->dAlg[j], trust, trustLen, 2u,
                                       _UT_SLHDSA_NOW, &res) == ok);
         SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_SLHDSA_NOW, &res) == false);
+        /* B03: a digest too short for the set is refused before any content */
+        SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 2u, _UT_SLHDSA_NOW) == ok);
         for (c = 0; c < (sizeof(chunks) / sizeof(chunks[0])); c++)
         {
             SSF_ASSERT(_utStream(&sd, 0u, trust, trustLen, 2u, _UT_SLHDSA_NOW, content, cLen,
@@ -3183,6 +3235,23 @@ static void _utSlhdsaSet(const _utSlhdsaMsgs_t *m)
                              0u, &res) == false);
         /* Without the leaf the signer is not found */
         SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, _UT_SLHDSA_NOW) == false);
+        /* B03: parameters present, the signature one byte short or another set's OID are */
+        /* refused before any content                                                       */
+        keep = sd.signers[0];
+        sd.signers[0].sigAlgParams = nullParams;
+        sd.signers[0].sigAlgParamsLen = sizeof(nullParams);
+        SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 2u, _UT_SLHDSA_NOW) == false);
+        sd.signers[0] = keep;
+        sd.signers[0].signatureLen--;
+        SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 2u, _UT_SLHDSA_NOW) == false);
+        sd.signers[0] = keep;
+        SSF_ASSERT(keep.sigAlgOidRawLen == sizeof(sigOid));
+        memcpy(sigOid, keep.sigAlgOidRaw, sizeof(sigOid));
+        sigOid[8] ^= 0x01u;
+        sd.signers[0].sigAlgOidRaw = sigOid;
+        SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 2u, _UT_SLHDSA_NOW) == false);
+        sd.signers[0] = keep;
+        SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 2u, _UT_SLHDSA_NOW) == true);
     }
 
     /* ---- N: no signed attributes, attached ---- */
@@ -3561,8 +3630,9 @@ static void _utStreamTamperTest(void)
                              sizeof(good), &res) == false);
 
     /* The same with CMSAlgorithmProtection: the genuine signer's message protects another     */
-    /* signature algorithm than the one it carries and verifies under (refused by Begin),      */
-    /* written over one that differs only in carrying the protected algorithm                  */
+    /* signature algorithm than the one it carries and verifies under (refused by Begin); the  */
+    /* one that differs only in carrying the protected algorithm, ecdsa-with-SHA384 beside a   */
+    /* SHA-256 digest, is refused by Begin too (B03), so no swap can start                     */
     s.attrContentType = NULL;
     s.attrContentTypeLen = 0;
     s.algProt = true;
@@ -3576,8 +3646,7 @@ static void _utStreamTamperTest(void)
     memcpy(buf, other, otherLen);
     memcpy(&buf[at], _utOidEcdsaSha384, sizeof(_utOidEcdsaSha384));
     SSF_ASSERT(SSFCMSParse(buf, otherLen, &sd) == true);
-    SSF_ASSERT(_utStreamSwap(buf, &sd, caCert, caLen, other, 0u, otherLen, false, good,
-                             sizeof(good), &res) == false);
+    SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, &caLen, 1u, 1800000000ull) == false);
 
     /* eContentType changed after Begin compared the content-type attribute with it: the       */
     /* caller would read a content type the signer did not sign                                */
@@ -3636,6 +3705,7 @@ void SSFCMSUnitTest(void)
     _utHssTest();
 #endif /* SSF_LMS_ENABLE */
     _utStreamFixturesTest();
+    _utStreamBeginAlgTest();
 
     /* ---- ML-DSA signers (wip/mldsa_plan.txt 14.5) ---- */
     _utMldsaTest();

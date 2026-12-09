@@ -1679,6 +1679,9 @@ static bool _UTVerifyBoth(const SSFX509Cert_t *cert, const uint8_t *alg, uint32_
                                   dataLen, sig, sigLen);
     SSF_ASSERT(SSFX509VerifySignature(cert, alg, algLen, params, paramsLen, dig, digLen, data,
                                       dataLen, sig, sigLen) == r);
+    /* What verifies passes every check without the signature math */
+    if (r) SSF_ASSERT(SSFX509CheckSignature(cert, alg, algLen, params, paramsLen, dig, digLen,
+                                            sigLen) == true);
     return r;
 }
 #endif /* SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE */
@@ -2059,6 +2062,21 @@ static void _UTMldsaSet(uint32_t n, SSFMLDSAParam_t p, const uint8_t *rootDer, u
                              leaf.tbsRawLen - 1u, leaf.signature, leaf.signatureLen) == false);
     SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_MLDSA_OID_LEN, NULL, 0, NULL, 0, leaf.tbsRaw,
                              leaf.tbsRawLen, leaf.signature, leaf.signatureLen - 1u) == false);
+    /* B03: SSFX509CheckSignature refuses each rule above without the data; sizes are the set's */
+    SSF_ASSERT(SSFX509CheckSignature(&root, oid, _UT_MLDSA_OID_LEN, NULL, 0, _utOidSha256,
+                                     sizeof(_utOidSha256), leaf.signatureLen) == (n == 44u));
+    SSF_ASSERT(SSFX509CheckSignature(&root, oid, _UT_MLDSA_OID_LEN, NULL, 0, _utOidHss,
+                                     sizeof(_utOidHss), leaf.signatureLen) == false);
+    SSF_ASSERT(SSFX509CheckSignature(&root, oid, _UT_MLDSA_OID_LEN, _utNullParams,
+                                     sizeof(_utNullParams), NULL, 0, leaf.signatureLen) == false);
+    SSF_ASSERT(SSFX509CheckSignature(&root, oid, _UT_MLDSA_OID_LEN, NULL, 0, NULL, 0,
+                                     leaf.signatureLen - 1u) == false);
+    SSF_ASSERT(SSFX509CheckSignature(&root, oid, _UT_MLDSA_OID_LEN, NULL, 0, NULL, 0,
+                                     leaf.signatureLen + 1u) == false);
+    other = root;
+    other.pubKeyLen--;
+    SSF_ASSERT(SSFX509CheckSignature(&other, oid, _UT_MLDSA_OID_LEN, NULL, 0, NULL, 0,
+                                     leaf.signatureLen) == false);
 
     /* X3: the same key, data and signature under another set's signature OID: the set is */
     /* the signature algorithm's and the key must be labelled with it                      */
@@ -2066,6 +2084,8 @@ static void _UTMldsaSet(uint32_t n, SSFMLDSAParam_t p, const uint8_t *rootDer, u
     otherOid[8] = otherSet;
     SSF_ASSERT(_UTVerifyBoth(&root, otherOid, _UT_MLDSA_OID_LEN, NULL, 0, NULL, 0, leaf.tbsRaw,
                              leaf.tbsRawLen, leaf.signature, leaf.signatureLen) == false);
+    SSF_ASSERT(SSFX509CheckSignature(&root, otherOid, _UT_MLDSA_OID_LEN, NULL, 0, NULL, 0,
+                                     leaf.signatureLen) == false);
 
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
     /* X3: an EC key cannot check an ML-DSA signature, nor an ML-DSA key an ECDSA one */
@@ -2358,6 +2378,8 @@ static void _UTSlhdsaSet(SSFSLHDSAParam_t p, const uint8_t *rootDer, uint32_t ro
         SSF_ASSERT(_UTVerifyBoth(&root, otherOid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0,
                                  leaf.tbsRaw, leaf.tbsRawLen, leaf.signature,
                                  leaf.signatureLen) == false);
+        SSF_ASSERT(SSFX509CheckSignature(&root, otherOid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0,
+                                         leaf.signatureLen) == false);
     }
 
     /* Y3: digest algorithms (RFC 9814 3: at least 2n bytes): none, SHA-512, SHAKE256 for */
@@ -2396,6 +2418,23 @@ static void _UTSlhdsaSet(SSFSLHDSAParam_t p, const uint8_t *rootDer, uint32_t ro
                              leaf.tbsRawLen - 1u, leaf.signature, leaf.signatureLen) == false);
     SSF_ASSERT(_UTVerifyBoth(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0, leaf.tbsRaw,
                              leaf.tbsRawLen, leaf.signature, leaf.signatureLen - 1u) == false);
+    /* B03: SSFX509CheckSignature refuses each rule above without the data; sizes are the set's */
+    SSF_ASSERT(SSFX509CheckSignature(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, _utOidSha256,
+                                     sizeof(_utOidSha256), leaf.signatureLen) == (n2 == 32u));
+    SSF_ASSERT(SSFX509CheckSignature(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, _utOidSha384,
+                                     sizeof(_utOidSha384), leaf.signatureLen) == (n2 <= 48u));
+    SSF_ASSERT(SSFX509CheckSignature(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, otherOid,
+                                     sizeof(otherOid), leaf.signatureLen) == false);
+    SSF_ASSERT(SSFX509CheckSignature(&root, oid, _UT_SLHDSA_OID_LEN, _utNullParams,
+                                     sizeof(_utNullParams), NULL, 0, leaf.signatureLen) == false);
+    SSF_ASSERT(SSFX509CheckSignature(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0,
+                                     leaf.signatureLen - 1u) == false);
+    SSF_ASSERT(SSFX509CheckSignature(&root, oid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0,
+                                     leaf.signatureLen + 1u) == false);
+    other = root;
+    other.pubKeyLen--;
+    SSF_ASSERT(SSFX509CheckSignature(&other, oid, _UT_SLHDSA_OID_LEN, NULL, 0, NULL, 0,
+                                     leaf.signatureLen) == false);
 
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
     /* Y3: an EC key cannot check an SLH-DSA signature, nor an SLH-DSA key an ECDSA one */
@@ -10175,6 +10214,48 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(SSFX509VerifySignature(&c, sha256Oid, sizeof(sha256Oid), NULL, 0u, NULL, 0u,
                                           data, sizeof(data), sig, (uint32_t)sigLen) == false);
 
+        /* B03: SSFX509CheckSignature runs every rule but the signature math, without the data */
+        {
+            static const uint8_t nullParams[] = { 0x05u, 0x00u };
+            static const uint8_t ecdsaSha384[] = {
+                0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x04u, 0x03u, 0x03u
+            };
+            static const uint8_t rsaSha256[] = {
+                0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x0Bu
+            };
+            static SSFX509Cert_t empty;
+
+            SSF_ASSERT(SSFX509CheckSignature(&c, _utSigAlgOid, sizeof(_utSigAlgOid), NULL, 0u,
+                                             NULL, 0u, (uint32_t)sigLen) == true);
+            SSF_ASSERT(SSFX509CheckSignature(&c, _utSigAlgOid, sizeof(_utSigAlgOid), NULL, 0u,
+                                             sha256Oid, sizeof(sha256Oid),
+                                             (uint32_t)sigLen) == true);
+            SSF_ASSERT(SSFX509CheckSignature(&c, c.sigAlgOidRaw, c.sigAlgOidRawLen,
+                                             c.sigAlgParams, c.sigAlgParamsLen, NULL, 0u,
+                                             c.signatureLen) == true);
+            /* The digest disagrees; parameters present; another hash; a key of another type */
+            SSF_ASSERT(SSFX509CheckSignature(&c, _utSigAlgOid, sizeof(_utSigAlgOid), NULL, 0u,
+                                             sha384Oid, sizeof(sha384Oid),
+                                             (uint32_t)sigLen) == false);
+            SSF_ASSERT(SSFX509CheckSignature(&c, _utSigAlgOid, sizeof(_utSigAlgOid), nullParams,
+                                             sizeof(nullParams), NULL, 0u,
+                                             (uint32_t)sigLen) == false);
+            SSF_ASSERT(SSFX509CheckSignature(&c, ecdsaSha384, sizeof(ecdsaSha384), NULL, 0u,
+                                             sha256Oid, sizeof(sha256Oid),
+                                             (uint32_t)sigLen) == false);
+            SSF_ASSERT(SSFX509CheckSignature(&c, rsaSha256, sizeof(rsaSha256), NULL, 0u, NULL,
+                                             0u, (uint32_t)sigLen) == false);
+            SSF_ASSERT(SSFX509CheckSignature(&c, ed25519Oid, sizeof(ed25519Oid), NULL, 0u, NULL,
+                                             0u, SSF_ED25519_SIG_SIZE) == false);
+            /* An unknown algorithm; an empty key */
+            SSF_ASSERT(SSFX509CheckSignature(&c, sha256Oid, sizeof(sha256Oid), NULL, 0u, NULL,
+                                             0u, (uint32_t)sigLen) == false);
+            memcpy(&empty, &c, sizeof(empty));
+            empty.pubKeyLen = 0u;
+            SSF_ASSERT(SSFX509CheckSignature(&empty, _utSigAlgOid, sizeof(_utSigAlgOid), NULL,
+                                             0u, NULL, 0u, (uint32_t)sigLen) == false);
+        }
+
         /* ecdsa-with-SHA384 on P-256 (AUDIT ECDSA-3): SHA-384 sig verifies, SHA-256 sig does not */
         {
             static const uint8_t ecdsaSha384Oid[] = {
@@ -10297,6 +10378,19 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(SSFX509VerifySignature(&c, rsaPssOid, sizeof(rsaPssOid), pssSalt32,
                                           sizeof(pssSalt32), sha256Oid, sizeof(sha256Oid), data,
                                           sizeof(data), sig, (uint32_t)sigLen) == true);
+        /* B03: the check parses the PSS parameters and applies the key policy */
+        SSF_ASSERT(SSFX509CheckSignature(&c, rsaPssOid, sizeof(rsaPssOid), pssSalt32,
+                                         sizeof(pssSalt32), sha256Oid, sizeof(sha256Oid),
+                                         (uint32_t)sigLen) == true);
+        SSF_ASSERT(SSFX509CheckSignature(&c, rsaPssOid, sizeof(rsaPssOid), NULL, 0u, NULL, 0u,
+                                         (uint32_t)sigLen) == false);
+        SSF_ASSERT(SSFX509CheckSignature(&c, rsaPssOid, sizeof(rsaPssOid), pssSalt32,
+                                         sizeof(pssSalt32), sha384Oid, sizeof(sha384Oid),
+                                         (uint32_t)sigLen) == false);
+        SSF_ASSERT(SSFX509CheckSignature(&c, rsaSha256Oid, sizeof(rsaSha256Oid), NULL, 0u, NULL,
+                                         0u, (uint32_t)sigLen) == true);
+        SSF_ASSERT(SSFX509CheckSignature(&c, rsaEncryptionOid, sizeof(rsaEncryptionOid), NULL, 0u,
+                                         NULL, 0u, (uint32_t)sigLen) == false);
         SSF_ASSERT(SSFX509VerifySignature(&c, rsaPssOid, sizeof(rsaPssOid), pssSalt32,
                                           sizeof(pssSalt32), sha512Oid, sizeof(sha512Oid), data,
                                           sizeof(data), sig, (uint32_t)sigLen) == false);
@@ -10361,6 +10455,13 @@ void SSFX509UnitTest(void)
                                               0u, data, sizeof(data), edSig,
                                               sizeof(edSig)) == false);
         }
+        /* B03: the check knows Ed25519's digest, parameter and size rules */
+        SSF_ASSERT(SSFX509CheckSignature(&c, ed25519Oid, sizeof(ed25519Oid), NULL, 0u, sha512Oid,
+                                         sizeof(sha512Oid), sizeof(edSig)) == true);
+        SSF_ASSERT(SSFX509CheckSignature(&c, ed25519Oid, sizeof(ed25519Oid), NULL, 0u, sha256Oid,
+                                         sizeof(sha256Oid), sizeof(edSig)) == false);
+        SSF_ASSERT(SSFX509CheckSignature(&c, ed25519Oid, sizeof(ed25519Oid), NULL, 0u, NULL, 0u,
+                                         sizeof(edSig) - 1u) == false);
         data[0] ^= 0x80u;
         SSF_ASSERT(SSFX509VerifySignature(&c, ed25519Oid, sizeof(ed25519Oid), NULL, 0u, NULL, 0u,
                                           data, sizeof(data), edSig, sizeof(edSig)) == false);

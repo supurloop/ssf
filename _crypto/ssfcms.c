@@ -867,6 +867,84 @@ static bool _SSFCMSFindSignerDer(const SSFCMSSignedData_t *sd, const SSFCMSSigne
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Sets the digest algorithm the signature of si is checked against: its own, or none for an     */
+/* ML-DSA or SLH-DSA signer without signed attributes, where it has no significance.             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCMSSigDigestOid(const SSFCMSSignerInfo_t *si, const uint8_t **oidOut,
+                                uint32_t *oidLenOut)
+{
+#if SSF_MLDSA_ENABLE
+    SSFMLDSAParam_t mldsaSet;
+    uint32_t mldsaSigSize;
+#endif /* SSF_MLDSA_ENABLE */
+#if SSF_SLHDSA_ENABLE
+    SSFSLHDSAParam_t slhdsaSet;
+#endif /* SSF_SLHDSA_ENABLE */
+
+    SSF_REQUIRE(si != NULL);
+    SSF_REQUIRE(oidOut != NULL);
+    SSF_REQUIRE(oidLenOut != NULL);
+
+    *oidOut = si->digestAlgOidRaw;
+    *oidLenOut = si->digestAlgOidRawLen;
+
+    /* Signed attributes present (the digest is of the content, the signature over them)? */
+    if (si->signedAttrs != NULL) return;
+#if SSF_MLDSA_ENABLE
+    /* No, is it an ML-DSA signature, which has no digest of its own to agree with? */
+    if (_SSFCMSMLDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &mldsaSet, &mldsaSigSize))
+    {
+        /* Yes, the digest algorithm means nothing here and is ignored (RFC 9882 3.3) */
+        *oidOut = NULL;
+        *oidLenOut = 0u;
+    }
+#endif /* SSF_MLDSA_ENABLE */
+#if SSF_SLHDSA_ENABLE
+    /* Is it an SLH-DSA signature, whose digest algorithm has no significance here? */
+    if (_SSFCMSSLHDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &slhdsaSet))
+    {
+        /* Yes, it is not compared with the set (RFC 9814 4) */
+        *oidOut = NULL;
+        *oidLenOut = 0u;
+    }
+#endif /* SSF_SLHDSA_ENABLE */
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if signer idx's algorithms, parameters and signature length pass every check the */
+/* signature will get with the key of signerDer, before any content, else false.                 */
+/* --------------------------------------------------------------------------------------------- */
+SSF_NOINLINE
+static bool _SSFCMSSignerSigAlgOk(const SSFCMSSignedData_t *sd, uint8_t idx,
+                                  const uint8_t *signerDer, uint32_t signerDerLen)
+{
+    const SSFCMSSignerInfo_t *si;
+    SSFX509Cert_t signerCert;
+    const uint8_t *digestOid;
+    uint32_t digestOidLen;
+
+    SSF_REQUIRE(sd != NULL);
+    SSF_REQUIRE(idx < sd->signersLen);
+    SSF_REQUIRE(signerDer != NULL);
+
+    si = &sd->signers[idx];
+    _SSFCMSSigDigestOid(si, &digestOid, &digestOidLen);
+
+    /* Does the certificate fail to parse again, or the signature fail a check but the math? */
+    if ((!SSFX509Parse(signerDer, signerDerLen, &signerCert)) ||
+        (!SSFX509CheckSignature(&signerCert, si->sigAlgOidRaw, si->sigAlgOidRawLen,
+                                si->sigAlgParams, si->sigAlgParamsLen, digestOid, digestOidLen,
+                                si->signatureLen)))
+    {
+        /* Yes */
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_CMS_TRACE_CTX,
+                                 "CMS: signer[%u] algorithms cannot verify with its key", idx);
+        return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if signer idx's signature verifies with the key of signerDer, else false.        */
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
@@ -881,13 +959,6 @@ static bool _SSFCMSVerifySignerSig(const SSFCMSSignedData_t *sd, uint8_t idx,
     uint32_t coveredLen;
     const uint8_t *digestOid;
     uint32_t digestOidLen;
-#if SSF_MLDSA_ENABLE
-    SSFMLDSAParam_t mldsaSet;
-    uint32_t mldsaSigSize;
-#endif /* SSF_MLDSA_ENABLE */
-#if SSF_SLHDSA_ENABLE
-    SSFSLHDSAParam_t slhdsaSet;
-#endif /* SSF_SLHDSA_ENABLE */
 
     SSF_REQUIRE(sd != NULL);
     SSF_REQUIRE(idx < sd->signersLen);
@@ -895,8 +966,7 @@ static bool _SSFCMSVerifySignerSig(const SSFCMSSignedData_t *sd, uint8_t idx,
     SSF_REQUIRE(resultOut != NULL);
 
     si = &sd->signers[idx];
-    digestOid = si->digestAlgOidRaw;
-    digestOidLen = si->digestAlgOidRawLen;
+    _SSFCMSSigDigestOid(si, &digestOid, &digestOidLen);
 
     /* Does the chain-verified signer certificate fail to parse again? */
     if (!SSFX509Parse(signerDer, signerDerLen, &signerCert))
@@ -922,24 +992,6 @@ static bool _SSFCMSVerifySignerSig(const SSFCMSSignedData_t *sd, uint8_t idx,
         /* No, the signature covers the attached content itself (checked by the caller) */
         covered = sd->eContent;
         coveredLen = sd->eContentLen;
-#if SSF_MLDSA_ENABLE
-        /* Is it an ML-DSA signature, which has no digest of its own to agree with? */
-        if (_SSFCMSMLDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &mldsaSet, &mldsaSigSize))
-        {
-            /* Yes, the digest algorithm means nothing here and is ignored (RFC 9882 3.3) */
-            digestOid = NULL;
-            digestOidLen = 0u;
-        }
-#endif /* SSF_MLDSA_ENABLE */
-#if SSF_SLHDSA_ENABLE
-        /* Is it an SLH-DSA signature, whose digest algorithm has no significance here? */
-        if (_SSFCMSSLHDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &slhdsaSet))
-        {
-            /* Yes, it is not compared with the set (RFC 9814 4) */
-            digestOid = NULL;
-            digestOidLen = 0u;
-        }
-#endif /* SSF_SLHDSA_ENABLE */
     }
 
     /* Does the signature fail with the signer's key under the declared algorithms? */
@@ -1620,9 +1672,11 @@ bool SSFCMSVerifyStreamBegin(SSFCMSStreamContext_t *ctx, const SSFCMSSignedData_
         }
     }
 
-    /* Is the signer certificate missing or its chain untrusted? */
-    if (!_SSFCMSSignerChain(sd, signerIndex, trustDer, trustDerLen, trustCount, nowUnixSec,
-                            &ctx->signerDer, &ctx->signerDerLen))
+    /* Is the signer certificate missing, its chain untrusted, or the signature certain to fail */
+    /* a check but the math (key type, set, parameters, digest rules, length)?                  */
+    if ((!_SSFCMSSignerChain(sd, signerIndex, trustDer, trustDerLen, trustCount, nowUnixSec,
+                             &ctx->signerDer, &ctx->signerDerLen)) ||
+        (!_SSFCMSSignerSigAlgOk(sd, signerIndex, ctx->signerDer, ctx->signerDerLen)))
     {
         /* Yes */
         return false;

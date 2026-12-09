@@ -384,7 +384,13 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
                             uint32_t digestAlgOidRawLen, const uint8_t *data, uint32_t dataLen,
                             const uint8_t *sig, uint32_t sigLen);
 
-/* Verify cert's signature with issuer's public key: ECDSA, RSA, Ed25519, HSS / LMS, ML-DSA. */
+/* True if SSFX509VerifySignature could pass: every check but the math, for sigLen bytes. */
+bool SSFX509CheckSignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgOidRaw,
+                           uint32_t sigAlgOidRawLen, const uint8_t *sigAlgParamsOpt,
+                           uint32_t sigAlgParamsLen, const uint8_t *digestAlgOidRawOpt,
+                           uint32_t digestAlgOidRawLen, uint32_t sigLen);
+
+/* Verify cert's signature with issuer's key: ECDSA, RSA, Ed25519, HSS/LMS, ML-DSA, SLH-DSA. */
 bool SSFX509VerifyCertSignature(const SSFX509Cert_t *cert, const SSFX509Cert_t *issuer);
 
 /* Verify chainDer[0] (leaf) up to a trust anchor and match its SAN against hostnameStr */

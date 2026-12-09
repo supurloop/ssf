@@ -211,7 +211,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 16.1–17.0 KB | — | 5.8–10.0 KB | — |
+| 16.3–17.2 KB | — | 5.8–10.0 KB | — |
 
 - **Peak Stack:** two parsed certificates (sized by the extension, SAN and Name Constraints
   limits) plus the signature check, which follows the largest RSA size and P-384. Min: P-256,
@@ -265,6 +265,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |----------|-------------|
 | [`bool SSFX509VerifySignature(keyCert, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt, sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, data, dataLen, sig, sigLen)`](#ssfx509verifysignature) | Verify a signature over bytes with a certificate's key |
 | [`bool SSFX509VerifySignatureKey(key, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt, sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, data, dataLen, sig, sigLen)`](#ssfx509verifysignaturekey) | The same with a bare public key |
+| [`bool SSFX509CheckSignature(keyCert, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt, sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, sigLen)`](#ssfx509checksignature) | Every check of a signature but the math, before the data |
 | [`bool SSFX509VerifyCertSignature(cert, issuer)`](#ssfx509verifycertsignature) | Verify `cert`'s signature with `issuer`'s key |
 | [`bool SSFX509VerifyChain(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, hostnameStr, nowUnixSec, errOut)`](#ssfx509verifychain) | Path validation plus hostname match |
 | [`bool SSFX509VerifyChainPurpose(chainDer, chainDerLen, chainLen, trustDer, trustDerLen, trustCount, purpose, hostnameStrOpt, nowUnixSec, errOut)`](#ssfx509verifychainpurpose) | Path validation for a purpose |
@@ -736,6 +737,41 @@ void VerifyImage(const char *pemStr, const uint8_t *image, uint32_t imageLen,
     }
 }
 ```
+
+---
+
+<a id="ssfx509checksignature"></a>
+
+### [↑](#functions-verify) [`bool SSFX509CheckSignature()`](#functions-verify)
+
+```c
+bool SSFX509CheckSignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgOidRaw,
+                           uint32_t sigAlgOidRawLen, const uint8_t *sigAlgParamsOpt,
+                           uint32_t sigAlgParamsLen, const uint8_t *digestAlgOidRawOpt,
+                           uint32_t digestAlgOidRawLen, uint32_t sigLen);
+```
+
+Runs every check [`SSFX509VerifySignature()`](#ssfx509verifysignature) makes with the same
+arguments except the signature math: the algorithm is supported and matches the key's type, set
+and curve, the parameters and digest algorithm are allowed, the RSA key meets the
+[policy](#cfg-rsa-min-bits), and the key and signature have the sizes Ed25519, ML-DSA or
+SLH-DSA fix. ECDSA, RSA and HSS / LMS signature lengths are checked only when verifying. Use it
+to refuse a signature before reading a long input; [`ssfcms`](../_crypto/ssfcms.md#streaming)
+stream Begin does.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `keyCert` | in | `const SSFX509Cert_t *` | Certificate with the key. Non-`NULL`. |
+| `sigAlgOidRaw` | in | `const uint8_t *` | Signature algorithm OID body. Non-`NULL`. |
+| `sigAlgOidRawLen` | in | `uint32_t` | OID length |
+| `sigAlgParamsOpt` | in (opt) | `const uint8_t *` | DER algorithm parameters (RSA-PSS). May be `NULL` with length `0`. |
+| `sigAlgParamsLen` | in | `uint32_t` | Parameters length |
+| `digestAlgOidRawOpt` | in (opt) | `const uint8_t *` | Digest algorithm OID body. May be `NULL` with length `0`. |
+| `digestAlgOidRawLen` | in | `uint32_t` | Digest OID length |
+| `sigLen` | in | `uint32_t` | Length of the signature to come |
+
+**Returns:** `true` if only the signature math can still refuse it; `false` if
+`SSFX509VerifySignature()` would refuse it whatever the data and signature bytes.
 
 ---
 

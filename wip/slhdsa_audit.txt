@@ -176,3 +176,102 @@ CHECKED AND FOUND CORRECT (reviewer, read and ran as stated in Method)
   - Attacker-reachable SSF_REQUIREs: only A01.
   - Doc: parameter table, sizes, stream behaviour, early rejection, configuration and #error
     behaviour match the code, apart from A01, A02, A06 and A07.
+
+
+===============================================================================
+PART 2. SSFX509 AND SSFCMS INTEGRATION (SLHDSA-T04, T05): AUDIT
+===============================================================================
+Audit date : 2026-12-08
+Scope      : The SLH-DSA paths of _codec/ssfx509.c (commit ee69e02, RFC 9909) and
+             _crypto/ssfcms.c / .h, _opt/ssfcms_opt.h (commit a130fe0, RFC 9814), with the
+             functions they share (signature verification, digest rules, the whole stream
+             Begin / Update / End / DeInit path and its LMS / ML-DSA siblings), against
+             docs/_codec/ssfx509.md, docs/_crypto/ssfcms.md and the RFC texts. ssfslhdsa itself
+             is Part 1; its API contract was taken as given and its use checked.
+Threat     : As Part 1: certificates, CMS messages, signatures, keys and content come from an
+             attacker; trust anchors are trusted; an SSF_REQUIRE reachable from attacker input
+             is a finding.
+Method     : - An independent reviewer, given the commits, the RFC texts and the threat model,
+               not the author's conclusions; OpenSSL 4.0.3 used only as a black-box signer and
+               oracle (no other implementation's source read). Its own harness (scratch):
+               8 sets x 5 digests (SHA-256/384/512, SHAKE128/256) x 4 shapes (attributes or
+               not, attached or detached) = 160 messages run through VerifyAttached,
+               VerifyDigest and the stream in 5-byte pieces against `openssl cms -verify`;
+               SHA2-256f with two certificates (150,692 bytes); a mixed-set chain; OID edits
+               (other sets and families, out of range, HashSLH-DSA, an extra arc), parameters,
+               digest OIDs, truncation, foreign signatures and keys; key and signature bytes
+               changed between Begin and End; 1,500 random mutations under ASan + UBSan (no
+               crash, no REQUIRE, no false accept); builds SHA2-only, SHAKE-only, both off,
+               SHA-3 off, SLH-DSA only.
+             - After the fixes: CMS, X.509, private key, TLS and TLS client tests under ASan +
+               UBSan; 12 seeded defects in the new check (B03), all caught; feature rows
+               pkcs1off, pssoff, p256off, p384off, sha3off, mldsa44, mldsaoff, lmsoff,
+               slhdsasha2, slhdsashake, slhdsaoff; Cortex-M4 / M0+ -Werror; doccheck and
+               linkcheck.
+Not done   : The 192 / 256 sets were not fuzzed (deterministic matrix only); the TLS client
+             path with SLH-DSA certificates; qemu targets for the B03 change. The full native
+             ./ssf suite passed (77 tests) after the fixes.
+
+SUMMARY
+  ID   Severity  Where                         What                                  Status
+  B01  Nit       ssfcms.md Limitations         "SHAKE128 verifies only SLH-DSA 128"  DOC
+                                               is true only with signed attributes
+  B02  Low       ssfcms.c                      Without signed attributes the digest  ACCEPTED
+                 _SSFCMSSignerDigestAlg        must still be supported and listed
+  B03  Low       ssfcms.c Begin; ssfx509.c     With signed attributes Begin checked  DONE
+                                               no signature-algorithm rule: a message
+                                               that cannot verify streams to End
+  B04  Nit       ssfx509.c:156, 3633, 4158     "RFC 9814 3" for the digest rule (4)  DONE
+  B05  Nit       ssfx509.c _SSFX509ParseSPKI   SLH-DSA key parameters not checked    ACCEPTED
+                                               absent
+
+No wrong accept, no memory-safety fault and no SSF_REQUIRE reachable from attacker input was
+found.
+
+B01  Nit  SHAKE128 statement too wide                                         DOC
+  What   : ML-DSA and SLH-DSA signers without signed attributes do not compare the digest
+           algorithm (RFC 9882 3.3, RFC 9814 4, X02), so SHAKE128 named there verifies for any
+           set; the reviewer verified -noattr -md shake128 messages of ML-DSA-65 and of
+           SLH-DSA 192 / 256 sets.
+  Result : ssfcms.md reworded: with signed attributes SHAKE128 verifies only SLH-DSA 128
+           signers; without them the digest of an ML-DSA or SLH-DSA signer is not compared.
+
+B02  Low  Unknown or unlisted digest refused where it has no significance     ACCEPTED
+  What   : RFC 9814 4: without signed attributes the digestAlgorithm "does not have any
+           significance". ssfcms still requires it to be one it supports and listed in
+           digestAlgorithms, so a valid signature naming SHA-1, SHA-224 or SHA3-256 (or
+           SHAKE256 in a build without ssfsha3) is refused.
+  Result : Kept, as decided in X02 (plan 13.8) and stated in ssfcms.md: a refusal, never an
+           accept; OpenSSL names the set's own hash by default.
+
+B03  Low  Begin streamed messages it could already refuse                     DONE
+  What   : ssfcms.md promised that Begin refuses, before any content, a message that cannot
+           verify; with signed attributes Begin checked the content type, length and chain but
+           no property of the signature algorithm. An unsupported or other set's OID, NULL
+           parameters, a signature of the wrong length or a digest too short for the set
+           (2n rule) were refused only at End, after the whole content was read. Every
+           algorithm had this (ECDSA, RSA, ML-DSA); SLH-DSA's large signatures made it visible.
+  Result : Test first. New SSFX509CheckSignature(): every check SSFX509VerifySignature makes
+           but the signature math (same code: one static function, a NULL signature selecting
+           the check), plus explicit key and signature sizes for ML-DSA and SLH-DSA (Ed25519
+           had them). SSFCMSVerifyStreamBegin calls it after the chain for every signer, with
+           the digest the signature will be checked against (_SSFCMSSigDigestOid, now shared
+           with _SSFCMSVerifySignerSig). Tests: ssfx509 (ECDSA, RSA PKCS#1 and PSS, Ed25519,
+           ML-DSA, SLH-DSA rules, wrong key and signature sizes; everything that verifies also
+           passes the check); ssfcms (ECDSA and RSA-PSS fixtures edited, the SLH-DSA detached
+           messages: short digests, parameters, signature length, another set's OID). One
+           older tamper test changed: its "before" message (ecdsa-with-SHA384 beside a SHA-256
+           digest) is now refused by Begin, so no swap can start.
+           Cost (ranges.py, HEAD a130fe0 to this change): ssfcms flash +196 B (M4) / +244 B
+           (M0+), ssfx509 +257 B / +301 B (M4 min 16,074 -> 16,323, max 16,959 -> 17,216);
+           peak stack +8 B on Cortex-M4 and +8 to +16 B on M0+ in the chain path (ssfx509,
+           ssfcms, ssftlsc min), from frame alignment (the per-function sums are equal).
+
+B04  Nit  Wrong RFC section cited                                             DONE
+  Result : The three comments now cite RFC 9814 section 4.
+
+B05  Nit  SLH-DSA SubjectPublicKeyInfo parameters not checked absent          ACCEPTED
+  What   : RFC 9909 3 requires absent parameters; ssfx509 accepts an issuer key with NULL or
+           an OID parameter. Not forgeable (the key bytes and OID are checked).
+  Result : Kept: ssfx509.md lists key parameters under "Not checked" for every key type; a
+           change would touch HSS, ML-DSA and Ed25519 alike and is outside this integration.

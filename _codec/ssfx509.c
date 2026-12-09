@@ -153,7 +153,7 @@ static const uint8_t _oidHSSLMS[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 
                                       0x10u, 0x03u, 0x11u };
 #if SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE
 /* id-shake256 (RFC 8702): 2.16.840.1.101.3.4.2.12, the CMS digest of the SHAKE HSS families */
-/* and one of ML-DSA's (RFC 9882 3.3) and SLH-DSA's (RFC 9814 3)                              */
+/* and one of ML-DSA's (RFC 9882 3.3) and SLH-DSA's (RFC 9814 4)                              */
 static const uint8_t _oidSHAKE256[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
                                         0x0Cu };
 #endif /* SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE */
@@ -3630,7 +3630,7 @@ static bool _SSFX509MLDSADigestOk(SSFMLDSAParam_t p, const uint8_t *digestOidOpt
 #if SSF_SLHDSA_ENABLE
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if a CMS digest algorithm may accompany a signature of SLH-DSA set p, or none is */
-/* given, else false. RFC 9814 3: the digest must give at least twice the set's hash output n,   */
+/* given, else false. RFC 9814 4: the digest must give at least twice the set's hash output n,   */
 /* that is at least the public key's size 2n.                                                    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509SLHDSADigestOk(SSFSLHDSAParam_t p, const uint8_t *digestOidOpt,
@@ -3752,15 +3752,38 @@ static bool _SSFX509KeyAlgIs(const SSFX509PubKey_t *key, const uint8_t *oid, uin
     return _SSFX509OIDMatch(key->algOidRaw, key->algOidRawLen, oid, oidLen);
 }
 
+#if SSF_MLDSA_ENABLE
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sig over data verifies with key under sigAlg, else false.                     */
+/* Returns true if pkLen and sigLen are ML-DSA set p's key and signature sizes, else false.      */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlgOidRaw,
-                               uint32_t sigAlgOidRawLen, const uint8_t *sigAlgParamsOpt,
-                               uint32_t sigAlgParamsLen, const uint8_t *digestAlgOidRawOpt,
-                               uint32_t digestAlgOidRawLen, const uint8_t *data,
-                               uint32_t dataLen, const uint8_t *sig, uint32_t sigLen)
+static bool _SSFX509MLDSASizesOk(SSFMLDSAParam_t p, uint32_t pkLen, uint32_t sigLen)
 {
+    SSF_REQUIRE((p > SSF_MLDSA_PARAM_MIN) && (p < SSF_MLDSA_PARAM_MAX));
+
+    if (p == SSF_MLDSA_PARAM_44)
+    {
+        return (pkLen == SSF_MLDSA_44_PK_SIZE) && (sigLen == SSF_MLDSA_44_SIG_SIZE);
+    }
+    if (p == SSF_MLDSA_PARAM_65)
+    {
+        return (pkLen == SSF_MLDSA_65_PK_SIZE) && (sigLen == SSF_MLDSA_65_SIG_SIZE);
+    }
+    return (pkLen == SSF_MLDSA_87_PK_SIZE) && (sigLen == SSF_MLDSA_87_SIG_SIZE);
+}
+#endif /* SSF_MLDSA_ENABLE */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sig over data verifies with key under sigAlg, else false. With sigOpt NULL    */
+/* (no extra argument, to keep the chain path's stack) data is not used: returns true if every   */
+/* check but the signature math passes for a signature of sigLen bytes.                          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigAlgOidRaw,
+                                 uint32_t sigAlgOidRawLen, const uint8_t *sigAlgParamsOpt,
+                                 uint32_t sigAlgParamsLen, const uint8_t *digestAlgOidRawOpt,
+                                 uint32_t digestAlgOidRawLen, const uint8_t *data,
+                                 uint32_t dataLen, const uint8_t *sigOpt, uint32_t sigLen)
+{
+    const uint8_t *sig = sigOpt;
     SSFECCurve_t curve;
     SSFRSAHash_t hashId;
     const uint8_t *impliedOid;
@@ -3781,6 +3804,7 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
 #if _SSF_X509_RSA_PKCS1 == 1
     bool isRsaPlain;
 #endif /* _SSF_X509_RSA_PKCS1 == 1 */
+    bool checkOnly;
     bool ok;
 
     SSF_REQUIRE(key != NULL);
@@ -3788,7 +3812,7 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
     SSF_REQUIRE((sigAlgParamsOpt != NULL) || (sigAlgParamsLen == 0u));
     SSF_REQUIRE((digestAlgOidRawOpt != NULL) || (digestAlgOidRawLen == 0u));
     SSF_REQUIRE((data != NULL) || (dataLen == 0u));
-    SSF_REQUIRE(sig != NULL);
+    checkOnly = (sigOpt == NULL);
 
     /* Is the key empty (an untrusted issuer's key can reach here)? */
     if ((key->pubKey == NULL) || (key->pubKeyLen == 0u))
@@ -3857,7 +3881,10 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
             return false;
         }
 
-        /* key's pubKey is the SEC 1 point; ssfecdsa truncates a long digest (RFC 5758 3.2) */
+        /* Only the checks asked for? */
+        if (checkOnly) return true;
+
+        /* No, key's pubKey is the SEC 1 point; ssfecdsa truncates a long digest (RFC 5758 3.2) */
         ok = SSFECDSAVerify(curve, key->pubKey, (size_t)key->pubKeyLen, hash, hashLen, sig,
                             (size_t)sigLen);
         SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
@@ -3950,7 +3977,10 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
                 (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS);
             return false;
         }
-        /* Yes, verify with key's pubKey, the DER RSAPublicKey from the SPKI BIT STRING */
+        /* Yes, only the checks asked for? */
+        if (checkOnly) return true;
+
+        /* No, verify with key's pubKey, the DER RSAPublicKey from the SPKI BIT STRING */
         ok = SSFRSAVerifyPKCS1(key->pubKey, (size_t)key->pubKeyLen, hashId, hash, hashLen,
                                sig, (size_t)sigLen);
         SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
@@ -4013,7 +4043,10 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
                 (unsigned int)SSF_X509_CONFIG_RSA_MIN_BITS);
             return false;
         }
-        /* Yes, verify the signature */
+        /* Yes, only the checks asked for? */
+        if (checkOnly) return true;
+
+        /* No, verify the signature */
         ok = SSFRSAVerifyPSS(key->pubKey, (size_t)key->pubKeyLen, hashId, hash, hashLen,
                              (size_t)saltLen, sig, (size_t)sigLen);
         SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
@@ -4054,6 +4087,10 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
                 (unsigned long)key->pubKeyLen, (unsigned long)sigLen);
             return false;
         }
+        /* Yes, only the checks asked for? */
+        if (checkOnly) return true;
+
+        /* No, verify the signature */
         ok = SSFEd25519Verify(key->pubKey, data, dataLen, sig);
         SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
             "VerifySig: Ed25519 pubKeyLen=%lu sigLen=%lu -> %s",
@@ -4100,7 +4137,10 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
                 "VerifySig: digest algorithm is not the HSS/LMS tree's hash");
             return false;
         }
-        /* Yes; ssflms checks every type, length and level of the key and signature */
+        /* Yes, only the checks asked for (ssflms checks the types and lengths when verifying)? */
+        if (checkOnly) return true;
+
+        /* No; ssflms checks every type, length and level of the key and signature */
         ok = SSFLMSVerify(key->pubKey, (size_t)key->pubKeyLen, sig, (size_t)sigLen, data,
                           (size_t)dataLen);
         SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
@@ -4131,7 +4171,19 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
                 "VerifySig: digest algorithm too weak for the ML-DSA set, or unknown");
             return false;
         }
-        /* Yes; pure ML-DSA with the empty context string; ssfmldsa checks both lengths */
+        /* Yes, are the key and signature the set's sizes? */
+        if (!_SSFX509MLDSASizesOk(mldsaSet, key->pubKeyLen, sigLen))
+        {
+            /* No */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "VerifySig: ML-DSA bad key/sig size (pubKey=%lu sig=%lu)",
+                (unsigned long)key->pubKeyLen, (unsigned long)sigLen);
+            return false;
+        }
+        /* Yes, only the checks asked for? */
+        if (checkOnly) return true;
+
+        /* No; pure ML-DSA with the empty context string */
         ok = SSFMLDSAVerify(mldsaSet, key->pubKey, (size_t)key->pubKeyLen, data, (size_t)dataLen,
                             NULL, 0, sig, (size_t)sigLen);
         SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
@@ -4155,7 +4207,7 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
                 "VerifySig: SLH-DSA needs a key of the same set and absent parameters");
             return false;
         }
-        /* Yes, is the digest algorithm, when given, long enough for the set (RFC 9814 3)? */
+        /* Yes, is the digest algorithm, when given, long enough for the set (RFC 9814 4)? */
         if (!_SSFX509SLHDSADigestOk(slhdsaSet, digestAlgOidRawOpt, digestAlgOidRawLen))
         {
             /* No */
@@ -4163,7 +4215,20 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
                 "VerifySig: digest algorithm too short for the SLH-DSA set, or unknown");
             return false;
         }
-        /* Yes; pure SLH-DSA with the empty context string; ssfslhdsa checks both lengths */
+        /* Yes, are the key and signature the set's sizes? */
+        if ((key->pubKeyLen != SSFSLHDSAGetPKSize(slhdsaSet)) ||
+            (sigLen != SSFSLHDSAGetSigSize(slhdsaSet)))
+        {
+            /* No */
+            SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
+                "VerifySig: SLH-DSA bad key/sig size (pubKey=%lu sig=%lu)",
+                (unsigned long)key->pubKeyLen, (unsigned long)sigLen);
+            return false;
+        }
+        /* Yes, only the checks asked for? */
+        if (checkOnly) return true;
+
+        /* No; pure SLH-DSA with the empty context string */
         ok = SSFSLHDSAVerify(slhdsaSet, key->pubKey, (size_t)key->pubKeyLen, data,
                              (size_t)dataLen, NULL, 0, sig, (size_t)sigLen);
         SSF_TLS_TRACE_CERT_DEBUG(_SSF_X509_TRACE_CTX,
@@ -4179,6 +4244,38 @@ bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlg
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if sig over data verifies with key under sigAlg, else false.                     */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509VerifySignatureKey(const SSFX509PubKey_t *key, const uint8_t *sigAlgOidRaw,
+                               uint32_t sigAlgOidRawLen, const uint8_t *sigAlgParamsOpt,
+                               uint32_t sigAlgParamsLen, const uint8_t *digestAlgOidRawOpt,
+                               uint32_t digestAlgOidRawLen, const uint8_t *data,
+                               uint32_t dataLen, const uint8_t *sig, uint32_t sigLen)
+{
+    SSF_REQUIRE(sig != NULL);
+
+    return _SSFX509VerifySigKey(key, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt,
+                                sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, data,
+                                dataLen, sig, sigLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets keyOut to keyCert's public key; it points into keyCert's buffer.                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFX509KeyOfCert(const SSFX509Cert_t *keyCert, SSFX509PubKey_t *keyOut)
+{
+    SSF_REQUIRE(keyCert != NULL);
+    SSF_REQUIRE(keyOut != NULL);
+
+    keyOut->algOidRaw = keyCert->pubKeyAlgOidRaw;
+    keyOut->algOidRawLen = keyCert->pubKeyAlgOidRawLen;
+    keyOut->ecCurveOidRaw = keyCert->ecCurveOidRaw;
+    keyOut->ecCurveOidRawLen = keyCert->ecCurveOidRawLen;
+    keyOut->pubKey = keyCert->pubKey;
+    keyOut->pubKeyLen = keyCert->pubKeyLen;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if sig over data verifies with keyCert's public key under sigAlg, else false.    */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgOidRaw,
@@ -4189,17 +4286,30 @@ bool SSFX509VerifySignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgO
 {
     SSFX509PubKey_t key;
 
-    SSF_REQUIRE(keyCert != NULL);
+    SSF_REQUIRE(sig != NULL);
 
-    key.algOidRaw = keyCert->pubKeyAlgOidRaw;
-    key.algOidRawLen = keyCert->pubKeyAlgOidRawLen;
-    key.ecCurveOidRaw = keyCert->ecCurveOidRaw;
-    key.ecCurveOidRawLen = keyCert->ecCurveOidRawLen;
-    key.pubKey = keyCert->pubKey;
-    key.pubKeyLen = keyCert->pubKeyLen;
-    return SSFX509VerifySignatureKey(&key, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt,
-                                     sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen,
-                                     data, dataLen, sig, sigLen);
+    _SSFX509KeyOfCert(keyCert, &key);
+    return _SSFX509VerifySigKey(&key, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt,
+                                sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, data,
+                                dataLen, sig, sigLen);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if SSFX509VerifySignature with these arguments passes every check but the        */
+/* signature math, for a signature of sigLen bytes, else false.                                  */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFX509CheckSignature(const SSFX509Cert_t *keyCert, const uint8_t *sigAlgOidRaw,
+                           uint32_t sigAlgOidRawLen, const uint8_t *sigAlgParamsOpt,
+                           uint32_t sigAlgParamsLen, const uint8_t *digestAlgOidRawOpt,
+                           uint32_t digestAlgOidRawLen, uint32_t sigLen)
+{
+    static const uint8_t none[1] = { 0u };   /* The hashes want a pointer, even to no data */
+    SSFX509PubKey_t key;
+
+    _SSFX509KeyOfCert(keyCert, &key);
+    return _SSFX509VerifySigKey(&key, sigAlgOidRaw, sigAlgOidRawLen, sigAlgParamsOpt,
+                                sigAlgParamsLen, digestAlgOidRawOpt, digestAlgOidRawLen, none, 0u,
+                                NULL, sigLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */

@@ -34,8 +34,9 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   [digest algorithms](#cfg-max-digest-algs) fails the parse. A `signedAttrs` longer than
   [`SSF_CMS_CONFIG_MAX_SIGNED_ATTRS_LEN`](#cfg-max-signed-attrs-len) parses but cannot verify.
 - **Digests:** SHA-256, SHA-384, SHA-512, and SHAKE256 (64 bytes) and SHAKE128 (32 bytes) when
-  `ssfsha3` is built. SHA-1 and MD5 are rejected. SHAKE128 verifies only
-  [SLH-DSA](#slh-dsa) 128 signers; every other signer refuses it.
+  `ssfsha3` is built. SHA-1 and MD5 are rejected. With signed attributes SHAKE128 verifies
+  only [SLH-DSA](#slh-dsa) 128 signers; without them the digest algorithm of an ML-DSA or
+  SLH-DSA signer is not compared with the set.
 - **Signatures**, as [`ssfx509`](../_codec/ssfx509.md) supports them: `ecdsa-with-SHA256` /
   `-SHA384` (P-256, P-384); `rsaEncryption` (hash from the digest algorithm, RFC 3370);
   `sha256/384/512WithRSAEncryption` (parameters `NULL` or absent); `id-RSASSA-PSS` (RFC 4056);
@@ -83,9 +84,11 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   as a signature over content equal to those attributes (RFC 5652 §5.4). After a verify returns
   `true`, check `hasSignedAttrs` in the [result](#type-result) (for a stream, check
   `sd.signers[i].signedAttrs` before Begin) and refuse the other form.
-- <a id="streaming"></a>**Streaming:** Begin runs every check that needs no content, so a
-  message that cannot verify is refused before any content is read; End checks the digest and
-  the signature. Attached content is refused by Begin. After a `false` Begin, Update ignores
+- <a id="streaming"></a>**Streaming:** Begin runs every check that needs no content, the
+  signer's algorithms, parameters and signature length against its key included
+  ([`SSFX509CheckSignature()`](../_codec/ssfx509.md#ssfx509checksignature)), so a message that
+  cannot verify is refused before any content is read; End checks the digest and the
+  signature. Attached content is refused by Begin. After a `false` Begin, Update ignores
   data and End returns `false`, so checking only End is enough. To try another signer, stream
   again.
 - **Keep the message, `SSFCMSSignedData_t`, trust anchors and signer certificate unmodified
@@ -161,7 +164,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 6.0–6.2 KB | — | 6.1–10.3 KB | — |
+| 6.2–6.4 KB | — | 6.1–10.3 KB | — |
 
 - **Peak Stack:** signer chain verification, which follows the [ssfx509](../_codec/ssfx509.md#resources) limits and the largest signature algorithm enabled. One signer and certificate with P-256, RSA-2048 and ML-DSA-44 only is the low end, where ssfx509's ML-DSA check is the deepest (3.9 KB with every ML-DSA set off).
 - **Streaming context:** the caller's [`SSFCMSStreamContext_t`](#type-stream) is 400 bytes on Cortex-M with every LMS family, ML-DSA, SLH-DSA and SHA-3 enabled (408 on x86-64); it holds one hash, `ssflms`, `ssfmldsa` or `ssfslhdsa` context and the 32-byte digest of what Begin checked.

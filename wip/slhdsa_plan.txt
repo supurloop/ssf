@@ -56,6 +56,8 @@ Status     : DRAFT 2026-12-08. Decisions D01..D05 (section 2) chosen by the user
              X01..X05 chosen 2026-12-08, asked one at a time (X04 not as recommended).
              T05 DONE 2026-12-08 (13.9): Z1..Z6 green; 22 of 27 seeded defects caught (the
              other 5 not observable); every new line run; 5 qemu targets; +0.5 KB flash.
+             T04 / T05 integration audit 2026-12-08: wip/slhdsa_audit.txt Part 2, B01..B05;
+             B03 (Begin checks the signature algorithm, SSFX509CheckSignature) chosen and done.
 
 Layout
   Section 1  Requirements: what FIPS 205 defines; what X.509 and CMS need.
@@ -1207,4 +1209,5 @@ the template is wip/mldsa_plan.txt 14 (MLDSA-T09, ML-DSA signers in ssfcms).
   context size, SSFCMSDigestAlg_t, test data), ssfx509.md (SHAKE128 in the digest rule,
   resources), ssfslhdsa.md "Used by", ssfcms_opt.h comment, README CMS and X.509 rows,
   features.sh header; ssf.vcxproj and its filters list the new header.
-  Not done: full ./ssf suite; an audit of this integration (6.7).
+  Afterwards: the integration audit (6.7), slhdsa_audit.txt Part 2; the full ./ssf suite passed
+  (77 tests) with its fixes.

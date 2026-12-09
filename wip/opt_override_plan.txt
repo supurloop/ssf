@@ -81,6 +81,11 @@ silently ignored.
         _opt file or ssfport.h defines (typos, dropped options).
       Decision: 2026-12-09 deferred; not a problem to solve now. No tripwires, range checks
       or optcheck mode in this work.
+      Update 2026-12-09: the optcheck mode is done on request: tools/optcheck/run.sh --user FILE
+      lists each #define of an SSF* name in FILE that no library .c/.h of the SSF tree (outside
+      unittest/; found with find, so a non-git copy works) mentions, with the closest known name
+      (edit distance <= 3); skips FILE's own include guard. The userfile row runs it on its test
+      header. Tripwires and range checks stay deferred.
 
   O04 Documentation: a "Configuring SSF" section in README.md: the user-file pattern, the rule
       "never edit _opt/ or ssfport.h", and how to find an option (each module doc's options

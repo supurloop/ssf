@@ -5,6 +5,7 @@ Status     : DRAFT 2026-12-09. Written from the answer to "what is a good approa
              bringing in a new SSF codebase?". Decisions are asked one at a time and recorded
              under the item (O01..). Item numbers are fixed.
              DECIDED 2026-12-09: O01, O02, O04 go ahead as recommended; O03 deferred.
+             DONE 2026-12-09: steps 1-4 of 6.4.
 Rules      : claude.ssf; no new target-specific code (this is generic C and build plumbing);
              plans and audits as .txt in wip/.
 Baseline   : branch mqtt at 6078221.
@@ -208,5 +209,16 @@ define every member. "Derived" and "selector" stay unguarded.
      ssfsha3.o, so any build with SSF_HMAC_CONFIG_ENABLE_SHA3 1 (row hmacsha3) failed to
      link them; hmacsha3 passes again.
   4. README.md section (O04); module docs that say "edit _opt/..." reworded to "define in
-     your SSF_CONFIG_USER_FILE".
+     your SSF_CONFIG_USER_FILE". Done 2026-12-09: README "Configuring SSF" (user file,
+     example, port group table, ssfport.c note); Porting bullets; ssfport.md, ssfsm
+     README, ssfmqttc.md, ssfjson.md (dropped "only some can be set with -D") and
+     ssftrace.md. The 38 "Options are in _opt/..." lines stay: still true of the defaults.
+
+6.5 ssfsm application enums (found in step 4, decided 2026-12-09)
+  SSFSMList_t and SSFSMEventList_t in ssfsm_opt.h take the application's machine and event
+  ids, which a guard cannot override. Decision: list macros. SSF_SM_USER_MACHINES (default
+  the SSF_SM_USER_1 placeholder outside the unit test build) and SSF_SM_USER_EVENTS (default
+  empty), each entry followed by a comma, set in the user file. Preprocessed output with no
+  user file unchanged; the userfile row adds one machine and two events and asserts their
+  order. No other _opt file holds an application list.
 

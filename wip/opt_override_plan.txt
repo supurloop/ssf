@@ -157,6 +157,10 @@ define every member. "Derived" and "selector" stay unguarded.
              SSF_CONFIG_BYTE_ORDER_MACROS, SSF_CONFIG_LITTLE_ENDIAN (each guard wraps the
              whole platform #if that picks the default)
 
+  Done 2026-12-09: 97 guarded. Already guarded around an inner #if (the audit's 3-line
+  look-back missed them), so unchanged: fs/fsr ENABLE_ENCRYPTION, 4 mqttc tick values, tls
+  ENABLE_TRACE, the 6 tlsc values.
+
 6.2 Port code, guarded as a group on one key
   ssfport.h  SSF_MUTEX_* + typedef SSFMutex_t        group on SSF_MUTEX_DECLARATION
              (inside #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1)
@@ -184,11 +188,14 @@ define every member. "Derived" and "selector" stay unguarded.
     fallbacks, the cfg RAM-storage macros.
   - Intrinsics: SSF_NOINLINE, SSF_OPTIMIZER_BARRIER, SSF_CT_VALUE_BARRIER.
 
+  Done 2026-12-09. Wake groups use "#if defined(KEY) / #elif defined(_WIN32) / #else"; cfg and
+  rtc wrap only their port stub branch.
+
 6.4 Implementation order
-  1. ssfport.h hook (O02) + its guards (6.1, 6.2).
+  1. ssfport.h hook (O02) + its guards (6.1, 6.2). Done: dc6041f.
   2. _opt files in the order of 6.1, one commit (mechanical; no behavior change with no
      user file: preprocessed output identical, checked by diffing gcc -E of every .c
-     before/after on the default config).
+     before/after on the default config). Done 2026-12-09: 164 units identical.
   3. features.sh row (section 4) with a test user header.
   4. README.md section (O04); module docs that say "edit _opt/..." reworded to "define in
      your SSF_CONFIG_USER_FILE".

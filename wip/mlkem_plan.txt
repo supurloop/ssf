@@ -58,6 +58,9 @@ Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04,
              T08 detailed plan (section 18) written 2026-12-04: U28..U32 approved 2026-12-04
              (all as recommended). Plan committed 5beb739. T08 implemented 2026-12-04 (see
              18.9); full ./ssf not run.
+             T09 (more TLS groups, survey "what is left" item 1) detailed plan (section 19)
+             written 2026-12-08 from RFC 10024 and draft-ietf-tls-mlkem-11; U33..U38 chosen
+             2026-12-08/09, asked one at a time (U35, U36 and U38 not as recommended).
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -78,6 +81,7 @@ Layout
   Section 16 MLKEM-T06 detailed plan (portability and measurements).
   Section 17 MLKEM-T07 detailed plan (ssftlsc X25519MLKEM768).
   Section 18 MLKEM-T08 detailed plan (TLS interop and handshake measurements).
+  Section 19 MLKEM-T09 detailed plan (more TLS groups: the NIST-curve hybrids).
 
 
 1. REQUIREMENTS
@@ -2077,3 +2081,147 @@ fixed test first in the unit tests and recorded in 18.9.
   encrypted record (77 B), and the client's Finished record is 66 B, not 58. With -a added
   the record goes and the client's is 58 B, as against s_server. Correct behaviour; noted in
   tlsc-interop/README.md.
+
+
+19. MLKEM-T09 DETAILED PLAN: more TLS groups (SecP256r1MLKEM768, SecP384r1MLKEM1024, pure ML-KEM)
+---------------------------------------------------------------------------------------------
+19.1 SCOPE
+  In : ssftlsc as a client for the RFC 10024 hybrids SecP256r1MLKEM768 (0x11EB) and
+       SecP384r1MLKEM1024 (0x11ED) (U33); per-group options (U35, U38), the ClientHello1 share
+       group chosen at build (U34); sizes, ClientHello / ServerHello / HRR handling, the key
+       exchange, wiping, unit tests with independent traces, interop rows (U37), docs,
+       measurements.
+  Out: pure ML-KEM groups 0x0200..0x0202 (U33: until draft-ietf-tls-mlkem is an RFC; the
+       same code paths would carry them); the server side; any change to X25519MLKEM768's
+       wire behaviour or to the classical groups.
+
+19.2 FINDINGS
+  - RFC 10024 (Standards Track, August 2026; rfc-editor.org text fetched 2026-12-08, sha256
+    5efcfacef53549ec...) defines all three hybrids. For the two NIST-curve ones the ECDHE part
+    comes FIRST everywhere (4.1-4.3; 5: so that a certified ECDHE is the "first" secret in
+    SP 800-56C terms), the reverse of X25519MLKEM768:
+      group                 client share            server share            shared secret
+      SecP256r1MLKEM768     P-256 point (65)        P-256 point (65)        x(P-256) (32)
+        0x11EB              || ek768 (1184) = 1249  || c768 (1088) = 1153   || K (32) = 64
+      SecP384r1MLKEM1024    P-384 point (97)        P-384 point (97)        x(P-384) (48)
+        0x11ED              || ek1024 (1568) = 1665 || c1024 (1568) = 1665  || K (32) = 80
+    Points uncompressed (RFC 9846 4.3.8.2); the client checks the ciphertext length
+    (illegal_parameter), decapsulation failing otherwise is internal_error, the ECDHE part is
+    validated as for the plain groups (illegal_parameter). Registry: Recommended N for both.
+  - Pure ML-KEM: draft-ietf-tls-mlkem-11 (Informational; RFC Editor queue, no RFC number found
+    2026-12-08; ietf.org text sha256 4c4882d49acb16e3...): mlkem512 0x0200, mlkem768 0x0201,
+    mlkem1024 0x0202; client share ek, server share c, the shared secret K alone; the same
+    length / internal_error rules; Recommended N.
+  - OpenSSL 4.0.3 on the host offers all six (openssl list -tls-groups); GnuTLS 3.8.13 has the
+    three hybrids and MLKEM768 / MLKEM1024. The T08 harness (unittest/tools/tlsc-interop) can
+    add rows per group; its order self-test (break_order.py) works by pattern on the
+    X25519MLKEM768 code and needs a pattern per new group.
+  - ssftlsc today: supported_groups X25519MLKEM768, x25519, secp256r1, secp384r1; ClientHello1
+    shares X25519MLKEM768 (seed at ephemeralPrivKey[80]), X25519 (same key, U25) and secp384r1
+    (key at [32]); an HRR may select P-256, P-384, or X25519 at policy 2, rebuilding
+    ClientHello2 with one classical share; _SSFTLSCKeyShareLen / _Offered / _GroupSupported
+    and _SSFTLSCDeriveHandshakeKeys (sharedSecret[64]) are the four places a group is known;
+    ephemeralPrivKey is 32 + 48 + 64 = 144 B with the hybrid. hsScratch (the server share's
+    home) is SSF_TLSC_CH_SIZE, about 2 KB: a 1665-byte share fits. The receive floor
+    (MAX_RECV_RECORD >= 1209 with the hybrid) must rise to about 1,760 for SecP384r1MLKEM1024
+    (worked out exactly in S1).
+  - Cost: ML-KEM-1024 KeyGen and DecapsFromSeed take about 1.6x the 768 figures (T06) and more
+    stack; P-256 / P-384 ECDH as today. A ClientHello2 for a hybrid needs one ECDH key
+    generation and one ML-KEM KeyGen.
+
+19.3 DESIGN
+  Options (_opt/ssftlsc_opt.h; U35 per group, U38 clean values under new names):
+    SSF_TLSC_CONFIG_GROUP_X25519MLKEM768, SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768,
+    SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024: 0 not offered, 1 listed in supported_groups
+    (reached by an HRR), 2 listed with its share in ClientHello1 (U34). Defaults: X25519MLKEM768
+    2 when ML-KEM-768 is built; SECP256R1MLKEM768 1 when ML-KEM-768 and P-256 are built;
+    SECP384R1MLKEM1024 1 when ML-KEM-1024 and P-384 are built; else 0. The default wire
+    behaviour is today's plus two more supported_groups entries.
+    SSF_TLSC_CONFIG_PQ_ONLY 0 / 1 (default 0): ClientHello1 carries only the share of the group
+    at 2, classical groups still listed for an HRR (today's X25519MLKEM768 value 2).
+    #errors: more than one group at 2; a group non-zero without its ML-KEM set or curve;
+    PQ_ONLY 1 without a group at 2; SSF_TLSC_CONFIG_X25519MLKEM768 defined at all ("replaced by
+    SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 (1 -> 2) and SSF_TLSC_CONFIG_PQ_ONLY (2 -> 2 + 1)");
+    the receive floor per the largest listed hybrid ServerHello (exact in S1). Every
+    existing use of the old option (code, tests, features.sh rows, tlsc-interop drivers,
+    docs) moves to the new names.
+  supported_groups order: the group with the ClientHello1 share, then the other listed
+    hybrids (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024), then x25519, secp256r1,
+    secp384r1 as today.
+  Shares: ECDHE point || ek for the NIST hybrids (ML-KEM KeyGen writes ek after the point),
+    ek || X25519 as today. U36: the SecP384r1MLKEM1024 share uses its own P-384 key, not the
+    standalone secp384r1 share's (one more P-384 key generation when both are sent).
+  Session: ephemeralPrivKey holds X25519 [0, 32), the standalone P-384 key [32, 80), then the
+    share group's ECDH key (P-256 32 B / P-384 48 B, none for X25519MLKEM768) and its 64-byte
+    ML-KEM seed; size by the build's share group (at most 32 + 48 + 48 + 64 = 192 B). After an
+    HRR: the new group's ECDH key, and its seed for a hybrid.
+  ServerHello: a group is accepted only if offered; key_exchange exactly 1153 / 1665 B, else
+    illegal_parameter; the share copied to hsScratch (SSF_TLSC_CH_SIZE becomes the largest of
+    ClientHello1, ClientHello2 and any listed group's server share).
+  Key exchange: ECDH (point validated; failure illegal_parameter as today) into
+    sharedSecret[0..32 / 48), then K = DecapsFromSeed(768 / 1024, seed, c) after it (failure
+    internal_error); sharedSecret grows to 80 B; all scrubbed as today.
+  HRR: may select any listed group not shared in ClientHello1; ClientHello2 carries that one
+    share; for a hybrid a new ECDH key and a new ML-KEM KeyGen.
+
+19.4 TESTS (unittest/_net/ssftlsc_ut.c; independent trace per U37)
+  T1 ClientHello1 / supported_groups per option values; sizes.
+  T2 ServerHello: each group accepted only when offered; key_exchange one byte short / long /
+     empty; an invalid point (illegal_parameter).
+  T3 HRR to each new group: ClientHello2 with that share (point || ek), the keys replaced;
+     an HRR to a group already shared is refused.
+  T4 Known-answer handshake per new group from the generator (U37: the existing trace
+     generator extended; openssl CLI as the ML-KEM and ECDH oracle, pyca AES-GCM for records
+     as U27's follow-up), replayed end to end; swapping ECDHE and K must fail it.
+  T5 Decapsulation and ECDH failures give RFC 10024's alerts.
+  T6 Wipe: ECDH key, seed, K and the 64 / 80-byte secret zero after use, failure, de-init.
+  T7 Every existing ssftlsc test passes at each option value (config-matrix rows).
+  Mutation: order swapped per group; wrong length table entry; group missing from
+  supported_groups; the 1024 seed decapsulated as 768.
+
+19.5 CHECKS
+  As 17.5: TLS users' unit tests, ASan / UBSan, gcov, qemu (one big-endian, one 32-bit),
+  Cortex-M4 / M0+ -Werror, config-matrix rows, doccheck; tlsc-interop rows per new group
+  against s_server and gnutls-serv, with the order self-test extended; ranges.py.
+
+19.6 DOCUMENTS
+  _net/README.md ssftlsc (groups, options, sizes, cost, RFC 10024 / draft references); README
+  TLS row; ssfmlkem.md "Used by"; tlsc-interop/README.md; config-matrix header comments.
+
+19.7 SEQUENCE (one commit, after the user asks)
+  S1 Sizes; options and #errors; test hooks; generator; tests T1..T6; red.
+  S2 ClientHello / ServerHello / HRR / key exchange; green at each option value.
+  S3 Checks (19.5), mutation, interop rows.
+  S4 Measurements, docs; results into 19.9.
+
+19.8 DECISIONS FOR THIS TASK (U33..U38, asked one at a time)
+  U33 CHOSEN 2026-12-08: (a). Scope.
+      (a) Recommended: the two RFC 10024 hybrids only; pure ML-KEM waits for its RFC.
+      (b) Hybrids plus pure MLKEM768 / MLKEM1024 (from the draft).
+      (c) All, MLKEM512 included.
+  U34 CHOSEN 2026-12-08: (a). ClientHello1 shares for the new groups.
+      (a) Recommended: both listed; a build option picks the one hybrid whose share goes in
+          ClientHello1 (X25519MLKEM768 by default); the others by HRR.
+      (b) Listed only; reached by HRR.
+      (c) A share for every hybrid in ClientHello1 (about 4.4 KB).
+  U35 CHOSEN 2026-12-08: (c), not as recommended. Option shape.
+      (a) Recommended: keep SSF_TLSC_CONFIG_X25519MLKEM768 0/1/2 as the policy for whichever
+          hybrid carries the share; add SSF_TLSC_CONFIG_PQ_SHARE_GROUP; NIST hybrids listed
+          whenever built.
+      (b) Rename the policy to SSF_TLSC_CONFIG_PQ, plus SSF_TLSC_CONFIG_PQ_SHARE_GROUP.
+      (c) One option per hybrid (off / listed / listed with the share) plus a PQ-only switch.
+  U36 CHOSEN 2026-12-08: (b), not as recommended. The SecP384r1MLKEM1024 share's P-384 key.
+      (a) Recommended: the standalone secp384r1 share's key (RFC 9954 3.2, as U25).
+      (b) Its own key (one more P-384 key generation, 48 B more session).
+  U37 CHOSEN 2026-12-09: (a). Independent check of the new key schedules.
+      (a) Recommended: generator traces replayed by the unit test, plus tlsc-interop rows
+          with the order self-test extended.
+      (b) Interop rows only.  (c) Generator only.
+  U38 CHOSEN 2026-12-09: (c), not as recommended. Values of the per-group options.
+      (a) Recommended: extend the old values (0 off, 1 share plus classical, 2 share only,
+          3 listed only); old builds unchanged.
+      (b) Clean values (0 off, 1 listed, 2 share) and a PQ-only switch under the old name
+          (a silent change for builds that set it).
+      (c) Clean values under new names (SSF_TLSC_CONFIG_GROUP_*); the old name gives a #error
+          naming its replacement.
+

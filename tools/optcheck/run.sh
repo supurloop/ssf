@@ -10,14 +10,78 @@
 # Allowlist (ALLOW below): macros an application calls rather than the library, such as the
 # ssflptask and ssfsm wake APIs. Include guards (*_OPT_H_INCLUDE) are skipped.
 #
-# Usage:  ./tools/optcheck/run.sh
+# User mode (--user FILE ...): check an application option file (SSF_CONFIG_USER_FILE). Every
+# #define of an SSF* name in FILE must name something the library reads: a whole word in a
+# .c or .h file of the SSF tree outside unittest/ (_opt/, ssfport.h and the modules). Any other name
+# (a typo, or an option a newer SSF renamed or dropped) would be ignored by the build, so it is
+# listed with its line and the closest known name. #include lines in FILE are not followed; its
+# own include guard (#ifndef X, then #define X with no value) is skipped.
 #
-# Exit:   0 if every option is read; 1 if any is dead (each is listed with its header).
-#         Run from anywhere; paths are relative to the repo root.
+# Usage:  ./tools/optcheck/run.sh
+#         ./tools/optcheck/run.sh --user app_ssf_opt.h [more.h ...]
+#
+# Exit:   0 if every option is read (user mode: every name is known); 1 if any is dead (user
+#         mode: unknown), each listed; 2 on a usage error. Paths in user mode are as given; the
+#         rest is relative to the repo root.
 
 set -u
 
 repo_root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+
+if [ "${1:-}" = --user ]; then
+    shift
+    [ $# -ge 1 ] || { echo "usage: $0 --user FILE [FILE ...]" >&2; exit 2; }
+    for f in "$@"; do
+        [ -r "$f" ] || { echo "[optcheck] cannot read $f" >&2; exit 2; }
+    done
+    # find, not git: an application's copy of SSF is often not a git checkout of its own
+    known=$(cd "$repo_root" && find . \( -path ./unittest -o -path ./.git \) -prune -o \
+            \( -name '*.c' -o -name '*.h' \) -type f -print | \
+            xargs grep -ohw 'SSF[A-Za-z0-9_]*' | sort -u)
+    [ -n "$known" ] || { echo "[optcheck] no SSF sources found under $repo_root" >&2; exit 2; }
+    # One line per #define of an SSF* name: file, line, name; then an unknown/total count
+    printf '%s\n' "$known" | awk '
+        NR == FNR { k[$0] = 1; next }
+        FNR == 1 { guard = "" }
+        /^[ \t]*#[ \t]*ifndef[ \t]/ { guard = $2; next }
+        {
+            g = guard; guard = ""
+            if (match($0, /^[ \t]*#[ \t]*define[ \t]+SSF[A-Za-z0-9_]*/) == 0) next
+            name = substr($0, RSTART, RLENGTH); sub(/^[ \t]*#[ \t]*define[ \t]+/, "", name)
+            # The file'"'"'s own include guard: #ifndef X then #define X with no value
+            if ((name == g) && ($0 ~ ("define[ \t]+" name "[ \t]*$"))) next
+            n++
+            if (name in k) next
+            bad++
+            best = ""; bd = 1e9
+            for (c in k) { d = dist(name, c); if (d < bd) { bd = d; best = c } }
+            hint = (bd <= 3) ? " (did you mean " best "?)" : ""
+            printf "[optcheck] unknown: %s:%d: %s%s\n", FILENAME, FNR, name, hint
+        }
+        function dist(a, b,    i, j, la, lb, p, q, x, cst) {
+            la = length(a); lb = length(b)
+            if (la - lb > 3 || lb - la > 3) return 99
+            for (j = 0; j <= lb; j++) p[j] = j
+            for (i = 1; i <= la; i++) {
+                q[0] = i
+                for (j = 1; j <= lb; j++) {
+                    cst = (substr(a, i, 1) == substr(b, j, 1)) ? 0 : 1
+                    x = p[j - 1] + cst
+                    if (p[j] + 1 < x) x = p[j] + 1
+                    if (q[j - 1] + 1 < x) x = q[j - 1] + 1
+                    q[j] = x
+                }
+                for (j = 0; j <= lb; j++) p[j] = q[j]
+            }
+            return p[lb]
+        }
+        END {
+            printf "[optcheck] %d user options, %d unknown: %s\n", n, bad, bad ? "fail" : "pass"
+            exit bad ? 1 : 0
+        }' - "$@"
+    exit $?
+fi
+
 cd "$repo_root" || exit 2
 
 ALLOW="SSF_MAIN_THREAD_WAKE_INIT SSF_MAIN_THREAD_WAKE_DEINIT SSF_MAIN_THREAD_WAKE_FD

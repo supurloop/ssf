@@ -185,8 +185,9 @@
 # Application option file (wip/opt_override_plan.txt): the build passes
 # -DSSF_CONFIG_USER_FILE pointing at userfile/ssfuser_opt.h, which sets one option per module
 # (and the cfg storage port macros) to a non-default value. An option SSF failed to guard is a
-# 'redefined' warning; userfile/check.c then asserts every value took effect. Runs the tests
-# of each module it changes:
+# 'redefined' warning; userfile/check.c then asserts every value took effect, and
+# tools/optcheck --user that every name it sets is one SSF reads. Runs the tests of each module
+# it changes:
 #
 #   userfile     SSF_CONFIG_USER_FILE "ssfuser_opt.h"
 #
@@ -424,6 +425,11 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
                   -e 's| -c [^ ]* -o [^ ]*| -fsyntax-only tools/config-matrix/userfile/check.c|')
         if ! (cd "$u" && eval "$chk") >> "$u/build.log" 2>&1; then
             echo "[$name] user option check failed (see $u/build.log)"; fail=1; continue
+        fi
+        # ... and every name it sets is one the library reads
+        if ! sh "$R/tools/optcheck/run.sh" --user "$u/tools/config-matrix/userfile/ssfuser_opt.h" \
+                >> "$u/build.log" 2>&1; then
+            echo "[$name] optcheck --user failed (see $u/build.log)"; fail=1; continue
         fi
     fi
     errs=$(grep -c ' error: ' "$u/build.log")

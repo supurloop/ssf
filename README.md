@@ -154,6 +154,10 @@ replace of the SSF tree with no merge. Without the `-D` every default applies.
 
 - Each module's options are in the Configuration table of its doc. Values marked derived are
   computed from others; do not set them.
+- A misspelled option, or one a newer SSF renamed or dropped, is silently ignored by the build.
+  [`tools/optcheck/run.sh`](tools/optcheck/run.sh) `--user app_ssf_opt.h` lists every `SSF*`
+  name your file defines that SSF does not read, with the closest known name; run it after
+  each SSF update.
 - Port code replaces a whole group: define the first macro and SSF skips its own block, so the
   rest of the group must be defined too.
 

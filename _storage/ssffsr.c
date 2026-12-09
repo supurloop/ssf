@@ -49,10 +49,12 @@
 #include "ssffssim.h"
 #define SSF_FSR_PORT_READ(ctx, offset, buf, len) SSFFSSimRead(ctx, offset, buf, len)
 #define SSF_FSR_PORT_PROGRAM(ctx, offset, data, len) SSFFSSimProgram(ctx, offset, data, len)
-#define SSF_FSR_PORT_ERASE(ctx, offset) SSFFSSimErase(ctx, offset)
+#define SSF_FSR_PORT_ERASE_START(ctx, offset) SSFFSSimEraseStart(ctx, offset)
+#define SSF_FSR_PORT_IS_BUSY(ctx) SSFFSSimIsBusy(ctx)
 #endif /* SSF_FSR_ENABLE_STORAGE_SIM */
-#if !defined(SSF_FSR_PORT_READ) || !defined(SSF_FSR_PORT_PROGRAM) || !defined(SSF_FSR_PORT_ERASE)
-#error SSF_FSR_ENABLE_STORAGE_SIM is 0: define SSF_FSR_PORT_READ, _PROGRAM and _ERASE.
+#if !defined(SSF_FSR_PORT_READ) || !defined(SSF_FSR_PORT_PROGRAM) || \
+    !defined(SSF_FSR_PORT_ERASE_START) || !defined(SSF_FSR_PORT_IS_BUSY)
+#error SSF_FSR_ENABLE_STORAGE_SIM is 0: define the four SSF_FSR_PORT_ macros.
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
@@ -261,7 +263,7 @@ static bool _SSFFSRProgramVerify(void *ctx, uint32_t offset, const uint8_t *data
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sector i was erased and reads back fully erased.                              */
+/* Returns true if sector i was erased and reads back fully erased (D116).                       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSREraseVerify(void *ctx, uint16_t i)
 {
@@ -269,7 +271,7 @@ static bool _SSFFSREraseVerify(void *ctx, uint16_t i)
     uint32_t done;
     size_t chunk;
 
-    if (SSF_FSR_PORT_ERASE(ctx, SSF_FSR_SECTOR_OFFSET(i)) == false) return false;
+    if (SSF_FSR_PORT_ERASE_START(ctx, SSF_FSR_SECTOR_OFFSET(i)) == false) return false;
     for (done = 0; done < SSF_FSR_SECTOR_SIZE; done += (uint32_t)chunk)
     {
         chunk = SSF_MIN((size_t)(SSF_FSR_SECTOR_SIZE - done), sizeof(work));

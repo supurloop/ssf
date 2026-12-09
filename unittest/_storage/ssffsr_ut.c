@@ -3940,6 +3940,80 @@ static void _SSFFSRUTRecordDBC(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests the record log interface.                                                          */
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the folded outcomes of a stream workload with busy erases; counters out (FS-M12).     */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSRUTBusyWorkload(uint32_t busy, SSFFSSimCounters_t *counters)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    size_t len;
+    uint32_t fold = 0;
+    uint32_t n;
+    uint32_t count;
+
+    _SSFFSRUTSimInit();
+    SSFFSSimSetEraseBusy(&_ssfFSRUTSim, busy);
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKeyOpt,
+                            (_ssfFSRUTKeyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
+                            (_ssfFSRUTKeyOpt == NULL) ? NULL : _ssfFSRUTSalt, NULL));
+    memset(&vol, 0, sizeof(vol));
+    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+
+    /* About six roll-overs of maximum records, a service and a read now and then, one Reset */
+    count = (6u * SSF_FSR_SECTOR_SIZE) / SSF_FSR_MAX_RECORD;
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    for (n = 0; n < count; n++)
+    {
+        outcome = SSF_FSR_OUTCOME_MAX;
+        (void)_SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, true);
+        if ((n % 3u) == 2u)
+        {
+            outcome = SSF_FSR_OUTCOME_MAX;
+            len = 0;
+            (void)SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome);
+            fold = (fold * 31u) + (uint32_t)outcome + (uint32_t)len;
+            outcome = SSF_FSR_OUTCOME_MAX;
+            (void)SSFFSRService(&vol, 0, SSFFSRTell(&reader), &outcome);
+            fold = (fold * 31u) + (uint32_t)outcome;
+        }
+        if (n == (count / 2u))
+        {
+            outcome = SSF_FSR_OUTCOME_MAX;
+            (void)SSFFSRReset(&vol, &outcome);
+            fold = (fold * 31u) + (uint32_t)outcome;
+            SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+        }
+    }
+    SSFFSRUnmount(&vol);
+    SSFFSSimGetCounters(&_ssfFSRUTSim, counters);
+    return fold;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests erases in flight (D116): busy 3 matches busy 0, each erase a port wait (FS-M12).   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTEraseBusy(void)
+{
+    SSFFSSimCounters_t c0;
+    SSFFSSimCounters_t c3;
+    uint32_t fold0;
+    uint32_t fold3;
+
+    fold0 = _SSFFSRUTBusyWorkload(0, &c0);
+    memcpy(_ssfFSRUTSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTSnap));
+    fold3 = _SSFFSRUTBusyWorkload(3, &c3);
+    SSF_ASSERT(fold0 == fold3);
+    SSF_ASSERT(memcmp(_ssfFSRUTSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTSnap)) == 0);
+    SSF_ASSERT((c0.erases > 6u) && (c0.erases == c3.erases));
+    SSF_ASSERT((c0.programs == c3.programs) && (c0.reads == c3.reads));
+    SSF_ASSERT((c0.busyWaits == 0) && (c0.busyPolls == 0));
+    SSF_ASSERT((c3.busyWaits == c3.erases) && (c3.busyPolls == 0));
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 void SSFFSRUnitTest(void)
 {
     _SSFFSRUTHeaderCodec();
@@ -3959,6 +4033,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTThreads();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
     _SSFFSRUTDecayHead();
+    _SSFFSRUTEraseBusy();
     _ssfFSRUTCutCases = 0;
     _SSFFSRUTPowerCuts();
 #if SSF_FSR_ENABLE_ENCRYPTION == 1

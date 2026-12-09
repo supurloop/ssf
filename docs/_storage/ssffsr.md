@@ -265,13 +265,17 @@ example in `_opt/ssffsr_opt.h`):
 |-------|----------------------|
 | `bool SSF_FSR_PORT_READ(void *ctx, uint32_t offset, uint8_t *buf, size_t len)` | The read failed: bus error or uncorrectable ECC. |
 | `bool SSF_FSR_PORT_PROGRAM(void *ctx, uint32_t offset, const uint8_t *data, size_t len)` | The program failed. |
-| `bool SSF_FSR_PORT_ERASE(void *ctx, uint32_t offset)` | The erase failed. |
+| `bool SSF_FSR_PORT_ERASE_START(void *ctx, uint32_t offset)` | The erase could not start. |
+| `bool SSF_FSR_PORT_IS_BUSY(void *ctx)` | Returns `true` while an erase is in flight. |
 
 - `ctx` is the pointer given to Format and Mount; `offset` is within the volume (the port adds the
   base). Erase offsets are sector-aligned; program offsets and lengths are multiples of
   `SSF_FSR_PROGRAM_UNIT`.
-- Calls block until done; kick the watchdog in long erases. No verify is needed: the module reads
-  back every program and erase.
+- **The port decides what waits:** `ERASE_START` may return at once or erase before returning;
+  `READ` and `PROGRAM` must wait while the device is still erasing. A port with only a blocking
+  erase erases in `ERASE_START` and returns `false` from `IS_BUSY`.
+- Calls block for now: the blank check after each erase waits in the port's `READ`; kick the
+  watchdog in that wait. No verify is needed: the module reads back every program and erase.
 - **Split programs at page boundaries** on serial NOR; a program may be a whole record or header.
 - **Uncorrectable ECC must return `false`, not fault:** a cut can leave a unit with bad ECC that
   Mount must read past.
@@ -285,7 +289,9 @@ example in `_opt/ssffsr_opt.h`):
 /* In the port: an SPI NOR with 256-byte pages; ctx says where each volume starts. */
 bool AppNorRead(uint32_t addr, uint8_t *buf, size_t len);
 bool AppNorPageProgram(uint32_t addr, const uint8_t *data, size_t len);
-bool AppNorEraseSector(uint32_t addr);
+bool AppNorEraseSectorStart(uint32_t addr);  /* Issues the erase and returns */
+bool AppNorIsBusy(void);                     /* Status register busy bit */
+void AppWatchdogKick(void);
 
 #define APP_NOR_PAGE (256u)
 
@@ -294,8 +300,14 @@ typedef struct
     uint32_t base;                     /* Device address of the volume's first sector */
 } AppNorVolume_t;
 
+static void AppNorWaitIdle(void)
+{
+    while (AppNorIsBusy()) AppWatchdogKick();
+}
+
 bool AppNorPortRead(void *ctx, uint32_t offset, uint8_t *buf, size_t len)
 {
+    AppNorWaitIdle();
     return AppNorRead(((const AppNorVolume_t *)ctx)->base + offset, buf, len);
 }
 
@@ -304,6 +316,7 @@ bool AppNorPortProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t l
     uint32_t addr = ((const AppNorVolume_t *)ctx)->base + offset;
     size_t chunk;
 
+    AppNorWaitIdle();
     while (len > 0)
     {
         /* Never cross a page boundary */
@@ -317,15 +330,23 @@ bool AppNorPortProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t l
     return true;
 }
 
-bool AppNorPortErase(void *ctx, uint32_t offset)
+bool AppNorPortEraseStart(void *ctx, uint32_t offset)
 {
-    return AppNorEraseSector(((const AppNorVolume_t *)ctx)->base + offset);
+    AppNorWaitIdle();
+    return AppNorEraseSectorStart(((const AppNorVolume_t *)ctx)->base + offset);
+}
+
+bool AppNorPortIsBusy(void *ctx)
+{
+    (void)ctx;
+    return AppNorIsBusy();
 }
 
 /* And where ssffsr.c sees them, with SSF_FSR_ENABLE_STORAGE_SIM set to 0:
  *   #define SSF_FSR_PORT_READ(ctx, offset, buf, len) AppNorPortRead(ctx, offset, buf, len)
  *   #define SSF_FSR_PORT_PROGRAM(ctx, offset, data, len) AppNorPortProgram(ctx, offset, data, len)
- *   #define SSF_FSR_PORT_ERASE(ctx, offset) AppNorPortErase(ctx, offset)
+ *   #define SSF_FSR_PORT_ERASE_START(ctx, offset) AppNorPortEraseStart(ctx, offset)
+ *   #define SSF_FSR_PORT_IS_BUSY(ctx) AppNorPortIsBusy(ctx)
  * The same functions can be ssffs's SSF_FS_PORT_* macros; each volume passes its own
  * AppNorVolume_t as ctx.
  */

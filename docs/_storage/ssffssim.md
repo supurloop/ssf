@@ -27,7 +27,13 @@ injects power cuts, device failures, bit decay and read errors.
 - **Strict rules (trap via `SSF_REQUIRE`):** accesses stay inside the device; programs are
   program-unit aligned in offset and length and touch only `0xFF` (or decayed) bytes; erases
   are whole, aligned sectors. No pages: a program may be any length.
-- **Op:** one `SSFFSSimProgram()` or `SSFFSSimErase()` call. Fault hooks count ops, not reads.
+- **Op:** one `SSFFSSimProgram()` or `SSFFSSimEraseStart()` call. Fault hooks count ops, not
+  reads or busy polls.
+- **Erase in flight** ([`SSFFSSimSetEraseBusy()`](#ssffssimseterasebusy)): with busy polls N > 0
+  an erase start leaves the erase in flight; memory keeps its old contents until it completes.
+  `SSFFSSimIsBusy()` returns `true` N times, then completes it. A read, program or erase start
+  meanwhile completes it first (the port's wait) and counts one busy wait.
+  [`SSFFSSimCutNow()`](#ssffssimcutnow) cuts it. N = 0 (the default) erases at once.
 - **Power cuts** ([`SSFFSSimCutAt()`](#ssffssimcutat)), by kind:
 
   <a id="cuts"></a>
@@ -115,9 +121,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 2.0 KB | — | 580–600 B | — |
+| 2.4 KB | — | 580–600 B | — |
 
-- `SSFFSSim_t` is caller-owned: 208 bytes, plus the device memory and the optional
+- `SSFFSSim_t` is caller-owned: 240 bytes, plus the device memory and the optional
   erase-count array (4 bytes per sector).
 
 <a id="api-summary"></a>
@@ -134,9 +140,12 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFFSSimDeInit(sim)`](#ssffssimdeinit) | Release the instance |
 | [`bool SSFFSSimRead(ctx, offset, buf, len)`](#ssffssimread) | Port read |
 | [`bool SSFFSSimProgram(ctx, offset, data, len)`](#ssffssimprogram) | Port program |
-| [`bool SSFFSSimErase(ctx, offset)`](#ssffssimerase) | Port erase |
+| [`bool SSFFSSimEraseStart(ctx, offset)`](#ssffssimerasestart) | Port erase start |
+| [`bool SSFFSSimIsBusy(ctx)`](#ssffssimisbusy) | Port busy query |
+| [`void SSFFSSimSetEraseBusy(sim, polls)`](#ssffssimseterasebusy) | Leave erases in flight |
 | [`void SSFFSSimSetSeed(sim, seed, seedLen)`](#ssffssimsetseed) | Choose the torn-pattern sequence |
 | [`void SSFFSSimCutAt(sim, opIndex, kind)`](#ssffssimcutat) | Arm a power cut |
+| [`void SSFFSSimCutNow(sim, kind)`](#ssffssimcutnow) | Cut power now |
 | [`void SSFFSSimFailAt(sim, opIndex)`](#ssffssimfailat) | Arm a device failure |
 | [`void SSFFSSimPowerOn(sim)`](#ssffssimpoweron) | Restore power after a cut |
 | [`void SSFFSSimFlipBit(sim, offset, bit)`](#ssffssimflipbit) | Invert a stored bit |
@@ -151,7 +160,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |--------|------|-------------|
 | `SSFFSSim_t` | Struct | One simulated device; caller-owned, fields private |
 | `SSFFSSimCut_t` | Enum | Power-cut kind; see the [table](#cuts) |
-| `SSFFSSimCounters_t` | Struct | `reads`, `bytesRead`, `programs`, `bytesProgrammed`, `erases` |
+| `SSFFSSimCounters_t` | Struct | `reads`, `bytesRead`, `programs`, `bytesProgrammed`, `erases`, `busyPolls` (busy answers), `busyWaits` (accesses that first completed an erase) |
 
 <a id="function-reference"></a>
 
@@ -188,7 +197,7 @@ Creates an erased (`0xFF`) device over `mem`: power on, no faults armed, counter
 void SSFFSSimDeInit(SSFFSSim_t *sim);
 ```
 
-Deinitializes the instance; device memory is untouched.
+Deinitializes the instance; device memory is untouched. No erase may be in flight.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -235,23 +244,73 @@ Port program (`SSF_FS_PORT_PROGRAM`, `SSF_FSR_PORT_PROGRAM`), under the
 
 **Returns:** `true` if programmed; `false` on a cut ([effect](#cuts)), a failure or while off.
 
-<a id="ssffssimerase"></a>
+<a id="ssffssimerasestart"></a>
 
-### [↑](#functions) [`bool SSFFSSimErase()`](#functions)
+### [↑](#functions) [`bool SSFFSSimEraseStart()`](#functions)
 
 ```c
-bool SSFFSSimErase(void *ctx, uint32_t offset);
+bool SSFFSSimEraseStart(void *ctx, uint32_t offset);
 ```
 
-Port erase (`SSF_FS_PORT_ERASE`, `SSF_FSR_PORT_ERASE`): sets the sector to `0xFF` and clears
-its unreadable marks.
+Port erase start (`SSF_FS_PORT_ERASE_START`, `SSF_FSR_PORT_ERASE_START`): completes an erase in
+flight first, then sets the sector to `0xFF` and clears its unreadable marks, at once or, with
+busy polls set, when the erase completes.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctx` | in | `void *` | The `SSFFSSim_t *` |
 | `offset` | in | `uint32_t` | Sector-aligned byte offset |
 
-**Returns:** `true` if erased; `false` on a cut ([effect](#cuts)), a failure or while off.
+**Returns:** `true` if started; `false` on a cut ([effect](#cuts), at once), a failure or while
+off.
+
+<a id="ssffssimisbusy"></a>
+
+### [↑](#functions) [`bool SSFFSSimIsBusy()`](#functions)
+
+```c
+bool SSFFSSimIsBusy(void *ctx);
+```
+
+Port busy query (`SSF_FS_PORT_IS_BUSY`, `SSF_FSR_PORT_IS_BUSY`); not an op. The call after the
+last busy answer completes the erase.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `ctx` | in | `void *` | The `SSFFSSim_t *` |
+
+**Returns:** `true` while an erase is in flight; `false` otherwise or while off.
+
+<a id="ssffssimseterasebusy"></a>
+
+### [↑](#functions) [`void SSFFSSimSetEraseBusy()`](#functions)
+
+```c
+void SSFFSSimSetEraseBusy(SSFFSSim_t *sim, uint32_t polls);
+```
+
+Sets how many busy answers each later erase start leaves in flight.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `polls` | in | `uint32_t` | Busy answers per erase; 0 erases at once (the default) |
+
+**Returns:** nothing.
+
+```c
+/* True if a write left no erase for the port to wait on. */
+bool AppNoEraseWait(SSFFSSim_t *sim, SSFFSVol_t *vol)
+{
+    SSFFSSimCounters_t counters;
+
+    SSFFSSimSetEraseBusy(sim, 3u);
+    SSFFSSimResetCounters(sim);
+    (void)SSFFSWriteFile(vol, "cfg", (const uint8_t *)"x", 1u, NULL);
+    SSFFSSimGetCounters(sim, &counters);
+    return counters.busyWaits == 0;
+}
+```
 
 <a id="ssffssimsetseed"></a>
 
@@ -285,6 +344,24 @@ Arms a power cut at the `opIndex`-th op from now, replacing any armed cut.
 |-----------|-----------|------|-------------|
 | `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
 | `opIndex` | in | `uint32_t` | 0 = the next op |
+| `kind` | in | `SSFFSSimCut_t` | [Cut kind](#cuts) |
+
+**Returns:** nothing.
+
+<a id="ssffssimcutnow"></a>
+
+### [↑](#functions) [`void SSFFSSimCutNow()`](#functions)
+
+```c
+void SSFFSSimCutNow(SSFFSSim_t *sim, SSFFSSimCut_t kind);
+```
+
+Cuts power now, between ops: an erase in flight takes the [erase effect](#cuts) of `kind`
+(it was counted at its start). The device stays off until `SSFFSSimPowerOn()`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
 | `kind` | in | `SSFFSSimCut_t` | [Cut kind](#cuts) |
 
 **Returns:** nothing.

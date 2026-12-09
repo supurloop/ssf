@@ -105,6 +105,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              D117 (a), D119 (b), D121 (a) approved 2026-12-09; D118, D120 superseded.
              FS-M12 detailed plan written 2026-12-09 (section 33); D122 (a), D123 (a)
              approved 2026-12-09.
+             FS-M12 done 2026-12-09 (33.5).
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -4242,3 +4243,33 @@ D123 Cutting power while an erase is in flight.
   ssffs and ssffsr row; cross --ssffs and --ssffsr; ASan/UBSan; build-arm.sh clean;
   docs port tables, examples and the ssffssim function reference updated; doccheck
   passes; ssffs/ssffsr flash and RAM unchanged (ranges.py), ssffssim figures recorded.
+
+33.5 Results (2026-12-09)
+  - ssffssim: SSFFSSimErase renamed SSFFSSimEraseStart; SSFFSSimIsBusy,
+    SSFFSSimSetEraseBusy, SSFFSSimCutNow; busyPolls and busyWaits counters; READ, PROGRAM
+    and EraseStart finish an erase in flight first (_SSFFSSimWait); memory changes at
+    completion (D122); DeInit requires no erase in flight. Erase effect and tear code
+    factored into _SSFFSSimEraseApply / _SSFFSSimEraseTear (shared by op-index cuts and
+    CutNow, so their torn patterns match for the same seed state).
+  - ssffs, ssffsr: PORT_ERASE replaced by PORT_ERASE_START + PORT_IS_BUSY (all four
+    macros required with the simulator off); _SSFFSEraseVerify / _SSFFSREraseVerify start
+    the erase and the blank check's reads wait in the port. IS_BUSY is not used yet.
+  - Tests: _SSFFSSimUTBusy (P 1 and 16; red first: did not compile). _SSFFSUTEraseBusy and
+    _SSFFSRUTEraseBusy run one workload at busy 0 and busy 3: same outcomes, flash, reads,
+    programs and erases; busyWaits == erases at busy 3 (the FS-M13 / SS-M09 baseline).
+  - Docs: port tables and SPI NOR examples (ERASE_START, IS_BUSY, the wait in READ/PROGRAM)
+    in ssffs.md and ssffsr.md; ssffssim.md: erase-in-flight note, four function entries,
+    counters; Resources 2.0 -> 2.4 KB, SSFFSSim_t 208 -> 240 B (README row too).
+  - Tool fix: features.sh's SSF_FS_PROGRAM_UNIT edit check expected the -D at the end of
+    the cflags line, which SS-V04's continuation line broke (fsp2/fsp4/fsp8/fswb1 reported
+    "option edit did not apply" before this change too); the check now accepts " $".
+  Figures (Cortex-M4 -Os, ranges.py default / min / max): ssffs 10,899 / 10,819 / 11,797
+    and ssffsr 5,574 / 5,574 / 6,755 B flash, stacks unchanged; ssffssim 2,078 ->
+    2,448 / 2,432 / 2,448 B flash, stack unchanged (600 / 584 / 600 B).
+  Checks: ssffssim, ssffs and ssffsr unit tests at P = 16 and P = 1, plain and ASan/UBSan;
+    all 26 features.sh ssffs/ssffsr rows (13 fs, thread0, 12 fsr; 0 warnings); cross
+    --ssffs and --ssffsr, 12 targets each; build-arm.sh as before (3 POSIX socket files;
+    the cortex-m0plus -Wdisabled-optimization note in ssfx509_ut.c is unrelated);
+    doccheck 61 blocks and linkcheck pass on the three docs.
+  Timing (CPU, not a quiet machine): ssffs P = 16 3.32 s, P = 1 3.68 s; ssffsr P = 16
+    0.36 s, P = 1 3.20 s; ssffssim < 0.01 s.

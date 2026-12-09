@@ -378,7 +378,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
             nf=$d/unittest/$ninja_file
             sed -i.bak "s/^\(cflags = .*\)-DSSF_FS_PROGRAM_UNIT=16/\1-DSSF_FS_PROGRAM_UNIT=$val/" "$nf" &&
                 rm -f "$nf.bak"
-            grep -q "^cflags = .*-DSSF_FS_PROGRAM_UNIT=$val\$" "$nf" || bad="$bad $mac"
+            grep -q "^cflags = .*-DSSF_FS_PROGRAM_UNIT=$val\( \|\$\)" "$nf" || bad="$bad $mac"
             continue
         fi
         # ... and ssffsr's program unit, sector size and record maximum (on the line after)

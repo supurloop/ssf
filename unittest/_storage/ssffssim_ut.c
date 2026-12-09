@@ -187,16 +187,16 @@ static void _SSFFSSimUTRules(size_t pu)
     SSF_ASSERT_TEST(SSFFSSimRead(&sim, SSF_FS_SIM_UT_MEM_SIZE - 1u, buf, 2));
     SSF_ASSERT_TEST(SSFFSSimRead(&sim, 0, NULL, 2));
     SSF_ASSERT_TEST(SSFFSSimRead(&sim, 0, buf, 0));
-    SSF_ASSERT_TEST(SSFFSSimErase(&sim, 1));
-    SSF_ASSERT_TEST(SSFFSSimErase(&sim, SSF_FS_SIM_UT_MEM_SIZE));
+    SSF_ASSERT_TEST(SSFFSSimEraseStart(&sim, 1));
+    SSF_ASSERT_TEST(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_MEM_SIZE));
 
     /* Erase restores 0xFF to one sector only and counts per sector */
     SSF_ASSERT(SSFFSSimProgram(&sim, SSF_FS_SIM_UT_SECTOR_SIZE, data, 32));
-    SSF_ASSERT(SSFFSSimErase(&sim, 0));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
     SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu));
     SSF_ASSERT(memcmp(&_ssfFSSimUTMem[SSF_FS_SIM_UT_SECTOR_SIZE], data, 32) == 0);
-    SSF_ASSERT(SSFFSSimErase(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
-    SSF_ASSERT(SSFFSSimErase(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
     SSF_ASSERT((_ssfFSSimUTEraseCounts[0] == 1) && (_ssfFSSimUTEraseCounts[1] == 2));
     SSF_ASSERT((_ssfFSSimUTEraseCounts[2] == 0) && (_ssfFSSimUTEraseCounts[3] == 0));
 
@@ -236,11 +236,11 @@ static void _SSFFSSimUTFaults(size_t pu)
     SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[64], 16, 0xffu));
     SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 8) == false);
     SSF_ASSERT(SSFFSSimProgram(&sim, 128, zeros, 16) == false);
-    SSF_ASSERT(SSFFSSimErase(&sim, 0) == false);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
     SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, 16, 0x00u));
     SSFFSSimPowerOn(&sim);
     SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, 16));
-    SSF_ASSERT(SSFFSSimErase(&sim, 0));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
     SSFFSSimDeInit(&sim);
 
     /* Torn program clears a seeded subset of the bits the op would clear */
@@ -269,12 +269,12 @@ static void _SSFFSSimUTFaults(size_t pu)
     for (i = 0; i < SSF_FS_SIM_UT_SECTOR_SIZE; i += (uint32_t)sizeof(zeros))
     { SSF_ASSERT(SSFFSSimProgram(&sim, i, zeros, sizeof(zeros))); }
     SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_TORN);
-    SSF_ASSERT(SSFFSSimErase(&sim, 0) == false);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
     SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu) == false);
     SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0x00u) == false);
     SSF_ASSERT(_ssfFSSimUTEraseCounts[0] == 1);
     SSFFSSimPowerOn(&sim);
-    SSF_ASSERT(SSFFSSimErase(&sim, 0));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
     SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu));
     SSFFSSimDeInit(&sim);
 
@@ -294,7 +294,7 @@ static void _SSFFSSimUTFaults(size_t pu)
     for (i = 0; i < SSF_FS_SIM_UT_SECTOR_SIZE; i += (uint32_t)sizeof(zeros))
     { SSF_ASSERT(SSFFSSimProgram(&sim, i, zeros, sizeof(zeros))); }
     SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_SPARSE);
-    SSF_ASSERT(SSFFSSimErase(&sim, 0) == false);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
     SSF_ASSERT(_SSFFSSimUTBits(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE) ==
                (SSF_FS_SIM_UT_SECTOR_SIZE / 64u));
     for (i = 0; i < SSF_FS_SIM_UT_SECTOR_SIZE; i += 64u)
@@ -306,7 +306,7 @@ static void _SSFFSSimUTFaults(size_t pu)
     _SSFFSSimUTInit(&sim, pu);
     SSFFSSimFailAt(&sim, 1);
     SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, 16));
-    SSF_ASSERT(SSFFSSimErase(&sim, SSF_FS_SIM_UT_SECTOR_SIZE) == false);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE) == false);
     SSF_ASSERT(_ssfFSSimUTEraseCounts[1] == 0);
     SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, 16));
     SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 8));
@@ -329,10 +329,10 @@ static void _SSFFSSimUTFaults(size_t pu)
     SSF_ASSERT((_ssfFSSimUTMem[64] == 0x07u) && _SSFFSSimUTAllEqual(&_ssfFSSimUTMem[65], pu - 1u,
                                                                      0x0fu));
     SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 64, zeros, pu));
-    SSF_ASSERT(SSFFSSimErase(&sim, 0));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
     _ssfFSSimUTMem[64] = 0xf7u;
     SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 64, zeros, pu));
-    SSF_ASSERT(SSFFSSimErase(&sim, 0));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
     SSFFSSimFlipBit(&sim, 64, 3);
     SSFFSSimFailAt(&sim, 0);
     SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, pu) == false);
@@ -340,7 +340,7 @@ static void _SSFFSSimUTFaults(size_t pu)
     SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, pu) == false);
     SSFFSSimPowerOn(&sim);
     SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, pu));
-    SSF_ASSERT(SSFFSSimErase(&sim, 0));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
     SSFFSSimFlipBit(&sim, 1, 0);
     SSFFSSimFlipBit(&sim, 1, 1);
     SSFFSSimFlipBit(&sim, 1, 1);
@@ -360,7 +360,7 @@ static void _SSFFSSimUTFaults(size_t pu)
     for (i = 1; i < SSF_FS_SIM_MAX_UNREADABLE; i++)
     { SSF_ASSERT(SSFFSSimSetUnreadable(&sim, SSF_FS_SIM_UT_SECTOR_SIZE + (i * 16u))); }
     SSF_ASSERT(SSFFSSimSetUnreadable(&sim, 2u * SSF_FS_SIM_UT_SECTOR_SIZE) == false);
-    SSF_ASSERT(SSFFSSimErase(&sim, 0));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
     SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, (4u * pu) + 1u));
     SSF_ASSERT(SSFFSSimSetUnreadable(&sim, 2u * SSF_FS_SIM_UT_SECTOR_SIZE));
     SSF_ASSERT_TEST(SSFFSSimSetUnreadable(&sim, SSF_FS_SIM_UT_MEM_SIZE));
@@ -376,6 +376,196 @@ static void _SSFFSSimUTFaults(size_t pu)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Programs zeros over sector i of the unit test memory.                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTZeroSector(SSFFSSim_t *sim, uint32_t i)
+{
+    uint8_t zeros[64];
+    uint32_t k;
+
+    memset(zeros, 0, sizeof(zeros));
+    for (k = 0; k < SSF_FS_SIM_UT_SECTOR_SIZE; k += (uint32_t)sizeof(zeros))
+    {
+        SSF_ASSERT(SSFFSSimProgram(sim, (i * SSF_FS_SIM_UT_SECTOR_SIZE) + k, zeros,
+                                   sizeof(zeros)));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests an erase in flight (D122, D123): busy polls, the port's wait and cuts.            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTBusy(size_t pu)
+{
+    SSFFSSim_t sim;
+    SSFFSSimCounters_t counters;
+    uint8_t zeros[64];
+    uint8_t buf[16];
+    uint8_t first[SSF_FS_SIM_UT_SECTOR_SIZE];
+    uint32_t i;
+
+    memset(zeros, 0, sizeof(zeros));
+
+    /* Busy 0 (the default): the erase takes effect at the start, nothing is in flight */
+    _SSFFSSimUTInit(&sim, pu);
+    _SSFFSSimUTZeroSector(&sim, 0);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.erases == 1) && (counters.busyPolls == 0) && (counters.busyWaits == 0));
+    SSFFSSimDeInit(&sim);
+
+    /* Busy 3: memory keeps its contents until the last busy poll completes the erase (D122) */
+    _SSFFSSimUTInit(&sim, pu);
+    _SSFFSSimUTZeroSector(&sim, 1);
+    SSFFSSimSetEraseBusy(&sim, 3);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT(_ssfFSSimUTEraseCounts[1] == 1);
+    for (i = 0; i < 3u; i++)
+    {
+        SSF_ASSERT(SSFFSSimIsBusy(&sim));
+        SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[SSF_FS_SIM_UT_SECTOR_SIZE],
+                                       SSF_FS_SIM_UT_SECTOR_SIZE, 0x00u));
+    }
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[SSF_FS_SIM_UT_SECTOR_SIZE],
+                                   SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.erases == 1) && (counters.busyPolls == 3) && (counters.busyWaits == 0));
+    SSF_ASSERT(_ssfFSSimUTEraseCounts[1] == 1);
+    SSFFSSimResetCounters(&sim);
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.busyPolls == 0) && (counters.busyWaits == 0));
+    SSFFSSimDeInit(&sim);
+
+    /* The port's wait: a read, a program and an erase start each finish an erase in flight */
+    _SSFFSSimUTInit(&sim, pu);
+    _SSFFSSimUTZeroSector(&sim, 0);
+    SSFFSSimSetEraseBusy(&sim, 5);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(buf, sizeof(buf), 0xffu));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, 16));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, 16, 0x00u));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[16], SSF_FS_SIM_UT_SECTOR_SIZE - 16u, 0xffu));
+    _SSFFSSimUTZeroSector(&sim, 2);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 2u * SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[2u * SSF_FS_SIM_UT_SECTOR_SIZE],
+                                   SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, 16, 0x00u));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim));
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.erases == 4) && (counters.busyWaits == 3) && (counters.busyPolls == 1));
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu));
+    SSFFSSimDeInit(&sim);
+
+    /* Polls do not advance the cut or fail countdowns */
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimSetEraseBusy(&sim, 2);
+    SSFFSSimCutAt(&sim, 1, SSF_FS_SIM_CUT_CLEAN);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, 16) == false);
+    SSFFSSimPowerOn(&sim);
+    SSFFSSimFailAt(&sim, 1);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, 16) == false);
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    SSFFSSimDeInit(&sim);
+
+    /* An op-index cut or failure on the start acts at once, as with busy 0: nothing in flight */
+    _SSFFSSimUTInit(&sim, pu);
+    _SSFFSSimUTZeroSector(&sim, 0);
+    SSFFSSimSetEraseBusy(&sim, 4);
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_TORN);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0x00u) == false);
+    memcpy(first, _ssfFSSimUTMem, sizeof(first));
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    SSFFSSimFailAt(&sim, 0);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    SSF_ASSERT(memcmp(first, _ssfFSSimUTMem, sizeof(first)) == 0);
+    SSFFSSimDeInit(&sim);
+
+    /* CutNow tears an erase in flight as an op-index erase cut of the same kind (D123) */
+    _SSFFSSimUTInit(&sim, pu);
+    _SSFFSSimUTZeroSector(&sim, 0);
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_TORN);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
+    memcpy(first, _ssfFSSimUTMem, sizeof(first));
+    SSFFSSimDeInit(&sim);
+    _SSFFSSimUTInit(&sim, pu);
+    _SSFFSSimUTZeroSector(&sim, 0);
+    SSFFSSimSetEraseBusy(&sim, 4);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim));
+    SSFFSSimCutNow(&sim, SSF_FS_SIM_CUT_TORN);
+    SSF_ASSERT(memcmp(first, _ssfFSSimUTMem, sizeof(first)) == 0);
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)) == false);
+    SSF_ASSERT(_ssfFSSimUTEraseCounts[0] == 1);
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.erases == 1) && (counters.busyWaits == 0));
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)));
+    SSFFSSimDeInit(&sim);
+
+    /* CutNow SPARSE: one bit per 64 bytes set to 1; CLEAN: the sector is unchanged */
+    _SSFFSSimUTInit(&sim, pu);
+    _SSFFSSimUTZeroSector(&sim, 0);
+    SSFFSSimSetEraseBusy(&sim, 1);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSFFSSimCutNow(&sim, SSF_FS_SIM_CUT_SPARSE);
+    SSF_ASSERT(_SSFFSSimUTBits(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE) ==
+               (SSF_FS_SIM_UT_SECTOR_SIZE / 64u));
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    _SSFFSSimUTZeroSector(&sim, 0);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSFFSSimCutNow(&sim, SSF_FS_SIM_CUT_CLEAN);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0x00u));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
+    SSFFSSimPowerOn(&sim);
+    SSFFSSimDeInit(&sim);
+
+    /* CutNow with nothing in flight only powers off */
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimCutNow(&sim, SSF_FS_SIM_CUT_TORN);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_MEM_SIZE, 0xffu));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, 16) == false);
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, 16));
+
+    /* Argument contracts; DeInit with an erase in flight */
+    SSF_ASSERT_TEST(SSFFSSimSetEraseBusy(NULL, 1));
+    SSF_ASSERT_TEST(SSFFSSimIsBusy(NULL));
+    SSF_ASSERT_TEST(SSFFSSimCutNow(NULL, SSF_FS_SIM_CUT_CLEAN));
+    SSF_ASSERT_TEST(SSFFSSimCutNow(&sim, SSF_FS_SIM_CUT_MAX));
+    SSF_ASSERT_TEST(SSFFSSimCutNow(&sim, SSF_FS_SIM_CUT_MIN));
+    SSFFSSimSetEraseBusy(&sim, 1);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT_TEST(SSFFSSimDeInit(&sim));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim));
+    SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+    SSFFSSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests the strict NOR flash simulator.                                                    */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimUnitTest(void)
@@ -385,5 +575,7 @@ void SSFFSSimUnitTest(void)
     _SSFFSSimUTRules(16);
     _SSFFSSimUTFaults(1);
     _SSFFSSimUTFaults(16);
+    _SSFFSSimUTBusy(1);
+    _SSFFSSimUTBusy(16);
 }
 #endif /* SSF_CONFIG_FSSIM_UNIT_TEST */

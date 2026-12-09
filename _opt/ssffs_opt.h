@@ -64,14 +64,15 @@ extern "C" {
 #define SSF_FS_ENDURANCE_TEST       (0u)
 #endif
 
-/* 1 to use the ssffssim NOR simulator as the port, 0 to define SSF_FS_PORT_READ/PROGRAM/ERASE */
+/* 1 to use the ssffssim NOR simulator as the port, 0 to define the SSF_FS_PORT_ macros */
 #ifndef SSF_FS_ENABLE_STORAGE_SIM
 #define SSF_FS_ENABLE_STORAGE_SIM   (1u)
 #endif
 #if SSF_FS_ENABLE_STORAGE_SIM == 0
 /* bool SSF_FS_PORT_READ(void *ctx, uint32_t offset, uint8_t *buf, size_t len)            */
 /* bool SSF_FS_PORT_PROGRAM(void *ctx, uint32_t offset, const uint8_t *data, size_t len)  */
-/* bool SSF_FS_PORT_ERASE(void *ctx, uint32_t offset)                                     */
+/* bool SSF_FS_PORT_ERASE_START(void *ctx, uint32_t offset): false on failure             */
+/* bool SSF_FS_PORT_IS_BUSY(void *ctx): true while erasing; READ/PROGRAM wait             */
 #endif
 
 /* Most unreadable units one ssffssim instance can simulate at once */

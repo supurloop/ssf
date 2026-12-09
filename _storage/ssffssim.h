@@ -65,6 +65,8 @@ typedef struct
     uint64_t programs;
     uint64_t bytesProgrammed;
     uint64_t erases;
+    uint64_t busyPolls;                /* SSFFSSimIsBusy() calls that returned true */
+    uint64_t busyWaits;                /* Accesses that first finished an erase in flight */
 } SSFFSSimCounters_t;
 
 /* Caller allocated; fields are private to ssffssim */
@@ -88,6 +90,10 @@ typedef struct
     uint16_t unreadableCount;
     uint32_t decayed[SSF_FS_SIM_MAX_DECAYED];
     uint16_t decayedCount;
+    uint32_t eraseBusy;                /* Busy polls each erase start leaves in flight */
+    uint32_t busyRemaining;
+    uint32_t busyOffset;               /* Sector offset of the erase in flight */
+    bool isErasing;
     uint32_t magic;
 } SSFFSSim_t;
 
@@ -99,9 +105,12 @@ void SSFFSSimInit(SSFFSSim_t *sim, uint8_t *mem, size_t memSize, uint16_t sector
 void SSFFSSimDeInit(SSFFSSim_t *sim);
 bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *buf, size_t len);
 bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
-bool SSFFSSimErase(void *ctx, uint32_t offset);
+bool SSFFSSimEraseStart(void *ctx, uint32_t offset);
+bool SSFFSSimIsBusy(void *ctx);
+void SSFFSSimSetEraseBusy(SSFFSSim_t *sim, uint32_t polls);
 void SSFFSSimSetSeed(SSFFSSim_t *sim, const uint8_t *seed, size_t seedLen);
 void SSFFSSimCutAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimCut_t kind);
+void SSFFSSimCutNow(SSFFSSim_t *sim, SSFFSSimCut_t kind);
 void SSFFSSimFailAt(SSFFSSim_t *sim, uint32_t opIndex);
 void SSFFSSimPowerOn(SSFFSSim_t *sim);
 void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);

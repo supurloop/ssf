@@ -210,20 +210,25 @@ bool AppSecureFSStart(SSFFSVol_t *vol, void *flashCtx, const uint8_t key[SSF_FS_
 ## [↑](#ssffs--power-fail-safe-flash-file-system) Porting
 
 By default the module runs on [`ssffssim`](ssffssim.md), a RAM NOR simulator. On a target, set
-`SSF_FS_ENABLE_STORAGE_SIM` to `0` and define three macros where `ssffs.c` sees them (for
+`SSF_FS_ENABLE_STORAGE_SIM` to `0` and define four macros where `ssffs.c` sees them (for
 example in `_opt/ssffs_opt.h`):
 
 | Macro | Returns `false` when |
 |-------|----------------------|
 | `bool SSF_FS_PORT_READ(void *ctx, uint32_t offset, uint8_t *buf, size_t len)` | The read failed: bus error or uncorrectable ECC |
 | `bool SSF_FS_PORT_PROGRAM(void *ctx, uint32_t offset, const uint8_t *data, size_t len)` | The program failed |
-| `bool SSF_FS_PORT_ERASE(void *ctx, uint32_t offset)` | The erase failed |
+| `bool SSF_FS_PORT_ERASE_START(void *ctx, uint32_t offset)` | The erase could not start |
+| `bool SSF_FS_PORT_IS_BUSY(void *ctx)` | Returns `true` while an erase is in flight |
 
 - **`ctx`** is the pointer given to `SSFFSFormat()` and `SSFFSMount()`.
 - **`offset`** is relative to the volume, `0` to `sectorCount x SSF_FS_SECTOR_SIZE - 1`; the
   port adds the base address. Erases are sector-aligned; programs are multiples of
   `SSF_FS_PROGRAM_UNIT` in offset and length.
-- **Calls block** until done; kick the watchdog inside long erases.
+- **The port decides what waits:** `ERASE_START` may return at once or erase before
+  returning; `READ` and `PROGRAM` must wait while the device is still erasing. A port with
+  only a blocking erase erases in `ERASE_START` and returns `false` from `IS_BUSY`.
+- **Calls block** for now: the blank check after each erase waits in the port's `READ`. Kick
+  the watchdog in that wait.
 - **Split programs at page boundaries** on serial NOR whose page program wraps.
 - **ECC errors must return `false`, not fault:** a cut can leave a unit with bad ECC that Mount
   must read past.
@@ -238,14 +243,22 @@ example in `_opt/ssffs_opt.h`):
 /* In the port: the volume starts at APP_FS_BASE on an SPI NOR with 256-byte pages. */
 bool AppNorRead(uint32_t addr, uint8_t *buf, size_t len);
 bool AppNorPageProgram(uint32_t addr, const uint8_t *data, size_t len);
-bool AppNorEraseSector(uint32_t addr);
+bool AppNorEraseSectorStart(uint32_t addr);  /* Issues the erase and returns */
+bool AppNorIsBusy(void);                     /* Status register busy bit */
+void AppWatchdogKick(void);
 
 #define APP_FS_BASE (0x00100000ul)
 #define APP_NOR_PAGE (256u)
 
+static void AppNorWaitIdle(void)
+{
+    while (AppNorIsBusy()) AppWatchdogKick();
+}
+
 bool AppFSPortRead(void *ctx, uint32_t offset, uint8_t *buf, size_t len)
 {
     (void)ctx;
+    AppNorWaitIdle();
     return AppNorRead(APP_FS_BASE + offset, buf, len);
 }
 
@@ -255,6 +268,7 @@ bool AppFSPortProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t le
     size_t chunk;
 
     (void)ctx;
+    AppNorWaitIdle();
     while (len > 0)
     {
         chunk = APP_NOR_PAGE - (addr % APP_NOR_PAGE);
@@ -267,16 +281,24 @@ bool AppFSPortProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t le
     return true;
 }
 
-bool AppFSPortErase(void *ctx, uint32_t offset)
+bool AppFSPortEraseStart(void *ctx, uint32_t offset)
 {
     (void)ctx;
-    return AppNorEraseSector(APP_FS_BASE + offset);
+    AppNorWaitIdle();
+    return AppNorEraseSectorStart(APP_FS_BASE + offset);
+}
+
+bool AppFSPortIsBusy(void *ctx)
+{
+    (void)ctx;
+    return AppNorIsBusy();
 }
 
 /* And where ssffs.c sees them, with SSF_FS_ENABLE_STORAGE_SIM set to 0:
  *   #define SSF_FS_PORT_READ(ctx, offset, buf, len) AppFSPortRead(ctx, offset, buf, len)
  *   #define SSF_FS_PORT_PROGRAM(ctx, offset, data, len) AppFSPortProgram(ctx, offset, data, len)
- *   #define SSF_FS_PORT_ERASE(ctx, offset) AppFSPortErase(ctx, offset)
+ *   #define SSF_FS_PORT_ERASE_START(ctx, offset) AppFSPortEraseStart(ctx, offset)
+ *   #define SSF_FS_PORT_IS_BUSY(ctx) AppFSPortIsBusy(ctx)
  */
 ```
 

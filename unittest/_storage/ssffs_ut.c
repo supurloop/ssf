@@ -2888,6 +2888,69 @@ static void _SSFFSUTWorkload(uint16_t sectorCount, uint32_t seedValue, bool isRe
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the folded outcomes of a 4-sector workload with busy erases; counters out (FS-M12).   */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSUTBusyWorkload(uint32_t busy, SSFFSSimCounters_t *counters)
+{
+    static const char *names[3] = { "a", "bb", "ccc" };
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint32_t fold = 0;
+    uint16_t n;
+    bool more;
+
+    _SSFFSUTSimInit();
+    SSFFSSimSetEraseBusy(&_ssfFSUTSim, busy);
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, 4, _ssfFSUTKeyOpt, SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt),
+                           NULL));
+    SSF_ASSERT(_SSFFSUTMount(&vol, 4, &outcome));
+    for (n = 0; n < 40u; n++)
+    {
+        outcome = SSF_FS_OUTCOME_MAX;
+        if ((n % 7u) == 6u) (void)SSFFSRemove(&vol, names[n % 3u], &outcome);
+        else
+        {
+            (void)SSFFSWriteFile(&vol, names[n % 3u], _SSFFSUTPattern(900u + (n * 37u),
+                                                                     (uint8_t)n),
+                                 900u + (n * 37u), &outcome);
+        }
+        fold = (fold * 31u) + (uint32_t)outcome;
+        if ((n % 5u) == 4u)
+        {
+            outcome = SSF_FS_OUTCOME_MAX;
+            more = false;
+            (void)SSFFSReclaim(&vol, &more, &outcome);
+            fold = (fold * 31u) + (uint32_t)outcome + (more ? 100u : 0u);
+        }
+    }
+    SSF_ASSERT(_SSFFSCheckForTest(&vol));
+    SSFFSUnmount(&vol);
+    SSFFSSimGetCounters(&_ssfFSUTSim, counters);
+    return fold;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests erases in flight (D116): busy 3 matches busy 0, each erase a port wait (FS-M12).   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTEraseBusy(void)
+{
+    SSFFSSimCounters_t c0;
+    SSFFSSimCounters_t c3;
+    uint32_t fold0;
+    uint32_t fold3;
+
+    fold0 = _SSFFSUTBusyWorkload(0, &c0);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+    fold3 = _SSFFSUTBusyWorkload(3, &c3);
+    SSF_ASSERT(fold0 == fold3);
+    SSF_ASSERT(memcmp(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap)) == 0);
+    SSF_ASSERT((c0.erases > 4u) && (c0.erases == c3.erases));
+    SSF_ASSERT((c0.programs == c3.programs) && (c0.reads == c3.reads));
+    SSF_ASSERT((c0.busyWaits == 0) && (c0.busyPolls == 0));
+    SSF_ASSERT((c3.busyWaits == c3.erases) && (c3.busyPolls == 0));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests maxWriteBytes exactness from fragmented states (D82, D88) and random workloads.    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTReclaimSpace(void)
@@ -4760,6 +4823,7 @@ void SSFFSUnitTest(void)
 #endif
 #if SSF_FS_UT_STD
     _SSFFSUTReclaimSpace();
+    _SSFFSUTEraseBusy();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_WORK_64
     SSF_ASSERT(_SSFFSUTPowerCuts(NULL) > 600u);   /* Plain data is one program per extent, D110 */

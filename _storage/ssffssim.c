@@ -163,6 +163,74 @@ static bool _SSFFSSimIsUnreadable(const SSFFSSim_t *sim, uint32_t offset, size_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Sets the sector at offset to 0xFF and clears its unreadable marks and decayed bytes.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimEraseApply(SSFFSSim_t *sim, uint32_t offset)
+{
+    uint32_t sector;
+    uint16_t i;
+    uint16_t j;
+
+    SSF_REQUIRE(sim != NULL);
+
+    sector = (uint32_t)(offset / sim->sectorSize);
+    memset(&sim->mem[offset], 0xff, sim->sectorSize);
+    for (i = 0, j = 0; i < sim->unreadableCount; i++)
+    {
+        if ((sim->unreadable[i] / sim->sectorSize) != sector)
+        { sim->unreadable[j] = sim->unreadable[i]; j++; }
+    }
+    sim->unreadableCount = j;
+    _SSFFSSimForgetDecayed(sim, offset, sim->sectorSize);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Applies a cut of kind to an erase of the sector at offset: CLEAN no effect, else torn/sparse. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimEraseTear(SSFFSSim_t *sim, uint32_t offset, SSFFSSimCut_t kind)
+{
+    uint8_t mask[SSF_PRNG_RANDOM_MAX_SIZE];
+    size_t k;
+
+    SSF_REQUIRE(sim != NULL);
+
+    if (kind == SSF_FS_SIM_CUT_CLEAN) return;
+    if (kind == SSF_FS_SIM_CUT_SPARSE)
+    {
+        /* Sparse: one bit set to 1 per span, an erase cut early (D95) */
+        for (k = 0; k < sim->sectorSize; k += SSF_FS_SIM_SPARSE_SPAN)
+        {
+            _SSFFSSimRandom(sim, mask, 2);
+            sim->mem[offset + k + (mask[0] % SSF_MIN((size_t)SSF_FS_SIM_SPARSE_SPAN,
+                                                     sim->sectorSize - k))] |=
+                (uint8_t)(1u << (mask[1] & 7u));
+        }
+    }
+    else
+    {
+        /* Torn: set a seeded subset of the sector's 0 bits to 1 */
+        for (k = 0; k < sim->sectorSize; k++)
+        {
+            if ((k % sizeof(mask)) == 0) _SSFFSSimRandom(sim, mask, sizeof(mask));
+            sim->mem[offset + k] |= mask[k % sizeof(mask)];
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* The port's wait (D116): finishes an erase in flight before an access, counting the wait.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimWait(SSFFSSim_t *sim)
+{
+    SSF_REQUIRE(sim != NULL);
+
+    if (sim->isErasing == false) return;
+    _SSFFSSimEraseApply(sim, sim->busyOffset);
+    sim->isErasing = false;
+    sim->counters.busyWaits++;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Initializes a simulated NOR device over mem and erases it to 0xFF.                            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimInit(SSFFSSim_t *sim, uint8_t *mem, size_t memSize, uint16_t sectorCount,
@@ -200,6 +268,7 @@ void SSFFSSimDeInit(SSFFSSim_t *sim)
 {
     SSF_REQUIRE(sim != NULL);
     SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+    SSF_REQUIRE(sim->isErasing == false);
 
     SSFPRNGDeInitContext(&sim->prng);
     memset(sim, 0, sizeof(SSFFSSim_t));
@@ -217,6 +286,7 @@ bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *buf, size_t len)
     SSF_REQUIRE((offset < sim->memSize) && (len <= (sim->memSize - offset)));
 
     if (sim->isPoweredOff) return false;
+    _SSFFSSimWait(sim);
     if (_SSFFSSimIsUnreadable(sim, offset, len)) return false;
     memcpy(buf, &sim->mem[offset], len);
     sim->counters.reads++;
@@ -239,6 +309,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     SSF_REQUIRE(len > 0);
     SSF_REQUIRE(((offset % sim->programUnit) == 0) && ((len % sim->programUnit) == 0));
     SSF_REQUIRE((offset < sim->memSize) && (len <= (sim->memSize - offset)));
+    _SSFFSSimWait(sim);
     for (i = 0; i < len; i++)
     { SSF_REQUIRE((sim->mem[offset + i] == 0xffu) || _SSFFSSimIsDecayed(sim, offset + i)); }
 
@@ -284,57 +355,34 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the sector at offset was erased to 0xFF, false on a cut, failure or power-off.*/
+/* Returns true if the erase of the sector at offset started; false on a cut, failure or off.    */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSSimErase(void *ctx, uint32_t offset)
+bool SSFFSSimEraseStart(void *ctx, uint32_t offset)
 {
     SSFFSSim_t *sim = _SSFFSSimFromCtx(ctx);
-    uint8_t mask[SSF_PRNG_RANDOM_MAX_SIZE];
     uint32_t sector;
-    uint16_t i;
-    uint16_t j;
-    size_t k;
 
     SSF_REQUIRE(offset < sim->memSize);
     SSF_REQUIRE((offset % sim->sectorSize) == 0);
     sector = (uint32_t)(offset / sim->sectorSize);
 
+    _SSFFSSimWait(sim);
     switch (_SSFFSSimNextOp(sim))
     {
     case SSF_FS_SIM_OP_NORMAL:
-        memset(&sim->mem[offset], 0xff, sim->sectorSize);
-        /* Erase clears unreadable marks and decayed bytes in the sector */
-        for (i = 0, j = 0; i < sim->unreadableCount; i++)
+        /* Busy polls left: the erase stays in flight and memory changes at completion (D122) */
+        if (sim->eraseBusy == 0) _SSFFSSimEraseApply(sim, offset);
+        else
         {
-            if ((sim->unreadable[i] / sim->sectorSize) != sector)
-            { sim->unreadable[j] = sim->unreadable[i]; j++; }
+            sim->isErasing = true;
+            sim->busyOffset = offset;
+            sim->busyRemaining = sim->eraseBusy;
         }
-        sim->unreadableCount = j;
-        _SSFFSSimForgetDecayed(sim, offset, sim->sectorSize);
         break;
     case SSF_FS_SIM_OP_CUT:
         sim->isPoweredOff = true;
         if (sim->cutKind == SSF_FS_SIM_CUT_CLEAN) return false;
-        if (sim->cutKind == SSF_FS_SIM_CUT_SPARSE)
-        {
-            /* Sparse: one bit set to 1 per span, an erase cut early (D95) */
-            for (k = 0; k < sim->sectorSize; k += SSF_FS_SIM_SPARSE_SPAN)
-            {
-                _SSFFSSimRandom(sim, mask, 2);
-                sim->mem[offset + k + (mask[0] % SSF_MIN((size_t)SSF_FS_SIM_SPARSE_SPAN,
-                                                         sim->sectorSize - k))] |=
-                    (uint8_t)(1u << (mask[1] & 7u));
-            }
-        }
-        else
-        {
-            /* Torn: set a seeded subset of the sector's 0 bits to 1 */
-            for (k = 0; k < sim->sectorSize; k++)
-            {
-                if ((k % sizeof(mask)) == 0) _SSFFSSimRandom(sim, mask, sizeof(mask));
-                sim->mem[offset + k] |= mask[k % sizeof(mask)];
-            }
-        }
+        _SSFFSSimEraseTear(sim, offset, sim->cutKind);
         sim->counters.erases++;
         if (sim->eraseCounts != NULL) sim->eraseCounts[sector]++;
         return false;
@@ -344,6 +392,36 @@ bool SSFFSSimErase(void *ctx, uint32_t offset)
     sim->counters.erases++;
     if (sim->eraseCounts != NULL) sim->eraseCounts[sector]++;
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true while an erase is in flight; the poll after the last busy one finishes it.       */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSSimIsBusy(void *ctx)
+{
+    SSFFSSim_t *sim = _SSFFSSimFromCtx(ctx);
+
+    if (sim->isErasing == false) return false;
+    if (sim->busyRemaining > 0)
+    {
+        sim->busyRemaining--;
+        sim->counters.busyPolls++;
+        return true;
+    }
+    _SSFFSSimEraseApply(sim, sim->busyOffset);
+    sim->isErasing = false;
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets the busy polls each later erase start leaves in flight; 0 erases at once (the default).  */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimSetEraseBusy(SSFFSSim_t *sim, uint32_t polls)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+
+    sim->eraseBusy = polls;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -372,6 +450,23 @@ void SSFFSSimCutAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimCut_t kind)
     sim->cutRemaining = opIndex;
     sim->cutKind = kind;
     sim->isCutArmed = true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Cuts power now, between ops; an erase in flight is cut as kind (D123).                        */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimCutNow(SSFFSSim_t *sim, SSFFSSimCut_t kind)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+    SSF_REQUIRE((kind > SSF_FS_SIM_CUT_MIN) && (kind < SSF_FS_SIM_CUT_MAX));
+
+    if (sim->isErasing)
+    {
+        _SSFFSSimEraseTear(sim, sim->busyOffset, kind);
+        sim->isErasing = false;
+    }
+    sim->isPoweredOff = true;
 }
 
 /* --------------------------------------------------------------------------------------------- */

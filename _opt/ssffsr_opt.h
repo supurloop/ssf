@@ -46,14 +46,15 @@ extern "C" {
 #endif
 #endif
 
-/* 1 to use the ssffssim NOR simulator as the port, 0 to define SSF_FSR_PORT_READ/PROGRAM/ERASE */
+/* 1 to use the ssffssim NOR simulator as the port, 0 to define the SSF_FSR_PORT_ macros */
 #ifndef SSF_FSR_ENABLE_STORAGE_SIM
 #define SSF_FSR_ENABLE_STORAGE_SIM  (1u)
 #endif
 #if SSF_FSR_ENABLE_STORAGE_SIM == 0
 /* bool SSF_FSR_PORT_READ(void *ctx, uint32_t offset, uint8_t *buf, size_t len)            */
 /* bool SSF_FSR_PORT_PROGRAM(void *ctx, uint32_t offset, const uint8_t *data, size_t len)  */
-/* bool SSF_FSR_PORT_ERASE(void *ctx, uint32_t offset)                                     */
+/* bool SSF_FSR_PORT_ERASE_START(void *ctx, uint32_t offset): false on failure             */
+/* bool SSF_FSR_PORT_IS_BUSY(void *ctx): true while erasing; READ/PROGRAM wait             */
 #endif
 
 /* 1 to run the decay unit test on every bit of its volume (slow), else 0 (stream_plan 21) */

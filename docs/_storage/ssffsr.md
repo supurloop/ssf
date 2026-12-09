@@ -32,6 +32,14 @@ consumer's persistent service cursor, and an optional AES-CTR/AES-CMAC encryptio
   background: the call that opens a sector starts it and returns; `SSFFSRTask()` at idle
   finishes it, or the next open does. A volume keeps `sectorCount - 2` to
   `sectorCount - 1` sectors of records ([sizing](#ex-sizing)).
+- **Timing** with `SSFFSRTask()` run until `moreWork` is `false` between calls:
+  - Append, Service and Reset program one record, plus a sector header when they open a
+    sector, start at most one erase (the next spare's) and wait for none.
+  - Exceptions: the first sector open after a Mount erases its spare in the call, and an
+    open whose spare did not read back erased erases it again in the call.
+  - Without the pump, an open may wait for the previous erase-ahead.
+  - On SPI NOR with defaults a 4 KB record takes about 12 ms typical, 50 ms max; each erase
+    a call waits for adds a 64 KB block erase, about 150 ms typical, 2 s max.
 - **Records** are read back exactly as appended, oldest first; no update or delete. Each has an
   8-byte header and a CRC-32 (16-byte tag when encrypted) and is padded to `SSF_FSR_PROGRAM_UNIT`.
 - **Offsets:** each record has a 64-bit logical offset that only increases, even across Reset and
@@ -45,6 +53,8 @@ consumer's persistent service cursor, and an optional AES-CTR/AES-CMAC encryptio
   drops old sectors serviced or not; a consumer that falls behind reads `LOST`.
 - **Durability:** Append, Service and Reset are complete on flash when they return; power may be
   removed at any time and Unmount writes nothing. A cut during an Append loses at most that record.
+  The erase-ahead a call started may still be running: Unmount does not wait for it, and the
+  next open erases a spare that a cut left unfinished.
 - **Mount only reads**, so a reboot loop cannot wear the flash. Damaged records never fail Mount.
 - **Bit decay** is never returned as data. A flip in a record reads as `CORRUPT` (`AUTH_FAIL`
   encrypted); in a record header, the rest of that sector reads as one `CORRUPT`; in a sector
@@ -79,7 +89,7 @@ consumer's persistent service cursor, and an optional AES-CTR/AES-CMAC encryptio
   every call, so one volume may be used from several threads. No call may overlap its Mount or
   Unmount; a reader is used by one thread at a time; Format takes no lock (never format under a
   mounted volume); volumes sharing a device need the port to lock the bus. Never call from an
-  interrupt: every call may block on flash.
+  interrupt: calls wait on flash programs, and on an erase the port is still running.
 
 <a id="usage"></a>
 
@@ -385,7 +395,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 5.4–6.6 KB | 4 B | 0.6–2.8 KB | — |
+| 5.6–6.8 KB | 4 B | 0.6–2.8 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4. The
   4 B of static RAM ties readers to their mount.
@@ -446,8 +456,8 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
 ```
 
 Creates an empty volume on the device; nothing is mounted afterwards. Works on blank, foreign or
-existing volumes with two erases, whatever the size; a cut leaves either the old volume or the
-new empty one.
+existing volumes with two erases, whatever the size; the second waits in the port for the first.
+A cut leaves either the old volume or the new empty one.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

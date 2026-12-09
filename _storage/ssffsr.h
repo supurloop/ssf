@@ -201,7 +201,7 @@ typedef struct
 /* volume may overlap its Mount or Unmount. A reader is used by one thread at a time; it may be  */
 /* handed to another thread between calls. Format takes no lock: never Format a device range     */
 /* while a volume is mounted on it. Two volumes on one device need the port to lock the bus.     */
-/* No call may be made from an interrupt handler (calls block on flash).                         */
+/* No call may be made from an interrupt handler (calls wait on flash programs).                 */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
                   const uint8_t *saltOpt, SSFFSROutcome_t *outcomeOpt);

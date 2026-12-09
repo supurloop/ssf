@@ -48,6 +48,9 @@ Status     : DRAFT 2026-12-06. Use cases, requirements, model, on-flash format s
              SS-M08 written 2026-12-06 (24.5); review done 2026-12-09.
              2026-12-09: non-blocking follow-on planned in wip/fs_plan.txt section 32
              (SS-M09; D114..D121).
+             2026-12-09: SS-M09 (erase-ahead in the background, SSFFSRTask), FS-V05 and
+             FS-M14 (docs) done; see wip/fs_plan.txt sections 35..37. claude.ssf blocking
+             exception narrowed to bounded program waits (fs_plan header, D136 b).
 
 Contents
   1. Use cases

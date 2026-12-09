@@ -223,7 +223,7 @@ typedef struct
 /* volume's lock for the whole call, so calls from several threads are safe. No call on a       */
 /* volume may overlap its Mount or Unmount. Format takes no lock: never Format a device range    */
 /* while a volume is mounted on it. Two volumes on one device need the port to lock the bus.     */
-/* No call may be made from an interrupt handler (calls block on flash).                         */
+/* No call may be made from an interrupt handler (calls wait on flash programs).                 */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
                  SSFFSOutcome_t *outcomeOpt);

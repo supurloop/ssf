@@ -44,13 +44,23 @@ encryption; no heap.
   `SSFFSReclaim()`, `SSFFSWriteFile()` or `SSFFSRemove()` that finds the device idle, or by a
   write that needs that sector. Wear leveling is dynamic only: sectors holding only unchanging
   files are not erased.
+- **Timing** with `SSFFSReclaim()` run until `moreWork` is `false` between calls:
+  - A write that fits `SSFFSStat()`'s `freeBytes` starts no erase and waits for none.
+  - A Remove, or a write that fits, programs at most one sector's relocation plus its own
+    records.
+  - A write larger than `freeBytes` reclaims in the call as often as it needs and may wait
+    for each erase; so may the first write after a cut, which restores the reserve first.
+  - Without the pump, any call may wait for the erase before it.
+  - On SPI NOR with defaults a write that fits takes up to about 50 ms typical, 200 ms max;
+    each erase it waits for adds about 45 ms typical, 400 ms max.
 - **Sizing:** a replace needs room for the new copy before the old one is freed;
   `SSFFSStat()`'s `maxWriteBytes` is the largest file a write can store now
   ([Sizing a volume](#ex-sizing)).
 - **Flash rules:** each program unit is programmed at most once between erases, so ECC MCU
   flash and serial NOR with partial-page limits both work.
 - **Power** may be removed at any time: `SSFFSUnmount()` writes nothing, and writes and
-  removes are complete when they return.
+  removes are complete when they return. An erase a call started may still be running;
+  Unmount does not wait for it, and Mount recovers a cut one like any interrupted reclaim.
 - **Errors:** calls return `bool`, and the reason through the optional `outcomeOpt`. `NULL`
   pointers, an unmounted volume or an invalid name trap via `SSF_REQUIRE`.
 
@@ -76,7 +86,8 @@ encryption; no heap.
   - No call may overlap the volume's `SSFFSMount()` or `SSFFSUnmount()`.
   - `SSFFSFormat()` takes no lock: never format a range a volume is mounted on.
   - Two volumes on one device: the port must lock the bus ([Porting](#porting)).
-  - Never call from an interrupt handler; calls block on flash.
+  - Never call from an interrupt handler: calls wait on flash programs, and on an erase the
+    port is still running.
 
 <a id="usage"></a>
 
@@ -340,7 +351,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 1 KB here plus its dependencies.
-- Peak stack excludes the port's program call; with `ssffssim` as the port it is 1.4–2.5 KB.
+- Peak stack excludes the port's program call; with `ssffssim` as the port it is 1.3–2.5 KB.
 - `SSFFSVol_t` is caller-owned: about 24 + 84 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
   bytes with default sizes, plus 72 with encryption and a mutex with thread support (760 B to
   3.2 KB).

@@ -117,16 +117,19 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-V05 done 2026-12-09 (36.6); D133 (a), D134 (b) approved 2026-12-09.
              FS-M14 detailed plan written 2026-12-09 (section 37); D135 (a), D136 (b)
              approved 2026-12-09.
+             FS-M14 done 2026-12-09 (37.7). Non-blocking follow-on (section 32) done.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
              flash program or erase activity.
 Focus      : Config files. File size a few bytes to 8..12 KB. Typical volume: 32 x 4 KB NOR
              sectors (128 KB).
-Constraints: - claude.ssf "SSF SHALL NOT BLOCK": the first pass is an approved, documented
-               TEMPORARY EXCEPTION (2026-12-04): calls block on flash operations;
-               non-blocking operation is a planned follow-on (G10, section 16). The module
-               doc states the blocking times until then.
+Constraints: - claude.ssf "SSF SHALL NOT BLOCK": an approved, documented EXCEPTION
+               (2026-12-04; narrowed 2026-12-09, D136 b): calls wait on flash programs,
+               bounded per call (D114 a); erases run in the background when the app pumps
+               SSFFSReclaim / SSFFSRTask (FS-M13, SS-M09). D114 (b) (programs
+               issue-then-poll) is the follow-on that would close it. The module docs
+               state the per-call times (Timing bullets, D135 a).
              - Do not use ssflptask (no background task; any GC or maintenance work runs inside
                API calls or in an explicit app-called step).
              - ssfcfg does not constrain this design. It may continue as a parallel track; no
@@ -4895,3 +4898,24 @@ D136 The claude.ssf "SSF SHALL NOT BLOCK" exception.
 37.6 Done when
   Every 37.3 gap closed or recorded as a finding; D135, D136 applied; figures and checks
   recorded here; one commit.
+
+37.7 Results (2026-12-09)
+  - ssffs.md: Timing bullet (D135 a); Power bullet (an erase may still run; Unmount does
+    not wait; Mount recovers a cut one); Threads interrupt line (D136 b); ssffssim stack
+    figure 1.4-2.5 -> 1.3-2.5 KB (FS-M13's min 1,328 B).
+  - ssffsr.md: Timing bullet; Durability bullet (erase-ahead may still run, Unmount does
+    not wait, the next open erases a spare a cut left); Threads line; Format text (the
+    second erase waits in the port); flash 5.4-6.6 -> 5.6-6.8 KB.
+  - ssffssim.md: re-read, no change (D126 and busyWaits text already correct).
+  - README.md: ssffsr flash range, footnote 68 stack figure. _storage/README.md unchanged.
+  - ssffs.h, ssffsr.h: interrupt comment "calls wait on flash programs" (comment only).
+  - fs_plan header Constraints narrowed (D136 b); stream_plan status line.
+  - Figures (Cortex-M4 -Os, ranges.py default / min / max, unchanged since FS-M13 and
+    SS-M09): ssffs 11,477 / 11,393 / 12,443 B flash, stack 1,344 / 1,328 / 2,512 B;
+    ssffsr 5,762 / 5,762 / 6,953 B, 4 B RAM, stack 1,048 / 1,032 / 2,808 B; ssffssim
+    2,448 / 2,432 / 2,448 B, stack 600 / 584 / 600 B.
+  - Checks: doccheck (ssffs 20, ssffsr 23, ssffssim 20 blocks) and linkcheck pass on the
+    three docs and README.md; the Linux build has 0 warnings.
+  - SPI NOR figures in the Timing bullets: ssffs from section 16 (45 / 400 ms per 4 KB
+    sector, ~35 / ~150 ms per 12 KB of programs); ssffsr's 64 KB block erase (~150 ms
+    typ / 2 s max) and 4 KB record (~12 / ~50 ms) scale the same typical datasheet rates.

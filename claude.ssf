@@ -30,7 +30,7 @@ SSF shall following the coding and documentation style:
 - Multi-line comments that may be useful to callers of the API shall be put into the documentation file not the source code.
 - Module documentation lives in docs/, mirroring the source tree (docs/_codec/ssfjson.md); the README.md of the root and of each _group folder stays in place.
 - Plans, audits and other working documents are plain text .txt files, never .md, and live in wip/.
-- A change to a doc or to a public header shall leave both doc checks passing: tools/doccheck/run.sh on the affected .md files (the C examples compile) and tools/linkcheck/linkcheck.py (every relative link and anchor resolves).
+- A change to a doc or to a public header shall leave both doc checks passing: tools/doccheck/run.sh on the affected .md files (the C examples compile) and tools/linkcheck/linkcheck.py (every relative link and anchor resolves). A change to an _opt/ header shall leave tools/optcheck/run.sh passing (every option is read by the library).
 - Non printable characters are not permitted in source or comments within any .c or .h file.
 - When making incremental changes to any module, they will made using a TDD (Test Driven Development) sequence.
 - No tabs, whitespace only, default 4 indent.

@@ -68,3 +68,19 @@ Steps (TDD)
    linkcheck; spot-run SSFASN1UnitTest, and build ssfubjson, ssfvted, ssftlsc, ssfx25519
    objects -Wall -Werror (removed names unused, so build is the check).
 5. Mark F3c fixed in wip/doc_concise_plan.txt and here; commit by pathspec.
+
+Status: done (2026-12-08)
+-------------------------
+
+- Red: optcheck first listed 11. Besides the seven, three *_UNIT_TEST options (test
+  configuration, read only under unittest/) and SSF_SM_THREAD_WAKE_WAIT (ssfsm port API the
+  app's FSM thread loop calls, _fsm/README.md). optcheck now counts unittest/ reads for
+  *UNIT_TEST* names only and allowlists SSF_SM_THREAD_WAKE_WAIT; it then failed on exactly
+  the seven.
+- Fix: the seven defines removed. ssfasn1_opt.h keeps its guard and says it has no options
+  (ssfoptions.h includes it). ssfasn1_ut.c uses its own SSF_ASN1_UT_MAX_OID_ARCS (12, 11
+  uses). Docs: rows dropped; ssfasn1.md says there are no options; ssfx25519.md says to
+  leave ssfx25519.c out of the build (TLS client needs it). claude.ssf: optcheck rule.
+- Checks: optcheck 249 options, 0 dead; doccheck (3 docs) and linkcheck pass; ssfubjson,
+  ssfvted, ssftlsc, ssfx25519, ssftls, ssfasn1, ssfasn1_ut compile -Wall -Wextra -Werror;
+  SSFASN1UnitTest passes under ASan/UBSan.

@@ -95,6 +95,8 @@ F3  Code bugs found by the pass. Docs now describe the code as it is; when a bug
         file. The TLS client has no PSK or resumption support. Fix: remove them, or make the
         modules honour them. Docs: ssfasn1.md, ssfx25519.md, ssftls.md Configuration rows
         (ssftls.md marks the two TLS options "Reserved; no effect").
+        FIXED (wip/dead_opts_plan.txt): the four plus SSF_TLS_CONFIG_MAX_TRUSTED_CAS,
+        SSF_UBJSON_TYPEDEF_STRUCT, SSF_VTED_LINE_ENDING_SIZE removed; tools/optcheck/run.sh guards.
     F3d ssfargv test comment: unittest/_ui/ssfargv_ut.c:385 says "\/" is a parse error; it is
         a valid escape (_ui/ssfargv.c:67). Fix the comment.
     F3e ssfbn: SSFBNModInv with r aliasing a (or m) returns false for an invertible input:

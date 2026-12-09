@@ -8,9 +8,6 @@
 extern "C" {
 #endif
 
-/* ssfx25519 enabled */
-#define SSF_X25519_CONFIG_ENABLE             (1u)
-
 /* 1 scrubs ladder residue from the stack after each call, 0 skips it (ssfx25519.md) */
 #define SSF_X25519_CONFIG_ENABLE_STACK_SCRUB (1u)
 

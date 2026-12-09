@@ -34,6 +34,9 @@
 
 #if SSF_CONFIG_ASN1_UNIT_TEST == 1
 
+/* Arc array size for the OID tests */
+#define SSF_ASN1_UT_MAX_OID_ARCS (12u)
+
 void SSFASN1UnitTest(void)
 {
     uint8_t buf[256];
@@ -686,7 +689,7 @@ void SSFASN1UnitTest(void)
         static const uint8_t oidRaw[] = { 0x55u, 0x04u, 0x03u };
         const uint8_t *rawOut;
         uint32_t rawLenOut;
-        uint32_t arcs[SSF_ASN1_CONFIG_MAX_OID_ARCS];
+        uint32_t arcs[SSF_ASN1_UT_MAX_OID_ARCS];
         uint8_t arcsLen;
 
         SSF_ASSERT(SSFASN1EncOIDRaw(buf, sizeof(buf), oidRaw, sizeof(oidRaw), &len) == true);
@@ -699,7 +702,7 @@ void SSFASN1UnitTest(void)
 
         /* Arc decode */
         cursor.buf = buf; cursor.bufLen = len;
-        SSF_ASSERT(SSFASN1DecGetOID(&cursor, arcs, SSF_ASN1_CONFIG_MAX_OID_ARCS, &arcsLen,
+        SSF_ASSERT(SSFASN1DecGetOID(&cursor, arcs, SSF_ASN1_UT_MAX_OID_ARCS, &arcsLen,
                    &next) == true);
         /* 0x55 = 2*40+5 -> arcs 2,5; 0x04 -> arc 4; 0x03 -> arc 3 = OID 2.5.4.3 */
         SSF_ASSERT(arcsLen == 4u);
@@ -711,12 +714,12 @@ void SSFASN1UnitTest(void)
         static const uint8_t oidRaw[] = {
             0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x0Bu
         };
-        uint32_t arcs[SSF_ASN1_CONFIG_MAX_OID_ARCS];
+        uint32_t arcs[SSF_ASN1_UT_MAX_OID_ARCS];
         uint8_t arcsLen;
 
         SSF_ASSERT(SSFASN1EncOIDRaw(buf, sizeof(buf), oidRaw, sizeof(oidRaw), &len) == true);
         cursor.buf = buf; cursor.bufLen = len;
-        SSF_ASSERT(SSFASN1DecGetOID(&cursor, arcs, SSF_ASN1_CONFIG_MAX_OID_ARCS, &arcsLen,
+        SSF_ASSERT(SSFASN1DecGetOID(&cursor, arcs, SSF_ASN1_UT_MAX_OID_ARCS, &arcsLen,
                    &next) == true);
         SSF_ASSERT(arcsLen == 7u);
         SSF_ASSERT(arcs[0] == 1u);
@@ -916,12 +919,12 @@ void SSFASN1UnitTest(void)
     /* ---- Fix #2a: OID 2.100.3 (81 34 03, first sub-id 180) splits to arc0=2, arc1=100 ---- */
     {
         static const uint8_t oidRaw[] = { 0x81u, 0x34u, 0x03u };
-        uint32_t arcs[SSF_ASN1_CONFIG_MAX_OID_ARCS];
+        uint32_t arcs[SSF_ASN1_UT_MAX_OID_ARCS];
         uint8_t arcsLen;
 
         SSF_ASSERT(SSFASN1EncOIDRaw(buf, sizeof(buf), oidRaw, sizeof(oidRaw), &len) == true);
         cursor.buf = buf; cursor.bufLen = len;
-        SSF_ASSERT(SSFASN1DecGetOID(&cursor, arcs, SSF_ASN1_CONFIG_MAX_OID_ARCS, &arcsLen,
+        SSF_ASSERT(SSFASN1DecGetOID(&cursor, arcs, SSF_ASN1_UT_MAX_OID_ARCS, &arcsLen,
                    &next) == true);
         SSF_ASSERT(arcsLen == 3u);
         SSF_ASSERT(arcs[0] == 2u);
@@ -932,7 +935,7 @@ void SSFASN1UnitTest(void)
     /* ---- Fix #2b: OID first sub-id 0x82 = 130 maps to arc0=2, arc1=50 (X.690 8.19.4) ---- */
     {
         static const uint8_t oidRaw[] = { 0x82u, 0x01u }; /* Invalid continuation -> reject */
-        uint32_t arcs[SSF_ASN1_CONFIG_MAX_OID_ARCS];
+        uint32_t arcs[SSF_ASN1_UT_MAX_OID_ARCS];
         uint8_t arcsLen;
         /* 0x82 has continuation bit set; to form first sub-id = 130 correctly needs 0x81 0x02 */
         static const uint8_t oidRaw2[] = { 0x81u, 0x02u, 0x05u }; /* first=130, arc3=5 */
@@ -940,7 +943,7 @@ void SSFASN1UnitTest(void)
         /* 0x82 0x01 is a valid 2-byte first sub-id = (2 << 7) | 1 = 257 */
         SSF_ASSERT(SSFASN1EncOIDRaw(buf, sizeof(buf), oidRaw, sizeof(oidRaw), &len) == true);
         cursor.buf = buf; cursor.bufLen = len;
-        SSF_ASSERT(SSFASN1DecGetOID(&cursor, arcs, SSF_ASN1_CONFIG_MAX_OID_ARCS, &arcsLen,
+        SSF_ASSERT(SSFASN1DecGetOID(&cursor, arcs, SSF_ASN1_UT_MAX_OID_ARCS, &arcsLen,
                    &next) == true);
         /* 257 - 80 = 177 -> arc0=2, arc1=177 */
         SSF_ASSERT(arcsLen == 2u);
@@ -949,7 +952,7 @@ void SSFASN1UnitTest(void)
 
         SSF_ASSERT(SSFASN1EncOIDRaw(buf, sizeof(buf), oidRaw2, sizeof(oidRaw2), &len) == true);
         cursor.buf = buf; cursor.bufLen = len;
-        SSF_ASSERT(SSFASN1DecGetOID(&cursor, arcs, SSF_ASN1_CONFIG_MAX_OID_ARCS, &arcsLen,
+        SSF_ASSERT(SSFASN1DecGetOID(&cursor, arcs, SSF_ASN1_UT_MAX_OID_ARCS, &arcsLen,
                    &next) == true);
         /* (1<<7)|2 = 130; 130 - 80 = 50 -> arc0=2, arc1=50, arc2=5 */
         SSF_ASSERT(arcsLen == 3u);
@@ -961,12 +964,12 @@ void SSFASN1UnitTest(void)
     /* ---- Fix #2c: OID non-canonical leading 0x80 rejected ---- */
     {
         static const uint8_t oidRaw[] = { 0x80u, 0x01u }; /* Leading 0x80 on first sub-id */
-        uint32_t arcs[SSF_ASN1_CONFIG_MAX_OID_ARCS];
+        uint32_t arcs[SSF_ASN1_UT_MAX_OID_ARCS];
         uint8_t arcsLen;
 
         SSF_ASSERT(SSFASN1EncOIDRaw(buf, sizeof(buf), oidRaw, sizeof(oidRaw), &len) == true);
         cursor.buf = buf; cursor.bufLen = len;
-        SSF_ASSERT(SSFASN1DecGetOID(&cursor, arcs, SSF_ASN1_CONFIG_MAX_OID_ARCS, &arcsLen,
+        SSF_ASSERT(SSFASN1DecGetOID(&cursor, arcs, SSF_ASN1_UT_MAX_OID_ARCS, &arcsLen,
                    &next) == false);
     }
 

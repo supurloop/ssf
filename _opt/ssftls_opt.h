@@ -9,9 +9,6 @@ extern "C" {
 #endif
 
 /* ssftls capacities */
-#define SSF_TLS_CONFIG_MAX_TRUSTED_CAS       (8u)
-#define SSF_TLS_CONFIG_PSK_ENABLE            (1u)
-#define SSF_TLS_CONFIG_TICKET_LIFETIME_SEC   (3600u)
 #define SSF_TLS_CONFIG_MAX_ALPN_LEN          (32u)
 
 /* 1 compiles in the ssfx509 / ssfcms trace messages; see ssftls.md */

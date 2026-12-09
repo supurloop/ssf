@@ -8,8 +8,7 @@
 extern "C" {
 #endif
 
-/* Maximum OID arc depth for decoded ASN.1 OIDs */
-#define SSF_ASN1_CONFIG_MAX_OID_ARCS         (12u)
+/* No options: SSFASN1DecGetOID() takes the caller's arc array size (oidArcsSize). */
 
 #ifdef __cplusplus
 }

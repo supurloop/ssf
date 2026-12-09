@@ -60,9 +60,8 @@ A tag is a `uint16_t`: the low byte is the first DER tag byte (class, constructe
 
 Options are in [`ssfasn1_opt.h`](../../_opt/ssfasn1_opt.h).
 
-| Option | Default | Description |
-|--------|---------|-------------|
-| <a id="cfg-max-oid-arcs"></a>`SSF_ASN1_CONFIG_MAX_OID_ARCS` | `12` | A suggested size for the arc array given to [`SSFASN1DecGetOID()`](#ssfasn1decgetoid). The module does not use it; the limit is the caller's `oidArcsSize`. |
+None; the file exists for ports. [`SSFASN1DecGetOID()`](#ssfasn1decgetoid) takes the caller's
+arc array size (`oidArcsSize`).
 
 <a id="resources"></a>
 

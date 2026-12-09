@@ -5851,6 +5851,7 @@ static const SSFTLSCUTHybrid_t _utHybrids[3] = {
     SSF_ASSERT(!_UTShG((body), (len), (isHrr), (hrrGroup), &_o)); \
     SSF_ASSERT(_o.alert == (want)); } while (0)
 
+#if _UT_TLSC_HYBRIDS
 /* --------------------------------------------------------------------------------------------- */
 /* Writes h's client key_exchange from its ECDH key (X25519 for X25519MLKEM768) and seed.       */
 /* --------------------------------------------------------------------------------------------- */
@@ -5884,6 +5885,7 @@ static void _UTHyClientShare(const SSFTLSCUTHybrid_t *h, const uint8_t *ecPriv,
     }
     memset(dk, 0, sizeof(dk));
 }
+#endif /* _UT_TLSC_HYBRIDS */
 
 /* --------------------------------------------------------------------------------------------- */
 /* ClientHello1 per the group options: supported_groups, then the shares and their keys.         */
@@ -5931,6 +5933,7 @@ static void _SSFTLSCUTHybridClientHello(void)
 
     /* ---- The hybrid share first: its own ECDH key at [80], the seed after it ---- */
     _UTPqShares(&ch, &sh);
+#if _UT_TLSC_HYBRIDS
     for (i = 0; i < 3u; i++)
     {
         const SSFTLSCUTHybrid_t *h = &_utHybrids[i];
@@ -5948,6 +5951,7 @@ static void _SSFTLSCUTHybridClientHello(void)
                    (memcmp(&s->ephemeralPrivKey[80], &s->ephemeralPrivKey[32], h->ecSize) != 0));
         first = 1u;
     }
+#endif
     SSF_ASSERT((first == 1u) == (_UT_TLSC_SHARE_GROUP != 0u));
 #if _UT_TLSC_PQ_ONLY
     /* ---- Only the hybrid share: the classical groups are reached through an HRR ---- */

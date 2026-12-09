@@ -103,7 +103,8 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              2026-12-09: non-blocking follow-on detailed plan written (section 32), ssffs
              and ssffsr. D114 (a), D115 (d, revised: the port owns waiting), D116 (a),
              D117 (a), D119 (b), D121 (a) approved 2026-12-09; D118, D120 superseded.
-             Next: FS-M12.
+             FS-M12 detailed plan written 2026-12-09 (section 33); D122 (a), D123 (a)
+             approved 2026-12-09.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -4148,3 +4149,96 @@ D121 ssffsr erase-ahead.
   counter 0) and pump calls never wait; per-call program bounds hold in the model
   checker; all features.sh ssffs and ssffsr rows, cross --ssffs / --ssffsr, ASan/UBSan
   at P = 16 and P = 1 pass; docs reviewed.
+
+
+33. FS-M12 DETAILED PLAN: PORT ERASE PAIR AND SIMULATOR BUSY MODEL
+------------------------------------------------------------------
+Written 2026-12-09. One commit, TDD. Implements FS-M12 (32.4) under D116 (a): no
+behaviour change in ssffs or ssffsr; the simulator learns an erase in flight so FS-M13
+and SS-M09 can be tested against it.
+
+33.1 Scope
+  In : the D116 port pair in both modules (SSF_FS_/SSF_FSR_ PORT_ERASE_START and
+       PORT_IS_BUSY replace PORT_ERASE; all four macros required when the simulator is
+       off); ssffssim: erase start, busy query, the port's wait on READ/PROGRAM/
+       ERASE_START, a busy count, a cut while busy, two counters; port tables and
+       examples in ssffs.md, ssffsr.md and ssffssim.md (the docs must match the code at
+       every commit; the non-blocking usage text waits for FS-M14).
+  Out: any use of IS_BUSY by the modules (FS-M13, SS-M09); a pump; Format changes.
+
+33.2 Design
+  Modules
+    _SSFFSEraseVerify and _SSFFSREraseVerify call ERASE_START, then the blank check as
+    now. Under the D116 contract the blank check's READ waits in the port for the erase,
+    so each erase still finishes inside the call that starts it: behaviour, op counts
+    and every existing cut/fail index are unchanged. No polling loop in either module.
+    The #error checks name all four macros. _opt comments list the new signatures:
+      bool SSF_FS_PORT_ERASE_START(void *ctx, uint32_t offset)   false: device failure
+      bool SSF_FS_PORT_IS_BUSY(void *ctx)                        true while erasing
+    (and the SSF_FSR_ pair).
+  Simulator (ssffssim)
+    SSFFSSimErase is renamed SSFFSSimEraseStart (same signature). New:
+      bool SSFFSSimIsBusy(void *ctx)
+      void SSFFSSimSetEraseBusy(SSFFSSim_t *sim, uint32_t polls)
+      void SSFFSSimCutNow(SSFFSSim_t *sim, SSFFSSimCut_t kind)        (D123)
+    - EraseStart is the op, as today's erase: it advances the cut/fail countdowns, and
+      CUT and FAIL behave exactly as today (applied at once, return false). A normal
+      start with busy polls 0 (the default) erases at once: today's behaviour.
+    - With busy polls N > 0 a normal start records the sector as in flight and returns
+      true; the erase takes effect per D122. IsBusy returns true N times, then completes
+      the erase and returns false. IsBusy is not an op (no countdowns) and is false when
+      nothing is in flight or power is off.
+    - READ, PROGRAM or EraseStart while an erase is in flight first completes it (the
+      port's wait) and counts one busy wait; then proceeds as today.
+    - CutNow powers off at once; an erase in flight is torn per kind (CLEAN: no effect,
+      TORN/SPARSE: as an erase cut today) and counted as an erase as today.
+    - SSFFSSimCounters_t gains busyPolls (IsBusy calls that returned true) and busyWaits
+      (port waits). ResetCounters clears them. FS-M13/SS-M09 tests assert busyWaits 0.
+    - PowerOn, DeInit: no erase in flight after either (a cut already resolved it;
+      DeInit requires none in flight, DBC).
+
+D122 When an in-flight simulated erase changes memory.
+     (a) At completion (last busy poll, a port wait, or never if cut): memory keeps the
+         old contents while busy. Nothing in the modules can observe the difference
+         through the port (every access waits first), but a test inspecting memory sees
+         the device as it really is, and a bug that forgets the in-flight state (e.g.
+         treats the sector as blank before completion in RAM) is visible to the
+         _SSFFSCheckForTest style checks.
+     (b) At start: simpler (only a busy counter), memory already 0xFF while busy.
+     Recommend (a): a few lines more state (sector index, flag) and the faithful model.
+     APPROVED 2026-12-09: (a).
+
+D123 Cutting power while an erase is in flight.
+     (a) SSFFSSimCutNow(sim, kind): cut at once, between ops, tearing an in-flight erase.
+         Lets a test cut after a module call returned with its erase running (the
+         background case FS-V05 needs) without counting ops.
+     (b) Only today's op-index cuts: the start op itself can be cut (same flash result),
+         but the module then sees ERASE_START fail rather than having moved on in RAM.
+     Recommend (a): small, and the only way to test "returned, then lost power" exactly.
+     The flash outcome is the same as (b); the module's path to it is not.
+     APPROVED 2026-12-09: (a).
+
+33.3 Tests (red first where behaviour is new)
+  ssffssim_ut:
+    - Busy 0: EraseStart erases at once, IsBusy false, counters as before (all existing
+      tests renamed to EraseStart, otherwise unchanged).
+    - Busy N: IsBusy true N times then false; memory old until completion (D122 a),
+      0xFF after; erase counted once; busyPolls N.
+    - Port wait: READ, PROGRAM and a second EraseStart while busy each complete the
+      first erase first (busyWaits 1, data correct; PROGRAM onto the erased sector ok).
+    - Cuts: an op-index cut on EraseStart with busy N behaves as today (no in-flight
+      state); CutNow CLEAN / TORN / SPARSE with an erase in flight: memory unchanged /
+      torn / sparse, IsBusy false, powered off; CutNow with none in flight: powered off
+      only. Seeded patterns reproducible.
+    - IsBusy does not advance a cut or fail countdown.
+    - DBC: SetEraseBusy, CutNow, IsBusy on a bad sim; DeInit with an erase in flight.
+  ssffs_ut and ssffsr_ut: every existing test unchanged and passing (busy 0). One new
+    test each: a write/reclaim (ssffs) and a roll-over (ssffsr) with busy 3 give the same
+    results and flash contents as busy 0, with busyWaits > 0: the baseline FS-M13 and
+    SS-M09 drive to 0.
+
+33.4 Done when
+  ssffssim, ssffs and ssffsr unit tests pass at P = 16 and P = 1; every features.sh
+  ssffs and ssffsr row; cross --ssffs and --ssffsr; ASan/UBSan; build-arm.sh clean;
+  docs port tables, examples and the ssffssim function reference updated; doccheck
+  passes; ssffs/ssffsr flash and RAM unchanged (ranges.py), ssffssim figures recorded.

@@ -1,0 +1,97 @@
+OPT OVERRIDE PLAN: user option values outside the SSF tree
+==========================================================
+Status     : DRAFT 2026-12-09. Written from the answer to "what is a good approach for SSF users
+             to override options in _opt files so they do not need to merge changes when
+             bringing in a new SSF codebase?". No decision taken yet; decisions are asked one at
+             a time and recorded under the item (O01..). Item numbers are fixed.
+Rules      : claude.ssf; no new target-specific code (this is generic C and build plumbing);
+             plans and audits as .txt in wip/.
+Baseline   : branch mqtt at 6078221.
+
+
+1. GOAL
+-------
+An application never edits _opt/*.h or ssfport.h. All its values live in one header in its own
+repository, so taking a new SSF release is a replace of the SSF tree with no merge. A value
+that a new release renames, removes or no longer accepts stops the build instead of being
+silently ignored.
+
+
+2. CURRENT STATE (measured 2026-12-09)
+--------------------------------------
+- ssfport.h includes ssfoptions.h at its end; ssfoptions.h includes every _opt/*.h.
+- Only some options are #ifndef-guarded, so only those can be set with -D today. ssffs_opt.h
+  is the model:
+      #ifndef SSF_FS_SECTOR_SIZE
+      #define SSF_FS_SECTOR_SIZE (4096u)
+      #endif
+- Grep count (#define SSF_ lines vs #ifndef SSF_ lines; both include the include guard, and
+  the define count also holds derived constants, so the figures are approximate):
+  - No option guarded (include guard only), 27 files: ssfbase64url, ssfbfifo, ssfcfg, ssfcli,
+    ssfcms, ssfdtime, ssfed25519, ssfgobj, ssfheap, ssfhmac, ssfini, ssfiso8601, ssflms,
+    ssflptask, ssfmldsa, ssfmlkem, ssfmpool, ssfnetsock, ssfprng, ssfrs, ssfrtc, ssfsha3,
+    ssfslhdsa, ssftlv, ssfubjson, ssfvted, ssfx25519.
+  - Some guarded, 11 files: ssfcrypt, ssfec, ssffs, ssffsr, ssfjson, ssfmqttc, ssfrsa, ssfsm,
+    ssftls, ssftlsc, ssfx509 (the ssffs / ssffsr extras are mostly derived values, which stay
+    unguarded).
+  - The remaining files define no SSF_ option beyond the guard or guard all of them; the
+    item O01 audit settles the exact list per option.
+- ssfport.h is also edited by users (thread support, port macros); most of its options are
+  already #ifndef-guarded, but it has no user-file hook either.
+
+
+3. RECOMMENDED APPROACH
+-----------------------
+  O01 Guard every user-selectable option with #ifndef.
+      Every value a user picks gets #ifndef NAME / #define NAME (default) / #endif. Not
+      guarded: derived constants and enum-like selector values (e.g.
+      SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_255), which a user must not change. Code-valued
+      options (ssfsm's and ssflptask's thread sync / wake macros) are guarded as a group on
+      one key macro. Mechanical; one pass over the files in section 2, audited per option.
+      Decision: (open)
+
+  O02 One hook for a user header.
+      Recommended: at the very top of ssfport.h, so it covers ssfport.h's own options and
+      every _opt file:
+          #ifdef SSF_CONFIG_USER_FILE
+          #include SSF_CONFIG_USER_FILE
+          #endif
+      The build passes -DSSF_CONFIG_USER_FILE=\"app_ssf_opt.h\"; the file lives in the
+      application's repository. Plain C99 (the mbedTLS MBEDTLS_USER_CONFIG_FILE pattern).
+      Alternatives: __has_include("ssf_user_opt.h") (no -D needed, but not C99 and not on
+      every toolchain); per-option -D only (works now for guarded options, does not scale).
+      Decision: (open)
+
+  O03 Fail loudly on drift.
+      - A renamed or removed option keeps a tripwire in its _opt file for a few releases:
+            #ifdef SSF_OLD_NAME
+            #error "SSF_OLD_NAME was renamed SSF_NEW_NAME"
+            #endif
+      - Range checks next to each default (#if ... #error, or the module's existing
+        compile-time asserts), so a user value a new release no longer accepts stops the
+        build.
+      - Optional: a tools/optcheck mode that lists SSF_* names in a given user header that no
+        _opt file or ssfport.h defines (typos, dropped options).
+      Decision: (open)
+
+  O04 Documentation: a "Configuring SSF" section in README.md: the user-file pattern, the rule
+      "never edit _opt/ or ssfport.h", and how to find an option (each module doc's options
+      table already lists them).
+      Decision: (open)
+
+
+4. TESTS
+--------
+- A features.sh row that builds with -DSSF_CONFIG_USER_FILE pointing at a test header that
+  overrides one option of each module (values different from the defaults), and checks each
+  took effect (a compile-time assert in the test header's companion .c, or the module's unit
+  tests that already scale with the option).
+- The existing features.sh rows that rewrite #define lines keep working (or move to the user
+  file, which would make them simpler).
+- optcheck still passes; doccheck and linkcheck on README.md.
+
+
+5. SIZE
+-------
+O01 is the bulk (about 38 files touched, no code change). O02 is three lines. O03 grows as
+options change. Flash and RAM unchanged (preprocessor only).

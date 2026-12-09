@@ -109,6 +109,8 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M13 detailed plan written 2026-12-09 (section 34); D124 (b), D125 (a)
              approved 2026-12-09.
              FS-M13 done 2026-12-09 (34.5); D126 (a) approved 2026-12-09.
+             SS-M09 detailed plan written 2026-12-09 (section 35); D127 (c), D128 (a),
+             D129 (a) approved 2026-12-09.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -4451,3 +4453,134 @@ D126 Erase count Format gives a sector it heads without erasing (asked at implem
     files, the unrelated cortex-m0plus note); doccheck (20 blocks) and linkcheck pass on
     ssffs.md.
   Timing (CPU): ssffs P = 16 3.44 s, P = 1 4.04 s wall.
+
+
+35. SS-M09 DETAILED PLAN: ssffsr ERASES IN THE BACKGROUND
+---------------------------------------------------------
+Written 2026-12-09; D127 (c), D128 (a), D129 (a) approved. One commit, TDD.
+Implements SS-M09 (32.4) under D114 (a), D115 (d revised), D116 (a), D117 (a), D119
+(ssffsr Format as is) and D121 (a), on the FS-M12 port pair and simulator; the ssffsr
+twin of FS-M13 (34).
+
+35.1 Scope
+  In : the erase-ahead (S07, S31) starts the spare's erase and returns; a new pump,
+       SSFFSRTask, finishes it (D127 c: the pump never starts an erase); an open that
+       finds the spare erasing finishes it first; ssffsr.md
+       entries for SSFFSRTask, Append, Reset and Service (the docs must match each commit;
+       the full usage text is FS-M14).
+  Out: ssffs (done, FS-M13); Format (D119: two erases, as is); a blank check of the spare
+       at Mount to skip its erase (Mount stays read-only and cheap; the pump makes the
+       erase free for a pumped app); the wide validation (FS-V05); erase suspend.
+  Invariant: with busy polls 0 every existing call behaves exactly as at 6078221 (same
+       ops, same flash), so every existing ssffsr test and cut/fail index stays valid.
+       SSFFSRTask is new, so nothing existing calls it.
+
+35.2 What makes ssffsr simpler than ssffs
+  - The spare (head + 1) is never in the window: _SSFFSRScanWindow stops at n - 1
+    sectors. Readers, Stat and the window never depend on the spare, so an erase in flight
+    changes no RAM a reader or Stat uses. A reader on a sector that the erase-ahead drops
+    already finds it gone today (header check); with the erase in flight its READ waits
+    in the port and then sees the sector erased, the same as today.
+  - Finishing an erase is only the blank check; ssffsr writes the spare's header at the
+    next open (S07), not at the finish. No erase counts, no tombstones.
+  - At most one erase is ever pending per volume: the spare's.
+
+35.3 Design
+  State: isSpareBlank (bool) becomes spareState (uint8_t), SSFFSRVol_t does not grow:
+      SSF_FSR_SPARE_NOT_BLANK  unknown or dirty (Mount, after an open, after a failure)
+      SSF_FSR_SPARE_ERASING    ERASE_START issued, not yet blank-checked (RAM only)
+      SSF_FSR_SPARE_BLANK      blank-checked
+    RAM only: a cut or Unmount leaves the spare blank, torn or untouched, and Mount sets
+    NOT_BLANK as today (S07, S24 cover a torn spare).
+  _SSFFSREraseStart(vol): ERASE_START on the spare (false: NOT_BLANK);
+    then one IS_BUSY: idle finishes at once (busy 0 is today's behaviour exactly), busy
+    leaves ERASING.
+  _SSFFSRFinishErase(vol): blank check of the spare (its READs wait in the port if still
+    busy): BLANK, else NOT_BLANK (the next open erases it, S31).
+  _SSFFSREraseAhead (Append and Service roll-over, Reset; after the record, S31):
+    _SSFFSREraseStart. Its failure still does not fail the call (S31).
+  _SSFFSROpenSector: ERASING: finish first; then, if not BLANK, _SSFFSREraseVerify as today
+    (start, blank check waiting in the port; failure DEVICE). So an open after a failed
+    erase-ahead still erases (two erases in that call, as today).
+  SSFFSRTask (pump, D117, D127 c): ERASING and IS_BUSY: no device access, more work.
+    ERASING and idle: finish (BLANK, or NOT_BLANK reported as DEVICE), no more work.
+    NOT_BLANK or BLANK: nothing, UNCHANGED, no more work; it never starts an erase, so
+    after Mount (NOT_BLANK) the first roll-over erases the spare in the call, as today.
+    Signature per D128. Under the volume lock like every entry point.
+  Entry finishing in Append, Reset and Service: none (D129 a).
+  Stat, ReadRecord, ReaderInit, Tell, ServiceTell: unchanged (35.2).
+  Unmount: nothing new.
+
+D127 What SSFFSRTask does after the spare's erase fails (ERASE_START false or a failed
+     blank check, started by the erase-ahead or by the pump).
+     (a) Stop: the spare is marked FAILED; the pump reports DEVICE once (if it saw the
+         failure) and then has no more work; the next open erases the spare as today
+         (S31: a failed erase-ahead costs the next open an erase, and its failure is that
+         call's DEVICE). One failed erase per roll-over at most, as today.
+     (b) Retry: the pump starts the erase again on every call while the spare is not
+         blank. Recovers a transient failure early, but an app that pumps until "no more
+         work" loops forever on a dead sector, erasing it each time (wear, power).
+     (c) The pump only finishes erases the erase-ahead started; it never starts one. No
+         failure state needed, but after Mount the spare is erased only by the first
+         roll-over, which then waits for the whole erase (D117's "or the spare is not
+         blank" dropped).
+     Recommend (a): bounded work per roll-over, the same failure path as today, and a
+     pumped app still gets the spare erased after Mount.
+     APPROVED 2026-12-09: (c). The pump only finishes; D117's "or the spare is not blank"
+     is dropped. A failed finish leaves NOT_BLANK and the next open erases it (S31).
+
+D128 SSFFSRTask's signature.
+     (a) bool SSFFSRTask(SSFFSRVol_t *vol, bool *moreWorkOpt, SSFFSROutcome_t *outcomeOpt):
+         the shape of SSFFSReclaim: returns true (OK, or UNCHANGED with nothing to do),
+         false with DEVICE; *moreWorkOpt true while an erase is in flight. One pump idiom
+         for both storage modules.
+     (b) bool SSFFSRTask(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt): returns true while
+         more work is pending (as D117 worded it, and as SSFSMTask / SSFSNTPCTask return
+         "more to do"); DEVICE only in *outcomeOpt.
+     Recommend (a): an app pumping both volumes writes the same loop twice; a failure is a
+     false return as in every other ssffsr call. (b) matches the network tasks but makes
+     ssffsr's pump differ from ssffs's.
+     APPROVED 2026-12-09: (a).
+
+D129 Finishing an idle erase at the start of Append, Reset and Service (ssffs D125).
+     (a) No: only the pump and an open finish. In ssffsr the finish is a blank check of a
+         whole sector (sector-size reads) whose result nothing but the next open uses, so
+         doing it early buys nothing and costs reads on calls that would not otherwise
+         read.
+     (b) Yes: one IS_BUSY per call; if idle, the blank check. RAM converges without a
+         pump, but each non-roll-over Append after an erase-ahead pays one sector of reads.
+     Recommend (a). About 0 lines vs 5-8 lines and +20-30 B flash for (b); no RAM either
+     way.
+     APPROVED 2026-12-09: (a).
+
+35.4 Tests (red first where behaviour is new; busy 0 keeps the suite as is)
+  - _SSFFSRUTEraseBusy (FS-M12) becomes: (1) unpumped at busy 3: same outcomes and record
+    contents as busy 0; (2) pumped at busy 3 (SSFFSRTask until no more work after each
+    call): busyWaits 0 for the whole workload; each Append, Reset and Service starts at
+    most one erase (counter delta).
+  - SSFFSRTask: after Mount (spare NOT_BLANK) it does nothing (UNCHANGED, no device
+    access, D127 c); after a roll-over's erase-ahead, while busy, no read or program
+    (counters) and more work; the poll after completion blank-checks (reads one sector)
+    and reports no more work; then UNCHANGED.
+  - Roll-over with the spare ERASING: the open finishes it (port wait counted), opens the
+    sector, and the record reads back; with the spare NOT_BLANK (Mount, or a failed finish):
+    the open erases it, as today.
+  - Finish failure: FlipBit in the spare after its erase completes, before the finish:
+    the pump reports DEVICE and the spare is NOT_BLANK; the next open erases it and the
+    Append succeeds. ERASE_START failure via FailAt: the Append still succeeds (S31).
+  - ReadRecord: a reader on the sector the erase-ahead drops, with the erase in flight:
+    the same result as at busy 0 (skips per S26).
+  - Cuts: CutNow with the spare ERASING (started by Append, Reset and Service),
+    every kind; PowerOn, Mount: every completed Append reads back, cursors as written,
+    Check-style window consistency; a sweep over every call boundary of a short workload
+    at busy 2 (as _SSFFSUTBackgroundCuts).
+  - Unmount with the spare ERASING, remount: consistent; the first roll-over erases the
+    spare again (Mount does not trust it).
+  - Format: unchanged (two erases), at busy 3 its reads wait in the port.
+
+35.5 Done when
+  ssffsr unit tests at P = 16 and P = 1, plain and ASan/UBSan; every features.sh ssffsr
+  row and thread0; cross --ssffsr; build-arm.sh as before; ssffsr.md entries for
+  SSFFSRTask, Append, Reset and Service and its port notes updated; doccheck and linkcheck
+  pass; ranges.py figures recorded (flash may grow; SSFFSRVol_t must not); results in
+  35.6.

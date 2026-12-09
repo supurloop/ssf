@@ -37,8 +37,8 @@ timers and one level of state hierarchy.
 - Several machines can share one handler set: give them consecutive ids and find the instance
   with [`SSFSMGetActive()`](#ssfsmgetactive). Queues and timers are per id; the pools are
   shared.
-- `SSFSMList_t` and `SSFSMEventList_t` must be defined in `ssfoptions.h`
-  ([below](#configuration)).
+- The application adds its machines and events to `SSFSMList_t` and `SSFSMEventList_t` with
+  `SSF_SM_USER_MACHINES` and `SSF_SM_USER_EVENTS` ([below](#configuration)).
 
 <a id="configuration"></a>
 
@@ -50,36 +50,23 @@ Options are in [`_opt/ssfsm_opt.h`](../_opt/ssfsm_opt.h).
 |--------|---------|-------------|
 | `SSF_SM_MAX_ACTIVE_EVENTS` | `27` | Most queued events across all machines. The default fits ssfmqttc (~8), ssfhttpc with 4 connections (16) and ssfsntpc (3) together; lower it without them. |
 | `SSF_SM_MAX_ACTIVE_TIMERS` | `13` | Most running timers across all machines. The default fits ssfmqttc (4), ssfhttpc with 4 connections (8) and ssfsntpc (1) together. |
-| `SSF_SM_THREAD_PTHREAD_CLOCK_MONOTONIC` | `1` (`0` on macOS) | pthread only. `1` times `SSF_SM_THREAD_WAKE_WAIT()` on `CLOCK_MONOTONIC`; `0` uses `CLOCK_REALTIME` (no `pthread_condattr_setclock()`), where a backward clock step stalls timers by the step. Define before `ssfsm_opt.h` to override. |
+| `SSF_SM_THREAD_PTHREAD_CLOCK_MONOTONIC` | `1` (`0` on macOS) | pthread only. `1` times `SSF_SM_THREAD_WAKE_WAIT()` on `CLOCK_MONOTONIC`; `0` uses `CLOCK_REALTIME` (no `pthread_condattr_setclock()`), where a backward clock step stalls timers by the step. |
+| `SSF_SM_USER_MACHINES` | `SSF_SM_USER_1,` | The application's machine ids, each followed by a comma; added to `SSFSMList_t` |
+| `SSF_SM_USER_EVENTS` | none | The application's event ids, each followed by a comma; added to `SSFSMEventList_t` |
 
-Required enumerations:
+Set them in the application's option file ([Configuring SSF](../README.md#configuring-ssf)).
+`ssfsm_opt.h` builds the two enumerations from these lists, its own sentinels and required
+events, and the ids of the SSF modules that use ssfsm (ssfmqttc, ssfawsprov, ssfhttpc, ssfsntpc):
 
 <!-- doccheck: body -->
 ```c
-/* One id per state machine instance */
-typedef enum
-{
-    SSF_SM_MIN = -1,     /* Required sentinel; must be first */
-    SSF_SM_MY_APP_1,     /* User-defined state machines */
-    SSF_SM_MY_APP_2,
-    SSF_SM_MAX           /* Required sentinel; must be last */
-} SSFSMList_t;
-
-/* Events, shared by all state machines */
-typedef enum
-{
-    SSF_SM_EVENT_MIN = -1,      /* Required sentinel; must be first */
-    SSF_SM_EVENT_ENTRY,         /* Required: delivered on state entry */
-    SSF_SM_EVENT_EXIT,          /* Required: delivered on state exit */
-    SSF_SM_EVENT_SUPER,         /* Required: used internally for hierarchy probing */
-    /* User-defined events follow */
-    SSF_SM_EVENT_MY_DATA_RX,
-    SSF_SM_EVENT_MY_TIMER,
-    SSF_SM_EVENT_MAX            /* Required sentinel; must be last */
-} SSFSMEventList_t;
+/* app_ssf_opt.h */
+#define SSF_SM_USER_MACHINES SSF_SM_MY_APP_1, SSF_SM_MY_APP_2,
+#define SSF_SM_USER_EVENTS SSF_SM_EVENT_MY_DATA_RX, SSF_SM_EVENT_MY_TIMER,
 ```
 
-With `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`, `ssfsm_opt.h` defines a mutex:
+With `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`, `ssfsm_opt.h` defines a mutex (over the port's
+`SSF_MUTEX_*`):
 
 | Macro | Description |
 |-------|-------------|
@@ -89,7 +76,8 @@ With `SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1`, `ssfsm_opt.h` defines a mutex:
 | `SSF_SM_THREAD_SYNC_ACQUIRE()` | Acquire the mutex |
 | `SSF_SM_THREAD_SYNC_RELEASE()` | Release the mutex |
 
-and a wake signal (a counting semaphore capped at 1):
+and a wake signal (a counting semaphore capped at 1). A port replaces it by defining all five
+macros, `SSF_SM_THREAD_WAKE_DECLARATION` first, in its option file:
 
 | Macro | Description |
 |-------|-------------|
@@ -560,15 +548,11 @@ however it was reached; asserts elsewhere.
 
 <!-- doccheck: skip uses application-supplied state machine and event IDs -->
 ```c
-/* ssfsm_opt.h: a block of consecutive ids, one per port */
+/* app_ssf_opt.h: a block of consecutive ids, one per port */
 #define APP_PORT_COUNT (3u)
-typedef enum
-{
-    SSF_SM_MIN = -1,
-    SSF_SM_PORT,                                   /* Port 0 */
+#define SSF_SM_USER_MACHINES \
+    SSF_SM_PORT,                                   /* Port 0 */ \
     SSF_SM_PORT_LAST = SSF_SM_PORT + APP_PORT_COUNT - 1,
-    SSF_SM_MAX
-} SSFSMList_t;
 
 /* The application: one handler set, three instances */
 typedef struct { uint32_t rxCount; } AppPort_t;
@@ -715,28 +699,17 @@ static void IdleHandler(SSFSMEventId_t eid, const SSFSMData_t *data,
 A two-state LED blinker: RED blinks at 1 Hz, GREEN at 2 Hz. `GOOD` moves RED to GREEN, `BAD`
 moves it back. It starts in RED.
 
-### Configuration (`ssfoptions.h`)
+### Configuration (application option file)
 
 <!-- doccheck: body -->
 ```c
-typedef enum
-{
-    SSF_SM_MIN = -1,
-    SSF_SM_LED,          /* single LED blinker instance */
-    SSF_SM_MAX
-} SSFSMList_t;
-
-typedef enum
-{
-    SSF_SM_EVENT_MIN = -1,
-    SSF_SM_EVENT_ENTRY,          /* required: delivered on state entry */
-    SSF_SM_EVENT_EXIT,           /* required: delivered on state exit */
-    SSF_SM_EVENT_SUPER,          /* required: used internally for hierarchy */
-    SSF_SM_EVENT_BLINK_TIMER,    /* half-period tick; drives LED toggle */
-    SSF_SM_EVENT_GOOD,           /* external trigger: RED -> GREEN */
+/* app_ssf_opt.h */
+#define SSF_SM_USER_MACHINES \
+    SSF_SM_LED,                  /* single LED blinker instance */
+#define SSF_SM_USER_EVENTS \
+    SSF_SM_EVENT_BLINK_TIMER,    /* half-period tick; drives LED toggle */ \
+    SSF_SM_EVENT_GOOD,           /* external trigger: RED -> GREEN */ \
     SSF_SM_EVENT_BAD,            /* external trigger: GREEN -> RED */
-    SSF_SM_EVENT_MAX
-} SSFSMEventList_t;
 ```
 
 ### State Handlers

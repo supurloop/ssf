@@ -74,7 +74,7 @@ The author uses various modules of SSF in several different commercial products 
 
 ## Porting
 
-This framework has been successfully ported and unit tested on the following platforms: Windows Visual Studio 32/64-bit, Linux 32/64-bit (GCC), MAC OS X, PIC32 (XC32), PIC24 (XC16), MSP430 (TI 15.12.3.LTS), and many others. You should only need to change [`ssfport.c` and `ssfport.h`](docs/ssfport.md) to implement a successful port.
+This framework has been successfully ported and unit tested on the following platforms: Windows Visual Studio 32/64-bit, Linux 32/64-bit (GCC), MAC OS X, PIC32 (XC32), PIC24 (XC16), MSP430 (TI 15.12.3.LTS), and many others. A port supplies the functions in [`ssfport.c`](docs/ssfport.md) and sets options in its own header ([Configuring SSF](#configuring-ssf)); no other SSF file changes.
 
 The code will compile cleanly and not report any analyzer(Lint) warnings under Windows in Visual Studio using the unittest/ssf.sln solution file.
 The code will compile cleanly under Linux. unittest/build-linux.sh will create the ssf executable in the unittest directory.
@@ -85,10 +85,10 @@ The Windows, Linux, and Mac OS builds are setup to output all compiler warnings.
 For other platforms there are only a few essential tasks that must be completed:
 
 -   Copy the top level source files and some or all of the submodules into your project sources and add them to your build environment.
--   In ssfport.h make sure SSF_TICKS_PER_SEC is set to the number of system ticks per second on your platform.
+-   In your option file set SSF_TICKS_PER_SEC to the number of system ticks per second on your platform.
 -   Map SSFPortGetTick64() to an existing function that returns the number of system ticks since boot, or
     implement SSFPortGetTick64() in ssfport.c if a simple mapping is not possible.
--   In ssfport.h make sure to follow the instructions for the byte order macros.
+-   Check the byte order settings (SSF_CONFIG_BYTE_ORDER_MACROS, SSF_CONFIG_LITTLE_ENDIAN in [ssfport](docs/ssfport.md)); set them in your option file if the defaults are wrong for your target.
 -   Run the unit tests for the modules you intend to use.
 
 Only a few modules in the framework use system ticks, so you can stub out SSFPortGetTick64() if it is not needed.
@@ -125,6 +125,50 @@ To ensure safe operation of the non-reentrant modules in a multi-threaded system
 ### Deinitialization
 
 This library has added support to deinitialize interfaces that have initialization functions. Primarily deinitialization was added to allow the library to better integrate with unit test frameworks.
+
+<a id="configuring-ssf"></a>
+
+## Configuring SSF
+
+Every option has its default in `ssfport.h` or `_opt/<module>_opt.h`, behind `#ifndef`. Do not
+edit those files. Put your values in one header in your own repository and name it on the
+compiler command line:
+
+```
+-DSSF_CONFIG_USER_FILE=\"app_ssf_opt.h\"
+```
+
+`ssfport.h` includes it before any default, so your values win and taking a new SSF release is a
+replace of the SSF tree with no merge. Without the `-D` every default applies.
+
+<!-- doccheck: skip a user option file is included through SSF_CONFIG_USER_FILE, before ssfport.h -->
+```c
+/* app_ssf_opt.h */
+#define SSF_TICKS_PER_SEC (100ull)              /* ssfport */
+#define SSF_CONFIG_ENABLE_THREAD_SUPPORT (0u)   /* ssfport: bare metal */
+#define SSF_CONFIG_RSA_UNIT_TEST (0u)           /* ssfport: one per module; 0 in production */
+#define SSF_FS_SECTOR_SIZE (65536u)             /* _opt/ssffs_opt.h */
+#define SSF_SM_USER_MACHINES SSF_SM_APP_MAIN,   /* ssfsm: the application's machines */
+#define SSF_SM_USER_EVENTS SSF_SM_EVENT_APP_GO, SSF_SM_EVENT_APP_STOP,
+```
+
+- Each module's options are in the Configuration table of its doc. Values marked derived are
+  computed from others; do not set them.
+- Port code replaces a whole group: define the first macro and SSF skips its own block, so the
+  rest of the group must be defined too.
+
+| Define | Also define | Replaces |
+|--------|-------------|----------|
+| `SSF_MUTEX_DECLARATION` | `SSFMutex_t`, `SSF_MUTEX_INIT`, `_DEINIT`, `_ACQUIRE`, `_RELEASE` | The Windows / pthread mutex ([ssfport](docs/ssfport.md)) |
+| `SSFPortGetTick64` | | The tick function, as a macro |
+| `SSF_SM_THREAD_WAKE_DECLARATION` | `SSF_SM_THREAD_WAKE_INIT`, `_DEINIT`, `_POST`, `_WAIT` | ssfsm's wake semaphore ([ssfsm](_fsm/README.md#configuration)) |
+| `SSF_LPTASK_THREAD_WAKE_DECLARATION` | `SSF_LPTASK_THREAD_WAKE_INIT`, `_DEINIT`, `_POST`, `_WAIT` | ssflptask's worker wake |
+| `SSF_MAIN_THREAD_WAKE_DECLARATION` | `SSF_MAIN_THREAD_WAKE_INIT`, `_DEINIT`, `_POST` (`_FD`, `_DRAIN` if used) | ssflptask's main-loop wake |
+| `SSF_CFG_ERASE_STORAGE` | `SSF_CFG_WRITE_STORAGE`, `SSF_CFG_READ_STORAGE`; `SSF_CFG_ENABLE_STORAGE_RAM` `0` | ssfcfg's blank-storage stubs ([ssfcfg](docs/_storage/ssfcfg.md)) |
+| `SSF_RTC_WRITE` | `SSF_RTC_READ`; `SSF_RTC_ENABLE_SIM` `0` | ssfrtc's empty device macros ([ssfrtc](docs/_time/ssfrtc.md)) |
+
+- `ssfport.c` holds the port's functions (`SSFPortAssert()`, `SSFPortGetTick64()`,
+  `SSFPortGetEntropy()`); keep your own copy with your sources and build it instead.
 
 <a id="interfaces"></a>
 

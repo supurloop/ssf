@@ -3,7 +3,8 @@
 [SSF](../README.md)
 
 Platform layer every SSF module depends on: ticks, byte order, heap, assertions, entropy and
-mutexes. A port edits only `ssfport.h` and `ssfport.c`.
+mutexes. A port supplies `ssfport.c` and sets options in its own header
+([Configuring SSF](../README.md#configuring-ssf)); it does not edit `ssfport.h`.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -28,9 +29,9 @@ None.
   `SSF_ERROR()` always fires. All call `SSFPortAssert()`.
 - Byte order: on Apple the platform `<arpa/inet.h>` macros are used; elsewhere `ssfport.h`
   defines them, taking endianness from `__BYTE_ORDER__`. Compilers without it get little
-  endian; set `SSF_CONFIG_LITTLE_ENDIAN` to `0` by hand on such a big-endian target.
+  endian; set `SSF_CONFIG_LITTLE_ENDIAN` to `0` in the option file on such a big-endian target.
 - `SSF_CONFIG_ENABLE_THREAD_SUPPORT` lets ssfsm events and ssfcfg calls come from several
-  contexts; it needs the [mutex macros](#ssf-mutex-declaration). A `-D` overrides it.
+  contexts; it needs the [mutex macros](#ssf-mutex-declaration).
 - Set every `SSF_CONFIG_*_UNIT_TEST` to `0` in production builds.
 - `SSF_NOINLINE` gives a function its own frame (stack-scrub and side-channel helpers).
 - `SSF_OPTIMIZER_BARRIER(p)` makes the compiler materialize `p` and fences memory, so scrub
@@ -43,7 +44,9 @@ None.
 
 ## [↑](#ssfport--platform-port) Configuration
 
-All settings are in `ssfport.h`.
+Defaults are in `ssfport.h`; set any of them in the option file named by
+`SSF_CONFIG_USER_FILE` ([Configuring SSF](../README.md#configuring-ssf)), which `ssfport.h`
+includes first.
 
 ### Core Port Settings
 
@@ -58,6 +61,7 @@ All settings are in `ssfport.h`.
 | `SSF_CONFIG_HAVE_OPENSSL` | `1` | `1` cross-checks against linked libcrypto in the unit tests; cross builds pass `0` |
 | `SSF_CONFIG_MQTTC_UNIT_TEST_BROKER` | `1` | `1` adds a round trip to a public broker (needs internet; an unreachable broker is skipped, other failures assert) |
 | `SSF_CONFIG_UT_VERBOSE` | `0` | `1` prints unit-test diagnostics through `SSF_UT_PRINTF()`; `0` compiles them out |
+| `SSF_CONFIG_USER_FILE` | not defined | Quoted header name, set with `-D`: the application's option file |
 
 ### Unit Test Enables
 
@@ -411,8 +415,10 @@ uint64_t recovered = ntohll(netVal);
 #define SSF_MUTEX_RELEASE(mutex)      /* unlock mutex */
 ```
 
-Adapt SSF locking to the platform; implement all five in `ssfport.h` when
-`SSF_CONFIG_ENABLE_THREAD_SUPPORT` is `1`. **The mutex must be recursive** (pthreads
+Adapt SSF locking to the platform. `ssfport.h` provides Windows and pthread versions; to
+replace them, define all five and the `SSFMutex_t` type in the option file when
+`SSF_CONFIG_ENABLE_THREAD_SUPPORT` is `1` (`ssfport.h` skips its own once
+`SSF_MUTEX_DECLARATION` is defined). **The mutex must be recursive** (pthreads
 `PTHREAD_MUTEX_RECURSIVE`, a FreeRTOS recursive mutex). Assert on failure; nothing returns an
 error.
 

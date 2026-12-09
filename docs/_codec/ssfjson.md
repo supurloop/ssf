@@ -45,8 +45,8 @@ building a DOM; the generator appends into a caller buffer through chained print
 
 ## [↑](#ssfjson--json-parsergenerator) Configuration
 
-Options are in [`_opt/ssfjson_opt.h`](../../_opt/ssfjson_opt.h). The three marked ¹ can be set
-per build (`-D` or a `#define` before `ssfoptions.h`); out-of-range values are a `#error`.
+Options are in [`_opt/ssfjson_opt.h`](../../_opt/ssfjson_opt.h). Out-of-range values of the
+three marked ¹ are a `#error`.
 
 | Option | Default | Description |
 |--------|---------|-------------|

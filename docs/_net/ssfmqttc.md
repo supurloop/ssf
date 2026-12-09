@@ -220,8 +220,8 @@ filters; route them yourself. It may fire while SUBSCRIBING, before READY.
 
 ## [↑](#ssfmqttc--mqtt-311-client) Configuration
 
-Options are in [`_opt/ssfmqttc_opt.h`](../../_opt/ssfmqttc_opt.h); each may be overridden with
-`-D`, and out-of-range values stop the build. Sizes include the NUL. Values in brackets apply to
+Options are in [`_opt/ssfmqttc_opt.h`](../../_opt/ssfmqttc_opt.h); out-of-range values stop the
+build. Sizes include the NUL. Values in brackets apply to
 the ssfmqttc unit test build.
 
 | Option | Default | Description |

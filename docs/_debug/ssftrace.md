@@ -29,7 +29,7 @@ dropped for the newest. Writes are macros, to keep interrupts-off or mutex-held 
 
 ## [↑](#ssftrace--high-performance-debug-trace) Configuration
 
-Options are in `ssfoptions.h` or `ssfport.h`; FIFO sizing follows the
+The option is in [`ssfport.h`](../ssfport.md#configuration); FIFO sizing follows the
 [`ssfbfifo` options](../_struct/ssfbfifo.md#configuration).
 
 | Option | Default | Description |

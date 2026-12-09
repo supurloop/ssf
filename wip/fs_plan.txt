@@ -108,6 +108,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              FS-M12 done 2026-12-09 (33.5).
              FS-M13 detailed plan written 2026-12-09 (section 34); D124 (b), D125 (a)
              approved 2026-12-09.
+             FS-M13 done 2026-12-09 (34.5); D126 (a) approved 2026-12-09.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -4324,15 +4325,16 @@ revised), D116 (a), D117 (a) and D119 (b), on the FS-M12 port pair and simulator
     the step planner, _SSFFSChooseStep, Stat's model and freeBytes/maxWriteBytes, and for
     the D101 restore-first loop and D30 item 3; so neither a write nor the pump starts a
     second erase for room the first one is making. _SSFFSPlan per D124.
-  Format (D119 b): pass 1 as now. Pass 2 picks the targets: sectors already blank
-    (no valid header and a blank check, as Mount) first, then file-free sectors, then any,
-    in sector order, until two sectors are empty (or all, with 2 sectors). Each chosen
-    non-blank sector is erased (FormatSector as now); the first chosen gets a new-generation
-    header (D75: the old volume stays intact until it exists), every erased one too (it
-    carries its erase count, D37). Other sectors are left as they are: Mount marks them
-    NEEDS_ERASE (other generation, keeping their header erase counts) or ERASED (blank),
-    and the pump erases them. Erases <= 2; reads: headers, plus a blank check of
-    headerless sectors.
+  Format (D119 b, as worded there): pass 1 as now. Every sector already blank (no valid
+    header and a blank check, as Mount) gets a new-generation header with no erase; its
+    erase count is the highest found (no + 1: it was not erased; D37 otherwise). If fewer
+    than two sectors are then empty, non-blank sectors are erased and headed (FormatSector
+    as now, count + 1) until two are, file-free ones first (D75), in sector order. Other
+    sectors are left as they are: Mount marks them NEEDS_ERASE (other generation, keeping
+    their header erase counts) and the pump erases them. Erases <= 2. A blank device ends
+    as today (a header in every sector) with no erases; a formatted device gets two
+    erases instead of sectorCount. (Corrected 2026-12-09 at implementation: the first
+    draft of this paragraph stopped at two empty sectors, which D119 (b) does not say.)
   Stat: ERASING counts in freeBytes and maxWriteBytes as empty and in no other count
     (needsEraseSectors stays the reclaimable backlog).
   _SSFFSCheckForTest: an ERASING sector is not content-checked (D122: old bytes until
@@ -4385,9 +4387,10 @@ D125 Finishing idle erases at the start of WriteFile and Remove.
     A sweep over every pump and write boundary of a short workload at busy 2.
   - Unmount with sectors ERASING, remount: consistent, erase counts no lower than the
     headers say.
-  - Format (D119 b): erases <= 2 (counter) from blank, all-file and mixed devices; Mount
-    OK; needsEraseSectors = the rest that hold old headers; a write right after Format
-    works; pumping clears every NEEDS_ERASE; untouched sectors keep their erase counts.
+  - Format (D119 b): erases 0 on a blank device, <= 2 on formatted, all-file and mixed
+    devices (counter); Mount OK; needsEraseSectors = the rest that hold old headers; a
+    write right after Format works; pumping clears every NEEDS_ERASE; untouched sectors
+    keep their erase counts.
     The Format cut sweep (every op, every kind) keeps old-or-new; _SSFFSUTFormat and
     _SSFFSUTCheckFormatted are rewritten for the new end state.
   - Stat: ERASING counted free; maxWriteBytes equal before and after the finish.
@@ -4397,3 +4400,54 @@ D125 Finishing idle erases at the start of WriteFile and Remove.
   and thread0; cross --ssffs; build-arm.sh as before; ssffs.md Reclaim and Format entries
   updated, doccheck passes; ranges.py figures recorded (flash and stack may grow; the
   volume struct must not); results in 34.5.
+
+D126 Erase count Format gives a sector it heads without erasing (asked at implementation).
+     (a) The highest found, no + 1: counts match real erases; a new device reports 0.
+     (b) The highest found + 1, as before FS-M13: no test or Stat change; overstates wear
+         by one per Format on never-erased sectors.
+     APPROVED 2026-12-09: (a) (as 34.2 already said). About 8 test assertions that
+     expected 1 after a fresh Format now expect 0.
+
+34.5 Results (2026-12-09)
+  - ssffs.h: SSF_FS_SECTOR_ERASING (5), RAM only; SSFFSVol_t unchanged.
+  - ssffs.c: _SSFFSReclaimSector ends in _SSFFSEraseStart (ERASE_START, then one IS_BUSY:
+    idle finishes at once, so busy 0 is the old behaviour); _SSFFSFinishErase (blank
+    check, count + 1, header; failure EXCLUDED, DEVICE); _SSFFSFinishIdle (D125, at the
+    start of WriteFile and Remove after their no-op checks, and in the pump);
+    _SSFFSOpenSector finishes an ERASING sector it is given (tombstones are released by
+    the next idle finish, not mid-write); _SSFFSIsEmpty counts ERASING; D124 as a
+    preference in empty-sector choice (_SSFFSIsBetterEmpty: not erasing, then lowest
+    count), equivalent to the two-pass plan; SSFFSReclaim with an erase running only
+    polls (moreWork true); _SSFFSCheckForTest skips an ERASING sector's content.
+  - Format (D119 b, D126 a): blank sectors headed without erase (count = the highest
+    found); non-blank, file-free first, erased until two are empty; the rest left for
+    the pump. Blank device: 0 erases; formatted device: 2.
+  - Tests: _SSFFSUTFormat and _SSFFSUTFormatCut rewritten (_SSFFSUTCheckSector per
+    sector; the cut sweep covers Format's 4 ops, every kind, and a Format, Mount and
+    Check after each cut); erase-count assertions 1 -> 0 where a fresh Format set them;
+    _SSFFSUTEraseBusy: unpumped busy 0 and 3 give the same outcomes and contents,
+    pumped busy 3 never waits, starts at most one erase per call and stays within the
+    program-byte bound; _SSFFSUTBackground (pump, D124, D125, D115, Stat, finish
+    failure via FlipBit, Unmount with an erase running); _SSFFSUTBackgroundCuts (CutNow
+    before each of 40 calls at busy 2, every kind; 12 cuts land with an erase in flight;
+    every completed write reads back exactly).
+  - Deviation from 34.3: the D124 and D115 tests cannot expect busyWaits 0. The
+    simulator, like a single NOR device, makes every program wait for a running erase,
+    so a write that avoids the erasing sector still waits once in the port. The tests
+    assert what D124/D115 do promise instead: the erasing sector is not used or
+    finished (still ERASING, no header), no extra erase, and ssffs polls IS_BUSY only
+    once after the start. A port that can program while erasing (dual bank) would not
+    wait.
+  - Docs: ssffs.md Reclaim bullet (start, then finish when idle or needed), port notes
+    ("What waits where" replaces "Calls block for now"), SSFFSFormat and SSFFSReclaim
+    entries.
+  Figures (Cortex-M4 -Os, ranges.py default / min / max, measured on a stash commit of
+    the working tree): ssffs 10,899 / 10,819 / 11,797 -> 11,477 / 11,393 / 12,443 B flash
+    (+578 / +574 / +646); stack 1,400 / 1,360 / 2,488 -> 1,344 / 1,328 / 2,512 B (max is
+    now SSFFSFormat: its isBlank[] array); ssffssim unchanged.
+  Checks: ssffs and ssffssim unit tests at P = 16 and P = 1, plain and ASan/UBSan, and
+    ssffsr at P = 16 (unchanged module); features.sh 13 ssffs rows, thread0 and 6 fsr
+    rows (0 warnings); cross --ssffs 12 targets; build-arm.sh as before (3 POSIX socket
+    files, the unrelated cortex-m0plus note); doccheck (20 blocks) and linkcheck pass on
+    ssffs.md.
+  Timing (CPU): ssffs P = 16 3.44 s, P = 1 4.04 s wall.

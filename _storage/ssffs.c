@@ -467,19 +467,21 @@ static void _SSFFSDeriveKeys(const uint8_t *key, uint8_t *sivKeyOpt, uint8_t *kc
 #endif /* SSF_FS_ENABLE_ENCRYPTION */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sector i was erased and given a new header; else false (device failure).      */
+/* Returns true if sector i (erased first if isErase) got a new header; false on a failure.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSFormatSector(void *ctx, uint16_t i, uint16_t sectorCount, uint32_t generation,
-                               uint32_t maxEraseCount, const uint8_t *kcvOpt)
+                               uint32_t maxEraseCount, const uint8_t *kcvOpt, bool isErase)
 {
     SSFFSHeader_t hdr;
     uint32_t eraseCount = maxEraseCount;
 
-    /* Keep this sector's own erase count when its header is valid (D37) */
+    /* Keep this sector's own erase count when its header is valid (D37); + 1 if erased now */
     if (_SSFFSReadHeader(ctx, i, &hdr)) eraseCount = hdr.eraseCount;
-    if (eraseCount < 0xfffffffful) eraseCount++;
-
-    if (_SSFFSEraseVerify(ctx, i) == false) return false;
+    if (isErase)
+    {
+        if (eraseCount < 0xfffffffful) eraseCount++;
+        if (_SSFFSEraseVerify(ctx, i) == false) return false;
+    }
     memset(&hdr, 0, sizeof(hdr));
     hdr.version = SSF_FS_FORMAT_VERSION;
     hdr.programUnit = SSF_FS_PROGRAM_UNIT;
@@ -530,9 +532,11 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
     uint32_t maxGen = 0;
     uint32_t maxEraseCount = 0;
     uint32_t newGen;
+    uint16_t empties = 0;
     uint16_t i;
     uint8_t pass;
     bool hasFiles;
+    bool isBlank[SSF_FS_MAX_SECTORS];
 
     SSF_REQUIRE((sectorCount >= SSF_FS_MIN_SECTORS) && (sectorCount <= SSF_FS_MAX_SECTORS));
     SSF_REQUIRE(_SSFFSIsKeyValid(keyOpt, keyLen));
@@ -564,21 +568,39 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
     }
     newGen = maxGen + 1u;
 
-    /* Pass 2: file-free sectors first, then the rest, so the old volume stays intact until the */
-    /* first new header exists (D75); a sector already given newGen is done */
-    for (pass = 0; pass < 2u; pass++)
+    /* Pass 2: every blank sector gets a header, no erase (D119); the first new header ends the */
+    /* old volume (D75)                                                                          */
+    for (i = 0; i < sectorCount; i++)
     {
-        for (i = 0; i < sectorCount; i++)
+        isBlank[i] = (_SSFFSReadAnyHeader(ctxOpt, i, &hdr, NULL) == false) &&
+                     _SSFFSIsSectorBlank(ctxOpt, SSF_FS_SECTOR_OFFSET(i));
+        if (isBlank[i] == false) continue;
+        if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, kcvOpt, false) ==
+            false)
         {
-            if (_SSFFSReadHeader(ctxOpt, i, &hdr) && (hdr.generation == newGen)) continue;
+            _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_DEVICE);
+            return false;
+        }
+        empties++;
+    }
+
+    /* Pass 3: erase until two sectors are empty, file-free ones first (D75); the rest are left */
+    /* for reclaim, which Mount finds as needing erase                                          */
+    for (pass = 0; (pass < 2u) && (empties < 2u); pass++)
+    {
+        for (i = 0; (i < sectorCount) && (empties < 2u); i++)
+        {
+            if (isBlank[i] || (_SSFFSReadHeader(ctxOpt, i, &hdr) && (hdr.generation == newGen)))
+            { continue; }
             hasFiles = _SSFFSSectorHasFiles(ctxOpt, i, maxGen);
             if ((pass == 0u) && hasFiles) continue;
-            if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, kcvOpt) ==
+            if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, kcvOpt, true) ==
                 false)
             {
                 _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_DEVICE);
                 return false;
             }
+            empties++;
         }
     }
     _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_OK);
@@ -1177,8 +1199,26 @@ static bool _SSFFSIsEmpty(const SSFFSSector_t *sec)
 {
     SSF_REQUIRE(sec != NULL);
 
-    return (sec->state == SSF_FS_SECTOR_ERASED) ||
+    return (sec->state == SSF_FS_SECTOR_ERASED) || (sec->state == SSF_FS_SECTOR_ERASING) ||
            ((sec->state == SSF_FS_SECTOR_DATA) && (sec->slotCount == 0));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if empty sector i is a better pick than best: not erasing first (D124), then the */
+/* lowest erase count.                                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsBetterEmpty(const SSFFSSector_t *sector, uint16_t i, uint16_t best)
+{
+    bool isErasingI;
+    bool isErasingB;
+
+    SSF_REQUIRE(sector != NULL);
+
+    if (best == SSF_FS_NO_SECTOR) return true;
+    isErasingI = (sector[i].state == SSF_FS_SECTOR_ERASING);
+    isErasingB = (sector[best].state == SSF_FS_SECTOR_ERASING);
+    if (isErasingI != isErasingB) return isErasingB;
+    return (sector[i].eraseCount < sector[best].eraseCount);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1319,8 +1359,7 @@ static bool _SSFFSStepPlan(const SSFFSSector_t *sector, uint16_t count, uint16_t
             for (i = 0; i < count; i++)
             {
                 if ((i == v) || (_SSFFSIsEmpty(&sector[i]) == false)) continue;
-                if ((step->dest == SSF_FS_NO_SECTOR) ||
-                    (sector[i].eraseCount < sector[step->dest].eraseCount)) step->dest = i;
+                if (_SSFFSIsBetterEmpty(sector, i, step->dest)) step->dest = i;
             }
             if (step->dest == SSF_FS_NO_SECTOR) return false;
             isDestEmpty = true;
@@ -1419,7 +1458,7 @@ static void _SSFFSStepModel(SSFFSSector_t *sector, uint16_t *active, const SSFFS
 #define SSF_FS_RECLAIM_MAX_STEPS(count) ((uint32_t)(count) * 2u + 2u)
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the empty sector with the lowest erase count not marked in used, or SSF_FS_NO_SECTOR. */
+/* Returns the best empty sector (D124) not marked in used, or SSF_FS_NO_SECTOR.                  */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFFSNextEmpty(const SSFFSVol_t *vol, const bool *used)
 {
@@ -1432,8 +1471,7 @@ static uint16_t _SSFFSNextEmpty(const SSFFSVol_t *vol, const bool *used)
     for (i = 0; i < vol->sectorCount; i++)
     {
         if (used[i] || (_SSFFSIsEmpty(&vol->sector[i]) == false)) continue;
-        if ((best == SSF_FS_NO_SECTOR) ||
-            (vol->sector[i].eraseCount < vol->sector[best].eraseCount)) best = i;
+        if (_SSFFSIsBetterEmpty(vol->sector, i, best)) best = i;
     }
     return best;
 }
@@ -1554,14 +1592,42 @@ static bool _SSFFSWriteHeader(SSFFSVol_t *vol, uint16_t i)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sector i can take slots: writes its header first if it is blank (D21: erase   */
-/* count as recovered at Mount, volume generation).                                              */
+/* Finishes the erase of sector i (FS-M13): blank check, count + 1, header; false on failure.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSFinishErase(SSFFSVol_t *vol, uint16_t i)
+{
+    SSFFSSector_t *sec;
+
+    SSF_REQUIRE(vol != NULL);
+
+    sec = &vol->sector[i];
+    SSF_REQUIRE(sec->state == SSF_FS_SECTOR_ERASING);
+
+    /* The blank check's reads wait in the port while the erase runs (D116) */
+    if (_SSFFSIsSectorBlank(vol->ctx, SSF_FS_SECTOR_OFFSET(i)) == false)
+    {
+        sec->state = SSF_FS_SECTOR_EXCLUDED;
+        return false;
+    }
+    if (sec->eraseCount < 0xfffffffful) sec->eraseCount++;
+    sec->state = SSF_FS_SECTOR_ERASED;
+    sec->slotCount = 0;
+    sec->dataBottom = SSF_FS_SECTOR_SIZE;
+    sec->liveBytes = 0;
+    return _SSFFSWriteHeader(vol, i);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i can take slots: finishes its erase or writes its header first (D21). */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSOpenSector(SSFFSVol_t *vol, uint16_t i)
 {
     SSF_REQUIRE(vol != NULL);
 
     if (vol->sector[i].state == SSF_FS_SECTOR_DATA) return true;
+
+    /* Tombstones are released by the next idle finish, not mid-write or mid-relocation */
+    if (vol->sector[i].state == SSF_FS_SECTOR_ERASING) return _SSFFSFinishErase(vol, i);
     return _SSFFSWriteHeader(vol, i);
 }
 
@@ -2020,6 +2086,69 @@ static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if any sector of vol has an erase started and not finished (FS-M13).             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsAnyErasing(const SSFFSVol_t *vol)
+{
+    uint16_t i;
+
+    SSF_REQUIRE(vol != NULL);
+
+    for (i = 0; i < vol->sectorCount; i++)
+    { if (vol->sector[i].state == SSF_FS_SECTOR_ERASING) return true; }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Finishes every started erase if the device is idle (D117, D125): OK, or DEVICE on a failure.  */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSFinishIdle(SSFFSVol_t *vol)
+{
+    SSFFSOutcome_t result = SSF_FS_OUTCOME_OK;
+    uint16_t i;
+
+    SSF_REQUIRE(vol != NULL);
+
+    if ((_SSFFSIsAnyErasing(vol) == false) || SSF_FS_PORT_IS_BUSY(vol->ctx))
+    { return SSF_FS_OUTCOME_OK; }
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        if (vol->sector[i].state != SSF_FS_SECTOR_ERASING) continue;
+        if (_SSFFSFinishErase(vol, i) == false) result = SSF_FS_OUTCOME_DEVICE;
+    }
+    _SSFFSReleaseTombs(vol);
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Starts the erase of needs-erase sector v, finished at once if idle: OK or DEVICE.             */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
+{
+    SSFFSSector_t *sec;
+
+    SSF_REQUIRE(vol != NULL);
+
+    sec = &vol->sector[v];
+    SSF_REQUIRE(sec->state == SSF_FS_SECTOR_NEEDS_ERASE);
+    if (SSF_FS_PORT_ERASE_START(vol->ctx, SSF_FS_SECTOR_OFFSET(v)) == false)
+    {
+        sec->state = SSF_FS_SECTOR_EXCLUDED;
+        return SSF_FS_OUTCOME_DEVICE;
+    }
+    sec->state = SSF_FS_SECTOR_ERASING;
+    sec->slotCount = 0;
+    sec->dataBottom = SSF_FS_SECTOR_SIZE;
+    sec->liveBytes = 0;
+
+    /* Idle (always with a blocking-erase port): finish now, as before FS-M13 */
+    if (SSF_FS_PORT_IS_BUSY(vol->ctx)) return SSF_FS_OUTCOME_OK;
+    if (_SSFFSFinishErase(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;
+    _SSFFSReleaseTombs(vol);
+    return SSF_FS_OUTCOME_OK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Copies live record (slot k of victim v) verbatim to dest (D27, D89); *loc gets the copy.      */
 /* Returns OK, DEVICE (program failure), or CORRUPT if the source cannot be read.               */
 /* --------------------------------------------------------------------------------------------- */
@@ -2132,20 +2261,7 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
         }
     }
     SSF_REQUIRE(sec->state == SSF_FS_SECTOR_NEEDS_ERASE);
-
-    if (_SSFFSEraseVerify(vol->ctx, v) == false)
-    {
-        sec->state = SSF_FS_SECTOR_EXCLUDED;
-        return SSF_FS_OUTCOME_DEVICE;
-    }
-    if (sec->eraseCount < 0xfffffffful) sec->eraseCount++;
-    sec->state = SSF_FS_SECTOR_ERASED;
-    sec->slotCount = 0;
-    sec->dataBottom = SSF_FS_SECTOR_SIZE;
-    sec->liveBytes = 0;
-    if (_SSFFSWriteHeader(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;
-    _SSFFSReleaseTombs(vol);
-    return SSF_FS_OUTCOME_OK;
+    return _SSFFSEraseStart(vol, v);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2564,6 +2680,10 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
         return true;
     }
 
+    /* Erases the device finished since they were started: header, count, tombstones (D125); a */
+    /* failure there excludes that sector and is not this write's outcome                      */
+    (void)_SSFFSFinishIdle(vol);
+
     /* A new name needs an entry; a tombstone-only entry of the same name is reused (D79) */
     if (f < 0)
     {
@@ -2744,6 +2864,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
         return true;
     }
     ent = &vol->entry[f];
+    (void)_SSFFSFinishIdle(vol);
     result = _SSFFSMakeRoom(vol, 0, true, pieces, &n);
     if (result != SSF_FS_OUTCOME_OK)
     {
@@ -2860,12 +2981,29 @@ bool SSFFSListNext(SSFFSVol_t *vol, char *nameStr, size_t nameStrSize, size_t *f
 static bool _SSFFSReclaimBody(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt)
 {
     SSFFSOutcome_t result;
+    bool isErasing;
 
-    result = _SSFFSAppStep(vol, true);
+    /* An erase still running: nothing touches the device (D117) */
+    isErasing = _SSFFSIsAnyErasing(vol);
+    if (isErasing && SSF_FS_PORT_IS_BUSY(vol->ctx))
+    {
+        if (moreWorkOpt != NULL) *moreWorkOpt = true;
+        _SSFFSSetOutcome(outcomeOpt, SSF_FS_OUTCOME_OK);
+        return true;
+    }
+    result = isErasing ? _SSFFSFinishIdle(vol) : SSF_FS_OUTCOME_OK;
+
+    /* Then one unit of work, up to its erase start (D30) */
+    if (result != SSF_FS_OUTCOME_DEVICE)
+    {
+        result = _SSFFSAppStep(vol, true);
+        if (isErasing && (result == SSF_FS_OUTCOME_UNCHANGED)) result = SSF_FS_OUTCOME_OK;
+    }
     if (moreWorkOpt != NULL)
     {
         *moreWorkOpt = (result != SSF_FS_OUTCOME_DEVICE) &&
-                       (_SSFFSAppStep(vol, false) == SSF_FS_OUTCOME_OK);
+                       (_SSFFSIsAnyErasing(vol) ||
+                        (_SSFFSAppStep(vol, false) == SSF_FS_OUTCOME_OK));
     }
     _SSFFSSetOutcome(outcomeOpt, result);
     return (result != SSF_FS_OUTCOME_DEVICE);
@@ -3030,6 +3168,13 @@ bool _SSFFSCheckForTest(SSFFSVol_t *vol)
     {
         sec = &vol->sector[i];
         base = SSF_FS_SECTOR_OFFSET(i);
+
+        /* An erase still running keeps old bytes until done (D122): RAM only */
+        if (sec->state == SSF_FS_SECTOR_ERASING)
+        {
+            if ((sec->slotCount != 0) || (sec->liveBytes != 0)) return false;
+            continue;
+        }
         if (sec->state == SSF_FS_SECTOR_ERASED)
         {
             if (_SSFFSCheckErased(vol, base, SSF_FS_SECTOR_SIZE) == false) return false;

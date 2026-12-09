@@ -155,6 +155,7 @@ typedef struct
 #define SSF_FS_SECTOR_ERASED (2u)            /* Blank, header not yet written */
 #define SSF_FS_SECTOR_NEEDS_ERASE (3u)
 #define SSF_FS_SECTOR_EXCLUDED (4u)         /* Erase failed; unused until the next Mount (D31) */
+#define SSF_FS_SECTOR_ERASING (5u)          /* Erase started, not yet checked (FS-M13); RAM only */
 
 /* Location of one extent: sector index and slot index within it */
 typedef struct

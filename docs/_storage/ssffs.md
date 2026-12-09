@@ -38,10 +38,12 @@ encryption; no heap.
   show up when read.
 - **Bit decay** damages at most one file. Headers and deletion records are stored twice, so one
   flipped bit never loses a sector or brings back a removed file.
-- **Reclaim** copies a sector's live records elsewhere and erases it. It runs lazily inside
-  `SSFFSWriteFile()` and `SSFFSRemove()`; call `SSFFSReclaim()` at idle so writes rarely wait
-  for an erase. Wear leveling is dynamic only: sectors holding only unchanging files are not
-  erased.
+- **Reclaim** copies a sector's live records elsewhere and starts its erase. It runs lazily
+  inside `SSFFSWriteFile()` and `SSFFSRemove()`; call `SSFFSReclaim()` at idle so writes rarely
+  wait for an erase. An erase left running is finished (blank check, header) by the next
+  `SSFFSReclaim()`, `SSFFSWriteFile()` or `SSFFSRemove()` that finds the device idle, or by a
+  write that needs that sector. Wear leveling is dynamic only: sectors holding only unchanging
+  files are not erased.
 - **Sizing:** a replace needs room for the new copy before the old one is freed;
   `SSFFSStat()`'s `maxWriteBytes` is the largest file a write can store now
   ([Sizing a volume](#ex-sizing)).
@@ -227,8 +229,10 @@ example in `_opt/ssffs_opt.h`):
 - **The port decides what waits:** `ERASE_START` may return at once or erase before
   returning; `READ` and `PROGRAM` must wait while the device is still erasing. A port with
   only a blocking erase erases in `ERASE_START` and returns `false` from `IS_BUSY`.
-- **Calls block** for now: the blank check after each erase waits in the port's `READ`. Kick
-  the watchdog in that wait.
+- **What waits where:** ssffs never polls `IS_BUSY` in a loop. With a non-blocking
+  `ERASE_START`, a call that reads or programs while an erase runs waits in the port's `READ`
+  or `PROGRAM`; pump `SSFFSReclaim()` until `moreWork` is `false` to keep that rare. Kick the
+  watchdog in the port's wait.
 - **Split programs at page boundaries** on serial NOR whose page program wraps.
 - **ECC errors must return `false`, not fault:** a cut can leave a unit with bad ECC that Mount
   must read past.
@@ -387,8 +391,11 @@ bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size
                  SSFFSOutcome_t *outcomeOpt);
 ```
 
-Creates an empty volume; mounts nothing. Erase counts are kept. A cut leaves either the old
-volume or the new empty one.
+Creates an empty volume; mounts nothing. A cut leaves either the old volume or the new empty
+one. Blank sectors get a header without an erase; other sectors are erased only until two are
+empty (file-free sectors first), so Format erases at most two. The rest keep their old
+headers and erase counts: Mount reports them in `needsEraseSectors` and `SSFFSReclaim()`
+erases them. A blank device reports erase counts `0`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -625,7 +632,9 @@ size_t AppFSUsed(SSFFSVol_t *vol)
 bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOpt, SSFFSOutcome_t *outcomeOpt);
 ```
 
-Runs one reclaim step, erasing at most one sector.
+Runs one reclaim step: finishes erases the device has completed, then starts at most one
+more erase and returns without waiting for it. While an erase is still running it only polls
+`IS_BUSY` and returns `true` with `moreWork` `true`. Call it until `moreWork` is `false`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

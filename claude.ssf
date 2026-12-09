@@ -22,13 +22,28 @@ SSF shall following the coding and documentation style:
 - Exception: timing-critical inner helpers (run per block, per field or point operation, or per limb loop) whose callers already validate their parameters shall not carry DBC assertions; list them in the module's doc (docs/<_group>/<module>.md).
 - Initialization functions shall track module level or context level that it has been initialized before use.
 - Functions that may fails shall return a bool. Functions that can't fail shall return a void. Functions that can't fail may return a single value. Functions with multiple outputs shall return void.
-- Function arguments that are C string shall end with 'Str'.
-- Function arguments that are optional shall end with 'Opt'.
-- Function argument that indicate the size of a previous argument shall end with 'Size'
-- Function arguments that the length of a previous argument shall end with 'Len'.
+
+- Variable, parameter, struct field, file static and global names shall be lower camel case.
+    - Exception: names defined by external APIs or headers keep their external spelling.
+    - Exception: symbols named by the implemented standard (FIPS, RFC, etc.) may keep the standard's spelling.
+- Names shall not use Hungarian type or scope prefixes (p, pp, sz, u8, n, b, g_, m_). Boolean prefixes is/has/can/should are permitted.
+
+- Parameter qualifiers, appended to a parameter's base name in this order:
+    - 'Str': the parameter is a NUL-terminated C string ('CStr' is not used).
+    - 'Size': the capacity in bytes of a preceding buffer parameter.
+    - 'Len': the count of valid bytes or characters in a preceding parameter, excluding any NUL terminator.
+    - 'Out' or 'InOut': the parameter is written by the function ('InOut': read, then written). Context and handle pointers are exempt.
+    - 'Opt': the parameter may be NULL.
+- A Size or Len parameter is named from the base name of the parameter it describes, plus 'Str' if that parameter has it. That parameter's Out, InOut and Opt qualifiers are not carried over.
+    - Ex. (uint8_t *macOut, size_t macSize, size_t *macLenOut), (SSFCStrOut_t hostStrOut, size_t hostStrSize), (const uint8_t *pkt, size_t pktLen).
+- Names that end in Size or Len but describe their own value (blockSize, keyLen) are not qualifiers and are permitted.
+- Existing code is brought into compliance by a planned audit (wip/naming_audit.txt) and per-module renames with approval.
+
 - Buffers that have a variable size must pass the size along with the buffer pointer.
 - Multi-line comments that may be useful to callers of the API shall be put into the documentation file not the source code.
 - Module documentation lives in docs/, mirroring the source tree (docs/_codec/ssfjson.md); the README.md of the root and of each _group folder stays in place.
+- Function parameter tables in module docs shall use one of these Direction values: in, in-untrusted, out, in-out, in-out-untrusted, scratch.
+    - 'in-untrusted' / 'in-out-untrusted': the function parses or validates the parameter's content, including checking that a string is NUL-terminated within its Size, and rejects invalid content with a false return, never an assertion. The pointer and its size are still asserted unless the Description states otherwise. The marking describes the function's contract, not the data's usual source, and is not used for content processed without validation (plaintext, message bytes to hash).
 - Plans, audits and other working documents are plain text .txt files, never .md, and live in wip/.
 - A change to a doc or to a public header shall leave both doc checks passing: tools/doccheck/run.sh on the affected .md files (the C examples compile) and tools/linkcheck/linkcheck.py (every relative link and anchor resolves). A change to an _opt/ header shall leave tools/optcheck/run.sh passing (every option is read by the library).
 - Non printable characters are not permitted in source or comments within any .c or .h file.

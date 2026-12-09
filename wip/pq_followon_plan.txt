@@ -148,4 +148,18 @@ Kinds: [F] feature work, [W] waiting on a standard, [N] recommended against,
 
 4. RESULTS
 ----------
-  (pending V01, V02)
+  V02 2026-12-09: tools/fuzz/run.sh slhdsa 2400 (libFuzzer, ASan + UBSan, OpenSSL oracle):
+      31,926 runs in 2,402 s (13/s), no crash, no divergence; coverage 1117 edges, 4416
+      features, corpus 155 (+99 new). The two 2026-12-08 crash-* inputs were in the corpus
+      at start and replayed clean. Byte 0 / 3 picks the set, so about two thirds of runs hit
+      a 192 or 256 set. Closed.
+  V01 2026-12-09: the 10 remaining qemu targets, one at a time (working tree at ab4f043):
+      ssftls and ssftlsc passed on all 10. All 77 passed on aarch64, mips64el, mipsn32el,
+      riscv64. ssfmqttc failed on m68k, mips64, mipsel, mipsn32, powerpc at
+      ssfmqttc_ut.c:5653 / 5654, the test.mosquitto.org section (plain MQTT, no TLS; the same
+      public-broker failures as native). ssffs failed on armhf (ssffs_ut.c:1072): the
+      working tree then held the other session's uncommitted ssffs edits (FS-M13), which the
+      cross run compiles. armhf rerun on a clean export of HEAD (git archive ab4f043):
+      ssffs passed; 76 of 77, ssfmqttc failed at 5653 (the same broker section). With
+      i686 and mips (77 each, alone), every target passes everything except that broker
+      section. Closed.

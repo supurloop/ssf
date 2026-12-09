@@ -2,8 +2,9 @@ OPT OVERRIDE PLAN: user option values outside the SSF tree
 ==========================================================
 Status     : DRAFT 2026-12-09. Written from the answer to "what is a good approach for SSF users
              to override options in _opt files so they do not need to merge changes when
-             bringing in a new SSF codebase?". No decision taken yet; decisions are asked one at
-             a time and recorded under the item (O01..). Item numbers are fixed.
+             bringing in a new SSF codebase?". Decisions are asked one at a time and recorded
+             under the item (O01..). Item numbers are fixed.
+             DECIDED 2026-12-09: O01, O02, O04 go ahead as recommended; O03 deferred.
 Rules      : claude.ssf; no new target-specific code (this is generic C and build plumbing);
              plans and audits as .txt in wip/.
 Baseline   : branch mqtt at 6078221.
@@ -36,8 +37,9 @@ silently ignored.
     unguarded).
   - The remaining files define no SSF_ option beyond the guard or guard all of them; the
     item O01 audit settles the exact list per option.
-- ssfport.h is also edited by users (thread support, port macros); most of its options are
-  already #ifndef-guarded, but it has no user-file hook either.
+- ssfport.h is also edited by users (thread support, port macros). Corrected 2026-12-09:
+  only 3 of its options are #ifndef-guarded (SSF_CONFIG_HAVE_OPENSSL, SSF_CONFIG_UT_VERBOSE,
+  SSF_CONFIG_ENABLE_THREAD_SUPPORT); it has no user-file hook either. See section 6.
 
 
 3. RECOMMENDED APPROACH
@@ -48,7 +50,11 @@ silently ignored.
       SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_255), which a user must not change. Code-valued
       options (ssfsm's and ssflptask's thread sync / wake macros) are guarded as a group on
       one key macro. Mechanical; one pass over the files in section 2, audited per option.
-      Decision: (open)
+      Decision: 2026-12-09 guard all user options as above (not guard-on-demand, not
+      whole-file override).
+      Scope 2026-12-09: includes ssfport.h, both its scalar options and its port macro groups
+      (SSF_MUTEX_*, SSFPortGetTick64); compiler intrinsics stay unguarded. Section 6 lists
+      the result.
 
   O02 One hook for a user header.
       Recommended: at the very top of ssfport.h, so it covers ssfport.h's own options and
@@ -60,7 +66,7 @@ silently ignored.
       application's repository. Plain C99 (the mbedTLS MBEDTLS_USER_CONFIG_FILE pattern).
       Alternatives: __has_include("ssf_user_opt.h") (no -D needed, but not C99 and not on
       every toolchain); per-option -D only (works now for guarded options, does not scale).
-      Decision: (open)
+      Decision: 2026-12-09 SSF_CONFIG_USER_FILE hook at the top of ssfport.h, as recommended.
 
   O03 Fail loudly on drift.
       - A renamed or removed option keeps a tripwire in its _opt file for a few releases:
@@ -72,12 +78,13 @@ silently ignored.
         build.
       - Optional: a tools/optcheck mode that lists SSF_* names in a given user header that no
         _opt file or ssfport.h defines (typos, dropped options).
-      Decision: (open)
+      Decision: 2026-12-09 deferred; not a problem to solve now. No tripwires, range checks
+      or optcheck mode in this work.
 
   O04 Documentation: a "Configuring SSF" section in README.md: the user-file pattern, the rule
       "never edit _opt/ or ssfport.h", and how to find an option (each module doc's options
       table already lists them).
-      Decision: (open)
+      Decision: 2026-12-09 README.md section, as recommended.
 
 
 4. TESTS
@@ -95,3 +102,94 @@ silently ignored.
 -------
 O01 is the bulk (about 38 files touched, no code change). O02 is three lines. O03 grows as
 options change. Flash and RAM unchanged (preprocessor only).
+
+
+6. O01 AUDIT (2026-12-09, at 596da55)
+-------------------------------------
+Script count of #define lines not preceded by an #ifndef of the same name: 217 in _opt/,
+124 in ssfport.h. Classified as follows. "Guard" = #ifndef NAME / #define / #endif.
+"Group on K" = one #ifndef K around the whole platform block; a user who defines K must
+define every member. "Derived" and "selector" stay unguarded.
+
+6.1 Scalar options to guard (one #ifndef each)
+  base64url  MAX_ENCODED_LEN
+  bfifo      CONFIG_MAX_BFIFO_SIZE, CONFIG_RUNTIME_BFIFO_SIZE, MULTI_BYTE_ENABLE
+  cfg        TYPEDEF_STRUCT, MAX_STORAGE_SIZE, WRITE_CHECK_CHUNK_SIZE, MAX_SECTORS,
+             ENABLE_STORAGE_RAM
+  cli        MAX_OPTS, MAX_ARGS, MAX_CMD_LINE_SIZE, MAX_CMDS, MAX_CMD_HIST
+  cms        the 5 CONFIG_MAX_* values
+  dtime      STRUCT_STRICT_CHECK, EXHAUSTIVE_UNIT_TEST
+  ec         CONFIG_ENABLE_P256, CONFIG_ENABLE_P384
+  ed25519    CONFIG_ENABLE_STACK_SCRUB, CONFIG_STACK_SCRUB_SIZE
+  fs, fsr    ENABLE_ENCRYPTION
+  gobj       CONFIG_MAX_IN_DEPTH
+  heap       SET_BLOCK_CHECK, MAX_SIZE_FOR_UNIT_TEST
+  hmac       CONFIG_ENABLE_SHA3
+  ini        CONFIG_MAX_IN_LEN, GOBJ_ENABLE, GOBJ_CONFIG_MAX_STR_SIZE
+  iso8601    ERR_STR, ALLOW_FSEC_TRUNC, ALLOW_NO_ZONE_ISO_TO_UNIX, EXHAUSTIVE_UNIT_TEST
+  json       CONFIG_ENABLE_FLOAT_PARSE, CONFIG_ENABLE_FLOAT_GEN, GOBJ_ENABLE,
+             GOBJ_CONFIG_MAX_STR_SIZE
+  lms        4 CONFIG_ENABLE_* parameter sets, CONFIG_MAX_LEVELS
+  lptask     CONFIG_MAX_QUEUE_DEPTH, CONFIG_ENABLE_TRACE
+  mldsa      CONFIG_ENABLE_44/65/87, CONFIG_ENABLE_SIGN
+  mlkem      CONFIG_ENABLE_512/768/1024
+  mpool      DEBUG
+  mqttc      the 8 unguarded CONFIG_* values (ticks values keep their SSF_TICKS_PER_SEC form)
+  netsock    the 4 CONFIG_* values
+  prng       CONFIG_KEY_BITS
+  rs         ENABLE_ENCODING, ENABLE_DECODING, MAX_MESSAGE_SIZE, MAX_CHUNK_SIZE,
+             MAX_SYMBOLS, ENABLE_GF_MUL_OPT
+  rsa        the 7 CONFIG_* values
+  rtc        ENABLE_SIM
+  sha3       CONFIG_ENABLE, CONFIG_FAST_PERMUTATION
+  slhdsa     CONFIG_ENABLE_SHA2, CONFIG_ENABLE_SHAKE
+  sm         MAX_ACTIVE_EVENTS, MAX_ACTIVE_TIMERS
+  tls        CONFIG_MAX_ALPN_LEN, CONFIG_ENABLE_TRACE
+  tlsc       CONFIG_ALLOW_UNAUTHENTICATED, CONFIG_ALLOW_NO_SERVER_NAME,
+             CONFIG_ALLOW_VALIDITY_OPT_OUT, the 3 CONFIG_GROUP_*MLKEM* values
+  tlv        ENABLE_FIXED_MODE
+  ubjson     CONFIG_MAX_IN_DEPTH, CONFIG_MAX_IN_LEN, CONFIG_HANDLE_HPN_AS_STRING
+  vted       LINE_ENDING, PROMPT_BASE_STR
+  x25519     CONFIG_ENABLE_STACK_SCRUB, CONFIG_STACK_SCRUB_SIZE
+  x509       the 4 unguarded CONFIG_MAX_* values
+  ssfport.h  every SSF_CONFIG_<MOD>_UNIT_TEST (about 80, incl. MICROBENCH, CT_TIMING_TEST,
+             MQTTC_UNIT_TEST_BROKER), SSF_TICKS_PER_SEC, SSF_MALLOC, SSF_FREE,
+             SSF_CONFIG_BYTE_ORDER_MACROS, SSF_CONFIG_LITTLE_ENDIAN (each guard wraps the
+             whole platform #if that picks the default)
+
+6.2 Port code, guarded as a group on one key
+  ssfport.h  SSF_MUTEX_* + typedef SSFMutex_t        group on SSF_MUTEX_DECLARATION
+             (inside #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1)
+  ssfport.h  SSFPortGetTick64() macro (Windows only;  guard on SSFPortGetTick64
+             elsewhere it is the port's function)
+  cfg        ERASE/WRITE/READ_STORAGE stubs           group on SSF_CFG_ERASE_STORAGE
+             (the SSF_CFG_ENABLE_STORAGE_RAM == 0 branch only; the RAM branch is derived)
+  rtc        SSF_RTC_WRITE / SSF_RTC_READ             group on SSF_RTC_WRITE
+             (the SSF_RTC_ENABLE_SIM == 0 branch only)
+  sm         SSF_SM_THREAD_WAKE_* + extern handle     group on SSF_SM_THREAD_WAKE_DECLARATION
+  lptask     SSF_LPTASK_THREAD_WAKE_*                 group on
+                                                      SSF_LPTASK_THREAD_WAKE_DECLARATION
+  lptask     SSF_MAIN_THREAD_WAKE_*                   group on SSF_MAIN_THREAD_WAKE_DECLARATION
+
+6.3 Left unguarded (derived, selector or intrinsic)
+  - Module THREAD_SYNC wrappers (cfg, fs, fsr, heap, lptask, rtc, sm): each is a thin
+    wrapper over SSF_MUTEX_*, so overriding the SSF_MUTEX_* group (6.2) covers them.
+  - Selector values: SSF_BFIFO_CONFIG_RUNTIME_BFIFO_SIZE_ANY/_255/_POW2_MINUS1,
+    SSF_CRYPT_PROFILE_MIN_MEMORY/CUSTOM/MAX_PERF.
+  - Derived: SSF_RS_MAX_CHUNKS, the SSF_CONFIG_RS_UNIT_TEST #undef/redefine in ssfrs_opt.h,
+    SSF_SM_THREAD_PTHREAD_CLOCK, SSF_TLSC_MLDSA_ANY, SSF_TLSC_MLDSA_FLIGHT_SIZE,
+    SSF_TLSC_HSBUF_ROOM, SSF_TLSC_CONFIG_MLDSA's computed defaults (already guarded as a
+    whole), SSF_VTED_PROMPT_BASE_STR_SIZE / PROMPT_STR / PROMPT_STR_SIZE,
+    SSF_CONFIG_UNIT_TEST, SSF_UT_PRINTF, the htons/ntohs/htonl/ntohl/htonll/ntohll
+    fallbacks, the cfg RAM-storage macros.
+  - Intrinsics: SSF_NOINLINE, SSF_OPTIMIZER_BARRIER, SSF_CT_VALUE_BARRIER.
+
+6.4 Implementation order
+  1. ssfport.h hook (O02) + its guards (6.1, 6.2).
+  2. _opt files in the order of 6.1, one commit (mechanical; no behavior change with no
+     user file: preprocessed output identical, checked by diffing gcc -E of every .c
+     before/after on the default config).
+  3. features.sh row (section 4) with a test user header.
+  4. README.md section (O04); module docs that say "edit _opt/..." reworded to "define in
+     your SSF_CONFIG_USER_FILE".
+

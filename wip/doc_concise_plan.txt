@@ -99,6 +99,7 @@ F3  Code bugs found by the pass. Docs now describe the code as it is; when a bug
         SSF_UBJSON_TYPEDEF_STRUCT, SSF_VTED_LINE_ENDING_SIZE removed; tools/optcheck/run.sh guards.
     F3d ssfargv test comment: unittest/_ui/ssfargv_ut.c:385 says "\/" is a parse error; it is
         a valid escape (_ui/ssfargv.c:67). Fix the comment.
+        FIXED: comment now states the escape is accepted.
     F3e ssfbn: SSFBNModInv with r aliasing a (or m) returns false for an invertible input:
         SSFBNModExp(r, a, ...) overwrites a before the a * r == 1 check (_crypto/ssfbn.c:3245,
         3248). Even-m SSFBNModInvExt has the same aliasing hazard (ssfbn.c:2165). Fix:

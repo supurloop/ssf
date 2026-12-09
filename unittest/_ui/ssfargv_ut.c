@@ -379,13 +379,8 @@ void SSFArgvUnitTest(void)
                            SSF_ARGV_UT_MAX_OPTS, SSF_ARGV_UT_MAX_ARGS) == false);
     SSF_ASSERT(gobj == NULL);
 
-    /* Test that a leading '/' in an arg can be escaped with '\' so the arg is parsed as     */
-    /* beginning with '/' rather than as an option specifier. This is the behavior implied   */
-    /* by the grammar comment at the top of ssfargv.c ("leading '/' escaped by '\'") but is  */
-    /* NOT implemented by the current SSF_ARG_FIND_ARG macro -- the macro only recognizes    */
-    /* '\ ' and '\\' as valid escape sequences and treats '\/' as a parse error. This test   */
-    /* will FAIL against the current implementation and is intended as a TDD-style witness   */
-    /* for the missing '\/' escape support.                                                   */
+    /* A leading '/' escaped with '\' parses as an arg beginning with '/', not as an option  */
+    /* specifier (SSF_ARG_FIND_ARG accepts '\ ', '\\' and '\/').                             */
     {
         const char *argsEscSlash[] = { "/path" };
         SSF_ASSERT(SSFArgvInit("cmd \\/path", sizeof("cmd \\/path"), &gobj,

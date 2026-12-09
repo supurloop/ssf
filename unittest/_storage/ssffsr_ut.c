@@ -277,13 +277,21 @@ static void _SSFFSRUTRecHdrCodec(void)
 
 /* --------------------------------------------------------------------------------------------- */
 /* (Re)initializes the unit test simulator: all sectors erased.                                  */
+static uint32_t _ssfFSRUTBusy;         /* Erase busy polls of every simulator init (FS-V05) */
+
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTSimInit(void)
 {
-    if (_ssfFSRUTSimUp) SSFFSSimDeInit(&_ssfFSRUTSim);
+    if (_ssfFSRUTSimUp)
+    {
+        /* An erase still running finishes first, as the device would on its own */
+        while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+        SSFFSSimDeInit(&_ssfFSRUTSim);
+    }
     memset(_ssfFSRUTEraseCounts, 0, sizeof(_ssfFSRUTEraseCounts));
     SSFFSSimInit(&_ssfFSRUTSim, _ssfFSRUTMem, sizeof(_ssfFSRUTMem), SSF_FSR_UT_SECTORS,
                  SSF_FSR_SECTOR_SIZE, SSF_FSR_PROGRAM_UNIT, _ssfFSRUTEraseCounts);
+    SSFFSSimSetEraseBusy(&_ssfFSRUTSim, _ssfFSRUTBusy);
     _ssfFSRUTSimUp = true;
 }
 
@@ -292,7 +300,11 @@ static void _SSFFSRUTSimInit(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTSimDeInit(void)
 {
-    if (_ssfFSRUTSimUp) SSFFSSimDeInit(&_ssfFSRUTSim);
+    if (_ssfFSRUTSimUp)
+    {
+        while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+        SSFFSSimDeInit(&_ssfFSRUTSim);
+    }
     _ssfFSRUTSimUp = false;
 }
 
@@ -1669,6 +1681,7 @@ static void _SSFFSRUTReadModel(void)
     SSFFSROutcome_t outcome;
     uint64_t through;
     uint32_t seed = 7;
+    uint32_t pump = 11;
     uint32_t op;
     uint32_t pick;
     uint32_t i;
@@ -1683,6 +1696,13 @@ static void _SSFFSRUTReadModel(void)
     }
     for (op = 0; op < 6000u; op++)
     {
+        /* With erases busy: a pump call or the device left to finish, on their own seed */
+        if (_ssfFSRUTBusy > 0)
+        {
+            pump = (pump * 1103515245u) + 12345u;
+            if (((pump >> 16) % 4u) == 0) SSF_ASSERT(SSFFSRTask(&vol, NULL, NULL));
+            else if (((pump >> 16) % 4u) == 1u) { while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { } }
+        }
         seed = (seed * 1103515245u) + 12345u;
         pick = (seed >> 8) % 100u;
         if ((pick < 40u) && (_ssfFSRUTModel.count < SSF_FSR_UT_MODEL_MAX))
@@ -2391,6 +2411,9 @@ static bool _SSFFSRUTCutRun(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model,
         _SSFFSRUTCutFillHead(vol, model, step->len);
         break;
     }
+
+    /* With erases busy, one pump call after the step (FS-V05); it reads at most */
+    if ((_ssfFSRUTBusy > 0) && (vol->magic != 0)) (void)SSFFSRTask(vol, NULL, NULL);
     return result;
 }
 
@@ -2643,6 +2666,31 @@ static void _SSFFSRUTPowerCuts(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Runs the power-cut suite plain and encrypted at busy 0, 1 and 3 (FS-V05 D130 b): the same     */
+/* ops, so the same case count each time (36.2).                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTPowerCutsBusy(void)
+{
+    uint32_t cases0 = 0;
+    uint32_t busy;
+
+    for (busy = 0; busy <= 3u; busy += (busy == 0) ? 1u : 2u)
+    {
+        _ssfFSRUTBusy = busy;
+        _ssfFSRUTCutCases = 0;
+        _SSFFSRUTPowerCuts();
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+        _SSFFSRUTPowerCuts();
+        _ssfFSRUTKeyOpt = NULL;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        if (busy == 0) cases0 = _ssfFSRUTCutCases;
+        SSF_ASSERT((cases0 > 0) && (_ssfFSRUTCutCases == cases0));
+    }
+    _ssfFSRUTBusy = 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Decay suite (stream_plan 21).                                                                 */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _ssfFSRUTDecaySeq[SSF_FSR_UT_CUT_MAX_RECS];  /* Sector sequence of each record */
@@ -2672,6 +2720,7 @@ static void _SSFFSRUTDecayBuild(SSFFSRVol_t *vol, SSFFSRUTCutModel_t *model)
     {
         head = vol->head;
         SSF_ASSERT(_SSFFSRUTCutAppend(vol, model, lens[i % (sizeof(lens) / sizeof(lens[0]))]));
+        if (_ssfFSRUTBusy > 0) SSF_ASSERT(SSFFSRTask(vol, NULL, NULL));
         _ssfFSRUTDecaySeq[model->count - 1u] = vol->headSequence;
         i++;
         inHead = (vol->head == head) ? (inHead + 1u) : 1u;
@@ -2768,6 +2817,8 @@ static void _SSFFSRUTDecayCase(const SSFFSRUTCutModel_t *model, uint32_t maxSeq,
     _ssfFSRUTDecayCases++;
 }
 
+static uint32_t _ssfFSRUTDecayCrc[2]; /* CRC-32 of the decay image built at busy 0: plain, keyed */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests decay (21.4) on the volumes the helpers make (plain or encrypted): every bit of    */
 /* the head's and the middle sector's header and first records, plus seeded flips anywhere and   */
@@ -2777,6 +2828,7 @@ static void _SSFFSRUTDecayCase(const SSFFSRUTCutModel_t *model, uint32_t maxSeq,
 static void _SSFFSRUTDecay(uint32_t seeded, bool isRegions)
 {
     SSFFSRVol_t vol;
+    uint32_t crc;
     uint32_t region[2];
     uint32_t maxSeq;
     uint32_t seed = 0x6d2b79f5ul + seeded;
@@ -2794,7 +2846,13 @@ static void _SSFFSRUTDecay(uint32_t seeded, bool isRegions)
     region[0] = (uint32_t)vol.head * SSF_FSR_SECTOR_SIZE;
     region[1] = (uint32_t)((vol.oldest + 1u) % SSF_FSR_UT_SECTORS) * SSF_FSR_SECTOR_SIZE;
     SSFFSRUnmount(&vol);
+    while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
     memcpy(_ssfFSRUTCutSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTCutSnap));
+
+    /* Built with erases busy, the image is the one built without (36.2) */
+    crc = SSFCRC32(_ssfFSRUTCutSnap, sizeof(_ssfFSRUTCutSnap), SSF_CRC32_INITIAL);
+    if (_ssfFSRUTBusy == 0) _ssfFSRUTDecayCrc[_ssfFSRUTKeyOpt != NULL] = crc;
+    else SSF_ASSERT(crc == _ssfFSRUTDecayCrc[_ssfFSRUTKeyOpt != NULL]);
 
 #if SSF_FSR_EXHAUSTIVE_UNIT_TEST == 1
     SSF_UNUSED_INT(span);
@@ -2901,6 +2959,7 @@ static void _SSFFSRUTWear(SSFFSRUTWear_t mode, uint32_t n, bool isReport)
     uint64_t payload = 0;
     uint64_t at;
     uint32_t rng = 0x9e3779b9ul + (uint32_t)mode;
+    uint32_t pump = 0x85ebca6bul + (uint32_t)mode;
     uint32_t mn = 0xfffffffful;
     uint32_t mx = 0;
     uint32_t sum = 0;
@@ -2930,6 +2989,13 @@ static void _SSFFSRUTWear(SSFFSRUTWear_t mode, uint32_t n, bool isReport)
         payload += len;
         _ssfFSRUTWearBytes += SSF_FSR_RECORD_SIZE((uint32_t)len, _SSFFSRUTCheckSize());
         _SSFFSRUTWearOpened(&vol, seq, head);
+
+        /* With erases busy, 0 to 3 pump calls (their own seed: the busy 0 run is unchanged) */
+        if (_ssfFSRUTBusy > 0)
+        {
+            pump = (pump * 1103515245u) + 12345u;
+            for (j = 0; j < ((pump >> 16) % 4u); j++) SSF_ASSERT(SSFFSRTask(&vol, NULL, NULL));
+        }
 
         /* A Service: a record, or a new sector's header when the head has no room (S33) */
         if (((mode == SSF_FSR_UT_WEAR_SERVICE) || (mode == SSF_FSR_UT_WEAR_MIXED)) &&
@@ -3020,11 +3086,16 @@ static void _SSFFSRUTWear(SSFFSRUTWear_t mode, uint32_t n, bool isReport)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTEndurance(void)
 {
-    _SSFFSRUTWear(SSF_FSR_UT_WEAR_1K, 10000u, false);
-    _SSFFSRUTWear(SSF_FSR_UT_WEAR_SERVICE, 10000u, false);
-    _SSFFSRUTWear(SSF_FSR_UT_WEAR_RESET, 10000u, false);
-    _SSFFSRUTWear(SSF_FSR_UT_WEAR_REMOUNT, 10000u, false);
-    _SSFFSRUTWear(SSF_FSR_UT_WEAR_FORMAT, 10000u, false);
+    /* Then with erases busy and seeded pump calls (FS-V05): the same exact accounting */
+    for (_ssfFSRUTBusy = 0; _ssfFSRUTBusy <= 2u; _ssfFSRUTBusy += 2u)
+    {
+        _SSFFSRUTWear(SSF_FSR_UT_WEAR_1K, 10000u, false);
+        _SSFFSRUTWear(SSF_FSR_UT_WEAR_SERVICE, 10000u, false);
+        _SSFFSRUTWear(SSF_FSR_UT_WEAR_RESET, 10000u, false);
+        _SSFFSRUTWear(SSF_FSR_UT_WEAR_REMOUNT, 10000u, false);
+        _SSFFSRUTWear(SSF_FSR_UT_WEAR_FORMAT, 10000u, false);
+    }
+    _ssfFSRUTBusy = 0;
 #if SSF_FSR_ENDURANCE_TEST == 1
     _SSFFSRUTWear(SSF_FSR_UT_WEAR_MIXED, 2000000ul, true);
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
@@ -4258,6 +4329,9 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTAppendFail();
     _SSFFSRUTReset();
     _SSFFSRUTReadModel();
+    _ssfFSRUTBusy = 2u;
+    _SSFFSRUTReadModel();   /* With erases busy, pump calls and idle devices (FS-V05) */
+    _ssfFSRUTBusy = 0;
     _SSFFSRUTReadEdges();
     _SSFFSRUTService();
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
@@ -4267,21 +4341,20 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTEraseBusy();
     _SSFFSRUTBackground();
     _SSFFSRUTBackgroundCuts();
-    _ssfFSRUTCutCases = 0;
-    _SSFFSRUTPowerCuts();
-#if SSF_FSR_ENABLE_ENCRYPTION == 1
-    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
-    _SSFFSRUTPowerCuts();
-    _ssfFSRUTKeyOpt = NULL;
-#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+    _SSFFSRUTPowerCutsBusy();
     _SSFFSRUTEndurance();
     _ssfFSRUTDecayCases = 0;
-    _SSFFSRUTDecay(500u, true);
+    for (_ssfFSRUTBusy = 0; _ssfFSRUTBusy <= 2u; _ssfFSRUTBusy += 2u)
+    {
+        /* Then built with erases busy and pumped (FS-V05, D131 c): the same image */
+        _SSFFSRUTDecay(500u, true);
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
-    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
-    _SSFFSRUTDecay(200u, false);   /* Seeded only: every case decrypts the whole window */
-    _ssfFSRUTKeyOpt = NULL;
+        _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+        _SSFFSRUTDecay(200u, false);   /* Seeded only: every case decrypts the whole window */
+        _ssfFSRUTKeyOpt = NULL;
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
+    }
+    _ssfFSRUTBusy = 0;
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     _SSFFSRUTEncrypt();
     _SSFFSRUTEncryptTamper();

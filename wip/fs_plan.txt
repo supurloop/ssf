@@ -114,6 +114,7 @@ Status     : DRAFT 2026-12-04. Feature groups G01..G16 listed (section 1). G01 b
              SS-M09 done 2026-12-09 (35.6).
              FS-V05 detailed plan written 2026-12-09 (section 36); D130 (b), D131 (c),
              D132 (a) approved 2026-12-09.
+             FS-V05 done 2026-12-09 (36.6); D133 (a), D134 (b) approved 2026-12-09.
 Requirements: R01 (section 4): a corrupted write of one file must never corrupt the file
              system; only that file's contents may be lost.
              R02 (section 4.7): a write whose data is identical to the stored data causes no
@@ -4728,7 +4729,31 @@ D132 Where the new runs live (test time; budget may rise, user 2026-12-04).
          untested in the normal run.
      Recommend (a): the cut suites are what catch ordering bugs; the estimate is checked
      and recorded, and a run that grows past +4 s comes back for a decision.
+     APPROVED 2026-12-09: (a). Measured past +4 s on ssffs; see D134.
+
+D133 Wear bound of the busy endurance reruns (found while running, 36.6).
+     At busy 2, P = 4, 8 and SSF_FS_MIN_EXTENT 64, the first short workload's spread
+     bound (2) fails: D124 keeps a write out of the erasing sector, so a hot file may
+     span two sectors; every hot sector then holds more live bytes than a cold one, greedy
+     reclaim takes a cold sector, which starts at erase count 0 and wins every lowest-count
+     pick while one hot sector waits (P = 4: 930 vs 1,472 erases). Rotation as designed;
+     the bound assumed cold data never moves.
+     (a) The D56 rule: a busy run whose cold sectors at the end differ from those at the
+         start reports no spread bound; exact accounting and "never <= cold start" stay.
+     (b) A looser bound at busy (e.g. max - min <= max / 2): arbitrary, config dependent.
+     (c) Only the cold-free workload at busy: loses reclaim with cold data under busy.
+     (d) A product change so busy placement keeps hot files in one sector: reopens D124.
+     Recommend (a).
      APPROVED 2026-12-09: (a).
+
+D134 Test time past the D132 threshold (measured, 36.6).
+     ssffs P = 16 3.3 -> ~8.7 s, P = 1 3.9 -> 9.8 s; +4.4 s of it the cut suite at busy 1
+     and 3. ssffsr P = 16 +0.2 s, P = 1 +3.0 s.
+     (a) Busy 3 cut runs only with SSF_FS_EXHAUSTIVE_UNIT_TEST (~+3.2 s).
+     (b) Keep everything in every build.
+     (c) Both busy cut runs exhaustive only (~+1 s).
+     Recommend (a).
+     APPROVED 2026-12-09: (b).
 
 36.4 Red first
   Before the suites change, the model's write invariant (_SSFFSUTEmpties >= 1) at busy > 0
@@ -4739,3 +4764,36 @@ D132 Where the new runs live (test time; budget may rise, user 2026-12-04).
   ssffs and ssffsr unit tests at P = 16 and P = 1, plain and ASan/UBSan; every features.sh
   ssffs and ssffsr row and thread0; cross --ssffs and --ssffsr; coverage and timing
   recorded; results in 36.6.
+
+36.6 Results (2026-12-09)
+  Test-only: ssffs_ut.c and ssffsr_ut.c; no module source changed (sizes unchanged).
+  - Red first as 36.4: _SSFFSUTEmpties at busy > 0 failed until ERASING counted.
+  - ssffs: three model runs at busy 1, 5 (unpumped) and 2 (pumped); the cut suite at
+    busy 0, 1 and 3, plain and encrypted, equal case counts at 1 and 3 (default build:
+    the device is idled before each post image); decay built at busy 2 and rerun in full;
+    the short endurance workloads at busy 2, pumped.
+  - ssffsr: the cut suite at busy 0, 1 and 3 (one Task call after each step; 243 cases
+    each), the short wear workloads at busy 2 with seeded Task calls and the same exact
+    accounting, ReadModel at busy 2 (seeded Task calls and idle devices), decay built at
+    busy 2 with the image's CRC-32 equal to busy 0's (plain and keyed) and rerun in full.
+  - No module defect found. Deviations from 36.3, each a test overstatement found by the
+    feature rows (the default build passed them):
+    * Pumped model, "a write that fits waits for nothing": holds only when no cut came
+      since the pump (a cut can leave no erased sector; the next write restores the
+      reserve first, DR08). Checked only then.
+    * "At most one erase per WriteFile": a write larger than free space reclaims as often
+      as it needs (D29, D87; SSF_FS_MAX_FILES 1: 3 erases). The one-erase and program-byte
+      bounds apply to Removes and to writes that fit.
+    * The "fits" floor (ops / 8) is configuration dependent (512-byte sectors: 13 of
+      1,500); now fits > 0.
+    * Busy cut counts can be below busy 0's (MIN_EXTENT 64: 588 vs 633; at busy 0 erase
+      finishes inside calls are cut points too): busy 1 = busy 3 and > busy 0 / 2.
+    * Endurance spread with cold data moving at busy 2: D133 (a).
+  - Coverage (module-only, P = 16 and 1 union): ssffs.c lines 1,481 / 1,501 (98.7%),
+    branches taken 1,302 / 1,566 (83.1%); ssffsr.c lines 814 / 824 (98.8%), branches
+    591 / 698 (84.7%). No missed line is FS-M13 or SS-M09 code.
+  - Timing (CPU, D134 (b)): ssffs P = 16 3.30 -> ~8.7 s, P = 1 3.87 -> 9.8 s;
+    ssffsr P = 16 0.39 -> 0.62 s, P = 1 3.29 -> 6.26 s.
+  - Pass: P = 16 and P = 1, plain and ASan/UBSan; every ssffs and ssffsr features.sh row
+    (25) and thread0 (its SSFMQTTC live-broker round trip failed once and passed on rerun:
+    network, unrelated); cross --ssffs and --ssffsr on 12 targets.

@@ -1933,7 +1933,7 @@ static void _SSFFSUTRemove(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the number of empty sectors of vol (erased, or a header and no slots).                */
+/* Returns the number of empty sectors of vol (erased or erasing, or a header and no slots).    */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFFSUTEmpties(const SSFFSVol_t *vol)
 {
@@ -1943,6 +1943,7 @@ static uint16_t _SSFFSUTEmpties(const SSFFSVol_t *vol)
     for (i = 0; i < vol->sectorCount; i++)
     {
         if ((vol->sector[i].state == SSF_FS_SECTOR_ERASED) ||
+            (vol->sector[i].state == SSF_FS_SECTOR_ERASING) ||
             ((vol->sector[i].state == SSF_FS_SECTOR_DATA) && (vol->sector[i].slotCount == 0)))
         { n++; }
     }
@@ -3571,8 +3572,10 @@ typedef struct
 
 static SSFFSUTDecayFile_t _ssfFSUTDecay[SSF_FS_UT_DECAY_FILES];
 
+static uint32_t _ssfFSUTDecayBusy;    /* Erase busy polls while the decay volume is built */
+
 /* --------------------------------------------------------------------------------------------- */
-/* Writes a new version of decay model file f and the volume.                                    */
+/* Writes a new version of decay model file f and the volume; with erases busy, pumps after it.  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTDecayWrite(SSFFSVol_t *vol, uint8_t f, uint16_t len, uint8_t seed)
 {
@@ -3580,6 +3583,7 @@ static void _SSFFSUTDecayWrite(SSFFSVol_t *vol, uint8_t f, uint16_t len, uint8_t
 
     SSF_ASSERT(m->count < SSF_FS_UT_DECAY_VERSIONS);
     SSF_ASSERT(_SSFFSUTWrite(vol, m->name, len, seed, SSF_FS_OUTCOME_OK));
+    if (_ssfFSUTDecayBusy > 0) _SSFFSUTPump(vol);
     m->len[m->count] = len;
     m->seed[m->count] = seed;
     m->count++;
@@ -3598,6 +3602,7 @@ static void _SSFFSUTDecayBuild(void)
     memset(_ssfFSUTDecay, 0, sizeof(_ssfFSUTDecay));
     for (f = 0; f < SSF_FS_UT_DECAY_FILES; f++) _ssfFSUTDecay[f].name = names[f];
     _SSFFSUTFresh(&vol, SSF_FS_UT_DECAY_SECTORS);
+    SSFFSSimSetEraseBusy(&_ssfFSUTSim, _ssfFSUTDecayBusy);
     _SSFFSUTDecayWrite(&vol, 0, 300, 1);
     _SSFFSUTDecayWrite(&vol, 1, 700, 2);
     _SSFFSUTDecayWrite(&vol, 2, 100, 3);
@@ -3613,6 +3618,7 @@ static void _SSFFSUTDecayBuild(void)
     SSF_ASSERT(_SSFFSUTEntry(&vol, "c")->flags & SSF_FS_ENTRY_TOMB_NEEDED);
     SSF_ASSERT(_SSFFSCheckForTest(&vol));
     SSFFSUnmount(&vol);
+    _SSFFSUTDeviceIdle();
     memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTMem));
 }
 
@@ -4323,9 +4329,10 @@ static bool _SSFFSUTCutNext(uint16_t s, bool lastResult, SSFFSOutcome_t lastOutc
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Runs the power-cut suite on a volume formatted with keyOpt; returns the cut cases run.        */
+/* Runs the power-cut suite on a volume formatted with keyOpt, erases busy for busy polls (an    */
+/* erase a step leaves running finishes before the next image is taken); returns the cases run.  */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFFSUTPowerCuts(const uint8_t *keyOpt)
+static uint32_t _SSFFSUTPowerCuts(const uint8_t *keyOpt, uint32_t busy)
 {
     SSFFSUTModel_t m;
     SSFFSUTStep_t st;
@@ -4353,6 +4360,7 @@ static uint32_t _SSFFSUTPowerCuts(const uint8_t *keyOpt)
                  SSF_FS_SECTOR_SIZE, SSF_FS_PROGRAM_UNIT, NULL);
     SSF_ASSERT(SSFFSFormat(&_ssfFSUTCutSim, SSF_FS_UT_CUT_SECTORS, keyOpt,
                            SSF_FS_UT_KEY_LEN(keyOpt), NULL));
+    SSFFSSimSetEraseBusy(&_ssfFSUTCutSim, busy);
 
     for (s = 0; _SSFFSUTCutNext(s, result, outcome, moreWork, &phase, &index, &st); s++)
     {
@@ -4370,6 +4378,7 @@ static uint32_t _SSFFSUTPowerCuts(const uint8_t *keyOpt)
         SSFFSSimGetCounters(&_ssfFSUTCutSim, &counters);
         n = (uint32_t)(counters.programs + counters.erases);
         SSFFSUnmount(&vol);
+        while (SSFFSSimIsBusy(&_ssfFSUTCutSim)) { }
         memcpy(_ssfFSUTCutPost, _ssfFSUTCutMem, sizeof(_ssfFSUTCutPost));
         if ((st.op == SSF_FS_UT_CUT_OP_WRITE) && (result == false)) hasFull = true;
         if (phase == 5u) hasReclaimWrite = result && (counters.erases > 0);
@@ -4401,6 +4410,29 @@ static uint32_t _SSFFSUTPowerCuts(const uint8_t *keyOpt)
     SSFFSSimDeInit(&_ssfFSUTCutSim);
     _ssfFSUTKeyOpt = NULL;
     return cases;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs the power-cut suite plain and encrypted at busy 0, 1 and 3 (D110, FS-V05 D130 b).        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTPowerCutsBusy(void)
+{
+    uint32_t cases0;
+    uint32_t cases;
+
+    /* Plain data is one program per extent (D110); any busy count gives the same ops within */
+    /* a call, so busy 1 and 3 run the same cases (36.2). Busy 0 may run more: its erases    */
+    /* finish inside the calls, and a finish is a cut point too                              */
+    cases0 = _SSFFSUTPowerCuts(NULL, 0);
+    SSF_ASSERT(cases0 > 600u);
+    cases = _SSFFSUTPowerCuts(NULL, 1u);
+    SSF_ASSERT((cases > (cases0 / 2u)) && (cases == _SSFFSUTPowerCuts(NULL, 3u)));
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    cases0 = _SSFFSUTPowerCuts(_ssfFSUTKey, 0);
+    SSF_ASSERT(cases0 > 1000u);
+    cases = _SSFFSUTPowerCuts(_ssfFSUTKey, 1u);
+    SSF_ASSERT((cases > (cases0 / 2u)) && (cases == _SSFFSUTPowerCuts(_ssfFSUTKey, 3u)));
+#endif
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4718,6 +4750,8 @@ static void _SSFFSUTEndRemount(SSFFSVol_t *vol, const SSFFSUTEndWork_t *w,
     }
 }
 
+static uint32_t _ssfFSUTEndBusy;      /* Erase busy polls of the endurance runs; pumped if > 0 */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Runs workload w on a fresh volume of memory mem (with the helpers' key) and asserts D98, D99, */
 /* the erase-count cross-checks and contents. If isReport, FULL is allowed when the write does   */
@@ -4745,6 +4779,7 @@ static void _SSFFSUTEndRun(const SSFFSUTEndWork_t *w, uint8_t *mem, size_t memSi
     uint32_t never = 0;
     uint32_t n;
     uint32_t op;
+    bool isColdMoved = false;
     uint16_t len;
     uint16_t i;
     uint8_t f;
@@ -4765,6 +4800,7 @@ static void _SSFFSUTEndRun(const SSFFSUTEndWork_t *w, uint8_t *mem, size_t memSi
     memset(&vol, 0, sizeof(vol));
     SSF_ASSERT(SSFFSMount(&vol, &_ssfFSUTEndSim, w->sectors, _ssfFSUTKeyOpt,
                           SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), &outcome));
+    SSFFSSimSetEraseBusy(&_ssfFSUTEndSim, _ssfFSUTEndBusy);
     for (f = 0; f < w->coldFiles; f++)
     {
         _SSFFSUTName(name, 'c', f);
@@ -4813,6 +4849,7 @@ static void _SSFFSUTEndRun(const SSFFSUTEndWork_t *w, uint8_t *mem, size_t memSi
                 full++;
             }
         }
+        if (_ssfFSUTEndBusy > 0) _SSFFSUTPump(&vol);
         if ((op % SSF_FS_UT_END_REMOUNT) == 0) _SSFFSUTEndRemount(&vol, w, &m);
     }
     _SSFFSUTEndRemount(&vol, w, &m);
@@ -4821,10 +4858,14 @@ static void _SSFFSUTEndRun(const SSFFSUTEndWork_t *w, uint8_t *mem, size_t memSi
     /* D98: spread over the cycling sectors; a never-erased sector holds cold data (a cold     */
     /* extent may have moved there when its sector was reclaimed), and there are no more of     */
     /* them than sectors that started with cold data. The long run (isReport) only reports      */
-    /* D98 and D99 (D56): with cold data moving, its spread has no fixed bound.                  */
+    /* D98 and D99 (D56): with cold data moving, its spread has no fixed bound. So too a busy   */
+    /* run whose cold data moved (FS-V05): D124 keeps a write out of the erasing sector, a hot  */
+    /* file may then span two sectors, and greedy reclaim may take a cold sector, which starts */
+    /* at erase count 0 and catches up while a hot sector waits.                                */
     _SSFFSUTEndColdSectors(&vol, w->coldFiles, coldEnd);
     for (i = 0; i < w->sectors; i++)
     {
+        if (coldEnd[i] != m.coldStart[i]) isColdMoved = true;
         n = _ssfFSUTEndErase[i] - m.simStart[i];
         if (n == 0)
         {
@@ -4836,7 +4877,8 @@ static void _SSFFSUTEndRun(const SSFFSUTEndWork_t *w, uint8_t *mem, size_t memSi
         mx = SSF_MAX(mx, n);
     }
     SSF_ASSERT(never < w->sectors);
-    SSF_ASSERT(isReport || ((never <= m.coldStartCount) && ((mx - mn) <= w->spread)));
+    SSF_ASSERT(isReport || (never <= m.coldStartCount));
+    SSF_ASSERT(isReport || ((_ssfFSUTEndBusy > 0) && isColdMoved) || ((mx - mn) <= w->spread));
 
     /* D99: data programs within 1.10 x the expected bytes; each erase also programs the header */
     /* region (two header copies, two obsolete units)                                            */
@@ -4885,10 +4927,15 @@ static void _SSFFSUTEndurance(void)
     uint8_t i;
 
     _ssfFSUTKeyOpt = NULL;
-    for (i = 0; i < SSF_FS_UT_COUNT(_ssfFSUTEndShort); i++)
+    for (_ssfFSUTEndBusy = 0; _ssfFSUTEndBusy <= 2u; _ssfFSUTEndBusy += 2u)
     {
-        _SSFFSUTEndRun(&_ssfFSUTEndShort[i], _ssfFSUTCutMem, sizeof(_ssfFSUTCutMem), false);
+        /* Then with erases in flight, pumped after every op (FS-V05): the same bounds */
+        for (i = 0; i < SSF_FS_UT_COUNT(_ssfFSUTEndShort); i++)
+        {
+            _SSFFSUTEndRun(&_ssfFSUTEndShort[i], _ssfFSUTCutMem, sizeof(_ssfFSUTCutMem), false);
+        }
     }
+    _ssfFSUTEndBusy = 0;
 
 #if SSF_FS_ENDURANCE_TEST == 1
     {
@@ -4995,9 +5042,12 @@ static void _SSFFSUTModelRemount(SSFFSVol_t *vol, SSFFSUTModelFiles_t *m, int16_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Runs ops seeded ops on a fresh volume with files of up to the volume / (files x div) bytes.   */
+/* Runs ops seeded ops on a fresh volume with files of up to the volume / (files x div) bytes;   */
+/* busy > 0 leaves erases in flight and mixes in pumping, device idling and cuts between calls;  */
+/* isPumped pumps to done after every op and checks the per-call bounds (FS-V05).                */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState)
+static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState, uint32_t busy,
+                             bool isPumped)
 {
     char name[SSF_FS_NAME_MAX_LEN + 1];
     static SSFFSUTModelFiles_t m;
@@ -5009,11 +5059,18 @@ static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState)
     uint32_t len;
     uint32_t kind;
     uint32_t i;
+    uint32_t extra;
     uint8_t seed;
     uint8_t f;
     bool isCut;
     bool more;
     bool ok;
+    SSFFSSimCounters_t c0;
+    SSFFSSimCounters_t c1;
+    SSFFSStat_t pre;
+    uint32_t fits = 0;
+    bool isFit;
+    bool isSettled = false;   /* Pumped to done since the last cut (a cut leaves no reserve) */
 
     maxLen = (SSF_FS_UT_MODEL_SECTORS * SSF_FS_SECTOR_SIZE) / (SSF_FS_UT_MODEL_FILES * div);
     maxLen = SSF_MIN(maxLen, SSF_FS_MAX_FILE_SIZE);
@@ -5025,9 +5082,27 @@ static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState)
     SSF_ASSERT(SSFFSFormat(&_ssfFSUTEndSim, SSF_FS_UT_MODEL_SECTORS, NULL, 0, NULL));
     memset(&vol, 0, sizeof(vol));
     SSF_ASSERT(SSFFSMount(&vol, &_ssfFSUTEndSim, SSF_FS_UT_MODEL_SECTORS, NULL, 0, &outcome));
+    SSFFSSimSetEraseBusy(&_ssfFSUTEndSim, busy);
 
     for (i = 0; i < ops; i++)
     {
+        /* Busy runs only (the busy 0 runs keep their seeded sequence): between calls, pump to */
+        /* done, let the device finish without a call, or cut power with an erase maybe running */
+        if (busy > 0)
+        {
+            extra = _SSFFSUTRand(&state) % 16u;
+            if (extra < 2u) _SSFFSUTPump(&vol);
+            else if (extra < 4u) { while (SSFFSSimIsBusy(&_ssfFSUTEndSim)) { } }
+            else if (extra == 4u)
+            {
+                SSFFSSimCutNow(&_ssfFSUTEndSim, (SSFFSSimCut_t)(_SSFFSUTRand(&state) % 3u));
+                _SSFFSUTModelRemount(&vol, &m, -1, false, 0, 0);
+                SSFFSSimSetEraseBusy(&_ssfFSUTEndSim, busy);
+                isSettled = false;
+            }
+        }
+        SSFFSSimGetCounters(&_ssfFSUTEndSim, &c0);
+        SSFFSStat(&vol, &pre);
         f = (uint8_t)(_SSFFSUTRand(&state) % SSF_FS_UT_MODEL_FILES);
         kind = _SSFFSUTRand(&state) % 16u;
         len = _SSFFSUTRand(&state) % (maxLen + 1u);
@@ -5070,9 +5145,40 @@ static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState)
             SSF_ASSERT(SSFFSReclaim(&vol, &more, &outcome) || isCut);
             if (isCut) _SSFFSUTModelRemount(&vol, &m, -1, false, 0, 0);
         }
+
+        /* Pumped (32.5), with no cut since the pump (a cut can leave no reserve, which the   */
+        /* next write restores first, DR08): a write that fits the free space Stat gave      */
+        /* before it erases nothing, so waits for nothing (D115). A write that needs more     */
+        /* (stale data only a write may drop, D87) reclaims in the call as often as it needs  */
+        /* (D29); a Remove, or a write that fits, starts at most one erase, waits at most for */
+        /* that one and programs at most one sector plus its own records                     */
+        if (isPumped && (isCut == false))
+        {
+            SSFFSSimGetCounters(&_ssfFSUTEndSim, &c1);
+            isFit = (kind < 12u) && ((len + SSF_FS_TAG_SIZE +
+                                      (SSF_FS_MAX_EXTENTS * SSF_FS_SLOT_REGION)) <= pre.freeBytes);
+            if (isFit && ok && isSettled)
+            {
+                SSF_ASSERT((c1.erases == c0.erases) && (c1.busyWaits == c0.busyWaits));
+                fits++;
+            }
+            if (isFit || ((kind >= 12u) && (kind < 14u)))
+            {
+                SSF_ASSERT((c1.erases - c0.erases) <= 1u);
+                SSF_ASSERT((c1.busyWaits - c0.busyWaits) <= (c1.erases - c0.erases));
+                SSF_ASSERT((c1.bytesProgrammed - c0.bytesProgrammed) <=
+                           (SSF_FS_SECTOR_SIZE + len + SSF_FS_TAG_SIZE +
+                            (SSF_FS_MAX_EXTENTS * (SSF_FS_SLOT_REGION + SSF_FS_PROGRAM_UNIT)) +
+                            ((SSF_FS_MAX_EXTENTS + 1u) * SSF_FS_HEADER_REGION)));
+            }
+            _SSFFSUTPump(&vol);
+            isSettled = true;
+        }
+        else isSettled = false;
         if ((i % 500u) == 499u) _SSFFSUTModelRemount(&vol, &m, -1, false, 0, 0);
     }
     _SSFFSUTModelRemount(&vol, &m, -1, false, 0, 0);
+    SSF_ASSERT((isPumped == false) || (fits > 0));   /* How many fit depends on the config */
     SSFFSUnmount(&vol);
     SSFFSSimDeInit(&_ssfFSUTEndSim);
 }
@@ -5082,8 +5188,13 @@ static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTModel(void)
 {
-    _SSFFSUTModelRun(3000u, 3u, 0x9e3779b9ul);
-    _SSFFSUTModelRun(2000u, 1u, 0x7f4a7c15ul);
+    _SSFFSUTModelRun(3000u, 3u, 0x9e3779b9ul, 0, false);
+    _SSFFSUTModelRun(2000u, 1u, 0x7f4a7c15ul, 0, false);
+
+    /* Erases in flight (FS-V05, D132 a): busy 1, 2 and 5, one of them pumped to done */
+    _SSFFSUTModelRun(1500u, 3u, 0x85ebca6bul, 1u, false);
+    _SSFFSUTModelRun(1500u, 1u, 0xc2b2ae35ul, 5u, false);
+    _SSFFSUTModelRun(1500u, 3u, 0x27d4eb2ful, 2u, true);
 }
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 
@@ -5161,21 +5272,23 @@ void SSFFSUnitTest(void)
     _SSFFSUTBackgroundCuts();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_WORK_64
-    SSF_ASSERT(_SSFFSUTPowerCuts(NULL) > 600u);   /* Plain data is one program per extent, D110 */
-#if SSF_FS_ENABLE_ENCRYPTION == 1
-    SSF_ASSERT(_SSFFSUTPowerCuts(_ssfFSUTKey) > 1000u);
-#endif
+    _SSFFSUTPowerCutsBusy();
 #endif
 #if SSF_FS_UT_STD
-    SSF_ASSERT(_SSFFSUTDecay(NULL, true, 500u) > 3000u);
+    /* The decay volume built as before, then with erases in flight and pumping (D131 c) */
+    for (_ssfFSUTDecayBusy = 0; _ssfFSUTDecayBusy <= 2u; _ssfFSUTDecayBusy += 2u)
+    {
+        SSF_ASSERT(_SSFFSUTDecay(NULL, true, 500u) > 3000u);
 #if SSF_FS_ENABLE_ENCRYPTION == 1
 #if SSF_FS_EXHAUSTIVE_UNIT_TEST == 1
-    SSF_ASSERT(_SSFFSUTDecay(_ssfFSUTKey, false, 400u) ==
-               (SSF_FS_UT_DECAY_SECTORS * SSF_FS_SECTOR_SIZE * 8u));
+        SSF_ASSERT(_SSFFSUTDecay(_ssfFSUTKey, false, 400u) ==
+                   (SSF_FS_UT_DECAY_SECTORS * SSF_FS_SECTOR_SIZE * 8u));
 #else
-    SSF_ASSERT(_SSFFSUTDecay(_ssfFSUTKey, false, 400u) == 800u);
+        SSF_ASSERT(_SSFFSUTDecay(_ssfFSUTKey, false, 400u) == 800u);
 #endif
 #endif
+    }
+    _ssfFSUTDecayBusy = 0;
     _SSFFSUTEndurance();
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     _SSFFSUTEncrypt();

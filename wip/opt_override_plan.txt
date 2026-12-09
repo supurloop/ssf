@@ -196,7 +196,17 @@ define every member. "Derived" and "selector" stay unguarded.
   2. _opt files in the order of 6.1, one commit (mechanical; no behavior change with no
      user file: preprocessed output identical, checked by diffing gcc -E of every .c
      before/after on the default config). Done 2026-12-09: 164 units identical.
-  3. features.sh row (section 4) with a test user header.
+  3. features.sh row (section 4) with a test user header. Done 2026-12-09: row userfile;
+     unittest/tools/config-matrix/userfile/ssfuser_opt.h sets one option per module (rtc
+     has none the tests can take: its only option, ENABLE_SIM, must stay 1) plus the cfg
+     storage group; check.c asserts each value. 39 tests pass. Negative check: with the
+     SSF_CLI_MAX_CMD_HIST guard and the cfg storage group guard removed the row fails
+     ('redefined' warnings, then check.c's static assert). Options whose tests hard-code
+     the default were swapped out: bfifo RUNTIME_BFIFO_SIZE, iso8601 ALLOW_FSEC_TRUNC /
+     ALLOW_NO_ZONE_ISO_TO_UNIX, json GOBJ_CONFIG_MAX_STR_SIZE, cms MAX_CERTS (also bound by
+     SSF_X509_CONFIG_MAX_CHAIN_DEPTH). Also fixed: the ssffs-p1 / ssffsr-p1 links lacked
+     ssfsha3.o, so any build with SSF_HMAC_CONFIG_ENABLE_SHA3 1 (row hmacsha3) failed to
+     link them; hmacsha3 passes again.
   4. README.md section (O04); module docs that say "edit _opt/..." reworded to "define in
      your SSF_CONFIG_USER_FILE".
 

@@ -61,6 +61,8 @@ Status     : DRAFT 2026-12-04. Decisions D01..D09 chosen by the user 2026-12-04,
              T09 (more TLS groups, survey "what is left" item 1) detailed plan (section 19)
              written 2026-12-08 from RFC 10024 and draft-ietf-tls-mlkem-11; U33..U38 chosen
              2026-12-08/09, asked one at a time (U35, U36 and U38 not as recommended).
+             Plan committed 4cf23b9. T09 implemented 2026-12-09 (see 19.9); full ./ssf 77
+             passed; qemu i686 and mips 77 passed each (see 19.9 S3).
 
 Layout
   Section 1  Requirements: what FIPS 203 defines; what the TLS hybrid needs.
@@ -2225,3 +2227,66 @@ fixed test first in the unit tests and recorded in 18.9.
       (c) Clean values under new names (SSF_TLSC_CONFIG_GROUP_*); the old name gives a #error
           naming its replacement.
 
+19.9 RESULTS (2026-12-09)
+  S1 Options in _opt/ssftlsc_opt.h: SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 / _SECP256R1MLKEM768 /
+     _SECP384R1MLKEM1024 (0 / 1 / 2; defaults 2 / 1 / 1 when their set and curve are built) and
+     SSF_TLSC_CONFIG_PQ_ONLY; #errors for values, a group without its set or curve, two at 2,
+     PQ_ONLY without one at 2, the receive floors (1209 / 1242 / 1754) and the old
+     SSF_TLSC_CONFIG_X25519MLKEM768 (each seen to fire). Sizes in _net/ssftlsc.h:
+     SSF_TLSC_CH_SIZE is the larger of ClientHello1 and a ClientHello2 for the longest listed
+     hybrid (2,443 at the defaults without ML-DSA: the SecP384r1MLKEM1024 ClientHello2);
+     ephemeralPrivKey X25519 [0,32), P-384 [32,80), the share's own ECDH key at [80], its seed
+     after (SSF_TLSC_PQ_SEED_AT); after an HRR the key at [0], the seed at [48]; at most 192 B.
+     Generator unittest/tools/gen_tlsc_ecdhe_mlkem.py (reuses gen_tlsc_x25519mlkem768.py's key
+     schedule and records; openssl CLI for ML-KEM-768/1024, P-256/P-384 ECDH, Ed25519): per
+     group a direct trace (share in ClientHello1) and an HRR trace, each array under #if on its
+     option so unused ones do not compile. A generator bug was found by the replay: client and
+     server EC keys shared one temporary file, so its ECDH secret was the server's with
+     itself; fixed (a file per key) and the recheck now also compares the points. New test
+     hook _SSFTLSCInjectHybridEcForTest(); _SSFTLSCInjectMlkemSeedForTest() also seeds
+     ClientHello2. Tests replace _SSFTLSCUTPqClientHello / _PqServerHello / _PqOff:
+     _SSFTLSCUTHybridClientHello (T1), _SSFTLSCUTHybridServerHello (T2), _SSFTLSCUTHybridHrr
+     (T3: ClientHello2 checked against ssfmlkem / ssfecdsa, then a ServerHello encapsulated
+     and ECDH-ed by the test, handshake secret recomputed), _SSFTLSCUTHybridTrace (T4..T6:
+     replays, a point off the curve illegal_parameter, a flipped ciphertext bad_record_mac,
+     a short ciphertext internal_error, wipes). Red before S2 (supported_groups).
+  S2 _net/ssftlsc.c: _SSFTLSCHybrid() / _SSFTLSCHybridShare() / _SSFTLSCIsHybrid(); the share
+     group first in supported_groups, then the hybrids at 1, then classical; server lengths
+     1120 / 1153 / 1665; ClientHello1 share and HRR ClientHello2 share; key exchange
+     decapsulates first (internal_error), then X25519 or ECDH (a failure is illegal_parameter
+     via the key exchange step); sharedSecret 80 B. ssftls.h: SSF_TLS_GROUP_SECP256R1MLKEM768
+     (0x11EB), _SECP384R1MLKEM1024 (0x11ED). TLS client test green at the default and 9 rows
+     (each NIST hybrid at 2, with and without PQ_ONLY; X25519MLKEM768 PQ-only; all 0; all
+     listed at 1 with none at 2; X25519MLKEM768 1 alone; SecP384r1MLKEM1024 2 alone).
+     Test changes beyond the new tests: the too-large cookie is sized from SSF_TLSC_CH_SIZE
+     (ClientHello2 now has room for the largest hybrid); ssfhttpc_ut keys its RFC 8448
+     replay on PQ_ONLY.
+  S3 Mutation (13): 11 caught; equivalent: the HRR seed offset (a layout constant every use
+     follows) and the ECDH secret-length check (ECDH always returns the curve size).
+     tlsc-interop: drivers tlsc_interop_h256 / _h384, 17 new pq rows; 318 rows pass;
+     break_order.py swaps all three orders and the self-test passes (137 of 318 rows fail
+     exactly where a hybrid is negotiated; CCM and ML-DSA self-tests unchanged). Three
+     expectations were corrected to what OpenSSL 4.0.3 did (it takes a NIST hybrid the
+     client shared at once, default groups included; with no share it asks for the client's
+     first). ASan / UBSan: TLS, TLS client, HTTP, MQTT, AWS provisioning tests at the default
+     and at SecP384r1MLKEM1024 2: all 5 pass, no reports. Cortex-M4 / M0+ -Werror at 5
+     rows. Config-matrix rows tlscpq0/1/2 replaced by tlscpq0, tlscpqxm, tlscpqonly,
+     tlscpq256, tlscpq384, tlscpqhrr: all build with 0 warnings and pass the TLS, TLS client,
+     HTTP and AWS provisioning tests; the MQTT client test failed in some rows in its
+     test.mosquitto.org section (plain MQTT, no TLS; three different lines) and passed when
+     each failed variant's binary was rerun. Full ./ssf: 77 passed (a first run stopped in
+     the same MQTT broker section; that test then passed twice alone). qemu cross: all 12
+     targets at once failed time-dependent tests on every target (ssfsm, ssfmqttc,
+     ssfawsprov, ssfhttpc; ssftlsc on 5 at the 5 s wait for ClientHello1, ssftls passed
+     everywhere); run alone, i686 (32-bit) and mips (big-endian) pass all 77.
+     Pre-existing, not changed: at PQ_ONLY 1 three ServerHello tests are defined but unused
+     (-Wunused-function), as at the old policy 2.
+  S4 ranges.py (HEAD -> now): ssftlsc flash default 15,403 -> 16,083 B (M4), 16,923 -> 17,599
+     B (M0+); min 14,357 -> 14,317 / 15,781 -> 15,785; stack unchanged (17,312 default).
+     Session (Cortex-M4): 28,584 B at the defaults without ML-DSA (26,848 with no hybrid,
+     28,136 X25519MLKEM768 alone), 28,736 B with ML-DSA. On the wire (localhost, to the
+     client Finished): default client 1,596 B sent to an X25519MLKEM768 server (+4 for the two
+     listed groups); a SecP256r1MLKEM768-only server costs it an HRR, 3,024 B sent (1,629 with
+     that share in ClientHello1); SecP384r1MLKEM1024 3,440 (2,045). Docs: _net/README.md (key
+     exchange, sizes, options, resources), README.md table, docs/_crypto/ssftls.md groups,
+     tlsc-interop README (drivers, rows, sizes, self-test counts).

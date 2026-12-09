@@ -166,17 +166,61 @@ typedef struct SSFTLSCIOCtx
 /* hsBuf's data room for a whole TLSInnerPlaintext, behind a partly received handshake message */
 /* of up to SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG when that is set; hsBuf holds the AEAD tag beyond */
 #define SSF_TLSC_HSBUF_SIZE SSF_TLSC_HSBUF_ROOM
-/* X25519MLKEM768 key share: group, length, ek || X25519 public key; its supported_groups entry */
-#define SSF_TLSC_PQ_SHARE_LEN (1184u + 32u)
-#define SSF_TLSC_PQ_CH_EXTRA ((SSF_TLSC_CONFIG_X25519MLKEM768 != 0u) ? \
-                              (4u + SSF_TLSC_PQ_SHARE_LEN + 2u) : 0u)
+/* Hybrid client key_exchange lengths (RFC 10024 4.1) */
+#define SSF_TLSC_X25519MLKEM768_CH_LEN (1184u + 32u)       /* ek || X25519 public key */
+#define SSF_TLSC_SECP256R1MLKEM768_CH_LEN (65u + 1184u)    /* P-256 point || ek */
+#define SSF_TLSC_SECP384R1MLKEM1024_CH_LEN (97u + 1568u)   /* P-384 point || ek */
+/* The hybrid with the ClientHello1 share: its key_exchange length and ECDH private key size */
+#if SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 == 2u
+#define SSF_TLSC_PQ_SHARE_LEN SSF_TLSC_X25519MLKEM768_CH_LEN
+#define SSF_TLSC_PQ_SHARE_EC_SIZE (0u)                     /* The X25519 share's key is used */
+#elif SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 == 2u
+#define SSF_TLSC_PQ_SHARE_LEN SSF_TLSC_SECP256R1MLKEM768_CH_LEN
+#define SSF_TLSC_PQ_SHARE_EC_SIZE (32u)
+#elif SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 == 2u
+#define SSF_TLSC_PQ_SHARE_LEN SSF_TLSC_SECP384R1MLKEM1024_CH_LEN
+#define SSF_TLSC_PQ_SHARE_EC_SIZE (48u)                    /* Its own key, not secp384r1's */
+#else
+#define SSF_TLSC_PQ_SHARE_LEN (0u)
+#define SSF_TLSC_PQ_SHARE_EC_SIZE (0u)
+#endif
+/* The hybrids listed, and the longest key_exchange a ClientHello2 for one of them carries */
+#define SSF_TLSC_PQ_NLISTED ((SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 != 0u) + \
+                             (SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 != 0u) + \
+                             (SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 != 0u))
+#if SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 != 0u
+#define SSF_TLSC_PQ_MAX_LISTED_LEN SSF_TLSC_SECP384R1MLKEM1024_CH_LEN
+#elif SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 != 0u
+#define SSF_TLSC_PQ_MAX_LISTED_LEN SSF_TLSC_SECP256R1MLKEM768_CH_LEN
+#elif SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 != 0u
+#define SSF_TLSC_PQ_MAX_LISTED_LEN SSF_TLSC_X25519MLKEM768_CH_LEN
+#else
+#define SSF_TLSC_PQ_MAX_LISTED_LEN (0u)
+#endif
+/* ClientHello1's growth: the supported_groups entries and the hybrid share entry */
+#define SSF_TLSC_PQ_CH_EXTRA ((2u * SSF_TLSC_PQ_NLISTED) + \
+                              ((SSF_TLSC_PQ_SHARE_LEN != 0u) ? (4u + SSF_TLSC_PQ_SHARE_LEN) : 0u))
+/* A ClientHello2 after an HRR to the longest listed hybrid */
+#define SSF_TLSC_PQ_CH2_EXTRA ((2u * SSF_TLSC_PQ_NLISTED) + \
+                               ((SSF_TLSC_PQ_MAX_LISTED_LEN != 0u) ? \
+                                (4u + SSF_TLSC_PQ_MAX_LISTED_LEN) : 0u))
+/* Ephemeral keys: X25519 [0, 32), secp384r1 [32, 80), the hybrid share's ECDH key and ML-KEM */
+/* seed after them; after an HRR the new key at [0] and a hybrid's seed at [48]               */
+#define SSF_TLSC_PQ_SEED_AT (80u + SSF_TLSC_PQ_SHARE_EC_SIZE)
+#define SSF_TLSC_PQ_HRR_SEED_AT (48u)
+#define SSF_TLSC_EPH_CH1_SIZE ((SSF_TLSC_PQ_SHARE_LEN != 0u) ? (SSF_TLSC_PQ_SEED_AT + 64u) : 80u)
+#define SSF_TLSC_EPH_SIZE (((SSF_TLSC_PQ_NLISTED != 0u) && \
+                            (SSF_TLSC_EPH_CH1_SIZE < (SSF_TLSC_PQ_HRR_SEED_AT + 64u))) ? \
+                           (SSF_TLSC_PQ_HRR_SEED_AT + 64u) : SSF_TLSC_EPH_CH1_SIZE)
 /* The ML-DSA schemes of the sets built, in signature_algorithms */
 #define SSF_TLSC_MLDSA_CH_EXTRA ((SSF_TLSC_CONFIG_MLDSA != 0u) ? \
                                  (2u * ((SSF_MLDSA_CONFIG_ENABLE_44 == 1) + \
                                         (SSF_MLDSA_CONFIG_ENABLE_65 == 1) + \
                                         (SSF_MLDSA_CONFIG_ENABLE_87 == 1))) : 0u)
 /* Handshake scratch: ClientHello, server key share, server key, client flight */
-#define SSF_TLSC_CH_SIZE (768u + SSF_TLSC_PQ_CH_EXTRA + SSF_TLSC_MLDSA_CH_EXTRA)
+#define SSF_TLSC_CH_SIZE (768u + SSF_TLSC_MLDSA_CH_EXTRA + \
+                          ((SSF_TLSC_PQ_CH_EXTRA > SSF_TLSC_PQ_CH2_EXTRA) ? \
+                           SSF_TLSC_PQ_CH_EXTRA : SSF_TLSC_PQ_CH2_EXTRA))
 /* The largest ClientHello1 without ALPN (a 255-byte host name in server_name) */
 #define SSF_TLSC_CH1_MAX_NO_ALPN (543u + SSF_TLSC_PQ_CH_EXTRA + SSF_TLSC_MLDSA_CH_EXTRA)
 /* The server key held from Certificate to CertificateVerify: an ML-DSA key is the largest */
@@ -193,7 +237,7 @@ typedef struct SSFTLSCIOCtx
                                 SSF_TLSC_MLDSA_PK_SIZE : SSF_TLSC_CH_SIZE)
 /* The ClientHello goes out as one plaintext record, so a record must hold the largest one */
 #if SSF_TLSC_CONFIG_MAX_SEND_RECORD < SSF_TLSC_CH_SIZE
-#error SSF_TLSC_CONFIG_MAX_SEND_RECORD must hold SSF_TLSC_CH_SIZE (768, hybrid +1222, ML-DSA +6).
+#error SSF_TLSC_CONFIG_MAX_SEND_RECORD must hold SSF_TLSC_CH_SIZE (768, more with hybrids, ML-DSA).
 #endif
 
 /* TLS client session */
@@ -255,9 +299,8 @@ typedef struct SSFTLSCSession
     uint8_t alpnCount;               /* 0 = not offered */
     uint8_t alpnChosen;              /* 1 + index of the server's choice, 0 = none */
 
-    /* Ephemeral ClientHello keys: X25519 at [0], P-384 at [32], ML-KEM-768 seed at [80]; after */
-    /* an HRR its key at [0]                                                                    */
-    uint8_t ephemeralPrivKey[32u + 48u + ((SSF_TLSC_CONFIG_X25519MLKEM768 != 0u) ? 64u : 0u)];
+    /* Ephemeral ClientHello keys (layout at SSF_TLSC_EPH_SIZE) */
+    uint8_t ephemeralPrivKey[SSF_TLSC_EPH_SIZE];
 
     /* Handshake secret */
     uint8_t savedHandshakeSecret[SSF_TLS_MAX_HASH_SIZE];
@@ -420,6 +463,7 @@ bool _SSFTLSCParseEncryptedExtensionsForTest(const uint8_t *body, size_t bodyLen
 void _SSFTLSCInjectClientHelloForTest(const uint8_t *chOpt, size_t chLen,
                                       const uint8_t *x25519PrivOpt);
 void _SSFTLSCInjectMlkemSeedForTest(const uint8_t *seedOpt);
+void _SSFTLSCInjectHybridEcForTest(const uint8_t *ecPrivOpt);
 void _SSFTLSCInjectClientHello2ForTest(const uint8_t *ch2Opt, size_t ch2Len,
                                        const uint8_t *ecPrivOpt);
 bool _SSFTLSCParseServerHelloExForTest(SSFTLSCSession_t *session, const uint8_t *body,

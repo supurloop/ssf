@@ -50,12 +50,15 @@ mlbuild(){ # name ssftlsc.c-source extra-defines: a client with all three ML-DSA
     gcc -O1 $F $d $INC -c "$c" -o "$WORK/$1_$(basename "$c" .c).o"; o="$o $WORK/$1_$(basename "$c" .c).o"
   done
   gcc -O1 $F $d $INC "$HERE/tlsc_interop.c" $o $MLOBJS $F -o "$WORK/$1" -lm -lpthread; }
-builds(){ # ssftlsc.c-source: the default client (X25519MLKEM768 policy 1), KeyUpdate every 3, policy 0, 2,
-  # SSF_TLSC_CONFIG_MLDSA 0 and 1, all ML-DSA sets, and those with a 24000-byte handshake message limit
+builds(){ # ssftlsc.c-source: the default client (policy 1), KeyUpdate every 3, policy 0 (no hybrid), 2
+  # (PQ-only), the SecP256r1MLKEM768 and SecP384r1MLKEM1024 shares, SSF_TLSC_CONFIG_MLDSA 0 and 1, all
+  # ML-DSA sets, and those with a 24000-byte handshake message limit
   build tlsc_interop "$1" ""
   build tlsc_interop_ku3 "$1" "-DSSF_TLSC_CONFIG_KEY_UPDATE_RECORDS=3"
-  build tlsc_interop_pq0 "$1" "-DSSF_TLSC_CONFIG_X25519MLKEM768=0"
-  build tlsc_interop_pq2 "$1" "-DSSF_TLSC_CONFIG_X25519MLKEM768=2"
+  build tlsc_interop_pq0 "$1" "-DSSF_TLSC_CONFIG_GROUP_X25519MLKEM768=0 -DSSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768=0 -DSSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024=0"
+  build tlsc_interop_pq2 "$1" "-DSSF_TLSC_CONFIG_PQ_ONLY=1"
+  build tlsc_interop_h256 "$1" "-DSSF_TLSC_CONFIG_GROUP_X25519MLKEM768=1 -DSSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768=2"
+  build tlsc_interop_h384 "$1" "-DSSF_TLSC_CONFIG_GROUP_X25519MLKEM768=1 -DSSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024=2"
   build tlsc_interop_ml0 "$1" "-DSSF_TLSC_CONFIG_MLDSA=0"
   build tlsc_interop_ml1 "$1" "-DSSF_TLSC_CONFIG_MLDSA=1"
   mlbuild tlsc_interop_ml "$1" ""
@@ -73,11 +76,12 @@ if [ -n "$SELF" ]; then
   ! cmp -s ../_net/ssftlsc.c "$WORK/ssftlsc_ccm_broken.c" || { echo "self-test: could not break CCM"; exit 1; }
   build tlsc_interop "$WORK/ssftlsc_ccm_broken.c" "-I../_net"
   python3 "$HERE/interop.py" "$WORK" "$WORK/certs" --only matrix --expect-fail 0x1304 || exit 1
-  # Clients whose X25519MLKEM768 secret is X25519 || K, not K || X25519 (RFC 10024 4.3): every row
-  # that negotiates the hybrid must fail, every other row pass
+  # Clients with each hybrid's secret in the wrong order (RFC 10024 4.3: K || X25519 for
+  # X25519MLKEM768, ECDHE || K for the others): every row that negotiates a hybrid must fail,
+  # every other row pass
   python3 -I "$HERE/break_order.py" ../_net/ssftlsc.c "$WORK/ssftlsc_order_broken.c" || exit 1
   builds "$WORK/ssftlsc_order_broken.c"
-  python3 "$HERE/interop.py" "$WORK" "$WORK/certs" --expect-fail-group 0x11ec || exit 1
+  python3 "$HERE/interop.py" "$WORK" "$WORK/certs" --expect-fail-group 0x11ec,0x11eb,0x11ed || exit 1
   # Clients that sign and verify ML-DSA with a context string of one byte, not the empty one
   # (draft-ietf-tls-mldsa 3): every row where either side signs with ML-DSA must fail, every other pass
   sed -e 's|w->contentHashLen, NULL, 0, w->sigData,|w->contentHashLen, (const uint8_t *)"x", 1, w->sigData,|' \

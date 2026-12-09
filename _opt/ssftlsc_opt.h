@@ -40,8 +40,8 @@ extern "C" {
 #define SSF_TLSC_CONFIG_MAX_RECV_RECORD (16384u)
 #endif
 
-/* Largest record plaintext sent in bytes, 768..16384; the least is 1222 more with            */
-/* X25519MLKEM768 and 2 more per ML-DSA parameter set offered (SSF_TLSC_CH_SIZE)              */
+/* Largest record plaintext sent in bytes, 768..16384; the least is SSF_TLSC_CH_SIZE, which   */
+/* grows with the hybrid groups and ML-DSA sets offered (ssftlsc.h)                           */
 #ifndef SSF_TLSC_CONFIG_MAX_SEND_RECORD
 #define SSF_TLSC_CONFIG_MAX_SEND_RECORD (8192u)
 #endif
@@ -53,25 +53,82 @@ extern "C" {
 #error SSF_TLSC_CONFIG_MAX_SEND_RECORD must be 768..16384.
 #endif
 
-/* X25519MLKEM768 hybrid key exchange (RFC 10024): 0 = classical groups only; 1 = a hybrid share */
-/* beside the classical shares; 2 = the hybrid share only, classical groups listed for an HRR.   */
-/* Defaults to 1 when ML-KEM-768 is built, else 0                                                */
-#ifndef SSF_TLSC_CONFIG_X25519MLKEM768
+/* Post-quantum hybrid key exchange groups (RFC 10024), one option each: 0 = not offered; 1 =  */
+/* listed in supported_groups, reached through a HelloRetryRequest; 2 = listed, with its key    */
+/* share in ClientHello1 (at most one group). Defaults: X25519MLKEM768 2 when ML-KEM-768 is     */
+/* built; SecP256r1MLKEM768 1 when ML-KEM-768 and P-256 are built; SecP384r1MLKEM1024 1 when    */
+/* ML-KEM-1024 and P-384 are built; else 0                                                      */
+/* The former SSF_TLSC_CONFIG_X25519MLKEM768: 0 is GROUP_X25519MLKEM768 0; 1 is 2; 2 is 2 with */
+/* SSF_TLSC_CONFIG_PQ_ONLY 1                                                                    */
+#ifdef SSF_TLSC_CONFIG_X25519MLKEM768
+#error SSF_TLSC_CONFIG_X25519MLKEM768 is replaced by SSF_TLSC_CONFIG_GROUP_* (ssftlsc_opt.h).
+#endif
+#ifndef SSF_TLSC_CONFIG_GROUP_X25519MLKEM768
 #if SSF_MLKEM_CONFIG_ENABLE_768 == 1
-#define SSF_TLSC_CONFIG_X25519MLKEM768 (1u)
+#define SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 (2u)
 #else
-#define SSF_TLSC_CONFIG_X25519MLKEM768 (0u)
+#define SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 (0u)
 #endif
 #endif
-#if SSF_TLSC_CONFIG_X25519MLKEM768 > 2u
-#error SSF_TLSC_CONFIG_X25519MLKEM768 must be 0, 1 or 2.
+#ifndef SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768
+#if (SSF_MLKEM_CONFIG_ENABLE_768 == 1) && (SSF_EC_CONFIG_ENABLE_P256 == 1)
+#define SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 (1u)
+#else
+#define SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 (0u)
 #endif
-#if (SSF_TLSC_CONFIG_X25519MLKEM768 != 0u) && (SSF_MLKEM_CONFIG_ENABLE_768 != 1)
-#error SSF_TLSC_CONFIG_X25519MLKEM768 needs SSF_MLKEM_CONFIG_ENABLE_768 1.
 #endif
-/* The largest X25519MLKEM768 ServerHello is 1210 bytes, held whole in the receive buffer */
-#if (SSF_TLSC_CONFIG_X25519MLKEM768 != 0u) && (SSF_TLSC_CONFIG_MAX_RECV_RECORD < 1209u)
-#error SSF_TLSC_CONFIG_MAX_RECV_RECORD must be at least 1209 with SSF_TLSC_CONFIG_X25519MLKEM768.
+#ifndef SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024
+#if (SSF_MLKEM_CONFIG_ENABLE_1024 == 1) && (SSF_EC_CONFIG_ENABLE_P384 == 1)
+#define SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 (1u)
+#else
+#define SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 (0u)
+#endif
+#endif
+#if (SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 > 2u) || \
+    (SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 > 2u) || \
+    (SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 > 2u)
+#error SSF_TLSC_CONFIG_GROUP_* must be 0, 1 or 2.
+#endif
+#if (SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 != 0u) && (SSF_MLKEM_CONFIG_ENABLE_768 != 1)
+#error SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 needs SSF_MLKEM_CONFIG_ENABLE_768 1.
+#endif
+#if (SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 != 0u) && \
+    ((SSF_MLKEM_CONFIG_ENABLE_768 != 1) || (SSF_EC_CONFIG_ENABLE_P256 != 1))
+#error SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 needs SSF_MLKEM_CONFIG_ENABLE_768 1 and P-256.
+#endif
+#if (SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 != 0u) && \
+    ((SSF_MLKEM_CONFIG_ENABLE_1024 != 1) || (SSF_EC_CONFIG_ENABLE_P384 != 1))
+#error SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 needs SSF_MLKEM_CONFIG_ENABLE_1024 1 and P-384.
+#endif
+#if ((SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 == 2u) + \
+     (SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 == 2u) + \
+     (SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 == 2u)) > 1
+#error Only one SSF_TLSC_CONFIG_GROUP_* may be 2 (the one key share in ClientHello1).
+#endif
+
+/* 1 = ClientHello1 carries only the share of the group at 2, the classical groups still    */
+/* listed for a HelloRetryRequest; 0 = the classical shares too                              */
+#ifndef SSF_TLSC_CONFIG_PQ_ONLY
+#define SSF_TLSC_CONFIG_PQ_ONLY (0u)
+#endif
+#if SSF_TLSC_CONFIG_PQ_ONLY > 1u
+#error SSF_TLSC_CONFIG_PQ_ONLY must be 0 or 1.
+#endif
+#if (SSF_TLSC_CONFIG_PQ_ONLY == 1u) && (SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 != 2u) && \
+    (SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 != 2u) && \
+    (SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 != 2u)
+#error SSF_TLSC_CONFIG_PQ_ONLY 1 needs one SSF_TLSC_CONFIG_GROUP_* at 2.
+#endif
+
+/* A ServerHello with a hybrid share is held whole in the receive buffer: the share plus 89 */
+#if (SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 != 0u) && (SSF_TLSC_CONFIG_MAX_RECV_RECORD < 1209u)
+#error SSF_TLSC_CONFIG_MAX_RECV_RECORD must be at least 1209 with X25519MLKEM768.
+#endif
+#if (SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 != 0u) && (SSF_TLSC_CONFIG_MAX_RECV_RECORD < 1242u)
+#error SSF_TLSC_CONFIG_MAX_RECV_RECORD must be at least 1242 with SecP256r1MLKEM768.
+#endif
+#if (SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 != 0u) && (SSF_TLSC_CONFIG_MAX_RECV_RECORD < 1754u)
+#error SSF_TLSC_CONFIG_MAX_RECV_RECORD must be at least 1754 with SecP384r1MLKEM1024.
 #endif
 
 /* Largest handshake message received in bytes, its 4-byte header included. 0 keeps the      */

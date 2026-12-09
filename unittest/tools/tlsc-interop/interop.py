@@ -6,13 +6,16 @@ expected outcome. Normally started by run.sh, which builds the driver and the ce
   interop.py BIN_DIR CERT_DIR [--public] [--aws] [--only NAME] [--expect-fail SUBSTR]
              [--expect-fail-group GROUP] [--expect-fail-scheme mldsa]
 
-BIN_DIR holds tlsc_interop (X25519MLKEM768 policy 1, the default), tlsc_interop_ku3 (the client
-rekeying every 3 records), tlsc_interop_pq0 and tlsc_interop_pq2 (policies 0 and 2), tlsc_interop_ml0
+BIN_DIR holds tlsc_interop (policy 1, the default: the X25519MLKEM768 share, SecP256r1MLKEM768 and
+SecP384r1MLKEM1024 listed), tlsc_interop_ku3 (the client rekeying every 3 records), tlsc_interop_pq0
+(policy 0: no hybrid) and tlsc_interop_pq2 (policy 2: the X25519MLKEM768 share only),
+tlsc_interop_h256 and tlsc_interop_h384 (the SecP256r1MLKEM768 or SecP384r1MLKEM1024 share,
+X25519MLKEM768 listed), tlsc_interop_ml0
 and _ml1 (SSF_TLSC_CONFIG_MLDSA 0 and 1), tlsc_interop_ml (all three ML-DSA sets) and
 tlsc_interop_mlbig (those with SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG 24000); CERT_DIR the
 output of gen-certs.sh. --expect-fail is the self-test: rows whose name contains SUBSTR must fail
 and all others pass. --expect-fail-group is the same with the rows whose client reports GROUP
-(e.g. 0x11ec) as the ones that must fail, and --expect-fail-scheme mldsa with the rows where the
+(e.g. 0x11ec; a comma-separated list for several) as the ones that must fail, and --expect-fail-scheme mldsa with the rows where the
 client reports an ML-DSA scheme for either CertificateVerify. --aws adds the AWS IoT Core rows (AWSPROV-V01), using what
 aws-setup.sh left in .cache/aws/ (or $SSF_AWS_DIR); rows whose expected result is None only record
 what AWS did.
@@ -230,7 +233,7 @@ ROWS.append(('record size: server records of at most 512 bytes', rs_server_frag,
 mtls_row('gnutls record_size_limit 512, RSA-4096 client flight split', 'gnutls', ['--recordsize=512'], 'rsa4k',
          dict(tls=1, scheme='0x0804', echo=23))
 
-# ---- X25519MLKEM768 (RFC 10024) per client policy, through a byte-counting relay ----
+# ---- Hybrid groups (RFC 10024) per client policy, through a byte-counting relay ----
 class Relay:
     """Forwards one connection from a local port to 127.0.0.1:target and records each TLS record
     as (direction 'c' or 's', content type, bytes with header), in the order the relay saw them."""
@@ -309,7 +312,8 @@ class Relay:
         return dict(rtt=rtt, ch1=ch[0] if ch else 0, ch2=ch[1] if len(ch) > 1 else 0, shs=shs, c2s=c2s, s2c=s2c)
 
 
-PQBIN = {0: 'tlsc_interop_pq0', 1: 'tlsc_interop', 2: 'tlsc_interop_pq2'}
+PQBIN = {0: 'tlsc_interop_pq0', 1: 'tlsc_interop', 2: 'tlsc_interop_pq2', 'h256': 'tlsc_interop_h256',
+         'h384': 'tlsc_interop_h384'}
 WIRE = []   # (row name, wire figures)
 
 
@@ -327,10 +331,11 @@ def pq_row(name, kind, sextra, policy, want, client=None, args=(), measure=True)
             got = driver(a, binary=PQBIN[policy])
         finally: s.kill()
         w = r.wire()
-        if measure and w is not None and got.get('tls') == '1': WIRE.append(('policy %d %s' % (policy, name), w))
+        if measure and w is not None and got.get('tls') == '1': WIRE.append(('policy %s %s' % (policy, name), w))
         return got
-    ROWS.append(('pq policy %d %s' % (policy, name), run, want))
+    ROWS.append(('pq policy %s %s' % (policy, name), run, want))
 HYB, X25519, P256, P384 = '0x11ec', '0x001d', '0x0017', '0x0018'
+H256, H384 = '0x11eb', '0x11ed'
 GN13 = 'NORMAL:-VERS-ALL:+VERS-TLS1.3'
 PQ_SERVERS = [   # name, kind, server options, (group, hrr) at policy 0, 1, 2 (None: no common group)
     ('s_server default groups', 'openssl', [], ((X25519, 0), (HYB, 0), (HYB, 0))),
@@ -360,6 +365,27 @@ for name, kind, sextra, outcomes in PQ_SERVERS:
 for policy in (1, 2):
     pq_row('s_server X25519MLKEM768 only, Ed25519 client certificate', 'openssl', ['-groups', 'X25519MLKEM768'], policy,
            dict(tls=1, group=HYB, hrr=0, scheme='0x0807', echo=23), client='ed', args=['--echo'], measure=False)
+# The NIST-curve hybrids (wip/mlkem_plan.txt 19): ECDHE first in shares and secret. Seen with
+# OpenSSL 4.0.3: a group the client sent a share for is taken at once, its default groups
+# included; with no share among its groups it asks, by HelloRetryRequest, for the first in the
+# client's supported_groups order, not its own
+NIST_SERVERS = [   # name, kind, server options, (group, hrr) for policy 1, h256 and h384 clients
+    ('s_server SecP256r1MLKEM768 only', 'openssl', ['-groups', 'SecP256r1MLKEM768'],
+     ((H256, 1), (H256, 0), (H256, 1))),
+    ('s_server SecP384r1MLKEM1024 only', 'openssl', ['-groups', 'SecP384r1MLKEM1024'],
+     ((H384, 1), (H384, 1), (H384, 0))),
+    ('s_server SecP384r1MLKEM1024 then SecP256r1MLKEM768', 'openssl',
+     ['-groups', 'SecP384r1MLKEM1024:SecP256r1MLKEM768'], ((H256, 1), (H256, 0), (H384, 0))),
+    ('s_server default groups', 'openssl', [], ((HYB, 0), (H256, 0), (H384, 0))),
+    ('gnutls SecP256r1MLKEM768 only', 'gnutls', ['--priority', GN13 + ':-GROUP-ALL:+GROUP-SECP256R1-MLKEM768'],
+     ((H256, 1), (H256, 0), (H256, 1))),
+    ('gnutls SecP384r1MLKEM1024 only', 'gnutls', ['--priority', GN13 + ':-GROUP-ALL:+GROUP-SECP384R1-MLKEM1024'],
+     ((H384, 1), (H384, 1), (H384, 0))),
+]
+for name, kind, sextra, outcomes in NIST_SERVERS:
+    for policy, o in zip((1, 'h256', 'h384'), outcomes):
+        if policy == 1 and name == 's_server default groups': continue   # A PQ_SERVERS row already
+        pq_row(name, kind, sextra, policy, dict(tls=1, group=o[0], hrr=o[1]))
 pq_row('s_server X25519 only, ALPN mqtt after the HelloRetryRequest', 'openssl', ['-groups', 'X25519', '-alpn', 'mqtt'], 2,
        dict(tls=1, group=X25519, hrr=1, alpn='mqtt', echo=23), args=['--alpn', 'mqtt', '--echo'], measure=False)
 
@@ -620,7 +646,7 @@ def main():
             passed += ok; failed += not ok
             continue
         if EXPECT_FAIL_GROUP:                # Must fail exactly when the client reports the group
-            should = got.get('group') != EXPECT_FAIL_GROUP
+            should = got.get('group') not in EXPECT_FAIL_GROUP.split(',')
             if ok != should: unexpected.append(name); print('UNEXPECTED %s: %s' % ('pass' if ok else 'failure', name))
             passed += ok; failed += not ok
             continue

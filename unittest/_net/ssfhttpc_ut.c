@@ -1885,9 +1885,9 @@ static void _SSFHTTPCUTTls(void)
     _SSFHTTPCUTDrain();
     SSF_ASSERT(_utWipedCount == 4u);
 
-/* The trace's ClientHello offers X25519, a group with no ClientHello1 share at policy 2 */
+/* The trace's ClientHello offers X25519, a group with no ClientHello1 share when PQ-only */
 #if (SSF_CONFIG_TLSC_UNIT_TEST == 1) && (SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED == 1) && \
-    (SSF_TLSC_CONFIG_X25519MLKEM768 != 2u)
+    (SSF_TLSC_CONFIG_PQ_ONLY != 1u)
     /* RFC 8448 3 replayed: handshake (U37), close_notify vs close, reuse (M07), resend (M08) */
     for (i = 0; (i < 4u) && SSF_TLSC_UT_RECORD_FITS(sizeof(_utR8FlightRecord)) &&
                 (SSF_HTTPC_CONFIG_MAX_HOST_SIZE > 6u); i++)

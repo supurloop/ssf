@@ -248,7 +248,7 @@ Non-blocking network protocol clients and the byte stream transports they run on
 |--------|-------------|-------|------------|------------|------|-----------|
 | [Transport Interface](_net/README.md#ssfnet-transport-interface) | Non-blocking byte stream transport interface every client and transport implements (header only) | — | — | — | — | — |
 | [TCP/UDP Transport](_net/README.md#ssfnetsock-tcp-and-udp-transport) | Plaintext TCP or UDP over BSD sockets or Winsock, with non-blocking name resolution | n/a | n/a | n/a | — | No⁶⁵ |
-| [TLS 1.3 Client](_net/README.md#ssftlsc-tls-13-client) | TLS 1.3 client transport (RFC 8446) over another transport; server and optional client certificates, ML-DSA included | 14–15 KB | — | 5.9–17.4 KB | — | Yes |
+| [TLS 1.3 Client](_net/README.md#ssftlsc-tls-13-client) | TLS 1.3 client transport (RFC 8446) over another transport; server and optional client certificates, ML-DSA included | 14–16 KB | — | 5.9–17.4 KB | — | Yes |
 | [WebSocket](docs/_net/ssfnetws.md) | WebSocket client transport (RFC 6455): ws:// over TCP, wss:// over TLS | 3.6–3.7 KB | — | 770 B–2.2 KB | — | Yes |
 | [HTTP Header](docs/_net/ssfhttphdr.md) | HTTP/1.1 request head builder, strict response head parser (RFC 9112), body framing checks and chunked codec | 4.5 KB | — | 230 B | — | Yes |
 | [HTTP Client](docs/_net/ssfhttpc.md) | HTTP/1.1 client: several connections, plaintext, TLS or mutual TLS; keep-alive, retry, streamed bodies | 8.4–8.6 KB | 340 B–21 KB | 1.1–4.6 KB | [Yes](docs/_net/ssfhttpc.md#resources) | No⁶⁴ |

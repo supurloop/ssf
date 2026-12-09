@@ -60,13 +60,17 @@
 #   slhdsashake  SSF_SLHDSA_CONFIG_ENABLE_SHAKE 1, SHA2 0
 #   slhdsaoff    both 0 (ssfslhdsa compiled to nothing; ssfx509 and ssfcms refuse SLH-DSA)
 #
-# X25519MLKEM768 in the TLS client (ssftlsc; default 1 when ML-KEM-768 is built); these rows
-# run the TLS, TLS client, HTTP, MQTT and AWS provisioning tests:
+# Hybrid groups in the TLS client (ssftlsc, SSF_TLSC_CONFIG_GROUP_*; default X25519MLKEM768 2,
+# SecP256r1MLKEM768 and SecP384r1MLKEM1024 1, wip/mlkem_plan.txt 19); these rows run the TLS,
+# TLS client, HTTP, MQTT and AWS provisioning tests:
 #
-#   tlscpq0      SSF_TLSC_CONFIG_X25519MLKEM768 0 (classical groups only)
-#   tlscpq1      SSF_TLSC_CONFIG_X25519MLKEM768 1 (the hybrid share beside the classical ones)
-#   tlscpq2      SSF_TLSC_CONFIG_X25519MLKEM768 2 (the hybrid share only; classical groups
+#   tlscpq0      every group 0 (classical groups only)
+#   tlscpqxm     X25519MLKEM768 2, the NIST-curve hybrids 0
+#   tlscpqonly   SSF_TLSC_CONFIG_PQ_ONLY 1 (the X25519MLKEM768 share only; classical groups
 #                through a HelloRetryRequest)
+#   tlscpq256    SecP256r1MLKEM768 2, X25519MLKEM768 1 (its share in ClientHello1)
+#   tlscpq384    SecP384r1MLKEM1024 2, X25519MLKEM768 1, PQ_ONLY 1
+#   tlscpqhrr    every group 1 (listed; each reached through a HelloRetryRequest)
 #
 # ML-DSA authentication in the TLS client (ssftlsc; default 2 when a set and signing are built,
 # wip/mldsa_plan.txt 15) and its handshake message limit; the same tests:
@@ -244,9 +248,12 @@ lmslevels1|SSF_LMS_CONFIG_MAX_LEVELS=1
 slhdsasha2|SSF_SLHDSA_CONFIG_ENABLE_SHA2=1 SSF_SLHDSA_CONFIG_ENABLE_SHAKE=0
 slhdsashake|SSF_SLHDSA_CONFIG_ENABLE_SHA2=0 SSF_SLHDSA_CONFIG_ENABLE_SHAKE=1
 slhdsaoff|SSF_SLHDSA_CONFIG_ENABLE_SHA2=0 SSF_SLHDSA_CONFIG_ENABLE_SHAKE=0
-tlscpq0|SSF_TLSC_CONFIG_X25519MLKEM768=0
-tlscpq1|SSF_TLSC_CONFIG_X25519MLKEM768=1
-tlscpq2|SSF_TLSC_CONFIG_X25519MLKEM768=2
+tlscpq0|SSF_TLSC_CONFIG_GROUP_X25519MLKEM768=0 SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768=0 SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024=0
+tlscpqxm|SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768=0 SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024=0
+tlscpqonly|SSF_TLSC_CONFIG_PQ_ONLY=1
+tlscpq256|SSF_TLSC_CONFIG_GROUP_X25519MLKEM768=1 SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768=2
+tlscpq384|SSF_TLSC_CONFIG_GROUP_X25519MLKEM768=1 SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024=2 SSF_TLSC_CONFIG_PQ_ONLY=1
+tlscpqhrr|SSF_TLSC_CONFIG_GROUP_X25519MLKEM768=1
 tlscmldsa0|SSF_TLSC_CONFIG_MLDSA=0
 tlscmldsa1|SSF_TLSC_CONFIG_MLDSA=1
 tlschsmsg|SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG=24000

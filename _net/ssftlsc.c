@@ -87,11 +87,21 @@
 /* Advertise, accept and use only the curves and RSA paddings compiled into this build */
 #define _SSF_TLSC_P256 (SSF_EC_CONFIG_ENABLE_P256 == 1)
 #define _SSF_TLSC_P384 (SSF_EC_CONFIG_ENABLE_P384 == 1)
-/* X25519MLKEM768 offered; ClientHello1 with its share only (classical groups after an HRR) */
-#define _SSF_TLSC_PQ (SSF_TLSC_CONFIG_X25519MLKEM768 != 0u)
-#define _SSF_TLSC_PQ_ONLY (SSF_TLSC_CONFIG_X25519MLKEM768 == 2u)
-/* ML-KEM-768 seed d || z in ephemeralPrivKey, after the X25519 and P-384 keys */
-#define _SSF_TLSC_SEED_AT (32u + 48u)
+/* Hybrid groups (RFC 10024): listed in supported_groups; the one with a ClientHello1 share */
+#define _SSF_TLSC_XM (SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 != 0u)
+#define _SSF_TLSC_H256 (SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 != 0u)
+#define _SSF_TLSC_H384 (SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 != 0u)
+#define _SSF_TLSC_HYBRIDS (SSF_TLSC_PQ_NLISTED != 0u)
+#define _SSF_TLSC_PQ_SHARE (SSF_TLSC_PQ_SHARE_LEN != 0u)
+#if SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 == 2u
+#define _SSF_TLSC_PQ_SHARE_GROUP SSF_TLS_GROUP_X25519MLKEM768
+#elif SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 == 2u
+#define _SSF_TLSC_PQ_SHARE_GROUP SSF_TLS_GROUP_SECP256R1MLKEM768
+#elif SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 == 2u
+#define _SSF_TLSC_PQ_SHARE_GROUP SSF_TLS_GROUP_SECP384R1MLKEM1024
+#endif
+/* ClientHello1 with the hybrid share only (classical groups after an HRR) */
+#define _SSF_TLSC_PQ_ONLY (SSF_TLSC_CONFIG_PQ_ONLY == 1u)
 #define _SSF_TLSC_ECDSA_SIGN (SSF_ECDSA_CONFIG_ENABLE_SIGN == 1)
 #define _SSF_TLSC_PSS ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PSS == 1))
 #define _SSF_TLSC_PKCS1 ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1))
@@ -136,6 +146,7 @@ static const uint8_t *_utInjectCH2;
 static size_t _utInjectCH2Len;
 static const uint8_t *_utInjectEC;
 static const uint8_t *_utInjectSeed;
+static const uint8_t *_utInjectHybridEc;
 
 /* Test hook: flips a bit of the received server Finished verify_data */
 bool _ssfTLSCUTCorruptServerFinished;
@@ -945,7 +956,7 @@ static bool _SSFTLSCBuildClientHello(SSFTLSCSession_t *s, const uint8_t random[3
     _SSFTLSCW16(&w, 3); _SSFTLSCW8(&w, 2); _SSFTLSCW16(&w, SSF_TLS_VERSION_13);
 
     /* Only groups and schemes this build can compute are offered (counts fixed at build time) */
-#define _SSF_TLSC_NGROUPS (1u + (_SSF_TLSC_PQ ? 1u : 0u) + (_SSF_TLSC_P256 ? 1u : 0u) + \
+#define _SSF_TLSC_NGROUPS (1u + SSF_TLSC_PQ_NLISTED + (_SSF_TLSC_P256 ? 1u : 0u) + \
                            (_SSF_TLSC_P384 ? 1u : 0u))
 #define _SSF_TLSC_NSIGALGS ((_SSF_TLSC_P256 ? 1u : 0u) + (_SSF_TLSC_P384 ? 1u : 0u) + \
                             (_SSF_TLSC_PSS ? 2u : 0u) + (_SSF_TLSC_PKCS1 ? 2u : 0u) + 1u + \
@@ -953,8 +964,18 @@ static bool _SSFTLSCBuildClientHello(SSFTLSCSession_t *s, const uint8_t random[3
     _SSFTLSCW16(&w, SSF_TLS_EXT_SUPPORTED_GROUPS);
     _SSFTLSCW16(&w, (uint16_t)(2u + (2u * _SSF_TLSC_NGROUPS)));
     _SSFTLSCW16(&w, (uint16_t)(2u * _SSF_TLSC_NGROUPS));
-#if _SSF_TLSC_PQ
-    _SSFTLSCW16(&w, SSF_TLS_GROUP_X25519MLKEM768);                  /* Preferred */
+    /* The hybrid with the ClientHello1 share preferred, then the others (RFC 10024 order) */
+#if _SSF_TLSC_PQ_SHARE
+    _SSFTLSCW16(&w, _SSF_TLSC_PQ_SHARE_GROUP);
+#endif
+#if SSF_TLSC_CONFIG_GROUP_X25519MLKEM768 == 1u
+    _SSFTLSCW16(&w, SSF_TLS_GROUP_X25519MLKEM768);
+#endif
+#if SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 == 1u
+    _SSFTLSCW16(&w, SSF_TLS_GROUP_SECP256R1MLKEM768);
+#endif
+#if SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 == 1u
+    _SSFTLSCW16(&w, SSF_TLS_GROUP_SECP384R1MLKEM1024);
 #endif
     _SSFTLSCW16(&w, SSF_TLS_GROUP_X25519);
 #if _SSF_TLSC_P256
@@ -1075,8 +1096,14 @@ static uint16_t _SSFTLSCKeyShareLen(uint16_t group)
     if (group == SSF_TLS_GROUP_X25519) return 32u;
     if (group == SSF_TLS_GROUP_SECP256R1) return 65u;    /* Uncompressed SEC 1 point */
     if (group == SSF_TLS_GROUP_SECP384R1) return 97u;
-#if _SSF_TLSC_PQ
+#if _SSF_TLSC_XM
     if (group == SSF_TLS_GROUP_X25519MLKEM768) return (SSF_MLKEM_768_CT_SIZE + 32u);
+#endif
+#if _SSF_TLSC_H256
+    if (group == SSF_TLS_GROUP_SECP256R1MLKEM768) return (65u + SSF_MLKEM_768_CT_SIZE);
+#endif
+#if _SSF_TLSC_H384
+    if (group == SSF_TLS_GROUP_SECP384R1MLKEM1024) return (97u + SSF_MLKEM_1024_CT_SIZE);
 #endif
     return 0;
 }
@@ -1089,8 +1116,8 @@ static bool _SSFTLSCKeyShareOffered(const SSFTLSCSession_t *s, uint16_t group)
     SSF_REQUIRE(s != NULL);
 
     if (s->hrrDone) return (group == s->hrrGroup);
-#if _SSF_TLSC_PQ
-    if (group == SSF_TLS_GROUP_X25519MLKEM768) return true;
+#if _SSF_TLSC_PQ_SHARE
+    if (group == _SSF_TLSC_PQ_SHARE_GROUP) return true;
 #endif
 #if !_SSF_TLSC_PQ_ONLY
     if (group == SSF_TLS_GROUP_X25519) return true;
@@ -1107,8 +1134,14 @@ static bool _SSFTLSCKeyShareOffered(const SSFTLSCSession_t *s, uint16_t group)
 static bool _SSFTLSCGroupSupported(uint16_t group)
 {
     if (group == SSF_TLS_GROUP_X25519) return true;
-#if _SSF_TLSC_PQ
+#if _SSF_TLSC_XM
     if (group == SSF_TLS_GROUP_X25519MLKEM768) return true;
+#endif
+#if _SSF_TLSC_H256
+    if (group == SSF_TLS_GROUP_SECP256R1MLKEM768) return true;
+#endif
+#if _SSF_TLSC_H384
+    if (group == SSF_TLS_GROUP_SECP384R1MLKEM1024) return true;
 #endif
 #if _SSF_TLSC_P256
     if (group == SSF_TLS_GROUP_SECP256R1) return true;
@@ -1117,6 +1150,103 @@ static bool _SSFTLSCGroupSupported(uint16_t group)
     if (group == SSF_TLS_GROUP_SECP384R1) return true;
 #endif
     return false;
+}
+
+#if _SSF_TLSC_HYBRIDS
+/* A hybrid group's parts (RFC 10024 4): ecSize 0 is X25519MLKEM768, ML-KEM first and X25519 */
+/* after; else the uncompressed point first, its private key ecSize bytes                     */
+typedef struct
+{
+    SSFMLKEMParam_t kem;
+    uint16_t ekSize;
+    uint8_t ecSize;
+    SSFECCurve_t curve;
+} SSFTLSCHybrid_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: returns true and the parts if group is a hybrid this build lists, else false.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCHybrid(uint16_t group, SSFTLSCHybrid_t *hy)
+{
+    SSF_REQUIRE(hy != NULL);
+
+#if _SSF_TLSC_XM
+    if (group == SSF_TLS_GROUP_X25519MLKEM768)
+    {
+        hy->kem = SSF_MLKEM_PARAM_768; hy->ekSize = SSF_MLKEM_768_EK_SIZE; hy->ecSize = 0u;
+        hy->curve = SSF_EC_CURVE_P256;                                  /* Unused */
+        return true;
+    }
+#endif
+#if _SSF_TLSC_H256
+    if (group == SSF_TLS_GROUP_SECP256R1MLKEM768)
+    {
+        hy->kem = SSF_MLKEM_PARAM_768; hy->ekSize = SSF_MLKEM_768_EK_SIZE; hy->ecSize = 32u;
+        hy->curve = SSF_EC_CURVE_P256;
+        return true;
+    }
+#endif
+#if _SSF_TLSC_H384
+    if (group == SSF_TLS_GROUP_SECP384R1MLKEM1024)
+    {
+        hy->kem = SSF_MLKEM_PARAM_1024; hy->ekSize = SSF_MLKEM_1024_EK_SIZE; hy->ecSize = 48u;
+        hy->curve = SSF_EC_CURVE_P384;
+        return true;
+    }
+#endif
+    return false;
+}
+
+/* The ECDHE part's length in a share: X25519 32, else the uncompressed point */
+#define _SSF_TLSC_HY_EC_LEN(hy) (((hy)->ecSize == 0u) ? 32u : ((2u * (hy)->ecSize) + 1u))
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: writes a hybrid client key_exchange into kx (RFC 10024 4.1) from new keys: the ECDH */
+/* key into ecPriv, or for X25519MLKEM768 the X25519 public key xPub given; the seed into seed.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCHybridShare(const SSFTLSCHybrid_t *hy, uint8_t *kx, uint8_t *ecPriv,
+                                const uint8_t *xPub, uint8_t *seed)
+{
+    uint8_t priv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
+    size_t pubLen = 0;
+    bool ok;
+
+    SSF_REQUIRE(hy != NULL);
+    SSF_REQUIRE(kx != NULL);
+    SSF_REQUIRE(seed != NULL);
+
+    /* X25519MLKEM768? */
+    if (hy->ecSize == 0u)
+    {
+        /* Yes, ek then the X25519 public key */
+        SSF_REQUIRE(xPub != NULL);
+        if (!SSFMLKEMKeyGen(hy->kem, kx, hy->ekSize, seed)) return false;
+        memcpy(&kx[hy->ekSize], xPub, 32u);
+        return true;
+    }
+    /* No, the ECDHE point then ek */
+    SSF_REQUIRE(ecPriv != NULL);
+    ok = SSFECDSAKeyGen(hy->curve, priv, sizeof(priv), kx, _SSF_TLSC_HY_EC_LEN(hy), &pubLen) &&
+         (pubLen == _SSF_TLSC_HY_EC_LEN(hy));
+    if (ok) memcpy(ecPriv, priv, hy->ecSize);
+    _SSF_TLSC_SCRUB(priv);
+    return (ok && SSFMLKEMKeyGen(hy->kem, &kx[_SSF_TLSC_HY_EC_LEN(hy)], hy->ekSize, seed));
+}
+#endif /* _SSF_TLSC_HYBRIDS */
+
+/* --------------------------------------------------------------------------------------------- */
+/* Internal: returns true if group is a hybrid this build lists.                                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCIsHybrid(uint16_t group)
+{
+#if _SSF_TLSC_HYBRIDS
+    SSFTLSCHybrid_t hy;
+
+    return _SSFTLSCHybrid(group, &hy);
+#else
+    (void)group;
+    return false;
+#endif
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1346,10 +1476,16 @@ void _SSFTLSCInjectClientHelloForTest(const uint8_t *chOpt, size_t chLen,
     _utInjectX25519 = x25519PrivOpt;
 }
 
-/* Test hook: sets the ML-KEM-768 seed for the next injected ClientHello1; NULL clears           */
+/* Test hook: sets the ML-KEM seed for the next injected ClientHello1 or 2; NULL clears           */
 void _SSFTLSCInjectMlkemSeedForTest(const uint8_t *seedOpt)
 {
     _utInjectSeed = seedOpt;
+}
+
+/* Test hook: sets the hybrid's ECDH key for the next injected ClientHello1; NULL clears         */
+void _SSFTLSCInjectHybridEcForTest(const uint8_t *ecPrivOpt)
+{
+    _utInjectHybridEc = ecPrivOpt;
 }
 
 /* Test hook: replays a fixed HelloRetryRequest trace for the next ClientHello2; NULL clears     */
@@ -1424,8 +1560,11 @@ static bool _SSFTLSCDeriveHandshakeKeys(SSFTLSCSession_t *s,
                                         const uint8_t *serverPubKey, size_t serverPubKeyLen,
                                         uint16_t serverGroup)
 {
-    uint8_t sharedSecret[64];        /* ECDH secret; X25519MLKEM768: K || X25519 secret */
+    uint8_t sharedSecret[80];        /* ECDH secret; hybrid ECDH || K, X25519MLKEM768 K || X25519 */
     size_t sharedLen = 0;
+#if _SSF_TLSC_HYBRIDS
+    SSFTLSCHybrid_t hy;
+#endif
     uint8_t ecdhSecret[SSF_ECDH_MAX_SECRET_SIZE];
     uint8_t earlySecret[SSF_TLS_MAX_HASH_SIZE];
     uint8_t derivedSecret[SSF_TLS_MAX_HASH_SIZE];
@@ -1442,22 +1581,49 @@ static bool _SSFTLSCDeriveHandshakeKeys(SSFTLSCSession_t *s,
     SSF_REQUIRE(serverPubKey != NULL);
     SSF_REQUIRE(serverPubKeyLen >= 32u);
 
-#if _SSF_TLSC_PQ
-    /* Is the server's group X25519MLKEM768? */
-    if (serverGroup == SSF_TLS_GROUP_X25519MLKEM768)
+#if _SSF_TLSC_HYBRIDS
+    /* Is the server's group a hybrid? */
+    if (_SSFTLSCHybrid(serverGroup, &hy))
     {
-        /* Yes, K from the ciphertext, then the X25519 secret after it (RFC 10024 4.3) */
-        if (!SSFMLKEMDecapsFromSeed(SSF_MLKEM_PARAM_768, &s->ephemeralPrivKey[_SSF_TLSC_SEED_AT],
-                                    serverPubKey, serverPubKeyLen - 32u, sharedSecret))
+        /* Yes, its ECDHE part first, or for X25519MLKEM768 last, in share and secret (4.2, 4.3) */
+        const size_t ecLen = _SSF_TLSC_HY_EC_LEN(&hy);
+        const bool mlkemFirst = (hy.ecSize == 0u);
+        const uint8_t *serverEc = mlkemFirst ? &serverPubKey[serverPubKeyLen - 32u] : serverPubKey;
+        /* ClientHello1's share: its ECDH key after secp384r1's (X25519MLKEM768: the X25519   */
+        /* key), the seed after that; ClientHello2's: the key at [0], the seed after it       */
+        const uint8_t *ecPriv = (s->hrrDone || mlkemFirst) ? s->ephemeralPrivKey :
+                                                             &s->ephemeralPrivKey[80];
+        const uint8_t *seed = &s->ephemeralPrivKey[s->hrrDone ? SSF_TLSC_PQ_HRR_SEED_AT :
+                                                               SSF_TLSC_PQ_SEED_AT];
+        size_t secretLen = 32u;
+
+        if (!SSFMLKEMDecapsFromSeed(hy.kem, seed, mlkemFirst ? serverPubKey : &serverPubKey[ecLen],
+                                    serverPubKeyLen - ecLen,
+                                    &sharedSecret[mlkemFirst ? 0u : hy.ecSize]))
         {
-            SSF_TLS_TRACE_CRYPTO_ERROR(&s->trace, "ML-KEM-768 decapsulation failed");
+            SSF_TLS_TRACE_CRYPTO_ERROR(&s->trace, "ML-KEM decapsulation failed");
             _SSF_TLSC_ALERT(s, SSF_TLS_ALERT_INTERNAL_ERROR);
             goto done;
         }
-        if (!SSFX25519ComputeSecret(s->ephemeralPrivKey, &serverPubKey[serverPubKeyLen - 32u],
-                                    &sharedSecret[SSF_MLKEM_SHARED_SIZE]))
-        { goto done; }
-        sharedLen = (SSF_MLKEM_SHARED_SIZE + 32u);
+        /* An invalid ECDHE share fails here: illegal_parameter (4.3) */
+        if (mlkemFirst)
+        {
+            if (!SSFX25519ComputeSecret(ecPriv, serverEc, &sharedSecret[SSF_MLKEM_SHARED_SIZE]))
+            { goto done; }
+        }
+        else if (!SSFECDHComputeSecret(hy.curve, ecPriv, hy.ecSize, serverEc, ecLen, ecdhSecret,
+                                       sizeof(ecdhSecret), &secretLen) ||
+                 (secretLen != hy.ecSize))
+        {
+            SSF_TLS_TRACE_CRYPTO_ERROR(&s->trace, "ECDH compute secret failed (group=0x%04x)",
+                                       serverGroup);
+            goto done;
+        }
+        else
+        {
+            memcpy(sharedSecret, ecdhSecret, secretLen);
+        }
+        sharedLen = secretLen + SSF_MLKEM_SHARED_SIZE;
     }
     else
 #endif
@@ -1915,9 +2081,9 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
             { return SSF_TLS_IO_ERROR; }
             SSFX25519PubKeyFromPrivKey(session->ephemeralPrivKey, x25519Pub);
 
-#if _SSF_TLSC_PQ
-            /* The X25519MLKEM768 share first; its ek || X25519 public key is written below */
-            shares[shareCount].group = SSF_TLS_GROUP_X25519MLKEM768;
+#if _SSF_TLSC_PQ_SHARE
+            /* The hybrid share first; its key_exchange is written below */
+            shares[shareCount].group = _SSF_TLSC_PQ_SHARE_GROUP;
             shares[shareCount].pub = NULL;
             shares[shareCount].len = (uint16_t)SSF_TLSC_PQ_SHARE_LEN;
             shareCount++;
@@ -1947,14 +2113,18 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
                                        "ClientHello does not fit hsScratch.clientHello");
                 return SSF_TLS_IO_ERROR;
             }
-#if _SSF_TLSC_PQ
-            /* ML-KEM-768 key: ek into the share, the seed kept for decapsulation */
-            if (!SSFMLKEMKeyGen(SSF_MLKEM_PARAM_768, &session->hsScratch.clientHello[shares[0].at],
-                                SSF_MLKEM_768_EK_SIZE,
-                                &session->ephemeralPrivKey[_SSF_TLSC_SEED_AT]))
-            { return SSF_TLS_IO_ERROR; }
-            memcpy(&session->hsScratch.clientHello[shares[0].at + SSF_MLKEM_768_EK_SIZE],
-                   x25519Pub, sizeof(x25519Pub));
+#if _SSF_TLSC_PQ_SHARE
+            /* The hybrid's keys: its own ECDH key (X25519MLKEM768: the X25519 share's, RFC   */
+            /* 9954 3.2) after secp384r1's, then the seed kept for decapsulation              */
+            {
+                SSFTLSCHybrid_t hy;
+
+                (void)_SSFTLSCHybrid(_SSF_TLSC_PQ_SHARE_GROUP, &hy);
+                if (!_SSFTLSCHybridShare(&hy, &session->hsScratch.clientHello[shares[0].at],
+                                         &session->ephemeralPrivKey[80], x25519Pub,
+                                         &session->ephemeralPrivKey[SSF_TLSC_PQ_SEED_AT]))
+                { return SSF_TLS_IO_ERROR; }
+            }
 #endif
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
             /* Is a fixed trace's ClientHello and key injected? */
@@ -1963,14 +2133,21 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
                 memcpy(session->hsScratch.clientHello, _utInjectCH, _utInjectCHLen);
                 session->hsScratchLen = _utInjectCHLen;
                 memcpy(session->ephemeralPrivKey, _utInjectX25519, 32u);
-#if _SSF_TLSC_PQ
-                /* Its ML-KEM-768 seed too? */
+#if _SSF_TLSC_PQ_SHARE
+                /* Its hybrid seed and ECDH key too? */
                 if (_utInjectSeed != NULL)
                 {
                     /* Yes */
-                    memcpy(&session->ephemeralPrivKey[_SSF_TLSC_SEED_AT], _utInjectSeed,
+                    memcpy(&session->ephemeralPrivKey[SSF_TLSC_PQ_SEED_AT], _utInjectSeed,
                            SSF_MLKEM_SEED_SIZE);
                 }
+#if SSF_TLSC_PQ_SHARE_EC_SIZE != 0u
+                if (_utInjectHybridEc != NULL)
+                {
+                    memcpy(&session->ephemeralPrivKey[80], _utInjectHybridEc,
+                           SSF_TLSC_PQ_SHARE_EC_SIZE);
+                }
+#endif
 #endif
             }
 #endif
@@ -2075,7 +2252,8 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
                 /* Is the selected group one to rebuild ClientHello2 for (4.1.2)? */
                 if ((hrrGroup == SSF_TLS_GROUP_SECP256R1) ||
                     (hrrGroup == SSF_TLS_GROUP_SECP384R1) ||
-                    (_SSF_TLSC_PQ_ONLY && (hrrGroup == SSF_TLS_GROUP_X25519)))
+                    (_SSF_TLSC_PQ_ONLY && (hrrGroup == SSF_TLS_GROUP_X25519)) ||
+                    _SSFTLSCIsHybrid(hrrGroup))
                 {
                     /* Yes, keep ClientHello1's random and session id, replace the key share */
                     uint8_t ecPriv[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
@@ -2086,10 +2264,36 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
                     uint8_t sid[32];
                     uint8_t sidLen = session->hsScratch.clientHello[38];
                     SSFTLSCKeyShare_t share;
+#if _SSF_TLSC_HYBRIDS
+                    SSFTLSCHybrid_t hy;
+                    const bool hybrid = _SSFTLSCHybrid(hrrGroup, &hy);
+#else
+                    const bool hybrid = false;
+#endif
+                    bool keyNow = true;
 
                     /* ClientHello1's keys, and its ML-KEM seed, are no longer needed */
                     _SSF_TLSC_SCRUB_N("ephemeralPrivKey", session->ephemeralPrivKey,
                                       sizeof(session->ephemeralPrivKey));
+                    memset(ecPriv, 0, sizeof(ecPriv));
+#if _SSF_TLSC_HYBRIDS
+                    /* A hybrid? */
+                    if (hybrid)
+                    {
+                        /* Yes, X25519MLKEM768's X25519 key now; the rest once ClientHello2 is */
+                        /* built, the ECDH key at [0] and the seed after it                    */
+                        ecPrivLen = (hy.ecSize == 0u) ? 32u : hy.ecSize;
+                        ecPubLen = _SSF_TLSC_HY_EC_LEN(&hy) + hy.ekSize;
+                        keyNow = (hy.ecSize == 0u);
+                        if (keyNow && !SSFX25519KeyGen(ecPriv, ecPub))
+                        {
+                            SSF_TLS_TRACE_CRYPTO_ERROR(&session->trace,
+                                                       "HRR: X25519 key gen failed");
+                            return SSF_TLS_IO_ERROR;
+                        }
+                    }
+                    else
+#endif
 #if _SSF_TLSC_PQ_ONLY
                     /* X25519, after a ClientHello1 with the hybrid share only? */
                     if (hrrGroup == SSF_TLS_GROUP_X25519)
@@ -2118,14 +2322,15 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
                         ecPrivLen = SSFECGetCurveParams(curve)->bytes;
                     }
 
-                    memcpy(session->ephemeralPrivKey, ecPriv, ecPrivLen);
+                    /* The new key at [0]; a NIST-curve hybrid's comes with its share below */
+                    if (keyNow) memcpy(session->ephemeralPrivKey, ecPriv, ecPrivLen);
                     _SSF_TLSC_SCRUB(ecPriv);
 
                     /* Take ClientHello1's values first: hsScratch.clientHello is rebuilt */
                     memcpy(random, &session->hsScratch.clientHello[6], sizeof(random));
                     memcpy(sid, &session->hsScratch.clientHello[39], sidLen);
                     share.group = hrrGroup;
-                    share.pub = ecPub;
+                    share.pub = hybrid ? NULL : ecPub;
                     share.len = (uint16_t)ecPubLen;
                     if (!_SSFTLSCBuildClientHello(session, random, sid, sidLen, &share, 1u,
                                                   hrrCookie, hrrCookieLen))
@@ -2137,6 +2342,17 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
                         _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_INTERNAL_ERROR);
                         return SSF_TLS_IO_ERROR;
                     }
+#if _SSF_TLSC_HYBRIDS
+                    /* A hybrid's key_exchange into the reserved share (RFC 10024 4.1)? */
+                    if (hybrid &&
+                        !_SSFTLSCHybridShare(&hy, &session->hsScratch.clientHello[share.at],
+                                             session->ephemeralPrivKey, ecPub,
+                                             &session->ephemeralPrivKey[SSF_TLSC_PQ_HRR_SEED_AT]))
+                    {
+                        SSF_TLS_TRACE_CRYPTO_ERROR(&session->trace, "HRR: hybrid key gen failed");
+                        return SSF_TLS_IO_ERROR;
+                    }
+#endif
 #if SSF_CONFIG_TLSC_UNIT_TEST == 1
                     /* Is a fixed trace's ClientHello2 and key injected? */
                     if (_utInjectCH2 != NULL)
@@ -2144,6 +2360,15 @@ static SSFTLSIOResult_t _SSFTLSCHandleSendCH(SSFTLSCSession_t *session)
                         memcpy(session->hsScratch.clientHello, _utInjectCH2, _utInjectCH2Len);
                         session->hsScratchLen = _utInjectCH2Len;
                         memcpy(session->ephemeralPrivKey, _utInjectEC, ecPrivLen);
+#if _SSF_TLSC_HYBRIDS
+                        /* A hybrid's seed too? */
+                        if (hybrid && (_utInjectSeed != NULL))
+                        {
+                            /* Yes */
+                            memcpy(&session->ephemeralPrivKey[SSF_TLSC_PQ_HRR_SEED_AT],
+                                   _utInjectSeed, SSF_MLKEM_SEED_SIZE);
+                        }
+#endif
                     }
 #endif
                     SSFTLSTranscriptUpdate(&session->transcript, session->hsScratch.clientHello,

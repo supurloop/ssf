@@ -10,9 +10,10 @@ flight, are in `unittest/_net/ssftlsc_ut.c`.
 
 ## Requirements
 
-Linux, `gcc`, `ninja`, `python3`, `openssl` and `gnutls-serv` (`gnutls-utils`). The X25519MLKEM768
-rows need both servers built with it: OpenSSL 3.5 or later, and a GnuTLS that lists
-`GROUP-X25519-MLKEM768` in `gnutls-cli --list` (checked with OpenSSL 4.0.3 and GnuTLS 3.8.13).
+Linux, `gcc`, `ninja`, `python3`, `openssl` and `gnutls-serv` (`gnutls-utils`). The hybrid
+rows need both servers built with the RFC 10024 groups: OpenSSL 3.5 or later, and a GnuTLS that
+lists `GROUP-X25519-MLKEM768`, `GROUP-SECP256R1-MLKEM768` and `GROUP-SECP384R1-MLKEM1024` in
+`gnutls-cli --list` (checked with OpenSSL 4.0.3 and GnuTLS 3.8.13).
 The ML-DSA rows need both servers to sign TLS 1.3 handshakes with ML-DSA keys (the same two
 versions do) and an `openssl` that makes ML-DSA keys and certificates (3.5 or later).
 
@@ -28,8 +29,10 @@ unittest/tools/tlsc-interop/run.sh --only TEXT   # rows whose name contains TEXT
 ```
 
 `run.sh` builds the unit-test objects (`ninja`), compiles `tlsc_interop.c` and `ssftlsc.c` against
-them eight times (the default client, which is `SSF_TLSC_CONFIG_X25519MLKEM768` policy 1; one with
-`SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS=3` for the rekeying rows; policies 0 and 2;
+them ten times (the default client, called policy 1: the X25519MLKEM768 share, SecP256r1MLKEM768
+and SecP384r1MLKEM1024 listed; one with `SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS=3` for the rekeying
+rows; policy 0, every `SSF_TLSC_CONFIG_GROUP_*` 0; policy 2, `SSF_TLSC_CONFIG_PQ_ONLY` 1; h256 and
+h384, the SecP256r1MLKEM768 or SecP384r1MLKEM1024 share in ClientHello1 with X25519MLKEM768 listed;
 `SSF_TLSC_CONFIG_MLDSA` 0 and 1; all three ML-DSA sets, and those with
 `SSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG=24000`), each pair with the same options since they can change
 the session's size. The two all-set clients also compile `ssfmldsa.c`, `ssfx509.c`, `ssfpkey.c` and
@@ -38,19 +41,20 @@ the default sets, ML-DSA-65 and -87). It then generates fresh certificates
 (`gen-certs.sh`, valid 30 days, in a temporary directory) and runs `interop.py`.
 
 `--self-test` checks that the rows can see a broken client: a client with the AES-128-CCM key the
-wrong length must fail exactly the CCM matrix rows (40), and clients whose X25519MLKEM768 secret is
-X25519 || ML-KEM instead of ML-KEM || X25519 (RFC 10024 4.3; made by `break_order.py`) must fail
-exactly the rows where the client reports that group (120 of 301: OpenSSL 3.5+ and Python's `ssl`
-pick the hybrid by default, so most rows on default server groups use it), and clients that sign
-and verify ML-DSA with a one-byte context string instead of the empty one must fail exactly the
-rows where the client reports an ML-DSA scheme for either CertificateVerify (48 of 301).
+wrong length must fail exactly the CCM matrix rows (40), and clients with each hybrid's secret in
+the wrong order (RFC 10024 4.3: X25519 || K instead of K || X25519, K || ECDHE instead of ECDHE ||
+K; made by `break_order.py`) must fail exactly the rows where the client reports a hybrid group
+(137 of 318: OpenSSL 3.5+ and Python's `ssl` pick X25519MLKEM768 by default, so most rows on
+default server groups use it), and clients that sign and verify ML-DSA with a one-byte context
+string instead of the empty one must fail exactly the rows where the client reports an ML-DSA
+scheme for either CertificateVerify (48 of 318).
 
 ## Rows
 
 | Set | Rows | What |
 |-----|------|------|
 | matrix | 160 | {s_server, gnutls-serv} x 4 suites x 4 groups (x25519, P-384, P-256 through a HelloRetryRequest, X25519MLKEM768) x 5 server keys (P-256, P-384, RSA-2048, RSA-4096, Ed25519): the forced suite and group negotiated, data echoed |
-| pq | 33 | X25519MLKEM768 at client policies 0, 1 and 2 against 10 server group configurations (hybrid only, hybrid and X25519 in either order, no hybrid, P-384 or P-256 only; s_server and gnutls-serv): the group and HelloRetryRequest each policy must give, and no common group at policy 0 against a hybrid-only server (`handshake_failure`); an Ed25519 client certificate over the hybrid; ALPN after a policy-2 HelloRetryRequest. Handshake sizes are measured (below) |
+| pq | 50 | X25519MLKEM768 at client policies 0, 1 and 2 against 10 server group configurations (hybrid only, hybrid and X25519 in either order, no hybrid, P-384 or P-256 only; s_server and gnutls-serv): the group and HelloRetryRequest each policy must give, and no common group at policy 0 against a hybrid-only server (`handshake_failure`); SecP256r1MLKEM768 and SecP384r1MLKEM1024 at policy 1, h256 and h384 against servers with one of them, both, or the default groups (each directly or through a HelloRetryRequest); an Ed25519 client certificate over the hybrid; ALPN after a policy-2 HelloRetryRequest. Handshake sizes are measured (below) |
 | alpn | 10 | server choices, no overlap (`no_application_protocol`), none offered, after an HRR |
 | mtls | 14 | client certificates of every key type, a chain with an intermediate, schemes the server refuses (empty Certificate, `certificate_required`), another CA (`unknown_ca`) |
 | trust | 5 | trust anchors loaded from the system CA bundle and the test CAs with `SSFTLSCTrustFromPEM()` |
@@ -62,7 +66,7 @@ rows where the client reports an ML-DSA scheme for either CertificateVerify (48 
 | public | 8 | test.mosquitto.org: 8886 (Let's Encrypt, system roots) with MQTT CONNACK; 8883 (refused: its certificate is X.509 v1); 8884 mutual TLS; a verified handshake with pq.cloudflareresearch.com and www.google.com (port 443, system roots). Each prints the group negotiated, which is not checked: a public server may change it |
 | aws | 9 | AWS IoT Core (AWSPROV-V01, `--aws`): 8883 and 443 with ALPN `x-amzn-mqtt-ca` to CONNACK 0, a 128-byte client id, exactly one of Amazon Root CA 1 and 3 verifying the chain; recorded only (`SEEN`): 443 without ALPN, a 129-byte client id, keepAlive 10 and 1300, no client certificate |
 
-## X25519MLKEM768 rows and handshake sizes
+## Hybrid rows and handshake sizes
 
 The pq rows connect through a relay in `interop.py` that records each TLS record, and the run ends
 with a table of the handshake up to the client's Finished: `rtt` (ClientHello flights, so 2 after
@@ -73,22 +77,30 @@ ServerHello records), `c2s` / `s2c` (all bytes each way), record headers include
 | Client policy, group negotiated | rtt | ClientHello | HRR + ServerHello | c2s | s2c |
 |---------------------------------|-----|-------------|-------------------|-----|-----|
 | 0, X25519 | 1 | 306 | 127 | 370-378 | 800-885 |
-| 1, X25519MLKEM768 | 1 | 1,528 | 1,215 | 1,592-1,600 | 1,887-1,972 |
-| 1, X25519 (server without the hybrid) | 1 | 1,528 | 127 | 1,592-1,600 | 801-885 |
-| 2, X25519MLKEM768 | 1 | 1,391 | 1,215 | 1,455-1,463 | 1,887-1,972 |
-| 2, X25519 after a HelloRetryRequest | 2 | 1,391 + 207 | 93 + 127 | 1,662-1,670 | 892-978 |
-| 2, P-384 after a HelloRetryRequest | 2 | 1,391 + 272 | 93 + 192 | 1,727 | 959-960 |
-| 0 / 1 / 2, P-256 after a HelloRetryRequest | 2 | 306 / 1,528 / 1,391 + 238-240 | 93 + 160 | 608-1,832 | 926-928 |
+| 1, X25519MLKEM768 | 1 | 1,532 | 1,215 | 1,596-1,604 | 1,889-1,972 |
+| 1, X25519 (server without the hybrid) | 1 | 1,532 | 127 | 1,596-1,604 | 800-885 |
+| 2, X25519MLKEM768 | 1 | 1,395 | 1,215 | 1,459-1,467 | 1,889-1,971 |
+| 2, X25519 after a HelloRetryRequest | 2 | 1,395 + 211 | 93 + 127 | 1,670-1,678 | 894-978 |
+| 2, P-384 after a HelloRetryRequest | 2 | 1,395 + 276 | 93 + 192 | 1,735 | 959 |
+| 0 / 1 / 2, P-256 after a HelloRetryRequest | 2 | 306 / 1,532 / 1,395 + 238-244 | 93 + 160 | 608-1,840 | 926-928 |
+| 1 / h384, SecP256r1MLKEM768 after a HelloRetryRequest | 2 | 1,532 / 1,981 + 1,428 | 93 + 1,248 | 3,024-3,481 | 2,015-2,098 |
+| h256, SecP256r1MLKEM768 | 1 | 1,565 | 1,248 | 1,629-1,637 | 1,923-2,005 |
+| 1 / h256, SecP384r1MLKEM1024 after a HelloRetryRequest | 2 | 1,532 / 1,565 + 1,844 | 93 + 1,760 | 3,440-3,481 | 2,527-2,610 |
+| h384, SecP384r1MLKEM1024 | 1 | 1,981 | 1,760 | 2,045-2,053 | 2,433-2,517 |
 
 The ranges span the two servers (GnuTLS's flight is larger) and the ECDSA signature's length.
-The ClientHellos are those of the default client, which lists two ML-DSA schemes (4 bytes).
+The ClientHellos are those of the default client, which lists two ML-DSA schemes (4 bytes) and,
+except at policy 0, the hybrids without a share (4 bytes).
 `gnutls-serv` requests a client certificate unless given `-a`, so against it the client also sends
 an empty Certificate message (RFC 8446 4.4.2) in its Finished flight: the 8 B by which `c2s`
 differs between the two servers.
 GnuTLS 3.8.13 picks X25519 over X25519MLKEM768 whenever both are enabled, whatever their order in
 `--priority` (OpenSSL's own client gets X25519 too), so a policy-2 client pays a
 HelloRetryRequest there and still ends with X25519; the rows expect what was seen. Expectations are
-fixed in the rows: a server whose choice changes in a later release fails its row.
+fixed in the rows: a server whose choice changes in a later release fails its row. OpenSSL 4.0.3
+takes a NIST-curve hybrid the client sent a share for at once, its default groups included; with
+no share among its groups it asks, by HelloRetryRequest, for the first in the client's
+supported_groups order rather than its own.
 
 ## ML-DSA rows and handshake sizes
 

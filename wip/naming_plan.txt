@@ -1,7 +1,7 @@
 SSF naming sweep plan (NM)
 ==========================
 Status     : READY 2026-12-10. Drafted 2026-12-09; NM-00 done (08a3e16). Start condition met
-             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug done. Item numbers are fixed: a finished or dropped
+             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug, _osal done. Item numbers are fixed: a finished or dropped
              item is marked in place, never renumbered. Decisions are asked one at a time.
 Rules      : claude.ssf (65db8a8, 08a3e16); no functional change; no new target-specific code;
              plans and audits as .txt in wip/.
@@ -298,3 +298,15 @@ O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
            namecheck clean (OUT candidate buffer judged, D13); Linux build 0 warnings;
            gcc -O2 .text of ssftrace.o identical; doccheck docs/_debug/ssftrace.md +
            _debug/README.md and linkcheck pass.
+
+  _osal    DONE 2026-12-10 (ssflptask). SSFLPTaskQueue completeFnOpt / ctxOpt /
+           descriptionStrOpt (documented may-be-NULL; description is a C string, so Str;
+           Str is not checked mechanically, so look for it in each pass). Thread-off stubs
+           renamed to the real parameter names. _SSFLPTaskThread's arg kept (OS thread
+           signature, unused). Struct fields unchanged (qualifiers are for parameters).
+           Checks: namecheck clean; Linux build 0 warnings; -O2 .text identical with
+           thread support on; off: only SSF_ERROR's __LINE__ differs (stub reformatted);
+           doccheck docs/_osal/ssflptask.md + _osal/README.md and linkcheck pass.
+           Method note: a reformat that moves an SSF_ASSERT / SSF_REQUIRE / SSF_ERROR
+           line changes its __LINE__ constant; diff the disassembly to confirm that is
+           the only change.

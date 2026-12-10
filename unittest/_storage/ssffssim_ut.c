@@ -376,6 +376,75 @@ static void _SSFFSSimUTFaults(size_t pu)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests SSFFSSimReadFaultAt(): the readIndex-th read covering offset fails, or returns its  */
+/* byte with bit 0 inverted; once; other reads, the device and ops are unaffected.               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTReadFaults(size_t pu)
+{
+    SSFFSSim_t sim;
+    SSFFSSimCounters_t counters;
+    uint8_t buf[64];
+    uint8_t zeros[16];
+    uint32_t i;
+
+    memset(zeros, 0, sizeof(zeros));
+    _SSFFSSimUTInit(&sim, pu);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, 16));
+
+    /* FAIL at the third read covering byte 5; reads elsewhere do not count */
+    SSFFSSimReadFaultAt(&sim, 5, 2, SSF_FS_SIM_READ_FAULT_FAIL);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 5));
+    SSF_ASSERT(SSFFSSimRead(&sim, 6, buf, 10));
+    SSF_ASSERT(SSFFSSimRead(&sim, 5, buf, 1));
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 16));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 16, zeros, 16));
+    SSF_ASSERT(SSFFSSimRead(&sim, 4, buf, 2) == false);
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.reads == 4u) && (counters.readFaults == 1u));
+    SSF_ASSERT(SSFFSSimRead(&sim, 4, buf, 2));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(buf, 2, 0x00u));
+
+    /* FLIP at the next read: bit 0 of that byte only, in the copy, not the device */
+    SSFFSSimReadFaultAt(&sim, 20, 0, SSF_FS_SIM_READ_FAULT_FLIP);
+    SSF_ASSERT(SSFFSSimRead(&sim, 16, buf, 8));
+    SSF_ASSERT(buf[4] == 0x01u);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(buf, 4, 0x00u) && _SSFFSSimUTAllEqual(&buf[5], 3, 0x00u));
+    SSF_ASSERT(_ssfFSSimUTMem[20] == 0x00u);
+    SSF_ASSERT(SSFFSSimRead(&sim, 16, buf, 8));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(buf, 8, 0x00u));
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT(counters.readFaults == 2u);
+
+    /* Reads that fail anyway (off, unreadable) do not count toward readIndex */
+    SSFFSSimReadFaultAt(&sim, 40, 0, SSF_FS_SIM_READ_FAULT_FLIP);
+    SSFFSSimCutNow(&sim, SSF_FS_SIM_CUT_CLEAN);
+    SSF_ASSERT(SSFFSSimRead(&sim, 40, buf, 1) == false);
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT(SSFFSSimSetUnreadable(&sim, 96));
+    SSF_ASSERT(SSFFSSimRead(&sim, 40, buf, 64) == false);
+    SSF_ASSERT(SSFFSSimRead(&sim, 40, buf, 1));
+    SSF_ASSERT(buf[0] == 0xfeu);
+
+    /* Rearming replaces; a fault no read reaches stays armed */
+    SSFFSSimReadFaultAt(&sim, 64, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+    SSFFSSimReadFaultAt(&sim, 65, 1, SSF_FS_SIM_READ_FAULT_FAIL);
+    SSF_ASSERT(SSFFSSimRead(&sim, 64, buf, 1));
+    for (i = 0; i < 3u; i++) SSF_ASSERT(SSFFSSimRead(&sim, 80, buf, 1));
+    SSF_ASSERT(SSFFSSimRead(&sim, 64, buf, 2));
+    SSF_ASSERT(SSFFSSimRead(&sim, 64, buf, 2) == false);
+    SSFFSSimReadFaultAt(&sim, 0, 0xfffffffful, SSF_FS_SIM_READ_FAULT_FAIL);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 16));
+
+    /* Argument contracts */
+    SSF_ASSERT_TEST(SSFFSSimReadFaultAt(NULL, 0, 0, SSF_FS_SIM_READ_FAULT_FAIL));
+    SSF_ASSERT_TEST(SSFFSSimReadFaultAt(&sim, SSF_FS_SIM_UT_MEM_SIZE, 0,
+                                        SSF_FS_SIM_READ_FAULT_FAIL));
+    SSF_ASSERT_TEST(SSFFSSimReadFaultAt(&sim, 0, 0, SSF_FS_SIM_READ_FAULT_MIN));
+    SSF_ASSERT_TEST(SSFFSSimReadFaultAt(&sim, 0, 0, SSF_FS_SIM_READ_FAULT_MAX));
+    SSFFSSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Programs zeros over sector i of the unit test memory.                                         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimUTZeroSector(SSFFSSim_t *sim, uint32_t i)
@@ -575,6 +644,8 @@ void SSFFSSimUnitTest(void)
     _SSFFSSimUTRules(16);
     _SSFFSSimUTFaults(1);
     _SSFFSSimUTFaults(16);
+    _SSFFSSimUTReadFaults(1);
+    _SSFFSSimUTReadFaults(16);
     _SSFFSSimUTBusy(1);
     _SSFFSSimUTBusy(16);
 }

@@ -28,7 +28,7 @@ injects power cuts, device failures, bit decay and read errors.
   program-unit aligned in offset and length and touch only `0xFF` (or decayed) bytes; erases
   are whole, aligned sectors. No pages: a program may be any length.
 - **Op:** one `SSFFSSimProgram()` or `SSFFSSimEraseStart()` call. Fault hooks count ops, not
-  reads or busy polls.
+  reads or busy polls; [`SSFFSSimReadFaultAt()`](#ssffssimreadfaultat) counts reads instead.
 - **Erase in flight** ([`SSFFSSimSetEraseBusy()`](#ssffssimseterasebusy)): with busy polls N > 0
   an erase start leaves the erase in flight; memory keeps its old contents until it completes.
   `SSFFSSimIsBusy()` returns `true` N times, then completes it. A read, program or erase start
@@ -46,9 +46,10 @@ injects power cuts, device failures, bit decay and read errors.
 
   The cut op returns `false` and the device stays off (every op and read returns `false`, no
   effect) until `SSFFSSimPowerOn()`; contents survive.
-- **Armed faults persist:** a cut or failure no op reaches keeps counting down through later
-  calls (`sim->isCutArmed`, `sim->isFailArmed`). After a sweep, clear a leftover cut, e.g. by
-  arming one at `UINT32_MAX`. A cut wins over a failure on the same op.
+- **Armed faults persist:** a cut, failure or read fault nothing reaches keeps counting down
+  through later calls (`sim->isCutArmed`, `sim->isFailArmed`, `sim->isReadFaultArmed`). After a
+  sweep, clear a leftover one, e.g. by arming it at `UINT32_MAX`. A cut wins over a failure on
+  the same op.
 - **Decay:** a program may land on an erased byte that decayed (up to 8 tracked,
   `SSF_FS_SIM_MAX_DECAYED`).
 - **Deterministic:** torn patterns come from a PRNG seeded with zeros at init, or by
@@ -121,9 +122,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 2.4 KB | — | 580–600 B | — |
+| 2.6 KB | — | 580–600 B | — |
 
-- `SSFFSSim_t` is caller-owned: 240 bytes, plus the device memory and the optional
+- `SSFFSSim_t` is caller-owned: 256 bytes, plus the device memory and the optional
   erase-count array (4 bytes per sector).
 
 <a id="api-summary"></a>
@@ -147,6 +148,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFFSSimCutAt(sim, opIndex, kind)`](#ssffssimcutat) | Arm a power cut |
 | [`void SSFFSSimCutNow(sim, kind)`](#ssffssimcutnow) | Cut power now |
 | [`void SSFFSSimFailAt(sim, opIndex)`](#ssffssimfailat) | Arm a device failure |
+| [`void SSFFSSimReadFaultAt(sim, offset, readIndex, kind)`](#ssffssimreadfaultat) | Arm a one-time read failure or bit flip |
 | [`void SSFFSSimPowerOn(sim)`](#ssffssimpoweron) | Restore power after a cut |
 | [`void SSFFSSimFlipBit(sim, offset, bit)`](#ssffssimflipbit) | Invert a stored bit |
 | [`bool SSFFSSimSetUnreadable(sim, offset)`](#ssffssimsetunreadable) | Make a unit fail reads |
@@ -160,7 +162,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |--------|------|-------------|
 | `SSFFSSim_t` | Struct | One simulated device; caller-owned, fields private |
 | `SSFFSSimCut_t` | Enum | Power-cut kind; see the [table](#cuts) |
-| `SSFFSSimCounters_t` | Struct | `reads`, `bytesRead`, `programs`, `bytesProgrammed`, `erases`, `busyPolls` (busy answers), `busyWaits` (accesses that first completed an erase) |
+| `SSFFSSimReadFault_t` | Enum | `SSF_FS_SIM_READ_FAULT_FAIL` (the read returns `false`), `SSF_FS_SIM_READ_FAULT_FLIP` (the read returns the byte with bit 0 inverted) |
+| `SSFFSSimCounters_t` | Struct | `reads`, `bytesRead`, `programs`, `bytesProgrammed`, `erases`, `busyPolls` (busy answers), `busyWaits` (accesses that first completed an erase), `readFaults` (read faults that fired) |
 
 <a id="function-reference"></a>
 
@@ -381,6 +384,29 @@ stays on.
 |-----------|-----------|------|-------------|
 | `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
 | `opIndex` | in | `uint32_t` | 0 = the next op |
+
+**Returns:** nothing.
+
+<a id="ssffssimreadfaultat"></a>
+
+### [↑](#functions) [`void SSFFSSimReadFaultAt()`](#functions)
+
+```c
+void SSFFSSimReadFaultAt(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
+                         SSFFSSimReadFault_t kind);
+```
+
+Arms a one-time read fault: the `readIndex`-th read from now whose range covers `offset` fails
+(`FAIL`) or returns that byte with bit 0 inverted (`FLIP`). The device is unchanged, so the next
+read sees the stored data. Reads that fail anyway (off, unreadable) do not count. Replaces any
+armed read fault. Tests transient read errors and read disturb.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `offset` | in | `uint32_t` | Byte offset in the device |
+| `readIndex` | in | `uint32_t` | 0 = the next read covering `offset` |
+| `kind` | in | `SSFFSSimReadFault_t` | `SSF_FS_SIM_READ_FAULT_FAIL` or `SSF_FS_SIM_READ_FAULT_FLIP` |
 
 **Returns:** nothing.
 

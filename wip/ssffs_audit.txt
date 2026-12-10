@@ -17,7 +17,7 @@ Method     : Whole-file read of ssffs.c, then a probe program for each candidate
              PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept in the repo): probe1 (S01), probe6 (S02), probe7
              (S02 tombstone), probe4 (S03), probe5 (S04), probe8 (S05), probe23 (S06, S07).
-Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. S01, S07 FIXED.
+Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. S01, S03, S07 FIXED.
 
 Summary
 -------
@@ -31,7 +31,7 @@ Summary
                                 failed copy; reads CORRUPT, next reclaim halts (assert)
   S02  medium  read errors      One transient read failure during Mount drops a healthy file;
                                 later reclaim erases it for good
-  S03  medium  memory           Mount pass 2 trusts pass 1's extCount check: crafted slot +
+  S03  medium  memory           FIXED. Mount pass 2 trusts pass 1's extCount check: crafted slot +
                                 transient read -> heap write past SSFFSVol_t
   S04  low     accounting       Unreadable slot understates liveBytes; relocation overruns
                                 its destination (asserts in _SSFFSSlotEncode)
@@ -119,7 +119,7 @@ S02. A transient read failure during Mount drops a healthy file for good       M
              keeps it until a clean rescan. (a)+(b) is cheap. (c) is the only one that also
              covers persistent-then-recovered reads.
 
-S03. Mount pass 2 indexes ver->ext[] with an unchecked flash extIndex          MEDIUM PROVED
+S03. Mount pass 2 indexes ver->ext[] with an unchecked flash extIndex    MEDIUM PROVED FIXED
     Where  : ssffs.c:1019-1031 (extent pass), relying on 1002 and 1006 (candidate pass)
     Defect : The candidate pass marks a candidate bad when a slot of the same name and
              sequence has a different extCount, or extCount > SSF_FS_MAX_EXTENTS. The extent
@@ -138,6 +138,11 @@ S03. Mount pass 2 indexes ver->ext[] with an unchecked flash extIndex          M
              at 1029.
     Fix    : In the extent pass also require slot.extCount == ver->extCount (so extIndex <
              SSF_FS_MAX_EXTENTS), or check slot.extIndex < ver->extCount directly.
+    Fixed  : 2026-12-10 (plan A02). The extent pass applies the candidate pass's rule again
+             (extCount and whole-file CRC match the candidate) before using extIndex. Test
+             _SSFFSUTMountExtentBounds (probe4's case through SSFFSSimReadFaultAt, guard bytes
+             after SSFFSVol_t): on the old code the guard is overwritten (UBSan: shift
+             exponent 254); fixed, it passes, and all of ssffs-p1 is clean under ASan + UBSan.
 
 S04. Unreadable slot understates liveBytes; relocation overruns its destination  LOW PROVED
     Where  : _SSFFSAdjustLive 1153-1176; _SSFFSWriteExtent 1784-1789; _SSFFSStepPlan 1344-1358

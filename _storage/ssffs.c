@@ -1029,6 +1029,9 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
             ver = (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) ? &ent->previous : &ent->current;
             if ((sc->hasCandidate == false) || sc->isBad || (slot.sequence != ver->sequence))
             { continue; }
+            /* The candidate pass's rule again: a slot it could not read was never checked, and */
+            /* extIndex < extCount <= SSF_FS_MAX_EXTENTS only holds for one that passes (S03)  */
+            if ((slot.extCount != ver->extCount) || (slot.fileCRC != sc->fileCRC)) continue;
 
             /* Any copy whose extent CRC passes (duplicates from relocation, D27); of two, the */
             /* relocation source (D105)                                                         */

@@ -1638,6 +1638,93 @@ static uint32_t _SSFFSUTDataAt(const SSFFSVol_t *vol, const char *nameStr)
 /* Unit tests the data bottom of a sector with a slot that does not decode (plan 27.2): Mount    */
 /* lowers it to the lowest programmed or unreadable byte of the gap, so no later write programs  */
 /* over the lost slot's data (DR01).                                                             */
+#define SSF_FS_UT_LAST_NAME "zzzzzzzzzzzzzzz"
+#define SSF_FS_UT_GUARD_SIZE (1100u)
+
+static struct
+{
+    SSFFSVol_t vol;
+    uint8_t guard[SSF_FS_UT_GUARD_SIZE];
+} _ssfFSUTGuarded;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a crafted slot of a version (same name and sequence, extent 254 of 255) that only */
+/* Mount's extent pass reads (audit S03): it is ignored, nothing is written past ext[].          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTMountExtentBounds(void)
+{
+    SSFFSVol_t *vol = &_ssfFSUTGuarded.vol;
+    SSFFSSlot_t slot;
+    SSFFSVersion_t ver;
+    SSFFSSimCounters_t counters;
+    char name[4] = { 'f', '0', '0', 0 };
+    uint32_t at;
+    uint32_t bottom;
+    uint32_t n;
+    uint32_t fired = 0;
+    uint32_t kept = 0;
+    uint16_t i;
+    uint16_t k;
+    uint16_t f;
+
+    /* The crafted file is the last entry, so ext[254] lies past the entry array */
+    _SSFFSUTFresh(vol, SSF_FS_UT_SECTORS);
+    for (f = 0; f < (SSF_FS_MAX_FILES - 1u); f++)
+    {
+        name[1] = (char)('0' + (f / 10u));
+        name[2] = (char)('0' + (f % 10u));
+        SSF_ASSERT(_SSFFSUTWrite(vol, name, 8, (uint8_t)f, SSF_FS_OUTCOME_OK));
+    }
+    SSF_ASSERT(_SSFFSUTWrite(vol, SSF_FS_UT_LAST_NAME, 100, 0xa0u, SSF_FS_OUTCOME_OK));
+    ver = _SSFFSUTEntry(vol, SSF_FS_UT_LAST_NAME)->current;
+    i = ver.ext[0].sector;
+    k = vol->sector[i].slotCount;
+    bottom = vol->sector[i].dataBottom;
+    SSFFSUnmount(vol);
+
+    /* CRC-valid slot, same name and sequence, zero-length extent 254 of 255 */
+    memset(&slot, 0, sizeof(slot));
+    memcpy(slot.name, SSF_FS_UT_LAST_NAME, strlen(SSF_FS_UT_LAST_NAME));
+    slot.sequence = ver.sequence;
+    slot.extIndex = 254u;
+    slot.extCount = 255u;
+    slot.offset = (uint16_t)bottom;
+    slot.extCRC = SSF_CRC32_INITIAL;
+    _SSFFSSlotEncodeForTest(&slot, _SSFFSUTSlotPtr(i, k), SSF_FS_SLOT_SIZE);
+    at = (uint32_t)(_SSFFSUTSlotPtr(i, k) - _ssfFSUTMem);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+    /* Fail each read of the crafted slot in turn; one of them is the candidate pass's */
+    for (n = 0; n < 8u; n++)
+    {
+        memset(_ssfFSUTGuarded.guard, 0xa5, sizeof(_ssfFSUTGuarded.guard));
+        _SSFFSUTSimInit();
+        memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+        SSFFSSimReadFaultAt(&_ssfFSUTSim, at, n, SSF_FS_SIM_READ_FAULT_FAIL);
+        _SSFFSUTRemountRaw(vol, SSF_FS_UT_SECTORS);
+        SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+        fired += (uint32_t)counters.readFaults;
+        SSF_ASSERT(_SSFFSCheckForTest(vol));
+        for (f = 0; f < SSF_FS_UT_GUARD_SIZE; f++) SSF_ASSERT(_ssfFSUTGuarded.guard[f] == 0xa5u);
+        if (_SSFFSUTEntry(vol, SSF_FS_UT_LAST_NAME) != NULL)
+        {
+            kept++;
+            SSF_ASSERT(_SSFFSUTEntry(vol, SSF_FS_UT_LAST_NAME)->current.extCount == 1u);
+            _SSFFSUTCheckRead(vol, SSF_FS_UT_LAST_NAME, 100, 0xa0u, SSF_FS_OUTCOME_OK);
+        }
+        for (f = 0; f < (SSF_FS_MAX_FILES - 1u); f++)
+        {
+            name[1] = (char)('0' + (f / 10u));
+            name[2] = (char)('0' + (f % 10u));
+            _SSFFSUTCheckRead(vol, name, 8, (uint8_t)f, SSF_FS_OUTCOME_OK);
+        }
+        SSFFSUnmount(vol);
+    }
+
+    /* The fault reached the candidate pass at least once (the file then kept its version) */
+    SSF_ASSERT((fired >= 3u) && (kept >= 1u));
+}
+
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTMountLostSlot(void)
 {
@@ -5528,6 +5615,7 @@ void SSFFSUnitTest(void)
 #endif
 #if SSF_FS_UT_STD
     _SSFFSUTMountLostSlot();
+    _SSFFSUTMountExtentBounds();
 #endif
 #if SSF_FS_UT_SECTOR_4K && SSF_FS_UT_SECTORS_12 && SSF_FS_UT_FILE_12K
     _SSFFSUTMountCapacity();

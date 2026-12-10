@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. Full suites only when asked. The ssffs test budget may rise if a
           test needs it. Every fix except A00 keeps the on-flash format. Step numbers never change;
           done steps are marked in place.
-Status  : A00 done (0f992f2), A01 done. Next step: A02.
+Status  : A00 done (0f992f2), A01 done (18fd65e), A02 done. Next step: A03.
 
 Decisions (asked one at a time)
 -------------------------------
@@ -139,6 +139,22 @@ Steps
        readable only from the extent pass on; Mount must ignore it (no write past ext[]).
        Fix: in the extent pass also require slot.extCount == ver->extCount.
        Decision: AD03 (needs a read that fails once).
+       DONE 2026-12-10. Result:
+       - ssffssim (AD03): SSFFSSimReadFaultAt(sim, offset, readIndex, kind), kind
+         SSF_FS_SIM_READ_FAULT_FAIL or _FLIP (bit 0 of that byte, in the copy only); one
+         armed at a time, once; reads that fail anyway do not count; counters.readFaults.
+         ssffssim_ut _SSFFSSimUTReadFaults (PU 1 and 16), run standalone (the runner has no
+         single-test mode). ssffssim.md: notes, tables, function reference, resources
+         (SSFFSSim_t 240 -> 256 B, flash 2,490 -> 2,612 B, Cortex-M4 -Os).
+       - Test _SSFFSUTMountExtentBounds: the crafted file is the last entry (31 files
+         first), the crafted slot sits at the data bottom; fail each of the first 8 reads
+         of it in turn; guard bytes after the volume, _SSFFSCheckForTest, every file
+         readable. Old code: guard overwritten (UBSan shift 254). Fixed: pass; whole
+         ssffs-p1 clean under ASan + UBSan (scratch build).
+       - Fix: the extent pass skips a slot whose extCount or fileCRC differs from the
+         candidate (the candidate pass's own rule).
+       - ssffs-p1 9.6 s; doccheck ssffssim.md, namecheck ssffs and ssffssim clean.
+       - Not run: main binary (PU 16 ssffs, ssffssim in the suite, full suite), cross.
   A03  S04: unreadable slot understates liveBytes; WriteExtent has no room check (LOW).
        Test: remount with the _SSFFSMountLive read of a large file's slot failing; writes
        must go on without an assert and _SSFFSCheckForTest must hold after reclaim.

@@ -1286,6 +1286,8 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     uint16_t i;
     uint8_t c;
     bool isAnyValid = false;
+    bool isExhausted = false;
+    bool isSaltUsed = false;
     bool isOk;
     bool isFail;
 
@@ -1305,12 +1307,11 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
             return false;
         }
         if ((isOk == false) || (hdr.version != SSF_FSR_FORMAT_VERSION)) continue;
-        if (hdr.sectorStart > (0xffffffffffffffffull - hdr.sectorSize))
-        {
-            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
-            return false;
-        }
-        if ((hdr.sectorStart + hdr.sectorSize) > newStart)
+        if ((saltOpt != NULL) && ((hdr.flags & SSF_FSR_HEADER_FLAG_ENCRYPTED) != 0) &&
+            (memcmp(hdr.salt, saltOpt, SSF_FSR_SALT_SIZE) == 0))
+        { isSaltUsed = true; }
+        if (hdr.sectorStart > (0xffffffffffffffffull - hdr.sectorSize)) isExhausted = true;
+        else if ((hdr.sectorStart + hdr.sectorSize) > newStart)
         { newStart = hdr.sectorStart + hdr.sectorSize; }
         if ((isAnyValid == false) || (hdr.sequence > maxSequence))
         {
@@ -1320,29 +1321,39 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
         }
     }
 
-    /* A start Mount would refuse (R06): no flash activity */
-    if (newStart > (0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE))
-    {
-        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
-        return false;
-    }
+    /* A start Mount would refuse (R06) */
+    if (newStart > (0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE)) isExhausted = true;
 
     /* A newer head whose header decayed may have used the next sequence: skip it (S37) */
-    if (isAnyValid && _SSFFSRIsLostAfter(ctxOpt, head, sectorCount))
+    if (isAnyValid && (maxSequence < 0xfffffffful) &&
+        _SSFFSRIsLostAfter(ctxOpt, head, sectorCount))
+    { maxSequence++; }
+    if (maxSequence == 0xfffffffful) isExhausted = true;
+
+    if (isExhausted)
     {
-        if (maxSequence == 0xfffffffful)
+        /* Counters that cannot rise (R07): restart the volume at sequence 1, offset 0. Keyed,  */
+        /* only with a salt not on flash, as the same keys would reuse counter blocks and tag   */
+        /* inputs; else refuse with no flash activity                                          */
+        if (isSaltUsed)
         {
             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
             return false;
         }
-        maxSequence++;
-    }
 
-    /* A sequence that cannot rise would reuse nonces: refuse with no flash activity */
-    if (maxSequence == 0xfffffffful)
-    {
-        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
-        return false;
+        /* Every sector but the new head first, so no old header outlives the new one */
+        for (i = 1; i < sectorCount; i++)
+        {
+            if (_SSFFSREraseVerify(ctxOpt, i) == false)
+            {
+                _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
+                return false;
+            }
+        }
+        isAnyValid = false;
+        maxSequence = 0;
+        newStart = 0;
+        head = 0;
     }
 
     /* The new head follows the old head (the old erase-ahead spare), else sector 0 (S24) */
@@ -1368,10 +1379,12 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
     _SSFFSRHeaderEncode(&hdr, buf, sizeof(buf));
 
-    /* Erase and write the head, then erase the next sector as the erase-ahead spare (S07) */
+    /* Erase and write the head, then erase the next sector as the erase-ahead spare (S07); a  */
+    /* restart erased the spare already                                                        */
     if ((_SSFFSREraseVerify(ctxOpt, head) == false) ||
         (_SSFFSRProgramVerify(ctxOpt, SSF_FSR_SECTOR_OFFSET(head), buf, sizeof(buf)) == false) ||
-        (_SSFFSREraseVerify(ctxOpt, (uint16_t)((head + 1u) % sectorCount)) == false))
+        ((isExhausted == false) &&
+         (_SSFFSREraseVerify(ctxOpt, (uint16_t)((head + 1u) % sectorCount)) == false)))
     {
         _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
         return false;

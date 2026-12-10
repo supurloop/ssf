@@ -19,7 +19,7 @@ Method     : Whole-file read of ssffsr.c, then a probe program for each candidat
              PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept): p8 (R01), p5 (R01 variants), p2 (R02), p7 (R03),
              p6 (R04), p1 (R05), p4 (R06), p3 (R07).
-Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 (F00), R05, R06 (F01), R04 (F02), R02 (F03), R01 (F04 transient, F05 crypto) FIXED.
+Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 (F00), R05, R06 (F01), R04 (F02), R02 (F03), R01 (F04 transient, F05 crypto), R07 (F06) FIXED.
 
 Summary
 -------
@@ -45,7 +45,7 @@ Summary
                                 port reads outside the sector / volume (REQUIRE in ssffssim)
   R06  low     robustness       FIXED. Crafted head sectorStart near 2^64: endOffset wraps inside
                                 the sector; Appends return OK but nothing is readable
-  R07  low     format           One crafted header (sequence 0xFFFFFFFF or start near 2^64)
+  R07  low     format           FIXED. One crafted header (sequence 0xFFFFFFFF or start near 2^64)
                                 makes Format refuse for good, plain volumes included
   I01  info    encryption       Rollback by an attacker reuses keystream (R01 with intent)
   I02  info    doc              "Not reachable in practice" for MISMATCH is untrue on crafted
@@ -226,7 +226,7 @@ R06. Crafted head sectorStart near 2^64 wraps endOffset                LOW PROVE
              (the highest start an open writes still mounts); Format refuses to write a
              start above that.
 
-R07. One crafted header blocks Format for good                               LOW PROVED
+R07. One crafted header blocks Format for good                         LOW PROVED FIXED
     Where  : ssffsr.c:1193-1225 (SSFFSRFormat: MISMATCH on sequence 0xFFFFFFFF or start
              near 2^64), docs/_storage/ssffsr.md:84
     Defect : Format keeps the sequence and offset rising so nonces stay unique under the same
@@ -247,6 +247,12 @@ R07. One crafted header blocks Format for good                               LOW
                reuse impossible, so Format could also restart when the salt differs from
                the one on flash.
              In both cases, correct the doc row.
+    Fixed  : 2026-12-10 (plan F06, FD05 a). Exhausted counters (sequence 0xFFFFFFFF, also
+             after the S37 skip; a start past the sum's range or one Mount would refuse)
+             no longer stop the scan: Format erases every sector but 0 (spare included),
+             then writes sector 0 at sequence 1, offset 0. A keyed Format whose salt is in
+             an encrypted header on flash is refused (MISMATCH, no flash activity). A
+             failed header read is still DEVICE first. Doc row: F07.
 
 ===============================================================================
 INFO

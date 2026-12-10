@@ -8,8 +8,8 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. ssffsr never shipped: format changes need no compat or migration,
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time, when their step comes up.
-Status  : F00 (eec3091), F01 (c3f8e1e), F02 (944c581), F03 (5b2b57c), F04 (61437a3); F05 done
-          (uncommitted).
+Status  : F00 (eec3091), F01 (c3f8e1e), F02 (944c581), F03 (5b2b57c), F04 (61437a3),
+          F05 (cf33bbf); F06 done (uncommitted).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -169,6 +169,23 @@ Steps
        - Docs (F07): Mount signature and seed, header layout, counter block and tag input,
          RAM sizes.
   F06  R07 per FD05. Test: p3 cases.
+       DONE 2026-12-10. Result:
+       - SSFFSRFormat: the scan records exhaustion (start past the sum's range, start Mount
+         would refuse, sequence 0xFFFFFFFF, also after the S37 skip) instead of returning
+         MISMATCH, and whether a keyed Format's salt is in an encrypted header on flash.
+         Exhausted: salt on flash -> MISMATCH, no flash activity; else erase sectors
+         1..n-1, then the usual head erase and program at sector 0, sequence 1, offset 0
+         (no second spare erase). Plain Format restarts over encrypted headers too.
+       - Test: new _SSFFSRUTFormatRestart: four exhaustion kinds over an old volume with
+         data (all sectors erased, head 0 / sequence 1 / offset 0, Mount empty, erase
+         count = sector count); with a header unreadable: DEVICE, no flash activity; a cut
+         (every kind) at every op of the restart, then Format: empty volume, no exhausted
+         header left; keyed: app salt in the exhausted or another encrypted header ->
+         MISMATCH, no activity; new salt -> encrypted restart, keyed Mount OK. The three
+         plain MISMATCH cases in _SSFFSRUTFormat moved here. Fails on the old code
+         (ssffsr_ut.c:729, Format MISMATCH). Passes at PU 1 (ssffsr-p1, 6.2 s), PU 16
+         (scratch, ASan + UBSan), encryption off (scratch, -Wall -Wextra clean);
+         namecheck pass.
   F07  Docs: ssffsr.md bit decay, Not protected (I01), MISMATCH row (I02), porting
        contract if FD01 (a)/(c); flash / stack figures (ranges.py) if code grew.
   F08  Full Linux suite (when asked); close the audit records.

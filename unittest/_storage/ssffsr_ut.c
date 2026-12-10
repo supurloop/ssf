@@ -558,26 +558,7 @@ static void _SSFFSRUTFormat(void)
     SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
     _SSFFSRUTCheckFormatted(0, 1, 0);
 
-    /* A sequence or start offset that cannot rise: MISMATCH with no flash activity */
-    _SSFFSRUTSimInit();
-    _SSFFSRUTPutHeader(1, 0xfffffffful, 0);
-    SSFFSSimResetCounters(&_ssfFSRUTSim);
-    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome) == false);
-    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_MISMATCH);
-    SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
-    SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
-    for (k = 0; k < 2u; k++)
-    {
-        /* Past the sum's range, and a new head Mount would refuse (audit R06) */
-        _SSFFSRUTSimInit();
-        _SSFFSRUTPutHeader(1, 3, 0xffffffffffffffffull - ss + 1u - (k * ss));
-        SSFFSSimResetCounters(&_ssfFSRUTSim);
-        SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome) ==
-                   false);
-        SSF_ASSERT(outcome == SSF_FSR_OUTCOME_MISMATCH);
-        SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
-        SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
-    }
+    /* The highest start that can still rise (exhausted counters: _SSFFSRUTFormatRestart) */
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(1, 3, 0xffffffffffffffffull - (2u * (uint64_t)ss));
     SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
@@ -662,6 +643,173 @@ static void _SSFFSRUTFormatCut(void)
             else _SSFFSRUTCheckFormatted(3, isTorn ? 9u : 8u, 6000u + ss);
         }
     }
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Builds an old volume (_SSFFSRUTOldVolume) whose counters cannot rise. how: 0 sequence         */
+/* 0xFFFFFFFF; 1, 2 a start past the sum's range / one Mount would refuse (audit R06); 3 sequence */
+/* 0xFFFFFFFE with the next sector's header decayed (S37 skips the last sequence).               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTExhausted(uint32_t how)
+{
+    const uint64_t ss = SSF_FSR_SECTOR_SIZE;
+
+    _SSFFSRUTOldVolume();
+    if (how == 0) _SSFFSRUTPutHeader(3, 0xfffffffful, 0);
+    else if (how == 1) _SSFFSRUTPutHeader(3, 8, 0xffffffffffffffffull - ss + 1u);
+    else if (how == 2) _SSFFSRUTPutHeader(3, 8, 0xffffffffffffffffull - (2u * ss) + 1u);
+    else
+    {
+        _SSFFSRUTPutHeader(3, 0xfffffffeul, 0);
+        SSFFSSimFlipBit(&_ssfFSRUTSim, 40u, 2u);   /* Sector 0, after the head */
+    }
+}
+
+static bool _SSFFSRUTMountKeyed(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt);
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts the volume was restarted: head 0 with sequence 1 at offset 0, every other sector      */
+/* erased; Mount takes it empty.                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTCheckRestarted(void)
+{
+    SSFFSRVol_t vol;
+    size_t i;
+
+    if (_ssfFSRUTKeyOpt == NULL) _SSFFSRUTCheckFormatted(0, 1, 0);
+    for (i = 1; i < SSF_FSR_UT_SECTORS; i++)
+    {
+        SSF_ASSERT(_SSFFSRUTIsBlank(&_ssfFSRUTMem[i * SSF_FSR_SECTOR_SIZE],
+                                    SSF_FSR_SECTOR_SIZE));
+    }
+    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+    SSF_ASSERT((vol.head == 0) && (vol.headSequence == 1u));
+    SSF_ASSERT((vol.startOffset == 0) && (vol.endOffset == 0));
+    SSFFSRUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts no exhausted header is left and Mount takes the volume, empty.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTCheckEmpty(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRHeader_t hdr;
+    uint16_t i;
+
+    for (i = 0; i < SSF_FSR_UT_SECTORS; i++)
+    {
+        if (_SSFFSRUTGetHeader(i, &hdr)) SSF_ASSERT(hdr.sequence != 0xfffffffful);
+    }
+    SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, NULL));
+    SSF_ASSERT(vol.startOffset == vol.endOffset);
+    SSFFSRUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests Format on a volume whose sequence or start offset cannot rise (audit R07, FD05):   */
+/* it erases every sector and restarts at sequence 1, offset 0, unless a keyed Format's salt is  */
+/* on flash (the same keys would reuse counter blocks): MISMATCH with no flash activity.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTFormatRestart(void)
+{
+    SSFFSROutcome_t outcome;
+    SSFFSSimCounters_t counters;
+    SSFFSSimCut_t kind;
+    uint32_t how;
+    uint32_t k;
+    bool isOk;
+
+    for (how = 0; how < 4u; how++)
+    {
+        _SSFFSRUTExhausted(how);
+        SSFFSSimResetCounters(&_ssfFSRUTSim);
+        outcome = SSF_FSR_OUTCOME_MAX;
+        SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
+        SSF_ASSERT(outcome == SSF_FSR_OUTCOME_OK);
+        SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+        SSF_ASSERT(counters.erases == SSF_FSR_UT_SECTORS);
+        _SSFFSRUTCheckRestarted();
+
+        /* A header that cannot be read could hide the salt: DEVICE, no flash activity */
+        _SSFFSRUTExhausted(how);
+        SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, (uint32_t)SSF_FSR_SECTOR_SIZE));
+        SSFFSSimResetCounters(&_ssfFSRUTSim);
+        SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome) ==
+                   false);
+        SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+        SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+        SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
+    }
+
+    /* A power cut anywhere in the restart: Format again leaves an empty volume */
+    for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
+    {
+        for (k = 0; k <= SSF_FSR_UT_SECTORS; k++)
+        {
+            _SSFFSRUTExhausted(0);
+            SSFFSSimCutAt(&_ssfFSRUTSim, k, kind);
+            isOk = SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome);
+            SSF_ASSERT((isOk == false) && (outcome == SSF_FSR_OUTCOME_DEVICE));
+            SSFFSSimPowerOn(&_ssfFSRUTSim);
+            SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
+            _SSFFSRUTCheckEmpty();
+        }
+    }
+
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    {
+        SSFFSRHeader_t hdr;
+        uint8_t other[SSF_FSR_SALT_SIZE];
+        uint8_t fresh[SSF_FSR_SALT_SIZE];
+        const uint64_t ss = SSF_FSR_SECTOR_SIZE;
+
+        /* Encrypted headers on flash with the app's salt, one exhausted, one not */
+        memset(other, 0x3cu, sizeof(other));
+        memset(fresh, 0x77u, sizeof(fresh));
+        for (k = 0; k < 2u; k++)
+        {
+            _SSFFSRUTSimInit();
+            _SSFFSRUTMakeHeader(&hdr, 0, 6, 0, 0);
+            hdr.flags = SSF_FSR_HEADER_FLAG_ENCRYPTED;
+            memcpy(hdr.salt, (k == 0) ? _ssfFSRUTSalt : other, SSF_FSR_SALT_SIZE);
+            _SSFFSRUTProgramHeader(0, &hdr);
+            _SSFFSRUTMakeHeader(&hdr, 1, 0xfffffffful, ss, ss);
+            hdr.flags = SSF_FSR_HEADER_FLAG_ENCRYPTED;
+            memcpy(hdr.salt, (k == 0) ? other : _ssfFSRUTSalt, SSF_FSR_SALT_SIZE);
+            _SSFFSRUTProgramHeader(1, &hdr);
+            SSFFSSimResetCounters(&_ssfFSRUTSim);
+            SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKey,
+                                    SSF_FSR_KEY_SIZE, _ssfFSRUTSalt, &outcome) == false);
+            SSF_ASSERT(outcome == SSF_FSR_OUTCOME_MISMATCH);
+            SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+            SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
+        }
+
+        /* A new salt: new keys, so the volume restarts encrypted */
+        SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKey, SSF_FSR_KEY_SIZE,
+                                fresh, &outcome));
+        SSF_ASSERT(_SSFFSRUTGetHeader(0, &hdr) && (hdr.flags == SSF_FSR_HEADER_FLAG_ENCRYPTED));
+        SSF_ASSERT(memcmp(hdr.salt, fresh, SSF_FSR_SALT_SIZE) == 0);
+        _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+        _SSFFSRUTCheckRestarted();
+        _ssfFSRUTKeyOpt = NULL;
+
+        /* A plain Format has no keys: it restarts over encrypted headers */
+        _SSFFSRUTSimInit();
+        _SSFFSRUTMakeHeader(&hdr, 1, 4, 0, 0);
+        hdr.flags = SSF_FSR_HEADER_FLAG_ENCRYPTED;
+        memcpy(hdr.salt, _ssfFSRUTSalt, SSF_FSR_SALT_SIZE);
+        _SSFFSRUTProgramHeader(1, &hdr);
+        _SSFFSRUTMakeHeader(&hdr, 2, 0xfffffffful, ss, ss);
+        hdr.flags = SSF_FSR_HEADER_FLAG_ENCRYPTED;
+        memcpy(hdr.salt, _ssfFSRUTSalt, SSF_FSR_SALT_SIZE);
+        _SSFFSRUTProgramHeader(2, &hdr);
+        SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
+        _SSFFSRUTCheckRestarted();
+    }
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
     _SSFFSRUTSimDeInit();
 }
 
@@ -4825,6 +4973,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTRecHdrCodec();
     _SSFFSRUTFormat();
     _SSFFSRUTFormatCut();
+    _SSFFSRUTFormatRestart();
     _SSFFSRUTMount();
     _SSFFSRUTMountTorn();
     _SSFFSRUTMountService();

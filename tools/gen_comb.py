@@ -144,7 +144,7 @@ def emit(curve, h):
     g.append(f"#ifndef SSF_EC_{name}_COMB_TABLE_H{h}_INCLUDE")
     g.append(f"#define SSF_EC_{name}_COMB_TABLE_H{h}_INCLUDE")
     g.append("")
-    g.append(f"static const SSFBNLimb_t _ssfEC{name}CombStorage[{NTABLE}][2][{L}] = {{")
+    g.append(f"static const SSFBNLimb_t _SSFEC{name}CombStorage[{NTABLE}][2][{L}] = {{")
     # Comments per entry
     def label(mask):
         if mask == 0:

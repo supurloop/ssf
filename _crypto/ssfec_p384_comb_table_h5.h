@@ -18,7 +18,7 @@
 #ifndef SSF_EC_P384_COMB_TABLE_H5_INCLUDE
 #define SSF_EC_P384_COMB_TABLE_H5_INCLUDE
 
-static const SSFBNLimb_t _ssfECP384CombStorage[32][2][12] = {
+static const SSFBNLimb_t _SSFECP384CombStorage[32][2][12] = {
     /* table[ 0] = O (identity sentinel; runtime restores r when mask==0) */
     {
         { 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u },

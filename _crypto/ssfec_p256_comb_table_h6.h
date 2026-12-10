@@ -18,7 +18,7 @@
 #ifndef SSF_EC_P256_COMB_TABLE_H6_INCLUDE
 #define SSF_EC_P256_COMB_TABLE_H6_INCLUDE
 
-static const SSFBNLimb_t _ssfECP256CombStorage[64][2][8] = {
+static const SSFBNLimb_t _SSFECP256CombStorage[64][2][8] = {
     /* table[ 0] = O (identity sentinel; runtime restores r when mask==0) */
     {
         { 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u },

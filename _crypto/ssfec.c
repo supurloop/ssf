@@ -1306,8 +1306,8 @@ static void _SSFECScalarMulComb(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFE
 
 #define _SSF_EC_P256_COMB_ENTRY(idx)                                              \
     {                                                                             \
-        { (SSFBNLimb_t *)_ssfECP256CombStorage[(idx)][0], 8u, 8u },               \
-        { (SSFBNLimb_t *)_ssfECP256CombStorage[(idx)][1], 8u, 8u },               \
+        { (SSFBNLimb_t *)_SSFECP256CombStorage[(idx)][0], 8u, 8u },               \
+        { (SSFBNLimb_t *)_SSFECP256CombStorage[(idx)][1], 8u, 8u },               \
     }
 
 /* Comb descriptor table in .rodata; the const-cast on .limbs is safe (read-only access). */
@@ -1348,8 +1348,8 @@ void SSFECScalarMulBaseP256(SSFECPoint_t *rOut, const SSFBN_t *k)
 
 #define _SSF_EC_P384_COMB_ENTRY(idx)                                                \
     {                                                                               \
-        { (SSFBNLimb_t *)_ssfECP384CombStorage[(idx)][0], 12u, 12u },               \
-        { (SSFBNLimb_t *)_ssfECP384CombStorage[(idx)][1], 12u, 12u },               \
+        { (SSFBNLimb_t *)_SSFECP384CombStorage[(idx)][0], 12u, 12u },               \
+        { (SSFBNLimb_t *)_SSFECP384CombStorage[(idx)][1], 12u, 12u },               \
     }
 
 static const _SSFECCombAffine_t _SSFECP384CombTable[_SSF_EC_COMB_NTABLE] = {

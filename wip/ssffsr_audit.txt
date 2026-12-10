@@ -264,10 +264,13 @@ I01. Rollback by an attacker reuses keystream
     counter blocks (p5 A: 16 reused). With an earlier image of the flash, an attacker gets
     XOR of old and new plaintexts: a confidentiality loss, not only an availability one.
     R01 fix (b) removes it. Without that fix, the doc should say it.
+    Resolved 2026-12-10: F05 (sector nonces) removes it; ssffsr.md says so (F07).
 
 I02. MISMATCH "not reachable in practice"
     True for honest flash. A CRC-valid crafted header reaches it in Append, Service, Reset
     and Format (R06, R07). Doc row should say "or crafted flash".
+    Resolved 2026-12-10 (F07): row rewritten; Format MISMATCH now only keyed, counters
+    exhausted, salt already on flash (F06).
 
 I03. Looked at, nothing found
     - ReadRecord: the data record is read once into bufOut; its CRC or tag is checked over

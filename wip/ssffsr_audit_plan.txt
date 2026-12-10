@@ -9,7 +9,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time, when their step comes up.
 Status  : F00 (eec3091), F01 (c3f8e1e), F02 (944c581), F03 (5b2b57c), F04 (61437a3),
-          F05 (cf33bbf); F06 done (uncommitted).
+          F05 (cf33bbf), F06 (bd5827e); F07 done (uncommitted).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -188,4 +188,22 @@ Steps
          namecheck pass.
   F07  Docs: ssffsr.md bit decay, Not protected (I01), MISMATCH row (I02), porting
        contract if FD01 (a)/(c); flash / stack figures (ranges.py) if code grew.
+       DONE 2026-12-10. docs/_storage/ssffsr.md:
+       - Notes: torn record reads once as CORRUPT; failed header read -> Mount DEVICE;
+         Offsets exception (Format restart); outcome table: DEVICE from Format / Mount,
+         MISMATCH row rewritten (crafted flash; Format only with the salt on flash, I02).
+       - Encryption: sector nonce in counter block and tag; Mount seed, fresh each boot;
+         Not protected says rollback no longer repeats keystream (I01); example passes a
+         seed. Dependencies add ssfprng.
+       - Porting: READ must return false on any failed read (FD01 c).
+       - Sizing: record area A = SECTOR_SIZE - roundup(104, P) (example figures unchanged).
+       - API: Mount signature, seedOpt row, DEVICE return; SSF_FSR_SEED_SIZE; Format
+         restart and MISMATCH meaning.
+       - Figures (ranges.py, HEAD bd5827e): flash 6308 / 7817 B -> 6.2-7.6 KB (was
+         5.6-6.8); encryption about 1.5 KB (was 1.2); Service peak +24 B -> 648 B own
+         (ranges with ssffssim: 1032 -> 1056 B; Mount keyed 2832 B, still 2.8 KB);
+         SSFFSRVol_t 144 / 256 B (was 136 / 200), SSFFSRReader_t 56 (was 48), sizes by
+         arm-none-eabi-gcc Cortex-M4 (method reproduces the old 136 / 200 / 48 at cd5f62b).
+         README.md module row flash updated.
+       - doccheck ssffsr.md: 23 compiled, pass; linkcheck pass.
   F08  Full Linux suite (when asked); close the audit records.

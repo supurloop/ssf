@@ -422,7 +422,7 @@ static void _FuzzTime(void *ctx, const SSFSNTPCTime_t *t)
 
     /* The parser alone, on the datagram as the client got it, gives the same time */
     len = (_fc.lastLen > SSF_SNTPC_PKT_SIZE) ? SSF_SNTPC_PKT_SIZE : _fc.lastLen;
-    r = _CheckParse(_fc.last, len, _ssfSNTPCUT->nonce, _ssfSNTPCUT->t1, t->localTick, &again);
+    r = _CheckParse(_fc.last, len, _SSFSNTPCUTView->nonce, _SSFSNTPCUTView->t1, t->localTick, &again);
     FUZZ_SNTPC_CHECK(r == SSF_SNTPC_REPLY_OK);
     again.serverIndex = t->serverIndex;
     FUZZ_SNTPC_CHECK(memcmp(&again, t, sizeof(again)) == 0);
@@ -444,25 +444,25 @@ static void _FuzzEvent(void *ctx, SSFSNTPCEvent_t event, uint8_t serverIndex)
     switch (event)
     {
     case SSF_SNTPC_EVENT_SERVER_KOD_DENY:
-        FUZZ_SNTPC_CHECK(_ssfSNTPCUT->reply == SSF_SNTPC_REPLY_KOD_DENY);
+        FUZZ_SNTPC_CHECK(_SSFSNTPCUTView->reply == SSF_SNTPC_REPLY_KOD_DENY);
         _fc.isDisabled[serverIndex] = true;
         break;
     case SSF_SNTPC_EVENT_SERVER_KOD_RSTR:
-        FUZZ_SNTPC_CHECK(_ssfSNTPCUT->reply == SSF_SNTPC_REPLY_KOD_RSTR);
+        FUZZ_SNTPC_CHECK(_SSFSNTPCUTView->reply == SSF_SNTPC_REPLY_KOD_RSTR);
         _fc.isDisabled[serverIndex] = true;
         break;
     case SSF_SNTPC_EVENT_SERVER_KOD_RATE:
-        FUZZ_SNTPC_CHECK(_ssfSNTPCUT->reply == SSF_SNTPC_REPLY_KOD_RATE);
+        FUZZ_SNTPC_CHECK(_SSFSNTPCUTView->reply == SSF_SNTPC_REPLY_KOD_RATE);
         /* Reported after the doubling */
-        prev = _ssfSNTPCUT->servers[serverIndex].pollSec;
+        prev = _SSFSNTPCUTView->servers[serverIndex].pollSec;
         FUZZ_SNTPC_CHECK((prev == SSF_SNTPC_POLL_SEC_MAX) ||
                          ((prev >= (2u * SSF_SNTPC_POLL_SEC_MIN)) && ((prev % 2u) == 0)));
         break;
     case SSF_SNTPC_EVENT_SERVER_BAD_REPLY:
-        FUZZ_SNTPC_CHECK((_ssfSNTPCUT->reply != SSF_SNTPC_REPLY_OK) &&
-                         (_ssfSNTPCUT->reply != SSF_SNTPC_REPLY_KOD_DENY) &&
-                         (_ssfSNTPCUT->reply != SSF_SNTPC_REPLY_KOD_RSTR) &&
-                         (_ssfSNTPCUT->reply != SSF_SNTPC_REPLY_KOD_RATE));
+        FUZZ_SNTPC_CHECK((_SSFSNTPCUTView->reply != SSF_SNTPC_REPLY_OK) &&
+                         (_SSFSNTPCUTView->reply != SSF_SNTPC_REPLY_KOD_DENY) &&
+                         (_SSFSNTPCUTView->reply != SSF_SNTPC_REPLY_KOD_RSTR) &&
+                         (_SSFSNTPCUTView->reply != SSF_SNTPC_REPLY_KOD_RATE));
         break;
     case SSF_SNTPC_EVENT_ALL_SERVERS_DISABLED:
         FUZZ_SNTPC_CHECK(_fc.isDisabled[0] && _fc.isDisabled[1] && _fc.isDisabled[2]);
@@ -502,13 +502,13 @@ static void _FuzzClient(const uint8_t *data, size_t size)
 
     for (i = 0; i < FUZZ_SNTPC_MAX_ROUNDS; i++)
     {
-        for (k = 0; k < FUZZ_SNTPC_SERVERS; k++) pollPrev[k] = _ssfSNTPCUT->servers[k].pollSec;
+        for (k = 0; k < FUZZ_SNTPC_SERVERS; k++) pollPrev[k] = _SSFSNTPCUTView->servers[k].pollSec;
         (void)SSFSMTask(NULL);
         (void)SSFSNTPCTask(NULL);
         /* pollSec only ever doubles (RATE), capped */
         for (k = 0; k < FUZZ_SNTPC_SERVERS; k++)
         {
-            uint32_t p = _ssfSNTPCUT->servers[k].pollSec;
+            uint32_t p = _SSFSNTPCUTView->servers[k].pollSec;
 
             FUZZ_SNTPC_CHECK(p <= SSF_SNTPC_POLL_SEC_MAX);
             FUZZ_SNTPC_CHECK((p == pollPrev[k]) || (p == (2u * pollPrev[k])) ||

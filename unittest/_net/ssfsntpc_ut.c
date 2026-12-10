@@ -291,7 +291,7 @@ static void _SSFSNTPCUTTimeFn(void *ctx, const SSFSNTPCTime_t *t)
     SSF_REQUIRE(t != NULL);
 
     _utTimeCount++;
-    if (_ssfSNTPCUT->isStarted == false) _utAfterStop++;
+    if (_SSFSNTPCUTView->isStarted == false) _utAfterStop++;
     memcpy(&_utLastTime, t, sizeof(_utLastTime));
     if (_utCbMode == SSF_SNTPC_UT_CB_IN_TIME) _SSFSNTPCUTInCallback();
 }
@@ -307,13 +307,13 @@ static void _SSFSNTPCUTEventFn(void *ctx, SSFSNTPCEvent_t event, uint8_t serverI
     _utEventCount[event]++;
     _utLastEventServer = serverIndex;
     /* Is it an event other than STOPPED after Stop()? */
-    if ((_ssfSNTPCUT->isStarted == false) && (event != SSF_SNTPC_EVENT_STOPPED))
+    if ((_SSFSNTPCUTView->isStarted == false) && (event != SSF_SNTPC_EVENT_STOPPED))
     {
         /* Yes, count it */
         _utAfterStop++;
     }
     /* Is this callback to stop a started client? */
-    if ((_utCbMode == SSF_SNTPC_UT_CB_STOP) && _ssfSNTPCUT->isStarted)
+    if ((_utCbMode == SSF_SNTPC_UT_CB_STOP) && _SSFSNTPCUTView->isStarted)
     {
         /* Yes */
         SSFSNTPCStop();
@@ -385,9 +385,9 @@ static void _SSFSNTPCUTRefused(const SSFSNTPCOpts_t *opts)
 
     SSF_REQUIRE(opts != NULL);
 
-    memcpy(&before, _ssfSNTPCUT, sizeof(before));
+    memcpy(&before, _SSFSNTPCUTView, sizeof(before));
     SSF_ASSERT(SSFSNTPCStart(opts) == false);
-    SSF_ASSERT(memcmp(&before, _ssfSNTPCUT, sizeof(before)) == 0);
+    SSF_ASSERT(memcmp(&before, _SSFSNTPCUTView, sizeof(before)) == 0);
     SSF_ASSERT(SSFSNTPCGetState() == SSF_SNTPC_STATE_STOPPED);
 }
 
@@ -442,10 +442,10 @@ static void _SSFSNTPCUTContracts(void)
     SSF_ASSERT_TEST(SSFSNTPCInit(&bad, _SSFSNTPCUTTimeFn, NULL, NULL, NULL));
 
     /* Entropy failure (U09, U10a): Init asserts and leaves the client uninitialized */
-    _ssfSNTPCUTEntropyFail = true;
+    _ssfsntpcUTEntropyFail = true;
     SSF_ASSERT_TEST(_SSFSNTPCUTInit());
-    _ssfSNTPCUTEntropyFail = false;
-    SSF_ASSERT(_ssfSNTPCUT->magic == 0);
+    _ssfsntpcUTEntropyFail = false;
+    SSF_ASSERT(_SSFSNTPCUTView->magic == 0);
     SSF_ASSERT_TEST((void)SSFSNTPCGetState());
 
     /* T2: Init needs ssfsm */
@@ -524,7 +524,7 @@ static void _SSFSNTPCUTValidate(void)
     _SSFSNTPCUTRefused(&opts);
     host[SSF_SNTPC_CONFIG_MAX_HOST_SIZE - 1u] = 0;     /* The longest that fits */
     _SSFSNTPCUTAccepted(&opts);
-    SSF_ASSERT(strcmp(_ssfSNTPCUT->servers[0].host, host) == 0);
+    SSF_ASSERT(strcmp(_SSFSNTPCUTView->servers[0].host, host) == 0);
     servers[0].host = "::1";
     _SSFSNTPCUTRefused(&opts);
     servers[0].host = "2001:db8::1";
@@ -545,10 +545,10 @@ static void _SSFSNTPCUTValidate(void)
     _SSFSNTPCUTRefused(&opts);
     opts.pollSec = SSF_SNTPC_POLL_SEC_MIN;
     _SSFSNTPCUTAccepted(&opts);
-    SSF_ASSERT(_ssfSNTPCUT->pollSec == SSF_SNTPC_POLL_SEC_MIN);
+    SSF_ASSERT(_SSFSNTPCUTView->pollSec == SSF_SNTPC_POLL_SEC_MIN);
     opts.pollSec = SSF_SNTPC_POLL_SEC_MAX;
     _SSFSNTPCUTAccepted(&opts);
-    SSF_ASSERT(_ssfSNTPCUT->pollSec == SSF_SNTPC_POLL_SEC_MAX);
+    SSF_ASSERT(_SSFSNTPCUTView->pollSec == SSF_SNTPC_POLL_SEC_MAX);
 
     /* Timeouts */
     _SSFSNTPCUTOpts(&opts, servers, 1);
@@ -559,8 +559,8 @@ static void _SSFSNTPCUTValidate(void)
     _SSFSNTPCUTRefused(&opts);
     opts.replyTimeout = SSF_SNTPC_TIMEOUT_MAX;
     _SSFSNTPCUTAccepted(&opts);
-    SSF_ASSERT(_ssfSNTPCUT->resolveTimeout == SSF_SNTPC_TIMEOUT_MAX);
-    SSF_ASSERT(_ssfSNTPCUT->replyTimeout == SSF_SNTPC_TIMEOUT_MAX);
+    SSF_ASSERT(_SSFSNTPCUTView->resolveTimeout == SSF_SNTPC_TIMEOUT_MAX);
+    SSF_ASSERT(_SSFSNTPCUTView->replyTimeout == SSF_SNTPC_TIMEOUT_MAX);
 
     SSFSNTPCDeInit();
 }
@@ -581,17 +581,17 @@ static void _SSFSNTPCUTDefaults(void)
     _SSFSNTPCUTOpts(&opts, servers, SSF_SNTPC_CONFIG_MAX_SERVERS);
     opts.startJitterMax = 0;
     SSF_ASSERT(SSFSNTPCStart(&opts));
-    SSF_ASSERT(_ssfSNTPCUT->serverCount == SSF_SNTPC_CONFIG_MAX_SERVERS);
-    SSF_ASSERT(_ssfSNTPCUT->pollSec == SSF_SNTPC_POLL_SEC_DEFAULT);
-    SSF_ASSERT(_ssfSNTPCUT->resolveTimeout == SSF_SNTPC_TIMEOUT_DEFAULT);
-    SSF_ASSERT(_ssfSNTPCUT->replyTimeout == SSF_SNTPC_TIMEOUT_DEFAULT);
-    SSF_ASSERT(_ssfSNTPCUT->startJitterMax == SSF_SNTPC_START_JITTER_DEFAULT);
+    SSF_ASSERT(_SSFSNTPCUTView->serverCount == SSF_SNTPC_CONFIG_MAX_SERVERS);
+    SSF_ASSERT(_SSFSNTPCUTView->pollSec == SSF_SNTPC_POLL_SEC_DEFAULT);
+    SSF_ASSERT(_SSFSNTPCUTView->resolveTimeout == SSF_SNTPC_TIMEOUT_DEFAULT);
+    SSF_ASSERT(_SSFSNTPCUTView->replyTimeout == SSF_SNTPC_TIMEOUT_DEFAULT);
+    SSF_ASSERT(_SSFSNTPCUTView->startJitterMax == SSF_SNTPC_START_JITTER_DEFAULT);
     for (i = 0; i < SSF_SNTPC_CONFIG_MAX_SERVERS; i++)
     {
-        SSF_ASSERT(strcmp(_ssfSNTPCUT->servers[i].host, servers[i].host) == 0);
-        SSF_ASSERT(_ssfSNTPCUT->servers[i].port == SSF_SNTPC_PORT_DEFAULT);
-        SSF_ASSERT(_ssfSNTPCUT->servers[i].pollSec == SSF_SNTPC_POLL_SEC_DEFAULT);
-        SSF_ASSERT(_ssfSNTPCUT->servers[i].isDisabled == false);
+        SSF_ASSERT(strcmp(_SSFSNTPCUTView->servers[i].host, servers[i].host) == 0);
+        SSF_ASSERT(_SSFSNTPCUTView->servers[i].port == SSF_SNTPC_PORT_DEFAULT);
+        SSF_ASSERT(_SSFSNTPCUTView->servers[i].pollSec == SSF_SNTPC_POLL_SEC_DEFAULT);
+        SSF_ASSERT(_SSFSNTPCUTView->servers[i].isDisabled == false);
     }
     SSFSNTPCStop();
     _SSFSNTPCUTDrain();
@@ -609,14 +609,14 @@ static void _SSFSNTPCUTDefaults(void)
     memset(host, 'x', sizeof(host) - 1u);
     servers[0].port = 9u;
     memset(&opts, 0xff, sizeof(opts));
-    SSF_ASSERT(_ssfSNTPCUT->serverCount == 1u);
-    SSF_ASSERT(strcmp(_ssfSNTPCUT->servers[0].host, SSF_SNTPC_UT_NAME2) == 0);
-    SSF_ASSERT(_ssfSNTPCUT->servers[0].port == 1123u);
-    SSF_ASSERT(_ssfSNTPCUT->servers[0].pollSec == 7200u);
-    SSF_ASSERT(_ssfSNTPCUT->pollSec == 7200u);
-    SSF_ASSERT(_ssfSNTPCUT->resolveTimeout == 3u);
-    SSF_ASSERT(_ssfSNTPCUT->replyTimeout == 4u);
-    SSF_ASSERT(_ssfSNTPCUT->startJitterMax == 5u);
+    SSF_ASSERT(_SSFSNTPCUTView->serverCount == 1u);
+    SSF_ASSERT(strcmp(_SSFSNTPCUTView->servers[0].host, SSF_SNTPC_UT_NAME2) == 0);
+    SSF_ASSERT(_SSFSNTPCUTView->servers[0].port == 1123u);
+    SSF_ASSERT(_SSFSNTPCUTView->servers[0].pollSec == 7200u);
+    SSF_ASSERT(_SSFSNTPCUTView->pollSec == 7200u);
+    SSF_ASSERT(_SSFSNTPCUTView->resolveTimeout == 3u);
+    SSF_ASSERT(_SSFSNTPCUTView->replyTimeout == 4u);
+    SSF_ASSERT(_SSFSNTPCUTView->startJitterMax == 5u);
     SSFSNTPCStop();
     _SSFSNTPCUTDrain();
 
@@ -641,14 +641,14 @@ static void _SSFSNTPCUTStates(void)
     /* Start -> WAIT_START; Stop -> STOPPED with one STOPPED event */
     _SSFSNTPCUTOpts(&opts, servers, 1);
     SSF_ASSERT(SSFSNTPCStart(&opts));
-    SSF_ASSERT(_ssfSNTPCUT->isStarted);
+    SSF_ASSERT(_SSFSNTPCUTView->isStarted);
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_ASSERT(SSFSNTPCGetState() == SSF_SNTPC_STATE_STOPPED);   /* START not handled yet */
 #endif
     _SSFSNTPCUTDrain();
     SSF_ASSERT(SSFSNTPCGetState() == SSF_SNTPC_STATE_WAIT_START);
     SSFSNTPCStop();
-    SSF_ASSERT(_ssfSNTPCUT->isStarted == false);
+    SSF_ASSERT(_SSFSNTPCUTView->isStarted == false);
     _SSFSNTPCUTDrain();
     SSF_ASSERT(SSFSNTPCGetState() == SSF_SNTPC_STATE_STOPPED);
     SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_STOPPED] == 1u);
@@ -663,7 +663,7 @@ static void _SSFSNTPCUTStates(void)
 
     /* DeInit in STOPPED; Init again; no event callback means no reports */
     SSFSNTPCDeInit();
-    SSF_ASSERT(_ssfSNTPCUT->magic == 0);
+    SSF_ASSERT(_SSFSNTPCUTView->magic == 0);
     SSFSNTPCInit(&_utTransport, _SSFSNTPCUTTimeFn, &_utTimeCtx, NULL, NULL);
     SSF_ASSERT(SSFSNTPCStart(&opts));
     _SSFSNTPCUTDrain();
@@ -1139,7 +1139,7 @@ static void _SSFSNTPCUTFastOpts(SSFSNTPCOpts_t *opts, SSFSNTPCServer_t *servers)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCUTStopAll(void)
 {
-    if (_ssfSNTPCUT->isStarted) SSFSNTPCStop();
+    if (_SSFSNTPCUTView->isStarted) SSFSNTPCStop();
     _SSFSNTPCUTDrain();
     SSF_ASSERT(SSFSNTPCGetState() == SSF_SNTPC_STATE_STOPPED);
     SSF_ASSERT(_utFake.isOpen == false);
@@ -1150,8 +1150,8 @@ static void _SSFSNTPCUTStopAll(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCUTWaitNear(SSFPortTick_t base)
 {
-    SSF_ASSERT(_ssfSNTPCUTLastWait >= (base - (base / 10u)));
-    SSF_ASSERT(_ssfSNTPCUTLastWait <= (base + (base / 10u)));
+    SSF_ASSERT(_ssfsntpcUTLastWait >= (base - (base / 10u)));
+    SSF_ASSERT(_ssfsntpcUTLastWait <= (base + (base / 10u)));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1168,7 +1168,7 @@ static void _SSFSNTPCUTInCallback(void)
     SSF_ASSERT_TEST(SSFSNTPCDeInit());
     SSF_ASSERT_TEST((void)SSFSNTPCStart(&opts));
     /* A failed query may report more than one event in a row; the first one stops */
-    if (_ssfSNTPCUT->isStarted) SSFSNTPCStop();
+    if (_SSFSNTPCUTView->isStarted) SSFSNTPCStop();
     SSF_ASSERT_TEST(SSFSNTPCStop());
 }
 
@@ -1188,11 +1188,11 @@ static void _SSFSNTPCUTStartDelay(void)
     opts.startJitterMax = 3u;
     for (i = 0; i < 400u; i++)
     {
-        _ssfSNTPCUTLastWait = UINT64_MAX;
+        _ssfsntpcUTLastWait = UINT64_MAX;
         SSF_ASSERT(SSFSNTPCStart(&opts));
         _SSFSNTPCUTDrain();
-        SSF_ASSERT(_ssfSNTPCUTLastWait <= 3u);
-        seen[_ssfSNTPCUTLastWait] = true;
+        SSF_ASSERT(_ssfsntpcUTLastWait <= 3u);
+        seen[_ssfsntpcUTLastWait] = true;
         _SSFSNTPCUTStopAll();
     }
     SSF_ASSERT(seen[0] && seen[1] && seen[2] && seen[3]);
@@ -1319,7 +1319,7 @@ static void _SSFSNTPCUTFailsWith(const SSFSNTPCOpts_t *opts, SSFSNTPCEvent_t eve
     SSF_REQUIRE((event > SSF_SNTPC_EVENT_MIN) && (event < SSF_SNTPC_EVENT_MAX));
 
     _SSFSNTPCUTResetCounts();
-    _ssfSNTPCUTLastWait = 0;
+    _ssfsntpcUTLastWait = 0;
     SSF_ASSERT(SSFSNTPCStart(opts));
     _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_WAIT_RETRY);
     SSF_ASSERT(_utEventCount[event] == 1u);
@@ -1453,7 +1453,7 @@ static void _SSFSNTPCUTWaits(void)
     SSF_ASSERT(SSFSNTPCStart(&opts));
     _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_WAIT_POLL);
     _SSFSNTPCUTWaitNear(SSF_SNTPC_POLL_SEC_MIN * SSF_TICKS_PER_SEC);
-    SSF_ASSERT(_ssfSNTPCUTLastWait >= (SSF_SNTPC_POLL_SEC_MIN * SSF_TICKS_PER_SEC));
+    SSF_ASSERT(_ssfsntpcUTLastWait >= (SSF_SNTPC_POLL_SEC_MIN * SSF_TICKS_PER_SEC));
     nonce = SSF_GETU64BE(&_utFake.sent[40]);
     SSFSMPutEvent(SSF_SM_SNTPC, SSF_SM_EVENT_SNTPC_TO_WAIT);
     _SSFSNTPCUTDrain();
@@ -1483,12 +1483,12 @@ static void _SSFSNTPCUTWaits(void)
         if (p == (SSF_SNTPC_POLL_SEC_MIN * SSF_TICKS_PER_SEC))
         {
             /* Yes, does this wait differ from the last one there? */
-            if ((w != 0) && (_ssfSNTPCUTLastWait != w))
+            if ((w != 0) && (_ssfsntpcUTLastWait != w))
             {
                 /* Yes, jittered */
                 isLow = true;
             }
-            w = _ssfSNTPCUTLastWait;
+            w = _ssfsntpcUTLastWait;
         }
     }
     SSF_ASSERT(isLow);
@@ -1624,7 +1624,7 @@ static void _SSFSNTPCUTCallbacks(void)
     SSF_ASSERT(SSFSNTPCGetState() == SSF_SNTPC_STATE_STOPPED);
     SSF_ASSERT((_utEventCount[SSF_SNTPC_EVENT_STOPPED] == 1u) && (_utFake.sendCount == 1u));
     SSF_ASSERT((_utFake.openCount == 1u) && (_utFake.closeCount == 1u));
-    SSF_ASSERT(_ssfSNTPCUT->callbackDepth == 0);
+    SSF_ASSERT(_SSFSNTPCUTView->callbackDepth == 0);
 
     /* Inside eventFn */
     _SSFSNTPCUTFakeReset();
@@ -1785,7 +1785,7 @@ static void _SSFSNTPCUTFailover(void)
     _SSFSNTPCUTRunOpens(2u, SSF_SNTPC_STATE_WAIT_POLL);
     SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_BAD_REPLY] == 1u);
     SSF_ASSERT(_utLastEventServer == 0);
-    SSF_ASSERT(_ssfSNTPCUT->servers[0].isDisabled == false);
+    SSF_ASSERT(_SSFSNTPCUTView->servers[0].isDisabled == false);
     SSF_ASSERT(_utLastTime.serverIndex == 1u);
     _SSFSNTPCUTStopAll();
     SSFSNTPCDeInit();
@@ -1875,7 +1875,7 @@ static void _SSFSNTPCUTDisable(void)
     SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_KOD_DENY] == 1u);
     SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_KOD_RSTR] == 1u);
     SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_BAD_REPLY] == 0);
-    SSF_ASSERT(_ssfSNTPCUT->servers[0].isDisabled && _ssfSNTPCUT->servers[1].isDisabled);
+    SSF_ASSERT(_SSFSNTPCUTView->servers[0].isDisabled && _SSFSNTPCUTView->servers[1].isDisabled);
     SSF_ASSERT(_utLastTime.serverIndex == 2u);
 
     /* Disabled servers are skipped: server 2 silent fails the pass alone */
@@ -1907,8 +1907,8 @@ static void _SSFSNTPCUTDisable(void)
     SSF_ASSERT(SSFSNTPCStart(&opts));
     _SSFSNTPCUTRunOpens(7u, SSF_SNTPC_STATE_WAIT_POLL);
     _SSFSNTPCUTOpened(6u, "0");
-    SSF_ASSERT(_ssfSNTPCUT->servers[0].isDisabled == false);
-    SSF_ASSERT(_ssfSNTPCUT->servers[2].isDisabled == false);
+    SSF_ASSERT(_SSFSNTPCUTView->servers[0].isDisabled == false);
+    SSF_ASSERT(_SSFSNTPCUTView->servers[2].isDisabled == false);
     _SSFSNTPCUTStopAll();
     SSFSNTPCDeInit();
 }
@@ -1931,15 +1931,15 @@ static void _SSFSNTPCUTRate(void)
     while (p < SSF_SNTPC_POLL_SEC_MAX)
     {
         p = ((2u * p) < SSF_SNTPC_POLL_SEC_MAX) ? (2u * p) : SSF_SNTPC_POLL_SEC_MAX;
-        SSF_ASSERT(_ssfSNTPCUT->servers[0].pollSec == p);
+        SSF_ASSERT(_SSFSNTPCUTView->servers[0].pollSec == p);
         _SSFSNTPCUTWaitNear((SSFPortTick_t)p * SSF_TICKS_PER_SEC);
         SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_KOD_RATE] == n);
         n++;
         _SSFSNTPCUTNext(n, SSF_SNTPC_STATE_WAIT_POLL);
     }
     /* Capped */
-    SSF_ASSERT(_ssfSNTPCUT->servers[0].pollSec == SSF_SNTPC_POLL_SEC_MAX);
-    SSF_ASSERT(_ssfSNTPCUT->servers[1].pollSec == SSF_SNTPC_POLL_SEC_MIN);
+    SSF_ASSERT(_SSFSNTPCUTView->servers[0].pollSec == SSF_SNTPC_POLL_SEC_MAX);
+    SSF_ASSERT(_SSFSNTPCUTView->servers[1].pollSec == SSF_SNTPC_POLL_SEC_MIN);
     SSF_ASSERT(_utTimeCount == 0);
     SSF_ASSERT((_utEventCount[SSF_SNTPC_EVENT_SERVER_NO_REPLY] +
                 _utEventCount[SSF_SNTPC_EVENT_SERVER_BAD_REPLY] +
@@ -1957,7 +1957,7 @@ static void _SSFSNTPCUTRate(void)
     _SSFSNTPCUTStart3(&opts, servers, SSF_SNTPC_POLL_SEC_MIN);
     SSF_ASSERT(SSFSNTPCStart(&opts));
     _SSFSNTPCUTRunOpens(1u, SSF_SNTPC_STATE_WAIT_POLL);
-    SSF_ASSERT(_ssfSNTPCUT->servers[0].pollSec == SSF_SNTPC_POLL_SEC_MIN);
+    SSF_ASSERT(_SSFSNTPCUTView->servers[0].pollSec == SSF_SNTPC_POLL_SEC_MIN);
     _SSFSNTPCUTStopAll();
 
     /* A RATE in mid-pass ends the pass without a failure; the next pass tries all again */
@@ -2025,7 +2025,7 @@ static void _SSFSNTPCUTAllServers(void)
     SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_KOD_DENY] == n);
     SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_DISABLED] == 1u);
     SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == 0);
-    for (i = 0; i < n; i++) SSF_ASSERT(_ssfSNTPCUT->servers[i].isDisabled);
+    for (i = 0; i < n; i++) SSF_ASSERT(_SSFSNTPCUTView->servers[i].isDisabled);
     _SSFSNTPCUTStopAll();
     SSFSNTPCDeInit();
 }
@@ -2054,8 +2054,8 @@ static void _SSFSNTPCUTStale(void)
         _utFake.pollOpenDefault = (s == 0) ? SSF_NET_IO_WANT_READ : SSF_NET_IO_SUCCESS;
         SSF_ASSERT(SSFSNTPCStart(&opts));
         _SSFSNTPCUTRunUntil((s == 0) ? SSF_SNTPC_STATE_OPENING : SSF_SNTPC_STATE_AWAIT_REPLY);
-        stale[0] = (uint8_t)(_ssfSNTPCUT->querySeq - 1u);
-        stale[1] = _ssfSNTPCUT->querySeq;
+        stale[0] = (uint8_t)(_SSFSNTPCUTView->querySeq - 1u);
+        stale[1] = _SSFSNTPCUTView->querySeq;
         for (i = 0; i < (sizeof(eids) / sizeof(eids[0])); i++)
         {
             SSFSMPutEventData(SSF_SM_SNTPC, eids[i], stale, 1u);        /* An earlier query */
@@ -2135,7 +2135,7 @@ static void _SSFSNTPCUTStopQuiet(void)
     _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_SILENT, NULL);
     SSF_ASSERT(SSFSNTPCStart(&opts));
     _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_AWAIT_REPLY);
-    seq = _ssfSNTPCUT->querySeq;
+    seq = _SSFSNTPCUTView->querySeq;
     SSFSMPutEventData(SSF_SM_SNTPC, SSF_SM_EVENT_SNTPC_TO_QUERY, &seq, sizeof(seq));
     SSFSNTPCStop();
     _SSFSNTPCUTDrain();

@@ -81,9 +81,9 @@ typedef char _SSFSNTPCSMEvents[(SSF_SM_MAX_ACTIVE_EVENTS >= SSF_SNTPC_SM_EVENTS)
 /* --------------------------------------------------------------------------------------------- */
 static SSFSNTPC_t _ssfsntpc;
 #if SSF_CONFIG_SNTPC_UNIT_TEST == 1
-bool _ssfSNTPCUTEntropyFail;
-SSFPortTick_t _ssfSNTPCUTLastWait;
-const SSFSNTPC_t * const _ssfSNTPCUT = &_ssfsntpc;
+bool _ssfsntpcUTEntropyFail;
+SSFPortTick_t _ssfsntpcUTLastWait;
+const SSFSNTPC_t * const _SSFSNTPCUTView = &_ssfsntpc;
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
@@ -118,17 +118,17 @@ static void _SSFSNTPCReport(SSFSNTPCEvent_t event, uint8_t serverIndex)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if bufLen bytes of entropy were read into buf, else false.                       */
+/* Returns true if bufLen bytes of entropy were read into bufOut, else false.                    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFSNTPCGetEntropy(uint8_t *buf, uint16_t bufLen)
+static bool _SSFSNTPCGetEntropy(uint8_t *bufOut, uint16_t bufLen)
 {
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(bufLen > 0);
 
 #if SSF_CONFIG_SNTPC_UNIT_TEST == 1
-    if (_ssfSNTPCUTEntropyFail) return false;
+    if (_ssfsntpcUTEntropyFail) return false;
 #endif
-    return SSFPortGetEntropy(buf, bufLen);
+    return SSFPortGetEntropy(bufOut, bufLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -379,7 +379,7 @@ static SSFPortTick_t _SSFSNTPCPollWait(uint32_t pollSec)
 static void _SSFSNTPCStartWait(SSFPortTick_t interval)
 {
 #if SSF_CONFIG_SNTPC_UNIT_TEST == 1
-    _ssfSNTPCUTLastWait = interval;
+    _ssfsntpcUTLastWait = interval;
 #endif
     SSFSMStartTimer(SSF_SM_EVENT_SNTPC_TO_WAIT, interval);
 }
@@ -422,23 +422,23 @@ static bool _SSFSNTPCIsCurrent(const SSFSMData_t *data, SSFSMDataLen_t dataLen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Lowers *nextTimeoutOpt to the I/O poll interval.                                              */
+/* Lowers *nextTimeoutInOutOpt to the I/O poll interval.                                         */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFSNTPCPollSoon(SSFPortTick_t *nextTimeoutOpt)
+static void _SSFSNTPCPollSoon(SSFPortTick_t *nextTimeoutInOutOpt)
 {
     /* Is there a next timeout to lower, later than the poll interval? */
-    if ((nextTimeoutOpt != NULL) &&
-        (*nextTimeoutOpt > (SSFPortTick_t)SSF_SNTPC_CONFIG_IO_POLL_TICKS))
+    if ((nextTimeoutInOutOpt != NULL) &&
+        (*nextTimeoutInOutOpt > (SSFPortTick_t)SSF_SNTPC_CONFIG_IO_POLL_TICKS))
     {
         /* Yes */
-        *nextTimeoutOpt = (SSFPortTick_t)SSF_SNTPC_CONFIG_IO_POLL_TICKS;
+        *nextTimeoutInOutOpt = (SSFPortTick_t)SSF_SNTPC_CONFIG_IO_POLL_TICKS;
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Pumps an opening query: finish the open, then send the request (OPENING).                     */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFSNTPCPumpOpening(SSFPortTick_t *nextTimeoutOpt)
+static bool _SSFSNTPCPumpOpening(SSFPortTick_t *nextTimeoutInOutOpt)
 {
     SSFNetTransport_t *t = _ssfsntpc.transport;
     SSFNetIOResult_t r;
@@ -456,7 +456,7 @@ static bool _SSFSNTPCPumpOpening(SSFPortTick_t *nextTimeoutOpt)
         if ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE))
         {
             /* Yes, poll again soon */
-            _SSFSNTPCPollSoon(nextTimeoutOpt);
+            _SSFSNTPCPollSoon(nextTimeoutInOutOpt);
             return false;
         }
         if (r != SSF_NET_IO_SUCCESS)
@@ -474,7 +474,7 @@ static bool _SSFSNTPCPumpOpening(SSFPortTick_t *nextTimeoutOpt)
     /* Send the request: one datagram, all or nothing */
     _ssfsntpc.t1 = SSFPortGetTick64();
     r = t->send(t, _ssfsntpc.txBuf, sizeof(_ssfsntpc.txBuf), &sent);
-    if (r == SSF_NET_IO_WANT_WRITE) { _SSFSNTPCPollSoon(nextTimeoutOpt); return false; }
+    if (r == SSF_NET_IO_WANT_WRITE) { _SSFSNTPCPollSoon(nextTimeoutInOutOpt); return false; }
     /* Did the send fail, or send less than the whole request? */
     if ((r != SSF_NET_IO_SUCCESS) || (sent != sizeof(_ssfsntpc.txBuf)))
     {
@@ -489,7 +489,7 @@ static bool _SSFSNTPCPumpOpening(SSFPortTick_t *nextTimeoutOpt)
 /* --------------------------------------------------------------------------------------------- */
 /* Pumps a sent query: reads datagrams until the reply (AWAIT_REPLY), a few per call.            */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFSNTPCPumpAwaitReply(SSFPortTick_t *nextTimeoutOpt)
+static bool _SSFSNTPCPumpAwaitReply(SSFPortTick_t *nextTimeoutInOutOpt)
 {
     SSFNetTransport_t *t = _ssfsntpc.transport;
     SSFNetIOResult_t r;
@@ -506,7 +506,7 @@ static bool _SSFSNTPCPumpAwaitReply(SSFPortTick_t *nextTimeoutOpt)
         got = 0;
         r = t->recv(t, _ssfsntpc.rxBuf, sizeof(_ssfsntpc.rxBuf), &got);
         t4 = SSFPortGetTick64();
-        if (r == SSF_NET_IO_WANT_READ) { _SSFSNTPCPollSoon(nextTimeoutOpt); return (i > 0); }
+        if (r == SSF_NET_IO_WANT_READ) { _SSFSNTPCPollSoon(nextTimeoutInOutOpt); return (i > 0); }
         if (r != SSF_NET_IO_SUCCESS)
         {
             _SSFSNTPCPostOutcome(SSF_SM_EVENT_SNTPC_IO_FAIL);
@@ -1038,7 +1038,7 @@ void SSFSNTPCStop(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Pumps transport I/O; returns true if more work is immediately available.                      */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFSNTPCTask(SSFPortTick_t *nextTimeoutOpt)
+bool SSFSNTPCTask(SSFPortTick_t *nextTimeoutInOutOpt)
 {
     SSF_REQUIRE(_ssfsntpc.magic == SSF_SNTPC_INIT_MAGIC);
     SSF_REQUIRE(_ssfsntpc.callbackDepth == 0);
@@ -1051,9 +1051,10 @@ bool SSFSNTPCTask(SSFPortTick_t *nextTimeoutOpt)
     }
 
     /* No, pump the query in progress, if any */
-    if (_ssfsntpc.state == SSF_SNTPC_STATE_OPENING) return _SSFSNTPCPumpOpening(nextTimeoutOpt);
+    if (_ssfsntpc.state == SSF_SNTPC_STATE_OPENING)
+    { return _SSFSNTPCPumpOpening(nextTimeoutInOutOpt); }
     if (_ssfsntpc.state == SSF_SNTPC_STATE_AWAIT_REPLY)
-    { return _SSFSNTPCPumpAwaitReply(nextTimeoutOpt); }
+    { return _SSFSNTPCPumpAwaitReply(nextTimeoutInOutOpt); }
     return false;
 }
 

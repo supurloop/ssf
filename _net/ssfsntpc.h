@@ -205,7 +205,7 @@ bool SSFSNTPCStart(const SSFSNTPCOpts_t *opts);
 void SSFSNTPCStop(void);
 
 /* Pumps transport I/O; returns true if more work is immediately available. */
-bool SSFSNTPCTask(SSFPortTick_t *nextTimeoutOpt);
+bool SSFSNTPCTask(SSFPortTick_t *nextTimeoutInOutOpt);
 
 /* Returns the client's state. */
 SSFSNTPCState_t SSFSNTPCGetState(void);
@@ -214,15 +214,15 @@ SSFSNTPCState_t SSFSNTPCGetState(void);
 /* Unit test                                                                                     */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_SNTPC_UNIT_TEST == 1
-extern bool _ssfSNTPCUTEntropyFail;           /* Test hook: the next seed read fails */
-extern const SSFSNTPC_t * const _ssfSNTPCUT;   /* Test view of the client context */
+extern bool _ssfsntpcUTEntropyFail;                /* Test hook: the next seed read fails */
+extern const SSFSNTPC_t * const _SSFSNTPCUTView;   /* Test view of the client context */
 void _SSFSNTPCBuildRequestForTest(uint8_t req[SSF_SNTPC_PKT_SIZE], uint64_t nonce);
 SSFSNTPCReply_t _SSFSNTPCParseReplyForTest(const uint8_t *buf, size_t bufLen, uint64_t nonce,
                                            SSFPortTick_t t1, SSFPortTick_t t4,
                                            SSFSNTPCTime_t *timeOut);
 SSFPortTick_t _SSFSNTPCNTPToUnixSysForTest(uint64_t ntp);
 SSFPortTick_t _SSFSNTPCPollWaitForTest(uint32_t pollSec);
-extern SSFPortTick_t _ssfSNTPCUTLastWait;      /* The last TO_WAIT interval started */
+extern SSFPortTick_t _ssfsntpcUTLastWait;          /* The last TO_WAIT interval started */
 void SSFSNTPCUnitTest(void);
 #endif
 

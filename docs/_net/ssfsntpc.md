@@ -336,7 +336,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFSNTPCDeInit(void)`](#ssfsntpcdeinit) | Release; only in STOPPED |
 | [`bool SSFSNTPCStart(opts)`](#ssfsntpcstart) | Start with a copy of `opts` |
 | [`void SSFSNTPCStop(void)`](#ssfsntpcstop) | Stop; STOPPED is reported later |
-| [`bool SSFSNTPCTask(nextTimeoutOpt)`](#ssfsntpctask) | Pump transport I/O |
+| [`bool SSFSNTPCTask(nextTimeoutInOutOpt)`](#ssfsntpctask) | Pump transport I/O |
 | [`SSFSNTPCState_t SSFSNTPCGetState(void)`](#ssfsntpcgetstate) | Current state |
 
 ### Types
@@ -508,7 +508,7 @@ static void _OnEventStop(void *ctx, SSFSNTPCEvent_t event, uint8_t serverIndex)
 
 <!-- doccheck: skip the prototype from ssfsntpc.h, shown for reference -->
 ```c
-bool SSFSNTPCTask(SSFPortTick_t *nextTimeoutOpt);
+bool SSFSNTPCTask(SSFPortTick_t *nextTimeoutInOutOpt);
 ```
 
 Pumps the query in progress: finishes the open and sends while OPENING, reads up to 4
@@ -517,7 +517,7 @@ datagrams while AWAIT_REPLY. The state machine acts on the result at the next `S
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `nextTimeoutOpt` | in-out | `SSFPortTick_t *` | Lowered to `SSF_SNTPC_CONFIG_IO_POLL_TICKS` during a query. May be `NULL`. |
+| `nextTimeoutInOutOpt` | in-out | `SSFPortTick_t *` | Lowered to `SSF_SNTPC_CONFIG_IO_POLL_TICKS` during a query. May be `NULL`. |
 
 **Returns:** `true` if it found something or more may be waiting: run the loop again before
 sleeping.

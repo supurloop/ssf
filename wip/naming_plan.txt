@@ -23,11 +23,14 @@ new code (tools/optcheck --user, config-matrix userfile/) falls in Phase B.
 ----------------------------------------
 R1  Lower camel case for locals, params, struct fields, file statics, globals.
     Exempt: external API/header names; symbols spelled as in the implemented
-    standard (FIPS, RFC, ...).
+    standard (FIPS, RFC, ...). File-scope and global const variables are upper
+    camel case with the module prefix instead (D14).
 R2  No Hungarian type/scope prefixes (p, pp, sz, u8, n, b, g_, m_);
     is/has/can/should allowed.
 R3  Qualifier suffix order: Str, Size, Len, Out|InOut, Opt.
 R4  'Str' for C strings; 'CStr'/'cstr' not used.
+R9  Object-like #defines are UPPER_SNAKE; function-like macros, and object-like
+    defines aliasing a function, may be named like the function (D14).
 R5  Size = capacity in bytes; Len = valid bytes/chars excluding NUL.
 R6  Size/Len names use the referenced param's base name (+Str); its
     Out/InOut/Opt are not carried over (bufOpt -> bufSize, macOut -> macSize).
@@ -49,6 +52,7 @@ D2  File statics keep the leading '_' + module prefix (_ssfsmState,
     _oidSha256): it is the private-scope marker, like _SSFX509 functions,
     not Hungarian. UPPER_SNAKE is allowed for const data used as a named
     constant (SSF_BN_NIST_P256). Both become explicit claude.ssf exceptions.
+    The UPPER_SNAKE part is superseded by D14 (const globals upper camel).
 D3  'n' meaning "number of" (nLimbs, nBits) is allowed, listed alongside
     is/has/can/should. Variables that are the length of something named b, p,
     n (bLen, pLen, nLen) are not prefixes and are not changed.
@@ -78,6 +82,17 @@ D12 2026-12-10 (ssftrace): the naming rules cover C function parameters, locals,
     with single-letter type parameters T / M exempt; 20 library findings).
 D13 2026-12-10 (ssftrace): backing storage handed to an Init and kept by the object
     (SSFTraceInit / SSFBFifoInit buffer) is not written by the call: no Out, Direction in.
+D14 2026-12-10 (user rule, during _time): file-scope and global const variables are
+    upper camel case with the module prefix (_SSFCRC16Table, SSFBNNistP256); const
+    locals and const parameters stay lower camel (scope: as recommended). Defines are
+    UPPER_SNAKE and const globals upper camel: the UPPER_SNAKE exception for const data
+    is dropped, so the 11 UPPER_SNAKE const variables are renamed in their module
+    passes, including public externs SSF_BN_NIST_P256 / _LIMBS, SSF_BN_NIST_P384 /
+    _LIMBS, SSF_FE25519_P (a source break for callers using them by name). UPPER_SNAKE is
+    required for object-like #defines only; a function-like macro, or an object-like
+    define aliasing a function (SSFChaCha20Decrypt, SSFPRNGReInitContext), may be named
+    like the function (as recommended). claude.ssf and namecheck updated (045d92b):
+    library at that point 272 const-global findings, 0 R9.
 D8  One commit per module (source + header + doc; its unit test in Phase B).
     Each commit: Linux build warning-free, namecheck clean for the module,
     tools/doccheck/run.sh on its doc, tools/linkcheck/linkcheck.py. Full ssf
@@ -310,3 +325,10 @@ O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
            Method note: a reformat that moves an SSF_ASSERT / SSF_REQUIRE / SSF_ERROR
            line changes its __LINE__ constant; diff the disassembly to confirm that is
            the only change.
+
+  D14 rework of finished groups 2026-12-10 (4e6a6a5): ssfcrc16 / ssfcrc32 tables back to
+           _SSFCRC16Table / _SSFCRC32Table; ssfrs _gfLog / _gfExp / _gfInv ->
+           _SSFRSGFLog / _SSFRSGFExp / _SSFRSGFInv; GF_MUL (GF_MUL_OPT 0) wrapped to 100
+           columns. ssfsm, ssftrace, ssflptask had no const globals. Checks: namecheck on
+           _edc _ecc _fsm _debug _osal clean; crc .text / .rodata identical; ssfrs .rodata
+           identical, .text differs only in 25 __LINE__ constants (+1), GF_MUL_OPT 1 and 0.

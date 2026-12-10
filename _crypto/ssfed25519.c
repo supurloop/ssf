@@ -100,7 +100,7 @@ static void _SSFEd25519FeSub(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE
         SSF_CT_VALUE_BARRIER(mask);
         for (i = 0; i < 8u; i++)
         {
-            carry += (uint64_t)r->v[i] + (2u * (uint64_t)(SSF_FE25519_P.v[i] & mask));
+            carry += (uint64_t)r->v[i] + (2u * (uint64_t)(SSFFE25519Prime.v[i] & mask));
             r->v[i] = (uint32_t)carry;
             carry >>= 32;
         }
@@ -392,7 +392,7 @@ static bool _SSFEd25519GeDecode(_ge_t *p, const uint8_t in[32])
         uint8_t i;
         for (i = 0; i < 8u; i++)
         {
-            uint64_t diff = ((uint64_t)p->Y.v[i] - (uint64_t)SSF_FE25519_P.v[i]) - borrow;
+            uint64_t diff = ((uint64_t)p->Y.v[i] - (uint64_t)SSFFE25519Prime.v[i]) - borrow;
             borrow = (diff >> 63) & 1u;
         }
         if (borrow == 0u) return false;

@@ -94,7 +94,7 @@ static void _SSFX25519FeSub(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE2
         SSF_CT_VALUE_BARRIER(mask);
         for (i = 0; i < 8u; i++)
         {
-            carry += (uint64_t)r->v[i] + (2u * (uint64_t)(SSF_FE25519_P.v[i] & mask));
+            carry += (uint64_t)r->v[i] + (2u * (uint64_t)(SSFFE25519Prime.v[i] & mask));
             r->v[i] = (uint32_t)carry;
             carry >>= 32;
         }

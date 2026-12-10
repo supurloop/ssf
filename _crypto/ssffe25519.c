@@ -36,13 +36,13 @@
 #include "ssfcrypt.h"
 
 /* p = 2^255 - 19 as 8 limbs */
-const SSFFE25519_t SSF_FE25519_P = {{ 0xFFFFFFEDu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+const SSFFE25519_t SSFFE25519Prime = {{ 0xFFFFFFEDu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
                                       0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0x7FFFFFFFu }};
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = a * b mod p, fully reduced; a and b may be any value below 2^256.                         */
+/* rOut = a * b mod p, fully reduced; a and b may be any value below 2^256.                      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFFE25519Mul(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE25519_t *b)
+void SSFFE25519Mul(SSFFE25519_t *rOut, const SSFFE25519_t *a, const SSFFE25519_t *b)
 {
     uint32_t t[16];
     uint64_t carry;
@@ -71,17 +71,17 @@ void SSFFE25519Mul(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE25519_t *b
     for (i = 0; i < 8u; i++)
     {
         carry += (uint64_t)t[i] + SSF_CT_MUL32(38u, t[i + 8u]);
-        r->v[i] = (uint32_t)carry;
+        rOut->v[i] = (uint32_t)carry;
         carry >>= 32;
     }
 
-    /* Carry might remain (up to ~6 bits). Fold unconditionally; carry == 0 leaves r unchanged. */
+    /* Carry may remain (up to ~6 bits). Fold unconditionally; carry == 0 leaves rOut unchanged. */
     {
         uint64_t c = SSF_CT_MUL32(carry, 38u);
         for (i = 0; i < 8u; i++)
         {
-            c += (uint64_t)r->v[i];
-            r->v[i] = (uint32_t)c;
+            c += (uint64_t)rOut->v[i];
+            rOut->v[i] = (uint32_t)c;
             c >>= 32;
         }
 
@@ -89,30 +89,30 @@ void SSFFE25519Mul(SSFFE25519_t *r, const SSFFE25519_t *a, const SSFFE25519_t *b
         c = SSF_CT_MUL32(c, 38u);
         for (i = 0; i < 8u; i++)
         {
-            c += (uint64_t)r->v[i];
-            r->v[i] = (uint32_t)c;
+            c += (uint64_t)rOut->v[i];
+            rOut->v[i] = (uint32_t)c;
             c >>= 32;
         }
     }
 
     /* Final reduce so output is in [0, p) (handles residual fold-loop carry on edge inputs). */
-    SSFFE25519Reduce(r);
+    SSFFE25519Reduce(rOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = a^2 mod p, fully reduced; a may be any value below 2^256.                                 */
+/* rOut = a^2 mod p, fully reduced; a may be any value below 2^256.                              */
 /* --------------------------------------------------------------------------------------------- */
-void SSFFE25519Sqr(SSFFE25519_t *r, const SSFFE25519_t *a)
+void SSFFE25519Sqr(SSFFE25519_t *rOut, const SSFFE25519_t *a)
 {
     /* No argument checks by design: hot path, callers pass validated or local operands. */
     /* See wip/dbc_hot_audit.txt item A before adding any back. */
-    SSFFE25519Mul(r, a, a);
+    SSFFE25519Mul(rOut, a, a);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reduces a (any value below 2^256) to [0, p) in place.                                         */
+/* Reduces aInOut (any value below 2^256) to [0, p) in place.                                    */
 /* --------------------------------------------------------------------------------------------- */
-void SSFFE25519Reduce(SSFFE25519_t *a)
+void SSFFE25519Reduce(SSFFE25519_t *aInOut)
 {
     uint64_t carry;
     uint64_t borrow = 0;
@@ -125,66 +125,66 @@ void SSFFE25519Reduce(SSFFE25519_t *a)
     /* See wip/dbc_hot_audit.txt item A before adding any back. */
 
     /* If bit 255 is set, clear it and add 19 (since 2^255 = 19 mod p). */
-    carry = SSF_CT_MUL32(a->v[7] >> 31, 19u);
-    a->v[7] &= 0x7FFFFFFFu;
+    carry = SSF_CT_MUL32(aInOut->v[7] >> 31, 19u);
+    aInOut->v[7] &= 0x7FFFFFFFu;
     for (i = 0; i < 8u; i++)
     {
-        carry += (uint64_t)a->v[i];
-        a->v[i] = (uint32_t)carry;
+        carry += (uint64_t)aInOut->v[i];
+        aInOut->v[i] = (uint32_t)carry;
         carry >>= 32;
     }
 
     /* Repeat in case of another overflow. */
-    carry = SSF_CT_MUL32(a->v[7] >> 31, 19u);
-    a->v[7] &= 0x7FFFFFFFu;
+    carry = SSF_CT_MUL32(aInOut->v[7] >> 31, 19u);
+    aInOut->v[7] &= 0x7FFFFFFFu;
     for (i = 0; i < 8u; i++)
     {
-        carry += (uint64_t)a->v[i];
-        a->v[i] = (uint32_t)carry;
+        carry += (uint64_t)aInOut->v[i];
+        aInOut->v[i] = (uint32_t)carry;
         carry >>= 32;
     }
 
-    /* a < 2^255 now; subtract p and conditional-select if no borrow. */
+    /* aInOut < 2^255 now; subtract p and conditional-select if no borrow. */
     for (i = 0; i < 8u; i++)
     {
-        diff = ((uint64_t)a->v[i] - (uint64_t)SSF_FE25519_P.v[i]) - borrow;
+        diff = ((uint64_t)aInOut->v[i] - (uint64_t)SSFFE25519Prime.v[i]) - borrow;
         t[i] = (uint32_t)diff;
         borrow = (diff >> 63) & 1u;
     }
-    mask = (uint32_t)(-(int32_t)(1u - borrow)); /* all-ones if a >= p, else 0 */
+    mask = (uint32_t)(-(int32_t)(1u - borrow)); /* all-ones if aInOut >= p, else 0 */
     SSF_CT_VALUE_BARRIER(mask);
     for (i = 0; i < 8u; i++)
     {
-        a->v[i] = (a->v[i] & ~mask) | (t[i] & mask);
+        aInOut->v[i] = (aInOut->v[i] & ~mask) | (t[i] & mask);
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes a, fully reduced, to 32 little-endian bytes at b.                                      */
+/* Writes a, fully reduced, to 32 little-endian bytes at bytesOut.                               */
 /* --------------------------------------------------------------------------------------------- */
-void SSFFE25519ToBytes(uint8_t *b, const SSFFE25519_t *a)
+void SSFFE25519ToBytes(uint8_t *bytesOut, const SSFFE25519_t *a)
 {
     SSFFE25519_t t;
     uint8_t i;
 
-    SSF_REQUIRE(b != NULL);
+    SSF_REQUIRE(bytesOut != NULL);
     SSF_REQUIRE(a != NULL);
 
     SSFFE25519Copy(&t, a);
     SSFFE25519Reduce(&t);
     for (i = 0; i < 8u; i++)
     {
-        b[i * 4u]        = (uint8_t)(t.v[i]);
-        b[(i * 4u) + 1u] = (uint8_t)(t.v[i] >> 8);
-        b[(i * 4u) + 2u] = (uint8_t)(t.v[i] >> 16);
-        b[(i * 4u) + 3u] = (uint8_t)(t.v[i] >> 24);
+        bytesOut[i * 4u]        = (uint8_t)(t.v[i]);
+        bytesOut[(i * 4u) + 1u] = (uint8_t)(t.v[i] >> 8);
+        bytesOut[(i * 4u) + 2u] = (uint8_t)(t.v[i] >> 16);
+        bytesOut[(i * 4u) + 3u] = (uint8_t)(t.v[i] >> 24);
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Swaps a and b if the low bit of swap is set, in constant time.                                */
+/* Swaps aInOut and bInOut if the low bit of swap is set, in constant time.                      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFFE25519CSwap(SSFFE25519_t *a, SSFFE25519_t *b, uint32_t swap)
+void SSFFE25519CSwap(SSFFE25519_t *aInOut, SSFFE25519_t *bInOut, uint32_t swap)
 {
     uint32_t mask = (uint32_t)(0u - (swap & 1u));
     uint8_t i;
@@ -196,16 +196,16 @@ void SSFFE25519CSwap(SSFFE25519_t *a, SSFFE25519_t *b, uint32_t swap)
 
     for (i = 0; i < 8u; i++)
     {
-        uint32_t diff = (a->v[i] ^ b->v[i]) & mask;
-        a->v[i] ^= diff;
-        b->v[i] ^= diff;
+        uint32_t diff = (aInOut->v[i] ^ bInOut->v[i]) & mask;
+        aInOut->v[i] ^= diff;
+        bInOut->v[i] ^= diff;
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* r = a^(-1) mod p by Fermat (a^(p - 2)): 255 squarings, 11 multiplies.                         */
+/* rOut = a^(-1) mod p by Fermat (a^(p - 2)): 255 squarings, 11 multiplies.                      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFFE25519Inv(SSFFE25519_t *r, const SSFFE25519_t *a)
+void SSFFE25519Inv(SSFFE25519_t *rOut, const SSFFE25519_t *a)
 {
     SSFFE25519_t t0;
     SSFFE25519_t t1;
@@ -214,7 +214,7 @@ void SSFFE25519Inv(SSFFE25519_t *r, const SSFFE25519_t *a)
 
     uint16_t i;
 
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(a != NULL);
 
     /* a^2 */
@@ -263,5 +263,5 @@ void SSFFE25519Inv(SSFFE25519_t *r, const SSFFE25519_t *a)
     SSFFE25519Sqr(&t1, &t1);
     SSFFE25519Sqr(&t1, &t1);
     SSFFE25519Sqr(&t1, &t1);
-    SSFFE25519Mul(r, &t1, &t0);
+    SSFFE25519Mul(rOut, &t1, &t0);
 }

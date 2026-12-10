@@ -1,7 +1,7 @@
 SSF naming sweep plan (NM)
 ==========================
 Status     : READY 2026-12-10. Drafted 2026-12-09; NM-00 done (08a3e16). Start condition met
-             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug, _osal, _time, _ui, _struct, _codec, _crypto done. Item numbers are fixed: a finished or dropped
+             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug, _osal, _time, _ui, _struct, _codec, _crypto, _net done. Item numbers are fixed: a finished or dropped
              item is marked in place, never renumbered. Decisions are asked one at a time.
 Rules      : claude.ssf (65db8a8, 08a3e16); no functional change; no new target-specific code;
              plans and audits as .txt in wip/.
@@ -115,6 +115,10 @@ D19 2026-12-10 (_crypto): D16 extends to _crypto; generic in / out buffers take 
     ciphers (src, dstOut, srcLen); SSFBNToBytes(LE) bytesOut / bytesSize;
     SSFECPointEncode octetsOut / octetsSize / octetsLenOut; ssftls okmOut / okmLen and
     hashOut. Macros keep their parameter names (D12). As recommended.
+D20 2026-12-10 (ssfhttpc): SSFHTTPCReq_t.bodyOutLen -> bodyStreamLen. The D4 base-name form
+    bodyLen is taken by the copied body, and Out there means the outgoing body, not R7.
+    Only this member changes; bodyOutFnOpt / bodyInFnOpt keep their names. As recommended
+    (rejected: a Tx/Rx rename of the pair; an exemption).
 D8  One commit per module (source + header + doc; its unit test in Phase B).
     Each commit: Linux build warning-free, namecheck clean for the module,
     tools/doccheck/run.sh on its doc, tools/linkcheck/linkcheck.py. Full ssf
@@ -462,3 +466,31 @@ O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
            Noted, not naming: docs with one anchor per function inside a ### group need
            anchor-scoped renaming (scratchpad ren.py docanchor, first code fence only so
            examples keep their locals); one-line UT wrappers need span-scoped renaming.
+  _net     DONE 2026-12-10 (one commit per module, 10 commits; ssfnettreck is local-only,
+           untracked, and was left unchanged). D11 applied: SSFHTTPCTask, SSFMQTTCTask,
+           SSFSNTPCTask and their pump / poll helpers take nextTimeoutInOutOpt.
+           SSFNetRecvFn_t buf -> bufOut with every transport recv (netsock, netws, tlsc).
+           Public struct member renamed, breaking callers: SSFHTTPCReq_t.bodyOutLen ->
+           bodyStreamLen (D20). D18 test hooks: _ssfhttpc*ForTest, _ssfmqttpktSizeMaxForTest,
+           _ssfsntpcUTEntropyFail / UTLastWait, _ssftlscScrubTestHook(Ctx) /
+           UTCorruptServerFinished; the const test-view pointer is _SSFSNTPCUTView (D14; an
+           all-caps _SSFSNTPCUT reads as UPPER_SNAKE). D14 const tables _SSFAWSProvOid* /
+           Measure. D16 / D19: SSFHTTPCBasicAuth authStrOut / authStrSize, SSFAWSProv request
+           builders reqStrOut / reqStrSize / reqStrLenOut, CredEncode blobOut / blobSize /
+           blobLenOut, SSFTLSCExportKeyingMaterial okmOut / okmLen. Encoders: ssfmqttpkt
+           (bufOut, bufSize), ssfhttphdr builders bufOut (doc Direction out, as the _codec
+           append printers). Scratch size names follow derBuf / derBufSize: rxBufSize.
+           SSFTLSCTrustFromPEM storeOutOpt; pool / ders / lens stay (kept by the store, D15).
+           Checks: -O2 .rodata / .data identical for all; .text identical or differing only
+           in assert __LINE__ constants from rewraps (awsprov 154, tlsc 147, httpc 99, sntpc
+           1); build exit 0, 0 warnings; doccheck, linkcheck clean; namecheck over _net 0
+           findings. Fuzz harnesses and interop tools touched by renames syntax-checked with
+           gcc (they are not in the ninja build).
+           Remaining candidates are reviewed no-ops: state handler superHandler (written by
+           the SSF_SM_SUPER macro by name), D5 objects (conn, ws, s, l, t, session, pool, ll,
+           dec, writer w), D15 kept storage and contexts (inner, transport, work, callback
+           ctx, ApplyTLS cred), scratch (rxBuf, scratch), read-only shares, D3 bStr
+           (exempt.txt). File statics without the ssf prefix (_mqttc, _awsprov, _lookups) are
+           allowed by D2.
+           Noted, not naming: the five ssfmqttc state-handler signatures were over 100
+           columns and were rewrapped in the module commit.

@@ -93,12 +93,12 @@ static const uint8_t _ssfFSUTHeaderImage[SSF_FS_HEADER_SIZE] =
     0x04u, 0x00u, 0x02u, 0x00u, 0x04u, 0x03u, 0x02u, 0x01u, 0x0du, 0x0cu, 0x0bu, 0x0au,
     0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u, 0x17u, 0x18u, 0x66u, 0x7au, 0x55u, 0xd2u
 };
-static const uint8_t _ssfFSUTSlotImage[SSF_FS_SLOT_SIZE] =
+static const uint8_t _ssfFSUTSlotImage[] =
 {
-    0x5au, 0x00u, 0x01u, 0x03u, 0x44u, 0x33u, 0x22u, 0x11u, 0x00u, 0x0fu, 0x00u, 0x01u,
-    0xddu, 0xccu, 0xbbu, 0xaau, 0x04u, 0x03u, 0x02u, 0x01u, 0x63u, 0x66u, 0x67u, 0x2eu,
-    0x62u, 0x69u, 0x6eu, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x4au,
-    0x08u, 0xbau, 0x3bu
+    0x5au, 0x00u, 0x01u, 0x03u, 0x08u, 0x07u, 0x06u, 0x05u, 0x04u, 0x03u, 0x02u, 0x01u,
+    0x00u, 0x0fu, 0x00u, 0x01u, 0xddu, 0xccu, 0xbbu, 0xaau, 0x04u, 0x03u, 0x02u, 0x01u,
+    0x63u, 0x66u, 0x67u, 0x2eu, 0x62u, 0x69u, 0x6eu, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x00u, 0x00u, 0x00u, 0xe7u, 0x0du, 0xa4u, 0xa5u
 };
 
 #if SSF_FS_ENABLE_STORAGE_SIM == 1
@@ -137,7 +137,7 @@ static void _SSFFSUTKnownSlot(SSFFSSlot_t *slot)
     memset(slot, 0, sizeof(SSFFSSlot_t));
     slot->extIndex = 1;
     slot->extCount = 3;
-    slot->sequence = 0x11223344ul;
+    slot->sequence = 0x0102030405060708ull;
     slot->offset = 0x0f00u;
     slot->length = 0x0100u;
     slot->extCRC = 0xaabbccddul;
@@ -258,9 +258,9 @@ static bool _SSFFSUTSlotPlaceDecodes(uint8_t flags, uint32_t offset, uint32_t le
     _SSFFSUTKnownSlot(&slot);
     _SSFFSSlotEncodeForTest(&slot, mod, sizeof(mod));
     mod[1] = flags;
-    if (flags != 0) { mod[2] = 0; mod[3] = 1; memset(&mod[12], 0, 8); }
-    mod[8] = (uint8_t)offset; mod[9] = (uint8_t)(offset >> 8);
-    mod[10] = (uint8_t)length; mod[11] = (uint8_t)(length >> 8);
+    if (flags != 0) { mod[2] = 0; mod[3] = 1; memset(&mod[16], 0, 8); }
+    mod[12] = (uint8_t)offset; mod[13] = (uint8_t)(offset >> 8);
+    mod[14] = (uint8_t)length; mod[15] = (uint8_t)(length >> 8);
     _SSFFSUTFixCRC(mod, SSF_FS_SLOT_SIZE);
     return _SSFFSSlotDecodeForTest(mod, sizeof(mod), &out);
 }
@@ -276,7 +276,8 @@ static void _SSFFSUTSlotCodec(void)
     uint8_t mod[SSF_FS_SLOT_PROG_SIZE];
     size_t i;
 
-    /* Exact image, zero padding, round trip */
+    /* Exact image (D74: 64-bit sequence at 4..11), zero padding, round trip */
+    SSF_ASSERT(sizeof(_ssfFSUTSlotImage) == SSF_FS_SLOT_SIZE);
     _SSFFSUTKnownSlot(&slot);
     memset(buf, 0x5a, sizeof(buf));
     _SSFFSSlotEncodeForTest(&slot, buf, sizeof(buf));
@@ -289,7 +290,7 @@ static void _SSFFSUTSlotCodec(void)
     /* 15 character name, extreme numbers */
     memset(&slot.name, 0, sizeof(slot.name));
     memcpy(slot.name, "Az09._-Az09._-z", SSF_FS_NAME_MAX_LEN);
-    slot.sequence = 0xfffffffful;
+    slot.sequence = 0xffffffffffffffffull;
     slot.extCRC = 0xfffffffful;
     slot.fileCRC = 0;
     slot.extIndex = 254;
@@ -300,6 +301,19 @@ static void _SSFFSUTSlotCodec(void)
     memset(&out, 0x5a, sizeof(out));
     SSF_ASSERT(_SSFFSSlotDecodeForTest(buf, SSF_FS_SLOT_SIZE, &out));
     SSF_ASSERT(memcmp(&slot, &out, sizeof(slot)) == 0);
+
+    /* Sequences past 32 bits keep every bit */
+    for (i = 0; i < 3u; i++)
+    {
+        _SSFFSUTKnownSlot(&slot);
+        slot.sequence = (i == 0) ? 0x100000000ull : ((i == 1) ? 0x8000000000000000ull :
+                                                     0xfffffffeffffffffull);
+        _SSFFSSlotEncodeForTest(&slot, buf, sizeof(buf));
+        SSF_ASSERT(SSF_GETU32LE(&buf[8]) == (uint32_t)(slot.sequence >> 32));
+        memset(&out, 0x5a, sizeof(out));
+        SSF_ASSERT(_SSFFSSlotDecodeForTest(buf, sizeof(buf), &out));
+        SSF_ASSERT(out.sequence == slot.sequence);
+    }
 
     /* Tombstone */
     memset(&slot, 0, sizeof(slot));
@@ -332,12 +346,12 @@ static void _SSFFSUTSlotCodec(void)
     SSF_ASSERT(_SSFFSUTSlotModDecodes(2, 3) == false);
     SSF_ASSERT(_SSFFSUTSlotModDecodes(3, 0) == false);
     SSF_ASSERT(_SSFFSUTSlotModDecodes(3, 1) == false);
-    SSF_ASSERT(_SSFFSUTSlotModDecodes(20, 0) == false);
-    SSF_ASSERT(_SSFFSUTSlotModDecodes(20, '/') == false);
-    SSF_ASSERT(_SSFFSUTSlotModDecodes(23, ' ') == false);
-    SSF_ASSERT(_SSFFSUTSlotModDecodes(28, 'x') == false);
-    SSF_ASSERT(_SSFFSUTSlotModDecodes(34, 'x') == false);
-    SSF_ASSERT(_SSFFSUTSlotModDecodes(27, 'x'));
+    SSF_ASSERT(_SSFFSUTSlotModDecodes(24, 0) == false);
+    SSF_ASSERT(_SSFFSUTSlotModDecodes(24, '/') == false);
+    SSF_ASSERT(_SSFFSUTSlotModDecodes(27, ' ') == false);
+    SSF_ASSERT(_SSFFSUTSlotModDecodes(32, 'x') == false);
+    SSF_ASSERT(_SSFFSUTSlotModDecodes(38, 'x') == false);
+    SSF_ASSERT(_SSFFSUTSlotModDecodes(31, 'x'));
 
     /* Data placement */
     SSF_ASSERT(_SSFFSUTSlotPlaceDecodes(0, SSF_FS_HEADER_REGION, 0));
@@ -363,7 +377,7 @@ static void _SSFFSUTSlotCodec(void)
     _SSFFSUTFixCRC(buf, SSF_FS_SLOT_SIZE);
     SSF_ASSERT(_SSFFSSlotDecodeForTest(buf, sizeof(buf), &out) == false);
     _SSFFSSlotEncodeForTest(&slot, buf, sizeof(buf));
-    buf[12] = 1;
+    buf[16] = 1;
     _SSFFSUTFixCRC(buf, SSF_FS_SLOT_SIZE);
     SSF_ASSERT(_SSFFSSlotDecodeForTest(buf, sizeof(buf), &out) == false);
 
@@ -454,7 +468,7 @@ static void _SSFFSUTPutHeader(uint16_t i, uint32_t generation, uint32_t eraseCou
 /* --------------------------------------------------------------------------------------------- */
 /* Places a one-extent file (slot 0 and 64 data bytes) directly in sector i.                     */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSUTPutFile(uint16_t i, const char *nameStr, uint32_t sequence)
+static void _SSFFSUTPutFile(uint16_t i, const char *nameStr, uint64_t sequence)
 {
     SSFFSSlot_t slot;
     uint8_t *sector = &_ssfFSUTMem[(size_t)i * SSF_FS_SECTOR_SIZE];
@@ -464,7 +478,7 @@ static void _SSFFSUTPutFile(uint16_t i, const char *nameStr, uint32_t sequence)
     slot.sequence = sequence;
     slot.offset = (uint16_t)(SSF_FS_SECTOR_SIZE - 64u);
     slot.length = 64;
-    memset(&sector[slot.offset], (int)sequence, slot.length);
+    memset(&sector[slot.offset], (int)(uint8_t)sequence, slot.length);
     slot.extCRC = SSFCRC32(&sector[slot.offset], slot.length, SSF_CRC32_INITIAL);
     slot.fileCRC = slot.extCRC;
     memcpy(slot.name, nameStr, strlen(nameStr));
@@ -841,7 +855,7 @@ static uint16_t _SSFFSUTAddData(uint16_t i, const uint8_t *data, size_t len)
 /* Places a file version of len bytes (byte j = fill + j) as nExt extents in sectors[], with    */
 /* the given whole-file CRC, or the right one if fileCRCOpt is NULL.                             */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSUTAddFileEx(const char *nameStr, uint32_t sequence, size_t len, uint8_t fill,
+static void _SSFFSUTAddFileEx(const char *nameStr, uint64_t sequence, size_t len, uint8_t fill,
                               uint8_t nExt, const uint16_t *sectors, const uint32_t *fileCRCOpt)
 {
     static uint8_t data[SSF_FS_MAX_FILE_SIZE];
@@ -874,7 +888,7 @@ static void _SSFFSUTAddFileEx(const char *nameStr, uint32_t sequence, size_t len
 /* --------------------------------------------------------------------------------------------- */
 /* Places a one-extent file version in sector i.                                                 */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSUTAddFile(uint16_t i, const char *nameStr, uint32_t sequence, size_t len)
+static void _SSFFSUTAddFile(uint16_t i, const char *nameStr, uint64_t sequence, size_t len)
 {
     _SSFFSUTAddFileEx(nameStr, sequence, len, (uint8_t)sequence, 1, &i, NULL);
 }
@@ -882,7 +896,7 @@ static void _SSFFSUTAddFile(uint16_t i, const char *nameStr, uint32_t sequence, 
 /* --------------------------------------------------------------------------------------------- */
 /* Places a tombstone in sector i.                                                               */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSUTAddTomb(uint16_t i, const char *nameStr, uint32_t sequence)
+static void _SSFFSUTAddTomb(uint16_t i, const char *nameStr, uint64_t sequence)
 {
     SSFFSSlot_t slot;
 
@@ -2159,7 +2173,7 @@ static void _SSFFSUTReclaimStep(void)
     SSFFSStat_t stat2;
     SSFFSHeader_t hdr;
     const SSFFSEntry_t *ent;
-    uint32_t seq[4];
+    uint64_t seq[4];
     uint64_t programs;
     uint64_t erases;
     uint64_t programs2;
@@ -5196,6 +5210,89 @@ static void _SSFFSUTModel(void)
     _SSFFSUTModelRun(1500u, 1u, 0xc2b2ae35ul, 5u, false);
     _SSFFSUTModelRun(1500u, 3u, 0x27d4eb2ful, 2u, true);
 }
+
+#define SSF_FS_UT_SEQ_MAX (0xffffffffffffffffull)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests 64-bit sequences (S07, AD02): ordering past 2^32, and the ceiling: no record is     */
+/* ever written with 2^64 - 1, so WriteFile and Remove fail DEVICE with no flash activity there. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTSequence64(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSSlot_t slot;
+    const SSFFSEntry_t *ent;
+    uint64_t programs;
+    uint64_t erases;
+    uint64_t programs2;
+    uint64_t erases2;
+
+    /* Past 2^32: the newer version wins, the next write continues from it */
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "f", 5, 10);
+    _SSFFSUTAddFile(1, "f", 0x100000005ull, 20);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckSize(&vol, "f", 20, SSF_FS_OUTCOME_OK);
+    ent = _SSFFSUTEntry(&vol, "f");
+    SSF_ASSERT((ent->current.sequence == 0x100000005ull) && (ent->previous.sequence == 5u));
+    SSF_ASSERT(vol.nextSequence == 0x100000006ull);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "g", 30, 3, SSF_FS_OUTCOME_OK));
+    ent = _SSFFSUTEntry(&vol, "g");
+    SSF_ASSERT(ent->current.sequence == 0x100000006ull);
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(ent->current.ext[0].sector,
+                                                        ent->current.ext[0].slot),
+                                        SSF_FS_SLOT_SIZE, &slot));
+    SSF_ASSERT(slot.sequence == 0x100000006ull);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckSize(&vol, "f", 20, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "g", 30, 3, SSF_FS_OUTCOME_OK);
+    SSF_ASSERT(vol.nextSequence == 0x100000007ull);
+    SSFFSUnmount(&vol);
+
+    /* Ceiling: 2^64 - 2 is the last sequence written */
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "f", 1, 10);
+    _SSFFSUTAddTomb(1, "zz", SSF_FS_UT_SEQ_MAX - 2u);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    SSF_ASSERT(vol.nextSequence == (SSF_FS_UT_SEQ_MAX - 1u));
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "f", 20, 4, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTEntry(&vol, "f")->current.sequence == (SSF_FS_UT_SEQ_MAX - 1u));
+    SSF_ASSERT(vol.nextSequence == SSF_FS_UT_SEQ_MAX);
+
+    /* At the ceiling: changes fail with no flash activity; everything else works */
+    _SSFFSUTOps(&programs, &erases);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "f", 20, 5, SSF_FS_OUTCOME_DEVICE) == false);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "n", 20, 5, SSF_FS_OUTCOME_DEVICE) == false);
+    outcome = SSF_FS_OUTCOME_MAX;
+    SSF_ASSERT((SSFFSRemove(&vol, "f", &outcome) == false) &&
+               (outcome == SSF_FS_OUTCOME_DEVICE));
+    _SSFFSUTOps(&programs2, &erases2);
+    SSF_ASSERT((programs2 == programs) && (erases2 == erases));
+    _SSFFSUTCheckRead(&vol, "f", 20, 4, SSF_FS_OUTCOME_OK);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "f", 20, 4, SSF_FS_OUTCOME_UNCHANGED));
+    outcome = SSF_FS_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSRemove(&vol, "none", &outcome) && (outcome == SSF_FS_OUTCOME_NOT_FOUND));
+    SSF_ASSERT(SSFFSReclaim(&vol, NULL, &outcome));
+    SSF_ASSERT(_SSFFSCheckForTest(&vol));
+
+    /* The same after Mount */
+    _SSFFSUTRemount(&vol);
+    SSF_ASSERT(vol.nextSequence == SSF_FS_UT_SEQ_MAX);
+    _SSFFSUTCheckRead(&vol, "f", 20, 4, SSF_FS_OUTCOME_OK);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "f", 20, 5, SSF_FS_OUTCOME_DEVICE) == false);
+    SSFFSUnmount(&vol);
+
+    /* A record already at 2^64 - 1 (crafted) also stops changes */
+    _SSFFSUTFormatted();
+    _SSFFSUTAddFile(0, "f", 1, 10);
+    _SSFFSUTAddTomb(1, "zz", SSF_FS_UT_SEQ_MAX);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    SSF_ASSERT(vol.nextSequence == SSF_FS_UT_SEQ_MAX);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "f", 20, 5, SSF_FS_OUTCOME_DEVICE) == false);
+    _SSFFSUTCheckSize(&vol, "f", 10, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+}
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -5217,6 +5314,7 @@ void SSFFSUnitTest(void)
 #if SSF_FS_UT_STD
     _SSFFSUTMountBasic();
     _SSFFSUTMountVersions();
+    _SSFFSUTSequence64();
 #endif
 #if SSF_FS_UT_SECTORS_12 && SSF_FS_UT_FILES_32 && SSF_FS_UT_FILE_12K
     _SSFFSUTMountTomb();

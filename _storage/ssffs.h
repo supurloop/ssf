@@ -63,7 +63,7 @@ extern "C" {
 #define SSF_FS_OBSOLETE_OFFSET(c) \
     ((2u * SSF_FS_HEADER_PROG_SIZE) + ((uint32_t)(c) * SSF_FS_PROGRAM_UNIT))
 #define SSF_FS_HEADER_REGION (2u * (SSF_FS_HEADER_PROG_SIZE + SSF_FS_PROGRAM_UNIT))
-#define SSF_FS_SLOT_SIZE (39u)                  /* Encoded slot, CRC included */
+#define SSF_FS_SLOT_SIZE (43u)                  /* Encoded slot, CRC included */
 #define SSF_FS_SLOT_PROG_SIZE SSF_FS_ROUND_UP_PU(SSF_FS_SLOT_SIZE)
 #define SSF_FS_SLOT_REGION (SSF_FS_SLOT_PROG_SIZE + SSF_FS_PROGRAM_UNIT)  /* + status unit */
 #define SSF_FS_HEADER_FLAG_ENCRYPTED (0x01u)
@@ -134,7 +134,7 @@ typedef struct
     uint8_t flags;
     uint8_t extIndex;
     uint8_t extCount;
-    uint32_t sequence;
+    uint64_t sequence;                 /* Never 2^64 - 1 when written (S07) */
     uint16_t offset;
     uint16_t length;
     uint32_t extCRC;
@@ -167,21 +167,22 @@ typedef struct
 /* One complete file version in the RAM index (D48) */
 typedef struct
 {
-    uint32_t sequence;
+    uint64_t sequence;
     uint16_t length;                   /* Stored bytes, SIV tag included when encrypted */
     uint8_t extCount;
     SSFFSLoc_t ext[SSF_FS_MAX_EXTENTS];
 } SSFFSVersion_t;
 
-/* RAM index entry: a live file and/or a tombstone still needed (D79) */
+/* RAM index entry: a live file and/or a tombstone still needed (D79); 64-bit fields first so */
+/* alignment adds no padding                                                                  */
 typedef struct
 {
-    char name[SSF_FS_NAME_MAX_LEN + 1];
-    uint8_t flags;
     SSFFSVersion_t current;
     SSFFSVersion_t previous;
-    uint32_t tombSequence;
+    uint64_t tombSequence;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
     SSFFSLoc_t tomb;
+    uint8_t flags;
 } SSFFSEntry_t;
 
 /* Per-sector state */
@@ -199,8 +200,8 @@ typedef struct
 typedef struct
 {
     void *ctx;
+    uint64_t nextSequence;             /* 2^64 - 1: no write or remove possible (S07) */
     uint32_t generation;
-    uint32_t nextSequence;
     uint16_t sectorCount;
     uint16_t activeSector;
     bool encrypted;

@@ -75,7 +75,7 @@ encryption; no heap.
   | `BUF_TOO_SMALL` | `ReadFile` (false) | Nothing copied; `*readLen` is the file size |
   | `CORRUPT` | `ReadFile` (false) | File content lost; other files unaffected |
   | `AUTH_FAIL` | `ReadFile` (false) | Encrypted file failed authentication; buffer zeroed |
-  | `DEVICE` | `Format`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included) |
+  | `DEVICE` | `Format`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included); `WriteFile`, `Remove`: or the 64-bit write counter is used up (nothing written; read the files, format) |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header |
   | `MISMATCH` | `Mount` (false) | Formatted with another geometry or format version |
   | `MISMATCH` | `Format` (false) | Format generation counter exhausted |
@@ -168,7 +168,7 @@ sectors  >= 1 + ceil((sum of all files + largest file + overhead) / D)
 overhead  = R x (number of files + 2), plus 16 bytes per file on encrypted volumes,
             plus each file's padding to SSF_FS_PROGRAM_UNIT
 D         = SSF_FS_SECTOR_SIZE - H - R - SSF_FS_MIN_EXTENT
-H, R      = 74 and 40 bytes at SSF_FS_PROGRAM_UNIT 1; 128 and 64 at 16 (sector header, record)
+H, R      = 74 and 44 bytes at SSF_FS_PROGRAM_UNIT 1; 128 and 64 at 16 (sector header, record)
 ```
 
 Then confirm on the host: load the worst-case files into an `ssffssim` volume and check that
@@ -352,9 +352,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 1 KB here plus its dependencies.
 - Peak stack excludes the port's program call; with `ssffssim` as the port it is 1.3–2.5 KB.
-- `SSFFSVol_t` is caller-owned: about 24 + 84 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
-  bytes with default sizes, plus 72 with encryption and a mutex with thread support (760 B to
-  3.2 KB).
+- `SSFFSVol_t` is caller-owned: about 40 + 96 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
+  bytes with default sizes, plus 72 with encryption and a mutex with thread support (870 B to
+  3.7 KB).
 
 <a id="api-summary"></a>
 

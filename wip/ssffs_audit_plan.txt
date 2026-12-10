@@ -1,0 +1,161 @@
+SSFFS AUDIT FIX PLAN
+===============================================================================
+Date    : 2026-12-10
+Source  : wip/ssffs_audit.txt (commit 4896344): S01..S07, I01..I06.
+Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs_ut.c that
+          fails on the current code, then the fix, then a spot check with the ssffs-p1
+          binary (ssffs unit test only, PU 1) and the main build's ssffs at PU 16 only
+          when asked. Full suites only when asked. The ssffs test budget may rise if a
+          test needs it. Every fix except A00 keeps the on-flash format. Step numbers never change;
+          done steps are marked in place.
+Status  : A00 done (uncommitted). All decisions taken (AD01..AD04). Next step: A01.
+
+Decisions (asked one at a time)
+-------------------------------
+  AD01  S02: how ssffs handles a read that fails during Mount and tombstone release.
+        (a) Porting contract only: READ retries transient errors itself and returns false
+            only for persistent ones (doc change, no code).
+        (b) (a) plus ssffs retries a failed slot read once in the decision paths (Mount
+            scan and resolve, ReleaseTombs, ReleaseVictim, AdjustLive).
+        (c) (b) plus Mount marks a sector with an unread slot as "suspect": reclaim copies
+            everything readable from it and never erases it until a clean rescan.
+        DECIDED 2026-12-10: (a), contract only. No ssffs code change for S02; the porting
+        section states that READ must retry transient errors and return false only for
+        persistent ones, and why (a false read can make ssffs drop and later erase a
+        healthy file, or release a tombstone early).
+  AD02  S07: what happens when the sequence reaches 0xFFFFFFFF.
+        (a) Writes and removes fail with an outcome (existing DEVICE, or a new one) telling
+            the app to reformat; reads keep working.
+        (b) Compile-time bound on SSF_FS_MAX_SECTORS x SSF_FS_SECTOR_SIZE so the limit is
+            unreachable within rated endurance.
+        (c) Document the limit only.
+        DECIDED 2026-12-10: 64-bit sequence numbers (on-flash slot 39 -> 43 bytes) plus the
+        (a) guard: at 0xFFFFFFFFFFFFFFFF, WriteFile and Remove fail with DEVICE, reads keep
+        working. ssffs never shipped: no backward compatibility, no migration, and
+        SSF_FS_FORMAT_VERSION stays 1. Done first (A00) so later tests craft slots in the
+        new layout.
+  AD03  Test infrastructure: transient read faults for A03, A04, A05 tests.
+        (a) Add to ssffssim: fail the Nth read that covers an offset, and flip a bit in the
+            Nth read that covers an offset (API + ssffssim.md + ssffssim_ut).
+        (b) Test-only wrapper port inside ssffs_ut.c (needs SSF_FS_ENABLE_STORAGE_SIM 0 in
+            a separate test build).
+        DECIDED 2026-12-10: (a), extend ssffssim. Done as the first part of A02, before
+        its ssffs test.
+  AD04  S01 test reach: the failure only shows on the write after the failed relocation.
+        Keep the test to the proven case (fail each op of a relocating write, then check
+        index, read and next write), or sweep every op of every write over a workload.
+        DECIDED 2026-12-10: both. The proven case as the focused test, plus a smaller
+        sweep (fewer writes, several files, removes) covering tombstone moves and release
+        victims, with the same checks after each failed op.
+
+Steps
+-----
+  A00  S07: 64-bit sequence numbers (AD02). Before A01. Format version stays 1.
+       DONE 2026-12-10 (uncommitted). Result:
+       - Tests: _SSFFSUTSlotCodec (43-byte pinned image, independently derived with zlib
+         CRC-32, which reproduces the old pin; round trips past 2^32; offsets moved),
+         new _SSFFSUTSequence64 (past 2^32; ceiling at 2^64 - 2; crafted record at
+         2^64 - 1). Failed on the old code (ssffs_ut.c:280), pass now. ssffs-p1 9.5 s,
+         same as before (budget note: already over 5 s before A00).
+       - Code: as A00.4, except GETU64 is a local _SSFFSGetU64 in ssffs.c (ssf.h, shared,
+         untouched; ssffsr does the same). SSFFSVol_t: nextSequence moved after ctx.
+       - Stack: the larger slot made gcc stop inlining _SSFFSMountIndex into SSFFSMount
+         (Mount +256 B at min). Fixed with SSF_NOINLINE on _SSFFSMountSectors,
+         _SSFFSMountLayout, _SSFFSMountLive (their frames are no longer live under
+         MountIndex).
+       - Cortex-M4 -Os (ranges.py on a scratch clone, before -> after), ssffs only:
+           flash  min 11,393 -> 11,789   default 11,477 -> 11,853   max 12,443 -> 12,811
+           stack  min 1,328 -> 1,360     default 1,344 -> 1,376     max 2,512 -> 2,512
+           Mount  min 604 -> 668         default 1,236 -> 1,252     max 2,488 -> 2,320
+           SSFFSVol_t 760 -> 872 (min), 3,300 -> 3,696 (max); entry 84 -> 96 B.
+       - Docs: ssffs.md R 44 at PU 1, SSFFSVol_t formula 40 + 96 x files + 16 x sectors
+         (870 B to 3.7 KB), DEVICE row; flash (11-12 KB) and stack (0.8-2.5 KB) ranges
+         unchanged at their resolution; doccheck passes. fs_plan.txt D24 and D74 amended.
+       - Not run: the main binary (PU 16 ssffs + full suite), cross builds.
+       A00.1 Layout (D74 amended; contiguous field chosen 2026-12-10 over appending the
+             high word). Slot 39 -> 43 bytes; sequence u64 LE at 4..11; the
+             fields after it move up 4: offset 12, length 14, extCRC 16, fileCRC 20,
+             name 24..38, CRC 39..42 (over bytes 0..38). SSF_FS_SLOT_SIZE 43.
+             Slot region by program unit: 1: 40->44, 2: 42->46, 4: 44->48, 8: 48->56,
+             16: 64 (unchanged). SSF_FS_EXTENT_MAX_LEN shrinks by the same; the extent
+             count limit (SSF_FS_MAX_EXTENTS) is unchanged at the defaults.
+       A00.2 Ceiling rule. Mount: next = max sequence on flash + 1, or 2^64 - 1 if the max
+             is already 2^64 - 1. A write or remove that would use 2^64 - 1 fails with
+             DEVICE before any flash activity, so the last sequence ever written is
+             2^64 - 2 and no two records share one. Unaffected at the ceiling: reads, Size,
+             ListNext, Stat, Reclaim (relocation keeps sequences), UNCHANGED writes, and
+             Remove of a missing file (NOT_FOUND).
+       A00.3 Tests first (ssffs_ut.c), failing on the current code:
+             - Pinned slot image rebuilt at 43 bytes for a known slot whose sequence is
+               0x0102030405060708, bytes and CRC derived by hand from the layout, not by
+               running the encoder.
+             - Codec round trip at 2^32, 2^63 and 2^64 - 1; bit-flip loop over 43 bytes.
+             - Helpers that poke slot bytes at fixed offsets (_SSFFSUTSlotPlaceDecodes:
+               8/10/12..19 -> 12/14/16..23, and any others found) and the image builders'
+               sequence parameters (_SSFFSUTPutFile, _SSFFSUTAddFileEx, _SSFFSUTAddFile,
+               _SSFFSUTAddTomb: uint32_t -> uint64_t).
+             - Mount past 2^32: file at 2^32 + 5 and an older version at 5; the newer
+               wins; the next write's slot decodes with 2^32 + 6.
+             - Ceiling: a tombstone of another name at 2^64 - 3: one write OK (2^64 - 2);
+               the next WriteFile and a Remove return DEVICE with no program or erase
+               (sim counters); reads and an UNCHANGED write still work; Reclaim still
+               works; after remount the same.
+       A00.4 Code (ssffs.c / ssffs.h): encode/decode with SSF_PUTU64LE / GETU64LE (add
+             GETU64LE to ssf.h if missing, beside PUTU64LE); uint64_t for
+             SSFFSSlot_t.sequence, SSFFSVersion_t.sequence, SSFFSEntry_t.tombSequence,
+             SSFFSMountScratch_t.bound, SSFFSVol_t.nextSequence and MountLayout's maxSeq;
+             reorder SSFFSEntry_t / SSFFSVersion_t fields so 8-byte alignment adds no
+             padding (target +12 B per entry, not +20); the ceiling check in WriteFile and
+             Remove; the 0xfffffffful sequence checks replaced.
+       A00.5 Check: ssffs-p1 (PU 1). PU 16 slot size does not change; the main binary
+             (full suite) only when asked.
+       A00.6 Docs: ssffs.md sizing R (44 at PU 1, 64 at 16), SSFFSVol_t size formula and
+             resources figures remeasured (stack-usage / codesize tools), DEVICE row and
+             WriteFile/Remove returns: "or the sequence space is used up: read the files,
+             format"; fs_plan.txt D24 and D74 amended (64-bit, why, the ceiling rule).
+  A01  S01: relocation program failure leaves the index on the failed copy (HIGH).
+       Test: snapshot a volume whose next write of "b" relocates "a"; for each op k of
+       that write, SSFFSSimFailAt(k); on DEVICE: _SSFFSCheckForTest passes, ReadFile("a")
+       is intact, further writes succeed, remount agrees. Fails today (CORRUPT, then the
+       assert at ssffs.c:2254).
+       Fix: _SSFFSReclaimSector copies into a local SSFFSLoc_t and assigns
+       ent->current.ext[x] only on OK (as the tombstone path does).
+       Decision: AD04.
+  A02  S03: Mount extent pass must check extCount/extIndex (MEDIUM).
+       Test: crafted CRC-valid slot (same name and sequence, extIndex 254 / extCount 255)
+       readable only from the extent pass on; Mount must ignore it (no write past ext[]).
+       Fix: in the extent pass also require slot.extCount == ver->extCount.
+       Decision: AD03 (needs a read that fails once).
+  A03  S04: unreadable slot understates liveBytes; WriteExtent has no room check (LOW).
+       Test: remount with the _SSFFSMountLive read of a large file's slot failing; writes
+       must go on without an assert and _SSFFSCheckForTest must hold after reclaim.
+       Fix: count an unreadable extent as SSF_FS_EXTENT_MAX_LEN on add (and correct the
+       comment at ssffs.c:1153); _SSFFSWriteExtent fails (no program) if the record does
+       not fit above the slot table.
+       Decision: AD03.
+  A04  S05: relocation copy not checked against the extent CRC (LOW). After A01.
+       Test: flip a bit in the copy-pass read during a relocation; the write returns
+       DEVICE (or relocation is retried), "a" stays readable, remount agrees.
+       Fix: CRC the bytes as WriteExtent copies them; on mismatch fail the step without
+       updating the index or erasing the victim.
+       Decision: AD03.
+  A05  S06: crafted slot overlapping the slot table (LOW).
+       Test: the probe23 case (slot whose offset is its own slot position); Mount, Stat
+       and writes must not trap.
+       Fix: MountLayout treats a slot whose data overlaps the slot table up to and
+       including that slot as lost.
+  A06  S02: transient read failures during Mount and tombstone release (MEDIUM).
+       Per AD01 (contract only): no test, no code. The doc text lands with A09; the audit
+       marks S02 "ADDRESSED BY CONTRACT", not FIXED.
+  A07  S07: sequence saturation (LOW).
+       Done by A00 (AD02); this step only marks S07 FIXED in the audit.
+  A08  I05: _SSFFSReadVersion checks each re-read slot's name, sequence and extIndex
+       (CORRUPT on mismatch). Test: index pointed at another file's slot (test hook or
+       the A01 state on the old code) gives CORRUPT.
+  A09  Docs (ssffs.md): I01 fallback wording; I02 deletion not protected, never retry
+       Mount without the key after KEY; I03 deterministic encryption shows equal
+       versions; AD01 porting contract text; AD02 limit text.
+  A10  Close-out: mark S01..S07 FIXED in ssffs_audit.txt; ssffs-p1 and PU 16 ssffs runs,
+       full suite and cross runs only if asked.
+
+  Not planned: I04 (Mount time with crafted flash) unless asked.

@@ -56,6 +56,7 @@
 #define SSF_FS_NO_SECTOR (0xffffu)
 #define SSF_FS_SECTOR_CAP (SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION)
 #define SSF_FS_TOMB_REGION (2u * SSF_FS_SLOT_REGION)   /* A tombstone and its copy (D97) */
+#define SSF_FS_SEQ_CEILING (0xffffffffffffffffull)   /* Never written; next == it: read only */
 
 #if SSF_FS_MAX_EXTENTS > 32u
 #error SSF_FS_MAX_EXTENTS (derived from the options) must be at most 32.
@@ -74,7 +75,7 @@ typedef struct
 /* Mount scratch for one index entry while its versions are resolved (D81) */
 typedef struct
 {
-    uint32_t bound;                    /* Only sequences below this are candidates */
+    uint64_t bound;                    /* Only sequences below this are candidates */
     uint32_t fileCRC;
     uint32_t mask;                     /* Extents collected */
     bool hasBound;
@@ -164,6 +165,14 @@ static void _SSFFSPutU16(uint8_t *bufOut, uint16_t v)
 static uint16_t _SSFFSGetU16(const uint8_t *p)
 {
     return (uint16_t)((uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the little endian 64-bit value at p.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static uint64_t _SSFFSGetU64(const uint8_t *p)
+{
+    return (uint64_t)SSF_GETU32LE(p) | ((uint64_t)SSF_GETU32LE(&p[4]) << 32);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -266,14 +275,14 @@ static void _SSFFSSlotEncode(const SSFFSSlot_t *slot, uint8_t *bufOut, size_t bu
     bufOut[1] = slot->flags;
     bufOut[2] = slot->extIndex;
     bufOut[3] = slot->extCount;
-    SSF_PUTU32LE(&bufOut[4], slot->sequence);
-    _SSFFSPutU16(&bufOut[8], slot->offset);
-    _SSFFSPutU16(&bufOut[10], slot->length);
-    SSF_PUTU32LE(&bufOut[12], slot->extCRC);
-    SSF_PUTU32LE(&bufOut[16], slot->fileCRC);
+    SSF_PUTU64LE(&bufOut[4], slot->sequence);
+    _SSFFSPutU16(&bufOut[12], slot->offset);
+    _SSFFSPutU16(&bufOut[14], slot->length);
+    SSF_PUTU32LE(&bufOut[16], slot->extCRC);
+    SSF_PUTU32LE(&bufOut[20], slot->fileCRC);
     nameLen = strlen(slot->name);
-    memcpy(&bufOut[20], slot->name, nameLen);
-    SSF_PUTU32LE(&bufOut[35], SSFCRC32(bufOut, 35u, SSF_CRC32_INITIAL));
+    memcpy(&bufOut[24], slot->name, nameLen);
+    SSF_PUTU32LE(&bufOut[39], SSFCRC32(bufOut, 39u, SSF_CRC32_INITIAL));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -289,12 +298,12 @@ static bool _SSFFSSlotDecode(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slo
     SSF_REQUIRE(slotOut != NULL);
 
     if (buf[0] != SSF_FS_SLOT_MAGIC) return false;
-    if (SSF_GETU32LE(&buf[35]) != SSFCRC32(buf, 35u, SSF_CRC32_INITIAL)) return false;
+    if (SSF_GETU32LE(&buf[39]) != SSFCRC32(buf, 39u, SSF_CRC32_INITIAL)) return false;
 
     /* Name: zero padding only after the first NUL */
     for (i = 0; i < SSF_FS_NAME_MAX_LEN; i++)
     {
-        if (buf[20 + i] == 0) isEnd = true;
+        if (buf[24 + i] == 0) isEnd = true;
         else if (isEnd) return false;
     }
 
@@ -302,12 +311,12 @@ static bool _SSFFSSlotDecode(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slo
     slotOut->flags = buf[1];
     slotOut->extIndex = buf[2];
     slotOut->extCount = buf[3];
-    slotOut->sequence = SSF_GETU32LE(&buf[4]);
-    slotOut->offset = _SSFFSGetU16(&buf[8]);
-    slotOut->length = _SSFFSGetU16(&buf[10]);
-    slotOut->extCRC = SSF_GETU32LE(&buf[12]);
-    slotOut->fileCRC = SSF_GETU32LE(&buf[16]);
-    memcpy(slotOut->name, &buf[20], SSF_FS_NAME_MAX_LEN);
+    slotOut->sequence = _SSFFSGetU64(&buf[4]);
+    slotOut->offset = _SSFFSGetU16(&buf[12]);
+    slotOut->length = _SSFFSGetU16(&buf[14]);
+    slotOut->extCRC = SSF_GETU32LE(&buf[16]);
+    slotOut->fileCRC = SSF_GETU32LE(&buf[20]);
+    memcpy(slotOut->name, &buf[24], SSF_FS_NAME_MAX_LEN);
     return _SSFFSIsSlotValid(slotOut);
 }
 
@@ -734,9 +743,11 @@ static uint32_t _SSFFSGapBottom(SSFFSVol_t *vol, uint16_t i, uint32_t start, uin
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Classifies every sector (D80); returns OK or the reason the volume cannot be mounted.         */
+/* Classifies every sector (D80); returns OK or the reason the volume cannot be mounted. Never   */
+/* inlined, like _SSFFSMountLayout and _SSFFSMountLive: their frames must not be live under      */
+/* _SSFFSMountIndex (Mount stack).                                                               */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uint8_t *keyOpt)
+static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uint8_t *keyOpt)
 {
     SSFFSHeader_t hdr;
     SSFFSSector_t *sec;
@@ -805,13 +816,13 @@ static SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uint8_t *keyOpt)
 /* --------------------------------------------------------------------------------------------- */
 /* Finds each data sector's slot count and data bottom, the next sequence and the active sector. */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSMountLayout(SSFFSVol_t *vol)
+static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
 {
     uint8_t body[SSF_FS_SLOT_PROG_SIZE];
     uint8_t status[SSF_FS_PROGRAM_UNIT];
     SSFFSSlot_t slot;
     SSFFSSector_t *sec;
-    uint32_t maxSeq = 0;
+    uint64_t maxSeq = 0;
     uint32_t pos;
     uint16_t i;
     uint16_t k;
@@ -866,7 +877,7 @@ static void _SSFFSMountLayout(SSFFSVol_t *vol)
                                               sec->dataBottom);
         }
     }
-    vol->nextSequence = (maxSeq < 0xfffffffful) ? (maxSeq + 1u) : maxSeq;
+    vol->nextSequence = (maxSeq < SSF_FS_SEQ_CEILING) ? (maxSeq + 1u) : SSF_FS_SEQ_CEILING;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1178,7 +1189,7 @@ static void _SSFFSAdjustLive(SSFFSVol_t *vol, const SSFFSVersion_t *ver, bool is
 /* --------------------------------------------------------------------------------------------- */
 /* Sets liveBytes from the index: current versions and needed tombstones.                        */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSMountLive(SSFFSVol_t *vol)
+static SSF_NOINLINE void _SSFFSMountLive(SSFFSVol_t *vol)
 {
     SSFFSEntry_t *ent;
     uint16_t e;
@@ -2688,6 +2699,13 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
         return true;
     }
 
+    /* Sequence space used up (S07): nothing is written; the app reads its files and formats */
+    if (vol->nextSequence == SSF_FS_SEQ_CEILING)
+    {
+        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
+        return false;
+    }
+
     /* Erases the device finished since they were started: header, count, tombstones (D125); a */
     /* failure there excludes that sector and is not this write's outcome                      */
     (void)_SSFFSFinishIdle(vol);
@@ -2745,7 +2763,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     memset(&slot, 0, sizeof(slot));
     memcpy(slot.name, nameStr, strlen(nameStr));
     slot.sequence = vol->nextSequence;
-    if (vol->nextSequence < 0xfffffffful) vol->nextSequence++;
+    vol->nextSequence++;
     slot.extCount = n;
     slot.fileCRC = fileCRC;
     ver.sequence = slot.sequence;
@@ -2873,6 +2891,13 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
         return true;
     }
     ent = &vol->entry[f];
+
+    /* Sequence space used up (S07): nothing is written */
+    if (vol->nextSequence == SSF_FS_SEQ_CEILING)
+    {
+        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
+        return false;
+    }
     (void)_SSFFSFinishIdle(vol);
     result = _SSFFSMakeRoom(vol, 0, true, pieces, &n);
     if (result != SSF_FS_OUTCOME_OK)
@@ -2887,7 +2912,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     slot.flags = SSF_FS_SLOT_FLAG_TOMBSTONE;
     slot.extCount = 1;
     slot.sequence = vol->nextSequence;
-    if (vol->nextSequence < 0xfffffffful) vol->nextSequence++;
+    vol->nextSequence++;
     vol->activeSector = pieces[0].sector;
     if ((_SSFFSOpenSector(vol, pieces[0].sector) == false) ||
         (_SSFFSWriteExtent(vol, pieces[0].sector, &slot, NULL, 0, &loc) == false))

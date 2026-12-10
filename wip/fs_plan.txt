@@ -953,6 +953,12 @@ D24  Sequence scope.
      Recommend (a). 32-bit is enough to never wrap: 32 sectors x 100k erases x ~80 slots
      per sector is about 2.6e8 slot writes over the device's life, well under 4.3e9. DR07's
      wrap handling can be dropped.
+     Amended 2026-12-10 (ssffs_audit S07, ssffs_audit_plan AD02/A00): the 32-bit bound held
+     only near the default geometry (options allow 65,535 sectors of up to 32 KB; ~430 x 4 KB
+     sectors reach 2^32 at 100k cycles), and a saturated counter silently lost writes. The
+     sequence is now 64-bit (D74 amended), so it never runs out. Ceiling rule for a crafted
+     or corrupt record: next = highest + 1, and 2^64 - 1 is never written; at next == 2^64 - 1
+     WriteFile and Remove fail DEVICE with no flash activity, everything else works.
 
 6.5 Remove and stale marking
 
@@ -2168,6 +2174,11 @@ D74  Slot layout (byte offsets; little endian).
      start, offset + length <= sector size; tombstone fields as above. Erased = every byte of
      slot and status 0xFF. Status reads live only when fully 0xFF (DR11).
      Recommend as listed.
+     Amended 2026-12-10 (ssffs_audit S07, ssffs_audit_plan AD02/A00): the sequence is 8 bytes
+     at 4..11 and the fields after it move up 4: data offset 12, data length 14, extent CRC
+     16, whole-file CRC 20, name 24, slot CRC 39 (over bytes 0..38), padding from 43. Slot
+     size 44 / 46 / 48 / 56 / 64 at P = 1 / 2 / 4 / 8 / 16. Format version stays 1 (never
+     shipped).
 
 D75  Format order and interruption.
      APPROVED 2026-12-04: (a), file-free sectors first.

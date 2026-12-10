@@ -1,0 +1,249 @@
+SSFFS: SECURITY AND CORRECTNESS AUDIT
+===============================================================================
+Audit date : 2026-12-10
+Scope      : _storage/ssffs.c / .h, _opt/ssffs_opt.h, against docs/_storage/ssffs.md and the
+             decisions in wip/fs_plan.txt. Code at commit 4896344 (branch mqtt). ssffsr and
+             ssffssim are out of scope (ssffssim used only as the probe port).
+Threat     : Flash contents are untrusted input: power cuts, bit decay, worn cells, failed
+             programs and failed reads at any point; on encrypted volumes, an attacker with
+             flash read/write access. CRCs are integrity checks, not authentication, so a
+             CRC-valid record can be crafted. The app is trusted but can make mistakes.
+             An SSF_REQUIRE / SSF_ASSERT halting on an app mistake is by design; it is a
+             finding when flash content or a device fault can reach one, or when a missing
+             check lets flash content corrupt memory or lose data.
+Method     : Whole-file read of ssffs.c, then a probe program for each candidate, built out of
+             tree against unmodified library sources (PU 1, 4 x 4 KB sectors, ssffssim, or a
+             wrapper port that injects read failures / bit flips; ASan + UBSan for S03).
+             PROVED = reproduced by a probe. No library, test or doc file was changed.
+             Probes (scratch, not kept in the repo): probe1 (S01), probe6 (S02), probe7
+             (S02 tombstone), probe4 (S03), probe5 (S04), probe8 (S05), probe23 (S06, S07).
+Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. None fixed.
+
+Summary
+-------
+  Ordinary operation, power cuts and single-bit decay behave as documented. The defects
+  appear when a program or read fails at the wrong moment, or when a CRC-valid record is
+  crafted. The worst ones: a failed program while reclaim moves a file (S01), or one
+  transient read error during Mount (S02), can halt the device or lose a healthy file.
+
+  Id   Sev     Area             Short
+  S01  high    reclaim          Program failure while relocating a file: index points at the
+                                failed copy; reads CORRUPT, next reclaim halts (assert)
+  S02  medium  read errors      One transient read failure during Mount drops a healthy file;
+                                later reclaim erases it for good
+  S03  medium  memory           Mount pass 2 trusts pass 1's extCount check: crafted slot +
+                                transient read -> heap write past SSFFSVol_t
+  S04  low     accounting       Unreadable slot understates liveBytes; relocation overruns
+                                its destination (asserts in _SSFFSSlotEncode)
+  S05  low     reclaim          Relocation copy is not checked against the extent CRC: one
+                                flipped read bit loses the file, write reports OK
+  S06  low     robustness       Crafted slot whose data overlaps the slot table: negative
+                                active room, SSF_REQUIRE in _SSFFSKeyOf on Stat
+  S07  low     sequence         Sequence saturates at 0xFFFFFFFF; later writes are lost at
+                                remount. D24's "never wraps" bound fails for allowed configs
+  I01  info    encryption       CRC damage, not forgery, forces fallback (rollback by one)
+  I02  info    encryption       Metadata unauthenticated: deletion and keyless downgrade
+  I03  info    encryption       SIV is deterministic: equal versions are visible
+  I04  info    mount            Crafted flash can make Mount quadratic in slot count
+  I05  info    hardening        _SSFFSReadVersion does not check that a re-read slot belongs to
+                                the version
+  I06  info    checked          Areas reviewed with nothing found
+
+===============================================================================
+FINDINGS
+===============================================================================
+
+S01. Program failure during relocation leaves the index on the failed copy      HIGH PROVED
+    Where  : ssffs.c:2223-2226 (_SSFFSReclaimSector), 1790-1792 (_SSFFSWriteExtent),
+             2254 (SSF_ASSERT(sec->liveBytes == 0))
+    Defect : _SSFFSReclaimSector passes &ent->current.ext[x] straight to _SSFFSCopyRecord
+             as locOut. _SSFFSWriteExtent writes locOut (destination sector and slot) before
+             it programs anything. If the slot or data program then fails (port false, or
+             verify mismatch: a worn cell), the index already points at the destination,
+             while the good record is still in the victim. _SSFFSMoveLive is skipped, so
+             the victim keeps the bytes in liveBytes. The tombstone path (2232-2236) uses
+             locals and assigns only on success. The current-extent path does not.
+    Effect : (1) ReadFile of that file returns CORRUPT (or falls back), though its data is
+             intact on flash. (2) The next reclaim of the victim no longer finds that extent
+             in it, copies the rest, then fails SSF_ASSERT(sec->liveBytes == 0). With the
+             assert compiled out, the victim would be erased with the only good copy. (3) If
+             the failed slot read back erased, it is given back (slotCount--). The next
+             record written there is then read as this file's extent; that cross-file read
+             was not reproduced, because in the probe the next write always reclaimed first
+             and hit (2).
+             After the reset, Mount recovers (the source is intact). If the same destination
+             keeps failing, the device can reset in a loop.
+    Case   : probe1: "a" (100 B), "b" (600 B) rewritten; SSFFSSimFailAt(0) on the write
+             whose lazy reclaim relocates "a": WriteFile -> DEVICE; "a" indexed at (1,6), a
+             slot that is not "a"; ReadFile("a") -> CORRUPT; next WriteFile -> "SSF
+             Assertion: ssffs.c:2254". Reproduced at 35 different points in 300 rewrites.
+    Tests  : _SSFFSUTWriteFaults fails every op of a plain write; the reclaim fault test
+             (ssffs_ut.c:2426) fails only the erase. No test fails a relocation program.
+    Fix    : Copy into a local SSFFSLoc_t; assign ent->current.ext[x] only on OK.
+
+S02. A transient read failure during Mount drops a healthy file for good       MEDIUM PROVED
+    Where  : _SSFFSMountIndex 1092, _SSFFSMountResolve 988-1033, _SSFFSIsVersionComplete
+             892; same pattern in _SSFFSReleaseTombs 2078-2084
+    Defect : Mount reads each slot several times (layout, name scan, tombstone pass,
+             candidate pass, extent pass, completeness). Any one read returning false makes
+             the slot count as absent for that decision: the name is never indexed, or the
+             version is judged incomplete and its entry dropped. Once the file is out of the
+             index, its records are dead space, and the next reclaim of its sector erases
+             them. The docs ask the port's READ to return false on "bus error or
+             uncorrectable ECC" and do not say whether transient errors may be reported.
+    Effect : A healthy file disappears after one read glitch at boot (NOT_FOUND, not
+             CORRUPT). Writes that follow destroy it. ReleaseTombs has the same pattern: an
+             older record that fails to read lets its tombstone be released while the
+             record is still on flash (proved). If the tombstone's sector is then erased
+             before the record's, the removed file comes back at the next Mount. That last
+             step was not reproduced: in the probe both shared a sector.
+    Case   : probe6: "a" (300 B) written, remounted with one read of a's slot failing.
+             Failing read 1, 3, 4 or 5 of that slot -> ReadFile("a") NOT_FOUND; 40 writes and
+             a clean remount -> still NOT_FOUND (data erased). Read 0 (layout) and read 2
+             (tombstone pass) are harmless.
+             probe7: "r" removed; one write with r's record unreadable -> tombstone released
+             (TOMB_NEEDED cleared) while the record is still on flash.
+    Fix    : Decision needed. Options: (a) the porting contract says READ retries
+             transient errors and returns false only for persistent ones; (b) ssffs retries
+             a failed slot read (once or N times) before acting on it; (c) Mount marks a
+             sector with an unread slot, and reclaim copies everything readable from it and
+             keeps it until a clean rescan. (a)+(b) is cheap. (c) is the only one that also
+             covers persistent-then-recovered reads.
+
+S03. Mount pass 2 indexes ver->ext[] with an unchecked flash extIndex          MEDIUM PROVED
+    Where  : ssffs.c:1019-1031 (extent pass), relying on 1002 and 1006 (candidate pass)
+    Defect : The candidate pass marks a candidate bad when a slot of the same name and
+             sequence has a different extCount, or extCount > SSF_FS_MAX_EXTENTS. The extent
+             pass then trusts every slot with that sequence: it shifts 1ul << slot.extIndex
+             and writes ver->ext[slot.extIndex]. A slot that failed to read in the candidate
+             pass, but reads in the extent pass, was never checked. extIndex is bounded only
+             by extIndex < extCount <= 255.
+    Effect : Write of 4 bytes up to 254 * 4 B past ext[] (SSF_FS_MAX_EXTENTS = 5 by
+             default), in SSFFSVol_t or past its end; UB shift (exponent up to 254). Needs a
+             CRC-valid crafted slot (attacker with flash access, or a buggy writer) plus one
+             read failure on it in the candidate pass only.
+    Case   : probe4 (ASan + UBSan): 31 small files, then "zzzzzzzzzzzzzzz" (last entry); a
+             crafted slot with that name and sequence, extIndex 254 / extCount 255, length 0;
+             its 4th read fails. "runtime error: shift exponent 254" at 1024;
+             "heap-buffer-overflow WRITE of size 2 ... 328 bytes after 3344-byte region"
+             at 1029.
+    Fix    : In the extent pass also require slot.extCount == ver->extCount (so extIndex <
+             SSF_FS_MAX_EXTENTS), or check slot.extIndex < ver->extCount directly.
+
+S04. Unreadable slot understates liveBytes; relocation overruns its destination  LOW PROVED
+    Where  : _SSFFSAdjustLive 1153-1176; _SSFFSWriteExtent 1784-1789; _SSFFSStepPlan 1344-1358
+    Defect : When AdjustLive(add) cannot read an extent's slot it counts the slot only, not
+             its data. The comment says live "is never understated on add", but here it is
+             understated. StepPlan sizes the destination from liveBytes. _SSFFSWriteExtent
+             lowers dataBottom by the real padded length with no room check, so the copy can
+             run below the slot table (or wrap dataBottom).
+    Effect : In the probe, _SSFFSSlotEncode's SSF_REQUIRE(_SSFFSIsSlotValid) halts (offset
+             below the header region). On a target where the offset stays valid, data is
+             programmed over unused slot positions; a later slot program there fails verify.
+    Case   : probe5: "a" (3000 B); remount with the 9th read of a's slot failing (the one in
+             _SSFFSMountLive); _SSFFSCheckForTest reports the live mismatch; the next
+             writes -> "SSF Assertion: ssffs.c:262".
+    Fix    : On add, count an unreadable extent as SSF_FS_EXTENT_MAX_LEN (overstating is
+             the safe side), and give _SSFFSWriteExtent a room check that fails instead of
+             programming.
+
+S05. Relocation does not check the copied bytes against the extent CRC            LOW PROVED
+    Where  : _SSFFSCopyRecord 2171-2180, _SSFFSWriteExtent 1814-1824 (srcOpt == NULL)
+    Defect : CopyRecord CRCs the source in one read pass, then _SSFFSWriteExtent copies from
+             a second read pass. Program verify compares flash with the second read, so
+             a bit that reads wrong in the copy pass is programmed and verified as
+             correct. Nothing then compares the copy with slot.extCRC before the source
+             sector is erased.
+    Effect : One silent read error (NOR without ECC, read disturb) during reclaim loses the
+             file. The write that triggered the reclaim reports OK. A previous version is a
+             fallback only if one is held outside the victim.
+    Case   : probe8: flip one bit in the first copy-pass read of "a" during the write that
+             relocates it: WriteFile OK; ReadFile("a") CORRUPT; after remount NOT_FOUND.
+    Fix    : CRC the bytes as they are copied (the slot is already programmed first) and on
+             a mismatch fail the step (DEVICE) without updating the index (needs S01's fix)
+             or erasing the victim.
+
+S06. Crafted slot overlapping the slot table: SSF_REQUIRE on Stat                 LOW PROVED
+    Where  : _SSFFSMountLayout 831-858; _SSFFSActiveRoom 1240-1247; _SSFFSKeyOf 1271
+    Defect : _SSFFSIsSlotValid only bounds offset to [header region, sector end). A
+             CRC-valid slot whose data offset lies inside the slot table lowers dataBottom
+             below the end of the table. _SSFFSRoom goes negative. If that sector is
+             active, _SSFFSActiveRoom returns it (< -1) and _SSFFSKeyOf's
+             SSF_REQUIRE(activeRoom >= -1) fails.
+    Effect : Mount succeeds; Stat halts on every boot; a write that reclaims halts as well.
+             The app cannot reformat from inside the halt. Needs a crafted (CRC-valid) slot.
+    Case   : probe23 2: slot "x" at slot index k with offset = its own slot position, sequence
+             above all others: Mount OK (active room -40); SSFFSStat -> "SSF Assertion:
+             ssffs.c:1271".
+    Fix    : In MountLayout treat a slot whose data overlaps [header region, end of slot k]
+             as lost (isLost), or clamp _SSFFSRoom at 0 in _SSFFSActiveRoom.
+
+S07. Sequence saturation silently loses writes; D24's bound is config-dependent   LOW PROVED
+    Where  : _SSFFSMountLayout 852-856, 869; WriteFile 2747-2748; Remove 2889-2890; D24
+    Defect : nextSequence stops at 0xFFFFFFFF. From then on every write and tombstone gets
+             the same sequence. Mount marks two versions with the same sequence as bad
+             (different fileCRC) and treats a write at a tombstone's sequence as deleted.
+             D24's claim that 32 bits never wrap assumes 32 sectors; the options allow 65,535
+             sectors of up to 32 KB, and ~100 slot writes per 4 KB sector-erase at PU 1
+             reaches 2^32 at about 430 sectors x 100k cycles. Any CRC-valid slot with a high
+             sequence (crafted) also pins the counter at once.
+    Effect : Writes report OK, but after the next Mount the second and later saturated
+             writes are lost (the file reverts to the last version below the ceiling, with
+             OLDER_VERSION), and remove + rewrite gives NOT_FOUND.
+    Case   : probe23 3: a tombstone "zz" at sequence 0xFFFFFFFF; write "a" twice (OK, OK);
+             remount: "a" is the original version with OLDER_VERSION. Remove "a", write "a"
+             (OK); remount: NOT_FOUND.
+    Fix    : Decision needed: fail writes and removes once nextSequence reaches the ceiling
+             (a new outcome or DEVICE, telling the app to reformat), and/or a compile-time
+             bound on SSF_FS_MAX_SECTORS x SSF_FS_SECTOR_SIZE, and/or document the limit.
+
+===============================================================================
+INFO
+===============================================================================
+
+I01. Encrypted volumes: CRC damage forces a fallback, so rollback by one version is easy
+    _SSFFSReadFileBody 2609-2619 refuses to fall back on AUTH_FAIL only. Damaging the
+    newest version's CRC (no forgery needed) gives CORRUPT and a fallback to the previous,
+    authentic version (OLDER_VERSION). This is consistent with "replay not protected", but
+    ssffs.md's "a forged version cannot reveal an older one" reads stronger than it is.
+    Doc: say that a damaged newest version still falls back. (From code, not probed.)
+
+I02. Encrypted volumes: metadata is unauthenticated
+    Headers (encrypted flag, KCV) and slots (names, sequences, tombstones) carry CRCs only.
+    An attacker with flash write access can delete a file (crafted tombstone), pin the
+    sequence (S07), or clear the encrypted flag in every header so the volume mounts
+    without a key and reads return tag+ciphertext as data. Doc: add deletion to "Not
+    protected", and in the usage example say never to retry Mount without the key after
+    KEY (alongside "never format on MISMATCH or KEY").
+
+I03. SIV is deterministic
+    The same plaintext under the same name always gives the same stored bytes (that is how
+    UNCHANGED works on encrypted volumes, D16). Anyone reading the flash can see when a file
+    goes back to an earlier value. Not listed under "Not protected".
+
+I04. Mount time with crafted flash
+    _SSFFSMountResolve runs one full slot scan per pass, and each incomplete candidate costs
+    a pass. Flash holding many CRC-valid incomplete versions of one name makes Mount
+    O(slots^2) reads (about 3,200^2 slot reads at 32 x 4 KB, PU 1). Normal flash has at
+    most one incomplete version per name. Not probed.
+
+I05. _SSFFSReadVersion trusts the location
+    It re-reads each extent's slot and checks its length and CRCs, but not that the slot's
+    name, sequence and extIndex match the version. Checking them (as _SSFFSCheckVersion in
+    the test build does) would turn S01-type index errors into CORRUPT instead of a
+    possible cross-file read. Cheap defense in depth.
+
+I06. Looked at, nothing found
+    - Buffer bounds: ReadVersion (at + slot.length <= ver->length, ver->length - tag <=
+      bufSize), ReadStored, IsSame, WriteExtent chunks, SlotDecode name padding, header
+      decode; IsVersionComplete length check before the uint16_t cast.
+    - Mount: shifts and ext[] writes in the candidate path guarded by isBad (only S03's
+      cross-pass gap); MountIndex rounds always make progress or return TOO_MANY_FILES.
+    - Key handling: key never stored; sivKey zeroed by Unmount and failed Mount
+      (SSFCryptSecureZero); CTR state wiped in _SSFFSSrcEnd; plaintext work buffers wiped
+      in WriteFile and IsSame; KCV compared in constant time; key length / presence checks.
+    - AUTH_FAIL and CORRUPT zero the caller's buffer; BUF_TOO_SMALL copies nothing.
+    - Format: generation exhaustion returns MISMATCH; blank sectors before erases; erase
+      counts saturate.
+    - Locking: every public call except Mount/Unmount/Format holds the volume mutex for the
+      whole body, as documented.

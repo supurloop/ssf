@@ -78,7 +78,7 @@ typedef struct SSFPoly1305Context
 
 /* One-shot: compute the Poly1305 tag over msg using the 32-byte one-time key. */
 void SSFPoly1305Mac(const uint8_t *msg, size_t msgLen, const uint8_t *key, size_t keyLen,
-                    uint8_t *tag, size_t tagSize);
+                    uint8_t *tagOut, size_t tagSize);
 
 /* One-shot: true iff the tag over msg equals the 16-byte expectedTag (constant-time). */
 bool SSFPoly1305Verify(const uint8_t *msg, size_t msgLen, const uint8_t *key, size_t keyLen,
@@ -91,7 +91,7 @@ void SSFPoly1305Begin(SSFPoly1305Context_t *ctx, const uint8_t *key, size_t keyL
 void SSFPoly1305Update(SSFPoly1305Context_t *ctx, const uint8_t *msg, size_t msgLen);
 
 /* Incremental: finalize, write the 16-byte tag and zeroise ctx (Begin again before reuse). */
-void SSFPoly1305End(SSFPoly1305Context_t *ctx, uint8_t *tag, size_t tagSize);
+void SSFPoly1305End(SSFPoly1305Context_t *ctx, uint8_t *tagOut, size_t tagSize);
 
 #if SSF_CONFIG_POLY1305_UNIT_TEST == 1
 void SSFPoly1305UnitTest(void);

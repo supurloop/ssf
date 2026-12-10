@@ -59,11 +59,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFPoly1305Mac(msg, msgLen, key, keyLen, tag, tagSize)`](#ssfpoly1305mac) | One-shot tag |
+| [`void SSFPoly1305Mac(msg, msgLen, key, keyLen, tagOut, tagSize)`](#ssfpoly1305mac) | One-shot tag |
 | [`bool SSFPoly1305Verify(msg, msgLen, key, keyLen, expectedTag)`](#ssfpoly1305verify) | One-shot verify, constant time |
 | [`void SSFPoly1305Begin(ctx, key, keyLen)`](#ssfpoly1305begin) | Incremental: start |
 | [`void SSFPoly1305Update(ctx, msg, msgLen)`](#ssfpoly1305update) | Incremental: add data |
-| [`void SSFPoly1305End(ctx, tag, tagSize)`](#ssfpoly1305end) | Incremental: write tag and wipe context |
+| [`void SSFPoly1305End(ctx, tagOut, tagSize)`](#ssfpoly1305end) | Incremental: write tag and wipe context |
 
 ### Definitions
 
@@ -84,7 +84,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ```c
 void SSFPoly1305Mac(const uint8_t *msg, size_t msgLen,
                     const uint8_t *key, size_t keyLen,
-                    uint8_t *tag, size_t tagSize);
+                    uint8_t *tagOut, size_t tagSize);
 ```
 
 Computes the tag of `msg`. Same result as `Begin` + `Update` + `End`.
@@ -95,8 +95,8 @@ Computes the tag of `msg`. Same result as `Begin` + `Update` + `End`.
 | `msgLen` | in | `size_t` | Message length |
 | `key` | in | `const uint8_t *` | One-time key. Non-`NULL`. |
 | `keyLen` | in | `size_t` | Must equal [`SSF_POLY1305_KEY_SIZE`](#ssf-poly1305-key-size) |
-| `tag` | out | `uint8_t *` | Tag. Non-`NULL`. |
-| `tagSize` | in | `size_t` | Size of `tag`. `≥` [`SSF_POLY1305_TAG_SIZE`](#ssf-poly1305-tag-size); 16 bytes are written. |
+| `tagOut` | out | `uint8_t *` | Tag. Non-`NULL`. |
+| `tagSize` | in | `size_t` | Size of `tagOut`. `≥` [`SSF_POLY1305_TAG_SIZE`](#ssf-poly1305-tag-size); 16 bytes are written. |
 
 **Returns:** nothing.
 
@@ -222,7 +222,7 @@ Adds message bytes; any chunking gives the same tag.
 
 ```c
 void SSFPoly1305End(SSFPoly1305Context_t *ctx,
-                    uint8_t *tag, size_t tagSize);
+                    uint8_t *tagOut, size_t tagSize);
 ```
 
 Writes the tag and securely zeroes the context.
@@ -230,8 +230,8 @@ Writes the tag and securely zeroes the context.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctx` | in-out | `SSFPoly1305Context_t *` | Context after `Begin`. Non-`NULL`. |
-| `tag` | out | `uint8_t *` | Tag. Non-`NULL`. |
-| `tagSize` | in | `size_t` | Size of `tag`. `≥` [`SSF_POLY1305_TAG_SIZE`](#ssf-poly1305-tag-size); 16 bytes are written. |
+| `tagOut` | out | `uint8_t *` | Tag. Non-`NULL`. |
+| `tagSize` | in | `size_t` | Size of `tagOut`. `≥` [`SSF_POLY1305_TAG_SIZE`](#ssf-poly1305-tag-size); 16 bytes are written. |
 
 **Returns:** nothing.
 

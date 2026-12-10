@@ -180,7 +180,7 @@ void SSFPoly1305Update(SSFPoly1305Context_t *ctx, const uint8_t *msg, size_t msg
 /* --------------------------------------------------------------------------------------------- */
 /* Incremental API: finalize, emit the 16-byte tag, zeroise the context.                         */
 /* --------------------------------------------------------------------------------------------- */
-void SSFPoly1305End(SSFPoly1305Context_t *ctx, uint8_t *tag, size_t tagSize)
+void SSFPoly1305End(SSFPoly1305Context_t *ctx, uint8_t *tagOut, size_t tagSize)
 {
     uint32_t c;
     uint32_t g0;
@@ -193,7 +193,7 @@ void SSFPoly1305End(SSFPoly1305Context_t *ctx, uint8_t *tag, size_t tagSize)
 
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->magic == SSF_POLY1305_CONTEXT_MAGIC);
-    SSF_REQUIRE(tag != NULL);
+    SSF_REQUIRE(tagOut != NULL);
     SSF_REQUIRE(tagSize >= SSF_POLY1305_TAG_SIZE);
     SSF_REQUIRE(ctx->bufLen < 16u);
 
@@ -245,17 +245,17 @@ void SSFPoly1305End(SSFPoly1305Context_t *ctx, uint8_t *tag, size_t tagSize)
 
     /* Assemble h into 4 x 32-bit LE words and add s, writing the tag as 16 bytes LE. */
     f = ((uint64_t)(ctx->h0 | (ctx->h1 << 26))) + ctx->s0;
-    tag[0]  = (uint8_t)f;       tag[1]  = (uint8_t)(f >> 8);
-    tag[2]  = (uint8_t)(f >> 16); tag[3]  = (uint8_t)(f >> 24);
+    tagOut[0]  = (uint8_t)f;       tagOut[1]  = (uint8_t)(f >> 8);
+    tagOut[2]  = (uint8_t)(f >> 16); tagOut[3]  = (uint8_t)(f >> 24);
     f = (((uint64_t)((ctx->h1 >> 6) | (ctx->h2 << 20))) + ctx->s1) + (f >> 32);
-    tag[4]  = (uint8_t)f;       tag[5]  = (uint8_t)(f >> 8);
-    tag[6]  = (uint8_t)(f >> 16); tag[7]  = (uint8_t)(f >> 24);
+    tagOut[4]  = (uint8_t)f;       tagOut[5]  = (uint8_t)(f >> 8);
+    tagOut[6]  = (uint8_t)(f >> 16); tagOut[7]  = (uint8_t)(f >> 24);
     f = (((uint64_t)((ctx->h2 >> 12) | (ctx->h3 << 14))) + ctx->s2) + (f >> 32);
-    tag[8]  = (uint8_t)f;       tag[9]  = (uint8_t)(f >> 8);
-    tag[10] = (uint8_t)(f >> 16); tag[11] = (uint8_t)(f >> 24);
+    tagOut[8]  = (uint8_t)f;       tagOut[9]  = (uint8_t)(f >> 8);
+    tagOut[10] = (uint8_t)(f >> 16); tagOut[11] = (uint8_t)(f >> 24);
     f = (((uint64_t)((ctx->h3 >> 18) | (ctx->h4 << 8))) + ctx->s3) + (f >> 32);
-    tag[12] = (uint8_t)f;       tag[13] = (uint8_t)(f >> 8);
-    tag[14] = (uint8_t)(f >> 16); tag[15] = (uint8_t)(f >> 24);
+    tagOut[12] = (uint8_t)f;       tagOut[13] = (uint8_t)(f >> 8);
+    tagOut[14] = (uint8_t)(f >> 16); tagOut[15] = (uint8_t)(f >> 24);
 
     /* Zeroise key-derived state. Poly1305 is a one-time MAC -- the context must not be reused. */
     SSFCryptSecureZero(ctx, sizeof(*ctx));
@@ -265,19 +265,19 @@ void SSFPoly1305End(SSFPoly1305Context_t *ctx, uint8_t *tag, size_t tagSize)
 /* Computes the Poly1305 MAC (RFC 7539 Sec. 2.5) via Begin/Update/End.                           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFPoly1305Mac(const uint8_t *msg, size_t msgLen, const uint8_t *key, size_t keyLen,
-                    uint8_t *tag, size_t tagSize)
+                    uint8_t *tagOut, size_t tagSize)
 {
     SSFPoly1305Context_t ctx = {0};
 
     SSF_REQUIRE((msg != NULL) || (msgLen == 0u));
     SSF_REQUIRE(key != NULL);
     SSF_REQUIRE(keyLen == SSF_POLY1305_KEY_SIZE);
-    SSF_REQUIRE(tag != NULL);
+    SSF_REQUIRE(tagOut != NULL);
     SSF_REQUIRE(tagSize >= SSF_POLY1305_TAG_SIZE);
 
     SSFPoly1305Begin(&ctx, key, keyLen);
     SSFPoly1305Update(&ctx, msg, msgLen);
-    SSFPoly1305End(&ctx, tag, tagSize);
+    SSFPoly1305End(&ctx, tagOut, tagSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */

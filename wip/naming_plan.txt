@@ -1,7 +1,7 @@
 SSF naming sweep plan (NM)
 ==========================
 Status     : READY 2026-12-10. Drafted 2026-12-09; NM-00 done (08a3e16). Start condition met
-             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm done. Item numbers are fixed: a finished or dropped
+             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug done. Item numbers are fixed: a finished or dropped
              item is marked in place, never renumbered. Decisions are asked one at a time.
 Rules      : claude.ssf (65db8a8, 08a3e16); no functional change; no new target-specific code;
              plans and audits as .txt in wip/.
@@ -72,6 +72,12 @@ D10 2026-12-10 (ssfrs): a header / doc parameter name that differs from the .c t
 D11 2026-12-10 (ssfsm): the *Task(SSFPortTick_t *nextTimeoutOpt) parameter, read and only
     lowered, is nextTimeoutInOutOpt (R7 strictly; no exemption). Applies to SSFSMTask now and
     to SSFHTTPCTask, SSFMQTTCTask, SSFSNTPCTask in their _net passes. As recommended.
+D12 2026-12-10 (ssftrace): the naming rules cover C function parameters, locals, struct
+    fields and file-scope variables only; function-like macro parameters are out of scope
+    (SSF_TRACE_PUT_BYTES u8Ptr stays). Not as recommended (recommended was to check them
+    with single-letter type parameters T / M exempt; 20 library findings).
+D13 2026-12-10 (ssftrace): backing storage handed to an Init and kept by the object
+    (SSFTraceInit / SSFBFifoInit buffer) is not written by the call: no Out, Direction in.
 D8  One commit per module (source + header + doc; its unit test in Phase B).
     Each commit: Linux build warning-free, namecheck clean for the module,
     tools/doccheck/run.sh on its doc, tools/linkcheck/linkcheck.py. Full ssf
@@ -286,3 +292,9 @@ O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
            doccheck _fsm/README.md and linkcheck pass. Noted, not naming: ssfsm.c lines
            202, 224, 234 were already over 100 columns; the README shows SSFSMTask's
            parameter as SSFSMTimeout_t *, the header as SSFPortTick_t * (same typedef).
+
+  _debug   DONE 2026-12-10 (ssftrace). SSFTraceGetByte data -> dataOut. SSFTraceInit
+           buffer unchanged (D13). Macro parameters out of scope (D12). Checks:
+           namecheck clean (OUT candidate buffer judged, D13); Linux build 0 warnings;
+           gcc -O2 .text of ssftrace.o identical; doccheck docs/_debug/ssftrace.md +
+           _debug/README.md and linkcheck pass.

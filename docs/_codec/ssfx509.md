@@ -167,10 +167,10 @@ file decoder. Signatures: ECDSA P-256 / P-384, RSA PKCS#1 v1.5 and RSA-PSS, Ed25
   [`PEM()`](#ssfx509decodepubkeypem) read a SubjectPublicKeyInfo (`openssl pkey -pubout`) for
   [`SSFX509VerifySignatureKey()`](#ssfx509verifysignaturekey); any supported key type works.
   Private keys are [`ssfpkey`](ssfpkey.md)'s.
-- **Generation is measure-then-write.** Call an encoder with `bufOpt == NULL` for the size, then
+- **Generation is measure-then-write.** Call an encoder with `derOutOpt == NULL` for the size, then
   with a buffer. Encode the TBS (or CSRInfo), sign exactly those bytes, then encode the
   Certificate (or CSR) with the same `params` and the signature. A `true` return is always the
-  complete encoding of `*lenOut` bytes.
+  complete encoding of `*derLenOut` bytes.
 - **Generation parameters.** `NULL` name fields are omitted. `sanDNSNames`, `sanIPAddrs` and the
   `nc*` arrays are `NULL`-terminated and may be `NULL`; `sanIPAddrs` entries are 4 bytes,
   `ncPermittedIPs` / `ncExcludedIPs` 8 (address, mask). Name Constraints are always critical.
@@ -237,12 +237,12 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFX509Parse(der, derLen, cert)`](#ssfx509parse) | Zero-copy parse of a DER certificate |
+| [`bool SSFX509Parse(der, derLen, certOut)`](#ssfx509parse) | Zero-copy parse of a DER certificate |
 | [`bool SSFX509IsValid(cert, nowUnixSec)`](#ssfx509isvalid) | `notBefore <= now <= notAfter` |
 | [`bool SSFX509IsKey*(cert)`](#ssfx509is-helpers) | Key is RSA, P-256, P-384, Ed25519, HSS / LMS, ML-DSA-44 / 65 / 87 |
 | [`bool SSFX509IsSig*(cert)`](#ssfx509is-helpers) | Signature is ECDSA-SHA256 / 384, RSA-PSS-SHA256 / 384, RSA-PKCS1-SHA256 / 384 / 512, Ed25519, HSS / LMS, ML-DSA-44 / 65 / 87 |
-| [`bool SSFX509IsKeySLHDSA(cert, pOutOpt)`](#ssfx509is-helpers) | Key is SLH-DSA; which set |
-| [`bool SSFX509IsSigSLHDSA(cert, pOutOpt)`](#ssfx509is-helpers) | Signature is SLH-DSA; which set |
+| [`bool SSFX509IsKeySLHDSA(cert, paramOutOpt)`](#ssfx509is-helpers) | Key is SLH-DSA; which set |
+| [`bool SSFX509IsSigSLHDSA(cert, paramOutOpt)`](#ssfx509is-helpers) | Signature is SLH-DSA; which set |
 | [`bool SSFX509DecodePubKeyDER(der, derLen, keyOut)`](#ssfx509decodepubkeyder) | Decode a DER public key file |
 | [`bool SSFX509DecodePubKeyPEM(pem, pemLen, derBuf, derBufSize, keyOut)`](#ssfx509decodepubkeypem) | Decode a PEM "PUBLIC KEY" file |
 
@@ -252,10 +252,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFX509EncodeTBS(bufOpt, bufOptSize, params, lenOut)`](#ssfx509encodetbs) | Encode a TBSCertificate |
-| [`bool SSFX509EncodeCert(bufOpt, bufOptSize, params, signature, signatureLen, lenOut)`](#ssfx509encodecert) | Encode a Certificate around its signature |
-| [`bool SSFX509EncodeCSRInfo(bufOpt, bufOptSize, params, lenOut)`](#ssfx509encodecsrinfo) | Encode a CertificationRequestInfo |
-| [`bool SSFX509EncodeCSR(bufOpt, bufOptSize, params, signature, signatureLen, lenOut)`](#ssfx509encodecsr) | Encode a CertificationRequest around its signature |
+| [`bool SSFX509EncodeTBS(derOutOpt, derSize, params, derLenOut)`](#ssfx509encodetbs) | Encode a TBSCertificate |
+| [`bool SSFX509EncodeCert(derOutOpt, derSize, params, signature, signatureLen, derLenOut)`](#ssfx509encodecert) | Encode a Certificate around its signature |
+| [`bool SSFX509EncodeCSRInfo(derOutOpt, derSize, params, derLenOut)`](#ssfx509encodecsrinfo) | Encode a CertificationRequestInfo |
+| [`bool SSFX509EncodeCSR(derOutOpt, derSize, params, signature, signatureLen, derLenOut)`](#ssfx509encodecsr) | Encode a CertificationRequest around its signature |
 
 <a id="functions-verify"></a>
 
@@ -320,18 +320,18 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### [↑](#functions-parse) [`bool SSFX509Parse()`](#functions-parse)
 
 ```c
-bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert);
+bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut);
 ```
 
-Parses `der` into `*cert` (zeroed first, `pathLenConstraint` `-1`) with pointers into `der`.
+Parses `der` into `*certOut` (zeroed first, `pathLenConstraint` `-1`) with pointers into `der`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `der` | in | `const uint8_t *` | DER certificate; keep it valid and unmodified while `*cert` is used. Non-`NULL`. |
+| `der` | in | `const uint8_t *` | DER certificate; keep it valid and unmodified while `*certOut` is used. Non-`NULL`. |
 | `derLen` | in | `uint32_t` | Exact certificate length |
-| `cert` | out | `SSFX509Cert_t *` | Parsed certificate. Non-`NULL`. |
+| `certOut` | out | `SSFX509Cert_t *` | Parsed certificate. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` on any [parse error](#notes), with `*cert` undefined.
+**Returns:** `true` on success; `false` on any [parse error](#notes), with `*certOut` undefined.
 
 ```c
 void ShowCert(const uint8_t *der, uint32_t derLen, uint64_t nowUnixSec)
@@ -385,7 +385,7 @@ bool SSFX509IsKeyMLDSA44(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-
 bool SSFX509IsKeyMLDSA65(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-ml-dsa-65          */
 bool SSFX509IsKeyMLDSA87(const SSFX509Cert_t *cert);         /* pubKeyAlg == id-ml-dsa-87          */
 bool SSFX509IsKeySLHDSA(const SSFX509Cert_t *cert,
-                        SSFSLHDSAParam_t *pOutOpt);           /* pubKeyAlg == id-slh-dsa-*          */
+                        SSFSLHDSAParam_t *paramOutOpt);       /* pubKeyAlg == id-slh-dsa-*          */
 
 /* Signature algorithm: how the issuer signed it */
 bool SSFX509IsSigECDSASHA256(const SSFX509Cert_t *cert);     /* sigAlg == ecdsa-with-SHA256        */
@@ -401,7 +401,7 @@ bool SSFX509IsSigMLDSA44(const SSFX509Cert_t *cert);         /* sigAlg == id-ml-
 bool SSFX509IsSigMLDSA65(const SSFX509Cert_t *cert);         /* sigAlg == id-ml-dsa-65             */
 bool SSFX509IsSigMLDSA87(const SSFX509Cert_t *cert);         /* sigAlg == id-ml-dsa-87             */
 bool SSFX509IsSigSLHDSA(const SSFX509Cert_t *cert,
-                        SSFSLHDSAParam_t *pOutOpt);           /* sigAlg == id-slh-dsa-*             */
+                        SSFSLHDSAParam_t *paramOutOpt);       /* sigAlg == id-slh-dsa-*             */
 ```
 
 Compare one OID of a parsed certificate. `IsKey*` test the subject key (its algorithm, or for
@@ -420,7 +420,7 @@ families are enabled. HashSLH-DSA OIDs do not match.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `cert` | in | `const SSFX509Cert_t *` | Parsed certificate. Non-`NULL`. |
-| `pOutOpt` | out | `SSFSLHDSAParam_t *` | SLH-DSA helpers only: receives the set when `true` is returned; untouched otherwise. May be `NULL`. |
+| `paramOutOpt` | out | `SSFSLHDSAParam_t *` | SLH-DSA helpers only: receives the set when `true` is returned; untouched otherwise. May be `NULL`. |
 
 **Returns:** `true` if the OID (and, for RSA-PSS, the hash) matches.
 
@@ -431,8 +431,8 @@ families are enabled. HashSLH-DSA OIDs do not match.
 ### [↑](#functions-gen) [`bool SSFX509EncodeTBS()`](#functions-gen)
 
 ```c
-bool SSFX509EncodeTBS(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509GenParams_t *params,
-                      uint32_t *lenOut);
+bool SSFX509EncodeTBS(uint8_t *derOutOpt, uint32_t derSize, const SSFX509GenParams_t *params,
+                      uint32_t *derLenOut);
 ```
 
 Encodes the TBSCertificate: version (omitted for v1), serial, signature algorithm, issuer,
@@ -446,13 +446,13 @@ between them and no empty `dNSName`; `addNameConstraints` needs a non-empty subt
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
-| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; `0` if `NULL` |
+| `derOutOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `derSize` | in | `uint32_t` | Size of `derOutOpt`; `0` if `NULL` |
 | `params` | in | `const SSFX509GenParams_t *` | Certificate input. Non-`NULL`. |
-| `lenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
+| `derLenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` if `bufOptSize` is too small or a
-[generation bound](#limitations) is exceeded. Nothing is written past `bufOptSize`.
+**Returns:** `true` on success; `false` if `derSize` is too small or a
+[generation bound](#limitations) is exceeded. Nothing is written past `derSize`.
 
 ---
 
@@ -461,8 +461,8 @@ between them and no empty `dNSName`; `addNameConstraints` needs a non-empty subt
 ### [↑](#functions-gen) [`bool SSFX509EncodeCert()`](#functions-gen)
 
 ```c
-bool SSFX509EncodeCert(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509GenParams_t *params,
-                       const uint8_t *signature, uint32_t signatureLen, uint32_t *lenOut);
+bool SSFX509EncodeCert(uint8_t *derOutOpt, uint32_t derSize, const SSFX509GenParams_t *params,
+                       const uint8_t *signature, uint32_t signatureLen, uint32_t *derLenOut);
 ```
 
 Encodes `SEQUENCE { tbsCertificate, signatureAlgorithm, signatureValue }`, re-encoding the TBS
@@ -470,14 +470,14 @@ from `params`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
-| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; `0` if `NULL` |
+| `derOutOpt` | out | `uint8_t *` | Output, or `NULL` to measure |
+| `derSize` | in | `uint32_t` | Size of `derOutOpt`; `0` if `NULL` |
 | `params` | in | `const SSFX509GenParams_t *` | The parameters of the signed TBS. Non-`NULL`. |
 | `signature` | in | `const uint8_t *` | Signature over the TBS in wire form (DER `ECDSA-Sig-Value`, raw RSA or Ed25519 octets). Non-`NULL`. |
 | `signatureLen` | in | `uint32_t` | Signature length |
-| `lenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
+| `derLenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` if `bufOptSize` is too small or a
+**Returns:** `true` on success; `false` if `derSize` is too small or a
 [generation bound](#limitations) is exceeded.
 
 ```c
@@ -533,8 +533,8 @@ void MakeSelfSignedCert(const uint8_t *pub, size_t pubLen, const uint8_t *priv, 
 ### [↑](#functions-gen) [`bool SSFX509EncodeCSRInfo()`](#functions-gen)
 
 ```c
-bool SSFX509EncodeCSRInfo(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509CSRParams_t *params,
-                          uint32_t *lenOut);
+bool SSFX509EncodeCSRInfo(uint8_t *derOutOpt, uint32_t derSize, const SSFX509CSRParams_t *params,
+                          uint32_t *derLenOut);
 ```
 
 Encodes the CertificationRequestInfo, the signed part of a CSR:
@@ -542,12 +542,12 @@ Encodes the CertificationRequestInfo, the signed part of a CSR:
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure. Must not overlap `params->pubKey`. |
-| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; `0` if `NULL` |
+| `derOutOpt` | out | `uint8_t *` | Output, or `NULL` to measure. Must not overlap `params->pubKey`. |
+| `derSize` | in | `uint32_t` | Size of `derOutOpt`; `0` if `NULL` |
 | `params` | in | `const SSFX509CSRParams_t *` | Subject and EC key; every OID and `pubKey` non-`NULL` with non-zero length. Non-`NULL`. |
-| `lenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
+| `derLenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` if `bufOptSize` is too small or a
+**Returns:** `true` on success; `false` if `derSize` is too small or a
 [generation bound](#limitations) is exceeded.
 
 ---
@@ -557,8 +557,8 @@ Encodes the CertificationRequestInfo, the signed part of a CSR:
 ### [↑](#functions-gen) [`bool SSFX509EncodeCSR()`](#functions-gen)
 
 ```c
-bool SSFX509EncodeCSR(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509CSRParams_t *params,
-                      const uint8_t *signature, uint32_t signatureLen, uint32_t *lenOut);
+bool SSFX509EncodeCSR(uint8_t *derOutOpt, uint32_t derSize, const SSFX509CSRParams_t *params,
+                      const uint8_t *signature, uint32_t signatureLen, uint32_t *derLenOut);
 ```
 
 Encodes `SEQUENCE { certificationRequestInfo, signatureAlgorithm, signature }`, re-encoding the
@@ -566,14 +566,14 @@ CSRInfo from `params`; the AlgorithmIdentifier has no parameters.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `bufOpt` | out | `uint8_t *` | Output, or `NULL` to measure. Must not overlap `signature` or `params->pubKey`. |
-| `bufOptSize` | in | `uint32_t` | Size of `bufOpt`; `0` if `NULL` |
+| `derOutOpt` | out | `uint8_t *` | Output, or `NULL` to measure. Must not overlap `signature` or `params->pubKey`. |
+| `derSize` | in | `uint32_t` | Size of `derOutOpt`; `0` if `NULL` |
 | `params` | in | `const SSFX509CSRParams_t *` | The parameters of the signed CSRInfo. Non-`NULL`. |
 | `signature` | in | `const uint8_t *` | DER `ECDSA-Sig-Value` over the CSRInfo, as `SSFECDSASign()` writes it. Non-`NULL`. |
 | `signatureLen` | in | `uint32_t` | Signature length, `> 0` |
-| `lenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
+| `derLenOut` | out | `uint32_t *` | Bytes written or needed; `0` on `false`. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` if `bufOptSize` is too small or a
+**Returns:** `true` on success; `false` if `derSize` is too small or a
 [generation bound](#limitations) is exceeded.
 
 ```c

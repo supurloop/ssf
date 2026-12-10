@@ -105,124 +105,138 @@ void SSFX509SetTraceCtx(void (*fnOpt)(int, int, const char *, void *), void *use
 /* --------------------------------------------------------------------------------------------- */
 
 /* DN attribute OIDs (2.5.4.x) */
-static const uint8_t _oidCN[]  = { 0x55u, 0x04u, 0x03u }; /* 2.5.4.3 commonName */
-static const uint8_t _oidEmailAddress[] = {                 /* 1.2.840.113549.1.9.1 */
+static const uint8_t _SSFX509OidCN[]  = { 0x55u, 0x04u, 0x03u }; /* 2.5.4.3 commonName */
+static const uint8_t _SSFX509OidEmailAddress[] = {                 /* 1.2.840.113549.1.9.1 */
     0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u, 0x01u
 };
-static const uint8_t _oidC[]   = { 0x55u, 0x04u, 0x06u }; /* 2.5.4.6 countryName */
-static const uint8_t _oidL[]   = { 0x55u, 0x04u, 0x07u }; /* 2.5.4.7 localityName */
-static const uint8_t _oidST[]  = { 0x55u, 0x04u, 0x08u }; /* 2.5.4.8 stateOrProvinceName */
-static const uint8_t _oidO[]   = { 0x55u, 0x04u, 0x0Au }; /* 2.5.4.10 organizationName */
-static const uint8_t _oidOU[]  = { 0x55u, 0x04u, 0x0Bu }; /* 2.5.4.11 organizationalUnitName */
+static const uint8_t _SSFX509OidC[]   = { 0x55u, 0x04u, 0x06u }; /* 2.5.4.6 countryName */
+static const uint8_t _SSFX509OidL[]   = { 0x55u, 0x04u, 0x07u }; /* 2.5.4.7 localityName */
+static const uint8_t _SSFX509OidST[]  = { 0x55u, 0x04u, 0x08u }; /* 2.5.4.8 stateOrProvinceName */
+static const uint8_t _SSFX509OidO[]   = { 0x55u, 0x04u, 0x0Au }; /* 2.5.4.10 organizationName */
+/* 2.5.4.11 organizationalUnitName */
+static const uint8_t _SSFX509OidOU[] = { 0x55u, 0x04u, 0x0Bu };
 
 /* Algorithm OIDs */
-static const uint8_t _oidEcPubKey[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x02u, 0x01u };
-static const uint8_t _oidRSA[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x01u };
-static const uint8_t _oidP256[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x03u, 0x01u, 0x07u };
-static const uint8_t _oidEcdsaSHA256[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x04u, 0x03u, 0x02u };
+static const uint8_t _SSFX509OidEcPubKey[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x02u, 0x01u };
+static const uint8_t _SSFX509OidRSA[] = {
+    0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x01u
+};
+static const uint8_t _SSFX509OidP256[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x03u, 0x01u, 0x07u };
+static const uint8_t _SSFX509OidEcdsaSHA256[] = {
+    0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x04u, 0x03u, 0x02u
+};
 
 /* P-384 curve: 1.3.132.0.34 */
-static const uint8_t _oidP384[] = { 0x2Bu, 0x81u, 0x04u, 0x00u, 0x22u };
+static const uint8_t _SSFX509OidP384[] = { 0x2Bu, 0x81u, 0x04u, 0x00u, 0x22u };
 
 /* ecdsa-with-SHA384: 1.2.840.10045.4.3.3 */
-static const uint8_t _oidEcdsaSHA384[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x04u, 0x03u, 0x03u };
+static const uint8_t _SSFX509OidEcdsaSHA384[] = {
+    0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x04u, 0x03u, 0x03u
+};
 
 /* sha256WithRSAEncryption: 1.2.840.113549.1.1.11 */
-static const uint8_t _oidRSAPKCS1SHA256[] = {
+static const uint8_t _SSFX509OidRSAPKCS1SHA256[] = {
     0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x0Bu
 };
 
 /* sha384WithRSAEncryption: 1.2.840.113549.1.1.12 */
-static const uint8_t _oidRSAPKCS1SHA384[] = {
+static const uint8_t _SSFX509OidRSAPKCS1SHA384[] = {
     0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x0Cu
 };
 
 /* sha512WithRSAEncryption: 1.2.840.113549.1.1.13 */
-static const uint8_t _oidRSAPKCS1SHA512[] = {
+static const uint8_t _SSFX509OidRSAPKCS1SHA512[] = {
     0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x0Du
 };
 
 /* id-RSASSA-PSS: 1.2.840.113549.1.1.10 */
-static const uint8_t _oidRSAPSS[] = {
+static const uint8_t _SSFX509OidRSAPSS[] = {
     0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x0Au
 };
 
 /* id-alg-hss-lms-hashsig (RFC 9708 3, RFC 9802 4.1): 1.2.840.113549.1.9.16.3.17, for both the */
 /* SPKI and signature algorithm, no parameters                                                  */
-static const uint8_t _oidHSSLMS[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u,
-                                      0x10u, 0x03u, 0x11u };
+static const uint8_t _SSFX509OidHSSLMS[] = {
+    0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x09u, 0x10u, 0x03u, 0x11u
+};
 #if SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE
 /* id-shake256 (RFC 8702): 2.16.840.1.101.3.4.2.12, the CMS digest of the SHAKE HSS families */
 /* and one of ML-DSA's (RFC 9882 3.3) and SLH-DSA's (RFC 9814 4)                              */
-static const uint8_t _oidSHAKE256[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
-                                        0x0Cu };
+static const uint8_t _SSFX509OidSHAKE256[] = {
+    0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u, 0x0Cu
+};
 #endif /* SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE */
 #if SSF_SLHDSA_ENABLE
 /* id-shake128 (RFC 8702): 2.16.840.1.101.3.4.2.11, the CMS digest of the SLH-DSA SHAKE 128 sets */
 /* (RFC 9814 4)                                                                                 */
-static const uint8_t _oidSHAKE128[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
-                                        0x0Bu };
+static const uint8_t _SSFX509OidSHAKE128[] = {
+    0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u, 0x0Bu
+};
 #endif /* SSF_SLHDSA_ENABLE */
 /* id-ml-dsa-44 / 65 / 87 (RFC 9881 2): 2.16.840.1.101.3.4.3.17 / .18 / .19, each for both the */
 /* SPKI and signature algorithm, no parameters                                                  */
-static const uint8_t _oidMLDSA44[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u,
-                                       0x11u };
-static const uint8_t _oidMLDSA65[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u,
-                                       0x12u };
-static const uint8_t _oidMLDSA87[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u,
-                                       0x13u };
+static const uint8_t _SSFX509OidMLDSA44[] = {
+    0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u, 0x11u
+};
+static const uint8_t _SSFX509OidMLDSA65[] = {
+    0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u, 0x12u
+};
+static const uint8_t _SSFX509OidMLDSA87[] = {
+    0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u, 0x13u
+};
 /* id-slh-dsa-sha2-128s .. id-slh-dsa-shake-256f (RFC 9909 3): 2.16.840.1.101.3.4.3.20 .. .31, */
 /* in SSFSLHDSAParam_t order, each for both the SPKI and signature algorithm, no parameters;     */
 /* they differ only in the last byte, _SSF_X509_SLHDSA_OID_FIRST + the set                       */
-static const uint8_t _oidSLHDSAPrefix[] = { 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u,
-                                            0x03u };
+static const uint8_t _SSFX509OidSLHDSAPrefix[] = {
+    0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x03u
+};
 #define _SSF_X509_SLHDSA_OID_FIRST (0x14u)
-#define _SSF_X509_SLHDSA_OID_LEN (sizeof(_oidSLHDSAPrefix) + 1u)
+#define _SSF_X509_SLHDSA_OID_LEN (sizeof(_SSFX509OidSLHDSAPrefix) + 1u)
 /* id-Ed25519 (RFC 8410): 1.3.101.112, for both the SPKI and signature algorithm, no parameters */
-static const uint8_t _oidEd25519[] = { 0x2Bu, 0x65u, 0x70u };
+static const uint8_t _SSFX509OidEd25519[] = { 0x2Bu, 0x65u, 0x70u };
 
 /* id-sha256: 2.16.840.1.101.3.4.2.1 (RFC 4055 hash algorithm OIDs follow) */
-static const uint8_t _oidSHA256[] = {
+static const uint8_t _SSFX509OidSHA256[] = {
     0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u, 0x01u
 };
 /* id-sha384: 2.16.840.1.101.3.4.2.2 */
-static const uint8_t _oidSHA384[] = {
+static const uint8_t _SSFX509OidSHA384[] = {
     0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u, 0x02u
 };
 /* id-sha512: 2.16.840.1.101.3.4.2.3 */
-static const uint8_t _oidSHA512[] = {
+static const uint8_t _SSFX509OidSHA512[] = {
     0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u, 0x03u
 };
 #if _SSF_X509_RSA_PSS == 1
 /* id-mgf1: 1.2.840.113549.1.1.8 */
-static const uint8_t _oidMGF1[] = {
+static const uint8_t _SSFX509OidMGF1[] = {
     0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u, 0x08u
 };
 #endif /* _SSF_X509_RSA_PSS == 1 */
 
 /* id-kp-serverAuth: 1.3.6.1.5.5.7.3.1 (RFC 5280 Section 4.2.1.12 EKU OIDs follow) */
-static const uint8_t _oidEkuServerAuth[] = {
+static const uint8_t _SSFX509OidEkuServerAuth[] = {
     0x2Bu, 0x06u, 0x01u, 0x05u, 0x05u, 0x07u, 0x03u, 0x01u
 };
 /* id-kp-clientAuth: 1.3.6.1.5.5.7.3.2 */
-static const uint8_t _oidEkuClientAuth[] = {
+static const uint8_t _SSFX509OidEkuClientAuth[] = {
     0x2Bu, 0x06u, 0x01u, 0x05u, 0x05u, 0x07u, 0x03u, 0x02u
 };
 /* id-kp-codeSigning: 1.3.6.1.5.5.7.3.3 */
-static const uint8_t _oidEkuCodeSigning[] = {
+static const uint8_t _SSFX509OidEkuCodeSigning[] = {
     0x2Bu, 0x06u, 0x01u, 0x05u, 0x05u, 0x07u, 0x03u, 0x03u
 };
 /* anyExtendedKeyUsage: 2.5.29.37.0 */
-static const uint8_t _oidEkuAny[] = { 0x55u, 0x1Du, 0x25u, 0x00u };
+static const uint8_t _SSFX509OidEkuAny[] = { 0x55u, 0x1Du, 0x25u, 0x00u };
 
 /* Extension OIDs (2.5.29.x) */
-static const uint8_t _oidBasicConstraints[] = { 0x55u, 0x1Du, 0x13u }; /* 2.5.29.19 */
-static const uint8_t _oidKeyUsage[]         = { 0x55u, 0x1Du, 0x0Fu }; /* 2.5.29.15 */
-static const uint8_t _oidSAN[]              = { 0x55u, 0x1Du, 0x11u }; /* 2.5.29.17 */
-static const uint8_t _oidSKID[]             = { 0x55u, 0x1Du, 0x0Eu }; /* 2.5.29.14 */
-static const uint8_t _oidAKID[]             = { 0x55u, 0x1Du, 0x23u }; /* 2.5.29.35 */
-static const uint8_t _oidEKU[]              = { 0x55u, 0x1Du, 0x25u }; /* 2.5.29.37 */
-static const uint8_t _oidNameConstraints[]  = { 0x55u, 0x1Du, 0x1Eu }; /* 2.5.29.30 */
+static const uint8_t _SSFX509OidBasicConstraints[] = { 0x55u, 0x1Du, 0x13u }; /* 2.5.29.19 */
+static const uint8_t _SSFX509OidKeyUsage[]         = { 0x55u, 0x1Du, 0x0Fu }; /* 2.5.29.15 */
+static const uint8_t _SSFX509OidSAN[]              = { 0x55u, 0x1Du, 0x11u }; /* 2.5.29.17 */
+static const uint8_t _SSFX509OidSKID[]             = { 0x55u, 0x1Du, 0x0Eu }; /* 2.5.29.14 */
+static const uint8_t _SSFX509OidAKID[]             = { 0x55u, 0x1Du, 0x23u }; /* 2.5.29.35 */
+static const uint8_t _SSFX509OidEKU[]              = { 0x55u, 0x1Du, 0x25u }; /* 2.5.29.37 */
+static const uint8_t _SSFX509OidNameConstraints[]  = { 0x55u, 0x1Du, 0x1Eu }; /* 2.5.29.30 */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if raw OID a equals raw OID b, else false.                                       */
@@ -289,17 +303,17 @@ static bool _SSFX509PSSHashAlgId(const SSFASN1Cursor_t *cursor, SSFRSAHash_t *ha
         return false;
     }
     /* No, absent or NULL; is the OID a supported SHA-2 hash? */
-    if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidSHA256, sizeof(_oidSHA256)))
+    if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidSHA256, sizeof(_SSFX509OidSHA256)))
     {
         /* Yes, SHA-256 */
         *hashOut = SSF_RSA_HASH_SHA256;
     }
-    else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidSHA384, sizeof(_oidSHA384)))
+    else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidSHA384, sizeof(_SSFX509OidSHA384)))
     {
         /* Yes, SHA-384 */
         *hashOut = SSF_RSA_HASH_SHA384;
     }
-    else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidSHA512, sizeof(_oidSHA512)))
+    else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidSHA512, sizeof(_SSFX509OidSHA512)))
     {
         /* Yes, SHA-512 */
         *hashOut = SSF_RSA_HASH_SHA512;
@@ -365,7 +379,7 @@ static bool _SSFX509ParsePSSParams(const uint8_t *paramsOpt, uint32_t paramsLen,
         (!SSFASN1DecOpenConstructed(&fieldInner, SSF_ASN1_TAG_SEQUENCE, &mgfInner, &after)) ||
         (!SSFASN1DecIsEmpty(&after)) ||
         (!SSFASN1DecGetOIDRaw(&mgfInner, &oidRaw, &oidRawLen, &mgfInner)) ||
-        (!_SSFX509OIDMatch(oidRaw, oidRawLen, _oidMGF1, sizeof(_oidMGF1))) ||
+        (!_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidMGF1, sizeof(_SSFX509OidMGF1))) ||
         (!_SSFX509PSSHashAlgId(&mgfInner, &mgfHash)) || (mgfHash != *hashOut))
     {
         /* No */
@@ -422,7 +436,7 @@ static bool _SSFX509ParsePSSParams(const uint8_t *paramsOpt, uint32_t paramsLen,
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if nameCursor holds a well-formed Name, setting name's attributes, else false.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509ParseDN(const SSFASN1Cursor_t *nameCursor, SSFX509Name_t *name)
+static bool _SSFX509ParseDN(const SSFASN1Cursor_t *nameCursor, SSFX509Name_t *nameOut)
 {
     SSFASN1Cursor_t setInner;
     SSFASN1Cursor_t attrInner;
@@ -434,7 +448,7 @@ static bool _SSFX509ParseDN(const SSFASN1Cursor_t *nameCursor, SSFX509Name_t *na
     uint16_t strTag;
 
     SSF_REQUIRE(nameCursor != NULL);
-    SSF_REQUIRE(name != NULL);
+    SSF_REQUIRE(nameOut != NULL);
 
     /* Name is a SEQUENCE of RelativeDistinguishedName (SET) */
     pos = *nameCursor;
@@ -451,10 +465,11 @@ static bool _SSFX509ParseDN(const SSFASN1Cursor_t *nameCursor, SSFX509Name_t *na
             if (!SSFASN1DecGetOIDRaw(&attrInner, &oidRaw, &oidRawLen, &attrInner)) return false;
 
             /* Is it an emailAddress, an rfc822Name instance for Name Constraints? */
-            if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidEmailAddress, sizeof(_oidEmailAddress)))
+            if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidEmailAddress,
+                                 sizeof(_SSFX509OidEmailAddress)))
             {
                 /* Yes, recorded before the value is read so any string type counts */
-                name->hasEmailAddress = true;
+                nameOut->hasEmailAddress = true;
             }
             /* No */
 
@@ -475,41 +490,41 @@ static bool _SSFX509ParseDN(const SSFASN1Cursor_t *nameCursor, SSFX509Name_t *na
             /* No */
 
             /* Is the OID a DN field that is recorded? */
-            if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidCN, sizeof(_oidCN)))
+            if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidCN, sizeof(_SSFX509OidCN)))
             {
                 /* Yes, commonName */
-                name->cn = val;
-                name->cnLen = valLen;
+                nameOut->cn = val;
+                nameOut->cnLen = valLen;
             }
-            else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidC, sizeof(_oidC)))
+            else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidC, sizeof(_SSFX509OidC)))
             {
                 /* Yes, countryName */
-                name->c = val;
-                name->cLen = valLen;
+                nameOut->c = val;
+                nameOut->cLen = valLen;
             }
-            else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidST, sizeof(_oidST)))
+            else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidST, sizeof(_SSFX509OidST)))
             {
                 /* Yes, stateOrProvinceName */
-                name->st = val;
-                name->stLen = valLen;
+                nameOut->st = val;
+                nameOut->stLen = valLen;
             }
-            else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidL, sizeof(_oidL)))
+            else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidL, sizeof(_SSFX509OidL)))
             {
                 /* Yes, localityName */
-                name->l = val;
-                name->lLen = valLen;
+                nameOut->l = val;
+                nameOut->lLen = valLen;
             }
-            else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidO, sizeof(_oidO)))
+            else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidO, sizeof(_SSFX509OidO)))
             {
                 /* Yes, organizationName */
-                name->o = val;
-                name->oLen = valLen;
+                nameOut->o = val;
+                nameOut->oLen = valLen;
             }
-            else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidOU, sizeof(_oidOU)))
+            else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidOU, sizeof(_SSFX509OidOU)))
             {
                 /* Yes, organizationalUnitName */
-                name->ou = val;
-                name->ouLen = valLen;
+                nameOut->ou = val;
+                nameOut->ouLen = valLen;
             }
             /* No, other attributes are left unnamed */
         }
@@ -520,7 +535,7 @@ static bool _SSFX509ParseDN(const SSFASN1Cursor_t *nameCursor, SSFX509Name_t *na
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if extsCursor holds well-formed Extensions, recorded into cert, else false.      */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Cert_t *cert)
+static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Cert_t *certInOut)
 {
     SSFASN1Cursor_t pos;
     SSFASN1Cursor_t extInner;
@@ -532,7 +547,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
     uint16_t tag;
 
     SSF_REQUIRE(extsCursor != NULL);
-    SSF_REQUIRE(cert != NULL);
+    SSF_REQUIRE(certInOut != NULL);
 
     pos = *extsCursor;
     while (!SSFASN1DecIsEmpty(&pos))
@@ -543,10 +558,10 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
 
         {
             uint8_t dup;
-            for (dup = 0; dup < cert->extsLen; dup++)
+            for (dup = 0; dup < certInOut->extsLen; dup++)
             {
                 /* Is it a duplicate of an extension already seen (RFC 5280 Sec. 4.2 forbids)? */
-                if (_SSFX509OIDMatch(cert->exts[dup].oidRaw, cert->exts[dup].oidRawLen,
+                if (_SSFX509OIDMatch(certInOut->exts[dup].oidRaw, certInOut->exts[dup].oidRawLen,
                                      oidRaw, oidRawLen))
                 {
                     /* Yes */
@@ -584,7 +599,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
         /* No */
 
         /* Is there room to retain this extension? */
-        if (cert->extsLen >= SSF_X509_CONFIG_MAX_EXTENSIONS)
+        if (certInOut->extsLen >= SSF_X509_CONFIG_MAX_EXTENSIONS)
         {
             /* No, an unretained extension would escape the critical and duplicate checks */
             return false;
@@ -592,22 +607,23 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
 
         /* Yes, store in extension array */
         {
-            cert->exts[cert->extsLen].oidRaw = oidRaw;
-            cert->exts[cert->extsLen].oidRawLen = oidRawLen;
-            cert->exts[cert->extsLen].critical = critical;
-            cert->exts[cert->extsLen].value = extValue;
-            cert->exts[cert->extsLen].valueLen = extValueLen;
-            cert->extsLen++;
+            certInOut->exts[certInOut->extsLen].oidRaw = oidRaw;
+            certInOut->exts[certInOut->extsLen].oidRawLen = oidRawLen;
+            certInOut->exts[certInOut->extsLen].critical = critical;
+            certInOut->exts[certInOut->extsLen].value = extValue;
+            certInOut->exts[certInOut->extsLen].valueLen = extValueLen;
+            certInOut->extsLen++;
         }
 
         /* Parse known extensions */
-        if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidBasicConstraints, sizeof(_oidBasicConstraints)))
+        if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidBasicConstraints,
+                             sizeof(_SSFX509OidBasicConstraints)))
         {
             SSFASN1Cursor_t bcCursor = { extValue, extValueLen };
             SSFASN1Cursor_t bcInner;
-            cert->hasBasicConstraints = true;
-            cert->isCA = false;
-            cert->pathLenConstraint = -1;
+            certInOut->hasBasicConstraints = true;
+            certInOut->isCA = false;
+            certInOut->pathLenConstraint = -1;
 
             /* Is the BasicConstraints body a SEQUENCE? */
             if (SSFASN1DecOpenConstructed(&bcCursor, SSF_ASN1_TAG_SEQUENCE, &bcInner, &bcCursor))
@@ -619,7 +635,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     if ((SSFASN1DecPeekTag(&bcInner, &tag)) && (tag == SSF_ASN1_TAG_BOOLEAN))
                     {
                         /* Yes, does the cA flag decode? */
-                        if (!SSFASN1DecGetBool(&bcInner, &cert->isCA, &bcInner))
+                        if (!SSFASN1DecGetBool(&bcInner, &certInOut->isCA, &bcInner))
                         {
                             /* No, malformed */
                             return false;
@@ -638,7 +654,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                             return false;
                         }
                         /* Yes, clamp so a large value stays a constraint instead of wrapping */
-                        cert->pathLenConstraint = (pl > 127u) ? (int8_t)127 : (int8_t)pl;
+                        certInOut->pathLenConstraint = (pl > 127u) ? (int8_t)127 : (int8_t)pl;
                     }
                 }
 
@@ -651,21 +667,23 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 /* No */
             }
         }
-        else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidKeyUsage, sizeof(_oidKeyUsage)))
+        else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidKeyUsage,
+                                  sizeof(_SSFX509OidKeyUsage)))
         {
             SSFASN1Cursor_t kuCursor = { extValue, extValueLen };
             const uint8_t *kuBits;
             uint32_t kuBitsLen;
             uint8_t kuUnused;
-            cert->hasKeyUsage = true;
+            certInOut->hasKeyUsage = true;
 
             /* Is the Key Usage body a BIT STRING? */
             if (SSFASN1DecGetBitString(&kuCursor, &kuBits, &kuBitsLen, &kuUnused, &kuCursor))
             {
                 /* Yes */
-                cert->keyUsageBits = 0;
-                if (kuBitsLen >= 1u) cert->keyUsageBits = (uint16_t)(((uint16_t)kuBits[0]) << 8);
-                if (kuBitsLen >= 2u) cert->keyUsageBits |= (uint16_t)kuBits[1];
+                certInOut->keyUsageBits = 0;
+                if (kuBitsLen >= 1u)
+                    certInOut->keyUsageBits = (uint16_t)(((uint16_t)kuBits[0]) << 8);
+                if (kuBitsLen >= 2u) certInOut->keyUsageBits |= (uint16_t)kuBits[1];
                 /* Is anything left after the Key Usage BIT STRING? */
                 if (!SSFASN1DecIsEmpty(&kuCursor))
                 {
@@ -675,7 +693,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 /* No */
             }
         }
-        else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidSAN, sizeof(_oidSAN)))
+        else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidSAN, sizeof(_SSFX509OidSAN)))
         {
             SSFASN1Cursor_t sanCursor = { extValue, extValueLen };
             SSFASN1Cursor_t sanInner;
@@ -713,10 +731,10 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     /* Yes */
 
                     /* Record every form present, kept or not, for Name Constraints */
-                    if (sanType < 16u) cert->sanForms |= (uint16_t)(1u << sanType);
+                    if (sanType < 16u) certInOut->sanForms |= (uint16_t)(1u << sanType);
 
                     /* Is the SAN table full? */
-                    if (cert->sanLen >= SSF_X509_CONFIG_MAX_SAN_ENTRIES)
+                    if (certInOut->sanLen >= SSF_X509_CONFIG_MAX_SAN_ENTRIES)
                     {
                         /* Yes, a dropped SAN would escape the Name Constraints check */
                         return false;
@@ -731,10 +749,10 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                         continue;
                     }
                     /* No, retain it */
-                    cert->san[cert->sanLen].type = sanType;
-                    cert->san[cert->sanLen].val = sanVal;
-                    cert->san[cert->sanLen].valLen = sanValLen;
-                    cert->sanLen++;
+                    certInOut->san[certInOut->sanLen].type = sanType;
+                    certInOut->san[certInOut->sanLen].val = sanVal;
+                    certInOut->san[certInOut->sanLen].valLen = sanValLen;
+                    certInOut->sanLen++;
                 }
                 /* Is anything left after the SAN SEQUENCE? */
                 if (!SSFASN1DecIsEmpty(&sanCursor))
@@ -745,16 +763,17 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 /* No */
             }
         }
-        else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidSKID, sizeof(_oidSKID)))
+        else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidSKID, sizeof(_SSFX509OidSKID)))
         {
             SSFASN1Cursor_t skidCursor = { extValue, extValueLen };
 
             /* Is the SubjectKeyIdentifier body an OCTET STRING? */
-            if (!SSFASN1DecGetOctetString(&skidCursor, &cert->skid, &cert->skidLen, &skidCursor))
+            if (!SSFASN1DecGetOctetString(&skidCursor, &certInOut->skid, &certInOut->skidLen,
+                                          &skidCursor))
             {
                 /* No, the decoder fills its outputs before checking the tag, so read as absent */
-                cert->skid = NULL;
-                cert->skidLen = 0;
+                certInOut->skid = NULL;
+                certInOut->skidLen = 0;
             }
             /* Yes, is anything left after it? */
             else if (!SSFASN1DecIsEmpty(&skidCursor))
@@ -764,7 +783,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
             }
             /* No */
         }
-        else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidAKID, sizeof(_oidAKID)))
+        else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidAKID, sizeof(_SSFX509OidAKID)))
         {
             SSFASN1Cursor_t akidCursor = { extValue, extValueLen };
             SSFASN1Cursor_t akidInner;
@@ -783,8 +802,8 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     if (tag == SSF_ASN1_CONTEXT_IMPLICIT(0))
                     {
                         /* Yes, does the keyIdentifier decode? */
-                        if (!SSFASN1DecGetTLV(&akidInner, &tag, &cert->akid, &cert->akidLen,
-                                              &akidInner))
+                        if (!SSFASN1DecGetTLV(&akidInner, &tag, &certInOut->akid,
+                                              &certInOut->akidLen, &akidInner))
                         {
                             /* No, malformed */
                             return false;
@@ -821,12 +840,12 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 /* No */
             }
         }
-        else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidEKU, sizeof(_oidEKU)))
+        else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidEKU, sizeof(_SSFX509OidEKU)))
         {
             /* Extended Key Usage: SEQUENCE OF OID (RFC 5280 Section 4.2.1.12) */
             SSFASN1Cursor_t ekuCursor = { extValue, extValueLen };
             SSFASN1Cursor_t ekuInner;
-            cert->hasExtKeyUsage = true;
+            certInOut->hasExtKeyUsage = true;
 
             /* Is the EKU body a SEQUENCE? */
             if (SSFASN1DecOpenConstructed(&ekuCursor, SSF_ASN1_TAG_SEQUENCE,
@@ -843,28 +862,29 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                         return false;
 
                     /* Is the OID a key purpose that is recorded? */
-                    if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _oidEkuServerAuth,
-                                         sizeof(_oidEkuServerAuth)))
+                    if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuServerAuth,
+                                         sizeof(_SSFX509OidEkuServerAuth)))
                     {
                         /* Yes, serverAuth */
-                        cert->ekuServerAuth = true;
+                        certInOut->ekuServerAuth = true;
                     }
-                    else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _oidEkuClientAuth,
-                                              sizeof(_oidEkuClientAuth)))
+                    else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuClientAuth,
+                                              sizeof(_SSFX509OidEkuClientAuth)))
                     {
                         /* Yes, clientAuth */
-                        cert->ekuClientAuth = true;
+                        certInOut->ekuClientAuth = true;
                     }
-                    else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _oidEkuCodeSigning,
-                                              sizeof(_oidEkuCodeSigning)))
+                    else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuCodeSigning,
+                                              sizeof(_SSFX509OidEkuCodeSigning)))
                     {
                         /* Yes, codeSigning */
-                        cert->ekuCodeSigning = true;
+                        certInOut->ekuCodeSigning = true;
                     }
-                    else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _oidEkuAny, sizeof(_oidEkuAny)))
+                    else if (_SSFX509OIDMatch(ekuOid, ekuOidLen, _SSFX509OidEkuAny,
+                                              sizeof(_SSFX509OidEkuAny)))
                     {
                         /* Yes, anyExtendedKeyUsage */
-                        cert->ekuAnyPurpose = true;
+                        certInOut->ekuAnyPurpose = true;
                     }
                     /* No, other purposes are ignored */
                 }
@@ -877,8 +897,8 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                 /* No */
             }
         }
-        else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidNameConstraints,
-                                  sizeof(_oidNameConstraints)))
+        else if (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidNameConstraints,
+                                  sizeof(_SSFX509OidNameConstraints)))
         {
             /* NameConstraints { permittedSubtrees [0], excludedSubtrees [1] }, RFC 5280 4.2.1.10 */
             SSFASN1Cursor_t ncCursor = { extValue, extValueLen };
@@ -886,7 +906,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
             SSFASN1Cursor_t ncAfter;
             uint8_t subtreeIdx;
 
-            cert->hasNameConstraints = true;
+            certInOut->hasNameConstraints = true;
 
             /* Is the body exactly one non-empty SEQUENCE? */
             if ((!SSFASN1DecOpenConstructed(&ncCursor, SSF_ASN1_TAG_SEQUENCE, &ncInner,
@@ -905,9 +925,9 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     (uint16_t)(SSF_ASN1_CONTEXT_EXPLICIT(0)) :
                     (uint16_t)(SSF_ASN1_CONTEXT_EXPLICIT(1));
                 SSFX509NameConstraint_t *dest = (subtreeIdx == 0u) ?
-                    cert->permittedSubtrees : cert->excludedSubtrees;
+                    certInOut->permittedSubtrees : certInOut->excludedSubtrees;
                 uint8_t *destLen = (subtreeIdx == 0u) ?
-                    &cert->permittedLen : &cert->excludedLen;
+                    &certInOut->permittedLen : &certInOut->excludedLen;
 
                 /* Is this subtree list next? */
                 if ((SSFASN1DecIsEmpty(&ncInner)) || (!SSFASN1DecPeekTag(&ncInner, &tag)) ||
@@ -968,7 +988,7 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
                     else if (((gnTag & 0xC0u) == 0x80u) && ((gnTag & 0x1Fu) <= 8u))
                     {
                         /* Yes, not enforced; subordinates using this form are rejected */
-                        cert->ncUnenforcedForms |= (uint16_t)(1u << (gnTag & 0x1Fu));
+                        certInOut->ncUnenforcedForms |= (uint16_t)(1u << (gnTag & 0x1Fu));
                     }
                     else
                     {
@@ -993,8 +1013,8 @@ static bool _SSFX509ParseExtensions(const SSFASN1Cursor_t *extsCursor, SSFX509Ce
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true and the key if a SubjectPublicKeyInfo SEQUENCE is at *cursor, else false.        */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *key,
-                              SSFASN1Cursor_t *next)
+static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *keyOut,
+                              SSFASN1Cursor_t *nextOut)
 {
     SSFASN1Cursor_t spkiInner;
     SSFASN1Cursor_t pkAlgInner;
@@ -1004,17 +1024,18 @@ static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *ke
     uint16_t tag;
 
     SSF_REQUIRE(cursor != NULL);
-    SSF_REQUIRE(key != NULL);
-    SSF_REQUIRE(next != NULL);
+    SSF_REQUIRE(keyOut != NULL);
+    SSF_REQUIRE(nextOut != NULL);
 
-    memset(key, 0, sizeof(*key));
-    if (!SSFASN1DecOpenConstructed(cursor, SSF_ASN1_TAG_SEQUENCE, &spkiInner, next)) return false;
+    memset(keyOut, 0, sizeof(*keyOut));
+    if (!SSFASN1DecOpenConstructed(cursor, SSF_ASN1_TAG_SEQUENCE, &spkiInner, nextOut))
+        return false;
     if ((!SSFASN1DecOpenConstructed(&spkiInner, SSF_ASN1_TAG_SEQUENCE, &pkAlgInner,
                                     &spkiInner)) ||
-        (!SSFASN1DecGetOIDRaw(&pkAlgInner, &key->algOidRaw, &key->algOidRawLen, &pkAlgInner)))
+        (!SSFASN1DecGetOIDRaw(&pkAlgInner, &keyOut->algOidRaw, &keyOut->algOidRawLen, &pkAlgInner)))
     {
         /* Malformed */
-        memset(key, 0, sizeof(*key));
+        memset(keyOut, 0, sizeof(*keyOut));
         return false;
     }
 
@@ -1025,11 +1046,11 @@ static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *ke
         if ((SSFASN1DecPeekTag(&pkAlgInner, &tag)) && (tag == SSF_ASN1_TAG_OID))
         {
             /* Yes, the curve */
-            if (!SSFASN1DecGetOIDRaw(&pkAlgInner, &key->ecCurveOidRaw, &key->ecCurveOidRawLen,
+            if (!SSFASN1DecGetOIDRaw(&pkAlgInner, &keyOut->ecCurveOidRaw, &keyOut->ecCurveOidRawLen,
                                      &pkAlgInner))
             {
                 /* Malformed */
-                memset(key, 0, sizeof(*key));
+                memset(keyOut, 0, sizeof(*keyOut));
                 return false;
             }
         }
@@ -1037,26 +1058,26 @@ static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *ke
         else if (!SSFASN1DecGetTLV(&pkAlgInner, &tag, &pkParam, &pkParamLen, &pkAlgInner))
         {
             /* Malformed */
-            memset(key, 0, sizeof(*key));
+            memset(keyOut, 0, sizeof(*keyOut));
             return false;
         }
         /* Is anything left after the algorithm parameter? */
         if (!SSFASN1DecIsEmpty(&pkAlgInner))
         {
             /* Yes, malformed */
-            memset(key, 0, sizeof(*key));
+            memset(keyOut, 0, sizeof(*keyOut));
             return false;
         }
         /* No */
     }
 
     /* Is the public key BIT STRING last, in whole octets (no supported key format is not)? */
-    if ((!SSFASN1DecGetBitString(&spkiInner, &key->pubKey, &key->pubKeyLen, &unusedBits,
+    if ((!SSFASN1DecGetBitString(&spkiInner, &keyOut->pubKey, &keyOut->pubKeyLen, &unusedBits,
                                  &spkiInner)) ||
         (!SSFASN1DecIsEmpty(&spkiInner)) || (unusedBits != 0u))
     {
         /* No, malformed */
-        memset(key, 0, sizeof(*key));
+        memset(keyOut, 0, sizeof(*keyOut));
         return false;
     }
     /* Yes */
@@ -1066,7 +1087,7 @@ static bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *ke
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if der is one well-formed X.509 certificate, parsed into cert, else false.       */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert)
+bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut)
 {
     SSFASN1Cursor_t cursor;
     SSFASN1Cursor_t certInner;
@@ -1079,10 +1100,10 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert)
     const uint8_t *tbsStart;
 
     SSF_REQUIRE(der != NULL);
-    SSF_REQUIRE(cert != NULL);
+    SSF_REQUIRE(certOut != NULL);
 
-    memset(cert, 0, sizeof(SSFX509Cert_t));
-    cert->pathLenConstraint = -1;
+    memset(certOut, 0, sizeof(SSFX509Cert_t));
+    certOut->pathLenConstraint = -1;
 
     cursor.buf = der;
     cursor.bufLen = derLen;
@@ -1095,12 +1116,12 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert)
     tbsStart = certInner.buf;
     if (!SSFASN1DecOpenConstructed(&certInner, SSF_ASN1_TAG_SEQUENCE, &tbsInner, &certInner))
         return false;
-    cert->tbsRaw = tbsStart;
-    cert->tbsRawLen = (uint32_t)(certInner.buf - tbsStart);
+    certOut->tbsRaw = tbsStart;
+    certOut->tbsRawLen = (uint32_t)(certInner.buf - tbsStart);
 
     pos = tbsInner;
 
-    cert->version = 0;
+    certOut->version = 0;
 
     /* Is the optional [0] EXPLICIT version present (default v1 = 0)? */
     if ((SSFASN1DecPeekTag(&pos, &tag)) && (tag == SSF_ASN1_CONTEXT_EXPLICIT(0)))
@@ -1120,15 +1141,16 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert)
             return false;
         }
         /* Yes */
-        cert->version = (uint8_t)ver;
+        certOut->version = (uint8_t)ver;
     }
     /* No, v1 */
 
     /* Serial number */
-    if (!SSFASN1DecGetInt(&pos, &cert->serial, &cert->serialLen, &pos)) return false;
+    if (!SSFASN1DecGetInt(&pos, &certOut->serial, &certOut->serialLen, &pos)) return false;
 
     /* Serial 1 to 20 octets and non-negative as RFC 5280 Sec. 4.1.2.2 requires (zero allowed)? */
-    if ((cert->serialLen == 0u) || (cert->serialLen > 20u) || ((cert->serial[0] & 0x80u) != 0u))
+    if ((certOut->serialLen == 0u) || (certOut->serialLen > 20u) ||
+        ((certOut->serial[0] & 0x80u) != 0u))
     {
         /* No, malformed */
         return false;
@@ -1137,30 +1159,31 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert)
 
     /* Signature algorithm (in TBS) - extract OID and optional parameters */
     if (!SSFASN1DecOpenConstructed(&pos, SSF_ASN1_TAG_SEQUENCE, &algInner, &pos)) return false;
-    if (!SSFASN1DecGetOIDRaw(&algInner, &cert->sigAlgOidRaw, &cert->sigAlgOidRawLen, &algInner))
+    if (!SSFASN1DecGetOIDRaw(&algInner, &certOut->sigAlgOidRaw, &certOut->sigAlgOidRawLen,
+                             &algInner))
         return false;
     /* Are algorithm parameters (e.g., PSS params) left in algInner? */
     if (algInner.bufLen > 0u)
     {
         /* Yes, keep them for the verifier */
-        cert->sigAlgParams = algInner.buf;
-        cert->sigAlgParamsLen = algInner.bufLen;
+        certOut->sigAlgParams = algInner.buf;
+        certOut->sigAlgParamsLen = algInner.bufLen;
     }
 
     /* Issuer Name */
     {
         const uint8_t *issuerStart = pos.buf;
         if (!SSFASN1DecOpenConstructed(&pos, SSF_ASN1_TAG_SEQUENCE, &nameSeq, &pos)) return false;
-        cert->issuer.raw = issuerStart;
-        cert->issuer.rawLen = (uint32_t)(pos.buf - issuerStart);
-        if (!_SSFX509ParseDN(&nameSeq, &cert->issuer)) return false;
+        certOut->issuer.raw = issuerStart;
+        certOut->issuer.rawLen = (uint32_t)(pos.buf - issuerStart);
+        if (!_SSFX509ParseDN(&nameSeq, &certOut->issuer)) return false;
     }
 
     /* Validity */
     if (!SSFASN1DecOpenConstructed(&pos, SSF_ASN1_TAG_SEQUENCE, &validityInner, &pos))
         return false;
-    if (!SSFASN1DecGetTime(&validityInner, &cert->notBefore, &validityInner)) return false;
-    if (!SSFASN1DecGetTime(&validityInner, &cert->notAfter, &validityInner)) return false;
+    if (!SSFASN1DecGetTime(&validityInner, &certOut->notBefore, &validityInner)) return false;
+    if (!SSFASN1DecGetTime(&validityInner, &certOut->notAfter, &validityInner)) return false;
 
     /* Is anything left after notAfter? */
     if (!SSFASN1DecIsEmpty(&validityInner))
@@ -1174,9 +1197,9 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert)
     {
         const uint8_t *subjectStart = pos.buf;
         if (!SSFASN1DecOpenConstructed(&pos, SSF_ASN1_TAG_SEQUENCE, &nameSeq, &pos)) return false;
-        cert->subject.raw = subjectStart;
-        cert->subject.rawLen = (uint32_t)(pos.buf - subjectStart);
-        if (!_SSFX509ParseDN(&nameSeq, &cert->subject)) return false;
+        certOut->subject.raw = subjectStart;
+        certOut->subject.rawLen = (uint32_t)(pos.buf - subjectStart);
+        if (!_SSFX509ParseDN(&nameSeq, &certOut->subject)) return false;
     }
 
     /* Subject Public Key Info */
@@ -1184,13 +1207,13 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert)
         SSFX509PubKey_t key;
 
         if (!_SSFX509ParseSPKI(&pos, &key, &pos)) return false;
-        cert->pubKeyAlgOidRaw = key.algOidRaw;
-        cert->pubKeyAlgOidRawLen = key.algOidRawLen;
-        cert->ecCurveOidRaw = key.ecCurveOidRaw;
-        cert->ecCurveOidRawLen = key.ecCurveOidRawLen;
-        cert->pubKey = key.pubKey;
-        cert->pubKeyLen = key.pubKeyLen;
-        cert->pubKeyUnusedBits = 0;
+        certOut->pubKeyAlgOidRaw = key.algOidRaw;
+        certOut->pubKeyAlgOidRawLen = key.algOidRawLen;
+        certOut->ecCurveOidRaw = key.ecCurveOidRaw;
+        certOut->ecCurveOidRawLen = key.ecCurveOidRawLen;
+        certOut->pubKey = key.pubKey;
+        certOut->pubKeyLen = key.pubKeyLen;
+        certOut->pubKeyUnusedBits = 0;
     }
 
     /* Is an optional issuerUniqueID [1] or subjectUniqueID [2] next? */
@@ -1213,7 +1236,7 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert)
         SSFASN1Cursor_t extsSeq;
 
         /* Yes, is this a v1 or v2 certificate, which may not carry them (RFC 5280 4.1.2.9)? */
-        if (cert->version != 2u)
+        if (certOut->version != 2u)
         {
             /* Yes */
             return false;
@@ -1231,7 +1254,7 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert)
             return false;
         }
         /* No */
-        if (!_SSFX509ParseExtensions(&extsSeq, cert)) return false;
+        if (!_SSFX509ParseExtensions(&extsSeq, certOut)) return false;
     }
 
     /* Is anything left in the TBSCertificate after its last field? */
@@ -1245,21 +1268,21 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert)
     /* After TBS: signatureAlgorithm SEQUENCE (outer copy) */
     if (!SSFASN1DecOpenConstructed(&certInner, SSF_ASN1_TAG_SEQUENCE, &algInner, &certInner))
         return false;
-    if (!SSFASN1DecGetOIDRaw(&algInner, &cert->outerSigAlgOidRaw,
-                              &cert->outerSigAlgOidRawLen, &algInner))
+    if (!SSFASN1DecGetOIDRaw(&algInner, &certOut->outerSigAlgOidRaw,
+                              &certOut->outerSigAlgOidRawLen, &algInner))
         return false;
 
     /* Outer algorithm parameters present? */
     if (algInner.bufLen > 0u)
     {
         /* Yes, keep them so the verifier can compare against the signed TBS copy */
-        cert->outerSigAlgParams = algInner.buf;
-        cert->outerSigAlgParamsLen = algInner.bufLen;
+        certOut->outerSigAlgParams = algInner.buf;
+        certOut->outerSigAlgParamsLen = algInner.bufLen;
     }
 
     /* signatureValue BIT STRING */
-    if (!SSFASN1DecGetBitString(&certInner, &cert->signature, &cert->signatureLen,
-                                &cert->signatureUnusedBits, &certInner))
+    if (!SSFASN1DecGetBitString(&certInner, &certOut->signature, &certOut->signatureLen,
+                                &certOut->signatureUnusedBits, &certInner))
         return false;
 
     /* Is anything left after the signature, or after the Certificate? */
@@ -1271,7 +1294,7 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert)
     /* No */
 
     /* Is the signature a partial octet (no supported scheme is)? */
-    if (cert->signatureUnusedBits != 0u)
+    if (certOut->signatureUnusedBits != 0u)
     {
         /* Yes, malformed */
         return false;
@@ -1299,7 +1322,7 @@ bool SSFX509IsSigECDSASHA256(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _oidEcdsaSHA256, sizeof(_oidEcdsaSHA256));
+                            _SSFX509OidEcdsaSHA256, sizeof(_SSFX509OidEcdsaSHA256));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1309,7 +1332,7 @@ bool SSFX509IsKeyRSA(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
-                            _oidRSA, sizeof(_oidRSA));
+                            _SSFX509OidRSA, sizeof(_SSFX509OidRSA));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1319,7 +1342,7 @@ bool SSFX509IsKeyP256(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->ecCurveOidRaw, cert->ecCurveOidRawLen,
-                            _oidP256, sizeof(_oidP256));
+                            _SSFX509OidP256, sizeof(_SSFX509OidP256));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1337,9 +1360,9 @@ bool SSFX509IsKeyP256(const SSFX509Cert_t *cert)
 /* Longest RFC 7093 key identifier method is SHA-512 */
 #define _UB_KEY_IDENTIFIER          (64u)
 
-/* Content emitter: true with *lenOut = content octets written, or needed when bufOpt is NULL */
-typedef bool (*_EncContentFn_t)(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                uint32_t *lenOut);
+/* Content emitter: true with *derLenOut = content octets written, or needed if derOutOpt NULL */
+typedef bool (*_EncContentFn_t)(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                uint32_t *derLenOut);
 
 /* Arguments for the generic content emitters below. */
 typedef struct
@@ -1408,246 +1431,246 @@ typedef struct
 } _EncCSR_t;
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bytes for tag wrapping content, or bytes needed when bufOpt is NULL, else 0.          */
+/* Returns bytes for tag wrapping content, or bytes needed when derOutOpt is NULL, else 0.       */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncWrap(uint8_t *bufOpt, uint32_t bufOptSize, uint16_t tag,
+static uint32_t _SSFX509EncWrap(uint8_t *derOutOpt, uint32_t derSize, uint16_t tag,
                                 const uint8_t *content, uint32_t contentLen)
 {
     uint32_t n;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE((content != NULL) || (contentLen == 0u));
 
-    if (!SSFASN1EncWrap(bufOpt, bufOptSize, tag, content, contentLen, &n)) return 0;
+    if (!SSFASN1EncWrap(derOutOpt, derSize, tag, content, contentLen, &n)) return 0;
     return n;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bytes for an OBJECT IDENTIFIER, or bytes needed when bufOpt is NULL, else 0.          */
+/* Returns bytes for an OBJECT IDENTIFIER, or bytes needed when derOutOpt is NULL, else 0.       */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncOIDRaw(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *oidRaw,
+static uint32_t _SSFX509EncOIDRaw(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *oidRaw,
                                   uint32_t oidRawLen)
 {
     uint32_t n;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(oidRaw != NULL);
     SSF_REQUIRE(oidRawLen > 0u);
 
-    if (!SSFASN1EncOIDRaw(bufOpt, bufOptSize, oidRaw, oidRawLen, &n)) return 0;
+    if (!SSFASN1EncOIDRaw(derOutOpt, derSize, oidRaw, oidRawLen, &n)) return 0;
     return n;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bytes for a string of type strTag, or bytes needed when bufOpt is NULL, else 0.       */
+/* Returns bytes for a string of type strTag, or bytes needed when derOutOpt is NULL, else 0.    */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncString(uint8_t *bufOpt, uint32_t bufOptSize, uint16_t strTag,
+static uint32_t _SSFX509EncString(uint8_t *derOutOpt, uint32_t derSize, uint16_t strTag,
                                   const uint8_t *str, uint32_t strLen)
 {
     uint32_t n;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE((str != NULL) || (strLen == 0u));
 
-    if (!SSFASN1EncString(bufOpt, bufOptSize, strTag, str, strLen, &n)) return 0;
+    if (!SSFASN1EncString(derOutOpt, derSize, strTag, str, strLen, &n)) return 0;
     return n;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bytes for a BOOLEAN, or bytes needed when bufOpt is NULL, else 0.                     */
+/* Returns bytes for a BOOLEAN, or bytes needed when derOutOpt is NULL, else 0.                  */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncBool(uint8_t *bufOpt, uint32_t bufOptSize, bool val)
+static uint32_t _SSFX509EncBool(uint8_t *derOutOpt, uint32_t derSize, bool val)
 {
     uint32_t n;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
 
-    if (!SSFASN1EncBool(bufOpt, bufOptSize, val, &n)) return 0;
+    if (!SSFASN1EncBool(derOutOpt, derSize, val, &n)) return 0;
     return n;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bytes for an INTEGER from raw octets, or bytes needed when bufOpt is NULL, else 0.    */
+/* Returns bytes for an INTEGER from raw octets, or bytes needed when derOutOpt is NULL, else 0. */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncInt(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *intBuf,
+static uint32_t _SSFX509EncInt(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *intBuf,
                                uint32_t intLen)
 {
     uint32_t n;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(intBuf != NULL);
     SSF_REQUIRE(intLen > 0u);
 
-    if (!SSFASN1EncInt(bufOpt, bufOptSize, intBuf, intLen, &n)) return 0;
+    if (!SSFASN1EncInt(derOutOpt, derSize, intBuf, intLen, &n)) return 0;
     return n;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bytes for a positive INTEGER from a magnitude, or needed if bufOpt is NULL, else 0.   */
+/* Returns bytes for a positive INTEGER from a magnitude, or needed if derOutOpt NULL, else 0.   */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncUInt(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *magBuf,
+static uint32_t _SSFX509EncUInt(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *magBuf,
                                 uint32_t magLen)
 {
     uint32_t n;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(magBuf != NULL);
     SSF_REQUIRE(magLen > 0u);
 
-    if (!SSFASN1EncUInt(bufOpt, bufOptSize, magBuf, magLen, &n)) return 0;
+    if (!SSFASN1EncUInt(derOutOpt, derSize, magBuf, magLen, &n)) return 0;
     return n;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bytes for an INTEGER from a uint64_t, or bytes needed when bufOpt is NULL, else 0.    */
+/* Returns bytes for an INTEGER from a uint64_t, or bytes needed when derOutOpt is NULL, else 0. */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncIntU64(uint8_t *bufOpt, uint32_t bufOptSize, uint64_t val)
+static uint32_t _SSFX509EncIntU64(uint8_t *derOutOpt, uint32_t derSize, uint64_t val)
 {
     uint32_t n;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
 
-    if (!SSFASN1EncIntU64(bufOpt, bufOptSize, val, &n)) return 0;
+    if (!SSFASN1EncIntU64(derOutOpt, derSize, val, &n)) return 0;
     return n;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bytes for a BIT STRING, or bytes needed when bufOpt is NULL, else 0.                  */
+/* Returns bytes for a BIT STRING, or bytes needed when derOutOpt is NULL, else 0.               */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncBitString(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *bits,
+static uint32_t _SSFX509EncBitString(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *bits,
                                      uint32_t bitsLen, uint8_t unusedBits)
 {
     uint32_t n;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE((bits != NULL) || (bitsLen == 0u));
     SSF_REQUIRE(unusedBits <= 7u);
 
-    if (!SSFASN1EncBitString(bufOpt, bufOptSize, bits, bitsLen, unusedBits, &n)) return 0;
+    if (!SSFASN1EncBitString(derOutOpt, derSize, bits, bitsLen, unusedBits, &n)) return 0;
     return n;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bytes for an OCTET STRING, or bytes needed when bufOpt is NULL, else 0.               */
+/* Returns bytes for an OCTET STRING, or bytes needed when derOutOpt is NULL, else 0.            */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncOctetString(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *octets,
+static uint32_t _SSFX509EncOctetString(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *octets,
                                        uint32_t octetsLen)
 {
     uint32_t n;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE((octets != NULL) || (octetsLen == 0u));
 
-    if (!SSFASN1EncOctetString(bufOpt, bufOptSize, octets, octetsLen, &n)) return 0;
+    if (!SSFASN1EncOctetString(derOutOpt, derSize, octets, octetsLen, &n)) return 0;
     return n;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bytes for a UTCTime, or bytes needed when bufOpt is NULL, else 0.                     */
+/* Returns bytes for a UTCTime, or bytes needed when derOutOpt is NULL, else 0.                  */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncUTCTime(uint8_t *bufOpt, uint32_t bufOptSize, uint64_t unixSec)
+static uint32_t _SSFX509EncUTCTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec)
 {
     uint32_t n;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
 
-    if (!SSFASN1EncUTCTime(bufOpt, bufOptSize, unixSec, &n)) return 0;
+    if (!SSFASN1EncUTCTime(derOutOpt, derSize, unixSec, &n)) return 0;
     return n;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bytes for a tag and length header, or bytes needed when bufOpt is NULL, else 0.       */
+/* Returns bytes for a tag and length header, or bytes needed when derOutOpt is NULL, else 0.    */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncTagLen(uint8_t *bufOpt, uint32_t bufOptSize, uint16_t tag,
+static uint32_t _SSFX509EncTagLen(uint8_t *derOutOpt, uint32_t derSize, uint16_t tag,
                                   uint32_t contentLen)
 {
     uint32_t n;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
 
-    if (!SSFASN1EncTagLen(bufOpt, bufOptSize, tag, contentLen, &n)) return 0;
+    if (!SSFASN1EncTagLen(derOutOpt, derSize, tag, contentLen, &n)) return 0;
     return n;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns bufOpt + pos, or NULL when only measuring.                                            */
+/* Returns derOutOpt + pos, or NULL when only measuring.                                         */
 /* --------------------------------------------------------------------------------------------- */
-static uint8_t *_SSFX509At(uint8_t *bufOpt, uint32_t pos)
+static uint8_t *_SSFX509At(uint8_t *derOutOpt, uint32_t posInOut)
 {
-    return (bufOpt == NULL) ? NULL : &bufOpt[pos];
+    return (derOutOpt == NULL) ? NULL : &derOutOpt[posInOut];
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the bytes remaining in bufOpt after pos, or 0 when only measuring.                    */
+/* Returns the bytes remaining in derOpt after pos, or 0 when only measuring.                    */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509Rem(const uint8_t *bufOpt, uint32_t bufOptSize, uint32_t pos)
+static uint32_t _SSFX509Rem(const uint8_t *derOpt, uint32_t derSize, uint32_t pos)
 {
-    SSF_REQUIRE((bufOpt == NULL) || (pos <= bufOptSize));
+    SSF_REQUIRE((derOpt == NULL) || (pos <= derSize));
 
-    return (bufOpt == NULL) ? 0u : (bufOptSize - pos);
+    return (derOpt == NULL) ? 0u : (derSize - pos);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if a child element produced n bytes and advances *pos by n, else false.          */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509Add(uint32_t *pos, uint32_t n)
+static bool _SSFX509Add(uint32_t *posInOut, uint32_t n)
 {
-    SSF_REQUIRE(pos != NULL);
+    SSF_REQUIRE(posInOut != NULL);
 
     if (n == 0u) return false;
     /* Would the running length overflow? */
-    if (n > (0xFFFFFFFFu - *pos))
+    if (n > (0xFFFFFFFFu - *posInOut))
     {
         /* Yes, too large to encode */
         return false;
     }
-    *pos += n;
+    *posInOut += n;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if len raw bytes fit at *pos, copying them when writing, and advances *pos.      */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509AddBytes(uint8_t *bufOpt, uint32_t bufOptSize, uint32_t *pos,
+static bool _SSFX509AddBytes(uint8_t *derOutOpt, uint32_t derSize, uint32_t *posInOut,
                              const uint8_t *data, uint32_t len)
 {
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
-    SSF_REQUIRE(pos != NULL);
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
+    SSF_REQUIRE(posInOut != NULL);
     SSF_REQUIRE((data != NULL) || (len == 0u));
 
     /* Would the running length overflow? */
-    if (len > (0xFFFFFFFFu - *pos))
+    if (len > (0xFFFFFFFFu - *posInOut))
     {
         /* Yes, too large to encode */
         return false;
     }
     /* Writing? */
-    if (bufOpt != NULL)
+    if (derOutOpt != NULL)
     {
         /* Yes, the bytes must fit */
-        if (_SSFX509Rem(bufOpt, bufOptSize, *pos) < len) return false;
-        if (len > 0u) memcpy(&bufOpt[*pos], data, len);
+        if (_SSFX509Rem(derOutOpt, derSize, *posInOut) < len) return false;
+        if (len > 0u) memcpy(&derOutOpt[*posInOut], data, len);
     }
-    *pos += len;
+    *posInOut += len;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns bytes written or needed for tag wrapping the content fn emits, else 0 on failure.     */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncConstructed(uint8_t *bufOpt, uint32_t bufOptSize, uint16_t tag,
-                                       _EncContentFn_t fn, const void *arg)
+static uint32_t _SSFX509EncConstructed(uint8_t *derOutOpt, uint32_t derSize, uint16_t tag,
+                                       _EncContentFn_t fn, const void *ctx)
 {
     uint32_t innerLen;
     uint32_t hdrLen;
     uint32_t total;
     uint32_t written;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(fn != NULL);
 
     /* Is the content measurable? */
-    if (!fn(NULL, 0, arg, &innerLen))
+    if (!fn(NULL, 0, ctx, &innerLen))
     {
         /* No, propagate the failure */
         return 0;
@@ -1663,18 +1686,18 @@ static uint32_t _SSFX509EncConstructed(uint8_t *bufOpt, uint32_t bufOptSize, uin
     total = hdrLen + innerLen;
 
     /* Only measuring? */
-    if (bufOpt == NULL) return total;
+    if (derOutOpt == NULL) return total;
 
     /* Do the header and content fit? */
-    if (bufOptSize < total)
+    if (derSize < total)
     {
         /* No, caller's buffer too small */
         return 0;
     }
 
     /* Yes, header first since its length octets need the measured content size */
-    if (_SSFX509EncTagLen(bufOpt, bufOptSize, tag, innerLen) != hdrLen) return 0;
-    if (!fn(&bufOpt[hdrLen], bufOptSize - hdrLen, arg, &written)) return 0;
+    if (_SSFX509EncTagLen(derOutOpt, derSize, tag, innerLen) != hdrLen) return 0;
+    if (!fn(&derOutOpt[hdrLen], derSize - hdrLen, ctx, &written)) return 0;
     SSF_ENSURE(written == innerLen);
     return total;
 }
@@ -1682,59 +1705,59 @@ static uint32_t _SSFX509EncConstructed(uint8_t *bufOpt, uint32_t bufOptSize, uin
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the nested constructed element arg describes is emitted, else false.          */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncNestedContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                     uint32_t *lenOut)
+static bool _SSFX509EncNestedContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                     uint32_t *derLenOut)
 {
-    const _EncNested_t *n = (const _EncNested_t *)arg;
+    const _EncNested_t *n = (const _EncNested_t *)ctx;
     uint32_t pos = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(n != NULL);
     SSF_REQUIRE(n->fn != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    if (!_SSFX509Add(&pos, _SSFX509EncConstructed(bufOpt, bufOptSize, n->tag, n->fn,
+    if (!_SSFX509Add(&pos, _SSFX509EncConstructed(derOutOpt, derSize, n->tag, n->fn,
                                                   n->arg))) return false;
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the tagged primitive arg describes is emitted, else false.                    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncTaggedContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                     uint32_t *lenOut)
+static bool _SSFX509EncTaggedContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                     uint32_t *derLenOut)
 {
-    const _EncTagged_t *t = (const _EncTagged_t *)arg;
+    const _EncTagged_t *t = (const _EncTagged_t *)ctx;
     uint32_t pos = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(t != NULL);
     SSF_REQUIRE((t->data != NULL) || (t->len == 0u));
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    if (!_SSFX509Add(&pos, _SSFX509EncWrap(bufOpt, bufOptSize, t->tag, t->data, t->len)))
+    if (!_SSFX509Add(&pos, _SSFX509EncWrap(derOutOpt, derSize, t->tag, t->data, t->len)))
         return false;
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the raw bytes arg describes are emitted, else false.                          */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncBytesContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                    uint32_t *lenOut)
+static bool _SSFX509EncBytesContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                    uint32_t *derLenOut)
 {
-    const _EncBytes_t *b = (const _EncBytes_t *)arg;
+    const _EncBytes_t *b = (const _EncBytes_t *)ctx;
     uint32_t pos = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(b != NULL);
     SSF_REQUIRE((b->data != NULL) || (b->len == 0u));
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    if (!_SSFX509AddBytes(bufOpt, bufOptSize, &pos, b->data, b->len)) return false;
-    *lenOut = pos;
+    if (!_SSFX509AddBytes(derOutOpt, derSize, &pos, b->data, b->len)) return false;
+    *derLenOut = pos;
     return true;
 }
 
@@ -1757,25 +1780,25 @@ static bool _SSFX509IsPrintableChar(char ch)
 /* --------------------------------------------------------------------------------------------- */
 /* Content: AttributeTypeAndValue { OID, PrintableString for countryName else UTF8String }.      */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncDNAttrSeqContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                        uint32_t *lenOut)
+static bool _SSFX509EncDNAttrSeqContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                        uint32_t *derLenOut)
 {
-    const _EncDNAttr_t *a = (const _EncDNAttr_t *)arg;
+    const _EncDNAttr_t *a = (const _EncDNAttr_t *)ctx;
     uint32_t pos = 0;
     uint16_t strTag;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->oid != NULL);
     SSF_REQUIRE(a->valueStr != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    if (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(bufOpt, pos),
-                                             _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(derOutOpt, pos),
+                                             _SSFX509Rem(derOutOpt, derSize, pos),
                                              a->oid, a->oidLen)))
         return false;
     /* Is it countryName, which RFC 5280 Appendix A defines as PrintableString? */
-    if (_SSFX509OIDMatch(a->oid, a->oidLen, _oidC, sizeof(_oidC)))
+    if (_SSFX509OIDMatch(a->oid, a->oidLen, _SSFX509OidC, sizeof(_SSFX509OidC)))
     {
         /* Yes */
         strTag = SSF_ASN1_TAG_PRINTABLE_STRING;
@@ -1785,25 +1808,25 @@ static bool _SSFX509EncDNAttrSeqContent(uint8_t *bufOpt, uint32_t bufOptSize, co
         /* No */
         strTag = SSF_ASN1_TAG_UTF8_STRING;
     }
-    if (!_SSFX509Add(&pos, _SSFX509EncString(_SSFX509At(bufOpt, pos),
-                                             _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncString(_SSFX509At(derOutOpt, pos),
+                                             _SSFX509Rem(derOutOpt, derSize, pos),
                                              strTag, (const uint8_t *)a->valueStr,
                                              a->valueLen))) return false;
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns bytes for one RDN SET { SEQUENCE { OID, UTF8String } }, else 0 if over or not UTF-8.  */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncDNAttr(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *oid,
+static uint32_t _SSFX509EncDNAttr(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *oid,
                                   uint32_t oidLen, SSFCStrIn_t valueStr, uint32_t upperBound)
 {
     _EncDNAttr_t attr;
     _EncNested_t seq;
     size_t valueLen;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(oid != NULL);
     SSF_REQUIRE(valueStr != NULL);
 
@@ -1827,23 +1850,23 @@ static uint32_t _SSFX509EncDNAttr(uint8_t *bufOpt, uint32_t bufOptSize, const ui
     seq.tag = SSF_ASN1_TAG_SEQUENCE;
     seq.fn = _SSFX509EncDNAttrSeqContent;
     seq.arg = &attr;
-    return _SSFX509EncConstructed(bufOpt, bufOptSize, SSF_ASN1_TAG_SET,
+    return _SSFX509EncConstructed(derOutOpt, derSize, SSF_ASN1_TAG_SET,
                                   _SSFX509EncNestedContent, &seq);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: Name as a sequence of RDNs in C, ST, L, O, OU, CN order.                             */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncDNContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                 uint32_t *lenOut)
+static bool _SSFX509EncDNContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                 uint32_t *derLenOut)
 {
-    const SSFX509GenName_t *name = (const SSFX509GenName_t *)arg;
+    const SSFX509GenName_t *name = (const SSFX509GenName_t *)ctx;
     uint32_t pos = 0;
     size_t cLen;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(name != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
     /* Is countryName present but not exactly two letters (RFC 5280 Appendix A)? */
     if ((name->c != NULL) &&
@@ -1864,36 +1887,39 @@ static bool _SSFX509EncDNContent(uint8_t *bufOpt, uint32_t bufOptSize, const voi
 
     /* Is countryName present and not encodable? */
     if ((name->c != NULL) &&
-        (!_SSFX509Add(&pos, _SSFX509EncDNAttr(_SSFX509At(bufOpt, pos),
-                                              _SSFX509Rem(bufOpt, bufOptSize, pos),
-                                              _oidC, sizeof(_oidC), name->c, _UB_COUNTRY_NAME))))
+        (!_SSFX509Add(&pos, _SSFX509EncDNAttr(_SSFX509At(derOutOpt, pos),
+                                              _SSFX509Rem(derOutOpt, derSize, pos),
+                                              _SSFX509OidC, sizeof(_SSFX509OidC), name->c,
+                                              _UB_COUNTRY_NAME))))
     {
         /* Yes */
         return false;
     }
     /* Is stateOrProvinceName present and not encodable? */
     if ((name->st != NULL) &&
-        (!_SSFX509Add(&pos, _SSFX509EncDNAttr(_SSFX509At(bufOpt, pos),
-                                              _SSFX509Rem(bufOpt, bufOptSize, pos),
-                                              _oidST, sizeof(_oidST), name->st, _UB_STATE_NAME))))
+        (!_SSFX509Add(&pos, _SSFX509EncDNAttr(_SSFX509At(derOutOpt, pos),
+                                              _SSFX509Rem(derOutOpt, derSize, pos),
+                                              _SSFX509OidST, sizeof(_SSFX509OidST), name->st,
+                                              _UB_STATE_NAME))))
     {
         /* Yes */
         return false;
     }
     /* Is localityName present and not encodable? */
     if ((name->l != NULL) &&
-        (!_SSFX509Add(&pos, _SSFX509EncDNAttr(_SSFX509At(bufOpt, pos),
-                                              _SSFX509Rem(bufOpt, bufOptSize, pos),
-                                              _oidL, sizeof(_oidL), name->l, _UB_LOCALITY_NAME))))
+        (!_SSFX509Add(&pos, _SSFX509EncDNAttr(_SSFX509At(derOutOpt, pos),
+                                              _SSFX509Rem(derOutOpt, derSize, pos),
+                                              _SSFX509OidL, sizeof(_SSFX509OidL), name->l,
+                                              _UB_LOCALITY_NAME))))
     {
         /* Yes */
         return false;
     }
     /* Is organizationName present and not encodable? */
     if ((name->o != NULL) &&
-        (!_SSFX509Add(&pos, _SSFX509EncDNAttr(_SSFX509At(bufOpt, pos),
-                                              _SSFX509Rem(bufOpt, bufOptSize, pos),
-                                              _oidO, sizeof(_oidO), name->o,
+        (!_SSFX509Add(&pos, _SSFX509EncDNAttr(_SSFX509At(derOutOpt, pos),
+                                              _SSFX509Rem(derOutOpt, derSize, pos),
+                                              _SSFX509OidO, sizeof(_SSFX509OidO), name->o,
                                               _UB_ORGANIZATION_NAME))))
     {
         /* Yes */
@@ -1901,9 +1927,9 @@ static bool _SSFX509EncDNContent(uint8_t *bufOpt, uint32_t bufOptSize, const voi
     }
     /* Is organizationalUnitName present and not encodable? */
     if ((name->ou != NULL) &&
-        (!_SSFX509Add(&pos, _SSFX509EncDNAttr(_SSFX509At(bufOpt, pos),
-                                              _SSFX509Rem(bufOpt, bufOptSize, pos),
-                                              _oidOU, sizeof(_oidOU), name->ou,
+        (!_SSFX509Add(&pos, _SSFX509EncDNAttr(_SSFX509At(derOutOpt, pos),
+                                              _SSFX509Rem(derOutOpt, derSize, pos),
+                                              _SSFX509OidOU, sizeof(_SSFX509OidOU), name->ou,
                                               _UB_ORGANIZATIONAL_UNIT))))
     {
         /* Yes */
@@ -1911,257 +1937,258 @@ static bool _SSFX509EncDNContent(uint8_t *bufOpt, uint32_t bufOptSize, const voi
     }
     /* Is commonName present and not encodable? */
     if ((name->cn != NULL) &&
-        (!_SSFX509Add(&pos, _SSFX509EncDNAttr(_SSFX509At(bufOpt, pos),
-                                              _SSFX509Rem(bufOpt, bufOptSize, pos),
-                                              _oidCN, sizeof(_oidCN), name->cn, _UB_COMMON_NAME))))
+        (!_SSFX509Add(&pos, _SSFX509EncDNAttr(_SSFX509At(derOutOpt, pos),
+                                              _SSFX509Rem(derOutOpt, derSize, pos),
+                                              _SSFX509OidCN, sizeof(_SSFX509OidCN), name->cn,
+                                              _UB_COMMON_NAME))))
     {
         /* Yes */
         return false;
     }
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns bytes for a Name SEQUENCE, else 0 on failure.                                         */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncDN(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509GenName_t *name)
+static uint32_t _SSFX509EncDN(uint8_t *derOutOpt, uint32_t derSize, const SSFX509GenName_t *name)
 {
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(name != NULL);
 
-    return _SSFX509EncConstructed(bufOpt, bufOptSize, SSF_ASN1_TAG_SEQUENCE,
+    return _SSFX509EncConstructed(derOutOpt, derSize, SSF_ASN1_TAG_SEQUENCE,
                                   _SSFX509EncDNContent, name);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: AlgorithmIdentifier { OID, params } with optional raw DER parameters.                */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncAlgIdContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                    uint32_t *lenOut)
+static bool _SSFX509EncAlgIdContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                    uint32_t *derLenOut)
 {
-    const _EncAlgId_t *a = (const _EncAlgId_t *)arg;
+    const _EncAlgId_t *a = (const _EncAlgId_t *)ctx;
     uint32_t pos = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(a != NULL);
     SSF_REQUIRE(a->oid != NULL);
     SSF_REQUIRE((a->params != NULL) || (a->paramsLen == 0u));
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    if (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(bufOpt, pos),
-                                             _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(derOutOpt, pos),
+                                             _SSFX509Rem(derOutOpt, derSize, pos),
                                              a->oid, a->oidLen)))
         return false;
-    if (!_SSFX509AddBytes(bufOpt, bufOptSize, &pos, a->params, a->paramsLen)) return false;
-    *lenOut = pos;
+    if (!_SSFX509AddBytes(derOutOpt, derSize, &pos, a->params, a->paramsLen)) return false;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns bytes for AlgorithmIdentifier SEQUENCE { OID, params }, else 0 on failure.            */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncAlgIdWithParams(uint8_t *bufOpt, uint32_t bufOptSize,
+static uint32_t _SSFX509EncAlgIdWithParams(uint8_t *derOutOpt, uint32_t derSize,
                                            const uint8_t *algOidRaw, uint32_t algOidRawLen,
                                            const uint8_t *paramsOpt, uint32_t paramsLen)
 {
     _EncAlgId_t a;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(algOidRaw != NULL);
 
     a.oid = algOidRaw;
     a.oidLen = algOidRawLen;
     a.params = paramsOpt;
     a.paramsLen = (paramsOpt == NULL) ? 0u : paramsLen;
-    return _SSFX509EncConstructed(bufOpt, bufOptSize, SSF_ASN1_TAG_SEQUENCE,
+    return _SSFX509EncConstructed(derOutOpt, derSize, SSF_ASN1_TAG_SEQUENCE,
                                   _SSFX509EncAlgIdContent, &a);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns bytes for AlgorithmIdentifier SEQUENCE { OID }, else 0 on failure.                    */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncAlgId(uint8_t *bufOpt, uint32_t bufOptSize, const uint8_t *algOidRaw,
+static uint32_t _SSFX509EncAlgId(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *algOidRaw,
                                  uint32_t algOidRawLen)
 {
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(algOidRaw != NULL);
 
-    return _SSFX509EncAlgIdWithParams(bufOpt, bufOptSize, algOidRaw, algOidRawLen, NULL, 0u);
+    return _SSFX509EncAlgIdWithParams(derOutOpt, derSize, algOidRaw, algOidRawLen, NULL, 0u);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: [0] EXPLICIT Version INTEGER.                                                        */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncVersionContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                      uint32_t *lenOut)
+static bool _SSFX509EncVersionContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                      uint32_t *derLenOut)
 {
-    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)arg;
+    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)ctx;
     uint32_t pos = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    if (!_SSFX509Add(&pos, _SSFX509EncIntU64(_SSFX509At(bufOpt, pos),
-                                             _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncIntU64(_SSFX509At(derOutOpt, pos),
+                                             _SSFX509Rem(derOutOpt, derSize, pos),
                                              p->version))) return false;
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: Validity { notBefore UTCTime, notAfter UTCTime }.                                    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncValidityContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                       uint32_t *lenOut)
+static bool _SSFX509EncValidityContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                       uint32_t *derLenOut)
 {
-    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)arg;
+    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)ctx;
     uint32_t pos = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    if (!_SSFX509Add(&pos, _SSFX509EncUTCTime(_SSFX509At(bufOpt, pos),
-                                              _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncUTCTime(_SSFX509At(derOutOpt, pos),
+                                              _SSFX509Rem(derOutOpt, derSize, pos),
                                               p->notBefore)))
         return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncUTCTime(_SSFX509At(bufOpt, pos),
-                                              _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncUTCTime(_SSFX509At(derOutOpt, pos),
+                                              _SSFX509Rem(derOutOpt, derSize, pos),
                                               p->notAfter)))
         return false;
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: EC AlgorithmIdentifier { OID id-ecPublicKey, OID namedCurve }.                       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncECAlgContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                    uint32_t *lenOut)
+static bool _SSFX509EncECAlgContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                    uint32_t *derLenOut)
 {
-    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)arg;
+    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)ctx;
     uint32_t pos = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    if (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(bufOpt, pos),
-                                             _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(derOutOpt, pos),
+                                             _SSFX509Rem(derOutOpt, derSize, pos),
                                              p->pubKeyAlgOidRaw, p->pubKeyAlgOidRawLen)))
         return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(bufOpt, pos),
-                                             _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(derOutOpt, pos),
+                                             _SSFX509Rem(derOutOpt, derSize, pos),
                                              p->ecCurveOidRaw, p->ecCurveOidRawLen)))
         return false;
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: SubjectPublicKeyInfo { algorithm, subjectPublicKey BIT STRING }.                     */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncSPKIContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                   uint32_t *lenOut)
+static bool _SSFX509EncSPKIContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                   uint32_t *derLenOut)
 {
-    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)arg;
+    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)ctx;
     uint32_t pos = 0;
     uint32_t n;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
     /* Is it an EC key? */
     if (p->ecCurveOidRaw != NULL)
     {
         /* Yes, the algorithm carries the named curve as its parameter */
-        n = _SSFX509EncConstructed(_SSFX509At(bufOpt, pos), _SSFX509Rem(bufOpt, bufOptSize, pos),
+        n = _SSFX509EncConstructed(_SSFX509At(derOutOpt, pos), _SSFX509Rem(derOutOpt, derSize, pos),
                                    SSF_ASN1_TAG_SEQUENCE, _SSFX509EncECAlgContent, p);
     }
     else
     {
         /* No, bare algorithm identifier */
-        n = _SSFX509EncAlgId(_SSFX509At(bufOpt, pos), _SSFX509Rem(bufOpt, bufOptSize, pos),
+        n = _SSFX509EncAlgId(_SSFX509At(derOutOpt, pos), _SSFX509Rem(derOutOpt, derSize, pos),
                              p->pubKeyAlgOidRaw, p->pubKeyAlgOidRawLen);
     }
     if (!_SSFX509Add(&pos, n)) return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncBitString(_SSFX509At(bufOpt, pos),
-                                                _SSFX509Rem(bufOpt, bufOptSize, pos), p->pubKey,
+    if (!_SSFX509Add(&pos, _SSFX509EncBitString(_SSFX509At(derOutOpt, pos),
+                                                _SSFX509Rem(derOutOpt, derSize, pos), p->pubKey,
                                                 p->pubKeyLen, 0u))) return false;
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: Extension { OID, critical BOOLEAN OPTIONAL, extnValue OCTET STRING }.                */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncExtContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                  uint32_t *lenOut)
+static bool _SSFX509EncExtContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                  uint32_t *derLenOut)
 {
-    const _EncExt_t *e = (const _EncExt_t *)arg;
+    const _EncExt_t *e = (const _EncExt_t *)ctx;
     uint32_t pos = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(e != NULL);
     SSF_REQUIRE(e->oid != NULL);
     SSF_REQUIRE(e->valueFn != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    if (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(bufOpt, pos),
-                                             _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(derOutOpt, pos),
+                                             _SSFX509Rem(derOutOpt, derSize, pos),
                                              e->oid, e->oidLen)))
         return false;
     /* Is the extension critical and its BOOLEAN not encodable? */
     if ((e->critical) &&
-        (!_SSFX509Add(&pos, _SSFX509EncBool(_SSFX509At(bufOpt, pos),
-                                            _SSFX509Rem(bufOpt, bufOptSize, pos),
+        (!_SSFX509Add(&pos, _SSFX509EncBool(_SSFX509At(derOutOpt, pos),
+                                            _SSFX509Rem(derOutOpt, derSize, pos),
                                             true))))
     {
         /* Yes */
         return false;
     }
-    if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(bufOpt, pos),
-                                                  _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(derOutOpt, pos),
+                                                  _SSFX509Rem(derOutOpt, derSize, pos),
                                                   SSF_ASN1_TAG_OCTET_STRING, e->valueFn,
                                                   e->valueArg)))
         return false;
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns bytes for one Extension SEQUENCE, else 0 on failure.                                  */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFX509EncExtension(uint8_t *bufOpt, uint32_t bufOptSize, const _EncExt_t *e)
+static uint32_t _SSFX509EncExtension(uint8_t *derOutOpt, uint32_t derSize, const _EncExt_t *e)
 {
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(e != NULL);
 
-    return _SSFX509EncConstructed(bufOpt, bufOptSize, SSF_ASN1_TAG_SEQUENCE,
+    return _SSFX509EncConstructed(derOutOpt, derSize, SSF_ASN1_TAG_SEQUENCE,
                                   _SSFX509EncExtContent, e);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: BasicConstraints { cA BOOLEAN DEFAULT FALSE, pathLenConstraint INTEGER OPTIONAL }.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncBCSeqContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                    uint32_t *lenOut)
+static bool _SSFX509EncBCSeqContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                    uint32_t *derLenOut)
 {
-    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)arg;
+    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)ctx;
     uint32_t pos = 0;
     uint8_t plVal;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
     /* Is it a CA and its cA BOOLEAN not encodable? */
     if ((p->isCA) &&
-        (!_SSFX509Add(&pos, _SSFX509EncBool(_SSFX509At(bufOpt, pos),
-                                            _SSFX509Rem(bufOpt, bufOptSize, pos),
+        (!_SSFX509Add(&pos, _SSFX509EncBool(_SSFX509At(derOutOpt, pos),
+                                            _SSFX509Rem(derOutOpt, derSize, pos),
                                             true))))
     {
         /* Yes */
@@ -2173,30 +2200,30 @@ static bool _SSFX509EncBCSeqContent(uint8_t *bufOpt, uint32_t bufOptSize, const 
     {
         /* Yes, single octet INTEGER */
         plVal = (uint8_t)p->pathLenConstraint;
-        if (!_SSFX509Add(&pos, _SSFX509EncInt(_SSFX509At(bufOpt, pos),
-                                              _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncInt(_SSFX509At(derOutOpt, pos),
+                                              _SSFX509Rem(derOutOpt, derSize, pos),
                                               &plVal, 1u))) return false;
     }
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: KeyUsage BIT STRING as a DER named bit list, trailing zero bits trimmed.             */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncKUValueContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                      uint32_t *lenOut)
+static bool _SSFX509EncKUValueContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                      uint32_t *derLenOut)
 {
-    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)arg;
+    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)ctx;
     uint32_t pos = 0;
     uint8_t kuBytes[2];
     uint32_t kuLen;
     uint8_t lastByte;
     uint8_t unused = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
     kuBytes[0] = (uint8_t)(p->keyUsageBits >> 8);
     kuBytes[1] = (uint8_t)(p->keyUsageBits & 0xFFu);
@@ -2214,73 +2241,76 @@ static bool _SSFX509EncKUValueContent(uint8_t *bufOpt, uint32_t bufOptSize, cons
             unused++;
         }
     }
-    if (!_SSFX509Add(&pos, _SSFX509EncBitString(_SSFX509At(bufOpt, pos),
-                                                _SSFX509Rem(bufOpt, bufOptSize, pos), kuBytes,
+    if (!_SSFX509Add(&pos, _SSFX509EncBitString(_SSFX509At(derOutOpt, pos),
+                                                _SSFX509Rem(derOutOpt, derSize, pos), kuBytes,
                                                 kuLen, unused)))
         return false;
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: ExtKeyUsageSyntax SEQUENCE OF KeyPurposeId.                                          */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncEKUSeqContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                     uint32_t *lenOut)
+static bool _SSFX509EncEKUSeqContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                     uint32_t *derLenOut)
 {
-    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)arg;
+    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)ctx;
     uint32_t pos = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
     /* Is serverAuth requested and not encodable? */
     if ((p->ekuServerAuth) &&
-        (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(bufOpt, pos),
-                                              _SSFX509Rem(bufOpt, bufOptSize, pos),
-                                              _oidEkuServerAuth, sizeof(_oidEkuServerAuth)))))
+        (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(derOutOpt, pos),
+                                              _SSFX509Rem(derOutOpt, derSize, pos),
+                                              _SSFX509OidEkuServerAuth,
+                                              sizeof(_SSFX509OidEkuServerAuth)))))
     {
         /* Yes */
         return false;
     }
     /* Is clientAuth requested and not encodable? */
     if ((p->ekuClientAuth) &&
-        (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(bufOpt, pos),
-                                              _SSFX509Rem(bufOpt, bufOptSize, pos),
-                                              _oidEkuClientAuth, sizeof(_oidEkuClientAuth)))))
+        (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(derOutOpt, pos),
+                                              _SSFX509Rem(derOutOpt, derSize, pos),
+                                              _SSFX509OidEkuClientAuth,
+                                              sizeof(_SSFX509OidEkuClientAuth)))))
     {
         /* Yes */
         return false;
     }
     /* Is codeSigning requested and not encodable? */
     if ((p->ekuCodeSigning) &&
-        (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(bufOpt, pos),
-                                              _SSFX509Rem(bufOpt, bufOptSize, pos),
-                                              _oidEkuCodeSigning, sizeof(_oidEkuCodeSigning)))))
+        (!_SSFX509Add(&pos, _SSFX509EncOIDRaw(_SSFX509At(derOutOpt, pos),
+                                              _SSFX509Rem(derOutOpt, derSize, pos),
+                                              _SSFX509OidEkuCodeSigning,
+                                              sizeof(_SSFX509OidEkuCodeSigning)))))
     {
         /* Yes */
         return false;
     }
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: GeneralNames with [2] dNSName and [7] iPAddress entries.                             */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncSANSeqContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                     uint32_t *lenOut)
+static bool _SSFX509EncSANSeqContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                     uint32_t *derLenOut)
 {
-    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)arg;
+    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)ctx;
     const char **dns;
     const uint8_t **ip;
     uint32_t pos = 0;
     size_t dnsLen;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
     dns = p->sanDNSNames;
     ip = p->sanIPAddrs;
@@ -2294,8 +2324,8 @@ static bool _SSFX509EncSANSeqContent(uint8_t *bufOpt, uint32_t bufOptSize, const
             /* No, refuse to emit it */
             return false;
         }
-        if (!_SSFX509Add(&pos, _SSFX509EncWrap(_SSFX509At(bufOpt, pos),
-                                               _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncWrap(_SSFX509At(derOutOpt, pos),
+                                               _SSFX509Rem(derOutOpt, derSize, pos),
                                                0x82u, (const uint8_t *)*dns, (uint32_t)dnsLen)))
             return false;
         dns++;
@@ -2304,28 +2334,28 @@ static bool _SSFX509EncSANSeqContent(uint8_t *bufOpt, uint32_t bufOptSize, const
     while ((ip != NULL) && (*ip != NULL))
     {
         /* Yes */
-        if (!_SSFX509Add(&pos, _SSFX509EncWrap(_SSFX509At(bufOpt, pos),
-                                               _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncWrap(_SSFX509At(derOutOpt, pos),
+                                               _SSFX509Rem(derOutOpt, derSize, pos),
                                                0x87u, *ip, 4u)))
             return false;
         ip++;
     }
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: SubjectKeyIdentifier OCTET STRING.                                                   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncSKIDValueContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                        uint32_t *lenOut)
+static bool _SSFX509EncSKIDValueContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                        uint32_t *derLenOut)
 {
-    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)arg;
+    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)ctx;
     uint32_t pos = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
     /* Is the key identifier beyond the supported bound? */
     if (p->skidLen > _UB_KEY_IDENTIFIER)
@@ -2333,26 +2363,26 @@ static bool _SSFX509EncSKIDValueContent(uint8_t *bufOpt, uint32_t bufOptSize, co
         /* Yes, refuse to emit it */
         return false;
     }
-    if (!_SSFX509Add(&pos, _SSFX509EncOctetString(_SSFX509At(bufOpt, pos),
-                                                  _SSFX509Rem(bufOpt, bufOptSize, pos), p->skid,
+    if (!_SSFX509Add(&pos, _SSFX509EncOctetString(_SSFX509At(derOutOpt, pos),
+                                                  _SSFX509Rem(derOutOpt, derSize, pos), p->skid,
                                                   p->skidLen)))
         return false;
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: AuthorityKeyIdentifier { keyIdentifier [0] IMPLICIT OCTET STRING }.                  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncAKIDSeqContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                      uint32_t *lenOut)
+static bool _SSFX509EncAKIDSeqContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                      uint32_t *derLenOut)
 {
-    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)arg;
+    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)ctx;
     uint32_t pos = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
     /* Is the key identifier beyond the supported bound? */
     if (p->akidLen > _UB_KEY_IDENTIFIER)
@@ -2360,30 +2390,30 @@ static bool _SSFX509EncAKIDSeqContent(uint8_t *bufOpt, uint32_t bufOptSize, cons
         /* Yes, refuse to emit it */
         return false;
     }
-    if (!_SSFX509Add(&pos, _SSFX509EncWrap(_SSFX509At(bufOpt, pos),
-                                           _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncWrap(_SSFX509At(derOutOpt, pos),
+                                           _SSFX509Rem(derOutOpt, derSize, pos),
                                            0x80u, p->akid, p->akidLen)))
         return false;
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: GeneralSubtrees, each SEQUENCE { base GeneralName }, for the DNS and IP lists.       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncSubtreesContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                       uint32_t *lenOut)
+static bool _SSFX509EncSubtreesContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                       uint32_t *derLenOut)
 {
-    const _EncSubtrees_t *s = (const _EncSubtrees_t *)arg;
+    const _EncSubtrees_t *s = (const _EncSubtrees_t *)ctx;
     const char **dns;
     const uint8_t **ips;
     _EncTagged_t gn;
     uint32_t pos = 0;
     size_t dnsLen;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(s != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
     dns = s->dns;
     ips = s->ips;
@@ -2400,8 +2430,8 @@ static bool _SSFX509EncSubtreesContent(uint8_t *bufOpt, uint32_t bufOptSize, con
         gn.tag = 0x82u;
         gn.data = (const uint8_t *)*dns;
         gn.len = (uint32_t)dnsLen;
-        if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(bufOpt, pos),
-                                                      _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(derOutOpt, pos),
+                                                      _SSFX509Rem(derOutOpt, derSize, pos),
                                                       SSF_ASN1_TAG_SEQUENCE,
                                                       _SSFX509EncTaggedContent, &gn)))
             return false;
@@ -2414,32 +2444,32 @@ static bool _SSFX509EncSubtreesContent(uint8_t *bufOpt, uint32_t bufOptSize, con
         gn.tag = 0x87u;
         gn.data = *ips;
         gn.len = 8u;
-        if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(bufOpt, pos),
-                                                      _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(derOutOpt, pos),
+                                                      _SSFX509Rem(derOutOpt, derSize, pos),
                                                       SSF_ASN1_TAG_SEQUENCE,
                                                       _SSFX509EncTaggedContent, &gn)))
             return false;
         ips++;
     }
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: NameConstraints { permittedSubtrees [0] OPTIONAL, excludedSubtrees [1] OPTIONAL }.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncNCSeqContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                    uint32_t *lenOut)
+static bool _SSFX509EncNCSeqContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                    uint32_t *derLenOut)
 {
-    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)arg;
+    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)ctx;
     _EncSubtrees_t sub;
     uint32_t pos = 0;
     uint8_t idx;
     uint16_t tag;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
     for (idx = 0; idx < 2u; idx++)
     {
@@ -2451,31 +2481,31 @@ static bool _SSFX509EncNCSeqContent(uint8_t *bufOpt, uint32_t bufOptSize, const 
         if (((sub.dns != NULL) && (*sub.dns != NULL)) || ((sub.ips != NULL) && (*sub.ips != NULL)))
         {
             /* Yes, emit the [n] IMPLICIT GeneralSubtrees */
-            if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(bufOpt, pos),
-                                                          _SSFX509Rem(bufOpt, bufOptSize, pos), tag,
+            if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(derOutOpt, pos),
+                                                          _SSFX509Rem(derOutOpt, derSize, pos), tag,
                                                           _SSFX509EncSubtreesContent, &sub)))
                 return false;
         }
     }
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: the Extensions SEQUENCE OF Extension in BC, KU, EKU, raw, SAN, SKID, AKID, NC order. */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncExtListContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                      uint32_t *lenOut)
+static bool _SSFX509EncExtListContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                      uint32_t *derLenOut)
 {
-    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)arg;
+    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)ctx;
     _EncNested_t seq;
     _EncBytes_t raw;
     _EncExt_t e;
     uint32_t pos = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
     seq.tag = SSF_ASN1_TAG_SEQUENCE;
     seq.arg = p;
@@ -2485,20 +2515,20 @@ static bool _SSFX509EncExtListContent(uint8_t *bufOpt, uint32_t bufOptSize, cons
     {
         /* Yes */
         seq.fn = _SSFX509EncBCSeqContent;
-        e.oid = _oidBasicConstraints; e.oidLen = sizeof(_oidBasicConstraints);
+        e.oid = _SSFX509OidBasicConstraints; e.oidLen = sizeof(_SSFX509OidBasicConstraints);
         e.critical = true; e.valueFn = _SSFX509EncNestedContent; e.valueArg = &seq;
-        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(bufOpt, pos),
-                                                    _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(derOutOpt, pos),
+                                                    _SSFX509Rem(derOutOpt, derSize, pos),
                                                     &e))) return false;
     }
     /* Is a Key Usage extension requested? */
     if (p->addKeyUsage)
     {
         /* Yes */
-        e.oid = _oidKeyUsage; e.oidLen = sizeof(_oidKeyUsage);
+        e.oid = _SSFX509OidKeyUsage; e.oidLen = sizeof(_SSFX509OidKeyUsage);
         e.critical = true; e.valueFn = _SSFX509EncKUValueContent; e.valueArg = p;
-        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(bufOpt, pos),
-                                                    _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(derOutOpt, pos),
+                                                    _SSFX509Rem(derOutOpt, derSize, pos),
                                                     &e))) return false;
     }
     /* Is an Extended Key Usage extension requested? */
@@ -2506,10 +2536,10 @@ static bool _SSFX509EncExtListContent(uint8_t *bufOpt, uint32_t bufOptSize, cons
     {
         /* Yes */
         seq.fn = _SSFX509EncEKUSeqContent;
-        e.oid = _oidEKU; e.oidLen = sizeof(_oidEKU);
+        e.oid = _SSFX509OidEKU; e.oidLen = sizeof(_SSFX509OidEKU);
         e.critical = false; e.valueFn = _SSFX509EncNestedContent; e.valueArg = &seq;
-        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(bufOpt, pos),
-                                                    _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(derOutOpt, pos),
+                                                    _SSFX509Rem(derOutOpt, derSize, pos),
                                                     &e))) return false;
     }
     /* Is a caller-encoded raw extension requested? */
@@ -2519,8 +2549,8 @@ static bool _SSFX509EncExtListContent(uint8_t *bufOpt, uint32_t bufOptSize, cons
         raw.data = p->rawExtValue; raw.len = p->rawExtValueLen;
         e.oid = p->rawExtOid; e.oidLen = p->rawExtOidLen;
         e.critical = p->rawExtCritical; e.valueFn = _SSFX509EncBytesContent; e.valueArg = &raw;
-        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(bufOpt, pos),
-                                                    _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(derOutOpt, pos),
+                                                    _SSFX509Rem(derOutOpt, derSize, pos),
                                                     &e))) return false;
     }
     /* Is a Subject Alternative Name requested? */
@@ -2528,20 +2558,20 @@ static bool _SSFX509EncExtListContent(uint8_t *bufOpt, uint32_t bufOptSize, cons
     {
         /* Yes */
         seq.fn = _SSFX509EncSANSeqContent;
-        e.oid = _oidSAN; e.oidLen = sizeof(_oidSAN);
+        e.oid = _SSFX509OidSAN; e.oidLen = sizeof(_SSFX509OidSAN);
         e.critical = false; e.valueFn = _SSFX509EncNestedContent; e.valueArg = &seq;
-        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(bufOpt, pos),
-                                                    _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(derOutOpt, pos),
+                                                    _SSFX509Rem(derOutOpt, derSize, pos),
                                                     &e))) return false;
     }
     /* Is a Subject Key Identifier requested? */
     if ((p->skid != NULL) && (p->skidLen > 0u))
     {
         /* Yes */
-        e.oid = _oidSKID; e.oidLen = sizeof(_oidSKID);
+        e.oid = _SSFX509OidSKID; e.oidLen = sizeof(_SSFX509OidSKID);
         e.critical = false; e.valueFn = _SSFX509EncSKIDValueContent; e.valueArg = p;
-        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(bufOpt, pos),
-                                                    _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(derOutOpt, pos),
+                                                    _SSFX509Rem(derOutOpt, derSize, pos),
                                                     &e))) return false;
     }
     /* Is an Authority Key Identifier requested? */
@@ -2549,10 +2579,10 @@ static bool _SSFX509EncExtListContent(uint8_t *bufOpt, uint32_t bufOptSize, cons
     {
         /* Yes */
         seq.fn = _SSFX509EncAKIDSeqContent;
-        e.oid = _oidAKID; e.oidLen = sizeof(_oidAKID);
+        e.oid = _SSFX509OidAKID; e.oidLen = sizeof(_SSFX509OidAKID);
         e.critical = false; e.valueFn = _SSFX509EncNestedContent; e.valueArg = &seq;
-        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(bufOpt, pos),
-                                                    _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(derOutOpt, pos),
+                                                    _SSFX509Rem(derOutOpt, derSize, pos),
                                                     &e))) return false;
     }
     /* Is a Name Constraints extension requested? */
@@ -2560,13 +2590,13 @@ static bool _SSFX509EncExtListContent(uint8_t *bufOpt, uint32_t bufOptSize, cons
     {
         /* Yes */
         seq.fn = _SSFX509EncNCSeqContent;
-        e.oid = _oidNameConstraints; e.oidLen = sizeof(_oidNameConstraints);
+        e.oid = _SSFX509OidNameConstraints; e.oidLen = sizeof(_SSFX509OidNameConstraints);
         e.critical = true; e.valueFn = _SSFX509EncNestedContent; e.valueArg = &seq;
-        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(bufOpt, pos),
-                                                    _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncExtension(_SSFX509At(derOutOpt, pos),
+                                                    _SSFX509Rem(derOutOpt, derSize, pos),
                                                     &e))) return false;
     }
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
@@ -2586,49 +2616,49 @@ static bool _SSFX509HasExtensions(const SSFX509GenParams_t *p)
 /* --------------------------------------------------------------------------------------------- */
 /* Content: TBSCertificate fields in RFC 5280 Section 4.1 order.                                 */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncTBSContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                  uint32_t *lenOut)
+static bool _SSFX509EncTBSContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                  uint32_t *derLenOut)
 {
-    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)arg;
+    const SSFX509GenParams_t *p = (const SSFX509GenParams_t *)ctx;
     _EncNested_t exts;
     uint32_t pos = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
     /* Is the version present (v1 omits the field)? */
     if (p->version >= 1u)
     {
         /* Yes, [0] EXPLICIT INTEGER */
-        if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(bufOpt, pos),
-                                                      _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(derOutOpt, pos),
+                                                      _SSFX509Rem(derOutOpt, derSize, pos),
                                                       SSF_ASN1_CONTEXT_EXPLICIT(0),
                                                       _SSFX509EncVersionContent, p)))
             return false;
     }
     /* The serial is an unsigned magnitude; encode it as a positive INTEGER */
-    if (!_SSFX509Add(&pos, _SSFX509EncUInt(_SSFX509At(bufOpt, pos),
-                                           _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncUInt(_SSFX509At(derOutOpt, pos),
+                                           _SSFX509Rem(derOutOpt, derSize, pos),
                                            p->serial, p->serialLen)))
         return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncAlgIdWithParams(_SSFX509At(bufOpt, pos),
-                                                      _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncAlgIdWithParams(_SSFX509At(derOutOpt, pos),
+                                                      _SSFX509Rem(derOutOpt, derSize, pos),
                                                       p->sigAlgOidRaw, p->sigAlgOidRawLen,
                                                       p->sigAlgParams, p->sigAlgParamsLen)))
         return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncDN(_SSFX509At(bufOpt, pos),
-                                         _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncDN(_SSFX509At(derOutOpt, pos),
+                                         _SSFX509Rem(derOutOpt, derSize, pos),
                                          &p->issuer))) return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(bufOpt, pos),
-                                                  _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(derOutOpt, pos),
+                                                  _SSFX509Rem(derOutOpt, derSize, pos),
                                                   SSF_ASN1_TAG_SEQUENCE,
                                                   _SSFX509EncValidityContent, p))) return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncDN(_SSFX509At(bufOpt, pos),
-                                         _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncDN(_SSFX509At(derOutOpt, pos),
+                                         _SSFX509Rem(derOutOpt, derSize, pos),
                                          &p->subject))) return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(bufOpt, pos),
-                                                  _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(derOutOpt, pos),
+                                                  _SSFX509Rem(derOutOpt, derSize, pos),
                                                   SSF_ASN1_TAG_SEQUENCE,
                                                   _SSFX509EncSPKIContent, p))) return false;
 
@@ -2639,13 +2669,13 @@ static bool _SSFX509EncTBSContent(uint8_t *bufOpt, uint32_t bufOptSize, const vo
         exts.tag = SSF_ASN1_TAG_SEQUENCE;
         exts.fn = _SSFX509EncExtListContent;
         exts.arg = p;
-        if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(bufOpt, pos),
-                                                      _SSFX509Rem(bufOpt, bufOptSize, pos),
+        if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(derOutOpt, pos),
+                                                      _SSFX509Rem(derOutOpt, derSize, pos),
                                                       SSF_ASN1_CONTEXT_EXPLICIT(3),
                                                       _SSFX509EncNestedContent, &exts)))
             return false;
     }
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
@@ -2678,19 +2708,20 @@ static void _SSFX509RequireGenParams(const SSFX509GenParams_t *p)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if TBSCertificate encoded, or measured when bufOpt is NULL, with *lenOut set.    */
+/* Returns true if TBSCertificate encoded, or measured if derOutOpt is NULL, with *derLenOut     */
+/* set.                                                                                          */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFX509EncodeTBS(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509GenParams_t *params,
-                      uint32_t *lenOut)
+bool SSFX509EncodeTBS(uint8_t *derOutOpt, uint32_t derSize, const SSFX509GenParams_t *params,
+                      uint32_t *derLenOut)
 {
     uint32_t total;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(params != NULL);
     _SSFX509RequireGenParams(params);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    *lenOut = 0;
+    *derLenOut = 0;
     total = _SSFX509EncConstructed(NULL, 0, SSF_ASN1_TAG_SEQUENCE, _SSFX509EncTBSContent, params);
 
     /* Is it unencodable or over the configured certificate size? */
@@ -2701,68 +2732,68 @@ bool SSFX509EncodeTBS(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509GenPara
     }
 
     /* No, only measuring? */
-    if (bufOpt == NULL)
+    if (derOutOpt == NULL)
     {
         /* Yes, report the size needed */
-        *lenOut = total;
+        *derLenOut = total;
         return true;
     }
     /* No, write it */
-    *lenOut = _SSFX509EncConstructed(bufOpt, bufOptSize, SSF_ASN1_TAG_SEQUENCE,
-                                     _SSFX509EncTBSContent, params);
-    return (*lenOut != 0u);
+    *derLenOut = _SSFX509EncConstructed(derOutOpt, derSize, SSF_ASN1_TAG_SEQUENCE,
+                                        _SSFX509EncTBSContent, params);
+    return (*derLenOut != 0u);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: Certificate { tbsCertificate, signatureAlgorithm, signatureValue BIT STRING }.       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncCertContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                   uint32_t *lenOut)
+static bool _SSFX509EncCertContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                   uint32_t *derLenOut)
 {
-    const _EncCert_t *c = (const _EncCert_t *)arg;
+    const _EncCert_t *c = (const _EncCert_t *)ctx;
     uint32_t pos = 0;
     uint32_t tbsLen;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(c->params != NULL);
     SSF_REQUIRE(c->sig != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    if (!SSFX509EncodeTBS(_SSFX509At(bufOpt, pos), _SSFX509Rem(bufOpt, bufOptSize, pos), c->params,
-                          &tbsLen)) return false;
+    if (!SSFX509EncodeTBS(_SSFX509At(derOutOpt, pos), _SSFX509Rem(derOutOpt, derSize, pos),
+                          c->params, &tbsLen)) return false;
     pos += tbsLen;
-    if (!_SSFX509Add(&pos, _SSFX509EncAlgIdWithParams(_SSFX509At(bufOpt, pos),
-                                                      _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncAlgIdWithParams(_SSFX509At(derOutOpt, pos),
+                                                      _SSFX509Rem(derOutOpt, derSize, pos),
                                                       c->params->sigAlgOidRaw,
                                                       c->params->sigAlgOidRawLen,
                                                       c->params->sigAlgParams,
                                                       c->params->sigAlgParamsLen)))
         return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncBitString(_SSFX509At(bufOpt, pos),
-                                                _SSFX509Rem(bufOpt, bufOptSize, pos), c->sig,
+    if (!_SSFX509Add(&pos, _SSFX509EncBitString(_SSFX509At(derOutOpt, pos),
+                                                _SSFX509Rem(derOutOpt, derSize, pos), c->sig,
                                                 c->sigLen, 0u)))
         return false;
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if Certificate encoded, or measured when bufOpt is NULL, with *lenOut set.       */
+/* Returns true if Certificate encoded, or measured when derOutOpt is NULL, with *derLenOut set. */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFX509EncodeCert(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509GenParams_t *params,
-                       const uint8_t *signature, uint32_t signatureLen, uint32_t *lenOut)
+bool SSFX509EncodeCert(uint8_t *derOutOpt, uint32_t derSize, const SSFX509GenParams_t *params,
+                       const uint8_t *signature, uint32_t signatureLen, uint32_t *derLenOut)
 {
     _EncCert_t c;
     uint32_t total;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(params != NULL);
     _SSFX509RequireGenParams(params);
     SSF_REQUIRE(signature != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    *lenOut = 0;
+    *derLenOut = 0;
     c.params = params;
     c.sig = signature;
     c.sigLen = signatureLen;
@@ -2776,16 +2807,16 @@ bool SSFX509EncodeCert(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509GenPar
     }
 
     /* No, only measuring? */
-    if (bufOpt == NULL)
+    if (derOutOpt == NULL)
     {
         /* Yes, report the size needed */
-        *lenOut = total;
+        *derLenOut = total;
         return true;
     }
     /* No, write it */
-    *lenOut = _SSFX509EncConstructed(bufOpt, bufOptSize, SSF_ASN1_TAG_SEQUENCE,
-                                     _SSFX509EncCertContent, &c);
-    return (*lenOut != 0u);
+    *derLenOut = _SSFX509EncConstructed(derOutOpt, derSize, SSF_ASN1_TAG_SEQUENCE,
+                                        _SSFX509EncCertContent, &c);
+    return (*derLenOut != 0u);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2807,16 +2838,16 @@ static void _SSFX509RequireCSRParams(const SSFX509CSRParams_t *p)
 /* --------------------------------------------------------------------------------------------- */
 /* Content: CertificationRequestInfo { version 0, subject, SPKI, attributes [0] empty }.         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncCRIContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                  uint32_t *lenOut)
+static bool _SSFX509EncCRIContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                  uint32_t *derLenOut)
 {
-    const SSFX509CSRParams_t *p = (const SSFX509CSRParams_t *)arg;
+    const SSFX509CSRParams_t *p = (const SSFX509CSRParams_t *)ctx;
     SSFX509GenParams_t key;
     uint32_t pos = 0;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
     memset(&key, 0, sizeof(key));
     key.pubKeyAlgOidRaw = p->pubKeyAlgOidRaw;
@@ -2826,40 +2857,40 @@ static bool _SSFX509EncCRIContent(uint8_t *bufOpt, uint32_t bufOptSize, const vo
     key.pubKey = p->pubKey;
     key.pubKeyLen = p->pubKeyLen;
 
-    if (!_SSFX509Add(&pos, _SSFX509EncIntU64(_SSFX509At(bufOpt, pos),
-                                             _SSFX509Rem(bufOpt, bufOptSize, pos), 0u)))
+    if (!_SSFX509Add(&pos, _SSFX509EncIntU64(_SSFX509At(derOutOpt, pos),
+                                             _SSFX509Rem(derOutOpt, derSize, pos), 0u)))
         return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncDN(_SSFX509At(bufOpt, pos),
-                                         _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncDN(_SSFX509At(derOutOpt, pos),
+                                         _SSFX509Rem(derOutOpt, derSize, pos),
                                          &p->subject))) return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(bufOpt, pos),
-                                                  _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncConstructed(_SSFX509At(derOutOpt, pos),
+                                                  _SSFX509Rem(derOutOpt, derSize, pos),
                                                   SSF_ASN1_TAG_SEQUENCE,
                                                   _SSFX509EncSPKIContent, &key))) return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncTagLen(_SSFX509At(bufOpt, pos),
-                                             _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncTagLen(_SSFX509At(derOutOpt, pos),
+                                             _SSFX509Rem(derOutOpt, derSize, pos),
                                              SSF_ASN1_CONTEXT_EXPLICIT(0), 0u))) return false;
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if CertificationRequestInfo encoded, or measured when bufOpt is NULL.            */
+/* Returns true if CertificationRequestInfo encoded, or measured when derOutOpt is NULL.         */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFX509EncodeCSRInfo(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509CSRParams_t *params,
-                          uint32_t *lenOut)
+bool SSFX509EncodeCSRInfo(uint8_t *derOutOpt, uint32_t derSize, const SSFX509CSRParams_t *params,
+                          uint32_t *derLenOut)
 {
     uint32_t total;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(params != NULL);
     _SSFX509RequireCSRParams(params);
-    SSF_REQUIRE((bufOpt == NULL) ||
-                ((uintptr_t)params->pubKey >= ((uintptr_t)bufOpt + bufOptSize)) ||
-                (((uintptr_t)params->pubKey + params->pubKeyLen) <= (uintptr_t)bufOpt));
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE((derOutOpt == NULL) ||
+                ((uintptr_t)params->pubKey >= ((uintptr_t)derOutOpt + derSize)) ||
+                (((uintptr_t)params->pubKey + params->pubKeyLen) <= (uintptr_t)derOutOpt));
+    SSF_REQUIRE(derLenOut != NULL);
 
-    *lenOut = 0;
+    *derLenOut = 0;
     total = _SSFX509EncConstructed(NULL, 0, SSF_ASN1_TAG_SEQUENCE, _SSFX509EncCRIContent, params);
 
     /* Is it unencodable or over the configured certificate size? */
@@ -2870,71 +2901,71 @@ bool SSFX509EncodeCSRInfo(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509CSR
     }
 
     /* No, only measuring? */
-    if (bufOpt == NULL)
+    if (derOutOpt == NULL)
     {
         /* Yes, report the size needed */
-        *lenOut = total;
+        *derLenOut = total;
         return true;
     }
     /* No, write it */
-    *lenOut = _SSFX509EncConstructed(bufOpt, bufOptSize, SSF_ASN1_TAG_SEQUENCE,
-                                     _SSFX509EncCRIContent, params);
-    return (*lenOut != 0u);
+    *derLenOut = _SSFX509EncConstructed(derOutOpt, derSize, SSF_ASN1_TAG_SEQUENCE,
+                                        _SSFX509EncCRIContent, params);
+    return (*derLenOut != 0u);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Content: CertificationRequest { certificationRequestInfo, signatureAlgorithm, sig }.          */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509EncCSRContent(uint8_t *bufOpt, uint32_t bufOptSize, const void *arg,
-                                  uint32_t *lenOut)
+static bool _SSFX509EncCSRContent(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
+                                  uint32_t *derLenOut)
 {
-    const _EncCSR_t *c = (const _EncCSR_t *)arg;
+    const _EncCSR_t *c = (const _EncCSR_t *)ctx;
     uint32_t pos = 0;
     uint32_t criLen;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(c->params != NULL);
     SSF_REQUIRE(c->sig != NULL);
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE(derLenOut != NULL);
 
-    if (!SSFX509EncodeCSRInfo(_SSFX509At(bufOpt, pos), _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!SSFX509EncodeCSRInfo(_SSFX509At(derOutOpt, pos), _SSFX509Rem(derOutOpt, derSize, pos),
                               c->params, &criLen)) return false;
     pos += criLen;
-    if (!_SSFX509Add(&pos, _SSFX509EncAlgId(_SSFX509At(bufOpt, pos),
-                                            _SSFX509Rem(bufOpt, bufOptSize, pos),
+    if (!_SSFX509Add(&pos, _SSFX509EncAlgId(_SSFX509At(derOutOpt, pos),
+                                            _SSFX509Rem(derOutOpt, derSize, pos),
                                             c->params->sigAlgOidRaw,
                                             c->params->sigAlgOidRawLen))) return false;
-    if (!_SSFX509Add(&pos, _SSFX509EncBitString(_SSFX509At(bufOpt, pos),
-                                                _SSFX509Rem(bufOpt, bufOptSize, pos), c->sig,
+    if (!_SSFX509Add(&pos, _SSFX509EncBitString(_SSFX509At(derOutOpt, pos),
+                                                _SSFX509Rem(derOutOpt, derSize, pos), c->sig,
                                                 c->sigLen, 0u))) return false;
-    *lenOut = pos;
+    *derLenOut = pos;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if CertificationRequest encoded, or measured when bufOpt is NULL.                */
+/* Returns true if CertificationRequest encoded, or measured when derOutOpt is NULL.             */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFX509EncodeCSR(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509CSRParams_t *params,
-                      const uint8_t *signature, uint32_t signatureLen, uint32_t *lenOut)
+bool SSFX509EncodeCSR(uint8_t *derOutOpt, uint32_t derSize, const SSFX509CSRParams_t *params,
+                      const uint8_t *signature, uint32_t signatureLen, uint32_t *derLenOut)
 {
     _EncCSR_t c;
     uint32_t total;
 
-    SSF_REQUIRE((bufOpt != NULL) || (bufOptSize == 0u));
+    SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(params != NULL);
     _SSFX509RequireCSRParams(params);
-    SSF_REQUIRE((bufOpt == NULL) ||
-                ((uintptr_t)params->pubKey >= ((uintptr_t)bufOpt + bufOptSize)) ||
-                (((uintptr_t)params->pubKey + params->pubKeyLen) <= (uintptr_t)bufOpt));
+    SSF_REQUIRE((derOutOpt == NULL) ||
+                ((uintptr_t)params->pubKey >= ((uintptr_t)derOutOpt + derSize)) ||
+                (((uintptr_t)params->pubKey + params->pubKeyLen) <= (uintptr_t)derOutOpt));
     SSF_REQUIRE(signature != NULL);
     SSF_REQUIRE(signatureLen > 0u);
-    SSF_REQUIRE((bufOpt == NULL) ||
-                ((uintptr_t)signature >= ((uintptr_t)bufOpt + bufOptSize)) ||
-                (((uintptr_t)signature + signatureLen) <= (uintptr_t)bufOpt));
-    SSF_REQUIRE(lenOut != NULL);
+    SSF_REQUIRE((derOutOpt == NULL) ||
+                ((uintptr_t)signature >= ((uintptr_t)derOutOpt + derSize)) ||
+                (((uintptr_t)signature + signatureLen) <= (uintptr_t)derOutOpt));
+    SSF_REQUIRE(derLenOut != NULL);
 
-    *lenOut = 0;
+    *derLenOut = 0;
     c.params = params;
     c.sig = signature;
     c.sigLen = signatureLen;
@@ -2948,16 +2979,16 @@ bool SSFX509EncodeCSR(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509CSRPara
     }
 
     /* No, only measuring? */
-    if (bufOpt == NULL)
+    if (derOutOpt == NULL)
     {
         /* Yes, report the size needed */
-        *lenOut = total;
+        *derLenOut = total;
         return true;
     }
     /* No, write it */
-    *lenOut = _SSFX509EncConstructed(bufOpt, bufOptSize, SSF_ASN1_TAG_SEQUENCE,
-                                     _SSFX509EncCSRContent, &c);
-    return (*lenOut != 0u);
+    *derLenOut = _SSFX509EncConstructed(derOutOpt, derSize, SSF_ASN1_TAG_SEQUENCE,
+                                        _SSFX509EncCSRContent, &c);
+    return (*derLenOut != 0u);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2971,7 +3002,7 @@ bool SSFX509IsKeyP384(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->ecCurveOidRaw, cert->ecCurveOidRawLen,
-                            _oidP384, sizeof(_oidP384));
+                            _SSFX509OidP384, sizeof(_SSFX509OidP384));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2981,7 +3012,7 @@ bool SSFX509IsSigECDSASHA384(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _oidEcdsaSHA384, sizeof(_oidEcdsaSHA384));
+                            _SSFX509OidEcdsaSHA384, sizeof(_SSFX509OidEcdsaSHA384));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2998,8 +3029,8 @@ static bool _SSFX509IsRSAPSSHash(const SSFX509Cert_t *cert, SSFRSAHash_t hash)
     SSF_REQUIRE((hash > SSF_RSA_HASH_MIN) && (hash < SSF_RSA_HASH_MAX));
 
     /* Is the signature algorithm id-RSASSA-PSS? */
-    if (!_SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen, _oidRSAPSS,
-                          sizeof(_oidRSAPSS)))
+    if (!_SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen, _SSFX509OidRSAPSS,
+                          sizeof(_SSFX509OidRSAPSS)))
     {
         /* No */
         return false;
@@ -3043,7 +3074,7 @@ bool SSFX509IsSigRSAPKCS1SHA256(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _oidRSAPKCS1SHA256, sizeof(_oidRSAPKCS1SHA256));
+                            _SSFX509OidRSAPKCS1SHA256, sizeof(_SSFX509OidRSAPKCS1SHA256));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3053,7 +3084,7 @@ bool SSFX509IsSigRSAPKCS1SHA384(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _oidRSAPKCS1SHA384, sizeof(_oidRSAPKCS1SHA384));
+                            _SSFX509OidRSAPKCS1SHA384, sizeof(_SSFX509OidRSAPKCS1SHA384));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3063,7 +3094,7 @@ bool SSFX509IsSigRSAPKCS1SHA512(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _oidRSAPKCS1SHA512, sizeof(_oidRSAPKCS1SHA512));
+                            _SSFX509OidRSAPKCS1SHA512, sizeof(_SSFX509OidRSAPKCS1SHA512));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3073,7 +3104,7 @@ bool SSFX509IsKeyEd25519(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
-                            _oidEd25519, sizeof(_oidEd25519));
+                            _SSFX509OidEd25519, sizeof(_SSFX509OidEd25519));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3083,7 +3114,7 @@ bool SSFX509IsSigEd25519(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _oidEd25519, sizeof(_oidEd25519));
+                            _SSFX509OidEd25519, sizeof(_SSFX509OidEd25519));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3231,7 +3262,8 @@ static bool _SSFX509IsNumericHost(const char *hostStr)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if hostnameStr is an IPv4 literal equal to a 4-byte iPAddress SAN, else false.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509IPAddressMatch(const char *hostnameStr, const uint8_t *sanIP, uint32_t sanIPLen)
+static bool _SSFX509IPAddressMatch(const char *hostnameStr, const uint8_t *sanIP,
+                                   uint32_t sanIPLen)
 {
     uint8_t parsedIP[4];
 
@@ -3344,17 +3376,17 @@ static bool _SSFX509HashFromOID(const uint8_t *oid, uint32_t oidLen, SSFRSAHash_
     SSF_REQUIRE(hashOut != NULL);
 
     /* Is the OID a supported SHA-2 hash? */
-    if (_SSFX509OIDMatch(oid, oidLen, _oidSHA256, sizeof(_oidSHA256)))
+    if (_SSFX509OIDMatch(oid, oidLen, _SSFX509OidSHA256, sizeof(_SSFX509OidSHA256)))
     {
         /* Yes, SHA-256 */
         *hashOut = SSF_RSA_HASH_SHA256;
     }
-    else if (_SSFX509OIDMatch(oid, oidLen, _oidSHA384, sizeof(_oidSHA384)))
+    else if (_SSFX509OIDMatch(oid, oidLen, _SSFX509OidSHA384, sizeof(_SSFX509OidSHA384)))
     {
         /* Yes, SHA-384 */
         *hashOut = SSF_RSA_HASH_SHA384;
     }
-    else if (_SSFX509OIDMatch(oid, oidLen, _oidSHA512, sizeof(_oidSHA512)))
+    else if (_SSFX509OIDMatch(oid, oidLen, _SSFX509OidSHA512, sizeof(_SSFX509OidSHA512)))
     {
         /* Yes, SHA-512 */
         *hashOut = SSF_RSA_HASH_SHA512;
@@ -3380,30 +3412,30 @@ static const uint8_t *_SSFX509OIDForHash(SSFRSAHash_t hashId, uint32_t *lenOut)
     if (hashId == SSF_RSA_HASH_SHA384)
     {
         /* Yes */
-        *lenOut = sizeof(_oidSHA384);
-        return _oidSHA384;
+        *lenOut = sizeof(_SSFX509OidSHA384);
+        return _SSFX509OidSHA384;
     }
     /* No, is it SHA-512? */
     if (hashId == SSF_RSA_HASH_SHA512)
     {
         /* Yes */
-        *lenOut = sizeof(_oidSHA512);
-        return _oidSHA512;
+        *lenOut = sizeof(_SSFX509OidSHA512);
+        return _SSFX509OidSHA512;
     }
     /* No, SHA-256 */
-    *lenOut = sizeof(_oidSHA256);
-    return _oidSHA256;
+    *lenOut = sizeof(_SSFX509OidSHA256);
+    return _SSFX509OidSHA256;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Digests data with the SHA-2 hash hashId selects into hash, setting *hashLenOut.               */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFX509Digest(SSFRSAHash_t hashId, const uint8_t *data, uint32_t dataLen,
-                           uint8_t *hash, size_t hashSize, size_t *hashLenOut)
+                           uint8_t *hashOut, size_t hashSize, size_t *hashLenOut)
 {
     SSF_REQUIRE((hashId > SSF_RSA_HASH_MIN) && (hashId < SSF_RSA_HASH_MAX));
     SSF_REQUIRE((data != NULL) || (dataLen == 0u));
-    SSF_REQUIRE(hash != NULL);
+    SSF_REQUIRE(hashOut != NULL);
     SSF_REQUIRE(hashSize >= SSF_SHA2_512_BYTE_SIZE);
     SSF_REQUIRE(hashLenOut != NULL);
 
@@ -3412,19 +3444,19 @@ static void _SSFX509Digest(SSFRSAHash_t hashId, const uint8_t *data, uint32_t da
     {
         /* SHA-384 */
         *hashLenOut = SSF_SHA2_384_BYTE_SIZE;
-        SSFSHA384(data, dataLen, hash, SSF_SHA2_384_BYTE_SIZE);
+        SSFSHA384(data, dataLen, hashOut, SSF_SHA2_384_BYTE_SIZE);
     }
     else if (hashId == SSF_RSA_HASH_SHA512)
     {
         /* SHA-512 */
         *hashLenOut = SSF_SHA2_512_BYTE_SIZE;
-        SSFSHA512(data, dataLen, hash, SSF_SHA2_512_BYTE_SIZE);
+        SSFSHA512(data, dataLen, hashOut, SSF_SHA2_512_BYTE_SIZE);
     }
     else
     {
         /* SHA-256 */
         *hashLenOut = SSF_SHA2_256_BYTE_SIZE;
-        SSFSHA256(data, dataLen, hash, SSF_SHA2_256_BYTE_SIZE);
+        SSFSHA256(data, dataLen, hashOut, SSF_SHA2_256_BYTE_SIZE);
     }
 }
 
@@ -3435,7 +3467,7 @@ bool SSFX509IsKeyHSSLMS(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
-                            _oidHSSLMS, sizeof(_oidHSSLMS));
+                            _SSFX509OidHSSLMS, sizeof(_SSFX509OidHSSLMS));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3445,7 +3477,7 @@ bool SSFX509IsSigHSSLMS(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _oidHSSLMS, sizeof(_oidHSSLMS));
+                            _SSFX509OidHSSLMS, sizeof(_SSFX509OidHSSLMS));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3455,7 +3487,7 @@ bool SSFX509IsKeyMLDSA44(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
-                            _oidMLDSA44, sizeof(_oidMLDSA44));
+                            _SSFX509OidMLDSA44, sizeof(_SSFX509OidMLDSA44));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3465,7 +3497,7 @@ bool SSFX509IsKeyMLDSA65(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
-                            _oidMLDSA65, sizeof(_oidMLDSA65));
+                            _SSFX509OidMLDSA65, sizeof(_SSFX509OidMLDSA65));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3475,7 +3507,7 @@ bool SSFX509IsKeyMLDSA87(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen,
-                            _oidMLDSA87, sizeof(_oidMLDSA87));
+                            _SSFX509OidMLDSA87, sizeof(_SSFX509OidMLDSA87));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3485,7 +3517,7 @@ bool SSFX509IsSigMLDSA44(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _oidMLDSA44, sizeof(_oidMLDSA44));
+                            _SSFX509OidMLDSA44, sizeof(_SSFX509OidMLDSA44));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3495,7 +3527,7 @@ bool SSFX509IsSigMLDSA65(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _oidMLDSA65, sizeof(_oidMLDSA65));
+                            _SSFX509OidMLDSA65, sizeof(_SSFX509OidMLDSA65));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3505,14 +3537,14 @@ bool SSFX509IsSigMLDSA87(const SSFX509Cert_t *cert)
 {
     SSF_REQUIRE(cert != NULL);
     return _SSFX509OIDMatch(cert->sigAlgOidRaw, cert->sigAlgOidRawLen,
-                            _oidMLDSA87, sizeof(_oidMLDSA87));
+                            _SSFX509OidMLDSA87, sizeof(_SSFX509OidMLDSA87));
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if oid is one of the twelve id-slh-dsa-* OIDs, with its set in pOutOpt if given, */
-/* else false. Whether the set's family is enabled is not considered.                            */
+/* Returns true if oid is one of the twelve id-slh-dsa-* OIDs, with its set in paramOutOpt if    */
+/* given, else false. Whether the set's family is enabled is not considered.                     */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509SLHDSAOid(const uint8_t *oid, uint32_t oidLen, SSFSLHDSAParam_t *pOutOpt)
+static bool _SSFX509SLHDSAOid(const uint8_t *oid, uint32_t oidLen, SSFSLHDSAParam_t *paramOutOpt)
 {
     uint8_t last;
 
@@ -3520,8 +3552,8 @@ static bool _SSFX509SLHDSAOid(const uint8_t *oid, uint32_t oidLen, SSFSLHDSAPara
 
     /* Is it the SLH-DSA arc with a last byte in the pure range? */
     if ((oidLen != (uint32_t)_SSF_X509_SLHDSA_OID_LEN) ||
-        (memcmp(oid, _oidSLHDSAPrefix, sizeof(_oidSLHDSAPrefix)) != 0)) return false;
-    last = oid[sizeof(_oidSLHDSAPrefix)];
+        (memcmp(oid, _SSFX509OidSLHDSAPrefix, sizeof(_SSFX509OidSLHDSAPrefix)) != 0)) return false;
+    last = oid[sizeof(_SSFX509OidSLHDSAPrefix)];
     if ((last < _SSF_X509_SLHDSA_OID_FIRST) ||
         (last >= (uint8_t)(_SSF_X509_SLHDSA_OID_FIRST + (uint8_t)SSF_SLHDSA_PARAM_MAX)))
     {
@@ -3529,63 +3561,63 @@ static bool _SSFX509SLHDSAOid(const uint8_t *oid, uint32_t oidLen, SSFSLHDSAPara
         return false;
     }
     /* Yes */
-    if (pOutOpt != NULL) *pOutOpt = (SSFSLHDSAParam_t)(last - _SSF_X509_SLHDSA_OID_FIRST);
+    if (paramOutOpt != NULL) *paramOutOpt = (SSFSLHDSAParam_t)(last - _SSF_X509_SLHDSA_OID_FIRST);
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the subject public key algorithm is an id-slh-dsa-* OID, with its set in      */
-/* pOutOpt if given, else false.                                                                 */
+/* paramOutOpt if given, else false.                                                             */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsKeySLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *pOutOpt)
+bool SSFX509IsKeySLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *paramOutOpt)
 {
     SSF_REQUIRE(cert != NULL);
-    return _SSFX509SLHDSAOid(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen, pOutOpt);
+    return _SSFX509SLHDSAOid(cert->pubKeyAlgOidRaw, cert->pubKeyAlgOidRawLen, paramOutOpt);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signature algorithm is an id-slh-dsa-* OID, with its set in pOutOpt if    */
-/* given, else false.                                                                            */
+/* Returns true if the signature algorithm is an id-slh-dsa-* OID, with its set in paramOutOpt   */
+/* if given, else false.                                                                         */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFX509IsSigSLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *pOutOpt)
+bool SSFX509IsSigSLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *paramOutOpt)
 {
     SSF_REQUIRE(cert != NULL);
-    return _SSFX509SLHDSAOid(cert->sigAlgOidRaw, cert->sigAlgOidRawLen, pOutOpt);
+    return _SSFX509SLHDSAOid(cert->sigAlgOidRaw, cert->sigAlgOidRawLen, paramOutOpt);
 }
 
 #if SSF_MLDSA_ENABLE
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if oid names an enabled ML-DSA parameter set, with the set in pOut and the OID   */
-/* in oidOut, else false.                                                                        */
+/* Returns true if oid names an enabled ML-DSA parameter set, with the set in paramOut and the   */
+/* OID in oidOut, else false.                                                                    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509MLDSASet(const uint8_t *oid, uint32_t oidLen, SSFMLDSAParam_t *pOut,
+static bool _SSFX509MLDSASet(const uint8_t *oid, uint32_t oidLen, SSFMLDSAParam_t *paramOut,
                              const uint8_t **oidOut)
 {
     SSF_REQUIRE(oid != NULL);
-    SSF_REQUIRE(pOut != NULL);
+    SSF_REQUIRE(paramOut != NULL);
     SSF_REQUIRE(oidOut != NULL);
 
 #if SSF_MLDSA_CONFIG_ENABLE_44 == 1
-    if (_SSFX509OIDMatch(oid, oidLen, _oidMLDSA44, sizeof(_oidMLDSA44)))
+    if (_SSFX509OIDMatch(oid, oidLen, _SSFX509OidMLDSA44, sizeof(_SSFX509OidMLDSA44)))
     {
-        *pOut = SSF_MLDSA_PARAM_44;
-        *oidOut = _oidMLDSA44;
+        *paramOut = SSF_MLDSA_PARAM_44;
+        *oidOut = _SSFX509OidMLDSA44;
         return true;
     }
 #endif /* SSF_MLDSA_CONFIG_ENABLE_44 */
 #if SSF_MLDSA_CONFIG_ENABLE_65 == 1
-    if (_SSFX509OIDMatch(oid, oidLen, _oidMLDSA65, sizeof(_oidMLDSA65)))
+    if (_SSFX509OIDMatch(oid, oidLen, _SSFX509OidMLDSA65, sizeof(_SSFX509OidMLDSA65)))
     {
-        *pOut = SSF_MLDSA_PARAM_65;
-        *oidOut = _oidMLDSA65;
+        *paramOut = SSF_MLDSA_PARAM_65;
+        *oidOut = _SSFX509OidMLDSA65;
         return true;
     }
 #endif /* SSF_MLDSA_CONFIG_ENABLE_65 */
 #if SSF_MLDSA_CONFIG_ENABLE_87 == 1
-    if (_SSFX509OIDMatch(oid, oidLen, _oidMLDSA87, sizeof(_oidMLDSA87)))
+    if (_SSFX509OIDMatch(oid, oidLen, _SSFX509OidMLDSA87, sizeof(_SSFX509OidMLDSA87)))
     {
-        *pOut = SSF_MLDSA_PARAM_87;
-        *oidOut = _oidMLDSA87;
+        *paramOut = SSF_MLDSA_PARAM_87;
+        *oidOut = _SSFX509OidMLDSA87;
         return true;
     }
 #endif /* SSF_MLDSA_CONFIG_ENABLE_87 */
@@ -3603,22 +3635,24 @@ static bool _SSFX509MLDSADigestOk(SSFMLDSAParam_t p, const uint8_t *digestOidOpt
 
     /* Is no digest algorithm given, or one with 512 bits of output? */
     if ((digestOidOpt == NULL) || (digestOidLen == 0u) ||
-        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHA512, sizeof(_oidSHA512)) ||
-        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHAKE256, sizeof(_oidSHAKE256)))
+        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _SSFX509OidSHA512,
+                         sizeof(_SSFX509OidSHA512)) ||
+        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _SSFX509OidSHAKE256,
+                         sizeof(_SSFX509OidSHAKE256)))
     {
         /* Yes, suitable for every set */
         return true;
     }
 
     /* No, is it SHA-384? */
-    if (_SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHA384, sizeof(_oidSHA384)))
+    if (_SSFX509OIDMatch(digestOidOpt, digestOidLen, _SSFX509OidSHA384, sizeof(_SSFX509OidSHA384)))
     {
         /* Yes, suitable for ML-DSA-44 and ML-DSA-65 */
         return (p != SSF_MLDSA_PARAM_87);
     }
 
     /* No, is it SHA-256? */
-    if (_SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHA256, sizeof(_oidSHA256)))
+    if (_SSFX509OIDMatch(digestOidOpt, digestOidLen, _SSFX509OidSHA256, sizeof(_SSFX509OidSHA256)))
     {
         /* Yes, suitable for ML-DSA-44 only */
         return (p == SSF_MLDSA_PARAM_44);
@@ -3642,23 +3676,27 @@ static bool _SSFX509SLHDSADigestOk(SSFSLHDSAParam_t p, const uint8_t *digestOidO
 
     /* Is no digest algorithm given, or one with 512 bits of output? */
     if ((digestOidOpt == NULL) || (digestOidLen == 0u) ||
-        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHA512, sizeof(_oidSHA512)) ||
-        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHAKE256, sizeof(_oidSHAKE256)))
+        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _SSFX509OidSHA512,
+                         sizeof(_SSFX509OidSHA512)) ||
+        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _SSFX509OidSHAKE256,
+                         sizeof(_SSFX509OidSHAKE256)))
     {
         /* Yes, suitable for every set (2n is at most 64) */
         return true;
     }
 
     /* No, is it SHA-384? */
-    if (_SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHA384, sizeof(_oidSHA384)))
+    if (_SSFX509OIDMatch(digestOidOpt, digestOidLen, _SSFX509OidSHA384, sizeof(_SSFX509OidSHA384)))
     {
         /* Yes, suitable when 2n is at most 48 */
         return (need <= (size_t)SSF_SHA2_384_BYTE_SIZE);
     }
 
     /* No, is it SHA-256 or SHAKE128 (256 bits of output, RFC 8702)? */
-    if (_SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHA256, sizeof(_oidSHA256)) ||
-        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _oidSHAKE128, sizeof(_oidSHAKE128)))
+    if (_SSFX509OIDMatch(digestOidOpt, digestOidLen, _SSFX509OidSHA256,
+                         sizeof(_SSFX509OidSHA256)) ||
+        _SSFX509OIDMatch(digestOidOpt, digestOidLen, _SSFX509OidSHAKE128,
+                         sizeof(_SSFX509OidSHAKE128)))
     {
         /* Yes, suitable when 2n is 32 */
         return (need <= (size_t)SSF_SHA2_256_BYTE_SIZE);
@@ -3824,13 +3862,14 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
     /* No, hand the key to the scheme the signature algorithm selects */
 
     /* ECDSA with SHA-256 or SHA-384 (the OID selects the hash, the key its curve, RFC 5758)? */
-    isEcdsa256 = _SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidEcdsaSHA256,
-                                  sizeof(_oidEcdsaSHA256));
+    isEcdsa256 = _SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidEcdsaSHA256,
+                                  sizeof(_SSFX509OidEcdsaSHA256));
     if ((isEcdsa256) ||
-        (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidEcdsaSHA384, sizeof(_oidEcdsaSHA384))))
+        (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidEcdsaSHA384,
+                          sizeof(_SSFX509OidEcdsaSHA384))))
     {
         /* Yes, is the key an EC key and are the parameters absent (RFC 5758 3.2)? */
-        if ((!_SSFX509KeyAlgIs(key, _oidEcPubKey, sizeof(_oidEcPubKey))) ||
+        if ((!_SSFX509KeyAlgIs(key, _SSFX509OidEcPubKey, sizeof(_SSFX509OidEcPubKey))) ||
             (sigAlgParamsLen != 0u))
         {
             /* No */
@@ -3855,8 +3894,8 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
 
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
         /* Is the key on P-256? */
-        if (_SSFX509OIDMatch(key->ecCurveOidRaw, key->ecCurveOidRawLen, _oidP256,
-                             sizeof(_oidP256)))
+        if (_SSFX509OIDMatch(key->ecCurveOidRaw, key->ecCurveOidRawLen, _SSFX509OidP256,
+                             sizeof(_SSFX509OidP256)))
         {
             /* Yes, P-256 */
             curve = SSF_EC_CURVE_P256;
@@ -3865,8 +3904,8 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
 #endif
 #if SSF_EC_CONFIG_ENABLE_P384 == 1
         /* Is the key on P-384? */
-        if (_SSFX509OIDMatch(key->ecCurveOidRaw, key->ecCurveOidRawLen, _oidP384,
-                             sizeof(_oidP384)))
+        if (_SSFX509OIDMatch(key->ecCurveOidRaw, key->ecCurveOidRawLen, _SSFX509OidP384,
+                             sizeof(_SSFX509OidP384)))
         {
             /* Yes, P-384 */
             curve = SSF_EC_CURVE_P384;
@@ -3896,17 +3935,18 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
     /* Compiled out schemes fall through to the unsupported-algorithm rejection below */
 #if _SSF_X509_RSA_PKCS1 == 1
     /* Is it RSA PKCS#1 v1.5, by a hashed-with-RSA OID or plain rsaEncryption (RFC 3370 3.2)? */
-    isRsaPlain = _SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidRSA, sizeof(_oidRSA));
+    isRsaPlain = _SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSA,
+                                  sizeof(_SSFX509OidRSA));
     if ((isRsaPlain) ||
-        (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidRSAPKCS1SHA256,
-                          sizeof(_oidRSAPKCS1SHA256))) ||
-        (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidRSAPKCS1SHA384,
-                          sizeof(_oidRSAPKCS1SHA384))) ||
-        (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidRSAPKCS1SHA512,
-                          sizeof(_oidRSAPKCS1SHA512))))
+        (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPKCS1SHA256,
+                          sizeof(_SSFX509OidRSAPKCS1SHA256))) ||
+        (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPKCS1SHA384,
+                          sizeof(_SSFX509OidRSAPKCS1SHA384))) ||
+        (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPKCS1SHA512,
+                          sizeof(_SSFX509OidRSAPKCS1SHA512))))
     {
         /* Yes, is the key an rsaEncryption key? */
-        if (!_SSFX509KeyAlgIs(key, _oidRSA, sizeof(_oidRSA)))
+        if (!_SSFX509KeyAlgIs(key, _SSFX509OidRSA, sizeof(_SSFX509OidRSA)))
         {
             /* No */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
@@ -3940,13 +3980,13 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
         else
         {
             /* No, the OID names the hash and the digest algorithm, when given, must agree */
-            if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidRSAPKCS1SHA256,
-                                 sizeof(_oidRSAPKCS1SHA256)))
+            if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPKCS1SHA256,
+                                 sizeof(_SSFX509OidRSAPKCS1SHA256)))
             {
                 hashId = SSF_RSA_HASH_SHA256;
             }
-            else if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidRSAPKCS1SHA384,
-                                      sizeof(_oidRSAPKCS1SHA384)))
+            else if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPKCS1SHA384,
+                                      sizeof(_SSFX509OidRSAPKCS1SHA384)))
             {
                 hashId = SSF_RSA_HASH_SHA384;
             }
@@ -3992,11 +4032,12 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
 
 #if _SSF_X509_RSA_PSS == 1
     /* Is it RSA-PSS, whose parameters select the hash and salt length (RFC 4055)? */
-    if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidRSAPSS, sizeof(_oidRSAPSS)))
+    if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidRSAPSS,
+                         sizeof(_SSFX509OidRSAPSS)))
     {
         /* Yes, is the key rsaEncryption or id-RSASSA-PSS (RFC 4055 1.2)? */
-        if ((!_SSFX509KeyAlgIs(key, _oidRSA, sizeof(_oidRSA))) &&
-            (!_SSFX509KeyAlgIs(key, _oidRSAPSS, sizeof(_oidRSAPSS))))
+        if ((!_SSFX509KeyAlgIs(key, _SSFX509OidRSA, sizeof(_SSFX509OidRSA))) &&
+            (!_SSFX509KeyAlgIs(key, _SSFX509OidRSAPSS, sizeof(_SSFX509OidRSAPSS))))
         {
             /* No */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
@@ -4057,10 +4098,11 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
 #endif /* _SSF_X509_RSA_PSS == 1 */
 
     /* Is it Ed25519, which signs the data itself (RFC 8410)? */
-    if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidEd25519, sizeof(_oidEd25519)))
+    if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidEd25519,
+                         sizeof(_SSFX509OidEd25519)))
     {
         /* Yes, is the key id-Ed25519 and are the parameters absent (RFC 8410 3)? */
-        if ((!_SSFX509KeyAlgIs(key, _oidEd25519, sizeof(_oidEd25519))) ||
+        if ((!_SSFX509KeyAlgIs(key, _SSFX509OidEd25519, sizeof(_SSFX509OidEd25519))) ||
             (sigAlgParamsLen != 0u))
         {
             /* No */
@@ -4069,8 +4111,8 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
             return false;
         }
         /* Yes; RFC 8419 pairs it only with SHA-512, so a given digest algorithm is SHA-512? */
-        if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, _oidSHA512,
-                                  sizeof(_oidSHA512)))
+        if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, _SSFX509OidSHA512,
+                                  sizeof(_SSFX509OidSHA512)))
         {
             /* No */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
@@ -4100,14 +4142,15 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
 
 #if SSF_LMS_ENABLE
     /* Is it HSS / LMS, which signs the data itself (RFC 9802 7.1, RFC 9708 3)? */
-    if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _oidHSSLMS, sizeof(_oidHSSLMS)))
+    if (_SSFX509OIDMatch(sigAlgOidRaw, sigAlgOidRawLen, _SSFX509OidHSSLMS,
+                         sizeof(_SSFX509OidHSSLMS)))
     {
         const uint8_t *treeDigest;
         uint32_t treeDigestLen;
 
         /* Yes, is the key HSS / LMS, with L and the top LMS type, and the parameters absent? */
-        if ((!_SSFX509KeyAlgIs(key, _oidHSSLMS, sizeof(_oidHSSLMS))) || (key->pubKeyLen < 8u) ||
-            (sigAlgParamsLen != 0u))
+        if ((!_SSFX509KeyAlgIs(key, _SSFX509OidHSSLMS, sizeof(_SSFX509OidHSSLMS))) ||
+            (key->pubKeyLen < 8u) || (sigAlgParamsLen != 0u))
         {
             /* No */
             SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX,
@@ -4120,13 +4163,13 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
              ((uint32_t)key->pubKey[6] << 8) | (uint32_t)key->pubKey[7]) >=
             SSF_LMS_SHAKE_M32_H5)
         {
-            treeDigest = _oidSHAKE256;
-            treeDigestLen = (uint32_t)sizeof(_oidSHAKE256);
+            treeDigest = _SSFX509OidSHAKE256;
+            treeDigestLen = (uint32_t)sizeof(_SSFX509OidSHAKE256);
         }
         else
         {
-            treeDigest = _oidSHA256;
-            treeDigestLen = (uint32_t)sizeof(_oidSHA256);
+            treeDigest = _SSFX509OidSHA256;
+            treeDigestLen = (uint32_t)sizeof(_SSFX509OidSHA256);
         }
         /* Is the digest algorithm, when given, the tree's hash? */
         if (!_SSFX509DigestAgrees(digestAlgOidRawOpt, digestAlgOidRawLen, treeDigest,
@@ -4155,7 +4198,7 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
     if (_SSFX509MLDSASet(sigAlgOidRaw, sigAlgOidRawLen, &mldsaSet, &mldsaOid))
     {
         /* Yes, is the key of the same set and are the parameters absent (RFC 9881 2)? */
-        if ((!_SSFX509KeyAlgIs(key, mldsaOid, (uint32_t)sizeof(_oidMLDSA44))) ||
+        if ((!_SSFX509KeyAlgIs(key, mldsaOid, (uint32_t)sizeof(_SSFX509OidMLDSA44))) ||
             (sigAlgParamsLen != 0u))
         {
             /* No */
@@ -4568,15 +4611,16 @@ static bool _SSFX509IsKnownExtension(const uint8_t *oidRaw, uint32_t oidRawLen)
 {
     SSF_REQUIRE(oidRaw != NULL);
 
-    return ((_SSFX509OIDMatch(oidRaw, oidRawLen, _oidBasicConstraints,
-                              sizeof(_oidBasicConstraints))) ||
-            (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidKeyUsage, sizeof(_oidKeyUsage))) ||
-            (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidSAN, sizeof(_oidSAN))) ||
-            (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidSKID, sizeof(_oidSKID))) ||
-            (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidAKID, sizeof(_oidAKID))) ||
-            (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidEKU, sizeof(_oidEKU))) ||
-            (_SSFX509OIDMatch(oidRaw, oidRawLen, _oidNameConstraints,
-                              sizeof(_oidNameConstraints))));
+    return ((_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidBasicConstraints,
+                              sizeof(_SSFX509OidBasicConstraints))) ||
+            (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidKeyUsage,
+                              sizeof(_SSFX509OidKeyUsage))) ||
+            (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidSAN, sizeof(_SSFX509OidSAN))) ||
+            (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidSKID, sizeof(_SSFX509OidSKID))) ||
+            (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidAKID, sizeof(_SSFX509OidAKID))) ||
+            (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidEKU, sizeof(_SSFX509OidEKU))) ||
+            (_SSFX509OIDMatch(oidRaw, oidRawLen, _SSFX509OidNameConstraints,
+                              sizeof(_SSFX509OidNameConstraints))));
 }
 
 /* Records why chain verification failed: the check's code and the chain index it rejected. */
@@ -4649,23 +4693,23 @@ static bool _SSFX509PathCertCheck(const SSFX509Cert_t *cert, uint8_t idx,
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509FindAnchor(const SSFX509Cert_t *cert, const uint8_t **trustDer,
                                const uint32_t *trustDerLen, uint8_t trustCount,
-                               const uint64_t *nowUnixSecOpt, SSFX509Cert_t *anchor)
+                               const uint64_t *nowUnixSecOpt, SSFX509Cert_t *anchorOut)
 {
     uint8_t j;
 
     SSF_REQUIRE(cert != NULL);
     SSF_REQUIRE(trustDer != NULL);
     SSF_REQUIRE(trustDerLen != NULL);
-    SSF_REQUIRE(anchor != NULL);
+    SSF_REQUIRE(anchorOut != NULL);
 
     for (j = 0; j < trustCount; j++)
     {
         SSF_REQUIRE(trustDer[j] != NULL);
-        if (!SSFX509Parse(trustDer[j], trustDerLen[j], anchor)) continue;
-        if (!_SSFX509NameEquals(&cert->issuer, &anchor->subject)) continue;
-        if ((nowUnixSecOpt != NULL) && (!SSFX509IsValid(anchor, *nowUnixSecOpt))) continue;
-        if (!SSFX509CheckSKIDAKID(cert, anchor)) continue;
-        if (SSFX509VerifyCertSignature(cert, anchor)) return true;
+        if (!SSFX509Parse(trustDer[j], trustDerLen[j], anchorOut)) continue;
+        if (!_SSFX509NameEquals(&cert->issuer, &anchorOut->subject)) continue;
+        if ((nowUnixSecOpt != NULL) && (!SSFX509IsValid(anchorOut, *nowUnixSecOpt))) continue;
+        if (!SSFX509CheckSKIDAKID(cert, anchorOut)) continue;
+        if (SSFX509VerifyCertSignature(cert, anchorOut)) return true;
     }
     return false;
 }
@@ -4674,20 +4718,20 @@ static bool _SSFX509FindAnchor(const SSFX509Cert_t *cert, const uint8_t **trustD
 /* Returns true if path cert chainDer[idx] parses again into *cert, else false with *errOut set. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509ParsePathCert(const uint8_t **chainDer, const uint32_t *chainDerLen,
-                                  uint8_t idx, SSFX509Cert_t *cert, SSFX509VerifyErr_t *errOut)
+                                  uint8_t idx, SSFX509Cert_t *certOut, SSFX509VerifyErr_t *errOut)
 {
     SSF_REQUIRE(chainDer != NULL);
     SSF_REQUIRE(chainDerLen != NULL);
     SSF_REQUIRE(idx < SSF_X509_CONFIG_MAX_CHAIN_DEPTH);
     SSF_REQUIRE(chainDer[idx] != NULL);
-    SSF_REQUIRE(cert != NULL);
+    SSF_REQUIRE(certOut != NULL);
     SSF_REQUIRE(errOut != NULL);
 
     /* Does it parse? */
-    if (!SSFX509Parse(chainDer[idx], chainDerLen[idx], cert))
+    if (!SSFX509Parse(chainDer[idx], chainDerLen[idx], certOut))
     {
         /* No, it parsed when the path was built, so fail closed */
-        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX, "Chain: re-parse cert[%u] failed", idx);
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX, "Chain: re-parse certOut[%u] failed", idx);
         _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_PARSE, idx);
         return false;
     }

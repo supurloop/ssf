@@ -184,7 +184,7 @@ typedef struct SSFX509Cert
 /* --------------------------------------------------------------------------------------------- */
 
 /* Parse a DER-encoded X.509 certificate. All pointer fields in cert point into der[]. */
-bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *cert);
+bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut);
 
 /* Validity check: returns true if notBefore <= nowUnixSec <= notAfter (RFC 5280, inclusive). */
 bool SSFX509IsValid(const SSFX509Cert_t *cert, uint64_t nowUnixSec);
@@ -210,9 +210,9 @@ bool SSFX509IsKeyMLDSA87(const SSFX509Cert_t *cert);   /* id-ml-dsa-87 */
 bool SSFX509IsSigMLDSA44(const SSFX509Cert_t *cert);        /* id-ml-dsa-44 */
 bool SSFX509IsSigMLDSA65(const SSFX509Cert_t *cert);        /* id-ml-dsa-65 */
 bool SSFX509IsSigMLDSA87(const SSFX509Cert_t *cert);        /* id-ml-dsa-87 */
-/* id-slh-dsa-* (RFC 9909): any of the twelve pure SLH-DSA sets, written to pOutOpt if given */
-bool SSFX509IsKeySLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *pOutOpt);
-bool SSFX509IsSigSLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *pOutOpt);
+/* id-slh-dsa-* (RFC 9909): any of the twelve pure SLH-DSA sets, written to paramOutOpt if given */
+bool SSFX509IsKeySLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *paramOutOpt);
+bool SSFX509IsSigSLHDSA(const SSFX509Cert_t *cert, SSFSLHDSAParam_t *paramOutOpt);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Certificate generation                                                                        */
@@ -277,13 +277,13 @@ typedef struct SSFX509GenParams
     const uint8_t **ncExcludedIPs;
 } SSFX509GenParams_t;
 
-/* Encode a TBSCertificate into bufOpt, or measure it when bufOpt is NULL; *lenOut gets the size */
-bool SSFX509EncodeTBS(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509GenParams_t *params,
-                      uint32_t *lenOut);
+/* Encode a TBSCertificate into derOutOpt, or measure it when NULL; *derLenOut gets the size */
+bool SSFX509EncodeTBS(uint8_t *derOutOpt, uint32_t derSize, const SSFX509GenParams_t *params,
+                      uint32_t *derLenOut);
 
-/* Encode a Certificate around a precomputed signature over the TBS; NULL bufOpt measures. */
-bool SSFX509EncodeCert(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509GenParams_t *params,
-                       const uint8_t *signature, uint32_t signatureLen, uint32_t *lenOut);
+/* Encode a Certificate around a precomputed signature over the TBS; NULL derOutOpt measures. */
+bool SSFX509EncodeCert(uint8_t *derOutOpt, uint32_t derSize, const SSFX509GenParams_t *params,
+                       const uint8_t *signature, uint32_t signatureLen, uint32_t *derLenOut);
 
 /* Inputs for a PKCS#10 CertificationRequest (RFC 2986) with an EC public key */
 typedef struct SSFX509CSRParams
@@ -299,13 +299,13 @@ typedef struct SSFX509CSRParams
     uint32_t pubKeyLen;
 } SSFX509CSRParams_t;
 
-/* Encode a CertificationRequestInfo into bufOpt, or measure it when bufOpt is NULL. */
-bool SSFX509EncodeCSRInfo(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509CSRParams_t *params,
-                          uint32_t *lenOut);
+/* Encode a CertificationRequestInfo into derOutOpt, or measure it when derOutOpt is NULL. */
+bool SSFX509EncodeCSRInfo(uint8_t *derOutOpt, uint32_t derSize, const SSFX509CSRParams_t *params,
+                          uint32_t *derLenOut);
 
 /* Encode a CertificationRequest around a precomputed signature over the CSRInfo; NULL measures. */
-bool SSFX509EncodeCSR(uint8_t *bufOpt, uint32_t bufOptSize, const SSFX509CSRParams_t *params,
-                      const uint8_t *signature, uint32_t signatureLen, uint32_t *lenOut);
+bool SSFX509EncodeCSR(uint8_t *derOutOpt, uint32_t derSize, const SSFX509CSRParams_t *params,
+                      const uint8_t *signature, uint32_t signatureLen, uint32_t *derLenOut);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Chain verification                                                                            */

@@ -65,15 +65,15 @@ typedef struct SSFAESCMACContext
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFAESCMAC(const uint8_t *key, size_t keyLen, const uint8_t *msg, size_t msgLen,
-                uint8_t *tag, size_t tagSize);
+                uint8_t *tagOut, size_t tagSize);
 void SSFAESCMACBegin(SSFAESCMACContext_t *ctx, const uint8_t *key, size_t keyLen);
 void SSFAESCMACUpdate(SSFAESCMACContext_t *ctx, const uint8_t *data, size_t dataLen);
-void SSFAESCMACEnd(SSFAESCMACContext_t *ctx, uint8_t *tag, size_t tagSize);
+void SSFAESCMACEnd(SSFAESCMACContext_t *ctx, uint8_t *tagOut, size_t tagSize);
 void SSFAESCMACDeInit(SSFAESCMACContext_t *ctx);
 
 /* Internal to ssfaessiv (S2V), not a public API; see ssfaescmac.md "Internal interface". */
-void _SSFAESCMACDbl(uint8_t block[SSF_AESCMAC_BLOCK_SIZE]);
-void _SSFAESCMACEndRestart(SSFAESCMACContext_t *ctx, uint8_t tag[SSF_AESCMAC_BLOCK_SIZE]);
+void _SSFAESCMACDbl(uint8_t blockInOut[SSF_AESCMAC_BLOCK_SIZE]);
+void _SSFAESCMACEndRestart(SSFAESCMACContext_t *ctx, uint8_t tagOut[SSF_AESCMAC_BLOCK_SIZE]);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
@@ -82,7 +82,7 @@ void _SSFAESCMACEndRestart(SSFAESCMACContext_t *ctx, uint8_t tag[SSF_AESCMAC_BLO
 void SSFAESCMACUnitTest(void);
 
 /* Test-only hook fired after each secret local is wiped; NULL in production. */
-extern void (*_SSFAESCMACScrubTestHook)(const void *buf, size_t len);
+extern void (*_ssfaescmacScrubTestHook)(const void *buf, size_t len);
 #endif /* SSF_CONFIG_AESCMAC_UNIT_TEST */
 
 #ifdef __cplusplus

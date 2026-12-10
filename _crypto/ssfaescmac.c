@@ -48,9 +48,9 @@ typedef char _ssf_aescmac_sa_tag_max[(SSF_AESCMAC_TAG_MAX_SIZE == SSF_AESCMAC_BL
 
 #if SSF_CONFIG_AESCMAC_UNIT_TEST == 1
 /* Test-only hook fired after each secret local is wiped; NULL in production. */
-void (*_SSFAESCMACScrubTestHook)(const void *buf, size_t len) = NULL;
+void (*_ssfaescmacScrubTestHook)(const void *buf, size_t len) = NULL;
 #define _SSF_AESCMAC_SCRUB_HOOK(b) \
-    do { if (_SSFAESCMACScrubTestHook != NULL) _SSFAESCMACScrubTestHook((b), sizeof(b)); } while (0)
+    do { if (_ssfaescmacScrubTestHook != NULL) _ssfaescmacScrubTestHook((b), sizeof(b)); } while (0)
 #else
 #define _SSF_AESCMAC_SCRUB_HOOK(b) do { } while (0)
 #endif /* SSF_CONFIG_AESCMAC_UNIT_TEST */
@@ -58,32 +58,33 @@ void (*_SSFAESCMACScrubTestHook)(const void *buf, size_t len) = NULL;
 /* --------------------------------------------------------------------------------------------- */
 /* Doubles block in GF(2^128) in place, without branching on its value (RFC 4493 Sec. 2.3).      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESCMACDblNoCheck(uint8_t block[SSF_AESCMAC_BLOCK_SIZE])
+static void _SSFAESCMACDblNoCheck(uint8_t blockInOut[SSF_AESCMAC_BLOCK_SIZE])
 {
     uint8_t mask;
     size_t i;
 
     /* 0xff when the MSB is set, else 0x00. */
-    mask = (uint8_t)(0u - (uint8_t)(block[0] >> 7));
+    mask = (uint8_t)(0u - (uint8_t)(blockInOut[0] >> 7));
     for (i = 0; i < (SSF_AESCMAC_BLOCK_SIZE - 1u); i++)
     {
-        block[i] = (uint8_t)((block[i] << 1) | (block[i + 1u] >> 7));
+        blockInOut[i] = (uint8_t)((blockInOut[i] << 1) | (blockInOut[i + 1u] >> 7));
     }
-    block[SSF_AESCMAC_BLOCK_SIZE - 1u] = (uint8_t)((block[SSF_AESCMAC_BLOCK_SIZE - 1u] << 1) ^
-                                                   (uint8_t)(SSF_AESCMAC_RB & mask));
+    blockInOut[SSF_AESCMAC_BLOCK_SIZE - 1u] =
+        (uint8_t)((blockInOut[SSF_AESCMAC_BLOCK_SIZE - 1u] << 1) ^
+                  (uint8_t)(SSF_AESCMAC_RB & mask));
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Computes the full tag of the message so far into tag, leaving x modified (RFC 4493 2.4).      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESCMACFinal(SSFAESCMACContext_t *ctx, uint8_t tag[SSF_AESCMAC_BLOCK_SIZE])
+static void _SSFAESCMACFinal(SSFAESCMACContext_t *ctx, uint8_t tagOut[SSF_AESCMAC_BLOCK_SIZE])
 {
     const uint8_t *k;
     size_t i;
 
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->magic == SSF_AESCMAC_CONTEXT_MAGIC);
-    SSF_REQUIRE(tag != NULL);
+    SSF_REQUIRE(tagOut != NULL);
 
     /* Is the held last block complete (xLen is 0 only for the empty message)? */
     if (ctx->xLen == SSF_AESCMAC_BLOCK_SIZE)
@@ -103,7 +104,7 @@ static void _SSFAESCMACFinal(SSFAESCMACContext_t *ctx, uint8_t tag[SSF_AESCMAC_B
     }
 
     /* ctx magic checked above, so its key schedule is valid. */
-    _SSFAESKSBlockEncryptNoCheck(&ctx->sched, ctx->x, tag);
+    _SSFAESKSBlockEncryptNoCheck(&ctx->sched, ctx->x, tagOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -177,19 +178,19 @@ void SSFAESCMACUpdate(SSFAESCMACContext_t *ctx, const uint8_t *data, size_t data
 /* --------------------------------------------------------------------------------------------- */
 /* Outputs the leading tagSize bytes of the tag, then zeroizes the context.                      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFAESCMACEnd(SSFAESCMACContext_t *ctx, uint8_t *tag, size_t tagSize)
+void SSFAESCMACEnd(SSFAESCMACContext_t *ctx, uint8_t *tagOut, size_t tagSize)
 {
     uint8_t t[SSF_AESCMAC_BLOCK_SIZE];
 
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->magic == SSF_AESCMAC_CONTEXT_MAGIC);
-    SSF_REQUIRE(tag != NULL);
+    SSF_REQUIRE(tagOut != NULL);
     SSF_REQUIRE((tagSize >= SSF_AESCMAC_TAG_MIN_SIZE) && (tagSize <= SSF_AESCMAC_TAG_MAX_SIZE));
 
     _SSFAESCMACFinal(ctx, t);
 
     /* SP 800-38B Sec. 6.2: T = MSB_Tlen(C_n). */
-    memcpy(tag, t, tagSize);
+    memcpy(tagOut, t, tagSize);
     SSFCryptSecureZero(t, sizeof(t));
     _SSF_AESCMAC_SCRUB_HOOK(t);
     SSFCryptSecureZero(ctx, sizeof(*ctx));
@@ -210,41 +211,41 @@ void SSFAESCMACDeInit(SSFAESCMACContext_t *ctx)
 /* Single-call AES-CMAC.                                                                         */
 /* --------------------------------------------------------------------------------------------- */
 void SSFAESCMAC(const uint8_t *key, size_t keyLen, const uint8_t *msg, size_t msgLen,
-                uint8_t *tag, size_t tagSize)
+                uint8_t *tagOut, size_t tagSize)
 {
     SSFAESCMACContext_t ctx = {0};
 
     SSF_REQUIRE(key != NULL);
     SSF_REQUIRE((keyLen == 16u) || (keyLen == 24u) || (keyLen == 32u));
     SSF_REQUIRE((msg != NULL) || (msgLen == 0u));
-    SSF_REQUIRE(tag != NULL);
+    SSF_REQUIRE(tagOut != NULL);
     SSF_REQUIRE((tagSize >= SSF_AESCMAC_TAG_MIN_SIZE) && (tagSize <= SSF_AESCMAC_TAG_MAX_SIZE));
 
     SSFAESCMACBegin(&ctx, key, keyLen);
     SSFAESCMACUpdate(&ctx, msg, msgLen);
-    SSFAESCMACEnd(&ctx, tag, tagSize);
+    SSFAESCMACEnd(&ctx, tagOut, tagSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal to ssfaessiv: doubles block in GF(2^128) in place.                                   */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFAESCMACDbl(uint8_t block[SSF_AESCMAC_BLOCK_SIZE])
+void _SSFAESCMACDbl(uint8_t blockInOut[SSF_AESCMAC_BLOCK_SIZE])
 {
-    SSF_REQUIRE(block != NULL);
+    SSF_REQUIRE(blockInOut != NULL);
 
-    _SSFAESCMACDblNoCheck(block);
+    _SSFAESCMACDblNoCheck(blockInOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal to ssfaessiv: outputs the full tag, then starts a new message under the same key.    */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFAESCMACEndRestart(SSFAESCMACContext_t *ctx, uint8_t tag[SSF_AESCMAC_BLOCK_SIZE])
+void _SSFAESCMACEndRestart(SSFAESCMACContext_t *ctx, uint8_t tagOut[SSF_AESCMAC_BLOCK_SIZE])
 {
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->magic == SSF_AESCMAC_CONTEXT_MAGIC);
-    SSF_REQUIRE(tag != NULL);
+    SSF_REQUIRE(tagOut != NULL);
 
-    _SSFAESCMACFinal(ctx, tag);
+    _SSFAESCMACFinal(ctx, tagOut);
     SSFCryptSecureZero(ctx->x, sizeof(ctx->x));
     ctx->xLen = 0u;
 }

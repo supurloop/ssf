@@ -40,8 +40,8 @@ with AES-128/192/256 keys and 8- to 16-byte tags; one-shot and incremental.
 
 Declared in `ssfaescmac.h` for [`ssfaessiv`](ssfaessiv.md) (S2V); not public API, may change.
 
-- `void _SSFAESCMACDbl(uint8_t block[16])` — doubles a block in GF(2^128) in place.
-- `void _SSFAESCMACEndRestart(SSFAESCMACContext_t *ctx, uint8_t tag[16])` — writes the full tag
+- `void _SSFAESCMACDbl(uint8_t blockInOut[16])` — doubles a block in GF(2^128) in place.
+- `void _SSFAESCMACEndRestart(SSFAESCMACContext_t *ctx, uint8_t tagOut[16])` — writes the full tag
   of the input so far and starts a new message under the same key; the context stays live.
 
 <a id="configuration"></a>
@@ -72,10 +72,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFAESCMAC(key, keyLen, msg, msgLen, tag, tagSize)`](#ssfaescmac) | One-shot CMAC |
+| [`void SSFAESCMAC(key, keyLen, msg, msgLen, tagOut, tagSize)`](#ssfaescmac) | One-shot CMAC |
 | [`void SSFAESCMACBegin(ctx, key, keyLen)`](#ssfaescmacbegin) | Start an incremental CMAC |
 | [`void SSFAESCMACUpdate(ctx, data, dataLen)`](#ssfaescmacupdate) | Absorb more message bytes |
-| [`void SSFAESCMACEnd(ctx, tag, tagSize)`](#ssfaescmacend) | Finish: write the tag, wipe the context |
+| [`void SSFAESCMACEnd(ctx, tagOut, tagSize)`](#ssfaescmacend) | Finish: write the tag, wipe the context |
 | [`void SSFAESCMACDeInit(ctx)`](#ssfaescmacdeinit) | Abandon: wipe the context |
 
 ### Definitions
@@ -97,7 +97,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ```c
 void SSFAESCMAC(const uint8_t *key, size_t keyLen, const uint8_t *msg, size_t msgLen,
-                uint8_t *tag, size_t tagSize);
+                uint8_t *tagOut, size_t tagSize);
 ```
 
 Computes the CMAC of `msg`. Same result as `Begin` + `Update` + `End`.
@@ -108,7 +108,7 @@ Computes the CMAC of `msg`. Same result as `Begin` + `Update` + `End`.
 | `keyLen` | in | `size_t` | 16, 24 or 32 |
 | `msg` | in | `const uint8_t *` | Message. May be `NULL` if `msgLen` is `0`. |
 | `msgLen` | in | `size_t` | Message length |
-| `tag` | out | `uint8_t *` | Tag. Non-`NULL`. |
+| `tagOut` | out | `uint8_t *` | Tag. Non-`NULL`. |
 | `tagSize` | in | `size_t` | 8..16 |
 
 **Returns:** nothing; invalid arguments trap via `SSF_REQUIRE`.
@@ -171,7 +171,7 @@ Absorbs the next chunk of the message.
 ### [↑](#functions) [`void SSFAESCMACEnd()`](#functions)
 
 ```c
-void SSFAESCMACEnd(SSFAESCMACContext_t *ctx, uint8_t *tag, size_t tagSize);
+void SSFAESCMACEnd(SSFAESCMACContext_t *ctx, uint8_t *tagOut, size_t tagSize);
 ```
 
 Writes the leading `tagSize` bytes of the tag and wipes the context.
@@ -179,7 +179,7 @@ Writes the leading `tagSize` bytes of the tag and wipes the context.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctx` | in-out | `SSFAESCMACContext_t *` | Live context; zero on return. Non-`NULL`. |
-| `tag` | out | `uint8_t *` | Tag. Non-`NULL`. |
+| `tagOut` | out | `uint8_t *` | Tag. Non-`NULL`. |
 | `tagSize` | in | `size_t` | 8..16 |
 
 **Returns:** nothing.

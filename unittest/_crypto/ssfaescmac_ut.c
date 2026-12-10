@@ -432,7 +432,7 @@ void SSFAESCMACUnitTest(void)
 
         _scrubCalls = 0u;
         _scrubDirty = 0u;
-        _SSFAESCMACScrubTestHook = _ScrubCheck;
+        _ssfaescmacScrubTestHook = _ScrubCheck;
         SSFAESCMACBegin(&ctx, _vectors[1].key, 24u);       /* wipes L */
         SSF_ASSERT(_scrubCalls == 1u);
         SSFAESCMACUpdate(&ctx, _msg, 64u);
@@ -440,7 +440,7 @@ void SSFAESCMACUnitTest(void)
         SSF_ASSERT(_scrubCalls == 2u);
         SSFAESCMAC(_vectors[0].key, 16u, _msg, 16u, tag, 12u);
         SSF_ASSERT(_scrubCalls == 4u);
-        _SSFAESCMACScrubTestHook = NULL;
+        _ssfaescmacScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
     }
 

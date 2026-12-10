@@ -55,9 +55,9 @@
 
 #if SSF_CONFIG_SHA3_UNIT_TEST == 1
 /* Test-only hook fired after each secret local is wiped; NULL in production. */
-void (*_SSFSHA3ScrubTestHook)(const void *buf, size_t len) = NULL;
+void (*_ssfsha3ScrubTestHook)(const void *buf, size_t len) = NULL;
 #define _SSF_SHA3_SCRUB_HOOK(b) \
-    do { if (_SSFSHA3ScrubTestHook != NULL) _SSFSHA3ScrubTestHook(&(b), sizeof(b)); } while (0)
+    do { if (_ssfsha3ScrubTestHook != NULL) _ssfsha3ScrubTestHook(&(b), sizeof(b)); } while (0)
 #else
 #define _SSF_SHA3_SCRUB_HOOK(b) do { } while (0)
 #endif /* SSF_CONFIG_SHA3_UNIT_TEST */
@@ -128,7 +128,7 @@ static const uint8_t _SSFSHA3Mod5[10] = { 0u, 1u, 2u, 3u, 4u, 0u, 1u, 2u, 3u, 4u
 /* --------------------------------------------------------------------------------------------- */
 /* Applies round ir of Keccak-p[1600]: theta, rho, pi, chi, iota.                                */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFSHA3Round(uint64_t *a, _SSFSHA3Temp_t *t, uint8_t ir)
+static void _SSFSHA3Round(uint64_t *aInOut, _SSFSHA3Temp_t *t, uint8_t ir)
 {
     uint32_t x;
     uint32_t y;
@@ -143,25 +143,25 @@ static void _SSFSHA3Round(uint64_t *a, _SSFSHA3Temp_t *t, uint8_t ir)
     /* Theta: XOR each lane with the parities of two neighboring columns */
     for (x = 0; x < 5u; x++)
     {
-        t->c[x] = a[x] ^ a[x + 5u] ^ a[x + 10u] ^ a[x + 15u] ^ a[x + 20u];
+        t->c[x] = aInOut[x] ^ aInOut[x + 5u] ^ aInOut[x + 10u] ^ aInOut[x + 15u] ^ aInOut[x + 20u];
     }
     for (x = 0; x < 5u; x++)
     {
         d = t->c[_SSFSHA3Mod5[x + 4u]] ^ SSF_SHA3_ROL64(t->c[_SSFSHA3Mod5[x + 1u]], 1u);
-        a[x] ^= d;
-        a[x + 5u] ^= d;
-        a[x + 10u] ^= d;
-        a[x + 15u] ^= d;
-        a[x + 20u] ^= d;
+        aInOut[x] ^= d;
+        aInOut[x + 5u] ^= d;
+        aInOut[x + 10u] ^= d;
+        aInOut[x + 15u] ^= d;
+        aInOut[x + 20u] ^= d;
     }
 
     /* Rho and pi: move each lane along the single 24-lane pi cycle, rotating it as it moves. */
     /* The lane is rotated as two 32-bit halves: a 64-bit rotate by an amount read from a    */
     /* table is slow on 32-bit cores.                                                        */
-    t->carry = a[1];
+    t->carry = aInOut[1];
     for (i = 0; i < SSF_SHA3_PI_CYCLE_LANES; i++)
     {
-        next = a[_SSFSHA3Pi[i]];
+        next = aInOut[_SSFSHA3Pi[i]];
         lo = (uint32_t)t->carry;
         hi = (uint32_t)(t->carry >> 32);
         n = _SSFSHA3Rho[i];
@@ -177,7 +177,7 @@ static void _SSFSHA3Round(uint64_t *a, _SSFSHA3Temp_t *t, uint8_t ir)
 
         /* Rotate by the amount left, 1 to 31: no rho amount is a multiple of 32 */
         n &= 31u;
-        a[_SSFSHA3Pi[i]] = (((uint64_t)((hi << n) | (lo >> (32u - n)))) << 32) |
+        aInOut[_SSFSHA3Pi[i]] = (((uint64_t)((hi << n) | (lo >> (32u - n)))) << 32) |
                            ((lo << n) | (hi >> (32u - n)));
         t->carry = next;
     }
@@ -185,30 +185,30 @@ static void _SSFSHA3Round(uint64_t *a, _SSFSHA3Temp_t *t, uint8_t ir)
     /* Chi: nonlinear mix along each row, in place; only the first two lanes are needed again */
     for (y = 0; y < 25u; y += 5u)
     {
-        t->row[0] = a[y];
-        t->row[1] = a[y + 1u];
-        a[y] ^= (~a[y + 1u]) & a[y + 2u];
-        a[y + 1u] ^= (~a[y + 2u]) & a[y + 3u];
-        a[y + 2u] ^= (~a[y + 3u]) & a[y + 4u];
-        a[y + 3u] ^= (~a[y + 4u]) & t->row[0];
-        a[y + 4u] ^= (~t->row[0]) & t->row[1];
+        t->row[0] = aInOut[y];
+        t->row[1] = aInOut[y + 1u];
+        aInOut[y] ^= (~aInOut[y + 1u]) & aInOut[y + 2u];
+        aInOut[y + 1u] ^= (~aInOut[y + 2u]) & aInOut[y + 3u];
+        aInOut[y + 2u] ^= (~aInOut[y + 3u]) & aInOut[y + 4u];
+        aInOut[y + 3u] ^= (~aInOut[y + 4u]) & t->row[0];
+        aInOut[y + 4u] ^= (~t->row[0]) & t->row[1];
     }
 
     /* Iota: break symmetry with the round constant */
-    a[0] ^= _SSFSHA3RC[ir];
+    aInOut[0] ^= _SSFSHA3RC[ir];
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Applies Keccak-f[1600] (24 compact rounds) to the state, then wipes the temporaries.          */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFSHA3KeccakF1600Compact(uint64_t *a)
+static void _SSFSHA3KeccakF1600Compact(uint64_t *aInOut)
 {
     _SSFSHA3Temp_t t;
     uint8_t ir;
 
     for (ir = 0; ir < SSF_SHA3_ROUNDS; ir++)
     {
-        _SSFSHA3Round(a, &t, ir);
+        _SSFSHA3Round(aInOut, &t, ir);
     }
     SSFCryptSecureZero(&t, sizeof(t));
     _SSF_SHA3_SCRUB_HOOK(t);
@@ -217,9 +217,9 @@ static void _SSFSHA3KeccakF1600Compact(uint64_t *a)
 
 #if SSF_SHA3_BUILD_FAST
 /* --------------------------------------------------------------------------------------------- */
-/* Applies round ir of Keccak-p[1600] from a into e: theta, rho, pi and chi fused, then iota.    */
+/* Applies round ir of Keccak-p[1600] from a into eOut: theta, rho, pi and chi fused, then iota. */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFSHA3FastRound(const uint64_t *a, uint64_t *e, uint8_t ir)
+static void _SSFSHA3FastRound(const uint64_t *a, uint64_t *eOut, uint8_t ir)
 {
     uint64_t c0;
     uint64_t c1;
@@ -255,11 +255,11 @@ static void _SSFSHA3FastRound(const uint64_t *a, uint64_t *e, uint8_t ir)
     b2 = SSF_SHA3_ROL64((a[12] ^ d2), 43u);
     b3 = SSF_SHA3_ROL64((a[18] ^ d3), 21u);
     b4 = SSF_SHA3_ROL64((a[24] ^ d4), 14u);
-    e[0] = (b0 ^ ((~b1) & b2)) ^ _SSFSHA3RC[ir];
-    e[1] = b1 ^ ((~b2) & b3);
-    e[2] = b2 ^ ((~b3) & b4);
-    e[3] = b3 ^ ((~b4) & b0);
-    e[4] = b4 ^ ((~b0) & b1);
+    eOut[0] = (b0 ^ ((~b1) & b2)) ^ _SSFSHA3RC[ir];
+    eOut[1] = b1 ^ ((~b2) & b3);
+    eOut[2] = b2 ^ ((~b3) & b4);
+    eOut[3] = b3 ^ ((~b4) & b0);
+    eOut[4] = b4 ^ ((~b0) & b1);
 
     /* Row 1: theta, rho and pi gather its five lanes; then chi */
     b0 = SSF_SHA3_ROL64((a[3] ^ d3), 28u);
@@ -267,11 +267,11 @@ static void _SSFSHA3FastRound(const uint64_t *a, uint64_t *e, uint8_t ir)
     b2 = SSF_SHA3_ROL64((a[10] ^ d0), 3u);
     b3 = SSF_SHA3_ROL64((a[16] ^ d1), 45u);
     b4 = SSF_SHA3_ROL64((a[22] ^ d2), 61u);
-    e[5] = b0 ^ ((~b1) & b2);
-    e[6] = b1 ^ ((~b2) & b3);
-    e[7] = b2 ^ ((~b3) & b4);
-    e[8] = b3 ^ ((~b4) & b0);
-    e[9] = b4 ^ ((~b0) & b1);
+    eOut[5] = b0 ^ ((~b1) & b2);
+    eOut[6] = b1 ^ ((~b2) & b3);
+    eOut[7] = b2 ^ ((~b3) & b4);
+    eOut[8] = b3 ^ ((~b4) & b0);
+    eOut[9] = b4 ^ ((~b0) & b1);
 
     /* Row 2: theta, rho and pi gather its five lanes; then chi */
     b0 = SSF_SHA3_ROL64((a[1] ^ d1), 1u);
@@ -279,11 +279,11 @@ static void _SSFSHA3FastRound(const uint64_t *a, uint64_t *e, uint8_t ir)
     b2 = SSF_SHA3_ROL64((a[13] ^ d3), 25u);
     b3 = SSF_SHA3_ROL64((a[19] ^ d4), 8u);
     b4 = SSF_SHA3_ROL64((a[20] ^ d0), 18u);
-    e[10] = b0 ^ ((~b1) & b2);
-    e[11] = b1 ^ ((~b2) & b3);
-    e[12] = b2 ^ ((~b3) & b4);
-    e[13] = b3 ^ ((~b4) & b0);
-    e[14] = b4 ^ ((~b0) & b1);
+    eOut[10] = b0 ^ ((~b1) & b2);
+    eOut[11] = b1 ^ ((~b2) & b3);
+    eOut[12] = b2 ^ ((~b3) & b4);
+    eOut[13] = b3 ^ ((~b4) & b0);
+    eOut[14] = b4 ^ ((~b0) & b1);
 
     /* Row 3: theta, rho and pi gather its five lanes; then chi */
     b0 = SSF_SHA3_ROL64((a[4] ^ d4), 27u);
@@ -291,11 +291,11 @@ static void _SSFSHA3FastRound(const uint64_t *a, uint64_t *e, uint8_t ir)
     b2 = SSF_SHA3_ROL64((a[11] ^ d1), 10u);
     b3 = SSF_SHA3_ROL64((a[17] ^ d2), 15u);
     b4 = SSF_SHA3_ROL64((a[23] ^ d3), 56u);
-    e[15] = b0 ^ ((~b1) & b2);
-    e[16] = b1 ^ ((~b2) & b3);
-    e[17] = b2 ^ ((~b3) & b4);
-    e[18] = b3 ^ ((~b4) & b0);
-    e[19] = b4 ^ ((~b0) & b1);
+    eOut[15] = b0 ^ ((~b1) & b2);
+    eOut[16] = b1 ^ ((~b2) & b3);
+    eOut[17] = b2 ^ ((~b3) & b4);
+    eOut[18] = b3 ^ ((~b4) & b0);
+    eOut[19] = b4 ^ ((~b0) & b1);
 
     /* Row 4: theta, rho and pi gather its five lanes; then chi */
     b0 = SSF_SHA3_ROL64((a[2] ^ d2), 62u);
@@ -303,25 +303,25 @@ static void _SSFSHA3FastRound(const uint64_t *a, uint64_t *e, uint8_t ir)
     b2 = SSF_SHA3_ROL64((a[14] ^ d4), 39u);
     b3 = SSF_SHA3_ROL64((a[15] ^ d0), 41u);
     b4 = SSF_SHA3_ROL64((a[21] ^ d1), 2u);
-    e[20] = b0 ^ ((~b1) & b2);
-    e[21] = b1 ^ ((~b2) & b3);
-    e[22] = b2 ^ ((~b3) & b4);
-    e[23] = b3 ^ ((~b4) & b0);
-    e[24] = b4 ^ ((~b0) & b1);
+    eOut[20] = b0 ^ ((~b1) & b2);
+    eOut[21] = b1 ^ ((~b2) & b3);
+    eOut[22] = b2 ^ ((~b3) & b4);
+    eOut[23] = b3 ^ ((~b4) & b0);
+    eOut[24] = b4 ^ ((~b0) & b1);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Applies Keccak-f[1600] (12 pairs of fused rounds) to the state, then wipes the temporaries.   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFSHA3KeccakF1600Fast(uint64_t *a)
+static void _SSFSHA3KeccakF1600Fast(uint64_t *aInOut)
 {
     _SSFSHA3FastTemp_t t;
     uint8_t ir;
 
     for (ir = 0; ir < SSF_SHA3_ROUNDS; ir += 2u)
     {
-        _SSFSHA3FastRound(a, t.e, ir);
-        _SSFSHA3FastRound(t.e, a, (uint8_t)(ir + 1u));
+        _SSFSHA3FastRound(aInOut, t.e, ir);
+        _SSFSHA3FastRound(t.e, aInOut, (uint8_t)(ir + 1u));
     }
     SSFCryptSecureZero(&t, sizeof(t));
     _SSF_SHA3_SCRUB_HOOK(t);
@@ -337,29 +337,29 @@ static void _SSFSHA3KeccakF1600Fast(uint64_t *a)
 /* --------------------------------------------------------------------------------------------- */
 /* Applies the Keccak-f[1600] permutation to a 25-lane state in place.                           */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA3KeccakF1600(uint64_t state[SSF_SHA3_STATE_LANES])
+void SSFSHA3KeccakF1600(uint64_t stateInOut[SSF_SHA3_STATE_LANES])
 {
-    SSF_REQUIRE(state != NULL);
+    SSF_REQUIRE(stateInOut != NULL);
 
-    _SSFSHA3KeccakF1600(state);
+    _SSFSHA3KeccakF1600(stateInOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* XORs bytes into the rate part of the state, permuting each time the rate fills.               */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFSHA3AbsorbBytes(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen)
+static void _SSFSHA3AbsorbBytes(SSFSHA3Context_t *context, const uint8_t *msg, size_t msgLen)
 {
     uint64_t *state = context->state;
     uint8_t pos = context->pos;
     uint8_t rate = context->rate;
 
     /* XOR in single bytes up to the next lane boundary */
-    while ((inLen > 0u) && ((pos & 7u) != 0u))
+    while ((msgLen > 0u) && ((pos & 7u) != 0u))
     {
-        state[pos >> 3] ^= ((uint64_t)*in) << (8u * (pos & 7u));
+        state[pos >> 3] ^= ((uint64_t)*msg) << (8u * (pos & 7u));
         pos++;
-        in++;
-        inLen--;
+        msg++;
+        msgLen--;
     }
 
     /* Did those bytes fill the rate part of the state? */
@@ -371,15 +371,15 @@ static void _SSFSHA3AbsorbBytes(SSFSHA3Context_t *context, const uint8_t *in, si
     }
 
     /* XOR in whole little-endian lanes; the position is on a lane boundary or no input is left */
-    while (inLen >= SSF_SHA3_LANE_BYTE_SIZE)
+    while (msgLen >= SSF_SHA3_LANE_BYTE_SIZE)
     {
-        state[pos >> 3] ^= ((uint64_t)in[0]) | (((uint64_t)in[1]) << 8) |
-                           (((uint64_t)in[2]) << 16) | (((uint64_t)in[3]) << 24) |
-                           (((uint64_t)in[4]) << 32) | (((uint64_t)in[5]) << 40) |
-                           (((uint64_t)in[6]) << 48) | (((uint64_t)in[7]) << 56);
+        state[pos >> 3] ^= ((uint64_t)msg[0]) | (((uint64_t)msg[1]) << 8) |
+                           (((uint64_t)msg[2]) << 16) | (((uint64_t)msg[3]) << 24) |
+                           (((uint64_t)msg[4]) << 32) | (((uint64_t)msg[5]) << 40) |
+                           (((uint64_t)msg[6]) << 48) | (((uint64_t)msg[7]) << 56);
         pos = (uint8_t)(pos + SSF_SHA3_LANE_BYTE_SIZE);
-        in += SSF_SHA3_LANE_BYTE_SIZE;
-        inLen -= SSF_SHA3_LANE_BYTE_SIZE;
+        msg += SSF_SHA3_LANE_BYTE_SIZE;
+        msgLen -= SSF_SHA3_LANE_BYTE_SIZE;
 
         /* Is the rate part of the state full? */
         if (pos == rate)
@@ -391,12 +391,12 @@ static void _SSFSHA3AbsorbBytes(SSFSHA3Context_t *context, const uint8_t *in, si
     }
 
     /* XOR in the bytes left; they are short of a lane, so they cannot fill the rate */
-    while (inLen > 0u)
+    while (msgLen > 0u)
     {
-        state[pos >> 3] ^= ((uint64_t)*in) << (8u * (pos & 7u));
+        state[pos >> 3] ^= ((uint64_t)*msg) << (8u * (pos & 7u));
         pos++;
-        in++;
-        inLen--;
+        msg++;
+        msgLen--;
     }
     context->pos = pos;
 }
@@ -419,14 +419,14 @@ static void _SSFSHA3Pad(SSFSHA3Context_t *context)
 /* --------------------------------------------------------------------------------------------- */
 /* Copies bytes out of the rate part of the state, permuting each time the rate is used up.      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFSHA3SqueezeBytes(SSFSHA3Context_t *context, uint8_t *out, size_t outSize)
+static void _SSFSHA3SqueezeBytes(SSFSHA3Context_t *context, uint8_t *hashOut, size_t hashSize)
 {
     uint64_t *state = context->state;
     uint64_t lane;
     uint8_t pos = context->pos;
     uint8_t rate = context->rate;
 
-    while (outSize > 0u)
+    while (hashSize > 0u)
     {
         /* Has all of the rate part been output? */
         if (pos == rate)
@@ -437,29 +437,29 @@ static void _SSFSHA3SqueezeBytes(SSFSHA3Context_t *context, uint8_t *out, size_t
         }
 
         /* Is the position on a lane boundary with room for a whole lane of output? */
-        if (((pos & 7u) == 0u) && (outSize >= SSF_SHA3_LANE_BYTE_SIZE))
+        if (((pos & 7u) == 0u) && (hashSize >= SSF_SHA3_LANE_BYTE_SIZE))
         {
             /* Yes, write a whole little-endian lane */
             lane = state[pos >> 3];
-            out[0] = (uint8_t)lane;
-            out[1] = (uint8_t)(lane >> 8);
-            out[2] = (uint8_t)(lane >> 16);
-            out[3] = (uint8_t)(lane >> 24);
-            out[4] = (uint8_t)(lane >> 32);
-            out[5] = (uint8_t)(lane >> 40);
-            out[6] = (uint8_t)(lane >> 48);
-            out[7] = (uint8_t)(lane >> 56);
+            hashOut[0] = (uint8_t)lane;
+            hashOut[1] = (uint8_t)(lane >> 8);
+            hashOut[2] = (uint8_t)(lane >> 16);
+            hashOut[3] = (uint8_t)(lane >> 24);
+            hashOut[4] = (uint8_t)(lane >> 32);
+            hashOut[5] = (uint8_t)(lane >> 40);
+            hashOut[6] = (uint8_t)(lane >> 48);
+            hashOut[7] = (uint8_t)(lane >> 56);
             pos = (uint8_t)(pos + SSF_SHA3_LANE_BYTE_SIZE);
-            out += SSF_SHA3_LANE_BYTE_SIZE;
-            outSize -= SSF_SHA3_LANE_BYTE_SIZE;
+            hashOut += SSF_SHA3_LANE_BYTE_SIZE;
+            hashSize -= SSF_SHA3_LANE_BYTE_SIZE;
         }
         else
         {
             /* No, write one byte from its place in its lane */
-            *out = (uint8_t)(state[pos >> 3] >> (8u * (pos & 7u)));
+            *hashOut = (uint8_t)(state[pos >> 3] >> (8u * (pos & 7u)));
             pos++;
-            out++;
-            outSize--;
+            hashOut++;
+            hashSize--;
         }
     }
     context->pos = pos;
@@ -494,24 +494,24 @@ void SSFSHA3SpongeBegin(SSFSHA3Context_t *context, size_t rateSize, uint8_t doma
 /* --------------------------------------------------------------------------------------------- */
 /* Absorbs input into a sponge that has not started squeezing.                                   */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA3SpongeAbsorb(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen)
+void SSFSHA3SpongeAbsorb(SSFSHA3Context_t *context, const uint8_t *msg, size_t msgLen)
 {
     SSF_REQUIRE(context != NULL);
-    SSF_REQUIRE((in != NULL) || (inLen == 0u));
+    SSF_REQUIRE((msg != NULL) || (msgLen == 0u));
     SSF_REQUIRE(context->magic == SSF_SHA3_CONTEXT_MAGIC);
     SSF_REQUIRE(context->digestSize == 0u);
     SSF_REQUIRE(context->squeezing == 0u);
 
-    _SSFSHA3AbsorbBytes(context, in, inLen);
+    _SSFSHA3AbsorbBytes(context, msg, msgLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Squeezes output from a sponge, padding first if it is still absorbing.                        */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA3SpongeSqueeze(SSFSHA3Context_t *context, uint8_t *out, size_t outSize)
+void SSFSHA3SpongeSqueeze(SSFSHA3Context_t *context, uint8_t *hashOut, size_t hashSize)
 {
     SSF_REQUIRE(context != NULL);
-    SSF_REQUIRE((out != NULL) || (outSize == 0u));
+    SSF_REQUIRE((hashOut != NULL) || (hashSize == 0u));
     SSF_REQUIRE(context->magic == SSF_SHA3_CONTEXT_MAGIC);
     SSF_REQUIRE(context->digestSize == 0u);
 
@@ -521,7 +521,7 @@ void SSFSHA3SpongeSqueeze(SSFSHA3Context_t *context, uint8_t *out, size_t outSiz
         /* Yes, pad the input and switch to squeezing */
         _SSFSHA3Pad(context);
     }
-    _SSFSHA3SqueezeBytes(context, out, outSize);
+    _SSFSHA3SqueezeBytes(context, hashOut, hashSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -552,70 +552,70 @@ void SSFSHA3Begin(SSFSHA3Context_t *context, uint16_t hashBitSize)
 /* --------------------------------------------------------------------------------------------- */
 /* Feeds a chunk of input into an incremental SHA-3 hash.                                        */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA3Update(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen)
+void SSFSHA3Update(SSFSHA3Context_t *context, const uint8_t *msg, size_t msgLen)
 {
     SSF_REQUIRE(context != NULL);
-    SSF_REQUIRE((in != NULL) || (inLen == 0u));
+    SSF_REQUIRE((msg != NULL) || (msgLen == 0u));
     SSF_REQUIRE(context->magic == SSF_SHA3_CONTEXT_MAGIC);
     SSF_REQUIRE(context->digestSize != 0u);
     SSF_REQUIRE(context->squeezing == 0u);
 
-    _SSFSHA3AbsorbBytes(context, in, inLen);
+    _SSFSHA3AbsorbBytes(context, msg, msgLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Finishes an incremental SHA-3 hash, writes the digest and wipes the context.                  */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA3End(SSFSHA3Context_t *context, uint8_t *out, size_t outSize)
+void SSFSHA3End(SSFSHA3Context_t *context, uint8_t *hashOut, size_t hashSize)
 {
     SSF_REQUIRE(context != NULL);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(hashOut != NULL);
     SSF_REQUIRE(context->magic == SSF_SHA3_CONTEXT_MAGIC);
     SSF_REQUIRE(context->digestSize != 0u);
     SSF_REQUIRE(context->squeezing == 0u);
-    SSF_REQUIRE(outSize >= context->digestSize);
+    SSF_REQUIRE(hashSize >= context->digestSize);
 
     _SSFSHA3Pad(context);
-    _SSFSHA3SqueezeBytes(context, out, context->digestSize);
+    _SSFSHA3SqueezeBytes(context, hashOut, context->digestSize);
     _SSFSHA3Wipe(context);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Computes SHA3-224, SHA3-256, SHA3-384 or SHA3-512 of a message in one call.                   */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA3(const uint8_t *in, size_t inLen, uint8_t *out, size_t outSize,
+void SSFSHA3(const uint8_t *msg, size_t msgLen, uint8_t *hashOut, size_t hashSize,
              uint16_t hashBitSize)
 {
     SSFSHA3Context_t context;
 
-    SSF_REQUIRE(in != NULL);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(msg != NULL);
+    SSF_REQUIRE(hashOut != NULL);
     SSF_REQUIRE((hashBitSize == 224u) || (hashBitSize == 256u) || (hashBitSize == 384u) ||
                 (hashBitSize == 512u));
-    SSF_REQUIRE(outSize >= (size_t)(hashBitSize / 8u));
+    SSF_REQUIRE(hashSize >= (size_t)(hashBitSize / 8u));
 
     SSFSHA3Begin(&context, hashBitSize);
-    SSFSHA3Update(&context, in, inLen);
-    SSFSHA3End(&context, out, outSize);
+    SSFSHA3Update(&context, msg, msgLen);
+    SSFSHA3End(&context, hashOut, hashSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Computes SHAKE128 or SHAKE256 of a message, writing outLen bytes of output, in one call.      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA3Shake(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen,
+void SSFSHA3Shake(const uint8_t *msg, size_t msgLen, uint8_t *hashOut, size_t hashLen,
                   uint16_t securityBits)
 {
     SSFSHA3Context_t context;
 
-    SSF_REQUIRE(in != NULL);
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(outLen > 0u);
+    SSF_REQUIRE(msg != NULL);
+    SSF_REQUIRE(hashOut != NULL);
+    SSF_REQUIRE(hashLen > 0u);
     SSF_REQUIRE((securityBits == 128u) || (securityBits == 256u));
 
     SSFSHA3SpongeBegin(&context, SSF_SHA3_STATE_BYTE_SIZE - (securityBits / 4u),
                        SSF_SHA3_DOMAIN_SHAKE);
-    SSFSHA3SpongeAbsorb(&context, in, inLen);
-    SSFSHA3SpongeSqueeze(&context, out, outLen);
+    SSFSHA3SpongeAbsorb(&context, msg, msgLen);
+    SSFSHA3SpongeSqueeze(&context, hashOut, hashLen);
     SSFSHA3SpongeDeInit(&context);
 }
 
@@ -623,20 +623,20 @@ void SSFSHA3Shake(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen,
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test seam: applies one round ir to the state.                                            */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFSHA3UTRound(uint64_t state[SSF_SHA3_STATE_LANES], uint8_t ir)
+void _SSFSHA3UTRound(uint64_t stateInOut[SSF_SHA3_STATE_LANES], uint8_t ir)
 {
-    _SSFSHA3UTRoundForm(state, ir, SSF_SHA3_CONFIG_FAST_PERMUTATION);
+    _SSFSHA3UTRoundForm(stateInOut, ir, SSF_SHA3_CONFIG_FAST_PERMUTATION);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test seam: applies one round ir of the compact (fast 0) or fused (fast 1) form.          */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFSHA3UTRoundForm(uint64_t state[SSF_SHA3_STATE_LANES], uint8_t ir, uint8_t fast)
+void _SSFSHA3UTRoundForm(uint64_t stateInOut[SSF_SHA3_STATE_LANES], uint8_t ir, uint8_t fast)
 {
     _SSFSHA3Temp_t t;
     _SSFSHA3FastTemp_t f;
 
-    SSF_REQUIRE(state != NULL);
+    SSF_REQUIRE(stateInOut != NULL);
     SSF_REQUIRE(ir < SSF_SHA3_ROUNDS);
     SSF_REQUIRE(fast <= 1u);
 
@@ -644,13 +644,13 @@ void _SSFSHA3UTRoundForm(uint64_t state[SSF_SHA3_STATE_LANES], uint8_t ir, uint8
     if (fast == 1u)
     {
         /* Yes, round into the second state and copy it back */
-        _SSFSHA3FastRound(state, f.e, ir);
-        memcpy(state, f.e, sizeof(f.e));
+        _SSFSHA3FastRound(stateInOut, f.e, ir);
+        memcpy(stateInOut, f.e, sizeof(f.e));
     }
     else
     {
         /* No, compact round in place */
-        _SSFSHA3Round(state, &t, ir);
+        _SSFSHA3Round(stateInOut, &t, ir);
     }
     SSFCryptSecureZero(&t, sizeof(t));
     SSFCryptSecureZero(&f, sizeof(f));
@@ -659,21 +659,21 @@ void _SSFSHA3UTRoundForm(uint64_t state[SSF_SHA3_STATE_LANES], uint8_t ir, uint8
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test seam: applies the compact (fast 0) or fused (fast 1) Keccak-f[1600].                */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFSHA3UTKeccakF1600Form(uint64_t state[SSF_SHA3_STATE_LANES], uint8_t fast)
+void _SSFSHA3UTKeccakF1600Form(uint64_t stateInOut[SSF_SHA3_STATE_LANES], uint8_t fast)
 {
-    SSF_REQUIRE(state != NULL);
+    SSF_REQUIRE(stateInOut != NULL);
     SSF_REQUIRE(fast <= 1u);
 
     /* Is the fused form wanted? */
     if (fast == 1u)
     {
         /* Yes */
-        _SSFSHA3KeccakF1600Fast(state);
+        _SSFSHA3KeccakF1600Fast(stateInOut);
     }
     else
     {
         /* No */
-        _SSFSHA3KeccakF1600Compact(state);
+        _SSFSHA3KeccakF1600Compact(stateInOut);
     }
 }
 

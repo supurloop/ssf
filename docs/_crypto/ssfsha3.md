@@ -140,20 +140,20 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFSHA3(in, inLen, out, outSize, hashBitSize)`](#ssfsha3) | One-shot SHA-3; `SSFSHA3_224()`..`SSFSHA3_512()` |
+| [`void SSFSHA3(msg, msgLen, hashOut, hashSize, hashBitSize)`](#ssfsha3) | One-shot SHA-3; `SSFSHA3_224()`..`SSFSHA3_512()` |
 | [`void SSFSHA3Begin(context, hashBitSize)`](#ssfsha3begin) | Start a hash; `SSFSHA3_256Begin()` etc. |
-| [`void SSFSHA3Update(context, in, inLen)`](#ssfsha3update) | Feed input |
-| [`void SSFSHA3End(context, out, outSize)`](#ssfsha3end) | Write the digest and wipe |
-| [`void SSFSHA3Shake(in, inLen, out, outLen, securityBits)`](#ssfsha3shake) | One-shot SHAKE; `SSFSHAKE128()`, `SSFSHAKE256()` |
+| [`void SSFSHA3Update(context, msg, msgLen)`](#ssfsha3update) | Feed input |
+| [`void SSFSHA3End(context, hashOut, hashSize)`](#ssfsha3end) | Write the digest and wipe |
+| [`void SSFSHA3Shake(msg, msgLen, hashOut, hashLen, securityBits)`](#ssfsha3shake) | One-shot SHAKE; `SSFSHAKE128()`, `SSFSHAKE256()` |
 | [`SSFSHAKE128Begin(context)` / `SSFSHAKE256Begin(context)`](#ssfshake-macros) | Start an incremental SHAKE |
 | [`SSFSHAKEAbsorb(context, in, inLen)`](#ssfshake-macros) | Absorb input |
 | [`SSFSHAKESqueeze(context, out, outLen)`](#ssfshake-macros) | Squeeze output |
 | [`SSFSHAKEDeInit(context)`](#ssfshake-macros) | Wipe |
 | [`void SSFSHA3SpongeBegin(context, rateSize, domain)`](#ssfsha3spongebegin) | Start a sponge |
-| [`void SSFSHA3SpongeAbsorb(context, in, inLen)`](#ssfsha3spongeabsorb) | Absorb input |
-| [`void SSFSHA3SpongeSqueeze(context, out, outSize)`](#ssfsha3spongesqueeze) | Squeeze output |
+| [`void SSFSHA3SpongeAbsorb(context, msg, msgLen)`](#ssfsha3spongeabsorb) | Absorb input |
+| [`void SSFSHA3SpongeSqueeze(context, hashOut, hashSize)`](#ssfsha3spongesqueeze) | Squeeze output |
 | [`void SSFSHA3SpongeDeInit(context)`](#ssfsha3spongedeinit) | Wipe a context |
-| [`void SSFSHA3KeccakF1600(state)`](#ssfsha3keccakf1600) | Permute a state in place |
+| [`void SSFSHA3KeccakF1600(stateInOut)`](#ssfsha3keccakf1600) | Permute a state in place |
 
 ### Definitions
 
@@ -273,7 +273,7 @@ SSFSHA3SpongeDeInit(&ctx);
 
 <!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
 ```c
-void SSFSHA3(const uint8_t *in, size_t inLen, uint8_t *out, size_t outSize,
+void SSFSHA3(const uint8_t *msg, size_t msgLen, uint8_t *hashOut, size_t hashSize,
              uint16_t hashBitSize);
 #define SSFSHA3_224(in, inLen, out, outSize) /* hashBitSize 224 */
 #define SSFSHA3_256(in, inLen, out, outSize) /* hashBitSize 256 */
@@ -285,10 +285,10 @@ Computes a SHA-3 digest in one call. Prefer the named macros.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `in` | in | `const uint8_t *` | Message. Non-`NULL`, even if `inLen` is `0`. |
-| `inLen` | in | `size_t` | Message length |
-| `out` | out | `uint8_t *` | Digest. Non-`NULL`. |
-| `outSize` | in | `size_t` | `>=` the digest size (`SSF_SHA3_*_BYTE_SIZE`) |
+| `msg` | in | `const uint8_t *` | Message. Non-`NULL`, even if `msgLen` is `0`. |
+| `msgLen` | in | `size_t` | Message length |
+| `hashOut` | out | `uint8_t *` | Digest. Non-`NULL`. |
+| `hashSize` | in | `size_t` | `>=` the digest size (`SSF_SHA3_*_BYTE_SIZE`) |
 | `hashBitSize` | in | `uint16_t` | `224`, `256`, `384` or `512` |
 
 **Returns:** nothing.
@@ -330,7 +330,7 @@ size.
 
 <!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
 ```c
-void SSFSHA3Update(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen);
+void SSFSHA3Update(SSFSHA3Context_t *context, const uint8_t *msg, size_t msgLen);
 ```
 
 Feeds input; any split gives the one-shot digest.
@@ -338,8 +338,8 @@ Feeds input; any split gives the one-shot digest.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `context` | in-out | `SSFSHA3Context_t *` | Context after `SSFSHA3Begin()`. Non-`NULL`. |
-| `in` | in | `const uint8_t *` | Input. May be `NULL` if `inLen` is `0`. |
-| `inLen` | in | `size_t` | Input length |
+| `msg` | in | `const uint8_t *` | Input. May be `NULL` if `msgLen` is `0`. |
+| `msgLen` | in | `size_t` | Input length |
 
 **Returns:** nothing.
 
@@ -349,7 +349,7 @@ Feeds input; any split gives the one-shot digest.
 
 <!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
 ```c
-void SSFSHA3End(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
+void SSFSHA3End(SSFSHA3Context_t *context, uint8_t *hashOut, size_t hashSize);
 ```
 
 Writes the digest and wipes the context.
@@ -357,8 +357,8 @@ Writes the digest and wipes the context.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `context` | in-out | `SSFSHA3Context_t *` | Context after `SSFSHA3Begin()`. Non-`NULL`. |
-| `out` | out | `uint8_t *` | Digest. Non-`NULL`. |
-| `outSize` | in | `size_t` | `>=` the digest size |
+| `hashOut` | out | `uint8_t *` | Digest. Non-`NULL`. |
+| `hashSize` | in | `size_t` | `>=` the digest size |
 
 **Returns:** nothing.
 
@@ -384,20 +384,20 @@ SSFSHA3_512End(&ctx, md, sizeof(md));
 
 <!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
 ```c
-void SSFSHA3Shake(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen,
+void SSFSHA3Shake(const uint8_t *msg, size_t msgLen, uint8_t *hashOut, size_t hashLen,
                   uint16_t securityBits);
 #define SSFSHAKE128(in, inLen, out, outLen) /* securityBits 128 */
 #define SSFSHAKE256(in, inLen, out, outLen) /* securityBits 256 */
 ```
 
-Computes `outLen` bytes of SHAKE in one call. Prefer the named macros.
+Computes `hashLen` bytes of SHAKE in one call. Prefer the named macros.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `in` | in | `const uint8_t *` | Message. Non-`NULL`, even if `inLen` is `0`. |
-| `inLen` | in | `size_t` | Message length |
-| `out` | out | `uint8_t *` | Output. Non-`NULL`. |
-| `outLen` | in | `size_t` | Output length, `>= 1` |
+| `msg` | in | `const uint8_t *` | Message. Non-`NULL`, even if `msgLen` is `0`. |
+| `msgLen` | in | `size_t` | Message length |
+| `hashOut` | out | `uint8_t *` | Output. Non-`NULL`. |
+| `hashLen` | in | `size_t` | Output length, `>= 1` |
 | `securityBits` | in | `uint16_t` | `128` or `256` |
 
 **Returns:** nothing.
@@ -473,7 +473,7 @@ Starts (or restarts) a Keccak sponge (FIPS 202 §4).
 
 <!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
 ```c
-void SSFSHA3SpongeAbsorb(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen);
+void SSFSHA3SpongeAbsorb(SSFSHA3Context_t *context, const uint8_t *msg, size_t msgLen);
 ```
 
 Absorbs input. Not after the first squeeze.
@@ -481,8 +481,8 @@ Absorbs input. Not after the first squeeze.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `context` | in-out | `SSFSHA3Context_t *` | Context after `SSFSHA3SpongeBegin()`. Non-`NULL`. |
-| `in` | in | `const uint8_t *` | Input. May be `NULL` if `inLen` is `0`. |
-| `inLen` | in | `size_t` | Input length |
+| `msg` | in | `const uint8_t *` | Input. May be `NULL` if `msgLen` is `0`. |
+| `msgLen` | in | `size_t` | Input length |
 
 **Returns:** nothing.
 
@@ -492,16 +492,16 @@ Absorbs input. Not after the first squeeze.
 
 <!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
 ```c
-void SSFSHA3SpongeSqueeze(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
+void SSFSHA3SpongeSqueeze(SSFSHA3Context_t *context, uint8_t *hashOut, size_t hashSize);
 ```
 
-Writes the next `outSize` bytes of output, padding the input on the first call.
+Writes the next `hashSize` bytes of output, padding the input on the first call.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `context` | in-out | `SSFSHA3Context_t *` | Context after `SSFSHA3SpongeBegin()`. Non-`NULL`. |
-| `out` | out | `uint8_t *` | Output. May be `NULL` if `outSize` is `0`. |
-| `outSize` | in | `size_t` | Output length, any size |
+| `hashOut` | out | `uint8_t *` | Output. May be `NULL` if `hashSize` is `0`. |
+| `hashSize` | in | `size_t` | Output length, any size |
 
 **Returns:** nothing.
 
@@ -546,7 +546,7 @@ SSFSHA3SpongeDeInit(&ctx);
 
 <!-- doccheck: skip the prototype from ssfsha3.h, shown for reference -->
 ```c
-void SSFSHA3KeccakF1600(uint64_t state[SSF_SHA3_STATE_LANES]);
+void SSFSHA3KeccakF1600(uint64_t stateInOut[SSF_SHA3_STATE_LANES]);
 ```
 
 Applies Keccak-f[1600] (FIPS 202 §3.4) in place. The result does not depend on host byte
@@ -554,7 +554,7 @@ order.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `state` | in-out | `uint64_t[25]` | Lane (x, y) at index `x + 5 * y`, bit z as bit z; lanes are little-endian when converted to bytes. Non-`NULL`. |
+| `stateInOut` | in-out | `uint64_t[25]` | Lane (x, y) at index `x + 5 * y`, bit z as bit z; lanes are little-endian when converted to bytes. Non-`NULL`. |
 
 **Returns:** nothing.
 

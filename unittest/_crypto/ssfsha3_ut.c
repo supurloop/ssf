@@ -1090,10 +1090,10 @@ void SSFSHA3UnitTest(void)
         _scrubCalls = 0;
         _scrubDirty = 0;
         _scrubLen = 0;
-        _SSFSHA3ScrubTestHook = _UTScrubCheck;
+        _ssfsha3ScrubTestHook = _UTScrubCheck;
         SSFSHA3KeccakF1600(lanes);
         SSFSHA3KeccakF1600(lanes);
-        _SSFSHA3ScrubTestHook = NULL;
+        _ssfsha3ScrubTestHook = NULL;
         SSF_ASSERT(_scrubCalls == 2u);
         SSF_ASSERT(_scrubDirty == 0u);
         SSF_ASSERT(_scrubLen == ((SSF_SHA3_CONFIG_FAST_PERMUTATION == 1u) ?
@@ -1112,9 +1112,9 @@ void SSFSHA3UnitTest(void)
             _scrubCalls = 0;
             _scrubDirty = 0;
             _scrubLen = 0;
-            _SSFSHA3ScrubTestHook = _UTScrubCheck;
+            _ssfsha3ScrubTestHook = _UTScrubCheck;
             _SSFSHA3UTKeccakF1600Form(lanes, fast);
-            _SSFSHA3ScrubTestHook = NULL;
+            _ssfsha3ScrubTestHook = NULL;
             SSF_ASSERT(_scrubCalls == 1u);
             SSF_ASSERT(_scrubDirty == 0u);
             SSF_ASSERT(_scrubLen == ((fast == 1u) ? (25u * sizeof(uint64_t)) :
@@ -1315,7 +1315,7 @@ void SSFSHA3UnitTest(void)
         _scrubCalls = 0;
         _scrubDirty = 0;
         _scrubCtxCalls = 0;
-        _SSFSHA3ScrubTestHook = _UTScrubCheck;
+        _ssfsha3ScrubTestHook = _UTScrubCheck;
 
         SSFSHA3_384Begin(&ctx);
         SSFSHA3_384Update(&ctx, _cavsSHA3BoundaryMsg, 300);
@@ -1333,7 +1333,7 @@ void SSFSHA3UnitTest(void)
         SSFSHA3_512(_cavsSHA3BoundaryMsg, 10, out, sizeof(out));
         SSF_ASSERT(_scrubCtxCalls == 3u);
 
-        _SSFSHA3ScrubTestHook = NULL;
+        _ssfsha3ScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
     }
 
@@ -1530,7 +1530,7 @@ void SSFSHA3UnitTest(void)
         _scrubCalls = 0;
         _scrubDirty = 0;
         _scrubCtxCalls = 0;
-        _SSFSHA3ScrubTestHook = _UTScrubCheck;
+        _ssfsha3ScrubTestHook = _UTScrubCheck;
 
         SSFSHAKE128Begin(&ctx);
         SSFSHAKEAbsorb(&ctx, _cavsSHA3BoundaryMsg, 300);
@@ -1542,7 +1542,7 @@ void SSFSHA3UnitTest(void)
         SSFSHAKE256(_cavsSHA3BoundaryMsg, 10, out, sizeof(out));
         SSF_ASSERT(_scrubCtxCalls == 2u);
 
-        _SSFSHA3ScrubTestHook = NULL;
+        _ssfsha3ScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
     }
 

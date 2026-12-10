@@ -82,14 +82,14 @@ typedef struct
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_SHA3_CONFIG_ENABLE == 1
-void SSFSHA3KeccakF1600(uint64_t state[SSF_SHA3_STATE_LANES]);
+void SSFSHA3KeccakF1600(uint64_t stateInOut[SSF_SHA3_STATE_LANES]);
 
 void SSFSHA3SpongeBegin(SSFSHA3Context_t *context, size_t rateSize, uint8_t domain);
-void SSFSHA3SpongeAbsorb(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen);
-void SSFSHA3SpongeSqueeze(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
+void SSFSHA3SpongeAbsorb(SSFSHA3Context_t *context, const uint8_t *msg, size_t msgLen);
+void SSFSHA3SpongeSqueeze(SSFSHA3Context_t *context, uint8_t *hashOut, size_t hashSize);
 void SSFSHA3SpongeDeInit(SSFSHA3Context_t *context);
 
-void SSFSHA3(const uint8_t *in, size_t inLen, uint8_t *out, size_t outSize,
+void SSFSHA3(const uint8_t *msg, size_t msgLen, uint8_t *hashOut, size_t hashSize,
              uint16_t hashBitSize);
 #define SSFSHA3_224(in, inLen, out, outSize) SSFSHA3((in), (inLen), (out), (outSize), 224)
 #define SSFSHA3_256(in, inLen, out, outSize) SSFSHA3((in), (inLen), (out), (outSize), 256)
@@ -97,8 +97,8 @@ void SSFSHA3(const uint8_t *in, size_t inLen, uint8_t *out, size_t outSize,
 #define SSFSHA3_512(in, inLen, out, outSize) SSFSHA3((in), (inLen), (out), (outSize), 512)
 
 void SSFSHA3Begin(SSFSHA3Context_t *context, uint16_t hashBitSize);
-void SSFSHA3Update(SSFSHA3Context_t *context, const uint8_t *in, size_t inLen);
-void SSFSHA3End(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
+void SSFSHA3Update(SSFSHA3Context_t *context, const uint8_t *msg, size_t msgLen);
+void SSFSHA3End(SSFSHA3Context_t *context, uint8_t *hashOut, size_t hashSize);
 
 #define SSFSHA3_224Begin(context)             SSFSHA3Begin((context), 224)
 #define SSFSHA3_224Update(context, in, inLen) SSFSHA3Update((context), (in), (inLen))
@@ -116,7 +116,7 @@ void SSFSHA3End(SSFSHA3Context_t *context, uint8_t *out, size_t outSize);
 #define SSFSHA3_512Update(context, in, inLen) SSFSHA3Update((context), (in), (inLen))
 #define SSFSHA3_512End(context, out, outSize) SSFSHA3End((context), (out), (outSize))
 
-void SSFSHA3Shake(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen,
+void SSFSHA3Shake(const uint8_t *msg, size_t msgLen, uint8_t *hashOut, size_t hashLen,
                   uint16_t securityBits);
 #define SSFSHAKE128(in, inLen, out, outLen) SSFSHA3Shake((in), (inLen), (out), (outLen), 128)
 #define SSFSHAKE256(in, inLen, out, outLen) SSFSHA3Shake((in), (inLen), (out), (outLen), 256)
@@ -138,11 +138,11 @@ void SSFSHA3UnitTest(void);
 
 #if SSF_SHA3_CONFIG_ENABLE == 1
 /* Test-only hook fired after each secret local is wiped. */
-extern void (*_SSFSHA3ScrubTestHook)(const void *buf, size_t len);
+extern void (*_ssfsha3ScrubTestHook)(const void *buf, size_t len);
 
-void _SSFSHA3UTRound(uint64_t state[SSF_SHA3_STATE_LANES], uint8_t ir);
-void _SSFSHA3UTRoundForm(uint64_t state[SSF_SHA3_STATE_LANES], uint8_t ir, uint8_t fast);
-void _SSFSHA3UTKeccakF1600Form(uint64_t state[SSF_SHA3_STATE_LANES], uint8_t fast);
+void _SSFSHA3UTRound(uint64_t stateInOut[SSF_SHA3_STATE_LANES], uint8_t ir);
+void _SSFSHA3UTRoundForm(uint64_t stateInOut[SSF_SHA3_STATE_LANES], uint8_t ir, uint8_t fast);
+void _SSFSHA3UTKeccakF1600Form(uint64_t stateInOut[SSF_SHA3_STATE_LANES], uint8_t fast);
 void _SSFSHA3UTGetTables(const uint64_t **rcOut, const uint8_t **rhoOut, const uint8_t **piOut);
 #endif /* SSF_SHA3_CONFIG_ENABLE */
 #endif /* SSF_CONFIG_SHA3_UNIT_TEST */

@@ -335,7 +335,9 @@ def upper_camel(name, module):
         if body[len(pre):len(pre) + 1].islower():
             body = pre + body[len(pre)].upper() + body[len(pre) + 1:]
     elif body.lower().startswith("ssf"):
-        body = "SSF" + body[3:]
+        # A bare ssf prefix (_ssfOutEscLeft) takes the module's prefix: _SSFVTEdOutEscLeft
+        rest = body[3:]
+        body = pre + rest[0].upper() + rest[1:] if rest else pre
     else:
         body = pre + body
     return "_" * lead + body

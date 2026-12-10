@@ -59,7 +59,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |----------|-------------|
 | [`bool SSFUTF8DecodeNext(str, strLen, cpOut, seqLenOut)`](#ssfutf8decodenext) | Decode one code point |
 | [`bool SSFUTF8IsValid(str, strLen, allowNul)`](#ssfutf8isvalid) | Check a whole string |
-| [`bool SSFUTF8EncodeCP(cp, out, outSize, outLenOut)`](#ssfutf8encodecp) | Encode one code point |
+| [`bool SSFUTF8EncodeCP(cp, utf8Out, utf8Size, utf8LenOut)`](#ssfutf8encodecp) | Encode one code point |
 | [`bool SSFUTF8FromUTF16Pair(hi, lo, cpOut)`](#ssfutf8fromutf16pair) | Join a UTF-16 surrogate pair |
 | [`bool SSFUTF8Count(str, strLen, countOut)`](#ssfutf8count) | Count the code points in a string |
 
@@ -156,7 +156,7 @@ if (SSFStrLen(thingName, 129u, &idLen) &&
 ### [↑](#ssfutf8--utf-8-codec) [`bool SSFUTF8EncodeCP()`](#functions)
 
 ```c
-bool SSFUTF8EncodeCP(uint32_t cp, uint8_t *out, size_t outSize, size_t *outLenOut);
+bool SSFUTF8EncodeCP(uint32_t cp, uint8_t *utf8Out, size_t utf8Size, size_t *utf8LenOut);
 ```
 
 | Parameter | Direction | Type | Description |
@@ -166,11 +166,11 @@ Encodes one code point, shortest form, no NUL terminator.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `cp` | in | `uint32_t` | Code point, 0..0x10FFFF, not U+D800..U+DFFF |
-| `out` | out | `uint8_t *` | Encoded bytes. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out`; `SSF_UTF8_MAX_SEQ_LEN` is always enough |
-| `outLenOut` | out | `size_t *` | Bytes written, 1..4. Non-`NULL`. |
+| `utf8Out` | out | `uint8_t *` | Encoded bytes. Non-`NULL`. |
+| `utf8Size` | in | `size_t` | Size of `utf8Out`; `SSF_UTF8_MAX_SEQ_LEN` is always enough |
+| `utf8LenOut` | out | `size_t *` | Bytes written, 1..4. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` if `cp` is a surrogate or above U+10FFFF, or `out` is
+**Returns:** `true` on success; `false` if `cp` is a surrogate or above U+10FFFF, or `utf8Out` is
 too small.
 
 ---

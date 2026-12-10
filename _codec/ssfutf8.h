@@ -52,7 +52,7 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 bool SSFUTF8DecodeNext(const uint8_t *str, size_t strLen, uint32_t *cpOut, size_t *seqLenOut);
 bool SSFUTF8IsValid(const uint8_t *str, size_t strLen, bool allowNul);
-bool SSFUTF8EncodeCP(uint32_t cp, uint8_t *out, size_t outSize, size_t *outLenOut);
+bool SSFUTF8EncodeCP(uint32_t cp, uint8_t *utf8Out, size_t utf8Size, size_t *utf8LenOut);
 bool SSFUTF8FromUTF16Pair(uint16_t hi, uint16_t lo, uint32_t *cpOut);
 bool SSFUTF8Count(const uint8_t *str, size_t strLen, size_t *countOut);
 

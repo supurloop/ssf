@@ -188,15 +188,15 @@ bool SSFUTF8IsValid(const uint8_t *str, size_t strLen, bool allowNul)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true and sets *outLenOut if cp's shortest UTF-8 form was written to out, else false.  */
+/* Returns true and *utf8LenOut set if cp's shortest UTF-8 form written to utf8Out, else false.  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFUTF8EncodeCP(uint32_t cp, uint8_t *out, size_t outSize, size_t *outLenOut)
+bool SSFUTF8EncodeCP(uint32_t cp, uint8_t *utf8Out, size_t utf8Size, size_t *utf8LenOut)
 {
     size_t n;
     size_t i;
 
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(outLenOut != NULL);
+    SSF_REQUIRE(utf8Out != NULL);
+    SSF_REQUIRE(utf8LenOut != NULL);
 
     /* Is cp a surrogate or above U+10FFFF? */
     if (((cp >= SSF_UTF8_SURR_LO) && (cp <= SSF_UTF8_SURR_HI)) || (cp > SSF_UTF8_MAX_CP))
@@ -229,7 +229,7 @@ bool SSFUTF8EncodeCP(uint32_t cp, uint8_t *out, size_t outSize, size_t *outLenOu
     }
 
     /* Is the output too small? */
-    if (outSize < n)
+    if (utf8Size < n)
     {
         /* Yes, write nothing */
         return false;
@@ -238,19 +238,19 @@ bool SSFUTF8EncodeCP(uint32_t cp, uint8_t *out, size_t outSize, size_t *outLenOu
     if (n == 1u)
     {
         /* Yes */
-        out[0] = (uint8_t)cp;
+        utf8Out[0] = (uint8_t)cp;
     }
     else
     {
         /* No, trail bytes from the end, then the lead byte with n leading 1 bits */
         for (i = n - 1u; i > 0u; i--)
         {
-            out[i] = (uint8_t)(SSF_UTF8_TRAIL_LO | (cp & 0x3Fu));
+            utf8Out[i] = (uint8_t)(SSF_UTF8_TRAIL_LO | (cp & 0x3Fu));
             cp >>= 6;
         }
-        out[0] = (uint8_t)(((0xFF00u >> n) & 0xFFu) | cp);
+        utf8Out[0] = (uint8_t)(((0xFF00u >> n) & 0xFFu) | cp);
     }
-    *outLenOut = n;
+    *utf8LenOut = n;
     return true;
 }
 

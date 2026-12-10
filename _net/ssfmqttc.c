@@ -210,20 +210,20 @@ static SSFMQTTC_t _mqttc;
 /* --------------------------------------------------------------------------------------------- */
 /* Local prototypes                                                                              */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMQTTCStateStopped(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen,
-                          SSFVoidFn_t *superHandler);
-static void _SSFMQTTCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen,
-                             SSFVoidFn_t *superHandler);
-static void _SSFMQTTCSuperStateSession(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen,
-                          SSFVoidFn_t *superHandler);
+static void _SSFMQTTCStateStopped(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                  SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
+static void _SSFMQTTCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                     SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
+static void _SSFMQTTCSuperStateSession(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                       SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 static void _SSFMQTTCStateSubscribing(SSFSMEventId_t eid, const SSFSMData_t *data,
                               SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
-static void _SSFMQTTCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen,
-                        SSFVoidFn_t *superHandler);
+static void _SSFMQTTCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 static void _SSFMQTTCStateReconnectWait(SSFSMEventId_t eid, const SSFSMData_t *data,
                                 SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
-static void _SSFMQTTCStateStopping(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen,
-                           SSFVoidFn_t *superHandler);
+static void _SSFMQTTCStateStopping(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                   SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Helpers: app notification                                                                     */
@@ -919,25 +919,25 @@ static bool _SSFMQTTCRxSkipStart(const uint8_t *frame, size_t pktLen)
 /* --------------------------------------------------------------------------------------------- */
 /* Captures the bytes in p of the big endian 16-bit field at packet offset at.                   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMQTTCRxSkipTakeU16(const uint8_t *p, size_t pLen, size_t at, uint16_t *v)
+static void _SSFMQTTCRxSkipTakeU16(const uint8_t *p, size_t pLen, size_t at, uint16_t *vInOut)
 {
     size_t pos = _mqttc.rxSkip.pos;
 
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(pLen > 0);
-    SSF_REQUIRE(v != NULL);
+    SSF_REQUIRE(vInOut != NULL);
 
     /* Is the high byte in p? */
     if ((at >= pos) && ((at - pos) < pLen))
     {
         /* Yes, take it */
-        *v = (uint16_t)((*v & 0x00FFu) | (((uint16_t)p[at - pos]) << 8));
+        *vInOut = (uint16_t)((*vInOut & 0x00FFu) | (((uint16_t)p[at - pos]) << 8));
     }
     /* Is the low byte in p? */
     if (((at + 1) >= pos) && ((at + 1 - pos) < pLen))
     {
         /* Yes, take it */
-        *v = (uint16_t)((*v & 0xFF00u) | p[at + 1 - pos]);
+        *vInOut = (uint16_t)((*vInOut & 0xFF00u) | p[at + 1 - pos]);
     }
 }
 
@@ -1189,15 +1189,15 @@ static void _SSFMQTTCFail(SSFMQTTCReason_t reason)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Lowers *nextTimeoutOpt to ticks if it is larger.                                              */
+/* Lowers *nextTimeoutInOutOpt to ticks if it is larger.                                         */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMQTTCNextTimeoutLower(SSFPortTick_t *nextTimeoutOpt, SSFPortTick_t ticks)
+static void _SSFMQTTCNextTimeoutLower(SSFPortTick_t *nextTimeoutInOutOpt, SSFPortTick_t ticks)
 {
     /* Is there a next timeout later than ticks? */
-    if ((nextTimeoutOpt != NULL) && (*nextTimeoutOpt > ticks))
+    if ((nextTimeoutInOutOpt != NULL) && (*nextTimeoutInOutOpt > ticks))
     {
         /* Yes, lower it */
-        *nextTimeoutOpt = ticks;
+        *nextTimeoutInOutOpt = ticks;
     }
 }
 
@@ -1229,7 +1229,7 @@ static void _SSFMQTTCRxStopIfDeferred(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Offers queued inbound PUBLISH packets to the app while the client state allows delivery.      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMQTTCRxPublishService(SSFPortTick_t *nextTimeoutOpt)
+static void _SSFMQTTCRxPublishService(SSFPortTick_t *nextTimeoutInOutOpt)
 {
     SSFMQTTCRxBlock_t *b;
     SSFMQTTCTxBlock_t *ack;
@@ -1256,7 +1256,7 @@ static void _SSFMQTTCRxPublishService(SSFPortTick_t *nextTimeoutOpt)
                 if ((b->qos == SSF_MQTTC_QOS_1) && (_mqttc.pubAckOwed != 0))
                 {
                     /* Yes, its drop waits until that PUBACK is queued */
-                    _SSFMQTTCNextTimeoutLower(nextTimeoutOpt,
+                    _SSFMQTTCNextTimeoutLower(nextTimeoutInOutOpt,
                                               SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS);
                     return;
                 }
@@ -1271,7 +1271,7 @@ static void _SSFMQTTCRxPublishService(SSFPortTick_t *nextTimeoutOpt)
             if ((now - b->lastOffer) < SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS)
             {
                 /* Yes, wait for it */
-                _SSFMQTTCNextTimeoutLower(nextTimeoutOpt,
+                _SSFMQTTCNextTimeoutLower(nextTimeoutInOutOpt,
                                   SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS - (now - b->lastOffer));
                 return;
             }
@@ -1283,7 +1283,7 @@ static void _SSFMQTTCRxPublishService(SSFPortTick_t *nextTimeoutOpt)
             ((ack = _SSFMQTTCCtlAlloc(SSF_MQTT_PKT_PUBACK, false)) == NULL)))
         {
             /* Yes, wait; its PUBACK must be queued when it is taken */
-            _SSFMQTTCNextTimeoutLower(nextTimeoutOpt, SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS);
+            _SSFMQTTCNextTimeoutLower(nextTimeoutInOutOpt, SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS);
             return;
         }
 
@@ -1308,7 +1308,7 @@ static void _SSFMQTTCRxPublishService(SSFPortTick_t *nextTimeoutOpt)
             if (ack != NULL) _SSFMQTTCTxBlockFree(ack);
             b->lastOffer = now;
             _SSFMQTTCRxStopIfDeferred();
-            _SSFMQTTCNextTimeoutLower(nextTimeoutOpt, SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS);
+            _SSFMQTTCNextTimeoutLower(nextTimeoutInOutOpt, SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS);
             return;
         }
         /* No, it is taken */
@@ -1350,8 +1350,8 @@ static SSFPortTick_t _SSFMQTTCNextBackoff(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Handles state machine events in STOPPED.                                                      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMQTTCStateStopped(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen,
-                          SSFVoidFn_t *superHandler)
+static void _SSFMQTTCStateStopped(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                  SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
 {
     SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
@@ -1379,8 +1379,8 @@ static void _SSFMQTTCStateStopped(SSFSMEventId_t eid, const SSFSMData_t *data, S
 /* --------------------------------------------------------------------------------------------- */
 /* Handles state machine events in CONNECTING.                                                   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMQTTCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen,
-                             SSFVoidFn_t *superHandler)
+static void _SSFMQTTCStateConnecting(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                     SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
 {
     SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
@@ -1625,8 +1625,8 @@ static void _SSFMQTTCSessionRxPubAck(const SSFMQTTCEvPubAck_t *ev)
 /* --------------------------------------------------------------------------------------------- */
 /* Handles state machine events common to SUBSCRIBING and CONNECTED.                             */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMQTTCSuperStateSession(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen,
-                          SSFVoidFn_t *superHandler)
+static void _SSFMQTTCSuperStateSession(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                       SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
 {
     SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
@@ -1755,8 +1755,8 @@ static void _SSFMQTTCStateSubscribing(SSFSMEventId_t eid, const SSFSMData_t *dat
 /* --------------------------------------------------------------------------------------------- */
 /* Handles state machine events in CONNECTED (READY), substate of SESSION.                       */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMQTTCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen,
-                        SSFVoidFn_t *superHandler)
+static void _SSFMQTTCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
 {
     SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
@@ -1854,8 +1854,8 @@ static void _SSFMQTTCStateReconnectWait(SSFSMEventId_t eid, const SSFSMData_t *d
 /* --------------------------------------------------------------------------------------------- */
 /* Handles state machine events in STOPPING.                                                     */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMQTTCStateStopping(SSFSMEventId_t eid, const SSFSMData_t *data, SSFSMDataLen_t dataLen,
-                           SSFVoidFn_t *superHandler)
+static void _SSFMQTTCStateStopping(SSFSMEventId_t eid, const SSFSMData_t *data,
+                                   SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
 {
     SSF_REQUIRE((eid > SSF_SM_EVENT_MIN) && (eid < SSF_SM_EVENT_MAX));
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
@@ -2083,7 +2083,7 @@ static void _SSFMQTTCShutdownPoll(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Pumps transport I/O and inbound delivery; returns true if more work is immediately available. */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutOpt)
+bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutInOutOpt)
 {
     bool more = false;
     bool isTxBlocked = false;
@@ -2109,7 +2109,7 @@ bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutOpt)
         case SSF_NET_IO_WANT_READ:
         case SSF_NET_IO_WANT_WRITE:
             /* No socket to wait on yet, so ask to be called again soon */
-            _SSFMQTTCNextTimeoutLower(nextTimeoutOpt, SSF_MQTTC_CONFIG_OPEN_POLL_TICKS);
+            _SSFMQTTCNextTimeoutLower(nextTimeoutInOutOpt, SSF_MQTTC_CONFIG_OPEN_POLL_TICKS);
             break;
         default:
             _SSFMQTTCLinkFail(SSF_MQTTC_REASON_TRANSPORT_ERROR);
@@ -2212,7 +2212,7 @@ bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutOpt)
     }
 
 done:
-    _SSFMQTTCRxPublishService(nextTimeoutOpt);
+    _SSFMQTTCRxPublishService(nextTimeoutInOutOpt);
     /* Is a PUBLISH held for rx queue space, with no PUBACK owed, on an open link? */
     if (_mqttc.isRxHeld && (_mqttc.pubAckOwed == 0) && (_mqttc.link == SSF_MQTTC_LINK_OPEN))
     {
@@ -2220,7 +2220,7 @@ done:
         SSFPortTick_t held = SSFPortGetTick64() - _mqttc.rxHeldSince;
 
         if (SSFMPoolLen(&_mqttc.rxPool) > 0) more = true;
-        else _SSFMQTTCNextTimeoutLower(nextTimeoutOpt,
+        else _SSFMQTTCNextTimeoutLower(nextTimeoutInOutOpt,
                                        (held >= SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS) ? 0 :
                                        (SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS - held));
     }
@@ -2235,10 +2235,10 @@ done:
         more = true;
     }
     /* Is there more work, and a next timeout to clear? */
-    if (more && (nextTimeoutOpt != NULL))
+    if (more && (nextTimeoutInOutOpt != NULL))
     {
         /* Yes, ask to be called again at once */
-        *nextTimeoutOpt = 0;
+        *nextTimeoutInOutOpt = 0;
     }
     return more;
 }

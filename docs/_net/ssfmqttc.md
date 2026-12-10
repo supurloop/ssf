@@ -299,7 +299,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFMQTTCDeInit()`](#ssfmqttcdeinit) | Release; only in STOPPED |
 | [`void SSFMQTTCStart(opts)`](#ssfmqttcstart) | Connect and stay connected |
 | [`void SSFMQTTCStop()`](#ssfmqttcstop) | Disconnect; STOPPED is reported later |
-| [`bool SSFMQTTCTask(nextTimeoutOpt)`](#ssfmqttctask) | Pump I/O and deliveries |
+| [`bool SSFMQTTCTask(nextTimeoutInOutOpt)`](#ssfmqttctask) | Pump I/O and deliveries |
 | [`bool SSFMQTTCTxPublish(...)`](#ssfmqttctxpublish) | Queue a publish |
 | [`SSFMQTTCState_t SSFMQTTCGetState()`](#ssfmqttcgetstate) | Current state |
 | [`bool SSFMQTTCIsReady()`](#ssfmqttcisready) | `TxPublish()` may be called |
@@ -534,7 +534,7 @@ static void AppLoopPass(void)
 ### [↑](#functions) [`bool SSFMQTTCTask()`](#functions)
 
 ```c
-bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutOpt);
+bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutInOutOpt);
 ```
 
 Drains the tx queue, reads and frames inbound bytes, posts control packets to the state machine,
@@ -543,7 +543,7 @@ Asserts if not initialized or from rxPublish.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `nextTimeoutOpt` | in-out | `SSFPortTick_t *` | Only lowered: to 0 when more work is ready, to the next re-offer, or to [`SSF_MQTTC_CONFIG_OPEN_POLL_TICKS`](#opt-openpoll) while opening. A transport refusing writes does not count. May be `NULL`. |
+| `nextTimeoutInOutOpt` | in-out | `SSFPortTick_t *` | Only lowered: to 0 when more work is ready, to the next re-offer, or to [`SSF_MQTTC_CONFIG_OPEN_POLL_TICKS`](#opt-openpoll) while opening. A transport refusing writes does not count. May be `NULL`. |
 
 **Returns:** `true` when more work is immediately available.
 

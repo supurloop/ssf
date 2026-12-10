@@ -183,7 +183,7 @@ void SSFMQTTCStart(const SSFMQTTCOpts_t *opts);
 void SSFMQTTCStop(void);
 
 /* Pumps transport I/O and inbound delivery; returns true if more work is immediately available. */
-bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutOpt);
+bool SSFMQTTCTask(SSFPortTick_t *nextTimeoutInOutOpt);
 
 /* Queues a PUBLISH while READY; returns true if queued. */
 bool SSFMQTTCTxPublish(SSFCStrIn_t topicStr, const uint8_t *payloadOpt, size_t payloadLen,

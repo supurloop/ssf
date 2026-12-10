@@ -1,7 +1,7 @@
 SSF naming sweep plan (NM)
 ==========================
 Status     : READY 2026-12-10. Drafted 2026-12-09; NM-00 done (08a3e16). Start condition met
-             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug, _osal, _time, _ui, _struct, _codec, _crypto, _net done. Item numbers are fixed: a finished or dropped
+             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug, _osal, _time, _ui, _struct, _codec, _crypto, _net, root, _storage done (NM-03 complete). Item numbers are fixed: a finished or dropped
              item is marked in place, never renumbered. Decisions are asked one at a time.
 Rules      : claude.ssf (65db8a8, 08a3e16); no functional change; no new target-specific code;
              plans and audits as .txt in wip/.
@@ -494,3 +494,32 @@ O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
            allowed by D2.
            Noted, not naming: the five ssfmqttc state-handler signatures were over 100
            columns and were rewrapped in the module commit.
+  root     DONE 2026-12-10 (aa69a65). ssfport: SSFPortGetEntropy buf -> bufOut; the sha3-cost
+           port stub (tools/sha3-cost/start.h) follows. ssf.h, ssfassert.h, ssfoptions.h,
+           ssfversion.h had no findings or candidates.
+
+  _storage DONE 2026-12-10 (one commit per module, 4 commits). ssfcfg: SSFCfgRead dataOut /
+           dataLenOut (the header and doc said datalen). ssffssim: Read dataOut (mirrors
+           Program data), GetGeometry *Out, GetCounters countersOut. ssffsr / ssffs public:
+           outcomeOpt -> outcomeOutOpt on every call, moreWorkOutOpt, statOut, ReadRecord /
+           ReadFile bufOut + recordLenOut / readLenOut, SSFFSSize fileLenOut, SSFFSListNext
+           nameStrInOut (cursor) / fileLenOutOpt. D18 _ssffsrCtrTestHook; the static
+           _ssfFSRMountCount -> _ssffsrMountCount. Private helpers per R7 (codecs, header /
+           slot readers, key derivation, the reclaim planner). Reviewed no-ops: vol / reader
+           (D5), mount scratch, write source, the SSF_FS(R)_PORT_* macro parameters (D12).
+           Checks: -O2 .rodata (string sections included) / .data identical; .text identical
+           or differing only in assert __LINE__ constants; doccheck, linkcheck clean;
+           namecheck over _storage and root 0 findings.
+
+  INCIDENT 2026-12-10 (fixed in 4bd3611): the rename tooling did not skip string literals,
+           and the per-module object check compared .rodata but not .rodata.str*, where gcc
+           puts string literals. Two pushed renames changed strings: ssftls (70ddfca) the
+           RFC 8446 7.3 HKDF labels "key" / "iv" -> "keyOut" / "ivOut", which breaks TLS 1.3
+           key derivation; ssfx509 (07cd919) a chain trace message. A third (ssffsr's HKDF
+           info "ssffsr v1 kcv", an on-flash format constant) was caught before commit. All
+           restored. The tooling now renames only outside string / char literals; the object
+           check includes .rodata.str*; each module check also diffs the string literals
+           against HEAD. Every source file changed since the sweep began (7b400ce) was
+           re-compared with the stronger check: identical apart from assert __LINE__
+           constants. Lesson: NM-04 (full ssf suite at the end of each group) was not run
+           after _codec, _crypto or _net; the suite's TLS vectors would have caught this.

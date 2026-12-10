@@ -54,8 +54,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFBase64Encode(in, inLen, outStr, outSize, outLenOpt)`](#ssfbase64encode) | Encode bytes to a Base64 string |
-| [`bool SSFBase64Decode(inStr, inLenLim, out, outSize, outLen)`](#ssfbase64decode) | Decode a Base64 string to bytes |
+| [`bool SSFBase64Encode(bin, binLen, b64StrOut, b64StrSize, b64StrLenOutOpt)`](#ssfbase64encode) | Encode bytes to a Base64 string |
+| [`bool SSFBase64Decode(b64Str, b64StrLenLim, binOut, binSize, binLenOut)`](#ssfbase64decode) | Decode a Base64 string to bytes |
 
 <a id="function-reference"></a>
 
@@ -66,21 +66,21 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### [↑](#ssfbase64--base64-encoderdecoder) [`bool SSFBase64Encode()`](#functions)
 
 ```c
-bool SSFBase64Encode(const uint8_t *in, size_t inLen,
-                     SSFCStrOut_t outStr, size_t outSize, size_t *outLenOpt);
+bool SSFBase64Encode(const uint8_t *bin, size_t binLen,
+                     SSFCStrOut_t b64StrOut, size_t b64StrSize, size_t *b64StrLenOutOpt);
 ```
 
-Encodes `in` as a NUL-terminated Base64 string, padded with `=` to a multiple of 4 characters.
+Encodes `bin` as a NUL-terminated Base64 string, padded with `=` to a multiple of 4 characters.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `in` | in | `const uint8_t *` | Data. Non-`NULL`, even when `inLen` is `0`. |
-| `inLen` | in | `size_t` | Data length |
-| `outStr` | out | `SSFCStrOut_t` | Base64 string. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `outStr`, `> 0`. Needs `((inLen + 2) / 3) * 4 + 1`. |
-| `outLenOpt` | out | `size_t *` | Characters written, excluding the NUL. May be `NULL`. |
+| `bin` | in | `const uint8_t *` | Data. Non-`NULL`, even when `binLen` is `0`. |
+| `binLen` | in | `size_t` | Data length |
+| `b64StrOut` | out | `SSFCStrOut_t` | Base64 string. Non-`NULL`. |
+| `b64StrSize` | in | `size_t` | Size of `b64StrOut`, `> 0`. Needs `((binLen + 2) / 3) * 4 + 1`. |
+| `b64StrLenOutOpt` | out | `size_t *` | Characters written, excluding the NUL. May be `NULL`. |
 
-**Returns:** `true` on success; `false` if `outSize` is too small.
+**Returns:** `true` on success; `false` if `b64StrSize` is too small.
 
 <!-- doccheck: body -->
 ```c
@@ -101,22 +101,22 @@ if (SSFBase64Encode(bin, sizeof(bin), out, sizeof(out), &outLen))
 ### [↑](#ssfbase64--base64-encoderdecoder) [`bool SSFBase64Decode()`](#functions)
 
 ```c
-bool SSFBase64Decode(SSFCStrIn_t inStr, size_t inLenLim,
-                     uint8_t *out, size_t outSize, size_t *outLen);
+bool SSFBase64Decode(SSFCStrIn_t b64Str, size_t b64StrLenLim,
+                     uint8_t *binOut, size_t binSize, size_t *binLenOut);
 ```
 
-Decodes `inLenLim` Base64 characters to bytes.
+Decodes `b64StrLenLim` Base64 characters to bytes.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `inStr` | in | `SSFCStrIn_t` | Base64 text. Non-`NULL`. |
-| `inLenLim` | in | `size_t` | Characters to decode. A multiple of `4`, else `false`. |
-| `out` | out | `uint8_t *` | Decoded bytes. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out` |
-| `outLen` | out | `size_t *` | Bytes written. Non-`NULL`. |
+| `b64Str` | in | `SSFCStrIn_t` | Base64 text. Non-`NULL`. |
+| `b64StrLenLim` | in | `size_t` | Characters to decode. A multiple of `4`, else `false`. |
+| `binOut` | out | `uint8_t *` | Decoded bytes. Non-`NULL`. |
+| `binSize` | in | `size_t` | Size of `binOut` |
+| `binLenOut` | out | `size_t *` | Bytes written. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` if `inLenLim` is not a multiple of `4`, the input is
-invalid or non-canonical, or `outSize` is too small.
+**Returns:** `true` on success; `false` if `b64StrLenLim` is not a multiple of `4`, the input is
+invalid or non-canonical, or `binSize` is too small.
 
 <!-- doccheck: body -->
 ```c

@@ -43,10 +43,10 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 /* External Interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBase64Encode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, size_t outSize,
-                     size_t *outLenOpt);
-bool SSFBase64Decode(SSFCStrIn_t inStr, size_t inLenLim, uint8_t *out, size_t outSize,
-                     size_t *outLen);
+bool SSFBase64Encode(const uint8_t *bin, size_t binLen, SSFCStrOut_t b64StrOut, size_t b64StrSize,
+                     size_t *b64StrLenOutOpt);
+bool SSFBase64Decode(SSFCStrIn_t b64Str, size_t b64StrLenLim, uint8_t *binOut, size_t binSize,
+                     size_t *binLenOut);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

@@ -368,13 +368,6 @@ bool SSFX509IsValid(const SSFX509Cert_t *cert, uint64_t nowUnixSec);
 
 **Returns:** `true` if `notBefore <= nowUnixSec <= notAfter` (both inclusive, RFC 5280 §4.1.2.5).
 
------------|-----------|------|-------------|
-| `cert` | in | `const SSFX509Cert_t *` | Parsed certificate. Must not be `NULL`. |
-| `nowUnixSec` | in | `uint64_t` | Current time in Unix seconds. |
-
-**Returns:** `true` if `cert->notBefore <= nowUnixSec <= cert->notAfter`. Both ends are
-inclusive per RFC 5280 §4.1.2.5.
-
 ---
 
 <a id="ssfx509is-helpers"></a>
@@ -460,17 +453,6 @@ between them and no empty `dNSName`; `addNameConstraints` needs a non-empty subt
 
 **Returns:** `true` on success; `false` if `bufOptSize` is too small or a
 [generation bound](#limitations) is exceeded. Nothing is written past `bufOptSize`.
-
------------|-----------|------|-------------|
-| `bufOpt` | out (opt) | `uint8_t *` | Output buffer, or `NULL` to measure. |
-| `bufOptSize` | in | `uint32_t` | Size of `bufOpt` in bytes; must be `0` when `bufOpt` is `NULL`. |
-| `params` | in | `const SSFX509GenParams_t *` | Generation parameters. Must not be `NULL`. |
-| `lenOut` | out | `uint32_t *` | Receives the bytes written, or the bytes required when measuring; `0` on `false`. Must not be `NULL`. |
-
-**Returns:** `true` with `*lenOut` set on success. `false` if `bufOptSize` is too small, the
-encoding would exceed `SSF_X509_CONFIG_MAX_CERT_SIZE`, or an input exceeds one of the generation
-bounds listed under [Limitations](#limitations). A `true` return is always the complete encoding;
-nothing is written past `bufOptSize` on `false`.
 
 ---
 
@@ -567,15 +549,6 @@ Encodes the CertificationRequestInfo, the signed part of a CSR:
 
 **Returns:** `true` on success; `false` if `bufOptSize` is too small or a
 [generation bound](#limitations) is exceeded.
-
------------|-----------|------|-------------|
-| `bufOpt` | out (opt) | `uint8_t *` | Output buffer, or `NULL` to measure. Must not overlap `params->pubKey`. |
-| `bufOptSize` | in | `uint32_t` | Size of `bufOpt` in bytes; must be `0` when `bufOpt` is `NULL`. |
-| `params` | in | `const SSFX509CSRParams_t *` | Subject and EC public key. Must not be `NULL`; every OID and `pubKey` must be non-`NULL` with a non-zero length. |
-| `lenOut` | out | `uint32_t *` | Receives the bytes written, or the bytes required when measuring; `0` on `false`. Must not be `NULL`. |
-
-**Returns:** `true` with `*lenOut` set on success; `false` if `bufOptSize` is too small, the result
-would exceed `SSF_X509_CONFIG_MAX_CERT_SIZE`, or the subject fails a generation bound.
 
 ---
 
@@ -677,24 +650,6 @@ signature OID picks the scheme and usually the hash; the digest OID gives the ha
 **Returns:** `true` if the signature verifies; `false` if not, or the algorithm, pairing, curve or
 key is unsupported or refused.
 
------------|-----------|------|-------------|
-| `keyCert` | in | `const SSFX509Cert_t *` | Parsed certificate holding the verifying key. Must not be `NULL`. |
-| `sigAlgOidRaw` | in | `const uint8_t *` | Signature algorithm OID content bytes. Must not be `NULL`. |
-| `sigAlgOidRawLen` | in | `uint32_t` | Length of `sigAlgOidRaw`. |
-| `sigAlgParamsOpt` | in (opt) | `const uint8_t *` | Raw DER algorithm parameters (RSA-PSS), or `NULL` with a length of `0`. |
-| `sigAlgParamsLen` | in | `uint32_t` | Length of `sigAlgParamsOpt`. |
-| `digestAlgOidRawOpt` | in (opt) | `const uint8_t *` | Digest algorithm OID content bytes, or `NULL` with a length of `0`. |
-| `digestAlgOidRawLen` | in | `uint32_t` | Length of `digestAlgOidRawOpt`. |
-| `data` | in | `const uint8_t *` | Signed bytes. May be `NULL` only when `dataLen` is `0`. |
-| `dataLen` | in | `uint32_t` | Length of `data`. |
-| `sig` | in | `const uint8_t *` | Signature in wire form: DER `ECDSA-Sig-Value`, raw RSA octets, 64 Ed25519 bytes, a raw HSS signature, or a raw ML-DSA signature. Must not be `NULL`. |
-| `sigLen` | in | `uint32_t` | Length of `sig`. |
-
-**Returns:** `true` if the signature verifies; `false` on a bad signature, an unsupported or
-inconsistent algorithm pairing, or a key on an unsupported curve (including P-256 or P-384 when
-that curve is disabled in `ssfec_opt.h`). A hash longer than the curve order is truncated, not
-refused.
-
 ---
 
 <a id="ssfx509verifysignaturekey"></a>
@@ -795,13 +750,6 @@ after. The key type is checked only at verification.
 
 **Returns:** `true` if `der` is exactly one well-formed SubjectPublicKeyInfo.
 
------------|-----------|------|-------------|
-| `der` | in | `const uint8_t *` | SubjectPublicKeyInfo DER. Must not be `NULL`; must stay valid while `*keyOut` is used. |
-| `derLen` | in | `uint32_t` | Length of `der`. |
-| `keyOut` | out | `SSFX509PubKey_t *` | Receives pointers into `der`; zeroed on failure. Must not be `NULL`. |
-
-**Returns:** `true` if `der` is exactly one well-formed SubjectPublicKeyInfo.
-
 ---
 
 <a id="ssfx509decodepubkeypem"></a>
@@ -825,15 +773,6 @@ accepted.
 | `derBuf` | out | `uint8_t *` | Key DER; `*keyOut` points into it. Non-`NULL`. |
 | `derBufSize` | in | `size_t` | Size of `derBuf`. Needs 91 B for P-256, 80 for HSS, 294 for RSA-2048, 550 for RSA-4096, 1334 / 1974 / 2614 for ML-DSA-44 / 65 / 87, 50 / 66 / 82 for SLH-DSA 128 / 192 / 256 sets. |
 | `keyOut` | out | [`SSFX509PubKey_t *`](#type-pubkey) | Key; zeroed on failure. Non-`NULL`. |
-
-**Returns:** `true` if `pem` holds exactly one well-formed public key block.
-
------------|-----------|------|-------------|
-| `pem` | in | `const char *` | PEM text; need not be null-terminated. Must not be `NULL`. |
-| `pemLen` | in | `size_t` | Length of `pem`. |
-| `derBuf` | out | `uint8_t *` | Receives the key's DER; `*keyOut` points into it, so it must outlive the key. Must not be `NULL`. |
-| `derBufSize` | in | `size_t` | Size of `derBuf`; smaller than the key's DER fails. The DER is 91 bytes for a P-256 key, 80 for an HSS key, 294 for RSA-2048, 550 for RSA-4096, and 1334, 1974 and 2614 for ML-DSA-44, -65 and -87 keys. |
-| `keyOut` | out | `SSFX509PubKey_t *` | Receives the key; zeroed on failure. Must not be `NULL`. |
 
 **Returns:** `true` if `pem` holds exactly one well-formed public key block.
 
@@ -1027,12 +966,6 @@ that, as [`ssftlsc`](../../_net/README.md) does after `SSFTLSCSetValidityPolicy(
 
 **Returns:** as [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose).
 
------------|-----------|------|-------------|
-| `nowUnixSecOpt` | in (opt) | `const uint64_t *` | Time to check validity periods at, in Unix seconds, or `NULL` to check none. |
-
-The remaining parameters, preconditions and return value are those of
-[`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose).
-
 ---
 
 <a id="ssfx509settracectx"></a>
@@ -1089,14 +1022,6 @@ does. A leading-zero octet (`010.0.0.1`, octal to `inet_aton`) never matches.
 | `sanIPLen` | in | `uint32_t` | SAN length; only `4` can match |
 
 **Returns:** `true` if `hostnameStr` is a valid IPv4 literal equal to `sanIP`.
-
------------|-----------|------|-------------|
-| `hostnameStr` | in | `const char *` | Null-terminated string such as `"192.168.1.10"`. Must not be `NULL`. |
-| `sanIP` | in | `const uint8_t *` | SAN `iPAddress` content bytes. Must not be `NULL`. |
-| `sanIPLen` | in | `uint32_t` | Length of `sanIP`; only `4` can match. |
-
-**Returns:** `true` if `hostnameStr` is a valid IPv4 literal equal to `sanIP`; `false` otherwise,
-including for IPv6 SANs and non-numeric hostnames.
 
 ---
 

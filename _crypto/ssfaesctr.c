@@ -48,16 +48,16 @@ typedef char _ssf_aesctr_sa_key_max[(SSF_AESCTR_KEY_MAX_SIZE >= 32u) ? 1 : -1];
 /* --------------------------------------------------------------------------------------------- */
 /* Increments the 128-bit counter as a big-endian integer (NIST SP 800-38A Sec. B.1).            */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESCTRIncCounter(uint8_t counter[SSF_AESCTR_BLOCK_SIZE])
+static void _SSFAESCTRIncCounter(uint8_t counterInOut[SSF_AESCTR_BLOCK_SIZE])
 {
     int i;
 
-    SSF_REQUIRE(counter != NULL);
+    SSF_REQUIRE(counterInOut != NULL);
 
     for (i = (int)SSF_AESCTR_BLOCK_SIZE - 1; i >= 0; i--)
     {
-        counter[i]++;
-        if (counter[i] != 0u) break;
+        counterInOut[i]++;
+        if (counterInOut[i] != 0u) break;
     }
 }
 
@@ -99,17 +99,17 @@ void SSFAESCTRBegin(SSFAESCTRContext_t *ctx, const uint8_t *key, size_t keyLen, 
 /* --------------------------------------------------------------------------------------------- */
 /* Encrypts or decrypts (CTR is symmetric) len bytes from in into out, in-place safe.            */
 /* --------------------------------------------------------------------------------------------- */
-void SSFAESCTRCrypt(SSFAESCTRContext_t *ctx, const uint8_t *in, uint8_t *out, size_t len)
+void SSFAESCTRCrypt(SSFAESCTRContext_t *ctx, const uint8_t *src, uint8_t *dstOut, size_t srcLen)
 {
     size_t take;
     size_t i;
 
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->magic == SSF_AESCTR_CONTEXT_MAGIC);
-    SSF_REQUIRE((in != NULL) || (len == 0u));
-    SSF_REQUIRE((out != NULL) || (len == 0u));
+    SSF_REQUIRE((src != NULL) || (srcLen == 0u));
+    SSF_REQUIRE((dstOut != NULL) || (srcLen == 0u));
 
-    while (len > 0u)
+    while (srcLen > 0u)
     {
         /* Is the keystream buffer empty? */
         if (ctx->ksOff >= SSF_AESCTR_BLOCK_SIZE)
@@ -120,7 +120,7 @@ void SSFAESCTRCrypt(SSFAESCTRContext_t *ctx, const uint8_t *in, uint8_t *out, si
 
         /* How many bytes can we consume from this keystream block? */
         take = SSF_AESCTR_BLOCK_SIZE - ctx->ksOff;
-        if (take > len) take = len;
+        if (take > srcLen) take = srcLen;
 
 /* Disable false positive Visual Studio Code Analysis warning */
 #ifdef _WIN32
@@ -129,16 +129,16 @@ void SSFAESCTRCrypt(SSFAESCTRContext_t *ctx, const uint8_t *in, uint8_t *out, si
 #endif
         for (i = 0; i < take; i++)
         {
-            out[i] = (uint8_t)(in[i] ^ ctx->ks[ctx->ksOff + i]);
+            dstOut[i] = (uint8_t)(src[i] ^ ctx->ks[ctx->ksOff + i]);
         }
 #ifdef _WIN32
 #pragma warning(pop)
 #endif
 
         ctx->ksOff += take;
-        in += take;
-        out += take;
-        len -= take;
+        src += take;
+        dstOut += take;
+        srcLen -= take;
     }
 }
 
@@ -156,19 +156,19 @@ void SSFAESCTRDeInit(SSFAESCTRContext_t *ctx)
 /* --------------------------------------------------------------------------------------------- */
 /* Single-call AES-CTR encryption/decryption.                                                    */
 /* --------------------------------------------------------------------------------------------- */
-void SSFAESCTR(const uint8_t *key, size_t keyLen, const uint8_t *iv, const uint8_t *in,
-               uint8_t *out, size_t len)
+void SSFAESCTR(const uint8_t *key, size_t keyLen, const uint8_t *iv, const uint8_t *src,
+               uint8_t *dstOut, size_t srcLen)
 {
     SSFAESCTRContext_t ctx = {0};
 
     SSF_REQUIRE(key != NULL);
     SSF_REQUIRE((keyLen == 16u) || (keyLen == 24u) || (keyLen == 32u));
     SSF_REQUIRE(iv != NULL);
-    SSF_REQUIRE((in != NULL) || (len == 0u));
-    SSF_REQUIRE((out != NULL) || (len == 0u));
+    SSF_REQUIRE((src != NULL) || (srcLen == 0u));
+    SSF_REQUIRE((dstOut != NULL) || (srcLen == 0u));
 
     SSFAESCTRBegin(&ctx, key, keyLen, iv);
-    SSFAESCTRCrypt(&ctx, in, out, len);
+    SSFAESCTRCrypt(&ctx, src, dstOut, srcLen);
     SSFAESCTRDeInit(&ctx);
 }
 

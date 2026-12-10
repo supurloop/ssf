@@ -28,9 +28,9 @@ integrity must come from elsewhere, or use [`ssfaesgcm`](ssfaesgcm.md) /
   ciphertext bit flips the same plaintext bit, undetected.
 - The IV is the whole 16-byte counter, incremented as a 128-bit big-endian integer
   ([convention](#counter-convention)). Wrap at `2^128` blocks is not detected.
-- Encrypt and decrypt are the same call. No padding: any `len`, and chunked `Crypt` calls give
+- Encrypt and decrypt are the same call. No padding: any `srcLen`, and chunked `Crypt` calls give
   the same stream as one call.
-- `in` and `out` may be the same buffer.
+- `src` and `dstOut` may be the same buffer.
 - **Zero the context before the first `Begin`** (`SSFAESCTRContext_t ctx = {0};`) and call
   `DeInit` before the next `Begin`; `Begin` on a live context traps.
 - WolfSSL `wc_AesSetKeyDirect()` + `wc_AesCtrEncrypt()` map to `Begin` + `Crypt`,
@@ -119,9 +119,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFAESCTR(key, keyLen, iv, in, out, len)`](#ssfaesctr) | One-shot encrypt/decrypt |
+| [`void SSFAESCTR(key, keyLen, iv, src, dstOut, srcLen)`](#ssfaesctr) | One-shot encrypt/decrypt |
 | [`void SSFAESCTRBegin(ctx, key, keyLen, iv)`](#ssfaesctrbegin) | Start an incremental context |
-| [`void SSFAESCTRCrypt(ctx, in, out, len)`](#ssfaesctrcrypt) | Encrypt or decrypt a chunk |
+| [`void SSFAESCTRCrypt(ctx, src, dstOut, srcLen)`](#ssfaesctrcrypt) | Encrypt or decrypt a chunk |
 | [`void SSFAESCTRDeInit(ctx)`](#ssfaesctrdeinit) | Wipe a context |
 
 ### Definitions
@@ -161,17 +161,17 @@ Expands the key and loads the initial counter.
 ### [↑](#functions) [`void SSFAESCTRCrypt()`](#functions)
 
 ```c
-void SSFAESCTRCrypt(SSFAESCTRContext_t *ctx, const uint8_t *in, uint8_t *out, size_t len);
+void SSFAESCTRCrypt(SSFAESCTRContext_t *ctx, const uint8_t *src, uint8_t *dstOut, size_t srcLen);
 ```
 
-Encrypts or decrypts the next `len` bytes of the stream.
+Encrypts or decrypts the next `srcLen` bytes of the stream.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctx` | in-out | `SSFAESCTRContext_t *` | Context after `Begin`. Non-`NULL`. |
-| `in` | in | `const uint8_t *` | Input. May be `NULL` if `len` is `0`. |
-| `out` | out | `uint8_t *` | Output, `len` bytes; may equal `in`. May be `NULL` if `len` is `0`. |
-| `len` | in | `size_t` | Bytes to process |
+| `src` | in | `const uint8_t *` | Input. May be `NULL` if `srcLen` is `0`. |
+| `dstOut` | out | `uint8_t *` | Output, `srcLen` bytes; may equal `src`. May be `NULL` if `srcLen` is `0`. |
+| `srcLen` | in | `size_t` | Bytes to process |
 
 **Returns:** nothing; invalid arguments trap via `SSF_REQUIRE`.
 
@@ -199,7 +199,7 @@ Securely zeroes the context, including the key schedule.
 
 ```c
 void SSFAESCTR(const uint8_t *key, size_t keyLen, const uint8_t *iv,
-               const uint8_t *in, uint8_t *out, size_t len);
+               const uint8_t *src, uint8_t *dstOut, size_t srcLen);
 ```
 
 Same as `Begin` + `Crypt` + `DeInit`. Not for chunked data ([Streaming usage](#streaming-usage)).
@@ -209,9 +209,9 @@ Same as `Begin` + `Crypt` + `DeInit`. Not for chunked data ([Streaming usage](#s
 | `key` | in | `const uint8_t *` | Key. Non-`NULL`. |
 | `keyLen` | in | `size_t` | `16`, `24` or `32` |
 | `iv` | in | `const uint8_t *` | 16-byte initial counter. Non-`NULL`. |
-| `in` | in | `const uint8_t *` | Input. May be `NULL` if `len` is `0`. |
-| `out` | out | `uint8_t *` | Output, `len` bytes; may equal `in`. May be `NULL` if `len` is `0`. |
-| `len` | in | `size_t` | Bytes to process |
+| `src` | in | `const uint8_t *` | Input. May be `NULL` if `srcLen` is `0`. |
+| `dstOut` | out | `uint8_t *` | Output, `srcLen` bytes; may equal `src`. May be `NULL` if `srcLen` is `0`. |
+| `srcLen` | in | `size_t` | Bytes to process |
 
 **Returns:** nothing; invalid arguments trap via `SSF_REQUIRE`.
 

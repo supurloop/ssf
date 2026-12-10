@@ -63,10 +63,10 @@ typedef struct SSFAESCTRContext
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFAESCTRBegin(SSFAESCTRContext_t *ctx, const uint8_t *key, size_t keyLen, const uint8_t *iv);
-void SSFAESCTRCrypt(SSFAESCTRContext_t *ctx, const uint8_t *in, uint8_t *out, size_t len);
+void SSFAESCTRCrypt(SSFAESCTRContext_t *ctx, const uint8_t *src, uint8_t *dstOut, size_t srcLen);
 void SSFAESCTRDeInit(SSFAESCTRContext_t *ctx);
-void SSFAESCTR(const uint8_t *key, size_t keyLen, const uint8_t *iv, const uint8_t *in,
-               uint8_t *out, size_t len);
+void SSFAESCTR(const uint8_t *key, size_t keyLen, const uint8_t *iv, const uint8_t *src,
+               uint8_t *dstOut, size_t srcLen);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

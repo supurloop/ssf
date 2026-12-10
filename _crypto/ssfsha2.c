@@ -38,9 +38,9 @@
 
 #if SSF_CONFIG_SHA2_UNIT_TEST == 1
 /* Test-only hook fired after each secret local is wiped; NULL in production. */
-void (*_SSFSHA2ScrubTestHook)(const void *buf, size_t len) = NULL;
+void (*_ssfsha2ScrubTestHook)(const void *buf, size_t len) = NULL;
 #define _SSF_SHA2_SCRUB_HOOK(b) \
-    do { if (_SSFSHA2ScrubTestHook != NULL) _SSFSHA2ScrubTestHook((b), sizeof(b)); } while (0)
+    do { if (_ssfsha2ScrubTestHook != NULL) _ssfsha2ScrubTestHook((b), sizeof(b)); } while (0)
 #else
 #define _SSF_SHA2_SCRUB_HOOK(b) do { } while (0)
 #endif /* SSF_CONFIG_SHA2_UNIT_TEST */
@@ -72,7 +72,7 @@ void (*_SSFSHA2ScrubTestHook)(const void *buf, size_t len) = NULL;
 /* Local variables                                                                               */
 /* --------------------------------------------------------------------------------------------- */
 /* SHA2_32 */
-static const uint32_t k_32[64] =
+static const uint32_t _SSFSHA2Const32[64] =
 {
    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -85,7 +85,7 @@ static const uint32_t k_32[64] =
 };
 
 /* SHA2_64 */
-static const uint64_t k_64[SSF_SHA512_INTERNAL_SIZE_BYTES] =
+static const uint64_t _SSFSHA2Const64[SSF_SHA512_INTERNAL_SIZE_BYTES] =
 {
     0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
     0x3956c25bf348b538, 0x59f111f1b605d019, 0x923f82a4af194f9b, 0xab1c5ed5da6d8118,
@@ -110,57 +110,57 @@ static const uint64_t k_64[SSF_SHA512_INTERNAL_SIZE_BYTES] =
 };
 
 /* --------------------------------------------------------------------------------------------- */
-/* Computes SHA256 or SHA224 on in buffer, result placed in out buffer.                          */
+/* Computes SHA256 or SHA224 of msg into hashOut.                                                */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA2_32(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t outSize,
+void SSFSHA2_32(const uint8_t *msg, uint32_t msgLen, uint8_t *hashOut, uint32_t hashSize,
                 uint16_t hashBitSize)
 {
     SSFSHA2_32Context_t context;
 
-    SSF_ASSERT(in != NULL);
-    SSF_ASSERT(out != NULL);
+    SSF_ASSERT(msg != NULL);
+    SSF_ASSERT(hashOut != NULL);
     SSF_ASSERT((hashBitSize == 256) || (hashBitSize == 224));
-    SSF_ASSERT(outSize >= (uint32_t)(hashBitSize >> 3));
+    SSF_ASSERT(hashSize >= (uint32_t)(hashBitSize >> 3));
 
     SSFSHA2_32Begin(&context, hashBitSize);
-    SSFSHA2_32Update(&context, in, inLen);
-    SSFSHA2_32End(&context, out, outSize);
+    SSFSHA2_32Update(&context, msg, msgLen);
+    SSFSHA2_32End(&context, hashOut, hashSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Computes SHA512, SHA384, SHA512/224, or SHA512/256 on in buffer, result placed in out buffer. */
+/* Computes SHA512, SHA384, SHA512/224, or SHA512/256 of msg into hashOut.                       */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA2_64(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t outSize,
+void SSFSHA2_64(const uint8_t *msg, uint32_t msgLen, uint8_t *hashOut, uint32_t hashSize,
                 uint16_t hashBitSize, uint16_t truncationBitSize)
 {
     SSFSHA2_64Context_t context;
 
-    SSF_ASSERT(in != NULL);
-    SSF_ASSERT(out != NULL);
+    SSF_ASSERT(msg != NULL);
+    SSF_ASSERT(hashOut != NULL);
     SSF_ASSERT(((hashBitSize == 512) && ((truncationBitSize == 0) || (truncationBitSize == 256) ||
                                          (truncationBitSize == 224))) ||
                ((hashBitSize == 384) && (truncationBitSize == 0)));
     /* Is the output untruncated (SHA-512 or SHA-384)? */
     if (((hashBitSize == 512) && (truncationBitSize == 0)) || (hashBitSize == 384))
     {
-        /* Yes, out must hold the full hash */
-        SSF_ASSERT(outSize >= (uint32_t)(hashBitSize >> 3));
+        /* Yes, hashOut must hold the full hash */
+        SSF_ASSERT(hashSize >= (uint32_t)(hashBitSize >> 3));
     }
     else
     {
-        /* No, out must hold the truncated hash */
-        SSF_ASSERT(outSize >= (uint32_t)(truncationBitSize >> 3));
+        /* No, hashOut must hold the truncated hash */
+        SSF_ASSERT(hashSize >= (uint32_t)(truncationBitSize >> 3));
     }
 
     SSFSHA2_64Begin(&context, hashBitSize, truncationBitSize);
-    SSFSHA2_64Update(&context, in, inLen);
-    SSFSHA2_64End(&context, out, outSize);
+    SSFSHA2_64Update(&context, msg, msgLen);
+    SSFSHA2_64End(&context, hashOut, hashSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Processes one 64-byte block, updating the SHA256 or SHA224 running hash state hs[0..7].       */
+/* Processes one 64-byte block, updating the SHA256 or SHA224 running hash state hsInOut[0..7].  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFSHA2_32Block(uint32_t *hs, const uint8_t *block)
+static void _SSFSHA2_32Block(uint32_t *hsInOut, const uint8_t *block)
 {
     uint32_t a;
     uint32_t b;
@@ -194,13 +194,14 @@ static void _SSFSHA2_32Block(uint32_t *hs, const uint8_t *block)
         w[i] = w[i - 16] + s0 + w[i - 7] + s1;
     }
 
-    a = hs[0]; b = hs[1]; c = hs[2]; d = hs[3]; e = hs[4]; f = hs[5]; g = hs[6]; hh = hs[7];
+    a = hsInOut[0]; b = hsInOut[1]; c = hsInOut[2]; d = hsInOut[3];
+    e = hsInOut[4]; f = hsInOut[5]; g = hsInOut[6]; hh = hsInOut[7];
 
     for (i = 0; i < SSF_SHA256_BLOCK_SIZE_BYTES; i++)
     {
         s1 = (RR32(e, 6)) ^ (RR32(e, 11)) ^ (RR32(e, 25));
         ch = (e & f) ^ ((~e) & g);
-        temp1 = hh + s1 + ch + k_32[i] + w[i];
+        temp1 = hh + s1 + ch + _SSFSHA2Const32[i] + w[i];
         s0 = (RR32(a, 2)) ^ (RR32(a, 13)) ^ (RR32(a, 22));
         maj = (a & b) ^ (a & c) ^ (b & c);
         temp2 = s0 + maj;
@@ -208,7 +209,8 @@ static void _SSFSHA2_32Block(uint32_t *hs, const uint8_t *block)
         hh = g; g = f; f = e; e = d + temp1; d = c; c = b; b = a; a = temp1 + temp2;
     }
 
-    hs[0] += a; hs[1] += b; hs[2] += c; hs[3] += d; hs[4] += e; hs[5] += f; hs[6] += g; hs[7] += hh;
+    hsInOut[0] += a; hsInOut[1] += b; hsInOut[2] += c; hsInOut[3] += d;
+    hsInOut[4] += e; hsInOut[5] += f; hsInOut[6] += g; hsInOut[7] += hh;
     SSFCryptSecureZero(w, sizeof(w));
     _SSF_SHA2_SCRUB_HOOK(w);
 }
@@ -216,7 +218,7 @@ static void _SSFSHA2_32Block(uint32_t *hs, const uint8_t *block)
 /* --------------------------------------------------------------------------------------------- */
 /* Processes one 128-byte block, updating the SHA512/384/512-224/512-256 running hash state.     */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFSHA2_64Block(uint64_t *hs, const uint8_t *block)
+static void _SSFSHA2_64Block(uint64_t *hsInOut, const uint8_t *block)
 {
     uint64_t a;
     uint64_t b;
@@ -250,13 +252,14 @@ static void _SSFSHA2_64Block(uint64_t *hs, const uint8_t *block)
         w[i] = w[i - 16] + s0 + w[i - 7] + s1;
     }
 
-    a = hs[0]; b = hs[1]; c = hs[2]; d = hs[3]; e = hs[4]; f = hs[5]; g = hs[6]; hh = hs[7];
+    a = hsInOut[0]; b = hsInOut[1]; c = hsInOut[2]; d = hsInOut[3];
+    e = hsInOut[4]; f = hsInOut[5]; g = hsInOut[6]; hh = hsInOut[7];
 
     for (i = 0; i < 80; i++)
     {
         s1 = (RR64(e, 14)) ^ (RR64(e, 18)) ^ (RR64(e, 41));
         ch = (e & f) ^ ((~e) & g);
-        temp1 = hh + s1 + ch + k_64[i] + w[i];
+        temp1 = hh + s1 + ch + _SSFSHA2Const64[i] + w[i];
         s0 = (RR64(a, 28)) ^ (RR64(a, 34)) ^ (RR64(a, 39));
         maj = (a & b) ^ (a & c) ^ (b & c);
         temp2 = s0 + maj;
@@ -264,13 +267,14 @@ static void _SSFSHA2_64Block(uint64_t *hs, const uint8_t *block)
         hh = g; g = f; f = e; e = d + temp1; d = c; c = b; b = a; a = temp1 + temp2;
     }
 
-    hs[0] += a; hs[1] += b; hs[2] += c; hs[3] += d; hs[4] += e; hs[5] += f; hs[6] += g; hs[7] += hh;
+    hsInOut[0] += a; hsInOut[1] += b; hsInOut[2] += c; hsInOut[3] += d;
+    hsInOut[4] += e; hsInOut[5] += f; hsInOut[6] += g; hsInOut[7] += hh;
     SSFCryptSecureZero(w, sizeof(w));
     _SSF_SHA2_SCRUB_HOOK(w);
 }
 
 /* SHA-256 and SHA-224 initial hash values (FIPS 180-4 5.3.3, 5.3.2) */
-static const uint32_t _ssfSHA2_32IV[2][8] =
+static const uint32_t _SSFSHA2InitHash32[2][8] =
 {
     { 0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
       0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u },
@@ -279,7 +283,7 @@ static const uint32_t _ssfSHA2_32IV[2][8] =
 };
 
 /* SHA-512, SHA-384, SHA-512/256 and SHA-512/224 initial hash values (FIPS 180-4 5.3.4-5.3.6) */
-static const uint64_t _ssfSHA2_64IV[4][8] =
+static const uint64_t _SSFSHA2InitHash64[4][8] =
 {
     { 0x6a09e667f3bcc908ull, 0xbb67ae8584caa73bull, 0x3c6ef372fe94f82bull, 0xa54ff53a5f1d36f1ull,
       0x510e527fade682d1ull, 0x9b05688c2b3e6c1full, 0x1f83d9abfb41bd6bull, 0x5be0cd19137e2179ull },
@@ -303,33 +307,33 @@ void SSFSHA2_32Begin(SSFSHA2_32Context_t *context, uint16_t hashBitSize)
     context->hashBitSize = hashBitSize;
 
     /* Row 0 is SHA-256, row 1 SHA-224 */
-    memcpy(context->h, _ssfSHA2_32IV[(hashBitSize == 256u) ? 0u : 1u], sizeof(context->h));
+    memcpy(context->h, _SSFSHA2InitHash32[(hashBitSize == 256u) ? 0u : 1u], sizeof(context->h));
     context->magic = SSF_SHA2_32_CONTEXT_MAGIC;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Feeds a chunk of input data into a SHA256 or SHA224 incremental hash context.                 */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA2_32Update(SSFSHA2_32Context_t *context, const uint8_t *in, uint32_t inLen)
+void SSFSHA2_32Update(SSFSHA2_32Context_t *context, const uint8_t *msg, uint32_t msgLen)
 {
     uint32_t copyLen;
 
     SSF_ASSERT(context != NULL);
     SSF_ASSERT(context->magic == SSF_SHA2_32_CONTEXT_MAGIC);
     SSF_REQUIRE(context->bufLen < SSF_SHA256_BLOCK_SIZE_BYTES);
-    SSF_ASSERT((in != NULL) || (inLen == 0));
+    SSF_ASSERT((msg != NULL) || (msgLen == 0));
 
-    while (inLen > 0)
+    while (msgLen > 0)
     {
         copyLen = SSF_SHA256_BLOCK_SIZE_BYTES - context->bufLen;
-        if (copyLen > inLen) copyLen = inLen;
+        if (copyLen > msgLen) copyLen = msgLen;
 
-        memcpy(&context->buf[context->bufLen], in, copyLen);
+        memcpy(&context->buf[context->bufLen], msg, copyLen);
         context->bufLen += copyLen;
         SSF_REQUIRE(context->totalBits <= (UINT64_MAX - (((uint64_t)copyLen) << 3)));
         context->totalBits += ((uint64_t)copyLen) << 3;
-        in += copyLen;
-        inLen -= copyLen;
+        msg += copyLen;
+        msgLen -= copyLen;
 
         if (context->bufLen == SSF_SHA256_BLOCK_SIZE_BYTES)
         {
@@ -340,9 +344,9 @@ void SSFSHA2_32Update(SSFSHA2_32Context_t *context, const uint8_t *in, uint32_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends a SHA256 or SHA224 incremental hash, writing the digest to out.                          */
+/* Ends a SHA256 or SHA224 incremental hash, writing the digest to hashOut.                      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA2_32End(SSFSHA2_32Context_t *context, uint8_t *out, uint32_t outSize)
+void SSFSHA2_32End(SSFSHA2_32Context_t *context, uint8_t *hashOut, uint32_t hashSize)
 {
     uint8_t pad[SSF_SHA256_BLOCK_SIZE_BYTES];
     uint64_t totalBits;
@@ -350,8 +354,8 @@ void SSFSHA2_32End(SSFSHA2_32Context_t *context, uint8_t *out, uint32_t outSize)
     SSF_ASSERT(context != NULL);
     SSF_ASSERT(context->magic == SSF_SHA2_32_CONTEXT_MAGIC);
     SSF_REQUIRE(context->bufLen < SSF_SHA256_BLOCK_SIZE_BYTES);
-    SSF_ASSERT(out != NULL);
-    SSF_ASSERT(outSize >= (uint32_t)(context->hashBitSize >> 3));
+    SSF_ASSERT(hashOut != NULL);
+    SSF_ASSERT(hashSize >= (uint32_t)(context->hashBitSize >> 3));
 
     totalBits = context->totalBits;
 
@@ -375,20 +379,20 @@ void SSFSHA2_32End(SSFSHA2_32Context_t *context, uint8_t *out, uint32_t outSize)
     SSF_PUTU64BE(&pad[SSF_SHA256_BLOCK_SIZE_BYTES - 8], totalBits);
     _SSFSHA2_32Block(context->h, pad);
 
-    /* Accumulate hash into out buffer as big-endian words */
-    SSF_PUTU32BE(&out[0], context->h[0]);
-    SSF_PUTU32BE(&out[4], context->h[1]);
-    SSF_PUTU32BE(&out[8], context->h[2]);
-    SSF_PUTU32BE(&out[12], context->h[3]);
-    SSF_PUTU32BE(&out[16], context->h[4]);
-    SSF_PUTU32BE(&out[20], context->h[5]);
-    SSF_PUTU32BE(&out[24], context->h[6]);
+    /* Accumulate hash into hashOut as big-endian words */
+    SSF_PUTU32BE(&hashOut[0], context->h[0]);
+    SSF_PUTU32BE(&hashOut[4], context->h[1]);
+    SSF_PUTU32BE(&hashOut[8], context->h[2]);
+    SSF_PUTU32BE(&hashOut[12], context->h[3]);
+    SSF_PUTU32BE(&hashOut[16], context->h[4]);
+    SSF_PUTU32BE(&hashOut[20], context->h[5]);
+    SSF_PUTU32BE(&hashOut[24], context->h[6]);
 
     /* Is this full SHA-256 rather than SHA-224? */
     if (context->hashBitSize != 224)
     {
         /* Yes, emit the eighth word */
-        SSF_PUTU32BE(&out[28], context->h[7]);
+        SSF_PUTU32BE(&hashOut[28], context->h[7]);
     }
     /* No, SHA-224 stops after seven words */
 
@@ -439,28 +443,28 @@ void SSFSHA2_64Begin(SSFSHA2_64Context_t *context, uint16_t hashBitSize,
         /* No, SHA-512/224 */
         row = 3u;
     }
-    memcpy(context->h, _ssfSHA2_64IV[row], sizeof(context->h));
+    memcpy(context->h, _SSFSHA2InitHash64[row], sizeof(context->h));
     context->magic = SSF_SHA2_64_CONTEXT_MAGIC;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Feeds a chunk of input data into a SHA512/384/512-224/512-256 incremental hash context.       */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA2_64Update(SSFSHA2_64Context_t *context, const uint8_t *in, uint32_t inLen)
+void SSFSHA2_64Update(SSFSHA2_64Context_t *context, const uint8_t *msg, uint32_t msgLen)
 {
     uint32_t copyLen;
 
     SSF_ASSERT(context != NULL);
     SSF_ASSERT(context->magic == SSF_SHA2_64_CONTEXT_MAGIC);
     SSF_REQUIRE(context->bufLen < SSF_SHA512_BLOCK_SIZE_BYTES);
-    SSF_ASSERT((in != NULL) || (inLen == 0));
+    SSF_ASSERT((msg != NULL) || (msgLen == 0));
 
-    while (inLen > 0)
+    while (msgLen > 0)
     {
         copyLen = SSF_SHA512_BLOCK_SIZE_BYTES - context->bufLen;
-        if (copyLen > inLen) copyLen = inLen;
+        if (copyLen > msgLen) copyLen = msgLen;
 
-        memcpy(&context->buf[context->bufLen], in, copyLen);
+        memcpy(&context->buf[context->bufLen], msg, copyLen);
         context->bufLen += copyLen;
 
         /* Does this chunk carry out of the low 64 bits of the 128-bit length? */
@@ -471,8 +475,8 @@ void SSFSHA2_64Update(SSFSHA2_64Context_t *context, const uint8_t *in, uint32_t 
         }
         /* No, the low word alone holds the count */
         context->totalBits += ((uint64_t)copyLen) << 3;
-        in += copyLen;
-        inLen -= copyLen;
+        msg += copyLen;
+        msgLen -= copyLen;
 
         if (context->bufLen == SSF_SHA512_BLOCK_SIZE_BYTES)
         {
@@ -483,9 +487,9 @@ void SSFSHA2_64Update(SSFSHA2_64Context_t *context, const uint8_t *in, uint32_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends a SHA512, SHA384, SHA512/224, or SHA512/256 incremental hash, writing digest to out.     */
+/* Ends a SHA512, SHA384, SHA512/224, or SHA512/256 incremental hash, writing digest to hashOut. */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA2_64End(SSFSHA2_64Context_t *context, uint8_t *out, uint32_t outSize)
+void SSFSHA2_64End(SSFSHA2_64Context_t *context, uint8_t *hashOut, uint32_t hashSize)
 {
     uint8_t pad[SSF_SHA512_BLOCK_SIZE_BYTES];
     uint64_t totalBits;
@@ -493,18 +497,18 @@ void SSFSHA2_64End(SSFSHA2_64Context_t *context, uint8_t *out, uint32_t outSize)
     SSF_ASSERT(context != NULL);
     SSF_ASSERT(context->magic == SSF_SHA2_64_CONTEXT_MAGIC);
     SSF_REQUIRE(context->bufLen < SSF_SHA512_BLOCK_SIZE_BYTES);
-    SSF_ASSERT(out != NULL);
+    SSF_ASSERT(hashOut != NULL);
     /* Is the output untruncated (SHA-512 or SHA-384)? */
     if (((context->hashBitSize == 512) && (context->truncationBitSize == 0)) ||
         (context->hashBitSize == 384))
     {
-        /* Yes, out must hold the full hash */
-        SSF_ASSERT(outSize >= (uint32_t)(context->hashBitSize >> 3));
+        /* Yes, hashOut must hold the full hash */
+        SSF_ASSERT(hashSize >= (uint32_t)(context->hashBitSize >> 3));
     }
     else
     {
-        /* No, out must hold the truncated hash */
-        SSF_ASSERT(outSize >= (uint32_t)(context->truncationBitSize >> 3));
+        /* No, hashOut must hold the truncated hash */
+        SSF_ASSERT(hashSize >= (uint32_t)(context->truncationBitSize >> 3));
     }
 
     totalBits = context->totalBits;
@@ -530,30 +534,30 @@ void SSFSHA2_64End(SSFSHA2_64Context_t *context, uint8_t *out, uint32_t outSize)
     SSF_PUTU64BE(&pad[SSF_SHA512_BLOCK_SIZE_BYTES - 8], totalBits);
     _SSFSHA2_64Block(context->h, pad);
 
-    /* Accumulate hash into out buffer as big-endian words */
-    SSF_PUTU64BE(&out[0], context->h[0]);
+    /* Accumulate hash into hashOut as big-endian words */
+    SSF_PUTU64BE(&hashOut[0], context->h[0]);
 
-    SSF_PUTU64BE(&out[8], context->h[1]);
-    SSF_PUTU64BE(&out[16], context->h[2]);
+    SSF_PUTU64BE(&hashOut[8], context->h[1]);
+    SSF_PUTU64BE(&hashOut[16], context->h[2]);
 
     /* Is this SHA-512/224? */
     if (context->truncationBitSize == 224)
     {
         /* Yes, only the high 32 bits of the fourth word are output */
-        SSF_PUTU32BE(&out[24], (uint32_t)(context->h[3] >> 32));
+        SSF_PUTU32BE(&hashOut[24], (uint32_t)(context->h[3] >> 32));
     }
     else
     {
         /* No, the whole fourth word is output */
-        SSF_PUTU64BE(&out[24], context->h[3]);
+        SSF_PUTU64BE(&hashOut[24], context->h[3]);
     }
 
     /* Is the output longer than 256 bits (SHA-384 or SHA-512)? */
     if (context->truncationBitSize == 0)
     {
         /* Yes, words five and six */
-        SSF_PUTU64BE(&out[32], context->h[4]);
-        SSF_PUTU64BE(&out[40], context->h[5]);
+        SSF_PUTU64BE(&hashOut[32], context->h[4]);
+        SSF_PUTU64BE(&hashOut[40], context->h[5]);
     }
     /* No, SHA-512/224 and SHA-512/256 stop at four words */
 
@@ -561,8 +565,8 @@ void SSFSHA2_64End(SSFSHA2_64Context_t *context, uint8_t *out, uint32_t outSize)
     if ((context->hashBitSize == 512) && (context->truncationBitSize == 0))
     {
         /* Yes, words seven and eight */
-        SSF_PUTU64BE(&out[48], context->h[6]);
-        SSF_PUTU64BE(&out[56], context->h[7]);
+        SSF_PUTU64BE(&hashOut[48], context->h[6]);
+        SSF_PUTU64BE(&hashOut[56], context->h[7]);
     }
     /* No, SHA-384 stops at six words */
 

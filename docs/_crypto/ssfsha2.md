@@ -69,8 +69,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFSHA2_32(in, inLen, out, outSize, hashBitSize)`](#ssfsha2-32) | One-shot SHA-256 / SHA-224 |
-| [`void SSFSHA2_64(in, inLen, out, outSize, hashBitSize, truncationBitSize)`](#ssfsha2-64) | One-shot SHA-512 family |
+| [`void SSFSHA2_32(msg, msgLen, hashOut, hashSize, hashBitSize)`](#ssfsha2-32) | One-shot SHA-256 / SHA-224 |
+| [`void SSFSHA2_64(msg, msgLen, hashOut, hashSize, hashBitSize, truncationBitSize)`](#ssfsha2-64) | One-shot SHA-512 family |
 | [`void SSFSHA2_32Begin()` / `void SSFSHA2_32Update()` / `void SSFSHA2_32End()`](#ssfsha2-32-inc) | Incremental SHA-256 / SHA-224 |
 | [`void SSFSHA2_64Begin()` / `void SSFSHA2_64Update()` / `void SSFSHA2_64End()`](#ssfsha2-64-inc) | Incremental SHA-512 family |
 | [`SSFSHA256()`, `SSFSHA512Begin()`, ...](#variants) | Named macros per variant |
@@ -92,18 +92,18 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### [↑](#functions) [`void SSFSHA2_32()`](#functions)
 
 ```c
-void SSFSHA2_32(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t outSize,
+void SSFSHA2_32(const uint8_t *msg, uint32_t msgLen, uint8_t *hashOut, uint32_t hashSize,
                 uint16_t hashBitSize);
 ```
 
-Hashes `in` with SHA-256 or SHA-224. Prefer [`SSFSHA256()` / `SSFSHA224()`](#variants).
+Hashes `msg` with SHA-256 or SHA-224. Prefer [`SSFSHA256()` / `SSFSHA224()`](#variants).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `in` | in | `const uint8_t *` | Data. Non-`NULL`, even if `inLen` is `0`. |
-| `inLen` | in | `uint32_t` | Data length |
-| `out` | out | `uint8_t *` | Hash. Non-`NULL`. |
-| `outSize` | in | `uint32_t` | At least the [output size](#variants) |
+| `msg` | in | `const uint8_t *` | Data. Non-`NULL`, even if `msgLen` is `0`. |
+| `msgLen` | in | `uint32_t` | Data length |
+| `hashOut` | out | `uint8_t *` | Hash. Non-`NULL`. |
+| `hashSize` | in | `uint32_t` | At least the [output size](#variants) |
 | `hashBitSize` | in | `uint16_t` | `256` or `224` |
 
 **Returns:** nothing.
@@ -128,19 +128,19 @@ SSFSHA2_32((uint8_t *)"abc", 3, out224, sizeof(out224), 224);   /* same as SSFSH
 ### [↑](#functions) [`void SSFSHA2_64()`](#functions)
 
 ```c
-void SSFSHA2_64(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t outSize,
+void SSFSHA2_64(const uint8_t *msg, uint32_t msgLen, uint8_t *hashOut, uint32_t hashSize,
                 uint16_t hashBitSize, uint16_t truncationBitSize);
 ```
 
-Hashes `in` with SHA-512, SHA-384, SHA-512/256 or SHA-512/224. Prefer the
+Hashes `msg` with SHA-512, SHA-384, SHA-512/256 or SHA-512/224. Prefer the
 [named macros](#variants).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `in` | in | `const uint8_t *` | Data. Non-`NULL`, even if `inLen` is `0`. |
-| `inLen` | in | `uint32_t` | Data length |
-| `out` | out | `uint8_t *` | Hash. Non-`NULL`. |
-| `outSize` | in | `uint32_t` | At least the [output size](#variants) |
+| `msg` | in | `const uint8_t *` | Data. Non-`NULL`, even if `msgLen` is `0`. |
+| `msgLen` | in | `uint32_t` | Data length |
+| `hashOut` | out | `uint8_t *` | Hash. Non-`NULL`. |
+| `hashSize` | in | `uint32_t` | At least the [output size](#variants) |
 | `hashBitSize` | in | `uint16_t` | `512` or `384` |
 | `truncationBitSize` | in | `uint16_t` | `0` (full), or `256` / `224` with `512` |
 
@@ -169,8 +169,8 @@ SSFSHA2_64((uint8_t *)"abc", 3, out512_224, sizeof(out512_224), 512, 224);  /* S
 
 ```c
 void SSFSHA2_32Begin(SSFSHA2_32Context_t *context, uint16_t hashBitSize);
-void SSFSHA2_32Update(SSFSHA2_32Context_t *context, const uint8_t *in, uint32_t inLen);
-void SSFSHA2_32End(SSFSHA2_32Context_t *context, uint8_t *out, uint32_t outSize);
+void SSFSHA2_32Update(SSFSHA2_32Context_t *context, const uint8_t *msg, uint32_t msgLen);
+void SSFSHA2_32End(SSFSHA2_32Context_t *context, uint8_t *hashOut, uint32_t hashSize);
 ```
 
 `Begin` once, `Update` zero or more times, `End` once. Same result as the one-shot call.
@@ -188,16 +188,16 @@ Prefer the [`SSFSHA256` / `SSFSHA224` macros](#variants).
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `context` | in-out | `SSFSHA2_32Context_t *` | Context after `Begin`. Non-`NULL`. |
-| `in` | in | `const uint8_t *` | Next chunk. May be `NULL` if `inLen` is `0`. |
-| `inLen` | in | `uint32_t` | Chunk length |
+| `msg` | in | `const uint8_t *` | Next chunk. May be `NULL` if `msgLen` is `0`. |
+| `msgLen` | in | `uint32_t` | Chunk length |
 
 **`SSFSHA2_32End()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `context` | in-out | `SSFSHA2_32Context_t *` | Context after `Begin`; wiped. Non-`NULL`. |
-| `out` | out | `uint8_t *` | Hash. Non-`NULL`. |
-| `outSize` | in | `uint32_t` | At least the [output size](#variants) |
+| `hashOut` | out | `uint8_t *` | Hash. Non-`NULL`. |
+| `hashSize` | in | `uint32_t` | At least the [output size](#variants) |
 
 **Returns:** nothing.
 
@@ -224,8 +224,8 @@ SSFSHA256End(&ctx, out, sizeof(out));
 ```c
 void SSFSHA2_64Begin(SSFSHA2_64Context_t *context, uint16_t hashBitSize,
                      uint16_t truncationBitSize);
-void SSFSHA2_64Update(SSFSHA2_64Context_t *context, const uint8_t *in, uint32_t inLen);
-void SSFSHA2_64End(SSFSHA2_64Context_t *context, uint8_t *out, uint32_t outSize);
+void SSFSHA2_64Update(SSFSHA2_64Context_t *context, const uint8_t *msg, uint32_t msgLen);
+void SSFSHA2_64End(SSFSHA2_64Context_t *context, uint8_t *hashOut, uint32_t hashSize);
 ```
 
 `Begin` once, `Update` zero or more times, `End` once. Same result as the one-shot call.
@@ -244,16 +244,16 @@ Prefer the [named macros](#variants).
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `context` | in-out | `SSFSHA2_64Context_t *` | Context after `Begin`. Non-`NULL`. |
-| `in` | in | `const uint8_t *` | Next chunk. May be `NULL` if `inLen` is `0`. |
-| `inLen` | in | `uint32_t` | Chunk length |
+| `msg` | in | `const uint8_t *` | Next chunk. May be `NULL` if `msgLen` is `0`. |
+| `msgLen` | in | `uint32_t` | Chunk length |
 
 **`SSFSHA2_64End()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `context` | in-out | `SSFSHA2_64Context_t *` | Context after `Begin`; wiped. Non-`NULL`. |
-| `out` | out | `uint8_t *` | Hash. Non-`NULL`. |
-| `outSize` | in | `uint32_t` | At least the [output size](#variants) |
+| `hashOut` | out | `uint8_t *` | Hash. Non-`NULL`. |
+| `hashSize` | in | `uint32_t` | At least the [output size](#variants) |
 
 **Returns:** nothing.
 

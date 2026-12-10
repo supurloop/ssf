@@ -1113,10 +1113,10 @@ void SSFSHA2UnitTest(void)
         uint8_t wOut[SSF_SHA2_512_BYTE_SIZE];
 
         memset(msg, 0x55, sizeof(msg));
-        _SSFSHA2ScrubTestHook = _ScrubCheck;
+        _ssfsha2ScrubTestHook = _ScrubCheck;
         SSFSHA256(msg, sizeof(msg), wOut, sizeof(wOut));
         SSFSHA512(msg, sizeof(msg), wOut, sizeof(wOut));
-        _SSFSHA2ScrubTestHook = NULL;
+        _ssfsha2ScrubTestHook = NULL;
         SSF_ASSERT(_scrubCalls == 3u);
         SSF_ASSERT(_scrubDirty == 0u);
     }

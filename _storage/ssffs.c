@@ -1165,8 +1165,10 @@ static void _SSFFSSubLive(SSFFSSector_t *sec, uint32_t bytes)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Adds (isAdd) or removes the slots and padded data of ver to/from its sectors' liveBytes. An   */
-/* extent whose slot cannot be read counts its slot only (live is never understated on add, and  */
-/* on remove a shortfall only overstates live, which is the safe side).                          */
+/* extent whose slot cannot be read counts its slot only. On remove that overstates live (the    */
+/* safe side); on add it understates it, so a relocation may size its destination too small,     */
+/* which _SSFFSWriteExtent's room check refuses (S04, AD05). Overstating on add would leave the  */
+/* victim's live nonzero after its records move, which reclaim asserts against.                  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSAdjustLive(SSFFSVol_t *vol, const SSFFSVersion_t *ver, bool isAdd)
 {
@@ -1776,7 +1778,8 @@ static bool _SSFFSIsSlotErased(const SSFFSVol_t *vol, uint16_t i, uint16_t k)
 /* with its                                                                                      */
 /* (unwritten) data space. Bytes come from srcOpt, or verbatim from flash at srcAddr; plain     */
 /* srcOpt bytes are programmed straight from the caller's buffer up to the last whole unit, only */
-/* the padded tail through work (D110).                                                          */
+/* the padded tail through work (D110). False with nothing programmed if the record does not fit */
+/* above the slot table (S04).                                                                   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOut,
                               SSFFSSrc_t *srcOpt, uint32_t srcAddr, SSFFSLoc_t *locOut)
@@ -1796,6 +1799,10 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
     sec = &vol->sector[i];
     SSF_REQUIRE(sec->state == SSF_FS_SECTOR_DATA);
     padded = SSF_FS_ROUND_UP_PU((uint32_t)slotInOut->length);
+
+    /* Room check: planning makes room, but a relocation sized from an understated liveBytes */
+    /* (an unreadable slot at Mount) may not fit; refuse it before anything is programmed (S04) */
+    if (_SSFFSRoom(sec) < (int32_t)(SSF_FS_SLOT_REGION + padded)) return false;
     if ((slotInOut->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0)
     {
         sec->dataBottom -= padded;
@@ -1812,7 +1819,7 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
         if (_SSFFSIsSlotErased(vol, i, locOut->slot))
         {
             sec->slotCount--;
-            if ((slotInOut->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) sec->dataBottom += padded;
+            sec->dataBottom += padded;
         }
         return false;
     }

@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. Full suites only when asked. The ssffs test budget may rise if a
           test needs it. Every fix except A00 keeps the on-flash format. Step numbers never change;
           done steps are marked in place.
-Status  : A00 done (0f992f2), A01 done (18fd65e), A02 done. Next step: A03.
+Status  : A00 (0f992f2), A01 (18fd65e), A02 (e8e1382), A03 done. Next step: A04.
 
 Decisions (asked one at a time)
 -------------------------------
@@ -41,6 +41,14 @@ Decisions (asked one at a time)
             a separate test build).
         DECIDED 2026-12-10: (a), extend ssffssim. Done as the first part of A02, before
         its ssffs test.
+  AD05  S04 understated liveBytes (found while starting A03): the planned overcount on add
+        (SSF_FS_EXTENT_MAX_LEN) would leave the victim's live nonzero after its records
+        move, tripping reclaim's SSF_ASSERT(liveBytes == 0).
+        (a) Room check only: WriteExtent refuses (DEVICE, nothing programmed); writes needing
+            that reclaim fail until a remount recounts.
+        (b) (a) plus a recount of the sector on that failure.
+        (c) Overcount as planned, relaxing the reclaim assert.
+        DECIDED 2026-12-10: (a).
   AD04  S01 test reach: the failure only shows on the write after the failed relocation.
         Keep the test to the proven case (fail each op of a relocating write, then check
         index, read and next write), or sweep every op of every write over a workload.
@@ -162,6 +170,15 @@ Steps
        comment at ssffs.c:1153); _SSFFSWriteExtent fails (no program) if the record does
        not fit above the slot table.
        Decision: AD03.
+       Fix amended by AD05: room check only; no overcount (the comment is corrected).
+       DONE 2026-12-10. Result:
+       - Test _SSFFSUTUnderstatedLive: "a" 3000 B on 4 sectors; fail each of the first
+         12 reads of its slot at Mount in turn (fault disarmed after Mount); then up to 200
+         writes: OK, or DEVICE only after an understated count; remount: check, "a" and 20
+         writes OK. Requires >= 1 understated mount and >= 1 refused write. Old code: the
+         slot encode REQUIRE (ssffs.c:271). Fixed: pass; ASan + UBSan clean.
+       - Fix: _SSFFSWriteExtent's room check before any space is taken.
+       - ssffs-p1 9.6 s; namecheck ssffs clean. Not run: main binary, cross.
   A04  S05: relocation copy not checked against the extent CRC (LOW). After A01.
        Test: flip a bit in the copy-pass read during a relocation; the write returns
        DEVICE (or relocation is retried), "a" stays readable, remount agrees.

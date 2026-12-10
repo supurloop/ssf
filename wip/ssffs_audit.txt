@@ -17,7 +17,7 @@ Method     : Whole-file read of ssffs.c, then a probe program for each candidate
              PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept in the repo): probe1 (S01), probe6 (S02), probe7
              (S02 tombstone), probe4 (S03), probe5 (S04), probe8 (S05), probe23 (S06, S07).
-Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. S01, S03, S07 FIXED.
+Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. S01, S03, S04, S07 FIXED.
 
 Summary
 -------
@@ -33,7 +33,7 @@ Summary
                                 later reclaim erases it for good
   S03  medium  memory           FIXED. Mount pass 2 trusts pass 1's extCount check: crafted slot +
                                 transient read -> heap write past SSFFSVol_t
-  S04  low     accounting       Unreadable slot understates liveBytes; relocation overruns
+  S04  low     accounting       FIXED. Unreadable slot understates liveBytes; relocation overruns
                                 its destination (asserts in _SSFFSSlotEncode)
   S05  low     reclaim          Relocation copy is not checked against the extent CRC: one
                                 flipped read bit loses the file, write reports OK
@@ -144,7 +144,7 @@ S03. Mount pass 2 indexes ver->ext[] with an unchecked flash extIndex    MEDIUM 
              after SSFFSVol_t): on the old code the guard is overwritten (UBSan: shift
              exponent 254); fixed, it passes, and all of ssffs-p1 is clean under ASan + UBSan.
 
-S04. Unreadable slot understates liveBytes; relocation overruns its destination  LOW PROVED
+S04. Unreadable slot understates liveBytes; relocation overruns destination LOW PROVED FIXED
     Where  : _SSFFSAdjustLive 1153-1176; _SSFFSWriteExtent 1784-1789; _SSFFSStepPlan 1344-1358
     Defect : When AdjustLive(add) cannot read an extent's slot it counts the slot only, not
              its data. The comment says live "is never understated on add", but here it is
@@ -160,6 +160,14 @@ S04. Unreadable slot understates liveBytes; relocation overruns its destination 
     Fix    : On add, count an unreadable extent as SSF_FS_EXTENT_MAX_LEN (overstating is
              the safe side), and give _SSFFSWriteExtent a room check that fails instead of
              programming.
+    Fixed  : 2026-12-10 (plan A03, AD05). Room check only: _SSFFSWriteExtent returns false
+             with nothing programmed when the slot and data do not fit above the slot table;
+             the relocation returns DEVICE until a remount counts live bytes again. The
+             overcount above was wrong: reclaim asserts the victim's live is 0 once its
+             records move, so an overcount would halt there. AdjustLive's comment corrected.
+             Test _SSFFSUTUnderstatedLive (probe5's case through SSFFSSimReadFaultAt): old
+             code halts at the slot encode REQUIRE; fixed, a write is refused DEVICE and a
+             remount recovers.
 
 S05. Relocation does not check the copied bytes against the extent CRC            LOW PROVED
     Where  : _SSFFSCopyRecord 2171-2180, _SSFFSWriteExtent 1814-1824 (srcOpt == NULL)

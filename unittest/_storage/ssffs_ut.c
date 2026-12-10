@@ -1638,6 +1638,76 @@ static uint32_t _SSFFSUTDataAt(const SSFFSVol_t *vol, const char *nameStr)
 /* Unit tests the data bottom of a sector with a slot that does not decode (plan 27.2): Mount    */
 /* lowers it to the lowest programmed or unreadable byte of the gap, so no later write programs  */
 /* over the lost slot's data (DR01).                                                             */
+#define SSF_FS_UT_UNDER_SECTORS (4u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a read of a file's slot failing once during Mount (audit S04): live bytes may be   */
+/* understated, so a reclaim may size its destination too small; the copy then fails DEVICE     */
+/* with nothing programmed instead of running into the slot table, and a remount recovers.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTUnderstatedLive(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint32_t at;
+    uint32_t n;
+    uint32_t under = 0;
+    uint32_t refused = 0;
+    uint16_t j;
+    uint16_t len;
+    bool isUnder;
+    bool isKept;
+
+    _SSFFSUTFresh(&vol, SSF_FS_UT_UNDER_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 3000, 1, SSF_FS_OUTCOME_OK));
+    at = (uint32_t)(_SSFFSUTSlotPtr(_SSFFSUTEntry(&vol, "a")->current.ext[0].sector,
+                                    _SSFFSUTEntry(&vol, "a")->current.ext[0].slot) - _ssfFSUTMem);
+    SSFFSUnmount(&vol);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+    for (n = 0; n < 12u; n++)
+    {
+        _SSFFSUTSimInit();
+        memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+        SSFFSSimReadFaultAt(&_ssfFSUTSim, at, n, SSF_FS_SIM_READ_FAULT_FAIL);
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_UNDER_SECTORS);
+        SSFFSSimReadFaultAt(&_ssfFSUTSim, at, SSF_FS_UT_NO_CUT, SSF_FS_SIM_READ_FAULT_FAIL);
+        isUnder = (_SSFFSCheckForTest(&vol) == false);
+        if (isUnder) under++;
+        isKept = (_SSFFSUTEntry(&vol, "a") != NULL);
+
+        /* Writes until one is refused (only after an understated count) */
+        for (j = 0; j < 200u; j++)
+        {
+            len = (uint16_t)(500u + ((j * 37u) % 1000u));
+            outcome = SSF_FS_OUTCOME_MAX;
+            if (SSFFSWriteFile(&vol, (j & 1u) ? "b" : "c", _SSFFSUTPattern(len, (uint8_t)j), len,
+                               &outcome) == false)
+            {
+                SSF_ASSERT(isUnder && (outcome == SSF_FS_OUTCOME_DEVICE));
+                refused++;
+                break;
+            }
+            SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+            if (isKept) _SSFFSUTCheckRead(&vol, "a", 3000, 1, SSF_FS_OUTCOME_OK);
+        }
+
+        /* A remount counts live bytes again */
+        _SSFFSUTRemount(&vol);
+        SSF_ASSERT(_SSFFSCheckForTest(&vol));
+        if (isKept) _SSFFSUTCheckRead(&vol, "a", 3000, 1, SSF_FS_OUTCOME_OK);
+        for (j = 0; j < 20u; j++)
+        {
+            len = (uint16_t)(500u + ((j * 53u) % 1000u));
+            SSF_ASSERT(_SSFFSUTWrite(&vol, (j & 1u) ? "b" : "c", len, (uint8_t)j,
+                                     SSF_FS_OUTCOME_OK));
+        }
+        if (isKept) _SSFFSUTCheckRead(&vol, "a", 3000, 1, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+    SSF_ASSERT((under >= 1u) && (refused >= 1u));
+}
+
 #define SSF_FS_UT_LAST_NAME "zzzzzzzzzzzzzzz"
 #define SSF_FS_UT_GUARD_SIZE (1100u)
 
@@ -5616,6 +5686,7 @@ void SSFFSUnitTest(void)
 #if SSF_FS_UT_STD
     _SSFFSUTMountLostSlot();
     _SSFFSUTMountExtentBounds();
+    _SSFFSUTUnderstatedLive();
 #endif
 #if SSF_FS_UT_SECTOR_4K && SSF_FS_UT_SECTORS_12 && SSF_FS_UT_FILE_12K
     _SSFFSUTMountCapacity();

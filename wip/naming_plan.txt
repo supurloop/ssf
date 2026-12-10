@@ -1,7 +1,7 @@
 SSF naming sweep plan (NM)
 ==========================
 Status     : READY 2026-12-10. Drafted 2026-12-09; NM-00 done (08a3e16). Start condition met
-             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug, _osal, _time, _ui, _struct, _codec done. Item numbers are fixed: a finished or dropped
+             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug, _osal, _time, _ui, _struct, _codec, _crypto done. Item numbers are fixed: a finished or dropped
              item is marked in place, never renumbered. Decisions are asked one at a time.
 Rules      : claude.ssf (65db8a8, 08a3e16); no functional change; no new target-specific code;
              plans and audits as .txt in wip/.
@@ -431,3 +431,34 @@ O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
            block, parameter rows and backticked names, not examples. Comment-box rulers are
            99 columns; code lines are at most 100. Unit-test prototypes (ssfbase64_ut.c)
            keep old names until NM-05.
+  _crypto  DONE 2026-12-10 (one commit per module, 30 commits). D18 test hooks
+           _ssf<mod>* in every module with them (unit tests, tools/sha3-cost follow). D19
+           hash / KDF / codec outputs: msg / msgLen / hashOut / hashSize (sha1/2/3, hmac
+           internals, lms, mlkem H), okmOut / okmLen (ssftls), bytesOut, octetsOut /
+           octetsSize / octetsLenOut (SSFECPointEncode; Decode octets / octetsLen).
+           Public constants renamed, breaking callers (D17): SSF_BN_NIST_P256/P384(_LIMBS)
+           -> SSFBNNistP256/P384(Limbs); SSF_FE25519_P -> SSFFE25519Prime (an all-caps
+           SSFFE25519P reads as UPPER_SNAKE). Static const tables (D14): _SSFAESSbox,
+           _SSFSHA2Const32/64, _SSFSHA2InitHash32/64, _SSFEd25519D/D2/SqrtM1/BasePoint/L,
+           _SSFECP256CoefA/../Params and P-384, _SSFEC*CombStorage (tools/gen_comb.py
+           too), _SSFCMSOid*, _SSFRSADigestInfo*, _SSFLMSOtsP/Ls, _SSFSLHDSAParams/Zeros.
+           D5 results r -> rOut throughout (bn, fe25519, ed25519, ec, ecdsa, rsa);
+           array-syntax outputs get Out too (x25519/ed25519 keys, mldsa/mlkem seeds).
+           Spec notation kept and listed in exempt.txt with the clause: AES-CCM L,
+           X25519 ladder A..CB, Ed25519 X/Y/Z/T members, A-H, A, R, Q, ECDSA V/K/T, Q/R
+           (QOut, ROut), RSA H/HPrime, prime p (pMinus1/pOut/pInOut), SHA-3 RC; D3 operand
+           b (bInOut, bOpt, bBit, bEnd, bLtM); D4 sha2_32/sha2_64 members (hmac, cms).
+           pOut that meant a parameter set -> paramOut (cms) or a point -> pointOut
+           (ed25519). Nullable outputs: mlkem encrypt path cOutOpt / cmpOpt, K-PKE keygen
+           ekOutOpt / dkPKEOutOpt / hekInOutOpt.
+           Checks: -O2 .rodata / .data identical for all; .text identical or differing
+           only in assert __LINE__ constants from rewraps (largest: bn 457, ec 250, rsa
+           103, cms 96, mldsa 95); build exit 0, 0 warnings; doccheck, linkcheck clean;
+           namecheck over _crypto 0 findings.
+           Remaining candidates are reviewed no-ops: caller workspace / scratch (derBuf,
+           mlkem w / sw / acc / tmp, mldsa VerifyRows cHat / acc / work / buf, rsa buf /
+           t, slhdsa th borrowed by the pkFromSig helpers, ModInvCT f/g/d/e), the GCM
+           work struct, D15 trace fn / ctx, and helper Opt candidates without a REQUIRE.
+           Noted, not naming: docs with one anchor per function inside a ### group need
+           anchor-scoped renaming (scratchpad ren.py docanchor, first code fence only so
+           examples keep their locals); one-line UT wrappers need span-scoped renaming.

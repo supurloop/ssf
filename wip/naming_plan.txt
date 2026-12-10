@@ -1,7 +1,7 @@
 SSF naming sweep plan (NM)
 ==========================
 Status     : READY 2026-12-10. Drafted 2026-12-09; NM-00 done (08a3e16). Start condition met
-             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug, _osal, _time, _ui done. Item numbers are fixed: a finished or dropped
+             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug, _osal, _time, _ui, _struct done. Item numbers are fixed: a finished or dropped
              item is marked in place, never renumbered. Decisions are asked one at a time.
 Rules      : claude.ssf (65db8a8, 08a3e16); no functional change; no new target-specific code;
              plans and audits as .txt in wip/.
@@ -365,3 +365,19 @@ O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
            optStr parameters are SSFCStrOut_t but only read; 4 lines over 100 columns
            predate the pass. Method: a function-local rename must also cover macros that
            name the local (SSF_ARGV_IS_PARSE_DONE); check the build by ninja's exit status.
+
+  _struct  DONE 2026-12-10. ssfbfifo: byteOut, bytesOut / bytesSize / bytesLenOut ('out'
+           prefix word dropped). ssfheap: DeInit handleInOut, AllocResize heapMemInOut /
+           newSize, Dealloc heapMemInOut; header / .c / doc disagreed (.c memOut / memSize,
+           header heapHandleOut) and were aligned on the names the doc and macros already
+           used (D10 favors the .c; here the .c was the outlier). ssfll: locItemOpt x2,
+           GetItem itemOut. ssfsll: RemoveItem item (input, D15), Peek/Pop itemOut.
+           ssfmpool: doc ptr -> mpool (D10). D15 kept: bfifo buffer, heap heapMem, ll/sll
+           inItem; private _SSFHeapBlockCondense hb is heap-owned storage (D15), left.
+           Remaining namecheck candidates are reviewed no-ops: D15 storage; *Unused()
+           and _SSFHeapCheckBlock lack a REQUIRE but dereference (callees REQUIRE), not
+           Opt; GetItem locItemOpt's REQUIRE(!= NULL) is conditional on loc.
+           Checks: namecheck clean; build exit 0, 0 warnings; -O2 .text / .rodata / .data
+           identical for all five; doccheck docs/_struct + README and linkcheck pass.
+           Noted, not naming: SSFMPoolFree's 'mpool' names a block, not a pool; heap macro
+           params (heapMemOut on Realloc / Free) now differ from the functions' InOut (D12).

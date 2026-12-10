@@ -17,7 +17,7 @@ Method     : Whole-file read of ssffs.c, then a probe program for each candidate
              PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept in the repo): probe1 (S01), probe6 (S02), probe7
              (S02 tombstone), probe4 (S03), probe5 (S04), probe8 (S05), probe23 (S06, S07).
-Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. None fixed.
+Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. S01, S07 FIXED.
 
 Summary
 -------
@@ -27,7 +27,7 @@ Summary
   transient read error during Mount (S02), can halt the device or lose a healthy file.
 
   Id   Sev     Area             Short
-  S01  high    reclaim          Program failure while relocating a file: index points at the
+  S01  high    reclaim          FIXED. Program failure while relocating a file: index points at the
                                 failed copy; reads CORRUPT, next reclaim halts (assert)
   S02  medium  read errors      One transient read failure during Mount drops a healthy file;
                                 later reclaim erases it for good
@@ -39,7 +39,7 @@ Summary
                                 flipped read bit loses the file, write reports OK
   S06  low     robustness       Crafted slot whose data overlaps the slot table: negative
                                 active room, SSF_REQUIRE in _SSFFSKeyOf on Stat
-  S07  low     sequence         Sequence saturates at 0xFFFFFFFF; later writes are lost at
+  S07  low     sequence         FIXED. Sequence saturates at 0xFFFFFFFF; later writes are lost at
                                 remount. D24's "never wraps" bound fails for allowed configs
   I01  info    encryption       CRC damage, not forgery, forces fallback (rollback by one)
   I02  info    encryption       Metadata unauthenticated: deletion and keyless downgrade
@@ -53,7 +53,7 @@ Summary
 FINDINGS
 ===============================================================================
 
-S01. Program failure during relocation leaves the index on the failed copy      HIGH PROVED
+S01. Program failure during relocation leaves the index on the failed copy  HIGH PROVED FIXED
     Where  : ssffs.c:2223-2226 (_SSFFSReclaimSector), 1790-1792 (_SSFFSWriteExtent),
              2254 (SSF_ASSERT(sec->liveBytes == 0))
     Defect : _SSFFSReclaimSector passes &ent->current.ext[x] straight to _SSFFSCopyRecord
@@ -80,6 +80,15 @@ S01. Program failure during relocation leaves the index on the failed copy      
     Tests  : _SSFFSUTWriteFaults fails every op of a plain write; the reclaim fault test
              (ssffs_ut.c:2426) fails only the erase. No test fails a relocation program.
     Fix    : Copy into a local SSFFSLoc_t; assign ent->current.ext[x] only on OK.
+    Fixed  : 2026-12-10 (plan A01). _SSFFSCopyRecord writes *locOut only on success, for every
+             caller. The A01 fault sweep then found a second case the audit missed: when the
+             first copy of a tombstone pair succeeds and the second fails, ent->tomb moved to
+             the new copy but only one slot of the pair's accounting did, so the next reclaim
+             of the victim would hit the same assert. The first copy is a whole tombstone, so
+             it now takes the pair's accounting even if the redundant copy fails (as Remove
+             does, D97); the step still returns DEVICE. Tests: _SSFFSUTRelocateFaults (each
+             op of the write that relocates "a"), _SSFFSUTFaultSweep (each op of 40 writes and
+             removes over 4 files, 6 sectors). Each failed before its fix.
 
 S02. A transient read failure during Mount drops a healthy file for good       MEDIUM PROVED
     Where  : _SSFFSMountIndex 1092, _SSFFSMountResolve 988-1033, _SSFFSIsVersionComplete
@@ -178,7 +187,7 @@ S06. Crafted slot overlapping the slot table: SSF_REQUIRE on Stat               
     Fix    : In MountLayout treat a slot whose data overlaps [header region, end of slot k]
              as lost (isLost), or clamp _SSFFSRoom at 0 in _SSFFSActiveRoom.
 
-S07. Sequence saturation silently loses writes; D24's bound is config-dependent   LOW PROVED
+S07. Sequence saturation silently loses writes; D24's bound is config-dependent LOW PROVED FIXED
     Where  : _SSFFSMountLayout 852-856, 869; WriteFile 2747-2748; Remove 2889-2890; D24
     Defect : nextSequence stops at 0xFFFFFFFF. From then on every write and tombstone gets
              the same sequence. Mount marks two versions with the same sequence as bad
@@ -196,6 +205,8 @@ S07. Sequence saturation silently loses writes; D24's bound is config-dependent 
     Fix    : Decision needed: fail writes and removes once nextSequence reaches the ceiling
              (a new outcome or DEVICE, telling the app to reformat), and/or a compile-time
              bound on SSF_FS_MAX_SECTORS x SSF_FS_SECTOR_SIZE, and/or document the limit.
+    Fixed  : 2026-12-10 (plan A00, 0f992f2). 64-bit sequence; 2^64 - 1 is never written, and
+             at that point WriteFile and Remove fail DEVICE with no flash activity.
 
 ===============================================================================
 INFO

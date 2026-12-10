@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. Full suites only when asked. The ssffs test budget may rise if a
           test needs it. Every fix except A00 keeps the on-flash format. Step numbers never change;
           done steps are marked in place.
-Status  : A00 done (uncommitted). All decisions taken (AD01..AD04). Next step: A01.
+Status  : A00 done (0f992f2), A01 done. Next step: A02.
 
 Decisions (asked one at a time)
 -------------------------------
@@ -51,7 +51,7 @@ Decisions (asked one at a time)
 Steps
 -----
   A00  S07: 64-bit sequence numbers (AD02). Before A01. Format version stays 1.
-       DONE 2026-12-10 (uncommitted). Result:
+       DONE 2026-12-10 (0f992f2). Result:
        - Tests: _SSFFSUTSlotCodec (43-byte pinned image, independently derived with zlib
          CRC-32, which reproduces the old pin; round trips past 2^32; offsets moved),
          new _SSFFSUTSequence64 (past 2^32; ceiling at 2^64 - 2; crafted record at
@@ -114,6 +114,19 @@ Steps
              WriteFile/Remove returns: "or the sequence space is used up: read the files,
              format"; fs_plan.txt D24 and D74 amended (64-bit, why, the ceiling rule).
   A01  S01: relocation program failure leaves the index on the failed copy (HIGH).
+       DONE 2026-12-10. Result:
+       - Tests: _SSFFSUTRelocateFaults (focused) and _SSFFSUTFaultSweep (AD04 sweep), run
+         after _SSFFSUTReclaimFaults. The focused test failed at _SSFFSCheckForTest; with
+         that fixed, the sweep failed on live bytes at step 31 op 14 (tombstone pair, below).
+       - Fix 1: _SSFFSCopyRecord copies to a local location and writes *locOut only on OK
+         (all callers covered, not only the current-extent loop).
+       - Fix 2 (new, not in the audit): tombstone pair relocation. First copy OK, second
+         failed -> ent->tomb moved but only one slot of live accounting did (the next
+         reclaim of the victim would assert). The first copy now takes the pair's
+         accounting; the step still returns DEVICE.
+       - ssffs-p1 9.5 s (unchanged); namecheck ssffs clean; no new names flagged in tests.
+       - Not run: main binary (PU 16, full suite), cross builds. Flash/stack not remeasured
+         (a few lines).
        Test: snapshot a volume whose next write of "b" relocates "a"; for each op k of
        that write, SSFFSSimFailAt(k); on DEVICE: _SSFFSCheckForTest passes, ReadFile("a")
        is intact, further writes succeed, remount agrees. Fails today (CORRUPT, then the

@@ -5211,6 +5211,209 @@ static void _SSFFSUTModel(void)
     _SSFFSUTModelRun(1500u, 3u, 0x27d4eb2ful, 2u, true);
 }
 
+#define SSF_FS_UT_RELOC_SECTORS (4u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a device failure at each op of a write whose lazy reclaim relocates another file   */
+/* (audit S01): DEVICE, the index still on the intact records, the moved file and the old        */
+/* version of the written one readable, a retry and later writes succeed, Mount agrees.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTRelocateFaults(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSLoc_t loc;
+    const SSFFSEntry_t *ent;
+    uint64_t programs;
+    uint64_t erases;
+    uint64_t programs2;
+    uint64_t erases2;
+    uint32_t ops;
+    uint32_t k;
+    uint32_t failed = 0;
+    uint8_t j;
+    uint8_t x;
+
+    /* Rewrite "b" until the next rewrite relocates "a"; snapshot the volume before it */
+    _SSFFSUTFresh(&vol, SSF_FS_UT_RELOC_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+    for (j = 2; ; j++)
+    {
+        SSF_ASSERT(j < 200u);
+        SSFFSUnmount(&vol);
+        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+        _SSFFSUTRestoreN(&vol, SSF_FS_UT_RELOC_SECTORS);
+        loc = _SSFFSUTEntry(&vol, "a")->current.ext[0];
+        _SSFFSUTOps(&programs, &erases);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 600, j, SSF_FS_OUTCOME_OK));
+        _SSFFSUTOps(&programs2, &erases2);
+        ent = _SSFFSUTEntry(&vol, "a");
+        if ((j > 2u) && ((ent->current.ext[0].sector != loc.sector) ||
+                         (ent->current.ext[0].slot != loc.slot))) break;
+    }
+    ops = (uint32_t)((programs2 - programs) + (erases2 - erases));
+    SSFFSUnmount(&vol);
+
+    /* Device failure at each op of that write */
+    for (k = 0; k < ops; k++)
+    {
+        _SSFFSUTRestoreN(&vol, SSF_FS_UT_RELOC_SECTORS);
+        SSFFSSimFailAt(&_ssfFSUTSim, k);
+        outcome = SSF_FS_OUTCOME_MAX;
+        if (SSFFSWriteFile(&vol, "b", _SSFFSUTPattern(600, j), 600, &outcome) == false)
+        {
+            SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+            failed++;
+            SSF_ASSERT(_SSFFSCheckForTest(&vol));
+            _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+            _SSFFSUTCheckRead(&vol, "b", 600, (uint8_t)(j - 1u), SSF_FS_OUTCOME_OK);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 600, j, SSF_FS_OUTCOME_OK));
+        }
+        else SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+        SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
+
+        /* Later writes reclaim the victim again */
+        for (x = 0; x < 6u; x++)
+        {
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 600, (uint8_t)(j + 1u + x), SSF_FS_OUTCOME_OK));
+            _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+        }
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "b", 600, (uint8_t)(j + 6u), SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+
+    /* The relocation's own programs were among the failed ops */
+    SSF_ASSERT((ops > 4u) && (failed > 4u));
+}
+
+#define SSF_FS_UT_SWEEP_SECTORS (6u)
+#define SSF_FS_UT_SWEEP_FILES (4u)
+#define SSF_FS_UT_SWEEP_STEPS (40u)
+
+typedef struct
+{
+    bool isPresent[SSF_FS_UT_SWEEP_FILES];
+    uint16_t len[SSF_FS_UT_SWEEP_FILES];
+    uint8_t seed[SSF_FS_UT_SWEEP_FILES];
+} SSFFSUTSweepModel_t;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts every file of the sweep volume matches m.                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTSweepCheck(SSFFSVol_t *vol, const SSFFSUTSweepModel_t *m)
+{
+    char name[3] = { 's', '0', 0 };
+    uint8_t f;
+
+    SSF_ASSERT(_SSFFSCheckForTest(vol));
+    for (f = 0; f < SSF_FS_UT_SWEEP_FILES; f++)
+    {
+        name[1] = (char)('0' + f);
+        if (m->isPresent[f])
+        { _SSFFSUTCheckRead(vol, name, m->len[f], m->seed[f], SSF_FS_OUTCOME_OK); }
+        else _SSFFSUTCheckAbsent(vol, name);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Runs sweep step s on vol (a write or a remove of one file); returns its result and outcome,   */
+/* and applies it to *mOut when it succeeds.                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSUTSweepStep(SSFFSVol_t *vol, uint8_t s, SSFFSUTSweepModel_t *mOut,
+                              SSFFSOutcome_t *outcome)
+{
+    static const uint16_t lens[] = { 40, 700, 1500, 300, 2600, 90, 1100 };
+    char name[3] = { 's', '0', 0 };
+    uint8_t f = (uint8_t)(s % SSF_FS_UT_SWEEP_FILES);
+    uint16_t len = lens[s % (sizeof(lens) / sizeof(lens[0]))];
+    bool result;
+
+    name[1] = (char)('0' + f);
+    *outcome = SSF_FS_OUTCOME_MAX;
+    if ((s % 7u) == 6u)
+    {
+        result = SSFFSRemove(vol, name, outcome);
+        if (result) mOut->isPresent[f] = false;
+    }
+    else
+    {
+        result = SSFFSWriteFile(vol, name, _SSFFSUTPattern(len, s), len, outcome);
+        if (result)
+        {
+            mOut->isPresent[f] = true;
+            mOut->len[f] = len;
+            mOut->seed[f] = s;
+        }
+    }
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a device failure at every op of every step of a write/remove workload (AD04): on  */
+/* failure the volume is consistent and unchanged, the step retried succeeds, Mount agrees.       */
+/* Covers relocation of current extents and tombstone pairs, release steps and erases.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFaultSweep(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSUTSweepModel_t m;
+    SSFFSUTSweepModel_t after;
+    uint64_t programs;
+    uint64_t erases;
+    uint64_t programs2;
+    uint64_t erases2;
+    uint32_t ops;
+    uint32_t k;
+    uint32_t failed = 0;
+    uint8_t s;
+
+    memset(&m, 0, sizeof(m));
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SWEEP_SECTORS);
+    for (s = 0; s < SSF_FS_UT_SWEEP_STEPS; s++)
+    {
+        /* The step's op count, from a clean run */
+        SSFFSUnmount(&vol);
+        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+        _SSFFSUTRestoreN(&vol, SSF_FS_UT_SWEEP_SECTORS);
+        _SSFFSUTOps(&programs, &erases);
+        after = m;
+        SSF_ASSERT(_SSFFSUTSweepStep(&vol, s, &after, &outcome));
+        _SSFFSUTOps(&programs2, &erases2);
+        ops = (uint32_t)((programs2 - programs) + (erases2 - erases));
+        SSFFSUnmount(&vol);
+
+        /* A failure at each of them */
+        for (k = 0; k < ops; k++)
+        {
+            _SSFFSUTRestoreN(&vol, SSF_FS_UT_SWEEP_SECTORS);
+            SSFFSSimFailAt(&_ssfFSUTSim, k);
+            after = m;
+            if (_SSFFSUTSweepStep(&vol, s, &after, &outcome) == false)
+            {
+                SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+                failed++;
+                _SSFFSUTSweepCheck(&vol, &m);
+                SSF_ASSERT(_SSFFSUTSweepStep(&vol, s, &after, &outcome));
+            }
+            SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
+            _SSFFSUTSweepCheck(&vol, &after);
+            _SSFFSUTRemount(&vol);
+            _SSFFSUTSweepCheck(&vol, &after);
+            SSFFSUnmount(&vol);
+        }
+
+        /* Then the step for real */
+        _SSFFSUTRestoreN(&vol, SSF_FS_UT_SWEEP_SECTORS);
+        SSF_ASSERT(_SSFFSUTSweepStep(&vol, s, &m, &outcome));
+        _SSFFSUTSweepCheck(&vol, &m);
+    }
+    SSFFSUnmount(&vol);
+    SSF_ASSERT(failed > 100u);
+}
+
 #define SSF_FS_UT_SEQ_MAX (0xffffffffffffffffull)
 
 /* --------------------------------------------------------------------------------------------- */
@@ -5348,6 +5551,8 @@ void SSFFSUnitTest(void)
 #if SSF_FS_UT_STD
     _SSFFSUTReclaimRelease();
     _SSFFSUTReclaimFaults();
+    _SSFFSUTRelocateFaults();
+    _SSFFSUTFaultSweep();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_WORK_64
     _SSFFSUTReclaimCuts();

@@ -2167,13 +2167,15 @@ static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Copies live record (slot k of victim v) verbatim to dest (D27, D89); *locOut gets the copy.   */
+/* Copies live record (slot k of victim v) verbatim to dest (D27, D89); *locOut gets the copy,   */
+/* and is left unchanged on failure, so an index entry passed in keeps the intact source (S01). */
 /* Returns OK, DEVICE (program failure), or CORRUPT if the source cannot be read.               */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, uint16_t dest,
                                        SSFFSLoc_t *locOut)
 {
     SSFFSSlot_t slot;
+    SSFFSLoc_t copyLoc;
     uint32_t crc = SSF_CRC32_INITIAL;
 
     SSF_REQUIRE((vol != NULL) && (locOut != NULL));
@@ -2187,8 +2189,9 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
     slot.flags = (uint8_t)((slot.flags & (uint8_t)~SSF_FS_SLOT_FLAG_GEN_MASK) |
                            ((slot.flags + SSF_FS_SLOT_FLAG_GEN_ONE) & SSF_FS_SLOT_FLAG_GEN_MASK));
     if ((_SSFFSOpenSector(vol, dest) == false) ||
-        (_SSFFSWriteExtent(vol, dest, &slot, NULL, SSF_FS_SECTOR_OFFSET(v) + slot.offset, locOut) ==
-         false)) return SSF_FS_OUTCOME_DEVICE;
+        (_SSFFSWriteExtent(vol, dest, &slot, NULL, SSF_FS_SECTOR_OFFSET(v) + slot.offset,
+                           &copyLoc) == false)) return SSF_FS_OUTCOME_DEVICE;
+    *locOut = copyLoc;
     _SSFFSMoveLive(vol, v, dest, SSF_FS_SLOT_REGION +
                    (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) ?
                     SSF_FS_ROUND_UP_PU((uint32_t)slot.length) : 0u));
@@ -2243,8 +2246,13 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
                 result = _SSFFSCopyRecord(vol, v, ent->tomb.slot, step.dest, &tombLoc);
                 if (result == SSF_FS_OUTCOME_OK)
                 {
-                    result = _SSFFSCopyRecord(vol, v, ent->tomb.slot, step.dest, &copyLoc);
+                    /* The first copy is a whole tombstone: it takes the pair's accounting even */
+                    /* if its redundant copy fails, as in Remove (D97, audit S01)               */
+                    copyLoc = ent->tomb;
                     ent->tomb = tombLoc;
+                    result = _SSFFSCopyRecord(vol, v, copyLoc.slot, step.dest, &copyLoc);
+                    if (result != SSF_FS_OUTCOME_OK)
+                    { _SSFFSMoveLive(vol, v, step.dest, SSF_FS_SLOT_REGION); }
                 }
                 if (result == SSF_FS_OUTCOME_CORRUPT) sec->state = SSF_FS_SECTOR_EXCLUDED;
                 if (result != SSF_FS_OUTCOME_OK) return SSF_FS_OUTCOME_DEVICE;

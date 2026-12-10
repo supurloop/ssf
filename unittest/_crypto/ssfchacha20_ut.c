@@ -678,10 +678,10 @@ void SSFChaCha20UnitTest(void)
         uint8_t ct[100];
 
         memset(wPt, 0x33, sizeof(wPt));
-        _SSFChaCha20ScrubTestHook = _ScrubCheck;
+        _ssfchacha20ScrubTestHook = _ScrubCheck;
         SSFChaCha20Encrypt(wPt, sizeof(wPt), wKey, sizeof(wKey), wNonce, sizeof(wNonce), 1u, ct,
                            sizeof(ct));
-        _SSFChaCha20ScrubTestHook = NULL;
+        _ssfchacha20ScrubTestHook = NULL;
         SSF_ASSERT(_scrubCalls == 2u);
         SSF_ASSERT(_scrubDirty == 0u);
     }

@@ -39,9 +39,9 @@
 
 #if SSF_CONFIG_CHACHA20_UNIT_TEST == 1
 /* Test-only hook fired after each secret local is wiped; NULL in production. */
-void (*_SSFChaCha20ScrubTestHook)(const void *buf, size_t len) = NULL;
+void (*_ssfchacha20ScrubTestHook)(const void *buf, size_t len) = NULL;
 #define _SSF_CHACHA20_SCRUB_HOOK(b) \
-    do { if (_SSFChaCha20ScrubTestHook != NULL) { _SSFChaCha20ScrubTestHook((b), sizeof(b)); } } \
+    do { if (_ssfchacha20ScrubTestHook != NULL) { _ssfchacha20ScrubTestHook((b), sizeof(b)); } } \
     while (0)
 #else
 #define _SSF_CHACHA20_SCRUB_HOOK(b) do { } while (0)
@@ -63,13 +63,14 @@ void (*_SSFChaCha20ScrubTestHook)(const void *buf, size_t len) = NULL;
 /* --------------------------------------------------------------------------------------------- */
 /* Generates one 64-byte ChaCha20 keystream block (RFC 7539 Section 2.3).                        */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFChaCha20Block(const uint32_t *input, size_t inputLen, uint8_t *out, size_t outSize)
+static void _SSFChaCha20Block(const uint32_t *input, size_t inputLen, uint8_t *blockOut,
+                              size_t blockSize)
 {
     uint32_t x[16];
     uint32_t i;
 
     SSF_REQUIRE(inputLen == (sizeof(uint32_t) * 16u));
-    SSF_REQUIRE(outSize >= SSF_CHACHA20_BLOCK_SIZE);
+    SSF_REQUIRE(blockSize >= SSF_CHACHA20_BLOCK_SIZE);
 
     memcpy(x, input, sizeof(uint32_t) * 16);
 
@@ -91,7 +92,7 @@ static void _SSFChaCha20Block(const uint32_t *input, size_t inputLen, uint8_t *o
     /* Add initial state */
     for (i = 0; i < 16; i++)
     {
-        SSF_PUTU32LE(&out[i * 4], x[i] + input[i]);
+        SSF_PUTU32LE(&blockOut[i * 4], x[i] + input[i]);
     }
     SSFCryptSecureZero(x, sizeof(x));
     _SSF_CHACHA20_SCRUB_HOOK(x);
@@ -101,7 +102,7 @@ static void _SSFChaCha20Block(const uint32_t *input, size_t inputLen, uint8_t *o
 /* Encrypts (or decrypts) data with ChaCha20 (RFC 7539 Section 2.4).                             */
 /* --------------------------------------------------------------------------------------------- */
 void SSFChaCha20Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *key, size_t keyLen,
-                        const uint8_t *nonce, size_t nonceLen, uint32_t counter, uint8_t *ct,
+                        const uint8_t *nonce, size_t nonceLen, uint32_t counter, uint8_t *ctOut,
                         size_t ctSize)
 {
     uint32_t state[16];
@@ -122,7 +123,7 @@ void SSFChaCha20Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *key, siz
     if (ptLen == 0) return;
 
     SSF_REQUIRE(pt != NULL);
-    SSF_REQUIRE(ct != NULL);
+    SSF_REQUIRE(ctOut != NULL);
 
     /* Initialize state: constants || key || counter || nonce (RFC 7539 Section 2.3) */
     state[0] = 0x61707865u; /* "expa" */
@@ -152,7 +153,7 @@ void SSFChaCha20Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *key, siz
 
         for (i = 0; i < (uint32_t)remaining; i++)
         {
-            ct[pos + i] = pt[pos + i] ^ block[i];
+            ctOut[pos + i] = pt[pos + i] ^ block[i];
         }
 
         state[12]++;

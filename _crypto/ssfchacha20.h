@@ -51,7 +51,7 @@ extern "C" {
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFChaCha20Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *key, size_t keyLen,
-                        const uint8_t *nonce, size_t nonceLen, uint32_t counter, uint8_t *ct,
+                        const uint8_t *nonce, size_t nonceLen, uint32_t counter, uint8_t *ctOut,
                         size_t ctSize);
 
 #define SSFChaCha20Decrypt SSFChaCha20Encrypt
@@ -60,7 +60,7 @@ void SSFChaCha20Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *key, siz
 void SSFChaCha20UnitTest(void);
 
 /* Test-only hook fired after each secret local is wiped. */
-extern void (*_SSFChaCha20ScrubTestHook)(const void *buf, size_t len);
+extern void (*_ssfchacha20ScrubTestHook)(const void *buf, size_t len);
 #endif /* SSF_CONFIG_CHACHA20_UNIT_TEST */
 
 #ifdef __cplusplus

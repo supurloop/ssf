@@ -55,7 +55,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFChaCha20Encrypt(pt, ptLen, key, keyLen, nonce, nonceLen, counter, ct, ctSize)`](#ssfchacha20encrypt) | Encrypt (XOR with keystream) |
+| [`void SSFChaCha20Encrypt(pt, ptLen, key, keyLen, nonce, nonceLen, counter, ctOut, ctSize)`](#ssfchacha20encrypt) | Encrypt (XOR with keystream) |
 | [`SSFChaCha20Decrypt(...)`](#ssfchacha20decrypt) | Decrypt; alias of `SSFChaCha20Encrypt` |
 
 ### Definitions
@@ -79,11 +79,11 @@ void SSFChaCha20Encrypt(const uint8_t *pt, size_t ptLen,
                         const uint8_t *key, size_t keyLen,
                         const uint8_t *nonce, size_t nonceLen,
                         uint32_t counter,
-                        uint8_t *ct, size_t ctSize);
+                        uint8_t *ctOut, size_t ctSize);
 ```
 
 XORs `ptLen` bytes of `pt` with the keystream for `(key, nonce)` starting at block `counter`,
-writing `ct`.
+writing `ctOut`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -94,8 +94,8 @@ writing `ct`.
 | `nonce` | in | `const uint8_t *` | Nonce, unique per key. Non-`NULL`. |
 | `nonceLen` | in | `size_t` | Must equal [`SSF_CHACHA20_NONCE_SIZE`](#ssf-chacha20-nonce-size) |
 | `counter` | in | `uint32_t` | First block number: usually `0`; `1` for the body in ChaCha20-Poly1305 (block 0 makes the Poly1305 key) |
-| `ct` | out | `uint8_t *` | Ciphertext. May equal `pt` (in place); partial overlap is not allowed. May be `NULL` if `ptLen` is `0`. |
-| `ctSize` | in | `size_t` | Size of `ct`. `>= ptLen`; bytes past `ptLen` are untouched. |
+| `ctOut` | out | `uint8_t *` | Ciphertext. May equal `pt` (in place); partial overlap is not allowed. May be `NULL` if `ptLen` is `0`. |
+| `ctSize` | in | `size_t` | Size of `ctOut`. `>= ptLen`; bytes past `ptLen` are untouched. |
 
 **Returns:** nothing.
 

@@ -112,7 +112,7 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 /* Initializes a session over inner; pass &ws->transport to the client. */
 void SSFNetWSInit(SSFNetWSSession_t *ws, SSFNetTransport_t *inner, SSFCStrIn_t pathStr,
-                  const SSFHTTPHdrField_t *fieldsOpt, uint32_t fieldsOptLen);
+                  const SSFHTTPHdrField_t *fieldsOpt, uint32_t fieldsLen);
 
 /* Closes any connection and wipes the session. */
 void SSFNetWSDeInit(SSFNetWSSession_t *ws);

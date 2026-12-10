@@ -99,7 +99,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |---|---|
-| [`void SSFNetWSInit(ws, inner, pathStr, fieldsOpt, fieldsOptLen)`](#ssfnetwsinit) | Initialize a session over an inner transport |
+| [`void SSFNetWSInit(ws, inner, pathStr, fieldsOpt, fieldsLen)`](#ssfnetwsinit) | Initialize a session over an inner transport |
 | [`void SSFNetWSDeInit(ws)`](#ssfnetwsdeinit) | Close and wipe the session |
 | [`SSFNetWSState_t SSFNetWSGetState(ws)`](#ssfnetwsgetstate) | Connection state |
 
@@ -115,7 +115,7 @@ The transport operations are `ws->transport`, per [`ssfnet.h`](../../_net/ssfnet
 
 ```c
 void SSFNetWSInit(SSFNetWSSession_t *ws, SSFNetTransport_t *inner, SSFCStrIn_t pathStr,
-                  const SSFHTTPHdrField_t *fieldsOpt, uint32_t fieldsOptLen);
+                  const SSFHTTPHdrField_t *fieldsOpt, uint32_t fieldsLen);
 ```
 
 Initializes a session over `inner`. Pass `&ws->transport` to the client.
@@ -125,8 +125,8 @@ Initializes a session over `inner`. Pass `&ws->transport` to the client.
 | `ws` | out | `SSFNetWSSession_t *` | Session, not initialized. Non-`NULL`. |
 | `inner` | in | `SSFNetTransport_t *` | Inner transport, all six operations set. Must outlive `ws`. |
 | `pathStr` | in | `SSFCStrIn_t` | Request target, such as `"/mqtt"`, optionally with a query. Non-`NULL`. |
-| `fieldsOpt` | in | `const SSFHTTPHdrField_t *` | Extra request fields, such as `Authorization`; may be `NULL` if `fieldsOptLen` is `0`. Not `Host`, `Upgrade`, `Connection`, `Content-Length`, `Transfer-Encoding` or `Sec-WebSocket-*` (any case). |
-| `fieldsOptLen` | in | `uint32_t` | Number of extra fields |
+| `fieldsOpt` | in | `const SSFHTTPHdrField_t *` | Extra request fields, such as `Authorization`; may be `NULL` if `fieldsLen` is `0`. Not `Host`, `Upgrade`, `Connection`, `Content-Length`, `Transfer-Encoding` or `Sec-WebSocket-*` (any case). |
+| `fieldsLen` | in | `uint32_t` | Number of extra fields |
 
 Strings are app owned, must stay valid, and are checked by each `open()`.
 

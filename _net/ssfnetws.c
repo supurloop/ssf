@@ -702,7 +702,7 @@ static SSFNetIOResult_t _SSFNetWSSend(SSFNetTransport_t *t, const uint8_t *buf, 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns payload bytes from binary and continuation frames, handling control frames.           */
 /* --------------------------------------------------------------------------------------------- */
-static SSFNetIOResult_t _SSFNetWSRecv(SSFNetTransport_t *t, uint8_t *buf, size_t bufSize,
+static SSFNetIOResult_t _SSFNetWSRecv(SSFNetTransport_t *t, uint8_t *bufOut, size_t bufSize,
                                       size_t *gotOut)
 {
     SSFNetWSSession_t *ws;
@@ -710,7 +710,7 @@ static SSFNetIOResult_t _SSFNetWSRecv(SSFNetTransport_t *t, uint8_t *buf, size_t
     size_t got = 0;
     uint32_t reads = 0;
 
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(bufSize > 0);
     SSF_REQUIRE(gotOut != NULL);
     ws = _SSFNetWSSelf(t);
@@ -769,7 +769,7 @@ static SSFNetIOResult_t _SSFNetWSRecv(SSFNetTransport_t *t, uint8_t *buf, size_t
         {
             /* No, copy its payload to the caller */
             if (n > (bufSize - got)) n = bufSize - got;
-            memcpy(&buf[got], &ws->hsBuf[ws->hsPos], n);
+            memcpy(&bufOut[got], &ws->hsBuf[ws->hsPos], n);
             got += n;
         }
         ws->hsPos += n;
@@ -843,7 +843,7 @@ static void _SSFNetWSClose(SSFNetTransport_t *t)
 /* Initializes a WebSocket session over inner.                                                   */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNetWSInit(SSFNetWSSession_t *ws, SSFNetTransport_t *inner, SSFCStrIn_t pathStr,
-                  const SSFHTTPHdrField_t *fieldsOpt, uint32_t fieldsOptLen)
+                  const SSFHTTPHdrField_t *fieldsOpt, uint32_t fieldsLen)
 {
     SSF_REQUIRE(ws != NULL);
     SSF_REQUIRE(ws->magic != SSF_NETWS_MAGIC);
@@ -855,7 +855,7 @@ void SSFNetWSInit(SSFNetWSSession_t *ws, SSFNetTransport_t *inner, SSFCStrIn_t p
     SSF_REQUIRE(inner->shutdown != NULL);
     SSF_REQUIRE(inner->close != NULL);
     SSF_REQUIRE(pathStr != NULL);
-    SSF_REQUIRE((fieldsOpt != NULL) || (fieldsOptLen == 0));
+    SSF_REQUIRE((fieldsOpt != NULL) || (fieldsLen == 0));
 
     memset(ws, 0, sizeof(*ws));
     ws->transport.open = _SSFNetWSOpen;
@@ -867,7 +867,7 @@ void SSFNetWSInit(SSFNetWSSession_t *ws, SSFNetTransport_t *inner, SSFCStrIn_t p
     ws->inner = inner;
     ws->path = pathStr;
     ws->fieldsOpt = fieldsOpt;
-    ws->fieldCount = fieldsOptLen;
+    ws->fieldCount = fieldsLen;
     ws->state = SSF_NETWS_STATE_CLOSED;
     ws->magic = SSF_NETWS_MAGIC;
 }

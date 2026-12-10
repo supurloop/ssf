@@ -62,7 +62,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFTLVInit(tlv, buf, bufSize, bufLen)`](#ssftlvinit) | Start encoding or decoding |
 | [`void SSFTLVDeInit(tlv)`](#ssftlvdeinit) | Release a context |
 | [`bool SSFTLVPut(tlv, tag, val, valLen)`](#ssftlvput) | Append a tag/value |
-| [`bool SSFTLVRead(tlv, tag, instance, valOpt, valOptSize, valPtrOpt, valLen)`](#ssftlvread) | Find a tag; copy or point to its value |
+| [`bool SSFTLVRead(tlv, tag, instance, valOutOpt, valSize, valPtrOutOpt, valLenOut)`](#ssftlvread) | Find a tag; copy or point to its value |
 | [`bool SSFTLVGet(tlv, tag, instance, val, valSize, valLen)`](#ssftlvget) | Macro: find a tag, copy its value |
 | [`bool SSFTLVFind(tlv, tag, instance, valPtr, valLen)`](#ssftlvfind) | Macro: find a tag, point to its value |
 
@@ -175,24 +175,24 @@ if (SSFTLVPut(&tlv, TAG_ID,   &id,              1) &&
 ### [↑](#ssftlv--tlv-encoderdecoder) [`bool SSFTLVRead()`](#functions)
 
 ```c
-bool SSFTLVRead(const SSFTLV_t *tlv, SSFTLVVar_t tag, uint16_t instance,
-                uint8_t *valOpt, uint32_t valOptSize, uint8_t **valPtrOpt, SSFTLVVar_t *valLen);
+bool SSFTLVRead(const SSFTLV_t *tlv, SSFTLVVar_t tag, uint16_t instance, uint8_t *valOutOpt,
+                uint32_t valSize, uint8_t **valPtrOutOpt, SSFTLVVar_t *valLenOut);
 ```
 
-Finds the `instance`-th occurrence of `tag` and either copies its value to `valOpt` or points
-`*valPtrOpt` at it in the buffer; pass exactly one.
+Finds the `instance`-th occurrence of `tag` and either copies its value to `valOutOpt` or points
+`*valPtrOutOpt` at it in the buffer; pass exactly one.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `tlv` | in | [`const SSFTLV_t *`](#type-ssftlv-t) | Initialized context. Non-`NULL`. |
 | `tag` | in | [`SSFTLVVar_t`](#type-ssftlvvar-t) | Tag to find |
 | `instance` | in | `uint16_t` | 0-based occurrence |
-| `valOpt` | out | `uint8_t *` | Copy of the value, or `NULL` to use `valPtrOpt` |
-| `valOptSize` | in | `uint32_t` | Size of `valOpt`; `0` if `valOpt` is `NULL` |
-| `valPtrOpt` | out | `uint8_t **` | Pointer to the value in the buffer (read-only use), or `NULL` to use `valOpt` |
-| `valLen` | out | [`SSFTLVVar_t *`](#type-ssftlvvar-t) | Value length. Non-`NULL`. |
+| `valOutOpt` | out | `uint8_t *` | Copy of the value, or `NULL` to use `valPtrOutOpt` |
+| `valSize` | in | `uint32_t` | Size of `valOutOpt`; `0` if `valOutOpt` is `NULL` |
+| `valPtrOutOpt` | out | `uint8_t **` | Pointer to the value in the buffer (read-only use), or `NULL` to use `valOutOpt` |
+| `valLenOut` | out | [`SSFTLVVar_t *`](#type-ssftlvvar-t) | Value length. Non-`NULL`. |
 
-**Returns:** `true` if found and output; `false` if not found or `valOptSize` is too small.
+**Returns:** `true` if found and output; `false` if not found or `valSize` is too small.
 
 <!-- doccheck: body -->
 ```c

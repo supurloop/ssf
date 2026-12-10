@@ -160,10 +160,10 @@ bool SSFTLVPut(SSFTLV_t *tlv, SSFTLVVar_t tag, const uint8_t *val, SSFTLVVar_t v
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if val and valLen contain desired TLV instance, else false.                      */
+/* Returns true if val and valLenOut contain desired TLV instance, else false.                   */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFTLVRead(const SSFTLV_t *tlv, SSFTLVVar_t tag, uint16_t instance, uint8_t *valOpt,
-                uint32_t valOptSize, uint8_t **valPtrOpt, SSFTLVVar_t *valLen)
+bool SSFTLVRead(const SSFTLV_t *tlv, SSFTLVVar_t tag, uint16_t instance, uint8_t *valOutOpt,
+                uint32_t valSize, uint8_t **valPtrOutOpt, SSFTLVVar_t *valLenOut)
 {
     uint32_t remaining;
     SSFTLVVar_t curTag;
@@ -174,9 +174,9 @@ bool SSFTLVRead(const SSFTLV_t *tlv, SSFTLVVar_t tag, uint16_t instance, uint8_t
 
     SSF_REQUIRE(tlv != NULL);
     SSF_REQUIRE(tlv->magic == _SSF_TLV_MAGIC);
-    SSF_REQUIRE(((valOpt != NULL) && (valPtrOpt == NULL)) ||
-                ((valOpt == NULL) && (valOptSize == 0) && (valPtrOpt != NULL)));
-    SSF_REQUIRE(valLen != NULL);
+    SSF_REQUIRE(((valOutOpt != NULL) && (valPtrOutOpt == NULL)) ||
+                ((valOutOpt == NULL) && (valSize == 0) && (valPtrOutOpt != NULL)));
+    SSF_REQUIRE(valLenOut != NULL);
 
 #if SSF_TLV_ENABLE_FIXED_MODE == 0
     SSF_REQUIRE(tag < 1073741824ul);
@@ -227,22 +227,22 @@ bool SSFTLVRead(const SSFTLV_t *tlv, SSFTLVVar_t tag, uint16_t instance, uint8_t
             if (instance == 0)
             {
                 /* Yes, copy to user val buffer? */
-                if (valOpt != NULL)
+                if (valOutOpt != NULL)
                 {
                     /* Yes, stop if val is too small for the data */
-                    if (curLen > valOptSize) break;
+                    if (curLen > valSize) break;
 
                     /* Copy data to user val */
-                    memcpy(valOpt, &tlv->buf[index], curLen);
+                    memcpy(valOutOpt, &tlv->buf[index], curLen);
                 }
                 else
                 {
                     /* No, set user pointer to value */
-                    *valPtrOpt = &tlv->buf[index];
+                    *valPtrOutOpt = &tlv->buf[index];
                 }
 
                 /* Pass back value length */
-                *valLen = curLen;
+                *valLenOut = curLen;
                 return true;
             }
             else

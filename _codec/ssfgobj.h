@@ -65,7 +65,7 @@ typedef enum
 typedef struct
 {
     SSFLLItem_t item;
-    char *labelCStr;
+    char *labelStr;
     void *data;
     SSFLL_t children;
     SSFObjType_t dataType;
@@ -89,16 +89,16 @@ bool SSFGObjInit(SSFGObj_t **gobj, uint16_t maxChildren);
 void SSFGObjDeInit(SSFGObj_t **gobj);
 
 /* Object label accessors */
-bool SSFGObjSetLabel(SSFGObj_t *gobj, SSFCStrIn_t labelCStrOpt);
-bool SSFGObjGetLabel(SSFGObj_t *gobj, SSFCStrOut_t labelCStrOut, size_t labelCStrOutSize);
+bool SSFGObjSetLabel(SSFGObj_t *gobj, SSFCStrIn_t labelStrOpt);
+bool SSFGObjGetLabel(SSFGObj_t *gobj, SSFCStrOut_t labelStrOut, size_t labelStrSize);
 
 /* Object value accessors */
 SSFObjType_t SSFGObjGetType(SSFGObj_t *gobj);
 uint16_t SSFGObjGetDepth(SSFGObj_t *gobj);
 size_t SSFGObjGetSize(SSFGObj_t *gobj);
 bool SSFGObjSetNone(SSFGObj_t *gobj);
-bool SSFGObjSetString(SSFGObj_t *gobj, SSFCStrIn_t valueCStr);
-bool SSFGObjGetString(SSFGObj_t *gobj, SSFCStrOut_t valueCStrOut, size_t valueCStrOutSize);
+bool SSFGObjSetString(SSFGObj_t *gobj, SSFCStrIn_t valueStr);
+bool SSFGObjGetString(SSFGObj_t *gobj, SSFCStrOut_t valueStrOut, size_t valueStrSize);
 bool SSFGObjSetInt(SSFGObj_t *gobj, int64_t value);
 bool SSFGObjGetInt(SSFGObj_t *gobj, int64_t *valueOut);
 bool SSFGObjSetUInt(SSFGObj_t *gobj, uint64_t value);
@@ -112,8 +112,8 @@ bool SSFGObjGetBin(SSFGObj_t *gobj, uint8_t *valueOut, size_t valueSize, size_t 
 bool SSFGObjSetNull(SSFGObj_t *gobj);
 bool SSFGObjSetObject(SSFGObj_t *gobj);
 bool SSFGObjSetArray(SSFGObj_t *gobj);
-bool SSFGObjGetObjectLen(SSFGObj_t *gobj, uint32_t *numChildren);
-bool SSFGObjGetArrayLen(SSFGObj_t *gobj, uint32_t *numChildren);
+bool SSFGObjGetObjectLen(SSFGObj_t *gobj, uint32_t *numChildrenOut);
+bool SSFGObjGetArrayLen(SSFGObj_t *gobj, uint32_t *numChildrenOut);
 
 /* Object children accessors */
 bool SSFGObjInsertChild(SSFGObj_t *gobjParent, SSFGObj_t *gobjChild);

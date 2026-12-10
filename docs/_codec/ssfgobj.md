@@ -74,14 +74,14 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |----------|-------------|
 | [`bool SSFGObjInit(gobj, maxChildren)`](#ssfgobjinit) | Allocate a node |
 | [`void SSFGObjDeInit(gobj)`](#ssfgobjdeinit) | Free a node and its children |
-| [`bool SSFGObjSetLabel(gobj, labelCStrOpt)`](#ssfgobjsetlabel) | Set or clear the label |
-| [`bool SSFGObjGetLabel(gobj, labelCStrOut, labelCStrOutSize)`](#ssfgobjgetlabel) | Copy the label |
+| [`bool SSFGObjSetLabel(gobj, labelStrOpt)`](#ssfgobjsetlabel) | Set or clear the label |
+| [`bool SSFGObjGetLabel(gobj, labelStrOut, labelStrSize)`](#ssfgobjgetlabel) | Copy the label |
 | [`SSFObjType_t SSFGObjGetType(gobj)`](#ssfgobjgettype) | Value type |
 | [`uint16_t SSFGObjGetDepth(gobj)`](#ssfgobjgetdepth) | Depth in its tree |
 | [`size_t SSFGObjGetSize(gobj)`](#ssfgobjgetsize) | Value size |
 | [`bool SSFGObjSetNone(gobj)`](#ssfgobjsetnone) | Clear the value |
-| [`bool SSFGObjSetString(gobj, valueCStr)`](#ssfgobjsetstring) | Set a string |
-| [`bool SSFGObjGetString(gobj, valueCStrOut, valueCStrOutSize)`](#ssfgobjgetstring) | Copy the string |
+| [`bool SSFGObjSetString(gobj, valueStr)`](#ssfgobjsetstring) | Set a string |
+| [`bool SSFGObjGetString(gobj, valueStrOut, valueStrSize)`](#ssfgobjgetstring) | Copy the string |
 | [`bool SSFGObjSetInt(gobj, value)`](#ssfgobjsetint) | Set an `int64_t` |
 | [`bool SSFGObjGetInt(gobj, valueOut)`](#ssfgobjgetint) | Get the `int64_t` |
 | [`bool SSFGObjSetUInt(gobj, value)`](#ssfgobjsetuint) | Set a `uint64_t` |
@@ -192,15 +192,15 @@ SSFGObjDeInit(&g);
 ### [↑](#ssfgobj--generic-object-beta) [`bool SSFGObjSetLabel()`](#functions)
 
 ```c
-bool SSFGObjSetLabel(SSFGObj_t *gobj, SSFCStrIn_t labelCStrOpt);
+bool SSFGObjSetLabel(SSFGObj_t *gobj, SSFCStrIn_t labelStrOpt);
 ```
 
-Copies `labelCStrOpt` as the label, or clears it if `NULL`.
+Copies `labelStrOpt` as the label, or clears it if `NULL`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `gobj` | in | [`SSFGObj_t *`](#type-ssfgobj-t) | Node. Non-`NULL`. |
-| `labelCStrOpt` | in | `SSFCStrIn_t` | Label, or `NULL` to clear |
+| `labelStrOpt` | in | `SSFCStrIn_t` | Label, or `NULL` to clear |
 
 **Returns:** `true` on success; `false` if allocation failed.
 
@@ -225,14 +225,14 @@ SSFGObjDeInit(&g);
 ### [↑](#ssfgobj--generic-object-beta) [`bool SSFGObjGetLabel()`](#functions)
 
 ```c
-bool SSFGObjGetLabel(SSFGObj_t *gobj, SSFCStrOut_t labelCStrOut, size_t labelCStrOutSize);
+bool SSFGObjGetLabel(SSFGObj_t *gobj, SSFCStrOut_t labelStrOut, size_t labelStrSize);
 ```
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `gobj` | in | [`SSFGObj_t *`](#type-ssfgobj-t) | Node. Non-`NULL`. |
-| `labelCStrOut` | out | `SSFCStrOut_t` | Label. Non-`NULL`. |
-| `labelCStrOutSize` | in | `size_t` | Size of `labelCStrOut`, `≥ strlen(label) + 1` |
+| `labelStrOut` | out | `SSFCStrOut_t` | Label. Non-`NULL`. |
+| `labelStrSize` | in | `size_t` | Size of `labelStrOut`, `≥ strlen(label) + 1` |
 
 **Returns:** `true` on success; `false` if there is no label or it does not fit.
 
@@ -361,15 +361,15 @@ SSFGObjDeInit(&g);
 ### [↑](#ssfgobj--generic-object-beta) [`bool SSFGObjSetString()`](#functions)
 
 ```c
-bool SSFGObjSetString(SSFGObj_t *gobj, SSFCStrIn_t valueCStr);
+bool SSFGObjSetString(SSFGObj_t *gobj, SSFCStrIn_t valueStr);
 ```
 
-Stores a copy of `valueCStr`; type STR.
+Stores a copy of `valueStr`; type STR.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `gobj` | in | [`SSFGObj_t *`](#type-ssfgobj-t) | Node. Non-`NULL`. |
-| `valueCStr` | in | `SSFCStrIn_t` | String. Non-`NULL`. |
+| `valueStr` | in | `SSFCStrIn_t` | String. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` if allocation failed (the node becomes NONE).
 
@@ -393,14 +393,14 @@ SSFGObjDeInit(&g);
 ### [↑](#ssfgobj--generic-object-beta) [`bool SSFGObjGetString()`](#functions)
 
 ```c
-bool SSFGObjGetString(SSFGObj_t *gobj, SSFCStrOut_t valueCStrOut, size_t valueCStrOutSize);
+bool SSFGObjGetString(SSFGObj_t *gobj, SSFCStrOut_t valueStrOut, size_t valueStrSize);
 ```
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `gobj` | in | [`SSFGObj_t *`](#type-ssfgobj-t) | Node. Non-`NULL`. |
-| `valueCStrOut` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
-| `valueCStrOutSize` | in | `size_t` | Size of `valueCStrOut`, `≥ strlen(value) + 1` |
+| `valueStrOut` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
+| `valueStrSize` | in | `size_t` | Size of `valueStrOut`, `≥ strlen(value) + 1` |
 
 **Returns:** `true` on success; `false` if the type is not STR or the string does not fit.
 
@@ -918,13 +918,13 @@ SSFGObjDeInit(&parent);
 ### [↑](#ssfgobj--generic-object-beta) [`bool SSFGObjGetObjectLen()`](#functions)
 
 ```c
-bool SSFGObjGetObjectLen(SSFGObj_t *gobj, uint32_t *numChildren);
+bool SSFGObjGetObjectLen(SSFGObj_t *gobj, uint32_t *numChildrenOut);
 ```
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `gobj` | in | [`SSFGObj_t *`](#type-ssfgobj-t) | Node. Non-`NULL`. |
-| `numChildren` | out | `uint32_t *` | Child count; unchanged on failure. Non-`NULL`. |
+| `numChildrenOut` | out | `uint32_t *` | Child count; unchanged on failure. Non-`NULL`. |
 
 **Returns:** `true` on success (a zero-capacity node reports `0`); `false` if the type is not OBJECT.
 
@@ -956,13 +956,13 @@ SSFGObjDeInit(&obj);
 ### [↑](#ssfgobj--generic-object-beta) [`bool SSFGObjGetArrayLen()`](#functions)
 
 ```c
-bool SSFGObjGetArrayLen(SSFGObj_t *gobj, uint32_t *numChildren);
+bool SSFGObjGetArrayLen(SSFGObj_t *gobj, uint32_t *numChildrenOut);
 ```
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `gobj` | in | [`SSFGObj_t *`](#type-ssfgobj-t) | Node. Non-`NULL`. |
-| `numChildren` | out | `uint32_t *` | Child count; unchanged on failure. Non-`NULL`. |
+| `numChildrenOut` | out | `uint32_t *` | Child count; unchanged on failure. Non-`NULL`. |
 
 **Returns:** `true` on success (a zero-capacity node reports `0`); `false` if the type is not ARRAY.
 

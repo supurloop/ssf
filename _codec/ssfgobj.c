@@ -87,11 +87,11 @@ void SSFGObjDeInit(SSFGObj_t **gobj)
     SSF_ASSERT((*gobj)->depth < SSF_GOBJ_CONFIG_MAX_IN_DEPTH);
 
     /* Is a label allocated? */
-    if ((*gobj)->labelCStr != NULL)
+    if ((*gobj)->labelStr != NULL)
     {
         /* Yes, free it */
-        SSF_FREE((*gobj)->labelCStr);
-        (*gobj)->labelCStr = NULL;
+        SSF_FREE((*gobj)->labelStr);
+        (*gobj)->labelStr = NULL;
 #if SSF_CONFIG_GOBJ_UNIT_TEST == 1
         _ssfgobjTotalDeallocations++;
 #endif
@@ -159,20 +159,20 @@ size_t SSFGObjGetSize(SSFGObj_t *gobj)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if field is set, else false.                                                     */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFGObjSetField(SSFGObj_t *gobj, void **dst, const void *srcOpt, size_t srcSize,
+static bool _SSFGObjSetField(SSFGObj_t *gobj, void **dstInOut, const void *srcOpt, size_t srcSize,
                              SSFObjType_t srcType, bool isLabel)
 {
     SSF_REQUIRE(gobj != NULL);
-    SSF_REQUIRE(dst != NULL);
+    SSF_REQUIRE(dstInOut != NULL);
     SSF_REQUIRE((srcOpt != NULL) || ((srcOpt == NULL) && (srcSize == 0)));
     SSF_REQUIRE((srcType > SSF_OBJ_TYPE_MIN) && (srcType < SSF_OBJ_TYPE_MAX));
 
     /* Is field already allocated? */
-    if (*dst != NULL)
+    if (*dstInOut != NULL)
     {
         /* Yes, free it */
-        SSF_FREE(*dst);
-        *dst = NULL;
+        SSF_FREE(*dstInOut);
+        *dstInOut = NULL;
 #if SSF_CONFIG_GOBJ_UNIT_TEST == 1
         _ssfgobjTotalDeallocations++;
 #endif
@@ -182,10 +182,10 @@ static bool _SSFGObjSetField(SSFGObj_t *gobj, void **dst, const void *srcOpt, si
     if (srcOpt != NULL)
     {
         /* Yes, allocate room to set data to field */
-        *dst = SSF_MALLOC(srcSize);
+        *dstInOut = SSF_MALLOC(srcSize);
 
         /* Did allocation succeed? */
-        if (*dst == NULL)
+        if (*dstInOut == NULL)
         {
             /* No, return failure */
             if (isLabel == false)
@@ -199,7 +199,7 @@ static bool _SSFGObjSetField(SSFGObj_t *gobj, void **dst, const void *srcOpt, si
         _ssfgobjTotalAllocations++;
 #endif
         /* Copy data to field */
-        memcpy(*dst, srcOpt, srcSize);
+        memcpy(*dstInOut, srcOpt, srcSize);
     }
 
     /* Conditionally save the user supplied data type */
@@ -214,30 +214,30 @@ static bool _SSFGObjSetField(SSFGObj_t *gobj, void **dst, const void *srcOpt, si
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the object's label is set, else false.                                        */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFGObjSetLabel(SSFGObj_t *gobj, SSFCStrIn_t labelCStrOpt)
+bool SSFGObjSetLabel(SSFGObj_t *gobj, SSFCStrIn_t labelStrOpt)
 {
     SSF_REQUIRE(gobj != NULL);
 
-    return _SSFGObjSetField(gobj, (void *)&gobj->labelCStr, labelCStrOpt,
-                            (labelCStrOpt == NULL) ? 0 : (strlen(labelCStrOpt) + 1),
+    return _SSFGObjSetField(gobj, (void *)&gobj->labelStr, labelStrOpt,
+                            (labelStrOpt == NULL) ? 0 : (strlen(labelStrOpt) + 1),
                             SSF_OBJ_TYPE_NONE, true);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if C string is copied to user buffer, else false.                                */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFGObjGetLabel(SSFGObj_t *gobj, SSFCStrOut_t labelCStrOut, size_t labelCStrOutSize)
+bool SSFGObjGetLabel(SSFGObj_t *gobj, SSFCStrOut_t labelStrOut, size_t labelStrSize)
 {
     size_t len;
 
     SSF_REQUIRE(gobj != NULL);
-    SSF_REQUIRE(labelCStrOut != NULL);
+    SSF_REQUIRE(labelStrOut != NULL);
 
-    if (gobj->labelCStr == NULL) return false;
-    len = strlen(gobj->labelCStr) + 1;
-    if (len > labelCStrOutSize) return false;
+    if (gobj->labelStr == NULL) return false;
+    len = strlen(gobj->labelStr) + 1;
+    if (len > labelStrSize) return false;
 
-    memcpy(labelCStrOut, gobj->labelCStr, len);
+    memcpy(labelStrOut, gobj->labelStr, len);
     return true;
 }
 
@@ -253,31 +253,31 @@ bool SSFGObjSetNone(SSFGObj_t *gobj)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if data set to string, else false.                                               */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFGObjSetString(SSFGObj_t *gobj, SSFCStrIn_t valueCStr)
+bool SSFGObjSetString(SSFGObj_t *gobj, SSFCStrIn_t valueStr)
 {
     SSF_REQUIRE(gobj != NULL);
-    SSF_REQUIRE(valueCStr != NULL);
+    SSF_REQUIRE(valueStr != NULL);
 
-    return _SSFGObjSetField(gobj, &gobj->data, valueCStr, strlen(valueCStr) + 1, SSF_OBJ_TYPE_STR,
+    return _SSFGObjSetField(gobj, &gobj->data, valueStr, strlen(valueStr) + 1, SSF_OBJ_TYPE_STR,
                             false);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if data is a string and copied to user buffer, else false.                       */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFGObjGetString(SSFGObj_t *gobj, SSFCStrOut_t valueCStrOut, size_t valueCStrOutSize)
+bool SSFGObjGetString(SSFGObj_t *gobj, SSFCStrOut_t valueStrOut, size_t valueStrSize)
 {
     size_t len;
 
     SSF_REQUIRE(gobj != NULL);
-    SSF_REQUIRE(valueCStrOut != NULL);
+    SSF_REQUIRE(valueStrOut != NULL);
 
     if (gobj->dataType != SSF_OBJ_TYPE_STR) return false;
     SSF_ASSERT(gobj->data != NULL);
     len = strlen((char *)gobj->data) + 1;
-    if (len > valueCStrOutSize) return false;
+    if (len > valueStrSize) return false;
 
-    memcpy(valueCStrOut, gobj->data, len);
+    memcpy(valueStrOut, gobj->data, len);
     return true;
 }
 
@@ -430,34 +430,34 @@ bool SSFGObjSetArray(SSFGObj_t *gobj)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true numChildren value set, else false.                                               */
+/* Returns true numChildrenOut value set, else false.                                            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFGObjGetObjectLen(SSFGObj_t *gobj, uint32_t *numChildren)
+bool SSFGObjGetObjectLen(SSFGObj_t *gobj, uint32_t *numChildrenOut)
 {
     SSF_REQUIRE(gobj != NULL);
-    SSF_REQUIRE(numChildren != NULL);
+    SSF_REQUIRE(numChildrenOut != NULL);
 
     if (gobj->dataType == SSF_OBJ_TYPE_OBJECT)
     {
-        if (gobj->children.size == 0) { *numChildren = 0; }
-        else { *numChildren = SSFLLLen(&gobj->children); }
+        if (gobj->children.size == 0) { *numChildrenOut = 0; }
+        else { *numChildrenOut = SSFLLLen(&gobj->children); }
         return true;
     }
     return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true numChildren value set, else false.                                               */
+/* Returns true numChildrenOut value set, else false.                                            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFGObjGetArrayLen(SSFGObj_t *gobj, uint32_t *numChildren)
+bool SSFGObjGetArrayLen(SSFGObj_t *gobj, uint32_t *numChildrenOut)
 {
     SSF_REQUIRE(gobj != NULL);
-    SSF_REQUIRE(numChildren != NULL);
+    SSF_REQUIRE(numChildrenOut != NULL);
 
     if (gobj->dataType == SSF_OBJ_TYPE_ARRAY)
     {
-        if (gobj->children.size == 0) { *numChildren = 0; }
-        else { *numChildren = SSFLLLen(&gobj->children); }
+        if (gobj->children.size == 0) { *numChildrenOut = 0; }
+        else { *numChildrenOut = SSFLLLen(&gobj->children); }
         return true;
     }
     return false;
@@ -607,11 +607,11 @@ static bool _SSFGObjFindPath(SSFGObj_t *gobjRoot, const SSFGPath_t *path, SSFGOb
                 /* Yes, no match unless the child's label equals the next path key */
                 isPathMatch = false;
                 /* Does the child have a label and is the next path entry a member name? */
-                if ((tmp->labelCStr != NULL) && (path[depth].kind == SSF_GPATH_KEY))
+                if ((tmp->labelStr != NULL) && (path[depth].kind == SSF_GPATH_KEY))
                 {
                     /* Yes, compare them */
-                    len = SSF_MIN(strlen(tmp->labelCStr), strlen(path[depth].u.key));
-                    isPathMatch = (strncmp(tmp->labelCStr, path[depth].u.key, len + 1) == 0);
+                    len = SSF_MIN(strlen(tmp->labelStr), strlen(path[depth].u.key));
+                    isPathMatch = (strncmp(tmp->labelStr, path[depth].u.key, len + 1) == 0);
                 }
             }
             /* No, index match? */

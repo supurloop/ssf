@@ -71,10 +71,10 @@ void checkPath(SSFLL_t *path)
     {
         next = SSF_LL_NEXT_ITEM(item);
         pi = (SSFGObjPathItem_t *)item;
-        if (pi->gobj->labelCStr != NULL)
+        if (pi->gobj->labelStr != NULL)
         {
             len = strlen(pathCStr);
-            snprintf(pathCStr + len, sizeof(pathCStr) - len, ".%s", pi->gobj->labelCStr);
+            snprintf(pathCStr + len, sizeof(pathCStr) - len, ".%s", pi->gobj->labelStr);
         }
         if (pi->index >= 0)
         {

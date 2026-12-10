@@ -229,7 +229,7 @@ Always built:
 | [`void SSFMLDSAVerifyBegin(context, p, pk, pkLen, ctxOpt, ctxLen)`](#ssfmldsaverifybegin) | Start verifying a message in pieces |
 | [`void SSFMLDSAUpdate(context, dataOpt, dataLen)`](#ssfmldsaupdate) | Add a piece (verifying or signing) |
 | [`bool SSFMLDSAVerifyEnd(context, pk, pkLen, sig, sigLen)`](#ssfmldsaverifyend) | End a verification |
-| [`void SSFMLDSAMuEnd(context, mu[64])`](#ssfmldsamuend) | End a context by returning mu |
+| [`void SSFMLDSAMuEnd(context, muOut[64])`](#ssfmldsamuend) | End a context by returning mu |
 | [`bool SSFMLDSAVerifyMu(p, pk, pkLen, mu[64], sig, sigLen)`](#ssfmldsaverifymu) | Verify given mu |
 | [`bool SSFMLDSACheckPublicKey(p, pk, pkLen)`](#ssfmldsacheckpublickey) | Check a public key's length |
 | [`void SSFMLDSADeInit(context)`](#ssfmldsadeinit) | Abandon a begun context |
@@ -238,17 +238,17 @@ With `SSF_MLDSA_CONFIG_ENABLE_SIGN` `1`:
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFMLDSAKeyGen(p, pk, pkSize, seed[32])`](#ssfmldsakeygen) | Generate the public key and seed |
-| [`void SSFMLDSAExpandKey(p, seed[32], pkOpt, pkSize, skOpt, skSize)`](#ssfmldsaexpandkey) | Expand a seed to the public and/or expanded secret key |
+| [`bool SSFMLDSAKeyGen(p, pkOut, pkSize, seedOut[32])`](#ssfmldsakeygen) | Generate the public key and seed |
+| [`void SSFMLDSAExpandKey(p, seed[32], pkOutOpt, pkSize, skOutOpt, skSize)`](#ssfmldsaexpandkey) | Expand a seed to the public and/or expanded secret key |
 | [`bool SSFMLDSACheckSecretKey(p, sk, skLen)`](#ssfmldsachecksecretkey) | Check an expanded secret key |
-| [`bool SSFMLDSASign(p, sk, skLen, msgOpt, msgLen, ctxOpt, ctxLen, sig, sigSize)`](#ssfmldsasign) | Sign a whole message, hedged |
-| [`bool SSFMLDSASignDeterministic(p, sk, skLen, msgOpt, msgLen, ctxOpt, ctxLen, sig, sigSize)`](#ssfmldsasigndeterministic) | Sign a whole message, deterministic |
-| [`bool SSFMLDSASignFromSeed(p, seed[32], msgOpt, msgLen, ctxOpt, ctxLen, sig, sigSize)`](#ssfmldsasignfromseed) | Sign a whole message with the seed, hedged |
+| [`bool SSFMLDSASign(p, sk, skLen, msgOpt, msgLen, ctxOpt, ctxLen, sigOut, sigSize)`](#ssfmldsasign) | Sign a whole message, hedged |
+| [`bool SSFMLDSASignDeterministic(p, sk, skLen, msgOpt, msgLen, ctxOpt, ctxLen, sigOut, sigSize)`](#ssfmldsasigndeterministic) | Sign a whole message, deterministic |
+| [`bool SSFMLDSASignFromSeed(p, seed[32], msgOpt, msgLen, ctxOpt, ctxLen, sigOut, sigSize)`](#ssfmldsasignfromseed) | Sign a whole message with the seed, hedged |
 | [`void SSFMLDSASignBegin(context, p, sk, skLen, ctxOpt, ctxLen)`](#ssfmldsasignbegin) | Start signing a message in pieces |
-| [`bool SSFMLDSASignEnd(context, sk, skLen, sig, sigSize)`](#ssfmldsasignend) | End a signature, hedged |
-| [`bool SSFMLDSASignEndDeterministic(context, sk, skLen, sig, sigSize)`](#ssfmldsasignenddeterministic) | End a signature, deterministic |
-| [`bool SSFMLDSASignMu(p, sk, skLen, mu[64], sig, sigSize)`](#ssfmldsasignmu) | Sign mu, hedged |
-| [`bool SSFMLDSASignMuDeterministic(p, sk, skLen, mu[64], sig, sigSize)`](#ssfmldsasignmudeterministic) | Sign mu, deterministic |
+| [`bool SSFMLDSASignEnd(context, sk, skLen, sigOut, sigSize)`](#ssfmldsasignend) | End a signature, hedged |
+| [`bool SSFMLDSASignEndDeterministic(context, sk, skLen, sigOut, sigSize)`](#ssfmldsasignenddeterministic) | End a signature, deterministic |
+| [`bool SSFMLDSASignMu(p, sk, skLen, mu[64], sigOut, sigSize)`](#ssfmldsasignmu) | Sign mu, hedged |
+| [`bool SSFMLDSASignMuDeterministic(p, sk, skLen, mu[64], sigOut, sigSize)`](#ssfmldsasignmudeterministic) | Sign mu, deterministic |
 
 ### Definitions
 
@@ -499,7 +499,7 @@ the one given at Begin.
 
 <!-- doccheck: skip the prototype from ssfmldsa.h, shown for reference -->
 ```c
-void SSFMLDSAMuEnd(SSFMLDSAContext_t *context, uint8_t mu[SSF_MLDSA_MU_SIZE]);
+void SSFMLDSAMuEnd(SSFMLDSAContext_t *context, uint8_t muOut[SSF_MLDSA_MU_SIZE]);
 ```
 
 Ends a context begun for verifying or signing by returning mu, and zeroes the context. Give mu
@@ -509,7 +509,7 @@ on another device, with the key given at Begin.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `context` | in-out | `SSFMLDSAContext_t *` | Begun context; zeroed on return |
-| `mu` | out | `uint8_t[64]` | Message representative |
+| `muOut` | out | `uint8_t[64]` | Message representative |
 
 **Returns:** nothing.
 
@@ -639,8 +639,8 @@ if (transferFailed)
 
 <!-- doccheck: skip the prototype from ssfmldsa.h, shown for reference -->
 ```c
-bool SSFMLDSAKeyGen(SSFMLDSAParam_t p, uint8_t *pk, size_t pkSize,
-                    uint8_t seed[SSF_MLDSA_SEED_SIZE]);
+bool SSFMLDSAKeyGen(SSFMLDSAParam_t p, uint8_t *pkOut, size_t pkSize,
+                    uint8_t seedOut[SSF_MLDSA_SEED_SIZE]);
 ```
 
 Generates a key pair (FIPS 204 Algorithm 1): a seed from `SSFPortGetEntropy()` and its public
@@ -649,11 +649,11 @@ key. Sign with the seed or expand it ([Key forms](#key-forms)).
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `p` | in | `SSFMLDSAParam_t` | Parameter set |
-| `pk` | out | `uint8_t *` | Public key |
-| `pkSize` | in | `size_t` | Size of `pk`; at least the set's public-key size |
-| `seed` | out | `uint8_t[32]` | Seed. Secret: protect it and wipe it when done. |
+| `pkOut` | out | `uint8_t *` | Public key |
+| `pkSize` | in | `size_t` | Size of `pkOut`; at least the set's public-key size |
+| `seedOut` | out | `uint8_t[32]` | Seed. Secret: protect it and wipe it when done. |
 
-**Returns:** `true` on success; `false`, with `pk` and `seed` zeroed, if the entropy source
+**Returns:** `true` on success; `false`, with `pkOut` and `seedOut` zeroed, if the entropy source
 fails.
 
 **Example:**
@@ -682,7 +682,7 @@ else
 <!-- doccheck: skip the prototype from ssfmldsa.h, shown for reference -->
 ```c
 void SSFMLDSAExpandKey(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_SIZE],
-                       uint8_t *pkOpt, size_t pkSize, uint8_t *skOpt, size_t skSize);
+                       uint8_t *pkOutOpt, size_t pkSize, uint8_t *skOutOpt, size_t skSize);
 ```
 
 Expands a seed to its public key, expanded secret key, or both (FIPS 204 Algorithm 6). Also
@@ -692,10 +692,10 @@ recovers a stored seed's public key and imports a seed made elsewhere.
 |-----------|-----------|------|-------------|
 | `p` | in | `SSFMLDSAParam_t` | Parameter set |
 | `seed` | in | `const uint8_t[32]` | Seed |
-| `pkOpt` | out | `uint8_t *` | Public key, or `NULL`. At least one of `pkOpt` and `skOpt` is non-`NULL`. |
-| `pkSize` | in | `size_t` | Size of `pkOpt`; at least the set's public-key size if given |
-| `skOpt` | out | `uint8_t *` | Expanded secret key (secret), or `NULL` |
-| `skSize` | in | `size_t` | Size of `skOpt`; at least the set's secret-key size if given |
+| `pkOutOpt` | out | `uint8_t *` | Public key, or `NULL`. At least one of `pkOutOpt` and `skOutOpt` is non-`NULL`. |
+| `pkSize` | in | `size_t` | Size of `pkOutOpt`; at least the set's public-key size if given |
+| `skOutOpt` | out | `uint8_t *` | Expanded secret key (secret), or `NULL` |
+| `skSize` | in | `size_t` | Size of `skOutOpt`; at least the set's secret-key size if given |
 
 **Returns:** nothing.
 
@@ -755,7 +755,7 @@ if (!SSFMLDSACheckSecretKey(SSF_MLDSA_PARAM_65, importedKey, importedKeyLen))
 <!-- doccheck: skip the prototype from ssfmldsa.h, shown for reference -->
 ```c
 bool SSFMLDSASign(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen, const uint8_t *msgOpt,
-                  size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, uint8_t *sig,
+                  size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, uint8_t *sigOut,
                   size_t sigSize);
 ```
 
@@ -771,10 +771,10 @@ again gives a different, equally valid signature.
 | `msgLen` | in | `size_t` | Message length |
 | `ctxOpt` | in | `const uint8_t *` | Context string |
 | `ctxLen` | in | `size_t` | Context string length, 0 to 255 |
-| `sig` | out | `uint8_t *` | Signature |
-| `sigSize` | in | `size_t` | Size of `sig`; at least the set's signature size |
+| `sigOut` | out | `uint8_t *` | Signature |
+| `sigSize` | in | `size_t` | Size of `sigOut`; at least the set's signature size |
 
-**Returns:** `true` on success; `false`, with `sig` zeroed, for a wrong `skLen` or `ctxLen`, s1
+**Returns:** `true` on success; `false`, with `sigOut` zeroed, for a wrong `skLen` or `ctxLen`, s1
 or s2 out of range, an entropy failure, or (never in practice) the attempt limit.
 
 **Example:**
@@ -802,7 +802,7 @@ if (SSFMLDSASign(SSF_MLDSA_PARAM_65, sk, sizeof(sk), msg, sizeof(msg) - 1u, NULL
 ```c
 bool SSFMLDSASignDeterministic(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
                                const uint8_t *msgOpt, size_t msgLen, const uint8_t *ctxOpt,
-                               size_t ctxLen, uint8_t *sig, size_t sigSize);
+                               size_t ctxLen, uint8_t *sigOut, size_t sigSize);
 ```
 
 As [`SSFMLDSASign()`](#ssfmldsasign), deterministic: no entropy, and the same input always gives
@@ -818,8 +818,8 @@ reproducibility is required ([Notes](#notes)).
 | `msgLen` | in | `size_t` | Message length |
 | `ctxOpt` | in | `const uint8_t *` | Context string |
 | `ctxLen` | in | `size_t` | Context string length, 0 to 255 |
-| `sig` | out | `uint8_t *` | Signature |
-| `sigSize` | in | `size_t` | Size of `sig`; at least the set's signature size |
+| `sigOut` | out | `uint8_t *` | Signature |
+| `sigSize` | in | `size_t` | Size of `sigOut`; at least the set's signature size |
 
 **Returns:** as [`SSFMLDSASign()`](#ssfmldsasign), without the entropy failure.
 
@@ -848,7 +848,7 @@ if (SSFMLDSASignDeterministic(SSF_MLDSA_PARAM_65, sk, sizeof(sk), msg, sizeof(ms
 ```c
 bool SSFMLDSASignFromSeed(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_SIZE],
                           const uint8_t *msgOpt, size_t msgLen, const uint8_t *ctxOpt,
-                          size_t ctxLen, uint8_t *sig, size_t sigSize);
+                          size_t ctxLen, uint8_t *sigOut, size_t sigSize);
 ```
 
 As [`SSFMLDSASign()`](#ssfmldsasign), from the seed: the expanded key is made on the stack, used
@@ -862,10 +862,10 @@ and wiped ([Key forms](#key-forms)). Arguments are checked before the key is mad
 | `msgLen` | in | `size_t` | Message length |
 | `ctxOpt` | in | `const uint8_t *` | Context string |
 | `ctxLen` | in | `size_t` | Context string length, 0 to 255 |
-| `sig` | out | `uint8_t *` | Signature |
-| `sigSize` | in | `size_t` | Size of `sig`; at least the set's signature size |
+| `sigOut` | out | `uint8_t *` | Signature |
+| `sigSize` | in | `size_t` | Size of `sigOut`; at least the set's signature size |
 
-**Returns:** `true` on success; `false`, with `sig` zeroed, for a `ctxLen` over 255, an entropy
+**Returns:** `true` on success; `false`, with `sigOut` zeroed, for a `ctxLen` over 255, an entropy
 failure, or (never in practice) the attempt limit.
 
 **Example:**
@@ -942,7 +942,7 @@ if (SSFMLDSASignEnd(&context, sk, sizeof(sk), sig, sizeof(sig)))
 
 <!-- doccheck: skip the prototype from ssfmldsa.h, shown for reference -->
 ```c
-bool SSFMLDSASignEnd(SSFMLDSAContext_t *context, const uint8_t *sk, size_t skLen, uint8_t *sig,
+bool SSFMLDSASignEnd(SSFMLDSAContext_t *context, const uint8_t *sk, size_t skLen, uint8_t *sigOut,
                      size_t sigSize);
 ```
 
@@ -954,8 +954,8 @@ context.
 | `context` | in-out | `SSFMLDSAContext_t *` | Context begun for signing; zeroed on return |
 | `sk` | in | `const uint8_t *` | The expanded secret key given at Begin |
 | `skLen` | in | `size_t` | Length of `sk` |
-| `sig` | out | `uint8_t *` | Signature |
-| `sigSize` | in | `size_t` | Size of `sig`; at least the set's signature size |
+| `sigOut` | out | `uint8_t *` | Signature |
+| `sigSize` | in | `size_t` | Size of `sigOut`; at least the set's signature size |
 
 **Returns:** as [`SSFMLDSASign()`](#ssfmldsasign), and `false` also for a key that is not the
 one given at Begin.
@@ -971,7 +971,7 @@ one given at Begin.
 <!-- doccheck: skip the prototype from ssfmldsa.h, shown for reference -->
 ```c
 bool SSFMLDSASignEndDeterministic(SSFMLDSAContext_t *context, const uint8_t *sk, size_t skLen,
-                                  uint8_t *sig, size_t sigSize);
+                                  uint8_t *sigOut, size_t sigSize);
 ```
 
 As [`SSFMLDSASignEnd()`](#ssfmldsasignend), deterministic: the signature
@@ -982,8 +982,8 @@ As [`SSFMLDSASignEnd()`](#ssfmldsasignend), deterministic: the signature
 | `context` | in-out | `SSFMLDSAContext_t *` | Context begun for signing; zeroed on return |
 | `sk` | in | `const uint8_t *` | The expanded secret key given at Begin |
 | `skLen` | in | `size_t` | Length of `sk` |
-| `sig` | out | `uint8_t *` | Signature |
-| `sigSize` | in | `size_t` | Size of `sig`; at least the set's signature size |
+| `sigOut` | out | `uint8_t *` | Signature |
+| `sigSize` | in | `size_t` | Size of `sigOut`; at least the set's signature size |
 
 **Returns:** as [`SSFMLDSASignDeterministic()`](#ssfmldsasigndeterministic), and `false` also
 for a key that is not the one given at Begin.
@@ -1000,7 +1000,7 @@ for a key that is not the one given at Begin.
 <!-- doccheck: skip the prototype from ssfmldsa.h, shown for reference -->
 ```c
 bool SSFMLDSASignMu(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
-                    const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sig, size_t sigSize);
+                    const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sigOut, size_t sigSize);
 ```
 
 Signs mu in place of the message, hedged ("external mu", FIPS 204 Algorithm 7 line 6), for a
@@ -1012,11 +1012,11 @@ signature then verifies under neither key.
 | `p` | in | `SSFMLDSAParam_t` | Parameter set |
 | `sk` | in | `const uint8_t *` | Expanded secret key |
 | `skLen` | in | `size_t` | Length of `sk` |
-| `mu` | in | `const uint8_t[64]` | Message representative, computed with this key's public key. Must not overlap `sig`. |
-| `sig` | out | `uint8_t *` | Signature |
-| `sigSize` | in | `size_t` | Size of `sig`; at least the set's signature size |
+| `mu` | in | `const uint8_t[64]` | Message representative, computed with this key's public key. Must not overlap `sigOut`. |
+| `sigOut` | out | `uint8_t *` | Signature |
+| `sigSize` | in | `size_t` | Size of `sigOut`; at least the set's signature size |
 
-**Returns:** `true` on success; `false`, with `sig` zeroed, for a wrong `skLen`, s1 or s2 out of
+**Returns:** `true` on success; `false`, with `sigOut` zeroed, for a wrong `skLen`, s1 or s2 out of
 range, an entropy failure, or (never in practice) the attempt limit.
 
 **Example:**
@@ -1051,7 +1051,7 @@ if (SSFMLDSASignMu(SSF_MLDSA_PARAM_65, sk, sizeof(sk), mu, sig, sizeof(sig)))
 <!-- doccheck: skip the prototype from ssfmldsa.h, shown for reference -->
 ```c
 bool SSFMLDSASignMuDeterministic(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
-                                 const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sig,
+                                 const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sigOut,
                                  size_t sigSize);
 ```
 
@@ -1062,9 +1062,9 @@ As [`SSFMLDSASignMu()`](#ssfmldsasignmu), deterministic.
 | `p` | in | `SSFMLDSAParam_t` | Parameter set |
 | `sk` | in | `const uint8_t *` | Expanded secret key |
 | `skLen` | in | `size_t` | Length of `sk` |
-| `mu` | in | `const uint8_t[64]` | Message representative, computed with this key's public key. Must not overlap `sig`. |
-| `sig` | out | `uint8_t *` | Signature |
-| `sigSize` | in | `size_t` | Size of `sig`; at least the set's signature size |
+| `mu` | in | `const uint8_t[64]` | Message representative, computed with this key's public key. Must not overlap `sigOut`. |
+| `sigOut` | out | `uint8_t *` | Signature |
+| `sigSize` | in | `size_t` | Size of `sigOut`; at least the set's signature size |
 
 **Returns:** as [`SSFMLDSASignMu()`](#ssfmldsasignmu), without the entropy failure.
 

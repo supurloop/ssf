@@ -1764,7 +1764,7 @@ static void _UTKeyGen(const _UTSet_t *set)
     }
 
     /* The workspaces are wiped: both polynomials, and the seeds or the packed row */
-    _SSFMLDSAScrubTestHook = _UTScrubHook;
+    _ssfmldsaScrubTestHook = _UTScrubHook;
     _UTScrubReset();
     SSFMLDSAExpandKey(set->p, seed, _utPk2, set->pkSize, _utSk2, set->skSize);
     SSF_ASSERT((_UTScrubbed(1024u) == 2u) && (_UTScrubbed(128u) == 1u));
@@ -1774,14 +1774,14 @@ static void _UTKeyGen(const _UTSet_t *set)
     _UTScrubReset();
     SSF_ASSERT(SSFMLDSACheckSecretKey(set->p, _utSk, set->skSize) == true);
     SSF_ASSERT((_UTScrubbed(1024u) == 2u) && (_UTScrubbed(416u) == 1u));
-    _SSFMLDSAScrubTestHook = NULL;
+    _ssfmldsaScrubTestHook = NULL;
 
     /* Entropy failure: false, and both outputs zero */
     memset(_utPk2, 0xA5, sizeof(_utPk2));
     memset(seed2, 0xA5, sizeof(seed2));
-    _SSFMLDSAUTEntropyFail = true;
+    _ssfmldsaUTEntropyFail = true;
     SSF_ASSERT(SSFMLDSAKeyGen(set->p, _utPk2, set->pkSize, seed2) == false);
-    _SSFMLDSAUTEntropyFail = false;
+    _ssfmldsaUTEntropyFail = false;
     for (pos = 0; pos < set->pkSize; pos++) SSF_ASSERT(_utPk2[pos] == 0u);
     SSF_ASSERT(_utPk2[set->pkSize] == 0xA5u);
     for (pos = 0; pos < sizeof(seed2); pos++) SSF_ASSERT(seed2[pos] == 0u);
@@ -1939,7 +1939,7 @@ static void _UTSignCase(const _UTSet_t *set, const uint8_t *sk, const uint8_t *p
     SSFSHA256(_utSig, (uint32_t)set->sigSize, hash, sizeof(hash));
     SSF_ASSERT(memcmp(hash, sigHash, sizeof(hash)) == 0);
 
-    if ((rndOpt == NULL) && (_SSFMLDSAUTAttempts <= 8u))
+    if ((rndOpt == NULL) && (_ssfmldsaUTAttempts <= 8u))
     {
         /* One public entry per case, in turn; a case with mu alone has only the first */
         const uint32_t way = (iface == UT_IFACE_PURE) ? (_utSignWay++ % 3u) : 0u;
@@ -2046,7 +2046,7 @@ static void _UTWycheproofSign(const _UTSet_t *set)
     uint32_t refused = 0;
     uint32_t i;
 
-    memset(_SSFMLDSAUTRejects, 0, sizeof(_SSFMLDSAUTRejects));
+    memset(_ssfmldsaUTRejects, 0, sizeof(_ssfmldsaUTRejects));
     for (i = 0; i < set->wySignCount; i++)
     {
         const SSFMLDSAWycheproofSign_t *t = &set->wySign[i];
@@ -2090,9 +2090,9 @@ static void _UTWycheproofSign(const _UTSet_t *set)
     /* hints, and ||c t0||, which only ML-DSA-44 can reach: its bound gamma2 is 95232,     */
     /* and ||c t0|| is at most tau 2^12 = 159744 there but 200704 and 245760, both below   */
     /* gamma2 = 261888, in ML-DSA-65 and ML-DSA-87                                         */
-    SSF_ASSERT((_SSFMLDSAUTRejects[0] != 0u) && (_SSFMLDSAUTRejects[1] != 0u) &&
-               (_SSFMLDSAUTRejects[3] != 0u));
-    SSF_ASSERT((_SSFMLDSAUTRejects[2] != 0u) == (set->n == 44u));
+    SSF_ASSERT((_ssfmldsaUTRejects[0] != 0u) && (_ssfmldsaUTRejects[1] != 0u) &&
+               (_ssfmldsaUTRejects[3] != 0u));
+    SSF_ASSERT((_ssfmldsaUTRejects[2] != 0u) == (set->n == 44u));
 }
 #endif /* SSF_MLDSA_UT_WYCHEPROOF */
 
@@ -2172,7 +2172,7 @@ static void _UTSign(const _UTSet_t *set)
     _UTRandBytes(seed2, sizeof(seed2));
     _UTRandBytes(msg, sizeof(msg));
     SSFMLDSAExpandKey(p, seed, _utPk, set->pkSize, _utSk, set->skSize);
-    SSF_ASSERT(_SSFMLDSAUTAttemptLimit == 814u);
+    SSF_ASSERT(_ssfmldsaUTAttemptLimit == 814u);
 
     /* E6: hedged signatures of one message differ and verify, by every hedged entry */
     UT_SIGNED(_utSig, SSFMLDSASign(p, _utSk, set->skSize, msg, sizeof(msg), ctx, sizeof(ctx),
@@ -2214,7 +2214,7 @@ static void _UTSign(const _UTSet_t *set)
                true);
 
     /* E6: without entropy the hedged entries refuse; the deterministic ones do not need it */
-    _SSFMLDSAUTEntropyFail = true;
+    _ssfmldsaUTEntropyFail = true;
     UT_REFUSED(SSFMLDSASign(p, _utSk, set->skSize, msg, sizeof(msg), ctx, sizeof(ctx), _utSig,
                             set->sigSize));
     UT_REFUSED(SSFMLDSASignMu(p, _utSk, set->skSize, mu, _utSig, set->sigSize));
@@ -2233,7 +2233,7 @@ static void _UTSign(const _UTSet_t *set)
     UT_SIGNED(_utSig2, SSFMLDSASignEndDeterministic(&context, _utSk, set->skSize, _utSig2,
                                                     set->sigSize));
     SSF_ASSERT(memcmp(_utSig, _utSig2, set->sigSize) == 0);
-    _SSFMLDSAUTEntropyFail = false;
+    _ssfmldsaUTEntropyFail = false;
 
     /* E5: a signature needing n attempts is refused at a limit of n - 1 and made at n */
     for (i = 0; ; i++)
@@ -2241,24 +2241,24 @@ static void _UTSign(const _UTSet_t *set)
         msg[0] = (uint8_t)i;
         UT_SIGNED(_utSig2, SSFMLDSASignDeterministic(p, _utSk, set->skSize, msg, sizeof(msg),
                                                      NULL, 0, _utSig2, set->sigSize));
-        if (_SSFMLDSAUTAttempts >= 3u) break;
+        if (_ssfmldsaUTAttempts >= 3u) break;
         SSF_ASSERT(i < 255u);
     }
-    attempts = _SSFMLDSAUTAttempts;
-    _SSFMLDSAUTAttemptLimit = attempts - 1u;
+    attempts = _ssfmldsaUTAttempts;
+    _ssfmldsaUTAttemptLimit = attempts - 1u;
     UT_REFUSED(SSFMLDSASignDeterministic(p, _utSk, set->skSize, msg, sizeof(msg), NULL, 0,
                                          _utSig, set->sigSize));
-    SSF_ASSERT(_SSFMLDSAUTAttempts == (attempts - 1u));
-    _SSFMLDSAUTAttemptLimit = attempts;
+    SSF_ASSERT(_ssfmldsaUTAttempts == (attempts - 1u));
+    _ssfmldsaUTAttemptLimit = attempts;
     UT_SIGNED(_utSig, SSFMLDSASignDeterministic(p, _utSk, set->skSize, msg, sizeof(msg), NULL,
                                                 0, _utSig, set->sigSize));
-    SSF_ASSERT(_SSFMLDSAUTAttempts == attempts);
+    SSF_ASSERT(_ssfmldsaUTAttempts == attempts);
     SSF_ASSERT(memcmp(_utSig, _utSig2, set->sigSize) == 0);
 
     /* E7: the workspaces are wiped on each way out: w, two polynomials, rho'', the packed  */
     /* w1, rnd and mu; the limit reached, a signature made, a key refused, no entropy       */
-    _SSFMLDSAScrubTestHook = _UTScrubHook;
-    _SSFMLDSAUTAttemptLimit = attempts - 1u;
+    _ssfmldsaScrubTestHook = _UTScrubHook;
+    _ssfmldsaUTAttemptLimit = attempts - 1u;
     _UTScrubReset();
     UT_REFUSED(SSFMLDSASignDeterministic(p, _utSk, set->skSize, msg, sizeof(msg), NULL, 0,
                                          _utSig, set->sigSize));
@@ -2266,7 +2266,7 @@ static void _UTSign(const _UTSet_t *set)
                (_UTScrubbed(192u) == 1u) && (_UTScrubbed(32u) == 1u));
     /* 64 bytes: rho'', mu, and the mask sampler's group, twice per polynomial and attempt */
     SSF_ASSERT(_UTScrubbed(64u) == (2u + (2u * set->l * (attempts - 1u))));
-    _SSFMLDSAUTAttemptLimit = 814u;
+    _ssfmldsaUTAttemptLimit = 814u;
     _UTScrubReset();
     UT_SIGNED(_utSig, SSFMLDSASignDeterministic(p, _utSk, set->skSize, msg, sizeof(msg), NULL,
                                                 0, _utSig, set->sigSize));
@@ -2285,7 +2285,7 @@ static void _UTSign(const _UTSet_t *set)
                                            set->sigSize));
     SSF_ASSERT((_UTScrubbed(wBytes) == 1u) && (_UTScrubbed(1024u) == 4u) &&
                (_UTScrubbed(SSF_MLDSA_MAX_SK_SIZE) == 1u));
-    _SSFMLDSAUTEntropyFail = true;
+    _ssfmldsaUTEntropyFail = true;
     _UTScrubReset();
     UT_REFUSED(SSFMLDSASign(p, _utSk, set->skSize, msg, sizeof(msg), NULL, 0, _utSig,
                             set->sigSize));
@@ -2296,8 +2296,8 @@ static void _UTSign(const _UTSet_t *set)
     UT_REFUSED(SSFMLDSASignEnd(&context, _utSk, set->skSize, _utSig, set->sigSize));
     SSF_ASSERT((_UTScrubbed(wBytes) == 0u) && (_UTScrubbed(32u) == 1u) &&
                (_UTScrubbed(64u) == 1u));
-    _SSFMLDSAUTEntropyFail = false;
-    _SSFMLDSAScrubTestHook = NULL;
+    _ssfmldsaUTEntropyFail = false;
+    _ssfmldsaScrubTestHook = NULL;
 
     /* A secret key with the first s1 or the last s2 coefficient out of range is refused */
     _UTSignRefused(set, _utSk2, set->skSize);
@@ -2330,7 +2330,7 @@ static void _UTSign(const _UTSet_t *set)
     /* Verification wipes its three polynomials and mu on each path past the length check */
     UT_SIGNED(_utSig, SSFMLDSASignDeterministic(p, _utSk, set->skSize, msg, sizeof(msg), NULL,
                                                 0, _utSig, set->sigSize));
-    _SSFMLDSAScrubTestHook = _UTScrubHook;
+    _ssfmldsaScrubTestHook = _UTScrubHook;
     _UTScrubReset();
     SSF_ASSERT(SSFMLDSAVerify(p, _utPk, set->pkSize, msg, sizeof(msg), NULL, 0, _utSig,
                               set->sigSize));
@@ -2346,7 +2346,7 @@ static void _UTSign(const _UTSet_t *set)
     _UTScrubReset();
     SSF_ASSERT(SSFMLDSAVerifyEnd(&context, _utPk, set->pkSize, _utSig, set->sigSize));
     SSF_ASSERT((_UTScrubbed(1024u) == 3u) && (_UTScrubbed(64u) == 2u));
-    _SSFMLDSAScrubTestHook = NULL;
+    _ssfmldsaScrubTestHook = NULL;
     SSFMLDSASignBegin(&context, p, _utSk, set->skSize, NULL, 0);
     UT_REFUSED(SSFMLDSASignEndDeterministic(&context, _utSk, set->skSize + 1u, _utSig,
                                             set->sigSize));
@@ -2489,13 +2489,13 @@ static void _UTSignDBC(const _UTSet_t *set)
                                          sigLen));
     SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, NULL, mu, 1, mu, 1, _utSig, sigLen));
     /* SignFromSeed checks every argument before it expands the key: nothing is wiped */
-    _SSFMLDSAScrubTestHook = _UTScrubHook;
+    _ssfmldsaScrubTestHook = _UTScrubHook;
     _UTScrubReset();
     SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, NULL, 1, mu, 1, _utSig, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, mu, 1, mu, 1, NULL, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASignFromSeed(p, seed, mu, 1, mu, 1, _utSig, sigLen - 1u));
     SSF_ASSERT((_UTScrubbed(1024u) == 0u) && (_UTScrubbed(SSF_MLDSA_MAX_SK_SIZE) == 0u));
-    _SSFMLDSAScrubTestHook = NULL;
+    _ssfmldsaScrubTestHook = NULL;
     SSF_ASSERT_TEST(SSFMLDSASignMu(SSF_MLDSA_PARAM_MIN, _utSk, skLen, mu, _utSig, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASignMu(p, NULL, skLen, mu, _utSig, sigLen));
     SSF_ASSERT_TEST(SSFMLDSASignMu(p, _utSk, skLen, NULL, _utSig, sigLen));

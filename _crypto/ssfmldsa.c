@@ -53,22 +53,22 @@
 
 #if SSF_CONFIG_MLDSA_UNIT_TEST == 1
 /* Test-only hook fired after a function wipes a secret workspace. */
-void (*_SSFMLDSAScrubTestHook)(const void *buf, size_t len) = NULL;
+void (*_ssfmldsaScrubTestHook)(const void *buf, size_t len) = NULL;
 #define _SSF_MLDSA_SCRUB_HOOK(b) \
-    do { if (_SSFMLDSAScrubTestHook != NULL) _SSFMLDSAScrubTestHook(&(b), sizeof(b)); } while (0)
+    do { if (_ssfmldsaScrubTestHook != NULL) _ssfmldsaScrubTestHook(&(b), sizeof(b)); } while (0)
 
 /* Test-only: true makes the module's entropy requests fail. */
-bool _SSFMLDSAUTEntropyFail = false;
+bool _ssfmldsaUTEntropyFail = false;
 
 #if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
 /* Test-only: the signing loop's attempt limit, the last signature's attempts, and the */
 /* attempts each test rejected.                                                         */
-uint32_t _SSFMLDSAUTAttemptLimit = 814u;
-uint32_t _SSFMLDSAUTAttempts = 0;
-uint32_t _SSFMLDSAUTRejects[4] = { 0u, 0u, 0u, 0u };
-#define _SSF_MLDSA_ATTEMPT_LIMIT (_SSFMLDSAUTAttemptLimit)
-#define _SSF_MLDSA_UT_ATTEMPTS(n) do { _SSFMLDSAUTAttempts = (n); } while (0)
-#define _SSF_MLDSA_UT_REJECT(t) do { _SSFMLDSAUTRejects[t]++; } while (0)
+uint32_t _ssfmldsaUTAttemptLimit = 814u;
+uint32_t _ssfmldsaUTAttempts = 0;
+uint32_t _ssfmldsaUTRejects[4] = { 0u, 0u, 0u, 0u };
+#define _SSF_MLDSA_ATTEMPT_LIMIT (_ssfmldsaUTAttemptLimit)
+#define _SSF_MLDSA_UT_ATTEMPTS(n) do { _ssfmldsaUTAttempts = (n); } while (0)
+#define _SSF_MLDSA_UT_REJECT(t) do { _ssfmldsaUTRejects[t]++; } while (0)
 #endif
 #else
 #define _SSF_MLDSA_SCRUB_HOOK(b) do { } while (0)
@@ -271,7 +271,7 @@ static int32_t _SSFMLDSACentre(int32_t r)
 /* In-place NTT (FIPS 204 Algorithm 41). Inputs below q in magnitude; outputs below 9 q: each of */
 /* the eight layers adds a Montgomery product, itself below q in magnitude, to a coefficient.    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMLDSANTT(int32_t w[SSF_MLDSA_N])
+static void _SSFMLDSANTT(int32_t wInOut[SSF_MLDSA_N])
 {
     uint32_t m = 0;
     uint32_t len;
@@ -288,9 +288,9 @@ static void _SSFMLDSANTT(int32_t w[SSF_MLDSA_N])
             z = _SSFMLDSAZeta[m];
             for (j = start; j < start + len; j++)
             {
-                int32_t t = _SSFMLDSAMontMul(z, w[j + len]);
-                w[j + len] = w[j] - t;
-                w[j] = w[j] + t;
+                int32_t t = _SSFMLDSAMontMul(z, wInOut[j + len]);
+                wInOut[j + len] = wInOut[j] - t;
+                wInOut[j] = wInOut[j] + t;
             }
         }
     }
@@ -301,7 +301,7 @@ static void _SSFMLDSANTT(int32_t w[SSF_MLDSA_N])
 /* below q in magnitude: a sum doubles at most once per layer, so it stays below 256 q < 2^31,   */
 /* and each product is below q. Outputs below q in magnitude.                                    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMLDSAInvNTT(int32_t w[SSF_MLDSA_N], int32_t f)
+static void _SSFMLDSAInvNTT(int32_t wInOut[SSF_MLDSA_N], int32_t f)
 {
     uint32_t m = SSF_MLDSA_N;
     uint32_t len;
@@ -318,24 +318,24 @@ static void _SSFMLDSAInvNTT(int32_t w[SSF_MLDSA_N], int32_t f)
             z = -_SSFMLDSAZeta[m];
             for (j = start; j < start + len; j++)
             {
-                int32_t t = w[j];
-                w[j] = t + w[j + len];
-                w[j + len] = _SSFMLDSAMontMul(z, t - w[j + len]);
+                int32_t t = wInOut[j];
+                wInOut[j] = t + wInOut[j + len];
+                wInOut[j + len] = _SSFMLDSAMontMul(z, t - wInOut[j + len]);
             }
         }
     }
-    for (j = 0; j < SSF_MLDSA_N; j++) w[j] = _SSFMLDSAMontMul(f, w[j]);
+    for (j = 0; j < SSF_MLDSA_N; j++) wInOut[j] = _SSFMLDSAMontMul(f, wInOut[j]);
 }
 
 #if SSF_MLDSA_SIGN_PARTS
 /* --------------------------------------------------------------------------------------------- */
-/* Power2Round (FIPS 204 Algorithm 35) for r in [0, q): returns r1, sets *r0 in (-2^12, 2^12].   */
+/* Power2Round (FIPS 204 Algorithm 35), r in [0, q): returns r1, sets *r0Out in (-2^12, 2^12].   */
 /* --------------------------------------------------------------------------------------------- */
-static int32_t _SSFMLDSAPower2Round(int32_t r, int32_t *r0)
+static int32_t _SSFMLDSAPower2Round(int32_t r, int32_t *r0Out)
 {
     int32_t r1 = (r + (1 << (SSF_MLDSA_D - 1)) - 1) >> SSF_MLDSA_D;
 
-    *r0 = r - (r1 << SSF_MLDSA_D);
+    *r0Out = r - (r1 << SSF_MLDSA_D);
     return r1;
 }
 
@@ -439,7 +439,7 @@ static int32_t _SSFMLDSAUseHint(uint32_t h, int32_t r, int32_t gamma2)
 /* Packs n coefficients, least significant bit first (FIPS 204 Algorithms 16 and 17): each field */
 /* is bits wide (at most 20) and holds b - w where fromB, else w. n bits is a multiple of 8.     */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMLDSAPack(uint8_t *out, const int32_t *w, uint32_t n, uint8_t bits, int32_t b,
+static void _SSFMLDSAPack(uint8_t *bytesOut, const int32_t *w, uint32_t n, uint8_t bits, int32_t b,
                           bool fromB)
 {
     uint32_t acc = 0;
@@ -455,8 +455,8 @@ static void _SSFMLDSAPack(uint8_t *out, const int32_t *w, uint32_t n, uint8_t bi
         have += bits;
         while (have >= 8u)
         {
-            *out = (uint8_t)acc;
-            out++;
+            *bytesOut = (uint8_t)acc;
+            bytesOut++;
             acc >>= 8;
             have -= 8u;
         }
@@ -464,11 +464,11 @@ static void _SSFMLDSAPack(uint8_t *out, const int32_t *w, uint32_t n, uint8_t bi
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unpacks n coefficients (FIPS 204 Algorithms 18 and 19): w = b - field where fromB, else the   */
-/* field. Returns 0 if every field is at most maxField, else non-zero; the test of the fields    */
-/* does not branch on them.                                                                      */
+/* Unpacks n coefficients (FIPS 204 Algorithms 18 and 19): wOut = b - field where fromB, else    */
+/* the field. Returns 0 if every field is at most maxField, else non-zero; the test of the       */
+/* fields does not branch on them.                                                               */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFMLDSAUnpack(int32_t *w, const uint8_t *in, uint32_t n, uint8_t bits,
+static uint32_t _SSFMLDSAUnpack(int32_t *wOut, const uint8_t *in, uint32_t n, uint8_t bits,
                                 int32_t b, bool fromB, uint32_t maxField)
 {
     const uint32_t mask = ((uint32_t)1u << bits) - 1u;
@@ -492,18 +492,19 @@ static uint32_t _SSFMLDSAUnpack(int32_t *w, const uint8_t *in, uint32_t n, uint8
         acc >>= bits;
         have -= bits;
         bad |= maxField - v;                   /* Top bit set where v > maxField */
-        w[i] = fromB ? (b - (int32_t)v) : (int32_t)v;
+        wOut[i] = fromB ? (b - (int32_t)v) : (int32_t)v;
     }
     return bad >> 31;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* RejNTTPoly (FIPS 204 Algorithm 30) for matrix entry A[r][s], seed rho || s || r (Algorithm    */
-/* 32), consumed as it is sampled so that A is never stored: with b NULL, acc[n] = a[n]; else    */
-/* acc[n] += a[n] b[n] 2^-32. rho and A are public.                                              */
+/* 32), consumed as it is sampled so that A is never stored: with b NULL, accInOut[n] = a[n];    */
+/* else accInOut[n] += a[n] b[n] 2^-32. rho and A are public.                                    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMLDSARejNTTMulAcc(int32_t acc[SSF_MLDSA_N], const uint8_t rho[SSF_MLDSA_RHO_SIZE],
-                                  uint8_t s, uint8_t r, const int32_t *b)
+static void _SSFMLDSARejNTTMulAcc(int32_t accInOut[SSF_MLDSA_N],
+                                  const uint8_t rho[SSF_MLDSA_RHO_SIZE], uint8_t s, uint8_t r,
+                                  const int32_t *b)
 {
     SSFSHA3Context_t xof;
     uint8_t buf[SSF_MLDSA_REJNTT_CHUNK];
@@ -527,8 +528,8 @@ static void _SSFMLDSARejNTTMulAcc(int32_t acc[SSF_MLDSA_N], const uint8_t rho[SS
 
             if (a < SSF_MLDSA_QI)
             {
-                if (b == NULL) acc[n] = a;
-                else acc[n] += _SSFMLDSAMontMul(a, b[n]);
+                if (b == NULL) accInOut[n] = a;
+                else accInOut[n] += _SSFMLDSAMontMul(a, b[n]);
                 n++;
             }
         }
@@ -538,11 +539,12 @@ static void _SSFMLDSARejNTTMulAcc(int32_t acc[SSF_MLDSA_N], const uint8_t rho[SS
 
 #if SSF_MLDSA_SIGN_PARTS
 /* --------------------------------------------------------------------------------------------- */
-/* RejBoundedPoly (FIPS 204 Algorithm 31) with seed rho || IntegerToBytes(index, 2): a secret    */
-/* polynomial with coefficients in [-eta, eta], eta 2 or 4.                                      */
+/* RejBoundedPoly (FIPS 204 Algorithm 31) with seed rho || IntegerToBytes(index, 2): in aOut, a  */
+/* secret polynomial with coefficients in [-eta, eta], eta 2 or 4.                               */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMLDSARejBoundedPoly(int32_t a[SSF_MLDSA_N], const uint8_t rho[SSF_MLDSA_CRH_SIZE],
-                                    uint16_t index, uint8_t eta)
+static void _SSFMLDSARejBoundedPoly(int32_t aOut[SSF_MLDSA_N],
+                                    const uint8_t rho[SSF_MLDSA_CRH_SIZE], uint16_t index,
+                                    uint8_t eta)
 {
     SSFSHA3Context_t xof;
     uint8_t buf[SSF_MLDSA_REJBOUNDED_CHUNK];
@@ -570,13 +572,13 @@ static void _SSFMLDSARejBoundedPoly(int32_t a[SSF_MLDSA_N], const uint8_t rho[SS
                 if (h < 15u)
                 {
                     /* h mod 5 without a division: (h 13) >> 6 is floor(h / 5) for h < 15 */
-                    a[n] = 2 - (int32_t)(h - (5u * ((h * 13u) >> 6)));
+                    aOut[n] = 2 - (int32_t)(h - (5u * ((h * 13u) >> 6)));
                     n++;
                 }
             }
             else if (h < 9u)
             {
-                a[n] = 4 - (int32_t)h;
+                aOut[n] = 4 - (int32_t)h;
                 n++;
             }
         }
@@ -588,9 +590,9 @@ static void _SSFMLDSARejBoundedPoly(int32_t a[SSF_MLDSA_N], const uint8_t rho[SS
 /* --------------------------------------------------------------------------------------------- */
 /* One polynomial of ExpandMask (FIPS 204 Algorithm 34): seed rho || IntegerToBytes(index, 2),   */
 /* index = mu + r; secret coefficients in (-gamma1, gamma1], gamma1 = 2^gamma1Bits (17 or 19).   */
-/* The polynomial is stored in y, or with add true added to what y holds.                        */
+/* The polynomial is stored in yInOut, or with add true added to what yInOut holds.              */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMLDSAExpandMask(int32_t y[SSF_MLDSA_N], const uint8_t rho[SSF_MLDSA_CRH_SIZE],
+static void _SSFMLDSAExpandMask(int32_t yInOut[SSF_MLDSA_N], const uint8_t rho[SSF_MLDSA_CRH_SIZE],
                                 uint16_t index, uint8_t gamma1Bits, bool add)
 {
     int32_t group[SSF_MLDSA_MASK_GROUP];
@@ -615,7 +617,7 @@ static void _SSFMLDSAExpandMask(int32_t y[SSF_MLDSA_N], const uint8_t rho[SSF_ML
                               (int32_t)1 << gamma1Bits, true, ((uint32_t)1u << bits) - 1u);
         for (g = 0; g < SSF_MLDSA_MASK_GROUP; g++)
         {
-            y[n + g] = group[g] + (add ? y[n + g] : 0);
+            yInOut[n + g] = group[g] + (add ? yInOut[n + g] : 0);
         }
     }
     SSFSHAKEDeInit(&xof);
@@ -626,10 +628,10 @@ static void _SSFMLDSAExpandMask(int32_t y[SSF_MLDSA_N], const uint8_t rho[SSF_ML
 #endif /* SSF_MLDSA_SIGN_PARTS */
 
 /* --------------------------------------------------------------------------------------------- */
-/* SampleInBall (FIPS 204 Algorithm 29): the challenge polynomial with tau coefficients of +-1   */
-/* and the rest 0, from the commitment hash c~.                                                  */
+/* SampleInBall (FIPS 204 Algorithm 29): in cOut, the challenge polynomial with tau coefficients */
+/* of +-1 and the rest 0, from the commitment hash c~.                                           */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMLDSASampleInBall(int32_t c[SSF_MLDSA_N], const uint8_t *cTilde,
+static void _SSFMLDSASampleInBall(int32_t cOut[SSF_MLDSA_N], const uint8_t *cTilde,
                                   size_t cTildeLen, uint8_t tau)
 {
     SSFSHA3Context_t xof;
@@ -637,7 +639,7 @@ static void _SSFMLDSASampleInBall(int32_t c[SSF_MLDSA_N], const uint8_t *cTilde,
     uint8_t j;
     uint32_t i;
 
-    memset(c, 0, SSF_MLDSA_N * sizeof(int32_t));
+    memset(cOut, 0, SSF_MLDSA_N * sizeof(int32_t));
     SSFSHAKE256Begin(&xof);
     SSFSHAKEAbsorb(&xof, cTilde, cTildeLen);
     SSFSHAKESqueeze(&xof, signs, sizeof(signs));
@@ -650,8 +652,8 @@ static void _SSFMLDSASampleInBall(int32_t c[SSF_MLDSA_N], const uint8_t *cTilde,
         {
             SSFSHAKESqueeze(&xof, &j, 1u);
         } while (j > i);
-        c[i] = c[j];
-        c[j] = 1 - (2 * (int32_t)((signs[bit >> 3] >> (bit & 7u)) & 1u));
+        cOut[i] = cOut[j];
+        cOut[j] = 1 - (2 * (int32_t)((signs[bit >> 3] >> (bit & 7u)) & 1u));
     }
     SSFSHAKEDeInit(&xof);
     /* In signing these come from a candidate that may be rejected */
@@ -730,17 +732,17 @@ static const _SSFMLDSAParams_t *_SSFMLDSAGetParams(SSFMLDSAParam_t p)
 /* Starts mu = H(tr || M', 64) with M' = 0 || len(ctx) || ctx || M (FIPS 204 Algorithms 2, 3, 7  */
 /* and 8): absorbs everything before M.                                                          */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFMLDSAMuBegin(SSFSHA3Context_t *shake, const uint8_t tr[SSF_MLDSA_CRH_SIZE],
+static void _SSFMLDSAMuBegin(SSFSHA3Context_t *shakeOut, const uint8_t tr[SSF_MLDSA_CRH_SIZE],
                              const uint8_t *ctxOpt, size_t ctxLen)
 {
     uint8_t head[2];
 
     head[0] = 0u;                   /* Pure ML-DSA domain separator */
     head[1] = (uint8_t)ctxLen;
-    SSFSHAKE256Begin(shake);
-    SSFSHAKEAbsorb(shake, tr, SSF_MLDSA_CRH_SIZE);
-    SSFSHAKEAbsorb(shake, head, sizeof(head));
-    if (ctxLen != 0u) SSFSHAKEAbsorb(shake, ctxOpt, ctxLen);
+    SSFSHAKE256Begin(shakeOut);
+    SSFSHAKEAbsorb(shakeOut, tr, SSF_MLDSA_CRH_SIZE);
+    SSFSHAKEAbsorb(shakeOut, head, sizeof(head));
+    if (ctxLen != 0u) SSFSHAKEAbsorb(shakeOut, ctxOpt, ctxLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -989,13 +991,13 @@ bool SSFMLDSAVerifyEnd(SSFMLDSAContext_t *context, const uint8_t *pk, size_t pkL
 /* SSFMLDSAVerifyMu or a signer that takes mu. The context is wiped. Nothing ties mu to the key  */
 /* later used with it: the caller must use the key given at Begin.                               */
 /* --------------------------------------------------------------------------------------------- */
-void SSFMLDSAMuEnd(SSFMLDSAContext_t *context, uint8_t mu[SSF_MLDSA_MU_SIZE])
+void SSFMLDSAMuEnd(SSFMLDSAContext_t *context, uint8_t muOut[SSF_MLDSA_MU_SIZE])
 {
     SSF_REQUIRE(context != NULL);
     SSF_REQUIRE(context->magic == SSF_MLDSA_CONTEXT_MAGIC);
-    SSF_REQUIRE(mu != NULL);
+    SSF_REQUIRE(muOut != NULL);
 
-    SSFSHAKESqueeze(&context->shake, mu, SSF_MLDSA_MU_SIZE);
+    SSFSHAKESqueeze(&context->shake, muOut, SSF_MLDSA_MU_SIZE);
     SSFMLDSADeInit(context);
 }
 
@@ -1036,19 +1038,19 @@ void SSFMLDSADeInit(SSFMLDSAContext_t *context)
     (_SSF_MLDSA_SK_S2_OFFSET(ps) + ((size_t)(ps)->k * _SSF_MLDSA_S_BYTES(ps)))
 
 /* --------------------------------------------------------------------------------------------- */
-/* Fills buf with len bytes from the port's entropy source; false if none are available.         */
+/* Fills bufOut with len bytes from the port's entropy source; false if none are available.      */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFMLDSAEntropy(uint8_t *buf, size_t len)
+static bool _SSFMLDSAEntropy(uint8_t *bufOut, size_t len)
 {
 #if SSF_CONFIG_MLDSA_UNIT_TEST == 1
     /* Is the unit test simulating an entropy failure? */
-    if (_SSFMLDSAUTEntropyFail)
+    if (_ssfmldsaUTEntropyFail)
     {
         /* Yes, fail */
         return false;
     }
 #endif
-    return SSFPortGetEntropy(buf, (uint16_t)len);
+    return SSFPortGetEntropy(bufOut, (uint16_t)len);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1124,8 +1126,8 @@ static uint32_t _SSFMLDSAComputeT(const _SSFMLDSAParams_t *ps, const uint8_t *rh
 /* are made.                                                                                     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLDSAKeyGenInternal(const _SSFMLDSAParams_t *ps,
-                                    const uint8_t xi[SSF_MLDSA_SEED_SIZE], uint8_t *pkOpt,
-                                    uint8_t *skOpt)
+                                    const uint8_t xi[SSF_MLDSA_SEED_SIZE], uint8_t *pkOutOpt,
+                                    uint8_t *skOutOpt)
 {
     int32_t acc[SSF_MLDSA_N];
     int32_t work[SSF_MLDSA_N];
@@ -1144,11 +1146,11 @@ static void _SSFMLDSAKeyGenInternal(const _SSFMLDSAParams_t *ps,
     SSFSHAKESqueeze(&hash, seeds, sizeof(seeds));
     SSFSHAKEDeInit(&hash);
 
-    if (pkOpt != NULL) memcpy(pkOpt, seeds, SSF_MLDSA_RHO_SIZE);
-    if (skOpt != NULL)
+    if (pkOutOpt != NULL) memcpy(pkOutOpt, seeds, SSF_MLDSA_RHO_SIZE);
+    if (skOutOpt != NULL)
     {
-        memcpy(skOpt, seeds, SSF_MLDSA_RHO_SIZE);
-        memcpy(&skOpt[SSF_MLDSA_SK_K_OFFSET], &seeds[SSF_MLDSA_RHO_SIZE + SSF_MLDSA_CRH_SIZE],
+        memcpy(skOutOpt, seeds, SSF_MLDSA_RHO_SIZE);
+        memcpy(&skOutOpt[SSF_MLDSA_SK_K_OFFSET], &seeds[SSF_MLDSA_RHO_SIZE + SSF_MLDSA_CRH_SIZE],
                32u);
     }
 
@@ -1157,24 +1159,24 @@ static void _SSFMLDSAKeyGenInternal(const _SSFMLDSAParams_t *ps,
     SSFSHAKEAbsorb(&hash, seeds, SSF_MLDSA_RHO_SIZE);
     for (i = 0; i < ps->k; i++)
     {
-        (void)_SSFMLDSAComputeT(ps, seeds, &seeds[SSF_MLDSA_RHO_SIZE], NULL, skOpt, i, acc,
+        (void)_SSFMLDSAComputeT(ps, seeds, &seeds[SSF_MLDSA_RHO_SIZE], NULL, skOutOpt, i, acc,
                                 work);
         _SSFMLDSAPack(buf, acc, SSF_MLDSA_N, SSF_MLDSA_T1_BITS, 0, false);
         SSFSHAKEAbsorb(&hash, buf, sizeof(buf));
-        if (pkOpt != NULL)
+        if (pkOutOpt != NULL)
         {
-            memcpy(&pkOpt[SSF_MLDSA_RHO_SIZE + (i * SSF_MLDSA_T1_BYTES)], buf, sizeof(buf));
+            memcpy(&pkOutOpt[SSF_MLDSA_RHO_SIZE + (i * SSF_MLDSA_T1_BYTES)], buf, sizeof(buf));
         }
-        if (skOpt != NULL)
+        if (skOutOpt != NULL)
         {
-            _SSFMLDSAPack(&skOpt[_SSF_MLDSA_SK_T0_OFFSET(ps) + (i * SSF_MLDSA_T0_BYTES)], work,
+            _SSFMLDSAPack(&skOutOpt[_SSF_MLDSA_SK_T0_OFFSET(ps) + (i * SSF_MLDSA_T0_BYTES)], work,
                           SSF_MLDSA_N, SSF_MLDSA_T0_BITS, (int32_t)1 << (SSF_MLDSA_D - 1),
                           true);
         }
     }
     SSFSHAKESqueeze(&hash, buf, SSF_MLDSA_CRH_SIZE);
     SSFSHAKEDeInit(&hash);
-    if (skOpt != NULL) memcpy(&skOpt[SSF_MLDSA_SK_TR_OFFSET], buf, SSF_MLDSA_CRH_SIZE);
+    if (skOutOpt != NULL) memcpy(&skOutOpt[SSF_MLDSA_SK_TR_OFFSET], buf, SSF_MLDSA_CRH_SIZE);
 
     _SSF_MLDSA_SCRUB(acc);
     _SSF_MLDSA_SCRUB(work);
@@ -1186,24 +1188,24 @@ static void _SSFMLDSAKeyGenInternal(const _SSFMLDSAParams_t *ps,
 /* is the private key: sign with it directly or expand it with SSFMLDSAExpandKey. False, with    */
 /* both outputs zero, if the entropy source fails.                                               */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFMLDSAKeyGen(SSFMLDSAParam_t p, uint8_t *pk, size_t pkSize,
-                    uint8_t seed[SSF_MLDSA_SEED_SIZE])
+bool SSFMLDSAKeyGen(SSFMLDSAParam_t p, uint8_t *pkOut, size_t pkSize,
+                    uint8_t seedOut[SSF_MLDSA_SEED_SIZE])
 {
     const _SSFMLDSAParams_t *ps = _SSFMLDSAGetParams(p);
 
-    SSF_REQUIRE(pk != NULL);
+    SSF_REQUIRE(pkOut != NULL);
     SSF_REQUIRE(pkSize >= ps->pkSize);
-    SSF_REQUIRE(seed != NULL);
+    SSF_REQUIRE(seedOut != NULL);
 
     /* Did the entropy source fail? */
-    if (!_SSFMLDSAEntropy(seed, SSF_MLDSA_SEED_SIZE))
+    if (!_SSFMLDSAEntropy(seedOut, SSF_MLDSA_SEED_SIZE))
     {
         /* Yes, zero the outputs and fail */
-        SSFCryptSecureZero(seed, SSF_MLDSA_SEED_SIZE);
-        memset(pk, 0, ps->pkSize);
+        SSFCryptSecureZero(seedOut, SSF_MLDSA_SEED_SIZE);
+        memset(pkOut, 0, ps->pkSize);
         return false;
     }
-    _SSFMLDSAKeyGenInternal(ps, seed, pk, NULL);
+    _SSFMLDSAKeyGenInternal(ps, seedOut, pkOut, NULL);
     return true;
 }
 
@@ -1211,16 +1213,16 @@ bool SSFMLDSAKeyGen(SSFMLDSAParam_t p, uint8_t *pk, size_t pkSize,
 /* Expands seed xi to the public key, the expanded secret key, or both (ML-DSA.KeyGen_internal). */
 /* --------------------------------------------------------------------------------------------- */
 void SSFMLDSAExpandKey(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_SIZE],
-                       uint8_t *pkOpt, size_t pkSize, uint8_t *skOpt, size_t skSize)
+                       uint8_t *pkOutOpt, size_t pkSize, uint8_t *skOutOpt, size_t skSize)
 {
     const _SSFMLDSAParams_t *ps = _SSFMLDSAGetParams(p);
 
     SSF_REQUIRE(seed != NULL);
-    SSF_REQUIRE((pkOpt != NULL) || (skOpt != NULL));
-    SSF_REQUIRE((pkOpt == NULL) || (pkSize >= ps->pkSize));
-    SSF_REQUIRE((skOpt == NULL) || (skSize >= ps->skSize));
+    SSF_REQUIRE((pkOutOpt != NULL) || (skOutOpt != NULL));
+    SSF_REQUIRE((pkOutOpt == NULL) || (pkSize >= ps->pkSize));
+    SSF_REQUIRE((skOutOpt == NULL) || (skSize >= ps->skSize));
 
-    _SSFMLDSAKeyGenInternal(ps, seed, pkOpt, skOpt);
+    _SSFMLDSAKeyGenInternal(ps, seed, pkOutOpt, skOutOpt);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1286,7 +1288,7 @@ bool SSFMLDSACheckSecretKey(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk,
                                   const uint8_t mu[SSF_MLDSA_CRH_SIZE],
-                                  const uint8_t rnd[SSF_MLDSA_RND_SIZE], uint8_t *sig)
+                                  const uint8_t rnd[SSF_MLDSA_RND_SIZE], uint8_t *sigOut)
 {
     const uint8_t sBits = _SSF_MLDSA_S_BITS(ps);
     const size_t sLen = _SSF_MLDSA_S_BYTES(ps);
@@ -1297,7 +1299,7 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
     const uint8_t *s1 = &sk[SSF_MLDSA_SK_S1_OFFSET];
     const uint8_t *s2 = &sk[_SSF_MLDSA_SK_S2_OFFSET(ps)];
     const uint8_t *t0 = &sk[_SSF_MLDSA_SK_T0_OFFSET(ps)];
-    uint8_t *z = &sig[ps->cTildeLen];
+    uint8_t *z = &sigOut[ps->cTildeLen];
     uint8_t *h = &z[ps->l * zLen];
     int32_t w[SSF_MLDSA_KMAX][SSF_MLDSA_N];
     int32_t cHat[SSF_MLDSA_N];
@@ -1361,11 +1363,11 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
             _SSFMLDSAPack(buf, work, SSF_MLDSA_N, w1Bits, 0, false);
             SSFSHAKEAbsorb(&hash, buf, (SSF_MLDSA_N * (size_t)w1Bits) / 8u);
         }
-        SSFSHAKESqueeze(&hash, sig, ps->cTildeLen);
+        SSFSHAKESqueeze(&hash, sigOut, ps->cTildeLen);
         SSFSHAKEDeInit(&hash);
 
         /* c = SampleInBall(c~), transformed */
-        _SSFMLDSASampleInBall(cHat, sig, ps->cTildeLen, ps->tau);
+        _SSFMLDSASampleInBall(cHat, sigOut, ps->cTildeLen, ps->tau);
         _SSFMLDSANTT(cHat);
 
         /* B: z = y + c s1; ||z|| < gamma1 - beta */
@@ -1479,7 +1481,7 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
     _SSF_MLDSA_UT_ATTEMPTS(attempt);
 
     /* A bad key, or the attempt limit: the same result, and nothing in the signature */
-    if (done == false) SSFCryptSecureZero(sig, ps->sigSize);
+    if (done == false) SSFCryptSecureZero(sigOut, ps->sigSize);
 
     _SSF_MLDSA_SCRUB(w);
     _SSF_MLDSA_SCRUB(cHat);
@@ -1496,15 +1498,15 @@ static bool _SSFMLDSASignInternal(const _SSFMLDSAParams_t *ps, const uint8_t *sk
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSASignMuCommon(const _SSFMLDSAParams_t *ps, const uint8_t *sk, size_t skLen,
                                   const uint8_t mu[SSF_MLDSA_CRH_SIZE], bool hedged,
-                                  uint8_t *sig)
+                                  uint8_t *sigOut)
 {
     uint8_t rnd[SSF_MLDSA_RND_SIZE];
     bool ok = (skLen == ps->skSize);
 
     memset(rnd, 0, sizeof(rnd));
     if (ok && hedged) ok = _SSFMLDSAEntropy(rnd, sizeof(rnd));
-    if (ok) ok = _SSFMLDSASignInternal(ps, sk, mu, rnd, sig);
-    else SSFCryptSecureZero(sig, ps->sigSize);
+    if (ok) ok = _SSFMLDSASignInternal(ps, sk, mu, rnd, sigOut);
+    else SSFCryptSecureZero(sigOut, ps->sigSize);
     _SSF_MLDSA_SCRUB(rnd);
     return ok;
 }
@@ -1515,7 +1517,7 @@ static bool _SSFMLDSASignMuCommon(const _SSFMLDSAParams_t *ps, const uint8_t *sk
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSASignCommon(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
                                 const uint8_t *msgOpt, size_t msgLen, const uint8_t *ctxOpt,
-                                size_t ctxLen, bool hedged, uint8_t *sig, size_t sigSize)
+                                size_t ctxLen, bool hedged, uint8_t *sigOut, size_t sigSize)
 {
     const _SSFMLDSAParams_t *ps = _SSFMLDSAGetParams(p);
     SSFSHA3Context_t shake;
@@ -1525,19 +1527,19 @@ static bool _SSFMLDSASignCommon(SSFMLDSAParam_t p, const uint8_t *sk, size_t skL
     SSF_REQUIRE(sk != NULL);
     SSF_REQUIRE((msgOpt != NULL) || (msgLen == 0u));
     SSF_REQUIRE((ctxOpt != NULL) || (ctxLen == 0u));
-    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(sigOut != NULL);
     SSF_REQUIRE(sigSize >= ps->sigSize);
 
     if ((skLen != ps->skSize) || (ctxLen > SSF_MLDSA_CTX_MAX_SIZE))
     {
-        SSFCryptSecureZero(sig, ps->sigSize);
+        SSFCryptSecureZero(sigOut, ps->sigSize);
         return false;
     }
     _SSFMLDSAMuBegin(&shake, &sk[SSF_MLDSA_SK_TR_OFFSET], ctxOpt, ctxLen);
     if (msgLen != 0u) SSFSHAKEAbsorb(&shake, msgOpt, msgLen);
     SSFSHAKESqueeze(&shake, mu, sizeof(mu));
     SSFSHAKEDeInit(&shake);
-    ok = _SSFMLDSASignMuCommon(ps, sk, skLen, mu, hedged, sig);
+    ok = _SSFMLDSASignMuCommon(ps, sk, skLen, mu, hedged, sigOut);
     _SSF_MLDSA_SCRUB(mu);
     return ok;
 }
@@ -1549,10 +1551,10 @@ static bool _SSFMLDSASignCommon(SSFMLDSAParam_t p, const uint8_t *sk, size_t skL
 /* range, a longer context string, an entropy failure, or (never in practice) the attempt limit. */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSASign(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen, const uint8_t *msgOpt,
-                  size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, uint8_t *sig,
+                  size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, uint8_t *sigOut,
                   size_t sigSize)
 {
-    return _SSFMLDSASignCommon(p, sk, skLen, msgOpt, msgLen, ctxOpt, ctxLen, true, sig, sigSize);
+    return _SSFMLDSASignCommon(p, sk, skLen, msgOpt, msgLen, ctxOpt, ctxLen, true, sigOut, sigSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1561,9 +1563,9 @@ bool SSFMLDSASign(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen, const uint
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSASignDeterministic(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
                                const uint8_t *msgOpt, size_t msgLen, const uint8_t *ctxOpt,
-                               size_t ctxLen, uint8_t *sig, size_t sigSize)
+                               size_t ctxLen, uint8_t *sigOut, size_t sigSize)
 {
-    return _SSFMLDSASignCommon(p, sk, skLen, msgOpt, msgLen, ctxOpt, ctxLen, false, sig,
+    return _SSFMLDSASignCommon(p, sk, skLen, msgOpt, msgLen, ctxOpt, ctxLen, false, sigOut,
                                sigSize);
 }
 
@@ -1573,7 +1575,7 @@ bool SSFMLDSASignDeterministic(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLe
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSASignFromSeed(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_SIZE],
                           const uint8_t *msgOpt, size_t msgLen, const uint8_t *ctxOpt,
-                          size_t ctxLen, uint8_t *sig, size_t sigSize)
+                          size_t ctxLen, uint8_t *sigOut, size_t sigSize)
 {
     const _SSFMLDSAParams_t *ps = _SSFMLDSAGetParams(p);
     uint8_t sk[SSF_MLDSA_MAX_SK_SIZE];
@@ -1584,18 +1586,18 @@ bool SSFMLDSASignFromSeed(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_S
     SSF_REQUIRE(seed != NULL);
     SSF_REQUIRE((msgOpt != NULL) || (msgLen == 0u));
     SSF_REQUIRE((ctxOpt != NULL) || (ctxLen == 0u));
-    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(sigOut != NULL);
     SSF_REQUIRE(sigSize >= ps->sigSize);
 
     /* Is the context string over 255 bytes (FIPS 204 Algorithm 2 line 1)? */
     if (ctxLen > SSF_MLDSA_CTX_MAX_SIZE)
     {
         /* Yes, refused before the key is made */
-        SSFCryptSecureZero(sig, ps->sigSize);
+        SSFCryptSecureZero(sigOut, ps->sigSize);
         return false;
     }
     _SSFMLDSAKeyGenInternal(ps, seed, NULL, sk);
-    ok = _SSFMLDSASignCommon(p, sk, ps->skSize, msgOpt, msgLen, ctxOpt, ctxLen, true, sig,
+    ok = _SSFMLDSASignCommon(p, sk, ps->skSize, msgOpt, msgLen, ctxOpt, ctxLen, true, sigOut,
                              sigSize);
     _SSF_MLDSA_SCRUB(sk);
     return ok;
@@ -1606,33 +1608,33 @@ bool SSFMLDSASignFromSeed(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_S
 /* another module), hedged. Returns as SSFMLDSASign.                                             */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSASignMu(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
-                    const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sig, size_t sigSize)
+                    const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sigOut, size_t sigSize)
 {
     const _SSFMLDSAParams_t *ps = _SSFMLDSAGetParams(p);
 
     SSF_REQUIRE(sk != NULL);
     SSF_REQUIRE(mu != NULL);
-    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(sigOut != NULL);
     SSF_REQUIRE(sigSize >= ps->sigSize);
 
-    return _SSFMLDSASignMuCommon(ps, sk, skLen, mu, true, sig);
+    return _SSFMLDSASignMuCommon(ps, sk, skLen, mu, true, sigOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* As SSFMLDSASignMu, deterministic.                                                             */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSASignMuDeterministic(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
-                                 const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sig,
+                                 const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sigOut,
                                  size_t sigSize)
 {
     const _SSFMLDSAParams_t *ps = _SSFMLDSAGetParams(p);
 
     SSF_REQUIRE(sk != NULL);
     SSF_REQUIRE(mu != NULL);
-    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(sigOut != NULL);
     SSF_REQUIRE(sigSize >= ps->sigSize);
 
-    return _SSFMLDSASignMuCommon(ps, sk, skLen, mu, false, sig);
+    return _SSFMLDSASignMuCommon(ps, sk, skLen, mu, false, sigOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1670,7 +1672,7 @@ void SSFMLDSASignBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const uint
 /* different public-key hash is refused. The context is wiped.                                   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFMLDSASignEndCommon(SSFMLDSAContext_t *context, const uint8_t *sk, size_t skLen,
-                                   bool hedged, uint8_t *sig, size_t sigSize)
+                                   bool hedged, uint8_t *sigOut, size_t sigSize)
 {
     const _SSFMLDSAParams_t *ps;
     uint8_t mu[SSF_MLDSA_CRH_SIZE];
@@ -1680,7 +1682,7 @@ static bool _SSFMLDSASignEndCommon(SSFMLDSAContext_t *context, const uint8_t *sk
     SSF_REQUIRE(context->magic == SSF_MLDSA_CONTEXT_MAGIC);
     SSF_REQUIRE(context->role == SSF_MLDSA_ROLE_SIGN);
     SSF_REQUIRE(sk != NULL);
-    SSF_REQUIRE(sig != NULL);
+    SSF_REQUIRE(sigOut != NULL);
 
     ps = _SSFMLDSAGetParams((SSFMLDSAParam_t)context->param);
     SSF_REQUIRE(sigSize >= ps->sigSize);
@@ -1692,8 +1694,8 @@ static bool _SSFMLDSASignEndCommon(SSFMLDSAContext_t *context, const uint8_t *sk
         ok = SSFCryptCTMemEq(&sk[SSF_MLDSA_SK_TR_OFFSET], context->tr, sizeof(context->tr));
     }
     SSFMLDSADeInit(context);
-    if (ok) ok = _SSFMLDSASignMuCommon(ps, sk, skLen, mu, hedged, sig);
-    else SSFCryptSecureZero(sig, ps->sigSize);
+    if (ok) ok = _SSFMLDSASignMuCommon(ps, sk, skLen, mu, hedged, sigOut);
+    else SSFCryptSecureZero(sigOut, ps->sigSize);
     _SSF_MLDSA_SCRUB(mu);
     return ok;
 }
@@ -1702,19 +1704,19 @@ static bool _SSFMLDSASignEndCommon(SSFMLDSAContext_t *context, const uint8_t *sk
 /* Ends a signature started by SSFMLDSASignBegin, hedged. Returns as SSFMLDSASign, and false     */
 /* also for a key that is not the one given at Begin. The context is wiped.                      */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFMLDSASignEnd(SSFMLDSAContext_t *context, const uint8_t *sk, size_t skLen, uint8_t *sig,
+bool SSFMLDSASignEnd(SSFMLDSAContext_t *context, const uint8_t *sk, size_t skLen, uint8_t *sigOut,
                      size_t sigSize)
 {
-    return _SSFMLDSASignEndCommon(context, sk, skLen, true, sig, sigSize);
+    return _SSFMLDSASignEndCommon(context, sk, skLen, true, sigOut, sigSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* As SSFMLDSASignEnd, deterministic.                                                            */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMLDSASignEndDeterministic(SSFMLDSAContext_t *context, const uint8_t *sk, size_t skLen,
-                                  uint8_t *sig, size_t sigSize)
+                                  uint8_t *sigOut, size_t sigSize)
 {
-    return _SSFMLDSASignEndCommon(context, sk, skLen, false, sig, sigSize);
+    return _SSFMLDSASignEndCommon(context, sk, skLen, false, sigOut, sigSize);
 }
 #endif /* SSF_MLDSA_CONFIG_ENABLE_SIGN */
 
@@ -1727,23 +1729,29 @@ int32_t _SSFMLDSAUTReduce32(int32_t a) { return _SSFMLDSAReduce32(a); }
 int32_t _SSFMLDSAUTFreeze(int32_t a) { return _SSFMLDSAFreeze(a); }
 int32_t _SSFMLDSAUTCentre(int32_t r) { return _SSFMLDSACentre(r); }
 const int32_t *_SSFMLDSAUTGetZetas(void) { return _SSFMLDSAZeta; }
-void _SSFMLDSAUTNTT(int32_t w[SSF_MLDSA_N]) { _SSFMLDSANTT(w); }
-void _SSFMLDSAUTInvNTT(int32_t w[SSF_MLDSA_N]) { _SSFMLDSAInvNTT(w, SSF_MLDSA_INVNTT_PRODUCT); }
-void _SSFMLDSAUTInvNTTPlain(int32_t w[SSF_MLDSA_N])
+void _SSFMLDSAUTNTT(int32_t wInOut[SSF_MLDSA_N]) { _SSFMLDSANTT(wInOut); }
+void _SSFMLDSAUTInvNTT(int32_t wInOut[SSF_MLDSA_N])
 {
-    _SSFMLDSAInvNTT(w, SSF_MLDSA_INVNTT_PLAIN);
+    _SSFMLDSAInvNTT(wInOut, SSF_MLDSA_INVNTT_PRODUCT);
 }
-void _SSFMLDSAUTMulAcc(int32_t acc[SSF_MLDSA_N], const int32_t a[SSF_MLDSA_N],
+void _SSFMLDSAUTInvNTTPlain(int32_t wInOut[SSF_MLDSA_N])
+{
+    _SSFMLDSAInvNTT(wInOut, SSF_MLDSA_INVNTT_PLAIN);
+}
+void _SSFMLDSAUTMulAcc(int32_t accInOut[SSF_MLDSA_N], const int32_t a[SSF_MLDSA_N],
                        const int32_t b[SSF_MLDSA_N])
 {
     uint32_t n;
 
-    for (n = 0; n < SSF_MLDSA_N; n++) acc[n] += _SSFMLDSAMontMul(a[n], b[n]);
+    for (n = 0; n < SSF_MLDSA_N; n++) accInOut[n] += _SSFMLDSAMontMul(a[n], b[n]);
 }
-int32_t _SSFMLDSAUTPower2Round(int32_t r, int32_t *r0) { return _SSFMLDSAPower2Round(r, r0); }
-int32_t _SSFMLDSAUTDecompose(int32_t r, int32_t gamma2, int32_t *r0)
+int32_t _SSFMLDSAUTPower2Round(int32_t r, int32_t *r0Out)
 {
-    return _SSFMLDSADecompose(r, gamma2, r0);
+    return _SSFMLDSAPower2Round(r, r0Out);
+}
+int32_t _SSFMLDSAUTDecompose(int32_t r, int32_t gamma2, int32_t *r0Out)
+{
+    return _SSFMLDSADecompose(r, gamma2, r0Out);
 }
 int32_t _SSFMLDSAUTHighBits(int32_t r, int32_t gamma2) { return _SSFMLDSAHighBits(r, gamma2); }
 int32_t _SSFMLDSAUTLowBits(int32_t r, int32_t gamma2) { return _SSFMLDSALowBits(r, gamma2); }
@@ -1755,39 +1763,39 @@ int32_t _SSFMLDSAUTUseHint(uint32_t h, int32_t r, int32_t gamma2)
 {
     return _SSFMLDSAUseHint(h, r, gamma2);
 }
-void _SSFMLDSAUTRejNTTPoly(int32_t a[SSF_MLDSA_N], const uint8_t rho[32], uint8_t s, uint8_t r)
+void _SSFMLDSAUTRejNTTPoly(int32_t aOut[SSF_MLDSA_N], const uint8_t rho[32], uint8_t s, uint8_t r)
 {
-    _SSFMLDSARejNTTMulAcc(a, rho, s, r, NULL);
+    _SSFMLDSARejNTTMulAcc(aOut, rho, s, r, NULL);
 }
-void _SSFMLDSAUTRejNTTMulAcc(int32_t acc[SSF_MLDSA_N], const uint8_t rho[32], uint8_t s,
+void _SSFMLDSAUTRejNTTMulAcc(int32_t accInOut[SSF_MLDSA_N], const uint8_t rho[32], uint8_t s,
                              uint8_t r, const int32_t b[SSF_MLDSA_N])
 {
-    _SSFMLDSARejNTTMulAcc(acc, rho, s, r, b);
+    _SSFMLDSARejNTTMulAcc(accInOut, rho, s, r, b);
 }
-void _SSFMLDSAUTRejBoundedPoly(int32_t a[SSF_MLDSA_N], const uint8_t rho[64], uint16_t index,
+void _SSFMLDSAUTRejBoundedPoly(int32_t aOut[SSF_MLDSA_N], const uint8_t rho[64], uint16_t index,
                                uint8_t eta)
 {
-    _SSFMLDSARejBoundedPoly(a, rho, index, eta);
+    _SSFMLDSARejBoundedPoly(aOut, rho, index, eta);
 }
-void _SSFMLDSAUTExpandMask(int32_t y[SSF_MLDSA_N], const uint8_t rho[64], uint16_t index,
+void _SSFMLDSAUTExpandMask(int32_t yOut[SSF_MLDSA_N], const uint8_t rho[64], uint16_t index,
                            uint8_t gamma1Bits)
 {
-    _SSFMLDSAExpandMask(y, rho, index, gamma1Bits, false);
+    _SSFMLDSAExpandMask(yOut, rho, index, gamma1Bits, false);
 }
-void _SSFMLDSAUTSampleInBall(int32_t c[SSF_MLDSA_N], const uint8_t *cTilde, size_t cTildeLen,
+void _SSFMLDSAUTSampleInBall(int32_t cOut[SSF_MLDSA_N], const uint8_t *cTilde, size_t cTildeLen,
                              uint8_t tau)
 {
-    _SSFMLDSASampleInBall(c, cTilde, cTildeLen, tau);
+    _SSFMLDSASampleInBall(cOut, cTilde, cTildeLen, tau);
 }
-void _SSFMLDSAUTPack(uint8_t *out, const int32_t *w, uint32_t n, uint8_t bits, int32_t b,
+void _SSFMLDSAUTPack(uint8_t *bytesOut, const int32_t *w, uint32_t n, uint8_t bits, int32_t b,
                      bool fromB)
 {
-    _SSFMLDSAPack(out, w, n, bits, b, fromB);
+    _SSFMLDSAPack(bytesOut, w, n, bits, b, fromB);
 }
-uint32_t _SSFMLDSAUTUnpack(int32_t *w, const uint8_t *in, uint32_t n, uint8_t bits, int32_t b,
+uint32_t _SSFMLDSAUTUnpack(int32_t *wOut, const uint8_t *in, uint32_t n, uint8_t bits, int32_t b,
                            bool fromB, uint32_t maxField)
 {
-    return _SSFMLDSAUnpack(w, in, n, bits, b, fromB, maxField);
+    return _SSFMLDSAUnpack(wOut, in, n, bits, b, fromB, maxField);
 }
 bool _SSFMLDSAUTHintCheck(const uint8_t *y, uint8_t omega, uint8_t k)
 {
@@ -1817,12 +1825,12 @@ bool _SSFMLDSAUTVerifyInternal(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLe
 #if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
 bool _SSFMLDSAUTSignMuRnd(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
                           const uint8_t mu[SSF_MLDSA_MU_SIZE], const uint8_t rnd[32],
-                          uint8_t *sig, size_t sigSize)
+                          uint8_t *sigOut, size_t sigSize)
 {
     const _SSFMLDSAParams_t *ps = _SSFMLDSAGetParams(p);
 
     SSF_REQUIRE((skLen == ps->skSize) && (sigSize >= ps->sigSize));
-    return _SSFMLDSASignInternal(ps, sk, mu, rnd, sig);
+    return _SSFMLDSASignInternal(ps, sk, mu, rnd, sigOut);
 }
 #endif /* SSF_MLDSA_CONFIG_ENABLE_SIGN */
 #endif /* SSF_CONFIG_MLDSA_UNIT_TEST */

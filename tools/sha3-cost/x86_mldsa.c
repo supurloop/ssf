@@ -53,12 +53,12 @@ int main(void)
                                     (uint8_t)(c >> 24)};
             int kind = -1;
 
-            memset(_SSFMLDSAUTRejects, 0, sizeof(_SSFMLDSAUTRejects));
+            memset(_ssfmldsaUTRejects, 0, sizeof(_ssfmldsaUTRejects));
             if (!SSFMLDSASignDeterministic(param[s], sk, skLen[s], msg, sizeof(msg), NULL, 0,
                                            sig, sigLen[s])) return 1;
-            if (_SSFMLDSAUTAttempts == 1u) kind = 0;
-            else if ((_SSFMLDSAUTAttempts == 2u) && (_SSFMLDSAUTRejects[0] == 1u)) kind = 1;
-            else if ((_SSFMLDSAUTAttempts == 2u) && (_SSFMLDSAUTRejects[1] == 1u)) kind = 2;
+            if (_ssfmldsaUTAttempts == 1u) kind = 0;
+            else if ((_ssfmldsaUTAttempts == 2u) && (_ssfmldsaUTRejects[0] == 1u)) kind = 1;
+            else if ((_ssfmldsaUTAttempts == 2u) && (_ssfmldsaUTRejects[1] == 1u)) kind = 2;
             if ((kind >= 0) && !have[kind])
             {
                 have[kind] = true;
@@ -69,24 +69,24 @@ int main(void)
         printf("mldsa%s msg-z-rejected %u\n", set[s], found[1]);
         printf("mldsa%s msg-r0-rejected %u\n", set[s], found[2]);
 
-        memset(_SSFMLDSAUTRejects, 0, sizeof(_SSFMLDSAUTRejects));
+        memset(_ssfmldsaUTRejects, 0, sizeof(_ssfmldsaUTRejects));
         for (int k = 0; k < KEYS; k++)
         {
             KeySeed(seed, k);
             SSFMLDSAExpandKey(param[s], seed, NULL, 0, sk, skLen[s]);
             if (!SSFMLDSASignDeterministic(param[s], sk, skLen[s], NULL, 0, NULL, 0, sig,
                                            sigLen[s])) return 1;
-            total += _SSFMLDSAUTAttempts;
-            if (_SSFMLDSAUTAttempts > most) most = _SSFMLDSAUTAttempts;
-            hist[(_SSFMLDSAUTAttempts > 8u) ? 8u : (_SSFMLDSAUTAttempts - 1u)]++;
+            total += _ssfmldsaUTAttempts;
+            if (_ssfmldsaUTAttempts > most) most = _ssfmldsaUTAttempts;
+            hist[(_ssfmldsaUTAttempts > 8u) ? 8u : (_ssfmldsaUTAttempts - 1u)]++;
         }
         printf("mldsa%s keys %d\n", set[s], KEYS);
         printf("mldsa%s attempts %u\n", set[s], total);
         printf("mldsa%s most-attempts %u\n", set[s], most);
-        printf("mldsa%s rejected-z %u\n", set[s], _SSFMLDSAUTRejects[0]);
-        printf("mldsa%s rejected-r0 %u\n", set[s], _SSFMLDSAUTRejects[1]);
-        printf("mldsa%s rejected-ct0 %u\n", set[s], _SSFMLDSAUTRejects[2]);
-        printf("mldsa%s rejected-hints %u\n", set[s], _SSFMLDSAUTRejects[3]);
+        printf("mldsa%s rejected-z %u\n", set[s], _ssfmldsaUTRejects[0]);
+        printf("mldsa%s rejected-r0 %u\n", set[s], _ssfmldsaUTRejects[1]);
+        printf("mldsa%s rejected-ct0 %u\n", set[s], _ssfmldsaUTRejects[2]);
+        printf("mldsa%s rejected-hints %u\n", set[s], _ssfmldsaUTRejects[3]);
         printf("mldsa%s signatures-by-attempts(1..8,more)", set[s]);
         for (int i = 0; i < 9; i++) printf(" %u", hist[i]);
         printf("\n");

@@ -115,37 +115,37 @@ void SSFMLDSAVerifyBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const ui
 void SSFMLDSAUpdate(SSFMLDSAContext_t *context, const uint8_t *dataOpt, size_t dataLen);
 bool SSFMLDSAVerifyEnd(SSFMLDSAContext_t *context, const uint8_t *pk, size_t pkLen,
                        const uint8_t *sig, size_t sigLen);
-void SSFMLDSAMuEnd(SSFMLDSAContext_t *context, uint8_t mu[SSF_MLDSA_MU_SIZE]);
+void SSFMLDSAMuEnd(SSFMLDSAContext_t *context, uint8_t muOut[SSF_MLDSA_MU_SIZE]);
 bool SSFMLDSAVerifyMu(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen,
                       const uint8_t mu[SSF_MLDSA_MU_SIZE], const uint8_t *sig, size_t sigLen);
 bool SSFMLDSACheckPublicKey(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLen);
 void SSFMLDSADeInit(SSFMLDSAContext_t *context);
 
 #if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
-bool SSFMLDSAKeyGen(SSFMLDSAParam_t p, uint8_t *pk, size_t pkSize,
-                    uint8_t seed[SSF_MLDSA_SEED_SIZE]);
+bool SSFMLDSAKeyGen(SSFMLDSAParam_t p, uint8_t *pkOut, size_t pkSize,
+                    uint8_t seedOut[SSF_MLDSA_SEED_SIZE]);
 void SSFMLDSAExpandKey(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_SIZE],
-                       uint8_t *pkOpt, size_t pkSize, uint8_t *skOpt, size_t skSize);
+                       uint8_t *pkOutOpt, size_t pkSize, uint8_t *skOutOpt, size_t skSize);
 bool SSFMLDSACheckSecretKey(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen);
 bool SSFMLDSASign(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen, const uint8_t *msgOpt,
-                  size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, uint8_t *sig,
+                  size_t msgLen, const uint8_t *ctxOpt, size_t ctxLen, uint8_t *sigOut,
                   size_t sigSize);
 bool SSFMLDSASignDeterministic(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
                                const uint8_t *msgOpt, size_t msgLen, const uint8_t *ctxOpt,
-                               size_t ctxLen, uint8_t *sig, size_t sigSize);
+                               size_t ctxLen, uint8_t *sigOut, size_t sigSize);
 bool SSFMLDSASignFromSeed(SSFMLDSAParam_t p, const uint8_t seed[SSF_MLDSA_SEED_SIZE],
                           const uint8_t *msgOpt, size_t msgLen, const uint8_t *ctxOpt,
-                          size_t ctxLen, uint8_t *sig, size_t sigSize);
+                          size_t ctxLen, uint8_t *sigOut, size_t sigSize);
 void SSFMLDSASignBegin(SSFMLDSAContext_t *context, SSFMLDSAParam_t p, const uint8_t *sk,
                        size_t skLen, const uint8_t *ctxOpt, size_t ctxLen);
-bool SSFMLDSASignEnd(SSFMLDSAContext_t *context, const uint8_t *sk, size_t skLen, uint8_t *sig,
+bool SSFMLDSASignEnd(SSFMLDSAContext_t *context, const uint8_t *sk, size_t skLen, uint8_t *sigOut,
                      size_t sigSize);
 bool SSFMLDSASignEndDeterministic(SSFMLDSAContext_t *context, const uint8_t *sk, size_t skLen,
-                                  uint8_t *sig, size_t sigSize);
+                                  uint8_t *sigOut, size_t sigSize);
 bool SSFMLDSASignMu(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
-                    const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sig, size_t sigSize);
+                    const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sigOut, size_t sigSize);
 bool SSFMLDSASignMuDeterministic(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
-                                 const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sig,
+                                 const uint8_t mu[SSF_MLDSA_MU_SIZE], uint8_t *sigOut,
                                  size_t sigSize);
 #endif /* SSF_MLDSA_CONFIG_ENABLE_SIGN */
 #endif /* SSF_MLDSA_ENABLE */
@@ -163,31 +163,31 @@ int32_t _SSFMLDSAUTReduce32(int32_t a);
 int32_t _SSFMLDSAUTFreeze(int32_t a);
 int32_t _SSFMLDSAUTCentre(int32_t r);
 const int32_t *_SSFMLDSAUTGetZetas(void);
-void _SSFMLDSAUTNTT(int32_t w[SSF_MLDSA_N]);
-void _SSFMLDSAUTInvNTT(int32_t w[SSF_MLDSA_N]);
-void _SSFMLDSAUTInvNTTPlain(int32_t w[SSF_MLDSA_N]);
-void _SSFMLDSAUTMulAcc(int32_t acc[SSF_MLDSA_N], const int32_t a[SSF_MLDSA_N],
+void _SSFMLDSAUTNTT(int32_t wInOut[SSF_MLDSA_N]);
+void _SSFMLDSAUTInvNTT(int32_t wInOut[SSF_MLDSA_N]);
+void _SSFMLDSAUTInvNTTPlain(int32_t wInOut[SSF_MLDSA_N]);
+void _SSFMLDSAUTMulAcc(int32_t accInOut[SSF_MLDSA_N], const int32_t a[SSF_MLDSA_N],
                        const int32_t b[SSF_MLDSA_N]);
-int32_t _SSFMLDSAUTPower2Round(int32_t r, int32_t *r0);
-int32_t _SSFMLDSAUTDecompose(int32_t r, int32_t gamma2, int32_t *r0);
+int32_t _SSFMLDSAUTPower2Round(int32_t r, int32_t *r0Out);
+int32_t _SSFMLDSAUTDecompose(int32_t r, int32_t gamma2, int32_t *r0Out);
 int32_t _SSFMLDSAUTHighBits(int32_t r, int32_t gamma2);
 int32_t _SSFMLDSAUTLowBits(int32_t r, int32_t gamma2);
 uint32_t _SSFMLDSAUTMakeHint(int32_t z, int32_t r, int32_t gamma2);
 int32_t _SSFMLDSAUTUseHint(uint32_t h, int32_t r, int32_t gamma2);
 
 /* Test seams onto the samplers and encodings (ssfmldsa.c) */
-void _SSFMLDSAUTRejNTTPoly(int32_t a[SSF_MLDSA_N], const uint8_t rho[32], uint8_t s, uint8_t r);
-void _SSFMLDSAUTRejNTTMulAcc(int32_t acc[SSF_MLDSA_N], const uint8_t rho[32], uint8_t s,
+void _SSFMLDSAUTRejNTTPoly(int32_t aOut[SSF_MLDSA_N], const uint8_t rho[32], uint8_t s, uint8_t r);
+void _SSFMLDSAUTRejNTTMulAcc(int32_t accInOut[SSF_MLDSA_N], const uint8_t rho[32], uint8_t s,
                              uint8_t r, const int32_t b[SSF_MLDSA_N]);
-void _SSFMLDSAUTRejBoundedPoly(int32_t a[SSF_MLDSA_N], const uint8_t rho[64], uint16_t index,
+void _SSFMLDSAUTRejBoundedPoly(int32_t aOut[SSF_MLDSA_N], const uint8_t rho[64], uint16_t index,
                                uint8_t eta);
-void _SSFMLDSAUTExpandMask(int32_t y[SSF_MLDSA_N], const uint8_t rho[64], uint16_t index,
+void _SSFMLDSAUTExpandMask(int32_t yOut[SSF_MLDSA_N], const uint8_t rho[64], uint16_t index,
                            uint8_t gamma1Bits);
-void _SSFMLDSAUTSampleInBall(int32_t c[SSF_MLDSA_N], const uint8_t *cTilde, size_t cTildeLen,
+void _SSFMLDSAUTSampleInBall(int32_t cOut[SSF_MLDSA_N], const uint8_t *cTilde, size_t cTildeLen,
                              uint8_t tau);
-void _SSFMLDSAUTPack(uint8_t *out, const int32_t *w, uint32_t n, uint8_t bits, int32_t b,
+void _SSFMLDSAUTPack(uint8_t *bytesOut, const int32_t *w, uint32_t n, uint8_t bits, int32_t b,
                      bool fromB);
-uint32_t _SSFMLDSAUTUnpack(int32_t *w, const uint8_t *in, uint32_t n, uint8_t bits, int32_t b,
+uint32_t _SSFMLDSAUTUnpack(int32_t *wOut, const uint8_t *in, uint32_t n, uint8_t bits, int32_t b,
                            bool fromB, uint32_t maxField);
 bool _SSFMLDSAUTHintCheck(const uint8_t *y, uint8_t omega, uint8_t k);
 bool _SSFMLDSAUTNormExceeds(const int32_t w[SSF_MLDSA_N], int32_t bound);
@@ -198,23 +198,23 @@ bool _SSFMLDSAUTVerifyInternal(SSFMLDSAParam_t p, const uint8_t *pk, size_t pkLe
                                size_t sigLen);
 
 /* Test-only hook fired after a function wipes a secret workspace. */
-extern void (*_SSFMLDSAScrubTestHook)(const void *buf, size_t len);
+extern void (*_ssfmldsaScrubTestHook)(const void *buf, size_t len);
 
 /* Test-only: true makes the module's entropy requests fail (KeyGen / Sign error paths). */
-extern bool _SSFMLDSAUTEntropyFail;
+extern bool _ssfmldsaUTEntropyFail;
 
 #if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
 /* Sign_internal (FIPS 204 Algorithm 7) from mu on, with rnd given */
 bool _SSFMLDSAUTSignMuRnd(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
                           const uint8_t mu[SSF_MLDSA_MU_SIZE], const uint8_t rnd[32],
-                          uint8_t *sig, size_t sigSize);
+                          uint8_t *sigOut, size_t sigSize);
 
 /* Test-only: the signing loop's attempt limit (814 by default), the attempts the last     */
 /* signature took, and how many attempts were rejected by each test since the unit test   */
 /* last cleared them: ||z||, ||r0||, ||c t0||, more than omega hints.                      */
-extern uint32_t _SSFMLDSAUTAttemptLimit;
-extern uint32_t _SSFMLDSAUTAttempts;
-extern uint32_t _SSFMLDSAUTRejects[4];
+extern uint32_t _ssfmldsaUTAttemptLimit;
+extern uint32_t _ssfmldsaUTAttempts;
+extern uint32_t _ssfmldsaUTRejects[4];
 #endif /* SSF_MLDSA_CONFIG_ENABLE_SIGN */
 #endif /* SSF_MLDSA_ENABLE */
 #endif /* SSF_CONFIG_MLDSA_UNIT_TEST */

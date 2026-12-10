@@ -29,9 +29,11 @@ glob the name is exempt everywhere; name '*' exempts every name in the globbed f
 line or a line starting with '#' is ignored.
 
 Usage:  tools/namecheck/namecheck.py                  library (phase A)
-        tools/namecheck/namecheck.py --phase b        unittest/ and tools/
-        tools/namecheck/namecheck.py ssfjson [...]    modules (library and its unit test)
+        tools/namecheck/namecheck.py --phase b        unittest/ (D21: new or changed test code
+                                                      follows the rules; existing names stay)
+        tools/namecheck/namecheck.py ssfjson [...]    modules (library files only)
         tools/namecheck/namecheck.py FILE.c [...]     files
+        tools/ is not checked (D21).
         --candidates   also list OUT / OPT candidates
         --audit        write wip/naming_audit.txt (findings and candidates by module)
 Exit:   0 no findings; 1 findings; 2 usage error or ctags missing.
@@ -113,7 +115,7 @@ def select_files(args):
     if not names:
         if phase == "a":
             return library_files()
-        return git_files("unittest/*.c", "unittest/*.h", "tools/*.c", "tools/*.h")
+        return git_files("unittest/*.c", "unittest/*.h")
     files = []
     alls = git_files("*.c", "*.h")
     for n in names:
@@ -122,7 +124,7 @@ def select_files(args):
                 die("no such file: " + n)
             files.append(n)
             continue
-        hit = [f for f in alls if module_of(f) == n and not f.startswith("tools/")]
+        hit = [f for f in alls if module_of(f) == n and not f.startswith(("tools/", "unittest/"))]
         if not hit:
             die("no module named " + n)
         files.extend(hit)

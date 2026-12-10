@@ -1,11 +1,14 @@
 OPT OVERRIDE PLAN: user option values outside the SSF tree
 ==========================================================
-Status     : DRAFT 2026-12-09. Written from the answer to "what is a good approach for SSF users
+Status     : COMPLETE 2026-12-10. Drafted 2026-12-09. Written from the answer to "what is a good approach for SSF users
              to override options in _opt files so they do not need to merge changes when
              bringing in a new SSF codebase?". Decisions are asked one at a time and recorded
              under the item (O01..). Item numbers are fixed.
              DECIDED 2026-12-09: O01, O02, O04 go ahead as recommended; O03 deferred.
              DONE 2026-12-09: steps 1-4 of 6.4.
+             DONE 2026-12-09: O03 optcheck --user mode; tripwires and range checks stay deferred.
+             Full features.sh matrix 2026-12-10: 107 rows build with 0 warnings (sha3off fixed in
+             4d6238c); only the live-broker MQTTC round trips flake.
 Rules      : claude.ssf; no new target-specific code (this is generic C and build plumbing);
              plans and audits as .txt in wip/.
 Baseline   : branch mqtt at 6078221.

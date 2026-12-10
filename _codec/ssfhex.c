@@ -40,22 +40,22 @@
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if binary byte converted successfully to ASCII hex bytes, else false.            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHexBinToByte(uint8_t in, char *out, size_t outSize, SSFHexCase_t hcase)
+bool SSFHexBinToByte(uint8_t bin, char *hexOut, size_t hexSize, SSFHexCase_t hcase)
 {
     #define SSF_HEX_BIN_TO_HEX(n, o, u) if ((n) <= 9) (o) = (n) + 0x30; else (o) = (n) + (u);
     uint8_t un;
     uint8_t ln;
     uint8_t up;
 
-    SSF_REQUIRE(out != NULL);
-    if (outSize < 2) return false;
+    SSF_REQUIRE(hexOut != NULL);
+    if (hexSize < 2) return false;
 
-    un = in >> 4;
-    ln = in & 0x0f;
+    un = bin >> 4;
+    ln = bin & 0x0f;
     up = (hcase == SSF_HEX_CASE_UPPER) ? 0x37 : 0x57;
-    SSF_HEX_BIN_TO_HEX(un, out[0], up);
-    SSF_HEX_BIN_TO_HEX(ln, out[1], up);
-    if (outSize >= 3) out[2] = 0;
+    SSF_HEX_BIN_TO_HEX(un, hexOut[0], up);
+    SSF_HEX_BIN_TO_HEX(ln, hexOut[1], up);
+    if (hexSize >= 3) hexOut[2] = 0;
 
     return true;
 }
@@ -63,7 +63,7 @@ bool SSFHexBinToByte(uint8_t in, char *out, size_t outSize, SSFHexCase_t hcase)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if ASCII hex bytes converted successfully to binary byte, else false.            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHexByteToBin(const char *hex, uint8_t *out)
+bool SSFHexByteToBin(const char *hex, uint8_t *binOut)
 {
     /* Sets n to the value of hex digit i (0-9, A-F, a-f), else returns false */
     #define SSF_HEX_TO_BIN(n, i) \
@@ -75,78 +75,78 @@ bool SSFHexByteToBin(const char *hex, uint8_t *out)
     uint8_t ln;
 
     SSF_REQUIRE(hex != NULL);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(binOut != NULL);
 
     SSF_HEX_TO_BIN(un, hex[0]);
     SSF_HEX_TO_BIN(ln, hex[1]);
-    *out = (uint8_t)((un << 4) + ln);
+    *binOut = (uint8_t)((un << 4) + ln);
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if ASCII hex byte string converted successfully to binary bytes, else false.     */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHexBytesToBin(SSFCStrIn_t inStr, size_t inLenLim, uint8_t *out, size_t outSize,
-                      size_t *outLen, bool rev)
+bool SSFHexBytesToBin(SSFCStrIn_t hexStr, size_t hexStrLenLim, uint8_t *binOut, size_t binSize,
+                      size_t *binLenOut, bool rev)
 {
-    SSF_REQUIRE(inStr != NULL);
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(outLen != NULL);
+    SSF_REQUIRE(hexStr != NULL);
+    SSF_REQUIRE(binOut != NULL);
+    SSF_REQUIRE(binLenOut != NULL);
 
-    if (inLenLim & 0x01) return false;
-    *outLen = 0;
+    if (hexStrLenLim & 0x01) return false;
+    *binLenOut = 0;
     /* Is there another hex char pair to decode and room for its byte? */
-    while ((inLenLim >= 2) && (outSize != 0))
+    while ((hexStrLenLim >= 2) && (binSize != 0))
     {
         /* Yes, decode it */
         if (rev)
         {
-            if (!SSFHexByteToBin(&inStr[inLenLim - 2], out)) return false;
+            if (!SSFHexByteToBin(&hexStr[hexStrLenLim - 2], binOut)) return false;
         }
         else
         {
-            if (!SSFHexByteToBin(inStr, out)) return false;
-            inStr += 2;
+            if (!SSFHexByteToBin(hexStr, binOut)) return false;
+            hexStr += 2;
         }
-        inLenLim -= 2;
-        outSize--;
-        out++;
-        (*outLen)++;
+        hexStrLenLim -= 2;
+        binSize--;
+        binOut++;
+        (*binLenOut)++;
     }
-    return inLenLim == 0;
+    return hexStrLenLim == 0;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if binary bytes converted successfully to ASCII hex byte string, else false.     */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHexBinToBytes(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, size_t outSize,
-                      size_t *outLenOpt, bool rev, SSFHexCase_t hcase)
+bool SSFHexBinToBytes(const uint8_t *bin, size_t binLen, SSFCStrOut_t hexStrOut, size_t hexStrSize,
+                      size_t *hexStrLenOutOpt, bool rev, SSFHexCase_t hcase)
 {
-    SSF_REQUIRE(in != NULL);
-    SSF_REQUIRE(outStr != NULL);
-    SSF_REQUIRE(outSize >= 1);
+    SSF_REQUIRE(bin != NULL);
+    SSF_REQUIRE(hexStrOut != NULL);
+    SSF_REQUIRE(hexStrSize >= 1);
     SSF_REQUIRE((hcase > SSF_HEX_CASE_MIN) && (hcase < SSF_HEX_CASE_MAX));
 
-    *outStr = 0;
-    if (outLenOpt != NULL) *outLenOpt = 0;
+    *hexStrOut = 0;
+    if (hexStrLenOutOpt != NULL) *hexStrLenOutOpt = 0;
     /* Is the input to be encoded in reverse and non-empty? */
-    if ((rev) && (inLen > 0))
+    if ((rev) && (binLen > 0))
     {
         /* Yes, start at the last input byte */
-        in += (inLen - 1);
+        bin += (binLen - 1);
     }
     /* Is there input left and room for 2 hex chars plus the terminator? */
-    while ((inLen > 0) && (outSize >= 3))
+    while ((binLen > 0) && (hexStrSize >= 3))
     {
         /* Yes, encode the next byte */
-        if (!SSFHexBinToByte(*in, outStr, outSize, hcase)) return false;
-        if (rev) in--;
-        else in++;
-        inLen--;
-        outStr += 2;
-        outSize -= 2;
-        if (outLenOpt != NULL) *outLenOpt += 2;
+        if (!SSFHexBinToByte(*bin, hexStrOut, hexStrSize, hcase)) return false;
+        if (rev) bin--;
+        else bin++;
+        binLen--;
+        hexStrOut += 2;
+        hexStrSize -= 2;
+        if (hexStrLenOutOpt != NULL) *hexStrLenOutOpt += 2;
     }
-    return inLen == 0;
+    return binLen == 0;
 }
 

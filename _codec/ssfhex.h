@@ -57,13 +57,13 @@ typedef enum
 /* --------------------------------------------------------------------------------------------- */
 /* External Interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHexBinToByte(uint8_t in, char *out, size_t outSize, SSFHexCase_t hcase);
-bool SSFHexByteToBin(const char *hex, uint8_t *out);
+bool SSFHexBinToByte(uint8_t bin, char *hexOut, size_t hexSize, SSFHexCase_t hcase);
+bool SSFHexByteToBin(const char *hex, uint8_t *binOut);
 
-bool SSFHexBytesToBin(SSFCStrIn_t inStr, size_t inLenLim, uint8_t *out, size_t outSize,
-                      size_t *outLen, bool rev);
-bool SSFHexBinToBytes(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, size_t outSize,
-                      size_t *outLenOpt, bool rev, SSFHexCase_t hcase);
+bool SSFHexBytesToBin(SSFCStrIn_t hexStr, size_t hexStrLenLim, uint8_t *binOut, size_t binSize,
+                      size_t *binLenOut, bool rev);
+bool SSFHexBinToBytes(const uint8_t *bin, size_t binLen, SSFCStrOut_t hexStrOut, size_t hexStrSize,
+                      size_t *hexStrLenOutOpt, bool rev, SSFHexCase_t hcase);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

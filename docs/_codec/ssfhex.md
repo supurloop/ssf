@@ -49,10 +49,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function / Macro | Description |
 |-----------------|-------------|
-| [`bool SSFHexBinToByte(in, out, outSize, hcase)`](#ssfhexbintobyte) | Encode one byte to a 2-character hex string |
-| [`bool SSFHexByteToBin(hex, out)`](#ssfhexbytetobin) | Decode 2 hex characters to one byte |
-| [`bool SSFHexBytesToBin(inStr, inLenLim, out, outSize, outLen, rev)`](#ssfhexbytestobin) | Decode hex ASCII string to binary |
-| [`bool SSFHexBinToBytes(in, inLen, outStr, outSize, outLenOpt, rev, hcase)`](#ssfhexbintobytes) | Encode binary to hex ASCII string |
+| [`bool SSFHexBinToByte(bin, hexOut, hexSize, hcase)`](#ssfhexbintobyte) | Encode one byte to a 2-character hex string |
+| [`bool SSFHexByteToBin(hex, binOut)`](#ssfhexbytetobin) | Decode 2 hex characters to one byte |
+| [`bool SSFHexBytesToBin(hexStr, hexStrLenLim, binOut, binSize, binLenOut, rev)`](#ssfhexbytestobin) | Decode hex ASCII string to binary |
+| [`bool SSFHexBinToBytes(bin, binLen, hexStrOut, hexStrSize, hexStrLenOutOpt, rev, hcase)`](#ssfhexbintobytes) | Encode binary to hex ASCII string |
 | [`bool SSFIsHex(h)`](#ssf-is-hex) | Macro: true if `h` is a valid hex digit |
 
 ### Definitions
@@ -70,19 +70,19 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### [↑](#ssfhex--binary-to-hex-ascii-encoderdecoder) [`bool SSFHexBinToByte()`](#functions)
 
 ```c
-bool SSFHexBinToByte(uint8_t in, char *out, size_t outSize, SSFHexCase_t hcase);
+bool SSFHexBinToByte(uint8_t bin, char *hexOut, size_t hexSize, SSFHexCase_t hcase);
 ```
 
-Encodes one byte as 2 hex characters, plus a terminator only if `outSize >= 3`.
+Encodes one byte as 2 hex characters, plus a terminator only if `hexSize >= 3`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `in` | in | `uint8_t` | Byte to encode |
-| `out` | out | `char *` | Hex characters. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out`. `2`: no terminator; `>= 3`: terminated. |
+| `bin` | in | `uint8_t` | Byte to encode |
+| `hexOut` | out | `char *` | Hex characters. Non-`NULL`. |
+| `hexSize` | in | `size_t` | Size of `hexOut`. `2`: no terminator; `>= 3`: terminated. |
 | `hcase` | in | [`SSFHexCase_t`](#type-ssfhexcase-t) | Digit case |
 
-**Returns:** `false` if `outSize < 2`, else `true`.
+**Returns:** `false` if `hexSize < 2`, else `true`.
 
 <!-- doccheck: body -->
 ```c
@@ -101,7 +101,7 @@ if (SSFHexBinToByte(0xA5u, out, sizeof(out), SSF_HEX_CASE_UPPER))
 ### [↑](#ssfhex--binary-to-hex-ascii-encoderdecoder) [`bool SSFHexByteToBin()`](#functions)
 
 ```c
-bool SSFHexByteToBin(const char *hex, uint8_t *out);
+bool SSFHexByteToBin(const char *hex, uint8_t *binOut);
 ```
 
 Decodes 2 hex characters to one byte.
@@ -109,7 +109,7 @@ Decodes 2 hex characters to one byte.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `hex` | in | `const char *` | 2 hex characters. Non-`NULL`. |
-| `out` | out | `uint8_t *` | Decoded byte. Non-`NULL`. |
+| `binOut` | out | `uint8_t *` | Decoded byte. Non-`NULL`. |
 
 **Returns:** `true` if both characters are hex digits.
 
@@ -130,22 +130,22 @@ if (SSFHexByteToBin("A5", &out))
 ### [↑](#ssfhex--binary-to-hex-ascii-encoderdecoder) [`bool SSFHexBytesToBin()`](#functions)
 
 ```c
-bool SSFHexBytesToBin(SSFCStrIn_t inStr, size_t inLenLim,
-                      uint8_t *out, size_t outSize, size_t *outLen, bool rev);
+bool SSFHexBytesToBin(SSFCStrIn_t hexStr, size_t hexStrLenLim,
+                      uint8_t *binOut, size_t binSize, size_t *binLenOut, bool rev);
 ```
 
 Decodes a hex string to bytes, optionally in reverse byte order.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `inStr` | in | `SSFCStrIn_t` | Hex string. Non-`NULL`. |
-| `inLenLim` | in | `size_t` | Characters to decode. Even; `<= strlen(inStr)`. |
-| `out` | out | `uint8_t *` | Decoded bytes. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out`. `>= inLenLim / 2`. |
-| `outLen` | out | `size_t *` | Bytes written. Non-`NULL`. |
+| `hexStr` | in | `SSFCStrIn_t` | Hex string. Non-`NULL`. |
+| `hexStrLenLim` | in | `size_t` | Characters to decode. Even; `<= strlen(hexStr)`. |
+| `binOut` | out | `uint8_t *` | Decoded bytes. Non-`NULL`. |
+| `binSize` | in | `size_t` | Size of `binOut`. `>= hexStrLenLim / 2`. |
+| `binLenOut` | out | `size_t *` | Bytes written. Non-`NULL`. |
 | `rev` | in | `bool` | `true` reverses the byte order |
 
-**Returns:** `false` if `inLenLim` is odd, a character is not hex, or `out` is too small.
+**Returns:** `false` if `hexStrLenLim` is odd, a character is not hex, or `binOut` is too small.
 
 <!-- doccheck: body -->
 ```c
@@ -165,8 +165,8 @@ if (SSFHexBytesToBin("A5F0", 4u, out, sizeof(out), &outLen, false))
 ### [↑](#ssfhex--binary-to-hex-ascii-encoderdecoder) [`bool SSFHexBinToBytes()`](#functions)
 
 ```c
-bool SSFHexBinToBytes(const uint8_t *in, size_t inLen,
-                      SSFCStrOut_t outStr, size_t outSize, size_t *outLenOpt,
+bool SSFHexBinToBytes(const uint8_t *bin, size_t binLen,
+                      SSFCStrOut_t hexStrOut, size_t hexStrSize, size_t *hexStrLenOutOpt,
                       bool rev, SSFHexCase_t hcase);
 ```
 
@@ -174,15 +174,15 @@ Encodes bytes as a terminated hex string, optionally in reverse byte order.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `in` | in | `const uint8_t *` | Bytes. Non-`NULL`. |
-| `inLen` | in | `size_t` | Byte count |
-| `outStr` | out | `SSFCStrOut_t` | Hex string. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `outStr`. `>= 1`; needs `inLen * 2 + 1` to succeed. |
-| `outLenOpt` | out | `size_t *` | Characters written, excluding the terminator. May be `NULL`. |
+| `bin` | in | `const uint8_t *` | Bytes. Non-`NULL`. |
+| `binLen` | in | `size_t` | Byte count |
+| `hexStrOut` | out | `SSFCStrOut_t` | Hex string. Non-`NULL`. |
+| `hexStrSize` | in | `size_t` | Size of `hexStrOut`. `>= 1`; needs `binLen * 2 + 1` to succeed. |
+| `hexStrLenOutOpt` | out | `size_t *` | Characters written, excluding the terminator. May be `NULL`. |
 | `rev` | in | `bool` | `true` reverses the byte order |
 | `hcase` | in | [`SSFHexCase_t`](#type-ssfhexcase-t) | Digit case |
 
-**Returns:** `false` if `outStr` is too small.
+**Returns:** `false` if `hexStrOut` is too small.
 
 <!-- doccheck: body -->
 ```c

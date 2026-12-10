@@ -115,7 +115,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../REA
 | [`void SSFSMDeInit()`](#ssfsmdeinit) | De-initialize the framework |
 | [`void SSFSMInitHandler(smid, initial)`](#ssfsminithandler) | Start a state machine |
 | [`void SSFSMDeInitHandler(smid)`](#ssfsmdeinithandler) | Stop a state machine |
-| [`bool SSFSMTask(nextTimeoutOpt)`](#ssfsmtask) | Process queued events and expired timers |
+| [`bool SSFSMTask(nextTimeoutInOutOpt)`](#ssfsmtask) | Process queued events and expired timers |
 | [`void SSFSMPutEventData(smid, eid, data, dataLen)`](#ssfsmputeventdata) | Post an event with data |
 | [`void SSFSMPutEvent(smid, eid)`](#ssfsmputevent) | Post an event |
 | [`void SSFSMTran(next)`](#ssfsmtran) | Change state |
@@ -265,7 +265,7 @@ SSFSMDeInitHandler(SSF_SM_STATUS_LED);
 ### [↑](#functions) [`bool SSFSMTask()`](#functions)
 
 ```c
-bool SSFSMTask(SSFSMTimeout_t *nextTimeoutOpt);
+bool SSFSMTask(SSFSMTimeout_t *nextTimeoutInOutOpt);
 ```
 
 Delivers every queued event and expired timer, then returns. Call it repeatedly from the
@@ -273,7 +273,7 @@ framework's context.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `nextTimeoutOpt` | in-out | `SSFSMTimeout_t *` | Optional (`NULL` in a superloop). Set to `SSF_SM_MAX_TIMEOUT`; lowered to the ticks until the next timer. |
+| `nextTimeoutInOutOpt` | in-out | `SSFSMTimeout_t *` | Optional (`NULL` in a superloop). Set to `SSF_SM_MAX_TIMEOUT`; lowered to the ticks until the next timer. |
 
 **Returns:** `true` if timers are still running, else `false`.
 

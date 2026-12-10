@@ -65,7 +65,7 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 /* Module variables                                                                              */
 /* --------------------------------------------------------------------------------------------- */
-static SSFSMState_t _SSFSMStates[SSF_SM_MAX];
+static SSFSMState_t _ssfsmStates[SSF_SM_MAX];
 static SSFSMId_t _ssfsmActive = SSF_SM_MAX;
 static SSFSMId_t _ssfsmIsEntryExit;
 static SSFSMHandler_t _ssfsmHandler; /* Handler whose code is executing; owns timers it starts */
@@ -177,9 +177,9 @@ static void _SSFSMProcessEvent(SSFSMId_t smid, SSFSMEventId_t eid, const SSFSMDa
     /* Process event in context of current state */
     _ssfsmActive = smid;
     currentSuper = NULL;
-    SSF_ASSERT(_SSFSMStates[_ssfsmActive].current != NULL);
-    _ssfsmHandler = _SSFSMStates[_ssfsmActive].current;
-    _SSFSMStates[_ssfsmActive].current(eid, data, dataLen, (SSFVoidFn_t *)&currentSuper);
+    SSF_ASSERT(_ssfsmStates[_ssfsmActive].current != NULL);
+    _ssfsmHandler = _ssfsmStates[_ssfsmActive].current;
+    _ssfsmStates[_ssfsmActive].current(eid, data, dataLen, (SSFVoidFn_t *)&currentSuper);
 
     /* Should super state also process event? */
     if (currentSuper != NULL)
@@ -192,24 +192,24 @@ static void _SSFSMProcessEvent(SSFSMId_t smid, SSFSMEventId_t eid, const SSFSMDa
     }
 
     /* State transition requested? */
-    if (_SSFSMStates[_ssfsmActive].next != NULL)
+    if (_ssfsmStates[_ssfsmActive].next != NULL)
     {
         /* Yes, perform state transition */
         _ssfsmIsEntryExit = true;
 
         /* Determine current super state */
         currentSuper = NULL;
-        _SSFSMStates[_ssfsmActive].current(SSF_SM_EVENT_SUPER, NULL, 0, (SSFVoidFn_t *)&currentSuper);
-        SSF_ASSERT(currentSuper != _SSFSMStates[_ssfsmActive].current);
+        _ssfsmStates[_ssfsmActive].current(SSF_SM_EVENT_SUPER, NULL, 0, (SSFVoidFn_t *)&currentSuper);
+        SSF_ASSERT(currentSuper != _ssfsmStates[_ssfsmActive].current);
 
         /* Determine next super state */
         nextSuper = NULL;
-        _SSFSMStates[_ssfsmActive].next(SSF_SM_EVENT_SUPER, NULL, 0, (SSFVoidFn_t *)&nextSuper);
-        SSF_ASSERT(nextSuper != _SSFSMStates[_ssfsmActive].next);
+        _ssfsmStates[_ssfsmActive].next(SSF_SM_EVENT_SUPER, NULL, 0, (SSFVoidFn_t *)&nextSuper);
+        SSF_ASSERT(nextSuper != _ssfsmStates[_ssfsmActive].next);
 
         /* Exit current state; its timers go with it */
-        _ssfsmHandler = _SSFSMStates[_ssfsmActive].current;
-        _SSFSMStates[_ssfsmActive].current(SSF_SM_EVENT_EXIT, NULL, 0, (SSFVoidFn_t *)&super);
+        _ssfsmHandler = _ssfsmStates[_ssfsmActive].current;
+        _ssfsmStates[_ssfsmActive].current(SSF_SM_EVENT_EXIT, NULL, 0, (SSFVoidFn_t *)&super);
         _SSFSMStopAllTimers();
 
         /* Different supers? */
@@ -219,9 +219,9 @@ static void _SSFSMProcessEvent(SSFSMId_t smid, SSFSMEventId_t eid, const SSFSMDa
             if (currentSuper != NULL)
             {
                 /* Yes, exit current super state; its timers go with it */
-                _SSFSMStates[_ssfsmActive].current = currentSuper;
+                _ssfsmStates[_ssfsmActive].current = currentSuper;
                 _ssfsmHandler = currentSuper;
-                _SSFSMStates[_ssfsmActive].current(SSF_SM_EVENT_EXIT, NULL, 0, (SSFVoidFn_t *)&super);
+                _ssfsmStates[_ssfsmActive].current(SSF_SM_EVENT_EXIT, NULL, 0, (SSFVoidFn_t *)&super);
                 _SSFSMStopAllTimers();
             }
 
@@ -229,17 +229,17 @@ static void _SSFSMProcessEvent(SSFSMId_t smid, SSFSMEventId_t eid, const SSFSMDa
             if (nextSuper != NULL)
             {
                 /* Yes, enter next super */
-                _SSFSMStates[_ssfsmActive].current = nextSuper;
+                _ssfsmStates[_ssfsmActive].current = nextSuper;
                 _ssfsmHandler = nextSuper;
-                _SSFSMStates[_ssfsmActive].current(SSF_SM_EVENT_ENTRY, NULL, 0, (SSFVoidFn_t *)&super);
+                _ssfsmStates[_ssfsmActive].current(SSF_SM_EVENT_ENTRY, NULL, 0, (SSFVoidFn_t *)&super);
             }
         }
 
         /* Enter next state */
-        _SSFSMStates[_ssfsmActive].current = _SSFSMStates[_ssfsmActive].next;
-        _SSFSMStates[_ssfsmActive].next = NULL;
-        _ssfsmHandler = _SSFSMStates[_ssfsmActive].current;
-        _SSFSMStates[_ssfsmActive].current(SSF_SM_EVENT_ENTRY, NULL, 0, (SSFVoidFn_t *)&super);
+        _ssfsmStates[_ssfsmActive].current = _ssfsmStates[_ssfsmActive].next;
+        _ssfsmStates[_ssfsmActive].next = NULL;
+        _ssfsmHandler = _ssfsmStates[_ssfsmActive].current;
+        _ssfsmStates[_ssfsmActive].current(SSF_SM_EVENT_ENTRY, NULL, 0, (SSFVoidFn_t *)&super);
 
         /* End of state transition */
         _ssfsmIsEntryExit = false;
@@ -362,7 +362,7 @@ void SSFSMDeInit(void)
     SSFMPoolDeInit(&_ssfsmTimerPool);
     SSFMPoolDeInit(&_ssfsmEventPool);
 
-    memset(_SSFSMStates, 0, sizeof(_SSFSMStates));
+    memset(_ssfsmStates, 0, sizeof(_ssfsmStates));
     _ssfsmActive = SSF_SM_MAX;
     _ssfsmIsEntryExit = false;
     SSF_ASSERT(_ssfsmMallocs == _ssfsmFrees);
@@ -382,7 +382,7 @@ void SSFSMInitHandler(SSFSMId_t smid, SSFSMHandler_t initial)
     SSF_REQUIRE(initial != NULL);
     SSF_ASSERT(_ssfsmIsInited);
     SSF_ASSERT(_ssfsmActive >= SSF_SM_MAX);
-    SSF_ASSERT(_SSFSMStates[smid].current == NULL);
+    SSF_ASSERT(_ssfsmStates[smid].current == NULL);
 
     /* Allow state transitions */
     _ssfsmActive = smid;
@@ -402,15 +402,15 @@ void SSFSMInitHandler(SSFSMId_t smid, SSFSMHandler_t initial)
         SSF_ASSERT(super == NULL);
 
         /* Enter initial super */
-        _SSFSMStates[smid].current = initialSuper;
+        _ssfsmStates[smid].current = initialSuper;
         _ssfsmHandler = initialSuper;
-        _SSFSMStates[smid].current(SSF_SM_EVENT_ENTRY, NULL, 0, (SSFVoidFn_t *)&super);
+        _ssfsmStates[smid].current(SSF_SM_EVENT_ENTRY, NULL, 0, (SSFVoidFn_t *)&super);
     }
 
     /* Enter initial state */
-    _SSFSMStates[smid].current = initial;
+    _ssfsmStates[smid].current = initial;
     _ssfsmHandler = initial;
-    _SSFSMStates[smid].current(SSF_SM_EVENT_ENTRY, NULL, 0, (SSFVoidFn_t *)&super);
+    _ssfsmStates[smid].current(SSF_SM_EVENT_ENTRY, NULL, 0, (SSFVoidFn_t *)&super);
 
     /* Disallow state transitions */
     _ssfsmHandler = NULL;
@@ -429,7 +429,7 @@ void SSFSMDeInitHandler(SSFSMId_t smid)
     SSF_REQUIRE((smid > SSF_SM_MIN) && (smid < SSF_SM_MAX));
     SSF_ASSERT(_ssfsmIsInited);
     SSF_ASSERT(_ssfsmActive >= SSF_SM_MAX);
-    SSF_ASSERT(_SSFSMStates[smid].current != NULL);
+    SSF_ASSERT(_ssfsmStates[smid].current != NULL);
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_SM_THREAD_SYNC_ACQUIRE();
@@ -440,12 +440,12 @@ void SSFSMDeInitHandler(SSFSMId_t smid)
 
     /* Determine current's super */
     currentSuper = NULL;
-    _SSFSMStates[smid].current(SSF_SM_EVENT_SUPER, NULL, 0, (SSFVoidFn_t *)&currentSuper);
-    SSF_ASSERT(currentSuper != _SSFSMStates[smid].current);
+    _ssfsmStates[smid].current(SSF_SM_EVENT_SUPER, NULL, 0, (SSFVoidFn_t *)&currentSuper);
+    SSF_ASSERT(currentSuper != _ssfsmStates[smid].current);
 
     /* Exit current state */
-    _ssfsmHandler = _SSFSMStates[smid].current;
-    _SSFSMStates[smid].current(SSF_SM_EVENT_EXIT, NULL, 0, (SSFVoidFn_t *)&super);
+    _ssfsmHandler = _ssfsmStates[smid].current;
+    _ssfsmStates[smid].current(SSF_SM_EVENT_EXIT, NULL, 0, (SSFVoidFn_t *)&super);
     _SSFSMStopAllTimers();
 
     /* Does current have a super? */
@@ -457,9 +457,9 @@ void SSFSMDeInitHandler(SSFSMId_t smid)
         SSF_ASSERT(super == NULL);
 
         /* Exit current super */
-        _SSFSMStates[smid].current = currentSuper;
+        _ssfsmStates[smid].current = currentSuper;
         _ssfsmHandler = currentSuper;
-        _SSFSMStates[smid].current(SSF_SM_EVENT_EXIT, NULL, 0, (SSFVoidFn_t *)&super);
+        _ssfsmStates[smid].current(SSF_SM_EVENT_EXIT, NULL, 0, (SSFVoidFn_t *)&super);
         _SSFSMStopAllTimers();
     }
 
@@ -468,7 +468,7 @@ void SSFSMDeInitHandler(SSFSMId_t smid)
     _ssfsmIsEntryExit = false;
 
     /* Reset the state machine */
-    memset(&_SSFSMStates[smid], 0, sizeof(SSFSMState_t));
+    memset(&_ssfsmStates[smid], 0, sizeof(SSFSMState_t));
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_SM_THREAD_SYNC_RELEASE();
 #endif
@@ -488,7 +488,7 @@ void SSFSMPutEventData(SSFSMId_t smid, SSFSMEventId_t eid, const SSFSMData_t *da
     SSF_ASSERT(_ssfsmIsInited);
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 0
-    SSF_ASSERT(_SSFSMStates[smid].current != NULL);
+    SSF_ASSERT(_ssfsmStates[smid].current != NULL);
     /* In state handler or there are pending events? */
     if (((_ssfsmActive > SSF_SM_MIN) && (_ssfsmActive < SSF_SM_MAX)) ||
         (SSFLLIsEmpty(&_ssfsmEvents) == false))
@@ -496,7 +496,7 @@ void SSFSMPutEventData(SSFSMId_t smid, SSFSMEventId_t eid, const SSFSMData_t *da
 #endif
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
         SSF_SM_THREAD_SYNC_ACQUIRE();
-        SSF_ASSERT(_SSFSMStates[smid].current != NULL);
+        SSF_ASSERT(_ssfsmStates[smid].current != NULL);
 #endif
         /* Yes, queue event */
         e = (SSFSMEvent_t *)SSFMPoolAlloc(&_ssfsmEventPool, sizeof(SSFSMEvent_t), 0x11);
@@ -531,12 +531,12 @@ void SSFSMTran(SSFSMHandler_t next)
 {
     SSF_REQUIRE(next != NULL);
     SSF_ASSERT((_ssfsmActive > SSF_SM_MIN) && (_ssfsmActive < SSF_SM_MAX));
-    SSF_REQUIRE(next != _SSFSMStates[_ssfsmActive].current);
-    SSF_ASSERT(_SSFSMStates[_ssfsmActive].next == NULL);
+    SSF_REQUIRE(next != _ssfsmStates[_ssfsmActive].current);
+    SSF_ASSERT(_ssfsmStates[_ssfsmActive].next == NULL);
     SSF_ASSERT(_ssfsmIsEntryExit == false);
     SSF_ASSERT(_ssfsmIsInited);
 
-    _SSFSMStates[_ssfsmActive].next = next;
+    _ssfsmStates[_ssfsmActive].next = next;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -602,7 +602,7 @@ void SSFSMStopTimer(SSFSMEventId_t eid)
 /* --------------------------------------------------------------------------------------------- */
 /* Processes pending events and expired timers, returns true if timers are pending, else false.  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFSMTask(SSFPortTick_t *nextTimeoutOpt)
+bool SSFSMTask(SSFPortTick_t *nextTimeoutInOutOpt)
 {
     SSFSMEvent_t e;
     SSFLLItem_t *item;
@@ -669,7 +669,7 @@ processEvents:
     }
 
     /* Next timer expiration requested? */
-    if (nextTimeoutOpt != NULL)
+    if (nextTimeoutInOutOpt != NULL)
     {
         /* Yes, find the earliest timer expiration */
         SSFPortTick_t minTo = SSF_MAX_NEXT_TIMEOUT;
@@ -689,7 +689,7 @@ processEvents:
             /* Yes, report time remaining if sooner than caller's timeout */
             SSFPortTick_t remaining = (minTo > current) ? (minTo - current) : 0;
 
-            if (remaining < *nextTimeoutOpt) { *nextTimeoutOpt = remaining; }
+            if (remaining < *nextTimeoutInOutOpt) { *nextTimeoutInOutOpt = remaining; }
         }
     }
     retVal = (SSFLLIsEmpty(&_ssfsmTimers) == false);

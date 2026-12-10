@@ -68,7 +68,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-----------------|-------------|
 | [`bool SSFUBJsonIsValid(js, jsLen)`](#ssfubjsonisvalid) | Validate a message |
 | [`SSFUBJsonType_t SSFUBJsonGetType(js, jsLen, path)`](#ssfubjsongettype) | Type of the value at a path |
-| [`bool SSFUBJsonGetString(js, jsLen, path, out, outSize, outLen)`](#ssfubjsongetstring) | Copy a string |
+| [`bool SSFUBJsonGetString(js, jsLen, path, strOut, strSize, strLenOutOpt)`](#ssfubjsongetstring) | Copy a string |
 | [`bool SSFUBJsonGetInt8(js, jsLen, path, out)`](#integer-get-macros) | Macro: get an int8 |
 | [`bool SSFUBJsonGetUInt8(js, jsLen, path, out)`](#integer-get-macros) | Macro: get a uint8 |
 | [`bool SSFUBJsonGetInt16(js, jsLen, path, out)`](#integer-get-macros) | Macro: get an int16 |
@@ -77,31 +77,31 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`bool SSFUBJsonGetUInt32(js, jsLen, path, out)`](#integer-get-macros) | Macro: get a uint32 |
 | [`bool SSFUBJsonGetInt64(js, jsLen, path, out)`](#integer-get-macros) | Macro: get an int64 |
 | [`bool SSFUBJsonGetUInt64(js, jsLen, path, out)`](#integer-get-macros) | Macro: get a uint64 |
-| [`bool SSFUBJsonGetFloat(js, jsLen, path, out)`](#ssfubjsongetfloat-ssfubjsongetdouble) | Get a float32 |
-| [`bool SSFUBJsonGetDouble(js, jsLen, path, out)`](#ssfubjsongetfloat-ssfubjsongetdouble) | Get a float64 |
-| [`bool SSFUBJsonGetHex(js, jsLen, path, out, outSize, outLen, rev)`](#ssfubjsongethex) | Decode a hex string |
-| [`bool SSFUBJsonGetBase64(js, jsLen, path, out, outSize, outLen)`](#ssfubjsongetbase64) | Decode a Base64 string |
-| [`bool SSFUBJsonGetByteArrayPtr(js, jsLen, path, out, outLen)`](#ssfubjsongetbytearrayptr) | Point to a typed byte array |
+| [`bool SSFUBJsonGetFloat(js, jsLen, path, valueOut)`](#ssfubjsongetfloat-ssfubjsongetdouble) | Get a float32 |
+| [`bool SSFUBJsonGetDouble(js, jsLen, path, valueOut)`](#ssfubjsongetfloat-ssfubjsongetdouble) | Get a float64 |
+| [`bool SSFUBJsonGetHex(js, jsLen, path, binOut, binSize, binLenOut, rev)`](#ssfubjsongethex) | Decode a hex string |
+| [`bool SSFUBJsonGetBase64(js, jsLen, path, binOut, binSize, binLenOut)`](#ssfubjsongetbase64) | Decode a Base64 string |
+| [`bool SSFUBJsonGetByteArrayPtr(js, jsLen, path, binOut, binLenOut)`](#ssfubjsongetbytearrayptr) | Point to a typed byte array |
 | [`bool SSFUBJsonPrintObject(js, jsSize, start, end, fnOpt, in)`](#object-array-print-macros) | Macro: write an object |
 | [`bool SSFUBJsonPrintArray(js, jsSize, start, end, fnOpt, in)`](#object-array-print-macros) | Macro: write an array |
-| [`bool SSFUBJsonPrintArrayOpt(js, jsSize, start, end, fnOpt, in, atype, alen)`](#ssfubjsonprintarrayopt) | Write an optimized typed array |
-| [`bool SSFUBJsonPrintLabel(js, jsSize, start, end, labelStr)`](#ssfubjsonprintlabel) | Write a member name |
-| [`bool SSFUBJsonPrintString(js, jsSize, start, end, inStr)`](#ssfubjsonprintstring) | Write a string |
-| [`bool SSFUBJsonPrintInt(js, jsSize, start, end, in, opt, optType)`](#ssfubjsonprintint) | Write an integer |
-| [`bool SSFUBJsonPrintFloat(js, jsSize, start, end, in)`](#ssfubjsonprintfloat-ssfubjsonprintdouble) | Write a float32 |
-| [`bool SSFUBJsonPrintDouble(js, jsSize, start, end, in)`](#ssfubjsonprintfloat-ssfubjsonprintdouble) | Write a float64 |
+| [`bool SSFUBJsonPrintArrayOpt(jsOut, jsSize, start, endOut, fnOpt, ctxOpt, atype, alen)`](#ssfubjsonprintarrayopt) | Write an optimized typed array |
+| [`bool SSFUBJsonPrintLabel(jsOut, jsSize, start, endOut, labelStr)`](#ssfubjsonprintlabel) | Write a member name |
+| [`bool SSFUBJsonPrintString(jsOut, jsSize, start, endOut, str)`](#ssfubjsonprintstring) | Write a string |
+| [`bool SSFUBJsonPrintInt(jsOut, jsSize, start, endOut, value, opt, optType)`](#ssfubjsonprintint) | Write an integer |
+| [`bool SSFUBJsonPrintFloat(jsOut, jsSize, start, endOut, value)`](#ssfubjsonprintfloat-ssfubjsonprintdouble) | Write a float32 |
+| [`bool SSFUBJsonPrintDouble(jsOut, jsSize, start, endOut, value)`](#ssfubjsonprintfloat-ssfubjsonprintdouble) | Write a float64 |
 | [`bool SSFUBJsonPrintTrue(js, jsSize, start, end)`](#booleannull-print-macros) | Macro: write `true` |
 | [`bool SSFUBJsonPrintFalse(js, jsSize, start, end)`](#booleannull-print-macros) | Macro: write `false` |
 | [`bool SSFUBJsonPrintNull(js, jsSize, start, end)`](#booleannull-print-macros) | Macro: write `null` |
-| [`bool SSFUBJsonPrintHex(js, jsSize, start, end, in, inLen, rev)`](#ssfubjsonprinthex) | Write bytes as a hex string |
-| [`bool SSFUBJsonPrintBase64(js, jsSize, start, end, in, inLen)`](#ssfubjsonprintbase64) | Write bytes as a Base64 string |
+| [`bool SSFUBJsonPrintHex(jsOut, jsSize, start, endOut, bin, binLen, rev)`](#ssfubjsonprinthex) | Write bytes as a hex string |
+| [`bool SSFUBJsonPrintBase64(jsOut, jsSize, start, endOut, bin, binLen)`](#ssfubjsonprintbase64) | Write bytes as a Base64 string |
 
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="type-ssfubjsontype-t"></a>`SSFUBJsonType_t` | Enum | `SSF_UBJSON_TYPE_ERROR` (not found or malformed), `_STRING` (`S`), `_NUMBER_INT8` (`i`), `_NUMBER_UINT8` (`U`), `_NUMBER_INT16` (`I`), `_NUMBER_INT32` (`l`), `_NUMBER_INT64` (`L`), `_NUMBER_FLOAT32` (`d`), `_NUMBER_FLOAT64` (`D`), `_NUMBER_HPN` (`H`), `_OBJECT` (`{`), `_ARRAY` (`[`), `_TRUE` (`T`), `_FALSE` (`F`), `_NULL` (`Z`) |
-| <a id="type-ssfubjsonprintfn-t"></a>`SSFUBJsonPrintFn_t` | Typedef | Printer callback `bool (*)(uint8_t *js, size_t jsSize, size_t start, size_t *end, void *in)` that writes a container's contents |
+| <a id="type-ssfubjsonprintfn-t"></a>`SSFUBJsonPrintFn_t` | Typedef | Printer callback `bool (*)(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut, void *ctx)` that writes a container's contents |
 
 <a id="function-reference"></a>
 
@@ -197,20 +197,20 @@ SSFUBJsonGetType(ub, sizeof(ub), path);    /* returns SSF_UBJSON_TYPE_ERROR */
 ### [↑](#ssfubjson--ubjson-parsergenerator) [`bool SSFUBJsonGetString()`](#functions)
 
 ```c
-bool SSFUBJsonGetString(uint8_t *js, size_t jsLen, const SSFGPath_t *path, SSFCStrOut_t out,
-                        size_t outSize, size_t *outLen);
+bool SSFUBJsonGetString(uint8_t *js, size_t jsLen, const SSFGPath_t *path, SSFCStrOut_t strOut,
+                        size_t strSize, size_t *strLenOutOpt);
 ```
 
-Copies the string at `path` to `out`, NUL-terminated.
+Copies the string at `path` to `strOut`, NUL-terminated.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `js` | in | `uint8_t *` | Message. Non-`NULL`. |
 | `jsLen` | in | `size_t` | Message length |
 | `path` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | Lookup [path](#notes). Non-`NULL`. |
-| `out` | out | `char *` | String. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out`, `> 0` |
-| `outLen` | out | `size_t *` | String length without the NUL, or `NULL` |
+| `strOut` | out | `char *` | String. Non-`NULL`. |
+| `strSize` | in | `size_t` | Size of `strOut`, `> 0` |
+| `strLenOutOpt` | out | `size_t *` | String length without the NUL, or `NULL` |
 
 **Returns:** `true` if a string was found and fit; `false` otherwise.
 
@@ -283,8 +283,8 @@ SSFUBJsonGetUInt8(ub, sizeof(ub), path, &u8);    /* u8  == 42 */
 ### [↑](#ssfubjson--ubjson-parsergenerator) [`bool SSFUBJsonGetFloat()` / `bool SSFUBJsonGetDouble()`](#functions)
 
 ```c
-bool SSFUBJsonGetFloat(uint8_t *js, size_t jsLen, const SSFGPath_t *path, float *out);
-bool SSFUBJsonGetDouble(uint8_t *js, size_t jsLen, const SSFGPath_t *path, double *out);
+bool SSFUBJsonGetFloat(uint8_t *js, size_t jsLen, const SSFGPath_t *path, float *valueOut);
+bool SSFUBJsonGetDouble(uint8_t *js, size_t jsLen, const SSFGPath_t *path, double *valueOut);
 ```
 
 Gets the float32 (`d`) or float64 (`D`) value at `path`.
@@ -294,7 +294,7 @@ Gets the float32 (`d`) or float64 (`D`) value at `path`.
 | `js` | in | `uint8_t *` | Message. Non-`NULL`. |
 | `jsLen` | in | `size_t` | Message length |
 | `path` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | Lookup [path](#notes). Non-`NULL`. |
-| `out` | out | `float *` or `double *` | Value. Non-`NULL`. |
+| `valueOut` | out | `float *` or `double *` | Value. Non-`NULL`. |
 
 **Returns:** `true` if found; `false` otherwise.
 
@@ -363,20 +363,20 @@ if (SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, buildDouble, NULL))
 ### [↑](#ssfubjson--ubjson-parsergenerator) [`bool SSFUBJsonGetHex()`](#functions)
 
 ```c
-bool SSFUBJsonGetHex(uint8_t *js, size_t jsLen, const SSFGPath_t *path, uint8_t *out,
-                     size_t outSize, size_t *outLen, bool rev);
+bool SSFUBJsonGetHex(uint8_t *js, size_t jsLen, const SSFGPath_t *path, uint8_t *binOut,
+                     size_t binSize, size_t *binLenOut, bool rev);
 ```
 
-Decodes the hex string (either case) at `path` into `out`.
+Decodes the hex string (either case) at `path` into `binOut`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `js` | in | `uint8_t *` | Message. Non-`NULL`. |
 | `jsLen` | in | `size_t` | Message length |
 | `path` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | Lookup [path](#notes). Non-`NULL`. |
-| `out` | out | `uint8_t *` | Decoded bytes. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out`; at least half the string length |
-| `outLen` | out | `size_t *` | Bytes decoded. Non-`NULL`. |
+| `binOut` | out | `uint8_t *` | Decoded bytes. Non-`NULL`. |
+| `binSize` | in | `size_t` | Size of `binOut`; at least half the string length |
+| `binLenOut` | out | `size_t *` | Bytes decoded. Non-`NULL`. |
 | `rev` | in | `bool` | `true` to reverse the byte order |
 
 **Returns:** `true` if a valid hex string was found and fit; `false` otherwise.
@@ -419,20 +419,20 @@ if (SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, buildHex, NULL))
 ### [↑](#ssfubjson--ubjson-parsergenerator) [`bool SSFUBJsonGetBase64()`](#functions)
 
 ```c
-bool SSFUBJsonGetBase64(uint8_t *js, size_t jsLen, const SSFGPath_t *path, uint8_t *out,
-                        size_t outSize, size_t *outLen);
+bool SSFUBJsonGetBase64(uint8_t *js, size_t jsLen, const SSFGPath_t *path, uint8_t *binOut,
+                        size_t binSize, size_t *binLenOut);
 ```
 
-Decodes the Base64 string at `path` into `out`.
+Decodes the Base64 string at `path` into `binOut`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `js` | in | `uint8_t *` | Message. Non-`NULL`. |
 | `jsLen` | in | `size_t` | Message length |
 | `path` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | Lookup [path](#notes). Non-`NULL`. |
-| `out` | out | `uint8_t *` | Decoded bytes. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out` |
-| `outLen` | out | `size_t *` | Bytes decoded, or `NULL` |
+| `binOut` | out | `uint8_t *` | Decoded bytes. Non-`NULL`. |
+| `binSize` | in | `size_t` | Size of `binOut` |
+| `binLenOut` | out | `size_t *` | Bytes decoded. Non-`NULL`. |
 
 **Returns:** `true` if a valid Base64 string was found and fit; `false` otherwise.
 
@@ -474,19 +474,19 @@ if (SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, buildB64, NULL))
 ### [↑](#ssfubjson--ubjson-parsergenerator) [`bool SSFUBJsonGetByteArrayPtr()`](#functions)
 
 ```c
-bool SSFUBJsonGetByteArrayPtr(uint8_t *js, size_t jsLen, const SSFGPath_t *path, uint8_t **out,
-                              size_t *outLen);
+bool SSFUBJsonGetByteArrayPtr(uint8_t *js, size_t jsLen, const SSFGPath_t *path, uint8_t **binOut,
+                              size_t *binLenOut);
 ```
 
-Points `*out` at the data of the typed byte array (`[$U#`) at `path`, without copying.
+Points `*binOut` at the data of the typed byte array (`[$U#`) at `path`, without copying.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `js` | in | `uint8_t *` | Message. Non-`NULL`. |
 | `jsLen` | in | `size_t` | Message length |
 | `path` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | Lookup [path](#notes). Non-`NULL`. |
-| `out` | out | `uint8_t **` | Array data, in `js`; do not write through it. Non-`NULL`. |
-| `outLen` | out | `size_t *` | Array length. Non-`NULL`. |
+| `binOut` | out | `uint8_t **` | Array data, in `js`; do not write through it. Non-`NULL`. |
+| `binLenOut` | out | `size_t *` | Array length. Non-`NULL`. |
 
 **Returns:** `true` if found; `false` otherwise.
 
@@ -591,8 +591,9 @@ if (SSFUBJsonPrintArray(buf, sizeof(buf), 0, &end, arrFn, NULL))
 ### [↑](#ssfubjson--ubjson-parsergenerator) [`bool SSFUBJsonPrintArrayOpt()`](#functions)
 
 ```c
-bool SSFUBJsonPrintArrayOpt(uint8_t *js, size_t jsSize, size_t start, size_t *end,
-                            SSFUBJsonPrintFn_t fnOpt, void *in, SSFUBJsonType_t atype, size_t alen);
+bool SSFUBJsonPrintArrayOpt(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut,
+                            SSFUBJsonPrintFn_t fnOpt, void *ctxOpt, SSFUBJsonType_t atype,
+                            size_t alen);
 ```
 
 Writes an optimized `[$type#count` array; `fnOpt` writes each element without a type marker,
@@ -600,16 +601,16 @@ with [`SSFUBJsonPrintInt()`](#ssfubjsonprintint) and `opt` `true`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `js` | in-out | `uint8_t *` | Output buffer. Non-`NULL`. |
-| `jsSize` | in | `size_t` | Size of `js` |
+| `jsOut` | out | `uint8_t *` | Output buffer; written from `start`. Non-`NULL`. |
+| `jsSize` | in | `size_t` | Size of `jsOut` |
 | `start` | in | `size_t` | Write offset |
-| `end` | out | `size_t *` | New write offset. Non-`NULL`. |
+| `endOut` | out | `size_t *` | New write offset. Non-`NULL`. |
 | `fnOpt` | in | [`SSFUBJsonPrintFn_t`](#type-ssfubjsonprintfn-t) | Writes the elements; `NULL` writes only the header |
-| `in` | in | `void *` | Passed to `fnOpt`; may be `NULL` |
+| `ctxOpt` | in | `void *` | Passed to `fnOpt`; may be `NULL` |
 | `atype` | in | [`SSFUBJsonType_t`](#type-ssfubjsontype-t) | Element type: `SSF_UBJSON_TYPE_NUMBER_INT8`, `_UINT8`, `_INT16`, `_INT32` or `_INT64`; others trap |
 | `alen` | in | `size_t` | Elements `fnOpt` writes, `<= 255` |
 
-**Returns:** `true` on success; `false` if `js` is too small or `fnOpt` fails.
+**Returns:** `true` on success; `false` if `jsOut` is too small or `fnOpt` fails.
 
 ```c
 bool optFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
@@ -642,7 +643,7 @@ if (SSFUBJsonPrintArrayOpt(buf, sizeof(buf), 0, &end, optFn, NULL,
 ### [↑](#ssfubjson--ubjson-parsergenerator) [`bool SSFUBJsonPrintLabel()`](#functions)
 
 ```c
-bool SSFUBJsonPrintLabel(uint8_t *js, size_t jsSize, size_t start, size_t *end,
+bool SSFUBJsonPrintLabel(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut,
                          SSFCStrIn_t labelStr);
 ```
 
@@ -650,13 +651,13 @@ Writes a member name; call in an object callback just before its value.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `js` | in-out | `uint8_t *` | Output buffer. Non-`NULL`. |
-| `jsSize` | in | `size_t` | Size of `js` |
+| `jsOut` | out | `uint8_t *` | Output buffer; written from `start`. Non-`NULL`. |
+| `jsSize` | in | `size_t` | Size of `jsOut` |
 | `start` | in | `size_t` | Write offset |
-| `end` | out | `size_t *` | New write offset. Non-`NULL`. |
+| `endOut` | out | `size_t *` | New write offset. Non-`NULL`. |
 | `labelStr` | in | `const char *` | Name, 1..255 bytes. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` if the name is empty or too long, or `js` is too small.
+**Returns:** `true` on success; `false` if the name is empty or too long, or `jsOut` is too small.
 
 ```c
 bool labelFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
@@ -684,20 +685,21 @@ SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, labelFn, NULL);
 ### [↑](#ssfubjson--ubjson-parsergenerator) [`bool SSFUBJsonPrintString()`](#functions)
 
 ```c
-bool SSFUBJsonPrintString(uint8_t *js, size_t jsSize, size_t start, size_t *end, SSFCStrIn_t inStr);
+bool SSFUBJsonPrintString(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut,
+                          SSFCStrIn_t str);
 ```
 
 Writes a string value.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `js` | in-out | `uint8_t *` | Output buffer. Non-`NULL`. |
-| `jsSize` | in | `size_t` | Size of `js` |
+| `jsOut` | out | `uint8_t *` | Output buffer; written from `start`. Non-`NULL`. |
+| `jsSize` | in | `size_t` | Size of `jsOut` |
 | `start` | in | `size_t` | Write offset |
-| `end` | out | `size_t *` | New write offset. Non-`NULL`. |
-| `inStr` | in | `const char *` | String, at most 255 bytes. Non-`NULL`. |
+| `endOut` | out | `size_t *` | New write offset. Non-`NULL`. |
+| `str` | in | `const char *` | String, at most 255 bytes. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` if the string is too long or `js` is too small.
+**Returns:** `true` on success; `false` if the string is too long or `jsOut` is too small.
 
 ```c
 bool strFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
@@ -725,7 +727,7 @@ SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, strFn, NULL);
 ### [↑](#ssfubjson--ubjson-parsergenerator) [`bool SSFUBJsonPrintInt()`](#functions)
 
 ```c
-bool SSFUBJsonPrintInt(uint8_t *js, size_t jsSize, size_t start, size_t *end, int64_t in,
+bool SSFUBJsonPrintInt(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut, int64_t value,
                        bool opt, SSFUBJsonType_t optType);
 ```
 
@@ -734,15 +736,15 @@ Writes an integer in the smallest type that fits, or, for elements of an
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `js` | in-out | `uint8_t *` | Output buffer. Non-`NULL`. |
-| `jsSize` | in | `size_t` | Size of `js` |
+| `jsOut` | out | `uint8_t *` | Output buffer; written from `start`. Non-`NULL`. |
+| `jsSize` | in | `size_t` | Size of `jsOut` |
 | `start` | in | `size_t` | Write offset |
-| `end` | out | `size_t *` | New write offset. Non-`NULL`. |
-| `in` | in | `int64_t` | Value |
+| `endOut` | out | `size_t *` | New write offset. Non-`NULL`. |
+| `value` | in | `int64_t` | Value |
 | `opt` | in | `bool` | `true` to use `optType` |
 | `optType` | in | [`SSFUBJsonType_t`](#type-ssfubjsontype-t) | With `opt`: an integer type as for `PrintArrayOpt`; else must be `SSF_UBJSON_TYPE_ERROR` (traps otherwise) |
 
-**Returns:** `true` on success; `false` if `in` does not fit `optType` or `js` is too small.
+**Returns:** `true` on success; `false` if `value` does not fit `optType` or `jsOut` is too small.
 
 ```c
 bool intFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
@@ -770,21 +772,22 @@ SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, intFn, NULL);
 ### [↑](#ssfubjson--ubjson-parsergenerator) [`bool SSFUBJsonPrintFloat()` / `bool SSFUBJsonPrintDouble()`](#functions)
 
 ```c
-bool SSFUBJsonPrintFloat(uint8_t *js, size_t jsSize, size_t start, size_t *end, float in);
-bool SSFUBJsonPrintDouble(uint8_t *js, size_t jsSize, size_t start, size_t *end, double in);
+bool SSFUBJsonPrintFloat(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut, float value);
+bool SSFUBJsonPrintDouble(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut,
+                          double value);
 ```
 
 Write a float32 (`d`) or float64 (`D`) value.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `js` | in-out | `uint8_t *` | Output buffer. Non-`NULL`. |
-| `jsSize` | in | `size_t` | Size of `js` |
+| `jsOut` | out | `uint8_t *` | Output buffer; written from `start`. Non-`NULL`. |
+| `jsSize` | in | `size_t` | Size of `jsOut` |
 | `start` | in | `size_t` | Write offset |
-| `end` | out | `size_t *` | New write offset. Non-`NULL`. |
-| `in` | in | `float` or `double` | Value |
+| `endOut` | out | `size_t *` | New write offset. Non-`NULL`. |
+| `value` | in | `float` or `double` | Value |
 
-**Returns:** `true` on success; `false` if `js` is too small.
+**Returns:** `true` on success; `false` if `jsOut` is too small.
 
 ```c
 bool floatFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
@@ -911,23 +914,23 @@ SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, nullFn, NULL);
 ### [↑](#ssfubjson--ubjson-parsergenerator) [`bool SSFUBJsonPrintHex()`](#functions)
 
 ```c
-bool SSFUBJsonPrintHex(uint8_t *js, size_t jsSize, size_t start, size_t *end,
-                       uint8_t *in, size_t inLen, bool rev);
+bool SSFUBJsonPrintHex(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut,
+                       uint8_t *bin, size_t binLen, bool rev);
 ```
 
-Writes `in` as an upper-case hex string value.
+Writes `bin` as an upper-case hex string value.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `js` | in-out | `uint8_t *` | Output buffer. Non-`NULL`. |
-| `jsSize` | in | `size_t` | Size of `js` |
+| `jsOut` | out | `uint8_t *` | Output buffer; written from `start`. Non-`NULL`. |
+| `jsSize` | in | `size_t` | Size of `jsOut` |
 | `start` | in | `size_t` | Write offset |
-| `end` | out | `size_t *` | New write offset. Non-`NULL`. |
-| `in` | in | `uint8_t *` | Data. Non-`NULL`. |
-| `inLen` | in | `size_t` | Data length, `<= 127` |
+| `endOut` | out | `size_t *` | New write offset. Non-`NULL`. |
+| `bin` | in | `uint8_t *` | Data. Non-`NULL`. |
+| `binLen` | in | `size_t` | Data length, `<= 127` |
 | `rev` | in | `bool` | `true` to reverse the byte order |
 
-**Returns:** `true` on success; `false` if `js` is too small.
+**Returns:** `true` on success; `false` if `jsOut` is too small.
 
 ```c
 bool hexFn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)
@@ -956,22 +959,22 @@ SSFUBJsonPrintObject(buf, sizeof(buf), 0, &end, hexFn, NULL);
 ### [↑](#ssfubjson--ubjson-parsergenerator) [`bool SSFUBJsonPrintBase64()`](#functions)
 
 ```c
-bool SSFUBJsonPrintBase64(uint8_t *js, size_t jsSize, size_t start, size_t *end,
-                          uint8_t *in, size_t inLen);
+bool SSFUBJsonPrintBase64(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut,
+                          uint8_t *bin, size_t binLen);
 ```
 
-Writes `in` as a Base64 string value.
+Writes `bin` as a Base64 string value.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `js` | in-out | `uint8_t *` | Output buffer. Non-`NULL`. |
-| `jsSize` | in | `size_t` | Size of `js` |
+| `jsOut` | out | `uint8_t *` | Output buffer; written from `start`. Non-`NULL`. |
+| `jsSize` | in | `size_t` | Size of `jsOut` |
 | `start` | in | `size_t` | Write offset |
-| `end` | out | `size_t *` | New write offset. Non-`NULL`. |
-| `in` | in | `uint8_t *` | Data. Non-`NULL`. |
-| `inLen` | in | `size_t` | Data length, `<= 189` |
+| `endOut` | out | `size_t *` | New write offset. Non-`NULL`. |
+| `bin` | in | `uint8_t *` | Data. Non-`NULL`. |
+| `binLen` | in | `size_t` | Data length, `<= 189` |
 
-**Returns:** `true` on success; `false` if `js` is too small.
+**Returns:** `true` on success; `false` if `jsOut` is too small.
 
 ```c
 bool b64Fn(uint8_t *js, size_t size, size_t start, size_t *end, void *in)

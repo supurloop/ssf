@@ -67,22 +67,22 @@ typedef enum
     SSF_UBJSON_TYPE_MAX,
 } SSFUBJsonType_t;
 
-typedef bool (*SSFUBJsonPrintFn_t)(uint8_t *js, size_t jsSize, size_t start, size_t *end,
-                                   void *in);
+typedef bool (*SSFUBJsonPrintFn_t)(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut,
+                                   void *ctx);
 
 /* Parser */
 bool SSFUBJsonIsValid(uint8_t *js, size_t jsLen);
 SSFUBJsonType_t SSFUBJsonGetType(uint8_t *js, size_t jsLen, const SSFGPath_t *path);
-bool SSFUBJsonGetString(uint8_t *js, size_t jsLen, const SSFGPath_t *path, SSFCStrOut_t out,
-                        size_t outSize, size_t *outLen);
-bool SSFUBJsonGetHex(uint8_t *js, size_t jsLen, const SSFGPath_t *path, uint8_t *out,
-                     size_t outSize, size_t *outLen, bool rev);
-bool SSFUBJsonGetBase64(uint8_t *js, size_t jsLen, const SSFGPath_t *path, uint8_t *out,
-                        size_t outSize, size_t *outLen);
-bool SSFUBJsonGetFloat(uint8_t *js, size_t jsLen, const SSFGPath_t *path, float *out);
-bool SSFUBJsonGetDouble(uint8_t *js, size_t jsLen, const SSFGPath_t *path, double *out);
-bool SSFUBJsonGetByteArrayPtr(uint8_t *js, size_t jsLen, const SSFGPath_t *path, uint8_t **out,
-                              size_t *outLen);
+bool SSFUBJsonGetString(uint8_t *js, size_t jsLen, const SSFGPath_t *path, SSFCStrOut_t strOut,
+                        size_t strSize, size_t *strLenOutOpt);
+bool SSFUBJsonGetHex(uint8_t *js, size_t jsLen, const SSFGPath_t *path, uint8_t *binOut,
+                     size_t binSize, size_t *binLenOut, bool rev);
+bool SSFUBJsonGetBase64(uint8_t *js, size_t jsLen, const SSFGPath_t *path, uint8_t *binOut,
+                        size_t binSize, size_t *binLenOut);
+bool SSFUBJsonGetFloat(uint8_t *js, size_t jsLen, const SSFGPath_t *path, float *valueOut);
+bool SSFUBJsonGetDouble(uint8_t *js, size_t jsLen, const SSFGPath_t *path, double *valueOut);
+bool SSFUBJsonGetByteArrayPtr(uint8_t *js, size_t jsLen, const SSFGPath_t *path, uint8_t **binOut,
+                              size_t *binLenOut);
 
 #define SSFUBJsonGetInt8(js, jsLen, path, out) SSFUBJsonGetInt(js, jsLen, path, out, 1, true)
 #define SSFUBJsonGetUInt8(js, jsLen, path, out) SSFUBJsonGetInt(js, jsLen, path, out, 1, false)
@@ -92,26 +92,28 @@ bool SSFUBJsonGetByteArrayPtr(uint8_t *js, size_t jsLen, const SSFGPath_t *path,
 #define SSFUBJsonGetUInt32(js, jsLen, path, out) SSFUBJsonGetInt(js, jsLen, path, out, 4, false)
 #define SSFUBJsonGetInt64(js, jsLen, path, out) SSFUBJsonGetInt(js, jsLen, path, out, 8, true)
 #define SSFUBJsonGetUInt64(js, jsLen, path, out) SSFUBJsonGetInt(js, jsLen, path, out, 8, false)
-bool SSFUBJsonGetInt(uint8_t *js, size_t jsLen, const SSFGPath_t *path, void *out, uint8_t outSize,
-                     bool isSigned);
+bool SSFUBJsonGetInt(uint8_t *js, size_t jsLen, const SSFGPath_t *path, void *valueOut,
+                     uint8_t valueSize, bool isSigned);
 
 /* Generator */
 #define SSFUBJsonPrintObject(js, jsSize, start, end, fnOpt, in) \
         SSFUBJsonPrint(js, jsSize, start, end, fnOpt, in, "{}")
 #define SSFUBJsonPrintArray(js, jsSize, start, end, fnOpt, in) \
         SSFUBJsonPrint(js, jsSize, start, end, fnOpt, in, "[]")
-bool SSFUBJsonPrint(uint8_t *js, size_t jsSize, size_t start, size_t *end,
-                    SSFUBJsonPrintFn_t fnOpt, void *in, const char *ocOpt);
+bool SSFUBJsonPrint(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut,
+                    SSFUBJsonPrintFn_t fnOpt, void *ctxOpt, const char *ocOpt);
 
-bool SSFUBJsonPrintLabel(uint8_t *js, size_t jsSize, size_t start, size_t *end,
+bool SSFUBJsonPrintLabel(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut,
                          SSFCStrIn_t labelStr);
-bool SSFUBJsonPrintArrayOpt(uint8_t *js, size_t jsSize, size_t start, size_t *end,
-                            SSFUBJsonPrintFn_t fnOpt, void *in, SSFUBJsonType_t atype, size_t alen);
-bool SSFUBJsonPrintString(uint8_t *js, size_t jsSize, size_t start, size_t *end, SSFCStrIn_t inStr);
-bool SSFUBJsonPrintHex(uint8_t *js, size_t jsSize, size_t start, size_t *end, uint8_t *in,
-                       size_t inLen, bool rev);
-bool SSFUBJsonPrintBase64(uint8_t *js, size_t jsSize, size_t start, size_t *end, uint8_t *in,
-                          size_t inLen);
+bool SSFUBJsonPrintArrayOpt(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut,
+                            SSFUBJsonPrintFn_t fnOpt, void *ctxOpt, SSFUBJsonType_t atype,
+                            size_t alen);
+bool SSFUBJsonPrintString(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut,
+                          SSFCStrIn_t str);
+bool SSFUBJsonPrintHex(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut, uint8_t *bin,
+                       size_t binLen, bool rev);
+bool SSFUBJsonPrintBase64(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut,
+                          uint8_t *bin, size_t binLen);
 
 #define SSFUBJsonPrintTrue(js, jsSize, start, end) \
         SSFUBJsonPrintChar(js, jsSize, start, end, 'T')
@@ -119,12 +121,14 @@ bool SSFUBJsonPrintBase64(uint8_t *js, size_t jsSize, size_t start, size_t *end,
         SSFUBJsonPrintChar(js, jsSize, start, end, 'F')
 #define SSFUBJsonPrintNull(js, jsSize, start, end) \
         SSFUBJsonPrintChar(js, jsSize, start, end, 'Z')
-bool SSFUBJsonPrintChar(uint8_t *js, size_t jsSize, size_t start, size_t *end, const char in);
+bool SSFUBJsonPrintChar(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut,
+                        const char ch);
 
-bool SSFUBJsonPrintInt(uint8_t *js, size_t jsSize, size_t start, size_t *end, int64_t in, bool opt,
-                       SSFUBJsonType_t optType);
-bool SSFUBJsonPrintFloat(uint8_t *js, size_t jsSize, size_t start, size_t *end, float in);
-bool SSFUBJsonPrintDouble(uint8_t *js, size_t jsSize, size_t start, size_t *end, double in);
+bool SSFUBJsonPrintInt(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut, int64_t value,
+                       bool opt, SSFUBJsonType_t optType);
+bool SSFUBJsonPrintFloat(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut, float value);
+bool SSFUBJsonPrintDouble(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut,
+                          double value);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

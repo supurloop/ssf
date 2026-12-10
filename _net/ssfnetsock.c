@@ -201,7 +201,7 @@ static bool _SSFNetSockOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t ho
 static SSFNetIOResult_t _SSFNetSockPollOpen(SSFNetTransport_t *t);
 static SSFNetIOResult_t _SSFNetSockSend(SSFNetTransport_t *t, const uint8_t *buf, size_t bufLen,
                                         size_t *sentOut);
-static SSFNetIOResult_t _SSFNetSockRecv(SSFNetTransport_t *t, uint8_t *buf, size_t bufSize,
+static SSFNetIOResult_t _SSFNetSockRecv(SSFNetTransport_t *t, uint8_t *bufOut, size_t bufSize,
                                         size_t *gotOut);
 static SSFNetIOResult_t _SSFNetSockShutdown(SSFNetTransport_t *t);
 static void _SSFNetSockClose(SSFNetTransport_t *t);
@@ -235,13 +235,13 @@ static void _SSFNetSockAddIPv4(SSFNetSock_t *s, const uint8_t *ip)
 /* --------------------------------------------------------------------------------------------- */
 /* Appends the address of saOpt if it is IPv4; any other family is ignored.                      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFNetSockAddAddr(SSFNetSock_t *s, const void *saOpt, size_t saOptLen)
+static void _SSFNetSockAddAddr(SSFNetSock_t *s, const void *saOpt, size_t saLen)
 {
     struct sockaddr_in sin;
 
     SSF_REQUIRE(s != NULL);
 
-    if ((saOpt == NULL) || (saOptLen < sizeof(sin))) return;
+    if ((saOpt == NULL) || (saLen < sizeof(sin))) return;
     memcpy(&sin, saOpt, sizeof(sin));          /* Copy first; saOpt may not be aligned */
     if (sin.sin_family != AF_INET) return;
     _SSFNetSockAddIPv4(s, (const uint8_t *)&sin.sin_addr);
@@ -263,27 +263,27 @@ static bool _SSFNetSockParseLiteral(SSFNetSock_t *s, SSFCStrIn_t hostStr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the length of sin, filled in with address idx and the port.                           */
+/* Returns the length of sinOut, filled in with address idx and the port.                        */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetSockLen_t _SSFNetSockAddrPrepare(const SSFNetSock_t *s, uint8_t idx,
-                                              struct sockaddr_in *sin)
+                                              struct sockaddr_in *sinOut)
 {
     uint8_t *portBytes;
 
     SSF_REQUIRE(s != NULL);
     SSF_REQUIRE(idx < s->addrCount);
-    SSF_REQUIRE(sin != NULL);
+    SSF_REQUIRE(sinOut != NULL);
 
-    memset(sin, 0, sizeof(*sin));
-    sin->sin_family = AF_INET;
+    memset(sinOut, 0, sizeof(*sinOut));
+    sinOut->sin_family = AF_INET;
 #ifdef __APPLE__
-    sin->sin_len = (uint8_t)sizeof(*sin);
+    sinOut->sin_len = (uint8_t)sizeof(*sinOut);
 #endif
-    memcpy(&sin->sin_addr, s->addrs[idx], SSF_NETSOCK_ADDR_SIZE);
-    portBytes = (uint8_t *)&sin->sin_port;
+    memcpy(&sinOut->sin_addr, s->addrs[idx], SSF_NETSOCK_ADDR_SIZE);
+    portBytes = (uint8_t *)&sinOut->sin_port;
     portBytes[0] = (uint8_t)(s->port >> 8);    /* Network byte order */
     portBytes[1] = (uint8_t)(s->port & 0xffu);
-    return (SSFNetSockLen_t)sizeof(*sin);
+    return (SSFNetSockLen_t)sizeof(*sinOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1030,7 +1030,7 @@ static SSFNetIOResult_t _SSFNetSockShutdown(SSFNetTransport_t *t)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns SUCCESS with bytes received, WANT_READ if none, CLOSED at end of stream, else ERROR.  */
 /* --------------------------------------------------------------------------------------------- */
-static SSFNetIOResult_t _SSFNetSockRecv(SSFNetTransport_t *t, uint8_t *buf, size_t bufSize,
+static SSFNetIOResult_t _SSFNetSockRecv(SSFNetTransport_t *t, uint8_t *bufOut, size_t bufSize,
                                         size_t *gotOut)
 {
     SSFNetSock_t *s;
@@ -1038,7 +1038,7 @@ static SSFNetIOResult_t _SSFNetSockRecv(SSFNetTransport_t *t, uint8_t *buf, size
     long rc;
 
     SSF_REQUIRE(t != NULL);
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(bufSize > 0);
     SSF_REQUIRE(gotOut != NULL);
     s = _SSFNetSockSelf(t);
@@ -1047,14 +1047,14 @@ static SSFNetIOResult_t _SSFNetSockRecv(SSFNetTransport_t *t, uint8_t *buf, size
     if (s->state != SSF_NETSOCK_STATE_CONNECTED) return SSF_NET_IO_ERROR;
 
     n = (bufSize > (size_t)INT_MAX) ? (SSFNetSockIOLen_t)INT_MAX : (SSFNetSockIOLen_t)bufSize;
-    rc = (long)recv(SSF_NETSOCK_FD(s->sock), (char *)buf, n, 0);
+    rc = (long)recv(SSF_NETSOCK_FD(s->sock), (char *)bufOut, n, 0);
     if (rc > 0) { *gotOut = (size_t)rc; return SSF_NET_IO_SUCCESS; }
     /* Is this UDP, where a 0 return is an empty datagram rather than the end of a stream? */
     if (s->type == SSF_NETSOCK_TYPE_UDP)
     {
         /* Yes, an empty datagram is discarded (U03) */
         if (rc == 0) return SSF_NET_IO_WANT_READ;
-        /* Winsock fills buf with the start of a larger datagram, drops the rest, and fails */
+        /* Winsock fills bufOut with the start of a larger datagram, drops the rest, and fails */
         if (SSF_NETSOCK_ERRNO() == SSF_NETSOCK_EMSGSIZE)
         { *gotOut = (size_t)n; return SSF_NET_IO_SUCCESS; }  /* Truncated, as POSIX does (D02.2) */
         return _SSFNetSockMapIOError(SSF_NETSOCK_ERRNO(), SSF_NET_IO_WANT_READ, s->type);

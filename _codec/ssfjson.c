@@ -50,143 +50,144 @@
 #define SSFJsonIsEsc(e) (((e) == '"') || ((e) == '\\') || ((e) == '/') || ((e) == 'b') || \
                          ((e) == 'f') || ((e) == 'n') || ((e) == 'r') || ((e) == 't') || \
                          ((e) == 'u'))
-#define SSFJsonEsc(j, b) do { (j)[start] = '\\'; start++; if (start >= jsSize) return false; \
+#define SSFJsonEsc(j, b) do { (j)[start] = '\\'; start++; if (start >= jsStrSize) return false; \
                               (j)[start] = (b);} while (0)
 #define SSF_JSON_COMMA(c) do { \
-    if (((c) && (*(c))) && (!_SSFJsonPrintUnescChar(js, jsSize, start, &start, ','))) \
+    if (((c) && (*(c))) && (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, ','))) \
     { return false; } \
     if (c) *(c) = true; } while (0)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Local prototypes                                                                              */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonValue(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_t *end,
-                          const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jt);
-static bool _SSFJsonObject(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_t *end,
-                           const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jt);
+static bool _SSFJsonValue(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startOut, size_t *endOut,
+                          const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jtOut);
+static bool _SSFJsonObject(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startOut, size_t *endOut,
+                           const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jtOut);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Increments index past whitespace in JSON string                                               */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFJsonWhitespace(SSFCStrIn_t jsStr, size_t *index)
+static void _SSFJsonWhitespace(SSFCStrIn_t jsStr, size_t *indexInOut)
 {
     SSF_REQUIRE(jsStr != NULL);
-    SSF_REQUIRE(index != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
 
     /* Is the next character JSON whitespace? */
-    while ((jsStr[*index] == ' ') || (jsStr[*index] == '\n') || (jsStr[*index] == '\r') ||
-           (jsStr[*index] == '\t'))
+    while ((jsStr[*indexInOut] == ' ') || (jsStr[*indexInOut] == '\n') ||
+           (jsStr[*indexInOut] == '\r') || (jsStr[*indexInOut] == '\t'))
     {
         /* Yes, skip it */
-        (*index)++;
+        (*indexInOut)++;
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true and start/end index if 1 or more digits 0-9 found in JSON string, else false.    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonNumberIsDigits(SSFCStrIn_t jsStr, size_t *index, size_t *end)
+static bool _SSFJsonNumberIsDigits(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *endOut)
 {
     bool foundDig = false;
 
     SSF_REQUIRE(jsStr != NULL);
-    SSF_REQUIRE(index != NULL);
-    SSF_REQUIRE(end != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
 
     /* Is the next character a decimal digit? */
-    while ((jsStr[*index] >= '0') && (jsStr[*index] <= '9'))
+    while ((jsStr[*indexInOut] >= '0') && (jsStr[*indexInOut] <= '9'))
     {
         /* Yes, consume it */
-        (*index)++;
+        (*indexInOut)++;
         foundDig = true;
     }
-    if (foundDig == true) *end = *index - 1;
+    if (foundDig == true) *endOut = *indexInOut - 1;
     return foundDig;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true and start/end index if number found in JSON string, else false.                  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonNumber(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_t *end)
+static bool _SSFJsonNumber(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startOut, size_t *endOut)
 {
     SSF_REQUIRE(jsStr != NULL);
-    SSF_REQUIRE(index != NULL);
-    SSF_REQUIRE(start != NULL);
-    SSF_REQUIRE(end != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+    SSF_REQUIRE(startOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
 
     /* Is the first character neither a minus sign nor a digit? */
-    if ((jsStr[*index] != '-') && !((jsStr[*index] >= '0') && (jsStr[*index] <= '9')))
+    if ((jsStr[*indexInOut] != '-') &&
+        !((jsStr[*indexInOut] >= '0') && (jsStr[*indexInOut] <= '9')))
     {
         /* Yes, not a number */
         return false;
     }
-    *start = *index;
-    if (jsStr[*index] == '-') (*index)++;
-    if (jsStr[*index] != '0')
-    {if (!_SSFJsonNumberIsDigits(jsStr, index, end)) return false; } else
-    {(*index)++; }
-    if (jsStr[*index] == '.')
-    {(*index)++; if (!_SSFJsonNumberIsDigits(jsStr, index, end)) return false; }
+    *startOut = *indexInOut;
+    if (jsStr[*indexInOut] == '-') (*indexInOut)++;
+    if (jsStr[*indexInOut] != '0')
+    {if (!_SSFJsonNumberIsDigits(jsStr, indexInOut, endOut)) return false; } else
+    {(*indexInOut)++; }
+    if (jsStr[*indexInOut] == '.')
+    {(*indexInOut)++; if (!_SSFJsonNumberIsDigits(jsStr, indexInOut, endOut)) return false; }
     /* Is there an exponent? */
-    if ((jsStr[*index] == 'e') || (jsStr[*index] == 'E'))
+    if ((jsStr[*indexInOut] == 'e') || (jsStr[*indexInOut] == 'E'))
     {
         /* Yes, consume it and its optional sign */
-        (*index)++;
+        (*indexInOut)++;
         /* Does the exponent have a sign? */
-        if ((jsStr[*index] == '-') || (jsStr[*index] == '+'))
+        if ((jsStr[*indexInOut] == '-') || (jsStr[*indexInOut] == '+'))
         {
             /* Yes, skip it */
-            (*index)++;
+            (*indexInOut)++;
         }
-        return _SSFJsonNumberIsDigits(jsStr, index, end);
+        return _SSFJsonNumberIsDigits(jsStr, indexInOut, endOut);
     }
-    *end = *index - 1;
+    *endOut = *indexInOut - 1;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true and start/end index if string found, else false.                                 */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonString(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_t *end)
+static bool _SSFJsonString(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startOut, size_t *endOut)
 {
     SSF_REQUIRE(jsStr != NULL);
-    SSF_REQUIRE(index != NULL);
-    SSF_REQUIRE(start != NULL);
-    SSF_REQUIRE(end != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+    SSF_REQUIRE(startOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
 
-    _SSFJsonWhitespace(jsStr, index);
-    if (jsStr[*index] != '"') return false;
-    *start = *index;
-    (*index)++;
+    _SSFJsonWhitespace(jsStr, indexInOut);
+    if (jsStr[*indexInOut] != '"') return false;
+    *startOut = *indexInOut;
+    (*indexInOut)++;
     /* Is there string content left before the closing quote? */
-    while ((jsStr[*index] != 0) && (jsStr[*index] != '"'))
+    while ((jsStr[*indexInOut] != 0) && (jsStr[*indexInOut] != '"'))
     {
         /* Yes, consume one character or escape sequence */
-        if (jsStr[*index] == '\\')
+        if (jsStr[*indexInOut] == '\\')
         {
-            (*index)++;
-            if (!SSFJsonIsEsc(jsStr[*index])) return false;
-            if (jsStr[*index] != 'u')
-            {(*index)++; continue; }
-            (*index)++;
-            if (!SSFIsHex(jsStr[*index])) return false;
-            if (!SSFIsHex(jsStr[(*index) + 1])) return false;
-            if (!SSFIsHex(jsStr[(*index) + 2])) return false;
-            if (!SSFIsHex(jsStr[(*index) + 3])) return false;
-            (*index) += 4;
-        } else (*index)++;
+            (*indexInOut)++;
+            if (!SSFJsonIsEsc(jsStr[*indexInOut])) return false;
+            if (jsStr[*indexInOut] != 'u')
+            {(*indexInOut)++; continue; }
+            (*indexInOut)++;
+            if (!SSFIsHex(jsStr[*indexInOut])) return false;
+            if (!SSFIsHex(jsStr[(*indexInOut) + 1])) return false;
+            if (!SSFIsHex(jsStr[(*indexInOut) + 2])) return false;
+            if (!SSFIsHex(jsStr[(*indexInOut) + 3])) return false;
+            (*indexInOut) += 4;
+        } else (*indexInOut)++;
     }
-    if (jsStr[*index] != '"') return false;
-    *end = (*index);
-    (*index)++;
+    if (jsStr[*indexInOut] != '"') return false;
+    *endOut = (*indexInOut);
+    (*indexInOut)++;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if array found, else false; If true returns type/start/end on path index match.  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonArray(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_t *end,
-                          const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jt)
+static bool _SSFJsonArray(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startOut, size_t *endOut,
+                          const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jtOut)
 {
     size_t valStart;
     size_t valEnd;
@@ -195,30 +196,30 @@ static bool _SSFJsonArray(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_
     SSFJsonType_t djt;
 
     SSF_REQUIRE(jsStr != NULL);
-    SSF_REQUIRE(index != NULL);
-    SSF_REQUIRE(start != NULL);
-    SSF_REQUIRE(end != NULL);
-    SSF_REQUIRE(jt != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+    SSF_REQUIRE(startOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
+    SSF_REQUIRE(jtOut != NULL);
 
     if (depth == 0)
     {
         uint32_t i;
         for (i = 0; (i <= SSF_JSON_CONFIG_MAX_IN_LEN) && (jsStr[i] != 0); i++);
         if (i > SSF_JSON_CONFIG_MAX_IN_LEN) return false;
-        *jt = SSF_JSON_TYPE_ERROR;
-        *index = 0;
+        *jtOut = SSF_JSON_TYPE_ERROR;
+        *indexInOut = 0;
     }
 
     if (depth >= SSF_JSON_CONFIG_MAX_IN_DEPTH) return false;
-    _SSFJsonWhitespace(jsStr, index);
-    if (jsStr[*index] != '[') return false;
+    _SSFJsonWhitespace(jsStr, indexInOut);
+    if (jsStr[*indexInOut] != '[') return false;
     /* Does the path end at this array? */
     if ((pathOpt != NULL) && (pathOpt[depth].kind == SSF_GPATH_END))
     {
         /* Yes, it starts here */
-        *start = *index;
+        *startOut = *indexInOut;
     }
-    (*index)++;
+    (*indexInOut)++;
 
     /* Is the next path entry an array element index? */
     if ((pathOpt != NULL) && (pathOpt[depth].kind == SSF_GPATH_INDEX))
@@ -234,12 +235,12 @@ static bool _SSFJsonArray(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_
         if (pindex == curIndex)
         {
             /* Yes, it follows the path and reports straight into the caller's results */
-            found = _SSFJsonValue(jsStr, index, start, end, pathOpt, depth, jt);
+            found = _SSFJsonValue(jsStr, indexInOut, startOut, endOut, pathOpt, depth, jtOut);
         }
         else
         {
             /* No, parse it only to skip it */
-            found = _SSFJsonValue(jsStr, index, &valStart, &valEnd, NULL, depth, &djt);
+            found = _SSFJsonValue(jsStr, indexInOut, &valStart, &valEnd, NULL, depth, &djt);
         }
         /* Is there no element here? */
         if (!found)
@@ -248,36 +249,36 @@ static bool _SSFJsonArray(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_
             if (curIndex != 0) return false;
             break;
         }
-        _SSFJsonWhitespace(jsStr, index);
-        if (jsStr[*index] == ']') break;
-        if (jsStr[*index] != ',') return false;
-        (*index)++;
+        _SSFJsonWhitespace(jsStr, indexInOut);
+        if (jsStr[*indexInOut] == ']') break;
+        if (jsStr[*indexInOut] != ',') return false;
+        (*indexInOut)++;
         curIndex++;
     } while (true);
     /* Is the path index past the last element? */
     if ((pindex != (size_t)-1) && (pindex > curIndex))
     {
         /* Yes, the path matches nothing */
-        *jt = SSF_JSON_TYPE_ERROR;
+        *jtOut = SSF_JSON_TYPE_ERROR;
     }
-    if (jsStr[*index] != ']') return false;
+    if (jsStr[*indexInOut] != ']') return false;
 
     /* Does the path end at this array? */
     if ((pathOpt != NULL) && (pathOpt[depth].kind == SSF_GPATH_END))
     {
         /* Yes, report its span and type */
-        *end = *index;
-        *jt = SSF_JSON_TYPE_ARRAY;
+        *endOut = *indexInOut;
+        *jtOut = SSF_JSON_TYPE_ARRAY;
     }
-    (*index)++;
+    (*indexInOut)++;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if value found, else false; If true returns type/start/end on path match.        */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonValue(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_t *end,
-                          const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jt)
+static bool _SSFJsonValue(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startOut, size_t *endOut,
+                          const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jtOut)
 {
     size_t i;
     size_t valStart;
@@ -285,22 +286,22 @@ static bool _SSFJsonValue(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_
     SSFJsonType_t valType;
 
     SSF_REQUIRE(jsStr != NULL);
-    SSF_REQUIRE(index != NULL);
-    SSF_REQUIRE(start != NULL);
-    SSF_REQUIRE(end != NULL);
-    SSF_REQUIRE(jt != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+    SSF_REQUIRE(startOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
+    SSF_REQUIRE(jtOut != NULL);
 
-    _SSFJsonWhitespace(jsStr, index); i = *index;
+    _SSFJsonWhitespace(jsStr, indexInOut); i = *indexInOut;
     if (_SSFJsonString(jsStr, &i, &valStart, &valEnd)) valType = SSF_JSON_TYPE_STRING;
     else
     {
-        i = *index;
-        if (_SSFJsonObject(jsStr, &i, start, end, pathOpt, depth + 1, jt))
-        { *index = i; return true; }
-        i = *index;
-        if (_SSFJsonArray(jsStr, &i, start, end, pathOpt, depth + 1, jt))
-        { *index = i; return true; }
-        i = *index;
+        i = *indexInOut;
+        if (_SSFJsonObject(jsStr, &i, startOut, endOut, pathOpt, depth + 1, jtOut))
+        { *indexInOut = i; return true; }
+        i = *indexInOut;
+        if (_SSFJsonArray(jsStr, &i, startOut, endOut, pathOpt, depth + 1, jtOut))
+        { *indexInOut = i; return true; }
+        i = *indexInOut;
         if (_SSFJsonNumber(jsStr, &i, &valStart, &valEnd)) valType = SSF_JSON_TYPE_NUMBER;
         else if (strncmp(&jsStr[i], "true", 4) == 0)
         {valType = SSF_JSON_TYPE_TRUE; valStart = i; i += 4; valEnd = i - 1; }
@@ -315,65 +316,65 @@ static bool _SSFJsonValue(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_
     if ((pathOpt == NULL) || (pathOpt[depth + 1].kind == SSF_GPATH_END))
     {
         /* Yes, report it */
-        *start = valStart;
-        *end = valEnd;
-        *jt = valType;
+        *startOut = valStart;
+        *endOut = valEnd;
+        *jtOut = valType;
     }
     /* No, a path continuing past a scalar matches nothing */
-    *index = i;
+    *indexInOut = i;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if name/value found, else false; sets *keyMatched if name is the next path key.  */
+/* Returns true if name/value found, else false; *keyMatchedOut set if name is next path key.    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonNameValue(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_t *end,
-                              const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jt,
-                              bool *keyMatched)
+static bool _SSFJsonNameValue(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startOut,
+                              size_t *endOut, const SSFGPath_t *pathOpt, uint8_t depth,
+                              SSFJsonType_t *jtOut, bool *keyMatchedOut)
 {
     size_t valStart;
     size_t valEnd;
     SSFJsonType_t djt;
 
     SSF_REQUIRE(jsStr != NULL);
-    SSF_REQUIRE(index != NULL);
-    SSF_REQUIRE(start != NULL);
-    SSF_REQUIRE(end != NULL);
-    SSF_REQUIRE(jt != NULL);
-    SSF_REQUIRE(keyMatched != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+    SSF_REQUIRE(startOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
+    SSF_REQUIRE(jtOut != NULL);
+    SSF_REQUIRE(keyMatchedOut != NULL);
 
-    *keyMatched = false;
-    if (_SSFJsonString(jsStr, index, &valStart, &valEnd) == false) return false;
-    _SSFJsonWhitespace(jsStr, index);
-    if (jsStr[*index] != ':') return false;
-    (*index)++;
+    *keyMatchedOut = false;
+    if (_SSFJsonString(jsStr, indexInOut, &valStart, &valEnd) == false) return false;
+    _SSFJsonWhitespace(jsStr, indexInOut);
+    if (jsStr[*indexInOut] != ':') return false;
+    (*indexInOut)++;
     /* Is the next path entry an object member name equal to this name? */
     if ((pathOpt != NULL) && (pathOpt[depth].kind == SSF_GPATH_KEY) &&
         (((valEnd - valStart) - 1) == (size_t)strlen(pathOpt[depth].u.key)) &&
         (strncmp(pathOpt[depth].u.key, &jsStr[valStart + 1], ((valEnd - valStart) - 1)) == 0))
     {
         /* Yes, the value follows the path and reports into the caller's results */
-        *keyMatched = true;
-        return _SSFJsonValue(jsStr, index, start, end, pathOpt, depth, jt);
+        *keyMatchedOut = true;
+        return _SSFJsonValue(jsStr, indexInOut, startOut, endOut, pathOpt, depth, jtOut);
     }
     /* No, parse the value only to skip it; its nesting counts toward the depth limit */
-    return _SSFJsonValue(jsStr, index, &valStart, &valEnd, NULL, depth, &djt);
+    return _SSFJsonValue(jsStr, indexInOut, &valStart, &valEnd, NULL, depth, &djt);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if object found, else false; If true returns type/start/end on path match.       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonObject(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_t *end,
-                           const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jt)
+static bool _SSFJsonObject(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startOut, size_t *endOut,
+                           const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jtOut)
 {
     const SSFGPath_t *memberPath = pathOpt;
     bool keyMatched;
 
     SSF_REQUIRE(jsStr != NULL);
-    SSF_REQUIRE(index != NULL);
-    SSF_REQUIRE(start != NULL);
-    SSF_REQUIRE(end != NULL);
-    SSF_REQUIRE(jt != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+    SSF_REQUIRE(startOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
+    SSF_REQUIRE(jtOut != NULL);
     SSF_REQUIRE((pathOpt == NULL) || (pathOpt[SSF_JSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END));
 
     if (depth == 0)
@@ -381,77 +382,82 @@ static bool _SSFJsonObject(SSFCStrIn_t jsStr, size_t *index, size_t *start, size
         uint32_t i;
         for (i = 0; (i <= SSF_JSON_CONFIG_MAX_IN_LEN) && (jsStr[i] != 0); i++);
         if (i > SSF_JSON_CONFIG_MAX_IN_LEN) return false;
-        *jt = SSF_JSON_TYPE_ERROR;
-        *index = 0;
+        *jtOut = SSF_JSON_TYPE_ERROR;
+        *indexInOut = 0;
     }
     if (depth >= SSF_JSON_CONFIG_MAX_IN_DEPTH) return false;
 
-    _SSFJsonWhitespace(jsStr, index);
-    if (jsStr[*index] != '{') return false;
+    _SSFJsonWhitespace(jsStr, indexInOut);
+    if (jsStr[*indexInOut] != '{') return false;
     /* Is this a nested object or the top-level object the path ends at? */
     if ((depth != 0) || ((depth == 0) && (pathOpt != NULL) && (pathOpt[0].kind == SSF_GPATH_END)))
     {
         /* Yes, it starts here */
-        *start = *index;
+        *startOut = *indexInOut;
     }
-    (*index)++;
-    _SSFJsonWhitespace(jsStr, index);
-    if (jsStr[*index] != '}')
+    (*indexInOut)++;
+    _SSFJsonWhitespace(jsStr, indexInOut);
+    if (jsStr[*indexInOut] != '}')
     {
         /* Only the first member whose name matches follows the path; later duplicates skip */
-        if (!_SSFJsonNameValue(jsStr, index, start, end, memberPath, depth, jt, &keyMatched))
+        if (!_SSFJsonNameValue(jsStr, indexInOut, startOut, endOut, memberPath, depth, jtOut,
+                               &keyMatched))
         { return false; }
         if (keyMatched) memberPath = NULL;
         do
         {
-            _SSFJsonWhitespace(jsStr, index);
-            if (jsStr[*index] == '}') break;
-            if (jsStr[*index] != ',') return false;
-            (*index)++;
-            if (!_SSFJsonNameValue(jsStr, index, start, end, memberPath, depth, jt, &keyMatched))
+            _SSFJsonWhitespace(jsStr, indexInOut);
+            if (jsStr[*indexInOut] == '}') break;
+            if (jsStr[*indexInOut] != ',') return false;
+            (*indexInOut)++;
+            if (!_SSFJsonNameValue(jsStr, indexInOut, startOut, endOut, memberPath, depth, jtOut,
+                                   &keyMatched))
             { return false; }
             if (keyMatched) memberPath = NULL;
         } while (true);
-        if (jsStr[*index] != '}') return false;
+        if (jsStr[*indexInOut] != '}') return false;
     }
     /* Does the path end at this object? */
     if (((pathOpt != NULL) && (pathOpt[depth].kind == SSF_GPATH_END)) ||
         ((depth == 0) && (pathOpt != NULL) && (pathOpt[0].kind == SSF_GPATH_END)))
     {
         /* Yes, report its span and type */
-        *end = *index;
-        *jt = SSF_JSON_TYPE_OBJECT;
+        *endOut = *indexInOut;
+        *jtOut = SSF_JSON_TYPE_OBJECT;
     }
-    (*index)++;
+    (*indexInOut)++;
     if (depth == 0)
-    {_SSFJsonWhitespace(jsStr, index); if (jsStr[*index] != 0) return false; }
+    {_SSFJsonWhitespace(jsStr, indexInOut); if (jsStr[*indexInOut] != 0) return false; }
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if object|array found, else false; If true returns type/start/end on path match. */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonMessage(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_t *end,
-                    const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jt)
+bool SSFJsonMessage(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startOut, size_t *endOut,
+                    const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jtOut)
 {
     SSF_REQUIRE(jsStr != NULL);
-    SSF_REQUIRE(index != NULL);
-    SSF_REQUIRE(start != NULL);
-    SSF_REQUIRE(end != NULL);
-    SSF_REQUIRE(jt != NULL);
+    SSF_REQUIRE(indexInOut != NULL);
+    SSF_REQUIRE(startOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
+    SSF_REQUIRE(jtOut != NULL);
     SSF_REQUIRE((pathOpt == NULL) || (pathOpt[SSF_JSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END));
     SSF_REQUIRE((pathOpt == NULL) || SSFGPathIsValid(pathOpt, SSF_JSON_CONFIG_MAX_IN_DEPTH));
 
-    if (!_SSFJsonObject(jsStr, index, start, end, pathOpt, depth, jt))
+    if (!_SSFJsonObject(jsStr, indexInOut, startOut, endOut, pathOpt, depth, jtOut))
     {
-        if (!_SSFJsonArray(jsStr, index, start, end, pathOpt, depth, jt)) return false;
+        if (!_SSFJsonArray(jsStr, indexInOut, startOut, endOut, pathOpt, depth, jtOut))
+        {
+            return false;
+        }
     }
 
     /* Is this a top-level parse (which sets *jt) whose found value's span is inverted? */
-    if ((depth == 0u) && (*jt != SSF_JSON_TYPE_ERROR) && (*end < *start))
+    if ((depth == 0u) && (*jtOut != SSF_JSON_TYPE_ERROR) && (*endOut < *startOut))
     {
         /* Yes, report it as not found rather than hand back an unusable span */
-        *jt = SSF_JSON_TYPE_ERROR;
+        *jtOut = SSF_JSON_TYPE_ERROR;
     }
     return true;
 }
@@ -515,10 +521,10 @@ static bool _SSFJsonHex4(const char *p, uint16_t *cuOut)
 /* Decodes the escape whose letter is p[0] (the byte after the backslash), with left bytes of    */
 /* string content from p on, into u8 as UTF-8 (RFC 8259 7): a short escape, \uXXXX, or a high  */
 /* and low surrogate written as two \uXXXX. Returns false for a lone or reversed surrogate,     */
-/* \u0000 (the output is a C string), or a malformed escape; else sets *u8LenOut and *usedOut  */
+/* \u0000 (the output is a C string), or a malformed escape; else sets *utf8LenOut and *usedOut  */
 /* (bytes of p consumed).                                                                         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonUnescape(const char *p, size_t left, uint8_t u8[4], size_t *u8LenOut,
+static bool _SSFJsonUnescape(const char *p, size_t left, uint8_t utf8Out[4], size_t *utf8LenOut,
                              size_t *usedOut)
 {
     uint16_t hiCu;
@@ -526,22 +532,22 @@ static bool _SSFJsonUnescape(const char *p, size_t left, uint8_t u8[4], size_t *
     uint32_t cp;
 
     SSF_REQUIRE(p != NULL);
-    SSF_REQUIRE(u8LenOut != NULL);
+    SSF_REQUIRE(utf8LenOut != NULL);
     SSF_REQUIRE(usedOut != NULL);
 
     if (left == 0) return false;
     *usedOut = 1;
-    *u8LenOut = 1;
+    *utf8LenOut = 1;
     switch (p[0])
     {
     case '"':
     case '\\':
-    case '/': u8[0] = (uint8_t)p[0]; return true;
-    case 'n': u8[0] = 0x0Au; return true;
-    case 'r': u8[0] = 0x0Du; return true;
-    case 't': u8[0] = 0x09u; return true;
-    case 'f': u8[0] = 0x0Cu; return true;
-    case 'b': u8[0] = 0x08u; return true;
+    case '/': utf8Out[0] = (uint8_t)p[0]; return true;
+    case 'n': utf8Out[0] = 0x0Au; return true;
+    case 'r': utf8Out[0] = 0x0Du; return true;
+    case 't': utf8Out[0] = 0x09u; return true;
+    case 'f': utf8Out[0] = 0x0Cu; return true;
+    case 'b': utf8Out[0] = 0x08u; return true;
     case 'u': break;
     default: return false;
     }
@@ -559,14 +565,14 @@ static bool _SSFJsonUnescape(const char *p, size_t left, uint8_t u8[4], size_t *
     }
     /* U+0000 is refused; SSFUTF8EncodeCP refuses a lone low surrogate */
     else if (hiCu == 0u) return false;
-    return SSFUTF8EncodeCP(cp, u8, 4, u8LenOut);
+    return SSFUTF8EncodeCP(cp, utf8Out, 4, utf8LenOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if found and is unescaped completely into buffer w/NULL term., else false.       */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonGetString(SSFCStrIn_t jsStr, const SSFGPath_t *path, char *out, size_t outSize,
-                      size_t *outLen)
+bool SSFJsonGetString(SSFCStrIn_t jsStr, const SSFGPath_t *path, char *strOut, size_t strSize,
+                      size_t *strLenOut)
 {
     size_t start;
     size_t end;
@@ -577,8 +583,8 @@ bool SSFJsonGetString(SSFCStrIn_t jsStr, const SSFGPath_t *path, char *out, size
     SSF_REQUIRE(jsStr != NULL);
     SSF_REQUIRE(path != NULL);
     SSF_REQUIRE(path[SSF_JSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END);
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(outSize > 0);
+    SSF_REQUIRE(strOut != NULL);
+    SSF_REQUIRE(strSize > 0);
 
     if (!SSFJsonMessage(jsStr, &index, &start, &end, path, 0, &jt)) return false;
     if (jt != SSF_JSON_TYPE_STRING) return false;
@@ -586,41 +592,41 @@ bool SSFJsonGetString(SSFCStrIn_t jsStr, const SSFGPath_t *path, char *out, size
 
     index = 0;
     len = (end - start) + 1;
-    if (outLen != NULL) *outLen = 0;
+    if (strLenOut != NULL) *strLenOut = 0;
 
     /* Is there input left and room for another character and the terminator? */
-    while ((len != 0) && (index < (outSize - 1)))
+    while ((len != 0) && (index < (strSize - 1)))
     {
         /* Yes, is it an escape? */
         if (jsStr[start] == '\\')
         {
             /* Yes, decode it to UTF-8, which must fit with the terminator */
-            uint8_t u8[4];
-            size_t u8Len;
+            uint8_t utf8[4];
+            size_t utf8Len;
             size_t used;
 
-            if (_SSFJsonUnescape(&jsStr[start + 1u], len - 1u, u8, &u8Len, &used) == false)
+            if (_SSFJsonUnescape(&jsStr[start + 1u], len - 1u, utf8, &utf8Len, &used) == false)
             {
                 return false;
             }
-            if ((index + u8Len) >= outSize) return false;
-            memcpy(&out[index], u8, u8Len);
-            index += u8Len;
+            if ((index + utf8Len) >= strSize) return false;
+            memcpy(&strOut[index], utf8, utf8Len);
+            index += utf8Len;
             start += 1u + used;
             len -= 1u + used;
-            if (outLen != NULL) *outLen += u8Len;
+            if (strLenOut != NULL) *strLenOut += utf8Len;
         }
         else
         {
             /* No, copy it as is */
-            out[index] = jsStr[start];
+            strOut[index] = jsStr[start];
             index++;
             start++;
             len--;
-            if (outLen != NULL) (*outLen)++;
+            if (strLenOut != NULL) (*strLenOut)++;
         }
     }
-    if (index < outSize) out[index] = 0;
+    if (index < strSize) strOut[index] = 0;
     return len == 0;
 }
 
@@ -628,7 +634,7 @@ bool SSFJsonGetString(SSFCStrIn_t jsStr, const SSFGPath_t *path, char *out, size
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if found and is converted to double, else false.                                 */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonGetDouble(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *out)
+bool SSFJsonGetDouble(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *valueOut)
 {
     size_t index;
     size_t start;
@@ -639,11 +645,11 @@ bool SSFJsonGetDouble(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *out)
     SSF_REQUIRE(jsStr != NULL);
     SSF_REQUIRE(path != NULL);
     SSF_REQUIRE(path[SSF_JSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(valueOut != NULL);
 
     if (!SSFJsonMessage(jsStr, &index, &start, &end, path, 0, &jt)) return false;
     if (jt != SSF_JSON_TYPE_NUMBER) return false;
-    *out = strtod(&jsStr[start], &endptr);
+    *valueOut = strtod(&jsStr[start], &endptr);
     if ((endptr - 1) != &jsStr[end]) return false;
     return true;
 }
@@ -651,33 +657,33 @@ bool SSFJsonGetDouble(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *out)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if found and is converted to signed int, else false.                             */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonGetInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *out)
+bool SSFJsonGetInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *valueOut)
 {
     double dout;
 
     if (!SSFJsonGetDouble(jsStr, path, &dout)) return false;
-    *out = (int64_t)round(dout);
+    *valueOut = (int64_t)round(dout);
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if found and is converted to unsigned int, else false.                           */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonGetUInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint64_t *out)
+bool SSFJsonGetUInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint64_t *valueOut)
 {
     double dout;
 
     if (!SSFJsonGetDouble(jsStr, path, &dout)) return false;
     if (dout < 0) return false;
-    *out = (uint64_t)round(dout);
+    *valueOut = (uint64_t)round(dout);
     return true;
 }
 #else
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if found and is converted to signed int, else false.                             */
 /* --------------------------------------------------------------------------------------------- */
-bool _SSFJsonGetXLong(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *outsOpt,
-                      uint64_t *outuOpt)
+bool _SSFJsonGetXLong(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *svalOutOpt,
+                      uint64_t *uvalOutOpt)
 {
     size_t index;
     size_t start;
@@ -687,37 +693,37 @@ bool _SSFJsonGetXLong(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *outsOp
     SSF_REQUIRE(jsStr != NULL);
     SSF_REQUIRE(path != NULL);
     SSF_REQUIRE(path[SSF_JSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END);
-    SSF_REQUIRE(((outsOpt != NULL) && (outuOpt == NULL)) ||
-                ((outsOpt == NULL) && (outuOpt != NULL)));
+    SSF_REQUIRE(((svalOutOpt != NULL) && (uvalOutOpt == NULL)) ||
+                ((svalOutOpt == NULL) && (uvalOutOpt != NULL)));
 
     if (!SSFJsonMessage(jsStr, &index, &start, &end, path, 0, &jt)) return false;
     if (jt != SSF_JSON_TYPE_NUMBER) return false;
-    if (outuOpt != NULL) return SSFDecStrToUInt(&jsStr[start], outuOpt);
-    else return SSFDecStrToInt(&jsStr[start], outsOpt);
+    if (uvalOutOpt != NULL) return SSFDecStrToUInt(&jsStr[start], uvalOutOpt);
+    else return SSFDecStrToInt(&jsStr[start], svalOutOpt);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if found and is converted to signed int, else false.                             */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonGetInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *out)
+bool SSFJsonGetInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *valueOut)
 {
-    return _SSFJsonGetXLong(jsStr, path, out, NULL);
+    return _SSFJsonGetXLong(jsStr, path, valueOut, NULL);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if found and is converted to unsigned int, else false.                           */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonGetUInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint64_t *out)
+bool SSFJsonGetUInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint64_t *valueOut)
 {
-    return _SSFJsonGetXLong(jsStr, path, NULL, out);
+    return _SSFJsonGetXLong(jsStr, path, NULL, valueOut);
 }
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if found and completely converted to binary data, else false.                    */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonGetHex(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *out, size_t outSize,
-                   size_t *outLen, bool rev)
+bool SSFJsonGetHex(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *binOut, size_t binSize,
+                   size_t *binLenOut, bool rev)
 {
     size_t start;
     size_t end;
@@ -727,20 +733,20 @@ bool SSFJsonGetHex(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *out, size
     SSF_REQUIRE(jsStr != NULL);
     SSF_REQUIRE(path != NULL);
     SSF_REQUIRE(path[SSF_JSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END);
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(outLen != NULL);
+    SSF_REQUIRE(binOut != NULL);
+    SSF_REQUIRE(binLenOut != NULL);
 
     if (!SSFJsonMessage(jsStr, &index, &start, &end, path, 0, &jt)) return false;
     if (jt != SSF_JSON_TYPE_STRING) return false;
     start++; end--;
-    return SSFHexBytesToBin(&jsStr[start], ((end - start) + 1), out, outSize, outLen, rev);
+    return SSFHexBytesToBin(&jsStr[start], ((end - start) + 1), binOut, binSize, binLenOut, rev);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if found, entire decode successful, and outLen updated, else false.              */
+/* Returns true if found, entire decode successful, binLenOut updated, else false.               */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonGetBase64(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *out, size_t outSize,
-                      size_t *outLen)
+bool SSFJsonGetBase64(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *binOut, size_t binSize,
+                      size_t *binLenOut)
 {
     size_t start;
     size_t end;
@@ -750,76 +756,76 @@ bool SSFJsonGetBase64(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *out, s
     SSF_REQUIRE(jsStr != NULL);
     SSF_REQUIRE(path != NULL);
     SSF_REQUIRE(path[SSF_JSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END);
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(outLen != NULL);
+    SSF_REQUIRE(binOut != NULL);
+    SSF_REQUIRE(binLenOut != NULL);
 
     if (!SSFJsonMessage(jsStr, &index, &start, &end, path, 0, &jt)) return false;
     if (jt != SSF_JSON_TYPE_STRING) return false;
     start++; end--;
 
-    return SSFBase64Decode(&jsStr[start], ((end - start) + 1), out, outSize, outLen);
+    return SSFBase64Decode(&jsStr[start], ((end - start) + 1), binOut, binSize, binLenOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if char added to js, else false.                                                 */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonPrintUnescChar(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                                   const char in)
+static bool _SSFJsonPrintUnescChar(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start,
+                                   size_t *endOut, const char ch)
 {
-    SSF_REQUIRE(js != NULL);
-    SSF_REQUIRE(end != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
 
-    if (start >= jsSize) return false;
-    js[start] = in;
-    *end = start + 1;
+    if (start >= jsStrSize) return false;
+    jsStrOut[start] = ch;
+    *endOut = start + 1;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Writes \uXXXX for the code unit cu into the 6 bytes at js (upper case hex).                   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFJsonPrintU(char *js, uint16_t cu)
+static void _SSFJsonPrintU(char *jsOut, uint16_t cu)
 {
-    SSF_REQUIRE(js != NULL);
+    SSF_REQUIRE(jsOut != NULL);
 
-    js[0] = '\\';
-    js[1] = 'u';
-    SSF_ASSERT(SSFHexBinToByte((uint8_t)(cu >> 8), &js[2], 2, SSF_HEX_CASE_UPPER));
-    SSF_ASSERT(SSFHexBinToByte((uint8_t)(cu & 0xFFu), &js[4], 2, SSF_HEX_CASE_UPPER));
+    jsOut[0] = '\\';
+    jsOut[1] = 'u';
+    SSF_ASSERT(SSFHexBinToByte((uint8_t)(cu >> 8), &jsOut[2], 2, SSF_HEX_CASE_UPPER));
+    SSF_ASSERT(SSFHexBinToByte((uint8_t)(cu & 0xFFu), &jsOut[4], 2, SSF_HEX_CASE_UPPER));
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if inStr added successfully as escaped string, else false.                       */
+/* Returns true if str added successfully as escaped string, else false.                         */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonPrintCString(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                         SSFCStrIn_t inStr, bool *commaOpt)
+bool SSFJsonPrintCString(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                         SSFCStrIn_t str, bool *commaInOutOpt)
 {
-    SSF_REQUIRE(js != NULL);
-    SSF_REQUIRE(end != NULL);
-    SSF_REQUIRE(inStr != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
+    SSF_REQUIRE(str != NULL);
 
-    SSF_JSON_COMMA(commaOpt);
-    while (start < jsSize)
+    SSF_JSON_COMMA(commaInOutOpt);
+    while (start < jsStrSize)
     {
-        if (*inStr == '\\') SSFJsonEsc(js, '\\');
-        else if (*inStr == '\"') SSFJsonEsc(js, '\"');
-        else if (*inStr == '\r') SSFJsonEsc(js, 'r');
-        else if (*inStr == '\n') SSFJsonEsc(js, 'n');
-        else if (*inStr == '\t') SSFJsonEsc(js, 't');
-        else if (*inStr == '\b') SSFJsonEsc(js, 'b');
-        else if (*inStr == '\f') SSFJsonEsc(js, 'f');
+        if (*str == '\\') SSFJsonEsc(jsStrOut, '\\');
+        else if (*str == '\"') SSFJsonEsc(jsStrOut, '\"');
+        else if (*str == '\r') SSFJsonEsc(jsStrOut, 'r');
+        else if (*str == '\n') SSFJsonEsc(jsStrOut, 'n');
+        else if (*str == '\t') SSFJsonEsc(jsStrOut, 't');
+        else if (*str == '\b') SSFJsonEsc(jsStrOut, 'b');
+        else if (*str == '\f') SSFJsonEsc(jsStrOut, 'f');
         /* Is it a printable ASCII character or the terminator? */
-        else if (((*inStr > 0x1f) && (*inStr < 0x7f)) || (*inStr == 0))
+        else if (((*str > 0x1f) && (*str < 0x7f)) || (*str == 0))
         {
             /* Yes, copy it as is */
-            js[start] = *inStr;
+            jsStrOut[start] = *str;
         }
         /* Is it a control character or DEL? */
-        else if ((uint8_t)*inStr < 0x80u)
+        else if ((uint8_t)*str < 0x80u)
         {
             /* Yes, escape it as \u00XX */
-            if ((start + 6) >= jsSize) return false;
-            _SSFJsonPrintU(&js[start], (uint16_t)(uint8_t)*inStr);
+            if ((start + 6) >= jsStrSize) return false;
+            _SSFJsonPrintU(&jsStrOut[start], (uint16_t)(uint8_t)*str);
             start += 5;
         }
         else
@@ -829,114 +835,116 @@ bool SSFJsonPrintCString(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *e
             size_t n;
             size_t avail = 1;
 
-            while ((avail < 4u) && (inStr[avail] != 0)) avail++;
-            if (SSFUTF8DecodeNext((const uint8_t *)inStr, avail, &cp, &n) == false) return false;
+            while ((avail < 4u) && (str[avail] != 0)) avail++;
+            if (SSFUTF8DecodeNext((const uint8_t *)str, avail, &cp, &n) == false) return false;
 #if SSF_JSON_CONFIG_ASCII_OUTPUT == 0
             /* Copy it as is */
-            if ((start + n) >= jsSize) return false;
-            memcpy(&js[start], inStr, n);
+            if ((start + n) >= jsStrSize) return false;
+            memcpy(&jsStrOut[start], str, n);
             start += n - 1u;
 #else
             /* Write it as \uXXXX, or a surrogate pair above U+FFFF */
             if (cp <= 0xFFFFu)
             {
-                if ((start + 6) >= jsSize) return false;
-                _SSFJsonPrintU(&js[start], (uint16_t)cp);
+                if ((start + 6) >= jsStrSize) return false;
+                _SSFJsonPrintU(&jsStrOut[start], (uint16_t)cp);
                 start += 5;
             }
             else
             {
-                if ((start + 12) >= jsSize) return false;
-                _SSFJsonPrintU(&js[start], (uint16_t)(0xD800u + ((cp - 0x10000u) >> 10)));
-                _SSFJsonPrintU(&js[start + 6u], (uint16_t)(0xDC00u + ((cp - 0x10000u) & 0x3FFu)));
+                if ((start + 12) >= jsStrSize) return false;
+                _SSFJsonPrintU(&jsStrOut[start], (uint16_t)(0xD800u + ((cp - 0x10000u) >> 10)));
+                _SSFJsonPrintU(&jsStrOut[start + 6u],
+                               (uint16_t)(0xDC00u + ((cp - 0x10000u) & 0x3FFu)));
                 start += 11;
             }
 #endif /* SSF_JSON_CONFIG_ASCII_OUTPUT */
-            inStr += n - 1u;
+            str += n - 1u;
         }
-        if (*inStr == 0)
-        {*end = start; return true; }
+        if (*str == 0)
+        {*endOut = start; return true; }
         start++;
-        inStr++;
+        str++;
     }
     return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if inStr added successfully as quoted escaped string, else false.                */
+/* Returns true if str added successfully as quoted escaped string, else false.                  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonPrintString(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                        SSFCStrIn_t inStr, bool *commaOpt)
+bool SSFJsonPrintString(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                        SSFCStrIn_t str, bool *commaInOutOpt)
 {
-    SSF_REQUIRE(js != NULL);
-    SSF_REQUIRE(end != NULL);
-    SSF_REQUIRE(inStr != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
+    SSF_REQUIRE(str != NULL);
 
-    SSF_JSON_COMMA(commaOpt);
-    if (!_SSFJsonPrintUnescChar(js, jsSize, start, &start, '\"')) return false;
-    if (!SSFJsonPrintCString(js, jsSize, start, &start, inStr, NULL)) return false;
-    if (!_SSFJsonPrintUnescChar(js, jsSize, start, &start, '\"')) return false;
-    *end = start;
+    SSF_JSON_COMMA(commaInOutOpt);
+    if (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, '\"')) return false;
+    if (!SSFJsonPrintCString(jsStrOut, jsStrSize, start, &start, str, NULL)) return false;
+    if (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, '\"')) return false;
+    *endOut = start;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if inStr label element added successfully, else false.                           */
+/* Returns true if str label element added successfully, else false.                             */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonPrintLabel(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                       SSFCStrIn_t inStr, bool *commaOpt)
+bool SSFJsonPrintLabel(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                       SSFCStrIn_t str, bool *commaInOutOpt)
 {
-    SSF_REQUIRE(js != NULL);
-    SSF_REQUIRE(end != NULL);
-    SSF_REQUIRE(inStr != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
+    SSF_REQUIRE(str != NULL);
 
-    SSF_JSON_COMMA(commaOpt);
-    if (!SSFJsonPrintString(js, jsSize, start, &start, inStr, NULL)) return false;
-    if (!_SSFJsonPrintUnescChar(js, jsSize, start, &start, ':')) return false;
-    *end = start;
+    SSF_JSON_COMMA(commaInOutOpt);
+    if (!SSFJsonPrintString(jsStrOut, jsStrSize, start, &start, str, NULL)) return false;
+    if (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, ':')) return false;
+    *endOut = start;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if in data added successfully as quoted ASCII hex string, else false.            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonPrintHex(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end, const uint8_t *in,
-                     size_t inLen, bool rev, bool *commaOpt)
+bool SSFJsonPrintHex(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                     const uint8_t *bin, size_t binLen, bool rev, bool *commaInOutOpt)
 {
     size_t outLen;
 
-    SSF_REQUIRE(js != NULL);
-    SSF_REQUIRE(end != NULL);
-    SSF_REQUIRE(in != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
+    SSF_REQUIRE(bin != NULL);
 
-    SSF_JSON_COMMA(commaOpt);
-    if (!_SSFJsonPrintUnescChar(js, jsSize, start, &start, '"')) return false;
-    if (!SSFHexBinToBytes(in, inLen, &js[start], jsSize - start, &outLen, rev, SSF_HEX_CASE_UPPER))
+    SSF_JSON_COMMA(commaInOutOpt);
+    if (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, '"')) return false;
+    if (!SSFHexBinToBytes(bin, binLen, &jsStrOut[start], jsStrSize - start, &outLen, rev,
+                          SSF_HEX_CASE_UPPER))
     {return false; }
     start += outLen;
-    if (!_SSFJsonPrintUnescChar(js, jsSize, start, &start, '"')) return false;
-    *end = start;
+    if (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, '"')) return false;
+    *endOut = start;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if in data added successfully as quoted Base64 string, else false.               */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonPrintBase64(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                        const uint8_t *in, size_t inLen, bool *commaOpt)
+bool SSFJsonPrintBase64(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                        const uint8_t *bin, size_t binLen, bool *commaInOutOpt)
 {
     size_t outLen;
 
-    SSF_REQUIRE(js != NULL);
-    SSF_REQUIRE(end != NULL);
-    SSF_REQUIRE(in != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
+    SSF_REQUIRE(bin != NULL);
 
-    SSF_JSON_COMMA(commaOpt);
-    if (!_SSFJsonPrintUnescChar(js, jsSize, start, &start, '"')) return false;
-    if (!SSFBase64Encode(in, inLen, &js[start], jsSize - start, &outLen)) return false;
+    SSF_JSON_COMMA(commaInOutOpt);
+    if (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, '"')) return false;
+    if (!SSFBase64Encode(bin, binLen, &jsStrOut[start], jsStrSize - start, &outLen)) return false;
     start += outLen;
-    if (!_SSFJsonPrintUnescChar(js, jsSize, start, &start, '"')) return false;
-    *end = start;
+    if (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, '"')) return false;
+    *endOut = start;
     return true;
 }
 
@@ -944,36 +952,42 @@ bool SSFJsonPrintBase64(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *en
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if in double added successfully to JSON string, else false.                      */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonPrintDouble(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end, double in,
-                        SSFJsonFltFmt_t fmt, bool *commaOpt)
+bool SSFJsonPrintDouble(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                        double value, SSFJsonFltFmt_t fmt, bool *commaInOutOpt)
 {
     int len = 0;
 
-    SSF_REQUIRE(js != NULL);
-    SSF_REQUIRE(start <= jsSize);
-    SSF_REQUIRE(end != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(start <= jsStrSize);
+    SSF_REQUIRE(endOut != NULL);
     SSF_REQUIRE((fmt > SSF_JSON_FLT_FMT_MIN) && (fmt < SSF_JSON_FLT_FMT_MAX));
 
-    SSF_JSON_COMMA(commaOpt);
-    if (fmt == SSF_JSON_FLT_FMT_SHORT) len = snprintf(&js[start], jsSize - start, "%g", in);
-    else if (fmt == SSF_JSON_FLT_FMT_STD) len = snprintf(&js[start], jsSize - start, "%f", in);
+    SSF_JSON_COMMA(commaInOutOpt);
+    if (fmt == SSF_JSON_FLT_FMT_SHORT)
+    {
+        len = snprintf(&jsStrOut[start], jsStrSize - start, "%g", value);
+    }
+    else if (fmt == SSF_JSON_FLT_FMT_STD)
+    {
+        len = snprintf(&jsStrOut[start], jsStrSize - start, "%f", value);
+    }
     else
     {
-        size_t delta = jsSize - start;
-        char *ptr = &js[start];
+        size_t delta = jsStrSize - start;
+        char *ptr = &jsStrOut[start];
 
         switch (fmt)
         {
-            case 0: len = snprintf(ptr, delta, "%.0f", in); break;
-            case 1: len = snprintf(ptr, delta, "%.1f", in); break;
-            case 2: len = snprintf(ptr, delta, "%.2f", in); break;
-            case 3: len = snprintf(ptr, delta, "%.3f", in); break;
-            case 4: len = snprintf(ptr, delta, "%.4f", in); break;
-            case 5: len = snprintf(ptr, delta, "%.5f", in); break;
-            case 6: len = snprintf(ptr, delta, "%.6f", in); break;
-            case 7: len = snprintf(ptr, delta, "%.7f", in); break;
-            case 8: len = snprintf(ptr, delta, "%.8f", in); break;
-            case 9: len = snprintf(ptr, delta, "%.9f", in); break;
+            case 0: len = snprintf(ptr, delta, "%.0f", value); break;
+            case 1: len = snprintf(ptr, delta, "%.1f", value); break;
+            case 2: len = snprintf(ptr, delta, "%.2f", value); break;
+            case 3: len = snprintf(ptr, delta, "%.3f", value); break;
+            case 4: len = snprintf(ptr, delta, "%.4f", value); break;
+            case 5: len = snprintf(ptr, delta, "%.5f", value); break;
+            case 6: len = snprintf(ptr, delta, "%.6f", value); break;
+            case 7: len = snprintf(ptr, delta, "%.7f", value); break;
+            case 8: len = snprintf(ptr, delta, "%.8f", value); break;
+            case 9: len = snprintf(ptr, delta, "%.9f", value); break;
             case SSF_JSON_FLT_FMT_SHORT:
             case SSF_JSON_FLT_FMT_STD:
             case SSF_JSON_FLT_FMT_MAX:
@@ -982,12 +996,12 @@ bool SSFJsonPrintDouble(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *en
         }
     }
     /* Did formatting fail or not fit with room for the terminator? */
-    if ((len < 0) || (((size_t)len) >= (jsSize - start)))
+    if ((len < 0) || (((size_t)len) >= (jsStrSize - start)))
     {
         /* Yes */
         return false;
     }
-    *end = start + (size_t)len;
+    *endOut = start + (size_t)len;
     return true;
 }
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_GEN */
@@ -995,82 +1009,82 @@ bool SSFJsonPrintDouble(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *en
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if in signed int added successfully to JSON string, else false.                  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonPrintInt(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end, int64_t in,
-                     bool *commaOpt)
+bool SSFJsonPrintInt(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                     int64_t value, bool *commaInOutOpt)
 {
     size_t len;
 
-    SSF_REQUIRE(js != NULL);
-    SSF_REQUIRE(start <= jsSize);
-    SSF_REQUIRE(end != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(start <= jsStrSize);
+    SSF_REQUIRE(endOut != NULL);
 
-    SSF_JSON_COMMA(commaOpt);
-    len = SSFDecIntToStr(in, &js[start], jsSize - start);
+    SSF_JSON_COMMA(commaInOutOpt);
+    len = SSFDecIntToStr(value, &jsStrOut[start], jsStrSize - start);
     /* Did conversion fail or not fit with room for the terminator? */
-    if ((len == 0) || (len >= (jsSize - start)))
+    if ((len == 0) || (len >= (jsStrSize - start)))
     {
         /* Yes */
         return false;
     }
-    *end = start + len;
+    *endOut = start + len;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if in unsigned int added successfully to JSON string, else false.                */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonPrintUInt(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end, uint64_t in,
-                      bool *commaOpt)
+bool SSFJsonPrintUInt(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                      uint64_t value, bool *commaInOutOpt)
 {
     size_t len;
 
-    SSF_REQUIRE(js != NULL);
-    SSF_REQUIRE(start <= jsSize);
-    SSF_REQUIRE(end != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(start <= jsStrSize);
+    SSF_REQUIRE(endOut != NULL);
 
-    SSF_JSON_COMMA(commaOpt);
-    len = SSFDecUIntToStr(in, &js[start], jsSize - start);
+    SSF_JSON_COMMA(commaInOutOpt);
+    len = SSFDecUIntToStr(value, &jsStrOut[start], jsStrSize - start);
     /* Did conversion fail or not fit with room for the terminator? */
-    if ((len == 0) || (len >= (jsSize - start)))
+    if ((len == 0) || (len >= (jsStrSize - start)))
     {
         /* Yes */
         return false;
     }
-    *end = start + len;
+    *endOut = start + len;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if all printing added successfully to JSON string, else false.                   */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonPrint(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                  SSFJsonPrintFn_t fnOpt, void *in, const char *ocOpt, bool *commaOpt)
+bool SSFJsonPrint(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                  SSFJsonPrintFn_t fnOpt, void *ctxOpt, const char *ocOpt, bool *commaInOutOpt)
 {
-    SSF_REQUIRE(js != NULL);
-    SSF_REQUIRE(start <= jsSize);
-    SSF_REQUIRE(end != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(start <= jsStrSize);
+    SSF_REQUIRE(endOut != NULL);
 
-    SSF_JSON_COMMA(commaOpt);
+    SSF_JSON_COMMA(commaInOutOpt);
     /* Is there an opening character that does not fit? */
-    if ((ocOpt != NULL) && (!_SSFJsonPrintUnescChar(js, jsSize, start, &start, ocOpt[0])))
+    if ((ocOpt != NULL) && (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, ocOpt[0])))
     {
         /* Yes */
         return false;
     }
     /* Is there a callback that fails? */
-    if ((fnOpt != NULL) && (!fnOpt(js, jsSize, start, &start, in)))
+    if ((fnOpt != NULL) && (!fnOpt(jsStrOut, jsStrSize, start, &start, ctxOpt)))
     {
         /* Yes */
         return false;
     }
     /* Is there a closing character that does not fit? */
-    if ((ocOpt != NULL) && (!_SSFJsonPrintUnescChar(js, jsSize, start, &start, ocOpt[1])))
+    if ((ocOpt != NULL) && (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, ocOpt[1])))
     {
         /* Yes */
         return false;
     }
-    if (!_SSFJsonPrintUnescChar(js, jsSize, start, &start, 0)) return false;
-    *end = start - 1;
+    if (!_SSFJsonPrintUnescChar(jsStrOut, jsStrSize, start, &start, 0)) return false;
+    *endOut = start - 1;
     return true;
 }
 
@@ -1079,14 +1093,14 @@ bool SSFJsonPrint(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
 /* Unescapes a JSON string value (between quotes) into out buffer. Returns true on success.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFJsonGObjUnescStr(SSFCStrIn_t jsStr, size_t strStart, size_t strEnd,
-                                 SSFCStrOut_t out, size_t outSize)
+                                 SSFCStrOut_t strOut, size_t strSize)
 {
     size_t s;
     size_t o = 0;
 
     SSF_ASSERT(jsStr != NULL);
-    SSF_ASSERT(out != NULL);
-    SSF_ASSERT(outSize > 0);
+    SSF_ASSERT(strOut != NULL);
+    SSF_ASSERT(strSize > 0);
 
     /* Skip opening and closing quotes */
     s = strStart + 1;
@@ -1098,35 +1112,35 @@ static bool _SSFJsonGObjUnescStr(SSFCStrIn_t jsStr, size_t strStart, size_t strE
         if (jsStr[s] == '\\')
         {
             /* Yes, decode it to UTF-8, which must fit with the terminator */
-            uint8_t u8[4];
-            size_t u8Len;
+            uint8_t utf8[4];
+            size_t utf8Len;
             size_t used;
 
             s++;
             if (s > strEnd) return false;
-            if (_SSFJsonUnescape(&jsStr[s], (strEnd - s) + 1u, u8, &u8Len, &used) == false)
+            if (_SSFJsonUnescape(&jsStr[s], (strEnd - s) + 1u, utf8, &utf8Len, &used) == false)
             {
                 return false;
             }
-            if ((o + u8Len) >= outSize) return false;
-            memcpy(&out[o], u8, u8Len);
-            o += u8Len;
+            if ((o + utf8Len) >= strSize) return false;
+            memcpy(&strOut[o], utf8, utf8Len);
+            o += utf8Len;
             s += used;
         }
         else
         {
-            if (o >= (outSize - 1)) return false;
-            out[o++] = jsStr[s++];
+            if (o >= (strSize - 1)) return false;
+            strOut[o++] = jsStr[s++];
         }
     }
-    out[o] = 0;
+    strOut[o] = 0;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Recursively converts a JSON value at jsStr[*index] into a gobj node; returns true on success. */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonGObjValue(SSFCStrIn_t jsStr, size_t *index, SSFGObj_t *gobj,
+static bool _SSFJsonGObjValue(SSFCStrIn_t jsStr, size_t *indexInOut, SSFGObj_t *gobj,
                               uint16_t maxChildren, uint8_t depth)
 {
     size_t start;
@@ -1136,33 +1150,33 @@ static bool _SSFJsonGObjValue(SSFCStrIn_t jsStr, size_t *index, SSFGObj_t *gobj,
     SSFGObj_t *child = NULL;
 
     SSF_ASSERT(jsStr != NULL);
-    SSF_ASSERT(index != NULL);
+    SSF_ASSERT(indexInOut != NULL);
     SSF_ASSERT(gobj != NULL);
 
     if (depth >= SSF_JSON_CONFIG_MAX_IN_DEPTH) return false;
 
-    _SSFJsonWhitespace(jsStr, index);
+    _SSFJsonWhitespace(jsStr, indexInOut);
 
     /* Object */
-    if (jsStr[*index] == '{')
+    if (jsStr[*indexInOut] == '{')
     {
         if (SSFGObjSetObject(gobj) == false) return false;
-        (*index)++;
-        _SSFJsonWhitespace(jsStr, index);
-        if (jsStr[*index] != '}')
+        (*indexInOut)++;
+        _SSFJsonWhitespace(jsStr, indexInOut);
+        if (jsStr[*indexInOut] != '}')
         {
             do
             {
                 /* Parse key string */
-                i = *index;
+                i = *indexInOut;
                 if (_SSFJsonString(jsStr, &i, &start, &end) == false) return false;
-                *index = i;
+                *indexInOut = i;
                 if (_SSFJsonGObjUnescStr(jsStr, start, end, strBuf, sizeof(strBuf)) == false)
                 { return false; }
 
-                _SSFJsonWhitespace(jsStr, index);
-                if (jsStr[*index] != ':') return false;
-                (*index)++;
+                _SSFJsonWhitespace(jsStr, indexInOut);
+                if (jsStr[*indexInOut] != ':') return false;
+                (*indexInOut)++;
 
                 /* Create child and set label */
                 child = NULL;
@@ -1173,26 +1187,26 @@ static bool _SSFJsonGObjValue(SSFCStrIn_t jsStr, size_t *index, SSFGObj_t *gobj,
                 /* Insert the still-empty child */
                 if (SSFGObjInsertChild(gobj, child) == false)
                 { SSFGObjDeInit(&child); return false; }
-                if (_SSFJsonGObjValue(jsStr, index, child, maxChildren, depth + 1) == false)
+                if (_SSFJsonGObjValue(jsStr, indexInOut, child, maxChildren, depth + 1) == false)
                 { return false; }
 
-                _SSFJsonWhitespace(jsStr, index);
-                if (jsStr[*index] == '}') break;
-                if (jsStr[*index] != ',') return false;
-                (*index)++;
+                _SSFJsonWhitespace(jsStr, indexInOut);
+                if (jsStr[*indexInOut] == '}') break;
+                if (jsStr[*indexInOut] != ',') return false;
+                (*indexInOut)++;
             } while (true);
         }
-        (*index)++;
+        (*indexInOut)++;
         return true;
     }
 
     /* Array */
-    if (jsStr[*index] == '[')
+    if (jsStr[*indexInOut] == '[')
     {
         if (SSFGObjSetArray(gobj) == false) return false;
-        (*index)++;
-        _SSFJsonWhitespace(jsStr, index);
-        if (jsStr[*index] != ']')
+        (*indexInOut)++;
+        _SSFJsonWhitespace(jsStr, indexInOut);
+        if (jsStr[*indexInOut] != ']')
         {
             do
             {
@@ -1203,30 +1217,30 @@ static bool _SSFJsonGObjValue(SSFCStrIn_t jsStr, size_t *index, SSFGObj_t *gobj,
                 /* Insert the still-empty child and then populate */
                 if (SSFGObjInsertChild(gobj, child) == false)
                 { SSFGObjDeInit(&child); return false; }
-                if (_SSFJsonGObjValue(jsStr, index, child, maxChildren, depth + 1) == false)
+                if (_SSFJsonGObjValue(jsStr, indexInOut, child, maxChildren, depth + 1) == false)
                 { return false; }
 
-                _SSFJsonWhitespace(jsStr, index);
-                if (jsStr[*index] == ']') break;
-                if (jsStr[*index] != ',') return false;
-                (*index)++;
+                _SSFJsonWhitespace(jsStr, indexInOut);
+                if (jsStr[*indexInOut] == ']') break;
+                if (jsStr[*indexInOut] != ',') return false;
+                (*indexInOut)++;
             } while (true);
         }
-        (*index)++;
+        (*indexInOut)++;
         return true;
     }
 
     /* String */
-    i = *index;
+    i = *indexInOut;
     if (_SSFJsonString(jsStr, &i, &start, &end))
     {
-        *index = i;
+        *indexInOut = i;
         if (_SSFJsonGObjUnescStr(jsStr, start, end, strBuf, sizeof(strBuf)) == false) return false;
         return SSFGObjSetString(gobj, strBuf);
     }
 
     /* Number */
-    i = *index;
+    i = *indexInOut;
     if (_SSFJsonNumber(jsStr, &i, &start, &end))
     {
         size_t numLen = (end - start) + 1;
@@ -1234,7 +1248,7 @@ static bool _SSFJsonGObjValue(SSFCStrIn_t jsStr, size_t *index, SSFGObj_t *gobj,
         size_t n;
         int64_t intVal;
 
-        *index = i;
+        *indexInOut = i;
         if (numLen > (sizeof(strBuf) - 1)) return false;
 
         /* Copy number to null-terminated buffer */
@@ -1275,30 +1289,30 @@ static bool _SSFJsonGObjValue(SSFCStrIn_t jsStr, size_t *index, SSFGObj_t *gobj,
     }
 
     /* true */
-    if (strncmp(&jsStr[*index], "true", 4) == 0)
-    { *index += 4; return SSFGObjSetBool(gobj, true); }
+    if (strncmp(&jsStr[*indexInOut], "true", 4) == 0)
+    { *indexInOut += 4; return SSFGObjSetBool(gobj, true); }
 
     /* false */
-    if (strncmp(&jsStr[*index], "false", 5) == 0)
-    { *index += 5; return SSFGObjSetBool(gobj, false); }
+    if (strncmp(&jsStr[*indexInOut], "false", 5) == 0)
+    { *indexInOut += 5; return SSFGObjSetBool(gobj, false); }
 
     /* null */
-    if (strncmp(&jsStr[*index], "null", 4) == 0)
-    { *index += 4; return SSFGObjSetNull(gobj); }
+    if (strncmp(&jsStr[*indexInOut], "null", 4) == 0)
+    { *indexInOut += 4; return SSFGObjSetNull(gobj); }
 
     return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if JSON string successfully converted to gobj representation, else false.        */
+/* Returns true if JSON string successfully converted to gobjOut representation, else false.     */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonGObjCreate(SSFCStrIn_t jsStr, SSFGObj_t **gobj, uint16_t maxChildren)
+bool SSFJsonGObjCreate(SSFCStrIn_t jsStr, SSFGObj_t **gobjOut, uint16_t maxChildren)
 {
     SSFGObj_t *root = NULL;
     size_t index;
 
     SSF_REQUIRE(jsStr != NULL);
-    SSF_REQUIRE(gobj != NULL);
+    SSF_REQUIRE(gobjOut != NULL);
 
     /* Validate JSON first */
     if (SSFJsonIsValid(jsStr) == false) return false;
@@ -1316,23 +1330,23 @@ bool SSFJsonGObjCreate(SSFCStrIn_t jsStr, SSFGObj_t **gobj, uint16_t maxChildren
     if (jsStr[index] != '\0')
     { SSFGObjDeInit(&root); return false; }
 
-    *gobj = root;
+    *gobjOut = root;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Forward declaration for recursive printing.                                                   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonGObjPrintValue(SSFGObj_t *gobj, SSFCStrOut_t js, size_t jsSize, size_t start,
-                                   size_t *end, bool *commaOpt);
+static bool _SSFJsonGObjPrintValue(SSFGObj_t *gobj, SSFCStrOut_t jsStrOut, size_t jsStrSize,
+                                   size_t start, size_t *endOut, bool *commaInOutOpt);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Callback that prints the children of a gobj container (object or array).                      */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonGObjPrintChildrenFn(char *js, size_t jsSize, size_t start, size_t *end,
-                                        void *in)
+static bool _SSFJsonGObjPrintChildrenFn(char *jsStrOut, size_t jsStrSize, size_t start,
+                                        size_t *endOut, void *ctx)
 {
-    SSFGObj_t *gobj = (SSFGObj_t *)in;
+    SSFGObj_t *gobj = (SSFGObj_t *)ctx;
     SSFLLItem_t *item;
     SSFGObj_t *child;
     bool comma = false;
@@ -1340,7 +1354,7 @@ static bool _SSFJsonGObjPrintChildrenFn(char *js, size_t jsSize, size_t start, s
     char label[SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE + 1];
 
     SSF_ASSERT(gobj != NULL);
-    SSF_REQUIRE(end != NULL);
+    SSF_REQUIRE(endOut != NULL);
 
     isObject = (SSFGObjGetType(gobj) == SSF_OBJ_TYPE_OBJECT);
 
@@ -1353,27 +1367,30 @@ static bool _SSFJsonGObjPrintChildrenFn(char *js, size_t jsSize, size_t start, s
         {
             /* Print "label": then value */
             if (SSFGObjGetLabel(child, label, sizeof(label)) == false) return false;
-            if (SSFJsonPrintLabel(js, jsSize, start, &start, label, &comma) == false) return false;
-            if (_SSFJsonGObjPrintValue(child, js, jsSize, start, &start, NULL) == false)
+            if (SSFJsonPrintLabel(jsStrOut, jsStrSize, start, &start, label, &comma) == false)
+            {
+                return false;
+            }
+            if (_SSFJsonGObjPrintValue(child, jsStrOut, jsStrSize, start, &start, NULL) == false)
             { return false; }
         }
         else
         {
             /* Array: print value with comma tracking */
-            if (_SSFJsonGObjPrintValue(child, js, jsSize, start, &start, &comma) == false)
+            if (_SSFJsonGObjPrintValue(child, jsStrOut, jsStrSize, start, &start, &comma) == false)
             { return false; }
         }
         item = SSF_LL_NEXT_ITEM(item);
     }
-    *end = start;
+    *endOut = start;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Prints a single gobj value into the JSON output buffer. Returns true on success.              */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonGObjPrintValue(SSFGObj_t *gobj, SSFCStrOut_t js, size_t jsSize, size_t start,
-                                   size_t *end, bool *commaOpt)
+static bool _SSFJsonGObjPrintValue(SSFGObj_t *gobj, SSFCStrOut_t jsStrOut, size_t jsStrSize,
+                                   size_t start, size_t *endOut, bool *commaInOutOpt)
 {
     char strVal[SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE + 1];
     int64_t intVal;
@@ -1391,30 +1408,31 @@ static bool _SSFJsonGObjPrintValue(SSFGObj_t *gobj, SSFCStrOut_t js, size_t jsSi
     {
     case SSF_OBJ_TYPE_STR:
         if (SSFGObjGetString(gobj, strVal, sizeof(strVal)) == false) return false;
-        return SSFJsonPrintString(js, jsSize, start, end, strVal, commaOpt);
+        return SSFJsonPrintString(jsStrOut, jsStrSize, start, endOut, strVal, commaInOutOpt);
     case SSF_OBJ_TYPE_INT:
         if (SSFGObjGetInt(gobj, &intVal) == false) return false;
-        return SSFJsonPrintInt(js, jsSize, start, end, intVal, commaOpt);
+        return SSFJsonPrintInt(jsStrOut, jsStrSize, start, endOut, intVal, commaInOutOpt);
     case SSF_OBJ_TYPE_UINT:
         if (SSFGObjGetUInt(gobj, &uintVal) == false) return false;
-        return SSFJsonPrintUInt(js, jsSize, start, end, uintVal, commaOpt);
+        return SSFJsonPrintUInt(jsStrOut, jsStrSize, start, endOut, uintVal, commaInOutOpt);
     case SSF_OBJ_TYPE_BOOL:
         if (SSFGObjGetBool(gobj, &boolVal) == false) return false;
-        if (boolVal) return SSFJsonPrintTrue(js, jsSize, start, end, commaOpt);
-        else return SSFJsonPrintFalse(js, jsSize, start, end, commaOpt);
+        if (boolVal) return SSFJsonPrintTrue(jsStrOut, jsStrSize, start, endOut, commaInOutOpt);
+        else return SSFJsonPrintFalse(jsStrOut, jsStrSize, start, endOut, commaInOutOpt);
     case SSF_OBJ_TYPE_NULL:
-        return SSFJsonPrintNull(js, jsSize, start, end, commaOpt);
+        return SSFJsonPrintNull(jsStrOut, jsStrSize, start, endOut, commaInOutOpt);
 #if SSF_JSON_CONFIG_ENABLE_FLOAT_GEN == 1
     case SSF_OBJ_TYPE_FLOAT:
         if (SSFGObjGetFloat(gobj, &dblVal) == false) return false;
-        return SSFJsonPrintDouble(js, jsSize, start, end, dblVal, SSF_JSON_FLT_FMT_STD, commaOpt);
+        return SSFJsonPrintDouble(jsStrOut, jsStrSize, start, endOut, dblVal, SSF_JSON_FLT_FMT_STD,
+                                  commaInOutOpt);
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_GEN */
     case SSF_OBJ_TYPE_OBJECT:
-        return SSFJsonPrintObject(js, jsSize, start, end, _SSFJsonGObjPrintChildrenFn, gobj,
-                                  commaOpt);
+        return SSFJsonPrintObject(jsStrOut, jsStrSize, start, endOut,
+                                  _SSFJsonGObjPrintChildrenFn, gobj, commaInOutOpt);
     case SSF_OBJ_TYPE_ARRAY:
-        return SSFJsonPrintArray(js, jsSize, start, end, _SSFJsonGObjPrintChildrenFn, gobj,
-                                 commaOpt);
+        return SSFJsonPrintArray(jsStrOut, jsStrSize, start, endOut,
+                                 _SSFJsonGObjPrintChildrenFn, gobj, commaInOutOpt);
     default:
         return false;
     }
@@ -1423,17 +1441,18 @@ static bool _SSFJsonGObjPrintValue(SSFGObj_t *gobj, SSFCStrOut_t js, size_t jsSi
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if gobj representation successfully converted to JSON string, else false.        */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFJsonGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t js, size_t jsSize, size_t *jsLen)
+bool SSFJsonGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t jsStrOut, size_t jsStrSize,
+                      size_t *jsStrLenOut)
 {
     size_t end;
 
     SSF_REQUIRE(gobj != NULL);
-    SSF_REQUIRE(js != NULL);
-    SSF_REQUIRE(jsSize > 0);
-    SSF_REQUIRE(jsLen != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(jsStrSize > 0);
+    SSF_REQUIRE(jsStrLenOut != NULL);
 
-    if (_SSFJsonGObjPrintValue(gobj, js, jsSize, 0, &end, NULL) == false) return false;
-    *jsLen = end;
+    if (_SSFJsonGObjPrintValue(gobj, jsStrOut, jsStrSize, 0, &end, NULL) == false) return false;
+    *jsStrLenOut = end;
     return true;
 }
 #endif /* SSF_JSON_GOBJ_ENABLE */

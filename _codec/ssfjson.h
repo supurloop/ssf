@@ -79,7 +79,8 @@ typedef enum
 } SSFJsonFltFmt_t;
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_GEN */
 
-typedef bool (*SSFJsonPrintFn_t)(char *js, size_t jsSize, size_t start, size_t *end, void *in);
+typedef bool (*SSFJsonPrintFn_t)(char *jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                                 void *ctx);
 
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
@@ -87,57 +88,58 @@ typedef bool (*SSFJsonPrintFn_t)(char *js, size_t jsSize, size_t start, size_t *
 /* Parser */
 bool SSFJsonIsValid(SSFCStrIn_t jsStr);
 SSFJsonType_t SSFJsonGetType(SSFCStrIn_t jsStr, const SSFGPath_t *path);
-bool SSFJsonGetString(SSFCStrIn_t jsStr, const SSFGPath_t *path, SSFCStrOut_t out,
-                      size_t outSize, size_t *outLen);
+bool SSFJsonGetString(SSFCStrIn_t jsStr, const SSFGPath_t *path, SSFCStrOut_t strOut,
+                      size_t strSize, size_t *strLenOut);
 #if SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1
-bool SSFJsonGetDouble(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *out);
+bool SSFJsonGetDouble(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *valueOut);
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE */
-bool SSFJsonGetInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *out);
-bool SSFJsonGetUInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint64_t *out);
-bool SSFJsonGetHex(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *out, size_t outSize,
-                   size_t *outLen, bool rev);
-bool SSFJsonGetBase64(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *out, size_t outSize,
-                      size_t *outLen);
-bool SSFJsonMessage(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_t *end,
-                    const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jt);
+bool SSFJsonGetInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *valueOut);
+bool SSFJsonGetUInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint64_t *valueOut);
+bool SSFJsonGetHex(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *binOut, size_t binSize,
+                   size_t *binLenOut, bool rev);
+bool SSFJsonGetBase64(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *binOut, size_t binSize,
+                      size_t *binLenOut);
+bool SSFJsonMessage(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startOut, size_t *endOut,
+                    const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jtOut);
 
 /* Generator */
-bool SSFJsonPrintString(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                        SSFCStrIn_t inStr, bool *commaOpt);
+bool SSFJsonPrintString(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                        SSFCStrIn_t str, bool *commaInOutOpt);
 #define SSFJsonPrintTrue(js, jsSize, start, end, commaOpt) \
         SSFJsonPrintCString(js, jsSize, start, end, "true", commaOpt)
 #define SSFJsonPrintFalse(js, jsSize, start, end, commaOpt) \
         SSFJsonPrintCString(js, jsSize, start, end, "false", commaOpt)
 #define SSFJsonPrintNull(js, jsSize, start, end, commaOpt) \
         SSFJsonPrintCString(js, jsSize, start, end, "null", commaOpt)
-bool SSFJsonPrintLabel(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                       SSFCStrIn_t inStr, bool *commaOpt);
-bool SSFJsonPrintHex(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end, const uint8_t *in,
-                     size_t inLen, bool rev, bool *commaOpt);
-bool SSFJsonPrintBase64(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                        const uint8_t *in, size_t inLen, bool *commaOpt);
+bool SSFJsonPrintLabel(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                       SSFCStrIn_t str, bool *commaInOutOpt);
+bool SSFJsonPrintHex(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                     const uint8_t *bin, size_t binLen, bool rev, bool *commaInOutOpt);
+bool SSFJsonPrintBase64(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                        const uint8_t *bin, size_t binLen, bool *commaInOutOpt);
 #if SSF_JSON_CONFIG_ENABLE_FLOAT_GEN == 1
-bool SSFJsonPrintDouble(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end, double in,
-                        SSFJsonFltFmt_t fmt, bool *commaOpt);
+bool SSFJsonPrintDouble(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                        double value, SSFJsonFltFmt_t fmt, bool *commaInOutOpt);
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_GEN */
-bool SSFJsonPrintInt(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end, int64_t in,
-                     bool *commaOpt);
-bool SSFJsonPrintUInt(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end, uint64_t in,
-                      bool *commaOpt);
+bool SSFJsonPrintInt(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                     int64_t value, bool *commaInOutOpt);
+bool SSFJsonPrintUInt(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                      uint64_t value, bool *commaInOutOpt);
 #define SSFJsonPrintObject(js, jsSize, start, end, fnOpt, in, commaOpt) \
         SSFJsonPrint(js, jsSize, start, end, fnOpt, in, "{}", commaOpt)
 #define SSFJsonPrintArray(js, jsSize, start, end, fnOpt, in, commaOpt) \
         SSFJsonPrint(js, jsSize, start, end, fnOpt, in, "[]", commaOpt)
-bool SSFJsonPrintCString(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                         SSFCStrIn_t inStr, bool *commaOpt);
-bool SSFJsonPrint(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                  SSFJsonPrintFn_t fnOpt, void *in, const char *ocOpt, bool *commaOpt);
+bool SSFJsonPrintCString(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                         SSFCStrIn_t str, bool *commaInOutOpt);
+bool SSFJsonPrint(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                  SSFJsonPrintFn_t fnOpt, void *ctxOpt, const char *ocOpt, bool *commaInOutOpt);
 
 #if SSF_JSON_GOBJ_ENABLE == 1
 #include "ssfgobj.h"
 /* GObj converters */
-bool SSFJsonGObjCreate(SSFCStrIn_t jsStr, SSFGObj_t **gobj, uint16_t maxChildren);
-bool SSFJsonGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t js, size_t jsSize, size_t *jsLen);
+bool SSFJsonGObjCreate(SSFCStrIn_t jsStr, SSFGObj_t **gobjOut, uint16_t maxChildren);
+bool SSFJsonGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t jsStrOut, size_t jsStrSize,
+                      size_t *jsStrLenOut);
 #endif /* SSF_JSON_GOBJ_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */

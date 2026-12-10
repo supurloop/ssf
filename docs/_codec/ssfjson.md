@@ -84,22 +84,22 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |----------|-------------|
 | [`bool SSFJsonIsValid(jsStr)`](#ssfjsonisvalid) | Validate JSON |
 | [`SSFJsonType_t SSFJsonGetType(jsStr, path)`](#ssfjsongettype) | Type of the value at a path |
-| [`bool SSFJsonGetString(jsStr, path, out, outSize, outLen)`](#ssfjsongetstring) | Read a string |
-| [`bool SSFJsonGetInt(jsStr, path, out)` / `bool SSFJsonGetUInt(jsStr, path, out)`](#ssfjsongetint) | Read an integer |
-| [`bool SSFJsonGetDouble(jsStr, path, out)`](#ssfjsongetdouble) | Read a number as `double` |
-| [`bool SSFJsonGetHex(jsStr, path, out, outSize, outLen, rev)`](#ssfjsongethex) | Read a hex string as bytes |
-| [`bool SSFJsonGetBase64(jsStr, path, out, outSize, outLen)`](#ssfjsongetbase64) | Read a Base64 string as bytes |
-| [`bool SSFJsonMessage(jsStr, index, start, end, pathOpt, depth, jt)`](#ssfjsonmessage) | Low-level parse: locate a value |
+| [`bool SSFJsonGetString(jsStr, path, strOut, strSize, strLenOut)`](#ssfjsongetstring) | Read a string |
+| [`bool SSFJsonGetInt(jsStr, path, valueOut)` / `bool SSFJsonGetUInt(jsStr, path, valueOut)`](#ssfjsongetint) | Read an integer |
+| [`bool SSFJsonGetDouble(jsStr, path, valueOut)`](#ssfjsongetdouble) | Read a number as `double` |
+| [`bool SSFJsonGetHex(jsStr, path, binOut, binSize, binLenOut, rev)`](#ssfjsongethex) | Read a hex string as bytes |
+| [`bool SSFJsonGetBase64(jsStr, path, binOut, binSize, binLenOut)`](#ssfjsongetbase64) | Read a Base64 string as bytes |
+| [`bool SSFJsonMessage(jsStr, indexInOut, startOut, endOut, pathOpt, depth, jtOut)`](#ssfjsonmessage) | Low-level parse: locate a value |
 | [`bool SSFJsonPrintObject(js, jsSize, start, end, fnOpt, in, commaOpt)` / `bool SSFJsonPrintArray(...)`](#ssfjsonprintobject) | Write an object or array |
-| [`bool SSFJsonPrintLabel(js, jsSize, start, end, inStr, commaOpt)`](#ssfjsonprintlabel) | Write a member name |
-| [`bool SSFJsonPrintString(js, jsSize, start, end, inStr, commaOpt)`](#ssfjsonprintstring) | Write a string |
-| [`bool SSFJsonPrintInt(js, jsSize, start, end, in, commaOpt)` / `bool SSFJsonPrintUInt(...)`](#ssfjsonprintint) | Write an integer |
-| [`bool SSFJsonPrintDouble(js, jsSize, start, end, in, fmt, commaOpt)`](#ssfjsonprintdouble) | Write a `double` |
+| [`bool SSFJsonPrintLabel(jsStrOut, jsStrSize, start, endOut, str, commaInOutOpt)`](#ssfjsonprintlabel) | Write a member name |
+| [`bool SSFJsonPrintString(jsStrOut, jsStrSize, start, endOut, str, commaInOutOpt)`](#ssfjsonprintstring) | Write a string |
+| [`bool SSFJsonPrintInt(jsStrOut, jsStrSize, start, endOut, value, commaInOutOpt)` / `bool SSFJsonPrintUInt(...)`](#ssfjsonprintint) | Write an integer |
+| [`bool SSFJsonPrintDouble(jsStrOut, jsStrSize, start, endOut, value, fmt, commaInOutOpt)`](#ssfjsonprintdouble) | Write a `double` |
 | [`bool SSFJsonPrintTrue(js, jsSize, start, end, commaOpt)` / `bool SSFJsonPrintFalse(...)` / `bool SSFJsonPrintNull(...)`](#ssfjsonprinttrue) | Write a literal |
-| [`bool SSFJsonPrintHex(js, jsSize, start, end, in, inLen, rev, commaOpt)`](#ssfjsonprinthex) | Write bytes as a hex string |
-| [`bool SSFJsonPrintBase64(js, jsSize, start, end, in, inLen, commaOpt)`](#ssfjsonprintbase64) | Write bytes as a Base64 string |
-| [`bool SSFJsonGObjCreate(jsStr, gobj, maxChildren)`](#ssfjsongobjcreate) | JSON to gobj tree |
-| [`bool SSFJsonGObjPrint(gobj, js, jsSize, jsLen)`](#ssfjsongobjprint) | gobj tree to JSON |
+| [`bool SSFJsonPrintHex(jsStrOut, jsStrSize, start, endOut, bin, binLen, rev, commaInOutOpt)`](#ssfjsonprinthex) | Write bytes as a hex string |
+| [`bool SSFJsonPrintBase64(jsStrOut, jsStrSize, start, endOut, bin, binLen, commaInOutOpt)`](#ssfjsonprintbase64) | Write bytes as a Base64 string |
+| [`bool SSFJsonGObjCreate(jsStr, gobjOut, maxChildren)`](#ssfjsongobjcreate) | JSON to gobj tree |
+| [`bool SSFJsonGObjPrint(gobj, jsStrOut, jsStrSize, jsStrLenOut)`](#ssfjsongobjprint) | gobj tree to JSON |
 
 ### Definitions
 
@@ -108,7 +108,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssfjsontype-t"></a>`SSFJsonType_t` | Enum | Value type: `SSF_JSON_TYPE_STRING`, `NUMBER`, `OBJECT`, `ARRAY`, `TRUE`, `FALSE`, `NULL`; `ERROR` if not found |
 | <a id="ssfjsonfltfmt-t"></a>`SSFJsonFltFmt_t` | Enum | `double` format: `SSF_JSON_FLT_FMT_PREC_0`–`PREC_9` (`%.0f`–`%.9f`), `STD` (`%f`), `SHORT` (`%g`) |
 | <a id="ssfgpath-t"></a>[`SSFGPath_t`](ssfgpath.md#ssfgpath-t) | Struct | Path entry; a path has `SSF_JSON_CONFIG_MAX_IN_DEPTH + 1` of them ([Notes](#notes)) |
-| <a id="ssfjsonprintfn-t"></a>`SSFJsonPrintFn_t` | Typedef | `bool (*)(char *js, size_t jsSize, size_t start, size_t *end, void *in)`: writes a container body, sets `*end`, returns `false` on failure |
+| <a id="ssfjsonprintfn-t"></a>`SSFJsonPrintFn_t` | Typedef | `bool (*)(char *jsStrOut, size_t jsStrSize, size_t start, size_t *endOut, void *ctx)`: writes a container body, sets `*endOut`, returns `false` on failure |
 
 <a id="function-reference"></a>
 
@@ -190,22 +190,22 @@ jt = SSFJsonGetType(js, path);
 ### [↑](#ssfjson--json-parsergenerator) [`bool SSFJsonGetString()`](#functions)
 
 ```c
-bool SSFJsonGetString(SSFCStrIn_t jsStr, const SSFGPath_t *path, SSFCStrOut_t out,
-                      size_t outSize, size_t *outLen);
+bool SSFJsonGetString(SSFCStrIn_t jsStr, const SSFGPath_t *path, SSFCStrOut_t strOut,
+                      size_t strSize, size_t *strLenOut);
 ```
 
-Copies the string at `path`, unescaped and without quotes, to `out` with a NUL.
+Copies the string at `path`, unescaped and without quotes, to `strOut` with a NUL.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `jsStr` | in | `const char *` | JSON text, NUL-terminated. Non-`NULL`. |
 | `path` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | [Path](#notes). Non-`NULL`. |
-| `out` | out | `char *` | String. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out`. `> 0`. |
-| `outLen` | out | `size_t *` | Length without the NUL. May be `NULL`. |
+| `strOut` | out | `char *` | String. Non-`NULL`. |
+| `strSize` | in | `size_t` | Size of `strOut`. `> 0`. |
+| `strLenOut` | out | `size_t *` | Length without the NUL. May be `NULL`. |
 
 **Returns:** `true` on success; `false` if not found, not a string, a [bad escape](#notes), or
-it does not fit. On `false`, `out` may hold a partial, unterminated result.
+it does not fit. On `false`, `strOut` may hold a partial, unterminated result.
 
 <!-- doccheck: body -->
 ```c
@@ -229,8 +229,8 @@ if (SSFJsonGetString(js, path, out, sizeof(out), &outLen))
 ### [↑](#ssfjson--json-parsergenerator) [`bool SSFJsonGetInt()` / `bool SSFJsonGetUInt()`](#functions)
 
 ```c
-bool SSFJsonGetInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *out);
-bool SSFJsonGetUInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint64_t *out);
+bool SSFJsonGetInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *valueOut);
+bool SSFJsonGetUInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint64_t *valueOut);
 ```
 
 Reads the number at `path` as a 64-bit integer.
@@ -239,7 +239,7 @@ Reads the number at `path` as a 64-bit integer.
 |-----------|-----------|------|-------------|
 | `jsStr` | in | `const char *` | JSON text, NUL-terminated. Non-`NULL`. |
 | `path` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | [Path](#notes). Non-`NULL`. |
-| `out` | out | `int64_t *` or `uint64_t *` | Value. Non-`NULL`. |
+| `valueOut` | out | `int64_t *` or `uint64_t *` | Value. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` if not found, not a number, or out of range.
 
@@ -277,7 +277,7 @@ for (idx = 0;; idx++)
 
 ```c
 /* Requires SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1 */
-bool SSFJsonGetDouble(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *out);
+bool SSFJsonGetDouble(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *valueOut);
 ```
 
 Reads the number at `path` as a `double`. Needs `SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE` `1`.
@@ -286,7 +286,7 @@ Reads the number at `path` as a `double`. Needs `SSF_JSON_CONFIG_ENABLE_FLOAT_PA
 |-----------|-----------|------|-------------|
 | `jsStr` | in | `const char *` | JSON text, NUL-terminated. Non-`NULL`. |
 | `path` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | [Path](#notes). Non-`NULL`. |
-| `out` | out | `double *` | Value. Non-`NULL`. |
+| `valueOut` | out | `double *` | Value. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` if not found or not a number.
 
@@ -311,8 +311,8 @@ if (SSFJsonGetDouble(jsf, path, &d))
 ### [↑](#ssfjson--json-parsergenerator) [`bool SSFJsonGetHex()`](#functions)
 
 ```c
-bool SSFJsonGetHex(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *out, size_t outSize,
-                   size_t *outLen, bool rev);
+bool SSFJsonGetHex(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *binOut, size_t binSize,
+                   size_t *binLenOut, bool rev);
 ```
 
 Decodes the hex string at `path` to bytes.
@@ -321,9 +321,9 @@ Decodes the hex string at `path` to bytes.
 |-----------|-----------|------|-------------|
 | `jsStr` | in | `const char *` | JSON text, NUL-terminated. Non-`NULL`. |
 | `path` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | [Path](#notes). Non-`NULL`. |
-| `out` | out | `uint8_t *` | Decoded bytes. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out` |
-| `outLen` | out | `size_t *` | Bytes decoded. Non-`NULL`. |
+| `binOut` | out | `uint8_t *` | Decoded bytes. Non-`NULL`. |
+| `binSize` | in | `size_t` | Size of `binOut` |
+| `binLenOut` | out | `size_t *` | Bytes decoded. Non-`NULL`. |
 | `rev` | in | `bool` | `true` reverses the byte order |
 
 **Returns:** `true` on success; `false` if not found, not valid hex, or it does not fit.
@@ -350,8 +350,8 @@ if (SSFJsonGetHex(js, path, bin, sizeof(bin), &binLen, false))
 ### [↑](#ssfjson--json-parsergenerator) [`bool SSFJsonGetBase64()`](#functions)
 
 ```c
-bool SSFJsonGetBase64(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *out, size_t outSize,
-                      size_t *outLen);
+bool SSFJsonGetBase64(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *binOut, size_t binSize,
+                      size_t *binLenOut);
 ```
 
 Decodes the Base64 string at `path` to bytes.
@@ -360,9 +360,9 @@ Decodes the Base64 string at `path` to bytes.
 |-----------|-----------|------|-------------|
 | `jsStr` | in | `const char *` | JSON text, NUL-terminated. Non-`NULL`. |
 | `path` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | [Path](#notes). Non-`NULL`. |
-| `out` | out | `uint8_t *` | Decoded bytes. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out` |
-| `outLen` | out | `size_t *` | Bytes decoded. Non-`NULL`. |
+| `binOut` | out | `uint8_t *` | Decoded bytes. Non-`NULL`. |
+| `binSize` | in | `size_t` | Size of `binOut` |
+| `binLenOut` | out | `size_t *` | Bytes decoded. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` if not found, not valid Base64, or it does not fit.
 
@@ -388,8 +388,8 @@ if (SSFJsonGetBase64(js, path, bin, sizeof(bin), &binLen))
 ### [↑](#ssfjson--json-parsergenerator) [`bool SSFJsonMessage()`](#functions)
 
 ```c
-bool SSFJsonMessage(SSFCStrIn_t jsStr, size_t *index, size_t *start, size_t *end,
-                    const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jt);
+bool SSFJsonMessage(SSFCStrIn_t jsStr, size_t *indexInOut, size_t *startOut, size_t *endOut,
+                    const SSFGPath_t *pathOpt, uint8_t depth, SSFJsonType_t *jtOut);
 ```
 
 The parser behind the `SSFJsonGet*` functions: parses all of `jsStr` and reports the offsets
@@ -398,15 +398,15 @@ and type of the value `pathOpt` selects.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `jsStr` | in | `const char *` | JSON text, NUL-terminated. Non-`NULL`. |
-| `index` | in-out | `size_t *` | Parse offset; set to `0`. Non-`NULL`. |
-| `start` | out | `size_t *` | Offset of the value's first character. Non-`NULL`. |
-| `end` | out | `size_t *` | Offset of its last character (inclusive). Non-`NULL`. |
+| `indexInOut` | in-out | `size_t *` | Parse offset; set to `0`. Non-`NULL`. |
+| `startOut` | out | `size_t *` | Offset of the value's first character. Non-`NULL`. |
+| `endOut` | out | `size_t *` | Offset of its last character (inclusive). Non-`NULL`. |
 | `pathOpt` | in | [`const SSFGPath_t *`](ssfgpath.md#ssfgpath-t) | [Path](#notes), or `NULL` to only validate (outputs then unspecified) |
 | `depth` | in | `uint8_t` | `0` |
-| `jt` | out | [`SSFJsonType_t *`](#ssfjsontype-t) | Value type. Non-`NULL`. |
+| `jtOut` | out | [`SSFJsonType_t *`](#ssfjsontype-t) | Value type. Non-`NULL`. |
 
-**Returns:** `true` if `jsStr` is valid JSON. That does not mean the path matched: `*jt` is
-`SSF_JSON_TYPE_ERROR` (and `*start`, `*end` unspecified) if it did not.
+**Returns:** `true` if `jsStr` is valid JSON. That does not mean the path matched: `*jtOut` is
+`SSF_JSON_TYPE_ERROR` (and `*startOut`, `*endOut` unspecified) if it did not.
 
 <!-- doccheck: body -->
 ```c
@@ -496,22 +496,22 @@ if (SSFJsonPrintArray(out, sizeof(out), 0, &end, ArrFn, NULL, NULL))
 ### [↑](#ssfjson--json-parsergenerator) [`bool SSFJsonPrintLabel()`](#functions)
 
 ```c
-bool SSFJsonPrintLabel(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                       SSFCStrIn_t inStr, bool *commaOpt);
+bool SSFJsonPrintLabel(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                       SSFCStrIn_t str, bool *commaInOutOpt);
 ```
 
 Writes a member name and `:`, escaped as a [string](#notes).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `js` | in-out | `char *` | Output buffer. Non-`NULL`. |
-| `jsSize` | in | `size_t` | Size of `js` |
+| `jsStrOut` | out | `char *` | Output buffer; written from `start`. Non-`NULL`. |
+| `jsStrSize` | in | `size_t` | Size of `jsStrOut` |
 | `start` | in | `size_t` | Write offset |
-| `end` | out | `size_t *` | New write offset. Non-`NULL`. |
-| `inStr` | in | `const char *` | UTF-8 name. Non-`NULL`. |
-| `commaOpt` | in-out | `bool *` | [Comma control](#notes); may be `NULL` |
+| `endOut` | out | `size_t *` | New write offset. Non-`NULL`. |
+| `str` | in | `const char *` | UTF-8 name. Non-`NULL`. |
+| `commaInOutOpt` | in-out | `bool *` | [Comma control](#notes); may be `NULL` |
 
-**Returns:** `true` on success; `false` if the buffer is too small or `inStr` is not UTF-8.
+**Returns:** `true` on success; `false` if the buffer is too small or `str` is not UTF-8.
 
 <!-- doccheck: body -->
 ```c
@@ -540,22 +540,22 @@ if (SSFJsonPrintObject(out, sizeof(out), 0, &end, PrintFn, NULL, NULL))
 ### [↑](#ssfjson--json-parsergenerator) [`bool SSFJsonPrintString()`](#functions)
 
 ```c
-bool SSFJsonPrintString(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                        SSFCStrIn_t inStr, bool *commaOpt);
+bool SSFJsonPrintString(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                        SSFCStrIn_t str, bool *commaInOutOpt);
 ```
 
 Writes a quoted string, escaped as in [Notes](#notes).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `js` | in-out | `char *` | Output buffer. Non-`NULL`. |
-| `jsSize` | in | `size_t` | Size of `js` |
+| `jsStrOut` | out | `char *` | Output buffer; written from `start`. Non-`NULL`. |
+| `jsStrSize` | in | `size_t` | Size of `jsStrOut` |
 | `start` | in | `size_t` | Write offset |
-| `end` | out | `size_t *` | New write offset. Non-`NULL`. |
-| `inStr` | in | `const char *` | UTF-8 text. Non-`NULL`. |
-| `commaOpt` | in-out | `bool *` | [Comma control](#notes); may be `NULL` |
+| `endOut` | out | `size_t *` | New write offset. Non-`NULL`. |
+| `str` | in | `const char *` | UTF-8 text. Non-`NULL`. |
+| `commaInOutOpt` | in-out | `bool *` | [Comma control](#notes); may be `NULL` |
 
-**Returns:** `true` on success; `false` if the buffer is too small or `inStr` is not UTF-8.
+**Returns:** `true` on success; `false` if the buffer is too small or `str` is not UTF-8.
 
 <!-- doccheck: body -->
 ```c
@@ -584,22 +584,22 @@ if (SSFJsonPrintObject(out, sizeof(out), 0, &end, PrintFn, NULL, NULL))
 ### [↑](#ssfjson--json-parsergenerator) [`bool SSFJsonPrintInt()` / `bool SSFJsonPrintUInt()`](#functions)
 
 ```c
-bool SSFJsonPrintInt(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                     int64_t in, bool *commaOpt);
-bool SSFJsonPrintUInt(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                      uint64_t in, bool *commaOpt);
+bool SSFJsonPrintInt(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                     int64_t value, bool *commaInOutOpt);
+bool SSFJsonPrintUInt(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                      uint64_t value, bool *commaInOutOpt);
 ```
 
 Writes an integer.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `js` | in-out | `char *` | Output buffer. Non-`NULL`. |
-| `jsSize` | in | `size_t` | Size of `js` |
+| `jsStrOut` | out | `char *` | Output buffer; written from `start`. Non-`NULL`. |
+| `jsStrSize` | in | `size_t` | Size of `jsStrOut` |
 | `start` | in | `size_t` | Write offset |
-| `end` | out | `size_t *` | New write offset. Non-`NULL`. |
-| `in` | in | `int64_t` or `uint64_t` | Value |
-| `commaOpt` | in-out | `bool *` | [Comma control](#notes); may be `NULL` |
+| `endOut` | out | `size_t *` | New write offset. Non-`NULL`. |
+| `value` | in | `int64_t` or `uint64_t` | Value |
+| `commaInOutOpt` | in-out | `bool *` | [Comma control](#notes); may be `NULL` |
 
 **Returns:** `true` if the value was appended; `false` if the buffer is too small.
 
@@ -633,21 +633,21 @@ if (SSFJsonPrintObject(out, sizeof(out), 0, &end, PrintFn, NULL, NULL))
 
 ```c
 /* Requires SSF_JSON_CONFIG_ENABLE_FLOAT_GEN == 1 */
-bool SSFJsonPrintDouble(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                        double in, SSFJsonFltFmt_t fmt, bool *commaOpt);
+bool SSFJsonPrintDouble(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                        double value, SSFJsonFltFmt_t fmt, bool *commaInOutOpt);
 ```
 
 Writes a `double`. Needs `SSF_JSON_CONFIG_ENABLE_FLOAT_GEN` `1`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `js` | in-out | `char *` | Output buffer. Non-`NULL`. |
-| `jsSize` | in | `size_t` | Size of `js` |
+| `jsStrOut` | out | `char *` | Output buffer; written from `start`. Non-`NULL`. |
+| `jsStrSize` | in | `size_t` | Size of `jsStrOut` |
 | `start` | in | `size_t` | Write offset |
-| `end` | out | `size_t *` | New write offset. Non-`NULL`. |
-| `in` | in | `double` | Value |
+| `endOut` | out | `size_t *` | New write offset. Non-`NULL`. |
+| `value` | in | `double` | Value |
 | `fmt` | in | [`SSFJsonFltFmt_t`](#ssfjsonfltfmt-t) | [Format](#ssfjsonfltfmt-t) |
-| `commaOpt` | in-out | `bool *` | [Comma control](#notes); may be `NULL` |
+| `commaInOutOpt` | in-out | `bool *` | [Comma control](#notes); may be `NULL` |
 
 **Returns:** `true` if the value was appended; `false` if the buffer is too small.
 
@@ -731,22 +731,22 @@ if (SSFJsonPrintObject(out, sizeof(out), 0, &end, PrintFn, NULL, NULL))
 ### [↑](#ssfjson--json-parsergenerator) [`bool SSFJsonPrintHex()`](#functions)
 
 ```c
-bool SSFJsonPrintHex(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                     const uint8_t *in, size_t inLen, bool rev, bool *commaOpt);
+bool SSFJsonPrintHex(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                     const uint8_t *bin, size_t binLen, bool rev, bool *commaInOutOpt);
 ```
 
-Writes `in` as a quoted upper-case hex string.
+Writes `bin` as a quoted upper-case hex string.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `js` | in-out | `char *` | Output buffer. Non-`NULL`. |
-| `jsSize` | in | `size_t` | Size of `js` |
+| `jsStrOut` | out | `char *` | Output buffer; written from `start`. Non-`NULL`. |
+| `jsStrSize` | in | `size_t` | Size of `jsStrOut` |
 | `start` | in | `size_t` | Write offset |
-| `end` | out | `size_t *` | New write offset. Non-`NULL`. |
-| `in` | in | `const uint8_t *` | Bytes. Non-`NULL`. |
-| `inLen` | in | `size_t` | Byte count |
+| `endOut` | out | `size_t *` | New write offset. Non-`NULL`. |
+| `bin` | in | `const uint8_t *` | Bytes. Non-`NULL`. |
+| `binLen` | in | `size_t` | Byte count |
 | `rev` | in | `bool` | `true` writes the bytes in reverse order |
-| `commaOpt` | in-out | `bool *` | [Comma control](#notes); may be `NULL` |
+| `commaInOutOpt` | in-out | `bool *` | [Comma control](#notes); may be `NULL` |
 
 **Returns:** `true` on success; `false` if the buffer is too small.
 
@@ -778,21 +778,21 @@ if (SSFJsonPrintObject(out, sizeof(out), 0, &end, PrintFn, NULL, NULL))
 ### [↑](#ssfjson--json-parsergenerator) [`bool SSFJsonPrintBase64()`](#functions)
 
 ```c
-bool SSFJsonPrintBase64(SSFCStrOut_t js, size_t jsSize, size_t start, size_t *end,
-                        const uint8_t *in, size_t inLen, bool *commaOpt);
+bool SSFJsonPrintBase64(SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t start, size_t *endOut,
+                        const uint8_t *bin, size_t binLen, bool *commaInOutOpt);
 ```
 
-Writes `in` as a quoted Base64 string.
+Writes `bin` as a quoted Base64 string.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `js` | in-out | `char *` | Output buffer. Non-`NULL`. |
-| `jsSize` | in | `size_t` | Size of `js` |
+| `jsStrOut` | out | `char *` | Output buffer; written from `start`. Non-`NULL`. |
+| `jsStrSize` | in | `size_t` | Size of `jsStrOut` |
 | `start` | in | `size_t` | Write offset |
-| `end` | out | `size_t *` | New write offset. Non-`NULL`. |
-| `in` | in | `const uint8_t *` | Bytes. Non-`NULL`. |
-| `inLen` | in | `size_t` | Byte count |
-| `commaOpt` | in-out | `bool *` | [Comma control](#notes); may be `NULL` |
+| `endOut` | out | `size_t *` | New write offset. Non-`NULL`. |
+| `bin` | in | `const uint8_t *` | Bytes. Non-`NULL`. |
+| `binLen` | in | `size_t` | Byte count |
+| `commaInOutOpt` | in-out | `bool *` | [Comma control](#notes); may be `NULL` |
 
 **Returns:** `true` on success; `false` if the buffer is too small.
 
@@ -824,7 +824,7 @@ if (SSFJsonPrintObject(out, sizeof(out), 0, &end, PrintFn, NULL, NULL))
 ### [↑](#ssfjson--json-parsergenerator) [`bool SSFJsonGObjCreate()`](#functions)
 
 ```c
-bool SSFJsonGObjCreate(SSFCStrIn_t jsStr, SSFGObj_t **gobj, uint16_t maxChildren);
+bool SSFJsonGObjCreate(SSFCStrIn_t jsStr, SSFGObj_t **gobjOut, uint16_t maxChildren);
 ```
 
 Validates `jsStr` and builds a heap [gobj](ssfgobj.md) tree from it; free it with
@@ -850,7 +850,7 @@ valid JSON. To convert deeper documents, set both one above the deepest nesting 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `jsStr` | in | `const char *` | Null-terminated JSON string to parse. Must not be `NULL`. |
-| `gobj` | out | `SSFGObj_t **` | New tree root. Non-`NULL`. |
+| `gobjOut` | out | `SSFGObj_t **` | New tree root. Non-`NULL`. |
 | `maxChildren` | in | `uint16_t` | Max children per object or array |
 
 **Returns:** `true` on success; `false` if the JSON is invalid, allocation fails, a key or
@@ -901,7 +901,7 @@ if (SSFJsonGObjCreate(js, &gobj, 8))
 ### [↑](#ssfjson--json-parsergenerator) [`bool SSFJsonGObjPrint()`](#functions)
 
 ```c
-bool SSFJsonGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t js, size_t jsSize, size_t *jsLen);
+bool SSFJsonGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t jsStrOut, size_t jsStrSize, size_t *jsStrLenOut);
 ```
 
 Writes a gobj tree as NUL-terminated JSON. Needs `SSF_JSON_GOBJ_ENABLE` `1`.
@@ -922,9 +922,9 @@ Writes a gobj tree as NUL-terminated JSON. Needs `SSF_JSON_GOBJ_ENABLE` `1`.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `gobj` | in | `SSFGObj_t *` | Tree root. Non-`NULL`. |
-| `js` | out | `char *` | JSON. Non-`NULL`. |
-| `jsSize` | in | `size_t` | Size of `js`. `> 0`. |
-| `jsLen` | out | `size_t *` | Length without the NUL. Non-`NULL`. |
+| `jsStrOut` | out | `char *` | JSON. Non-`NULL`. |
+| `jsStrSize` | in | `size_t` | Size of `jsStrOut`. `> 0`. |
+| `jsStrLenOut` | out | `size_t *` | Length without the NUL. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` if the buffer is too small, a node has an unsupported
 type, or a string or label exceeds `SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE`.

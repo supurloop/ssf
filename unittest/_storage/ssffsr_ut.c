@@ -3537,7 +3537,7 @@ static void _SSFFSRUTEncryptNonce(void)
     _SSFFSRUTFreshVolume(&vol);
     _ssfFSRUTCtrUseCount = 0;
     _ssfFSRUTCtrReuses = 0;
-    _SSFFSRCtrTestHook = _SSFFSRUTCtrHook;
+    _ssffsrCtrTestHook = _SSFFSRUTCtrHook;
 
     /* A clean cut at a record's first program leaves nothing: the retry may reuse its block. */
     /* With a work buffer larger than a record header the payload is encrypted before the     */
@@ -3571,7 +3571,7 @@ static void _SSFFSRUTEncryptNonce(void)
         else if ((r % 97u) == 2u) SSF_ASSERT(SSFFSRReset(&vol, NULL));
         else _SSFFSRUTAppendRec(&vol, 1u + ((r >> 8) % ((SSF_FSR_MAX_RECORD / 4u) + 1u)), true);
     }
-    _SSFFSRCtrTestHook = NULL;
+    _ssffsrCtrTestHook = NULL;
     SSF_ASSERT(vol.headSequence > (4u * SSF_FSR_UT_SECTORS));
     _SSFFSRUTCheckSameAsMount(&vol);
 

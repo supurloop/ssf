@@ -68,18 +68,18 @@
 /* --------------------------------------------------------------------------------------------- */
 /* Module variables                                                                              */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _ssfFSRMountCount;     /* Source of mount ids that tie readers to a mount */
+static uint32_t _ssffsrMountCount;     /* Source of mount ids that tie readers to a mount */
 #if SSF_CONFIG_FSR_UNIT_TEST == 1
-void (*_SSFFSRCtrTestHook)(const uint8_t *ctrBlock, uint32_t offset, uint32_t len) = NULL;
+void (*_ssffsrCtrTestHook)(const uint8_t *ctrBlock, uint32_t offset, uint32_t len) = NULL;
 #endif /* SSF_CONFIG_FSR_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Stores v at p as 8 little-endian bytes.                                                       */
+/* Stores v at bufOut as 8 little-endian bytes.                                                  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRPutU64(uint8_t *p, uint64_t v)
+static void _SSFFSRPutU64(uint8_t *bufOut, uint64_t v)
 {
-    SSF_PUTU32LE(&p[0], (uint32_t)v);
-    SSF_PUTU32LE(&p[4], (uint32_t)(v >> 32));
+    SSF_PUTU32LE(&bufOut[0], (uint32_t)v);
+    SSF_PUTU32LE(&bufOut[4], (uint32_t)(v >> 32));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -91,12 +91,12 @@ static uint64_t _SSFFSRGetU64(const uint8_t *p)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Stores v at p as 2 little-endian bytes.                                                       */
+/* Stores v at bufOut as 2 little-endian bytes.                                                  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRPutU16(uint8_t *p, uint16_t v)
+static void _SSFFSRPutU16(uint8_t *bufOut, uint16_t v)
 {
-    p[0] = (uint8_t)v;
-    p[1] = (uint8_t)(v >> 8);
+    bufOut[0] = (uint8_t)v;
+    bufOut[1] = (uint8_t)(v >> 8);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -122,64 +122,64 @@ static bool _SSFFSRIsErased(const uint8_t *buf, size_t len)
 /* Encodes hdr into the SSF_FSR_RECORD_AREA bytes programmed for a sector header (S23); the      */
 /* bytes after the CRC are zero padding.                                                         */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRHeaderEncode(const SSFFSRHeader_t *hdr, uint8_t *buf, size_t bufSize)
+static void _SSFFSRHeaderEncode(const SSFFSRHeader_t *hdr, uint8_t *bufOut, size_t bufSize)
 {
     uint8_t c;
 
     SSF_REQUIRE(hdr != NULL);
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(bufSize >= SSF_FSR_RECORD_AREA);
 
-    memset(buf, 0, SSF_FSR_RECORD_AREA);
-    SSF_PUTU32LE(&buf[0], SSF_FSR_HEADER_MAGIC);
-    buf[4] = hdr->version;
-    buf[5] = hdr->flags;
-    buf[6] = hdr->programUnit;
-    SSF_PUTU32LE(&buf[8], hdr->sectorSize);
-    _SSFFSRPutU16(&buf[12], hdr->sectorCount);
-    _SSFFSRPutU16(&buf[14], hdr->sectorIndex);
-    SSF_PUTU32LE(&buf[16], hdr->sequence);
-    _SSFFSRPutU64(&buf[20], hdr->sectorStart);
-    _SSFFSRPutU64(&buf[28], hdr->streamStart);
+    memset(bufOut, 0, SSF_FSR_RECORD_AREA);
+    SSF_PUTU32LE(&bufOut[0], SSF_FSR_HEADER_MAGIC);
+    bufOut[4] = hdr->version;
+    bufOut[5] = hdr->flags;
+    bufOut[6] = hdr->programUnit;
+    SSF_PUTU32LE(&bufOut[8], hdr->sectorSize);
+    _SSFFSRPutU16(&bufOut[12], hdr->sectorCount);
+    _SSFFSRPutU16(&bufOut[14], hdr->sectorIndex);
+    SSF_PUTU32LE(&bufOut[16], hdr->sequence);
+    _SSFFSRPutU64(&bufOut[20], hdr->sectorStart);
+    _SSFFSRPutU64(&bufOut[28], hdr->streamStart);
     for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
     {
-        _SSFFSRPutU64(&buf[36u + (8u * c)], hdr->cursor[c]);
+        _SSFFSRPutU64(&bufOut[36u + (8u * c)], hdr->cursor[c]);
     }
-    memcpy(&buf[68], hdr->kcv, SSF_FSR_KCV_SIZE);
-    memcpy(&buf[76], hdr->salt, SSF_FSR_SALT_SIZE);
-    SSF_PUTU32LE(&buf[92], SSFCRC32(buf, 92u, SSF_CRC32_INITIAL));
+    memcpy(&bufOut[68], hdr->kcv, SSF_FSR_KCV_SIZE);
+    memcpy(&bufOut[76], hdr->salt, SSF_FSR_SALT_SIZE);
+    SSF_PUTU32LE(&bufOut[92], SSFCRC32(bufOut, 92u, SSF_CRC32_INITIAL));
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if buf holds a sector header (magic and CRC good), decoded into hdr; version,    */
+/* Returns true if buf holds a sector header (magic and CRC good), decoded into hdrOut; version, */
 /* flags and geometry are returned as stored for the caller to judge.                            */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRHeaderDecode(const uint8_t *buf, size_t bufLen, SSFFSRHeader_t *hdr)
+static bool _SSFFSRHeaderDecode(const uint8_t *buf, size_t bufLen, SSFFSRHeader_t *hdrOut)
 {
     uint8_t c;
 
     SSF_REQUIRE(buf != NULL);
     SSF_REQUIRE(bufLen >= SSF_FSR_HEADER_SIZE);
-    SSF_REQUIRE(hdr != NULL);
+    SSF_REQUIRE(hdrOut != NULL);
 
-    memset(hdr, 0, sizeof(SSFFSRHeader_t));
+    memset(hdrOut, 0, sizeof(SSFFSRHeader_t));
     if (SSF_GETU32LE(&buf[0]) != SSF_FSR_HEADER_MAGIC) return false;
     if (SSF_GETU32LE(&buf[92]) != SSFCRC32(buf, 92u, SSF_CRC32_INITIAL)) return false;
-    hdr->version = buf[4];
-    hdr->flags = buf[5];
-    hdr->programUnit = buf[6];
-    hdr->sectorSize = SSF_GETU32LE(&buf[8]);
-    hdr->sectorCount = _SSFFSRGetU16(&buf[12]);
-    hdr->sectorIndex = _SSFFSRGetU16(&buf[14]);
-    hdr->sequence = SSF_GETU32LE(&buf[16]);
-    hdr->sectorStart = _SSFFSRGetU64(&buf[20]);
-    hdr->streamStart = _SSFFSRGetU64(&buf[28]);
+    hdrOut->version = buf[4];
+    hdrOut->flags = buf[5];
+    hdrOut->programUnit = buf[6];
+    hdrOut->sectorSize = SSF_GETU32LE(&buf[8]);
+    hdrOut->sectorCount = _SSFFSRGetU16(&buf[12]);
+    hdrOut->sectorIndex = _SSFFSRGetU16(&buf[14]);
+    hdrOut->sequence = SSF_GETU32LE(&buf[16]);
+    hdrOut->sectorStart = _SSFFSRGetU64(&buf[20]);
+    hdrOut->streamStart = _SSFFSRGetU64(&buf[28]);
     for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
     {
-        hdr->cursor[c] = _SSFFSRGetU64(&buf[36u + (8u * c)]);
+        hdrOut->cursor[c] = _SSFFSRGetU64(&buf[36u + (8u * c)]);
     }
-    memcpy(hdr->kcv, &buf[68], SSF_FSR_KCV_SIZE);
-    memcpy(hdr->salt, &buf[76], SSF_FSR_SALT_SIZE);
+    memcpy(hdrOut->kcv, &buf[68], SSF_FSR_KCV_SIZE);
+    memcpy(hdrOut->salt, &buf[76], SSF_FSR_SALT_SIZE);
     return true;
 }
 
@@ -207,36 +207,36 @@ static bool _SSFFSRIsRecHdrValid(const SSFFSRRecHdr_t *rec)
 /* --------------------------------------------------------------------------------------------- */
 /* Encodes rec into the SSF_FSR_REC_HDR_SIZE bytes of a record header (S25).                     */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRRecHdrEncode(const SSFFSRRecHdr_t *rec, uint8_t *buf, size_t bufSize)
+static void _SSFFSRRecHdrEncode(const SSFFSRRecHdr_t *rec, uint8_t *bufOut, size_t bufSize)
 {
     SSF_REQUIRE(rec != NULL);
     SSF_REQUIRE(_SSFFSRIsRecHdrValid(rec));
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(bufSize >= SSF_FSR_REC_HDR_SIZE);
 
-    _SSFFSRPutU16(&buf[0], rec->length);
-    buf[2] = rec->type;
-    buf[3] = rec->consumer;
-    SSF_PUTU32LE(&buf[4], SSFCRC32(buf, 4u, SSF_CRC32_INITIAL));
+    _SSFFSRPutU16(&bufOut[0], rec->length);
+    bufOut[2] = rec->type;
+    bufOut[3] = rec->consumer;
+    SSF_PUTU32LE(&bufOut[4], SSFCRC32(bufOut, 4u, SSF_CRC32_INITIAL));
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if buf holds a valid record header (CRC, type, length, consumer), decoded into   */
-/* rec.                                                                                          */
+/* recOut.                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRRecHdrDecode(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_t *rec)
+static bool _SSFFSRRecHdrDecode(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_t *recOut)
 {
     SSF_REQUIRE(buf != NULL);
     SSF_REQUIRE(bufLen >= SSF_FSR_REC_HDR_SIZE);
-    SSF_REQUIRE(rec != NULL);
+    SSF_REQUIRE(recOut != NULL);
 
-    memset(rec, 0, sizeof(SSFFSRRecHdr_t));
+    memset(recOut, 0, sizeof(SSFFSRRecHdr_t));
     if (SSF_GETU32LE(&buf[4]) != SSFCRC32(buf, 4u, SSF_CRC32_INITIAL)) return false;
-    rec->length = _SSFFSRGetU16(&buf[0]);
-    rec->type = buf[2];
-    rec->consumer = buf[3];
-    if (_SSFFSRIsRecHdrValid(rec)) return true;
-    memset(rec, 0, sizeof(SSFFSRRecHdr_t));
+    recOut->length = _SSFFSRGetU16(&buf[0]);
+    recOut->type = buf[2];
+    recOut->consumer = buf[3];
+    if (_SSFFSRIsRecHdrValid(recOut)) return true;
+    memset(recOut, 0, sizeof(SSFFSRRecHdr_t));
     return false;
 }
 
@@ -290,20 +290,20 @@ static bool _SSFFSREraseVerify(void *ctx, uint16_t i)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sector i's header reads and decodes into hdr (any version).                   */
+/* Returns true if sector i's header reads and decodes into hdrOut (any version).                */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRReadHeader(void *ctx, uint16_t i, SSFFSRHeader_t *hdr)
+static bool _SSFFSRReadHeader(void *ctx, uint16_t i, SSFFSRHeader_t *hdrOut)
 {
     uint8_t buf[SSF_FSR_HEADER_SIZE];
 
-    SSF_REQUIRE(hdr != NULL);
+    SSF_REQUIRE(hdrOut != NULL);
 
     if (SSF_FSR_PORT_READ(ctx, SSF_FSR_SECTOR_OFFSET(i), buf, sizeof(buf)) == false)
     {
-        memset(hdr, 0, sizeof(SSFFSRHeader_t));
+        memset(hdrOut, 0, sizeof(SSFFSRHeader_t));
         return false;
     }
-    return _SSFFSRHeaderDecode(buf, sizeof(buf), hdr);
+    return _SSFFSRHeaderDecode(buf, sizeof(buf), hdrOut);
 }
 
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
@@ -311,27 +311,27 @@ static bool _SSFFSRReadHeader(void *ctx, uint16_t i, SSFFSRHeader_t *hdr)
 /* Derives the subkeys (optional) and key check value from key and salt (section 19.2, S36):     */
 /* HKDF-SHA256 with the salt, distinct info labels. Part of the on-flash format.                 */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRDeriveKeys(const uint8_t *key, const uint8_t *salt, uint8_t *encKeyOpt,
-                              uint8_t *macKeyOpt, uint8_t *kcv)
+static void _SSFFSRDeriveKeys(const uint8_t *key, const uint8_t *salt, uint8_t *encKeyOutOpt,
+                              uint8_t *macKeyOutOpt, uint8_t *kcvOut)
 {
     static const uint8_t encInfo[] = "ssffsr v1 enc";
     static const uint8_t macInfo[] = "ssffsr v1 mac";
     static const uint8_t kcvInfo[] = "ssffsr v1 kcv";
 
-    SSF_REQUIRE((key != NULL) && (salt != NULL) && (kcv != NULL));
+    SSF_REQUIRE((key != NULL) && (salt != NULL) && (kcvOut != NULL));
 
-    if (encKeyOpt != NULL)
+    if (encKeyOutOpt != NULL)
     {
         SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FSR_SALT_SIZE, key, SSF_FSR_KEY_SIZE,
-                           encInfo, sizeof(encInfo) - 1u, encKeyOpt, SSF_FSR_KEY_SIZE));
+                           encInfo, sizeof(encInfo) - 1u, encKeyOutOpt, SSF_FSR_KEY_SIZE));
     }
-    if (macKeyOpt != NULL)
+    if (macKeyOutOpt != NULL)
     {
         SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FSR_SALT_SIZE, key, SSF_FSR_KEY_SIZE,
-                           macInfo, sizeof(macInfo) - 1u, macKeyOpt, SSF_FSR_KEY_SIZE));
+                           macInfo, sizeof(macInfo) - 1u, macKeyOutOpt, SSF_FSR_KEY_SIZE));
     }
     SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, salt, SSF_FSR_SALT_SIZE, key, SSF_FSR_KEY_SIZE,
-                       kcvInfo, sizeof(kcvInfo) - 1u, kcv, SSF_FSR_KCV_SIZE));
+                       kcvInfo, sizeof(kcvInfo) - 1u, kcvOut, SSF_FSR_KCV_SIZE));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -346,47 +346,47 @@ static void _SSFFSRCtrBlock(uint32_t seq, uint32_t pos, uint8_t block[SSF_AESCTR
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Starts ctr on the record at pos of the sector with sequence seq.                              */
+/* Starts ctrOut on the record at pos of the sector with sequence seq.                           */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRCtrBegin(const SSFFSRVol_t *vol, SSFAESCTRContext_t *ctr, uint32_t seq,
+static void _SSFFSRCtrBegin(const SSFFSRVol_t *vol, SSFAESCTRContext_t *ctrOut, uint32_t seq,
                             uint32_t pos)
 {
     uint8_t block[SSF_AESCTR_BLOCK_SIZE];
 
-    SSF_REQUIRE((vol != NULL) && (ctr != NULL));
+    SSF_REQUIRE((vol != NULL) && (ctrOut != NULL));
 
     _SSFFSRCtrBlock(seq, pos, block);
-    SSFAESCTRBegin(ctr, vol->encKey, SSF_FSR_KEY_SIZE, block);
+    SSFAESCTRBegin(ctrOut, vol->encKey, SSF_FSR_KEY_SIZE, block);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Starts cmac on a record's tag: sequence (4) || logical offset (8) || record header (8), then  */
-/* the caller adds the ciphertext (section 19.2).                                                */
+/* Starts cmacOut on a record's tag: sequence (4) || logical offset (8) || record header (8),    */
+/* then the caller adds the ciphertext (section 19.2).                                           */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRTagBegin(const SSFFSRVol_t *vol, SSFAESCMACContext_t *cmac, uint32_t seq,
+static void _SSFFSRTagBegin(const SSFFSRVol_t *vol, SSFAESCMACContext_t *cmacOut, uint32_t seq,
                             uint64_t offset, const uint8_t *recHdr)
 {
     uint8_t prefix[12];
 
-    SSF_REQUIRE((vol != NULL) && (cmac != NULL) && (recHdr != NULL));
+    SSF_REQUIRE((vol != NULL) && (cmacOut != NULL) && (recHdr != NULL));
 
     SSF_PUTU32LE(&prefix[0], seq);
     _SSFFSRPutU64(&prefix[4], offset);
-    SSFAESCMACBegin(cmac, vol->macKey, SSF_FSR_KEY_SIZE);
-    SSFAESCMACUpdate(cmac, prefix, sizeof(prefix));
-    SSFAESCMACUpdate(cmac, recHdr, SSF_FSR_REC_HDR_SIZE);
+    SSFAESCMACBegin(cmacOut, vol->macKey, SSF_FSR_KEY_SIZE);
+    SSFAESCMACUpdate(cmacOut, prefix, sizeof(prefix));
+    SSFAESCMACUpdate(cmacOut, recHdr, SSF_FSR_REC_HDR_SIZE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Decrypts len bytes of buf in place: the record at pos of the sector with sequence seq.        */
+/* Decrypts len bytes of bufInOut in place: the record at pos of the sector with sequence seq.   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRDecrypt(const SSFFSRVol_t *vol, uint32_t seq, uint32_t pos, uint8_t *buf,
+static void _SSFFSRDecrypt(const SSFFSRVol_t *vol, uint32_t seq, uint32_t pos, uint8_t *bufInOut,
                            size_t len)
 {
     SSFAESCTRContext_t ctr;
 
     _SSFFSRCtrBegin(vol, &ctr, seq, pos);
-    SSFAESCTRCrypt(&ctr, buf, buf, len);
+    SSFAESCTRCrypt(&ctr, bufInOut, bufInOut, len);
     SSFAESCTRDeInit(&ctr);
 }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
@@ -755,12 +755,12 @@ static bool _SSFFSRPutEncrypted(SSFFSRVol_t *vol, SSFFSRRecWriter_t *wr, const u
     bool isOK = true;
 
 #if SSF_CONFIG_FSR_UNIT_TEST == 1
-    if (_SSFFSRCtrTestHook != NULL)
+    if (_ssffsrCtrTestHook != NULL)
     {
         uint8_t block[SSF_AESCTR_BLOCK_SIZE];
 
         _SSFFSRCtrBlock(vol->headSequence, vol->headPos, block);
-        _SSFFSRCtrTestHook(block, SSF_FSR_SECTOR_OFFSET(vol->head) + vol->headPos,
+        _ssffsrCtrTestHook(block, SSF_FSR_SECTOR_OFFSET(vol->head) + vol->headPos,
                            SSF_FSR_RECORD_SIZE((uint32_t)len, SSF_FSR_TAG_SIZE));
     }
 #endif /* SSF_CONFIG_FSR_UNIT_TEST */
@@ -937,31 +937,33 @@ static void _SSFFSREraseAhead(SSFFSRVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads the header of window sector i into hdr and returns true if it is ours with sequence seq.*/
+/* Reads the header of window sector i into hdrOut and returns true if it is ours with sequence  */
+/* seq.                                                                                          */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRReadWindowHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t seq,
-                                    SSFFSRHeader_t *hdr)
+                                    SSFFSRHeader_t *hdrOut)
 {
     SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(hdr != NULL);
+    SSF_REQUIRE(hdrOut != NULL);
 
-    return _SSFFSRReadHeader(vol->ctx, i, hdr) && _SSFFSRIsHeaderOurs(hdr, i, vol->sectorCount) &&
-           (hdr->sequence == seq);
+    return _SSFFSRReadHeader(vol->ctx, i, hdrOut) &&
+           _SSFFSRIsHeaderOurs(hdrOut, i, vol->sectorCount) && (hdrOut->sequence == seq);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads the header of sector i into hdr and returns true if it is ours and follows a sector     */
+/* Reads the header of sector i into hdrOut and returns true if it is ours and follows a sector  */
 /* with sequence prev: prev + 1, or prev + 2 with SSF_FSR_HEADER_FLAG_SKIP (S37).                */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRReadNextHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t prev,
-                                  SSFFSRHeader_t *hdr)
+                                  SSFFSRHeader_t *hdrOut)
 {
     SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(hdr != NULL);
+    SSF_REQUIRE(hdrOut != NULL);
 
-    return _SSFFSRReadHeader(vol->ctx, i, hdr) && _SSFFSRIsHeaderOurs(hdr, i, vol->sectorCount) &&
-           (_SSFFSRPrevSequence(hdr->sequence, (hdr->flags & SSF_FSR_HEADER_FLAG_SKIP) != 0) ==
-            prev);
+    return _SSFFSRReadHeader(vol->ctx, i, hdrOut) &&
+           _SSFFSRIsHeaderOurs(hdrOut, i, vol->sectorCount) &&
+           (_SSFFSRPrevSequence(hdrOut->sequence,
+                                (hdrOut->flags & SSF_FSR_HEADER_FLAG_SKIP) != 0) == prev);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -969,8 +971,8 @@ static bool _SSFFSRReadNextHeader(const SSFFSRVol_t *vol, uint16_t i, uint32_t p
 /* or before it, searched back from the head. Returns true with its index, sequence and start.   */
 /* False if a header on the way cannot be read: the outputs then describe the sector after it.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRFindSector(const SSFFSRVol_t *vol, uint64_t offset, uint16_t *sector,
-                              uint32_t *seq, uint64_t *start)
+static bool _SSFFSRFindSector(const SSFFSRVol_t *vol, uint64_t offset, uint16_t *sectorOut,
+                              uint32_t *seqOut, uint64_t *startOut)
 {
     SSFFSRHeader_t hdr;
     uint32_t expect;
@@ -980,20 +982,20 @@ static bool _SSFFSRFindSector(const SSFFSRVol_t *vol, uint64_t offset, uint16_t 
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE((offset >= vol->startOffset) && (offset < vol->endOffset));
-    SSF_REQUIRE((sector != NULL) && (seq != NULL) && (start != NULL));
+    SSF_REQUIRE((sectorOut != NULL) && (seqOut != NULL) && (startOut != NULL));
 
     n = vol->sectorCount;
-    *sector = vol->head;
-    *seq = vol->headSequence;
-    *start = vol->headStart;
+    *sectorOut = vol->head;
+    *seqOut = vol->headSequence;
+    *startOut = vol->headStart;
     expect = _SSFFSRPrevSequence(vol->headSequence, vol->isHeadSkip);
-    for (k = 1; (k < vol->windowCount) && (*start > offset); k++)
+    for (k = 1; (k < vol->windowCount) && (*startOut > offset); k++)
     {
         j = (uint16_t)((vol->head + n - k) % n);
         if (_SSFFSRReadWindowHeader(vol, j, expect, &hdr) == false) return false;
-        *sector = j;
-        *seq = expect;
-        *start = hdr.sectorStart;
+        *sectorOut = j;
+        *seqOut = expect;
+        *startOut = hdr.sectorStart;
         expect = _SSFFSRPrevSequence(hdr.sequence, (hdr.flags & SSF_FSR_HEADER_FLAG_SKIP) != 0);
     }
     return true;
@@ -1145,13 +1147,13 @@ static bool _SSFFSRIsReaderOf(const SSFFSRReader_t *reader, const SSFFSRVol_t *v
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sets *outcomeOpt to outcome when outcomeOpt is not NULL.                                      */
+/* Sets *outcomeOutOpt to outcome when outcomeOutOpt is not NULL.                                */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRSetOutcome(SSFFSROutcome_t *outcomeOpt, SSFFSROutcome_t outcome)
+static void _SSFFSRSetOutcome(SSFFSROutcome_t *outcomeOutOpt, SSFFSROutcome_t outcome)
 {
     SSF_REQUIRE((outcome > SSF_FSR_OUTCOME_MIN) && (outcome < SSF_FSR_OUTCOME_MAX));
 
-    if (outcomeOpt != NULL) *outcomeOpt = outcome;
+    if (outcomeOutOpt != NULL) *outcomeOutOpt = outcome;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1169,10 +1171,10 @@ static void _SSFFSRZeroVol(SSFFSRVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the volume was formatted, else false with the reason in *outcomeOpt.          */
+/* Returns true if the volume was formatted, else false with the reason in *outcomeOutOpt.       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
-                  const uint8_t *saltOpt, SSFFSROutcome_t *outcomeOpt)
+                  const uint8_t *saltOpt, SSFFSROutcome_t *outcomeOutOpt)
 {
     SSFFSRHeader_t hdr;
     uint8_t buf[SSF_FSR_RECORD_AREA];
@@ -1195,7 +1197,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
             (hdr.version != SSF_FSR_FORMAT_VERSION)) continue;
         if (hdr.sectorStart > (0xffffffffffffffffull - hdr.sectorSize))
         {
-            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_MISMATCH);
+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
             return false;
         }
         if ((hdr.sectorStart + hdr.sectorSize) > newStart)
@@ -1213,7 +1215,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     {
         if (maxSequence == 0xfffffffful)
         {
-            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_MISMATCH);
+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
             return false;
         }
         maxSequence++;
@@ -1222,7 +1224,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     /* A sequence that cannot rise would reuse nonces: refuse with no flash activity */
     if (maxSequence == 0xfffffffful)
     {
-        _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_MISMATCH);
+        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
         return false;
     }
 
@@ -1254,18 +1256,18 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
         (_SSFFSRProgramVerify(ctxOpt, SSF_FSR_SECTOR_OFFSET(head), buf, sizeof(buf)) == false) ||
         (_SSFFSREraseVerify(ctxOpt, (uint16_t)((head + 1u) % sectorCount)) == false))
     {
-        _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_DEVICE);
+        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
         return false;
     }
-    _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_OK);
+    _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the volume was mounted, else false with the reason in *outcomeOpt.            */
+/* Returns true if the volume was mounted, else false with the reason in *outcomeOutOpt.         */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
-                 size_t keyLen, SSFFSROutcome_t *outcomeOpt)
+                 size_t keyLen, SSFFSROutcome_t *outcomeOutOpt)
 {
     SSFFSROutcome_t outcome;
 
@@ -1282,17 +1284,17 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
     if (outcome != SSF_FSR_OUTCOME_OK)
     {
         _SSFFSRZeroVol(vol);
-        _SSFFSRSetOutcome(outcomeOpt, outcome);
+        _SSFFSRSetOutcome(outcomeOutOpt, outcome);
         return false;
     }
 
     /* A new id per mount, never 0, so readers of an earlier mount are rejected */
-    _ssfFSRMountCount++;
-    if (_ssfFSRMountCount == 0) _ssfFSRMountCount++;
-    vol->mountId = _ssfFSRMountCount;
+    _ssffsrMountCount++;
+    if (_ssffsrMountCount == 0) _ssffsrMountCount++;
+    vol->mountId = _ssffsrMountCount;
     SSF_FSR_THREAD_SYNC_INIT(vol);
     vol->magic = SSF_FSR_INIT_MAGIC;
-    _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_OK);
+    _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);
     return true;
 }
 
@@ -1309,10 +1311,11 @@ void SSFFSRUnmount(SSFFSRVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if data was appended as one record, else false with the reason in *outcomeOpt.   */
+/* Returns true if data was appended as one record, else false with the reason in                */
+/* *outcomeOutOpt.                                                                               */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRAppendBody(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
-                              SSFFSROutcome_t *outcomeOpt)
+                              SSFFSROutcome_t *outcomeOutOpt)
 {
     SSFFSROutcome_t outcome;
     uint32_t size;
@@ -1325,7 +1328,7 @@ static bool _SSFFSRAppendBody(SSFFSRVol_t *vol, const uint8_t *data, size_t data
         outcome = _SSFFSROpenSector(vol, vol->streamStart, vol->serviceCursor);
         if (outcome != SSF_FSR_OUTCOME_OK)
         {
-            _SSFFSRSetOutcome(outcomeOpt, outcome);
+            _SSFFSRSetOutcome(outcomeOutOpt, outcome);
             return false;
         }
         isOpened = true;
@@ -1333,13 +1336,13 @@ static bool _SSFFSRAppendBody(SSFFSRVol_t *vol, const uint8_t *data, size_t data
 
     if (_SSFFSRProgramRecord(vol, SSF_FSR_REC_TYPE_DATA, 0, data, (uint16_t)dataLen) == false)
     {
-        _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_DEVICE);
+        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
         return false;
     }
 
     /* Erase-ahead after the record, so the record is durable first (S31) */
     if (isOpened) _SSFFSREraseAhead(vol);
-    _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_OK);
+    _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);
     return true;
 }
 
@@ -1347,7 +1350,7 @@ static bool _SSFFSRAppendBody(SSFFSRVol_t *vol, const uint8_t *data, size_t data
 /* Locked entry point: argument checks, then the body under the volume lock.                     */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
-                  SSFFSROutcome_t *outcomeOpt)
+                  SSFFSROutcome_t *outcomeOutOpt)
 {
     bool result;
 
@@ -1357,15 +1360,15 @@ bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
     SSF_REQUIRE((dataLen > 0) && (dataLen <= SSF_FSR_MAX_RECORD));
 
     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
-    result = _SSFFSRAppendBody(vol, data, dataLen, outcomeOpt);
+    result = _SSFFSRAppendBody(vol, data, dataLen, outcomeOutOpt);
     SSF_FSR_THREAD_SYNC_RELEASE(vol);
     return result;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the volume was emptied, else false with the reason in *outcomeOpt.            */
+/* Returns true if the volume was emptied, else false with the reason in *outcomeOutOpt.         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRResetBody(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
+static bool _SSFFSRResetBody(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOutOpt)
 {
     SSFFSROutcome_t outcome;
     uint64_t cursors[SSF_FSR_CURSOR_SLOTS];
@@ -1381,7 +1384,7 @@ static bool _SSFFSRResetBody(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
     }
     if (isEmpty)
     {
-        _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_UNCHANGED);
+        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_UNCHANGED);
         return true;
     }
 
@@ -1389,18 +1392,18 @@ static bool _SSFFSRResetBody(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
     outcome = _SSFFSROpenSector(vol, vol->endOffset, cursors);
     if (outcome != SSF_FSR_OUTCOME_OK)
     {
-        _SSFFSRSetOutcome(outcomeOpt, outcome);
+        _SSFFSRSetOutcome(outcomeOutOpt, outcome);
         return false;
     }
     _SSFFSREraseAhead(vol);
-    _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_OK);
+    _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Locked entry point: argument checks, then the body under the volume lock.                     */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
+bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOutOpt)
 {
     bool result;
 
@@ -1408,7 +1411,7 @@ bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
 
     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
-    result = _SSFFSRResetBody(vol, outcomeOpt);
+    result = _SSFFSRResetBody(vol, outcomeOutOpt);
     SSF_FSR_THREAD_SYNC_RELEASE(vol);
     return result;
 }
@@ -1416,7 +1419,7 @@ bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true unless finishing the spare's erase found it not blank (DEVICE); never starts one. */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRTaskBody(SSFFSRVol_t *vol, bool *moreWorkOpt, SSFFSROutcome_t *outcomeOpt)
+static bool _SSFFSRTaskBody(SSFFSRVol_t *vol, bool *moreWorkOutOpt, SSFFSROutcome_t *outcomeOutOpt)
 {
     SSFFSROutcome_t outcome = SSF_FSR_OUTCOME_UNCHANGED;
     bool isMore = false;
@@ -1428,15 +1431,15 @@ static bool _SSFFSRTaskBody(SSFFSRVol_t *vol, bool *moreWorkOpt, SSFFSROutcome_t
         else if (_SSFFSRFinishErase(vol)) outcome = SSF_FSR_OUTCOME_OK;
         else outcome = SSF_FSR_OUTCOME_DEVICE;
     }
-    if (moreWorkOpt != NULL) *moreWorkOpt = isMore;
-    _SSFFSRSetOutcome(outcomeOpt, outcome);
+    if (moreWorkOutOpt != NULL) *moreWorkOutOpt = isMore;
+    _SSFFSRSetOutcome(outcomeOutOpt, outcome);
     return outcome != SSF_FSR_OUTCOME_DEVICE;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Locked entry point: argument checks, then the body under the volume lock.                     */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSRTask(SSFFSRVol_t *vol, bool *moreWorkOpt, SSFFSROutcome_t *outcomeOpt)
+bool SSFFSRTask(SSFFSRVol_t *vol, bool *moreWorkOutOpt, SSFFSROutcome_t *outcomeOutOpt)
 {
     bool result;
 
@@ -1444,15 +1447,15 @@ bool SSFFSRTask(SSFFSRVol_t *vol, bool *moreWorkOpt, SSFFSROutcome_t *outcomeOpt
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
 
     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
-    result = _SSFFSRTaskBody(vol, moreWorkOpt, outcomeOpt);
+    result = _SSFFSRTaskBody(vol, moreWorkOutOpt, outcomeOutOpt);
     SSF_FSR_THREAD_SYNC_RELEASE(vol);
     return result;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Fills stat with the volume's window and free space.                                           */
+/* Fills statOut with the volume's window and free space.                                        */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSRStatBody(SSFFSRVol_t *vol, SSFFSRStat_t *stat)
+static void _SSFFSRStatBody(SSFFSRVol_t *vol, SSFFSRStat_t *statOut)
 {
     uint64_t freeLen;
 
@@ -1460,25 +1463,25 @@ static void _SSFFSRStatBody(SSFFSRVol_t *vol, SSFFSRStat_t *stat)
     freeLen = vol->isHeadClosed ? 0 : (uint64_t)(SSF_FSR_SECTOR_SIZE - vol->headPos);
     freeLen += (uint64_t)(vol->sectorCount - 1u - vol->windowCount) *
                (uint64_t)(SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA);
-    memset(stat, 0, sizeof(SSFFSRStat_t));
-    stat->startOffset = vol->startOffset;
-    stat->endOffset = vol->endOffset;
-    stat->freeLen = (freeLen > 0xfffffffful) ? 0xfffffffful : (uint32_t)freeLen;
-    stat->sectorCount = vol->sectorCount;
-    stat->encrypted = vol->encrypted;
+    memset(statOut, 0, sizeof(SSFFSRStat_t));
+    statOut->startOffset = vol->startOffset;
+    statOut->endOffset = vol->endOffset;
+    statOut->freeLen = (freeLen > 0xfffffffful) ? 0xfffffffful : (uint32_t)freeLen;
+    statOut->sectorCount = vol->sectorCount;
+    statOut->encrypted = vol->encrypted;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Locked entry point: argument checks, then the body under the volume lock.                     */
 /* --------------------------------------------------------------------------------------------- */
-void SSFFSRStat(SSFFSRVol_t *vol, SSFFSRStat_t *stat)
+void SSFFSRStat(SSFFSRVol_t *vol, SSFFSRStat_t *statOut)
 {
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
-    SSF_REQUIRE(stat != NULL);
+    SSF_REQUIRE(statOut != NULL);
 
     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
-    _SSFFSRStatBody(vol, stat);
+    _SSFFSRStatBody(vol, statOut);
     SSF_FSR_THREAD_SYNC_RELEASE(vol);
 }
 
@@ -1515,11 +1518,12 @@ void SSFFSRReaderInit(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t fro
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with the next whole record in buf, else false with the reason in *outcomeOpt.    */
-/* bufSize 0 (buf may then be NULL) asks the next record's length.                               */
+/* Returns true with the next whole record in bufOut, else false with the reason in              */
+/* *outcomeOutOpt. bufSize 0 (bufOut may then be NULL) asks the next record's length.            */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf,
-                                  size_t bufSize, size_t *recordLen, SSFFSROutcome_t *outcomeOpt)
+static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *bufOut,
+                                  size_t bufSize, size_t *recordLenOut,
+                                  SSFFSROutcome_t *outcomeOutOpt)
 {
     uint8_t work[SSF_FSR_REC_HDR_SIZE + SSF_FSR_MAX_CHECK_SIZE];
     SSFFSRHeader_t hdr;
@@ -1535,7 +1539,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
     SSFFSROutcome_t outcome;
     bool isGood;
 
-    *recordLen = 0;
+    *recordLenOut = 0;
     for (;;)
     {
         /* Dropped by the ring or a Reset: LOST, moved to the oldest record (S15R) */
@@ -1543,12 +1547,12 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         {
             reader->offset = vol->startOffset;
             reader->isPosValid = false;
-            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_LOST);
+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_LOST);
             return false;
         }
         if (reader->offset >= vol->endOffset)
         {
-            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_END);
+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_END);
             return false;
         }
 
@@ -1559,7 +1563,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
             if (_SSFFSRFindSector(vol, reader->offset, &i, &seq, &start) == false)
             {
                 _SSFFSRReaderAt(reader, i, seq, start);
-                _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_CORRUPT);
+                _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
                 return false;
             }
             offset = reader->offset;
@@ -1581,7 +1585,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
                 else
                 {
                     (void)_SSFFSRReaderSkipSector(vol, reader);
-                    _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_CORRUPT);
+                    _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
                     return false;
                 }
             }
@@ -1591,7 +1595,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         {
             /* The next sector; a sector skipped because its header is unreadable: CORRUPT */
             if (_SSFFSRReaderSkipSector(vol, reader)) continue;
-            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_CORRUPT);
+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
             return false;
         }
 
@@ -1608,7 +1612,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
                 reader->isPosValid = false;
             }
             else (void)_SSFFSRReaderSkipSector(vol, reader);
-            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_CORRUPT);
+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
             return false;
         }
 
@@ -1620,14 +1624,14 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
             continue;
         }
 
-        /* Data record: report its length if buf is too small, else read and check it */
+        /* Data record: report its length if bufOut is too small, else read and check it */
         if (bufSize < rec.length)
         {
-            *recordLen = rec.length;
-            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_BUF_TOO_SMALL);
+            *recordLenOut = rec.length;
+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_BUF_TOO_SMALL);
             return false;
         }
-        isGood = SSF_FSR_PORT_READ(vol->ctx, base + SSF_FSR_REC_HDR_SIZE, buf, rec.length) &&
+        isGood = SSF_FSR_PORT_READ(vol->ctx, base + SSF_FSR_REC_HDR_SIZE, bufOut, rec.length) &&
                  SSF_FSR_PORT_READ(vol->ctx, base + SSF_FSR_REC_HDR_SIZE + rec.length,
                                    &work[SSF_FSR_REC_HDR_SIZE], _SSFFSRCheckSize(vol));
         outcome = SSF_FSR_OUTCOME_CORRUPT;
@@ -1638,36 +1642,36 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
             /* is AUTH_FAIL                                                                  */
             if (isGood) outcome = SSF_FSR_OUTCOME_AUTH_FAIL;
 
-            /* Tag over the ciphertext in buf, then decrypt in place; a bad tag wipes buf */
+            /* Tag over the ciphertext in bufOut, then decrypt in place; a bad tag wipes bufOut */
             if (isGood)
             {
                 SSFAESCMACContext_t cmac;
                 uint8_t tag[SSF_FSR_TAG_SIZE];
 
                 _SSFFSRTagBegin(vol, &cmac, reader->sequence, reader->offset, work);
-                SSFAESCMACUpdate(&cmac, buf, rec.length);
+                SSFAESCMACUpdate(&cmac, bufOut, rec.length);
                 SSFAESCMACEnd(&cmac, tag, sizeof(tag));
                 isGood = SSFCryptCTMemEq(tag, &work[SSF_FSR_REC_HDR_SIZE], SSF_FSR_TAG_SIZE);
             }
-            if (isGood) _SSFFSRDecrypt(vol, reader->sequence, reader->pos, buf, rec.length);
-            else SSFCryptSecureZero(buf, rec.length);
+            if (isGood) _SSFFSRDecrypt(vol, reader->sequence, reader->pos, bufOut, rec.length);
+            else SSFCryptSecureZero(bufOut, rec.length);
         }
         else
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
         {
             isGood = isGood && (SSF_GETU32LE(&work[SSF_FSR_REC_HDR_SIZE]) ==
-                                SSFCRC32(buf, rec.length, SSFCRC32(work, SSF_FSR_REC_HDR_SIZE,
+                                SSFCRC32(bufOut, rec.length, SSFCRC32(work, SSF_FSR_REC_HDR_SIZE,
                                                                    SSF_CRC32_INITIAL)));
         }
         reader->offset += size;
         reader->pos += size;
         if (isGood == false)
         {
-            _SSFFSRSetOutcome(outcomeOpt, outcome);
+            _SSFFSRSetOutcome(outcomeOutOpt, outcome);
             return false;
         }
-        *recordLen = rec.length;
-        _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_OK);
+        *recordLenOut = rec.length;
+        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);
         return true;
     }
 }
@@ -1675,19 +1679,19 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
 /* --------------------------------------------------------------------------------------------- */
 /* Locked entry point: argument checks, then the body under the volume lock.                     */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf, size_t bufSize,
-                      size_t *recordLen, SSFFSROutcome_t *outcomeOpt)
+bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *bufOut, size_t bufSize,
+                      size_t *recordLenOut, SSFFSROutcome_t *outcomeOutOpt)
 {
     bool result;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
     SSF_REQUIRE(_SSFFSRIsReaderOf(reader, vol));
-    SSF_REQUIRE((buf != NULL) || (bufSize == 0));
-    SSF_REQUIRE(recordLen != NULL);
+    SSF_REQUIRE((bufOut != NULL) || (bufSize == 0));
+    SSF_REQUIRE(recordLenOut != NULL);
 
     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
-    result = _SSFFSRReadRecordBody(vol, reader, buf, bufSize, recordLen, outcomeOpt);
+    result = _SSFFSRReadRecordBody(vol, reader, bufOut, bufSize, recordLenOut, outcomeOutOpt);
     SSF_FSR_THREAD_SYNC_RELEASE(vol);
     return result;
 }
@@ -1705,10 +1709,10 @@ uint64_t SSFFSRTell(const SSFFSRReader_t *reader)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if consumer's records before throughOffset are recorded as serviced, else false  */
-/* with the reason in *outcomeOpt.                                                               */
+/* with the reason in *outcomeOutOpt.                                                            */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRServiceBody(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
-                               SSFFSROutcome_t *outcomeOpt)
+                               SSFFSROutcome_t *outcomeOutOpt)
 {
     SSFFSROutcome_t outcome;
     uint64_t cursors[SSF_FSR_CURSOR_SLOTS];
@@ -1718,7 +1722,7 @@ static bool _SSFFSRServiceBody(SSFFSRVol_t *vol, uint8_t consumer, uint64_t thro
     /* Nothing new: nothing written */
     if (throughOffset <= vol->serviceCursor[consumer])
     {
-        _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_UNCHANGED);
+        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_UNCHANGED);
         return true;
     }
 
@@ -1731,7 +1735,7 @@ static bool _SSFFSRServiceBody(SSFFSRVol_t *vol, uint8_t consumer, uint64_t thro
         outcome = _SSFFSROpenSector(vol, vol->streamStart, cursors);
         if (outcome != SSF_FSR_OUTCOME_OK)
         {
-            _SSFFSRSetOutcome(outcomeOpt, outcome);
+            _SSFFSRSetOutcome(outcomeOutOpt, outcome);
             return false;
         }
         _SSFFSREraseAhead(vol);
@@ -1743,12 +1747,12 @@ static bool _SSFFSRServiceBody(SSFFSRVol_t *vol, uint8_t consumer, uint64_t thro
         if (_SSFFSRProgramRecord(vol, SSF_FSR_REC_TYPE_SERVICE, consumer, payload,
                                  SSF_FSR_SERVICE_LEN) == false)
         {
-            _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_DEVICE);
+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
             return false;
         }
         vol->serviceCursor[consumer] = throughOffset;
     }
-    _SSFFSRSetOutcome(outcomeOpt, SSF_FSR_OUTCOME_OK);
+    _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);
     return true;
 }
 
@@ -1756,7 +1760,7 @@ static bool _SSFFSRServiceBody(SSFFSRVol_t *vol, uint8_t consumer, uint64_t thro
 /* Locked entry point: argument checks, then the body under the volume lock.                     */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
-                   SSFFSROutcome_t *outcomeOpt)
+                   SSFFSROutcome_t *outcomeOutOpt)
 {
     bool result = false;
     bool isValid;
@@ -1768,7 +1772,7 @@ bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
     /* The offset checks read state Append changes: under the lock, released before asserting */
     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
     isValid = (throughOffset <= vol->endOffset) && _SSFFSRIsBoundary(vol, throughOffset);
-    if (isValid) result = _SSFFSRServiceBody(vol, consumer, throughOffset, outcomeOpt);
+    if (isValid) result = _SSFFSRServiceBody(vol, consumer, throughOffset, outcomeOutOpt);
     SSF_FSR_THREAD_SYNC_RELEASE(vol);
     SSF_REQUIRE(isValid);
     return result;
@@ -1803,23 +1807,23 @@ uint64_t SSFFSRServiceTell(SSFFSRVol_t *vol, uint8_t consumer)
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test hooks for the on-flash encoders and decoders.                                       */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFFSRHeaderEncodeForTest(const SSFFSRHeader_t *hdr, uint8_t *buf, size_t bufSize)
+void _SSFFSRHeaderEncodeForTest(const SSFFSRHeader_t *hdr, uint8_t *bufOut, size_t bufSize)
 {
-    _SSFFSRHeaderEncode(hdr, buf, bufSize);
+    _SSFFSRHeaderEncode(hdr, bufOut, bufSize);
 }
 
-bool _SSFFSRHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRHeader_t *hdr)
+bool _SSFFSRHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRHeader_t *hdrOut)
 {
-    return _SSFFSRHeaderDecode(buf, bufLen, hdr);
+    return _SSFFSRHeaderDecode(buf, bufLen, hdrOut);
 }
 
-void _SSFFSRRecHdrEncodeForTest(const SSFFSRRecHdr_t *rec, uint8_t *buf, size_t bufSize)
+void _SSFFSRRecHdrEncodeForTest(const SSFFSRRecHdr_t *rec, uint8_t *bufOut, size_t bufSize)
 {
-    _SSFFSRRecHdrEncode(rec, buf, bufSize);
+    _SSFFSRRecHdrEncode(rec, bufOut, bufSize);
 }
 
-bool _SSFFSRRecHdrDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_t *rec)
+bool _SSFFSRRecHdrDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_t *recOut)
 {
-    return _SSFFSRRecHdrDecode(buf, bufLen, rec);
+    return _SSFFSRRecHdrDecode(buf, bufLen, recOut);
 }
 #endif /* SSF_CONFIG_FSR_UNIT_TEST */

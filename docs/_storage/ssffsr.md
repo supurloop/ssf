@@ -66,9 +66,9 @@ consumer's persistent service cursor, and an optional AES-CTR/AES-CMAC encryptio
 - **Flash rules:** each program unit is programmed once between erases, so MCU flash with ECC and
   serial NOR with partial-page limits both work.
 - **Not for firmware images:** keep those in the bootloader's own raw slot.
-- **Errors:** each call returns `bool`, and the optional `outcomeOpt` says why. Programming errors
-  (`NULL`, not mounted, a reader of another mount, a bad record length, a service offset off a
-  record boundary) trap via `SSF_REQUIRE`.
+- **Errors:** each call returns `bool`, and the optional `outcomeOutOpt` says why. Programming
+  errors (`NULL`, not mounted, a reader of another mount, a bad record length, a service offset off
+  a record boundary) trap via `SSF_REQUIRE`.
 
   | Outcome | Returned by | Meaning |
   |---------|-------------|---------|
@@ -415,17 +415,17 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFFSRFormat(ctxOpt, sectorCount, keyOpt, keyLen, saltOpt, outcomeOpt)`](#ssffsrformat) | Create an empty volume |
-| [`bool SSFFSRMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, outcomeOpt)`](#ssffsrmount) | Mount a volume |
+| [`bool SSFFSRFormat(ctxOpt, sectorCount, keyOpt, keyLen, saltOpt, outcomeOutOpt)`](#ssffsrformat) | Create an empty volume |
+| [`bool SSFFSRMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, outcomeOutOpt)`](#ssffsrmount) | Mount a volume |
 | [`void SSFFSRUnmount(vol)`](#ssffsrunmount) | Unmount a volume |
-| [`bool SSFFSRAppend(vol, data, dataLen, outcomeOpt)`](#ssffsrappend) | Append one record |
-| [`bool SSFFSRReset(vol, outcomeOpt)`](#ssffsrreset) | Empty the log |
-| [`bool SSFFSRTask(vol, moreWorkOpt, outcomeOpt)`](#ssffsrtask) | Finish the background erase |
-| [`void SSFFSRStat(vol, stat)`](#ssffsrstat) | Window and free space |
+| [`bool SSFFSRAppend(vol, data, dataLen, outcomeOutOpt)`](#ssffsrappend) | Append one record |
+| [`bool SSFFSRReset(vol, outcomeOutOpt)`](#ssffsrreset) | Empty the log |
+| [`bool SSFFSRTask(vol, moreWorkOutOpt, outcomeOutOpt)`](#ssffsrtask) | Finish the background erase |
+| [`void SSFFSRStat(vol, statOut)`](#ssffsrstat) | Window and free space |
 | [`void SSFFSRReaderInit(vol, reader, from, consumer)`](#ssffsrreaderinit) | Start a reader |
-| [`bool SSFFSRReadRecord(vol, reader, buf, bufSize, recordLen, outcomeOpt)`](#ssffsrreadrecord) | Read the next record |
+| [`bool SSFFSRReadRecord(vol, reader, bufOut, bufSize, recordLenOut, outcomeOutOpt)`](#ssffsrreadrecord) | Read the next record |
 | [`uint64_t SSFFSRTell(reader)`](#ssffsrtell) | A reader's position |
-| [`bool SSFFSRService(vol, consumer, throughOffset, outcomeOpt)`](#ssffsrservice) | Record a consumer's progress |
+| [`bool SSFFSRService(vol, consumer, throughOffset, outcomeOutOpt)`](#ssffsrservice) | Record a consumer's progress |
 | [`uint64_t SSFFSRServiceTell(vol, consumer)`](#ssffsrservicetell) | A consumer's service cursor |
 
 ### Definitions
@@ -452,7 +452,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 ```c
 bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
-                  const uint8_t *saltOpt, SSFFSROutcome_t *outcomeOpt);
+                  const uint8_t *saltOpt, SSFFSROutcome_t *outcomeOutOpt);
 ```
 
 Creates an empty volume on the device; nothing is mounted afterwards. Works on blank, foreign or
@@ -466,7 +466,7 @@ A cut leaves either the old volume or the new empty one.
 | `keyOpt` | in | `const uint8_t *` | `NULL`, or the `SSF_FSR_KEY_SIZE`-byte key |
 | `keyLen` | in | `size_t` | `0` or `SSF_FSR_KEY_SIZE` |
 | `saltOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FSR_SALT_SIZE` [random bytes](#encryption) |
-| `outcomeOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
+| `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` with `OK`; `false` with `DEVICE` (format again) or `MISMATCH`.
 
@@ -476,7 +476,7 @@ A cut leaves either the old volume or the new empty one.
 
 ```c
 bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
-                 size_t keyLen, SSFFSROutcome_t *outcomeOpt);
+                 size_t keyLen, SSFFSROutcome_t *outcomeOutOpt);
 ```
 
 Reads the volume into `*vol`; programs and erases nothing. On `false` `*vol` is zeroed and may be
@@ -489,7 +489,7 @@ mounted again.
 | `sectorCount` | in | `uint16_t` | The count given to `SSFFSRFormat()`. |
 | `keyOpt` | in | `const uint8_t *` | `NULL`, or the key used to format |
 | `keyLen` | in | `size_t` | `0` or `SSF_FSR_KEY_SIZE` |
-| `outcomeOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
+| `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` with `OK`; `false` with `NOT_FORMATTED`, `MISMATCH` or `KEY`.
 
@@ -523,7 +523,7 @@ void AppLogStop(SSFFSRVol_t *vol)
 
 ```c
 bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
-                  SSFFSROutcome_t *outcomeOpt);
+                  SSFFSROutcome_t *outcomeOutOpt);
 ```
 
 Appends one record, opening the next sector if it does not fit (dropping the oldest when the ring
@@ -536,7 +536,7 @@ spare it opens, in the call. After `false` readers do not see the record.
 | `vol` | in | `SSFFSRVol_t *` | Mounted volume |
 | `data` | in | `const uint8_t *` | Record. Non-`NULL`. |
 | `dataLen` | in | `size_t` | 1 to `SSF_FSR_MAX_RECORD` |
-| `outcomeOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
+| `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` with `OK`; `false` with `DEVICE` or `MISMATCH`.
 
@@ -545,7 +545,7 @@ spare it opens, in the call. After `false` readers do not see the record.
 ### [↑](#functions) [`bool SSFFSRReset()`](#functions)
 
 ```c
-bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt);
+bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOutOpt);
 ```
 
 Empties the log by opening the next sector as the new start, with every cursor at the end (no
@@ -555,7 +555,7 @@ mass erase; old records stay until the ring erases them). Readers behind the new
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSRVol_t *` | Mounted volume |
-| `outcomeOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
+| `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` with `OK` or `UNCHANGED` (already empty); `false` with `DEVICE` or `MISMATCH`.
 
@@ -572,7 +572,7 @@ bool AppLogClear(SSFFSRVol_t *vol)
 ### [↑](#functions) [`bool SSFFSRTask()`](#functions)
 
 ```c
-bool SSFFSRTask(SSFFSRVol_t *vol, bool *moreWorkOpt, SSFFSROutcome_t *outcomeOpt);
+bool SSFFSRTask(SSFFSRVol_t *vol, bool *moreWorkOutOpt, SSFFSROutcome_t *outcomeOutOpt);
 ```
 
 Finishes the erase-ahead once the device is done: blank-checks the spare and returns. While the
@@ -582,8 +582,8 @@ starts an erase. Call it at idle until `moreWork` is `false`.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSRVol_t *` | Mounted volume |
-| `moreWorkOpt` | out | `bool *` | `true` while an erase is in flight. May be `NULL`. |
-| `outcomeOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
+| `moreWorkOutOpt` | out | `bool *` | `true` while an erase is in flight. May be `NULL`. |
+| `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` with `OK` (polled or finished) or `UNCHANGED` (nothing to finish); `false` with
 `DEVICE`.
@@ -603,10 +603,10 @@ void AppLogIdle(SSFFSRVol_t *vol)
 ### [↑](#functions) [`void SSFFSRStat()`](#functions)
 
 ```c
-void SSFFSRStat(SSFFSRVol_t *vol, SSFFSRStat_t *stat);
+void SSFFSRStat(SSFFSRVol_t *vol, SSFFSRStat_t *statOut);
 ```
 
-Fills `*stat`:
+Fills `*statOut`:
 
 | Field | Description |
 |-------|-------------|
@@ -619,7 +619,7 @@ Fills `*stat`:
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSRVol_t *` | Mounted volume |
-| `stat` | out | `SSFFSRStat_t *` | Figures. Non-`NULL`. |
+| `statOut` | out | `SSFFSRStat_t *` | Figures. Non-`NULL`. |
 
 **Returns:** nothing.
 
@@ -660,8 +660,8 @@ Starts or restarts `*reader`. Reads no flash.
 ### [↑](#functions) [`bool SSFFSRReadRecord()`](#functions)
 
 ```c
-bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf, size_t bufSize,
-                      size_t *recordLen, SSFFSROutcome_t *outcomeOpt);
+bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *bufOut, size_t bufSize,
+                      size_t *recordLenOut, SSFFSROutcome_t *outcomeOutOpt);
 ```
 
 Reads and checks the next record and moves past it. With `bufSize` 0 it only reports the
@@ -672,10 +672,10 @@ length (`BUF_TOO_SMALL`). Bytes skipped by `LOST` or `CORRUPT` show as the chang
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSRVol_t *` | The reader's mounted volume |
 | `reader` | in-out | `SSFFSRReader_t *` | Reader of this mount |
-| `buf` | out | `uint8_t *` | Record. `NULL` only with `bufSize` 0. |
-| `bufSize` | in | `size_t` | Size of `buf`; `SSF_FSR_MAX_RECORD` fits any record |
-| `recordLen` | out | `size_t *` | Record length on `OK` and `BUF_TOO_SMALL`, else 0. Non-`NULL`. |
-| `outcomeOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
+| `bufOut` | out | `uint8_t *` | Record. `NULL` only with `bufSize` 0. |
+| `bufSize` | in | `size_t` | Size of `bufOut`; `SSF_FSR_MAX_RECORD` fits any record |
+| `recordLenOut` | out | `size_t *` | Record length on `OK` and `BUF_TOO_SMALL`, else 0. Non-`NULL`. |
+| `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` with `OK`; `false` with `END` or `BUF_TOO_SMALL` (not moved), or `LOST`,
 `CORRUPT` or `AUTH_FAIL` (moved on).
@@ -700,7 +700,7 @@ uint64_t SSFFSRTell(const SSFFSRReader_t *reader);
 
 ```c
 bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
-                   SSFFSROutcome_t *outcomeOpt);
+                   SSFFSROutcome_t *outcomeOutOpt);
 ```
 
 Records that `consumer` has handled every record before `throughOffset`, with one service record
@@ -711,7 +711,7 @@ Records that `consumer` has handled every record before `throughOffset`, with on
 | `vol` | in | `SSFFSRVol_t *` | Mounted volume |
 | `consumer` | in | `uint8_t` | 0 to `SSF_FSR_MAX_CONSUMERS - 1` |
 | `throughOffset` | in | `uint64_t` | A record boundary `<= endOffset`: `SSFFSRTell()` of a reader of this mount |
-| `outcomeOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
+| `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` with `OK` or `UNCHANGED` (not past the cursor); `false` with `DEVICE` or `MISMATCH`.
 

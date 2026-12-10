@@ -204,22 +204,22 @@ typedef struct
 /* No call may be made from an interrupt handler (calls wait on flash programs).                 */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
-                  const uint8_t *saltOpt, SSFFSROutcome_t *outcomeOpt);
+                  const uint8_t *saltOpt, SSFFSROutcome_t *outcomeOutOpt);
 bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
-                 size_t keyLen, SSFFSROutcome_t *outcomeOpt);
+                 size_t keyLen, SSFFSROutcome_t *outcomeOutOpt);
 void SSFFSRUnmount(SSFFSRVol_t *vol);
 bool SSFFSRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
-                  SSFFSROutcome_t *outcomeOpt);
-bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt);
-bool SSFFSRTask(SSFFSRVol_t *vol, bool *moreWorkOpt, SSFFSROutcome_t *outcomeOpt);
-void SSFFSRStat(SSFFSRVol_t *vol, SSFFSRStat_t *stat);
+                  SSFFSROutcome_t *outcomeOutOpt);
+bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOutOpt);
+bool SSFFSRTask(SSFFSRVol_t *vol, bool *moreWorkOutOpt, SSFFSROutcome_t *outcomeOutOpt);
+void SSFFSRStat(SSFFSRVol_t *vol, SSFFSRStat_t *statOut);
 void SSFFSRReaderInit(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t from,
                       uint8_t consumer);
-bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *buf, size_t bufSize,
-                      size_t *recordLen, SSFFSROutcome_t *outcomeOpt);
+bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *bufOut, size_t bufSize,
+                      size_t *recordLenOut, SSFFSROutcome_t *outcomeOutOpt);
 uint64_t SSFFSRTell(const SSFFSRReader_t *reader);
 bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
-                   SSFFSROutcome_t *outcomeOpt);
+                   SSFFSROutcome_t *outcomeOutOpt);
 uint64_t SSFFSRServiceTell(SSFFSRVol_t *vol, uint8_t consumer);
 
 /* --------------------------------------------------------------------------------------------- */
@@ -227,13 +227,13 @@ uint64_t SSFFSRServiceTell(SSFFSRVol_t *vol, uint8_t consumer);
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_FSR_UNIT_TEST == 1
 void SSFFSRUnitTest(void);
-void _SSFFSRHeaderEncodeForTest(const SSFFSRHeader_t *hdr, uint8_t *buf, size_t bufSize);
-bool _SSFFSRHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRHeader_t *hdr);
-void _SSFFSRRecHdrEncodeForTest(const SSFFSRRecHdr_t *rec, uint8_t *buf, size_t bufSize);
-bool _SSFFSRRecHdrDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_t *rec);
+void _SSFFSRHeaderEncodeForTest(const SSFFSRHeader_t *hdr, uint8_t *bufOut, size_t bufSize);
+bool _SSFFSRHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRHeader_t *hdrOut);
+void _SSFFSRRecHdrEncodeForTest(const SSFFSRRecHdr_t *rec, uint8_t *bufOut, size_t bufSize);
+bool _SSFFSRRecHdrDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_t *recOut);
 /* Test-only hook fired before a record is encrypted: its first counter block, flash offset and  */
 /* programmed size; NULL in production                                                           */
-extern void (*_SSFFSRCtrTestHook)(const uint8_t *ctrBlock, uint32_t offset, uint32_t len);
+extern void (*_ssffsrCtrTestHook)(const uint8_t *ctrBlock, uint32_t offset, uint32_t len);
 #endif /* SSF_CONFIG_FSR_UNIT_TEST */
 
 #ifdef __cplusplus

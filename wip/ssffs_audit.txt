@@ -17,7 +17,8 @@ Method     : Whole-file read of ssffs.c, then a probe program for each candidate
              PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept in the repo): probe1 (S01), probe6 (S02), probe7
              (S02 tombstone), probe4 (S03), probe5 (S04), probe8 (S05), probe23 (S06, S07).
-Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. S01, S03..S07 FIXED; S02 by contract (A06/A09); I05 done.
+Status     : 7 findings (1 high, 2 medium, 4 low), plus info items. S01, S03..S07 FIXED; S02 by contract (A06/A09); I01..I03 documented; I05 done.
+             Closed 2026-12-10 (plan A10): full Linux suite passes (PU 16 ssffs included).
 
 Summary
 -------

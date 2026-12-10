@@ -1669,7 +1669,7 @@ static void _SSFFSUTMountSlotOverlap(void)
     slot.offset = (uint16_t)(SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION));
     slot.extCRC = SSFCRC32(head, sizeof(head), SSF_CRC32_INITIAL);
     slot.fileCRC = slot.extCRC;
-    _SSFFSSlotEncodeForTest(&slot, _SSFFSUTSlotPtr(i, k), SSF_FS_SLOT_SIZE);
+    _SSFFSSlotEncodeForTest(&slot, _SSFFSUTSlotPtr(i, k), SSF_FS_SLOT_PROG_SIZE);
     SSF_ASSERT(memcmp(_SSFFSUTSlotPtr(i, k), head, sizeof(head)) == 0);
 
     _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
@@ -1848,7 +1848,7 @@ static void _SSFFSUTMountExtentBounds(void)
     slot.extCount = 255u;
     slot.offset = (uint16_t)bottom;
     slot.extCRC = SSF_CRC32_INITIAL;
-    _SSFFSSlotEncodeForTest(&slot, _SSFFSUTSlotPtr(i, k), SSF_FS_SLOT_SIZE);
+    _SSFFSSlotEncodeForTest(&slot, _SSFFSUTSlotPtr(i, k), SSF_FS_SLOT_PROG_SIZE);
     at = (uint32_t)(_SSFFSUTSlotPtr(i, k) - _ssfFSUTMem);
     memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
 

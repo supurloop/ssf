@@ -8,7 +8,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           when asked. Full suites only when asked. The ssffs test budget may rise if a
           test needs it. Every fix except A00 keeps the on-flash format. Step numbers never change;
           done steps are marked in place.
-Status  : A00 (0f992f2), A01 (18fd65e), A02 (e8e1382), A03 (9ca86c5), A00..A09 done. Next step: A10.
+Status  : A00 (0f992f2), A01 (18fd65e), A02 (e8e1382), A03 (9ca86c5), COMPLETE 2026-12-10. A00..A10 done; cross runs not done (only if asked).
 
 Decisions (asked one at a time)
 -------------------------------
@@ -234,5 +234,15 @@ Steps
        AD02's DEVICE row landed with A00. doccheck passes.
   A10  Close-out: mark S01..S07 FIXED in ssffs_audit.txt; ssffs-p1 and PU 16 ssffs runs,
        full suite and cross runs only if asked.
+       DONE 2026-12-10. Result:
+       - Full Linux suite, first run: ssffs failed at PU 16 (ssffs.c:270, slot encode
+         REQUIRE): the A02 and A05 tests passed SSF_FS_SLOT_SIZE (43) as the encode buffer
+         size; SSF_FS_SLOT_PROG_SIZE is 43 at PU 1 but 48 at PU 16. A test bug, not a
+         library one; fixed to SSF_FS_SLOT_PROG_SIZE like the existing tests.
+       - After the fix: ssffs at PU 16 standalone 9.2 s PASS; ssffs-p1 PASS; full suite 77
+         PASSED, exit 0, 61 s (ssffs 9 s, ssffssim and ssffsr pass in the suite).
+       - Audit: S01, S03..S07 FIXED; S02 by contract (AD01, doc A09); I01..I03 doc (A09);
+         I05 done (A08); I04 not planned.
+       - Not run: cross builds (ssf-cross under podman), only if asked.
 
   Not planned: I04 (Mount time with crafted flash) unless asked.

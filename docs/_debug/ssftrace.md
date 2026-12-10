@@ -60,7 +60,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-----------------|-------------|
 | [`void SSFTraceInit(trace, traceSize, buffer, bufferSize)`](#ssftraceinit) | Initialize a trace |
 | [`void SSFTraceDeInit(trace)`](#ssftracedeinit) | De-initialize a trace |
-| [`bool SSFTraceGetByte(trace, data)`](#ssftracegetbyte) | Read the oldest byte |
+| [`bool SSFTraceGetByte(trace, dataOut)`](#ssftracegetbyte) | Read the oldest byte |
 | [`SSF_TRACE_PUT_BYTE(trace, u8)`](#ssf-trace-put-byte) | Macro: write one byte |
 | [`SSF_TRACE_PUT_BYTES(trace, u8Ptr, len)`](#ssf-trace-put-bytes) | Macro: write several bytes |
 
@@ -177,7 +177,7 @@ SSF_TRACE_PUT_BYTE(&trace, 0x01u);
 
 ```c
 bool SSFTraceGetByte(SSFTrace_t *trace,
-                     uint8_t *data);
+                     uint8_t *dataOut);
 ```
 
 Reads and removes the oldest byte.
@@ -185,7 +185,7 @@ Reads and removes the oldest byte.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `trace` | in-out | [`SSFTrace_t *`](#type-ssftrace-t) | Initialized trace. Non-`NULL`. |
-| `data` | out | `uint8_t *` | Byte read; unchanged if the trace is empty. Non-`NULL`. |
+| `dataOut` | out | `uint8_t *` | Byte read; unchanged if the trace is empty. Non-`NULL`. |
 
 **Returns:** `true` if a byte was read; `false` if the trace was empty.
 

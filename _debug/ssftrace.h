@@ -59,7 +59,7 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 void SSFTraceInit(SSFTrace_t *trace, uint32_t traceSize, uint8_t *buffer, uint32_t bufferSize);
 void SSFTraceDeInit(SSFTrace_t *trace);
-bool SSFTraceGetByte(SSFTrace_t *trace, uint8_t *data);
+bool SSFTraceGetByte(SSFTrace_t *trace, uint8_t *dataOut);
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
 #define SSF_TRACE_PUT_BYTE(trace, u8) { \

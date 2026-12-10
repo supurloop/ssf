@@ -66,14 +66,14 @@ void SSFTraceDeInit(SSFTrace_t *trace)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if byte read and stored to data, else false.                                     */
+/* Returns true if byte read and stored to dataOut, else false.                                  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFTraceGetByte(SSFTrace_t *trace, uint8_t *data)
+bool SSFTraceGetByte(SSFTrace_t *trace, uint8_t *dataOut)
 {
     bool retVal = false;
 
     SSF_REQUIRE(trace != NULL);
-    SSF_REQUIRE(data != NULL);
+    SSF_REQUIRE(dataOut != NULL);
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_MUTEX_ACQUIRE((trace)->mutex);
@@ -81,7 +81,7 @@ bool SSFTraceGetByte(SSFTrace_t *trace, uint8_t *data)
 
     if (SSF_BFIFO_IS_EMPTY(&((trace)->fifo)) == false)
     {
-        SSF_BFIFO_GET_BYTE(&((trace)->fifo), *data);
+        SSF_BFIFO_GET_BYTE(&((trace)->fifo), *dataOut);
         retVal = true;
     }
 

@@ -628,8 +628,8 @@ static void _SSFHTTPCUTMemory(void)
     SSFHTTPCConnOpts_t opts;
     SSFHTTPCConn_t *conn;
     SSFHTTPCConn_t *conns[SSF_HTTPC_CONFIG_MAX_CONNS];
-    uint32_t allocs = _SSFHTTPCAllocCountForTest;
-    uint32_t frees = _SSFHTTPCFreeCountForTest;
+    uint32_t allocs = _ssfhttpcAllocCountForTest;
+    uint32_t frees = _ssfhttpcFreeCountForTest;
     uint32_t round;
     uint32_t i;
 
@@ -647,20 +647,20 @@ static void _SSFHTTPCUTMemory(void)
     _SSFHTTPCUTDrain();
 
     /* A block that does not fit a 16-bit size_t is refused before any allocation (A07) */
-    _SSFHTTPCSizeMaxForTest = 0xFFFFu;
-    round = _SSFHTTPCAllocCountForTest;
+    _ssfhttpcSizeMaxForTest = 0xFFFFu;
+    round = _ssfhttpcAllocCountForTest;
     opts.txBufSize = 0x10200u;
     SSF_ASSERT(SSFHTTPCOpen(&opts, &conn) == false);
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == round);
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == round);
     opts.txBufSize = 0xFFFFu - opts.rxBufSize - (uint32_t)sizeof(SSF_HTTPC_UT_HOSTNAME);
     SSF_ASSERT(SSFHTTPCOpen(&opts, &conn));
     SSFHTTPCClose(conn);
     _SSFHTTPCUTDrain();
     opts.txBufSize++;
-    round = _SSFHTTPCAllocCountForTest;
+    round = _ssfhttpcAllocCountForTest;
     SSF_ASSERT(SSFHTTPCOpen(&opts, &conn) == false);
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == round);
-    _SSFHTTPCSizeMaxForTest = (uint64_t)SIZE_MAX;
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == round);
+    _ssfhttpcSizeMaxForTest = (uint64_t)SIZE_MAX;
     _SSFHTTPCUTOpts(&opts, SSF_HTTPC_UT_HOSTNAME, 0);
 #if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
     opts.tlsOpt = &tls;
@@ -678,10 +678,10 @@ static void _SSFHTTPCUTMemory(void)
     _SSFHTTPCUTDrain();
 
     /* An allocation that fails: false, and the slot stays free */
-    _SSFHTTPCAllocFailForTest = true;
+    _ssfhttpcAllocFailForTest = true;
     conn = (SSFHTTPCConn_t *)&opts;
     SSF_ASSERT(SSFHTTPCOpen(&opts, &conn) == false);
-    SSF_ASSERT((conn == NULL) && (_SSFHTTPCAllocFailForTest == false));
+    SSF_ASSERT((conn == NULL) && (_ssfhttpcAllocFailForTest == false));
     for (i = 0; i < SSF_HTTPC_CONFIG_MAX_CONNS; i++)
     {
         _SSFHTTPCUTOpts(&opts, SSF_HTTPC_UT_HOSTNAME, i);
@@ -690,7 +690,7 @@ static void _SSFHTTPCUTMemory(void)
 
     /* DeInit with every slot open frees them all */
     SSFHTTPCDeInit();
-    SSF_ASSERT((_SSFHTTPCAllocCountForTest - allocs) == (_SSFHTTPCFreeCountForTest - frees));
+    SSF_ASSERT((_ssfhttpcAllocCountForTest - allocs) == (_ssfhttpcFreeCountForTest - frees));
 
     /* Fill and drain, several times, through Init after DeInit */
     for (round = 0; round < 3u; round++)
@@ -708,9 +708,9 @@ static void _SSFHTTPCUTMemory(void)
         _SSFHTTPCUTDrain();
         SSFHTTPCDeInit();
     }
-    SSF_ASSERT((_SSFHTTPCAllocCountForTest - allocs) == (_SSFHTTPCFreeCountForTest - frees));
+    SSF_ASSERT((_ssfhttpcAllocCountForTest - allocs) == (_ssfhttpcFreeCountForTest - frees));
     /* Plain, the 0xFFFF block (A07), TLS, then the slot rounds */
-    SSF_ASSERT((_SSFHTTPCAllocCountForTest - allocs) ==
+    SSF_ASSERT((_ssfhttpcAllocCountForTest - allocs) ==
                (3u + SSF_HTTPC_CONFIG_MAX_CONNS + (3u * SSF_HTTPC_CONFIG_MAX_CONNS)));
 }
 
@@ -769,7 +769,7 @@ typedef struct
     const char *method;
     const char *target;
     const char *body;                    /* NULL => no bodyOpt */
-    uint64_t bodyOutLen;                 /* > 0 => streamed body of this length */
+    uint64_t bodyStreamLen;                 /* > 0 => streamed body of this length */
     const char *head;                    /* Whole expected tx contents, head and body */
 } SSFHTTPCUTHead_t;
 
@@ -885,8 +885,8 @@ static void _SSFHTTPCUTRequest(void)
         case 4: req.fieldsOpt = fields; break;
         case 5: req.bodyLen = 1u; break;
         case 6: req.bodyOpt = body; req.bodyLen = 1u; req.bodyOutFnOpt = _SSFHTTPCUTBodyOut;
-                req.bodyOutLen = 1u; break;
-        case 7: req.bodyOutLen = 5u; break;
+                req.bodyStreamLen = 1u; break;
+        case 7: req.bodyStreamLen = 5u; break;
         case 8: req.bodyOutFnOpt = _SSFHTTPCUTBodyOut; break;
         case 9: fields[0].name = NULL; req.fieldsOpt = fields; req.fieldCount = 1u; break;
         default: fields[0].value = NULL; req.fieldsOpt = fields; req.fieldCount = 1u; break;
@@ -911,11 +911,11 @@ static void _SSFHTTPCUTRequest(void)
             req.bodyLen = strlen(_utHeads[i].body);
         }
         /* Is the body streamed? */
-        if (_utHeads[i].bodyOutLen > 0u)
+        if (_utHeads[i].bodyStreamLen > 0u)
         {
             /* Yes */
             req.bodyOutFnOpt = _SSFHTTPCUTBodyOut;
-            req.bodyOutLen = _utHeads[i].bodyOutLen;
+            req.bodyStreamLen = _utHeads[i].bodyStreamLen;
         }
         SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, _utHeads[i].head));
     }
@@ -1022,7 +1022,7 @@ static void _SSFHTTPCUTRequest(void)
         req.bodyOpt = ((i & 12u) == 4u) ? body : NULL;
         req.bodyLen = 0;
         req.bodyOutFnOpt = ((i & 8u) != 0u) ? _SSFHTTPCUTBodyOut : NULL;
-        req.bodyOutLen = ((i & 12u) == 8u) ? 99999u :
+        req.bodyStreamLen = ((i & 12u) == 8u) ? 99999u :
                          (((i & 12u) == 12u) ? SSF_HTTPC_LEN_UNKNOWN : 0u);
         opts.txBufSize = SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE + 160u;
         while ((opts.txBufSize > SSF_HTTPC_CONFIG_MIN_TX_BUF_SIZE) &&
@@ -1035,7 +1035,7 @@ static void _SSFHTTPCUTRequest(void)
     opts.userAgentOpt = NULL;
     opts.keepAliveIdle = SSF_HTTPC_UT_LONG;
     req.bodyOutFnOpt = NULL;
-    req.bodyOutLen = 0;
+    req.bodyStreamLen = 0;
 
     /* Head plus body exactly filling the tx buffer, and one byte over */
     memset(body, 'z', sizeof(body));
@@ -1425,12 +1425,12 @@ static bool _SSFHTTPCUTSoftEnd(uint32_t attempt)
     {
         /* Yes; connections the run left closing finish first, so none reads the next run's bytes */
         end = _SSFHTTPCUTNow() + (5u * SSF_TICKS_PER_SEC);
-        while ((_SSFHTTPCAllocCountForTest != _SSFHTTPCFreeCountForTest) &&
+        while ((_ssfhttpcAllocCountForTest != _ssfhttpcFreeCountForTest) &&
                (_SSFHTTPCUTNow() < end))
         {
             _SSFHTTPCUTPump();
         }
-        SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+        SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
         return true;
     }
     printf("ssfhttpc_ut: failed on attempt %u, longest gap between pumps %u ticks\r\n",
@@ -1667,7 +1667,7 @@ static void _SSFHTTPCUTConnect(void)
         SSF_ASSERT(strcmp(recs[i].log, ((i % 2u) == 0u) ? "CDX" : "FD") == 0);
         SSF_ASSERT(_utMock[i].closeCount == 1u);
     }
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
 }
 
 #if SSF_HTTPC_CONFIG_ENABLE_TLS == 1
@@ -1732,7 +1732,7 @@ static void _SSFHTTPCUTTls(void)
 
     SSF_ASSERT(SSFPKeyDecodeDER(_UT_HTTPC_CLIENT_KEY, sizeof(_UT_HTTPC_CLIENT_KEY), &key));
     SSFHTTPCInit();
-    _SSFHTTPCReleaseHookForTest = _SSFHTTPCUTCheckWiped;
+    _ssfhttpcReleaseHookForTest = _SSFHTTPCUTCheckWiped;
     _utWipedCount = 0;
 
     /* Open() sets up the session: inner TCP, trust, ALPN http/1.1 (RFC 7301), cert, trace */
@@ -1780,10 +1780,10 @@ static void _SSFHTTPCUTTls(void)
         tls.clientChainLensOpt = (i == 0u) ? otherLens : ((i == 1u) ? zeroLens : chainLens);
         tls.clientChainCount = 1u;
         tls.clientKeyOpt = (i == 2u) ? NULL : &key;
-        allocs = _SSFHTTPCAllocCountForTest;
+        allocs = _ssfhttpcAllocCountForTest;
         SSF_ASSERT(SSFHTTPCOpen(&opts, &conn) == false);
-        SSF_ASSERT((_SSFHTTPCAllocCountForTest - allocs) == 1u);
-        SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+        SSF_ASSERT((_ssfhttpcAllocCountForTest - allocs) == 1u);
+        SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
         SSF_ASSERT(slot0->magic == 0u);
     }
     tls.clientChainDerOpt = NULL;
@@ -2144,9 +2144,9 @@ static void _SSFHTTPCUTTls(void)
         SSF_ASSERT(_utWipedCount == (5u + i));
     }
 #endif
-    _SSFHTTPCReleaseHookForTest = NULL;
+    _ssfhttpcReleaseHookForTest = NULL;
     SSFHTTPCDeInit();
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
 }
 #endif /* SSF_HTTPC_CONFIG_ENABLE_TLS */
 
@@ -2367,7 +2367,7 @@ static void _SSFHTTPCUTSending(void)
     /* A streamed request whose bodyOutFn ends short of its declared 10 bytes: ABORTED (M09) */
     _SSFHTTPCUTReq(&req, "PUT", "/f");
     req.bodyOutFnOpt = _SSFHTTPCUTBodyOut;
-    req.bodyOutLen = 10u;
+    req.bodyStreamLen = 10u;
     conn = _SSFHTTPCUTConnected(0, &rec, &req);
     (void)_SSFHTTPCUTSendAll(conn, 5u);
     SSF_ASSERT((strcmp(rec.log, "CXD") == 0) && (rec.result == SSF_HTTPC_RESULT_ABORTED));
@@ -2418,7 +2418,7 @@ static void _SSFHTTPCUTSending(void)
     SSFHTTPCClose(conn);
     _SSFHTTPCUTDrain();
     SSFHTTPCDeInit();
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
 }
 
 /* The method and maxBodyLen of the request _SSFHTTPCUTAwaiting() makes */
@@ -2603,11 +2603,11 @@ static void _SSFHTTPCUTHead(void)
     for (i = 0, lfs = 0; i < len; i++) { if (ok200[i] == '\n') lfs++; }
     conn = _SSFHTTPCUTAwait(&rec);
     _utMock[0].recvCap = 1u;
-    parses = _SSFHTTPCParseCountForTest;
+    parses = _ssfhttpcParseCountForTest;
     _SSFHTTPCUTFeed(ok200, (uint32_t)len);
     SSF_ASSERT((strcmp(rec.log, "CHXD") == 0) && (rec.headStatus == 200u));
     /* + the HEAD handler's */
-    SSF_ASSERT((_SSFHTTPCParseCountForTest - parses) == (lfs + 1u));
+    SSF_ASSERT((_ssfhttpcParseCountForTest - parses) == (lfs + 1u));
     SSF_ASSERT((rec.bodyLen == 5u) && (memcmp(rec.body, "hello", 5u) == 0));
     _SSFHTTPCUTEnd(conn);
 
@@ -2887,7 +2887,7 @@ static void _SSFHTTPCUTHead(void)
     _utMock[0].isRecvOver = false;
     _SSFHTTPCUTEnd(conn);
     SSFHTTPCDeInit();
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
 }
 
 /* One framing case: the request method, the response, and what must follow */
@@ -3036,7 +3036,7 @@ static void _SSFHTTPCUTFraming(void)
     SSF_ASSERT((rec.status == 204u) && (_utMock[0].closeCount == 2u));
     _SSFHTTPCUTEnd(conn);
     SSFHTTPCDeInit();
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3559,7 +3559,7 @@ static void _SSFHTTPCUTBody(void)
     /* T9 Randomized */
     _SSFHTTPCUTBodyRandom();
     SSFHTTPCDeInit();
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3822,7 +3822,7 @@ static void _SSFHTTPCUTTotal(void)
     _utTotal = 0;
     SSFHTTPCDeInit();
     SSF_ASSERT((strcmp(rec.log, "CDX") == 0) && (rec.result == SSF_HTTPC_RESULT_CANCELLED));
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4132,7 +4132,7 @@ static void _SSFHTTPCUTKeepAlive(void)
     _SSFHTTPCUTFeed(kept[0].response, 2u);
     SSFHTTPCDeInit();
     SSF_ASSERT((strcmp(rec.log, "CHDX") == 0) && (rec.reason == SSF_HTTPC_REASON_APP_CLOSE));
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4266,7 +4266,7 @@ static void _SSFHTTPCUTRetry(void)
     _SSFHTTPCUTFeed(ok, 2u);
     _SSFHTTPCUTReq(&req, "PUT", "/f");
     req.bodyOutFnOpt = _SSFHTTPCUTBodyOut;
-    req.bodyOutLen = 10u;
+    req.bodyStreamLen = 10u;
     req.isRetryAllowed = true;
     req.doneFn = _SSFHTTPCUTRecDone;
     req.ctxOpt = &rec;
@@ -4399,7 +4399,7 @@ static void _SSFHTTPCUTRetry(void)
     SSF_ASSERT((strcmp(rec.log, "DX") == 0) && (_utMock[0].openCount == 1u));
 #endif
     SSFHTTPCDeInit();
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
 }
 
 /* A scripted request body source for bodyOutFn */
@@ -4462,9 +4462,9 @@ static bool _SSFHTTPCUTSrcOut(void *ctx, SSFHTTPCConn_t *conn, uint8_t *buf, siz
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Opens over mock 0 (keepAliveIdle keep) and starts a streamed PUT of bodyOutLen; connected.    */
+/* Opens over mock 0 (keepAliveIdle keep) and starts a streamed PUT of bodyStreamLen; connected. */
 /* --------------------------------------------------------------------------------------------- */
-static SSFHTTPCConn_t *_SSFHTTPCUTUpload(SSFHTTPCUTRec_t *rec, uint64_t bodyOutLen)
+static SSFHTTPCConn_t *_SSFHTTPCUTUpload(SSFHTTPCUTRec_t *rec, uint64_t bodyStreamLen)
 {
     SSFHTTPCReq_t req;
 
@@ -4472,7 +4472,7 @@ static SSFHTTPCConn_t *_SSFHTTPCUTUpload(SSFHTTPCUTRec_t *rec, uint64_t bodyOutL
 
     _SSFHTTPCUTReq(&req, "PUT", "/up");
     req.bodyOutFnOpt = _SSFHTTPCUTSrcOut;
-    req.bodyOutLen = bodyOutLen;
+    req.bodyStreamLen = bodyStreamLen;
     req.headFnOpt = _SSFHTTPCUTRecHead;
     req.bodyInFnOpt = _SSFHTTPCUTRecBody;
     req.totalTimeoutOpt = _utTotal;
@@ -4635,7 +4635,7 @@ static void _SSFHTTPCUTStream(void)
         conn = _SSFHTTPCUTOpenRec(&opts, &rec);
         _SSFHTTPCUTReq(&req, "PUT", "/");
         req.bodyOutFnOpt = _SSFHTTPCUTSrcOut;
-        req.bodyOutLen = outLen;
+        req.bodyStreamLen = outLen;
         req.doneFn = _SSFHTTPCUTRecDone;
         req.ctxOpt = &rec;
         _utMock[0].isOpenRefused = true;
@@ -4755,7 +4755,7 @@ static void _SSFHTTPCUTStream(void)
     _SSFHTTPCUTPump();
     SSF_ASSERT((strcmp(rec.log, "CDX") == 0) && (_utSrc.calls == i));
     SSFHTTPCDeInit();
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -5321,7 +5321,7 @@ static void _SSFHTTPCUTCancel(void)
     SSFHTTPCDeInit();
     SSF_ASSERT((strcmp(rec.log, "CHDX") == 0) && (rec.reason == SSF_HTTPC_REASON_APP_CLOSE));
     SSF_ASSERT(_utMock[0].closeCount == 1u);
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -5514,7 +5514,7 @@ static void _SSFHTTPCUTHelpers(void)
     (void)SSFHTTPCTask(NULL);
     _SSFHTTPCUTEnd(conn);
     SSFHTTPCDeInit();
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -5615,7 +5615,7 @@ static void _SSFHTTPCUTPending(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Checks SSFHTTPCTask()'s result and *nextTimeoutOpt in each phase of a request (A14).          */
+/* Checks SSFHTTPCTask()'s result and *nextTimeoutInOutOpt in each phase of a request (A14).     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCUTTaskContract(void)
 {
@@ -5703,7 +5703,7 @@ static void _SSFHTTPCUTTaskContract(void)
     SSF_ASSERT(_utSrc.calls >= 4u);
     SSFHTTPCClose(conn);
     _SSFHTTPCUTUntilFree(conn);
-    SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
     SSFHTTPCDeInit();
 }
 
@@ -5755,7 +5755,7 @@ static void _SSFHTTPCUTDoneAgain(void)
             SSF_ASSERT((strcmp(rec.log, "CX") == 0) &&
                        (rec.reason == ((i == 0u) ? SSF_HTTPC_REASON_PEER_CLOSED :
                                                    SSF_HTTPC_REASON_TIMEOUT)));
-            SSF_ASSERT(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+            SSF_ASSERT(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
             if (_SSFHTTPCUTSoftEnd(attempt) == false) break;
         }
     }
@@ -5782,7 +5782,7 @@ static void _SSFHTTPCUTWipe(void)
     uint32_t k;
 
     SSFHTTPCInit();
-    _SSFHTTPCReleaseHookForTest = _SSFHTTPCUTCheckBlockWiped;
+    _ssfhttpcReleaseHookForTest = _SSFHTTPCUTCheckBlockWiped;
     _utBlockWipedCount = 0;
 
     /* Plain: a POST with credentials and a body, its response received, then closed */
@@ -5820,7 +5820,7 @@ static void _SSFHTTPCUTWipe(void)
     _SSFHTTPCUTUntilFree(conn);
     SSF_ASSERT(_utBlockWipedCount == 2u);
 #endif
-    _SSFHTTPCReleaseHookForTest = NULL;
+    _ssfhttpcReleaseHookForTest = NULL;
     SSFHTTPCDeInit();
 }
 
@@ -5859,7 +5859,7 @@ static SSFPortTick_t _SSFHTTPCUTLoop(const SSFHTTPCConn_t *conn, bool isToHead)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Checks an app sleeping until *nextTimeoutOpt never waits on a phase timer with work (A03).    */
+/* Checks an app sleeping to *nextTimeoutInOutOpt never waits on a phase timer with work (A03).  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCUTLoopCadence(void)
 {
@@ -5895,7 +5895,7 @@ static void _SSFHTTPCUTLoopCadence(void)
             _utSrc.cap = 8u;
             _SSFHTTPCUTReq(&req, "PUT", "/up");
             req.bodyOutFnOpt = _SSFHTTPCUTSrcOut;
-            req.bodyOutLen = sizeof(payload);
+            req.bodyStreamLen = sizeof(payload);
             req.doneFn = _SSFHTTPCUTRecDone;
             req.headFnOpt = _SSFHTTPCUTRecHead;
             req.bodyInFnOpt = _SSFHTTPCUTRecBody;

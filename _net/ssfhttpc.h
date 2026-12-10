@@ -142,8 +142,8 @@ typedef bool (*SSFHTTPCHeadFn_t)(void *ctx, SSFHTTPCConn_t *conn, const uint8_t 
 typedef bool (*SSFHTTPCBodyInFn_t)(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *data,
                                    size_t dataLen, size_t *takenOut);
 
-/* Next request body bytes into buf; *lenOut 0 and !*isEndOut means not ready. false aborts. */
-typedef bool (*SSFHTTPCBodyOutFn_t)(void *ctx, SSFHTTPCConn_t *conn, uint8_t *buf,
+/* Next request body bytes into bufOut; *lenOut 0 and !*isEndOut means not ready. false aborts. */
+typedef bool (*SSFHTTPCBodyOutFn_t)(void *ctx, SSFHTTPCConn_t *conn, uint8_t *bufOut,
                                     size_t bufSize, size_t *lenOut, bool *isEndOut);
 
 /* Called once per accepted request; status is 0 if no final head arrived. */
@@ -184,7 +184,7 @@ typedef struct
     void *eventCtxOpt;
 } SSFHTTPCConnOpts_t;
 
-#define SSF_HTTPC_LEN_UNKNOWN (UINT64_MAX)   /* bodyOutLen: send the body chunked */
+#define SSF_HTTPC_LEN_UNKNOWN (UINT64_MAX)   /* bodyStreamLen: send the body chunked */
 
 /* ssfsm pool floor per connection slot (see ssfhttpc.md, ssfsm pools) */
 #define SSF_HTTPC_SM_TIMERS_PER_CONN (2u)
@@ -200,7 +200,7 @@ typedef struct
     const uint8_t *bodyOpt;              /* Whole body, copied behind the head */
     size_t bodyLen;
     SSFHTTPCBodyOutFn_t bodyOutFnOpt;    /* Streamed body; exclusive with bodyOpt */
-    uint64_t bodyOutLen;                 /* Or SSF_HTTPC_LEN_UNKNOWN */
+    uint64_t bodyStreamLen;              /* Or SSF_HTTPC_LEN_UNKNOWN */
     bool isRetryAllowed;                 /* Idempotent methods may be retried once */
     uint64_t maxBodyLen;                 /* 0 => no cap */
     SSFPortTick_t responseTimeoutOpt;    /* 0 => the connection's */
@@ -273,8 +273,8 @@ void SSFHTTPCClose(SSFHTTPCConn_t *conn);
 bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req);
 
 /* Writes "Basic <base64(user:pass)>" for an Authorization field (RFC 7617); false if refused. */
-bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t outStr,
-                       size_t outSize);
+bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t authStrOut,
+                       size_t authStrSize);
 
 /* bodyInFn collecting the body into the SSFHTTPCBodyBuf_t given as ctx; false on overflow. */
 bool SSFHTTPCBodyToBuf(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *data, size_t dataLen,
@@ -290,19 +290,19 @@ SSFHTTPCState_t SSFHTTPCGetState(const SSFHTTPCConn_t *conn);
 bool SSFHTTPCIsBusy(const SSFHTTPCConn_t *conn);
 
 /* Pumps every connection; returns true if more work is immediately available. */
-bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt);
+bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutInOutOpt);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
 void SSFHTTPCUnitTest(void);
-extern bool _SSFHTTPCAllocFailForTest;
-extern uint32_t _SSFHTTPCAllocCountForTest;
-extern uint32_t _SSFHTTPCFreeCountForTest;
-extern void (*_SSFHTTPCReleaseHookForTest)(const SSFHTTPCConn_t *conn);
-extern uint32_t _SSFHTTPCParseCountForTest;
-extern uint64_t _SSFHTTPCSizeMaxForTest;
+extern bool _ssfhttpcAllocFailForTest;
+extern uint32_t _ssfhttpcAllocCountForTest;
+extern uint32_t _ssfhttpcFreeCountForTest;
+extern void (*_ssfhttpcReleaseHookForTest)(const SSFHTTPCConn_t *conn);
+extern uint32_t _ssfhttpcParseCountForTest;
+extern uint64_t _ssfhttpcSizeMaxForTest;
 SSFHTTPCConn_t *_SSFHTTPCSlotForTest(uint32_t i);
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
 

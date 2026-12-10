@@ -102,12 +102,12 @@ static bool _ssfhttpcIsTaskMore;             /* SSFHTTPCTask() posted work for t
 static SSFHTTPCConn_t _ssfhttpc[SSF_HTTPC_CONFIG_MAX_CONNS];
 
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
-bool _SSFHTTPCAllocFailForTest;
-uint32_t _SSFHTTPCAllocCountForTest;
-uint32_t _SSFHTTPCFreeCountForTest;
-void (*_SSFHTTPCReleaseHookForTest)(const SSFHTTPCConn_t *conn);
-uint32_t _SSFHTTPCParseCountForTest;
-uint64_t _SSFHTTPCSizeMaxForTest = (uint64_t)SIZE_MAX; /* Emulates a narrower size_t */
+bool _ssfhttpcAllocFailForTest;
+uint32_t _ssfhttpcAllocCountForTest;
+uint32_t _ssfhttpcFreeCountForTest;
+void (*_ssfhttpcReleaseHookForTest)(const SSFHTTPCConn_t *conn);
+uint32_t _ssfhttpcParseCountForTest;
+uint64_t _ssfhttpcSizeMaxForTest = (uint64_t)SIZE_MAX; /* Emulates a narrower size_t */
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
 
 static void _SSFHTTPCStateIdle(SSFSMEventId_t eid, const SSFSMData_t *data,
@@ -139,9 +139,9 @@ static void *_SSFHTTPCAlloc(size_t size)
 
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
     /* A test may make one allocation fail as SSF_MALLOC would */
-    block = _SSFHTTPCAllocFailForTest ? NULL : SSF_MALLOC(size);
-    _SSFHTTPCAllocFailForTest = false;
-    if (block != NULL) _SSFHTTPCAllocCountForTest++;
+    block = _ssfhttpcAllocFailForTest ? NULL : SSF_MALLOC(size);
+    _ssfhttpcAllocFailForTest = false;
+    if (block != NULL) _ssfhttpcAllocCountForTest++;
 #else
     block = SSF_MALLOC(size);
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
@@ -157,7 +157,7 @@ static void _SSFHTTPCFree(void *block)
 
     SSF_FREE(block);
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
-    _SSFHTTPCFreeCountForTest++;
+    _ssfhttpcFreeCountForTest++;
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
 }
 
@@ -397,7 +397,7 @@ static SSFHTTPHdrParse_t _SSFHTTPCParseHead(const SSFHTTPCConn_t *conn,
     SSF_REQUIRE(respOut != NULL);
 
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
-    _SSFHTTPCParseCountForTest++;
+    _ssfhttpcParseCountForTest++;
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
     return SSFHTTPHdrParseResponse(conn->rxBuf, (conn->rxLen < limit) ? conn->rxLen : limit,
                                    respOut);
@@ -433,17 +433,17 @@ static bool _SSFHTTPCIsOneOf(SSFCStrIn_t aStr, const char *const *listStrs, size
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true with "name: value" for a decimal value appended to the head, else false.         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPCAddDecField(uint8_t *buf, size_t bufSize, size_t *lenInOut,
+static bool _SSFHTTPCAddDecField(uint8_t *bufOut, size_t bufSize, size_t *lenInOut,
                                  SSFCStrIn_t nameStr, uint64_t value)
 {
     char dec[SSF_DEC_MAX_STR_SIZE];
 
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(lenInOut != NULL);
     SSF_REQUIRE(nameStr != NULL);
 
     SSF_ENSURE(SSFDecUIntToStr(value, dec, sizeof(dec)) > 0u);
-    return SSFHTTPHdrReqAddField(buf, bufSize, lenInOut, nameStr, dec);
+    return SSFHTTPHdrReqAddField(bufOut, bufSize, lenInOut, nameStr, dec);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -510,7 +510,7 @@ static bool _SSFHTTPCBuildHead(const SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *
     if (req->bodyOutFnOpt != NULL)
     {
         /* Yes, is its length unknown? */
-        if (req->bodyOutLen == SSF_HTTPC_LEN_UNKNOWN)
+        if (req->bodyStreamLen == SSF_HTTPC_LEN_UNKNOWN)
         {
             /* Yes, chunked */
             if (SSFHTTPHdrReqAddField(buf, size, &len, "Transfer-Encoding", "chunked") == false)
@@ -519,7 +519,8 @@ static bool _SSFHTTPCBuildHead(const SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *
         else
         {
             /* No, its length */
-            if (_SSFHTTPCAddDecField(buf, size, &len, "Content-Length", req->bodyOutLen) == false)
+            if (_SSFHTTPCAddDecField(buf, size, &len, "Content-Length",
+                                     req->bodyStreamLen) == false)
             { return false; }
         }
     }
@@ -576,7 +577,7 @@ static void _SSFHTTPCRelease(SSFHTTPCConn_t *conn)
     /* The request (credentials, body) and response bytes are wiped too */
     SSFCryptSecureZero(conn->block, blockSize);
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
-    if (_SSFHTTPCReleaseHookForTest != NULL) _SSFHTTPCReleaseHookForTest(conn);
+    if (_ssfhttpcReleaseHookForTest != NULL) _ssfhttpcReleaseHookForTest(conn);
 #endif /* SSF_CONFIG_HTTPC_UNIT_TEST */
     _SSFHTTPCFree(conn->block);
     memset(conn, 0, sizeof(*conn));
@@ -931,7 +932,7 @@ static void _SSFHTTPCPullBody(SSFHTTPCConn_t *conn)
     /* The piece goes after the head; a chunk leaves room for its framing */
     area = &conn->txBuf[conn->txHeadLen];
     room = conn->opts.txBufSize - conn->txHeadLen;
-    isChunked = (conn->req.bodyOutLen == SSF_HTTPC_LEN_UNKNOWN);
+    isChunked = (conn->req.bodyStreamLen == SSF_HTTPC_LEN_UNKNOWN);
     if (isChunked) dataOff = SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN;
     dataRoom = room - dataOff - (isChunked ? (2u + 5u) : 0u);
 
@@ -956,8 +957,8 @@ static void _SSFHTTPCPullBody(SSFHTTPCConn_t *conn)
 
     /* Does a declared length get a piece past it, or an end before it? */
     if ((isChunked == false) &&
-        ((len > (conn->req.bodyOutLen - conn->bodyOutTotal)) ||
-         (isEnd && ((conn->bodyOutTotal + len) < conn->req.bodyOutLen))))
+        ((len > (conn->req.bodyStreamLen - conn->bodyOutTotal)) ||
+         (isEnd && ((conn->bodyOutTotal + len) < conn->req.bodyStreamLen))))
     {
         /* Yes */
         _SSFHTTPCTran(conn, _SSFHTTPCStateIdle, SSF_HTTPC_STATE_IDLE);
@@ -989,7 +990,7 @@ static void _SSFHTTPCPullBody(SSFHTTPCConn_t *conn)
             conn->isBodyOutEnd = true;
         }
     }
-    else { /* No, as is */ conn->isBodyOutEnd = (conn->bodyOutTotal == conn->req.bodyOutLen); }
+    else { /* No, as is */ conn->isBodyOutEnd = (conn->bodyOutTotal == conn->req.bodyStreamLen); }
 
     /* The pump sends it */
     conn->txSent = conn->txHeadLen + start;
@@ -1629,7 +1630,7 @@ static void _SSFHTTPCStateReady(SSFSMEventId_t eid, const SSFSMData_t *data,
 static bool _SSFHTTPCFitsSize(uint64_t n)
 {
 #if SSF_CONFIG_HTTPC_UNIT_TEST == 1
-    if (n > _SSFHTTPCSizeMaxForTest) return false;
+    if (n > _ssfhttpcSizeMaxForTest) return false;
 #endif
     return ((uint64_t)(size_t)n == n);
 }
@@ -1825,14 +1826,14 @@ bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req)
     SSF_REQUIRE((req->fieldsOpt == NULL) == (req->fieldCount == 0u));
     SSF_REQUIRE((req->bodyOpt != NULL) || (req->bodyLen == 0u));
     SSF_REQUIRE((req->bodyOpt == NULL) || (req->bodyOutFnOpt == NULL));
-    SSF_REQUIRE((req->bodyOutFnOpt != NULL) == (req->bodyOutLen > 0u));
+    SSF_REQUIRE((req->bodyOutFnOpt != NULL) == (req->bodyStreamLen > 0u));
 
     /* Busy, target not origin-form (RFC 9112 3.2.1), or no room for head and body or a piece? */
     if (conn->isBusy || (req->target[0] != '/') ||
         (_SSFHTTPCBuildHead(conn, req, &headLen) == false) ||
         (req->bodyLen > (conn->opts.txBufSize - headLen)) ||
         ((req->bodyOutFnOpt != NULL) &&
-         ((conn->opts.txBufSize - headLen) < ((req->bodyOutLen == SSF_HTTPC_LEN_UNKNOWN) ?
+         ((conn->opts.txBufSize - headLen) < ((req->bodyStreamLen == SSF_HTTPC_LEN_UNKNOWN) ?
                                                SSF_HTTPC_CHUNK_ROOM_MIN : 1u))))
     {
         /* Yes */
@@ -1867,10 +1868,10 @@ bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with "Basic <base64(user:pass)>" in outStr (RFC 7617), else false.               */
+/* Returns true with "Basic <base64(user:pass)>" in authStrOut (RFC 7617), else false.           */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t outStr,
-                       size_t outSize)
+bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t authStrOut,
+                       size_t authStrSize)
 {
     static const char prefix[] = "Basic ";
     size_t userLen;
@@ -1885,13 +1886,13 @@ bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t ou
 
     SSF_REQUIRE(userStr != NULL);
     SSF_REQUIRE(passStr != NULL);
-    SSF_REQUIRE(outStr != NULL);
+    SSF_REQUIRE(authStrOut != NULL);
 
-    if (outSize > 0u) outStr[0] = '\0';
+    if (authStrSize > 0u) authStrOut[0] = '\0';
 
-    /* Is either string longer than outStr, which could then never hold it encoded? */
-    if ((SSFStrLen(userStr, outSize, &userLen) == false) ||
-        (SSFStrLen(passStr, outSize, &passLen) == false))
+    /* Is either string longer than authStrOut, which could then never hold it encoded? */
+    if ((SSFStrLen(userStr, authStrSize, &userLen) == false) ||
+        (SSFStrLen(passStr, authStrSize, &passLen) == false))
     {
         /* Yes */
         return false;
@@ -1918,14 +1919,14 @@ bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t ou
     /* Does "Basic " + base64(user ":" pass) + NUL not fit? */
     if ((passLen > (SIZE_MAX / 2u)) || (userLen > (SIZE_MAX / 2u)) ||
         (groups > ((SIZE_MAX - sizeof(prefix)) / 4u)) ||
-        (((groups * 4u) + sizeof(prefix)) > outSize))
+        (((groups * 4u) + sizeof(prefix)) > authStrSize))
     {
         /* Yes */
         return false;
     }
 
     /* No, user ":" pass encoded three bytes at a time, with no buffer for the joined bytes */
-    memcpy(outStr, prefix, sizeof(prefix) - 1u);
+    memcpy(authStrOut, prefix, sizeof(prefix) - 1u);
     for (i = 0; i < joinLen; i += n)
     {
         n = ((joinLen - i) < 3u) ? (joinLen - i) : 3u;
@@ -1936,7 +1937,7 @@ bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t ou
             group[j] = (uint8_t)((k < userLen) ? userStr[k] :
                                  ((k == userLen) ? ':' : passStr[k - userLen - 1u]));
         }
-        SSF_ASSERT(SSFBase64Encode(group, n, &outStr[at], outSize - at, NULL));
+        SSF_ASSERT(SSFBase64Encode(group, n, &authStrOut[at], authStrSize - at, NULL));
         at += 4u;
     }
 
@@ -2052,23 +2053,23 @@ static void _SSFHTTPCPostFail(SSFHTTPCConn_t *conn, SSFHTTPCResult_t result)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Lowers *nextTimeoutOpt, if given, to the poll cadence of opening and blocked sends.           */
+/* Lowers *nextTimeoutInOutOpt, if given, to the poll cadence of opening and blocked sends.      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFHTTPCPollSoon(SSFPortTick_t *nextTimeoutOpt)
+static void _SSFHTTPCPollSoon(SSFPortTick_t *nextTimeoutInOutOpt)
 {
     /* Given, and later than the poll cadence? */
-    if ((nextTimeoutOpt != NULL) &&
-        (*nextTimeoutOpt > (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS))
+    if ((nextTimeoutInOutOpt != NULL) &&
+        (*nextTimeoutInOutOpt > (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS))
     {
         /* Yes */
-        *nextTimeoutOpt = (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS;
+        *nextTimeoutInOutOpt = (SSFPortTick_t)SSF_HTTPC_CONFIG_OPEN_POLL_TICKS;
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Polls an opening conn once, posting how it ended if it did.                                   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFHTTPCPumpOpen(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOpt)
+static void _SSFHTTPCPumpOpen(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutInOutOpt)
 {
     SSFNetTransport_t *top;
     SSFNetIOResult_t r;
@@ -2083,7 +2084,7 @@ static void _SSFHTTPCPumpOpen(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOp
     if ((r == SSF_NET_IO_WANT_READ) || (r == SSF_NET_IO_WANT_WRITE))
     {
         /* Yes, poll again at the open cadence */
-        _SSFHTTPCPollSoon(nextTimeoutOpt);
+        _SSFHTTPCPollSoon(nextTimeoutInOutOpt);
         return;
     }
 
@@ -2109,7 +2110,7 @@ static void _SSFHTTPCPumpOpen(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOp
 /* --------------------------------------------------------------------------------------------- */
 /* Sends once from conn's tx buffer; returns true if bytes went.                                 */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPCPumpSend(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOpt)
+static bool _SSFHTTPCPumpSend(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutInOutOpt)
 {
     SSFNetTransport_t *top;
     SSFNetIOResult_t r;
@@ -2143,7 +2144,7 @@ static bool _SSFHTTPCPumpSend(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOp
              (r == SSF_NET_IO_WANT_READ))
     {
         /* Yes, try again at the poll cadence */
-        _SSFHTTPCPollSoon(nextTimeoutOpt);
+        _SSFHTTPCPollSoon(nextTimeoutInOutOpt);
     }
     else
     {
@@ -2253,7 +2254,7 @@ static bool _SSFHTTPCPumpRecv(SSFHTTPCConn_t *conn)
 /* --------------------------------------------------------------------------------------------- */
 /* Reads body bytes for conn, or has buffered ones offered; returns true if bytes came.          */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPCPumpBody(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOpt)
+static bool _SSFHTTPCPumpBody(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutInOutOpt)
 {
     SSFNetTransport_t *top;
     SSFNetIOResult_t r;
@@ -2295,7 +2296,7 @@ static bool _SSFHTTPCPumpBody(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOp
     {
         /* Yes */
         isWork = (isRead || conn->isPeerClosed || (conn->isBodyInDry == false));
-        if (isWork == false) _SSFHTTPCPollSoon(nextTimeoutOpt);
+        if (isWork == false) _SSFHTTPCPollSoon(nextTimeoutInOutOpt);
         _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_BODY, NULL, 0, isWork);
     }
     return isRead;
@@ -2334,7 +2335,7 @@ static void _SSFHTTPCPumpReady(SSFHTTPCConn_t *conn)
 /* --------------------------------------------------------------------------------------------- */
 /* Shuts a CLOSING conn's transport down once; posts SHUT_DONE when it is done or failed.        */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFHTTPCPumpShutdown(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOpt)
+static void _SSFHTTPCPumpShutdown(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutInOutOpt)
 {
     SSFNetTransport_t *top;
     SSFNetIOResult_t r;
@@ -2347,7 +2348,7 @@ static void _SSFHTTPCPumpShutdown(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeo
     if ((r == SSF_NET_IO_WANT_WRITE) || (r == SSF_NET_IO_WANT_READ))
     {
         /* Yes */
-        _SSFHTTPCPollSoon(nextTimeoutOpt);
+        _SSFHTTPCPollSoon(nextTimeoutInOutOpt);
         return;
     }
     /* No, done or failed */
@@ -2392,7 +2393,7 @@ static bool _SSFHTTPCPumpStale(SSFHTTPCConn_t *conn)
 /* --------------------------------------------------------------------------------------------- */
 /* Pumps a SENDING conn: reads for an early response, then sends, or asks for the next piece.    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFHTTPCPumpSending(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutOpt)
+static bool _SSFHTTPCPumpSending(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeoutInOutOpt)
 {
     bool isMore;
 
@@ -2404,12 +2405,12 @@ static bool _SSFHTTPCPumpSending(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeou
     if (conn->isOutcomePosted || (conn->state != SSF_HTTPC_STATE_SENDING)) return false;
 
     /* Is there a staged part of the request left to send? */
-    if (conn->txSent < conn->txLen) return (_SSFHTTPCPumpSend(conn, nextTimeoutOpt) || isMore);
+    if (conn->txSent < conn->txLen) return (_SSFHTTPCPumpSend(conn, nextTimeoutInOutOpt) || isMore);
 
     /* No, so the body is streamed and not ended (else SENT was posted): ask for a piece */
     SSF_ASSERT((conn->req.bodyOutFnOpt != NULL) && (conn->isBodyOutEnd == false));
     /* A bodyOutFn that had nothing ready last time is asked at the poll cadence */
-    if (conn->isBodyOutDry) _SSFHTTPCPollSoon(nextTimeoutOpt);
+    if (conn->isBodyOutDry) _SSFHTTPCPollSoon(nextTimeoutInOutOpt);
     _SSFHTTPCPostOutcome(conn, SSF_SM_EVENT_HTTPC_BODY_OUT, NULL, 0, (conn->isBodyOutDry == false));
     return isMore;
 }
@@ -2429,7 +2430,7 @@ SSFHTTPCConn_t *_SSFHTTPCSlotForTest(uint32_t i)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if more work is immediately available.                                           */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
+bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutInOutOpt)
 {
     SSFHTTPCConn_t *conn;
     bool isMore = false;
@@ -2451,7 +2452,7 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
         if (conn->state == SSF_HTTPC_STATE_CLOSING)
         {
             /* Yes */
-            _SSFHTTPCPumpShutdown(conn, nextTimeoutOpt);
+            _SSFHTTPCPumpShutdown(conn, nextTimeoutInOutOpt);
             continue;
         }
 
@@ -2462,13 +2463,13 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
         if (conn->state == SSF_HTTPC_STATE_CONNECTING)
         {
             /* Yes */
-            _SSFHTTPCPumpOpen(conn, nextTimeoutOpt);
+            _SSFHTTPCPumpOpen(conn, nextTimeoutInOutOpt);
         }
         /* No, sending? */
         else if (conn->state == SSF_HTTPC_STATE_SENDING)
         {
             /* Yes */
-            if (_SSFHTTPCPumpSending(conn, nextTimeoutOpt)) isMore = true;
+            if (_SSFHTTPCPumpSending(conn, nextTimeoutInOutOpt)) isMore = true;
         }
         /* No, reading the response head? */
         else if (conn->state == SSF_HTTPC_STATE_RECV_HEAD)
@@ -2480,7 +2481,7 @@ bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt)
         else if (conn->state == SSF_HTTPC_STATE_RECV_BODY)
         {
             /* Yes */
-            if (_SSFHTTPCPumpBody(conn, nextTimeoutOpt)) isMore = true;
+            if (_SSFHTTPCPumpBody(conn, nextTimeoutInOutOpt)) isMore = true;
         }
         /* No, kept open and idle? A busy READY conn's bytes are read once it is SENDING */
         else if ((conn->state == SSF_HTTPC_STATE_READY) && (conn->isBusy == false))

@@ -371,7 +371,7 @@ int main(int argc, char **argv)
                 else if ((_upload > 0u) || isChunked)
                 {
                     req.bodyOutFnOpt = _BodyOut;
-                    req.bodyOutLen = isChunked ? SSF_HTTPC_LEN_UNKNOWN : _upload;
+                    req.bodyStreamLen = isChunked ? SSF_HTTPC_LEN_UNKNOWN : _upload;
                 }
                 req.isRetryAllowed = (bool)isRetry;
                 req.maxBodyLen = maxBody;

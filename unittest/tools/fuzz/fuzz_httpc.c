@@ -493,7 +493,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     SSFHTTPCDeInit();
     SSFSMDeInit();
     FUZZ_HC_CHECK(_fz.isOpen == false);
-    FUZZ_HC_CHECK(_SSFHTTPCAllocCountForTest == _SSFHTTPCFreeCountForTest);
+    FUZZ_HC_CHECK(_ssfhttpcAllocCountForTest == _ssfhttpcFreeCountForTest);
     free(stream);
     return 0;
 }

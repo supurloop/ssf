@@ -100,7 +100,7 @@ no blocking calls; every callback runs from a state machine handler.
   partial send; it also reads, since a server may answer or close early. After the last byte the
   connection moves to `RECV_HEAD`.
 - **Streamed bodies** (`bodyOutFnOpt`): after the head, [`bodyOutFn`](#cb-bodyout) fills the
-  rest of the tx buffer piece by piece. With a known `bodyOutLen` (sent as `Content-Length`) it
+  rest of the tx buffer piece by piece. With a known `bodyStreamLen` (sent as `Content-Length`) it
   must give exactly that many bytes, else `SSF_HTTPC_RESULT_ABORTED`. With
   `SSF_HTTPC_LEN_UNKNOWN` each piece is a chunk (RFC 9112 7.1); use a known length for an
   HTTP/1.0 server. See the [upload example](#ex-upload).
@@ -397,11 +397,11 @@ Returning false aborts. [`SSFHTTPCBodyToBuf()`](#ssfhttpcbodytobuf) is a ready-m
 ### `SSFHTTPCBodyOutFn_t` — a streamed request body
 
 ```c
-typedef bool (*SSFHTTPCBodyOutFn_t)(void *ctx, SSFHTTPCConn_t *conn, uint8_t *buf,
+typedef bool (*SSFHTTPCBodyOutFn_t)(void *ctx, SSFHTTPCConn_t *conn, uint8_t *bufOut,
                                     size_t bufSize, size_t *lenOut, bool *isEndOut);
 ```
 
-Writes the next 0..`bufSize` bytes to `buf`, sets `*lenOut`, and sets `*isEndOut` with (or
+Writes the next 0..`bufSize` bytes to `bufOut`, sets `*lenOut`, and sets `*isEndOut` with (or
 after) the last piece. `*lenOut` 0 without the end means "not ready": asked again later (the
 wait counts toward `idleTimeout`). Returning false aborts.
 
@@ -420,7 +420,7 @@ Options are in [`_opt/ssfhttpc_opt.h`](../../_opt/ssfhttpc_opt.h).
 | `SSF_HTTPC_CONFIG_MAX_INTERIM` | `8` | 1xx heads skipped per request, 0..255; one more is `SSF_HTTPC_RESULT_MALFORMED`. |
 | `SSF_HTTPC_CONFIG_SHUTDOWN_TICKS` | `SSF_TICKS_PER_SEC * 2` | Longest a graceful close waits for `shutdown()`. |
 | `SSF_HTTPC_CONFIG_ENABLE_TLS` | `1` | `0` compiles https out (`tlsOpt` must be NULL), keeping ssftlsc and its crypto (about 87 KB on Cortex-M4) out of the image. |
-| `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Poll interval while connecting, while a send is blocked, and after a callback says "not ready"; `SSFHTTPCTask()` lowers `*nextTimeoutOpt` to it. |
+| `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | Poll interval while connecting, while a send is blocked, and after a callback says "not ready"; `SSFHTTPCTask()` lowers `*nextTimeoutInOutOpt` to it. |
 
 The response head may have at most `SSF_HTTP_CONFIG_MAX_FIELDS` fields
 ([ssfhttphdr](ssfhttphdr.md), [`_opt/ssfhttp_opt.h`](../../_opt/ssfhttp_opt.h)).
@@ -453,11 +453,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFHTTPCClose(conn)`](#ssfhttpcclose) | Close a connection |
 | [`bool SSFHTTPCRequest(conn, req)`](#ssfhttpcrequest) | Start a request |
 | [`bool SSFHTTPCCancel(conn)`](#ssfhttpccancel) | End the request in progress |
-| [`bool SSFHTTPCBasicAuth(userStr, passStr, outStr, outSize)`](#ssfhttpcbasicauth) | Build a Basic `Authorization` value |
+| [`bool SSFHTTPCBasicAuth(userStr, passStr, authStrOut, authStrSize)`](#ssfhttpcbasicauth) | Build a Basic `Authorization` value |
 | [`bool SSFHTTPCBodyToBuf(ctx, conn, data, dataLen, takenOut)`](#ssfhttpcbodytobuf) | A `bodyInFn` that fills a buffer |
 | [`SSFHTTPCState_t SSFHTTPCGetState(conn)`](#ssfhttpcgetstate) | Connection state |
 | [`bool SSFHTTPCIsBusy(conn)`](#ssfhttpcisbusy) | Whether a request is in progress |
-| [`bool SSFHTTPCTask(nextTimeoutOpt)`](#ssfhttpctask) | Pump every connection |
+| [`bool SSFHTTPCTask(nextTimeoutInOutOpt)`](#ssfhttpctask) | Pump every connection |
 
 <a id="function-reference"></a>
 
@@ -563,7 +563,7 @@ Examples: [in-memory body](#ex-request), [streamed upload](#ex-upload),
 | `method`, `target` | Required. A token, and an origin-form target starting with `/` (RFC 9112 3.2.1). |
 | `fieldsOpt`, `fieldCount` | Extra fields, both or neither; names and values non-NULL; no [reserved](#design-requests) names. |
 | `bodyOpt`, `bodyLen` | In-memory body; head and body must fit `txBufSize`. A non-NULL `bodyOpt` with `bodyLen` 0 sends `Content-Length: 0`. |
-| `bodyOutFnOpt`, `bodyOutLen` | [Streamed body](#cb-bodyout), both or neither; not with `bodyOpt`. `bodyOutLen` is the length, or `SSF_HTTPC_LEN_UNKNOWN` for chunked. The head must leave 1 byte (26 chunked). |
+| `bodyOutFnOpt`, `bodyStreamLen` | [Streamed body](#cb-bodyout), both or neither; not with `bodyOpt`. `bodyStreamLen` is the length, or `SSF_HTTPC_LEN_UNKNOWN` for chunked. The head must leave 1 byte (26 chunked). |
 | `isRetryAllowed` | Retry once on a stale kept connection; cleared for non-idempotent methods and streamed bodies. |
 | `responseTimeoutOpt` | 0: the connection's `responseTimeout`. |
 | `maxBodyLen` | 0: no cap. |
@@ -691,7 +691,7 @@ void ExampleUpload(const uint8_t *data, size_t len)
         req.method = "POST";
         req.target = "/upload";
         req.bodyOutFnOpt = OnUpBody;
-        req.bodyOutLen = SSF_HTTPC_LEN_UNKNOWN;   /* Or len, sent as Content-Length */
+        req.bodyStreamLen = SSF_HTTPC_LEN_UNKNOWN;   /* Or len, sent as Content-Length */
         req.doneFn = OnUpDone;
         if (SSFHTTPCRequest(conn, &req))
         {
@@ -1044,8 +1044,8 @@ void ExampleCancel(SSFHTTPCConn_t *conn)
 ### [↑](#functions) [`bool SSFHTTPCBasicAuth()`](#functions)
 
 ```c
-bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t outStr,
-                       size_t outSize);
+bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t authStrOut,
+                       size_t authStrSize);
 ```
 
 Writes `"Basic "` + base64(`user:pass`) (RFC 7617), the value for an `Authorization` field the
@@ -1055,8 +1055,8 @@ app adds via `fieldsOpt`. Bytes are sent as given (use UTF-8).
 |-----------|-----------|------|-------------|
 | `userStr` | in | `SSFCStrIn_t` | User-id; no `:` or control characters. Non-`NULL`. |
 | `passStr` | in | `SSFCStrIn_t` | Password; no control characters. Non-`NULL`. |
-| `outStr` | out | `SSFCStrOut_t` | Value, NUL-terminated; empty on failure. Non-`NULL`. |
-| `outSize` | in | `size_t` | At least 7 + 4 × ceil((user + 1 + pass) / 3) |
+| `authStrOut` | out | `SSFCStrOut_t` | Value, NUL-terminated; empty on failure. Non-`NULL`. |
+| `authStrSize` | in | `size_t` | At least 7 + 4 × ceil((user + 1 + pass) / 3) |
 
 **Returns:** `true` on success; `false` if a string has a forbidden character or the value does
 not fit.
@@ -1205,16 +1205,16 @@ bool SSFHTTPCIsBusy(const SSFHTTPCConn_t *conn);
 ### [↑](#functions) [`bool SSFHTTPCTask()`](#functions)
 
 ```c
-bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutOpt);
+bool SSFHTTPCTask(SSFPortTick_t *nextTimeoutInOutOpt);
 ```
 
 Does every connection's transport I/O and posts what it finds to the slot's machine; callbacks
 then run in `SSFSMTask()`. Loop: `SSFSMTask()`, then `SSFHTTPCTask()`, then wait up to
-`*nextTimeoutOpt`. Not from a callback.
+`*nextTimeoutInOutOpt`. Not from a callback.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `nextTimeoutOpt` | in-out | `SSFPortTick_t *` | May be `NULL`. Only ever lowered, to `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` while polling. |
+| `nextTimeoutInOutOpt` | in-out | `SSFPortTick_t *` | May be `NULL`. Only ever lowered, to `SSF_HTTPC_CONFIG_OPEN_POLL_TICKS` while polling. |
 
 **Returns:** `true` if there is more work now (bytes moved or an outcome was posted): loop again
 without waiting.

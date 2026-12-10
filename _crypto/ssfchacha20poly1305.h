@@ -52,12 +52,12 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 void SSFChaCha20Poly1305Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *iv, size_t ivLen,
                                 const uint8_t *auth, size_t authLen, const uint8_t *key,
-                                size_t keyLen, uint8_t *tag, size_t tagSize, uint8_t *ct,
+                                size_t keyLen, uint8_t *tagOut, size_t tagSize, uint8_t *ctOut,
                                 size_t ctSize);
 
 bool SSFChaCha20Poly1305Decrypt(const uint8_t *ct, size_t ctLen, const uint8_t *iv, size_t ivLen,
                                 const uint8_t *auth, size_t authLen, const uint8_t *key,
-                                size_t keyLen, const uint8_t *tag, size_t tagLen, uint8_t *pt,
+                                size_t keyLen, const uint8_t *tag, size_t tagLen, uint8_t *ptOut,
                                 size_t ptSize);
 
 #if SSF_CONFIG_CCP_UNIT_TEST == 1

@@ -58,8 +58,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFChaCha20Poly1305Encrypt(pt, ptLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagSize, ct, ctSize)`](#ssfchacha20poly1305encrypt) | Encrypt and compute the tag |
-| [`bool SSFChaCha20Poly1305Decrypt(ct, ctLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagLen, pt, ptSize)`](#ssfchacha20poly1305decrypt) | Verify the tag and decrypt |
+| [`void SSFChaCha20Poly1305Encrypt(pt, ptLen, iv, ivLen, auth, authLen, key, keyLen, tagOut, tagSize, ctOut, ctSize)`](#ssfchacha20poly1305encrypt) | Encrypt and compute the tag |
+| [`bool SSFChaCha20Poly1305Decrypt(ct, ctLen, iv, ivLen, auth, authLen, key, keyLen, tag, tagLen, ptOut, ptSize)`](#ssfchacha20poly1305decrypt) | Verify the tag and decrypt |
 
 ### Definitions
 
@@ -82,11 +82,11 @@ void SSFChaCha20Poly1305Encrypt(const uint8_t *pt,  size_t ptLen,
                                 const uint8_t *iv,  size_t ivLen,
                                 const uint8_t *auth, size_t authLen,
                                 const uint8_t *key, size_t keyLen,
-                                uint8_t *tag, size_t tagSize,
-                                uint8_t *ct,  size_t ctSize);
+                                uint8_t *tagOut, size_t tagSize,
+                                uint8_t *ctOut,  size_t ctSize);
 ```
 
-Encrypts `pt` to `ct` (same length) and writes a tag over `auth` and the ciphertext.
+Encrypts `pt` to `ctOut` (same length) and writes a tag over `auth` and the ciphertext.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -98,9 +98,9 @@ Encrypts `pt` to `ct` (same length) and writes a tag over `auth` and the ciphert
 | `authLen` | in | `size_t` | AAD length |
 | `key` | in | `const uint8_t *` | Key. Non-`NULL`. |
 | `keyLen` | in | `size_t` | [`SSF_CCP_KEY_SIZE`](#ssf-ccp-key-size) |
-| `tag` | out | `uint8_t *` | Tag. Non-`NULL`. |
+| `tagOut` | out | `uint8_t *` | Tag. Non-`NULL`. |
 | `tagSize` | in | `size_t` | `≥` [`SSF_CCP_TAG_SIZE`](#ssf-ccp-tag-size); 16 bytes are written |
-| `ct` | out | `uint8_t *` | Ciphertext. May alias `pt`; may be `NULL` if `ptLen` is `0`. |
+| `ctOut` | out | `uint8_t *` | Ciphertext. May alias `pt`; may be `NULL` if `ptLen` is `0`. |
 | `ctSize` | in | `size_t` | `≥ ptLen` |
 
 **Returns:** nothing.
@@ -149,10 +149,10 @@ bool SSFChaCha20Poly1305Decrypt(const uint8_t *ct,  size_t ctLen,
                                 const uint8_t *auth, size_t authLen,
                                 const uint8_t *key, size_t keyLen,
                                 const uint8_t *tag, size_t tagLen,
-                                uint8_t *pt, size_t ptSize);
+                                uint8_t *ptOut, size_t ptSize);
 ```
 
-Checks `tag` in constant time and, only if it matches, decrypts `ct` to `pt`.
+Checks `tag` in constant time and, only if it matches, decrypts `ct` to `ptOut`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -166,10 +166,10 @@ Checks `tag` in constant time and, only if it matches, decrypts `ct` to `pt`.
 | `keyLen` | in | `size_t` | [`SSF_CCP_KEY_SIZE`](#ssf-ccp-key-size) |
 | `tag` | in | `const uint8_t *` | Received tag. Non-`NULL`. |
 | `tagLen` | in | `size_t` | [`SSF_CCP_TAG_SIZE`](#ssf-ccp-tag-size) |
-| `pt` | out | `uint8_t *` | Plaintext; not written on failure. May alias `ct`; may be `NULL` if `ctLen` is `0`. |
+| `ptOut` | out | `uint8_t *` | Plaintext; not written on failure. May alias `ct`; may be `NULL` if `ctLen` is `0`. |
 | `ptSize` | in | `size_t` | `≥ ctLen` |
 
-**Returns:** `true` if the tag is valid and `pt` is written; `false` otherwise.
+**Returns:** `true` if the tag is valid and `ptOut` is written; `false` otherwise.
 
 **Example:**
 

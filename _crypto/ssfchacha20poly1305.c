@@ -43,7 +43,7 @@
 /* Streams auth || pad16 || ct || pad16 || le64(authLen) || le64(ctLen) into Poly1305.           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFChaCha20Poly1305ComputeTag(const uint8_t *auth, size_t authLen, const uint8_t *ct,
-                                           size_t ctLen, const uint8_t *otk, uint8_t *tag,
+                                           size_t ctLen, const uint8_t *otk, uint8_t *tagOut,
                                            size_t tagSize)
 {
     static const uint8_t pad16[15] = { 0 };
@@ -53,7 +53,7 @@ static void _SSFChaCha20Poly1305ComputeTag(const uint8_t *auth, size_t authLen, 
     SSF_REQUIRE((auth != NULL) || (authLen == 0u));
     SSF_REQUIRE((ct != NULL) || (ctLen == 0u));
     SSF_REQUIRE(otk != NULL);
-    SSF_REQUIRE(tag != NULL);
+    SSF_REQUIRE(tagOut != NULL);
     SSF_REQUIRE(tagSize >= SSF_POLY1305_TAG_SIZE);
 
     SSFPoly1305Begin(&ctx, otk, SSF_POLY1305_KEY_SIZE);
@@ -71,7 +71,7 @@ static void _SSFChaCha20Poly1305ComputeTag(const uint8_t *auth, size_t authLen, 
     SSF_PUTU64LE(&lengths[8], (uint64_t)ctLen);
     SSFPoly1305Update(&ctx, lengths, sizeof(lengths));
 
-    SSFPoly1305End(&ctx, tag, tagSize);
+    SSFPoly1305End(&ctx, tagOut, tagSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -79,7 +79,7 @@ static void _SSFChaCha20Poly1305ComputeTag(const uint8_t *auth, size_t authLen, 
 /* --------------------------------------------------------------------------------------------- */
 void SSFChaCha20Poly1305Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *iv, size_t ivLen,
                                 const uint8_t *auth, size_t authLen, const uint8_t *key,
-                                size_t keyLen, uint8_t *tag, size_t tagSize, uint8_t *ct,
+                                size_t keyLen, uint8_t *tagOut, size_t tagSize, uint8_t *ctOut,
                                 size_t ctSize)
 {
     uint8_t otk[SSF_POLY1305_KEY_SIZE];
@@ -87,7 +87,7 @@ void SSFChaCha20Poly1305Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *
 
     SSF_REQUIRE(iv != NULL);
     SSF_REQUIRE(key != NULL);
-    SSF_REQUIRE(tag != NULL);
+    SSF_REQUIRE(tagOut != NULL);
     SSF_REQUIRE(keyLen == SSF_CCP_KEY_SIZE);
     SSF_REQUIRE(ivLen == SSF_CCP_NONCE_SIZE);
     SSF_REQUIRE(tagSize >= SSF_CCP_TAG_SIZE);
@@ -103,12 +103,12 @@ void SSFChaCha20Poly1305Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *
     if (ptLen > 0)
     {
         SSF_REQUIRE(pt != NULL);
-        SSF_REQUIRE(ct != NULL);
-        SSFChaCha20Encrypt(pt, ptLen, key, keyLen, iv, ivLen, 1, ct, ctSize);
+        SSF_REQUIRE(ctOut != NULL);
+        SSFChaCha20Encrypt(pt, ptLen, key, keyLen, iv, ivLen, 1, ctOut, ctSize);
     }
 
     /* Compute Poly1305 tag over auth || pad || ct || pad || lengths */
-    _SSFChaCha20Poly1305ComputeTag(auth, authLen, ct, ptLen, otk, tag, SSF_CCP_TAG_SIZE);
+    _SSFChaCha20Poly1305ComputeTag(auth, authLen, ctOut, ptLen, otk, tagOut, SSF_CCP_TAG_SIZE);
 
     /* Zeroize one-time key */
     SSFCryptSecureZero(otk, sizeof(otk));
@@ -119,7 +119,7 @@ void SSFChaCha20Poly1305Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *
 /* --------------------------------------------------------------------------------------------- */
 bool SSFChaCha20Poly1305Decrypt(const uint8_t *ct, size_t ctLen, const uint8_t *iv, size_t ivLen,
                                 const uint8_t *auth, size_t authLen, const uint8_t *key,
-                                size_t keyLen, const uint8_t *tag, size_t tagLen, uint8_t *pt,
+                                size_t keyLen, const uint8_t *tag, size_t tagLen, uint8_t *ptOut,
                                 size_t ptSize)
 {
     uint8_t otk[SSF_POLY1305_KEY_SIZE];
@@ -158,8 +158,8 @@ bool SSFChaCha20Poly1305Decrypt(const uint8_t *ct, size_t ctLen, const uint8_t *
     if (ctLen > 0)
     {
         SSF_REQUIRE(ct != NULL);
-        SSF_REQUIRE(pt != NULL);
-        SSFChaCha20Encrypt(ct, ctLen, key, keyLen, iv, ivLen, 1, pt, ptSize);
+        SSF_REQUIRE(ptOut != NULL);
+        SSFChaCha20Encrypt(ct, ctLen, key, keyLen, iv, ivLen, 1, ptOut, ptSize);
     }
 
     /* Scrub computedTag for symmetry with the failure path. */

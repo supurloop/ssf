@@ -79,7 +79,7 @@ void SSFPRNGDeInitContext(SSFPRNGContext_t *context)
 /* --------------------------------------------------------------------------------------------- */
 /* Copies 1 to SSF_PRNG_RANDOM_MAX_SIZE bytes of random numbers into user buffer.                */
 /* --------------------------------------------------------------------------------------------- */
-void SSFPRNGGetRandom(SSFPRNGContext_t *context, uint8_t *random, size_t randomSize)
+void SSFPRNGGetRandom(SSFPRNGContext_t *context, uint8_t *randomOut, size_t randomSize)
 {
     uint8_t pt[SSF_AES_BLOCK_SIZE];
     uint8_t ct[SSF_AES_BLOCK_SIZE];
@@ -87,7 +87,7 @@ void SSFPRNGGetRandom(SSFPRNGContext_t *context, uint8_t *random, size_t randomS
     uint8_t i;
 
     SSF_REQUIRE(context != NULL);
-    SSF_REQUIRE(random != NULL);
+    SSF_REQUIRE(randomOut != NULL);
     SSF_REQUIRE((randomSize > 0) && (randomSize <= SSF_PRNG_RANDOM_MAX_SIZE));
     SSF_REQUIRE(context->magic == SSF_PRNG_MAGIC);
 
@@ -98,7 +98,7 @@ void SSFPRNGGetRandom(SSFPRNGContext_t *context, uint8_t *random, size_t randomS
                                SSF_PRNG_ENTROPY_SIZE);
 
     /* Copy requested number of random numbers to user buffer */
-    memcpy(random, ct, randomSize);
+    memcpy(randomOut, ct, randomSize);
 
     /* Re-key under the current key, one block per 16 key bytes, separators 0x01 / 0x02 */
     for (i = 0; i < (uint8_t)(SSF_PRNG_ENTROPY_SIZE / SSF_AES_BLOCK_SIZE); i++)

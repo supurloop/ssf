@@ -73,7 +73,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFPRNGInitContext(context, entropy, entropyLen)`](#ssfprnginitcontext) | Seed a context |
 | [`void SSFPRNGReInitContext(context, entropy, entropyLen)`](#ssfprngreinitcontext) | Re-seed a context (alias of Init) |
 | [`void SSFPRNGDeInitContext(context)`](#ssfprngdeinitcontext) | Wipe a context |
-| [`void SSFPRNGGetRandom(context, random, randomSize)`](#ssfprnggetrandom) | Get 1–16 random bytes |
+| [`void SSFPRNGGetRandom(context, randomOut, randomSize)`](#ssfprnggetrandom) | Get 1–16 random bytes |
 
 ### Definitions
 
@@ -194,7 +194,7 @@ SSFPRNGDeInitContext(&ctx);
 ### [↑](#functions) [`void SSFPRNGGetRandom()`](#functions)
 
 ```c
-void SSFPRNGGetRandom(SSFPRNGContext_t *context, uint8_t *random, size_t randomSize);
+void SSFPRNGGetRandom(SSFPRNGContext_t *context, uint8_t *randomOut, size_t randomSize);
 ```
 
 Writes `randomSize` random bytes, then re-keys. Each call uses one AES block of output; bytes
@@ -203,7 +203,7 @@ beyond `randomSize` are discarded.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `context` | in-out | `SSFPRNGContext_t *` | Initialized context. Non-`NULL`. |
-| `random` | out | `uint8_t *` | Random bytes. Non-`NULL`. |
+| `randomOut` | out | `uint8_t *` | Random bytes. Non-`NULL`. |
 | `randomSize` | in | `size_t` | `1` to [`SSF_PRNG_RANDOM_MAX_SIZE`](#ssf-prng-random-max-size) |
 
 **Returns:** nothing.

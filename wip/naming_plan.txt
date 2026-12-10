@@ -1,7 +1,7 @@
 SSF naming sweep plan (NM)
 ==========================
 Status     : READY 2026-12-10. Drafted 2026-12-09; NM-00 done (08a3e16). Start condition met
-             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug, _osal, _time, _ui, _struct done. Item numbers are fixed: a finished or dropped
+             2026-12-10 (see below). NM-01, NM-02 done 2026-12-10. NM-03 in progress: _edc, _ecc, _fsm, _debug, _osal, _time, _ui, _struct, _codec done. Item numbers are fixed: a finished or dropped
              item is marked in place, never renumbered. Decisions are asked one at a time.
 Rules      : claude.ssf (65db8a8, 08a3e16); no functional change; no new target-specific code;
              plans and audits as .txt in wip/.
@@ -389,20 +389,35 @@ O5  ML-KEM ciphertext c is never rejected (implicit rejection): stays 'in'.
            Noted, not naming: SSFMPoolFree's 'mpool' names a block, not a pool; heap macro
            params (heapMemOut on Realloc / Free) now differ from the functions' InOut (D12).
 
-  _codec   IN PROGRESS. Done (one commit each): ssfstr (R4 cstr -> str; Cat dstStrInOut,
-           Cpy dstStrOut, ToCase / Tok strInOut), ssfdec (const table D14; strOut;
-           svalOutOpt / uvalOutOpt; octetsOut), ssfhex / ssfbase64 / ssfbase64url /
-           ssfutf8 (D16), ssfmatch (aStr / bStr -> str1 / str2, paramsSize), ssfgobj
-           (CStr dropped; numChildrenOut; member labelStr, D17), ssfjson (parser
-           indexInOut / startOut / endOut / jtOut; printers jsStrOut / jsStrSize / endOut /
-           commaInOutOpt, values str / bin / value, SSFJsonPrint ctxOpt and the
-           SSFJsonPrintFn_t typedef (jsStrOut, jsStrSize, start, endOut, ctx); doc print
-           buffer Direction in-out -> out). All -O2 .text / .rodata / .data identical
-           except ssfjson (94 assert __LINE__ constants from rewraps); build, doccheck,
-           linkcheck, namecheck clean per module.
-           Remaining: ssfubjson, ssfini, ssfuri, ssftlv, ssfasn1, ssfpem, ssfpkey, ssfx509.
-           Noted, not naming: the doc renamer (scratchpad ren.py sec()) now touches only
-           the signature block, parameter rows and backticked names, not examples; the
-           ssfstr / _struct passes predate that and were reviewed by diff. Comment-box
-           rulers are 99 columns. Unit-test prototypes (ssfbase64_ut.c) keep old names
-           until NM-05.
+  _codec   DONE 2026-12-10 (one commit per module). ssfstr (R4 cstr -> str; Cat
+           dstStrInOut, Cpy dstStrOut, ToCase / Tok strInOut), ssfdec (const table D14;
+           strOut; svalOutOpt / uvalOutOpt; octetsOut), ssfhex / ssfbase64 / ssfbase64url /
+           ssfutf8 (D16), ssfmatch (aStr / bStr -> str1 / str2, paramsSize), ssfgobj (CStr
+           dropped; numChildrenOut; member labelStr, D17), ssfjson (parser indexInOut /
+           startOut / endOut / jtOut; printers jsStrOut / jsStrSize / endOut /
+           commaInOutOpt; SSFJsonPrintFn_t (jsStrOut, jsStrSize, start, endOut, ctx)),
+           ssfubjson (binary printers jsOut / jsSize / endOut; getters valueOut, binOut /
+           binSize / binLenOut), ssfini (iniOut / iniSize / iniLenInOut; strOut / strSize /
+           strLenOutOpt), ssfuri (R6 Str carry-over: uriStrSize, hostStrSize, ...; Pct
+           D16; _SSFURIPut dstStrOut), ssftlv (valOutOpt / valPtrOutOpt / valLenOut),
+           ssfpem (posInOut, derOutOpt, pemOutOpt), ssfasn1 (decoders nextOut / innerOut;
+           encoders derOutOpt / derSize / derLenOut, D16), ssfpkey (const OID tables D14;
+           derOutOpt, derBufOpt scratch, pemOutOpt; pOut -> paramOut), ssfx509 (const OID
+           tables _SSFX509Oid*; encoders derOutOpt / derSize / derLenOut incl. the private
+           _SSFX509Enc* helpers and _EncContentFn_t, arg -> ctx, pos -> posInOut;
+           SSFX509Parse certOut; SLH-DSA pOutOpt -> paramOutOpt).
+           Doc print buffer Direction in-out -> out (ssfjson, ssfubjson, ssfini); ubjson
+           GetBase64 binLenOut doc NULL -> Non-NULL (SSFBase64Decode requires it).
+           Checks: -O2 .rodata / .data identical for all; .text identical or differing
+           only in assert __LINE__ constants from rewraps (ssfjson 94, ssfubjson 94, ssfini
+           40, ssfuri 39, ssfasn1 46, ssfx509 283); build exit 0, 0 warnings; doccheck,
+           linkcheck, namecheck clean per module (all _codec 0 findings).
+           Remaining candidates are reviewed no-ops: D15 storage (trace fn / ctx), scratch
+           derBuf (ssfpkey, ssfx509), _SSFPKeyW_t writer state w, parser cursors that are
+           inputs.
+           Noted, not naming: ssfx509.md carried 8 stale duplicate parameter fragments from
+           the c29da67 conciseness pass; removed in 604171a. ubjson getters' js is not
+           const. The doc renamer (scratchpad ren.py sec()) touches only the signature
+           block, parameter rows and backticked names, not examples. Comment-box rulers are
+           99 columns; code lines are at most 100. Unit-test prototypes (ssfbase64_ut.c)
+           keep old names until NM-05.

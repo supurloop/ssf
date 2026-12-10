@@ -34,40 +34,40 @@
 #include "ssfstr.h"
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if aStr and bStr are equal ignoring ASCII case, else false.                      */
+/* Returns true if str1 and str2 are equal ignoring ASCII case, else false.                      */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFMatchStrI(SSFCStrIn_t aStr, SSFCStrIn_t bStr)
+bool SSFMatchStrI(SSFCStrIn_t str1, SSFCStrIn_t str2)
 {
-    SSF_REQUIRE(aStr != NULL);
-    SSF_REQUIRE(bStr != NULL);
+    SSF_REQUIRE(str1 != NULL);
+    SSF_REQUIRE(str2 != NULL);
 
     /* Are both strings still unterminated? */
-    while ((*aStr != '\0') && (*bStr != '\0'))
+    while ((*str1 != '\0') && (*str2 != '\0'))
     {
         /* Yes, compare this char pair */
-        if (SSFStrCharToLower(*aStr) != SSFStrCharToLower(*bStr)) return false;
-        aStr++;
-        bStr++;
+        if (SSFStrCharToLower(*str1) != SSFStrCharToLower(*str2)) return false;
+        str1++;
+        str2++;
     }
-    return (*aStr == '\0') && (*bStr == '\0');
+    return (*str1 == '\0') && (*str2 == '\0');
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if up to len chars of aStr and bStr are equal ignoring ASCII case, else false.   */
+/* Returns true if up to len chars of str1 and str2 are equal ignoring ASCII case, else false.   */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFMatchStrNI(SSFCStrIn_t aStr, SSFCStrIn_t bStr, uint32_t len)
+bool SSFMatchStrNI(SSFCStrIn_t str1, SSFCStrIn_t str2, uint32_t len)
 {
     uint32_t i;
     char ca;
     char cb;
 
-    SSF_REQUIRE(aStr != NULL);
-    SSF_REQUIRE(bStr != NULL);
+    SSF_REQUIRE(str1 != NULL);
+    SSF_REQUIRE(str2 != NULL);
 
     for (i = 0; i < len; i++)
     {
-        ca = SSFStrCharToLower(aStr[i]);
-        cb = SSFStrCharToLower(bStr[i]);
+        ca = SSFStrCharToLower(str1[i]);
+        cb = SSFStrCharToLower(str2[i]);
         if (ca != cb) return false;
 
         /* Both strings ended at the same position, so stop before reading past a terminator */
@@ -194,7 +194,7 @@ static bool _SSFMatchPathNameHasDelim(const char *nameStart, const char *nameEnd
 /* Returns true if pathStr matches patternStr and extracts its {param} values, else false.       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFMatchPath(SSFCStrIn_t patternStr, SSFCStrIn_t pathStr, SSFMatchParam_t *paramsOutOpt,
-                  uint32_t paramsOutOptSize, uint32_t *numParamsOut)
+                  uint32_t paramsSize, uint32_t *numParamsOut)
 {
     const char *pp = patternStr;
     const char *rp = pathStr;
@@ -205,7 +205,7 @@ bool SSFMatchPath(SSFCStrIn_t patternStr, SSFCStrIn_t pathStr, SSFMatchParam_t *
 
     SSF_REQUIRE(patternStr != NULL);
     SSF_REQUIRE(pathStr != NULL);
-    SSF_REQUIRE((paramsOutOpt != NULL) || (paramsOutOptSize == 0));
+    SSF_REQUIRE((paramsOutOpt != NULL) || (paramsSize == 0));
     SSF_REQUIRE(numParamsOut != NULL);
 
     /* Every failure path reports zero parameters */
@@ -258,7 +258,7 @@ bool SSFMatchPath(SSFCStrIn_t patternStr, SSFCStrIn_t pathStr, SSFMatchParam_t *
             }
 
             /* Room to store this parameter? */
-            if (paramIdx < paramsOutOptSize)
+            if (paramIdx < paramsSize)
             {
                 /* Yes, record it; otherwise it is only counted */
                 paramsOutOpt[paramIdx].name = nameStart;

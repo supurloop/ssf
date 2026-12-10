@@ -55,12 +55,12 @@ typedef struct SSFMatchParam
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFMatchStrI(SSFCStrIn_t aStr, SSFCStrIn_t bStr);
-bool SSFMatchStrNI(SSFCStrIn_t aStr, SSFCStrIn_t bStr, uint32_t len);
+bool SSFMatchStrI(SSFCStrIn_t str1, SSFCStrIn_t str2);
+bool SSFMatchStrNI(SSFCStrIn_t str1, SSFCStrIn_t str2, uint32_t len);
 bool SSFMatchGlob(SSFCStrIn_t patternStr, SSFCStrIn_t str);
 bool SSFMatchGlobI(SSFCStrIn_t patternStr, SSFCStrIn_t str);
 bool SSFMatchPath(SSFCStrIn_t patternStr, SSFCStrIn_t pathStr, SSFMatchParam_t *paramsOutOpt,
-                  uint32_t paramsOutOptSize, uint32_t *numParamsOut);
+                  uint32_t paramsSize, uint32_t *numParamsOut);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

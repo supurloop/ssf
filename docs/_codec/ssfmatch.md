@@ -80,11 +80,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFMatchStrI(aStr, bStr)`](#ssfmatchstri) | Case-insensitive equality |
-| [`bool SSFMatchStrNI(aStr, bStr, len)`](#ssfmatchstrni) | Case-insensitive, at most `len` chars |
+| [`bool SSFMatchStrI(str1, str2)`](#ssfmatchstri) | Case-insensitive equality |
+| [`bool SSFMatchStrNI(str1, str2, len)`](#ssfmatchstrni) | Case-insensitive, at most `len` chars |
 | [`bool SSFMatchGlob(patternStr, str)`](#ssfmatchglob) | Glob match with `*` and `?` |
 | [`bool SSFMatchGlobI(patternStr, str)`](#ssfmatchglobi) | Case-insensitive glob match |
-| [`bool SSFMatchPath(patternStr, pathStr, paramsOutOpt, paramsOutOptSize, numParamsOut)`](#ssfmatchpath) | Path template match with `{param}` extraction |
+| [`bool SSFMatchPath(patternStr, pathStr, paramsOutOpt, paramsSize, numParamsOut)`](#ssfmatchpath) | Path template match with `{param}` extraction |
 
 ### Types
 
@@ -101,15 +101,15 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### [↑](#ssfmatch--pattern-matching) [`bool SSFMatchStrI()`](#functions)
 
 ```c
-bool SSFMatchStrI(SSFCStrIn_t aStr, SSFCStrIn_t bStr);
+bool SSFMatchStrI(SSFCStrIn_t str1, SSFCStrIn_t str2);
 ```
 
 Compares two strings, ignoring ASCII case.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `aStr` | in | `SSFCStrIn_t` | First string. Non-`NULL`. |
-| `bStr` | in | `SSFCStrIn_t` | Second string. Non-`NULL`. |
+| `str1` | in | `SSFCStrIn_t` | First string. Non-`NULL`. |
+| `str2` | in | `SSFCStrIn_t` | Second string. Non-`NULL`. |
 
 **Returns:** `true` if equal ignoring ASCII case.
 
@@ -128,7 +128,7 @@ if (SSFMatchStrI("Content-Type", "content-type"))
 ### [↑](#ssfmatch--pattern-matching) [`bool SSFMatchStrNI()`](#functions)
 
 ```c
-bool SSFMatchStrNI(SSFCStrIn_t aStr, SSFCStrIn_t bStr, uint32_t len);
+bool SSFMatchStrNI(SSFCStrIn_t str1, SSFCStrIn_t str2, uint32_t len);
 ```
 
 Compares at most `len` characters ignoring ASCII case, like `strncasecmp()`: a shared `'\0'`
@@ -136,8 +136,8 @@ ends the compare with `true`, so `len` may exceed the strings. Not for binary or
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `aStr` | in | `SSFCStrIn_t` | First string. Non-`NULL`. |
-| `bStr` | in | `SSFCStrIn_t` | Second string. Non-`NULL`. |
+| `str1` | in | `SSFCStrIn_t` | First string. Non-`NULL`. |
+| `str2` | in | `SSFCStrIn_t` | Second string. Non-`NULL`. |
 | `len` | in | `uint32_t` | Most characters to compare |
 
 **Returns:** `true` if the first `len` characters match, or both strings end together sooner.
@@ -206,7 +206,7 @@ bool SSFMatchGlobI(SSFCStrIn_t patternStr, SSFCStrIn_t str);
 
 ```c
 bool SSFMatchPath(SSFCStrIn_t patternStr, SSFCStrIn_t pathStr, SSFMatchParam_t *paramsOutOpt,
-                  uint32_t paramsOutOptSize, uint32_t *numParamsOut);
+                  uint32_t paramsSize, uint32_t *numParamsOut);
 ```
 
 Matches a request path against a template of literals and `{name}` placeholders, extracting
@@ -216,9 +216,9 @@ each placeholder's value ([rules](#notes)). Loosely follows RFC 6570 §3.2.2 sim
 |-----------|-----------|------|-------------|
 | `patternStr` | in | `SSFCStrIn_t` | Template, e.g. `"/api/v1/devices/{id}/state"`. Non-`NULL`. |
 | `pathStr` | in | `SSFCStrIn_t` | Request path. Non-`NULL`. |
-| `paramsOutOpt` | out | `SSFMatchParam_t *` | Parameters. May be `NULL` if `paramsOutOptSize` is `0`. Do not read after `false`. |
-| `paramsOutOptSize` | in | `uint32_t` | Elements in `paramsOutOpt`; extra placeholders are counted, not stored |
-| `numParamsOut` | out | `uint32_t *` | Placeholder count on `true` (may exceed `paramsOutOptSize`, which signals overflow); `0` on `false`. Non-`NULL`. |
+| `paramsOutOpt` | out | `SSFMatchParam_t *` | Parameters. May be `NULL` if `paramsSize` is `0`. Do not read after `false`. |
+| `paramsSize` | in | `uint32_t` | Elements in `paramsOutOpt`; extra placeholders are counted, not stored |
+| `numParamsOut` | out | `uint32_t *` | Placeholder count on `true` (may exceed `paramsSize`, which signals overflow); `0` on `false`. Non-`NULL`. |
 
 **Returns:** `true` on a match; `false` on a mismatch, an empty segment for a placeholder, or a
 malformed placeholder.

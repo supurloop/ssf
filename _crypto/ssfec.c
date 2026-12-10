@@ -40,9 +40,9 @@
 
 #if SSF_CONFIG_EC_UNIT_TEST == 1
 /* Test-only exit hook fired AFTER zeroization, BEFORE return; NULL in production. */
-void (*_SSFECToAffineTestExitHook)(void *ctx, const SSFBN_t *zInv, const SSFBN_t *zInv2,
+void (*_ssfecToAffineTestExitHook)(void *ctx, const SSFBN_t *zInv, const SSFBN_t *zInv2,
                                    const SSFBN_t *zInv3) = NULL;
-void *_SSFECToAffineTestExitHookCtx = NULL;
+void *_ssfecToAffineTestExitHookCtx = NULL;
 #endif /* SSF_CONFIG_EC_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -54,38 +54,38 @@ void *_SSFECToAffineTestExitHookCtx = NULL;
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
 /* a = p - 3 */
-static const SSFBNLimb_t _ssfECP256_a[8] = {
+static const SSFBNLimb_t _SSFECP256CoefA[8] = {
     0xFFFFFFFCul, 0xFFFFFFFFul, 0xFFFFFFFFul, 0x00000000ul,
     0x00000000ul, 0x00000000ul, 0x00000001ul, 0xFFFFFFFFul
 };
 /* b = 5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B */
-static const SSFBNLimb_t _ssfECP256_b[8] = {
+static const SSFBNLimb_t _SSFECP256CoefB[8] = {
     0x27D2604Bul, 0x3BCE3C3Eul, 0xCC53B0F6ul, 0x651D06B0ul,
     0x769886BCul, 0xB3EBBD55ul, 0xAA3A93E7ul, 0x5AC635D8ul
 };
 /* Gx = 6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296 */
-static const SSFBNLimb_t _ssfECP256_gx[8] = {
+static const SSFBNLimb_t _SSFECP256Gx[8] = {
     0xD898C296ul, 0xF4A13945ul, 0x2DEB33A0ul, 0x77037D81ul,
     0x63A440F2ul, 0xF8BCE6E5ul, 0xE12C4247ul, 0x6B17D1F2ul
 };
 /* Gy = 4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5 */
-static const SSFBNLimb_t _ssfECP256_gy[8] = {
+static const SSFBNLimb_t _SSFECP256Gy[8] = {
     0x37BF51F5ul, 0xCBB64068ul, 0x6B315ECEul, 0x2BCE3357ul,
     0x7C0F9E16ul, 0x8EE7EB4Aul, 0xFE1A7F9Bul, 0x4FE342E2ul
 };
 /* n = FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551 */
-static const SSFBNLimb_t _ssfECP256_n[8] = {
+static const SSFBNLimb_t _SSFECP256Order[8] = {
     0xFC632551ul, 0xF3B9CAC2ul, 0xA7179E84ul, 0xBCE6FAADul,
     0xFFFFFFFFul, 0xFFFFFFFFul, 0x00000000ul, 0xFFFFFFFFul
 };
-static const SSFECCurveParams_t _ssfECP256 =
+static const SSFECCurveParams_t _SSFECP256Params =
 {
     { (SSFBNLimb_t *)SSFBNNistP256Limbs, 8, 8 }, /* p: shared with ssfbn */
-    { (SSFBNLimb_t *)_ssfECP256_a,  8, 8 },
-    { (SSFBNLimb_t *)_ssfECP256_b,  8, 8 },
-    { (SSFBNLimb_t *)_ssfECP256_gx, 8, 8 },
-    { (SSFBNLimb_t *)_ssfECP256_gy, 8, 8 },
-    { (SSFBNLimb_t *)_ssfECP256_n,  8, 8 },
+    { (SSFBNLimb_t *)_SSFECP256CoefA,  8, 8 },
+    { (SSFBNLimb_t *)_SSFECP256CoefB,  8, 8 },
+    { (SSFBNLimb_t *)_SSFECP256Gx, 8, 8 },
+    { (SSFBNLimb_t *)_SSFECP256Gy, 8, 8 },
+    { (SSFBNLimb_t *)_SSFECP256Order,  8, 8 },
     8,   /* limbs */
     32   /* bytes */
 };
@@ -96,43 +96,43 @@ static const SSFECCurveParams_t _ssfECP256 =
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_EC_CONFIG_ENABLE_P384 == 1
 /* a = p - 3 */
-static const SSFBNLimb_t _ssfECP384_a[12] = {
+static const SSFBNLimb_t _SSFECP384CoefA[12] = {
     0xFFFFFFFCul, 0x00000000ul, 0x00000000ul, 0xFFFFFFFFul,
     0xFFFFFFFEul, 0xFFFFFFFFul, 0xFFFFFFFFul, 0xFFFFFFFFul,
     0xFFFFFFFFul, 0xFFFFFFFFul, 0xFFFFFFFFul, 0xFFFFFFFFul
 };
 /* b = B3312FA7E23EE7E4...2A85C8EDD3EC2AEF (FIPS 186-4 D.1.2.4) */
-static const SSFBNLimb_t _ssfECP384_b[12] = {
+static const SSFBNLimb_t _SSFECP384CoefB[12] = {
     0xD3EC2AEFul, 0x2A85C8EDul, 0x8A2ED19Dul, 0xC656398Dul,
     0x5013875Aul, 0x0314088Ful, 0xFE814112ul, 0x181D9C6Eul,
     0xE3F82D19ul, 0x988E056Bul, 0xE23EE7E4ul, 0xB3312FA7ul
 };
 /* Gx = AA87CA22BE8B0537...3A545E3872760AB7 (FIPS 186-4 D.1.2.4) */
-static const SSFBNLimb_t _ssfECP384_gx[12] = {
+static const SSFBNLimb_t _SSFECP384Gx[12] = {
     0x72760AB7ul, 0x3A545E38ul, 0xBF55296Cul, 0x5502F25Dul,
     0x82542A38ul, 0x59F741E0ul, 0x8BA79B98ul, 0x6E1D3B62ul,
     0xF320AD74ul, 0x8EB1C71Eul, 0xBE8B0537ul, 0xAA87CA22ul
 };
 /* Gy = 3617DE4A96262C6F...7A431D7C90EA0E5F (FIPS 186-4 D.1.2.4) */
-static const SSFBNLimb_t _ssfECP384_gy[12] = {
+static const SSFBNLimb_t _SSFECP384Gy[12] = {
     0x90EA0E5Ful, 0x7A431D7Cul, 0x1D7E819Dul, 0x0A60B1CEul,
     0xB5F0B8C0ul, 0xE9DA3113ul, 0x289A147Cul, 0xF8F41DBDul,
     0x9292DC29ul, 0x5D9E98BFul, 0x96262C6Ful, 0x3617DE4Aul
 };
 /* n = FFFFFFFFFFFFFFFF...ECEC196ACCC52973 (FIPS 186-4 D.1.2.4) */
-static const SSFBNLimb_t _ssfECP384_n[12] = {
+static const SSFBNLimb_t _SSFECP384Order[12] = {
     0xCCC52973ul, 0xECEC196Aul, 0x48B0A77Aul, 0x581A0DB2ul,
     0xF4372DDFul, 0xC7634D81ul, 0xFFFFFFFFul, 0xFFFFFFFFul,
     0xFFFFFFFFul, 0xFFFFFFFFul, 0xFFFFFFFFul, 0xFFFFFFFFul
 };
-static const SSFECCurveParams_t _ssfECP384 =
+static const SSFECCurveParams_t _SSFECP384Params =
 {
     { (SSFBNLimb_t *)SSFBNNistP384Limbs, 12, 12 }, /* p: shared with ssfbn */
-    { (SSFBNLimb_t *)_ssfECP384_a,  12, 12 },
-    { (SSFBNLimb_t *)_ssfECP384_b,  12, 12 },
-    { (SSFBNLimb_t *)_ssfECP384_gx, 12, 12 },
-    { (SSFBNLimb_t *)_ssfECP384_gy, 12, 12 },
-    { (SSFBNLimb_t *)_ssfECP384_n,  12, 12 },
+    { (SSFBNLimb_t *)_SSFECP384CoefA,  12, 12 },
+    { (SSFBNLimb_t *)_SSFECP384CoefB,  12, 12 },
+    { (SSFBNLimb_t *)_SSFECP384Gx, 12, 12 },
+    { (SSFBNLimb_t *)_SSFECP384Gy, 12, 12 },
+    { (SSFBNLimb_t *)_SSFECP384Order,  12, 12 },
     12,  /* limbs */
     48   /* bytes */
 };
@@ -146,10 +146,10 @@ const SSFECCurveParams_t *SSFECGetCurveParams(SSFECCurve_t curve)
     switch (curve)
     {
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
-    case SSF_EC_CURVE_P256: return &_ssfECP256;
+    case SSF_EC_CURVE_P256: return &_SSFECP256Params;
 #endif
 #if SSF_EC_CONFIG_ENABLE_P384 == 1
-    case SSF_EC_CURVE_P384: return &_ssfECP384;
+    case SSF_EC_CURVE_P384: return &_SSFECP384Params;
 #endif
     default: return NULL;
     }
@@ -158,7 +158,8 @@ const SSFECCurveParams_t *SSFECGetCurveParams(SSFECCurve_t curve)
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: point doubling in Jacobian coords (EFD dbl-2001-b, a=-3 opt, 3M+5S, may alias p).   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFECPointDouble(SSFECPoint_t *r, const SSFECPoint_t *p, const SSFECCurveParams_t *c)
+static void _SSFECPointDouble(SSFECPoint_t *rOut, const SSFECPoint_t *p,
+                              const SSFECCurveParams_t *c)
 {
     SSFBN_DEFINE(delta, SSF_EC_MAX_LIMBS);
     SSFBN_DEFINE(gamma, SSF_EC_MAX_LIMBS);
@@ -166,18 +167,18 @@ static void _SSFECPointDouble(SSFECPoint_t *r, const SSFECPoint_t *p, const SSFE
     SSFBN_DEFINE(alpha, SSF_EC_MAX_LIMBS);
     SSFBN_DEFINE(tmp, SSF_EC_MAX_LIMBS);
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->x.limbs != NULL);
-    SSF_REQUIRE(r->y.limbs != NULL);
-    SSF_REQUIRE(r->z.limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->x.limbs != NULL);
+    SSF_REQUIRE(rOut->y.limbs != NULL);
+    SSF_REQUIRE(rOut->z.limbs != NULL);
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(p->x.limbs != NULL);
     SSF_REQUIRE(p->y.limbs != NULL);
     SSF_REQUIRE(p->z.limbs != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(r->x.cap >= c->limbs);
-    SSF_REQUIRE(r->y.cap >= c->limbs);
-    SSF_REQUIRE(r->z.cap >= c->limbs);
+    SSF_REQUIRE(rOut->x.cap >= c->limbs);
+    SSF_REQUIRE(rOut->y.cap >= c->limbs);
+    SSF_REQUIRE(rOut->z.cap >= c->limbs);
 
     /* Formulas produce Z3 = 0 when Z1 = 0, preserving the identity. */
 
@@ -197,27 +198,27 @@ static void _SSFECPointDouble(SSFECPoint_t *r, const SSFECPoint_t *p, const SSFE
     SSFBNModAdd(&tmp, &alpha, &alpha, &c->p);
     SSFBNModAdd(&alpha, &tmp, &alpha, &c->p);
 
-    /* Z3 = (Y1 + Z1)^2 - gamma - delta (must compute before overwriting r->x or r->y). */
+    /* Z3 = (Y1 + Z1)^2 - gamma - delta (must compute before overwriting rOut->x or rOut->y). */
     SSFBNModAdd(&tmp, &p->y, &p->z, &c->p);
-    SSFBNModMulNISTPrime(&r->z, &tmp, &tmp, &c->p);
-    SSFBNModSub(&r->z, &r->z, &gamma, &c->p);
-    SSFBNModSub(&r->z, &r->z, &delta, &c->p);
+    SSFBNModMulNISTPrime(&rOut->z, &tmp, &tmp, &c->p);
+    SSFBNModSub(&rOut->z, &rOut->z, &gamma, &c->p);
+    SSFBNModSub(&rOut->z, &rOut->z, &delta, &c->p);
 
     /* X3 = alpha^2 - 8 * beta */
-    SSFBNModMulNISTPrime(&r->x, &alpha, &alpha, &c->p);
+    SSFBNModMulNISTPrime(&rOut->x, &alpha, &alpha, &c->p);
     SSFBNModAdd(&tmp, &beta, &beta, &c->p);
     SSFBNModAdd(&tmp, &tmp, &tmp, &c->p); /* 4 * beta */
     SSFBNModAdd(&delta, &tmp, &tmp, &c->p); /* 8 * beta (reuse delta) */
-    SSFBNModSub(&r->x, &r->x, &delta, &c->p);
+    SSFBNModSub(&rOut->x, &rOut->x, &delta, &c->p);
 
     /* Y3 = alpha * (4 * beta - X3) - 8 * gamma^2 */
-    SSFBNModSub(&tmp, &tmp, &r->x, &c->p); /* 4*beta - X3 (tmp was 4*beta) */
+    SSFBNModSub(&tmp, &tmp, &rOut->x, &c->p); /* 4*beta - X3 (tmp was 4*beta) */
     SSFBNModMulNISTPrime(&tmp, &alpha, &tmp, &c->p);
     SSFBNModMulNISTPrime(&gamma, &gamma, &gamma, &c->p); /* gamma^2 = Y1^4 */
     SSFBNModAdd(&gamma, &gamma, &gamma, &c->p); /* 2 * Y1^4 */
     SSFBNModAdd(&gamma, &gamma, &gamma, &c->p); /* 4 * Y1^4 */
     SSFBNModAdd(&gamma, &gamma, &gamma, &c->p); /* 8 * Y1^4 */
-    SSFBNModSub(&r->y, &tmp, &gamma, &c->p);
+    SSFBNModSub(&rOut->y, &tmp, &gamma, &c->p);
 
     /* Zeroize scratch holding values derived from the secret scalar. */
     SSFBNZeroize(&delta);
@@ -228,9 +229,9 @@ static void _SSFECPointDouble(SSFECPoint_t *r, const SSFECPoint_t *p, const SSFE
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: full Jacobian point addition (12M+4S; r may alias p or q).                          */
+/* Internal: full Jacobian point addition (12M+4S; rOut may alias p or q).                       */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFECPointAddFull(SSFECPoint_t *r, const SSFECPoint_t *p, const SSFECPoint_t *q,
+static void _SSFECPointAddFull(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
                                const SSFECCurveParams_t *c)
 {
     SSFBN_DEFINE(t1, SSF_EC_MAX_LIMBS);
@@ -250,10 +251,10 @@ static void _SSFECPointAddFull(SSFECPoint_t *r, const SSFECPoint_t *p, const SSF
     SSFBNLimb_t hzAndRz;
     SSFBNLimb_t hzAndNotRz;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->x.limbs != NULL);
-    SSF_REQUIRE(r->y.limbs != NULL);
-    SSF_REQUIRE(r->z.limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->x.limbs != NULL);
+    SSF_REQUIRE(rOut->y.limbs != NULL);
+    SSF_REQUIRE(rOut->z.limbs != NULL);
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(p->x.limbs != NULL);
     SSF_REQUIRE(p->y.limbs != NULL);
@@ -263,15 +264,15 @@ static void _SSFECPointAddFull(SSFECPoint_t *r, const SSFECPoint_t *p, const SSF
     SSF_REQUIRE(q->y.limbs != NULL);
     SSF_REQUIRE(q->z.limbs != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(r->x.cap >= c->limbs);
-    SSF_REQUIRE(r->y.cap >= c->limbs);
-    SSF_REQUIRE(r->z.cap >= c->limbs);
+    SSF_REQUIRE(rOut->x.cap >= c->limbs);
+    SSF_REQUIRE(rOut->y.cap >= c->limbs);
+    SSF_REQUIRE(rOut->z.cap >= c->limbs);
 
-    /* Save p and q so general formulas can run unconditionally even when r aliases. */
+    /* Save p and q so general formulas can run unconditionally even when rOut aliases. */
     SSFBNCopy(&P.x, &p->x); SSFBNCopy(&P.y, &p->y); SSFBNCopy(&P.z, &p->z);
     SSFBNCopy(&Q.x, &q->x); SSFBNCopy(&Q.y, &q->y); SSFBNCopy(&Q.z, &q->z);
 
-    /* Pre-compute Double(P) for the P==Q select branch (before r is touched). */
+    /* Pre-compute Double(P) for the P==Q select branch (before rOut is touched). */
     _SSFECPointDouble(&dblP, &P, c);
 
     /* zeroPt = identity (X=0, Y=1, Z=0) for the P == -Q branch. */
@@ -313,40 +314,40 @@ static void _SSFECPointAddFull(SSFECPoint_t *r, const SSFECPoint_t *p, const SSF
     SSFBNModMulNISTPrime(&t5, &t5, &t4, &c->p);
 
     /* Z3 = Z1 * Z2 * H */
-    SSFBNModMulNISTPrime(&r->z, &P.z, &Q.z, &c->p);
-    SSFBNModMulNISTPrime(&r->z, &r->z, &t3, &c->p);
+    SSFBNModMulNISTPrime(&rOut->z, &P.z, &Q.z, &c->p);
+    SSFBNModMulNISTPrime(&rOut->z, &rOut->z, &t3, &c->p);
 
     /* X3 = R^2 - H^3 - 2 * U1H2 */
-    SSFBNModMulNISTPrime(&r->x, &t2, &t2, &c->p);
-    SSFBNModSub(&r->x, &r->x, &t6, &c->p);
+    SSFBNModMulNISTPrime(&rOut->x, &t2, &t2, &c->p);
+    SSFBNModSub(&rOut->x, &rOut->x, &t6, &c->p);
     SSFBNModAdd(&t4, &t5, &t5, &c->p);
-    SSFBNModSub(&r->x, &r->x, &t4, &c->p);
+    SSFBNModSub(&rOut->x, &rOut->x, &t4, &c->p);
 
     /* Y3 = R * (U1H2 - X3) - S1 * H^3 */
-    SSFBNModSub(&t5, &t5, &r->x, &c->p);
+    SSFBNModSub(&t5, &t5, &rOut->x, &c->p);
     SSFBNModMulNISTPrime(&t5, &t2, &t5, &c->p);
     SSFBNModMulNISTPrime(&t1, &t1, &t6, &c->p);
-    SSFBNModSub(&r->y, &t5, &t1, &c->p);
+    SSFBNModSub(&rOut->y, &t5, &t1, &c->p);
 
     /* CT cascade: default = general add; later overrides win (z1z is highest priority). */
     hzAndRz    = hz & rz;
     hzAndNotRz = hz & ((SSFBNLimb_t)1u ^ rz);
 
-    SSFBNCondCopy(&r->x, &zeroPt.x, hzAndNotRz);
-    SSFBNCondCopy(&r->y, &zeroPt.y, hzAndNotRz);
-    SSFBNCondCopy(&r->z, &zeroPt.z, hzAndNotRz);
+    SSFBNCondCopy(&rOut->x, &zeroPt.x, hzAndNotRz);
+    SSFBNCondCopy(&rOut->y, &zeroPt.y, hzAndNotRz);
+    SSFBNCondCopy(&rOut->z, &zeroPt.z, hzAndNotRz);
 
-    SSFBNCondCopy(&r->x, &dblP.x, hzAndRz);
-    SSFBNCondCopy(&r->y, &dblP.y, hzAndRz);
-    SSFBNCondCopy(&r->z, &dblP.z, hzAndRz);
+    SSFBNCondCopy(&rOut->x, &dblP.x, hzAndRz);
+    SSFBNCondCopy(&rOut->y, &dblP.y, hzAndRz);
+    SSFBNCondCopy(&rOut->z, &dblP.z, hzAndRz);
 
-    SSFBNCondCopy(&r->x, &P.x, z2z);
-    SSFBNCondCopy(&r->y, &P.y, z2z);
-    SSFBNCondCopy(&r->z, &P.z, z2z);
+    SSFBNCondCopy(&rOut->x, &P.x, z2z);
+    SSFBNCondCopy(&rOut->y, &P.y, z2z);
+    SSFBNCondCopy(&rOut->z, &P.z, z2z);
 
-    SSFBNCondCopy(&r->x, &Q.x, z1z);
-    SSFBNCondCopy(&r->y, &Q.y, z1z);
-    SSFBNCondCopy(&r->z, &Q.z, z1z);
+    SSFBNCondCopy(&rOut->x, &Q.x, z1z);
+    SSFBNCondCopy(&rOut->y, &Q.y, z1z);
+    SSFBNCondCopy(&rOut->z, &Q.z, z1z);
 
     /* Zeroize scratch holding values derived from the secret scalar. */
     SSFBNZeroize(&t1); SSFBNZeroize(&t2); SSFBNZeroize(&t3);
@@ -359,7 +360,7 @@ static void _SSFECPointAddFull(SSFECPoint_t *r, const SSFECPoint_t *p, const SSF
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: mixed-coordinate addition; q->z must be 1 (affine) or 0 (identity). May alias.      */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFECPointAddMixed(SSFECPoint_t *r, const SSFECPoint_t *p, const SSFECPoint_t *q,
+static void _SSFECPointAddMixed(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
                                 const SSFECCurveParams_t *c)
 {
     SSFBN_DEFINE(t1, SSF_EC_MAX_LIMBS);
@@ -379,10 +380,10 @@ static void _SSFECPointAddMixed(SSFECPoint_t *r, const SSFECPoint_t *p, const SS
     SSFBNLimb_t hzAndRz;
     SSFBNLimb_t hzAndNotRz;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->x.limbs != NULL);
-    SSF_REQUIRE(r->y.limbs != NULL);
-    SSF_REQUIRE(r->z.limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->x.limbs != NULL);
+    SSF_REQUIRE(rOut->y.limbs != NULL);
+    SSF_REQUIRE(rOut->z.limbs != NULL);
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(p->x.limbs != NULL);
     SSF_REQUIRE(p->y.limbs != NULL);
@@ -392,11 +393,11 @@ static void _SSFECPointAddMixed(SSFECPoint_t *r, const SSFECPoint_t *p, const SS
     SSF_REQUIRE(q->y.limbs != NULL);
     SSF_REQUIRE(q->z.limbs != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(r->x.cap >= c->limbs);
-    SSF_REQUIRE(r->y.cap >= c->limbs);
-    SSF_REQUIRE(r->z.cap >= c->limbs);
+    SSF_REQUIRE(rOut->x.cap >= c->limbs);
+    SSF_REQUIRE(rOut->y.cap >= c->limbs);
+    SSF_REQUIRE(rOut->z.cap >= c->limbs);
 
-    /* Save p, q so the formulas can run safely even when r aliases either. */
+    /* Save p, q so the formulas can run safely even when rOut aliases either. */
     SSFBNCopy(&P.x, &p->x); SSFBNCopy(&P.y, &p->y); SSFBNCopy(&P.z, &p->z);
     SSFBNCopy(&Q.x, &q->x); SSFBNCopy(&Q.y, &q->y); SSFBNCopy(&Q.z, &q->z);
 
@@ -427,39 +428,39 @@ static void _SSFECPointAddMixed(SSFECPoint_t *r, const SSFECPoint_t *p, const SS
     SSFBNModMulNISTPrime(&t5, &P.x, &t4, &c->p); /* t5 = U1*H^2 = X1*H^2 */
 
     /* Z3 = Z1 * H (skipping the Z1*Z2 step from the full add). */
-    SSFBNModMulNISTPrime(&r->z, &P.z, &t3, &c->p);
+    SSFBNModMulNISTPrime(&rOut->z, &P.z, &t3, &c->p);
 
     /* X3 = R^2 - H^3 - 2 * U1*H^2 */
-    SSFBNModMulNISTPrime(&r->x, &t2, &t2, &c->p);
-    SSFBNModSub(&r->x, &r->x, &t6, &c->p);
+    SSFBNModMulNISTPrime(&rOut->x, &t2, &t2, &c->p);
+    SSFBNModSub(&rOut->x, &rOut->x, &t6, &c->p);
     SSFBNModAdd(&t4, &t5, &t5, &c->p);
-    SSFBNModSub(&r->x, &r->x, &t4, &c->p);
+    SSFBNModSub(&rOut->x, &rOut->x, &t4, &c->p);
 
     /* Y3 = R * (U1*H^2 - X3) - S1 * H^3 = R * (X1*H^2 - X3) - Y1 * H^3 */
-    SSFBNModSub(&t5, &t5, &r->x, &c->p);
+    SSFBNModSub(&t5, &t5, &rOut->x, &c->p);
     SSFBNModMulNISTPrime(&t5, &t2, &t5, &c->p);
     SSFBNModMulNISTPrime(&t1, &P.y, &t6, &c->p); /* t1 = Y1 * H^3 (reuse t1) */
-    SSFBNModSub(&r->y, &t5, &t1, &c->p);
+    SSFBNModSub(&rOut->y, &t5, &t1, &c->p);
 
     /* CT cascade -- same priority order as the full add. */
     hzAndRz    = hz & rz;
     hzAndNotRz = hz & ((SSFBNLimb_t)1u ^ rz);
 
-    SSFBNCondCopy(&r->x, &zeroPt.x, hzAndNotRz);
-    SSFBNCondCopy(&r->y, &zeroPt.y, hzAndNotRz);
-    SSFBNCondCopy(&r->z, &zeroPt.z, hzAndNotRz);
+    SSFBNCondCopy(&rOut->x, &zeroPt.x, hzAndNotRz);
+    SSFBNCondCopy(&rOut->y, &zeroPt.y, hzAndNotRz);
+    SSFBNCondCopy(&rOut->z, &zeroPt.z, hzAndNotRz);
 
-    SSFBNCondCopy(&r->x, &dblP.x, hzAndRz);
-    SSFBNCondCopy(&r->y, &dblP.y, hzAndRz);
-    SSFBNCondCopy(&r->z, &dblP.z, hzAndRz);
+    SSFBNCondCopy(&rOut->x, &dblP.x, hzAndRz);
+    SSFBNCondCopy(&rOut->y, &dblP.y, hzAndRz);
+    SSFBNCondCopy(&rOut->z, &dblP.z, hzAndRz);
 
-    SSFBNCondCopy(&r->x, &P.x, z2z);
-    SSFBNCondCopy(&r->y, &P.y, z2z);
-    SSFBNCondCopy(&r->z, &P.z, z2z);
+    SSFBNCondCopy(&rOut->x, &P.x, z2z);
+    SSFBNCondCopy(&rOut->y, &P.y, z2z);
+    SSFBNCondCopy(&rOut->z, &P.z, z2z);
 
-    SSFBNCondCopy(&r->x, &Q.x, z1z);
-    SSFBNCondCopy(&r->y, &Q.y, z1z);
-    SSFBNCondCopy(&r->z, &Q.z, z1z);
+    SSFBNCondCopy(&rOut->x, &Q.x, z1z);
+    SSFBNCondCopy(&rOut->y, &Q.y, z1z);
+    SSFBNCondCopy(&rOut->z, &Q.z, z1z);
 
     /* Zeroize scratch. */
     SSFBNZeroize(&t1); SSFBNZeroize(&t2); SSFBNZeroize(&t3);
@@ -473,21 +474,21 @@ static void _SSFECPointAddMixed(SSFECPoint_t *r, const SSFECPoint_t *p, const SS
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test access to _SSFECPointAddMixed.                                                      */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFECPointAddMixedForTest(SSFECPoint_t *r, const SSFECPoint_t *p, const SSFECPoint_t *q,
+void _SSFECPointAddMixedForTest(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
                                 SSFECCurve_t curve)
 {
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(q != NULL);
 
-    _SSFECPointAddMixed(r, p, q, SSFECGetCurveParams(curve));
+    _SSFECPointAddMixed(rOut, p, q, SSFECGetCurveParams(curve));
 }
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: comb-runtime mixed addition; caller MUST guarantee P != Q (skips Double(P) setup).  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFECPointAddMixedNoDouble(SSFECPoint_t *r, const SSFECPoint_t *p,
+static void _SSFECPointAddMixedNoDouble(SSFECPoint_t *rOut, const SSFECPoint_t *p,
                                         const SSFECPoint_t *q, const SSFECCurveParams_t *c)
 {
     SSFBN_DEFINE(t1, SSF_EC_MAX_LIMBS);
@@ -505,10 +506,10 @@ static void _SSFECPointAddMixedNoDouble(SSFECPoint_t *r, const SSFECPoint_t *p,
     SSFBNLimb_t rz;
     SSFBNLimb_t hzAndNotRz;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->x.limbs != NULL);
-    SSF_REQUIRE(r->y.limbs != NULL);
-    SSF_REQUIRE(r->z.limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->x.limbs != NULL);
+    SSF_REQUIRE(rOut->y.limbs != NULL);
+    SSF_REQUIRE(rOut->z.limbs != NULL);
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(p->x.limbs != NULL);
     SSF_REQUIRE(p->y.limbs != NULL);
@@ -518,11 +519,11 @@ static void _SSFECPointAddMixedNoDouble(SSFECPoint_t *r, const SSFECPoint_t *p,
     SSF_REQUIRE(q->y.limbs != NULL);
     SSF_REQUIRE(q->z.limbs != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(r->x.cap >= c->limbs);
-    SSF_REQUIRE(r->y.cap >= c->limbs);
-    SSF_REQUIRE(r->z.cap >= c->limbs);
+    SSF_REQUIRE(rOut->x.cap >= c->limbs);
+    SSF_REQUIRE(rOut->y.cap >= c->limbs);
+    SSF_REQUIRE(rOut->z.cap >= c->limbs);
 
-    /* Save p, q for safe aliasing of r. */
+    /* Save p, q for safe aliasing of rOut. */
     SSFBNCopy(&P.x, &p->x); SSFBNCopy(&P.y, &p->y); SSFBNCopy(&P.z, &p->z);
     SSFBNCopy(&Q.x, &q->x); SSFBNCopy(&Q.y, &q->y); SSFBNCopy(&Q.z, &q->z);
 
@@ -547,32 +548,32 @@ static void _SSFECPointAddMixedNoDouble(SSFECPoint_t *r, const SSFECPoint_t *p,
     SSFBNModMulNISTPrime(&t6, &t3, &t4, &c->p);
     SSFBNModMulNISTPrime(&t5, &P.x, &t4, &c->p);
 
-    SSFBNModMulNISTPrime(&r->z, &P.z, &t3, &c->p);
+    SSFBNModMulNISTPrime(&rOut->z, &P.z, &t3, &c->p);
 
-    SSFBNModMulNISTPrime(&r->x, &t2, &t2, &c->p);
-    SSFBNModSub(&r->x, &r->x, &t6, &c->p);
+    SSFBNModMulNISTPrime(&rOut->x, &t2, &t2, &c->p);
+    SSFBNModSub(&rOut->x, &rOut->x, &t6, &c->p);
     SSFBNModAdd(&t4, &t5, &t5, &c->p);
-    SSFBNModSub(&r->x, &r->x, &t4, &c->p);
+    SSFBNModSub(&rOut->x, &rOut->x, &t4, &c->p);
 
-    SSFBNModSub(&t5, &t5, &r->x, &c->p);
+    SSFBNModSub(&t5, &t5, &rOut->x, &c->p);
     SSFBNModMulNISTPrime(&t5, &t2, &t5, &c->p);
     SSFBNModMulNISTPrime(&t1, &P.y, &t6, &c->p);
-    SSFBNModSub(&r->y, &t5, &t1, &c->p);
+    SSFBNModSub(&rOut->y, &t5, &t1, &c->p);
 
     /* CT cascade: three overrides only (caller guarantees P != Q so no doubling case). */
     hzAndNotRz = hz & ((SSFBNLimb_t)1u ^ rz);
 
-    SSFBNCondCopy(&r->x, &zeroPt.x, hzAndNotRz);
-    SSFBNCondCopy(&r->y, &zeroPt.y, hzAndNotRz);
-    SSFBNCondCopy(&r->z, &zeroPt.z, hzAndNotRz);
+    SSFBNCondCopy(&rOut->x, &zeroPt.x, hzAndNotRz);
+    SSFBNCondCopy(&rOut->y, &zeroPt.y, hzAndNotRz);
+    SSFBNCondCopy(&rOut->z, &zeroPt.z, hzAndNotRz);
 
-    SSFBNCondCopy(&r->x, &P.x, z2z);
-    SSFBNCondCopy(&r->y, &P.y, z2z);
-    SSFBNCondCopy(&r->z, &P.z, z2z);
+    SSFBNCondCopy(&rOut->x, &P.x, z2z);
+    SSFBNCondCopy(&rOut->y, &P.y, z2z);
+    SSFBNCondCopy(&rOut->z, &P.z, z2z);
 
-    SSFBNCondCopy(&r->x, &Q.x, z1z);
-    SSFBNCondCopy(&r->y, &Q.y, z1z);
-    SSFBNCondCopy(&r->z, &Q.z, z1z);
+    SSFBNCondCopy(&rOut->x, &Q.x, z1z);
+    SSFBNCondCopy(&rOut->y, &Q.y, z1z);
+    SSFBNCondCopy(&rOut->z, &Q.z, z1z);
 
     /* Zeroize scratch. */
     SSFBNZeroize(&t1); SSFBNZeroize(&t2); SSFBNZeroize(&t3);
@@ -585,36 +586,36 @@ static void _SSFECPointAddMixedNoDouble(SSFECPoint_t *r, const SSFECPoint_t *p,
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test access to _SSFECPointAddMixedNoDouble.                                              */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFECPointAddMixedNoDoubleForTest(SSFECPoint_t *r, const SSFECPoint_t *p,
+void _SSFECPointAddMixedNoDoubleForTest(SSFECPoint_t *rOut, const SSFECPoint_t *p,
                                         const SSFECPoint_t *q, SSFECCurve_t curve)
 {
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(q != NULL);
 
-    _SSFECPointAddMixedNoDouble(r, p, q, SSFECGetCurveParams(curve));
+    _SSFECPointAddMixedNoDouble(rOut, p, q, SSFECGetCurveParams(curve));
 }
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Set point to identity.                                                                        */
 /* --------------------------------------------------------------------------------------------- */
-void SSFECPointSetIdentity(SSFECPoint_t *pt, SSFECCurve_t curve)
+void SSFECPointSetIdentity(SSFECPoint_t *ptOut, SSFECCurve_t curve)
 {
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
 
-    SSF_REQUIRE(pt != NULL);
-    SSF_REQUIRE(pt->x.limbs != NULL);
-    SSF_REQUIRE(pt->y.limbs != NULL);
-    SSF_REQUIRE(pt->z.limbs != NULL);
+    SSF_REQUIRE(ptOut != NULL);
+    SSF_REQUIRE(ptOut->x.limbs != NULL);
+    SSF_REQUIRE(ptOut->y.limbs != NULL);
+    SSF_REQUIRE(ptOut->z.limbs != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(pt->x.cap >= c->limbs);
-    SSF_REQUIRE(pt->y.cap >= c->limbs);
-    SSF_REQUIRE(pt->z.cap >= c->limbs);
+    SSF_REQUIRE(ptOut->x.cap >= c->limbs);
+    SSF_REQUIRE(ptOut->y.cap >= c->limbs);
+    SSF_REQUIRE(ptOut->z.cap >= c->limbs);
 
-    SSFBNSetZero(&pt->x, c->limbs);
-    SSFBNSetOne(&pt->y, c->limbs);
-    SSFBNSetZero(&pt->z, c->limbs);
+    SSFBNSetZero(&ptOut->x, c->limbs);
+    SSFBNSetOne(&ptOut->y, c->limbs);
+    SSFBNSetZero(&ptOut->z, c->limbs);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -631,32 +632,33 @@ bool SSFECPointIsIdentity(const SSFECPoint_t *pt)
 /* --------------------------------------------------------------------------------------------- */
 /* Set Jacobian point from affine coordinates.                                                   */
 /* --------------------------------------------------------------------------------------------- */
-void SSFECPointFromAffine(SSFECPoint_t *pt, const SSFBN_t *x, const SSFBN_t *y, SSFECCurve_t curve)
+void SSFECPointFromAffine(SSFECPoint_t *ptOut, const SSFBN_t *x, const SSFBN_t *y,
+                          SSFECCurve_t curve)
 {
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
 
-    SSF_REQUIRE(pt != NULL);
-    SSF_REQUIRE(pt->x.limbs != NULL);
-    SSF_REQUIRE(pt->y.limbs != NULL);
-    SSF_REQUIRE(pt->z.limbs != NULL);
+    SSF_REQUIRE(ptOut != NULL);
+    SSF_REQUIRE(ptOut->x.limbs != NULL);
+    SSF_REQUIRE(ptOut->y.limbs != NULL);
+    SSF_REQUIRE(ptOut->z.limbs != NULL);
     SSF_REQUIRE(x != NULL);
     SSF_REQUIRE(x->limbs != NULL);
     SSF_REQUIRE(y != NULL);
     SSF_REQUIRE(y->limbs != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(pt->x.cap >= x->len);
-    SSF_REQUIRE(pt->y.cap >= y->len);
-    SSF_REQUIRE(pt->z.cap >= c->limbs);
+    SSF_REQUIRE(ptOut->x.cap >= x->len);
+    SSF_REQUIRE(ptOut->y.cap >= y->len);
+    SSF_REQUIRE(ptOut->z.cap >= c->limbs);
 
-    SSFBNCopy(&pt->x, x);
-    SSFBNCopy(&pt->y, y);
-    SSFBNSetOne(&pt->z, c->limbs);
+    SSFBNCopy(&ptOut->x, x);
+    SSFBNCopy(&ptOut->y, y);
+    SSFBNSetOne(&ptOut->z, c->limbs);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* If pt is not identity, writes affine x = X/Z^2 and y = Y/Z^3, returns true, else false.       */
+/* If pt is not identity, writes affine xOut = X/Z^2 and yOut = Y/Z^3, returns true, else false. */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFECPointToAffine(SSFBN_t *x, SSFBN_t *y, const SSFECPoint_t *pt, SSFECCurve_t curve)
+bool SSFECPointToAffine(SSFBN_t *xOut, SSFBN_t *yOut, const SSFECPoint_t *pt, SSFECCurve_t curve)
 {
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
     SSFBN_DEFINE(zInv, SSF_EC_MAX_LIMBS);
@@ -664,17 +666,17 @@ bool SSFECPointToAffine(SSFBN_t *x, SSFBN_t *y, const SSFECPoint_t *pt, SSFECCur
     SSFBN_DEFINE(zInv3, SSF_EC_MAX_LIMBS);
     bool ok = false;
 
-    SSF_REQUIRE(x != NULL);
-    SSF_REQUIRE(x->limbs != NULL);
-    SSF_REQUIRE(y != NULL);
-    SSF_REQUIRE(y->limbs != NULL);
+    SSF_REQUIRE(xOut != NULL);
+    SSF_REQUIRE(xOut->limbs != NULL);
+    SSF_REQUIRE(yOut != NULL);
+    SSF_REQUIRE(yOut->limbs != NULL);
     SSF_REQUIRE(pt != NULL);
     SSF_REQUIRE(pt->x.limbs != NULL);
     SSF_REQUIRE(pt->y.limbs != NULL);
     SSF_REQUIRE(pt->z.limbs != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(x->cap >= c->limbs);
-    SSF_REQUIRE(y->cap >= c->limbs);
+    SSF_REQUIRE(xOut->cap >= c->limbs);
+    SSF_REQUIRE(yOut->cap >= c->limbs);
 
     /* Reject identity (Z=0) -- undefined affine coordinate. */
     if (SSFBNIsZero(&pt->z)) goto cleanup;
@@ -687,8 +689,8 @@ bool SSFECPointToAffine(SSFBN_t *x, SSFBN_t *y, const SSFECPoint_t *pt, SSFECCur
     SSFBNModMulNISTPrime(&zInv3, &zInv2, &zInv, &c->p);
 
     /* x = X * Z^(-2), y = Y * Z^(-3) */
-    SSFBNModMulNISTPrime(x, &pt->x, &zInv2, &c->p);
-    SSFBNModMulNISTPrime(y, &pt->y, &zInv3, &c->p);
+    SSFBNModMulNISTPrime(xOut, &pt->x, &zInv2, &c->p);
+    SSFBNModMulNISTPrime(yOut, &pt->y, &zInv3, &c->p);
     ok = true;
 
 cleanup:
@@ -697,9 +699,9 @@ cleanup:
     SSFBNZeroize(&zInv2);
     SSFBNZeroize(&zInv3);
 #if SSF_CONFIG_EC_UNIT_TEST == 1
-    if (_SSFECToAffineTestExitHook != NULL)
+    if (_ssfecToAffineTestExitHook != NULL)
     {
-        _SSFECToAffineTestExitHook(_SSFECToAffineTestExitHookCtx, &zInv, &zInv2, &zInv3);
+        _ssfecToAffineTestExitHook(_ssfecToAffineTestExitHookCtx, &zInv, &zInv2, &zInv3);
     }
 #endif
     return ok;
@@ -795,8 +797,8 @@ bool SSFECPointValidate(const SSFECPoint_t *pt, SSFECCurve_t curve)
 /* --------------------------------------------------------------------------------------------- */
 /* Encode point in SEC 1 uncompressed format: 0x04 || X || Y.                                    */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFECPointEncode(const SSFECPoint_t *pt, SSFECCurve_t curve, uint8_t *out, size_t outSize,
-                      size_t *outLen)
+bool SSFECPointEncode(const SSFECPoint_t *pt, SSFECCurve_t curve, uint8_t *octetsOut,
+                      size_t octetsSize, size_t *octetsLenOut)
 {
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
     size_t encLen;
@@ -807,76 +809,77 @@ bool SSFECPointEncode(const SSFECPoint_t *pt, SSFECCurve_t curve, uint8_t *out, 
     SSF_REQUIRE(pt->x.limbs != NULL);
     SSF_REQUIRE(pt->y.limbs != NULL);
     SSF_REQUIRE(pt->z.limbs != NULL);
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(outLen != NULL);
+    SSF_REQUIRE(octetsOut != NULL);
+    SSF_REQUIRE(octetsLenOut != NULL);
     SSF_REQUIRE(c != NULL);
 
     encLen = 1u + (2u * (size_t)c->bytes);
-    if (outSize < encLen) return false;
+    if (octetsSize < encLen) return false;
 
     /* Convert to affine */
     if (!SSFECPointToAffine(&ax, &ay, pt, curve)) return false;
 
     /* Write format byte */
-    out[0] = 0x04u;
+    octetsOut[0] = 0x04u;
 
     /* Write X and Y as big-endian, zero-padded to coordinate length */
-    if (!SSFBNToBytes(&ax, &out[1], c->bytes)) return false;
-    if (!SSFBNToBytes(&ay, &out[1u + c->bytes], c->bytes)) return false;
+    if (!SSFBNToBytes(&ax, &octetsOut[1], c->bytes)) return false;
+    if (!SSFBNToBytes(&ay, &octetsOut[1u + c->bytes], c->bytes)) return false;
 
-    *outLen = encLen;
+    *octetsLenOut = encLen;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Decode SEC 1 uncompressed point. Validates the decoded point.                                 */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFECPointDecode(SSFECPoint_t *pt, SSFECCurve_t curve, const uint8_t *data, size_t dataLen)
+bool SSFECPointDecode(SSFECPoint_t *ptOut, SSFECCurve_t curve, const uint8_t *octets,
+                      size_t octetsLen)
 {
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
     size_t encLen;
 
-    SSF_REQUIRE(pt != NULL);
-    SSF_REQUIRE(pt->x.limbs != NULL);
-    SSF_REQUIRE(pt->y.limbs != NULL);
-    SSF_REQUIRE(pt->z.limbs != NULL);
-    SSF_REQUIRE(data != NULL);
+    SSF_REQUIRE(ptOut != NULL);
+    SSF_REQUIRE(ptOut->x.limbs != NULL);
+    SSF_REQUIRE(ptOut->y.limbs != NULL);
+    SSF_REQUIRE(ptOut->z.limbs != NULL);
+    SSF_REQUIRE(octets != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(pt->x.cap >= c->limbs);
-    SSF_REQUIRE(pt->y.cap >= c->limbs);
-    SSF_REQUIRE(pt->z.cap >= c->limbs);
+    SSF_REQUIRE(ptOut->x.cap >= c->limbs);
+    SSF_REQUIRE(ptOut->y.cap >= c->limbs);
+    SSF_REQUIRE(ptOut->z.cap >= c->limbs);
 
     encLen = 1u + (2u * (size_t)c->bytes);
-    if (dataLen != encLen) return false;
+    if (octetsLen != encLen) return false;
 
     /* Must be uncompressed format */
-    if (data[0] != 0x04u) return false;
+    if (octets[0] != 0x04u) return false;
 
     /* Import X and Y */
-    if (!SSFBNFromBytes(&pt->x, &data[1], c->bytes, c->limbs)) return false;
-    if (!SSFBNFromBytes(&pt->y, &data[1u + c->bytes], c->bytes, c->limbs)) return false;
+    if (!SSFBNFromBytes(&ptOut->x, &octets[1], c->bytes, c->limbs)) return false;
+    if (!SSFBNFromBytes(&ptOut->y, &octets[1u + c->bytes], c->bytes, c->limbs)) return false;
 
     /* Z = 1 (affine) */
-    SSFBNSetOne(&pt->z, c->limbs);
+    SSFBNSetOne(&ptOut->z, c->limbs);
 
     /* Validate the point */
-    if (!SSFECPointValidate(pt, curve)) return false;
+    if (!SSFECPointValidate(ptOut, curve)) return false;
 
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Point addition r = p + q (Jacobian); affine fast path when either operand has Z = 1.          */
+/* Point addition rOut = p + q (Jacobian); affine fast path when either operand has Z = 1.       */
 /* --------------------------------------------------------------------------------------------- */
-void SSFECPointAdd(SSFECPoint_t *r, const SSFECPoint_t *p, const SSFECPoint_t *q,
+void SSFECPointAdd(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
                    SSFECCurve_t curve)
 {
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->x.limbs != NULL);
-    SSF_REQUIRE(r->y.limbs != NULL);
-    SSF_REQUIRE(r->z.limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->x.limbs != NULL);
+    SSF_REQUIRE(rOut->y.limbs != NULL);
+    SSF_REQUIRE(rOut->z.limbs != NULL);
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(p->x.limbs != NULL);
     SSF_REQUIRE(p->y.limbs != NULL);
@@ -886,34 +889,35 @@ void SSFECPointAdd(SSFECPoint_t *r, const SSFECPoint_t *p, const SSFECPoint_t *q
     SSF_REQUIRE(q->y.limbs != NULL);
     SSF_REQUIRE(q->z.limbs != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(r->x.cap >= c->limbs);
-    SSF_REQUIRE(r->y.cap >= c->limbs);
-    SSF_REQUIRE(r->z.cap >= c->limbs);
+    SSF_REQUIRE(rOut->x.cap >= c->limbs);
+    SSF_REQUIRE(rOut->y.cap >= c->limbs);
+    SSF_REQUIRE(rOut->z.cap >= c->limbs);
 
     /* Is q affine (Z = 1)? */
     if ((q->z.len >= 1u) && SSFBNIsOne(&q->z))
     {
         /* Yes, use the mixed-coordinate add. */
-        _SSFECPointAddMixed(r, p, q, c);
+        _SSFECPointAddMixed(rOut, p, q, c);
         return;
     }
     /* Is p affine (Z = 1)? */
     if ((p->z.len >= 1u) && SSFBNIsOne(&p->z))
     {
         /* Yes, swap operands so the Z=1 one is q in the mixed-add contract. */
-        _SSFECPointAddMixed(r, q, p, c);
+        _SSFECPointAddMixed(rOut, q, p, c);
         return;
     }
-    _SSFECPointAddFull(r, p, q, c);
+    _SSFECPointAddFull(rOut, p, q, c);
 }
 
 #define _SSF_EC_VAR_WINDOW_K (4u)
 #define _SSF_EC_VAR_TABLE_N  ((uint32_t)1u << _SSF_EC_VAR_WINDOW_K) /* 16 */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Constant-time scalar multiplication r = k * p (4-bit windowed scan). k must be in [1, n-1].   */
+/* Constant-time scalar multiplication rOut = k * p (4-bit windowed scan); k is in [1, n-1].     */
 /* --------------------------------------------------------------------------------------------- */
-void SSFECScalarMul(SSFECPoint_t *r, const SSFBN_t *k, const SSFECPoint_t *p, SSFECCurve_t curve)
+void SSFECScalarMul(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFECPoint_t *p,
+                    SSFECCurve_t curve)
 {
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
     SSFBNLimb_t tableStorage[_SSF_EC_VAR_TABLE_N][3][SSF_EC_MAX_LIMBS];
@@ -927,10 +931,10 @@ void SSFECScalarMul(SSFECPoint_t *r, const SSFBN_t *k, const SSFECPoint_t *p, SS
     uint32_t bitOffset;
     int32_t i;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->x.limbs != NULL);
-    SSF_REQUIRE(r->y.limbs != NULL);
-    SSF_REQUIRE(r->z.limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->x.limbs != NULL);
+    SSF_REQUIRE(rOut->y.limbs != NULL);
+    SSF_REQUIRE(rOut->z.limbs != NULL);
     SSF_REQUIRE(k != NULL);
     SSF_REQUIRE(k->limbs != NULL);
     SSF_REQUIRE(p != NULL);
@@ -938,9 +942,9 @@ void SSFECScalarMul(SSFECPoint_t *r, const SSFBN_t *k, const SSFECPoint_t *p, SS
     SSF_REQUIRE(p->y.limbs != NULL);
     SSF_REQUIRE(p->z.limbs != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(r->x.cap >= c->limbs);
-    SSF_REQUIRE(r->y.cap >= c->limbs);
-    SSF_REQUIRE(r->z.cap >= c->limbs);
+    SSF_REQUIRE(rOut->x.cap >= c->limbs);
+    SSF_REQUIRE(rOut->y.cap >= c->limbs);
+    SSF_REQUIRE(rOut->z.cap >= c->limbs);
     SSF_REQUIRE(k->len <= c->limbs);
 
     bits = (uint32_t)c->limbs * SSF_BN_LIMB_BITS;
@@ -976,9 +980,9 @@ void SSFECScalarMul(SSFECPoint_t *r, const SSFBN_t *k, const SSFECPoint_t *p, SS
     }
 
     /* R = identity */
-    SSFBNSetZero(&r->x, c->limbs);
-    SSFBNSetOne(&r->y, c->limbs);
-    SSFBNSetZero(&r->z, c->limbs);
+    SSFBNSetZero(&rOut->x, c->limbs);
+    SSFBNSetOne(&rOut->y, c->limbs);
+    SSFBNSetZero(&rOut->z, c->limbs);
 
     /* nWindows = bits / 4 (bits divisible by 4 for P-256 / P-384). */
     nWindows = bits / _SSF_EC_VAR_WINDOW_K;
@@ -990,7 +994,7 @@ void SSFECScalarMul(SSFECPoint_t *r, const SSFBN_t *k, const SSFECPoint_t *p, SS
         /* R = 16 * R: four consecutive doublings. */
         for (step = 0; step < _SSF_EC_VAR_WINDOW_K; step++)
         {
-            _SSFECPointDouble(r, r, c);
+            _SSFECPointDouble(rOut, rOut, c);
         }
 
         /* Decode this window's value (MSB first within k). */
@@ -1015,7 +1019,7 @@ void SSFECScalarMul(SSFECPoint_t *r, const SSFBN_t *k, const SSFECPoint_t *p, SS
         }
 
         /* R = R + table[w] (full Jacobian add -- table entries have arbitrary Z). */
-        _SSFECPointAddFull(r, r, &picked, c);
+        _SSFECPointAddFull(rOut, rOut, &picked, c);
     }
 
     /* Zeroize scratch (table and picked carry secret-derived data). */
@@ -1031,9 +1035,9 @@ void SSFECScalarMul(SSFECPoint_t *r, const SSFBN_t *k, const SSFECPoint_t *p, SS
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Dual scalar mul r = u1 * p + u2 * q (Shamir's trick, NOT constant-time).                      */
+/* Dual scalar mul rOut = u1 * p + u2 * q (Shamir's trick, NOT constant-time).                   */
 /* --------------------------------------------------------------------------------------------- */
-void SSFECScalarMulDual(SSFECPoint_t *r, const SSFBN_t *u1, const SSFECPoint_t *p,
+void SSFECScalarMulDual(SSFECPoint_t *rOut, const SSFBN_t *u1, const SSFECPoint_t *p,
                         const SSFBN_t *u2, const SSFECPoint_t *q, SSFECCurve_t curve)
 {
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
@@ -1046,10 +1050,10 @@ void SSFECScalarMulDual(SSFECPoint_t *r, const SSFBN_t *u1, const SSFECPoint_t *
     uint32_t bits;
     int32_t i;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->x.limbs != NULL);
-    SSF_REQUIRE(r->y.limbs != NULL);
-    SSF_REQUIRE(r->z.limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->x.limbs != NULL);
+    SSF_REQUIRE(rOut->y.limbs != NULL);
+    SSF_REQUIRE(rOut->z.limbs != NULL);
     SSF_REQUIRE(u1 != NULL);
     SSF_REQUIRE(u1->limbs != NULL);
     SSF_REQUIRE(p != NULL);
@@ -1063,9 +1067,9 @@ void SSFECScalarMulDual(SSFECPoint_t *r, const SSFBN_t *u1, const SSFECPoint_t *
     SSF_REQUIRE(q->y.limbs != NULL);
     SSF_REQUIRE(q->z.limbs != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(r->x.cap >= c->limbs);
-    SSF_REQUIRE(r->y.cap >= c->limbs);
-    SSF_REQUIRE(r->z.cap >= c->limbs);
+    SSF_REQUIRE(rOut->x.cap >= c->limbs);
+    SSF_REQUIRE(rOut->y.cap >= c->limbs);
+    SSF_REQUIRE(rOut->z.cap >= c->limbs);
     SSF_REQUIRE(u1->len <= c->limbs);
     SSF_REQUIRE(u2->len <= c->limbs);
 
@@ -1090,9 +1094,9 @@ void SSFECScalarMulDual(SSFECPoint_t *r, const SSFBN_t *u1, const SSFECPoint_t *
     _SSFECPointAddFull(table[3], table[1], table[2], c);
 
     /* R = identity */
-    SSFBNCopy(&r->x, &table[0]->x);
-    SSFBNCopy(&r->y, &table[0]->y);
-    SSFBNCopy(&r->z, &table[0]->z);
+    SSFBNCopy(&rOut->x, &table[0]->x);
+    SSFBNCopy(&rOut->y, &table[0]->y);
+    SSFBNCopy(&rOut->z, &table[0]->z);
 
     /* Interleaved double-and-add */
     for (i = (int32_t)(bits - 1u); i >= 0; i--)
@@ -1102,13 +1106,13 @@ void SSFECScalarMulDual(SSFECPoint_t *r, const SSFBN_t *u1, const SSFECPoint_t *
         uint8_t idx = (uint8_t)((b2 << 1) | b1);
 
         /* R = 2 * R */
-        _SSFECPointDouble(r, r, c);
+        _SSFECPointDouble(rOut, rOut, c);
 
         /* Does this bit pair select a non-identity table entry? */
         if (idx != 0u)
         {
             /* Yes, R = R + table[idx]. */
-            _SSFECPointAddFull(r, r, table[idx], c);
+            _SSFECPointAddFull(rOut, rOut, table[idx], c);
         }
     }
 }
@@ -1135,23 +1139,23 @@ typedef struct
 } _SSFECCombAffine_t;
 
 /* --------------------------------------------------------------------------------------------- */
-/* picked.x / .y = table[mask].x / .y, constant time: every entry and every word is read.        */
+/* pickedOut.x / .y = table[mask].x / .y, constant time: every entry and every word is read.     */
 /* --------------------------------------------------------------------------------------------- */
 /* Not inlined: inside _SSFECScalarMulComb the loop runs out of registers on ARMv6-M (each      */
 /* operand reloaded from the stack), and the mask array stays in this leaf frame, beside the    */
 /* comb's deeper multiply path rather than on top of it                                          */
 SSF_NOINLINE
-static void _SSFECCombSelect(SSFECPoint_t *picked, const _SSFECCombAffine_t *table, uint16_t n,
+static void _SSFECCombSelect(SSFECPoint_t *pickedOut, const _SSFECCombAffine_t *table, uint16_t n,
                              uint32_t mask)
 {
     SSFBNLimb_t m[_SSF_EC_COMB_NTABLE];
     uint32_t i;
     uint16_t j;
 
-    SSF_REQUIRE(picked != NULL);
+    SSF_REQUIRE(pickedOut != NULL);
     SSF_REQUIRE(table != NULL);
-    SSF_REQUIRE(n <= picked->x.cap);
-    SSF_REQUIRE(n <= picked->y.cap);
+    SSF_REQUIRE(n <= pickedOut->x.cap);
+    SSF_REQUIRE(n <= pickedOut->y.cap);
 
     /* One all-ones / zero mask per entry, built without a compare on the secret index */
     for (i = 0u; i < _SSF_EC_COMB_NTABLE; i++)
@@ -1173,38 +1177,38 @@ static void _SSFECCombSelect(SSFECPoint_t *picked, const _SSFECCombAffine_t *tab
             ax |= table[i].x.limbs[j] & m[i];
             ay |= table[i].y.limbs[j] & m[i];
         }
-        picked->x.limbs[j] = ax;
-        picked->y.limbs[j] = ay;
+        pickedOut->x.limbs[j] = ax;
+        pickedOut->y.limbs[j] = ay;
     }
-    picked->x.len = n;
-    picked->y.len = n;
+    pickedOut->x.len = n;
+    pickedOut->y.len = n;
 
     /* The masks encode the secret index */
     SSFCryptSecureZero(m, sizeof(m));
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: constant-time comb scalar mul r = k * G over table with strip width dBits.          */
+/* Internal: constant-time comb scalar mul rOut = k * G over table with strip width dBits.       */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFECScalarMulComb(SSFECPoint_t *r, const SSFBN_t *k, const SSFECCurveParams_t *c,
+static void _SSFECScalarMulComb(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFECCurveParams_t *c,
                                 const _SSFECCombAffine_t *table, uint32_t dBits)
 {
     SSFECPOINT_DEFINE(picked, SSF_EC_MAX_LIMBS);
     SSFECPOINT_DEFINE(rSaved, SSF_EC_MAX_LIMBS);
     int32_t j;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->x.limbs != NULL);
-    SSF_REQUIRE(r->y.limbs != NULL);
-    SSF_REQUIRE(r->z.limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->x.limbs != NULL);
+    SSF_REQUIRE(rOut->y.limbs != NULL);
+    SSF_REQUIRE(rOut->z.limbs != NULL);
     SSF_REQUIRE(k != NULL);
     SSF_REQUIRE(k->limbs != NULL);
     SSF_REQUIRE(c != NULL);
     SSF_REQUIRE(table != NULL);
     SSF_REQUIRE(dBits >= 1u);
-    SSF_REQUIRE(r->x.cap >= c->limbs);
-    SSF_REQUIRE(r->y.cap >= c->limbs);
-    SSF_REQUIRE(r->z.cap >= c->limbs);
+    SSF_REQUIRE(rOut->x.cap >= c->limbs);
+    SSF_REQUIRE(rOut->y.cap >= c->limbs);
+    SSF_REQUIRE(rOut->z.cap >= c->limbs);
     SSF_REQUIRE(k->len <= c->limbs);
     {
         SSFBN_DEFINE(kPad, SSF_EC_MAX_LIMBS);
@@ -1216,9 +1220,9 @@ static void _SSFECScalarMulComb(SSFECPoint_t *r, const SSFBN_t *k, const SSFECCu
     }
 
     /* R = identity */
-    SSFBNSetZero(&r->x, c->limbs);
-    SSFBNSetOne(&r->y, c->limbs);
-    SSFBNSetZero(&r->z, c->limbs);
+    SSFBNSetZero(&rOut->x, c->limbs);
+    SSFBNSetOne(&rOut->y, c->limbs);
+    SSFBNSetZero(&rOut->z, c->limbs);
 
     for (j = (int32_t)(dBits - 1u); j >= 0; j--)
     {
@@ -1226,7 +1230,7 @@ static void _SSFECScalarMulComb(SSFECPoint_t *r, const SSFBN_t *k, const SSFECCu
         uint8_t i;
         SSFBNLimb_t maskIsZero;
 
-        _SSFECPointDouble(r, r, c);
+        _SSFECPointDouble(rOut, rOut, c);
 
         /* Decode the comb mask: bit i of mask = bit (j + i*dBits) of k (j is public). */
         mask = 0u;
@@ -1239,19 +1243,19 @@ static void _SSFECScalarMulComb(SSFECPoint_t *r, const SSFBN_t *k, const SSFECCu
         SSFBNSetOne(&picked.z, c->limbs);
         _SSFECCombSelect(&picked, table, c->limbs, mask);
 
-        /* Save r so we can CT-restore it when mask == 0 (table[0] is a sentinel). */
-        SSFBNCopy(&rSaved.x, &r->x);
-        SSFBNCopy(&rSaved.y, &r->y);
-        SSFBNCopy(&rSaved.z, &r->z);
+        /* Save rOut so we can CT-restore it when mask == 0 (table[0] is a sentinel). */
+        SSFBNCopy(&rSaved.x, &rOut->x);
+        SSFBNCopy(&rSaved.y, &rOut->y);
+        SSFBNCopy(&rSaved.z, &rOut->z);
 
         /* Comb-runtime guarantees R != table[mask] so the no-double variant is safe. */
-        _SSFECPointAddMixedNoDouble(r, r, &picked, c);
+        _SSFECPointAddMixedNoDouble(rOut, rOut, &picked, c);
 
-        /* CT-restore r when mask == 0 (the add output was garbage from the sentinel). */
+        /* CT-restore rOut when mask == 0 (the add output was garbage from the sentinel). */
         maskIsZero = (SSFBNLimb_t)SSFCryptCTIsZero(mask);
-        SSFBNCondCopy(&r->x, &rSaved.x, maskIsZero);
-        SSFBNCondCopy(&r->y, &rSaved.y, maskIsZero);
-        SSFBNCondCopy(&r->z, &rSaved.z, maskIsZero);
+        SSFBNCondCopy(&rOut->x, &rSaved.x, maskIsZero);
+        SSFBNCondCopy(&rOut->y, &rSaved.y, maskIsZero);
+        SSFBNCondCopy(&rOut->z, &rSaved.z, maskIsZero);
     }
 
     /* Zeroize scratch (picked and rSaved carry secret-derived data). */
@@ -1307,27 +1311,27 @@ static void _SSFECScalarMulComb(SSFECPoint_t *r, const SSFBN_t *k, const SSFECCu
     }
 
 /* Comb descriptor table in .rodata; the const-cast on .limbs is safe (read-only access). */
-static const _SSFECCombAffine_t _ssfECP256CombTable[_SSF_EC_COMB_NTABLE] = {
+static const _SSFECCombAffine_t _SSFECP256CombTable[_SSF_EC_COMB_NTABLE] = {
     _SSF_EC_LIST_NTABLE(_SSF_EC_P256_COMB_ENTRY)
 };
 
 /* --------------------------------------------------------------------------------------------- */
-/* Constant-time fixed-base scalar multiplication r = k * G on P-256 via the comb table.         */
+/* Constant-time fixed-base scalar multiplication rOut = k * G on P-256 via the comb table.      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFECScalarMulBaseP256(SSFECPoint_t *r, const SSFBN_t *k)
+void SSFECScalarMulBaseP256(SSFECPoint_t *rOut, const SSFBN_t *k)
 {
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->x.limbs != NULL);
-    SSF_REQUIRE(r->y.limbs != NULL);
-    SSF_REQUIRE(r->z.limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->x.limbs != NULL);
+    SSF_REQUIRE(rOut->y.limbs != NULL);
+    SSF_REQUIRE(rOut->z.limbs != NULL);
     SSF_REQUIRE(k != NULL);
     SSF_REQUIRE(k->limbs != NULL);
-    SSF_REQUIRE(r->x.cap >= 8u);
-    SSF_REQUIRE(r->y.cap >= 8u);
-    SSF_REQUIRE(r->z.cap >= 8u);
+    SSF_REQUIRE(rOut->x.cap >= 8u);
+    SSF_REQUIRE(rOut->y.cap >= 8u);
+    SSF_REQUIRE(rOut->z.cap >= 8u);
 
-    _SSFECScalarMulComb(r, k, SSFECGetCurveParams(SSF_EC_CURVE_P256),
-                        _ssfECP256CombTable, _SSF_EC_P256_COMB_D);
+    _SSFECScalarMulComb(rOut, k, SSFECGetCurveParams(SSF_EC_CURVE_P256),
+                        _SSFECP256CombTable, _SSF_EC_P256_COMB_D);
 }
 
 #endif /* SSF_EC_CONFIG_FIXED_BASE_P256 */
@@ -1348,27 +1352,27 @@ void SSFECScalarMulBaseP256(SSFECPoint_t *r, const SSFBN_t *k)
         { (SSFBNLimb_t *)_ssfECP384CombStorage[(idx)][1], 12u, 12u },               \
     }
 
-static const _SSFECCombAffine_t _ssfECP384CombTable[_SSF_EC_COMB_NTABLE] = {
+static const _SSFECCombAffine_t _SSFECP384CombTable[_SSF_EC_COMB_NTABLE] = {
     _SSF_EC_LIST_NTABLE(_SSF_EC_P384_COMB_ENTRY)
 };
 
 /* --------------------------------------------------------------------------------------------- */
-/* Constant-time fixed-base scalar multiplication r = k * G on P-384 via the comb table.         */
+/* Constant-time fixed-base scalar multiplication rOut = k * G on P-384 via the comb table.      */
 /* --------------------------------------------------------------------------------------------- */
-void SSFECScalarMulBaseP384(SSFECPoint_t *r, const SSFBN_t *k)
+void SSFECScalarMulBaseP384(SSFECPoint_t *rOut, const SSFBN_t *k)
 {
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->x.limbs != NULL);
-    SSF_REQUIRE(r->y.limbs != NULL);
-    SSF_REQUIRE(r->z.limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->x.limbs != NULL);
+    SSF_REQUIRE(rOut->y.limbs != NULL);
+    SSF_REQUIRE(rOut->z.limbs != NULL);
     SSF_REQUIRE(k != NULL);
     SSF_REQUIRE(k->limbs != NULL);
-    SSF_REQUIRE(r->x.cap >= 12u);
-    SSF_REQUIRE(r->y.cap >= 12u);
-    SSF_REQUIRE(r->z.cap >= 12u);
+    SSF_REQUIRE(rOut->x.cap >= 12u);
+    SSF_REQUIRE(rOut->y.cap >= 12u);
+    SSF_REQUIRE(rOut->z.cap >= 12u);
 
-    _SSFECScalarMulComb(r, k, SSFECGetCurveParams(SSF_EC_CURVE_P384),
-                        _ssfECP384CombTable, _SSF_EC_P384_COMB_D);
+    _SSFECScalarMulComb(rOut, k, SSFECGetCurveParams(SSF_EC_CURVE_P384),
+                        _SSFECP384CombTable, _SSF_EC_P384_COMB_D);
 }
 
 #endif /* SSF_EC_CONFIG_FIXED_BASE_P384 */
@@ -1376,28 +1380,28 @@ void SSFECScalarMulBaseP384(SSFECPoint_t *r, const SSFBN_t *k)
 #if (SSF_CONFIG_EC_UNIT_TEST == 1) && \
     ((SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1))
 /* --------------------------------------------------------------------------------------------- */
-/* Test-only: picked = the comb select of entry mask; expect = that entry read directly.         */
+/* Test-only: pickedOut = comb select of entry mask; expectOut = that entry read directly.       */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFECCombSelectForTest(SSFECPoint_t *picked, SSFECPoint_t *expect, SSFECCurve_t curve,
+void _SSFECCombSelectForTest(SSFECPoint_t *pickedOut, SSFECPoint_t *expectOut, SSFECCurve_t curve,
                              uint32_t mask)
 {
     const _SSFECCombAffine_t *table = NULL;
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
 
-    SSF_REQUIRE(picked != NULL);
-    SSF_REQUIRE(expect != NULL);
+    SSF_REQUIRE(pickedOut != NULL);
+    SSF_REQUIRE(expectOut != NULL);
     SSF_REQUIRE(mask < _SSF_EC_COMB_NTABLE);
 #if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
-    if (curve == SSF_EC_CURVE_P256) table = _ssfECP256CombTable;
+    if (curve == SSF_EC_CURVE_P256) table = _SSFECP256CombTable;
 #endif
 #if SSF_EC_CONFIG_FIXED_BASE_P384 == 1
-    if (curve == SSF_EC_CURVE_P384) table = _ssfECP384CombTable;
+    if (curve == SSF_EC_CURVE_P384) table = _SSFECP384CombTable;
 #endif
     SSF_REQUIRE(table != NULL);
 
-    _SSFECCombSelect(picked, table, c->limbs, mask);
-    SSFBNCopy(&expect->x, &table[mask].x);
-    SSFBNCopy(&expect->y, &table[mask].y);
+    _SSFECCombSelect(pickedOut, table, c->limbs, mask);
+    SSFBNCopy(&expectOut->x, &table[mask].x);
+    SSFBNCopy(&expectOut->y, &table[mask].y);
 }
 #endif
 
@@ -1410,7 +1414,7 @@ void _SSFECCombSelectForTest(SSFECPoint_t *picked, SSFECPoint_t *expect, SSFECCu
 /* --------------------------------------------------------------------------------------------- */
 /* Internal: variable-time scalar mul via 5-bit signed-digit wNAF (PUBLIC-INPUT ONLY).           */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFECScalarMulVTwNAF(SSFECPoint_t *r, const SSFBN_t *k, const SSFECPoint_t *p,
+static void _SSFECScalarMulVTwNAF(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFECPoint_t *p,
                                   const SSFECCurveParams_t *c)
 {
     SSFBNLimb_t tableStorage[_SSF_EC_VTWNAF_TABLE_SIZE][3][SSF_EC_MAX_LIMBS];
@@ -1423,10 +1427,10 @@ static void _SSFECScalarMulVTwNAF(SSFECPoint_t *r, const SSFBN_t *k, const SSFEC
     size_t i;
     bool inputAffine; /* true when caller's P has Z = 1 (e.g. from PointDecode / PointFromAffine) */
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->x.limbs != NULL);
-    SSF_REQUIRE(r->y.limbs != NULL);
-    SSF_REQUIRE(r->z.limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->x.limbs != NULL);
+    SSF_REQUIRE(rOut->y.limbs != NULL);
+    SSF_REQUIRE(rOut->z.limbs != NULL);
     SSF_REQUIRE(k != NULL);
     SSF_REQUIRE(k->limbs != NULL);
     SSF_REQUIRE(p != NULL);
@@ -1434,9 +1438,9 @@ static void _SSFECScalarMulVTwNAF(SSFECPoint_t *r, const SSFBN_t *k, const SSFEC
     SSF_REQUIRE(p->y.limbs != NULL);
     SSF_REQUIRE(p->z.limbs != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(r->x.cap >= c->limbs);
-    SSF_REQUIRE(r->y.cap >= c->limbs);
-    SSF_REQUIRE(r->z.cap >= c->limbs);
+    SSF_REQUIRE(rOut->x.cap >= c->limbs);
+    SSF_REQUIRE(rOut->y.cap >= c->limbs);
+    SSF_REQUIRE(rOut->z.cap >= c->limbs);
     SSF_REQUIRE(k->len <= c->limbs);
 
     /* Wire up table descriptors. */
@@ -1521,16 +1525,16 @@ static void _SSFECScalarMulVTwNAF(SSFECPoint_t *r, const SSFBN_t *k, const SSFEC
     }
 
     /* R = identity */
-    SSFBNSetZero(&r->x, c->limbs);
-    SSFBNSetOne(&r->y, c->limbs);
-    SSFBNSetZero(&r->z, c->limbs);
+    SSFBNSetZero(&rOut->x, c->limbs);
+    SSFBNSetOne(&rOut->y, c->limbs);
+    SSFBNSetZero(&rOut->z, c->limbs);
 
     /* Process digits MSB-first; mixed-add against table[0] when P was affine (Z=1). */
     for (i = nDigits; (i--) > 0u; )
     {
         int8_t d = digits[i];
 
-        _SSFECPointDouble(r, r, c);
+        _SSFECPointDouble(rOut, rOut, c);
 
         /* Is the digit positive? */
         if (d > 0)
@@ -1542,12 +1546,12 @@ static void _SSFECScalarMulVTwNAF(SSFECPoint_t *r, const SSFBN_t *k, const SSFEC
             if ((idx == 0) && inputAffine)
             {
                 /* Yes, use the mixed-coordinate add. */
-                _SSFECPointAddMixed(r, r, &table[0], c);
+                _SSFECPointAddMixed(rOut, rOut, &table[0], c);
             }
             else
             {
                 /* No, use the full Jacobian add. */
-                _SSFECPointAddFull(r, r, &table[idx], c);
+                _SSFECPointAddFull(rOut, rOut, &table[idx], c);
             }
         }
         /* Is the digit negative? */
@@ -1565,12 +1569,12 @@ static void _SSFECScalarMulVTwNAF(SSFECPoint_t *r, const SSFBN_t *k, const SSFEC
             if ((idx == 0) && inputAffine)
             {
                 /* Yes, use the mixed-coordinate add. */
-                _SSFECPointAddMixed(r, r, &neg, c);
+                _SSFECPointAddMixed(rOut, rOut, &neg, c);
             }
             else
             {
                 /* No, use the full Jacobian add. */
-                _SSFECPointAddFull(r, r, &neg, c);
+                _SSFECPointAddFull(rOut, rOut, &neg, c);
             }
         }
     }
@@ -1580,21 +1584,21 @@ static void _SSFECScalarMulVTwNAF(SSFECPoint_t *r, const SSFBN_t *k, const SSFEC
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test access to _SSFECScalarMulVTwNAF.                                                    */
 /* --------------------------------------------------------------------------------------------- */
-void _SSFECScalarMulVTwNAFForTest(SSFECPoint_t *r, const SSFBN_t *k, const SSFECPoint_t *p,
+void _SSFECScalarMulVTwNAFForTest(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFECPoint_t *p,
                                   SSFECCurve_t curve)
 {
-    SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(rOut != NULL);
     SSF_REQUIRE(k != NULL);
     SSF_REQUIRE(p != NULL);
 
-    _SSFECScalarMulVTwNAF(r, k, p, SSFECGetCurveParams(curve));
+    _SSFECScalarMulVTwNAF(rOut, k, p, SSFECGetCurveParams(curve));
 }
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
-/* Specialized dual scalar mul for ECDSA verify: r = u1 * G + u2 * q (NOT constant-time).        */
+/* Specialized dual scalar mul for ECDSA verify: rOut = u1 * G + u2 * q (NOT constant-time).     */
 /* --------------------------------------------------------------------------------------------- */
-void SSFECScalarMulDualBase(SSFECPoint_t *r, const SSFBN_t *u1, const SSFBN_t *u2,
+void SSFECScalarMulDualBase(SSFECPoint_t *rOut, const SSFBN_t *u1, const SSFBN_t *u2,
                             const SSFECPoint_t *q, SSFECCurve_t curve)
 {
     const SSFECCurveParams_t *c = SSFECGetCurveParams(curve);
@@ -1602,10 +1606,10 @@ void SSFECScalarMulDualBase(SSFECPoint_t *r, const SSFBN_t *u1, const SSFBN_t *u
     SSFECPOINT_DEFINE(R2, SSF_EC_MAX_LIMBS); /* [u2] q */
     bool didFixedBase = false;
 
-    SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE(r->x.limbs != NULL);
-    SSF_REQUIRE(r->y.limbs != NULL);
-    SSF_REQUIRE(r->z.limbs != NULL);
+    SSF_REQUIRE(rOut != NULL);
+    SSF_REQUIRE(rOut->x.limbs != NULL);
+    SSF_REQUIRE(rOut->y.limbs != NULL);
+    SSF_REQUIRE(rOut->z.limbs != NULL);
     SSF_REQUIRE(u1 != NULL);
     SSF_REQUIRE(u1->limbs != NULL);
     SSF_REQUIRE(u2 != NULL);
@@ -1615,9 +1619,9 @@ void SSFECScalarMulDualBase(SSFECPoint_t *r, const SSFBN_t *u1, const SSFBN_t *u
     SSF_REQUIRE(q->y.limbs != NULL);
     SSF_REQUIRE(q->z.limbs != NULL);
     SSF_REQUIRE(c != NULL);
-    SSF_REQUIRE(r->x.cap >= c->limbs);
-    SSF_REQUIRE(r->y.cap >= c->limbs);
-    SSF_REQUIRE(r->z.cap >= c->limbs);
+    SSF_REQUIRE(rOut->x.cap >= c->limbs);
+    SSF_REQUIRE(rOut->y.cap >= c->limbs);
+    SSF_REQUIRE(rOut->z.cap >= c->limbs);
     SSF_REQUIRE(u1->len <= c->limbs);
     SSF_REQUIRE(u2->len <= c->limbs);
 
@@ -1653,8 +1657,8 @@ void SSFECScalarMulDualBase(SSFECPoint_t *r, const SSFBN_t *u1, const SSFBN_t *u
     /* [u2] q via the variable-time wNAF; u2 is public. */
     _SSFECScalarMulVTwNAF(&R2, u2, q, c);
 
-    /* r = R1 + R2 */
-    SSFECPointAdd(r, &R1, &R2, curve);
+    /* rOut = R1 + R2 */
+    SSFECPointAdd(rOut, &R1, &R2, curve);
 
     /* Zeroize scratch. */
     SSFBNZeroize(&R1.x); SSFBNZeroize(&R1.y); SSFBNZeroize(&R1.z);

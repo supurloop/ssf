@@ -82,10 +82,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFECPointSetIdentity(pt, curve)`](#ssfecpointsetidentity) | Set to the identity |
+| [`void SSFECPointSetIdentity(ptOut, curve)`](#ssfecpointsetidentity) | Set to the identity |
 | [`bool SSFECPointIsIdentity(pt)`](#ssfecpointisidentity) | Test for the identity |
-| [`void SSFECPointFromAffine(pt, x, y, curve)`](#ssfecpointfromaffine) | Affine to Jacobian |
-| [`bool SSFECPointToAffine(x, y, pt, curve)`](#ssfecpointtoaffine) | Jacobian to affine |
+| [`void SSFECPointFromAffine(ptOut, x, y, curve)`](#ssfecpointfromaffine) | Affine to Jacobian |
+| [`bool SSFECPointToAffine(xOut, yOut, pt, curve)`](#ssfecpointtoaffine) | Jacobian to affine |
 
 **[Point validation](#point-validation)**
 
@@ -98,19 +98,19 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFECPointEncode(pt, curve, out, outSize, outLen)`](#serialization) | Write `0x04 ‖ X ‖ Y` |
-| [`bool SSFECPointDecode(pt, curve, data, dataLen)`](#serialization) | Parse and validate `0x04 ‖ X ‖ Y` |
+| [`bool SSFECPointEncode(pt, curve, octetsOut, octetsSize, octetsLenOut)`](#serialization) | Write `0x04 ‖ X ‖ Y` |
+| [`bool SSFECPointDecode(ptOut, curve, octets, octetsLen)`](#serialization) | Parse and validate `0x04 ‖ X ‖ Y` |
 
 **[Arithmetic](#arithmetic)**
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFECPointAdd(r, p, q, curve)`](#ssfecpointadd) | `r = P + Q` |
-| [`void SSFECScalarMul(r, k, p, curve)`](#ssfecscalarmul) | `r = k·P`, constant time |
-| [`void SSFECScalarMulDual(r, u1, p, u2, q, curve)`](#ssfecscalarmuldual) | `r = u₁·P + u₂·Q`, variable time |
-| [`void SSFECScalarMulBaseP256(r, k)`](#ssfecscalarmulbase) | `r = k·G` on P-256, constant time, comb table |
-| [`void SSFECScalarMulBaseP384(r, k)`](#ssfecscalarmulbase) | `r = k·G` on P-384, constant time, comb table |
-| [`void SSFECScalarMulDualBase(r, u1, u2, q, curve)`](#ssfecscalarmuldualbase) | `r = u₁·G + u₂·Q`, variable time, comb table |
+| [`void SSFECPointAdd(rOut, p, q, curve)`](#ssfecpointadd) | `rOut = P + Q` |
+| [`void SSFECScalarMul(rOut, k, p, curve)`](#ssfecscalarmul) | `rOut = k·P`, constant time |
+| [`void SSFECScalarMulDual(rOut, u1, p, u2, q, curve)`](#ssfecscalarmuldual) | `rOut = u₁·P + u₂·Q`, variable time |
+| [`void SSFECScalarMulBaseP256(rOut, k)`](#ssfecscalarmulbase) | `rOut = k·G` on P-256, constant time, comb table |
+| [`void SSFECScalarMulBaseP384(rOut, k)`](#ssfecscalarmulbase) | `rOut = k·G` on P-384, constant time, comb table |
+| [`void SSFECScalarMulDualBase(rOut, u1, u2, q, curve)`](#ssfecscalarmuldualbase) | `rOut = u₁·G + u₂·Q`, variable time, comb table |
 
 ### Definitions
 
@@ -155,12 +155,12 @@ In all point functions, every point's limb capacity must be at least the curve's
 
 <a id="ssfecpointsetidentity"></a>
 ```c
-void SSFECPointSetIdentity(SSFECPoint_t *pt, SSFECCurve_t curve);
+void SSFECPointSetIdentity(SSFECPoint_t *ptOut, SSFECCurve_t curve);
 ```
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `pt` | out | `SSFECPoint_t *` | Set to the identity. Non-`NULL`. |
+| `ptOut` | out | `SSFECPoint_t *` | Set to the identity. Non-`NULL`. |
 | `curve` | in | `SSFECCurve_t` | Curve |
 
 **Returns:** nothing.
@@ -178,16 +178,16 @@ bool SSFECPointIsIdentity(const SSFECPoint_t *pt);
 
 <a id="ssfecpointfromaffine"></a>
 ```c
-void SSFECPointFromAffine(SSFECPoint_t *pt, const SSFBN_t *x, const SSFBN_t *y,
+void SSFECPointFromAffine(SSFECPoint_t *ptOut, const SSFBN_t *x, const SSFBN_t *y,
                           SSFECCurve_t curve);
 ```
 
-Sets `pt = (x, y, 1)`. Does not validate; call [`SSFECPointValidate()`](#ssfecpointvalidate)
+Sets `ptOut = (x, y, 1)`. Does not validate; call [`SSFECPointValidate()`](#ssfecpointvalidate)
 on untrusted coordinates.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `pt` | out | `SSFECPoint_t *` | Point. Non-`NULL`. |
+| `ptOut` | out | `SSFECPoint_t *` | Point. Non-`NULL`. |
 | `x`, `y` | in | `const SSFBN_t *` | Affine coordinates. Non-`NULL`. |
 | `curve` | in | `SSFECCurve_t` | Curve |
 
@@ -195,14 +195,14 @@ on untrusted coordinates.
 
 <a id="ssfecpointtoaffine"></a>
 ```c
-bool SSFECPointToAffine(SSFBN_t *x, SSFBN_t *y, const SSFECPoint_t *pt, SSFECCurve_t curve);
+bool SSFECPointToAffine(SSFBN_t *xOut, SSFBN_t *yOut, const SSFECPoint_t *pt, SSFECCurve_t curve);
 ```
 
 Computes `(X/Z², Y/Z³)`; the `Z` inverses are zeroized, since `Z` can leak scalar bits.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `x`, `y` | out | `SSFBN_t *` | Affine coordinates; not written on failure. Non-`NULL`. |
+| `xOut`, `yOut` | out | `SSFBN_t *` | Affine coordinates; not written on failure. Non-`NULL`. |
 | `pt` | in | `const SSFECPoint_t *` | Point. Non-`NULL`. |
 | `curve` | in | `SSFECCurve_t` | Curve |
 
@@ -251,9 +251,9 @@ Full check for untrusted points: not the identity, `x` and `y` in `[0, p-1]`, on
 
 ```c
 bool SSFECPointEncode(const SSFECPoint_t *pt, SSFECCurve_t curve,
-                      uint8_t *out, size_t outSize, size_t *outLen);
-bool SSFECPointDecode(SSFECPoint_t *pt,       SSFECCurve_t curve,
-                      const uint8_t *data,    size_t dataLen);
+                      uint8_t *octetsOut, size_t octetsSize, size_t *octetsLenOut);
+bool SSFECPointDecode(SSFECPoint_t *ptOut,    SSFECCurve_t curve,
+                      const uint8_t *octets,  size_t octetsLen);
 ```
 
 `0x04 ‖ X ‖ Y`, big-endian, `1 + 2 × coordBytes` bytes (65 for P-256, 97 for P-384).
@@ -265,20 +265,20 @@ bool SSFECPointDecode(SSFECPoint_t *pt,       SSFECCurve_t curve,
 |-----------|-----------|------|-------------|
 | `pt` | in | `const SSFECPoint_t *` | Point; not the identity. Non-`NULL`. |
 | `curve` | in | `SSFECCurve_t` | Curve |
-| `out` | out | `uint8_t *` | Encoding. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out`; [`SSF_EC_MAX_ENCODED_SIZE`](#ssf-ec-max-encoded-size) fits any curve |
-| `outLen` | out | `size_t *` | Bytes written. Non-`NULL`. |
+| `octetsOut` | out | `uint8_t *` | Encoding. Non-`NULL`. |
+| `octetsSize` | in | `size_t` | Size of `octetsOut`; [`SSF_EC_MAX_ENCODED_SIZE`](#ssf-ec-max-encoded-size) fits any curve |
+| `octetsLenOut` | out | `size_t *` | Bytes written. Non-`NULL`. |
 
-**Returns:** `false` if `out` is too small or `pt` is the identity, else `true`.
+**Returns:** `false` if `octetsOut` is too small or `pt` is the identity, else `true`.
 
 **`SSFECPointDecode()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `pt` | out | `SSFECPoint_t *` | Point; indeterminate on failure. Non-`NULL`. |
+| `ptOut` | out | `SSFECPoint_t *` | Point; indeterminate on failure. Non-`NULL`. |
 | `curve` | in | `SSFECCurve_t` | Curve |
-| `data` | in | `const uint8_t *` | Encoding. Non-`NULL`. |
-| `dataLen` | in | `size_t` | Encoding length |
+| `octets` | in | `const uint8_t *` | Encoding. Non-`NULL`. |
+| `octetsLen` | in | `size_t` | Encoding length |
 
 **Returns:** `true` if the encoding is well formed and the point valid; `false` otherwise.
 
@@ -310,15 +310,15 @@ if (!SSFECPointDecode(&peerPub, SSF_EC_CURVE_P256, wire, wireLen))
 
 <a id="ssfecpointadd"></a>
 ```c
-void SSFECPointAdd(SSFECPoint_t *r, const SSFECPoint_t *p, const SSFECPoint_t *q,
+void SSFECPointAdd(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
                    SSFECCurve_t curve);
 ```
 
-`r = P + Q`, handling `P = Q` and the identity.
+`rOut = P + Q`, handling `P = Q` and the identity.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFECPoint_t *` | Sum. May alias `p` or `q`. Non-`NULL`. |
+| `rOut` | out | `SSFECPoint_t *` | Sum. May alias `p` or `q`. Non-`NULL`. |
 | `p`, `q` | in | `const SSFECPoint_t *` | Addends. Non-`NULL`. |
 | `curve` | in | `SSFECCurve_t` | Curve |
 
@@ -336,16 +336,16 @@ SSFECPointAdd(&r, &P, &Q, SSF_EC_CURVE_P256);
 
 <a id="ssfecscalarmul"></a>
 ```c
-void SSFECScalarMul(SSFECPoint_t *r, const SSFBN_t *k, const SSFECPoint_t *p,
+void SSFECScalarMul(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFECPoint_t *p,
                     SSFECCurve_t curve);
 ```
 
-Constant-time `r = k·P` (4-bit fixed window, constant-time table scan); working points are
+Constant-time `rOut = k·P` (4-bit fixed window, constant-time table scan); working points are
 zeroized.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFECPoint_t *` | Product. Non-`NULL`. |
+| `rOut` | out | `SSFECPoint_t *` | Product. Non-`NULL`. |
 | `k` | in | `const SSFBN_t *` | Scalar in `[1, n-1]` (not checked); at most the curve's limb count (checked). Non-`NULL`. |
 | `p` | in | `const SSFECPoint_t *` | Point. Non-`NULL`. |
 | `curve` | in | `SSFECCurve_t` | Curve |
@@ -374,18 +374,18 @@ SSFBNZeroize(&sharedX); SSFBNZeroize(&sharedY);
 
 <a id="ssfecscalarmuldual"></a>
 ```c
-void SSFECScalarMulDual(SSFECPoint_t *r,
+void SSFECScalarMulDual(SSFECPoint_t *rOut,
                         const SSFBN_t *u1, const SSFECPoint_t *p,
                         const SSFBN_t *u2, const SSFECPoint_t *q,
                         SSFECCurve_t curve);
 ```
 
-`r = u₁·P + u₂·Q` by Shamir's trick. **Variable time:** public scalars only (ECDSA verify);
+`rOut = u₁·P + u₂·Q` by Shamir's trick. **Variable time:** public scalars only (ECDSA verify);
 for secrets use two [`SSFECScalarMul()`](#ssfecscalarmul) calls and an add.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFECPoint_t *` | Result. Non-`NULL`. |
+| `rOut` | out | `SSFECPoint_t *` | Result. Non-`NULL`. |
 | `u1`, `u2` | in | `const SSFBN_t *` | Public scalars, at most the curve's limb count. Non-`NULL`. |
 | `p`, `q` | in | `const SSFECPoint_t *` | Points. Non-`NULL`. |
 | `curve` | in | `SSFECCurve_t` | Curve |
@@ -410,20 +410,20 @@ SSFECScalarMulDual(&Rprime, &u1, &G_point, &u2, &Q_signer, SSF_EC_CURVE_P256);
 <a id="ssfecscalarmulbase"></a>
 ```c
 #if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
-void SSFECScalarMulBaseP256(SSFECPoint_t *r, const SSFBN_t *k);
+void SSFECScalarMulBaseP256(SSFECPoint_t *rOut, const SSFBN_t *k);
 #endif
 #if SSF_EC_CONFIG_FIXED_BASE_P384 == 1
-void SSFECScalarMulBaseP384(SSFECPoint_t *r, const SSFBN_t *k);
+void SSFECScalarMulBaseP384(SSFECPoint_t *rOut, const SSFBN_t *k);
 #endif
 ```
 
-Constant-time `r = k·G` from the comb table, about 3-4x faster than
+Constant-time `rOut = k·G` from the comb table, about 3-4x faster than
 [`SSFECScalarMul()`](#ssfecscalarmul). Declared only when the matching
 `SSF_EC_CONFIG_FIXED_BASE_*` is `1`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFECPoint_t *` | Product. Non-`NULL`. |
+| `rOut` | out | `SSFECPoint_t *` | Product. Non-`NULL`. |
 | `k` | in | `const SSFBN_t *` | Scalar, `0 ≤ k < n` (checked; `0` gives the identity). Non-`NULL`. |
 
 **Returns:** nothing.
@@ -431,19 +431,19 @@ Constant-time `r = k·G` from the comb table, about 3-4x faster than
 <a id="ssfecscalarmuldualbase"></a>
 ```c
 #if (SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1)
-void SSFECScalarMulDualBase(SSFECPoint_t *r,
+void SSFECScalarMulDualBase(SSFECPoint_t *rOut,
                             const SSFBN_t *u1, const SSFBN_t *u2,
                             const SSFECPoint_t *q, SSFECCurve_t curve);
 #endif
 ```
 
-`r = u₁·G + u₂·Q`, faster than [`SSFECScalarMulDual()`](#ssfecscalarmuldual). **Variable
+`rOut = u₁·G + u₂·Q`, faster than [`SSFECScalarMulDual()`](#ssfecscalarmuldual). **Variable
 time:** public scalars only. Uses the curve's comb table for `u₁·G` if enabled, else
 [`SSFECScalarMul()`](#ssfecscalarmul).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `r` | out | `SSFECPoint_t *` | Result. Non-`NULL`. |
+| `rOut` | out | `SSFECPoint_t *` | Result. Non-`NULL`. |
 | `u1` | in | `const SSFBN_t *` | Public scalar; `0 ≤ u₁ < n` when the comb table is used. Non-`NULL`. |
 | `u2` | in | `const SSFBN_t *` | Public scalar, at most the curve's limb count. Non-`NULL`. |
 | `q` | in | `const SSFECPoint_t *` | Point. Non-`NULL`. |

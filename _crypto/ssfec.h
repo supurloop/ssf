@@ -121,32 +121,35 @@ typedef struct SSFECCurveParams
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
 const SSFECCurveParams_t *SSFECGetCurveParams(SSFECCurve_t curve);
-void SSFECPointSetIdentity(SSFECPoint_t *pt, SSFECCurve_t curve);
+void SSFECPointSetIdentity(SSFECPoint_t *ptOut, SSFECCurve_t curve);
 bool SSFECPointIsIdentity(const SSFECPoint_t *pt);
-void SSFECPointFromAffine(SSFECPoint_t *pt, const SSFBN_t *x, const SSFBN_t *y, SSFECCurve_t curve);
-bool SSFECPointToAffine(SSFBN_t *x, SSFBN_t *y, const SSFECPoint_t *pt, SSFECCurve_t curve);
+void SSFECPointFromAffine(SSFECPoint_t *ptOut, const SSFBN_t *x, const SSFBN_t *y,
+                          SSFECCurve_t curve);
+bool SSFECPointToAffine(SSFBN_t *xOut, SSFBN_t *yOut, const SSFECPoint_t *pt, SSFECCurve_t curve);
 bool SSFECPointOnCurve(const SSFECPoint_t *pt, SSFECCurve_t curve);
 bool SSFECPointValidate(const SSFECPoint_t *pt, SSFECCurve_t curve);
-bool SSFECPointEncode(const SSFECPoint_t *pt, SSFECCurve_t curve, uint8_t *out, size_t outSize,
-                      size_t *outLen);
-bool SSFECPointDecode(SSFECPoint_t *pt, SSFECCurve_t curve, const uint8_t *data, size_t dataLen);
-void SSFECPointAdd(SSFECPoint_t *r, const SSFECPoint_t *p, const SSFECPoint_t *q,
+bool SSFECPointEncode(const SSFECPoint_t *pt, SSFECCurve_t curve, uint8_t *octetsOut,
+                      size_t octetsSize, size_t *octetsLenOut);
+bool SSFECPointDecode(SSFECPoint_t *ptOut, SSFECCurve_t curve, const uint8_t *octets,
+                      size_t octetsLen);
+void SSFECPointAdd(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
                    SSFECCurve_t curve);
-void SSFECScalarMul(SSFECPoint_t *r, const SSFBN_t *k, const SSFECPoint_t *p, SSFECCurve_t curve);
-void SSFECScalarMulDual(SSFECPoint_t *r, const SSFBN_t *u1, const SSFECPoint_t *p,
+void SSFECScalarMul(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFECPoint_t *p,
+                    SSFECCurve_t curve);
+void SSFECScalarMulDual(SSFECPoint_t *rOut, const SSFBN_t *u1, const SSFECPoint_t *p,
                         const SSFBN_t *u2, const SSFECPoint_t *q, SSFECCurve_t curve);
 
 #if (SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1)
-void SSFECScalarMulDualBase(SSFECPoint_t *r, const SSFBN_t *u1, const SSFBN_t *u2,
+void SSFECScalarMulDualBase(SSFECPoint_t *rOut, const SSFBN_t *u1, const SSFBN_t *u2,
                             const SSFECPoint_t *q, SSFECCurve_t curve);
 #endif /* SSF_EC_CONFIG_FIXED_BASE_P256 || SSF_EC_CONFIG_FIXED_BASE_P384 */
 
 #if SSF_EC_CONFIG_FIXED_BASE_P256 == 1
-void SSFECScalarMulBaseP256(SSFECPoint_t *r, const SSFBN_t *k);
+void SSFECScalarMulBaseP256(SSFECPoint_t *rOut, const SSFBN_t *k);
 #endif /* SSF_EC_CONFIG_FIXED_BASE_P256 */
 
 #if SSF_EC_CONFIG_FIXED_BASE_P384 == 1
-void SSFECScalarMulBaseP384(SSFECPoint_t *r, const SSFBN_t *k);
+void SSFECScalarMulBaseP384(SSFECPoint_t *rOut, const SSFBN_t *k);
 #endif /* SSF_EC_CONFIG_FIXED_BASE_P384 */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -156,27 +159,27 @@ void SSFECScalarMulBaseP384(SSFECPoint_t *r, const SSFBN_t *k);
 void SSFECUnitTest(void);
 
 /* Test wrapper for _SSFECPointAddMixed (q must have Z=1 affine or Z=0 identity). */
-void _SSFECPointAddMixedForTest(SSFECPoint_t *r, const SSFECPoint_t *p, const SSFECPoint_t *q,
+void _SSFECPointAddMixedForTest(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
                                 SSFECCurve_t curve);
 
 /* Test wrapper for _SSFECPointAddMixedNoDouble (caller must guarantee P != Q). */
-void _SSFECPointAddMixedNoDoubleForTest(SSFECPoint_t *r, const SSFECPoint_t *p,
+void _SSFECPointAddMixedNoDoubleForTest(SSFECPoint_t *rOut, const SSFECPoint_t *p,
                                         const SSFECPoint_t *q, SSFECCurve_t curve);
 
 #if (SSF_EC_CONFIG_FIXED_BASE_P256 == 1) || (SSF_EC_CONFIG_FIXED_BASE_P384 == 1)
 /* Test wrapper: picked = the comb-table select of entry mask; expect = that entry read directly */
-void _SSFECCombSelectForTest(SSFECPoint_t *picked, SSFECPoint_t *expect, SSFECCurve_t curve,
+void _SSFECCombSelectForTest(SSFECPoint_t *pickedOut, SSFECPoint_t *expectOut, SSFECCurve_t curve,
                              uint32_t mask);
 #endif
 
 /* Test wrapper for the variable-time wNAF scalar mul (PUBLIC-INPUT ONLY). */
-void _SSFECScalarMulVTwNAFForTest(SSFECPoint_t *r, const SSFBN_t *k, const SSFECPoint_t *p,
+void _SSFECScalarMulVTwNAFForTest(SSFECPoint_t *rOut, const SSFBN_t *k, const SSFECPoint_t *p,
                                   SSFECCurve_t curve);
 
 /* Test-only exit hook fired AFTER zeroization, BEFORE return; NULL in production. */
-extern void (*_SSFECToAffineTestExitHook)(void *ctx, const SSFBN_t *zInv, const SSFBN_t *zInv2,
+extern void (*_ssfecToAffineTestExitHook)(void *ctx, const SSFBN_t *zInv, const SSFBN_t *zInv2,
                                           const SSFBN_t *zInv3);
-extern void *_SSFECToAffineTestExitHookCtx;
+extern void *_ssfecToAffineTestExitHookCtx;
 #endif /* SSF_CONFIG_EC_UNIT_TEST */
 
 #ifdef __cplusplus

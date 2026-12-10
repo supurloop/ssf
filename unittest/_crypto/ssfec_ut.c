@@ -759,11 +759,11 @@ static bool _ECUTToAffineAudited(SSFBN_t *x, SSFBN_t *y, const SSFECPoint_t *pt,
     SSF_REQUIRE(y != NULL);
     SSF_REQUIRE(pt != NULL);
 
-    _SSFECToAffineTestExitHookCtx = &audit;
-    _SSFECToAffineTestExitHook = _ECUTToAffineHook;
+    _ssfecToAffineTestExitHookCtx = &audit;
+    _ssfecToAffineTestExitHook = _ECUTToAffineHook;
     ok = SSFECPointToAffine(x, y, pt, curve);
-    _SSFECToAffineTestExitHook = NULL;
-    _SSFECToAffineTestExitHookCtx = NULL;
+    _ssfecToAffineTestExitHook = NULL;
+    _ssfecToAffineTestExitHookCtx = NULL;
     SSF_ASSERT(audit.sawHook);
     SSF_ASSERT(audit.nonZero == false);
     return ok;

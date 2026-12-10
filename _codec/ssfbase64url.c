@@ -41,55 +41,55 @@
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if binary data encoded to Base64URL string, else false.                          */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBase64URLEncode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, size_t outStrSize,
-                        size_t *outStrLen)
+bool SSFBase64URLEncode(const uint8_t *bin, size_t binLen, SSFCStrOut_t b64UrlStrOut,
+                        size_t b64UrlStrSize, size_t *b64UrlStrLenOut)
 {
     size_t b64Len;
     size_t i;
     size_t urlLen;
 
-    SSF_REQUIRE(in != NULL);
-    SSF_REQUIRE(outStr != NULL);
-    SSF_REQUIRE(outStrSize > 0);
-    SSF_REQUIRE(outStrLen != NULL);
+    SSF_REQUIRE(bin != NULL);
+    SSF_REQUIRE(b64UrlStrOut != NULL);
+    SSF_REQUIRE(b64UrlStrSize > 0);
+    SSF_REQUIRE(b64UrlStrLenOut != NULL);
 
     /* Every failure path reports an empty string */
-    *outStrLen = 0;
+    *b64UrlStrLenOut = 0;
 
-    /* Standard Base64 encode fits in outStr? */
-    if (!SSFBase64Encode(in, inLen, outStr, outStrSize, &b64Len))
+    /* Standard Base64 encode fits in b64UrlStrOut? */
+    if (!SSFBase64Encode(bin, binLen, b64UrlStrOut, b64UrlStrSize, &b64Len))
     {
         /* No, scrub the partial standard-alphabet encoding so nothing non-URL-safe remains */
-        SSFCryptSecureZero(outStr, outStrSize);
+        SSFCryptSecureZero(b64UrlStrOut, b64UrlStrSize);
         return false;
     }
 
-    /* Yes, unpadded length from inLen alone: 4 per full group, then 2 or 3 for a partial one */
-    urlLen = (inLen / 3u) * 4u;
-    if ((inLen % 3u) != 0u) urlLen += (inLen % 3u) + 1u;
+    /* Yes, unpadded length from binLen alone: 4 per full group, then 2 or 3 for a partial one */
+    urlLen = (binLen / 3u) * 4u;
+    if ((binLen % 3u) != 0u) urlLen += (binLen % 3u) + 1u;
     SSF_ASSERT(urlLen <= b64Len);
 
     /* Convert in place to the URL-safe alphabet with masks, no branch on the character */
     for (i = 0; i < urlLen; i++)
     {
-        uint32_t c = (uint8_t)outStr[i];
+        uint32_t c = (uint8_t)b64UrlStrOut[i];
 
         c ^= (0u - SSFCryptCTEq(c, '+')) & (uint32_t)('+' ^ '-');
         c ^= (0u - SSFCryptCTEq(c, '/')) & (uint32_t)('/' ^ '_');
-        outStr[i] = (char)c;
+        b64UrlStrOut[i] = (char)c;
     }
     /* Strip the padding */
-    SSF_ENSURE(urlLen < outStrSize);
-    outStr[urlLen] = '\0';
-    *outStrLen = urlLen;
+    SSF_ENSURE(urlLen < b64UrlStrSize);
+    b64UrlStrOut[urlLen] = '\0';
+    *b64UrlStrLenOut = urlLen;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if Base64URL string decoded to binary data, else false.                          */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBase64URLDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t outSize,
-                        size_t *outLen)
+bool SSFBase64URLDecode(SSFCStrIn_t b64UrlStr, size_t b64UrlStrLen, uint8_t *binOut,
+                        size_t binSize, size_t *binLenOut)
 {
     char padded[SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN];
     size_t i;
@@ -99,14 +99,14 @@ bool SSFBase64URLDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t
     uint32_t isPadSeen;
     bool ok;
 
-    SSF_REQUIRE(inStr != NULL);
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(outLen != NULL);
+    SSF_REQUIRE(b64UrlStr != NULL);
+    SSF_REQUIRE(binOut != NULL);
+    SSF_REQUIRE(binLenOut != NULL);
 
-    *outLen = 0;
+    *binLenOut = 0;
 
     /* Input, up to 3 pad chars, and terminator fit in padded? */
-    if (inStrLen >= (sizeof(padded) - 4u))
+    if (b64UrlStrLen >= (sizeof(padded) - 4u))
     {
         /* No, input too long */
         return false;
@@ -116,9 +116,9 @@ bool SSFBase64URLDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t
     isBad = 0;
     isPadSeen = 0;
     padCount = 0;
-    for (i = 0; i < inStrLen; i++)
+    for (i = 0; i < b64UrlStrLen; i++)
     {
-        uint32_t c = (uint8_t)inStr[i];
+        uint32_t c = (uint8_t)b64UrlStr[i];
         uint32_t isPad = SSFCryptCTEq(c, '=');
 
         /* '+' or '/' (RFC 4648 Sec. 3.3: not in the URL-safe alphabet), or data after a pad */
@@ -133,13 +133,13 @@ bool SSFBase64URLDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t
     {
         /* Yes, at most 2 pad chars and length already a multiple of 4 per RFC 4648 Sec. 3.2 */
         if (padCount > 2u) return false;
-        if ((inStrLen % 4u) != 0u) return false;
+        if ((b64UrlStrLen % 4u) != 0u) return false;
     }
 
     /* Copy and map URL-safe chars to the standard alphabet with masks */
-    for (i = 0; i < inStrLen; i++)
+    for (i = 0; i < b64UrlStrLen; i++)
     {
-        uint32_t c = (uint8_t)inStr[i];
+        uint32_t c = (uint8_t)b64UrlStr[i];
 
         c ^= (0u - SSFCryptCTEq(c, '-')) & (uint32_t)('-' ^ '+');
         c ^= (0u - SSFCryptCTEq(c, '_')) & (uint32_t)('_' ^ '/');
@@ -147,7 +147,7 @@ bool SSFBase64URLDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t
     }
 
     /* Add padding to make length multiple of 4 */
-    paddedLen = inStrLen;
+    paddedLen = b64UrlStrLen;
     while ((paddedLen % 4u) != 0u)
     {
         padded[paddedLen++] = '=';
@@ -155,14 +155,14 @@ bool SSFBase64URLDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t
     padded[paddedLen] = '\0';
 
     /* Standard Base64 decode succeeded? */
-    ok = SSFBase64Decode(padded, paddedLen, out, outSize, outLen);
+    ok = SSFBase64Decode(padded, paddedLen, binOut, binSize, binLenOut);
     if (!ok)
     {
         /* No, zero partial output: completed blocks plus up to 2 bytes of the rejected block */
-        SSFCryptSecureZero(out, SSF_MIN(*outLen + 2u, outSize));
-        *outLen = 0;
+        SSFCryptSecureZero(binOut, SSF_MIN(*binLenOut + 2u, binSize));
+        *binLenOut = 0;
     }
-    SSF_ENSURE(*outLen <= outSize);
+    SSF_ENSURE(*binLenOut <= binSize);
 
     /* Scrub the stack copy since Base64URL commonly carries key material */
     SSFCryptSecureZero(padded, paddedLen + 1u);

@@ -21,7 +21,7 @@ strict.
 
 ## [↑](#ssfbase64url--base64url-encoderdecoder) Notes
 
-- **Size the encode buffer for the padded form**, `((inLen + 2) / 3) * 4 + 1` bytes: the
+- **Size the encode buffer for the padded form**, `((binLen + 2) / 3) * 4 + 1` bytes: the
   standard encoding is produced first, then padding is stripped.
 - **Decode is strict.** Padding is optional but, if present, must be complete. Returns `false`
   for `+`, `/` or any other non-§5 character, `=` anywhere but the end, partial padding, and
@@ -65,8 +65,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFBase64URLEncode(in, inLen, outStr, outStrSize, outStrLen)`](#ssfbase64urlencode) | Encode to unpadded Base64URL |
-| [`bool SSFBase64URLDecode(inStr, inStrLen, out, outSize, outLen)`](#ssfbase64urldecode) | Strictly decode Base64URL |
+| [`bool SSFBase64URLEncode(bin, binLen, b64UrlStrOut, b64UrlStrSize, b64UrlStrLenOut)`](#ssfbase64urlencode) | Encode to unpadded Base64URL |
+| [`bool SSFBase64URLDecode(b64UrlStr, b64UrlStrLen, binOut, binSize, binLenOut)`](#ssfbase64urldecode) | Strictly decode Base64URL |
 
 <a id="function-reference"></a>
 
@@ -77,22 +77,22 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### [↑](#ssfbase64url--base64url-encoderdecoder) [`bool SSFBase64URLEncode()`](#functions)
 
 ```c
-bool SSFBase64URLEncode(const uint8_t *in, size_t inLen,
-                        SSFCStrOut_t outStr, size_t outStrSize, size_t *outStrLen);
+bool SSFBase64URLEncode(const uint8_t *bin, size_t binLen,
+                        SSFCStrOut_t b64UrlStrOut, size_t b64UrlStrSize, size_t *b64UrlStrLenOut);
 ```
 
-Encodes `in` as a null-terminated, unpadded Base64URL string.
+Encodes `bin` as a null-terminated, unpadded Base64URL string.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `in` | in | `const uint8_t *` | Data. Non-`NULL`. |
-| `inLen` | in | `size_t` | Data length |
-| `outStr` | out | `SSFCStrOut_t` | Output string. Non-`NULL`. |
-| `outStrSize` | in | `size_t` | Size of `outStr`. `> 0`; needs `((inLen + 2) / 3) * 4 + 1` to succeed. |
-| `outStrLen` | out | `size_t *` | Characters written, excluding the terminator. Required (unlike [`SSFBase64Encode()`](ssfbase64.md#ssfbase64encode)). |
+| `bin` | in | `const uint8_t *` | Data. Non-`NULL`. |
+| `binLen` | in | `size_t` | Data length |
+| `b64UrlStrOut` | out | `SSFCStrOut_t` | Output string. Non-`NULL`. |
+| `b64UrlStrSize` | in | `size_t` | Size of `b64UrlStrOut`. `> 0`; needs `((binLen + 2) / 3) * 4 + 1` to succeed. |
+| `b64UrlStrLenOut` | out | `size_t *` | Characters written, excluding the terminator. Required (unlike [`SSFBase64Encode()`](ssfbase64.md#ssfbase64encode)). |
 
-**Returns:** `true` on success; `false` if `outStrSize` is too small, with `outStr` zeroed and
-`*outStrLen` `0`.
+**Returns:** `true` on success; `false` if `b64UrlStrSize` is too small, with `b64UrlStrOut` zeroed and
+`*b64UrlStrLenOut` `0`.
 
 <!-- doccheck: body -->
 ```c
@@ -113,22 +113,22 @@ if (SSFBase64URLEncode(bin, sizeof(bin), out, sizeof(out), &outLen))
 ### [↑](#ssfbase64url--base64url-encoderdecoder) [`bool SSFBase64URLDecode()`](#functions)
 
 ```c
-bool SSFBase64URLDecode(SSFCStrIn_t inStr, size_t inStrLen,
-                        uint8_t *out, size_t outSize, size_t *outLen);
+bool SSFBase64URLDecode(SSFCStrIn_t b64UrlStr, size_t b64UrlStrLen,
+                        uint8_t *binOut, size_t binSize, size_t *binLenOut);
 ```
 
 Decodes a padded or unpadded Base64URL string ([rules](#notes)).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `inStr` | in | `SSFCStrIn_t` | Base64URL string. Non-`NULL`; need not be null-terminated. |
-| `inStrLen` | in | `size_t` | Input length. Longer than [`SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN`](#cfg-max-encoded-len)` - 5` returns `false`. |
-| `out` | out | `uint8_t *` | Decoded data. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out`; at most `(inStrLen * 3) / 4` is needed |
-| `outLen` | out | `size_t *` | Bytes decoded. Non-`NULL`. |
+| `b64UrlStr` | in | `SSFCStrIn_t` | Base64URL string. Non-`NULL`; need not be null-terminated. |
+| `b64UrlStrLen` | in | `size_t` | Input length. Longer than [`SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN`](#cfg-max-encoded-len)` - 5` returns `false`. |
+| `binOut` | out | `uint8_t *` | Decoded data. Non-`NULL`. |
+| `binSize` | in | `size_t` | Size of `binOut`; at most `(b64UrlStrLen * 3) / 4` is needed |
+| `binLenOut` | out | `size_t *` | Bytes decoded. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` if the input is too long or invalid or `out` is too
-small, with `*outLen` `0` and partial output zeroed.
+**Returns:** `true` on success; `false` if the input is too long or invalid or `binOut` is too
+small, with `*binLenOut` `0` and partial output zeroed.
 
 <!-- doccheck: body -->
 ```c

@@ -43,10 +43,10 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 /* External Interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFBase64URLEncode(const uint8_t *in, size_t inLen, SSFCStrOut_t outStr, size_t outStrSize,
-                        size_t *outStrLen);
-bool SSFBase64URLDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t *out, size_t outSize,
-                        size_t *outLen);
+bool SSFBase64URLEncode(const uint8_t *bin, size_t binLen, SSFCStrOut_t b64UrlStrOut,
+                        size_t b64UrlStrSize, size_t *b64UrlStrLenOut);
+bool SSFBase64URLDecode(SSFCStrIn_t b64UrlStr, size_t b64UrlStrLen, uint8_t *binOut,
+                        size_t binSize, size_t *binLenOut);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

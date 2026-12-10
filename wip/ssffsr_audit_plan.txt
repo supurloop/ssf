@@ -9,7 +9,7 @@ Rules   : One step at a time, test first: a unit test in unittest/_storage/ssffs
           SSF_FSR_FORMAT_VERSION stays 1. Step numbers never change; done steps are marked
           in place. Decisions are asked one at a time, when their step comes up.
 Status  : F00 (eec3091), F01 (c3f8e1e), F02 (944c581), F03 (5b2b57c), F04 (61437a3),
-          F05 (cf33bbf), F06 (bd5827e); F07 done (uncommitted).
+          F05 (cf33bbf), F06 (bd5827e), F07 (e09f72e); F08 done. All steps complete.
 
 Decisions (asked one at a time)
 -------------------------------
@@ -207,3 +207,6 @@ Steps
          README.md module row flash updated.
        - doccheck ssffsr.md: 23 compiled, pass; linkcheck pass.
   F08  Full Linux suite (when asked); close the audit records.
+       DONE 2026-12-10: unittest/ssf at e09f72e, 77 tests PASSED, 61 s (ssfmqttc broker
+       round trips skipped: broker unreachable). Audit status: all 7 findings FIXED, I01
+       and I02 resolved. Not run: cross targets (--ssffsr all), if wanted.

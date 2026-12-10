@@ -19,7 +19,7 @@ Method     : Whole-file read of ssffsr.c, then a probe program for each candidat
              PROVED = reproduced by a probe. No library, test or doc file was changed.
              Probes (scratch, not kept): p8 (R01), p5 (R01 variants), p2 (R02), p7 (R03),
              p6 (R04), p1 (R05), p4 (R06), p3 (R07).
-Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 (F00), R05, R06 (F01), R04 (F02), R02 (F03), R01 (F04 transient, F05 crypto), R07 (F06) FIXED.
+Status     : 7 findings (2 high, 3 medium, 2 low), plus info items. R03 (F00), R05, R06 (F01), R04 (F02), R02 (F03), R01 (F04 transient, F05 crypto), R07 (F06) FIXED: all findings closed (plan F08, 2026-12-10).
 
 Summary
 -------

@@ -4731,7 +4731,7 @@ static bool _SSFX509ParsePathCert(const uint8_t **chainDer, const uint32_t *chai
     if (!SSFX509Parse(chainDer[idx], chainDerLen[idx], certOut))
     {
         /* No, it parsed when the path was built, so fail closed */
-        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX, "Chain: re-parse certOut[%u] failed", idx);
+        SSF_TLS_TRACE_CERT_ERROR(_SSF_X509_TRACE_CTX, "Chain: re-parse cert[%u] failed", idx);
         _SSF_X509_VERIFY_FAIL(errOut, SSF_X509_VERIFY_ERR_PARSE, idx);
         return false;
     }

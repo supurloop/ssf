@@ -128,8 +128,8 @@ void SSFTLSDeriveTrafficKeys(SSFHMACHash_t hash, const uint8_t *trafficSecret,
     SSF_REQUIRE(keyOut != NULL);
     SSF_REQUIRE(ivOut != NULL);
 
-    SSFTLSHkdfExpandLabel(hash, trafficSecret, trafficSecretLen, "keyOut", NULL, 0, keyOut, keyLen);
-    SSFTLSHkdfExpandLabel(hash, trafficSecret, trafficSecretLen, "ivOut", NULL, 0, ivOut, ivLen);
+    SSFTLSHkdfExpandLabel(hash, trafficSecret, trafficSecretLen, "key", NULL, 0, keyOut, keyLen);
+    SSFTLSHkdfExpandLabel(hash, trafficSecret, trafficSecretLen, "iv", NULL, 0, ivOut, ivLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */

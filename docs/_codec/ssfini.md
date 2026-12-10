@@ -71,16 +71,16 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |----------|-------------|
 | [`bool SSFINIIsSectionPresent(ini, section)`](#ssfiniissectionpresent) | Section exists? |
 | [`bool SSFINIIsNameValuePresent(ini, section, name, index)`](#ssfiniisnamevaluepresent) | Name/value exists? |
-| [`bool SSFINIGetStrValue(ini, section, name, index, out, outSize, outLen)`](#ssfinigetstrvalue) | Value as a string |
-| [`bool SSFINIGetBoolValue(ini, section, name, index, out)`](#ssfinigetboolvalue) | Value as a boolean |
-| [`bool SSFINIGetIntValue(ini, section, name, index, out)`](#ssfinigetintvalue) | Value as an `int64_t` |
-| [`bool SSFINIPrintComment(ini, iniSize, iniLen, text, commentType, lineEnding)`](#ssfiniprintcomment) | Append a comment line |
-| [`bool SSFINIPrintSection(ini, iniSize, iniLen, section, lineEnding)`](#ssfiniprintsection) | Append `[section]` |
-| [`bool SSFINIPrintNameStrValue(ini, iniSize, iniLen, name, value, lineEnding)`](#ssfiniprintnamestrvalue) | Append `name=string` |
-| [`bool SSFINIPrintNameBoolValue(ini, iniSize, iniLen, name, value, boolType, lineEnding)`](#ssfiniprintnameboolvalue) | Append `name=bool` |
-| [`bool SSFINIPrintNameIntValue(ini, iniSize, iniLen, name, value, lineEnding)`](#ssfiniprintnameintvalue) | Append `name=integer` |
-| [`bool SSFINIGObjCreate(ini, gobj, maxChildren)`](#ssfinigobjcreate) | INI to gobj tree (`SSF_INI_GOBJ_ENABLE`) |
-| [`bool SSFINIGObjPrint(gobj, ini, iniSize, iniLen, boolType, lineEnding)`](#ssfinigobjprint) | gobj tree to INI (`SSF_INI_GOBJ_ENABLE`) |
+| [`bool SSFINIGetStrValue(ini, section, name, index, strOut, strSize, strLenOutOpt)`](#ssfinigetstrvalue) | Value as a string |
+| [`bool SSFINIGetBoolValue(ini, section, name, index, valueOut)`](#ssfinigetboolvalue) | Value as a boolean |
+| [`bool SSFINIGetIntValue(ini, section, name, index, valueOut)`](#ssfinigetintvalue) | Value as an `int64_t` |
+| [`bool SSFINIPrintComment(iniOut, iniSize, iniLenInOut, text, commentType, lineEnding)`](#ssfiniprintcomment) | Append a comment line |
+| [`bool SSFINIPrintSection(iniOut, iniSize, iniLenInOut, section, lineEnding)`](#ssfiniprintsection) | Append `[section]` |
+| [`bool SSFINIPrintNameStrValue(iniOut, iniSize, iniLenInOut, name, value, lineEnding)`](#ssfiniprintnamestrvalue) | Append `name=string` |
+| [`bool SSFINIPrintNameBoolValue(iniOut, iniSize, iniLenInOut, name, value, boolType, lineEnding)`](#ssfiniprintnameboolvalue) | Append `name=bool` |
+| [`bool SSFINIPrintNameIntValue(iniOut, iniSize, iniLenInOut, name, value, lineEnding)`](#ssfiniprintnameintvalue) | Append `name=integer` |
+| [`bool SSFINIGObjCreate(ini, gobjOut, maxChildren)`](#ssfinigobjcreate) | INI to gobj tree (`SSF_INI_GOBJ_ENABLE`) |
+| [`bool SSFINIGObjPrint(gobj, iniOut, iniSize, iniLenInOut, boolType, lineEnding)`](#ssfinigobjprint) | gobj tree to INI (`SSF_INI_GOBJ_ENABLE`) |
 
 ### Definitions
 
@@ -166,7 +166,7 @@ SSFINIIsNameValuePresent(ini, "section", "name", 2);     /* returns false */
 
 ```c
 bool SSFINIGetStrValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, uint8_t index,
-                       SSFCStrOut_t out, size_t outSize, size_t *outLen);
+                       SSFCStrOut_t strOut, size_t strSize, size_t *strLenOutOpt);
 ```
 
 | Parameter | Direction | Type | Description |
@@ -175,11 +175,11 @@ bool SSFINIGetStrValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, u
 | `section` | in | `const char *` | Section, or `NULL` for global |
 | `name` | in | `const char *` | Name, non-empty. Non-`NULL`. |
 | `index` | in | `uint8_t` | Occurrence, 0-based |
-| `out` | out | `char *` | Value, NUL terminated. Non-`NULL`. |
-| `outSize` | in | `size_t` | Size of `out`. `>= 1`. |
-| `outLen` | out | `size_t *` | Value length, set even when `out` is too small. May be `NULL`. |
+| `strOut` | out | `char *` | Value, NUL terminated. Non-`NULL`. |
+| `strSize` | in | `size_t` | Size of `strOut`. `>= 1`. |
+| `strLenOutOpt` | out | `size_t *` | Value length, set even when `strOut` is too small. May be `NULL`. |
 
-**Returns:** `false` if not found or `out` is too small (then `out` is `""`).
+**Returns:** `false` if not found or `strOut` is too small (then `strOut` is `""`).
 
 <!-- doccheck: body -->
 ```c
@@ -206,7 +206,7 @@ if (SSFINIGetStrValue(ini, "section", "name", 1, val, sizeof(val), NULL))
 
 ```c
 bool SSFINIGetBoolValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, uint8_t index,
-                        bool *out);
+                        bool *valueOut);
 ```
 
 | Parameter | Direction | Type | Description |
@@ -215,7 +215,7 @@ bool SSFINIGetBoolValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, 
 | `section` | in | `const char *` | Section, or `NULL` for global |
 | `name` | in | `const char *` | Name, non-empty. Non-`NULL`. |
 | `index` | in | `uint8_t` | Occurrence, 0-based |
-| `out` | out | `bool *` | Value. Non-`NULL`. |
+| `valueOut` | out | `bool *` | Value. Non-`NULL`. |
 
 **Returns:** `false` if not found or not a [boolean word](#notes).
 
@@ -243,7 +243,7 @@ if (SSFINIGetBoolValue(ini, "section", "name", 1, &b))
 
 ```c
 bool SSFINIGetIntValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, uint8_t index,
-                       int64_t *out);
+                       int64_t *valueOut);
 ```
 
 | Parameter | Direction | Type | Description |
@@ -252,7 +252,7 @@ bool SSFINIGetIntValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, u
 | `section` | in | `const char *` | Section, or `NULL` for global |
 | `name` | in | `const char *` | Name, non-empty. Non-`NULL`. |
 | `index` | in | `uint8_t` | Occurrence, 0-based |
-| `out` | out | `int64_t *` | Value. Non-`NULL`. |
+| `valueOut` | out | `int64_t *` | Value. Non-`NULL`. |
 
 **Returns:** `false` if not found or not a decimal integer.
 
@@ -279,15 +279,15 @@ if (SSFINIGetIntValue(ini, "section", "name", 1, &n))
 ### [↑](#ssfini--ini-file-parsergenerator) [`bool SSFINIPrintComment()`](#functions)
 
 ```c
-bool SSFINIPrintComment(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t text,
+bool SSFINIPrintComment(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut, SSFCStrIn_t text,
                         SSFINIComment_t commentType, SSFINILineEnd_t lineEnding);
 ```
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ini` | in-out | `char *` | Output. Non-`NULL`. |
-| `iniSize` | in | `size_t` | Size of `ini`. `> 0`. |
-| `iniLen` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`. |
+| `iniOut` | out | `char *` | Output; written from `*iniLenInOut`. Non-`NULL`. |
+| `iniSize` | in | `size_t` | Size of `iniOut`. `> 0`. |
+| `iniLenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`. |
 | `text` | in | `const char *` | Comment text, without the prefix. Non-`NULL`. |
 | `commentType` | in | [`SSFINIComment_t`](#type-ssfinicomment-t) | Prefix |
 | `lineEnding` | in | [`SSFINILineEnd_t`](#type-ssfiniliend-t) | Line ending |
@@ -313,15 +313,15 @@ SSFINIPrintComment(buf, sizeof(buf), &len, " also a comment",   SSF_INI_COMMENT_
 ### [↑](#ssfini--ini-file-parsergenerator) [`bool SSFINIPrintSection()`](#functions)
 
 ```c
-bool SSFINIPrintSection(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t section,
-                        SSFINILineEnd_t lineEnding);
+bool SSFINIPrintSection(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
+                        SSFCStrIn_t section, SSFINILineEnd_t lineEnding);
 ```
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ini` | in-out | `char *` | Output. Non-`NULL`. |
-| `iniSize` | in | `size_t` | Size of `ini`. `> 0`. |
-| `iniLen` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`. |
+| `iniOut` | out | `char *` | Output; written from `*iniLenInOut`. Non-`NULL`. |
+| `iniSize` | in | `size_t` | Size of `iniOut`. `> 0`. |
+| `iniLenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`. |
 | `section` | in | `const char *` | Section name, non-empty, without brackets. Non-`NULL`. |
 | `lineEnding` | in | [`SSFINILineEnd_t`](#type-ssfiniliend-t) | Line ending |
 
@@ -343,15 +343,15 @@ SSFINIPrintSection(buf, sizeof(buf), &len, "network", SSF_INI_CRLF);
 ### [↑](#ssfini--ini-file-parsergenerator) [`bool SSFINIPrintNameStrValue()`](#functions)
 
 ```c
-bool SSFINIPrintNameStrValue(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t name,
-                             SSFCStrIn_t value, SSFINILineEnd_t lineEnding);
+bool SSFINIPrintNameStrValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
+                             SSFCStrIn_t name, SSFCStrIn_t value, SSFINILineEnd_t lineEnding);
 ```
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ini` | in-out | `char *` | Output. Non-`NULL`. |
-| `iniSize` | in | `size_t` | Size of `ini`. `> 0`. |
-| `iniLen` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`. |
+| `iniOut` | out | `char *` | Output; written from `*iniLenInOut`. Non-`NULL`. |
+| `iniSize` | in | `size_t` | Size of `iniOut`. `> 0`. |
+| `iniLenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`. |
 | `name` | in | `const char *` | Name, non-empty. Non-`NULL`. |
 | `value` | in | `const char *` | Value. Non-`NULL`. |
 | `lineEnding` | in | [`SSFINILineEnd_t`](#type-ssfiniliend-t) | Line ending |
@@ -375,15 +375,16 @@ SSFINIPrintNameStrValue(buf, sizeof(buf), &len, "host", "localhost", SSF_INI_CRL
 ### [↑](#ssfini--ini-file-parsergenerator) [`bool SSFINIPrintNameBoolValue()`](#functions)
 
 ```c
-bool SSFINIPrintNameBoolValue(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t name,
-                              bool value, SSFINIBool_t boolType, SSFINILineEnd_t lineEnding);
+bool SSFINIPrintNameBoolValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
+                              SSFCStrIn_t name, bool value, SSFINIBool_t boolType,
+                              SSFINILineEnd_t lineEnding);
 ```
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ini` | in-out | `char *` | Output. Non-`NULL`. |
-| `iniSize` | in | `size_t` | Size of `ini`. `> 0`. |
-| `iniLen` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`. |
+| `iniOut` | out | `char *` | Output; written from `*iniLenInOut`. Non-`NULL`. |
+| `iniSize` | in | `size_t` | Size of `iniOut`. `> 0`. |
+| `iniLenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`. |
 | `name` | in | `const char *` | Name, non-empty. Non-`NULL`. |
 | `value` | in | `bool` | Value |
 | `boolType` | in | [`SSFINIBool_t`](#type-ssfinibool-t) | Text form |
@@ -409,15 +410,15 @@ SSFINIPrintNameBoolValue(buf, sizeof(buf), &len, "debug",   false, SSF_INI_BOOL_
 ### [↑](#ssfini--ini-file-parsergenerator) [`bool SSFINIPrintNameIntValue()`](#functions)
 
 ```c
-bool SSFINIPrintNameIntValue(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t name,
-                             int64_t value, SSFINILineEnd_t lineEnding);
+bool SSFINIPrintNameIntValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
+                             SSFCStrIn_t name, int64_t value, SSFINILineEnd_t lineEnding);
 ```
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `ini` | in-out | `char *` | Output. Non-`NULL`. |
-| `iniSize` | in | `size_t` | Size of `ini`. `> 0`. |
-| `iniLen` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`. |
+| `iniOut` | out | `char *` | Output; written from `*iniLenInOut`. Non-`NULL`. |
+| `iniSize` | in | `size_t` | Size of `iniOut`. `> 0`. |
+| `iniLenInOut` | in-out | `size_t *` | Length so far; advanced on success. Non-`NULL`. |
 | `name` | in | `const char *` | Name, non-empty. Non-`NULL`. |
 | `value` | in | `int64_t` | Value |
 | `lineEnding` | in | [`SSFINILineEnd_t`](#type-ssfiniliend-t) | Line ending |
@@ -444,7 +445,7 @@ SSFINIPrintNameIntValue(buf, sizeof(buf), &len, "timeout", -1,      SSF_INI_CRLF
 Requires `SSF_INI_GOBJ_ENABLE == 1`.
 
 ```c
-bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobj, uint16_t maxChildren);
+bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobjOut, uint16_t maxChildren);
 ```
 
 Builds a gobj tree from INI text; free it with `SSFGObjDeInit()`. The root is an object;
@@ -454,7 +455,7 @@ its names as string children. Repeated sections merge. All values are strings.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ini` | in | `const char *` | INI text. Non-`NULL`. |
-| `gobj` | out | `SSFGObj_t **` | Root of the new tree. Non-`NULL`. |
+| `gobjOut` | out | `SSFGObj_t **` | Root of the new tree. Non-`NULL`. |
 | `maxChildren` | in | `uint16_t` | Child limit of the root and of each section |
 
 **Returns:** `false` on allocation failure, more than `maxChildren` children, or a section, name
@@ -500,7 +501,7 @@ if (SSFINIGObjCreate(ini, &gobj, 8))
 Requires `SSF_INI_GOBJ_ENABLE == 1`.
 
 ```c
-bool SSFINIGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t ini, size_t iniSize, size_t *iniLen,
+bool SSFINIGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
                      SSFINIBool_t boolType, SSFINILineEnd_t lineEnding);
 ```
 
@@ -511,9 +512,9 @@ the root's leaf children (string, int or bool) as global lines, then each object
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `gobj` | in | `SSFGObj_t *` | Root object. Non-`NULL`. |
-| `ini` | in-out | `char *` | Output. Non-`NULL`. |
-| `iniSize` | in | `size_t` | Size of `ini`. `> 0`. |
-| `iniLen` | in-out | `size_t *` | Length so far (`0` to start); advanced. Non-`NULL`. |
+| `iniOut` | out | `char *` | Output; written from `*iniLenInOut`. Non-`NULL`. |
+| `iniSize` | in | `size_t` | Size of `iniOut`. `> 0`. |
+| `iniLenInOut` | in-out | `size_t *` | Length so far (`0` to start); advanced. Non-`NULL`. |
 | `boolType` | in | [`SSFINIBool_t`](#type-ssfinibool-t) | Text form of bool values |
 | `lineEnding` | in | [`SSFINILineEnd_t`](#type-ssfiniliend-t) | Line ending |
 

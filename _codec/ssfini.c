@@ -57,45 +57,45 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if unprocessed line found and context updated, else false.                       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFINIFindNextLine(SSFCStrIn_t ini, SSFINIContext_t *context)
+static bool _SSFINIFindNextLine(SSFCStrIn_t ini, SSFINIContext_t *contextInOut)
 {
     const char *eol;
     const char *eol2;
 
     SSF_REQUIRE(ini != NULL);
-    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(contextInOut != NULL);
 
     /* Is context uninitialized? */
-    if (context->line == NULL)
+    if (contextInOut->line == NULL)
     {
         /* Yes, find the end of the INI and start at its first line */
         const char *nul = (const char *)memchr(ini, '\x00',
                                                (size_t)SSF_INI_CONFIG_MAX_IN_LEN + 1u);
         if (nul == NULL) return false;
-        context->iniEnd = nul;
-        context->line = ini;
+        contextInOut->iniEnd = nul;
+        contextInOut->line = ini;
     }
     else
     {
         /* No, advance to next potential line */
-        context->line += context->lineLen;
-        if (context->line < context->iniEnd) context->line++;
+        contextInOut->line += contextInOut->lineLen;
+        if (contextInOut->line < contextInOut->iniEnd) contextInOut->line++;
     }
 
-    eol = strchr(context->line, '\n');
-    eol2 = strchr(context->line, '\r');
+    eol = strchr(contextInOut->line, '\n');
+    eol2 = strchr(contextInOut->line, '\r');
     /* Is there no line terminator? */
     if ((eol == NULL) && (eol2 == NULL))
     {
         /* Yes, find end of INI */
-        eol = strchr(context->line, '\x00');
+        eol = strchr(contextInOut->line, '\x00');
         SSF_ASSERT(eol != NULL);
 
         /* If we are already at end of INI, then no new line found */
-        if (eol == context->line) return false;
+        if (eol == contextInOut->line) return false;
 
         /* Otherwise there is a final line to process */
-        context->lineLen = eol - context->line;
+        contextInOut->lineLen = eol - contextInOut->line;
     }
     else
     {
@@ -103,35 +103,35 @@ static bool _SSFINIFindNextLine(SSFCStrIn_t ini, SSFINIContext_t *context)
         if ((eol != NULL) && (eol2 != NULL))
         {
             /* Yes, line ends at the nearer one */
-            if (eol < eol2) context->lineLen = eol - context->line;
-            else context->lineLen = eol2 - context->line;
+            if (eol < eol2) contextInOut->lineLen = eol - contextInOut->line;
+            else contextInOut->lineLen = eol2 - contextInOut->line;
         }
         /* No, line ends at the one present */
-        else if (eol != NULL) context->lineLen = eol - context->line;
-        else context->lineLen = eol2 - context->line;
+        else if (eol != NULL) contextInOut->lineLen = eol - contextInOut->line;
+        else contextInOut->lineLen = eol2 - contextInOut->line;
     }
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Advances str past whitespace and compensates strLen accordingly.                              */
+/* Advances str past whitespace and compensates *strLenInOut.                                    */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFINISkipWhiteSpace(SSFCStrIn_t *str, size_t *strLen)
+static void _SSFINISkipWhiteSpace(SSFCStrIn_t *strInOut, size_t *strLenInOut)
 {
     char c;
 
-    SSF_REQUIRE(str != NULL);
-    SSF_REQUIRE(*str != NULL);
-    SSF_REQUIRE(strLen != NULL);
+    SSF_REQUIRE(strInOut != NULL);
+    SSF_REQUIRE(*strInOut != NULL);
+    SSF_REQUIRE(strLenInOut != NULL);
 
-    c = **str;
+    c = **strInOut;
     /* Is there more to look at and is the current char WS? */
-    while ((*strLen > 0) && ((c == ' ') || (c == '\t')))
+    while ((*strLenInOut > 0) && ((c == ' ') || (c == '\t')))
     {
         /* Yes, advance past it */
-        (*str)++;
-        (*strLen)--;
-        c = **str;
+        (*strInOut)++;
+        (*strLenInOut)--;
+        c = **strInOut;
     }
 }
 
@@ -284,7 +284,7 @@ static bool _SSFINIParseLine(SSFINIContext_t *context)
 /* Returns true if the section and name/value is found, else false.                              */
 /* --------------------------------------------------------------------------------------------- */
 bool _SSFINIIsNameValuePresent(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name,
-                               uint8_t index, SSFINIContext_t *context)
+                               uint8_t index, SSFINIContext_t *contextOut)
 {
     size_t sectionLen = 0;
     size_t nameLen;
@@ -298,31 +298,31 @@ bool _SSFINIIsNameValuePresent(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t
     SSF_REQUIRE(name != NULL);
     nameLen = strlen(name);
     SSF_REQUIRE(nameLen > 0);
-    SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(contextOut != NULL);
 
     /* Init context */
-    memset(context, 0, sizeof(SSFINIContext_t));
+    memset(contextOut, 0, sizeof(SSFINIContext_t));
 
     /* Iterate over lines */
-    while (_SSFINIFindNextLine(ini, context))
+    while (_SSFINIFindNextLine(ini, contextOut))
     {
         /* Found a section or name/value? */
-        if (_SSFINIParseLine(context))
+        if (_SSFINIParseLine(contextOut))
         {
             /* Yes, is match in global unnamed section? */
-            if ((context->section == NULL) && (section == NULL) && (context->name != NULL) &&
-                (nameLen == context->nameLen) && (memcmp(name, context->name, nameLen) == 0))
+            if ((contextOut->section == NULL) && (section == NULL) && (contextOut->name != NULL) &&
+                (nameLen == contextOut->nameLen) && (memcmp(name, contextOut->name, nameLen) == 0))
             {
                 /* Yes, is correct index? */
                 if (index == 0) { return true; }
                 index--;
             }
             /* No, is match in named section? */
-            else if ((context->section != NULL) && (section != NULL) &&
-                (context->sectionLen == sectionLen) &&
-                (memcmp(section, context->section, sectionLen) == 0) &&
-                (context->name != NULL) && (nameLen == context->nameLen) &&
-                (memcmp(name, context->name, nameLen) == 0))
+            else if ((contextOut->section != NULL) && (section != NULL) &&
+                (contextOut->sectionLen == sectionLen) &&
+                (memcmp(section, contextOut->section, sectionLen) == 0) &&
+                (contextOut->name != NULL) && (nameLen == contextOut->nameLen) &&
+                (memcmp(name, contextOut->name, nameLen) == 0))
             {
                 /* Yes, is correct index? */
                 if (index == 0) { return true; }
@@ -371,7 +371,8 @@ bool SSFINIIsSectionPresent(SSFCStrIn_t ini, SSFCStrIn_t section)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the section with name field is found, else false.                             */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFINIIsNameValuePresent(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, uint8_t index)
+bool SSFINIIsNameValuePresent(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name,
+                              uint8_t index)
 {
     SSFINIContext_t context;
 
@@ -385,20 +386,20 @@ bool SSFINIIsNameValuePresent(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t 
 /* Returns true if the string value of [section].name[index] is found/copied to out, else false. */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFINIGetStrValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, uint8_t index,
-                       SSFCStrOut_t out, size_t outSize, size_t *outLen)
+                       SSFCStrOut_t strOut, size_t strSize, size_t *strLenOutOpt)
 {
     SSFINIContext_t context;
 
     SSF_REQUIRE(ini != NULL);
     SSF_REQUIRE(name != NULL);
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE(outSize >= 1);
+    SSF_REQUIRE(strOut != NULL);
+    SSF_REQUIRE(strSize >= 1);
 
     if (_SSFINIIsNameValuePresent(ini, section, name, index, &context) == false) return false;
-    if (outLen != NULL) *outLen = context.valueLen;
-    if (outSize < (context.valueLen + 1)) { out[0] = 0; return false; }
-    memcpy(out, context.value, context.valueLen);
-    out[context.valueLen] = 0;
+    if (strLenOutOpt != NULL) *strLenOutOpt = context.valueLen;
+    if (strSize < (context.valueLen + 1)) { strOut[0] = 0; return false; }
+    memcpy(strOut, context.value, context.valueLen);
+    strOut[context.valueLen] = 0;
     return true;
 }
 
@@ -406,7 +407,7 @@ bool SSFINIGetStrValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, u
 /* Returns true if valid bool value of [section].name[index] is found/set to out, else false.    */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFINIGetBoolValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, uint8_t index,
-                        bool *out)
+                        bool *valueOut)
 {
     SSFINIContext_t context;
     char lcv[6] = "";
@@ -414,7 +415,7 @@ bool SSFINIGetBoolValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, 
 
     SSF_REQUIRE(ini != NULL);
     SSF_REQUIRE(name != NULL);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(valueOut != NULL);
 
     /* Find name/value? */
     if (_SSFINIIsNameValuePresent(ini, section, name, index, &context) == false) return false;
@@ -432,14 +433,14 @@ bool SSFINIGetBoolValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, 
     }
 
     /* Assume value matches a true string */
-    *out = true;
+    *valueOut = true;
     if (strcmp(lcv, "1") == 0) return true;
     if (strcmp(lcv, "yes") == 0) return true;
     if (strcmp(lcv, "true") == 0) return true;
     if (strcmp(lcv, "on") == 0) return true;
 
     /* Assume value matches a false string */
-    *out = false;
+    *valueOut = false;
     if (strcmp(lcv, "0") == 0) return true;
     if (strcmp(lcv, "no") == 0) return true;
     if (strcmp(lcv, "false") == 0) return true;
@@ -453,14 +454,14 @@ bool SSFINIGetBoolValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, 
 /* Returns true if valid long int value in [section].name[index] found/set to out, else false.   */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFINIGetIntValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, uint8_t index,
-                       int64_t *out)
+                       int64_t *valueOut)
 {
     SSFINIContext_t context;
     char li[32];
 
     SSF_REQUIRE(ini != NULL);
     SSF_REQUIRE(name != NULL);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(valueOut != NULL);
 
     /* Is name/value found? */
     if (_SSFINIIsNameValuePresent(ini, section, name, index, &context) == false) return false;
@@ -472,31 +473,31 @@ bool SSFINIGetIntValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, u
     /* Try to convert value to long int */
     memcpy(li, context.value, context.valueLen);
     li[context.valueLen] = 0;
-    return SSFDecStrToInt(&li[0], out);
+    return SSFDecStrToInt(&li[0], valueOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if comment added to ini, else false. Can be used to add comment strings to INI.  */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFINIPrintComment(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t text,
+bool SSFINIPrintComment(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut, SSFCStrIn_t text,
                         SSFINIComment_t commentType, SSFINILineEnd_t lineEnding)
 {
     size_t textLen;
     size_t newLen = 0;
     size_t remainingLen = 0;
 
-    SSF_REQUIRE(ini != NULL);
+    SSF_REQUIRE(iniOut != NULL);
     SSF_REQUIRE(iniSize > 0);
-    SSF_REQUIRE(iniLen != NULL);
+    SSF_REQUIRE(iniLenInOut != NULL);
     SSF_REQUIRE(text != NULL);
     SSF_REQUIRE((commentType > SSF_INI_COMMENT_MIN) && (commentType < SSF_INI_COMMENT_MAX));
     SSF_REQUIRE((lineEnding > SSF_INI_LINE_ENDING_MIN) && (lineEnding < SSF_INI_LINE_ENDING_MAX));
 
     /* Is there any room in ini to add anything else? */
-    if ((iniSize - 1) <= *iniLen) return false;
+    if ((iniSize - 1) <= *iniLenInOut) return false;
 
     /* Determine how much can still be added */
-    remainingLen = (iniSize - 1) - *iniLen;
+    remainingLen = (iniSize - 1) - *iniLenInOut;
 
     /* Determine how much is to be added to ini */
     textLen = strlen(text);
@@ -509,17 +510,17 @@ bool SSFINIPrintComment(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCSt
     if (remainingLen < newLen) return false;
 
     /* Copy comment char to ini */
-    if (commentType == SSF_INI_COMMENT_SEMI) { ini[*iniLen] = ';'; }
-    else if (commentType == SSF_INI_COMMENT_HASH) { ini[*iniLen] = '#'; }
-    if (commentType != SSF_INI_COMMENT_NONE) *iniLen += 1;
+    if (commentType == SSF_INI_COMMENT_SEMI) { iniOut[*iniLenInOut] = ';'; }
+    else if (commentType == SSF_INI_COMMENT_HASH) { iniOut[*iniLenInOut] = '#'; }
+    if (commentType != SSF_INI_COMMENT_NONE) *iniLenInOut += 1;
 
     /* Copy text to ini */
-    memcpy(&ini[*iniLen], text, textLen);
-    *iniLen += textLen;
+    memcpy(&iniOut[*iniLenInOut], text, textLen);
+    *iniLenInOut += textLen;
 
     /* Add line ending */
-    if (lineEnding == SSF_INI_CRLF) { ini[*iniLen] = '\r'; *iniLen += 1; }
-    ini[*iniLen] = '\n'; *iniLen += 1; ini[*iniLen] = 0;
+    if (lineEnding == SSF_INI_CRLF) { iniOut[*iniLenInOut] = '\r'; *iniLenInOut += 1; }
+    iniOut[*iniLenInOut] = '\n'; *iniLenInOut += 1; iniOut[*iniLenInOut] = 0;
 
     return true;
 }
@@ -527,26 +528,26 @@ bool SSFINIPrintComment(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCSt
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if section added to ini, else false.                                             */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFINIPrintSection(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t section,
-                        SSFINILineEnd_t lineEnding)
+bool SSFINIPrintSection(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
+                        SSFCStrIn_t section, SSFINILineEnd_t lineEnding)
 {
     size_t sectionLen;
     size_t newLen = 0;
     size_t remainingLen = 0;
 
-    SSF_REQUIRE(ini != NULL);
+    SSF_REQUIRE(iniOut != NULL);
     SSF_REQUIRE(iniSize > 0);
-    SSF_REQUIRE(iniLen != NULL);
+    SSF_REQUIRE(iniLenInOut != NULL);
     SSF_REQUIRE(section != NULL);
     sectionLen = strlen(section);
     SSF_REQUIRE(sectionLen > 0);
     SSF_REQUIRE((lineEnding > SSF_INI_LINE_ENDING_MIN) && (lineEnding < SSF_INI_LINE_ENDING_MAX));
 
     /* Is there any room in ini to add anything else? */
-    if ((iniSize - 1) <= *iniLen) return false;
+    if ((iniSize - 1) <= *iniLenInOut) return false;
 
     /* Determine how much can still be added */
-    remainingLen = (iniSize - 1) - *iniLen;
+    remainingLen = (iniSize - 1) - *iniLenInOut;
 
     /* Determine how much is to be added to ini */
     newLen += sectionLen + 2;
@@ -557,16 +558,16 @@ bool SSFINIPrintSection(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCSt
     if (remainingLen < newLen) return false;
 
     /* Add section */
-    ini[*iniLen] = '[';
-    *iniLen += 1;
-    memcpy(&ini[*iniLen], section, sectionLen);
-    *iniLen += sectionLen;
-    ini[*iniLen] = ']';
-    *iniLen += 1;
+    iniOut[*iniLenInOut] = '[';
+    *iniLenInOut += 1;
+    memcpy(&iniOut[*iniLenInOut], section, sectionLen);
+    *iniLenInOut += sectionLen;
+    iniOut[*iniLenInOut] = ']';
+    *iniLenInOut += 1;
 
     /* Add line ending */
-    if (lineEnding == SSF_INI_CRLF) { ini[*iniLen] = '\r'; *iniLen += 1; }
-    ini[*iniLen] = '\n'; *iniLen += 1; ini[*iniLen] = 0;
+    if (lineEnding == SSF_INI_CRLF) { iniOut[*iniLenInOut] = '\r'; *iniLenInOut += 1; }
+    iniOut[*iniLenInOut] = '\n'; *iniLenInOut += 1; iniOut[*iniLenInOut] = 0;
 
     return true;
 }
@@ -574,17 +575,17 @@ bool SSFINIPrintSection(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCSt
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if name/string value added to ini, else false.                                   */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFINIPrintNameStrValue(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t name,
-                             SSFCStrIn_t value, SSFINILineEnd_t lineEnding)
+bool SSFINIPrintNameStrValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
+                             SSFCStrIn_t name, SSFCStrIn_t value, SSFINILineEnd_t lineEnding)
 {
     size_t nameLen;
     size_t newLen = 0;
     size_t valueLen = 0;
     size_t remainingLen = 0;
 
-    SSF_REQUIRE(ini != NULL);
+    SSF_REQUIRE(iniOut != NULL);
     SSF_REQUIRE(iniSize > 0);
-    SSF_REQUIRE(iniLen != NULL);
+    SSF_REQUIRE(iniLenInOut != NULL);
     SSF_REQUIRE(name != NULL);
     nameLen = strlen(name);
     SSF_REQUIRE(nameLen > 0);
@@ -592,10 +593,10 @@ bool SSFINIPrintNameStrValue(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, S
     SSF_REQUIRE((lineEnding > SSF_INI_LINE_ENDING_MIN) && (lineEnding < SSF_INI_LINE_ENDING_MAX));
 
     /* Is there any room in ini to add anything else? */
-    if ((iniSize - 1) <= *iniLen) return false;
+    if ((iniSize - 1) <= *iniLenInOut) return false;
 
     /* Determine how much can still be added */
-    remainingLen = (iniSize - 1) - *iniLen;
+    remainingLen = (iniSize - 1) - *iniLenInOut;
 
     /* Determine how much is to be added to ini */
     valueLen = strlen(value);
@@ -607,16 +608,16 @@ bool SSFINIPrintNameStrValue(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, S
     if (remainingLen < newLen) return false;
 
     /* Add name and value */
-    memcpy(&ini[*iniLen], name, nameLen);
-    *iniLen += nameLen;
-    ini[*iniLen] = '=';
-    *iniLen += 1;
-    memcpy(&ini[*iniLen], value, valueLen);
-    *iniLen += valueLen;
+    memcpy(&iniOut[*iniLenInOut], name, nameLen);
+    *iniLenInOut += nameLen;
+    iniOut[*iniLenInOut] = '=';
+    *iniLenInOut += 1;
+    memcpy(&iniOut[*iniLenInOut], value, valueLen);
+    *iniLenInOut += valueLen;
 
     /* Add line ending */
-    if (lineEnding == SSF_INI_CRLF) { ini[*iniLen] = '\r'; *iniLen += 1; }
-    ini[*iniLen] = '\n'; *iniLen += 1; ini[*iniLen] = 0;
+    if (lineEnding == SSF_INI_CRLF) { iniOut[*iniLenInOut] = '\r'; *iniLenInOut += 1; }
+    iniOut[*iniLenInOut] = '\n'; *iniLenInOut += 1; iniOut[*iniLenInOut] = 0;
 
     return true;
 }
@@ -624,8 +625,9 @@ bool SSFINIPrintNameStrValue(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, S
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if name/bool value added to ini, else false.                                     */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFINIPrintNameBoolValue(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t name,
-                              bool value, SSFINIBool_t boolType, SSFINILineEnd_t lineEnding)
+bool SSFINIPrintNameBoolValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
+                              SSFCStrIn_t name, bool value, SSFINIBool_t boolType,
+                              SSFINILineEnd_t lineEnding)
 {
     char *bstr = NULL;
     SSF_REQUIRE((boolType > SSF_INI_BOOL_MIN) && (boolType < SSF_INI_BOOL_MAX));
@@ -652,14 +654,14 @@ bool SSFINIPrintNameBoolValue(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, 
     default:
         SSF_ERROR();
     }
-    return SSFINIPrintNameStrValue(ini, iniSize, iniLen, name, bstr, lineEnding);
+    return SSFINIPrintNameStrValue(iniOut, iniSize, iniLenInOut, name, bstr, lineEnding);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if name/long int value added to ini, else false.                                 */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFINIPrintNameIntValue(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t name,
-                             int64_t value, SSFINILineEnd_t lineEnding)
+bool SSFINIPrintNameIntValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
+                             SSFCStrIn_t name, int64_t value, SSFINILineEnd_t lineEnding)
 {
     char nstr[32];
     size_t len;
@@ -667,14 +669,14 @@ bool SSFINIPrintNameIntValue(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, S
     len = SSFDecIntToStr(value, nstr, sizeof(nstr));
     if (len == 0) return false;
     if (len >= ((int)sizeof(nstr))) return false;
-    return SSFINIPrintNameStrValue(ini, iniSize, iniLen, name, nstr, lineEnding);
+    return SSFINIPrintNameStrValue(iniOut, iniSize, iniLenInOut, name, nstr, lineEnding);
 }
 
 #if SSF_INI_GOBJ_ENABLE == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if INI string successfully converted to gobj representation, else false.         */
+/* Returns true if INI string successfully converted to gobjOut representation, else false.      */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobj, uint16_t maxChildren)
+bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobjOut, uint16_t maxChildren)
 {
     SSFINIContext_t context;
     SSFGObj_t *root = NULL;
@@ -686,7 +688,7 @@ bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobj, uint16_t maxChildren)
     char strBuf[SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE + 1];
 
     SSF_REQUIRE(ini != NULL);
-    SSF_REQUIRE(gobj != NULL);
+    SSF_REQUIRE(gobjOut != NULL);
 
     /* Create root object */
     if (SSFGObjInit(&root, maxChildren) == false) return false;
@@ -781,15 +783,16 @@ bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobj, uint16_t maxChildren)
         }
     }
 
-    *gobj = root;
+    *gobjOut = root;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if a gobj child's value is printed as a name=value line, else false.             */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFINIGObjPrintChild(SSFGObj_t *child, SSFCStrOut_t ini, size_t iniSize,
-                                  size_t *iniLen, SSFINIBool_t boolType, SSFINILineEnd_t lineEnding)
+static bool _SSFINIGObjPrintChild(SSFGObj_t *child, SSFCStrOut_t iniOut, size_t iniSize,
+                                  size_t *iniLenInOut, SSFINIBool_t boolType,
+                                  SSFINILineEnd_t lineEnding)
 {
     char label[SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE + 1];
     char strVal[SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE + 1];
@@ -806,13 +809,13 @@ static bool _SSFINIGObjPrintChild(SSFGObj_t *child, SSFCStrOut_t ini, size_t ini
     {
     case SSF_OBJ_TYPE_STR:
         if (SSFGObjGetString(child, strVal, sizeof(strVal)) == false) return false;
-        return SSFINIPrintNameStrValue(ini, iniSize, iniLen, label, strVal, lineEnding);
+        return SSFINIPrintNameStrValue(iniOut, iniSize, iniLenInOut, label, strVal, lineEnding);
     case SSF_OBJ_TYPE_INT:
         if (SSFGObjGetInt(child, &intVal) == false) return false;
-        return SSFINIPrintNameIntValue(ini, iniSize, iniLen, label, intVal, lineEnding);
+        return SSFINIPrintNameIntValue(iniOut, iniSize, iniLenInOut, label, intVal, lineEnding);
     case SSF_OBJ_TYPE_BOOL:
         if (SSFGObjGetBool(child, &boolVal) == false) return false;
-        return SSFINIPrintNameBoolValue(ini, iniSize, iniLen, label, boolVal, boolType,
+        return SSFINIPrintNameBoolValue(iniOut, iniSize, iniLenInOut, label, boolVal, boolType,
                                        lineEnding);
     default:
         return false;
@@ -822,7 +825,7 @@ static bool _SSFINIGObjPrintChild(SSFGObj_t *child, SSFCStrOut_t ini, size_t ini
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if gobj representation successfully converted to INI string, else false.         */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFINIGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t ini, size_t iniSize, size_t *iniLen,
+bool SSFINIGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
                      SSFINIBool_t boolType, SSFINILineEnd_t lineEnding)
 {
     SSFLLItem_t *item;
@@ -831,9 +834,9 @@ bool SSFINIGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t ini, size_t iniSize, size_t *
     char label[SSF_INI_GOBJ_CONFIG_MAX_STR_SIZE + 1];
 
     SSF_REQUIRE(gobj != NULL);
-    SSF_REQUIRE(ini != NULL);
+    SSF_REQUIRE(iniOut != NULL);
     SSF_REQUIRE(iniSize > 0);
-    SSF_REQUIRE(iniLen != NULL);
+    SSF_REQUIRE(iniLenInOut != NULL);
     SSF_REQUIRE((boolType > SSF_INI_BOOL_MIN) && (boolType < SSF_INI_BOOL_MAX));
     SSF_REQUIRE((lineEnding > SSF_INI_LINE_ENDING_MIN) && (lineEnding < SSF_INI_LINE_ENDING_MAX));
 
@@ -847,7 +850,8 @@ bool SSFINIGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t ini, size_t iniSize, size_t *
         child = (SSFGObj_t *)item;
         if (SSFGObjGetType(child) != SSF_OBJ_TYPE_OBJECT)
         {
-            if (_SSFINIGObjPrintChild(child, ini, iniSize, iniLen, boolType, lineEnding) == false)
+            if (_SSFINIGObjPrintChild(child, iniOut, iniSize, iniLenInOut, boolType, lineEnding) ==
+                false)
             { return false; }
         }
         item = SSF_LL_NEXT_ITEM(item);
@@ -862,14 +866,17 @@ bool SSFINIGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t ini, size_t iniSize, size_t *
         {
             /* Print [section] header */
             if (SSFGObjGetLabel(child, label, sizeof(label)) == false) return false;
-            if (SSFINIPrintSection(ini, iniSize, iniLen, label, lineEnding) == false) return false;
+            if (SSFINIPrintSection(iniOut, iniSize, iniLenInOut, label, lineEnding) == false)
+            {
+                return false;
+            }
 
             /* Print section's children as name=value */
             sectionItem = SSF_LL_HEAD(&(child->children));
             while (sectionItem != NULL)
             {
-                if (_SSFINIGObjPrintChild((SSFGObj_t *)sectionItem, ini, iniSize, iniLen, boolType,
-                                          lineEnding) == false)
+                if (_SSFINIGObjPrintChild((SSFGObj_t *)sectionItem, iniOut, iniSize, iniLenInOut,
+                                          boolType, lineEnding) == false)
                 { return false; }
                 sectionItem = SSF_LL_NEXT_ITEM(sectionItem);
             }

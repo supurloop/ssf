@@ -81,28 +81,29 @@ bool SSFINIIsSectionPresent(SSFCStrIn_t ini, SSFCStrIn_t section);
 bool SSFINIIsNameValuePresent(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name,
                               uint8_t index);
 bool SSFINIGetStrValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, uint8_t index,
-                       SSFCStrOut_t out, size_t outSize, size_t *outLen);
+                       SSFCStrOut_t strOut, size_t strSize, size_t *strLenOutOpt);
 bool SSFINIGetBoolValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, uint8_t index,
-                        bool *out);
+                        bool *valueOut);
 bool SSFINIGetIntValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, uint8_t index,
-                       int64_t *out);
+                       int64_t *valueOut);
 
 /* Generator */
-bool SSFINIPrintComment(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t text,
+bool SSFINIPrintComment(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut, SSFCStrIn_t text,
                         SSFINIComment_t commentType, SSFINILineEnd_t lineEnding);
-bool SSFINIPrintSection(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t section,
-                        SSFINILineEnd_t lineEnding);
-bool SSFINIPrintNameStrValue(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t name,
-                             SSFCStrIn_t value, SSFINILineEnd_t lineEnding);
-bool SSFINIPrintNameBoolValue(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t name,
-                              bool value, SSFINIBool_t boolType, SSFINILineEnd_t lineEnding);
-bool SSFINIPrintNameIntValue(SSFCStrOut_t ini, size_t iniSize, size_t *iniLen, SSFCStrIn_t name,
-                             int64_t value, SSFINILineEnd_t lineEnding);
+bool SSFINIPrintSection(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
+                        SSFCStrIn_t section, SSFINILineEnd_t lineEnding);
+bool SSFINIPrintNameStrValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
+                             SSFCStrIn_t name, SSFCStrIn_t value, SSFINILineEnd_t lineEnding);
+bool SSFINIPrintNameBoolValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
+                              SSFCStrIn_t name, bool value, SSFINIBool_t boolType,
+                              SSFINILineEnd_t lineEnding);
+bool SSFINIPrintNameIntValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
+                             SSFCStrIn_t name, int64_t value, SSFINILineEnd_t lineEnding);
 
 #if SSF_INI_GOBJ_ENABLE == 1
 /* GObj converters */
-bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobj, uint16_t maxChildren);
-bool SSFINIGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t ini, size_t iniSize, size_t *iniLen,
+bool SSFINIGObjCreate(SSFCStrIn_t ini, SSFGObj_t **gobjOut, uint16_t maxChildren);
+bool SSFINIGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLenInOut,
                      SSFINIBool_t boolType, SSFINILineEnd_t lineEnding);
 #endif /* SSF_INI_GOBJ_ENABLE */
 

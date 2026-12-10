@@ -431,7 +431,7 @@ bool SSFHeapAlloc(SSFHeapHandle_t handle, void **heapMemOut, uint32_t size, uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if newSize allocation returned with data copied, else false.                  */
+/* Returns true if newSize allocation returned with data copied, else false.                     */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFHeapAllocResize(SSFHeapHandle_t handle, void** heapMemInOut, uint32_t newSize,
                         uint8_t newMark, bool newIsZeroed)

@@ -165,16 +165,17 @@ _ssfcfgReadExit:
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns SSF_CFG_DATA_VERSION_INVALID if cfg bad, else version with data and dataLen set.      */
+/* Returns SSF_CFG_DATA_VERSION_INVALID if cfg bad, else version with dataOut and dataLenOut     */
+/* set.                                                                                          */
 /* --------------------------------------------------------------------------------------------- */
-dataVersion_t SSFCfgRead(uint8_t *data, uint16_t *dataLen, size_t dataSize, dataId_t dataId)
+dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize, dataId_t dataId)
 {
     SSFCfgHeader_t header;
     dataVersion_t dataVersion = SSF_CFG_DATA_VERSION_INVALID;
     uint16_t crcData;
 
-    SSF_REQUIRE(data != NULL);
-    SSF_REQUIRE(dataLen != NULL);
+    SSF_REQUIRE(dataOut != NULL);
+    SSF_REQUIRE(dataLenOut != NULL);
     SSF_REQUIRE(dataId < SSF_CFG_MAX_SECTORS);
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
@@ -193,16 +194,16 @@ dataVersion_t SSFCfgRead(uint8_t *data, uint16_t *dataLen, size_t dataSize, data
         (header.magic == SSF_CFG_MAGIC))
     {
         /* Yes, read data */
-        SSF_CFG_READ_STORAGE(data, header.dataLen, dataId, sizeof(header));
+        SSF_CFG_READ_STORAGE(dataOut, header.dataLen, dataId, sizeof(header));
 
         /* Compute CRC */
-        crcData = SSFCRC16(data, header.dataLen, SSF_CRC16_INITIAL);
+        crcData = SSFCRC16(dataOut, header.dataLen, SSF_CRC16_INITIAL);
 
         /* Does CRC match header? */
         if (crcData == header.dataCRC)
         {
             /* Yes, report back that valid data has been read */
-            *dataLen = header.dataLen;
+            *dataLenOut = header.dataLen;
             dataVersion = header.dataVersion;
         }
     }

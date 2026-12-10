@@ -88,7 +88,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFCfgInit()`](#ssfcfginit) | Initialize (thread-safe builds only) |
 | [`void SSFCfgDeInit()`](#ssfcfgdeinit) | De-initialize (thread-safe builds only) |
 | [`bool SSFCfgWrite(data, dataLen, dataId, dataVersion)`](#ssfcfgwrite) | Write a block unless unchanged |
-| [`dataVersion_t SSFCfgRead(data, datalen, dataSize, dataId)`](#ssfcfgread) | Read a block and its version |
+| [`dataVersion_t SSFCfgRead(dataOut, dataLenOut, dataSize, dataId)`](#ssfcfgread) | Read a block and its version |
 
 ### Definitions
 
@@ -197,16 +197,16 @@ if (SSFCfgWrite(cfg, 2u, MY_CFG_ID, MY_CFG_VER) == false)
 ### [↑](#functions) [`dataVersion_t SSFCfgRead()`](#functions)
 
 ```c
-dataVersion_t SSFCfgRead(uint8_t *data, uint16_t *datalen, size_t dataSize, dataId_t dataId);
+dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize, dataId_t dataId);
 ```
 
-Reads the block for `dataId` into `data` and checks its CRC.
+Reads the block for `dataId` into `dataOut` and checks its CRC.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `data` | out | `uint8_t *` | Data. Non-`NULL`. May be overwritten even when the read fails. |
-| `datalen` | out | `uint16_t *` | Data length, written only on success. Non-`NULL`. |
-| `dataSize` | in | `size_t` | Size of `data`; smaller than the stored data fails the read |
+| `dataOut` | out | `uint8_t *` | Data. Non-`NULL`. May be overwritten even when the read fails. |
+| `dataLenOut` | out | `uint16_t *` | Data length, written only on success. Non-`NULL`. |
+| `dataSize` | in | `size_t` | Size of `dataOut`; smaller than the stored data fails the read |
 | `dataId` | in | `dataId_t` | Block ID, `< SSF_CFG_MAX_SECTORS` |
 
 **Returns:** the stored version; [`SSF_CFG_DATA_VERSION_INVALID`](#ssf-cfg-data-version-invalid)

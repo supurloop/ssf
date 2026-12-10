@@ -36,9 +36,9 @@
 
 #if SSF_CONFIG_SHA1_UNIT_TEST == 1
 /* Test-only hook fired after each secret local is wiped; NULL in production. */
-void (*_SSFSHA1ScrubTestHook)(const void *buf, size_t len) = NULL;
+void (*_ssfsha1ScrubTestHook)(const void *buf, size_t len) = NULL;
 #define _SSF_SHA1_SCRUB_HOOK(b) \
-    do { if (_SSFSHA1ScrubTestHook != NULL) _SSFSHA1ScrubTestHook((b), sizeof(b)); } while (0)
+    do { if (_ssfsha1ScrubTestHook != NULL) _ssfsha1ScrubTestHook((b), sizeof(b)); } while (0)
 #else
 #define _SSF_SHA1_SCRUB_HOOK(b) do { } while (0)
 #endif /* SSF_CONFIG_SHA1_UNIT_TEST */
@@ -155,19 +155,19 @@ void SSFSHA1Begin(SSFSHA1Context_t *ctx)
 /* --------------------------------------------------------------------------------------------- */
 /* Feeds data into the SHA-1 context.                                                            */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA1Update(SSFSHA1Context_t *ctx, const uint8_t *in, uint32_t inLen)
+void SSFSHA1Update(SSFSHA1Context_t *ctx, const uint8_t *msg, uint32_t msgLen)
 {
     uint32_t i;
 
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->magic == SSF_SHA1_CONTEXT_MAGIC);
-    SSF_REQUIRE((in != NULL) || (inLen == 0));
+    SSF_REQUIRE((msg != NULL) || (msgLen == 0));
     SSF_REQUIRE(ctx->blockLen < SSF_SHA1_BLOCK_SIZE);
-    SSF_REQUIRE((uint64_t)inLen <= (SSF_SHA1_MAX_BYTES - ctx->totalLen));
+    SSF_REQUIRE((uint64_t)msgLen <= (SSF_SHA1_MAX_BYTES - ctx->totalLen));
 
-    for (i = 0; i < inLen; i++)
+    for (i = 0; i < msgLen; i++)
     {
-        ctx->block[ctx->blockLen] = in[i];
+        ctx->block[ctx->blockLen] = msg[i];
         ctx->blockLen++;
         ctx->totalLen++;
 
@@ -182,7 +182,7 @@ void SSFSHA1Update(SSFSHA1Context_t *ctx, const uint8_t *in, uint32_t inLen)
 /* --------------------------------------------------------------------------------------------- */
 /* Finalizes the SHA-1 hash (FIPS 180-1 padding) and writes the 20-byte result.                  */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA1End(SSFSHA1Context_t *ctx, uint8_t out[SSF_SHA1_HASH_SIZE])
+void SSFSHA1End(SSFSHA1Context_t *ctx, uint8_t hashOut[SSF_SHA1_HASH_SIZE])
 {
     uint64_t totalBits;
     uint32_t i;
@@ -190,7 +190,7 @@ void SSFSHA1End(SSFSHA1Context_t *ctx, uint8_t out[SSF_SHA1_HASH_SIZE])
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->magic == SSF_SHA1_CONTEXT_MAGIC);
     SSF_REQUIRE(ctx->blockLen < SSF_SHA1_BLOCK_SIZE);
-    SSF_REQUIRE(out != NULL);
+    SSF_REQUIRE(hashOut != NULL);
 
     totalBits = ctx->totalLen * 8ull;
 
@@ -225,7 +225,7 @@ void SSFSHA1End(SSFSHA1Context_t *ctx, uint8_t out[SSF_SHA1_HASH_SIZE])
     /* Write the hash output (big-endian) */
     for (i = 0; i < 5u; i++)
     {
-        SSF_PUTU32BE(&out[i * 4u], ctx->state[i]);
+        SSF_PUTU32BE(&hashOut[i * 4u], ctx->state[i]);
     }
 
     /* Wipe the context: state[] and the last partial block may hold secret-derived data */
@@ -235,15 +235,15 @@ void SSFSHA1End(SSFSHA1Context_t *ctx, uint8_t out[SSF_SHA1_HASH_SIZE])
 /* --------------------------------------------------------------------------------------------- */
 /* Single-call SHA-1 hash.                                                                       */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA1(const uint8_t *in, uint32_t inLen, uint8_t out[SSF_SHA1_HASH_SIZE])
+void SSFSHA1(const uint8_t *msg, uint32_t msgLen, uint8_t hashOut[SSF_SHA1_HASH_SIZE])
 {
     SSFSHA1Context_t ctx;
 
-    SSF_REQUIRE(out != NULL);
-    SSF_REQUIRE((in != NULL) || (inLen == 0));
+    SSF_REQUIRE(hashOut != NULL);
+    SSF_REQUIRE((msg != NULL) || (msgLen == 0));
 
     SSFSHA1Begin(&ctx);
-    SSFSHA1Update(&ctx, in, inLen);
-    SSFSHA1End(&ctx, out);
+    SSFSHA1Update(&ctx, msg, msgLen);
+    SSFSHA1End(&ctx, hashOut);
 }
 

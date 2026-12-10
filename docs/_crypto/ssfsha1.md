@@ -53,7 +53,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFSHA1(in, inLen, out)`](#ssfsha1) | One-shot SHA-1 hash |
+| [`void SSFSHA1(msg, msgLen, hashOut)`](#ssfsha1) | One-shot SHA-1 hash |
 | [`void SSFSHA1Begin` / `void SSFSHA1Update` / `void SSFSHA1End`](#ssfsha1-inc) | Incremental SHA-1 |
 
 ### Definitions
@@ -73,16 +73,16 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ### [↑](#functions) [`void SSFSHA1()`](#functions)
 
 ```c
-void SSFSHA1(const uint8_t *in, uint32_t inLen, uint8_t out[SSF_SHA1_HASH_SIZE]);
+void SSFSHA1(const uint8_t *msg, uint32_t msgLen, uint8_t hashOut[SSF_SHA1_HASH_SIZE]);
 ```
 
-Hashes `in`. Same result as `Begin` + `Update` + `End`.
+Hashes `msg`. Same result as `Begin` + `Update` + `End`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `in` | in | `const uint8_t *` | Data. May be `NULL` if `inLen` is `0`. |
-| `inLen` | in | `uint32_t` | Data length |
-| `out` | out | `uint8_t[SSF_SHA1_HASH_SIZE]` | Hash. Non-`NULL`. |
+| `msg` | in | `const uint8_t *` | Data. May be `NULL` if `msgLen` is `0`. |
+| `msgLen` | in | `uint32_t` | Data length |
+| `hashOut` | out | `uint8_t[SSF_SHA1_HASH_SIZE]` | Hash. Non-`NULL`. |
 
 **Returns:** nothing.
 
@@ -115,8 +115,8 @@ SSFSHA1(NULL, 0, hash);
 
 ```c
 void SSFSHA1Begin(SSFSHA1Context_t *ctx);
-void SSFSHA1Update(SSFSHA1Context_t *ctx, const uint8_t *in, uint32_t inLen);
-void SSFSHA1End(SSFSHA1Context_t *ctx, uint8_t out[SSF_SHA1_HASH_SIZE]);
+void SSFSHA1Update(SSFSHA1Context_t *ctx, const uint8_t *msg, uint32_t msgLen);
+void SSFSHA1End(SSFSHA1Context_t *ctx, uint8_t hashOut[SSF_SHA1_HASH_SIZE]);
 ```
 
 `Begin` once, `Update` zero or more times, `End` once. Same result as [`SSFSHA1()`](#ssfsha1).
@@ -133,15 +133,15 @@ void SSFSHA1End(SSFSHA1Context_t *ctx, uint8_t out[SSF_SHA1_HASH_SIZE]);
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctx` | in-out | `SSFSHA1Context_t *` | Context after `Begin`. Non-`NULL`. |
-| `in` | in | `const uint8_t *` | Next chunk. May be `NULL` if `inLen` is `0`. |
-| `inLen` | in | `uint32_t` | Chunk length |
+| `msg` | in | `const uint8_t *` | Next chunk. May be `NULL` if `msgLen` is `0`. |
+| `msgLen` | in | `uint32_t` | Chunk length |
 
 **`SSFSHA1End()` parameters:**
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctx` | in-out | `SSFSHA1Context_t *` | Context after `Begin`; wiped. Non-`NULL`. |
-| `out` | out | `uint8_t[SSF_SHA1_HASH_SIZE]` | Hash. Non-`NULL`. |
+| `hashOut` | out | `uint8_t[SSF_SHA1_HASH_SIZE]` | Hash. Non-`NULL`. |
 
 **Returns:** nothing.
 

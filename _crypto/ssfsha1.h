@@ -61,10 +61,10 @@ typedef struct SSFSHA1Context
 /* --------------------------------------------------------------------------------------------- */
 /* External interface                                                                            */
 /* --------------------------------------------------------------------------------------------- */
-void SSFSHA1(const uint8_t *in, uint32_t inLen, uint8_t out[SSF_SHA1_HASH_SIZE]);
+void SSFSHA1(const uint8_t *msg, uint32_t msgLen, uint8_t hashOut[SSF_SHA1_HASH_SIZE]);
 void SSFSHA1Begin(SSFSHA1Context_t *ctx);
-void SSFSHA1Update(SSFSHA1Context_t *ctx, const uint8_t *in, uint32_t inLen);
-void SSFSHA1End(SSFSHA1Context_t *ctx, uint8_t out[SSF_SHA1_HASH_SIZE]);
+void SSFSHA1Update(SSFSHA1Context_t *ctx, const uint8_t *msg, uint32_t msgLen);
+void SSFSHA1End(SSFSHA1Context_t *ctx, uint8_t hashOut[SSF_SHA1_HASH_SIZE]);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */
@@ -74,7 +74,7 @@ void SSFSHA1UnitTest(void);
 
 /* Test-only hook fired after each secret local is wiped. */
 
-extern void (*_SSFSHA1ScrubTestHook)(const void *buf, size_t len);
+extern void (*_ssfsha1ScrubTestHook)(const void *buf, size_t len);
 #endif /* SSF_CONFIG_SHA1_UNIT_TEST */
 
 #ifdef __cplusplus

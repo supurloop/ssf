@@ -335,9 +335,9 @@ void SSFSHA1UnitTest(void)
         uint8_t out[SSF_SHA1_HASH_SIZE];
 
         memset(msg, 0x44, sizeof(msg));
-        _SSFSHA1ScrubTestHook = _ScrubCheck;
+        _ssfsha1ScrubTestHook = _ScrubCheck;
         SSFSHA1(msg, sizeof(msg), out);
-        _SSFSHA1ScrubTestHook = NULL;
+        _ssfsha1ScrubTestHook = NULL;
         SSF_ASSERT(_scrubCalls == 2u);
         SSF_ASSERT(_scrubDirty == 0u);
     }

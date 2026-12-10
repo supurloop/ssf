@@ -103,7 +103,7 @@ typedef struct
 void SSFFSSimInit(SSFFSSim_t *sim, uint8_t *mem, size_t memSize, uint16_t sectorCount,
                   size_t sectorSize, size_t programUnit, uint32_t *eraseCountsOpt);
 void SSFFSSimDeInit(SSFFSSim_t *sim);
-bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *buf, size_t len);
+bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len);
 bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
 bool SSFFSSimEraseStart(void *ctx, uint32_t offset);
 bool SSFFSSimIsBusy(void *ctx);
@@ -115,9 +115,9 @@ void SSFFSSimFailAt(SSFFSSim_t *sim, uint32_t opIndex);
 void SSFFSSimPowerOn(SSFFSSim_t *sim);
 void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset);
-void SSFFSSimGetGeometry(const SSFFSSim_t *sim, uint16_t *sectorCount, size_t *sectorSize,
-                         size_t *programUnit);
-void SSFFSSimGetCounters(const SSFFSSim_t *sim, SSFFSSimCounters_t *counters);
+void SSFFSSimGetGeometry(const SSFFSSim_t *sim, uint16_t *sectorCountOut, size_t *sectorSizeOut,
+                         size_t *programUnitOut);
+void SSFFSSimGetCounters(const SSFFSSim_t *sim, SSFFSSimCounters_t *countersOut);
 void SSFFSSimResetCounters(SSFFSSim_t *sim);
 
 /* --------------------------------------------------------------------------------------------- */

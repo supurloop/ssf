@@ -138,7 +138,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |----------|-------------|
 | [`void SSFFSSimInit(sim, mem, memSize, sectorCount, sectorSize, programUnit, eraseCountsOpt)`](#ssffssiminit) | Create an erased device |
 | [`void SSFFSSimDeInit(sim)`](#ssffssimdeinit) | Release the instance |
-| [`bool SSFFSSimRead(ctx, offset, buf, len)`](#ssffssimread) | Port read |
+| [`bool SSFFSSimRead(ctx, offset, dataOut, len)`](#ssffssimread) | Port read |
 | [`bool SSFFSSimProgram(ctx, offset, data, len)`](#ssffssimprogram) | Port program |
 | [`bool SSFFSSimEraseStart(ctx, offset)`](#ssffssimerasestart) | Port erase start |
 | [`bool SSFFSSimIsBusy(ctx)`](#ssffssimisbusy) | Port busy query |
@@ -150,8 +150,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFFSSimPowerOn(sim)`](#ssffssimpoweron) | Restore power after a cut |
 | [`void SSFFSSimFlipBit(sim, offset, bit)`](#ssffssimflipbit) | Invert a stored bit |
 | [`bool SSFFSSimSetUnreadable(sim, offset)`](#ssffssimsetunreadable) | Make a unit fail reads |
-| [`void SSFFSSimGetGeometry(sim, sectorCount, sectorSize, programUnit)`](#ssffssimgetgeometry) | Read back the geometry |
-| [`void SSFFSSimGetCounters(sim, counters)`](#ssffssimgetcounters) | Read the op counters |
+| [`void SSFFSSimGetGeometry(sim, sectorCountOut, sectorSizeOut, programUnitOut)`](#ssffssimgetgeometry) | Read back the geometry |
+| [`void SSFFSSimGetCounters(sim, countersOut)`](#ssffssimgetcounters) | Read the op counters |
 | [`void SSFFSSimResetCounters(sim)`](#ssffssimresetcounters) | Zero the op counters |
 
 ### Definitions
@@ -210,7 +210,7 @@ Deinitializes the instance; device memory is untouched. No erase may be in fligh
 ### [↑](#functions) [`bool SSFFSSimRead()`](#functions)
 
 ```c
-bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *buf, size_t len);
+bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len);
 ```
 
 Port read (`SSF_FS_PORT_READ`, `SSF_FSR_PORT_READ`).
@@ -219,10 +219,10 @@ Port read (`SSF_FS_PORT_READ`, `SSF_FSR_PORT_READ`).
 |-----------|-----------|------|-------------|
 | `ctx` | in | `void *` | The `SSFFSSim_t *` |
 | `offset` | in | `uint32_t` | Byte offset in the device |
-| `buf` | out | `uint8_t *` | Data read. Non-`NULL`. |
+| `dataOut` | out | `uint8_t *` | Data read. Non-`NULL`. |
 | `len` | in | `size_t` | At least 1; within the device |
 
-**Returns:** `true` if read; `false`, `buf` unchanged, while off or on an unreadable unit.
+**Returns:** `true` if read; `false`, `dataOut` unchanged, while off or on an unreadable unit.
 
 <a id="ssffssimprogram"></a>
 
@@ -442,8 +442,8 @@ units are already marked.
 ### [↑](#functions) [`void SSFFSSimGetGeometry()`](#functions)
 
 ```c
-void SSFFSSimGetGeometry(const SSFFSSim_t *sim, uint16_t *sectorCount, size_t *sectorSize,
-                         size_t *programUnit);
+void SSFFSSimGetGeometry(const SSFFSSim_t *sim, uint16_t *sectorCountOut, size_t *sectorSizeOut,
+                         size_t *programUnitOut);
 ```
 
 Gets the geometry given to `SSFFSSimInit()`.
@@ -451,9 +451,9 @@ Gets the geometry given to `SSFFSSimInit()`.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `sim` | in | `const SSFFSSim_t *` | Initialized instance |
-| `sectorCount` | out | `uint16_t *` | Sector count. Non-`NULL`. |
-| `sectorSize` | out | `size_t *` | Sector size. Non-`NULL`. |
-| `programUnit` | out | `size_t *` | Program unit. Non-`NULL`. |
+| `sectorCountOut` | out | `uint16_t *` | Sector count. Non-`NULL`. |
+| `sectorSizeOut` | out | `size_t *` | Sector size. Non-`NULL`. |
+| `programUnitOut` | out | `size_t *` | Program unit. Non-`NULL`. |
 
 **Returns:** nothing.
 
@@ -462,7 +462,7 @@ Gets the geometry given to `SSFFSSimInit()`.
 ### [↑](#functions) [`void SSFFSSimGetCounters()`](#functions)
 
 ```c
-void SSFFSSimGetCounters(const SSFFSSim_t *sim, SSFFSSimCounters_t *counters);
+void SSFFSSimGetCounters(const SSFFSSim_t *sim, SSFFSSimCounters_t *countersOut);
 ```
 
 Copies the op counters.
@@ -470,7 +470,7 @@ Copies the op counters.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `sim` | in | `const SSFFSSim_t *` | Initialized instance |
-| `counters` | out | `SSFFSSimCounters_t *` | Counters. Non-`NULL`. |
+| `countersOut` | out | `SSFFSSimCounters_t *` | Counters. Non-`NULL`. |
 
 **Returns:** nothing.
 

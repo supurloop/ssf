@@ -123,20 +123,20 @@ static void _SSFFSSimForgetDecayed(SSFFSSim_t *sim, uint32_t offset, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Fills mask with len seeded random bytes.                                                      */
+/* Fills maskOut with len seeded random bytes.                                                   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSSimRandom(SSFFSSim_t *sim, uint8_t *mask, size_t len)
+static void _SSFFSSimRandom(SSFFSSim_t *sim, uint8_t *maskOut, size_t len)
 {
     size_t chunk;
 
     SSF_REQUIRE(sim != NULL);
-    SSF_REQUIRE(mask != NULL);
+    SSF_REQUIRE(maskOut != NULL);
 
     while (len > 0)
     {
         chunk = (len < SSF_PRNG_RANDOM_MAX_SIZE) ? len : SSF_PRNG_RANDOM_MAX_SIZE;
-        SSFPRNGGetRandom(&sim->prng, mask, chunk);
-        mask += chunk;
+        SSFPRNGGetRandom(&sim->prng, maskOut, chunk);
+        maskOut += chunk;
         len -= chunk;
     }
 }
@@ -275,20 +275,21 @@ void SSFFSSimDeInit(SSFFSSim_t *sim)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if len bytes at offset were copied to buf, false if powered off or unreadable.   */
+/* Returns true if len bytes at offset were copied to dataOut, false if powered off or           */
+/* unreadable.                                                                                   */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *buf, size_t len)
+bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
 {
     SSFFSSim_t *sim = _SSFFSSimFromCtx(ctx);
 
-    SSF_REQUIRE(buf != NULL);
+    SSF_REQUIRE(dataOut != NULL);
     SSF_REQUIRE(len > 0);
     SSF_REQUIRE((offset < sim->memSize) && (len <= (sim->memSize - offset)));
 
     if (sim->isPoweredOff) return false;
     _SSFFSSimWait(sim);
     if (_SSFFSSimIsUnreadable(sim, offset, len)) return false;
-    memcpy(buf, &sim->mem[offset], len);
+    memcpy(dataOut, &sim->mem[offset], len);
     sim->counters.reads++;
     sim->counters.bytesRead += len;
     return true;
@@ -536,30 +537,30 @@ bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the instance's geometry, so a port user can check it matches its build.               */
 /* --------------------------------------------------------------------------------------------- */
-void SSFFSSimGetGeometry(const SSFFSSim_t *sim, uint16_t *sectorCount, size_t *sectorSize,
-                         size_t *programUnit)
+void SSFFSSimGetGeometry(const SSFFSSim_t *sim, uint16_t *sectorCountOut, size_t *sectorSizeOut,
+                         size_t *programUnitOut)
 {
     SSF_REQUIRE(sim != NULL);
     SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
-    SSF_REQUIRE(sectorCount != NULL);
-    SSF_REQUIRE(sectorSize != NULL);
-    SSF_REQUIRE(programUnit != NULL);
+    SSF_REQUIRE(sectorCountOut != NULL);
+    SSF_REQUIRE(sectorSizeOut != NULL);
+    SSF_REQUIRE(programUnitOut != NULL);
 
-    *sectorCount = sim->sectorCount;
-    *sectorSize = sim->sectorSize;
-    *programUnit = sim->programUnit;
+    *sectorCountOut = sim->sectorCount;
+    *sectorSizeOut = sim->sectorSize;
+    *programUnitOut = sim->programUnit;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Copies the op counters to counters.                                                           */
+/* Copies the op counters to countersOut.                                                        */
 /* --------------------------------------------------------------------------------------------- */
-void SSFFSSimGetCounters(const SSFFSSim_t *sim, SSFFSSimCounters_t *counters)
+void SSFFSSimGetCounters(const SSFFSSim_t *sim, SSFFSSimCounters_t *countersOut)
 {
     SSF_REQUIRE(sim != NULL);
     SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
-    SSF_REQUIRE(counters != NULL);
+    SSF_REQUIRE(countersOut != NULL);
 
-    memcpy(counters, &sim->counters, sizeof(SSFFSSimCounters_t));
+    memcpy(countersOut, &sim->counters, sizeof(SSFFSSimCounters_t));
 }
 
 /* --------------------------------------------------------------------------------------------- */

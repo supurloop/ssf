@@ -69,7 +69,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`bool SSFRTCInit()`](#ssfrtcinit) | Read the RTC and start tracking |
 | [`void SSFRTCDeInit()`](#ssfrtcdeinit) | De-initialize |
 | [`bool SSFRTCSet(unixSec)`](#ssfrtcset) | Set the time and write the RTC |
-| [`bool SSFRTCGetUnixNow(unixSys)`](#ssfrtcgetunixnow) | Current Unix time in ticks |
+| [`bool SSFRTCGetUnixNow(unixSysOutOpt)`](#ssfrtcgetunixnow) | Current Unix time in ticks |
 
 <a id="function-reference"></a>
 
@@ -162,7 +162,7 @@ if (SSFRTCSet(unixSec))
 ### [↑](#functions) [`bool SSFRTCGetUnixNow()`](#functions)
 
 ```c
-bool SSFRTCGetUnixNow(SSFPortTick_t *unixSys);
+bool SSFRTCGetUnixNow(SSFPortTick_t *unixSysOutOpt);
 ```
 
 Current Unix time in system ticks; does not access the RTC. The value feeds
@@ -170,7 +170,7 @@ Current Unix time in system ticks; does not access the RTC. The value feeds
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `unixSys` | out | `SSFPortTick_t *` | Unix time in ticks; divide by `SSF_TICKS_PER_SEC` for seconds. Written even when not valid. May be `NULL` to query validity only. |
+| `unixSysOutOpt` | out | `SSFPortTick_t *` | Unix time in ticks; divide by `SSF_TICKS_PER_SEC` for seconds. Written even when not valid. May be `NULL` to query validity only. |
 
 **Returns:** `true` if the time is valid ([Notes](#notes)). Asserts if not initialized.
 

@@ -46,7 +46,7 @@ extern "C" {
 bool SSFRTCInit(void);
 void SSFRTCDeInit(void);
 bool SSFRTCSet(uint64_t unixSec);
-bool SSFRTCGetUnixNow(SSFPortTick_t *unixSys);
+bool SSFRTCGetUnixNow(SSFPortTick_t *unixSysOutOpt);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

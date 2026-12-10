@@ -132,8 +132,8 @@ typedef struct
 /* --------------------------------------------------------------------------------------------- */
 bool SSFDTimeStructInit(SSFDTimeStruct_t *ts, uint16_t year, uint8_t month, uint8_t day,
                         uint8_t hour, uint8_t min, uint8_t sec, uint32_t fsec);
-bool SSFDTimeUnixToStruct(SSFPortTick_t unixSys, SSFDTimeStruct_t *ts, size_t tsSize);
-bool SSFDTimeStructToUnix(const SSFDTimeStruct_t *ts, SSFPortTick_t *unixSys);
+bool SSFDTimeUnixToStruct(SSFPortTick_t unixSys, SSFDTimeStruct_t *tsOut, size_t tsSize);
+bool SSFDTimeStructToUnix(const SSFDTimeStruct_t *ts, SSFPortTick_t *unixSysOut);
 bool SSFDTimeIsLeapYear(uint16_t year);
 uint8_t SSFDTimeDaysInMonth(uint16_t year, uint8_t month);
 

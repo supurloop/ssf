@@ -66,16 +66,16 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`bool SSFISO8601UnixToISO(unixSys, secPrecision, secPseudoPrecision, pseudoSecs, zone, zoneOffsetMin, outStr, outStrSize)`](#ssfiso8601unixtoiso) | Unix ticks to ISO 8601 string |
-| [`bool SSFISO8601ISOToUnix(inStr, unixSys, zoneOffsetMin)`](#ssfiso8601isotounix) | ISO 8601 string to Unix ticks |
+| [`bool SSFISO8601UnixToISO(unixSys, secPrecision, secPseudoPrecision, pseudoSecs, zone, zoneOffsetMin, isoStrOut, isoStrSize)`](#ssfiso8601unixtoiso) | Unix ticks to ISO 8601 string |
+| [`bool SSFISO8601ISOToUnix(inStr, unixSysOut, zoneOffsetMinOut)`](#ssfiso8601isotounix) | ISO 8601 string to Unix ticks |
 
 ### Definitions
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
 | <a id="const-min-size"></a>`SSFISO8601_MIN_SIZE` | Constant | `20` — `YYYY-MM-DDTHH:MM:SS` plus NUL, the shortest form |
-| <a id="const-max-size"></a>`SSFISO8601_MAX_SIZE` | Constant | `36` — longest form plus NUL; the required `outStrSize` |
-| <a id="const-invalid-zone"></a>`SSFISO8601_INVALID_ZONE_OFFSET` | Constant | `1441` — `*zoneOffsetMin` when the parsed string has no zone |
+| <a id="const-max-size"></a>`SSFISO8601_MAX_SIZE` | Constant | `36` — longest form plus NUL; the required `isoStrSize` |
+| <a id="const-invalid-zone"></a>`SSFISO8601_INVALID_ZONE_OFFSET` | Constant | `1441` — `*zoneOffsetMinOut` when the parsed string has no zone |
 | <a id="type-ssfiso8601zone-t"></a>`SSFISO8601Zone_t` | Enum | Output zone form; `zone` of [`SSFISO8601UnixToISO()`](#ssfiso8601unixtoiso) |
 | `SSF_ISO8601_ZONE_UTC` | Enum value | UTC; appends `Z` |
 | `SSF_ISO8601_ZONE_OFFSET_HH` | Enum value | Local time; appends `±HH` (`±HH:MM` if the offset is not whole hours) |
@@ -93,7 +93,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 ```c
 bool SSFISO8601UnixToISO(SSFPortTick_t unixSys, bool secPrecision, bool secPseudoPrecision,
                          uint16_t pseudoSecs, SSFISO8601Zone_t zone, int16_t zoneOffsetMin,
-                         SSFCStrOut_t outStr, size_t outStrSize);
+                         SSFCStrOut_t isoStrOut, size_t isoStrSize);
 ```
 
 Formats `unixSys` as a NUL-terminated ISO 8601 string. Every zone except UTC adds
@@ -114,8 +114,8 @@ Formats `unixSys` as a NUL-terminated ISO 8601 string. Every zone except UTC add
 | `pseudoSecs` | in | `uint16_t` | `0`–`999` if `secPseudoPrecision`, else `0` |
 | `zone` | in | [`SSFISO8601Zone_t`](#type-ssfiso8601zone-t) | Zone form |
 | `zoneOffsetMin` | in | `int16_t` | Minutes east of UTC, `-1439`–`+1439` (`330` = +05:30). `0` for `SSF_ISO8601_ZONE_UTC`. |
-| `outStr` | out | `char *` | ISO string. Non-`NULL`. |
-| `outStrSize` | in | `size_t` | At least [`SSFISO8601_MAX_SIZE`](#const-max-size) |
+| `isoStrOut` | out | `char *` | ISO string. Non-`NULL`. |
+| `isoStrSize` | in | `size_t` | At least [`SSFISO8601_MAX_SIZE`](#const-max-size) |
 
 **Returns:** `true` on success; `false` if the time, after the offset, is out of range.
 
@@ -179,7 +179,7 @@ if (SSFISO8601UnixToISO(unixSys, false, false, 0,
 ### [↑](#functions) [`bool SSFISO8601ISOToUnix()`](#functions)
 
 ```c
-bool SSFISO8601ISOToUnix(SSFCStrIn_t inStr, SSFPortTick_t *unixSys, int16_t *zoneOffsetMin);
+bool SSFISO8601ISOToUnix(SSFCStrIn_t inStr, SSFPortTick_t *unixSysOut, int16_t *zoneOffsetMinOut);
 ```
 
 Parses an ISO 8601 string (1–9 fraction digits) to Unix ticks. With a zone, the result is UTC;
@@ -188,9 +188,9 @@ without one, the time is returned as written (needs
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `inStr` | in | `const char *` | NUL-terminated ISO string. Non-`NULL`. |
-| `unixSys` | out | `SSFPortTick_t *` | Unix time in ticks. Non-`NULL`. |
-| `zoneOffsetMin` | out | `int16_t *` | Parsed offset in minutes (`0` for `Z`), or [`SSFISO8601_INVALID_ZONE_OFFSET`](#const-invalid-zone) if none. Non-`NULL`. |
+| `inStr` | in-untrusted | `const char *` | NUL-terminated ISO string. Non-`NULL`. |
+| `unixSysOut` | out | `SSFPortTick_t *` | Unix time in ticks. Non-`NULL`. |
+| `zoneOffsetMinOut` | out | `int16_t *` | Parsed offset in minutes (`0` for `Z`), or [`SSFISO8601_INVALID_ZONE_OFFSET`](#const-invalid-zone) if none. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` if the string is malformed or out of range, or has no
 zone and [`SSF_ISO8601_ALLOW_NO_ZONE_ISO_TO_UNIX`](#opt-no-zone) is `0`.

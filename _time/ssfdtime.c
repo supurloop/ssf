@@ -77,8 +77,8 @@
     if ((m) > SSF_TS_MONTH_MAX) return false;
 #define SSF_DTIME_STRUCT_CHECK_DAY(y, m, d) \
     if (((m) == 1) && (SSFDTIME_IS_LEAP_YEAR(y))) { \
-        if ((d) > _daysInMonth[m]) return false; } \
-    else if ((d) >= _daysInMonth[m]) return false;
+        if ((d) > _SSFDTimeDaysInMonth[m]) return false; } \
+    else if ((d) >= _SSFDTimeDaysInMonth[m]) return false;
 #define SSF_DTIME_STRUCT_CHECK_HOUR(h) \
     if ((h) > SSF_TS_HOUR_MAX) return false;
 #define SSF_DTIME_STRUCT_CHECK_MIN(m) \
@@ -96,9 +96,9 @@
 /* --------------------------------------------------------------------------------------------- */
 /* Module variables.                                                                             */
 /* --------------------------------------------------------------------------------------------- */
-static const uint8_t _daysInMonth[SSFDTIME_MONTHS_IN_YEAR] =
+static const uint8_t _SSFDTimeDaysInMonth[SSFDTIME_MONTHS_IN_YEAR] =
     { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-static const uint16_t _daysInMonthAcc[SSFDTIME_MONTHS_IN_YEAR - 1] =
+static const uint16_t _SSFDTimeDaysInMonthAcc[SSFDTIME_MONTHS_IN_YEAR - 1] =
     { 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
 
 /* --------------------------------------------------------------------------------------------- */
@@ -149,13 +149,13 @@ static bool _SSFDTimeStructIsMagicValid(const SSFDTimeStruct_t *ts)
 /* --------------------------------------------------------------------------------------------- */
 /* Performs the harder conversions from unix to struct time.                                     */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFDTimeUnixToStruct(uint32_t unixDays, SSFDTimeStruct_t *ts)
+static void _SSFDTimeUnixToStruct(uint32_t unixDays, SSFDTimeStruct_t *tsOut)
 {
     uint32_t year;
     uint32_t month;
     uint32_t marchDay;
 
-    SSF_REQUIRE(ts != NULL);
+    SSF_REQUIRE(tsOut != NULL);
 
     SSF_REQUIRE(unixDays < _SSFDTimeDaysBeforeYear(SSFDTIME_NUM_YEARS + 1u));
 
@@ -163,24 +163,24 @@ static void _SSFDTimeUnixToStruct(uint32_t unixDays, SSFDTimeStruct_t *ts)
     year = (unixDays * 45839u) >> 24;
     while (unixDays >= _SSFDTimeDaysBeforeYear(year + 1u)) year++;
     unixDays -= _SSFDTimeDaysBeforeYear(year);
-    ts->year = (uint16_t)year;
-    ts->yday = (uint16_t)unixDays;
+    tsOut->year = (uint16_t)year;
+    tsOut->yday = (uint16_t)unixDays;
 
     /* Day of year before 1 March? */
-    marchDay = 59u + (uint32_t)SSFDTIME_IS_LEAP_YEAR(ts->year);
+    marchDay = 59u + (uint32_t)SSFDTIME_IS_LEAP_YEAR(tsOut->year);
     if (unixDays < marchDay)
     {
         /* Yes, month is January or February */
         month = (unixDays >= 31u) ? 1u : 0u;
-        ts->month = (uint8_t)month;
-        ts->day = (uint8_t)(unixDays - (31u * month));
+        tsOut->month = (uint8_t)month;
+        tsOut->day = (uint8_t)(unixDays - (31u * month));
         return;
     }
     /* No, month and day from the 153-day March-based cycle by multiply-shift */
     unixDays -= marchDay;
     month = (((5u * unixDays) + 2u) * 857u) >> 17;
-    ts->month = (uint8_t)(month + SSF_DTIME_MONTH_MAR);
-    ts->day = (uint8_t)(unixDays - ((((153u * month) + 2u) * 13108u) >> 16));
+    tsOut->month = (uint8_t)(month + SSF_DTIME_MONTH_MAR);
+    tsOut->day = (uint8_t)(unixDays - ((((153u * month) + 2u) * 13108u) >> 16));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -216,7 +216,7 @@ bool SSFDTimeStructInit(SSFDTimeStruct_t *ts, uint16_t year, uint8_t month, uint
         /* Yes, add the days of the preceding months */
         month--;
         if ((month >= 1) && (SSFDTIME_IS_LEAP_YEAR(year))) { ts->yday += 1; }
-        ts->yday += _daysInMonthAcc[month];
+        ts->yday += _SSFDTimeDaysInMonthAcc[month];
     }
 
     /* Compute total days since epoch */
@@ -232,38 +232,38 @@ bool SSFDTimeStructInit(SSFDTimeStruct_t *ts, uint16_t year, uint8_t month, uint
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if conversion from unixSys time to struct time successful, else false.           */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFDTimeUnixToStruct(SSFPortTick_t unixSys, SSFDTimeStruct_t *ts, size_t tsSize)
+bool SSFDTimeUnixToStruct(SSFPortTick_t unixSys, SSFDTimeStruct_t *tsOut, size_t tsSize)
 {
     uint32_t unixDays;
 
-    SSF_REQUIRE(ts != NULL);
+    SSF_REQUIRE(tsOut != NULL);
     SSF_REQUIRE(tsSize == sizeof(SSFDTimeStruct_t));
 
 #if SSF_DTIME_STRUCT_STRICT_CHECK == 1
-    _SSFDTimeStructSetMagic(ts);
+    _SSFDTimeStructSetMagic(tsOut);
 #endif
     /* Time in supported range? */
     if (unixSys > SSFDTIME_UNIX_EPOCH_SYS_MAX) return false;
 
     /* Record fractional seconds then normalize unix to seconds */
-    ts->fsec = (uint32_t)(unixSys % SSF_TICKS_PER_SEC);
+    tsOut->fsec = (uint32_t)(unixSys % SSF_TICKS_PER_SEC);
     unixSys = unixSys / SSF_TICKS_PER_SEC;
 
     /* Seconds in supported range? */
     if (unixSys > SSFDTIME_UNIX_EPOCH_SYS_MAX) return false;
 
     /* Perform the easy conversions */
-    ts->sec = (uint8_t)(unixSys % SSFDTIME_SEC_IN_MIN);
-    ts->min = (uint8_t)((unixSys / SSFDTIME_SEC_IN_MIN) % SSFDTIME_MIN_IN_HOUR);
-    ts->hour = (uint8_t)((unixSys / SSFDTIME_SEC_IN_HOUR) % SSFDTIME_HRS_IN_DAY);
+    tsOut->sec = (uint8_t)(unixSys % SSFDTIME_SEC_IN_MIN);
+    tsOut->min = (uint8_t)((unixSys / SSFDTIME_SEC_IN_MIN) % SSFDTIME_MIN_IN_HOUR);
+    tsOut->hour = (uint8_t)((unixSys / SSFDTIME_SEC_IN_HOUR) % SSFDTIME_HRS_IN_DAY);
     unixDays = (uint32_t)(unixSys / SSFDTIME_SEC_IN_DAY);
-    ts->wday = (uint8_t)((unixDays + SSFDTIME_EPOCH_DAY) % SSFDTIME_DAYS_IN_WEEK);
+    tsOut->wday = (uint8_t)((unixDays + SSFDTIME_EPOCH_DAY) % SSFDTIME_DAYS_IN_WEEK);
 
     /* Perform the harder conversions */
-    _SSFDTimeUnixToStruct(unixDays, ts);
+    _SSFDTimeUnixToStruct(unixDays, tsOut);
 
 #if SSF_DTIME_STRUCT_STRICT_CHECK == 1
-    _SSFDTimeStructSetMagic(ts);
+    _SSFDTimeStructSetMagic(tsOut);
 #endif
 
     return true;
@@ -272,13 +272,13 @@ bool SSFDTimeUnixToStruct(SSFPortTick_t unixSys, SSFDTimeStruct_t *ts, size_t ts
 /* --------------------------------------------------------------------------------------------- */
 /* Return true if conversion from struct time to unixSys time is successful, else false.         */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFDTimeStructToUnix(const SSFDTimeStruct_t *ts, SSFPortTick_t *unixSys)
+bool SSFDTimeStructToUnix(const SSFDTimeStruct_t *ts, SSFPortTick_t *unixSysOut)
 {
     SSF_REQUIRE(ts != NULL);
 #if SSF_DTIME_STRUCT_STRICT_CHECK == 1
     SSF_REQUIRE(_SSFDTimeStructIsMagicValid(ts));
 #endif
-    SSF_REQUIRE(unixSys != NULL);
+    SSF_REQUIRE(unixSysOut != NULL);
 
     SSF_DTIME_STRUCT_CHECK_YEAR(ts->year);
     SSF_DTIME_STRUCT_CHECK_MONTH(ts->month);
@@ -290,24 +290,24 @@ bool SSFDTimeStructToUnix(const SSFDTimeStruct_t *ts, SSFPortTick_t *unixSys)
     SSF_DTIME_STRUCT_CHECK_WDAY(ts->wday);
     SSF_DTIME_STRUCT_CHECK_YDAY(ts->year, ts->yday);
 
-    (*unixSys) = ts->year * SSFDTIME_SEC_IN_YEAR;
+    (*unixSysOut) = ts->year * SSFDTIME_SEC_IN_YEAR;
 
     /* Adjust for leap days */
-    (*unixSys) += (((((SSFPortTick_t)ts->year) + 1) >> 2) * SSFDTIME_SEC_IN_DAY);
+    (*unixSysOut) += (((((SSFPortTick_t)ts->year) + 1) >> 2) * SSFDTIME_SEC_IN_DAY);
 
     /* Year after 2100, which skips its leap day? */
     if (ts->year > (SSFDTIME_NON_LEAP_YEAR - SSFDTIME_EPOCH_YEAR))
-    { (*unixSys) -= SSFDTIME_SEC_IN_DAY; }
+    { (*unixSysOut) -= SSFDTIME_SEC_IN_DAY; }
 
-    (*unixSys) += ((SSFPortTick_t)ts->yday) * SSFDTIME_SEC_IN_DAY;
-    (*unixSys) += ((SSFPortTick_t)ts->hour) * SSFDTIME_SEC_IN_HOUR;
-    (*unixSys) += ((SSFPortTick_t)ts->min) * SSFDTIME_SEC_IN_MIN;
-    (*unixSys) += ts->sec;
-    (*unixSys) *= SSF_TICKS_PER_SEC;
-    (*unixSys) += ts->fsec;
+    (*unixSysOut) += ((SSFPortTick_t)ts->yday) * SSFDTIME_SEC_IN_DAY;
+    (*unixSysOut) += ((SSFPortTick_t)ts->hour) * SSFDTIME_SEC_IN_HOUR;
+    (*unixSysOut) += ((SSFPortTick_t)ts->min) * SSFDTIME_SEC_IN_MIN;
+    (*unixSysOut) += ts->sec;
+    (*unixSysOut) *= SSF_TICKS_PER_SEC;
+    (*unixSysOut) += ts->fsec;
 
     /* Return if unixSys is in range */
-    return ((*unixSys) <= SSFDTIME_UNIX_EPOCH_SYS_MAX);
+    return ((*unixSysOut) <= SSFDTIME_UNIX_EPOCH_SYS_MAX);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -332,8 +332,8 @@ uint8_t SSFDTimeDaysInMonth(uint16_t year, uint8_t month)
     if ((month == SSF_DTIME_MONTH_FEB) && (SSFDTIME_IS_LEAP_YEAR(year)))
     {
         /* Yes, 0-based last day of a leap February */
-        return _daysInMonth[SSF_DTIME_MONTH_FEB];
+        return _SSFDTimeDaysInMonth[SSF_DTIME_MONTH_FEB];
     }
     /* No, 0-based last day from the table */
-    return _daysInMonth[month] - 1;
+    return _SSFDTimeDaysInMonth[month] - 1;
 }

@@ -62,8 +62,8 @@ typedef enum
 /* --------------------------------------------------------------------------------------------- */
 bool SSFISO8601UnixToISO(SSFPortTick_t unixSys, bool secPrecision, bool secPseudoPrecision,
                          uint16_t pseudoSecs, SSFISO8601Zone_t zone, int16_t zoneOffsetMin,
-                         SSFCStrOut_t outStr, size_t outStrSize);
-bool SSFISO8601ISOToUnix(SSFCStrIn_t inStr, SSFPortTick_t *unixSys, int16_t *zoneOffsetMin);
+                         SSFCStrOut_t isoStrOut, size_t isoStrSize);
+bool SSFISO8601ISOToUnix(SSFCStrIn_t inStr, SSFPortTick_t *unixSysOut, int16_t *zoneOffsetMinOut);
 
 
 /* --------------------------------------------------------------------------------------------- */

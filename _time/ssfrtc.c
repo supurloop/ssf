@@ -73,13 +73,13 @@ static bool _SSFRTCSimWrite(uint64_t unixSec)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if read from RTC device successful, else false.                                  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFRTCSimRead(uint64_t *unixSec)
+static bool _SSFRTCSimRead(uint64_t *unixSecOut)
 {
     SSF_ASSERT(_ssfrtcIsInited);
-    SSF_ASSERT(unixSec != NULL);
+    SSF_ASSERT(unixSecOut != NULL);
 
     /* A real RTC device would return a new time, not just a static value like the sim does! */
-    (*unixSec) = _ssfRTCSimUnixSec;
+    (*unixSecOut) = _ssfRTCSimUnixSec;
     return true;
 }
 #endif /* SSF_RTC_ENABLE_SIM */
@@ -174,9 +174,9 @@ bool SSFRTCSet(uint64_t unixSec)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true and unixSys set to now, else false.                                              */
+/* Returns true and *unixSysOutOpt set to now, else false.                                       */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFRTCGetUnixNow(SSFPortTick_t *unixSys)
+bool SSFRTCGetUnixNow(SSFPortTick_t *unixSysOutOpt)
 {
     SSFPortTick_t retVal;
 
@@ -187,9 +187,9 @@ bool SSFRTCGetUnixNow(SSFPortTick_t *unixSys)
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 
     retVal = _ssfRTCIsNowInited;
-    if (unixSys != NULL)
+    if (unixSysOutOpt != NULL)
     {
-        *unixSys = (SSFPortGetTick64() - _ssfRTCTickBaseSys) + _ssfRTCUnixBaseSys;
+        *unixSysOutOpt = (SSFPortGetTick64() - _ssfRTCTickBaseSys) + _ssfRTCUnixBaseSys;
     }
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1

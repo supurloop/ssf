@@ -63,8 +63,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | Function | Description |
 |----------|-------------|
 | [`bool SSFDTimeStructInit(ts, year, month, day, hour, min, sec, fsec)`](#ssfdtimestructinit) | Struct from calendar fields |
-| [`bool SSFDTimeUnixToStruct(unixSys, ts, tsSize)`](#ssfdtimeunixtostruct) | Unix ticks to struct |
-| [`bool SSFDTimeStructToUnix(ts, unixSys)`](#ssfdtimestructtounix) | Struct to Unix ticks |
+| [`bool SSFDTimeUnixToStruct(unixSys, tsOut, tsSize)`](#ssfdtimeunixtostruct) | Unix ticks to struct |
+| [`bool SSFDTimeStructToUnix(ts, unixSysOut)`](#ssfdtimestructtounix) | Struct to Unix ticks |
 | [`bool SSFDTimeIsLeapYear(year)`](#ssfdtimeisleapyear) | Leap year test |
 | [`uint8_t SSFDTimeDaysInMonth(year, month)`](#ssfdtimedaysinmonth) | 0-based last day of a month |
 
@@ -139,15 +139,15 @@ if (SSFDTimeStructInit(&ts, 54, 12, 0, 0, 0, 0, 0) == false)
 ### [↑](#functions) [`bool SSFDTimeUnixToStruct()`](#functions)
 
 ```c
-bool SSFDTimeUnixToStruct(SSFPortTick_t unixSys, SSFDTimeStruct_t *ts, size_t tsSize);
+bool SSFDTimeUnixToStruct(SSFPortTick_t unixSys, SSFDTimeStruct_t *tsOut, size_t tsSize);
 ```
 
-Fills `ts` from Unix time, including `wday`, `yday` and `fsec`.
+Fills `tsOut` from Unix time, including `wday`, `yday` and `fsec`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `unixSys` | in | `SSFPortTick_t` | Unix time in ticks, `0`–`SSFDTIME_UNIX_EPOCH_SYS_MAX` |
-| `ts` | out | [`SSFDTimeStruct_t *`](#type-ssfdtimestruct-t) | Struct. Non-`NULL`. |
+| `tsOut` | out | [`SSFDTimeStruct_t *`](#type-ssfdtimestruct-t) | Struct. Non-`NULL`. |
 | `tsSize` | in | `size_t` | `sizeof(SSFDTimeStruct_t)`, to catch mismatched builds |
 
 **Returns:** `false` if `unixSys` is out of range.
@@ -180,7 +180,7 @@ if (SSFDTimeUnixToStruct(0, &ts, sizeof(ts)))
 ### [↑](#functions) [`bool SSFDTimeStructToUnix()`](#functions)
 
 ```c
-bool SSFDTimeStructToUnix(const SSFDTimeStruct_t *ts, SSFPortTick_t *unixSys);
+bool SSFDTimeStructToUnix(const SSFDTimeStruct_t *ts, SSFPortTick_t *unixSysOut);
 ```
 
 Converts a struct filled by [`SSFDTimeStructInit()`](#ssfdtimestructinit) or
@@ -189,7 +189,7 @@ Converts a struct filled by [`SSFDTimeStructInit()`](#ssfdtimestructinit) or
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ts` | in | [`const SSFDTimeStruct_t *`](#type-ssfdtimestruct-t) | Struct filled by the API. Non-`NULL`. |
-| `unixSys` | out | `SSFPortTick_t *` | Unix time in ticks. Non-`NULL`. |
+| `unixSysOut` | out | `SSFPortTick_t *` | Unix time in ticks. Non-`NULL`. |
 
 **Returns:** `false` if a field is out of range. With
 [`SSF_DTIME_STRUCT_STRICT_CHECK`](#opt-strict-check) `1`, a struct written directly traps instead.

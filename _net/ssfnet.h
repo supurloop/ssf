@@ -78,8 +78,8 @@ typedef SSFNetIOResult_t (*SSFNetPollOpenFn_t)(SSFNetTransport_t *t);
 typedef SSFNetIOResult_t (*SSFNetSendFn_t)(SSFNetTransport_t *t, const uint8_t *buf, size_t bufLen,
                                            size_t *sentOut);
 
-/* Reads up to bufSize bytes into buf; *gotOut is the number received. */
-typedef SSFNetIOResult_t (*SSFNetRecvFn_t)(SSFNetTransport_t *t, uint8_t *buf, size_t bufSize,
+/* Reads up to bufSize bytes into bufOut; *gotOut is the number received. */
+typedef SSFNetIOResult_t (*SSFNetRecvFn_t)(SSFNetTransport_t *t, uint8_t *bufOut, size_t bufSize,
                                            size_t *gotOut);
 
 /* Delivers every accepted byte and ends this side of the stream; SUCCESS when done. */

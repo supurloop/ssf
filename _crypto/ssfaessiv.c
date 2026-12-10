@@ -48,12 +48,12 @@ typedef char _ssf_aessiv_sa_v_size[(SSF_AESSIV_V_SIZE == SSF_AESSIV_BLOCK_SIZE) 
 
 #if SSF_CONFIG_AESSIV_UNIT_TEST == 1
 /* Test-only hook fired after each secret local is wiped; NULL in production. */
-void (*_SSFAESSIVScrubTestHook)(const void *buf, size_t len) = NULL;
+void (*_ssfaessivScrubTestHook)(const void *buf, size_t len) = NULL;
 #define _SSF_AESSIV_SCRUB_HOOK(b) \
-    do { if (_SSFAESSIVScrubTestHook != NULL) _SSFAESSIVScrubTestHook((b), sizeof(b)); } while (0)
+    do { if (_ssfaessivScrubTestHook != NULL) _ssfaessivScrubTestHook((b), sizeof(b)); } while (0)
 /* As above for a wiped object that is not an array. */
 #define _SSF_AESSIV_SCRUB_HOOK_OBJ(o) \
-    do { if (_SSFAESSIVScrubTestHook != NULL) _SSFAESSIVScrubTestHook(&(o), sizeof(o)); } while (0)
+    do { if (_ssfaessivScrubTestHook != NULL) _ssfaessivScrubTestHook(&(o), sizeof(o)); } while (0)
 #else
 #define _SSF_AESSIV_SCRUB_HOOK(b) do { } while (0)
 #define _SSF_AESSIV_SCRUB_HOOK_OBJ(o) do { } while (0)
@@ -89,11 +89,11 @@ static bool _SSFAESSIVADValid(const SSFAESSIVAD_t *ad, size_t adCount)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* S2V (RFC 5297 Sec. 2.4) under K1 over the AD components, then pt as the last string, into v.  */
+/* S2V (RFC 5297 Sec. 2.4) under K1 over the AD components, then pt as the last string, to vOut. */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAESSIVS2V(const uint8_t *k1, size_t halfLen, const SSFAESSIVAD_t *ad,
                           size_t adCount, const uint8_t *pt, size_t ptLen,
-                          uint8_t v[SSF_AESSIV_V_SIZE])
+                          uint8_t vOut[SSF_AESSIV_V_SIZE])
 {
     SSFAESCMACContext_t cmac = {0};
     uint8_t d[SSF_AESSIV_BLOCK_SIZE];
@@ -105,7 +105,7 @@ static void _SSFAESSIVS2V(const uint8_t *k1, size_t halfLen, const SSFAESSIVAD_t
     SSF_REQUIRE((halfLen == 16u) || (halfLen == 24u) || (halfLen == 32u));
     SSF_REQUIRE(((ad != NULL) || (adCount == 0u)) && (adCount <= SSF_AESSIV_MAX_AD));
     SSF_REQUIRE((pt != NULL) || (ptLen == 0u));
-    SSF_REQUIRE(v != NULL);
+    SSF_REQUIRE(vOut != NULL);
 
     SSFAESCMACBegin(&cmac, k1, halfLen);
 
@@ -145,7 +145,7 @@ static void _SSFAESSIVS2V(const uint8_t *k1, size_t halfLen, const SSFAESSIVAD_t
     SSFAESCMACUpdate(&cmac, t, sizeof(t));
 
     /* V = AES-CMAC(K, T) */
-    _SSFAESCMACEndRestart(&cmac, v);
+    _SSFAESCMACEndRestart(&cmac, vOut);
     SSFAESCMACDeInit(&cmac);
     _SSF_AESSIV_SCRUB_HOOK_OBJ(cmac);
     SSFCryptSecureZero(d, sizeof(d));
@@ -157,71 +157,72 @@ static void _SSFAESSIVS2V(const uint8_t *k1, size_t halfLen, const SSFAESSIVAD_t
 /* --------------------------------------------------------------------------------------------- */
 /* Q = V with bits 63 and 31 cleared, the MSBs of bytes 8 and 12 (RFC 5297 Sec. 2.6).            */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFAESSIVQ(const uint8_t v[SSF_AESSIV_V_SIZE], uint8_t q[SSF_AESSIV_V_SIZE])
+static void _SSFAESSIVQ(const uint8_t v[SSF_AESSIV_V_SIZE], uint8_t qOut[SSF_AESSIV_V_SIZE])
 {
     SSF_REQUIRE(v != NULL);
-    SSF_REQUIRE(q != NULL);
+    SSF_REQUIRE(qOut != NULL);
 
-    memcpy(q, v, SSF_AESSIV_V_SIZE);
-    q[8] &= 0x7fu;
-    q[12] &= 0x7fu;
+    memcpy(qOut, v, SSF_AESSIV_V_SIZE);
+    qOut[8] &= 0x7fu;
+    qOut[12] &= 0x7fu;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* CTR under K2 starting from Q(v); in == out allowed.                                           */
+/* CTR under K2 starting from Q(v); src == dstOut allowed.                                       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFAESSIVCTR(const uint8_t *k2, size_t halfLen, const uint8_t v[SSF_AESSIV_V_SIZE],
-                          const uint8_t *in, uint8_t *out, size_t len)
+                          const uint8_t *src, uint8_t *dstOut, size_t srcLen)
 {
     uint8_t q[SSF_AESSIV_V_SIZE];
 
     SSF_REQUIRE(k2 != NULL);
     SSF_REQUIRE((halfLen == 16u) || (halfLen == 24u) || (halfLen == 32u));
     SSF_REQUIRE(v != NULL);
-    SSF_REQUIRE((in != NULL) || (len == 0u));
-    SSF_REQUIRE((out != NULL) || (len == 0u));
+    SSF_REQUIRE((src != NULL) || (srcLen == 0u));
+    SSF_REQUIRE((dstOut != NULL) || (srcLen == 0u));
 
     _SSFAESSIVQ(v, q);
-    SSFAESCTR(k2, halfLen, q, in, out, len);
+    SSFAESCTR(k2, halfLen, q, src, dstOut, srcLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Computes the synthetic IV v of pt under the AD components without encrypting.                 */
+/* Computes the synthetic IV vOut of pt under the AD components without encrypting.              */
 /* --------------------------------------------------------------------------------------------- */
 void SSFAESSIVTag(const uint8_t *key, size_t keyLen, const SSFAESSIVAD_t *ad, size_t adCount,
-                  const uint8_t *pt, size_t ptLen, uint8_t *v)
+                  const uint8_t *pt, size_t ptLen, uint8_t *vOut)
 {
     SSF_AESSIV_REQUIRE_COMMON(key, keyLen, ad, adCount);
     SSF_REQUIRE((pt != NULL) || (ptLen == 0u));
-    SSF_REQUIRE(v != NULL);
+    SSF_REQUIRE(vOut != NULL);
 
-    _SSFAESSIVS2V(key, keyLen >> 1, ad, adCount, pt, ptLen, v);
+    _SSFAESSIVS2V(key, keyLen >> 1, ad, adCount, pt, ptLen, vOut);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* SIV-Encrypt (RFC 5297 Sec. 2.6): v = S2V(K1, AD, pt); ct = CTR(K2, Q(v), pt). ct == pt ok.     */
 /* --------------------------------------------------------------------------------------------- */
 void SSFAESSIVEncrypt(const uint8_t *key, size_t keyLen, const SSFAESSIVAD_t *ad, size_t adCount,
-                      const uint8_t *pt, size_t ptLen, uint8_t *v, uint8_t *ct, size_t ctSize)
+                      const uint8_t *pt, size_t ptLen, uint8_t *vOut, uint8_t *ctOut,
+                      size_t ctSize)
 {
     size_t halfLen = keyLen >> 1;
 
     SSF_AESSIV_REQUIRE_COMMON(key, keyLen, ad, adCount);
     SSF_REQUIRE((pt != NULL) || (ptLen == 0u));
-    SSF_REQUIRE(v != NULL);
-    SSF_REQUIRE((ct != NULL) || (ptLen == 0u));
+    SSF_REQUIRE(vOut != NULL);
+    SSF_REQUIRE((ctOut != NULL) || (ptLen == 0u));
     SSF_REQUIRE(ctSize >= ptLen);
 
     /* S2V reads all of pt before CTR writes ct, so in place works. */
-    _SSFAESSIVS2V(key, halfLen, ad, adCount, pt, ptLen, v);
-    _SSFAESSIVCTR(key + halfLen, halfLen, v, pt, ct, ptLen);
+    _SSFAESSIVS2V(key, halfLen, ad, adCount, pt, ptLen, vOut);
+    _SSFAESSIVCTR(key + halfLen, halfLen, vOut, pt, ctOut, ptLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* SIV-Decrypt (RFC 5297 Sec. 2.7): true and pt only if S2V(K1, AD, pt) == v. ct == pt ok.       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFAESSIVDecrypt(const uint8_t *key, size_t keyLen, const SSFAESSIVAD_t *ad, size_t adCount,
-                      const uint8_t *ct, size_t ctLen, const uint8_t *v, uint8_t *pt,
+                      const uint8_t *ct, size_t ctLen, const uint8_t *v, uint8_t *ptOut,
                       size_t ptSize)
 {
     size_t halfLen = keyLen >> 1;
@@ -231,17 +232,17 @@ bool SSFAESSIVDecrypt(const uint8_t *key, size_t keyLen, const SSFAESSIVAD_t *ad
     SSF_AESSIV_REQUIRE_COMMON(key, keyLen, ad, adCount);
     SSF_REQUIRE((ct != NULL) || (ctLen == 0u));
     SSF_REQUIRE(v != NULL);
-    SSF_REQUIRE((pt != NULL) || (ctLen == 0u));
+    SSF_REQUIRE((ptOut != NULL) || (ctLen == 0u));
     SSF_REQUIRE(ptSize >= ctLen);
 
-    _SSFAESSIVCTR(key + halfLen, halfLen, v, ct, pt, ctLen);
-    _SSFAESSIVS2V(key, halfLen, ad, adCount, pt, ctLen, t);
+    _SSFAESSIVCTR(key + halfLen, halfLen, v, ct, ptOut, ctLen);
+    _SSFAESSIVS2V(key, halfLen, ad, adCount, ptOut, ctLen, t);
     ok = SSFCryptCTMemEq(t, v, SSF_AESSIV_V_SIZE);
     /* Does the recomputed V differ from the received one? */
     if (!ok)
     {
         /* Yes, release no unauthenticated plaintext. */
-        if (ctLen > 0u) SSFCryptSecureZero(pt, ctLen);
+        if (ctLen > 0u) SSFCryptSecureZero(ptOut, ctLen);
     }
     SSFCryptSecureZero(t, sizeof(t));
     _SSF_AESSIV_SCRUB_HOOK(t);
@@ -275,14 +276,15 @@ void SSFAESSIVCTRBegin(SSFAESSIVCTRContext_t *ctx, const uint8_t *key, size_t ke
 /* --------------------------------------------------------------------------------------------- */
 /* Encrypts the next len bytes of the stream; in == out allowed. Authenticates nothing.          */
 /* --------------------------------------------------------------------------------------------- */
-void SSFAESSIVCTRCrypt(SSFAESSIVCTRContext_t *ctx, const uint8_t *in, uint8_t *out, size_t len)
+void SSFAESSIVCTRCrypt(SSFAESSIVCTRContext_t *ctx, const uint8_t *src, uint8_t *dstOut,
+                       size_t srcLen)
 {
     SSF_REQUIRE(ctx != NULL);
     SSF_REQUIRE(ctx->magic == SSF_AESSIV_CTR_CONTEXT_MAGIC);
-    SSF_REQUIRE((in != NULL) || (len == 0u));
-    SSF_REQUIRE((out != NULL) || (len == 0u));
+    SSF_REQUIRE((src != NULL) || (srcLen == 0u));
+    SSF_REQUIRE((dstOut != NULL) || (srcLen == 0u));
 
-    SSFAESCTRCrypt(&ctx->ctr, in, out, len);
+    SSFAESCTRCrypt(&ctx->ctr, src, dstOut, srcLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */

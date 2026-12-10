@@ -637,7 +637,7 @@ void SSFAESSIVUnitTest(void)
         _scrubCalls = 0u;
         _scrubDirty = 0u;
         _scrubCmacCalls = 0u;
-        _SSFAESSIVScrubTestHook = _ScrubCheck;
+        _ssfaessivScrubTestHook = _ScrubCheck;
         SSFAESSIVTag(_a2Key, 32u, _a2AdList, 3u, _a2Pt, sizeof(_a2Pt), v);
         SSF_ASSERT(_scrubCalls == 3u);
         SSF_ASSERT(_scrubCmacCalls == 1u);
@@ -657,7 +657,7 @@ void SSFAESSIVUnitTest(void)
                                     sizeof(buf)) == false);
         SSF_ASSERT(_scrubCalls == 17u);
         SSF_ASSERT(_scrubCmacCalls == 5u);
-        _SSFAESSIVScrubTestHook = NULL;
+        _ssfaessivScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
     }
 

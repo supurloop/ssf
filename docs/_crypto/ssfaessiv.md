@@ -125,11 +125,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
-| [`void SSFAESSIVEncrypt(key, keyLen, ad, adCount, pt, ptLen, v, ct, ctSize)`](#ssfaessivencrypt) | One-shot encrypt |
-| [`bool SSFAESSIVDecrypt(key, keyLen, ad, adCount, ct, ctLen, v, pt, ptSize)`](#ssfaessivdecrypt) | One-shot decrypt and verify |
-| [`void SSFAESSIVTag(key, keyLen, ad, adCount, pt, ptLen, v)`](#ssfaessivtag) | Compute `V` only |
+| [`void SSFAESSIVEncrypt(key, keyLen, ad, adCount, pt, ptLen, vOut, ctOut, ctSize)`](#ssfaessivencrypt) | One-shot encrypt |
+| [`bool SSFAESSIVDecrypt(key, keyLen, ad, adCount, ct, ctLen, v, ptOut, ptSize)`](#ssfaessivdecrypt) | One-shot decrypt and verify |
+| [`void SSFAESSIVTag(key, keyLen, ad, adCount, pt, ptLen, vOut)`](#ssfaessivtag) | Compute `V` only |
 | [`void SSFAESSIVCTRBegin(ctx, key, keyLen, v)`](#ssfaessivctrbegin) | Start a CTR stream from `V` |
-| [`void SSFAESSIVCTRCrypt(ctx, in, out, len)`](#ssfaessivctrcrypt) | Encrypt the next chunk |
+| [`void SSFAESSIVCTRCrypt(ctx, src, dstOut, srcLen)`](#ssfaessivctrcrypt) | Encrypt the next chunk |
 | [`void SSFAESSIVCTRDeInit(ctx)`](#ssfaessivctrdeinit) | Wipe the CTR context |
 
 ### Definitions
@@ -153,7 +153,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 void SSFAESSIVEncrypt(const uint8_t *key, size_t keyLen,
                       const SSFAESSIVAD_t *ad, size_t adCount,
                       const uint8_t *pt, size_t ptLen,
-                      uint8_t *v, uint8_t *ct, size_t ctSize);
+                      uint8_t *vOut, uint8_t *ctOut, size_t ctSize);
 ```
 
 SIV-Encrypt (RFC 5297 §2.6): computes `V`, then encrypts `pt` with CTR from `V`.
@@ -166,9 +166,9 @@ SIV-Encrypt (RFC 5297 §2.6): computes `V`, then encrypts `pt` with CTR from `V`
 | `adCount` | in | `size_t` | 0 to `SSF_AESSIV_MAX_AD` |
 | `pt` | in | `const uint8_t *` | Plaintext. May be `NULL` if `ptLen` is 0. |
 | `ptLen` | in | `size_t` | Plaintext length |
-| `v` | out | `uint8_t *` | `V`, `SSF_AESSIV_V_SIZE` bytes. Non-`NULL`. |
-| `ct` | out | `uint8_t *` | Ciphertext, `ptLen` bytes. May equal `pt`. May be `NULL` if `ptLen` is 0. |
-| `ctSize` | in | `size_t` | Size of `ct`. `≥ ptLen`. |
+| `vOut` | out | `uint8_t *` | `V`, `SSF_AESSIV_V_SIZE` bytes. Non-`NULL`. |
+| `ctOut` | out | `uint8_t *` | Ciphertext, `ptLen` bytes. May equal `pt`. May be `NULL` if `ptLen` is 0. |
+| `ctSize` | in | `size_t` | Size of `ctOut`. `≥ ptLen`. |
 
 **Returns:** nothing.
 
@@ -180,7 +180,7 @@ SIV-Encrypt (RFC 5297 §2.6): computes `V`, then encrypts `pt` with CTR from `V`
 bool SSFAESSIVDecrypt(const uint8_t *key, size_t keyLen,
                       const SSFAESSIVAD_t *ad, size_t adCount,
                       const uint8_t *ct, size_t ctLen,
-                      const uint8_t *v, uint8_t *pt, size_t ptSize);
+                      const uint8_t *v, uint8_t *ptOut, size_t ptSize);
 ```
 
 SIV-Decrypt (RFC 5297 §2.7): decrypts, recomputes `V` and compares it with `v` in constant time.
@@ -194,10 +194,10 @@ SIV-Decrypt (RFC 5297 §2.7): decrypts, recomputes `V` and compares it with `v` 
 | `ct` | in | `const uint8_t *` | Ciphertext. May be `NULL` if `ctLen` is 0. |
 | `ctLen` | in | `size_t` | Ciphertext length |
 | `v` | in | `const uint8_t *` | Received `V`, `SSF_AESSIV_V_SIZE` bytes. Non-`NULL`. |
-| `pt` | out | `uint8_t *` | Plaintext, `ctLen` bytes; zeroed on failure. May equal `ct`. May be `NULL` if `ctLen` is 0. |
-| `ptSize` | in | `size_t` | Size of `pt`. `≥ ctLen`. |
+| `ptOut` | out | `uint8_t *` | Plaintext, `ctLen` bytes; zeroed on failure. May equal `ct`. May be `NULL` if `ctLen` is 0. |
+| `ptSize` | in | `size_t` | Size of `ptOut`. `≥ ctLen`. |
 
-**Returns:** `true` if authentic; `false` otherwise, with `pt[0 .. ctLen)` zeroed.
+**Returns:** `true` if authentic; `false` otherwise, with `ptOut[0 .. ctLen)` zeroed.
 
 **One-shot example:**
 
@@ -225,10 +225,10 @@ bool SealOpen(const uint8_t key[64], const char *name, uint8_t *rec, size_t recL
 ```c
 void SSFAESSIVTag(const uint8_t *key, size_t keyLen,
                   const SSFAESSIVAD_t *ad, size_t adCount,
-                  const uint8_t *pt, size_t ptLen, uint8_t *v);
+                  const uint8_t *pt, size_t ptLen, uint8_t *vOut);
 ```
 
-Computes `V` without encrypting; equals the `v` that `SSFAESSIVEncrypt()` outputs.
+Computes `V` without encrypting; equals the `vOut` that `SSFAESSIVEncrypt()` outputs.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -238,7 +238,7 @@ Computes `V` without encrypting; equals the `v` that `SSFAESSIVEncrypt()` output
 | `adCount` | in | `size_t` | 0 to `SSF_AESSIV_MAX_AD` |
 | `pt` | in | `const uint8_t *` | Plaintext. May be `NULL` if `ptLen` is 0. |
 | `ptLen` | in | `size_t` | Plaintext length |
-| `v` | out | `uint8_t *` | `V`, `SSF_AESSIV_V_SIZE` bytes. Non-`NULL`. |
+| `vOut` | out | `uint8_t *` | `V`, `SSF_AESSIV_V_SIZE` bytes. Non-`NULL`. |
 
 **Returns:** nothing.
 
@@ -282,18 +282,18 @@ Starts a CTR stream under K2 from `v`; see [Streaming usage](#streaming-usage).
 ### [↑](#functions) [`void SSFAESSIVCTRCrypt()`](#functions)
 
 ```c
-void SSFAESSIVCTRCrypt(SSFAESSIVCTRContext_t *ctx, const uint8_t *in, uint8_t *out,
-                       size_t len);
+void SSFAESSIVCTRCrypt(SSFAESSIVCTRContext_t *ctx, const uint8_t *src, uint8_t *dstOut,
+                       size_t srcLen);
 ```
 
-Encrypts the next `len` bytes; chunks may be any size. Authenticates nothing.
+Encrypts the next `srcLen` bytes; chunks may be any size. Authenticates nothing.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctx` | in-out | `SSFAESSIVCTRContext_t *` | Context after `CTRBegin`. Non-`NULL`. |
-| `in` | in | `const uint8_t *` | Input. May be `NULL` if `len` is 0. |
-| `out` | out | `uint8_t *` | Output. May equal `in`. May be `NULL` if `len` is 0. |
-| `len` | in | `size_t` | Byte count |
+| `src` | in | `const uint8_t *` | Input. May be `NULL` if `srcLen` is 0. |
+| `dstOut` | out | `uint8_t *` | Output. May equal `src`. May be `NULL` if `srcLen` is 0. |
+| `srcLen` | in | `size_t` | Byte count |
 
 **Returns:** nothing.
 

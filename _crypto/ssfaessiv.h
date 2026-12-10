@@ -70,18 +70,18 @@ typedef struct SSFAESSIVCTRContext
 void SSFAESSIVEncrypt(const uint8_t *key, size_t keyLen,
                       const SSFAESSIVAD_t *ad, size_t adCount,
                       const uint8_t *pt, size_t ptLen,
-                      uint8_t *v, uint8_t *ct, size_t ctSize);
+                      uint8_t *vOut, uint8_t *ctOut, size_t ctSize);
 bool SSFAESSIVDecrypt(const uint8_t *key, size_t keyLen,
                       const SSFAESSIVAD_t *ad, size_t adCount,
                       const uint8_t *ct, size_t ctLen,
-                      const uint8_t *v, uint8_t *pt, size_t ptSize);
+                      const uint8_t *v, uint8_t *ptOut, size_t ptSize);
 void SSFAESSIVTag(const uint8_t *key, size_t keyLen,
                   const SSFAESSIVAD_t *ad, size_t adCount,
-                  const uint8_t *pt, size_t ptLen, uint8_t *v);
+                  const uint8_t *pt, size_t ptLen, uint8_t *vOut);
 void SSFAESSIVCTRBegin(SSFAESSIVCTRContext_t *ctx, const uint8_t *key, size_t keyLen,
                        const uint8_t *v);
-void SSFAESSIVCTRCrypt(SSFAESSIVCTRContext_t *ctx, const uint8_t *in, uint8_t *out,
-                       size_t len);
+void SSFAESSIVCTRCrypt(SSFAESSIVCTRContext_t *ctx, const uint8_t *src, uint8_t *dstOut,
+                       size_t srcLen);
 void SSFAESSIVCTRDeInit(SSFAESSIVCTRContext_t *ctx);
 
 /* --------------------------------------------------------------------------------------------- */
@@ -91,7 +91,7 @@ void SSFAESSIVCTRDeInit(SSFAESSIVCTRContext_t *ctx);
 void SSFAESSIVUnitTest(void);
 
 /* Test-only hook fired after each secret local is wiped; NULL in production. */
-extern void (*_SSFAESSIVScrubTestHook)(const void *buf, size_t len);
+extern void (*_ssfaessivScrubTestHook)(const void *buf, size_t len);
 #endif /* SSF_CONFIG_AESSIV_UNIT_TEST */
 
 #ifdef __cplusplus
